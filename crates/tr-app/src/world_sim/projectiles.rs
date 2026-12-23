@@ -1734,17 +1734,19 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 app.audio.play_wall_break_sound((id, 1), x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
             }
         } else if id == 15 {
-            // The yoyo-shot's rare roar (`:36821`, `PlaySound(15, …, 0,
-            // 0.35f, jitter)`): case 15 draws nothing (the slot guard is the
-            // whole decision); the arm already drew the Next(100)/Next(6)/
-            // NextFloat jitter inline — the jitter VALUE and the 0.35
-            // volumeScale are dropped here (the recorded deviation).
-            app.audio.play_roar(style, x, y);
+            // c26806/c26807 — the yoyo-shot's rare roar (`Projectile.cs:37429-37434`,
+            // `PlaySound(15, (int)position.X, (int)position.Y, 0, 0.3f,
+            // 0.1f - NextFloat() * 0.2f)`): case 15 draws nothing (the slot
+            // guard is the whole decision); the arm drew the Next(100)/Next(6)/
+            // NextFloat jitter inline and queued the jitter + 0.3 volumeScale
+            // on the request, so the scaled façade applies them.
+            app.audio.play_roar_scaled(style, x, y, volume_scale, pitch_offset);
         } else if id == 36 {
-            // The dash-roar twin (`:36825`, `PlaySound(36, …, -1, 0.35f,
-            // jitter)`): case 36 draws nothing, style −1 → slot 0 at
-            // Pitch += 0.6.
-            app.audio.play_dash_roar(style, x, y);
+            // The dash-roar twin (`Projectile.cs:37429-37438`, `PlaySound(36,
+            // (int)position.X, (int)position.Y, -1, 0.3f, jitter)`): case 36
+            // draws nothing, style −1 → slot 0 at Pitch += 0.6, plus the queued
+            // jitter and 0.3 volumeScale.
+            app.audio.play_dash_roar_scaled(style, x, y, volume_scale, pitch_offset);
         } else if id == 29 {
             // S1-E-21h d75 part 3 — the Phantasmal Deathray's first-tick
             // zombie-voice cue (`Projectile.cs:31504`, `PlaySound(29, x, y,
@@ -1799,6 +1801,13 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // the STYLE overload, so case 3's `Next(-10, 11)` pitch rides the
             // audio-only stream after the attenuation gate.
             app.audio.play_npc_hit_sound("NPC_Hit_9", x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
+        } else if id == 4 && style == 1 && (volume_scale - 1.0).abs() > f32::EPSILON {
+            // AUDIT-4 c3910 — the Corrupt Whip's tip cue (`Projectile.cs:48572`,
+            // `PlaySound(SoundID.NPCDeath1, vector2, 0f, 0.6f)`) is the
+            // `LegacySoundStyle` + `Vector2` overload (`SoundEngine.cs:88-91`):
+            // the audio-only `GetRandomPitch` NextFloat is consumed before the
+            // gate, then case 4's maths with `Volume *= 0.6`.
+            app.audio.play_npc_death_style_scaled(1, x, y, volume_scale, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
         } else if id == 4 {
             // S1-E-21h d77 — the kill-tail death cries: the Sharknado bolt
             // (`Projectile.cs:73763`, `PlaySound(4, Center, 19)`), the
@@ -3392,8 +3401,9 @@ mod s1_e_21h_sound_stream_tests {
         // The dash: the `localAI[0] == 0` gate (`Projectile.cs:37427-37430`)
         // rolls `Next(100)` once on the first tick; a taken gate draws the
         // rare `Next(6)` + `NextFloat` trio (cases 15/36 draw nothing), the
-        // common arm plays `SoundID.Item20` at Center (case 2's `Next(-6, 7)`
-        // is owed but `ai_yoyo_shot` does not queue the cue yet). The
+        // common arm queues `SoundID.Item20` at Center whose case-2 drain
+        // adds the one `Next(-6, 7)` pitch (`LegacySoundPlayer.cs:632`;
+        // c26808). The
         // 100-px box would trip the out-of-world guard in the 8x8 fixture
         // world - shrink it (the cue block reads no box state; Center
         // reads pos + w/2).
@@ -3421,19 +3431,18 @@ mod s1_e_21h_sound_stream_tests {
         // AUDIT a06-435: the dash arm rolls `Next(100)` once per life
         // (`localAI[0] == 0`, `Projectile.cs:37427-37430`); the C# common
         // arm then plays `SoundID.Item20` whose case-2 drain adds ONE
-        // `Next(-6, 7)` pitch (`LegacySoundPlayer.cs:632`). This tree's
-        // `projectile.rs::ai_yoyo_shot` still models only the roll (its
-        // own cue witness is ignored), so the witness pins the roll until
-        // the Item20 cue lands (the drain draw is the recorded residual).
-        // The seed-0 first roll is 72 (non-zero -> common arm, no rare
-        // `Next(6)`/`NextFloat` trio).
+        // `Next(-6, 7)` pitch (`LegacySoundPlayer.cs:632`). The cue is
+        // queued now (`ai_yoyo_shot` → `wants_sound`), so the pass stream
+        // carries both draws. The seed-0 first roll is 72 (non-zero ->
+        // common arm, no rare `Next(6)`/`NextFloat` trio).
         let mut witness = UnifiedRandom::new(0);
         let first = witness.next_range(0, 100);
         assert_ne!(first, 0, "seed 0 takes the common arm");
+        let _ = witness.next_range(-6, 7); // the Item20 case-2 pitch
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateProjectiles),
             witness,
-            "the first tick's Next(100) roll only"
+            "the Next(100) roll then the Item20 case-2 pitch draw"
         );
         assert!(
             app.projectiles.slots()[slot].local_ai[0] > 0.0,

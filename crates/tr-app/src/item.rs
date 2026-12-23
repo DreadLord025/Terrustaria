@@ -834,7 +834,7 @@ pub(crate) struct ItemSpaceStatus {
     pub to_void_vault: bool,
 }
 
-/// `Player.CanItemSlotAcceptPickup` (`Player.cs:39220-39235`): an empty slot
+/// `Player.CanItemSlotAcceptPickup` (`Player.cs:39609-39624`): an empty slot
 /// always accepts; a favorited one-per-inventory slot refuses; otherwise a
 /// partial `Item.CanStack` match accepts. `favorite` reads the vanilla slot
 /// index space (grid 0..50, ammo 54..58 — `App::is_favorite`).
@@ -859,9 +859,9 @@ fn can_item_slot_accept_pickup(
 /// written `false` (`Item.cs:49046`, no `true` site in the decompile); then
 /// the grid scan (`num = 54` for a coin, 50 otherwise — the coin rows are the
 /// caller's [`item_space_with_coins`] slice), the `ammo > 0 && !notAmmo` ammo-slot
-/// arm (`CanGoIntoAmmoOnPickup`, `:39237-39244`), the ungated same-kind ammo
-/// merge scan (`:39185-39191`), and the Cofveve void-vault scan
-/// (`ItemSpaceForCofveve`, `:39199-39218`). `vault` is `Some` only when
+/// arm (`CanGoIntoAmmoOnPickup`, `:39626-39633`), the ungated same-kind ammo
+/// merge scan (`:39574-39580`), and the Cofveve void-vault scan
+/// (`ItemSpaceForCofveve`, `:39588-39607`). `vault` is `Some` only when
 /// `IsVoidVaultEnabled`; `vault_favorite` reads the vault slot's own
 /// `favorited` flag for the Cofveve accept probe (W4-g56 — the vault slots
 /// CAN favorite, `canFavoriteAt[32]`; the other callers pass `|_| false`).
@@ -1600,6 +1600,30 @@ pub struct ItemDrop {
     /// (the instanced-loot split is unported); the `90` client apply carries the
     /// reservation through `net_reserved` (W4-g50).
     pub instanced: bool,
+    /// `Item.inner`'s network-tweakable fields (`ItemTweaker`, msg 88,
+    /// `MessageBuffer.cs:3400-3462`): `None` = the `SetDefaults` value; the
+    /// bitsByte-gated writes overwrite only the flagged ones.
+    pub inner: ItemInner,
+}
+
+/// `Item.inner`'s mutable per-instance stats (`MessageBuffer.cs:3411-3459`).
+/// The port's world drops carry no full `Item` copy, so the tweaked fields
+/// live here; `color` also drives the drop's second tinted draw
+/// (`Main.cs:39782-39785`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ItemInner {
+    /// `inner.color.PackedValue` (RGBA bytes, bit 0).
+    pub color: Option<[u8; 4]>,
+    pub damage: Option<u16>,
+    pub knock_back: Option<f32>,
+    pub use_animation: Option<u16>,
+    pub use_time: Option<u16>,
+    pub shoot: Option<i16>,
+    pub shoot_speed: Option<f32>,
+    pub scale: Option<f32>,
+    pub ammo: Option<i16>,
+    pub use_ammo: Option<i16>,
+    pub not_ammo: Option<bool>,
 }
 
 // 347 §2.1 — the g15 `SplashKind` enum RETIRED with the splash third form;
@@ -1638,7 +1662,7 @@ pub(crate) fn advance_item_frame_counter(kind: u16, counter: &mut i32) {
 }
 
 /// `DrawAnimationVertical.GetFrame(texture, frameCounterOverride)`
-/// (`DataStructures/DrawAnimationVertical.cs:44-67`): the override frame is
+/// (`DataStructures/DrawAnimationVertical.cs:41-68`): the override frame is
 /// `counter / TicksPerFrame` (integer), wrapped over `frames` (or the
 /// ping-pong `frames * 2 - 1`); the returned rect trims 2 px off the height.
 fn vertical_frame(counter: i32, ticks: i32, frames: i32, ping_pong: bool) -> (i32, i32, i32) {
@@ -1651,11 +1675,11 @@ fn vertical_frame(counter: i32, ticks: i32, frames: i32, ping_pong: bool) -> (i3
     (frame, frames, 2)
 }
 
-/// The `Main.itemAnimations[type]` frame (`Main.cs:38584-38591`) — the
+/// The `Main.itemAnimations[type]` frame (`Main.cs:39624-39627`) — the
 /// `(frame_y, rows, trim)` the icon UV needs. `None` = no `DrawAnimation`,
 /// i.e. the whole sheet (`texture.Frame()`).
 ///
-/// Registered set (`Main.cs:3641-3676`):
+/// Registered set (`Main.cs:3854-3892`):
 /// * `DrawAnimationVertical(4, 4)` 3581, `(6, 4)` 3580/575/547/520/548/521/
 ///   549/3453/3454/3455, `(6, 4)` NotActuallyAnimating 4068-4070: the C#
 ///   `DrawItem_GetBasics` takes the `default:` arm for them (no
@@ -1880,6 +1904,7 @@ impl ItemDrop {
             age_ticks: 0,
             item_frame_counter: 0,
             instanced: false,
+            inner: ItemInner::default(),
         }
     }
 
@@ -2899,7 +2924,11 @@ impl ItemDrop {
         // `Main.cs:39782-39785` — a non-`Color.Transparent` `item.color`
         // draws the drop a second time tinted `item.inner.GetColor(color)`
         // over the RAW lighting `color` (`:39659`, before GetAlpha/shimmer).
-        if let Some(item_color) = world_item_color(self.kind, player_colors) {
+        if let Some(item_color) = self
+            .inner
+            .color
+            .or_else(|| world_item_color(self.kind, player_colors))
+        {
             let g = crate::render::te_furniture::item_get_color(item_color, lit_bytes);
             let c2 = [
                 g[0] as f32 / 255.0,

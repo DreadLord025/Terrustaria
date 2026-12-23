@@ -927,7 +927,6 @@ pub(crate) fn frost_blast_trail(
 /// Site 28354 — the Inferno bolt 295's whole AI arm: 8× dust 174
 /// (`Projectile.cs:28350-28359`), alpha 100, scale 1.2, noGravity,
 /// velocity ×0.5 + v×0.1. No gate draws.
-#[allow(dead_code)]
 pub(crate) fn inferno_bolt_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1168,21 +1167,21 @@ pub(crate) fn sharknado_bolt_ring(
         let edge = norm * Vec2::new(p.w / 2.0, p.h) * 0.75;
         let angle = (i - (num503 / 2 - 1)) as f32 * std::f32::consts::PI / num503 as f32;
         let vector37 = crate::projectile::rotate(edge, angle) + center;
-        // `:29548` — the two argument draws: the NextDouble angle (the
+        // `:29962` — the two argument draws: the NextDouble angle (the
         // f64 π literal) + the Next(3,8) speed.
         let a = (rng.next_double() * 3.1415927410125732) as f32 - std::f32::consts::FRAC_PI_2;
         let speed = rng.next_range(3, 8) as f32;
         let vector38 = Vec2::new(a.cos(), a.sin()) * speed;
-        // `:29549` — the spawn at vector37 + vector38, speeds vector38×2.
+        // `:29963` — the spawn at vector37 + vector38, speeds vector38×2.
         let idx = dust.new_dust(
             &mut DustDraw(rng), ctx, world, vector37 + vector38, 0, 0,
             172, vector38.x * 2.0, vector38.y * 2.0, 100, Color::default(), 1.4,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:29550`
-        d.no_light = true; // `:29551`
-        d.velocity /= 4.0; // `:29552`
-        d.velocity -= p.vel; // `:29553`
+        d.no_gravity = true; // `:29964`
+        d.no_light = true; // `:29965`
+        d.velocity /= 4.0; // `:29967`
+        d.velocity -= p.vel; // `:29969`
     }
 }
 
@@ -1769,7 +1768,6 @@ pub(crate) fn frost_sword_trail(
 /// (retire re-probe); its `ai_frost_bolt` census block consumes the
 /// SAME 6×[Next(4)+Next(5)] draws (bodies skipped) — the merge
 /// REPLACES that block with this call (research/199).
-#[allow(dead_code)]
 pub(crate) fn rune_blast_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1975,7 +1973,6 @@ pub(crate) fn ornament_sparkle(
 /// block): the 295 bolt twin with 10 dusts (the 295's
 /// [`inferno_bolt_trail`] draws 8). alpha 100, scale 1.2, noGravity,
 /// velocity ×0.5 + v×0.1. No explicit draws. UNWIRED (no 291 row).
-#[allow(dead_code)]
 pub(crate) fn inferno_hostile_bolt_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -2060,7 +2057,6 @@ pub(crate) fn spirit_heal_trail(
 /// v/6·i, velocity ×0.2. Then the `Next(4) == 0` extra gate → dust 211
 /// scale 0.65, velocity ×0.5 + v×0.5. UNWIRED at this tip (the 358 row
 /// is W4-d6's, unmerged).
-#[allow(dead_code)]
 pub(crate) fn water_gun_stream(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -2122,7 +2118,6 @@ pub(crate) fn water_gun_stream(
 /// scale 0.9; noGravity. No gate draws — unconditional every tick.
 /// UNWIRED at this tip (the 55 row + `ai_hornet_stinger` arm are W4-d22's
 /// `204e0651`, unmerged; its arm body-skips this block).
-#[allow(dead_code)]
 pub(crate) fn hornet_stinger_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -2204,7 +2199,6 @@ pub(crate) fn jungle_spike_dust(
 /// arm owns them). No explicit draws. UNWIRED at this tip (the 299 row
 /// + slice-A arm are W4-c3's `f6b0468d`, unmerged; its arm body-skips
 /// both dust loops).
-#[allow(dead_code)]
 pub(crate) fn shadowflames_dust(
     p: &TrailSlot,
     local_ai0: f32,

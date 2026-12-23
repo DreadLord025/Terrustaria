@@ -1,5 +1,5 @@
 //! S1-G-13 consumers — `Main.DrawCapture`'s `captureEntities` arms
-//! (`Main.cs:56876-57017`): the entity draws the chunk render interleaves
+//! (`Main.cs:58278-58687`; arms `58541-58630`): the entity draws the chunk render interleaves
 //! with the tile/wall/liquid composites. The C# splits them across a dozen
 //! `DrawCachedNPCs`/`DrawCachedProjs` buckets; the port has no draw-cache
 //! split, so the buckets collapse into the single `draw_npcs(behind_tiles)`
@@ -20,7 +20,7 @@ use crate::app::capture_render::CaptureWorld;
 
 /// The entity inputs the capture tail draws — the App fields the capture
 /// driver snapshots for the chunk render. `capture_entities` gates every
-/// arm except the unconditional behind-tiles NPC pass (`Main.cs:56951`).
+/// arm except the unconditional BehindNonSolid crystal pass (`Main.cs:58564`).
 pub(crate) struct CaptureEntities<'a> {
     pub player: Option<&'a crate::player::Player>,
     /// `DrawPlayer_27_HeldItem`'s input (kind, use fraction, prefix).
@@ -58,10 +58,11 @@ fn world_batch(
 /// (`:58550`, gated on `Main.drawBackGore & captureEntities`, `:58547`),
 /// `MoonlordDeathDrama.DrawPieces`/`DrawExplosions` (`:58557-58558`), then
 /// the UNCONDITIONAL `DrawCachedNPCs(BehindNonSolidTiles, behindTiles: true)`
-/// (`:58564`: the call runs even without `captureEntities`, but its cache
-/// holds only the active 548 Eternia Crystals `CacheNPCDraws` fills inside
-/// `if (captureEntities)` (`:58487-58494`/`:39174-39177`), so the port feeds
-/// an empty slice with the flag off — a13-cap-01-4).
+/// (`:58564`: the call runs even without `captureEntities` and iterates the
+/// live `CacheNPCDraws()` fill of `DoDraw_WallsTilesNPCs` (`Main.cs:64987`,
+/// clear `:39109-39114`, refill `:39174-39177`), which holds only the active
+/// 548 Eternia Crystals; the port's pass always scans `ents.npcs`, filtered
+/// to 548 by `npc_in_pass`, matching that stale live cache).
 ///
 /// The `DrawNPCs(behindTiles: true)` pass (`:58586-58592`) belongs AFTER
 /// the waterfalls and BEFORE the solid tile composite (`:58581`/`:58595`);
@@ -72,7 +73,7 @@ fn world_batch(
 pub(crate) fn draw_capture_mid_entities(
     gpu: &tr_render::Gpu,
     renderer: &mut SpriteRenderer,
-    cw: &CaptureWorld<'_>,
+    cw: &mut CaptureWorld<'_>,
     ents: &CaptureEntities<'_>,
     camera: Vec2,
     screen: Vec2,
@@ -87,10 +88,11 @@ pub(crate) fn draw_capture_mid_entities(
         // in its own `spriteBatch.Begin/End`, no composite in between).
         world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
             // `Main.DrawWoF` (`Main.cs:39411-39436`): the tongue chains, the
-            // Hungry ropes and the body sweep. The capture pins the current
-            // mouth clock (`wofDrawFrameIndex / 6`, `:39464`); the `:39465`
-            // tick needs `&mut DrawScratch` and is left to the live frame
-            // (capture_render.rs owns the `&mut` borrow).
+            // Hungry ropes and the body sweep. `DrawWOFBody` also ticks the
+            // shared mouth clock (`:39464-39468`: `num7` from the pre-tick
+            // index, then advance unless paused, wrap at 18) once per
+            // rendered capture chunk; the port ticks on `body_drawn` like the
+            // live paths (tiles.rs / layer_targets.rs).
             let sheets = crate::render::wof::WofSheets {
                 body: cw.npc_assets.wof_body,
                 chain12: cw.npc_assets.wof_chain12,
@@ -102,17 +104,30 @@ pub(crate) fn draw_capture_mid_entities(
                 player: ents.player,
                 frame_index: cw.scratch.wof_draw_frame_index,
             };
-            let _ = crate::render::wof::draw_wof(
+            let (_, body_drawn) = crate::render::wof::draw_wof(
                 r, &sheets, &wof_ctx, cw.light, cw.style, cw.anim_time,
                 camera, 1.0, screen,
             );
+            if body_drawn {
+                crate::render::wof::tick_wof_frame_index(
+                    &mut cw.scratch.wof_draw_frame_index,
+                    cw.game_paused,
+                );
+            }
             // `Main.DrawGoreBehind` (`Main.cs:22261-22290`), the
             // `:58550` site: the behind-drip rows outside the fall frames.
             // The C# gate is `drawBackGore & captureEntities` (`:58547`);
-            // `draw_behind` tests the one-frame-late latch itself (`:65135`).
+            // `draw_behind` tests the one-frame-late latch itself (`:65135`),
+            // and `:58552` re-latches `drawBackGore = true` after the call so
+            // the same frame's live `DrawBackGore` (`:64993`/`:65133`) still
+            // draws the drip rows.
+            let gore_latched = crate::render::gore::back_gore_latch();
             crate::render::gore::draw_behind(
                 &*cw.gore, r, cw.lookups, cw.light, cw.style, cw.anim_time,
             );
+            if gore_latched {
+                crate::render::gore::set_draw_back_gore(true);
+            }
             // `MoonlordDeathDrama.DrawPieces` + `DrawExplosions`
             // (`Main.cs:58557-58558`).
             crate::render::screen_fx::draw_moonlord_pieces(
@@ -125,13 +140,14 @@ pub(crate) fn draw_capture_mid_entities(
     }
     // `DrawCachedNPCs(this.DrawCacheNPCsBehindNonSolidTiles, behindTiles:
     // true)` (`Main.cs:58564`, body `:39219-39237`): the CALL is
-    // unconditional, but the list it iterates is filled only by
-    // `CacheNPCDraws()` inside `if (captureEntities)` (`:58487-58494`) and
-    // cleared at its head (`:39114`), so with the flag off the C# draws
-    // nothing while this pass would scan `ents.npcs` (a13-cap-01-4).
-    // a13-002: the cache holds only the 548 Eternia Crystal
-    // (`CacheNPCDraws`, `:39174-39177`), NOT every behind-tiles NPC.
-    let crystal_npcs: &[crate::npc::Npc] = if capture_entities { ents.npcs } else { &[] };
+    // unconditional and the cache is filled every live frame by
+    // `CacheNPCDraws()` in `DoDraw_WallsTilesNPCs` (`Main.cs:64987`,
+    // clear `:39109-39114`, refill `:39174-39177`) even when
+    // `captureEntities` is off, so C# still draws the previous live frame's
+    // active 548 crystals. The port has no draw cache and always scans
+    // `ents.npcs`; `npc_in_pass` restricts BehindNonSolid to the 548
+    // Eternia Crystal (`:39174-39177`), NOT every behind-tiles NPC.
+    let crystal_npcs: &[crate::npc::Npc] = ents.npcs;
     world_batch(gpu, renderer, camera, fb, cw.anim_time, |r| {
         crate::render::entities::draw_npcs(
             r, cw.npc_assets, crystal_npcs, cw.light, cw.style, cw.anim_time,
@@ -506,7 +522,7 @@ pub(crate) fn draw_capture_entity_tail(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
         camera, 1.0, fx_screen,
         // c0316: `Main.maxDustToDraw` — the live adaptive cap
-        // (`Main.cs:17066-17073`), not reset by `DrawCapture`.
+        // (`Main.cs:17341-17348`), not reset by `DrawCapture`.
         cw.max_dust_to_draw,
     );
     // F012/c0769 follow-up: `Main.DrawDust`'s light scaling reads the frame's
@@ -516,7 +532,8 @@ pub(crate) fn draw_capture_entity_tail(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
         camera, 1.0, fx_screen,
     );
-    // W4-d130: the type-76 snowflakes (`Main.cs:38968-39018`).
+    // W4-d130: the type-76 snowflakes (drawn by `Main.DrawDust`,
+    // `Main.cs:39877-40095`).
     // c21310/c21311: the `Main.DrawDust` loop bound is `Main.maxDustToDraw`
     // (`Main.cs:39885`), the same live adaptive cap the sibling passes above
     // read (`cw.max_dust_to_draw`), not the hardcoded 6000 sentinel.
@@ -634,7 +651,7 @@ mod tests {
     /// S1-G-13 consumers: the `captureEntities` arms ride their C#
     /// composite sites — the mid entities between the wall and tile2
     /// composites, the waterfalls between tile2 and tile, the entity tail
-    /// between tile and water (`Main.cs:56928-57027`).
+    /// between tile and water (`Main.cs:58278-58687`; arms `58541-58630`).
     #[test]
     fn the_capture_arms_interleave_at_the_csharp_composite_sites() {
         let cr = include_str!("capture_render.rs");
@@ -736,7 +753,7 @@ mod tests {
     }
 
     /// The waterfall arm forces the find (`FindWaterfalls(forced: true)`,
-    /// `Main.cs:56968`), feeds it the same `screenPosition`/`screenWidth`
+    /// `Main.cs:58581`), feeds it the same `screenPosition`/`screenWidth`
     /// `ScreenInfo` the draw gets (`WaterfallManager.cs:119-126`) and swaps
     /// the lights one frame late.
     #[test]

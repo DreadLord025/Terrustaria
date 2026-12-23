@@ -24,12 +24,25 @@ impl App {
     // `DrawEmoteBubblesButton`), so the latch block below reads the frame-ENTRY
     // `playerInventory`, the state the C# draw call saw.
     let inventory_was_open = self.inventory_open;
+    // Frame-ENTRY fullscreen-map state: `Main.Draw`'s `if (mapFullscreen)`
+    // branch (`Main.cs:63852-63886`) returns before `DrawInterface` — even on
+    // the frame the close button clears `mapFullscreen` (`:56033`), so the
+    // interface handlers never run on that closing frame (c1817).
+    let map_was_open = self.map.as_ref().is_some_and(|m| m.open);
     // `Main.Draw`'s stack-split accelerator (`Main.cs:63466-63511`),
-    // ticked before the interface handlers read the state.
+    // ticked before the interface handlers read the state. Above the
+    // `!hideUI` block (`:64039`) and the `mapFullscreen` branch, so not gated.
     self.tick_stack_split();
     // `MinimapFrame.Update` runs before the inventory's click handling
-    // (`MinimapFrameManager.cs:45`, `Main.cs:41037`'s `ItemSlot.Handle`).
-    self.handle_minimap_clicks();
+    // (`MinimapFrameManager.cs:45`, `Main.cs:41037`'s `ItemSlot.Handle`);
+    // it is `DrawInterface_16_MapOrMinimap`, skipped with the fullscreen map
+    // (`:63886`) and by `!hideUI` (`:64039`).
+    if !self.hide_ui && !map_was_open {
+        self.handle_minimap_clicks();
+    }
+    // `DrawMap` sits inside the `mapFullscreen` branch (`Main.cs:63852`),
+    // above the `if (!hideUI)` block (`:64039`), so the ping/close detectors
+    // run regardless of `hide_ui`.
     self.handle_fullmap_ping();
     // The fullscreen map's close button (`Main.cs:56024-56033`) — after the
     // ping detector, like the C#'s order inside `DrawMap` (`:55486` < `:56024`).
@@ -37,9 +50,24 @@ impl App {
     // `Main.cs:63852-63886`: `if (mapFullscreen) { DrawMap(...); return; }`
     // returns from `Main.Draw` before the whole interface, so the
     // hotbar/inventory handlers never run on a fullscreen-map frame
-    // (a13-click-02-1). The pylon marker's draw half still reads the
-    // snapshotted `map_left_press` (frame.rs), as in the C#.
-    if self.map.as_ref().is_some_and(|m| m.open) {
+    // (a13-click-02-1) — including the closing frame (`map_was_open`, the C#
+    // branch still returns at `:63886` and consumes the press edge at
+    // `:63877-63884`). `Main.cs:64039` (`if (!hideUI)`) skips `DrawInterface`
+    // the same way (c1816). Only the update-side tails still run
+    // (`Main.Update`: `UpdateUIStates` `:17314`, `ItemSlot.UpdateInterface`
+    // `:17321`), never the DrawInterface handlers/hover cues.
+    if self.hide_ui || map_was_open {
+        // No DrawInterface handler sees the latched press edge.
+        self.ui_left_press = false;
+        // The Journey menu's update-side tail (`CreativeUI.Update`, `:17497`).
+        self.journey_tick();
+        // `Main.cs:64177-64188` — the stack-split decay sits after the
+        // `if (!hideUI)` block, so only the map branch's return skips it.
+        if !map_was_open {
+            self.decay_stack_split();
+        }
+        // `ItemSlot.UpdateInterface` (`:17321`) rides every update.
+        self.update_shop_savings_latch();
         return;
     }
     self.handle_bestiary_clicks();
@@ -48,6 +76,15 @@ impl App {
     // before the chest/crafting/inventory handlers see it.
     self.handle_debug_commands_clicks();
     self.handle_debug_loadouts_clicks();
+    // The debug lists' scrollbar drag frames (`UIScrollbar.DrawSelf`,
+    // `UIScrollbar.cs:109-112`): while the thumb is grabbed and the left
+    // button is held, the view follows the pointer.
+    if self.debug_commands_open && self.mine_down && self.debug_commands_scroll_drag.is_some() {
+        self.debug_commands_scrollbar_drag();
+    }
+    if self.debug_loadouts_open && self.mine_down && self.debug_loadouts_scroll_drag.is_some() {
+        self.debug_loadouts_scrollbar_drag();
+    }
     // The bestiary info-page scrollbar's drag frame (`UIScrollbar.DrawSelf`,
     // `UIScrollbar.cs:109-112`): while the thumb is grabbed and the left
     // button is held, the view follows the pointer. W4-e23 remainder.
@@ -117,7 +154,10 @@ impl App {
     }
     // `DrawBestiaryIcon`'s `Main.DoStatefulTickSound(ref Main.bestiaryMouseOver,
     // flag)` (`Main.cs:42463`, K6-22): the inventory button's rising-edge cue.
-    if self.inventory_open {
+    // The frame-ENTRY `inventory_was_open` (like the emote twin below): the
+    // open click above already closed the inventory, and the C# still calls
+    // DoStatefulTickSound with the captured `flag = true` (c1821).
+    if inventory_was_open {
         // K1-1: the hover follows the chest/shop + `Main.editChest` shift
         // (`Main.cs:42434-42463`), in logical input space.
         let chest_or_shop_ui = ui::inventory::chest_or_shop_ui_visible(
@@ -170,24 +210,20 @@ impl App {
     // consumes the right press before the chest/crafting/inventory handlers.
     self.handle_house_banner_clicks();
     // W4-f30 — the Dryad's Stardew text override (`NPCChatPanel.
-    // OverrideChatTextWithShenanigans`, `NPCChatPanel.cs:195-213`): the
-    // holding-cola reminder + the post-gift reroll state machine. The C#
-    // runs it in the panel's draw (`PrepareText`); the port folds it into
-    // the per-frame update (the text is state, the draw reads it).
-    self.update_dryad_chat_override();
+    // OverrideChatTextWithShenanigans` -> `PrepareText`, `NPCChatPanel.cs:
+    // 190-215`) runs at the panel's draw, after the whole update: it is called
+    // from `frame_draw_side_state` (`app/frame.rs`), not here (c1822/c1823).
     // The chest panel's slot dispatch (`ChestUI.DrawSlots`' per-cell
     // `ItemSlot.Handle`, `ChestUI.cs:385`) runs before the crafting
     // and inventory handlers and consumes the press when a chest
     // slot, the shift transfer or a chest tile took it.
-    // `Main.Draw`'s fullscreen-map early return (`Main.cs:63852-63886`):
-    // `if (mapFullscreen) { ... DrawMap(gameTime); ... return; }` returns
-    // before the interface's hotbar/chest/crafting/inventory handlers, and
-    // none of the map handlers clears `ui_left_press` — without this gate the
-    // press leaks into `handle_inventory_clicks`' closed-hotbar arm
-    // (`clicks.rs`). The per-frame tails below still run (they are update-side
-    // in the C#, not DrawInterface).
-    let map_open = self.map.as_ref().is_some_and(|m| m.open);
-    if !map_open
+    // c0618/c0619 — an open `IngameFancyUI` overlay (bestiary / achievements /
+    // emote wheel / debug) also stops the `DrawInterface` layer loop at layer
+    // 12 (`IngameFancyUI.cs:190-229`), before the chest/crafting/journey/
+    // inventory/hotbar handlers (`Main.cs:46005-46026`). The fullscreen-map /
+    // hideUI cases returned above, so no second `map_open` gate is needed
+    // (c1819: the old re-test was dead code).
+    if !self.fancy_overlay_open()
         && !self.handle_chest_clicks()
         && !self.handle_crafting_clicks()
         && !self.handle_journey_clicks()
@@ -2260,8 +2296,13 @@ mod w4_e18_reveal_driver_tests {
     }
 
     /// W4-e18 first half (written, not run — code-only): the staged `.map`
-    /// upload gate (`Main.cs:63567`'s `!Main.loadMap`) blocks the whole
-    /// driver while `load_map` is armed — no sweep, no consume.
+    /// upload gate (`Main.cs:63567`'s `!Main.loadMap`) blocks the sweep +
+    /// consume while `load_map` is still armed. c1874: `Main.cs:63431-63435`
+    /// already ran `refreshMap = false; MapRenderer.DrawToMap(default)` BEFORE
+    /// the gate, so with `mapEnabled` the driver consumes the staged upload
+    /// (`WorldMap::upload_staged_map`, whose tail clears `load_map`,
+    /// `MapRenderer.cs:198`) ahead of reading this predicate; the predicate
+    /// itself still refuses until the tail lifts `load_map`.
     #[test]
     fn w4_e18_the_load_map_gate_blocks_the_driver() {
         let mut app = rig();
@@ -2382,27 +2423,37 @@ mod fix_f207_tests {
     fn fix_f207_ambience_server_update_skips_clients() {
         let src = include_str!("world.rs");
         let skies_needle = ["pub(super) fn event_skies_phase", "(&mut self, dt: f32)"].concat();
+        let next_fn_needle = ["fn party_opacity_phase", "(&mut self)"].concat();
         let phase_needle = ["fn ambience_phase", "(&mut self, dt: f32)"].concat();
-        let windy_needle = ["fn windy_day_phase", "(&mut self)"].concat();
+        let call_skies_needle = ["self.event_skies_phase", "(dt);"].concat();
+        let call_windy_needle = ["self.windy_day_phase", "();"].concat();
         let gate_needle = ["if !is_client", " {"].concat();
         let entities_needle = ["amb.update_entities", "(dt, &ctx);"].concat();
         let update_needle = ["ambience.update_scheduler_phase", "(dt, &ctx, ambience_rng);"].concat();
         let skies = src.find(skies_needle.as_str()).expect("event_skies_phase");
+        let next_fn = src.find(next_fn_needle.as_str()).expect("party_opacity_phase");
         let phase = src.find(phase_needle.as_str()).expect("ambience_phase");
-        let windy = src.find(windy_needle.as_str()).expect("windy_day_phase");
-        let gate = src.find(gate_needle.as_str()).expect("scheduler branch");
-        let entities = src
+        let call_skies = src.find(call_skies_needle.as_str()).expect("event_skies_phase call");
+        let call_windy = src.find(call_windy_needle.as_str()).expect("windy_day_phase call");
+        let skies_body = &src[skies..next_fn];
+        let entities = skies_body
             .find(entities_needle.as_str())
             .expect("amb.update_entities call");
-        let update = src
+        let ambience_body = &src[phase..];
+        let gate = ambience_body.find(gate_needle.as_str()).expect("scheduler branch");
+        let update = ambience_body
             .find(update_needle.as_str())
             .expect("ambience.update_scheduler_phase call");
         assert!(
-            skies < entities && entities < windy,
-            "c0104: the entity walk (`SkyManager.Update`, `Main.cs:17414`) is pre-gate in event_skies_phase, BEFORE windy_day_phase (`Main.cs:17460`)"
+            entities < skies_body.len(),
+            "c0104: the entity walk (`amb.update_entities`) sits inside the pre-gate `event_skies_phase` (the `SkyManager.Update` `Main.cs:17414` slot)"
         );
         assert!(
-            phase < gate && gate < update,
+            call_skies < call_windy,
+            "c0104: `event_skies_phase` runs BEFORE `windy_day_phase` (`Main.cs:17460`)"
+        );
+        assert!(
+            gate < update,
             "`Main.cs:17489`: only AmbienceServer.Update (ambience.update_scheduler_phase) is gated on !is_client(); the `:17414` entity walk ticks on clients too"
         );
     }
@@ -2431,6 +2482,56 @@ mod fix_f207_tests {
         assert!(
             app.sandstorm_sky.is_active(),
             "SkyManager.Update walks max(1, Main.dayRate) = the folded weather_day_rate"
+        );
+    }
+
+    /// c1866/c1867/c1869 — `SkyManager.Update` walks only `_activeSkies`
+    /// (`SkyManager.cs:33-44`): an unactivated SandstormSky never ticks, so
+    /// its opacity stays 0 until `Activate` and the first storm fades in.
+    #[test]
+    fn c1866_inactive_sandstorm_sky_stays_at_zero_opacity() {
+        let mut app = in_world_app();
+        for _ in 0..10 {
+            app.event_skies_phase(0.1);
+        }
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+        assert_eq!(
+            app.sandstorm_sky.opacity(),
+            0.0,
+            "an unactivated SandstormSky is not in _activeSkies and never ticks"
+        );
+        app.sandstorm_sky.activate();
+        app.event_skies_phase(0.1);
+        crate::app::frame::phase_trace::take();
+        let o = app.sandstorm_sky.opacity();
+        assert!(o > 0.0 && o < 1.0, "the first storm fades in from 0 ({o})");
+    }
+
+    /// c1864 — `SkyManager.Update` (`Main.cs:17414`) is pre-pause-gate, so
+    /// the SlimeSky walk lives in `event_skies_phase`, not `ambience_phase`.
+    #[test]
+    fn c1864_slime_sky_ticks_in_the_pre_pause_gate_phase() {
+        let src = include_str!("world.rs");
+        let needle = ["self.slime_sky.update", "("].concat();
+        let ev_start = src
+            .find("pub(super) fn event_skies_phase")
+            .expect("event_skies_phase");
+        let ev_end = src[ev_start..]
+            .find("fn party_opacity_phase")
+            .expect("party_opacity_phase")
+            + ev_start;
+        let amb_start = src.find("fn ambience_phase").expect("ambience_phase");
+        let amb_end = src[amb_start..]
+            .find("fn collect_ambience_players")
+            .expect("collect_ambience_players")
+            + amb_start;
+        assert!(
+            src[ev_start..ev_end].contains(needle.as_str()),
+            "the SlimeSky walk rides the pre-pause-gate event_skies_phase"
+        );
+        assert!(
+            !src[amb_start..amb_end].contains(needle.as_str()),
+            "the SlimeSky walk no longer sits in the post-pause-gate ambience_phase"
         );
     }
 
@@ -2600,61 +2701,70 @@ mod fix_f573_tests {
     /// c0169 — `Pings` is registered in `MapIcons` (`Main.cs:378-381`), whose
     /// `Draw` runs from `DrawMap` for the style-2 overlay (`Main.cs:57143`),
     /// the style-1 minimap (`:57223`) and the fullscreen map (`:57528`);
-    /// `PingMapLayer.Draw` (`PingMapLayer.cs:35-46`) expires markers after
-    /// 15 s whenever the map is drawn, not only while it is fullscreen-open.
+    /// `PingMapLayer.Draw` (`PingMapLayer.cs:34-45`) ages markers from the
+    /// wall-clock birth stamp (`c1872`) and expires them only when drawn, not
+    /// only while fullscreen-open. c1873: the fancy-UI states stop layer 12
+    /// before the minimap too.
     #[test]
     fn fix_f573_pings_age_when_any_map_style_is_drawn() {
         let mut app = in_world_app();
         app.map = Some(crate::map::WorldMap::new(&app.world));
         app.settings.map_enabled = true;
         app.map_style = 1;
+        let born = std::time::Instant::now() - std::time::Duration::from_secs(5);
         {
             let m = app.map.as_mut().unwrap();
             m.map_ready = true;
             m.open = false;
-            m.add_ping([10.0, 10.0]);
+            m.add_ping_at([10.0, 10.0], born);
         }
+        let age = |app: &crate::app::App| app.map.as_ref().unwrap().pings[0].1;
+        // style-1 minimap: the age comes from the wall clock (~5 s), not dt.
         app.map_phase(0.25);
-        let age = app.map.as_ref().unwrap().pings[0].1;
-        assert!(
-            (age - 0.25).abs() < 1e-6,
-            "style-1 minimap ages pings ({age})"
-        );
-        app.map_style = 2;
-        app.map_phase(0.25);
-        let age = app.map.as_ref().unwrap().pings[0].1;
-        assert!(
-            (age - 0.5).abs() < 1e-6,
-            "style-2 overlay ages pings ({age})"
-        );
+        let a = age(&app);
+        assert!((a - 5.0).abs() < 0.5, "style-1 minimap ages pings ({a})");
+        // Not drawn: the stamped age is left untouched (frame dt ignored).
         app.map_style = 0;
-        app.map.as_mut().unwrap().open = true;
-        app.map_phase(0.25);
-        let age = app.map.as_ref().unwrap().pings[0].1;
-        assert!(
-            (age - 0.75).abs() < 1e-6,
-            "fullscreen map ages pings ({age})"
-        );
-        app.map.as_mut().unwrap().open = false;
         app.map_phase(1.0);
-        let age = app.map.as_ref().unwrap().pings[0].1;
-        assert!(
-            (age - 0.75).abs() < 1e-6,
-            "closed map with mapStyle 0 does not age pings ({age})"
-        );
+        assert_eq!(age(&app), a, "closed map with mapStyle 0 does not age pings");
         app.map_style = 1;
         app.hide_ui = true;
         app.map_phase(1.0);
-        let age = app.map.as_ref().unwrap().pings[0].1;
-        assert!(
-            (age - 0.75).abs() < 1e-6,
-            "F11-hidden minimap does not age pings ({age})"
-        );
+        assert_eq!(age(&app), a, "F11-hidden minimap does not age pings");
         app.hide_ui = false;
-        app.map_phase(20.0);
+        app.achievements_open = true;
+        app.map_phase(1.0);
+        assert_eq!(age(&app), a, "achievements overlay does not age pings");
+        app.achievements_open = false;
+        app.debug_commands_open = true;
+        app.map_phase(1.0);
+        assert_eq!(age(&app), a, "debug-commands overlay does not age pings");
+        app.debug_commands_open = false;
+        app.debug_loadouts_open = true;
+        app.map_phase(1.0);
+        assert_eq!(age(&app), a, "debug-loadouts overlay does not age pings");
+        app.debug_loadouts_open = false;
+        app.map_style = 2;
+        app.map_phase(0.25);
+        let a2 = age(&app);
+        assert!((a2 - 5.0).abs() < 0.5, "style-2 overlay ages pings ({a2})");
+        app.map_style = 0;
+        app.map.as_mut().unwrap().open = true;
+        app.map_phase(0.25);
+        let a3 = age(&app);
+        assert!((a3 - 5.0).abs() < 0.5, "fullscreen map ages pings ({a3})");
+        // A ping older than 15 s wall-clock drops on the drawn map.
+        let old = std::time::Instant::now() - std::time::Duration::from_secs(16);
+        app.map.as_mut().unwrap().add_ping_at([20.0, 20.0], old);
+        app.map_phase(0.25);
+        assert_eq!(
+            app.map.as_ref().unwrap().pings.len(),
+            1,
+            "the >15 s marker drops on a drawn map"
+        );
         assert!(
-            app.map.as_ref().unwrap().pings.is_empty(),
-            "the 15 s expiry drops the marker on a drawn map"
+            (app.map.as_ref().unwrap().pings[0].0[0] - 10.0).abs() < 1e-6,
+            "the fresh marker survives"
         );
         crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
     }

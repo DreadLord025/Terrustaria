@@ -86,10 +86,9 @@ const EN_COMMAND_PREFIXES: [(&str, &str, &str); 14] = [
 
 /// The en-US `EmojiName.<const>` display values keyed by `EmoteID` id (the
 /// `EMOTE_NAMES` order, `emotes.rs:19-170`): the `EnglishValue` of the
-/// `EmojiCommand.<const>` aliases (`EmojiCommand.cs:33-40`). `LocalizedText`
-/// records `EnglishValue` only through a load under the default culture
-/// (`LocalizedText.cs:60-63`), which the `lang` accessors do not expose, so
-/// the shipped en-US table rides here.
+/// `EmojiCommand.<const>` aliases (`EmojiCommand.cs:33-40`, the outgoing
+/// `ParseCommandPrefix` half). `emotes::resolve` reads the manager's own
+/// `EnglishValue` (`lang::english_text`).
 const EN_EMOJI_NAMES: [&str; 151] = [
     "heart", "angry", "cry", "alert", "rain", "lightning",
     "rainbow", "ring", "poison", "burn", "silent", "curse",
@@ -213,20 +212,14 @@ pub fn outgoing_command(raw: &str) -> (String, String) {
 }
 
 /// `EmojiCommand.ProcessOutgoingMessage`'s argument lookup
-/// (`EmojiCommand.cs:53-75`): the `int.TryParse` arm and the localized
-/// `EmojiName.<const>` `Value` match live in [`crate::emotes::resolve`];
-/// `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`) also accepts
-/// the en-US `EnglishValue`, so `/э heart` still resolves in a Russian
+/// (`EmojiCommand.cs:53-75`): the `int.TryParse` arm, the localized
+/// `EmojiName.<const>` `Value` match and the `LocalizedText.EqualsCommand`
+/// (`LocalizedText.cs:176-184`) en-US `EnglishValue` fallback all live in
+/// [`crate::emotes::resolve`]; so `/э heart` still resolves in a Russian
 /// locale. The argument is the raw remainder (no Trim): only the numeric
 /// branch tolerates whitespace, like `int.TryParse` (`:54`).
 pub(crate) fn resolve_emoji_argument(arg: &str) -> Option<i32> {
-    crate::emotes::resolve(arg).or_else(|| {
-        let lower = arg.to_ascii_lowercase();
-        EN_EMOJI_NAMES
-            .iter()
-            .position(|name| !name.is_empty() && *name == lower.as_str())
-            .map(|i| i as i32)
-    })
+    crate::emotes::resolve(arg)
 }
 
 /// `ChatCommandProcessor.CreateOutgoingMessage`'s `ProcessOutgoingMessage`

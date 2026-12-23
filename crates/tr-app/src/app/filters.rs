@@ -738,9 +738,17 @@ impl FilterDriver {
         state: &mut SceneState,
         inputs: &SceneVisualInputs<'_>,
     ) -> Option<FilterParams> {
-        // `Main.Update` runs `Filters.Scene.Update(gameTime)` (`Main.cs:17041`)
-        // before `UpdateWorld`'s `SceneState.Update` (`:17816`): the fades step
-        // first, then the conditions and parameters.
+        // `Main.Update` runs `Filters.Scene.Update(gameTime)` (`Main.cs:17316`)
+        // before `SceneState.Update` (`:18096`): the fades step first, then the
+        // conditions and parameters. `FilterManager.Update` calls
+        // `Filter.Update` (`FilterManager.cs:105`, `Filter.cs:20-24`) — which
+        // latches `UseGlobalOpacity(Opacity)` and runs `_shader.Update` —
+        // BEFORE it steps `Opacity` (`FilterManager.cs:111-116`) and removes a
+        // drained filter (`:117-124`), so the shader updates run for the list
+        // as it stood before the step (the removal frame included).
+        let water_updating = self.board.in_list(FilterId::WaterDistortion);
+        let sandstorm_updating = self.board.in_list(FilterId::Sandstorm);
+        let blizzard_updating = self.board.in_list(FilterId::Blizzard);
         self.board.update(inputs.dt);
         // The per-row pillar/monolith fades step in the same walk, and the
         // list drops inactive rows at opacity 0 (`FilterManager.cs:117-124`).
@@ -749,20 +757,20 @@ impl FilterDriver {
         // is a Main static in the C#; cache it so consumers outside this pass
         // (the keyboard text lerp) see the same frame value.
         self.tile_color = inputs.tile_color;
-        // `WaterShaderData.Update` (`WaterShaderData.cs:117-134`) rides the
+        // `WaterShaderData.Update` (`WaterShaderData.cs:112-129`) rides the
         // same list walk; its clock uses the previous frame's UseIntensity.
-        if self.board.in_list(FilterId::WaterDistortion) {
+        if water_updating {
             self.water_fx.update(inputs.dt);
         }
         // The storm shaders' `Update` runs every frame their filter sits in
         // the active list — `FilterManager.Update` → `Filter.Update` →
         // `_shader.Update` (`FilterManager.cs:105`, `Filter.cs:20-24`) —
-        // including during fade-out.
-        if self.board.in_list(FilterId::Sandstorm) {
+        // including the frame the fade reaches 0 (the pre-step list snapshot).
+        if sandstorm_updating {
             self.sandstorm_fx
                 .update_sandstorm(inputs.wind_speed_current, inputs.dt);
         }
-        if self.board.in_list(FilterId::Blizzard) {
+        if blizzard_updating {
             self.blizzard_fx
                 .update_blizzard(inputs.wind_speed_current, inputs.dt);
         }
@@ -2788,6 +2796,9 @@ mod tests {
         driver.apply_visuals(&metrics, &mut state, &inputs);
         driver.moon_lord_shake_wanted = true;
         driver.apply_visuals(&metrics, &mut state, &inputs);
+        // Activation frame latches `_globalOpacity` 0 (`Filter.cs:37-42`), so
+        // the shake is visible from the next frame on.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!(
             (driver.latest_filter_strength - 0.5).abs() < 1e-6,
             "shake after the monolith row wins, got {}",
@@ -2831,6 +2842,9 @@ mod tests {
         driver.wave_quality = 0;
         driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!(driver.board.is_active(FilterId::Noir));
+        // `Filter.Activate` latches `_globalOpacity` 0 (`Filter.cs:37-42`): the
+        // pass is visible from the frame after activation.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!(driver
             .chain(false)
             .iter()

@@ -82,10 +82,12 @@
 //!   every moving owned ball with `localAI[1] != 0`.
 //! - `NetMessage.SendData(27/59/128)` — the `27` rides the pool's
 //!   `net_update` flag; the cup's `59` rides `App::send_hit_switch`; the
-//!   `128` golf-score message is client-only bookkeeping, unported.
+//!   `128` golf-score message rides `GolfEffect::CupScored` →
+//!   `C2s::GolfBallInCup` on a client (`GolfHelper.cs:109-112`).
 //! - the dust/gore bodies, the chat colour's byte-255 alpha, the
-//!   `Main.blockMouse`/`mouseInterface` UI flags (`:53414-53415`) — no
-//!   ported layers; the cancel's item-timer writes DO land.
+//!   `player.mouseInterface` flag (`:53414`, no ported player field);
+//!   `Main.blockMouse = true` (`:53415`) rides `cancel_use` to
+//!   `app.block_mouse`; the cancel's item-timer writes DO land.
 //! - the tee placement order (C# `Projectile.cs:53342-53345`): the C#
 //!   `AI_150_GolfClubHelper` calls
 //!   `player.TryPlacingAGolfBallNearANearbyTee(...)` synchronously BEFORE
@@ -160,12 +162,22 @@ pub(crate) enum GolfEffect {
     /// player + inventory + pool.
     TeePlace { place_position: Vec2 },
     /// The cup's `Wiring.HitSwitch` + `SendData(59)` (`GolfHelper.cs:107-
-    /// 108`) and the chat line (`:105` → `:121`).
+    /// 108`), the chat line (`:105` → `:133`) and the client's
+    /// `SendData(128, -1, -1, null, owner, num, type, 0f, hitLocation.X,
+    /// hitLocation.Y)` (`:109-112`).
     CupScored {
         hit_location: (i32, i32),
         chat: Option<String>,
-        /// The explosion's `SoundID.Item129` cue (`GolfHelper.cs:168`).
-        cue: Option<(u16, i32, f32, f32, f32, f32)>,
+        /// The explosion's pre-pitched `SoundID.Item129` cue
+        /// (`GolfHelper.cs:168`) — `(style, x, y, pitch_offset,
+        /// volume_scale, pitch_roll)`; the case-2 `Next(-6, 7)` roll was
+        /// drawn inline BEFORE the dust ring (`LegacySoundPlayer.cs:632`).
+        cue: Option<(i32, f32, f32, f32, f32, i32)>,
+        /// `proj.owner` / `(int)proj.ai[1]` / `proj.type` (`GolfHelper.cs:91-93`)
+        /// — the `128` body's owner, hit count and ball type (`:111`).
+        owner: u8,
+        hits: u16,
+        ball_type: u16,
     },
     /// `Collision.SwitchTiles(..., 4)` (`Projectile.cs:20388`) — the
     /// moving owned ball's pressure-pad probe: `(pos, old_pos, w, h)`.
@@ -613,8 +625,9 @@ pub(crate) fn ai_golf_club_helper(
         if mouse_right && mouse_right_release {
             p.active = false;
             p.time_left = 0;
-            // `player.mouseInterface`/`Main.blockMouse` — UI flags, no
-            // ported layer (module doc); the item-timer writes land.
+            // `player.mouseInterface` is unported (no player field);
+            // `Main.blockMouse = true` (`:53415`) rides `cancel_use` — the
+            // drain writes `app.block_mouse` (c26837).
             tick.cancel_use = true;
             return tick;
         }
@@ -875,11 +888,17 @@ fn new_dust_perfect_draws(rng: &mut dyn DropRng) {
 /// `NewDust` draws of every `Dust.NewDustPerfect`. The sound
 /// (`SoundID.Item129`, `:168`) rides the returned cue.
 ///
-/// Returns the cue `(sound id 2, style 129, x, y, pitch 0)`.
+/// Returns the pre-pitched cue `(style 129, x, y, pitch_offset 0, volume 1,
+/// pitch_roll)`: the `:168` `SoundEngine.PlaySound(SoundID.Item129, Center)`
+/// default case-2 `Main.rand.Next(-6, 7)` roll (`LegacySoundPlayer.cs:632`)
+/// is drawn FIRST, ahead of the dust ring (`:169`), matching the C#.
 pub(crate) fn emit_golf_ball_explosion_draws(
     center: Vec2,
     rng: &mut dyn DropRng,
-) -> (u16, i32, f32, f32, f32, f32) {
+) -> (i32, f32, f32, f32, f32, i32) {
+    // `:168` — `SoundEngine.PlaySound(SoundID.Item129, Center)`: the case-2
+    // default pitch roll (`LegacySoundPlayer.cs:632`) lands BEFORE the dust.
+    let pitch_roll = rng.next_range(-6, 7);
     // `:169-179` — the 0.085 ring: `Dust.NewDustPerfect` (six `NewDust`
     // draws) then one `NextFloat` colour per dust.
     let mut num = 0.0f32;
@@ -922,7 +941,7 @@ pub(crate) fn emit_golf_ball_explosion_draws(
         let _ = rng.next_float();
         num7 += 0.15;
     }
-    (2, 129, center.x, center.y, 0.0, 1.0)
+    (129, center.x, center.y, 0.0, 1.0, pitch_roll)
 }
 
 /// `PutBallInCup_TextAndEffects` (`GolfHelper.cs:117-135`): the hole-in-one
@@ -935,7 +954,7 @@ pub(crate) fn put_ball_in_cup_text(
     proj_kind: u16,
     hit_location: (i32, i32),
     rng: &mut dyn DropRng,
-) -> (Option<String>, Option<(u16, i32, f32, f32, f32, f32)>) {
+) -> (Option<String>, Option<(i32, f32, f32, f32, f32, i32)>) {
     if number_of_hits == 0 {
         return (None, None);
     }
@@ -982,7 +1001,7 @@ pub(crate) fn put_ball_in_cup(
     pre_step: Option<GolfBall>,
     total_game_time_seconds: f64,
     rng: &mut dyn DropRng,
-) -> (Option<String>, Option<(u16, i32, f32, f32, f32, f32)>, Option<(i32, i32)>) {
+) -> (Option<String>, Option<(i32, f32, f32, f32, f32, i32)>, Option<(i32, i32)>) {
     let mut out = (None, None, None);
     // `:88` — the scoring gate: the local owner AND the 90-tick delay.
     if ball.owner == local_owner && golf_state.should_score_hole() {
@@ -1618,6 +1637,10 @@ mod tests {
         let mut live = UnifiedRandom::new(42);
         let _ = emit_golf_ball_explosion_draws(Vec2::new(100.0, 100.0), &mut live);
         let mut witness = UnifiedRandom::new(42);
+        // `GolfHelper.cs:168` — `SoundEngine.PlaySound(SoundID.Item129, ...)`
+        // first: the case-2 default pitch roll (`LegacySoundPlayer.cs:632`)
+        // precedes the dust ring (`:169`).
+        let _ = witness.next_range(-6, 7);
         // The six `NewDust(Position, 0, 0, ...)` draws of one
         // `Dust.NewDustPerfect` (`Dust.cs:177-182`, `:197`).
         let dust = |w: &mut UnifiedRandom| {

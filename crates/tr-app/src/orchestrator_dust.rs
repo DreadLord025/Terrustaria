@@ -306,7 +306,17 @@ pub(crate) fn classy_cane(
 /// (`NextFloatDirection`, `NextVector2Circular(4,4)` ×2, colour `NextFloat`),
 /// 3 fading iterations (same), then one iteration (colour `NextFloat`,
 /// `NextVector2Circular(4,4)`, `NextVector2Square(0.7, 1.3)`). No dust.
-pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut dyn tr_core::loot::DropRng) {
+    fn circular4(rng: &mut dyn tr_core::loot::DropRng) -> Vec2 {
+        let unit = to_rotation_vector2(std::f32::consts::PI * 2.0 * rng.next_float());
+        let r = rng.next_float();
+        Vec2::new(unit.x * 4.0 * r, unit.y * 4.0 * r)
+    }
+    fn square(rng: &mut dyn tr_core::loot::DropRng) -> Vec2 {
+        let x = (1.3f32 - 0.7f32) * rng.next_double() as f32 + 0.7f32;
+        let y = (1.3f32 - 0.7f32) * rng.next_double() as f32 + 0.7f32;
+        Vec2::new(x, y)
+    }
     let two_pi = std::f32::consts::PI * 2.0;
     let vector = Vec2::splat(0.7); // `:3820`
     let mut num = rng.next_float() * two_pi; // `:3818`
@@ -317,7 +327,7 @@ pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
         let num4 = two_pi * num3 + num + rng.next_float_direction() * 0.1; // `:3823`
         let vector2 = 1.5 * vector; // `:3824`
         let num5 = 60.0f32; // `:3825`
-        let vector3 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3826`
+        let vector3 = circular4(rng) * vector; // `:3826`
         let _tint = rng.next_float(); // `:3830` Color.Lerp(Gold, OrangeRed, NextFloat())
         let _ = (s.position, num4, vector2, num5, vector3);
         num3 += 1.0 / num2;
@@ -331,7 +341,7 @@ pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
         let vector4 = vector; // `:3841`
         let num8 = 30.0f32; // `:3842`
         let color = rng.next_float(); // `:3843` Color.Lerp(Gold, OrangeRed, NextFloat())
-        let vector5 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3846`
+        let vector5 = circular4(rng) * vector; // `:3846`
         let _ = (s.position, num7, vector4, num8, color, vector5);
         num6 += 1.0 / num2;
     }
@@ -340,8 +350,8 @@ pub(crate) fn keybrand(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
     // `:3862-3882` — one Fading iteration (num9 = 0).
     let num10 = two_pi * 0.0 + num; // `:3864`
     let color_tint = rng.next_float(); // `:3866` Color.Lerp(CornflowerBlue, White, NextFloat())
-    let vector6 = next_vector2_circular(rng, 4.0, 4.0) * vector; // `:3868`
-    let vector7 = next_vector2_square(rng, 0.7, 1.3); // `:3869`
+    let vector6 = circular4(rng) * vector; // `:3868`
+    let vector7 = square(rng); // `:3869`
     let _ = (s.position, num10, color_tint, vector6, vector7);
 }
 

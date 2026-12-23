@@ -4577,15 +4577,22 @@ mod tests {
         let mut board = FilterBoard::new();
         board.manage(FilterId::BloodMoon, true, false);
         assert!(board.is_active(FilterId::BloodMoon));
+        assert_eq!(board.state_opacity(FilterId::BloodMoon), 0.0);
+        assert_eq!(board.opacity(FilterId::BloodMoon), 0.0);
+        board.update(1.0 / 60.0);
+        // `Filter.Update` latched the pre-step 0 (`Filter.cs:20-24`): the
+        // rendered fade trails the ramp by one frame.
+        assert!((board.state_opacity(FilterId::BloodMoon) - 1.0 / 60.0).abs() < 1e-7);
         assert_eq!(board.opacity(FilterId::BloodMoon), 0.0);
         board.update(1.0 / 60.0);
         assert!((board.opacity(FilterId::BloodMoon) - 1.0 / 60.0).abs() < 1e-7);
         for _ in 0..59 {
             board.update(1.0 / 60.0);
         }
-        assert!((board.opacity(FilterId::BloodMoon) - 1.0).abs() < 1e-5);
+        assert!((board.state_opacity(FilterId::BloodMoon) - 1.0).abs() < 1e-5);
         // Saturation at 1: more time does not overshoot.
         board.update(0.5);
+        assert_eq!(board.state_opacity(FilterId::BloodMoon), 1.0);
         assert_eq!(board.opacity(FilterId::BloodMoon), 1.0);
     }
 
@@ -4595,13 +4602,20 @@ mod tests {
         // removal once it drains (`:117-124`).
         let mut board = FilterBoard::new();
         board.manage(FilterId::BloodMoon, true, true); // snap to 1
-        assert_eq!(board.opacity(FilterId::BloodMoon), 1.0);
+        assert_eq!(board.state_opacity(FilterId::BloodMoon), 1.0);
+        assert_eq!(board.opacity(FilterId::BloodMoon), 0.0, "skip frame latches 0");
         board.manage(FilterId::BloodMoon, false, false);
         assert!(!board.is_active(FilterId::BloodMoon));
         assert!(board.in_list(FilterId::BloodMoon), "still fading");
         board.update(0.4);
-        assert!((board.opacity(FilterId::BloodMoon) - 0.6).abs() < 1e-6);
+        assert!((board.state_opacity(FilterId::BloodMoon) - 0.6).abs() < 1e-6);
+        assert_eq!(
+            board.opacity(FilterId::BloodMoon),
+            1.0,
+            "rendered fade trails the ramp by one frame"
+        );
         board.update(0.6);
+        assert_eq!(board.state_opacity(FilterId::BloodMoon), 0.0);
         assert_eq!(board.opacity(FilterId::BloodMoon), 0.0);
         assert!(
             !board.in_list(FilterId::BloodMoon),
@@ -4618,16 +4632,19 @@ mod tests {
         // `:92` then `:100`) — both Medium, the later activation wins.
         board.manage(FilterId::BloodMoon, true, true);
         board.manage(FilterId::Graveyard, true, true);
+        board.update(0.0); // `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`)
         assert_eq!(board.winner(), Some(FilterId::Graveyard));
 
         // The reverse order flips the winner.
         let mut board = FilterBoard::new();
         board.manage(FilterId::Graveyard, true, true);
         board.manage(FilterId::BloodMoon, true, true);
+        board.update(0.0);
         assert_eq!(board.winner(), Some(FilterId::BloodMoon));
 
         // A High storm beats both Medium filters regardless of order.
         board.manage(FilterId::Sandstorm, true, true);
+        board.update(0.0);
         assert_eq!(board.winner(), Some(FilterId::Sandstorm));
 
         // Overlays never compete (`EndCapture` walks `Filters.Scene` only).
@@ -4653,6 +4670,7 @@ mod tests {
         let mut board = FilterBoard::new();
         board.manage(FilterId::Graveyard, true, true);
         board.manage(FilterId::BloodMoon, true, true);
+        board.update(0.0);
         // Inactive filters have a drained fade (0), as the driver reports.
         let combined = |moon: f32| {
             let board = &board;
@@ -4677,6 +4695,7 @@ mod tests {
         board.manage(FilterId::WaterDistortion, true, true); // VeryHigh head
         board.manage(FilterId::BloodMoon, true, true); // Medium
         board.manage(FilterId::Graveyard, true, true); // Medium
+        board.update(0.0);
         // List: [WaterDistortion, Graveyard, BloodMoon] -> last visible is
         // BloodMoon, not Graveyard (the later activation).
         assert_eq!(board.winner(), Some(FilterId::BloodMoon));
@@ -4693,8 +4712,10 @@ mod tests {
         // `ManageSpecialBiomeVisuals`'s instant tail (`SceneState.cs:355-365`).
         let mut board = FilterBoard::new();
         board.manage(FilterId::Graveyard, true, true);
-        assert_eq!(board.opacity(FilterId::Graveyard), 1.0);
+        assert_eq!(board.state_opacity(FilterId::Graveyard), 1.0);
+        assert_eq!(board.opacity(FilterId::Graveyard), 0.0);
         board.manage(FilterId::Graveyard, false, true);
+        assert_eq!(board.state_opacity(FilterId::Graveyard), 0.0);
         assert_eq!(board.opacity(FilterId::Graveyard), 0.0);
 
         // Without the snap the fade runs; the snap also applies with no edge.
@@ -4702,6 +4723,8 @@ mod tests {
         board.manage(FilterId::Graveyard, true, false);
         board.update(0.25);
         board.manage(FilterId::Graveyard, true, true); // already active, still snaps
+        assert_eq!(board.state_opacity(FilterId::Graveyard), 1.0);
+        board.update(0.0);
         assert_eq!(board.opacity(FilterId::Graveyard), 1.0);
     }
 
@@ -4716,13 +4739,17 @@ mod tests {
         board.update(0.25); // opacity 0.25, still fading
         board.manage(FilterId::BloodMoon, true, false);
         board.update(0.25);
-        assert!((board.opacity(FilterId::BloodMoon) - 0.5).abs() < 1e-6);
+        assert!((board.state_opacity(FilterId::BloodMoon) - 0.5).abs() < 1e-6);
+        // `Activate` latched the preserved 0.25 (`Filter.cs:37-42`), which the
+        // next `Filter.Update` pushed as the rendered `_globalOpacity`.
+        assert!((board.opacity(FilterId::BloodMoon) - 0.25).abs() < 1e-6);
 
         // After a full drain the fade restarts from 0.
         board.manage(FilterId::BloodMoon, false, false);
         board.update(1.0);
         board.manage(FilterId::BloodMoon, true, false);
         assert_eq!(board.opacity(FilterId::BloodMoon), 0.0);
+        assert_eq!(board.state_opacity(FilterId::BloodMoon), 0.0);
     }
 
     /// `SceneState.cs:390-400` + `OverlayManager.cs:51-88`: an overlay in
@@ -5060,6 +5087,7 @@ mod tests {
         board.manage(FilterId::WaterDistortion, true, true);
         assert_eq!(board.winner(), None);
         board.manage(FilterId::BloodMoon, true, true);
+        board.update(0.0); // `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`)
         assert_eq!(board.winner(), Some(FilterId::BloodMoon));
         assert!(board.is_visible(FilterId::WaterDistortion));
     }
@@ -5069,6 +5097,7 @@ mod tests {
         // `Filter.IsVisible` (`Filter.cs:63-70`); HeatDistortion hides itself at 0.
         let mut board = FilterBoard::new();
         board.manage(FilterId::HeatDistortion, true, true);
+        board.update(0.0); // `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`)
         assert!(board.is_visible(FilterId::HeatDistortion));
         board.set_hidden(FilterId::HeatDistortion, true);
         assert!(!board.is_visible(FilterId::HeatDistortion));

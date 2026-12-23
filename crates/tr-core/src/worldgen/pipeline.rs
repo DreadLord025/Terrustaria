@@ -1750,7 +1750,7 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // The vanilla Mount Caves slot (`WorldGen.cs:11820`): after Tunnels
     // (`:11754`) and before Rocks In Dirt (`:11933`) — W4-d101 pass 2. The
     // mountain anchors (`GenVars.numMCaves/mCaveX/mCaveY`) feed d102's
-    // Mountain Caves (`:14873`) and Webs (`:13607`).
+    // Mountain Caves (`:14943`) and Webs (`:13670`).
     step!("mount caves", "Mount Caves", step_mount_caves),
     // The vanilla Dirt Wall Backgrounds slot (`WorldGen.cs:11894`): after
     // Mount Caves (`:11820`) and before Rocks In Dirt (`:11933`) — W4-d101
@@ -1760,44 +1760,44 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     step!("dirt wall backgrounds", "Dirt Wall Backgrounds", step_dirt_wall_backgrounds),
     step!("stone-in-dirt blobs", "Rocks In Dirt", step_stone_in_dirt),
     step!("dirt-in-stone blobs", "Dirt In Rocks", step_dirt_in_stone),
-    // The vanilla Clay slot (`WorldGen.cs:11959`): after Dirt In Rocks
-    // (`:11926`) and before Small Holes (`:12008`) — W4-d101 pass 4.
+    // The vanilla Clay slot (`WorldGen.cs:11996`): after Dirt In Rocks
+    // (`:11963`) and before Small Holes (`:12045`) — W4-d101 pass 4.
     step!("clay", "Clay", step_clay),
-    // The vanilla Small Holes slot (`WorldGen.cs:12008`): after Clay
-    // (`:11959`) and before Dirt Layer Caves (`:12067`) — W4-d101 pass 5.
+    // The vanilla Small Holes slot (`WorldGen.cs:12045`): after Clay
+    // (`:11996`) and before Dirt Layer Caves (`:12105`) — W4-d101 pass 5.
     step!("small holes", "Small Holes", step_small_holes),
-    // The vanilla Dirt Layer Caves slot (`WorldGen.cs:12067`): after Small
-    // Holes (`:12008`) and before Rock Layer Caves (`:12107`) — W4-d101
+    // The vanilla Dirt Layer Caves slot (`WorldGen.cs:12105`): after Small
+    // Holes (`:12045`) and before Rock Layer Caves (`:12146`) — W4-d101
     // pass 6.
     step!("dirt layer caves", "Dirt Layer Caves", step_dirt_layer_caves),
-    // The vanilla Rock Layer Caves slot (`WorldGen.cs:12107`): after Dirt
-    // Layer Caves (`:12067`) and before Surface Caves (`:12162`) — W4-d101
+    // The vanilla Rock Layer Caves slot (`WorldGen.cs:12146`): after Dirt
+    // Layer Caves (`:12105`) and before Surface Caves (`:12202`) — W4-d101
     // pass 7.
     step!("rock layer caves", "Rock Layer Caves", step_rock_layer_caves),
-    // The vanilla Surface Caves slot (`WorldGen.cs:12162`): after Dirt In
-    // Rocks (`:11926`) and before Wavy Caves (`:12271`) — the
+    // The vanilla Surface Caves slot (`WorldGen.cs:12202`): after Dirt In
+    // Rocks (`:11963`) and before Wavy Caves (`:12312`) — the
     // worldgen-caves slice's surface-opening tunnels. The step draws from
     // its own `pass_rng()` stream, so the insertion shifts
     // no other step's ledger.
     step!("surface caves", "Surface Caves", step_surface_caves),
-    // The vanilla Wavy Caves slot (`WorldGen.cs:12271`): after the cave
-    // family (Dirt In Rocks `:11935`) and before the ice/grass pair —
+    // The vanilla Wavy Caves slot (`WorldGen.cs:12312`): after the cave
+    // family (Dirt In Rocks `:11963`) and before the ice/grass pair —
     // M5-SEED-1's Don't Starve pass, whose body exists only for that seed
     // (a classic world runs the step and draws nothing).
     step!("wavy caves", "Wavy Caves", step_wavy_caves),
-    // The vanilla Generate Ice Biome slot (`WorldGen.cs:12312`): after
-    // Wavy Caves (`:12271`) and before Grass (`:12423`) — pipeline-1563
+    // The vanilla Generate Ice Biome slot (`WorldGen.cs:12354`): after
+    // Wavy Caves (`:12312`) and before Grass (`:12465`) — pipeline-1563
     // moved the `micro grass` + `jungle` + `mud caves to grass` block here,
     // so the slot's vanilla neighbours now follow it directly. W4-d101
     // pass 8: the snow walk publishes GenVars.snowTop/Bottom/MinX/MaxX
     // for d102's Slush sweep.
     step!("generate ice biome", "Generate Ice Biome", step_generate_ice_biome),
-    // The vanilla Grass slot (`WorldGen.cs:12423`): the M5-SEED-2 micro-seed
-    // bodies the C# runs there (`DoDigExtraHoles` `:12427`, `DoRoundLandMasses`
-    // `:12431`) plus the unconditional grass scatter (`:12435-12461`).
-    // pipeline-1563: Grass (`:12423`) now runs after Generate Ice Biome
-    // (`:12312`), as in the AddPasses order; the block keeps the vanilla
-    // Grass → Jungle → Mud Caves To Grass (`:12423` → `:12466` → `:12468`)
+    // The vanilla Grass slot (`WorldGen.cs:12465`): the M5-SEED-2 micro-seed
+    // bodies the C# runs there (`DoDigExtraHoles` `:12471`, `DoRoundLandMasses`
+    // `:12475`) plus the unconditional grass scatter (`:12477-12503`).
+    // pipeline-1563: Grass (`:12465`) now runs after Generate Ice Biome
+    // (`:12354`), as in the AddPasses order; the block keeps the vanilla
+    // Grass → Jungle → Mud Caves To Grass (`:12465` → `:12508` → `:12510`)
     // sequence so the clay/scatter tile-state consumer sees the ice shell.
     step!("micro grass", "Grass", step_micro_grass),
     step!("jungle", "Jungle", step_jungle),
@@ -1864,25 +1864,25 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
     // setup is flag-gated); the dualDungeons seed paints both spines here.
     step!("dither snake", "Dual Dungeons Dither Snake", step_dither_snake),
     step!("dungeon", "Dungeon", step_dungeon),
-    // The vanilla Dungeon tail (`WorldGen.cs:14867`): the Constant's
+    // The vanilla Dungeon tail (`WorldGen.cs:14937-14940`): the Constant's
     // horizontal two-row lava caver (`LavaLayerCaverer`, `:73950-74060`),
     // called from the Dungeon pass when the seed is on — M5-SEED-1.
     step!("constant lava layer", "", step_constant_lava_layer),
-    // The vanilla Mountain Caves slot (`WorldGen.cs:14873`): after Dungeon
-    // (`:14757`) and before Beaches (`:14888`) — W4-d102 pass 4. Own
+    // The vanilla Mountain Caves slot (`WorldGen.cs:14943`): after Dungeon
+    // (`:14827`) and before Beaches (`:14958`) — W4-d102 pass 4. Own
     // `pass_rng()` stream; a no-op until d101's Mount
     // Caves producer writes the mCave anchors.
     step!("mountain caves", "Mountain Caves", step_mountain_caves),
-    // The vanilla Beaches / Gems / Gravitating Sand slots (`WorldGen.cs:14888`,
-    // `:15050`, `:15138`): after Dungeon (`:14757`) and before Create Ocean
-    // Caves (`:15167`) — the M5-OCEAN phase-2 insertion. The C# order is
-    // Gems (`:15050`) BEFORE GravitatingSandCleanup (`:15138`, A6-6): the
-    // gem sand-edge slide (`:15114-15130`) moves the sand first, then the
-    // cleanup fills the falling-sand columns (`ResetToType`, `:15157`);
+    // The vanilla Beaches / Gems / Gravitating Sand slots (`WorldGen.cs:14958`,
+    // `:15120`, `:15209`): after Dungeon (`:14827`) and before Create Ocean
+    // Caves (`:15239`) — the M5-OCEAN phase-2 insertion. The C# order is
+    // Gems (`:15120`) BEFORE GravitatingSandCleanup (`:15209`, A6-6): the
+    // gem sand-edge slide (`:15184-15200`) moves the sand first, then the
+    // cleanup fills the falling-sand columns (`ResetToType`, `:15227`);
     // running Gems after the fill would move the freshly filled sand and
     // change the desert/ocean layout (the streams are isolated either way).
     step!("beaches", "Beaches", step_beaches),
-    // The vanilla Gems slot (`WorldGen.cs:15050`): own `pass_rng()`
+    // The vanilla Gems slot (`WorldGen.cs:15120`): own `pass_rng()`
     // stream.
     step!("gems", "Gems", step_gems),
     step!(
@@ -1891,29 +1891,29 @@ pub(crate) const EXECUTED_PIPELINE: &[Step] = &[
         step_gravitating_sand
     ),
     step!("ocean caves", "Create Ocean Caves", step_ocean_caves),
-    // The vanilla Shimmer slot (`WorldGen.cs:15195`): immediately after
-    // Create Ocean Caves (`:15167`), before Clean Up Dirt (`:15246`,
+    // The vanilla Shimmer slot (`WorldGen.cs:15267`): immediately after
+    // Create Ocean Caves (`:15239`), before Clean Up Dirt (`:15321`,
     // W4-g36 A2) — W4-g36 A1. Own `pass_rng()` stream; the
     // dualDungeons prune (`DUAL_DUNGEON_DISABLED_PASSES`) now finds a real
     // step to skip.
     step!("shimmer", "Shimmer", step_shimmer),
-    // The vanilla Clean Up Dirt slot (`WorldGen.cs:15246`): after Shimmer
-    // (`:15195`) and before Pyramids (`:15360`) — W4-d102 pass 7. Own
+    // The vanilla Clean Up Dirt slot (`WorldGen.cs:15321`): after Shimmer
+    // (`:15267`) and before Pyramids (`:15437`) — W4-d102 pass 7. Own
     // `pass_rng()` stream; the noSurface micro-seed arm
     // fills the top instead of scrubbing.
     step!("clean up dirt", "Clean Up Dirt", step_clean_up_dirt),
     // W4-g36 A2/A3 KEEP-ONE (matrix-88 §2.2/§2.3): Clean Up Dirt + Dirt Rock
     // Wall Runner are d102-owned (passes2.rs, unmerged at this gate) — g36's
     // micro_finish copies dropped; the slots re-land with d102.
-    // The vanilla Pyramids slot (`WorldGen.cs:15360`): after Create Ocean
-    // Caves (`:15167`) / Shimmer (`:15195`) / Clean Up Dirt (`:15246`,
-    // unported) and before Dirt Rock Wall Runner (`:15461`, unported) —
+    // The vanilla Pyramids slot (`WorldGen.cs:15437`): after Create Ocean
+    // Caves (`:15239`) / Shimmer (`:15267`) / Clean Up Dirt (`:15321`,
+    // unported) and before Dirt Rock Wall Runner (`:15547`, unported) —
     // the W4-c33 move (was after `wet jungle`). The pass reads only the
     // published pyr anchors + the sand columns, so the move is world-safe;
     // its own stream keeps every other step's ledger intact.
     step!("pyramids", "Pyramids", step_pyramids),
     // pipeline-1563 moved `fragile ice` (the C# `FragileIceOverIceBiomeWater`
-    // pass, `WorldGen.cs:16667`) out of this early slot to its AddPasses
+    // pass, `WorldGen.cs:16770`) out of this early slot to its AddPasses
     // position after `waterfalls` — it reads live liquid, so it must run
     // after Settle Liquids/Remove Water/Smooth World/Waterfalls.
     // (audit 4 c31184-c31189: the underground jungle trees / exposed gems /
@@ -6236,6 +6236,11 @@ fn do_extra_liquid_add_bubble_blocks(
     }
     let remix = opts.flags.contains(SF::REMIX);
     let (width, height) = (world.width, world.height);
+    // Sub-vanilla guard: the `Next(100, width - 100)` band inverts on a
+    // test-sized world — skip before any draw (the pass-guard convention).
+    if width <= 200 || height <= 200 {
+        return;
+    }
     // `:1647-1649`: save `Main.tileSolid[225]`, force it true around the
     // `QuickWater(-2)` calls (`World::tile_solid_225`, the live slot the remix
     // Spreading Grass arm clears); restored at `:1691`.
@@ -9559,7 +9564,7 @@ fn spawn_area_valid(world: &World, x: i32, y: i32, opts: &GenOptions) -> bool {
 /// liquid. The kill rides the gen-time KillTile path (`kill_tile_gen`) plus
 /// its `SquareTileFrame` tail, and the liquid drain ends with
 /// `SquareTileFrame` too (c31353-c31355).
-fn spawn_force_clear(world: &mut World, x: i32, y: i32) {
+fn spawn_force_clear(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
     for i in (x - 1)..(x + 2) {
         for j in (y - 3)..y {
             if !temple::in_world(world, i, j, 0) {
@@ -9580,7 +9585,7 @@ fn spawn_force_clear(world: &mut World, x: i32, y: i32) {
                 // (active/halfBrick/slope/paint/frameNumber/type + frames -1)
                 // and its `SquareTileFrame(i, j)` tail (`WorldGen.cs:64548`).
                 super::dungeon_room_content::kill_tile_gen(world, i, j);
-                track_square_tile_frame(world, i, j);
+                track_square_tile_frame(world, i, j, &mut rng.0);
             }
             if world.tiles[idx].liquid > 0 {
                 // `Player.cs:38278-38282`: `lava(false); liquid = 0;
@@ -9588,7 +9593,7 @@ fn spawn_force_clear(world: &mut World, x: i32, y: i32) {
                 let c = &mut world.tiles[idx];
                 c.liquid = 0;
                 c.clear_liquid_kind();
-                track_square_tile_frame(world, i, j);
+                track_square_tile_frame(world, i, j, &mut rng.0);
             }
         }
     }
@@ -9659,7 +9664,7 @@ fn pass_spawn_point(
         if !found {
             world.spawn_x = num3;
             world.spawn_y = num4;
-            spawn_force_clear(world, num3, num4);
+            spawn_force_clear(world, num3, num4, rng);
         }
     } else {
         // `:19689-19694`: the tenth-anniversary

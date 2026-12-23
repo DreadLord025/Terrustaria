@@ -639,19 +639,23 @@ impl ManageControlsState {
     /// `CheckRebindingProcessGamepad` (`:1610-1653`), so a keyboard key leaves
     /// its listener armed. The listening latch clears on acceptance, then
     /// `FixDerpedRebinds` (`:1698`) keeps MouseLeft/MouseRight/Inventory bound.
-    pub fn bind_key(&mut self, key: &str) {
+    /// Returns whether a keyboard/UI-mode listener accepted the key
+    /// (`CheckRebindingProcessKeyboard`'s `:1662`/`:1680` arms) — a
+    /// gamepad-mode listener returns `false` so the caller lets the key pass
+    /// through to the normal routes (c2045).
+    pub fn bind_key(&mut self, key: &str) -> bool {
         let Some((bind, mode)) = self.listening else {
-            return;
+            return false;
         };
         // `PlayerInput.cs:1662`/`:1680`: the keyboard path has no gamepad
         // branch — a gamepad-mode listener is not completed by a keyboard key
         // (`CheckRebindingProcessGamepad`, `:1610-1653`, owns those rows).
         if !matches!(mode, InputMode::Keyboard | InputMode::KeyboardUi) {
-            return;
+            return false;
         }
         self.listening = None;
         let Some(slot) = mode.slot() else {
-            return;
+            return false;
         };
         let cur = self.registry.current_mut();
         let list = cur.input_modes[slot]
@@ -664,6 +668,7 @@ impl ManageControlsState {
         }
         self.last_bound = Some((bind, mode));
         self.fix_derped_rebinds();
+        true
     }
 
     /// `CheckRebindingProcessKeyboard` writes the live

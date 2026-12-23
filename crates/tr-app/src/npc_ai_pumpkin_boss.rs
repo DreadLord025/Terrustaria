@@ -335,7 +335,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
             let num870 = num867 / (num868 * num868 + num869 * num869).sqrt();
             num868 *= num870;
             num869 *= num870;
-            // `:33083` — the textual-order draws: the SpeedX/SpeedY
+            // `:33405` — the textual-order draws: the SpeedX/SpeedY
             // jitters, THEN the kind pick (`Type:` sits last in the call).
             let sx = num868 * (1.0 + rng.next_range(-30, 31) as f32 * 0.01);
             let sy = num869 * (1.0 + rng.next_range(-30, 31) as f32 * 0.01);
@@ -343,24 +343,24 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
             npc.wants_hostile_shot.push((kind, ox, oy, sx, sy, 40));
         }
     }
-    // `:33087-33104` — the one-time init: retarget, arm the hover state
+    // `:33409-33426` — the one-time init: retarget, arm the hover state
     // and spawn the two blades. W4-c6 style-59 wiring: the pair spawn
     // rides the sim's `wants_blade_pair` drain (the pool grows there —
     // the ForceBubble request's shape); the two `NewNPC` calls draw no
     // `Main.rand` outside the `getGoodWorld` variant roll
-    // (`NPC.cs:80752`, constants-off), so the stream is untouched.
+    // (`NPC.cs:81731`, constants-off), so the stream is untouched.
     if npc.ai[0] == 0.0 {
         target_closest(npc, world, player, 58);
         npc.ai[0] = 1.0;
         npc.net_update = true;
         npc.wants_blade_pair = true;
     }
-    // `:33105-33117` — the dead/far retarget: beyond 2000 px on either
+    // `:33427-33439` — the dead/far retarget: beyond 2000 px on either
     // axis (or a dead target) the boss gives up and flees.
     if player.dead || (npc.x - player.x).abs() > 2000.0 || (npc.y - player.y).abs() > 2000.0 {
         target_closest(npc, world, player, 58);
         (pcx, pcy) = player.center();
-        // The C# re-reads `player13` here (`:33108`); `Top.Y` rides the
+        // The C# re-reads `player13` here (`:33430`); `Top.Y` rides the
         // lob arm, which already ran this tick — the re-read is kept for
         // the 1:1 shape.
         #[allow(unused_assignments)]
@@ -375,11 +375,11 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
         }
     }
     if world.day_time {
-        // `:33118-33122` — dawn: the fall and the horizontal decay.
+        // `:33440-33444` — dawn: the fall and the horizontal decay.
         npc.vy += 0.3;
         npc.vx *= 0.9;
     } else if npc.ai[1] == 0.0 {
-        // `:33123-33169` — the hover: 300 ticks, then the mode-1 scythe
+        // `:33445-33491` — the hover: 300 ticks, then the mode-1 scythe
         // charge (or the hover restarts). The aim hovers 200 px above the
         // player's centre; `num875` (6, or 8/10/12 by distance in mode 1)
         // rides the `/15` lerp.
@@ -394,7 +394,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
                 npc.ai[2] = 0.0;
                 target_closest(npc, world, player, 58);
                 (pcx, pcy) = player.center();
-                // `:33139` — the same kept `player13` re-read.
+                // `:33461` — the same kept `player13` re-read.
                 #[allow(unused_assignments)]
                 {
                     ptop = player.y;
@@ -421,7 +421,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
             npc.vy = (npc.vy * 14.0 + num873 * num874) / 15.0;
         }
     } else if npc.ai[1] == 1.0 {
-        // `:33170-33185` — the scythe charge: 600 ticks (or the mode
+        // `:33492-33508` — the scythe charge: 600 ticks (or the mode
         // leaves 1), the 16-speed aim on the `/50` lerp.
         npc.ai[2] += 1.0;
         if npc.ai[2] >= 600.0 || npc.ai[3] != 1.0 {
@@ -435,7 +435,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
         npc.vx = (npc.vx * 49.0 + num876 * num878) / 50.0;
         npc.vy = (npc.vy * 49.0 + num877 * num878) / 50.0;
     } else if npc.ai[1] == 2.0 {
-        // `:33186-33195` — the flee: the slow sink, the 0.95 decays and
+        // `:33509-33518` — the flee: the slow sink, the 0.95 decays and
         // the 500-tick despawn window.
         npc.vy += 0.1;
         if npc.vy < 0.0 {
@@ -444,7 +444,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
         npc.vx *= 0.95;
         npc.encourage_despawn(500);
     }
-    // `:33196` — the velocity tilt.
+    // `:33519` — the velocity tilt.
     npc.rotation = npc.vx * -0.02;
     // `NPC.cs:91735-91741` — the same shared noTileCollide tail (the `old_*`
     // stamp, the raw add and the wet-perishable buff strip).
@@ -503,7 +503,7 @@ mod tests {
         n
     }
 
-    /// `:32792-32816` — the idle counts 300 ticks at full hp and then
+    /// `:33084-33108` — the idle counts 300 ticks at full hp and then
     /// draws exactly ONE `Next(1, 3)` on the caller's stream (witness
     /// replay: the stream after the machine equals a fresh stream with
     /// the one hand-replayed draw).
@@ -532,7 +532,7 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `:32795-32812` — under 25% hp the counter runs triple-time (100
+    /// `:33087-33105` — under 25% hp the counter runs triple-time (100
     /// ticks reach 300) and the pick comes from `Next(3, 5)`.
     #[test]
     fn s1_f_13b2_wood_low_hp_triples_the_idle_and_picks_3_or_4() {
@@ -551,7 +551,7 @@ mod tests {
         assert_eq!(rng, witness, "one Next(3,5) draw, nothing else");
     }
 
-    /// `:32846-32865` — the stomp fires the flaming wood (325, 50 dmg)
+    /// `:33144-33167` — the stomp fires the flaming wood (325, 50 dmg)
     /// every 15 ticks from centre+30, aimed at the player's TOP-centre at
     /// speed 10 with the ±20×0.01 jitters — two witnessed draws per shot,
     /// in the C#'s SpeedX-then-SpeedY order.
@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(rng, witness, "exactly the two jitter draws");
     }
 
-    /// `:32860-32864` — the stomp ends at 120 ticks.
+    /// `:33162-33166` — the stomp ends at 120 ticks.
     #[test]
     fn s1_f_13b2_wood_stomp_ends_at_120() {
         let w = ground_air();

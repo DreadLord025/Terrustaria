@@ -3873,6 +3873,9 @@ impl App {
                 self.npc_chat_text.clear();
                 crate::chest::play_menu_sound(self, 12);
                 self.crafting_open = true; // `InGuideCraftMenu` + `NewCraftingUI.Open`
+                // `NewCraftingUI.Open` (`NewCraftingUI.cs:893`) arms the
+                // craft-click lock (`:43399`'s `flag3`).
+                self.prevent_craft_click = true;
             }
             // `TinkererReforge.Interact` (`Main.cs:41090-41097`).
             ui::npc_chat::NpcChatInteraction::TinkererReforge => {
@@ -3951,225 +3954,32 @@ impl App {
     pub(crate) fn handle_bestiary_clicks(&mut self) {
         let left = self.ui_left_press;
         let right = self.ui_right_press;
-        if !left && !right {
-            return;
-        }
         if self.bestiary_open {
             let (sw, sh) = self.hud_screen_size();
             let screen = Vec2::new(sw, sh);
             let mouse = self.hud_pointer();
-            // The search box's right-click (`SearchBox_OnRightClick:230-237`):
-            // clear (forced) + start taking input.
             let bar = ui::bestiary_screen::search_bar_rect(screen);
             let (button, box_rect, cancel) = ui::bestiary_screen::search_pieces(bar);
-            if right && crate::ui::in_rect(mouse, box_rect) {
-                // `SetContents(null, forced)` -> `UpdateSearchContents` with
-                // the `:83` display trim (`box_rect` = the inner bar's rect,
-                // text at its left edge, padding 0; see `bestiary_search_geom`).
-                let renderer = self.renderer.as_ref();
-                let lookups = &self.lookups;
-                let search = &mut self.bestiary_ui.search;
-                search.right_click_trimmed(box_rect, box_rect[0], 0, |t| {
-                    Self::bestiary_search_measure(renderer, lookups, t)
-                });
-                self.bestiary_ui.on_search_changed("", &self.bestiary, screen);
-                self.deselect_bestiary_entry();
-                self.ui_right_press = false;
-            }
-            // `Update`'s outside-click close (`:239-246`): a left/right
-            // press with no bar child hovered ends the input latch.
+            // `UIWrappedSearchBar.Update` (`:240-247`): while writing, a HELD
+            // left/right button with no bar child hovered ends the input latch
+            // — `Main.mouseLeft || Main.mouseRight` every frame, not the
+            // press edge (c0599).
             let any_child = crate::ui::in_rect(mouse, button)
                 || crate::ui::in_rect(mouse, box_rect)
                 || crate::ui::in_rect(mouse, cancel);
             self.bestiary_ui
                 .search
-                .update_outside_click(left, right, any_child);
-            if !left {
-                return;
-            }
-            // The Back panel closes the screen (`MakeExitButton` ->
-            // `Click_GoBack:381-392`, sound 11). `IngameFancyUI.Close`
-            // (`IngameFancyUI.cs:162-184`) re-opens the inventory in-world.
-            if ui::bestiary::back_hit(screen, mouse) {
-                self.audio.play_menu("Menu_Close"); // `SoundEngine.PlaySound(11)`
-                self.bestiary_open = false;
-                self.deselect_bestiary_entry();
-                if self.menu.is_none() && self.front.is_none() {
-                    self.inventory_open = true; // `IngameFancyUI.cs:181-184`
-                }
-                self.ui_left_press = false;
-                return;
-            }
-            // The option grid overlays the space: its buttons take the
-            // click first; a click on the panel itself closes it
-            // (`Click_CloseSortingGrid`/`Click_CloseFilteringGrid:418-452`).
-            match self.bestiary_ui.options {
-                ui::bestiary_screen::OptionsGrid::Sorting => {
-                    if let Some(step) = ui::bestiary_screen::sort_step_at(screen, mouse) {
-                        self.audio.play_menu("Menu_Tick"); // `GroupOptionButton.LeftMouseDown:255`
-                        self.bestiary_ui.click_sort_option(step as i32, &self.bestiary, screen);
-                        self.deselect_bestiary_entry(); // `UpdateBestiaryContents` deselects
-                        self.ui_left_press = false;
-                        return;
-                    }
-                    // A press on the container's padding targets the container
-                    // (no handler): nothing happens, and the card underneath is
-                    // unreachable (K6-6).
-                    if ui::bestiary_screen::options_container_hit(screen, mouse, self.bestiary_ui.options) {
-                        self.ui_left_press = false;
-                        return;
-                    }
-                    // Anywhere else in the bestiary space (a card included)
-                    // targets the full-space grid panel → close.
-                    if ui::bestiary_screen::options_panel_hit(screen, mouse, self.bestiary_ui.options) {
-                        self.bestiary_ui.close_options_on_panel_click(&self.bestiary, screen);
-                        self.deselect_bestiary_entry();
-                        self.ui_left_press = false;
-                        return;
-                    }
-                }
-                ui::bestiary_screen::OptionsGrid::Filtering => {
-                    if let Some(i) =
-                        ui::bestiary_screen::filter_at_cursor_cached(screen, mouse, &self.bestiary_ui)
-                    {
-                        self.audio.play_menu("Menu_Tick");
-                        self.bestiary_ui.click_filter_option(i, &self.bestiary, screen);
-                        self.deselect_bestiary_entry();
-                        self.ui_left_press = false;
-                        return;
-                    }
-                    if ui::bestiary_screen::options_container_hit(screen, mouse, self.bestiary_ui.options) {
-                        self.ui_left_press = false;
-                        return;
-                    }
-                    if ui::bestiary_screen::options_panel_hit(screen, mouse, self.bestiary_ui.options) {
-                        self.bestiary_ui.close_options_on_panel_click(&self.bestiary, screen);
-                        self.deselect_bestiary_entry();
-                        self.ui_left_press = false;
-                        return;
-                    }
-                }
-                ui::bestiary_screen::OptionsGrid::None => {}
-            }
-            // The top strip's controls (`AddBackAndForwardButtons` /
-            // `AddSortAndFilterButtons`).
-            let (back, forward) = ui::bestiary_screen::page_buttons_rects(screen);
-            if crate::ui::in_rect(mouse, back) {
-                // `OffsetLibraryByPages` -> `OffsetLibrary`
-                // (`UIBestiaryEntryGrid.cs:105-116`) calls only the grid's own
-                // `FillBestiarySpaceWithEntries` (`:37-71`), never
-                // `UIBestiaryTest.DeselectEntryButton` (`UIBestiaryTest.cs:338-346`,
-                // reached from Recalculate/UpdateBestiaryContents only) — a page
-                // turn keeps the selected entry and the info-page scroll.
-                self.bestiary_ui.page(-1, screen);
-                self.ui_left_press = false;
-                return;
-            }
-            if crate::ui::in_rect(mouse, forward) {
-                self.bestiary_ui.page(1, screen);
-                self.ui_left_press = false;
-                return;
-            }
-            // The wrapped search bar (`UIWrappedSearchBar.cs:106`/`:135-136`/
-            // `:149`): the magnifier/box toggle the input latch, the cancel
-            // clears (sound 11) or ticks (sound 12). The pieces were
-            // resolved above (the right-click arm). The bar appends AFTER
-            // the sort/filter buttons (`BuildPage:102-112` then `:147`), so
-            // it takes the overlapping magnifier column first.
-            if crate::ui::in_rect(mouse, cancel) {
-                // `SetContents(null, forced)` through the inner `:83` trim.
-                let sound = {
-                    let renderer = self.renderer.as_ref();
-                    let lookups = &self.lookups;
-                    let search = &mut self.bestiary_ui.search;
-                    search.cancel_click_trimmed(box_rect, box_rect[0], 0, |t| {
-                        Self::bestiary_search_measure(renderer, lookups, t)
-                    })
-                };
-                if sound == 11 {
-                    // `searchCancelButton_OnClick` (`UIWrappedSearchBar.cs:154-165`):
-                    // HasContents -> SetContents(null, forced) -> sound 11 ->
-                    // OnSearchContentsChanged -> UpdateBestiaryContents ->
-                    // DeselectEntryButton.
-                    self.audio.play_menu("Menu_Close");
-                    let contents = self.bestiary_ui.search.search_string.clone();
-                    self.bestiary_ui.on_search_changed(&contents, &self.bestiary, screen);
-                    self.deselect_bestiary_entry();
-                } else {
-                    // Empty/whitespace contents: only `SoundEngine.PlaySound(12)`;
-                    // no SetContents, so no rebuild and no deselect.
-                    self.audio.play_menu("Menu_Tick");
-                }
-                self.ui_left_press = false;
-                return;
-            }
-            if crate::ui::in_rect(mouse, button) || crate::ui::in_rect(mouse, box_rect) {
-                // `Click_SearchArea:222-228`: the target's parent is the box
-                // for the cancel button (handled above) — the magnifier and
-                // the panel itself toggle.
-                self.bestiary_ui.search.search_area_click(false);
-                self.ui_left_press = false;
-                return;
-            }
-            let (sort_btn, filter_btn) = ui::bestiary_screen::sort_filter_buttons_rects(screen);
-            if crate::ui::in_rect(mouse, sort_btn) {
-                // `OpenOrCloseSortingOptions:394-404` closes an attached grid
-                // through `CloseSortingGrid:458-462`, i.e.
-                // `UpdateBestiaryContents:436-448` -> `FillBestiarySpaceWithEntries`
-                // -> `DeselectEntryButton:342`/`:496-499`. The caller owns the
-                // deselect (`bestiary_screen.rs:112-115`).
-                let closing = self.bestiary_ui.options == ui::bestiary_screen::OptionsGrid::Sorting;
-                self.bestiary_ui.toggle_sorting(&self.bestiary, screen);
-                if closing {
-                    // Same emptied-list clamp as the page arms above
-                    // (`UIList.DrawSelf` -> `SetView`, `UIScrollbar.cs:72-78`).
-                    self.deselect_bestiary_entry();
-                }
-                self.ui_left_press = false;
-                return;
-            }
-            if crate::ui::in_rect(mouse, filter_btn) {
-                // `OpenOrCloseFilteringGrid:406-416` -> `CloseFilteringGrid:430-434`
-                // -> `UpdateBestiaryContents` -> `DeselectEntryButton:342`.
-                let closing =
-                    self.bestiary_ui.options == ui::bestiary_screen::OptionsGrid::Filtering;
-                self.bestiary_ui.toggle_filtering(&self.bestiary, screen);
-                if closing {
-                    self.deselect_bestiary_entry();
-                }
-                self.ui_left_press = false;
-                return;
-            }
-            // The info-page scrollbar's thumb (`UIScrollbar.LeftMouseDown`,
-            // `UIScrollbar.cs:126-143`): a grab/jump on the bar takes the
-            // press before the grid cards (the bar rides over the info
-            // page's reserved column). W4-e23 remainder.
-            if self.bestiary_info_scrollbar_press(screen, mouse) {
-                self.ui_left_press = false;
-                return;
-            }
-            // A card opens its info page (`Click_SelectEntryButton:473-490`).
-            if let Some(idx) = ui::bestiary::grid_slot_at(screen, mouse)
-                .and_then(|slot| self.bestiary_ui.entry_at_slot(slot))
-            {
-                // `FillInfoForEntry` clears/refills the list and `Recalculate`
-                // only CLAMPS the existing `_viewPosition` (`UIBestiaryEntryInfoPage.
-                // cs:111-119`, `UIScrollbar.cs:72-78`): the scroll survives a
-                // selection change (K6-8). Clamp the stored value the way
-                // `SetView` writes it back.
-                self.bestiary_selected = Some(idx);
-                let content_h = self.bestiary_info_content_height(screen);
-                let page = ui::bestiary::info_page_rect(&ui::bestiary::panel_rect(screen));
-                let view_h = ui::bestiary::info_page_view_height(page);
-                let (_, clamped) =
-                    ui::bestiary::info_page_set_view(view_h, content_h, self.bestiary_ui.info_scroll);
-                self.bestiary_ui.info_scroll = clamped;
-                self.ui_left_press = false;
-                return;
-            }
+                .update_outside_click(self.mine_down, self.place_down, any_child);
+            // `UserInterface.HandleClick` (`UserInterface.cs:232-258`): the
+            // press latches `LastDown`; the release fires the element's
+            // `OnLeftClick`/`OnRightClick` only while the pointer is still
+            // over it (c0597/c0598). The Back panel's `OnLeftMouseDown`
+            // (`UIBestiaryTest.cs:380`) and the scrollbar's `LeftMouseDown`
+            // still act on the press.
+            self.bestiary_buttons_click_pass(screen, mouse, left, right);
             return;
         }
-        if !left {
+
             // The closed-screen arms below are left-click only. While a fancy
             // overlay is open the right press is still swallowed:
             // `DrawInterface_12_IngameFancyUI` returns false for every
@@ -4413,11 +4223,45 @@ impl App {
     /// documented stand-in for the inline `UISearchBar` typing). Consumes
     /// the press while the overlay is open.
     pub(crate) fn handle_debug_commands_clicks(&mut self) {
-        if !self.ui_left_press || !self.debug_commands_open {
+        if !self.debug_commands_open || (!self.ui_left_press && !self.ui_right_press) {
             return;
         }
         let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
+        if self.ui_right_press {
+            // `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`): the
+            // box panel's right click clears the query (forced `SetContents`
+            // -> list rebuild + view clamp) and starts text input when idle
+            // (`ToggleTakingText` — the port's keyboard request). No sound.
+            if ui::debug_commands::search_box_hit(screen, self.hud_pointer()) {
+                self.debug_commands_search.clear();
+                let rows = ui::debug_commands::visible_commands(&self.debug_commands_search);
+                self.debug_commands_scroll = ui::debug_commands::clamp_view(
+                    self.debug_commands_scroll,
+                    rows.len(),
+                    screen,
+                );
+                self.open_keyboard_with_tail(
+                    ui::keyboard::Request {
+                        label: crate::lang::text("UI.PlayerNameSlot"),
+                        initial: String::new(),
+                        allow_empty: true,
+                        max_length: 50,
+                        context: ui::keyboard::Context::Text,
+                    },
+                    None,
+                    crate::app::flow::KeyboardTail::DebugCommandSearch,
+                );
+            }
+            // The open overlay is an `IngameFancyUI` state: its layer stops
+            // the interface (`IngameFancyUI.cs:190-229`), so the press never
+            // reaches the chest/inventory handlers wherever it landed.
+            self.ui_right_press = false;
+            return;
+        }
+        if !self.ui_left_press {
+            return;
+        }
         let rows = ui::debug_commands::visible_commands(&self.debug_commands_search);
         let click = ui::debug_commands::click_at(
             screen,
@@ -4617,11 +4461,40 @@ impl App {
     /// (`UIDebugLoadoutItem.LeftClick`, `:143-148`), the search box opens
     /// the keyboard.
     pub(crate) fn handle_debug_loadouts_clicks(&mut self) {
-        if !self.ui_left_press || !self.debug_loadouts_open {
+        if !self.debug_loadouts_open || (!self.ui_left_press && !self.ui_right_press) {
             return;
         }
         let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
+        if self.ui_right_press {
+            // `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`): the
+            // box panel's right click clears the query (forced `SetContents`
+            // -> `set_debug_loadouts_search` rebuild + view clamp) and starts
+            // text input when idle (`ToggleTakingText` — the port's keyboard
+            // request). No sound.
+            if ui::debug_loadouts::search_box_hit(screen, self.hud_pointer()) {
+                self.set_debug_loadouts_search(String::new());
+                self.open_keyboard_with_tail(
+                    ui::keyboard::Request {
+                        label: crate::lang::text("UI.PlayerNameSlot"),
+                        initial: String::new(),
+                        allow_empty: true,
+                        max_length: 50,
+                        context: ui::keyboard::Context::Text,
+                    },
+                    None,
+                    crate::app::flow::KeyboardTail::DebugLoadoutSearch,
+                );
+            }
+            // The open overlay is an `IngameFancyUI` state: its layer stops
+            // the interface (`IngameFancyUI.cs:190-229`), so the press never
+            // reaches the chest/inventory handlers wherever it landed.
+            self.ui_right_press = false;
+            return;
+        }
+        if !self.ui_left_press {
+            return;
+        }
         let rows =
             ui::debug_loadouts::visible_loadouts(&self.debug_loadouts, &self.debug_loadouts_search);
         let click = ui::debug_loadouts::click_at(
@@ -8750,6 +8623,33 @@ impl App {
             let favs = self.favorite_slots.clone();
             move |i: usize| favs.contains(&i)
         };
+        let (vault_enabled, center) = self.player.as_ref().map_or((false, (0.0, 0.0)), |p| {
+            (p.void_vault_enabled, p.center())
+        });
+        let show_item_text = self.settings.pickup_text;
+        let bottom_world = self.world.height as f32 * tr_core::TILE_PX;
+        // The overflow's `GetItem` fills chime on the bare `Main.rand` stand-in
+        // (the click handlers run outside every swap), then the vault fills
+        // (`void_vault_take`) and the world drops below share the stream.
+        let mut rng = std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
+        let mut on_fill = |kind: u16, moved: u32, to_vault: bool| {
+            crate::world_sim::items::spawn_pickup_popup(
+                &mut self.popup_texts,
+                &self.lookups,
+                show_item_text,
+                bottom_world,
+                if to_vault {
+                    crate::popup_text::Context::ItemPickupToVoidContainer
+                } else {
+                    crate::popup_text::Context::RegularItemPickup
+                },
+                kind,
+                0,
+                moved,
+                [center.0, center.1],
+            );
+        };
+        let bank4 = self.player.as_mut().map(|p| &mut p.banks[3]);
         let (overflow, glow, coin_cleared) = crate::item_sorting::sort_inventory(
             &mut self.inventory,
             &mut self.equip.coins,
@@ -8757,6 +8657,12 @@ impl App {
             &fav,
             has_coin_gun,
             mult,
+            bank4,
+            vault_enabled,
+            &mut self.audio,
+            &mut rng,
+            Some(&mut self.favorite_slots),
+            &mut on_fill,
         );
         // `ItemSorting.cs:1753`: the `TurnToAir` clear also took every cleared
         // coin slot's `favorited` bit (`Item.cs:42080`, `:41237`), so drop
@@ -8771,14 +8677,12 @@ impl App {
         for (slot, hue) in glow {
             self.slot_glow.set_glow(slot, hue, false);
         }
-        // The coin-overflow tail (`SortCoins`, `:1811-1817`): the remainder is
-        // already a `QuickSpawnItem` → `GetOrDropItem` → `GetItem` result that
-        // `sort_inventory` re-deposits before the grid sort; whatever is left
-        // THERE is `GetOrDropItem`'s `RequestNewItem` world drop (`Player.cs:
+        // The coin-overflow tail (`SortCoins`, `:1811-1817`): `sort_inventory`
+        // already re-deposited what fits and offered the rest to the void
+        // vault (`Player.cs:39784-39787`); whatever is left THERE is
+        // `GetOrDropItem`'s `RequestNewItem` world drop (`Player.cs:
         // 7180-7186`) — no second pickup attempt (a09-IS04-3).
         if !overflow.is_empty() {
-            let center = self.player.as_ref().map(|p| p.center()).unwrap_or((0.0, 0.0));
-            let mut rng = std::mem::replace(self.rngs.global(), tr_core::UnifiedRandom::default());
             for (kind, left) in overflow {
                 crate::world_sim::items::spawn_item_drop_px(
                     &mut self.items,
@@ -8788,8 +8692,8 @@ impl App {
                     glam::Vec2::new(center.0, center.1),
                 );
             }
-            *self.rngs.global() = rng;
         }
+        *self.rngs.global() = rng;
         self.audio.play_menu("Menu_Tick"); // `PlaySound(12)` (`:42985`)
     }
 
@@ -10933,7 +10837,7 @@ mod tests {
         let mut m = crate::menu::Menu::new(app.settings.clone(), "T".into());
         m.page = crate::menu::Page::JoinPassword;
         m.connecting = true;
-        m.hover = Some(0);
+        m.hover = Some(1); // the Cancel row (`selectedMenu == 1`, `Main.cs:49961`)
         app.menu = Some(m);
         app.join_target = Some(("127.0.0.1:7777".into(), String::new()));
         let action = app.menu.as_mut().unwrap().click();

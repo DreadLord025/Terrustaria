@@ -164,8 +164,9 @@ fn draw_back_gore() -> bool {
     DRAW_BACK_GORE.load(Ordering::Relaxed)
 }
 
-/// Write the latch (`:21876`/`:21885` set it, `:63421` clears it).
-fn set_draw_back_gore(on: bool) {
+/// Write the latch (`:21876`/`:21885` set it, `:63421` clears it, the
+/// capture arm re-latches `drawBackGore = true` at `Main.cs:58552`).
+pub(crate) fn set_draw_back_gore(on: bool) {
     DRAW_BACK_GORE.store(on, Ordering::Relaxed);
 }
 

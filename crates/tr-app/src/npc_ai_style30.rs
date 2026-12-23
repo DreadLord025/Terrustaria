@@ -41,7 +41,8 @@
 //! `timeLeft` list rides [`Npc::twin_time_lefts`], stamped by the sim's
 //! pre-pass (`world_sim/npcs.rs`, the Plantera hook-anchor precedent) —
 //! the twin-despawn coupling is live for the Retinazer; the Spazmatism's
-//! style-31 dispatch still passes `CLASSIC_SOLO` (its own follow-up).
+//! style-31 dispatch feeds the same live env (twins/expert/getGood/queen)
+//! and only its kind fallback uses `CLASSIC_SOLO`.
 //!
 //! The machine: the invalid-target retarget (`:26407-26410`), the
 //! bottom-anchored aim `num397` with the ±6.283 wrap and the **0.1**

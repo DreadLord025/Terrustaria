@@ -260,6 +260,19 @@ pub fn click_at(screen: Vec2, mouse: Vec2, scroll: f32, rows: &[usize]) -> Click
     Click::None
 }
 
+/// `UIWrappedSearchBar.SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`):
+/// only the box panel (`_searchBoxPanel`, `:111-117`) subscribes
+/// `OnRightClick` — it spans the search bar minus the magnifier button column
+/// (`Width = -buttonW - 3`, HAlign 1); the magnifier has no right handler
+/// (`:103-110`).
+pub fn search_box_hit(screen: Vec2, mouse: Vec2) -> bool {
+    let panel = panel_rect(&container_rect(screen));
+    let search = search_rect(&panel);
+    let box_x = search[0] + SEARCH_BUTTON_W + 3.0;
+    let box_w = search[2] - SEARCH_BUTTON_W - 3.0;
+    in_rect(mouse, [box_x, search[1], box_w, search[3]])
+}
+
 /// The wheel target: the list rect only. The attached `UIScrollbar` is a
 /// sibling of the list on the panel (`UIDebugLoadoutsList.cs:57-61,78-83`)
 /// with no `ScrollWheel` override (`UIScrollbar.cs:103-151` overrides only

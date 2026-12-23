@@ -1365,7 +1365,7 @@ fn kill_tile_cascading(
     } else if td::SET_TRUNCATES_WALLS.has(kind) {
         // `:64542-64545` — `else if (TileID.Sets.TruncatesWalls[tile.type])
         // SquareWallFrame(i, j);` on Glass 54 / Confetti 328 / SnowFallBlock
-        // 459 / WaterBlock 748. `SquareWallFrame` (`:80198-80209`) is nine
+        // 459 / WaterBlock 748. `SquareWallFrame` (`:81707-81718`) is nine
         // `Framing.WallFrame` calls, i.e. the radius-1 wall pass with the
         // centre reset roll (`resetFrame: true` default).
         let _ = crate::framing::reframe_walls_area(world, x, y, 1, true);

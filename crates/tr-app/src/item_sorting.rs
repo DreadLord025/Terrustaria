@@ -1020,7 +1020,7 @@ fn layer_of_table() -> &'static [u8; ITEM_COUNT] {
 /// `ItemID.Sets.Deprecated` (`ItemID.cs:1098`): `Item.SetDefaults` ends with
 /// `TurnToAir()` for these ids (`Item.cs:41112-41115`), so the whitelist
 /// sweep sees type 0 instead of the row.
-const DEPRECATED_ITEMS: &[u16] = &[
+pub(crate) const DEPRECATED_ITEMS: &[u16] = &[
     2772, 2773, 2775, 2777, 2778, 2780, 2782, 2783, 2785, 2881, 3462, 3463, 3465, 3847, 3848, 3849,
     3850, 3851, 3861, 3862, 3978, 4010, 4058, 4722, 6143, 6160, 6170, 6171,
 ];
@@ -1590,7 +1590,7 @@ fn refill_item_stack(inv: &mut InvView<'_>, target: usize, start: usize, end: us
     }
 }
 
-/// `ItemSorting.TrySlidingUp` (`ItemSorting.cs:1913-1923`): swap the slot into
+/// `ItemSorting.TrySlidingUp` (`ItemSorting.cs:1854-1864`): swap the slot into
 /// the first air slot at or above `minimum`.
 fn try_sliding_up(inv: &mut InvView<'_>, slot: usize, minimum: usize) {
     for i in minimum..slot {
@@ -1601,7 +1601,7 @@ fn try_sliding_up(inv: &mut InvView<'_>, slot: usize, minimum: usize) {
     }
 }
 
-/// `ItemSorting.ClearAmmoSlotSpaces` (`ItemSorting.cs:1750-1768`): top up each
+/// `ItemSorting.ClearAmmoSlotSpaces` (`ItemSorting.cs:1694-1713`): top up each
 /// partial ammo stack from the rows below it (a favorited stack only from the
 /// other ammo rows), then slide every non-favorited ammo stack up.
 fn clear_ammo_slot_spaces(inv: &mut InvView<'_>, fav: &dyn Fn(usize) -> bool) {
@@ -1926,6 +1926,35 @@ mod tests {
         }
     }
 
+    /// c5904/c5905/c5899 — the empty-slot fill mirrors
+    /// `GetItem_FillEmptyInventorySlot`'s `inventory[i].type != 0` gate
+    /// (`Player.cs:39943`): a phantom slot (kind > 0, count == 0) is NOT
+    /// overwritten. The `GetItem` vault tail (`Player.cs:39784-39787`) then
+    /// stores the remainder in `bank4` (`void_vault_take`) when enabled.
+    #[test]
+    fn coin_overflow_skips_phantoms_and_uses_the_void_vault_tail() {
+        let mut grid = [slot(2, 999); crate::item::INV];
+        let mut coins = [slot(2, 999); crate::inv::COINS];
+        let mut ammo = [EMPTY_SLOT; crate::inv::AMMO];
+        grid[20] = slot(3, 0); // phantom: occupied for C# (`type != 0`)
+        let mut vault = [EMPTY_SLOT; crate::bank::BANK_SLOTS];
+        let mut audio = crate::audio::Audio::default();
+        let mut rng = tr_core::UnifiedRandom::default();
+        let mut fills: Vec<(u16, u32, bool)> = Vec::new();
+        let mut on_fill = |kind: u16, moved: u32, to_vault: bool| fills.push((kind, moved, to_vault));
+        {
+            let mut inv = InvView { grid: &mut grid, coins: &mut coins, ammo: &mut ammo };
+            let left = deposit_coin_overflow(
+                &mut inv, 71, 5, Some(&mut vault), true, &mut audio, &mut rng, None, &mut on_fill,
+            );
+            assert_eq!(left, 0, "the vault swallowed the remainder");
+            assert_eq!(*inv.get(20), slot(3, 0), "the phantom slot stayed occupied");
+        }
+        assert_eq!(vault[0].kind, 71);
+        assert_eq!(vault[0].count, 5, "bank4 took the coin remainder");
+        assert_eq!(fills, vec![(71, 5, true)], "one vault fill reported");
+    }
+
     /// `cmp_name`'s `OrdinalIgnoreCase` fold (`ItemSorting.cs:1068`): UTF-16
     /// code-unit ordinal compare over invariant simple upper-casing, not
     /// ASCII-only. Cyrillic `ё` (U+0451) folds to `Ё` (U+0401), so it sorts
@@ -1966,7 +1995,7 @@ mod tests {
     }
 
     /// `SortCoins` bails when the occupied coin slots are fewer than the
-    /// needed stacks (`:1804-1807`).
+    /// needed stacks (`:1745-1748`).
     #[test]
     fn w4_g21_sort_coins_bails_when_too_few_slots() {
         let mut grid = [EMPTY_SLOT; crate::item::INV];
@@ -2096,7 +2125,7 @@ mod tests {
         assert!(is_empty(&inv[2]));
     }
 
-    /// W4-g56 — the Sort-feedback glow (`ItemSorting.cs:1579-1593`): with
+    /// W4-g56 — the Sort-feedback glow (`ItemSorting.cs:1523-1540`): with
     /// `with_feedback` true the write-back emits one `(slot, hue)` pair per
     /// written slot, the hue ramping by layer band (`num3 = 1/counts.Count`,
     /// `num4 = num3/2`, `+num3` per exhausted band). Two layers (melee weapon +

@@ -2382,6 +2382,7 @@ mod tests {
                 age_ticks: 0,
                 item_frame_counter: 0,
                 instanced: false,
+                inner: crate::item::ItemInner::default(),
             });
         }
         trip_and_tick(&mut app);

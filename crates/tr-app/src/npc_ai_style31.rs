@@ -57,41 +57,42 @@
 //!   raise only run on an ACTIVE timer (>= 0).
 //! - `Main.netMode != 1` is constant-true (the port is single-player,
 //!   netMode 0): the shot blocks and the discourage loop always run.
-//! - The dust VISUALS are W4-e2's second batch (sites 27076/27369/
-//!   27374): the gate drip, the 20-dust hand-off burst and the per-tick
+//! - The dust VISUALS are W4-e2's second batch (sites 27266/27563/
+//!   27568): the gate drip, the 20-dust hand-off burst and the per-tick
 //!   spin dust spawn through the live `DustPool` (`npc_dust.rs`'s
 //!   shared twins' emitters) on the same stream, argument draws first.
-//!   The gore bodies (144/7/6) stay W4-d55's — their six argument pairs
-//!   are consumed here in order. The spin hand-off's sounds are queued
+//!   The gore bodies (144/7/6) spawn through `GorePool::new_gore`; their
+//!   argument pairs plus the `Gore.cs:1401-1402` velocity kicks are
+//!   consumed here in order. The spin hand-off's sounds are queued
 //!   (`NpcHit(1)` at `:27554`, `Roar(0)` at `:27565`) and so is the
 //!   phase-3 dash's `Roar(0)` (`:27761`); the flamethrower's Item34 loop
 //!   (`:27687`) queues its play (S1-E-21g).
 //! - `reflectsProjectiles = false` (`:27291`) / `= true` under the
-//!   Mech Queen (`:27524`): the port has `Npc::reflects_projectiles`,
-//!   but this arm does not write it yet (documented residual — the
-//!   style-32 arm clears it every tick).
+//!   Mech Queen (`:27524`): the port writes `Npc::reflects_projectiles`
+//!   every tick (the reset before the day gate, the arming inside the
+//!   spin under the queen).
 //! - `HitSound = SoundID.NPCHit4` (`:27581`, re-written every phase-3
 //!   tick): the static per-kind table has
 //!   `Spazmatism => "NPC_Hit_1"` (the `SetDefaults` row, `NPC.cs:10587`);
-//!   `Npc::strike_hit_cue` (`npc.rs`) now overrides to `"NPC_Hit_4"`
+//!   `Npc::strike_hit_cue` (`npc.rs`) overrides to `"NPC_Hit_4"`
 //!   while the Spazmatism sits in the terminal phase 3 (`ai[0] == 3`,
 //!   the same window the C# rewrite covers; a04-s092-5(c)).
 //! - `GetAttackDamage_ForProjectiles(25, 22)` / `(30, 27)`
-//!   (`NPC.cs:7052-7055`, `Utils.Remap` over the difficulty): classic
+//!   (`NPC.cs:7086-7089`, `Utils.Remap` over the difficulty): classic
 //!   25 / 30, expert 22 / 27 — the env's `expert` bool picks the
 //!   endpoint (no master difficulty in the port).
-//! - `num448 = num447` (`:27135`) and the queen tail's first
-//!   `num462`/`num463` pair (`:27545-27546`, overwritten at
-//!   `:27547-27548`) are dead C# stores — dropped, no behaviour.
+//! - `num482 = num481` (`:27327`) and the queen tail's first
+//!   `num496`/`num497` pair (`:27741-27742`, overwritten at
+//!   `:27743-27744`) are dead C# stores — dropped, no behaviour.
 
 use crate::npc::{Npc, NpcKind};
 use crate::player::Player;
 use tr_core::{UnifiedRandom, World};
 
 /// The Mech Queen anchor the `IsMechQueenUp` branches read: the type-127
-/// body's `GetMechQueenCenter()` (`NPC.cs:50954-50961` — `Center +
+/// body's `GetMechQueenCenter()` (`NPC.cs:51560-51567` — `Center +
 /// (0, -14)`, the caller applies the offset) and its `velocity.X`
-/// (`:27097`'s `nPC2.velocity.X * 0.025f` orbit tilt).
+/// (`:27287`'s `nPC2.velocity.X * 0.025f` orbit tilt).
 #[derive(Clone, Copy, Debug)]
 pub struct MechQueenAnchor {
     pub center_x: f32,
@@ -102,19 +103,20 @@ pub struct MechQueenAnchor {
 /// The world/difficulty inputs the pure machine cannot read itself.
 pub struct Style31Env<'a> {
     /// The OTHER active type-125/126 NPCs' `timeLeft`s in slot order
-    /// (`:27082-27088`'s `num441 != whoAmI` scan). Empty = no twin.
+    /// (`:27272-27278`'s `num474 != whoAmI` scan). Empty = no twin.
     pub twin_time_lefts: &'a [i32],
-    /// `NPC.IsMechQueenUp` (`:6868-6883`) — None = no Mech Queen.
+    /// `NPC.IsMechQueenUp` (`:6899-6914`) — None = no Mech Queen.
     pub mech_queen: Option<MechQueenAnchor>,
-    /// `Main.expertMode` — the port is classic, the dispatch passes false.
+    /// `Main.expertMode` — the live dispatch passes `player.buffs.expert_mode`.
     pub expert: bool,
-    /// `Main.getGoodWorld` — the port has no secret world seed, false.
+    /// `Main.getGoodWorld` — the live dispatch passes the FOR_THE_WORTHY seed flag.
     pub get_good: bool,
 }
 
 impl Style31Env<'static> {
-    /// The dispatch's stock env: classic single-player, no twin list
-    /// (the sim-pass wiring is deferred), no Mech Queen.
+    /// The fallback/test env: classic single-player, no twin list,
+    /// no Mech Queen (the live style-31 dispatch builds its env from sim
+    /// state; the kind-match fallback still uses this constant).
     pub const CLASSIC_SOLO: Style31Env<'static> = Style31Env {
         twin_time_lefts: &[],
         mech_queen: None,
@@ -123,7 +125,7 @@ impl Style31Env<'static> {
     };
 }
 
-/// `NPC.TargetClosest()` (`NPC.cs:77652-77666`) through the shared
+/// `NPC.TargetClosest()` (`NPC.cs:78605-78619`) through the shared
 /// selection (`npc_target.rs`) — the single session player as slot 0,
 /// the stock aggro/no-aggro/tank values (the S1-D-3p convention).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
@@ -133,7 +135,7 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
         ghost: false,
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH as i32,
+        width: player.width as i32,
         height: crate::player::HEIGHT as i32,
         aggro: 0,
         item_animation: player.frame_inputs.swing_anim as i32,
@@ -145,19 +147,19 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
     crate::npc_target::target_closest(npc, world, &[cand], true, 31, 0);
 }
 
-/// `NPC.ClearTarget()` (`NPC.cs:42924-42927`): `target = 255`.
+/// `NPC.ClearTarget()` (`NPC.cs:43407-43410`): `target = 255`.
 fn clear_target(npc: &mut Npc) {
     npc.target = 255;
 }
 
-/// The aim `num438` (`NPC.cs:27022-27030`). The C# calls
+/// The aim `num438` (`NPC.cs:27210-27218`). The C# calls
 /// `Math.Atan2(x: A, y: B)` with NAMED arguments — the value bound to
 /// `y` (the NPC's bottom − 59 minus the player's centre Y) is the
 /// atan2 numerator; the halves are INTEGER divisions (`width / 2`,
 /// `height / 2`).
 fn aim_rotation(npc: &Npc, player: &Player) -> f32 {
     let (w, h) = npc.size();
-    let a = npc.x + (w as i32 / 2) as f32 - player.x - (crate::player::WIDTH as i32 / 2) as f32;
+    let a = npc.x + (w as i32 / 2) as f32 - player.x - (player.width as i32 / 2) as f32;
     let b = npc.y + h - 59.0 - player.y - (player.height as i32 / 2) as f32;
     let mut num438 = (b as f64).atan2(a as f64) as f32 + 1.57;
     // `:27023-27030` — the ±6.283 wrap (the C#'s truncated 2π).
@@ -342,7 +344,7 @@ fn ai_body(
             // `:27118-27122` — the side: the NPC's integer half-width
             // vs the player's FULL width edge.
             let mut num444 = 1;
-            if npc.x + ((w as i32 / 2) as f32) < player.x + crate::player::WIDTH {
+            if npc.x + ((w as i32 / 2) as f32) < player.x + player.width {
                 num444 = -1;
             }
             // `:27123-27125` — the ±400 side-offset hover point.
@@ -532,7 +534,7 @@ fn ai_body(
                 // (`:27554`) then the six gores (2 x {144, 7, 6}) into the
                 // live pool, then the 20 dusts, then the roar 15
                 // (`:27565`). Per gore the two argument draws THEN the two
-                // `NewGore` velocity kicks (`Gore.cs:1327-1328`).
+                // `NewGore` velocity kicks (`Gore.cs:1401-1402`).
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
                     cue: crate::npc::NpcSoundCue::NpcHit(1),
                     x: npc.x,
@@ -577,8 +579,8 @@ fn ai_body(
         clamp_dead_band(&mut npc.vy);
         return;
     }
-    // `:27581-27583` — phase 3: the HitSound write is a documented skip
-    // (the static cue table); the damage/defense writes ride the
+    // `:27581-27583` — phase 3: the HitSound write (`NPC_Hit_4`) is modelled
+    // via `Npc::strike_hit_cue`; the damage/defense writes ride the
     // overrides. C# reads the LIVE difficulty-scaled `defDamage` and
     // `defDefense` 10 (`NPC.cs:10584-10585`): (int)(defDamage * 1.5),
     // 10 + 18 = 28.
@@ -593,7 +595,7 @@ fn ai_body(
         let mut num459 = 4.0f32;
         let mut num460 = 0.1f32;
         let mut num461 = 1;
-        if npc.x + ((w as i32 / 2) as f32) < player.x + crate::player::WIDTH {
+        if npc.x + ((w as i32 / 2) as f32) < player.x + player.width {
             num461 = -1;
         }
         let (mut cx, mut cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
@@ -657,7 +659,7 @@ fn ai_body(
             h,
             player.x,
             player.y,
-            crate::player::WIDTH,
+            player.width,
             player.height,
         ) {
             // `:27683-27688` — the 23-tick flamethrower sound loop: the
@@ -1122,10 +1124,11 @@ mod tests {
 
     /// RNG witness, the spin (`:27348-27384`): a plain spin tick draws
     /// the gate + the 2 dust draws; the 100-tick transition into
-    /// ai[0]==2 adds the 52-draw burst BEFORE the per-tick pair; the
+    /// ai[0]==2 adds the 24-gore-draw + 20-dust burst (184 stream draws
+    /// with the Dust.NewDust internals) BEFORE the per-tick pair; the
     /// transition into ai[0]==3 zeroes ai[2] and draws no burst.
     #[test]
-    fn s1_d_3_a31_the_spin_burst_draws_fifty_two_then_the_pair() {
+    fn s1_d_3_a31_the_spin_burst_draws_184_then_the_pair() {
         let w = world();
         let p = player(&w);
         let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
@@ -1148,7 +1151,7 @@ mod tests {
             for _ in 0..3 {
                 let _ = witness.next_range(-30, 31);
                 let _ = witness.next_range(-30, 31);
-                // Gore.NewGore's own velocity kicks (`Gore.cs:1327-1328`):
+                // Gore.NewGore's own velocity kicks (`Gore.cs:1401-1402`):
                 // Next(10, 31) then Next(-20, 21), per gore.
                 let _ = witness.next_range(10, 31);
                 let _ = witness.next_range(-20, 21);

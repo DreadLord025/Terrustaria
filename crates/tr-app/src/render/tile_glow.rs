@@ -1,45 +1,45 @@
 //! TILE-DRAW-2 glow bind (W4-f15): `DrawSingleTile`'s `glowTexture` draw
-//! (`TileDrawing.cs:1343-1403`) — the SECOND `GetTileDrawData` switch's
+//! (`TileDrawing.cs:1361-1421`) — the SECOND `GetTileDrawData` switch's
 //! glow record (`drawdata_cases_a::GlowData`) bound to its GlowMask sheet
 //! and drawn right after the cell sprite + `DrawSingleTile_Flames`
-//! (the flames hook runs inside `DrawBasicTile`, `:1723`; the glow bind
-//! follows it at `:1343`).
+//! (the flames hook runs inside `DrawBasicTile`, `:1743`; the glow bind
+//! follows it at `:1361`).
 //!
 //! Order and maths, verbatim:
-//! * 412 LunarCraftingStation cross-fade (`:1345-1357`): two draws, rows
+//! * 412 LunarCraftingStation cross-fade (`:1363-1375`): two draws, rows
 //!   `tileFrame[412]/60` and `(row+1)%4` at `+row*54` rect Y, colours
 //!   `glowColor*(1-t)` / `glowColor*t` with `t = (tileFrame%60)/60f` —
 //!   XNA's per-byte truncating float scale (both truncation steps ride
 //!   `special_tiles::xna_scale_color`).
-//! * Everything else (`:1358-1402`): ONE draw at
+//! * Everything else (`:1376-1420`): ONE draw at
 //!   `(tileX*16 - (tileWidth-16)/2, tileY*16 + tileTop)` — note this is
 //!   NOT the sprite's `vector`: no halfBrickHeight, no draw_dx/dy, and no
 //!   `DoNotAdjustDrawPositionBasedOnTileWidth` exemption (711's glow
 //!   centres even though its sprite does not).
 //! * Platforms (`TileID.Sets.Platforms`) use the sprite anchor `vector`
-//!   instead (`:1361-1364`), and a sloped platform adds a second glow
-//!   side-fill one cell below (`:1367-1400`) with the SAME neighbour
-//!   gates and X picks as `DrawBasicTile`'s side-fill (`:1524`/`:1534` —
+//!   instead (`:1379-1382`), and a sloped platform adds a second glow
+//!   side-fill one cell below (`:1385-1418`) with the SAME neighbour
+//!   gates and X picks as `DrawBasicTile`'s side-fill (`:1544`/`:1554` —
 //!   shared decision: `special_tiles::platform_side_fill`), keeping the
-//!   glow rect's Y/size (`:1375-1383`/`:1389-1397`). The neighbour
+//!   glow rect's Y/size (`:1393-1401`/`:1407-1415`). The neighbour
 //!   `invisibleBlock()` reads use `FillNeighbor::from_world`, i.e. the real
 //!   Echo-coating bit (`World::invisible_block`), matching both sides of
-//!   the C# gate (`:1373`/`:1387`, same as `DrawBasicTile`'s arm). The
+//!   the C# gate (`:1391`/`:1405`, same as `DrawBasicTile`'s arm). The
 //!   gate's trailing `tile` clauses read the BELOW cell — the C# `Tile
 //!   tile = Main.tile[tileX, tileY + 1]` local shadows the drawn cell
-//!   (`:1369`, as `:1519`).
+//!   (`:1387`, as `:1539`).
 //!
 //! Sheet binding: `mask > 0` → `Images/Glow_{mask}`
-//! (`AssetInitializer.cs:352-354`); `mask == 0` is the tile-sheet sentinel
+//! (`AssetInitializer.cs:657-660`); `mask == 0` is the tile-sheet sentinel
 //! (637's `GetTileDrawTexture` — the cell's PAINTED sheet, honoured through
-//! the paint shader — and 711's `TextureAssets.Tile[711]`, `:4937`, which
+//! the paint shader — and 711's `TextureAssets.Tile[711]`, `:5022`, which
 //! never takes paint).
 //!
-//! Deviations (docs/ANALYSIS.md "TILE-DRAW-2 glow bind"): the
-//! `Layer_Tiles`/`Layer_BehindTiles` targets (`:1365`/`:1384`/`:1398`) are
-//! unported (S1-G-13 family) — both quads ride the row-major world stream
-//! at the C# dispatch point. Alpha-zero tints keep alpha 0: the sprite
-//! pipeline implements XNA's premultiplied AlphaBlend (`sprite.wgsl`
+//! Layer targets (S1-G-13): the main glow arms `SetLayer(Layer_Tiles, 1)`
+//! (`:1383`) and the sloped-platform side-fill arms
+//! `SetLayer(Layer_BehindTiles, 1)` (`:1402`/`:1416`) via
+//! `SpriteRenderer::set_tile_layer`. Alpha-zero tints keep alpha 0: the
+//! sprite pipeline implements XNA's premultiplied AlphaBlend (`sprite.wgsl`
 //! rgb-factor-One), so no flame-style alpha lift is needed.
 
 use crate::assets;

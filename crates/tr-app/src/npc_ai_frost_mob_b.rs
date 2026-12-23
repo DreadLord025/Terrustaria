@@ -8,77 +8,79 @@
 //! is NOT edited here.
 //!
 //! **The C# arm ported here:** the shared `AI_003_Fighters` shooter block
-//! (`NPC.cs:59069-59801`, the type-list gate at `:59069` includes 350) —
+//! (`NPC.cs:59759-60493`, the type-list gate at `:59759` includes 350) —
 //! the same block the goblin/pirate/martian shooters ride — resolved to
 //! the **type-350 terms only**; every other kind's branch stays untouched
 //! (the martian 381/382 arm already lives in `npc.rs::update_martian_shooter`,
 //! the pirates beside it — neither is edited). The 350 path:
 //!
-//! * constants: `flag16`/`flag17`/`flag20` false, `flag18` true,
-//!   `num160`/`num161` = -1 (`:59071-59085`, no 350 term), the 110-tick
-//!   cycle `num162 = 110` (`:59111-59114`), the fire tick `num163 = 55`
-//!   (`:59184`, `num162 / 2`), the shot speed `num164 = 11f` (the `:59214`
-//!   default — no 350 override exists), the damage `num169 = 45`
-//!   (`:59416-59419`), the projectile `num170 = 82` FlamingArrow (the
-//!   `:59403` default — no 350 override; `ProjectileID.cs:718`).
-//! * the timer decrement (`:59086-59089`), the `justHit` interrupt
-//!   (`:59091-59097`: `ai[1] = 30`, `ai[2] = 0` — the interrupt drops
+//! * constants: `flag17`/`flag18` false, `flag19` true, `flag20` false,
+//!   `num160`/`num161` = -1 (`:59761-59765`, `:59780`; no 350 term), the 110-tick
+//!   cycle `num162 = 110` (`:59801-59804`), the fire tick `num164 = 55`
+//!   (`:59875`, `num162 / 2`; the compare at `:59899`), the shot speed `num165 = 11f` (the `:59905`
+//!   default — no 350 override exists), the damage `num170 = 45`
+//!   (`:60107-60110`), the projectile `num171 = 82` FlamingArrow (the
+//!   `:60094` default — no 350 override; `ProjectileID.cs:616`).
+//! * the timer decrement (`:59776-59779`), the `justHit` interrupt
+//!   (`:59781-59787`: `ai[1] = 30`, `ai[2] = 0` — the interrupt drops
 //!   the cycle below the fire tick, so no shot can leak from it), the
-//!   `confused` clear (`:59197-59201`).
-//! * the fire (`ai[2] > 0 && ai[1] == 55`, `:59202-59618`): TargetClosest
-//!   (`:59206` — the wiring seam), the aim from Center (`:59279`), the
-//!   ballistic lead `num166 = |dx| * 0.1f` subtracted from the aim's Y
-//!   (`:59310`/`:59344`), the ±40 integer jitter X-then-Y (`:59394-59395`,
-//!   the `type != 292` else arm — 350 falls through EVERY earlier arm),
-//!   the 11f normalisation (`:59397-59401`), the origin += the shot
-//!   velocity (`:59543-59544`), the single `NewProjectile` at
-//!   `(chaserPosition2, num165, num167, 82, 45, 0f)` (`:59592`, the
-//!   generic else arm under `netMode != 1`), then the aim-octant
-//!   `ai[2]` = 1/5/3/2/4 table (`:59595-59617`).
-//! * the stop maintenance (`:59619-59628`): airborne or timer-exhausted
-//!   → `ai[2] = ai[1] = 0`; otherwise (flag16 false) `velocity.X *= 0.9`
+//!   `confused` clear (`:59888-59892`).
+//! * the fire (`ai[2] > 0 && ai[1] == num164`, `:59893-60310`): TargetClosest
+//!   (`:59897` — the wiring seam), the aim from Center (`:59970`), the
+//!   ballistic lead `num167 = |dx| * 0.1f` subtracted from the aim's Y
+//!   (`:60001`/`:60035`), the ±40 integer jitter X-then-Y (`:60083-60087`,
+//!   the `type != 292` else arm draws at `:60085-60086` — 350 falls
+//!   through EVERY earlier arm), the 11f normalisation (`:60088-60092`),
+//!   the origin += the shot velocity (`:60234-60235`), the single
+//!   `NewProjectile` at `(chaserPosition2, num166, num168, num171, num170, 0f)`
+//!   (`:60284`, the generic else arm under `netMode != 1`, `:60249`), then
+//!   the aim-octant `ai[2]` = 1/5/3/2/4 table (`:60287-60309`).
+//! * the stop maintenance (`:60311-60320`): airborne or timer-exhausted
+//!   → `ai[2] = ai[1] = 0`; otherwise (`flag17` false) `velocity.X *= 0.9`
 //!   + `spriteDirection = direction`.
-//! * the aggression entry (`:59634-59714`): `ai[2] <= 0 && vy == 0 &&
+//! * the aggression entry (`:60326-60406`): `ai[2] <= 0 && vy == 0 &&
 //!   ai[1] <= 0 && !player.dead`, the full-box `Collision.CanHit`
-//!   (`:59636`), the `stealth == 0 && itemAnimation == 0` refusal
-//!   (`:59641-59644` — carried on the target seam, NOT folded), the
-//!   ±40-jittered aim distance gate `< 700f` (`:59647-59680`), then
+//!   (`:60328`), the `stealth == 0 && itemAnimation == 0` refusal
+//!   (`:60333-60336` — carried on the target seam, NOT folded), the
+//!   ±40-jittered aim distance gate `< 700f` (`:60339-60372`), then
 //!   `velocity.X *= 0.5`, `ai[2] = octant`, `ai[1] = 110` and the octant
-//!   re-pick on the NORMALISED aim (`:59683-59711`).
-//! * the walk velocity arm (`:59715-59791`): `ai[2] <= 0` → the defaults
-//!   cap 1f / accel 0.07f / brake 0.8f (`:59717-59719` — no 350 override);
-//!   flag22 is false for 350 (`:59757-59767` are 381/382/520-only), so the
+//!   re-pick on the NORMALISED aim (`:60375-60403`).
+//! * the walk velocity arm (`:60407-60483`): `ai[2] <= 0` → the defaults
+//!   cap 1f / accel 0.07f / brake 0.8f (`:60409-60411` — no 350 override);
+//!   `flag23` is false for 350 (`:60449-60459` are 381/382/520-only), so the
 //!   over-cap arm damps BOTH velocity components ×0.8 when grounded
-//!   (`:59768-59774`), else the ±0.07 accel clamped at ±1
-//!   (`:59775-59790`). 350 is EXCLUDED from the generic AI_003 walker by
-//!   the `:58322` list — this arm IS its walk; the shared stuck/jump/
+//!   (`:60460-60466`), else the ±0.07 accel clamped at ±1
+//!   (`:60467-60482`). 350 is EXCLUDED from the generic AI_003 walker by
+//!   the `:59001` list — this arm IS its walk; the shared stuck/jump/
 //!   collision core stays S1-D-3p's scope (below).
 //!
 //! **RNG order (by construction — every `Main.rand.Next` on the 350 path):**
 //!
 //! * the fire tick (`ai[2] > 0 && ai[1] == 55`): exactly TWO draws —
-//!   `Next(-40, 41)` for the aim X (`:59394`), then `Next(-40, 41)` for
-//!   the aim Y (`:59395`). None of the earlier jitter arms fire for 350:
-//!   `:59330`/`:59334` are 449-452/468, `:59338` is 481, `:59342` is
-//!   498-506, `:59347-59390` are 291/381/382/520/481/498-506/426/214/216;
-//!   `:59531`'s `NextVector2FromRectangle` is 426-only; the 292/424
-//!   spawn loops (`:59567-59568`, `:59582`) never run for 350. The
-//!   `NewProjectile` at `:59592` draws NOTHING at spawn for type 82:
-//!   its `SetDefaults` arm is rand-free (`Projectile.cs:1625-1631`), the
-//!   slot-scan randomiser is default-off (`:10831`) and the per-type
-//!   rand switch covers 206/335/358/406 only (`:10905-10925`); 82's
-//!   `Next(3)` lives in `StatusPlayer` (`:12284`) — a HIT-time draw on
-//!   the projectile's own future tick, not this block.
+//!   `Next(-40, 41)` for the aim X (`:60085`), then `Next(-40, 41)` for
+//!   the aim Y (`:60086`). None of the earlier jitter arms fire for 350:
+//!   `:60019-60026` are 449-452/468, `:60027-60030` is 481, `:60031-60034`
+//!   is 498-506, `:60036-60081` are 291/381/382/520/481/498-506/426/214/216;
+//!   `:60222`'s `NextVector2FromRectangle` is 426-only; the 292/424
+//!   spawn loops (`:60251-60265`, `:60270-60276`) never run for 350. The
+//!   `NewProjectile` at `:60284` draws NOTHING at spawn for type 82:
+//!   its `SetDefaults` arm is rand-free (`Projectile.cs:1656-1662`), the
+//!   slot-scan randomiser is default-off
+//!   (`DebugOptions.Shared_RandomizeProjectileSlots`, `Projectile.cs:10887`)
+//!   and the per-type rand switch covers 206/335/358/406 only
+//!   (`Projectile.cs:10970-10990`); 82's `Next(3)` lives in `StatusPlayer`
+//!   (`Projectile.cs:12230`) — a HIT-time draw on the projectile's own
+//!   future tick, not this block.
 //! * the aggression entry that passes ALL gates: exactly TWO draws —
-//!   `Next(-40, 41)` X (`:59652`) then `Next(-40, 41)` Y (`:59653`) —
-//!   drawn BEFORE the `< 700f` distance gate (`:59680`), so a
+//!   `Next(-40, 41)` X (`:60344`) then `Next(-40, 41)` Y (`:60345`) —
+//!   drawn BEFORE the `< 700f` distance gate (`:60372`), so a
 //!   gate-passing entry that then fails the range check still consumed
 //!   them. An entry blocked by any earlier gate (airborne, timers,
 //!   dead player, no LOS, the stealth/swing refusal) draws NOTHING —
-//!   the draws sit inside `if (flag21)`.
+//!   the draws sit inside `if (flag22)` (`:60337`).
 //! * the two sites are mutually exclusive within a tick: the fire needs
-//!   `ai[2] > 0` at `:59202` and the entry needs `ai[2] <= 0` at
-//!   `:59634`; the fire never zeroes `ai[2]` before `:59634` (the octant
+//!   `ai[2] > 0` at `:59893` and the entry needs `ai[2] <= 0` at
+//!   `:60326`; the fire never zeroes `ai[2]` before `:60326` (the octant
 //!   table writes 1..5), and the entry's `ai[1] = 110` cannot re-enter
 //!   the fire on the same tick. Per-tick totals: 2, 2 or 0 draws.
 //! * everything else — the timers, the justHit/confused arms, the stop
@@ -88,15 +90,16 @@
 //! stream (WRITTEN, NOT RUN — code-only mode).
 //!
 //! **Deferred (docs/ANALYSIS.md, "The ElfArcher shooter"):** the AI_003
-//! shared stuck/jump/collision core (`:57120-57402` + the movement tail
-//! `:59831+`) — S1-D-3p's full AI_003 migration, cited not ported; the
-//! `FindFrame` arm (`:76099+`) — the defaults siblings' render wiring;
-//! `netUpdate` stamps (`:59096`/`:59398`/`:59682` — netcode, no rand);
-//! `Main.netMode != 1` (`:59558`) folds to the port's always-true
+//! shared stuck/jump/collision core (the stuck counter `:57803-57826` +
+//! the movement tail `:60494-60993`) — S1-D-3p's full AI_003 migration,
+//! cited not ported; the `FindFrame` arm (`NPC.FindFrame`, `:67548+`) —
+//! the defaults siblings' render wiring; `netUpdate` stamps
+//! (`:59786`/`:60089`/`:60374` — netcode, no rand);
+//! `Main.netMode != 1` (`:60249`) folds to the port's always-true
 //! server/local path.
 //!
 //! **Integration seam / dependency:** the `NpcKind::ElfArcher` variant +
-//! the `SetDefaults` row (350, aiStyle 3, `NPC.cs:13444-13456`) are the
+//! the `SetDefaults` row (350, aiStyle 3, `NPC.cs:13484-13496`) are the
 //! defaults worker B's table (`task/S1-F-13c-defaults-b`). This module
 //! runs on [`FrostMobBState`] — a field-compatible superset of the
 //! sibling's `FrostMobState` (the union note in ANALYSIS: the two structs
@@ -114,28 +117,29 @@
 
 use tr_core::{UnifiedRandom, World};
 
-/// `NPCID.ElfArcher` — `NPCID.cs:11377`.
+/// `NPCID.ElfArcher` — `NPCID.cs:11771`.
 pub const ELF_ARCHER_TYPE: u16 = 350;
-/// The C#'s `this.aiStyle` for 350 — `NPC.cs:13448` (3; the shooter block
+/// The C#'s `this.aiStyle` for 350 — `NPC.cs:13488` (3; the shooter block
 /// runs inside `AI_003_Fighters` after the shared core). No runtime term
 /// reads it yet; the defaults row is the consumer when it lands.
 #[cfg(test)]
 pub const ELF_ARCHER_AI_STYLE: u8 = 3;
-/// `num162` — the 110-tick shot cycle (`NPC.cs:59111-59114`).
+/// `num162` — the 110-tick shot cycle (`NPC.cs:59801-59804`).
 const SHOT_CYCLE: i32 = 110;
-/// `num163 = num162 / 2` — the fire tick (`NPC.cs:59184`).
+/// `num164 = num162 / 2` — the fire tick (`NPC.cs:59875`, compared at
+/// `:59899`).
 const FIRE_TICK: i32 = SHOT_CYCLE / 2;
-/// `num164` — the shot speed, the `:59214` default (no 350 override).
+/// `num165` — the shot speed, the `:59905` default (no 350 override).
 const SHOT_SPEED: f32 = 11.0;
-/// `num169` — the shot damage (`NPC.cs:59416-59419`).
+/// `num170` — the shot damage (`NPC.cs:60107-60110`).
 const SHOT_DAMAGE: i32 = 45;
-/// `num170` — FlamingArrow, the `:59403` default (`ProjectileID.cs:718`).
+/// `num171` — FlamingArrow, the `:60094` default (`ProjectileID.cs:616`).
 const SHOT_KIND: u16 = 82;
-/// `num179` — the aggression range gate, the `:59655` default 700f (no
-/// 350 override in `:59656-59679`).
+/// `num180` — the aggression range gate, the `:60347` default 700f (no
+/// 350 override in `:60348-60371`).
 const AGGRO_RANGE: f32 = 700.0;
-/// `num180`/`num181`/`num182` — the walk cap/accel/brake defaults
-/// (`NPC.cs:59717-59719`; no 350 override in `:59720-59756`).
+/// `num181`/`num182`/`num183` — the walk cap/accel/brake defaults
+/// (`NPC.cs:60409-60411`; no 350 override in `:60412-60448`).
 const WALK_CAP: f32 = 1.0;
 const WALK_ACCEL: f32 = 0.07;
 const WALK_BRAKE: f32 = 0.8;
@@ -152,9 +156,10 @@ pub struct FrostMobBState {
     pub vx: f32,
     pub vy: f32,
     /// `NPC.ai[0..3]` — the shooter owns `ai[1]` (the cycle timer) and
-    /// `ai[2]` (the aim octant 1..5); `ai[0]`/`ai[3]` are never written by
-    /// the 350 path (`ai[3]` is only READ by the head stuck gate, `:58014`;
-    /// the shared AI_003 core owns both — S1-D-3p).
+    /// `ai[2]` (the aim octant 1..5); `ai[0]` is the AI_003 head's
+    /// stationary-flip counter (`:58063-58074`) and `ai[3]` the stuck
+    /// counter READ by the head gate (`:58014`); the shared AI_003 core
+    /// owns the stuck increment — S1-D-3p).
     pub ai: [f32; 4],
     /// `NPC.localAI[0..3]` — untouched on the 350 path (the 216/520
     /// terms are other kinds'); carried for seam compatibility.
@@ -162,7 +167,7 @@ pub struct FrostMobBState {
     /// `Entity.direction` — set by the shared core / `TargetClosest`
     /// (the wiring seam); the walk arm reads it, the stop mirrors it.
     pub direction: i32,
-    /// `NPC.spriteDirection` — the stop arm's `:59627` write.
+    /// `NPC.spriteDirection` — the stop arm's `:60319` write.
     pub sprite_direction: i32,
     pub rotation: f32,
     /// `NPC.life`/`lifeMax` — carried for seam compatibility (the 350
@@ -171,20 +176,27 @@ pub struct FrostMobBState {
     pub life: i32,
     #[allow(dead_code)] // seam compat: SetDefaults input
     pub life_max: i32,
-    /// `Entity.width`/`height` (the `SetDefaults` box, `NPC.cs:13445-13446`).
+    /// `Entity.width`/`height` (the `SetDefaults` box, `NPC.cs:13486-13487`).
     pub width: f32,
     pub height: f32,
     /// `NPC.scale` — carried for seam compatibility.
     #[allow(dead_code)] // seam compat: SetDefaults input, no 350 term reads it
     pub scale: f32,
     /// `NPC.timeLeft` — the sibling's `despawn_timer` convention (-1 =
-    /// unset); untouched by the 350 path.
+    /// unset); the AI_003 head's `EncourageDespawn(10)` lowers it
+    /// (`NPC.cs:58055-58058`).
     pub despawn_timer: i32,
+    /// `NPC.SpawnedFromStatue` — the `DespawnEncouragement_AIStyle3_Fighters_
+    /// NotDiscouraged` guard term (`NPC.cs:60997`).
+    pub spawned_from_statue: bool,
+    /// `Main.player[target].ZoneGraveyard` (pre-stamped on the Npc) — the
+    /// same guard term (`NPC.cs:60997`).
+    pub target_zone_graveyard: bool,
 }
 
 impl FrostMobBState {
     /// A fresh ElfArcher at (x, y) with the `SetDefaults` AI inputs
-    /// (`NPC.cs:13444-13456`: 18×40, scale 1, lifeMax 900 — they must
+    /// (`NPC.cs:13484-13496`: 18×40, scale 1, lifeMax 900 — they must
     /// agree with defaults worker B's row). `ai`/`localAI` are zeroed like
     /// the C# fields; `direction` starts at 1 as the first-tick walk
     /// convention (`NPC.cs:58076-58079`), while the raw field defaults are
@@ -207,6 +219,8 @@ impl FrostMobBState {
             height: 40.0,
             scale: 1.0,
             despawn_timer: -1,
+            spawned_from_statue: false,
+            target_zone_graveyard: false,
         }
     }
 
@@ -218,7 +232,7 @@ impl FrostMobBState {
 
 /// The resolved `Main.player[this.target]` — the sibling's `FrostTarget`
 /// box widened with the three fields the shooter's entry gates read.
-/// `TargetClosest()` runs at `:59206` (every stopped tick); the wiring
+/// `TargetClosest()` runs at `:59897` (every stopped tick); the wiring
 /// worker passes the picked slot here.
 #[derive(Clone, Copy, Debug)]
 pub struct FrostArcherTarget {
@@ -228,12 +242,12 @@ pub struct FrostArcherTarget {
     /// `Player.width`/`height` (the 20×42 box).
     pub width: f32,
     pub height: f32,
-    /// `Player.dead` — the entry gate (`NPC.cs:59634`).
+    /// `Player.dead` — the entry gate (`NPC.cs:60326`).
     pub dead: bool,
-    /// `Player.stealth` — the `:59641` refusal reads `== 0f`; the C#
+    /// `Player.stealth` — the `:60333` refusal reads `== 0f`; the C#
     /// field default is 1f (`Player.cs:1562`). NOT folded to a constant.
     pub stealth: f32,
-    /// `Player.itemAnimation` — the `:59641` refusal reads `== 0`.
+    /// `Player.itemAnimation` — the `:60333` refusal reads `== 0`.
     pub item_animation: i32,
 }
 
@@ -247,16 +261,16 @@ impl FrostArcherTarget {
 /// The per-tick NPC flags the block reads outside `FrostMobState`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ArcherTick {
-    /// `NPC.justHit` (`NPC.cs:59091`) — the one-tick strike flag
+    /// `NPC.justHit` (`NPC.cs:59781`) — the one-tick strike flag
     /// (`Npc::just_hit`, cleared after the AI tail).
     pub just_hit: bool,
-    /// `NPC.confused` (`NPC.cs:59197`) — the Confused debuff (24).
+    /// `NPC.confused` (`NPC.cs:59888`) — the Confused debuff (24).
     pub confused: bool,
 }
 
 /// A hostile-shot request — `Projectile.NewProjectile`'s
 /// `(X, Y, SpeedX, SpeedY, Type, Damage, KnockBack)` payload
-/// (`NPC.cs:59592`). KnockBack is 0f at the call site, so it is not
+/// (`NPC.cs:60284`). KnockBack is 0f at the call site, so it is not
 /// carried. Field-compatible with the sibling's `FrostShot`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrostArcherShot {
@@ -271,7 +285,7 @@ pub struct FrostArcherShot {
 }
 
 /// The aim-octant table — the C#'s `ai[2]` rows, byte-identical at the
-/// fire (`NPC.cs:59595-59617`) and the entry (`:59689-59711`): steep-down
+/// fire (`NPC.cs:60287-60309`) and the entry (`:60381-60403`): steep-down
 /// 1 / steep-up 5 / flat-horizontal 3 / down-diagonal 2 / up-diagonal 4.
 fn aim_octant(ax: f32, ay: f32) -> f32 {
     if ay.abs() > ax.abs() * 2.0 {
@@ -289,7 +303,7 @@ fn aim_octant(ax: f32, ay: f32) -> f32 {
     }
 }
 
-/// **ElfArcher (350)** — the shared shooter block (`NPC.cs:59069-59801`)
+/// **ElfArcher (350)** — the shared shooter block (`NPC.cs:59759-60493`)
 /// resolved to the type-350 terms; see the module header for the full
 /// per-line map and the RNG argument. One call = one `AI()` tick's
 /// shooter block, in the C#'s textual order: timers → confused → the
@@ -309,8 +323,9 @@ pub fn elf_archer_ai(
 
 /// The wired form (S1-D-3 W-6): `retarget` runs at BOTH C# `TargetClosest()`
 /// sites — the `AI_003` head (`NPC.cs:58014`/`:58047`, EVERY tick; the gate
-/// is `ai[3] < num58` with `num58 = 60` for 350, `:57711`) and the
-/// stopped-arm re-lock (`:59206`, every stopped tick) — and syncs the picked
+/// is `ai[3] < num58` with `num58 = 60` for 350, `:57711`, AND
+/// `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged` `:60995-61025`)
+/// and the stopped-arm re-lock (`:59897`, every stopped tick) — and syncs the picked
 /// facing back into `s.direction`. The pure [`elf_archer_ai`] passes a no-op
 /// so the module tests keep the resolved-target form.
 pub fn elf_archer_ai_retarget(
@@ -323,18 +338,55 @@ pub fn elf_archer_ai_retarget(
     retarget: &mut dyn FnMut(&mut FrostMobBState),
 ) {
     // a04-s029-1 — `:58014`/`:58047`: the AI_003 HEAD runs `TargetClosest()`
-    // on EVERY tick, not only the stopped ones. The gate is `ai[3] < num58`
-    // (`num58` is 60 for 350 — only type 120 raises it to 180,
-    // `:57711-57714`) AND `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
-    // (`:60995-61025`); a live Frost-Moon archer never enters that function's
-    // discouraged block (the `:60997` snowMoon term and the night-time
-    // `IsItDay()` both fail the guard), so the carried gate is the stuck
-    // counter alone. `target_closest` draws no RNG, so this adds no draws.
-    // Without it the WALKING archer never re-faces its target: the movement
-    // tail (`walker_integrate`) never derives `facing`, and the stopped arm
-    // below is the only other seam call.
-    if s.ai[3] < 60.0 {
+    // on EVERY tick, gated on `ai[3] < num58` (`num58` is 60 for 350 — only
+    // type 120 raises it to 180, `:57711-57714`) AND
+    // `DespawnEncouragement_AIStyle3_Fighters_NotDiscouraged`
+    // (`:60995-61025`). For npcID 350 the `:60997` guard passes by day above
+    // worldSurface (`!eclipse`, non-remix, non-statue, target not in a
+    // graveyard) while `!Main.snowMoon` — the 350 snowMoon exemption — and
+    // the switch default returns `NPCID.Sets.CritterThatCanTurnOnPlayers[350]`
+    // = false (`NPCID.cs:4781`), i.e. the archer IS discouraged once the
+    // Frost Moon has ended. The `:58053-58079` else-if then runs instead:
+    // `CanBeBusyWithAction(350)` is true (`:61029`), so the arm is taken
+    // whenever `ai[2] <= 0` — day/above-surface `EncourageDespawn(10)`, the
+    // stationary two-tick facing flip (with `spriteDirection` sync), and
+    // the `direction == 0 -> 1` fixup. `target_closest` draws no RNG, so
+    // this adds no draws. Without the head call the WALKING archer never
+    // re-faces its target: the movement tail (`walker_integrate`) never
+    // derives `facing`, and the stopped arm below is the only other seam call.
+    let is_it_day = world.day_time && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let discouraged = !world.eclipse
+        && is_it_day
+        && !s.spawned_from_statue
+        && !((s.y as f64) > world.world_surface * 16.0)
+        && !s.target_zone_graveyard
+        && !world.snow_moon;
+    if s.ai[3] < 60.0 && !discouraged {
         retarget(s);
+    } else if s.ai[2] <= 0.0 {
+        // `:58055-58058` — the day-above-surface despawn nudge.
+        if is_it_day && ((s.y / 16.0) as f64) < world.world_surface {
+            if s.despawn_timer < 0 || s.despawn_timer > 10 {
+                s.despawn_timer = 10;
+            }
+        }
+        // `:58059-58075` — the stationary two-tick facing flip.
+        if s.vx == 0.0 {
+            if s.vy == 0.0 {
+                s.ai[0] += 1.0;
+                if s.ai[0] >= 2.0 {
+                    s.direction *= -1;
+                    s.sprite_direction = s.direction;
+                    s.ai[0] = 0.0;
+                }
+            }
+        } else {
+            s.ai[0] = 0.0;
+        }
+        // `:58076-58079` — the `direction == 0 -> 1` fixup.
+        if s.direction == 0 {
+            s.direction = 1;
+        }
     }
     // `:59086-59089` — the cycle timer decrements at the shooter block's head.
     if s.ai[1] > 0.0 {

@@ -696,6 +696,14 @@ pub(crate) fn localized_duration(seconds: i32) -> String {
 /// the `Misc.Short*` keys. The ceil-into-the-biggest-unit rule is shared
 /// with [`localized_duration`].
 pub(crate) fn localized_duration_full(seconds: i32, abbreviated: bool) -> String {
+    localized_duration_full_frac(seconds as i64, false, abbreviated)
+}
+
+/// `Lang.LocalizedDuration` on the full `TimeSpan`: C# compares the whole
+/// `TimeSpan` (including fractional seconds) against `FromDays/Hours/
+/// Minutes(1.0)` (`Lang.cs:1198`/`:1223`/`:1248`), so `subsec` carries the
+/// sub-second remainder the whole-second count drops.
+pub(crate) fn localized_duration_full_frac(secs: i64, subsec: bool, abbreviated: bool) -> String {
     let abbreviated =
         abbreviated || crate::lang::active_culture() != tr_core::localization::GameCulture::English;
     let unit = |n: i64, short: &str, one: &str, many: &str| {
@@ -707,17 +715,18 @@ pub(crate) fn localized_duration_full(seconds: i32, abbreviated: bool) -> String
             format!("{n} {many}")
         }
     };
-    let t = seconds as i64;
+    let t = secs;
+    let over = |unit_secs: i64| t > unit_secs || (t == unit_secs && subsec);
     if t / 86400 > 0 {
-        let n = if t > 86400 { t / 86400 + 1 } else { t / 86400 };
+        let n = if over(86400) { t / 86400 + 1 } else { t / 86400 };
         return unit(n, "Misc.ShortDays", "day", "days");
     }
     if t / 3600 > 0 {
-        let n = if t > 3600 { t / 3600 + 1 } else { t / 3600 };
+        let n = if over(3600) { t / 3600 + 1 } else { t / 3600 };
         return unit(n, "Misc.ShortHours", "hour", "hours");
     }
     if t / 60 > 0 {
-        let n = if t > 60 { t / 60 + 1 } else { t / 60 };
+        let n = if over(60) { t / 60 + 1 } else { t / 60 };
         return unit(n, "Misc.ShortMinutes", "minute", "minutes");
     }
     unit(t, "Misc.ShortSeconds", "second", "seconds")
@@ -1361,6 +1370,14 @@ mod s1_e_6_tests {
         assert_eq!(localized_duration_full(86_401, false), "2 days");
         // Abbreviated uses the Misc.Short* keys.
         assert_eq!(localized_duration_full(45, true), "45 s");
+        // Fractional seconds: `time > TimeSpan.FromMinutes/Hours/Days(1.0)`
+        // (`Lang.cs:1198`/`:1223`/`:1248`) rounds 60.5 s / 3600.5 s /
+        // 86400.5 s up (c6511).
+        assert_eq!(localized_duration_full_frac(60, true, false), "2 minutes");
+        assert_eq!(localized_duration_full_frac(59, true, false), "59 seconds");
+        assert_eq!(localized_duration_full_frac(3600, true, false), "2 hours");
+        assert_eq!(localized_duration_full_frac(86_400, true, false), "2 days");
+        assert_eq!(localized_duration_full_frac(60, false, false), "1 minute");
     }
 
     #[test]

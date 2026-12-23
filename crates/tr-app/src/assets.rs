@@ -3155,6 +3155,10 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Glow_239",
         // `TextureAssets.Logo2` (`Images/Logo2`, AssetInitializer.cs:788).
         "Logo2",
+        // `TextureAssets.Logo5`/`Logo6` (`Images/Logo5`/`Logo6`): the 1/200
+        // `boulderLogo` menu title (`Main.cs:49728-49731`).
+        "Logo5",
+        "Logo6",
         // `TextureAssets.Extra[89]` (`Images/Extra_89`) — the DD2 Wither
         // Beasts' (568/569) materialise circle (`Main.cs:23937`).
         "Extra_89",
@@ -4806,6 +4810,10 @@ pub struct Lookups {
     /// menu logo crossfade (`color3 = color * LogoB/255`, `:49718`), as UV
     /// plus native size.
     pub logo2: Option<([f32; 4], f32, f32)>,
+    /// `Logo5` / `Logo6` (`TextureAssets.Logo5`/`Logo6`, `Main.cs:49728-49731`):
+    /// the 1/200 `boulderLogo` art swap, same UV + native-size shape as `logo`.
+    pub logo5: Option<([f32; 4], f32, f32)>,
+    pub logo6: Option<([f32; 4], f32, f32)>,
     pub ui_heart: Option<tr_render::SheetRect>,
     /// `TextureAssets.Heart2` (`Images/Heart2`): the gold hearts drawn for
     /// every Life-Fruit heart (`ClassicPlayerResourcesDisplaySet.cs:112-119`).
@@ -5498,6 +5506,20 @@ impl Lookups {
                 )
             }),
             logo2: atlas.sheet("Logo2").map(|r| {
+                (
+                    uv_rect(r, (atlas.width, atlas.height), 0, 0, r.width, r.height),
+                    r.width as f32,
+                    r.height as f32,
+                )
+            }),
+            logo5: atlas.sheet("Logo5").map(|r| {
+                (
+                    uv_rect(r, (atlas.width, atlas.height), 0, 0, r.width, r.height),
+                    r.width as f32,
+                    r.height as f32,
+                )
+            }),
+            logo6: atlas.sheet("Logo6").map(|r| {
                 (
                     uv_rect(r, (atlas.width, atlas.height), 0, 0, r.width, r.height),
                     r.width as f32,

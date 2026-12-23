@@ -332,6 +332,25 @@ pub fn logo_layer_color(backdrop_r: u8, logo_alpha: u8) -> [f32; 4] {
     color::tint([c, c, c, a])
 }
 
+/// `Main.boulderLogo` (`Main.cs:2369`), set by `SetTitle`'s
+/// `if (rand.Next(200) == 0) boulderLogo = true` (`Main.cs:6678-6681`, rolled
+/// once at boot by `app/loop.rs::window_title`) and by `noTrapsWorld`
+/// (`Main.cs:49719-49722`). The C# field is instance state; the port has one
+/// window per process, so a process-wide flag mirrors it.
+static BOULDER_LOGO: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Record the boot title roll's 1/200 boulder-logo flag (`Main.cs:6678-6681`).
+pub fn set_boulder_logo(on: bool) {
+    BOULDER_LOGO.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Is the boulder-logo art swap active (`Main.cs:49728-49731`: `Logo5`/`Logo6`
+/// instead of `Logo`/`Logo2`)?
+pub fn boulder_logo() -> bool {
+    BOULDER_LOGO.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// One menu row's quantised coloured-pass tint and black-shadow alpha
 /// (`Main.cs:53075-53106`): the backdrop grey `color = (b, b, b, 255)`
 /// (`Main.cs:49599-49600`) is lifted halfway to white per byte
@@ -1226,16 +1245,23 @@ impl Menu {
                 [dw, dh],
             )
         };
-        if let Some((uv, w, h)) = lookups.logo {
+        // `Main.cs:49728-49737`: `boulderLogo` swaps in `Logo5`/`Logo6`;
+        // otherwise `Logo` (color2) and `Logo2` (color3).
+        let (front_logo, back_logo) = if boulder_logo() {
+            (lookups.logo5, lookups.logo6)
+        } else {
+            (lookups.logo, lookups.logo2)
+        };
+        if let Some((uv, w, h)) = front_logo {
             let (pos, size) = logo_place(w, h);
-            // `color2` (`Main.cs:49717`, `:49735`): `Logo` tinted by `LogoA`.
+            // `color2` (`Main.cs:49717`, `:49730`/`:49735`): tinted by `LogoA`.
             let color2 = logo_layer_color(self.backdrop_r, self.logo_a);
             r.push_ui_sprite_rot(pos, size, uv, color2, self.logo_rot);
         }
-        if let Some((uv, w, h)) = lookups.logo2 {
+        if let Some((uv, w, h)) = back_logo {
             let (pos, size) = logo_place(w, h);
-            // `color3` (`Main.cs:49718`, `:49736`): `Logo2` tinted by `LogoB`,
-            // same anchor, origin, rotation and scale as `Logo`.
+            // `color3` (`Main.cs:49718`, `:49731`/`:49736`): tinted by `LogoB`,
+            // same anchor, origin, rotation and scale as the front layer.
             let color3 = logo_layer_color(self.backdrop_r, self.logo_b);
             r.push_ui_sprite_rot(pos, size, uv, color3, self.logo_rot);
         }

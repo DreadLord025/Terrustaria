@@ -2684,10 +2684,13 @@ impl NpcKind {
         )
     }
 
-    /// `NPC.takenDamageMultiplier` (`NPC.cs:6521`) — the damage multiplier
-    /// the vanilla applies to the strike before it lands
-    /// (`NPC.cs:81244-81246`). The solar crawltipede's tail (414) carries
-    /// 10 (`NPC.cs:15316`); every other type keeps 1.
+    /// `NPC.takenDamageMultiplier` (`NPC.cs:6105`, reset to 1 at `:8482`) —
+    /// the damage multiplier vanilla applies to the strike before it lands
+    /// (`NPC.cs:82227-82230`). The solar crawltipede's tail (414) carries
+    /// 10 (`NPC.cs:15356`); every other type keeps 1. This is the
+    /// SPAWN-TIME seed only: `StrikeNPC_Inner` reads the live
+    /// `Npc.taken_damage_multiplier` field (which also rises to 3 on the
+    /// Solar Selenian dive, `NPC.cs:57422`).
     pub fn taken_damage_multiplier(self) -> f32 {
         match self {
             NpcKind::SolarCrawltipedeTail => 10.0,
@@ -2802,6 +2805,9 @@ impl NpcKind {
             NpcKind::GiantWormHead => NpcKind::GiantWormBody,
             NpcKind::GiantWormBody | NpcKind::GiantWormTail => NpcKind::GiantWormTail,
             NpcKind::EaterOfWorldsHead => NpcKind::EaterOfWorldsBody,
+            NpcKind::EaterOfWorldsBody | NpcKind::EaterOfWorldsTail => {
+                NpcKind::EaterOfWorldsTail
+            }
             NpcKind::LeechHead => NpcKind::LeechBody,
             NpcKind::BoneSerpentHead => NpcKind::BoneSerpentBody,
             NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => NpcKind::BoneSerpentTail,
@@ -2849,32 +2855,37 @@ impl NpcKind {
             | NpcKind::CultistDragonBody2
             | NpcKind::CultistDragonBody3
             | NpcKind::CultistDragonBody4 => NpcKind::CultistDragonTail,
-            _ => NpcKind::EaterOfWorldsTail,
+            // Only worm chain kinds reach here (every `is_worm_head` /
+            // `is_worm_mid` / tail kind has its arm above). A non-worm call
+            // or a newly added worm kind fails loudly instead of silently
+            // mapping to the Eater of Worlds tail.
+            _ => unreachable!("worm_next called on a non-worm kind"),
         }
     }
 
     /// The head's dig tunables — `num46` (the max speed) and `num47` (the
-    /// steering accel) per family (`NPC.cs:52281-52350`, the num46/num47
-    /// overrides). These are the base rows only; the difficulty ladders
-    /// (`Main.expertMode`/`Main.getGoodWorld`) are applied per tick by
-    /// `worm_head_step` (`world_sim/npcs.rs`): EoW expert/getGood is wired,
-    /// Bone Serpent getGood is a cross-file remainder.
+    /// steering accel) per family (`NPC.cs:52281-52391`, the num46/num47
+    /// overrides; the default is 8/0.07 at `:52281-52282`). These are the
+    /// base rows only; the difficulty ladders (`Main.expertMode`/
+    /// `Main.getGoodWorld`) are applied per tick by `worm_head_step`
+    /// (`world_sim/npcs.rs`): EoW expert/getGood and Bone Serpent getGood
+    /// are wired there.
     pub fn worm_tunables(self) -> (f32, f32) {
         match self {
-            // The stardust worm head's 9/0.3 (`:51740-51743`) and the
-            // crawltipede chain's 10/0.3 (`:51779-51880`).
+            // The stardust worm head's 9/0.3 (`NPC.cs:52351-52355`).
             NpcKind::StardustWormHead => (9.0, 0.3),
-            // W4-f18 batch 3 — the TruffleWormDigger 375's 6/0.15
-            // (`NPC.cs:51730-51734`).
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => (10.0, 0.3),
+            // The crawltipede HEAD's 10/0.3 (`NPC.cs:52388-52391`); its
+            // body/tail (413/414) have no override and keep the 8/0.07
+            // default (`:52281-52282`).
+            NpcKind::SolarCrawltipedeHead => (10.0, 0.3),
+            // Type 7 (`NPC.cs:52298-52302`).
             NpcKind::DevourerHead => (9.0, 0.1),
+            // Type 10 (`NPC.cs:52288-52292`).
             NpcKind::GiantWormHead => (6.0, 0.05),
             // W4-d34: the Bone Serpent head's base 9/0.1
-            // (`NPC.cs:51764-51767`); the getGood 10/0.12 override
-            // (`:52375-52384`) is NOT yet applied by `worm_head_step`
-            // (cross-file remainder; base row stays as the C# fallback).
+            // (`NPC.cs:52375-52384`); the getGood 10/0.12 override
+            // (`:52379-52383`) is applied by `worm_head_step`
+            // (`world_sim/npcs.rs`).
             NpcKind::BoneSerpentHead => (9.0, 0.1),
 
             // Base 10/0.07 (`NPC.cs:52303-52306`); the expert 12/0.15 and
@@ -2882,12 +2893,12 @@ impl NpcKind {
             // `worm_head_step` (`world_sim/npcs.rs`).
             NpcKind::EaterOfWorldsHead => (10.0, 0.07),
             // W4-d41 — the Dune Splicer head's 10/0.25 base
-            // (`NPC.cs:51716-51717`); the sandstorm 16/0.35 override
-            // (`:51711-51712`) reads the target's ZoneSandstorm — the
+            // (`NPC.cs:52325-52329`); the sandstorm 16/0.35 override
+            // (`:52320-52324`) reads the target's ZoneSandstorm — the
             // worm pass's ctx carries it (`worm_head_step`).
             NpcKind::DuneSplicerHead => (10.0, 0.25),
             // W4-d41 — the Tomb Crawler head's 7/0.1
-            // (`NPC.cs:51682-51686`).
+            // (`NPC.cs:52293-52297`).
             NpcKind::TombCrawlerHead => (7.0, 0.1),
             // a05-S05-027-3 — the Digger head's 5.5/0.045
             // (`NPC.cs:52283-52287`); the Seeker (98) keeps the default.
@@ -2898,15 +2909,15 @@ impl NpcKind {
             // a04-s158-4 — the Phantasm Dragon head's 20/0.55
             // (`NPC.cs:52346-52350`).
             NpcKind::CultistDragonHead => (20.0, 0.55),
-            // The wyvern head's 11/0.25 (`:51720-51724`). The kind stays
+            // The wyvern head's 11/0.25 (`NPC.cs:52331-52335`). The kind stays
             // OUT of `is_worm`/`is_worm_head` (the StardustWormHead
             // precedent): the shared pass's budget chain + dig head are
             // NOT the wyvern's machine — the fixed 14-link chain and the
             // altitude-gate flyer live in `npc_ai_wyvern.rs` (WIRED by
             // N16: `world_sim/npcs.rs::update_wyverns`).
             NpcKind::WyvernHead => (11.0, 0.25),
-            // W4-c8 — the TruffleWormDigger's 6/0.15 (`NPC.cs:51730-
-            // 51734`): the lone fleeing digger (the StardustWormHead
+            // W4-c8 — the TruffleWormDigger's 6/0.15 (`NPC.cs:52341-
+            // 52345`): the lone fleeing digger (the StardustWormHead
             // precedent — `is_worm` true, no chain).
             NpcKind::TruffleWormDigger => (6.0, 0.15),
             _ => (8.0, 0.07),
@@ -2914,7 +2925,7 @@ impl NpcKind {
     }
 
     /// The port's HOUSING town set — the kinds with a ported housing entry
-    /// (`SetDefaults`' `townNPC = true` arms 17/18/19/20/22/38/54/107/227/228
+    /// (`SetDefaults`' `townNPC = true` arms 17/18/19/20/22/38/54/107/208/227/228
     /// plus the Tavernkeep 550) and the town pets (637/638/656/670/678-684).
     /// This is NOT the C# `NPC.townNPC` boolean: the moving sellers
     /// (368/369/353/441/588/633/663/207/108/124), the Old Man (37, no housing
@@ -2950,8 +2961,13 @@ impl NpcKind {
         // the scene-metrics count (`SceneMetrics.cs:739` counts every
         // `townNPC`), the Rotten Egg's refusal (`Projectile.cs:23572`)
         // and the world-file town block (`WorldFile.cs:1717`) all read
-        // the flag. They are NOT residents ([`is_town_resident`] stays
-        // pet-free — `CollectTaxes`/the arrival ladder exclude them).
+        // the flag. The pets carry `townNPC = true` in C# (`NPC.cs:17253`/
+        // `:17341`/`:17527`/`:17640`), so `is_town_resident` (the C#
+        // `townNPC` flag) ALSO includes them — it is NOT pet-free.
+        // Pet exclusion happens at the call site via `is_town_pet()`, as
+        // `CollectTaxes` does (`!NPCID.Sets.IsTownPet`, `Player.cs:24321`);
+        // the night travel-merchant census counts every `townNPC`
+        // (`Main.cs:66869`, pets included).
         || self.is_town_pet()
     }
 
@@ -2972,11 +2988,12 @@ impl NpcKind {
     /// `NPC.isLikeATownNPC` (`NPC.cs:6856-6864`: `townNPC || type == 453` —
     /// the Skeleton Merchant, shipped here as `NpcKind::SkeletonMerchant`): the
     /// vanilla `townNPC` flag for every town kind the port carries — the housing
-    /// set of [`NpcKind::is_town_npc`] plus the eleven sellers that have no
+    /// set of [`NpcKind::is_town_npc`] plus the ten sellers that have no
     /// ported housing entry yet (TravellingMerchant 368, Angler 369, Stylist
     /// 353, TaxCollector 441, Golfer 588, Zoologist 633, Princess 663,
-    /// DyeTrader 207, PartyGirl 208, Wizard 108, Mechanic 124 — all
-    /// `this.townNPC = true` in `SetDefaults`, `NPC.cs:9011-17397`).
+    /// DyeTrader 207, Wizard 108, Mechanic 124 — all
+    /// `this.townNPC = true` in `SetDefaults`, `NPC.cs:9011-17397`; the
+    /// PartyGirl 208 is already in the housing set above).
     /// `ProcessHitAgainstNPC`'s melee exceptions read this set
     /// (`Player.cs:44274`, `:44344`).
     pub fn is_town_npc_like(self) -> bool {
@@ -2991,9 +3008,7 @@ impl NpcKind {
                     | NpcKind::Zoologist
                     | NpcKind::Princess
                     | NpcKind::DyeTrader
-                    | NpcKind::PartyGirl
                     | NpcKind::Wizard
-                    | NpcKind::TownCat
                     | NpcKind::Mechanic
                     // W4-d34: the Old Man carries `townNPC = true`
                     // (`NPC.cs:9199`) — `isLikeATownNPC` (`NPC.cs:6856`).
@@ -3024,10 +3039,12 @@ impl NpcKind {
     /// 678-684) — the kind-level twin of `npc_ai_town::is_town_pet`
     /// (which keys on the net id). The pets are town NPCs for the
     /// `townNPC`-flag consumers (housing, the scene-metrics count, the
-    /// Rotten Egg's refusal, the world-file town block) but NOT for the
-    /// resident counts (`CollectTaxes` `Player.cs:24145` and the
-    /// arrival ladder exclude them) nor the party
-    /// (`BirthdayParty.CanNPCParty` `:66-69`).
+    /// Rotten Egg's refusal, the world-file town block), and the C#
+    /// `townNPC` flag itself INCLUDES them (`NPC.cs:17253`/`:17341`/
+    /// `:17527`/`:17640`); consumers that want a pet-free count exclude
+    /// them explicitly, as `CollectTaxes` does with `!IsTownPet`
+    /// (`Player.cs:24321`), and the party caller does (`BirthdayParty`
+    /// `:66-69`). The `Main.cs:66869` travel-merchant census counts them.
     pub fn is_town_pet(self) -> bool {
         matches!(
             self,
@@ -13792,12 +13809,20 @@ mod f098_audit_tests {
     /// F098 c1028 — the base worm tunables stay the C# base rows
     /// (`NPC.cs:52303-52306` EoW 10/0.07; `NPC.cs:52375-52378` Bone Serpent
     /// 9/0.1); the expert/getGood overrides live in `worm_head_step`
-    /// (`world_sim/npcs.rs`), where EoW is wired and the Bone Serpent
-    /// getGood 10/0.12 row is the cross-file remainder.
+    /// (`world_sim/npcs.rs`), where EoW and the Bone Serpent getGood
+    /// 10/0.12 row (`NPC.cs:52379-52383`) are applied. Only the crawltipede
+    /// HEAD (412) takes 10/0.3 (`:52388-52391`); body/tail keep 8/0.07.
     #[test]
     fn c1028_worm_tunables_carry_the_base_rows() {
         assert_eq!(NpcKind::EaterOfWorldsHead.worm_tunables(), (10.0, 0.07));
         assert_eq!(NpcKind::BoneSerpentHead.worm_tunables(), (9.0, 0.1));
+        assert_eq!(NpcKind::SolarCrawltipedeHead.worm_tunables(), (10.0, 0.3));
+        assert_eq!(NpcKind::SolarCrawltipedeBody.worm_tunables(), (8.0, 0.07));
+        assert_eq!(NpcKind::SolarCrawltipedeTail.worm_tunables(), (8.0, 0.07));
+        assert_eq!(
+            NpcKind::EaterOfWorldsBody.worm_next(),
+            NpcKind::EaterOfWorldsTail
+        );
     }
 
     /// F098 c1029 — `is_town_npc` is the housing subset only; the C#

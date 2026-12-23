@@ -581,9 +581,14 @@ impl App {
         // (`IngameOptions.cs:1458`), with `ingameOptionsWindow = true` so the
         // column-avoidance branch is skipped (`Main.cs:46730`) and
         // `clickAction = IngameOptions.Close`.
+        // c0612 — an active `IngameFancyUI` overlay (bestiary / achievements /
+        // emote wheel / debug) makes `DrawInterface_12_IngameFancyUI` return
+        // false (`IngameFancyUI.cs:190-229`), so layer 29 never runs while one
+        // is up; the button's layout and hover latch stay frozen there.
         if self.ingame_options.open
-            || self.inventory_open
-            || self.player.as_ref().is_some_and(|p| p.dead)
+            || (!self.fancy_overlay_open()
+                && (self.inventory_open
+                    || self.player.as_ref().is_some_and(|p| p.dead)))
         {
             // `Main.DrawInterface_29_SettingsButton` runs under `SetZoom_UI`
             // (`Main.cs:62403` -> `DrawInterface`): the button layout and
@@ -1810,6 +1815,10 @@ mod tests {
         // world so the in-world branch is representable (`WorldGen.cs:71619`).
         crate::app::flow::front_flow_tests::install_frame_world(&mut app);
         app.player = Some(crate::player::Player::spawn(&app.world));
+        // c1498: `phase_trace` is a thread-local drained only by `take()`;
+        // drop any leftovers an earlier test left behind on this thread
+        // (visible under `--test-threads=1`) so exact-trace asserts start clean.
+        phase_trace::take();
         app
     }
 
@@ -3195,6 +3204,7 @@ mod tests {
         assert_eq!(app.cursor_item_icon_text, "", ":47748");
         assert_eq!(app.cursor_item_icon_push, 0, ":47749");
         assert!(!app.cursor_item_icon_reversed, ":17117 again this frame");
+        phase_trace::take();
     }
 
     /// S1-B-8 DW-1.3 — the setup's inline 1600x900 fallback (not
@@ -3505,6 +3515,7 @@ mod tests {
             "one world step per frame()"
         );
         assert!(app.stepper.drawn_this_update, "one DoDraw tail per frame()");
+        phase_trace::take(); // c1498: leave the thread-local trace clean
     }
 
     /// W4-f14 + c0121/a13-038 (behavioural) — `Main.AnimateTiles_CritterCages()`
@@ -3542,6 +3553,7 @@ mod tests {
             key1,
             "the in-world frame's AnimateTiles tail ticks the cage animator"
         );
+        phase_trace::take(); // c1498: leave the thread-local trace clean
     }
 
     /// W4-f14 (behavioural) — the G6 `cage_anim` key input is the animator's
@@ -3596,6 +3608,7 @@ mod tests {
         // after a whole frame Reversed is false too — but through its OWN
         // clear, not the quad's. The next witness pins the split.
         assert!(!app.cursor_item_icon_reversed, "the frame head cleared it");
+        phase_trace::take();
     }
 
     /// `Main.cs:17117` vs `:17310` (`:47742-47752`): the `DoUpdate` head's
@@ -3618,6 +3631,7 @@ mod tests {
         assert_eq!(app.cursor_item_icon_id, 0, ":47747");
         assert_eq!(app.cursor_item_icon_text, "", ":47748");
         assert_eq!(app.cursor_item_icon_push, 0, ":47749");
+        phase_trace::take();
     }
 
     // ---- AUDIT 3 F203: c0110/c0111/c0112/c0115/c0116/c0117/c0119/c0120 ----
@@ -3725,6 +3739,7 @@ mod tests {
             "the restarted clock resumes from the preserved elapsed ({})",
             app.autosave_elapsed_ms()
         );
+        phase_trace::take();
     }
 
     /// c0114/a13-106 — the Settings button's hover cue rides the single-voice
@@ -4018,6 +4033,7 @@ mod tests {
             app.ambient_counter, 0.0,
             "Ambience advanced and wrapped on the refocus frame (Main.cs:17476 -> :17508)"
         );
+        phase_trace::take();
     }
 
     /// c0116/a13-040 + c0119/a13-058 — `DoUpdate_AnimateBackgrounds`
@@ -4092,6 +4108,7 @@ mod tests {
             app.stepper.drawn_this_update,
             "the normal draw tail marks DrawnThisUpdate"
         );
+        phase_trace::take();
     }
 
     // ---- AUDIT 3 F270: c0121, c0123, c0161 (F207 cross-file patch) ----

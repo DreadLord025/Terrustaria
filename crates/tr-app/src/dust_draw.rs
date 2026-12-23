@@ -518,13 +518,29 @@ mod tests {
         }
     }
 
-    /// The default planning call: the stand-in sheet, full light, zoom 1, a
+    /// A lit `LightMap`: an open-sky world (`world_surface` below the probe
+    /// tile) so `Lighting.GetColor` reads full sky light at `CAMERA`'s tile
+    /// `(100, 95)` — the C# seam replaced the old empty-map full-bright arm.
+    fn lit_light() -> LightMap {
+        let mut w = tr_core::World::new("dust".into(), 128, 128);
+        w.world_surface = 120.0;
+        LightMap::compute(
+            &w,
+            0,
+            0,
+            127,
+            127,
+            &tr_core::lighting::LightParams::default(),
+        )
+    }
+
+    /// The default planning call: the stand-in sheet, lit map, zoom 1, a
     /// fresh draw-pass RNG.
     fn plan_at(pool: &mut DustPool) -> Vec<DustQuad> {
         plan(
             pool,
             &lookups(),
-            &LightMap::default(),
+            &lit_light(),
             tr_core::lighting::GLOBAL_BRIGHTNESS,
             CAMERA,
             1.0,
@@ -663,15 +679,33 @@ mod tests {
     #[test]
     fn a_bright_dust_survives_the_black_kill() {
         // The `:40082-40085` arm only deactivates `Color.Black` (alpha 255);
-        // the default `GetAlpha` at alpha 0 under full light keeps alpha 255
-        // and stays alive. (A genuinely dark sample cannot be set up here:
-        // `rain::light_at` clamps into the map and an empty map reads white.)
+        // the default `GetAlpha` at alpha 0 under a lit sample keeps alpha 255
+        // and the white sky light, so the dust stays alive.
         let mut pool = pool_with(1);
         let q = plan_at(&mut pool);
         assert_eq!(q.len(), 1);
         assert_eq!(q[0].color, [1.0, 1.0, 1.0, 1.0]);
         assert!(pool.slot(0).active);
         assert_eq!(live_type(&pool, 1), 1);
+        // A sample outside the processed light area (an empty map) reads zero
+        // (`LightingEngine.cs:68-77`): `Lighting.GetColor` packs `Color.Black`,
+        // the quad is drawn and the black kill deactivates the slot.
+        let mut dark = pool_with(1);
+        let q = plan(
+            &mut dark,
+            &lookups(),
+            &LightMap::default(),
+            tr_core::lighting::GLOBAL_BRIGHTNESS,
+            CAMERA,
+            1.0,
+            SCREEN,
+            &globals(),
+            &mut tr_core::unified_random::UnifiedRandom::new(1),
+        );
+        assert_eq!(q.len(), 1, "the quad is drawn before the kill");
+        assert_eq!(q[0].color, [0.0, 0.0, 0.0, 1.0]);
+        assert!(!dark.slot(0).active, "Color.Black deactivates (`:40082-40085`)");
+        assert_eq!(live_type(&dark, 1), 0);
     }
 
     #[test]
@@ -728,7 +762,7 @@ mod tests {
         let q = plan(
             &mut pool,
             &lookups(),
-            &LightMap::default(),
+            &lit_light(),
             1.0,
             CAMERA,
             1.0,
@@ -752,7 +786,7 @@ mod tests {
         let q = plan(
             &mut pool,
             &lookups(),
-            &LightMap::default(),
+            &lit_light(),
             1.0,
             CAMERA,
             1.0,
@@ -777,7 +811,7 @@ mod tests {
         let q = plan(
             &mut pool,
             &lookups(),
-            &LightMap::default(),
+            &lit_light(),
             tr_core::lighting::GLOBAL_BRIGHTNESS,
             CAMERA,
             2.0,
@@ -794,7 +828,7 @@ mod tests {
         let culled = plan(
             &mut pool,
             &lookups(),
-            &LightMap::default(),
+            &lit_light(),
             tr_core::lighting::GLOBAL_BRIGHTNESS,
             CAMERA,
             2.0,

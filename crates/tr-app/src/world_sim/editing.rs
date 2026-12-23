@@ -100,6 +100,130 @@ fn tile_target(world: &World, world_pos: Vec2) -> (i32, i32) {
     (tx, ty)
 }
 
+/// `Player.LookForTileInteractions`'s tile-hover pass (`Player.cs:27430`/
+/// `:32039`/`:33587` → `TileInteractionsCheck`/`TileInteractionsMouseOver`,
+/// runs BEFORE `ItemCheck` `:31827` in `Player.Update`; also called from
+/// `Main.DoUpdate_WhilePaused` `:17684` on every paused frame). Shared by
+/// `update_editing` (repointed target) and `App::do_update_while_paused` (raw
+/// cursor cell). The altar arms (batch 1, `:34524-34536` tile 26 /
+/// `:34309-34314` tile 237) decode the target cell every tick — the C# gates
+/// `myX/myY == tileTargetX/Y` (`:33589`). On a hit: `noThrow = 2` +
+/// `enabled = true` BEFORE the ID write (both arms' order). The remaining ~99
+/// arms are the research/244 §4.3 seed (≤10 arms/commit); the long-distance
+/// pass + the minecart-track hover are §4.4.
+pub(crate) fn look_for_tile_interactions(app: &mut App, tx: i32, ty: i32) {
+    // c23993 — `Player.cs:32257-32261`: `TileInteractionsMouseOver` runs
+    // only inside `IsInTileInteractionRange(smartInteractX, smartInteractY,
+    // TileReachCheckSettings.Simple)`; outside that Simple rectangle only
+    // `TileInteractionsCheckLongDistance` (chests 21/467, dresser 88,
+    // signs) runs. `hover_in_reach` is the Simple rect with TB = 0 (no
+    // tileBoost / blockRange).
+    let (rx, ry) = mining_tile_range(app);
+    if let Some(tile) = app.world.tile(tx, ty).filter(|t| t.active()) {
+        let (kind, fx, fy) = (tile.kind, tile.frame_x, tile.frame_y);
+        let hover_in_reach = app
+            .player
+            .as_ref()
+            .is_some_and(|p| tile_in_reach_rect(p, tx, ty, rx, ry, 0));
+        if hover_in_reach {
+            if let Some(id) = super::cursor_item_icon::altar_hover_icon(kind, fx) {
+                app.no_throw = 2;
+                app.cursor_item_icon_enabled = true;
+                app.cursor_item_icon_id = i32::from(id);
+            }
+        }
+        // W4-g86 batch 3 (§5 arms 1-6/9-10): the bed/pylon/constant/candle
+        // arms + the fake-chest icons (`Player.cs:33593-33682`/
+        // `:33691-33732`). The C# arms are SEPARATE `if`s (not else-if) —
+        // a kind matches at most one, so the port's match dispatch is
+        // equivalent. `arm_writes == false` = the bed's out-of-snap top
+        // side (nothing written); `id == 0` = the fake chests' icon-0
+        // refusal (noThrow fired, enabled/ID stay).
+        if hover_in_reach {
+            if let Some(p) = app.player.as_ref() {
+                if let Some((id, arm_writes)) =
+                    super::cursor_item_icon::hover_icon_simple(kind, fx, fy, p, tx, ty)
+                {
+                    if arm_writes {
+                        app.no_throw = 2;
+                        if id != 0 {
+                            app.cursor_item_icon_enabled = true;
+                            app.cursor_item_icon_id = i32::from(id);
+                        }
+                    }
+                }
+            }
+        }
+        // W4-g86 batch 3 (§5 arms 7-8): the container TEXT arms 21/467
+        // (`Player.cs:33683-33690` → `TileInteractionsMouseOver_Containers`
+        // `:34755-34813`). The chest-name read + the style-name collapse
+        // → the icon (the 3988→306 remap); `hoveredChestIndex` has no port
+        // field yet (the returned index is dropped — the open path uses
+        // its own find). noThrow = 2 always fires (`:34802`).
+        if kind == 21 || kind == 467 {
+            let (id, text, enabled, _hovered) =
+                super::cursor_item_icon::container_hover(kind, fx, fy, tx, ty, &app.world_chests);
+            app.no_throw = 2;
+            app.cursor_item_icon_id = id;
+            app.cursor_item_icon_text = text;
+            // The C# writes `enabled = true` in the name arms + the icon
+            // arm; the out-of-range-unnamed case leaves it (the per-update
+            // clear already false). The port assigns the computed value —
+            // identical for every reachable state.
+            app.cursor_item_icon_enabled = enabled;
+        }
+        // W4-g86 batch 4 (§5 arms 13-16/18-20): the clocks 104 + the
+        // constant arms (`Player.cs:33802-33825`/`:33859-33892`). All
+        // write noThrow = 2 + enabled + the ID.
+        if hover_in_reach {
+            if let Some(id) = super::cursor_item_icon::hover_icon_constants(kind, fx, fy) {
+                app.no_throw = 2;
+                app.cursor_item_icon_enabled = true;
+                app.cursor_item_icon_id = i32::from(id);
+            }
+        }
+        // W4-g86 batch 4 (§5 arm 17): the Cannon 209
+        // (`Player.cs:33826-33858`) — the frameX-band ID + the Reversed
+        // flag. noThrow/enabled fire even when the band ladder ends
+        // (frameX >= 360, ID stays 0).
+        if hover_in_reach {
+            if kind == 209 {
+                let (id, reversed) = super::cursor_item_icon::cannon_hover(fx);
+                app.no_throw = 2;
+                app.cursor_item_icon_enabled = true;
+                if id != 0 {
+                    app.cursor_item_icon_id = i32::from(id);
+                }
+                app.cursor_item_icon_reversed = reversed;
+            }
+            // W4-g86 batch 4 (§5 arm 12): the doors 10/11
+            // (`Player.cs:33772-33801`) — the style decode + GetDoorItem + the
+            // style-11 Temple Key override; icon 0 leaves enabled/ID (noThrow
+            // still 2, `:33775`).
+            if kind == 10 || kind == 11 {
+                let id = super::cursor_item_icon::door_hover_icon(kind, fx, fy);
+                app.no_throw = 2;
+                if id != 0 {
+                    app.cursor_item_icon_enabled = true;
+                    app.cursor_item_icon_id = i32::from(id);
+                }
+            }
+        }
+        // W4-g86 batch 4 (§5 arm 11): the dresser 88 TEXT arm
+        // (`Player.cs:33733-33771`) — the 3x2 origin + FindChest, the
+        // style-name collapse → dresserTypeToIcon, the lower-half 269.
+        // noThrow = 2 + enabled always (`:33764-33765`).
+        if kind == 88 {
+            let (id, text) =
+                super::cursor_item_icon::dresser_hover(fx, fy, tx, ty, &app.world_chests);
+            app.no_throw = 2;
+            app.cursor_item_icon_enabled = true;
+            app.cursor_item_icon_id = id;
+            app.cursor_item_icon_text = text;
+        }
+    }
+}
+
 /// `Utils.NextVector2Circular(halfWidth, halfHeight)` (`Utils.cs:1266-1269`):
 /// `NextVector2Unit() * (halfWidth, halfHeight) * NextFloat()` — one angle
 /// draw then one radial draw, in that order.
@@ -4301,126 +4425,11 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         eprintln!("[trace] past the reach gate");
     }
     let held = app.inventory[app.selected];
-    // W4-g86 research/244 phase 1 — the tile-hover pass head
-    // (`Player.LookForTileInteractions` → `TileInteractionsCheck` →
-    // `TileInteractionsMouseOver`, `Player.cs:27430`/`:32039`/`:33587`,
-    // runs BEFORE `ItemCheck` `:31827` in `Player.Update`): the altar arms
-    // (batch 1, `:34524-34536` tile 26 / `:34309-34314` tile 237) decode the
-    // POST-repoint target cell every tick — the C# gates
-    // `myX/myY == tileTargetX/Y` (`:33589`), which the repointed (tx, ty)
-    // IS. On a hit: `noThrow = 2` + `enabled = true` BEFORE the ID write
-    // (both arms' order). The remaining ~99 arms are the research/244 §4.3
-    // seed (≤10 arms/commit); the long-distance pass + the minecart-track
-    // hover are §4.4.
-    if let Some(tile) = app.world.tile(tx, ty).filter(|t| t.active()) {
-        let (kind, fx, fy) = (tile.kind, tile.frame_x, tile.frame_y);
-        // c23993 — `Player.cs:32257-32261`: `TileInteractionsMouseOver` runs
-        // only inside `IsInTileInteractionRange(smartInteractX, smartInteractY,
-        // TileReachCheckSettings.Simple)`; outside that Simple rectangle only
-        // `TileInteractionsCheckLongDistance` (chests 21/467, dresser 88,
-        // signs) runs. `hover_in_reach` is the Simple rect with TB = 0 (no
-        // tileBoost / blockRange).
-        let hover_in_reach = app
-            .player
-            .as_ref()
-            .is_some_and(|p| tile_in_reach_rect(p, tx, ty, rx, ry, 0));
-        if hover_in_reach {
-            if let Some(id) = super::cursor_item_icon::altar_hover_icon(kind, fx) {
-                app.no_throw = 2;
-                app.cursor_item_icon_enabled = true;
-                app.cursor_item_icon_id = i32::from(id);
-            }
-        }
-        // W4-g86 batch 3 (§5 arms 1-6/9-10): the bed/pylon/constant/candle
-        // arms + the fake-chest icons (`Player.cs:33593-33682`/
-        // `:33691-33732`). The C# arms are SEPARATE `if`s (not else-if) —
-        // a kind matches at most one, so the port's match dispatch is
-        // equivalent. `arm_writes == false` = the bed's out-of-snap top
-        // side (nothing written); `id == 0` = the fake chests' icon-0
-        // refusal (noThrow fired, enabled/ID stay).
-        if hover_in_reach {
-            if let Some(p) = app.player.as_ref() {
-                if let Some((id, arm_writes)) =
-                    super::cursor_item_icon::hover_icon_simple(kind, fx, fy, p, tx, ty)
-                {
-                    if arm_writes {
-                        app.no_throw = 2;
-                        if id != 0 {
-                            app.cursor_item_icon_enabled = true;
-                            app.cursor_item_icon_id = i32::from(id);
-                        }
-                    }
-                }
-            }
-        }
-        // W4-g86 batch 3 (§5 arms 7-8): the container TEXT arms 21/467
-        // (`Player.cs:33683-33690` → `TileInteractionsMouseOver_Containers`
-        // `:34755-34813`). The chest-name read + the style-name collapse
-        // → the icon (the 3988→306 remap); `hoveredChestIndex` has no port
-        // field yet (the returned index is dropped — the open path uses
-        // its own find). noThrow = 2 always fires (`:34802`).
-        if kind == 21 || kind == 467 {
-            let (id, text, enabled, _hovered) =
-                super::cursor_item_icon::container_hover(kind, fx, fy, tx, ty, &app.world_chests);
-            app.no_throw = 2;
-            app.cursor_item_icon_id = id;
-            app.cursor_item_icon_text = text;
-            // The C# writes `enabled = true` in the name arms + the icon
-            // arm; the out-of-range-unnamed case leaves it (the per-update
-            // clear already false). The port assigns the computed value —
-            // identical for every reachable state.
-            app.cursor_item_icon_enabled = enabled;
-        }
-        // W4-g86 batch 4 (§5 arms 13-16/18-20): the clocks 104 + the
-        // constant arms (`Player.cs:33802-33825`/`:33859-33892`). All
-        // write noThrow = 2 + enabled + the ID.
-        if hover_in_reach {
-            if let Some(id) = super::cursor_item_icon::hover_icon_constants(kind, fx, fy) {
-                app.no_throw = 2;
-                app.cursor_item_icon_enabled = true;
-                app.cursor_item_icon_id = i32::from(id);
-            }
-        }
-        // W4-g86 batch 4 (§5 arm 17): the Cannon 209
-        // (`Player.cs:33826-33858`) — the frameX-band ID + the Reversed
-        // flag. noThrow/enabled fire even when the band ladder ends
-        // (frameX >= 360, ID stays 0).
-        if hover_in_reach {
-            if kind == 209 {
-                let (id, reversed) = super::cursor_item_icon::cannon_hover(fx);
-                app.no_throw = 2;
-                app.cursor_item_icon_enabled = true;
-                if id != 0 {
-                    app.cursor_item_icon_id = i32::from(id);
-                }
-                app.cursor_item_icon_reversed = reversed;
-            }
-            // W4-g86 batch 4 (§5 arm 12): the doors 10/11
-            // (`Player.cs:33772-33801`) — the style decode + GetDoorItem + the
-            // style-11 Temple Key override; icon 0 leaves enabled/ID (noThrow
-            // still 2, `:33775`).
-            if kind == 10 || kind == 11 {
-                let id = super::cursor_item_icon::door_hover_icon(kind, fx, fy);
-                app.no_throw = 2;
-                if id != 0 {
-                    app.cursor_item_icon_enabled = true;
-                    app.cursor_item_icon_id = i32::from(id);
-                }
-            }
-        }
-        // W4-g86 batch 4 (§5 arm 11): the dresser 88 TEXT arm
-        // (`Player.cs:33733-33771`) — the 3x2 origin + FindChest, the
-        // style-name collapse → dresserTypeToIcon, the lower-half 269.
-        // noThrow = 2 + enabled always (`:33764-33765`).
-        if kind == 88 {
-            let (id, text) =
-                super::cursor_item_icon::dresser_hover(fx, fy, tx, ty, &app.world_chests);
-            app.no_throw = 2;
-            app.cursor_item_icon_enabled = true;
-            app.cursor_item_icon_id = id;
-            app.cursor_item_icon_text = text;
-        }
-    }
+    // W4-g86 research/244 phase 1 — `Player.LookForTileInteractions`'s tile-hover
+    // pass (shared with `do_update_while_paused`, `Main.cs:17684`): the altar
+    // arms decode the POST-repoint target cell every tick — the C# gates
+    // `myX/myY == tileTargetX/Y` (`:33589`), which the repointed (tx, ty) IS.
+    look_for_tile_interactions(app, tx, ty);
     // S1-W4-g81 residuals — the wiring tools' cursor-icon latch
     // (`Player.ItemCheck_UseWiringTools`, `Player.cs:46752-46760`): the
     // tool in reach arms `cursorItemIconEnabled` + `ItemIconCacheUpdate`
@@ -9652,11 +9661,14 @@ fn item_use_arms(
                 }
                 // `EmoteBubble.NewBubble(0, new WorldUIAnchor(Main.LocalPlayer), 60)`
                 // (`:6195`): `new_bubble_on` hard-codes the 360-tick arm, so
-                // the 60-tick lifetime is written onto the fresh bubble.
-                app.emotes.new_bubble_on(0, 1, 0, 0);
-                if let Some(b) = app.emotes.bubbles.last_mut() {
-                    b.life_time = 60;
-                    b.life_time_start = 60;
+                // the 60-tick lifetime is written onto the fresh bubble. A
+                // client's `NewBubble` returns -1 (`EmoteBubble.cs:82-85`), so
+                // `new_bubble_on` answers `None` and nothing is touched.
+                if app.emotes.new_bubble_on(0, 1, 0, 0).is_some() {
+                    if let Some(b) = app.emotes.bubbles.last_mut() {
+                        b.life_time = 60;
+                        b.life_time_start = 60;
+                    }
                 }
                 return;
             }
@@ -19142,7 +19154,7 @@ fn resolve_melee_strike(
                     if app.npcs[idx].red_hat_skeletron_adjustments_enabled() {
                         dealt = ((dealt as f32 * 0.7) as i32).max(1);
                     }
-                    let mult = app.npcs[idx].kind.taken_damage_multiplier();
+                    let mult = app.npcs[idx].taken_damage_multiplier;
                     if mult > 1.0 {
                         dealt = ((dealt as f32) * mult) as i32;
                     }
@@ -19175,123 +19187,6 @@ fn resolve_melee_strike(
                 let landed = crate::npc::Npc::strike_melee_with_hit_direction(
                     &mut app.npcs, idx, dmg, kb, crit, Some(me), expert, strike_dir, rng,
                 );
-                // `ApplyNPCOnHitEffects`' 3106 arm (`Player.cs:44922-44929`):
-                // a landed Psycho Knife hit refills `stealth = 1f` in every
-                // mode, and a client sends the `84` unconditionally (no 0/1
-                // edge test — [net_player_sync::stealth_hit_reset]). L6-13.
-                if landed && held.kind == 3106 {
-                    if let Some(p) = app.player.as_mut() {
-                        p.stealth = 1.0;
-                    }
-                    let net_mode = u8::from(app.is_client());
-                    crate::app::net_player_sync::stealth_hit_reset(
-                        net_mode,
-                        &mut app.net_player_outbox,
-                    );
-                }
-                // W4-d12 DOC-SWEEP items 3/4 — `ApplyNPCOnHitEffects`' sticker
-                // procs (`Player.cs:44856` calls it right after `StrikeNPC`
-                // `:44855`, BEFORE the cooldown/DPS tail): the Tentacle Spike
-                // (5094, `:44930-44933`) and the Blood Butcherer (795,
-                // `:44934-44937`) spawn their pre-pinned sticker on the FIRST
-                // landed hit of the swing that armed the latch. The C# runs
-                // the proc regardless of the kill (`:44856` precedes the
-                // `DidNPCDie` check `:44867`) but gates on `CanBeChasedBy`
-                // (`:44598`/`:44613`) — a killing blow deactivated the victim,
-                // so the post-strike chaseable read refuses it (the port's
-                // `hp > 0` liveness, the S1-P-i27 precedent). The latch is
-                // consumed ONLY when the spawn fires (`:44607`/`:44623` set
-                // the flag false INSIDE the gate). The draws ride the
-                // `UpdatePlayers` stream (`Main.cs:17754`): the 971 draws
-                // nothing, the 975 one `NextDouble` (the rotation).
-                if landed {
-                    let proc_kind = match held.kind {
-                        5094 => Some(crate::projectile::TENTACLE_SPIKE),
-                        795 => Some(crate::projectile::BLOOD_BUTCHERER),
-                        _ => None,
-                    };
-                    if let Some(pk) = proc_kind {
-                        let armed = app.player.as_ref().is_some_and(|p| {
-                            if pk == crate::projectile::TENTACLE_SPIKE {
-                                p.spawn_tentacle_spikes
-                            } else {
-                                p.spawn_blood_butcherer
-                            }
-                        });
-                        if armed && app.npcs[idx].can_be_chased_by() {
-                            let mounted = app
-                                .player
-                                .as_ref()
-                                .map(|p| {
-                                    let (mx, my) = p.mounted_center();
-                                    Vec2::new(mx, my)
-                                })
-                                .unwrap_or(Vec2::new(pcx, 0.0));
-                            let proc_rng =
-                                app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                            let spawned = app.projectiles.spawn_melee_sticker_proc(
-                                pk,
-                                me,
-                                mounted,
-                                idx,
-                                &mut app.npcs,
-                                proc_damage,
-                                kb,
-                                proc_rng,
-                            );
-                            if spawned.is_some() {
-                                if let Some(p) = app.player.as_mut() {
-                                    if pk == crate::projectile::TENTACLE_SPIKE {
-                                        p.spawn_tentacle_spikes = false;
-                                    } else {
-                                        p.spawn_blood_butcherer = false;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                // W4-d12 FINAL item 1 — `ApplyNPCOnHitEffects`' 121 arm
-                // (`Player.cs:44938-44941`): `Volcano_TrySpawningVolcano(npc,
-                // sItem, (int)((float)damage * 0.75f), knockBack, ...)` — the
-                // SAME pre-DamageVar `proc_damage`, times 0.75 truncated.
-                // The gate is `HittableForOnHitRewards` (`:44587`,
-                // `NPC.cs:90043-90050`): `!CountsAsACritter && !immortal` —
-                // NO liveness term, so a KILLING blow still fires the
-                // explosion (the 971/975's `CanBeChasedBy` refuses it). The
-                // latch consumes INSIDE the gate (`:44592`). ZERO RNG draws.
-                // The 978's OnFire 24/180 rides its own StatusNPC
-                // (`Projectile.cs:11296-11299`) -- no StatusNPC at spawn.
-                if landed && held.kind == 121 {
-                    let armed = app
-                        .player
-                        .as_ref()
-                        .is_some_and(|p| p.spawn_volcano_explosion);
-                    // `NPC.HittableForOnHitRewards` (`NPC.cs:90043-90050`):
-                    // `!CountsAsACritter && !immortal` — NO liveness term, so
-                    // a KILLING blow still fires (`Player.cs:44587`). The old
-                    // `can_be_chased_by()` gate refused it (hp > 0). The
-                    // critter set is the verbatim `NPCID.Sets.CountsAsCritter`
-                    // table (`projectile::COUNTS_AS_CRITTER`).
-                    let n = &app.npcs[idx];
-                    let hittable = !n.immortal
-                        && !crate::projectile::COUNTS_AS_CRITTER
-                            .contains(&n.kind.cs_id());
-                    if armed && hittable {
-                        let (ncx, ncy) = app.npcs[idx].center();
-                        let spawned = app.projectiles.spawn_volcano_proc(
-                            me,
-                            Vec2::new(ncx, ncy),
-                            (proc_damage as f32 * 0.75) as i32,
-                            kb,
-                        );
-                        if spawned.is_some() {
-                            if let Some(p) = app.player.as_mut() {
-                                p.spawn_volcano_explosion = false;
-                            }
-                        }
-                    }
-                }
                 // S1-P-i05: `ProcessHitAgainstNPC`'s tail
                 // (`Player.cs:44866`/`:44871`) — the landed hit re-arms the
                 // per-NPC melee lock to the CURRENT `itemAnimation` ticks
@@ -24884,6 +24779,10 @@ mod tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.world = world;
         let mut player = Player::spawn(&app.world);
+        // The rig's stock mana bar: `Player::spawn` now mirrors the C# ctor
+        // default `statMana = 0` (`Player.cs:1914`, c12996); the spell rigs
+        // here assume a full 20/20 bar unless they set it explicitly.
+        player.mana = 20;
         player.x = (tx + 3) as f32 * TILE_PX;
         player.y = ty as f32 * TILE_PX;
         app.player = Some(player);

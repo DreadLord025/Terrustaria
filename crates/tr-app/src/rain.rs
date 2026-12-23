@@ -2282,16 +2282,14 @@ pub(crate) fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> b
 /// light rect returns `Vector3.Zero` in the C# (`LightingEngine.cs:65-74`) —
 /// [`LightMap::get`] already does that, so the coordinates are not clamped.
 ///
-/// KNOWN GAP (a17-rain-05-6): the empty-map arm below returns full-bright
-/// `[1.0; 3]`, which has NO C# counterpart (`Lighting.cs:222-250` returns
-/// `Color.White` only under `Main.gameMenu`; the engine's out-of-rect value is
-/// zero). Dropping the arm to `[0.0; 3]` is the C# shape, but every other
-/// caller shares this helper (`dust_draw`, `sand`, `snow`, `minecart`,
-/// `projectile`) and `dust_draw.rs`'s `a_bright_dust_survives_the_black_kill`
-/// witness pins the white read — a cross-file change.
+/// An empty map (`w/h == 0`, no processed area) reads the same zero: the C#
+/// out-of-rect value (`LightingEngine.cs:68-77`), which `Lighting.GetColor`
+/// packs to `Color.Black` and the DrawDust black-kill deactivates
+/// (`Main.cs:40082-40085`). (a17-rain-05-6 closed: the old `[1.0; 3]`
+/// full-bright arm had no C# counterpart.)
 pub(crate) fn light_at(light: &LightMap, p: Vec2) -> [f32; 3] {
     if light.w <= 0 || light.h <= 0 {
-        return [1.0; 3];
+        return [0.0; 3];
     }
     let tx = (p.x / tr_core::TILE_PX) as i32;
     let ty = (p.y / tr_core::TILE_PX) as i32;

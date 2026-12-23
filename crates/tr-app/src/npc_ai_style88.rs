@@ -124,7 +124,7 @@ use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
 use tr_core::{UnifiedRandom, World};
 
-/// The type-477 `SetDefaults` row (`NPC.cs:15600-15615`), verbatim.
+/// The type-477 `SetDefaults` row (`NPC.cs:15640-15655`), verbatim.
 pub struct MothronDefaults {
     pub no_gravity: bool,
     pub net_always: bool,
@@ -143,7 +143,7 @@ pub struct MothronDefaults {
     pub rarity: i32,
 }
 
-/// `NPC.cs:15600-15615` — `else if (this.type == 477)`.
+/// `NPC.cs:15640-15655` — `else if (this.type == 477)`.
 pub const MOTHRON: MothronDefaults = MothronDefaults {
     no_gravity: true,
     net_always: true,
@@ -170,9 +170,9 @@ pub struct Style88Env<'a> {
     pub difficulty: f32,
     /// `Main.expertMode`.
     pub expert: bool,
-    /// `Main.eclipse` (`:37834`).
+    /// `Main.eclipse` (`:38245`).
     pub eclipse: bool,
-    /// `NPC.CountNPCS(478) + NPC.CountNPCS(479)` (`:37968`/`:38329`)
+    /// `NPC.CountNPCS(478) + NPC.CountNPCS(479)` (`:38379`/`:38740`)
     /// — the sim's pool scan.
     pub brood_count: i32,
     pub rng: &'a mut UnifiedRandom,
@@ -183,12 +183,12 @@ pub struct Style88Env<'a> {
 pub struct Style88Outcome {
     pub knock_back_resist: Option<f32>,
     pub no_tile_collide: bool,
-    /// The head's `noGravity = true` (`:37831`) — every tick.
+    /// The head's `noGravity = true` (`:38242`) — every tick.
     pub no_gravity: bool,
-    /// The −1 flee's `dontTakeDamage = true` (`:37872`) — the head
+    /// The −1 flee's `dontTakeDamage = true` (`:38283`) — the head
     /// does NOT reset it (verbatim: only the flee writes it).
     pub dont_take_damage: Option<bool>,
-    /// The head's `damage = defDamage` (`:37833`) and the state-2/3.2
+    /// The head's `damage = defDamage` (`:38244`) and the state-2/3.2
     /// scalings — the port's `damage_override` seam.
     pub damage: i32,
     /// The state-4.2 egg spawn request: the tile site (the C#
@@ -436,7 +436,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
             }
         }
     } else if npc.ai[0] == 1.0 {
-        // `:37976-38010` — the chase.
+        // `:38387-38421` — the chase.
         npc.collide_x = false;
         npc.collide_y = false;
         out.no_tile_collide = true;
@@ -472,7 +472,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         npc.vx = (npc.vx * (25.0 - 1.0) + nx * num1233) / 25.0;
         npc.vy = (npc.vy * (25.0 - 1.0) + ny * num1233) / 25.0;
     } else if npc.ai[0] == 2.0 {
-        // `:38011-38082` — the ram.
+        // `:38422-38493` — the ram.
         out.damage = (def_damage as f64 * 0.5) as i32;
         out.knock_back_resist = Some(0.0);
         {
@@ -523,7 +523,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
             npc.net_update = true;
         }
     } else if npc.ai[0] == 3.0 {
-        // `:38083-38119` — the swoop setup.
+        // `:38494-38530` — the swoop setup.
         out.knock_back_resist = Some(0.0);
         out.no_tile_collide = true;
         npc.facing = if npc.vx < 0.0 { -1 } else { 1 };
@@ -551,7 +551,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         npc.vx = (npc.vx * (4.0 - 1.0) + nx * num1237) / 4.0;
         npc.vy = (npc.vy * (4.0 - 1.0) + ny * num1237) / 4.0;
     } else if npc.ai[0] == 3.1 {
-        // `:38120-38158` — the wind-up.
+        // `:38531-38569` — the wind-up.
         out.knock_back_resist = Some(0.0);
         out.no_tile_collide = true;
         npc.rotation = (npc.rotation * 4.0 + npc.vx * 0.07) / 5.0;
@@ -577,7 +577,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
             npc.net_update = true;
         }
     } else if npc.ai[0] == 3.2 {
-        // `:38159-38188` — the dash.
+        // `:38570-38599` — the dash.
         out.damage = (def_damage as f64 * 1.3) as i32;
         npc.collide_x = false;
         npc.collide_y = false;
@@ -605,7 +605,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         }
         npc.rotation = (npc.rotation * 4.0 + npc.vx * 0.07) / 5.0;
     } else if npc.ai[0] == 4.0 {
-        // `:38189-38258` — the egg-site scan.
+        // `:38600-38669` — the egg-site scan.
         let (_, cy) = npc.center();
         let flag96 = ((cy / 16.0) as f64) < env.world.world_surface;
         target_closest(npc, env.world, env.players, true, 88, env.ticker);
@@ -655,7 +655,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
                 }
                 num1243 += 1;
             }
-            // `:38248` — the C#'s non-short-circuit `|` (both sides
+            // `:38659` — the C#'s non-short-circuit `|` (both sides
             // already evaluated; no draws inside, so `||` is
             // behaviour-identical).
             if !(num1246 <= 0 || flag97) {
@@ -671,7 +671,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
         }
         npc.net_update = true;
     } else if npc.ai[0] == 4.1 {
-        // `:38259-38293` — the approach.
+        // `:38670-38708` — the approach.
         if npc.vx < -2.0 {
             npc.facing = -1;
         } else if npc.vx > 2.0 {
@@ -704,7 +704,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
             npc.vy = ny * num1247;
         }
     } else if npc.ai[0] == 4.2 {
-        // `:38294-38350` — the lay.
+        // `:38709-38767` — the lay.
         npc.rotation = (npc.rotation * 9.0 + npc.vx * 0.1) / 10.0;
         out.knock_back_resist = Some(0.0);
         out.no_tile_collide = true;
@@ -722,7 +722,7 @@ pub fn style88_step(npc: &mut Npc, env: &mut Style88Env<'_>) -> Style88Outcome {
             }
             npc.ai[3] += 1.0;
             if npc.ai[3] == num1253 as f32 {
-                // `:38319-38320` — the egg 478 spawn request plus its
+                // `:38736-38737` — the egg 478 spawn request plus its
                 // `netUpdate`. The C# `Start = base.whoAmI` scan hint
                 // has no port analogue (the sim appends instead).
                 out.egg_spawn = Some((num1249 * 16 + 8, num1250 * 16));
@@ -810,7 +810,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:15600-15615` — the SetDefaults row, field by field.
+    /// `NPC.cs:15640-15655` — the SetDefaults row, field by field.
     #[test]
     fn w4_d32_s88_the_defaults_row() {
         let d = &MOTHRON;
@@ -1044,5 +1044,15 @@ mod tests {
             n.ai[0] = 1.0; // hold the chase (the <300 return fires later)
         }
         assert_eq!(rng.peek(), UnifiedRandom::new(478).peek(), "no draws");
+    }
+
+    /// `Entity.cs:50-55` — `Center` casts before `/ 2f`: an odd box
+    /// keeps the .5 (not integer-truncated).
+    #[test]
+    fn w4_d32_s88_candidate_center_keeps_the_float_half() {
+        let mut c = cand(10.0, 20.0);
+        c.width = 21;
+        c.height = 43;
+        assert_eq!(candidate_center(&c), (20.5, 41.5));
     }
 }

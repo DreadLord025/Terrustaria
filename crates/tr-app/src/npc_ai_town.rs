@@ -2774,9 +2774,11 @@ pub fn town_npc_ai(
     if town_critter(net_id) && npc.target == 255 {
         // The critter TargetClosest + facing: unported kinds, cited.
     } else if npc.home.is_none() && npc.vy == 0.0 && !env.shimmering {
-        // `:53909-53911` — the homeless home stamp.
+        // `:53909-53911` — `UpdateHomeTileState(homeless, Center.X/16, ...)`:
+        // forwards the live `NPC.homeless` flag (false for a fresh spawn, so
+        // the home tile is stamped without marking it homeless).
         out.home_updates.push(HomeTileUpdate {
-            homeless: true,
+            homeless: npc.homeless,
             x: cx as i32 / 16,
             y: (npc.y + h + 4.0) as i32 / 16,
         });

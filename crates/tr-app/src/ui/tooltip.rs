@@ -313,9 +313,9 @@ pub struct TooltipContext<'a> {
     /// W4-f28 — `NewCraftingUI._missingRequirementsTooltipText`
     /// (`NewCraftingUI.cs:526`): the hovered UNAVAILABLE recipe's reason,
     /// appended after the shop lines while the crafting panel is visible
-    /// (`Main.cs:20363-20366`). The port's grid lists craftable rows only,
-    /// so the draw sites leave this `None` until the persistent recipe-list
-    /// port lands (docs/ANALYSIS.md).
+    /// (`Main.cs:20363-20366`). Filled by `ui/mod.rs`'s crafting hover pass
+    /// (`NewCraftingUI.HandleCraftSlot` `:528-531`) for the hovered unavailable
+    /// grid cell / detail craft slot; `None` otherwise.
     pub crafting_missing_reason: Option<String>,
     /// W4-f28 — `MouseTextCache.diff` (`Main.cs:20172`): the mediumcore (1)
     /// / hardcore (2) character-colour override on the name row

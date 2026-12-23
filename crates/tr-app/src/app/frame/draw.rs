@@ -1983,9 +1983,10 @@ impl App {
                         // grants above; `TR_SHOW_INVISIBLE=1` still pins it on.
                         draw_invisible_walls: show_invisible,
                         // `Main.waterStyle` (`LightingEngine.cs:147`): the
-                        // stored style `LightTiles` reads at `Main.cs:63850`,
-                        // written by the PREVIOUS frame's `DrawWaters`
-                        // (`Main.cs:57475`/`:64005`), not the current one.
+                        // stored style `LightTiles` reads at `Main.cs:63850` —
+                        // on a `renderCount == 1` frame the `DrawWaters` write
+                        // (`Main.cs:59084`) above already landed the current
+                        // style (`RenderToTargets` runs before `LightTiles`).
                         water_style: prev_water_style as u8,
                         // `SceneState.UpdateLightDecay` (`:255-281`).
                         air_light_decay: scene_state.air_light_decay,
@@ -2634,11 +2635,11 @@ impl App {
                             &mut self.entity_lights,
                         );
                     }
-                    // `Main.ForcedMinimumZoom` (`Main.cs:61989-61994`, computed per
+                    // `Main.ForcedMinimumZoom` (`Main.cs:63694-63704`, computed per
                     // draw) splits the two view matrices: the background chain
                     // zooms to the bare floor (`BackgroundViewMatrix.Zoom`,
-                    // `:61998`) and the world chain multiplies it by the clamped
-                    // `GameZoomTarget` (`GameViewMatrix.Zoom`, `:61999`) — the
+                    // `:63703`) and the world chain multiplies it by the clamped
+                    // `GameZoomTarget` (`GameViewMatrix.Zoom`, `:63704`) — the
                     // port's `zoom` is that clamp (S1-B-5, S1-G-7).
                     // `bg_zoom`/`world_zoom`/`draw_cam` were hoisted above the
                     // light params (the water style they feed is read there).
@@ -2679,15 +2680,16 @@ impl App {
                             width: screen.x,
                             height: screen.y,
                         };
-                        // `Main.drewLava` at the `DoDraw_Waterfalls` site
-                        // (`Main.cs:63281`): the port's liquid passes do not
-                        // port `oldDrawWater`'s true-store (`:57938`), so the
-                        // flag rides false; `WaterfallManager.Draw` clears it
-                        // at `:1125` either way.
+                        // `Main.drewLava` (`Main.cs:1200`; reset at the
+                        // `DrawWaters` head `:59081`, set true at `:59564`):
+                        // the port's liquid passes do not port the true-store,
+                        // so the flag rides false; `WaterfallManager.Draw`
+                        // clears it at `:1125` either way.
                         // `WaterfallManager.Draw`'s head (`WaterfallManager.cs:1120`):
                         // the `_shouldShowInvisibleBlocksAndWalls` latch GetAlpha's
                         // default arm reads (`:1037`) — the same value the light
-                        // params carry (`Main.cs:58023-58030`).
+                        // params carry (`Main.ShouldShowInvisibleBlocksAndWalls`,
+                        // `Main.cs:59650-59657`).
                         waterfall.set_show_invisible(params.draw_invisible_walls);
                         // `Main.DiscoR/G/B` (`Main.cs:959-963`): the disco fall
                         // (tile 160 → type 2) reads the SHARED statics the
@@ -2777,8 +2779,8 @@ impl App {
                         }
                     }
 
-                    // S1-E-19: `Lighting.LightTiles` (`Main.cs:62145`, after
-                    // the waterfall walk at `:61841`) — the legacy engine's
+                    // S1-E-19: `Lighting.LightTiles` (`Main.cs:63850`, after
+                    // `FindWaterfalls` at `:63545`) — the legacy engine's
                     // `ProcessArea` for White/Retro/Trippy. The camera inputs
                     // are `Camera.UnscaledPosition/Size` (`Camera.cs:8-10`):
                     // the port's `draw_cam` is the view centre and `screen`
@@ -2790,10 +2792,10 @@ impl App {
                         scratch.all_lights.extend_from_slice(&scratch.waterfall_lights);
                         scratch.all_lights.extend_from_slice(self.entity_lights.visible());
                         // `LegacyInputs.water_style` is the stored
-                        // `Main.waterStyle`: `DrawWaters` (`Main.cs:57475`)
-                        // has not written the current style yet (`LightTiles`
-                        // runs first, `:63850`), so the legacy pass reads the
-                        // previous-frame value snapshotted above.
+                        // `Main.waterStyle`: the last `DrawWaters` write
+                        // (`Main.cs:59084`) snapshotted above — on a
+                        // `renderCount == 1` phase this frame's, written before
+                        // `LightTiles` (`:63850`).
                         let legacy_inputs = tr_core::lighting::legacy::LegacyInputs {
                             render_phases: self.gfx_quality.render_phases,
                             water_style: prev_water_style as u8,
@@ -6435,9 +6437,10 @@ impl App {
                     // OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`) is an
                     // `IngameFancyUI` overlay, NOT `Main.gameMenu`: the port
                     // models it as a `front` keyboard session whose tail is
-                    // `ChestRename`/`SignEdit` (`back: None`). This is the same
+                    // `ChestRename`/`SignEdit`/`DebugCommandSearch`/
+                    // `DebugLoadoutSearch` (`back: None`). This is the same
                     // in-world-keyboard predicate the frame branch uses
-                    // (`app/frame.rs`); c0156/c0152 read it below.
+                    // (`app/frame.rs`); c0156/c0152/c1757 read it below.
                     let in_world_keyboard = matches!(
                         front.as_ref(),
                         Some(crate::app::flow::FrontScreen::Keyboard(s))
@@ -6445,6 +6448,8 @@ impl App {
                                 s.tail,
                                 crate::app::flow::KeyboardTail::ChestRename
                                     | crate::app::flow::KeyboardTail::SignEdit
+                                    | crate::app::flow::KeyboardTail::DebugCommandSearch
+                                    | crate::app::flow::KeyboardTail::DebugLoadoutSearch
                             )
                     );
                     // c1726 — the in-world keyboard is layer 12's
@@ -6456,8 +6461,69 @@ impl App {
                     // physical backbuffer width (`Main.screenWidth` at layer
                     // 12). `IngameFancyUI.Draw`'s GUIBarsDraw/DrawCursor tail
                     // runs either way and rides the HUD branch when kept.
-                    let keyboard_keeps_layers =
-                        in_world_keyboard && fancy_keyboard_continues_layers(screen.x, false);
+                    // c1757 — only the sign (1) / chest (2) editors have
+                    // `KeyboardContext > 0` (`IngameFancyUI.cs:136-156`); the
+                    // debug-lists' search bar opens a context-0 keyboard
+                    // (`UIWrappedSearchBar.cs:174` -> the default
+                    // `inputMode = 0`), so `IngameFancyUI.Draw` returns false
+                    // and the walk stops at layer 12 (the HUD branch is
+                    // skipped for it, while the CoinSlot tick / wire radial /
+                    // map sweep below still run — `gameMenu` stays false).
+                    let keyboard_keeps_layers = matches!(
+                        front.as_ref(),
+                        Some(crate::app::flow::FrontScreen::Keyboard(s))
+                            if matches!(
+                                s.tail,
+                                crate::app::flow::KeyboardTail::ChestRename
+                                    | crate::app::flow::KeyboardTail::SignEdit
+                            )
+                    ) && fancy_keyboard_continues_layers(screen.x, false);
+                    // c1743 + c1749 — `Main.DrawFPS` (`Main.cs:21910-21945`):
+                    // the `:64117-64121` UIScale batch is inside `DoDraw`'s
+                    // `if (!hideUI)` (`:64039`), runs BEFORE the
+                    // `!mapFullscreen` gate (`:64139`) and before
+                    // `DrawInterface` (`:64143`), so in-world the fps/ups line
+                    // sits at `(4, screenHeight - 24)` (`:21931-21935`) under
+                    // every interface layer — the layer-12 fancy overlays and
+                    // an in-world keyboard (any `KeyboardContext`) included.
+                    // The game-menu path calls `DrawFPS` from `DrawMenu`
+                    // (`:49597`) with `gameMenu` true, i.e. at `(4, 4)`. The
+                    // fullscreen map returned earlier (`:63886`) and has its
+                    // own copy in the map tail (`:63864`). `DoUpdate_F7`'s
+                    // `drawDiag > 0` forces `showFrameRate = true`; the
+                    // DetailedFPS graph / TimeLogger draws are unported (W4-g21
+                    // batch 2). The fps count is `Main.frameRate`'s
+                    // once-per-second `fpsCount` (`:17264`) recovered from the
+                    // trailing 1 s of `frame_history`; the ups count is the
+                    // latched `Main.updateRate = uCount` (`:17263`) measured by
+                    // `GfxQuality::count_frame` (c1745).
+                    let show_fps = self.show_frame_rate || self.draw_diag > 0;
+                    let fps_game_menu = menu.is_some() || (front.is_some() && !in_world_keyboard);
+                    if show_fps
+                        && !crate::env::no_hud()
+                        && !self.hide_ui
+                        && (fps_game_menu || !fullscreen_map)
+                    {
+                        let text = draw_fps_text(
+                            frame_rate_from_history(frame_history),
+                            self.gfx_quality.update_rate,
+                            liquids.num_liquid_total(),
+                            self.gfx_quality.quality,
+                            self.is_client().then_some(self.net_rtt_ms),
+                            self.debug_shared.server_ping,
+                        );
+                        let c = self.mouse_text_color as f32 / 255.0;
+                        let y = if fps_game_menu { 4.0 } else { ui_screen.y - 24.0 };
+                        hud_text(
+                            renderer,
+                            lookups,
+                            4.0,
+                            y,
+                            1.0,
+                            [c, c, c, c],
+                            &text,
+                        );
+                    }
                     if let Some(front) = front.as_mut() {
                         // `Main.menuMode == 888` (`Main.cs:51059-51064`): the
                         // front-end draws over the world backdrop the frame
@@ -7008,11 +7074,14 @@ impl App {
                             && !tile_entity_anchor_in_use
                             && !journey_menu_enabled;
                         if self.crafting_open {
-                            let nearby_hover = ui::crafting::nearby_toggle_hit(
-                                ui_screen,
-                                ui_mouse,
-                                craft_toggle_shift,
-                            );
+                            // `CraftingUI.cs:339`: the hover flag ends
+                            // `&& !PlayerInput.IgnoreMouseInterface`.
+                            let nearby_hover = !self.ignore_mouse_interface()
+                                && ui::crafting::nearby_toggle_hit(
+                                    ui_screen,
+                                    ui_mouse,
+                                    craft_toggle_shift,
+                                );
                             if ui::crafting::stateful_tick_sound(
                                 &mut self.nearby_crafting_mouse_over,
                                 nearby_hover,
@@ -7020,10 +7089,11 @@ impl App {
                                 self.audio.play("Menu_Tick");
                             }
                         } else if inventory_toggles_visible {
-                            let nearby_hover = ui::crafting::inventory_nearby_toggle_hit(
-                                ui_screen,
-                                ui_mouse,
-                            );
+                            let nearby_hover = !self.ignore_mouse_interface()
+                                && ui::crafting::inventory_nearby_toggle_hit(
+                                    ui_screen,
+                                    ui_mouse,
+                                );
                             if ui::crafting::stateful_tick_sound(
                                 &mut self.nearby_crafting_mouse_over,
                                 nearby_hover,
@@ -7118,41 +7188,15 @@ impl App {
                         // `Main.mouseTextColor` (`ChatManager.cs:37-42`); the
                         // monitor carries it into the pure draw.
                         self.chat.wave_color = self.mouse_text_color;
-                        // a13-draw-07-3 + c0149 — `Main.DrawFPS` (`Main.cs:
-                        // 21910-21945`, the `:64117-64121` UIScale batch): the
-                        // fps/ups line at `(4, screenHeight - 24)` while
-                        // `showFrameRate` holds. `DoUpdate_F7`'s `drawDiag > 0`
-                        // forces `showFrameRate = true`; the DetailedFPS graph /
-                        // TimeLogger draws are unported (W4-g21 batch 2). The
-                        // rate is `Main.frameRate`'s once-per-second count
-                        // (`:17264`) recovered from the trailing 1 s of
-                        // `frame_history`; the update rate is the 60 Hz step.
-                        // This is the pre-interface slot — the C# batch at
-                        // `:64117-64121` runs BEFORE `DrawInterface` (`:64143`),
-                        // and `DoDraw` returns before it on `mapFullscreen`
-                        // (`:63852-63886`; this branch's `!fullscreen_map`).
-                        let show_fps = self.show_frame_rate || self.draw_diag > 0;
-                        // `Main.cs:64039-64155`: `DrawFPS` runs inside the
-                        // `if (!Main.hideUI)` block, so F11 suppresses it too.
-                        if show_fps && !crate::env::no_hud() && !self.hide_ui {
-                            let text = draw_fps_text(
-                                frame_rate_from_history(frame_history),
-                                60,
-                                liquids.num_liquid_total(),
-                                self.gfx_quality.quality,
-                                self.is_client().then_some(self.net_rtt_ms),
-                            );
-                            let c = self.mouse_text_color as f32 / 255.0;
-                            hud_text(
-                                renderer,
-                                lookups,
-                                4.0,
-                                ui_screen.y - 24.0,
-                                1.0,
-                                [c, c, c, c],
-                                &text,
-                            );
-                        }
+                        // c1743 — `Main.DrawFPS`'s DoDraw batch (`Main.cs:
+                        // 64117-64121`, inside `if (!hideUI)` `:64039`) runs
+                        // BEFORE `DrawInterface` (`:64143`) and before the
+                        // `!mapFullscreen` gate (`:64139`), so the fps line is
+                        // hoisted above the HUD/front branches (it draws under
+                        // the layer-12 fancy overlays and an in-world keyboard
+                        // too); the menu/front `(4, 4)` copy rides the same
+                        // block, and the fullscreen map keeps its own copy in
+                        // the map tail (`:63864`).
 
                         if *debug {
                             draw_debug(
@@ -9525,24 +9569,67 @@ mod w4_f23_closeout_craft_list_tests {
         app.inventory[1] = crate::item::ItemSlot { kind: 23, name: "Gel", count: 30, prefix: 0 };
         app.inventory_open = true;
         app.crafting_open = false;
-        // First rebuild: the torch is row 0; focus it.
+        // First rebuild: Torch (row 0) + Wood Platform + the hand-held Work
+        // Bench (recipe 1014, Wood 10, no station) are all craftable from
+        // Wood 30 + Gel 30, so the focused row is NOT row 0 and the list
+        // stays non-empty once the focused recipe leaves.
         let first = app.craft_raw_list();
         let torch_pos = first.iter().position(|&r| craft::RECIPES[r].create.0 == 8).unwrap();
-        app.focus_recipe = torch_pos as i32;
+        let bench_pos = first
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 36)
+            .expect("Wood 10 alone crafts the Work Bench");
+        assert!(bench_pos > 0 && torch_pos < bench_pos, "the Work Bench row is not row 0");
+        app.focus_recipe = bench_pos as i32;
         app.craft_last_available = first.clone();
-        // Drain the gel — the torch leaves the available list.
+        // Drain the gel — the Torch (row 0) leaves the available list; the
+        // Work Bench stays and moves down one row.
         app.inventory[1].count = 0;
         let second = app.craft_raw_list();
         assert!(
             !second.iter().any(|&r| craft::RECIPES[r].create.0 == 8),
             "no gel, no torch"
         );
-        // The refocus tail the draw region runs on the rebuilt list.
-        let old_recipe = app.craft_last_available[torch_pos];
+        // The refocus tail the draw region runs on the rebuilt list
+        // (`Main.cs:42806` arm): the focus follows the Work Bench RECIPE to
+        // its exact new row, not the stale row it was on.
+        let old_recipe = app.craft_last_available[bench_pos];
         let new_focus = craft::try_refocusing_recipe(&second, old_recipe, app.focus_recipe);
+        let bench_now = second
+            .iter()
+            .position(|&r| craft::RECIPES[r].create.0 == 36)
+            .expect("the Work Bench is still craftable");
+        assert!(bench_now < bench_pos, "the Work Bench moved up one row");
+        assert_eq!(new_focus as usize, bench_now, "the focus follows the recipe");
+        assert_ne!(new_focus, app.focus_recipe, "not frozen at the stale row");
+
+        // The focused recipe leaves too (Wood 5: the Work Bench's 10 is gone,
+        // the Torch and the Wood Platform stay): a stale focus past the new
+        // end pins to the LAST row (`Recipe.cs:487-490`).
+        app.inventory[0].count = 5;
+        app.inventory[1].count = 30;
+        let third = app.craft_raw_list();
         assert!(
-            (new_focus as usize) < second.len().max(1),
-            "the focus pins into the rebuilt list, not the stale position"
+            !third.iter().any(|&r| craft::RECIPES[r].create.0 == 36),
+            "5 wood, no Work Bench"
+        );
+        assert!(third.len() >= 2, "the Torch + Wood Platform keep the list alive");
+        let pinned = craft::try_refocusing_recipe(&third, old_recipe, app.focus_recipe);
+        assert_eq!(
+            pinned as usize,
+            third.len() - 1,
+            "the stale row pins to the last row of the rebuilt list"
+        );
+
+        // Nothing craftable at all: the empty list pins the focus to 0.
+        app.inventory[0].count = 0;
+        app.inventory[1].count = 0;
+        let empty = app.craft_raw_list();
+        assert!(empty.is_empty(), "no materials, no recipes");
+        assert_eq!(
+            craft::try_refocusing_recipe(&empty, old_recipe, app.focus_recipe),
+            0,
+            "an emptied list pins the focus to 0"
         );
     }
 }
@@ -10555,13 +10642,16 @@ mod audit3_f196_tests {
         assert!(!src.contains(old_minimap.as_str()));
         assert!(!src.contains(old_overlay.as_str()));
         let seen = ["rp.hostile, rp.team, ", "local_hostile, local_team,"].concat();
-        assert_eq!(src.matches(seen.as_str()).count(), 2);
+        // minimap loop, fullscreen pin loop, fullscreen death-marker loop (c1771/c1772).
+        assert_eq!(src.matches(seen.as_str()).count(), 3);
         let seen_ov = ["rp.hostile, rp.team, ", "ov_local_hostile, ov_local_team,"].concat();
         assert_eq!(src.matches(seen_ov.as_str()).count(), 1);
         let borders = ["rp.dead, rp.team, rp.hostile, ", "false,"].concat();
         assert_eq!(src.matches(borders.as_str()).count(), 3);
         let dead_gate = ["if rp.dead", "\n"].concat();
-        assert!(src.matches(dead_gate.as_str()).count() >= 3);
+        // The fullscreen pin loop keeps the `!dead` gate (the minimap/overlay
+        // loops moved to `if !rp.dead {` in the c1771/c1772 sorted-slot rework).
+        assert!(src.matches(dead_gate.as_str()).count() >= 1);
     }
 
     /// p00059 — the fullscreen-map tail is the `UIScaleMatrix` +

@@ -201,9 +201,12 @@ impl NamedRngs {
     /// the C# interleave).
     ///
     /// Deviation (research §4): the C# bare stream is seeded
-    /// `DateTime.Now.Ticks` (`Main.cs:6463`) and never re-seeded —
-    /// non-reproducible; the port seeds it with the world seed so sessions
-    /// stay deterministic. Lazily created on first use, like the swap keys.
+    /// `new UnifiedRandom((int)DateTime.Now.Ticks)` (`Main.cs:6746`) and never
+    /// re-seeded — non-reproducible; the port seeds it with the world seed so
+    /// sessions stay deterministic. Because the swap keys take the SAME bare
+    /// world seed (`stream`), the global stand-in is currently a clone of every
+    /// named stream, not an independent sequence (a13-rng-01-1; see `stream`).
+    /// Lazily created on first use, like the swap keys.
     pub(crate) fn global(&mut self) -> &mut UnifiedRandom {
         let seed = self.world_seed;
         self.global.get_or_insert_with(|| UnifiedRandom::new(seed))
@@ -301,6 +304,35 @@ mod tests {
         }
     }
 
+    /// The a13-rng-01-1 consequence pinned explicitly: the port drops the C#
+    /// per-key XOR (`_sessionRngSeed ^ key.GetHashCode()`, `Main.cs:3424`), so
+    /// all 17 swap streams AND the bare-`Main.rand` stand-in start from the
+    /// same world seed and emit the identical prefix (C# seeds each key, and
+    /// bare `Main.rand` at `:6746`, separately). If the seeding is ever given
+    /// the C# per-key mix, this witness is the one to flip.
+    #[test]
+    fn all_streams_and_global_share_one_world_seed() {
+        let mut rngs = NamedRngs::new(42);
+        let first = UnifiedRandom::new(42).next();
+        for key in RngKey::ALL {
+            assert_eq!(
+                rngs.stream(key).next(),
+                first,
+                "{} is a clone of the raw world seed (a13-rng-01-1)",
+                key.name()
+            );
+        }
+        // The bare-`Main.rand` stand-in takes the same seed, not its own.
+        assert_eq!(rngs.global().next(), first, "global is seeded like the keys");
+        // A different world still replays deterministically (only the value
+        // differs, not the shared-seed rule).
+        let mut other = NamedRngs::new(7);
+        let other_first = UnifiedRandom::new(7).next();
+        assert_ne!(other_first, first);
+        assert_eq!(other.stream(RngKey::UpdateNpcs).next(), other_first);
+        assert_eq!(other.global().next(), other_first);
+    }
+
     #[test]
     fn streams_are_independent() {
         const DRAWS: usize = 5;
@@ -311,8 +343,9 @@ mod tests {
         assert_eq!(items, GOLDEN_42[..DRAWS]);
 
         // Drawing from UpdateItems must not advance any other stage: each key
-        // starts its own `UnifiedRandom` (the split is vanilla's; only the
-        // initial seed differs, a13-rng-01-1).
+        // starts its own `UnifiedRandom` (the split is vanilla's; the seed is
+        // the shared raw world seed, not vanilla's `_sessionRngSeed ^ key hash`,
+        // so the other stages restart the same prefix, a13-rng-01-1).
         assert_eq!(rngs.stream(RngKey::UpdateNpcs).next(), GOLDEN_42[0]);
         assert_eq!(rngs.stream(RngKey::UpdateTime).next(), GOLDEN_42[0]);
     }

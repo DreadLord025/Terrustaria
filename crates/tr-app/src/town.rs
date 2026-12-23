@@ -591,6 +591,7 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
             // `HasRoom(type, out var roomPosition)` (`:1885-1887`).
             if let Some((room_x, room_y)) = rooms.has_room(npc.kind.net_id()) {
                 npc.home = Some((room_x, room_y));
+                npc.homeless = false;
                 fits = start_room_check(world, room_x, room_y - 1);
             }
             if !fits {
@@ -598,6 +599,7 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
                 // overload drops the pair *and* clears the fast table.
                 rooms.kick_out_npc(npc.kind.net_id());
                 npc.home = None;
+                npc.homeless = true;
             }
         }
     }
@@ -609,6 +611,7 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
 /// arm (`:4871-4875`) is the dedicated server's; the port runs single-player.
 pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
     npc.home = None;
+    npc.homeless = true;
     npc.look_for_home_timeout = KICK_OUT_LOOK_FOR_HOME_TIMEOUT;
     // `KickOut(NPC)` does both halves; `rooms.kick_out` is the int overload
     // (pair only), so the NPC path must use `kick_out_npc`.
@@ -626,6 +629,7 @@ pub const KICK_OUT_LOOK_FOR_HOME_TIMEOUT: i32 = 3600;
 pub fn move_room(rooms: &mut TownRooms, npc: &mut Npc, spot: (i32, i32)) {
     npc.look_for_home_timeout = 0;
     npc.home = Some(spot);
+    npc.homeless = false;
     // `SpawnTownNPC`'s relocation arm clears the despawn path too
     // (`WorldGen.cs:5459`: `homelessDespawn = false`).
     npc.homeless_despawn = false;
@@ -902,6 +906,7 @@ pub fn try_moving_npc(
     // skips homeless NPCs (`ScoreRoom_IsThisRoomOccupiedBySomeone:5819`),
     // so the NPC's own old home no longer occupies the target room.
     npcs[n].home = None;
+    npcs[n].homeless = true;
     npcs[n].look_for_home_timeout = 0;
     // `SpawnTownNPC(x, y)` (`:4853`): the scored spot at the click point,
     // including the `IsTownPet[num] && HasRoom(num)` stinkbug gate

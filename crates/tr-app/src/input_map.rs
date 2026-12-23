@@ -678,6 +678,26 @@ pub fn is_bound_hold<'a>(
         || (mouse.forward && binds[action.index()].as_str() == "Mouse5")
 }
 
+/// Single-row hold test for the non-`Action` rows (`MapAction` and the
+/// profile's `ViewZoomIn`/`ViewZoomOut` strings): held when a pressed keyboard
+/// key is the bind OR the mouse button the bind names is down.
+/// `PlayerInput.KeyboardInput` joins `MouseKeys` onto the pressed keys
+/// (`PlayerInput.cs:1511-1521`) and feeds the joined list to
+/// `KeyConfiguration.Processkey` (`:1539`), so `Mouse1`-`Mouse5` rebinds fire
+/// like keys (c2220).
+pub fn bind_name_held<'a>(
+    name: &str,
+    keys: impl IntoIterator<Item = &'a KeyCode>,
+    mouse: MouseHeld,
+) -> bool {
+    parse_key(name).is_some_and(|k| keys.into_iter().any(|pressed| *pressed == k))
+        || (mouse.left && name == "Mouse1")
+        || (mouse.right && name == "Mouse2")
+        || (mouse.middle && name == "Mouse3")
+        || (mouse.back && name == "Mouse4")
+        || (mouse.forward && name == "Mouse5")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

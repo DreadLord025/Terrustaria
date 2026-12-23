@@ -3616,9 +3616,12 @@ impl Audio {
         self.npc_death_play(cue, style, 0.0, 1.0, x, y, rng, Some(pitch_roll))
     }
 
-    /// The shared case-4 tail of both death overloads: the attenuation
-    /// gate, the case-4 maths (`LegacySoundPlayer.cs:673-695`), the
-    /// no-Stop slot overwrite (`:690`) and the emit.
+    /// The shared case-4 tail of the death overloads (incl. the pre-pitched
+    /// aiStyle-27 roar): the attenuation gate, the case-4 maths
+    /// (`LegacySoundPlayer.cs:673-695`), the no-Stop slot overwrite (`:690`)
+    /// and the emit. `pre_pitched` carries a pitch roll already drawn at the
+    /// call site (`Some(roll)` = no second draw; the style-10 playing guard
+    /// still applies).
     fn npc_death_play(
         &mut self,
         cue: &'static str,

@@ -1043,8 +1043,10 @@ fn archer_step(npc: &mut Npc, world: &World, player: &mut Player, rng: &mut Unif
         height: h,
         scale: npc.scale,
         despawn_timer: npc.despawn_timer,
+        spawned_from_statue: npc.spawned_from_statue,
+        target_zone_graveyard: npc.target_zone_graveyard,
     };
-    // The target seam: the C# `TargetClosest()` at `:59206` runs every
+    // The target seam: the C# `TargetClosest()` at `:59897` runs every
     // stopped tick (the callback below); the entry gates read the
     // resolved slot's dead/stealth/itemAnimation. `Player.stealth`
     // defaults 1f in C# (`Player.cs:1562`) and only the shroomite armour

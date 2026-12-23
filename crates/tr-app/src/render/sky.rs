@@ -2102,6 +2102,7 @@ pub(crate) fn draw_sky(
         bg_alpha_front,
         background_enabled,
         world_surface: world.world_surface,
+        ocean_line: std::cell::Cell::new((0.0, 0.0)),
     };
     draw_surface_bg(
         r,
@@ -3106,6 +3107,18 @@ pub(crate) fn draw_surface_bg(
         // `bgTopY` (`Main.cs:59328`).
         (2.0, 0.15, magic * 1200.0 + 1190.0 + sc_adj)
     };
+    // `Main.cs:61568` (`DrawSurfaceBG_BackMountainsStep2`) calls
+    // `UpdateOceanWaterLineForAmbience` (`Main.cs:61644-61663`), setting
+    // `AmbientSkyDrawCache.OceanLineInfo = (bgTopY + GetLayerYOffset(oceanBG)
+    // + num2 * bgScale, bgAlphaFarBackLayer[3])`; the fading ambience
+    // entities read it in `GetColor` (`AmbientSky.cs:76-85`, `:165-168`).
+    let ocean_bg = world.ocean_bg();
+    amb_ctx.ocean_line.set((
+        step2_top
+            + layer_y_offset(ocean_bg)
+            + crate::render::bg::ocean_water_line_offset(ocean_bg) * step2_scale,
+        bg_alpha_far[3],
+    ));
     if mountains_block {
         // Step2's own `+16 px` gate (`Main.cs:59891`), like Step1's.
         let hills_visible = view_top < world_surface_px + TILE_PX;

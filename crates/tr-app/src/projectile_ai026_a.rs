@@ -418,7 +418,7 @@ fn eater_arm(
             }
         }
     }
-    // `:59231-59241` — the rotation + the 2-frame cycle.
+    // `:60210-60220` — the rotation + the 2-frame cycle.
     p.rot = p.vel.y.atan2(p.vel.x) - 1.57;
     p.frame_counter += 1;
     if p.frame_counter > 6 {
@@ -430,21 +430,28 @@ fn eater_arm(
     }
 }
 
-/// The 197 BabySkeletronHead arm (`Projectile.cs:59244-59407`): speed 3
+/// The 197 BabySkeletronHead arm (`Projectile.cs:60223-60389`): speed 3
 /// (14 once `localAI[0] >= 10000`, latched at dist > 500), both-axis
 /// steering, the `localAI[0] += Next(10)` accumulator with the
 /// 0.25-rad/tick spin above 10000 (reset above 12000) and the
 /// `vx * 0.1` rotation ease below, the ±6.28 wrap.
-fn skeletron_head_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn DropRng) {
+fn skeletron_head_arm(
+    p: &mut Projectile,
+    world: &World,
+    owner: &OwnerView,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     let mut accel = 0.1f32; // num28
-    p.tile_collide = false; // :59247
+    p.tile_collide = false; // :60226
     let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5); // vector5
     let mut dx = owner.center.x - center.x; // num30
     let mut dy = owner.center.y - center.y; // num31
     let mut dist = (dx * dx + dy * dy).sqrt(); // num32
     let mut speed = 3.0f32; // num33
     if dist > 500.0 {
-        p.local_ai[0] = 10000.0; // :59258-59261
+        p.local_ai[0] = 10000.0; // :60237-60240
     }
     if p.local_ai[0] >= 10000.0 {
         speed = 14.0;
@@ -452,7 +459,7 @@ fn skeletron_head_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng:
     let teleport = dist > 2000.0; // flag15
     grounded_reset(p, world, owner, dist, 300.0); // num29
     if dist < 150.0 {
-        // `:59275-59298` — the close damp + the ±2 clamp.
+        // `:60255-60277` — the close damp + the ±2 clamp.
         if p.vel.x.abs() > 2.0 || p.vel.y.abs() > 2.0 {
             p.vel *= 0.99;
         }
@@ -460,7 +467,7 @@ fn skeletron_head_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng:
         dx = dx.clamp(-2.0, 2.0);
         dy = dy.clamp(-2.0, 2.0);
     } else {
-        // `:59299-59308`.
+        // `:60279-60288`.
         if dist > 300.0 {
             accel = 0.2;
         }
@@ -469,9 +476,9 @@ fn skeletron_head_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng:
         dy *= scale;
     }
     if teleport {
-        teleport_to_owner(p, owner, rng); // dust type 26 (:59311)
+        teleport_to_owner(p, world, owner, rng, dust, dust_ctx, 26); // dust type 26 (:60291)
     }
-    // `:59325-59356` — both axes steer, no dominant-axis gate.
+    // `:60307-60338` — both axes steer, no dominant-axis gate.
     if p.vel.x < dx {
         p.vel.x += accel;
         if accel > 0.05 && p.vel.x < 0.0 {
@@ -496,7 +503,7 @@ fn skeletron_head_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng:
             p.vel.y -= accel;
         }
     }
-    // `:59357-59397` — the spin accumulator (the arm's only rand draw).
+    // `:60339-60378` — the spin accumulator (the arm's only rand draw).
     p.local_ai[0] += rng.next_range(0, 10) as f32;
     if p.local_ai[0] > 10000.0 {
         if p.local_ai[1] == 0.0 {
@@ -522,29 +529,38 @@ fn skeletron_head_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng:
             }
         }
     }
-    // `:59398-59405` — the ±6.28 wrap (single-step, as the C#).
-    if p.rot > 6.28 {
+    // `:60380-60387` — the ±6.28 wrap (single-step, as the C#): the
+    // comparison widens `rotation` to double against the double literal
+    // 6.28, so `rotation == 6.28f` still wraps.
+    if (p.rot as f64) > 6.28 {
         p.rot -= 6.28;
     }
-    if p.rot < -6.28 {
+    if (p.rot as f64) < -6.28 {
         p.rot += 6.28;
     }
 }
 
-/// The ten-type flyer group (`Projectile.cs:59408-59781`): the 198
+/// The ten-type flyer group (`Projectile.cs:60390-60765`): the 198
 /// BabyHornet, 380 ZephyrFish, 774 SharkPup, 815 LilHarpy, 817
 /// GlitteryButterfly, 886 QueenBeePet, 892 DukeFishronPet, 894
 /// MoonLordPet, 901 DD2BetsyPet, 1046 Pufferfish.
-fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &mut dyn DropRng) {
+fn flyer_group_arm(
+    p: &mut Projectile,
+    world: &World,
+    owner: &OwnerView,
+    rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
     let kind = p.kind;
-    // `:59410-59418` — num37.
+    // `:60392-60400` — num37.
     let mut accel = if kind == ZEPHYR_FISH || kind == SHARK_PUP || kind == PUFFERFISH {
         0.3
     } else {
         0.4
     };
-    p.tile_collide = false; // :59419
-    // `:59420-59424` — num38/num39/num40/num41/num42.
+    p.tile_collide = false; // :60401
+    // `:60402-60406` — num38/num39/num40/num41/num42.
     let close_range = if kind == SHARK_PUP || kind == PUFFERFISH { 2.0 } else { 50.0 };
     let far_speed_dist = 400.0f32;
     let half_dist = 200.0f32;
@@ -554,7 +570,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
     let mut dx = owner.center.x - center.x; // num43
     let mut dy = owner.center.y - center.y; // num44
     if kind == SHARK_PUP || kind == PUFFERFISH {
-        // `:59429-59441` — the sine hover. `sin(2π * miscCounter / 60)`
+        // `:60411-60423` — the sine hover. `sin(2π * miscCounter / 60)`
         // and its clamped `GetLerpValue(0.5, 1, ·)` (`Utils.cs:315-343`);
         // both zero when the PRE-offset target is more than 50 px away.
         let phase = std::f32::consts::PI * 2.0 * (owner.misc_counter as f32 / 60.0);
@@ -567,7 +583,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
         dy += -60.0 + lerp * -8.0 + sine * 8.0;
         dx += 70.0 * -owner.dir;
     } else {
-        // `:59442-59451` — the jitter (Y first, then X — the C#'s line
+        // `:60424-60433` — the jitter (Y first, then X — the C#'s line
         // order) for every group type except the 892/894 pair, then the
         // `60 * -direction` / `-60` offsets.
         if kind != DUKE_FISHRON_PET && kind != MOON_LORD_PET {
@@ -580,7 +596,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
     let target = Vec2::new(dx, dy); // vector7 (the idle-flip length read)
     let mut dist = (dx * dx + dy * dy).sqrt(); // num47
     let original_dist = dist; // num48
-    // `:59459-59487` — the speed ladder (num49).
+    // `:60441-60469` — the speed ladder (num51).
     let mut speed = 14.0f32;
     if kind == ZEPHYR_FISH {
         speed = 6.0;
@@ -593,7 +609,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
             speed = 6.0;
         }
         // The C# writes `num49 = 6f` above and then UNCONDITIONALLY
-        // overwrites it (`:59474`) — the 6 is dead. Ported verbatim (both
+        // overwrites it (`:60456`) — the 6 is dead. Ported verbatim (both
         // assignments run; only the second survives).
         speed = if dist < far_speed_dist { 9.0 } else { 12.0 };
     }
@@ -606,10 +622,10 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
             speed = 8.0;
         }
     }
-    grounded_reset(p, world, owner, dist, 100.0); // num38 (:59488-59495)
+    grounded_reset(p, world, owner, dist, 100.0); // num38 (:60470-60477)
     if dist < close_range {
-        // `:59496-59510` — the close damp. The C#'s `type == 892 || type
-        // == 892` (`:59500`) is a source typo — only the 892 damps 0.95.
+        // `:60478-60492` — the close damp. The C#'s `type == 892 || type
+        // == 892` (`:60482`) is a source typo — only the 892 damps 0.95.
         if p.vel.x.abs() > 2.0 || p.vel.y.abs() > 2.0 {
             if kind == DUKE_FISHRON_PET {
                 p.vel *= 0.95;
@@ -619,7 +635,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
         }
         accel = 0.01;
     } else {
-        // `:59511-59595` — the per-type far accel ladder.
+        // `:60493-60577` — the per-type far accel ladder.
         if kind == DUKE_FISHRON_PET || kind == MOON_LORD_PET || kind == DD2_BETSY_PET {
             if dist < 100.0 {
                 accel = 0.1;
@@ -675,8 +691,8 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
         dx *= scale;
         dy *= scale;
     }
-    // `:59596-59627` — both axes steer; the Y double-step is ×2
-    // (`:59617`/`:59625`), the X one plain.
+    // `:60578-60609` — both axes steer; the Y double-step is ×2
+    // (`:60599`/`:60607`), the X one plain.
     if p.vel.x < dx {
         p.vel.x += accel;
         if accel > 0.05 && p.vel.x < 0.0 {
@@ -701,7 +717,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
             p.vel.y -= accel * 2.0;
         }
     }
-    // `:59628-59637` — the facing + the base rotation.
+    // `:60610-60619` — the facing + the base rotation.
     if p.vel.x > 0.25 {
         p.direction = -1;
     } else if p.vel.x < -0.25 {
@@ -710,11 +726,20 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
     p.sprite_direction = p.direction;
     p.rot = p.vel.x * 0.05;
     if teleport {
-        // `:59638-59665` — dust type 33 (147 for the 198/886, 31 for the
-        // 815, 21 for the 817 — visual only, the rolls are type-free).
-        teleport_to_owner(p, owner, rng);
+        // `:60620-60649` — dust type 33 (147 for the 198/886, 31 for the
+        // 815, 21 for the 817 — `:60622-60634`; the rolls are type-free).
+        let dust_type: i32 = if kind == BABY_HORNET || kind == QUEEN_BEE_PET {
+            147
+        } else if kind == LIL_HARPY {
+            31
+        } else if kind == GLITTERY_BUTTERFLY {
+            21
+        } else {
+            33
+        };
+        teleport_to_owner(p, world, owner, rng, dust, dust_ctx, dust_type);
     }
-    // `:59666-59755` — the frame parameters (num52 tick rate, num53/num54
+    // `:60650-60739` — the frame parameters (num52 tick rate, num53/num54
     // the frame range, flag17 the 817's ping-pong).
     let mut rate = 3;
     let mut first = 0;
@@ -759,13 +784,13 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
         last = proj_frames(kind) as i32 - 1;
     }
     if kind == SHARK_PUP {
-        // `:59716-59730` — the idle direction flip + the dry-frame offset.
+        // `:60700-60714` — the idle direction flip + the dry-frame offset.
         if owner.vel.length() < 2.0 && target.length() < 10.0 {
             p.direction = -(owner.dir as i32);
             p.sprite_direction = p.direction;
         }
         rate = 6;
-        // `:59723-59728` — the +4 offset applies only when dry
+        // `:60708-60712` — the +4 offset applies only when dry
         // (`if (!base.wet)`); `p.wet` is the same previous-tick state the
         // C# reads.
         if !p.wet {
@@ -775,7 +800,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
         p.rot = p.vel.x * 0.05 + (p.vel.y * -0.05).abs();
     }
     if kind == PUFFERFISH {
-        // `:59731-59755`.
+        // `:60715-60739`.
         first = 0;
         last = 3;
         if owner.vel.length() < 2.0 && target.length() < 10.0 {
@@ -788,7 +813,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
             last = 5;
             rate = 6;
         }
-        // `:59741-59753` — the +6 offset applies only when dry
+        // `:60725-60737` — the +6 offset applies only when dry
         // (`flag19 = !base.wet`), after the far-range 4/5 override.
         if !p.wet {
             first += 6;
@@ -796,7 +821,7 @@ fn flyer_group_arm(p: &mut Projectile, world: &World, owner: &OwnerView, rng: &m
         }
         p.rot = p.vel.x * 0.05 + (p.vel.y * -0.05).abs();
     }
-    // `:59756-59779` — the frame machines.
+    // `:60740-60763` — the frame machines.
     if ping_pong {
         let cycle = rate * (last - first) * 2;
         p.frame_counter += 1;

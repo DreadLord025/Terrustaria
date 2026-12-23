@@ -1267,20 +1267,6 @@ pub fn draw_hud(
     // slots 13..19 always; the item is read through `GetEffectiveArmor`.
     // K10-29.
     let rainbow_cursor = has_rainbow_cursor(player, equip, hide_visible_accessory);
-    // `DrawInterface`'s head (`Main.cs:63334-63339`): the player chat
-    // overheads draw under `UIScaleMatrix` before the combat text — the
-    // local player and the remote peer snapshots (`ui::chat_overhead`).
-    chat_overhead::draw(
-        r,
-        lookups,
-        player,
-        emote_remote_players,
-        camera,
-        zoom,
-        screen,
-        ui_scale,
-    );
-
     if hide_ui {
         // The two layer-1_1 passes, then the layer-8 stop: nothing else of
         // the interface draws (resources 25, inventory 27, hotbar 30, mouse
@@ -1298,6 +1284,20 @@ pub fn draw_hud(
         // (`:17310`, `:47742-47745`), so F11 hides the game cursor too (c2530).
         return;
     }
+    // `Main.cs:64039-64043`: `DrawPlayerChatBubbles()` sits inside
+    // `if (!hideUI)` (under `UIScaleMatrix`, before the combat text) — the
+    // local player and the remote peer snapshots (`ui::chat_overhead`); F11
+    // hides the overhead bubbles like the rest of the UI (c22191/c22193).
+    chat_overhead::draw(
+        r,
+        lookups,
+        player,
+        emote_remote_players,
+        camera,
+        zoom,
+        screen,
+        ui_scale,
+    );
     // `Main.ingameOptionsWindow`: layer 11 returns `false` while the window is
     // up (`Main.cs:46160-46173`), so the resource/inventory/hotbar layers after
     // it never draw.
@@ -2229,6 +2229,7 @@ pub fn draw_hud(
                 craft_scroll_hover,
                 craft_from_nearby_chests,
                 craft_filter,
+                ignore_mouse_interface,
             );
             // The hovered filter tab's label — `ShowButtonName`
             // (`UICreativeItemsInfiniteFilteringOptions.cs:125-132`):
@@ -2237,7 +2238,10 @@ pub fn draw_hud(
             // and the two can never overlap (a tab is outside the grid).
             // c2533: recorded here and drawn after the layer-40 interact icon
             // (the C# `DrawPendingMouseText` pass, `Main.cs:46103`).
-            if let Some(i) = crafting::filter_hit(screen, mouse_pos) {
+            if let Some(i) = (!ignore_mouse_interface)
+                .then(|| crafting::filter_hit(screen, mouse_pos))
+                .flatten()
+            {
                 craft_filter_text = Some(crate::lang::text(
                     crate::craft_filter::FILTERS[i].display_name_key(),
                 ));
@@ -2248,13 +2252,14 @@ pub fn draw_hud(
             // drawn tooltip is the pending mouse text (`:46103`), so feed the
             // hover item into the shared tooltip pass below instead of drawing
             // it inline ahead of layers 38/40.
-            let craft_hovered = crafting::hit_test(
+            let craft_hovered = crafting::hit_test_with_ignore(
                 screen,
                 lookups,
                 mouse_pos,
                 &craft_shown_filtered,
                 craft_scroll,
                 craft_filter,
+                ignore_mouse_interface,
             );
             if let Some(idx) = craft_hovered {
                 let (kind, count) = crate::craft::RECIPES[idx].create;
@@ -2363,6 +2368,7 @@ pub fn draw_hud(
                 mouse_pos,
                 pulse,
                 craft_from_nearby_chests,
+                ignore_mouse_interface,
             );
         }
     } else if !options_window_open {
@@ -4330,6 +4336,13 @@ mod tests {
         assert!(!arm.contains("cursor::draw_"), "F11 must not draw the game cursor");
         assert!(arm.contains("emotes::draw("), "emotes stay (layer 1_1)");
         assert!(arm.contains("npc_chat::draw_bubble("), "the NPC bubble stays (layer 1_1)");
+        let call = src
+            .find("chat_overhead::draw(")
+            .expect("the chat overhead pass");
+        assert!(
+            call > end,
+            "F11 must not draw the overhead chat (Main.cs:64039-64043)"
+        );
     }
 
     /// c2534 — `CreativeMenu.Draw` runs inside `DrawInventory`

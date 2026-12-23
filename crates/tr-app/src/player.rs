@@ -2011,12 +2011,28 @@ pub struct Player {
     /// (`:14823-14826`); `TryAllowingItemReuse` treats it like the
     /// auto-reuse-all setting.
     pub stress_ball: bool,
+    /// `Player.stressBallPrevious` (`Player.cs:875`): the previous tick's
+    /// `stressBall`; the `UpdateEquips` edge (`:13036-13040`) clears
+    /// `controlUseItem` when the grant changes. Not cleared by `ResetEffects`.
+    stress_ball_previous: bool,
+    /// One-tick request from the `:13036-13040` edge: clear `controlUseItem`
+    /// for the rest of this tick (drained by the world-sim right after
+    /// `update_with_grapple_pooled`).
+    stress_ball_use_clear: bool,
     // `Player.revolverCritChanceBonus` — declared below (S1-P-i14's field;
     // the V5 gate dropped S1-P-i12's duplicate seed).
     /// `inventory[selectedItem].type` — the held kind snapshot the
     /// `CanUseStressBall` gate reads (`Player.cs:14435`); the world-sim
     /// fills it each tick before the grant pass.
     pub held_item_kind: u16,
+    /// `Player.releaseUseItem` (`Player.cs:43239`): `!controlUseItem` latched
+    /// at the tail of the previous tick's `ItemCheck` (the port's
+    /// `app.mine_released`), the `CanUseStressBall` food-arm gate (`:14446`).
+    pub(crate) release_use_item: bool,
+    /// `Player.selectedItem` (`Player.cs:446`): the selected inventory slot —
+    /// `CanUseStressBall`'s `selectedItem >= inventory.Length - 1` gate
+    /// (`:14437`).
+    pub(crate) selected_slot: usize,
     /// `Player.statDefense` — the armor pieces' defense + the set bonus
     /// (M3-EQUIP-2); the buff arms' `statDefense` adds join as their
     /// systems land.
@@ -13352,8 +13368,9 @@ impl Player {
             // reference folds to the `honey_comb` bool convention).
             3245 => self.bone_glove_item = true,
             // `:14650-14656` — the Magiluminescence 5107 flag (its two
-            // `PlotTileLine` light casts are the player-light feed's lane;
-            // the grounded run boost reads the flag at `:26688-26694`).
+            // `PlotTileLine` light casts ride `player_lights::
+            // magiluminescence_lights`; the grounded run boost reads the flag
+            // at `:26688-26694`).
             5107 => self.has_magiluminescence = true,
             // `:15168-15171` — the Gravity Globe 1131 sets `gravControl2`.
             1131 => self.grav_control2 = true,
@@ -13606,7 +13623,7 @@ impl Player {
                 self.jump_speed_boost += 1.6;
                 self.extra_fall += 10;
             }
-            // The Amphibian Boots (`:14399-14404`): the base run speed plus
+            // The Amphibian Boots (`:14492-14497`): the base run speed plus
             // the auto-jump, the +1.6 jump-speed add and +10 safe-fall tiles.
             // (`autoJump` re-derives per tick; a mount's own `constantJump`
             // head-set still overwrites it in `update_mount`.)
@@ -13742,9 +13759,9 @@ impl Player {
                     self.ignore_water = true;
                 }
             }
-            // The Titan Glove's melee-speed row (`:15103-15107`) plus its
+            // The Feral Claws' melee-speed row (`:15205-15209`) plus its
             // `autoReuseGlove` grant — `TryAllowingItemReuse`
-            // (`:52905-52920`) forces the reuse edge for melee weapons.
+            // (`:53568-53584`) forces the reuse edge for melee weapons.
             211 => {
                 self.melee_speed_bonus += 0.12;
                 self.auto_reuse_glove = true;
@@ -13876,7 +13893,7 @@ impl Player {
             // `minionDamage += 0.1f; maxMinions++` (no minionKB row).
             1845 => self.minion_damage += 0.1,
             4989 => {
-                // `Player.cs:14771-14775`: the Soaring Insignia — the brooch
+                // `Player.cs:14864-14868`: the Soaring Insignia — the brooch
                 // flag (infinite flight + the jump/acceleration adds, the
                 // mount refill reads it) and the +7.5% move.
                 self.empress_brooch = true;
@@ -13884,7 +13901,7 @@ impl Player {
             }
             // The merman shells (`:15134-15143` Moon Shell 861,
             // `:15402-15411` Celestial Shell 3110, `:15566-15573` Neptune's
-            // W4-e1 — the Shiny Stone 3337 (`Player.cs:14767-14770`): the
+            // W4-e1 — the Shiny Stone 3337 (`Player.cs:14860-14862`): the
             // standing-still regen boost flag; the sparkle gate
             // (`UpdateLifeRegen` `:18945`, site 19273) reads it.
             3337 => self.shiny_stone = true,
@@ -13924,8 +13941,8 @@ impl Player {
                 }
             }
             // The penetration rows: the Shark Tooth Necklace (3212,
-            // `:13286-13289`) adds a flat 5; the Stinger Necklace (4007,
-            // `:14486-14489`) adds the same 5 AND arms the honeycomb
+            // `:13372-13376`) adds a flat 5; the Stinger Necklace (4007,
+            // `:14579-14582`) adds the same 5 AND arms the honeycomb
             // (`honeyCombItem`) the bee release reads.
             3212 => self.armor_penetration += 5,
             4007 => {
@@ -14194,14 +14211,14 @@ impl Player {
                 self.snake_cloak_override = true;
                 self.acc_snake_band = true;
             }
-            // The whip accessory flags (`ApplyEquipFunctional`,
-            // `Player.cs:14509-14624`): Silver Bracer 6156 (`:14510`),
-            // Mobius Strip 6158 (`:14513`), Wicked Armlet 6159 (`:14516`),
-            // Ouroboros Ring 6162 (`:14519-14520`, Mobius + Snake), Twilight
-            // Grasp 6163 (`:14523`, Silver Bracer + Wicked), Snake Band 6157
-            // (`:14526`), Armlet of Ruin 6179 (`:14585`, Wicked), Wicked
-            // Claws 6182 (`:14601-14603`, Wicked + meleeSpeed +0.12), Silver
-            // Shield 6183 (`:14606`, Silver Bracer — its knockback/fire-walk
+            // The whip accessory flags (`ApplyEquipFunctional`'s switch,
+            // `Player.cs:14602-14702`): Silver Bracer 6156 (`:14602-14604`),
+            // Mobius Strip 6158 (`:14605-14607`), Wicked Armlet 6159 (`:14608-14610`),
+            // Ouroboros Ring 6162 (`:14611-14614`, Mobius + Snake), Twilight
+            // Grasp 6163 (`:14615-14617`, Silver Bracer + Wicked), Snake Band 6157
+            // (`:14618-14620`), Armlet of Ruin 6179 (`:14677-14680`, Wicked), Wicked
+            // Claws 6182 (`:14693-14696`, Wicked + meleeSpeed +0.12), Silver
+            // Shield 6183 (`:14698-14702`, Silver Bracer — its knockback/fire-walk
             // halves ride `accessory_defense`). The `maxTagEffects` /
             // `whipRangeMultiplier` / `tagEffectDuration` consumers fold in
             // `update_equips`' tail (`:12970-12984`).
@@ -14217,7 +14234,7 @@ impl Player {
                 self.acc_wicked_armlet = true;
             }
             6157 => self.acc_snake_band = true,
-            // Armlet of Ruin 6179 (`:14584-14587`): accWickedArmlet +
+            // Armlet of Ruin 6179 (`:14677-14680`): accWickedArmlet +
             // accArmletOfRuin (W4-e7 lane 23 — the summon-strike flag; the
             // strike `Projectile.cs:13405-13408` is `snapping_stone.rs`).
             6179 => {
@@ -15293,23 +15310,6 @@ impl Player {
         if self.petting.is_petting || self.sitting || self.sleeping {
             self.afk_counter_for_kiting = 0;
         }
-        // `Player.UpdatePettingAnimal` (`Player.cs:26308`, W4-d21 fold 2,
-        // W4-g10 FINAL): the ONE per-tick call, before the sit/sleep updates
-        // (`:26309-26310`) — the petting stop gates read this tick's control
-        // flags. The target resolution (`TryGetTarget`) resolves the live
-        // projectile off this tick's pool (`update_petting_animal_pooled`,
-        // c14025/c14028); the no-pool `update` harness passes `None` (the
-        // dead-slot verdict, the C# `TryGetTarget` false).
-        self.update_petting_animal_pooled(
-            npcs,
-            talk_npc,
-            projectiles.as_deref().map(|p| p.slots()),
-        );
-        // `PlayerSittingHelper.UpdateSitting` (`Player.cs:26309`) and
-        // `PlayerSleepingHelper.UpdateState` (`:26310`): the stand-up/wake
-        // gates run after the controls land, before the movement applies.
-        self.update_sitting(world);
-        self.update_sleeping(world, item_in_use, danger_near);
         // `Player.cs:26311`: `eyeHelper.Update(this)`.
         self.update_eye_helper(world, item_in_use, raining);
         // `Collision.WetCollision` / `LavaCollision` set the four wet flags
@@ -18058,6 +18058,19 @@ impl Player {
         {
             self.find_pulley(world); // `:26120-26123`
         }
+        // c13176/c13178 — `Player.cs:26308-26310`: the petting/sitting/sleeping
+        // updates run AFTER ResetEffects/UpdateBuffs/UpdateEquips/mount
+        // UpdateEffects and right after `FindPulley` (`:26304`), before the
+        // pulley ride (`:26312`). Petting -> sitting -> sleeping order.
+        // `update_petting_animal_pooled` resolves the live projectile target
+        // (`TryGetTarget`, `:33796`) off this tick's pool.
+        self.update_petting_animal_pooled(
+            npcs,
+            talk_npc,
+            projectiles.as_deref().map(|p| p.slots()),
+        );
+        self.update_sitting(world);
+        self.update_sleeping(world, item_in_use, danger_near);
         if self.pulley {
             self.update_pulley_direction(world, tick_gravity); // `:26128-26287`
         }

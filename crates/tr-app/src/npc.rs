@@ -1354,9 +1354,9 @@ pub enum NpcKind {
     /// 26x26, dmg 25, def 4, 34 HP, kb 1 (no row — the class default
     /// `:8533`), value 100, noGravity, alpha 20, NPCHit25/NPCDeath28
     /// (`NPC.cs:9582-9595`). WIRED: the faithful aiStyle-18 drift machine
-    /// (`NPC.cs:24153-24406`); the expert shock arm (`:24164-24203`) is
-    /// single-difficulty-off and the per-tick light (`:24209-24220`) is the
-    /// documented draw-side skip.
+    /// (`NPC.cs:24297-24551`); the expert shock arm (`:24308-24347`) and the
+    /// per-tick light (`:24348-24364`) ride this arm too (no longer a
+    /// classic-only stub).
     BlueJellyfish,
     // W4-d34 merge-side drop (367 §1, d37 tables): PinkJellyfish (64) is
     // owned by g8@745 — d34@281's duplicate port dropped at the wave-1
@@ -3819,6 +3819,13 @@ pub enum NpcSoundCue {
     /// the EoC's phase hand-off (`NPC.cs:20364`) and the Brain's retreat
     /// entry (`:32408`); case 3's one pitch draw, NO NextFloat.
     NpcHit(i32),
+    /// `PlaySound(3, pos)` whose case-3 pitch roll `Main.rand.Next(-10, 11)`
+    /// (`LegacySoundPlayer.cs:670`) was already consumed at the call site
+    /// (the EoC's `:20253`/`:20431` sites: the roll lands BEFORE the burst's
+    /// gore/dust draws): the drain replays that roll through
+    /// `Audio::play_npc_hit_int_prepitched` and draws no second `Main.rand`
+    /// value — the `NpcDeath10Pitched` / `Item8Pitched` convention.
+    NpcHitPitched(i32),
     /// `PlaySound(4, pos, style)` — the int killed overload: the tower
     /// dissolve's 60-tick cry (`NPC.cs:39059`, style 22), the Moon
     /// parts' laser wind-up (`:41838`/`:42338`/`:42611`, style 6), the
@@ -10119,7 +10126,7 @@ impl Npc {
             // flyers. Vulture (61) and Raven (301); the module's
             // `ai_style17` is the faithful perch/startle/flight machine.
             17 => self.axis_style17(world, player),
-            // `if (this.aiStyle == 18)` (`NPC.cs:24153-24406`) — the
+            // `if (this.aiStyle == 18)` (`NPC.cs:24297-24551`) — the
             // jellyfish/swimmer family (Blue/Pink/GreenJellyfish, Squid,
             // BloodJelly, FungoFish). The module's `ai_018_arm` carries the
             // expert zap-shield + the wet/dry machine; light out to the
@@ -18313,7 +18320,7 @@ impl Npc {
     }
 
     /// W5 npc-wire — the aiStyle-18 adapter: the six jellyfish/swimmer kinds
-    /// ride `npc_ai_style18::ai_018_arm` (`NPC.cs:24153-24406`). The vanilla
+    /// ride `npc_ai_style18::ai_018_arm` (`NPC.cs:24297-24551`). The vanilla
     /// type (`cs_id`) picks the per-type lights and the expert shield rows;
     /// the arm is RNG-free, writes `dontTakeDamage`, and hands the light out.
     /// noGravity true, noTileCollide false (the wobble is a normal
@@ -23058,14 +23065,14 @@ impl Npc {
             NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => {
                 self.frame = 0;
             }
-            // Case 1 — blue slime (`NPC.cs:70801-70826`): the counter ticks once
+            // Case 1 — blue slime (`NPC.cs:71716-71761`): the counter ticks once
             // per step, again when moving and a third time while attacking; at
             // 8.0 the frame advances and wraps over the 2-frame strip.
             // S1-D-3ff wave A: the C#'s case list carries 16/59/71/81/
-            // 138/147/183/184/225 in the SAME arm (`NPC.cs:70801-70823`)
+            // 138/147/183/184/225 in the SAME arm (`NPC.cs:71716-71738`)
             // — every one wraps over `Main.npcFrameCount[type]` = 2
             // (`Main.cs:67082`). The 302/304 `spriteDirection` quirk
-            // (`:70824-70827`) belongs to kinds outside this wave.
+            // (`:71739-71742`) belongs to kinds outside this wave.
             NpcKind::Slime => {
                 self.frame_counter += 1.0 + (num2 > 0) as i32 as f32 + (num2 == 4) as i32 as f32;
                 if self.frame_counter >= 8.0 {
@@ -24749,7 +24756,7 @@ impl Npc {
             NpcKind::DetonatingBubble | NpcKind::Sharkron | NpcKind::Sharkron2 => {
                 self.frame = 1;
             }
-            // W4-d38 b7 — case 333-336 (NPC.cs:70801-70846): the slime hop strip,
+            // W4-d38 b7 - case 333-336 (NPC.cs:71729-71761): the slime hop strip,
             // the num2 motion class doubling/tripling the counter.
             NpcKind::SlimeRibbonWhite => {
                 let num2 = if self.ai_action == 0 {
@@ -24760,7 +24767,7 @@ impl Npc {
                 if self.frame_counter >= 8.0 { self.frame += 1; self.frame_counter = 0.0; }
                 if self.frame >= self.rows() { self.frame = 0; }
             }
-            // W4-d38 b7 — case 333-336 (NPC.cs:70801-70846): the slime hop strip,
+            // W4-d38 b7 - case 333-336 (NPC.cs:71729-71761): the slime hop strip,
             // the num2 motion class doubling/tripling the counter.
             NpcKind::SlimeRibbonYellow => {
                 let num2 = if self.ai_action == 0 {
@@ -24771,7 +24778,7 @@ impl Npc {
                 if self.frame_counter >= 8.0 { self.frame += 1; self.frame_counter = 0.0; }
                 if self.frame >= self.rows() { self.frame = 0; }
             }
-            // W4-d38 b7 — case 333-336 (NPC.cs:70801-70846): the slime hop strip,
+            // W4-d38 b7 - case 333-336 (NPC.cs:71729-71761): the slime hop strip,
             // the num2 motion class doubling/tripling the counter.
             NpcKind::SlimeRibbonGreen => {
                 let num2 = if self.ai_action == 0 {
@@ -24782,7 +24789,7 @@ impl Npc {
                 if self.frame_counter >= 8.0 { self.frame += 1; self.frame_counter = 0.0; }
                 if self.frame >= self.rows() { self.frame = 0; }
             }
-            // W4-d38 b7 — case 333-336 (NPC.cs:70801-70846): the slime hop strip,
+            // W4-d38 b7 - case 333-336 (NPC.cs:71729-71761): the slime hop strip,
             // the num2 motion class doubling/tripling the counter.
             NpcKind::SlimeRibbonRed => {
                 let num2 = if self.ai_action == 0 {
@@ -24793,7 +24800,7 @@ impl Npc {
                 if self.frame_counter >= 8.0 { self.frame += 1; self.frame_counter = 0.0; }
                 if self.frame >= self.rows() { self.frame = 0; }
             }
-            // W4-d38 b7 — case 303/337 (NPC.cs:76853-76904): the grounded flip, the
+            // W4-d38 b7 - case 303/337 (NPC.cs:77803-77856): the grounded flip, the
             // |vx|+1 walk over count rows, the air rows 4 (rise)/6 (fall).
             NpcKind::BunnyXmas => {
                 if self.vy == 0.0 {
@@ -24841,8 +24848,8 @@ impl Npc {
             // `frameCounter` untouched (the old row-0/counter-clear pin
             // was a non-C# reset). `Main.npcFrameCount[328]` = 1 keeps
             // the sheet at row 0 naturally.
-            // W4-d38 b5 — case 302/304 (`NPC.cs:70801-70846`): the slime hop strip
-            // PLUS the type-302/304 spriteDirection = direction snap (:70824).
+            // W4-d38 b5 - case 302/304 (`NPC.cs:71727-71761`): the slime hop strip
+            // PLUS the type-302/304 spriteDirection = direction snap (:71741).
             NpcKind::SlimeMasked => {
                 self.sprite_dir = self.facing;
                 let num2 = if self.ai_action == 0 {
@@ -24853,7 +24860,7 @@ impl Npc {
                 if self.frame_counter >= 8.0 { self.frame += 1; self.frame_counter = 0.0; }
                 if self.frame >= self.rows() { self.frame = 0; }
             }
-            // W4-d38 b5 — case 303/337 (NPC.cs:76853-76904): the grounded flip, the
+            // W4-d38 b5 - case 303/337 (NPC.cs:77803-77856): the grounded flip, the
             // |vx|+1 walk over count rows, the air rows 4 (rise)/6 (fall).
             NpcKind::BunnySlimed => {
                 if self.vy == 0.0 {
@@ -25155,7 +25162,7 @@ impl Npc {
             | NpcKind::ArmedZombiePincussion
             | NpcKind::ArmedZombieSlimed
             | NpcKind::ArmedZombieSwamp => {
-                // `FindFrame` case 430-436 (`NPC.cs:70879-70951`): the ai[2]
+                // `FindFrame` case 430-436 (`NPC.cs:71794-71866`): the ai[2]
                 // attack ladder wins first (rows 3/4/5/6 on the <5/<10/<15
                 // bands), else the case-3 walker strip over the 7-row sheet.
                 if self.ai[2] > 0.0 {
@@ -25168,7 +25175,7 @@ impl Npc {
             }
             NpcKind::ArmedZombieTwiggy
             | NpcKind::ArmedZombieCenx => {
-                // `FindFrame` case 430-436 (`NPC.cs:70879-70951`): the ai[2]
+                // `FindFrame` case 430-436 (`NPC.cs:71794-71866`): the ai[2]
                 // attack ladder wins first (rows 3/4/5/6 on the <5/<10/<15
                 // bands), else the case-3 walker strip over the 7-row sheet.
                 if self.ai[2] > 0.0 {
@@ -25290,7 +25297,7 @@ impl Npc {
                 );
             }
             NpcKind::CultistDragonHead => {
-                // `FindFrame` case 454 (`NPC.cs:70952-70957`): the row is
+                // `FindFrame` case 454 (`NPC.cs:71867-71872`): the row is
                 // frameCounter / 2 over the 3-row head sheet (the bodies/tail
                 // have no case and hold row 0, `npcFrameCount` 455-459 = 1).
                 self.frame = (self.frame_counter / 2.0) as u32;
@@ -25695,7 +25702,7 @@ impl Npc {
             // W4-c8 merge keep-one: d40's EnchantedNightcrawler/Grubby/
             // Sluggy/Buggy row-0 stand-ins dropped - c8's crawler groups
             // above own the case-484/485-487 machines (NPC.cs:72807-72883).
-            // Target Dummy `FindFrame` case 488 (`NPC.cs:70847-70878`): the
+            // Target Dummy `FindFrame` case 488 (`NPC.cs:71762-71793`): the
             // localAI[0] recoil clock and the tile-frameX>=36 bank. The
             // world-free lane passes frame_x36=false; `find_frame_world`
             // resolves the `Framing.GetTileSafely(ai[0], ai[1])` probe.
@@ -25992,7 +25999,8 @@ impl Npc {
             NpcKind::TorchZombie => {
                 self.walker_frame();
             }
-            // W4-d42 - `FindFrame` case 591 (`NPC.cs:70886-70951`): the
+            // W4-d42 - `FindFrame` case 591 (`NPC.cs:71794-71866`, the
+            // 430-436/591 shared arm): the
             // charge-state rows 3..6 off ai[2], then the case-3 walk
             // bands over the 7-row strip's first three rows.
             NpcKind::ArmedTorchZombie => {
@@ -26064,8 +26072,8 @@ impl Npc {
                     }
                 }
             }
-            // The hornets (231-235) ride the case-42 flap (`NPC.cs:74907-
-            // 74934`): the 1..8 counter's four-phase 0/1/2/1 strip.
+            // The hornets (231-235) ride the case-42 flap (`NPC.cs:75857-
+            // 75884`): the 1..8 counter's four-phase 0/1/2/1 strip.
             NpcKind::HornetFatty
             | NpcKind::HornetHoney
             | NpcKind::HornetLeafy
@@ -27444,44 +27452,20 @@ impl Npc {
                 self.vx = 0.0;
             }
         }
-        // `NPC.cs:91659-91742` — the generic post-AI tail that every
+        // `NPC.cs:91704-91732` — the generic post-AI tail that every
         // aiStyle-0 kind without `noGravity`/`noTileCollide` runs: the
-        // depth-scaled gravity + cap, the dead-band X snap and
-        // `UpdateCollision` (blocked-axis move with the collide latches).
-        // This is what makes the 376/579 `vy = -0.4` float and the 0.93
-        // X damping observable.
-        self.apply_depth_gravity(world);
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        self.collide_x = false;
-        self.collide_y = false;
-        let (w, h) = self.size();
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-            self.collide_x = true;
-        }
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let nty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = nty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.collide_y = true;
-        } else if self.vy < 0.0 {
-            let nty = (ny / TILE_PX).floor() as i32;
-            self.y = (nty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            self.collide_y = true;
-        }
+        // depth-scaled gravity + cap (`:91704-91711`), the ±0.005 X dead-band
+        // (`:91712-91715`) and `UpdateCollision` (`:91729-91732`, `:93805-93863`).
+        // Audit 4 c7956/c7957: the shared full port owns the
+        // `oldVelocity`/collide reset, `Collision_WalkDownSlopes`, the
+        // `TileCollision` clip (platform tops + slope triangles), the wet
+        // `Collision_MoveWhileWet` slowdown (shimmer 0.375 / honey 0.25 /
+        // water-lava 0.5, `:93828-93845`, `:94068-94088`) / `MoveWhileDry`
+        // and `Collision_MoveSlopesAndStairFall`; the old inline
+        // `collides_rect` walk had no liquid slow and no platform/slope
+        // handling. This is what makes the 376/579 `vy = -0.4` float and
+        // the 0.93 X damping observable.
+        self.integrate_grounded_collision(world, true, None, false);
     }
 
     /// I2-4 — the live slime family's faithful `AI_001_Slimes` wrapper
@@ -27543,7 +27527,19 @@ impl Npc {
             no_life_crystals: world.skyblock_no_life_crystals,
             any_life_crystal_slimes: world.any_life_crystal_slimes,
         };
-        let fx = crate::npc_ai_slime::ai_001_slimes_with_gore(self, world, &ctx, rng, gore);
+        // c10350 — the live pool: the 676 ShimmerSlime allocates its
+        // `NewDustPerfect(pos, 306)` in step (`NPC.cs:61835`) so the
+        // allocator's draws land before the hue/scale `NextFloat`s.
+        let tve = self.time_for_visuals as f32;
+        let fx = crate::npc_ai_slime::ai_001_slimes_with_dust(
+            self,
+            world,
+            &ctx,
+            rng,
+            gore,
+            Some((&mut *dust, dust_ctx)),
+            tve,
+        );
         // The 184 expert fan / classic lob (`:61188`/`:61207`): type 174
         // IceSpike, damage 9 (`GetAttackDamage_ForProjectiles(9f, 9f)`).
         for s in fx.shots {
@@ -27625,39 +27621,19 @@ impl Npc {
             shimmer_wet,
         );
         self.vy = (self.vy + gravity).min(max_fall);
-        // `:90473-90476` — the dead-band X snap (double compare).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        // `UpdateCollision` (`:92523-92580`) — the blocked-axis tile move
-        // with the collide latches the air steer / landing nudge read.
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        self.collide_x = false;
-        self.collide_y = false;
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-            self.collide_x = true;
-        }
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            self.collide_y = true;
-        }
+        // `NPC.cs:91704-91732` -> `UpdateCollision` (`:93805-93863`) — the
+        // shared full port owns the ±0.005 X dead-band (`:91712-91715`), the
+        // `oldVelocity` latch + collide reset (`:93821-93823`),
+        // `Collision_WalkDownSlopes` (`:93807`), `DecideFallThroughPlatforms`
+        // (aiStyle 1 is not an aiStyle-3 `directionY == 1` arm, `:94251`, so
+        // platform `tileSolidTop` tops are standable), the `TileCollision`
+        // clip with slope triangles (`:94006-94009`), the wet
+        // `Collision_MoveWhileWet` slowdown (shimmer 0.375 / honey 0.25 /
+        // water-lava 0.5, `:93828-93845`, `:94068-94088`) / `MoveWhileDry`
+        // and `Collision_MoveSlopesAndStairFall` (`:93917-93985`). Audit 4
+        // c7956/c7957/c7966: the old inline `collides_rect` tail ignored
+        // platforms/slopes and kept full velocity while wet.
+        self.integrate_grounded_collision(world, false, None, false);
     }
 
     /// `AI_003_Fighters`: walk toward the player and jump when the path is blocked.
@@ -27671,9 +27647,9 @@ impl Npc {
         // S1-D-3ff: the ten zombie variants share the 18x40 box; read it
         // off the kind like the C# arm does (`kind.size()` keeps the
         // base Zombie's behaviour byte-identical).
-        let (w, h) = self.kind.size();
+        let (_w, h) = self.kind.size();
         // S1-D-3z (zombie fighter audit) — the `AI_003_Fighters` head
-        // (`NPC.cs:55858-55861`): the player's bottom edge exactly level
+        // (`NPC.cs:56496-56498`): the player's bottom edge exactly level
         // with the zombie's flips `directionY` up, before the chase gate.
         crate::npc_ai_fighter_scan::fighter_head_direction_y(
             self,
@@ -27746,7 +27722,11 @@ impl Npc {
             // yet; the stamp's only C# reader is the unported target-line
             // fade (`Main.cs:57174`) — 0 until the caller migration.
             crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
-            self.sprite_dir = self.facing;
+            // Audit 4 c7961/c7962 — the C# chase branch (`NPC.cs:58047-58051`)
+            // has NO `spriteDirection = direction` write (only `TargetClosest`
+            // + the directionY recheck); the zombie's sprite flip lives in
+            // `FindFrame` behind `velocity.Y == 0f` (`NPC.cs:77299-77309`).
+            // Flipping here on every chase tick turned the sprite mid-air.
             // S1-D-3z — the `:57370-57373` directionY refresh: facing
             // down while the player's centre is at or above the zombie's
             // bottom flips the vertical facing back up (the batch-1
@@ -27825,39 +27805,22 @@ impl Npc {
             self, world, rng, flag6, hop_flag,
         );
         self.apply_depth_gravity(world);
-
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else if self.on_ground && self.vy >= 0.0 {
-            // S1-D-3z — the collision-jump FALLBACK for the cells the
-            // probe ladder does not name (a wall the 15px-ahead probe
-            // missed): the C#'s one-tile-wall velocity `-6f`
-            // (`NPC.cs:60125`), NOT the port's old -6.2 (no such constant
-            // exists in the C# arm). The `vy >= 0` gate keeps the scan's
-            // own jump (-8/-7/-6/-5, still negative after the +GRAVITY
-            // above) from being overwritten on the tick it fires — the C#
-            // integrates the scan's velocity directly.
-            self.vy = -6.0;
-            self.on_ground = false;
-        } else {
-            self.vx = 0.0;
-        }
-
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-        }
+        // Audit 4 c7956/c7957/c7963-c7970 — the C# `UpdateNPC` tail
+        // (`NPC.cs:91704-91732` -> `UpdateCollision` `:93805-93863`): the
+        // shared full port owns the ±0.005 X dead-band (`:91712-91715`), the
+        // `oldVelocity` latch + collide reset (`:93821-93823`),
+        // `Collision_WalkDownSlopes` (`:93807`), `DecideFallThroughPlatforms`
+        // (aiStyle 3 only with `directionY == 1`, `:94251`), the
+        // `TileCollision` clip (`:94006-94009`: platform tops + slope
+        // triangles), the wet `Collision_MoveWhileWet` slowdown (shimmer
+        // 0.375 / honey 0.25 / water-lava 0.5, `:93828-93845`, `:94068-94088`)
+        // / `MoveWhileDry`, and `Collision_MoveSlopesAndStairFall`
+        // (`:93917-93985`). The old inline `collides_rect` tail dropped the
+        // dead-band/latches, ignored platforms/slopes and the wet slow, and
+        // invented a grounded `vy = -6.0` hop on any blocked X (the C#'s only
+        // `-6f` is the probe-gated `NPC.cs:60820` one-tile wall inside
+        // `fighter_obstacle_scan_with_flag6`).
+        self.integrate_grounded_collision(world, false, None, false);
 
         // S1-D-3z (zombie fighter audit) — the port's old daylight "burn"
         // (`self.burn += 1/60; hp -= 6` per second) is REMOVED: the C#
@@ -27875,7 +27838,8 @@ impl Npc {
     // the aiStyle-10 axis arm (update_rng_dust) owns the machine for the
     // canonical CursedSkull with the pre-move latches + drain adapters.
 
-    /// W4-d34 — `FindFrame`'s `case 46` bunny hop (`NPC.cs:76851-76904`):
+    /// W4-d34 — `FindFrame`'s `case 46` bunny hop (`NPC.cs:77803-77856`,
+    /// the shared case 46/47/303/337/443/464/540/614/646-652 arm):
     /// grounded the sprite faces `direction`, the idle pins row 0, the walk
     /// accumulator `|vx| + 1` steps one row every >6 over the 7-row strip
     /// (`Main.npcFrameCount[46] = 7`); airborne row 4 rising / row 6 falling.
@@ -28122,21 +28086,31 @@ impl Npc {
                         let num20 = speed / (num18 * num18 + num19 * num19).sqrt();
                         let (vx, vy) = (num18 * num20, num19 * num20);
                         let (sx, sy) = (cx + vx * 10.0, cy + vy * 10.0);
+                        // `NPC.cs:20245` — `NewNPC(...)` runs its FTW
+                        // `Main.rand.Next(3)` (`:81731`) HERE, before the
+                        // PlaySound(3) and the 10-dust loop; only the spawn
+                        // side effect stays deferred (`wants_servant`).
+                        if good_world {
+                            let _ = rng.next_max(3);
+                        }
                         self.wants_servant = Some((sx, sy, vx, vy));
                         // `:20253` — the int PlaySound(3) at the spawn point
-                        // (Style defaults 1; the sim drains it on the
-                        // UpdateNPCs stream, the S1-E-21g convention).
+                        // (Style defaults 1): case 3's pitch draw
+                        // `Main.rand.Next(-10, 11)` (`LegacySoundPlayer.cs:670`)
+                        // lands BEFORE the 10 dusts, so it is consumed here on
+                        // the UpdateNPCs stream and the cue carries it
+                        // (`NpcHitPitched`) — the drain draws nothing more.
+                        let pitch = rng.next_range(-10, 11);
                         self.wants_sound.push(NpcSoundRequest {
-                            cue: NpcSoundCue::NpcHit(1),
+                            cue: NpcSoundCue::NpcHitPitched(pitch),
                             x: sx,
                             y: sy,
                         });
                         // W4-d52 — the burst's ten type-5 dusts
                         // (`NPC.cs:20254-20257`, site 20256): AFTER the
-                        // NewNPC + the int PlaySound(3) (the port's
-                        // wants_servant drain resolves the spawn; the
-                        // sound is the E21g queue's — the burst draws
-                        // ride the UpdateNPCs stream in-step).
+                        // NewNPC + the PlaySound(3) pitch draw (the port's
+                        // wants_servant drain resolves only the spawn; the
+                        // burst draws ride the UpdateNPCs stream in-step).
                         crate::eoc_fight::servant_burst_dust(
                             (cx + vx * 10.0, cy + vy * 10.0),
                             (vx, vy),
@@ -28164,6 +28138,11 @@ impl Npc {
                 self.vx = vx;
                 self.vy = vy;
                 self.ai[1] = 2.0;
+                // `NPC.cs:20281` — NetUpdateIgnoreSpamLimit(): netUpdate plus
+                // the netSpam packet credit (the `net_update_ignore_spam`
+                // latch, netglue.rs::npc_sync_cadence).
+                self.net_update = true;
+                self.net_update_ignore_spam = true;
             } else if self.ai[1] == 2.0 {
                 // The dash flight: 40 free ticks, then the 0.98 damp
                 // (+0.985 expert / +0.99 FTW, `NPC.cs:20286-20296`); the
@@ -28842,11 +28821,18 @@ impl Npc {
         dust_ctx: &tr_core::particles::SpawnCtx,
         gore: &mut tr_core::gore::GorePool,
     ) {
-        // `:43123-43133` — the flags and the getGood world's scale factor.
-        // `num2` stays 1.0 (the getGood `num3 = 2f` scale row `:43128-43131`
-        // is constants-off, the classic solo env — ANALYSIS).
+        // `NPC.cs:43123-43133` — the flags and the getGood world's scale
+        // factor: `num3 = 2f; if (Main.getGoodWorld) { num3 -= 1f -
+        // life/lifeMax; num2 *= num3; }`.
         let mut num = 1.0f32;
-        let num2 = 1.0f32;
+        let mut num2 = 1.0f32;
+        if world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        {
+            let num3 = 2.0f32 - (1.0 - self.hp as f32 / self.max_hp as f32);
+            num2 *= num3;
+        }
         let mut flag = false;
         let mut flag2 = false;
         let mut flag3 = false;
@@ -29022,10 +29008,10 @@ impl Npc {
                 world,
             );
         }
-        // `:43283` — `this.dontTakeDamage = (this.hide = flag3)`: the
-        // teleport tick is unhittable (K-4). The `hide` draw-skip has no
-        // port field — the invulnerability half rides `dont_take_damage`
-        // (ANALYSIS).
+        // `NPC.cs:43774` — `this.dontTakeDamage = (this.hide = flag3)`: the
+        // teleport tick is unhittable and hidden (`Npc.hide` is honored by
+        // the draw passes, `render/entities.rs`).
+        self.hide = flag3;
         self.dont_take_damage = flag3;
         // `:43285-43326` — the movement: the hop cycle (grounded) and the
         // air control.
@@ -29083,9 +29069,17 @@ impl Npc {
                     self.ai_action = 1;
                 }
             }
-        } else {
-            // `:43327-43339` — the air control: the push toward the facing.
-            let num7 = 3.0f32;
+        } else if self.target < 255 {
+            // `NPC.cs:43837-43844` — the air control: the push toward the
+            // facing; For the Worthy raises the cap from 3f to 6f.
+            let num7 = if world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+            {
+                6.0f32
+            } else {
+                3.0f32
+            };
             if (self.facing == 1 && self.vx < num7) || (self.facing == -1 && self.vx > -num7) {
                 if (self.facing == -1 && self.vx < 0.1) || (self.facing == 1 && self.vx > -0.1) {
                     self.vx += 0.2 * self.facing as f32;
@@ -29193,16 +29187,23 @@ impl Npc {
         let (sw, sh) = self.size();
         let (wet, honey_wet, shimmer_wet) =
             crate::npc_ai_slime::wet_collision(world, self.x, self.y, sw as i32, sh as i32);
+        // `NPC.cs:93810-93815` + `:94346-94358` — honeyWet/shimmerWet latch
+        // while wet and clear only once dry.
         self.wet = wet;
-        self.honey_wet = honey_wet;
-        self.shimmer_wet = shimmer_wet;
+        if wet {
+            self.honey_wet |= honey_wet;
+            self.shimmer_wet |= shimmer_wet;
+        } else {
+            self.honey_wet = false;
+            self.shimmer_wet = false;
+        }
         let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
             self.y,
             world.width,
             world.world_surface,
             wet,
-            honey_wet,
-            shimmer_wet,
+            self.honey_wet,
+            self.shimmer_wet,
         );
         self.vy = (self.vy + gravity).min(max_fall);
         // `:90473-90476` — the dead-band X snap (double compare).

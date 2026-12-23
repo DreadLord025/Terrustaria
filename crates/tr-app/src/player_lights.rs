@@ -881,6 +881,51 @@ pub(crate) fn player_accessory_lights(p: &Player) -> Vec<(i32, i32, [f32; 3])> {
     out
 }
 
+/// `ApplyEquipFunctional` case 5107 (`Player.cs:14650-14656`): the
+/// Magiluminescence's two per-tick `Utils.PlotTileLine(..., 20f,
+/// DelegateMethods.CastLightOpen)` casts with `DelegateMethods.v3_1 =
+/// (0.9, 0.8, 0.5)` — `Center -> Center + velocity * 6f` and `Left -> Right`.
+/// The C# switch sits outside the `!hideVisibleAccessory` gate; the slot walk
+/// is the same `UpdateEquips` `m = 3..10` loop gated by
+/// `IsItemSlotUnlockedAndUsable`. A zero-length line (`start == end`, a
+/// stationary player) lights nothing in the C# (see
+/// `projectile_ai_pets124.rs`'s `PlotTileLine` note), so it is skipped.
+pub(crate) fn magiluminescence_lights(
+    p: &Player,
+    world: &tr_core::world::World,
+) -> Vec<(i32, i32, [f32; 3])> {
+    let mut out = Vec::new();
+    let worn = p.equipped[3..10]
+        .iter()
+        .enumerate()
+        .any(|(i, &kind)| kind == 5107 && p.is_item_slot_unlocked_and_usable(3 + i));
+    if !worn {
+        return out;
+    }
+    let env = crate::tile_lights::CastLightEnv {
+        rgb: [0.9, 0.8, 0.5],
+        origin: Vec2::ZERO,
+        range: 0.0,
+    };
+    let (cx, cy) = p.center();
+    let lines = [
+        ((cx, cy), (cx + p.vx * 6.0, cy + p.vy * 6.0)),
+        ((p.x, cy), (p.x + p.width, cy)),
+    ];
+    for (start, end) in lines {
+        if start == end {
+            continue;
+        }
+        crate::storm_lightning::plot_tile_line(
+            (start.0 as f64, start.1 as f64),
+            (end.0 as f64, end.1 as f64),
+            20.0,
+            &mut |tx, ty| crate::tile_lights::cast_light_open(world, tx, ty, &env, &mut out),
+        );
+    }
+    out
+}
+
 /// `Player.ItemCheck_EmitHeldItemLight` (`Player.cs:50429-50889`): the
 /// held item's light contributions this tick, in the C#'s arm order.
 ///
@@ -1063,6 +1108,9 @@ pub(crate) fn player_lights(
 ) -> Vec<(i32, i32, [f32; 3])> {
     let mut out = player_buff_lights(p);
     out.extend(player_accessory_lights(p));
+    // `ApplyEquipFunctional` case 5107 (`Player.cs:14650-14656`): the
+    // Magiluminescence's two `CastLightOpen` tile-line casts.
+    out.extend(magiluminescence_lights(p, world));
     out.extend(held_item_lights(p, held_kind, held_frame_w, zones, world, params));
     out.extend(mount_light(p, world));
     out.extend(mount_aim_lights(p));
@@ -1442,6 +1490,33 @@ mod tests {
         // Slot 9 needs master mode — unported, so it stays locked.
         p.equipped[9] = 1303;
         assert_eq!(player_accessory_lights(&p).len(), 2);
+    }
+
+    #[test]
+    fn c13148_magiluminescence_casts_both_tile_lines() {
+        // `Player.cs:14650-14656`: 5107 plots Center->Center+velocity*6 and
+        // Left->Right (width 20) with v3_1 = (0.9, 0.8, 0.5) on open tiles.
+        let mut p = player();
+        p.x = 160.0;
+        p.y = 176.0;
+        p.vx = 0.0;
+        p.vy = 0.0;
+        let w = World::new("t".into(), 64, 800);
+        assert!(magiluminescence_lights(&p, &w).is_empty());
+        // Armor slot 0 is not a functional accessory slot.
+        p.equipped[0] = 5107;
+        assert!(magiluminescence_lights(&p, &w).is_empty());
+        p.equipped[0] = 0;
+        p.equipped[3] = 5107;
+        let lights = magiluminescence_lights(&p, &w);
+        assert!(!lights.is_empty(), "the Left->Right line casts");
+        assert!(lights.iter().all(|l| l.2 == [0.9, 0.8, 0.5]));
+        assert!(lights.iter().any(|l| (l.0, l.1) == (10, 12)));
+        assert!(lights.iter().any(|l| (l.0, l.1) == (11, 12)));
+        // Moving adds the tail line (Center -> Center + velocity * 6).
+        p.vx = 2.0;
+        let moving = magiluminescence_lights(&p, &w);
+        assert!(moving.len() > lights.len(), "the velocity tail casts too");
     }
 
     #[test]

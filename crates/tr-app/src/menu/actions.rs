@@ -630,7 +630,15 @@ impl Menu {
             Toggle::HidePassword => s.hide_password = !s.hide_password,
             Toggle::PlayWhenUnfocused => s.play_when_unfocused = !s.play_when_unfocused,
             Toggle::PickupText => s.pickup_text = !s.pickup_text,
-            Toggle::EventProgress => s.event_progress = (s.event_progress + 1) % 3,
+            // `Main.cs:51272-51276`: `invasionProgressMode++; if (>= 3) { = 0; }`.
+            // Increment-and-clamp, not `% 3`, so a stored out-of-range value
+            // (settings keeps the raw enum int) resets to 0 like C#.
+            Toggle::EventProgress => {
+                s.event_progress = s.event_progress.wrapping_add(1);
+                if s.event_progress >= 3 {
+                    s.event_progress = 0;
+                }
+            }
             Toggle::PlacementPreview => s.placement_preview = !s.placement_preview,
             Toggle::HighlightNew => s.highlight_new_items = !s.highlight_new_items,
             Toggle::TileGrid => s.tile_grid = !s.tile_grid,
@@ -639,7 +647,14 @@ impl Menu {
             }
             Toggle::FrameSkip => s.frame_skip = (s.frame_skip + 1) % 3,
             Toggle::LightMode => s.light_mode = (s.light_mode + 1) % 4,
-            Toggle::Quality => s.quality = (s.quality + 1) % 4,
+            // `Main.cs:51406-51409`: `if (++qaStyle > 3) { qaStyle = 0; }` —
+            // increment-and-wrap, not `% 4`, for out-of-range stored values.
+            Toggle::Quality => {
+                s.quality = s.quality.wrapping_add(1);
+                if s.quality > 3 {
+                    s.quality = 0;
+                }
+            }
             Toggle::Background => s.background = !s.background,
             Toggle::Blood => s.blood = !s.blood,
             Toggle::MinersWobble => s.miners_wobble = !s.miners_wobble,
@@ -663,18 +678,18 @@ impl Menu {
                     _ => 1, // ThreeDS -> TargetClosest
                 };
             }
-            // The menuMode 2008 rows (`Main.cs:50113-50162`).
-            // `Main.UseStormEffects = !Main.UseStormEffects` (`:50117`).
+            // The menuMode 2008 rows (`Main.cs:51466-51537`).
+            // `Main.UseStormEffects = !Main.UseStormEffects` (`:51485-51486`).
             Toggle::UseStormEffects => s.use_storm_effects = !s.use_storm_effects,
-            // `Main.ForegroundSunlightEffects = !...` (`:50124`).
+            // `Main.ForegroundSunlightEffects = !...` (`:51492-51493`).
             Toggle::ForegroundSunlight => s.foreground_sunlight = !s.foreground_sunlight,
-            // `Main.UseHeatDistortion = !...` (`:50131`).
+            // `Main.UseHeatDistortion = !...` (`:51499-51500`).
             Toggle::UseHeatDistortion => s.use_heat_distortion = !s.use_heat_distortion,
-            // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:50144`).
+            // `Main.WaveQuality = (Main.WaveQuality + 1) % 4` (`:51513`).
             Toggle::WaveQuality => s.wave_quality = (s.wave_quality + 1) % 4,
-            // `Main.UseScreenShake = !...` (`:50154`).
+            // `Main.UseScreenShake = !...` (`:51519-51520`).
             Toggle::UseScreenShake => s.use_screen_shake = !s.use_screen_shake,
-            // `Main.FlashyEffectsWorld = !...` (`:50161`).
+            // `Main.FlashyEffectsWorld = !...` (`:51526-51527`).
             Toggle::FlashyEffectsWorld => s.flashy_effects_world = !s.flashy_effects_world,
             // The menuMode 1127 rows (`Main.cs:50647-50687`).
             // `Main.ReversedUpDownArmorSetBonuses = !...` (`:50652-50654`).
@@ -892,16 +907,27 @@ impl Menu {
                 return Action::None;
             }
         }
+        // The four text-entry pages own the keyboard (`Main.GetInputText` in
+        // modes 13/131/30/31, `Main.cs:52111-52114`/`:52276-52281`/
+        // `:49891-49898`/`:50014-50021`): W/S and the arrows type into the
+        // field and must not move the row cursor or arm `focus_keyboard`. The
+        // connecting overlay (`:49948-49985`) has no keyboard row navigation
+        // either (AUDIT 4 c6541).
+        let row_nav = !self.connecting
+            && !matches!(
+                self.page,
+                Page::JoinIp | Page::JoinPort | Page::HostPassword | Page::JoinPassword
+            );
         let count = self.items().len();
         match code {
-            K::ArrowUp | K::KeyW => {
+            K::ArrowUp | K::KeyW if row_nav => {
                 if count > 0 {
                     self.selected = self.next_selectable(self.selected, -1);
                     self.focus_keyboard = true;
                 }
                 return Action::None;
             }
-            K::ArrowDown | K::KeyS => {
+            K::ArrowDown | K::KeyS if row_nav => {
                 if count > 0 {
                     self.selected = self.next_selectable(self.selected, 1);
                     self.focus_keyboard = true;
@@ -1012,31 +1038,23 @@ impl Menu {
                     if self.page != Page::HostPassword {
                         self.pending_cue = Some("Menu_Close");
                     }
-                    self.page = parent;
-                    self.selected = 0;
+                    // AUDIT 4 c6543-c6546: route the hop through `nav_to` so
+                    // the reset matches the click-Back path — `selected =
+                    // first_selectable()` (JoinIp row 0 is a heading), `error
+                    // = None`, the password clears and the credits scroll.
                     self.hint = None;
-                    self.bar_grab = None;
-                    // Same page-change reset as `nav_to`: `Main.cs:51100`'s
-                    // per-frame `focusMenu = -1` (re-derived from the pointer)
-                    // and `:51075-51092`'s `menuItemScale = 0.8` snap. A
-                    // keyboard Back must not carry the old page's hovered
-                    // index or eased row scale onto the parent.
-                    self.hover = None;
-                    self.focus_keyboard = false;
-                    self.item_scale = [0.8; MAX_ITEMS];
+                    self.nav_to(parent);
                 }
                 return Action::None;
             }
             K::Enter | K::NumpadEnter => {
-                // W4-g22 DOC-SWEEP — while the connecting overlay is live
-                // (menuMode 14 / netMode 1, `Main.cs:49948-49985`) the ONLY
-                // active row is Cancel (`selectedMenu == 1 | flag5`) and
-                // `inputTextEnter` is never read there, so Enter must not
-                // re-join/re-host under the overlay. Same guard as the
-                // Escape arm (`:49967`'s 11).
+                // W4-g22 DOC-SWEEP / AUDIT 4 c6547 — while the connecting
+                // overlay is live (menuMode 14 / netMode 1, `Main.cs:49948-
+                // 49985`) `inputTextEnter` is never read in that arm: only
+                // Cancel (`selectedMenu == 1`, `:49961`) or the gamepad Back
+                // (`flag5`, the Escape arm) cancels. Enter is inert here.
                 if self.connecting {
-                    self.pending_cue = Some("Menu_Close");
-                    return Action::CancelConnect;
+                    return Action::None;
                 }
                 // The input screens submit on Enter no matter which row the
                 // cursor sits on (`Main.inputTextEnter`): 13 calls

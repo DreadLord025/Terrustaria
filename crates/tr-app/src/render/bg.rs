@@ -1376,9 +1376,9 @@ fn draw_background_surface_transition_background(
     }
 }
 
-/// `Main.DrawBackground_DirtBackground` (`Main.cs:53403`): the `Background_2` dirt
+/// `Main.DrawBackground_DirtBackground` (`Main.cs:54865`): the `Background_2` dirt
 /// sheet from one tile below the surface down to the rock transition, closed by the
-/// `Background_4` band when the rock backdrop takes over (`Main.cs:53700-53735`).
+/// `Background_4` band when the rock backdrop takes over (`Main.cs:55157-55195`).
 #[allow(clippy::too_many_arguments)]
 fn draw_background_dirt_background(
     r: &mut SpriteRenderer,
@@ -1405,7 +1405,7 @@ fn draw_background_dirt_background(
 ) {
     let screen_pos = layout.screen_pos;
     let surface_screen = layout.transition_top;
-    // `Main.cs:53411-53412`: vanilla still enters while the surface line is up to
+    // `Main.cs:54873`: vanilla still enters while the surface line is up to
     // `offScreenRange` (192) px below the screen bottom (the padded target's
     // overscan). Those cells are off-screen and clipped by `push_cave_cell`, so the
     // padding only matters for exactness, not for the visible picture.
@@ -2699,9 +2699,10 @@ pub(crate) fn layer_y_offset(id: i32) -> f32 {
 /// sheet's water-line offset below its `GetLayerYOffset`-adjusted top, in
 /// unscaled sheet pixels (`num2 * Main.bgScale` in the C#). The C# writes
 /// `yScreenPosition = bgTopY + yOffset + num2 * bgScale` and the far-layer-3
-/// alpha into `AmbientSkyDrawCache.OceanLineInfo`; the port's ambience pass
-/// keeps the ocean-line term at constant 1 (the documented Q4 deviation), so
-/// only the geometry helper is ported here.
+/// alpha into `AmbientSkyDrawCache.OceanLineInfo`; the port writes the same
+/// pair into `SkyDrawCtx::ocean_line` before Step2 (render/sky.rs) and
+/// `Helper_GetOpacityWithAccountingForOceanWaterLine` (`AmbientSky.cs:76-85`)
+/// reads it in `draw_color`.
 pub(crate) fn ocean_water_line_offset(ocean_bg: i32) -> f32 {
     match ocean_bg {
         28 | 110 | 111 | 209 | 210 => 102.0,

@@ -1,5 +1,5 @@
 //! W4-d24 (aiStyle-18) — the jellyfish/swimmer family, `NPC.AI`'s
-//! `if (this.aiStyle == 18)` block (`NPC.cs:24153-24406`), ported 1:1 as
+//! `if (this.aiStyle == 18)` block (`NPC.cs:24297-24551`), ported 1:1 as
 //! a PURE velocity machine (code-only mode: no compiler/tests were run
 //! on this branch; the witness tests below are written, not executed).
 //!
@@ -25,18 +25,18 @@
 //!
 //! ## The machine
 //!
-//! * the expert zap-shield (`:24155-24203`): `flag26 = wet && ai[1]==1`
+//! * the expert zap-shield (`:24299-24347`): `flag26 = wet && ai[1]==1`
 //!   is the shielded state (`dontTakeDamage` stays armed); the expert
 //!   63/64/103/242 rows run the proximity charge (the wet+alive+CanHit+
 //!   <150-px player gate adds +2 idle / −0.25 shielded per tick), the
 //!   120-tick shield / 420-tick recharge cycle, and the dry reset.
-//! * the glow (`:24204-24220`): `num263 = 1` (+0.5 shielded); the 63
+//! * the glow (`:24348-24364`): `num263 = 1` (+0.5 shielded); the 63
 //!   blue / 103 green / generic pink triples at the INTEGER-half-height
 //!   centre (the C# uses `height / 2` on BOTH axes — the quirk is
 //!   verbatim); 221/242 light nothing.
-//! * the shield early-return (`:24225-24228`) after the direction-0
+//! * the shield early-return (`:24369-24372`) after the direction-0
 //!   `TargetClosest`.
-//! * the wet machine (`:24229-24389`): the feet-slope flips (the
+//! * the wet machine (`:24373-24533`): the feet-slope flips (the
 //!   `Center.X` int division), the collideX/Y bounces (the Y bounce
 //!   arms `directionY`/`ai[0]`), the `flag27` chase gate
 //!   (`!friendly` + `TargetClosest(faceTarget:false)` + the player
@@ -46,7 +46,7 @@
 //!   else the idle drift: the 0.02 X accel, the `vx*0.4` tilt, the ±1
 //!   damp band, the `ai[0]` ±0.01 bob flip, the liquid>128 headroom
 //!   probe and the double-promoted ±1.2 damp.
-//! * the dry flop (`:24390-24405`): the `vx*0.1` spin, the grounded
+//! * the dry flop (`:24535-24550`): the `vx*0.1` spin, the grounded
 //!   0.98 decay with the double-promoted ±0.01 snap, the 0.2 gravity
 //!   with the 10 cap, `ai[0] = 1`.
 //!
@@ -61,7 +61,7 @@
 //!
 //! ## RNG by construction
 //!
-//! The arm draws NO `Main.rand` — `NPC.cs:24153-24406` contains no
+//! The arm draws NO `Main.rand` — `NPC.cs:24297-24551` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`
 //! (`NPC.cs:77652-77781`, the `npc_target.rs` port) nor `Collision.
 //! CanHit` (`Collision.cs:1073-1092`, the `projectile::can_hit` port).
@@ -78,10 +78,10 @@ use tr_core::World;
 pub struct Ai18Ctx<'a> {
     /// The `Main.player` slots as `TargetClosest` sees them.
     pub players: &'a [TargetCandidate],
-    /// `Main.player[target].wet` (`:24168`/`:24283`) — the candidate
+    /// `Main.player[target].wet` (`:24312`/`:24427`) — the candidate
     /// struct carries `dead` but not `wet`.
     pub player_wet: bool,
-    /// `Main.expertMode` (`:24164`) — the zap-shield rows.
+    /// `Main.expertMode` (`:24308`) — the zap-shield rows.
     pub expert: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp.
     pub ticker: u64,
@@ -90,7 +90,7 @@ pub struct Ai18Ctx<'a> {
 /// The side effects the pure arm cannot apply itself.
 #[derive(Default, Debug, PartialEq)]
 pub struct Ai18Effects {
-    /// The `Lighting.AddLight` (`:24211`/`:24215`/`:24219`):
+    /// The `Lighting.AddLight` (`:24355`/`:24359`/`:24363`):
     /// `(tileX, tileY, [r, g, b])`, the C#'s int-truncated coordinates.
     pub light: Option<(i32, i32, [f32; 3])>,
 }
@@ -120,7 +120,7 @@ pub const JELLY_ROWS: [JellyDefaults; 6] = [
 /// `Main.player[this.target]` (`NPC.cs:24312`, `:24427`, `:24466-24467`):
 /// a direct slot read. The C# array is a fixed 256 slots
 /// (`Main.cs:1834`), so a sentinel/stale slot — e.g. the fresh-NPC
-/// `target = 255` before the `:24365` TargetClosest, or a slot beyond the
+/// `target = 255` before the `:24367` TargetClosest, or a slot beyond the
 /// port's slice — reads the inactive dummy (`npc_target::NO_TARGET`),
 /// NOT slot 0. The 255→0 clamp lives in `SetTargetTrackingValues`
 /// (`NPC.cs:78685-78688`), which only runs inside `TargetClosest`.
@@ -153,21 +153,21 @@ fn left_slope(t: &tr_core::tile::Tile) -> bool {
     matches!(t.slope(), 2 | 4)
 }
 
-/// The aiStyle-18 arm (`NPC.cs:24153-24406`) for one NPC, one tick,
+/// The aiStyle-18 arm (`NPC.cs:24297-24551`) for one NPC, one tick,
 /// keyed on the vanilla type (the family's six members share the
 /// machine; the per-type rows are the branches below). RNG-free.
 pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18Effects {
     let mut fx = Ai18Effects::default();
     let (w, h) = npc.size();
-    // `:24155-24163` — flag26: the wet zap-shield state.
+    // `:24299-24307` — flag26: the wet zap-shield state.
     let flag26 = npc.wet && npc.ai[1] == 1.0;
     if !flag26 {
         npc.dont_take_damage = false;
     }
-    // `:24164-24203` — the expert shield cycle (63/64/103/242 only).
+    // `:24308-24347` — the expert shield cycle (63/64/103/242 only).
     if ctx.expert && (ty == 63 || ty == 64 || ty == 103 || ty == 242) {
         if npc.wet {
-            // `:24168` (`NPC.cs:24312`) — the proximity gate: target >= 0,
+            // `:24312` (`NPC.cs:24312`) — the proximity gate: target >= 0,
             // `Main.player[target].wet` (the 255 sentinel / absent slot is
             // the inactive dummy, wet=false) + alive + CanHit + the
             // <150-px centre distance.
@@ -190,14 +190,14 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
                 }
             }
             if flag26 {
-                // `:24179-24187` — shielded: invulnerable, 120-tick end.
+                // `:24323-24331` — shielded: invulnerable, 120-tick end.
                 npc.dont_take_damage = true;
                 npc.ai[2] += 1.0;
                 if npc.ai[2] >= 120.0 {
                     npc.ai[1] = 0.0;
                 }
             } else {
-                // `:24188-24196` — charging: the 420-tick arm.
+                // `:24332-24340` — charging: the 420-tick arm.
                 npc.ai[2] += 1.0;
                 if npc.ai[2] >= 420.0 {
                     npc.ai[1] = 1.0;
@@ -205,14 +205,14 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
                 }
             }
         } else {
-            // `:24198-24202` — dry: both counters reset.
+            // `:24342-24346` — dry: both counters reset.
             npc.ai[1] = 0.0;
             npc.ai[2] = 0.0;
         }
     }
-    // `:24204-24220` — the glow. num263 = 1 (+0.5 shielded). The C#
+    // `:24348-24364` — the glow. num263 = 1 (+0.5 shielded). The C#
     // centre uses `height / 2` on BOTH axes (the INTEGER half-height
-    // quirk — `:24211` reads `(float)(base.height / 2)` for X too).
+    // quirk — `:24355` reads `(float)(base.height / 2)` for X too).
     let mut num263 = 1.0f32;
     if flag26 {
         num263 += 0.5;
@@ -227,16 +227,16 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
     } else if ty != 221 && ty != 242 {
         fx.light = Some((li, lj, [0.35 * num263, 0.05 * num263, 0.2 * num263]));
     }
-    // `:24221-24224` — the direction-0 re-aim.
+    // `:24365-24368` — the direction-0 re-aim.
     if npc.facing == 0 {
         target_closest(npc, world, ctx.players, true, 18, ctx.ticker);
     }
-    // `:24225-24228` — the shielded early return.
+    // `:24369-24372` — the shielded early return.
     if flag26 {
         return fx;
     }
     if npc.wet {
-        // `:24231-24258` — the feet-slope flips: `num264 = (int)Center.X
+        // `:24375-24402` — the feet-slope flips: `num264 = (int)Center.X
         // / 16` (the FLOAT half-width centre, then int), `num265 =
         // (int)(position.Y + height) / 16`.
         let num264 = (npc.x + w * 0.5) as i32 / 16;
@@ -254,12 +254,12 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
                 npc.vx = npc.vx.abs();
             }
         }
-        // `:24259-24263` — the X bounce flips the facing too.
+        // `:24403-24407` — the X bounce flips the facing too.
         if npc.collide_x {
             npc.vx *= -1.0;
             npc.facing *= -1;
         }
-        // `:24264-24278` — the Y bounce arms directionY + ai[0].
+        // `:24408-24422` — the Y bounce arms directionY + ai[0].
         if npc.collide_y {
             if npc.vy > 0.0 {
                 npc.vy = npc.vy.abs() * -1.0;
@@ -271,7 +271,7 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
                 npc.ai[0] = 1.0;
             }
         }
-        // `:24279-24287` — flag27: the chase gate.
+        // `:24423-24431` — flag27: the chase gate.
         let mut flag27 = false;
         if !npc.friendly {
             target_closest(npc, world, ctx.players, false, 18, ctx.ticker);
@@ -286,7 +286,7 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
             }
         }
         if flag27 {
-            // `:24288-24330` — the chase: the aim tilt, the damp ladder.
+            // `:24432-24474` — the chase: the aim tilt, the damp ladder.
             npc.local_ai[2] = 1.0;
             npc.rotation = npc.vy.atan2(npc.vx) + 1.57;
             npc.vx *= 0.98;
@@ -307,10 +307,10 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
                 npc.vy *= 0.995;
                 num266 = 3.0;
             }
-            // `:24309-24329` — the slow-speed dash.
+            // `:24453-24473` — the slow-speed dash.
             if npc.vx > -num266 && npc.vx < num266 && npc.vy > -num266 && npc.vy < num266 {
                 if ty == 221 {
-                    // `:24311-24314` — the Squid's ink latch.
+                    // `:24455-24458` — the Squid's ink latch.
                     npc.local_ai[0] = 1.0;
                 }
                 target_closest(npc, world, ctx.players, true, 18, ctx.ticker);
@@ -330,14 +330,14 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
             }
             return fx;
         }
-        // `:24332-24338` — the idle drift.
+        // `:24477-24482` — the idle drift.
         npc.local_ai[2] = 0.0;
         npc.vx += npc.facing as f32 * 0.02;
         npc.rotation = npc.vx * 0.4;
         if npc.vx < -1.0 || npc.vx > 1.0 {
             npc.vx *= 0.95;
         }
-        // `:24339-24354` — the ai[0] bob flip.
+        // `:24484-24499` — the ai[0] bob flip.
         if npc.ai[0] == -1.0 {
             npc.vy -= 0.01;
             if npc.vy < -1.0 {
@@ -349,7 +349,7 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
                 npc.ai[0] = -1.0;
             }
         }
-        // `:24355-24383` — the headroom probe: the INTEGER-half centre,
+        // `:24500-24528` — the headroom probe: the INTEGER-half centre,
         // liquid>128 above + a solid below arms the rise; else sink.
         let num271 = (npc.x + (w as i32 / 2) as f32) as i32 / 16;
         let num272 = (npc.y + (h as i32 / 2) as f32) as i32 / 16;
@@ -363,13 +363,13 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
         } else {
             npc.ai[0] = 1.0;
         }
-        // `:24384-24387` — the double-promoted ±1.2 damp.
+        // `:24529-24532` — the double-promoted ±1.2 damp.
         if (npc.vy as f64) > 1.2 || (npc.vy as f64) < -1.2 {
             npc.vy *= 0.99;
         }
         return fx;
     }
-    // `:24390-24405` — the dry flop.
+    // `:24535-24550` — the dry flop.
     npc.rotation += npc.vx * 0.1;
     if npc.vy == 0.0 {
         npc.vx *= 0.98;
@@ -388,7 +388,7 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
 #[cfg(test)]
 mod tests {
     //! Witness tests — WRITTEN, NOT RUN (code-only mode). Each pins one
-    //! C# branch against its citation (`NPC.cs:24153-24406`).
+    //! C# branch against its citation (`NPC.cs:24297-24551`).
     use super::*;
     use crate::npc::NpcKind;
     use tr_core::UnifiedRandom;
@@ -446,7 +446,7 @@ mod tests {
         }
     }
 
-    /// `:24204-24220` — the glow triples: the 63 blue, the 103 green,
+    /// `:24348-24364` — the glow triples: the 63 blue, the 103 green,
     /// the generic pink; 221/242 none. The centre is the INTEGER
     /// half-HEIGHT on both axes (the C# quirk).
     #[test]
@@ -468,7 +468,7 @@ mod tests {
         }
     }
 
-    /// `:24155-24163` + `:24225-24228` — the shielded state: wet +
+    /// `:24299-24307` + `:24369-24372` — the shielded state: wet +
     /// ai[1]==1 keeps dontTakeDamage, glows ×1.5 and returns early (no
     /// velocity writes).
     #[test]
@@ -484,7 +484,7 @@ mod tests {
         let fx = ai_018_arm(63, &mut n, &w, &ctx(&p, true, false));
         assert!(n.dont_take_damage, "the shield stays armed");
         assert_eq!(n.vx, 1.23, "the early return skips the machine");
-        // `:24225-24228` — the ×1.5 glow on the f32 base triplet.
+        // `:24369-24372` — the ×1.5 glow on the f32 base triplet.
         let want = [0.05f32 * 1.5, 0.15 * 1.5, 0.4 * 1.5];
         assert_eq!(fx.light.unwrap().2, want, "the ×1.5 glow");
         // Not shielded: dontTakeDamage clears.
@@ -493,7 +493,7 @@ mod tests {
         assert!(!n.dont_take_damage);
     }
 
-    /// `:24164-24203` — the expert cycle: the proximity charge (+2),
+    /// `:24308-24347` — the expert cycle: the proximity charge (+2),
     /// the 420-tick arm, the 120-tick shield, the dry reset.
     #[test]
     fn the_expert_zap_cycle() {
@@ -555,7 +555,7 @@ mod tests {
         assert_eq!(n.ai[2], 3.0, "target 0 → +2 proximity + the idle +1");
     }
 
-    /// `:24259-24278` — the wet bounces: collideX flips vx AND facing;
+    /// `:24403-24422` — the wet bounces: collideX flips vx AND facing;
     /// the collideY sign arms directionY + ai[0].
     #[test]
     fn the_wet_bounces_arm_the_bob() {
@@ -577,7 +577,7 @@ mod tests {
         assert!(n.vx < 0.0, "the X reflection + the −1 drift");
     }
 
-    /// `:24288-24330` — the chase: the damp ladder and the slow-speed
+    /// `:24432-24474` — the chase: the damp ladder and the slow-speed
     /// dash (the 7-speed aim; the 103's 9; the 221 ink latch).
     #[test]
     fn the_chase_damps_and_dashes() {
@@ -603,7 +603,7 @@ mod tests {
         m.wet = true;
         m.vx = 0.5; // inside the 221's ±1 band after ×0.98×0.99
         ai_018_arm(221, &mut m, &w, &ctx(&p, true, false));
-        assert_eq!(m.local_ai[0], 1.0, "the ink latch (:24313)");
+        assert_eq!(m.local_ai[0], 1.0, "the ink latch (:24457)");
         // The 103's double damp: 0.98 × 0.98.
         let mut g = jelly(1000.0, 1000.0);
         g.facing = 1;
@@ -614,7 +614,7 @@ mod tests {
         assert!((g.vx - 2.0 * 0.98 * 0.98).abs() < 1e-5, "the double damp");
     }
 
-    /// `:24332-24387` — the idle drift: the 0.02 accel, the vx*0.4
+    /// `:24477-24533` — the idle drift: the 0.02 accel, the vx*0.4
     /// tilt, the ±1 damp band, the bob flip and the headroom probe.
     #[test]
     fn the_idle_drift_and_headroom() {
@@ -641,7 +641,7 @@ mod tests {
         assert!((m.vx - 1.52 * 0.95).abs() < 1e-5, "the over-band damp");
     }
 
-    /// `:24390-24405` — the dry flop: the spin, the grounded decay +
+    /// `:24535-24550` — the dry flop: the spin, the grounded decay +
     /// snap, the 0.2 gravity / 10 cap, ai[0] = 1.
     #[test]
     fn the_dry_flop_decays_and_falls() {

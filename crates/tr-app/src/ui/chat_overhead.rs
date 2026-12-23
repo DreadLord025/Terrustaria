@@ -7,18 +7,17 @@
 //! The state half rides [`crate::player::OverheadMessage`]
 //! (`Player.cs:749-768`): `ChatHelper.DisplayMessage`'s author arm
 //! (`ChatHelper.cs:86-87`) arms it, `Player.Update` ticks the 400-tick
-//! timer (`Player.cs:24554-24557`).
+//! timer (`Player.cs:24732-24735`).
 //!
 //! `NewMessage` parses the markup into `snippets` (`ParseMessage`,
 //! `Player.cs:764`) and this pass draws/measures them like
 //! `ChatManager.LayoutSnippets`/`GetStringSize`. Deferred
 //! (docs/ANALYSIS.md "Overhead chat + text wrap (W4-d121)"): the gravity-flip
-//! anchor arm (`gravDir` stays 1) and the F11 gate: the caller
-//! (`ui/mod.rs:1182`) still draws this pass before its `if hide_ui` branch —
-//! moving the call behind that branch (c2452) is a cross-file `ui/mod.rs`
-//! edit, not owned by this file. Remote players' overheads are carried by
-//! `net::PlayerNet.chat_overhead` and drawn here for every peer snapshot
-//! whose timer is live (`Main.player[i]`, i != myPlayer — `Main.cs:64967-64970`).
+//! anchor arm (`gravDir` stays 1). The F11 gate holds: `ui/mod.rs` calls
+//! this pass only in the `!hide_ui` path (`Main.cs:64039-64043`). Remote
+//! players' overheads are carried by `net::PlayerNet.chat_overhead` and
+//! drawn here for every peer snapshot whose timer is live
+//! (`Main.player[i]`, i != myPlayer — `Main.cs:64967-64970`).
 
 use glam::Vec2;
 use tr_render::SpriteRenderer;
@@ -27,13 +26,13 @@ use super::text;
 use crate::assets::Lookups;
 use crate::player::{OverheadMessage, Player};
 
-/// `Main.GetChatDrawPosition` (`Main.cs:63243-63246`):
+/// `Main.GetChatDrawPosition` (`Main.cs:64960-64963`):
 /// `player.Top + netOffset + (0, gfxOffY)` through `ToScreenPosition`
-/// (`Utils.cs:1095-1098` — the `(world − camera)·zoom + screen/2` the
+/// (`Utils.cs:1122-1125` — the `(world − camera)·zoom + screen/2` the
 /// emote bubbles ride), then `(0, −2)`. `Entity.Top`
 /// (`Entity.cs:86-96`) is `(x + width/2, y)`; the port's local player
-/// carries no `netOffset` (the remote `PlayerNet.off_x/off_y` twin is
-/// deferred with the remote overheads). The `gravDir != 1` Bottom arm
+/// carries no `netOffset` (the peer arm reads `PlayerNet.off_x/off_y` in
+/// `remote_chat_draw_position`). The `gravDir != 1` Bottom arm
 /// is unreachable — the port keeps `gravDir = 1` (player.rs).
 pub(crate) fn chat_draw_position(p: &Player, camera: Vec2, zoom: f32, screen: Vec2) -> Vec2 {
     let top = Vec2::new(p.x + p.width * 0.5, p.y + p.gfx_off_y);
@@ -43,7 +42,7 @@ pub(crate) fn chat_draw_position(p: &Player, camera: Vec2, zoom: f32, screen: Ve
     )
 }
 
-/// The draw origin (`Main.cs:63255-63258`): the anchor minus
+/// The draw origin (`Main.cs:64974-64976`): the anchor minus
 /// `(0, messageSize.Y/2)`, then minus `messageSize/2`, floored —
 /// `(anchor − messageSize/2).Floor()` with the extra half-height Y lift.
 /// `messageSize` is `ChatManager.GetStringSize(MouseText, snippets, One)`
@@ -120,7 +119,7 @@ fn draw_bubble(
     };
     let size = snippets_size(lookups, spans);
     // C# adds the `(0, -2)` lift BEFORE the `UIScaleMatrix` multiplies the
-    // whole position (`Main.cs:63245`), so the on-screen lift is `-2 *
+    // whole position (`Main.cs:64960-64963`), so the on-screen lift is `-2 *
     // UIScale`; this pass rides the scaled ui batch and the local `-2` from
     // `chat_draw_position` already scales that way. No pre-division.
     let _ = ui_scale;
@@ -568,10 +567,10 @@ mod tests {
         let w = tr_core::World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         arm_overhead(&mut p, "hello", [255, 255, 255]);
-        assert_eq!(p.chat_overhead.time_left, 400, "Main.cs:67009");
+        assert_eq!(p.chat_overhead.time_left, 400, "Main.cs:1768");
         assert_eq!(p.chat_overhead.text, "hello");
         assert_eq!(p.chat_overhead.color, [255, 255, 255]);
-        // The tick decrements (`Player.cs:24554-24557`).
+        // The tick decrements (`Player.cs:24732-24735`).
         p.chat_overhead.time_left -= 1;
         assert_eq!(p.chat_overhead.time_left, 399);
         // Expired: no draw.
@@ -589,7 +588,7 @@ mod tests {
         assert!(overhead_visible(&p), "alive + timer draws");
     }
 
-    /// `GetChatDrawPosition` (`Main.cs:63245`): the player's top-centre
+    /// `GetChatDrawPosition` (`Main.cs:64960-64963`): the player's top-centre
     /// through the world→UI transform, −2 px, plus gfxOffY.
     #[test]
     fn the_anchor_rides_the_top_centre_minus_two() {
@@ -610,7 +609,7 @@ mod tests {
         assert_eq!(pos2.x, (110.0 - 50.0) * 2.0 + 960.0);
     }
 
-    /// `Main.cs:63257-63258` — the origin is the anchor lifted by half
+    /// `Main.cs:64974-64976` — the origin is the anchor lifted by half
     /// the message height, then centred on the message box, floored.
     #[test]
     fn the_origin_centres_and_floors() {

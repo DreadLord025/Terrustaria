@@ -150,6 +150,16 @@ pub(crate) fn utils_floor(v: [f32; 2]) -> [f32; 2] {
     [v[0] as i32 as f32, v[1] as i32 as f32]
 }
 
+/// `Main.cs:57028-57029`: the minimap branch truncates the logical mouse into
+/// the raw transform space (`(int)(mouse * (1f / MapScale))`) before the
+/// map-icon hover tests; `fold` is `Main.MapScale` there and `1.0` for the
+/// fullscreen/overlay passes (already raw). `Rectangle.Contains(Point)`
+/// truncates the point too, so the returned integer-valued Vec2 is exact.
+fn raw_hover_mouse(mouse: Vec2, fold: f32) -> Vec2 {
+    let inv = 1.0 / fold;
+    Vec2::new((mouse.x * inv) as i32 as f32, (mouse.y * inv) as i32 as f32)
+}
+
 /// `Utils.CenteredRectangle` (`Utils.cs:961-964`): the `(int)` truncations
 /// on the corner AND the size.
 pub(crate) fn centered_rect(center: [f32; 2], size: [f32; 2]) -> [f32; 4] {
@@ -287,19 +297,24 @@ pub(crate) fn death_hover_rect(pos: [f32; 2], head_scale: f32, minimap: bool) ->
     ]
 }
 
-/// `Game.PlayerDeathTime` ("{0} died {1} ago", `Main.cs:57297`): the
+/// `Game.PlayerDeathTime` ("{0} died {1} ago", `Main.cs:57297`/`57518`): the
 /// non-abbreviated `Lang.LocalizedDuration(DateTime.Now - lastDeathTime,
-/// abbreviated: false, showAllAvailableUnits: false)`.
+/// abbreviated: false, showAllAvailableUnits: false)` called with the full
+/// `TimeSpan`, whose round-up compares the fractional duration (`Lang.cs:1195`,
+/// `:1223`, `:1248`) — the sub-second remainder rides into the helper.
 pub(crate) fn death_hover_text(name: &str, last_death: std::time::SystemTime) -> String {
-    let secs = std::time::SystemTime::now()
+    let elapsed = std::time::SystemTime::now()
         .duration_since(last_death)
-        .map(|d| d.as_secs() as i32)
-        .unwrap_or(0);
+        .unwrap_or_default();
     crate::lang::text_args(
         "Game.PlayerDeathTime",
         &[
             name.to_string(),
-            crate::ui::resources::localized_duration_full(secs, false),
+            crate::ui::resources::localized_duration_full_frac(
+                elapsed.as_secs() as i64,
+                elapsed.subsec_nanos() > 0,
+                false,
+            ),
         ],
     )
 }
@@ -352,35 +367,36 @@ pub(crate) fn draw_misc_map_icons(
     clip: Option<[f32; 4]>,
     map_scale: f32,
     draw_scale: f32,
+    fold: f32,
 ) -> Option<String> {
     let mut text = None;
-    // `DrawMapIcons_PotionOfReturnHomePosition` (`:56494-56513`).
+    // `DrawMapIcons_PotionOfReturnHomePosition` (`:58093-58115`).
     if let Some(p) = inputs.player {
         if let Some(home) = p.potion_of_return_home_position {
             if let Some(t) = draw_return_portal(
                 r, lookups, lookups.extra_175, home, p.height,
-                map_top_left, map_offset, clip, map_scale, draw_scale,
+                map_top_left, map_offset, clip, map_scale, draw_scale, fold,
                 inputs.mouse, "GameUI.PotionOfReturnHomePortal",
             ) {
                 text = Some(t);
             }
         }
-        // `DrawMapIcons_PotionOfReturnAppearAfterUsePosition` (`:56473-56492`).
+        // `DrawMapIcons_PotionOfReturnAppearAfterUsePosition` (`:58069-58091`).
         if let Some(exit) = p.potion_of_return_original_use_position {
             if let Some(t) = draw_return_portal(
                 r, lookups, lookups.extra_173, exit, p.height,
-                map_top_left, map_offset, clip, map_scale, draw_scale,
+                map_top_left, map_offset, clip, map_scale, draw_scale, fold,
                 inputs.mouse, "GameUI.PotionOfReturnExitPortal",
             ) {
                 text = Some(t);
             }
         }
     }
-    // `DrawMapIcons_LastGolfballHit` (`:56515-56539`).
+    // `DrawMapIcons_LastGolfballHit` (`:58117-58144`).
     if let Some(ball) = inputs.golf_ball {
         if let Some(t) = draw_golf_marker(
             r, lookups, &ball, map_top_left, map_offset, clip, map_scale,
-            draw_scale, inputs.mouse,
+            draw_scale, fold, inputs.mouse,
         ) {
             text = Some(t);
         }

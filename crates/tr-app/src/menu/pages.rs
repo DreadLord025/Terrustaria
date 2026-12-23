@@ -1071,9 +1071,8 @@ impl Menu {
     // (`:49913-49930`), "Accept" (`:49935`) and "Back"
     // (`:49936`). Accept answers the demand (`:49943-49946`,
     // `OnSubmitServerPasswordFromRequest` `:53325-53335`); vanilla
-    // reaches the screen when a server demands a password
-    // (`MessageBuffer.cs:2214`), the port always shows it after the
-    // port screen (plan deviation).
+    // reaches the screen only when a server demands a password
+    // (`MessageBuffer.cs:2214`, port `netglue.rs` `S2c::PasswordRequest`).
     fn join_password_items(&self) -> Vec<Item> {
         vec![
             Item::new(crate::lang::menu(3), Act::None).heading(),

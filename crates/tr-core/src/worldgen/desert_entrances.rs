@@ -1190,7 +1190,9 @@ mod tests {
             .filter(|t| t.active() && t.kind == TILE_HARDENED_SAND)
             .count();
         let sandstone_wall = world.tiles.iter().filter(|t| t.wall == WALL_SANDSTONE).count();
-        let air = world.tiles.iter().filter(|t| !t.active()).count();
+        // Only the initially-filled band (y >= 40): the sky rows are already
+        // inactive and must not count as carved air.
+        let air = world.tiles[world.index(0, 40)..].iter().filter(|t| !t.active()).count();
         assert!(hardened > 0, "the shaft's 397 ring ({hardened})");
         assert!(sandstone_wall > 0, "the 187 walls ({sandstone_wall})");
         assert!(air > 0, "the shaft carves air ({air})");
@@ -1214,7 +1216,7 @@ mod tests {
         let (mut world, desc) = fixture();
         let mut rng = Rng(0x5EED);
         chambers_place(&mut world, &desc, &mut rng);
-        let air = world.tiles.iter().filter(|t| !t.active()).count();
+        let air = world.tiles[world.index(0, 40)..].iter().filter(|t| !t.active()).count();
         let sandstone_wall = world.tiles.iter().filter(|t| t.wall == WALL_SANDSTONE).count();
         assert!(air > 0, "the chambers carve air ({air})");
         assert!(sandstone_wall > 0, "the 187 walls ({sandstone_wall})");
@@ -1225,7 +1227,7 @@ mod tests {
         let (mut world, desc) = fixture();
         let mut rng = Rng(0x5EED);
         pit_place(&mut world, &desc, &mut rng);
-        let air = world.tiles.iter().filter(|t| !t.active()).count();
+        let air = world.tiles[world.index(0, 40)..].iter().filter(|t| !t.active()).count();
         let hardened = world
             .tiles
             .iter()

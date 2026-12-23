@@ -99,7 +99,7 @@ pub fn paint_coat_tile(
 
 /// `WorldGen.paintCoatWall` (`WorldGen.cs:44182-44228`): the wall twin.
 /// The 0/2 arms' `SquareWallFrame(x, y, resetFrame: false)`
-/// (`:44201`/:44216) is the WALL-ONLY 3x3 walk (`:80198-80209` = nine
+/// (`:44201`/:44216) is the WALL-ONLY 3x3 walk (`:81707-81718` = nine
 /// `Framing.WallFrame` calls), so the port uses `reframe_walls_area`
 /// radius-1 reset-false (the `edit/wall.rs` convention): it frames no
 /// tiles and runs no `CheckTorch`, matching the C# — the old combined

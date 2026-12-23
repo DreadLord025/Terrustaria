@@ -765,6 +765,7 @@ impl App {
             NetRole::Off => 0,
         };
         self.wiring.set_net_mode(wiring_net_mode);
+        self.emotes.net_mode = wiring_net_mode as u8;
     }
 
     /// The `GetData` accept gate (`MessageBuffer.cs:148-172`): a slot may only
@@ -2288,6 +2289,7 @@ impl App {
                     let net_id = self.npcs[idx].kind.net_id();
                     let old_home = self.npcs[idx].home;
                     self.npcs[idx].home = None; // `:4757` homeless = true
+                    self.npcs[idx].homeless = true;
                     self.npcs[idx].look_for_home_timeout = 0; // `:4758`
                     // `SpawnTownNPC` is silent (moveRoom sends no room text).
                     let mut chat = crate::chat::ChatMonitor::default();
@@ -3645,8 +3647,12 @@ impl App {
                 }
                 // `EmoteBubble.NewBubble(emote, WorldUIAnchor(player), 360)`
                 // (`:4018`) тАФ the host's own bubble + the `91` broadcast.
-                self.emotes
-                    .new_bubble_on(e.emote_id as i32, 1, subject as u32, self.local_id as u16);
+                let _ = self.emotes.new_bubble_on(
+                    e.emote_id as i32,
+                    1,
+                    subject as u32,
+                    self.local_id as u16,
+                );
                 let bubble_id = self.emotes.bubbles.last().map(|b| b.id).unwrap_or(0);
                 server.broadcast(&S2c::EmoteBubble(net::EmoteBubble {
                     id: bubble_id as i32,
@@ -10446,6 +10452,15 @@ impl App {
                                 .add_blocked_pulse_with_air(ctx, local, value.is_air());
                         }
                     }
+                    // `MessageBuffer.cs:453-456`: the self echo updates the
+                    // `Main.clientPlayer` slot clone (`slotReference.Item =
+                    // item.Clone()`) in lockstep, so the next
+                    // `TrySyncingMyPlayer` tick does not echo the `5` back
+                    // (c3150).
+                    self.net_clone_items.insert(
+                        slot,
+                        crate::app::net_player_sync::item_net_state(&value, item.favorited),
+                    );
                     return;
                 }
                 let peer = player_id as u32;
@@ -11539,8 +11554,57 @@ impl App {
             // The tinted-drop producer itself is unported (the loot lane's),
             // so there is no message to apply; the `0..=400` slot gate
             // (`:3313`) stays the reader's only behaviour. The codec is
-            // byte-verbatim (`net.rs`) for the census.
-            S2c::ItemTweaker(_) => {}
+            // byte-verbatim (`net.rs`) for the census. The gated writes now
+            // land on `ItemDrop::inner` (`MessageBuffer.cs:3406-3460`); the
+            // tinted-drop producer (`CommonCode.ModifyItemDropFromNPC`)
+            // remains unported.
+            S2c::ItemTweaker(t) => {
+                if (0..=400).contains(&t.slot) {
+                    if let Some(drop) = self.items.get_mut(t.slot as usize) {
+                        if t.flags.get(0) {
+                            let v = t.color;
+                            drop.inner.color = Some([
+                                (v & 0xFF) as u8,
+                                ((v >> 8) & 0xFF) as u8,
+                                ((v >> 16) & 0xFF) as u8,
+                                ((v >> 24) & 0xFF) as u8,
+                            ]);
+                        }
+                        if t.flags.get(1) {
+                            drop.inner.damage = Some(t.damage);
+                        }
+                        if t.flags.get(2) {
+                            drop.inner.knock_back = Some(t.knockback);
+                        }
+                        if t.flags.get(3) {
+                            drop.inner.use_animation = Some(t.use_animation);
+                        }
+                        if t.flags.get(4) {
+                            drop.inner.use_time = Some(t.use_time);
+                        }
+                        if t.flags.get(5) {
+                            drop.inner.shoot = Some(t.shoot);
+                        }
+                        if t.flags.get(6) {
+                            drop.inner.shoot_speed = Some(t.shoot_speed);
+                        }
+                        if t.flags.get(7) {
+                            if t.flags2.get(2) {
+                                drop.inner.scale = Some(t.scale);
+                            }
+                            if t.flags2.get(3) {
+                                drop.inner.ammo = Some(t.ammo);
+                            }
+                            if t.flags2.get(4) {
+                                drop.inner.use_ammo = Some(t.use_ammo);
+                            }
+                            if t.flags2.get(5) {
+                                drop.inner.not_ammo = Some(t.not_ammo);
+                            }
+                        }
+                    }
+                }
+            }
             // `case 17` on a client тАФ the host's edit relay
             // (`MessageBuffer.cs:1157-1275`, the `netMode == 1` path): the
             // same kind dispatch, no spam/section gates, no relay; kind 0
@@ -15021,6 +15085,9 @@ impl App {
             // `Player.controlDownHold = holdDownCardinalTimer[0] >= 45`
             // (`Player.cs:25252`); the port's `hold_down_timer` is that counter.
             down_hold: p.is_some_and(|p| p.hold_down_timer >= 45),
+            // `Player.controlDash` (`Player.cs:6884`; bitsByte26[7],
+            // `NetMessage.cs:464`).
+            dash: p.is_some_and(|p| p.control_dash),
             // `Player.isOperatingAnotherEntity` (`Player.cs:25756`).
             operating_entity: p.is_some_and(|p| {
                 p.owned_projectile_counts[1020] > 0 || p.owned_projectile_counts[1105] > 0
@@ -15096,6 +15163,8 @@ impl App {
             body_frame: p.body_frame,
             team: p.team as i32,
             dead: p.dead,
+            petting: p.petting.is_petting,
+            pet_small: p.petting.is_pet_small,
             stat_life_max2: p.stat_life_max2,
             ..Default::default()
         };
@@ -15163,7 +15232,7 @@ impl App {
         // `TrySyncingMyPlayer` tick (`Main.cs:17545-17574`) compares
         // against what the join replay already sent, instead of the all-air
         // `unwrap_or` default (duplicate `5` burst, a18-142). The loadout
-        // arrays (900..989) have no port loadouts.
+        // arrays (900..989) are seeded below (c3149).
         let mut seeded: std::collections::HashMap<i16, (u16, u32, u16, bool)> =
             std::collections::HashMap::new();
         for (i, slot) in self.inventory.iter().enumerate() {
@@ -15231,6 +15300,24 @@ impl App {
             for (i, slot) in vault.iter().enumerate() {
                 let ws = player_item_slot::bank_1_0(b) + i as i16;
                 seeded.insert(ws, nps::item_net_state(slot, false));
+            }
+        }
+        // Loadout Armor/Dye arrays (`Player.clientClone` copies all three
+        // Loadouts, `Player.cs:55245-55254`; slots 900..989, c3149).
+        for (li, lo) in p.loadouts.iter().enumerate() {
+            let armor_base = 900 + li as i16 * 30;
+            let dye_base = 920 + li as i16 * 30;
+            for (i, slot) in lo.armor.iter().enumerate() {
+                seeded.insert(
+                    armor_base + i as i16,
+                    nps::item_net_state(slot, lo.is_shared(i)),
+                );
+            }
+            for (j, slot) in lo.dye.iter().enumerate() {
+                seeded.insert(
+                    dye_base + j as i16,
+                    nps::item_net_state(slot, lo.is_shared(20 + j)),
+                );
             }
         }
         seeded.insert(
@@ -15383,7 +15470,9 @@ impl App {
                 || p.body_frame != last.body_frame
                 || p.on_ground != last.on_ground
                 || p.hp != last.hp
-                || p.max_hp != last.max_hp;
+                || p.max_hp != last.max_hp
+                || p.petting.is_petting != last.flags_c.get(4)
+                || p.petting.is_pet_small != last.flags_c.get(5);
             if ext_changed {
                 send_input_controls = true;
                 let pn = net::PlayerNet {
@@ -15403,6 +15492,8 @@ impl App {
                     // the live team/dead ride the client snapshot (a14-n04-1).
                     team: p.team as i32,
                     dead: p.dead,
+                    petting: p.petting.is_petting,
+                    pet_small: p.petting.is_pet_small,
                     ..Default::default()
                 };
                 let mut ps = self.player_state_of(&pn);
@@ -15413,7 +15504,8 @@ impl App {
         // 2. `TrySyncingMyPlayer` (`Main.cs:17545-17574`): the `5` array diffs
         // FIRST, then the scalar tail. The port walks the same slot layout
         // `client_send_identity` pushes, in the C#'s array order: the 58 grid
-        // rows, armour, dye, misc, misc-dye, bank, bank2, TRASH, bank3, bank4
+        // rows, armour, dye, misc, misc-dye, bank, bank2, TRASH, bank3, bank4,
+        // then the three Loadout Armor/Dye arrays (`Main.cs:17850-17855`, c3149).
         // (the loadout arrays `:17568-17573` have no port loadouts тАФ recorded).
         // A missing clone entry compares as AIR: `Main.clientPlayer`'s items
         // start `new Item()` (`clientCloneItem` copies type/stack/prefix/
@@ -15483,6 +15575,18 @@ impl App {
                 // (`Main.cs:17556-17567`).
                 if b == 1 {
                     diff(player_item_slot::TRASH, &self.equip.trash, false);
+                }
+            }
+            // `Main.cs:17850-17855`: the three Loadout Armor/Dye arrays
+            // (900..989), in C# order after bank4 (c3149).
+            for (li, lo) in p.loadouts.iter().enumerate() {
+                let armor_base = 900 + li as i16 * 30;
+                let dye_base = 920 + li as i16 * 30;
+                for (i, slot) in lo.armor.iter().enumerate() {
+                    diff(armor_base + i as i16, slot, lo.is_shared(i));
+                }
+                for (j, slot) in lo.dye.iter().enumerate() {
+                    diff(dye_base + j as i16, slot, lo.is_shared(20 + j));
                 }
             }
         }
@@ -15839,6 +15943,20 @@ impl App {
             let base = ps::bank_1_0(b);
             if (base..base + 40).contains(&slot) {
                 return Some(self.net_item(&p.banks[b][(slot - base) as usize], false));
+            }
+        }
+        // Loadout Armor/Dye arrays (`Loadout1_Armor_0` 900 ..= 989, c3149).
+        for li in 0..3 {
+            let lo = &p.loadouts[li];
+            let armor_base = 900 + li as i16 * 30;
+            if (armor_base..armor_base + 20).contains(&slot) {
+                let i = (slot - armor_base) as usize;
+                return Some(self.net_item(&lo.armor[i], lo.is_shared(i)));
+            }
+            let dye_base = 920 + li as i16 * 30;
+            if (dye_base..dye_base + 10).contains(&slot) {
+                let j = (slot - dye_base) as usize;
+                return Some(self.net_item(&lo.dye[j], lo.is_shared(20 + j)));
             }
         }
         None
@@ -16740,7 +16858,7 @@ impl App {
     fn check_real_estate_and_town_slimes(&mut self) {
         let mut housed = [false; 697]; // `NPCID.Count`
         for n in &self.npcs {
-            if n.hp > 0 && n.home.is_some() {
+            if n.hp > 0 && !n.homeless {
                 let ty = n.kind.cs_id() as usize;
                 if ty < housed.len() {
                     housed[ty] = true;

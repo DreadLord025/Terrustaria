@@ -1097,6 +1097,17 @@ pub fn text(key: &str) -> String {
     manager().lock().unwrap().get_text_value(key)
 }
 
+/// `LocalizedText.EnglishValue` of `key` — the en-US value recorded while the
+/// default culture loaded (`LocalizedText.cs:181`, the fallback half of
+/// `EqualsCommand`). `None` when the row is absent from the active culture.
+pub fn english_text(key: &str) -> Option<String> {
+    let mut m = manager().lock().unwrap();
+    if !m.exists(key) {
+        return None;
+    }
+    m.get_text(key).english_value().map(str::to_string)
+}
+
 /// `Language.GetTextValue(key, args)` (`LocalizedText.Format`).
 pub fn text_args(key: &str, args: &[String]) -> String {
     manager().lock().unwrap().get_text_value_args(key, args)

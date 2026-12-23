@@ -30,6 +30,54 @@ pub fn place_tile(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     place_legacy_tile(world, x, y, kind, 0, &mut kills, &mut rng, &[])
 }
 
+/// `WorldGen.PlacePot` (`WorldGen.cs:54608-54656`): the 2x2 clay-pot write
+/// guarded by the empty 2x2 box and the two nactive flat solid floor cells.
+/// `style` is the caller's `genRand.Next(4)`; the shape roll is `Next(3)`.
+fn place_pot_runtime(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    let mut flag = true;
+    for ix in x..x + 2 {
+        for jy in (y - 1)..y + 1 {
+            if world.tile(ix, jy).is_none_or(|t| t.active()) {
+                flag = false;
+            }
+        }
+        let floor_ok = world.tile(ix, y + 1).is_some_and(|t| {
+            crate::tileobject::nactive(t)
+                && !t.half_brick()
+                && t.slope() == 0
+                && td::TILE_SOLID.has(t.kind)
+        });
+        if !floor_ok {
+            flag = false;
+        }
+    }
+    if !flag {
+        return false;
+    }
+    let num = rng.next_max(3) * 36;
+    for k in 0..2 {
+        for l in -1..1 {
+            let num2 = k * 18 + num;
+            let num3 = (l + 1) * 18;
+            if let Some(t) = world.tile_mut(x + k, y + l) {
+                t.flags |= crate::tile::FLAG_ACTIVE;
+                t.frame_x = num2 as i16;
+                t.frame_y = (num3 + style * 36) as i16;
+                t.kind = kind;
+                t.flags &= !crate::tile::FLAG_HALF_BRICK;
+            }
+        }
+    }
+    true
+}
+
 /// [`place_tile`] with the entity half of `Collision.EmptyTile` threaded in
 /// (`Collision.cs:1359-1381`): `entity_free` is false when a live, non-dead,
 /// non-ghost player rectangle or any active NPC rectangle intersects the
@@ -593,6 +641,16 @@ pub fn place_tile_with_entities(
             cell.frame_x = 0;
             ensure_frame_important(world, 149);
         }
+        return finish_legacy_arm_tail(world, x, y, prev);
+    }
+    // `:60753-60755` — clay pot (28): `PlacePot(i, j, 28, genRand.Next(4))`,
+    // then `SquareTileFrame(i, j)` (the common tail reframes an active cell).
+    if num == 28 {
+        let Some(prev) = legacy_pre_clear(world, x, y, 28) else {
+            return false;
+        };
+        let style = rng.next_max(4) as i32;
+        let _ = place_pot_runtime(world, x, y, 28, style, rng);
         return finish_legacy_arm_tail(world, x, y, prev);
     }
     // `:60234-60248` — the default arm (active + type), then the 53/396/397

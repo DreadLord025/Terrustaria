@@ -350,30 +350,42 @@ impl Multipliers {
         v
     }
 
-    /// `TryGetPrefixStatMultipliersForItem`'s tail (`Item.cs:1063-1078`): a
-    /// prefix whose rounded change is invisible on this item is rejected (the
+    /// `TryGetPrefixStatMultipliersForItem`'s tail (`Item.cs:1058-1074`): a
+    /// prefix whose rounded change is invisible on the LIVE item stats
+    /// (`damage` / `useAnimation` / `mana` / `knockBack`) is rejected (the
     /// caller retries with a fresh roll).
-    fn rejected(&self, def: &ItemDef) -> bool {
-        if self.dmg != 1.0 && round_bankers((def.damage as f32 * self.dmg) as f64) as i32
-            == def.damage
-        {
+    fn rejected_live(
+        &self,
+        damage: i32,
+        use_animation: i32,
+        mana: i32,
+        knock_back: f32,
+    ) -> bool {
+        if self.dmg != 1.0 && round_bankers((damage as f32 * self.dmg) as f64) as i32 == damage {
             return true;
         }
         if self.spd != 1.0
-            && round_bankers((def.use_animation as f32 * self.spd) as f64) as i32
-                == def.use_animation as i32
+            && round_bankers((use_animation as f32 * self.spd) as f64) as i32 == use_animation
         {
             return true;
         }
-        if self.mcst != 1.0
-            && round_bankers((def.mana as f32 * self.mcst) as f64) as i32 == def.mana
-        {
+        if self.mcst != 1.0 && round_bankers((mana as f32 * self.mcst) as f64) as i32 == mana {
             return true;
         }
-        if self.kb != 1.0 && def.knock_back == 0.0 {
+        if self.kb != 1.0 && knock_back == 0.0 {
             return true;
         }
         false
+    }
+
+    /// `rejected_live` over a fresh `ItemDef` row (base stats).
+    fn rejected(&self, def: &ItemDef) -> bool {
+        self.rejected_live(
+            def.damage,
+            def.use_animation as i32,
+            def.mana,
+            def.knock_back,
+        )
     }
 }
 
@@ -568,6 +580,86 @@ pub fn roll_prefix<T: PrefixRandom + ?Sized>(
             rolled = -1;
             continue;
         }
+        return rolled as u16;
+    }
+}
+
+/// `Item.Prefix`'s multiplier block (`Item.cs:570-611`) applied to a LIVE
+/// item stats snapshot — the C# mutates the `Item` fields in place.
+fn apply_prefix_stats(live: &mut PrefixedStats, prefix: u16) {
+    let m = Multipliers::stat_switch(prefix);
+    let mut num2 = Multipliers::value_multiplier(prefix, &m);
+    live.damage = round_bankers((live.damage as f32 * m.dmg) as f64) as i32;
+    live.use_animation = round_bankers((live.use_animation as f32 * m.spd) as f64) as i32;
+    live.use_time = round_bankers((live.use_time as f32 * m.spd) as f64) as i32;
+    live.reuse_delay = round_bankers((live.reuse_delay as f32 * m.spd) as f64) as i32;
+    live.mana = round_bankers((live.mana as f32 * m.mcst) as f64) as i32;
+    live.knock_back *= m.kb;
+    live.scale *= m.size;
+    live.shoot_speed *= m.shtspd;
+    live.crit += m.crt;
+    live.tag_damage += m.tagdmg;
+    live.armor_penetration += m.arpen;
+    live.rare = shift_rare(live.rare, prefix, &m);
+    num2 *= num2;
+    live.value = (live.value as f32 * num2) as i32;
+}
+
+/// `Item.Prefix(prefixWeWant)`'s roll loop (`Item.cs:523-568`) evaluated
+/// against a LIVE item's stats, applying the chosen prefix's multiplier
+/// block (`:570-611`) on success. Callers that invoke `Prefix` several times
+/// on one item (`chest_gen::prefix_item_from_options`) need this: the C#
+/// `Item` compounds its fields across every applied try and the next
+/// `TryGetPrefixStatMultipliersForItem` (`:1058-1074`) reads those live values.
+pub(crate) fn roll_prefix_live<T: PrefixRandom + ?Sized>(
+    kind: u16,
+    prefix_want: i32,
+    live: &mut PrefixedStats,
+    rng: &mut T,
+) -> u16 {
+    let Some(rollable) = rollable_prefixes(kind) else {
+        return 0;
+    };
+    if prefix_want == 0 || prefix_want == -3 {
+        return 0;
+    }
+    let mut rolled: i32 = prefix_want;
+    loop {
+        if rolled == -1 && rng.next_max(4) == 0 {
+            rolled = 0;
+        }
+        if prefix_want < -1 {
+            rolled = -1;
+        }
+        if (-3..=-1).contains(&rolled) {
+            rolled = rollable[rng.next_max(rollable.len() as i32) as usize] as i32;
+        }
+        if prefix_want == -1
+            && in_set(REDUCED_NATURAL_CHANCE, rolled as u16)
+            && rng.next_max(3) != 0
+        {
+            rolled = 0;
+        }
+        if prefix_want == -4 {
+            rolled = 0;
+        }
+        let m = Multipliers::stat_switch(rolled as u16);
+        if rolled != 0
+            && m.rejected_live(
+                live.damage,
+                live.use_animation,
+                live.mana,
+                live.knock_back,
+            )
+        {
+            rolled = -1;
+            continue;
+        }
+        if prefix_want == -2 && rolled == 0 {
+            rolled = -1;
+            continue;
+        }
+        apply_prefix_stats(live, rolled as u16);
         return rolled as u16;
     }
 }

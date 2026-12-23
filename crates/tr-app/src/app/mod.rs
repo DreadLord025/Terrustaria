@@ -628,6 +628,10 @@ pub(crate) struct App {
     pub(crate) debug_commands_search: String,
     /// The commands list's `UIScrollbar.ViewPosition`.
     pub(crate) debug_commands_scroll: f32,
+    /// The commands list's scrollbar drag latch (`UIScrollbar._isDragging` /
+    /// `_dragYOffset`, `UIScrollbar.cs:126-149`): `Some(offset)` while the
+    /// handle is held.
+    pub(crate) debug_commands_scroll_drag: Option<f32>,
     /// `UIDebugLoadoutsList`'s overlay state (W4-d85 row 8) — opened by
     /// `/loadouts` (`ToolkitDebugCommands.cs:884-889`). The entries load
     /// at the open (`PopulateLoadouts`, `UIDebugLoadoutsList.cs:134-145`).
@@ -639,6 +643,8 @@ pub(crate) struct App {
     /// `UIDebugLoadoutsList._lastSearch` (`:20`) — static across opens.
     pub(crate) debug_loadouts_last_search: String,
     pub(crate) debug_loadouts_scroll: f32,
+    /// The loadouts list's scrollbar drag latch — the commands twin.
+    pub(crate) debug_loadouts_scroll_drag: Option<f32>,
     /// The Advanced tab's Everything-icon glitch walker
     /// (`WorldSeedOption_Everything.ProvideUIElement`'s closure state) —
     /// fresh per `UIWorldCreationAdvanced` ctor, ticked once per UI update
@@ -1123,9 +1129,10 @@ pub(crate) struct App {
     pub(crate) pvp_icons_forced: bool,
     pub(crate) audio: audio::Audio,
     pub(crate) music: audio::MusicSystem,
-    /// `Main.saveTime`'s stopped elapsed portion (`Main.cs:19751-19765`): the
-    /// wall-clock autosave Stopwatch's battery while [`App::autosave_start`]
-    /// is `None` (`Stopwatch.Stop` adds it, `Reset` zeroes it).
+    /// `Main.saveTime`'s stopped elapsed portion (`Main.cs:978` Stopwatch decl;
+    /// `Main.cs:20017-20051` `DoUpdate_AutoSave`): the wall-clock autosave
+    /// Stopwatch's battery while [`App::autosave_start`] is `None`
+    /// (`Stopwatch.Stop` adds it, `Reset` zeroes it).
     pub(crate) autosave_elapsed: Duration,
     /// `Main.saveTime`'s running anchor (`None` = stopped); `Some` mirrors
     /// `Stopwatch.IsRunning` (`Main.cs:20017-20051`).
@@ -1140,6 +1147,11 @@ pub(crate) struct App {
     pub(crate) anim_clock_anchor: Option<Instant>,
     /// Stack carried on the cursor while the inventory is open (`Main.mouseItem`).
     pub(crate) mouse_item: ItemSlot,
+    /// `Main.guideItem` — the crafting guide slot. `Player.cs:55725-55730`
+    /// restores `_temporaryItemSlots[2]` here and
+    /// `SaveTemporaryItemSlotContents` (`:55665`/`:55676-55679`) writes it
+    /// back; `ClearPlayerTempInfo` (`:55753`) turns it to air.
+    pub(crate) guide_item: ItemSlot,
     /// `Player.delayUseItem` (`Player.cs:1828`): the swap-drop sets it
     /// (`Player.cs:5187-5188`) so item use stays suppressed until the use
     /// button is released (`TriggersSet.cs:853-860`, applied at the
@@ -1244,13 +1256,13 @@ pub(crate) struct App {
     /// the C# `Player.inventory`, `Player.cs:5052-5058`; K1-6).
     pub(crate) new_and_shiny: [bool; crate::inv::INV_SLOTS],
     /// `Main.mouseRightRelease` as the vanilla recomputes it at the END of
-    /// every interface draw (`Main.cs:62458-62465`: `!Main.mouseRight`) —
-    /// the buff bar's cancel reads `mouseRight && mouseRightRelease`
-    /// (`:43333`), which is the press-after-release frame. Starts true
-    /// (the button starts released, `Main.cs:1689`'s false static would be
-    /// set true by the first menu draw; the port's first in-world frame
-    /// with the button already held has no prior release — matching the
-    /// vanilla's menu-drawn latch).
+    /// every draw (`Main.cs:53299-53306` menu, `:64169-64176` interface:
+    /// `mouseRight ? false : true`) — the buff bar's cancel reads
+    /// `mouseRight && mouseRightRelease` (`:44478`), which is the
+    /// press-after-release frame. The C# static starts FALSE (`Main.cs:1790`,
+    /// no initialiser); `App::new` and `app/flow.rs` seed it false to match,
+    /// and `buff_cancel_gate` re-arms it (`!place_down`) on each interface
+    /// draw, so only a real released tick arms the press edge.
     pub(crate) ui_right_release_latch: bool,
     /// `Main.mouseLeftRelease`'s in-world arm — the left button's release
     /// edge the achievement popup's click reads (`InGamePopups.cs:124`'s
@@ -1570,10 +1582,14 @@ pub(crate) struct App {
     /// in `world_sim/player.rs`).
     pub(crate) quick_heal_prev: bool,
     /// `Main.gamePaused` (`Main.cs:645`): the world-sim freeze written by the
-    /// two pause sources — the focus arm (`Main.cs:17138`) and the in-game
-    /// gate's arm pair (`Main.cs:17197-17201`). Cleared on world load
-    /// (`Main.cs:19856` → [`App::enter_loaded_world`] / the fresh [`App::new`]
-    /// a `swap_world` builds). Read by the Phase-2 HUD overlay.
+    /// two pause sources — the focus arm (`Main.cs:17410`) and the in-game
+    /// gate's arm pair (`Main.cs:17472-17476`). The constructor starts it
+    /// `false`, and the shared world-install tail [`App::enter_loaded_world`]
+    /// (plus the fresh [`App::new`] a `swap_world` builds) carries the same
+    /// clean reset — an explicit port invariant mirroring the C#'s first
+    /// in-world frame (`gamePaused = false` at `Main.cs:17476` / `:20136`;
+    /// `WorldFile.LoadWorld` itself has no `gamePaused` write). Read by the
+    /// Phase-2 HUD overlay.
     pub(crate) game_paused: bool,
     /// `FocusHelper.IsSelectedApplication`'s core (`FocusHelper.cs:135-136` —
     /// `Main.instance.IsActive`): the window's focus, fed by winit's
@@ -1682,7 +1698,7 @@ pub(crate) struct App {
     /// `Main.demonTorch` / `Main.demonTorchDir` (`DoUpdate_AnimateTileGlows`).
     pub(crate) demon_torch: f32,
     pub(crate) demon_torch_dir: f32,
-    /// `Main.invAlpha` / `Main.invDir` (`Main.cs:1287-1289`): the Interface
+    /// `Main.invAlpha` / `Main.invDir` (`Main.cs:1386-1388`): the Interface
     /// Logic 2 pulse (`DrawInterface_24_InterfaceLogic2`, `:45695-45711`) —
     /// the crafting grid's selection-overlay tint `Main.inventoryBack`
     /// (`ItemSlot.cs:2373`). W4-f23 deviation fix: was the midpoint-210
@@ -1920,8 +1936,8 @@ pub(crate) struct App {
     /// previous frame's list (`LightingEngine.cs:210-214`), so `end_frame` must
     /// run once per frame after every source has contributed.
     pub(crate) entity_lights: crate::entity_lights::EntityLights,
-    /// `Main.essScale` / `Main.essDir` (`Main.cs:544-545`): the essence
-    /// flicker scale, seeded 1.0 / -1 (`Main.cs:66673-66674`), drifting
+    /// `Main.essScale` / `Main.essDir` (`Main.cs:624-626`): the essence
+    /// flicker scale, seeded 1.0 / -1 (`Main.cs:624-626`), drifting
     /// 0.7..1.0 once per draw pass (`:62264-62277`,
     /// `item_lights::update_ess_scale`). The step-time light arms read it.
     pub(crate) ess_scale: f32,
@@ -2032,13 +2048,13 @@ pub(crate) struct App {
     /// tick beside `UpdateDead` (`Player.cs:16919`) — the gate the prompt's
     /// counter follows.
     pub(crate) respawn_skip_available: bool,
-    /// `Main.invasionProgress*` (`Main.cs:1913-1921`): the invasion bar's
+    /// `Main.invasionProgress*` (`Main.cs:2031-2037`): the invasion bar's
     /// state — the points, the max, the icon (the group + 3), the 160-tick
     /// display timer, the fade alpha and the near-invasion flag.
     pub(crate) invasion_progress: i32,
     pub(crate) invasion_progress_max: i32,
     pub(crate) invasion_progress_icon: i32,
-    /// `Main.invasionProgressWave` (`Main.cs:1929`) — the moon-event wave
+    /// `Main.invasionProgressWave` (`Main.cs:2037`) — the moon-event wave
     /// number; `0` selects `DrawInvasionProgress`'s `Game.WaveCleared` arm
     /// (`:47806`), `> 0` the `Game.WaveMessage` arm (`:47782`).
     pub(crate) invasion_progress_wave: i32,
@@ -2892,28 +2908,34 @@ impl App {
         )
     }
 
-    /// `Main.ItemIconCacheUpdate` (`Main.cs:46515-46520`): the tool-icon
-    /// linger re-arm — the mouse position, the selected kind, 10 frames.
+    /// `Main.ItemIconCacheUpdate` (`Main.cs:47754-47759`): the tool-icon
+    /// linger re-arm — the pointer in the update-time `SetZoom_MouseInWorld`
+    /// basis (screen-centred, `RenderZoom`-divided and `(int)`-truncated,
+    /// `PlayerInput.cs:2570-2575`), the selected kind, 10 frames.
     /// S1-W4-g81 residuals.
     pub(crate) fn item_icon_cache_update(&mut self, kind: u16) {
-        self.item_icon_cache_pos = self.mouse_pos;
+        let (sw, sh) = self.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let half = screen * 0.5;
+        let p = half + (self.mouse_pos - half) / self.render_zoom(screen);
+        self.item_icon_cache_pos = Vec2::new((p.x as i32) as f32, (p.y as i32) as f32);
         self.item_icon_cache_kind = kind;
         self.item_icon_cache_time = 10;
     }
 
-    /// `Main.ItemIconCacheVerification` (`Main.cs:46522-46540`) lives
+    /// `Main.ItemIconCacheVerification` (`Main.cs:47761-47779`) lives
     /// INLINE in the draw pass (`app/frame/draw.rs`, after the layer-40
-    /// icon draw — the C#'s only call site `:45062`): the field
+    /// icon draw — the C#'s call site `Main.cs:46226`): the field
     /// destructure there holds `renderer`, so a whole-`self` method
-    /// would conflict. Vanilla stores `MouseScreen` under `SetZoom_Unscaled`
-    /// (`Main.cs:47756`) and compares it under `SetZoom_UI` (`:47765`), i.e.
-    /// across two spaces; the port keeps the RAW store and compares against
-    /// [`Self::hud_pointer`] (the `SetZoom_Scaled`/logical pointer) here and in
-    /// the draw, so the `Main.UIScale` factor is applied exactly as vanilla
-    /// (a13-mod-03-3).
-    /// `Main.ItemIconCacheVerification` (`Main.cs:46522-46540`): while the
-    /// linger runs, a non-zero mouse move decrements it, a >4 px move
-    /// zeroes it, and a selected-item switch zeroes it. S1-W4-g81.
+    /// would conflict. Vanilla stores the zoomed `MouseScreen` during the
+    /// world update and compares it under `SetZoom_UI` (`:47765`); the port
+    /// converts the store through the same `SetZoom_MouseInWorld` transform
+    /// (`PlayerInput.cs:2570-2575`) and compares against
+    /// [`Self::hud_pointer`] (the `SetZoom_Scaled`/logical pointer) here and
+    /// the `ui_mouse` in the draw, so the `Main.UIScale` factor is applied
+    /// exactly as vanilla (a13-mod-03-3).
+    /// While the linger runs, a non-zero mouse move decrements it, a >4 px
+    /// move zeroes it, and a selected-item switch zeroes it. S1-W4-g81.
     pub(crate) fn item_icon_cache_verification(&mut self) {
         if self.item_icon_cache_time > 0 {
             // `Main.cs:47765` reads `MouseScreen` under `SetZoom_UI` — the
@@ -2931,20 +2953,20 @@ impl App {
         }
     }
 
-    /// `Main.mH` (`Main.cs:45771-45783`): 256 while the minimap HUD is live,
+    /// `Main.mH` (`Main.cs:46998-47026`): 256 while the minimap HUD is live,
     /// clamped by the 600 px equipment push-up — the same value `frame()`
     /// hands the inventory draw, so the HUD hit tests and the draw agree.
     pub(crate) fn main_m_h(&self) -> f32 {
         let minimap_live = self.settings.map_enabled
             && self.map.as_ref().is_some_and(|m| !m.open)
             && self.map_style == 1;
-        // `Main.cs:45771-45783`: `mH` clamps against `Main.screenHeight`,
+        // `Main.cs:46998-47026`: `mH` clamps against `Main.screenHeight`,
         // which `PlayerInput.SetZoom_UI` leaves at `original / Main.UIScale`
         // while the interface is live. Read the same logical height the
         // draw passes to `draw_hud`, or the equip pages/icons and their hit
         // tests disagree at UIScale != 1 (review e1 P1-b).
         // `RecommendedEquipmentAreaPushUp` is 610 while a Demon Heart /
-        // master-mode accessory row can show (`Main.cs:2967-2977`). K10-22.
+        // master-mode accessory row can show (`Main.cs:3179-3188`). K10-22.
         let extra_row = crate::ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()).count() > 0;
         crate::ui::minimap::main_m_h_with_map_enabled(
             self.settings.map_enabled,
@@ -2990,15 +3012,16 @@ impl App {
     }
 
     /// `ChildSafety.Disabled = GoreVisualsAllowed` — the settings load/store
-    /// pair (`Main.cs:4101`, `:4349`) and the toggle (`:50055`). The blood
+    /// pair (`Main.cs:4373`, `:4606`) and the toggle (`:51423`). The blood
     /// toggle ON is the vanilla default (the gate skipped); OFF arms the
-    /// spawn-side re-type (`ChildSafety.cs:33`). The menu owns the live copy
+    /// spawn-side re-type (`ChildSafety.DangerousGore`,
+    /// `GameContent/ChildSafety.cs:17-20`). The menu owns the live copy
     /// while it is open, so `menu_blood` carries that copy's flag and `None`
     /// falls back to the stored settings; run once per frame from `frame()`.
     pub(crate) fn sync_child_safety(&mut self, menu_blood: Option<bool>) {
         let disabled = menu_blood.unwrap_or(self.settings.blood);
         self.dust.child_safety.disabled = disabled;
-        // `ChildSafety.Disabled` is one static in the C# (`ChildSafety.cs:15`),
+        // `ChildSafety.Disabled` is one static in the C# (`GameContent/ChildSafety.cs:15`),
         // so the gore spawn gate reads the same flag.
         self.gore.child_safety.disabled = disabled;
     }
@@ -3044,7 +3067,8 @@ impl App {
     /// plus the `pendingItemReuse` latch (`App.pending_item_reuse`, `:4074` —
     /// the fourth member, armed at the animation-zero tick of a held
     /// non-autoReuse swing, `world_sim/editing.rs`). The `clientCloneLoadouts`
-    /// (`:5670`) and particle (`:5675-5679`) tails are the clone/visual systems'.
+    /// (`:5670`) and `LoadoutChange` particle (`:5672-5676`) tails run below
+    /// (the clone snapshot and the synchronous orchestra spawn at `Center`).
     pub(crate) fn try_switching_loadout(&mut self, index: usize) -> bool {
         let using_or_reusing = self.swing > 0.0
             || self.reuse_delay > 0.0
@@ -3079,14 +3103,45 @@ impl App {
             // `NetMessage.TrySendData(147, -1, -1, null, whoAmI, loadoutIndex)`
             // (`:5674`): the MP push (no-op while `NetRole::Off`).
             self.send_sync_loadout(index);
+            // `ParticleOrchestrator.RequestParticleSpawn(clientOnly: false,
+            // ParticleOrchestraType.LoadoutChange, { PositionInWorld = Center,
+            // UniqueInfoPiece = loadoutIndex }, whoAmI)` (`:5672-5676`): the
+            // direct router spawn on `Main.rand` (single-player arm).
+            if let Some(p) = self.player.as_ref() {
+                let (cx, cy) = p.center();
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: Vec2::new(cx, cy),
+                    movement: Vec2::ZERO,
+                    info: index as i32,
+                    invoker: self.local_id as u8,
+                };
+                let ctx = self.spawn_ctx();
+                let disco = self.disco;
+                let mut gen_rng = self.world.frame_rng.clone();
+                let players = [self.player.as_ref()];
+                crate::orchestrator_dust::spawn_orchestra(
+                    crate::orch_dispatch::d54_kind::LOADOUT_CHANGE,
+                    &settings,
+                    self.rngs.global(),
+                    &mut gen_rng,
+                    disco,
+                    &mut self.dust,
+                    &ctx,
+                    &self.world,
+                    &players[..],
+                    self.settings.flashy_effects_world,
+                    self.scene_state.shimmer_alpha,
+                );
+                self.world.frame_rng = gen_rng;
+            }
         }
         ok
     }
 
-    /// `ItemSlot.ToggleLoadoutShare` (`ItemSlot.cs:879-889`): flip the equip
+    /// `ItemSlot.ToggleLoadoutShare` (`ItemSlot.cs:851-861`): flip the equip
     /// slot's share flag (`Item.favorited` in the `canLoadoutShareAt` contexts)
     /// + `PlaySound(12)`; turning it ON clears the same slot's share in every
-    /// stored loadout (`ClearSlotShareInOtherLoadouts`, `:891-912`). `context`
+    /// stored loadout (`ClearSlotShareInOtherLoadouts`, `ItemSlot.cs:863-884`). `context`
     /// 8/9/10/11 index `Player.armor`, 12 `Player.dye`; `idx` is the array
     /// index. Returns `true` when the toggle ran (the caller plays the cue).
     pub(crate) fn toggle_loadout_share(&mut self, context: i32, idx: usize) -> bool {
@@ -3102,14 +3157,14 @@ impl App {
         let now_on = self.equip_share_flags & (1 << bit) == 0;
         if now_on {
             self.equip_share_flags |= 1 << bit;
-            // `Player.Settings.DisableLoadoutShareHint` (`ItemSlot.cs:886` →
+            // `Player.Settings.DisableLoadoutShareHint` (`ItemSlot.cs:858` →
             // `Player.cs:394-401`): the turn-ON arm clears the hint flag and
             // re-saves the config (only when it was still true).
             if self.settings.show_loadout_share_hint {
                 self.settings.show_loadout_share_hint = false;
                 let _ = self.settings.save();
             }
-            // `ClearSlotShareInOtherLoadouts` (`:891-912`): the stored sets'
+            // `ClearSlotShareInOtherLoadouts` (`ItemSlot.cs:863-884`): the stored sets'
             // same-slot share clears (the live set is not in `Loadouts`).
             if let Some(p) = self.player.as_mut() {
                 for loadout in p.loadouts.iter_mut() {
@@ -3119,7 +3174,7 @@ impl App {
         } else {
             self.equip_share_flags &= !(1 << bit);
         }
-        self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:883`)
+        self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:855`)
         true
     }
 
@@ -3131,16 +3186,16 @@ impl App {
     }
 
     /// `Main.mouseNPC`'s per-frame lifecycle
-    /// (`DrawInterface_38_MouseCarriedObject`, `Main.cs:45182-45211` +
-    /// `DrawInterface_25`'s closed-inventory clear, `:45664-45667`):
-    /// a carried item drops the head (`:45185-45187`), a closed inventory
-    /// drops it (`:45666`), and a carried NPC that died or changed type
-    /// downgrades to the housing query (`:45205-45211`). Runs once per
+    /// (`DrawInterface_38_MouseCarriedObject`, `Main.cs:46347-46378` +
+    /// `DrawInterface_27_Inventory`'s closed-inventory clear, `:46892-46893`):
+    /// a carried item drops the head (`:46350-46352`), a closed inventory
+    /// drops it (`:46892`), and a carried NPC that died or changed type
+    /// downgrades to the housing query (`:46374-46377`). Runs once per
     /// frame beside `resolve_equip_page`; the click handler re-checks the
     /// item arm after its own pickups so the drop is same-frame.
     pub(crate) fn refresh_mouse_npc(&mut self) {
         if self.mouse_item.count > 0 || !self.inventory_open {
-            // `SetMouseNPC(-1, -1)` (`Main.cs:3176-3180`).
+            // `SetMouseNPC(-1, -1)` (`Main.cs:3388-3392`).
             self.mouse_npc_index = -1;
             self.mouse_npc_type = -1;
             return;
@@ -3156,18 +3211,18 @@ impl App {
                     n.hp > 0 && n.kind.net_id() == self.mouse_npc_type
                 });
             if !live {
-                // `SetMouseNPC_ToHousingQuery()` (`Main.cs:3182-3185`).
+                // `SetMouseNPC_ToHousingQuery()` (`Main.cs:3394-3397`).
                 self.mouse_npc_index = -1;
                 self.mouse_npc_type = 0;
             }
         }
     }
 
-    /// `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18402-18424`): the F11
+    /// `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`): the F11
     /// screenshot-mode toggle. `releaseUI` is the press latch — the flip
     /// fires only while it stands, then drops until the key releases. The
-    /// flip plays `SoundEngine.PlaySound(12)` (`:18416`). The C# runs the
-    /// pass on every update (menus included, `:17156`); the port routes it
+    /// flip plays `SoundEngine.PlaySound(12)` (`:18696`). The C# runs the
+    /// pass on every update (menus included, `:17431`); the port routes it
     /// through `world_key` (the in-world key arm) — the menu/front screens
     /// own their keys, and `hideUI` only gates the in-world interface.
     pub(crate) fn toggle_hide_ui(&mut self, f11_down: bool) {
@@ -3182,7 +3237,7 @@ impl App {
         }
     }
 
-    /// `Player.cs:24774-24793` + `24898-24908`: the fullscreen-map controls. The pan
+    /// `Player.cs:24950-24971`: the fullscreen-map controls. The pan
     /// step is `16 / scale` tiles **once per frame, with no `dt` factor** (the
     /// original runs it in the per-frame input pass); each movement arm also
     /// cancels the pylon pan target (`PanTargetMapFullscreen = false`).
@@ -3193,39 +3248,33 @@ impl App {
         let binds = self.keybinds.clone();
         let map_binds = self.map_binds.clone();
         // The pan rows are the movement binds (`Main.cUp`..`Main.cRight`,
-        // `Main.cs:67163-67166`) and nothing else: the C# has no arrow-key
-        // pan (`Player.cs:24772-24793`).
-        let mouse = crate::input_map::MouseHeld {
-            left: self.mouse_down,
-            right: self.place_down,
-            back: self.mouse_back_held,
-            middle: self.mouse_middle_held,
-            forward: self.mouse_forward_held,
-        };
+        // `Main.cs:2161-2167`) and nothing else: the C# has no arrow-key
+        // pan (`Player.cs:24950-24971`).
+        let mouse = self.mouse_held();
         let held = |action: crate::input_map::Action| {
             crate::input_map::is_bound_hold(&binds, action, self.keys.iter(), mouse)
         };
-        // `Player.cs:24774-24793`: each held movement row pans the map AND
+        // `Player.cs:24950-24971`: each held movement row pans the map AND
         // cancels an armed pylon pan target (`PanTargetMapFullscreen =
-        // false` in every arm, `:24776`/`:24781`/`:24786`/`:24791` — the
+        // false` in every arm, `:24954`/`:24959`/`:24964`/`:24969` — the
         // shared gap both overlay siblings missed, W4-f46 close).
         if held(crate::input_map::Action::Up) {
-            m.pan_target = None; // `:24776`
+            m.pan_target = None; // `:24954`
             m.pos[1] -= step;
         }
         if held(crate::input_map::Action::Down) {
-            m.pan_target = None; // `:24781`
+            m.pan_target = None; // `:24959`
             m.pos[1] += step;
         }
         if held(crate::input_map::Action::Left) {
-            m.pan_target = None; // `:24786`
+            m.pan_target = None; // `:24964`
             m.pos[0] -= step;
         }
         if held(crate::input_map::Action::Right) {
-            m.pan_target = None; // `:24791`
+            m.pan_target = None; // `:24969`
             m.pos[0] += step;
         }
-        // `Main.cs:67191-67192`: `cMapZoomIn = "Add"`, `cMapZoomOut =
+        // `Main.cs:2233-2235`: `cMapZoomIn = "Add"`, `cMapZoomOut =
         // "Subtract"` — the menuMode 272727 rows, not a fixed key.
         if self.keys.iter().any(|k| {
             map_binds[crate::input_map::MapAction::ZoomIn.index()].as_str()
@@ -3239,9 +3288,9 @@ impl App {
         }) {
             m.scale = map::map_key_scale(m.scale, false);
         }
-        // `Main.cs:55342-55359`: the left button drags the fullscreen map by the
+        // `Main.cs:56847-56866`: the left button drags the fullscreen map by the
         // per-frame cursor delta (`Main.grabMapX`/`grabMapY`).
-        // `Main.cs:55342`: `Main.mouseLeft && !CaptureManager.Instance.UsingMap`
+        // `Main.cs:56849`: `Main.mouseLeft && !CaptureManager.Instance.UsingMap`
         // — while the capture interface owns the map the whole drag block is
         // skipped (`CaptureManager.cs:44-54`: false while inactive); the grab
         // anchor is NOT touched, exactly like the C# leaving grabMapX/Y stale.
@@ -3263,21 +3312,21 @@ impl App {
         m.pos = map::map_clamp_pos(m.pos, &self.world);
     }
 
-    /// `Player.cs:24909-24947`: the not-fullscreen arm of the map-key input
+    /// `Player.cs:25087-25126`: the not-fullscreen arm of the map-key input
     /// block — while `Main.mapStyle == 1`, held `MapZoomIn`/`MapZoomOut`
     /// (`Main.cMapZoomIn`/`cMapZoomOut`, defaults `Add`/`Subtract`,
-    /// `Main.cs:67190-67191`) scale `Main.mapMinimapScale` by 1.025/0.975 per
+    /// `Main.cs:2233-2235`) scale `Main.mapMinimapScale` by 1.025/0.975 per
     /// update (`ui::minimap::apply_key_zoom`) and `MapAlphaUp`/`MapAlphaDown`
-    /// (`PageUp`/`PageDown`, `:67192-67193`) step `Main.mapMinimapAlpha`
-    /// ±0.015 (`:24921-24928`); while `Main.mapStyle == 2` the same rows step
+    /// (`PageUp`/`PageDown`, `:2237-2239`) step `Main.mapMinimapAlpha`
+    /// ±0.015 (`:25099-25106`); while `Main.mapStyle == 2` the same rows step
     /// `Main.mapOverlayScale` ×1.05/×0.95 + `Main.mapOverlayAlpha` ±0.015
-    /// (`:24930-24947`). No `mapEnabled` gate — the C# arms check only the
-    /// style (`:24911`/`:24930`); the draw side is what goes dark. The clamps
+    /// (`:25108-25126`). No `mapEnabled` gate — the C# arms check only the
+    /// style (`:25089`/`:25108`); the draw side is what goes dark. The clamps
     /// are the draw-side ones (`Main.cs:55515-55530`/`:55550-55566`), applied
     /// per update like `apply_key_zoom` does for the chrome buttons. The
     /// style-2 overlay DRAW stays D18; the state rides for the keys
     /// (W4-g53 `a9774d2a` superset folded — research/84 §10 dup ruling).
-    /// The Tab style-cycle row (`:24949-24965`) is `world_key`'s
+    /// The Tab style-cycle row (`:25127-25143`) is `world_key`'s
     /// `MapAction::Style` arm (the port's press edge); the fullscreen half
     /// is `update_map_input` above.
     pub(crate) fn update_minimap_zoom_keys(&mut self) {
@@ -3301,11 +3350,14 @@ impl App {
             return; // the fullscreen arm is `update_map_input`
         }
         let (sw, sh) = self.screen_size();
+        let mouse = self.mouse_held();
         let map_binds = self.map_binds.clone();
         let held = |action: crate::input_map::MapAction| {
-            self.keys.iter().any(|k| {
-                map_binds[action.index()].as_str() == crate::input_map::key_name(*k)
-            })
+            crate::input_map::bind_name_held(
+                map_binds[action.index()].as_str(),
+                self.keys.iter(),
+                mouse,
+            )
         };
         let zoom_in = held(crate::input_map::MapAction::ZoomIn);
         let zoom_out = held(crate::input_map::MapAction::ZoomOut);
@@ -3381,11 +3433,14 @@ impl App {
         {
             return;
         }
+        let mouse = self.mouse_held();
         let map_binds = self.map_binds.clone();
         let bound = |action: crate::input_map::MapAction| {
-            self.keys.iter().any(|k| {
-                map_binds[action.index()].as_str() == crate::input_map::key_name(*k)
-            })
+            crate::input_map::bind_name_held(
+                map_binds[action.index()].as_str(),
+                self.keys.iter(),
+                mouse,
+            )
         };
         // `Player.cs:24949-24965` — the style cycle rides `mapStyle != 0`
         // (the `if (this.mapStyle)` trigger, not the Main.mapStyle value):
@@ -3420,17 +3475,21 @@ impl App {
         if self.zoom_pinned {
             return;
         }
-        // `Main.cs:16803`: `if (!inFancyUI)`. `inFancyUI` is the in-game
-        // overlays only (`IngameFancyUI.cs:77`/`:133`: bestiary,
-        // achievements, keybinds, hair, chest/sign editors). The title/front
-        // screens are `gameMenu`, where `inFancyUI` stays false and the zoom
-        // keys DO run (`DoUpdate_HandleInput` precedes the gameMenu return,
-        // `:17166-17172`); the port's keyboard fronts carry both editors.
+        // `Main.cs:17078`: `if (!inFancyUI)`. `inFancyUI` is the in-game
+        // overlays only (`IngameFancyUI.cs:77`/`:133` via `OpenUIState` /
+        // `OpenVirtualKeyboard`: bestiary, achievements, keybinds, chest/sign
+        // editors, and the emote wheel `IngameFancyUI.OpenUIState(new
+        // UIEmotesMenu())` `:43537`, the port's `emotes.menu_open`). The hair
+        // window (`OpenHairWindow`, `Main.cs:44800-44835`) leaves `inFancyUI`
+        // false, so it does NOT block the zoom keys. The title/front screens
+        // are `gameMenu`, where `inFancyUI` stays false and the zoom keys DO
+        // run (`DoUpdate_HandleInput` precedes the gameMenu return,
+        // `:17433-17441`); the port's keyboard fronts carry both editors.
         // `ingame_options.controls_open` is the port's stand-in for
         // `IngameFancyUI.OpenKeybinds`' `inFancyUI = true`.
         if self.achievements_open
             || self.bestiary_open
-            || self.hair_window
+            || self.emotes.menu_open
             || self.chest_editing()
             || self.sign_editing()
             || self.ingame_options.controls_open
@@ -3449,8 +3508,9 @@ impl App {
             )
         };
         let held = |binds: &[String]| {
+            let mouse = self.mouse_held();
             binds.iter().any(|name| {
-                crate::input_map::parse_key(name).is_some_and(|k| self.keys.contains(&k))
+                crate::input_map::bind_name_held(name, self.keys.iter(), mouse)
             })
         };
         let zoom_in = held(&zoom_in_binds);
@@ -4404,7 +4464,7 @@ impl App {
         self.shop_mood = 1.0;
         self.in_reforge_menu = false;
         self.return_reforge_slot();
-        // W4-f37 — `Main.DrawHairWindow`'s force-close gate (`:43711`):
+        // W4-f37 — `Main.DrawHairWindow`'s force-close gate (`:44858-44862`):
         // `npcShop != 0` cancels the window. The port's shop-close is the
         // same seam (the reforge menu's force-close rides it too).
         crate::hair_window::cancel(self, false);
@@ -4595,7 +4655,7 @@ impl App {
         )
     }
 
-    /// `Main.NPCChatText_DoNurseHeal` (`Main.cs:40103-40178`): the paid
+    /// `Main.NPCChatText_DoNurseHeal` (`Main.cs:41172-41247`): the paid
     /// heal — `BuyItem(healCost)` → the HealEffect text + the pre-heal
     /// life-band dialog (227/228/229/230), the life to full, the removable
     /// debuffs cleared. The refused heal answers one of 52/53/54
@@ -4606,16 +4666,16 @@ impl App {
     /// whoever is talked to (`NurseHeal.Interact`, `NPCInteractions.cs:
     /// 258-261`; f37's `nurse_idx` param dropped at batch-L, the g58
     /// signature wins). The sound-12 head + the Item4 success cue are
-    /// W4-g21's (its `nurse_heal` hunk); the portrait hop (`:40177`) is
+    /// W4-g21's (its `nurse_heal` hunk); the portrait hop (`:41246`) is
     /// g58's.
     pub(crate) fn nurse_heal(&mut self) -> bool {
-        // `Main.cs:40105` — `NPCChatText_DoNurseHeal` plays sound 12 FIRST,
+        // `Main.cs:41174` — `NPCChatText_DoNurseHeal` plays sound 12 FIRST,
         // before the `healCost > 0` / `BuyItem` gates (the port's collapse
         // runs the cost gate inside; the cue plays on the button press).
         crate::chest::play_menu_sound(self, 12);
         let cost = self.nurse_heal_cost();
         if cost <= 0 {
-            // `:40157-40175` — nothing to heal. The `Next(3)` draws FIRST,
+            // `:41226-41245` — nothing to heal. The `Next(3)` draws FIRST,
             // then the ChildSafety arm RE-DRAWS `Next(1, 3)` (both draws
             // spend the stream — the C# does not reuse the first roll).
             let mut roll = self.rngs.global().next_max(3);
@@ -4626,7 +4686,7 @@ impl App {
             return false;
         }
         if self.coins < cost as u64 {
-            // `:40140-40155` — `BuyItem` refused: one of the three
+            // `:41209-41224` — `BuyItem` refused: one of the three
             // "can't afford" lines (`Next(3)` → 52/53/54).
             let roll = self.rngs.global().next_max(3);
             self.npc_chat_text = crate::lang::dialog(52 + roll);
@@ -4635,7 +4695,7 @@ impl App {
         let Some(player) = self.player.as_mut() else {
             return false;
         };
-        // `:40112` — `HealEffect(statLifeMax2 - statLife)` BEFORE the life
+        // `:41181` — `HealEffect(statLifeMax2 - statLife)` BEFORE the life
         // fills: the text carries the missing amount. The click runs
         // outside every swap — the jitter draws ride the global stand-in.
         let missing = player.stat_life_max2 - player.hp;
@@ -4655,17 +4715,17 @@ impl App {
         };
         player.hp = player.stat_life_max2;
         // The removable debuffs clear (`DoNurseHeal`'s removal block,
-        // `Main.cs:40130-40138`: `Main.debuff[b] && buffTime > 0 &&
+        // `Main.cs:41199-41207`: `Main.debuff[b] && buffTime > 0 &&
         // !NurseCannotRemoveDebuff[b]`).
         player.clear_nurse_removable_debuffs();
         self.coins -= cost as u64;
-        // `AchievementsHelper.HandleNurseService(healCost)` (`Main.cs:40110`,
+        // `AchievementsHelper.HandleNurseService(healCost)` (`Main.cs:41179`,
         // `AchievementsHelper.cs:407-410`): the paid amount rides
         // FREQUENT_FLYER's `Pay` float, i.e. `BuyItem` succeeded.
         let _ = self.achievements.notify_custom_float("Pay", cost as f32);
-        // `SoundEngine.PlaySound(SoundID.Item4)` (`Main.cs:40111`) — the
+        // `SoundEngine.PlaySound(SoundID.Item4)` (`Main.cs:41180`) — the
         // coins cue AFTER `HandleNurseService`, BEFORE `HealEffect`
-        // (`:40112`). The legacy `PlaySound(SoundID)` façade
+        // (`:41181`). The legacy `PlaySound(SoundID)` façade
         // (`SoundEngine.cs:93-99`) draws the `GetRandomPitch` NextFloat on
         // the audio-only `sound_style_random` and case 2's ONE
         // `Next(-6,7)` pitch roll on the bare-`Main.rand` stand-in (the
@@ -4828,7 +4888,7 @@ impl App {
         self.pointer.tick(f64::from(dt) * 1000.0);
     }
 
-    /// `Main.CanPauseGame` (`Main.cs:17315-17327`) — the in-game pause gate's
+    /// `Main.CanPauseGame` (`Main.cs:17590-17605`) — the in-game pause gate's
     /// condition. The C# wraps the body in `if (netMode == 0)`; a Host/Client
     /// returns false here (the world keeps updating).
     ///
@@ -4846,13 +4906,13 @@ impl App {
     ///
     /// Nothing here draws or rolls RNG: the pause removes phases, adds none.
     pub(crate) fn can_pause_game(&self) -> bool {
-        // `Main.cs:17315-17317` — the whole body is inside `if (netMode == 0)`;
+        // `Main.cs:17593` — the whole body is inside `if (netMode == 0)`;
         // a Host/Client never returns true (its world keeps updating).
         if !matches!(self.net, NetRole::Off) {
             return false;
         }
         // `flag |= ingameOptionsWindow | (InGameUI.IsVisible && (…ManageControlsMenu || …AchievementsMenu))`
-        // (`Main.cs:17320`). The bestiary is an `InGameUI` state too
+        // (`Main.cs:17596`). The bestiary is an `InGameUI` state too
         // (`IngameFancyUI.OpenUIState(Main.BestiaryUI)` →
         // `Main.InGameUI.SetState`, `Main.cs:42459`/`IngameFancyUI.cs:78`), but
         // its `CurrentState` is neither of the two named ones — it is caught
@@ -4860,10 +4920,10 @@ impl App {
         // bestiary open never pauses by itself.
         let mut flag = self.ingame_options.open || self.achievements_open;
         // `if (autoPause) flag |= playerInventory | (LocalPlayer.sign >= 0) | InGameUI.IsVisible`
-        // (`Main.cs:17322-17324`) — the bare `InGameUI.IsVisible` half is the
+        // (`Main.cs:17597-17601`) — the bare `InGameUI.IsVisible` half is the
         // achievements + bestiary overlays; the inventory rides its own arm.
         if self.settings.auto_pause {
-            // `Main.cs:17322-17324`: `playerInventory | (LocalPlayer.sign >= 0)
+            // `Main.cs:17597-17601`: `playerInventory | (LocalPlayer.sign >= 0)
             // | InGameUI.IsVisible`. The chest-rename and sign editors are
             // `Main.InGameUI` states (`IngameFancyUI.cs:137/148` sets
             // `UIVirtualKeyboard`), so `IsVisible` is true and the world
@@ -4939,6 +4999,16 @@ impl App {
             self.place_prev_down = self.place_down;
             crate::world_sim::items::drop_item_check(self, right_click_drop);
         }
+        // `:17682-17684`: `Player.tileTargetX/Y = (int)(((float)mouseX +
+        // screenPosition.X) / 16f)` (the raw cursor cell, no clamp/repoint),
+        // then `LookForTileInteractions()` — the same tile-hover pass
+        // `update_editing` runs (shared `editing::look_for_tile_interactions`),
+        // BEFORE `ChestChangeEvents` (`:17685`).
+        let (sw, sh) = self.screen_size();
+        let world_pos = self.mouse_world(Vec2::new(sw, sh));
+        let (tx, ty) = ((world_pos.x / 16.0) as i32, (world_pos.y / 16.0) as i32);
+        self.edit_target = Some((tx, ty));
+        crate::world_sim::editing::look_for_tile_interactions(self, tx, ty);
         // `:17685`: `ChestChangeEvents()` — edge-detected on
         // `player.chest`/`lastChest`, so a paused open/close still fires the
         // glow-clear and the big-mimic summon check.
@@ -4995,9 +5065,13 @@ impl App {
         self.front_backup = None;
         self.front_hint = None;
         self.front_hover_hit = None;
-        // `Main.gamePaused = false` in `LoadWorld`'s tail (`Main.cs:19856`): a
-        // world never enters paused. (`GameUpdateCount` resets through the
-        // `OnWorldLoad` hook — the fresh [`App::new`] both install paths build.)
+        // Port invariant (c1474): a world never enters paused. 1.4.6.2 has no
+        // `gamePaused = false` in `WorldFile.LoadWorld`; the reset mirrors the
+        // first in-world frame's `gamePaused = false` (`Main.cs:17476`, and
+        // `UpdateMenu`'s `:20136`) so the fresh/installed App matches it.
+        // (`GameUpdateCount` resets through `ResetGameCounter`,
+        // `Main.cs:6725-6728` — the fresh [`App::new`] both install paths
+        // build.)
         self.game_paused = false;
         // W4-g66 gap-fill — the session character's appearance lands on the
         // live player (`Main.ActivePlayerFileData.Player`'s colours; the
@@ -8016,11 +8090,13 @@ impl App {
             debug_commands_open: crate::env::debug_commands_list_open(),
             debug_commands_search: String::new(),
             debug_commands_scroll: 0.0,
+            debug_commands_scroll_drag: None,
             debug_loadouts_open: false, // the tail below runs the real opener
             debug_loadouts: Vec::new(),
             debug_loadouts_search: String::new(),
             debug_loadouts_last_search: String::new(),
             debug_loadouts_scroll: 0.0,
+            debug_loadouts_scroll_drag: None,
             world_advanced_glitch: ui::world_creation_advanced::EverythingGlitch::default(),
             world_icon_state: ui::world_select::WorldIconState::default(),
             world_advanced_keep_glitch: false,
@@ -13021,6 +13097,9 @@ mod f212_audit3_tests {
         let mut app = flow_app(None, vec![], vec![]);
         app.bestiary_open = true;
         app.bestiary_ui.search.bar.is_writing_text = true;
+        // The first DrawSelf frame lands `SetContents("")` (`UISearchBar.cs:165`):
+        // it fires once while C# `actualContents` is still null, then settles at "".
+        assert!(app.bestiary_ui.search.set_contents("", false));
         app.bestiary_selected = Some(5);
         app.bestiary_search_backspace();
         assert_eq!(

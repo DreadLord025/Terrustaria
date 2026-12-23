@@ -2966,7 +2966,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // live seams (`EmoteBubble.MakeLocalPlayerEmote`,
                 // `SoundEngine.PlaySound(SoundID.Hungry)`).
                 for emote in p.pending_frame_emotes.drain(..) {
-                    app.emotes.new_bubble(emote);
+                    // `MakeLocalPlayerEmote` (`EmoteBubble.cs:223-237`): netMode
+                    // 0 bubbles locally; otherwise message `120` (`C2s::Emoji`,
+                    // the host's `120` arm bubbles and fans out the `91`).
+                    if let crate::app::NetRole::Client(client) = &app.net {
+                        client.send(&crate::net::C2s::Emoji(crate::net::Emoji {
+                            player_id: app.local_id as u8,
+                            emote_id: emote as u8,
+                        }));
+                    } else {
+                        app.emotes.new_bubble(emote);
+                    }
                 }
                 for _ in 0..p.pending_hungry_sounds {
                     app.audio.play("hungry");

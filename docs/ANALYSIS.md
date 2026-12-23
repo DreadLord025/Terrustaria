@@ -4277,8 +4277,9 @@ into the HUD, item names and menus is still to do.
 ### Global substitutions (S1-L-12b)
 
 `lang::refresh_global_substitutions` (`Lang.InitGlobalSubstitutions`, `Lang.cs:100-167`)
-materializes all 65 global `{Name}` producers from live app state each frame
-(`app/frame.rs:101-103`). The C# registers lazy `Func<object>` producers; the port
+materializes all 65 global `{Name}` producers from live app state at the frame
+head and again after the frame's update before the draw (`app/frame.rs`; AUDIT-4
+c6102). The C# registers lazy `Func<object>` producers; the port
 computes every value **before** taking the manager lock (the name/text producers вЂ”
 `NPC.TypeName` в†’ `Lang.GetNPCNameValue`, `NPC.cs:6727`, and `Language.GetTextValue` вЂ”
 resolve through the same manager) and commits the table in one pass. A null producer
@@ -4288,16 +4289,17 @@ deviations, all pinned by `lang::s1_l12b_tests`:
 - `WorldEvilStone` (`Lang.cs:145`) always answers `Misc.Ebonstone`: the port persists
   no world-level `WorldGen.crimson` (`world_sim/npcs.rs:954`, `shop.rs`).
 - `DukeFishronDefeated`/`PumpkingDefeated`/`IceQueenDefeated` (`Lang.cs:130,133,134`)
-  answer `false` вЂ” the world-file glue writes those flags as constants
-  (`wld/sections/flags.rs:138,142,144`); no live field exists.
+  read the live world fields, persisted by `wld/sections/flags.rs` — no constant-false deviation.
+  (`world.downed_fishron`/`downed_halloween_king`/`downed_christmas_ice_queen`).
 - The input trigger tags (`Lang.cs:146-165`) take the keyboard arm of
   `GenerateInputTag_ForCurrentGamemode` (`PlayerInput.cs:1942-1949`) вЂ” the port is
   keyboard-only (`UsingGamepad` never true). Bound triggers read the live config binds
   (`ManageVersion_1_3`'s mapping, `PlayerInput.cs:819-841`); `LockOn`/`HotbarMinus`/
   `HotbarPlus` are unbound on the keyboard preset (`PlayerInput.cs:2053-2091`) and answer
   "" (`GenerateRawInputList`'s empty-list arm, `:1980-1983`).
-- `InputTriggerUI_FavoriteItem` (`Lang.cs:149`) answers `"LeftAlt"` вЂ”
-  `Main.FavoriteKey.ToString()` (`Main.cs:67177,67196`), a fixed key in vanilla.
+- `InputTriggerUI_FavoriteItem` (`Lang.cs:149`) answers `Main.FavoriteKey.ToString()`
+  from the `KeyFavoriteModifier` config string (`settings.favorite_key`,
+  `Main.cs:2189,2245,4382,4616-4619`, default `"LeftAlt"`).
 
 #### Token census + the condition gate (W4-c22, 2026-11-20)
 
@@ -6101,6 +6103,18 @@ Two deliberate deviations remain, recorded here rather than silently:
   `Main.DrawPendingMouseText`'s tail cursor (`Main.cs:45029-45032`) is drawn
   again after the tooltips/boss bar, and again in the fancy-UI arm
   (`IngameFancyUI.cs:220-223`).
+  * **Accepted visual deviation — fancy-UI cursor passes (c1760 / K10-7).**
+    Vanilla draws the cursor at the end of `IngameFancyUI.Draw`
+    (`IngameFancyUI.cs:227`), stops the layer walk at layer 12
+    (`Main.cs:47386-47389`), then `DrawPendingMouseText` re-runs
+    `DrawInterface_36_Cursor` only when `_mouseTextCache.isValid &&
+    !mapFullscreen` (`Main.cs:46190-46196`). The port's achievements / debug
+    overlays emit a single non-smart `DrawCursor(DrawThickCursor())` pass after
+    the overlay state, the resource bars and any inline hover text (`draw.rs`,
+    the `fancy_ui_open` tail; the bestiary arm of `draw_hud` does the same);
+    achievements / debug overlays draw no `MouseText`, so the second pass
+    would re-composite the same opaque cursor sprite at the same position and
+    the final image is identical. Deliberate, codified by `c0155`.
 
 ## Scroll wheel (S1-H-4, 2026-11-13)
 
@@ -15321,6 +15335,12 @@ jungle shrines, the temple, the pyramids and the biome chests are the
 follow-up tasks; the hallow is the hardmode strip (M5-HARDFORCE); the
 tiny worlds collapse the evil band and guard every range.
 
+- **Dungeon entrance halls**: the precalculated `DungeonCrawler.cs:556` Lerp
+  divides by the distance unconditionally (`0.0 / 0.0 = NaN` when `dist == 0`);
+  `dungeon.rs::walk_entrance_hall` keeps a deliberate `t = 1.0` guard so the
+  degenerate segment stays finite (pinned by
+  `c30338_walk_entrance_hall_dist_zero_keeps_a_finite_end`, c30338).
+
 - The mud-wall hole re-roll keeps a 200 000-try valve (a01-s24-3,
   `biomes.rs::generate_holes_in_mud_walls`): vanilla's
   `while (Main.tile[num, num2].wall != 64 && ... != 15)` is unbounded
@@ -21640,7 +21660,7 @@ code-only swarm has no compiler); the merge gate runs them.
 strings the decompiled source passes to `SwapRandom`: the 13 nested stage wrappers of
 `DoUpdateInWorld_Inner` (`:17749-17809`) plus `DoUpdateInWorld` (`:17732`), `SpawnNPC`,
 `UpdateLiquid` and `UpdateWorldGen`. Each stream is created lazily as
-`new UnifiedRandom(Main.ActiveWorldFileData.Seed)` (`:3210-3212`) вЂ” i.e. every key starts
+`UnifiedRandom::new(world_seed)` (`app/rng.rs` `NamedRngs::stream`; the port's a13-rng-01-1 substitution for the C# `new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())`, `Main.cs:3424`, `_sessionRngSeed = (int)DateTime.Now.Ticks` at `:1396` -- the per-key XOR with the key hash is dropped too, so the 17 streams and `global()` are clones of one seed) вЂ” i.e. every key starts
 from the *same* integer and the streams diverge only by how many draws each stage has
 consumed. The C# dictionary is created **once per process** in `Main.Initialize()`
 (`Main.cs:6465`) and no world-load hook clears it вЂ” the stage streams persist across
@@ -21689,7 +21709,7 @@ draw order is a different world, a different loot table and a different set of p
 | # | C# source | C# anchor | Port counterpart |
 | --- | --- | --- | --- |
 | 1 | the global `Main.rand` (`UnifiedRandom`) | `Main.cs:1291-1292` | `app/rng.rs` `NamedRngs::global()` вЂ” the bare-`Main.rand` stand-in (S1-A-11); worldgen keeps its own `Streams` contract rng |
-| 2 | a **named** `Main.SwapRandom(key)` stream (`Main._rngs[key] = new UnifiedRandom(worldSeed)`) | `Main.cs:1294-1295`, `:3204-3215`; stage wrappers `:17749-17809` | `app/rng.rs` `NamedRngs`/`RngKey` (S1-A-2); `clock_rng` в†’ `_rngs["UpdateTime"]` |
+| 2 | a **named** `Main.SwapRandom(key)` stream (`Main._rngs[key] = new UnifiedRandom(_sessionRngSeed ^ key.GetHashCode())`, `Main.cs:3424`; the port seeds each key from the bare world seed) | `Main.cs:1294-1295`, `:3204-3215`; stage wrappers `:17749-17809` | `app/rng.rs` `NamedRngs`/`RngKey` (S1-A-2); `clock_rng` в†’ `_rngs["UpdateTime"]` |
 | 3 | a `FastRandom` (48-bit LCG) вЂ” `WithModifier(x, y)` per tile/position, or a fresh `CreateWithRandomSeed` | `FastRandom.cs:7-11, 27-51, 85-88` | `tile_light/palette.rs` `FastRandom` (exact); the runtime growth draws ride `stream(UpdateWorldGen)` (S1-A-11 вЂ” `WorldGen.genRand` is a `Main.rand` alias) |
 | 4 | a per-call **re-seed** of one of the above вЂ” `Main._drawRand.SetSeed(proj.localAI[0])`, `Main.TileFrameSeed` | `Main.cs:35795`, `:66567`, `:61721` | folded/synthetic seeds (documented deviations) |
 

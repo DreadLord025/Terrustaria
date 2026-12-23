@@ -756,7 +756,7 @@ fn hall_can_place_tile(ctx: &DungeonPlaceCtx, world: &World, x: i32, y: i32, bri
     let Some(t) = world.tile(x, y) else {
         return false;
     };
-    if super::dungeon_room_content::is_considered_dungeon_wall(std::slice::from_ref(&ctx.sets), 0, t.wall, false) {
+    if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, t.wall, false) {
         if t.active() {
             // `IsHigherOrEqualTieredDungeonTile(data, tile.type, brick, -1, 0)`.
             let cur = tier_for_dungeon_tile(&ctx.styles, ctx.dual, t.kind, -1, false, false);
@@ -1005,7 +1005,7 @@ fn generate_hall(
                     flag7 = false;
                     break;
                 }
-                if super::dungeon_room_content::is_considered_dungeon_wall(std::slice::from_ref(&ctx.sets), 0, world.tiles[world.index(from_x, k)].wall, false) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(from_x, k)].wall, false) {
                     if flag12 {
                         flag7 = false;
                         break;
@@ -1027,7 +1027,7 @@ fn generate_hall(
                     flag8 = false;
                     break;
                 }
-                if super::dungeon_room_content::is_considered_dungeon_wall(std::slice::from_ref(&ctx.sets), 0, world.tiles[world.index(from_x, k)].wall, false) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(from_x, k)].wall, false) {
                     if flag12 {
                         flag8 = false;
                         break;
@@ -1044,7 +1044,7 @@ fn generate_hall(
                     flag9 = false;
                     break;
                 }
-                if super::dungeon_room_content::is_considered_dungeon_wall(std::slice::from_ref(&ctx.sets), 0, world.tiles[world.index(k, from_y)].wall, false) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(k, from_y)].wall, false) {
                     if flag12 {
                         flag9 = false;
                         break;
@@ -1061,7 +1061,7 @@ fn generate_hall(
                     flag10 = false;
                     break;
                 }
-                if super::dungeon_room_content::is_considered_dungeon_wall(std::slice::from_ref(&ctx.sets), 0, world.tiles[world.index(k, from_y)].wall, false) {
+                if super::dungeon_room_content::is_considered_dungeon_wall(&ctx.sets, 0, world.tiles[world.index(k, from_y)].wall, false) {
                     if flag12 {
                         flag10 = false;
                         break;
@@ -1353,7 +1353,7 @@ fn generate_hall(
                     continue;
                 }
                 if !super::dungeon_room_content::is_considered_dungeon_wall(
-                    std::slice::from_ref(&ctx.sets),
+                    &ctx.sets,
                     0,
                     world.tiles[world.index(m, n)].wall,
                     false,
@@ -1406,7 +1406,7 @@ fn generate_hall(
                 // not the room's wall-350 test.
                 let pre_wall = world.tiles[world.index(m, n)].wall;
                 let keep_dungeon_wall = super::dungeon_room_content::is_considered_dungeon_wall(
-                    std::slice::from_ref(&ctx.sets), 0, pre_wall, false,
+                    &ctx.sets, 0, pre_wall, false,
                 );
                 if !hall_can_remove_tile(&world.tiles[world.index(m, n)], cracked, dual) {
                     continue;
@@ -1415,7 +1415,7 @@ fn generate_hall(
                     let t = &world.tiles[world.index(m, n)];
                     if (t.active()
                         || !super::dungeon_room_content::is_considered_dungeon_wall(
-                            std::slice::from_ref(&ctx.sets), 0, t.wall, false,
+                            &ctx.sets, 0, t.wall, false,
                         ))
                         && n < uw
                     {
@@ -5930,6 +5930,11 @@ mod tests {
         };
         assert!(brick_or_wall(100, 296), "the shell under the start row");
         assert!(brick_or_wall(90, 296) || brick_or_wall(110, 296), "the shell's side");
+        // 200 steps, not one: the shell must reach the Lerp end near y=100.
+        assert!(
+            brick_or_wall(100, 110),
+            "the hall walks the full ceil(200) = 200 steps to the far end"
+        );
     }
 
     /// DW-2.7 / c30334-c30339: a zero-length precalculated segment has
@@ -6814,8 +6819,10 @@ mod tests {
         ] {
             let mut w = flat_world(200, 400, 100);
             let mut r = HallSeed::new(0xE171);
+            let ctx = DungeonPlaceCtx::build(&w, 41, 481, 7, 0);
             generate_entrance_hall(
                 &mut w,
+                &ctx,
                 from,
                 from,
                 1,
@@ -6840,8 +6847,10 @@ mod tests {
         let mut w = flat_world(200, 400, 100);
         let mut r = HallSeed::new(0xE171);
         let mut amount = 0;
+        let ctx = DungeonPlaceCtx::build(&w, 41, 481, 7, 0);
         let (end, walked, surface) = walk_entrance_hall(
             &mut w,
+            &ctx,
             (100.0, 200.0),
             (100.0, 200.0),
             0.0,

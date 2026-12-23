@@ -672,6 +672,40 @@ pub(crate) fn drain(
     }
 }
 
+/// `Projectile.SpawnWebs()` (`Projectile.cs:71677-71716`), called by
+/// `Kill_Inner`'s For-the-Worthy WebSpit arm (`:71844-71849`, kind 472)
+/// BEFORE its 472 dust burst (`:74815`). Scans the 6-tile box around
+/// `Center` (clamped to `1..max-1`), rolls `Main.rand.Next(5)` per inactive
+/// cell (inactive cells consume the draw even outside the radius, matching
+/// the C# short-circuit order), and places tile 51 (cobweb) when the roll is
+/// non-zero and `|dx|²+|dy|² < 36`. The `netMode == 2` `SendTileSquare`
+/// relay is the MP-only arm (dropped: the pool has no tile-square queue).
+pub(crate) fn spawn_webs(
+    world: &mut World,
+    p: &Projectile,
+    rng: &mut dyn tr_core::loot::DropRng,
+) {
+    const NUM: i32 = 6;
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+    let num2 = (center.x / 16.0) as i32;
+    let num3 = (center.y / 16.0) as i32;
+    let num4 = (num2 - NUM).max(1);
+    let num5 = (num2 + NUM).min(world.width - 1);
+    let num6 = (num3 - NUM).max(1);
+    let num7 = (num3 + NUM).min(world.height - 1);
+    for i in num4..num5 {
+        for j in num6..num7 {
+            if !world.tile(i, j).is_some_and(|t| t.active()) && rng.next_max(5) != 0 {
+                let dx = i - num2;
+                let dy = j - num3;
+                if dx * dx + dy * dy < NUM * NUM {
+                    let _ = tr_core::edit::place_tile(world, i, j, 51);
+                }
+            }
+        }
+    }
+}
+
 /// `Projectile.Kill()`'s per-kind death-dust bursts for one dying slot. Takes
 /// every explicit `Main.rand` draw on `rng` in C# order, then emits the bodies
 /// through `dust.new_dust` and applies the arm's post-spawn writes. Kind-gated;

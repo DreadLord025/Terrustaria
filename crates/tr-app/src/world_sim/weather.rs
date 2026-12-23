@@ -1837,6 +1837,7 @@ pub(crate) fn spawn_travel_npc_with_players(
     // (`npc.rs`), so the merchant is stored homeless; the bare home tiles
     // have no holder outside that fold.
     m.home = None;
+    m.homeless = true; // `:5304`
     // `NPC.NewNPC` → `GiveTownUniqueDataToNPCsThatNeedIt` (`NPC.cs:81748`,
     // `:81823-81827`): the merchant names himself from
     // `TravelingMerchantNames` — a legacy profile (`TownNPCProfiles.cs:133-136`),

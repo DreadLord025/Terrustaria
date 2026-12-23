@@ -29,43 +29,56 @@ use crate::ui::pointer::PointerEvent;
 /// **that** an element is under the pointer, not which one.
 const SCROLL_UI: u32 = 0;
 
-/// The fixed title used only when the `GameTitle` localization category is
-/// absent (no `Terraria.Localization.Content.*.json` resources registered —
-/// the offline/portable launch).
+/// The fixed title used only when the picked `GameTitle` row resolves empty
+/// (a launch with broken/absent localization resources).
 fn fallback_window_title() -> String {
     format!("Terraria {} (Rust port)", crate::GAME_VERSION)
 }
 
-/// `Lang.GetRandomGameTitle` (`Lang.cs:295-297`):
+/// `Lang.GetRandomGameTitle` (`Lang.cs:312-315`):
 /// `Language.RandomFromCategory("GameTitle").Value` — one entry of the hidden
 /// title table (`decompiled/Terraria.Localization.Content.<culture>.json`,
 /// `"GameTitle"`), picked with `LanguageManager.RandomFromCategory`'s
-/// `random.Next(value.Count)` (`LanguageManager.cs:413-420`).
+/// `random.Next(value.Count)` (`LanguageManager.cs:425-431`). A missing
+/// category yields the `LocalizedText` key `"GameTitle.RANDOM"` (`:427-430`).
 ///
 /// The C# stream is the bare `Main.rand`; when it is null the engine seeds it
-/// from the wall clock (`Main.cs:6461-6463`,
+/// from the wall clock (`Main.cs:6744-6747`,
 /// `Main.rand = new UnifiedRandom((int)DateTime.Now.Ticks)`), so the title
-/// differs every launch. The port mirrors that seed here instead of advancing
-/// the deterministic world-seeded `NamedRngs::global()` stream: the title is
-/// load-time presentation, and shifting the world stream would break the
-/// deterministic world/screenshot invariants for no visible gain.
+/// differs every launch. The port mirrors that seed (100 ns ticks since year 1,
+/// truncated to the low 32 bits) here instead of advancing the deterministic
+/// world-seeded `NamedRngs::global()` stream: the title is load-time
+/// presentation, and shifting the world stream would break the deterministic
+/// world/screenshot invariants for no visible gain.
+///
+/// `Main.SetTitle` (`Main.cs:6675-6681`) follows the title pick with
+/// `rand.Next(200) == 0` -> `boulderLogo = true`; the flag rides into the menu
+/// logo draw (`TextureAssets.Logo5`/`Logo6`, `:49728-49731`).
 fn window_title() -> String {
     const CATEGORY: &str = "GameTitle";
-    let count = crate::lang::category_size(CATEGORY);
-    if count == 0 {
-        return fallback_window_title();
-    }
-    let ticks = std::time::SystemTime::now()
+    let unix_nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as i32);
+        .map_or(0, |d| d.as_nanos());
+    // `Main.cs:6744-6747`: `(int)DateTime.Now.Ticks` — 100 ns ticks since
+    // 0001-01-01, truncated to the low 32 bits like the C# cast.
+    let ticks = ((unix_nanos / 100) + 621_355_968_000_000_000) as i32;
     let mut rng = tr_core::UnifiedRandom::new(ticks);
-    let index = rng.next_max(count as i32) as usize;
-    let title = crate::lang::random_from_category(CATEGORY, index);
-    if title.is_empty() {
-        fallback_window_title()
+    let count = crate::lang::category_size(CATEGORY);
+    let title = if count == 0 {
+        // `LanguageManager.cs:427-430`: `LocalizedText(category + ".RANDOM")`.
+        format!("{CATEGORY}.RANDOM")
     } else {
-        title
-    }
+        let index = rng.next_max(count as i32) as usize;
+        let title = crate::lang::random_from_category(CATEGORY, index);
+        if title.is_empty() {
+            fallback_window_title()
+        } else {
+            title
+        }
+    };
+    // `Main.SetTitle` (`Main.cs:6678-6681`): `if (rand.Next(200) == 0) boulderLogo = true`.
+    crate::menu::set_boulder_logo(rng.next_max(200) == 0);
+    title
 }
 
 /// `TR_WINDOW_SIZE=WxH`: the deterministic capture's client size. The legacy
@@ -551,15 +564,16 @@ impl ApplicationHandler for App {
             return;
         }
 
-        // `Main.LoadSettings`' display block (`Main.cs:4291-4327`): the saved
-        // `Fullscreen` / `WindowMaximized` / `WindowBorderless` / `DisplayWidth`
-        // / `DisplayHeight` decide the boot window. Vanilla's first-run default
+        // `Main.LoadSettings`' display block (`Main.cs:4520`; the display
+        // reads at `:4548-4553` and `:4572-4585`): the saved `Fullscreen` /
+        // `WindowMaximized` / `WindowBorderless` / `DisplayWidth` /
+        // `DisplayHeight` decide the boot window. Vanilla's first-run default
         // is `borderless && maximized`, which its `SetBorderlessFormStyle` +
         // `SetDisplayModeAsBorderless` arms turn into a borderless window
-        // covering the whole monitor (`Main.cs:67004-67005`, `:4301-4304`,
-        // `:52315-52338`). The fullscreen arm follows the landed runtime
-        // toggle (`ui::ingame_options::apply_display`), so a settings change
-        // and a relaunch land in the same window state.
+        // covering the whole monitor (`Main.cs:53742-53746`,
+        // `:53717-53727`, `:53729-53740`). The fullscreen arm follows the
+        // landed runtime toggle (`ui::ingame_options::apply_display`), so a
+        // settings change and a relaunch land in the same window state.
         let display = crate::ui::ingame_options::DisplayState::from_settings(&self.settings);
         // `SetDisplayModeAsBorderless` reads `Screen.FromPoint(form.Location)
         // .Bounds` — the primary monitor's full bounds (the boot form sits at
@@ -578,9 +592,9 @@ impl ApplicationHandler for App {
             monitor_size,
         );
         // `Main.LoadSettings` seeds the pending display block
-        // (`Main.cs:4292-4320`): the chosen internal resolution must be live
-        // before the first `sync_surface_size`, or a fullscreen boot would
-        // render at `DisplayState::default` instead of the saved
+        // (`Main.cs:4548-4553`, `:4572-4576`): the chosen internal resolution
+        // must be live before the first `sync_surface_size`, or a fullscreen
+        // boot would render at `DisplayState::default` instead of the saved
         // `DisplayWidth/Height`.
         self.ingame_options.display = display;
         // `Main.LoadSettings`'s borderless arm (`Main.cs:4579-4582`): a
@@ -626,12 +640,11 @@ impl ApplicationHandler for App {
                 attrs.with_inner_size(PhysicalSize::new(width, height))
             }
         };
-        // `Main.LoadSettings`' windowed branch sets
+        // `SetDisplayMode`'s plain-windowed arm sets
         // `form.MinimumSize = new Size(Main.minScreenW, Main.minScreenH)`
-        // (`Main.cs:66344-66345`) — the plain-windowed else-branch only. The
+        // (`Main.cs:68193`) — the plain-windowed else-branch only. The
         // borderless/maximized/fullscreen arm clears it to `new Size(0, 0)`
-        // first (`SetDisplayMode`, `Main.cs:68154`), so those boots carry no
-        // floor.
+        // first (`Main.cs:68154`), so those boots carry no floor.
         if matches!(
             mode,
             BootWindowMode::DeterministicWindowed | BootWindowMode::Windowed { .. }
@@ -826,28 +839,61 @@ impl ApplicationHandler for App {
                             self.handle_repeat(code, event.text.as_deref());
                             return;
                         }
+                        // Raw physical key state (`Main.keyState`) already
+                        // holds this press: the DoUpdate handlers and
+                        // `Main.GetInputText` read it directly.
+                        self.physical_keys.insert(code);
+                        // `Main.DoUpdate` (`Main.cs:17427-17434`): the F-key
+                        // diagnostics, F11 (`DoUpdate_F11_ToggleUI`) and
+                        // Alt+Enter (`DoUpdate_AltEnter_ToggleFullscreen`) run
+                        // BEFORE `DoUpdate_HandleInput` -> `PlayerInput.Update`
+                        // -> `CheckRebindingProcessKeyboard` (`PlayerInput.cs:
+                        // 1532`), so they still fire while a Manage Controls
+                        // row listens (c2044) — and the key can still be
+                        // captured as the bind below.
+                        let alt_enter_consumed = self.alt_enter_key(code, true);
+                        // L3-11 — the F-key diagnostic pass runs BEFORE the
+                        // `gameMenu`/fancy returns in the C# (`Main.cs:17152-
+                        // 17156` before `:17166`); F11 also ignores the chat
+                        // (`:18402-18424`), while F7/F8/F9/F10 are gated on
+                        // chat/sign/chest inside `diag_key`. The old call sat
+                        // after the menu/front/chat returns, so all F-keys
+                        // were dead on those surfaces.
+                        self.diag_key(code, true);
                         // `PlayerInput.CheckRebindingProcessKeyboard`
-                        // (`PlayerInput.cs:1634-1682`): while the manage-controls
-                        // screen listens for a trigger, the next pressed key is
-                        // the bind and nothing else sees the event.
+                        // (`PlayerInput.cs:1655-1703`): a listening Manage
+                        // Controls row binds the key ONLY when the row's mode is
+                        // Keyboard/KeyboardUI (`:1662`/`:1680`). A gamepad-tab
+                        // listener returns false there, so `KeyboardInput`
+                        // still runs `Processkey` with the key and the normal
+                        // menu/front/world routes below see it (c2045).
                         if self.ingame_options.open
                             && self.ingame_options.controls_open
                             && self.ingame_options.controls.listening.is_some()
                         {
                             let name = crate::input_map::key_name(code);
-                            self.ingame_options.controls.bind_key(&name);
-                            // `PlayerInput.cs:1645`/`:1663`:
-                            // `SoundEngine.PlaySound(12)` on every accepted key.
-                            self.audio.play_menu("Menu_Tick");
-                            // `:1646-1652` writes the live CurrentProfile; our
-                            // live table is settings/App.keybinds (W4-d86).
-                            self.sync_controls_binds();
-                            // `Main.cs:1655`/`:1673` — `Main.blockKey = newKey`
-                            // holds the key blocked until release. The port's
-                            // `keys` set is what the world routes poll, so drop
-                            // the just-pressed key here (its release removes it
-                            // again harmlessly). L3-10.
-                            self.keys.remove(&code);
+                            if self.ingame_options.controls.bind_key(&name) {
+                                // `PlayerInput.cs:1645`/`:1663`:
+                                // `SoundEngine.PlaySound(12)` on every accepted key.
+                                self.audio.play_menu("Menu_Tick");
+                                // `:1646-1652` writes the live CurrentProfile; our
+                                // live table is settings/App.keybinds (W4-d86).
+                                self.sync_controls_binds();
+                                // `Main.cs:1655`/`:1673` — `Main.blockKey = newKey`
+                                // holds the key blocked until release. The port's
+                                // `keys` set is what the world routes poll, so drop
+                                // the just-pressed key here (its release removes it
+                                // again harmlessly). L3-10.
+                                self.keys.remove(&code);
+                                return;
+                            }
+                        }
+                        // `DoUpdate_AltEnter_ToggleFullscreen`
+                        // (`Main.cs:18665-18680`): the Alt+Enter chord toggles
+                        // fullscreen once per press (before the chat/world
+                        // routes) and sets `chatRelease = false` so the same
+                        // Enter never opens the chat. Returns true = consumed.
+                        if alt_enter_consumed {
                             return;
                         }
                         // `PlayerInput.KeyboardInput` (`PlayerInput.cs:1506-
@@ -865,7 +911,6 @@ impl ApplicationHandler for App {
                             }
                         }
                         self.keys.insert(code);
-                        self.physical_keys.insert(code);
                         self.sync_chat_held_keys(code, true);
                         // `PlayerInput.WritingText` clears the pressed-key list
                         // (`PlayerInput.cs:1495-1497`), so the chat input never
@@ -874,22 +919,6 @@ impl ApplicationHandler for App {
                         if self.chat.open {
                             self.keys.remove(&code);
                         }
-                        // `DoUpdate_AltEnter_ToggleFullscreen`
-                        // (`Main.cs:18385-18400`): the Alt+Enter chord toggles
-                        // fullscreen once per press (before the chat/world
-                        // routes) and sets `chatRelease = false` so the same
-                        // Enter never opens the chat. Returns true = consumed.
-                        if self.alt_enter_key(code, true) {
-                            return;
-                        }
-                        // L3-11 — the F-key diagnostic pass runs BEFORE the
-                        // `gameMenu`/fancy returns in the C# (`Main.cs:17152-
-                        // 17156` before `:17166`); F11 also ignores the chat
-                        // (`:18402-18424`), while F7/F8/F10 are gated on
-                        // chat/sign/chest inside `diag_key`. The old call sat
-                        // after the menu/front/chat returns, so all F-keys
-                        // were dead on those surfaces.
-                        self.diag_key(code, true);
                         // `DoUpdate_HandleChat` (`Main.cs:18318-18372`): the
                         // open chat eats the keyboard before the world routes —
                         // Enter sends + closes, Escape closes, Backspace trims,
@@ -1541,6 +1570,10 @@ impl ApplicationHandler for App {
                             // the bestiary info-page thumb's drag latch clears
                             // on release. W4-e23 remainder.
                             self.bestiary_ui.info_scroll_drag = None;
+                            // `UIScrollbar.LeftMouseUp`: the debug lists'
+                            // thumb drag latches clear on release.
+                            self.debug_commands_scroll_drag = None;
+                            self.debug_loadouts_scroll_drag = None;
                         }
                         // `Player.cs:28833-28839`: once the use button is
                         // released in hold mode the wanted state clears on the
@@ -2162,6 +2195,8 @@ impl App {
                 // bar's drag latch clears on release in the
                 // menu arm too (the world arm's twin below).
                 self.achievements_scroll_drag = None;
+                self.debug_commands_scroll_drag = None;
+                self.debug_loadouts_scroll_drag = None;
             }
             if pressed {
                 // `UIAchievementsMenu` rides over the legacy menu
@@ -4471,6 +4506,34 @@ mod tests {
         assert!(!app.bind_listening_mouse(MouseButton::Middle));
     }
 
+    /// c5724-c5736 — a row rebound to a mouse button fires its press edge
+    /// like the keyboard key it replaced (`PlayerInput.cs:1511-1539` joins
+    /// `MouseKeys` into the `Processkey` scan): Smart hold on `Mouse3`,
+    /// Inventory on `Mouse4`.
+    #[test]
+    fn c5724_mouse_bound_rows_fire_their_press_edge() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.settings.smart_cursor_toggle = false; // hold mode
+        app.settings.keybinds[crate::input_map::Action::Inventory.index()] = "Mouse4".into();
+        app.settings.keybinds[crate::input_map::Action::Smart.index()] = "Mouse3".into();
+        app.apply_settings();
+        // Smart hold mode on Mouse3: press engages, the release helper clears
+        // only once the middle button is up.
+        app.world_mouse_press(MouseButton::Middle);
+        assert!(app.smart_cursor_used, "Mouse3 engages the hold-mode smart cursor");
+        app.mouse_middle_held = true;
+        app.smart_hold_release();
+        assert!(app.smart_cursor_used, "still held on Mouse3");
+        app.mouse_middle_held = false;
+        app.smart_hold_release();
+        assert!(!app.smart_cursor_used, "released Mouse3 clears the hold");
+        // Inventory on Mouse4.
+        app.world_mouse_press(MouseButton::Back);
+        assert!(app.inventory_open, "Mouse4 toggles the inventory");
+        app.world_mouse_press(MouseButton::Back);
+        assert!(!app.inventory_open, "a second Mouse4 closes it");
+    }
+
     /// a13-161 — `KeyboardUI`'s `KeyStatus["MouseLeft"] = ["Mouse1", "Space"]`
     /// (`PlayerInput.cs:2128-2130`) is selected while `Main.gameMenu &&
     /// !WritingText` (`:1506-1510`) and `Main.mouseLeft = Triggers.Current.
@@ -5313,10 +5376,10 @@ mod tests {
         );
     }
 
-    /// Item A3 — `Lang.GetRandomGameTitle` (`Lang.cs:295-297`) →
-    /// `Language.RandomFromCategory("GameTitle")` (`LanguageManager.cs:413-420`):
-    /// the title is one of the shipped rows; the fixed fallback is only the
-    /// no-category arm (a launch with no localization resources).
+    /// Item A3 — `Lang.GetRandomGameTitle` (`Lang.cs:312-315`) →
+    /// `Language.RandomFromCategory("GameTitle")` (`LanguageManager.cs:425-431`):
+    /// the title is one of the shipped rows; a missing category yields the
+    /// `LocalizedText` key `"GameTitle.RANDOM"` (`:427-430`).
     #[test]
     fn the_window_title_reads_the_game_title_category() {
         let _guard = crate::lang::test_lock()
@@ -5327,7 +5390,10 @@ mod tests {
         let title = window_title();
         let size = crate::lang::category_size("GameTitle");
         if size == 0 {
-            assert_eq!(title, fallback, "no resources: the fixed fallback");
+            assert_eq!(
+                title, "GameTitle.RANDOM",
+                "no resources: RandomFromCategory returns the key"
+            );
         } else {
             // The shipped `GameTitle` rows include non-"Terraria"-prefixed
             // entries ("Super Terraria Kart"), so the `ne` proves the random
@@ -5342,9 +5408,11 @@ mod tests {
     }
 
     /// Item A1b — the boot window derives from the persisted display block
-    /// (`Main.cs:4291-4327`): vanilla's `borderless && maximized` default fills
-    /// the monitor, `fullscreen` takes the fullscreen arm, a borderless window
-    /// without maximize uses the saved size, and the harness override wins.
+    /// (`Main.LoadSettings`, `Main.cs:4520-4585`): vanilla's
+    /// `borderless && maximized` default fills the monitor, `fullscreen` takes
+    /// the fullscreen arm, a non-maximized borderless window takes the monitor
+    /// bounds (`SetDisplayModeAsBorderless`, `Main.cs:53717-53727`), and the
+    /// harness override wins.
     #[test]
     fn boot_window_mode_reads_the_persisted_display_block() {
         let mut d = crate::ui::ingame_options::DisplayState::from_settings(
@@ -5682,6 +5750,15 @@ mod tests {
         assert!(input_text_shortcut(false, false, true, true, KeyCode::Insert));
         assert!(input_text_shortcut(false, false, true, true, KeyCode::Delete));
         assert!(!input_text_shortcut(false, false, true, true, KeyCode::KeyZ));
+        // c2042 — the Shift arm is the `else` of `Ctrl && !Alt`
+        // (`Main.cs:20309`/`:20329`/`:20331`): Ctrl+Shift+Delete enters the
+        // Ctrl arm and ignores Delete; Ctrl+Alt+Shift+Insert reaches the Shift
+        // arm (Ctrl+Alt fails `!PressingAlt`).
+        assert!(
+            !input_text_shortcut(true, false, true, true, KeyCode::Delete),
+            "Ctrl+Shift+Delete never reaches the Shift arm"
+        );
+        assert!(input_text_shortcut(true, true, true, true, KeyCode::Insert));
     }
 
     /// c0427 follow-up (a04-005) — `Lighting.Mode` is one static in C#

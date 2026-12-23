@@ -488,6 +488,29 @@ mod tests {
         }
     }
 
+    /// `PlotTileLine`'s zero-length abort (`Utils.cs:2474-2478` →
+    /// `CastLightOpen` `DelegateMethods.cs:731-734`): `start == end` makes
+    /// `val / val.Length()` NaN, the C# `(int)NaN >> 4` is -134217728 and the
+    /// `x < 0` bounds check aborts with NO cell plotted. Rust's `NaN as i32`
+    /// would saturate to 0 and light tile (0,0).
+    #[test]
+    fn plot_tile_line_zero_length_aborts_without_plotting() {
+        let mut cells = Vec::new();
+        let ret = plot_tile_line((160.0, 160.0), (160.0, 160.0), 20.0, &mut |x, y| {
+            cells.push((x, y));
+            true
+        });
+        assert!(!ret, "the zero-length walk aborts like the C# NaN cast");
+        assert!(cells.is_empty(), "no tile (0,0) is plotted: {cells:?}");
+        // A non-zero line still walks its centre cell.
+        let mut hit = Vec::new();
+        plot_tile_line((160.0, 160.0), (192.0, 160.0), 20.0, &mut |x, y| {
+            hit.push((x, y));
+            true
+        });
+        assert!(hit.contains(&(10, 10)), "the centre cell of a real line plots: {hit:?}");
+    }
+
     /// The seed gates (`:72668-72676`): noLightning alone suppresses;
     /// no storm + no moreLightning suppresses; moreLightning relaxes to
     /// raining. No draws on a suppressed call (the stream stays put).

@@ -77,8 +77,8 @@
 //!
 //! PORTED (tier1-crithigh-02): the four spike shooters 535/658/659/204
 //! (`NPC.cs:61916-62156`) — 605/920/921/176 with their cooldowns, the expert
-//! fans and the classic lobs. The 658 `CountNPCS(658)` gate is folded to 0
-//! (no `Main.npc` list in the arm).
+//! fans and the classic lobs. The 658 `CountNPCS(658)` gate reads the live
+//! count snapshot `SlimeCtx::count_npcs_658` (the sim pre-pass).
 //!
 //! PORTED (W4-04, the B2/F3 slice): the 75-lantern glow (`:61038-61050`,
 //! type 1 `ai[1] == 75`) — the `Next(12)` gate and the 3 `NextFloat` dust
@@ -258,6 +258,14 @@ pub struct SlimeCtx<'a> {
     /// `Main.npc` scan snapshot `World::any_life_crystal_slimes`; the
     /// base-slime rock-layer branch (`NPC.cs:61147`).
     pub any_life_crystal_slimes: bool,
+    /// `NPC.CountNPCS(658)` (`NPC.cs:61985`) — the live count of active
+    /// type-658 (Queen Slime blue minion) NPCs, the caller included (the C#
+    /// scan counts every active `Main.npc` of that type). The sim pre-pass /
+    /// the 658 slot-turn refresh stamps `World::count_npcs_658`; the 658 arm
+    /// reads it as `num43` for the expert 3-spike fan gate (`num43 < 5`) and
+    /// the loop break (`num43 > 4`). Zero outside the sim (a lone 658 is 1
+    /// in the C#, which passes the same `< 5` gate).
+    pub count_npcs_658: i32,
 }
 
 /// One `Projectile.NewProjectile` request from the 184 spike-shooter
@@ -2729,6 +2737,37 @@ mod tests {
         assert_eq!(n.vx, 3.5, "3·dir + 0.5·dir (:62356-62360)");
     }
 
+    /// c10348/c10349 — `NPC.cs:61713-61714` rescales `width`/`height` in
+    /// place for the Hell Slime (`ai[1] == 174`), and the type-59 block
+    /// (`:62171-62172`) reads those CURRENT ints with INTEGER halves: the
+    /// LavaSlime 26x19 box becomes 31x22, so the light tile uses +31/2 = +15
+    /// and +22/2 = +11 (not the stale float 13.0/9.5 of the pre-scale box)
+    /// and the torch dust spawns in the 31x22 box.
+    #[test]
+    fn c10348_lava_slime_hell_scaling_reaches_the_light_and_dust_box() {
+        let w = day_world();
+        let players = [cand(10000.0, 16.0)];
+        let ctx = ctx_classic(&players);
+        let mut n = slime(NpcKind::LavaSlime);
+        n.y = 8.0; // pre-scale y: after +19 -22 the body sits at 5.0
+        n.ai[1] = 174.0; // Hell Slime content row
+        n.ai[0] = -50.0; // no hop this tick
+        let base_hp = n.max_hp;
+        let mut rng = UnifiedRandom::new(42);
+        let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.max_hp, base_hp * 2, "the 174 row ran");
+        assert_eq!(n.size_override, Some((31.0, 22.0)), "26x19 × 1.2");
+        let l = *n.wants_ai_light.last().expect("the 59 light");
+        // (5.0 + 11.0) / 16 = 1.0 → tile row 1 (the stale 19-box gave 0.9 → 0).
+        assert_eq!((l.0, l.1), (10, 1), "(:62171) integer halves of 31x22");
+        let d = fx
+            .dust
+            .iter()
+            .find(|d| d.dust_type == 6)
+            .expect("the 59 torch dust");
+        assert_eq!((d.width, d.height), (31, 22), "(:62172) scaled box");
+    }
+
     /// `NPC.cs:62259-62265` — the landing brake ×0.8 with the f64 ±0.1
     /// deadband: 0.0625 → 0.05 → snap 0; 0.25 → 0.2 stays.
     #[test]
@@ -2909,8 +2948,10 @@ mod tests {
     /// W4-f47 keep-one 144 — `NPC.cs:61830-61852`: the 676 gate is
     /// `(speed > 1 && Next(3) == 0) || Next(5) == 0`. A SLOW slime
     /// (speed <= 1) draws NOTHING for the first term — exactly ONE
-    /// Next(5); on a hit the body rolls 4 NextFloat (the hitbox pair, the
-    /// hue jitter, the scale) and queues the request. The mirror replays
+    /// Next(5); on a hit the body rolls 2 NextFloat (the hitbox pair), then
+    /// `Dust.NewDustPerfect(pos, 306)` → `Dust.NewDust`'s six allocator
+    /// draws (`Dust.cs:177-197`), then the hue jitter and the scale
+    /// NextFloat (`:61839`/`:61848`, the C# order). The mirror replays
     /// the cited draws in order and compares the full stream state.
     #[test]
     fn w4_f47_the_shimmer_slime_slow_gate_draws_one_next5_then_the_quad() {
@@ -2935,12 +2976,22 @@ mod tests {
         assert_eq!(mirror.next_max(5), 0, "the gate hit");
         // The body: NextVector2FromRectangle(Hitbox) = 2 NextFloat over
         // the INTEGER-truncated top-left (160, 16) 24x18 (`Utils.cs:1283`),
-        // then the hue jitter + the scale NextFloat.
+        // then the NewDust allocator's six draws (0x0 box → 5x5), then the
+        // hue jitter + the scale NextFloat.
         let fx = mirror.next_float();
         let fy = mirror.next_float();
+        let _ = mirror.next_max(1);
+        let _ = mirror.next_max(1);
+        let _ = mirror.next_range(-20, 21);
+        let _ = mirror.next_range(-20, 21);
+        let _ = mirror.next_max(3);
+        let _ = mirror.next_range(-20, 21);
         let hue = mirror.next_float();
         let sc = mirror.next_float();
-        assert_eq!(rng, mirror, "Next(5) + 4 NextFloat, nothing else");
+        assert_eq!(
+            rng, mirror,
+            "Next(5) + 2 NextFloat + 6 NewDust + hue + scale, nothing else"
+        );
         assert_eq!(n.wants_shimmer_slime_dust.len(), 1);
         let d = n.wants_shimmer_slime_dust[0];
         assert_eq!(d.x, 160.0 + fx * 24.0);
@@ -2960,7 +3011,8 @@ mod tests {
 
     /// `NPC.cs:61830-61852` — a FAST slime (speed > 1) draws Next(3) FIRST; when
     /// it hits 0 the `||` short-circuits — NO Next(5). The stream twin
-    /// pins the order: Next(3) then the 4-NextFloat body.
+    /// pins the order: Next(3) then 2 NextFloat + the six NewDust allocator
+    /// draws + hue + scale.
     #[test]
     fn w4_f47_the_shimmer_slime_fast_gate_short_circuits_the_next5() {
         let w = day_world();
@@ -2981,10 +3033,22 @@ mod tests {
         let mut mirror = rng.clone();
         ai_001_slimes(&mut n, &w, &ctx, &mut rng);
         assert_eq!(mirror.next_max(3), 0, "the speed gate hit");
-        for _ in 0..4 {
+        for _ in 0..2 {
             let _ = mirror.next_float();
         }
-        assert_eq!(rng, mirror, "Next(3) + 4 NextFloat — the Next(5) never ran");
+        let _ = mirror.next_max(1);
+        let _ = mirror.next_max(1);
+        let _ = mirror.next_range(-20, 21);
+        let _ = mirror.next_range(-20, 21);
+        let _ = mirror.next_max(3);
+        let _ = mirror.next_range(-20, 21);
+        for _ in 0..2 {
+            let _ = mirror.next_float();
+        }
+        assert_eq!(
+            rng, mirror,
+            "Next(3) + 2 NextFloat + 6 NewDust + hue + scale — the Next(5) never ran"
+        );
         assert_eq!(n.wants_shimmer_slime_dust.len(), 1);
     }
 
@@ -3684,7 +3748,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = rng.clone();
         let fx = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
-        assert_eq!(fx.shots.len(), 1, "the single 921 lob (:62046)");
+        assert_eq!(fx.shots.len(), 1, "the single 921 lob (:62095; damage lerp :62094)");
         assert_eq!(fx.shots[0].kind, 921);
         assert_eq!(fx.shots[0].damage, 20, "Master 921 damage = 20");
         assert_eq!(n.local_ai[0], 30.0, "expert cooldown 30 (:62092)");

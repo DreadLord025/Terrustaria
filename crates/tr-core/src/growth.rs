@@ -196,6 +196,12 @@ pub trait GrowthSink {
         x: i32,
         y: i32,
     ) -> bool;
+
+    /// `TreeGrowFXCheck(x, y)` on a runtime sapling grow (`WorldGen.cs:73661-
+    /// 73664`, `:29672-29682`): `netMode == 0` plays `TreeGrowFX` inline and
+    /// `netMode == 2` sends `SendData(112)` kind 1. The default drops the
+    /// pure-world request (no FX store).
+    fn tree_grow_fx(&mut self, _world: &mut World, _rng: &mut UnifiedRandom, _x: i32, _y: i32) {}
 }
 
 impl GrowthSink for Vec<crate::edit::TileKill> {
@@ -1547,12 +1553,37 @@ pub fn update_world_overground_tile_ts(
     allowed_to_spread: bool,
     life_fruit_alive: bool,
     rng: &mut UnifiedRandom,
+    ts: Option<&mut TownSpawnWalker<'_>>,
+    kills: Option<&mut dyn GrowthSink>,
+) {
+    update_world_overground_tile_ts_players(
+        world, x, y, day_time, raining, max_raining, wind_speed, allowed_to_spread,
+        life_fruit_alive, rng, ts, kills, &[],
+    );
+}
+
+/// [`update_world_overground_tile_ts`] with the `PlayerLOS` roster threaded
+/// for the runtime sapling arms' `PlayerLOS -> TreeGrowFXCheck` tail
+/// (`WorldGen.cs:73661-73664`). `&[]` is the historical no-LOS default.
+#[allow(clippy::too_many_arguments)]
+pub fn update_world_overground_tile_ts_players(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    day_time: bool,
+    raining: bool,
+    max_raining: f32,
+    wind_speed: f32,
+    allowed_to_spread: bool,
+    life_fruit_alive: bool,
+    rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
     // The growth-kill loot seam (C1-2's root): every growth-path `KillTile`
     // returns a `TileKill`; the caller-owned sink resolves its drops inline
     // at the C# kill point on the `UpdateWorldGen` stream (audit c25115).
     // `None` keeps the pure world walk (every tr-core test passes `None`).
     mut kills: Option<&mut dyn GrowthSink>,
+    players: &[(bool, f32, f32, f32, f32)],
 ) {
     // The clamped window (`:72836-72855`, fdedf9776:710-721): the C# clamps
     // the +/-1 box to the 10-tile margin BEFORE any arm.
@@ -1937,12 +1968,24 @@ pub fn update_world_overground_tile_ts(
         {
             grow_moss_arm(world, x, y, min_i, max_i, min_j, max_j, rng);
         }
-        // The sapling arms (`:72431-72450`).
+        // The sapling arms (`:72431-72450`): `AttemptToGrowTreeFromSapling`
+        // runs its `flag && PlayerLOS(x, y)` -> `TreeGrowFXCheck(x, y)` tail
+        // (`WorldGen.cs:73661-73664`) through the FX entry + growth sink.
+        let mut sapling_fx: Vec<(i32, i32)> = Vec::new();
         if kind_now == 20 && rng.next_max(20) == 0 {
-            attempt_grow_tree_from_sapling(world, x, y, false, rng);
+            let _ = trees::attempt_grow_tree_from_sapling_fx(
+                world, x, y, false, 0, false, 0, players, &mut sapling_fx, rng,
+            );
         }
         if (kind_now == 595 || kind_now == 615) && rng.next_max(5) == 0 {
-            attempt_grow_tree_from_sapling(world, x, y, false, rng);
+            let _ = trees::attempt_grow_tree_from_sapling_fx(
+                world, x, y, false, 0, false, 0, players, &mut sapling_fx, rng,
+            );
+        }
+        if let Some(sink) = reborrow_sink(&mut kills) {
+            for (fx_x, fx_y) in sapling_fx {
+                sink.tree_grow_fx(world, rng, fx_x, fx_y);
+            }
         }
         // `:72452-72461`: the plain grass 3 blooms into the plant 73.
         if kind_now == 3 && rng.next_max(20) == 0 {
@@ -2478,7 +2521,7 @@ pub fn update_world_ts_split_players(
                     }
                 }
             }
-            update_world_overground_tile_ts(
+            update_world_overground_tile_ts_players(
                 world,
                 x,
                 y,
@@ -2491,6 +2534,7 @@ pub fn update_world_ts_split_players(
                 rng,
                 ts.as_deref_mut(),
                 reborrow_sink(&mut kills),
+                players,
             );
             picks += 1;
         }
@@ -2521,7 +2565,7 @@ pub fn update_world_ts_split_players(
                 reborrow_sink(&mut kills),
                 players,
             );
-            update_world_overground_tile_ts(
+            update_world_overground_tile_ts_players(
                 world,
                 x,
                 y,
@@ -2534,6 +2578,7 @@ pub fn update_world_ts_split_players(
                 rng,
                 ts.as_deref_mut(),
                 reborrow_sink(&mut kills),
+                players,
             );
             world.grow_grass_underground = false;
             picks += 1;
@@ -5737,9 +5782,19 @@ fn underground_nactive_arms(
     // true)` — the gem sapling 590's runtime growth the port lacked
     // (W4-g42 dispatcher follow-up D5). The C# arms are else-ifs of the
     // big chain; none of these kinds is a grass/vine/lily/thorn, so the
-    // flat kind tests are observation-equivalent.
+    // flat kind tests are observation-equivalent. The FX entry runs the
+    // `flag && PlayerLOS(x, y)` -> `TreeGrowFXCheck(x, y)` tail
+    // (`WorldGen.cs:73661-73664`) through the growth sink.
     if matches!(kind, 20 | 590 | 595 | 615) && rng.next_max(5) == 0 {
-        attempt_grow_tree_from_sapling(world, i, j, true, rng);
+        let mut sapling_fx: Vec<(i32, i32)> = Vec::new();
+        let _ = trees::attempt_grow_tree_from_sapling_fx(
+            world, i, j, true, 0, false, 0, players, &mut sapling_fx, rng,
+        );
+        if let Some(sink) = reborrow_sink(&mut kills) {
+            for (fx_x, fx_y) in sapling_fx {
+                sink.tree_grow_fx(world, rng, fx_x, fx_y);
+            }
+        }
     }
 }
 

@@ -655,7 +655,7 @@ mod tests {
         assert_eq!(flags, SeedFlags::from(SeedFlags::from(SeedFlags::FOR_THE_WORTHY)));
         assert_eq!(SeedFlags::from_sum(flags.sum()), flags);
         assert_eq!(SeedFlags::from_seed_text("05162020").sum(), 1);
-        // `GetFullSeedText` (`WorldFileData.cs:123-155`): the five-part share
+        // `GetFullSeedText` (`WorldFileData.cs:134-167`): the five-part share
         // string, `seed_text` already carrying the secret chain.
         assert_eq!(
             full_seed_text((4200, 1200), 0, true, false, flags, "fortheworthy|999"),
@@ -676,17 +676,34 @@ mod tests {
         );
     }
 
+    /// c28900/c28901 — `from_sum` decodes the serialized sum through
+    /// `EnableSeedOptions` (`WorldFileData.cs:211-220`), i.e. the
+    /// `WorldSeedOption_Everything` cascade runs both ways: zenith alone
+    /// (128) enables its seven dependencies, and all seven (127) enable
+    /// zenith.
+    #[test]
+    fn from_sum_cascades_everything_both_ways() {
+        let all = SeedFlags::from(SeedFlags::ZENITH | SeedFlags::EVERYTHING_DEPS);
+        assert_eq!(all.bits(), 255);
+        assert_eq!(SeedFlags::from_sum(SeedFlags::ZENITH), all);
+        assert_eq!(SeedFlags::from_sum(SeedFlags::EVERYTHING_DEPS), all);
+        assert_eq!(SeedFlags::from_sum(255), all);
+        assert_eq!(SeedFlags::from_sum(0), SeedFlags::none());
+        assert_eq!(SeedFlags::from_sum(SeedFlags::SKYBLOCK).bits(), 256);
+        assert_eq!(SeedFlags::from_sum(SeedFlags::DRUNK).bits(), 1);
+    }
+
     #[test]
     fn the_server_config_line_matches_only_the_server_name() {
         assert_eq!(
-            flag_for_server_config("fortheworthy", true),
+            flag_for_server_config("seed_fortheworthy=1"),
             Some(ServerConfigFlag {
                 option: SeedOptionId::ForTheWorthy,
                 auto_gen_enabled: true,
             })
         );
         assert_eq!(
-            flag_for_server_config("drunk", true),
+            flag_for_server_config("seed_drunk=1"),
             Some(ServerConfigFlag {
                 option: SeedOptionId::Drunk,
                 auto_gen_enabled: true,
@@ -694,9 +711,9 @@ mod tests {
         );
         // A10-9: no numeric fallback — `seed_5162020=1` matches nothing in the
         // C# (`TryEnablingFlagFrom` compares `ServerConfigName` only, :104).
-        assert_eq!(flag_for_server_config("5162020", true), None);
+        assert_eq!(flag_for_server_config("seed_5162020=1"), None);
         assert_eq!(
-            flag_for_server_config("zenith", true),
+            flag_for_server_config("seed_zenith=1"),
             Some(ServerConfigFlag {
                 option: SeedOptionId::Everything,
                 auto_gen_enabled: true,
@@ -704,23 +721,47 @@ mod tests {
         );
         // The setter writes AutoGenEnabled, not Enabled.
         assert_eq!(
-            flag_for_server_config("drunk", false),
+            flag_for_server_config("seed_drunk=0"),
             Some(ServerConfigFlag {
                 option: SeedOptionId::Drunk,
                 auto_gen_enabled: false,
             })
         );
-        // `Normal.ServerConfigName` is null (`:9`), skipped by `!= null`.
-        assert_eq!(flag_for_server_config("null", true), None);
-        // `Trim().ToLower()` only, no punctuation stripping.
+        // `Utils.Clamp(result, 0, 1) == 1` (`:102`): 2 → true, -1 → false.
         assert_eq!(
-            flag_for_server_config("  Drunk  ", true),
+            flag_for_server_config("seed_drunk=2").map(|f| f.auto_gen_enabled),
+            Some(true)
+        );
+        assert_eq!(
+            flag_for_server_config("seed_drunk=-1").map(|f| f.auto_gen_enabled),
+            Some(false)
+        );
+        // The prefix is case-insensitive (`:95`); the name is
+        // `Trim().ToLower()` (`:103`) only, no punctuation stripping.
+        assert_eq!(
+            flag_for_server_config("SEED_  Drunk  =1"),
             Some(ServerConfigFlag {
                 option: SeedOptionId::Drunk,
                 auto_gen_enabled: true,
             })
         );
-        assert_eq!(flag_for_server_config("for the worthy", true), None);
+        assert_eq!(flag_for_server_config("seed_for the worthy=1"), None);
+        // `Normal.ServerConfigName` is null (`WorldSeedOption_Normal.cs:9`),
+        // skipped by `!= null`.
+        assert_eq!(flag_for_server_config("seed_null=1"), None);
+        // `:95-100` — a line without `seed_`, a missing/extra '=', a
+        // non-integer value or an empty key is ignored.
+        assert_eq!(flag_for_server_config("drunk=1"), None);
+        assert_eq!(flag_for_server_config("seed_drunk"), None);
+        assert_eq!(flag_for_server_config("seed_drunk=1=2"), None);
+        assert_eq!(flag_for_server_config("seed_drunk=abc"), None);
+        assert_eq!(flag_for_server_config("seed_=1"), None);
+        assert_eq!(flag_for_server_config("seed_"), None);
+        // The value trims before `int.TryParse` (`:100`).
+        assert_eq!(
+            flag_for_server_config("seed_drunk= 1 ").map(|f| f.option),
+            Some(SeedOptionId::Drunk)
+        );
     }
 }
 // ---------------------------------------------------------------------------

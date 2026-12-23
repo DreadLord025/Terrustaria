@@ -334,24 +334,24 @@ pub(crate) fn ai001_slice_a_dust(
             latch_ai1(p, 42, rng);
             finish(p, world, false, Gravity::Rest, Rot::FlamingWood, npcs, immune);
         }
-        // `:55296-55300` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
+        // `:56245-56249` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
         MINI_RETINA_LASER => {
-            latch_ai1(p, 12, rng); // Projectile.cs:55296-55300
+            latch_ai1(p, 12, rng); // Projectile.cs:56245-56249
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         BRAIN_SCRAMBLER => {
-            // `:54150-54174` — the head block: the latch, the alpha fade,
+            // `:55090-55114` — the head block: the latch, the alpha fade,
             // the sprite direction and the 3-tick frame machine.
-            latch_ai1(p, 12, rng); // :54152-54156 (SoundID.Item12, S1-E-21h)
-            p.alpha -= 40; // :54157-54161
+            latch_ai1(p, 12, rng); // :55092-55096 (SoundID.Item12, S1-E-21h)
+            p.alpha -= 40; // :55097-55101
             if p.alpha < 0 {
                 p.alpha = 0;
             }
-            // `:54162` — `spriteDirection = base.direction` (the
-            // velocity-sign stand-in, module doc).
-            p.sprite_direction = if p.vel.x < 0.0 { -1 } else { 1 };
-            // `:54163-54172` — `frameCounter++`, at 3: `frame++`,
-            // `frameCounter = 0`, wrap at 4. The light (`:54173`) SKIPPED.
+            // `:55102` — `spriteDirection = base.direction` (the persisted
+            // pre-move facing, updated after the movement in `finish`).
+            p.sprite_direction = if p.direction < 0 { -1 } else { 1 };
+            // `:55103-55112` — `frameCounter++`, at 3: `frame++`,
+            // `frameCounter = 0`, wrap at 4. The light (`:55113`) SKIPPED.
             p.frame_counter += 1;
             if p.frame_counter >= 3 {
                 p.frame += 1;
@@ -363,10 +363,10 @@ pub(crate) fn ai001_slice_a_dust(
             finish(p, world, false, Gravity::Rest, Rot::Scrambler, npcs, immune);
         }
         RAY_GUNNER => {
-            // `:54829-54832` — the light plot only (SKIPPED).
-            // `:55254-55258` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
+            // `:55777-55780` — the light plot only (SKIPPED).
+            // `:56203-56207` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
             latch_ai1(p, 12, rng);
-            // `:55660-55671` — the speed-scaled fade: `num109 =
+            // `:56609-56620` — the speed-scaled fade: `num109 =
             // (float)Math.Sqrt(vx*vx + vy*vy)` (a DOUBLE sqrt cast back
             // to float), `alpha -= (byte)((double)num109 * 0.9)` while
             // positive, clamp 0. The `byte` cast truncates toward zero and
@@ -401,10 +401,17 @@ fn latch_ai1(p: &mut Projectile, style: i32, rng: &mut dyn DropRng) {
     }
 }
 
+/// The XNA `Vector2.Length()` rounding (`(float)Math.Sqrt(X * X + Y * Y)`):
+/// the sum is f32, the sqrt is taken in double, cast back to f32.
+#[inline]
+fn xna_length(v: Vec2) -> f32 {
+    ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
+}
+
 /// The Skull 270 — the Skeletron head's expert spin shot
-/// (`Projectile.cs:56056-56089` the homing, `:56657-56697` the
-/// alpha/frame block, `:57597-57607` the rotation tail). `flag3 = false`
-/// (`:55974`), so the counter rests and the generic gravity never fires;
+/// (`Projectile.cs:57019-57052` the homing, `:57620-57660` the
+/// alpha/frame block, `:58562-58573` the rotation tail). `flag3 = false`
+/// (`:56937`), so the counter rests and the generic gravity never fires;
 /// the shot steers at the player only inside the `30 < ai[1] < 110`
 /// window and accelerates 2%/tick below the speed 18.
 fn skull(
@@ -417,20 +424,20 @@ fn skull(
     npcs: &[Npc],
     immune: &[i32],
 ) {
-    // `:56058-56060` — `Player.FindClosest(Center, 1, 1)` then `ai[1]++`.
+    // `:57021-57023` — `Player.FindClosest(Center, 1, 1)` then `ai[1]++`.
     // The port has one player: the owner center IS the closest player
     // (the pool's `Main.player[owner]` stand-in). No owner resolved →
     // no steer target (the C# always has a player; recorded in ANALYSIS).
     p.ai[1] += 1.0;
-    // `:56061-56070` — the steer window: blend the velocity toward the
+    // `:57024-57033` — the steer window: blend the velocity toward the
     // player at the weight 25, then re-normalise to the cached speed.
     if p.ai[1] < 110.0 && p.ai[1] > 30.0 {
         if let Some((ox, oy)) = owner {
-            let speed = p.vel.length();
+            let speed = xna_length(p.vel);
             let cx = p.pos.x + p.w * 0.5;
             let cy = p.pos.y + p.h * 0.5;
             let mut toward = Vec2::new(ox - cx, oy - cy);
-            let len = toward.length();
+            let len = xna_length(toward);
             // XNA `Normalize()` on a zero vector is undefined; the port
             // keeps zero (a skull spawned on the player's center).
             if len > 0.0 {
@@ -438,18 +445,18 @@ fn skull(
             }
             toward *= speed;
             p.vel = (p.vel * 24.0 + toward) / 25.0;
-            let len = p.vel.length();
+            let len = xna_length(p.vel);
             if len > 0.0 {
                 p.vel = p.vel / len * speed;
             }
         }
     }
-    // `:56071-56074` — `if (velocity.Length() < 18f) velocity *= 1.02f`.
-    if p.vel.length() < 18.0 {
+    // `:57034-57037` — `if (velocity.Length() < 18f) velocity *= 1.02f`.
+    if xna_length(p.vel) < 18.0 {
         p.vel *= 1.02;
     }
-    // `:56075-56088` — the first-tick latch: `SoundID.Item8` (S1-E-21h d76,
-    // `:56078` — `base.position`) and the 10× dust-5 burst (`:56079-56087`)
+    // `:57038-57051` — the first-tick latch: `SoundID.Item8` (S1-E-21h d76,
+    // `:57041` — `base.position`) and the 10× dust-5 burst (`:57042-57050`)
     // share the ONE C# `localAI[0] == 0f` guard, so both fire together.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
@@ -463,21 +470,21 @@ fn skull(
             rng, dust, dust_ctx, world,
         );
     }
-    // `:56659-56675` — `alpha = 0` (the fade below it is a no-op for
+    // `:57626-57638` — `alpha = 0` (the fade below it is a no-op for
     // 270), `frame++` wrapping at 2.
     p.alpha = 0;
     p.frame += 1;
     if p.frame > 2 {
         p.frame = 0;
     }
-    // `:56676-56686` — W4-g63: the 2× dust 5 trail RE-ARMED (the
+    // `:57639-57648` — W4-g63: the 2× dust 5 trail RE-ARMED (the
     // `type == 270` arm; the 837 twin is `ai_book_of_skulls`' kind).
     crate::projectile_trail_dust::skull_trail(
         &crate::projectile_trail_dust::TrailSlot::of(p),
         rng, dust, dust_ctx, world,
     );
     // 270 falls through the gravity chain to the generic `ai[0] >= 15f`
-    // tail (`:57568`), unreachable with the resting counter.
+    // tail (`:58533-58544`), unreachable with the resting counter.
     finish(p, world, false, Gravity::Rest, Rot::Skull, npcs, immune);
 }
 

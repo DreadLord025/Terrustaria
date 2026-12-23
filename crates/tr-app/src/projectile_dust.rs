@@ -2780,9 +2780,10 @@ pub(crate) enum DustBurst {
     LightDiscBounce { hit_point: Vec2, normal: Vec2, vel: Vec2 },
     /// W4-d53 batch 4 — the wet entry/exit splash (`:16843-16996`, the
     /// generic wet machine's edge): the slot position/box at the C# read
-    /// moment, the entry flag and the resolved liquid kind. The sound rides
-    /// the pool's `pending_splashes` queue separately (the machine arms it
-    /// at the same edge).
+    /// moment, the entry flag and the resolved liquid kind. The case-19
+    /// sound replays inside [`drain`] interleaved with the dust draws at the
+    /// C# edge position (c26824/c26825: shimmer per iteration, the rest
+    /// after the ten dusts — `Projectile.cs:16859-16908` / `:16941-16994`).
     WetSplash { pos: Vec2, w: i32, h: i32, entry: bool, kind: SplashKind },
 }
 
@@ -4536,7 +4537,10 @@ mod d53_tests {
             bursts.iter().any(|b| matches!(b, DustBurst::WetSplash { entry: true, kind: SplashKind::Water, .. })),
             "the water entry splash queued"
         );
-        assert_eq!(pool.drain_splashes(), vec![(1, 60.0 * 16.0, 100.0 * 16.0)], "the default style-1 play");
+        assert!(
+            pool.drain_splashes().is_empty(),
+            "c26824/c26825: the wet edge's sound rides its DustBurst, not drain_splashes"
+        );
         // A dry world: the exit edge fires on the next tick.
         let dry = ground_air();
         pool.update(

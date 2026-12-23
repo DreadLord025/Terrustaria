@@ -5595,6 +5595,14 @@ fn worm_head_step(
             num46 += 0.05;
         }
     }
+    // `NPC.cs:52375-52384` — the Bone Serpent head's ladder: 9/0.1 base,
+    // 10/0.12 under `Main.getGoodWorld` (no expert step).
+    if npc.kind == NpcKind::BoneSerpentHead
+        && world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+    {
+        num45 = 10.0;
+        num46 = 0.12;
+    }
     // W4-d41 — the Dune Splicer head's sandstorm override
     // (`NPC.cs:52318-52327`): a live target in ZoneSandstorm digs at
     // 16/0.35, else the 10/0.25 base. The old duplicate
@@ -11861,6 +11869,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             match n.kind.ai_style() {
                 112 => n.time_for_visuals = visuals,
                 113 => n.wind_speed_target = wind_target,
+                // c10350: the 676 ShimmerSlime's hue colour (`NPC.cs:61839`)
+                // reads `Main.timeForVisualEffects` inside the slime AI.
+                1 => n.time_for_visuals = visuals,
                 // c7766: the Clumsy Slime Balloon (125) reads
                 // `Main.windSpeedTarget` (`NPC.cs:44228` via the
                 // `npc_ai_style125` env); stamp it like styles 112/113.
@@ -13904,6 +13915,34 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 ever_lasting_ticker,
                                 Some(&mut *audio),
                             );
+                            // Audit 4 c25905 — `AI_077`'s enrage hop
+                            // (`NPC.cs:42011-42038`): the C# shifts the three
+                            // linked parts and every active type-400 True Eye
+                            // INSIDE the core's AI turn. Apply the delta here,
+                            // right after the core's machine and BEFORE the
+                            // next slot's AI, so a higher-slot part/eye ticks
+                            // from the post-hop position this same tick.
+                            if npcs[i].kind == NpcKind::MoonLordCore {
+                                if let Some((hx, hy)) = npcs[i].moon_hop.take() {
+                                    let core_uid = npcs[i].uid;
+                                    for (k, m) in npcs.iter_mut().enumerate() {
+                                        if k == i || m.hp <= 0 {
+                                            continue;
+                                        }
+                                        if m.kind == NpcKind::MoonLordFreeEye
+                                            || ((m.kind == NpcKind::MoonLordHand
+                                                || m.kind == NpcKind::MoonLordHead)
+                                                && m.carrier_uid == core_uid)
+                                        {
+                                            m.x += hx;
+                                            m.y += hy;
+                                            m.carrier_x += hx;
+                                            m.carrier_y += hy;
+                                            m.net_update = true;
+                                        }
+                                    }
+                                }
+                            }
                             if alive {
                                 npcs[i].post_ai_common(world, npcs_rng, dust, &dust_ctx);
                                 frame_tail = 3;
@@ -18550,6 +18589,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         if app.npcs[i].kind != NpcKind::MoonLordCore || app.npcs[i].wants_moon_sweep == 0 {
             continue;
         }
+        // Audit 4 c25903/c25904 — arm 1 = the crash drama (`projectile.Kill()`,
+        // `NPC.cs:41790`: the deferred full `Kill_Inner` tail — 452/454
+        // `Damage_EVP`/resize, death-dust/gore bursts, 462's `Next(5, 10)`);
+        // arm 2 = the despawn ride (`projectile2.Despawn()`, `NPC.cs:41930`:
+        // `active = false` only, no latch).
+        let arm = app.npcs[i].wants_moon_sweep;
         app.npcs[i].wants_moon_sweep = 0;
         let kinds = [456u16, 462, 455, 452, 454];
         let victims: Vec<usize> = app
@@ -18561,7 +18606,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             .map(|(j, _)| j)
             .collect();
         for j in victims {
-            app.projectiles.kill(j);
+            if arm == 1 {
+                app.projectiles.kill_deferred(j);
+            } else {
+                app.projectiles.despawn(j);
+            }
         }
         for n in app.npcs.iter_mut() {
             if n.kind == NpcKind::MoonLordFreeEye && n.hp > 0 {
@@ -18574,40 +18623,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // rides the DEATH-EVENTS loop above — the core deactivates on the
     // same tick it requests the clear, so a post-AI resolve would never
     // see the flag.
-    // S1-D-3: the enrage hop's same-tick ride (`AI_077`'s `:41551-41574`):
-    // the three linked parts + every True Eye take the core's teleport
-    // delta on the SAME tick (the C# walks them inside the core's AI;
-    // the port resolves it right after the AI pass — the parts' own AI
-    // already ran with the pre-hop anchor, the C#'s slot order decides
-    // that per part; the position result is identical).
-    {
-        let mut rides: Vec<(u32, f32, f32)> = Vec::new();
-        for n in app.npcs.iter_mut() {
-            if n.kind == NpcKind::MoonLordCore {
-                if let Some((hx, hy)) = n.moon_hop.take() {
-                    rides.push((n.uid, hx, hy));
-                }
-            }
-        }
-        for (core_uid, hx, hy) in rides {
-            for n in app.npcs.iter_mut() {
-                if n.hp <= 0 {
-                    continue;
-                }
-                if n.kind == NpcKind::MoonLordFreeEye
-                    || ((n.kind == NpcKind::MoonLordHand || n.kind == NpcKind::MoonLordHead)
-                        && n.carrier_uid == core_uid)
-                {
-                    n.x += hx;
-                    n.y += hy;
-                    // The pre-pass mirrors refresh next tick; keep this
-                    // tick's carrier centre coherent for the render.
-                    n.carrier_x += hx;
-                    n.carrier_y += hy;
-                }
-            }
-        }
-    }
+    // Audit 4 c25905 — the enrage hop's ride-along (`AI_077`'s
+    // `:41551-41574`) is applied inline right after the core's AI turn in
+    // the slot loop (`update_style_ai_gore_after_preamble` site), so the
+    // higher-slot parts / True Eyes run their own AI this tick from the
+    // post-hop position exactly like the C#. No post-AI drain here.
     // W4-d70 DOC-SWEEP: the MoonlordDeathDrama request drains
     // (`MoonlordDeathDrama.cs:240-256`) — the AI machines queue the
     // RequestLight ramps (the core's spawn/teleport/drama/despawn, the DD2
@@ -18621,31 +18641,27 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         for (light, sx, sy) in n.wants_drama_light.drain(..) {
             app.scene_state.request_light(light, [sx, sy]);
         }
-        for (sx, sy) in n.wants_drama_explosion.drain(..) {
+        for (sx, sy, frame_speed) in n.wants_drama_explosion.drain(..) {
             // `MoonlordDeathDrama.AddExplosion` (`MoonlordDeathDrama.cs:244-247`):
-            // `Main.rand.Next(2, 4)` — the crash drama runs inside `AI_077`
-            // (`NPC.cs:41831`), i.e. on the UpdateNPCs swap stream, not the
-            // bare global stream.
+            // audit 4 c25906 — the `Main.rand.Next(2, 4)` frame speed is
+            // consumed inline inside the crash AI (`NPC.cs:41831`, ahead of
+            // the inner loop, on the UpdateNPCs stream); the queue carries
+            // the resolved spot + speed.
             app.scene_state
-                .add_explosion([sx, sy], app.rngs.stream(RngKey::UpdateNpcs));
+                .add_explosion_with_speed([sx, sy], frame_speed);
         }
     }
     // The Dutchman's pirate-drop resolve (`AI_093`'s `Next(300)` arm):
-    // the payload's pirate spawns with the drop velocity (the vanilla's
-    // `±5 X` jitter + the ship's X, then the -8.01 Y launch).
+    // RNG-FREE — audit 4 c25907/c25908: the `NewNPC` FTW `Next(3)` and the
+    // launch-velocity `NextFloat` jitter are drawn inline in the AI at the
+    // ship's own slot (`NPC.cs:39319-39320`); the payload carries the
+    // resolved `(kind, x, y, vx, vy)`.
     let mut dutch_drops: Vec<Npc> = Vec::new();
-    // `(Main.rand.NextFloat() - 0.5f) * 5f` rides the AI caller's
-    // `UpdateNPCs` stream (`NPC.cs:38898`).
-    let dutch_ftw = app
-        .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-    let drop_rng = app.rngs.stream(RngKey::UpdateNpcs);
     for n in app.npcs.iter_mut() {
         if n.kind != NpcKind::FlyingDutchman {
             continue;
         }
-        if let Some((kind, dx, dy)) = n.wants_dutchman_drop.take() {
+        if let Some((kind, dx, dy, vx, vy)) = n.wants_dutchman_drop.take() {
             let (pw, ph) = kind.size();
             // `NewNPC(GetSpawnSourceForNPCFromNPCAI(), (int)vector191.X,
             // (int)vector191.Y, ...)` (`NPC.cs:39319`): the position truncates
@@ -18660,12 +18676,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             );
             p.hp = p.max_hp;
             p.encourage_despawn(Npc::NEW_NPC_TIME_LEFT);
-            // `NPC.NewNPC`'s getGoodWorld Next(3) (`NPC.cs:81731`) precedes
-            // the velocity jitter (`:39320`, the port's next_float below).
-            ftw_new_npc_draw(drop_rng, dutch_ftw);
-            p.vx = (drop_rng.next_float() - 0.5) * 5.0 + n.vx;
-            // `new Vector2(jitter, -8.01f) + base.velocity` (`:39320`).
-            p.vy = -8.01 + n.vy;
+            // `new Vector2((NextFloat() - 0.5f) * 5f, -8.01f) + velocity`
+            // (`:39320`) — computed inline in the AI from the pre-tweak ship
+            // velocity.
+            p.vx = vx;
+            p.vy = vy;
             // `Main.npc[n].timeLeft = 600` (`:39322`).
             p.despawn_timer = 600;
             dutch_drops.push(p);
@@ -19782,34 +19797,33 @@ fn destroyer_loot_anchor(
         return (npc.x, npc.y);
     }
     let (pcx, pcy) = player_center;
-    let (hx, hy) = npc.center();
-    let mut best = (hx - pcx).abs() + (hy - pcy).abs();
+    // `NPC.cs:79159-79172`: `float num7 = 100000000f; Vector2 vector2 =
+    // position; for (int n = 0; n < Main.maxNPCs; n++) ...` — ONE ascending
+    // slot scan from the `1e8` sentinel with strict `<`, so the lowest slot
+    // wins an exact Manhattan tie. `active = false` is set only AFTER
+    // `NPCLoot` (`:79181`), so the dying head is a normal candidate at its
+    // own slot; `npcs` holds the survivors and the dead clones whose slot
+    // exceeds the current one died LATER in the same tick and are still
+    // active in the C# (the j>i rule the EoW/Twin latches use).
+    let mut best = 100_000_000.0f32;
     let mut best_pos = (npc.x, npc.y);
-    // The C# scans the live `Main.npc` slots (`:79161-79172`): `checkDead`
-    // sets `active = false` only after each NPC's own pass, so a segment
-    // that dies LATER in the same tick (higher slot) is still a candidate.
-    // `npcs` holds the survivors; re-admit the dead clones whose slot
-    // exceeds the current one (the j>i rule the EoW/Twin latches use).
-    let scan = |c: &Npc, best: &mut f32, best_pos: &mut (f32, f32)| {
+    let mut scan: Vec<&Npc> = Vec::with_capacity(npcs.len() + dead.len() + 1);
+    scan.push(npc);
+    scan.extend(npcs.iter());
+    scan.extend(dead.iter().filter(|c| c.slot > npc.slot));
+    scan.sort_by_key(|c| c.slot);
+    for c in scan {
         if !matches!(
             c.kind,
             NpcKind::TheDestroyer | NpcKind::TheDestroyerBody | NpcKind::TheDestroyerTail
         ) {
-            return;
+            continue;
         }
         let (cx, cy) = c.center();
         let d = (cx - pcx).abs() + (cy - pcy).abs();
-        if d < *best {
-            *best = d;
-            *best_pos = (c.x, c.y);
-        }
-    };
-    for c in npcs.iter() {
-        scan(c, &mut best, &mut best_pos);
-    }
-    for c in dead.iter() {
-        if c.slot > npc.slot {
-            scan(c, &mut best, &mut best_pos);
+        if d < best {
+            best = d;
+            best_pos = (c.x, c.y);
         }
     }
     best_pos
@@ -20044,23 +20058,15 @@ pub(crate) fn spawn_loot(app: &mut App, npc: &Npc) -> Option<bool> {
             // The dead clone carries the final ai vector.
             empress_enraged: npc.kind == NpcKind::EmpressOfLight
                 && (npc.ai[3] == 2.0 || npc.ai[3] == 3.0),
-            // M5-SEED-2: `Main.forceHalloweenForever` / `Main.forceXMasForever`
-            // (`Main.cs:13168` / `:13135`), which `InitializeSecretSeeds`
-            // sets for the `endlessHalloween` / `endlessChristmas` micro seeds
-            // (`WorldGen.cs:572-578`) — the two feed `Main.halloween` /
-            // `Main.xMas` (`checkHalloween` / `checkXMas`), the flags
+            // `Main.halloween`/`Main.xMas` (`Conditions.cs:807` /
             // `loot.rs`'s `HalloweenWeapons`/`HalloweenGoodieBagDrop`/
-            // `IsChristmas`/`XmasPresentDrop` conditions read (`loot.rs:1481-
-            // 1499`). A classic world leaves them off, so a world without the
-            // micro seeds drops exactly as before.
-            halloween: app
-                .world
-                .micro_seeds
-                .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_HALLOWEEN),
-            xmas: app
-                .world
-                .micro_seeds
-                .contains(tr_core::seeds::MicroSeedFlags::ENDLESS_CHRISTMAS),
+            // `IsChristmas`/`XmasPresentDrop`): the RESOLVED season flags
+            // (`World.halloween`/`xmas`, re-derived at dawn + load by
+            // `checkHalloween`/`checkXMas` from the date window, the
+            // moon-event temporary season and the ENDLESS_* micro-seed force
+            // flags) — NOT the raw micro-seed bits.
+            halloween: app.world.halloween,
+            xmas: app.world.xmas,
             // `SpecialSeedFeatures.Mechdusa` (`SpecialSeedFeatures.cs:119-
             // 127`): remix AND getGoodWorld — the port's two seed flags.
             mechdusa: app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
@@ -45128,6 +45134,59 @@ mod f094_audit3_tests {
             "the variant box drives `nPC.Center = _location`"
         );
         assert_eq!(carrier.hp, carrier.max_hp, "hpPercent 1.0 of the Pinky life");
+    }
+
+    // ---- audit 4 c25920/c25921/c25922/c25924: CheckRespawns reads every ----
+    // alive player slot (CoinLossRevengeSystem.cs:424-432): a marker near a
+    // living remote peer respawns even while the local player is dead.
+    #[test]
+    fn c25920_revenge_marker_respawns_near_a_live_remote_player() {
+        let world = flat_world(64, 200, 100.0);
+        let mut app = app_with_flat_player(world, 100.0, 100.0);
+        if let Some(p) = app.player.as_mut() {
+            p.dead = true;
+        }
+        app.remote_players.insert(
+            1,
+            PlayerNet {
+                id: 1,
+                name: "Peer".into(),
+                x: 200.0,
+                y: 100.0,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        let (pcx, pcy) = (
+            200.0 + crate::player::WIDTH * 0.5,
+            100.0 + crate::player::HEIGHT * 0.5,
+        );
+        app.revenge_tick = 100;
+        app.revenge_markers.push(crate::revenge::RevengeMarker {
+            location: Vec2::new(pcx, pcy),
+            kind: NpcKind::Slime,
+            slime: SlimeVariant::Blue,
+            npc_type: 1,
+            npc_ai_style: 1,
+            hp_percent: 1.0,
+            base_value: 0.0,
+            coins_value: 500,
+            expiration_tick: 1100,
+            unique_id: 1,
+            force_expire: false,
+            spawned_from_statue: false,
+            respawn_locked: false,
+        });
+        check_respawns(&mut app);
+        assert!(
+            app.revenge_markers.is_empty(),
+            "the marker respawned for the live remote player"
+        );
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::Slime),
+            "the carrier spawned"
+        );
     }
 
     // ---- p00977: revenge respawn FTW Next(3) + 46->614 remap, facing 0 ----

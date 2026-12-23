@@ -409,10 +409,13 @@ pub fn draw(
                 // The facing is `Projectile.direction` (`EmoteBubble.cs:248-249`
                 // reads `anchor.entity.direction`), not a velocity sign: 0
                 // keeps the 0.75*w shift at zero and still flips (`0 != -1`).
+                // The anchor is the full 32-bit `ProjectileKey`: resolve it like
+                // C# `((ProjectileKey)reader.ReadInt32()).TryGetActive(out proj)`
+                // (`MessageBuffer.cs:3506-3508`) — unpack spawner/index/generation
+                // and require the active slot to match, not a raw slot index.
                 2 => projectiles
-                    .slots()
-                    .get(b.anchor_index as usize)
-                    .filter(|p| p.active)
+                    .resolve_active_key(b.anchor_index as i32)
+                    .and_then(|slot| projectiles.slots().get(slot))
                     .map(|p| (p.pos.x, p.pos.y, 16.0, p.direction)),
                 _ => None,
             };

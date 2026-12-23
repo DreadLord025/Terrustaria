@@ -1642,6 +1642,9 @@ fn crafting_filter_tail(app: &mut App, kind: u16) -> bool {
         app.craft_filter = Some(filter);
         app.craft_opened_without_filter = false; // `Open(filter)` → `:903`
         app.crafting_open = true;
+        // `NewCraftingUI.Open` (`:893`): the opening click locks crafting
+        // (`_preventCraftingBecauseClickWasUsedToChangeFocusedRecipe = true`).
+        app.prevent_craft_click = true;
         app.inventory_open = true; // `Open`: `Main.playerInventory = true` (`:885`)
         app.audio.play("Menu_Open"); // `SoundEngine.PlaySound(10)` (`:896`)
     } else if app.craft_filter != Some(filter) {

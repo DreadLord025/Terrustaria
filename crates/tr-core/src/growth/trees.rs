@@ -2077,9 +2077,10 @@ mod tests {
     /// F359 c3056 / a15-102 (`WorldGen.cs:73619-73622`, `:73661-73664`): the
     /// `AttemptToGrowTreeFromSapling` net-mode gate and the
     /// `flag && PlayerLOS(x, y)` → `TreeGrowFXCheck(x, y)` tail. `netMode == 1`
-    /// (MP client) refuses before any world read/draw; `netMode == 0` queues
-    /// the FX request when a player is in LOS and `tree_grow_fx_check` resolves
-    /// a style; no player / an off-screen player / `netMode == 2` queue nothing.
+    /// (MP client) refuses before any world read/draw; `netMode == 0` and
+    /// `netMode == 2` queue the FX request when a player is in LOS and
+    /// `tree_grow_fx_check` resolves a style (the sink plays the local FX or
+    /// sends the 112 packet); no player / an off-screen player queue nothing.
     #[test]
     fn c3056_attempt_grow_tree_from_sapling_fx_gates_client_and_queues_los_fx() {
         let sapling_world = || {

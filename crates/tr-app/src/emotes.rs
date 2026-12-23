@@ -1207,4 +1207,59 @@ mod tests {
         assert_eq!(seasonal_help_text_gate(&w, 1154), None);
         assert_eq!(seasonal_help_text_gate(&w, 1157), None);
     }
+
+    #[test]
+    fn a_client_does_not_create_local_bubbles_or_consume_ids() {
+        // `EmoteBubble.NewBubble` (`EmoteBubble.cs:82-85`): netMode 1 returns
+        // -1 before `AssignNewID`, so the local map and NextID stay put.
+        let mut sys = EmoteSystem::default();
+        sys.net_mode = 1;
+        sys.new_bubble(0);
+        assert!(sys.new_bubble_on(4, 1, 0, 0).is_none());
+        assert!(sys.bubbles.is_empty());
+        // Back in single-player the first id is still 0.
+        sys.net_mode = 0;
+        assert_eq!(sys.new_bubble_on(4, 1, 0, 0), Some(0));
+        assert_eq!(sys.bubbles.len(), 1);
+    }
+
+    #[test]
+    fn packet_91_negative_ids_never_alias_bubble_zero() {
+        // `MessageBuffer.cs:3486-3495`/`:3519-3531`: the C# `byID` keys the raw
+        // signed int, so id -1 neither removes nor overwrites bubble 0.
+        let mut sys = EmoteSystem::default();
+        sys.new_bubble(0);
+        assert_eq!(sys.bubbles[0].id, 0);
+        sys.remove_net(-1);
+        assert_eq!(sys.bubbles.len(), 1, "Remove(-1) is a no-op");
+        let bogus = crate::net::EmoteBubble {
+            id: -1,
+            anchor_kind: 1,
+            anchor_index: 0,
+            life_time: 120,
+            emote: 9,
+            metadata: 0,
+        };
+        sys.upsert_net(&bogus, 0);
+        assert_eq!(sys.bubbles.len(), 1);
+        assert_eq!(sys.bubbles[0].emote, 0, "bubble 0 keeps its emote");
+        assert_eq!(sys.bubbles[0].life_time, 360);
+    }
+
+    #[test]
+    fn c5442_resolve_falls_back_to_the_english_value() {
+        // `LocalizedText.EqualsCommand` (`LocalizedText.cs:176-184`): in ru-RU
+        // `EmojiName.EmotionLove` is "сердце" and its EnglishValue is "heart",
+        // so `/emoji heart` resolves while the localized row is active.
+        let _guard = crate::lang::test_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        crate::lang::set_language(tr_core::localization::GameCulture::Russian);
+        assert_ne!(crate::lang::text("EmojiName.EmotionLove"), "heart");
+        assert_eq!(resolve("heart"), Some(0), "EnglishValue fallback");
+        assert_eq!(resolve("HEART"), Some(0), "argument lower-cased");
+        assert_eq!(resolve("сердце"), Some(0), "localized Value");
+        crate::lang::set_language(tr_core::localization::GameCulture::English);
+    }
 }

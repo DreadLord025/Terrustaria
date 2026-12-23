@@ -241,12 +241,12 @@ pub(crate) fn net_update_ignore_spam_limit(st: &mut NpcNetState, boss: bool) {
     st.net_update = true;
 }
 
-/// `NPC.NetUpdateLowPriority` (`NPC.cs:90578-90581`).
+/// `NPC.NetUpdateLowPriority` (`NPC.cs:91817-91820`).
 pub(crate) fn net_update_low_priority(st: &mut NpcNetState) {
     st.pending_full_spam_cooldown = true;
 }
 
-/// `NPC.RecheckSectionsForSkippedUpdates` (`NPC.cs:90660-90670`): a client
+/// `NPC.RecheckSectionsForSkippedUpdates` (`NPC.cs:91916-91926`): a client
 /// that was skipped and whose section became active gets a targeted `23`.
 fn recheck_sections(
     st: &mut NpcNetState,
@@ -262,7 +262,7 @@ fn recheck_sections(
     }
 }
 
-/// `NPC.StreamUpdatesToNearbyPlayers` (`NPC.cs:90633-90658`): the
+/// `NPC.StreamUpdatesToNearbyPlayers` (`NPC.cs:91873-91914`): the
 /// distance-banded proximity stream for the saucer parts.
 fn stream_updates_to_nearby_players(
     st: &mut NpcNetState,
@@ -272,7 +272,7 @@ fn stream_updates_to_nearby_players(
     npc_stream_speed: i32,
     out: &mut Vec<NpcSend>,
 ) {
-    // NPC.cs:90635: the four-way gate (the C# double compare of the sum).
+    // NPC.cs:91875: the four-way gate (the C# double compare of the sum).
     if npc_stream_speed <= 0
         || view.town_npc
         || !view.proximity_sync
@@ -280,18 +280,18 @@ fn stream_updates_to_nearby_players(
     {
         return;
     }
-    st.net_stream += 1; // NPC.cs:90639
+    st.net_stream += 1; // NPC.cs:91879
     if st.net_stream < npc_stream_speed {
         return;
     }
-    st.net_stream = 0; // NPC.cs:90644
-    // NPC.cs:90645 walks `i < 255` (slot 255 is vanilla's "no player" slot).
+    st.net_stream = 0; // NPC.cs:91884
+    // NPC.cs:91885 walks `i < 255` (slot 255 is vanilla's "no player" slot).
     for (i, p) in players.iter().take(255).enumerate() {
         if !p.active {
-            continue; // NPC.cs:90647
+            continue; // NPC.cs:91887
         }
         let dist = (view.center - p.camera).length();
-        // NPC.cs:90650: boss 8, else the 250/500/1000/1500 px bands.
+        // NPC.cs:91889-91906: boss 8, else the 250/500/1000/1500 px bands.
         let add: u8 = if view.boss {
             8
         } else if dist < 250.0 {
@@ -309,17 +309,17 @@ fn stream_updates_to_nearby_players(
         // — the C# byte add wraps mod 256 (`NPC.cs:36` `public byte streamCounter`).
         st.sync[i].stream_counter = st.sync[i].stream_counter.wrapping_add(add);
         if st.sync[i].stream_counter >= 8 {
-            // NPC.cs:90654 — the targeted send resets the counter via
-            // NetMessage.cs:1819.
+            // NPC.cs:91908-91910 — the targeted send resets the counter via
+            // NetMessage.cs:1923-1925.
             send_state(st, view, slot, Some(i as u32), players, out);
         }
     }
 }
 
-/// `NPC.UpdateNetworkCode` (`NPC.cs:90583-90631`) — the per-tick cadence
+/// `NPC.UpdateNetworkCode` (`NPC.cs:91822-91871`) — the per-tick cadence
 /// gate. Call once per NPC per fixed step, in slot order (the
 /// `Main.UpdateWorld_NPCs` loop, `Main.cs:17948-17952`); the caller clears
-/// `net_update` afterwards (`NPC.cs:90515`, see [`npc_sync_tick`]).
+/// `net_update` afterwards (`NPC.cs:91622-91623`, see [`npc_sync_tick`]).
 pub(crate) fn update_network_code(
     st: &mut NpcNetState,
     view: &NpcView,
@@ -329,21 +329,21 @@ pub(crate) fn update_network_code(
     npc_stream_speed: i32,
     out: &mut Vec<NpcSend>,
 ) {
-    // NPC.cs:90586-90589: an inactive slot always wants a (despawn) update.
+    // NPC.cs:91825-91828: an inactive slot always wants a (despawn) update.
     if !view.active {
         st.net_update = true;
     }
     if net_mode != 2 {
-        return; // NPC.cs:90590-90593
+        return; // NPC.cs:91829-91832
     }
     if view.town_npc {
-        // NPC.cs:90594-90597: town NPCs never bank more than one packet.
+        // NPC.cs:91833-91836: town NPCs never bank more than one packet.
         st.net_spam = st.net_spam.min(NET_SPAM_TICKS_PER_PACKET);
     }
     if !view.active {
-        st.net_spam = 0; // NPC.cs:90598-90601
+        st.net_spam = 0; // NPC.cs:91837-91840
     }
-    // NPC.cs:90602-90614: the throttle.
+    // NPC.cs:91841-91853: the throttle.
     if st.net_update
         || st.pending_spam_cooldown
         || (st.pending_full_spam_cooldown && st.net_spam == 0)
@@ -355,18 +355,18 @@ pub(crate) fn update_network_code(
         };
         if st.net_spam <= NET_SPAM_PACKET_LIMIT * num {
             st.net_spam += num;
-            send_state(st, view, slot, None, players, out); // NPC.cs:90608
+            send_state(st, view, slot, None, players, out); // NPC.cs:91847
         } else {
-            st.pending_spam_cooldown = true; // NPC.cs:90612
+            st.pending_spam_cooldown = true; // NPC.cs:91851
         }
     }
     if st.net_spam > 0 {
-        st.net_spam -= 1; // NPC.cs:90615-90618
+        st.net_spam -= 1; // NPC.cs:91854-91857
     }
-    // NPC.cs:90619-90620: the two per-player passes, in this order.
+    // NPC.cs:91858-91859: the two per-player passes, in this order.
     recheck_sections(st, view, slot, players, out);
     stream_updates_to_nearby_players(st, view, slot, players, npc_stream_speed, out);
-    // NPC.cs:90621-90630: the town home change-detect tail.
+    // NPC.cs:91860-91870: the town home change-detect tail.
     if view.active && view.town_npc && view.has_head_index {
         let (homeless, hx, hy) = view.home;
         if st.old_home != (homeless, hx, hy) {
@@ -382,10 +382,10 @@ pub(crate) fn update_network_code(
 }
 
 /// The `UpdateNPC` tail hook `net_tick` can call: per slot, in index order,
-/// `UpdateNetworkCode(i)` then `netUpdate = false` (`NPC.cs:90513-90515`).
-/// The death arm (`NPC.cs:90385-90392`) is the same pair with `active`
+/// `UpdateNetworkCode(i)` then `netUpdate = false` (`NPC.cs:91622-91623`).
+/// The death arm (`NPC.cs:91752-91754`) is the same pair with `active`
 /// already false — the caller marks the view inactive and this tick emits
-/// the despawn `23` (priority via `!active`, `NetMessage.cs:1722`).
+/// the despawn `23` (priority via `!active`, `NetMessage.cs:1827`).
 pub(crate) fn npc_sync_tick(
     states: &mut [NpcNetState],
     views: &[NpcView],

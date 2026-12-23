@@ -1235,7 +1235,6 @@ fn gold_bar(tiers: &tr_core::ores::SavedOreTiers) -> u16 {
 /// the tail.
 fn stock_chest(
     ev: &tr_core::worldgen::chest_stock::ChestSiteEvent,
-    dungeon: &mut DungeonCycle,
     genned_wands: &mut bool,
     genned_shadow_key: &mut bool,
     genned_ram_rune: &mut bool,
@@ -1252,37 +1251,45 @@ fn stock_chest(
     let raw_style = ev.chest_style;
     let chest_kind = ev.chest_tile_type;
     let y = ev.y;
+    // `:36385-36393`: `flag15` — the `num9 = 1` default line (classic
+    // `num7 >= worldSurface + 25`, remix `num7 < maxTilesY - 400`). The
+    // `num10 > 0` disjunct at `:36390` always sees `num10 == 0` (`num10` is
+    // only assigned at `:36398-36401`), so `num9 = flag15 ? 1 : 0`.
+    let flag15 = if remix {
+        y < ev.height - 400
+    } else {
+        (y as f64) >= ev.world_surface + 25.0
+    };
     // `:36550-36557` (flag6 / living-tree): `chestTileType == 21 && num9 == 12`
     // with the anchor upper-left wall != 244 resets `num9 = 0; num10 = 0;
     // flag = true` (the main is discarded and the chest takes the plain-wood
     // surface arm). The core already applies the reset (`buried_chest.rs:405-411`);
     // the hook re-applies it for the direct sites and shims (F024 c0567).
     let living_tree_reset = chest_kind == 21 && ev.resolved_style == 12 && !ctx.living_tree;
-    let mut chest_style = if living_tree_reset { 0 } else { ev.resolved_style };
+    // `:36394-36397`: `chestStyle >= 0` sets `num9 = chestStyle`; a `-1`
+    // argument keeps the flag15 default (0/1, never negative — c4768: the
+    // direct sites pass the raw `-1` as `resolved_style`).
+    let mut chest_style = if living_tree_reset {
+        0
+    } else if ev.resolved_style < 0 {
+        if flag15 { 1 } else { 0 }
+    } else {
+        ev.resolved_style
+    };
     // The placement core resolves the family mains in C# source order
     // (`:36459-36463` desert, `:36491-36503` ice, `:36534` hell; see
     // `buried_chest.rs`) and returns the pick in `ev.main_item`, so the hook
     // keeps the event main as-is instead of re-rolling it. Only the
     // living-tree reset (`:36555`) clears it.
     let main_item = if living_tree_reset { 0 } else { ev.main_item };
-    // `GetDungeonLootAndChestStyle` (`:36216-36264`): the dungeon regular
-    // chest cycle. F024 c0550: the override is `y < worldSurface + 50.0`
-    // (not the hell band) and the remix style-2 row is 2623. The returned
-    // style replaces `num9` for the flags below (the style-0 override drops
-    // flag9 and takes the surface plain-wood arm).
-    let dungeon_context = ctx.dungeon && chest_style != 0;
-    let mut dungeon_item: Option<u16> = None;
-    if dungeon_context && main_item == 0 {
-        if let Some((item, style)) = dungeon.take(y, ev.world_surface, remix) {
-            dungeon_item = Some(item);
-            chest_style = style;
-            // `DungeonUtils.cs:366-369`: the counter advances after a
-            // successful style-0 room placement — this hook only runs after
-            // `PlaceChest` succeeded, so the advance belongs here (B2).
-            dungeon.advance(true);
-        }
-    }
-    // `flag11` (`:36172-36175`): a MAIN-based flag — `chestTileType == 21
+    // `GetDungeonLootAndChestStyle` (`:36216-36264`) is called ONLY from
+    // `DungeonUtils.GenerateDungeonRegularChest` (`DungeonUtils.cs:350`), never
+    // from `AddBuriedChest`; that cycle lives at the dungeon site
+    // (`dungeon.rs::generate_regular_chest`) and its pick arrives as the
+    // event's `main_item`. The hook must NOT run a second cycle (c4771/c4772:
+    // the old `ctx.dungeon && raw_style != 0` heuristic also fired for
+    // kind-467 / mainless dungeon-anchored chests and advanced the counter).
+    // `flag11` (`:36588-36591`): a MAIN-based flag — `chestTileType == 21
     // && num9 != 0 && (num10 == 848 || num10 == 857 || num10 == 934)`. The
     // pyramid's chamber walls are SandstoneBrick 34 (`Pyramid :27726`), so
     // the wall-187 `ctx.pyramid` probe alone misses the faithful chamber;
@@ -1291,7 +1298,7 @@ fn stock_chest(
     let flag11 = chest_kind == 21
         && chest_style != 0
         && PYRAMID_CHEST.contains(&main_item);
-    // `flag12` (`:36588-36612`): `chestTileType == 21 && (num9 == 13 ||
+    // `flag12` (`:36592-36612`): `chestTileType == 21 && (num9 == 13 ||
     // num10 ∈ {159, 65, 158, 2219})`. The remix retype (`:36595-36611`)
     // flips a kind-21 chest to crimson-43 wood or corrupt-467/style-3
     // AFTER the flag is set, and the flag survives it. F024 c0556: the
@@ -1329,18 +1336,13 @@ fn stock_chest(
     // flag/flag6/flag11, so it falls through to MID (`:36503`). The
     // errorWorld `num9` reroll (`:36402-36430`) is a secret-seed lane the
     // event does not carry (a02-BC1-5 residual).
-    let _flag15 = if remix {
-        y < ev.height - 400
-    } else {
-        (y as f64) >= ev.world_surface + 25.0
-    };
     // `:36435-36438`: the plain-wood loot `flag`, gated on `chestTileType ==
     // 21 && (chestStyle == 0 || (chestStyle == -1 && num9 == 0))`. The
     // placement path hands the RESOLVED value (`plain_wood`, drain
-    // `a02-BC1-5`); the fallback is the argument-only approximation for the
-    // sites that carry no `num9` (their `chest_style` is the placed style).
+    // `a02-BC1-5`); the fallback reads the resolved `chest_style` (`num9`)
+    // for the direct sites whose `resolved_style` is still the `-1` argument.
     let flag0 = ev.plain_wood.unwrap_or_else(|| {
-        chest_kind == 21 && (raw_style == 0 || (raw_style == -1 && ev.resolved_style == 0))
+        chest_kind == 21 && (raw_style == 0 || (raw_style == -1 && chest_style == 0))
     });
     // The band's deep disjunct (`:37219`: `chestStyle == 7 || chestStyle ==
     // 14`) reads the ARGUMENT style, which the desert arm below must not
@@ -1367,9 +1369,9 @@ fn stock_chest(
     // `:36439-36448`: the desert arm also RETYPES the working chest
     // (`num9 = 10; chestTileType = 467`, restored to 21/42 only for the
     // `flag16` anniversary style-42 branch) BEFORE flag2/flag4/flag8/flag12
-    // read the kind/style (c4787/c4788/c4789). The dungeon cycle already set
-    // `num10` in the C# (`GetDungeonLootAndChestStyle` hands a nonzero
-    // `mainItemInChest`), so a resolved dungeon item blocks the tile probe.
+    // read the kind/style (c4787/c4788/c4789). The dungeon site's cycle
+    // (`DungeonUtils.cs:350`) hands a nonzero `mainItemInChest`, so a resolved
+    // dungeon main (`main_item != 0`) blocks the tile probe.
     // `flag` and `flag3`'s `chestStyle == 42` test keep the pre-arm style.
     let flag16 = remix && get_good;
     let flag19 = chest_kind == 21;
@@ -1379,7 +1381,6 @@ fn stock_chest(
     let desert_resolved = matches!(main_item, 4056 | 4055 | 4262 | 4263 | 4061 | 4062 | 4276);
     let ice_resolved = matches!(main_item, 670 | 724 | 950 | 1319 | 725 | 987 | 1579 | 6153 | 997);
     let desert_probe = main_item == 0
-        && dungeon_item.is_none()
         && y <= ev.height - 205
         && (y as f64) >= ev.world_surface
         && !(remix && (y as f64) > ev.rock_layer)
@@ -1473,13 +1474,15 @@ fn stock_chest(
     // row, and the living-tree/flag5/flag12 extras fire (A7-5). The 939
     // override (`:36613`) fires on `num10 == 0` for `21:15` OR `467:2`,
     // like the C# (a09-CG03-4).
-    let family_main = !(ctx.dungeon && chest_style != 0)
-        && (flag3
-            || flag2
-            || flag8
-            || (((chest_kind == 21 && chest_style == 15)
-                || (chest_kind == 467 && chest_style == 2))
-                && main_item == 0));
+    // The IsDungeon family-suppression gate is gone (c4772): the C# family
+    // arms (`:36439`/`:36480`/`:36505`/`:36531`) carry NO `IsDungeon` gate —
+    // only `flag9`/the kinds' tails read the dungeon context.
+    let family_main = flag3
+        || flag2
+        || flag8
+        || (((chest_kind == 21 && chest_style == 15)
+            || (chest_kind == 467 && chest_style == 2))
+            && main_item == 0);
     // `:36542-36574`: flag5 (water style 17), flag6 (living-tree style 12,
     // already `flag6`), flag7 (mushroom style 32) — the RESOLVED kind/style
     // after the earlier arms (an ice `num9 = 11` or hell `num9 = 4` arm
@@ -1501,14 +1504,7 @@ fn stock_chest(
     // family arms assign `num10` before `PlaceChest`, `:36439-36541`); its
     // `Prefix(-1)` is rolled inside the loop at the top of the band arm
     // (`:36648`/`:36929`/`:37224`/`:37583`) and repeats with it (F024 c0552).
-    let mut main_pick: Option<u16> = if let Some(item) = dungeon_item {
-        // `flag9` (`:36163-36166`): kind 21 && num9 != 0 && IsDungeon —
-        // the dungeon-family chests cycle the fixed loot item
-        // (`DungeonUtils.cs:342-355`); the style-0 natural chests keep the
-        // plain `num10 == 0` weapon branch. A caller-preset main (the locked
-        // biome chest's unique weapon) takes the `main_item != 0` arm.
-        Some(item)
-    } else if flag8_overwrites_preset {
+    let mut main_pick: Option<u16> = if flag8_overwrites_preset {
         // `:36533-36534`: the style-4 hell arm replaces a preset main.
         Some(hell_pick)
     } else if main_item != 0 {
@@ -1569,10 +1565,10 @@ fn stock_chest(
             }
         }
     }
-    // The dungeon cycle's `num10` is a `num10 > 0` main too: folding it in
-    // keeps `stock_band_rows` off the weapon ELSE branch (the getGood
-    // override above can also turn a mainless arm into the 52 main).
-    let has_main = preset_main || family_main || dungeon_item.is_some() || main_pick.is_some();
+    // The getGood override above can turn a mainless arm into the 52 main —
+    // fold `main_pick` into `has_main` so `stock_band_rows` stays off the
+    // weapon ELSE branch.
+    let has_main = preset_main || family_main || main_pick.is_some();
     // F024 c0552: the C# wraps the whole stocking body in
     // `while (itemIndex == 0)` (`:36636-37967`): a pass that writes zero
     // items repeats and re-draws (main Prefix(-1), the `num10 > 0` extras,
@@ -1728,6 +1724,7 @@ fn stock_chest(
                 flag2,
                 flag4,
                 flag12,
+                get_good,
             );
         }
         // `:37959-37962`: the voice row is drawn on every iteration.

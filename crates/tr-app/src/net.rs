@@ -2300,20 +2300,22 @@ impl PlayerState {
     }
 }
 
-/// `msg 23 NPCInfo`'s body (`NetMessage.cs:686-763`, read at
-/// `MessageBuffer.cs:1563-1704`) — the verbatim C# layout: the slot byte, the
+/// `msg 23 NPCInfo`'s body (`NetMessage.cs:692-770`, read at
+/// `MessageBuffer.cs:1615-1757`) — the verbatim C# layout: the slot byte, the
 /// generation byte (bumped on a kind change so the client re-creates the
 /// slot, the C#'s `existing.generation != generation` spawn test), the
 /// SyncAnchor-offset position, the velocity, the `(ushort)target`, the two
 /// flag bytes, the flag-gated `ai[0..4]` floats, the `(short)netID`, then the
 /// optional player-count byte, difficulty float, width-switched life and the
-/// catchable-kind `releaseOwner` byte. `x`/`y` are the RAW position — the
-/// `Size * NPCID.Sets.SyncAnchor[type]` offset (`NPCID.cs:10457`: only kind
-/// 50, the bound town NPC, is non-zero) is applied by the builders
-/// (`netglue::npc_info_of`) and undone by the client, exactly like the C#.
+/// catchable-kind `releaseOwner` byte. `x`/`y` are the RAW WIRE vector
+/// `npc.position + nPC.Size * NPCID.Sets.SyncAnchor[type]` (`NetMessage.cs:697`;
+/// `NPCID.cs:10457`: only kind 50, King Slime, is non-zero): the builder
+/// (`netglue::npc_info_of`) adds the live `npc.size() * anchor` and the
+/// client subtracts its own current NPC `Size * anchor` at apply time
+/// (`MessageBuffer.cs:1687-1699`), exactly like the C#.
 /// `statsAreScaledForThisManyPlayers` (flags2 b0): the host's active-player
 /// count when the NPC's stats were scaled for multiplayer, written as its own
-/// byte after the netID (`NetMessage.cs:713`, `:731-735`). The client feeds it
+/// byte after the netID (`NetMessage.cs:718`, `:732-735`). The client feeds it
 /// back into `SetDefaults` as `playerCountForMultiplayerDifficultyOverride`
 /// (`MessageBuffer.cs:1641-1645`), which `ScaleStats_ByPlayerCount` consumes
 /// (`NPC.cs:18200-18202`). 1 = no multiplayer scaling (the bit stays clear).
@@ -2326,18 +2328,18 @@ pub struct NpcInfo {
     /// `spawnNeedsSyncing` (flags2 b3) — a full-create for a slot the client
     /// already has.
     pub spawn: bool,
-    /// `(short)npc.netID` (`NetMessage.cs:699`) — the C# NPC type, i.e.
+    /// `(short)npc.netID` (`NetMessage.cs:705`, `:731`) — the C# NPC type, i.e.
     /// `wire_net_id`, NOT the port's `to_u16` protocol id.
     pub kind: i16,
-    /// `statsAreScaledForThisManyPlayers` (flags2 b0, `NetMessage.cs:713`):
-    /// `> 1` sets the bit and appends the byte (`:731-735`); the client
+    /// `statsAreScaledForThisManyPlayers` (flags2 b0, `NetMessage.cs:718`):
+    /// `> 1` sets the bit and appends the byte (`:732-735`); the client
     /// re-applies it through `ScaleStats_ByPlayerCount` (`NPC.cs:18200-18202`).
     pub stats_scaled_for_players: u8,
     pub x: f32,
     pub y: f32,
     pub vx: f32,
     pub vy: f32,
-    /// The `(ushort)target` (`NetMessage.cs:693`); the port's `Npc.target`
+    /// The `(ushort)target` (`NetMessage.cs:699`); the port's `Npc.target`
     /// sentinel is 255 (`NPC.cs:8539`'s `ClearTarget`).
     pub target: u16,
     /// flags1 b0: `direction > 0`.
@@ -2349,60 +2351,48 @@ pub struct NpcInfo {
     /// flags1 b7: `life == lifeMax` → the life block is omitted.
     pub life_full: bool,
     pub hp: i32,
-    /// `lifeMax` — the width byte's selector (`NetMessage.cs:737-744`:
-    /// `> 32767` → 4, `> 127` → 2, else 1), NOT the current life. On decode
-    /// it rides the local kind's max (`MessageBuffer.cs:1657-1660`).
+    /// `lifeMax` — the width byte's selector (`NetMessage.cs:743-750`:
+    /// `> 32767` → 4, `> 127` → 2, else 1), NOT the current life. The wire
+    /// does not carry the scaled `lifeMax`: on decode this is the pre-scale
+    /// kind row (re-encode default only). The client's local scaled `lifeMax`
+    /// is resolved at apply time from the NPC built with the wire
+    /// `difficulty` / `stats_scaled_for_players` (`SetDefaults` + `ScaleStats`,
+    /// `MessageBuffer.cs:1667-1671`, `:1709-1712`, `netglue::npc_from_net`).
     pub life_max: i32,
     /// `ai[0..4]` (`NPC.maxAI = 4`, `NPC.cs:95158`): flags1 b2..b5 gate one
     /// float each, written in index order between flags2 and the netID
-    /// (`NetMessage.cs:704-724`).
+    /// (`NetMessage.cs:707-715`, `:724-730`).
     pub ai: [f32; 4],
-    /// `SpawnedFromStatue` (flags2 b1, `NetMessage.cs:713`): the client zeroes
-    /// the coin value (`MessageBuffer.cs:1683-1687`).
+    /// `SpawnedFromStatue` (flags2 b1, `NetMessage.cs:719`): the client zeroes
+    /// the coin value (`MessageBuffer.cs:1735-1739`).
     pub spawned_from_statue: bool,
     /// `difficulty` (flags2 b2): written only when `!= 1f`
-    /// (`NetMessage.cs:714`, `:730-733`).
+    /// (`NetMessage.cs:720`, `:736-739`).
     pub difficulty: f32,
     /// flags2 b4: `spawnNeedsSyncing && shimmerTransparency > 0f`
-    /// (`NetMessage.cs:716`); the client sets `shimmerTransparency = 1f`
-    /// (`MessageBuffer.cs:1688-1691`).
+    /// (`NetMessage.cs:722`); the client sets `shimmerTransparency = 1f`
+    /// (`MessageBuffer.cs:1740-1743`).
     pub shimmer: bool,
     /// `releaseOwner` — the trailing byte, present only for
-    /// `Main.npcCatchable[kind]` kinds (`NetMessage.cs:759-762`,
-    /// `MessageBuffer.cs:1696-1699`). 255 = unowned.
+    /// `Main.npcCatchable[kind]` kinds (`NetMessage.cs:765-768`,
+    /// `MessageBuffer.cs:1748-1751`). 255 = unowned.
     pub release_owner: u8,
 }
 
 impl NpcInfo {
     /// `NPCID.Sets.SyncAnchor` (`ID/NPCID.cs:4823`): the only non-zero row is
     /// vanilla type 50 (King Slime) → `(0.5, 1)`. The offset is
-    /// `Size * anchor` (`NetMessage.cs:697` / `MessageBuffer.cs:1687`), so it
-    /// must use King Slime's **live** hp-scaled box (`AI_015_KingSlime`,
-    /// `NPC.cs:43863-43875`), never the fixed base box (AUDIT 18/a18-085).
-    fn sync_anchor_px(kind: i16, hp: i32, life_max: i32) -> (f32, f32) {
+    /// `Size * anchor` (`NetMessage.cs:697` / `MessageBuffer.cs:1687`) over
+    /// the NPC's **live** box: for King Slime that is the `AI_015_KingSlime`
+    /// width/height (`NPC.cs:43863-43876` — the hp ratio times the teleport
+    /// `num` and the good-world `num2`, int-truncated), so callers pass the
+    /// sender's live `npc.size()` on write and the client NPC's current box
+    /// on read instead of re-deriving a box from hp (AUDIT 4 c6960-c6977).
+    pub(crate) fn sync_anchor_px(kind: i16, size: (f32, f32)) -> (f32, f32) {
         match crate::npc::kind_from_wire_id(kind.max(0)) {
-            Some(k) if k == crate::npc::NpcKind::KingSlime => {
-                let (w, h) = Self::king_slime_box(hp, life_max);
-                (w * 0.5, h)
-            }
+            Some(k) if k == crate::npc::NpcKind::KingSlime => (size.0 * 0.5, size.1),
             _ => (0.0, 0.0),
         }
-    }
-
-    /// King Slime's live box from the hp ratio (`NPC.cs:43863-43875`):
-    /// `scale = life / lifeMax * 0.5 + 0.75`, `width = (int)(98f * scale)`,
-    /// `height = (int)(92f * scale)`. Full hp gives (122, 115) — the kind's
-    /// base box; a dead/unknown hp (`<= 0`, including the decoded
-    /// `life_full` `-1` sentinel) falls back to that base.
-    fn king_slime_box(hp: i32, life_max: i32) -> (f32, f32) {
-        let base = crate::npc::NpcKind::KingSlime.size();
-        if hp <= 0 || life_max <= 0 {
-            return base;
-        }
-        let scale = hp as f32 / life_max as f32 * 0.5 + 0.75;
-        let w = (98.0 * scale) as i32 as f32;
-        let h = (92.0 * scale) as i32 as f32;
-        (w, h)
     }
 
     /// `Main.npcCatchable[type]` (`Main.cs:9326-9418`) keyed on the vanilla
@@ -2425,25 +2415,28 @@ impl NpcInfo {
         flags1.set(6, self.sprite_right);
         flags1.set(7, self.life_full);
         let mut flags2 = BitsByte::new();
-        // b0 `statsAreScaledForThisManyPlayers > 1`: `NetMessage.cs:713`.
+        // b0 `statsAreScaledForThisManyPlayers > 1`: `NetMessage.cs:718`.
         flags2.set(0, self.stats_scaled_for_players > 1);
         flags2.set(1, self.spawned_from_statue);
         flags2.set(2, self.difficulty != 1.0);
         flags2.set(3, self.spawn);
         flags2.set(4, self.spawn && self.shimmer);
-        let (ax, ay) = Self::sync_anchor_px(self.kind, self.hp, self.life_max);
+        // `NetMessage.cs:697`: `x`/`y` already are the wire vector
+        // `position + Size * SyncAnchor[type]` — the builder
+        // (`netglue::npc_info_of`) added the live anchor; the codec carries
+        // it verbatim.
         let mut w = w
             .u8(self.slot)
             .u8(self.generation)
-            .f32(self.x + ax)
-            .f32(self.y + ay)
+            .f32(self.x)
+            .f32(self.y)
             .f32(self.vx)
             .f32(self.vy)
             .u16(self.target)
             .bitsbyte(flags1)
             .bitsbyte(flags2);
         // The ai floats, in index order, BEFORE the netID
-        // (`NetMessage.cs:718-725`).
+        // (`NetMessage.cs:724-730`).
         for i in 0..4 {
             if self.ai[i] != 0.0 {
                 w = w.f32(self.ai[i]);
@@ -2458,7 +2451,7 @@ impl NpcInfo {
         if self.difficulty != 1.0 {
             w = w.f32(self.difficulty);
         }
-        // The width-switched life block (`NetMessage.cs:734-758`): the width
+        // The width-switched life block (`NetMessage.cs:740-764`): the width
         // byte is chosen by lifeMax, skipped when the NPC is at full health.
         if !self.life_full {
             let hp = self.hp.max(0);
@@ -2493,9 +2486,9 @@ impl NpcInfo {
             }
         }
         let kind = r.i16()?;
-        // flags2 b0: the player-count byte (`MessageBuffer.cs:1589-1593`) —
+        // flags2 b0: the player-count byte (`MessageBuffer.cs:1641-1645`) —
         // kept, the client re-applies it as the `SetDefaults` override
-        // (`MessageBuffer.cs:1641-1645`).
+        // (`MessageBuffer.cs:1667-1671`).
         let stats_scaled_for_players = if flags2.get(0) { r.u8()? } else { 1 };
         let difficulty = if flags2.get(2) { r.f32()? } else { 1.0 };
         let hp = if flags1.get(7) {
@@ -2508,23 +2501,27 @@ impl NpcInfo {
             }
         };
         let release_owner = if Self::catchable(kind) { r.u8()? } else { 255 };
-        // The width byte is re-derived from the local kind on re-encode
-        // (the client's lifeMax, `MessageBuffer.cs:1657-1660`); an
-        // unknown kind keeps the narrow byte-1 arm. The live King Slime
-        // anchor also keys on this `life_max` + the decoded `hp` (a
-        // `life_full` body carries the `-1` sentinel → the full-hp box).
+        // The wire vector is carried RAW (`position + Size * anchor`,
+        // `NetMessage.cs:697`); the client subtracts its own current NPC's
+        // `SyncAnchor * Size` at apply time (`MessageBuffer.cs:1687-1699`,
+        // `netglue`'s `case 23` arm) — neither the live box nor the hp ratio
+        // belongs in the codec (AUDIT 4 c6960-c6977). The wire does not carry
+        // the scaled `lifeMax`: the re-encode width selector falls back to the
+        // pre-scale kind row, while the client resolves the local scaled
+        // `lifeMax` from the NPC built with the wire `difficulty` and
+        // `stats_scaled_for_players` (`MessageBuffer.cs:1667-1671`,
+        // `:1709-1712`).
         let life_max = crate::npc::kind_from_wire_id(kind.max(0))
             .map(|k| k.max_hp())
             .unwrap_or(1);
-        let (ax, ay) = Self::sync_anchor_px(kind, hp, life_max);
         Some(Self {
             slot,
             generation,
             spawn: flags2.get(3),
             kind,
             stats_scaled_for_players,
-            x: x - ax,
-            y: y - ay,
+            x,
+            y,
             vx,
             vy,
             target,

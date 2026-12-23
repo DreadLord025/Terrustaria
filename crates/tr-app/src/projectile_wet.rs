@@ -13,13 +13,15 @@
 //! `wants_wet_splash = Some((entry, kind))` on the slot (the `wants_sound`
 //! pattern), the dispatch forwards it into `pending_dust_bursts` and
 //! `projectile_dust::drain` replays the burst on the `UpdateProjectiles`
-//! stream. The case-19 SOUND rides the pool's existing `pending_splashes`
-//! drain: shimmer entry style 4 (`:16881`) / exit style 5 (`:16963`), every
-//! other arm the int overload's DEFAULT style 1 (`SoundEngine.cs:102`).
-//! The shimmer loops play TEN times in C# (`:16859-16882` entry /
+//! stream. The case-19 SOUND rides the SAME `DustBurst::WetSplash` entry
+//! (c26824/c26825): the drain draws the edge's dust FIRST and plays the
+//! pitch at its C# position — shimmer entry style 4 (`:16881`) / exit style
+//! 5 (`:16963`) inside each of the ten iterations, every other arm the int
+//! overload's DEFAULT style 1 (`SoundEngine.cs:102`) once after the ten
+//! dusts (the `pending_splashes` queue keeps only the bobber DoASplash
+//! plays). The shimmer loops play TEN times in C# (`:16859-16882` entry /
 //! `:16941-16964` exit: the `PlaySound(19, ..., 4|5)` sits INSIDE the
-//! 10-dust loop), so the dispatch (the `wet_block` splice in `projectile.rs`) queues TEN
-//! plays for a shimmer edge and one for every other liquid family.
+//! 10-dust loop).
 //!
 //! Probes: `Collision.LavaCollision` (`Collision.cs:1657-1689`, the FULL
 //! box) → `crate::player::lava_collision`; `Collision.WetCollision`

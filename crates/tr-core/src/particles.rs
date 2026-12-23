@@ -144,6 +144,12 @@ pub struct Dust {
     /// C# `Dust.type` (`Dust.cs:40`).
     pub dust_type: i32,
     pub color: Color,
+    /// C# `Dust.customData` when it holds a `Color` (`Dust.cs:50`, `:2347`) —
+    /// set ONLY where C# writes `customData = dust.color`
+    /// (`ParticleOrchestrator.cs:1175/1188/1203`, `StormLightningParticle.cs:216`,
+    /// `Projectile.cs:40513`); `None` = no `Color` customData. Cleared on spawn
+    /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
+    pub custom_color: Option<Color>,
     pub alpha: i32,
     /// C# `Rectangle frame` (`Dust.cs:46`) — the 8×8 sheet cell
     /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:174-188`).
@@ -726,8 +732,9 @@ impl DustPool {
                 d.velocity.y = rng.next_range(-20, 21) as f32 * 0.1 + speed_y;
                 d.frame_x = 10 * dust_type;
                 d.frame_y = 10 * rng.next_max(3);
-                // `dust.shader = null; dust.customData = null;` (`:176-177`) —
-                // dropped fields.
+                // `dust.shader = null; dust.customData = null;` (`:183-184`) —
+                // `shader` dropped; `customData` clears the Color marker.
+                d.custom_color = None;
                 d.no_light_emittance = false;
                 d.full_bright = false;
                 let mut num4 = dust_type;
@@ -960,8 +967,8 @@ impl DustPool {
                 obj.frame_y = rf.frame_y;
                 obj.frame_w = rf.frame_w;
                 obj.frame_h = rf.frame_h;
-                // `obj.shader = rf.shader; obj.customData = rf.customData;`
-                // (`:283-284`) — dropped fields. `noLightEmittance`, `fullBright`
+                obj.custom_color = rf.custom_color; // `:291` `obj.customData = rf.customData`
+                // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
                 // and `firstFrame` are not in the C# copy list either.
             }
         }

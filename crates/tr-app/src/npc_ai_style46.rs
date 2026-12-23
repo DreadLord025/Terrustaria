@@ -161,7 +161,10 @@ pub fn golem_head_step(
                 get_good_world: flags.get_good_world,
                 ..Default::default()
             },
-            0.0,
+            // `Main.player[255].Center.Y`: the reserved empty slot is a
+            // plain `new Player()` — 20x42 at (0,0), centre (10, 21)
+            // (`Player.cs:56763-56766`), NOT 0.0 (`NPC.cs:31396`).
+            21.0,
             world.world_surface,
         )
     } else {

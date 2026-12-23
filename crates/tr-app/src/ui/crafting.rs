@@ -1033,7 +1033,18 @@ pub fn draw(
     // `NewCraftingUI._filter` (`:421`): a station filter retitles the panel
     // (`<Station> Crafting`) and re-insets the search bar.
     filter: Option<&crate::craft::CraftingFilter>,
+    // `PlayerInput.IgnoreMouseInterface` (`UserInterface.cs:200-206`):
+    // `uIElement = null` — no element is hovered; the grid draw's hover gate
+    // (`UIDynamicItemCollection.cs:53`) is off too.
+    ignore_mouse_interface: bool,
 ) {
+    // `UserInterface.Update` (`:206`): no element under the pointer while
+    // `IgnoreMouseInterface` (no hover frames/labels, `MouseOut` on all).
+    let mouse_pos = if ignore_mouse_interface {
+        Vec2::new(-1.0e6, -1.0e6)
+    } else {
+        mouse_pos
+    };
     // `UpdateText` (`:417-427`): the search bar's width is inset by the title's
     // measured outer width, so measure it before building the layout. The C#
     // title is `_filter.GetWindowDescription()` when a station filter is open,
@@ -1142,7 +1153,7 @@ pub fn draw(
                 true,
                 cell.map(|v| v as i32),
                 [mouse_pos.x, mouse_pos.y],
-                false,
+                ignore_mouse_interface,
             );
         let d = super::crafting_grid::draw_slot(&entry, selected_recipe_index, false, 0, hovering);
         // `:69-73`: `if (hovering) { _hoveredEntry = entry; ... }`.
@@ -2095,7 +2106,15 @@ pub fn draw_inventory_toggles(
     mouse_pos: Vec2,
     pulse: super::UiPulse,
     craft_from_nearby_chests: bool,
+    ignore_mouse_interface: bool,
 ) {
+    // `CraftingUI.cs:274`/`:339`: both toggle hover flags end
+    // `&& !PlayerInput.IgnoreMouseInterface`.
+    let mouse_pos = if ignore_mouse_interface {
+        Vec2::new(-1.0e6, -1.0e6)
+    } else {
+        mouse_pos
+    };
     let g = inventory_grid_toggle(screen);
     // `num = 2` when the modern grid is not visible (`CraftingUI.cs:281-283`).
     draw_grid_toggle(r, lookups, screen, mouse_pos, pulse, g[0], g[1], 2);

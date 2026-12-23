@@ -290,8 +290,8 @@ pub struct CasterShot {
     pub ai3: f32,
 }
 
-/// The teleport-arrival dust bursts' ARM-LEVEL draws (`NPC.cs:20863-20922`
-/// and `:20932-20991`, W4-g5 draw-parity): types 29/45 pass
+/// The teleport-arrival dust bursts' ARM-LEVEL draws (`NPC.cs:20933-21000`
+/// departure, `:21010-21077` arrival, W4-g5 draw-parity): types 29/45 pass
 /// `Main.rand.Next(1, 3)` as the scale argument 50× per burst — the draw
 /// happens even when `NewDust` culls. Every other ported type's burst arms
 /// use constant scales (0 draws). The `NewDust` internals stay the dust
@@ -316,21 +316,21 @@ fn ai_style_8_step_draws(npc: &mut Npc, world: &World, player: &Player, rng: &mu
 fn teleport_burst_draws(rng: &mut UnifiedRandom, kind: NpcKind) {
     if matches!(kind, NpcKind::GoblinSorcerer | NpcKind::Tim) {
         for _ in 0..50 {
-            let _ = rng.next_range(1, 3); // `:20867` / `:20936`
+            let _ = rng.next_range(1, 3); // `:20937` / `:21014`
         }
     }
 }
 
-/// `Utils.ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4` —
+/// `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4` —
 /// truncate toward zero FIRST, then arithmetic-shift (negative coords
 /// floor, unlike the plain `/16`). The Djinn volley's tile points
-/// (`NPC.cs:21124-21125`) ride it, NOT the teleport call's `/16`.
+/// (`NPC.cs:21210-21211`) ride it, NOT the teleport call's `/16`.
 fn to_tile(v: f32) -> i32 {
     (v as i32) >> 4
 }
 
 /// `NPC.AI_AttemptToFindTeleportSpotNearBooks_SearchWall`
-/// (`NPC.cs:19087-19134`): the vertical book scan. Steps `y` by ±1 until
+/// (`NPC.cs:19135-19182`): the vertical book scan. Steps `y` by ±1 until
 /// a solid tile stops it; a `TileID.Books` (50) tile whose 16×16 box
 /// inflated 80 misses every live player's telefrag union is the chosen
 /// book. Returns `(book tile, out_of_bounds)`.
@@ -349,15 +349,15 @@ fn book_search_wall(
             return (None, true); // out of bounds
         }
         let tile = world.tile(x, y);
-        // `:19104-19107` — a non-book tile continues the scan.
+        // `:19151-19155` — a non-book tile continues the scan.
         if !tile.is_some_and(|t| t.active() && t.kind == 50) {
-            // `:19131` — the while condition: a solid tile stops the scan.
+            // `:19180` — the while condition: a solid tile stops the scan.
             if tile.is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)) {
                 return (None, false);
             }
             continue;
         }
-        // `:19108-19125` — the telefrag union (the shared attempt's shape).
+        // `:19156-19172` — the telefrag union (the shared attempt's shape).
         let rect = (x * 16 - 80, y * 16 - 80, 176, 176);
         let mut blocked = false;
         if !player.dead {
@@ -375,13 +375,13 @@ fn book_search_wall(
                 && rect.1 < uy + uh;
         }
         if blocked {
-            return (None, false); // `:19126-19129` — the break
+            return (None, false); // `:19173-19175` — the break
         }
-        return (Some((x, y)), false); // `:19130` — the chosen book
+        return (Some((x, y)), false); // `:19177-19178` — the chosen book
     }
 }
 
-/// `NPC.AI_AttemptToFindTeleportSpotNearBooks` (`NPC.cs:19009-19085`):
+/// `NPC.AI_AttemptToFindTeleportSpotNearBooks` (`NPC.cs:19057-19133`):
 /// the 693's book teleport. The >125-tile Euclidean bail draws NOTHING;
 /// otherwise one `Next(2)` seeds the scan direction, then ≤100 attempts
 /// of an X-then-Y pair (`Next(target ± maxRange)`). Each attempt scans
@@ -395,26 +395,26 @@ fn attempt_find_teleport_spot_near_books(
     max_range: i32,
     player: &TelefragPlayer,
 ) -> Option<(i32, i32)> {
-    // `:19012-19013` — `(int)Center.X / 16` (truncate, then int /16).
+    // `:19060-19061` — `(int)Center.X / 16` (truncate, then int /16).
     let num = self_center.0 as i32 / 16;
     let num2 = self_center.1 as i32 / 16;
-    // `:19014-19019` — the >125-tile Euclidean bail draws NOTHING.
+    // `:19062-19067` — the >125-tile Euclidean bail draws NOTHING.
     let dx = (num - target_tile.0) as f32;
     let dy = (num2 - target_tile.1) as f32;
     if (dx * dx + dy * dy).sqrt() > 125.0 {
         return None;
     }
-    // `:19020` — one Next(2) seeds the direction (±1).
+    // `:19068` — one Next(2) seeds the direction (±1).
     let mut direction = rng.next_max(2) * 2 - 1;
     for _ in 0..100 {
-        // `:19023-19024` — X first, then Y.
+        // `:19071-19072` — X first, then Y.
         let mut x = rng.next_range(target_tile.0 - max_range, target_tile.0 + max_range + 1);
         let y = rng.next_range(target_tile.1 - max_range, target_tile.1 + max_range + 1);
-        // `:19025-19028` — out of world: the whole attempt returns false.
+        // `:19073-19076` — out of world: the whole attempt returns false.
         if x < 0 || x >= world.width || y < 0 || y >= world.height {
             return None;
         }
-        // `:19029-19032` — the tile must be in front of a dungeon wall
+        // `:19077-19081` — the tile must be in front of a dungeon wall
         // and not active.
         let tile = world.tile(x, y);
         if !tile.is_some_and(|t| WALL_DUNGEON.contains(&t.wall))
@@ -422,8 +422,8 @@ fn attempt_find_teleport_spot_near_books(
         {
             continue;
         }
-        direction *= -1; // `:19033`
-        // `:19036-19047` — the horizontal scan for a solid tile.
+        direction *= -1; // `:19082`
+        // `:19083-19101` — the horizontal scan for a solid tile.
         let x_min = (target_tile.0 - max_range).max(0);
         let x_max = (target_tile.0 + max_range).min(world.width - 1);
         let mut out_of_bounds = false;
@@ -442,8 +442,8 @@ fn attempt_find_teleport_spot_near_books(
         if out_of_bounds {
             continue;
         }
-        x -= direction; // `:19054`
-        // `:19055-19066` — the downward book scan. The while loops while
+        x -= direction; // `:19102`
+        // `:19103-19118` — the downward book scan. The while loops while
         // SearchWall returns a book; the self-box skip re-scans from the
         // book's y. The scan's out-of-bounds continues the outer for.
         let mut scan_y = y;
@@ -452,14 +452,14 @@ fn attempt_find_teleport_spot_near_books(
             let (book, oob) = book_search_wall(world, x, scan_y, true, player);
             match book {
                 Some((bx, by)) => {
-                    // `:19058-19062` — the self-box skip continues the scan.
+                    // `:19106-19110` — the self-box skip continues the scan.
                     if (bx as f32 - num as f32).abs() <= 1.0
                         && (by as f32 - num2 as f32).abs() <= 1.0
                     {
                         scan_y = by;
                         continue;
                     }
-                    // `:19063-19065` — the destination is (bookX - dir, bookY + 1).
+                    // `:19111-19113` — the destination is (bookX - dir, bookY + 1).
                     return Some((bx - direction, by + 1));
                 }
                 None => {
@@ -469,9 +469,9 @@ fn attempt_find_teleport_spot_near_books(
             }
         }
         if down_oob {
-            continue; // `:19067-19070`
+            continue; // `:19115-19118`
         }
-        // `:19071-19082` — the upward book scan (the same shape).
+        // `:19119-19130` — the upward book scan (the same shape).
         scan_y = y;
         loop {
             let (book, _oob) = book_search_wall(world, x, scan_y, false, player);
@@ -541,20 +541,20 @@ fn find_nearby_book(
     Some(books[idx])
 }
 
-/// The whole `if (this.aiStyle == 8)` block (`NPC.cs:20817-21376`) for the
+/// The whole `if (this.aiStyle == 8)` block (`NPC.cs:20887-21471`) for the
 /// ported kinds. State rides `npc.ai[0]` (the cycle counter), `npc.ai[1]`
 /// (the windup countdown), `npc.ai[2]`/`ai[3]` (the pending teleport tile —
-/// consumed on the NEXT tick, `:20855-20992`). The caller folds its
+/// consumed on the NEXT tick, `:20925-21078`). The caller folds its
 /// `caster_counter`/`cast_windup` mirrors into `ai[0]`/`ai[1]` around this.
 ///
-/// Order is vanilla: the red-hat latch (`:20819-20828`), `TargetClosest`
-/// (`:20829` — the shared `npc_target` helper), the 0.93 stand decay
-/// (`:20831-20835`), the 500 init (`:20836-20843`), the pending-teleport
-/// placement (`:20855-20992`, dust skipped), `ai[0]++` (`:20993`), the
-/// firing-distance gate (`:21006`), the per-type triggers (`:21011-21082`),
-/// the 650 wrap + teleport attempt (`:21083-21112`), the windup countdown +
-/// the shoot (`:21113-21278`). The generic gravity + `UpdateCollision`
-/// (`:90465-90493`) runs AFTER the AI returns in `NPC.UpdateNPC`; the port
+/// Order is vanilla: the red-hat latch (`:20889-20898`), `TargetClosest`
+/// (`:20899` — the shared `npc_target` helper), the 0.93 stand decay
+/// (`:20901-20905`), the 500 init (`:20906-20913`), the pending-teleport
+/// placement (`:20925-21078`, dust wired), `ai[0]++` (`:21079`), the
+/// firing-distance gate (`:21092`), the per-type triggers (`:21097-21168`),
+/// the 650 wrap + teleport attempt (`:21169-21198`), the windup countdown +
+/// the shoot (`:21199-21370`). The generic gravity + `UpdateCollision`
+/// (`:91704-91732`) runs AFTER the AI returns in `NPC.UpdateNPC`; the port
 /// applies it here at the tail (the documented ordering deviation, ANALYSIS).
 pub fn ai_style_8_step(
     npc: &mut Npc,
@@ -564,9 +564,9 @@ pub fn ai_style_8_step(
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> Option<CasterShot> {
-    // `:20819` — `flag4 = RedHatSkeletronAdjustmentsEnabled()`.
+    // `:20889` — `flag4 = RedHatSkeletronAdjustmentsEnabled()`.
     let mut flag4 = npc.red_hat_skeletron_adjustments_enabled();
-    // `:20820-20828` — the Dark Caster latches `localAI[3] = 1` while the
+    // `:20890-20898` — the Dark Caster latches `localAI[3] = 1` while the
     // first Skeletron head's `ai[3] == 1` (`FindFirstNPC(35)`); the port's
     // sim write-through mirror stands for it. No reset arm exists.
     if npc.kind == NpcKind::DarkCaster && world.skeletron_red_hat {
@@ -633,28 +633,28 @@ pub fn ai_style_8_step(
             x: npc.x,
             y: npc.y,
         });
-        // `:20863-20922` — the departure burst (the netOffset pair
-        // `:20857`/`:20923` nets to zero single-player).
+        // `:20933-21000` — the departure burst (the netOffset pair
+        // `:20927`/`:21469` nets to zero single-player).
         caster_teleport_burst(npc, rng, dust, dust_ctx, world);
-        // `:20924-20925` — `(float)(base.width / 2)` is INTEGER division.
+        // `:21002-21003` — `(float)(base.width / 2)` is INTEGER division.
         npc.x = npc.ai[2] * 16.0 - (w as i32 / 2) as f32 + 8.0;
         npc.y = npc.ai[3] * 16.0 - h;
         npc.vx = 0.0;
         npc.vy = 0.0;
         npc.ai[2] = 0.0;
         npc.ai[3] = 0.0;
-        // `:20931` — the arrival puff at the placed position.
+        // `:21009` — the arrival puff at the placed position.
         npc.wants_sound.push(crate::npc::NpcSoundRequest {
             cue: crate::npc::NpcSoundCue::Item8,
             x: npc.x,
             y: npc.y,
         });
-        // `:20932-20991` — the arrival burst at the NEW position.
+        // `:21010-21077` — the arrival burst at the NEW position.
         caster_teleport_burst(npc, rng, dust, dust_ctx, world);
     }
-    // `:20993` — the counter tick.
+    // `:21079` — the counter tick.
     npc.ai[0] += 1.0;
-    // `:20994-21005` — the 693 localAI clock (W4-g5): localAI[0] counts
+    // `:21080-21091` — the 693 localAI clock (W4-g5): localAI[0] counts
     // up, localAI[2] (the hit-stun) counts down, localAI[3] latches the
     // facing once the counter passes 1.
     if npc.kind == NpcKind::LibrarianSkeleton {
@@ -666,18 +666,17 @@ pub fn ai_style_8_step(
             npc.local_ai[3] = npc.facing as f32;
         }
     }
-    // `:21006-21010` — `flag5 = AI_GlobalFiringDistanceCheck(Center,
+    // `:21092-21096` — `flag5 = AI_GlobalFiringDistanceCheck(Center,
     // player.Center)`; the Goblin Sorcerer (29) is always in range.
     let mut flag5 = global_firing_distance_check(npc.center(), player.center());
     if npc.kind == NpcKind::GoblinSorcerer {
         flag5 = true;
     }
-    // `:21011-21050` — the 283/284, 172, 533, 281/282 trigger arms, in the
-    // C#'s if-else order. W4-d38 ports the dungeon-caster arms (281-286);
-    // the Rune Wizard (172) stays deferred (no kind).
-    // the Rune Wizard (172) is W4-g5's (ported just below), no longer deferred.
+    // `:21097-21160` — the 283/284, 172, 533, 281/282, else trigger arms, in
+    // the C#'s if-else order. W4-d38 ports the dungeon-caster arms (281-286);
+    // the Rune Wizard (172), 533 and the else group are ported (W4-g5).
     if npc.kind == NpcKind::Necromancer || npc.kind == NpcKind::NecromancerArmored {
-        // `:21011-21022` — the five 50-spaced triggers wind the 30-tick
+        // `:21097-21108` — the five 50-spaced triggers wind the 30-tick
         // windup; the 450 counter jumps to 700 (the teleport feeds 650).
         if flag5
             && (npc.ai[0] == 100.0
@@ -693,10 +692,10 @@ pub fn ai_style_8_step(
             npc.ai[0] = 700.0;
         }
     } else if npc.kind == NpcKind::RuneWizard {
-        // `:21011-21050` — the 283/284, 172, 533, 281/282 trigger arms. The
+        // `:21097-21160` — the 283/284, 172, 533, 281/282 trigger arms. The
         // Djinn's and the Rune Wizard's are ported; the dungeon casters
         // (281-286) are the d38 branch's claim.
-        // `:21023-21030` — the six 75-spaced triggers wind the 30-tick
+        // `:21109-21116` — the six 75-spaced triggers wind the 30-tick
         // windup (W4-g5).
         if flag5
             && (npc.ai[0] == 75.0
@@ -710,13 +709,13 @@ pub fn ai_style_8_step(
             npc.net_update = true;
         }
     } else if npc.kind == NpcKind::DesertDjinn {
-        // `:21031-21038` — the single 180 trigger winds the 181-tick volley.
+        // `:21117-21124` — the single 180 trigger winds the 181-tick volley.
         if flag5 && npc.ai[0] == 180.0 {
             npc.ai[1] = 181.0;
             npc.net_update = true;
         }
     } else if npc.kind == NpcKind::RaggedCaster || npc.kind == NpcKind::RaggedCasterOpenCoat {
-        // `:21039-21050` — the nine triggers (three triplets) wind the
+        // `:21125-21136` — the nine triggers (three triplets) wind the
         // 30-tick windup; the 540 counter jumps to 700.
         if flag5
             && (npc.ai[0] == 100.0
@@ -736,7 +735,7 @@ pub fn ai_style_8_step(
             npc.ai[0] = 700.0;
         }
     } else {
-        // `:21051-21074` — the else group. `:21053-21060`'s getGoodWorld
+        // `:21137-21160` — the else group. `:21139-21146`'s getGoodWorld
         // Fire-Imp-vs-WoF stall needs `NPC.AnyNPCs(113)`; the port's WoF
         // presence mirror (`world.wof_present`) stands for it.
         if npc.kind == NpcKind::FireImp
@@ -748,7 +747,7 @@ pub fn ai_style_8_step(
                 npc.ai[0] -= 1.0;
             }
         }
-        // `:21061-21068` — the red-hat double-step: a second `++` with
+        // `:21147-21154` — the red-hat double-step: a second `++` with
         // the odd rollback. An even counter advances +2 per tick (the
         // red-hat casters fire twice as fast); an odd one lands on the
         // next even value (+1).
@@ -758,34 +757,34 @@ pub fn ai_style_8_step(
                 npc.ai[0] -= 1.0;
             }
         }
-        // `:21069-21073` — the standard 100/200/300 triggers.
+        // `:21155-21159` — the standard 100/200/300 triggers.
         if flag5 && (npc.ai[0] == 100.0 || npc.ai[0] == 200.0 || npc.ai[0] == 300.0) {
             npc.ai[1] = 30.0;
             npc.net_update = true;
         }
     }
-    // `:21075-21078` — the 285/286 early wrap (W4-d38): past 400 the
+    // `:21161-21164` — the 285/286 early wrap (W4-d38): past 400 the
     // counter jumps to 650 (the diabolist teleports sooner).
     if (npc.kind == NpcKind::DiabolistRed || npc.kind == NpcKind::DiabolistWhite)
         && npc.ai[0] > 400.0
     {
         npc.ai[0] = 650.0;
     }
-    // `:21079-21082` — the Djinn's 360 wrap feeds the 650 block below.
+    // `:21165-21168` — the Djinn's 360 wrap feeds the 650 block below.
     if npc.kind == NpcKind::DesertDjinn && npc.ai[0] >= 360.0 {
         npc.ai[0] = 650.0;
     }
-    // `:21083-21112` — the teleport attempt (single-player: netMode != 1).
+    // `:21169-21198` — the teleport attempt (single-player: netMode != 1).
     if npc.ai[0] >= 650.0 {
         npc.ai[0] = 1.0;
-        // `:21086-21087` — `(int)player.Center.X / 16` (truncate first).
+        // `:21172-21173` — `(int)player.Center.X / 16` (truncate first).
         let (pcx, pcy) = player.center();
         let target_tile = (pcx as i32 / 16, pcy as i32 / 16);
-        // `:21089-21093` — num88 = 20, the Fire Imp 5. It is ONLY the
-        // post-teleport windup (`ai[1] = num88`, `:21101`).
+        // `:21175-21179` — num91 = 20, the Fire Imp 5. It is ONLY the
+        // post-teleport windup (`ai[1] = num91`, `:21187`).
         let num88 = if npc.kind == NpcKind::FireImp { 5 } else { 20 };
-        // `:21094` — the 693 near-books attempt runs FIRST (W4-g5); the
-        // shared attempt is the fallback (`:21095-21097`).
+        // `:21180` — the 693 near-books attempt runs FIRST (W4-g5); the
+        // shared attempt is the fallback (`:21181-21184`).
         let mut found = None;
         if npc.kind == NpcKind::LibrarianSkeleton {
             found = attempt_find_teleport_spot_near_books(
@@ -825,40 +824,40 @@ pub fn ai_style_8_step(
             npc.local_ai[3] = 0.0;
         }
     }
-    // `:21113-21278` — the windup countdown and the shoot.
+    // `:21199-21370` — the windup countdown and the shoot.
     let mut shot = None;
     if npc.ai[1] > 0.0 {
         let num89 = 25.0f32;
         npc.ai[1] -= 1.0;
         if npc.kind == NpcKind::DesertDjinn {
-            // `:21117-21162` — the curse volley on the %30 ticks below the
+            // `:21203-21249` — the curse volley on the %30 ticks below the
             // 5th (ai[1] = 120/90/60/30/0 AFTER the decrement). W4-g5
             // draw-parity: the wholesale S1-E-5 skip is retired — the
-            // window's Item8 plays FIRST (`:21121`, even when the search
+            // window's Item8 plays FIRST (`:21207`, even when the search
             // is gated off), then the ≤50-iteration tile search consumes
-            // its X-then-Y pairs (`:21140-21141`) and the accepted tile
-            // queues the 596 curse (`:21155`, the sim drains
+            // its X-then-Y pairs (`:21226-21227`) and the accepted tile
+            // queues the 596 curse (`:21241`, the sim drains
             // `wants_djinn_curse` — damage 0, knockback 1, ai0 = target).
-            // `:21119` — the %30 window below the 5th (ai[1] =
+            // `:21205` — the %30 window below the 5th (ai[1] =
             // 120/90/60/30/0 AFTER the decrement). W4-g5 draw-parity:
             // the search consumes its X-then-Y pairs; the accepted tile
-            // queues the 596 curse (`:21155`). The search helper is the
+            // queues the 596 curse (`:21241`). The search helper is the
             // one shared copy (`npc_ai_caster`).
             if npc.ai[1] % 30.0 == 0.0 && npc.ai[1] / 30.0 < 5.0 {
-                // `:21121` — the Item8 puff plays BEFORE the netMode gate
+                // `:21207` — the Item8 puff plays BEFORE the netMode gate
                 // (every qualifying tick, even a client's).
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
                     cue: crate::npc::NpcSoundCue::Item8,
                     x: npc.x,
                     y: npc.y,
                 });
-                // `:21122` — single-player/host only (the port's fold).
+                // `:21208` — single-player/host only (the port's fold).
                 let (scx, scy) = npc.center();
                 let (pcx, pcy) = player.center();
-                // `:21133-21136` — the >2000-px gate draws NOTHING.
+                // `:21219-21222` — the >2000-px gate draws NOTHING.
                 let (dx, dy) = (pcx - scx, pcy - scy);
                 if (dx * dx + dy * dy).sqrt() <= 2000.0 {
-                    // `:21137-21160` — the shared search (one copy, the
+                    // `:21223-21246` — the shared search (one copy, the
                     // faithful re-port's helper).
                     if let Some((x, y)) = crate::npc_ai_caster::djinn_curse_search(
                         world,
@@ -866,7 +865,7 @@ pub fn ai_style_8_step(
                         (scx, scy),
                         (pcx, pcy),
                     ) {
-                        // `:21155` — the 596 curse at the tile centre:
+                        // `:21241` — the 596 curse at the tile centre:
                         // damage 0, knockback 1, ai0 = this.target (the
                         // homing tail's player index). The request rides
                         // the ai-payload lane (the drain spawns it with
@@ -886,11 +885,11 @@ pub fn ai_style_8_step(
                 }
             }
         } else if npc.kind == NpcKind::FireImp {
-            // `:21164-21173` — the imp spawns the Burning Sphere 25 at
+            // `:21250-21260` — the imp spawns the Burning Sphere 25 at
             // ai[1] == 10, at `(int)pos.X + width/2 + direction*8,
             // (int)pos.Y + 20` (the int truncation is the call site's).
             if npc.ai[1] == 10.0 {
-                // S1-E-21g — `NPC.cs:21168`: the imp's own cast puff
+                // S1-E-21g — `NPC.cs:21254`: the imp's own cast puff
                 // (Item8 BEFORE the spawn, the C#'s order).
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
                     cue: crate::npc::NpcSoundCue::Item8,
@@ -906,9 +905,10 @@ pub fn ai_style_8_step(
                 });
             }
         } else if npc.ai[1] == num89 {
-            // `:21175-21277` — the standard shoot tick. W4-d38 ports the
-            // 281-286 projectile arm (`:21177-21227`); the 693/172 arms stay
-            // deferred with their kinds.
+            // `:21261-21369` — the standard shoot tick. W4-d38 ports the
+            // 281-286 projectile arm (`:21263-21314`); the 693 book shot
+            // (`:21335-21350`) and the 172 shadow beam (`:21351-21366`) are
+            // ported below (W4-g5).
             if matches!(
                 npc.kind,
                 NpcKind::RaggedCaster
@@ -918,24 +918,24 @@ pub fn ai_style_8_step(
                     | NpcKind::DiabolistRed
                     | NpcKind::DiabolistWhite
             ) {
-                // `:21177-21227` — the hardmode dungeon skeleton shot. NO
+                // `:21263-21314` — the hardmode dungeon skeleton shot. NO
                 // Item8 puff (the C#'s 281-286 branch sits before the
                 // `type != 172` play). The spawn is the body's top-centre
-                // (`position.X + width*0.5, position.Y`, `:21190`).
+                // (`position.X + width*0.5, position.Y`, `:21276`).
                 let (w, _) = npc.size();
                 let sx = npc.x + w * 0.5;
                 let sy = npc.y;
                 let (pcx, pcy) = player.center();
                 let mut ax = pcx - sx;
                 let mut ay = pcy - sy;
-                // `:21181-21189` — the speed: 6 default, 8 the diabolists,
+                // `:21267-21275` — the speed: 6 default, 8 the diabolists,
                 // 4 the ragged casters.
                 let speed = match npc.kind {
                     NpcKind::DiabolistRed | NpcKind::DiabolistWhite => 8.0,
                     NpcKind::RaggedCaster | NpcKind::RaggedCasterOpenCoat => 4.0,
                     _ => 6.0,
                 };
-                // `:21193-21199` — the necromancers jitter ±30 and lead the
+                // `:21279-21285` — the necromancers jitter ±30 and lead the
                 // player's velocity ×10 (two Next(-30,31) draws, X then Y).
                 if npc.kind == NpcKind::Necromancer || npc.kind == NpcKind::NecromancerArmored {
                     ax += rng.next_range(-30, 31) as f32;
@@ -946,7 +946,7 @@ pub fn ai_style_8_step(
                 let inv = speed / (ax * ax + ay * ay).sqrt();
                 ax *= inv;
                 ay *= inv;
-                // `:21203-21214` — the projectile + the NORMAL damage: 290/30
+                // `:21290-21301` — the projectile + the NORMAL damage: 290/30
                 // default, 291/40 the diabolists, 293/40 the ragged casters.
                 let (proj, dmg) = match npc.kind {
                     NpcKind::DiabolistRed | NpcKind::DiabolistWhite => (291u16, 40),
@@ -963,7 +963,7 @@ pub fn ai_style_8_step(
                 // Classic keeps the normal damage.
                 let t = (npc.difficulty - 1.0).clamp(0.0, 1.0); // Classic 1 → Expert 2
                 let dmg = (dmg as f32 + (dmg as f32 * 0.8 - dmg as f32) * t) as i32;
-                // `:21217-21224` — the diabolist's 291 carries the player's
+                // `:21304-21311` — the diabolist's 291 carries the player's
                 // centre in ai0/ai1 (the homing target); the others fire
                 // plain. Both ride the HardmodeDungeonSkeletonShot modifier.
                 if proj == 291 {

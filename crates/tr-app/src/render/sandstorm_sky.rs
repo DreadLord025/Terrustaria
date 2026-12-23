@@ -91,6 +91,13 @@ impl SandstormSky {
         self.active
     }
 
+    /// `_opacity` (`:18`) — test observer for the `_activeSkies` membership
+    /// rule (`c1866`/`c1867`/`c1869`).
+    #[cfg(test)]
+    pub(crate) fn opacity(&self) -> f32 {
+        self.opacity
+    }
+
     /// `Update` (`:24-47`), ONE manager iteration: `dt` is
     /// `gameTime.ElapsedGameTime.TotalSeconds`. The leaving arm fades out
     /// and deactivates below zero; the entering arm fades in capped at 1.

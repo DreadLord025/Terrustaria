@@ -738,6 +738,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 // gate; `DrawCapture` never resets it.
                 background_enabled: self.cw.background_enabled,
                 world_surface: self.cw.world.world_surface,
+                ocean_line: std::cell::Cell::new((0.0, 0.0)),
             };
             let mut amb_last = f32::INFINITY;
             // `Main.worldSurface * 16` — the same surface pixel line the
@@ -1040,7 +1041,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Wall);
         if let Some(ents) = self.entities.as_ref() {
             crate::app::capture_entities::draw_capture_mid_entities(
-                gpu, renderer, &self.cw, ents, camera, screen, &fb, capture_entities,
+                gpu, renderer, &mut self.cw, ents, camera, screen, &fb, capture_entities,
             );
         }
         composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile2);
