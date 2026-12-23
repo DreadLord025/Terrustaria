@@ -343,6 +343,10 @@ impl App {
     /// call site is guarded by `!worldgen_debug_open`, so it is open-only.
     pub(crate) fn worldgen_debug_toggle(&mut self) {
         self.worldgen_debug_open = !self.worldgen_debug_open;
+        // `UIWorldGenDebug.Open()` builds a fresh `new UIWorldGenDebug()`
+        // (`UIWorldGenDebug.cs:851`): `searchText` starts null (`:739`), so
+        // the search bar is empty and every pass shows (c23651/c23652).
+        self.worldgen_debug_search.clear();
     }
 
     pub(crate) fn world_load_queue_abort(&mut self) {
@@ -407,6 +411,7 @@ impl App {
             // so the reopened select carries no stale F5 overlay
             // (a11-wgd-01-6).
             self.worldgen_debug_open = false;
+            self.worldgen_debug_search.clear();
             self.world_gen_job = None;
             self.audio.play_menu("Menu_Open");
             self.front_backup = None;

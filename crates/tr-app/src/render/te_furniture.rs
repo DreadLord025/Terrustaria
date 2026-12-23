@@ -375,25 +375,16 @@ pub(crate) fn item_get_alpha(
 /// shirt/pants/hair/skin at `SetDefaults` time), as C# copies them into
 /// `item.color` (`Item.cs:4008/4014/4020/34619/34843/35638`).
 pub(crate) fn te_item_color(kind: u16, pc: crate::ui::PlayerColors) -> [u8; 4] {
-    match kind {
-        22 => [160, 145, 130, 110],
-        23 => [0, 80, 255, 100],
-        65 => [150, 150, 150, 0],
-        319 => [123, 167, 163, 255],
-        // `:4164/4204/9438/23336/24285/33220` — `(255,255,255,0)`, NOT
-        // `Color.Transparent` (that is `(0,0,0,0)`): the second pass adds the
-        // alpha-0 env-light copy of the icon.
-        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
-        // The dynamic `Main.player[Main.myPlayer]` arms: familiar clothes 269
-        // (shirt, `Item.cs:4008`), 270 (pants, `:4014`), 271 (hair, `:4020`);
-        // the three beards 5104-5106 (hair, `:34619`); the two hairstyles
-        // 5136/5305 (skin, `:34843`/`:35638`). All are non-transparent, so
-        // the `item.color` second pass fires like the C#.
-        269 => pc.shirt,
-        270 => pc.pants,
-        271 | 5104..=5106 => pc.hair,
-        5136 | 5305 => pc.skin,
-        _ => [0; 4],
+    if let Some(color) = crate::registry::get(kind).and_then(|d| d.color) {
+        return color;
+    }
+    use crate::itemdata::PlayerColorSource::{Hair, Pants, Shirt, Skin};
+    match crate::itemdata::player_color_source(kind) {
+        Some(Shirt) => pc.shirt,
+        Some(Pants) => pc.pants,
+        Some(Hair) => pc.hair,
+        Some(Skin) => pc.skin,
+        None => [0; 4],
     }
 }
 

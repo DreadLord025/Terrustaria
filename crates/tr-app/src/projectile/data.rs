@@ -1272,7 +1272,7 @@ pub const LEAF_BLOWER: u16 = 206;
 
 /// The Lunar Flare's shot (645, `ProjectileID.LunarFlare`,
 /// `ProjectileID.cs:1742`) — the moon-lord drop spell
-/// (`Projectile.cs:6953-6965`: 10x10, aiStyle 1, magic, tileCollide false,
+/// (`Projectile.cs:6995-7007`: 10x10, aiStyle 1, magic, tileCollide false,
 /// extraUpdates 5, penetrate −1, the local-immunity −1 pair).
 /// NAME DEVIATION (recorded, S1-D-4 census): the constant was ported as
 /// `POISON_DART` citing `:6953-6966` as "the Blowgun's dart" — but the C#
@@ -2480,6 +2480,10 @@ pub const CHAINSAW_STARDUST: u16 = 610;
 /// `DefaultToDrillOrChainsaw` row. The port holds its channel the same way
 /// (the aiStyle-75 beam's full laser AI is a follow-up).
 pub const LASER_DRILL: u16 = 445;
+/// `ProjectileID.LaserMachinegun` (439) — the Laser Machinegun's holder,
+/// aiStyle 75 (`Projectile.cs:5127-5139`): 22x22, friendly, penetrate -1,
+/// tileCollide false, drawLayer 7, usesOwnerLight, magic, ignoreWater.
+pub const LASER_MACHINEGUN: u16 = 439;
 /// `ProjectileID.DirtGolfBall` (721) + the 14 dyed twins 739-752
 /// (`ProjectileID.cs:428`'s `IsAGolfBall` set) — aiStyle 149, 7x7,
 /// friendly, penetrate -1, tileCollide false, netImportant
@@ -3793,23 +3797,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:5794-5806` — the Butcher's Chainsaw hit-shard
-            // (504, spawned by the 509 volley at `:13146-13158`): 10x10,
-            // aiStyle 2, `penetrate = 2`, `alpha = 255`, the id-static
-            // immunity (10-tick cooldown). `melee = true` rides the census
-            // list in `set_defaults_melee` (`:5794-5800`).
-            504 => (
-                10.0,
-                10.0,
-                2,
-                2,
-                TIME_LEFT_DEFAULT,
-                0,
-                true,
-                false,
-                false,
-                (false, -2, true, 10, 255, 1.0),
-            ),
             // S1-P-i28 — the thrown-consumable family's missing rows.
             // `Projectile.cs:1366-1374` — the poisoned knife (54): 12x12,
             // aiStyle 2, `penetrate = 2` (the throwing knife's box).
@@ -4135,6 +4122,22 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 true,
                 (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:5127-5139` — the Laser Machinegun's 439 holder
+            // (aiStyle 75): 22x22, friendly, penetrate -1, tileCollide false;
+            // drawLayer 7 / usesOwnerLight / magic / ignoreWater ride the
+            // kind-derived overlays below.
+            LASER_MACHINEGUN => (
+                22.0,
+                22.0,
+                75,
+                -1,
+                TIME_LEFT_DEFAULT,
+                0,
+                false,
+                false,
+                false,
+                RESET_STATE,
             ),
             // `Projectile.cs:5056-5063` — the Martian Turret's bolt (435):
             // 10x10, aiStyle 1, hostile, ignoreWater (the overlay below);

@@ -2842,6 +2842,109 @@ pub(crate) struct EnchantmentBurst {
     pub melee_enchant: u8,
 }
 
+/// `Main.player[owner]`'s enchantment-visual flags
+/// (`Projectile.cs:17333-17352`): the owner's own state, never another
+/// player's. Local owners snapshot the live `Player`; a remote owner derives
+/// them from the synced `PlayerNet` (buffs + equipped armor/accessories +
+/// mount).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EnchantOwnerFlags {
+    pub frost_burn: bool,
+    pub magma_stone: bool,
+    pub mount_active: bool,
+    pub mount_kind: i32,
+    pub melee_enchant: u8,
+    pub whip_range_multiplier: f32,
+    pub center: Option<(f32, f32)>,
+}
+
+impl Default for EnchantOwnerFlags {
+    fn default() -> Self {
+        Self {
+            frost_burn: false,
+            magma_stone: false,
+            mount_active: false,
+            mount_kind: 0,
+            melee_enchant: 0,
+            whip_range_multiplier: 1.0,
+            center: None,
+        }
+    }
+}
+
+impl EnchantOwnerFlags {
+    pub(crate) fn of_player(pl: &crate::player::Player) -> Self {
+        let (cx, cy) = pl.center();
+        Self {
+            frost_burn: pl.frost_burn,
+            magma_stone: pl.magma_stone,
+            mount_active: pl.mount.is_active(),
+            mount_kind: pl.mount.kind(),
+            melee_enchant: pl.melee_enchant,
+            whip_range_multiplier: pl.whip_range_multiplier,
+            center: Some((cx, cy)),
+        }
+    }
+
+    /// Derive the same flags from a remote peer's synced state (`Main.player
+    /// [owner]` on the host/client): Frost armor set (684/685/686), the
+    /// Magma Stone accessories (1322/1343/6178), the melee-imbue buffs
+    /// (71/73-79) and the mount type (`Player.mount.Type`).
+    pub(crate) fn of_net(peer: &crate::net::PlayerNet) -> Self {
+        const ARMOR_0: i16 = 59;
+        const LOADOUT_ARMOR_0: i16 = 900;
+        const LOADOUT_STRIDE: i16 = 30;
+        let equipped = |s: i16| -> i16 {
+            let worn = peer
+                .inventory
+                .get(&(ARMOR_0 + s))
+                .filter(|it| it.kind > 0 && it.stack > 0)
+                .map(|it| it.kind);
+            worn.or_else(|| {
+                (0..3i16).find_map(|i| {
+                    peer.inventory
+                        .get(&(LOADOUT_ARMOR_0 + i * LOADOUT_STRIDE + s))
+                        .filter(|it| it.favorited && it.kind > 0 && it.stack > 0)
+                        .map(|it| it.kind)
+                })
+            })
+            .unwrap_or(0)
+        };
+        let (head, body, legs) = (equipped(0), equipped(1), equipped(2));
+        let frost_burn = head == 684 && body == 685 && legs == 686;
+        let magma_stone = (3i16..10).any(|s| matches!(equipped(s), 1322 | 1343 | 6178));
+        let mut melee_enchant = 0u8;
+        for b in &peer.buffs {
+            if !peer.has_live_buff(*b) {
+                continue;
+            }
+            let e = match *b {
+                71 => 1,
+                73 => 2,
+                74 => 3,
+                75 => 4,
+                76 => 5,
+                77 => 6,
+                78 => 7,
+                79 => 8,
+                _ => continue,
+            };
+            melee_enchant = e;
+            break;
+        }
+        let (x, y, w, h) = peer.hitbox();
+        Self {
+            frost_burn,
+            magma_stone,
+            mount_active: peer.mount_type != 0,
+            mount_kind: peer.mount_type as i32,
+            melee_enchant,
+            whip_range_multiplier: 1.0,
+            center: Some((x as f32 + w as f32 * 0.5, y as f32 + h as f32 * 0.5)),
+        }
+    }
+}
+
 /// `UpdateEnchantmentVisuals` (`:17301-17329`) + the owner reads: build the
 /// emit box(es) and snapshot the flags. The aiStyle-190/191 ring arm
 /// (`:17310-17316`, W4-d53 batch 3 — d19 landed the 190 rows/machine)
@@ -2854,7 +2957,7 @@ pub(crate) struct EnchantmentBurst {
 /// exactly as the C# orders it. Returns one burst per emit call.
 pub(crate) fn enchantment_burst(
     p: &Projectile,
-    pl: &crate::player::Player,
+    flags: &EnchantOwnerFlags,
     owner_center: Option<(f32, f32)>,
 ) -> Vec<DustBurst> {
     let (w, h) = (p.w as i32, p.h as i32);
@@ -2899,7 +3002,7 @@ pub(crate) fn enchantment_burst(
                     rotation: p.rot,
                     arm_position: arm,
                     held_use_animation: p.whip_use_animation,
-                    whip_range_multiplier: pl.whip_range_multiplier,
+                    whip_range_multiplier: flags.whip_range_multiplier,
                     velocity_len: p.vel.length(),
                     get_actual_collision_points: false,
                 };
@@ -2932,21 +3035,40 @@ pub(crate) fn enchantment_burst(
                 hostile: p.hostile,
                 is_whip: tr_core::whip::is_whip(p.kind),
                 no_enchant: no_enchantments(p.kind),
-                frost_burn: pl.frost_burn,
-                magma_stone: pl.magma_stone,
-                mount_active: pl.mount.is_active(),
-                mount_kind: pl.mount.kind(),
-                melee_enchant: pl.melee_enchant,
+                frost_burn: flags.frost_burn,
+                magma_stone: flags.magma_stone,
+                mount_active: flags.mount_active,
+                mount_kind: flags.mount_kind,
+                melee_enchant: flags.melee_enchant,
             })
         })
         .collect()
+}
+
+/// Emit a pre-AI enchantment snapshot inline on the live pass
+/// (`Projectile.cs:16733-16736`): the C# `UpdateEnchantmentVisuals` draws on
+/// `Main.rand` BEFORE the minion block/AI, so the calls must not be deferred to
+/// the pass tail.
+pub(crate) fn emit_enchantment_live(
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
+    bursts: &[DustBurst],
+) {
+    for burst in bursts {
+        if let DustBurst::Enchantment(e) = burst {
+            enchantment_visuals(rng, dust, ctx, world, e, gore.as_deref_mut());
+        }
+    }
 }
 
 /// One `Dust.NewDust` on the caller's stream, returning the slot index (the
 /// sentinel included — the C# writes `Main.dust[6000]` on a refusal).
 #[allow(clippy::too_many_arguments)]
 fn nd(
-    rng: &mut UnifiedRandom,
+    rng: &mut dyn DropRng,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
@@ -2960,7 +3082,20 @@ fn nd(
     color: Color,
     scale: f32,
 ) -> usize {
-    dust.new_dust(rng, ctx, world, pos, w, h, ty, sx, sy, alpha, color, scale)
+    dust.new_dust(
+        &mut ProjDustRng(rng),
+        ctx,
+        world,
+        pos,
+        w,
+        h,
+        ty,
+        sx,
+        sy,
+        alpha,
+        color,
+        scale,
+    )
 }
 
 /// XNA `Color.Lerp` (`MonoGame Color.cs`): `MathHelper.Lerp` per channel
@@ -3365,12 +3500,12 @@ fn stationary_trail(
 /// dust chain, verbatim draw order. Every gate short-circuits exactly as the
 /// C# `&&` does (a failed leading condition draws NOTHING).
 fn enchantment_visuals(
-    rng: &mut UnifiedRandom,
+    rng: &mut dyn DropRng,
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
     e: &EnchantmentBurst,
-    gore: Option<&mut tr_core::gore::GorePool>,
+    mut gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:17334-17340` — the Frost set's frostBurn trail (melee/ranged,
     // friendly, !hostile, !noEnchantments): the `Next(2*(1+extraUpdates))`
@@ -3554,10 +3689,16 @@ fn enchantment_visuals(
             d.velocity.y += rng.next_range(-50, 51) as f32 * 0.05;
             d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
         }
-        if let Some(g) = gore {
+        if let Some(g) = gore.as_deref_mut() {
             // `:17463-17472` — the live pool path: the gore fn owns the
             // `Next(40)` gate + type + kicks + post-writes.
-            crate::projectile_gore_a::enchant_seven_gore(e.origin, e.vel, g, rng, world);
+            crate::projectile_gore_a::enchant_seven_gore(
+                e.origin,
+                e.vel,
+                g,
+                &mut *rng,
+                world,
+            );
         } else if rng.next_max(40) == 0 {
             // `Gore.NewGore(Type: Next(276,283), Position, Velocity: vector)`
             // — the type-argument draw, then the NewGore-internal velocity
@@ -4274,11 +4415,12 @@ mod d53_tests {
         assert!(!no_enchantment_visuals(2) && !no_enchantments(2));
     }
 
-    /// W4-d53 — the queue half: a pool tick of a FireArrow (2) with a linked
-    /// player queues BOTH the PRE-AI enchantment snapshot and the post-move
-    /// arrow-trail burst; the `npcProj` gate (`Projectile.cs:17303-17306`)
-    /// suppresses the enchantment lane on an NPC-fired shot while the arrow
-    /// trail still fires.
+    /// W4-d53 — the inline/queue split: a pool tick of a FireArrow (2) with a
+    /// linked player emits the PRE-AI enchantment visuals inline (the
+    /// `Projectile.cs:16700-16703` site, before the minion block/AI) and still
+    /// queues the post-move arrow-trail burst; the `npcProj` gate
+    /// (`Projectile.cs:17303-17306`) suppresses the enchantment lane on an
+    /// NPC-fired shot while the arrow trail still fires.
     #[test]
     fn w4_d53_the_tick_queues_the_bursts() {
         use crate::projectile::{FlailInputs, ProjectilePool, YoyoInputs};
@@ -4295,9 +4437,11 @@ mod d53_tests {
             YoyoInputs::default(), FlailInputs::default(), &mut rng, 0, false,
         );
         let bursts = pool.drain_dust_bursts();
-        let ench = bursts.iter().filter(|b| matches!(b, DustBurst::Enchantment(_))).count();
+        assert!(
+            !bursts.iter().any(|b| matches!(b, DustBurst::Enchantment(_))),
+            "the PRE-AI enchantment visuals emit inline, not at the pass tail"
+        );
         let trail = bursts.iter().filter(|b| matches!(b, DustBurst::ArrowTrail { .. })).count();
-        assert!(ench >= 1, "the PRE-AI enchantment snapshot queued");
         assert!(trail >= 1, "the post-move arrow trail queued");
         // The npcProj gate: an NPC-fired shot still queues its trail, but the
         // enchantment lane is suppressed even with a live player linked (the
@@ -4509,7 +4653,7 @@ mod d53_tests {
         let mut pool = ProjectilePool::new();
         pool.spawn_with_data_owned(580, 0, 60.0 * 16.0, 100.0 * 16.0, 0.0, 0.0, 10, 0.0, 0.0, 0.0);
         let p = &pool.slots()[0];
-        let bursts = enchantment_burst(p, &pl, None);
+        let bursts = enchantment_burst(p, &EnchantOwnerFlags::of_player(&pl), None);
         assert_eq!(bursts.len(), 1, "a non-190/191 kind emits the single plain box");
         match &bursts[0] {
             DustBurst::Enchantment(e) => {
@@ -4540,7 +4684,7 @@ mod d53_tests {
                 Some(ai_style),
                 "kind {kind} row aiStyle"
             );
-            let bursts = enchantment_burst(&p, &pl, None);
+            let bursts = enchantment_burst(&p, &EnchantOwnerFlags::of_player(&pl), None);
             assert_eq!(
                 bursts.len(),
                 2,

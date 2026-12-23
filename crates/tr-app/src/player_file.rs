@@ -5229,8 +5229,8 @@ mod tests {
         // and the load re-rolls on the accessory table (62..80, or 0 via the
         // 1/4 `Next(4)` arm, `:538-568`) — never the 81 that was saved
         // (c13892-c13899).
-        let rolled = read.loadouts[2].armor[3].1;
-        assert_eq!((read.loadouts[2].armor[3].0, read.loadouts[2].armor[3].2), (908, true));
+        let rolled = read.loadouts[2].armor[3].2;
+        assert_eq!((read.loadouts[2].armor[3].0, read.loadouts[2].armor[3].3), (908, true));
         assert!(
             rolled == 0 || (62..=80).contains(&rolled),
             "the rejected 81 re-rolls on the accessory table, got {rolled}"

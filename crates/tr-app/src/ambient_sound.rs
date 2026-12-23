@@ -1047,6 +1047,19 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | VortexHunter
             | VortexAlien
             | VortexHeadcrab
+            // Audit 4 p01517 c8129 — the pirate/martian shooters
+            // (`update_martian_shooter`) now run the shared `:58014` chase gate,
+            // so their `ai[3]` idle counter must tick pre-AI (`:57797-57826`;
+            // 206/214/215/216/381/382/520 are all in the `:57776-57790` flag10
+            // switch and freeze while `ai[2] > 0`). None is in the
+            // `:58018-58042` moan lists, so the moan emitter stays draw-free.
+            | IcyMerman
+            | PirateArcher
+            | PirateCorsair
+            | PirateCaptain
+            | BrainScrambler
+            | RayGunner
+            | MartianWalker
     )
 }
 

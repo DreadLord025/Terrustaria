@@ -927,17 +927,16 @@ fn color_bytes(c: [f32; 4]) -> [u8; 4] {
 ///
 /// `[0, 0, 0, 0]` is `Color.Transparent` (skip; do not use `Option::is_some`).
 pub(super) fn item_color(kind: u16, pc: super::PlayerColors) -> [u8; 4] {
-    match kind {
-        22 => [160, 145, 130, 110],
-        23 => [0, 80, 255, 100],
-        65 => [150, 150, 150, 0],
-        319 => [123, 167, 163, 255],
-        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
-        269 => pc.shirt,
-        270 => pc.pants,
-        271 | 5104..=5106 => pc.hair,
-        5136 | 5305 => pc.skin,
-        _ => [0, 0, 0, 0],
+    if let Some(color) = crate::registry::get(kind).and_then(|d| d.color) {
+        return color;
+    }
+    use crate::itemdata::PlayerColorSource::{Hair, Pants, Shirt, Skin};
+    match crate::itemdata::player_color_source(kind) {
+        Some(Shirt) => pc.shirt,
+        Some(Pants) => pc.pants,
+        Some(Hair) => pc.hair,
+        Some(Skin) => pc.skin,
+        None => [0, 0, 0, 0],
     }
 }
 

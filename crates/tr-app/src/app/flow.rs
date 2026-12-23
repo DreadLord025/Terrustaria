@@ -262,6 +262,13 @@ pub(crate) enum KeyboardTail {
     /// pair, plus the static `_lastSearch` latch
     /// (`UIDebugLoadoutsList.cs:94`).
     DebugLoadoutSearch,
+    /// `UIWorldGenDebug`'s pass-list search bar (`UIWorldGenDebug.cs:1026-
+    /// 1042`): `SubmitVirtualText` (`UIWrappedSearchBar.cs:185-189`) trims the
+    /// text into `searchText` and `SetState(this)` returns to the loading
+    /// screen with the overlay still open (`back: Some(WorldLoad)`); cancel
+    /// returns with the query unchanged. The F5 overlay line hides the rows
+    /// `MatchesSearch` rejects (`:1370-1410`).
+    WorldGenDebugSearch,
     /// W4-d84 row 4's world import (`UIWorkshopImportWorldListItem.cs:
     /// 102-121`): submit runs `OnFinishedSettingName` — without
     /// `SocialAPI.Workshop` the import is a no-op and the keyboard stays
@@ -914,6 +921,11 @@ pub(crate) struct FrontDraw<'a> {
     /// `UIWorldGenDebug.IsActive` (`App.worldgen_debug_open`) — the F5 debug
     /// pass-list overlay draws over the loading screen while true.
     pub(crate) worldgen_debug_open: bool,
+    /// `UIWorldGenDebug.searchText` (`App.worldgen_debug_search`) — the live
+    /// pass-list search query: the `UIWrappedSearchBar` contents and the
+    /// `UpdateFilter`/`MatchesSearch` filter (UIWorldGenDebug.cs:739,
+    /// :1037-1042, :1370-1410; c23651/c23652).
+    pub(crate) worldgen_debug_search: &'a str,
     /// `App.front_hint` — `Main.statusText`'s port. The pack-selection draw
     /// feeds it the hovered button's `DisplayMouseTextIfHovered` key
     /// (`UIResourcePackSelectionMenu.cs:503-535`), which the C# shows on
@@ -1381,6 +1393,7 @@ impl FrontScreenBehaviours for FrontScreen {
                             d.lookups,
                             d.screen,
                             feed,
+                            d.worldgen_debug_search,
                             d.scroll,
                             d.mouse,
                             d.shift_pressed,
@@ -2435,8 +2448,42 @@ impl FrontScreenBehaviours for FrontScreen {
             }
             // `UIWorldLoad` has no click handlers (`UIWorldLoad.cs` — no
             // `Click_*`); the abort rides the Inventory trigger in Update
-            // (`:54-58`), the port's key path below.
-            FrontScreen::WorldLoad(_) => None,
+            // (`:54-58`), the port's key path below. The F5 overlay's
+            // `UIWorldGenDebug` search bar keeps its click subscriptions
+            // (`UIWorldGenDebug.cs:1026-1042`, `UIWrappedSearchBar.cs:223-238`):
+            // a box click opens the text input (`Click_SearchArea` ->
+            // `ToggleTakingText` -> `OpenVirtualKeyboardWhenNeeded`, the port's
+            // virtual keyboard), the cancel cross clears the query with sound
+            // 11 (or ticks 12 when `HasContents` is false).
+            FrontScreen::WorldLoad(_) => {
+                if app.worldgen_debug_open {
+                    match ui::worldgen_debug::click_at(screen, mouse) {
+                        ui::worldgen_debug::SearchClick::Search => {
+                            app.open_keyboard_with_tail(
+                                ui::keyboard::Request {
+                                    label: crate::lang::text("UI.PlayerNameSlot"),
+                                    initial: app.worldgen_debug_search.clone(),
+                                    allow_empty: true,
+                                    max_length: 50,
+                                    context: ui::keyboard::Context::Text,
+                                },
+                                Some(self.clone()),
+                                KeyboardTail::WorldGenDebugSearch,
+                            );
+                        }
+                        ui::worldgen_debug::SearchClick::Cancel => {
+                            if app.worldgen_debug_search.trim().is_empty() {
+                                app.audio.play_menu("Menu_Tick"); // sound 12 (`:163`)
+                            } else {
+                                app.worldgen_debug_search.clear();
+                                app.audio.play_menu("Menu_Close"); // sound 11 (`:159`)
+                            }
+                        }
+                        ui::worldgen_debug::SearchClick::None => {}
+                    }
+                }
+                None
+            }
             // `UIReportsPage`'s one handler: the Back panel
             // (`GoBackClick`, `:210-215`). The log rows are read-only.
             FrontScreen::Reports(_) => {
@@ -3552,9 +3599,14 @@ impl App {
                 let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
                 // c1192/c1193/c1194: the drawn list is `pass_rows(feed)` (one
                 // row per `Controller.Passes` entry, `UIWorldGenDebug.cs:1055-
-                // 1065`), not the executed steps (port-only + split steps).
+                // 1065`), not the executed steps (port-only + split steps);
+                // c23651/c23652: `UpdateFilter` (`:1379-1410`) narrows it to the
+                // `MatchesSearch` rows.
                 let content_h = ui::worldgen_debug::content_height(
-                    ui::worldgen_debug::pass_rows(&feed).len(),
+                    ui::worldgen_debug::visible_row_count(
+                        &feed,
+                        &self.worldgen_debug_search,
+                    ),
                 );
                 let mouse = self.front_pointer();
                 // The scrollbar is a later sibling of `GenPassList`
@@ -3706,7 +3758,10 @@ impl App {
                 let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
                 let mouse = self.front_pointer();
                 let content = ui::worldgen_debug::content_height(
-                    ui::worldgen_debug::pass_rows(&feed).len(),
+                    ui::worldgen_debug::visible_row_count(
+                        &feed,
+                        &self.worldgen_debug_search,
+                    ),
                 );
                 if crate::ui::in_rect(mouse, l.scrollbar) {
                     let handle = ui::panel::scrollbar_handle_at(
@@ -3839,7 +3894,10 @@ impl App {
                 let (sw, sh) = self.front_screen_size();
                 let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
                 let content = ui::worldgen_debug::content_height(
-                    ui::worldgen_debug::pass_rows(&feed).len(),
+                    ui::worldgen_debug::visible_row_count(
+                        &feed,
+                        &self.worldgen_debug_search,
+                    ),
                 );
                 self.front_scroll = ui::panel::scrollbar_drag_value(
                     l.scrollbar,
@@ -8124,6 +8182,7 @@ pub(crate) mod front_flow_tests {
             toggle_acc_hover: -1,
             house_banners: Vec::new(),
             worldgen_debug_open: false,
+            worldgen_debug_search: String::new(),
             keys: HashSet::new(),
             physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),

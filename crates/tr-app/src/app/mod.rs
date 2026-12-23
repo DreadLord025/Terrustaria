@@ -1630,6 +1630,13 @@ pub(crate) struct App {
     /// not a new FrontScreen variant (the d85 dev-screens co-lane owns the
     /// full screen; this wires the parked element halves to the live job).
     pub(crate) worldgen_debug_open: bool,
+    /// `UIWorldGenDebug.searchText` (`UIWorldGenDebug.cs:739`, written by
+    /// `searchBar.OnSearchContentsChanged`, `:1037-1040`) — the live pass-list
+    /// search query: the search bar's contents and the `UpdateFilter`
+    /// (`:1379-1410`) filter over `MatchesSearch` (`:1370-1377`). A fresh
+    /// `UIWorldGenDebug` starts with an empty query (`Open`/`Close`, `:847-
+    /// 872`), so the overlay toggles clear it.
+    pub(crate) worldgen_debug_search: String,
     pub(crate) keys: HashSet<KeyCode>,
     /// The raw physical key-down set (`Main.keyState`): unlike [`Self::keys`]
     /// it is NOT pruned by the chat's `WritingText` arm, so Alt+Enter still
@@ -6248,6 +6255,18 @@ impl App {
                 self.set_debug_loadouts_search(name);
                 self.front = None;
             }
+            // `UIWorldGenDebug`'s search bar: `SubmitVirtualText` trims the
+            // text into `searchText` (`UIWrappedSearchBar.cs:185-189`,
+            // `UIWorldGenDebug.cs:1037-1040`), then `GoBackFromVirtualKeyboard`
+            // restores the parked loading-screen overlay (`SetState(this)`).
+            KeyboardTail::WorldGenDebugSearch => {
+                self.worldgen_debug_search = name;
+                if let Some(back) = back {
+                    self.enter_front(back);
+                } else {
+                    self.front = None;
+                }
+            }
             // `OnFinishedSettingName` (`UIWorkshopImportWorldListItem.cs:
             // 107-114`): `SocialAPI.Workshop` is null, so the import never
             // runs and no state change happens — the keyboard stays open,
@@ -8953,6 +8972,7 @@ impl App {
             toggle_acc_hover: -1,
             house_banners: Vec::new(),
             worldgen_debug_open: false,
+            worldgen_debug_search: String::new(),
             keys: HashSet::new(),
             physical_keys: HashSet::new(),
             keybinds: crate::input_map::default_binds(),

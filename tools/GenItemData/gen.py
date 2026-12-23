@@ -337,6 +337,42 @@ def resolve_use_sound(rhs, ctx, src, line):
     return _SOUND_BY_NAME[name]
 
 
+PLAYER_COLOR_KEYS = {
+    "shirtColor": "Shirt",
+    "pantsColor": "Pants",
+    "hairColor": "Hair",
+    "skinColor": "Skin",
+}
+
+
+def resolve_item_color(rhs, ctx, src, line):
+    """`this.color = <rhs>` -> `[r, g, b, a]`, `None` (Color.Transparent) or a
+    player-colour source (`ctx.player_color`).
+
+    The only RHS forms in Item.cs (verified by a source scan): `new Color(r, g,
+    b, a)` (`:1600/1614/2028/4164/4204/4546/9438/23336/24285/33220`), `default`
+    (ResetStats `:41195`) and `Main.player[Main.myPlayer].{shirt,pants,hair,
+    skin}Color` (`:4008/4014/4020/34619/34843/35638`). Anything else fails loud.
+    """
+    rhs = rhs.strip()
+    if rhs == "default":
+        return None
+    m = re.fullmatch(r"new\s+Color\(\s*([^)]*)\)", rhs)
+    if m:
+        raw = [a.strip() for a in m.group(1).split(",") if a.strip()]
+        if len(raw) != 4 or not all(re.fullmatch(r"\d+", a) for a in raw):
+            fail(src, line, "unsupported Color ctor args: " + rhs)
+        ch = [int(a) for a in raw]
+        if any(not 0 <= v <= 255 for v in ch):
+            fail(src, line, "Color channel out of range: " + rhs)
+        return ch
+    m = re.fullmatch(r"Main\.player\[Main\.myPlayer\]\.(\w+)", rhs)
+    if m and m.group(1) in PLAYER_COLOR_KEYS:
+        ctx.player_color = PLAYER_COLOR_KEYS[m.group(1)]
+        return None
+    fail(src, line, "unhandled color RHS: " + rhs)
+
+
 def price_value(kind, args, src, line):
     """Port of `Item.sellPrice`/`Item.buyPrice` (Item.cs:41608-41616).
 
@@ -422,13 +458,12 @@ def parse_call_args(argstr):
 THIS_SKIP_FIELDS = {
     # field: reason (value not represented in ItemDef).
     #
-    # Only the XNA `Color` struct is still unprovisioned: its writes are
-    # `new Color(...)` / `Main.player[..].shirtColor`, which the scalar
-    # expression evaluator cannot represent. Every scalar field written by
-    # the parsed ranges is now a real `ItemDef` column (G3-1..G3-4, G3-10).
-    # `check_assignable` below makes the parser *fail loudly* on any
-    # `this.F =` write that is neither provisioned nor listed here (G3-5).
-    "color": "Microsoft.Xna.Framework.Color not provisioned",
+    # Empty since audit 4 c5922/c5923: `Item.color` is now the `ItemDef::color`
+    # column (`new Color(r, g, b, a)` / `default`, plus the generated
+    # `PLAYER_COLOR` table for the live player-colour rows). Every field
+    # written by the parsed ranges is a real `ItemDef` column (G3-1..G3-4,
+    # G3-10). `check_assignable` below still makes the parser *fail loudly* on
+    # any `this.F =` write that is neither provisioned nor listed here (G3-5).
 }
 
 SKIP_CALLS = {
@@ -1016,6 +1051,7 @@ class Ctx:
         self.material_written = False  # the case body assigned `material` itself
         self.write_log = []            # fields written, in order (variant check)
         self.seed_overrides = []       # (id, field, factor, line) from infectedSeed
+        self.player_color = None       # live player-colour source for Item.color, if any
 
     def env(self, type_value):
         return {"ids": self.ids, "prices": self.prices, "row": self.row,
@@ -1057,6 +1093,14 @@ def exec_stmts(stmts, ctx, type_value, src, casemap=None, in_switch=False):
                 # SOUND_STYLES index (or None), not an int expression.
                 ctx.row["UseSound"] = resolve_use_sound(rhs, ctx, src, line)
                 ctx.write_log.append("UseSound")
+                continue
+            if field == "color":
+                # `this.color = new Color(r, g, b, a)` / `= default` (ResetStats
+                # `Item.cs:41195`) / live player colour (`Main.player[...]`). The
+                # live colours are not constants: row color stays None and the id
+                # rides the emitted PLAYER_COLOR table.
+                ctx.row["color"] = resolve_item_color(rhs, ctx, src, line)
+                ctx.write_log.append("color")
                 continue
             # chained assignment `a = (b = RHS)`: the innermost field takes the
             # value first, then the outer ones (same value)
@@ -1922,6 +1966,7 @@ def stock_row():
         "legSlot": -1,
         "headSlot": -1,
         "potion": False,
+        "color": None,      # ResetStats Item.cs:41195 `color = default` (Color.Transparent)
         "consumable": False,
         "createTile": -1,
         "createWall": -1,
@@ -2110,6 +2155,7 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
     material_written = []
     redirects = []       # (mould id 1803-1807, key id 1533-1537), G3-8
     seed_overrides = []  # (id, field, factor, line) from Main.infectedSeed, G3-7
+    player_colors = []   # (id, PlayerColorSource variant) for the live colour rows
     epilogue = parsed["epilogue"]
     for item_id in range(ITEM_COUNT):
         ctx = Ctx(ids, prices, tables)
@@ -2146,8 +2192,12 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
                          "field %s of a Variant branch is written later for id %d"
                          % (field, item_id))
         # `name` rides on the row so redirect copies keep the source item's name
-        # and deprecated (TurnToAir) copies keep "None" (id 0's name)
-        ctx.row.setdefault("name", names[item_id])
+        # and deprecated (TurnToAir) copies keep "None" (id 0's name). A
+        # post-SetDefaults `type` re-point (226 -> 227, Item.cs:3747-3749) takes
+        # the target id's name: C# `Item.Name` is `Lang.GetItemNameValue(type)`.
+        ctx.row.setdefault("name", names[ctx.row.get("type", item_id)])
+        if ctx.player_color is not None:
+            player_colors.append((item_id, ctx.player_color))
         rows.append(ctx.row)
         all_variants.extend(ctx.variant_rows)
         deviations.extend(ctx.deviation_sites)
@@ -2160,7 +2210,7 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
     for item_id, (w, h) in parse_legacy_sizes().items():
         rows[item_id]["width"] = w
         rows[item_id]["height"] = h
-    return rows, all_variants, deviations, material_written, redirects, seed_overrides
+    return rows, all_variants, deviations, material_written, redirects, seed_overrides, player_colors
 
 
 # ---------------------------------------------------------------------------
@@ -2593,6 +2643,7 @@ def parse_dye_shader_ids():
 RUST_FIELDS = [
     ("id", "id", "id"),
     ("name", None, "name"),
+    ("color", "color", "color"),
     ("max_stack", "maxStack", "u32"),
     ("tile", "createTile", "option_pos"),
     ("place_style", "placeStyle", "i32"),
@@ -2758,6 +2809,15 @@ def emit_rows(rows, names, multi_flags):
             if kind == "class":
                 parts.append("class: %s" % derive_class(row, item_id, multi_flags))
                 continue
+            if kind == "color":
+                # `Item.color`: None = Color.Transparent (0,0,0,0); else
+                # Some([r, g, b, a]).
+                v = row[key]
+                parts.append("%s: %s" % (
+                    rust,
+                    "None" if v is None else "Some([%d, %d, %d, %d])" % tuple(v),
+                ))
+                continue
             if kind == "option_pos" or kind == "option_pos1":
                 v = row[key]
                 # createTile/createWall: < 0 = none; shoot: <= 0 = none
@@ -2813,6 +2873,14 @@ pub struct ItemDef {
     /// field is only the fallback when that lookup misses. The raw identifier
     /// lives in [`NAMES`]/`ID/ItemID.cs`.
     pub name: &'static str,
+    /// `Item.color` (`Item.cs:1600` Iron Bar, `:1614` Gel, `:2028` Starfury,
+    /// `:4164/4204/9438/23336/24285/33220` the `[255,255,255,0]` rows, `:4546`
+    /// `[123,167,163,255]`): `Some([r, g, b, a])` for the static `new Color(r, g,
+    /// b, a)` rows, `None` for `Color.Transparent` `(0,0,0,0)` — the `ResetStats`
+    /// reset (`color = default`, `Item.cs:41195`). The rows that copy a live
+    /// `Main.player[Main.myPlayer]` colour (`:4008/4014/4020/34619/34843/35638`)
+    /// are `None` here and listed in [`PLAYER_COLOR`].
+    pub color: Option<[u8; 4]>,
     /// `Item.maxStack` (`Item.cs:156`, stock `CommonMaxStack`: `:82`/`:41207`).
     pub max_stack: u32,
     /// `Item.createTile` (`Item.cs:166`, stock −1: `:41199`); `Some(tile id)` when the item places one.
@@ -3269,6 +3337,41 @@ def emit_redirects(redirects):
     return "\n".join(lines)
 
 
+def emit_player_color(player_colors):
+    """`Item.color` rows that copy a live `Main.player[Main.myPlayer]` colour
+    (`Item.cs:4008/4014/4020/34619/34843/35638`): the source slot."""
+    lines = []
+    lines.append("/// The `Main.player[Main.myPlayer]` colour source for the `Item.color`")
+    lines.append("/// rows that copy a live player colour at `SetDefaults` time")
+    lines.append("/// (`Item.cs:4008` shirt → 269, `:4014` pants → 270, `:4020` hair → 271,")
+    lines.append("/// `:34619` hair → 5104-5106, `:34843`/`:35638` skin → 5136/5305). Those")
+    lines.append("/// rows' [`ItemDef::color`] is `None` (the value is not a table constant);")
+    lines.append("/// consumers resolve them through [`player_color_source`].")
+    lines.append("#[derive(Clone, Copy, Debug, PartialEq, Eq)]")
+    lines.append("pub enum PlayerColorSource {")
+    lines.append("    Shirt,")
+    lines.append("    Pants,")
+    lines.append("    Hair,")
+    lines.append("    Skin,")
+    lines.append("}")
+    lines.append("")
+    lines.append("/// The live player-colour `Item.color` rows (`Item.cs:4008-4020`,")
+    lines.append("/// `:34619`, `:34843`, `:35638`).")
+    lines.append("pub static PLAYER_COLOR: &[(u16, PlayerColorSource)] = &[%s];"
+                 % ", ".join("(%d, PlayerColorSource::%s)" % (i, src)
+                             for i, src in sorted(player_colors)))
+    lines.append("")
+    lines.append("/// The `Main.player[Main.myPlayer]` colour source for `id`, if its")
+    lines.append("/// `Item.color` copies a live player colour.")
+    lines.append("pub fn player_color_source(id: u16) -> Option<PlayerColorSource> {")
+    lines.append("    PLAYER_COLOR")
+    lines.append("        .iter()")
+    lines.append("        .find(|&&(from, _)| from == id)")
+    lines.append("        .map(|&(_, src)| src)")
+    lines.append("}")
+    return "\n".join(lines)
+
+
 def emit_seed_overrides(seed_overrides):
     """G3-7: `Main.infectedSeed` multiplicative `shootSpeed` overrides."""
     by_id = {}
@@ -3582,13 +3685,42 @@ def emit_test_module(spot_checks, food_ids, deprecated_ids, bait_rare3, variant_
     lines.append("        assert_eq!(shoot_speed_for_seed(&ITEMS[66], false), 4.0);")
     lines.append("        assert!((shoot_speed_for_seed(&ITEMS[66], true) - 8.8).abs() < 1e-3);")
     lines.append("    }")
+    lines.append("")
+    lines.append("    // Audit 4 c5922/c5923 — the `Item.color` column (Item.cs:1600/1614/")
+    lines.append("    // 2028/4164/4204/4546/9438/23336/24285/33220; ResetStats :41195).")
+    lines.append("    #[test]")
+    lines.append("    fn test_audit4_item_color_column() {")
+    lines.append("        assert_eq!(ITEMS[22].color, Some([160, 145, 130, 110])); // Iron Bar :1600")
+    lines.append("        assert_eq!(ITEMS[23].color, Some([0, 80, 255, 100])); // Gel :1614")
+    lines.append("        assert_eq!(ITEMS[65].color, Some([150, 150, 150, 0])); // Starfury :2028")
+    lines.append("        assert_eq!(ITEMS[319].color, Some([123, 167, 163, 255])); // :4546")
+    lines.append("        for id in [282u16, 286, 823, 3002, 3112, 4776] {")
+    lines.append("            assert_eq!(ITEMS[id as usize].color, Some([255, 255, 255, 0]), \"id {id}\");")
+    lines.append("        }")
+    lines.append("        assert_eq!(ITEMS[2].color, None); // ResetStats color = default :41195")
+    lines.append("        // live player-colour rows: ItemDef.color is None, source in PLAYER_COLOR")
+    lines.append("        assert_eq!(player_color_source(269), Some(PlayerColorSource::Shirt)); // :4008")
+    lines.append("        assert_eq!(player_color_source(270), Some(PlayerColorSource::Pants)); // :4014")
+    lines.append("        assert_eq!(player_color_source(271), Some(PlayerColorSource::Hair)); // :4020")
+    lines.append("        for id in [5104u16, 5105, 5106] {")
+    lines.append("            assert_eq!(player_color_source(id), Some(PlayerColorSource::Hair), \"id {id}\"); // :34619")
+    lines.append("        }")
+    lines.append("        assert_eq!(player_color_source(5136), Some(PlayerColorSource::Skin)); // :34843")
+    lines.append("        assert_eq!(player_color_source(5305), Some(PlayerColorSource::Skin)); // :35638")
+    lines.append("        assert_eq!(player_color_source(22), None);")
+    lines.append("        assert_eq!(PLAYER_COLOR.len(), 8);")
+    lines.append("        // 226 -> 227 re-point (`Item.cs:3747-3749`): the row takes 227's")
+    lines.append("        // data and name (`Item.Name` reads `type`, 227 = Restoration Potion).")
+    lines.append("        assert!(same_except_id(&ITEMS[226], &ITEMS[227]));")
+    lines.append("        assert_eq!(ITEMS[226].name, \"Restoration Potion\");")
+    lines.append("    }")
     lines.append("}")
     return "\n".join(lines)
 
 
 def emit(rows, names, net_defaults, on_created, registrations, variant_rows,
          food_ids, deprecated_ids, bait_rare3, multi_flags, redirects,
-         seed_overrides):
+         seed_overrides, player_colors):
     parts = []
     parts.append("// @generated by tools/GenItemData from the decompiled Terraria sources.")
     parts.append("// Do not edit by hand.")
@@ -3619,6 +3751,8 @@ def emit(rows, names, net_defaults, on_created, registrations, variant_rows,
     parts.append(emit_on_created(on_created))
     parts.append("")
     parts.append(emit_redirects(redirects))
+    parts.append("")
+    parts.append(emit_player_color(player_colors))
     parts.append("")
     parts.append(emit_seed_overrides(seed_overrides))
     parts.append("")
@@ -3893,8 +4027,8 @@ def _main_inner():
         fail("ItemID.cs", 1, "expected %d in-range const names, got %d"
              % (ITEM_COUNT, len(by_value)))
     names = [by_value[i] for i in range(ITEM_COUNT)]
-    rows, all_variants, deviations, material_written, redirects, seed_overrides = build_rows(
-        parsed, tables, ids, prices, is_food, names)
+    (rows, all_variants, deviations, material_written, redirects, seed_overrides,
+     player_colors) = build_rows(parsed, tables, ids, prices, is_food, names)
     material_set = compute_material(rows, itemid_text, ids)
     for i in range(ITEM_COUNT):
         if not material_written[i]:
@@ -3927,7 +4061,7 @@ def _main_inner():
     text = emit(rows, names, parse_net_defaults(item_lines),
                 parse_on_created(item_lines), registrations, all_variants,
                 is_food, [d for d in deprecated if 0 <= d < ITEM_COUNT],
-                bait_rare3, multi_flags, redirects, seed_overrides)
+                bait_rare3, multi_flags, redirects, seed_overrides, player_colors)
     _last_variants = all_variants
     OUT.write_text(text, encoding="utf-8", newline="\r\n")
     # The SoundID table rides the same pipeline (S1-E-21 wave A): written next

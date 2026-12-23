@@ -4987,13 +4987,12 @@ impl Audio {
     /// draws NOTHING; the shared gate is exact for the unpositioned pair
     /// (both ids sit outside 30..=35 and neither is ambient-scaled).
     ///
-    /// **Dormant seam** (the `play_chest_eat_sound` precedent): the port's
-    /// sky pass draws static stars — `Star.falling`/`fallSpeed` and the
-    /// `Main.starGame` everything-seed arm (`WorldGen.cs:11212-11215`) are
-    /// unported, so no caller exists yet. The exact four-draw order is
+    /// **Wired** from `render::sky::draw_stars_in_background`'s falling-star
+    /// hit arm (`Main.cs:64874-64886`): the hit reflects the star, bumps
+    /// `StarField::stars_hit`, then calls this on the `Main.rand` stream
+    /// (`frame/draw.rs` threads the global RNG). The exact four-draw order is
     /// pinned by [`crate::main_sounds_batch3::star_hit_sound_pair`] and the
-    /// witnesses; the draw-side call position lands with the falling-star
-    /// machine. Returns the two cue names in play order; `None` when
+    /// witnesses. Returns the two cue names in play order; `None` when
     /// silent (no draw spent).
     pub fn play_star_hit_pair(
         &mut self,

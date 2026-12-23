@@ -7100,21 +7100,23 @@ impl NpcKind {
             NpcKind::ZombieRaincoat => 1.05,
             // The Frost Moon family, slice A (`S1-F-13c`): the five
             // aiStyle-3 walkers. The Zombie Elf trio and the Gingerbread Man
-            // ride the num83 group (`NPC.cs:57606`) — 338 → 1.75f
-            // (`:57637-57639`), 339 → 1.25f (`:57641-57643`), 340 → 2f
-            // (`:57645-57647`), 342 → the group base 1.5f (`:57608`; the C#'s
-            // `:57693-57695` scale factor `1 + (1 - scale)` is 1 at the 1f
-            // default scale). The Yeti rides the cap-2 group (`:57554`,
-            // ±2f, accel 0.07). The Present Mimic (341, aiStyle 25) rides the
-            // documented walker stand-in at its hop launch's 3.5f cap
-            // (`NPC.cs:25617`); the Everscream (344, aiStyle 57) hovers on
-            // the Mourning Wood stand-in's rows — neither reads this table.
+            // ride the num84 group (`NPC.cs:58284-58286`) — 338 → 1.75f
+            // (`:58315-58318`), 339 → 1.25f (`:58319-58322`), 340 → 2f
+            // (`:58323-58326`), 342 → the group base 1.5f (`:58286`; the C#'s
+            // `:58371-58374` scale factor `1 + (1 - scale)` is 1 at the 1f
+            // default scale). The Yeti rides the cap-2 group
+            // (`NPC.cs:58232-58257`, ±2f, accel 0.07). The Present Mimic
+            // (341) is aiStyle 25 (`NPC.cs:13354-13366`), not an
+            // AI_003_Fighters walker: its 3.5f is the AI_025 hop launch
+            // (`NPC.cs:25781`/`:25787`), carried by the named machine
+            // (`npc_ai_frost_mob.rs`'s `PresentMimic` hop); the Everscream
+            // (344, aiStyle 57) hovers on the Mourning Wood stand-in's rows —
+            // neither reads this table.
             NpcKind::ZombieElf => 1.75,
             NpcKind::ZombieElfBeard => 1.25,
             NpcKind::ZombieElfGirl => 2.0,
             NpcKind::GingerbreadMan => 1.5,
             NpcKind::Yeti => 2.0,
-            NpcKind::PresentMimic => 3.5,
             // The Frost Moon family (`S1-F-13c` slice B): the four aiStyle-3
             // walkers' caps — 348 and 351 in the cap-2 group
             // (`NPC.cs:57554-57578`), 349 in the cap-6 group
@@ -7752,9 +7754,10 @@ impl NpcKind {
             // (`:13356-13357`), 343 38x78 (`:13382-13383`), 344 172x130
             // (`:13397-13398`).
             // I4-4 — the frost elf `scale` rows (1.0/1.05/0.9).
-            NpcKind::ZombieElf | NpcKind::GingerbreadMan => (18.0, 40.0),
-            NpcKind::ZombieElfBeard => (18.0, 42.0),
-            NpcKind::ZombieElfGirl => (16.0, 36.0),
+            NpcKind::ZombieElf
+            | NpcKind::ZombieElfBeard
+            | NpcKind::ZombieElfGirl
+            | NpcKind::GingerbreadMan => (18.0, 40.0),
             NpcKind::PresentMimic => (24.0, 24.0),
             NpcKind::Yeti => (38.0, 78.0),
             NpcKind::Everscream => (172.0, 130.0),

@@ -374,15 +374,15 @@ pub fn star_hit_case37(rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) 
 /// and plays the case-38 then case-37 pair (`:64884-64885`). `within_70` is
 /// the `Vector2.Distance(mouse, starPos) < 70f` gate (`:64874`).
 ///
-/// **W4-g23 wiring census: DEFERRED — hit branch not yet in the sky draw.**
-/// `Main.starGame` is set only by `WorldGen.Reset`'s everything-seed arm
-/// (`WorldGen.cs:11238-11241`) and cleared outside worldgen
-/// (`Main.cs:64615`); the falling-star machine HAS landed (`star_field.rs`'s
-/// `Star.falling`/`fall_speed_*`/`update_star`, `world_sim/weather.rs`'s
-/// ZENITH launch and `render/sky.rs`'s falling trail), but the draw loop
-/// still takes `stars: &[Star]` with no mouse, `star_game`, RNG stream or
-/// audio handle, so this hit/reflect branch is not called there yet. The
-/// exact RNG slots (case 38 then 37) are pinned by the witnesses below.
+/// **W4-g23 wiring: LIVE.** The hit branch runs in
+/// `render::sky::draw_stars_in_background`'s falling arm
+/// (`Main.cs:64874-64886`): `star_game` is the port's `SeedFlags::ZENITH`
+/// (`Main.starGame`), the 70 px gate compares the logical `vector2` with
+/// `PlayerInput.SetZoom_Background()`'s `Main.mouseX/Y` (threaded by
+/// `frame/draw.rs`), the reflected velocity is written back to
+/// `fall_speed_x/y`, `StarField::stars_hit` is bumped, and
+/// `Audio::play_star_hit_pair` rolls the case-38/37 pair on `Main.rand`.
+/// The exact RNG slots are pinned by the witnesses below.
 pub fn star_hit_reflect(
     star_pos: [f32; 2],
     mouse: [f32; 2],

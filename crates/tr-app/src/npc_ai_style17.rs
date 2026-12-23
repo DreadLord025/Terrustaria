@@ -84,7 +84,7 @@ fn rects_intersect(a: (i32, i32, i32, i32), b: (i32, i32, i32, i32)) -> bool {
 }
 
 /// The aiStyle-17 arm (`NPC.cs:24166-24296`). One fixed step; returns
-/// the tick's `noGravity` value (the `:24024`/`:24027` writes) for the
+/// the tick's `noGravity` value (the `:24168`/`:24171` writes) for the
 /// wiring caller's movement split. RNG-free by construction.
 pub fn ai_style17(
     npc: &mut Npc,
@@ -93,13 +93,13 @@ pub fn ai_style17(
     ticker: u64,
 ) -> bool {
     let (w, h) = npc.size();
-    // `:24024` — `this.noGravity = true` every tick ...
+    // `:24168` — `this.noGravity = true` every tick ...
     let mut no_gravity = true;
     if npc.ai[0] == 0.0 {
-        // `:24027-24028` — ... except the perch: gravity on, re-aim.
+        // `:24171-24172` — ... except the perch: gravity on, re-aim.
         no_gravity = false;
         target_closest(npc, world, players, true, 17, ticker);
-        // `:24029-24046` — `Main.netMode != 1` folds true.
+        // `:24173-24190` — `Main.netMode != 1` folds true.
         // `:24175` — the moving gate; `(double)velocity.Y > 0.3` promotes
         // the f32 field to f64, so a stored 0.3f32 (0.3000000119…) passes;
         // the port compares the same promoted value.
@@ -107,20 +107,20 @@ pub fn ai_style17(
             npc.ai[0] = 1.0;
             npc.net_update = true;
         } else {
-            // `:24038-24039` — the player box vs the ±100-expanded own
+            // `:24182-24183` — the player box vs the ±100-expanded own
             // box (int-truncated positions), or any damage.
             let p = target_of(npc, players);
             let player_rect = (p.x as i32, p.y as i32, p.width, p.height);
             let own_rect = (npc.x as i32 - 100, npc.y as i32 - 100, w as i32 + 200, h as i32 + 200);
             if rects_intersect(own_rect, player_rect) || npc.hp < npc.max_hp {
                 npc.ai[0] = 1.0;
-                // `:24042` — the startle kick.
+                // `:24186` — the startle kick.
                 npc.vy -= 6.0;
                 npc.net_update = true;
             }
         }
     } else if !target_of(npc, players).dead {
-        // `:24050-24061` — the X half-bounce with the ±2 clamps.
+        // `:24194-24205` — the X half-bounce with the ±2 clamps.
         if npc.collide_x {
             npc.vx = npc.old_vx * -0.5;
             if npc.facing == -1 && npc.vx > 0.0 && npc.vx < 2.0 {
@@ -130,7 +130,7 @@ pub fn ai_style17(
                 npc.vx = -2.0;
             }
         }
-        // `:24062-24073` — the Y half-bounce with the ±1 clamps.
+        // `:24206-24217` — the Y half-bounce with the ±1 clamps.
         if npc.collide_y {
             npc.vy = npc.old_vy * -0.5;
             if npc.vy > 0.0 && npc.vy < 1.0 {
@@ -140,9 +140,9 @@ pub fn ai_style17(
                 npc.vy = -1.0;
             }
         }
-        // `:24074` — re-aim after the bounces.
+        // `:24218` — re-aim after the bounces.
         target_closest(npc, world, players, true, 17, ticker);
-        // `:24075-24106` — the ±3 X approach, the sign-reversal
+        // `:24219-24250` — the ±3 X approach, the sign-reversal
         // double-add (0.1 extra over the far band, 0.05 over the near).
         if npc.facing == -1 && npc.vx > -3.0 {
             npc.vx -= 0.1;
@@ -165,7 +165,7 @@ pub fn ai_style17(
                 npc.vx = 3.0;
             }
         }
-        // `:24107-24112` — the hover anchor: INTEGER half-widths on both
+        // `:24251-24256` — the hover anchor: INTEGER half-widths on both
         // centres; the player's TOP y minus the bird's INTEGER
         // half-height, 100 px higher when the X distance exceeds 50.
         let p = target_of(npc, players);
@@ -176,7 +176,7 @@ pub fn ai_style17(
         if num261 > 50.0 {
             num262 -= 100.0;
         }
-        // `:24113-24128` — the 0.05 Y accel with the 0.01 reversal extra.
+        // `:24257-24272` — the 0.05 Y accel with the 0.01 reversal extra.
         if npc.y < num262 {
             npc.vy += 0.05;
             if npc.vy < 0.0 {
@@ -188,7 +188,7 @@ pub fn ai_style17(
                 npc.vy -= 0.01;
             }
         }
-        // `:24129-24136` — the ±3 Y caps.
+        // `:24273-24280` — the ±3 Y caps.
         if npc.vy < -3.0 {
             npc.vy = -3.0;
         }
@@ -196,7 +196,7 @@ pub fn ai_style17(
             npc.vy = 3.0;
         }
     }
-    // `:24138-24150` — the wet tail (both states).
+    // `:24282-24294` — the wet tail (both states).
     if npc.wet {
         if npc.vy > 0.0 {
             npc.vy *= 0.95;

@@ -3937,6 +3937,29 @@ impl App {
                         // base the underground backdrop's ramp blends toward 1.0
                         // (`Main.cs:54282`, a17-bg-02-1/-08-1).
                         if player.as_ref().is_some_and(|p| p.blind) { 1.0 } else { 1.2 },
+                        // `Main.cs:64874-64886`: the star-game hit context —
+                        // `DrawBG` runs under `PlayerInput.SetZoom_Background()`
+                        // (`Main.cs:63736`), so `Main.mouseX/Y` is the
+                        // background-zoomed, `(int)`-truncated pointer.
+                        Some(crate::render::sky::StarHitCtx {
+                            mouse: {
+                                let inv_bg = 1.0 / bg_zoom;
+                                let orig = [
+                                    (self.mouse_pos.x as i32) as f32,
+                                    (self.mouse_pos.y as i32) as f32,
+                                ];
+                                [
+                                    (orig[0] * inv_bg) as i32 as f32,
+                                    (orig[1] * inv_bg) as i32 as f32,
+                                ]
+                            },
+                            star_game: world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::ZENITH),
+                            stars_hit: &mut stars.stars_hit,
+                            audio: &mut self.audio,
+                            rng: self.rngs.global(),
+                        }),
                     );
                     // `Main.cs:54305`/`:54312`: the drawToScreen arm's
                     // `DrawBackground` (`:63914`, run inside this sky pass)
@@ -6862,6 +6885,7 @@ impl App {
                             rng_global: self.rngs.global(),
                             worldgen_debug: worldgen_debug_pre.clone(),
                             worldgen_debug_open: self.worldgen_debug_open,
+                            worldgen_debug_search: &self.worldgen_debug_search,
                             hint: &mut *front_hint,
                             // `Main.mouseTextColor` (`UICharacterCreation.cs:2017`).
                             mouse_text_color: self.mouse_text_color,

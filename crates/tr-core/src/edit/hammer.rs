@@ -162,6 +162,42 @@ pub fn pound_tile(
     pound_tile_record(world, x, y, generating, chest_holds_items, rng).is_some()
 }
 
+/// The write half of `SlopeTile` WITHOUT the `SquareTileFrame` tail (c23951):
+/// the `CanPoundTile` gate then `halfBrick(false); slope(slope)`. The player
+/// pound cycle runs the C# order fail-dust -> Dig 0 cue -> `SquareTileFrame`
+/// (`WorldGen.cs:82285-82292`) app-side, so the reframe is deferred there.
+fn slope_tile_write(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    slope: u8,
+    chest_holds_items: impl Fn(i32, i32) -> bool,
+) -> bool {
+    if !can_pound_tile(world, x, y, false, chest_holds_items) {
+        return false;
+    }
+    let i = world.index(x, y);
+    world.tiles[i].flags &= !crate::tile::FLAG_HALF_BRICK;
+    world.tiles[i].set_slope(slope);
+    true
+}
+
+/// The write half of `PoundTile` WITHOUT the `SquareTileFrame` tail (c23951):
+/// the `CanPoundTile` gate then the half-brick toggle.
+fn pound_tile_write(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    chest_holds_items: impl Fn(i32, i32) -> bool,
+) -> bool {
+    if !can_pound_tile(world, x, y, false, chest_holds_items) {
+        return false;
+    }
+    let i = world.index(x, y);
+    world.tiles[i].flags ^= crate::tile::FLAG_HALF_BRICK;
+    true
+}
+
 /// `Tile.SmoothSlope` (`Tile.cs:792-865`, W4-d8 retire (1)): the
 /// neighbour-aware slope picker the Drill's `UseDrill` calls after every
 /// block pick (`Mount.cs:3119`, `applyToNeighbors: true, sync: true`).
@@ -476,9 +512,11 @@ pub fn try_pound_tile(
     try_pound_tile_inner(world, x, y, chest_holds_items, rng).0
 }
 
-/// [`try_pound_tile`] WITH the reframe's full kill records (`WorldGen.SquareTileFrame`
-/// `:82292`/`:82332`: the `Check*` cascade's object drops and `CheckTorch` cell
-/// kills) so the app's edit-kill drop pipeline spawns them (c27529).
+/// [`try_pound_tile`] WITH the legacy kill-record slot (c27529; c23951). The
+/// `SquareTileFrame` tail (`WorldGen.cs:82292`/`:82332`) is no longer run by
+/// the core writes: the app seam must run it AFTER the fail-dust and the Dig 0
+/// cue (the C# order), so the returned Vec is empty and the reframe's record
+/// is produced app-side (`square_tile_frame_record`).
 pub fn try_pound_tile_record(
     world: &mut World,
     x: i32,
@@ -519,28 +557,30 @@ fn try_pound_tile_inner(
     // nothing and draws no sound RNG). `lift` marks the flatten player-push:
     // a successful `SlopeTile` that leaves slope 0 or a `PoundTile` that
     // clears the half brick lifts the players (`WorldGen.cs:82294-82305` /
-    // `:82333-82344`). `kills` collects the reframe records for the app's
-    // drop pipeline.
+    // `:82333-82344`). The `SquareTileFrame` tail is deferred to the app seam
+    // (c23951), which returns it as the reframe record.
     #[derive(Default)]
     struct Writes {
         wrote: bool,
         lift: bool,
-        kills: Vec<TileKill>,
     }
     let mut st = Writes::default();
-    let slope = |world: &mut World, s: u8, st: &mut Writes, rng: &mut UnifiedRandom| {
-        if let Some(rec) = slope_tile_record(world, x, y, s, false, chest_holds_items, rng) {
+    // c23951 — the write-only helpers defer the C# `SquareTileFrame`
+    // (`WorldGen.cs:82292`/`:82332`) to the app seam, which runs the exact
+    // fail-dust -> Dig 0 cue -> `SquareTileFrame` order.
+    let slope = |world: &mut World, s: u8, st: &mut Writes, _rng: &mut UnifiedRandom| {
+        if slope_tile_write(world, x, y, s, chest_holds_items) {
+            touch(world, x, y);
             st.wrote = true;
-            st.kills.push(rec);
             if world.tile(x, y).is_some_and(|t| t.slope() == 0) {
                 st.lift = true;
             }
         }
     };
-    let pound = |world: &mut World, st: &mut Writes, rng: &mut UnifiedRandom| {
-        if let Some(rec) = pound_tile_record(world, x, y, false, chest_holds_items, rng) {
+    let pound = |world: &mut World, st: &mut Writes, _rng: &mut UnifiedRandom| {
+        if pound_tile_write(world, x, y, chest_holds_items) {
+            touch(world, x, y);
             st.wrote = true;
-            st.kills.push(rec);
             if world.tile(x, y).is_some_and(|t| !t.half_brick()) {
                 st.lift = true;
             }
@@ -601,7 +641,7 @@ fn try_pound_tile_inner(
             }
         }
         let out = outcome(&st);
-        return (out, st.kills);
+        return (out, Vec::new());
     }
     if tile.kind == 314 {
         // `:46533-46539` — `Minecart.FrameTrack(x, y, pound: true)` (mute
@@ -703,12 +743,12 @@ fn try_pound_tile_inner(
             }
         }
         let out = outcome(&st);
-        return (out, st.kills);
+        return (out, Vec::new());
     }
     // `:46779-46786` — the flat solid: the half-brick toggle.
     pound(world, &mut st, rng);
     let out = outcome(&st);
-    (out, st.kills)
+    (out, Vec::new())
 }
 
 /// The 442 pressure-pad arm of `TryPoundingTile` (`Player.cs:46616-46715`):

@@ -2633,8 +2633,10 @@ pub fn town_shimmer_step(
         downed_fishron: world.downed_fishron,
         downed_golem: world.downed_golem,
         downed_cultist: world.downed_ancient_cultist,
-        homeless: npc.home.is_none(),
-        breath: 200,
+        // Audit 4 c8768/c8769: the live `NPC.homeless` / `NPC.breath`
+        // fields (not the home-tile sentinel / a hardcoded 200).
+        homeless: npc.homeless,
+        breath: npc.breath,
         // `NPC.shimmering` — the live buff-353 flag (the f47 NPC wiring).
         shimmering: npc.shimmering,
         time_for_visual_effects,

@@ -119,6 +119,7 @@ fn resize(p: &mut Projectile, side: f32) {
 /// `Damage()` precedes the `:74742` dust rings, so the per-hit crit />
 /// DamageVar draws stay ahead of the ring draws on the stream). Below 1:
 /// no resize, no `Damage()`. Returns whether the burst fired.
+#[allow(dead_code)] // dead copy: the live 459/709 arm is gore_death_arms (keep-one)
 pub(crate) fn charged_blaster_orb_kill(p: &mut Projectile) -> bool {
     let burst = p.scale >= 1.0; // `:74732`
     if burst {
@@ -133,6 +134,7 @@ pub(crate) fn charged_blaster_orb_kill(p: &mut Projectile) -> bool {
 /// dusts (TWO doubles each) and TWO gores; below scale 1 the small 3+10
 /// ring-dust census, zero gores. Runs AFTER the pool's `Damage()` burst
 /// (the C# body order).
+#[allow(dead_code)] // dead copy: the live 459/709 arm is gore_death_arms (keep-one)
 pub(crate) fn charged_blaster_orb_kill_draws(burst: bool, rng: &mut dyn DropRng) {
     let (n31, n226, n_gore) = if burst { (7, 30, 2) } else { (3, 10, 0) };
     // `:74742-74746` — the dust-31 ring.

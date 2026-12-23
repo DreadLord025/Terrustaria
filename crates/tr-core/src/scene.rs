@@ -3043,6 +3043,14 @@ pub struct FilterBoard {
     /// `:44-81`, removed by `Update` `:117-124`). Overlays live in
     /// `OverlayManager`, never in this list (`SceneState.cs:390-400`).
     order: Vec<FilterId>,
+    /// `FilterManager.Update`'s priority/count window (`FilterManager.cs:100-108`):
+    /// a node outside the last `_filterLimit` (16, `:15`) counted nodes skips
+    /// `value.Update(gameTime)` (the `_globalOpacity` latch + shader update,
+    /// `Filter.cs:20-24`) and the `Active & flag` fade-in, so its `Opacity`
+    /// drains instead (`:109-116`). Set each frame by the driver from the
+    /// full `_activeFilters` list (the board's `order` omits the per-row
+    /// tower/monolith entries); all `false` = the open window (`<= 16` nodes).
+    out_of_window: [bool; 16],
 }
 
 impl FilterBoard {
@@ -3051,7 +3059,15 @@ impl FilterBoard {
         Self {
             slots: std::array::from_fn(|_| FilterSlot::default()),
             order: Vec::new(),
+            out_of_window: [false; 16],
         }
+    }
+
+    /// Marks `id` as outside `FilterManager.Update`'s last-`16` counted-node
+    /// window this frame (`FilterManager.cs:100-116`); the driver recomputes
+    /// the flag every frame from the unified `_activeFilters` list.
+    pub fn set_out_of_window(&mut self, id: FilterId, outside: bool) {
+        self.out_of_window[id.index()] = outside;
     }
 
     /// `SceneState.ManageSpecialBiomeVisuals` (`SceneState.cs:370-389`, the
@@ -3153,6 +3169,13 @@ impl FilterBoard {
                     }
                 }
                 slot.active = slot.mode != OverlayMode::Inactive;
+            } else if self.out_of_window[i] {
+                // `FilterManager.cs:100-108`: outside the last `_filterLimit`
+                // counted nodes `value.Update(gameTime)` is skipped (so
+                // `_globalOpacity` keeps its last latched value and the shader
+                // does not update) and `flag` stays false, so `Active & flag`
+                // is false: the 1/s step drains even while `Active` (`:109-116`).
+                slot.opacity = (slot.opacity - dt).max(0.0);
             } else {
                 // `Filter.Update` (`Filter.cs:20-24`) latches
                 // `UseGlobalOpacity(Opacity)` BEFORE `FilterManager.Update`

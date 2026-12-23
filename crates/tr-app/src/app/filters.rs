@@ -220,6 +220,16 @@ const MINITOWER_ROWS: [([f32; 3], f32); 4] = [
 const MOON_LORD_ROW_BOSS: usize = 0;
 const MOON_LORD_ROW_MONOLITH: usize = 1;
 
+/// `FilterManager._filterLimit` (`FilterManager.cs:15`, the `FilterLimit`
+/// preference default 16 at `:37`; the preference itself is not ported) and
+/// `_priorityThreshold` (`:17`, the `FilterPriorityThreshold` preference
+/// default `VeryLow` at `:38`): only nodes with `Priority >= threshold` count
+/// towards `_activeFilterCount`, and only the last `FILTER_LIMIT` counted
+/// nodes of `_activeFilters` get `Filter.Update`, the fade-in and the
+/// `EndCapture` application (`:100-108,161-164`).
+const FILTER_LIMIT: usize = 16;
+const PRIORITY_THRESHOLD: EffectPriority = EffectPriority::VeryLow;
+
 /// One `Filters.Scene` row's own state (`Filter.cs:8,44-47`,
 /// `FilterManager.cs:109-116`): `Active`, the 1/s `Opacity` fade (the
 /// shader's `UseGlobalOpacity`, `Filter.cs:20-24`) and the last
@@ -235,6 +245,29 @@ struct RowState {
     /// rendered/`IsVisible` fade, one frame behind the live `Opacity`.
     global_opacity: f32,
     anchor: [f32; 2],
+}
+
+/// One `_activeFilters` row node's `Filter.Update` + `FilterManager.Update`
+/// step (`FilterManager.cs:103-116`): inside the priority/count window the
+/// row latches `_globalOpacity` (`Filter.cs:20-24`, `FilterManager.cs:105`)
+/// and ramps its 1/s `Opacity`; outside the window `value.Update` is skipped
+/// and `Active & flag` is false, so `Opacity` drains with the latched global
+/// opacity frozen.
+fn step_row(row: &mut RowState, dt: f32, in_window: bool) {
+    if !in_window {
+        row.opacity = (row.opacity - dt).max(0.0);
+        return;
+    }
+    // `Filter.Update` (`Filter.cs:20-24`) latches
+    // `UseGlobalOpacity(Opacity)` BEFORE `FilterManager.Update`
+    // steps `Opacity` (`FilterManager.cs:105,111-116`); the rendered
+    // row fade therefore trails the 1/s ramp by one frame.
+    row.global_opacity = row.opacity;
+    if row.active {
+        row.opacity = (row.opacity + dt).min(1.0);
+    } else {
+        row.opacity = (row.opacity - dt).max(0.0);
+    }
 }
 
 /// One node of the port's `FilterManager._activeFilters` list
@@ -561,6 +594,88 @@ impl FilterDriver {
         }
     }
 
+    /// C# `_activeFilterCount` (`FilterManager.cs:19,52-65,119-122`): the
+    /// nodes of `_activeFilters` (the port's [`FilterDriver::active_order`])
+    /// whose priority passes `_priorityThreshold`. With the default
+    /// `VeryLow` threshold (`:17,38`) every listed node counts.
+    fn filter_active_count(&self) -> usize {
+        self.active_order
+            .iter()
+            .filter(|e| e.priority() >= PRIORITY_THRESHOLD)
+            .count()
+    }
+
+    /// `FilterManager.Update`/`EndCapture`'s priority/count window
+    /// (`FilterManager.cs:100-108,161-164`): the node at 0-based list
+    /// position `pos` is live when `num > _activeFilterCount - _filterLimit`
+    /// (`num` = counted nodes in the list prefix up to `pos`, 1-based), i.e.
+    /// `num + FILTER_LIMIT > activeCount`. A position outside the list is not
+    /// gated (`true`).
+    fn in_window(&self, pos: usize) -> bool {
+        let Some(entry) = self.active_order.get(pos) else {
+            return true;
+        };
+        if entry.priority() < PRIORITY_THRESHOLD {
+            return false;
+        }
+        let num = self.active_order[..=pos]
+            .iter()
+            .filter(|e| e.priority() >= PRIORITY_THRESHOLD)
+            .count();
+        num + FILTER_LIMIT > self.filter_active_count()
+    }
+
+    /// Whether the `Filters.Scene` entry `id` sits in `_activeFilters` and
+    /// passes the count window this frame — the `value.Update(gameTime)` /
+    /// `EndCapture` eligibility (`FilterManager.cs:103-107,161-164`).
+    fn filter_in_window(&self, id: FilterId) -> bool {
+        if !self.board.in_list(id) {
+            return false;
+        }
+        match self
+            .active_order
+            .iter()
+            .position(|&e| e == ActiveEntry::Filter(id))
+        {
+            Some(pos) => self.in_window(pos),
+            None => true,
+        }
+    }
+
+    /// [`FilterDriver::in_window`] for a per-row `_activeFilters` node.
+    fn row_in_window(&self, entry: ActiveEntry) -> bool {
+        match self.active_order.iter().position(|&e| e == entry) {
+            Some(pos) => self.in_window(pos),
+            None => true,
+        }
+    }
+
+    /// Pushes this frame's count-window state onto the board before
+    /// [`FilterBoard::update`] (`FilterManager.cs:100-116`): a listed
+    /// `Filters.Scene` entry outside the last `FILTER_LIMIT` counted nodes is
+    /// marked `out_of_window` so its slot skips `Filter.Update` and drains
+    /// instead of ramping. The board's own `order` omits the per-row
+    /// tower/monolith nodes, so the window is computed over the unified
+    /// [`FilterDriver::active_order`] here.
+    fn sync_window(&mut self) {
+        let active_count = self.filter_active_count();
+        for id in FilterId::ALL {
+            self.board.set_out_of_window(id, false);
+        }
+        let mut num = 0usize;
+        for entry in &self.active_order {
+            if entry.priority() < PRIORITY_THRESHOLD {
+                continue;
+            }
+            num += 1;
+            // `!(num > activeFilterCount - _filterLimit)` (`FilterManager.cs:103`).
+            let outside = num + FILTER_LIMIT <= active_count;
+            if let ActiveEntry::Filter(id) = *entry {
+                self.board.set_out_of_window(id, outside);
+            }
+        }
+    }
+
     /// The per-row half of `FilterManager.Update` (`FilterManager.cs:90-127`):
     /// each pillar/monolith/`FilterMoonLord` row drains or fills its own 1/s
     /// `Opacity`, and a list entry drops once `!Active && Opacity == 0`
@@ -588,22 +703,23 @@ impl FilterDriver {
                 row.active = false;
             }
         }
-        for row in self
-            .tower_rows
-            .iter_mut()
-            .chain(self.minitower_rows.iter_mut())
-            .chain(self.moon_lord_rows.iter_mut())
-        {
-            // `Filter.Update` (`Filter.cs:20-24`) latches
-            // `UseGlobalOpacity(Opacity)` BEFORE `FilterManager.Update`
-            // steps `Opacity` (`FilterManager.cs:105,111-116`); the rendered
-            // row fade therefore trails the 1/s ramp by one frame.
-            row.global_opacity = row.opacity;
-            if row.active {
-                row.opacity = (row.opacity + dt).min(1.0);
-            } else {
-                row.opacity = (row.opacity - dt).max(0.0);
-            }
+        // `FilterManager.Update`'s priority/count window
+        // (`FilterManager.cs:100-116`): only nodes inside the last
+        // `FILTER_LIMIT` counted ones get `Filter.Update` (global-opacity
+        // latch) and the `Active & flag` fade-in; rows outside the window
+        // (`flag` false) drain even while `Active`.
+        let tower_in_window: [bool; 4] =
+            std::array::from_fn(|i| self.row_in_window(ActiveEntry::TowerRow(i)));
+        let minitower_in_window: [bool; 4] =
+            std::array::from_fn(|i| self.row_in_window(ActiveEntry::MiniTowerRow(i)));
+        let moon_lord_in_window: [bool; 2] =
+            std::array::from_fn(|i| self.row_in_window(ActiveEntry::MoonLordRow(i)));
+        for i in 0..4 {
+            step_row(&mut self.tower_rows[i], dt, tower_in_window[i]);
+            step_row(&mut self.minitower_rows[i], dt, minitower_in_window[i]);
+        }
+        for i in 0..2 {
+            step_row(&mut self.moon_lord_rows[i], dt, moon_lord_in_window[i]);
         }
         let board = &self.board;
         let tower_rows = &self.tower_rows;
@@ -688,12 +804,16 @@ impl FilterDriver {
         let mut emitted_shake = false;
         let mut emitted_tower = false;
         let mut emitted_minitower = false;
-        for &entry in &self.active_order {
+        for (pos, &entry) in self.active_order.iter().enumerate() {
+            // `FilterManager.EndCapture` (`FilterManager.cs:161-164`): only
+            // nodes inside the last `_filterLimit` counted nodes of
+            // `_activeFilters` are applied (and only while `IsVisible`).
+            let in_window = self.in_window(pos);
             match entry {
                 ActiveEntry::Filter(id) => match id {
                     FilterId::HeatDistortion => {
                         emitted_heat = true;
-                        if let Some(p) = self.heat {
+                        if in_window && let Some(p) = self.heat {
                             passes.push(FilterPass {
                                 params: p,
                                 pass: PassId::HEAT_DISTORTION,
@@ -702,18 +822,16 @@ impl FilterDriver {
                     }
                     FilterId::WaterDistortion => {
                         emitted_water = true;
-                        if water_in_view {
-                            if let Some(p) = self.water {
-                                passes.push(FilterPass {
-                                    params: p,
-                                    pass: PassId::WATER_DISTORTION,
-                                });
-                            }
+                        if in_window && water_in_view && let Some(p) = self.water {
+                            passes.push(FilterPass {
+                                params: p,
+                                pass: PassId::WATER_DISTORTION,
+                            });
                         }
                     }
                     FilterId::MoonLordShake => {
                         emitted_shake = true;
-                        if let Some(p) = self.moon_lord_shake {
+                        if in_window && let Some(p) = self.moon_lord_shake {
                             passes.push(FilterPass {
                                 params: p,
                                 pass: PassId::MOON_LORD_SHAKE,
@@ -722,7 +840,7 @@ impl FilterDriver {
                     }
                     FilterId::MoonLord => {
                         emitted_moon_lord = true;
-                        if let Some(p) = self.moon_lord {
+                        if in_window && let Some(p) = self.moon_lord {
                             passes.push(FilterPass {
                                 params: p,
                                 pass: PassId(p.pass_index),
@@ -730,7 +848,9 @@ impl FilterDriver {
                         }
                     }
                     _ => {
-                        if let Some(&(_, p)) = self.tint.iter().find(|(t, _)| *t == id) {
+                        if in_window
+                            && let Some(&(_, p)) = self.tint.iter().find(|(t, _)| *t == id)
+                        {
                             passes.push(FilterPass {
                                 params: p,
                                 pass: PassId(p.pass_index),
@@ -740,7 +860,7 @@ impl FilterDriver {
                 },
                 ActiveEntry::TowerRow(i) => {
                     emitted_tower = true;
-                    if let Some(p) = self.tower_row_params[i] {
+                    if in_window && let Some(p) = self.tower_row_params[i] {
                         passes.push(FilterPass {
                             params: p,
                             pass: PassId::TOWER,
@@ -749,7 +869,7 @@ impl FilterDriver {
                 }
                 ActiveEntry::MiniTowerRow(i) => {
                     emitted_minitower = true;
-                    if let Some(p) = self.minitower_row_params[i] {
+                    if in_window && let Some(p) = self.minitower_row_params[i] {
                         passes.push(FilterPass {
                             params: p,
                             pass: PassId::MINI_TOWER,
@@ -758,7 +878,7 @@ impl FilterDriver {
                 }
                 ActiveEntry::MoonLordRow(i) => {
                     emitted_moon_lord = true;
-                    if let Some(p) = self.moon_lord_row_params[i] {
+                    if in_window && let Some(p) = self.moon_lord_row_params[i] {
                         passes.push(FilterPass {
                             params: p,
                             pass: PassId(p.pass_index),
@@ -867,9 +987,14 @@ impl FilterDriver {
         // BEFORE it steps `Opacity` (`FilterManager.cs:111-116`) and removes a
         // drained filter (`:117-124`), so the shader updates run for the list
         // as it stood before the step (the removal frame included).
-        let water_updating = self.board.in_list(FilterId::WaterDistortion);
-        let sandstorm_updating = self.board.in_list(FilterId::Sandstorm);
-        let blizzard_updating = self.board.in_list(FilterId::Blizzard);
+        // `FilterManager.Update`'s priority/count window (`FilterManager.cs:100-116`):
+        // sync the board's out-of-window flags from the unified list, and only
+        // listed entries inside the window run `Filter.Update`'s shader
+        // update (`:105`: `WaterShaderData.Update` / the storm shaders).
+        self.sync_window();
+        let water_updating = self.filter_in_window(FilterId::WaterDistortion);
+        let sandstorm_updating = self.filter_in_window(FilterId::Sandstorm);
+        let blizzard_updating = self.filter_in_window(FilterId::Blizzard);
         self.board.update(inputs.dt);
         // The per-row pillar/monolith fades step in the same walk, and the
         // list drops inactive rows at opacity 0 (`FilterManager.cs:117-124`).
@@ -1127,7 +1252,9 @@ impl FilterDriver {
             water_distortion_active(self.wave_quality),
             inputs.skip_transitions,
         );
-        self.moon_lord_shake = if self.board.is_visible(FilterId::MoonLordShake) {
+        self.moon_lord_shake = if self.board.is_visible(FilterId::MoonLordShake)
+            && self.filter_in_window(FilterId::MoonLordShake)
+        {
             Some(self.build_params(FilterId::MoonLordShake, metrics, state, inputs))
         } else {
             None
@@ -1211,8 +1338,13 @@ impl FilterDriver {
         let tint_ids: Vec<FilterId> = self
             .active_order
             .iter()
-            .filter_map(|entry| match *entry {
-                ActiveEntry::Filter(id) if FilterId::FILTERS.contains(&id) => Some(id),
+            .enumerate()
+            .filter_map(|(pos, entry)| match *entry {
+                ActiveEntry::Filter(id)
+                    if FilterId::FILTERS.contains(&id) && self.in_window(pos) =>
+                {
+                    Some(id)
+                }
                 _ => None,
             })
             .collect();
@@ -1233,14 +1365,18 @@ impl FilterDriver {
         self.minitower_row_params = [None; 4];
         for i in 0..TOWER_ROWS.len() {
             let (_, _, use_opacity) = TOWER_ROWS[i];
-            if self.tower_rows[i].global_opacity * use_opacity > 0.0 {
+            if self.row_in_window(ActiveEntry::TowerRow(i))
+                && self.tower_rows[i].global_opacity * use_opacity > 0.0
+            {
                 let p = self.tower_row_params_at(i, inputs);
                 self.tower_row_params[i] = Some(p);
             }
         }
         for i in 0..MINITOWER_ROWS.len() {
             let (_, use_opacity) = MINITOWER_ROWS[i];
-            if self.minitower_rows[i].global_opacity * use_opacity > 0.0 {
+            if self.row_in_window(ActiveEntry::MiniTowerRow(i))
+                && self.minitower_rows[i].global_opacity * use_opacity > 0.0
+            {
                 let p = self.minitower_row_params_at(i, inputs);
                 self.minitower_row_params[i] = Some(p);
             }
@@ -1249,7 +1385,10 @@ impl FilterDriver {
         // family (the topmost in the C# list).
         self.tower = None;
         self.minitower = None;
-        for &entry in &self.active_order {
+        for (pos, &entry) in self.active_order.iter().enumerate() {
+            if !self.in_window(pos) {
+                continue;
+            }
             match entry {
                 ActiveEntry::TowerRow(i) => {
                     if self.tower_row_params[i].is_some() {
@@ -1278,8 +1417,9 @@ impl FilterDriver {
         let moon_lord_rows: Vec<usize> = self
             .active_order
             .iter()
-            .filter_map(|entry| match *entry {
-                ActiveEntry::MoonLordRow(i) => Some(i),
+            .enumerate()
+            .filter_map(|(pos, entry)| match *entry {
+                ActiveEntry::MoonLordRow(i) if self.in_window(pos) => Some(i),
                 _ => None,
             })
             .collect();
@@ -1302,7 +1442,10 @@ impl FilterDriver {
         // real list position (not unconditionally before the `FilterMoonLord`
         // rows, and the rows do not always overwrite the shake).
         let mut latest_strength: Option<f32> = None;
-        for &entry in &self.active_order {
+        for (pos, &entry) in self.active_order.iter().enumerate() {
+            if !self.in_window(pos) {
+                continue;
+            }
             match entry {
                 ActiveEntry::Filter(FilterId::MoonLordShake) => {
                     if self.board.is_visible(FilterId::MoonLordShake) {
@@ -1341,7 +1484,9 @@ impl FilterDriver {
         };
         // The distortions chain with the tint stack (vanilla applies every
         // visible filter, `FilterManager.EndCapture`); see `chain`.
-        self.heat = self.board.is_visible(FilterId::HeatDistortion).then(|| {
+        self.heat = (self.board.is_visible(FilterId::HeatDistortion)
+            && self.filter_in_window(FilterId::HeatDistortion))
+            .then(|| {
             // `UseImage("Images/Misc/noise")`, `UseIntensity(4f)` base
             // (`ScreenEffectInitializer.cs:41`); the intensity is the
             // `:160` value. `ManageSpecialBiomeVisuals("HeatDistortion", …)`
@@ -1353,7 +1498,9 @@ impl FilterDriver {
             p.target_pos = [0.0, 0.0];
             p
         });
-        self.water = self.board.is_visible(FilterId::WaterDistortion).then(|| {
+        self.water = (self.board.is_visible(FilterId::WaterDistortion)
+            && self.filter_in_window(FilterId::WaterDistortion))
+            .then(|| {
             // `WaterShaderData.Apply` (`WaterShaderData.cs:361-376`): progress
             // (`UseProgress(_progress)`) and the intensity above. The
             // target-position/image-offset terms align `Main.waterTarget` and
@@ -3470,5 +3617,107 @@ mod tests {
             vec![PassId::SANDSTORM_BACKGROUND, PassId::BLIZZARD_BACKGROUND],
             "later-activated Blizzard draws on top (`OverlayManager.Draw`)"
         );
+    }
+
+    /// c1044/c1046/c1047: `FilterManager.Update`/`EndCapture` only serve the
+    /// last `_filterLimit` (16, `FilterManager.cs:15`) counted nodes of
+    /// `_activeFilters`: `num > _activeFilterCount - _filterLimit`
+    /// (`:100-108,161-164`). Nodes before that cut skip `Filter.Update`
+    /// (global-opacity latch) and drain even while `Active` (`:109-116`), and
+    /// their passes are skipped by `EndCapture`.
+    #[test]
+    fn c1044_filter_limit_window_gates_update_and_end_capture() {
+        let mut driver = FilterDriver::new();
+        // The coarse proxy slots keep `step_rows_and_prune`'s deactivation
+        // mirror from clearing the rows' `Active` flags.
+        for id in [FilterId::Tower, FilterId::MiniTower, FilterId::MoonLord] {
+            driver.board.manage(id, true, true);
+        }
+        // 18 `_activeFilters` nodes (8 filters + 4 pillar + 4 mini-tower +
+        // 2 FilterMoonLord rows). `activeFilterCount - filterLimit = 2`, so
+        // the first two list nodes are outside the window.
+        let filters = [
+            FilterId::HeatDistortion,
+            FilterId::BloodMoon,
+            FilterId::Noir,
+            FilterId::Sepia,
+            FilterId::Graveyard,
+            FilterId::Crt,
+            FilterId::Test2,
+            FilterId::WaterDistortion,
+        ];
+        for &id in &filters {
+            driver.board.manage(id, true, true); // Active, Opacity 1, global 0
+        }
+        let mut order = vec![ActiveEntry::Filter(FilterId::HeatDistortion)];
+        for i in 0..4 {
+            driver.tower_rows[i].active = true;
+            driver.tower_rows[i].opacity = 0.25;
+            driver.tower_rows[i].global_opacity = if i == 0 { 0.0 } else { 0.25 };
+            order.push(ActiveEntry::TowerRow(i));
+        }
+        for i in 0..4 {
+            driver.minitower_rows[i].active = true;
+            driver.minitower_rows[i].opacity = 0.25;
+            order.push(ActiveEntry::MiniTowerRow(i));
+        }
+        for i in 0..2 {
+            driver.moon_lord_rows[i].active = true;
+            driver.moon_lord_rows[i].opacity = 0.25;
+            order.push(ActiveEntry::MoonLordRow(i));
+        }
+        for &id in &filters[1..] {
+            order.push(ActiveEntry::Filter(id));
+        }
+        driver.active_order = order;
+        // Window boundary: positions 0,1 out (`num` 1,2 <= 18 - 16); 2..=17 in.
+        assert!(!driver.in_window(0));
+        assert!(!driver.in_window(1));
+        assert!(driver.in_window(2));
+        assert!(driver.in_window(17));
+
+        driver.sync_window();
+        driver.board.update(0.25);
+        driver.step_rows_and_prune(0.25);
+
+        // HeatDistortion (pos 0): `Filter.Update` skipped -> global opacity
+        // stays 0 and Opacity drains from the snapped 1 to 0.75.
+        assert_eq!(driver.board.opacity(FilterId::HeatDistortion), 0.0);
+        assert!((driver.board.state_opacity(FilterId::HeatDistortion) - 0.75).abs() < 1e-6);
+        // In-window filter (pos 11): latches global opacity 1 and stays 1.
+        assert_eq!(driver.board.opacity(FilterId::BloodMoon), 1.0);
+        assert_eq!(driver.board.state_opacity(FilterId::BloodMoon), 1.0);
+        // TowerRow(0) (pos 1, out): drains 0.25 -> 0, global latch frozen at 0.
+        assert_eq!(driver.tower_rows[0].opacity, 0.0);
+        assert_eq!(driver.tower_rows[0].global_opacity, 0.0);
+        // TowerRow(1) (pos 2, in): ramps 0.25 -> 0.5 and latches 0.25.
+        assert!((driver.tower_rows[1].opacity - 0.5).abs() < 1e-6);
+        assert!((driver.tower_rows[1].global_opacity - 0.25).abs() < 1e-6);
+
+        // EndCapture gate (`FilterManager.cs:161-164`): the out-of-window heat
+        // pass is skipped even though its uniform exists; the in-window
+        // WaterDistortion node still applies.
+        driver.heat = Some(FilterParams {
+            pass_index: PassId::HEAT_DISTORTION.0,
+            ..FilterParams::NEUTRAL
+        });
+        driver.water = Some(FilterParams {
+            pass_index: PassId::WATER_DISTORTION.0,
+            ..FilterParams::NEUTRAL
+        });
+        let passes: Vec<u32> = driver.chain(true).iter().map(|p| p.pass.0).collect();
+        assert!(
+            !passes.contains(&PassId::HEAT_DISTORTION.0),
+            "heat is outside the window"
+        );
+        assert!(
+            passes.contains(&PassId::WATER_DISTORTION.0),
+            "water is inside the window"
+        );
+
+        // <= 16 counted nodes: the whole list is inside the window.
+        driver.active_order.truncate(16);
+        assert!(driver.in_window(0));
+        assert!(driver.in_window(15));
     }
 }

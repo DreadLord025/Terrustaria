@@ -826,6 +826,162 @@ pub(crate) fn cannon_hover(frame_x: i16) -> (u16, bool) {
     (id, n < 2)
 }
 
+/// The remaining simple `TileInteractionsMouseOver` arms (c23992,
+/// `Player.cs:34195-34690`): the snapping furniture 15/102/89/487/497, the
+/// constant ids 410/480/509/123/… and the frame-decoded torches 4, campfire
+/// 215, bottles 13, music box 139, fountain 207. Returns `Some((id, rev))`
+/// where `rev` is an explicit `cursorItemIconReversed` write (`Some(true)` /
+/// `Some(false)`; `None` = leave untouched); `id == 0` means the arm wrote
+/// `noThrow = 2` only (the 50 non-90 frameX case). `None` = no arm (or a
+/// snapping arm out of its 40-px range — nothing written). Every arm sets
+/// `noThrow = 2` + `enabled = true` + the ID (the caller writes them).
+pub(crate) fn hover_icon_extra(
+    kind: u16,
+    frame_x: i16,
+    frame_y: i16,
+    p: &crate::player::Player,
+    x: i32,
+    y: i32,
+) -> Option<(u16, Option<bool>)> {
+    let fx = frame_x as i32;
+    let fy = frame_y as i32;
+    let snap = |dist: f32| within_snapping_range(p, x, y, dist);
+    match kind {
+        // `:34216-34225` — the chair; `frameX/18 < 1` reverses.
+        15 if snap(40.0) => Some((
+            crate::registry::object_drop(15, fy / 40).unwrap_or(0),
+            if fx / 18 < 1 { Some(true) } else { None },
+        )),
+        102 if snap(40.0) => Some((355, None)),
+        89 if snap(40.0) => Some((crate::registry::object_drop(89, fx / 54).unwrap_or(0), None)),
+        // `:34238-34243` — `GetItemDrop_PicnicTables(frameX/72)`
+        // (`WorldGen.cs:40680-40687`): style 1 → 4065, else 4064.
+        487 if snap(40.0) => Some((if fx / 72 == 1 { 4065 } else { 4064 }, None)),
+        // `:34244-34253` — the toilet; `frameX/18 < 1` reverses.
+        497 if snap(40.0) => Some((
+            crate::registry::object_drop(497, fy / 40).unwrap_or(0),
+            if fx / 18 < 1 { Some(true) } else { None },
+        )),
+        // `:34254-34259` — `3536 + Math.Min(frameX / 36, 3)`.
+        410 => Some(((3536 + (fx / 36).min(3)) as u16, None)),
+        480 => Some((4054, None)), // `:34260-34265`
+        509 => Some((4318, None)), // `:34266-34271`
+        657 => Some((5345, None)), // `:34272-34277`
+        658 => Some((5347, None)), // `:34278-34283`
+        720 => Some((5598, None)), // `:34284-34289`
+        721 => Some((5599, None)), // `:34290-34295`
+        725 => Some((5655, None)), // `:34296-34301`
+        733 => Some((5113, None)), // `:34302-34307`
+        463 => Some((3813, None)), // `:34308-34313`
+        491 => Some((4076, None)), // `:34314-34319`
+        494 => Some((4089, None)), // `:34320-34325`
+        411 if fx < 36 => Some((3545, None)), // `:34326-34331`
+        338 => Some((2738, None)), // `:34332-34337`
+        455 => Some((3747, None)), // `:34338-34343`
+        212 => Some((949, None)), // `:34351-34356`
+        314 => Some((2343, None)), // `:34357-34362` (gravDir == 1 in the port)
+        // `:34363-34405` — the campfire 215 (`GetCampfireItemDrop`,
+        // `WorldGen.cs:50560-50596`), keyed on `frameX / 54`.
+        215 => Some((
+            crate::registry::object_drop(215, fx / 54).unwrap_or(966),
+            None,
+        )),
+        // `:34406-34468` — the torches 4, keyed on `frameY / 22`.
+        4 => {
+            let n = fy / 22;
+            let id = match n {
+                0 => 8,
+                8 => 523,
+                9 => 974,
+                10 => 1245,
+                11 => 1333,
+                12 => 2274,
+                13 => 3004,
+                14 => 3045,
+                15 => 3114,
+                16 => 4383,
+                17 => 4384,
+                18 => 4385,
+                19 => 4386,
+                20 => 4387,
+                21 => 4388,
+                22 => 5293,
+                23 => 5353,
+                _ => (426 + n).max(0) as u16,
+            };
+            Some((id, None))
+        }
+        // `:34469-34475` — the bottles 13 (`GetItemDrop_Bottles(frameX/18)`).
+        13 => Some((
+            crate::registry::object_drop(13, fx / 18).unwrap_or(0),
+            None,
+        )),
+        29 => Some((87, None)),   // `:34476-34481`
+        97 => Some((346, None)),  // `:34482-34487`
+        // `:34488-34523` — the 510/511 banners' reverse loop writes true/false.
+        510 => Some((4319, Some(fx / 18 % 2 == 0))),
+        511 => Some((4320, Some(fx / 18 % 2 == 0))),
+        49 => Some((148, None)),  // `:34524-34529`
+        372 => Some((3117, None)), // `:34530-34535`
+        646 => Some((5322, None)), // `:34536-34541`
+        174 => Some((713, None)),  // `:34542-34547`
+        // `:34548-34556` — only the frameX 90 arm enables the icon; the
+        // noThrow = 2 fires for every frameX.
+        50 if fx == 90 => Some((165, None)),
+        50 => Some((0, None)),
+        // `:34557-34567` — `GetItemDrop_MusicBoxes(frameY/18 / 2)`.
+        139 => {
+            let mut n17 = 0;
+            let mut n18 = fy / 18;
+            while n18 >= 2 {
+                n18 -= 2;
+                n17 += 1;
+            }
+            Some((get_item_drop_music_boxes(n17), None))
+        }
+        // `:34568-34610` — the fountain 207, `frameX/18 / 2`.
+        207 => {
+            let mut n19 = 0;
+            let mut n20 = fx / 18;
+            while n20 >= 2 {
+                n20 -= 2;
+                n19 += 1;
+            }
+            let id = match n19 {
+                0 => 909,
+                1 => 910,
+                2 => 940,
+                3 => 941,
+                4 => 942,
+                5 => 943,
+                6 => 944,
+                7 => 945,
+                8 => 4922,
+                9 => 4417,
+                _ => 0,
+            };
+            Some((id, None))
+        }
+        466 => Some((3828, None)), // `:34640-34645`
+        125 => Some((487, None)),  // `:34646-34651`
+        354 => Some((2999, None)), // `:34652-34657`
+        287 => Some((2177, None)), // `:34658-34663`
+        132 => Some((513, None)),  // `:34664-34669`
+        136 => Some((538, None)),  // `:34670-34675`
+        144 => {
+            // `:34676-34689` — 583 + frameX/18 for < 3, else 4484 + (n - 3).
+            let n26 = fx / 18;
+            let id = if n26 < 3 {
+                (583 + n26) as u16
+            } else {
+                (4484 + (n26 - 3)) as u16
+            };
+            Some((id, None))
+        }
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

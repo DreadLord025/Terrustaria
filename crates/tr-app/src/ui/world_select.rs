@@ -1922,8 +1922,8 @@ pub fn draw(
     scroll: f32,
     mouse: Vec2,
     anim_time: f32,
-    /// `UIScrollbar._isDragging` (`App.front_scroll_drag.is_some()`,
-    /// `UIScrollbar.cs:122`): the handle is full white while dragging too.
+    // `UIScrollbar._isDragging` (`App.front_scroll_drag.is_some()`,
+    // `UIScrollbar.cs:122`): the handle is full white while dragging too.
     scroll_drag: bool,
     world_glitch: &[Option<GlitchAnimation>],
 ) {

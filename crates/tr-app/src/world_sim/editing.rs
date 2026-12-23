@@ -152,6 +152,22 @@ pub(crate) fn look_for_tile_interactions(app: &mut App, tx: i32, ty: i32) {
                         }
                     }
                 }
+                // c23992 — the remaining simple hover arms (torches 4,
+                // campfire 215, 410/480/509/132/13, the snapping 15/102/89/487/
+                // 497 and the constant id arms) from `TileInteractionsMouseOver`
+                // (`Player.cs:34195-34690`).
+                if let Some((id, reversed)) =
+                    super::cursor_item_icon::hover_icon_extra(kind, fx, fy, p, tx, ty)
+                {
+                    app.no_throw = 2;
+                    if let Some(r) = reversed {
+                        app.cursor_item_icon_reversed = r;
+                    }
+                    if id != 0 {
+                        app.cursor_item_icon_enabled = true;
+                        app.cursor_item_icon_id = i32::from(id);
+                    }
+                }
             }
         }
         // W4-g86 batch 3 (§5 arms 7-8): the container TEXT arms 21/467
@@ -2349,7 +2365,7 @@ fn try_pounding_tile_tick(
     };
     // W4-g83: the pound cycle's reframe dispatch rides the UpdatePlayers
     // stream (the active genRand of the player tick, contract §2).
-    let (outcome, reframe_kills) = edit::try_pound_tile_record(
+    let (outcome, _reframe_kills) = edit::try_pound_tile_record(
         &mut app.world,
         tx,
         ty,
@@ -2365,10 +2381,10 @@ fn try_pounding_tile_tick(
             // refused write plays nothing: the GateRefused arm below).
             // The platform's last step is a DIRECT `slope(0)` write +
             // `PoundTile` (`Player.cs:46524-46525`) — ONE cue, not two.
-            // c23951/c23952: the fail dust runs before the cue. Residual
-            // C# order: `SquareTileFrame` (`:82292`/`:82332`) still runs
-            // inside `tr-core/src/edit/hammer.rs::slope_tile`/`pound_tile`
-            // BEFORE this arm's dust/cue — needs the hammer.rs move.
+            // c23951/c23952 — the exact C# order (`WorldGen.cs:82285-82292`/
+            // `:82328-82332`): `KillTile(fail: true, effectOnly: true)` dust
+            // FIRST, then the Dig 0 cue, then `SquareTileFrame`. The core
+            // write helpers defer the 3x3 reframe so it runs here after the cue.
             fail_tick_dust(app, tx, ty);
             app.audio.play_place_sound(
                 (0, 1),
@@ -2378,10 +2394,14 @@ fn try_pounding_tile_tick(
             );
             // c27529 — the `SquareTileFrame` cascade's kill record (object
             // drops + `CheckTorch` cell kills) rides the existing edit-kill
-            // drop pipeline; C# runs the reframe's drops right after the cue.
-            if !reframe_kills.is_empty() {
-                resolve_placement_edit_kills(app, reframe_kills);
-            }
+            // drop pipeline, right after the cue (c23951).
+            let reframe = tr_core::edit::square_tile_frame_record(
+                &mut app.world,
+                tx,
+                ty,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
+            resolve_placement_edit_kills(app, vec![reframe]);
             if lift {
                 // The flatten player-push (`WorldGen.cs:82335-82344`; the
                 // slope arm's twin `:82296-82304`): every living player
@@ -5659,7 +5679,13 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             // owns it; the start tick's install below stands in for that
             // first tick (the port's head decay runs before the mid-tick
             // use start).
-            let base_mana = held_fx.map(|s| s.mana).unwrap_or(0);
+            let mut base_mana = held_fx.map(|s| s.mana).unwrap_or(0);
+            // c23907 — `ItemCheck_PayMana_GetManaCostToPay` (`Player.cs:53340-
+            // 53348`): the Book Staff 3852's alt-fire (`altFunctionUse == 2`)
+            // doubles the mana cost.
+            if held.kind == 3852 && app.alt_function_use == 2 {
+                base_mana *= 2;
+            }
             // `StartChanneling(sItem)`'s `item.channel` gate (`:52960`).
             let def_is_channel = registry::get(held.kind).is_some_and(|d| d.channel);
             // W4-f49 — the gates read immutable snapshots: the flower drink
@@ -9008,6 +9034,33 @@ fn fire_non_ammo_shot(
             app.projectiles.set_armor_penetration(slot, arpen);
             app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
         }
+    } else if held.kind == 3852 {
+        // c23907 — `Player.cs:49647-49658`: the Book Staff's alt-fire
+        // (`altFunctionUse == 2`) spawns the fixed 704 at the player's bottom
+        // minus 100 px with velocity `(direction * speed, 0)` and `Damage *
+        // 1.75`; otherwise the plain `projToShoot` (712) at `pointPosition`.
+        let alt_fire = app.alt_function_use == 2;
+        let (kind, sxp, syp, vx, vy, dmg) = if alt_fire {
+            let (sxp, syp) = spawn_center(704, point_position.x, p.bottom().1 - 100.0);
+            (
+                704u16,
+                sxp,
+                syp,
+                p.facing as f32 * fx_spd,
+                0.0,
+                ((raw as i32) as f32 * 1.75) as i32,
+            )
+        } else {
+            let (sxp, syp) = spawn_center(proj, point_position.x, point_position.y);
+            (proj, sxp, syp, shot.x, shot.y, raw as i32)
+        };
+        let slot = app.projectiles.spawn_with_data_ai(
+            kind, sxp, syp, vx, vy, dmg, fx_kb, 0.0, 0.0,
+        );
+        if let Some(slot) = slot {
+            app.projectiles.set_armor_penetration(slot, arpen);
+            app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
+        }
     } else {
         // The generic `Item.shoot` firing, with the two
         // per-item tweaks: the Crystal Storm's +/-0.04 spread
@@ -10605,10 +10658,7 @@ fn item_use_arms(
             // `speed`'s and `projToShoot`'s seeds are `sItem.shootSpeed` /
             // `sItem.shoot` (the INSTANCE's, `Player.cs:47552-47553`) — the
             // prefixed value for a prefixed weapon.
-            let weapon_shoot_speed = gun_proj.map_or_else(
-                || held_fx.map_or(weapon_def.shoot_speed, |s| s.shoot_speed),
-                |g| g.shoot_speed,
-            );
+            let weapon_shoot_speed = held_fx.map_or(weapon_def.shoot_speed, |s| s.shoot_speed);
             crate::ammo::resolve_projectile(
                 held.kind,
                 ammo_kind,
@@ -10715,8 +10765,8 @@ fn item_use_arms(
         let class = gun_proj.map_or(weapon_def.class, |g| g.class);
         // The weapon's own (prefixed) instance values. `shoot_speed` is NOT
         // read here: the resolver's fused `speed` already starts from it
-        // (`Player.cs:47552-47553`'s seed), and the gunProj reset overrides it
-        // with the id-keyed vanilla value.
+        // (`Player.cs:47552-47553`'s seed); the gunProj reset re-reads the
+        // prefixed instance value (`:47575`, c23909).
         let (w_dmg, w_kb, _w_crit) = held_fx.map_or(
             (weapon_def.damage, weapon_def.knock_back, weapon_def.crit),
             |s| (s.damage, s.knock_back, s.crit),
@@ -10750,18 +10800,19 @@ fn item_use_arms(
             let mut damage = weapon_damage as f32;
             let mut speed = resolved.speed;
             let mut knock_back = w_kb;
-            if let Some(gun) = gun_proj {
+            if gun_proj.is_some() {
                 // `Player.cs:47572-47576`: `KnockBack = sItem.knockBack;
                 // Damage = weaponDamage; speed = sItem.shootSpeed`, and the
                 // fixed projectile from `ItemCheck_Shoot`'s tail (`:49588-49619`).
                 // `weaponDamage` is the truncated, class-multiplied weapon
                 // damage (`Player.GetWeaponDamage`, the argument
-                // `ItemCheck_Shoot` was called with). The weapon's own raw
-                // values come from the id-keyed vanilla table — the scaled
-                // registry rows for these four are placeholders.
+                // `ItemCheck_Shoot` was called with). `sItem.shootSpeed` /
+                // `sItem.knockBack` are the PREFIXED instance values
+                // (`Item.cs:576/:578`, c23909) — the registry rows are the real
+                // vanilla rows, read through held_fx/w_kb.
                 damage = weapon_damage as f32;
-                speed = gun.shoot_speed;
-                knock_back = gun.knock_back;
+                speed = held_fx.map_or(weapon_def.shoot_speed, |s| s.shoot_speed);
+                knock_back = w_kb;
             } else {
                 if resolved.damage > 0 {
                     // `Damage += (int)(num * GetWeaponDamageMultiplier(item))`

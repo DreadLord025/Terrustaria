@@ -1193,10 +1193,15 @@ fn draw_cloud_pass(
     zoom: f32,
     screen: Vec2,
     field: &crate::cloud::CloudField,
+    // `Main.cs:58432-58438`: the capture scales every cloud position by
+    // `vector7 = (screenWidth, screenHeight) / (num6, num7)` for the head
+    // (restored at `:58475`); the live frame passes `Vec2::ONE`.
+    cloud_scale: Vec2,
     lookups: &assets::Lookups,
     sky: [f32; 3],
     pass: u8,
-    cy_of: impl Fn(&crate::cloud::Cloud) -> f32,
+    // Receives the scaled `cloud.position.Y` (`Main.cs:61333`/`:61353`/`:61377`).
+    cy_of: impl Fn(f32) -> f32,
     atmo: f32,
     global_cloud_alpha: f32,
 ) {
@@ -1207,7 +1212,8 @@ fn draw_cloud_pass(
         let Some(tex) = lookups.clouds.get(c.kind.max(0) as usize).and_then(|t| *t) else {
             continue;
         };
-        let cy = cy_of(c);
+        let pos = c.position * cloud_scale;
+        let cy = cy_of(pos.y);
         let color = draw_cloud_color(sky, c.scale, c.alpha, pass, atmo, global_cloud_alpha);
         if color[3] <= 0.0 {
             continue;
@@ -1233,7 +1239,7 @@ fn draw_cloud_pass(
             zoom,
             screen,
             [
-                (c.position.x + tex.w * 0.5) * zoom,
+                (pos.x + tex.w * 0.5) * zoom,
                 (cy + tex.h * 0.5) * zoom,
             ],
             [w, h],
@@ -1906,6 +1912,10 @@ pub(crate) fn draw_sky(
     // `Lighting.GlobalBrightness` (`Lighting.cs:109-116`) — threaded to the
     // underground backdrop's brightness ramp (1.2, or 1.0 while blinded).
     global_brightness: f32,
+    // `Main.cs:64874-64886` star-game hit context (`DrawStar`'s falling arm):
+    // the background-zoomed mouse, `starGame`, `starsHit`, the audio handle
+    // and the `Main.rand` stream. `None` when no live hit may fire.
+    star_hit: Option<StarHitCtx<'_>>,
 ) {
     // Back-range sprites pushed by this pass are compensated at the tail
     // (`compensate_back_projection`); remember where this pass starts.
@@ -2031,6 +2041,7 @@ pub(crate) fn draw_sky(
             screen_logical,
             bg_top_y,
             false,
+            star_hit,
         );
     }
 
@@ -2332,6 +2343,7 @@ pub(crate) fn draw_sky(
         allow_sky_movement,
         game_menu,
         None,
+        Vec2::ONE,
     );
 
     // `Main.cs:61300-61303`: `if (!mapFullscreen) { SkyManager.Instance.DrawRemainingDepth(...); }`
@@ -2627,6 +2639,9 @@ pub(crate) fn draw_surface_bg(
     game_menu: bool,
     // `Main.DrawCapture`'s captureBackground head re-frame (`None` = live frame).
     capture: Option<CaptureBgOverride>,
+    // `Main.cs:58432-58438`: `vector7 = (screenWidth, screenHeight) / (num6, num7)`
+    // — the cloud-position multiplier the capture head applies (`Vec2::ONE` live).
+    cloud_scale: Vec2,
 ) {
     // `Main.DrawCapture` (`Main.cs:58384-58421`): under the capture transform
     // the pushes map `local` to `origin + scale * local` (the logical layout
@@ -2870,10 +2885,11 @@ pub(crate) fn draw_surface_bg(
             zoom,
             screen,
             cloud_field,
+            cloud_scale,
             lookups,
             sky_color,
             1,
-            |c| cloud_distant_cy(c.position.y, magic, sc_adj),
+            |y| cloud_distant_cy(y, magic, sc_adj),
             atmo,
             global_cloud_alpha,
         );
@@ -3228,10 +3244,11 @@ pub(crate) fn draw_surface_bg(
             zoom,
             screen,
             cloud_field,
+            cloud_scale,
             lookups,
             sky_color,
             2,
-            |c| cloud_closer_cy(c.position.y, screen_logical.y, closer_bg_top),
+            |y| cloud_closer_cy(y, screen_logical.y, closer_bg_top),
             atmo,
             global_cloud_alpha,
         );
@@ -3521,10 +3538,11 @@ pub(crate) fn draw_surface_bg(
             zoom,
             screen,
             cloud_field,
+            cloud_scale,
             lookups,
             sky_color,
             3,
-            |c| cloud_closest_cy(c.position.y, screen_logical.y, closest_bg_top),
+            |y| cloud_closest_cy(y, screen_logical.y, closest_bg_top),
             atmo,
             global_cloud_alpha,
         );
@@ -4740,6 +4758,25 @@ mod cloud_star_tests {
             assert_eq!(sa.tex, sb.tex);
             assert!(sa.scale > 0.0);
         }
+    }
+
+    #[test]
+    fn c6380_the_star_game_hit_gates_on_game_fall_and_70_px() {
+        // `Main.cs:64874`: `starGame && fallSpeed.Y > 0f && Distance < 70f`.
+        // A star at (100,100) with the mouse at (100,170) is exactly 70 px
+        // away — NOT `< 70` -> no hit. 69 px passes and reflects the fall
+        // speed away from the pointer up at |v| = 10 (`:64877-64883`).
+        assert!(star_game_hit([100.0, 100.0], [100.0, 170.0], 1.0, true).is_none());
+        let v = star_game_hit([100.0, 100.0], [100.0, 169.0], 1.0, true).unwrap();
+        assert!(v[0].abs() < 1e-5, "x {v:?}");
+        assert!((v[1] + 10.0).abs() < 1e-4, "y {v:?}");
+        // Not starGame, or not falling (`fallSpeed.Y <= 0`) -> no hit.
+        assert!(star_game_hit([100.0, 100.0], [100.0, 169.0], 1.0, false).is_none());
+        assert!(star_game_hit([100.0, 100.0], [100.0, 169.0], 0.0, true).is_none());
+        // The hit branch lives in DrawStar's falling arm, after the trail.
+        let src = include_str!("sky.rs");
+        assert!(src.contains("*h.stars_hit += 1"));
+        assert!(src.contains("h.audio.play_star_hit_pair(h.rng)"));
     }
 
     #[test]

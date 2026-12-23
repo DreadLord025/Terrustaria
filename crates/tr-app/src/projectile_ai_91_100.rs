@@ -350,36 +350,21 @@ pub(crate) fn nail_move(p: &mut Projectile, world: &World) {
 }
 
 /// The nail's `Kill()` blast (`Projectile.cs:77998-78035`): the Item14
-/// cue (`:78000`), the 10×dust-31 loop (`:78001-78006`: 6 NewDust internals
-/// each, type 31 has no tweak), then 6 iterations (`:78007-78022`) of two
-/// type-6 dusts (6 internals + the `Dust.cs:221-226` `Next(-10,6)` tweak =
-/// 7 draws each), the explicit `Main.rand.Next(2)` gate (`:78016`) and, on
-/// `== 0`, the third type-6 dust (7 draws). The dust BODIES stay the
-/// pool-wide kill-dust skip; the internal rolls are replayed via
-/// [`new_dust_draws_typed`] (c17860). The local-owner arm resizes to
+/// cue (`:78000`); the 10×dust-31 and 6×(two type-6 dusts + `Next(2)`
+/// third) dust loops (`:78001-78022`) are owned by the death-dust lane's
+/// `514` arm (`projectile_death_dust.rs`, the single dust + draw pass),
+/// so this hook spends no rng. The local-owner arm resizes to
 /// 112×112 centred, `penetrate = -1`, `ai[0] = 2` and runs `Damage()`
 /// through the box (the pool's `damage_pve_boxed` seam — the caller runs it
 /// when this returns true). Returns true when the resize fired.
-pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: u8) -> bool {
+pub(crate) fn nail_kill(p: &mut Projectile, _rng: &mut dyn DropRng, local_owner: u8) -> bool {
     if p.kind != 514 {
         return false;
     }
     // `:78000` — the Item14 cue at base.position.
     p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
-    // `:78001-78022` — the 10× dust-31 burst, then the 6×(dust-6 pair +
-    // the Next(2) third) burst, in C# draw order (c17860).
-    let dust_w = p.w as i32;
-    let dust_h = p.h as i32;
-    for _ in 0..10 {
-        new_dust_draws_typed(rng, 31, dust_w, dust_h);
-    }
-    for _ in 0..6 {
-        new_dust_draws_typed(rng, 6, dust_w, dust_h);
-        new_dust_draws_typed(rng, 6, dust_w, dust_h);
-        if rng.next_range(0, 2) == 0 {
-            new_dust_draws_typed(rng, 6, dust_w, dust_h);
-        }
-    }
+    // `:78001-78022` — the dust loops are the death-dust lane's `514`
+    // arm (`projectile_death_dust.rs`); this hook spends no rng.
     // `:78023-78034` — the owner-gated blast resize (the pool simulates
     // local-owned slots; the gate stays explicit for the 255 hostile case).
     if p.owner != local_owner {
@@ -507,28 +492,9 @@ pub(crate) fn ai_coin_portal(
     // `:33509-33512` — Lighting.AddLight: the light-layer skip (module doc).
 }
 
-/// `Dust.NewDust`'s internal `Main.rand` draws (`Dust.cs:160-197`) plus the
-/// per-type redraw (`:221-226`): the box clamps to `>= 5`, then position
-/// X/Y `Next(w-4)`/`Next(h-4)`, velocity `Next(-20,21)`×2, frame `Next(3)`
-/// and scale `Next(-20,21)`; the `:221` type list (228 included) adds one
-/// `Next(-10,6)`. The dust bodies stay the documented skip.
-fn new_dust_draws_typed(rng: &mut dyn DropRng, dust_type: i32, width: i32, height: i32) {
-    let w = width.max(5);
-    let h = height.max(5);
-    let _ = rng.next_max(w - 4); // `:177` position.X
-    let _ = rng.next_max(h - 4); // `:178` position.Y
-    let _ = rng.next_range(-20, 21); // `:179` velocity.X
-    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
-    let _ = rng.next_max(3); // `:182` frame.Y
-    let _ = rng.next_range(-20, 21); // `:197` scale
-    if matches!(
-        dust_type,
-        228 | 279 | 269 | 135 | 6 | 242 | 75 | 169 | 29 | 59..=65 | 158 | 293..=298 | 302 | 307
-            | 310
-    ) {
-        let _ = rng.next_range(-10, 6); // `:223` per-type velocity.Y redraw
-    }
-}
+/// `Dust.NewDust`'s internal `Main.rand` draws are no longer replayed here
+/// (the kill dust loops of 523/514 are owned by `projectile_death_dust.rs`,
+/// which spawns the bodies with the same internals).
 
 /// `AI()`'s aiStyle-95 arm (`Projectile.cs:33514-33553`) — the Toxic
 /// Flask's bubble (523). The 3-tick fade-in (localAI[0] counts to 2, then
@@ -788,22 +754,15 @@ pub(crate) fn toxic_bubble_move(p: &mut Projectile, world: &World) {
 }
 
 /// The bubble's `Kill()` arm (`Projectile.cs:74640-74654`): the Item54
-/// cue + the 25-dust burst — each dust's `Dust.NewDust(position, width,
-/// height, 256)` spends its six internal draws (`Dust.cs:177-182`, `:197`;
-/// type 256 has no tweak), then TWO explicit `Next(-100, 101)` draws + ONE
-/// `Next(1, 30)` speed (the dust bodies skip). 225 draws per death, in the
-/// C#'s per-dust dust-then-X-Y-speed order.
-pub(crate) fn toxic_bubble_kill(p: &mut Projectile, rng: &mut dyn DropRng) {
+/// cue only; the 25-dust burst (`:74643-74653`, dust bodies + the six
+/// NewDust internals + `Next(-100,101)`×2 + `Next(1,30)` per dust) is
+/// owned by the death-dust lane's `523` arm (`projectile_death_dust.rs`,
+/// the single pass), so this hook spends no rng.
+pub(crate) fn toxic_bubble_kill(p: &mut Projectile, _rng: &mut dyn DropRng) {
     if p.kind != 523 {
         return;
     }
     p.wants_sound = Some((2, 54, p.pos.x, p.pos.y, 0.0, 1.0));
-    for _ in 0..25 {
-        new_dust_draws_typed(rng, 256, p.w as i32, p.h as i32);
-        let _ = rng.next_range(-100, 101); // velocity.X
-        let _ = rng.next_range(-100, 101); // velocity.Y
-        let _ = rng.next_range(1, 30); // the speed
-    }
 }
 
 /// `AI()`'s aiStyle-96 arm (`Projectile.cs:33554-33581`) — the Ichor
@@ -2247,43 +2206,23 @@ mod tests {
         assert_eq!(q.pos, before, ":20456 — the stuck nail holds");
     }
 
-    /// The kill blast (`:77998-78035`): the Item14 cue, the 10× dust-31
-    /// NewDust internals, the 6×(two dust-6 + `Next(2)` + taken third
-    /// dust-6) stream (c17860), the 112×112 resize + ai[0]=2 + penetrate −1
-    /// (local owner).
+    /// The kill blast (`:77998-78035`): the Item14 cue + the 112×112
+    /// resize + ai[0]=2 + penetrate −1 (local owner); the dust burst
+    /// (`:78001-78022`) is the death-dust lane's `514` arm, so this hook
+    /// spends no rng.
     #[test]
     fn w4_d10_s93_the_nail_blast_resizes_and_draws_six() {
         let mut p = proj(514);
         let mut rng = CensusRng::default();
         assert!(nail_kill(&mut p, &mut rng, 0));
         assert_eq!(p.wants_sound, Some((2, 14, 1600.0, 800.0, 0.0, 1.0)));
-        // `:78001-78006` — 10× `Dust.NewDust(..., 31, ...)`: 6 internals each
-        // (`Dust.cs:177-182`, `:197`; type 31 has no `:221` tweak).
-        let dust31: Vec<(i32, i32)> =
-            vec![(0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
-        // `:78007-78022` — a type-6 dust adds the `Dust.cs:221-226`
-        // `Next(-10, 6)` tweak: 7 draws.
-        let mut dust6 = dust31.clone();
-        dust6.push((-10, 6));
-        let mut expected: Vec<(i32, i32)> = Vec::new();
-        for _ in 0..10 {
-            expected.extend(dust31.iter().copied());
-        }
-        for _ in 0..6 {
-            expected.extend(dust6.iter().copied());
-            expected.extend(dust6.iter().copied());
-            expected.push((0, 2)); // `Main.rand.Next(2)` (`:78016`)
-            // CensusRng returns the min → the `== 0` branch is always taken.
-            expected.extend(dust6.iter().copied());
-        }
-        assert_eq!(expected.len(), 192, "60 + 6 × (7 + 7 + 1 + 7)");
-        assert_eq!(rng.ranges, expected, "the type-514 kill burst draw stream");
+        assert!(rng.ranges.is_empty(), "514 dust is the death-dust lane's");
         assert_eq!((p.w, p.h), (112.0, 112.0));
         assert_eq!(p.ai[0], 2.0);
         assert_eq!(p.penetrate, -1);
         // The centre holds: 1600+5 → 1605, the new box 1605-56 = 1549.
         assert_eq!(p.pos, Vec2::new(1549.0, 749.0));
-        // A foreign owner skips the resize (the draws still ran).
+        // A foreign owner skips the resize.
         let mut q = proj(514);
         q.owner = 1;
         assert!(!nail_kill(&mut q, &mut rng, 0));
@@ -2526,30 +2465,16 @@ mod tests {
         assert!((r.vel.x - 2.0 * 0.98 * 0.94).abs() < 1e-5);
     }
 
-    /// The kill burst (`:74640-74654`): the Item54 cue + 25 x (6 NewDust
-    /// internals + 3 explicit) draws in dust-then-X-Y-speed order; a foreign
-    /// kind draws nothing.
+    /// The kill arm (`:74640-74654`): the Item54 cue only (the 25-dust
+    /// burst is the death-dust lane's `523` arm); a foreign kind draws
+    /// nothing.
     #[test]
     fn w4_d10_s95_the_bubble_death_draws_225() {
         let mut p = proj(523);
         let mut rng = CensusRng::default();
         toxic_bubble_kill(&mut p, &mut rng);
         assert_eq!(p.wants_sound, Some((2, 54, 1600.0, 800.0, 0.0, 1.0)));
-        assert_eq!(rng.ranges.len(), 225);
-        assert_eq!(
-            &rng.ranges[0..9],
-            &[
-                (0, 28),
-                (0, 28),
-                (-20, 21),
-                (-20, 21),
-                (0, 3),
-                (-20, 21),
-                (-100, 101),
-                (-100, 101),
-                (1, 30),
-            ]
-        );
+        assert!(rng.ranges.is_empty(), "523 dust is the death-dust lane's");
         let mut q = proj(496);
         let mut rng2 = CensusRng::default();
         toxic_bubble_kill(&mut q, &mut rng2);

@@ -828,6 +828,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     Vec2::new(capture_scene_width, capture_scene_height),
                     head_scene_top as f32,
                     false,
+                    None,
                 );
             }
             // `Main.cs:58443-58446`: `if ((double)(screenPosition.Y / 16f) <
@@ -864,6 +865,23 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             // (`Main.cloudBGAlpha` + the active `SkyManager` skies, which
             // `DrawCapture` never resets); `DrawSimpleSurfaceBackground`/
             // `DrawSunAndMoon` already landed earlier in this same batch.
+            // `Main.cs:58432-58438`: `vector7 = (screenWidth, screenHeight) /
+            // (num6, num7)` — `num6/num7` are the LIVE screen over the
+            // background `RenderZoom` (`:58364-58366`, independent of the CSE
+            // branch) and `screenWidth/Height` the head's post-worldRect size
+            // (`CaptureBgOverride.screen_logical`); the cloud field is scaled
+            // for the head and restored after (`:58475-58478`).
+            let live_screen = Vec2::new(
+                self.gpu.config.width as f32,
+                self.gpu.config.height as f32,
+            );
+            let bg_render_zoom = capture_background_zoom(live_screen);
+            let cloud_num6 = (live_screen.x * (1.0 / bg_render_zoom)) as i32;
+            let cloud_num7 = (live_screen.y * (1.0 / bg_render_zoom)) as i32;
+            let cloud_scale = Vec2::new(
+                capture_bg_frame.screen_logical.x / cloud_num6 as f32,
+                capture_bg_frame.screen_logical.y / cloud_num7 as f32,
+            );
             let atmo = sky_back.atmo;
             let tint = sky_back.tint;
             let amb_view_cam = capture_bg_frame.origin
@@ -959,6 +977,8 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 // (`verticalParallaxOverride` `:58403`, capture `scAdj`
                 // `:58411`, num12/RenderZoom transform, worldRect clamp).
                 Some(capture_bg_frame),
+                // `Main.cs:58432-58438`: cloud positions * vector7.
+                cloud_scale,
             );
             // `Main.cs:58448-58473` (`DrawUnderworldBackground`): the hell
             // parallax stack right after `DrawSurfaceBG`, still inside the
@@ -1243,6 +1263,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 Vec2::new(art_w, art_h),
                 art_top,
                 true,
+                None,
             );
             renderer.render_back(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
             renderer.restore_back(parked);

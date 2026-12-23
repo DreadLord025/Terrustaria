@@ -1764,6 +1764,38 @@ impl ApplicationHandler for App {
                             // play the accepted-bind tick 12. L3-10.
                             return;
                         }
+                        // `UIWorldGenDebug` search box right click
+                        // (`UIWrappedSearchBar.cs:231-238`): clear the query and
+                        // start text input (`SetContents(null, forced: true)` +
+                        // `ToggleTakingText`); the overlay rides `WorldLoad`.
+                        if pressed
+                            && self.worldgen_debug_open
+                            && matches!(
+                                self.front.as_ref(),
+                                Some(crate::app::flow::FrontScreen::WorldLoad(_))
+                            )
+                        {
+                            let (sw, sh) = self.front_screen_size();
+                            if crate::ui::worldgen_debug::search_box_hit(
+                                Vec2::new(sw, sh),
+                                self.front_pointer(),
+                            ) {
+                                self.worldgen_debug_search.clear();
+                                let back = self.front.clone();
+                                self.open_keyboard_with_tail(
+                                    crate::ui::keyboard::Request {
+                                        label: crate::lang::text("UI.PlayerNameSlot"),
+                                        initial: String::new(),
+                                        allow_empty: true,
+                                        max_length: 50,
+                                        context: crate::ui::keyboard::Context::Text,
+                                    },
+                                    back,
+                                    crate::app::flow::KeyboardTail::WorldGenDebugSearch,
+                                );
+                                return;
+                            }
+                        }
                         self.place_down = pressed;
                         if pressed {
                             self.ui_right_press = true;

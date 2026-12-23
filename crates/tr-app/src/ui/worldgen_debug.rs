@@ -29,7 +29,7 @@ use tr_render::SpriteRenderer;
 use super::color;
 use super::in_rect;
 use super::panel;
-use super::text::hud_text;
+use super::text::{self, hud_text, BorderFont};
 use super::worldgen_debug_elements::{
     self as elements, PassIconEntry, PassState,
 };
@@ -73,9 +73,13 @@ pub(crate) struct Layout {
     pub panel: [f32; 4],
     /// The pass-list rect (the `GenPassList`, `:1044-1053`).
     pub list: [f32; 4],
-    /// The scrollbar rect (`UIScrollbar`, `:1066-1072`: `Top = 34f`,
+    /// The failure scrollbar rect (`UIScrollbar`, `:1066-1072`: `Top = 34f`,
     /// `Height = -38f + 1f`, `Left = -1f`, `HAlign = 1f`).
     pub scrollbar: [f32; 4],
+    /// The `UIWrappedSearchBar` rect (`:1026-1042`: `Left = -2f`,
+    /// `Top = -2f`, `Height = 28f`, `Width = (0, 1)` of the `scrollPanel`'s
+    /// inner rect) — the 30 px slot above `GenPassList`.
+    pub search_bar: [f32; 4],
 }
 
 /// Resolve the overlay layout at `screen` — the `controlListArea`'s
@@ -116,11 +120,79 @@ pub(crate) fn layout(screen: Vec2) -> Layout {
         20.0,
         (inner[3] - 38.0).max(0.0),
     ];
+    // `searchBar` (`:1026-1042`): child of `scrollPanel` (`Left -2`, `Top -2`,
+    // `Height 28`, `Width = (0, 1)` of the parent's inner width).
+    let search_bar = [inner[0] - 2.0, inner[1] - 2.0, inner[2], 28.0];
     Layout {
         panel,
         list,
         scrollbar,
+        search_bar,
     }
+}
+
+/// The `UIWrappedSearchBar`'s `_searchBoxPanel` rect after `HideSearchButton()`
+/// (`UIWrappedSearchBar.cs:89-94`: `Width = (-3, 1)`, `HAlign 1`,
+/// `Height = (0, 1)`, `VAlign 0.5`) — the box fills the bar minus 3 px,
+/// right-aligned.
+pub(crate) fn search_box_rect(bar: [f32; 4]) -> [f32; 4] {
+    [bar[0] + 3.0, bar[1], (bar[2] - 3.0).max(0.0), bar[3]]
+}
+
+/// The cancel `UIImageButton` rect (`UIWrappedSearchBar.cs:143-148`): child of
+/// the box panel, `HAlign 1`, `Left -2`, `VAlign 0.5`, the texture-sized 24x24
+/// `Images/UI/SearchCancel` sheet (`UIImageButton.cs:30-33`).
+pub(crate) fn search_cancel_rect(box_rect: [f32; 4]) -> [f32; 4] {
+    [
+        box_rect[0] + box_rect[2] - 24.0 - 2.0,
+        box_rect[1] + (box_rect[3] - 24.0) * 0.5,
+        24.0,
+        24.0,
+    ]
+}
+
+/// The search bar's click target (`UIWrappedSearchBar.cs:136-151`,
+/// `:223-238`, `UIWorldGenDebug.cs:1026-1042`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SearchClick {
+    /// The box panel (not a child): `Click_SearchArea` -> `ToggleTakingText`
+    /// (the port opens the virtual keyboard).
+    Search,
+    /// The cancel cross: `searchCancelButton_OnClick` — clear with sound 11,
+    /// or sound 12 when `HasContents` is false.
+    Cancel,
+    None,
+}
+
+/// The search bar's click table at `screen`.
+pub(crate) fn click_at(screen: Vec2, mouse: Vec2) -> SearchClick {
+    let bar = layout(screen).search_bar;
+    let box_rect = search_box_rect(bar);
+    if in_rect(mouse, box_rect) {
+        if in_rect(mouse, search_cancel_rect(box_rect)) {
+            return SearchClick::Cancel;
+        }
+        return SearchClick::Search;
+    }
+    SearchClick::None
+}
+
+/// `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`): only the box
+/// panel subscribes `OnRightClick`.
+pub(crate) fn search_box_hit(screen: Vec2, mouse: Vec2) -> bool {
+    let box_rect = search_box_rect(layout(screen).search_bar);
+    in_rect(mouse, box_rect) && !in_rect(mouse, search_cancel_rect(box_rect))
+}
+
+/// The `GenPassList` row count after `UpdateFilter` (`UIWorldGenDebug.cs:
+/// 1379-1410`): `MatchesSearch(allPass.Pass)` while the search text is
+/// non-empty on a visible search bar; an empty/whitespace query matches every
+/// row (`matches_search` short-circuits true), so the filter is total.
+pub(crate) fn visible_row_count(feed: &DebugFeed, search: &str) -> usize {
+    pass_rows(feed)
+        .iter()
+        .filter(|r| elements::matches_search(r.name, search))
+        .count()
 }
 
 /// The pass list's content height — `UIList`'s inner list sums the row heights
@@ -339,17 +411,22 @@ pub(crate) fn default_panel_colors() -> ([f32; 4], [f32; 4]) {
 /// (`TooltipElement`, `:41-56`).
 ///
 /// `scroll` is the live `UIScrollbar.ViewPosition`; `mouse` feeds the hover.
-/// `shift_held` is the live `Main.keyState.PressingShift()` (the description's
-/// orange must-be-paused line, `UIWorldGenDebug.cs:641`); `scroll_drag` is
-/// `UIScrollbar._isDragging` and `handle_hover` the `_isHoveringOverHandle`
-/// latch (`UIScrollbar.cs:116-123`). Returns the number of hover-enter ticks
-/// (`SoundEngine.PlaySound(12)`, `:118-121`) to play. The drunk-world RNG
-/// arms are NOT drawn here (the RNG-order rule).
+/// `search` is the live `UIWorldGenDebug.searchText` (`UIWorldGenDebug.cs:739`,
+/// written by `searchBar.OnSearchContentsChanged`, `:1037-1040`): the search
+/// bar draws in the reserved 30 px slot and `UpdateFilter` (`:1379-1410`) hides
+/// the rows `MatchesSearch` rejects (`:1370-1377`). `shift_held` is the live
+/// `Main.keyState.PressingShift()` (the description's orange must-be-paused
+/// line, `UIWorldGenDebug.cs:641`); `scroll_drag` is `UIScrollbar._isDragging`
+/// and `handle_hover` the `_isHoveringOverHandle` latch (`UIScrollbar.cs:116-
+/// 123`). Returns the number of hover-enter ticks (`SoundEngine.PlaySound(12)`,
+/// `:118-121`) to play. The drunk-world RNG arms are NOT drawn here (the
+/// RNG-order rule).
 pub(crate) fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     screen: Vec2,
     feed: &DebugFeed,
+    search: &str,
     scroll: f32,
     mouse: Vec2,
     shift_held: bool,
@@ -358,20 +435,36 @@ pub(crate) fn draw(
 ) -> u32 {
     let l = layout(screen);
     let rows = pass_rows(feed);
-    let content_h = content_height(rows.len());
+    // `UpdateFilter` (`:1379-1410`): the visible rows are the `MatchesSearch`
+    // ones; the content height is the filtered list's.
+    let visible = rows
+        .iter()
+        .filter(|r| elements::matches_search(r.name, search))
+        .count();
+    let content_h = content_height(visible);
     let scroll = super::char_select::clamp_scroll(scroll, l.list[3], content_h);
 
-    // The scroll panel's background (`UIPanel`, `:1012-1025`) — the default
+    // The search panel's background (`UIPanel`, `:1012-1025`) — the default
     // panel colours (`UIPanel.cs:18-20`), unshifted.
     let (bg, border) = default_panel_colors();
     panel::draw_panel(r, lookups, lookups.ui_panel_bg, l.panel, bg);
     panel::draw_panel(r, lookups, lookups.ui_panel_border, l.panel, border);
 
+    // The `UIWrappedSearchBar` (`:1026-1042`), appended to `scrollPanel`
+    // before `GenPassList` — the box + the (hidden-magnifier) contents + the
+    // cancel cross (`HideSearchButton`, `UIWrappedSearchBar.cs:89-94`).
+    draw_search_bar(r, lookups, l.search_bar, search, mouse);
+
     // The rows, clipped to the list (`UIList`'s OverflowHidden, `UIList.cs:59`).
     r.push_clip(l.list);
     let mut hovered: Option<(String, String)> = None;
+    let mut slot = 0usize;
     for (i, pass_row) in rows.iter().enumerate() {
-        let y = l.list[1] + i as f32 * ROW_HEIGHT - scroll;
+        if !elements::matches_search(pass_row.name, search) {
+            continue; // `UpdateFilter` hides the non-matching rows
+        }
+        let y = l.list[1] + slot as f32 * ROW_HEIGHT - scroll;
+        slot += 1;
         // Cull rows outside the list (the straddling rows draw clipped).
         if y + ROW_HEIGHT < l.list[1] || y > l.list[1] + l.list[3] {
             continue;
@@ -379,7 +472,7 @@ pub(crate) fn draw(
         // `GenPassElement.Width = -4f` (`:1059`): each row is the GenPassList
         // width minus 4.
         let row = [l.list[0], y, l.list[2] - 4.0, ROW_HEIGHT];
-        let state = pass_state(pass_row, feed, "");
+        let state = pass_state(pass_row, feed, search);
         // A row can straddle the list edge while scrolled; it draws clipped
         // and cannot be hovered outside the list (`GetElementAt`,
         // `UIElement.cs:330-358`, only descends into a parent that contains
@@ -473,6 +566,70 @@ pub(crate) fn draw(
         draw_fake_item_tooltip(r, lookups, mouse, &title, &desc, screen);
     }
     if hover_tick { 1 } else { 0 }
+}
+
+/// The `UIWrappedSearchBar` (`UIWorldGenDebug.cs:1026-1042`): the `(35,40,83)`
+/// box panel (padding 0, `HideSearchButton` width `-3 + 100%`, right-aligned,
+/// `UIWrappedSearchBar.cs:89-94`, `:111-126`), the `UISearchBar` contents at
+/// `(box.x + 12, box.y + box.height/2 - 8)` (Gray placeholder when empty,
+/// White contents otherwise, `UISearchBar.cs:67-89`, `UITextPanel.cs:92-134`),
+/// and the 24x24 `Images/UI/SearchCancel` cross at the box's right edge
+/// (`:143-151`, `White * 0.4` idle / `White` hovered, `UIImageButton.cs:15`,
+/// `:51`). The magnifier button is removed by `HideSearchButton`
+/// (`UIWorldGenDebug.cs:1041`).
+fn draw_search_bar(
+    r: &mut SpriteRenderer,
+    lookups: &assets::Lookups,
+    bar: [f32; 4],
+    search: &str,
+    mouse: Vec2,
+) {
+    let box_rect = search_box_rect(bar);
+    let box_color = color::tint([35, 40, 83, 255]); // `UIWrappedSearchBar.cs:118-119`
+    panel::draw_panel(r, lookups, lookups.ui_panel_bg, box_rect, box_color);
+    panel::draw_panel(r, lookups, lookups.ui_panel_border, box_rect, box_color);
+    let placeholder = crate::lang::text("UI.PlayerNameSlot");
+    let (contents, tint) = if search.is_empty() {
+        (placeholder, color::tint([128, 128, 128, 255])) // `UISearchBar.cs:74` Gray
+    } else {
+        (search.to_string(), [1.0; 4]) // `:79` White
+    };
+    // `TrimDisplayIfOverElementDimensions(0)` (`UISearchBar.cs:83`, `:91-114`):
+    // `_text.MinWidth` carries the panel's 12 px padding on both sides, so the
+    // shown string trims to `box.width - 24` (debug_commands's draw twin).
+    let shown = super::crafting::trim_search_display(
+        &contents,
+        (box_rect[2] - 24.0).max(0.0),
+        r,
+        lookups,
+        0.8,
+    );
+    text::draw_border_string_faded(
+        r,
+        lookups,
+        BorderFont::Ui,
+        box_rect[0] + 12.0,
+        box_rect[1] + box_rect[3] * 0.5 - 8.0,
+        0.8,
+        &text::BORDER_STRING_SHADOW,
+        tint,
+        &shown,
+    );
+    let cancel = search_cancel_rect(box_rect);
+    if let Some(sheet) = lookups.ui_search_cancel {
+        let hovered = in_rect(mouse, cancel);
+        super::push_whole(
+            r,
+            lookups,
+            &sheet,
+            cancel,
+            if hovered {
+                [1.0; 4]
+            } else {
+                color::tint(color::mul([255, 255, 255, 255], 0.4))
+            },
+        );
+    }
 }
 
 /// `Main.cs:20798` (the item-tooltip box; `:20713` is the chat-status box):
@@ -888,5 +1045,41 @@ mod tests {
         let mut sky_done = sky;
         sky_done.completed_steps = usize::MAX;
         assert!(!pass_state(&flowers, &sky_done, "").skipped, "never Skipped");
+    }
+
+    /// c23651/c23652 — the `UIWrappedSearchBar` slot (`UIWorldGenDebug.cs:
+    /// 1026-1042`), the `UpdateFilter` row set (`:1379-1410`) and the click
+    /// table (`UIWrappedSearchBar.cs:223-238`): the bar fills the 30 px slot
+    /// above `GenPassList` (`inner.x - 2`, `inner.y - 2`, width 100%, height
+    /// 28), the query filters rows through `MatchesSearch` (empty/whitespace
+    /// keeps all), and the box/cancel cross split the press.
+    #[test]
+    fn c23652_the_search_bar_filters_rows_in_the_reserved_slot() {
+        let l = layout(Vec2::new(1600.0, 900.0));
+        // inner = (14, 90, 292, 772); searchBar Left -2, Top -2, 100%, 28.
+        assert_eq!(l.search_bar, [12.0, 88.0, 292.0, 28.0]);
+        // HideSearchButton: box Width (-3, 1) right-aligned, VAlign 0.5.
+        assert_eq!(search_box_rect(l.search_bar), [15.0, 88.0, 289.0, 28.0]);
+        // Cancel cross: HAlign 1, Left -2, VAlign 0.5, 24x24.
+        assert_eq!(search_cancel_rect([15.0, 88.0, 289.0, 28.0]), [278.0, 90.0, 24.0, 24.0]);
+        let f = feed();
+        assert_eq!(visible_row_count(&f, ""), pass_rows(&f).len());
+        assert_eq!(visible_row_count(&f, "  "), pass_rows(&f).len());
+        assert_eq!(visible_row_count(&f, "terrain"), 1);
+        assert_eq!(visible_row_count(&f, "zzz-no-such-pass"), 0);
+        let screen = Vec2::new(1600.0, 900.0);
+        let box = search_box_rect(l.search_bar);
+        assert_eq!(
+            click_at(screen, Vec2::new(box[0] + 20.0, box[1] + 14.0)),
+            SearchClick::Search
+        );
+        let cancel = search_cancel_rect(box);
+        assert_eq!(
+            click_at(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)),
+            SearchClick::Cancel
+        );
+        assert_eq!(click_at(screen, Vec2::new(800.0, 500.0)), SearchClick::None);
+        assert!(search_box_hit(screen, Vec2::new(box[0] + 20.0, box[1] + 14.0)));
+        assert!(!search_box_hit(screen, Vec2::new(cancel[0] + 12.0, cancel[1] + 12.0)));
     }
 }

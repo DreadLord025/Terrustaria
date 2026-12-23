@@ -286,12 +286,18 @@ pub fn brain_retreat_burst(
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
+    gore: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:32695-32698` — `Gore.NewGore(position, velocity, 392..395)`:
     // each gore evaluates its argument pair first, then `NewGore` rolls
-    // its two velocity kicks (`Gore.cs:1401-1402`) before the next gore;
-    // scratch pool so the slots are dropped (the style-30 precedent).
-    let mut gore_pool = tr_core::gore::GorePool::new();
+    // its two velocity kicks (`Gore.cs:1401-1402`) before the next gore.
+    // A live pool runs the full-pool refusal (`Gore.cs:1382-1394`, no
+    // draws, audit 4 c8671); `None` is the scratch-pool census.
+    let mut scratch_gore = None;
+    let gore_pool: &mut tr_core::gore::GorePool = match gore {
+        Some(g) => g,
+        None => scratch_gore.insert(tr_core::gore::GorePool::new()),
+    };
     for gore_type in [392, 393, 394, 395] {
         let gx = rng.next_range(-30, 31) as f32 * 0.2;
         let gy = rng.next_range(-30, 31) as f32 * 0.2;
@@ -1409,7 +1415,17 @@ mod tests {
         let mut rng = UnifiedRandom::new(31);
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(31);
-        brain_retreat_burst(700.0, 700.0, 176, 216, &mut rng, &mut pool, &c, &w);
+        brain_retreat_burst(
+            700.0,
+            700.0,
+            176,
+            216,
+            &mut rng,
+            &mut pool,
+            &c,
+            &w,
+            None,
+        );
         for _gore_type in [392, 393, 394, 395] {
             let _gx = mirror.next_range(-30, 31);
             let _gy = mirror.next_range(-30, 31);

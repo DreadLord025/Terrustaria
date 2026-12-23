@@ -1824,17 +1824,15 @@ fn rotated_by(v: [f32; 2], angle: f32) -> [f32; 2] {
 /// `Main.player[Main.myPlayer]` colours carried by `player_colors` (same rows
 /// as `ui::slot::item_color`).
 fn world_item_color(kind: u16, player_colors: crate::ui::PlayerColors) -> Option<[u8; 4]> {
-    Some(match kind {
-        22 => [160, 145, 130, 110],
-        23 => [0, 80, 255, 100],
-        65 => [150, 150, 150, 0],
-        319 => [123, 167, 163, 255],
-        282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
-        269 => player_colors.shirt,
-        270 => player_colors.pants,
-        271 | 5104..=5106 => player_colors.hair,
-        5136 | 5305 => player_colors.skin,
-        _ => return None,
+    if let Some(color) = crate::registry::get(kind).and_then(|d| d.color) {
+        return Some(color);
+    }
+    use crate::itemdata::PlayerColorSource::{Hair, Pants, Shirt, Skin};
+    Some(match crate::itemdata::player_color_source(kind)? {
+        Shirt => player_colors.shirt,
+        Pants => player_colors.pants,
+        Hair => player_colors.hair,
+        Skin => player_colors.skin,
     })
 }
 
