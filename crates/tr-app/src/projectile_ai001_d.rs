@@ -83,26 +83,47 @@ pub(crate) fn covers(kind: u16) -> bool {
     SLICE_D_KINDS.contains(&kind)
 }
 
-/// Consume the six `Main.rand` draws `Dust.NewDust`'s default block spends
-/// after a successful allocation (`Dust.cs:160-198`), the seam
-/// `projectile_ai001_b.rs:162` established: the two
-/// `Next(max(width, 5) - 4)` box offsets (`Width`/`Height` clamped up to 5,
-/// `Dust.cs:160-169`, `:177-178` — NOT a hard-coded `Next(1)`), the two
-/// `Next(-20, 21)` velocity rolls (`:179-180`), the `Next(3)` frame-Y pick
-/// (`:182`) and the `Next(-20, 21)` scale roll (`:197`). The pressure-band
-/// draw (`Dust.cs:121-159`) depends on the live pool slot the arms do not
-/// model; only these six are replayed (B483-3/4/5). The dust bodies stay
-/// skipped — only the stream step is reproduced. `width`/`height` are the
-/// C# `Dust.NewDust(..., Width, Height, ...)` box: slice-D callers pass the
-/// projectile box (10×10 for 710/661/719/819, 24×24 for 485, 1×1 for the
+/// Consume the `Main.rand` draws `Dust.NewDust`'s default block spends
+/// after a successful allocation (`Dust.cs:160-198`) plus the type-specific
+/// overwrite at `Dust.cs:221-226`, the seam `projectile_ai001_b.rs:162`
+/// established: the two `Next(max(width, 5) - 4)` box offsets (`Width`/`Height`
+/// clamped up to 5, `Dust.cs:160-169`, `:177-178` — NOT a hard-coded
+/// `Next(1)`), the two `Next(-20, 21)` velocity rolls (`:179-180`), the
+/// `Next(3)` frame-Y pick (`:182`) and the `Next(-20, 21)` scale roll
+/// (`:197`). Types on the `Dust.cs:221` list (`6`, `62`, `242`, …) then
+/// spend one more `Next(-10, 6)` (`:223`), the seventh draw. The
+/// pressure-band draw (`Dust.cs:121-159`) depends on the live pool slot the
+/// arms do not model; only these are replayed (B483-3/4/5). The dust bodies
+/// stay skipped — only the stream step is reproduced. `width`/`height` are
+/// the C# `Dust.NewDust(..., Width, Height, ...)` box: slice-D callers pass
+/// the projectile box (10×10 for 710/661/719/819, 24×24 for 485, 1×1 for the
 /// 357 trail) or 0×0 for the `Center`/`NewDustPerfect` calls (audit a06-425).
-fn consume_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
+fn consume_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
     let _ = rng.next_max(width.max(5) - 4); // position.X (`num2 - 4`, `:177`)
     let _ = rng.next_max(height.max(5) - 4); // position.Y (`num3 - 4`, `:178`)
     let _ = rng.next_range(-20, 21); // velocity.X (`:179`)
     let _ = rng.next_range(-20, 21); // velocity.Y (`:180`)
     let _ = rng.next_max(3); // frame.Y (`:182`)
     let _ = rng.next_range(-20, 21); // scale (`:197`)
+    // `Dust.cs:221-226` — the special list's velocity.Y overwrite.
+    if dust_type == 228
+        || dust_type == 279
+        || dust_type == 269
+        || dust_type == 135
+        || dust_type == 6
+        || dust_type == 242
+        || dust_type == 75
+        || dust_type == 169
+        || dust_type == 29
+        || (59..=65).contains(&dust_type)
+        || dust_type == 158
+        || (293..=298).contains(&dust_type)
+        || dust_type == 302
+        || dust_type == 307
+        || dust_type == 310
+    {
+        let _ = rng.next_range(-10, 6); // velocity.Y (`:223`)
+    }
 }
 
 /// The per-kind gravity arm of the `:57716-58545` else-if chain.
@@ -150,7 +171,7 @@ pub(crate) fn step(
             // `Next(max(1, 5) - 4) = Next(1)`.
             if p.alpha < 170 {
                 for _ in 0..10 {
-                    consume_new_dust_draws(rng, 1, 1);
+                    consume_new_dust_draws(rng, 1, 1, 206);
                 }
             }
             // `:57732-57739` — the chain-head fade: `alpha > 0` →
@@ -183,7 +204,7 @@ pub(crate) fn step(
             // (`:7156`; width/height 10, `:7152-7153`).
             if p.alpha <= 0 {
                 for _ in 0..3 {
-                    consume_new_dust_draws(rng, 10, 10); // `Dust.NewDust(position, width, height, 240)` `:56693`
+                    consume_new_dust_draws(rng, 10, 10, 240); // `Dust.NewDust(position, width, height, 240)` `:56693`
                 }
             }
             if p.alpha > 0 {
@@ -192,7 +213,7 @@ pub(crate) fn step(
                 if p.alpha < 0 {
                     p.alpha = 0;
                     for _ in 0..16 {
-                        consume_new_dust_draws(rng, 0, 0); // `Dust.NewDust(Center, 0, 0, 62)` `:56712`
+                        consume_new_dust_draws(rng, 0, 0, 62); // `Dust.NewDust(Center, 0, 0, 62)` `:56712`
                     }
                 }
             }
@@ -210,9 +231,9 @@ pub(crate) fn step(
             fade_alpha(p, 25);
             if rng.next_max(4) == 0 {
                 if rng.next_max(2) == 0 {
-                    consume_new_dust_draws(rng, 10, 10);
+                    consume_new_dust_draws(rng, 10, 10, 31);
                 }
-                consume_new_dust_draws(rng, 10, 10);
+                consume_new_dust_draws(rng, 10, 10, 6);
             }
             // `flag3 = false` (`:56989`): the flag3 counter rests; the
             // 710 gravity arm (`:58514`) does its own increment.
@@ -226,15 +247,15 @@ pub(crate) fn step(
             // `Dust.NewDustDirect` calls pass `width`/`height` = 10
             // (`:56448`/`:56455`/`:56461`).
             if rng.next_max(2) == 0 {
-                consume_new_dust_draws(rng, 10, 10);
+                consume_new_dust_draws(rng, 10, 10, 147);
             }
             if p.local_ai[0] == 0.0 {
                 p.local_ai[0] = 1.0;
                 for _ in 0..20 {
-                    consume_new_dust_draws(rng, 10, 10);
+                    consume_new_dust_draws(rng, 10, 10, 147);
                 }
                 for _ in 0..10 {
-                    consume_new_dust_draws(rng, 10, 10);
+                    consume_new_dust_draws(rng, 10, 10, 147);
                 }
             }
             // 719 is NOT on the flag3 skip list — it counts into the
@@ -254,17 +275,17 @@ pub(crate) fn step(
             if p.local_ai[0] == 0.0 {
                 p.local_ai[0] = 1.0;
                 for _ in 0..8 {
-                    consume_new_dust_draws(rng, 10, 10);
+                    consume_new_dust_draws(rng, 10, 10, 5);
                     let _ = rng.next_float_direction();
                 }
             }
             fade_alpha(p, 20);
             for _ in 1..6 {
-                consume_new_dust_draws(rng, 10, 10);
+                consume_new_dust_draws(rng, 10, 10, 5);
             }
             if rng.next_max(2) == 0 {
                 let _ = rng.next_float();
-                consume_new_dust_draws(rng, 0, 0);
+                consume_new_dust_draws(rng, 0, 0, 267);
             }
             // 819 is NOT on the flag3 skip list — it counts into the
             // generic 15-tick gravity (the S1-P-i17 deferral closed).
@@ -337,8 +358,9 @@ fn finish(
         // `:58677-58680` — one `Dust.NewDust(position, width, height, 6)`
         // after the blend (the 485 row is 24×24, `:5645-5646` → `Next(20)`
         // for the two position rolls); the body stays skipped, its six
-        // internals replayed.
-        consume_new_dust_draws(rng, 24, 24);
+        // default internals plus the type-6 `Next(-10, 6)` (`Dust.cs:221-223`)
+        // replayed.
+        consume_new_dust_draws(rng, 24, 24, 6);
         // `:58681-58690` — the 2-tick frame machine, wrap at 5
         // (`Main.projFrames[485] = 5`, `Main.cs:8768`, data.rs).
         p.frame_counter += 1;
@@ -705,6 +727,9 @@ mod tests {
     fn w2_ai001d_replays_each_arms_dust_draws() {
         let w = world();
         let six = |n: usize| n * 6;
+        // A dust type on the `Dust.cs:221` list spends a 7th draw,
+        // `Next(-10, 6)` (`:223`): 6 (485/710) and 59..=65 (661's 62).
+        let seven = |n: usize| n * 7;
 
         let mut p = proj(STAKE, 2.0, 0.0);
         let mut r = CountRng { draws: 0 };
@@ -714,12 +739,16 @@ mod tests {
         let mut p = proj(HELLWING, 8.0, 0.0);
         let mut r = CountRng { draws: 0 };
         step(&mut p, &w, &[], &[], &mut r);
-        assert_eq!(r.draws, six(1), "485 one NewDust (`:58677`)");
+        assert_eq!(r.draws, seven(1), "485 one NewDust type 6 (`:58677`, 7 draws `Dust.cs:223`)");
 
         let mut p = proj(BETSY_ARROW, 10.0, 0.0);
         let mut r = CountRng { draws: 0 };
         step(&mut p, &w, &[], &[], &mut r);
-        assert_eq!(r.draws, 1 + 1 + six(2), "710 (`:56338-56346`)");
+        assert_eq!(
+            r.draws,
+            1 + 1 + six(1) + seven(1),
+            "710 (`:56338-56346`, type 6 row adds `Dust.cs:223`)"
+        );
 
         let mut p = proj(QUEEN_BEE_STINGER, 2.0, 0.0);
         let mut r = CountRng { draws: 0 };
@@ -757,7 +786,7 @@ mod tests {
         }
         let mut r = CountRng { draws: 0 };
         step(&mut p, &w, &[], &[], &mut r);
-        assert_eq!(r.draws, six(16), "661 the 16-dust ring (`:56712`)");
+        assert_eq!(r.draws, seven(16), "661 the 16-dust ring type 62 (`:56712`, `Dust.cs:221-226`)");
         let mut r = CountRng { draws: 0 };
         step(&mut p, &w, &[], &[], &mut r);
         assert_eq!(r.draws, six(3), "661 the 3-dust trio (`:56693`)");

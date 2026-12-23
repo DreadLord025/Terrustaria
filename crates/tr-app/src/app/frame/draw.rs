@@ -954,7 +954,26 @@ impl App {
             if let Some(p) = self.player.as_mut().filter(|p| !p.dead) {
                 p.step_shadow_dodge_draw_counter();
             }
-            let render_player = self.player.as_ref().filter(|p| !p.dead).cloned();
+            let render_player = self.player.as_ref().filter(|p| !p.dead).map(|p| {
+                // `PlayerDrawSet.cs:262,270-277`: `SelectedDrawnProjectile =
+                // Main.projectile[player.heldProj]` (read by the 5462
+                // charged-shot block, `PlayerDrawLayers.cs:3259-3266`,
+                // `:3511-3539`).
+                let mut p = p.clone();
+                p.selected_drawn_projectile = if p.held_proj >= 0 {
+                    self.projectiles
+                        .slots()
+                        .get(p.held_proj as usize)
+                        .map(|q| crate::render::player_layers::SelectedDrawnProjectile {
+                            active: q.active,
+                            kind: q.kind as i32,
+                            ai1: q.ai[1],
+                        })
+                } else {
+                    None
+                };
+                p
+            });
             // The body rows — the item-use rows included — are all computed by
             // `Player::update_frames` (`PlayerFrame()`) inside the fixed step.
             let player_key = render_player.as_ref().map_or(0, |p| {
@@ -6000,10 +6019,13 @@ impl App {
                             front_mouse_down: self.front_mouse_down,
                             scroll: self.front_scroll,
                             scroll_drag: self.front_scroll_drag.is_some(),
+                            scroll_drag_enabled: self.front_scroll_drag_enabled,
+                            cursor_scale: self.cursor.scale(),
                             vk_grid: self.vk_grid,
                             frame_count: *frame_count,
                             sign_cancel_cache: &self.sign_cancel_cache,
                             everything_glitch: self.world_advanced_glitch,
+                            secret_seeds: &settings.secret_seeds,
                             audio: &mut self.audio,
                             rng_global: self.rngs.global(),
                             worldgen_debug: worldgen_debug_pre.clone(),
@@ -6995,6 +7017,16 @@ impl App {
                                         .map(|s| s.text.as_str())
                                 })
                                 .flatten(),
+                            // `Main.LocalPlayer.difficulty` (`Main.cs:21736`):
+                            // the research rows' gate (0 softcore .. 3
+                            // Journey) + the live sacrifice tracker,
+                            // independent of `CreativeUI.Blocked` below.
+                            active_difficulty,
+                            &self.research,
+                            // `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`):
+                            // the live pressed shift, shop or not.
+                            self.keys.contains(&winit::keyboard::KeyCode::ShiftLeft)
+                                || self.keys.contains(&winit::keyboard::KeyCode::ShiftRight),
                             // The Journey powers menu (W4-c24) —
                             // `CreativeUI.Draw`'s gate (`CreativeUI.cs:98-102`):
                             // the difficulty-3 player, unblocked.
@@ -9765,6 +9797,29 @@ mod audit3_f196_tests {
         assert_eq!(src.matches(borders.as_str()).count(), 3);
         let dead_gate = ["if rp.dead", "\n"].concat();
         assert!(src.matches(dead_gate.as_str()).count() >= 3);
+    }
+
+    /// p00059 — the fullscreen-map tail is the `UIScaleMatrix` +
+    /// `SetZoom_UI()` batch (`Main.cs:63862-63869`): the port pins the
+    /// renderer's `ui_scale` to 1.0 inside the map, so the tail layers lay
+    /// out on the logical `close_screen`/`close_mouse` and pre-scale by
+    /// `close_scale` (DrawFPS `:63864`, chat `:63865`, `MouseTextInner`
+    /// `:63866`/`:20482-20610`, the thick cursor `:63867`); the revenge
+    /// `UseMouseOver` clears the shared hover text
+    /// (`CoinLossRevengeSystem.cs:294`).
+    #[test]
+    fn p00059_fullmap_tail_scales_and_clears_hover_text() {
+        let src = include_str!("draw.rs");
+        let clear = ["let fs_text = if !death_hovered && ", "revenge_hover.is_some() {"].concat();
+        assert!(src.contains(clear.as_str()), "revenge UseMouseOver clears the hover text");
+        let fps = ["let show_fps = self.show_frame_rate || ", "self.draw_diag > 0;"].concat();
+        assert!(src.contains(fps.as_str()), "the map tail draws DrawFPS");
+        let chat = ["ui::draw_chat", "("].concat();
+        assert!(src.contains(chat.as_str()), "the map tail draws the chat");
+        let mouse_text = ["crate::ui::tooltip::", "draw_mouse_text_scaled("].concat();
+        assert!(src.contains(mouse_text.as_str()), "map hover text goes through MouseTextInner");
+        let rainbow = ["ui::has_rainbow_cursor", "("].concat();
+        assert!(src.contains(rainbow.as_str()), "map cursor rainbow uses the visible-accessory helper");
     }
 }
 

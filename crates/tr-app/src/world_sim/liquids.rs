@@ -7,24 +7,34 @@ use glam::Vec2;
 use crate::app::App;
 
 /// Fixed 60 Hz liquid stepping; the `WorldGen.UpdateWorld` driver
-/// (`WorldGen.cs:71526-71534`) runs `Liquid.UpdateLiquid` every second tick
+/// (`WorldGen.cs:72294-72302`) runs `Liquid.UpdateLiquid` every second tick
 /// via `Liquid.skipCount` — the counter rides `LiquidSystem` itself (the C#
 /// static, `Liquid.cs:19`), so `ReInit` resets the window on a world swap.
 pub(crate) fn update_liquids(app: &mut App, dt: f32) {
+    // `Liquid.cs:996-1013` — host arm: feed `Main.netMode` and the active
+    // player roster (`Main.player[0..15].active`: the local player plus the
+    // remote mirrors) into the liquid pass.
+    let net_mode = crate::bug_net::app_net_mode(app);
+    let active_players = if net_mode == 2 {
+        (usize::from(app.player.is_some()) + app.remote_players.len()).min(15) as u8
+    } else {
+        0
+    };
+    app.liquids.set_net_context(net_mode, active_players);
     let liquids = &mut app.liquids;
     let world = &mut app.world;
     let audio = &mut app.audio;
     // The retirement-tail kills drain inside the tick (the `liquids` borrow)
     // and resolve after it (the `app` borrow) - the two cannot overlap.
     // W4-g83 contract 2: the liquid tick's ACTIVE genRand stream - the C#
-    // `UpdateLiquid` swap (`WorldGen.cs:71528`); the merge-tile KillTile's
+    // `UpdateLiquid` swap (`WorldGen.cs:72297`); the merge-tile KillTile's
     // framing dispatch (the seaweed tip re-rolls) draws it, and the drained
     // kills below resolve on the SAME `RngKey::UpdateLiquid` stream (the
     // stream the C# `KillTile` drops draw under the swap).
     let rng = app.rngs.stream(crate::app::RngKey::UpdateLiquid);
     let mut pending_kills = Vec::new();
     app.liquid_step.tick(dt, |_| {
-        // `WorldGen.cs:71526-71533` - `skipCount++; if (skipCount > 1)
+        // `WorldGen.cs:72294-72301` - `skipCount++; if (skipCount > 1)
         // { using (Main.SwapRandom("UpdateLiquid")) UpdateLiquid();
         // skipCount = 0; }`, verbatim on the engine driver.
         if liquids.update_world_tick(world, rng) {

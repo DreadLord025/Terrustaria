@@ -651,14 +651,17 @@ pub(crate) fn ai_storm_lightning(
     world: &World,
     npcs: &[Npc],
     player: Option<&crate::player::Player>,
+    mouse_world: Option<Vec2>,
     rng: &mut dyn DropRng,
-) {
-    // `:39643-39653` — the per-kind constants. The difficulty is below
-    // Legendary in the port (single-difficulty), so num3 = 14, num4 = 5.
+) -> StormLightningKill {
+    // `:39643-39653` (`:40310-40314`) — the per-kind constants.
+    // `Main.Difficulty < Legendary` (`:40313-40314`): 14 / 5 below
+    // Legendary, 32 / 0 on Master + For the Worthy (`npc::npc_difficulty`).
     // `flag` (the 1117's chaseable-only gate) is `p.kind == 1117`.
     let (mut num, mut num2) = (240.0f32, 32.0f32);
-    let num3 = 14.0f32;
-    let num4 = 5.0f32;
+    let legendary = crate::npc::npc_difficulty(world) >= crate::npc_scaling::LEGENDARY;
+    let num3 = if legendary { 32.0f32 } else { 14.0f32 };
+    let num4 = if legendary { 0.0f32 } else { 5.0f32 };
     if p.kind == 1117 {
         num = 30.0;
         num2 = 12.0;
@@ -698,10 +701,12 @@ pub(crate) fn ai_storm_lightning(
         }
     }
     if had_target && npc_index == -1 && player_index == -1 {
+        // `:40339-40343` — `Kill(); return;`: the dispatch runs the kill hook
+        // synchronously and skips the tail (c17786).
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
-        return;
+        return StormLightningKill::TargetLost;
     }
     // `:39678-39726` — the acquire scan (no lock yet).
     if npc_index == -1 && player_index == -1 {
@@ -717,7 +722,14 @@ pub(crate) fn ai_storm_lightning(
                 continue;
             }
             let (nw, nh) = n.size();
-            let closest = closest_point_in_rect(center, Vec2::new(n.x, n.y), nw, nh);
+            // `Entity.Hitbox` (`Entity.cs:171-176`) truncates the origin
+            // (`(int)position.X/Y`), c17783.
+            let closest = closest_point_in_rect(
+                center,
+                Vec2::new(n.x as i32 as f32, n.y as i32 as f32),
+                nw,
+                nh,
+            );
             if center.distance(closest) > num2 {
                 continue;
             }
@@ -737,7 +749,9 @@ pub(crate) fn ai_storm_lightning(
                     let pc = Vec2::from(pl.center());
                     let closest = closest_point_in_rect(
                         center,
-                        Vec2::new(pl.x, pl.y),
+                        // `Entity.Hitbox` (`Entity.cs:171-176`) truncates the
+                        // origin (`(int)position.X/Y`), c17783.
+                        Vec2::new(pl.x as i32 as f32, pl.y as i32 as f32),
                         crate::player::WIDTH,
                         pl.height,
                     );
@@ -769,23 +783,31 @@ pub(crate) fn ai_storm_lightning(
             target_center = Vec2::from(pl.center());
         }
     }
-    // `:40407-40422` — the 1117's no-target cursor steer (owner only): the
-    // velocity points at the cursor, clamped to 16, zeroed into a solid
-    // tile. The dust pair is the skip (no explicit draws — NewDustPerfect).
-    if p.kind == 1117 && npc_index == -1 && player_index == -1 && p.owner == 0 {
-        if let Some(pl) = player {
-            let mut v = pl.channel_target - center;
-            if v.length() > 16.0 {
-                v *= 16.0 / v.length();
+    // `:40407-40440` — the 1117's no-target cursor steer (owner only): the
+    // velocity points at the live cursor (`Main.MouseWorld`), clamped to 16,
+    // zeroed into a solid tile (c17784: `Player.channel_target` stays ZERO for
+    // the non-channel Lightning Strike). The centre dust pair (NewDustPerfect(Center, 306) + CloneDust)
+    // runs for every owner: six NewDust internals each (`Dust.cs:57,160-197,276`).
+    if p.kind == 1117 && npc_index == -1 && player_index == -1 {
+        if p.owner == 0 {
+            if let Some(mouse) = mouse_world {
+                let mut v = mouse - center;
+                if v.length() > 16.0 {
+                    v *= 16.0 / v.length();
+                }
+                let probe = center + v;
+                let (tx, ty) = tile_of(probe);
+                if solid_tile_no_platforms(world, tx, ty) {
+                    v = Vec2::ZERO;
+                }
+                p.vel = v;
+                p.net_update = true;
             }
-            let probe = center + v;
-            let (tx, ty) = tile_of(probe);
-            if solid_tile_no_platforms(world, tx, ty) {
-                v = Vec2::ZERO;
-            }
-            p.vel = v;
-            p.net_update = true;
         }
+        // `:40423` — `Dust.NewDustPerfect(Center, 306)` -> NewDust(Position,0,0,306).
+        new_dust_direct_draws(rng, 306, 0, 0);
+        // `:40437` — `Dust.CloneDust(dust)` -> NewDust(rf.position,0,0,306).
+        new_dust_direct_draws(rng, 306, 0, 0);
     }
     // `:39774-39779` — the MoveTowards + the age kill.
     let new_center = move_towards(center, target_center, 32.0);
@@ -815,40 +837,49 @@ pub(crate) fn ai_storm_lightning(
     // `:39806-39820` (`:40475-40489`) — the 3-dust windup loop: each rolls
     // Next(4); the taken branch spawns a type-306 `Dust.NewDustDirect(position,
     // width, height, 306, ...)` (six internals, c17772), then rolls the dust's
-    // RotatedByRandom pair + NextFloatDirection + Next(3) noGravity pick.
+    // RotatedByRandom pair + NextFloatDirection + Next(3) noGravity pick,
+    // then `Dust.CloneDust(dust3)` (six more NewDust internals, `:40485`).
     for _ in 0..3 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= num8 * num8 * 0.13 {
             new_dust_direct_draws(rng, 306, p.w as i32, p.h as i32);
             let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom
             let _ = rng.next_float(); // NextFloatDirection
             let _ = rng.next_range(0, 3); // noGravity pick
+            // `:40485` — `Dust.CloneDust(dust3)` -> NewDust(rf.position,0,0,306).
+            new_dust_direct_draws(rng, 306, 0, 0);
         }
     }
     // `:39821-39836` (`:40491-40505`) — the 2-dust release loop: each rolls
     // Next(4) + NextFloat (the num10 gate); the taken branch spawns a type-306
-    // `Dust.NewDustPerfect(Center, 306, ...)` (six internals, c17772) then
-    // rolls Next(3).
+    // `Dust.NewDustPerfect(Center, 306, ...)` (six internals, c17772), rolls
+    // Next(3), then `Dust.CloneDust(dust5)` (six more internals, `:40501`).
     let num10 = remap(num7, 0.7, 1.0, 0.0, 1.0);
     for _ in 0..2 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= num10 * 0.2 {
             new_dust_direct_draws(rng, 306, 0, 0);
             let _ = rng.next_range(0, 3); // noGravity pick
+            // `:40501` — `Dust.CloneDust(dust5)` -> NewDust(rf.position,0,0,306).
+            new_dust_direct_draws(rng, 306, 0, 0);
         }
     }
     // `:39837-39854` (`:40506-40523`) — the 2-dust spark loop: each rolls
     // Next(4) + NextFloat (the 0.2 gate); the taken branch spawns a type-226
-    // `Dust.NewDustPerfect(Center, 226)` (six internals, c17772), then rolls
-    // NextFloat (the velocity scale) + NextFloat (the scale) + the
-    // NextVector2Circular(3,2) pair.
+    // `Dust.NewDustPerfect(Center, 226)` (six internals, c17772), rolls the
+    // `HackFrame(278)` Next(3) (`:40511`), then NextFloat (the velocity scale)
+    // + NextFloat (the scale) + the NextVector2Circular(3,2) pair.
     for _ in 0..2 {
         if rng.next_range(0, 4) == 0 && rng.next_float() <= 0.2 {
             new_dust_direct_draws(rng, 226, 0, 0);
+            // `:40511` — `dust7.HackFrame(278)`: frame.Y = 10 * Next(3)
+            // (`Dust.cs:308`).
+            let _ = rng.next_range(0, 3);
             let _ = rng.next_float(); // the velocity scale (`:40514`)
             // `:40517` — the body's OWN `NextFloat` scale draw
             // (`scale = 0.4f + NextFloat() * 0.5f`); the first pass omitted it.
             let _ = rng.next_float(); // the scale (`:40517`)
-            // W5-PROJ-DEEP storm spark scale draw: the missing `NextFloat`
-            // above; C# `:40506-40523` spends FOUR draws here.
+            // C# `:40506-40523` spends ELEVEN draws on the taken branch:
+            // NewDustPerfect six + HackFrame Next(3) + two NextFloat +
+            // NextVector2Circular(3,2) two.
             let _ = next_vector2_circular(rng, 3.0, 2.0);
         }
     }
@@ -1906,7 +1937,9 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 
 /// `DoPalAppearEffect` (`Projectile.cs:39457-39491`): the alpha fade-in
 /// (−15/tick, floor 0) + the Hermite-arc dust trail (the dust bodies are the
-/// skip; the per-particle `NextVector2Circular(3,3)` at `num3 >= 0.9` stays).
+/// skip; each particle's `Dust.NewDustPerfect(..., 306, ...)` -> `NewDust`
+/// 6 internals and the per-particle `NextVector2Circular(3,3)` at
+/// `num3 >= 0.9` stay).
 /// `withParticles` (`:39473`) gates only the dust loop — the alpha fade still
 /// runs before the early return (c1903/a07-042).
 fn do_pal_appear_effect(
@@ -1931,11 +1964,15 @@ fn do_pal_appear_effect(
     if !(num2 < 1.0 && with_particles) {
         return;
     }
-    // `:38828-38836` — the 0..1 step-0.1 dust loop (10 particles: the f32
+    // `:39482-39490` — the 0..1 step-0.1 dust loop (10 particles: the f32
     // accumulation stops above 1.0, the C#'s own iteration count). Each
-    // particle at num3 >= 0.9 rolls the NextVector2Circular(3,3) pair.
+    // particle calls `Dust.NewDustPerfect(..., 306, ...)` -> `NewDust(Position,
+    // 0, 0, 306, ...)` first (6 internals: 0x0 clamps to 5x5, type 306 has no
+    // per-type tweak, `Dust.cs:57, 160-197, 221-226`), then at num3 >= 0.9
+    // rolls the NextVector2Circular(3,3) pair.
     let mut num4 = 0.0f32;
     while num4 <= 1.0 {
+        new_dust_direct_draws(rng, 306, 0, 0);
         if num3 >= 0.9 {
             let _ = next_vector2_circular(rng, 3.0, 3.0);
         }
@@ -1967,12 +2004,10 @@ fn do_pal_appear_effect(
 /// so the half-size offset is applied here (`:72003`, c1904).
 ///
 /// The liquid self-hurt (`Projectile.cs:71989-71992`, the 1117's
-/// `localAI[0] == 3 && owner == Main.myPlayer` -> `SelfHurtPlayers()`) is
-/// NOT invoked by this port: the caller's `damage_pve_boxed_world` never
-/// hurts the friendly 1117 and the player-hurt lane needs a mutable player
-/// mid-death-walk (the documented M2-DEATH deviation, `projectile.rs`
-/// `storm_lightning_death`; cross-file follow-up). `localAI[0] == 3`
-/// is set so a caller seam can act on it.
+/// `localAI[0] == 3 && owner == Main.myPlayer` -> `SelfHurtPlayers()`)
+/// rides the caller `projectile.rs::storm_lightning_death` right after
+/// `damage_pve_boxed_world` (the C# calls it after `Damage()`); this helper
+/// only sets `localAI[0] == 3` for that caller seam.
 pub(crate) fn storm_lightning_kill(
     p: &mut Projectile,
     world: &World,
@@ -2041,9 +2076,9 @@ pub(crate) fn storm_lightning_kill(
     p.max_penetrate = -1;
     p.penetrate = -1;
     // `:71989-71992` — `if (localAI[0] == 3f && type == 1117 && owner ==
-    // Main.myPlayer) SelfHurtPlayers();`: NOT invoked here — the port's
-    // friendly-shot pass has no player-hurt lane / mutable player (the
-    // caller's documented M2-DEATH deviation, `projectile.rs` comment).
+    // Main.myPlayer) SelfHurtPlayers();` is invoked by the caller
+    // (`projectile.rs::storm_lightning_death`) right after
+    // `damage_pve_boxed_world` (the C# order: `Damage()` then the self-hurt).
     // `:71999-72007` (`:72001-72006`) — the leafy-tree-top greek-fire spawn
     // (NOT the 1117): Next(2,6) fires, each NextVector2Circular(5,3) +
     // Next(3); the C# passes `Center` to `NewProjectile`, which centres the
@@ -2430,6 +2465,72 @@ mod tests {
         ai_storm_lightning(&mut p, &air(), &[], None, &mut rng);
         assert_eq!(p.ai[1], 30.0);
         assert!(!p.active, ":39776-39779");
+    }
+
+    /// c17789/c17790/c17793/c17796 — AI_203 dust internals: the 1117
+    /// no-target branch spends NewDustPerfect(306) + CloneDust (12 draws,
+    /// `:40423`/`:40437`); each taken dust puff spends C# 16 (windup) / 13
+    /// (release) / 11 (spark) draws including the NewDust/CloneDust/HackFrame
+    /// internals (`:40479-40523`).
+    #[test]
+    fn c17789_the_storm_lightning_dust_spends_the_new_dust_and_clone_internals() {
+        struct ScriptRng {
+            calls: Vec<(&'static str, i32, i32)>,
+        }
+        impl DropRng for ScriptRng {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.calls.push(("range", min, max));
+                0
+            }
+            fn next_float(&mut self) -> f32 {
+                self.calls.push(("float", 0, 0));
+                0.0
+            }
+        }
+        // The 0x0 NewDust box (clamped to 5x5): Next(1), Next(1), Next(-20,21),
+        // Next(-20,21), Next(3), Next(-20,21) (`Dust.cs:160-197`).
+        let dust0 = [
+            ("range", 0, 1),
+            ("range", 0, 1),
+            ("range", -20, 21),
+            ("range", -20, 21),
+            ("range", 0, 3),
+            ("range", -20, 21),
+        ];
+        // The 16x16 NewDustDirect box (p.w/p.h): Next(12) twice on the axes.
+        let dust16 = [
+            ("range", 0, 12),
+            ("range", 0, 12),
+            ("range", -20, 21),
+            ("range", -20, 21),
+            ("range", 0, 3),
+            ("range", -20, 21),
+        ];
+        let mut p = slot(LIGHTNING_STRIKE_SHOT);
+        p.ai[0] = -1.0;
+        p.ai[1] = 0.0;
+        let mut rng = ScriptRng { calls: Vec::new() };
+        ai_storm_lightning(&mut p, &air(), &[], None, &mut rng);
+        assert_eq!(&rng.calls[..6], &dust0, ":40423 NewDustPerfect(306)");
+        assert_eq!(&rng.calls[6..12], &dust0, ":40437 CloneDust");
+        assert_eq!(rng.calls[12], ("float", 0, 0), ":40466 particle gate");
+        // Windup puff 1 (calls 13..=30): gate 2 + NewDustDirect 6 +
+        // RotatedByRandom pair 2 + NextFloatDirection 1 + Next(3) 1 + CloneDust 6.
+        assert_eq!(rng.calls[13], ("range", 0, 4));
+        assert_eq!(rng.calls[14], ("float", 0, 0));
+        assert_eq!(&rng.calls[15..21], &dust16, ":40479 NewDustDirect(306)");
+        assert_eq!(rng.calls[24], ("range", 0, 3), ":40483 noGravity");
+        assert_eq!(&rng.calls[25..31], &dust0, ":40485 CloneDust");
+        // Release puff 1 (calls 67..=81): gate 2 + NewDustPerfect 6 +
+        // Next(3) 1 + CloneDust 6.
+        assert_eq!(&rng.calls[69..75], &dust0, ":40495 NewDustPerfect(306)");
+        assert_eq!(rng.calls[75], ("range", 0, 3), ":40499 noGravity");
+        assert_eq!(&rng.calls[76..82], &dust0, ":40501 CloneDust");
+        // Spark puff 1 (calls 97..=109): gate 2 + NewDustPerfect(226) 6 +
+        // HackFrame(278) Next(3) 1 + 2 NextFloat + NextVector2Circular 2.
+        assert_eq!(&rng.calls[99..105], &dust0, ":40510 NewDustPerfect(226)");
+        assert_eq!(rng.calls[105], ("range", 0, 3), ":40511 HackFrame(278)");
+        assert_eq!(rng.calls.len(), 123, ":40423-40523 taken-branch draw total");
     }
 
     /// AI_205: the input-bit pack + the ground drive.
@@ -3076,17 +3177,28 @@ mod tests {
         assert_eq!(p.alpha, 135, "the fade still runs (:39463-39468)");
         assert_eq!(rng.seed, seed0, "withParticles=false returns before the dust loop (:39473)");
 
-        // withParticles = true: the f32 0..=1 step-0.1 loop rolls the pair per dust.
+        // withParticles = true: the f32 0..=1 step-0.1 loop spends the six
+        // `NewDust` internals per dust (0x0 -> 5x5; type 306 has no tweak),
+        // then the NextVector2Circular(3,3) pair at num3 = 0.9412 >= 0.9.
         let mut p2 = slot(DIGTOISE);
         p2.alpha = 150;
         let mut rng2 = FastRandom::new(99);
         let mut exp = FastRandom::new(99);
         do_pal_appear_effect(&mut p2, &pl, true, &mut rng2);
         assert_eq!(p2.alpha, 135);
+        let num3 = (1.0 - 135.0f32 / 255.0) * 2.0;
         let mut num4 = 0.0f32;
         while num4 <= 1.0 {
-            let _ = exp.next_float(); // the unit angle
-            let _ = exp.next_float(); // the NextVector2Circular(3,3) radius
+            let _ = exp.next(1); // position X (`Dust.cs:177`; w 0 -> 5 -> Next(1))
+            let _ = exp.next(1); // position Y (`Dust.cs:178`)
+            let _ = exp.next_range(-20, 21); // velocity X (`Dust.cs:179`)
+            let _ = exp.next_range(-20, 21); // velocity Y (`Dust.cs:180`)
+            let _ = exp.next(3); // frame Y (`Dust.cs:182`)
+            let _ = exp.next_range(-20, 21); // scale (`Dust.cs:197`)
+            if num3 >= 0.9 {
+                let _ = exp.next_float(); // the unit angle
+                let _ = exp.next_float(); // the NextVector2Circular(3,3) radius
+            }
             num4 += 0.1;
         }
         assert_eq!(rng2.seed, exp.seed, "withParticles=true runs the dust loop");

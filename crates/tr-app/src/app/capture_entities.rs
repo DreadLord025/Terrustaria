@@ -513,8 +513,12 @@ pub(crate) fn draw_capture_entity_tail(
         camera, 1.0, fx_screen,
     );
     // W4-d130: the type-76 snowflakes (`Main.cs:38968-39018`).
-    crate::snow::draw(
+    // c21310/c21311: the `Main.DrawDust` loop bound is `Main.maxDustToDraw`
+    // (`Main.cs:39885`), the same live adaptive cap the sibling passes above
+    // read (`cw.max_dust_to_draw`), not the hardcoded 6000 sentinel.
+    crate::snow::draw_capped(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, fx_screen,
+        cw.max_dust_to_draw,
     );
     // J8-3: `Main.DrawDust`'s generic pass over every type the four
     // specialised passes above do not own (`dust_draw::handled_elsewhere`).

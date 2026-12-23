@@ -262,6 +262,15 @@ pub struct Wiring {
     /// slot 0); any other mode resets to 255. The app sets it through
     /// [`Self::set_net_mode`] when a net session is active.
     net_mode: i32,
+    /// `NetMessage.SendTileSquare(-1, x, y, w, h)` echoes queued by
+    /// `UpdateMech` (tile-144 timer reset `Wiring.cs:217`, tile-411 2×2 lamp
+    /// flip `:244`) and `PixelBoxPass` (`:676`): `(x, y, w, h)`. The app
+    /// drains them and broadcasts the `20` squares on the host.
+    tile_square_echoes: Vec<(i32, i32, i32, i32)>,
+    /// `NetMessage.SendData(59, -1, -1, null, x, y)` echoes queued by
+    /// `PokeLocation` (`PressurePlateHelper.cs:162`). Drained by the app
+    /// layer into `send_hit_switch`.
+    hit_switch_echoes: Vec<(i32, i32)>,
     /// The entity half of `Collision.EmptyTile(ignoreTiles: true)`
     /// (`Collision.cs:1359-1378`, research/95 §8.1): the live player/NPC
     /// rectangles `(x, y, w, h)` in pixels, snapshotted by the app right
@@ -535,24 +544,30 @@ const TELEPORT_ROSTER_B: &[u16] = &[18, 20, 124, 178, 208, 353, 633, 663];
 
 impl Wiring {
     pub fn new() -> Self {
-        Self::default()
+        // `Wiring.CurrentUser = 255` (`Wiring.cs:67`).
+        Self {
+            current_user: 255,
+            ..Self::default()
+        }
     }
 
     /// `Wiring.SetCurrentUser` (`Wiring.cs:77-88`): the caller sets the
     /// wire-fire's owner before `hit_switch` and clears it after
     /// (`MessageBuffer.cs:2758-2770`); an out-of-range `plr` (`< 0` or
-    /// `> 255`) folds onto 255 (`:79-82`). The C# `Main.netMode == 0` arm
-    /// (`plr = Main.myPlayer`, `:83-86`) is folded by the callers: the
-    /// port's single local player is slot 0 (a14-g04-8), so the app's
-    /// switch wrappers pass `0` for the clear (`netglue.rs:1593`/`:8523`),
-    /// and the per-tick `SetCurrentUser()` reset in [`Self::update`] folds
-    /// through the mirrored [`Self::net_mode`].
+    /// `> 255`) folds onto 255 (`:79-82`), and `Main.netMode == 0` forces
+    /// `Main.myPlayer` (`:83-86` — the port's single local player, slot 0).
+    /// The per-tick `SetCurrentUser()` reset in [`Self::update`] folds
+    /// through the mirrored [`Self::net_mode`] the same way.
     pub fn set_current_user(&mut self, user: i32) {
-        self.current_user = if (0..=255).contains(&user) {
+        let mut plr = if (0..=255).contains(&user) {
             user
         } else {
             255
         };
+        if self.net_mode == 0 {
+            plr = 0;
+        }
+        self.current_user = plr;
     }
 
     /// Mirrors `Main.netMode` for `SetCurrentUser`'s single-player override
@@ -583,7 +598,10 @@ impl Wiring {
     /// store), then clear it and drop the flag. The player's live position
     /// re-derives the pressed set from the next `UpdatePlayerPosition`.
     pub fn pressure_plate_wakeup(&mut self, world: &mut World) {
-        if !self.needs_first_update {
+        // `if (Main.netMode == 1 || !NeedsFirstUpdate) return;`
+        // (`PressurePlateHelper.cs:21-24`): a net client leaves the flag and
+        // the pressed set untouched.
+        if self.net_mode == 1 || !self.needs_first_update {
             return;
         }
         self.needs_first_update = false;
@@ -655,9 +673,16 @@ impl Wiring {
     /// `new Rectangle((int)position.X, …)`). Returns whether the cell is
     /// BLOCKED (the closure convention of the door/shift seams).
     fn cell_blocked_by_entity(&self, x: i32, y: i32) -> bool {
+        Self::boxes_blocked(&self.entity_boxes, x, y)
+    }
+
+    /// The stamped-boxes half of `Collision.EmptyTile(ignoreTiles: true)`
+    /// (`Collision.cs:1359-1378`) without borrowing `self` — the wiring arms
+    /// that also need `&mut self.rand` for the canonical shift bodies read it.
+    fn boxes_blocked(boxes: &[(f32, f32, f32, f32)], x: i32, y: i32) -> bool {
         let (x0, y0) = (x * 16, y * 16);
         let (x1, y1) = (x0 + 16, y0 + 16);
-        self.entity_boxes.iter().any(|&(bx, by, bw, bh)| {
+        boxes.iter().any(|&(bx, by, bw, bh)| {
             let (bx, by, bw, bh) = (bx as i32, by as i32, bw as i32, bh as i32);
             x0 < bx + bw && x1 > bx && y0 < by + bh && y1 > by
         })
@@ -737,6 +762,11 @@ impl Wiring {
                 if world.tile_active(mech.x, mech.y) {
                     if tile_kind == Some(144) {
                         world.set_tile_frame_y(mech.x, mech.y, 0);
+                        // `NetMessage.SendTileSquare(-1, _mechX[num], _mechY[num])`
+                        // (`Wiring.cs:217`).
+                        if self.net_mode != 0 {
+                            self.tile_square_echoes.push((mech.x, mech.y, 1, 1));
+                        }
                     } else if tile_kind == Some(411) {
                         let num5 = world.tile_frame_x(mech.x, mech.y) % 36 / 18;
                         let num6 = world.tile_frame_y(mech.x, mech.y) % 36 / 18;
@@ -763,6 +793,11 @@ impl Wiring {
                                     world.set_tile_frame_x(i, j, fx + num9);
                                 }
                             }
+                        }
+                        // `NetMessage.SendTileSquare(-1, num7, num8, 2, 2)`
+                        // (`Wiring.cs:244`).
+                        if self.net_mode != 0 {
+                            self.tile_square_echoes.push((num7, num8, 2, 2));
                         }
                     }
                 }
@@ -880,10 +915,19 @@ impl Wiring {
     }
 
     /// `PressurePlateHelper.PokeLocation` (`PressurePlateHelper.cs:157-165`):
-    /// the teleport block for one iteration, then the switch fires.
+    /// a net client skips the whole body; otherwise the teleport block for one
+    /// iteration, the switch fires, and `SendData(59)` is echoed.
     fn poke_location(&mut self, world: &mut World, i: i32, j: i32) {
+        if self.net_mode == 1 {
+            return;
+        }
         self.set_block_player_teleportation(true);
         self.hit_switch(world, i, j);
+        // `NetMessage.SendData(59, -1, -1, null, location.X, location.Y)`
+        // (`PressurePlateHelper.cs:162`; `SendData` is a no-op at netMode 0).
+        if self.net_mode != 0 {
+            self.hit_switch_echoes.push((i, j));
+        }
     }
 
     /// `Wiring.HitSwitch` (`Wiring.cs:259-525`): a player/device interaction
@@ -923,7 +967,11 @@ impl Wiring {
             // The timer arms a 18000-tick cooldown when switched on (`:293`).
             if frame_y == 0 {
                 world.set_tile_frame_y(i, j, 18);
-                self.check_mech(i, j, 18000);
+                // `if (Main.netMode != 1) { CheckMech(i, j, 18000); }`
+                // (`Wiring.cs:301-304`).
+                if self.net_mode != 1 {
+                    self.check_mech(i, j, 18000);
+                }
             } else {
                 world.set_tile_frame_y(i, j, 0);
             }
@@ -966,7 +1014,11 @@ impl Wiring {
             }
             num6 += i;
             num7 += j;
-            if world.tile(num6, num7).is_some_and(|t| t.kind == 411) {
+            // `if (Main.netMode != 1 && Main.tile[num6, num7].type == 411)`
+            // (`Wiring.cs:360-363`).
+            if self.net_mode != 1
+                && world.tile(num6, num7).is_some_and(|t| t.kind == 411)
+            {
                 self.check_mech(num6, num7, 60); // `:359-361`
             }
             for k in num6..num6 + 2 {
@@ -998,6 +1050,11 @@ impl Wiring {
     /// collection, the `Teleport()` call per registered pair, the pixel-box
     /// pass and the logic-gate pass.
     pub fn trip_wire(&mut self, world: &mut World, left: i32, top: i32, width: i32, height: i32) {
+        // `if (Main.netMode == 1) { return; }` (`Wiring.cs:527-530`): the
+        // client replays the 59 frame/sound only, never the flood.
+        if self.net_mode == 1 {
+            return;
+        }
         // `Wiring.running = true` (`Wiring.cs:531`); `SwitchMB`/`SwitchFountain`
         // gate their `SkipWire` calls on the flag (`WorldGen.cs:50983`).
         self.running = true;
@@ -1035,6 +1092,11 @@ impl Wiring {
             if value == 3 {
                 let fx = world.tile_frame_x(key.0, key.1);
                 world.set_tile_frame_x(key.0, key.1, if fx != 18 { 18 } else { 0 });
+                // `NetMessage.SendTileSquare(-1, key.X, key.Y)`
+                // (`Wiring.cs:676`).
+                if self.net_mode != 0 {
+                    self.tile_square_echoes.push((key.0, key.1, 1, 1));
+                }
             }
         }
     }
@@ -1086,6 +1148,20 @@ impl Wiring {
     /// (`Wiring.cs:1458` sits after the ignored `ShiftTallGate` result).
     pub fn take_door_echoes(&mut self) -> Vec<(i32, i32, i32, i32)> {
         std::mem::take(&mut self.door_echoes)
+    }
+
+    /// Drains the `SendTileSquare(-1, x, y, w, h)` echoes queued by
+    /// `UpdateMech` and `PixelBoxPass` (`Wiring.cs:217`/`:244`/`:676`) —
+    /// `(x, y, w, h)` in queue order. SP discards them (the C# netMode-0
+    /// `SendData` return).
+    pub fn take_tile_square_echoes(&mut self) -> Vec<(i32, i32, i32, i32)> {
+        std::mem::take(&mut self.tile_square_echoes)
+    }
+
+    /// Drains the `SendData(59, -1, -1, null, x, y)` echoes queued by
+    /// `PokeLocation` (`PressurePlateHelper.cs:162`).
+    pub fn take_hit_switch_echoes(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.hit_switch_echoes)
     }
 
     /// Drains the case-314 switch-track flip requests (`Wiring.cs:1744-1748`).
@@ -2993,6 +3069,11 @@ impl Wiring {
                 let mut drops = Vec::new();
                 let mut skips = Vec::new();
                 let mut cues = Vec::new();
+                let boxes = self.entity_boxes.clone();
+                let blocked = |x: i32, y: i32| Self::boxes_blocked(&boxes, x, y);
+                let can_kill = |w: &World, x: i32, y: i32| {
+                    crate::edit::can_kill_tile(w, x, y, |_, _| false)
+                };
                 // `only_close_or_open: -1` — the C# default (both directions).
                 let ok = crate::edit::shift_trapdoor_wired(
                     world,
@@ -3000,11 +3081,12 @@ impl Wiring {
                     j,
                     true,
                     -1,
-                    &|x, y| self.cell_blocked_by_entity(x, y),
-                    &|w, x, y| self.can_kill_tile(w, x, y),
+                    &blocked,
+                    &can_kill,
                     &mut drops,
                     if self.running { Some(&mut skips) } else { None },
                     &mut cues,
+                    &mut self.rand,
                 );
                 // `bool value = type == 387` (`:1442`) — the ORIGINAL kind;
                 // `num66 = ShiftTrapdoor(above: true).ToInt()` (`:1443`),
@@ -3018,11 +3100,12 @@ impl Wiring {
                         j,
                         false,
                         -1,
-                        &|x, y| self.cell_blocked_by_entity(x, y),
-                        &|w, x, y| self.can_kill_tile(w, x, y),
+                        &blocked,
+                        &can_kill,
                         &mut drops,
                         if self.running { Some(&mut skips) } else { None },
                         &mut cues,
+                        &mut self.rand,
                     );
                     num66 = -i32::from(ok2);
                 }
@@ -3046,16 +3129,19 @@ impl Wiring {
                 let mut drops = Vec::new();
                 let mut skips = Vec::new();
                 let mut cues = Vec::new();
+                let boxes = self.entity_boxes.clone();
+                let blocked = |x: i32, y: i32| Self::boxes_blocked(&boxes, x, y);
                 crate::edit::shift_tall_gate_wired(
                     world,
                     i,
                     j,
                     kind == 389,
                     false,
-                    &|x, y| self.cell_blocked_by_entity(x, y),
+                    &blocked,
                     &mut drops,
                     if self.running { Some(&mut skips) } else { None },
                     &mut cues,
+                    &mut self.rand,
                 );
                 // `SendData(19, …, 4 + flag4.ToInt(), i, j)` (`:1458`) —
                 // UNCONDITIONAL (the shift result is ignored), flag4 =
@@ -7799,7 +7885,11 @@ mod device_tests {
     #[test]
     fn c3175_current_user_clamps_and_update_resets_it() {
         let mut wiring = Wiring::new();
+        assert_eq!(wiring.current_user, 255, "the C# default CurrentUser is 255");
         let mut w = world();
+        // The fold rules below are the `netMode != 0` arm; netMode 0 forces
+        // `Main.myPlayer` (slot 0) as `Wiring.cs:83-86` does.
+        wiring.set_net_mode(2);
         // `if (plr < 0 || plr > 255) plr = 255;` (`Wiring.cs:79-82`).
         wiring.set_current_user(-1);
         assert_eq!(wiring.current_user, 255, "a negative owner folds to 255");

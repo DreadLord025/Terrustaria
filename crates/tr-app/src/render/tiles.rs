@@ -11,7 +11,6 @@ use crate::render::entities::{
 };
 use crate::render::foliage::draw_tree_foliage;
 use crate::render::liquids::{draw_tile_liquid_behind, draw_waters, LiquidPass};
-use crate::ui::text::{hud_text, hud_text_width};
 use glam::Vec2;
 use std::time::Instant;
 use tr_core::lighting::{LightMap, LightParams, LightStyle};
@@ -117,6 +116,11 @@ pub(crate) struct DrawScratch {
     /// (`Main.cs:63538-63542`, c2247). Independent of `timeForVisualEffects`,
     /// which resets at 216000 (`Main.cs:17437-17440`).
     pub(crate) sun_circle: f32,
+    /// `Main.shimmerShine` (`Main.cs:2475`): the static vector the Color
+    /// `Main.shine` blends with, initialised `(1, 0.5, 1)` and set to
+    /// `(1.2, 1, 1.6)` by the Vector3 `Main.shine(ref Vector3)` whenever
+    /// `shimmerAlpha > 0` (`:22153-22158`, c20976).
+    pub(crate) shimmer_shine: [f32; 3],
 }
 
 impl Default for DrawScratch {
@@ -139,6 +143,9 @@ impl Default for DrawScratch {
             gfx_quality: 1.0,
             // `public static float sunCircle;` (`Main.cs:560`): zero-seeded.
             sun_circle: 0.0,
+            // `private static Vector3 shimmerShine = new Vector3(1f, 0.5f, 1f);`
+            // (`Main.cs:2475`).
+            shimmer_shine: [1.0, 0.5, 1.0],
         }
     }
 }
@@ -835,40 +842,76 @@ pub(crate) fn draw_post_projectile_players_and_npcs(
         // `MessageBuffer.cs:4301-4309`) rides the peer snapshot; the local
         // draw path's `GetImmuneAlpha` consumer reads it.
         p.immune_alpha = rp.immune_alpha;
+        // c20959: `Main.player[id]` is the synced peer, whose `inventory`,
+        // `armor[]` (functional + vanity) and `selectedItem` are read by
+        // `PlayerDrawLayers` (heldItem `:3158-3176`, armor/vanity layers).
+        // `PlayerItemSlotID`: Inventory0 = 0..57, Armor0 = 59..78, Dye0 = 79..88.
+        // `4 PlayerInfo` appearance (`MessageBuffer.cs:322-347`).
+        p.team = rp.team;
+        p.dead = rp.dead;
+        p.voice_variant = rp.voice_variant as i32;
+        p.skin_variant = rp.skin_variant;
+        p.hair = rp.hair as i32;
+        p.hair_dye = rp.hair_dye;
+        p.hair_color = [rp.hair_color.0, rp.hair_color.1, rp.hair_color.2];
+        p.skin_color = [rp.skin_color.0, rp.skin_color.1, rp.skin_color.2];
+        p.eye_color = [rp.eye_color.0, rp.eye_color.1, rp.eye_color.2, 255];
+        p.shirt_color = [rp.shirt_color.0, rp.shirt_color.1, rp.shirt_color.2];
+        p.under_shirt_color = [
+            rp.under_shirt_color.0,
+            rp.under_shirt_color.1,
+            rp.under_shirt_color.2,
+            255,
+        ];
+        p.pants_color = [rp.pants_color.0, rp.pants_color.1, rp.pants_color.2];
+        p.shoe_color = [rp.shoe_color.0, rp.shoe_color.1, rp.shoe_color.2];
+        for (i, hide) in p.hide_visible_accessory.iter_mut().enumerate() {
+            *hide = (rp.hide_visible_accessory >> i) & 1 != 0;
+        }
+        p.hide_misc = [rp.hide_misc & 1 != 0, rp.hide_misc & 2 != 0];
+        let slot_kind = |slot: i16| -> u16 {
+            rp.inventory
+                .get(&slot)
+                .filter(|it| it.kind != 0 && it.stack != 0)
+                .map_or(0, |it| it.kind as u16)
+        };
+        for i in 0..20usize {
+            p.equipped[i] = slot_kind(59 + i as i16);
+            p.equipped_prefix[i] = rp
+                .inventory
+                .get(&(59 + i as i16))
+                .map_or(0, |it| it.prefix as u16);
+        }
+        for i in 0..10usize {
+            p.dye_slots[i] = slot_kind(79 + i as i16);
+        }
+        let armor_kinds = [p.equipped[0], p.equipped[1], p.equipped[2]];
+        let held = rp
+            .inventory
+            .get(&(rp.selected.min(58) as i16))
+            .filter(|it| {
+                it.kind != 0
+                    && it.stack != 0
+                    && crate::item::hold_style(it.kind as u16) != 0
+            })
+            .map(|it| (it.kind as u16, 0.0, it.prefix as u16));
+        p.held_item_kind = held.map_or(0, |(kind, _, _)| kind);
+        p.c_head = crate::dye::shader_id_for(p.dye_slots[0]);
+        p.c_body = crate::dye::shader_id_for(p.dye_slots[1]);
+        p.c_legs = crate::dye::shader_id_for(p.dye_slots[2]);
         quads += draw_player(
             r,
             player_assets,
             lookups,
             &p,
-            None,
-            [0, 0, 0],
+            held,
+            armor_kinds,
             light,
             style,
             anim_time,
             camera,
             zoom,
             screen,
-        );
-        let sx = (p.x + player::WIDTH * 0.5 - camera.x) * zoom + screen.x * 0.5;
-        let sy = (p.y - 14.0 - camera.y) * zoom + screen.y * 0.5;
-        let tw = hud_text_width(r, lookups, &rp.name, 0.8);
-        hud_text(
-            r,
-            lookups,
-            sx + 1.0 - tw * 0.5,
-            sy + 1.0,
-            0.8,
-            [0.0, 0.0, 0.0, 1.0],
-            &rp.name,
-        );
-        hud_text(
-            r,
-            lookups,
-            sx - tw * 0.5,
-            sy,
-            0.8,
-            [1.0, 1.0, 1.0, 1.0],
-            &rp.name,
         );
     }
     // `LocalPlayer` is appended last in `RefreshPlayerDrawOrder`
@@ -943,6 +986,10 @@ pub(crate) fn draw_foreground_water(
     metrics: &tr_core::scene::SceneMetrics,
     bg_style: i32,
     player: Option<&Player>,
+    // `Main.timeForVisualEffects` (`Main.cs:1280`) — the exact tick counter.
+    time_for_visuals: f64,
+    // `Main.instance.waterfallManager` for the behind-mask spout refusal.
+    waterfall: &tr_core::waterfall::WaterfallManager,
 ) -> u32 {
     if crate::env::no_liqfront() {
         return 0;
@@ -992,6 +1039,9 @@ pub(crate) fn draw_foreground_water(
         water_style,
         liquid_alpha,
         lava_opacity,
+        time_for_visuals,
+        waterfall,
+        None,
     )
 }
 
@@ -1533,6 +1583,9 @@ pub(crate) fn draw_tiles(
             water_style,
             liquid_alpha,
             lava_opacity,
+            params.time_for_visuals,
+            &*waterfall,
+            Some(&area),
         );
     }
 
@@ -1814,6 +1867,10 @@ pub(crate) fn draw_tiles(
     // every pass head (`:6621`); each `Draw(solidLayer)` tail drains it
     // (`DrawSpecialTilesLegacy`, `:741`).
     let mut legacy_specials: Vec<(i32, i32)> = Vec::new();
+    // `Main.shimmerShine` (`Main.cs:2475`): persistent across frames and
+    // rewritten to `(1.2, 1, 1.6)` by the Vector3 `Main.shine` when
+    // `shimmerAlpha > 0` (`:22153-22158`, c20976).
+    let mut shimmer_shine = scratch.shimmer_shine;
     for &pass_solid in solid_passes {
     legacy_specials.clear();
     for ty in y0..=y1 {
@@ -2572,6 +2629,7 @@ pub(crate) fn draw_tiles(
                     inactive,
                     shimmer_alpha,
                     style.brightness,
+                    shimmer_shine,
                 );
                 // `drawData.tileLight` at the sliced-block tier test
                 // (`TileDrawing.cs:3524`/`:3553`) is `Lighting.GetColor`'s
@@ -2646,7 +2704,6 @@ pub(crate) fn draw_tiles(
                     // because `tile_frame_anim` is `Main.tileFrame[type]`; the
                     // `shop`-style record falls back to 0 luck with no player
                     // (the C# `Main.player[Main.myPlayer]` always exists).
-                    // Let's guard the animator row below (c20904).
                     let emit_ctx = crate::tile_draw_particles::EmitCtx {
                         wind: wind.speed_current,
                         time_for_visual_effects: params.time_for_visuals,
@@ -2690,9 +2747,11 @@ pub(crate) fn draw_tiles(
                     // Drain `EmitOut` (`ParticleOrchestrator.RequestParticleSpawn`
                     // → `SpawnParticlesDirect`, SYNCHRONOUS — ParticleOrchestrator.cs
                     // :52-59, so the emitter internals roll the pass stream at
-                    // request time). Only RainbowBoulder3 (49) has a ported body
-                    // (d54, `orch_dispatch`); PooFly 31 / RainbowBoulder2 48 /
-                    // NatureFly 53 drop at the unported `_` arm with no draws.
+                    // request time). The four kinds the draw path emits —
+                    // PooFly (31), RainbowBoulder2 (48), RainbowBoulder3 (49)
+                    // and NatureFly (53) — each have a ported body in the
+                    // router (`orch_dust` / `orch_dust_boulder`, c20905); the
+                    // renderer-only particle requests consume their C# draws.
                     // The draw path emits only PooFly 31 / RainbowBoulder2 48 /
                     // RainbowBoulder3 49 / NatureFly 53; none of those bodies
                     // reads `WorldGen.genRand`, so the `gen_rng` slot stays a
@@ -2785,6 +2844,7 @@ pub(crate) fn draw_tiles(
                         light,
                         style,
                         anim_time,
+                        params.time_for_visuals,
                         tx,
                         ty,
                         tile,
@@ -3055,7 +3115,25 @@ pub(crate) fn draw_tiles(
                     // `:8589-8592`: `_isActiveAndNotPaused & flag` ->
                     // `DrawTiles_EmitParticles(..., tileLight)` with the
                     // post-override light (no `:974-977` entry gate — that
-                    // lives in `DrawSingleTile` only).
+                    // lives in `DrawSingleTile` only). c20899: that `tileLight`
+                    // is the brightness-applied byte colour (C# `GetColor` ->
+                    // floors -> `GetLightOverride`), so re-run the override on
+                    // the brightness-applied floored bytes for the battery.
+                    let override_184_br = tr_render::animated_tiles::light_override(
+                        tile.kind,
+                        eff_frame_x,
+                        eff_frame_y,
+                        tile.fullbright_block(),
+                        [
+                            vision_184.light[0],
+                            vision_184.light[1],
+                            vision_184.light[2],
+                            255,
+                        ],
+                        params.mouse_text_color,
+                        params.global_time,
+                        herb_harvestable,
+                    );
                     if emit_effects && hit {
                         let emit_ctx = crate::tile_draw_particles::EmitCtx {
                             wind: wind.speed_current,
@@ -3087,9 +3165,9 @@ pub(crate) fn draw_tiles(
                             eff_frame_x as i32,
                             eff_frame_y as i32,
                             tr_core::particles::Color::new(
-                                override_184[0],
-                                override_184[1],
-                                override_184[2],
+                                override_184_br[0],
+                                override_184_br[1],
+                                override_184_br[2],
                                 255,
                             ),
                             &emit_ctx,
@@ -3255,7 +3333,7 @@ pub(crate) fn draw_tiles(
                 let special_chain: Option<[u8; 4]> = if tile.kind == 27
                     || (matches!(
                         tile.kind,
-                        236 | 238 | 702 | 485 | 490 | 652 | 521..=527 | 530 | 651 | 705
+                        238 | 236 | 702 | 485 | 490 | 652 | 521..=527 | 530 | 651 | 705
                             | 489 | 493 | 233 | 519
                     ) && crate::render::multi_tile_grass::in_multi_tile_grass_window(
                         tile.kind,
@@ -3362,6 +3440,7 @@ pub(crate) fn draw_tiles(
                             inactive,
                             shimmer_alpha,
                             style.brightness,
+                            shimmer_shine,
                         );
                         if emit_effects && hit_s {
                             let emit_ctx = crate::tile_draw_particles::EmitCtx {
@@ -3777,7 +3856,6 @@ pub(crate) fn draw_tiles(
                     // the same pre-final chain as the sunflower/bulb arms, so
                     // never the ghosted `override_bytes`). c20926: the roll,
                     // vision dust and emit battery ran in `special_chain`.
-                    let _ = leaf_rng.next(4);
                     // a16-008: C# registers ONE `MultiTileVine` special point
                     // per object at its origin cell (`TileDrawing.cs:549-604`,
                     // before any visibility test) and `DrawMultiTileVinesInWind`
@@ -3788,9 +3866,9 @@ pub(crate) fn draw_tiles(
                     // the walk visits with its own per-cell dd/tf/sway/tint; the
                     // origin cell gates the OBJECT (an active origin frame of
                     // the same kind inside the walked draw area), never the
-                    // cell's own draw. The roll above stays burned per cell
-                    // (the recorded d60 deviation), so the `leaf_rng` stream is
-                    // unchanged.
+                    // cell's own draw. The `special_chain` roll stays burned per
+                    // cell (the recorded d60 deviation), so the `leaf_rng`
+                    // stream is unchanged.
                     let anchor_ok = tlx >= x0
                         && tlx <= x1
                         && tly >= y0
@@ -3864,7 +3942,7 @@ pub(crate) fn draw_tiles(
                     // the same override-only `tileLight` passed to `DrawNature`
                     // (`:8556`), with no `GetFinalLight` ghost (c2243).
                     let tint = style.shade(
-                        tile_light_floats(raw_light_bytes),
+                        tile_light_floats(special_chain.unwrap_or(raw_light_bytes)),
                         tx,
                         ty,
                         anim_time,
@@ -4141,11 +4219,14 @@ pub(crate) fn draw_tiles(
                         pos,
                         tf.uv,
                         light,
-                        // a16-t07-1: `own_bytes` is `drawData.tileLight` — the
-                        // PRE-`GetFinalLight` override bytes (`:3553`); the
-                        // per-slice `GetFinalLight` applies the ONE 0.4 ghost
-                        // or `Main.shine` (`:4436-4438`).
-                        raw_light_bytes,
+                        // c20989-c20991: `push_sliced` derives `own` from
+                        // `tier_light` (`drawData.tileLight`, the brightness-
+                        // applied byte Colour `:3553`) and scales the raw
+                        // slices by `GlobalBrightness`, exactly as the C#
+                        // `GetColor9Slice`/`GetColor4Slice` (`Lighting.cs:286,
+                        // :560`); no pre-brightness `raw_light_bytes` is
+                        // threaded (the sliced arm never uses the brightness-
+                        // compensated `cell_light` byte arms).
                         tile.kind,
                         eff_frame_x,
                         eff_frame_y,
@@ -4936,13 +5017,13 @@ pub(crate) fn draw_tiles(
         }
     }
     stats.instances = stats.quads
-        + stats.walls
         + stats.dark_rects
         + stats.foliage
         + stats.liquids
         + stats.waterfalls
         + stats.items;
     stats.draw_ms = t_total.elapsed().as_secs_f32() * 1000.0;
+    scratch.shimmer_shine = shimmer_shine;
     // GATE RNG fix: the tail exit parks the stream too (the fused default
     // never reads the slot — `leaf_rng_shared` is false there).
     if scratch.leaf_rng_shared {
@@ -5730,6 +5811,9 @@ pub(crate) fn cell_light(
     // ABSOLUTE / non-multiplicative byte arms below must be divided back
     // (a16-t07-4, a16-068).
     brightness: f32,
+    // `Main.shimmerShine` (`Main.cs:2475`, `DrawScratch::shimmer_shine`): the
+    // vector `Main.shine(Color)` blends with at the Color-path `GetFinalLight`.
+    shimmer_shine: [f32; 3],
 ) -> ([u8; 4], [u8; 4], [f32; 3]) {
     let lit = tr_render::animated_tiles::light_override(
         kind,
@@ -5781,8 +5865,7 @@ pub(crate) fn cell_light(
     // `GetFinalLight` (`TileDrawing.cs:4358-4402`): the tint multiply,
     // fullbright white, actuation ghost and `Main.shine`/tileShine2. The
     // minecart path's non-white tint is the only caller-side variant and is
-    // not used by the tile arms. `Main.shimmerShine` has no port field yet;
-    // the identity vector keeps the blend stream-neutral.
+    // not used by the tile arms.
     let mut bytes = tr_render::animated_tiles::final_light(
         kind,
         frame_x,
@@ -5794,7 +5877,7 @@ pub(crate) fn cell_light(
         tile_solid,
         mouse_text_color,
         shimmer_alpha,
-        [1.0, 1.0, 1.0],
+        shimmer_shine,
     );
     // a16-068: `Main.shine`'s additive +100 arm (`Main.cs:22036-22046`, the
     // glow-mushroom rows 262..=268) adds 100 to the BRIGHTNESS-APPLIED bytes
@@ -5817,6 +5900,14 @@ pub(crate) fn cell_light(
             let out = (cs + 100).min(255);
             bytes[ch] = (out as f32 / br).round().min(255.0) as u8;
         }
+    }
+    // `TileDrawing.cs:1086-1088`: `case 51: case 697: finalColor =
+    // tileLight * 0.5f;` REPLACES the `GetFinalLight` result with the
+    // PRE-final-light `tileLight` bytes (no ghost / fullbright-White /
+    // `Main.shine`); the ×0.5 rides `dd.light_scale` in `push_lit`
+    // (c20978/c20979).
+    if matches!(kind, 51 | 697) {
+        bytes = lit;
     }
     let l = [
         bytes[0] as f32 / 255.0,
@@ -5907,6 +5998,9 @@ fn push_slope(
     time: f32,
     slope: u8,
     final_override: Option<[f32; 4]>,
+    // `normalTilePosition.Y` includes `drawData.tileTop` (`TileDrawing.cs:1022`).
+    top: f32,
+    paint: u8,
 ) -> u32 {
     let color = match final_override {
         Some(c) => c,
@@ -5927,20 +6021,24 @@ fn push_slope(
         if h <= 0.0 {
             continue;
         }
-        r.push_sprite(
-            [pos[0] + dx, pos[1] + dy],
+        r.push_sprite_paint(
+            [pos[0] + dx, pos[1] + dy + top],
             [w, h],
             sub_uv(uv, sx, sy, w, h),
             color,
+            0.0,
+            paint,
         );
         quads += 1;
     }
     let strip_y = if slope <= 2 { 14.0 } else { 0.0 };
-    r.push_sprite(
-        [pos[0], pos[1] + strip_y],
+    r.push_sprite_paint(
+        [pos[0], pos[1] + strip_y + top],
         [16.0, 2.0],
         sub_uv(uv, 0.0, strip_y, 16.0, 2.0),
         color,
+        0.0,
+        paint,
     );
     quads + 1
 }
@@ -5966,6 +6064,9 @@ fn push_half(
     time: f32,
     final_override: Option<[f32; 4]>,
     join_uv: Option<[f32; 4]>,
+    // `normalTilePosition.Y` includes `drawData.tileTop` (`TileDrawing.cs:1022`).
+    top: f32,
+    paint: u8,
 ) {
     let color = match final_override {
         Some(c) => c,
@@ -5977,20 +6078,24 @@ fn push_half(
     match join_uv {
         Some(join) => {
             // `normalTileRect.Modified(0, 0, 0, -4)` = the top 4 px.
-            r.push_sprite(
-                [pos[0], pos[1] + 8.0],
+            r.push_sprite_paint(
+                [pos[0], pos[1] + 8.0 + top],
                 [16.0, 4.0],
                 sub_uv(uv, 0.0, 0.0, 16.0, 4.0),
                 color,
+                0.0,
+                paint,
             );
-            r.push_sprite([pos[0], pos[1] + 12.0], [16.0, 4.0], join, color);
+            r.push_sprite_paint([pos[0], pos[1] + 12.0 + top], [16.0, 4.0], join, color, 0.0, paint);
         }
         None => {
-            r.push_sprite(
-                [pos[0], pos[1] + 8.0],
+            r.push_sprite_paint(
+                [pos[0], pos[1] + 8.0 + top],
                 [16.0, 8.0],
                 sub_uv(uv, 0.0, 0.0, 16.0, 8.0),
                 color,
+                0.0,
+                paint,
             );
         }
     }
@@ -6200,7 +6305,7 @@ fn push_half_brick_join(
             continue;
         };
         r.push_sprite_paint(
-            [pos[0] + dx, pos[1] + dy],
+            [pos[0] + dx, pos[1] + dy + dd.top as f32],
             [w as f32, h as f32],
             flip_uv(t.uv, dd.flip),
             color,
@@ -6344,18 +6449,21 @@ fn sliced_final_light(
 
 /// `DrawSingleTile_SlicedBlock` (`TileDrawing.cs:3542-3694`): the block
 /// becomes a 4/8/4 grid whose outer slices take light from the adjacent tile,
-/// smoothing the seams between blocks. `own_bytes` is `drawData.tileLight`
-/// (the pre-`GetFinalLight` override bytes, `:3553`); `ghost` is
-/// `inActive()` — the per-slice `GetFinalLight` applies `actColor` (`:4434`)
-/// or `Main.shine` (`:4438`, a16-010), and the flat arm draws
-/// `drawData.finalColor` (`:3692`) from the same bytes once.
+/// smoothing the seams between blocks. c20989-c20991: the C# averages
+/// `GetColor9Slice/4Slice` (raw engine sample × `GlobalBrightness`) with
+/// `drawData.tileLight.ToVector3()` (the brightness-applied byte Colour,
+/// `:3553`), runs `GetFinalLight(ref Vector3)` (`actColor` or `Main.shine`)
+/// in that brightness-applied space and never multiplies by
+/// `GlobalBrightness` afterwards; the flat arm draws `drawData.finalColor`
+/// (`:3692`) computed from the same brightness-applied byte Colour. `own` is
+/// therefore `tier_light / 255` and the slices are scaled by `br` here; the
+/// final shade is the brightness-free [`LightStyle::shade_plain`].
 #[allow(clippy::too_many_arguments)]
 fn push_sliced(
     r: &mut SpriteRenderer,
     pos: [f32; 2],
     uv: [f32; 4],
     light: &LightMap,
-    own_bytes: [u8; 4],
     kind: u16,
     frame_x: i16,
     frame_y: i16,
@@ -6385,10 +6493,15 @@ fn push_sliced(
         (4.0, 12.0, 8.0, 4.0),
         (12.0, 12.0, 4.0, 4.0),
     ];
+    // `Lighting.GlobalBrightness` (`Lighting.cs:111`, 1.2 / 1.0 blind):
+    // `GetColor9Slice/4Slice` multiply their raw samples by it and
+    // `drawData.tileLight` is already brightness-applied (`tier_light`), so
+    // both average inputs live in brightness-applied space (c20989-c20991).
+    let br = if style.brightness > 0.0 { style.brightness } else { 1.0 };
     let own = [
-        own_bytes[0] as f32 / 255.0,
-        own_bytes[1] as f32 / 255.0,
-        own_bytes[2] as f32 / 255.0,
+        tier_light[0] as f32 / 255.0,
+        tier_light[1] as f32 / 255.0,
+        tier_light[2] as f32 / 255.0,
     ];
     let tile_solid = (kind as usize) < td::TILE_COUNT && td::TILE_SOLID.has(kind);
     // `ShouldTileShine(typeCache, tileCache.frameX)` (`TileDrawing.cs:4436`,
@@ -6419,9 +6532,18 @@ fn push_sliced(
         // with `_glowPaintColorSlices` (`:160-...`, all `Vector3.One`).
         if fullbright {
             slices = [[1.0; 3]; 9];
+        } else {
+            // `Lighting.cs:286-294`: `_activeEngine.GetColor(...) * GlobalBrightness`.
+            for s in &mut slices {
+                s[0] *= br;
+                s[1] *= br;
+                s[2] *= br;
+            }
         }
         for (i, &(x, y, w, h)) in SLICE_POS.iter().enumerate() {
-            let c = style.shade(
+            // c20989/c20990: brightness-applied space; C# never multiplies
+            // GlobalBrightness again after `GetFinalLight(ref Vector3)`.
+            let c = style.shade_plain(
                 sliced_final_light(
                     slices[i], own, ghost, shine, kind, frame_x, frame_y,
                     mouse_text_color, shimmer_alpha,
@@ -6448,13 +6570,22 @@ fn push_sliced(
         // (`Lighting.cs:548-590`), averaged once by `sliced_final_light`
         // (`TileDrawing.cs:3661-3664`).
         let mut slices = light.quad4_raw(tx, ty);
-        const QUAD_POS: [(f32, f32); 4] = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)];
+        const QUAD_POS: [(f32, f32); 2] = [(0.0, 0.0), (8.0, 0.0)];
+        let _ = QUAD_POS;
+        const QUAD_POS4: [(f32, f32); 4] = [(0.0, 0.0), (8.0, 0.0), (0.0, 8.0), (8.0, 8.0)];
         // `TileDrawing.cs:3638-3641`: the same Glow slice replacement.
         if fullbright {
             slices = [[1.0; 3]; 4];
+        } else {
+            // `Lighting.cs:560-589`: every quadrant sample × GlobalBrightness.
+            for s in &mut slices {
+                s[0] *= br;
+                s[1] *= br;
+                s[2] *= br;
+            }
         }
-        for (i, &(x, y)) in QUAD_POS.iter().enumerate() {
-            let c = style.shade(
+        for (i, &(x, y)) in QUAD_POS4.iter().enumerate() {
+            let c = style.shade_plain(
                 sliced_final_light(
                     slices[i], own, ghost, shine, kind, frame_x, frame_y,
                     mouse_text_color, shimmer_alpha,
@@ -6905,7 +7036,7 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9109)"
         );
         assert!(
-            arm.contains("let bulb_l = tile_light_floats(raw_light_bytes);")
+            arm.contains("let bulb_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));")
                 && !arm.contains("let bulb_l = if tile.fullbright_block()"),
             "the special pass reuses the cell's pre-final override light (J1, c2243)"
         );
@@ -6978,7 +7109,7 @@ mod tests {
             "the pass rides _sunflowerWindCounter (:9436)"
         );
         assert!(
-            arm.contains("let vine_l = tile_light_floats(raw_light_bytes);")
+            arm.contains("let vine_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));")
                 && !arm.contains("let vine_l = if tile.fullbright_block()"),
             "the special pass reuses the cell's pre-final override light (J1, :9686-9688)"
         );
@@ -6995,7 +7126,7 @@ mod tests {
         // a16-066).
         assert_eq!(
             body.matches("multi_tile_vines::is_multi_tile_vine(tile.kind)").count(),
-            3, // the dispatch arm + the flame-overlay gate + the generic glow gate
+            4, // the special_chain predicate + the dispatch arm + the flame gate + the glow gate
         );
     }
     /// W4-g83 wiring witness: the reverse-vine (549) crawl sits at the C#
@@ -9250,7 +9381,7 @@ mod audit3_fix_tests {
         let sunflower = &body[sunflower..];
         let sunflower = &sunflower[..sunflower.find("} else if matches!(").unwrap()];
         assert!(
-            sunflower.contains("tile_light_floats(raw_light_bytes)"),
+            sunflower.contains("tile_light_floats(special_chain.unwrap_or(raw_light_bytes))"),
             "sunflower uses the pre-final override bytes (TileDrawing.cs:9166-9168)"
         );
         assert!(!sunflower.contains("style.shade(l,"));
@@ -9258,7 +9389,7 @@ mod audit3_fix_tests {
         let windy = body.find("} else if windy_grass {").expect("windy arm");
         let windy = &body[windy..windy + body[windy..].find("} else if tile.slope() != 0").unwrap()];
         assert!(
-            windy.contains("tile_light_floats(raw_light_bytes)"),
+            windy.contains("tile_light_floats(special_chain.unwrap_or(raw_light_bytes))"),
             "DrawGrass uses the pre-final override bytes (TileDrawing.cs:8528-8530)"
         );
         assert!(!windy.contains("style.shade(l,"));
@@ -9289,8 +9420,9 @@ mod audit3_fix_tests {
         let arm = &body[body.find("} else if windy_grass {").unwrap()..];
         let arm = &arm[..arm.find("} else if tile.slope() != 0").unwrap()];
         assert!(
-            arm.contains("let _ = leaf_rng.next(4);"),
-            "the DrawGrass roll lives in the enabled arm"
+            body.contains("let hit_s = leaf_rng.next(4) == 0;")
+                && arm.contains("special_chain.unwrap_or(raw_light_bytes)"),
+            "the DrawGrass roll + chain live in special_chain, the arm tints from it"
         );
     }
 
@@ -9438,9 +9570,15 @@ mod f576_audit3_tests {
         let gate = arm.find("if tile.kind == 519").expect("519 gate");
         let gate_end = gate + arm[gate..].find("continue;").expect("gate continue");
         assert!(arm[gate..gate_end].contains("cattail_should_draw(world, tx, ty)"));
-        let roll = arm.find("let _ = leaf_rng.next(4);").expect("roll");
+        let roll = body
+            .find("let hit_s = leaf_rng.next(4) == 0;")
+            .expect("special_chain roll");
+        let arm_at = body
+            .find("236 | 238 | 702 | 485 | 490 | 652")
+            .expect("MultiTileGrass family arm");
+        assert!(roll < arm_at, "the chain roll precedes the arms");
         let sway = arm.find("cattail_sway(").expect("sway");
-        assert!(gate < roll && gate < sway, "gate precedes the roll and push");
+        assert!(gate < sway, "gate precedes the push");
     }
 
     /// F537 c2243 follow-up — the bulb / MultiTileGrass family and the
@@ -9461,12 +9599,16 @@ mod f576_audit3_tests {
         let grass = &body[grass
             ..grass + body[grass..].find("} else if crate::render::multi_tile_vines").unwrap()];
         assert!(
-            grass.contains("let bulb_l = tile_light_floats(raw_light_bytes);"),
+            grass.contains(
+                "let bulb_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));"
+            ),
             "bulb arm uses the pre-final override bytes (TileDrawing.cs:9166-9168)"
         );
         assert!(!grass.contains("override_bytes["), "no ghosted final bytes");
         assert!(
-            body.contains("let vine_l = tile_light_floats(raw_light_bytes);"),
+            body.contains(
+                "let vine_l = tile_light_floats(special_chain.unwrap_or(raw_light_bytes));"
+            ),
             "vine arm uses the pre-final override bytes (TileDrawing.cs:9686-9688)"
         );
         assert!(!body.contains("override_bytes[0] as f32 / 255.0"));

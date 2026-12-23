@@ -8768,6 +8768,9 @@ impl Npc {
         // BEFORE `AI()`: the per-type velocity.Y clamps + the gravity /
         // maxFallSpeed computation from the pre-AI state.
         self.pre_ai_gravity(world);
+        // `NPC.cs:91627-91629` - the oldTarget/oldDirection latch runs after
+        // the buff block, transform and life<=0 abort (audit 4 c7622-c7624).
+        self.latch_old_target_direction();
         // `NPC.UpdateNPC`'s gfxOffY decay (`NPC.cs:91630-91654`), AFTER
         // the old-target/direction latches and BEFORE `AI()` — S1-D-4
         // W-10 wires slice B's pure fn. Reads the PRE-AI velocity.X;
@@ -14493,6 +14496,16 @@ impl Npc {
         }
     }
 
+    /// `NPC.cs:91627-91629`: latches `oldTarget = target`, `oldDirection =
+    /// direction`, `oldDirectionY = directionY` AFTER the buff block, the
+    /// blood-moon transform and the `life <= 0` early return (audit 4
+    /// c7622-c7624). Run once per tick right before gfxOffY/AI.
+    pub(crate) fn latch_old_target_direction(&mut self) {
+        self.old_target = self.target;
+        self.old_direction = self.facing;
+        self.old_direction_y = self.direction_y;
+    }
+
     /// The shared `NPC.Update` preamble every AI path runs first
     /// (`NPC.cs:90373-90459` + `:92605`): the oldPosition stamp, the buff
     /// DoT block, the hurt-cooldown decay, the per-owner i-frame decay and
@@ -14588,31 +14601,15 @@ impl Npc {
         // (`UpdateNPC_UpdateGravity`, `NPC.cs:91614`): invalidate the
         // previous tick's value; `pre_ai_gravity` re-arms it before `AI()`.
         self.pre_ai_gravity_valid = false;
-        // I1-1 - `UpdateNPC`'s pre-AI latch (`NPC.cs:90393-90395`):
-        // `oldTarget = target; oldDirection = direction; oldDirectionY =
-        // directionY`. The constructor seeds these and, without this latch,
-        // they stay at their spawn values for the whole life of the NPC, so
-        // `TargetClosest`'s facing-inheritance gate (`:77748-77749`, the
-        // `oldTarget in 0..=254` test) and the net-change test (`:77776`)
-        // can never see the previous tick.
-        self.old_target = self.target;
-        self.old_direction = self.facing;
-        self.old_direction_y = self.direction_y;
-        // `base.oldPosition = base.position` (`NPC.cs:93888-93890`, the C#
-        // MoveWhileDry latch right before the position integration) — the
-        // switch-tile bridge reads it (this pre-AI stamp is the previous
-        // tick's end, the C# oldPosition during AI; each integration tail
-        // re-stamps it post-AI at `:91737`/`:93888`, matching the C# order).
-        // Audit 4 p00385 c11638 — every aiStyle-7 body integrates through
-        // `integrate_town_collision`, which latches `oldPosition` right
-        // before its move (`:93888-93890`/`:94085-94087`). Re-stamping it
-        // here made the `:54852` stuck detector's `oldPosition == position`
-        // true on every walking tick; keep the previous tick's pre-move
-        // latch instead.
-        if self.ai_style_override.unwrap_or_else(|| self.kind.ai_style()) != 7 {
-            self.old_x = self.x;
-            self.old_y = self.y;
-        }
+        // I1-1 / audit 4 c7622-c7624: the oldTarget/oldDirection/oldDirectionY
+        // latch (`NPC.cs:91627-91629`) does NOT live here: C# latches it AFTER
+        // the buff block, the blood-moon transform and the `life <= 0` early
+        // return. Every tick caller runs [`Self::latch_old_target_direction`]
+        // at that point instead.
+        // `oldPosition` (`old_x`/`old_y`) is likewise latched pre-move by the
+        // movement tail itself (`:91736`/`:93888`/`:94086`); audit 4 c7625
+        // removed the pre-AI stamp that made `oldPosition == position` true
+        // during every AI.
         // `NPC.Update`'s buff block (`NPC.cs:90373-90377`): timer decrement →
         // clear expired → ApplyDOTs, before the AI — DoT damage lands ahead of
         // the frame's movement, exactly like the original. I1-5: the
@@ -15606,13 +15603,13 @@ impl Npc {
         // the HitEffect + deactivation pair (the style72 pop precedent).
     }
 
-    /// `NPC.Transform(int newType, ...)` (`NPC.cs:81084-81114`) with the
+    /// `NPC.Transform(int newType, ...)` (`NPC.cs:82064-82125`) with the
     /// default arguments the callers pass (ai0..3 = 0, `withReposition =
     /// true`): the aiStyle-75 carrier-gone fallbacks (`Transform(382)` /
     /// `Transform(518)`, the deferred sim drain) and the aiStyle-66
     /// TruffleWorm dig (`Transform(375)`, W4-c8 — run INLINE in the axis
     /// arm, the C# order, so the +16 sink survives). Host path
-    /// (`Main.netMode != 1`, `:81086`). The bottom-anchored reposition, the
+    /// (`Main.netMode != 1`, `:82066`). The bottom-anchored reposition, the
     /// `SetDefaults` observable subset (incl. the friendly/immunity/
     /// behindTiles/rotation head refresh), the `TargetClosest` and the
     /// integer life rescale floored at 1 — the `npc_ai_style42::
@@ -15625,15 +15622,15 @@ impl Npc {
         // (`:82082-82085`); the blood-moon wrapper snapshots/restores the
         // same pair around `AttemptToConvertNPCToEvil` (`:93177-93186`).
         let keep_zero_value = self.value() == 0.0;
-        // `:81090-81091` — the PRE-defaults life pair.
+        // `:82070-82071` — the PRE-defaults life pair.
         let num = self.hp;
         let num2 = self.max_hp;
-        // `:81092-81095` — `withReposition`: the bottom edge held across
+        // `:82072-82075` — `withReposition`: the bottom edge held across
         // the defaults swap (`position.Y += height` BEFORE, `-= height`
-        // AFTER, `:81097-81100`).
+        // AFTER, `:82077-82080`).
         let (_, old_h) = self.size();
         self.y += old_h;
-        // `:81096` SetDefaults(newType) — the observable subset: the kind
+        // `:82076` SetDefaults(newType) — the observable subset: the kind
         // swap, the hitbox, lifeMax, scale 1 / alpha 0 / netUpdate true,
         // the ai/localAI zero loops, ClearTarget's 255 + oldTarget latch
         // and the frame reset.
@@ -15720,15 +15717,15 @@ impl Npc {
         self.difficulty_scaled = true;
         let (_, new_h) = self.size();
         self.y -= new_h;
-        // `:81101` — Transform re-picks the target after the defaults.
+        // `:82081` — Transform re-picks the target after the defaults.
         let cand = crate::npc_target::session_candidate(player);
         crate::npc_target::target_closest(self, world, &[cand], true, new_kind.ai_style() as i32, 0);
-        // `:81106-81110` — the INTEGER life share, floored at 1.
+        // `:82086-82090` — the INTEGER life share, floored at 1.
         self.hp = num * self.max_hp / num2;
         if self.hp <= 0 {
             self.hp = 1;
         }
-        // `:81111-81114` — the ai0..3 arguments (all 0; the SetDefaults
+        // `:82091-82094` — the ai0..3 arguments (all 0; the SetDefaults
         // zero loop already wrote them — kept explicit).
         self.ai = [0.0; 4];
         // The carrier link clears: the transformed NPC is no longer a
@@ -16077,11 +16074,12 @@ impl Npc {
     /// (hp already 0 — the `HitEffect` dust + `checkDead` pair is the
     /// documented skip, the death removal rides the sim's `hp > 0`
     /// retain); the Spore flies through (`:31667`). The integration below
-    /// is `NPC.UpdateNPC`'s tail (`NPC.cs:90490-90498` →
-    /// `:92538-92544`): raw `position += velocity` under noTileCollide,
-    /// else `Collision.TileCollision`'s clamped velocity with the
-    /// `MoveWhileDry` velocity-delta `collideX/Y` latches (`:93880-93890`)
-    /// the NEXT tick's contact-death gate reads.
+    /// is `NPC.UpdateNPC`'s tail (`NPC.cs:91729-91742`): raw
+    /// `position += velocity` under noTileCollide, else the shared
+    /// wet-aware `UpdateCollision` tail (`integrate_town_collision`:
+    /// wet/liquid probe, `MoveWhileWet`/`MoveWhileDry` velocity-delta
+    /// `collideX/Y` latches, slopes/stairs) the NEXT tick's contact-death
+    /// gate reads.
     ///
     /// RNG: the arm consumes the FungiSpore's per-tick
     /// `UpdateNPC_CastLights` `Next(28, 42)` (`NPC.cs:92386`) at the top
@@ -16134,33 +16132,28 @@ impl Npc {
         if outcome.no_tile_collide {
             self.integrate_no_tile_collide(world);
         } else {
-            // `:92538-92544` → `Collision_MoveNormal` (`:92725`): the
-            // clamped `Collision.TileCollision` velocity, the `Collision.up`
-            // 0.01 snap and `MoveWhileDry`'s per-axis delta latches
-            // (`:93880-93890`) — the flag reads a CHANGED velocity
-            // component, never a destination overlap, so a resting axis
-            // cannot latch.
-            let (w, h) = self.size();
-            self.collide_x = false;
-            self.collide_y = false;
-            let tc = crate::collision::tile_collision(
-                world,
-                [self.x, self.y],
-                [self.vx, self.vy],
-                w,
-                h,
-                false,
-                false,
-            );
-            self.vx = tc.vel[0];
-            self.vy = tc.vel[1];
-            if tc.up {
-                self.vy = 0.01;
+            // Audit 4 c7655-c7657 — `NPC.cs:91729-91731` routes the
+            // FungiSpore through `UpdateCollision` (`:93805-93863`), not a
+            // bare `TileCollision`: `Collision_WalkDownSlopes` head
+            // (`:93807`), the pre-move `Collision_WaterCollision` probe
+            // (`:93809`, `:94335-94367`), `Collision_DecideFallThroughPlatforms`
+            // (`:93820`, false for type 261), `Collision_MoveWhileWet`
+            // (`:93828-93845`; water 0.5 / honey 0.25 / shimmer 0.375) or
+            // `Collision_MoveWhileDry` (`:93874-93891`), then
+            // `Collision_MoveSlopesAndStairFall` (`:93857`). The shared
+            // `integrate_town_collision` is that wet-aware tail (still the
+            // shared `UpdateCollision` equivalent):
+            // `gravity_on = false` because the 261 SetDefaults row is
+            // `noGravity = true` (`:12414`).
+            self.integrate_town_collision(world, false, None);
+            // `:94364-94366` — a wet probe strips the water-perishable buffs
+            // (`TryRemovingWaterPerishableEffects(false)`): 24/323 On Fire,
+            // 120 Stinky (the `integrate_no_tile_collide` convention).
+            if self.wet {
+                self.buffs.remove_buff(24);
+                self.buffs.remove_buff(323);
+                self.buffs.remove_buff(120);
             }
-            self.collide_x = self.old_vx != self.vx;
-            self.collide_y = self.old_vy != self.vy;
-            self.x += self.vx;
-            self.y += self.vy;
         }
     }
 
@@ -16179,8 +16172,8 @@ impl Npc {
     /// The 484 light request queues on `wants_ai_light` for the sim's
     /// `EntityLights` drain at the slot turn (the `wants_hostile_shot`
     /// pattern; the solo wrapper leaves it for the caller). The 374 dig
-    /// (`ai[1] == 90`) runs `NPC.Transform(375)` (`NPC.cs:81084-81145`)
-    /// INLINE — the C# calls it inside `AI()` (`:34345`), BEFORE the
+    /// (`ai[1] == 90`) runs `NPC.Transform(375)` (`NPC.cs:82064-82125`)
+    /// INLINE — the C# calls it inside `AI()` (`:34704`), BEFORE the
     /// post-AI integration, so the kind swap to the noGravity/noTileCollide
     /// digger preserves the +16 sink (a deferred transform would let the
     /// crawler's ground collision snap the worm back to the surface). The
@@ -16188,8 +16181,8 @@ impl Npc {
     /// cannot move the stream. After the swap the `UpdateNPC` tail
     /// (`:91712-91715`, `:91733-91741`) runs the noTileCollide integration
     /// for the new 375 (`integrate_no_tile_collide`; F332 c0871). The
-    /// sim's worm pass still steps the fresh 375 in the same tick (the
-    /// pool-pass fold, cross-file remainder in world_sim/npcs.rs).
+    /// sim's worm pass EXCLUDES the 375 (world_sim/npcs.rs, audit 4
+    /// c7659/c7660), so this inline tail is the only transform-tick step.
     ///
     /// The integration tail is `NPC.UpdateNPC`'s post-AI movement
     /// (`NPC.cs:90459-90503`): the crawlers are noGravity=false /
@@ -16210,12 +16203,12 @@ impl Npc {
             0,
             rng,
         );
-        // `:34258` — the 484 flicker's AddLight request (the sim drains it
+        // `:34613-34617` — the 484 flicker's AddLight request (the sim drains it
         // into the shared EntityLights pair at the slot turn).
         if let Some(light) = outcome.light {
             self.wants_ai_light.push(light);
         }
-        // `:34342-34346` — the TruffleWorm dig: the module already sank
+        // `:34701-34705` — the TruffleWorm dig: the module already sank
         // `y += 16`; Transform(375) runs INLINE (the C# order — inside
         // `AI()`, before integration). The bottom-anchored reposition nets
         // 0 (both heights 10), the SetDefaults swap flips friendly/
@@ -16227,41 +16220,35 @@ impl Npc {
         // (`:91733-91741`) takes the noTileCollide branch for the new 375
         // (noGravity/noTileCollide from SetDefaults): X dead-band,
         // oldPosition/oldDirection stamps, `position += velocity`, wet buff
-        // strip — `integrate_no_tile_collide` (F332 c0871). NOTE: the sim's
-        // worm pass still steps the fresh 375 in the same tick (the
-        // pool-pass fold, world_sim/npcs.rs — cross-file remainder).
+        // strip — `integrate_no_tile_collide` (F332 c0871). The sim's worm
+        // pass excludes the 375, so this is the only transform-tick step.
         if outcome.transform_to_digger {
             self.transform_to_kind(world, player, NpcKind::TruffleWormDigger);
             self.integrate_no_tile_collide(world);
             return;
         }
-        // `NPC.UpdateNPC`'s post-AI movement (`NPC.cs:90459-90503`). The
-        // eight crawlers walk on gravity (noGravity false, `:8535`): the
-        // full `UpdateNPC_UpdateGravity` (`:90878-90955`, the wet/honey/
-        // shimmer 0.15/5.5 · 0.1/4 · 0.2/7 rows included), the dead-band X
-        // snap and the ground `UpdateCollision` stand-in. F332 c0871: the
-        // dry-only `body_gravity` + 10 cap dropped the three wet rows.
-        self.apply_depth_gravity(world);
-        // `:90473-90476` — the dead-band X snap (double f64 compare).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        let (w, h) = self.size();
-        self.stamp_wet(world, w, h);
-        self.integrate_flyer_collision(world);
+        // Audit 4 c7676 — `NPC.UpdateNPC`'s post-AI movement
+        // (`NPC.cs:91704-91742` → `UpdateCollision` `:93805-93863`): the eight
+        // crawlers walk on gravity (noGravity false), so the shared full port
+        // runs the pre-AI-latched gravity add/cap, the X dead-band,
+        // WalkDownSlopes, TileCollision with platforms (`fall = false`), the
+        // wet probe + honey/shimmer latches, MoveWhileWet/MoveWhileDry, and
+        // MoveSlopesAndStairFall (the hand-rolled flyer stand-in dropped the
+        // slope passes).
+        self.integrate_town_collision(world, true, None);
     }
 
     /// S1-D-3 W-9 wiring — the aiStyle-69 adapter: the live `Npc` fields
     /// ride into the faithful pure core (`npc_ai_fishron::fishron_ai_step`,
-    /// `AI_069_DukeFishron`, `NPC.cs:48774-49754`) and back. RNG: the
+    /// `AI_069_DukeFishron`, `NPC.cs:49358-50343`) and back. RNG: the
     /// four dust sites roll on the caller's `UpdateNPCs` stream through
-    /// the live `DustPool` (`fishron_dust_sites`, PRE-step — `:49029`,
-    /// `:49181`, `:49449`, `:49661`); the despawn and first-latch ticks
+    /// the live `DustPool` (`fishron_dust_sites`, PRE-step — `:49614`,
+    /// `:49766`, `:50034`, `:50247`); the despawn and first-latch ticks
     /// skip them because the C# rewrites `ai[0]`/`ai[2]` before the state
-    /// switch there. The trail bubble's scale draw (`:49481`) happens
+    /// switch there. The trail bubble's scale draw (`:50066`) happens
     /// HERE, at request time — the C# draws inside the boss's own tick.
     /// The `TargetClosest` request is resolved by re-running the core with the
-    /// fresh target (the C# re-reads the player after `:48850`'s call); the
+    /// fresh target (the C# re-reads the player after `:49435`'s call); the
     /// bubble/sharknado spawns are REQUESTS the sim drains (`wants_sphere`
     /// shape). The `EncourageDespawn(10)` rides the port's despawn window.
     fn ai_069_fishron(
@@ -16277,7 +16264,7 @@ impl Npc {
         };
         let cand = crate::npc_target::session_candidate(player);
         let (pcx, pcy) = player.center();
-        // The target re-pick gate (`:48848-48853`) resolved AHEAD of the
+        // The target re-pick gate (`:49433-49438`) resolved AHEAD of the
         // step: the C# calls `TargetClosest()` mid-tick and re-reads the
         // player; the pick and the gate are RNG-free and read nothing the
         // pre-gate stat block writes, so the pre-resolution is
@@ -16332,14 +16319,21 @@ impl Npc {
             defense: self.defense(),
             life: self.hp,
             life_max: self.max_hp,
-            def_damage: crate::npc_ai_fishron::FISHRON_DEF_DAMAGE,
+            // Audit 4 c7661 — `NPC.cs:18209`/`:18222`: `defDamage = damage`
+            // after `ScaleStats_ByDifficulty`, so the AI multiplies the
+            // difficulty-scaled spawn damage (`difficulty_damage`, None on
+            // Classic = the 100 row). `defDefense` stays the 50 row: type
+            // 370 is never defence-scaled (`:18227-18522`).
+            def_damage: self
+                .difficulty_damage
+                .unwrap_or(crate::npc_ai_fishron::FISHRON_DEF_DAMAGE),
             def_defense: crate::npc_ai_fishron::FISHRON_DEF_DEFENSE,
         };
-        // The four dust sites (`NPC.cs:49029`, `:49181`, `:49449`,
-        // `:49661`) run PRE-step on the caller's stream. The C# state
-        // heads never execute on a despawn tick (`:48854-48867` rewrites
+        // The four dust sites (`NPC.cs:49614`, `:49766`, `:50034`,
+        // `:50247`) run PRE-step on the caller's stream. The C# state
+        // heads never execute on a despawn tick (`:49439-49452` rewrites
         // ai[0]/ai[2] before the switch) nor on the first-tick latch
-        // (`:48877-48887` pins ai[0] = -1), so the pre-step gate must skip
+        // (`:49462-49472` pins ai[0] = -1), so the pre-step gate must skip
         // those ticks or it would emit dust/RNG the C# does not.
         let despawn_tick = player.dead || dist0 > 5600.0;
         let latch_tick = s.local_ai0 == 0.0;
@@ -16347,7 +16341,7 @@ impl Npc {
             fishron_dust_sites(&s, rng, dust, dust_ctx, world);
         }
         let out = fishron_ai_step(&mut s, &env);
-        // The state writes back (the C#'s field writes, `:48774-49754`).
+        // The state writes back (the C#'s field writes, `:49358-50343`).
         self.ai = [s.ai0, s.ai1, s.ai2, s.ai3];
         self.local_ai[0] = s.local_ai0;
         // `NPC.UpdateNPC`'s noTileCollide integration (`NPC.cs:91733-91742`):
@@ -16780,13 +16774,11 @@ impl Npc {
     ///   (`NPC.cs:25322` — the c10 phase-2 drain);
     /// * `transform` → unreachable for 442 (the OwlMimic's 317 reveal).
     /// The movement tail mirrors `UpdateNPC`: the arm's last `noGravity`
-    /// write gates the depth-scaled gravity + the 10 fall cap
-    /// (`NPC.cs:90465-90472`), then the tile-colliding integration (the
-    /// bird never sets noTileCollide).
+    /// write gates the pre-AI-latched depth-scaled gravity + the 10 fall cap
+    /// (`NPC.cs:91614`/`:91704-91711`), then the full `UpdateCollision`
+    /// (`NPC.cs:93805-93863`; the bird never sets noTileCollide).
     #[allow(dead_code)] // S1-D-4c: the axis-24 arm routes `ai_024_bird_family`
     fn ai_024_bird(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
-        let (w, h) = self.size();
-        self.stamp_wet(world, w, h);
         let cand = crate::npc_target::session_candidate(player);
         let players = [crate::npc_ai_style24::Style24Player {
             candidate: cand,
@@ -16807,48 +16799,15 @@ impl Npc {
         if let Some((x, y)) = out.poop_shot {
             self.wants_hostile_shot.push((1080, x, y, 0.0, 0.0, 0));
         }
-        // `:90465-90472` — the gravity term behind the module's last
-        // noGravity write (perched false, flight true). The dry row: base
-        // 0.3 depth-scaled, maxFallSpeed 10 (the bird never wets in the
-        // port's dry stand-in; the wet merge is the module's velocity tail).
+        // Audit 4 c7674/c7676 — the gravity term behind the module's last
+        // noGravity write (perched false, flight true) through the pre-AI
+        // latch (`NPC.cs:91614`/`:91704-91711`), then the shared full
+        // `UpdateCollision` (`integrate_town_collision`,
+        // `NPC.cs:93805-93863`).
         if !out.no_gravity {
-            let gravity = crate::npc_ai_golem::body_gravity(self.y, world.width, world.world_surface);
-            self.vy = (self.vy + gravity).min(10.0);
+            self.apply_depth_gravity(world);
         }
-        // `:90473-90476` — the dead-band X snap (double compare).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        // `UpdateCollision` (`:92523-92580`) — the bird's tile move. The
-        // collide flags latch for the next tick's flight bounce.
-        let (w, h) = self.size();
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        self.collide_x = false;
-        self.collide_y = false;
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-            self.collide_x = true;
-        }
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            self.collide_y = true;
-        }
+        self.integrate_town_collision(world, false, None);
     }
 
     /// W4-c9 — the GoldGrasshopper (446) through the faithful
@@ -16863,10 +16822,13 @@ impl Npc {
     /// localAI[2] counts to 90, then friendly clears.
     fn update_gold_grasshopper(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
-        let (w, h) = self.size();
-        let (wet, honey_wet, shimmer_wet) =
-            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32);
-        self.wet = wet;
+        // Audit 4 c7674/c7675 — C# runs `UpdateNPC_UpdateGravity` (`:91614`)
+        // and `AI()` (`:91657`) BEFORE `UpdateCollision` (`:91731`), so the
+        // slime AI and gravity read the wet/honey/shimmer latch written by the
+        // previous tick's `Collision_WaterCollision` (`:93808-93815`), not a
+        // head-of-tick probe. The fresh probe + latches run in the shared
+        // `integrate_town_collision` tail below (`NPC.cs:93805-93863`).
+        let (wet, honey_wet, shimmer_wet) = (self.wet, self.honey_wet, self.shimmer_wet);
         let ctx = crate::npc_ai_slime::SlimeCtx {
             players: &[cand],
             expert_mode: player.buffs.expert_mode,
@@ -16891,62 +16853,29 @@ impl Npc {
         } else {
             self.friendly = false;
         }
-        // `:90465-90472` — the slime gravity (the depth-scaled 0.3 / 10
-        // dry row + the wet merges, `npc_ai_slime::slime_gravity`).
-        let (gravity, max_fall) = crate::npc_ai_slime::slime_gravity(
-            self.y,
-            world.width,
-            world.world_surface,
-            wet,
-            honey_wet,
-            shimmer_wet,
-        );
-        self.vy = (self.vy + gravity).min(max_fall);
-        // `:90473-90476` — the dead-band X snap (double compare).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        // `UpdateCollision` (`:92523-92580`) — the grasshopper's tile move.
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        self.collide_x = false;
-        self.collide_y = false;
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-            self.collide_x = true;
-        }
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            self.collide_y = true;
-        }
+        // Audit 4 c7674-c7678 — `NPC.UpdateNPC`'s post-AI tail
+        // (`NPC.cs:91704-91742` → `UpdateCollision` `:93805-93863`): gravity
+        // from the pre-AI latch (`apply_depth_gravity`, the wet rows included,
+        // `:91614`/`:91704-91711`), the X dead-band (`:91712-91715`),
+        // `WalkDownSlopes`, `TileCollision` with platforms (`fall = false`,
+        // `:94200-94332`), the fresh wet probe with the honey/shimmer latches
+        // (`:93808-93815`), `MoveWhileWet`'s per-liquid slowdown
+        // (`:94068-94088`) and `MoveSlopesAndStairFall` (`:93917-93985`).
+        self.integrate_town_collision(world, true, None);
     }
 
-    /// W4-c10 roster tail — the aiStyle-65 adapter: the GoldButterfly's
+    /// W4-c10 roster tail — the aiStyle-65 adapter: the butterfly family's
     /// faithful arm (`npc_ai_style65::ai_065_butterflies`,
-    /// `NPC.cs:44896-45119`, the d30 module). The seams: the session player
+    /// `NPC.cs:45416-45673`, the d30 module). The seams: the session player
     /// as slot 0, the sim-stamped threat views (the c9 Shimmerfly pre-pass
     /// convention — the solo path runs the empty-list fold), the ticker 0
     /// stand-in, `GlobalTimeWrappedHourly`/remix/Hallow all inert for 444
     /// (the 661-only reads). The dust chains roll the caller's stream
     /// through the real pool (the module's census); 444 draws no dust
     /// (the 661/653 arms only). The movement tail: noGravity is TRUE
-    /// (`NPC.cs:14286`), noTileCollide FALSE — the tile-colliding
-    /// integration with the collideX latch the NEXT tick's bounce reads.
+    /// (`NPC.cs:14326`), noTileCollide FALSE — the full `UpdateCollision`
+    /// (`NPC.cs:93805-93863`) with the collideX latch the NEXT tick's
+    /// bounce reads (`:45643-45647`).
     fn ai_065_butterfly(
         &mut self,
         world: &World,
@@ -16970,33 +16899,39 @@ impl Npc {
         };
         let ty = self.kind.cs_id() as i32;
         let fx = crate::npc_ai_style65::ai_065_butterflies(ty, self, world, &ctx, rng, dust, dust_ctx);
+        // Audit 4 c7682-c7684 — consume the module's Ai65Effects:
+        // * light: 661's rainbow head light (`NPC.cs:45422-45424`, emitted
+        //   before the despawn check) and 653's ember tail light
+        //   (`:45662-45665`) — `Lighting.AddLight` requests, drained to
+        //   `entity_lights` by the sim at the slot turn;
+        // * despawn: 661 `ai[2] >= 60` sets `active = false` and returns
+        //   (`:45439-45447`) — the port's same-tick pool removal is
+        //   `encourage_despawn(0)` (the lacewing machine's mapping);
+        // * opacity: 661's `Opacity = GetLerpValue(60, num4/2, ai[2], true)`
+        //   (`:45448`), written as the port's alpha (`(1 - opacity) * 255`,
+        //   the `npc_ai_lacewing` mapping).
         // The 444-only invariants: the GoldButterfly never fades nor glows
-        // (`NPC.cs:44896-45119`'s 661/653 light arms). The Prismatic
-        // Lacewing (661) rides this arm too and DOES request the glow.
+        // (`NPC.cs:45416-45673`'s 661/653 light arms).
         debug_assert!(ty != 444 || !fx.despawn, "444 never fades (the 661 despawn arm)");
         debug_assert!(ty != 444 || fx.light.is_none(), "444 glows nowhere (661/653 only)");
-        // noGravity TRUE (`:14286`) — no gravity block; noTileCollide
-        // FALSE — `UpdateCollision` (`NPC.cs:90490-90492`), the port's
-        // blocked-axis stand-in with the collide latches (the spore
-        // tail's shape, `ai_050_spore_family`).
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        let (w, h) = self.size();
-        let nx = self.x + self.vx;
-        self.collide_x = crate::player::collides_rect(world, nx, self.y, w, h);
-        if !self.collide_x {
-            // The bounce (`NPC.cs:45089-45093`) reads the latch NEXT tick
-            // and kicks `vx *= -0.2` itself — the integration only blocks
-            // the advance (the C#'s TileCollision shape).
-            self.x = nx;
+        if let Some(light) = fx.light {
+            self.wants_ai_light.push(light);
         }
-        let ny = self.y + self.vy;
-        self.collide_y = crate::player::collides_rect(world, self.x, ny, w, h);
-        if self.collide_y {
-            self.vy = 0.0;
-        } else {
-            self.y = ny;
+        if fx.despawn {
+            self.encourage_despawn(0);
+            return;
         }
+        if ty == 661 {
+            self.alpha = ((1.0 - fx.opacity) * 255.0).clamp(0.0, 255.0) as u8;
+        }
+        // All style-65 kinds are noGravity (`NPC.cs:13582`/`:14326`/`:17305`/
+        // `:17406`) and noTileCollide false, so `NPC.UpdateNPC`'s tail
+        // (`NPC.cs:91729-91732`) runs the full `UpdateCollision`
+        // (`NPC.cs:93805-93863`): WalkDownSlopes, `TileCollision` with
+        // platforms (`fall = false`), the wet probe + honey/shimmer latches,
+        // `MoveWhileWet` slowdown (`:94068-94088`) and
+        // `MoveSlopesAndStairFall` (`:93917-93985`).
+        self.integrate_town_collision(world, false, None);
     }
 
     /// W4-c10 roster tail — the aiStyle-66 adapter: the crawling critters'
@@ -17007,9 +16942,7 @@ impl Npc {
     /// The 484 flicker's light queues on `wants_critter_light` (the sim
     /// drains it into the draw-side `EntityLights` feed); the
     /// `transform_to_digger` request is unreachable (374 unported). The
-    /// movement tail: no kind sets noGravity/noTileCollide, so the
-    /// gravity + the blocked-axis integration run (`NPC.cs:90465-90492`,
-    /// the critter module's tail shape).
+    /// movement tail is the shared full `UpdateCollision` (`NPC.cs:93805-93863`).
     fn ai_066_crawler(&mut self, world: &World, player: &mut Player, rng: &mut UnifiedRandom) {
         let cand = crate::npc_target::session_candidate(player);
         let ty = self.kind.cs_id() as i32;
@@ -17026,30 +16959,9 @@ impl Npc {
             self.wants_critter_light = out.light;
         }
         debug_assert!(!out.transform_to_digger, "374 is unported (the dig tail)");
-        // `NPC.UpdateNPC`'s gravity + collision tail (`:90465-90492`).
-        self.apply_depth_gravity(world);
-        let (w, h) = self.size();
-        let nx = self.x + self.vx;
-        self.collide_x = crate::player::collides_rect(world, nx, self.y, w, h);
-        if !self.collide_x {
-            // The wall bounce (`NPC.cs:34270`) reads the latch NEXT tick —
-            // the velocity keeps its sign so the flip is observable (the
-            // C#'s TileCollision zeroes only the position advance).
-            self.x = nx;
-        }
-        let ny = self.y + self.vy;
-        self.collide_y = crate::player::collides_rect(world, self.x, ny, w, h);
-        if self.collide_y {
-            if self.vy > 0.0 {
-                let ty_row = ((ny + h) / TILE_PX).floor() as i32;
-                self.y = ty_row as f32 * TILE_PX - h;
-                self.on_ground = true;
-            }
-            self.vy = 0.0;
-        } else {
-            self.y = ny;
-            self.on_ground = false;
-        }
+        // Audit 4 c7676 — `NPC.UpdateNPC`'s gravity + collision tail
+        // (`NPC.cs:91704-91742` → `UpdateCollision` `:93805-93863`).
+        self.integrate_town_collision(world, true, None);
     }
 
     /// W4-c12 — the aiStyle-74 adapter: the MartianDrone/SolarCorite pair's
@@ -42769,67 +42681,20 @@ impl Npc {
         if let Some(ty) = out.transform {
             self.wants_transform = Some(ty);
         }
-        // `NPC.UpdateNPC`'s tail (`NPC.cs:91659-91742`): the gravity
-        // term gated by the arm's LAST noGravity write (it reads the
-        // PREVIOUS tick's wet — the C#'s UpdateCollision wet stamp
-        // `:92525` runs AFTER `UpdateNPC_UpdateGravity` `:90465`), the
-        // dead-band X snap, then the ground collision integration
-        // (noTileCollide false) with the wet re-stamp at its position.
-        let (w, h) = self.size();
+        // Audit 4 c7674/c7676 — the gravity term gated by the arm's LAST
+        // noGravity write reads the pre-AI latch (`apply_depth_gravity`,
+        // `NPC.cs:91614`/`:91704-91711`: the dry depth ramp + the wet
+        // honey/shimmer rows, computed BEFORE `AI()` from the previous tick's
+        // `Collision_WaterCollision` latch). The integration is the shared
+        // full `UpdateCollision` (`integrate_town_collision`,
+        // `NPC.cs:93805-93863`): the fresh wet probe + honey/shimmer latches,
+        // `TileCollision` with platforms (`fall = false`),
+        // MoveWhileWet/MoveWhileDry, WalkDownSlopes and
+        // MoveSlopesAndStairFall.
         if !out.no_gravity {
-            // `UpdateNPC_UpdateGravity` (`NPC.cs:90877-90955`): the
-            // DEFAULT 0.3 depth-scaled (`body_gravity`), maxFallSpeed
-            // 10; the wet water row 0.2/7 (`:90946-90950` — honey/
-            // shimmer unmodelled, the is_wet stand-in is water-only).
-            if self.wet {
-                self.vy = (self.vy + 0.2).min(7.0);
-            } else {
-                self.vy = (self.vy
-                    + crate::npc_ai_golem::body_gravity(
-                        self.y,
-                        world.width as i32,
-                        world.world_surface,
-                    ))
-                .min(10.0);
-            }
+            self.apply_depth_gravity(world);
         }
-        // `:90473-90476` — the dead-band X snap (double compare).
-        if (self.vx as f64) < 0.005 && (self.vx as f64) > -0.005 {
-            self.vx = 0.0;
-        }
-        // `:92525` — the UpdateCollision wet stamp runs BEFORE the
-        // move (Collision_WaterCollision reads the pre-move position);
-        // the NEXT tick's AI wet tail and gravity term read it.
-        self.stamp_wet(world, w, h);
-        // `:92538-92540` — oldVelocity latch + the collide-flag reset,
-        // then UpdateCollision's X-then-Y stand-in (the d38 tail).
-        self.old_vx = self.vx;
-        self.old_vy = self.vy;
-        self.collide_x = false;
-        self.collide_y = false;
-        let nx = self.x + self.vx;
-        if !collides_rect(world, nx, self.y, w, h) {
-            self.x = nx;
-        } else {
-            self.vx = 0.0;
-            self.collide_x = true;
-        }
-        let ny = self.y + self.vy;
-        if !collides_rect(world, self.x, ny, w, h) {
-            self.y = ny;
-            self.on_ground = false;
-        } else if self.vy > 0.0 {
-            let ty = ((ny + h) / TILE_PX).floor() as i32;
-            self.y = ty as f32 * TILE_PX - h;
-            self.vy = 0.0;
-            self.on_ground = true;
-            self.collide_y = true;
-        } else if self.vy < 0.0 {
-            let ty = (ny / TILE_PX).floor() as i32;
-            self.y = (ty + 1) as f32 * TILE_PX;
-            self.vy = 0.0;
-            self.collide_y = true;
-        }
+        self.integrate_town_collision(world, false, None);
     }
 
     /// W4-d22: the Hornet's stinger ladder — `AI_005`'s type-42/176/231-235
@@ -62166,15 +62031,19 @@ mod s1_d_3_wire_plantera_minions_tests {
         n.facing = -1;
         n.direction_y = -1;
         n.update_preamble(1.0 / 60.0);
+        // Audit 4 c7622-c7624: the latch moved out of the preamble to
+        // after the buff/blood-moon-transform/life<=0 stage (`NPC.cs:91627-91629`).
+        n.latch_old_target_direction();
         assert_eq!(
             (n.old_target, n.old_direction, n.old_direction_y),
             (4, -1, -1),
-            "the pre-AI latch copies the current values"
+            "the latch copies the current values"
         );
         n.target = 7;
         n.facing = 1;
         n.direction_y = 1;
         n.update_preamble(1.0 / 60.0);
+        n.latch_old_target_direction();
         assert_eq!(
             (n.old_target, n.old_direction, n.old_direction_y),
             (7, 1, 1),
@@ -67600,6 +67469,7 @@ mod w4_g9_kind_axis_census_tests {
         if n.hp <= 0 {
             return;
         }
+        n.latch_old_target_direction();
         n.gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(n.gfx_off_y, n.vx, n.step_speed);
         match n.kind {
             NpcKind::Golem | NpcKind::GolemHeadFree => n.update_golem_rng(w, p, rng, &mut tr_core::particles::DustPool::new(), &dust_ctx(w)),

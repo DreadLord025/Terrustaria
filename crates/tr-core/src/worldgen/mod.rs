@@ -61,6 +61,7 @@ mod passes1;
 mod passes2;
 pub mod pipeline;
 mod place_helpers;
+pub(crate) use place_helpers::place_2x2;
 pub mod progress;
 mod seed_tails;
 mod settle_liquids;
@@ -1810,7 +1811,9 @@ mod tests {
         // classic world (`WorldGen.cs:14753`) — count the registered steps.
         let registered = pipeline::EXECUTED_PIPELINE
             .iter()
-            .filter(|s| !pipeline::pass_registration_gate_closed(s.vanilla, opts.micro_flags))
+            .filter(|s| {
+                !pipeline::pass_registration_gate_closed_for(s.vanilla, opts.micro_flags, opts.flags)
+            })
             .count();
         assert_eq!(hook.steps.len(), registered);
         let summed: f64 = hook.steps.iter().map(|(_, w)| w).sum();
@@ -1911,7 +1914,9 @@ mod tests {
         // classic world — `WorldGen.cs:14753`).
         let registered = pipeline::EXECUTED_PIPELINE
             .iter()
-            .filter(|s| !pipeline::pass_registration_gate_closed(s.vanilla, opts.micro_flags))
+            .filter(|s| {
+                !pipeline::pass_registration_gate_closed_for(s.vanilla, opts.micro_flags, opts.flags)
+            })
             .count();
         assert_eq!(hook.steps.len(), registered);
         assert_eq!(hook.progress.total_progress(), 1.0);

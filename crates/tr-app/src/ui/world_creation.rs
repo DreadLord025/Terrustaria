@@ -512,15 +512,14 @@ impl NewWorldDraft {
         self.name = random_world_name(rng);
     }
 
-    /// `SetDefaultOptions`'s `AssignRandomWorldName` (`:316`). A `TR_SHOT`
-    /// capture pins the seed to the world-list count so two identical runs
-    /// stay SHA256-equal; a live session draws from the clock like vanilla.
+    /// `SetDefaultOptions`'s `AssignRandomWorldName` (`:316`). The pure draft
+    /// ctor seeds the deterministic composition (`world_count + 1`, the
+    /// `TR_SHOT` pin — two identical captures stay SHA256-equal); the live
+    /// `WorldNew` flow re-draws the name from the shared `Main.rand` stream
+    /// (`App::rngs.global()`) right after the screen opens (`app/flow.rs`,
+    /// c1160). The clock-seeded `identity_rng` is never a world-name source.
     fn random_name_for_default(world_count: usize) -> String {
-        let mut rng = if crate::env::shot_set() {
-            UnifiedRandom::new(world_count as i32 + 1)
-        } else {
-            tr_core::wld::identity_rng()
-        };
+        let mut rng = UnifiedRandom::new(world_count as i32 + 1);
         let name = random_world_name(&mut rng);
         if name.is_empty() {
             // Missing `RandomWorldName_*` pools (no localization sources):

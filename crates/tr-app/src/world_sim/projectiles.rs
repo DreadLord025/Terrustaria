@@ -2191,6 +2191,65 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             p.displayed_fishing_info = info.format();
         }
     }
+    // p00726 — the sonar potion popup drain (`Projectile.cs:20773-20777` item
+    // arm / `:20789-20791` enemy arm → `PopupText.AssignAsSonarText(
+    // PopupText.NewText(PopupTextContext.SonarAlert, ...))` at `Center`) and
+    // the bobber kill's `PopupText.ClearSonarText()` (`:73260`). The spawn
+    // draws no `Main.rand`; the gate is `Main.showItemText`
+    // (`app.settings.pickup_text`, `PopupText.cs:151`/`:196`).
+    if app.projectiles.drain_sonar_clear() {
+        crate::popup_text::clear_sonar_text(&mut app.popup_texts);
+    }
+    let sonar_popups = app.projectiles.drain_sonar_popups();
+    if !sonar_popups.is_empty() {
+        let show_item_text = app.settings.pickup_text;
+        let bottom_world = app.world.height as f32 * 16.0;
+        let lookups = &app.lookups;
+        let mut measure = |s: &str| -> [f32; 2] {
+            [
+                crate::ui::text::ui_font_width(lookups, s, 1.0)
+                    .unwrap_or(s.chars().count() as f32 * 8.0),
+                crate::ui::text::ui_font_height(lookups, 1.0).unwrap_or(8.0),
+            ]
+        };
+        for popup in sonar_popups {
+            match popup {
+                crate::projectile_bobber::SonarPopup::Item { id, x, y } => {
+                    // `item.SetDefaults(rolledItemDrop)` (`:20775-20776`): the
+                    // default item's Name / rarity / expert flag.
+                    let name = crate::lang::item_name(id);
+                    let item = crate::popup_text::ItemPopup {
+                        name: &name,
+                        affix_name: &name,
+                        type_id: i32::from(id),
+                        rare: crate::registry::rare(id),
+                        expert: crate::registry::expert(id),
+                    };
+                    let _ = crate::popup_text::spawn_sonar_item(
+                        &mut app.popup_texts,
+                        &item,
+                        [x, y],
+                        show_item_text,
+                        bottom_world,
+                        &mut measure,
+                    );
+                }
+                crate::projectile_bobber::SonarPopup::Enemy { id, x, y } => {
+                    let name = crate::lang::npc_name(id);
+                    let _ = crate::popup_text::spawn_sonar_enemy(
+                        &mut app.popup_texts,
+                        id,
+                        &name,
+                        [x, y],
+                        false,
+                        show_item_text,
+                        bottom_world,
+                        &mut measure,
+                    );
+                }
+            }
+        }
+    }
     // W4-d53 — the tick's `Dust.NewDust` bursts (`Projectile.cs:16700-16703`
     // enchantment visuals, `:17036-17077` the arrow trail, `:17117-17125` the
     // stationary Vortex-bolt puff, `:16843-16996` the wet entry/exit splash):

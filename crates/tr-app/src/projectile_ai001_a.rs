@@ -207,7 +207,7 @@ pub(crate) fn ai001_slice_a_dust(
         // rides the latch helper below), then the counter runs (`flag3`
         // true — 81 is not on the skip list) into the 20/0.07 gravity arm.
         WOODEN_ARROW_HOSTILE => {
-            latch_ai1(p, 5); // Projectile.cs:56295-56299
+            latch_ai1(p, 5, rng); // Projectile.cs:56295-56299
             finish(p, world, true, Gravity::HostileArrow, Rot::Default, npcs, immune);
         }
         // `:56295-56299` — the 81/82 shared latch arm: the C# plays
@@ -224,50 +224,50 @@ pub(crate) fn ai001_slice_a_dust(
         // the documented queue→drain deviation — ANALYSIS "The projectile
         // dust sites" batch 1; c1880).
         FLAMING_ARROW_HOSTILE => {
-            latch_ai1(p, 5); // Projectile.cs:56295-56299 (SoundID.Item5)
+            latch_ai1(p, 5, rng); // Projectile.cs:56295-56299 (SoundID.Item5)
             finish(p, world, true, Gravity::GenericArrow, Rot::Default, npcs, immune);
         }
         // `:56178-56182` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
         EYE_LASER => {
-            latch_ai1(p, 33); // Projectile.cs:56178-56182
+            latch_ai1(p, 33, rng); // Projectile.cs:56178-56182
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         // `:56240-56244` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h); 84 is
         // on the `flag3 = false` skip list (`:56919`) — straight flight.
         PROBE_LASER => {
-            latch_ai1(p, 12); // Projectile.cs:56240-56244
+            latch_ai1(p, 12, rng); // Projectile.cs:56240-56244
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         // `:56260-56264` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h).
         TRAP_DART => {
-            latch_ai1(p, 17); // Projectile.cs:56260-56264
+            latch_ai1(p, 17, rng); // Projectile.cs:56260-56264
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         // `:56255-56259` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
         DESTROYER_LASER => {
-            latch_ai1(p, 33); // Projectile.cs:56255-56259
+            latch_ai1(p, 33, rng); // Projectile.cs:56255-56259
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         // `:56300-56304` — the sound (`SoundID.Item11`) plays BEFORE the
         // latch in the C# (S1-E-21h: the helper keeps that order).
         PIRATE_ARROW => {
-            latch_ai1(p, 11); // Projectile.cs:56300-56304
+            latch_ai1(p, 11, rng); // Projectile.cs:56300-56304
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         // `:56270-56274` — `ai[1] = 1f` + `SoundID.Item17` (S1-E-21h).
         TRAP_SUPERDART => {
-            latch_ai1(p, 17); // Projectile.cs:56270-56274
+            latch_ai1(p, 17, rng); // Projectile.cs:56270-56274
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         // `:56305-56309` — the sound-then-latch pair (`SoundID.Item17`,
         // S1-E-21h); the spin tail is `:58551-58561`.
         FLOWER_POW_PETAL => {
-            latch_ai1(p, 17); // Projectile.cs:56305-56309
+            latch_ai1(p, 17, rng); // Projectile.cs:56305-56309
             finish(p, world, false, Gravity::Rest, Rot::Petal, npcs, immune);
         }
         GOLEM_EYE_BEAM => {
             // `:56188-56192` — `ai[1] = 1f` + `SoundID.Item33` (S1-E-21h).
-            latch_ai1(p, 33);
+            latch_ai1(p, 33, rng);
             // `:57662-57672` — the alpha fade-in: `alpha -= 10`, clamp 0.
             if p.alpha > 0 {
                 p.alpha -= 10;
@@ -290,8 +290,12 @@ pub(crate) fn ai001_slice_a_dust(
         // false) ride `finish`.
         SHADOWFLAMES => {
             if p.local_ai[0] == 6.0 {
-                // `:56635` — `SoundEngine.PlaySound(SoundID.Item8,
-                // base.position)` (the S1-E-21h cue seam).
+                // `:57598` — `SoundEngine.PlaySound(SoundID.Item8,
+                // base.position)` (the S1-E-21h cue seam). The id-2 case's
+                // pitch roll `Main.rand.Next(-6, 7)` (`LegacySoundPlayer.cs:632`)
+                // draws inline here, BEFORE the 40-dust burst (c17529); the
+                // drain replays it from `wants_sound_prepitch` (no second draw).
+                p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
                 p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
             }
             // `:56636-56655` — the 40-dust burst at 6 and the 3-dust trail
@@ -327,18 +331,18 @@ pub(crate) fn ai001_slice_a_dust(
             // 607`, `:631-633`). The S1-E-21h "trackable" deferral was a
             // misclassification (c1881); the queue payload is the same
             // legacy id-2 pair the other arms queue.
-            latch_ai1(p, 42);
+            latch_ai1(p, 42, rng);
             finish(p, world, false, Gravity::Rest, Rot::FlamingWood, npcs, immune);
         }
         // `:55296-55300` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
         MINI_RETINA_LASER => {
-            latch_ai1(p, 12); // Projectile.cs:55296-55300
+            latch_ai1(p, 12, rng); // Projectile.cs:55296-55300
             finish(p, world, false, Gravity::Rest, Rot::Default, npcs, immune);
         }
         BRAIN_SCRAMBLER => {
             // `:54150-54174` — the head block: the latch, the alpha fade,
             // the sprite direction and the 3-tick frame machine.
-            latch_ai1(p, 12); // :54152-54156 (SoundID.Item12, S1-E-21h)
+            latch_ai1(p, 12, rng); // :54152-54156 (SoundID.Item12, S1-E-21h)
             p.alpha -= 40; // :54157-54161
             if p.alpha < 0 {
                 p.alpha = 0;
@@ -361,7 +365,7 @@ pub(crate) fn ai001_slice_a_dust(
         RAY_GUNNER => {
             // `:54829-54832` — the light plot only (SKIPPED).
             // `:55254-55258` — `ai[1] = 1f` + `SoundID.Item12` (S1-E-21h).
-            latch_ai1(p, 12);
+            latch_ai1(p, 12, rng);
             // `:55660-55671` — the speed-scaled fade: `num109 =
             // (float)Math.Sqrt(vx*vx + vy*vy)` (a DOUBLE sqrt cast back
             // to float), `alpha -= (byte)((double)num109 * 0.9)` while
@@ -382,13 +386,16 @@ pub(crate) fn ai001_slice_a_dust(
 }
 
 /// The `ai[1] == 0f → ai[1] = 1f` first-tick latch every laser/dart arm
-/// in the `:55209-55365` chain shares. S1-E-21h: the arm's `SoundID.ItemN`
+/// in the `:56178-56309` chain shares. S1-E-21h: the arm's `SoundID.ItemN`
 /// cue queues with the latch — `base.position`, the legacy id-2 style
 /// play. The C# orders the play before the latch on 81/180/248 and after
-/// it on the rest; the queue payload is identical either way (the drain
-/// runs at the pass tail), so one helper keeps the pair.
-fn latch_ai1(p: &mut Projectile, style: i32) {
+/// it on the rest; the gameplay pitch roll (`Main.rand.Next(-6, 7)`,
+/// `LegacySoundPlayer.cs:632`) draws inline here on the `UpdateProjectiles`
+/// stream, BEFORE the arm's own dust draws (c17529), and rides
+/// `wants_sound_prepitch` so the drain replays it without a second draw.
+fn latch_ai1(p: &mut Projectile, style: i32, rng: &mut dyn DropRng) {
     if p.ai[1] == 0.0 {
+        p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
         p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
         p.ai[1] = 1.0;
     }
@@ -446,6 +453,10 @@ fn skull(
     // share the ONE C# `localAI[0] == 0f` guard, so both fire together.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
+        // `:57041` / `LegacySoundPlayer.cs:632` — the Item8 play's case-2
+        // pitch roll `Main.rand.Next(-6, 7)` draws inline BEFORE the 10-dust
+        // burst (`:57042-57050`); the drain replays it (c17529).
+        p.wants_sound_prepitch = Some(rng.next_range(-6, 7));
         p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
         crate::projectile_trail_dust::skull_first_burst(
             &crate::projectile_trail_dust::TrailSlot::of(p),

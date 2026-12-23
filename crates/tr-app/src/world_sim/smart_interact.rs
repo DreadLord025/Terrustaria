@@ -1,5 +1,5 @@
 //! The smart-interact tile-targeting lookup — `Player.SmartInteractLookup`
-//! (`Player.cs:17374-17398`) + `SmartInteractSystem.RunQuery`
+//! (`Player.cs:17475-17499`) + `SmartInteractSystem.RunQuery`
 //! (`GameContent/ObjectInteractions/SmartInteractSystem.cs:31-61`) + the
 //! `TileSmartInteractCandidateProvider`
 //! (`TileSmartInteractCandidateProvider.cs:63-480`), the feed of
@@ -671,8 +671,8 @@ fn provide_tile_candidate(
     }
 }
 
-/// `Player.SmartInteractLookup` (`Player.cs:17374-17398`) +
-/// `SmartInteractLookup_PrepareCommonlyUsedInfo` (`:17400-17408`) +
+/// `Player.SmartInteractLookup` (`Player.cs:17475-17499`) +
+/// `SmartInteractLookup_PrepareCommonlyUsedInfo` (`:17501-17509`) +
 /// `SmartInteractSystem.RunQuery` (`SmartInteractSystem.cs:31-61`) with the
 /// full four-provider chain (Potion → Projectile → NPC → Tile). `mouse` is
 /// `Main.MouseWorld` (no gravity flip in the port), `tile_target` the

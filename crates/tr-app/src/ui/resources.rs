@@ -1003,18 +1003,22 @@ fn buff_tinted(color: [f32; 4], tint: f32) -> [f32; 4] {
 /// The 4-way black spread plus main line shared by `ChatManager.
 /// DrawColorCodedStringWithShadow` (the `draw_mouse_text_block` look) and
 /// `MouseText_DrawBuffTooltip`'s explicit 5-pass loop (`Main.cs:21828-21852`,
-/// `:21866-21902`): `X±2`/`Y±2` black then the tinted line.
+/// `:21866-21902`): `X±2`/`Y±2` black then the tinted line. The explicit loop
+/// keeps `Color.Black` (alpha 255) on the four offset passes — `shadow_alpha`
+/// is `1.0` there — while the ChatManager shadow scale `tint` into the black
+/// (`ChatManager.cs:337`), so the buff name passes `tint`.
 fn buff_shadowed_line(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     x: f32,
     y: f32,
     tint: f32,
+    shadow_alpha: f32,
     color: [f32; 4],
     text: &str,
 ) {
     for dir in [(-2.0f32, 0.0f32), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
-        hud_text(r, lookups, x + dir.0, y + dir.1, 1.0, [0.0, 0.0, 0.0, tint], text);
+        hud_text(r, lookups, x + dir.0, y + dir.1, 1.0, [0.0, 0.0, 0.0, shadow_alpha], text);
     }
     hud_text(r, lookups, x, y, 1.0, color, text);
 }
@@ -1069,11 +1073,18 @@ pub(crate) fn draw_buff_hover(
     );
     let t = pulse.text;
     let white = buff_tinted([1.0, 1.0, 1.0, 1.0], t);
-    // `:21828-21852`: the description string at `(X, Y + mouseTextSize.Y)`.
-    buff_shadowed_line(r, lookups, layout.x, layout.y + name_size.1, t, white, tooltip);
+    // `:21828-21852`: the description string at `(X, Y + mouseTextSize.Y)`;
+    // the four offset passes are opaque `Color.Black` (`:21832`).
+    buff_shadowed_line(r, lookups, layout.x, layout.y + name_size.1, t, 1.0, white, tooltip);
     if !banner_names.is_empty() {
-        // `:21857-21907`: the banners, green `(80, 255, 120)`, same origin.
-        let color = [80.0 / 255.0 * t, t, 120.0 / 255.0 * t, t];
+        // `:21857-21907`: the banners, green `(80, 255, 120)` via the
+        // `(byte)`-truncated `:21897` channels, opaque `Color.Black` shadows.
+        let color = [
+            (80.0 * t) as u8 as f32 / 255.0,
+            (255.0 * t) as u8 as f32 / 255.0,
+            (120.0 * t) as u8 as f32 / 255.0,
+            t,
+        ];
         for (n, banner) in banner_names.iter().enumerate() {
             let num13 = n + 1;
             let (x, y) =
@@ -1083,7 +1094,7 @@ pub(crate) fn draw_buff_hover(
             } else {
                 (banner.clone(), false)
             };
-            buff_shadowed_line(r, lookups, x, y, t, color, &text);
+            buff_shadowed_line(r, lookups, x, y, t, 1.0, color, &text);
             if stop {
                 break;
             }
@@ -1092,10 +1103,10 @@ pub(crate) fn draw_buff_hover(
     // `:20527-20534` clamps the name after the tooltip clamp; `:20610` draws
     // it through `DrawColorCodedStringWithShadow`.
     let name_color = buff_tinted(name_color, t);
-    buff_shadowed_line(r, lookups, layout.name_x, layout.name_y, t, name_color, name);
+    buff_shadowed_line(r, lookups, layout.name_x, layout.name_y, t, t, name_color, name);
 }
 
-/// `Main.DrawBuffIcon`'s icon-text selection (`Main.cs:43316-43324`): the
+/// `Main.DrawBuffIcon`'s icon-text selection (`Main.cs:44461-44469`): the
 /// `BuffTextHandlers` counter wins when the handler yields one, else the
 /// duration when `TryGetBuffTime` passes and the tick count is over 2,
 /// formatted at second resolution (`buffTimeValue / 60`). Split out of the
@@ -1108,18 +1119,20 @@ pub(crate) fn buff_icon_text(p: &Player, slot: usize, vampire_seed: bool) -> Opt
     })
 }
 
-/// `Main.DrawBuffIcon` (`Main.cs:43307-43368`) + the grid walk of
-/// `DrawInterface_Resources_Buffs` (`:43203-43250`). The icons tint by the
+/// `Main.DrawBuffIcon` (`Main.cs:44452-44513`) + the grid walk of
+/// `DrawInterface_Resources_Buffs` (`:44341-44368`). The icons tint by the
 /// per-slot alpha (`Main.buffAlpha` — the port's `buff_alpha`), the hover
 /// raises it 0.1 and the rest decays 0.05 clamped to [0.4, 1]; the
-/// right-click (`Main.mouseRight && Main.mouseRightRelease`, `:43333`)
+/// right-click (`Main.mouseRight && Main.mouseRightRelease`, `:44478`, `:44493`)
 /// pushes the slot onto `removals` (the C# removes in
-/// the draw — the port drains the request in the tick). The icon text is
-/// [`buff_icon_text`] (`:43316-43327`), drawn on `FontAssets.ItemStack` at
-/// 0.8 under the icon in the same slot-alpha colour (`:43327`).
+/// the draw — the port drains the request in the tick), and the whole hover
+/// block is gated on `!PlayerInput.IgnoreMouseInterface` (`:44474`). The icon
+/// text is [`buff_icon_text`] (`:44461-44472`), drawn on
+/// `FontAssets.ItemStack` at 0.8 under the icon in the same slot-alpha colour
+/// (`:44472`).
 /// Returns the hovered slot — the C#'s `drawBuffText` — which the caller turns
-/// into the name/tooltip block (`:43234-43251`).
-/// The fullscreen-map second call site (`:41335`) rides the map tasks.
+/// into the name/tooltip block (`:44369-44390`).
+/// The misc-page second call site (`:42423`) rides `ui/inventory.rs`.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_buffs(
     r: &mut SpriteRenderer,
@@ -1127,18 +1140,20 @@ pub fn draw_buffs(
     player: &Player,
     buff_alpha: &mut [f32; crate::buffs::MAX_BUFFS],
     mouse: Vec2,
-    // `Main.mouseRight && Main.mouseRightRelease` (`Main.cs:43333`) — the
+    // `Main.mouseRight && Main.mouseRightRelease` (`Main.cs:44478`) — the
     // cancel needs BOTH the held state and the release latch; the port used
     // to pass the bare edge, which fired on release-while-held frames too.
     right_click: bool,
     removals: &mut Vec<usize>,
     vampire_seed: bool,
+    // `PlayerInput.IgnoreMouseInterface` (`:44474`).
+    ignore_mouse_interface: bool,
 ) -> Option<usize> {
     let mut num3 = 0usize;
     let mut hovered = None;
     for i in 0..crate::buffs::MAX_BUFFS {
         let bt = player.buffs.buff_type[i];
-        // The empty-slot reset (`:43231-43233`).
+        // The empty-slot reset (`:44364-44367`).
         if bt == 0 {
             buff_alpha[i] = 0.4;
             continue;
@@ -1146,7 +1161,18 @@ pub fn draw_buffs(
         let [x, y] = buff_slot_pos(num3);
         num3 += 1;
         if draw_buff_icon(
-            r, lookups, player, buff_alpha, i, x, y, mouse, right_click, removals, vampire_seed,
+            r,
+            lookups,
+            player,
+            buff_alpha,
+            i,
+            x,
+            y,
+            mouse,
+            right_click,
+            removals,
+            vampire_seed,
+            ignore_mouse_interface,
         ) {
             hovered = Some(i);
         }
@@ -1175,6 +1201,13 @@ pub(crate) fn draw_buff_icon(
     right_click: bool,
     removals: &mut Vec<usize>,
     vampire_seed: bool,
+    // `PlayerInput.IgnoreMouseInterface` (`:44474`). The port has no gamepad
+    // input, so C#'s `UsingGamepad` branch (`:44479-44485`, and the
+    // `UsingGamepad && !playerInventory → drawBuffText = -1` arm at
+    // `:44508-44511`) is unreachable: `flag` is always `mouseRight &&
+    // mouseRightRelease`. The `mouseInterface = true` claim (`:44489`) is
+    // `App::mouse_interface_now` via `buff_hud_slot_at` (the same gate).
+    ignore_mouse_interface: bool,
 ) -> bool {
     let bt = player.buffs.buff_type[i];
     // `if (num == 0) return drawBuffText;` (`:44455-44458`) — the slot-type
@@ -1210,17 +1243,13 @@ pub(crate) fn draw_buff_icon(
     if let Some(text) = buff_icon_text(player, i, vampire_seed) {
         hud_item_text(r, lookups, x, y + h, 0.8, [a, a, a, a], &text);
     }
-    // The hover + the right-click removal (`:44474-44499`). The C#
-    // `!PlayerInput.IgnoreMouseInterface` gate (`:44474`) and the
-    // `player[myPlayer].mouseInterface = true` claim (`:44489`) have no
-    // parameter/field in this helper yet: `buff_hud_slot_at` below models the
-    // HUD row's hit test and the gate, while the `ui/mod.rs` /
-    // `ui/inventory.rs` call sites and `App::mouse_interface_now` are outside
-    // this file's ownership (F229 c2573 cross-file).
-    // `ui::in_rect_strict` is the same open-on-every-edge comparison
-    // (`:44474`'s strict `<`/`>` on all four sides) — the shared seam,
-    // not a private copy.
-    let hovered = crate::ui::in_rect_strict(mouse, [x, y, w, h]);
+    // The hover + the right-click removal (`:44474-44499`). The C# gates the
+    // whole block on `!PlayerInput.IgnoreMouseInterface` (`:44474`): while an
+    // item is in use the alpha takes the decay arm, no tooltip slot is
+    // returned and the right-click cancel is skipped. `ui::in_rect_strict` is
+    // the same open-on-every-edge comparison (`:44474`'s strict `<`/`>` on
+    // all four sides) — the shared seam, not a private copy.
+    let hovered = !ignore_mouse_interface && crate::ui::in_rect_strict(mouse, [x, y, w, h]);
     if hovered {
         buff_alpha[i] += 0.1;
         // `:44478` / `:44491-44494` — `Main.mouseRight && Main.mouseRightRelease`.

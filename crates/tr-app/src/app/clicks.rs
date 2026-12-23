@@ -231,13 +231,13 @@ fn loadout_item_record(index: usize, slot: &ItemSlot) -> crate::loadout::ItemRec
 }
 
 /// `ScenarioTestLoadout.Prepare(Player)` (`ScenarioTestLoadout.cs:77-92`) over
-/// the App's split state: clock, selection, life/mana, the hotbar + ammo rows
-/// (`Items_Inventory`, inventory indices `0..10` + `54..58`), the full armor
-/// and misc-equip arrays, the active buffs. The C# `Minions` fill reads
-/// `Projectile.MinionSpawnInfo` (`:114-128`), which the port's projectile pool
-/// does not carry yet, so `minions` stays empty (recorded deviation).
+/// the App's split state: clock, selection, life/mana, the minions
+/// (`Fill(Minions)` `:86`/`:114-128` — every active owned projectile whose
+/// `minion_spawn_info` is a `MinionSpawnFromInventoryItem`), the hotbar + ammo
+/// rows (`Items_Inventory`, inventory indices `0..10` + `54..58`), the full
+/// armor and misc-equip arrays, the active buffs.
 fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
-    use crate::loadout::{BuffRecord, ScenarioTestLoadout};
+    use crate::loadout::{BuffRecord, MinionRecord, ScenarioTestLoadout};
     let mut loadout = ScenarioTestLoadout {
         day_time: app.world.day_time,
         time_of_day: app.world.time as i32,
@@ -251,6 +251,20 @@ fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
     loadout.life_max = p.max_hp;
     loadout.mana = p.mana;
     loadout.mana_max = p.mana_max;
+    // `Fill(Minions)` (`ScenarioTestLoadout.cs:86`, `:114-128`): the active
+    // projectiles owned by `Main.myPlayer` whose `MinionSpawnInfo` is the
+    // item-use record, in pool order.
+    let my_player = app.local_id as u8;
+    for q in app.projectiles.slots() {
+        if q.active && q.owner == my_player {
+            if let Some((item_type, item_prefix)) = q.minion_spawn_info {
+                loadout.minions.push(MinionRecord {
+                    item_type,
+                    item_prefix,
+                });
+            }
+        }
+    }
     for i in 0..10 {
         if let Some(s) = app.inventory.get(i) {
             loadout.items_inventory.push(loadout_item_record(i, s));
@@ -7520,7 +7534,7 @@ impl App {
         // (`:631-634`): air or favorited slots answer null. The ctx-1/ctx-2
         // rows reach the same tail (`:657-665`) (B5).
         //
-        // `:687`'s `!Options.DisableQuickTrash && !flag` gate — the Shift
+        // `:659`'s `!Options.DisableQuickTrash && !flag` gate — the Shift
         // tail only exists while quick trash is on and the left-shift trash
         // option is off; with the defaults (`:36-37`) it is dead and the
         // click falls through to the ordinary movement.
@@ -7573,7 +7587,7 @@ impl App {
     /// (ctx 0), world-chest cell (ctx 3) or bank cell (ctx 4/32) with a
     /// non-air, non-favorited item lights [`CURSOR_TRASH`], or [`CURSOR_SELL`]
     /// while a shop is open (the coin kinds 71-74 answer null). Shared by the
-    /// Control arm (`:637-643`) and the Shift tail (`:687-690`).
+    /// Control arm (`:609-615`) and the Shift tail (`:659-662`).
     fn set_sell_or_trash_cursor(&mut self) {
         if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
             let item = if ctx == 1 {
@@ -9577,12 +9591,12 @@ mod tests {
         };
         app.mouse_pos = Vec2::new(20.0 + 28.0, 20.0 + 28.0);
         // Shift alone is the ordinary movement with the default options: the
-        // `:687` `!flag` half keeps the Shift tail dead.
+        // `:659` `!flag` half keeps the Shift tail dead.
         app.keys.insert(KeyCode::ShiftLeft);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, -1, "Shift no longer lights the trash");
         app.keys.remove(&KeyCode::ShiftLeft);
-        // Control lights it (the `:637-643` arm).
+        // Control lights it (the `:609-615` arm).
         app.keys.insert(KeyCode::ControlLeft);
         let before = app.audio.played_count();
         app.ui_left_press = true;
@@ -9598,8 +9612,8 @@ mod tests {
 
         // With `DisableLeftShiftTrashCan` OFF and `DisableQuickTrash` OFF
         // (quick trash on — `settings.quick_trash` stores the C# *disable*
-        // flag, `settings.rs:269-272`), Shift is the trash key again (`:687`'s
-        // `!flag`) and Control is not (the `:637` `flag`).
+        // flag, `settings.rs:269-272`), Shift is the trash key again (`:659`'s
+        // `!flag`) and Control is not (the `:609` `flag`).
         let mut app = inv_app();
         app.inventory[0] = crate::item::ItemSlot {
             kind: 3,
@@ -11632,7 +11646,11 @@ mod tests {
         // Debug loadouts overlay (`UIDebugLoadoutsList`).
         let mut app = inv_app();
         app.debug_loadouts_open = true;
-        app.debug_loadouts_search = "   ".into();
+        // Seed through the change event (`UISearchBar.SetContents` ->
+        // `OnContentsChanged`, `UIDebugLoadoutsList.cs:88-94`), which latches
+        // `_lastSearch = "   "`; a direct field write would pin an unreachable
+        // `_lastSearch == ""` state.
+        app.set_debug_loadouts_search("   ".into());
         let (sw, sh) = app.hud_screen_size();
         let screen = Vec2::new(sw, sh);
         let ui_scale = app.hud_ui_scale();
@@ -11646,8 +11664,8 @@ mod tests {
         app.handle_debug_loadouts_clicks();
         assert_eq!(app.debug_loadouts_search, "   ", "whitespace stays");
         assert_eq!(
-            app.debug_loadouts_last_search, "",
-            "no OnContentsChanged: `_lastSearch` untouched"
+            app.debug_loadouts_last_search, "   ",
+            "the whitespace query already latched `_lastSearch`; the cancel is a `HasContents == false` no-op"
         );
         assert_eq!(app.audio.played_count(), before + 1, "one sound 12 tick");
     }
@@ -12940,7 +12958,7 @@ mod tests {
     }
 
     /// DW-4.3 — a shift-click on a favorited slot is a no-op as the alternate
-    /// action: `GetAlternateClickAction`'s head guard (`ItemSlot.cs:631-634`)
+    /// action: `GetAlternateClickAction`'s head guard (`ItemSlot.cs:604-607`)
     /// keeps cursor 9 dark, so the cursor-9 transfer never fires. The click
     /// then falls through to the C# movement arm (the override returned
     /// false) — a plain pickup, with the favorite retained on the slot
@@ -13105,9 +13123,9 @@ mod tests {
         let screen = Vec2::new(sw, sh);
         let m_h = app.main_m_h();
         let (x, y) = ui::chrome::pvp_icon_xy(screen.x, app.equip_page, m_h);
-        // `num2 = x + 10`, and the box is `num2 - 7 .. num2 + 25` (`:42678`).
+        // `num2 = x + 10`, and the box is `num2 - 7 .. num2 + 25` (`:43810`).
         let toggle = Vec2::new(x + 10.0, y + 10.0);
-        // The team grid starts at `num2 -= 10; num3 += 60` (`:42718`).
+        // The team grid starts at `num2 -= 10; num3 += 60` (`:43842-43843`, `:43852`).
         let team0 = Vec2::new(x + 6.0, y + 66.0);
         (toggle, team0)
     }
@@ -13120,7 +13138,7 @@ mod tests {
         app
     }
 
-    /// `Main.cs:41426-41460`: a press on an accessory's "hide the visuals" tick
+    /// `Main.cs:42518-42540`: a press on an accessory's "hide the visuals" tick
     /// flips `Player.hideVisibleAccessory`, cues `PlaySound(12)` and is consumed
     /// before the slot grid — while a held stack leaves the tick inert.
     #[test]
@@ -13147,7 +13165,7 @@ mod tests {
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(!app.player.as_ref().unwrap().hide_visible_accessory[idx]);
-        // `Main.mouseItem.IsAir` (`:41430`): with a stack on the cursor the tick
+        // `Main.mouseItem.IsAir` (`:42525`): with a stack on the cursor the tick
         // is dead and the press falls through to the slot behind it.
         app.mouse_item = slot(3, 5);
         app.mouse_pos = Vec2::new(rect[0] + 2.0, rect[1] + 2.0);
@@ -13156,7 +13174,7 @@ mod tests {
         assert!(!app.player.as_ref().unwrap().hide_visible_accessory[idx]);
     }
 
-    /// `Main.cs:41426-41460` only exists on the equipment page: the misc page
+    /// `Main.cs:42518-42540` only exists on the equipment page: the misc page
     /// (`EquipPage == 2`) draws no accessory column, so no tick fires there.
     #[test]
     fn the_misc_page_has_no_accessory_ticks() {
@@ -13183,7 +13201,7 @@ mod tests {
     }
 
     /// W4-g21 batch 2 hosts 58/59 — the misc-page pet/light/super-cart ticks
-    /// (`Main.cs:41226-41283`): a press flips the flag, cues `PlaySound(12)`
+    /// (`Main.cs:42310-42375`): a press flips the flag, cues `PlaySound(12)`
     /// and is consumed before the misc slot grid; a held stack keeps them inert.
     #[test]
     fn w4_g21_the_misc_ticks_toggle_pet_light_and_super_cart() {
@@ -13203,7 +13221,7 @@ mod tests {
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(app.player.as_ref().unwrap().hide_misc[0], "the pet hid");
-        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:41249`)");
+        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:42335`)");
         // The light tick (row 1).
         let light = ui::inventory::misc_tick_pos(sw, base_y, 1);
         app.mouse_pos = Vec2::new(light.x + 2.0, light.y + 2.0);
@@ -13220,9 +13238,9 @@ mod tests {
         assert_eq!(
             app.player.as_ref().unwrap().enabled_super_cart,
             !enabled_before,
-            "the cart flipped (`:41273`)"
+            "the cart flipped (`:42359`)"
         );
-        // A held stack keeps every tick inert (`Main.mouseItem.IsAir`, `:41228`).
+        // A held stack keeps every tick inert (`Main.mouseItem.IsAir`, `:42314`).
         app.mouse_item = slot(3, 5);
         app.mouse_pos = Vec2::new(pet.x + 2.0, pet.y + 2.0);
         app.ui_left_press = true;
@@ -13230,7 +13248,7 @@ mod tests {
         assert!(app.player.as_ref().unwrap().hide_misc[0], "no flip while holding");
     }
 
-    /// `Main.cs:42828-42858` + `:42864-42867`: a press on a page tab sets
+    /// `Main.cs:43920-44002` + `:43996-44000`: a press on a page tab sets
     /// `EquipPageSelected`, the drawn page follows it on the next frame, and the
     /// next frame's `SelectEquipPage` joins in without an item held.
     #[test]
@@ -13262,8 +13280,8 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(10)`");
         // The frame tail resolves `EquipPage` from the empty cursor stack.
         app.resolve_equip_page();
-        assert_eq!(app.equip_page, 2, "`:42866` falls back to the selection");
-        // Pressing the same tab again falls back to page 0 (`:42853-42857`).
+        assert_eq!(app.equip_page, 2, "`:43999` falls back to the selection");
+        // Pressing the same tab again falls back to page 0 (`:43982-43989`).
         app.mouse_pos = tab2;
         app.ui_left_press = true;
         app.handle_inventory_clicks();
@@ -13272,7 +13290,7 @@ mod tests {
         assert_eq!(app.equip_page, 0);
     }
 
-    /// `ItemSlot.SelectEquipPage` (`ItemSlot.cs:4647-4650`): holding a piece of
+    /// `ItemSlot.SelectEquipPage` (`ItemSlot.cs:4657-4687`): holding a piece of
     /// armour forces page 0 even when the misc page was selected.
     #[test]
     fn held_armour_forces_the_equipment_page() {
@@ -13283,14 +13301,14 @@ mod tests {
             .expect("a helmet exists");
         app.mouse_item = slot(armour, 1);
         app.resolve_equip_page();
-        assert_eq!(app.equip_page, 0, "`:4647-4650`");
+        assert_eq!(app.equip_page, 0, "`:4682-4685`");
         // Dropping the stack restores the selection.
         app.mouse_item = crate::item::EMPTY_SLOT;
         app.resolve_equip_page();
         assert_eq!(app.equip_page, 2);
     }
 
-    /// `Main.cs:42793`: with the `dye > 0` half of tab 2's gate unported a held
+    /// `Main.cs:43926`: with the `dye > 0` half of tab 2's gate unported a held
     /// dye is refused like any other stack — the documented deviation.
     #[test]
     fn a_held_stack_refuses_the_page_tabs() {
@@ -13306,7 +13324,7 @@ mod tests {
         assert_eq!(app.equip_page_selected, 0, "the press was refused");
     }
 
-    /// `Main.cs:42689-42694`: a press on the toggle flips `hostile`, arms the
+    /// `Main.cs:43810-43828`: a press on the toggle flips `hostile`, arms the
     /// 300-tick cooldown and plays `SoundEngine.PlaySound(12)`. A second press
     /// inside the cooldown does nothing.
     #[test]
@@ -13320,13 +13338,13 @@ mod tests {
         assert!(app.player.as_ref().unwrap().hostile, "the toggle flipped");
         assert_eq!(app.team_cooldown, ui::chrome::TEAM_COOLDOWN_LEN);
         assert_eq!(app.audio.played_count(), before + 1, "the Menu_Tick cue");
-        // Inside the cooldown the gate refuses (`:42689`'s `teamCooldown == 0`).
+        // Inside the cooldown the gate refuses (`:43822`'s `teamCooldown == 0`).
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(app.player.as_ref().unwrap().hostile, "still flipped once");
     }
 
-    /// `Main.cs:42753-42767`: a press on a team cell sets `team`, and pressing
+    /// `Main.cs:43850-43896`: a press on a team cell sets `team`, and pressing
     /// the player's own team is refused by `player.team != i`.
     #[test]
     fn team_cell_click_sets_the_team_and_refuses_the_same_one() {
@@ -13411,8 +13429,8 @@ mod tests {
     /// L5-5 — `mouse_interface_now` must see the equipment columns, the page
     /// tabs, the PVP/team icons and the reforge block. Vanilla sets
     /// `Player.mouseInterface` from those draw-time hover boxes
-    /// (`Main.cs:41284-41289`, `:42827-42829`, `:42678-42729`,
-    /// `:41641-41676`), which is the only gate `Player.cs:31528` has against
+    /// (`Main.cs:42542-42620`, `:43926-43963`, `:43810-43858`,
+    /// `:42650-42772`), which is the only gate `Player.cs:31528` has against
     /// mining/placing through the open inventory.
     #[test]
     fn l5_5_mouse_interface_covers_equipment_pvp_and_reforge() {

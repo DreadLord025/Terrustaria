@@ -1130,6 +1130,18 @@ pub fn draw_hud(
     // `Main.signHover`'s record text (`Main.cs:44074-44119`) - the hover
     // tooltip's preview. `None` while no sign is hovered. W4-f22.
     sign_hover_text: Option<&str>,
+    // `Main.LocalPlayer.difficulty` (`Main.cs:21736`: 0 softcore / 1
+    // mediumcore / 2 hardcore / 3 Journey) — the research rows' gate, fed
+    // live from the active player's difficulty independent of the Journey
+    // menu's `CreativeUI.Blocked` gate (`journey` below).
+    player_difficulty: u8,
+    // `Main.LocalPlayerCreativeTracker.ItemSacrifices` (`Main.cs:21736`):
+    // the live sacrifice tracker the research rows read in every tooltip
+    // context — shop/chest/dialogue included.
+    research_tracker: &crate::research::ResearchTracker,
+    // `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`: `PressingShift() ||
+    // ShiftForcedOn`): the live pressed-shift latch, shop or not.
+    shift_pressed: bool,
     // The Journey powers menu (W4-c24) — `CreativeUI.Draw`
     // (`Main.cs:41704`): the toggle button draws for every Journey player
     // (difficulty 3, unblocked), the window while `Enabled`. The weather
@@ -1424,6 +1436,7 @@ pub fn draw_hud(
                 buff_right_click,
                 buff_removals,
                 vampire_seed,
+                ignore_mouse_interface,
             );
             // `DrawInterface_Resources_Buffs`' tail (`Main.cs:43234-43251`): the
             // hovered buff's name and description through `MouseTextHackZoom`; the
@@ -1607,20 +1620,25 @@ pub fn draw_hud(
             npc_shop: shop.is_some(),
             ..tooltip_world
         },
-        difficulty: journey.map_or(0, |_| 3),
-        research: journey.map(|(_, t, _, _)| t),
+        // `Main.cs:21736`: the research rows gate only on
+        // `LocalPlayer.difficulty == 3` + the creative tracker, never on the
+        // Journey menu's `CreativeUI.Blocked` state (`journey` stays the
+        // creative-panel draw gate).
+        difficulty: player_difficulty,
+        research: Some(research_tracker),
         inventory: Some(&inventory[..]),
         has_coin_gun: has_coin_gun(inventory, equip),
         held_kind: inventory[selected].kind,
         open_chest,
         show_loadout_share_hint: ingame_options
             .map_or(true, |(s, _)| s.show_loadout_share_hint),
-        // `ItemSlot.ShiftInUse` (`ItemSlot.cs:328-338`): the HUD already
-        // receives it through the open-shop state (`frame/draw.rs:6160-6164`);
-        // the no-shop crafting-panel feed is the remaining cross-file half
-        // (F379/c2601), so bulk-craft stays off until `draw_hud` receives the
-        // pressed-shift bool directly.
-        shift_in_use: shop_tooltip.as_ref().is_some_and(|st| st.shift_in_use),
+        // `ItemSlot.ShiftInUse` (`ItemSlot.cs:300-310`): the live
+        // `PressingShift() || ShiftForcedOn` state (`shift_pressed`, the
+        // pressed-codes set `clicks.rs::shift_in_use` reads), fed every frame
+        // whether or not a shop is open; the open-shop state's copy stays as
+        // an extra override.
+        shift_in_use: shift_pressed
+            || shop_tooltip.as_ref().is_some_and(|st| st.shift_in_use),
         ..Default::default()
     };
     if inventory_open {
@@ -1748,6 +1766,9 @@ pub fn draw_hud(
             buff_right_click,
             vampire_seed,
             map_style,
+            // c23069/c23072 — `PlayerInput.IgnoreMouseInterface`: the misc
+            // page's `DrawBuffIcon` hover/cancel block is gated on it.
+            ignore_mouse_interface,
         );
         // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3244`)
         // — played after the chest panel's audio borrow ends.

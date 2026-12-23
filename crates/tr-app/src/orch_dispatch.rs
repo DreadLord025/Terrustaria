@@ -261,6 +261,12 @@ pub(crate) fn spawn_orchestra_d54(
             );
         }
         RAINBOW_BOULDER1 => orch_dust_boulder::rainbow_boulder1(rng, dust, ctx, world, settings.position),
+        // c20905: `Spawn_PooFly` / `Spawn_RainbowBoulder2` / `Spawn_NatureFly`
+        // (`ParticleOrchestrator.cs:2326-2335` / `:1562-1587` / `:1323-1334`) —
+        // particle-renderer-only bodies; the RNG draws are consumed in C# order.
+        POO_FLY => orch_dust::poo_fly(rng, settings.position),
+        RAINBOW_BOULDER2 => orch_dust_boulder::rainbow_boulder2(rng, settings.position, settings.movement),
+        NATURE_FLY => orch_dust::nature_fly(rng, settings.position),
         RAINBOW_BOULDER3 => orch_dust_boulder::rainbow_boulder3(rng, dust, ctx, world, settings.position, settings.movement),
         RAINBOW_BOULDER4 => orch_dust_boulder::rainbow_boulder4(rng, dust, ctx, world, settings.position, settings.movement, false),
         RAINBOW_BOULDER_PET_BOUNCE => orch_dust_boulder::rainbow_boulder4(rng, dust, ctx, world, settings.position, settings.movement, true),

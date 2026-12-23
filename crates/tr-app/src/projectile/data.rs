@@ -8485,10 +8485,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-d18: the multisegment pets' `netImportant = true`
             // (`Projectile.cs:8484`/`:8506`/`:8541`).
             || matches!(kind, EATER_OF_WORLDS_PET | DESTROYER_PET | LUNATIC_CULTIST_PET)
-            // W4-g64 (d13) — the aiStyle-124 pets set `netImportant`
-            // themselves (`Projectile.cs:8559`/`:8582`/`:9036` for the
-            // three rowed kinds; d13's arm covers all seven).
-            || matches!(kind, FAIRY_QUEEN_PET | ICE_QUEEN_PET | GLOMMER_PET)
             // W4-d20 T4a — the pet-buff shoot arm's spawn kinds set
             // `netImportant = true` (`Projectile.cs:8453`/`:8876`/
             // `:9438`/`:9026`).
@@ -8550,9 +8546,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-g51 id-144 — `Projectile.cs:9448`: the Stardew Jumino
             // animation sets `netImportant = true`.
             || kind == STARDEW_JUMINO
-            // W4-c39 — `Projectile.cs:8175`/`:8199`: the released dove (851)
-            // and lantern (855) set `netImportant = true`.
-            || matches!(kind, RELEASE_DOVES | RELEASE_LANTERN)
             // c17378 — `Projectile.cs:10053`: the Flairon (1058) sets
             // `netImportant = true`.
             || kind == FLAIRON
@@ -8637,9 +8630,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // AI_026 slice A: the Tiki Spirit (`Projectile.cs:2860`) and the
             // Wisp (`:3002`) set `ignoreWater`; the other flyers keep false.
             || matches!(kind, TIKI_SPIRIT | WISP)
-            // W4-g64 (d13) — the aiStyle-124 pets set `ignoreWater`
-            // themselves (`Projectile.cs:8562`/`:8584`/`:9043`).
-            || matches!(kind, FAIRY_QUEEN_PET | ICE_QUEEN_PET | GLOMMER_PET)
             // `Projectile.cs:9244`: the Light's Bane slash ignores water.
             || kind == LIGHTS_BANE
             // `Projectile.cs:6949`: the crystal shard's `ignoreWater = true`.
@@ -8770,15 +8760,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-d11 — the SporeGas clouds set `ignoreWater`
             // (`Projectile.cs:6216`).
             || matches!(kind, SPORE_GAS | SPORE_GAS_2 | SPORE_GAS_3)
-            // W4-d11 — the 596 DesertDjinnCurse sets `ignoreWater`
-            // (`Projectile.cs:6457`); the 575 sphere does NOT
-            // (`:6219-6229` has no such line).
-            || kind == DESERT_DJINN_CURSE
-            // W4-d11 RETIRE item 3 (the g64 remainder-4 / d13 a2588cd2
-            // residual adopted) — the aiStyle-108 ritual markers' shared
-            // block sets `ignoreWater` (`Projectile.cs:6290`); the 578/579
-            // rows predated the flag list, the 813 joins them.
-            || matches!(kind, VORTEX_LIGHTNING | VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS)
             // W6-03 B8 — `Projectile.cs:5399`/`:6301`: the Cultist lightning
             // orb arc (466) and the Vortex ritual bolt (580) set
             // `ignoreWater = true`; both are hostile (not minions), so the
@@ -8833,10 +8814,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // 1015-1017). The 145 row's dropped alpha/ignoreWater is the
             // pre-existing M3-ITEM-6 deviation (its row comment), unchanged.
             || matches!(kind, 146..=149 | 1015..=1017)
-            // W4-g5 — `Projectile.cs:6457`: the Djinn's curse (596) sets
-            // `ignoreWater = true` (the `wet = false` spawn write
-            // `:10886-10889`).
-            || kind == DJINN_CURSE
             // W4-d1 — the aiStyle-6 powder/fertilizer family's five arms
             // all set `ignoreWater = true` (`Projectile.cs:906`/`:922`/
             // `:5349`/`:9657`/`:9976`).
@@ -8845,13 +8822,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `ignoreWater = true` (the only falling-family kind that sets
             // it; the natural falls' arms touch neither).
             || kind == DIRT_BALL
-            // W4-d1 retire (the spray compose) — the seven solution sprays'
-            // `ignoreWater = true` (`Projectile.cs:2360`/`:2372`/`:2384`/
-            // `:2396` — the four 146-149 blocks — and `DefaultToSpray`
-            // `:10701` for 1015-1017). The 145 row's dropped
-            // alpha/ignoreWater stays the pre-existing M3-ITEM-6 deviation
-            // (its row comment), unchanged.
-            || matches!(kind, 146..=149 | 1015..=1017)
             // W4-d4 — `Projectile.cs:2735`: the Spear Trap's spear (186)
             // sets `ignoreWater = true` (the row landed with the 37 arm).
             || kind == TRAP_SPEAR
@@ -8865,8 +8835,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-d6 — `Projectile.cs:4495`/`:4876`/`:9856`: the three gun
             // streams ignore water.
             || matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM)
-            || matches!(kind, 146..=149 | 1015..=1017)
-            || matches!(kind, 146..=149 | 1015..=1017)
             // W4-d19 — the sword-style rows' `ignoreWater = true`
             // (`Projectile.cs:5514`/`:8445`/`:8811`/`:8865`/`:10273`/
             // `:8964`/`:9308`/`:9364`/`:9381`/`:9398`/`:9476`/`:9868`/
@@ -8876,11 +8844,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 SOUL_DRAIN | ZOOLOGIST_STRIKE_GREEN | ZOOLOGIST_STRIKE_RED
                     | FINAL_FRACTAL | TRUE_COPPER_SHORTSWORD | PRINCESS_WEAPON
                     | NIGHTS_EDGE | EXCALIBUR | TRUE_EXCALIBUR | TERRA_BLADE_2
-                    | HORSEMANS_BLADE | DEAD_CELLS_FLINT_SLASH | CHLOROPHYTE_CLAYMORE_BLADE
+                    | HORSEMANS_BLADE | CHLOROPHYTE_CLAYMORE_BLADE
             )
-            // W4-d20 — `Projectile.cs:10085`: the bird dropping (1080) sets
-            // `ignoreWater = true`.
-            || kind == BIRD_DROPPINGS
             // W4-d20 — `Projectile.cs:9804`/`:10423`: the two aiStyle-196
             // petals set `ignoreWater = true`.
             || matches!(kind, FLOWER_WHIP_PETAL | PETALSTORM_SHOT)
@@ -8891,43 +8856,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (1040/1041/1043) set `ignoreWater = true`.
             || matches!(kind, DEAD_CELLS_FLINT | DEAD_CELLS_FLINT_SHOT | DEAD_CELLS_FLINT_SLASH)
             // W4-d20 — `Projectile.cs:9325`/`:9415`: the two aiStyle-191
+            // sword shots set `ignoreWater = true`.
             || matches!(kind, TRUE_NIGHTS_EDGE | TERRA_BLADE_2_SHOT)
             // W4-d21 — the storm-lightning trio + the Glacier Fang shot +
             // the blade slam set `ignoreWater` (`Projectile.cs:10182`/
             // `:10431`/`:10441`/`:10408`/`:10587`).
             || matches!(kind, STORM_LIGHTNING | LIGHTNING_STRIKE_SHOT | ARC_SURGE | GLACIER_FANG_SHOT | CHLOROPHYTE_CLAYMORE_BLADE_SLAM)
-            // S1-E-21h d76 DOC-SWEEP — `Projectile.cs:10085`: the Bird
-            // Droppings (1080) sets `ignoreWater = true`.
-            || kind == BIRD_DROPPINGS
-            // M2-MOUNT-4 — `Projectile.cs:6540`: the Scutlix laser (606)
-            // sets `ignoreWater = true`.
-            || kind == SCUTLIX_LASER
-            || matches!(kind, WATER_GUN | SLIME_GUN | SHIMMER_GUN_STREAM)
-            // W4-d4 — `Projectile.cs:2735`: the Spear Trap's spear (186)
-            // sets `ignoreWater = true` (the row landed with the 37 arm).
-            || kind == TRAP_SPEAR
-            // W4-d4 — `Projectile.cs:2748`: the flame jet (187) sets
-            // `ignoreWater = true` (the row landed with the 38 arm).
-            || kind == FLAMETHROWER_TRAP
-            || matches!(kind, 146..=149 | 1015..=1017)
-            // S1-W4-g81 residuals — `Projectile.cs:6996`: the Wire Kite
-            // (651) sets `ignoreWater = true`.
-            || kind == WIRE_KITE
-            || matches!(kind, 146..=149 | 1015..=1017)
-            // W4-g51 id-144 — `Projectile.cs:9455`: the Stardew Jumino
-            // animation sets `ignoreWater = true`.
-            || kind == STARDEW_JUMINO
-            // W4-g64 (the d11 row port) — the 596 DesertDjinnCurse sets
-            // `ignoreWater` (`Projectile.cs:6457`); the 575 sphere does
-            // NOT (`:6219-6229` has no such line — d11's census).
-            || kind == DESERT_DJINN_CURSE
-            // W4-g64 remainder 4 (the d13 a2588cd2 residual) — the
-            // aiStyle-108 ritual markers' shared block sets `ignoreWater`
-            // (`Projectile.cs:6290`); the 578/579 rows predated the flag
-            // list, the 813 joins them.
-            || matches!(kind, VORTEX_LIGHTNING | VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS)
-            // W4-d80 — the Sky Dragon's Fury shot (709, `:7516`).
-            || kind == SKY_DRAGONS_FURY_SHOT
             // a06-d096-2 — `Projectile.cs:6795-6807`: the TowerDamageBolt
             // (629) sets `ignoreWater = true` (hostile, so the derived gate
             // misses it).
@@ -8977,10 +8911,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     | NEBULA_BLAZE_1 | SPIRIT_FLAME | SKY_FRACTURE | 714
                     | SPARKLE_GUITAR | DEERCLOPS_ICE_SPIKE | DEERCLOPS_ICE_CHUNK
                     | SHADOW_HAND | CASCADE_EXPLOSION
-            )
-            // S1-E-21h d76 DOC-SWEEP — `Projectile.cs:10085`: the Bird
-            // Droppings (1080) sets `ignoreWater = true`.
-            || kind == BIRD_DROPPINGS,
+            ),
         // The aiStyle-67 summon rows set `decidesManualFallThrough`
         // (`:4767`/`:7825`/`:8092`/`:8106`/`:8120`); the pirates/frog's arm
         // drives `shouldFallThrough` (`:49561`/`:51206`).

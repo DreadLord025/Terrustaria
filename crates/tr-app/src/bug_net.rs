@@ -53,7 +53,8 @@
 //! order, the recorded deviation), then the golden/fireproof tile cut's
 //! `KillTile` draws (the port's `break_tile` seam, its own pinned order).
 //! The release's 148 penguin variant roll (`NPC.cs:81106`, `Next(2)`) draws
-//! on the same stream. The statue-poof/frog `Utils.PoofOfSmoke` draws
+//! on the same stream (the shimmer release's runs under `UpdateItems`,
+//! `Main.cs:17779`, after the `ReleaseNPC` gates). The statue-poof/frog `Utils.PoofOfSmoke` draws
 //! (`Utils.cs:1105-1120`) join it through the g61 module's
 //! `poof_of_smoke` at `Center - (20,20)` (`:80855`/`:80884`) — the
 //! gore/dust pools + the `UpdatePlayers` stream, W4-g61 wiring.
@@ -567,13 +568,6 @@ pub(crate) fn release_plan(
     release_plan_core(npc_type, style, player_dir, Some(rng))
 }
 
-/// `ReleaseNPC`'s switch with the 148 variant already resolved by the
-/// caller (the shimmer path pre-draws `Next(2)` on its own stream): the
-/// 148 arm keeps the resolved type and draws nothing (`NPC.cs:81104-81110`).
-fn release_plan_resolved(npc_type: i32, style: i32, player_dir: i32) -> ReleasePlan {
-    release_plan_core(npc_type, style, player_dir, None)
-}
-
 fn release_plan_core(
     npc_type: i32,
     style: i32,
@@ -598,8 +592,8 @@ fn release_plan_core(
             plan.ai2 = Some(style as f32);
         }
         148 => {
-            // `NPC.cs:81104-81110` — `Type + Main.rand.Next(2)`. The
-            // resolved entry point has already drawn the roll.
+            // `NPC.cs:81104-81110` — `Type + Main.rand.Next(2)` (after the
+            // `ReleaseNPC` gates; the shimmer caller passes `UpdateItems`).
             if let Some(rng) = rng {
                 plan.spawn_type = npc_type + rng.next_range(0, 2);
             }
@@ -1234,10 +1228,10 @@ pub(crate) fn release_npc(app: &mut App, x: i32, y: i32, ty: i32, style: i32, wh
     release_npc_impl(app, x, y, ty, style, who, false);
 }
 
-/// `NPC.ReleaseNPC`'s host/SP body for a type whose 148 variant roll was
-/// already drawn by the caller (the shimmer release's `UpdateItems`
-/// pre-draw, `world_sim/npcs.rs`): identical to [`release_npc`] except
-/// the `release_plan` 148 arm does not draw again (`NPC.cs:81104-81110`).
+/// `NPC.ReleaseNPC`'s host/SP body for the shimmer release (the
+/// `UpdateItems` stream, `Main.cs:17779`): identical to [`release_npc`]
+/// except the 148 variant roll (`NPC.cs:81106`) and the `NewNPC` FTW roll
+/// (`NPC.cs:81731-81741`) both draw on `UpdateItems`, after the gates.
 pub(crate) fn release_npc_resolved(
     app: &mut App,
     x: i32,
@@ -1290,7 +1284,11 @@ fn release_npc_impl(
             .map_or(1, |p| p.facing)
     };
     let plan = if already_resolved {
-        release_plan_resolved(ty, style, player_dir)
+        // The shimmer release (`UpdateItems`, `Main.cs:17779`): the 148
+        // variant roll (`NPC.cs:81106`) rides the same stream as the FTW
+        // draw below, and only once these gates passed.
+        let rng = app.rngs.stream(crate::app::RngKey::UpdateItems);
+        release_plan(ty, style, player_dir, rng)
     } else {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         release_plan(ty, style, player_dir, rng)
@@ -1299,8 +1297,8 @@ fn release_npc_impl(
     // `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
     // Type = 614; if (Type == 62) Type = 66; }`. The draw rides the
     // caller's `Main.rand` stream: the use path runs under `UpdatePlayers`
-    // (`Main.cs:18034`), the shimmer release (`already_resolved`, the
-    // pre-drawn 148) under `UpdateItems` (`Main.cs:18059`).
+    // (`Main.cs:18034`), the shimmer release (`already_resolved`, the gates
+    // then the 148 roll) under `UpdateItems` (`Main.cs:18059`).
     let mut spawn_type = plan.spawn_type;
     if app
         .world

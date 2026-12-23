@@ -414,18 +414,108 @@ pub(crate) fn camera_scaled_rect(camera: Vec2, screen: Vec2, zoom: f32) -> (Vec2
     )
 }
 
-/// The per-frame scene update, fused from three C# sites: the TR_ pins; the
-/// `snowing` (`Main.cs:17238`) / `Sandstorm.EmitDust` (`:17247`) emitter pair
-/// (vanilla: post-pause, BEFORE `DoUpdateInWorld`); and the
+/// The `Main.cs:17513` / `:17522` emitter pair — `Main.snowing()` then
+/// `Sandstorm.EmitDust()`: every UNPAUSED update, ABOVE the stepper gate
+/// (`:17553`) and BEFORE `DoUpdateInWorld` (`:17555` -> `UpdateWorld_Dust`
+/// `:18063-18066` -> `Dust.UpdateDust` `:18335`), on the bare-`Main.rand`
+/// global stream (both calls sit outside every `SwapRandom`). The port calls
+/// this from `app/frame/world.rs::update_world_frame`'s `!paused` cluster
+/// (after `weather_cluster`), NOT from the step-gated `camera_scene_tail` —
+/// c21304 (the old fused `update_scene` ran the pair after `dust_phase` and
+/// only on `step_allowed` frames). The env reads the STORED metrics
+/// (vanilla's last-scan persistence — the rescan in `update_scene` overwrites
+/// them after both emitters, exactly the `EmitDust` convention).
+pub(crate) fn emit_weather_dust(app: &mut App, screen: Vec2) {
+    let App {
+        world,
+        player,
+        rain,
+        wind,
+        camera,
+        zoom,
+        bg_style,
+        bg_delay,
+        sandstorm,
+        npcs,
+        ..
+    } = app;
+    // `Sandstorm.EmitDust` (`Main.cs:17247`): the flying sand spawns off the
+    // stored `SceneMetrics` (vanilla's last-scan persistence).
+    let show = sandstorm.show_sandstorm_visuals(
+        app.scene_metrics.zone_sandstorm,
+        tr_core::scene::is_desert_bg_style(*bg_style),
+        *bg_delay,
+    );
+    let player_vy = player.as_ref().map(|p| p.vy).unwrap_or(0.0);
+    // The spawn ctx rides the disjoint field borrows (the whole-App
+    // `spawn_ctx` would clash with the destructure's `&mut` fields).
+    let ctx = crate::app::spawn_ctx_from(
+        app.menu.is_some() || app.front.is_some(),
+        app.game_paused,
+        *camera,
+        screen,
+        *zoom,
+        app.gfx_quality.max_dust_to_draw,
+    );
+    // W4-g11 — `Main.snowing()` (`Main.cs:17238`; `:17247`'s
+    // `Sandstorm.EmitDust` follows it). The flakes spawn into the shared
+    // pool on `NamedRngs::global()`, the retired `rain.rs` `Snowflake`
+    // stand-in is gone.
+    // The stored-metrics `Main.snowing()` view rect: `Camera.ScaledPosition`
+    // / `ScaledSize` (`Graphics/Camera.cs:12-14`) at the render zoom
+    // `ForcedMinimumZoom * zoom` (`Main.cs:63704`), with the C#
+    // `SpriteViewMatrix` translation rounding — `camera_scaled_rect` below.
+    let (scaled_position, scaled_size) = camera_scaled_rect(*camera, screen, *zoom);
+    let snow_env = crate::main_dust::SnowingEnv {
+        remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        game_paused: app.game_paused,
+        snow_tile_count: app.scene_metrics.snow_tile_count,
+        surface_atmospherics: app.scene_metrics.surface_atmospherics,
+        cloud_alpha: rain.intensity_value(),
+        // `Main.Camera.ScaledPosition`/`ScaledSize` — the world-space view
+        // rect (`Main.cs:13303-13304`, `Graphics/Camera.cs:12-14`).
+        scaled_size,
+        scaled_position,
+        gfx_quality: app.gfx_quality.quality,
+        // `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537`):
+        // `npcsFoundForCheckActive[668]` — any ACTIVE Deerclops in the list
+        // (`UpdateFoundActiveNPCs`, `NPC.cs:7229-7239`; the port's `hp > 0`
+        // is the active flag).
+        deerclops_near: npcs.iter().any(|n| n.hp > 0 && n.kind == NpcKind::Deerclops),
+        player_vy,
+        raining: rain.is_raining(),
+        wind_speed_current: wind.speed_current,
+    };
+    crate::main_dust::snowing(
+        &snow_env,
+        app.rngs.global(),
+        &ctx,
+        world,
+        &mut app.dust,
+    );
+    app.sand.emit_dust(
+        app.rngs.global(),
+        &app.scene_metrics,
+        sandstorm.severity,
+        show,
+        wind.speed_current,
+        app.gfx_quality.quality,
+        &ctx,
+        world,
+        &mut app.dust,
+    );
+}
+
+/// The per-frame scene update, fused from the TR_ pins; the
 /// `SceneMetrics.Scan` (`Main.cs:62560` / `UpdateSceneMetrics`, vanilla
 /// draw-side from the lighting engines) + `SceneState.Update` (`:17816`) +
-/// the `ApplyVisuals` driver. The port calls the whole fusion from the gated
-/// world tail (`world.rs`'s `camera_scene_tail`), so the emitters and the
-/// scan run a sim pass later than vanilla — the B10 ordering delta, recorded
-/// rather than re-split (moving the emitters ahead of the sim would reorder
-/// the shared `Main.rand` draws). Runs while a world is live, regardless of
-/// `TR_POST` — the C# update runs unconditionally and the driver output is
-/// simply unconsumed without the post pipeline.
+/// the `ApplyVisuals` driver. The emitters (`snowing` / `Sandstorm.EmitDust`,
+/// `Main.cs:17513`/`:17522`) run in their C# pre-step slot
+/// ([`emit_weather_dust`], `app/frame/world.rs::update_world_frame`); only
+/// the scan + fades + visuals stay on the step-gated tail
+/// (`world.rs`'s `camera_scene_tail`). Runs while a world is live,
+/// regardless of `TR_POST` — the C# update runs unconditionally and the
+/// driver output is simply unconsumed without the post pipeline.
 ///
 /// `Sandstorm.UpdateTime` (`Main.cs:64966`) and the wind walk moved onto the
 /// shared 60 Hz world tick (M1.4-BG-22, `world_sim::weather::update_world_tick`,

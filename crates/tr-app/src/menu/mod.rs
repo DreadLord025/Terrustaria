@@ -100,19 +100,17 @@ pub enum Page {
     JoinIp,
     /// menuMode 131 (`Main.cs:52263`).
     JoinPort,
-    /// menuMode 30 (`Main.cs:50005-50070`). DEVIATION (AUDIT 3 c0762): its
-    /// Back/Escape runs `ExitServerPasswordMenu` (`Main.cs:50061-50065` ->
-    /// `Main.cs:53419-53430`): `menuMode = 889` when `SocialAPI.Network !=
-    /// null` (retail Steam), else `menuMode = 6` — not the multiplayer page.
-    /// The port still returns to `Page::Multiplayer` (`actions.rs::parent` +
-    /// `pages.rs::host_password_items`; cross-file residual).
+    /// menuMode 30 (`Main.cs:50005-50070`). Its Back/Escape runs
+    /// `ExitServerPasswordMenu` (`Main.cs:50061-50065` -> `:53419-53430`):
+    /// silent, clears the password, `menuMode = 889` when
+    /// `SocialAPI.Network != null`, else `menuMode = 6` (world select) —
+    /// `Action::ExitServerPassword` (the port has no Steam network).
     HostPassword,
-    /// menuMode 31 (`Main.cs:49882-49947`). DEVIATION (AUDIT 3 c0762): its
-    /// Back/Escape runs `CanceledGivingServerPassword` (`Main.cs:49938-49942`
-    /// -> `Main.cs:53337-53343`): `menuMode = 0`, disconnect and clear the
-    /// password — not the IP screen. The port still returns to `Page::JoinIp`
-    /// (`actions.rs::parent` + `pages.rs::join_password_items`; cross-file
-    /// residual).
+    /// menuMode 31 (`Main.cs:49882-49947`). Reached only on the server's 37
+    /// password request (`MessageBuffer.cs:2278-2289`); its Back/Escape runs
+    /// `CanceledGivingServerPassword` (`Main.cs:49938-49942` ->
+    /// `:53337-53343`): 11 + `menuMode = 0` + disconnect + clear the password
+    /// — `Action::CancelGivingPassword`.
     JoinPassword,
     /// menuMode 889 (`Main.cs:50071-50154`).
     ServerSettings,

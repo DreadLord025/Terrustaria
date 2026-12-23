@@ -276,7 +276,7 @@ impl LightMap {
         self.get((wx / tile_px).floor() as i32, (wy / tile_px).floor() as i32)
     }
 
-    /// `Lighting.GetColor9Slice` (`Lighting.cs:274-284`): the nine **raw** 3x3
+    /// `Lighting.GetColor9Slice` (`Lighting.cs:284-295`): the nine **raw** 3x3
     /// samples with no centre blend. Slice `i` is indexed row-major (top-left
     /// first), exactly like the original's `slices` array, which the draw pass
     /// maps onto the 4/8/4 px quad grid of a solid block. The vanilla tile
@@ -662,7 +662,7 @@ fn seed_row_range(
     lit
 }
 
-/// `TileLightScanner.GetTileLight` (`TileLightScanner.cs:87`): surface/hell ambient,
+/// `TileLightScanner.GetTileLight` (`TileLightScanner.cs:89`): surface/hell ambient,
 /// walls, the self-lit tile types and liquids, each taking the maximum.
 fn seed(world: &World, tile: &Tile, x: i32, y: i32, p: &LightParams) -> [f32; 3] {
     let mut c = [0.0f32; 3];
@@ -692,7 +692,7 @@ fn seed(world: &World, tile: &Tile, x: i32, y: i32, p: &LightParams) -> [f32; 3]
     c
 }
 
-/// `TileLightScanner.ApplyLiquidLight` (`TileLightScanner.cs:108`): lava and shimmer
+/// `TileLightScanner.ApplyLiquidLight` (`TileLightScanner.cs:110`): lava and shimmer
 /// emit light. The original compares every channel against the unscaled base and
 /// then stores the scaled value, which is why the green channel can end up brighter
 /// than the test.
@@ -716,7 +716,7 @@ fn liquid_light(tile: &Tile, c: &mut [f32; 3], p: &LightParams) {
         }
         LiquidKind::Shimmer => {
             let n2 = 0.7 + delta;
-            // `TileLightScanner.cs:135`: a second `(270 - mouseTextColor) / 125f`
+            // `TileLightScanner.cs:138`: a second `(270 - mouseTextColor) / 125f`
             // division — NOT `delta * (900/125)` (W4-d66: distinct f32 rounding).
             let n3 = 0.7 + (270.0 - p.mouse_text_color as f32) / 125.0;
             if c[0] < n2 {
@@ -1302,7 +1302,7 @@ mod tests {
 
     /// W4-d66 re-census witness: `ApplyLiquidLight`'s shimmer arm keeps the
     /// SECOND `(270 - mouseTextColor) / 125f` division
-    /// (`TileLightScanner.cs:135`) — folding it into `delta * (900/125)` is
+    /// (`TileLightScanner.cs:138`) — folding it into `delta * (900/125)` is
     /// one f32 ULP off at mouseTextColor 192 (Y: 0.33100000 vs 0.33099997).
     /// The lava arm's compare-against-base / store-scaled quirk (`:116-128`)
     /// is pinned alongside.

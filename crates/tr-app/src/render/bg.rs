@@ -2836,6 +2836,7 @@ pub(crate) fn draw_bg_layer(
         alpha,
         0.0,
         Some(1024.0),
+        0,
     );
 }
 
@@ -2869,6 +2870,9 @@ pub(crate) fn draw_bg_layer_x(
     // (`Main.cs:61490`) or the near-forest gate's `treeMntBGSet1[1]` sheet
     // (`:61171-61176`).
     phase_width: f32,
+    // Extra `bgLoops++` copies: the near-forest gate's `treeMntBGSet1[1] == 172`
+    // (`Main.cs:61179-61182`).
+    extra: u8,
 ) {
     draw_bg_layer_impl(
         r,
@@ -2884,6 +2888,7 @@ pub(crate) fn draw_bg_layer_x(
         alpha,
         x_shift,
         Some(phase_width),
+        extra,
     );
 }
 
@@ -2904,13 +2909,14 @@ fn draw_bg_layer_impl(
     // Unscaled sheet width the C# static `bgWidthScaled` was computed from;
     // `None` derives the stride from the drawn sheet's own `tex.w`.
     phase_width: Option<f32>,
+    extra: u8,
 ) {
     // `ColorOfSurfaceBackgroundsModified = base * alpha` scales rgb as well as
     // a (`Main.cs:61202`); push_screen feeds a premultiplied blend.
     let tint = [tint[0] * alpha, tint[1] * alpha, tint[2] * alpha];
     draw_tiled(
-        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, 0, false,
-        phase_width,
+        r, camera, zoom, screen, tex, scale, parallax, top, flip, tint, alpha, x_shift, extra,
+        false, phase_width,
     );
 }
 
@@ -3022,8 +3028,9 @@ fn draw_tiled(
     // every other row goes through the int `bgWidthScaled`.
     float_stride: bool,
     // Unscaled sheet width for the int `bgWidthScaled` stride/phase: `Some(1024.0)`
-    // for `BackMountainsStep1`'s fixed `(int)(1024f * bgScale)` (`Main.cs:61490`),
-    // `None` for the drawn sheet's own `tex.w`.
+    // for `BackMountainsStep1`'s fixed `(int)(1024f * bgScale)` (`Main.cs:61490`)
+    // and the Step2 rows without a near-forest gate, `Some(sheet_w)` for Step2
+    // under the near-forest gate, `None` for the drawn sheet's own `tex.w`.
     phase_width: Option<f32>,
 ) {
     // Terraria renders `DrawSurfaceBG` under `BackgroundViewMatrix` (`Main.cs:
@@ -3062,8 +3069,8 @@ fn draw_tiled(
     // `PlayerInput.SetZoom_Background`, `Main.cs:63736`; `PlayerInput.cs:2542-2545`,
     // `:2579-2587`), i.e. `camera.x - (screen.x / zoom) / 2`, not the camera centre
     // or a physical half-width. `bgLoops = screenWidth / bgWidthScaled + 2` uses
-    // the logical `screenWidth` (`(int)(screen.x / zoom)`), not a scan to the
-    // right edge. The
+    // the logical `screenWidth` (`(int)(screen.x * (1f / zoom))`), not a scan to
+    // the right edge. The
     // `IEEERemainder` runs in double (`Main.cs:61492`, `:62713`) and the `(int)`
     // truncates toward zero over the whole sum (C#); the halving is integer
     // division on `bgWidthScaled`, the desert row halves the float.
@@ -4083,12 +4090,12 @@ mod surface_variant_bg_tests {
         assert_eq!(got, expected);
     }
 
-    /// c2073 (Step1 half): `DrawSurfaceBG_BackMountainsStep1` fixes
+    /// c2073 (Step1 + Step2): `DrawSurfaceBG_BackMountainsStep1` fixes
     /// `bgWidthScaled = (int)(1024f * bgScale)` once for every far row
     /// (`Main.cs:61490-61497`) and `DrawSurfaceBG_DrawBackMountainsLayer`
-    /// steps `bgStartX + bgWidthScaled * i` (`:61413`); the stride/phase
-    /// must not follow the drawn sheet's own `tex.w`. Step2's shared
-    /// `treeMntBGSet1[1]` stride is the cross-file residual.
+    /// steps `bgStartX + bgWidthScaled * i` (`:61413`); Step2 rows share the
+    /// near-forest gate's `(int)(backgroundWidth[treeMntBGSet1[1]] * 1.15f * 2f)`
+    /// (`:61171-61178`) or Step1's 2048, never their own sheet width.
     #[test]
     fn step1_mountains_stride_on_1024_times_scale_not_the_sheet_width() {
         for tex_w in [512.0, 1024.0, 2048.0] {
@@ -4097,6 +4104,10 @@ mod surface_variant_bg_tests {
                 2048.0,
                 "sheet {tex_w}"
             );
+            // Step2 under the near-forest gate: shared `near_w * 2.3`, not `tex_w`.
+            let near = tiled_stride(tex_w, 2.3, false, Some(512.0));
+            assert_eq!(near, (512.0f32 * 2.3) as i32 as f32, "step2 sheet {tex_w}");
+            assert_eq!(near, 1177.0, "step2 sheet {tex_w}");
         }
         // Rows without a shared phase width keep the sheet-derived stride.
         assert_eq!(tiled_stride(512.0, 2.0, false, None), 1024.0);

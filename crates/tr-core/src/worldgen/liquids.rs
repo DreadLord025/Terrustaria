@@ -1,4 +1,5 @@
-//! Liquid placement: the forest lake,
+//! Liquid placement: the vanilla Lakes pass (`pass_lakes`/`son_of_lakinater`,
+//! wired as `step_liquids` in `pipeline.rs`),
 //! the Waterfalls pass's liquid-edge half-brick sweep (W4-d103), and
 //! the generation-time settle machinery (`QuickWater`/`WaterCheck`/the
 //! quick-settle loop) the `Settle Liquids` and `Settle Liquids Again`
@@ -12,7 +13,9 @@ use crate::tile::{FLAG_ACTIVE, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA, LiquidKind, 
 use crate::world::World;
 
 /// Depth of the lake floor below the water line: 1 tile at the shore, 6 at the
-/// centre. Cosine profile, mirroring the shallow bowls `WorldGen.SonOfLakinater` carves.
+/// centre. Cosine profile of the legacy compact carve (`place_liquids`), which
+/// is test-only — the live `Lakes` step is [`pass_lakes`].
+#[cfg(test)]
 pub(crate) fn lake_floor_depth(dx: i32, half: i32) -> i32 {
     let t = dx as f32 / half as f32;
     let c = (t * std::f32::consts::FRAC_PI_2).cos();
@@ -22,6 +25,7 @@ pub(crate) fn lake_floor_depth(dx: i32, half: i32) -> i32 {
 /// The lake-bowl half of the C# `Lakes` pass (`WorldGen.SonOfLakinater`): carve
 /// a shallow bowl into the finished terrain, lower the surface map to the
 /// carved floor and fill the air cells at/below the water line.
+#[cfg(test)]
 fn carve_lake(
     world: &mut World,
     map: &mut SurfaceMap,
@@ -89,22 +93,21 @@ fn carve_lake(
     }
 }
 
-/// Carves the lake bowl into the finished terrain. Lowers the lake columns of
-/// the surface map to the carved floor so the later surface passes dress the
-/// bowl, not the old bank.
+/// Legacy compact near-spawn lake carve — test-only since the live Lakes
+/// step is [`pass_lakes`] (`pipeline.rs::step_liquids`). Carves the fixture's
+/// lake bowl into the finished terrain and lowers the lake columns of the
+/// surface map to the carved floor.
 ///
 /// C-2: `tunnel_x`/`num_tunnels` is the Tunnels anchor ledger. The C# Lakes
 /// pass refuses a candidate within 100 tiles of any anchor
-/// (`WorldGen.cs:14607-14614`); the port's deterministic near-spawn lake runs
+/// (`WorldGen.cs:14676-14683`); the port's deterministic near-spawn lake runs
 /// the same veto before the carve.
 ///
 /// The pass body is gated by `!Skyblock.denyAllGeneration &&
 /// !SecretSeed.noSurface.Enabled` (`WorldGen.cs:14626`): a skyblock or
-/// noSurface world places no lake. The port's Lakes step is draw-free (the
-/// deterministic near-spawn lake; vanilla's lake-placement rolls are not
-/// ported). The gate reads `world.seeds`/`world.micro_seeds`, which the
-/// runner copies from `opts` before the pass loop (`pipeline.rs:6311-6312`),
-/// so no signature change is needed.
+/// noSurface world places no lake. `terrain.rs` no longer flattens a
+/// deterministic lake span.
+#[cfg(test)]
 pub(crate) fn place_liquids(
     world: &mut World,
     _rng: &mut Rng,
@@ -127,7 +130,7 @@ pub(crate) fn place_liquids(
     let lake_center = map.lake_center;
     let lake_half = map.lake_half;
     let lake_level = map.lake_level;
-    // `WorldGen.cs:14607-14614`: `for (l < numTunnels) if (Abs(x -
+    // `WorldGen.cs:14676-14683`: `for (l < numTunnels) if (Abs(x -
     // tunnelX[l]) < 100) flag = true`.
     let lake_blocked = tunnel_x
         .iter()
@@ -145,16 +148,13 @@ pub(crate) fn place_liquids(
 // --- the vanilla Lakes pass (`WorldGen.cs:14624-14766` + `SonOfLakinater`
 // `:81124-81308`) ----------------------------------------------------------
 //
-// c3277 (PARTIAL): the vanilla body is ported below, but it is not wired
-// into `place_liquids` yet because the C# pass also reads
-// `GenVars.mCaveX[..numMCaves]` (`:14668-14675`) and
-// `GenVars.UndergroundDesertLocation` (`:14750`), while the pipeline's
-// `step_liquids` call (`pipeline.rs`) passes only `tunnel_x`/`num_tunnels`.
-// `pass_lakes` takes those anchors explicitly (`LakesAnchors`); wiring needs
-// the `step_liquids` call site updated (pass `&gv.m_cave_x`, `gv.num_m_caves`
-// and `gv.underground_desert`), `terrain.rs`'s deterministic lake-span
-// flattening dropped, and the `world_hash` pins re-pinned. Until then
-// `place_liquids` keeps the deterministic near-spawn lake.
+// `pass_lakes` is the live Lakes step: `pipeline.rs` registers it as
+// `step!("liquids", "Lakes", step_liquids)` and `step_liquids` calls
+// `liquids::pass_lakes` with the `LakesAnchors` it publishes —
+// `tunnel_x`/`num_tunnels`, `mCaveX[..numMCaves]` (`:14668-14675`) and
+// `UndergroundDesertLocation` (`:14750`). The old compact `place_liquids` /
+// `carve_lake` below is a test-only legacy helper; `terrain.rs` no longer
+// flattens a deterministic lake span.
 
 /// `GenVars.lakesBeachAvoidance` (`GenVars.cs:122`, set in `Reset`
 /// `WorldGen.cs:11225-11229`): `beachSandRandomCenter + 20`, where
@@ -167,8 +167,8 @@ const MAX_LAKES: usize = 50;
 
 /// The `GenVars` anchors the C# `Lakes` pass reads besides the Tunnels
 /// ledger: `mCaveX[..numMCaves]` (`GenVars.cs:228-232`) and
-/// `UndergroundDesertLocation` (`GenVars.cs:138`).
-#[allow(dead_code)] // c3277: awaits the pipeline.rs `step_liquids` wiring
+/// `UndergroundDesertLocation` (`GenVars.cs:138`). Constructed by
+/// `pipeline.rs::step_liquids`, the live Lakes step.
 pub(crate) struct LakesAnchors<'a> {
     pub(crate) m_cave_x: &'a [i32],
     pub(crate) num_m_caves: i32,
@@ -189,7 +189,7 @@ fn solid_tile_lake(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:78530-78537`): the
+/// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:79829-79836`): the
 /// cell below AND both side cells are `active && tileSolid && !tileSolidTop`,
 /// or already hold full liquid (the islands.rs helper, copied because that
 /// one is private).
@@ -229,7 +229,7 @@ fn wall_positive(world: &World, x: i32, y: i32) -> bool {
     world.tile(x, y).is_some_and(|t| t.wall > 0)
 }
 
-/// `Utils.Lerp` (`Utils.cs:223-226`): `a + (b - a) * t`.
+/// `Utils.Lerp` (`Utils.cs:107-110`): `a + (b - a) * t`.
 fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
@@ -240,7 +240,6 @@ fn lerp(a: f64, b: f64, t: f64) -> f64 {
 /// surface walk + 53 veto, the 50-radius 203/25 scan, the ±20 solid-floor
 /// walk, the 60-radius roof scan, the `>= 0.8` solid-density gate + the
 /// underground-desert rect veto, then `SonOfLakinater(num4, num5)`.
-#[allow(dead_code)] // c3277: awaits the pipeline.rs `step_liquids` wiring
 pub(crate) fn pass_lakes(
     world: &mut World,
     rng: &mut Rng,

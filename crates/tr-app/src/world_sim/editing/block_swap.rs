@@ -869,6 +869,14 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
             frame_y,
         });
         let ctx = drop_ctx(app);
+        {
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_sim::items::spawn_prefixed_object_drops(
+                &mut app.items,
+                rng,
+                &kill.object_drops,
+            );
+        }
         let (drops, _portals) = {
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             break_drop_events_centred(kill, &app.world, hit, false, 0, rng, &ctx)

@@ -3,11 +3,17 @@
 //! (`Player.cs:6282-6468`) and `Player.GrappleMovement`
 //! (`Player.cs:22780-22907`).
 //!
-//! The vanilla hooks are aiStyle-7 projectiles owned by the player; the port
-//! keeps the (single) hook as this module's state instead of the app's
-//! projectile list — the multi-hook items (WebSlinger x8, Lunar x4, the dual
-//! hooks) are out, so exactly one hook exists at a time and firing kills the
-//! previous one (the vanilla `num7 = 1` recycle path).
+//! The vanilla hooks are aiStyle-7 projectiles owned by the player; this
+//! module is the aiStyle-7 state machine (`hook_spec`, `ai_hook`, every
+//! per-type table) and the pull (`grapple_pull`), while the pool holds the
+//! hooks as ordinary projectile slots (`ProjectilePool`'s `hook_reg` keeps
+//! up to 10 attached hooks). Multi-hook is implemented: the per-type attach
+//! caps (`max_attached` = C# `num17`: 165 → 8, 646-649 → 4, 256/372 → 2,
+//! 73/74/652 → 1), the fire budgets (`fire_budget`/`fire_allowed`/
+//! `recycles_oldest` = `num6`/`num7`), the Lunar and Dual hook cycling
+//! (`next_lunar_kind`, `dual_next_kind`), the per-hook pull overrides
+//! (`grapple_pull` 446/652/865) and the Queen Slime teleport
+//! (`queen_slime_hook_teleport`).
 //!
 //! The fire trigger is the `hook` input edge (the vanilla `controlHook`
 //! quick-grapple, `Player.cs:27670-27681`); the aim is the mouse world
@@ -17,12 +23,12 @@
 //! land with M3-EQUIP-3.
 //!
 //! Out of scope (documented in the row): the chain rendering, the hook
-//! sounds, the multi-hook budgets, the per-hook pull overrides (the
-//! AntiGravity/Static/Squirrel control steering), the Queen Slime teleport,
-//! the minecart-track transfer.
+//! sounds, the minecart-track transfer.
 
 use glam::Vec2;
-use crate::projectile::{SKELETRON_HAND, SQUIRREL_HOOK, STATIC_HOOK, TRACK_HOOK};
+use crate::projectile::{
+    ANTI_GRAVITY_HOOK, SKELETRON_HAND, SQUIRREL_HOOK, STATIC_HOOK, TRACK_HOOK,
+};
 use tr_core::World;
 
 /// The per-type table (`Projectile.cs:53550-53569` max distances,
@@ -94,9 +100,9 @@ pub(crate) fn hook_spec(hook_type: i32) -> HookSpec {
 /// position (`UpdatePosition` `:20454-20467`) exactly like the vanilla engine.
 ///
 /// Returns what the tick leaves for the caller — the attached center (the pull
-/// input) and whether the hook died. The multi-hook bookkeeping
-/// (`grappling[]`/`grapCount`, the recycle tables) is this task's next phase
-/// and extends this same seam.
+/// input), whether the hook died and the latch facts. The multi-hook
+/// bookkeeping (`hook_reg`/`grapCount`, the attach-cap recycle) lives in the
+/// pool (`crate::projectile::ProjectilePool`), which drains this seam.
 pub(crate) struct HookTick {
     /// The attached hook's center (`ai[0] == 2f` only) — what
     /// `GrappleMovement`'s pull reads.
@@ -434,8 +440,9 @@ pub(crate) fn steering_stick(left: bool, right: bool, up: bool, down: bool) -> V
 ///
 /// Per-hook overrides, in the source's own order: the AntiGravity Hook (446)
 /// biases the average toward the held control direction, the Static Hook (652)
-/// pulls along its own line to the player with a slack arm that only engages
-/// when the dot is positive and the distance is under 600 px, and the Squirrel
+/// pulls along its own line to the player with slack 6, except when the held
+/// direction opposes the hook (dot < 0) on a hook-to-player line of 600 px or
+/// more, where the slack drops to 0, and the Squirrel
 /// Hook (865) anchors the average 28 px behind its rotation and sets the
 /// preferred direction. Every other kind contributes its plain center.
 ///
@@ -575,8 +582,8 @@ pub(crate) fn ai_hook(
     let delta = player_center - center;
     let dist = delta.length();
     // `:53478` — the rotation toward the player: `atan2(dy,dx) - 1.57f` (the
-    // source's literal 1.57, NOT pi/2).
-    slot.rot = delta.y.atan2(delta.x) - 1.57;
+    // source's literal 1.57, NOT pi/2; `(float)Math.Atan2(double,double)`).
+    slot.rot = (delta.y as f64).atan2(delta.x as f64) as f32 - 1.57;
     // `:53479-53484` — the Squirrel Hook snaps to a quarter turn while
     // attached: `(int)Math.Round(rot / (pi/2)) * (pi/2)` — C# banker's round.
     if slot.ai[0] == 2.0 && slot.kind == SQUIRREL_HOOK {
@@ -612,9 +619,18 @@ pub(crate) fn ai_hook(
     // the port flips `killed` and keeps going; every return below carries it.
     let killed = dist > 2500.0;
     // `:53502-53505` — the Skeletron Hand (256) re-aims its rotation with the
-    // source's own `+3.9250002f` offset (after the cap).
+    // source's own `+3.9250002f` offset (after the cap; double atan2).
     if slot.kind == SKELETRON_HAND {
-        slot.rot = delta.y.atan2(delta.x) + 3.9250002;
+        slot.rot = (delta.y as f64).atan2(delta.x as f64) as f32 + 3.9250002;
+    }
+    // `:53506-53516` — the AntiGravity Hook (446): `localAI[0]` advances every
+    // tick and wraps at 28 (the AddLight/PlotTileLine half lives in the light
+    // pass, `proj_lights_a.rs`).
+    if slot.kind == ANTI_GRAVITY_HOOK {
+        slot.local_ai[0] += 1.0;
+        if slot.local_ai[0] >= 28.0 {
+            slot.local_ai[0] = 0.0;
+        }
     }
     // `:53517-53524` — the Static Hook (652) advances its frame every 7 ticks:
     // `++frameCounter >= 7` resets the counter and steps `frame` modulo
@@ -665,6 +681,11 @@ pub(crate) fn ai_hook(
                     {
                         continue;
                     }
+                    // `:53491` — the cracked-brick `WorldGen.KillTile` runs
+                    // BEFORE the latch scan, so the broken cell is air here.
+                    if crack == Some((i, j)) {
+                        continue;
+                    }
                     if !can_latch(slot.kind, world, i, j, blacklisted) {
                         continue;
                     }
@@ -686,6 +707,8 @@ pub(crate) fn ai_hook(
                     slot.ai[0] = 2.0;
                     slot.pos = latch_center(world, i, j) - Vec2::new(slot.w * 0.5, slot.h * 0.5);
                     slot.damage = 0;
+                    // `:53681` — `netUpdate = true` (the latch syncs to MP).
+                    slot.net_update = true;
                     // `:53669` — `SoundEngine.PlaySound(0, i*16, j*16)`: the
                     // case-0 dig cue (Next(3) variation + Next(-10,11) pitch on
                     // the UpdateProjectiles stream, attenuation-gated). The
@@ -1048,7 +1071,7 @@ mod tests {
         let mut hand = hook(SKELETRON_HAND, 0.0, 0.0);
         let t = ai_hook(&mut hand, &w, player(2600.0, 0.0), false, false, None, &[]);
         assert!(t.dead);
-        let expect = 0.0f32.atan2(2600.0) + 3.9250002;
+        let expect = (0.0f64).atan2(2600.0) as f32 + 3.9250002;
         assert!((hand.rot - expect).abs() < 1e-5, "the 256 re-aim ran: {}", hand.rot);
         // The Static Hook's frame counter (`:53517-53524`) advances on the
         // killed tick as well.
@@ -1096,7 +1119,7 @@ mod tests {
         // source's own offset, applied after the cap).
         let mut hand = hook(SKELETRON_HAND, 0.0, 0.0);
         ai_hook(&mut hand, &w, pc, false, false, None, &[]);
-        let expect = (-100.0f32).atan2(100.0) + 3.9250002;
+        let expect = (-100.0f64).atan2(100.0) as f32 + 3.9250002;
         assert!((hand.rot - expect).abs() < 1e-5, "the 256 offset: {}", hand.rot);
     }
 
@@ -1671,7 +1694,7 @@ mod i39_census_tests {
         let mut h = hook(SKELETRON_HAND, 0.0, 0.0);
         let pc = Vec2::new(0.0, -100.0); // straight up: atan2(-100,0) = -pi/2
         ai_hook(&mut h, &w, pc, false, false, None, &[]);
-        let expect = (-100.0f32).atan2(0.0) + 3.9250002;
+        let expect = (-100.0f64).atan2(0.0) as f32 + 3.9250002;
         assert!((h.rot - expect).abs() < 1e-5, "the +3.9250002 offset: {}", h.rot);
     }
 

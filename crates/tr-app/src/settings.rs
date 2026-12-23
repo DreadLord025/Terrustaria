@@ -123,6 +123,11 @@ pub struct Settings {
     /// `"WorldRollbacksToKeep"` (`Put` `Main.cs:4374`, `Get` `:4686`) and
     /// applies the live value when the world save writes its backups.
     pub world_rollbacks_to_keep: i32,
+    /// `Main.teamNamePlateDistance` (`Main.cs:1762`, default 2000), persisted
+    /// as `"TeamNameplateDistance"` (`Put` `Main.cs:4375`, `Get` `:4687`):
+    /// the multiplayer close-players team name-plate radius
+    /// (`NewMultiplayerClosePlayersOverlay.cs:98-106`, <= 0 hides the overlay).
+    pub team_nameplate_distance: i32,
     /// `Main.graphics.IsFullScreen`, persisted as `"Fullscreen"` (`Put`
     /// `Main.cs:4383`) and read back into `Main.startFullscreen` (`Get`
     /// `:4548`) — the boot `Main.FullscreenStartup()` arm (`:66439-66447`).
@@ -519,6 +524,8 @@ impl Default for Settings {
             auto_pause: false,
             // `Main.WorldRollingBackupsCountToKeep = 2` (`Main.cs:1206`).
             world_rollbacks_to_keep: 2,
+            // `Main.teamNamePlateDistance = 2000` (`Main.cs:1762`).
+            team_nameplate_distance: 2000,
             // The display statics: `Main.startFullscreen` is a plain bool
             // (default false, `Main.cs:2331`), `screenMaximized`/`screenBorderless`
             // are true (`Main.cs:1756`/`:1758`). C# initialises the pending
@@ -1013,6 +1020,11 @@ impl Settings {
                 // token keeps the field (`ref` default).
                 "WorldRollbacksToKeep" => {
                     me.world_rollbacks_to_keep = pref_num::<i32>(value, me.world_rollbacks_to_keep);
+                }
+                // `Main.cs:4375` (`Put`) / `:4687` (`Get`): `Main.teamNamePlateDistance`.
+                "TeamNameplateDistance" => {
+                    me.team_nameplate_distance =
+                        pref_num::<i32>(value, me.team_nameplate_distance);
                 }
                 // `Main.cs:4111-4129` (`SaveSettings`) / `:4545-4551`
                 // (`LoadSettings`): the display block is three bools + two ints.
@@ -1631,7 +1643,7 @@ impl Settings {
     /// the stored value.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"Language\": \"{}\",\n  \
+            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"TeamNameplateDistance\": {},\n  \"Language\": \"{}\",\n  \
              \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
              \"WindowBorderless\": {},\n  \"ControllerGlyphs\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
              \"MapEnabled\": {},\n  \
@@ -1668,6 +1680,7 @@ impl Settings {
             self.auto_save,
             self.auto_pause,
             self.world_rollbacks_to_keep,
+            self.team_nameplate_distance,
             json_escape(&self.language),
             self.fullscreen,
             self.window_maximized,

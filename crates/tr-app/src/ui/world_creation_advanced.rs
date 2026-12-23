@@ -200,8 +200,9 @@ pub fn secret_button_shows_with_tracker(draft: &NewWorldDraft, tracked: &[String
 }
 
 /// [`secret_button_shows_with_tracker`] without the persisted tracker
-/// snapshot (the pre-existing call shape; the live `flow.rs` call sites must
-/// pass `app.settings.secret_seeds` — cross-file follow-up).
+/// snapshot. The live `flow.rs` draw/click/hit paths pass
+/// `app.settings.secret_seeds` through the `*_with_tracker` variants; this
+/// draft-only shape remains for tests and draft-only callers.
 pub fn secret_button_shows(draft: &NewWorldDraft) -> bool {
     secret_button_shows_with_tracker(draft, &[])
 }

@@ -205,12 +205,12 @@ impl TreeVariant {
     }
 
     /// Whether the ground below the tree supports it — the `flag` of
-    /// `CheckTreeWithSettings` (`WorldGen.cs:54428`).
+    /// `CheckTreeWithSettings` (`WorldGen.cs:54956`).
     ///
     /// The forest tree's own test is the folded dirt: `num4 == 2`
-    /// (`WorldGen.cs:54643-54651`). The variants use their own ground test:
-    /// `GemTreeGroundTest` (`:30304`), `VanityTreeGroundTest` (`:30317`) and
-    /// `AshTreeGroundTest` (`:30330`).
+    /// (`WorldGen.cs:55165-55196`). The variants use their own ground test:
+    /// `GemTreeGroundTest` (`:30606`), `VanityTreeGroundTest` (`:30619`) and
+    /// `AshTreeGroundTest` (`:30632`).
     pub fn ground_valid(self, ground: i32) -> bool {
         match self {
             TreeVariant::Forest => self.ground_type(ground) == 2,

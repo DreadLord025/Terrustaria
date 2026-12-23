@@ -401,6 +401,12 @@ impl App {
         let aborted = self.world_gen_job.as_ref().is_some_and(|j| j.queued_abort());
         if let Some(FrontScreen::WorldLoad(state)) = self.front.as_mut() {
             state.update_layout(sh);
+            // `UILinkPointNavigator.Update`'s 0.3 lerp runs in the Update
+            // phase (`Main.cs:18658` → `UILinkPointNavigator.cs:394-417`),
+            // toward the link point the previous Draw's `UpdateGamepadSquiggle`
+            // stored (`UIWorldLoad.cs:119-127`) — once per UI update, not in
+            // the draw pass (c1146/c1147).
+            state.tick_cursor_chase();
             if let Some(snap) = snap {
                 state.queued_abort = aborted;
                 // c3750: `WorldGen.placingTraps` (`WorldGen.cs:18791-18913`)

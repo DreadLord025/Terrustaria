@@ -206,6 +206,12 @@ pub struct SpawnFlags {
     pub hard_mode: bool,
     pub blood_moon: bool,
     pub eclipse: bool,
+    /// `NPC.Spawner.fairyLog` (`NPC.cs:150`, `:5829`): a Mystic Log
+    /// Fairy stump exists in the world (`MysticLogFairiesEvent.cs:135-166`).
+    /// `CheckToSpawnUndergroundFairy` reads it. The port has no
+    /// `MysticLogFairiesEvent` (kill.rs's scan note), so the feed stays
+    /// constants-off — default false.
+    pub fairy_log: bool,
     /// `Main.pumpkinMoon || Main.snowMoon`.
     pub moon_event: bool,
     /// `DD2Event.Ongoing` — the Old One's Army invasion is live. With
@@ -336,6 +342,7 @@ impl Default for SpawnFlags {
             hard_mode: false,
             blood_moon: false,
             eclipse: false,
+            fairy_log: false,
             moon_event: false,
             dd2_ongoing: false,
             zone_old_one_army: false,
@@ -3213,14 +3220,10 @@ fn roll_dragonfly_type(rng: &mut UnifiedRandom, tile_kind: u16) -> NpcKind {
 }
 
 /// `setFireFlyChance`'s per-dusk `fireFlyChance` / `fireFlyMultiple`
-/// (`NPC.cs:94635-94658`) have no `World` slot yet (`clock.rs` discards the
-/// picks). The night firefly arm (`:4520-4545`) and `SpawnLavaBaitCritters`
-/// (`:5857-5884`) use the C#'s own 999999 "no firefly night" constants as the
-/// constants-off stand-in: the `Next(999999)` draws consume exactly where
-/// the C# draws, and the hit/multi-spawn outcomes stay effectively dormant
-/// until the slots land.
-const FIREFLY_CHANCE: i32 = 999999;
-const FIREFLY_MULTIPLE: i32 = 999999;
+/// (`NPC.cs:94641-94681`) are persisted on `World::firefly_chance` /
+/// `World::firefly_multiple` by `clock::set_firefly_chances`; the night
+/// firefly arm (`:4520-4545`) and `SpawnLavaBaitCritters` (`:5857-5884`)
+/// read them there. (The old 999999 constants-off stand-in is retired.)
 
 /// `NPC.DownedAnyPreHardmodeBoss` (`NPC.cs:6814-6824`):
 /// `(!downedSlimeKing && !downedBoss1 && !downedBoss2 && !downedBoss3 &&
@@ -4778,7 +4781,7 @@ fn spawn_npc_at_raw(
             } else {
                 NpcKind::ZombieSweater
             };
-            return Npc::spawn_zombie_variant(ctx.world, x, kind);
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
         // `:4751-4777`: the armed-expert zombie styles — `spawnArmedZombies
         // && zombieStyle != 1 && Main.expertMode && Next(3) == 0` → the
@@ -4799,15 +4802,27 @@ fn spawn_npc_at_raw(
                 5 => NpcKind::ArmedZombieTwiggy,
                 _ => NpcKind::ArmedZombieCenx,
             };
-            return Npc::spawn_zombie_variant(ctx.world, x, kind);
+            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
         }
-        // `:4778-4823`: the zombie style table (7 biome styles) with the
-        // 1/3 big/small variant roll — `if (Next(3) == 0) type8 =
-        // Next(2) != 0 ? small : big`; every outcome is the port's zombie.
+        // `:4778-4823`: the zombie style table — `zombieStyle` 0..6 selects
+        // base 3/132/186/187/188/189/200 (Zombie/Bald/Pincushion/Slimed/
+        // Swamp/Twiggy/Female); `Next(3)==0` then `Next(2)` selects the
+        // style's -26..-45 big/small size variant (folded onto the base kind,
+        // the rain arm's -54/-55 precedent). Both draw order and placement
+        // match `SpawnNPC(spawnTileX*16+8, spawnTileY*16, type8)`.
+        let base = match zombie_style {
+            1 => NpcKind::BaldZombie,
+            2 => NpcKind::PincushionZombie,
+            3 => NpcKind::SlimedZombie,
+            4 => NpcKind::SwampZombie,
+            5 => NpcKind::TwiggyZombie,
+            6 => NpcKind::FemaleZombie,
+            _ => NpcKind::Zombie,
+        };
         if rng.next_max(3) == 0 {
             let _ = rng.next_max(2);
         }
-        return Npc::spawn_zombie(ctx.world, x);
+        return Npc::spawn_caster(ctx.world, x, y / 16, base);
     }
     // ---- `NPC.cs:3711-3721` — the outer corrupt Devourer arm, ahead of
     // the underGround/underworld/cavern depth ladders. `maxValue` is 65
@@ -4939,7 +4954,7 @@ fn spawn_npc_at_raw(
                     NpcKind::HellButterfly
                 } else {
                     for _ in 0..4 {
-                        let _ = rng.next_max(FIREFLY_MULTIPLE);
+                        let _ = rng.next_max(ctx.world.firefly_multiple);
                     }
                     NpcKind::Lavafly
                 }
@@ -8292,9 +8307,20 @@ mod tests {
                             | Some(NpcKind::ZombieSuperman)
                             | Some(NpcKind::ZombiePixie)
                             | Some(NpcKind::DemonEye)
+                            | Some(NpcKind::CataractEye)
+                            | Some(NpcKind::SleepyEye)
+                            | Some(NpcKind::DialatedEye)
+                            | Some(NpcKind::GreenEye)
+                            | Some(NpcKind::PurpleEye)
                             | Some(NpcKind::WanderingEye)
                             | Some(NpcKind::DemonEyeOwl)
                             | Some(NpcKind::DemonEyeSpaceship)
+                            | Some(NpcKind::BaldZombie)
+                            | Some(NpcKind::PincushionZombie)
+                            | Some(NpcKind::SlimedZombie)
+                            | Some(NpcKind::SwampZombie)
+                            | Some(NpcKind::TwiggyZombie)
+                            | Some(NpcKind::FemaleZombie)
                     ),
                     "the holiday arm's outcome kind, got {:?}",
                     b.1

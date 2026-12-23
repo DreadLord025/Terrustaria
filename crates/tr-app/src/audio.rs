@@ -1441,7 +1441,7 @@ pub(crate) fn sfx_cue_registered(cue: &str) -> bool {
 /// `SoundID.SoundByIndex` (`SoundID.cs:1232-1252`): the `LegacySoundStyle`
 /// fields sorted by **field name** (`list.Sort(string.Compare(a.Name,
 /// b.Name))`, `:1241`) and indexed 0..N-1 — the key space the `132
-/// PlayLegacySound` body carries (`MessageBuffer.cs:4139`). Built once from
+/// PlayLegacySound` body carries (`MessageBuffer.cs:4240-4247`). Built once from
 /// the generated [`crate::soundid::SOUND_STYLES`] (the ctor-order table). The
 /// C# compare is culture-aware, not ordinal, so the sort uses
 /// [`net_name_cmp`]'s char-folded primary order — an order-equivalent
@@ -1561,14 +1561,26 @@ fn net_sound_cue(
         3 => named(format!("NPC_Hit_{style}")),
         4 => named(format!("NPC_Killed_{style}")),
         42 => {
-            let base = def.trackable?;
-            // `LegacySoundPlayer.cs:1387` — `TrackableSounds[num]`, where
-            // `num` is the effective `Style` (the variation the getter rolled,
-            // `LegacySoundStyle.cs:20-30`). AUDIT-19 `a19-audio-core-10`: the
-            // multi-variation rows resolve `{base}_{variation}`, not `_0`.
-            let variation = (style - def.style).max(0) as u32;
-            // `LegacySoundPlayer.cs:1376-1381` — `TrackableSounds[num]`: the
-            // trackable assets load from `Sounds/Custom/` (the `LoadAll`
+            // `LegacySoundPlayer.cs:1387-1392` — `TrackableSounds[num]`,
+            // where `num` is the effective `Style`: an ABSOLUTE index into
+            // the flat `_trackableLegacySoundPathList` (`SoundID.cs:1210-
+            // 1230`, every `CreateTrackable` row's `style .. style +
+            // variations`). Both a wire override and the getter's own roll
+            // (`LegacySoundStyle.cs:20-30`) land in that index space.
+            // AUDIT-4 c3881.
+            let row = crate::soundid::SOUND_STYLES.iter().find(|d| {
+                d.sound_id == 42
+                    && d.trackable.is_some()
+                    && style >= d.style
+                    && style < d.style + i32::from(d.variations)
+            })?;
+            let base = row.trackable?;
+            let name = if row.variations <= 1 {
+                base.to_string()
+            } else {
+                format!("{base}_{}", style - row.style)
+            };
+            // The trackable assets load from `Sounds/Custom/` (the `LoadAll`
             // union `TRACKED_CUES`/`LIQUID_CHANGE_CUES`/`NPC_CUSTOM_CUES`/…),
             // never from `SFX_CUES`; resolve against every loaded custom list
             // so a peer's net trackable is not silently dropped.
@@ -1596,16 +1608,35 @@ fn net_sound_cue(
             // bare asset; a multi-variation row names `{base}_{variation}`
             // (`_trackableLegacySoundPathList`: `base_0 .. base_{n-1}`; no
             // bare base exists for a multi-variation row).
-            if def.variations == 1 {
-                trackable(base)
-            } else {
-                trackable(&format!("{base}_{variation}"))
-            }
+            trackable(&name)
         }
-        id => SFX_CUES
-            .iter()
-            .find(|(_, t)| *t == u32::from(id))
-            .map(|(n, _)| *n),
+        id => {
+            // `LegacySoundPlayer` cases that index their bank by
+            // `num = Style` (`LegacySoundPlayer.cs:826-842` case 15,
+            // `:871-876` case 19, `:1320-1336` case 36, `:1362-1369` case
+            // 39, `:1008-1050` case 29) resolve the style's own slot
+            // instead of the first row of the family. AUDIT-4 c3885.
+            let bank = match id {
+                15 => {
+                    let s = if style == 4 { 1 } else { style };
+                    (0..3).contains(&s).then(|| format!("Roar_{s}"))
+                }
+                36 => {
+                    let s = if style == -1 { 0 } else { style };
+                    (0..3).contains(&s).then(|| format!("Roar_{s}"))
+                }
+                19 => (0..6).contains(&style).then(|| format!("Splash_{style}")),
+                39 => (0..3).contains(&style).then(|| format!("Drip_{style}")),
+                29 => (0..131).contains(&style).then(|| format!("Zombie_{style}")),
+                _ => {
+                    return SFX_CUES
+                        .iter()
+                        .find(|(_, t)| *t == u32::from(id))
+                        .map(|(n, _)| *n)
+                }
+            };
+            bank.and_then(named)
+        }
     }
 }
 
@@ -1642,46 +1673,15 @@ fn kill_npc_cue(prefix: &str, style: u16) -> Option<&'static str> {
 }
 
 /// The `PlaySound(4, x, y, Style)` int-overload style -> cue table
-/// (`LegacySoundPlayer.cs:673-695`): one arm per style the wired sites name,
-/// shared by [`Audio::play_npc_death_int`] and
-/// [`Audio::play_npc_death_int_scaled`] (AUDIT-3 c0449).
+/// (`LegacySoundPlayer.cs:360`, case 4 `:673-695`): any `Style` in
+/// `1..SoundID.NPCDeathCount-1` resolves its `NPC_Killed_<Style>` bank row
+/// (`LoadAll` `:245-252`); a missing row stays a bank gap. AUDIT-4 c3888.
 fn npc_death_int_cue(style_num: i32) -> Option<&'static str> {
-    Some(match style_num {
-        // W4-f2 reconcile (e9 union) — the Vile Spit's every-
-        // `ai[0]==2`-tick cry (`NPC.cs:21575`, `PlaySound(4, pos, 9)`
-        // — the int overload, NO NextFloat; the 112/666 kinds'
-        // wiring consumes the row).
-        9 => "NPC_Killed_9",
-        // S1-E-21h d77 / f1 — the Stardust Jellyfish's style-7 cry
-        // (`Projectile.cs:73887`).
-        7 => "NPC_Killed_7",
-        19 => "NPC_Killed_19",
-        // S1-E-21h f1 final phase — the 655 arm's default-Style
-        // NPCDeath play (`Projectile.cs:75082`, `PlaySound(4, x, y)` —
-        // the int overload's Style default 1).
-        1 => "NPC_Killed_1",
-        // The Moon parts' laser wind-up (`NPC.cs:41838`/`:42338`/
-        // `:42611`, `PlaySound(4, pos, 6)`) — the INT overload, no
-        // NextFloat. AUDIT-19 `a19-xref-legacy-npc-1`: the 1055
-        // Ghoulder's `SoundID.NPCDeath6` call is the STYLE overload and
-        // rides `play_npc_death_style` (which draws) instead.
-        6 => "NPC_Killed_6",
-        11 => "NPC_Killed_11",
-        3 => "NPC_Killed_3",
-        // S1-D-3 W-1d — the WoF's roar / abandonment death cry
-        // (`NPC.cs:25720`/`:25942`, `PlaySound(4, pos, 10)`): the
-        // case-4 style-10 playing guard (`LegacySoundPlayer.cs:686-
-        // 689`) refuses a second play while the first lives, BEFORE
-        // the pitch draw.
-        10 => "NPC_Killed_10",
-        22 => "NPC_Killed_22",
-        // W4-f2 closeout (e9b tail union, research/94 §10) — Medusa's
-        // stone-gaze cry (`NPC.cs:57049`, `PlaySound(4,
-        // (int)position.X, (int)position.Y, 17)` — the int overload,
-        // NO NextFloat; the 480 kind's wiring consumes the row).
-        17 => "NPC_Killed_17",
-        _ => return None,
-    })
+    let style = u16::try_from(style_num).ok()?;
+    if style == 0 {
+        return None;
+    }
+    kill_npc_cue("NPC_Killed_", style)
 }
 
 fn sound_type(cue: &str) -> u32 {
@@ -1827,7 +1827,7 @@ pub struct Audio {
     /// The `SoundInstanceRoar[3]` slots (`LegacySoundPlayer.cs:118`/`:326-329`,
     /// `Sounds/Roar_0..2` `:227-230`): case 15's null-or-Stopped guard reads
     /// them (`:834`) and replaces the picked slot on a fresh play (`:836`);
-    /// case 36 overwrites WITHOUT any guard (`:1316`). S1-E-21g.
+    /// case 36 overwrites WITHOUT any guard (`:1320-1336`, create `:1327`). S1-E-21g.
     roar_slots: [Option<rodio::Sink>; 3],
     /// The `SoundInstancePixie` slot (`LegacySoundPlayer.cs:129`/`:178`):
     /// case 27's playing branch RE-DRAWS the pitch on the live instance
@@ -1851,7 +1851,7 @@ pub struct Audio {
     /// the port plays (the `npc_killed_slots` precedent).
     item_slots: HashMap<usize, rodio::Sink>,
     /// W4-d79 — the `SoundInstanceMoonlordCry` slot
-    /// (`LegacySoundPlayer.cs:82`/:301): case 41 (`:1369-1375`) overwrites
+    /// (`LegacySoundPlayer.cs:82`/:301): case 41 (`:1380-1386`) overwrites
     /// WITHOUT a Stop (the Coins/Chat/MaxMana no-Stop family), re-creating
     /// from `SoundNpcKilled[10]`. The custom player-distance volume
     /// (`1/(1+dist)`) + the one `Next(-10, 11)` pitch ride
@@ -1884,10 +1884,10 @@ pub struct Audio {
     /// both Stop the old occupant, re-create and store
     /// ([`Audio::play_research_sound`]). AUDIT-3 c0443.
     research_slots: [Option<rodio::Sink>; 4],
-    /// `SoundInstanceCoin[5]` (`:1344`): case 38 overwrites the picked
-    /// slot WITHOUT a Stop — the old chime plays out (detach).
+    /// `SoundInstanceCoin[5]` (`:44`): case 38 (`:1348-1361`) overwrites the
+    /// picked slot WITHOUT a Stop — the old chime plays out (detach).
     coin_slots: [Option<rodio::Sink>; 5],
-    /// The single-instance legacy slots (`LegacySoundPlayer.cs:96-141`),
+    /// The single-instance legacy slots (`LegacySoundPlayer.cs:56-150`),
     /// in [`SINGLE_SLOT_CUES`] order: cases 5/6/7/8/9/10/11/12/13/16/17/
     /// 18/22/23/24/25/40 — every one but Coins (18), Chat (24) and MaxMana
     /// (25) stops the old instance before the re-create (the per-case
@@ -1924,7 +1924,7 @@ const SINGLE_SLOT_CUES: &[(&str, bool)] = &[
     ("Drown", true),         // case 23 (`:948-952`)
     ("Chat", false),         // case 24 (`:958` — no Stop)
     ("MaxMana", false),      // case 25 (`:964` — no Stop)
-    ("Camera", true),        // case 40 (`:1360-1364`)
+    ("Camera", true),        // case 40 (`:1370-1378`)
 ];
 
 /// The disposition of a fresh item/trackable sink after `emit`
@@ -1979,7 +1979,7 @@ impl Audio {
             }
             for (name, _) in SFX_CUES {
                 // W4-d79 — the Moon Lord cry re-creates from `SoundNpcKilled[10]`
-                // (`LegacySoundPlayer.cs:1370`), the `NPC_Killed_10` asset —
+                // (`LegacySoundPlayer.cs:1381`), the `NPC_Killed_10` asset —
                 // the `Moonlord_Cry` bank row aliases that file (no separate
                 // `Moonlord_Cry.xnb` ships).
                 let asset = if *name == "Moonlord_Cry" { "NPC_Killed_10" } else { name };
@@ -2155,6 +2155,11 @@ impl Audio {
     }
 
     pub fn play_at(&self, cue: &str, x: f32, y: f32, volume_scale: f32) {
+        // AUDIT-4 c3894 — the `SoundEngine.PlaySound(..., Vector2, ...)`
+        // overloads cast the position to int (`SoundEngine.cs:83-91`), so the
+        // attenuation/pan walk reads truncated pixels.
+        let x = x.trunc();
+        let y = y.trunc();
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.record_cue(cue);
         let Some((channels, rate, samples)) = self.cues.get(cue) else {
@@ -2469,7 +2474,7 @@ impl Audio {
             // then `pitchOffset + type.GetRandomPitch()` (the audio-only
             // `SoundStyle._random` NextFloat, consumed at variance 0 too);
             // case 42 then draws nothing on the gameplay stream
-            // (`LegacySoundPlayer.cs:1376-1381`).
+            // (`LegacySoundPlayer.cs:1387-1392`).
             let variation = self
                 .style_random
                 .next_range(0, cue.variations as i32)
@@ -2543,7 +2548,7 @@ impl Audio {
     /// `Main.cs:18034` swap), and the draws run only AFTER the attenuation
     /// gate passed, exactly the C#'s order (`:390-436` precedes the switch).
     ///
-    /// Trackable styles (`SoundId == 42`, case 42 `:1376-1381`) draw the
+    /// Trackable styles (`SoundId == 42`, case 42 `:1387-1392`) draw the
     /// variation through `LegacySoundStyle.Style` (`LegacySoundStyle.cs:20-30`,
     /// `style_random`) like [`NPC_CUSTOM_CUES`] (no pitch roll).
     /// Returns the cue asset played (the test seam); `None` when the
@@ -2627,8 +2632,8 @@ impl Audio {
         )
     }
 
-    /// M2-MOUNT-4 (W4-c14) — the Santank ability cues (`Mount.cs:3300`
-    /// Item89 / `:3311` Item11): `SoundEngine.PlaySound(SoundID.ItemN.SoundId,
+    /// M2-MOUNT-4 (W4-c14) — the Santank ability cues (`Mount.cs:3313`
+    /// Item89 / `:3327` Item11): `SoundEngine.PlaySound(SoundID.ItemN.SoundId,
     /// (int)x, (int)y, SoundID.ItemN.Style, 0.2f)` — the INT overload
     /// (`SoundEngine.cs:102-108`), so NO `GetRandomPitch` NextFloat (the
     /// style façade `:93-99` is NOT the caller here), pitchOffset 0, and

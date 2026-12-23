@@ -390,7 +390,7 @@ pub fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -
     // `WorldGen.cs:86801-86805` — the app's `refit_tracks_around`). The
     // net-17 callers (`net_apply.rs:711`/`:975`) do not run them yet.
     if (pound & flag4) && !mute {
-        crate::edit::square_tile_frame_gen_legacy(world, i, j);
+        crate::edit::square_tile_frame_gen_legacy_runtime(world, i, j);
     }
     true
 }

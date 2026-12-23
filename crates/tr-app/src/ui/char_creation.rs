@@ -3435,12 +3435,24 @@ pub fn player_template(draft: &NewPlayerDraft) -> String {
     map.insert("hairStyle".into(), json!(draft.hair));
     map.insert("clothingStyle".into(), json!(draft.skin_variant));
     map.insert("voiceStyle".into(), json!(draft.voice_variant));
-    map.insert("voicePitch".into(), json!(draft.voice_pitch_offset));
+    // `voicePitch` is a C# `float` (`Player.cs:1332`): Newtonsoft writes its
+    // shortest round-trip f32 text (`0.3`, `0.0`), not `json!(f32)`'s
+    // f64-widened `0.30000001192092896` (c1155). Rust's Debug form is the
+    // shortest f32 round-trip text and keeps the `.0` on whole values, so the
+    // paste's float-only `voicePitch` gate still accepts it.
+    let pitch = format!("{:?}", draft.voice_pitch_offset);
+    let pitch_value = serde_json::from_str::<serde_json::Value>(&pitch)
+        .unwrap_or_else(|_| json!(draft.voice_pitch_offset));
+    map.insert("voicePitch".into(), pitch_value);
     for (key, id) in TEMPLATE_COLOR_KEYS {
         let hex = hex_text(draft.color_of(id).unwrap_or([255; 4]));
         map.insert(key.into(), json!(hex));
     }
-    serde_json::to_string_pretty(&serde_json::Value::Object(map)).unwrap_or_default()
+    // `Formatting.Indented` on Windows (`StringWriter.NewLine` = CRLF):
+    // Newtonsoft's pretty output ends each line with `\r\n`.
+    serde_json::to_string_pretty(&serde_json::Value::Object(map))
+        .unwrap_or_default()
+        .replace('\n', "\r\n")
 }
 
 /// The `(int)(long)value2` reads of `Click_PastePlayerTemplate` (`:1443`,
@@ -6859,6 +6871,16 @@ mod tests {
         let json = player_template(&d);
         assert!(json.contains("\"voiceStyle\": 3"));
         assert!(json.contains("\"voicePitch\": 0.5"));
+        // c1155: the f32 shortest form (Newtonsoft) and CRLF indentation.
+        assert!(json.contains("\r\n"), "Json.NET indented output uses CRLF");
+        let mut d3 = NewPlayerDraft::new();
+        d3.voice_pitch_offset = 0.3;
+        let j3 = player_template(&d3);
+        assert!(j3.contains("\"voicePitch\": 0.3"), "{j3}");
+        assert!(!j3.contains("0.30000001192092896"), "no f32->f64 widening");
+        let mut zero = NewPlayerDraft::new();
+        zero.voice_pitch_offset = 0.0;
+        assert!(player_template(&zero).contains("\"voicePitch\": 0.0"));
         let mut p = NewPlayerDraft::new();
         assert!(apply_player_template(&mut p, &mut false, &json));
         assert_eq!(p.voice_variant, 3);

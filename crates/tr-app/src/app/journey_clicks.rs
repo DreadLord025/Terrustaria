@@ -36,6 +36,13 @@ fn shift_in_use(app: &App) -> bool {
         || app.keys.contains(&winit::keyboard::KeyCode::ShiftRight)
 }
 
+/// `ItemSlot.ControlInUse` (`ItemSlot.cs:340` —
+/// `Main.keyState.PressingControl()`): mirrors `app/clicks.rs`.
+fn control_in_use(app: &App) -> bool {
+    app.keys.contains(&winit::keyboard::KeyCode::ControlLeft)
+        || app.keys.contains(&winit::keyboard::KeyCode::ControlRight)
+}
+
 impl App {
     /// `CreativeUI.Draw`'s gate (`CreativeUI.cs:98-102`): the difficulty-3
     /// player, unblocked (including `Blocked`'s `tileEntityAnchor` arm,
@@ -343,7 +350,7 @@ impl App {
     }
 
     /// The per-frame update tail — `CreativeUI.Update` (`:84-90`) →
-    /// `UICreativeInfiniteItemsDisplay_OnUpdate` (`:505-529`): the animation
+    /// `UICreativeInfiniteItemsDisplay_OnUpdate` (`:533-557`): the animation
     /// tick while the menu is live, the hover cues, the inventory-close /
     /// chest-open close rule (`Main.cs:45647,45664`).
     pub(crate) fn journey_tick(&mut self) {
@@ -654,7 +661,7 @@ impl App {
                         j::CATEGORY_WEATHER => {
                             if self.journey.weather_sub == 1 {
                                 // `ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`
-                                // (`CreativePowers.cs:1188-1191`): `Main.windSpeedCurrent =
+                                // (`CreativePowers.cs:1207-1210`): `Main.windSpeedCurrent =
                                 // Main.windSpeedTarget = Lerp(-0.8, 0.8, cache)`.
                                 let target = crate::creative::wind_target_from_cache(v);
                                 if target != self.wind.speed_target {
@@ -665,7 +672,7 @@ impl App {
                                 }
                             } else if v != self.creative_powers.slider(PowerId::RainStrength) {
                                 // The rain slider runs the full StartRain/StopRain
-                                // ladder (`:1320-1330`) on the shared `Main.rand`
+                                // ladder (`:1339-1349`) on the shared `Main.rand`
                                 // stream (`self.rngs.global()`).
                                 self.creative_powers
                                     .set(PowerId::RainStrength, PowerState::Slider(v));
@@ -895,14 +902,14 @@ impl App {
             return true;
         }
         // The slot element (`UIItemSlot.HandleItemSlotLogic`, `:24-31`):
-        // context 30 forces movement action 0 (`ItemSlot.cs:1629-1632`) —
-        // the whole-stack swap/merge (`LeftClick` case 0, `:934-1017`),
+        // context 30 forces movement action 0 (`ItemSlot.cs:1607-1610`) —
+        // the whole-stack swap/merge (`LeftClick` case 0, `:906-990`),
         // sound 7 when either side holds an item. Draw-driven (`DrawSelf`), so
         // it only runs while the powers UI is drawn (`!Blocked`,
         // `CreativeUI.cs:102-116`).
         if self.journey_available()
             && (left || right)
-            && crate::ui::in_rect(self.hud_pointer(), l.slot)
+            && j::sacrifice_slot_hit(l, self.hud_pointer())
         {
             // The busy gates: `LeftClick` refuses the press edge while
             // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`);
@@ -917,7 +924,7 @@ impl App {
                 let mut held = self.mouse_item;
                 let mut slot = self.journey.sacrifice;
                 std::mem::swap(&mut held, &mut slot);
-                // The merge (`:980-998`): same kind + prefix, both under max.
+                // The merge (`:952-971`): same kind + prefix, both under max.
                 if crate::bank::can_stack(&held, &slot) {
                     let max = crate::registry::max_stack(slot.kind);
                     if slot.count < max && held.count < max {
@@ -933,7 +940,7 @@ impl App {
                     slot = EMPTY_SLOT;
                 }
                 if held.count > 0 || slot.count > 0 {
-                    // `SoundEngine.PlaySound(7)` (`:1010`) — the pitch draw
+                    // `SoundEngine.PlaySound(7)` (`:982`) — the pitch draw
                     // (`Main.rand.Next(-10, 11)`, `LegacySoundPlayer.cs:725`)
                     // and the single-voice replace ride the helper.
                     self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
@@ -945,8 +952,9 @@ impl App {
                     return true;
                 }
                 // `RightClick` context 30: the paced one-per-frame pickup
-                // (`ItemSlot.cs:1700-1713`), no drain on the source? — the
-                // sacrifice slot DOES drain (`context != 29`, `:1739-1742`).
+                // (`ItemSlot.cs:1683-1691` → `PickupItemIntoMouse` `:1695-1716`),
+                // no drain on the source? — the sacrifice slot DOES drain
+                // (`context != 29`, `:1717-1720`).
                 if self.ui_right_press {
                     self.ui_right_press = false;
                 }
@@ -962,22 +970,23 @@ impl App {
         false
     }
 
-    /// `ItemSlot.PickupItemIntoMouse` for the sacrifice slot (context 30):
-    /// `superFastStack + 1` items per eligible frame onto the cursor, the slot
-    /// drains (`ItemSlot.cs:1704-1713`, `:1717-1746`), sound 12 + the
-    /// stack-split refresh after each (`:1710-1711`, `:1774-1784`).
+    /// `ItemSlot.RightClick`'s `superFastStack + 1` pickup loop
+    /// (`ItemSlot.cs:1683-1691`) via `PickupItemIntoMouse` (`:1695-1750`) for
+    /// the sacrifice slot (context 30): the slot drains (`:1717-1724`),
+    /// sound 12 + the stack-split refresh after each (`:1688-1689`,
+    /// `RefreshStackSplitCooldown` `:1752-1762`).
     fn journey_take_one_from_slot(&mut self) {
         if self.stack_split > 1 || self.journey.sacrifice.count == 0 {
-            return; // `:1700-1703`
+            return; // `:1678-1681`
         }
-        let transfers = self.super_fast_stack + 1; // `:1704`
+        let transfers = self.super_fast_stack + 1; // `:1682`
         for _ in 0..transfers {
             let slot = self.journey.sacrifice;
             let can = self.mouse_item.count == 0
                 || (crate::bank::can_stack(&self.mouse_item, &slot)
                     && self.mouse_item.count < crate::registry::max_stack(slot.kind));
             if !can {
-                break; // `:1707`
+                break; // `:1685`
             }
             if self.mouse_item.count == 0 {
                 self.mouse_item = slot;
@@ -989,7 +998,7 @@ impl App {
                 self.journey.sacrifice = EMPTY_SLOT;
             }
             self.audio.play("Menu_Tick");
-            // `RefreshStackSplitCooldown` (`:1774-1784`).
+            // `RefreshStackSplitCooldown` (`:1752-1762`).
             self.stack_split = if self.stack_split == 0 { 30 } else { self.stack_delay };
         }
     }
@@ -1092,17 +1101,33 @@ impl App {
                     // TransferToBackpack`, cursor 7; `OverrideLeftClick`
                     // `:749-763`): a fresh stack (OnlyNeedOne ? 1 : maxStack)
                     // passes through `OnCreated` (`Item.cs:41126-41132`) and
-                    // `GetItem(QuickTransferFromSlot)` → `fill_pickup`; the
-                    // cursor stays untouched, sound 12 (`:761`).
-                    if shift_in_use(self) && crate::chest::inventory_has_room_for(self, kind) {
+                    // `GetItem(QuickTransferFromSlot)` → `fill_pickup_cues`
+                    // (the per-slot Grab/Coins cue + pitch draw); the cursor
+                    // stays untouched, sound 12 (`:761`). The Control-priority
+                    // arm of `GetAlternateClickAction` (`:608-615`) wins over
+                    // the Shift arm when quick trash rides Control: context 29
+                    // answers null, so the transfer is skipped.
+                    let control_trash = self.settings.disable_left_shift_trash
+                        && !self.settings.quick_trash
+                        && control_in_use(self);
+                    if !control_trash
+                        && shift_in_use(self)
+                        && crate::chest::inventory_has_room_for(self, kind)
+                    {
                         let count = if crate::bank::only_need_one_in_inventory(kind) {
                             1
                         } else {
                             crate::registry::max_stack(kind)
                         };
                         let grant = on_created_duplication(kind);
-                        let _ = self.fill_pickup(grant, 0, count);
+                        let _ = self.fill_pickup_cues(grant, 0, count);
                         self.audio.play("Menu_Tick");
+                        return true;
+                    }
+                    // The busy gates (`ItemSlot.cs:894-898`): after
+                    // `OverrideLeftClick`, `LeftClick` refuses the press edge
+                    // while `itemAnimation != 0 || itemTime != 0`.
+                    if self.swing > 0.0 || self.item_time > 0.0 {
                         return true;
                     }
                     // Action 5 (`ItemSlot.cs:1600-1605`, `:1214-1223`): an
@@ -1130,6 +1155,11 @@ impl App {
                 return true;
             }
             if right && ctx == 29 {
+                // `RightClick` returns while `itemAnimation > 0`
+                // (`ItemSlot.cs:1622-1625`).
+                if self.swing > 0.0 {
+                    return true;
+                }
                 // The `superFastStack + 1` pickup loop (`ItemSlot.cs:1704`),
                 // context 29 does NOT drain the cell (`:1739-1742`).
                 if self.ui_right_press {
@@ -1210,7 +1240,7 @@ impl App {
             return true;
         }
         // The slider panel: the x24/x12/x1 labels
-        // (`topText/middleText/bottomText_OnClick`, `CreativePowers.cs:926-942`)
+        // (`topText/middleText/bottomText_OnClick`, `CreativePowers.cs:931-947`)
         // and the bar's press-to-set.
         if self.journey.time_sub == 1 {
             let panel = j::time_slider_panel(l);
@@ -1285,8 +1315,8 @@ impl App {
             let wind = self.journey.weather_sub == 1;
             // The label clicks: wind West/None/East → 1/0.5/0
             // (`topText/middleText/bottomText_OnClick`, `CreativePowers.cs:
-            // 1247-1263`); rain Monsoon/Drizzle/ClearSky → 1/0.5/0
-            // (`:1386-1402`).
+            // 1266-1282`); rain Monsoon/Drizzle/ClearSky → 1/0.5/0
+            // (`:1405-1421`).
             let labels: [String; 3] = if wind {
                 [
                     crate::lang::text("CreativePowers.WindWest"),
@@ -1715,7 +1745,85 @@ mod tests {
         let max = crate::registry::max_stack(8);
         assert!(app.inventory.iter().any(|s| s.kind == 8 && s.count == max));
         assert_eq!(app.mouse_item.count, 0, "the cursor stays untouched");
-        assert_eq!(app.audio.played_count() - before, 1, "sound 12");
+        assert_eq!(
+            app.audio.played_count() - before,
+            2,
+            "Pickup (sound 7) + sound 12"
+        );
+    }
+
+    /// c1958/c1959 — `ItemSlot.LeftClick` refuses the press edge while
+    /// `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`);
+    /// `RightClick` refuses while `itemAnimation > 0` (`:1622-1625`), on the
+    /// context-29 duplication grid too (`UICreativeItemGrid.cs:27`).
+    #[test]
+    fn the_duplication_grid_clicks_honour_the_busy_gates() {
+        // Left: itemTime alone refuses the action-5 pickup onto the cursor.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100);
+        let l = lay(&app);
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 0));
+        app.item_time = 0.2;
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 0, "busy left click refused");
+        // Right: itemTime alone does not gate RightClick (`:1622` reads
+        // itemAnimation only), so the pickup still takes one.
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(app.handle_journey_clicks());
+        assert_eq!(app.mouse_item.count, 1, "itemTime does not gate RightClick");
+        // Right: a swing refuses the pickup.
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100);
+        let l = lay(&app);
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 0));
+        app.swing = 0.5;
+        app.ui_right_press = true;
+        app.place_down = true;
+        assert!(!app.handle_journey_clicks(), "IgnoreMouseInterface: swing ignores the click");
+        assert_eq!(app.mouse_item.count, 0, "right pickup refused while swinging");
+    }
+
+    /// c1960/c1962 — `GetAlternateClickAction` (`ItemSlot.cs:608-616`): the
+    /// Control quick-trash arm (`ControlInUse && !DisableQuickTrash` with
+    /// `DisableLeftShiftTrashCan = true`) takes priority over the Shift arm;
+    /// context 29 returns null there, so Ctrl+Shift falls through to action 5
+    /// instead of `TransferToBackpack`.
+    #[test]
+    fn the_duplication_grid_shift_click_yields_to_control_priority() {
+        let mut app = journey_app();
+        app.journey.category = j::CATEGORY_DUPLICATION;
+        app.research.register_sacrifice(8, 100);
+        let l = lay(&app);
+        app.mouse_pos = centre(j::grid_cell(l.list, 0.0, 0));
+        app.keys.insert(winit::keyboard::KeyCode::ShiftLeft);
+        app.keys.insert(winit::keyboard::KeyCode::ControlLeft);
+        let max = crate::registry::max_stack(8);
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert!(
+            !app.inventory.iter().any(|s| s.kind == 8 && s.count == max),
+            "Ctrl+Shift does not quick-transfer"
+        );
+        assert_eq!(app.mouse_item.kind, 8, "action 5 takes the stack to the cursor");
+        assert_eq!(app.mouse_item.count, max);
+        // With quick trash DISABLED (`DisableQuickTrash = true`) the Control
+        // arm is skipped, so the else-if Shift transfer runs.
+        app.keys.clear();
+        app.mouse_item = EMPTY_SLOT;
+        app.settings.quick_trash = true;
+        app.keys.insert(winit::keyboard::KeyCode::ShiftLeft);
+        app.keys.insert(winit::keyboard::KeyCode::ControlLeft);
+        app.ui_left_press = true;
+        assert!(app.handle_journey_clicks());
+        assert!(
+            app.inventory.iter().any(|s| s.kind == 8 && s.count == max),
+            "Shift transfer runs when quick trash is off"
+        );
+        assert_eq!(app.mouse_item.count, 0);
     }
 
     /// c0176 — `Item.OnCreated(new JourneyDuplicationItemCreationContext())`

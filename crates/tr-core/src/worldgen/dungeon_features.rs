@@ -1744,15 +1744,76 @@ fn place_tile_clear_inactive(world: &mut World, x: i32, y: i32) {
     world.set_invisible_block(x, y, false);
 }
 
-/// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8909-8920`) for a
-/// single-dungeon world: the unbreakable dungeon wall blocks the walk (the
-/// dual-dungeon half needs `GenVars.DualDungeon_AllowTrapGenerationInDungeon`,
-/// which only the dual dungeon ever sets).
+std::thread_local! {
+    /// `GenVars.DualDungeon_AllowTrapGenerationInDungeon` (`WorldGen.cs:8863`):
+    /// only `DungeonGlobalTraps.Traps` sets it true
+    /// (`DungeonGlobalTraps.cs:33`) and restores it false at `:154`. The C#
+    /// field is a process static; worldgen runs on one thread, so a
+    /// thread-local models the same window without threading a flag through
+    /// every `placeTrap_CanContinue` call.
+    static DUAL_ALLOW_TRAP_IN_DUNGEON: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// RAII window for `DualDungeon_AllowTrapGenerationInDungeon`.
+struct DualTrapAllowGuard(bool);
+
+impl DualTrapAllowGuard {
+    fn enter() -> Self {
+        let prev = DUAL_ALLOW_TRAP_IN_DUNGEON.with(|c| c.replace(true));
+        Self(prev)
+    }
+}
+
+impl Drop for DualTrapAllowGuard {
+    fn drop(&mut self) {
+        DUAL_ALLOW_TRAP_IN_DUNGEON.with(|c| c.set(self.0));
+    }
+}
+
+/// `WorldGen.placeTrap_CanContinue` (`WorldGen.cs:8857-8868`): the
+/// unbreakable dungeon wall blocks the walk, and on a `dualDungeons` world a
+/// cell inside any potential dungeon bounds is refused unless the traps pass
+/// holds `GenVars.DualDungeon_AllowTrapGenerationInDungeon` (the RAII window
+/// above).
 fn trap_can_continue(world: &World, x: i32, y: i32) -> bool {
     if !in_world(world, x, y, 0) {
         return false;
     }
-    world.tiles[world.index(x, y)].wall != UNBREAKABLE_WALL
+    if world.tiles[world.index(x, y)].wall == UNBREAKABLE_WALL {
+        return false;
+    }
+    if world
+        .micro_seeds
+        .contains(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS)
+        && !DUAL_ALLOW_TRAP_IN_DUNGEON.with(|c| c.get())
+        && in_any_potential_dungeon_bounds(world, x, y)
+    {
+        return false;
+    }
+    true
+}
+
+/// `DungeonUtils.InAnyPotentialDungeonBounds(x, y)` (`DungeonUtils.cs:2141-2154`):
+/// the point lies in any `outerPotentialDungeonBounds`. On `dualDungeons` the
+/// two `GenVars.dungeonGenVars` entries are created with `leftDungeon = true`
+/// and `false` (`DungeonCrawler.cs:109`), so both side rects are tested.
+fn in_any_potential_dungeon_bounds(world: &World, x: i32, y: i32) -> bool {
+    let underground = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    [true, false].iter().any(|&left| {
+        let (_, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+            world.width,
+            world.height,
+            world.world_surface,
+            world.surface_high,
+            world.height - 200,
+            left,
+            underground,
+        );
+        outer.contains(x, y)
+    })
 }
 
 /// `WorldGen.IsTileNearby` (`WorldGen.cs:8810-8832`).

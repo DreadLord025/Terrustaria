@@ -1,5 +1,5 @@
 //! The forest background-set animation and change-flash caches (W4-g70):
-//! `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:19650-19735`) and
+//! `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:19930-20015`) and
 //! `WorldGen.BackgroundsCache` (`GameContent/BackgroundChangeFlashInfo.cs`).
 //! Both are update-side: the draw path only reads their resolved ids/powers.
 
@@ -13,7 +13,7 @@ pub(crate) struct ForestBgAnimation {
 }
 
 impl ForestBgAnimation {
-    /// `DoUpdate_AnimateBackgrounds` (`Main.cs:19650-19656`): one
+    /// `DoUpdate_AnimateBackgrounds` (`Main.cs:19930-19936`): one
     /// `UpdateForest` per slot, in slot order 0, 10, 11, 12.
     pub fn update(&mut self, hills: &mut [[i32; 2]; 4]) {
         for i in 0..4 {
@@ -21,13 +21,13 @@ impl ForestBgAnimation {
         }
     }
 
-    /// `DoUpdate_AnimateBackgrounds_UpdateForest` (`Main.cs:19658-19735`).
+    /// `DoUpdate_AnimateBackgrounds_UpdateForest` (`Main.cs:19938-20015`).
     /// Two independent arms: the 94/114-116 near-hill family (which also
     /// rewrites the FAR hill to the 93/168-170 row) and the 180-183 near-hill
     /// family (near only). The gate reads the CURRENT `bgSet[1]`, so once the
     /// first arm has rewritten it out of 180..183 the second arm no-ops.
     fn update_forest(&mut self, i: usize, bg_set: &mut [i32; 2]) {
-        // `Main.cs:19660-19704`: the 94-family arm.
+        // `Main.cs:19940-19984`: the 94-family arm.
         if bg_set[1] == 94 || (114..=116).contains(&bg_set[1]) {
             self.frame_counter[i] += 1;
             if self.frame_counter[i] >= 6 {
@@ -50,7 +50,7 @@ impl ForestBgAnimation {
                 _ => 170,
             };
         }
-        // `Main.cs:19705-19734`: the 180-family arm (early return in C#).
+        // `Main.cs:19985-20014`: the 180-family arm (early return in C#).
         if !(180..=183).contains(&bg_set[1]) {
             return;
         }
@@ -159,7 +159,7 @@ mod tests {
 
     /// `DoUpdate_AnimateBackgrounds_UpdateForest`'s 94-family arm: the frame
     /// advances every 6 ticks, wraps at 4, and rewrites BOTH hill slots
-    /// (`Main.cs:19660-19704`).
+    /// (`Main.cs:19940-19984`).
     #[test]
     fn the_94_family_steps_both_hills_every_six_ticks() {
         let mut anim = ForestBgAnimation::default();
@@ -190,7 +190,7 @@ mod tests {
 
     /// The 180-family arm rewrites only the near hill, and the 94 arm's gate
     /// reads the CURRENT id — a style-8 set (179/180) never grows a far row
-    /// (`Main.cs:19705-19734`).
+    /// (`Main.cs:19985-20014`).
     #[test]
     fn the_180_family_keeps_the_far_hill() {
         let mut anim = ForestBgAnimation::default();

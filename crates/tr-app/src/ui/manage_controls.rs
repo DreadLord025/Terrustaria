@@ -2761,8 +2761,8 @@ mod tests {
         );
     }
 
-    /// `OnActivate` (`:694-705`), the glyph cycle (`:903-910`), the profile
-    /// cycle (`:912-922`) and `GoBackClick`'s 1127 (`:937-941`).
+    /// `OnActivate` (`:705-721`), the glyph cycle (`:903-921`), the profile
+    /// cycle (`:923-934`) and `GoBackClick`'s 1127 (`:949-953`).
     #[test]
     fn the_screen_buttons_route_their_source_targets() {
         let mut s = ManageControlsState::new();
@@ -2818,8 +2818,8 @@ mod tests {
         assert_eq!(deadzone_label("sp9", 0.3), None);
     }
 
-    /// The Back button's faded pair (`:924-935`) and the simple buttons'
-    /// 0.9 base (`:211`, `:221`).
+    /// The Back button's faded pair (`:936-947`) and the simple buttons'
+    /// 0.9 base (`:216`, `:226`).
     #[test]
     fn the_button_colours_match_the_faded_pair() {
         let (bg, border) = back_button_colors(true);
@@ -2884,7 +2884,7 @@ mod tests {
         assert_eq!(l.outer[3], 860.0);
     }
 
-    /// `CreateElementGroup`'s row pairing at the resolved widths (`:388-433`):
+    /// `CreateElementGroup`'s row pairing at the resolved widths (`:394-439`):
     /// the first line is the MouseLeft/MouseRight thin pair, the second row
     /// right-halved with the 5 px gap. The rows start 36 px into the group
     /// (title 30 + the panel/list insets).
@@ -2921,7 +2921,7 @@ mod tests {
     }
 
     /// The wheel/Page keys move the view and clamp to the last page
-    /// (`UIList.ScrollWheel`, `UIList.cs:107-114`).
+    /// (`UIList.ScrollWheel`, `UIList.cs:109-116`).
     #[test]
     fn the_list_scrolls_and_clamps() {
         let mut s = ManageControlsState::new();
@@ -2932,7 +2932,7 @@ mod tests {
         let max = scroll_max(&c, l.list);
         scroll_by(&mut s, &c, l.list, -1.0);
         // `UIList.ScrollWheel` subtracts the raw `ScrollWheelDeltaForUI`
-        // (`UIList.cs:112`, `PlayerInput.cs:898-899`) - one XNA notch is
+        // (`UIList.cs:114`, `PlayerInput.cs:898-899`) - one XNA notch is
         // 120 px, not three 30 px rows.
         assert!(
             (s.scroll - crate::ui::char_select::WHEEL_STEP).abs() < 1e-4,
@@ -2947,8 +2947,8 @@ mod tests {
     }
 
     /// The click table: the tabs switch the list, a toggle row runs its own
-    /// source action (`sp20` = `click_dash_toggle`, `:640-655`) and Back
-    /// reports `GoBackClick` (`:937-941`).
+    /// source action (`sp20` = `click_dash_toggle`, `:651-663`) and Back
+    /// reports `GoBackClick` (`:949-953`).
     #[test]
     fn the_click_table_routes_the_tabs_rows_and_back() {
         let mut s = ManageControlsState::new();
@@ -2996,7 +2996,7 @@ mod tests {
     }
 
     /// `UIKeybindingListItem.OnClickMethod` (`:28-41`) +
-    /// `CheckRebindingProcessKeyboard` (`PlayerInput.cs:1634-1682`): the click
+    /// `CheckRebindingProcessKeyboard` (`PlayerInput.cs:1655-1704`): the click
     /// arms the listening latch; the next key replaces the list, a repeat key
     /// toggles it off, and a non-editing profile never arms.
     #[test]
@@ -3007,7 +3007,7 @@ mod tests {
         s.bind_key("X");
         assert_eq!(s.listening, None, "the latch clears after the bind");
         assert_eq!(s.registry.current().keys(InputMode::Keyboard, "Jump"), ["X"]);
-        // The same key toggles the trigger off (`:1646-1649`).
+        // The same key toggles the trigger off (`:1667-1669`).
         s.begin_bind("Jump", InputMode::Keyboard);
         s.bind_key("X");
         assert!(s.registry.current().keys(InputMode::Keyboard, "Jump").is_empty());
@@ -3218,7 +3218,7 @@ mod tests {
         assert_eq!(map[crate::input_map::MapAction::Style.index()], "K");
     }
 
-    /// `FixDerpedRebinds` (`PlayerInput.cs:1541-1587`): a rebind that removes
+    /// `FixDerpedRebinds` (`PlayerInput.cs:1562-1580`): a rebind that removes
     /// Mouse1 from MouseLeft and leaves both mouse rows empty restores the
     /// trio from the copyable original, so those triggers never go unbound.
     #[test]
@@ -3259,7 +3259,7 @@ mod tests {
         );
     }
 
-    /// The Back plate's hover-entered cue (`UIManageControls.cs:924-929`,
+    /// The Back plate's hover-entered cue (`UIManageControls.cs:936-941`,
     /// `FadedMouseOver`'s `SoundEngine.PlaySound(12)`): only the false→true
     /// transition fires.
     #[test]

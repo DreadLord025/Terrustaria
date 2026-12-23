@@ -636,22 +636,27 @@ impl Rain {
     /// on `Main.FlashyEffectsWorld && !(Main.shimmerAlpha > 0f)` (E3-9), then
     /// the tiered thunder delay, the distance copy, and the flash rise/decay
     /// rates.
-    fn new_lightning(&mut self, flashy_effects_world: bool, shimmer_alpha: f32) {
+    fn new_lightning(
+        &mut self,
+        flashy_effects_world: bool,
+        shimmer_alpha: f32,
+        rng: &mut UnifiedRandom,
+    ) {
         if !flashy_effects_world || shimmer_alpha > 0.0 {
             return;
         }
-        self.thunder_delay = if self.range(0, 3) == 0 {
-            self.range(1, 31) as i32
-        } else if self.range(0, 2) == 0 {
-            self.range(31, 121) as i32
+        self.thunder_delay = if rng.next_range(0, 3) == 0 {
+            rng.next_range(1, 31)
+        } else if rng.next_range(0, 2) == 0 {
+            rng.next_range(31, 121)
         } else {
-            self.range(11, 61) as i32
+            rng.next_range(11, 61)
         };
         self.thunder_distance = self.thunder_delay;
         // `:60359-60360`: `rand.NextFloat()` — a continuous 0..1 sample, not
         // the old 1/1000 lattice (`Next(1000) / 1000.0`).
-        self.lightning_decay = self.rand01() * 0.05 + 0.008;
-        self.lightning_speed = self.rand01() * 0.05 + 0.05;
+        self.lightning_decay = rng.next_float() * 0.05 + 0.008;
+        self.lightning_speed = rng.next_float() * 0.05 + 0.05;
     }
 
     fn range(&mut self, lo: u32, hi: u32) -> u32 {
@@ -815,7 +820,10 @@ impl Rain {
         weather: ThunderInputs,
         is_playing: &dyn Fn(u32) -> bool,
     ) -> Option<ThunderStrike> {
-        self.thunder_step_gated(weather, is_playing, &|_, _| true)
+        let mut rng = std::mem::replace(&mut self.rng, UnifiedRandom::new(0));
+        let strike = self.thunder_step_gated(weather, is_playing, &|_, _| true, &mut rng);
+        self.rng = rng;
+        strike
     }
 
     /// B8 — [`Self::thunder_step`] with the `PlaySound` audibility prologue
@@ -837,12 +845,15 @@ impl Rain {
         weather: ThunderInputs,
         is_playing: &dyn Fn(u32) -> bool,
         audible: &dyn Fn(f32, f32) -> bool,
+        rng: &mut UnifiedRandom,
     ) -> Option<ThunderStrike> {
         let mut strike = None;
         // `Main.cs:60379-60397`: the strike step is ONE implementation —
         // `ambient_sound::thunder_strike` owns the delay tick, the flip roll,
         // the position and the focus/skip gate; this method adds only the
-        // audible prologue and the case-43 cue family (c0187).
+        // audible prologue and the case-43 cue family (c0187). Every draw is
+        // the bare `Main.rand` (`rng`), the same stream `updateCloudLayer`
+        // consumes.
         let mut delay = self.thunder_delay;
         let thunder_distance = self.thunder_distance;
         let strike_pos = crate::ambient_sound::thunder_strike(
@@ -851,12 +862,12 @@ impl Rain {
             (weather.scene_center[0], weather.scene_center[1]),
             weather.world_surface_px,
             &weather,
-            &mut |hi| self.range(0, hi),
+            &mut |hi| rng.next_range(0, hi as i32) as u32,
         );
         self.thunder_delay = delay;
         if let Some((x, y)) = strike_pos {
             if audible(x, y) {
-                let mut cue_roll = |lo: i32, hi: i32| self.range_signed(lo, hi);
+                let mut cue_roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
                 let (cue, slot, pitch) =
                     crate::ambient_sound::thunder_cue_pick(&mut cue_roll, is_playing);
                 strike = Some(ThunderStrike {
@@ -925,18 +936,18 @@ impl Rain {
                     num3 *= 0.8;
                     num4 *= 0.95;
                 }
-                let num5 = self.range(num3 as u32, num4 as u32) as f32
+                let num5 = rng.next_range(num3 as i32, num4 as i32) as f32
                     * ((1.0 - weather.max_raining + 1.0) / 2.0)
                     * ((1.0 - weather.wind_target + 1.0) / 2.0);
-                if self.range(0, num5.max(1.0) as u32) == 0 {
-                    self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
+                if rng.next_range(0, num5.max(1.0) as i32) == 0 {
+                    self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha, rng);
                 }
-            } else if (weather.graveyard_intensity as f64) >= 0.9 && self.range(0, 120) == 0 {
+            } else if (weather.graveyard_intensity as f64) >= 0.9 && rng.next_range(0, 120) == 0 {
                 // `:60460-60467`: the graveyard lightning. C# compares
                 // `(double)GraveyardVisualIntensity >= 0.9`; the field is f32,
                 // so 0.9f widens to 0.899999976 and does NOT clear the gate —
                 // widen to f64 like the C# (c2041).
-                self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha);
+                self.new_lightning(weather.flashy_effects_world, weather.shimmer_alpha, rng);
             }
         }
         strike

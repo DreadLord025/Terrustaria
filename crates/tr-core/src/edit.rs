@@ -65,7 +65,7 @@ pub use shift::{shift_tall_gate as shift_tall_gate_wired, shift_trapdoor as shif
 pub(crate) use kill::{
     remove_tile, solid_tile2, solid_tile_allow_bottom_slope, solid_tile_allow_left_slope,
     solid_tile_allow_right_slope, solid_tile_allow_top_slope, square_tile_frame_gen,
-    square_tile_frame_gen_legacy,
+    square_tile_frame_gen_legacy, square_tile_frame_gen_legacy_runtime,
 };
 
 /// `WallID.UnbreakableBlockWall` / `WallID.Count - 1` region used by the dungeon
@@ -1981,10 +1981,14 @@ mod tests {
         for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             set_object_cell(&mut w, 10 + dx, 18 + dy, 386, (dx * 18) as i16, (dy * 18) as i16);
         }
+        // The open 387's `CheckTrapDoor` side anchors: the trailing
+        // `TileFrame` tears an anchorless trapdoor down (`WorldGen.cs:52144`).
+        set_active(&mut w, 9, 19, 1);
+        set_active(&mut w, 12, 19, 1);
         let free = |_: i32, _: i32| false;
         // Close (player_above = true → the door closes below): the bottom
         // row (y 19) becomes 387, the top row (y 18) clears.
-        let (res, cue) = shift_trapdoor(&mut w, 10, 18, true, -1, &free);
+        let (res, cue) = shift_trapdoor(&mut w, 10, 18, true, -1, &free, &mut rng());
         assert!(res.shifted);
         assert_eq!(cue, Some((10 * 16 + 16, 18 * 16 + 16)), "the 2x2 centre");
         assert_eq!(w.tile(10, 19).unwrap().kind, 387);
@@ -2007,7 +2011,7 @@ mod tests {
         w.tile_mut(10, 19).unwrap().flags |= crate::tile::FLAG_FULLBRIGHT;
         w.tile_mut(11, 19).unwrap().set_paint(9);
         w.set_invisible_block(11, 19, true);
-        let (res, cue) = shift_trapdoor(&mut w, 10, 19, true, -1, &free);
+        let (res, cue) = shift_trapdoor(&mut w, 10, 19, true, -1, &free, &mut rng());
         assert!(res.shifted);
         assert_eq!(cue, Some((10 * 16 + 16, 19 * 16)));
         assert_eq!(w.tile(10, 19).unwrap().kind, 386);
@@ -2028,7 +2032,7 @@ mod tests {
         // The wrong-kind fall-through refuses with the 9 cue at the cell.
         let mut w2 = object_world();
         set_active(&mut w2, 10, 18, 1);
-        let (res, cue) = shift_trapdoor(&mut w2, 10, 18, true, -1, &free);
+        let (res, cue) = shift_trapdoor(&mut w2, 10, 18, true, -1, &free, &mut rng());
         assert!(!res.shifted);
         assert!(cue.is_none());
         assert_eq!(res.refuse_cue, Some((10 * 16, 18 * 16)));
@@ -2039,7 +2043,7 @@ mod tests {
             set_object_cell(&mut w3, 10 + dx, 18 + dy, 386, (dx * 18) as i16, (dy * 18) as i16);
         }
         let blocked = |x: i32, y: i32| (x, y) == (10, 19);
-        let (res, cue) = shift_trapdoor(&mut w3, 10, 18, true, -1, &blocked);
+        let (res, cue) = shift_trapdoor(&mut w3, 10, 18, true, -1, &blocked, &mut rng());
         assert!(!res.shifted);
         assert!(cue.is_none());
         assert!(res.refuse_cue.is_none(), "the in-arm refuse is silent");
@@ -2062,9 +2066,13 @@ mod tests {
         for (row, fy) in fys.iter().enumerate() {
             set_object_cell(&mut w, 10, 14 + row as i32, 388, 0, *fy);
         }
+        // `CheckTallGate`'s top/bottom `SolidTile` anchors (`WorldGen.cs:52221`):
+        // the trailing `TileFrame` tears an anchorless gate down.
+        set_active(&mut w, 10, 13, 1);
+        set_active(&mut w, 10, 19, 1);
         let free = |_: i32, _: i32| false;
         // A click on the MIDDLE row (16, frameY 38) walks up two rows.
-        let (res, cue) = shift_tall_gate(&mut w, 10, 16, false, false, &free);
+        let (res, cue) = shift_tall_gate(&mut w, 10, 16, false, false, &free, &mut rng());
         assert!(res.shifted);
         assert_eq!(cue, Some((10 * 16 + 16, 14 * 16 + 16)));
         for row in 0..5 {
@@ -2073,15 +2081,15 @@ mod tests {
             assert_eq!(t.frame_y, fys[row as usize], "the frame kept");
         }
         // The reverse (closing) flips back.
-        let (res, _) = shift_tall_gate(&mut w, 10, 14, true, false, &free);
+        let (res, _) = shift_tall_gate(&mut w, 10, 14, true, false, &free, &mut rng());
         assert!(res.shifted);
         assert_eq!(w.tile(10, 18).unwrap().kind, 388);
         // An entity in the top row refuses; forced skips the gate.
         let blocked = |x: i32, y: i32| (x, y) == (10, 14);
-        let (res, cue) = shift_tall_gate(&mut w, 10, 16, false, false, &blocked);
+        let (res, cue) = shift_tall_gate(&mut w, 10, 16, false, false, &blocked, &mut rng());
         assert!(!res.shifted);
         assert!(cue.is_none());
-        let (res, _) = shift_tall_gate(&mut w, 10, 16, false, true, &blocked);
+        let (res, _) = shift_tall_gate(&mut w, 10, 16, false, true, &blocked, &mut rng());
         assert!(res.shifted, "forced skips the entity gate");
     }
 
@@ -2186,18 +2194,18 @@ mod tests {
     #[test]
     fn w4_g79_paint_coat_tile_sets_glow_and_echo_then_clears() {
         let mut w = ground_world();
-        assert!(paint_coat_tile(&mut w, 10, 20, 1), "Glow lands");
+        assert!(paint_coat_tile(&mut w, 10, 20, 1, &mut rng()), "Glow lands");
         assert!(w.tile(10, 20).unwrap().fullbright_block());
-        assert!(!paint_coat_tile(&mut w, 10, 20, 1), "Glow already set refuses");
-        assert!(paint_coat_tile(&mut w, 10, 20, 2), "Echo lands beside Glow");
+        assert!(!paint_coat_tile(&mut w, 10, 20, 1, &mut rng()), "Glow already set refuses");
+        assert!(paint_coat_tile(&mut w, 10, 20, 2, &mut rng()), "Echo lands beside Glow");
         assert!(w.invisible_block(10, 20));
-        assert!(paint_coat_tile(&mut w, 10, 20, 0), "the clear arm takes both");
+        assert!(paint_coat_tile(&mut w, 10, 20, 0, &mut rng()), "the clear arm takes both");
         assert!(!w.tile(10, 20).unwrap().fullbright_block());
         assert!(!w.invisible_block(10, 20));
-        assert!(!paint_coat_tile(&mut w, 10, 20, 0), "nothing left to clear");
-        assert!(!paint_coat_tile(&mut w, 10, 20, 3), "an unknown id refuses");
+        assert!(!paint_coat_tile(&mut w, 10, 20, 0, &mut rng()), "nothing left to clear");
+        assert!(!paint_coat_tile(&mut w, 10, 20, 3, &mut rng()), "an unknown id refuses");
         // An inactive cell refuses every id.
-        assert!(!paint_coat_tile(&mut w, 10, 15, 1));
+        assert!(!paint_coat_tile(&mut w, 10, 15, 1, &mut rng()));
     }
 
     /// `WorldGen.paintCoatWall` (`WorldGen.cs:44182-44228`): the wall's Glow
@@ -2749,10 +2757,13 @@ mod tests {
             let fy = [0i16, 20, 38, 56, 74][k];
             w.tile_mut(10, y).unwrap().frame_y = fy;
         }
+        // `CheckTallGate`'s top/bottom `SolidTile` anchors (`WorldGen.cs:52221`).
+        set_active(&mut w, 10, 13, 1);
+        set_active(&mut w, 10, 19, 1);
         let mut drops = Vec::new();
         let mut cues = Vec::new();
         assert!(shift_tall_gate_wired(
-            &mut w, 10, 18, false, false, &no_blocker, &mut drops, None, &mut cues
+            &mut w, 10, 18, false, false, &no_blocker, &mut drops, None, &mut cues, &mut rng()
         ));
         for y in 14..=18 {
             let t = w.tile(10, y).unwrap();
@@ -2762,7 +2773,7 @@ mod tests {
         assert_eq!(cues, vec![(true, 10 * 16 + 16, 14 * 16 + 16)]);
         // The open gate shifts back to closed (388) with `closing: true`.
         assert!(shift_tall_gate_wired(
-            &mut w, 10, 18, true, false, &no_blocker, &mut drops, None, &mut cues
+            &mut w, 10, 18, true, false, &no_blocker, &mut drops, None, &mut cues, &mut rng()
         ));
         for y in 14..=18 {
             assert_eq!(w.tile(10, y).unwrap().kind, 388, "gate row {y} closes");
@@ -2780,12 +2791,12 @@ mod tests {
         // A blocked cell refuses the shift (the occupancy gate).
         let blocked = |_: i32, _: i32| true;
         assert!(!shift_tall_gate_wired(
-            &mut w, 10, 18, false, false, &blocked, &mut drops, None, &mut cues
+            &mut w, 10, 18, false, false, &blocked, &mut drops, None, &mut cues, &mut rng()
         ));
         assert_eq!(w.tile(10, 18).unwrap().kind, 388, "the blocked shift leaves the gate");
         // `forced` skips the occupancy gate.
         assert!(shift_tall_gate_wired(
-            &mut w, 10, 18, false, true, &blocked, &mut drops, None, &mut cues
+            &mut w, 10, 18, false, true, &blocked, &mut drops, None, &mut cues, &mut rng()
         ));
         assert_eq!(w.tile(10, 18).unwrap().kind, 389, "the forced shift opens");
         // A non-gate cell refuses outright — an ACTIVE stone cell, so the
@@ -2793,7 +2804,7 @@ mod tests {
         // a18-e6-3), and the refusal writes nothing.
         set_active(&mut w, 12, 18, 1);
         assert!(!shift_tall_gate_wired(
-            &mut w, 12, 18, false, false, &no_blocker, &mut drops, None, &mut cues
+            &mut w, 12, 18, false, false, &no_blocker, &mut drops, None, &mut cues, &mut rng()
         ));
         assert!(w.tile(12, 18).unwrap().active(), "the refusal leaves the stone");
         assert_eq!(w.tile(12, 18).unwrap().kind, 1);
@@ -2815,7 +2826,7 @@ mod tests {
         let mut drops = Vec::new();
         let mut cues = Vec::new();
         assert!(!shift_tall_gate_wired(
-            &mut w, 10, 18, false, false, &no_blocker, &mut drops, None, &mut cues
+            &mut w, 10, 18, false, false, &no_blocker, &mut drops, None, &mut cues, &mut rng()
         ));
         assert!(cues.is_empty(), "a validate refusal queues no cue");
         // The cleanup kills every matching cell of the square.

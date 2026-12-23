@@ -1871,9 +1871,14 @@ machine's own frame-12 kill at tick 36 вЂ” both gates are ported and tested.
 Deviations kept: the alpha-blend default's *premultiplied* convention stays
 asserted (XNA's `BlendState.AlphaBlend` definition is not in the decompile вЂ”
 research/41 D-2's original note); the additive/multiply equations themselves
-are pinned by `blend_equations_land_on_the_csharp_batches` on both an sRGB
-target (the port's swapchain) and a plain UNORM target (the vanilla's non-sRGB
-backbuffer, where the blend maths runs on the stored bytes directly).
+are pinned by `blend_equations_land_on_the_csharp_batches`. Its **UNORM** arm
+is the C# parity contract (the vanilla's non-sRGB backbuffer, blend maths on
+the stored bytes directly); its **sRGB** arm (the port's `Rgba8UnormSrgb`
+swapchain) runs the blend in linear light and therefore carries the same
+deliberate F479/S1-G-4 linear-blend deviation as the alpha default for all
+three modes — measured ~24.9 LSB at a=0.5 (gamma-byte 125 vs linear ~149.9,
+pinned in `f479_alpha_blend_linear_vs_gamma_delta` and asserted as >10 LSB
+deviation on the sRGB arm).
 
 Verification: `blend_states_match_the_csharp_fields`,
 `blend_runs_split_only_at_batch_boundaries`, the headless GPU equation test,
@@ -5328,8 +5333,13 @@ HSL colour-slider block live in `ui/sliders.rs`. Deviations and behaviour notes:
   Users" rows stay blank вЂ” the Steam-only lobby branch (`:48749-48777`) never
   fills them without `SocialAPI.Network`. The port splits the host and join
   password strings where vanilla shares one `Netplay.ServerPassword`. Host keeps
-  the vanilla fixed listen port 7777 (`HostAndPlay`, `:52011`); the old custom
-  port row is gone (`TR_HOST` still overrides for tests).
+  the vanilla fixed listen port 7777 (`HostAndPlay`, `Main.cs:53411`); the old
+  custom port row is gone (`TR_HOST` still overrides for tests). Deviation
+  (c0875): 1.4.6.2 `HostAndPlay` (`Main.cs:53359-53417`) spawns the external
+  `TerrariaServer.exe` and joins `127.0.0.1:7777` as a TCP client (`menuMode =
+  10`); the port has no `TerrariaServer` binary and hosts with its in-process
+  `net::Server::start` on the live world (`app/clicks.rs::start_hosting`), which
+  is the port's own TCP protocol (see Networking above).
 * **M6-SETTINGS (config parity, 2026-11-09).** The settings layer now matches
   the source on all four axes:
   - **Defaults.** `Settings::default()` is the `static Main()` set:
@@ -95524,3 +95534,18 @@ passes 0). Three C# arms are deliberately NOT modelled:
   the `96` apply (`Player.cs:37837-37838`) and decay lazily per
   `App::game_update_count` world step via `PlayerNet::teleport_time_at`
   (`UpdateTeleportVisuals` style-4 -0.02 then tail -0.005).
+
+## Audit 4 item-sorting deviations (c5895-c5898)
+
+- **`DoCoins` air-slot tail (c5895 / c5896 / c5897 / c5898).** C#
+  `Player.DoCoins` (`Player.cs:39635-39651`) has no `break`: after
+  `inventory[i].TurnToAir()` (`SetDefaults(0)`: type 0, stack 0, maxStack
+  9999, `Item.cs:42076-42082`, `:41207`) every later slot with `type == 0`
+  and `stack < maxStack` matches, so C# bumps `stack` to 1 on those trailing
+  air slots and recurses (a no-op). `Item.IsAir` (`type <= 0`,
+  `Item.cs:379-389`) still reads them air, so the state change is invisible.
+  Both `crates/tr-app/src/item.rs::do_coins` (`:1087-1094`) and
+  `crates/tr-app/src/item_sorting.rs::do_coins` deliberately stop at the
+  first merge (the port's single `EMPTY_SLOT` cannot distinguish a fresh
+  `new Item()` — maxStack 0 — from a `SetDefaults(0)` air slot — maxStack
+  9999). Recorded here per the audit fix plan; visible behaviour matches.

@@ -207,7 +207,7 @@ pub(crate) struct App {
     /// `DoUpdate_AnimateBackgrounds` steps the animated families in place).
     pub(crate) forest_hills: [[i32; 2]; 4],
     /// `Main.bgFrame`/`bgFrameCounter` for the four forest slots
-    /// (`DoUpdate_AnimateBackgrounds_UpdateForest`, `Main.cs:19658`).
+    /// (`DoUpdate_AnimateBackgrounds_UpdateForest`, `Main.cs:19938-20015`).
     pub(crate) forest_bg_anim: world_sim::bg_animation::ForestBgAnimation,
     /// `WorldGen.BackgroundsCache` (`BackgroundChangeFlashInfo.cs`): the
     /// style-change flash the `DrawChangeOverlay` passes read.
@@ -3499,7 +3499,7 @@ impl App {
                 // `WorldGen.Reset`'s seed statics (`WorldGen.cs:11141-11149`)
                 // include `remixWorldGen` and `everythingWorldGen`/
                 // `Main.zenithWorld`, which the audio ladder reads
-                // (`Main.cs:12463-12485`). `WorldLoadFlags` carries only the
+                // (`Main.cs:12723-12756`). `WorldLoadFlags` carries only the
                 // loading-screen message booleans, so take the running job's
                 // full resolved `SeedFlags` and OR the display flags as the
                 // no-job fallback.
@@ -3750,14 +3750,14 @@ impl App {
         );
     }
 
-    /// `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:19652-19655`, called at
-    /// `:17052`): step the four forest sets' animated hill families once per
+    /// `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:19930-19936`, called at
+    /// `:17327`): step the four forest sets' animated hill families once per
     /// world update, in slot order.
     pub(crate) fn update_animate_backgrounds(&mut self) {
         self.forest_bg_anim.update(&mut self.forest_hills);
     }
 
-    /// `WorldGen.BackgroundsCache.UpdateFlashValues` (`Main.cs:17218`): the
+    /// `WorldGen.BackgroundsCache.UpdateFlashValues` (`Main.cs:17493`): the
     /// 0.05-per-update decay of the style-change flashes.
     pub(crate) fn update_bg_flash_values(&mut self) {
         self.bg_flash.update_flash_values();
@@ -5238,13 +5238,20 @@ impl App {
             // draft rode in from the flow row; no re-list. The Advanced
             // ctor's `ProvideUIElement` closures start their glitch state
             // at 0 (`WorldSeedOption_Everything.cs:76-78`).
-            FrontScreen::WorldCreationAdvanced(_) => {
+            FrontScreen::WorldCreationAdvanced(ref mut draft) => {
                 // L2-8 — a fresh ctor starts the glitch at 0, but the
                 // secret-seeds Back restores the live instance; only rebuild
                 // when this is not that return hop.
                 if !std::mem::take(&mut self.world_advanced_keep_glitch) {
                     self.world_advanced_glitch =
                         ui::world_creation_advanced::EverythingGlitch::default();
+                    // c23532 — `ClickAdvancedSeedMenu` (`UIWorldCreation.cs:
+                    // 509-515`) constructs a new `UIWorldCreationAdvanced` on
+                    // every open, so its `_titleText` restarts at
+                    // `UI.WorldDescriptionDefault` (`:326`) and the Apply
+                    // panel at *0.7 (`UIPanel.cs:20`); the hover latch lives
+                    // on the shared draft, so clear it on a fresh open only.
+                    draft.advanced_hover = ui::world_creation_advanced::HoverLatch::default();
                 }
             }
             FrontScreen::SecretSeedsList(ref mut state) => {
@@ -12111,7 +12118,7 @@ mod f092_audit3_tests {
     }
 
     /// c0207: the menu-music seed word carries REMIX/ZENITH
-    /// (`WorldGen.cs:11141-11149`, `Main.cs:12463-12485`).
+    /// (`WorldGen.cs:11141-11149`, `Main.cs:12723-12756`).
     #[test]
     fn c0207_menu_music_carries_remix_and_zenith() {
         use tr_core::seeds::SeedFlags;

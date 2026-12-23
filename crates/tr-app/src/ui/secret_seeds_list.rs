@@ -355,36 +355,11 @@ pub fn apply_bg(hovered_ever: &mut bool, hovered: bool) -> [u8; 4] {
 }
 
 /// `UIWorldCreationAdvancedSecretSeedsList.Draw` (`:431-436`, minus the
-/// gamepad points and the particle systems). The stateless entry point
-/// resets the Apply hover-out latch every call (no `SecretSeedsState` here);
-/// [`draw_screen_with_faded`] carries the persisted flag (c2587).
-pub fn draw_screen(
-    r: &mut SpriteRenderer,
-    lookups: &Lookups,
-    draft: &NewWorldDraft,
-    tracked: &[String],
-    screen: Vec2,
-    scroll: f32,
-    mouse: Vec2,
-) {
-    let mut apply_hovered_ever = false;
-    draw_screen_with_faded(
-        r,
-        lookups,
-        draft,
-        tracked,
-        screen,
-        scroll,
-        &mut apply_hovered_ever,
-        mouse,
-    );
-}
-
-/// [`draw_screen`] with the Apply panel's persisted `FadedMouseOut` latch
-/// (`_backButton.BackgroundColor`, `:376-377`, `:396-409`). The caller
-/// passes `SecretSeedsState`'s flag (`app/flow.rs`), fresh `false` per
-/// `SecretSeedsOpen` like C#'s new UIState (`UIWorldCreationAdvanced.cs:
-/// 209`).
+/// gamepad points and the particle systems) with the Apply panel's persisted
+/// `FadedMouseOut` latch (`_backButton.BackgroundColor`, `:376-377`,
+/// `:396-409`). The caller passes `SecretSeedsState`'s flag (`app/flow.rs`),
+/// fresh `false` per `SecretSeedsOpen` like C#'s new UIState
+/// (`UIWorldCreationAdvanced.cs:209`).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_screen_with_faded(
     r: &mut SpriteRenderer,

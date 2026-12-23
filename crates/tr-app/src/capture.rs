@@ -1828,7 +1828,7 @@ impl CaptureManager {
         }
         let finished = self.camera.draw_tick(renderer);
         if finished {
-            // `FinishCapture`'s `CaptureInterface.EndCamera()` (`:391`).
+            // `FinishCapture`'s `CaptureInterface.EndCamera()` (`:394`).
             self.interface.end_camera();
         }
         (start, finished)

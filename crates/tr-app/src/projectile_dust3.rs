@@ -73,8 +73,12 @@
 //! inset 14 + the `Next(8)` sparkle); `:24575-24580` lava burst ->
 //! `:24798-24804`; `:25230-25244` 480 flame -> `:25478-25495`; `:25896-25928`
 //! eye fire -> `:26165-26205`; `:26461-26468` hostile trident trail ->
-//! `:26749-26762`. The remaining per-arm cites keep the 1.4.5.8 numbering;
-//! add the verified per-site delta before trusting them.
+//! `:26749-26762`. Also re-anchored: aiStyle 22 block `:25607-25860` ->
+//! `:25871-26129` (standing dust `:25930-25933`), aiStyle 23 block
+//! `:25861-25935` -> `:26130-26211` (dust `:26164-26205`), aiStyle 21 dust
+//! `:25594` -> `:25857-25863`, aiStyle 18 dust -> `:25732-25736`. The
+//! remaining per-arm cites keep the 1.4.5.8 numbering; add the verified
+//! per-site delta before trusting them.
 
 use glam::Vec2;
 use tr_core::loot::DropRng;

@@ -208,10 +208,11 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
         paint_lookup,
         paint_coating_lookup,
         smart_blocks_enabled: app.settings.smart_blocks,
-        // `Player.SmartCursorSettings.SmartAxeAfterPickaxe` (`Player.cs:333`)
-        // — the port's settings do not carry the toggle yet; the default
-        // (false) runs the axe step before the pickaxe family.
-        smart_axe_after_pickaxe: false,
+        // `Player.SmartCursorSettings.SmartAxeAfterPickaxe` (`Player.cs:333-334`)
+        // — the persisted Smart Cursor Priority row (`settings.smart_axe_first`,
+        // `IngameOptions.cs:1399-1440`): false runs the axe step before the
+        // pickaxe family, true after it (`SmartCursorHelper.cs:118-128`).
+        smart_axe_after_pickaxe: app.settings.smart_axe_first,
         // `Player.controlUseItem` — the continuity lock's held-button
         // condition.
         use_item_held: app.place_down || app.mine_down,

@@ -148,8 +148,11 @@ pub struct Ai53Ctx<'a> {
     /// (`:8429-8432`, called from `NewNPCInstanceInSlot` `:81725`) — NOT in
     /// `checkDead`, so a dead Plantera keeps `plantBoss >= 0` with
     /// `Main.npc[plantBoss].active == false` until slot reuse (audit 3
-    /// c1119; the live caller `world_sim/npcs.rs::update_plantera_minions`
-    /// still resolves `plant_boss` as `hp > 0` → -1, the cross-file gap).
+    /// c1119; audit 4 c25492). The live caller
+    /// `world_sim/npcs.rs::update_plantera_minions` now persists the boss's
+    /// uid (`App::plant_boss_uid`) and passes the slot — live or the
+    /// retained dead slot's inactive view — clearing only when the slot is
+    /// released.
     pub plant_boss: i32,
     /// `Main.npc[NPC.plantBoss]` — the hp-band reads (`:32279-32289`).
     /// `None` when `plant_boss < 0` (the arm returns before reading it);

@@ -602,9 +602,16 @@ mod tests {
         // nothing (`:488-495`). A classic world never registers the Dual
         // Dungeons Dither Snake (`WorldGen.cs:14753-14755`), so the pass-list
         // row for it is a row the loop never runs — count the registered rows.
+        // A classic world never registers the Skyblock slot either (it is
+        // `AddGenerationPass`ed only under `if (skyblockWorldGen)`,
+        // `WorldGen.cs:11539-11550`).
         let registered = tr_core::worldgen::pipeline::executed_steps(micro_flags)
             .iter()
-            .filter(|s| s.enabled && s.vanilla != "Dual Dungeons Dither Snake")
+            .filter(|s| {
+                s.enabled
+                    && s.vanilla != "Dual Dungeons Dither Snake"
+                    && s.vanilla != "Skyblock"
+            })
             .count();
         assert_eq!(
             snap.completed_steps, registered,

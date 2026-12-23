@@ -102,7 +102,7 @@ pub(crate) fn update_rain(app: &mut App, dt: f32, screen: Vec2) {
 }
 
 /// The cross-system inputs of the vanilla lightning chain
-/// (`Main.UpdateWeather`, `Main.cs:58784-58829`): the vanilla reads them
+/// (`Main.UpdateWeather`, `Main.cs:60373-60468`): the vanilla reads them
 /// from Main statics; the port gathers them from `App` once per frame (the
 /// same values `update_rain` used to feed `Rain::update` directly).
 fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
@@ -114,23 +114,23 @@ fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
         above_rock_layer: (app.scene_metrics.tile_center.1 as f64) < app.world.rock_layer,
         graveyard_intensity: app.scene_state.graveyard_visual_intensity,
         shimmer_alpha: app.scene_state.shimmer_alpha,
-        // `Main.thunderSkipSound` (`Main.cs:58759`): only the unported
+        // `Main.thunderSkipSound` (`Main.cs:2695`, set at `:60361`): only the unported
         // `ParticleOrchestrator.cs:1043` sets it true, so the port pins it.
         thunder_skip_sound: false,
         // `FocusHelper.UpdateBackgroundThunder` (`FocusHelper.cs:73-83`):
         // `IsSelectedApplication || Main.SettingPlayWhenUnfocused` — the
         // strike's cue gate (`Main.cs:60375/60393`, a17-rain-02-2).
         update_background_thunder: app.window_focused || app.settings.play_when_unfocused,
-        // The thunder strike's position inputs (`Main.cs:58752-58764`):
+        // The thunder strike's position inputs (`Main.cs:60381-60391`):
         // the scene centre and `Main.worldSurface * 16`.
         scene_center: [
             app.scene_metrics.center[0],
             app.scene_metrics.center[1],
         ],
         world_surface_px: app.world.world_surface as f32 * TILE_PX,
-        // E3-9: `Main.cs:58710` gates the whole `NewLightning` body on
+        // E3-9: `Main.cs:60344` gates the whole `NewLightning` body on
         // `Main.FlashyEffectsWorld` (the "Thunder Effects" setting), and
-        // `:58782` appends `!Main.remixWorld` to the storm-arm else-if.
+        // `:60416` appends `!Main.remixWorld` to the outer else-if.
         flashy_effects_world: app.settings.flashy_effects_world,
         remix_world: app.wind.remix_world,
     }
@@ -142,17 +142,17 @@ fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
 ///
 /// ```text
 /// for (int i = 0; i < Main.dayRate; i++) { UpdateWeather(gameTime, i); }
-/// ```                                                    // Main.cs:17228-17231
+/// ```                                                    // Main.cs:17503-17506
 ///
 /// 1. the thunder arm — `UpdateWeather`'s `currentDayRateIteration == 0`
-///    branch (`Main.cs:58737-58829`) — runs ONCE per tick, never per
+///    branch (`Main.cs:60373-60468`) — runs ONCE per tick, never per
 ///    iteration, and only when `dayRate > 0`: the loop is its sole entry, so
 ///    a frozen `Main.dayRate` skips the delay/flash/`NewLightning` chain
 ///    wholesale (`a17-rain-02-1`);
-/// 2. the wind part (`Main.cs:58830-58950`) runs once per iteration, i.e.
+/// 2. the wind part (`Main.cs:60470-60591`) runs once per iteration, i.e.
 ///    `world.day_rate()` times per tick, fed the real `Main.maxRaining`
-///    (`:58832` `windSpeedTarget * (1 + 5/9 * maxRaining)`);
-/// 3. `Rain::update_time` (`Main.cs:64833-64949`) — `Main.UpdateTime`'s rain
+///    (`:60472` `windSpeedTarget * (1 + 5/9 * maxRaining)`);
+/// 3. `Rain::update_time` (`Main.cs:66669-66787`) — `Main.UpdateTime`'s rain
 ///    section: the `ladyBugRainBoost` drain, the `rainTime` drain + the
 ///    strength-change roll while raining, the ×5.75/×4.25/ladybug start rolls
 ///    when not, and `StartRain`/`ChangeRain`/`StopRain`;
@@ -166,7 +166,7 @@ fn thunder_inputs(app: &App) -> crate::rain::ThunderInputs {
 /// Headless sessions (no gpu/renderer) tick too: the old draw-block wind tick
 /// never ran there, the accumulator does. `frame()` calls this once per frame
 /// with the raw dt, before `update_rain`.
-/// `Main.cs:65122`: the crossing predicate `num4 < boundary && Main.time >=
+/// `Main.cs:66961-66962`: the crossing predicate `num4 < boundary && Main.time >=
 /// boundary`, where `num4` is the pre-add value and `Main.time` the post-add
 /// one.
 #[inline]
@@ -300,6 +300,8 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
     let is_client = app.is_client();
     let is_host = matches!(app.net, crate::app::NetRole::Host(_));
     let game_menu = app.menu.is_some() || app.front.is_some();
+    // `Main.netMode` (`0` single-player, `1` client, `2` host/server).
+    let net_mode = if is_host { 2 } else if is_client { 1 } else { 0 };
     // `UpdateWeather`'s early return (`Main.cs:60490-60493`):
     // `if (netMode == 1 || (netMode != 2 && gameMenu)) return;` — the
     // `windSpeedCurrent` drift (`:60470-60489`) runs first for every role;
@@ -315,80 +317,87 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         wind,
         ..
     } = app;
+    let mut weather_repushes = 0u32;
     world_tick_step.tick(dt, |_| {
         rain.set_freeze_rain(app.creative_powers.freeze_rain());
-        // (1) `Main.cs:58739`: `currentDayRateIteration == 0` — thunder once.
-        // M6-AUDIO-1: the strike returns its cue and position
-        // (`Main.cs:58752-58761`), played here against the current listener.
-        // S1-E-25: the case-43 re-roll loop reads the engine's live thunder
-        // instances (`LegacySoundPlayer.cs:456-464`), and the pick replaces
-        // the slot's instance (`:466-476`'s Stop() + CreateInstance).
-        // a17-rain-02-1: the C# reaches `UpdateWeather` ONLY through
-        // `for (int i = 0; i < dayRate; i++) UpdateWeather(gameTime, i);`
-        // (`Main.cs:17503-17506`), so a frozen `Main.dayRate`
-        // (`UpdateTimeRate`, `Main.cs:6498-6502`) never runs the
-        // `currentDayRateIteration == 0` arm at all — the delay countdown,
-        // the flash rise/decay and `NewLightning` all freeze. `day_rate > 0`
-        // is the loop's own entry condition.
-        // `Main.cs:60373`: `if (netMode != 2 && currentDayRateIteration == 0)`
-        // — a host (`netMode == 2`) never runs the delay/flash/NewLightning
-        // chain (the wind drift and walk below still do).
-        if thunder_chain_runs(is_host, day_rate) {
-            if let Some(strike) = rain.thunder_step_gated(
-                weather,
-                &|slot| app.audio.thunder_playing(slot),
-                // B8 — `LegacySoundPlayer.PlaySound`'s audibility prologue
-                // (`:369-436`): a muted or out-of-range case-43 play draws no
-                // slot/pitch (`sound::play_sound` is the same math).
-                &|x, y| {
-                    let listener = crate::sound::Listener {
-                        camera_center: (app.camera.x, app.camera.y),
-                        sound_volume: app.settings.sound_volume,
-                        ambient_volume: app.settings.ambient_volume,
-                        // `FocusHelper.cs:109`: `QuietAmbientSounds => !IsSelectedApplication`.
-                        quiet_ambient_sounds: !app.window_focused,
-                        game_menu: app.menu.is_some() || app.front.is_some(),
-                        generating_or_loading: false,
-                        server: matches!(app.net, crate::app::NetRole::Host(_)),
-                    };
-                    crate::sound::play_sound(43, x, y, listener, 1.0).is_some()
-                },
-            ) {
-                app.audio
-                    .play_thunder(strike.slot, strike.cue, strike.x, strike.y, strike.pitch);
-            }
-        }
-        // W4-c39: `Main.cs:58856-58859` — the lantern night freezes the
-        // wind walk on its own flag (the drift towards the target still
-        // runs inside `update_rain`). The C# reads `LanternsUp` live per
-        // iteration; the port snapshots it once per tick (the flag only
-        // flips at the boundaries/UpdateTime, never mid-loop).
-        let lanterns_up = crate::world_events::lanterns_up(&app.world_events);
-        // (2) `Main.cs:17228-17231` + `:58830-58950`: the wind walk, once per
-        // dayRate iteration, with the real `Main.maxRaining` (`:58832`). The
-        // lantern-night gate (`Main.cs:58856-58859`) rides INSIDE `update_rain`
-        // after its unconditional drift, exactly as the C#; do not guard the
-        // call here or `windSpeedCurrent` stops easing towards the target.
-        let max_raining = rain.max_raining();
-        // (1b) `Main.cs:17226`: `updateCloudLayer` — the overcast state machine
-        // runs ONCE per tick, before the dayRate loop, on the bare `Main.rand`
-        // stand-in (outside every SwapRandom block). W4-g69.
+        // (1b) `Main.cs:17501`: `updateCloudLayer` — the overcast state machine
+        // runs ONCE per tick, BEFORE the dayRate loop / `UpdateWeather`, on the
+        // bare `Main.rand` stream (outside every SwapRandom block). W4-g69.
         // `Main.cs:17499-17502`: the call is `if (netMode != 1)`; the body
         // repeats the gate (`:13445-13448`: `netMode == 1 || (netMode == 0 &&
-        // gameMenu)`) — together `weather_tail_ok`. The `game_menu` argument
-        // carries the C# `netMode == 0 && gameMenu` arm only (a host ignores
-        // the menu).
+        // gameMenu)`) — together `weather_tail_ok`. The real `netMode` is
+        // passed so the host's three `NetMessage.SendData(7)` re-pushes
+        // (`:13465-13468`/`:13487-13498`) are counted.
         if weather_tail_ok {
-            app.cloud_field.update_cloud_layer(
+            weather_repushes += app.cloud_field.update_cloud_layer_with_net_mode(
                 app.rngs.global(),
                 rain.raw_alpha(),
                 day_rate,
                 rain.is_raining(),
                 wind.storming,
-                game_menu && !is_host,
+                net_mode,
+                game_menu,
             );
         }
-        for _ in 0..day_rate {
+        // W4-c39: `Main.cs:60496-60499` — the lantern night freezes the
+        // wind walk on its own flag (the drift towards the target still
+        // runs inside `update_rain`). The C# reads `LanternsUp` live per
+        // iteration; the port snapshots it once per tick (the flag only
+        // flips at the boundaries/UpdateTime, never mid-loop).
+        let lanterns_up = crate::world_events::lanterns_up(&app.world_events);
+        // (2) `Main.cs:17503-17506` + `:60470-60591`: the `UpdateWeather`
+        // dayRate walk — the wind walk runs once per dayRate iteration, with
+        // the real `Main.maxRaining` (`:60472`). The lantern-night gate
+        // (`Main.cs:60496-60499`) rides INSIDE `update_rain` after its
+        // unconditional drift, exactly as the C#; do not guard the call here
+        // or `windSpeedCurrent` stops easing towards the target.
+        let max_raining = rain.max_raining();
+        for iteration in 0..day_rate {
+            // (1) `Main.cs:60373`: `currentDayRateIteration == 0` — the
+            // thunder chain is the FIRST arm of `UpdateWeather`, AFTER
+            // `updateCloudLayer` (`Main.cs:17499-17506`), drawing on the same
+            // bare `Main.rand` stream (`app.rngs.global()`).
+            // M6-AUDIO-1: the strike returns its cue and position
+            // (`Main.cs:60381-60396`), played here against the current listener.
+            // S1-E-25: the case-43 re-roll loop reads the engine's live thunder
+            // instances (`LegacySoundPlayer.cs:456-464`), and the pick replaces
+            // the slot's instance (`:466-476`'s Stop() + CreateInstance).
+            // a17-rain-02-1: the C# reaches `UpdateWeather` ONLY through
+            // `for (int i = 0; i < dayRate; i++) UpdateWeather(gameTime, i);`
+            // (`Main.cs:17503-17506`), so a frozen `Main.dayRate`
+            // (`UpdateTimeRate`, `Main.cs:6498-6502`) never runs the
+            // `currentDayRateIteration == 0` arm at all — the delay countdown,
+            // the flash rise/decay and `NewLightning` all freeze. `day_rate > 0`
+            // is the loop's own entry condition.
+            // `Main.cs:60373`: `if (netMode != 2 && currentDayRateIteration == 0)`
+            // — a host (`netMode == 2`) never runs the delay/flash/NewLightning
+            // chain (the wind drift and walk below still do).
+            if iteration == 0 && thunder_chain_runs(is_host, day_rate) {
+                if let Some(strike) = rain.thunder_step_gated(
+                    weather,
+                    &|slot| app.audio.thunder_playing(slot),
+                    // B8 — `LegacySoundPlayer.PlaySound`'s audibility prologue
+                    // (`:369-436`): a muted or out-of-range case-43 play draws no
+                    // slot/pitch (`sound::play_sound` is the same math).
+                    &|x, y| {
+                        let listener = crate::sound::Listener {
+                            camera_center: (app.camera.x, app.camera.y),
+                            sound_volume: app.settings.sound_volume,
+                            ambient_volume: app.settings.ambient_volume,
+                            // `FocusHelper.cs:109`: `QuietAmbientSounds => !IsSelectedApplication`.
+                            quiet_ambient_sounds: !app.window_focused,
+                            game_menu: app.menu.is_some() || app.front.is_some(),
+                            generating_or_loading: false,
+                            server: matches!(app.net, crate::app::NetRole::Host(_)),
+                        };
+                        crate::sound::play_sound(43, x, y, listener, 1.0).is_some()
+                    },
+                    app.rngs.global(),
+                ) {
+                    app.audio
+                        .play_thunder(strike.slot, strike.cue, strike.x, strike.y, strike.pitch);
+                }
+            }
             if weather_tail_ok {
                 wind.update_rain(max_raining);
             } else {
@@ -401,18 +410,20 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                 wind.update_rain(max_raining);
                 wind.frozen = frozen;
             }
-            // (2b) `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60672`)
+            // (2b) `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60676`)
             // rides the same per-iteration walk, right after the wind part —
             // behind the `:60490` early return, and the lantern-night `return`
             // (`Main.cs:60496-60499`) aborts the whole call before it, so skip
             // the tail whenever the lanterns are up and the wind is not
             // creative-frozen (`Wind::update_rain`'s two early-outs, in C#
-            // order). W4-c1330.
+            // order). W4-c1330. The host's two `NetMessage.SendData(7)`
+            // re-pushes (`:60642-60645`/`:60673-60676`) are counted.
             if weather_tail_ok && (wind.frozen || !lanterns_up) {
-                app.cloud_field.update_num_clouds(
+                weather_repushes += app.cloud_field.update_num_clouds_with_net_mode(
                     app.rngs.global(),
                     rain.raw_alpha(),
                     rain.cloud_bg(),
+                    net_mode,
                 );
             }
         }
@@ -493,6 +504,13 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
         }
     });
     world_tick_step.cap_backlog();
+    // Host `NetMessage.SendData(7)` re-pushes raised by the tick's cloud
+    // transitions (`updateCloudLayer` `:13465-13468`/`:13487-13498`, the
+    // `UpdateWeather` cloud tail `:60642-60645`/`:60673-60676`), emitted
+    // after the field borrows end (`App::net_world_repush` is host-only).
+    for _ in 0..weather_repushes {
+        app.net_world_repush();
+    }
 }
 
 /// The `Main.UpdateTime` half of `update_world_tick` (F-06b/F-07): the
@@ -2461,7 +2479,7 @@ mod tests {
 
     #[test]
     fn test_DW_2_2_tick_feeds_the_player_scan() {
-        // `Main.cs:64894-64909` through the tick: the port's one player's
+        // `Main.cs:66734-66745` through the tick: the port's one player's
         // `max_hp` is the `statLifeMax >= 120` scan. With a 100-HP player the
         // start rolls are gated off even on a fire-seeded stream; at 120 the
         // same seed starts the rain.
@@ -2474,6 +2492,10 @@ mod tests {
         app.world.fast_forward_to_dawn = true; // day_rate 60 → num2 = 1440
         app.world.world_surface = 200.0; // `isThereAWorldSurface`
         app.rain = Rain::with_forced(fire as u64, None, false);
+        // The start arm draws from the app-owned `UpdateTime` stream, not
+        // Rain's private splitmix: seed the named stream so a missing
+        // 120-life gate would fire the ×5.75 roll on this first tick.
+        *app.rngs.stream(crate::app::RngKey::UpdateTime) = UnifiedRandom::new(fire);
         let mut player = crate::player::Player::spawn(&app.world);
         player.max_hp = 100; // below the `statLifeMax >= 120` gate
         app.player = Some(player);

@@ -2018,7 +2018,7 @@ pub(crate) fn pass_granite(
             }
         }
         attempts += 1;
-        // `GraniteBiome.CanPlace` (`GraniteBiome.cs:64-...`): the shared
+        // `GraniteBiome.CanPlace` (`GraniteBiome.cs:64-71`): the shared
         // BiomeTileCheck, then the inactive origin.
         let in_cave = !world.tile(x, y).is_some_and(|t| t.active());
         if flag && !biome_tile_check(world, x, y) && in_cave {
@@ -2038,12 +2038,12 @@ pub(crate) fn pass_granite(
     }
 }
 
-/// `GraniteBiome.Place` (`GraniteBiome.cs:62-77`): the 200x200 magma map, the
+/// `GraniteBiome.Place` (`GraniteBiome.cs:73-88`): the 200x200 magma map, the
 /// pressure simulation, the granite placement, the cleanup and the
 /// decorations. The magma map's first index is the world X and the second
 /// the world Y (`BuildMagmaMap`'s `i2 = i + tileOrigin.X`).
 fn granite_place(world: &mut World, origin_x: i32, origin_y: i32, lava_line: i32) -> bool {
-    // `:64-67` — Place re-checks ONLY the origin's active bit (the
+    // `:75-78` — Place re-checks ONLY the origin's active bit (the
     // `BiomeTileCheck` ran once at collection time in `CanPlace`; a chamber
     // painted by an earlier placement does not veto a later one).
     if world.tile(origin_x, origin_y).is_some_and(|t| t.active()) {
@@ -2051,7 +2051,7 @@ fn granite_place(world: &mut World, origin_x: i32, origin_y: i32, lava_line: i32
     }
     // The origin is offset by half the map (`Place`'s centring).
     let (ox, oy) = (origin_x - 100, origin_y - 100);
-    // `BuildMagmaMap` (`GraniteBiome.cs:79-93`): resistance 1 for non-solid,
+    // `BuildMagmaMap` (`GraniteBiome.cs:90-104`): resistance 1 for non-solid,
     // 4 for solid — `WorldGen.SolidTile`, so half-bricks/slopes read
     // non-solid and a null tile reads solid.
     let side = 200usize;
@@ -2065,7 +2065,7 @@ fn granite_place(world: &mut World, origin_x: i32, origin_y: i32, lava_line: i32
     let mut target = source.clone();
     let vecs = normalised_vectors();
     // The active box starts 0x0 at the centre and grows (`SimulatePressure`,
-    // `GraniteBiome.cs:95-169`). The C# outer loop is the FIRST index (world
+    // `GraniteBiome.cs:106-190`). The C# outer loop is the FIRST index (world
     // X, `j`), the inner the second (world Y, `k`) — the mid-iteration box
     // growth reads the same order.
     let (mut mx0, mut mx1, mut my0, mut my1) = (side / 2, side / 2, side / 2, side / 2);
@@ -2116,8 +2116,8 @@ fn granite_place(world: &mut World, origin_x: i32, origin_y: i32, lava_line: i32
                 sum /= 8.0;
                 if sum > cell.resistance {
                     let gradient = (grad_x * grad_x + grad_y * grad_y).sqrt() / 8.0;
-                    // `:157` — num9 = Max(0, ...) BEFORE the resistance
-                    // decay reads it (`:158`).
+                    // `:177` — num9 = Max(0, ...) BEFORE the resistance
+                    // decay reads it (`:178`).
                     let flow = ((sum - gradient - cell.pressure).max(0.0)
                         + gradient
                         + cell.pressure * 0.875
@@ -2177,7 +2177,7 @@ impl MagmaCell {
     }
 }
 
-/// The static 8-direction normalisation (`GraniteBiome.cs:332-347`).
+/// The static 8-direction normalisation (`GraniteBiome.cs:51-62`).
 fn normalised_vectors() -> Vec<(f64, f64)> {
     let mut v = Vec::with_capacity(9);
     for (x, y) in [
@@ -2197,7 +2197,7 @@ fn normalised_vectors() -> Vec<(f64, f64)> {
     v
 }
 
-/// `GraniteBiome.ShouldUseLava` (`GraniteBiome.cs:171-196`): the chamber
+/// `GraniteBiome.ShouldUseLava` (`GraniteBiome.cs:192-217`): the chamber
 /// centre within 30 of `GenVars.lavaLine`, and no snow/ice (147/161-163) or
 /// ice-furniture 200 in the 100x100 scan around it.
 fn granite_should_use_lava(world: &World, ox: i32, oy: i32, lava_line: i32) -> bool {
@@ -2221,12 +2221,12 @@ fn granite_should_use_lava(world: &World, ox: i32, oy: i32, lava_line: i32) -> b
     true
 }
 
-/// `WorldGen.InWorld` (`WorldGen.cs:9688-9695`) with the fluff margin.
+/// `WorldGen.InWorld` (`WorldGen.cs:9640-9647`) with the fluff margin.
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
-/// `GraniteBiome.PlaceGranite` (`GraniteBiome.cs:198-245`): the sine-gated
+/// `GraniteBiome.PlaceGranite` (`GraniteBiome.cs:219-268`): the sine-gated
 /// placement, the ore preservation (`ResetToType` both arms — the ore arm
 /// keeps the kind but still resets the tile and repaints the wall), the
 /// resistance-0 clear arm and the lava retype.
@@ -2238,7 +2238,7 @@ fn granite_place_tiles(
     area: (usize, usize, usize, usize),
     lava_line: i32,
 ) {
-    // `:200-207` — the drunk world swaps granite for marble.
+    // `:224-228` — the drunk world swaps granite for marble.
     let use_lava = granite_should_use_lava(world, ox, oy, lava_line);
     let (kind, wall) = if world.seeds.contains(crate::seeds::SeedFlags::DRUNK) {
         (TILE_MARBLE, WALL_MARBLE)
@@ -2258,7 +2258,7 @@ fn granite_place_tiles(
             if !cell.active {
                 continue;
             }
-            // `:222` — the sine gate; the sqrt argument is clamped at 0, so
+            // `:243-245` — the sine gate; the sqrt argument is clamped at 0, so
             // a zero excess gives 0.5/0 = +Infinity (the C# double divide),
             // which drives the gate to -Infinity and the pressure term wins.
             let pressure = (cell.pressure - cell.resistance).max(0.0).sqrt();
@@ -2272,13 +2272,13 @@ fn granite_place_tiles(
                     t.wall = wall;
                 }
             } else if cell.resistance < 0.01 {
-                // `:234-238` — the fully-flowed cell clears to air.
+                // `:257-261` — the fully-flowed cell clears to air.
                 clear_tile_keep(world, x, y);
                 if let Some(t) = world.tile_mut(x, y) {
                     t.wall = wall;
                 }
             }
-            // `:239-242` — the lava retype: `(liquid > 0) & flag`.
+            // `:262-265` — the lava retype: `(liquid > 0) & flag`.
             if let Some(t) = world.tile_mut(x, y) {
                 if t.liquid > 0 && use_lava {
                     t.set_liquid_kind(LiquidKind::Lava);
@@ -2288,7 +2288,7 @@ fn granite_place_tiles(
     }
 }
 
-/// `GraniteBiome.CleanupTiles` (`GraniteBiome.cs:247-294`): solid cells with
+/// `GraniteBiome.CleanupTiles` (`GraniteBiome.cs:270-317`): solid cells with
 /// fewer than 3 solid neighbours in the 3x3 are cleared (the wall painted
 /// after). The census is `WorldGen.SolidTile`, not the active bit.
 fn granite_cleanup(
@@ -2338,7 +2338,7 @@ fn granite_cleanup(
     }
 }
 
-/// `GraniteBiome.PlaceDecorations` (`GraniteBiome.cs:296-330`): the
+/// `GraniteBiome.PlaceDecorations` (`GraniteBiome.cs:319-353`): the
 /// world-seed-keyed `FastRandom` stalactite pass — `WithModifier(65440)`
 /// once per chamber, then a per-cell `WithModifier(x, y)` copy: `Next(8)`
 /// gates the active-cell stalactite pair (below first, then above — each
@@ -2363,7 +2363,7 @@ fn granite_decorations(
             if !in_world(world, x, y, 10) || !cell.active {
                 continue;
             }
-            // `WorldUtils.TileFrame`/`SquareWallFrame` (`:310-311`) ride the
+            // `WorldUtils.TileFrame`/`SquareWallFrame` (`:333-334`) ride the
             // deferred framing seam (ANALYSIS).
             let mut fast2 = fast.with_modifier(x, y);
             if fast2.next(8) == 0 && world.tile(x, y).is_some_and(|t| t.active()) {
@@ -3780,7 +3780,7 @@ mod tests {
         assert_eq!(run(Some(TILE_STONE), true, true, true), (0, false));
     }
 
-    /// `GraniteBiome.ShouldUseLava` (`GraniteBiome.cs:171-196`): the
+    /// `GraniteBiome.ShouldUseLava` (`GraniteBiome.cs:192-217`): the
     /// lava-line gate (`tileOrigin.Y + 100 <= lavaLine - 30` refuses) and
     /// the ice-family veto inside the 100x100 scan.
     #[test]
@@ -3791,7 +3791,7 @@ mod tests {
         assert!(granite_should_use_lava(&w, 100, 100, 229));
         // lavaLine 230 → `200 <= 200` → refused before any scan.
         assert!(!granite_should_use_lava(&w, 100, 100, 230));
-        // The veto kinds 147/161/162/163/200 (`:188`), at the scan's far
+        // The veto kinds 147/161/162/163/200 (`:209-212`), at the scan's far
         // corner (centre + 49, + 49).
         for kind in [147u16, 161, 162, 163, 200] {
             let mut v = w.clone();
@@ -3810,7 +3810,7 @@ mod tests {
         assert!(granite_should_use_lava(&w, 100, 100, 229));
     }
 
-    /// `GraniteBiome.CleanupTiles` (`GraniteBiome.cs:247-294`): the census
+    /// `GraniteBiome.CleanupTiles` (`GraniteBiome.cs:270-317`): the census
     /// is `SolidTile` (half-bricks/slopes do not count), the lone solid
     /// clears to air with the granite wall painted after, and the drunk
     /// world paints 178.
@@ -3824,7 +3824,7 @@ mod tests {
         let i = w.index(10, 10);
         w.tiles[i].kind = TILE_GRANITE;
         w.tiles[i].flags |= FLAG_ACTIVE;
-        // A half-brick neighbour: active but NOT SolidTile (`:274`).
+        // A half-brick neighbour: active but NOT SolidTile (`:297`).
         let j = w.index(11, 10);
         w.tiles[j].kind = TILE_STONE;
         w.tiles[j].flags |= FLAG_ACTIVE | FLAG_HALF_BRICK;
@@ -3853,7 +3853,7 @@ mod tests {
     }
 
     /// `GraniteBiome.PlaceDecorations`' FastRandom ledger
-    /// (`GraniteBiome.cs:296-330`): over an all-air world every active map
+    /// (`GraniteBiome.cs:319-353`): over an all-air world every active map
     /// cell spends `Next(8)` then (the active-bit gate fails → no stalactite
     /// draws) the unconditional `Next(2)`. The per-cell stream is
     /// `FastRandom(worldSeed).WithModifier(65440).WithModifier(x, y)` —
@@ -4044,5 +4044,18 @@ mod tests {
             .insert(crate::seeds::MicroSeedFlags::DUAL_DUNGEONS);
         assert_eq!(halve_for_dual_dungeons(&world, 7), 3);
         assert_eq!(halve_for_dual_dungeons(&world, 1), 0);
+    }
+
+    /// c30017: the centre-band re-roll compares in f64 (`WorldGen.cs:12873`,
+    /// `:12958`); on a 6400-wide world `0.55 * 6400` is `3520.0000000000005`
+    /// in f64, so x == 3520 rerolls while the exact lower bound 2880 and 3521
+    /// do not.
+    #[test]
+    fn c30017_centre_band_reroll_compares_in_f64() {
+        assert!(in_centre_band(3520, 6400), "3520 < 3520.0000000000005");
+        assert!(!in_centre_band(2880, 6400), "2880 is not > 0.45 * 6400 == 2880.0");
+        assert!(!in_centre_band(3521, 6400));
+        assert!(in_centre_band(2881, 6400));
+        assert!(!in_centre_band(BEACH_DISTANCE, 6400));
     }
 }

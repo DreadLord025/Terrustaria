@@ -2026,7 +2026,7 @@ pub(crate) fn wheel_sparks(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wheel_sparks_with(
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut u64,
+    rng: &mut tr_core::UnifiedRandom,
     position: Vec2,
     width: i32,
     height: i32,
@@ -2114,7 +2114,7 @@ pub(crate) fn rolling_wheel_sparks(
 pub(crate) fn rolling_wheel_sparks_with(
     sounds: &mut Vec<CartCue>,
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut u64,
+    rng: &mut tr_core::UnifiedRandom,
     position: Vec2,
     width: i32,
     height: i32,
@@ -4543,53 +4543,48 @@ mod tests {
         }
     }
 
-    /// A counting `DustRng` over the splitmix state — DW-2.5's probe: the
-    /// `SplitmixRand` semantics with a draw counter.
+    /// A counting `DustRng` over `tr_core::UnifiedRandom` — DW-2.5's probe:
+    /// the C# `DustRng` seam with a draw counter (one `InternalSample` draw per
+    /// `next_*` call).
     struct CountingRand {
-        state: u64,
+        rng: tr_core::UnifiedRandom,
         draws: u32,
-    }
-
-    impl CountingRand {
-        fn sample(&mut self) -> f64 {
-            self.draws += 1;
-            (crate::app::next_rand(&mut self.state) >> 11) as f64 / (1u64 << 53) as f64
-        }
     }
 
     impl tr_core::particles::DustRng for CountingRand {
         fn next_max(&mut self, max: i32) -> i32 {
-            (self.sample() * max as f64) as i32
+            self.draws += 1;
+            self.rng.next_max(max)
         }
         fn next_range(&mut self, min: i32, max: i32) -> i32 {
-            (self.sample() * (max - min) as f64) as i32 + min
+            self.draws += 1;
+            self.rng.next_range(min, max)
         }
         fn next_float(&mut self) -> f32 {
-            self.sample() as f32
+            self.draws += 1;
+            self.rng.next_float()
         }
     }
 
-    /// A stream state whose first splitmix draw samples ≥ `floor` — the
-    /// refuse-band probe (any draw of `Next(4)` with sample ≥ 0.25 refuses).
-    fn state_with_first_sample_at_least(floor: f64) -> u64 {
-        for s in 1u64.. {
-            let mut st = s;
-            let sample = (crate::app::next_rand(&mut st) >> 11) as f64 / (1u64 << 53) as f64;
-            if sample >= floor {
-                return s;
+    /// A `UnifiedRandom` seed whose first `Next(4)` refuses the 0.9 pressure
+    /// band (`!= 0`) — the refuse-band probe (`Dust.cs:114-152`).
+    fn seed_with_first_next4_refused() -> tr_core::UnifiedRandom {
+        for s in 1i32.. {
+            let mut r = tr_core::UnifiedRandom::new(s);
+            if r.next_max(4) != 0 {
+                return tr_core::UnifiedRandom::new(s);
             }
         }
         unreachable!()
     }
 
-    /// A stream state whose first splitmix draw samples < `ceiling` — the
-    /// pass-band probe (`Next(4)` with sample < 0.25 rolls 0).
-    fn state_with_first_sample_below(ceiling: f64) -> u64 {
-        for s in 1u64.. {
-            let mut st = s;
-            let sample = (crate::app::next_rand(&mut st) >> 11) as f64 / (1u64 << 53) as f64;
-            if sample < ceiling {
-                return s;
+    /// A `UnifiedRandom` seed whose first `Next(4)` passes the 0.9 pressure
+    /// band (`== 0`, sample < 0.25) — the pass-band probe.
+    fn seed_with_first_next4_passed() -> tr_core::UnifiedRandom {
+        for s in 1i32.. {
+            let mut r = tr_core::UnifiedRandom::new(s);
+            if r.next_max(4) == 0 {
+                return tr_core::UnifiedRandom::new(s);
             }
         }
         unreachable!()
@@ -4618,16 +4613,10 @@ mod tests {
         // last 100.
         let mut pool = tr_core::particles::DustPool::new();
         let mut queue = Vec::new();
-        let mut rng = 11u64;
+        let mut rng = tr_core::UnifiedRandom::new(11);
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 600, 0.0, SparkVariant::Sparks);
         for s in &queue {
-            spawn_spark(
-                &mut pool,
-                &mut crate::app::SplitmixRand(&mut rng),
-                &ctx,
-                &world,
-                *s,
-            );
+            spawn_spark(&mut pool, &mut rng, &ctx, &world, *s);
         }
         assert_eq!(live_type(&pool, 213), 600, "the 500 cap is gone");
         // Pressure governs: past the 0.9 band (slots 0..=5400 active) a
@@ -4636,9 +4625,8 @@ mod tests {
         for i in 0..=5400 {
             pool.slot_mut(i).active = true;
         }
-        let refuse_state = state_with_first_sample_at_least(0.25);
         let mut counting = CountingRand {
-            state: refuse_state,
+            rng: seed_with_first_next4_refused(),
             draws: 0,
         };
         spawn_spark(
@@ -4678,19 +4666,18 @@ mod tests {
         // Bands inactive: 6 + 5 = 11 draws, no band roll.
         let mut pool = tr_core::particles::DustPool::new();
         let mut counting = CountingRand {
-            state: 42,
+            rng: tr_core::UnifiedRandom::new(42),
             draws: 0,
         };
         spawn_spark(&mut pool, &mut counting, &ctx, &world, spawn);
         assert_eq!(counting.draws, 11, "pool 6 + delegate 5, bands inactive");
         // A crossed 0.9 band that accepts: the one `Next(4)` roll added.
-        let pass_state = state_with_first_sample_below(0.25);
         let mut pool = tr_core::particles::DustPool::new();
         for i in 0..=5400 {
             pool.slot_mut(i).active = true;
         }
         let mut counting = CountingRand {
-            state: pass_state,
+            rng: seed_with_first_next4_passed(),
             draws: 0,
         };
         spawn_spark(&mut pool, &mut counting, &ctx, &world, spawn);
@@ -4700,13 +4687,12 @@ mod tests {
         );
         // A crossed 0.9 band that refuses: one band roll + the delegate's 5,
         // and no live slot.
-        let refuse_state = state_with_first_sample_at_least(0.25);
         let mut pool = tr_core::particles::DustPool::new();
         for i in 0..=5400 {
             pool.slot_mut(i).active = true;
         }
         let mut counting = CountingRand {
-            state: refuse_state,
+            rng: seed_with_first_next4_refused(),
             draws: 0,
         };
         spawn_spark(&mut pool, &mut counting, &ctx, &world, spawn);
@@ -4722,10 +4708,9 @@ mod tests {
     fn threshold_rolls_follow_the_c_sharp_counts() {
         let max = 13.0f32;
         // Above 0.66·max: all three gates pass → 3 sparks.
-        let seed = seed_with_spark_count(10.4, 3);
+        let mut rng = seed_with_spark_count(10.4, 3);
         let mut sparks = Vec::new();
         let mut sounds = Vec::new();
-        let mut rng = seed;
         rolling_wheel_sparks(
             &mut sounds,
             &mut sparks,
@@ -4751,7 +4736,7 @@ mod tests {
         // three gate rolls (the twin check).
         let seed = seed_with_spark_count(10.4, 0);
         let mut sparks = Vec::new();
-        let mut rng = seed;
+        let mut rng = seed.clone();
         rolling_wheel_sparks(
             &mut Vec::new(),
             &mut sparks,
@@ -4767,9 +4752,9 @@ mod tests {
         assert!(sparks.is_empty());
         let mut twin = seed;
         for _ in 0..3 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
-        assert_eq!(rng, twin, "three failed gates = three rolls");
+        assert_eq!(rng, twin, "three failed gates = three draws");
         // The middle band: both 2-in-3 gates pass → 2 sparks; both fail → 0
         // (exactly the two gate rolls).
         let seed = seed_with_spark_count(6.5, 2);
@@ -4790,7 +4775,7 @@ mod tests {
         assert_eq!(sparks.len(), 2);
         let seed = seed_with_spark_count(6.5, 0);
         let mut sparks = Vec::new();
-        let mut rng = seed;
+        let mut rng = seed.clone();
         rolling_wheel_sparks(
             &mut Vec::new(),
             &mut sparks,
@@ -4806,12 +4791,12 @@ mod tests {
         assert!(sparks.is_empty());
         let mut twin = seed;
         for _ in 0..2 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
-        assert_eq!(rng, twin, "two failed gates = two rolls");
+        assert_eq!(rng, twin, "two failed gates = two draws");
         // Below 0.33·max: the guaranteed single spark.
         let mut sparks = Vec::new();
-        let mut rng = 12345u64;
+        let mut rng = tr_core::UnifiedRandom::new(12345);
         rolling_wheel_sparks(
             &mut Vec::new(),
             &mut sparks,
@@ -4825,13 +4810,13 @@ mod tests {
             SparkVariant::Sparks,
         );
         assert_eq!(sparks.len(), 1);
-        let mut twin = 12345u64;
+        let mut twin = tr_core::UnifiedRandom::new(12345);
         for _ in 0..14 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
         assert_eq!(
             rng, twin,
-            "one 213 spark = 14 inline rolls: side + 2 speeds + 6 NewDust + 5 Sparks (Player.cs:19988 → Minecart.cs:1644 → DelegateMethods.cs:226-242)"
+            "one 213 spark = 14 inline draws: side + 2 speeds + 6 NewDust + 5 Sparks (Player.cs:19988 → Minecart.cs:1644 → DelegateMethods.cs:226-242)"
         );
     }
 
@@ -4851,7 +4836,7 @@ mod tests {
             // low / mid / high density tiers
             let mut sounds = Vec::new();
             let mut sparks = Vec::new();
-            let mut rng = 999u64;
+            let mut rng = tr_core::UnifiedRandom::new(999);
             rolling_wheel_sparks(
                 &mut sounds,
                 &mut sparks,
@@ -4910,7 +4895,7 @@ mod tests {
         let vx33 = 13.0f32 * 0.33f32;
         assert!((vx33 as f64) <= (13.0f64) * 0.33, "the boundary fact");
         let mut sparks = Vec::new();
-        let mut rng = 777u64;
+        let mut rng = tr_core::UnifiedRandom::new(777);
         rolling_wheel_sparks(
             &mut Vec::new(),
             &mut sparks,
@@ -4939,7 +4924,7 @@ mod tests {
         // hi branch, 2 of the 3 gates pass → 2 sparks.
         let seed = seed_with_spark_count(10.4, 2);
         let mut sparks = Vec::new();
-        let mut rng = seed;
+        let mut rng = seed.clone();
         rolling_wheel_sparks(
             &mut Vec::new(),
             &mut sparks,
@@ -4954,23 +4939,23 @@ mod tests {
         );
         assert_eq!(sparks.len(), 2);
         // Replay the C# gate positions: each accepted gate is followed by its
-        // 14 inline body rolls before the next gate roll.
+        // 14 inline body draws before the next gate draw.
         let mut twin = seed;
         let mut passed = 0;
         for _ in 0..3 {
-            if (crate::app::next_rand(&mut twin) % 2) == 0 {
+            if twin.next_max(2) == 0 {
                 passed += 1;
                 for _ in 0..14 {
-                    crate::app::next_rand(&mut twin);
+                    twin.next();
                 }
             }
         }
         assert_eq!(passed, 2, "2 accepted gates at the post-body positions");
-        assert_eq!(rng, twin, "3 gate rolls + 2 × 14 inline body rolls");
-        // hi branch, all gates fail → the 3 rolls only.
+        assert_eq!(rng, twin, "3 gate draws + 2 × 14 inline body draws");
+        // hi branch, all gates fail → the 3 draws only.
         let seed = seed_with_spark_count(10.4, 0);
         let mut sparks = Vec::new();
-        let mut rng = seed;
+        let mut rng = seed.clone();
         rolling_wheel_sparks(
             &mut Vec::new(),
             &mut sparks,
@@ -4986,9 +4971,9 @@ mod tests {
         assert!(sparks.is_empty());
         let mut twin = seed;
         for _ in 0..3 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
-        assert_eq!(rng, twin, "3 failed gates = 3 rolls");
+        assert_eq!(rng, twin, "3 failed gates = 3 draws");
     }
 
     /// c0781 — the inline-recorded body ([`SparkBodyRolls`]) replays the exact
@@ -5000,41 +4985,29 @@ mod tests {
     fn c0781_inline_body_rolls_replay_the_drain_draws() {
         let world = World::new("spark".into(), 8, 8);
         let ctx = spark_ctx();
-        let seed = 12345u64;
-        let mut rng = seed;
+        let seed = tr_core::UnifiedRandom::new(12345);
+        let mut rng = seed.clone();
         let mut queue = Vec::new();
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.25, SparkVariant::Sparks);
         assert_eq!(queue.len(), 1);
         assert!(queue[0].body_rolls.is_some(), "wheel_sparks records the body inline");
-        let mut twin = seed;
+        let mut twin = seed.clone();
         for _ in 0..14 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
-        assert_eq!(rng, twin, "14 inline rolls for one Sparks spark");
+        assert_eq!(rng, twin, "14 inline draws for one Sparks spark");
         let mut pool_a = tr_core::particles::DustPool::new();
-        spawn_spark(
-            &mut pool_a,
-            &mut crate::app::SplitmixRand(&mut rng),
-            &ctx,
-            &world,
-            queue[0],
-        );
+        spawn_spark(&mut pool_a, &mut rng, &ctx, &world, queue[0]);
         // Direct drain path: the same request with body_rolls None draws the
-        // 11 body rolls from the stream position after the 3 request rolls.
+        // 11 body draws from the stream position after the 3 request draws.
         let mut rng_b = seed;
         for _ in 0..3 {
-            crate::app::next_rand(&mut rng_b);
+            rng_b.next();
         }
         let mut direct = queue[0];
         direct.body_rolls = None;
         let mut pool_b = tr_core::particles::DustPool::new();
-        spawn_spark(
-            &mut pool_b,
-            &mut crate::app::SplitmixRand(&mut rng_b),
-            &ctx,
-            &world,
-            direct,
-        );
+        spawn_spark(&mut pool_b, &mut rng_b, &ctx, &world, direct);
         assert_eq!(pool_a.slot(0), pool_b.slot(0), "replayed dust equals the drain-time draw");
         assert_eq!(rng, rng_b, "both paths end at the same stream position");
         // Under pool pressure the replay passes the band without consuming a
@@ -5044,13 +5017,7 @@ mod tests {
         for i in 0..=5400 {
             pool_p.slot_mut(i).active = true;
         }
-        spawn_spark(
-            &mut pool_p,
-            &mut crate::app::SplitmixRand(&mut rng),
-            &ctx,
-            &world,
-            queue[0],
-        );
+        spawn_spark(&mut pool_p, &mut rng, &ctx, &world, queue[0]);
         let da = pool_a.slot(0);
         let dp = pool_p.slot(5401);
         assert!(dp.active && dp.dust_type == 213, "the band passed");
@@ -5093,9 +5060,9 @@ mod tests {
     #[test]
     fn the_spark_stream_replays_identically() {
         let max = 13.0f32;
-        for seed in [1u64, 0xDEAD_BEEF, u64::MAX] {
+        for seed in [1i32, 0xDEAD_BEEFu32 as i32, i32::MIN] {
             let mut a = Vec::new();
-            let mut ra = seed;
+            let mut ra = tr_core::UnifiedRandom::new(seed);
             rolling_wheel_sparks(
                 &mut Vec::new(),
                 &mut a,
@@ -5109,7 +5076,7 @@ mod tests {
                 SparkVariant::Sparks,
             );
             let mut b = Vec::new();
-            let mut rb = seed;
+            let mut rb = tr_core::UnifiedRandom::new(seed);
             rolling_wheel_sparks(
                 &mut Vec::new(),
                 &mut b,
@@ -5247,7 +5214,7 @@ mod tests {
         let world = World::new("spark".into(), 8, 8);
         let ctx = spark_ctx();
         let mut pool = tr_core::particles::DustPool::new();
-        let mut counting = CountingRand { state: 42, draws: 0 };
+        let mut counting = CountingRand { rng: tr_core::UnifiedRandom::new(42), draws: 0 };
         let idx = spawn_spark(
             &mut pool,
             &mut counting,
@@ -5290,7 +5257,7 @@ mod tests {
         let world = World::new("spark".into(), 8, 8);
         let ctx = spark_ctx();
         let mut pool = tr_core::particles::DustPool::new();
-        let mut counting = CountingRand { state: 42, draws: 0 };
+        let mut counting = CountingRand { rng: tr_core::UnifiedRandom::new(42), draws: 0 };
         let idx = spawn_spark(
             &mut pool,
             &mut counting,
@@ -5327,7 +5294,7 @@ mod tests {
         let world = World::new("spark".into(), 8, 8);
         let ctx = spark_ctx();
         let mut pool = tr_core::particles::DustPool::new();
-        let mut counting = CountingRand { state: 42, draws: 0 };
+        let mut counting = CountingRand { rng: tr_core::UnifiedRandom::new(42), draws: 0 };
         let idx = spawn_spark(
             &mut pool,
             &mut counting,

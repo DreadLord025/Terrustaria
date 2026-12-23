@@ -49,12 +49,19 @@ pub fn paint_wall(world: &mut World, x: i32, y: i32, color: u8) -> Option<u8> {
 /// Echo (2) coating bits, the scraper clear (0). The 0/2 arms re-frame
 /// through `SquareTileFrame(x, y, resetFrame: false)` (`:44153`/:44168) —
 /// exactly nine `TileFrame` calls (`WorldGen.cs:81694-81705`), so the port
-/// uses [`super::actuation_square_frame_3x3_legacy`] (the 3×3 cascade tail,
+/// uses [`super::actuation_square_frame_3x3`] (the 3×3 cascade tail,
 /// a18-ptx1-2; the radius-2 variant cleared paint on ring cells the C#
 /// never visits). The cascade's object drops are returned by the seam
 /// (a18-e4-1) but this paint caller has no drop sink (a18-ptx1-1: the app
-/// half owns item spawns).
-pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
+/// half owns item spawns). `rng` is the caller's ACTIVE `genRand` stream
+/// (`Main.rand`) the `SquareTileFrame` dispatch draws from.
+pub fn paint_coat_tile(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    id: u8,
+    rng: &mut crate::UnifiedRandom,
+) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
     };
@@ -69,7 +76,7 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
             let i = world.index(x, y);
             world.tiles[i].flags &= !FLAG_FULLBRIGHT;
             world.set_invisible_block(x, y, false);
-            let _ = super::actuation_square_frame_3x3_legacy(world, x, y);
+            let _ = super::actuation_square_frame_3x3(world, x, y, rng);
         }
         1 => {
             if t.fullbright_block() {
@@ -83,7 +90,7 @@ pub fn paint_coat_tile(world: &mut World, x: i32, y: i32, id: u8) -> bool {
                 return false;
             }
             world.set_invisible_block(x, y, true);
-            let _ = super::actuation_square_frame_3x3_legacy(world, x, y);
+            let _ = super::actuation_square_frame_3x3(world, x, y, rng);
         }
         _ => return false,
     }
@@ -213,21 +220,22 @@ mod tests {
         w.tiles[mi].frame_x = 99;
         w.tiles[mi].frame_y = 99;
 
-        assert!(paint_coat_tile(&mut w, 10, 19, 1));
+        let mut rng = crate::UnifiedRandom::new(0);
+        assert!(paint_coat_tile(&mut w, 10, 19, 1, &mut rng));
         assert!(w.tile(10, 19).unwrap().fullbright_block());
         assert_eq!(frame_of(&w, 11, 19), (99, 99), "Glow writes no frame");
         assert!(w.tile(9, 18).unwrap().active(), "Glow keeps the torch");
-        assert!(!paint_coat_tile(&mut w, 10, 19, 1), "already coated");
-        assert!(paint_coat_tile(&mut w, 10, 19, 2));
+        assert!(!paint_coat_tile(&mut w, 10, 19, 1, &mut rng), "already coated");
+        assert!(paint_coat_tile(&mut w, 10, 19, 2, &mut rng));
         assert!(w.invisible_block(10, 19));
         assert_ne!(frame_of(&w, 11, 19), (99, 99), "Echo re-frames the 3x3");
         assert!(!w.tile(9, 18).unwrap().active(), "Echo pops the torch");
-        assert!(!paint_coat_tile(&mut w, 10, 19, 2));
+        assert!(!paint_coat_tile(&mut w, 10, 19, 2, &mut rng));
         // Re-seed the markers for the scraper arm.
         block(&mut w, 9, 18, 4);
         w.tiles[mi].frame_x = 99;
         w.tiles[mi].frame_y = 99;
-        assert!(paint_coat_tile(&mut w, 10, 19, 0), "the scraper clears");
+        assert!(paint_coat_tile(&mut w, 10, 19, 0, &mut rng), "the scraper clears");
         assert!(!w.tile(10, 19).unwrap().fullbright_block());
         assert!(!w.invisible_block(10, 19));
         assert_ne!(frame_of(&w, 11, 19), (99, 99), "the scraper re-frames");
@@ -235,10 +243,10 @@ mod tests {
             !w.tile(9, 18).unwrap().active(),
             "the scraper pops the torch"
         );
-        assert!(!paint_coat_tile(&mut w, 10, 19, 0), "nothing left to clear");
-        assert!(!paint_coat_tile(&mut w, 10, 19, 3), "unknown id refuses");
+        assert!(!paint_coat_tile(&mut w, 10, 19, 0, &mut rng), "nothing left to clear");
+        assert!(!paint_coat_tile(&mut w, 10, 19, 3, &mut rng), "unknown id refuses");
         // `tile == null` (`WorldGen.cs:44139`) — the OOB guard.
-        assert!(!paint_coat_tile(&mut w, -1, 19, 1), "out of bounds refuses");
+        assert!(!paint_coat_tile(&mut w, -1, 19, 1, &mut rng), "out of bounds refuses");
     }
 
     /// The wall coating twin (`WorldGen.cs:44194-44217`). `SquareWallFrame`

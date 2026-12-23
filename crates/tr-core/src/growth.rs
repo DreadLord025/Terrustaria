@@ -1,26 +1,26 @@
-//! The world-growth ticks — `WorldGen.UpdateWorld` (`WorldGen.cs:71495-71632`),
-//! `GrowAlch` (`:45777-45890`) and the crystal-shard arm of `hardUpdateWorld`
-//! (`:69600-69640`).
+//! The world-growth ticks — `WorldGen.UpdateWorld` (`WorldGen.cs:72263-72396`),
+//! `GrowAlch` (`:46218`) and the crystal-shard arm of `hardUpdateWorld`
+//! (`:70367-70408`).
 //!
 //! Source map (line numbers into `decompiled/Terraria/`):
 //! - the rate (`GetWorldUpdateRate` `:72824-72832`): `min(dayRate, 24)`, 0
 //!   when the time freezes; `dayRate` = the time rate ×5 when every player
 //!   sleeps (`Main.cs:6210-6220`)
-//! - the loops (`:71540-71632`): the overground
+//! - the loops (`:72320-72396`): the overground
 //!   `maxX·maxY · 3e-5 · rate` (×1.5 while `Main.IsItRaining`), the
 //!   underground `maxX·maxY · 1.5e-5 · rate`; each overground pick rolls the
 //!   alch-seed gate `Next(num7·100) == 0 → skip` with
 //!   `num7 = Lerp(151, 151·2.8, clamp(maxTilesX/4200 − 1, 0, 1))`
-//!   (`:71606-71614`)
-//! - `UpdateWorld_OvergroundTile` (`:72030+`): the port's slice is the herb
+//!   (`:72334-72341`)
+//! - `UpdateWorld_OvergroundTile` (`:72834+`): the port's slice is the herb
 //!   branch (`TileID.Sets.tileAlch` = {82, 83, 84} → `GrowAlch`); the other
 //!   arms (the trees, the cacti, the shells, the bamboo) land with their
 //!   follow-ups
-//! - `GrowAlch` (`:45777-45890`): the herb lifecycle — the mature 84
+//! - `GrowAlch` (`:46218`): the herb lifecycle — the mature 84
 //!   blooms into 83 by the day/night/rain/depth cue (the frameX stages
 //!   0/18/36/72/90/108), the 83 flashes stage frames, the sprout 82 matures;
 //!   the liquid kill keeps only the matching stage
-//! - the crystal shards (`hardUpdateWorld` `:69603-69640`): the
+//! - the crystal shards (`hardUpdateWorld` `:70367-70408`): the
 //!   `CanGrowCrystalShards` stones {117, 116, 164, 402, 403} below the rock
 //!   layer roll `Next(5)`, pick a 4-dir neighbour, need it empty, keep the
 //!   density `< 2` per radius-6 box and place tile 129 with the style
@@ -29,13 +29,13 @@
 //! Deviations (ANALYSIS "Growth ticks (M7-GROWTH-1)"): the vines/moss and
 //! the biome spread = M5-SPREAD-2's follow-up; the NetMessage sides are MP
 //! scope. C2-16: the `isThereAWorldSurface` gate and the not-the-bees/remix
-//! loop shapes (`:71552-71623`) are ported, with `grow_grass_underground`
+//! loop shapes (`:72320-72396`) are ported, with `grow_grass_underground`
 //! riding the `World` field like `AllowedToSpreadInfections`.
 //!
-//! M5-SPREAD-1 adds the tree + cactus arms: the sapling dispatch (`:72430-
-//! 72449` — the kind-20 sapling at `Next(20)`, the default arm → `GrowTree`),
-//! `IsTileTypeFitForTree` (`:29695-29710`), `GrowTree`'s gates + the frame
-//! table (`:29767-29880+`, the same shape the worldgen `plant_trees` ports),
+//! M5-SPREAD-1 adds the tree + cactus arms: the sapling dispatch (`:73237-
+//! 73243` — the kind-20 sapling at `Next(20)`, the default arm → `GrowTree`),
+//! `IsTileTypeFitForTree` (`:29997-30018`), `GrowTree`'s gates + the frame
+//! table (`:30069-30561`, the same shape the worldgen `plant_trees` ports),
 //! and `GrowCactus` (`:57129-57350`: the water-box abort
 //! `cactusWaterWidth=50/Height=25/Limit=25` `:4216-4220`, the sand arm's
 //! ≤3-cactus + >10-sand gates, the tall-arm's 11-height budget + the
@@ -49,13 +49,13 @@ mod decorations;
 mod grass;
 mod herbs;
 // W4-g42 dispatcher follow-up: the OVERWORLD `UpdateWorld_GrassGrowth` arms
-// (`WorldGen.cs:74510-74866`), the jungle-plant helpers (`:47779-47944`,
-// `:73164-73187`) and the UNDERGROUND tail switch (`:74414-74507`) +
-// the runtime `PlaceCatTail` (`:58629-58742`).
+// (`WorldGen.cs:75101-75700`), the jungle-plant helpers (`:48245-48411`,
+// `:73984-74008`) and the UNDERGROUND tail switch (`:75246-75339`) +
+// the runtime `PlaceCatTail` (`:59221-59336`).
 mod jungle;
 mod overworld;
 // W4-c31 jungle residuals: the Plantera bulb event placement
-// (`WorldGen.cs:74127-74267`) — the all-mechs-defeated hook. The placement
+// (`WorldGen.cs:74948-75099`) — the all-mechs-defeated hook. The placement
 // helper it calls is the g42 keeper `jungle::place_jungle_plant` (the c31
 // `jungle_plants.rs` duplicate DROPPED per the g42 GROWTH SEAL DUP-RECONCILE,
 // research/300; the two call sites carry the extra `inherit_paint: false`).
@@ -65,7 +65,7 @@ mod trees;
 mod underground_tail;
 
 // W4-c31 jungle residuals: the Plantera bulb event placement
-// (`WorldGen.cs:74127-74267`) — the all-mechs-defeated hook.
+// (`WorldGen.cs:74948-75099`) — the all-mechs-defeated hook.
 pub use plantera::generate_plantera_bulb_on_all_mechs_defeated;
 
 // S1-K-3: the tree family lives in `growth/trees.rs`; the public seams
@@ -215,8 +215,13 @@ pub fn kill_queue_sink(queue: &mut Vec<crate::edit::TileKill>) -> &mut dyn Growt
 
 /// Reborrow an optional trait-object sink for a nested call (the
 /// `Option<&mut dyn GrowthSink>` analogue of `Option<&mut Vec<_>>::as_deref_mut`).
-fn reborrow_sink<'a>(sink: &'a mut Option<&mut dyn GrowthSink>) -> Option<&'a mut dyn GrowthSink> {
-    sink.as_deref_mut()
+fn reborrow_sink<'a, 'b: 'a>(
+    sink: &'a mut Option<&'b mut (dyn GrowthSink + 'b)>,
+) -> Option<&'a mut (dyn GrowthSink + 'a)> {
+    match sink {
+        Some(inner) => Some(&mut **inner),
+        None => None,
+    }
 }
 
 /// [`try_spawning_town_npc`] with the inline sink: when the gate fires, the
@@ -1217,10 +1222,10 @@ fn count_near_485(world: &World, i: i32, j: i32, radius: i32) -> i32 {
 ///
 /// `485` places through `edit::place_object` (the C# `PlaceObject` arm,
 /// `:60319-60322` and the desert.rs precedent). `751`'s `PlaceTile` arm is
-/// `Place2x2` (`:60792-60794`); the port's `place_2x2` lives in the private
-/// `worldgen::place_helpers` module (cross-file re-export residual), so the
-/// placement here routes through the registered `place_object` def after both
-/// genRand rolls have already been consumed.
+/// `Place2x2` (`:60792-60794`), which checks/writes the 2×2 box at columns
+/// `i-1..i`, rows `j-2..j-1` with support at `(i-1..i, j)`; it routes through
+/// [`crate::worldgen::place_2x2`] with the `SquareTileFrame(i, j - 1)` tail
+/// (`:60858`), after both genRand rolls have already been consumed.
 fn grow_sandstone_485_arm(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     let mut flag7 = true;
     let num19 = j - 1;
@@ -1278,11 +1283,21 @@ fn grow_sandstone_485_arm(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRa
         num24 = 751;
         style = 0;
     }
-    let _ = crate::edit::place_object(world, i, j - 1, num24, style, -1, -1);
+    if num24 == 751 {
+        // `:60792-60794` — `PlaceTile(i, j - 1, 751)` routes to `Place2x2`.
+        crate::worldgen::place_2x2(world, i, j - 1, 751, 0);
+    } else {
+        let _ = crate::edit::place_object(world, i, j - 1, 485, style, -1, -1);
+    }
     if world
         .tile(i, j - 1)
         .is_some_and(|t| t.active() && t.kind == num24)
     {
+        if num24 == 751 {
+            // `:60858` — the `PlaceTile` tail `SquareTileFrame(i, j - 1)`
+            // (485's `place_object` runs the same tail itself).
+            let _ = crate::edit::square_tile_frame_default(world, i, j - 1, rng);
+        }
         let si = world.index(i, j);
         for num25 in 0..3 {
             for num26 in [0i32, -1] {
@@ -1424,7 +1439,7 @@ fn overworld_mushroom_growth(
                 // through to the `Next(5)*18` mushroom write (G/G3-3).
                 let mut point = (-1i32, -1i32);
                 if (min_j as f64) > world.world_surface {
-                    point = underground_tail::place_cat_tail(world, i, min_j);
+                    point = underground_tail::place_cat_tail_with_rng(world, i, min_j, rng);
                 }
                 let in_world_point = point.0 >= 0
                     && point.1 >= 0
@@ -1691,7 +1706,7 @@ pub fn update_world_overground_tile_ts(
             // `:72207-72213`: `PlaceTile(i, j, 519)` → `PlaceCatTail`
             // (`:58629-58742`): the column/depth/wall validation and the
             // stalk on the ground cell.
-            let _ = underground_tail::place_cat_tail(world, x, y);
+            let _ = underground_tail::place_cat_tail_with_rng(world, x, y, rng);
         }
     } else if active_now && !inactive {
         // ---- The `nactive` block (`:72216-72470`) ----

@@ -4730,6 +4730,11 @@ pub struct Player {
     /// bladed-glove `(W-6|6, H-6)` grip override
     /// (`PlayerDrawLayers.cs:3204-3210`, `:3877-3880`).
     pub is_display_doll_or_inanimate: bool,
+    /// Render-transient `PlayerDrawSet.SelectedDrawnProjectile`
+    /// (`PlayerDrawSet.cs:262,270-277`): populated by the draw frame from
+    /// `Main.projectile[held_proj]`; the 5462 charged-shot block reads it
+    /// (`PlayerDrawLayers.cs:3259-3266`, `:3511-3539`).
+    pub selected_drawn_projectile: Option<crate::render::player_layers::SelectedDrawnProjectile>,
     /// `Player.oldStyleParkour` (`Player.cs:2034`): the Old-Style Parkour Book
     /// (6190) alters the parkour jump/movement/bounce gates (`:6146`,
     /// `:19886`, `:21257`/`:21266`, `:22891`, `:26191`). Cleared in
@@ -6715,6 +6720,7 @@ impl Player {
             has_lucy_the_axe: false,
             prevent_all_item_pickups: false,
             is_display_doll_or_inanimate: false,
+            selected_drawn_projectile: None,
             old_style_parkour: false,
             stoned: false,
             ichor: false,
@@ -8960,6 +8966,8 @@ impl Player {
         self.wind_pushed = false;
         // `:17073-17080`: the armor-set flags.
         self.set_forbidden = false;
+        // C# `:17078` / `:18855`: `setForbiddenCooldownLocked = false`.
+        self.set_forbidden_cooldown_locked = false;
         self.set_monk_t3 = false;
         self.set_huntress_t3 = false;
         self.set_apprentice_t3 = false;
@@ -11786,16 +11794,17 @@ impl Player {
     /// `Player.ApplyHeadOffsetFromMount` (`Player.cs:52268-52369`): the
     /// per-mount head offsets — the whole table is the four types 54/55/56/61
     /// (the other mounts fall through to the zero vector), each with its
-    /// frame ladder. `Directions` is `(direction, gravDir)` (`Player.cs:3836`);
-    /// the port keeps `gravDir = 1`, so the Y halves are plain adds.
+    /// frame ladder. `Directions` is `(direction, gravDir)` (`Player.cs:3836`),
+    /// so the Y half flips with the gravity sign.
     pub fn apply_head_offset_from_mount(&self, pos: Vec2) -> Vec2 {
         if !self.mount.is_active() {
             return pos;
         }
         let frame = self.mount.frame();
         let d = self.facing as f32;
-        // `v * Directions` — the X half mirrors with the facing.
-        let dirs = |v: Vec2| Vec2::new(v.x * d, v.y);
+        let g = if self.grav_dir < 0.0 { -1.0 } else { 1.0 };
+        // `v * Directions` — X mirrors with the facing, Y with gravDir.
+        let dirs = |v: Vec2| Vec2::new(v.x * d, v.y * g);
         let vector = match self.mount.kind() {
             // `:52276-52279`
             61 => dirs(Vec2::new(-2.0, 20.0)),
@@ -14550,6 +14559,9 @@ impl Player {
         self.control_jump = input.jump;
         self.control_down = input.down;
         self.control_up = input.up;
+        // `TriggersSet.cs:827` (CopyInto): `p.controlArmorSetAbility =
+        // ArmorSetAbility` — the dedicated Armor Set Ability trigger.
+        self.control_armor_set_ability = input.armor_set_ability;
         // `TriggersSet.cs:825-826` (CopyInto): `controlDash = Dash;
         // releaseDash |= !controlDash;` — the dedicated dash key + latch.
         self.control_dash = input.dash;
@@ -14573,6 +14585,12 @@ impl Player {
                 self.cart_flip = false;
             }
         }
+        // `Player.cs:25196-25251` runs the Armor Set Ability edge and the
+        // cardinal double-tap/hold loop BEFORE the `:25416-25427` CCed zeroing,
+        // reading the post-Confused (still live) controls: snapshot them here
+        // for `update_minion_rest_command`.
+        self.pre_cced_control_down = self.control_down;
+        self.pre_cced_control_up = self.control_up;
         // `Player.cs:25416-25427` — `if (CCed)` runs here, AFTER confused/
         // cartFlip (`:25174-25195`), and clears only controlJump/Down/Left/
         // Right/Up/UseItem/UseTile/Throw plus gravDir = 1 (no port field);
@@ -15506,6 +15524,8 @@ impl Player {
         // `setVortex` (and before `UpdateArmorSets_Always_Vortex` reads it).
         self.set_vortex = false;
         self.set_forbidden = false;
+        // C# `:17078` / `:18855`: `setForbiddenCooldownLocked = false`.
+        self.set_forbidden_cooldown_locked = false;
         // F4-16 — `ResetEffects`' `setChlorophyte = false` (`Player.cs:18744`);
         // the Chlorophyte set pass re-grants it (and buff 60) per tick.
         self.set_chlorophyte = false;
@@ -16848,9 +16868,12 @@ impl Player {
                 self.max_turrets += 1;
             }
             // S1-P-i27 - the Forbidden triple (`Benefits.Forbidden`
-            // `ArmorSetBonuses.cs:61-66`): `setForbidden = true`.
+            // `ArmorSetBonuses.cs:61-66`): `setForbidden = true` plus
+            // `UpdateForbiddenSetLock()` (`:64`, `Player.cs:57540-57552`) —
+            // the owned 656 Sandnado count > 1 lock.
             (3776, 3777, 3778) => {
                 self.set_forbidden = true;
+                self.update_forbidden_set_lock(projectiles.as_deref());
             }
             // Stardust triple (`Benefits.Stardust` `:56-59` ->
             // `ApplySetBonus_Stardust` `Player.cs:16440-16457`): sets
@@ -26438,9 +26461,12 @@ impl Player {
     ///   3000 px (`Main.npc[..].Hitbox.Distance(base.Center) > 3000f`,
     ///   `:57763-57766`) — rectangle-to-CENTRE, not centre-to-position.
     ///
-    /// The stardust-guardian rest-spot dust ring (`:57767-57781`) is the
-    /// visual layer (deferred, ANALYSIS). Gate-merge: supersedes i56's
-    /// `invalidate_minion_target` (same halves; the i56 name stays as an
+    /// The stardust-guardian rest-spot dust ring (`:57767-57781`): when
+    /// `stardustGuardian && HasMinionRestTarget`, three type-135 dusts are
+    /// queued on the rest point (`pending_stardust_guardian_dust`) and drained
+    /// on the `UpdatePlayers` stream by
+    /// `player_dust::drain_stardust_guardian_dust`. Gate-merge: supersedes
+    /// i56's `invalidate_minion_target` (same halves; the i56 name stays as an
     /// alias for its witnesses).
     pub fn update_minion_target(&mut self, npcs: &[Npc]) {
         let (cx, cy) = self.center();
@@ -26475,6 +26501,20 @@ impl Player {
                 self.minion_attack_target_npc = -1;
             }
         }
+        // `:57767-57781` — the Stardust Guardian rest-spot dust ring.
+        if self.stardust_guardian && self.has_minion_rest_target() {
+            self.pending_stardust_guardian_dust = Some(StardustGuardianDust {
+                x: self.minion_rest_target_point.x,
+                y: self.minion_rest_target_point.y,
+                misc_counter: self.misc_counter,
+            });
+        }
+    }
+
+    /// Take the queued Stardust Guardian rest-spot dust ring (if any) for the
+    /// post-step drain (`world_sim::player::update_player`).
+    pub(crate) fn take_stardust_guardian_dust(&mut self) -> Option<StardustGuardianDust> {
+        self.pending_stardust_guardian_dust.take()
     }
 
     /// S1-P-i56's name for the same `UpdateMinionTarget` maintenance —
@@ -26591,10 +26631,11 @@ impl Player {
 
     /// `Player.KeyDoubleTap` (`Player.cs:57515-57538`) — the down-cardinal
     /// double-tap. S1-P-i27: the Forbidden set bonus's rest aim fires here
-    /// (`:57530-57537`). The `CommandForbiddenStorm` half (`:57535`) is the
-    /// storm command's own lane (deferred, ANALYSIS — it spawns the 656
-    /// projectile + pays mana). W4-f3: the Vortex stealth toggle
-    /// (`:57526-57529`) landed — the set + no mount flips the state.
+    /// (`:57530-57537`), and `CommandForbiddenStorm` (`:57533-57536`) is queued
+    /// for the world-sim drain (`world_sim::player::drain_forbidden_storm`)
+    /// unless `setForbiddenCooldownLocked` (`:57533`). W4-f3: the Vortex
+    /// stealth toggle (`:57526-57529`) landed — the set + no mount flips the
+    /// state.
     ///
     /// `reversed` is `Main.ReversedUpDownArmorSetBonuses` (`Main.cs:273`):
     /// when true the set-bonus cardinal is UP (keyDir 1), so the DOWN
@@ -26618,8 +26659,30 @@ impl Player {
         }
         if self.set_forbidden {
             self.minion_rest_target_aim(world, mouse_world);
-            // `CommandForbiddenStorm` (`:57533-57536`) — deferred (ANALYSIS).
+            // `:57533-57536`: `if (!setForbiddenCooldownLocked)
+            // CommandForbiddenStorm();`. The command scans the projectile pool,
+            // pays mana and spawns the 656 Sandnado, so the tick queues it and
+            // the world-sim drain runs it on the same tick.
+            if !self.set_forbidden_cooldown_locked {
+                self.forbidden_storm_request = true;
+            }
         }
+    }
+
+    /// `Player.UpdateForbiddenSetLock` (`Player.cs:57540-57552`): the
+    /// Forbidden set lock — `setForbiddenCooldownLocked = (owned active 656
+    /// Sandnado count > 1)`. Called from the armor-set pass (`Benefits.Forbidden`
+    /// `ArmorSetBonuses.cs:61-66`) while the pool is in scope.
+    pub fn update_forbidden_set_lock(&mut self, projectiles: Option<&crate::projectile::ProjectilePool>) {
+        let Some(pool) = projectiles else {
+            return;
+        };
+        let count = pool
+            .slots()
+            .iter()
+            .filter(|q| q.active && q.kind == 656 && q.owner == 0)
+            .count();
+        self.set_forbidden_cooldown_locked = count > 1;
     }
 
     /// `Player.KeyHoldDown` (`Player.cs:57648-57666`) — the cardinal hold.
@@ -26681,12 +26744,12 @@ impl Player {
         } else {
             self.release_armor_set_ability = true;
         }
-        // `Player.cs:25174-25182`: the Confused swap already remapped the
-        // controls onto `self.control_down`/`self.control_up` (and CCed zeroed
-        // them) inside `update_with_grapple_pooled`; the C# loop reads those
-        // fields, not the raw input (`:25215`/`:25219`).
-        let control_down = self.control_down;
-        let control_up = self.control_up;
+        // `Player.cs:25196-25251` runs BEFORE the `:25416-25427` CCed zeroing
+        // in the C#: read the post-Confused, pre-CCed snapshot the tick took
+        // in `update_with_grapple_pooled` (`:25174-25182` remap, then live
+        // controls, then the CCed clear).
+        let control_down = self.pre_cced_control_down;
+        let control_up = self.pre_cced_control_up;
         // `:25200-25207` — the double-tap timer decays toward 0.
         self.double_tap_down_timer -= 1;
         if self.double_tap_down_timer < 0 {
@@ -35391,30 +35454,6 @@ mod tests {
         assert!(!p.life_magnet);
     }
 
-    /// W4-g15 lane 5 — `ApplyEquipFunctional`'s Treasure Magnet 5010
-    /// (`Player.cs:14644-14646`) and the Hand Of Creation 5126's
-    /// `treasureMagnet` row (`:15393`): the flag arms per tick, the
-    /// `ResetEffects` clear (`:18594`) drops it when the item comes off,
-    /// and the 5126 chisel half (`:15394`, the +0.25 pick-speed fold)
-    /// survives the merged arm. The consumer is `GetItemGrabRange`'s
-    /// +150 (`:35486-35489`).
-    #[test]
-    fn w4_g15_the_treasure_magnet_accessories_arm_treasure_magnet() {
-        let p = player_with_accessory(5010);
-        assert!(p.treasure_magnet, "the Treasure Magnet");
-        let p = player_with_accessory(5126);
-        assert!(p.treasure_magnet, "the Hand Of Creation's magnet row");
-        assert!(
-            (p.pick_speed_bonus - 0.25).abs() < 1e-4,
-            "the 5126 chisel half kept"
-        );
-        let p = player_with_accessory(4056);
-        assert!(!p.treasure_magnet, "the Ancient Chisel carries no magnet");
-        assert!((p.pick_speed_bonus - 0.25).abs() < 1e-4);
-        let p = player_with_accessory(0);
-        assert!(!p.treasure_magnet, "ResetEffects cleared it");
-    }
-
     /// `UpdateBuffs`' Heartreach arm (`Player.cs:10213-10216`): buff 105
     /// arms `lifeMagnet` per tick; the expiry + `ResetEffects` (`:18593`)
     /// clear it.
@@ -35448,6 +35487,9 @@ mod tests {
             (p.pick_speed_bonus - 0.25).abs() < 1e-4,
             "its chiselSpeed row still folds"
         );
+        let p = player_with_accessory(4056);
+        assert!(!p.treasure_magnet, "the Ancient Chisel carries no magnet");
+        assert!((p.pick_speed_bonus - 0.25).abs() < 1e-4);
         let p = player_with_accessory(0);
         assert!(!p.treasure_magnet, "ResetEffects cleared it (:18594)");
         // The range consumer: +150 on a NON-pickup kind (the treasure magnet
@@ -35758,7 +35800,8 @@ mod tests {
         p.equipped_prefix[3] = 0;
         p.update(&w, PlayerInput::default());
         assert_eq!(p.mana_max, 20, "the grant leaves with the accessory");
-        // The Magic Power buff's +20 (`:11961-11966`) stacks on the same rebase.
+        // The Clairvoyance buff 29's +20 (`Player.cs:11961-11967`) stacks on
+        // the same rebase.
         p.buffs.add_buff(29, 3600);
         p.update(&w, PlayerInput::default());
         assert_eq!(p.mana_max, 40, "the buff's +20 on the rebased cap");
@@ -35803,7 +35846,7 @@ mod tests {
     }
 
     /// S1-C-12 wave A — the dash granters arm `dashType` per tick and the
-    /// reset clears it when they come off (`ResetEffects` `:18659`).
+    /// reset clears it when they come off (`ResetEffects` `:18760`).
     #[test]
     fn the_dash_accessories_arm_the_dash_type() {
         // Tabi 977 (`:15150-15153`): type 1.
@@ -35847,11 +35890,19 @@ mod tests {
         p.buffs.expert_mode = true;
         p.update(&w, PlayerInput::default());
         assert!((p.move_speed - 1.1).abs() < 1e-4, "expert + Demon Heart");
-        // Slot 9 needs master mode - unported, always locked.
+        // Slot 9 needs master mode (`IsItemSlotUnlockedAndUsable`
+        // `Player.cs:12673-12679`, `Main.masterMode` = `buffs.master_mode`).
         p.equipped[8] = 0;
         p.equipped[9] = 212;
         p.update(&w, PlayerInput::default());
-        assert!((p.move_speed - 1.0).abs() < 1e-4, "slot 9 locked");
+        assert!(
+            (p.move_speed - 1.0).abs() < 1e-4,
+            "slot 9 locked outside master mode"
+        );
+        p.buffs.master_mode = true;
+        p.update(&w, PlayerInput::default());
+        assert!((p.move_speed - 1.1).abs() < 1e-4, "master mode unlocks slot 9");
+        p.buffs.master_mode = false;
         // A non-accessory kind in an accessory slot grants nothing (88 =
         // the Mining Helmet, `headSlot` only). The generic defense loop
         // still reads it - the slot-typed GrantArmorBenefits gate is a

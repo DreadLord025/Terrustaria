@@ -441,7 +441,7 @@ pub(crate) fn style4_fade_burst(p: &Projectile, world: &World, d: &mut ProjDust)
 }
 
 // ---------------------------------------------------------------------------
-// Batch 3 — the aiStyle-5 falling-star family (`Projectile.cs:23954-24098`).
+// Batch 3 - the aiStyle-5 falling-star family (`Projectile.cs:24020-24303`).
 // ---------------------------------------------------------------------------
 
 /// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — one `NextFloat`; the
@@ -550,7 +550,7 @@ impl ProjDust<'_> {
     }
 }
 
-/// `:23954-23962` — the 503 Star Wrath's dust-58 spark: the `Next(16)` gate,
+/// `:24143-24151` - the 503 Star Wrath's dust-58 spark: the `Next(16)` gate,
 /// the `UnitX.RotatedByRandom(π/2).RotatedBy(vel.ToRotation())` direction
 /// (two draws), then the dust at `centre + dir·12` with velocity `dir·0.66`.
 /// The trailing `Next(48)` gore GATE (`:23963`) is an AI-level draw and stays
@@ -2255,7 +2255,7 @@ pub(crate) fn style112_dandelion_burst_836(p: &Projectile, world: &World, d: &mu
     }
 }
 
-/// `:34505-34535` — the aiStyle-117 flag58 half (the 612 SolarWhipSword /
+/// `:35078-35116` - the aiStyle-117 flag58 half (the 612 SolarWhipSword /
 /// 953 Daybreak / 978 explosions; STAGED — the d12
 /// `projectile_ai_explosions` machine keeps the explicit draws, bodies
 /// skipped; this emitter REPLACES that census at merge). The caller owns
@@ -2421,7 +2421,7 @@ pub(crate) fn style117_guardian_explosion_624(p: &Projectile, world: &World, d: 
     }
 }
 
-/// `:35852-35859` — the aiStyle-126 state-0 rise (the 654 GeyserTrap + the
+/// `:36445-36453` - the aiStyle-126 state-0 rise (the 654 GeyserTrap + the
 /// 670 DD2OgreStomp; STAGED — the d13 `projectile_ai_geyser` machine keeps
 /// the explicit draws, bodies skipped; this REPLACES that census). THREE
 /// dust-31s, alpha 100; per dust the POST-spawn pair: scale = 0.1 +
@@ -2499,7 +2499,7 @@ pub(crate) fn style126_column_burst(p: &Projectile, world: &World, d: &mut ProjD
     }
 }
 
-/// `:35928-35944` — the aiStyle-126 sign==1 nine-dust plume (the caller
+/// `:36524-36543` - the aiStyle-126 sign==1 nine-dust plume (the caller
 /// gates `num938 == 1`). STAGED — the d13 machine's skip.
 pub(crate) fn style126_column_plume(p: &Projectile, world: &World, d: &mut ProjDust, sign: i32) {
     for _ in 0..9 {
@@ -5035,7 +5035,7 @@ mod tests {
     }
 
 
-    /// W4-e3 batch 3 — `:23954-23968`: the 503 spark's Next(16) gate + the
+    /// W4-e3 batch 3 - `:24143-24159`: the 503 spark's Next(16) gate + the
     /// RotatedByRandom(π/2) direction pair + the Next(48) gore gate (always
     /// drawn). Mirrored: the taken branch's dust sits at centre + dir·12
     /// with velocity dir·0.66.
@@ -5119,7 +5119,7 @@ mod tests {
         }
     }
 
-    /// W4-e3 batch 3 — `:24013-24029`: the 723's three-ring dust-267 pair —
+    /// W4-e3 batch 3 - `:24212-24221`: the 723's three-ring dust-267 pair -
     /// 6 dusts (Blue scale 1.0 + White scale 0.4 per ring), noLight +
     /// noGravity, the rotated (0, 12·scale) offset at pos.Y/200 + i·2π + rot.
     #[test]

@@ -94,7 +94,9 @@ pub fn update_world_grass_growth(
                     if below_ok {
                         let mut point = (-1i32, -1i32);
                         if (min_j as f64) > world.world_surface {
-                            point = super::underground_tail::place_cat_tail(world, i, min_j);
+                            point = super::underground_tail::place_cat_tail_with_rng(
+                                world, i, min_j, rng,
+                            );
                         }
                         // `InWorld(point.X, point.Y)` — a placed cattail
                         // skips the mushroom write (the gen-time climb is
@@ -175,7 +177,7 @@ pub fn update_world_grass_growth(
         // `:74497-74501` — the liquid-above cattail, BEFORE the `Next(250)`
         // tree roll. The tree arm stays inline because it feeds `fx`.
         if world.tile(i, j - 1).is_some_and(|t| t.liquid > 0) {
-            let _ = super::underground_tail::place_cat_tail(world, i, j - 1);
+            let _ = super::underground_tail::place_cat_tail_with_rng(world, i, j - 1, rng);
         }
         // W4-g17 wiring — the mushroom-grass tree arm (`:74499-74507`): the
         // `genRand.Next(250) == 0 && TryGrowingTreeByType(5, i, j) &&

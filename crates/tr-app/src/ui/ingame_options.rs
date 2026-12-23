@@ -1563,8 +1563,29 @@ pub fn toggle_fullscreen(app: &mut crate::app::App) {
             window.set_fullscreen(None);
             // Back to the pending windowed form (`SetDisplayMode`'s
             // `FormBorderStyle.Sizable` / `None` arms, `Main.cs:68251-68264`).
-            window.set_decorations(!app.ingame_options.display.borderless);
-            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(new_width, new_height));
+            let borderless = app.ingame_options.display.borderless;
+            let mut restored = false;
+            if borderless && app.ingame_options.borderless_pending_resizes > 0 {
+                // `ApplyBorderlessResolution` (`Main.cs:53729-53740`): consumes
+                // an armed borderless resize, moves the form to the monitor
+                // origin and takes the monitor bounds.
+                app.ingame_options.borderless_pending_resizes =
+                    app.ingame_options.borderless_pending_resizes.saturating_sub(1);
+                if let Some(m) = window
+                    .current_monitor()
+                    .or_else(|| window.primary_monitor())
+                {
+                    window.set_outer_position(m.position());
+                    window.set_decorations(false);
+                    let _ = window.request_inner_size(m.size());
+                    restored = true;
+                }
+            }
+            if !restored {
+                window.set_decorations(!borderless);
+                let _ = window
+                    .request_inner_size(winit::dpi::PhysicalSize::new(new_width, new_height));
+            }
         }
     }
     // `Main.SetDisplayMode` sets `PreferredBackBufferWidth/Height` and calls
@@ -1620,9 +1641,25 @@ pub(crate) fn toggle_fullscreen_pending(app: &mut crate::app::App, width: u32, h
                 win.set_fullscreen(None);
             }
             // `:68251-68264`: `FormBorderStyle.Sizable` / `None` per applied
-            // `screenBorderless`, then the clamped size.
-            win.set_decorations(!app.ingame_options.display.borderless);
-            let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(new_width, new_height));
+            // `screenBorderless`, then the clamped size (or the armed
+            // `ApplyBorderlessResolution` monitor bounds, `:53729-53740`).
+            let borderless = app.ingame_options.display.borderless;
+            let mut restored = false;
+            if borderless && app.ingame_options.borderless_pending_resizes > 0 {
+                app.ingame_options.borderless_pending_resizes =
+                    app.ingame_options.borderless_pending_resizes.saturating_sub(1);
+                if let Some(m) = win.current_monitor().or_else(|| win.primary_monitor()) {
+                    win.set_outer_position(m.position());
+                    win.set_decorations(false);
+                    let _ = win.request_inner_size(m.size());
+                    restored = true;
+                }
+            }
+            if !restored {
+                win.set_decorations(!borderless);
+                let _ = win
+                    .request_inner_size(winit::dpi::PhysicalSize::new(new_width, new_height));
+            }
         }
     }
     app.sync_surface_size();
@@ -2524,14 +2561,14 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
         Cycle::SmartCursorPriority => settings.smart_axe_first = !settings.smart_axe_first,
         // `DoorOpeningHelper.CyclePreferences` (`DoorOpeningHelper.cs:262-276`):
         // Disabled -> EnabledForEverything -> EnabledForGamepadOnly -> Disabled.
-        // DISABLED (c22495): the runtime `DoorOpeningHelper.Update` consumer
-        // (`DoorOpeningHelper.cs:239-260`) is unported, so the stored value
-        // has no gameplay effect yet and the UI row is inert (`row_inert`).
+        // The C# switch has no default arm, so a value outside the three enum
+        // members is left unchanged (`world_sim/door_helper.rs` consumes it).
         Cycle::SmartDoors => {
             settings.smart_doors = match settings.smart_doors {
                 0 => 2,
                 2 => 1,
-                _ => 0,
+                1 => 0,
+                other => other,
             }
         }
         // `Player.Settings.CycleHoverControl` (`Player.cs:379-383`) — the row
@@ -2556,9 +2593,16 @@ pub fn advance_cycle(settings: &mut Settings, c: Cycle) {
             )
         }
         // `Main.CycleNPCPortraitMode()` (`:819`, `Main.cs:40297-40315`):
-        // Detailed -> CloseUp -> FullBodyRetro -> Disabled -> Detailed.
+        // Detailed -> CloseUp -> FullBodyRetro -> Disabled -> Detailed. The C#
+        // switch has no default arm, so any other stored value stays as-is.
         Cycle::PortraitPreference => {
-            settings.portrait_preference = (settings.portrait_preference + 1) % 4
+            settings.portrait_preference = match settings.portrait_preference {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                3 => 0,
+                other => other,
+            }
         }
         // `LockOnHelper.CycleUseModes()` (`:1377`, `LockOnHelper.cs:103-117`):
         // the vanilla quirk — ThreeDS cycles back to TargetClosest, not

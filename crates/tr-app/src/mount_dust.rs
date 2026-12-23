@@ -2997,7 +2997,7 @@ pub(crate) fn drain_mount_dust(
                 } else {
                     generic_spawn_dust(
                         kind, spawn_dust, spawn_dust_no_gravity, is_cart, is_dismounting,
-                        pos, facing, r_top_left, r_w, r_h, vel, player.grav_dir,
+                        pos, facing, r_top_left, r_w, r_h, vel, _player.grav_dir,
                         player_name, center, gore, rng, dust, ctx, world,
                     );
                 }
@@ -3007,7 +3007,7 @@ pub(crate) fn drain_mount_dust(
                 hitbox_w, hitbox_h, dust_amount, vel, center,
             } => failed_dismount_dust(
                 kind, spawn_dust, spawn_dust_no_gravity, hitbox_top_left,
-                hitbox_w, hitbox_h, dust_amount, vel, player.grav_dir, player_name,
+                hitbox_w, hitbox_h, dust_amount, vel, _player.grav_dir, player_name,
                 center, rng, dust, ctx, world,
             ),
         }

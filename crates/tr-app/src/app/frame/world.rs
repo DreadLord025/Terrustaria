@@ -1779,9 +1779,9 @@ impl App {
     self.waterfall.set_gfx_quality(self.gfx_quality.quality);
     }
 
-    /// `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17052`): the four
+    /// `Main.DoUpdate_AnimateBackgrounds` (`Main.cs:17327`): the four
     /// forest-set hill animators, right before the gfx-quality budgets
-    /// (`:17056`) — outside the pause gate, like the C#. a13-frame-02-3: the
+    /// (`:17329-17332`) — outside the pause gate, like the C#. a13-frame-02-3: the
     /// call sits ABOVE the focus return (`Main.cs:17400-17413`) too, so
     /// `frame()` runs it on a focus-paused frame as well.
     pub(super) fn animate_backgrounds_phase(&mut self) {
@@ -1906,6 +1906,11 @@ impl App {
                 self.lunar_apocalypse_phase();
                 self.liquids_phase(dt);
                 self.growth_phase(dt);
+                // Audit 4 c25687 — `UpdateWorld_WorldGenAndInvasion`
+                // (`Main.cs:18379-18390`): `UpdateInvasion()` sits right after
+                // `WorldGen.UpdateWorld()` and the whole method returns on
+                // `netMode == 1`. Moved out of the UpdateNPCs pass.
+                crate::world_sim::npcs::update_invasion_state(self);
             }
             // `Main.UpdateWorld_ServerOrClient` (`Main.cs:17806-17808`): the
             // net sync after `WorldGen.UpdateWorld`, on the step gate.

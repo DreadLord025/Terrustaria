@@ -1,27 +1,27 @@
 //! S1-D-3 (aiStyle-64) — the firefly family, `NPC.AI`'s
-//! `else if (this.aiStyle == 64)` block (`NPC.cs:34019-34248`), ported 1:1
+//! `else if (this.aiStyle == 64)` block (`NPC.cs:34377-34606`), ported 1:1
 //! as a PURE velocity machine (the witnesses below are a normal
 //! `#[cfg(test)]` module and run with the crate's tests).
 //!
 //! Family identity, verified from the C# `SetDefaults` census (the four
 //! `this.aiStyle = 64;` rows in `NPC.cs`; NOT the projectile family —
-//! `Projectile.cs:4670`/`:4692`'s aiStyle 64 is the Martian Saucer's
+//! `Projectile.cs:29832`/`:29846`'s aiStyle 64 is the Martian Saucer's
 //! 384/386 deathray shards, a different dispatch):
 //!
-//! * `NPCID.Firefly` (355) — `ID/NPCID.cs:11387`, `NPC.cs:13517-13530`:
+//! * `NPCID.Firefly` (355) — `ID/NPCID.cs:11781`, `NPC.cs:13557-13570`:
 //!   10×10, damage 0, defense 0, lifeMax 5, npcSlots 0.2, `noGravity`,
 //!   catchItem 1992 (the Firefly, bait 20).
-//! * `NPCID.LightningBug` (358) — `ID/NPCID.cs:11393`, `NPC.cs:13559-13572`:
+//! * `NPCID.LightningBug` (358) — `ID/NPCID.cs:11787`, `NPC.cs:13599-13612`:
 //!   12×12, the same zero-stat row, npcSlots 0.2, catchItem 2004.
-//! * `NPCID.Lavafly` (654) — `ID/NPCID.cs:11985`, `NPC.cs:17265-17279`:
+//! * `NPCID.Lavafly` (654) — `ID/NPCID.cs:12379`, `NPC.cs:17309-17323`:
 //!   10×10, `lavaImmune`, catchItem 4847 (bait 25).
-//! * `NPCID.Shimmerfly` (677) — `ID/NPCID.cs:12031`, `NPC.cs:17579-17593`:
+//! * `NPCID.Shimmerfly` (677) — `ID/NPCID.cs:12425`, `NPC.cs:17623-17637`:
 //!   10×10, `noTileCollide`, catchItem 5350.
 //!
 //! There is no `AI_064_*` method in `NPC.cs` — the arm is inline in `AI()`.
 //! The per-kind branches INSIDE the arm: the 677 world-margin + threat-flee
-//! block (`:34070-34153`), the 358/654/else glow colours (`:34160-34171`)
-//! and the 677 rotation tail (`:34234-34237`).
+//! block (`:34428-34511`), the 358/654/else glow colours (`:34518-34529`)
+//! and the 677 rotation tail (`:34592-34595`).
 //!
 //! The port's four kinds (`NpcKind::Firefly`/`LightningBug`/`Lavafly`/
 //! `Shimmerfly`, vanilla ids 355/358/654/677) landed with W4-c7: the

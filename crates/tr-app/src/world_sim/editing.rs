@@ -1959,6 +1959,7 @@ fn hammer_tile_hit(
                         moon_npc_counts: &[],
                         downed_boss1: app.world.downed_eoc,
                         sandstorm_happening: app.sandstorm.happening,
+                        chum_rects: &[],
                     };
                     crate::spawner::spawn_on_player_tile(&ctx, rng, 82)
                 };
@@ -2088,7 +2089,23 @@ fn play_kill_fail_sounds_and_drops(app: &mut App, tx: i32, ty: i32) {
             if let Some(id) = id {
                 let (px, py) = drop.spawn_center_px();
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
+                match drop.prefix {
+                    Some(prefix) => super::items::spawn_item_drop_centre_prefix(
+                        &mut app.items,
+                        rng,
+                        id,
+                        1,
+                        Vec2::new(px, py),
+                        prefix.clamp(0, i32::from(u16::MAX)) as u16,
+                    ),
+                    None => super::items::spawn_item_drop_centre(
+                        &mut app.items,
+                        rng,
+                        id,
+                        1,
+                        Vec2::new(px, py),
+                    ),
+                }
             }
         }
         if !kill.object_drops.is_empty() {
@@ -7164,13 +7181,14 @@ fn fire_non_ammo_shot(
         // re-centred per spawned kind (the inferno precedent,
         // `projectile.rs`'s blast spawn). `fx_kb` already carries
         // `GetWeaponKnockback`'s fold (`:47646`, above).
+        let source_item = (held.kind, held.prefix);
         let spawn_minion = |projectiles: &mut crate::projectile::ProjectilePool,
                             kind: u16,
                             ai0: f32,
                             ai1: f32|
          -> Option<usize> {
             let row = crate::projectile::proj_data(kind)?;
-            projectiles.spawn_with_data_ai_owned(
+            let slot = projectiles.spawn_with_data_ai_owned(
                 kind,
                 owner,
                 cursor.x - row.w * 0.5,
@@ -7181,7 +7199,12 @@ fn fire_non_ammo_shot(
                 fx_kb,
                 ai0,
                 ai1,
-            )
+            )?;
+            // `TrackMinionSpawnSource` (`Projectile.cs:11077-11083`): the
+            // `EntitySource_ItemUse` staff latches its type + prefix
+            // (`TrackMinionSpawnFromItemUse`, `ProjectileID.cs:435`).
+            projectiles.track_minion_spawn_source(slot, source_item.0, source_item.1);
+            Some(slot)
         };
         if held.kind == 3531 {
             // `Player.cs:49079-49137` — the Stardust Dragon Staff's chain:
@@ -7217,7 +7240,7 @@ fn fire_non_ammo_shot(
                                 ai0: f32|
              -> Option<usize> {
                 let row = crate::projectile::proj_data(kind)?;
-                projectiles.spawn_with_data_ai_owned(
+                let slot = projectiles.spawn_with_data_ai_owned(
                     kind,
                     owner,
                     point.x - row.w * 0.5,
@@ -7228,7 +7251,12 @@ fn fire_non_ammo_shot(
                     fx_kb,
                     ai0,
                     0.0,
-                )
+                )?;
+                // `TrackMinionSpawnSource` (`Projectile.cs:11077-11083`):
+                // 625/627/628 are false in `TrackMinionSpawnFromItemUse`
+                // (`ProjectileID.cs:435`), 626 latches the source item.
+                projectiles.track_minion_spawn_source(slot, source_item.0, source_item.1);
+                Some(slot)
             };
             match (head_slot, tail_slot) {
                 (None, None) => {
@@ -8584,7 +8612,7 @@ fn fire_non_ammo_shot(
             world_pos,
             &app.world,
         );
-        // `:48597-48606` — the CanHitLine walk toward the clamped cursor.
+        // `:49180-49189` — the CanHitLine walk toward the clamped cursor.
         let mut walk = 0;
         while walk < 400
             && shot.length_squared() > 0.0
@@ -8600,7 +8628,7 @@ fn fire_non_ammo_shot(
                 break;
             }
         }
-        // `:48607-48622` — the down scan: the first solid tile, or a
+        // `:49190-49205` — the down scan: the first solid tile, or a
         // platform / the planter box 380, stops it (≤30 tiles). The C#
         // reuses `num151` as both the start row and the scan cursor;
         // `num153` latches the start BEFORE the loop.
@@ -8625,13 +8653,13 @@ fn fire_non_ammo_shot(
             }
             row += 1;
         }
-        // `:48619-48622` — no solid AND no platform/planter at the stop.
+        // `:49202-49205` — no solid AND no platform/planter at the stop.
         if !crate::projectile::solid_tile(&app.world, col, row)
             && !is_platform_or_planter(&app.world, col, row)
         {
             flag8 = true;
         }
-        // `:48623-48635` — the up scan from the original row (≤30 tiles),
+        // `:49206-49219` — the up scan from the original row (≤30 tiles),
         // the gap height capped at 15 tiles, the wall top = floor − height.
         let num154 = (row * 16) as f32;
         let mut up = num153;
@@ -8646,9 +8674,9 @@ fn fire_non_ammo_shot(
             num155 = (16 * 15) as f32;
         }
         let ai3 = num154 - num155;
-        // `:48636` — the X snaps to the tile grid (truncating).
+        // `:49220` — the X snaps to the tile grid (truncating).
         point.x = (point.x / 16.0) as i32 as f32 * 16.0;
-        // `:48637-48640` — the spawn: zero velocity, the class-scaled
+        // `:49221-49224` — the spawn: zero velocity, the class-scaled
         // damage, ai0 = the wall top, ai1 = the height. NewProjectile
         // centres the box (`Projectile.cs:10876-10877`); the port's seam
         // takes the top-left, so the half-box subtracts (the aiStyle-87
@@ -8952,6 +8980,10 @@ fn fire_non_ammo_shot(
         if let Some(slot) = slot {
             app.projectiles.set_armor_penetration(slot, arpen);
             app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
+            // `TrackMinionSpawnSource` (`Projectile.cs:11077-11083`): the
+            // generic item-use tail (the Clay Pot 6161) latches the source
+            // item for a tracked minion spawn.
+            app.projectiles.track_minion_spawn_source(slot, held.kind, held.prefix);
             if let Some(seed) = aqua_seed {
                 app.projectiles.set_ai2(slot, seed);
             }
@@ -10730,7 +10762,7 @@ fn item_use_arms(
     // fires for the gun; this block is its whole re-fire path. It runs every
     // held tick while the channel is latched and the trio is short — a
     // piranha killed mid-channel is replaced on the next use tick. The
-    // shoot arm itself tops the count back up to 3 (`:48365-48381`).
+    // shoot arm itself tops the count back up to 3 (`:48935-48954`).
     if held_weapon
         && held.kind == 1156
         && app.mine_down
@@ -10754,8 +10786,8 @@ fn item_use_arms(
         }
     }
     // W4-g79 — the paint-tool family (`Player.PlaceThing_Paintbrush` /
-    // `PlaceThing_PaintRoller` / `PlaceThing_PaintScraper`, `Player.cs:39586-
-    // 39588`): the brush/roller/scraper answer before the extractinator and
+    // `PlaceThing_PaintRoller` / `PlaceThing_PaintScraper`, `Player.cs:39976-
+    // 39978`): the brush/roller/scraper answer before the extractinator and
     // the tile/wall routes. They place no tile/wall, so the generic place
     // route never competes; the arm owns its own swing start + `ApplyItemTime`
     // cadence (tileSpeed for the brush/scraper-tile, wallSpeed for the roller/
@@ -10906,7 +10938,7 @@ fn item_use_arms(
                 // The placement ACTION cadence is speed-scaled too:
                 // `PlaceThing_Tiles_PlaceIt` re-arms `ApplyItemTime(item,
                 // tileSpeed)` (`Player.cs:40141`) and the wall route
-                // `ApplyItemTime(item, wallSpeed)` (`:39623`) — the
+                // `ApplyItemTime(item, wallSpeed)` (`:40013`) — the
                 // multiplier variant truncates `(int)(useTime * mult)` and
                 // floors at 1 (`:4421-4430`). The wiring tools place no
                 // tile/wall and keep the plain `ApplyItemTime` cadence
@@ -11027,6 +11059,14 @@ pub(crate) fn break_wall(app: &mut App, tx: i32, ty: i32) {
     // ED-06/ED-07 — the frame-important re-check's drops (the removed torch
     // item, the killed sign/item-frame object drops and any cascade cells).
     let ctx = drop_ctx(app);
+    {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        crate::world_sim::items::spawn_prefixed_object_drops(
+            &mut app.items,
+            rng,
+            &reframe.object_drops,
+        );
+    }
     let (reframe_drops, _portals) = {
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         break_drop_events_centred(&reframe, &app.world, None, false, 0, rng, &ctx)
@@ -11042,9 +11082,9 @@ pub(crate) fn break_wall(app: &mut App, tx: i32, ty: i32) {
     app.world_key = None;
 }
 
-/// `Player.PlaceThing_Walls`' placement gate (`Player.cs:39602-39610`), minus
+/// `Player.PlaceThing_Walls`' placement gate (`Player.cs:39992-40000`), minus
 /// the reach/timing halves the caller owns: the cell must not already carry
-/// the held wall (`wall == createWall` refuses, `:39607` — a DIFFERENT wall
+/// the held wall (`wall == createWall` refuses, `:39997` — a DIFFERENT wall
 /// passes on to the replacement route), and one of the four neighbours must
 /// be active OR walled (`!active && wall <= 0` on all four refuses). The
 /// cell's OWN tile never supports a wall — the C# reads only the neighbours.
@@ -11060,11 +11100,11 @@ pub(crate) fn can_place_wall(app: &App, tx: i32, ty: i32) -> bool {
     if held.count == 0 || registry::is_weapon(held.kind) {
         return false;
     }
-    // `:39607` — the same-wall refusal.
+    // `:39997` — the same-wall refusal.
     if t.wall == create_wall {
         return false;
     }
-    // `:39607` — the four-neighbour support: active() OR wall > 0. The port's
+    // `:39997` — the four-neighbour support: active() OR wall > 0. The port's
     // out-of-world read answers the C#'s boundary-tile reads as inactive and
     // wall-less (`PlaceWall`'s own 2-cell guard refuses those cells anyway).
     [(1, 0), (-1, 0), (0, 1), (0, -1)].iter().any(|&(dx, dy)| {
@@ -11441,6 +11481,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32) {
         luck: app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0),
         downed_boss1: app.world.downed_eoc,
         sandstorm_happening: app.sandstorm.happening,
+        chum_rects: &[],
     };
     let Some((sx, sy)) = crate::spawner::spawn_on_player_tile(
         &ctx,
@@ -11533,6 +11574,7 @@ fn tombstone_ghost_summon(
             moon_boss_cap_count: 0.0,
             downed_boss1: app.world.downed_eoc,
             sandstorm_happening: app.sandstorm.happening,
+            chum_rects: &[],
         };
         crate::spawner::spawn_on_player_tile(&ctx, rng, 316)
     };
@@ -11606,7 +11648,23 @@ pub(crate) fn play_kill_fail_cue(app: &mut App, tx: i32, ty: i32) {
                 let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
                 // c2709 — `drop.spawn_center_px()` is the C# rect centre; the
                 // centre seam places the 16x16 box at `centre - SIZE/2`.
-                super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
+                match drop.prefix {
+                    Some(prefix) => super::items::spawn_item_drop_centre_prefix(
+                        &mut app.items,
+                        rng,
+                        id,
+                        1,
+                        Vec2::new(px, py),
+                        prefix.clamp(0, i32::from(u16::MAX)) as u16,
+                    ),
+                    None => super::items::spawn_item_drop_centre(
+                        &mut app.items,
+                        rng,
+                        id,
+                        1,
+                        Vec2::new(px, py),
+                    ),
+                }
             }
         }
         if !kill.object_drops.is_empty() {
@@ -11679,7 +11737,7 @@ fn pot_gore_drain(app: &mut App, kill: &edit::TileKill) {
 }
 
 /// W4-g17 wiring — `ItemCheck`'s per-tick visual arms (`Player.cs:
-/// 43644-43653`): the melee-hitbox sparkle ladder (item 1450,
+/// 44059-44068`): the melee-hitbox sparkle ladder (item 1450,
 /// `player_gore_e::melee_hitbox_sparkle`), the use-visual arms (65 /
 /// 3065 / meleeEnchant-7 / 1304, `player_gore_d`) and the useStyle-5
 /// lantern mote (4262, `player_gore_e::lantern_mote_gore`). The rect
@@ -11939,7 +11997,7 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
                     gore_disabled,
                 );
             }
-            // `:45499-45517` — the mount-62-65 (Chillet-line) swing dust, the
+            // `:45499-45518` — the mount-62-65 (Chillet-line) swing dust, the
             // LAST arm of `ItemCheck_EmitUseVisuals` (the C# `return`s from its
             // gate, so it runs after 1304). The AddLight half is
             // `player_lights_b::chillet_swing_light`; this is the dust half
@@ -12178,8 +12236,10 @@ pub(crate) fn break_tile_fail(
         }
     }
     // `KillTile_GetTileDustAmount(fail: true, tile)` — the 3-dust fail burst
-    // (`:63699-63703`, amount read from the fail flag).
-    if let Some(t) = &dust_tile {
+    // (`:63699-63703`, amount read from the fail flag). `WorldGen.cs:64324-64327`
+    // returns BEFORE the dust whenever `fail` is true for a display doll 470 /
+    // hat rack 475, so those kinds keep the dustless fail tick.
+    if let Some(t) = dust_tile.as_ref().filter(|t| !matches!(t.kind, 470 | 475)) {
         let ctx = app.spawn_ctx();
         let mut gen_rng = app.world.frame_rng.clone();
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
@@ -12338,11 +12398,34 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // no dust/fossil/cascade runs. Every other tile carries the consumed
     // records into the core kill below.
     let mut pre = edit::kill_tile_effect_only(&mut app.world, tx, ty);
+    // c24233 — `WorldGen.cs:64189-64232`: the 128/269 armour piece `Item.NewItem`
+    // runs right after `KillTile_PlaySounds` (:64186) and BEFORE the dust loop
+    // (:64328) and `KillTile_DropItems` (:64492). Spawn the preflight's mannequin
+    // pieces on the `UpdatePlayers` stream here (prefix + two velocity draws) and
+    // drain the record so the post-kill loop cannot double-spawn it.
+    if let Some(pre_kill) = pre.as_mut() {
+        for m in pre_kill.mannequin_drops.drain(..) {
+            if let Some(id) = mannequin_item(m.part, m.slot) {
+                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                let px = m.x as f32 * TILE_PX + 8.0;
+                let py = m.y as f32 * TILE_PX + 8.0;
+                super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
+            }
+        }
+    }
     let te_survived = pre.as_ref().is_some_and(|k| {
         k.object_drops
             .iter()
             .any(|d| matches!(d.tile_kind, 395 | 698 | 471 | 520))
     });
+    // c24232 — `WorldGen.cs:64324-64327`: the display doll (470) / hat rack (475)
+    // survival gate (`CheckTileBreakability2_ShouldTileSurvive`) sits BEFORE the
+    // dust loop; a stocked piece returns before the dust, fossil, cascades and
+    // drops. Evaluate the same predicate up front (the core kill repeats it).
+    if matches!(kind, Some(470 | 475)) && edit::tile_470_475_survives(&app.world, tx, ty) {
+        app.world_key = None;
+        return;
+    }
     let mut kill = if te_survived {
         pre.take().expect("te_survived implies pre")
     } else {
@@ -12351,21 +12434,17 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         // `KillTile_MakeTileDust` on the PRE-KILL tile, after the sound and
         // before the cascades (W4-d54 batch 3; c2708). The type chain's
         // genRand rolls ride the `frame_rng` snapshot; the spawn blocks ride
-        // `UpdatePlayers`. The 470/475 display-doll/hat-rack gate
-        // (`:64324-64327`) sits ahead of the dust loop and needs the core
-        // `should_tile_survive` answer, so those two kinds keep the deferred
-        // post-kill dust (c2708 partial).
-        if !matches!(kind, Some(470 | 475)) {
-            if let Some(t) = &dust_tile {
-                let ctx = app.spawn_ctx();
-                let mut gen_rng = app.world.frame_rng.clone();
-                let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-                crate::world_dust_tile::tile_break_burst(
-                    rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, tx, ty, t,
-                    false,
-                );
-                app.world.frame_rng = gen_rng;
-            }
+        // `UpdatePlayers`. The 470/475 survival gate above already returned on
+        // survival, so a breakable-doll/rack also dusts here before the kill.
+        if let Some(t) = &dust_tile {
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, tx, ty, t,
+                false,
+            );
+            app.world.frame_rng = gen_rng;
         }
         // ED-05 — `WorldGen.AttemptFossilShattering(i, j, tile, fail: false)`
         // runs after the dust loop and BEFORE the 57/481 cascades
@@ -12522,21 +12601,6 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
         );
     }
-    // `KillTile`'s dust loop for the two kinds whose survival gate precedes it
-    // (`470`/`475`, `WorldGen.cs:64324-64327`): the pre-cascade burst above
-    // skipped them so a stocked display doll / hat rack stays dustless (the
-    // core `should_tile_survive` answer is only known after the kill).
-    if matches!(kind, Some(470 | 475)) && !kill.survived_before_dust {
-        if let Some(t) = &dust_tile {
-            let ctx = app.spawn_ctx();
-            let mut gen_rng = app.world.frame_rng.clone();
-            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            crate::world_dust_tile::tile_break_burst(
-                rng, &mut gen_rng, app.disco, &mut app.dust, &ctx, &app.world, tx, ty, t, false,
-            );
-            app.world.frame_rng = gen_rng;
-        }
-    }
     // W4-c14 - the `Check*` routines' own tail sounds (`CheckOrb`
     // `WorldGen.cs:54335-54342`: the crimson Heart's killed 4 / the Shatter
     // 13; `Check2x1`'s piggy arm `:47235`: Shatter 13), at the checked cell
@@ -12619,6 +12683,14 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // `KillTile` runs from the player's tile use — `Player.ItemCheck` under
     // the `UpdatePlayers` swap (`Main.cs:17754`); the break's `Main.rand`
     // draws ride `stream(UpdatePlayers)`.
+    {
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        crate::world_sim::items::spawn_prefixed_object_drops(
+            &mut app.items,
+            rng,
+            &kill.object_drops,
+        );
+    }
     let (mut drops, portals) = {
         let main_rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         break_drop_events_centred(
@@ -12703,39 +12775,31 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
         app.world_key = None;
         return;
     }
-    // `WorldGen.CheckPalmTree`'s canopy re-roll (`:54385-54388`): the palm
-    // cells whose cell above is gone take a fresh canopy frame. The roll
-    // needs the `genRand` stream, so the core recorded the request and the
-    // app resolves it here (one `UpdatePlayers` throw seeds the `FastRandom`
-    // stand-in).
+    // `WorldGen.CheckPalmTree`'s canopy re-roll (`WorldGen.cs:54900`,
+    // `:54939-54942`): the palm cells whose cell above is gone take a fresh
+    // canopy frame. `genRand` is `Main.rand` (a `UnifiedRandom`), so the roll
+    // draws `Next(7, 10) * 22` directly on the active stream (UpdatePlayers;
+    // no fresh FastRandom seed).
     for (px, py) in &kill.palm_frame_rolls {
-        let mut gen_stream = tr_core::tile_light::FastRandom::new(
-            app.rngs
-                .stream(crate::app::RngKey::UpdatePlayers)
-                .next() as u64,
-        );
-        let frame_x = (gen_stream.next_range(7, 10) * 22) as i16;
+        let frame_x =
+            (app.rngs.stream(crate::app::RngKey::UpdatePlayers).next_range(7, 10) * 22) as i16;
         if let Some(cell) = app.world.tile_mut(*px, *py) {
             cell.frame_x = frame_x;
         }
     }
     // `TileFrameImportant`'s `case 72` canopy re-roll (`WorldGen.cs:
-    // 85855-85873`): the mushroom-tree top cell takes `genRand.Next(3)` →
-    // frame (18, 0/18/36). Same seam as the palm roll above.
+    // 87449-87467`): the mushroom-tree top cell takes `genRand.Next(3)` →
+    // frame (18, 0/18/36). Same direct genRand stream as the palm roll above.
     for (mx, my) in &kill.mushroom_frame_rolls {
-        let mut gen_stream = tr_core::tile_light::FastRandom::new(
-            app.rngs
-                .stream(crate::app::RngKey::UpdatePlayers)
-                .next() as u64,
-        );
-        let frame_y = (gen_stream.next(3) * 18) as i16;
+        let frame_y =
+            (app.rngs.stream(crate::app::RngKey::UpdatePlayers).next_max(3) * 18) as i16;
         if let Some(cell) = app.world.tile_mut(*mx, *my) {
             cell.frame_x = 18;
             cell.frame_y = frame_y;
         }
     }
-    // The Coin Portal projectile of the pot loot (`WorldGen.cs:57176-57182`,
-    // `SpawnThingsFromPot`'s luck-0 arm — NOT the Coin Gun 905, which fires
+    // The Coin Portal projectile of the pot loot (`WorldGen.cs:57737`,
+    // `SpawnThingsFromPot` `:57645`'s luck-0 arm — NOT the Coin Gun 905, which fires
     // the coin projectiles 158 via `useAmmo = AmmoID.Coin`, `Item.cs:11824-
     // 11841`). The 518 row + aiStyle-94 arm landed W4-d10 (`5c229707`): the
     // spawn resolves now (the old no-row decline is closed). The C# gates
@@ -12788,7 +12852,10 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
                 + (p.y - drop.y as f32 * TILE_PX).abs()
         });
         if queen_dist.is_some_and(|dist| dist < 4800.0) {
-            crate::world_sim::npcs::spawn_queen_bee_on_player(app);
+            crate::world_sim::npcs::spawn_queen_bee_on_player(
+            app,
+            Some(crate::app::RngKey::UpdatePlayers),
+        );
         }
     }
     app.request_edit(tx, ty, 0, 0);
@@ -13068,6 +13135,14 @@ pub(crate) fn replicated_break(
         } else {
             None
         };
+        {
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_prefixed_object_drops(
+                &mut app.items,
+                rng,
+                &kill.object_drops,
+            );
+        }
         let (mut drops, portals) = {
             let main_rng = app.rngs.global();
             break_drop_events_centred(
@@ -13198,15 +13273,19 @@ pub(crate) fn replicated_break(
                 1.0,
             );
         }
-        if let Some(p) = app.player.as_ref().filter(|p| !p.dead) {
-            let dist = (p.x - drop.x as f32 * TILE_PX).abs()
-                + (p.y - drop.y as f32 * TILE_PX).abs();
-            if dist < 4800.0 {
-                let (px, py) = p.center();
-                let mut queen = Npc::new(NpcKind::QueenBee, px, py, 1, 0.0);
-                queen.hp = queen.max_hp;
-                app.npcs.push(queen);
-            }
+        // `:53777-53796` — the nearest living player within Manhattan
+        // 4800 px, then `NPC.SpawnOnPlayer(plr, 222)` (the 500×50 scan +
+        // `SpawnBoss` ×20 timeLeft + HasAwoken; the helper returns on a
+        // client, `NPC.cs:81453`).
+        let queen_dist = app.player.as_ref().filter(|p| !p.dead).map(|p| {
+            (p.x - drop.x as f32 * TILE_PX).abs()
+                + (p.y - drop.y as f32 * TILE_PX).abs()
+        });
+        if queen_dist.is_some_and(|dist| dist < 4800.0) {
+            crate::world_sim::npcs::spawn_queen_bee_on_player(
+            app,
+            Some(crate::app::RngKey::UpdatePlayers),
+        );
         }
     }
     app.liquids.wake_around(
@@ -13606,6 +13685,14 @@ fn resolve_edit_kills_on_stream(
     let ctx = drop_ctx(app);
     for kill in &kills {
         drain_kill_check_cues(app, kill, key);
+        {
+            let rng = app.rngs.stream(key);
+            crate::world_sim::items::spawn_prefixed_object_drops(
+                &mut app.items,
+                rng,
+                &kill.object_drops,
+            );
+        }
         let (drops, portals) = {
             let main_rng = app.rngs.stream(key);
             break_drop_events_centred(kill, &app.world, None, false, 0, main_rng, &ctx)
@@ -16713,6 +16800,14 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         .as_ref()
         .filter(|p| p.auto_paint || p.auto_actuator)
         .map(|_| auto_actuator::auto_accessory_cache(&app.world, tx, ty));
+    // c29295 — `Chest.FindEmptyChest` HookCheckIfCanPlace (:3202/:3465/:3475):
+    // the store has no free slot at the object's top-left (badReturn -1,
+    // badResponse 0) refuses before any tile write / item consumption.
+    if matches!(kind, 21 | 88 | 467)
+        && !crate::chest::placement_free(&app.world_chests, kind, style, tx, ty)
+    {
+        return false;
+    }
     let Some(placement_kills) = place_item_and_consume_with_rng(
         &mut app.world,
         &mut app.inventory[app.selected],
@@ -22939,7 +23034,7 @@ mod tests {
     }
 
     /// W4-d12 DOC-SWEEP item 5 — the Killing Deck's four-mode card cycle
-    /// (`Player.cs:49190-49261`): use 1 (state 0) fires ONE card, use 2
+    /// (`Player.cs:49796-49868`): use 1 (state 0) fires ONE card, use 2
     /// (state 1) fires TWO (forward + back), use 3 (state 2) fires the SIX-card
     /// fan, use 4 (state 3) recalls them all (ai0=2, velocity 0) and spawns
     /// nothing. The cycle field advances 0→1→2→3→0. The deck is autoReuse, so
@@ -23062,6 +23157,10 @@ mod tests {
         let drains = (0..60)
             .filter(|_| {
                 let saved = mirror.next_max(2) == 0;
+                // c24165 — `Player.cs:48011-48012`: the Snowball Cannon's own
+                // velocity jitter (`Next(-40, 41)` per axis) follows the roll.
+                let _ = mirror.next_range(-40, 41);
+                let _ = mirror.next_range(-40, 41);
                 !saved
             })
             .count();
@@ -23573,14 +23672,17 @@ mod tests {
         );
         // The muzzle offset: the spawn sits 4 px LEFT of the rotated mount
         // centre and 2 px UP (the rig aims +x, facing +1) — no +10·dir lead
-        // (c2733; `Player.cs:47693` + `:47770-47774`).
+        // (c2733; `Player.cs:47693` + `:47770-47774`). `NewProjectile` stores
+        // the top-left = centre − half box (`Projectile.cs:10943-10944`), so
+        // the hitbox CENTRE is the C# pointPosition.
         let (pcx, pcy) = app.player.as_ref().unwrap().center();
+        let (fcx, fcy) = fired[0].center();
         assert!(
-            (fired[0].pos.x - (pcx - 4.0)).abs() < 0.01,
+            (fcx - (pcx - 4.0)).abs() < 0.01,
             ":47772 — the −4·direction X offset"
         );
         assert!(
-            (fired[0].pos.y - (pcy - 2.0)).abs() < 0.01,
+            (fcy - (pcy - 2.0)).abs() < 0.01,
             ":47773 — the −2·gravDir Y offset"
         );
         assert_eq!(app.equip.ammo[0].count, 8, "the dart drained");
@@ -28966,7 +29068,7 @@ mod tests {
 
     #[test]
     fn test_dw_5_1_the_bubble_gun_fires_the_three_bubble_volley() {
-        // W4-d8 DOC-SWEEP (2) — `Player.cs:48393-48401`: the Bubble Gun
+        // W4-d8 DOC-SWEEP (2) — `Player.cs:48967-48978`: the Bubble Gun
         // (2623, shoot 410, shootSpeed 15) fires THREE bubbles per use,
         // each at the aim plus `Next(-40, 41) * 0.1` per axis — six
         // `UpdatePlayers` range draws, X before Y per bubble. The C#
@@ -28975,7 +29077,7 @@ mod tests {
         let mut app = staff_app(2623, "Bubble Gun");
         // Level the aim: the staff rig's camera line sits 13 px above the
         // player centre (the `shooter_rig` note), which would tilt the base
-        // velocity off +X. The witness's premise is the +X aim (`:48397`).
+        // velocity off +X. The witness's premise is the +X aim (`:48971`).
         app.camera.y = app.player.as_ref().unwrap().center().1;
         fire_once(&mut app);
         let bubbles: Vec<_> = app
@@ -28984,7 +29086,7 @@ mod tests {
             .iter()
             .filter(|p| p.active)
             .collect();
-        assert_eq!(bubbles.len(), 3, "the three-bubble volley (`:48395`)");
+        assert_eq!(bubbles.len(), 3, "the three-bubble volley (`:48969`)");
         for b in &bubbles {
             assert_eq!(b.kind, 410, "the Bubble Gun's Item.shoot (`Item.cs:25686`)");
             assert_eq!(b.damage, 70, "the fused weapon damage");
@@ -28992,7 +29094,7 @@ mod tests {
             // base shot is (15, 0), the spread adds ±4 per axis.
             assert!(
                 (b.vel.x - 15.0).abs() <= 4.0 && b.vel.y.abs() <= 4.0,
-                "the ±40×0.1 spread (`:48399`), v = {:?}",
+                "the ±40×0.1 spread (`:48973`), v = {:?}",
                 b.vel
             );
         }
@@ -30140,7 +30242,7 @@ mod tests {
     /// `ItemID.cs:3995`; NOT 3061 — that is the Architect Gizmo Pack).
     /// `Item.cs:14213-14230`: channel TRUE, useStyle 5, shoot 190,
     /// shootSpeed 14, ranged, noMelee, useTime/useAnimation 30. The C#
-    /// `ItemCheck_Shoot` arm (`Player.cs:48365-48381`) spawns `3 − num`
+    /// `ItemCheck_Shoot` arm (`Player.cs:48935-48954`) spawns `3 − num`
     /// piranhas (the owner's active 190 recount), each at the aim plus
     /// `Next(-40, 41) * 0.05` per axis. The channel-refill gate
     /// (`:43545-43558`) re-fires whenever the trio is short. The
@@ -30157,7 +30259,7 @@ mod tests {
             .iter()
             .filter(|p| p.active && p.kind == 190)
             .collect();
-        assert_eq!(piranhas.len(), 3, "the trio (`:48372` 3 − 0)");
+        assert_eq!(piranhas.len(), 3, "the trio (`:48945` 3 − 0)");
         let aim = staff_aim(&app);
         let (cx, cy) = app.player.as_ref().unwrap().center();
         let dir = (aim - Vec2::new(cx, cy)).normalize_or_zero();
@@ -32245,7 +32347,10 @@ pub(crate) fn use_boss_summon_item(app: &mut App) -> bool {
     // 500×50 scan, `SpawnBoss` `timeLeft *= 20`, the HasAwoken broadcast;
     // the helper carries the `Main.netMode == 1` client return).
     if item == 1133 {
-        crate::world_sim::npcs::spawn_queen_bee_on_player(app);
+        crate::world_sim::npcs::spawn_queen_bee_on_player(
+            app,
+            Some(crate::app::RngKey::UpdatePlayers),
+        );
     }
     // `Player.cs:44236-44242` — the Mechanical Eye spawns BOTH eyes after
     // `ApplyItemTime` and the roar: `SpawnOnPlayer(125)` then
@@ -35309,8 +35414,8 @@ mod use_loop_tests {
         assert_eq!((slot.pos.x, slot.pos.y), (632.0, 4673.0));
     }
 
-    /// W4-d9 wiring - the ClingerStaff's `flag8` refusal (`Player.cs:48619-
-    /// 48622`): `flag8` is the DOWN scan's verdict, not the up scan's -
+    /// W4-d9 wiring - the ClingerStaff's `flag8` refusal (`Player.cs:49202-
+    /// 49205`): `flag8` is the DOWN scan's verdict, not the up scan's -
     /// with no floor under the cursor column the 30-tile walk finds
     /// neither solid nor platform, so the arm refuses the spawn. (A
     /// missing ceiling only clamps the gap to the 15-tile cap; it does

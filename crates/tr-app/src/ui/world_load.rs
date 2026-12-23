@@ -294,6 +294,14 @@ pub(crate) struct WorldLoadState {
     /// `Main.MouseBorderColor` (`Main.cs:66514`, default `(64,64,64,64)`):
     /// the gamepad `DrawThickCursor` ring tint (`Main.cs:48126-48129`).
     pub mouse_border_color: [u8; 4],
+    /// `UILinkPointNavigator.Points[3000].Position` in physical px — the
+    /// lemniscate link point `UIWorldLoad.UpdateGamepadSquiggle`
+    /// (`UIWorldLoad.cs:119-127`, `SetPosition` scales by `Main.UIScale`)
+    /// wrote at the end of the previous frame's `DrawSelf`. The Update-phase
+    /// chase (`UILinkPointNavigator.Update`, `Main.cs:18658`) lerps toward
+    /// THIS stored point, so the drawn cursor trails the squiggle by one
+    /// frame exactly as in the C# (c1146/c1147).
+    pub squiggle_target: [f32; 2],
 }
 
 /// The secret-seed message overrides `DrawSelf` reads (`UIWorldLoad.cs:93`,
@@ -411,6 +419,36 @@ impl WorldLoadState {
                 self.ui_scale_or_one(),
             ),
         );
+    }
+
+    /// `UIWorldLoad.UpdateGamepadSquiggle` (`UIWorldLoad.cs:122-127`): stores
+    /// the lemniscate link-point 3000 position for the current
+    /// `GlobalTimeWrappedHourly`, scaled to physical px (`SetPosition`
+    /// multiplies by `Main.UIScale`, `UILinkPointNavigator.cs:477-480`). Runs
+    /// at the END of the loading screen's draw (`DrawSelf`'s `:119`), so the
+    /// next Update's chase targets the point this frame drew (c1146/c1147).
+    pub(crate) fn update_gamepad_squiggle(
+        &mut self,
+        global_time_wrapped_hourly: f32,
+        screen: [f32; 2],
+    ) {
+        self.squiggle_target = squiggle_point_physical(
+            global_time_wrapped_hourly,
+            screen,
+            self.ui_scale_or_one(),
+        );
+    }
+
+    /// The Update-phase chase (`UILinkPointNavigator.Update`,
+    /// `UILinkPointNavigator.cs:394-417`, called from `Main.cs:18658` before
+    /// the draw): one 0.3 lerp toward the link point the previous draw stored
+    /// in [`Self::squiggle_target`]. Runs once per Update tick from
+    /// `update_world_load`, NOT from the draw pass (c1147).
+    pub(crate) fn tick_cursor_chase(&mut self) {
+        if !self.used_movement_key && !self.cursor_active {
+            return;
+        }
+        self.cursor = chase_cursor(self.cursor, self.squiggle_target);
     }
 
     /// `Update`'s screen-height lerp (`UIWorldLoad.cs:60-61`):

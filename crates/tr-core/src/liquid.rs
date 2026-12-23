@@ -806,9 +806,10 @@ impl LiquidSystem {
     /// (W4-g83 contract §2) draws its seaweed tip re-rolls on it.
     pub fn update(&mut self, world: &mut World, rng: &mut crate::UnifiedRandom) {
         // `Liquid.UpdateLiquid`'s scope (`Liquid.cs:992`/`:1166`): the grate
-        // and the boulders lose solidity for the whole pass (the world-visible
-        // `Main.tileSolid[546]` + boulder state, latched across the panic
-        // early-return), and the bubble gains it (`Liquid.Update`'s
+        // and the boulders lose solidity for the whole pass and are restored
+        // at the tail; mirrored onto `world.ignore_solids` so the entity/
+        // collision half of the tick sees the same `Main.tileSolid[546]` +
+        // boulder state. The bubble gains it (`Liquid.Update`'s
         // `Main.tileSolid[379] = true`, `:451` — the C# re-arms it per cell;
         // nothing clears it inside the pass, so one arm here is the same
         // state).
@@ -859,10 +860,12 @@ impl LiquidSystem {
                         self.water_check(world, rng);
                     }
                 }
-                // `:1062` — the C# `return;` runs BEFORE the tail
-                // `tilesIgnoreWater(ignoreSolids: false)` (`:1166`), so the
-                // grate/boulder override stays latched (world-visible) until
-                // a later non-panic pass reaches the tail.
+                // `:1062` — the C# `return;` skips the tail restore at
+                // `:1166`, but the `QuickWater` rows it ran restored
+                // `tilesIgnoreWater(ignoreSolids: false)` themselves
+                // (`Liquid.cs:135`); mirror the final pass-scoped state onto
+                // the world-visible override.
+                world.ignore_solids = self.ignore_solids;
                 return;
             }
         }
@@ -1718,9 +1721,13 @@ impl LiquidSystem {
     /// `Liquid.CreateLiquidMergeTile` (`Liquid.cs:1336-1384`). The
     /// generation branch strips the row's liquid TYPE; the runtime branch
     /// lands the merge tile: an active cell takes `WorldGen.ReplaceTile`
-    /// (`:1372`) through the ported `edit::replace_tile_prepare`/`commit`
-    /// (the no-tails worldgen/liquid form — the C# dust/sound/drops/fossil
-    /// tails are app-side), and `!active || !ReplaceTile` falls back to the
+    /// (`:1372`) through the ported `edit::replace_tile_prepare`/`commit`,
+    /// with the `KillTile_DropItems(includeLargeObjectDrops: true)` drops
+    /// record queued on `edit_kills` (`WorldGen.cs:63185`). The dust /
+    /// `KillTile_PlaySounds` / `AttemptFossilShattering` tails
+    /// (`WorldGen.cs:63179-63186`) still have no liquid-tail consumer (the
+    /// app-side remainder, audit-4 c28394), and `!active || !ReplaceTile`
+    /// falls back to the
     /// C#'s own `KillTile` + `PlaceTile(mute: true, forced: true)`
     /// (`:1374-1375`). The `PlayLiquidChangeSound` (`:1368`, R-32-8's
     /// liquid-merge cues) and the MP tile-square messages have no port
@@ -1785,6 +1792,16 @@ impl LiquidSystem {
             let replaced = here.active()
                 && match crate::edit::replace_tile_prepare(world, x, y, liquid_merge_tile_type) {
                     Some(mut plan) => {
+                        // `WorldGen.cs:63184` — `KillTile_PlaySounds(x, y,
+                        // fail: false, tileSafely)` runs BEFORE the drops: the
+                        // Main.rand draws ride the pass stream, the cues ride
+                        // the record's `check_sounds`.
+                        let sounds = crate::edit::kill_tile_sound_with_rng(
+                            plan.old.kind,
+                            plan.old.frame_x,
+                            false,
+                            rng,
+                        );
                         // `WorldGen.cs:63185` — `KillTile_DropItems(x, y,
                         // tileSafely, includeLargeObjectDrops: true)` runs
                         // BEFORE the write: the replaced cell drops its items
@@ -1794,8 +1811,8 @@ impl LiquidSystem {
                         let mut old_drop = crate::edit::TileKill {
                             kind: plan.old.kind,
                             cell_kills: vec![crate::edit::CellKillEvent {
-                                x: plan.origin_x,
-                                y: plan.origin_y,
+                                x: plan.x,
+                                y: plan.y,
                                 kind: plan.old.kind,
                                 frame_x: plan.old.frame_x,
                                 frame_y: plan.old.frame_y,
@@ -1814,13 +1831,48 @@ impl LiquidSystem {
                         if let Some(style) = style {
                             old_drop.object_drops.push(crate::edit::ObjectDrop { prefix: None,
                                 tile_kind: plan.old.kind,
-                                x: plan.origin_x,
-                                y: plan.origin_y,
+                                x: plan.x,
+                                y: plan.y,
                                 item: None,
                                 style,
                             });
                         }
+                        for cue in [sounds.primary, sounds.extra, sounds.shatter]
+                            .into_iter()
+                            .flatten()
+                        {
+                            old_drop.check_sounds.push((cue.0, cue.1, plan.x, plan.y));
+                        }
                         self.queue_edit_kill(Some(old_drop));
+                        // `WorldGen.cs:63186` — `AttemptFossilShattering(x, y,
+                        // tileSafely, fail: false)`: the desert fossil 404's
+                        // 3x3 `Next(maxValue)` chain, nested `KillTile(noItem:
+                        // true)` records on `edit_kills`.
+                        if plan.old.kind == 404 && self.net_mode != 1 {
+                            let (ax, ay) = (plan.x, plan.y);
+                            for k in (ax - 1)..=(ax + 1) {
+                                for l in (ay - 1)..=(ay + 1) {
+                                    let mut max_value = 15;
+                                    if !self.check_solid(world, k, l + 1) {
+                                        max_value = 4;
+                                    } else if k == ax && l == ay - 1 {
+                                        max_value = 4;
+                                    }
+                                    let is_fossil = world
+                                        .tile(k, l)
+                                        .is_some_and(|t| t.active() && t.kind == 404);
+                                    if (k != ax || l != ay)
+                                        && is_fossil
+                                        && rng.next_max(max_value) == 0
+                                    {
+                                        let kill = crate::edit::kill_tile(
+                                            world, k, l, true, rng,
+                                        );
+                                        self.queue_edit_kill(kill);
+                                    }
+                                }
+                            }
+                        }
                         crate::edit::replace_tile_commit(
                             world,
                             &mut plan,

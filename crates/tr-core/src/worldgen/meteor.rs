@@ -192,7 +192,7 @@ pub fn meteor(
                     t.set_slope(0);
                     t.kind = METEORITE;
                 }
-                crate::edit::paint_coat_tile_opt(world, x, y, 0);
+                crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
             }
         }
     }
@@ -318,7 +318,7 @@ pub fn meteor(
                 }
                 // `:6455-6458` — the C# also runs `paintCoatTile(..., 0)`
                 // (Glow/Echo coating clears) before the frame write.
-                crate::edit::paint_coat_tile_opt(world, x, y, 0);
+                crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
                 // `:6459`/`:6484` — the `SquareTileFrame` half: the frame
                 // cascade on the caller's `genRand` stream, then the centre
                 // tile variant roll (`TileFrameCosmetic` `genRand.Next(0, 3)`,

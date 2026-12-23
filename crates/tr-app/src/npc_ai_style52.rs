@@ -47,9 +47,9 @@
 //! 200-slot `Main.npc` array (`Main.maxNPCs = 200`, `InitData.cs:9`). The
 //! port's pool compacts every frame, so the caller passes the pool slice +
 //! this NPC's index; a `plant_boss` slot outside the slice reads as "no
-//! boss" (the C# clears the static to −1 when the boss slot goes inactive,
-//! `NPC.cs:8429-8432` / `Main.cs:18453-18455`; the orphan strike is
-//! `:32358-32363`).
+//! boss" (the C# clears the static to −1 only on slot reuse,
+//! `NPC.cs:8429-8432`; the orphan strike is `:32358-32363`; the caller
+//! persists the anchor across the boss's `hp <= 0` ticks, audit 4 c25492).
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};

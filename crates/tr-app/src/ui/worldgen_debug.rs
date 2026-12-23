@@ -696,9 +696,13 @@ mod tests {
         // The next registered row (Dunes) completes only after its prefix.
         let dunes = *rows.iter().find(|r| r.name == "Dunes").unwrap();
         assert!(!pass_state(&dunes, &f, "").completed);
-        f.completed_steps = 4; // through the skyblock no-op step ahead of Dunes
+        // The gate-closed Skyblock step ahead of Dunes is not registered on a
+        // classic world (`WorldGen.cs:11539-11550`: `AddGenerationPass` sits
+        // inside `if (skyblockWorldGen)`), so it appends no result: the
+        // Terrain pair + the port-only spans planner are the first 3 results.
+        f.completed_steps = 3;
         assert!(!pass_state(&dunes, &f, "").completed);
-        f.completed_steps = 5; // Dunes itself ended
+        f.completed_steps = 4; // Dunes itself ended
         assert!(pass_state(&dunes, &f, "").completed);
         // Disabled rows: special-seed pruned passes stay in the list and
         // report Skipped once the run reaches them (`:245-255`).

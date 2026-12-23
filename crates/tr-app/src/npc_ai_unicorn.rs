@@ -18,7 +18,7 @@
 //! gallop-dust arm (`NPC.cs:63175-63187`: `Next(3)`, then the two
 //! `NextFloat()` position jitters) and its 480-tick pumpkin lob
 //! (`:63165`: `NextVector2Circular(40, 40)` = two `NextFloat()` draws —
-//! `Utils.cs:1261-1269` — then `NextFloatDirection()`), plus the
+//! `Utils.cs:1288-1296` — then `NextFloatDirection()`), plus the
 //! SetDefaults scale roll `Next(51)` (`Projectile.cs:9573`) as the
 //! fourth draw (S1-D-4 W-10). The gallop dust (`:63175-63187`) runs
 //! FULLY in-step on the live path (`horseman_gallop_dust`: the `Next(3)`
@@ -29,7 +29,7 @@
 //! Wired by S1-D-4 W-10 (slice B union): the gallop dust queue, the
 //! `FindFrame` case-315/329 sprite arms (`npc.rs::find_frame`), the
 //! gfxOffY decay (`update_rng` head) and the Horseman's
-//! `Lighting.AddLight(Center, 0.4, 0.36, 0.2)` (`:62420` — the
+//! `Lighting.AddLight(Center, 0.4, 0.36, 0.2)` (`:63168` — the
 //! render-side feed, `app/frame/draw.rs`).
 
 use crate::npc::{GallopDustAi, HostileShotAi, Npc, NpcKind, GRAVITY};
@@ -40,7 +40,7 @@ use tr_core::{Tile, UnifiedRandom, World, TILE_PX};
 
 /// The `ProjectileID.HorsemanPumpkin` (1001) lob — the Horseman's
 /// `Projectile.NewProjectile(..., Type: 1001, ..., ai0: num3)`
-/// (`NPC.cs:62417`). The `ai0` payload carries the target player slot.
+/// (`NPC.cs:63165`). The `ai0` payload carries the target player slot.
 const HORSEMAN_PUMPKIN: u16 = 1001;
 
 /// `Tile.nactive()` (`Tile.cs:240-248`): active and NOT actuated — the
@@ -52,7 +52,7 @@ fn nactive(t: &Tile) -> bool {
 }
 
 /// `Math.Sign(float)` — 0 at zero (Rust's `signum` returns 1 for +0.0);
-/// the 546 turnaround gate (`NPC.cs:62705`) and the wind sign (`:62709`).
+/// the 546 turnaround gate (`NPC.cs:63454-63456`) and the wind sign (`:63458`).
 fn math_sign(x: f32) -> i32 {
     if x > 0.0 {
         1
@@ -86,7 +86,7 @@ fn tile_or_blank(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
-/// The player slot `Main.player[this.target]` reads (`NPC.cs:62463`).
+/// The player slot `Main.player[this.target]` reads (`NPC.cs:63211`).
 /// `SetDefaults`' `ClearTarget` sets 255 (`NPC.cs:42924-42927`); the port
 /// has one session player at slot 0 and `target_closest` picks it on the
 /// machine's first tick, so a still-255 target reads the session player
@@ -148,21 +148,21 @@ pub(crate) fn unicorn_step_with_dust(
     let horseman = npc.kind == NpcKind::HeadlessHorseman;
     let tumbler = npc.kind == NpcKind::Tumbleweed;
     let (w, h) = npc.size();
-    // `int num = 30; int num2 = 10;` (`NPC.cs:62368-62369`) — the 30-tick
-    // stuck window and its 10x wander bound. `flag` (`:62370`) is only
+    // `int num = 30; int num2 = 10;` (`NPC.cs:63114-63115`) — the 30-tick
+    // stuck window and its 10x wander bound. `flag` (`:63116`) is only
     // set by the unported 423 charge arm; it stays false. W4-f42: the
-    // Tumbleweed's num2 = 4 (`:62380`).
+    // Tumbleweed's num2 = 4 (`:63126`).
     let num = 30.0f32;
     let mut num2 = 10.0f32;
     let flag = false;
-    // `:62373-62377` — walking against the facing while grounded arms the
+    // `:63119-63123` — walking against the facing while grounded arms the
     // stuck counter.
     let mut flag2 = false;
     if npc.vy == 0.0 && ((npc.vx > 0.0 && npc.facing < 0) || (npc.vx < 0.0 && npc.facing > 0)) {
         flag2 = true;
         npc.ai[3] += 1.0;
     }
-    // `:62378-62408` — the 546 head: num2 = 4, the sibling-spread scan
+    // `:63124-63154` — the 546 head: num2 = 4, the sibling-spread scan
     // (every OTHER active 546 inside one width of Manhattan distance
     // nudges ±0.05 on both axes, slot order), then the grounded vy = 0
     // snap. The C# samples each sibling's LIVE `Main.npc[i].position`
@@ -192,25 +192,25 @@ pub(crate) fn unicorn_step_with_dust(
             npc.vy = 0.0;
         }
     }
-    // `:62409-62440` — the Horseman's own block: the 480-tick pumpkin lob,
+    // `:63155-63187` — the Horseman's own block: the 480-tick pumpkin lob,
     // the light (deferred, module docs) and the gallop dust (deferred with
     // its draws, module docs).
     if horseman {
-        // `if (this.localAI[0]++ >= 480f)` (`:62411`) — post-increment:
+        // `if (this.localAI[0]++ >= 480f)` (`:63158`) — post-increment:
         // the fire tick is the 481st call.
         let fire = npc.local_ai[0] >= 480.0;
         npc.local_ai[0] += 1.0;
         if fire {
             npc.local_ai[0] = 0.0;
             // `int num3 = this.target; if (Main.netMode != 1 && num3 != 255)`
-            // (`:62414-62415`) — the port is the host (netMode 0); a target
+            // (`:63161-63162`) — the port is the host (netMode 0); a target
             // that never resolved (255) suppresses the shot, verbatim.
             if npc.target != 255 {
                 let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
                 // `base.Center + Main.rand.NextVector2Circular(40f, 40f)`
-                // (`:62417`): `NextVector2Unit() * (40, 40) * NextFloat()`
-                // (`Utils.cs:1266-1269`) — NextFloat, (cos, sin) of
-                // `2π * NextFloat` (`Utils.cs:1261-1264` + `:1665-1668`,
+                // (`:63165`): `NextVector2Unit() * (40, 40) * NextFloat()`
+                // (`Utils.cs:1293-1296`) — NextFloat, (cos, sin) of
+                // `2π * NextFloat` (`Utils.cs:1288-1291` + `:1733-1736`,
                 // double Math.Cos/Sin cast to f32), scaled by a third
                 // NextFloat. Draw order: angle, radius, then the lob's
                 // `NextFloatDirection() * 3f` vertical velocity.
@@ -243,7 +243,7 @@ pub(crate) fn unicorn_step_with_dust(
                     ai0: npc.target as f32,
                     ai1: 0.0,
                     // S1-D-4 W-10 union point 5: the SetDefaults scale
-                    // roll (`Projectile.cs:9518`) is the lob's FOURTH
+                    // roll (`Projectile.cs:9573`) is the lob's FOURTH
                     // draw, on this UpdateNPCs stream at the queue site
                     // (never at the post-tick drain — that would move
                     // the draw past every later NPC's AI draws).
@@ -251,21 +251,21 @@ pub(crate) fn unicorn_step_with_dust(
                 });
             }
         }
-        // `Lighting.AddLight(base.Center, 0.4f, 0.36f, 0.2f)` (`:62420`)
+        // `Lighting.AddLight(base.Center, 0.4f, 0.36f, 0.2f)` (`:63168`)
         // rides the render-side feed (`npc_ai_unicorn_b::horseman_light`,
         // `app/frame/draw.rs` — no RNG, S1-D-4 W-10).
-        // `:62421-62439` — the gallop dust: the gate draw ALWAYS fires
+        // `:63169-63187` — the gallop dust: the gate draw ALWAYS fires
         // on rows 4..7 (`Main.rand.Next(3)`, in-step on this stream);
         // `npc.frame` here is still LAST tick's FindFrame row (the port
         // runs find_frame after the AI, the C# reads `this.frame`
         // mid-AI — same value). The taken branch's two jitter draws
-        // (x then y, the Vector2 ctor order, `:62433`) are arm-level, as are
+        // (x then y, the Vector2 ctor order, `:63181`) are arm-level, as are
         // the `NewDust` pool internals — every draw below lands on this
         // stream at the C# position.
         //
         // SWEEP a04-s148-1 - FIXED: the pool path now spawns this dust IN
         // STEP. The `Some((pool, ctx))` branch below calls the one helper
-        // (`npc_ai_unicorn_b.rs::horseman_gallop_dust`, `NPC.cs:62421-62439`)
+        // (`npc_ai_unicorn_b.rs::horseman_gallop_dust`, `NPC.cs:63169-63187`)
         // so the gate, the two jitters AND the seven `Dust.NewDustPerfect`
         // internals all land on the `UpdateNPCs` stream at the C# position.
         // Both production callers pass the pool (`npc.rs`'s 315/329 kind
@@ -304,7 +304,7 @@ pub(crate) fn unicorn_step_with_dust(
             }
         }
     }
-    // `:62441-62449` — the stuck counter: a frozen x (or the 30-window,
+    // `:63189-63197` — the stuck counter: a frozen x (or the 30-window,
     // or the turn flag) increments and arms flag3; otherwise it decays.
     // The C#'s `oldPosition.X` is latched AFTER the AI
     // (`Collision_MoveWhileDry`, `:92605`) — "did not move LAST tick". The
@@ -318,7 +318,7 @@ pub(crate) fn unicorn_step_with_dust(
     } else if npc.ai[3] > 0.0 {
         npc.ai[3] -= 1.0;
     }
-    // `:62450-62461` — the 300 cap, the justHit reset (the ONE-TICK
+    // `:63198-63209` — the 300 cap, the justHit reset (the ONE-TICK
     // `Npc::just_hit` strike flag — armed by every accepted hit, cleared
     // once per NPC update, `NPC.cs:6453`/`:90516`; NOT the ~11-tick
     // `hurt_cd` cooldown), the netUpdate at exactly 30.
@@ -331,7 +331,7 @@ pub(crate) fn unicorn_step_with_dust(
     if npc.ai[3] == num {
         npc.net_update = true;
     }
-    // `:62462-62469` — the target vector: num6 to the player's centre-x,
+    // `:63210-63217` — the target vector: num6 to the player's centre-x,
     // num7 to the player's TOP (`position.Y`, not Centre.Y — verbatim),
     // num8 the Euclidean length; inside 200 px a moving NPC clears the
     // stuck counter.
@@ -345,11 +345,11 @@ pub(crate) fn unicorn_step_with_dust(
     if num8 < 200.0 && !flag3 {
         npc.ai[3] = 0.0;
     }
-    // `:62558-62564` — the 155/329 hop-over: grounded, target inside
+    // `:63307-63313` — the 155/329 hop-over: grounded, target inside
     // 100 px, |vx| > 3 and rolling toward the player's centre → a -4 hop.
-    // The centres use INTEGER half-widths (`width / 2`, `:62560`).
+    // The centres use INTEGER half-widths (`width / 2`, `:63309`).
     if !horseman && !tumbler && npc.vy == 0.0 && num8 < 100.0 && npc.vx.abs() > 3.0 {
-        // The integer-half centres (`width / 2`, `:62560`); the two
+        // The integer-half centres (`width / 2`, `:63309`); the two
         // one-sided tests live in a block so the `<`/`>` comparisons
         // never parse as const generics.
         let ncx = npc.x + (w as i32 / 2) as f32;
@@ -358,7 +358,7 @@ pub(crate) fn unicorn_step_with_dust(
             npc.vy -= 4.0;
         }
     }
-    // `:62565-62569` — the 546 hop-over: grounded, |vx| > 3, rolling
+    // `:63314-63318` — the 546 hop-over: grounded, |vx| > 3, rolling
     // toward the player's FLOAT centre (no distance gate) → -4 plus the
     // `PlaySound(3, Center, 11)` hop cue.
     if tumbler
@@ -373,7 +373,7 @@ pub(crate) fn unicorn_step_with_dust(
             y: cy,
         });
     }
-    // `:62570-62580` — the 546 desert despawn gate: outside the target's
+    // `:63319-63329` — the 546 desert despawn gate: outside the target's
     // ZoneDesert, retarget; if STILL outside, encourage despawn 10, pin
     // ai[3] to the stuck window (the wander tail below runs) and restore
     // the pre-retarget direction. The single-player seam: the port's
@@ -387,15 +387,15 @@ pub(crate) fn unicorn_step_with_dust(
             npc.facing = num9;
         }
     }
-    // `:62581-62616` — the chase vs wander split. Outside the pumpkin
+    // `:63330-63365` — the chase vs wander split. Outside the pumpkin
     // moon the 315/329 encourage despawn instead of retargeting
-    // (`:62583-62586`'s type gate — the 546 keeps TargetClosest, W4-d41);
+    // (`:63332-63335`'s type gate — the 546 keeps TargetClosest, W4-d41);
     // inside it, `TargetClosest()` runs while the stuck window is open.
     // Past the window the NPC wanders: a grounded standstill flips the
     // facing every 2 ticks (`ai[0]`), `directionY` arms the jump probe
     // below.
     if npc.ai[3] < num {
-        // `:62583-62586` — outside the pumpkin moon the 315/329 kinds
+        // `:63332-63335` — outside the pumpkin moon the 315/329 kinds
         // encourage despawn instead of retargeting; the Wolf (155) and the
         // Tumbleweed (546) always take the `TargetClosest()` arm.
         if (horseman || npc.kind == NpcKind::Hellhound) && !world.pumpkin_moon {
@@ -404,7 +404,7 @@ pub(crate) fn unicorn_step_with_dust(
             target_closest(npc, world, &[cand_of(player)], true, 26, 0);
         }
     } else {
-        // `:62594-62615` — the wander tail.
+        // `:63341-63365` — the wander tail.
         if npc.vx == 0.0 {
             if npc.vy == 0.0 {
                 npc.ai[0] += 1.0;
@@ -422,7 +422,7 @@ pub(crate) fn unicorn_step_with_dust(
             npc.facing = 1;
         }
     }
-    // `:62617-62740` — the walk core. num10 = 6 cap, num11 = 0.07 accel
+    // `:63366-63489` — the walk core. num10 = 6 cap, num11 = 0.07 accel
     // (the 410 row is an unported kind; 423 rides its own machine).
     // (the 410 row is an unported kind; 423 rides its own machine; the
     // 546 row is W4-d41's wind-driven cap below).
@@ -436,7 +436,7 @@ pub(crate) fn unicorn_step_with_dust(
             || (npc.vx >= 0.0 && npc.facing > 0))
     {
         if tumbler {
-            // W4-f42 — `:62703-62715` — the 546 arm: the 0.92 turnaround
+            // W4-f42 — `:63452-63465` — the 546 arm: the 0.92 turnaround
             // damping, the wind-driven cap `4 + num12 * direction * 3`
             // (num12 = Lerp(0.6, 1, |windSpeedTarget|) * sign, zeroed
             // outside ZoneSandstorm), accel 0.05. The shared cap/approach
@@ -452,7 +452,7 @@ pub(crate) fn unicorn_step_with_dust(
             num10 = 4.0 + num12 * npc.facing as f32 * 3.0;
             num11 = 0.05;
         } else if horseman {
-            // `:62651-62684` — the 315 arm: the 0.95 turnaround damping,
+            // `:63400-63433` — the 315 arm: the 0.95 turnaround damping,
             // then its OWN copy of the cap/approach block (the C# runs
             // the shared block again below — both run, verbatim).
             if npc.vx > 0.0 && npc.facing < 0 {
@@ -482,7 +482,7 @@ pub(crate) fn unicorn_step_with_dust(
             // never reaches this machine: the live Wolf (155) rides
             // `npc_ai_style26::ai_style26` (`npc.rs`'s aiStyle-26 axis
             // arm, `NpcKind::Wolf`) — its copy implements the arm itself.
-            // `:62632-62650` — the 329 arm: the 0.9 turnaround damping
+            // `:63381-63399` — the 329 arm: the 0.9 turnaround damping
             // and the ±3 soft band's ±0.1 nudge (the shared block below
             // still accelerates to the 6 cap). W4-f42: the 546 arm above
             // owns its own damping — this else is the 329-only path.
@@ -499,7 +499,7 @@ pub(crate) fn unicorn_step_with_dust(
                 npc.vx -= 0.1;
             }
         }
-        // `:62717-62739` — the shared cap/approach block.
+        // `:63466-63488` — the shared cap/approach block.
         if npc.vx < 0.0 - num10 || npc.vx > num10 {
             if npc.vy == 0.0 {
                 npc.vx *= 0.8;
@@ -517,7 +517,7 @@ pub(crate) fn unicorn_step_with_dust(
             }
         }
     }
-    // `:62741-62805` — the inline step-up (the AI's own copy of
+    // `:63490-63554` — the inline step-up (the AI's own copy of
     // Collision.StepUp's shape, NOT the shared helper: the 315/329 probe
     // rows differ). Only while falling or level.
     if npc.vy >= 0.0 {
@@ -538,7 +538,7 @@ pub(crate) fn unicorn_step_with_dust(
         let t3 = tile_or_blank(world, num14, num15 - 3);
         let t4 = tile_or_blank(world, num14 - num13, num15 - 3);
         let tm4 = tile_or_blank(world, num14, num15 - 4);
-        // `:62776` — the ledge gate, verbatim conjunct order.
+        // `:63525` — the ledge gate, verbatim conjunct order.
         let base_ok = (nactive(&t0)
             && !top_slope(&t0)
             && !top_slope(&t1)
@@ -558,7 +558,7 @@ pub(crate) fn unicorn_step_with_dust(
             && head_clear
             && body_clear
         {
-            // `:62778-62803` — the lift: half-brick offsets, the 16.1
+            // `:63527-63552` — the lift: half-brick offsets, the 16.1
             // reach, the gfxOffY record and the 1/2 step speed.
             let mut num16 = num15 as f32 * 16.0;
             if t0.half_brick() {
@@ -577,7 +577,7 @@ pub(crate) fn unicorn_step_with_dust(
             }
         }
     }
-    // `:62806-62903` — the jump probe. Grounded, head room over the body
+    // `:63555-63652` — the jump probe. Grounded, head room over the body
     // (`position.Y - 7f` row), then the ahead column at
     // `centre + (width/2 + 2) * direction + vx * 5`.
     if npc.vy == 0.0 {
@@ -602,11 +602,11 @@ pub(crate) fn unicorn_step_with_dust(
             let j1 = tile_or_blank(world, num21, num22 - 1);
             let j2 = tile_or_blank(world, num21, num22 - 2);
             let j3 = tile_or_blank(world, num21, num22 - 3);
-            // The `num22 + 1` probe (`:62840-62843`) is only read behind
-            // `flag7` (`:62896`), false for 315/329 — no read to port.
+            // The `num22 + 1` probe (`:63589-63592`) is only read behind
+            // `flag7` (`:63645`), false for 315/329 — no read to port.
             let below2 = tile_or_blank(world, num21, num22 + 2);
             let ahead3 = tile_or_blank(world, num21 + npc.facing, num22 + 3);
-            // `:62864-62868` — num23 = spriteDirection, inverted for
+            // `:63613-63618` — num23 = spriteDirection, inverted for
             // 423/410/546 (the tumbler's step-up probe looks BEHIND the
             // display flip — W4-d41).
             let mut num23 = npc.sprite_dir;
@@ -614,9 +614,9 @@ pub(crate) fn unicorn_step_with_dust(
                 num23 *= -1;
             }
             if (npc.vx < 0.0 && num23 == -1) || (npc.vx > 0.0 && num23 == 1) {
-                // `flag7` (the 410/423 platform exemption, `:62871`) is
+                // `flag7` (the 410/423 platform exemption, `:63620`) is
                 // false for 315/329 — the below-1 conjunct `(!flag7 || …)`
-                // (`:62896`) folds to true; num24 = 3 (`:62872`).
+                // (`:63645`) folds to true; num24 = 3 (`:62872`).
                 let num24 = 3.0f32;
                 if nactive(&j2) && solid_kind(j2.kind) {
                     if nactive(&j3) && solid_kind(j3.kind) {
@@ -733,7 +733,7 @@ mod tests {
         // The player far away (>200 px) so the proximity clear never fires,
         // and BELOW the hound's centre so `directionY` stays 1 — an above
         // player arms the jump probe's `directionY < 0` arm every tick
-        // (`:62896`), polluting the netUpdate observation.
+        // (`:63645`), polluting the netUpdate observation.
         let p = player_at(&w, 150.0, 98.0);
         let mut n = grounded(NpcKind::Hellhound, &w, 60.0, 1);
         // The targeting change-flag inputs pre-latched so the in-window
@@ -912,7 +912,7 @@ mod tests {
         assert_eq!(n.ai[0], 0.0, "the flip resets the beat");
     }
 
-    /// The despawn encouragement (`:62583-62586`): outside the pumpkin
+    /// The despawn encouragement (`:63332-63335`): outside the pumpkin
     /// moon both kinds take EncourageDespawn(10) instead of retargeting.
     #[test]
     fn s1_f_13b2_outside_the_moon_the_kinds_despawn_encourage() {
@@ -937,7 +937,7 @@ mod tests {
         assert_eq!(n.facing, 1, "the facing follows the player's side");
     }
 
-    /// The Hellhound hop-over (`:62558-62564`): grounded, target inside
+    /// The Hellhound hop-over (`:63307-63313`): grounded, target inside
     /// 100 px, |vx| > 3, rolling toward the player's centre → vy -= 4.
     #[test]
     fn s1_f_13b2_the_hellhound_hops_the_close_target() {
@@ -957,7 +957,7 @@ mod tests {
         assert!(hh.vy >= 0.0, "the Horseman never hop-arms");
     }
 
-    /// The jump probe (`:62806-62903`): the ahead column's rows are
+    /// The jump probe (`:63555-63652`): the ahead column's rows are
     /// `num22 = (y + h - 15)/16` — for a floor-grounded hound that is the
     /// floor-top row minus 1 (99), so a 2-tile wall fills `num22 - 1`
     /// (the -7 arm), a 3-tile wall `num22 - 2` (-7.5), a 4-tile wall both
@@ -994,7 +994,7 @@ mod tests {
         }
     }
 
-    /// The step-up (`:62741-62805`): a 1-tile ledge lifts the body,
+    /// The step-up (`:63490-63554`): a 1-tile ledge lifts the body,
     /// records gfxOffY and sets the 1/2 step speed by the 9-px split.
     #[test]
     fn s1_f_13b2_the_step_up_lifts_and_records() {
@@ -1032,7 +1032,7 @@ mod tests {
     /// vx = the body's vx, ai0 = the target slot, and the FOUR RNG draws
     /// ride the caller's stream in the C#'s order (angle, radius,
     /// direction, then the SetDefaults scale `Next(51)` —
-    /// `Projectile.cs:9518`, S1-D-4 W-10 union point 5).
+    /// `Projectile.cs:9573`, S1-D-4 W-10 union point 5).
     #[test]
     fn s1_f_13b2_the_horseman_lob_fires_at_481_with_the_csharp_draws() {
         let w = ground();
@@ -1063,7 +1063,7 @@ mod tests {
         // The witness stream: the same seed, the same four draws in the
         // C#'s order — NextVector2Unit's angle float, the radial float,
         // then NextFloatDirection (`Utils.cs:1261-1269`, `NPC.cs:62417`),
-        // then the scale's Next(51) (`Projectile.cs:9518`).
+        // then the scale's Next(51) (`Projectile.cs:9573`).
         let mut witness = UnifiedRandom::new(42);
         // The 480 prior ticks drew nothing (row 0 keeps the dust gate
         // shut), so the witness is still at its seed.
@@ -1102,7 +1102,7 @@ mod tests {
         assert!(n.wants_hostile_shot_ai.is_empty(), "no shot at target 255");
     }
 
-    /// S1-D-4 W-10 — the gallop dust (`NPC.cs:62421-62439`): rows 4..7
+    /// S1-D-4 W-10 — the gallop dust (`NPC.cs:63169-63187`): rows 4..7
     /// gate ALL draws; inside them the `Next(3)` ALWAYS fires and the
     /// taken branch adds exactly the two jitter `NextFloat`s (x then y)
     /// plus the queued spawn. The row-band stream coverage lives in
@@ -1328,10 +1328,10 @@ mod tests {
         assert_eq!(n.sprite_dir, 1, "the display inversion");
     }
 
-    /// W4-d41 — the 546 hop-over (`NPC.cs:62565-62569`): grounded,
+    /// W4-d41 — the 546 hop-over (`NPC.cs:63314-63318`): grounded,
     /// |vx| > 3, rolling toward the player's FLOAT centre → the -4 hop
     /// + the PlaySound(3, Center, 11) cue. The desert despawn gate
-    /// (`:62570-62580`): outside the desert, ai[3] pins to 30 and the
+    /// (`:63319-63329`): outside the desert, ai[3] pins to 30 and the
     /// despawn timer arms.
     #[test]
     fn w4_d41_the_tumbler_hops_and_despawns_outside_the_desert() {

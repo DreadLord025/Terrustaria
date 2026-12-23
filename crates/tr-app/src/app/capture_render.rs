@@ -244,6 +244,14 @@ pub(crate) struct GpuCaptureRenderer<'a> {
     pub frame_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView)>,
     /// `CaptureCamera._scaledFrameBuffer` (`:155`), sized per capture.
     pub scaled_buffer: &'a mut Option<(wgpu::Texture, wgpu::TextureView, u32)>,
+    /// `Filters.Scene`'s capture chain (`CaptureCamera.cs:225`/`:234`,
+    /// `FilterManager.cs:134-206`): the App's post pipeline runs the active
+    /// scene filters on the chunk framebuffer when `Lighting.NotRetro`.
+    pub post: Option<&'a mut tr_render::PostPipeline>,
+    /// `Images/Misc/noise` — the storm/noir filter image the chain binds.
+    pub noise_tex: Option<&'a wgpu::Texture>,
+    /// The live `FilterDriver` — the active `Filters.Scene` chain.
+    pub filter_driver: Option<&'a crate::app::filters::FilterDriver>,
 }
 
 impl<'a> GpuCaptureRenderer<'a> {
@@ -454,8 +462,27 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             0
         };
 
-        let fb = self.frame_buffer();
+        let out_fb = self.frame_buffer();
         // `GraphicsDevice.Clear(Transparent)` (`:56756`).
+        // `camera.BeginDrawCapture()` (`CaptureCamera.cs:219-226`):
+        // `if (Lighting.NotRetro) { SetRenderTarget(skyTarget); Clear(Transparent);
+        // Filters.Scene.BeginCapture(_filterFrameBuffer1); }` — with NotRetro
+        // the whole chunk renders into the filter target (`_filterFrameBuffer1`)
+        // and `camera.EndDrawCapture` (`:230-236` = `FilterManager.EndCapture`,
+        // `Main.cs:58679`) runs the active scene-filter chain into
+        // `_frameBuffer` after the lens flare.
+        let not_retro = !matches!(
+            self.cw.style.mode,
+            tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+        );
+        let filtered_fb = if not_retro && self.post.is_some() {
+            let gpu = self.gpu;
+            let post = self.post.as_deref_mut();
+            post.map(|p| p.scene_view_sized(gpu, FB, FB).clone())
+        } else {
+            None
+        };
+        let fb = filtered_fb.clone().unwrap_or_else(|| out_fb.clone());
         clear_view(self.gpu, &fb);
         // The chunk renders at zoom 1 into the 2048² framebuffer; the
         // screen-size override makes the sprite globals match it.
@@ -1171,6 +1198,57 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             );
             self.renderer.fx = parked_fx;
         }
+        // `CaptureCamera.EndDrawCapture` (`CaptureCamera.cs:230-236`,
+        // `Main.cs:58676-58682`): `Filters.Scene.EndCapture(_frameBuffer,
+        // _filterFrameBuffer1, _filterFrameBuffer2, screenSize, sceneSize,
+        // sceneOffset)` runs the active `Filters.Scene` chain into the capture
+        // framebuffer (`FilterManager.cs:134-206`). `screenTarget1` (the chunk
+        // body) already holds the `skyTarget` composite (the C# skyTarget is
+        // cleared transparent in `BeginDrawCapture` and stays empty in the
+        // capture); no active filter is the `Color.White` passthrough draw
+        // (`:198`), an active chain tints every stage by `Main.ColorOfTheSkies`
+        // (`:172`/`:194` — the atmo-dimmed capture sky, `sky_back.tint`).
+        // The C# chunk-relative `screenSize`/`sceneSize`/`sceneOffset` and the
+        // `WaterDistortion.DrawRipples` (`settings.CameraSpaceEffects`) /
+        // `ScreenShaderData.MultiChunkCapture` (`area != settings.Area`) flags
+        // have no uniform in the port's `FilterParams`; the capture binds the
+        // 1×1 zero water-mask fallback, so a WaterDistortion pass is the
+        // identity lookup.
+        let read_fb = if filtered_fb.is_some() {
+            if let (Some(post), Some(driver)) =
+                (self.post.as_deref_mut(), self.filter_driver)
+            {
+                let mut chain = driver.chain(driver.water_wanted());
+                if chain.is_empty() {
+                    chain.push(tr_render::FilterPass {
+                        params: tr_render::FilterParams::NEUTRAL,
+                        pass: tr_render::PassId::PASSTHROUGH,
+                    });
+                } else {
+                    let tint4 = [
+                        sky_back.tint[0],
+                        sky_back.tint[1],
+                        sky_back.tint[2],
+                        1.0,
+                    ];
+                    for pass in chain.iter_mut() {
+                        pass.params.tint = tint4;
+                    }
+                }
+                post.apply_filters(
+                    self.gpu,
+                    &out_fb,
+                    &chain,
+                    tr_render::FilterImages {
+                        noise: self.noise_tex,
+                        water_mask: None,
+                    },
+                );
+            }
+            &out_fb
+        } else {
+            &fb
+        };
         // GATE RNG fix: the chunk's stream is consumed; restore the fused
         // per-call re-seed semantics for whatever draws next.
         self.cw.scratch.leaf_rng_shared = false;
@@ -1191,7 +1269,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 self.compositor,
                 self.gpu,
                 &scaled,
-                &fb,
+                read_fb,
                 (FB, FB),
                 [0.0, 0.0],
                 [FB as f32 * 0.5, FB as f32 * 0.5],

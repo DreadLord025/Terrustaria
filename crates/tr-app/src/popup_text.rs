@@ -5,10 +5,12 @@
 //! `RegularItemPickup` / `ItemPickupToVoidContainer` through
 //! [`spawn_item_pickup`] — the full `NewText` (`PopupText.cs:194-393`) with
 //! the stack-merge loop, the coin text (`ValueToName`, `:543-649`) and
-//! `PrepareEffects` (`:395-412`). The remaining contexts (`SonarAlert`,
-//! `ItemCraft`, `Advanced`) are enum variants only: their spawn sites
-//! (`NewText(AdvancedPopupRequest)` `:118`, the npc overload `:149`) and the
-//! fancy effect styles are not ported yet.
+//! `PrepareEffects` (`:395-412`). Plus (p00726) the `SonarAlert` context: the
+//! NPC overload `NewText(SonarAlert, npcNetID, ...)` (`:149-192`) and the item
+//! overload at `noStack: true` (`:194-393`), both through
+//! [`spawn_sonar_item`] / [`spawn_sonar_enemy`] and tracked by
+//! `AssignAsSonarText` / `ClearSonarText`. `ItemCraft` and `Advanced` stay
+//! enum variants only.
 //!
 //! Scope: the reforge contexts carry `effectStyle == None`
 //! (`PrepareEffects`, `PopupText.cs:395-412` — the fancy styles are
@@ -43,10 +45,11 @@ pub const MAX_COIN_VALUE: i64 = 9_999_999_999;
 
 /// `PopupTextContext` (`PopupTextContext.cs:3-12`): all seven contexts in the
 /// C# declaration order. Spawned in the port: `ItemReforge` /
-/// `ItemReforgeBest` ([`spawn_reforge`]) and `RegularItemPickup` /
-/// `ItemPickupToVoidContainer` ([`spawn_item_pickup`]). `SonarAlert`,
-/// `ItemCraft` and `Advanced` exist so the enum mirrors the C#; their spawn
-/// paths (`NewText(AdvancedPopupRequest)` / the npc overload) are unported.
+/// `ItemReforgeBest` ([`spawn_reforge`]), `RegularItemPickup` /
+/// `ItemPickupToVoidContainer` ([`spawn_item_pickup`]) and `SonarAlert`
+/// ([`spawn_sonar_item`] / [`spawn_sonar_enemy`]). `ItemCraft` and `Advanced`
+/// exist so the enum mirrors the C#; their spawn paths
+/// (`NewText(AdvancedPopupRequest)`) are unported.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Context {
     #[default]
@@ -103,6 +106,13 @@ pub struct PopupText {
     pub expert: bool,
     /// `master` (`:56`) — `newItem.rare == -13` (`PrepareEffects`, `:397-400`).
     pub master: bool,
+    /// `sonar` (`PopupText.cs:58`) — the `AssignAsSonarText` tag: only the
+    /// tracked sonar popup is cleared by `ClearSonarText` (`:90-97`).
+    pub sonar: bool,
+    /// `npcNetID` (`PopupText.cs:62`) — the NPC net id for the enemy-overload
+    /// popups (0 for item popups). `notActuallyAnItem` (`:76-86`) is
+    /// `npcNetID != 0` for the ported spawns (`freeAdvanced` unported).
+    pub npc_net_id: i32,
     pub context: Context,
 }
 
@@ -519,6 +529,115 @@ pub fn spawn_item_pickup(
     Some(num2)
 }
 
+/// `PopupText.AssignAsSonarText` (`PopupText.cs:534-541`): tracks the sonar
+/// popup slot (`-1` clears the tracker) and tags the slot `sonar = true`.
+pub fn assign_sonar_text(pool: &mut Pool, index: Option<usize>) {
+    match index {
+        Some(i) => {
+            pool.sonar_text = i as i32;
+            if let Some(t) = pool.texts.get_mut(i) {
+                t.sonar = true;
+            }
+        }
+        None => pool.sonar_text = -1,
+    }
+}
+
+/// `PopupText.ClearSonarText` (`PopupText.cs:90-97`): deactivates the tracked
+/// sonar popup when it is still the sonar-tagged slot.
+pub fn clear_sonar_text(pool: &mut Pool) {
+    let idx = pool.sonar_text;
+    if idx >= 0 && pool.texts.get(idx as usize).is_some_and(|t| t.sonar) {
+        pool.texts[idx as usize].active = false;
+        pool.sonar_text = -1;
+    }
+}
+
+/// The sonar item popup (`Projectile.cs:20773-20777`):
+/// `PopupText.AssignAsSonarText(PopupText.NewText(PopupTextContext.SonarAlert,
+/// item, Center, 1, noStack: true))`. Same item `NewText` body as
+/// [`spawn_item_pickup`] (the `noStack` call skips the merge loop, `:212`),
+/// then the `AssignAsSonarText` tracker write.
+pub fn spawn_sonar_item(
+    pool: &mut Pool,
+    item: &ItemPopup<'_>,
+    position: [f32; 2],
+    show_item_text: bool,
+    bottom_world: f32,
+    measure: &mut dyn FnMut(&str) -> [f32; 2],
+) -> Option<usize> {
+    let idx = spawn_item_pickup(
+        pool,
+        Context::SonarAlert,
+        item,
+        position,
+        1,
+        true,
+        false,
+        show_item_text,
+        bottom_world,
+        measure,
+    );
+    assign_sonar_text(pool, idx);
+    idx
+}
+
+/// The sonar enemy popup (`Projectile.cs:20789-20792`):
+/// `PopupText.AssignAsSonarText(PopupText.NewText(PopupTextContext.SonarAlert,
+/// fisher.rolledEnemySpawn, Center, stay5TimesLonger: false))` — the NPC
+/// overload `PopupText.cs:149-192`: gate on `showItemText`/`npcNetID == 0`,
+/// `FindNextItemTextSlot`, `ResetText`, centred on the measured `TypeName`,
+/// velocity.Y -7, 60-tick life, `SonarAlert` colour
+/// `Color.Lerp(White, Crimson, 0.5f)` (`:185-188`), `npcNetID` written.
+#[allow(clippy::too_many_arguments)]
+pub fn spawn_sonar_enemy(
+    pool: &mut Pool,
+    npc_net_id: i32,
+    type_name: &str,
+    position: [f32; 2],
+    stay_5x: bool,
+    show_item_text: bool,
+    bottom_world: f32,
+    measure: &mut dyn FnMut(&str) -> [f32; 2],
+) -> Option<usize> {
+    if !show_item_text || npc_net_id == 0 {
+        // `NewText` returns -1; the C# still calls `AssignAsSonarText(-1)`
+        // (`sonarText = -1`, no slot tagged).
+        assign_sonar_text(pool, None);
+        return None;
+    }
+    let Some(i) = find_next_slot(pool, bottom_world) else {
+        assign_sonar_text(pool, None);
+        return None;
+    };
+    if pool.texts.len() <= i {
+        pool.texts.resize_with(i + 1, PopupText::default);
+    }
+    // `:169` — `MeasureString(nPC.TypeName)`.
+    let size = measure(type_name);
+    let t = &mut pool.texts[i];
+    reset_text(t); // `:171`
+    t.active = true; // `:172`
+    t.position = [
+        position[0] - size[0] * 0.5,
+        position[1] - size[1] * 0.5,
+    ]; // `:173`
+    t.name = type_name.to_string(); // `:174`
+    t.stack = 1; // `:175`
+    t.velocity[1] = SPAWN_VY; // `:176`
+    t.life_time = LIFE_TICKS; // `:177`
+    t.context = Context::SonarAlert; // `:178`
+    if stay_5x {
+        t.life_time *= 5; // `:179-182`
+    }
+    t.npc_net_id = npc_net_id; // `:183`
+                               // `:185-188` — SonarAlert: `Color.Lerp(Color.White, Color.Crimson, 0.5f)`.
+    t.color = lerp_half([255, 255, 255, 255], [220, 20, 60, 255]);
+    t.display_text = display_text(&t.name, t.stack); // `:189`
+    assign_sonar_text(pool, Some(i)); // `:539`
+    Some(i)
+}
+
 /// `PopupText.PrepareEffects` (`PopupText.cs:395-412`) for the item-pickup
 /// contexts: `CraftingEffects.GetEffectDetails(newItem).Rarity` is
 /// `newItem.rare` (`CraftingEffects.cs:65-69`), and the `ItemCraft`
@@ -644,6 +763,7 @@ pub fn update(
     }
     let t = &mut pool.texts[who_am_i];
     // `:698-713` — the velocity curve.
+    let mut deactivated = false;
     if !flag {
         t.velocity[1] *= 0.86;
         if t.scale == target_scale {
@@ -663,6 +783,7 @@ pub fn update(
         t.scale -= 0.03 * target_scale;
         if t.scale < 0.1 * target_scale {
             t.active = false;
+            deactivated = true; // `:730-735` — `if (sonarText == whoAmI) sonarText = -1`.
         }
         t.life_time = 0;
     } else {
@@ -673,6 +794,10 @@ pub fn update(
         if t.scale > target_scale {
             t.scale = target_scale;
         }
+    }
+    if deactivated && pool.sonar_text == who_am_i as i32 {
+        // `PopupText.cs:731-734`.
+        pool.sonar_text = -1;
     }
 }
 
@@ -802,6 +927,15 @@ pub fn draw(
             // multiply: (50, 8, 102, 102)); `num6 = 0.8f`.
             color = [50, 8, 102, 102];
             num6 = 0.8;
+        } else if t.context == Context::SonarAlert {
+            // `:820-827` — `Color.Blue * 0.4f`, or `Color.Red * 0.4f` when the
+            // popup carries an `npcNetID` (the enemy arm); `num6 = 1f`.
+            color = if t.npc_net_id != 0 {
+                [102, 0, 0, 102]
+            } else {
+                [0, 0, 102, 102]
+            };
+            num6 = 1.0;
         } else if t.context == Context::ItemReforgeBest {
             color = best_popup_color(env.global_time_wrapped_hourly); // `:829`
             num *= 0.5; // `:830`
@@ -1673,5 +1807,52 @@ mod tests {
             (got[1] - (screen.y * 0.5 - 100.0 * zoom)).abs() > 0.1,
             "translation term is live at this zoom"
         );
+    }
+
+    /// p00726 — the `SonarAlert` popups: the item arm
+    /// (`AssignAsSonarText(NewText(SonarAlert, item, Center, 1, noStack: true))`)
+    /// and the enemy arm (the NPC overload, Lerp(White, Crimson, 0.5) colour),
+    /// the tracked `sonarText` slot and `ClearSonarText`.
+    #[test]
+    fn p00726_sonar_popups_track_and_clear() {
+        let mut pool = Pool::default();
+        assert_eq!(pool.sonar_text, -1);
+        let it = item("Bass", 2300, 0);
+        let i = spawn_sonar_item(&mut pool, &it, [100.0, 200.0], true, 10_000.0, &mut measure)
+            .expect("item popup");
+        assert_eq!(pool.sonar_text, i as i32);
+        assert!(pool.texts[i].sonar);
+        assert_eq!(pool.texts[i].context, Context::SonarAlert);
+        assert_eq!(pool.texts[i].npc_net_id, 0);
+        assert_eq!(pool.texts[i].life_time, 60);
+        // The enemy arm replaces the tracked slot and carries the Lerp colour.
+        let e = spawn_sonar_enemy(
+            &mut pool,
+            586,
+            "Goblin Scout",
+            [50.0, 60.0],
+            false,
+            true,
+            10_000.0,
+            &mut measure,
+        )
+        .expect("enemy popup");
+        assert_eq!(pool.sonar_text, e as i32);
+        assert_eq!(pool.texts[e].npc_net_id, 586);
+        assert_eq!(pool.texts[e].color, [237, 137, 157, 255]);
+        assert_eq!(pool.texts[e].display_text, "Goblin Scout");
+        // ClearSonarText kills only the tracked sonar slot.
+        clear_sonar_text(&mut pool);
+        assert!(!pool.texts[e].active);
+        assert!(pool.texts[i].active);
+        assert_eq!(pool.sonar_text, -1);
+        // showItemText gate: -1 still resets the tracker (`AssignAsSonarText(-1)`).
+        let mut p2 = Pool::default();
+        p2.sonar_text = 0;
+        assert_eq!(
+            spawn_sonar_enemy(&mut p2, 586, "x", [0.0, 0.0], false, false, 10_000.0, &mut measure),
+            None
+        );
+        assert_eq!(p2.sonar_text, -1);
     }
 }

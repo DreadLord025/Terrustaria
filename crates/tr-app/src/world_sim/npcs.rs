@@ -280,16 +280,15 @@ pub(crate) fn black_slime_darkness_touch(
     }
 }
 
-/// `AI_006_Worms` (`NPC.cs:50963-52090`) — the chain pass. The vanilla runs
+/// `AI_006_Worms` (`NPC.cs:51569-52883`) — the chain pass. The vanilla runs
 /// it inside each NPC's `Update` against the `Main.npc` slots; the port runs
 /// it here against the `Vec` (the slot order = the Vec order = the spawn
 /// order, so the head moves before its followers exactly like the original).
 /// The head digs (`flag3`'s solid-overlap scan switches the direct aim), the
-/// followers ride the rigid trail (`:51867-51922`), a missing leader kills
-/// the link (the chain death, `:51425-51433`). The EoW middle-segment split
-/// (`:51511-51518`'s `Transform`) is deferred: a middle kill takes the tail
-/// with it (the chain-death rule), the split lands with the boss-summon
-/// work.
+/// followers ride the rigid trail (`:52477-52521`), a missing leader kills
+/// the link (the chain death, `:52032-52039`), as does a missing follower
+/// on a head (`:52043-52084` / `:52098-52107`). The EoW middle-segment split
+/// (`:52088-52126`'s `Transform(13)`/`Transform(15)`) is implemented.
 /// The town shop open (`NPC.cs`'s right-click dialog → `OpenShop`): the
 /// press-edge cursor on a town NPC's rect opens the MERCHANT's shop (the
 /// Guide offers none — M4-TOWN-3's finding). The stock and the happiness
@@ -1319,6 +1318,7 @@ fn spawn_on_player_with_announcement(
                 moon_npc_counts: &[],
                 downed_boss1: app.world.downed_eoc,
                 sandstorm_happening: app.sandstorm.happening,
+                chum_rects: &[],
             };
             crate::spawner::spawn_on_player_tile(&ctx, rng, npc_type).map(|(sx, sy)| {
                 let (w, h) = kind.size();
@@ -5680,12 +5680,12 @@ fn worm_head_step(
             }
         }
     } else {
-        // The dig (`:51974-52200`): the tile-snapped aim (num48/num49 above,
+        // The dig (`:52585-52810`): the tile-snapped aim (num48/num49 above,
         // the 375 inversion already applied) scaled to num45, then the
         // three-arm accel steer — NOT a velocity snap (W4-d22 compose: the
         // pre-fix stand-in set vx/vy = the scaled aim directly; the C#
         // approaches it by num46 per tick, audit T1b).
-        // The dig (`:51974-52200`): the tile-snapped aim (num48/num49 above)
+        // The dig (`:52585-52810`): the tile-snapped aim (num48/num49 above)
         // scaled to num45, then the three-arm accel steer — NOT a velocity
         // snap (W4-d22: the pre-fix stand-in set vx/vy = the scaled aim
         // directly; the C# approaches it by num46 per tick, audit T1b).
@@ -5721,7 +5721,7 @@ fn worm_head_step(
                 y: npc.y,
             });
         }
-        // `:51997-52002` — num65/num66 are the UNSCALED |num48|/|num49|
+        // `:52608-52613` — num65/num66 are the UNSCALED |num48|/|num49|
         // (the axis-dominance test below reads them); num62 re-reads the
         // length, then the aim scales to num45.
         let num65 = num48.abs();
@@ -5733,12 +5733,12 @@ fn worm_head_step(
         // scale): Devourer/EoW (7/13) whose target is outside
         // Corrupt/Crimson → `flag6`; the Tomb Crawler (513) and the Dune
         // Splicer (510) arms add their own surface/sandstorm/desert
-        // conditions (`:52008-52015`); the `|| dead` terms make a dead
+        // conditions (`:52619-52626`); the `|| dead` terms make a dead
         // target set `flag6` for EVERY type reaching this code. Then if NO
-        // living player is in ZoneCorrupt (`flag7`, `:52019-52025` —
+        // living player is in ZoneCorrupt (`flag7`, `:52629-52636` —
         // Corrupt only, not Crimson), below `(rockLayer + maxTilesY)/2`
         // the head deactivates and walks the chain dead (`:52638-52657`),
-        // and the aim overrides to straight down (`:52048-52049`).
+        // and the aim overrides to straight down (`:52659-52660`).
         let surface_gate = (ctx.py as f64) < world.world_surface * 16.0
             && !ctx.zone_sandstorm
             && !ctx.zone_underground_desert;
@@ -5919,9 +5919,9 @@ fn worm_head_step(
         }
         npc.local_ai[0] = latch;
     }
-    // `noTileCollide` — the direct integration (`NPC.cs:90495-90498`).
-    // W4-f4: the `:90496` oldPosition stamp rides HERE (the pre-move box)
-    // — the EoW fade tail's displacement gate (`:52264`) reads it, and
+    // `noTileCollide` — the direct integration (`NPC.cs:91733-91742`).
+    // W4-f4: the `:91735` oldPosition stamp rides HERE (the pre-move box)
+    // — the EoW fade tail's displacement gate (`:52875`) reads it, and
     // the worm pass never runs update_preamble (the per-NPC step skips
     // the worm kinds).
     npc.old_x = npc.x;
@@ -6084,7 +6084,7 @@ fn dragon_eel_fade_tick(
 /// dust 14 over the FULL pre-move box, velocity 0/0, alpha 100,
 /// default(Color), scale 2f, noGravity + noLight posts (site 52870 — ZERO
 /// explicit rand draws, type 14 hits no per-type tweak). The fade
-/// (`:52264-52270`): when the tick's displacement > 2 px, `alpha -= 42`
+/// (`:52875-52882`): when the tick's displacement > 2 px, `alpha -= 42`
 /// floored at 0.
 ///
 /// The displacement reads `(position − oldPosition).Length()` (`NPC.cs:52875`).
@@ -6133,7 +6133,7 @@ fn eow_fade_tail(
         }
     }
     // `:52866-52874` — the fade burst (site 52870). The box: the C# head
-    // has NOT moved inside AI_006 (integration is `:90498`, after the
+    // has NOT moved inside AI_006 (integration is `:91737`, after the
     // tail), so its burst reads the tick-start position — the port's
     // pre-move stamp (`old_x/old_y`) holds exactly that. The follower's
     // burst reads the POST-snap position (`:51909-51910` precedes the
@@ -6573,7 +6573,10 @@ pub(crate) fn voodoo_doll_lava_death(app: &mut App, pos: Vec2, stack: u32) {
 /// clearance special (`:81581-81591`) never fire for 222. The
 /// `wallHouse` refusal is unmodelled (the port has no house-wall table
 /// — the `try_spawn_an_npc` convention).
-pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
+pub(crate) fn spawn_queen_bee_on_player(
+    app: &mut App,
+    key: Option<crate::app::RngKey>,
+) -> bool {
     // `NPC.SpawnOnPlayer` (`NPC.cs:81453-81456`): a client returns.
     if app.is_client() {
         return false;
@@ -6621,6 +6624,7 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
         moon_npc_counts: &[],
         downed_boss1: app.world.downed_eoc,
         sandstorm_happening: app.sandstorm.happening,
+        chum_rects: &[],
     };
     let (spawn_area, safe_area) = spawner::get_spawn_area(&ctx);
     let in_safe = |x: i32, y: i32| {
@@ -6630,7 +6634,10 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
     // must lie outside the player's inflated screen rect. The shared helper
     // carries the raw pixel `safeRangeX`/`safeRangeY` (`:936-937`: 62/39)
     // and the `(int)` rect-origin truncation.
-    let rng = app.rngs.stream(RngKey::UpdatePlayers);
+    let rng = match key {
+        Some(k) => app.rngs.stream(k),
+        None => app.rngs.global(),
+    };
     let mut found: Option<(i32, i32)> = None;
     // `:80575-80625` — the 500 rounds × 50 candidates. `flag` persists
     // ACROSS candidates (the C# never resets it inside the n-loop): a
@@ -7073,7 +7080,11 @@ pub(crate) fn spawn_tower_damage_bolts(app: &mut App, dead: &[Npc]) {
     }
 }
 
-pub(crate) fn update_invasion_state(app: &mut App) {
+/// `DrawInvasionProgress`'s fade head (`Main.cs:49031-49065`): the
+/// display-only timer/alpha walk. Split out from `Main.UpdateInvasion`
+/// (`Main.cs:66089-66165`, [`update_invasion_state`]) — the fade is
+/// client-visible UI state and never the server-side invasion machine.
+pub(crate) fn update_invasion_progress_display(app: &mut App) {
     // `DrawInvasionProgress`'s fade head (`Main.cs:49031-49065`): the near
     // raise FIRST, then the display timer decays per tick, the alpha ramps
     // 0.05 toward it, then the mode-0 arm (no bar) zeroes both — so a live
@@ -7104,8 +7115,22 @@ pub(crate) fn update_invasion_state(app: &mut App) {
         app.invasion_progress_display_left = 0;
         app.invasion_progress_alpha = 0.0;
     }
+}
+
+/// `Main.UpdateInvasion` (`Main.cs:66089-66165`): the invasion march /
+/// warning / clear machine. C# calls it from
+/// `UpdateWorld_WorldGenAndInvasion` after `WorldGen.UpdateWorld`, with the
+/// `if (netMode == 1) return;` client guard (`Main.cs:18379-18390`), so it
+/// rides the post-time `!is_client()` phase (`app/frame/world.rs`) and NOT
+/// the UpdateNPCs pass.
+pub(crate) fn update_invasion_state(app: &mut App) {
     // `invasion_goblins` rides the type (the debug panel's flag reads it).
     app.world.invasion_goblins = app.world.invasion_type == 1;
+    // `Main.cs:18381` — `if (netMode == 1) return;` a client never runs
+    // UpdateInvasion.
+    if app.is_client() {
+        return;
+    }
     if app.world.invasion_type <= 0 {
         return;
     }
@@ -8602,7 +8627,7 @@ pub(crate) fn spawn_shimmer_release(app: &mut App, npc_type: u16, x: f32, y: f32
         return false;
     };
     // `NPC.ReleaseNPC`'s `NPC.NewNPC(x, y, Type)` anchors `Bottom = (X, Y)`
-    // (`NPC.cs:80161-80162` + `:81749`), so the caller's centre/bottom pair
+    // (`NPC.cs:81107` + `:81749`), so the caller's centre/bottom pair
     // becomes the top-left here.
     let (w, h) = kind.size();
     let mut npc = Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
@@ -8610,7 +8635,8 @@ pub(crate) fn spawn_shimmer_release(app: &mut App, npc_type: u16, x: f32, y: f32
     npc.shimmer_transparency = 1.0;
     // `WorldItem.GetShimmered` releases through `NPC.ReleaseNPC`
     // (`WorldItem.cs:1776`), whose every arm writes `releaseOwner = who`
-    // (`NPC.cs:80121+`) — the shimmer-released critter is NOT wild, so
+    // (`NPC.cs:81136-81137` / `:81092-81093` etc.) — the shimmer-released
+    // critter is NOT wild, so
     // the 90-tick friendly window never arms (S1-P-i36).
     npc.release_owner = app.local_id as u8;
     app.npcs.push(npc);
@@ -8661,6 +8687,7 @@ pub(crate) fn spawn_shimmer_new_npc(app: &mut App, npc_type: u16, x: i32, y: i32
 /// (`NPC.cs:91729-91732`), and its else arm never touches the wet flags or
 /// the Shimmering buff.
 pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
+    let net_mode = i32::from(crate::bug_net::app_net_mode(app));
     for n in app.npcs.iter_mut() {
         if n.hp <= 0 {
             continue;
@@ -8672,11 +8699,12 @@ pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
         if n.kind.no_tile_collide() {
             continue;
         }
-        let net_id = n.kind.net_id();
+        // The vanilla `NPC.type` (NOT the bestiary-entry fold): the exempt
+        // list and the shimmer tables are keyed by `type`.
+        let net_id = i32::from(crate::npc::wire_net_id(n.kind));
         let style = n.kind.ai_style();
-        // `:93055` — the no-wet exemption list (the probe is skipped,
-        // wetCount zeroed, lava false). The port has no wetCount/lava
-        // fields on Npc; the skip just leaves the wet flags cleared.
+        // `:93055` / `NPC.cs:94338-94343` — the no-wet exemption list (the
+        // probe is skipped, wetCount zeroed, local lava false).
         let exempt = (net_id == 690 && n.ai[0] == 0.0)
             || net_id == 72
             || style == 21
@@ -8686,9 +8714,17 @@ pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
             || net_id == 541
             || (style == 7 && n.ai[0] == 25.0);
         if exempt {
-            // The C# skips the probe and zeroes wetCount/lava only — it
-            // does NOT write base.wet/shimmerWet/honeyWet here, so an
-            // already-wet exempt NPC keeps its flags (`NPC.cs:93055-93060`).
+            // Exempt leaves `flag = false`: the `else if (wet)` arm
+            // (`NPC.cs:94460-94463`) halves velocity.X and clears wet, and
+            // `UpdateCollision`'s `!wet` clear (`:93810-93815`) zeroes the
+            // three per-liquid latches, so an exempt NPC never keeps them.
+            if n.wet {
+                n.vx *= 0.5;
+                n.wet = false;
+            }
+            n.lava_wet = false;
+            n.shimmer_wet = false;
+            n.honey_wet = false;
             continue;
         }
         let (w, h) = n.size();
@@ -8703,10 +8739,20 @@ pub(crate) fn shimmer_wet_contact_pass(app: &mut App) {
             n.buffs.try_adding_repeated_buff(353, 100, 10);
         }
         if wet {
+            // `NPC.cs:94364-94367` — `if (flag) TryRemovingWaterPerishableEffects(lavaWet)`:
+            // On Fire 24 / Hellfire 323 unless in lava, Stinky 120.
+            let lava = crate::player::lava_collision(&app.world, n.x, n.y, w as i32, h as i32)
+                && net_id != 441; // `:94601-94604`
+            crate::ambient_sound::try_removing_water_perishable_effects(
+                &mut n.buffs,
+                lava,
+                net_mode,
+            );
             n.wet = true;
         } else {
-            // :92527-92532 — !wet clears all three.
+            // :92527-92532 / `:93810-93815` — !wet clears all latches.
             n.wet = false;
+            n.lava_wet = false;
             n.shimmer_wet = false;
             n.honey_wet = false;
         }
@@ -8745,9 +8791,12 @@ pub(crate) fn drain_shimmer_transforms(app: &mut App) {
     }
     for i in due {
         app.npcs[i].wants_shimmer_transform = false;
-        let net_id = app.npcs[i].kind.net_id();
+        // `NPC.GetShimmered` indexes `NPCID.Sets.ShimmerTransformToNPC` /
+        // `ShimmerTransformToItem` with the NPC's own vanilla `type`
+        // (`NPC.cs:92821-92831`), never the bestiary-entry fold (`net_id`).
+        let npc_type = crate::npc::wire_net_id(app.npcs[i].kind) as u16;
         let outcome = tr_core::shimmer::resolve_npc_shimmer(
-            net_id as u16,
+            npc_type,
             app.npcs[i].spawned_from_statue,
         );
         let (cx, cy) = app.npcs[i].center();
@@ -8828,7 +8877,7 @@ pub(crate) fn npc_spawn_budget(live: usize, want: u32) -> u32 {
 }
 
 /// `WorldItem.GetShimmered`'s release arm (`WorldItem.cs:1776`) through
-/// `NPC.ReleaseNPC` (`NPC.cs:80106-80167`, the `bug_net::release_npc` port —
+/// `NPC.ReleaseNPC` (`NPC.cs:81078-81142`, the `bug_net::release_npc` port —
 /// the type switch, the `CanReleaseNPCs` budget, the `releaseOwner` write),
 /// then the `shimmerTransparency = 1f` post-write (`:1779`). `style` is 0
 /// for a transform-map hit, else the item's `placeStyle` (`:1776`'s two
@@ -8843,24 +8892,13 @@ pub(crate) fn spawn_shimmer_release_styled(
 ) -> bool {
     let before = app.npcs.len();
     // `NPC.ReleaseNPC(x, y, Type, Style, Main.myPlayer)` — the local player
-    // bypasses the `npcCatchable` whitelist (`NPC.cs:80113`). The 148
-    // penguin variant draw rides the caller's stream: `release_npc` reads
-    // `UpdatePlayers` (the bug-net use path, `Player.ItemCheck` under the
-    // `Main.cs:17754` swap), but the SHIMMER release runs under `UpdateItems`
-    // (`Main.cs:17779`) — the 148 draw is the only RNG in the switch, so the
-    // shimmer caller pre-draws it on `UpdateItems` and passes the resolved
-    // type into `release_npc_resolved`, whose 148 arm draws nothing (the
-    // `release_npc` path would re-roll it on `UpdatePlayers`).
-    let resolved = if npc_type == 148 {
-        npc_type as i32
-            + app
-                .rngs
-                .stream(crate::app::RngKey::UpdateItems)
-                .next_range(0, 2)
-    } else {
-        npc_type as i32
-    };
-    crate::bug_net::release_npc_resolved(app, x, y, resolved, style, app.local_id as u8);
+    // bypasses the `npcCatchable` whitelist (`NPC.cs:81085`). The SHIMMER
+    // release runs under the `UpdateItems` swap (`Main.cs:17779`): the 148
+    // penguin `Next(2)` roll happens INSIDE `ReleaseNPC`'s switch, after the
+    // range/whitelist/`CanReleaseNPCs` gate (`NPC.cs:81085` / `:81106`), so
+    // `release_npc_resolved` draws it on `UpdateItems` only once the gate
+    // passes (no draw on refusal).
+    crate::bug_net::release_npc_resolved(app, x, y, npc_type as i32, style, app.local_id as u8);
     if app.npcs.len() > before {
         // `:1777-1780` — `if (num5 >= 0) Main.npc[num5].shimmerTransparency
         // = 1f`. The release pushed the new NPC last.
@@ -8883,8 +8921,7 @@ pub(crate) fn spawn_shimmer_release_styled(
 ///
 /// S1-D-3-wire-saucer: the pass now writes the SLOT-ALIGNED `ai[0]` host
 /// link (the module's `npcs[ai[0]]` read) and the 392 shell's
-/// `local_ai[0..3]` crew slots (the C#'s `localAI` links, `NPC.cs:36095-
-/// 36102`), and it NO LONGER kills orphaned mounts — the module owns the
+/// `local_ai[0..3]` crew slots (the C#'s `localAI` links, `NPC.cs:35916-35970`), and it NO LONGER kills orphaned mounts — the module owns the
 /// orphan-death (`:36064-36069`) and the riders' `Transform(382/518)`
 /// fallbacks (`:36056-36063`). A hostless mount gets `ai[0] = -1` (the
 /// module's `host_is` reads no host → the fallback arm). The nearest-
@@ -8921,7 +8958,7 @@ fn carrier_link_pre_pass(
             );
             npcs[i].crew_cannons = count;
             // The display inheritance for the 492 cannons (`AI_093`'s
-            // `NPC.cs:38718-38726`): the ship's `rotation` banks the
+            // `NPC.cs:36021-36033`): the ship's `rotation` banks the
             // cannons with it, and its `spriteDirection` flips them.
             let ship_facing = npcs[i].sprite_dir;
             let ship_rot = npcs[i].rotation;
@@ -8949,8 +8986,7 @@ fn carrier_link_pre_pass(
                 // The slot-aligned host link (the module's `npcs[ai[0]]`).
                 npcs[i].ai[0] = j as f32;
                 // The saucer family's extra payload: the core's mirrored
-                // timer + phase, the display inheritance (`NPC.cs:35625-35651`
-                // / `:35669-35676`: every mount copies the carrier's
+                // timer + phase, the display inheritance (`NPC.cs:35992-36052`
                 // `rotation` and `spriteDirection`), and the crew counts
                 // within the reach.
                 if link_kind == NpcKind::MartianSaucerCore {
@@ -8974,7 +9010,7 @@ fn carrier_link_pre_pass(
                     );
                     npcs[i].crew_turrets = turrets;
                     npcs[i].crew_cannons = cannons;
-                    // The 392 shell's crew slots (`NPC.cs:36095-36102`'s
+                    // The 392 shell's crew slots (`NPC.cs:35916-35970`'s
                     // `localAI[0..3]`): the two turrets then the two
                     // cannons, in ascending slot order within the core's
                     // reach (the C#'s spawn order). Absent slots get -1
@@ -9146,7 +9182,7 @@ fn carrier_link_pre_pass_linear(npcs: &mut [Npc]) {
 /// `Next(-15,16)*0.1` / `Next(-30,1)*0.1` velocity and `-1000*Next(3)` for
 /// `ai[0]`, with `ai[1] = -1`. FIVE draws per minion on the caller's
 /// `UpdateNPCs` stream (K-2 census, S1-A-10); the expert `Next(4)==0` →
-/// SpikedSlime 535 roll (`:43399`) is constants-off (the classic solo env —
+/// SpikedSlime 535 roll (`:43893`) is constants-off (the classic solo env —
 /// ANALYSIS "The King Slime's machine"). The C# has NO minion cap and NO
 /// placement/collision gate (`NewNPC` takes any free slot), so the port
 /// spawns every drawn minion at its drawn point.
@@ -9159,10 +9195,10 @@ fn king_slime_minion_batch(king: &Npc, count: u32, rng: &mut UnifiedRandom) -> V
     let (sw, sh) = NpcKind::Slime.size();
     let mut out = Vec::new();
     for _ in 0..count {
-        // `:43396-43397` — `(int)(position + (float)Next(size - 32))`.
+        // `:43890-43891` — `(int)(position + (float)Next(size - 32))`.
         let x = (king.x + rng.next_max(kw as i32 - 32) as f32) as i32;
         let y = (king.y + rng.next_max(kh as i32 - 32) as f32) as i32;
-        // `:43403` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM;
+        // `:43897` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM;
         // `direction` stays the ctor's 0 (`NPC.cs:8354`) until the AI writes.
         let mut m = Npc::new(
             NpcKind::Slime,
@@ -9172,10 +9208,10 @@ fn king_slime_minion_batch(king: &Npc, count: u32, rng: &mut UnifiedRandom) -> V
             0.0,
         );
         m.hp = m.max_hp;
-        // `:43405-43406` — the velocity draws.
+        // `:43899-43900` — the velocity draws.
         m.vx = rng.next_range(-15, 16) as f32 * 0.1;
         m.vy = rng.next_range(-30, 1) as f32 * 0.1;
-        // `:43407-43408` — the AI seed (`ai[1] = -1` gates the slime-body
+        // `:43901-43902` — the AI seed (`ai[1] = -1` gates the slime-body
         // item roll, `AI_001` `:60356`). W4-b1: the faithful aiStyle-1
         // machine (`npc_ai_slime::ai_001_slimes`) consumes the `ai[0]`
         // jump-delay seed live (the `update_slime` stand-in is retired).
@@ -9284,7 +9320,7 @@ fn resolve_ritual_requests(app: &mut App) {
         };
         let tablet_uid = n.uid;
         // Allocate each spawn, recording its uid by spawn index (0 =
-        // unresolved — the kind is not ported yet).
+        // unresolved — an unknown type `kind_from_net_id` does not map).
         let mut spawn_uids: Vec<u32> = Vec::with_capacity(out.spawns.len());
         for s in &out.spawns {
             let Some((kind, _)) = crate::npc::kind_from_net_id(s.npc_type) else {
@@ -10644,10 +10680,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // F-07: `UpdateTime_StartDay`'s `StartInvasion()` resolve
     // (`Main.cs:65454`) moved into `time_phase` after the clock add — see
     // [`resolve_pending_invasion`], called from `world.rs::time_phase`.
-    // `Main.UpdateInvasion` (`Main.cs:64328-64386`): the per-tick state
-    // machine before the spawn pass (the C# calls it from `UpdateAudio`'s
-    // family each update).
-    update_invasion_state(app);
+    // `Main.UpdateInvasion` (`Main.cs:66089-66165`) is NOT part of the
+    // UpdateNPCs phase: the C# calls it from `UpdateWorld_WorldGenAndInvasion`
+    // (`Main.cs:18379-18390`, after `UpdateWorld_Time`, `netMode != 1`), so
+    // the state machine moved to `world.rs`'s post-time `!is_client()` block
+    // (audit 4 c25687). Only the display fade head stays here.
+    update_invasion_progress_display(app);
     // `Main.CheckInvasionProgressDisplay` runs pre-pause every frame
     // (`Main.cs:17183`, `app/frame/world.rs::in_world_pause_gates`); the
     // step body must not run it a second time.
@@ -10877,13 +10915,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // S1-D-3 W-9 fishron wiring — `Main.windSpeedCurrent` pre-stamp for
-    // the Detonating Bubble's wind blend (`NPC.cs:34903`): the AI's
-    // `&World` borrow cannot reach `app.wind`, so the sim stamps it
+    // the Detonating Bubble's wind blend (`NPC.cs:34903`) and the aiStyle-119
+    // Dandelion's downwind target/flag (`NPC.cs:47573`, `NPCUtils.cs:42`):
+    // the AI's `&World` borrow cannot reach `app.wind`, so the sim stamps it
     // before the update (the plantera_hook_anchor pre-pass convention).
     {
         let wind = app.wind.speed_current;
         for n in app.npcs.iter_mut() {
-            if n.kind == NpcKind::DetonatingBubble {
+            if matches!(n.kind, NpcKind::DetonatingBubble | NpcKind::Dandelion) {
                 n.wind_speed_current = wind;
             }
         }
@@ -11007,7 +11046,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // W4-d125 empress wiring — `Main.UpdateNPCs`' head
-    // (`Main.cs:17922-17924`): `if (Main.remixWorld && NPC.empressRageMode
+    // (`Main.cs:18202-18205`): `if (Main.remixWorld && NPC.empressRageMode
     // && !NPC.AnyNPCs(636)) NPC.empressRageMode = false;` — the sticky
     // latch clears at the tick head when no Empress lives, BEFORE any
     // AI runs. RNG-free.
@@ -11024,7 +11063,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // (the owl's day/rain perch flush + the night-roost gate,
     // `NPC.cs:25343`/`:25373` — the port's Rain.visual_alpha clamp keeps
     // the gates' zero-ness exact: the arm tests only == 0 / > 0) and the
-    // owl's roost neighbour scan (`NPC.cs:25345-25367`, the whole pool in
+    // owl's roost neighbour scan (`NPC.cs:25515-25525`, the whole pool in
     // slot order with the per-slot `is_self` flag — the twin_time_lefts
     // carrier precedent). All 11 style-24 kinds are rowed on this branch
     // (74/297/298/442/611/671-675/689 all return `ai_style() == 24`), so the
@@ -11039,14 +11078,17 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 .map(|n| {
                     let (nw, nh) = n.size();
                     (
-                        n.hp > 0,
+                        // `Main.npc[i].active` (`NPC.cs:25517`) is the pool
+                        // slot, not the `hp > 0` proxy (the dragonfly
+                        // pre-pass convention).
+                        true,
                         n.kind.cs_id() as i32,
                         n.ai[0],
                         n.x,
                         n.y,
                         nw as i32,
                         nh as i32,
-                        // `Main.npc[i].townNPC` (`:25351`) — the port's
+                        // `Main.npc[i].townNPC` (`:25521`) — the port's
                         // resident-kind flag (the SetDefaults row).
                         n.kind.is_town_resident(),
                     )
@@ -11154,7 +11196,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // non-sim caller, the slot turn matches the C# read order.
     {
         let is_twin = |n: &Npc| {
-            (n.kind == NpcKind::Retinazer || n.kind == NpcKind::Spazmatism) && n.hp > 0
+            n.kind == NpcKind::Retinazer || n.kind == NpcKind::Spazmatism
         };
         for i in 0..app.npcs.len() {
             if !is_twin(&app.npcs[i]) {
@@ -11315,7 +11357,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // The aiStyle-114 dragonflies' threat-scan pre-pass (W4-d33,
-    // `NPC.cs:47817-47825`): the arm scans every `Main.npc[k]` slot
+    // `NPC.cs:48397-48405`): the arm scans every `Main.npc[k]` slot
     // (active, damage > 0, !friendly) inside its own AI tick; the port
     // stamps the pool once per tick in slot order (the twin_time_lefts
     // carrier precedent). The scan has NO self skip — the dragonfly's
@@ -11349,7 +11391,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // The aiStyle-112 fairies' separation-scan pre-pass (W4-d33 wiring,
-    // `NPC.cs:48599-48612`): the arm scans every `Main.npc[k]` slot
+    // `NPC.cs:49183-49196`): the arm scans every `Main.npc[k]` slot
     // (k != whoAmI, active, aiStyle == 112) inside its own AI tick; the
     // port stamps the pool once per tick in slot order with the self
     // flag precomputed (the dragonfly pre-pass precedent — the
@@ -11365,7 +11407,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     .iter()
                     .enumerate()
                     .map(|(k, m)| crate::npc_ai_style112::FairyNeighbor {
-                        active: m.hp > 0,
+                        active: true,
                         x: m.x,
                         y: m.y,
                         is_self: k == i,
@@ -11395,7 +11437,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         let (mw, mh) = m.size();
                         crate::npc_ai_style111::BugNeighbor {
                             is_self: k == i,
-                            active: m.hp > 0,
+                            active: true,
                             ty: m.kind.cs_id() as i32,
                             x: m.x,
                             y: m.y,
@@ -11428,15 +11470,15 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         }
     }
     // The aiStyle-113 balloon's slave-view pre-pass (W4-d33 wiring,
-    // `AI_113_WindyBalloon_GetSlaveNPC`, `NPC.cs:48067-48086`): the
+    // `AI_113_WindyBalloon_GetSlaveNPC`, `NPC.cs:48647-48666`): the
     // link rides `carrier_uid` (the ForceBubble convention — the list
     // compacts), resolved to the current slot here and re-stamped into
-    // `ai[3]` so the module's slot-aligned read stays verbatim. A
-    // found-but-dead slave rides `active: false` — the module's
-    // stale-IN-RANGE check resets ai[3] = -1 itself; a gone uid maps to
-    // `None` (the C#'s out-of-range arm leaves ai[3] untouched).
-    // ORDER DEVIATION: the C# reads at the balloon's own slot turn; the
-    // port stamps at tick start (the one-tick carrier lag family).
+    // `ai[3]` so the module's slot-aligned read stays verbatim. The
+    // slave view rides the pool-slot `active: true` (the dragonfly
+    // pre-pass convention) and the live re-stamp at the balloon's own
+    // slot turn below matches the C# read order. A gone slave uid is the
+    // C#'s stale IN-RANGE slot (`:48654-48658`): reset `ai[3] = -1` +
+    // netUpdate, keeping the `None` view.
     // RNG-free.
     {
         let mut views: Vec<(usize, Option<usize>, Option<crate::npc_ai_style113::BalloonSlave>)> =
@@ -11454,7 +11496,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             let view = slave_slot.map(|s| {
                 let m = &app.npcs[s];
                 crate::npc_ai_style113::BalloonSlave {
-                    active: m.hp > 0,
+                    active: true,
                     npc_type: m.kind.cs_id() as i32,
                     ai0: m.ai[0],
                     scale: m.scale,
@@ -11464,13 +11506,18 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             views.push((bi, slave_slot, view));
         }
         for (bi, slot, view) in views {
-            if let Some(s) = slot {
-                app.npcs[bi].ai[3] = s as f32;
+            match slot {
+                Some(s) => app.npcs[bi].ai[3] = s as f32,
+                None if app.npcs[bi].carrier_uid != 0 => {
+                    app.npcs[bi].ai[3] = -1.0;
+                    app.npcs[bi].net_update = true;
+                }
+                None => {}
             }
             app.npcs[bi].balloon_slave_view = view;
         }
     }
-    // `NPC.ScaleStats` (`NPC.cs:18146-18169`) at spawn: the Journey
+    // `NPC.ScaleStats` (`NPC.cs:18190-18213`) at spawn: the Journey
     // difficulty slider's strength (`Main._gameModeDifficultyOverride`,
     // `Main.cs:17294-17305`) scales the fresh NPC's life/damage/knockback
     // through the `GameDifficultyData` curves. The port's NPC stats are
@@ -11481,7 +11528,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // Classic), so the scale is skipped there — a non-Journey world stays
     // byte-identical (the determinism invariant).
     // W3 arch-wiring (Task B): the full `NPC.ScaleStats` port
-    // (`npc_scaling::scale_stats`, `NPC.cs:18146-18739`) now owns the
+    // (`npc_scaling::scale_stats`, `NPC.cs:18190-18786`) now owns the
     // spawn-time scaling. The Journey slider override OR an Expert/Master
     // world (`World.game_mode` 1/2) OR a For-the-Worthy world (Classic + FTW
     // is Expert in `Main.Difficulty`, `Main.cs:2920-2923`) triggers it; a
@@ -11754,7 +11801,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     }
                 }
                 // W4-c9 — the Shimmerfly's threat-scan pool
-                // (`NPC.cs:34120-34128`: `Main.npc[0..maxNPCs]` in slot
+                // (`NPC.cs:34478-34486`: `Main.npc[0..maxNPCs]` in slot
                 // order — active, damage > 0, !friendly, the int-truncated
                 // Hitbox). The per-NPC `&mut self` update cannot see its
                 // siblings, so the views are stamped here before the slot
@@ -11786,7 +11833,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                     }
                 }
                 // W4-c10 roster tail — the GoldButterfly's threat-scan
-                // pool (`NPC.cs:45071-45079`): the same tick-start pool
+                // pool (`NPC.cs:45623-45631`): the same tick-start pool
                 // read (the c9 Shimmerfly pre-pass's shape).
                 if npcs.iter().any(|n| n.kind == NpcKind::GoldButterfly && n.hp > 0) {
                     let views: Vec<crate::npc_ai_style64::Ai64NpcView> = npcs
@@ -12165,9 +12212,13 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             n.frame_slope = if s == 1 || s == 2 { s } else { 0 };
                         }
                         // W4-e26 — stamp `Main.windSpeedTarget` for the
-                        // aiStyle-115 ladybug drift (`NPC.cs:47625`); the
-                        // step reads it via `Npc::ladybug_wind`.
-                        if matches!(n.kind, NpcKind::LadyBug | NpcKind::GoldLadyBug) {
+                        // aiStyle-115 drift (`NPC.cs:47625`; Lady Bug, Gold
+                        // Lady Bug and Stinkbug 669 share `AI_115_LadyBugs`);
+                        // the step reads it via `Npc::ladybug_wind`.
+                        if matches!(
+                            n.kind,
+                            NpcKind::LadyBug | NpcKind::GoldLadyBug | NpcKind::Stinkbug
+                        ) {
                             n.ladybug_wind = ladybug_wind;
                         }
                         // a04-s049-1 — stamp the active type-658 sandnado
@@ -12440,6 +12491,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         // `Dust.cs:121-155` — the live pool pressure: the
                         // scanned first free index + `Main.maxDustToDraw`, so
                         // the skip-tier band roll and the `6000` refusal land
@@ -12521,6 +12575,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         let npc_type = npcs[i].kind.cs_id() as i32;
                         let just_hit = npcs[i].just_hit;
                         let mut out = crate::npc_ai_style83::style83_step(
@@ -12566,7 +12623,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         npcs[i].contact(&mut *session_player, npcs_rng);
                     // W4-c7: the aiStyle-64 fireflies are a POOL step too
                     // (the 677 threat scan reads `Main.npc[0..maxNPCs]` in
-                    // slot order, `NPC.cs:34120-34128`) — they run here on
+                    // slot order, `NPC.cs:34478-34486`) — they run here on
                     // the `UpdateNPCs` stream, ahead of the solo axis.
                     } else if style == 64 {
                         // The shared `NPC.Update` preamble + the gfxOffY
@@ -12578,6 +12635,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         npcs[i].gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(
                             npcs[i].gfx_off_y,
                             npcs[i].vx,
@@ -12643,6 +12703,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         // `NPC.TargetClosest` scans every `Main.player`
                         // slot (`NPC.cs:45372`) and the ghost indexes
                         // `Main.player[npc.target]`: feed the slot-indexed
@@ -12730,6 +12793,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         // Audit 4 c7477 — the pre-AI `UpdateNPC_UpdateGravity`
                         // (`NPC.cs:91614`) half; the post-AI tail below is
                         // `integrate_town_collision` (`:91704-91742`).
@@ -12830,6 +12896,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         npcs[i].gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(
                             npcs[i].gfx_off_y,
                             npcs[i].vx,
@@ -12888,6 +12957,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         npcs[i].gfx_off_y = crate::npc_ai_unicorn_b::gfx_off_y_decay(
                             npcs[i].gfx_off_y,
                             npcs[i].vx,
@@ -12956,6 +13028,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 npcs[i].encourage_despawn(0);
                                 continue;
                             }
+                            // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                            // after the buff/transform stage (audit 4 c7622-c7624).
+                            npcs[i].latch_old_target_direction();
                             // `Main.timeForVisualEffects` (`Main.cs:17162-
                             // 17164`, the ++counter mod 216000): anim_time is
                             // seconds - x60 recovers the tick count (the
@@ -13011,8 +13086,8 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 && matches!(npcs[i].kind, NpcKind::Retinazer | NpcKind::Spazmatism)
                             {
                                 let is_twin = |n: &Npc| {
-                                    (n.kind == NpcKind::Retinazer || n.kind == NpcKind::Spazmatism)
-                                        && n.hp > 0
+                                    n.kind == NpcKind::Retinazer
+                                        || n.kind == NpcKind::Spazmatism
                                 };
                                 let scan =
                                     crate::npc_ai_style30::twin_time_left_scan(&*npcs, i, is_twin);
@@ -13073,7 +13148,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     .iter()
                                     .enumerate()
                                     .map(|(k, m)| crate::npc_ai_style112::FairyNeighbor {
-                                        active: m.hp > 0,
+                                        active: true,
                                         x: m.x,
                                         y: m.y,
                                         is_self: k == i,
@@ -13081,6 +13156,39 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     })
                                     .collect();
                                 npcs[i].fairy_neighbors = pool;
+                            }
+                            // Audit 4 c25710 — `AI_113_WindyBalloon_GetSlaveNPC`
+                            // (`NPC.cs:48498`, `:48647-48666`) reads
+                            // `Main.npc[ai[3]]` at the balloon's own slot
+                            // turn, so re-stamp the slave view live here
+                            // (the a04-s054-3 fairy / a04-s056-1 dragonfly
+                            // slot-turn shape). A gone slave uid is the C#
+                            // stale IN-RANGE slot (`:48657-48658`):
+                            // `ai[3] = -1` + netUpdate.
+                            if npcs[i].kind == NpcKind::WindyBalloon {
+                                let slave_uid = npcs[i].carrier_uid;
+                                let slave_slot = if slave_uid == 0 {
+                                    None
+                                } else {
+                                    npcs.iter().position(|m| m.uid != 0 && m.uid == slave_uid)
+                                };
+                                let view = slave_slot.map(|s| {
+                                    let m = &npcs[s];
+                                    crate::npc_ai_style113::BalloonSlave {
+                                        active: true,
+                                        npc_type: m.kind.cs_id() as i32,
+                                        ai0: m.ai[0],
+                                        scale: m.scale,
+                                        wet: m.wet,
+                                    }
+                                });
+                                if slave_uid != 0 && slave_slot.is_none() {
+                                    npcs[i].ai[3] = -1.0;
+                                    npcs[i].net_update = true;
+                                } else if let Some(s) = slave_slot {
+                                    npcs[i].ai[3] = s as f32;
+                                }
+                                npcs[i].balloon_slave_view = view;
                             }
                             // a04-s056-1 — the dragonfly's threat scan reads
                             // `Main.npc[k].Hitbox.Distance(Center)` LIVE inside
@@ -13288,6 +13396,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             npcs[i].encourage_despawn(0);
                             continue;
                         }
+                        // `NPC.cs:91627-91629` - oldTarget/oldDirection latch
+                        // after the buff/transform stage (audit 4 c7622-c7624).
+                        npcs[i].latch_old_target_direction();
                         let ctx = crate::npc_ai_style75::Style75Ctx {
                             difficulty: style75_difficulty,
                             expert: style75_expert,
@@ -14067,13 +14178,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             // same stream (the `interaction_events` shape).
             for d in drops {
                 if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
-                    crate::world_sim::items::spawn_item_drop(
+                    // `Item.cs:41841-41843` — the 16x16 door-drop rect
+                    // overload centres at `(x*16+8, y*16+8)`
+                    // (`ObjectDrop::spawn_center_px`), not the tile top-left.
+                    let (px, py) = d.spawn_center_px();
+                    crate::world_sim::items::spawn_item_drop_centre(
                         &mut app.items,
                         app.rngs.stream(RngKey::UpdateNpcs),
                         item,
                         1,
-                        d.x,
-                        d.y,
+                        Vec2::new(px, py),
                     );
                 }
             }
@@ -14109,26 +14223,32 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             if !res.shifted {
                 app.npcs[i].ai[3] = num58;
                 app.npcs[i].net_update = true;
-            } else if let Some((cx, cy)) = cue {
-                app.audio.play_door_sound(
-                    true,
-                    cx as f32,
-                    cy as f32,
-                    app.rngs.stream(RngKey::UpdateNpcs),
-                );
+            } else {
+                if let Some((cx, cy)) = cue {
+                    app.audio.play_door_sound(
+                        true,
+                        cx as f32,
+                        cy as f32,
+                        app.rngs.stream(RngKey::UpdateNpcs),
+                    );
+                }
+                // `NPC.cs:60774-60777` — the host's `netMode == 2` tall-gate
+                // open `SendData(19, …, 4, x, y)` (the door's action `0`
+                // twin above; `doors.rs` sends the same `4` for the player).
+                app.send_door_toggle(4, tx, ty, 0);
                 app.world_key = None;
             }
             // The neighbouring object drops the shift dislodged (`res`
             // carries them; each spawns on the `UpdateNPCs` stream).
             for d in res.object_drops {
                 if let Some(item) = registry::object_drop(d.tile_kind, d.style) {
-                    crate::world_sim::items::spawn_item_drop(
+                    let (px, py) = d.spawn_center_px();
+                    crate::world_sim::items::spawn_item_drop_centre(
                         &mut app.items,
                         app.rngs.stream(RngKey::UpdateNpcs),
                         item,
                         1,
-                        d.x,
-                        d.y,
+                        Vec2::new(px, py),
                     );
                 }
             }
@@ -17520,14 +17640,14 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         n.wants_minion_batch = 0;
         let (sw, sh) = NpcKind::Slime.size();
         for (x, y, vx, vy, ai0) in n.wants_minion_spawns.drain(..) {
-            // `:43403` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM;
+            // `:43897` + `NPC.cs:81749` — `NewNPC`'s X/Y anchor the BOTTOM;
             // `direction` stays the ctor's 0 (`NPC.cs:8354`) until the AI
             // writes.
             let mut m = Npc::new(NpcKind::Slime, x - sw * 0.5, y - sh, 0, 0.0);
             m.hp = m.max_hp;
             m.vx = vx;
             m.vy = vy;
-            // `:43407-43408` — the AI seed (`ai[1] = -1` gates the slime-body
+            // `:43901-43902` — the AI seed (`ai[1] = -1` gates the slime-body
             // item roll, `AI_001` `:60356`).
             m.ai[0] = ai0;
             m.ai[1] = -1.0;
@@ -17888,6 +18008,15 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
             }
             v
         };
+        // Active type-820 (Chum Bucket) projectile rects for
+        // `NPC.SharkSpawnChance` (`NPC.cs:5565-5583`).
+        let chum_rects: Vec<(f32, f32, f32, f32)> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == 820)
+            .map(|p| (p.pos.x, p.pos.y, p.w, p.h))
+            .collect();
         let ctx = app.player.as_ref().and_then(|player| {
             if player.dead || journey_spawns_disabled {
                 return None;
@@ -18103,6 +18232,7 @@ pub(crate) fn spawn_npcs(app: &mut App) -> bool {
                 // W4-f42 — the sandstorm arm's gates (`NPC.cs:3949-3951`).
                 downed_boss1: app.world.downed_eoc,
                 sandstorm_happening: app.sandstorm.happening,
+                chum_rects: &chum_rects,
             })
         });
         // The one spawn path (`NPC.cs:308-342`) on the persistent `SpawnNPC`
@@ -22077,6 +22207,7 @@ mod tests {
                     moon_boss_cap_count: 0.0,
                     downed_boss1: false,
                     sandstorm_happening: false,
+                    chum_rects: &[],
                 };
                 let mut rng = UnifiedRandom::new((seed + 1) as i32);
                 if let Some(n) = crate::spawner::try_spawn_an_npc(&ctx, &mut rng) {
@@ -26563,8 +26694,8 @@ mod saucer_tests {
 
     #[test]
     fn the_mounts_inherit_the_cores_rotation_and_sprite_direction() {
-        // `AI`'s aiStyle-75/93 mount blocks (`NPC.cs:35625-35651` /
-        // `:35669-35676` / `:38718-38726`): every mount copies its
+        // `AI`'s aiStyle-75/93 mount blocks (`NPC.cs:35992-36052` /
+        // `:38718-38726` is the unrelated AI_015 tail): every mount copies its
         // carrier's `rotation` (the whole saucer family tilts as one body)
         // and `spriteDirection` — the cannon takes its seat's side
         // (`num1056`) instead. The port's pre-pass writes the pair through
@@ -32714,7 +32845,7 @@ mod worm_tests {
     // ledger: the explicit argument draws first, then the pool internals
     // (the verbatim `new_dust`), then the per-type tweak.
 
-    /// W4-f4 — sites 51656/51662 (`NPC.cs:51651-51669`): the Crawltipede
+    /// W4-f4 — sites 52267/52273 (`NPC.cs:52262-52280`): the Crawltipede
     /// head's twin type-6 trail rolls ONE NextFloat per dust (the scale
     /// argument) + the pool's 6 internals + the type-6 tweak's
     /// Next(-10,6) — 8 draws per dust, 16 per tick, draw-for-draw.
@@ -32796,7 +32927,7 @@ mod worm_tests {
         // >2 px gate (`:52264`) needs a moving head, so the witness seeds the
         // steady-state dig speed (num45 = 10 for the EoW head).
         head.vx = 10.0;
-        // The follower keeps the head alive (`:51502-51509` kills a
+        // The follower keeps the head alive (`:52098-52107` kills a
         // followerless EoW head). Its alpha is 0 - already faded - so its
         // own tail spawns nothing and the ledger isolates the head's.
         let mut body = Npc::new(NpcKind::EaterOfWorldsBody, 160.0, 198.0, 1, 0.0);
@@ -32806,7 +32937,7 @@ mod worm_tests {
         body.worm_id = 4;
         body.seg_index = 1;
         // The chain needs a follower BEHIND the body too: a 2-link chain
-        // triggers `Transform(15)` on the body (`:51513-51519`), whose
+        // triggers `Transform(15)` on the body (`:52122-52125`), whose
         // SetDefaults re-stamps alpha 255 and makes it burst - a stale
         // fixture nuance the W4-f4 witness predates. The tail keeps the
         // body a body; its own alpha 0 keeps it draw-free.
@@ -43896,5 +44027,140 @@ mod f545_audit3_tests {
         assert!(s.home.is_none(), "UpdateHomeTileState(homeless: true)");
         assert!(s.friendly);
         assert!(app.world.unlocked_slime_purple_spawn);
+    }
+}
+
+/// AUDIT 4 p00957 witnesses: the Destroyer-hit Probe's NewNPC 937 window
+/// (c25536-c25538) and the Queen Bee `SpawnOnPlayer` helper (c25544-c25546).
+#[cfg(test)]
+mod p00957_audit4_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+    use crate::app::RngKey;
+    use crate::player::Player;
+
+    /// c25536/c25537/c25538 — `NPC.HitEffect` spawns Probe 139 through
+    /// `NewNPC` (`NPC.cs:90497` → `:81751`): `timeLeft` starts at 937 and
+    /// the strike sets `netUpdate` (`:90502`).
+    #[test]
+    fn c25536_destroyer_hit_probe_stamps_the_937_window() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut body = Npc::new(NpcKind::TheDestroyerBody, 100.0, 100.0, 1, 0.0);
+        body.hp = body.max_hp;
+        body.wants_probe = Some((120.0, 140.0));
+        app.npcs.push(body);
+        update_destroyers(&mut app);
+        let (pw, ph) = NpcKind::Probe.size();
+        let probe = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::Probe)
+            .expect("the strike-queued Probe spawned");
+        assert_eq!(
+            probe.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT,
+            "NewNPC's 937 window (not the -1 sentinel)"
+        );
+        assert!(probe.net_update, "HitEffect's netUpdate = true");
+        assert_eq!(probe.x, 120.0 - pw * 0.5);
+        assert_eq!(probe.y, 140.0 - ph);
+    }
+
+    /// c25539 — `WorldItem.VoodooDollLavaDeath` (`WorldItem.cs:712-716`) and
+    /// `NPC.SpawnWOF` (`NPC.cs:81292`) early-return on `Main.netMode == 1`.
+    #[test]
+    fn c25539_voodoo_and_wof_return_on_a_client() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        let mut guide = Npc::new(NpcKind::Guide, 100.0, 100.0, 1, 0.0);
+        guide.hp = guide.max_hp;
+        app.npcs.push(guide);
+        voodoo_doll_lava_death(&mut app, Vec2::new(64.0, -50.0), 1);
+        assert!(
+            app.npcs.iter().any(|n| n.kind == NpcKind::Guide && n.hp > 0),
+            "the client leaves the Guide alive"
+        );
+        assert!(
+            !app.npcs.iter().any(|n| n.kind == NpcKind::WallOfFlesh),
+            "the client spawns no Wall of Flesh"
+        );
+        assert!(
+            !spawn_wof_at(&mut app, Vec2::new(64.0, -50.0)),
+            "SpawnWOF refuses on a client (netMode == 1)"
+        );
+    }
+
+    /// c25544/c25545/c25546 — the helper's summon contract: the 500×50 scan
+    /// lands a Queen Bee off-screen on solid ground, `SpawnBoss` stamps
+    /// `timeLeft = 937*20`, the target player and the
+    /// `Announcement.HasAwoken` line (`NPC.cs:81451-81612`, `:81665`,
+    /// `:81682`); a client returns false.
+    #[test]
+    fn c25544_spawn_queen_bee_on_player_stamps_the_spawn() {
+        let mut app = flow_app(None, vec![], vec![]);
+        let mut world = World::new("q".into(), 400, 220);
+        for y in 140..160 {
+            for x in 0..400 {
+                let i = world.index(x, y);
+                world.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+        world.compute_column_surface();
+        app.world = world;
+        let mut player = Player::spawn(&app.world);
+        player.x = 200.0 * TILE_PX;
+        player.y = 100.0 * TILE_PX;
+        app.player = Some(player);
+        assert!(spawn_queen_bee_on_player(
+            &mut app,
+            Some(RngKey::UpdatePlayers)
+        ));
+        let bee = app
+            .npcs
+            .iter()
+            .find(|n| n.kind == NpcKind::QueenBee)
+            .expect("the Queen Bee spawned");
+        assert_eq!(
+            bee.despawn_timer,
+            Npc::NEW_NPC_TIME_LEFT * 20,
+            "SpawnBoss's timeLeft *= 20 (937*20 = 18740)"
+        );
+        assert_eq!(bee.target, app.local_id as i32, "NewNPC(Target = plr)");
+        assert_eq!(
+            bee.target_set_frame, app.frame_count,
+            "targetSetFrame = Main.EverLastingTicker"
+        );
+        assert_eq!(bee.hp, bee.max_hp);
+        let expect = crate::lang::text_args(
+            "Announcement.HasAwoken",
+            &[crate::lang::npc_name(222)],
+        );
+        assert!(
+            app.chat
+                .messages
+                .iter()
+                .any(|m| m.text == expect && m.color == crate::chat::COLOR_BOSS_OR_EVENT),
+            "the HasAwoken broadcast"
+        );
+        // `NPC.SpawnOnPlayer` (`NPC.cs:81453`): a client returns as false.
+        let server = crate::net::Server::start(0, String::new()).expect("ephemeral bind");
+        let addr = server.addr().to_string();
+        app.net = crate::app::NetRole::Client(
+            crate::net::Client::connect(&addr).expect("loopback connect"),
+        );
+        let before = app.npcs.len();
+        assert!(!spawn_queen_bee_on_player(
+            &mut app,
+            Some(RngKey::UpdatePlayers)
+        ));
+        assert_eq!(app.npcs.len(), before, "the client spawns nothing");
     }
 }

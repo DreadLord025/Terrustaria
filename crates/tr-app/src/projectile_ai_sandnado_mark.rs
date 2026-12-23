@@ -1,7 +1,7 @@
 //! W4-d13 — `AI()`'s `else if (this.aiStyle == 128)` arm
-//! (`Projectile.cs:36086-36197`): the hostile Sandnado's spawn mark (658,
+//! (`Projectile.cs:36691-36802`): the hostile Sandnado's spawn mark (658,
 //! `ProjectileID.SandnadoHostileMark`, `ProjectileID.cs:1870`). The
-//! `SetDefaults` row is `:7071-7082` (14x14, penetrate 1 — the stock,
+//! `SetDefaults` row is `:7113-7124` (14x14, penetrate 1 — the stock,
 //! timeLeft 900, tileCollide false, ignoreWater, alpha 255, hostile). The
 //! mark spins up, fades in, spawns the hostile sandnado (657) at tick 60,
 //! fades out and dies at tick 120.
@@ -12,25 +12,26 @@
 //! `ai_sandnado_dust` seam) and the emitters
 //! `projectile_dust::style128_sandnado_plume_658` /
 //! `style128_sandnado_orbits_658` own the bodies. Per tick:
-//! * the spawn plume (`localAI[1] < 30`, `:36094-36117`): ONE dust 269 —
-//!   `NextFloat` (`:36100`, the lerp amount), `NextFloat` (`:36101`, the X
-//!   lerp), then the 269 `NewDust` internals (`:36106`: 7 range draws — the
+//! * the spawn plume (`localAI[1] < 30`, `:36699-36722`): ONE dust 269 —
+//!   `NextFloat` (`:36705`, the lerp amount), `NextFloat` (`:36706`, the X
+//!   lerp), then the 269 `NewDust` internals (`:36711`: 7 range draws — the
 //!   six default-block rolls plus the per-type `Next(-10, 6)` tweak); then
-//!   — only when `vector163.X > -1.2` — `NextFloat` (`:36113`, velocity X),
-//!   then `NextFloat` (`:36115`, velocity Y).
-//! * the two orbit-dust loops (`:36152-36177`): 2 iterations each, a
+//!   — only when `vector158.X > -1.2` — `NextFloat` (`:36718`, velocity X),
+//!   then `NextFloat` (`:36720`, velocity Y).
+//! * the two orbit-dust loops (`:36757-36782`): 2 iterations each, a
 //!   `Next(10) == 0` gate per iteration; on a taken gate the 267
-//!   `NewDust` internals (`:36157` / `:36170`: 6 range draws — 267 has no
+//!   `NewDust` internals (`:36762` / `:36775`: 6 range draws — 267 has no
 //!   per-type tweak).
-//! The tick-60 sandnado spawn (`:36184-36192`) draws NOTHING.
+//! The tick-60 sandnado spawn (`:36789-36797`) draws NOTHING.
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the
-//! `SoundID.Item60` cue (`:36092`) rides `wants_sound`; the
-//! `Lighting.AddLight` (`:36150`) has no per-frame port layer; the
+//! `SoundID.Item60` cue (`:36697`) rides `wants_sound`; the
+//! `Lighting.AddLight` (`:36753`) has no per-frame port layer; the
 //! `Main.expertMode` read rides the owner's `buffs.expert_mode` (the
 //! `damage_pve` precedent). The `Kill()` dust burst
-//! (`Projectile.cs:73678-73698`) is a separate death-hook census — see
-//! [`sandnado_mark_kill_draws`].
+//! (`Projectile.cs:73678-73698`) is owned by the live death-dust lane
+//! (`projectile_death_dust.rs` `death_bursts` `658` arm → `crystal_spark_burst`,
+//! KEEP-ONE — its `new_dust` runs before the `Next(3)` gate in C# order).
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
@@ -45,7 +46,7 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// The tick-60 spawn intent (`Projectile.cs:36184-36192`): the hostile
+/// The tick-60 spawn intent (`Projectile.cs:36789-36797`): the hostile
 /// sandnado (657) at the mark's Centre, zero velocity, damage 30 (expert
 /// 22), knockback 3, the mark's owner.
 #[derive(Clone, Copy, Debug)]
@@ -56,7 +57,7 @@ pub(crate) struct MarkSpawn {
 }
 
 impl Projectile {
-    /// `AI()`'s aiStyle-128 arm (`Projectile.cs:36086-36197`). `expert` is
+    /// `AI()`'s aiStyle-128 arm (`Projectile.cs:36691-36802`). `expert` is
     /// `Main.expertMode` (the tick-60 damage pick); `local_owner` gates the
     /// spawn (`owner == Main.myPlayer`). Returns the tick-60 spawn intent
     /// (the pool resolves it — the arm cannot see the slot array). The
@@ -75,13 +76,13 @@ impl Projectile {
     ) -> Option<MarkSpawn> {
         use std::f32::consts::TAU;
         let mut spawn = None;
-        // `:36089-36093` — the one-shot Item60 cue at the Centre.
+        // `:36694-36697` — the one-shot Item60 cue at the Centre.
         if self.sound_delay == 0 {
             self.sound_delay = -1;
             let (cx, cy) = self.center();
             self.wants_sound = Some((2, 60, cx, cy, 0.0, 1.0));
         }
-        // `:36094-36117` — the spawn plume (localAI[1] < 30), ONE dust 269
+        // `:36699-36722` — the spawn plume (localAI[1] < 30), ONE dust 269
         // on the live pool: the emitter owns the amount-first / conditional-X
         // / unconditional-Y draw order and the `NewDust` internals.
         if self.local_ai[1] < 30.0 {
@@ -92,7 +93,7 @@ impl Projectile {
             };
             crate::projectile_dust::style128_sandnado_plume_658(self, world, &mut d);
         }
-        // `:36118-36124` — the first-tick latch: the 0.8 scale base, the
+        // `:36723-36729` — the first-tick latch: the 0.8 scale base, the
         // facing, the Centre snap to the tile grid.
         if self.local_ai[0] == 0.0 {
             self.local_ai[0] = 0.8;
@@ -108,9 +109,9 @@ impl Projectile {
             let snapped = Vec2::new(point9_x as f32 * 16.0 + 8.0, point9_y as f32 * 16.0 + 8.0);
             self.pos = snapped - Vec2::new(self.w * 0.5, self.h * 0.5);
         }
-        // `:36125` — the spin: localAI[1]/40 of a full turn, facing-signed.
+        // `:36730` — the spin: localAI[1]/40 of a full turn, facing-signed.
         self.rot = self.local_ai[1] / 40.0 * TAU * self.direction as f32;
-        // `:36126-36136` — the fade-in (localAI[1] < 33): alpha -8, floor 0.
+        // `:36731-36741` — the fade-in (localAI[1] < 33): alpha -8, floor 0.
         if self.local_ai[1] < 33.0 {
             if self.alpha > 0 {
                 self.alpha -= 8;
@@ -119,7 +120,7 @@ impl Projectile {
                 self.alpha = 0;
             }
         }
-        // `:36137-36147` — the fade-out (localAI[1] > 103): alpha +16, cap 255.
+        // `:36742-36752` — the fade-out (localAI[1] > 103): alpha +16, cap 255.
         if self.local_ai[1] > 103.0 {
             if self.alpha < 255 {
                 self.alpha += 16;
@@ -128,8 +129,8 @@ impl Projectile {
                 self.alpha = 255;
             }
         }
-        // `:36148-36151` — the AddLight at full opacity: no port layer.
-        // `:36152-36177` — the two orbit-dust loops (267): the emitter owns
+        // `:36753-36756` — the AddLight at full opacity: no port layer.
+        // `:36757-36782` — the two orbit-dust loops (267): the emitter owns
         // the per-loop `Next(10) == 0` gate and the rotation-applied /
         // plain-spin asymmetry.
         {
@@ -145,46 +146,24 @@ impl Projectile {
                 opacity_of(self.alpha) * self.local_ai[0],
             );
         }
-        // `:36178-36181` — the scale ramp outside the hold window.
+        // `:36783-36786` — the scale ramp outside the hold window.
         if self.local_ai[1] < 33.0 || self.local_ai[1] > 87.0 {
             self.scale = opacity_of(self.alpha) / 2.0 * self.local_ai[0];
         }
-        // `:36182-36183` — the velocity pin + the age tick.
+        // `:36787-36788` — the velocity pin + the age tick.
         self.vel = Vec2::ZERO;
         self.local_ai[1] += 1.0;
-        // `:36184-36192` — the tick-60 sandnado spawn (local-owner only).
+        // `:36789-36797` — the tick-60 sandnado spawn (local-owner only).
         if self.local_ai[1] == 60.0 && self.owner == local_owner {
             let num966 = if expert { 22 } else { 30 };
             let (cx, cy) = self.center();
             spawn = Some(MarkSpawn { x: cx, y: cy, damage: num966 });
         }
-        // `:36193-36196` — the 120-tick life.
+        // `:36798-36801` — the 120-tick life.
         if self.local_ai[1] >= 120.0 {
             kill(self);
         }
         spawn
-    }
-}
-
-/// `Kill()`'s type-658 dust burst (`Projectile.cs:73678-73698`) as the DRAW
-/// CENSUS: 10 dust 269, each a `Next(3) == 0` gate; on a 0 TWO
-/// `Next(-10, 11)` (fadeIn `:73685` + scale `:73686`), else ONE
-/// `Next(-10, 11)` (scale `:73690`). The dust bodies are skipped; the
-/// explicit draws stay on the stream in the C#'s order.
-///
-/// a07-sand-01-1 (OPEN): the C# emits the 269 `NewDust` FIRST in every
-/// iteration (`:73682`, 7 internals) and this census is not yet dispatched
-/// from the kill host — both need the `projectile.rs` death block (signature
-/// takes `&mut crate::projectile_dust::ProjDust` like
-/// `style128_sandnado_plume_658`).
-pub(crate) fn sandnado_mark_kill_draws(rng: &mut dyn DropRng) {
-    for _ in 0..10 {
-        if rng.next_range(0, 3) == 0 {
-            let _ = rng.next_range(-10, 11); // fadeIn `:73685`
-            let _ = rng.next_range(-10, 11); // scale `:73686`
-        } else {
-            let _ = rng.next_range(-10, 11); // scale `:73690`
-        }
     }
 }
 
@@ -246,7 +225,7 @@ mod w4_d13_style128_tests {
         p.ai_sandnado_mark(&w, rng, expert, 0, &mut dust, &ctx())
     }
 
-    /// The row's `SetDefaults` slice (`Projectile.cs:7071-7082`).
+    /// The row's `SetDefaults` slice (`Projectile.cs:7113-7124`).
     #[test]
     fn w4_d13_the_mark_row_carries_the_csharp_set_defaults() {
         let d = proj_data(SANDNADO_MARK).unwrap();
@@ -259,7 +238,7 @@ mod w4_d13_style128_tests {
         assert!(d.ignore_water);
     }
 
-    /// `:36118-36125` — the first-tick latch: the 0.8 scale base, the
+    /// `:36723-36730` — the first-tick latch: the 0.8 scale base, the
     /// facing, the tile-grid Centre snap, the spin off localAI[1].
     #[test]
     fn w4_d13_the_first_tick_snaps_to_the_tile_grid() {
@@ -280,7 +259,7 @@ mod w4_d13_style128_tests {
         assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((2, 60)));
     }
 
-    /// `:36184-36192` — the tick-60 spawn: damage 30 (expert 22) at the
+    /// `:36789-36797` — the tick-60 spawn: damage 30 (expert 22) at the
     /// Centre, local-owner only.
     #[test]
     fn w4_d13_the_tick_60_spawn_picks_the_expert_damage() {
@@ -319,19 +298,5 @@ mod w4_d13_style128_tests {
         let _ = tick(&mut p, &mut rng, false);
         assert!(!p.active, "the 120 kill");
         assert_eq!(p.time_left, 0);
-    }
-
-    /// The Kill census (`:73678-73698`): 10 Next(3) gates; a 0 draws two
-    /// Next(-10,11), else one. With the census rng returning min (0), every
-    /// gate passes → 10 + 20 = 30 range draws.
-    #[test]
-    fn w4_d13_the_kill_census_draws_the_gates_and_scales() {
-        let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
-        sandnado_mark_kill_draws(&mut rng);
-        assert_eq!(rng.ranges.len(), 30, "10 gates + 2×10 fadeIn/scale");
-        assert_eq!(rng.ranges[0], (0, 3), "the gate");
-        assert_eq!(rng.ranges[1], (-10, 11), "fadeIn");
-        assert_eq!(rng.ranges[2], (-10, 11), "scale");
-        assert_eq!(rng.floats, 0, "no float draws in the kill burst");
     }
 }

@@ -147,28 +147,16 @@ pub(super) fn underground_grass_tail(
     }
 }
 
-/// `WorldGen.PlaceCatTail` (`WorldGen.cs:58629-58742`), the legacy-signature
-/// wrapper: the cattail 519 rises from the water column above `(x, j)` — up
-/// through the liquid, back down one, the wall/density/depth gates, the
-/// ground-type frame row, and the write one above the ground. Returns the
-/// placed cell (`(-1, -1)` on refusal). The body draws nothing itself: the
-/// gen-time slope flatten (`:58724`) is behind `isGeneratingOrLoadingWorld`,
-/// and the `SquareTileFrame` tail (`:59333`) must ride the caller's live
-/// `genRand` stream — see [`place_cat_tail_with_rng`].
-///
-/// This wrapper keeps the old signature for the current `growth.rs` /
-/// `grass.rs` call sites and uses the pre-fix seed-derived stand-in stream;
-/// callers holding a live `rng` call [`place_cat_tail_with_rng`].
-pub(super) fn place_cat_tail(world: &mut World, x: i32, j: i32) -> (i32, i32) {
-    let mut rng = UnifiedRandom::new(world.seed as i32);
-    place_cat_tail_with_rng(world, x, j, &mut rng)
-}
-
-/// `WorldGen.PlaceCatTail` (`WorldGen.cs:58629-58742`) on the caller's live
-/// `genRand` stream: the closing `SquareTileFrame(x, num)` (`:59333`) runs the
-/// 3×3 `TileFrame` walk whose `CheckCatTail` (`:86480-86482`) draws
+/// `WorldGen.PlaceCatTail` (`WorldGen.cs:59221-59336`), on the caller's live
+/// `genRand` stream: the cattail 519 rises from the water column above
+/// `(x, j)` - up through the liquid, back down one, the wall/density/depth
+/// gates, the ground-type frame row, and the write one above the ground.
+/// Returns the placed cell (`(-1, -1)` on refusal). The body draws nothing
+/// itself: the gen-time slope flatten is behind `isGeneratingOrLoadingWorld`,
+/// and the closing `SquareTileFrame(x, num)` (`:59333`) runs the 3×3
+/// `TileFrame` walk whose `CheckCatTail` (`:86480-86482`) draws
 /// `genRand.Next(4)` (`:59444`/`:59448`) on that same stream (`genRand ==
-/// Main.rand`).
+/// Main.rand`), so the caller's live `rng` advances.
 pub(super) fn place_cat_tail_with_rng(
     world: &mut World,
     x: i32,

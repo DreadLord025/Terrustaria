@@ -495,8 +495,11 @@ fn menu_visibility_kill(sunset: &mut f32, sunrise: &mut f32, game_menu: bool, dr
 /// `NextHorizonRenderer.DrawHorizon` (`NextHorizonRenderer.cs:74-99`): the
 /// sunrise/sunset sheet pair over the sky gradient, after the 13 dither
 /// overlays. `ShouldDrawSurfaceBackground` is the caller's gate.
+/// `Main.DrawCapture`'s `captureBackground` head (`Main.cs:58425`) calls
+/// `HorizonRenderer.DrawHorizon()` right after `DrawSimpleSurfaceBackground`
+/// and before the stars/sun steps — hence `pub(crate)`.
 #[allow(clippy::too_many_arguments)]
-fn draw_horizon(
+pub(crate) fn draw_horizon(
     r: &mut SpriteRenderer,
     camera: Vec2,
     zoom: f32,
@@ -3007,6 +3010,9 @@ pub(crate) fn draw_surface_bg(
     } else {
         1024.0
     };
+    // `Main.cs:61179-61182`: the near-forest gate bumps `bgLoops` by one when
+    // the set-1 near sheet is `Background_172`.
+    let step2_extra = u8::from(near_hill_set1 && forest_hills[0][1] == 172);
     let (step2_scale, step2_parallax, step2_top) = if game_menu && background_enabled {
         // `Main.cs:59883-59887`: Step2 overwrites `bgTopY` with
         // `230 + pushBGTopHack` in the front end; the scale/parallax keep the
@@ -3049,6 +3055,7 @@ pub(crate) fn draw_surface_bg(
                     far_forest,
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3070,6 +3077,7 @@ pub(crate) fn draw_surface_bg(
                     far_desert,
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3092,6 +3100,7 @@ pub(crate) fn draw_surface_bg(
                     bg_alpha_far[2],
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3116,6 +3125,7 @@ pub(crate) fn draw_surface_bg(
                     far_ocean,
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3136,6 +3146,7 @@ pub(crate) fn draw_surface_bg(
                     far_snow,
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3159,6 +3170,7 @@ pub(crate) fn draw_surface_bg(
                     bg_alpha_far[5],
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3179,6 +3191,7 @@ pub(crate) fn draw_surface_bg(
                     bg_alpha_far[6],
                     step2_x_shift,
                     step2_phase_width,
+                    step2_extra,
                 );
             }
         }
@@ -3203,6 +3216,7 @@ pub(crate) fn draw_surface_bg(
                         alpha,
                         step2_x_shift,
                         step2_phase_width,
+                        step2_extra,
                     );
                 }
             }

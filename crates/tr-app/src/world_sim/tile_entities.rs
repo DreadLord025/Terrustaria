@@ -1,5 +1,5 @@
 //! The tile-entity simulation pass (`TileEntity.PerformUpdates`, driven from
-//! `WorldGen.cs:71507`'s `UpdateWorld`): the logic sensors are the first
+//! `WorldGen.cs:72278`'s `UpdateWorld`): the logic sensors are the first
 //! `RequiresUpdates` half (M7-TE-2). The training dummy's state machine lives
 //! in `tr_core::tile_entities` too — its NPC half waits for the roster's
 //! `NPCID.TargetDummy` (488) landing with the M4-NPC families.
@@ -128,8 +128,8 @@ pub(crate) fn update_tile_entities(app: &mut App, dt: f32) {
         // S1-E-21i — the sensors' Mech-28 clicks (the logic sensor's
         // `UpdateEndInternal` fires `HitSwitch`, `TileEntity.cs` via
         // `tr_core::tile_entities`): `TileEntity.PerformUpdates` runs from
-        // `WorldGen.UpdateWorld` (`WorldGen.cs:71510`) under the
-        // `UpdateWorldGen` swap (`Main.cs:17802-17805`), so the pitch draws
+        // `WorldGen.UpdateWorld` (`WorldGen.cs:72278`, `:72263`) under the
+        // `UpdateWorldGen` swap (`Main.cs:18082`), so the pitch draws
         // ride that stream — drained right after the scan, the trips'
         // play order matching the scan order.
         for (px, py) in app.wiring.take_switch_clicks() {

@@ -4,11 +4,13 @@
 //! or test runner was invoked on this branch; the convention the prior
 //! waves used).
 //!
-//! Each test pins one kind's FULL `SetDefaults` stat row against the C#
-//! citation, through the port's tables (`Npc::new` + the `Npc` accessors /
+//! Each test pins one kind's `SetDefaults` row against the C# citation,
+//! through the port's tables (`Npc::new` + the `Npc` accessors /
 //! `entry_stats`): the vanilla type (`cs_id`), the aiStyle, the hitbox,
 //! damage, defense, lifeMax, knockBackResist, value, the hit/death sounds,
-//! the protocol-id round-trip and the bestiary resolution. The folded
+//! catchItem, rarity, the friendly/lavaImmune/noTileCollide/
+//! dontTakeDamageFromHostiles flags, the protocol-id round-trip and the
+//! bestiary resolution. (`netAlways` lives in `app::netglue`'s table.) The folded
 //! kinds (the Duck2 363 / DuckWhite2 365 / TruffleWormDigger 375 /
 //! CultistArcherWhite 380 — Hide=true) resolve their bestiary credit onto
 //! the walker/head row for the CREDIT, while `cs_id` keeps the variant's
@@ -40,7 +42,47 @@ fn pin(
     hit: &str,
     death: &str,
 ) {
+    assert_eq!(kind.cs_id(), ty, "{kind:?} cs_id");
     let shell = Npc::new(kind, 0.0, 0.0, 1, 0.0);
+    // The rest of the `SetDefaults` row (`NPC.cs:13557-13895`, `:8652`):
+    // `(friendly, catchItem, rarity, lavaImmune, noTileCollide,
+    // dontTakeDamageFromHostiles)`. The butterfly 356 catchItem takes the
+    // live `ai[2]` style (`:45660`); pin the valid minimum 1.
+    let (friendly, catch_item, rarity, lava_immune, no_tile_collide, dont_hostiles) = match kind {
+        NpcKind::Firefly => (false, 1992, 0, false, false, false),
+        NpcKind::Butterfly => (false, 1994, 0, false, false, false),
+        NpcKind::Worm => (true, 2002, 0, false, false, false),
+        NpcKind::LightningBug => (false, 2004, 0, false, false, false),
+        NpcKind::Snail => (false, 2006, 0, false, false, false),
+        NpcKind::GlowingSnail => (false, 2007, 0, false, false, false),
+        NpcKind::Frog => (false, 2121, 0, false, false, false),
+        NpcKind::Duck => (false, 2122, 0, false, false, false),
+        NpcKind::Duck2 => (false, 2122, 0, false, false, false),
+        NpcKind::DuckWhite => (false, 2123, 0, false, false, false),
+        NpcKind::DuckWhite2 => (false, 2123, 0, false, false, false),
+        NpcKind::ScorpionBlack => (false, 2156, 0, false, false, false),
+        NpcKind::Scorpion => (false, 2157, 0, false, false, false),
+        NpcKind::TruffleWorm => (false, 2673, 4, false, false, true),
+        NpcKind::TruffleWormDigger => (false, 2673, 4, false, true, true),
+        NpcKind::Grasshopper => (true, 2740, 0, false, false, false),
+        NpcKind::ChatteringTeethBomb => (false, 0, 0, false, false, false),
+        NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => (false, 0, 0, true, false, false),
+        NpcKind::ArmedZombie => (false, 0, 0, false, false, false),
+        _ => panic!("no SetDefaults pin for {kind:?}"),
+    };
+    assert_eq!(kind.is_friendly(), friendly, "{kind:?} SetDefaults friendly");
+    assert_eq!(
+        crate::bug_net::catch_item(kind.cs_id() as i32, 1.0),
+        catch_item,
+        "{kind:?} catchItem"
+    );
+    assert_eq!(crate::bestiary_data::rarity(kind.cs_id() as i32), rarity, "{kind:?} rarity");
+    assert_eq!(kind.lava_immune(), lava_immune, "{kind:?} lavaImmune");
+    assert_eq!(kind.no_tile_collide(), no_tile_collide, "{kind:?} noTileCollide");
+    assert_eq!(
+        shell.dont_take_damage_from_hostiles, dont_hostiles,
+        "{kind:?} dontTakeDamageFromHostiles"
+    );
     assert_eq!(kind.ai_style(), ai, "{kind:?} aiStyle");
     assert_eq!(kind.size(), (w, h), "{kind:?} size");
     assert_eq!(shell.size(), (w, h), "{kind:?} npc size");
@@ -65,7 +107,6 @@ fn pin(
     if entry.kind == kind {
         assert_eq!(kind.cs_id() as i32, entry.net_id, "{kind:?} cs_id == entry net");
     }
-    let _ = ty; // the vanilla type is pinned per-kind below (the folds differ)
 }
 
 // ---- batch 1: the five critters 355-359 (`NPC.cs:13557-13626`) ----

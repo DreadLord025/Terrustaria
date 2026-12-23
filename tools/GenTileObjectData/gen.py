@@ -63,7 +63,8 @@ C# semantics reproduced (cite = TileObjectData.cs unless noted):
 Emitted per def: the static registry fields (width/height/origin/direction/
 random style range/specific random styles/flatten anchors/the four anchors +
 wall/anchor tile lists/liquid placement + death flags/coordinate rules/style
-wrap-multiplier-line-skip-horizontal/alternates/sub-tiles/Uses* flags) plus
+wrap-multiplier-line-skip-horizontal/draw offsets + flips + frame offsets +
+the two visual style overrides/alternates/sub-tiles/Uses* flags) plus
 `frame_important` from `Main.tileFrameImportant` (Main.cs assignments +
 `AddEchoFurnitureTile` :8698-8717 + the 435..439 loop :10272-10281).
 
@@ -76,10 +77,13 @@ callbacks in the port):
 * `GetStyleOverride` emits the tag (Detritus/SmallPiles/Stalactite,
   :5294-5327) — the frameY-based resolution is the tile-based
   `GetTileData(Tile)` overload (:5196-5261), a framing/cascade consumer.
-* Draw-only fields (DrawYOffset/DrawXOffset/DrawFlip*/DrawStepDown/
-  DrawStyleOffset/DrawFrameOffsets/StyleWrapLimitVisualOverride/
-  styleLineSkipVisualOverride) are parsed (they ride the same copy-on-write
-  machinery) but NOT emitted — S1-F-9 (DrawData) scope.
+* Draw fields (DrawXOffset/DrawYOffset/DrawFlipHorizontal/DrawFlipVertical/
+  DrawStepDown/DrawStyleOffset/DrawFrameOffsets) and the two visual-style
+  overrides (StyleWrapLimitVisualOverride/styleLineSkipVisualOverride) are
+  emitted too (audit 4 c29314/c29316/c29318/c29321/c29322). Their sole C#
+  consumer is `TileObject.DrawPreview` (`TileObject.cs:869-953`), whose Rust
+  draw seam is still a stub (`tile_pass.rs`), so they ride on the def as
+  render data without a runtime consumer yet.
 * `interaction` is the port's right-click dispatch tag (edit.rs
   `interact_at`, Decision #3), not C# registry data: the mapping below keeps
   the wooden slice's tags verbatim (Player.cs citations per entry).
@@ -888,6 +892,7 @@ def parse_no_cell_drop(wg_src):
     # brace depth; a group of top-level `case N:` labels closed by a bare
     # top-level `break;` with no intervening statement drops nothing.
     empty = set()
+    seen = set()
     pending = []
     depth = 0
     pos = 0
@@ -906,6 +911,7 @@ def parse_no_cell_drop(wg_src):
         if depth == 0:
             m = re.match(r"\s*case (\d+):", sw[pos:])
             if m:
+                seen.add(int(m.group(1)))
                 pending.append(int(m.group(1)))
                 pos += m.end()
                 continue
@@ -928,6 +934,12 @@ def parse_no_cell_drop(wg_src):
     table = [False] * TILE_COUNT
     for k in empty:
         if 0 <= k < TILE_COUNT:
+            table[k] = True
+    # Kinds the per-cell switch has no top-level `case` label for at all
+    # (751-753): `dropItem` starts at 0 (`WorldGen.cs:64595`) and nothing
+    # assigns it, so they drop nothing per-cell too (audit c29367/c29370).
+    for k in range(TILE_COUNT):
+        if k not in seen:
             table[k] = True
     return table
 
@@ -962,6 +974,19 @@ INTERACTION = {
 GET_STYLE_TAGS = {"Detritus": "Detritus", "SmallPiles": "SmallPiles",
                   "Stalactite": "Stalactite"}
 
+
+def emit_opt_int(v):
+    return "None" if v is None else f"Some({v})"
+
+def emit_frame_offsets(v):
+    # `Rectangle[width, height]` — row-major per column i (`DrawPreview`:
+    # `DrawFrameOffsets[i - start.X, j - start.Y]`), each `(X, Y, W, H)`.
+    if v is None:
+        return "&[]"
+    rows = []
+    for row in v:
+        rows.append("&[" + ", ".join(f"({x}, {y}, {w}, {h})" for x, y, w, h in row) + "]")
+    return "&[" + ", ".join(rows) + "]"
 
 def rust_bool(v):
     return "true" if v else "false"
@@ -1123,6 +1148,15 @@ class Emitter:
         self.lines.append(f"    style_wrap_limit: {g('StyleWrapLimit')},")
         self.lines.append(f"    style_multiplier: {g('StyleMultiplier')},")
         self.lines.append(f"    style_line_skip: {g('StyleLineSkip')},")
+        self.lines.append(f"    draw_x_offset: {g('DrawXOffset')},")
+        self.lines.append(f"    draw_y_offset: {g('DrawYOffset')},")
+        self.lines.append(f"    draw_flip_horizontal: {rust_bool(g('DrawFlipHorizontal'))},")
+        self.lines.append(f"    draw_flip_vertical: {rust_bool(g('DrawFlipVertical'))},")
+        self.lines.append(f"    draw_step_down: {g('DrawStepDown')},")
+        self.lines.append(f"    draw_style_offset: {g('DrawStyleOffset')},")
+        self.lines.append(f"    draw_frame_offsets: {emit_frame_offsets(g('DrawFrameOffsets'))},")
+        self.lines.append(f"    style_wrap_limit_visual_override: {emit_opt_int(g('StyleWrapLimitVisualOverride'))},")
+        self.lines.append(f"    style_line_skip_visual_override: {emit_opt_int(g('styleLineSkipVisualOverride'))},")
         self.lines.append(f"    alternates: &[{alt_refs}],")
         self.lines.append(f"    subtiles: &[{', '.join(sub_entries)}],")
         self.lines.append(f"    frame_important: {rust_bool(fi)},")
@@ -1228,10 +1262,13 @@ def generate(root: Path):
         out.append(f"    {row},")
     out.append("];")
     out.append("")
-    out.append("/// `WorldGen.KillTile_GetItemDrops`' empty case group (`WorldGen.cs:66384-66725`,")
-    out.append("/// the 342 labels closed by a bare `break;`): these kinds drop nothing per-cell —")
-    out.append("/// their loot rides the `Check*` cascade record / the pot event / the RNG rolls.")
-    out.append("/// The `cell_drops` gate (the wooden slice used `def_for_tile(...).is_some()`).")
+    out.append("/// `WorldGen.KillTile_GetItemDrops`' zero-drop set: the 342 empty top-level")
+    out.append("/// case labels closed by a bare `break;` (`WorldGen.cs:66384-66725`, the")
+    out.append("/// group ending at `:66726`) plus the kinds the per-cell switch")
+    out.append("/// (`:64619-66727`) has no case for at all (751-753): `dropItem` stays 0")
+    out.append("/// (`:64595`), so they drop nothing per-cell. Their loot rides the `Check*`")
+    out.append("/// cascade record / the pot event / the RNG rolls. The `cell_drops` gate")
+    out.append("/// (the wooden slice used `def_for_tile(...).is_some()`).")
     out.append("pub static KILL_TILE_NO_CELL_DROP: [bool; TILE_COUNT] = [")
     for i in range(0, TILE_COUNT, 16):
         row = ", ".join(rust_bool(v) for v in no_cell_drop[i:i + 16])

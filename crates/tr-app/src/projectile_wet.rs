@@ -72,8 +72,9 @@
 //!   (UpdatePosition only — `HandleMovement`'s wet arm still runs) + the `:17490`
 //!   free-move gate + the `:17604` latch / aiStyle-10 exemptions. [`wet_velocity`] is PURE (returns the
 //!   displacement, no slot writes, no draws - RNG-neutral physics, not stream)
-//!   and kept for the existing call sites; the a06-x109-5 write-back twin
-//!   [`wet_velocity_mut`] takes `&mut Projectile` and also stores the
+//!   and kept as the `#[cfg(test)]` wrapper; every production call site uses the
+//!   a06-x109-5 write-back twin [`wet_velocity_mut`], which takes
+//!   `&mut Projectile` and also stores the
 //!   post-`TileCollision` (`:17631`/`:17645`/`:17659`) + slope-pass velocity
 //!   (`:17709-17710`; aiStyle 137 Y-only `:17686`) back into `p.vel`. The 5 swap points
 //!   (kill_step 54 callers / ai_style1_flight / special_arrows bounce / the
@@ -622,7 +623,7 @@ pub(crate) enum SplashKind {
     Shimmer,
 }
 
-/// `ProjectileID.Sets.IsDestroyedByWater` (`ProjectileID.cs:429`:
+/// `ProjectileID.Sets.IsDestroyedByWater` (`ProjectileID.cs:287`:
 /// `CreateBoolSet(85, 15, 188, 34, 1097, 1106)`).
 fn is_destroyed_by_water(kind: u16) -> bool {
     matches!(kind, 85 | 15 | 188 | 34 | 1097 | 1106)
@@ -631,8 +632,8 @@ fn is_destroyed_by_water(kind: u16) -> bool {
 /// One tick of the generic wet machine (`Projectile.cs:16796-17017`), run
 /// by the dispatch AFTER the AI sub-steps (the C# position: post-`AI()`,
 /// pre-`HandleMovement`). Returns `true` when a `Kill()` fired inside the
-/// block (the `IsDestroyedByWater` arm `:16820` or the type-80 lava kill
-/// `:16838`) — the caller applies the pool's kill convention (the
+/// block (the `IsDestroyedByWater` arm `:16830` or the type-80 lava kill
+/// `:16848`) — the caller applies the pool's kill convention (the
 /// `kill_time_left` latch + the end-of-tick death hook). The C# `Kill()`
 /// does NOT return from `Update`: the rest of the block still runs on the
 /// dead slot, so the machine keeps updating the flags after a kill.
@@ -670,7 +671,7 @@ pub(crate) fn wet_block(p: &mut Projectile, world: &World) -> bool {
     let mut killed = false;
     // `:16826-16837` — the OLD wet flag + !lavaWet: the water-destroyed
     // kinds die; the FireArrow 2 transforms into the WoodenArrow 1
-    // (`TransformType` `:692-695` writes ONLY the type — no SetDefaults
+    // (`TransformType` `:707-710` writes ONLY the type — no SetDefaults
     // re-read) and zeroes its light.
     if p.wet && !p.lava_wet {
         if is_destroyed_by_water(p.kind) {

@@ -1779,7 +1779,7 @@ pub(crate) fn potion_item_check_tick(app: &mut App) {
     if held.count > 0 || held.kind == 0 || app.swing > 0.0 {
         return;
     }
-    if registry::get(held.kind).is_some_and(drinkable) {
+    if registry::get(held.kind).is_some_and(|def| drinkable(def)) {
         app.inventory[app.selected] = crate::item::EMPTY_SLOT;
     }
 }

@@ -523,7 +523,7 @@ fn wyvern_fly_machine(
 /// The shared three-arm accel steer (`NPC.cs:52723-52810`), verbatim —
 /// the same-sign arm with the two cross-brakes, the |num48| > |num49|
 /// arm and its mirror. `num65`/`num66` are the PRE-scale |aim| halves
-/// (`:51998-51999`), captured before the ×num67 scale.
+/// (`:52609-52610`), captured before the ×num67 scale.
 fn steer_toward_aim(
     npc: &mut Npc,
     num48: f32,
@@ -705,7 +705,7 @@ pub fn wyvern_follower_step(
     }
 }
 
-/// The orphan switches' slot read (`NPC.cs:51425`/`:51468`): the linked
+/// The orphan switches' slot read (`NPC.cs:52032`/`:52075`): the linked
 /// slot is "alive" when the chain carries that `seg_index` with hp > 0
 /// and aiStyle 6 — the port's `Main.npc[ai[x]].active && aiStyle ==`
 /// stand-in over the stable identity (the compacting pool has no dead
@@ -717,10 +717,10 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 
 /// The family's POOL driver (N16 wiring) — the whole type-87..92 path of
 /// `AI_006_Worms` over the pool, in the C#'s per-slot order: the head's
-/// chain assembly FIRST (`:51156-51190` — the assembly runs before the
+/// chain assembly FIRST (`:51763-51796` — the assembly runs before the
 /// orphan switches in the same tick, so a fresh head always has its
-/// follower by the `:51468` check), the realLife pool (`NPC.cs:81374-
-/// 81378` — parked damage pays the carrier, then every link mirrors the
+/// follower by the `:52075` check), the realLife pool (`NPC.cs:82358-
+/// 82363` — parked damage pays the carrier, then every link mirrors the
 /// head's life/lifeMax; the destroyer driver's convention), then one
 /// pass in ascending slot order (= ascending `seg_index` within a chain,
 /// the spawn pushes head→tail — each follower reads its leader's
@@ -728,7 +728,7 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// - the head (seg 0): the prologue (`:51736-51763`), the orphan-follower
 ///   death (`:52051`/`:52075-52083`), the type-87 fly tail
 ///   (`:52227-52812`), the noGravity/noTileCollide integration tail
-///   (`NPC.cs:90473-90476` dead-band X snap + `:90496-90498` stamps + raw
+///   (`NPC.cs:91712-91715` dead-band X snap + `:91735-91737` stamps + raw
 ///   `position += velocity`);
 /// - a follower (seg > 0): the shared prologue's target re-pick
 ///   (`:51744-51747`), the dead-target `EncourageDespawn(300)`
@@ -742,8 +742,13 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// convention); the death retain + the death-sound pass own the rest.
 /// The C#'s `checkDead` runs per slot there — the port batches it (the
 /// recorded S1-E-21c deviation); the HitEffect death half is paid on that
-/// retain (`npc_death_dust`'s 87 arm + `npc_hit_effect_d::wyvern_death`),
-/// not inside this pass.
+/// retain (`npc_death_dust`'s 87 arm + `npc_hit_effect_d::wyvern_death`)
+/// for the head AND (since `checkDead` returns early for a carrier link,
+/// `NPC.cs:78998`, but `HitEffect()` runs before it at `:52035`/`:52078`)
+/// for every dead wyvern follower, not inside this pass. The flag7
+/// deep-underground kill (`:52639-52658`) is a silent `active = false`
+/// (`hp = 0` + `moon_despawn_kill`, no HitEffect/checkDead/RNG) and drops
+/// the whole chain in the head's own tick.
 ///
 /// The step takes no RNG parameter: [`wyvern_head_step`],
 /// [`wyvern_follower_step`] and [`assemble_wyvern_chain`] draw nothing, so
@@ -757,20 +762,23 @@ pub fn wyvern_family_step(
     next_worm_id: &mut u32,
     ticker: u64,
 ) {
-    // The C# reads `Main.player[target]` from the fixed 255-slot array (an
-    // absent slot is an inactive, non-dead player at the origin,
-    // `NPC.cs:52386-52387`); vanilla wyverns keep flying with no player on
-    // the map. The port's slice must hold at least the session player, and
-    // the guard sits BEFORE every mutation so a fresh chain is never built
-    // and then frozen.
-    if players.is_empty() {
-        return;
-    }
+    // The C# reads `Main.player[target]` from the fixed 255-slot array
+    // (`NPC.cs:52386-52387`): an absent slot is an inactive, non-dead
+    // player at the origin (20×42), so vanilla wyverns keep flying with no
+    // player on the map. Substitute the same `NO_TARGET` dummy for an
+    // empty slice instead of freezing the family (`target_player` falls
+    // back to slot 0 like `TargetClosest`'s clamp, `:78685-78688`).
+    let default_players = [crate::npc_target::NO_TARGET];
+    let players: &[TargetCandidate] = if players.is_empty() {
+        &default_players
+    } else {
+        players
+    };
     // 1. The chain assembly at the head's first AI turn (`ai[0] == 0`
-    // under netMode != 1 — the exact `:51154-51156` gates). The request
+    // under netMode != 1 — the exact `:51761-51763` gates). The request
     // comes from the same step the head runs below; draining it here
     // keeps the C#'s within-tick order (assembly BEFORE the orphan
-    // switch). `CopyInteractions` (`:51185`) is the identity — the sim
+    // switch). `CopyInteractions` (`:51792`) is the identity — the sim
     // assembles on the spawn tick (the module docs).
     if ctx.net_mode != 1 {
         let heads: Vec<usize> = npcs
@@ -783,7 +791,7 @@ pub fn wyvern_family_step(
             assemble_wyvern_chain(npcs, head, next_worm_id);
         }
     }
-    // 2. The realLife pool (`NPC.cs:81374-81378`) — the destroyer
+    // 2. The realLife pool (`NPC.cs:82358-82363`) — the destroyer
     // driver's convention: parked damage pays the carrier, then the
     // links mirror the head's life/lifeMax.
     let mut carrier_of = std::collections::HashMap::new();
@@ -829,21 +837,48 @@ pub fn wyvern_family_step(
             // `hp > 0` is the port's `active` stand-in — the compacting
             // pool has no dead slots (the worm pass's convention).
             let _ev = wyvern_head_prologue(&mut npcs[i], world, players, ctx, ticker);
-            if ctx.net_mode != 1 && !wyvern_link_alive(npcs, npcs[i].worm_id, 1) {
+            // `:52051` + `:52075-52083` — the head's orphan-follower
+            // switch. The C# `return` at `:52082` exits `AI_006_Worms`
+            // only: the fly tail is skipped, but `NPC.UpdateNPC` still
+            // runs its integration tail below (`NPC.cs:91712-91715` +
+            // `:91735-91742`).
+            let orphan_dead = ctx.net_mode != 1 && !wyvern_link_alive(npcs, npcs[i].worm_id, 1);
+            if orphan_dead {
                 npcs[i].hp = 0;
-                continue;
+            } else {
+                // `:52227-52812` — the head fly tail.
+                // The `wants_chain` request was drained in step 1 (the same
+                // gate); `real_life` rides the carrier mirror above — the
+                // port's net sync reads `worm_id` (the module docs).
+                wyvern_head_fly(&mut npcs[i], world, players, ctx);
+                // `:52641-52653` — the flag7 deep-underground kill
+                // deactivates the whole chain in the same block (the C#
+                // walks `ai[0]`): silently drop every downstream link now
+                // so the followers never run their prologue this tick
+                // (the C# `if (!active) return;`, `NPC.cs:91541-91544`).
+                if ctx.net_mode != 1
+                    && npcs[i].moon_despawn_kill
+                    && npcs[i].kind == NpcKind::WyvernHead
+                {
+                    let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
+                    if wid != 0 {
+                        for j in 0..npcs.len() {
+                            if npcs[j].worm_id == wid
+                                && npcs[j].seg_index > seg
+                                && npcs[j].kind.ai_style() == 6
+                            {
+                                npcs[j].hp = 0;
+                                npcs[j].moon_despawn_kill = true;
+                            }
+                        }
+                    }
+                }
             }
-            // `:52227-52812` — the head fly tail; skipped on the orphan
-            // death tick (`return` at `:52082` precedes it in the C#).
-            // The `wants_chain` request was drained in step 1 (the same
-            // gate); `real_life` rides the carrier mirror above — the
-            // port's net sync reads `worm_id` (the module docs).
-            wyvern_head_fly(&mut npcs[i], world, players, ctx);
         } else {
-            // `:51137-51140` — the shared prologue's target re-pick runs
+            // `:51744-51747` — the shared prologue's target re-pick runs
             // for EVERY family NPC, followers included, before the orphan
             // switches; the head's step already ran its own copy. `flag`
-            // is false for 87-92 (no surface-gate case, `:51112-51128`),
+            // is false for 87-92 (no surface-gate case, `:51717-51735`),
             // so only the invalid/dead terms remain; `== 255`
             // short-circuits the player read (the C#'s `||` order).
             let t = npcs[i].target;
@@ -852,7 +887,7 @@ pub fn wyvern_family_step(
             if invalid {
                 target_closest(&mut npcs[i], world, players, true, 6, ticker);
             }
-            // `:51141-51148` — the dead-target despawn discouragement
+            // `:51748-51755` — the dead-target despawn discouragement
             // (before the orphan switches in the C#). No flag sink
             // (87-92 have no surface-gate case); the head's own step ran
             // this too.
@@ -887,25 +922,27 @@ pub fn wyvern_family_step(
                 // The leader always precedes the follower in the pool
                 // (the assembly pushes head→tail; `NewNPC`'s
                 // `Start = whoAmI` gives every child a higher slot,
-                // `NPC.cs:80763`) — the guard keeps the split sound.
+                // `NPC.cs:81729`) — the guard keeps the split sound.
                 Some(li) if li < i && !(ctx.net_mode != 1 && follower_gone) => {
                     let (front, rest) = npcs.split_at_mut(i);
                     wyvern_follower_step(&mut rest[0], Some(&front[li]), world, players, ctx);
                 }
                 _ => {
                     if ctx.net_mode != 1 {
+                        // `:52032-52039` / `:52075-52082` — the orphan
+                        // switch's `return` exits `AI_006_Worms` only: the
+                        // follower step is skipped, but the `UpdateNPC`
+                        // integration tail below still runs this tick.
                         npcs[i].hp = 0;
-                        continue;
-                    }
-                    // The client keeps flying with no leader (the orphan
-                    // switches never ran). `NPC.cs:52478-52533` reads
-                    // `Main.npc[(int)ai[1]].Center` without an `active`
-                    // test (an inactive slot keeps its last Center); the
-                    // compacting pool keeps only live links, so a missing
-                    // link runs the `else` head-flight branch (`:52534-
-                    // 52812`) instead of freezing (no C# path keeps the
-                    // pre-branch state).
-                    if let Some(li) = li.filter(|&l| l < i) {
+                    } else if let Some(li) = li.filter(|&l| l < i) {
+                        // The client keeps flying with no leader (the orphan
+                        // switches never ran). `NPC.cs:52478-52533` reads
+                        // `Main.npc[(int)ai[1]].Center` without an `active`
+                        // test (an inactive slot keeps its last Center); the
+                        // compacting pool keeps only live links, so a missing
+                        // link runs the `else` head-flight branch (`:52534-
+                        // 52812`) instead of freezing (no C# path keeps the
+                        // pre-branch state).
                         let (front, rest) = npcs.split_at_mut(i);
                         wyvern_follower_step(&mut rest[0], Some(&front[li]), world, players, ctx);
                     } else {
@@ -914,13 +951,13 @@ pub fn wyvern_family_step(
                 }
             }
         }
-        // The noGravity/noTileCollide integration tail (`NPC.cs:90473-
-        // 90476` + `:90494-90498`): the dead-band X snap (the DOUBLE
+        // The noGravity/noTileCollide integration tail (`NPC.cs:91712-
+        // 91715` + `:91735-91742`): the dead-band X snap (the DOUBLE
         // compare), then the raw move. `integrate_no_tile_collide` itself
         // re-runs the same X snap and stamps `oldPosition`/`oldDirection`
         // (`NPC.cs:91735-91737`), so the stamps live only there (the C#
         // keeps them INSIDE the noTileCollide integration, after the snap).
-        // The WetCollision water-perishable tail (`:90499-90502`) serves
+        // The WetCollision water-perishable tail (`:91738-91741`) serves
         // no wyvern buff (the [31] On Fire! immunity is the family's
         // only row) — cited, elided.
         if (npcs[i].vx as f64) < 0.005 && (npcs[i].vx as f64) > -0.005 {

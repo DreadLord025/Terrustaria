@@ -3306,7 +3306,7 @@ pub fn load_static_sheets(dir: &Path) -> Vec<AtlasImage> {
     for name in [
         "Extra_73", "Extra_143", "Extra_77", "Extra_90", "Extra_214", "Extra_284", "Extra_300",
         "Extra_276", "Extra_100", "JackHat", "Extra_278", "Extra_105", "Extra_277", "Extra_275",
-        "Extra_38", "Flame_8",
+        "Extra_38", "Flame_8", "Extra_64", "Extra_92", "Extra_174",
     ] {
         if let Ok(img) = load_png(dir, name, SheetLayout::Raw) {
             images.push(img);

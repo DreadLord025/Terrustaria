@@ -210,7 +210,7 @@ pub struct Style117Outcome {
     /// charge windup's last tick).
     pub sounds: Vec<(i32, i32, f32, f32)>,
     /// The state-3 `Lighting.AddLight(Center, (1,0.5,0.5)*glow)`
-    /// contribution (`:47434`).
+    /// contribution (`NPC.cs:48013`).
     pub light: Option<(f32, f32, [f32; 3])>,
     /// `this.reflectsProjectiles` (`:47471`) — the state-1 windup
     /// only; the `Npc` slot has no field (the outcome seam).

@@ -36,7 +36,7 @@
 //! draw-side through `draw.rs::pet_light_casts` (which also applies the
 //! 895/896 `!Lighting.NotRetro` `*0.8` dim, `:35612`/`:35626`); the sim arm
 //! queues NO `wants_ai_lights` for them (single delivery — no duplicate
-//! `EntityLights` series). The 892/888/898/957 cast nothing — dark in the C#
+//! `EntityLights` series). The 882/888/898/957 cast nothing — dark in the C#
 //! too. The 957's `SoundID.GlommerBounce` (`:36113-36116`) queues its
 //! `(42, 263)` cue at `Bottom` on the `wants_sound` seam; `Main.screenWidth`
 //! rides the pool's `set_screen_width` seam (the `set_disco` pattern). The
@@ -62,7 +62,7 @@ use crate::projectile::{
 };
 use crate::projectile_ai026_c::solid_tile_allow_bottom_slope;
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -70,8 +70,8 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `Main.IsTileSpelunkable` (`Main.cs:21783-21798`): the `tileSpelunker`
-/// table (`Main.cs:9420-9467` + `:9651`) plus the two frame-window arms —
+/// `Main.IsTileSpelunkable` (`Main.cs:22197-22217`): the `tileSpelunker`
+/// table (`Main.cs:9706-9753` + `:9937`) plus the two frame-window arms —
 /// the 185 statues' `frameY == 18 && frameX in 576..=882` and the 186
 /// pressure plates' `frameX in 864..=1170`.
 fn is_tile_spelunkable(kind: u16, frame_x: i16, frame_y: i16) -> bool {
@@ -94,10 +94,14 @@ fn is_tile_spelunkable(kind: u16, frame_x: i16, frame_y: i16) -> bool {
 }
 
 /// One `Utils.PlotTileLine(.., DelegateMethods.CastLightOpen)` walk
-/// (`:35602-35634`): every OPEN tile on the width-band line writes one
+/// (`:35598-35634`): every OPEN tile on the width-band line writes one
 /// `Lighting.AddLight` through the shared W4-e8 delegate
 /// (`tile_lights::cast_light_open`). `rgb` is the C# `DelegateMethods.v3_1`
 /// the caller set before the walk.
+// Keep-one (c18478): the production delivery for 650/895/896 is draw-side
+// (`draw.rs::pet_light_casts`, which owns the Retro/Trippy `*0.8` dim); this
+// helper stays for the zero-length `PlotTileLine` witness only.
+#[cfg(test)]
 fn cast_line_light(
     world: &World,
     start: Vec2,
@@ -131,7 +135,7 @@ fn cast_line_light(
     );
 }
 
-/// The flight machines' rotation blend (`:35128-35141` and its five twins):
+/// The flight machines' rotation blend (`:35719-35732` and its five twins):
 /// the ±π wrap of the CURRENT rotation toward the target, then the
 /// `(rot * (12 - 1) + target) / 12` one-twelfth step.
 fn flight_rotation(rot: f32, target: f32) -> f32 {
@@ -147,7 +151,7 @@ fn flight_rotation(rot: f32, target: f32) -> f32 {
     (rot * (12.0 - 1.0) + target) / 12.0
 }
 
-/// The idle machines' rotation decay (`:35328-35339` and its five twins):
+/// The idle machines' rotation decay (`:35919-35930` and its five twins):
 /// the >π unwrap, the ±0.005 dead band snap, else the ×0.96 decay.
 fn idle_rotation(rot: f32) -> f32 {
     use std::f32::consts::{PI, TAU};
@@ -162,10 +166,10 @@ fn idle_rotation(rot: f32) -> f32 {
     }
 }
 
-/// `DrawProjectile`'s 650 pointer pose (`Main.cs:34007-34027`) — the draw
+/// `DrawProjectile`'s 650 pointer pose (`Main.cs:34860-34880`) — the draw
 /// consumer of the steering tail's two localAI stores. Decodes the SAME
-/// angle/extension pair the AI arm re-encodes at `Projectile.cs:35694-
-/// 35695`: the state tag `(int)(localAI[0] / 2π)` picks the reach (the
+/// angle/extension pair the AI arm re-encodes at `Projectile.cs:36286-
+/// 36289`: the state tag `(int)(localAI[0] / 2π)` picks the reach (the
 /// player-velocity state 1 reaches 7 px, every other state 5), the
 /// fractional angle + the IEEERemainder extension place the Extra[66]
 /// pointer sprite at `pos + unit(f) * ext * reach * scale`, drawn at scale
@@ -179,7 +183,7 @@ pub(crate) fn tentacle_pointer_pose(
     scale: f32,
 ) -> (Vec2, f32) {
     use std::f32::consts::{PI, TAU};
-    // `:34009-34016` — the decode (the AI tail's inverse).
+    // `:34862-34869` — the decode (the AI tail's inverse).
     let num435 = (local_ai0 / TAU) as i32;
     let f = local_ai0 % TAU - PI;
     let num436 = {
@@ -191,24 +195,26 @@ pub(crate) fn tentacle_pointer_pose(
         r
     };
     let num437 = local_ai1.floor() as i32;
-    // `:34017-34023` — the scale/reach ladder.
+    // `:34870-34876` — the scale/reach ladder.
     let num438 = 1.0 + num437 as f32 * 0.02;
     let mut num439 = 5.0f32;
     if num435 as f32 == 1.0 {
         num439 = 7.0;
     }
-    // `:34024` — `f.ToRotationVector2() * num436 * num439 * proj.scale`.
-    let (s, c) = f.sin_cos();
+    // `:34877` — `f.ToRotationVector2() * num436 * num439 * proj.scale`.
+    // C# `Utils.ToRotationVector2` (`Utils.cs:1733-1736`) computes the trig in
+    // f64 (`Math.Cos/Sin`) and casts to float (c18476/c18477).
+    let (s, c) = ((f as f64).sin() as f32, (f as f64).cos() as f32);
     (Vec2::new(c, s) * num436 * num439 * scale, num438)
 }
 
 impl Projectile {
-    /// `AI()`'s aiStyle-124 arm (`Projectile.cs:34970-35696`). The owner
+    /// `AI()`'s aiStyle-124 arm (`Projectile.cs:35560-36290`). The owner
     /// reads ride the dispatch's `player` link (the pool only simulates
     /// local-owned slots); a `None` link holds the slot (the orphan guard,
     /// the spear precedent — unreachable in game: the pets spawn owner 0).
     /// `screen_width` is `Main.screenWidth` (the 650 scan's distance gate,
-    /// `:35577`). The movement is the dispatch's free integrate
+    /// `:36168`). The movement is the dispatch's free integrate
     /// (`tileCollide = false`, `UpdatePosition` `:20445` — 124 is not in the
     /// `:20435` skip list). W4-g64: `dust`/`dust_ctx` carry the live pool
     /// through the `update_dust` seam (the d13 signature + the two params).
@@ -224,7 +230,7 @@ impl Projectile {
         dust_ctx: &SpawnCtx,
     ) {
         use std::f32::consts::{PI, TAU};
-        // `:34972-34978` — the 650 flag and the dead-owner kill.
+        // `:35562-35568` — the 650 flag and the dead-owner kill.
         let flag65 = self.kind == SUSPICIOUS_TENTACLE;
         let Some(pl) = player else {
             return; // the orphan hold (the module doc)
@@ -233,64 +239,23 @@ impl Projectile {
             kill(self);
             return;
         }
-        // `:34979-35006` — the seven keep-alive pins: each type's buff flag
+        // `:35569-35596` — the seven keep-alive pins: each type's buff flag
         // pins `timeLeft = 2`. The port's `pet_flags[kind]` IS the flag map
         // (buff 190 → `pet_flags[650]`, the `PET_FLAG_ARMS` rows → the six
         // flyers, `buff_effects_accessory.rs`).
         if pl.pet_flags[self.kind as usize] {
             self.time_left = 2;
         }
-        // `:35007` — `base.direction = (this.spriteDirection = player.direction)`.
+        // `:35597` — `base.direction = (this.spriteDirection = player.direction)`.
         self.direction = pl.facing;
         self.sprite_direction = pl.facing;
         // `:35598-35634` — the 650/895/896 `PlotTileLine` open-light casts
-        // (four `CastLightOpen` walks each: own Center→`+velocity*6`, own
-        // Left→Right, owner Center→`+velocity*6`, owner Left→Right). Every
-        // open tile writes one `Lighting.AddLight` — the same list the
-        // `wants_ai_light` seam feeds — so the whole walk accumulates on
-        // `wants_ai_lights` (the single-slot `wants_ai_light` cannot carry a
-        // walk). `Main.netMode != 2 && !Lighting.NotRetro` folds FALSE here:
-        // the port is a client and its stock light mode is Color
-        // (`not_retro = true`), so the 895/896 `*0.8` never runs.
-        let p_center = Vec2::new(pl.center().0, pl.center().1);
-        let p_vel = Vec2::new(pl.vx, pl.vy);
-        let p_left = Vec2::new(pl.x, pl.y + pl.height * 0.5);
-        let p_right = Vec2::new(pl.x + pl.width, pl.y + pl.height * 0.5);
-        let own_center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        let own_left = Vec2::new(self.pos.x, self.pos.y + self.h * 0.5);
-        let own_right = Vec2::new(self.pos.x + self.w, self.pos.y + self.h * 0.5);
-        match self.kind {
-            SUSPICIOUS_TENTACLE => {
-                // `:35600` — `new Vector3(0.5f, 0.9f, 1f) * 2f`.
-                let rgb = [1.0, 1.8, 2.0];
-                cast_line_light(world, own_center, own_center + self.vel * 6.0, 20.0, rgb, &mut self.wants_ai_lights);
-                cast_line_light(world, own_left, own_right, 20.0, rgb, &mut self.wants_ai_lights);
-                cast_line_light(world, p_center, p_center + p_vel * 6.0, 40.0, rgb, &mut self.wants_ai_lights);
-                cast_line_light(world, p_left, p_right, 40.0, rgb, &mut self.wants_ai_lights);
-            }
-            FAIRY_QUEEN_PET | PUMPKING_PET => {
-                // `:35609`/`:35623` — the base vector is
-                // (`1, 0.6, 1`) for 895 and (`1, 0.7, 0.05`) for 896, ×1.5.
-                // F377 c1961: mirror the C# f32 product (`new Vector3(1f,
-                // 0.6f, 1f) * 1.5f` — the G channel is 0x3F666667, NOT the
-                // decimal literal 0.9f = 0x3F666666, 1 ULP low).
-                let base = if self.kind == FAIRY_QUEEN_PET {
-                    [1.5, 0.6f32 * 1.5, 1.5]
-                } else {
-                    [1.5, 0.7f32 * 1.5, 0.05f32 * 1.5]
-                };
-                // `:35611-35617`/`:35625-35631` — `v3_1 = vector * 1.5` for
-                // the pet's own walks, `* 0.75` for the owner pair.
-                let pet_rgb = [base[0] * 1.5, base[1] * 1.5, base[2] * 1.5];
-                let owner_rgb = [base[0] * 0.75, base[1] * 0.75, base[2] * 0.75];
-                cast_line_light(world, own_center, own_center + self.vel * 6.0, 30.0, pet_rgb, &mut self.wants_ai_lights);
-                cast_line_light(world, own_left, own_right, 20.0, pet_rgb, &mut self.wants_ai_lights);
-                cast_line_light(world, p_center, p_center + p_vel * 6.0, 40.0, owner_rgb, &mut self.wants_ai_lights);
-                cast_line_light(world, p_left, p_right, 40.0, owner_rgb, &mut self.wants_ai_lights);
-            }
-            _ => {}
-        }
-        // `:35044-35091` — the home-spot ladder.
+        // (four `CastLightOpen` walks each) are delivered ONCE, draw-side,
+        // by `draw.rs::pet_light_casts` (which also applies the 895/896
+        // `!Lighting.NotRetro` `*0.8` dim, `:35612`/`:35626`). Queueing them
+        // on `wants_ai_lights` here too fed the same `EntityLights` pair a
+        // second time (8 series/tick instead of C#'s 4 — c18478).
+        // `:35635-35682` — the home-spot ladder.
         let mut num882 = 30.0f32;
         let mut y10 = -20.0f32;
         let mut num883 = pl.facing;
@@ -335,7 +300,7 @@ impl Projectile {
             }
             _ => {}
         }
-        // `:35092-35098` — the spot off `MountedCenter`; the >1000 px
+        // `:35683-35689` — the spot off `MountedCenter`; the >1000 px
         // teleport snaps to `player.Center + offset` (NOT MountedCenter).
         let offset = Vec2::new(num883 as f32 * num882, y10);
         let (mcx, mcy) = pl.mounted_center();
@@ -347,7 +312,7 @@ impl Projectile {
             center = Vec2::new(pcx, pcy) + offset;
             self.pos = center - Vec2::new(self.w * 0.5, self.h * 0.5);
         }
-        // `:35099-35115` — the approach: the <4 px drag, then the snap/0.1
+        // `:35690-35706` — the approach: the <4 px drag, then the snap/0.1
         // pull (the distance read is the PRE-teleport one, the C# order).
         let vector154 = home - center;
         if num884 < 4.0 {
@@ -360,7 +325,7 @@ impl Projectile {
                 self.vel = vector154 * 0.1;
             }
         }
-        // `:35116-35123` — the three far flyers face their flight.
+        // `:35707-35714` — the three far flyers face their flight.
         if num884 > 50.0
             && matches!(self.kind, FAIRY_QUEEN_PET | ICE_QUEEN_PET | GLOMMER_PET)
         {
@@ -373,11 +338,11 @@ impl Projectile {
         }
         let frames = proj_frames(self.kind) as i32;
         if self.vel.length() > 6.0 {
-            // `:35124-35325` — the flight frame machines.
+            // `:35715-35915` — the flight frame machines.
             match self.kind {
                 SUSPICIOUS_TENTACLE => {
-                    // `:35126-35150`
-                    let target = self.vel.y.atan2(self.vel.x) + PI / 2.0;
+                    // `:35717-35741`
+                    let target = ((self.vel.y as f64).atan2(self.vel.x as f64) as f32) + PI / 2.0;
                     self.rot = flight_rotation(self.rot, target);
                     self.frame_counter += 1;
                     if self.frame_counter >= 4 {
@@ -389,7 +354,7 @@ impl Projectile {
                     }
                 }
                 EOC_PET => {
-                    // `:35151-35170`
+                    // `:35742-35761`
                     self.rot = self.vel.x * 0.125;
                     self.frame_counter += 1;
                     if self.frame_counter >= 3 {
@@ -405,8 +370,8 @@ impl Projectile {
                     }
                 }
                 TWINS_PET => {
-                    // `:35171-35203`
-                    let target = self.vel.y.atan2(self.vel.x) + PI / 2.0;
+                    // `:35762-35794`
+                    let target = ((self.vel.y as f64).atan2(self.vel.x as f64) as f32) + PI / 2.0;
                     self.rot = flight_rotation(self.rot, target);
                     self.frame_counter += 1;
                     if self.frame_counter >= 3 {
@@ -422,10 +387,8 @@ impl Projectile {
                     }
                 }
                 FAIRY_QUEEN_PET => {
-                    // `:35204-35234` — W4-g64: the 242 sparkle (`:35231`)
+                    // `:35795-35825` — W4-g64: the 242 sparkle (`:35822`)
                     // RE-ARMED on the frame-reset tick (the d13 skip replaced).
-                    // `:35204-35234` — the 242 dust (`:35231`) is skipped
-                    // (no explicit draw, the module doc).
                     let target = self.vel.x * 0.1;
                     self.rot = flight_rotation(self.rot, target);
                     self.frame_counter += 1;
@@ -436,7 +399,7 @@ impl Projectile {
                             self.frame = 0;
                         }
                     }
-                    // `:35229` — the frameCounter == 0 read AFTER the cycle.
+                    // `:35820` — the frameCounter == 0 read AFTER the cycle.
                     crate::proj_trail_dust::trail_895(
                         self.pos,
                         self.w as i32,
@@ -449,8 +412,8 @@ impl Projectile {
                     );
                 }
                 PUMPKING_PET => {
-                    // `:35235-35267`
-                    let target = self.vel.y.atan2(self.vel.x) + PI / 2.0;
+                    // `:35826-35858`
+                    let target = ((self.vel.y as f64).atan2(self.vel.x as f64) as f32) + PI / 2.0;
                     self.rot = flight_rotation(self.rot, target);
                     self.frame_counter += 1;
                     if self.frame_counter >= 4 {
@@ -466,9 +429,8 @@ impl Projectile {
                     }
                 }
                 ICE_QUEEN_PET => {
-                    // `:35268-35298` — W4-g64: the 80 sparkle (`:35295`)
+                    // `:35859-35889` — W4-g64: the 80 sparkle (`:35886`)
                     // RE-ARMED on the frame-reset tick (the d13 skip replaced).
-                    // `:35268-35298` — the 80 dust (`:35295`) is skipped.
                     let target = self.vel.x * 0.1;
                     self.rot = flight_rotation(self.rot, target);
                     self.frame_counter += 1;
@@ -491,7 +453,7 @@ impl Projectile {
                     );
                 }
                 GLOMMER_PET => {
-                    // `:35299-35324` — the wrap is `projFrames * 2`. NO dust
+                    // `:35890-35915` — the wrap is `projFrames * 2`. NO dust
                     // in the C# flight arm (the ground machine below draws
                     // only the Next(150) rest roll).
                     let target = self.vel.x * 0.05;
@@ -508,10 +470,10 @@ impl Projectile {
                 _ => {}
             }
         } else {
-            // `:35326-35565` — the idle frame machines.
+            // `:35917-36156` — the idle frame machines.
             match self.kind {
                 SUSPICIOUS_TENTACLE => {
-                    // `:35326-35348`
+                    // `:35917-35939`
                     self.rot = idle_rotation(self.rot);
                     self.frame_counter += 1;
                     if self.frame_counter >= 6 {
@@ -523,7 +485,7 @@ impl Projectile {
                     }
                 }
                 EOC_PET => {
-                    // `:35349-35361`
+                    // `:35940-35952`
                     self.rot = self.vel.x * 0.125;
                     self.frame_counter += 1;
                     if self.frame_counter >= 5 {
@@ -535,7 +497,7 @@ impl Projectile {
                     }
                 }
                 TWINS_PET => {
-                    // `:35362-35385` — the wrap is the literal 18.
+                    // `:35953-35976` — the wrap is the literal 18.
                     self.rot = idle_rotation(self.rot);
                     self.frame_counter += 1;
                     if self.frame_counter >= 5 {
@@ -547,7 +509,7 @@ impl Projectile {
                     }
                 }
                 FAIRY_QUEEN_PET => {
-                    // `:35386-35409`
+                    // `:35977-36000`
                     self.rot = idle_rotation(self.rot);
                     self.frame_counter += 1;
                     if self.frame_counter >= 5 {
@@ -559,7 +521,7 @@ impl Projectile {
                     }
                 }
                 PUMPKING_PET => {
-                    // `:35410-35437` — the wrap's 1/15 frame-8 re-roll.
+                    // `:36001-36028` — the wrap's 1/15 frame-8 re-roll.
                     self.rot = idle_rotation(self.rot);
                     self.frame_counter += 1;
                     if self.frame_counter >= 5 {
@@ -574,7 +536,7 @@ impl Projectile {
                     }
                 }
                 ICE_QUEEN_PET => {
-                    // `:35438-35461`
+                    // `:36029-36052`
                     self.rot = idle_rotation(self.rot);
                     self.frame_counter += 1;
                     if self.frame_counter >= 5 {
@@ -586,12 +548,12 @@ impl Projectile {
                     }
                 }
                 GLOMMER_PET => {
-                    // `:35462-35565` — the ground-bounce machine. W4-g64:
+                    // `:36053-36156` — the ground-bounce machine. W4-g64:
                     // ported FAITHFULLY from d13 (behaviour-coupled — the
                     // column scan gates the bounce cycle + its Next(150)).
                     self.rot = idle_rotation(self.rot);
                     if self.vel.length() <= 0.01 {
-                        // `:35479-35497` — the 4-air-cells + 1-solid probe
+                        // `:36068-36088` — the 4-air-cells + 1-solid probe
                         // (`WorldGen.SolidTileAllowBottomSlope`, the shared
                         // `projectile_ai026_c` helper; the (num904 < 4) &
                         // flag67 conjunction is the C#'s non-short-circuit
@@ -618,7 +580,7 @@ impl Projectile {
                             num902 += 1;
                         }
                         if flag66 {
-                            // `:35498-35537` — the grounded bounce cycle.
+                            // `:36089-36128` — the grounded bounce cycle.
                             self.local_ai[0] -= 1.0;
                             if self.local_ai[0] <= 0.0 {
                                 self.local_ai[0] = 0.0;
@@ -634,7 +596,7 @@ impl Projectile {
                                     self.frame_counter = 0;
                                     self.frame += 1;
                                     if self.frame >= frames * 3 {
-                                        // `:35519` — the rest-length roll.
+                                        // `:36110` — the rest-length roll.
                                         self.local_ai[0] = (200 + rng.next_range(0, 150)) as f32;
                                         self.frame = 0;
                                     }
@@ -642,7 +604,7 @@ impl Projectile {
                                         // `:36113-36116` — the bounce cue at
                                         // `Bottom` (`position.Y + height`).
                                         // SoundID.GlommerBounce is the
-                                        // (42, 263) row (`soundid.rs:472`);
+                                        // (42, 263) row (`soundid.rs:477`);
                                         // the queue's id-42 arm plays the
                                         // non-274 trackable (`npcs.rs`-side
                                         // drain, the one-shot overload).
@@ -662,7 +624,7 @@ impl Projectile {
                                 }
                             }
                         } else {
-                            // `:35538-35550` — airborne: the 300 rest pin.
+                            // `:36129-36141` — airborne: the 300 rest pin.
                             self.local_ai[0] = 300.0;
                             self.frame_counter += 1;
                             if self.frame_counter >= 4 {
@@ -674,7 +636,7 @@ impl Projectile {
                             }
                         }
                     } else {
-                        // `:35552-35564` — moving: the same 300 pin + cycle.
+                        // `:36143-36155` — moving: the same 300 pin + cycle.
                         self.local_ai[0] = 300.0;
                         self.frame_counter += 1;
                         if self.frame_counter >= 4 {

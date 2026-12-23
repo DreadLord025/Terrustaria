@@ -2484,14 +2484,18 @@ fn add_buried_chest(
     )
 }
 
-/// `WorldGen.mayanTrap` (`WorldGen.cs:8349-8680`) — the temple's dart-trap
+/// `WorldGen.mayanTrap` (`WorldGen.cs:8296-8680`) — the temple's dart-trap
 /// generator: the pressure plate with the dart column(s) and the wire run
 /// between them. Case 0 lays the trap along a wall (the horizontal
 /// staircase), case 1 down a wall (the vertical one). The 232/162 window
 /// rides on `spike_solid` — the trap loop runs before the C#'s `:34499`
 /// flip, so the spikes still count solid there.
+///
+/// Shared with the dual-dungeon `DungeonGlobalTraps` mayan-trap pass
+/// (`dungeon_features::place_traps_scoped`). `floor_abort` is the caller's
+/// `Main.maxTilesY - 300`; the dual override to `UnderworldLayer - 5` is below.
 #[allow(clippy::too_many_arguments)]
-fn mayan_trap(
+pub(crate) fn mayan_trap(
     world: &mut World,
     x2: i32,
     y2: i32,

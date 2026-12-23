@@ -1297,14 +1297,12 @@ mod tests {
         assert!(fbody.contains("release_owner: self.release_owner as i32"));
         assert!(fbody.contains("wants_hostile_shot.push((1080"));
         assert!(fbody.contains("wants_transform = Some(ty)"));
-        // The integration tail: the gravity gate reads the outcome's
-        // noGravity, the depth-scaled body_gravity + the wet 0.2/7 row,
-        // the dead-band snap, the oldVelocity latch.
+        // The integration tail (Audit 4 c7676): gravity gated by the
+        // outcome's noGravity through the pre-AI latch, then the shared full
+        // UpdateCollision port (`integrate_town_collision`).
         assert!(fbody.contains("if !out.no_gravity"));
-        assert!(fbody.contains("npc_ai_golem::body_gravity"));
-        assert!(fbody.contains("(self.vy + 0.2).min(7.0)"));
-        assert!(fbody.contains("(self.vx as f64) < 0.005"));
-        assert!(fbody.contains("self.old_vx = self.vx"));
+        assert!(fbody.contains("self.apply_depth_gravity(world)"));
+        assert!(fbody.contains("self.integrate_town_collision(world, false, None)"));
     }
 
     /// W4-d127 FINAL item 5 — the d38 RETIRE-HUNK publication pin: the

@@ -498,6 +498,14 @@ fn wall_break_net(app: &mut App, x: i32, y: i32, fail: bool, host: bool) {
         // ED-06/ED-07 — the re-frame's drops (`CheckTorch` removals and the
         // `FramesOnKillWall` tile-kill record): the local `break_wall` tail.
         let ctx = crate::world_sim::editing::drop_ctx(app);
+        {
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_prefixed_object_drops(
+                &mut app.items,
+                rng,
+                &reframe.object_drops,
+            );
+        }
         let (reframe_drops, _portals) = {
             let rng = app.rngs.global();
             crate::world_sim::editing::break_drop_events_centred(
@@ -1804,13 +1812,25 @@ fn spawn_object_drops(app: &mut App, drops: Vec<edit::ObjectDrop>) {
             // (`Item.cs:41841-41843` → `worldItem.Center = center`, `:41928`);
             // the spawn seam expects a centre (`spawn_item_drop_centre` places
             // the 16x16 box at `centre - SIZE/2`), not the tile top-left.
-            crate::world_sim::items::spawn_item_drop_centre(
-                &mut app.items,
-                rng,
-                id,
-                1,
-                Vec2::new(px, py),
-            );
+            // Explicit prefixes (TE stored items / rack 334) ride the carried
+            // prefix seam (`Item.NewItem(..., item.prefix)`).
+            match d.prefix {
+                Some(prefix) => crate::world_sim::items::spawn_item_drop_centre_prefix(
+                    &mut app.items,
+                    rng,
+                    id,
+                    1,
+                    Vec2::new(px, py),
+                    prefix.clamp(0, i32::from(u16::MAX)) as u16,
+                ),
+                None => crate::world_sim::items::spawn_item_drop_centre(
+                    &mut app.items,
+                    rng,
+                    id,
+                    1,
+                    Vec2::new(px, py),
+                ),
+            }
         }
     }
 }
@@ -2367,6 +2387,14 @@ fn replace_tile_apply(
             } else {
                 None
             };
+            {
+                let rng = app.rngs.global();
+                crate::world_sim::items::spawn_prefixed_object_drops(
+                    &mut app.items,
+                    rng,
+                    &kill.object_drops,
+                );
+            }
             let (drops, _portals) = crate::world_sim::editing::break_drop_events_centred(
                 kill,
                 &app.world,

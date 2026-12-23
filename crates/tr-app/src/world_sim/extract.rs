@@ -1,11 +1,11 @@
 //! The Extractinator interaction — the app half of `Player.PlaceThing_ItemInExtractinator`
-//! (`Player.cs:41665-41697`) and `ExtractinatorUse`/`DropItemFromExtractinator`
-//! (`:42072-42089`).
+//! (`Player.cs:42064-42097`) and `ExtractinatorUse`/`DropItemFromExtractinator`
+//! (`:42472-42479`/`:42481-42489`).
 //!
-//! Vanilla runs this inside `PlaceThing` (the held-item swing, `:39580-39598`),
+//! Vanilla runs this inside `PlaceThing` (the held-item swing, `:39970-39988`),
 //! not on a click event: it re-fires on every action tick (`ItemTimeIsZero &&
-//! itemAnimation > 0 && controlUseItem`, `:41669`), exactly like the tile/wall
-//! placement gate (`PlaceThing_Tiles` `:39743`). The caller therefore routes it
+//! itemAnimation > 0 && controlUseItem`, `:42068`), exactly like the tile/wall
+//! placement gate (`PlaceThing_Tiles` `:40107`). The caller therefore routes it
 //! through the same `starting || inside_swing` cadence the place route uses
 //! (`editing.rs`), one extraction per `useTime` — and the tile-kind dispatch
 //! itself is the core's `interact_at` arm (`Interaction::Extractinator`), which
@@ -26,15 +26,30 @@ use tr_core::tileobject::{self, Interaction};
 /// itemTime/itemTimeMax only, `:4394-4401`, scaled ×0.33 on the chlorophyte
 /// extractinator `:42073-42076`), or `None` when this tick extracts nothing
 /// (the caller then falls through to the place route unchanged). The SWING is
-/// the use start's `ApplyItemAnimation` (useAnimation 15), not this value.
+/// the use start's `ApplyItemAnimation` (useAnimation 15), not this value —
+/// except when the roll arm spends the LAST unit of the stack: the generic
+/// consumable tail then sets `itemTime = itemAnimation` (`:43732-43735`), so
+/// this value is the current animation instead.
 pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2) -> Option<f32> {
     let held = app.inventory[app.selected];
     if held.count == 0 {
         return None;
     }
+    // The rest of the `Player.cs:42068` gate: `ItemTimeIsZero &&
+    // itemAnimation > 0 && controlUseItem`. `controlUseItem` is the LEFT
+    // button (`mine_down`), so the RMB `place_down` path never extracts;
+    // `ItemTimeIsZero` is the action timer at zero — an autoReuse item's
+    // end-of-swing tick zeroes only the animation (`ItemCheck_AutoReuseLogic`,
+    // `:53549-53563`) while `item_time` is still running, and C# refuses the
+    // extraction until the timer expires. `itemAnimation > 0` is the caller's
+    // `starting || inside_swing` gate (the use-start tick re-arms the swing
+    // via `start_use_timers`).
+    if app.item_time > 0.0 || !app.mine_down || app.place_down {
+        return None;
+    }
     // The tile gate: `Main.tile[myX, myY].active()` + the kind test
-    // (`Player.cs:41669`) — through the core dispatch, so the registry owns
-    // which tiles are extractinators (`TileObjectData.cs:4042-4045`).
+    // (`Player.cs:42068`) — through the core dispatch, so the registry owns
+    // which tiles are extractinators (`TileObjectData.cs:4043`/`4046`).
     let Some(tile) = app.world.tile(tx, ty).copied() else {
         return None;
     };
@@ -46,7 +61,7 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     // The reach gate (`Player.cs:42068`): `IsInTileInteractionRange(tx, ty,
     // TileReachCheckSettings.Simple, item.tileBoost + blockRange)` — the
     // Simple rectangle off the grown `Player.tileRangeX/Y`, `+TB` on BOTH
-    // axes (`TileReachCheckSettings.cs:45-62`), where `TB` is the held item's
+    // axes (`TileReachCheckSettings.cs:53-62`), where `TB` is the held item's
     // `tileBoost` plus the player's `blockRange` (the builder buff 107 /
     // Gizmo Pack 407, `Player.cs:10233-10238`/`:15525-15528`).
     if !in_simple_reach(app, tx, ty, registry::get(held.kind).map_or(0, |d| d.tile_boost)) {
@@ -72,17 +87,17 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
         world_pos
     };
     let is_chlorophyte = tile.kind == 642;
-    // The trader arm first (`Player.cs:41678-41690`, `:41699-41707`): tile 642
+    // The trader arm first (`Player.cs:42077-42089`, `:42099-42107`): tile 642
     // only, the first matching 1-for-1 option of `ItemTrader`
     // (`ItemTrader.cs:65-80`).
     if is_chlorophyte {
         if let Some((giving, taking)) = extract::chlorophyte_trade(held.kind, held.count) {
-            // `Player.cs:41681`: `SoundEngine.PlaySound(7)` — ONE cue,
+            // `Player.cs:42080`: `SoundEngine.PlaySound(7)` — ONE cue,
             // UNPOSITIONED (the int overload's x/y default -1), BEFORE
-            // `ApplyItemTime` (`:41682`). Case 7's single
+            // `ApplyItemTime` (`:42081`). Case 7's single
             // `Next(-10, 11) * 0.01` pitch draw (`LegacySoundPlayer.cs:725`)
             // rides `UpdatePlayers` (the `PlaceThing` caller under the
-            // `Main.cs:17754` swap) and the Grab voice is Stop/re-created.
+            // `Main.cs:18034` swap) and the Grab voice is Stop/re-created.
             // `play_grab_sound` is the complete case-7 call: the retired
             // `play_pickup_sound(false)` double-emitted and drew the pitch
             // a second time (B1/F1).
@@ -92,36 +107,39 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
             );
             let mut secs = apply_item_time_secs(app, true);
-            // `context.SkipItemConsumption = true` (`:41683`) + the trader's
-            // own decrement (`:41684-41688`) — the standard consumable path is
-            // skipped so it cannot double-spend.
+            // `context.SkipItemConsumption = true` (`:42082`) + the trader's
+            // own decrement (`:42083-42087`) — the standard consumable path is
+            // skipped so it cannot double-spend. `item.TurnToAir()`
+            // (`:42086`) resets the WHOLE slot (`SetDefaults(0)`), not just
+            // the kind.
             let slot = &mut app.inventory[app.selected];
             slot.count = slot.count.saturating_sub(taking);
             if slot.count == 0 {
-                slot.kind = 0;
+                *slot = crate::item::EMPTY_SLOT;
             }
             // `Item.NewItem` on the player-interaction stream: the
             // extractinator runs inside `Player.PlaceThing` ← `Player.ItemCheck`
-            // under the `UpdatePlayers` swap (`Player.cs:39591`, `:43613`,
-            // `Main.cs:17754`).
+            // under the `UpdatePlayers` swap (`Player.cs:44027`, `:43000`,
+            // `Main.cs:18034`).
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
             items::spawn_item_drop_centre(&mut app.items, rng, giving, 1, drop_center);
             let _ = &mut secs;
             return Some(secs);
         }
     }
-    // The roll arm (`Player.cs:41691-41696`).
+    // The roll arm (`Player.cs:42090-42096`).
     let mode = extract::extractinator_mode(held.kind);
     if mode < 0 {
         return None;
     }
-    // The roll arm (`Player.cs:41691-41696`): the C# order is
-    // `ApplyItemTime(item, num)` → `SoundEngine.PlaySound(7)` →
-    // `ExtractinatorUse(...)` — the UNPOSITIONED int-overload Grab (the
-    // x/y default -1, `SoundEngine.cs:102`), NOT a tile-positioned cue.
+    // The roll arm (`Player.cs:42090-42096`): the C# order is
+    // `ApplyItemTime(item, num)` (`:42092`) → `SoundEngine.PlaySound(7)`
+    // (`:42093`) → `ExtractinatorUse(...)` (`:42095`) — the UNPOSITIONED
+    // int-overload Grab (the x/y default -1, `SoundEngine.cs:102`), NOT a
+    // tile-positioned cue.
     // W4-d79: the case-7 `Next(-10, 11) * 0.01` pitch draw
     // (`LegacySoundPlayer.cs:725`) rides the `UpdatePlayers` stream BEFORE
-    // the roll chain (both run under the `Main.cs:17754` swap), and the
+    // the roll chain (both run under the `Main.cs:18034` swap), and the
     // Grab voice is Stop()ed + re-created (`:718-722`, the single-voice
     // pool). `apply_item_time_secs` is a pure read — its C# position ahead
     // of the sound is observationally the same.
@@ -132,7 +150,7 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
     );
     // The roll spends the `UpdatePlayers` stream (`PlaceThing_ItemInExtractinator`
     // runs in `Player.ItemCheck` under the `UpdatePlayers` swap —
-    // `Player.cs:39591`/`:41665`, `Main.cs:17754`), so the stream order is the
+    // `Player.cs:44027`/`:42064`, `Main.cs:18034`), so the stream order is the
     // C# `Main.rand` order (`ExtractinatorHelper.cs:5-525` — the chain order is
     // the roll order).
     let (item_type, stack) = extract::roll_extractinator_drop(
@@ -141,28 +159,50 @@ pub(crate) fn use_extractinator(app: &mut App, tx: i32, ty: i32, world_pos: Vec2
         app.world.hard_mode,
         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
     );
-    // `ExtractinatorUse`'s `itemType > 0` gate (`Player.cs:42075`).
+    // `ExtractinatorUse`'s `itemType > 0` gate (`Player.cs:42475`).
     if item_type <= 0 {
         return None;
     }
     let secs = apply_item_time_secs(app, is_chlorophyte);
-    // `Player.cs:41694`: the ONE `SoundEngine.PlaySound(7)` of the roll arm
+    // `Player.cs:42093`: the ONE `SoundEngine.PlaySound(7)` of the roll arm
     // was already emitted above (UNPOSITIONED, BEFORE `ExtractinatorUse`)
     // by `play_grab_sound`, which carries the single case-7
     // `Next(-10, 11)` pitch draw. The retired `play_pickup_sound(false)`
     // here double-emitted and drew the pitch twice (B1/F1) — the
     // `UpdatePlayers` stream and the audible cue must match the C#.
     // The held stack decrements one per action (the C#'s generic consumable
-    // path, `Player.cs:43280`): the silt/slush/fossil inputs are consumable in
+    // path, `Player.cs:43691-43736`): the silt/slush/fossil inputs are consumable in
     // vanilla and the port's `itemdata` carries that flag for all of them but
     // the fossil pair (3347/3348 — the 1.4.4-era thrower data, a documented
     // port bug); the arm's own decrement makes the behaviour right regardless,
     // exactly like the C# never checking weapon-ness here.
     let slot = &mut app.inventory[app.selected];
     slot.count = slot.count.saturating_sub(1);
-    if slot.count == 0 {
-        slot.kind = 0;
+    let emptied = slot.count == 0;
+    if emptied {
+        // The generic consumable decrement ends in `SetDefaults(0)`
+        // (`TurnToAir`-style reset): the whole slot clears, not just the kind.
+        *slot = crate::item::EMPTY_SLOT;
     }
+    // `Player.cs:43728-43735`: the roll arm does NOT set `SkipItemConsumption`,
+    // so the generic consumable tail runs after `PlaceThing`; spending the
+    // LAST unit replaces `itemTime` with the current `itemAnimation`
+    // (`if (item.stack <= 0) itemTime = itemAnimation;`), not the
+    // `ApplyItemTime` value computed above. That animation is the live
+    // `app.swing` mid-swing, or the use start's `ApplyItemAnimation` value
+    // after the same-tick decrement (`:43194`/`:43224`) on the `starting`
+    // tick, where `app.swing` is still 0 at this point.
+    let secs = if emptied {
+        if app.swing > 0.0 {
+            app.swing
+        } else {
+            (super::editing::apply_item_animation_secs(app, held)
+                - super::editing::ONE_TICK_SECS)
+                .max(0.0)
+        }
+    } else {
+        secs
+    };
     // `DropItemFromExtractinator` (`Player.cs:42481-42489`): the drop spawns
     // CENTRED on `drop_center` — the cursor world point, or `Player.Center`
     // while smart cursor is in use (`:42484-42487`, the branch above). The
@@ -201,7 +241,7 @@ fn apply_item_time_secs(app: &App, is_chlorophyte: bool) -> f32 {
 }
 
 /// `Player.IsInTileInteractionRange` over `TileReachCheckSettings.Simple`
-/// (`Player.cs:32025-32030`, `DataStructures/TileReachCheckSettings.cs:45-62`):
+/// (`Player.cs:32320-32324`, `DataStructures/TileReachCheckSettings.cs:53-62`):
 /// the rect off the grown `Player.tileRangeX/Y` (defaults 5/3), `+TB` on both
 /// axes, `TileReachLimit = 20`, `Collision.InTileBounds` inclusive — the same
 /// helper the place route uses (`editing.rs`). `item_tile_boost` is the held
@@ -263,6 +303,9 @@ mod tests {
         app.player = Some(player);
         app.camera = Vec2::new(9.0 * TILE_PX, 17.0 * TILE_PX);
         app.mouse_pos = Vec2::new(640.0, 360.0); // screen centre == the camera
+        // `controlUseItem` is the LEFT button (`mine_down`): the extractinator
+        // gate is `Player.cs:42068`.
+        app.mine_down = true;
         // Silt block (424) in the selected slot.
         app.inventory[app.selected] = crate::item::ItemSlot {
             kind: 424,
@@ -279,7 +322,7 @@ mod tests {
         let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         let before = app.items.len();
         let secs = use_extractinator(&mut app, tx, ty, pos).expect("silt extracts");
-        // Silt's useTime is 10 frames (`Item.cs:6319-6345`) — the returned
+        // Silt's useTime is 10 frames (`Item.cs:5484-5492`) — the returned
         // ACTION time, no multiplier on tile 219.
         assert!((secs - 10.0 / 60.0).abs() < 1e-6);
         assert_eq!(app.inventory[app.selected].count, 4, "one silt consumed");
@@ -310,7 +353,7 @@ mod tests {
         app.inventory[app.selected].kind = 4354; // Lava Moss — mode 3.
         let secs = use_extractinator(&mut app, tx, ty, pos).expect("moss extracts");
         // `ApplyItemTime(item, 0.33)` on a 10-frame item → 3 frames
-        // (`Player.cs:4421-4428`).
+        // (`Player.cs:4409-4418`).
         assert!((secs - 3.0 / 60.0).abs() < 1e-6);
     }
 
@@ -358,7 +401,7 @@ mod tests {
         let (mut app, tx, ty) = extract_world(219);
         let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
         // The trader table is 642-only (`TryGettingItemTraderFromBlock`,
-        // `Player.cs:41699-41707`): copper ore is not an extractinator input at
+        // `Player.cs:42099-42107`): copper ore is not an extractinator input at
         // all, so nothing fires on 219.
         app.inventory[app.selected].kind = 12; // Copper Ore — trader-only input.
         app.inventory[app.selected].count = 3;
@@ -430,8 +473,8 @@ mod tests {
 
     /// DW-4.3: the extractinator rides the `UpdatePlayers` stream — its C#
     /// home is `PlaceThing_ItemInExtractinator` inside `Player.PlaceThing` ←
-    /// `Player.ItemCheck` (`Player.cs:39591`, `:43613`) under the
-    /// `UpdatePlayers` swap (`Main.cs:17754`). One extraction's stream end
+    /// `Player.ItemCheck` (`Player.cs:44027`, `:43864`) under the
+    /// `UpdatePlayers` swap (`Main.cs:18034`). One extraction's stream end
     /// state equals the direct replay (the Grab pitch, then the roll chain,
     /// then the spawn's prefix + velocity pair), and the other stage streams
     /// stay pristine.
@@ -461,7 +504,7 @@ mod tests {
 
         // The twin: the case-7 Grab pitch draw FIRST (the C# order is
         // `ApplyItemTime` → `PlaySound(7)` → `ExtractinatorUse`,
-        // `Player.cs:41690-41697`; W4-d79 re-pin), then the roll chain, then
+        // `Player.cs:42090-42096`; W4-d79 re-pin), then the roll chain, then
         // the spawn's prefix + velocity pair — the exact order
         // `use_extractinator` runs.
         let (mut twin, _, _) = extract_world(219);
@@ -498,5 +541,82 @@ mod tests {
                 key.name()
             );
         }
+    }
+
+    /// c25082 — the `Player.cs:42068` gate tail: `ItemTimeIsZero &&
+    /// controlUseItem` (LMB only). A running `item_time` (the autoReuse
+    /// end-of-swing tick zeroes only the animation) or the RMB `place_down`
+    /// path must not extract.
+    #[test]
+    fn c25082_extract_needs_item_time_zero_and_left_button() {
+        let (mut app, tx, ty) = extract_world(219);
+        let pos = Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX);
+        app.item_time = 5.0 / 60.0;
+        assert!(
+            use_extractinator(&mut app, tx, ty, pos).is_none(),
+            "ItemTimeIsZero false refuses"
+        );
+        assert_eq!(app.inventory[app.selected].count, 5);
+        assert!(app.items.is_empty());
+        app.item_time = 0.0;
+        app.mine_down = false;
+        app.place_down = true;
+        assert!(
+            use_extractinator(&mut app, tx, ty, pos).is_none(),
+            "RMB place_down is not controlUseItem"
+        );
+        assert_eq!(app.inventory[app.selected].count, 5);
+        assert!(app.items.is_empty());
+        app.place_down = false;
+        app.mine_down = true;
+        assert!(use_extractinator(&mut app, tx, ty, pos).is_some());
+        assert_eq!(app.inventory[app.selected].count, 4);
+    }
+
+    /// c25084/c25085 — an emptied slot resets the WHOLE slot (`TurnToAir` /
+    /// `SetDefaults(0)`), and c25088 — the roll arm's LAST unit sets
+    /// `itemTime = itemAnimation` (`Player.cs:43728-43735`), not the
+    /// `ApplyItemTime` value.
+    #[test]
+    fn c25088_last_roll_unit_sets_item_time_to_the_animation_and_empties_the_slot() {
+        // extract_world places the object at origin (9, 17).
+        let pos = Vec2::new(9.0 * TILE_PX, 17.0 * TILE_PX);
+        // Mid-swing: `itemAnimation` is the live `app.swing`.
+        let (mut app, tx, ty) = extract_world(219);
+        app.inventory[app.selected].count = 1;
+        app.inventory[app.selected].prefix = 3;
+        app.swing = 7.0 / 60.0;
+        app.swing_max = 15.0 / 60.0;
+        let secs = use_extractinator(&mut app, tx, ty, pos).expect("last silt extracts");
+        assert!(
+            (secs - 7.0 / 60.0).abs() < 1e-6,
+            "itemTime = itemAnimation (swing 7), not useTime (10): {secs}"
+        );
+        assert_eq!(app.inventory[app.selected], crate::item::EMPTY_SLOT);
+        assert_eq!(app.inventory[app.selected].name, "");
+        assert_eq!(app.inventory[app.selected].prefix, 0);
+        // The use-start tick: `app.swing` is still 0 here; the start's
+        // `ApplyItemAnimation` (useAnimation 15) minus the same-tick decrement
+        // is 14 frames.
+        let (mut app, tx, ty) = extract_world(219);
+        app.inventory[app.selected].count = 1;
+        let secs = use_extractinator(&mut app, tx, ty, pos).expect("last silt extracts");
+        assert!((secs - 14.0 / 60.0).abs() < 1e-6, "animation 15 - 1: {secs}");
+        assert_eq!(app.inventory[app.selected], crate::item::EMPTY_SLOT);
+        // The trade arm (`item.TurnToAir()`, `Player.cs:42084-42087`) keeps
+        // `SkipItemConsumption`: useTime × 0.33, whole slot reset.
+        let (mut app, tx, ty) = extract_world(642);
+        app.inventory[app.selected] = crate::item::ItemSlot {
+            kind: 12,
+            name: "Copper Ore",
+            count: 1,
+            prefix: 0,
+        };
+        app.swing = 7.0 / 60.0;
+        let secs = use_extractinator(&mut app, tx, ty, pos).expect("trader fires");
+        assert!((secs - 3.0 / 60.0).abs() < 1e-6, "trade keeps ApplyItemTime: {secs}");
+        assert_eq!(app.inventory[app.selected], crate::item::EMPTY_SLOT);
+        assert_eq!(app.inventory[app.selected].name, "");
+        assert_eq!(app.inventory[app.selected].prefix, 0);
     }
 }

@@ -4,13 +4,15 @@
 //! Census first: the "missing defs" premise is STALE — S1-F-7 wave A generated
 //! the FULL registry. `python tools/GenTileObjectData/gen.py . --check` reports
 //! `registry.rs is current (389 tiles, 604 defs)`, and the distinct `addTile`
-//! kinds of `Initialize` (`TileObjectData.cs:2110-5014`, incl. the 435..439 loop
-//! `:2149-2160`) equal the registry's top-level kinds exactly (389 == 389, empty
+//! kinds of `Initialize` (`TileObjectData.cs:2111-5015`, incl. the 435..439 loop
+//! `:2150-2161`) equal the registry's top-level kinds exactly (389 == 389, empty
 //! set-difference both ways). Zero placement defs are missing.
 //!
 //! This file pins the REMAINDER range — emission indices 501–604 of
-//! `tileobject/registry.rs`, the last 104 defs, owned by tile kinds 605–753
-//! (76 kinds; verified kind-disjoint from the earlier batches). Every expected
+//! `tileobject/registry.rs`, the last 104 defs (76 top-level kinds + 28
+//! alternate/sub-tile defs), owned by tile kinds 605–753. Kinds 605–611
+//! overlap the d114 `WINDOW_KINDS` (`tileobject_registry_witness_d114.rs`);
+//! kinds 612–753 are kind-disjoint from the earlier batches. Every expected
 //! value below was read VERBATIM from the C# builder chain (the `CopyFrom`
 //! base style + the per-kind overrides), NOT copied from the generated table —
 //! the witnesses re-derive the C# and check the port against it.
@@ -31,7 +33,7 @@ use tr_core::tileobject::{
 };
 
 /// The 11-kind `anchorInvalidTiles` local of `Initialize`
-/// (`TileObjectData.cs:2112-2116`).
+/// (`TileObjectData.cs:2113-2117`).
 const INVALID: &[u16] = &[127, 138, 664, 665, 484, 711, 712, 713, 714, 715, 716];
 
 /// One def's verbatim placement identity. Every field carries its C# source in

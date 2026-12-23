@@ -5282,7 +5282,7 @@ fn player_draw_layers_with_shadow(
         shroomite_stealth: player.shroomite_stealth,
         set_vortex: player.set_vortex,
         is_display_doll_or_inanimate: player.is_display_doll_or_inanimate,
-        selected_drawn_projectile: selected_drawn_projectile,
+        selected_drawn_projectile: player.selected_drawn_projectile,
         head_armor,
         invis: player.invis,
         body_armor,
@@ -7424,6 +7424,19 @@ fn queen_slime_body_flip(flip_dir: i32) -> bool {
     flip_dir <= 0
 }
 
+/// `Main.cs:24111` — the Queen Slime (657) colour
+/// `color19 = Color.Lerp(Color.White, npcColor, 0.5f)`: the raw draw colour
+/// of the wings/crown (`:24114/24197`) and the input of the body's
+/// `GetAlpha(color19)` (`:24204`).
+fn queen_slime_color19(c: [f32; 3]) -> [f32; 4] {
+    [
+        0.5 + 0.5 * c[0],
+        0.5 + 0.5 * c[1],
+        0.5 + 0.5 * c[2],
+        1.0,
+    ]
+}
+
 /// F462 c2120 (a16-076) — `Main.cs:24696` (`case 493/507/422/517` glow
 /// ghosts): `new Color(64, 64, 64, 0) * rCurrentNPC.Opacity` — the alpha-0
 /// tint is the additive path in the premultiplied sprite shader
@@ -7447,9 +7460,10 @@ const PRIME_GLOW_TINT: [f32; 4] = [
 /// draws with `new Color(255, 255, 255, 0)` (no alpha fade — additive).
 const EYE_LASER_GLOW_TINT: [f32; 4] = [1.0, 1.0, 1.0, 0.0];
 
-/// F462 c2124 (a16-075) — `Main.cs:26157`: the Destroyer segments' and the
-/// Probe's glow strips draw with `new Color(255, 255, 255, 0) *
-/// (1f - rCurrentNPC.alpha / 255f)` (alpha 0 = additive).
+/// F462 c2124 (a16-075) — `Main.cs:26157`: the Destroyer segments' glow
+/// strips draw with `new Color(255, 255, 255, 0) *
+/// (1f - rCurrentNPC.alpha / 255f)` (alpha 0 = additive). The Probe (139)
+/// is a separate arm (`:26165`) with the constant unfaded colour.
 fn destroyer_glow_tint(fade: f32) -> [f32; 4] {
     [fade, fade, fade, 0.0]
 }
@@ -7782,15 +7796,16 @@ fn slime_returns_own_color(n: &Npc) -> bool {
 /// F533 c2114 (a16-105) — `NPC.cs:94714-94717` (`return this.color`)
 /// composed with the generic slime `GetColor` overlay
 /// (`NPC.cs:94991-94996`: RGB `k * light / 255`, alpha `k.A`):
-/// `out = t1 + (1 - t1.A) * t2` (the B07 two-pass composition).
+/// `out = t2 + (1 - t2.A) * t1` (the `GetColor` pass draws SECOND; audit 4
+/// c19934) = `k/255 * (light + (1 - k.a/255))`, alpha `k.a * (2 - k.a/255)`.
 fn slime_self_color_tint(k: [u8; 4], light: [f32; 3]) -> [f32; 4] {
     let kf = |i: usize| k[i] as f32 / 255.0;
     let a1 = kf(3);
     let f = 1.0 - a1;
     [
-        kf(0) * (1.0 + f * light[0]),
-        kf(1) * (1.0 + f * light[1]),
-        kf(2) * (1.0 + f * light[2]),
+        kf(0) * (light[0] + f),
+        kf(1) * (light[1] + f),
+        kf(2) * (light[2] + f),
         a1 + f * a1,
     ]
 }
@@ -8342,9 +8357,6 @@ pub(crate) fn draw_npcs(
                         r.push_sprite_rot(top_left, [16.0, 16.0], frame.uv, statue_tint, n.rotation);
                         quads += 1;
                     }
-                        r.push_sprite_rot(top_left, [16.0, 16.0], frame.uv, statue_tint, n.rotation);
-                        quads += 1;
-                    }
                 }
                 continue;
             }
@@ -8385,11 +8397,7 @@ pub(crate) fn draw_npcs(
                     r, center, psize, porigin, puv, color48, n.rotation, camera, zoom, screen,
                 );
                 quads += 1;
-                //</think>
-
-<｜DSML｜ calls>
-<｜DSML｜ invoke name="edit">
-<｜DSML｜ parameter name="newString" string="true">                // `y4 = (((ai[0] + 54f) % 180f - 120f) / 180f * 2f * TAU)`
+                // y4 = (((ai[0] + 54f) % 180f - 120f) / 180f * 2f * TAU)`
                 // `.ToRotationVector2().Y`.
                 let rem = (n.ai[0] + 54.0) % 180.0;
                 let y4 = (((rem - 120.0) / 180.0) * 2.0 * std::f32::consts::TAU).sin();
@@ -11054,9 +11062,10 @@ pub(crate) fn draw_npcs(
             // `npc.color != default` (`:25513-25516`), `GetColor(npcColor)`
             // whose type-1 arm is `color * light / 255` (`NPC.cs:93705-93710`).
             // The port's premultiplied sprite pipeline composes the two in one
-            // quad: `out = src1 + (1-a1) * src2`, i.e.
-            // `rgb = c * (fade + k/255 * (1 - fade))`,
-            // `a   = fade + (1 - fade) * k.a/255`. The old single
+            // quad: the `GetColor` pass draws SECOND, composited OVER the
+            // `GetAlpha` pass (`out = src2 + (1-a2) * src1`; audit 4 c19934), i.e.
+            // `rgb = c * (k/255 + (1 - k.a/255) * fade)`,
+            // `a   = k.a/255 + (1 - k.a/255) * fade`. The old single
             // `c*k*fade` folded both multiplicands and lost the second draw
             // (0.123 alpha instead of 0.583 for the classic blue slime).
             // `NPC.color` (`GetColor`'s type-1 arm): the SetDefaults variant
@@ -11077,11 +11086,12 @@ pub(crate) fn draw_npcs(
                 [c[0] * fade, c[1] * fade, c[2] * fade, fade]
             } else {
                 let kf = |i: usize| k[i] as f32 / 255.0;
+                let ka = kf(3);
                 [
-                    c[0] * (fade + kf(0) * (1.0 - fade)),
-                    c[1] * (fade + kf(1) * (1.0 - fade)),
-                    c[2] * (fade + kf(2) * (1.0 - fade)),
-                    1.0 - (1.0 - fade) * (1.0 - kf(3)),
+                    c[0] * (kf(0) + (1.0 - ka) * fade),
+                    c[1] * (kf(1) + (1.0 - ka) * fade),
+                    c[2] * (kf(2) + (1.0 - ka) * fade),
+                    1.0 - (1.0 - fade) * (1.0 - ka),
                 ]
             }
         } else {
@@ -11431,8 +11441,9 @@ pub(crate) fn draw_npcs(
         // W4-d70: `Main.GetMoonLordColoring` (`Main.cs:26919-26928`) — the
         // Moon Lord family (396/397/398/400) draws with `Color.Lerp(White,
         // (183, 255, 255), LatestFilterStrength)` instead of the light colour
-        // (`Main.cs:25282/25341/25437/25526` pass it as the draw colour). The
-        // alpha fade (`NPC.GetAlpha`) still rides it.
+        // (`Main.cs:25282/25341/25437/25526` pass it as the draw colour).
+        // The call sites hand it straight to `Draw`, bypassing `GetAlpha`, so
+        // neither the alpha fade nor the shimmer factor rides it.
         let tint = if matches!(
             n.kind,
             NpcKind::MoonLordHead
@@ -11442,24 +11453,30 @@ pub(crate) fn draw_npcs(
         ) {
             let ml = tr_core::scene::moon_lord_coloring(latest_filter_strength);
             [
-                ml[0] as f32 / 255.0 * fade,
-                ml[1] as f32 / 255.0 * fade,
-                ml[2] as f32 / 255.0 * fade,
-                fade,
+                ml[0] as f32 / 255.0,
+                ml[1] as f32 / 255.0,
+                ml[2] as f32 / 255.0,
+                1.0,
             ]
         } else if matches!(n.kind, NpcKind::DD2WitherBeast | NpcKind::DD2WitherBeastT3)
             && n.local_ai[3] < 60.0
         {
             // `Main.cs:23695-23703` — while the Wither Beast (568/569)
             // materialises (`localAI[3] < 60`), `color11 = Lerp(Transparent,
-            // npcColor, t²)` before `GetAlpha` (`NPC.cs:94695-94699`).
+            // npcColor, t²)` before `GetAlpha` (`NPC.cs:94695-94699`); the
+            // GetAlpha tail shimmer factor (`:94951-94957`) still applies.
             let t = (n.local_ai[3] / 60.0).max(0.0);
             let k = t * t;
+            let sh = if n.shimmer_transparency > 0.0 {
+                shimmer_fade
+            } else {
+                1.0
+            };
             [
-                c[0] * k * fade,
-                c[1] * k * fade,
-                c[2] * k * fade,
-                (k - n.alpha as f32 / 255.0).max(0.0),
+                c[0] * k * fade * sh,
+                c[1] * k * fade * sh,
+                c[2] * k * fade * sh,
+                (k - n.alpha as f32 / 255.0).max(0.0) * sh,
             ]
         } else {
             tint
@@ -11641,7 +11658,8 @@ pub(crate) fn draw_npcs(
             }
         }
         // I7-10 — the King Slime's trapped ninja (`Main.cs:22940-22959`),
-        // drawn AHEAD of the body so the slime covers it.
+        // drawn AHEAD of the body so the slime covers it. `Main.cs:23399`
+        // draws the sheet with the raw `npcColor` (no `GetAlpha`, no fade).
         if n.kind == NpcKind::KingSlime {
             if let Some(t) = assets.ninja.as_ref() {
                 let q = king_slime_ninja_quad(n, t);
@@ -11651,7 +11669,7 @@ pub(crate) fn draw_npcs(
                     q.size,
                     q.origin,
                     flip_uv(q.uv, q.flip),
-                    tint,
+                    [c[0], c[1], c[2], 1.0],
                     q.rot,
                     camera,
                     zoom,
@@ -11661,7 +11679,8 @@ pub(crate) fn draw_npcs(
             }
         }
         // I7-11 — the Queen Slime's wings at ≤50 % life
-        // (`Main.cs:23637-23640`), also ahead of the body.
+        // (`Main.cs:23637-23640`, `:24114`), also ahead of the body; drawn
+        // with the raw `color19` (`Lerp(White, npcColor, 0.5)`, `:24111`).
         if n.kind == NpcKind::QueenSlimeBoss && n.hp <= n.max_hp / 2 {
             if let Some(t) = assets.queen_slime_wings.as_ref() {
                 for q in queen_slime_wing_quads(n, t) {
@@ -11671,7 +11690,7 @@ pub(crate) fn draw_npcs(
                         q.size,
                         q.origin,
                         flip_uv(q.uv, q.flip),
-                        tint,
+                        queen_slime_color19(c),
                         q.rot,
                         camera,
                         zoom,
@@ -12523,9 +12542,14 @@ pub(crate) fn draw_npcs(
         // `new Color(255, 255, 255, 0)`; F462 c2123 / a16-084). They ride
         // the body's own frame/rotation/anchor/flip (F462 c2121 / a16-033);
         // the Mech-Queen's chain block and the trail after-images stay the
-        // documented deviations.
+        // documented deviations. `Main.cs:26169-26217`: while
+        // `NPC.IsMechQueenUp` the 127 draws only the Chain12 block, so
+        // `Bone_Eyes` is skipped (`n.mech_queen_latch` is the port's
+        // IsMechQueenUp latch).
         let glow = match n.kind {
-            NpcKind::SkeletronPrime => assets.prime_eyes.as_ref().map(|t| (t, PRIME_GLOW_TINT)),
+            NpcKind::SkeletronPrime if !n.mech_queen_latch => {
+                assets.prime_eyes.as_ref().map(|t| (t, PRIME_GLOW_TINT))
+            }
             NpcKind::PrimeLaser => assets.bone_laser.as_ref().map(|t| (t, PRIME_GLOW_TINT)),
             NpcKind::Retinazer => assets.eye_laser.as_ref().map(|t| (t, EYE_LASER_GLOW_TINT)),
             _ => None,
@@ -12560,8 +12584,10 @@ pub(crate) fn draw_npcs(
             quads += 1;
         }
         // `Main.cs:26155-26166` — the Destroyer segments' and the Probe's
-        // glow strips: drawn at the body's OWN anchor/frame with the
-        // `Color(255,255,255,0) * (1 - alpha/255)` tint. `Dest[0..2]` is
+        // glow strips: drawn at the body's OWN anchor/frame/rotation with
+        // the body's `rotation`/`halfSize` pivot. The Destroyer segments use
+        // `Color(255,255,255,0) * (1 - alpha/255)`; the Probe's arm (`:26165`)
+        // draws the constant unfaded `Color(255,255,255,0)`. `Dest[0..2]` is
         // `Dest[type - 134]`, so the family order is HEAD (134) -> Dest1,
         // BODY (135) -> Dest2, TAIL (136) -> Dest3. `Dest` is gated on
         // `npcColor != Black`; the Probe's copy is ungated.
@@ -12583,14 +12609,37 @@ pub(crate) fn draw_npcs(
                 if gate {
                     let guv = npc_frame_uv(gtex, frame_h, n.frame());
                     let guv = flip_uv(guv, flip_dir > 0);
-                    // F462 c2124 (a16-075) — `Main.cs:26157`: Color(255,255,255,0)
-                    // * (1 - alpha/255) is the additive path (alpha 0).
-                    r.push_sprite(
-                        snap_to_screen(pos, camera, zoom, screen),
-                        size,
-                        guv,
-                        destroyer_glow_tint(fade),
-                    );
+                    // F462 c2124 (a16-075) — `Main.cs:26157`/`:26165`:
+                    // Color(255,255,255,0) * (1 - alpha/255) for the
+                    // Destroyer; constant unfaded Color(255,255,255,0) for
+                    // the Probe (additive path either way, alpha 0).
+                    let gcol = if n.kind == NpcKind::Probe {
+                        [1.0, 1.0, 1.0, 0.0]
+                    } else {
+                        destroyer_glow_tint(fade)
+                    };
+                    if n.rotation != 0.0 {
+                        let origin = npc_rotation_origin(n, frame_h, size);
+                        let pivot = snap_to_screen(
+                            [pos[0] + origin[0], pos[1] + origin[1]],
+                            camera,
+                            zoom,
+                            screen,
+                        );
+                        let (s, co) = n.rotation.sin_cos();
+                        let top_left = [
+                            pivot[0] - (origin[0] * co - origin[1] * s),
+                            pivot[1] - (origin[0] * s + origin[1] * co),
+                        ];
+                        r.push_sprite_rot(top_left, size, guv, gcol, n.rotation);
+                    } else {
+                        r.push_sprite(
+                            snap_to_screen(pos, camera, zoom, screen),
+                            size,
+                            guv,
+                            gcol,
+                        );
+                    }
                     quads += 1;
                 }
             }
@@ -13513,7 +13562,7 @@ mod anchor_tests {
                 crate::assets::BESTIARY_NPC_SHEET_IDS.contains(&net),
                 "NPC_{net} has no bestiary sheet slot"
             );
-            // `NPC.SetFrameSize` (`NPC.cs:2047-2119`): the row height is
+            // `NPC.SetFrameSize` (`NPC.cs:67525-67533`): the row height is
             // the INTEGER `Height() / npcFrameCount[type]` — the anchor seam
             // (`vanilla_row_h`) every d125 kind's arm rides.
             let t = sheet(w, h);
@@ -13703,7 +13752,7 @@ mod anchor_tests {
     /// `Main.npcFrameCount[type]` rows (`Main.cs:2047-2119`) — the real
     /// `.xnb` dims measured by the c4 LZX harness (`tools/_d40_dims.js`).
     /// `pumpkin_moon_draw` uses `vanilla_row_h` (INTEGER division, the
-    /// `NPC.SetFrameSize` form `NPC.cs:2047-2119`), so even the non-dividing
+    /// `NPC.SetFrameSize` form `NPC.cs:67525-67533`), so even the non-dividing
     /// NPC_444 (74/3) loses the leftover 2 px at the bottom instead of
     /// bleeding them into the last frame. A wrong divisor shows as a
     /// fractional row here, a squashed sprite in game.
@@ -14228,7 +14277,7 @@ mod anchor_tests {
         assert!(tex.is_some());
         assert_eq!(fh, 166.0, "996 / 6 rows");
         // F534 c2127 (a16-203) — `NPC.SetFrameSize` divides integer-wise
-        // (`NPC.cs:2047-2119`), so a sheet that does not divide evenly floors.
+        // (`NPC.cs:67525-67533`), so a sheet that does not divide evenly floors.
         let odd = sheet(110.0, 995.0);
         let (_, fh_odd, _, _) = boss_draw(Some(&odd), 6, &n, w, h);
         assert_eq!(fh_odd, 165.0, "995 / 6 truncates to 165");
@@ -14262,15 +14311,15 @@ mod anchor_tests {
         assert!((uv[1] - 5.0 / 16.0).abs() < 1e-6);
         assert!((uv[3] - 6.0 / 16.0).abs() < 1e-6);
         // The archer's strip is 21 rows (`[111]`), not 16; `NPC.SetFrameSize`
-        // (`NPC.cs:2047-2119`: `Height() / Main.npcFrameCount[type]`) truncates
+        // (`NPC.cs:67525-67533`: `Height() / Main.npcFrameCount[type]`) truncates
         // integer-wise, so 768 / 21 = 36, not 36.571.
         let (_, fh, _, _) = humanoid_draw(Some(&t), 21, &bare(NpcKind::GoblinArcher), w, h);
         assert_eq!(fh, (768 / 21) as f32);
         assert_eq!(fh, 36.0, "SetFrameSize integer division floors the row");
     }
 
-    /// `Main.cs:22991-23115`'s `num45`/`num46`/`num47` chain — the
-    /// `Main.NPCAddHeight` base plus the `:23048` switch's per-kind terms.
+    /// `Main.cs:23431-23790`'s `num45`/`num46`/`num47` chain — the
+    /// `Main.NPCAddHeight` base (`:23433`) plus the `:23435`/`:23489` switch's per-kind terms.
     #[test]
     fn the_anchor_nudges_follow_the_c_sharp_switch() {
         let mut n = bare(NpcKind::Plantera);
@@ -14279,19 +14328,19 @@ mod anchor_tests {
         let mut b = bare(NpcKind::BrainOfCthulhu);
         b.scale = 0.5;
         assert_eq!(npc_anchor_nudge(&b), 25.0, "the Brain's 50 * scale");
-        // The support group's `num47` is an OVERWRITE (`:23214-23243`), so
+        // The support group's `num47` is an OVERWRITE (`:23651-23690`), so
         // the base `NPCAddHeight` row never reaches the draw for these
         // kinds: the switch replaces it. (R-22 zeroed the javelineers' /
         // bombers' / kobold walkers' mis-keyed base rows; the overwrite now
         // carries the real -8/-5/-4/-3.)
-        // (the T2's `num46 = -6` from `:23014` is a separate `else if`
-        // chain, so it does not see this overwrite.)
+        // (the T2's -8 is the support group's 561-563 arm at `:23667-23670`;
+        // the `num46 = -6` at `:23451-23454` belongs to type 581, not the T2.)
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2JavelinT1)), -8.0);
         // R-22: DD2JavelinT3 (563) has NO `NPCAddHeight` arm; the old 4 was
-        // the jellyfish row keyed onto it. The support ring's `:23224`
+        // the jellyfish row keyed onto it. The support ring's `:23667-23670`
         // overwrite carries the real -8 for all three javelineers.
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2JavelinT3)), -8.0);
-        // R-22: all three javelineer tiers share the support ring's `:23224`
+        // R-22: all three javelineer tiers share the support ring's `:23667-23670`
         // overwrite, which carries the real -8. (The old `NPCAddHeight` T2
         // -6 was the historical 581 mis-map and no longer applies.)
         assert_eq!(
@@ -14313,11 +14362,11 @@ mod anchor_tests {
         // (`Main.cs:23770-23771`).
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::DD2LightningBug)), -2.0);
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::GoblinShark)), -9.0);
-        // `Main.NPCAddHeight`'s own rows (`Main.cs:22002-22188`): the Twins'
-        // 30 (`:22005-22008`/`:22025-22028`), the Eater of Souls' 26
-        // (`:22031`), the Devourer's 13 (`:22037-22040` — type 3, the
+        // `Main.NPCAddHeight`'s own rows (`Main.cs:22421-22607`): the Twins'
+        // 30 (`:22424-22427`), the Eater of Souls' 26, the Devourer's 13
+        // (`:22456-22459` — type 3, the
         // Zombie, has NO arm and takes the
-        // default 0, `Main.cs:22004`), the hellbat's 10 (`:22079`). R-22:
+        // default 0, `Main.cs:22423`), the hellbat's 10. R-22:
         // the Skeletron head/hand (35/36), the Wall of Flesh (113) and
         // GrayGrunt (385) have NO arm — their old -4/20/-2/4 values were
         // other species' rows.
@@ -14328,7 +14377,7 @@ mod anchor_tests {
             (NpcKind::Zombie, 0.0),
             (NpcKind::DevourerHead, 13.0),
             (NpcKind::GiantWormHead, 8.0),
-            // `Main.NPCAddHeight` returns `num * scale` (`:22188`), and
+            // `Main.NPCAddHeight` returns `num * scale` (`:22606`), and
             // these kinds carry their SetDefaults scale (I4-4):
             // Hellbat 10*1.1, Destroyer 30*1.25.
             (NpcKind::Hellbat, 10.0 * 1.1),
@@ -14340,9 +14389,9 @@ mod anchor_tests {
             (NpcKind::SkeletronHead, 0.0),
             (NpcKind::WallOfFlesh, 0.0),
             (NpcKind::SkeletronHand, 0.0),
-            // J3-1: `Main.cs:22129-22132` maps 87-92 (Wyvern) to 56;
+            // J3-1: `Main.cs:22548-22551` maps 87-92 (Wyvern) to 56;
             // Goldfish (55) / Piranha (58) have no arm (default 0,
-            // `Main.cs:22004`).
+            // `Main.cs:22423`).
             (NpcKind::WyvernHead, 56.0),
             (NpcKind::WyvernTail, 56.0),
             (NpcKind::Goldfish, 0.0),
@@ -14351,9 +14400,9 @@ mod anchor_tests {
             // Goblin Archer 111 has NO `NPCAddHeight` arm (the old 14 was
             // the Corruptor's 94 row, keyed by the protocol id).
             (NpcKind::GoblinArcher, 0.0),
-            // The town rows: the Clothier's 2 (`:22015` — it is a 2-px
+            // The town rows: the Clothier's 2 (`:22428-22431` — it is a 2-px
             // row, untouched by the sitting shift) and the vanilla's 124
-            // (the port's Mechanic) at 2 (`:23000`), which the sitting
+            // (the port's Mechanic) at 2 (`:23435-23437`), which the sitting
             // ladder then takes to -4.
             (NpcKind::Clothier, 2.0),
             (NpcKind::Mechanic, 2.0),
@@ -14368,8 +14417,8 @@ mod anchor_tests {
         assert!(sitting.kind.is_town_npc(), "the town test must hold");
 
         assert_eq!(npc_anchor_nudge(&sitting), -2.0, "the Clothier's 2 + -4");
-        // The vanilla's 124 (the port's Mechanic): the `:23000` `num46 = 2`
-        // then the sitting ladder's `-4 - 2` (`:22174`'s 124 arm) => -4.
+        // The vanilla's 124 (the port's Mechanic): the `:23435-23437` `num46 = 2`
+        // then the sitting ladder's `-4 - 2` (`:22590-22596`'s 124 arm) => -4.
         let mut sit_mech = bare(NpcKind::Mechanic);
         sit_mech.ai[0] = 5.0;
         assert_eq!(npc_anchor_nudge(&sit_mech), -4.0, "the Mechanic's 2 - 6");
@@ -14396,7 +14445,7 @@ mod anchor_tests {
 
     /// R-22 — `npc_add_height` must key on the vanilla `NPC.type`
     /// (`NpcKind::cs_id()`), NOT the port-local `to_u16` protocol id. Every
-    /// value below is `Main.NPCAddHeight` (`Main.cs:22002-22188`) for that
+    /// value below is `Main.NPCAddHeight` (`Main.cs:22421-22607`) for that
     /// kind's `cs_id`; the table is homogeneous whatever `scale` is, so the
     /// test pins `scale = 1` and reads the raw row. WRITTEN, NOT RUN
     /// (code-only mode).
@@ -14492,9 +14541,9 @@ mod anchor_tests {
     }
 
     /// W4-d43 retire — the c4e research/148 keeper folds: the Pufferfish
-    /// 688's `num46 += 10` (`Main.cs:23114-23116`, the base arm was
+    /// 688's `num46 += 10` (`Main.cs:23557-23558`, the base arm was
     /// mis-keyed `DD2GoblinT1`) and the Orca 692's wet-dependent anchor
-    /// (`:23071-23073`, `num46` 10 dry / 6 wet). WRITTEN, NOT RUN
+    /// (`Main.cs:23512-23514`, `num46` 10 dry / 6 wet). WRITTEN, NOT RUN
     /// (code-only mode).
     #[test]
     fn w4_d43_the_pufferfish_and_orca_anchor_nudges() {
@@ -14529,7 +14578,7 @@ mod anchor_tests {
         assert_eq!(boss_half_size(NpcKind::Retinazer, 200.0), Some(107.0));
         assert_eq!(boss_half_size(NpcKind::Plantera, 154.0), Some(77.0));
         // `case 264` is PlanterasTentacle; 246/249 (Golem heads) are absent
-        // from `Main.cs:23048-23100`.
+        // from `Main.cs:23435-23560`.
         assert_eq!(boss_half_size(NpcKind::PlanterasTentacle, 34.0), Some(21.0));
         assert_eq!(boss_half_size(NpcKind::GolemHead, 118.0), None);
         assert_eq!(boss_half_size(NpcKind::GolemHeadFree, 138.0), None);
@@ -14584,7 +14633,7 @@ mod anchor_tests {
         let _ = w;
     }
 
-    /// I7-9 — `DrawNPCDirect_Deerclops`'s origin (`Main.cs:26341-26349`):
+    /// I7-9 — `DrawNPCDirect_Deerclops`'s origin (`Main.cs:26930-26945`):
     /// `spriteDirection == 1` → origin.X 106 (`lean +4` over the 110 half
     /// cell); else `Width - 106` = 114 (`lean -4`). The port had both signs
     /// inverted. WRITTEN, NOT RUN.
@@ -14599,7 +14648,7 @@ mod anchor_tests {
         assert_eq!(cx + deerclops_lean(-1) - cw * 0.5, cx - 114.0);
     }
 
-    /// I7-10 — the King Slime's ninja (`Main.cs:22940-22959`): the sheet is
+    /// I7-10 — the King Slime's ninja (`Main.cs:23380-23399`): the sheet is
     /// centred on the boss with `zero = (-vx·2, -vy)`, the per-frame Y
     /// nudges and `rotation = vx·0.05`. WRITTEN, NOT RUN.
     #[test]
@@ -15865,6 +15914,16 @@ mod f462_tests {
         assert_eq!(straight, base);
     }
 
+    /// A4 p00770 — `Main.cs:24111`: the Queen Slime's `color19` is
+    /// `Color.Lerp(Color.White, npcColor, 0.5f)` (opaque), used raw for the
+    /// wings (`:24114`) and through `GetAlpha` for the body (`:24204`).
+    #[test]
+    fn p00770_queen_slime_color19_lerps_white_and_npc_color() {
+        assert_eq!(queen_slime_color19([0.0, 0.0, 0.0]), [0.5, 0.5, 0.5, 1.0]);
+        assert_eq!(queen_slime_color19([1.0, 1.0, 1.0]), [1.0, 1.0, 1.0, 1.0]);
+        assert_eq!(queen_slime_color19([0.2, 0.4, 1.0]), [0.6, 0.7, 1.0, 1.0]);
+    }
+
     /// c2120 (a16-076) — `Main.cs:24696`: the pillar glow ghosts draw with
     /// `new Color(64, 64, 64, 0) * rCurrentNPC.Opacity` (alpha 0 = the
     /// additive shader path), at the body's rotation/halfSize pivot.
@@ -16163,6 +16222,14 @@ mod f533_tests {
             [33.5, 40.7],
             "vy != 0 keeps the unfloored anchor"
         );
+        // Zoom 2: the floor + %16 snap run in pre-zoom screen units
+        // (`vector61`), not zoomed backbuffer pixels: (20.25 - 0) + 0 = 20.25
+        // -> floor 20 -> %16 = 4 (> 2 and < 14, kept) on X; Y floor(20.7).
+        let screen = Vec2::new(0.0, 0.0);
+        assert_eq!(
+            bound_town_slime_old_snap([20.25, 20.7], 0.0, z, 2.0, screen),
+            [20.0, 20.0]
+        );
     }
 
     /// F533 c2111 (a16-100): `Main.cs:23262-23295` — the 693 Extra[289]
@@ -16224,15 +16291,20 @@ mod f533_tests {
         assert!((g[2] - 3.0 / 6.0).abs() < 1e-6);
         assert!((g[3] - 22.0 / 27.0).abs() < 1e-6);
 
-        let mut n = Npc::new(NpcKind::PalworldFoxsparksDistressed, 100.0, 100.0, 1, 0.0);
-        n.uid = 7;
-        n.frame = 12;
-        let o = foxparks_ghost_offsets(&n);
+        // `Main.cs:24323-24331`: a local copy of `Main.TileFrameSeed`, two
+        // discarded pulls for copy 0, then the 3rd/4th draws — the same for
+        // every 696 in the frame (not keyed by uid/frame).
+        let mut seed = tr_core::flame::tile_frame_seed_at(0.5);
+        let _ = tr_core::flame::random_int(&mut seed, -1, 2);
+        let _ = tr_core::flame::random_int(&mut seed, -1, 2);
+        let exp = [
+            tr_core::flame::random_int(&mut seed, -1, 2) as f32,
+            tr_core::flame::random_int(&mut seed, -1, 2) as f32,
+        ];
+        let o = foxparks_ghost_offsets(0.5);
         assert_eq!(o[0], [0.0, 0.0], "copy 0 is zeroed after the draws");
-        assert!((-1.0f32..=1.0).contains(&o[1][0]) && (-1.0f32..=1.0).contains(&o[1][1]));
-        assert_eq!(o[1][0].fract(), 0.0, "integer jitter");
-        assert_eq!(o[1][1].fract(), 0.0, "integer jitter");
-        assert_eq!(o, foxparks_ghost_offsets(&n), "deterministic per (uid, frame)");
+        assert_eq!(o[1], exp, "copy 1 = 3rd/4th pull of the frame's TileFrameSeed");
+        assert_eq!(o, foxparks_ghost_offsets(0.5), "same for every 696 in a frame");
 
         assert!(temporary_bubble_popping(60, 60));
         assert!(temporary_bubble_popping(55, 60));
@@ -16321,9 +16393,9 @@ mod f533_tests {
         let kf = |b: u8| b as f32 / 255.0;
         let a1 = kf(100);
         let f = 1.0 - a1;
-        assert!((t[0] - kf(0) * (1.0 + f * 0.5)).abs() < 1e-6, "r {}", t[0]);
-        assert!((t[1] - kf(80) * (1.0 + f * 0.25)).abs() < 1e-6);
-        assert!((t[2] - kf(255) * (1.0 + f * 1.0)).abs() < 1e-6);
+        assert!((t[0] - kf(0) * (0.5 + f)).abs() < 1e-6, "r {}", t[0]);
+        assert!((t[1] - kf(80) * (0.25 + f)).abs() < 1e-6);
+        assert!((t[2] - kf(255) * (1.0 + f)).abs() < 1e-6);
         assert!((t[3] - (a1 + f * a1)).abs() < 1e-6);
     }
 }

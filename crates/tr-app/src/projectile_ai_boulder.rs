@@ -1999,9 +1999,9 @@ pub(crate) fn boulder_explosion(p: &Projectile, rng: &mut dyn DropRng) -> Vec<(f
 /// 0.3/0.65/0.85 threshold decrements), the hue colour, and per dust the
 /// type-267 body + the 3 explicit floats (velocity scale / scale / fadeIn)
 /// + the position lerp + the white CloneDust. Then the 14 type-66 hue dust.
-/// The two RainbowRodHit particles (`:71242-71249`) carry no settings draws —
-/// their BODIES skip (the ParticleOrchestrator layer; `Spawn_RainbowRodHit`
-/// `ParticleOrchestrator.cs:3444` draws its own internals, unported). The ring
+/// The two RainbowRodHit particles (`:72435-72442`) carry no settings draws
+/// and run inline through the orchestrator emitter (`Spawn_RainbowRodHit`,
+/// `orchestrator_dust::rainbow_rod_hit`, 272 draws + 12 dust-267 each). The ring
 /// depth is the C# `oldPos.Length` — `trail_cache_length(1047)` = 25
 /// (`ProjectileID.cs:387`).
 ///
@@ -2080,9 +2080,27 @@ pub(crate) fn rainbow_boulder_death(
             }
         }
     }
-    // `:71242-71249` — the two RainbowRodHit particles: no settings draws,
-    // bodies skipped (the particle layer).
-    // `:71250-71255` — the 14 type-66 hue dust.
+    // `:72435-72442` — the two RainbowRodHit particles run INLINE at the
+    // centre (num61 = 0, 0.25; movement = UnitX.RotatedBy(num61×2π)×16;
+    // RequestParticleSpawn executes the 272-draw / 12-dust-267 body here).
+    // The emitter ignores the settings' invoker.
+    if let Some(ur) = rng.as_unified_random() {
+        for step in 0..2 {
+            let num = step as f32 * 0.25;
+            let mov = crate::bow_launch::rotated_by(
+                Vec2::new(1.0, 0.0),
+                (num * (std::f32::consts::PI * 2.0)) as f64,
+            ) * 16.0;
+            let settings = crate::orchestrator_dust::OrchestraSettings {
+                position: target_start,
+                movement: mov,
+                info: 0,
+                invoker: 0,
+            };
+            crate::orchestrator_dust::rainbow_rod_hit(&settings, ur, dust, dust_ctx, world);
+        }
+    }
+    // `:72443-72449` — the 14 type-66 hue dust.
     for _ in 0..14 {
         let hue = rng.next_float(); // `:71252` the hslToRgb hue argument
         let idx = dust.new_dust(
@@ -3368,6 +3386,21 @@ mod tests {
                     cc.color = Color::new(255, 255, 255, 255);
                 }
             }
+        }
+        // `:72435-72442` — the two inline RainbowRodHit particles.
+        for step in 0..2 {
+            let num = step as f32 * 0.25;
+            let mov = crate::bow_launch::rotated_by(
+                Vec2::new(1.0, 0.0),
+                (num * (std::f32::consts::PI * 2.0)) as f64,
+            ) * 16.0;
+            let settings = crate::orchestrator_dust::OrchestraSettings {
+                position: center(&p),
+                movement: mov,
+                info: 0,
+                invoker: 0,
+            };
+            crate::orchestrator_dust::rainbow_rod_hit(&settings, &mut mirror, &mut mpool, &c, &w);
         }
         for _ in 0..14 {
             let hue = mirror.next_float();

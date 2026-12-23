@@ -1434,4 +1434,74 @@ mod tests {
         }
         assert_eq!(rng2.peek(), mirror.peek(), "client: only the inline HitEffect draws");
     }
+
+    /// c11372/c11374 — the `:37159` latch client gate and the `NewNPC`
+    /// getGoodWorld `Next(3)` burns at the C# call positions
+    /// (`NPC.cs:81731-81741`: four in the latch, one for the boss).
+    #[test]
+    fn the_latch_client_gate_and_good_world_rolls() {
+        let w = arena();
+        let (mut dust, dust_ctx, mut gore) = fx();
+        // Client (netMode == 1): the latch does not fire (`:37159`).
+        let mut pool = [tablet(100.0 * 16.0 + 8.0 - 27.0, 30.0 * 16.0 - 27.0)];
+        let mut rng = UnifiedRandom::new(83);
+        let before = rng.peek();
+        let out = style83_step(
+            &mut pool, 0, &w, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 1,
+            &mut rng, &mut dust, &dust_ctx, &mut gore,
+        );
+        assert_eq!(pool[0].local_ai[3], 0.0, "client: the latch stays unspent (:37159)");
+        assert!(out.spawns.is_empty(), "client spawns nothing");
+        assert_eq!(rng.peek(), before, "client latch draws nothing");
+        // For-the-Worthy: the latch burns one Next(3) per NewNPC call.
+        let mut w_ftw = arena();
+        w_ftw.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut pool2 = [tablet(100.0 * 16.0 + 8.0 - 27.0, 30.0 * 16.0 - 27.0)];
+        let mut rng2 = UnifiedRandom::new(83);
+        let mut mirror = UnifiedRandom::new(83);
+        let out2 = style83_step(
+            &mut pool2, 0, &w_ftw, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0,
+            &mut rng2, &mut dust, &dust_ctx, &mut gore,
+        );
+        assert_eq!(out2.spawns.len(), 4);
+        for _ in 0..4 {
+            let _ = mirror.next_max(3);
+        }
+        assert_eq!(rng2.peek(), mirror.peek(), "four NewNPC getGoodWorld rolls (:37178)");
+        // The boss summon: the ONE side Next(2) then the boss NewNPC Next(3).
+        let mut pool3 = [
+            tablet(100.0 * 16.0 + 8.0 - 27.0, 30.0 * 16.0 - 27.0),
+            devotee(0.0, 0.0),
+            devotee(0.0, 0.0),
+            devotee(0.0, 0.0),
+            devotee(0.0, 0.0),
+        ];
+        for p in pool3.iter_mut().skip(1) {
+            p.hp = 0;
+        }
+        tag(&mut pool3[0], 437);
+        tag(&mut pool3[1], 379);
+        tag(&mut pool3[2], 379);
+        tag(&mut pool3[3], 438);
+        tag(&mut pool3[4], 438);
+        pool3[0].local_ai[3] = 1.0;
+        pool3[0].ai[0] = 2.0;
+        pool3[0].ai[1] = 3.0;
+        pool3[0].local_ai[1] = 4.0;
+        pool3[0].local_ai[2] = 5.0;
+        let mut rng3 = UnifiedRandom::new(83);
+        let mut mirror3 = UnifiedRandom::new(83);
+        let out3 = style83_step(
+            &mut pool3, 0, &w_ftw, &[cand(1600.0, 480.0)], 437, &tagged_type, false, 0, 0,
+            &mut rng3, &mut dust, &dust_ctx, &mut gore,
+        );
+        assert_eq!(out3.spawns.len(), 1);
+        let _ = mirror3.next_max(2);
+        let _ = mirror3.next_max(3);
+        assert_eq!(
+            rng3.peek(),
+            mirror3.peek(),
+            "the side Next(2) then the boss NewNPC Next(3) (:37239)"
+        );
+    }
 }

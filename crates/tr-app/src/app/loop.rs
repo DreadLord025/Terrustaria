@@ -1745,6 +1745,82 @@ impl App {
         crate::input_map::is_bound(&self.keybinds, action, code)
     }
 
+    /// Menu/front `Inventory` trigger: `PlayerInput.cs:1506-1510` selects
+    /// `CurrentProfile.InputModes[InputMode.KeyboardUI]` while
+    /// `Main.gameMenu && !WritingText`; that profile has its own rebindable
+    /// `Inventory` row (default Escape, `KB_UI`). `App::is_bound` stays the
+    /// gameplay `InputMode.Keyboard` table (in-world + `WritingText`).
+    pub(crate) fn is_bound_ui(&self, action: crate::input_map::Action, code: KeyCode) -> bool {
+        let trigger = match action {
+            crate::input_map::Action::Inventory => "Inventory",
+            _ => return self.is_bound(action, code),
+        };
+        self.ingame_options
+            .controls
+            .registry
+            .current()
+            .keys(crate::input_profiles::InputMode::KeyboardUi, trigger)
+            .iter()
+            .any(|k| crate::input_map::parse_key(k) == Some(code))
+    }
+
+    /// `UIElement.LeftMouseDown`: the controls subscribed to
+    /// `OnLeftMouseDown` activate on the PRESS edge, not the release
+    /// `ClickEvent`. Only the Workshop publish-info form has such controls
+    /// outside the scrollbar (`AWorkshopPublishInfoState.cs:172` Preview,
+    /// `:396` Publicity, `:428` Tag, `:216` Disclaimer).
+    fn front_press_click(&mut self) {
+        let (sw, sh) = self.front_screen_size();
+        let screen = Vec2::new(sw, sh);
+        let mouse = self.front_pointer();
+        let click = match self.front.as_ref() {
+            Some(crate::app::flow::FrontScreen::WorkshopPublishInfo { state, .. }) => {
+                let tag_count = state.tags.len();
+                let l = crate::ui::workshop_publish_info::form_layout(screen, tag_count);
+                crate::ui::workshop_publish_info::click_at(&l, tag_count, state.scroll, mouse)
+            }
+            _ => return,
+        };
+        match click {
+            Some(crate::ui::workshop_publish_info::FormClick::Preview) => {
+                // `Click_SetPreviewImage` (`:206-210`): sound 10.
+                self.audio.play_menu("Menu_Open");
+                if let Some(crate::app::flow::FrontScreen::WorkshopPublishInfo { state, .. }) =
+                    self.front.as_mut()
+                {
+                    state.set_preview_image(None, None);
+                }
+            }
+            Some(crate::ui::workshop_publish_info::FormClick::Publicity(i)) => {
+                // `GroupOptionButton.LeftMouseDown` (`GroupOptionButton.cs:255`):
+                // sound 12, then `ClickPublicityOption` (`:485-494`).
+                self.audio.play_menu("Menu_Tick");
+                if let Some(crate::app::flow::FrontScreen::WorkshopPublishInfo { state, .. }) =
+                    self.front.as_mut()
+                {
+                    state.click_publicity(
+                        crate::ui::workshop_publish_info::PUBLICITY_OPTIONS[i].0,
+                    );
+                }
+            }
+            Some(crate::ui::workshop_publish_info::FormClick::Tag(i)) => {
+                // `ClickTagOption` (`:478-483`), 12 from the press.
+                self.audio.play_menu("Menu_Tick");
+                if let Some(crate::app::flow::FrontScreen::WorkshopPublishInfo { state, .. }) =
+                    self.front.as_mut()
+                {
+                    state.click_tag(i);
+                }
+            }
+            Some(crate::ui::workshop_publish_info::FormClick::Disclaimer) => {
+                // The Steam terms page is the excluded Steam half; the
+                // group button's own `LeftMouseDown` 12 (`:216`) still plays.
+                self.audio.play_menu("Menu_Tick");
+            }
+            _ => {}
+        }
+    }
+
     /// `KeyStatus["ToggleCreativeMenu"]`'s keyboard row (`PlayerInput.cs:2087`,
     /// default `"C"`). The trigger is outside the port's 14-row live
     /// `Action` table, but the manage-controls screen owns its profile entry
@@ -2079,6 +2155,11 @@ impl App {
                         hit,
                         rect,
                     );
+                    // `UserInterface.HandleClick`'s press arm (`:236-239`):
+                    // `MouseDownEvent` fires before `DoubleClickEvent`;
+                    // `OnLeftMouseDown` controls (publish-info
+                    // Preview/Publicity/Tag/Disclaimer) activate here (c1173).
+                    self.front_press_click();
                 }
                 // The C# raises `MouseDown` **and**
                 // `DoubleClick` on the second press

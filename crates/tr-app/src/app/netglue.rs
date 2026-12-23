@@ -373,13 +373,23 @@ impl App {
                                     let (px, py) = drop.spawn_center_px();
                                     // c2534 — the record is the `Item.NewItem`
                                     // rect centre; the centre seam lands the box.
-                                    crate::world_sim::items::spawn_item_drop_centre(
-                                        &mut self.items,
-                                        rng,
-                                        id,
-                                        1,
-                                        Vec2::new(px, py),
-                                    );
+                                    match drop.prefix {
+                                        Some(prefix) => crate::world_sim::items::spawn_item_drop_centre_prefix(
+                                            &mut self.items,
+                                            rng,
+                                            id,
+                                            1,
+                                            Vec2::new(px, py),
+                                            prefix.clamp(0, i32::from(u16::MAX)) as u16,
+                                        ),
+                                        None => crate::world_sim::items::spawn_item_drop_centre(
+                                            &mut self.items,
+                                            rng,
+                                            id,
+                                            1,
+                                            Vec2::new(px, py),
+                                        ),
+                                    }
                                 }
                             }
                         }
@@ -515,9 +525,16 @@ impl App {
     ) {
         // `WorldGen.PlaceChest` (`WorldGen.cs:58401-58435`) returns the object's
         // top-left; `Chest.CreateChest` (`Chest.cs:590-607`) claims the store
-        // slot there. Either failing is the C# `-1` refusal.
-        let placed = tr_core::edit::place_chest(&mut self.world, x, y, kind, style)
-            .and_then(|(ox, oy)| crate::chest::try_create_chest(&mut self.world_chests, ox, oy));
+        // slot there. Either failing is the C# `-1` refusal. c29295 — the
+        // `Chest.FindEmptyChest` HookCheckIfCanPlace gate (:3202/:3465/:3475)
+        // runs before the tile write, so a taken coord / full store leaves no
+        // ghost container tiles.
+        let placed = if crate::chest::placement_free(&self.world_chests, kind, style, x, y) {
+            tr_core::edit::place_chest(&mut self.world, x, y, kind, style)
+                .and_then(|(ox, oy)| crate::chest::try_create_chest(&mut self.world_chests, ox, oy))
+        } else {
+            None
+        };
         match placed {
             Some(idx) => {
                 // `:2015`/`:2053`/`:2092` тАФ the success relay to everyone.
@@ -1501,8 +1518,8 @@ impl App {
                 // validated values to everyone else, section-culled unless
                 // the NPC died (`IsSectionActive`, the check-time grid).
                 let section = (
-                    net::section_x(self.npcs[slot].x as i32 / TILE_PX as i32),
-                    net::section_y(self.npcs[slot].y as i32 / TILE_PX as i32),
+                    net::section_x((self.npcs[slot].x as i32) >> 4),
+                    net::section_y((self.npcs[slot].y as i32) >> 4),
                 );
                 server.relay_strike(
                     &S2c::NpcStrike(st),
@@ -2440,7 +2457,8 @@ impl App {
                     // (`ev.player`, passed through unforced, `:2824-2825`) and
                     // anchors the Prime (and the whole pack) on that slot.
                     -16 => crate::world_sim::npcs::spawn_mech_queen(self, plr as u8),
-                    // `Misc.CombatBookVolumeTwoUsed` (`:2925-2929`): world chat
+                    // `Misc.CombatBookVolumeTwoUsed` (`MessageBuffer.cs:2928-2933`,
+                    // `num212 == -17`): world chat
                     // line, flag, `TrySendData(7)` re-push.
                     -17 => {
                         self.announce_world(
@@ -2451,7 +2469,8 @@ impl App {
                         self.world.combat_book_volume_two_was_used = true;
                         server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                     }
-                    // `Misc.PeddlersSatchelUsed` (`:2931-2935`): world chat
+                    // `Misc.PeddlersSatchelUsed` (`MessageBuffer.cs:2934-2939`,
+                    // `num212 == -18`): world chat
                     // line, flag, `TrySendData(7)` re-push.
                     -18 => {
                         self.announce_world(
@@ -3806,31 +3825,24 @@ impl App {
             // (`MessageBuffer.cs:2244-2253`) is the ITEM lane's task-seed
             // (research/318, the g48 adjudication) тАФ bodies + codecs only here.
             C2s::ReleaseItemOwnership(r) => {
-                // `MessageBuffer.cs:2305-2327`: when the drop is reserved for
-                // the SENDER, clear the reservation, re-run `FindOwner`
-                // (the port has no owner search: the 255 reset is the
-                // force-assign shape) and re-announce as `22` (a14-g06-7).
+                // `MessageBuffer.cs:2305-2327`: C# acts only when the drop is
+                // reserved for the SENDER (`playerIndexTheItemIsReservedFor ==
+                // whoAmI`); the port's reservation is `net_reserved`. The host
+                // arm clears the reservation/hold, re-runs `FindOwner`
+                // (`WorldItem.cs:203-208,258-261`: with `forceAssignToServer`
+                // `num2 = 255` and `num2 == num == 255` early-returns WITHOUT
+                // touching `grabDelayPlayer`/`grabDelayTime`) and re-announces
+                // `22` with the drop's current grab-delay pair (a14-g06-7).
                 let slot = r.slot;
                 let mine = self
                     .net_reserved
                     .get(&slot)
-                    .is_some_and(|(who, _)| *who as u32 == id)
-                    // a14-g06-7: the HOST's reservation is the drop's own
-                    // grab-delay pair (`playerIndexTheItemIsReservedFor`), so
-                    // a release from its owner must take this path even though
-                    // `net_reserved` is the CLIENT-side map.
-                    || self.items.get(slot as usize).is_some_and(|it| {
-                        it.grab_delay_time > 0 && it.grab_delay_player == id as u8
-                    });
+                    .is_some_and(|(who, _)| *who as u32 == id);
                 if mine {
                     self.net_reserved.remove(&slot);
                     if let Some(it) = self.items.get_mut(slot as usize) {
-                        // `WorldItem.cs:205-216`: `grabDelayPlayer = 255`,
-                        // `grabDelayTime = 0` frees it for anyone.
-                        if it.grab_delay_player == id as u8 {
-                            it.grab_delay_player = 255;
-                            it.grab_delay_time = 0;
-                        }
+                        // The grab-delay pair is left untouched (`WorldItem.cs:
+                        // 258-261` early return); the 22 carries it as-is.
                         let owner = net::ItemOwner {
                             slot,
                             reserved_for: 255,
@@ -5203,14 +5215,14 @@ impl App {
         }
     }
 
-    /// The `102` client fan (`MessageBuffer.cs:3662-3705`): the picker's
+    /// The `102` client fan (`MessageBuffer.cs:3747-3802`): the picker's
     /// team gate, the 700 px distance cull, the spiral dust trail per
     /// qualifying player, then `NebulaLevelup` on the local player. The
     /// port's player set is the local player + the peer snapshots (the C#
     /// walks all 255 `Main.player` slots; the inactive ones fail `active`).
     fn apply_nebula_levelup(&mut self, n: &net::NebulaLevelupRequest) {
         let other = Vec2::new(n.x, n.y);
-        // The picker's team (`player11.team`, `:3666`): the local player or
+        // The picker's team (`player13.team`, `:3762`): the local player or
         // a peer snapshot; an unknown picker reads team 0 (no team gate).
         let picker_team = if n.player_id as u32 == self.local_id {
             self.player.as_ref().map(|p| p.team).unwrap_or(0)
@@ -5230,7 +5242,7 @@ impl App {
                 Vec2::new(p.x + crate::player::WIDTH * 0.5, p.y + crate::player::HEIGHT * 0.5)
             })
         };
-        // The qualifying players: (center, team). `MessageBuffer.cs:3662-3665`:
+        // The qualifying players: (center, team). `MessageBuffer.cs:3762` (case 102):
         // `if (!player.active || player.dead || ...) continue` — a dead peer
         // (`hp <= 0`, the `135`/`118` store) is skipped like the local player.
         // The qualifying players in stable SLOT order (the C# walks
@@ -5246,7 +5258,7 @@ impl App {
         }
         for (&peer, p) in &self.remote_players {
             if p.dead || p.hp <= 0 {
-                continue; // `:3663` `!player.active || player.dead`
+                continue; // `:3762` `!player.active || player.dead`
             }
             targets.push((
                 peer,
@@ -5258,7 +5270,7 @@ impl App {
         let ctx = self.spawn_ctx();
         let mut local_qualifies = false;
         for (slot, center, team) in targets {
-            // `:3666` тАФ `player11.team != 0 && player11.team != player12.team`
+            // `:3666` тАФ `player13.team != 0 && player13.team != player14.team`
             // skips the player; team 0 picks up anyone. Then the 700 px
             // distance cull (`!(player12.Distance(other) < 700f)`).
             if picker_team != 0 && picker_team != team {
@@ -5270,7 +5282,7 @@ impl App {
             if slot == self.local_id {
                 local_qualifies = true;
             }
-            // The dust trail (`:3670-3702`): the pickerтЖТplayer direction,
+            // The dust trail (`:3766-3798`): the pickerтЖТplayer direction,
             // the spiral spin, the per-6px dust spawns.
             if let Some(picker_center) = picker_center {
                 let value2 = picker_center - center;
@@ -5320,7 +5332,7 @@ impl App {
                             tr_core::particles::Color::default(),
                             1.5,
                         );
-                        // `:3698-3701` тАФ the C# writes through the returned
+                        // `:3794-3797` тАФ the C# writes through the returned
                         // index (6000 on a refused spawn); the fade counter
                         // advances regardless (`num110 = fadeIn = num110 +
                         // num111`). The port guards the sentinel write but
@@ -5338,7 +5350,7 @@ impl App {
                 }
             }
         }
-        // `player12.NebulaLevelup(num106)` (`:3704`) тАФ the local player only
+        // `player12.NebulaLevelup(num106)` (`:3704` -> `:3800` in 1.4.6.2) тАФ the local player only
         // (the method's `whoAmI != Main.myPlayer` guard, `Player.cs:57032`).
         // `player14.NebulaLevelup(num136)` runs INSIDE the qualifying-player
         // loop (`MessageBuffer.cs:3800`), after the team/700px `continue`s, so
@@ -6426,7 +6438,7 @@ impl App {
     }
 
     fn host_join_world_state(&mut self, server: &net::Server, id: u32) {
-        // The join item burst (`MessageBuffer.cs:843-850`): one `21 ItemDrop`
+        // The join item burst (`MessageBuffer.cs:890-897`): one `21 ItemDrop`
         // + one `22 ItemOwner` per live slot, to the joining client only.
         // The reservation rides the C# field default 255 = unreserved
         // (`WorldItem.cs:139`); the grab-delay pair carries the drop's LIVE
@@ -9108,7 +9120,7 @@ impl App {
                 self.world.tower_shield_stardust = clamp(t.stardust);
             }
             // `case 102` тАФ the nebula booster fan (W4-g50,
-            // `MessageBuffer.cs:3662-3705`): for every active, living,
+            // `MessageBuffer.cs:3747-3802`): for every active, living,
             // same-team player within 700 px of the pickup point, the
             // spiral dust trail from that player toward the picker, then
             // `NebulaLevelup` on the local player. The dust draws ride the
@@ -11519,8 +11531,9 @@ impl App {
     /// restore; `windSpeedCurrent` is NOT touched outside the State-3 gate.
     fn apply_world_info_repush(&mut self, info: &net::WorldInfo) {
         let w = &mut self.world;
-        // `MessageBuffer.cs:490` reads `Main.GameMode` from the world-info byte
-        // before the flags block (`WorldInfo` writer `NetMessage.cs:241`); the
+        // `MessageBuffer.cs:518` (`case 7`) reads `Main.GameMode` from the
+        // world-info byte before the flags block (`WorldInfo` writer
+        // `NetMessage.cs:243`); the
         // re-push must keep the client's world in sync (K5-1).
         w.game_mode = info.game_mode as i32;
         // `MessageBuffer.cs:488`/`:491` — the world id/uuid ride the same
@@ -12009,8 +12022,8 @@ impl App {
         );
         world.spawn_x = info.spawn_tile_x as i32;
         world.spawn_y = info.spawn_tile_y as i32;
-        // `MessageBuffer.cs:490`: the world-info header carries `Main.GameMode`
-        // (a byte; `NetMessage.cs:241`). The install applies it (K5-1).
+        // `MessageBuffer.cs:518` (`case 7`): the world-info header carries
+        // `Main.GameMode` (a byte; `NetMessage.cs:243`). The install applies it (K5-1).
         world.game_mode = info.game_mode as i32;
         world.time = info.time as f64;
         world.day_time = info.day_time;
@@ -13612,8 +13625,8 @@ impl App {
                                 net_important,
                             );
                             let section = (
-                                net::section_x(st.x as i32 / TILE_PX as i32),
-                                net::section_y(st.y as i32 / TILE_PX as i32),
+                                net::section_x((st.x as i32) >> 4),
+                                net::section_y((st.y as i32) >> 4),
                             );
                             let ctx = net::RelayCtx::Projectile {
                                 ignores_sections,
@@ -13691,15 +13704,25 @@ impl App {
     }
 
     /// The 10 Hz state tick: the player snapshot, the world-item cadence
-    /// (wave A) and the projectile outbox drain (S1-I-4d). The NPC `23` /
+    /// (wave A) and the fallback outbox drains (S1-I-4d). The NPC `23` /
     /// projectile `27`/`29` sends are produced at 60 Hz by
     /// `npc_sync_cadence` / `proj_sync_cadence` below (the C#'s per-NPC /
     /// per-projectile `netSpam` gates, `NPC.cs:90583-90631` /
-    /// `Projectile.cs:17210-17244`) тАФ NOT by a whole-set broadcast here. The
-    /// NPC outbox drains on its own 60 Hz step (`drain_npc_outbox`, a18-144);
-    /// the 10 Hz block below keeps a fallback drain for entries queued outside
-    /// `net_tick` (tests).
+    /// `Projectile.cs:17210-17244`) тАФ NOT by a whole-set broadcast here. Both
+    /// the NPC and the projectile outboxes drain on the SAME 60 Hz step that
+    /// filled them (`drain_npc_outbox`, a18-144; `drain_proj_outbox`,
+    /// c3134/c3135); the 10 Hz block below keeps a fallback drain for entries
+    /// queued outside `net_tick` (tests).
     pub(crate) fn net_tick(&mut self, dt: f32) {
+        // `Main.TriggerPing`'s relay (`Main.cs:56546-56549`): take the map
+        // markers before the role gate so single-player (NetRole::Off) drops
+        // them instead of growing `ping_outbox` unbounded (c3137; the C# adds
+        // the marker locally and sends no packet at `netMode == 0`).
+        let pings = self
+            .map
+            .as_mut()
+            .map(|m| std::mem::take(&mut m.ping_outbox))
+            .unwrap_or_default();
         if matches!(self.net, NetRole::Off) {
             return;
         }
@@ -13718,12 +13741,7 @@ impl App {
             self.net_ping_tick();
         }
         // `Main.TriggerPing`'s relay (`Main.cs:56546-56549`): the map markers
-        // added this frame go out as `NetPingModule` packets.
-        let pings = self
-            .map
-            .as_mut()
-            .map(|m| std::mem::take(&mut m.ping_outbox))
-            .unwrap_or_default();
+        // added this frame (taken above) go out as `NetPingModule` packets.
         for pos in pings {
             self.send_module(
                 crate::app::netmodules::module_id::PING,
@@ -13737,10 +13755,13 @@ impl App {
         // S1-I-4d: the NPC/projectile decision layers run on the C#'s 60 Hz
         // simulation cadence (`NPC.cs:90513`, `Projectile.cs:17210`), NOT the
         // 10 Hz send tick. Step them once per accumulated fixed step here so
-        // both the real frame loop and the net-only test pump drive them; the
-        // NPC outbox drains on its own step (a18-144), the projectile outbox
-        // still on the 10 Hz tick below. Cap the burst like `FixedStepper` so
-        // a long stall does not run away.
+        // both the real frame loop and the net-only test pump drive them; both
+        // outboxes drain on the SAME 60 Hz step that decided them
+        // (`drain_npc_outbox` a18-144, `drain_proj_outbox` c3134: the C#
+        // `SendData` runs inline in `Projectile.Update`/`Kill`,
+        // `Projectile.cs:17238`/`:71782`), and the 10 Hz block below keeps a
+        // fallback drain for entries queued outside `net_tick` (tests). Cap the
+        // burst like `FixedStepper` so a long stall does not run away.
         self.net_sync_cadence_timer += dt;
         let mut steps = 0;
         while self.net_sync_cadence_timer >= 1.0 / 60.0 && steps < 8 {
@@ -13752,6 +13773,10 @@ impl App {
             // outbox here, before the next step overwrites `net_npc_last_info`.
             self.drain_npc_outbox();
             self.proj_sync_cadence();
+            // c3134/c3135: the `27`/`29` sends leave on the SAME 60 Hz step
+            // that decided them, like `drain_npc_outbox` above (the C# sends
+            // synchronously inside the projectile `Update`/`Kill`).
+            self.drain_proj_outbox();
             // W4-c28: the client's player-state cadence runs on the same
             // 60 Hz step (`Player.Update` тЖТ `TrySyncingInput`,
             // `Main.DoUpdate` тЖТ `TrySyncingMyPlayer`/`UpdateClient`).
@@ -15895,8 +15920,8 @@ impl App {
             // `dead` in the `C2s::NpcStrike` arm, `MessageBuffer.cs:1880-1882`).
             let dead = false;
             let section = (
-                net::section_x(npc.x as i32 / TILE_PX as i32),
-                net::section_y(npc.y as i32 / TILE_PX as i32),
+                net::section_x((npc.x as i32) >> 4),
+                net::section_y((npc.y as i32) >> 4),
             );
             // `NetMessage.cs:102-107` (the `case 28` cascade): on the server
             // a first-sighting NPC gets its priority `23` right before the
@@ -18530,7 +18555,7 @@ mod handshake_tests {
 
     /// W4-g51 `159 RequestSection` (F080 c0349): `MessageBuffer.cs:4563-4569`
     /// reads the two u16 section coordinates and calls
-    /// `NetMessage.SendSection` (`NetMessage.cs:2697-2720`), which gates the
+    /// `NetMessage.SendSection` (`NetMessage.cs:2846-2871`), which gates the
     /// bounds + `!TileSections[sx, sy]`, marks the section sent and streams
     /// ONE `10 TileBlock` (200x150 at `(sx * 200, sy * 150)`).
     #[test]
@@ -18968,7 +18993,7 @@ mod handshake_tests {
 
     #[test]
     fn the_join_burst_streams_the_live_items_with_their_reservations() {
-        // `MessageBuffer.cs:843-850` тАФ one `21` + one `22` per live slot, to
+        // `MessageBuffer.cs:890-897` тАФ one `21` + one `22` per live slot, to
         // the joining client only, BEFORE the first cadence tick.
         let (mut host_app, mut client_app) = connect_pair("", "");
         let mut drop = item::ItemDrop::new(7, 3, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
@@ -19005,18 +19030,25 @@ mod handshake_tests {
         // worldItem.SyncItem(); }` (`Main.cs:66389-66400`; SyncItem is an
         // unconditional `SendData(21, ..., whoAmI)` `WorldItem.cs:622-625`,
         // air rewritten to `151` `NetMessage.cs:89-100`). The port's cadence
-        // batches 6 ticks per call, so 10 calls = one heartbeat; the port
-        // walks its live list (M6-NET-5), so a one-drop pool wraps to slot 0.
+        // batches 6 ticks per call, so 10 calls = one heartbeat. The first
+        // half pins the port's diff stream for a new drop (the recorded
+        // M6-NET-5 stand-in for the C# event-driven `SyncItem`).
         let (mut host_app, mut client_app) = in_world_pair();
-        // Dispatch every queued client frame and count the `21 ItemState`
-        // frames that arrived.
-        let drain_item_states = |client_app: &mut App| -> usize {
+        // Dispatch every queued client frame and list the item frames that
+        // arrived: `(slot, is_dead)` (a `21 ItemState` or a `151 ItemDead`).
+        let drain_item_frames = |client_app: &mut App| -> Vec<(i16, bool)> {
             let role = std::mem::replace(&mut client_app.net, NetRole::Off);
-            let mut n = 0;
+            let mut frames = Vec::new();
             if let NetRole::Client(client) = &role {
                 while let Ok(ev) = client.events.try_recv() {
-                    if let net::ClientEvent::Frame(S2c::ItemState(_)) = &ev {
-                        n += 1;
+                    match &ev {
+                        net::ClientEvent::Frame(S2c::ItemState(d)) => {
+                            frames.push((d.slot, false))
+                        }
+                        net::ClientEvent::Frame(S2c::ItemDead { slot }) => {
+                            frames.push((*slot, true))
+                        }
+                        _ => {}
                     }
                     client_app.client_event(client, ev);
                 }
@@ -19025,10 +19057,21 @@ mod handshake_tests {
             // `poll_net`'s client tail (`netglue.rs:717`): the `21` apply arms
             // only mark `net_items_dirty`; the render list rebuilds here.
             client_app.net_rebuild_lists();
-            n
+            frames
+        };
+        let gather = |client_app: &mut App| -> Vec<(i16, bool)> {
+            let mut all = Vec::new();
+            for _ in 0..100 {
+                all.extend(drain_item_frames(client_app));
+                if !all.is_empty() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            all
         };
         for _ in 0..10 {
-            drain_item_states(&mut client_app);
+            drain_item_frames(&mut client_app);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         let mut drop = item::ItemDrop::new(7, 3, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
@@ -19037,15 +19080,11 @@ mod handshake_tests {
         // Tick 1: the diff sends the new drop once (slot 0).
         host_app.net_tick(0.1);
         assert_eq!(host_app.net_play_counter, 6);
-        let mut seen = 0;
-        for _ in 0..100 {
-            seen += drain_item_states(&mut client_app);
-            if seen > 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert_eq!(seen, 1, "the diff `21` for the new drop");
+        assert_eq!(
+            gather(&mut client_app),
+            vec![(0, false)],
+            "the diff `21` for the new drop"
+        );
         assert_eq!(client_app.items.len(), 1, "the drop streamed to the client");
         assert_eq!(client_app.items[0].kind, 7);
         // Ticks 2..=9: no change, the diff sends no `21`.
@@ -19054,43 +19093,63 @@ mod handshake_tests {
         }
         assert_eq!(host_app.net_play_counter, 54);
         std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(
-            drain_item_states(&mut client_app),
-            0,
+        assert!(
+            drain_item_frames(&mut client_app).is_empty(),
             "no change, no diff `21` before the heartbeat"
         );
-        // Tick 10: the counter hits 60 and the heartbeat re-sends slot 0 even
-        // though the state did not change.
+        // Tick 10: the counter hits 60; `++lastItemUpdate` selects slot 1
+        // (not the live slot 0), an air slot, whose `SyncItem` goes out
+        // rewritten as `151` (`ItemDead` slot 1, `NetMessage.cs:96-99`).
         host_app.net_tick(0.1);
         assert_eq!(host_app.net_play_counter, 60);
-        assert_eq!(host_app.last_item_update, 0, "the walk wrapped to slot 0");
-        let mut heartbeat = 0;
-        for _ in 0..100 {
-            heartbeat += drain_item_states(&mut client_app);
-            if heartbeat > 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert_eq!(heartbeat, 1, "the heartbeat re-sent exactly one `21`");
-        assert_eq!(client_app.items.len(), 1, "the heartbeat patched, not spawned");
-        // Another second: the counter keeps walking, the slot stays 0 (the
-        // one-item list wraps every step) and the next heartbeat re-sends it.
+        assert_eq!(host_app.last_item_update, 1, "pre-increment picks slot 1");
+        assert_eq!(
+            gather(&mut client_app),
+            vec![(1, true)],
+            "the heartbeat synced air slot 1 as a `151`"
+        );
+        assert_eq!(client_app.items.len(), 1, "slot 0 stays");
+        // Another second: the cursor walks on to slot 2 (still air).
         for _ in 0..10 {
             host_app.net_tick(0.1);
         }
         assert_eq!(host_app.net_play_counter, 120);
-        assert_eq!(host_app.last_item_update, 0);
-        let mut second = 0;
-        for _ in 0..100 {
-            second += drain_item_states(&mut client_app);
-            if second > 0 {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
-        assert_eq!(second, 1, "the second heartbeat re-sent exactly one `21`");
+        assert_eq!(host_app.last_item_update, 2);
+        assert_eq!(
+            gather(&mut client_app),
+            vec![(2, true)],
+            "the second heartbeat walks to slot 2"
+        );
         assert_eq!(client_app.items.len(), 1);
+        // A reserved active slot is skipped: slot 2 reserved for player 2
+        // (`playerIndexTheItemIsReservedFor != 255`) sends nothing at the 180
+        // counter, while the new unreserved slot 1 still streams its diff.
+        let mut d1 = item::ItemDrop::new(7, 3, 0, 120.0, 100.0, 0.0, 0.0, 0.0);
+        d1.age = 60.0;
+        let mut d2 = item::ItemDrop::new(7, 3, 0, 140.0, 100.0, 0.0, 0.0, 0.0);
+        d2.age = 60.0;
+        host_app.items.push(d1);
+        host_app.items.push(d2);
+        host_app.net_reserved.insert(2, (2, 100));
+        host_app.last_item_update = 1; // the next heartbeat inspects slot 2
+        host_app.net_tick(0.1);
+        assert_eq!(host_app.net_play_counter, 126);
+        assert_eq!(
+            gather(&mut client_app),
+            vec![(1, false), (2, false)],
+            "the diff streams the two new drops"
+        );
+        for _ in 0..9 {
+            host_app.net_tick(0.1);
+        }
+        assert_eq!(host_app.net_play_counter, 180);
+        assert_eq!(host_app.last_item_update, 2);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(
+            drain_item_frames(&mut client_app).is_empty(),
+            "the slot reserved for player 2 is skipped by the heartbeat"
+        );
+        assert_eq!(client_app.items.len(), 3);
     }
 
     #[test]
@@ -19538,7 +19597,7 @@ mod handshake_tests {
         assert_eq!(back, block, "the RLE run and the width switches round-trip");
 
         // `20` round-trips the same records (its width/height are u8s on the
-        // wire тАФ `NetMessage.cs:619-620` тАФ so the rect fits in 255).
+        // wire тАФ `NetMessage.cs:581-582` тАФ so the rect fits in 255).
         let mut recs = block.records.clone();
         recs.resize(400, block.records[0]);
         let range = SectionRange {
@@ -21576,9 +21635,10 @@ mod handshake_tests {
         );
     }
 
-    /// F080 c0323 (`MessageBuffer.cs:1881-1902`): the outbox drains at 10 Hz
-    /// after the 60 Hz decision; the `case 27` context and skipped-flag motion
-    /// follow the SNAPSHOT projectile (`st.key`), never a reused slot.
+    /// F080 c0323 (`NetMessage.cs:1881-1904`): the outbox drains on the same
+    /// 60 Hz step as the decision (c3134); the `case 27` context and
+    /// skipped-flag motion follow the live occupant only while its key matches
+    /// the SNAPSHOT projectile (`st.key`), never a reused slot.
     #[test]
     fn f080_c0323_drain_proj_outbox_ignores_a_reused_slot() {
         use crate::app::net_proj_sync::{state_of, ProjSend};
@@ -25131,7 +25191,7 @@ mod message_family_tests {
         assert_eq!(client_app.world.tower_shield_stardust, 100);
     }
 
-    /// `case 102` (`MessageBuffer.cs:3662-3705`): the host relays with the
+    /// `case 102` (`MessageBuffer.cs:3747-3802`): the host relays with the
     /// sender forced; the client bumps the local nebula tier and grants the
     /// tier buff. The picker is the client itself, so the local player is
     /// the fan's target.
@@ -30458,8 +30518,8 @@ mod w4_g71_bg_net_tests {
     }
 
     /// K5-1 net witness: the host's `WorldInfo` carries `Main.GameMode`
-    /// (`NetMessage.cs:241`), the client install applies the byte
-    /// (`MessageBuffer.cs:490`) and the in-world re-push keeps it in sync
+    /// (`NetMessage.cs:243`), the client install applies the byte
+    /// (`MessageBuffer.cs:518`) and the in-world re-push keeps it in sync
     /// (`apply_world_info_repush`).
     #[test]
     fn the_world_info_header_carries_the_game_mode() {
@@ -30891,8 +30951,9 @@ mod f154_fix_tests {
     }
 
     // c0265: SpawnBossEvent -12..-15 (NPC.UnlockOrExchangePet, NPC.cs:81873-
-    // 81897), -17 (Combat Book Volume Two, MessageBuffer.cs:2925-2929) and
-    // -18 (Peddler's Satchel, :2931-2935) print the world line, set the flag
+    // 81897), -17 (`Misc.CombatBookVolumeTwoUsed`, MessageBuffer.cs:2928-2933)
+    // and -18 (`Misc.PeddlersSatchelUsed`, MessageBuffer.cs:2934-2939) print the
+    // world line, set the flag
     // and re-push 7 WorldInfo. The pet license also rerolls the resident pet
     // and pushes its 56 name/variation (NPC.RerollVariation, NPC.cs:81912-
     // 81935); -16 SpawnMechQueen stays on slot 0 (cross-file npcs.rs helper).
@@ -30967,7 +31028,7 @@ mod f154_fix_tests {
         let (mut host_app, mut client_app) = in_world_pair();
         let me = client_app.local_id;
         // The host kind-1 arm indexes the compacted npcs Vec by the sender
-        // slot (whoAmI overwrites the wire entity, MessageBuffer.cs:3035-3039).
+        // slot (whoAmI overwrites the wire entity, MessageBuffer.cs:3035-3038).
         while host_app.npcs.len() <= me as usize {
             host_app.npcs.push(crate::npc::Npc::new(
                 crate::npc::NpcKind::Slime,
@@ -31182,7 +31243,7 @@ mod f154_fix_tests {
     }
 
     // c0278: the 102 fan skips dead remote players (`!player.active ||
-    // player.dead`), MessageBuffer.cs:3662-3665.
+    // player.dead`), MessageBuffer.cs:3747-3802 (guard at :3762).
     #[test]
     fn f154_c0278_nebula_fan_skips_dead_peers() {
         let (mut host_app, _client_app) = in_world_pair();
@@ -31502,7 +31563,16 @@ mod f213_fix_tests {
             "DefaultAssignNewItemsToPlayer -> ReserveForLocalPlayer arms DefaultGrabDelay (Item.cs:41949-41952)"
         );
         assert_eq!(drop.grab_delay_time, 0, "noBroadcast skips ApplySpawnOwnership");
-        assert_eq!(drop.grab_delay_player, 255);
+        // Port deviation, not the C# state: C# leaves `WorldItem.grabDelayPlayer`
+        // at the int default 0 (the ctor's 255 goes to the separate
+        // `playerIndexTheItemIsReservedFor`, `WorldItem.cs:139`, and
+        // `ApplySpawnOwnership` is skipped, `Item.cs:41958-41962`). Rust stores
+        // the no-player sentinel 255 in `grab_delay_player` by default
+        // (`ItemDrop::new`); with `grab_delay_time == 0` pickup gates ignore it.
+        assert_eq!(
+            drop.grab_delay_player, 255,
+            "ItemDrop::new no-player sentinel (C# int default is 0)"
+        );
         assert!(
             host_app.net_reserved.is_empty(),
             "noBroadcast sends no 22 reservation"
@@ -31854,8 +31924,11 @@ mod f213_fix_tests {
         }
     }
 
-    // c0271: MessageBuffer.cs:2324 -- `TrySendData(22, -1, whoAmI, null,
-    // num74)` excludes the releasing sender from the ItemOwner re-announce.
+    // c0271: MessageBuffer.cs:2305-2327 -- case 39 acts only when the drop is
+    // reserved for the sender (`playerIndexTheItemIsReservedFor == whoAmI`), is
+    // a no-op on an unreserved drop, never clears the grab-delay pair
+    // (`WorldItem.cs:258-261` early return) and the `22` re-announce excludes
+    // the releasing sender (`:2324`).
     #[test]
     fn f213_c0271_release_ownership_22_reaches_others_not_the_sender() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -31870,6 +31943,21 @@ mod f213_fix_tests {
         host_app.items.push(drop);
         while second.net_events_for_test().is_some() {}
         while client_app.net_events_for_test().is_some() {}
+        let drain_second = |host_app: &mut App, second: &mut App| -> Vec<net::ItemOwner> {
+            let mut saw = Vec::new();
+            for _ in 0..10 {
+                host_app.poll_net();
+                while let Some(ev) = second.net_events_for_test() {
+                    if let net::ClientEvent::Frame(net::S2c::ItemOwner(o)) = ev {
+                        saw.push(*o);
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            saw
+        };
+        // Unreserved (a grab-delay pair is NOT a reservation): C# case 39 is a
+        // no-op — no 22, grab delay stays 100/sender.
         send_from_client(
             &client_app,
             C2s::ReleaseItemOwnership(net::ReleaseItemOwnership {
@@ -31877,26 +31965,34 @@ mod f213_fix_tests {
                 force_assign_to_server: true,
             }),
         );
-        let mut saw: Vec<net::ItemOwner> = Vec::new();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while saw.is_empty() && std::time::Instant::now() < deadline {
-            host_app.poll_net();
-            while let Some(ev) = second.net_events_for_test() {
-                if let net::ClientEvent::Frame(net::S2c::ItemOwner(o)) = ev {
-                    saw.push(*o);
-                }
-            }
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        let saw = drain_second(&mut host_app, &mut second);
+        assert!(saw.is_empty(), "unreserved drop emits no 22 (C# case 39 no-op)");
+        assert_eq!(host_app.items[0].grab_delay_time, 100);
+        assert_eq!(host_app.items[0].grab_delay_player, sender);
+        // Reserved for the sender (`net_reserved`): the release clears the
+        // reservation and the 22 carries the existing (sender, 100) pair.
+        host_app.net_reserved.insert(0, (sender, 100));
+        send_from_client(
+            &client_app,
+            C2s::ReleaseItemOwnership(net::ReleaseItemOwnership {
+                slot: 0,
+                force_assign_to_server: true,
+            }),
+        );
+        let saw = drain_second(&mut host_app, &mut second);
         assert_eq!(saw.len(), 1, "the other client received the 22");
         assert_eq!(saw[0].slot, 0);
         assert_eq!(saw[0].reserved_for, 255, "released to unreserved");
         assert_eq!(saw[0].hold, 0);
-        assert_eq!(saw[0].grab_delay_player, 255);
-        assert_eq!(saw[0].grab_delay, 0);
+        assert_eq!(saw[0].grab_delay_player, sender, "22 relays grabDelayPlayer");
+        assert_eq!(saw[0].grab_delay, 100, "22 relays grabDelayTime");
+        assert!(
+            !host_app.net_reserved.contains_key(&0),
+            "the reservation was cleared"
+        );
         assert_eq!(
-            host_app.items[0].grab_delay_time, 0,
-            "the host cleared the drop's player grab delay"
+            host_app.items[0].grab_delay_time, 100,
+            "the host keeps the drop's player grab delay (C# never clears it)"
         );
         // The sender must NOT get its own release echo (ignoreClient = whoAmI).
         let mut sender_saw = 0;

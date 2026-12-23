@@ -155,9 +155,12 @@ pub enum BlendMode {
     /// gamma-encoded bytes (`dst_byte*(1-a) + src_byte*a`); the port's
     /// atlas view and render targets are `Rgba8UnormSrgb`, so the GPU
     /// decodes src/dst to linear light, blends there and re-encodes on
-    /// store. The opaque `tex*tint` product is byte-exact (S1-G-4), but
-    /// partial-alpha sprites differ by the documented linear-blend delta
-    /// (`f479_alpha_blend_linear_vs_gamma_delta`).
+    /// store. The same linear-light deviation applies to the Additive and
+    /// Multiply batches on the sRGB swapchain (C# blends gamma bytes on its
+    /// non-sRGB backbuffer). The opaque `tex*tint` product is byte-exact
+    /// (S1-G-4), but partial-alpha sprites differ by the documented
+    /// linear-blend delta (~24.9 LSB at a=0.5,
+    /// `f479_alpha_blend_linear_vs_gamma_delta`).
     #[default]
     AlphaBlend = 0,
     /// `BlendState.Additive` (`Main.cs:28178`, the Lightsbane magenta glow):
@@ -3560,14 +3563,22 @@ mod tests {
         );
     }
 
-    /// The GPU blend equations, pinned against the C# on both an sRGB
-    /// target (the swapchain convention) and a plain UNORM target (the
-    /// vanilla's non-sRGB backbuffer, where the blend maths runs on the
-    /// stored bytes directly): a known source over a known destination must
-    /// land on `dst + src·srcAlpha` (Additive, `Main.cs:28178`) and
-    /// `dst − src·srcAlpha` clamped at 0 (Multiply, `Main.cs:28150-28158`),
-    /// while the alpha-blend default keeps its `(One, OneMinusSrcAlpha)`
-    /// equation. Tolerance 1 LSB for the sRGB encode/decode round-trip.
+    /// The GPU blend equations. The **UNORM** arm is the C# parity contract:
+    /// the vanilla's backbuffer is a plain non-sRGB `Color` target, so the
+    /// fixed-function blend runs on the stored gamma bytes — a known source
+    /// over a known destination must land on `dst + src·srcAlpha` (Additive,
+    /// `Main.cs:28178`) and `dst − src·srcAlpha` clamped at 0 (Multiply,
+    /// `Main.cs:28150-28158`), while the alpha-blend default keeps its
+    /// `(One, OneMinusSrcAlpha)` equation.
+    ///
+    /// The **sRGB** arm is NOT C# parity: the swapchain convention
+    /// (`Rgba8UnormSrgb`) decodes dst to linear light, blends the linear
+    /// fragment output there and re-encodes on store, so all three modes
+    /// carry the deliberate S1-G-4/F479 linear-blend deviation (the C#
+    /// gamma-byte blend is only byte-exact on the UNORM arm). This test pins
+    /// that deviation explicitly — the sRGB result must differ from the C#
+    /// gamma-byte blend by more than 10 LSB — with 1 LSB tolerance only for
+    /// the sRGB encode/decode round-trip.
     #[test]
     fn blend_equations_land_on_the_csharp_batches() {
         let Some((device, queue)) = crate::test_gpu::headless() else {
@@ -3710,6 +3721,7 @@ mod tests {
                         (d[3] - s[3] * s[3]).max(0.0),
                     ],
                 };
+                let mut max_gamma_delta = 0i32;
                 for ch in 0..4 {
                     // The fixed-function blend clamps the result to [0, 1].
                     let e = expect[ch].clamp(0.0, 1.0);
@@ -3723,6 +3735,23 @@ mod tests {
                         (got - want).abs() <= 1,
                         "{mode:?} on {format:?} channel {ch}: got {got}, want {want}"
                     );
+                    if format == wgpu::TextureFormat::Rgba8UnormSrgb && ch < 3 {
+                        // The C# gamma-byte expectation on the same stored
+                        // colours: the sRGB arm must visibly deviate from it.
+                        let gamma = match mode {
+                            BlendMode::AlphaBlend => s[ch] + dst[ch] * (1.0 - s[3]),
+                            BlendMode::Additive => dst[ch] + s[ch] * s[3],
+                            BlendMode::Multiply => (dst[ch] - s[ch] * s[3]).max(0.0),
+                        };
+                        let gamma_byte = (gamma.clamp(0.0, 1.0) * 255.0).round() as i32;
+                        max_gamma_delta = max_gamma_delta.max((got - gamma_byte).abs());
+                    }
+                }
+                if format == wgpu::TextureFormat::Rgba8UnormSrgb {
+                    assert!(
+                        max_gamma_delta > 10,
+                        "{mode:?} on the sRGB target must show the documented linear-blend deviation, delta {max_gamma_delta} LSB"
+                    );
                 }
             }
         }
@@ -3730,14 +3759,16 @@ mod tests {
 
     // ---- F479 c3445: the alpha-blend colour-space deviation ----
 
-    /// F479 c3445 — the deliberate S1-G-4 deviation for partial-alpha
-    /// sprites: XNA's targets are plain `Color` (no sRGB decode), so
-    /// `SpriteBatch.Begin(..., BlendState.AlphaBlend, ...)` (`Main.cs:28182`)
-    /// blends the gamma-encoded bytes (`dst*(1-a) + src*a`); the port's
-    /// `Rgba8UnormSrgb` atlas and targets decode src/dst to linear light,
-    /// blend with `One, OneMinusSrcAlpha`, and re-encode on store. The opaque
-    /// `tex*tint` product is byte-exact (S1-G-4, `tint_parity_*`); a
-    /// half-alpha composite drifts by the documented linear-blend delta.
+    /// F479 c3445 — intentional-deviation pin (NOT parity) for partial-alpha
+    /// sprites and the Additive/Multiply batches: XNA's targets are plain
+    /// `Color` (no sRGB decode), so `SpriteBatch.Begin(..., BlendState.AlphaBlend, ...)`
+    /// (`Main.cs:28182`) blends the gamma-encoded bytes (`dst*(1-a) + src*a`);
+    /// the port's `Rgba8UnormSrgb` atlas and targets decode src/dst to linear
+    /// light, blend with `One, OneMinusSrcAlpha`, and re-encode on store. The
+    /// opaque `tex*tint` product is byte-exact (S1-G-4, `tint_parity_*`); a
+    /// half-alpha composite (src 200, dst 50, a 0.5) lands on the measured
+    /// ~24.9 LSB delta (gamma 125 vs linear ~149.9). The UNORM arm of
+    /// `blend_equations_land_on_the_csharp_batches` is the C# parity contract.
     #[test]
     fn f479_alpha_blend_linear_vs_gamma_delta() {
         let a = 0.5f32;
@@ -3750,8 +3781,8 @@ mod tests {
         let delta = (linear - gamma).abs();
         assert!((gamma - 125.0).abs() < 1e-3, "gamma blend is 125");
         assert!(
-            delta > 10.0,
-            "the documented linear-blend delta is {delta} LSB"
+            (24.5..=25.5).contains(&delta),
+            "the measured linear-blend delta is ~24.9 LSB, got {delta}"
         );
     }
 

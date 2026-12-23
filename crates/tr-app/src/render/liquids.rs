@@ -917,6 +917,51 @@ fn slope_uv_at(
     Some(crate::assets::uv_rect(rect, lookups.atlas_size, sx, sy, 16, h))
 }
 
+/// `TilesRenderer.DrawLiquidBehindTiles(waterStyle)`'s cell walk
+/// (`TileDrawing.cs:449-468`): one `DrawTile_LiquidBehindTile(solidLayer:
+/// false, waterStyleOverride, ...)` per cell of the padded screen area, with
+/// the call's style as the override (`:4048-4051`, the existing `water_style`
+/// argument of [`draw_tile_liquid_behind`] is that override).
+#[allow(clippy::too_many_arguments)]
+fn draw_behind_tiles_cells(
+    r: &mut SpriteRenderer,
+    world: &World,
+    lookups: &assets::Lookups,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    time_for_visuals: f64,
+    cells: &[(i32, i32)],
+    water_style: usize,
+    waterfall: &tr_core::waterfall::WaterfallManager,
+    liquid_alpha: &[f32; 15],
+    lava_opacity: f32,
+) -> u32 {
+    let mut quads = 0;
+    for &(x, y) in cells {
+        if let Some(tile) = world.tile(x, y) {
+            quads += draw_tile_liquid_behind(
+                r,
+                world,
+                lookups,
+                light,
+                style,
+                anim_time,
+                time_for_visuals,
+                x,
+                y,
+                tile,
+                water_style,
+                waterfall,
+                liquid_alpha,
+                lava_opacity,
+                false,
+            );
+        }
+    }
+    quads
+}
+
 /// `TileDrawing.DrawTile_LiquidBehindTile`: a block that stands in liquid gets the
 /// liquid drawn *behind* it, so the transparent parts of edge and slope frames show
 /// water instead of the parallax background.
@@ -1618,21 +1663,25 @@ mod tests {
     }
 
     /// `SetShimmerVertexColors_Sparkle` (:733-744): the byte-quantised
-    /// rainbow (hslToRgb, sat 1, lum 0.5) times the glitter opacity times
-    /// the RAW record opacity — never the base quad's clamped `val`.
+    /// rainbow (hslToRgb, sat 1, lum 0.5) times the glitter opacity through
+    /// `new Color(Vector4)`, times the RAW record opacity — never the base
+    /// quad's clamped `val` — with each XNA Color stage truncating to bytes
+    /// (c20092).
     #[test]
     fn w4_g76_glitter_corner_uses_raw_opacity() {
+        let q = |b: u8| b as f32 / 255.0;
         // (1,12,100): hue 0.0555556 -> bytes (255,85,0), o = 0.26084945.
-        let want = [0.2608494460582733f32, 0.08694981783628464, 0.0];
-        close3(shimmer_glitter_corner(false, 1, 12, 100.0, 1.0), want);
-        // Raw opacity 0.5 halves the corner — the old port's `val` path
-        // would have multiplied by 0.75 * 0.5 = 0.375 instead.
-        let half = [0.13042472302913666, 0.04347490891814232, 0.0];
-        close3(shimmer_glitter_corner(false, 1, 12, 100.0, 0.5), half);
-        // top: flat 0.5 opacity; hue 0.5277778 -> bytes (0,212,255).
+        // new Color(Vector4) truncates (66.5166, 22.1722, 0) -> bytes (66, 22, 0).
+        close3(shimmer_glitter_corner(false, 1, 12, 100.0, 1.0), [q(66), q(22), 0.0]);
+        // Raw opacity 0.5 halves the corner through the second byte truncation
+        // (66*0.5 = 33, 22*0.5 = 11) — the old port's `val` path would have
+        // multiplied by 0.75 * 0.5 = 0.375 instead.
+        close3(shimmer_glitter_corner(false, 1, 12, 100.0, 0.5), [q(33), q(11), 0.0]);
+        // top: flat 0.5 opacity; hue 0.5277778 -> bytes (0,212,255); the
+        // Vector4 quantisation truncates (0, 106, 127.5) -> bytes (0, 106, 127).
         close3(
             shimmer_glitter_corner(true, 5, 5, 100.0, 1.0),
-            [0.0, 0.4156862795352936, 0.5],
+            [0.0, q(106), q(127)],
         );
         // Zero wave opacity -> a black (invisible) additive corner.
         close3(shimmer_glitter_corner(false, 10, 20, 200000.0, 1.0), [0.0; 3]);
@@ -1714,8 +1763,12 @@ mod tests {
             "SetShimmerVertexColors overwrites the half-brick A=0 corners"
         );
         assert!(
-            block.contains("corners = shimmer_vertex_corners(tx, ty, tve);"),
-            "shimmer corners carry the unscaled base"
+            block.contains("let (c, a) = shimmer_vertex_corners(tx, ty, tve, val);"),
+            "shimmer corners carry the White*val*base byte colours"
+        );
+        assert!(
+            block.contains("shimmer_alpha = Some(a);"),
+            "the quantised alpha byte rides the shimmer pass"
         );
         let main = &src[src.find("// `:4171-4181`").unwrap()..];
         let main = &main[..main.find("#[cfg(test)]").unwrap()];
@@ -1725,19 +1778,24 @@ mod tests {
             ),
             "the main pass consumes the overwritten alpha and unscaled corners"
         );
-        // RGB = base * val, A = val (val = 0.75 solid layer), not base * val^2.
+        // RGB = quantised White*val*base, A = the White*val byte (val = 0.75
+        // solid layer -> byte 191), not base * val^2 (c20092).
         let tve = 100.0f32;
         let val = 0.75f32;
-        let corners = shimmer_vertex_corners(10, 20, tve);
+        let (corners, a) = shimmer_vertex_corners(10, 20, tve, val);
         let base = tr_core::tile_light::shimmer_base_color(10, 20, tve);
-        let color = pass_vertex_color(corners[0], val);
+        let byte = |b: f32| (((191.0f32 / 255.0) * b) * 255.0).clamp(0.0, 255.0) as u8;
         close3(
-            [color[0], color[1], color[2]],
-            [base[0] * val, base[1] * val, base[2] * val],
+            corners[0],
+            [
+                byte(base[0]) as f32 / 255.0,
+                byte(base[1]) as f32 / 255.0,
+                byte(base[2]) as f32 / 255.0,
+            ],
         );
-        assert!((color[3] - val).abs() < 1e-6, "vertex A = val: {color:?}");
+        assert!((a - 191.0 / 255.0).abs() < 1e-6, "vertex A = White*val byte: {a}");
         assert!(
-            (color[0] - base[0] * val * val).abs() > 1e-3,
+            (corners[0][0] - base[0] * val * val).abs() > 1e-3,
             "the double-val bug must stay dead"
         );
     }
@@ -1889,5 +1947,35 @@ mod tests {
         );
         assert!(draw_rs.contains("(*a + 0.2).min(1.0)"));
         assert!(draw_rs.contains("(*a - 0.2).max(0.0)"));
+    }
+
+    /// c20081 + c20084 witnesses: the background `DrawWaters` pass runs the
+    /// `DrawLiquidBehindTiles` cell walk (`solidLayer: false`, the call's style
+    /// as override) before each liquid batch, and the shimmer phases read the
+    /// exact `time_for_visuals` tick counter — never the f32 `anim_time * 60`
+    /// product that drifts.
+    #[test]
+    fn c20081_c20084_draw_waters_behind_pass_and_exact_tick_clock() {
+        let src = include_str!("liquids.rs");
+        let waters = &src[src.find("pub(crate) fn draw_waters(").unwrap()..];
+        let waters = &waters[..waters.find("pub(crate) fn draw_liquids(").unwrap()];
+        assert!(
+            waters.contains("behind_area.map(|area|"),
+            "the background pass walks the behind-tiles cells (TileDrawing.cs:449-468)"
+        );
+        let behind = waters
+            .find("draw_behind_tiles_cells(")
+            .expect("behind pass call");
+        let liquids = waters.find("draw_liquids(").expect("liquid pass");
+        assert!(behind < liquids, "behind-tiles pass precedes the liquid batch");
+        assert!(
+            waters.contains("time_for_visuals,"),
+            "the exact tick counter feeds the liquid passes"
+        );
+        let prod = &src[..src.find("#[cfg(test)]").unwrap()];
+        assert!(
+            !prod.contains("anim_time as f64 * 60.0"),
+            "the f32 anim_time tick reconstruction must stay dead"
+        );
     }
 }

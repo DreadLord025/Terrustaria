@@ -670,9 +670,9 @@ impl CloudField {
     /// `Main.netMode` (`0` single-player, `1` client, `2` host/server): the
     /// C# head `if (netMode == 1 || (netMode == 0 && gameMenu)) return;`
     /// (`Main.cs:13445-13448`) skips the machine for a client and for the
-    /// single-player menu; a host (`2`) runs it even in the menu (the C#
-    /// `NetMessage.SendData(7)` repushes at `:13465-13468`/`:13487-13498`
-    /// are the unported net glue).
+    /// single-player menu; a host (`2`) runs it even in the menu. Returns the
+    /// number of host `NetMessage.SendData(7)` re-pushes owed
+    /// (`:13465-13468`/`:13487-13498`; 0 off a host).
     pub(crate) fn update_cloud_layer_with_net_mode(
         &mut self,
         rng: &mut UnifiedRandom,
@@ -682,13 +682,14 @@ impl CloudField {
         storming: bool,
         net_mode: i32,
         game_menu: bool,
-    ) {
+    ) -> u32 {
         if net_mode == 1 || (net_mode == 0 && game_menu) {
-            return;
+            return 0;
         }
         let num = 86400;
         let num2 = num / 24;
         let num3 = (1.0 + 4.0 * cloud_alpha).max(1.0);
+        let mut repushes = 0u32;
         if self.cloud_bg_active > 0.0 {
             if self.cloud_bg_active > 1.0 {
                 self.cloud_bg_active -= day_rate as f32 / num3;
@@ -702,8 +703,11 @@ impl CloudField {
                 ) == 0
             {
                 self.cloud_bg_active = -rng.next_range(num2 * 4, num * 4) as f32;
+                if net_mode == 2 {
+                    repushes += 1;
+                }
             }
-            return;
+            return repushes;
         }
         if self.cloud_bg_active < 0.0 {
             self.cloud_bg_active += day_rate as f32 * num3;
@@ -720,9 +724,16 @@ impl CloudField {
             ) == 0
         {
             self.cloud_bg_active = rng.next_range(num2 * 3, num * 2) as f32;
+            if net_mode == 2 {
+                repushes += 1;
+            }
         } else if storming {
             self.cloud_bg_active = rng.next_range(num2, num2 * 4) as f32;
+            if net_mode == 2 {
+                repushes += 1;
+            }
         }
+        repushes
     }
 
     /// The folded-gate entry: `game_menu` is the port caller's already-combined
@@ -749,7 +760,7 @@ impl CloudField {
         );
     }
 
-    /// `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60672`) — runs once
+    /// `UpdateWeather`'s cloud-count tail (`Main.cs:60592-60676`) — runs once
     /// per dayRate iteration, on the bare `Main.rand` stream.
     /// `cloud_bg_alpha` is `Main.cloudBGAlpha` (the port's `Rain::cloud_bg`).
     pub(crate) fn update_num_clouds(
@@ -758,6 +769,20 @@ impl CloudField {
         cloud_alpha: f32,
         cloud_bg_alpha: f32,
     ) {
+        self.update_num_clouds_with_net_mode(rng, cloud_alpha, cloud_bg_alpha, 0);
+    }
+
+    /// [`Self::update_num_clouds`] with `Main.netMode`: a host (`2`) owes the
+    /// two `NetMessage.SendData(7)` re-pushes (`Main.cs:60642-60645` and
+    /// `:60673-60676`), returned as a count (0 off a host).
+    pub(crate) fn update_num_clouds_with_net_mode(
+        &mut self,
+        rng: &mut UnifiedRandom,
+        cloud_alpha: f32,
+        cloud_bg_alpha: f32,
+        net_mode: i32,
+    ) -> u32 {
+        let mut repushes = 0u32;
         if rng.next_max(60) == 0 {
             self.num_clouds_temp += rng.next_range(-1, 2);
         }
@@ -795,10 +820,13 @@ impl CloudField {
                     self.num_clouds_temp = self.num_clouds;
                 }
             }
+            if net_mode == 2 {
+                repushes += 1;
+            }
         }
         self.weather_counter -= 1;
         if self.weather_counter > 0 {
-            return;
+            return repushes;
         }
         if rng.next_max(2) == 0 {
             if rng.next_max(2) == 0 {
@@ -815,6 +843,10 @@ impl CloudField {
         }
         self.num_clouds = self.num_clouds_temp;
         self.weather_counter = rng.next_range(3600, 10800);
+        if net_mode == 2 {
+            repushes += 1;
+        }
+        repushes
     }
 }
 

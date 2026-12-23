@@ -237,8 +237,12 @@ pub fn ai_style13_net(
         npc.moon_despawn_kill = true;
         return out;
     }
-    // `:22634` — FixExploitManEaters.ProtectSpot: the port has no
-    // tile-protection registry (no RNG, no AI-visible state) — skip.
+    // `:22760` — `FixExploitManEaters.ProtectSpot(num217, num218)`: the
+    // live anchor tile joins the tick's protected-spot set (the port's
+    // `tr_core::edit::protect_spot`; the `KillTile` guard at
+    // `WorldGen.cs:64180` refuses a protected hit cell, the set clears
+    // each tick at `Main.cs:18191`).
+    tr_core::edit::protect_spot(num211, num212);
     // `:22635` — TargetClosest (faceTarget default true, aiStyle 13).
     target_closest(npc, world, players, true, 13, ticker);
     // `:22636-22659` — the per-type accel/range pair.

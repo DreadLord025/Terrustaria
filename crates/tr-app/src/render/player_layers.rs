@@ -234,8 +234,6 @@ impl Default for AccessorySlots {
             c_face_mask: 0,
             c_coat: 0,
             c_shield: 0,
-            c_carpet: 0,
-            c_portable_stool: 0,
         }
     }
 }
@@ -800,6 +798,12 @@ pub(crate) enum PlayerPart {
     /// `DrawPlayer_22_FaceAcc`'s Angel Halo (`PlayerDrawLayers.cs:2871-2884`):
     /// `AccFace[7]` with `cAngelHalo`.
     AngelHalo,
+    /// `DrawPlayer_21_Head`'s glow-mask / special overlays (`:2175`, `:2200`,
+    /// `:2357-2418`) stamped with `cHead`.
+    HelmetGlow,
+    /// `DrawPlayer_21_Head`'s plain/skin-dyed overlays (`:2344-2356`,
+    /// `:2445-2486`) stamped with `skinDyePacked`/0.
+    HelmetOverlay,
     /// `DrawPlayer_09_Wings` (`PlayerDrawLayers.cs:635-1068`): the worn
     /// wing strip's animated band (plus its glow-mask overlay).
     Wings,
@@ -1229,6 +1233,14 @@ pub(crate) struct PlayerCompositeState {
     /// (`PlayerDrawLayers.cs:3589-3613`); `stealth` above is the scalar.
     pub(crate) shroomite_stealth: bool,
     pub(crate) set_vortex: bool,
+    /// `Main.LocalPlayer.miscCounter` (`PlayerDrawLayers.cs:3213`): item 5669
+    /// reads the LOCAL player's counter even for remote / display-doll copies.
+    pub(crate) local_misc_counter: u32,
+    /// `Player.UsingBiomeTorches` (`PlayerDrawLayers.cs:3160`).
+    pub(crate) using_biome_torches: bool,
+    /// The drawn kind after the `UsingBiomeTorches` 8/966 remap
+    /// (`PlayerDrawLayers.cs:3159-3171` `num`); equals `item_type` otherwise.
+    pub(crate) drawn_kind: i32,
     /// `Player.isDisplayDollOrInanimate` (`Player.cs:1550`): the display
     /// doll / hat-rack synthetic players — the 1827/3352 held-item and
     /// bladed-glove `(W-6|6, H-6)` vector3 origin override
@@ -2627,6 +2639,70 @@ fn push_part_h(
             rotation,
             dye: 0,
         });
+    }
+}
+
+/// [`push_part_h`] with an explicit sprite size (the head function's 42-px
+/// 270 frame and the rabbit-order frame strips).
+#[allow(clippy::too_many_arguments)]
+fn push_head_sprite(
+    out: &mut Vec<LayerSprite>,
+    part: PlayerPart,
+    tex: Option<BgTex>,
+    uv: impl Fn(&BgTex) -> [f32; 4],
+    pos: [f32; 2],
+    rotation: f32,
+    color: [f32; 4],
+    size: [f32; 2],
+) {
+    if let Some(tex) = tex {
+        out.push(LayerSprite {
+            part,
+            pos,
+            size,
+            uv: uv(&tex),
+            color,
+            rotation,
+            dye: 0,
+        });
+    }
+}
+
+/// A 40x56 player frame row cropped like the C# `bodyFrame` copies: `dy_px`
+/// shifts the source rect's top edge (negative = up, `bodyFrame.Y -= 2`) and
+/// `h_px` is the kept height (`Height -= 8` -> 48, `-= 4` -> 52, full 56).
+fn head_frame_uv(tex: &BgTex, row: u32, dy_px: f32, h_px: f32) -> [f32; 4] {
+    let full = player_frame_uv(tex, row);
+    let dv = (full[3] - full[1]) / 56.0;
+    let v0 = full[1] + dv * dy_px;
+    [full[0], v0, full[2], v0 + dv * h_px]
+}
+
+/// `PlayerDrawSet.cs:521-640`: `(headGlowMask, headGlowColor)` for the head
+/// slot. `-1` = no glow overlay. The dynamic mouse-text/Luna/Chicken-Bones
+/// colours are stand-ins for the port's missing globals.
+fn head_glow_info(s: &PlayerCompositeState) -> (i32, [f32; 4]) {
+    let g = |v: f32, a: f32| [v, v, v, a];
+    match s.head_armor {
+        169 => (15, g(250.0 / 255.0, 0.0)),
+        216 => (256, g(127.0 / 255.0, 0.0)),
+        210 => (242, g(127.0 / 255.0, 0.0)),
+        214 => (245, [s.under_shirt_color[0], s.under_shirt_color[1], s.under_shirt_color[2], 180.0 / 255.0]),
+        240 => (273, g(230.0 / 255.0, 60.0 / 255.0)),
+        267 => (301, g(230.0 / 255.0, 60.0 / 255.0)),
+        268 => (302, g(1.0, 0.0)),
+        269 => (304, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 1.0]),
+        270 => (305, [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0]),
+        170 => (16, g(250.0 / 255.0, 0.0)),
+        189 => (184, g(250.0 / 255.0, 0.0)),
+        175 => (41, g(1.0, 0.0)),
+        193 => (209, g(1.0, 127.0 / 255.0)),
+        109 => (208, g(1.0, 0.0)),
+        178 => (96, g(1.0, 0.0)),
+        282 => (357, g(1.0, 0.0)),
+        285 => (367, g(1.0, 0.0)),
+        291 => (375, g(1.0, 1.0)),
+        _ => (-1, [0.0, 0.0, 0.0, 0.0]),
     }
 }
 
@@ -5730,6 +5806,17 @@ fn mount_item_anchor_adjust(s: &PlayerCompositeState, dir: f32, anchor: [f32; 2]
 /// arms and `vector2` values. `item_color_pre` is the pre-GetItemLight
 /// `drawinfo.itemColor` the 46 and 3827 arms read. The 5466 display-doll
 /// `vector3` origin override is applied by `held_item_layers_inner`.
+/// `PlayerDrawLayers.cs:3159-3171` `num`: the drawn kind after the
+/// `UsingBiomeTorches` 8/966 remap; `s.item_type` stays the held item's own
+/// kind (`heldItem.type`) for its properties.
+fn held_drawn_kind(s: &PlayerCompositeState) -> i32 {
+    if s.using_biome_torches && matches!(s.item_type, 8 | 966) {
+        s.drawn_kind
+    } else {
+        s.item_type
+    }
+}
+
 fn item_draw_offset_color(
     s: &PlayerCompositeState,
     dir: f32,
@@ -5738,7 +5825,7 @@ fn item_draw_offset_color(
     // `:3199`: the local glow colour starts `Color.White`.
     let mut color = [1.0, 1.0, 1.0, 1.0];
     let mut off = [0.0f32, 0.0];
-    match s.item_type {
+    match held_drawn_kind(s) {
         // `:3114-3118`.
         104 | 5094 | 5095 => off = [4.0 * dir, -4.0],
         // `:3119-3125`.
@@ -5799,10 +5886,10 @@ fn item_draw_offset_color(
         }
         // `:3209-3212` (5669): `Utils.WrappedLerp(0.5, 1, LocalPlayer.
         // miscCounter % 100 / 100)` toward `(180, 85, 30)`, then
-        // `color.A = (byte)heldItem.alpha`; the local player's counter is the
-        // draw state's `misc_counter`.
+        // `color.A = (byte)heldItem.alpha`; the counter is ALWAYS the local
+        // player's (`Main.LocalPlayer.miscCounter`), not the drawn copy's.
         5669 => {
-            let percent = (s.misc_counter % 100) as f32 / 100.0;
+            let percent = (s.local_misc_counter % 100) as f32 / 100.0;
             let mut num = percent * 2.0;
             if num > 1.0 {
                 num = 2.0 - num;
@@ -6115,6 +6202,9 @@ fn held_item_layers_inner(
     let kind = s.item_type.max(0) as u16;
     let def = crate::registry::get(kind);
     let ranged = def.is_some_and(|d| d.ranged);
+    // `:3159-3171`: `num` — the drawn kind after the `UsingBiomeTorches`
+    // 8/966 remap (the held item's own properties still read `s.item_type`).
+    let drawn_kind = held_drawn_kind(s);
     // `:3188-3193`: the pre-GetItemLight item colour (678 -> White) through
     // `DrawPlayer_27_HeldItem_ApplyStealthToColor`.
     let base_color = held_item_base_color(s);
@@ -6132,7 +6222,7 @@ fn held_item_layers_inner(
     // item sheet full frame with origin `Size()/2` at
     // `Floor(ItemLocation + (W/2*dir, 0))`, four orbiting `GlowMask[218]`
     // ring copies, and the `(0.5,0.5,0.5,0.8)` MultiplyRGBA tint on the item.
-    if s.item_type == 3779 {
+    if drawn_kind == 3779 {
         let flip = dir < 0.0;
         // `rectangle2 = texture2D.Frame()`; `vector5 = (Width/2*dir, 0)`.
         let v5 = [(w as i32 / 2) as f32 * dir, 0.0];
@@ -6217,12 +6307,12 @@ fn held_item_layers_inner(
         // (mirrored `(w+num9, h/2)` facing left). The old default origin
         // `(0, h)` drew a 28-px bow 18 px too high - the floating bow.
         5 => {
-            if is_staff(s.item_type) {
+            if is_staff(drawn_kind) {
                 let mut num6 = s.item_rotation + 0.785 * dir;
                 let mut num7 = 0.0f32;
                 let mut num8 = 0.0f32;
                 let mut origin4 = [0.0f32, h];
-                match s.item_type {
+                match drawn_kind {
                     // `:3280-3283`.
                     3210 => {
                         num7 = 8.0 * -dir;
@@ -6265,26 +6355,40 @@ fn held_item_layers_inner(
                     num7 -= w;
                 }
                 rotation = num6;
-                anchor = [anchor[0] + origin4[0] + num7, anchor[1] + num8];
+                // `:3435`: `(int)(ItemLocation.X - screenPosition.X + origin5.X + num7)`.
+                anchor = [
+                    ((anchor[0] + origin4[0] + num7) as i32) as f32,
+                    ((anchor[1] + num8) as i32) as f32,
+                ];
                 origin = origin4;
-            } else if s.item_type == 5118 {
+            } else if drawn_kind == 5118 {
                 // `:3332-3341`: the charged blaster's own grip.
                 rotation = s.item_rotation + 1.57 * dir;
                 let v = crate::bow_launch::rotated_by(
                     Vec2::new(10.0 * dir, 4.0),
                     s.item_rotation as f64,
                 );
-                anchor = [anchor[0] + v.x, anchor[1] + v.y + h * 0.5];
+                // `:3451`: `(int)(ItemLocation.X -... + spinningpoint.X)`.
+                anchor = [
+                    ((anchor[0] + v.x) as i32) as f32,
+                    ((anchor[1] + v.y + h * 0.5) as i32) as f32,
+                ];
                 origin = [w * 0.5, h];
             } else {
                 // `:3342-3350`: `Main.DrawPlayerItemPos`' grip.
-                let grip = draw_player_item_pos(s.item_type, w, h);
+                let grip = draw_player_item_pos(drawn_kind, w, h);
                 let num9 = grip[0] as i32 as f32;
-                anchor = [anchor[0], anchor[1] + grip[1]];
+                // `:3465`: `(int)(ItemLocation.Y - screenPosition.Y + vector11.Y)`
+                // (`vector11.X` is 0, `vector11.Y` is the grip Y).
+                anchor = [
+                    (anchor[0] as i32) as f32,
+                    ((anchor[1] + grip[1]) as i32) as f32,
+                ];
+                let half_h = ((h as i32) / 2) as f32;
                 origin = if dir < 0.0 {
-                    [w + num9, h * 0.5]
+                    [w + num9, half_h]
                 } else {
-                    [-num9, h * 0.5]
+                    [-num9, half_h]
                 };
             }
         }
@@ -7226,6 +7330,8 @@ fn apply_dye(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
             PlayerPart::FaceFlower => s.c_face_flower,
             PlayerPart::UnicornHorn => s.c_unicorn_horn,
             PlayerPart::AngelHalo => s.c_angel_halo,
+            PlayerPart::HelmetGlow => s.c_head,
+            PlayerPart::HelmetOverlay => s.skin_dye,
             PlayerPart::FaceHead => s.c_face_head,
             PlayerPart::FaceMask => s.c_face_mask,
             PlayerPart::BackAcc => s.c_back,
@@ -7893,11 +7999,18 @@ fn forbidden_ring_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Laye
     let (Some(ring), Some(glow)) = (a.forbidden_ring, a.forbidden_glow) else {
         return Vec::new();
     };
-    let mut color = lerp4(
-        [s.light[0], s.light[1], s.light[2], 1.0],
-        [1.0, 1.0, 1.0, 1.0],
-        0.7,
-    );
+    // `PlayerDrawSet.cs:1689-1698`: the mount-hide adjustments blank
+    // `colorArmorBody` to `Color.Transparent`, so `Lerp(Transparent, White,
+    // 0.7f)` (`PlayerDrawLayers.cs:284`) is the fixed 178-gray/alpha tint.
+    let mut color = if mount_hide_mode(s) != 0 {
+        [178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0]
+    } else {
+        lerp4(
+            [s.light[0], s.light[1], s.light[2], 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            0.7,
+        )
+    };
     let locked = s.forbidden_cooldown_locked;
     let tau = std::f32::consts::TAU;
     let mut num = (((s.misc_counter as f32 / 300.0) * tau).sin() * 6.0) as i32;
@@ -7965,11 +8078,18 @@ fn safeman_sun_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSp
     let Some(tex) = a.safeman_sun else {
         return Vec::new();
     };
-    let color = lerp4(
-        [s.light[0], s.light[1], s.light[2], 1.0],
-        [1.0, 1.0, 1.0, 1.0],
-        0.7,
-    );
+    // `PlayerDrawSet.cs:1689-1698` + `PlayerDrawLayers.cs:355`: with a hide
+    // mount `colorArmorBody` is `Color.Transparent`, so `Lerp(Transparent,
+    // White, 0.7f)` is the fixed 178-gray/alpha tint.
+    let color = if mount_hide_mode(s) != 0 {
+        [178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0, 178.0 / 255.0]
+    } else {
+        lerp4(
+            [s.light[0], s.light[1], s.light[2], 1.0],
+            [1.0, 1.0, 1.0, 1.0],
+            0.7,
+        )
+    };
     let tau = std::f32::consts::TAU;
     let num = (((s.misc_counter as f32 / 300.0) * tau).sin() * 6.0) as i32;
     let num2 = ((s.misc_counter as f32 / 75.0) * tau).cos() * 4.0;
@@ -8075,9 +8195,25 @@ fn back_head_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSp
     }
     let tex = a.armor_head.get(back as usize).copied().flatten()?;
     let flip = s.facing < 0.0;
+    // `PlayerDrawLayers.cs:326-328`: `pos = drawinfo.helmetOffset;
+    // ApplyHeadOffsetFromMount(ref pos)` — the same helmet/face-head/mount
+    // nudge the front Helmet layer adds (`:2095-2097`).
+    let face_head = alt_face_head(s.head_armor, s.face_head);
+    let helmet_off = helmet_draw_offset_full(
+        s.head_armor,
+        s.hair_style,
+        face_head,
+        s.mount.map_or(-1, |m| m.id),
+        s.facing,
+        s.grav_dir,
+    );
+    let mount_pos = mount_head_offset(s);
+    let mut pos = part_pos(s, seat_drop(s), HEAD_PIVOT, s.head_rotation);
+    pos[0] += helmet_off[0] + mount_pos[0];
+    pos[1] += helmet_off[1] + mount_pos[1];
     Some(LayerSprite {
         part: PlayerPart::BackHead,
-        pos: part_pos(s, seat_drop(s), HEAD_PIVOT, s.head_rotation),
+        pos,
         size: [40.0, 56.0],
         uv: flip_uv(player_frame_uv(&tex, s.body_frame), flip),
         color: tint(s.light_head, ARMOR_WHITE),
@@ -8422,17 +8558,18 @@ fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     out
 }
 
-/// `Player.ApplyHeadOffsetFromMount` (`Player.cs:52268-52342`): the per-mount
+/// `Player.ApplyHeadOffsetFromMount` (`Player.cs:52268-52369`): the per-mount
 /// head nudge the face/head layers add to their draw position. The table is
 /// the same one `Player::apply_head_offset_from_mount` (`player.rs`) ports:
-/// mounts 61/56/55/54, each with its frame ladder; `Directions = (dir, 1)`
-/// (the port keeps `gravDir = 1`).
+/// mounts 61/56/55/54, each with its frame ladder; `Directions = (dir,
+/// gravDir)` (`Player.cs:3836`), so the Y half flips under inverted gravity.
 fn mount_head_offset(s: &PlayerCompositeState) -> [f32; 2] {
     let Some(m) = s.mount else {
         return [0.0, 0.0];
     };
     let d = if s.facing < 0.0 { -1.0 } else { 1.0 };
-    let dirs = |v: [f32; 2]| [v[0] * d, v[1]];
+    let g = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+    let dirs = |v: [f32; 2]| [v[0] * d, v[1] * g];
     let add = |a: [f32; 2], b: [f32; 2]| [a[0] + b[0], a[1] + b[1]];
     let frame = m.frame;
     match m.id {
@@ -8585,7 +8722,7 @@ fn front_acc_back_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
     // span, so the seated `torsoOffset` rides it (the `:223` neck-layer call
     // is the only one wrapped in Minus/Plus).
     anchor[1] += seat_drop(s);
-    // `GetFrontDrawOffset` (`Player.cs:4902-4910`) is part of the shared
+    // `GetFrontDrawOffset` (`Player.cs:4896-4905`) is part of the shared
     // `vector` in BOTH `_FrontPart` and `_BackPart`: front 13 → −2 x × facing.
     // Applying it to only the front half would misalign the pair.
     if front == 13 {
@@ -8603,7 +8740,7 @@ fn front_acc_back_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Lay
         size: [20.0, 56.0],
         uv: flip_uv(half_frame_uv(&tex, s.body_frame, true), s.facing < 0.0),
         color: tint(s.light, ARMOR_WHITE),
-        rotation: 0.0,
+        rotation: s.body_rotation,
         dye: 0,
     })
 }
@@ -8624,7 +8761,7 @@ fn front_acc_front_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<La
     let tex = a.acc_front.get(front as usize).copied().flatten()?;
     let flip = s.facing < 0.0;
     let mut anchor = body_anchor(s);
-    // `GetFrontDrawOffset` (`Player.cs:4902-4910`): front 13 → −2 x.
+    // `GetFrontDrawOffset` (`Player.cs:4896-4905`): front 13 → −2 x.
     if front == 13 {
         anchor[0] += -2.0 * if flip { -1.0 } else { 1.0 };
     }
@@ -8639,7 +8776,7 @@ fn front_acc_front_half(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<La
         size: [20.0, 56.0],
         uv: flip_uv(half_frame_uv(&tex, s.body_frame, false), s.facing < 0.0),
         color: tint(s.light, ARMOR_WHITE),
-        rotation: 0.0,
+        rotation: s.body_rotation,
         dye: 0,
     })
 }
@@ -8786,7 +8923,7 @@ fn apply_shadow(layers: &mut [LayerSprite], shadow: f32) {
     }
 }
 
-/// The F-1 gate: `Player.ShouldNotDraw` (`Player.cs:4006-4015`) — an invisible
+/// The F-1 gate: `Player.ShouldNotDraw` (`Player.cs:3989-4003`) — an invisible
 /// player that is not using an item draws nothing (the port expresses it as
 /// `shadow = 1` on every layer, visually transparent).
 pub(crate) fn draw_shadow_for(invis: bool, item_animation: f32) -> f32 {
@@ -8811,18 +8948,28 @@ pub(crate) fn player_light_tiles(
     (f(0.25), f(0.5), f(0.75))
 }
 
-/// `DrawPlayer_MakeIntoFirstFractalAfterImage` (`:4151-4170`): the whole-set
-/// alpha post-pass.
+/// `DrawPlayer_MakeIntoFirstFractalAfterImage` (`PlayerDrawLayers.cs:4282-4301`):
+/// the whole-set alpha post-pass. `Color * float` truncates each channel to a
+/// byte before the `A = (byte)(A * 0.8f)` step (`:4298-4299`), so the port
+/// quantizes through bytes instead of staying in normalized floats.
 fn apply_first_fractal(layers: &mut [LayerSprite], s: &PlayerCompositeState) {
     if !s.first_fractal_after_image {
         return;
     }
     let op = s.first_fractal_after_image_opacity;
+    let q = |c: f32| (c * 255.0).clamp(0.0, 255.0) as u8;
     for l in layers {
-        l.color[0] *= op;
-        l.color[1] *= op;
-        l.color[2] *= op;
-        l.color[3] *= op * 0.8;
+        let r = (q(l.color[0]) as f32 * op) as u8;
+        let g = (q(l.color[1]) as f32 * op) as u8;
+        let b = (q(l.color[2]) as f32 * op) as u8;
+        let a = (q(l.color[3]) as f32 * op) as u8;
+        let a = (a as f32 * 0.8) as u8;
+        l.color = [
+            r as f32 / 255.0,
+            g as f32 / 255.0,
+            b as f32 / 255.0,
+            a as f32 / 255.0,
+        ];
     }
 }
 
@@ -8859,6 +9006,8 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                     | PlayerPart::Eyes
                     | PlayerPart::Hair
                     | PlayerPart::Helmet
+                    | PlayerPart::HelmetGlow
+                    | PlayerPart::HelmetOverlay
                     | PlayerPart::FaceAcc
                     | PlayerPart::FaceFlower
                     | PlayerPart::FaceHead
@@ -9022,7 +9171,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     // `DrawPlayer_25_Shield` (`:231`) is drawn on every order; the port used
     // to lose it for the two non-default orders (F6-13 latent).
     out.extend(shield.iter().copied());
-    // `:3020-3023`: `mount.Cart` reverses the last two entries of the global
+    // `:3124-3126`: `mount.Cart` reverses the last two entries of the global
     // draw cache — here, after the shield sprites joined the composite list.
     // The C# swap sits after `25_Shield`'s `shield <= 0` early return, so an
     // empty shield slot leaves the cache untouched.
@@ -9142,7 +9291,7 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
                 _ if hide == 1 => false,
                 // `PlayerDrawLayers.cs:2049-2055`: mount 54 keeps only the
                 // `CanDrawOnVelociraptorMount` helmets.
-                PlayerPart::Helmet => {
+                PlayerPart::Helmet | PlayerPart::HelmetGlow | PlayerPart::HelmetOverlay => {
                     s.head_armor > 0 && crate::id_tables::can_draw_head_on_velociraptor(s.head_armor)
                 }
                 // Each face part checks its own slot against
@@ -9185,6 +9334,16 @@ pub(crate) fn assemble_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec
     }
     apply_dye(&mut out, s);
     apply_shadow(&mut out, s.shadow);
+    // `PlayerDrawLayers.cs:2659-2663`: the Velociraptor head-288 mask assigns
+    // `Color.Black` AFTER `GetImmuneAlpha(..., shadow)`, so the shadow pass
+    // never fades it — restore the opaque colour after the whole-set fold.
+    if mount_handles_head(s) && s.head_armor == 288 {
+        for l in out.iter_mut() {
+            if l.part == PlayerPart::Eyelid {
+                l.color = [0.0, 0.0, 0.0, 1.0];
+            }
+        }
+    }
     apply_first_fractal(&mut out, s);
     out
 }
@@ -9879,6 +10038,8 @@ mod tests {
             extra_275: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
+            armor_body_legacy: Vec::new(),
+            female_body: Vec::new(),
             armor_legs: Vec::new(),
             armor_head_spectre_hood: None,
             armor_head_spectre_mask: None,
@@ -9901,6 +10062,7 @@ mod tests {
             acc_back: [None; 42],
             acc_waist: [None; 18],
             acc_face: [None; 24],
+            acc_beard: [None; 5],
             acc_hand_off: [None; 19],
             acc_hand_on: [None; 33],
             acc_hand_off_composite: [None; 19],
@@ -9996,6 +10158,10 @@ mod tests {
             ess_scale: 1.0,
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
+            shroomite_stealth: false,
+            set_vortex: false,
+            is_display_doll_or_inanimate: false,
+            selected_drawn_projectile: None,
             head_armor: -1,
             invis: false,
             body_armor: -1,
@@ -12047,6 +12213,8 @@ mod player_draw_tests {
             extra_275: None,
             armor_head: Vec::new(),
             armor_body: Vec::new(),
+            armor_body_legacy: Vec::new(),
+            female_body: Vec::new(),
             armor_legs: Vec::new(),
             armor_head_spectre_hood: None,
             armor_head_spectre_mask: None,
@@ -12065,6 +12233,7 @@ mod player_draw_tests {
             acc_back: [None; 42],
             acc_waist: [None; 18],
             acc_face: [None; 24],
+            acc_beard: [None; 5],
             acc_hand_off: [None; 19],
             acc_hand_on: [None; 33],
             acc_hand_off_composite: [None; 19],
@@ -12160,6 +12329,10 @@ mod player_draw_tests {
             ess_scale: 1.0,
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
+            shroomite_stealth: false,
+            set_vortex: false,
+            is_display_doll_or_inanimate: false,
+            selected_drawn_projectile: None,
             mount: None,
             petting_mount: false,
             head_armor: -1,
@@ -13507,6 +13680,10 @@ mod w5_player_visual_tests {
             ess_scale: 1.0,
             disco: [1.0, 0.0, 0.0],
             stealth: 1.0,
+            shroomite_stealth: false,
+            set_vortex: false,
+            is_display_doll_or_inanimate: false,
+            selected_drawn_projectile: None,
             head_armor: -1,
             invis: false,
             body_armor: -1,
@@ -14004,7 +14181,8 @@ mod w5_player_visual_tests {
         s.first_fractal_after_image = true;
         s.first_fractal_after_image_opacity = 0.5;
         let out = assemble_layers(&s, &a);
-        assert!(out.iter().all(|l| (l.color[3] - 0.4).abs() < 1e-6));
+        // `(byte)((int)(255 * 0.5) * 0.8f)` = `(byte)(127 * 0.8f)` = 101.
+        assert!(out.iter().all(|l| (l.color[3] - 101.0 / 255.0).abs() < 1e-6));
     }
 
     /// F463 c2155 — `PlayerDrawLayers.cs:1318-1319`/`:1379-1404`: the back

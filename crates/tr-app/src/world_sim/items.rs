@@ -249,7 +249,10 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     let audio = &mut app.audio;
     // The splash arms draw `Main.rand` under the `UpdateItems` swap, so
     // the RNG borrows stay per-call inside the step closure.
-    let mut voodoo: Option<(Vec2, u32)> = None;
+    // `VoodooDollLavaDeath`'s `NPC.SpawnWOF(position)` calls (one per type-22
+    // NPC struck), parked here: the WOF spawn takes `app` wholesale and is
+    // RNG-free; the kill half + its `UpdateItems` draws run inline at the slot.
+    let mut voodoo_wof: Vec<Vec2> = Vec::new();
     // W4-g15 lane 5 — the copper-slime unlock latch: the world flag write +
     // the `7` re-push (and the client's `140` request) ride the post-tick
     // pass (the closure holds the world borrow); the latch carries the
@@ -957,6 +960,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
         // pre-pass is superseded).
         let mut i = 0;
         while i < items.len() {
+            // `Main.item` visits fixed slots in ascending order; `TurnToAir`
+            // only clears a slot. Tombstoned (air / drained) entries keep
+            // their index during the pass and are compacted once at the end.
+            if items[i].kind == 0 || items[i].count == 0 {
+                i += 1;
+                continue;
+            }
             let mut drop = items[i].clone();
             // W4-g15 lane 5 — the reservation gate
             // `playerIndexTheItemIsReservedFor != Main.myPlayer`
@@ -1051,7 +1061,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             );
                         }
                     }
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
             }
@@ -1085,8 +1096,14 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // entirely (`:425-435`), no scan. The clone re-reads its X
             // afterwards - the scan wrote the slot.
             if !was_grabbed && drop.shimmered {
+                // `WorldItem.cs:388-394` captures `wetVelocity` from the
+                // PRE-repulsion velocity; the repulsion scan (`:801-861`)
+                // writes only `velocity.X`, so park the pre value for
+                // `ItemDrop::update`'s wet integration.
+                let pre_repulsion_vel = drop.vel;
                 drop.repulsion_brake = crate::item::ItemDrop::repel_shimmered(items, i);
                 drop.vel.x = items[i].vel.x;
+                drop.repulsion_pre_vel = Some(pre_repulsion_vel);
             }
             // S1-P-i50 — `GetPickedUpByMonsters_Money`
             // (`WorldItem.cs:417-420`, `:1130-1219`): EXPERT-ONLY
@@ -1230,6 +1247,57 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // peer (`:652-655`), so the reservation gate shares the
             // lava/combine policy (`reserved_elsewhere`).
             if !was_grabbed {
+                // `WorldItem.cs:423-426` — the Heroicis-set grant
+                // (`TryGrantingMakeAWishSet`, `:600-620`) runs per-drop AFTER
+                // MoveInWorld and BEFORE CheckLavaDeath / CheckInWorld /
+                // DespawnIfMeetingConditions, so a coin that would burn, air
+                // out or despawn this tick still grants. The first piece takes
+                // the vacated slot i (not updated this tick — the C# loop
+                // resumes at i+1, `Main.cs:18307-18311`) and the remaining
+                // four take slots > i, updated by this same pass.
+                if drop.kind == 74
+                    && app.scene_metrics.zone_desert
+                    && player.is_some()
+                    && !reserved_elsewhere
+                    && drop.wet
+                    && drop.count == 1
+                    && !drop.shimmer_wet
+                    && drop.grab_delay_time > 0
+                    && drop.grab_delay_player != 255
+                {
+                    let center = drop.center();
+                    let half = crate::item::SIZE * 0.5;
+                    // `:607-613` — TurnToAirAndSync, then the five
+                    // SpawnShimmeredItem pieces (`WorldItem.cs:633-648`,
+                    // draw-free, spread `(0, +1, -2, +3, -4)`).
+                    for (num, kind) in [5655u16, 5656, 5657, 5658, 5661].into_iter().enumerate() {
+                        let vx = num as f32 * ((num % 2 * 2) as f32 - 1.0);
+                        let mut piece = ItemDrop::new(
+                            kind,
+                            1,
+                            0,
+                            center.x - half,
+                            center.y - half,
+                            vx,
+                            0.0,
+                            0.0,
+                        );
+                        piece.shimmer_time = 1.0;
+                        piece.shimmered = true;
+                        piece.shimmer_wet = true;
+                        piece.wet = true;
+                        if num == 0 {
+                            items[i] = piece;
+                        } else {
+                            items.insert(i + num, piece);
+                        }
+                    }
+                    // `:614-617` — the HeroicisSetSpawnSound particle cue
+                    // (the RainbowBoulder cue at the coin's centre).
+                    audio.play_rainbow_boulder(center.x, center.y);
+                    i += 1;
+                    continue;
+                }
                 // `WorldItem.cs:427-430` — `if (base.lavaWet) this.CheckLavaDeath()`
                 // runs AFTER MoveInWorld (the full-box `lava_wet` latch set by
                 // the probe) and BEFORE CheckInWorld / DespawnIfMeetingConditions.
@@ -1426,24 +1494,13 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     }
     // The shimmer transforms apply in the list order (the C#'s single-item
     // `GetShimmered` per tick; a step fires at most one per drop). They run
-    // BEFORE the wish grant: the C#'s `UpdateShimmer` (`:403`) precedes
-    // `TryGrantingMakeAWishSet` (`:414`), and the grant's `swap_remove`
-    // would invalidate the `shimmer_due` indices.
+    // AFTER the physics pass; the Heroicis-set grant already ran per-drop
+    // inside that pass at its C# position (`WorldItem.cs:423-426`, before
+    // CheckLavaDeath / CheckInWorld / DespawnIfMeetingConditions).
     crate::shimmer::apply_due_transforms(app, &shimmer_due);
-    // W4-g15 lane 5 — the Heroicis-set grant (`TryGrantingMakeAWishSet`): the
-    // gate + the five spawns take `app` wholesale, so they resolve here. The
-    // C# runs the grant per-drop inside UpdateItem (`:414-417`); the port
-    // scans the live list post-tick (the same observable outcome — a wet
-    // desert platinum coin grants once; the grant is draw-free so the scan
-    // order does not move any RNG stream). A platinum coin in WATER never
-    // rides the shimmer ramp (`shimmerWet` refuses), so the two passes are
-    // disjoint on the grant's input. The drops still carry their pre-decrement
-    // `grabDelayTime` here (see the physics-loop snapshot above), matching
-    // `WorldItem.cs:423-426` running before `:450-453`.
-    try_granting_make_a_wish_set(app);
     // The deferred `WorldItem.cs:450-453` decrement: one tick off every live
-    // drop's grab delay, AFTER `TryGrantingMakeAWishSet` read the pre-decrement
-    // value (`:602`). Removed drops are already gone; the freshly spawned
+    // drop's grab delay, AFTER the grant read the pre-decrement value
+    // (`:602`). Removed drops are already gone; the freshly spawned
     // shimmered pieces start at 0, so the clamp is a no-op for them.
     for drop in app.items.iter_mut() {
         if drop.grab_delay_time > 0 {
@@ -1452,7 +1509,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
     }
 }
 
-/// `WorldItem.TryGrantingMakeAWishSet` (`WorldItem.cs:590-610`, W4-g15
+/// `WorldItem.TryGrantingMakeAWishSet` (`WorldItem.cs:600-620`, W4-g15
 /// lane 5): a platinum coin (74) that is WET (water), a single stack, NOT
 /// shimmer-wet, still grab-delayed for a NAMED player (`grabDelayTime > 0 &&
 /// grabDelayPlayer != 255` — a player drop, not a tile drop), and whose
@@ -1460,7 +1517,15 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
 /// Heroicis pieces (5655/5656/5657/5658/5661) as shimmered items, plus the
 /// RainbowBoulder cue.
 ///
-/// The gate `playerIndexTheItemIsReservedFor == Main.myPlayer` (`:592`) is
+/// The live path runs this grant INLINE per drop inside `update_items`'s
+/// physics loop at the C# position (`WorldItem.cs:423-426`, after
+/// MoveInWorld and before CheckLavaDeath / CheckInWorld /
+/// DespawnIfMeetingConditions), placing the pieces into the vacated slot and
+/// the following slots so the later-slot pieces are updated by the same
+/// `Main.item` pass (`Main.cs:18307-18311`). This standalone function is the
+/// direct/test entry (same gate + spawn, pieces appended via the pool).
+///
+/// The gate `playerIndexTheItemIsReservedFor == Main.myPlayer` (`:602`) is
 /// the port's `net_reserved` answer (a foreign reservation refuses). The
 /// `Player.FindClosest` (`Player.cs:4942-4967`) is the single-session-player
 /// scan — the port's one player is slot 0, so the closest is always it; the
@@ -1469,24 +1534,21 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
 /// case. The `ZoneDesert` read is the port's last-scan `scene_metrics`
 /// (the standing convention — `update_scene` runs after the items pass).
 ///
-/// `SpawnShimmeredItem` (`WorldItem.cs:623-637`): `Item.RequestNewItem` with
+/// `SpawnShimmeredItem` (`WorldItem.cs:633-648`): `Item.RequestNewItem` with
 /// the explicit velocity `(itemNumber * (itemNumber % 2 * 2 - 1), 0)` — the
-/// alternating ±itemNumber X spread (0, -1, +2, -3, +4 for the five) — and
+/// alternating ±itemNumber X spread (0, +1, -2, +3, -4 for the five) — and
 /// the modifier sets `shimmerTime = 1; shimmered = true; shimmerWet = true;
-/// wet = true`. The explicit-velocity arm draws NO scatter (`Item.cs:49738-
-/// 49741`), and `prefix: 0` draws nothing (`Item.cs:511-514`) — the spawn is
+/// wet = true`. The explicit-velocity arm draws NO scatter (`Item.cs:41930-
+/// 41933`), and `prefix: 0` draws nothing (`Item.cs:505-508`) — the spawn is
 /// DRAW-FREE, so the port's pinned triplet is skipped entirely.
 ///
-/// The port scans the live list post-tick (the C# runs the grant per-drop
-/// inside `UpdateItem`); a granted coin is consumed and its five pieces are
-/// appended, so the scan walks the ORIGINAL length only (the pieces are
-/// kind != 74 and never re-grant). The grant is draw-free, so the scan order
-/// moves no RNG stream. The `grabDelayTime > 0` gate (`WorldItem.cs:602`) must
-/// read the value BEFORE `UpdateItem`'s end-of-tick decrement (`:450-453`):
-/// `update_items` snapshots `grab_delay_time` before `drop.update` and defers
-/// the decrement until after this pass (c2792).
+/// The `grabDelayTime > 0` gate (`WorldItem.cs:602`) must read the value
+/// BEFORE `UpdateItem`'s end-of-tick decrement (`:450-453`): `update_items`
+/// snapshots `grab_delay_time` before `drop.update` and defers the decrement
+/// until after the pass (c2792).
+#[cfg(test)]
 fn try_granting_make_a_wish_set(app: &mut App) {
-    // The desert zone + a live player are the shared gates (`:594-595`);
+    // The desert zone + a live player are the shared gates (`:604-605`);
     // capture them once (they cannot change during the scan).
     if !app.scene_metrics.zone_desert || app.player.is_none() {
         return;
@@ -1501,7 +1563,7 @@ fn try_granting_make_a_wish_set(app: &mut App) {
             i += 1;
             continue;
         }
-        // `:592` — the gate row. `wet` is the water flag (the C# `base.wet`),
+        // `:602` — the gate row. `wet` is the water flag (the C# `base.wet`),
         // `shimmerWet` the shimmer-liquid flag; a coin in shimmer is refused.
         let reserved_elsewhere = match app.net_reserved.get(&(i as i16)) {
             Some((who, _)) => *who != app.local_id as u8 && *who != 255,
@@ -1519,9 +1581,9 @@ fn try_granting_make_a_wish_set(app: &mut App) {
             continue;
         }
         let center = drop.center();
-        // `:597` — `TurnToAirAndSync`.
+        // `:607` — `TurnToAirAndSync`.
         app.items.swap_remove(i);
-        // `:598-603` — the five pieces, `SpawnShimmeredItem(num++, type)`.
+        // `:608-613` — the five pieces, `SpawnShimmeredItem(num++, type)`.
         for (num, kind) in [5655u16, 5656, 5657, 5658, 5661].into_iter().enumerate() {
             let vx = num as f32 * ((num % 2 * 2) as f32 - 1.0);
             let mut piece = ItemDrop::new(
@@ -1534,14 +1596,14 @@ fn try_granting_make_a_wish_set(app: &mut App) {
                 0.0,
                 0.0,
             );
-            // The `SpawnShimmeredItem` modifier (`:631-635`).
+            // The `SpawnShimmeredItem` modifier (`:643-647`).
             piece.shimmer_time = 1.0;
             piece.shimmered = true;
             piece.shimmer_wet = true;
             piece.wet = true;
             push_world_drop(&mut app.items, piece);
         }
-        // `:604-607` — the `HeroicisSetSpawnSound` particle broadcast is the
+        // `:614-617` — the `HeroicisSetSpawnSound` particle broadcast is the
         // RainbowBoulder cue at the coin's centre (`ParticleOrchestrator.cs:
         // 897-900`); the port has no particle-orchestrator pass, the sound is
         // the whole observable effect.

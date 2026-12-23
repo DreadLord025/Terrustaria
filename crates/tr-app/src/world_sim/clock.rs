@@ -812,11 +812,14 @@ pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
         // before the stink-bug draws — the stale value kept the butterflies
         // ambience alive (`a13-clock-02-1`/`a20-s04-2`).
         world.butterfly_chance = 999999;
-        let _ = rng.next_range(1, 14); // stinkBugChance
-        // `NPC.cs:94663-94666`: `genRand.Next(5) == 0` sets stinkBugChance =
-        // 999999 (no `World` slot yet); the draw still consumes the stream.
-        let _ = rng.next_max(5);
+        world.stink_bug_chance = rng.next_range(1, 14);
+        // `NPC.cs:94663-94666`: `genRand.Next(5) == 0` forces stinkBugChance =
+        // 999999.
+        if rng.next_max(5) == 0 {
+            world.stink_bug_chance = 999999;
+        }
     } else {
+        world.stink_bug_chance = 999999;
         world.butterfly_chance = rng.next_range(1, 21);
         if rng.next_max(5) == 0 {
             world.butterfly_chance = 999999;

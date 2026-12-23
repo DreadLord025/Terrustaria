@@ -1019,6 +1019,10 @@ pub struct World {
     /// the night firefly arm reads them (`NPC.cs:4520-4545`).
     pub firefly_chance: i32,
     pub firefly_multiple: i32,
+    /// `NPC.stinkBugChance` (`NPC.cs:6115`-range static): the per-dusk
+    /// stink-bug chance `setFireFlyChance` rolls (`NPC.cs:94659-94675`);
+    /// the day critter arm reads it (`NPC.cs:4225`).
+    pub stink_bug_chance: i32,
     /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`): the seven metal
     /// tiers — the four pre-hardmode metals rolled once at the world setup
     /// (`Main.cs:11266-11297`) and the hardmode trio `-1` until an altar is
@@ -1525,6 +1529,7 @@ impl World {
             butterfly_chance: 0,
             firefly_chance: 0,
             firefly_multiple: 0,
+            stink_bug_chance: 0,
             generator_version: 0,
             unique_id: [0u8; 16],
             world_id: 0,

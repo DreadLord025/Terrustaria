@@ -141,6 +141,13 @@ pub(crate) struct SecretSeedsState {
     /// them, and enabling a row appends through
     /// `Settings::track_secret_seed` (`WorldGen.cs:510-519`).
     pub(crate) tracked: Vec<String>,
+    /// The Apply panel's `FadedMouseOut` latch (`UIWorldCreationAdvancedSecret
+    /// SeedsList.cs:376-377`, `:404-409`): false keeps the ctor 0.7 until the
+    /// pointer first enters, then the panel holds the C#-persistent 0.8
+    /// (`SecretSeedsTracker`'s `_backButton.BackgroundColor`). Fresh `false`
+    /// per `SecretSeedsOpen`, like the C# `new UIWorldCreationAdvancedSecret
+    /// SeedsList` state (`UIWorldCreationAdvanced.cs:209`). c1149/c1150.
+    pub(crate) back_faded: bool,
 }
 
 /// The `UIReportsPage` payload — the screen's own state
@@ -516,6 +523,7 @@ pub(crate) fn next_flow_state(
                     // `PrepareInterface`) — the flow table is pure and has no
                     // settings handle (a11-seed-01-4).
                     tracked: Vec::new(),
+                    back_faded: false,
                 }))),
                 backup,
                 page,
@@ -828,6 +836,15 @@ pub(crate) struct FrontDraw<'a> {
     /// `App.front_scroll_drag.is_some()` — `UIScrollbar._isDragging`, which
     /// paints the handle full white (`UIScrollbar.cs:122`).
     pub(crate) scroll_drag: bool,
+    /// `App.front_scroll_drag_enabled` — which of the two resource-pack
+    /// selection bars the drag latch belongs to (`false` = available list,
+    /// `true` = enabled list; `UIResourcePackSelectionMenu.cs:379-418`).
+    pub(crate) scroll_drag_enabled: bool,
+    /// `Main.cursorScale` (`Main.cs:52491`) — the live `CursorColor` pulse
+    /// `App.cursor.scale()` (`Main.cs:53927-53946`): `Main.DrawCursor` reads
+    /// the live static every frame (`Main.cs:49379`), so the loading-screen
+    /// gamepad cursor reads this per draw, not the key-press snapshot (c1137).
+    pub(crate) cursor_scale: f32,
     /// `TR_VK_GRID=1` — the keyboard's 50-key grid layer (Review Focus 6).
     pub(crate) vk_grid: bool,
     /// The caret's `UITextBox._frameCount`.
@@ -838,6 +855,11 @@ pub(crate) struct FrontDraw<'a> {
     /// The Advanced tab's Everything-icon glitch state
     /// (`App.world_advanced_glitch` — the `ProvideUIElement` closure).
     pub(crate) everything_glitch: ui::world_creation_advanced::EverythingGlitch,
+    /// `App.settings.secret_seeds` — the persisted
+    /// `SecretSeedsTracker.SeedsForInterface` snapshot: the Advanced tab's
+    /// `RefreshSecretSeedButton` flag first term (`UIWorldCreationAdvanced.cs:
+    /// 167`).
+    pub(crate) secret_seeds: &'a [String],
     /// W4-e10 — the creation screen's voice-picker audio seam (the pitch
     /// bar's Menu_Tick + the `PlayVoicePreview` hurt cue); W4-g22 DOC-SWEEP
     /// — the same seam carries the HSL bars' DrawSelf-time cues
@@ -987,6 +1009,10 @@ fn world_load_cursor_activate(app: &mut App) {
 /// cursor 0.3 toward it every tick (`UILinkPointNavigator.cs:423-446`). Runs
 /// from the loading screen's draw arm, so consecutive frames chase without a
 /// new key event.
+/// Legacy test seam: the old draw-pass chase (the production path now runs
+/// [`WorldLoadState::tick_cursor_chase`] in `update_world_load` and stores the
+/// link point in the draw arm via `update_gamepad_squiggle`, c1146/c1147).
+#[cfg(test)]
 fn world_load_tick_cursor(app: &mut App) {
     let (sw, sh) = app.front_screen_size();
     let time = app.anim_time;
@@ -1121,6 +1147,9 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.mouse,
                     // `UICyclingImage` ticks every update (45 frames/step).
                     d.anim_time,
+                    // `UIScrollbar._isDragging` (`UIScrollbar.cs:122`): the
+                    // handle stays full white while the world bar is dragged.
+                    d.scroll_drag,
                 );
             }
             FrontScreen::CharCreation(state) => {
@@ -1244,14 +1273,21 @@ impl FrontScreenBehaviours for FrontScreen {
                     }
                 } else {
                     ui::world_load::draw(d.renderer, d.lookups, state, d.screen);
-                    // The cursor's per-frame chase, before its draw:
-                    // `UIWorldLoad.UpdateGamepadSquiggle` (`UIWorldLoad.cs:122-127`)
-                    // feeds the link point and `UILinkPointNavigator.Update`
-                    // (`:423-446`) lerps 0.3 toward it every tick. F5 swaps to
-                    // `UIWorldGenDebug` in the C# (`UIWorldLoad.cs:50-53`), so
-                    // the overlay suppresses both the tick and the cursor.
-                    state.tick_cursor(d.anim_time, [d.screen.x, d.screen.y]);
-                    // `Main.DrawMenu`'s cursor tail (`Main.cs:51887`): the
+                    // `Main.cursorScale` is the live `CursorColor` pulse
+                    // (`Main.cs:52491`, `:53927-53946`): `DrawCursor` reads the
+                    // static every frame (`Main.cs:49379`), so refresh it here
+                    // instead of keeping the key-press snapshot (c1137).
+                    state.cursor_scale = d.cursor_scale;
+                    // `UIWorldLoad.DrawSelf`'s tail (`UIWorldLoad.cs:119-127`):
+                    // `UpdateGamepadSquiggle` sets the link point 3000 for the
+                    // current `GlobalTimeWrappedHourly`; the 0.3 chase runs in
+                    // the Update phase (`update_world_load` -> `tick_cursor`,
+                    // `Main.cs:18658` `UILinkPointNavigator.Update`
+                    // `:394-417`) toward the point THIS draw set last frame
+                    // (c1146/c1147). F5 swaps to `UIWorldGenDebug` in the C#
+                    // (`UIWorldLoad.cs:50-53`), so the overlay suppresses both.
+                    state.update_gamepad_squiggle(d.anim_time, [d.screen.x, d.screen.y]);
+                    // `Main.DrawMenu`'s cursor tail (`Main.cs:53273`): the
                     // gamepad cursor on the squiggle link point.
                     ui::world_load::draw_cursor(d.renderer, d.lookups, state);
                 }
@@ -1265,6 +1301,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::ResourcePackSelection(state) => {
@@ -1279,6 +1316,8 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.scroll_drag,
+                    d.scroll_drag_enabled,
                 );
                 *d.hint = key.map(crate::lang::text);
             }
@@ -1291,6 +1330,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state,
                     d.screen,
                     d.mouse,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::WorkshopPublishWorlds(state) => {
@@ -1303,6 +1343,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.screen,
                     d.mouse,
                     d.anim_time,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::WorkshopImportWorlds(state) => {
@@ -1315,6 +1356,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.screen,
                     d.mouse,
                     d.anim_time,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::WorkshopHub(state) => {
@@ -1346,6 +1388,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     state.scroll,
                     &mut state.back_faded,
                     d.mouse,
+                    d.scroll_drag,
                 );
             }
             FrontScreen::WorldCreationAdvanced(draft) => {
@@ -1353,10 +1396,11 @@ impl FrontScreenBehaviours for FrontScreen {
                 // gamepad points and DrawSeedSystems). The Everything
                 // icon's frame state rides the draw env (the App ticks it
                 // per UI update, `frame.rs`).
-                ui::world_creation_advanced::draw_screen(
+                ui::world_creation_advanced::draw_screen_with_tracker(
                     d.renderer,
                     d.lookups,
                     draft,
+                    d.secret_seeds,
                     d.screen,
                     d.mouse,
                     d.everything_glitch,
@@ -1365,15 +1409,19 @@ impl FrontScreenBehaviours for FrontScreen {
             FrontScreen::SecretSeedsList(state) => {
                 // `UIWorldCreationAdvancedSecretSeedsList.Draw`
                 // (`:431-436`, minus the gamepad points and the particle
-                // systems).
-                ui::secret_seeds_list::draw_screen(
+                // systems). The Apply panel's hover-out latch rides the
+                // screen state (C# keeps it in the panel's BackgroundColor,
+                // `:404-409`) — c1149/c1150.
+                ui::secret_seeds_list::draw_screen_with_faded(
                     d.renderer,
                     d.lookups,
                     &state.draft,
                     &state.tracked,
                     d.screen,
                     state.scroll,
+                    &mut state.back_faded,
                     d.mouse,
+                    d.scroll_drag,
                 );
             }
         }
@@ -2420,7 +2468,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 );
                 match click {
                     ui::resource_packs::Click::Back => {
-                        // `HandleBackButtonUsage` (`:476-488`): sound 11,
+                        // `HandleBackButtonUsage` (`:480-492`): sound 11,
                         // ApplyListChanges (the enabled-only list becomes the
                         // active one, `AssetSourceController.cs:38-63` — the
                         // port stores it in the config), Main.SaveSettings.
@@ -2430,7 +2478,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     }
                     ui::resource_packs::Click::OpenFolder => {
                         // `OpenFoldersClick` (`UIResourcePackSelectionMenu.cs:
-                        // 464-469`): sound 12 then `Utils.OpenFolder` on
+                        // 468-473`): sound 12 then `Utils.OpenFolder` on
                         // `Main.SavePath/ResourcePacks` (`AssetInitializer.cs:
                         // 58-63`). `open_resource_packs_folder` creates the
                         // folder (`TryCreatingDirectory`) and fire-and-forgets
@@ -2442,8 +2490,12 @@ impl FrontScreenBehaviours for FrontScreen {
                         None
                     }
                     ui::resource_packs::Click::Enable(i) | ui::resource_packs::Click::Disable(i) => {
-                        // The toggle (`:198-205`): sound 12, flip IsEnabled,
+                        // The toggle (`:198-205`): the `GroupOptionButton`
+                        // `LeftMouseDown` (`GroupOptionButton.cs:253-256`)
+                        // plays 12 and the handler plays 12 again (c1171),
+                        // then flip IsEnabled,
                         // SetResourcePackAsTopPriority, PopulatePackList.
+                        app.audio.play_menu("Menu_Tick");
                         app.audio.play_menu("Menu_Tick");
                         state.packs.packs[i].is_enabled = !state.packs.packs[i].is_enabled;
                         state.packs.set_top_priority(i);
@@ -2454,15 +2506,17 @@ impl FrontScreenBehaviours for FrontScreen {
                         None
                     }
                     ui::resource_packs::Click::Info(i) => {
-                        // `Click_Info` (`:263-270`): sound 10, the info
+                        // `Click_Info` (`:266-273`): sound 10, the info
                         // screen opens over the parked selection screen.
                         app.audio.play_menu("Menu_Open");
                         Some(FlowClick::PackInfo(i))
                     }
                     ui::resource_packs::Click::OrderUp(i) => {
-                        // `CreateOffsetButton(-1)` (`:148-164`): sound 12;
+                        // `CreateOffsetButton(-1)` (`:148-164`): sound 12
+                        // from `LeftMouseDown` + 12 from the handler (c1171);
                         // the dead-end gate (`:131`, SortingOrder == 0)
                         // plays the cue without moving.
+                        app.audio.play_menu("Menu_Tick");
                         app.audio.play_menu("Menu_Tick");
                         if state.packs.packs[i].sorting_order != 0 {
                             state.packs.offset_priority(i, -1);
@@ -2473,7 +2527,9 @@ impl FrontScreenBehaviours for FrontScreen {
                     }
                     ui::resource_packs::Click::OrderDown(i) => {
                         // `CreateOffsetButton(1)`: the bottom-end gate
-                        // (`:131`, SortingOrder == count - 1).
+                        // (`:131`, SortingOrder == count - 1); the handler's
+                        // 12 plus the `LeftMouseDown` 12 (c1171).
+                        app.audio.play_menu("Menu_Tick");
                         app.audio.play_menu("Menu_Tick");
                         if state.packs.packs[i].sorting_order != state.enabled().len() as i32 - 1 {
                             state.packs.offset_priority(i, 1);
@@ -2754,7 +2810,7 @@ impl FrontScreenBehaviours for FrontScreen {
             // the dialog's Save interaction.
             FrontScreen::Keyboard(_) => {
                 // L2-5 — `Main.GetInputText`'s clipboard/edit accelerators
-                // (`Main.cs:20029-20062`): Ctrl+Z clear, Ctrl+X copy+clear,
+                // (`Main.cs:20309-20328`): Ctrl+Z clear, Ctrl+X copy+clear,
                 // Ctrl+C/Insert copy, Ctrl+V / Shift+Insert paste,
                 // Shift+Delete copy+clear. The window's `Keys` state is
                 // `App.physical_keys` (the event carries only the edge).
@@ -3003,7 +3059,7 @@ fn commit_resource_pack_selection(app: &mut App) {
 }
 
 /// L2-5 — `Main.GetInputText`'s Ctrl/Shift edit accelerators
-/// (`Main.cs:20029-20062`) over the live virtual-keyboard session. Returns
+/// (`Main.cs:20309-20328`) over the live virtual-keyboard session. Returns
 /// `true` when the key was consumed (the caller must not also append the
 /// event text). The C# reads held `Keyboard.GetState()`; the port's held set
 /// is `App.physical_keys`. Copy/cut write the sanitized text to the same
@@ -3014,7 +3070,7 @@ fn front_keyboard_shortcut(app: &mut App, code: KeyCode) -> bool {
     let ctrl = held(KeyCode::ControlLeft) || held(KeyCode::ControlRight);
     let alt = held(KeyCode::AltLeft) || held(KeyCode::AltRight);
     let shift = held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight);
-    // `Main.cs:20029`: the Ctrl arm is `PressingControl && !PressingAlt`.
+    // `Main.cs:20309`: the Ctrl arm is `PressingControl && !PressingAlt`.
     if ctrl && !alt {
         match code {
             KeyCode::KeyZ => {
@@ -4273,8 +4329,12 @@ impl App {
                 resource_pack_click_id(click)
             }
             FrontScreen::WorldCreationAdvanced(draft) => {
-                let click = ui::world_creation_advanced::click_at(
+                // `RefreshSecretSeedButton` (`UIWorldCreationAdvanced.cs:167`):
+                // the persisted `SecretSeedsTracker.SeedsForInterface`
+                // (`settings.secret_seeds`) is the first term of the flag.
+                let click = ui::world_creation_advanced::click_at_with_tracker(
                     draft,
+                    &self.settings.secret_seeds,
                     screen,
                     self.front_pointer(),
                 );
@@ -4462,6 +4522,52 @@ impl App {
         }
     }
 
+    /// Whether [`App::front_hit`]'s `hit` carries an `OnLeftDoubleClick`
+    /// handler. The second press inside 500 ms raises `MouseDownEvent` and
+    /// `DoubleClickEvent` (`UserInterface.cs:236-240`), and `LeftDoubleClick`
+    /// invokes only the `OnLeftDoubleClick` subscribers (`UIElement.cs:456-466`),
+    /// never the `OnLeftClick`-wired buttons: the card body/preview `PlayGame`
+    /// (`UICharacterListItem.cs:68-69`, `UIWorldListItem.cs:69-70`) and the
+    /// workshop publish/import row bodies (`UIWorkshopPublishResourcePackListItem
+    /// .cs:56/:82` and twins).
+    fn front_double_click_target(&self, hit: u32) -> bool {
+        match self.front.as_ref() {
+            Some(FrontScreen::CharSelect) => {
+                if hit < ui::select_hit::CARD_BASE {
+                    return false;
+                }
+                let cards = self.players.len() as u32;
+                let extra_base =
+                    ui::select_hit::CARD_BASE + cards * ui::select_hit::PARTS;
+                if hit >= extra_base {
+                    let off = hit - extra_base;
+                    return off / ui::select_hit::EXTRA_PARTS < cards
+                        && off % ui::select_hit::EXTRA_PARTS
+                            == ui::select_hit::EXTRA_PREVIEW;
+                }
+                (hit - ui::select_hit::CARD_BASE) % ui::select_hit::PARTS
+                    == ui::select_hit::PART_BODY
+            }
+            Some(FrontScreen::WorldSelect) => {
+                let cards = self.worlds.len() as u32;
+                hit >= ui::select_hit::CARD_BASE
+                    && hit < ui::select_hit::CARD_BASE + cards * ui::select_hit::PARTS
+                    && (hit - ui::select_hit::CARD_BASE) % ui::select_hit::PARTS
+                        == ui::select_hit::PART_BODY
+            }
+            Some(
+                FrontScreen::WorkshopPublishPacks(_)
+                | FrontScreen::WorkshopPublishWorlds(_)
+                | FrontScreen::WorkshopImportWorlds(_),
+            ) => {
+                hit >= ui::workshop_publish::ROW_BASE
+                    && (hit - ui::workshop_publish::ROW_BASE) % 2
+                        == ui::workshop_publish::PART_BODY
+            }
+            _ => false,
+        }
+    }
+
     /// One left click on a live front screen: the card-hit table routed into
     /// the flow (`UICharacterSelect.cs:108-133` / `UIWorldSelect.cs:110-135`'s
     /// handlers through the App). A character favourite toggle re-lists through
@@ -4494,7 +4600,18 @@ impl App {
         let screen = Vec2::new(sw, sh);
         let mouse = self.front_pointer();
         // The `UIState` dispatch: the live screen owns its `Click_*` table.
-        let click = front.click(self, screen, mouse, double_click);
+        // On a `DoubleClick` press the C# fires only `OnLeftDoubleClick`
+        // (`UIElement.cs:456-466`), so the `OnLeftClick`-wired buttons must
+        // not run from the single-click table until the release `ClickEvent`.
+        let click = if double_click
+            && !self
+                .front_hit()
+                .is_some_and(|h| self.front_double_click_target(h))
+        {
+            None
+        } else {
+            front.click(self, screen, mouse, double_click)
+        };
         if let Some(click) = click {
             // A real flow hop is a state change, so the port's overlay (the
             // C# draws `statusText` on its own mode-1000000 page) goes away
@@ -4557,28 +4674,6 @@ impl App {
                 self.audio.play_menu("Menu_Open"); // `SoundEngine.PlaySound(10)`
             }
             self.apply_front_flow(front, click);
-        }
-    }
-
-    /// `UIResourcePackSelectionMenu.HandleBackButtonUsage`'s side effects
-    /// (`:476-488`): `ApplyListChanges` (the enabled-only list becomes the
-    /// active one, `AssetSourceController.cs:38-63`) + `Main.SaveSettings`.
-    /// Shared by the Back click arm and the Escape route so the settings save
-    /// cannot be skipped.
-    pub(crate) fn apply_pack_selection_back(&mut self) {
-        let enabled_only = match self.front.as_ref() {
-            Some(FrontScreen::ResourcePackSelection(state)) => crate::resource_pack::ResourcePackList {
-                packs: state
-                    .enabled()
-                    .iter()
-                    .map(|&i| state.packs.packs[i].clone())
-                    .collect(),
-            },
-            _ => return,
-        };
-        self.settings.resource_packs = enabled_only.to_json();
-        if let Err(e) = self.settings.save() {
-            log::warn!("resource pack config save failed: {e}");
         }
     }
 
@@ -4695,7 +4790,7 @@ impl App {
             }
         }
         // `UIWorldSelect.GoBackClick` (`:118-122`) and the Escape twin
-        // (`UILinksInitializer.cs:2225-2228`) set
+        // (`Initializers/UILinksInitializer.cs:2320-2322`) set
         // `menuMode = ((!Main.menuMultiplayer) ? 1 : 12)`. In 1.4.6.2 the
         // mode-12 arm (`Main.cs:52047-52054`) is a one-frame switch into the
         // multiplayer character select (`menuMultiplayer = true`, a pending
@@ -4757,11 +4852,32 @@ impl App {
                 }
             },
         }
+        // `SetDefaultOptions` → `AssignRandomWorldName` (`UIWorldCreation.cs:
+        // 316`, `:1007-1028`): the default name draws from the shared
+        // `Main.rand` stream (`Language.SelectRandom`'s `random ?? Main.rand`),
+        // not a clock RNG (`wld::identity_rng`). `next_flow_state` is pure, so
+        // the live draw lands here on `rngs.global()` right after the creator
+        // opened; the `TR_SHOT` pin stays deterministic (c1160).
+        if matches!(click, FlowClick::WorldNew(_, _)) && !crate::env::shot_set() {
+            if let Some(FrontScreen::WorldCreation(draft)) = self.front.as_mut() {
+                let fallback = draft.name.clone();
+                draft.assign_random_world_name_with(self.rngs.global());
+                if draft.name.is_empty() {
+                    // Missing `RandomWorldName_*` pools: keep the ctor's
+                    // fallback (`random_name_for_default`).
+                    draft.name = fallback;
+                }
+            }
+        }
         // `UIWorldListItem.PlayGame`'s Host-&-Play arm (`UIWorldListItem.cs:
-        // 368-375`): `menuMode = 30` opens HERE, over the selection screen's
-        // backdrops, before any `WorldGen.playWorld`/`Main.LoadWorld`. The
-        // selected world waits on `App::host_world`; the password submit
-        // (`Main.HostAndPlay`, `Main.cs:51972-52018`) is the load/enter.
+        // 369-373`): vanilla calls `Main.OpenMPHost()` (`Main.cs:53767-53773`,
+        // `menuMode = 888`, `MenuUI.SetState(_multiplayerHost)` =
+        // `UIMultiplayerHostOptions`) before any `WorldGen.playWorld`. That
+        // screen is unported: the port's stand-in opens the legacy
+        // `Page::HostPassword` (`menuMode = 30`) HERE, over the selection
+        // screen's backdrops (accepted deviation a13-042). The selected world
+        // waits on `App::host_world`; `Main.HostAndPlay` (`Main.cs:53359-53417`)
+        // is the load/enter after the password submit.
         if self.host_pending && self.host_world.is_some() && self.menu.is_none() {
             let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
             m.page = menu::Page::HostPassword;
@@ -5126,7 +5242,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// L2-5 — the virtual keyboard honours `Main.GetInputText`'s Ctrl+Z
-    /// clear (`Main.cs:20029-20033`) instead of only the printable/backspace
+    /// clear (`Main.cs:20309-20314`) instead of only the printable/backspace
     /// edges. (The copy/paste halves ride the same `ui::clipboard` bridge as
     /// the creator buttons and are exercised by the binding tests.)
     #[test]
@@ -5188,7 +5304,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// `UIWorldSelect.GoBackClick` (`:118-122`) and the Escape twin
-    /// (`UILinksInitializer.cs:2225-2228`): after Host & Play
+    /// (`Initializers/UILinksInitializer.cs:2320-2322`): after Host & Play
     /// (`Main.menuMultiplayer == true`) the Back sets `menuMode = 12`, whose
     /// 1.4.6.2 arm (`Main.cs:52047-52054`) is a one-frame switch into the
     /// multiplayer character select (`menuMode = 1`), not a drawn page.
@@ -5240,6 +5356,7 @@ pub(crate) mod front_flow_tests {
             draft: draft.clone(),
             scroll: 0.0,
             tracked: Vec::new(),
+            back_faded: false,
         }));
         app.front = Some(seeds.clone());
         app.world_advanced_glitch =
@@ -9656,7 +9773,7 @@ pub(crate) mod front_flow_tests {
     }
 
     /// W4-f44 SEAL — `CharPlay` parks the played card's `.plr` path
-    /// (`Main.SelectPlayer` → `data.SetAsActive`, `Main.cs:66208-66216`):
+    /// (`Main.SelectPlayer` → `data.SetAsActive`, `Main.cs:68049-68100`):
     /// the world swap's fresh `App::new` re-reads it for the hydration.
     /// A disk-backed card parks its path; the disk-less session stand-in
     /// parks `None` (the implicit session character keeps running).
@@ -10073,6 +10190,7 @@ pub(crate) mod front_flow_tests {
                 draft,
                 scroll: 0.0,
                 tracked: Vec::new(),
+                back_faded: false,
             }))),
             vec![],
             vec![],

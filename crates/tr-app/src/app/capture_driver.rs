@@ -461,6 +461,11 @@ impl App {
         let gpu = self.gpu.as_ref().unwrap();
         let renderer = self.renderer.as_mut().unwrap();
         let family = self.targets.as_mut().unwrap();
+        // `CaptureCamera.cs:225`/`:234` — the `Filters.Scene` capture chain
+        // reads the App's post pipeline, noise image and live `FilterDriver`.
+        let post = self.post.as_mut();
+        let noise_tex = self.noise_tex.as_ref();
+        let filter_driver = &self.filter_driver;
         let compositor = self
             .target_compositor
             .get_or_insert_with(|| tr_render::TargetCompositor::new(&gpu.device));
@@ -635,6 +640,9 @@ impl App {
             // capture, not per chunk); `finish` returns them to `None`.
             frame_buffer: &mut self.capture_frame_buffer,
             scaled_buffer: &mut self.capture_scaled_buffer,
+            post,
+            noise_tex,
+            filter_driver: Some(filter_driver),
         };
         // The finished-image save (`FinishCapture`, `CaptureCamera.cs:370-
         // 398`): C# runs FinishCapture inside the last chunk's DrawTick; the

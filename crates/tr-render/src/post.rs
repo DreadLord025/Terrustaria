@@ -583,6 +583,21 @@ impl PostPipeline {
         self.target_view.as_ref().expect("post target after resize")
     }
 
+    /// [`PostPipeline::scene_view`] at an explicit size: the capture path's
+    /// `_filterFrameBuffer1` (`CaptureCamera.cs:225`, 2048²). The chunk
+    /// renders into this view and [`PostPipeline::apply_filters`] lands the
+    /// filter chain on the capture framebuffer; the next `scene_view(gpu)`
+    /// resizes the target back to the backbuffer.
+    pub fn scene_view_sized(
+        &mut self,
+        gpu: &Gpu,
+        width: u32,
+        height: u32,
+    ) -> &wgpu::TextureView {
+        self.resize(gpu, width, height);
+        self.target_view.as_ref().expect("post target after resize")
+    }
+
     /// The offscreen scene texture (headless tests read it back / draw into it).
     pub fn scene_texture(&self) -> Option<&wgpu::Texture> {
         self.target.as_ref()

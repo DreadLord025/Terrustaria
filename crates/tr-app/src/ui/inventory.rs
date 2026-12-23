@@ -946,6 +946,9 @@ pub fn draw(
     // `Main.mapStyle` — the grid's rows-per-column thresholds add
     // `260 * (mapStyle == 1)` (`Main.cs:42402-42414`).
     map_style: i32,
+    // `PlayerInput.IgnoreMouseInterface` (`Main.cs:44474`): the misc page's
+    // `DrawBuffIcon` hover/cancel block is gated on it.
+    ignore_mouse_interface: bool,
 ) -> InventoryHit {
     // `Main.DrawInventory`'s button pair (`Main.cs:41012-41013`):
     // `DrawBestiaryIcon` rides beside `DrawEmoteBubblesButton`. The bestiary
@@ -1282,6 +1285,7 @@ pub fn draw(
                     buff_right_click,
                     buff_removals,
                     vampire_seed,
+                    ignore_mouse_interface,
                 ) {
                     hit.buff_hover = Some(i); // `num27 = DrawBuffIcon(...)`
                 }
