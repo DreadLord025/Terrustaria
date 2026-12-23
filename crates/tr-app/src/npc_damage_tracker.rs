@@ -433,6 +433,7 @@ impl NpcDamageTrackerSet {
     /// `NPCDamageTracker.Reset` (`:256-260`; `WorldGen.cs:7063`). A fresh
     /// `App` starts with an empty set, so every world load/build resets by
     /// construction.
+    #[allow(dead_code)] // `WorldGen.Reset` (`WorldGen.cs:7063`) — fresh App resets by construction
     pub(crate) fn reset(&mut self) {
         self.active.clear();
         self.recent_finished.clear();
@@ -536,6 +537,7 @@ impl NpcDamageTrackerSet {
 
     /// `NPCDamageTracker.AddDamageToLastAttack` (`:230-236`; the EoW/BoC
     /// segment fold `NPC.cs:52090-52110`).
+    #[allow(dead_code)] // `NPC.cs:52090-52110` segment fold: API ported, hook site not wired yet
     pub(crate) fn add_damage_to_last_attack(&mut self, npcs: &[Npc], idx: usize, life: i32) {
         if life <= 0 {
             return;

@@ -1240,13 +1240,15 @@ const MP_ALLOWED_ENEMIES: [i32; 17] = [
 /// unported (no port kind mapping in `boss_kind_of`); the rest ride the
 /// generic `GetSpawnArea` candidate scan.
 ///
-/// Deviations (ANALYSIS "Net apply arms (W4-g49)"): the scan is the port's
-/// simplified surface placement (the `spawn_eye_of_cthulhu` precedent — the
-/// 500×50 off-screen candidate fidelity is the M4-BOSS polish follow-up);
-/// the `SpawnBoss` `timeLeft *= 20` (`:81665`) and the MechaMayhem bookends
-/// (`:81643-81664`) are applied by the shared tail; the 398 arm stays
-/// unported; the `Announcement.HasAwoken` broadcast is the real switch
-/// (`spawner::boss_awoken_text`).
+/// Deviations (ANALYSIS "Net apply arms (W4-g49)"): the 398 Moon Lord arm
+/// stays unported (no port kind mapping in `boss_kind_of`); the `SpawnBoss`
+/// `timeLeft *= 20` (`:81665`) and the MechaMayhem bookends
+/// (`:81643-81664`) are applied by the shared tail; the
+/// `Announcement.HasAwoken` broadcast is the real switch
+/// (`spawner::boss_awoken_text`). The generic arm runs the C#
+/// `GetSpawnArea` 500×50 (200×30 for 82/316) candidate scan
+/// (`:81542-81611`) on the caller's `Main.rand` stream (`key`; `None` is
+/// the bare `Main.rand` stand-in).
 pub(crate) fn spawn_on_player(
     app: &mut App,
     plr: u8,
@@ -49133,7 +49135,13 @@ mod f197_audit3_tests {
     // ---- c2798: SpawnMechQueen parts carry NewNPC's 937 ----
     #[test]
     fn c2798_mech_queen_parts_get_the_new_npc_window() {
-        let world = flat_world(200, 200, 40.0);
+        let mut world = flat_world(200, 200, 40.0);
+        // The `SpawnOnPlayer(127)` 500x50 ground scan (`NPC.cs:81570`) needs a
+        // floor row in the spawn area: an all-air world refuses every
+        // candidate (audit 4 c25362/c25364).
+        for x in 0..200 {
+            solid_tile(&mut world, x, 90);
+        }
         let mut app = app_with_player(world, 100.0 * TILE_PX, 60.0 * TILE_PX);
         app.world.seeds |= tr_core::seeds::SeedFlags::REMIX
             | tr_core::seeds::SeedFlags::FOR_THE_WORTHY;

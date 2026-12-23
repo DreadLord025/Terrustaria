@@ -3014,12 +3014,25 @@ mod tests {
         );
     }
 
+    /// A solid floor row for the `SpawnOnPlayer` 500x50 candidate scan
+    /// (`NPC.cs:81570`): an all-air test world refuses every candidate, so
+    /// the pending night-boss spawns need a ground row in the spawn area.
+    fn add_solid_floor(world: &mut World, row: i32) {
+        for x in 0..world.width {
+            if let Some(t) = world.tile_mut(x, row) {
+                t.kind = 1;
+                t.flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+        }
+    }
+
     /// `Main.cs:66902-66958`: at `time > 4860` the pending `spawnEye`
     /// spawns the Eye on the qualifying player and clears the flag.
     #[test]
     fn i9_15_the_pending_eye_spawns_after_4860() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.world = tr_core::World::new("t".into(), 200, 200);
+        add_solid_floor(&mut app.world, 40);
         let mut p = crate::player::Player::spawn(&app.world);
         p.x = 500.0;
         p.y = 100.0;
@@ -3043,6 +3056,7 @@ mod tests {
     fn c23848_the_pending_eye_spawns_on_a_qualifying_remote_slot() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.world = tr_core::World::new("t".into(), 200, 200);
+        add_solid_floor(&mut app.world, 40);
         let mut p = crate::player::Player::spawn(&app.world);
         p.x = 500.0;
         p.y = 4000.0;
@@ -3074,6 +3088,7 @@ mod tests {
     fn i9_16_the_pending_mech_spawns_after_4860() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.world = tr_core::World::new("t".into(), 200, 200);
+        add_solid_floor(&mut app.world, 40);
         let mut p = crate::player::Player::spawn(&app.world);
         p.x = 500.0;
         p.y = 100.0;
