@@ -6915,7 +6915,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // aiStyle 14, friendly, pen -1, timeLeft 60, `scale = 0.9f`.
             // F455 c1862.
             SPIDER_EGG => (14.0, 14.0, 14, -1, 60, 0, true, false, false, (false, -2, false, -1, 0, 0.9)),
-            // W4-d7 wiring — `Projectile.cs:4635-4644` (379 BabySpider): 14x10,
+            // W4-d7 wiring — `Projectile.cs:4669-4678` (379 BabySpider): 14x10,
             // aiStyle 63, friendly, `timeLeft = 300`, `penetrate = 1`,
             // `decidesManualFallThrough` (the overlay below). The stock
             // tileCollide true / no immunity pair / no minion slice (379 is a

@@ -4389,6 +4389,50 @@ impl Audio {
         Some(cue)
     }
 
+    /// S1-E-21h — the pre-pitched `PlaceTile`/`SlopeTile` int-overload play:
+    /// the caller already drew the case-0 `Next(3)` variation and
+    /// `Next(-10, 11)` pitch inline on the `UpdateProjectiles` stream
+    /// (`LegacySoundPlayer.cs:440-452`). Runs the attenuation gate first and
+    /// replays the rolls without a second gameplay draw; id 18 (Coins,
+    /// `:865-869`) and id 2 style plays are draw-free here.
+    pub fn play_place_sound_prepitched(
+        &mut self,
+        (id, _style): tr_core::edit::SoundCue,
+        x: f32,
+        y: f32,
+        variation_roll: i32,
+        pitch_roll: i32,
+    ) -> Option<&'static str> {
+        let x = x.trunc();
+        let y = y.trunc();
+        if sound::play_sound(u32::from(id), x, y, self.listener, 1.0).is_none() {
+            return None;
+        }
+        if id == 0 {
+            let cue = match variation_roll {
+                0 => "Dig_0",
+                1 => "Dig_1",
+                _ => "Dig_2",
+            };
+            let pitch = pitch_roll as f32 * 0.01;
+            self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let sink = self.emit(cue, x, y, 1.0, pitch.clamp(-1.0, 1.0));
+            let idx = variation_roll as usize % 3;
+            if let Some(old) = self.dig_slots[idx].take() {
+                old.stop();
+            }
+            self.dig_slots[idx] = sink;
+            return Some(cue);
+        }
+        if id == 18 {
+            self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let sink = self.emit("Coins", x, y, 1.0, 0.0);
+            self.replace_single("Coins", sink);
+            return Some("Coins");
+        }
+        None
+    }
+
     /// S1-E-21 wave D — one fast-run footstep play
     /// (`Player.SpawnFastRunParticles`, `Player.cs:20214`:
     /// `PlaySound(hermesStepSound.SoundType, (int)position.X,

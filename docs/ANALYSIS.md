@@ -42035,6 +42035,10 @@ readers (the second half is d92; 18/36/41/43/51/55/62/84 belong to c27):
   A finite position snaps the slot before the kill, NaN/Inf deactivates
   silently (`:1835-1843`) — `projectile.rs::kill_remote_at`. The NaN
   owner-lost despawn (`Projectile.cs:16697`) still rides NaN bit-exact.
+  Deliberate deviation: C# case 29 runs `proj.Kill()` synchronously at
+  packet time (`:1913`); the port latches `remote_kill_deferred` and runs
+  the same death hook on the next `update_dust` pass (packet apply has no
+  world/player/rng borrows), up to one tick later.
 Six byte-pin tests `net::tests::s1_i_1_npc_info_*` /
 `s1_i_1_projectile_verbatim_body` / `s1_i_1_npc_strike_verbatim_body` /
 `s1_i_1_projectile_dead_verbatim_body` lock the id bytes + the exact C#

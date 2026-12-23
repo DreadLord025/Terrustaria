@@ -2062,18 +2062,28 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `UpdateProjectiles` stream, BEFORE the site's dust draws. Play them
     // without a second gameplay draw (the audio-only `GetRandomPitch`
     // NextFloat + attenuation gate still run inside the façade).
-    for (style, x, y, pitch_offset, volume_scale, pitch_roll) in
+    for (id, style, x, y, pitch_offset, volume_scale, roll1, roll2) in
         app.projectiles.drain_proj_sounds_prepitched()
     {
-        app.audio.play_proj_sound_prepitched(
-            style,
-            x,
-            y,
-            pitch_offset,
-            volume_scale,
-            pitch_roll,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-        );
+        if id == 0 || id == 18 {
+            app.audio.play_place_sound_prepitched(
+                (id, style as u16),
+                x,
+                y,
+                roll1,
+                roll2,
+            );
+        } else {
+            app.audio.play_proj_sound_prepitched(
+                style,
+                x,
+                y,
+                pitch_offset,
+                volume_scale,
+                roll1,
+                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            );
+        }
     }
     // W4-e7 lane 23 — the Snapping Stone strike family's queued cues
     // (`TryMakingSnappingStoneStrike`'s particle-body + owner-side plays,

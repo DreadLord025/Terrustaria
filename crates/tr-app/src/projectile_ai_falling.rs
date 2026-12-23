@@ -438,10 +438,10 @@ pub(crate) fn step(
         // BODIES are ported now (the shared `cut_tiles_in_flight_box`
         // walk — the box is `position + velocity`, pre-integration, the
         // C#'s HandleMovement-before-UpdatePosition shape).
-        cut_tiles_in_flight_box(p, world, local_owner, rng, false);
+        cut_tiles_in_flight_box_falling(p, world, local_owner, rng, false);
         let cut_roll = rng.next_range(0, 3);
         if cut_roll == 0 {
-            cut_tiles_in_flight_box(p, world, local_owner, rng, true);
+            cut_tiles_in_flight_box_falling(p, world, local_owner, rng, true);
         }
         if p.kind == MUD_BALL_PLAYER {
             // `:19829-19847` — the 1081's blocked arm.
@@ -542,6 +542,73 @@ pub(crate) fn cut_tiles_in_flight_box(
     rng: &mut dyn DropRng,
     cracked: bool,
 ) {
+    cut_tiles_in_flight_box_inner(p, world, local_owner, rng, cracked, false);
+}
+
+/// The aiStyle-10 falling-block cut scan: the same walk as
+/// [`cut_tiles_in_flight_box`], plus each C# `WorldGen.KillTile(i, j)`'s
+/// `KillTile_PlaySounds` / `KillTile_MakeTileDust` draws in source order
+/// (`Projectile.cs:17955`/`:17993`; `WorldGen.cs:64184-64192`,
+/// `:64328-64332`, `:67064-67212`, `:67256-67259`) and its prepitched cue.
+pub(crate) fn cut_tiles_in_flight_box_falling(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    cracked: bool,
+) {
+    cut_tiles_in_flight_box_inner(p, world, local_owner, rng, cracked, true);
+}
+
+fn cut_tile_kill_audio(
+    p: &mut Projectile,
+    tile: &tr_core::tile::Tile,
+    x: i32,
+    y: i32,
+    rng: &mut dyn DropRng,
+) {
+    let px = x as f32 * 16.0;
+    let py = y as f32 * 16.0;
+    match tile.kind {
+        484 => {
+            // `WorldGen.KillTile_PlaySounds` (`WorldGen.cs:67182-67185`) ->
+            // `SoundEngine.PlaySound(0, i*16, j*16)`: case 0's variation
+            // `Next(3)` then pitch `Next(-10, 11)` (`LegacySoundPlayer.cs:442-450`).
+            let variation = rng.next_range(0, 3);
+            let pitch = rng.next_range(-10, 11);
+            p.wants_sounds_prepitched
+                .push((0, 0, px, py, 0.0, 1.0, variation, pitch));
+        }
+        481..=483 => {
+            // `WorldGen.cs:67132-67135` -> `SoundID.Item127` (case 2 default
+            // pitch `Next(-6, 7)`, `LegacySoundPlayer.cs:632`) runs BEFORE the
+            // 3x `KillTile_MakeTileDust` (`WorldGen.cs:67256-67259`, `:64328-64332`);
+            // dust 275 spends `Dust.NewDust`'s six `Main.rand` draws
+            // (`Dust.cs:177-197`) on a 16x16 tile box.
+            let pitch = rng.next_range(-6, 7);
+            p.wants_sounds_prepitched
+                .push((2, 127, px, py, 0.0, 1.0, pitch, 0));
+            for _ in 0..3 {
+                let _ = rng.next_range(0, 12);
+                let _ = rng.next_range(0, 12);
+                let _ = rng.next_range(-20, 21);
+                let _ = rng.next_range(-20, 21);
+                let _ = rng.next_range(0, 3);
+                let _ = rng.next_range(-20, 21);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn cut_tiles_in_flight_box_inner(
+    p: &mut Projectile,
+    world: &mut World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+    cracked: bool,
+    port_audio: bool,
+) {
     // The shared gate: the C# predicate `owner == Main.myPlayer &&
     // CanCutTiles() && (friendly || hostile) && damage > 0` (`:17926`/
     // `:17964`). `CanCutTiles` passes every served kind (the module doc's
@@ -558,7 +625,7 @@ pub(crate) fn cut_tiles_in_flight_box(
     let y1 = (((p.pos.y + p.h + p.vel.y + 1.0) as i32) / 16 + 1).min(world.height);
     for tx in x0..x1 {
         for ty in y0..y1 {
-            let Some(t) = world.tile(tx, ty) else {
+            let Some(t) = world.tile(tx, ty).copied() else {
                 continue;
             };
             let matches_kind = if cracked {
@@ -567,6 +634,9 @@ pub(crate) fn cut_tiles_in_flight_box(
                 t.kind == 484
             };
             if matches_kind && tr_core::tileobject::can_cut_tile(world, tx, ty) {
+                if port_audio {
+                    cut_tile_kill_audio(p, &t, tx, ty, rng);
+                }
                 // c18761/c18762 — the C# `WorldGen.KillTile(i, j)` spawns the
                 // cut tile's drops inline on the live `Main.rand`; thread the
                 // caller's stream and park the record on the slot's queue.
@@ -612,14 +682,26 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 /// for the `slope == 0` flatten lift (`WorldGen.cs:82294-82305`). The
 /// owner gate is the caller's (`:77267`); the `!noDropItem` gate
 /// (`:77367`) folds true (the stock false, no served row sets it).
+/// `WorldGen.PlaceTile` / `WorldGen.SlopeTile`'s `SoundEngine.PlaySound(int, ...)`
+/// draws on the caller's live stream: case 0 Dig spends `Next(3)` + `Next(-10, 11)`
+/// (`LegacySoundPlayer.cs:440-452`), case 2 style plays one `Next(-6, 7)`
+/// (`:632`), case 18 Coins draws nothing (`:865-869`).
+fn place_sound_draws(cue: tr_core::edit::SoundCue, rng: &mut dyn DropRng) -> (i32, i32) {
+    match cue.0 {
+        0 => (rng.next_range(0, 3), rng.next_range(-10, 11)),
+        2 => (rng.next_range(-6, 7), 0),
+        _ => (0, 0),
+    }
+}
+
 pub(crate) fn death_place(
     p: &Projectile,
     world: &mut World,
     player: Option<&mut crate::player::Player>,
+    rng: &mut dyn DropRng,
 ) -> (
     Option<(u16, f32, f32)>,
-    Option<(tr_core::edit::SoundCue, i32, i32)>,
-    Option<(tr_core::edit::SoundCue, i32, i32)>,
+    Vec<(u16, i32, f32, f32, f32, f32, i32, i32)>,
 ) {
     // `:77389-77392` — the centre cell, the default (tile 0, item 2): the
     // DirtBall 17 has NO map entry, so it places dirt and drops the dirt
@@ -777,8 +859,7 @@ pub(crate) fn death_place(
             }
         }
         let mut placed = false;
-        let mut place_cue = None;
-        let mut flatten_cue: Option<(tr_core::edit::SoundCue, i32, i32)> = None;
+        let mut cues: Vec<(u16, i32, f32, f32, f32, f32, i32, i32)> = Vec::new();
         if !skip_place {
             // `:77545` — `WorldGen.PlaceTile(..., mute: false, forced:
             // true)`. W4-d1 retire: the forced flag's exact bypass set is
@@ -790,10 +871,21 @@ pub(crate) fn death_place(
             if placed {
                 // `:60263-60282` — the `mute: false` tail switch rides the
                 // `place_tile_sound` table: 330-333 → the legacy Coins 18,
-                // every other served kind → the Dig 0. The intent rides
-                // the pool's sound drain (the `wants_sound` seam); the
-                // C# plays at `(i*16, j*16)`.
-                place_cue = Some((tr_core::edit::place_tile_sound(tile as u16), tx, ty));
+                // every other served kind → the Dig 0. The int-overload
+                // draws run on the live `UpdateProjectiles` stream here; the
+                // prepitched cue rides the pool's drain.
+                let cue = tr_core::edit::place_tile_sound(tile as u16);
+                let (roll1, roll2) = place_sound_draws(cue, rng);
+                cues.push((
+                    cue.0,
+                    i32::from(cue.1),
+                    tx as f32 * 16.0,
+                    ty as f32 * 16.0,
+                    0.0,
+                    1.0,
+                    roll1,
+                    roll2,
+                ));
             }
         }
         // `:77547-77556` — the placement stood: flatten a half-brick /
@@ -814,8 +906,20 @@ pub(crate) fn death_place(
                         // `WorldGen.cs:82291` — the `SlopeTile` Dig 0 cue at
                         // `(i*16, j*16)` AFTER the `PlaceTile` `mute: false`
                         // tail cue (`Projectile.cs:79284` -> `:79290`); the
-                        // pool pushes it after `place_cue` (c18147-c18151).
-                        flatten_cue = Some(((0u16, 0u16), tx, ty + 1));
+                        // Dig draws run here and the prepitched cue follows
+                        // the place cue.
+                        let (roll1, roll2) =
+                            place_sound_draws((0u16, 0u16), rng);
+                        cues.push((
+                            0,
+                            0,
+                            tx as f32 * 16.0,
+                            (ty + 1) as f32 * 16.0,
+                            0.0,
+                            1.0,
+                            roll1,
+                            roll2,
+                        ));
                         // `WorldGen.cs:82292` — `SquareTileFrame(i, j)`: the
                         // 3×3 reframe (the legacy genRand stand-in: this
                         // helper carries no live `Main.rand` stream). The
@@ -847,13 +951,13 @@ pub(crate) fn death_place(
         } else if !placed && item > 0 {
             // `:77562-77565` — the refused placement drops the item at
             // `Center + (0, -2)`.
-            return (Some((item, center.x, center.y - 2.0)), place_cue, flatten_cue);
+            return (Some((item, center.x, center.y - 2.0)), cues);
         }
-        (None, place_cue, flatten_cue)
+        (None, cues)
     } else if item > 0 {
         // `:77567-77570` — the occupied cell drops the item at `Center`.
-        (Some((item, center.x, center.y)), None, None)
+        (Some((item, center.x, center.y)), Vec::new())
     } else {
-        (None, None, None)
+        (None, Vec::new())
     }
 }
