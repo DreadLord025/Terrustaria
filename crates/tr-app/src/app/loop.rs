@@ -917,10 +917,12 @@ impl ApplicationHandler for App {
                     Ime::Preedit(text, _) => !text.is_empty(),
                     Ime::Commit(_) | Ime::Enabled | Ime::Disabled => false,
                 };
-                // winit IME for the chat editor (`Main.DrawPlayerChat`'s
+                // winit IME for the chat / sign editors (`Main.DrawPlayerChat`'s
                 // `IImeService.CompositionString` + the committed text,
-                // `Main.cs:42063-42067`): `Preedit` is the live composition
-                // string, `Commit` inserts into `Main.chatText`.
+                // `Main.cs:42063-42067`, and the parked sign dialog's
+                // `NPCChatPanel.cs:244-255`): `Preedit` is the live composition
+                // string (shared `ChatMonitor::ime_composition`), `Commit`
+                // inserts into `Main.chatText` or the sign keyboard session.
                 self.chat_ime_event(ime);
             }
             WindowEvent::RedrawRequested => {
@@ -1164,6 +1166,32 @@ impl ApplicationHandler for App {
                             self.close_achievements_panel();
                             return;
                         }
+                        // Front-end `ManageControlsMenu` (`Main.cs:52035-52036`,
+                        // AUDIT 4 c6732): while the panel is up, Escape / the
+                        // bound `Inventory` key is `UIManageControls`' Back
+                        // (`GoBackClick`, `UIManageControls.cs:949-953` →
+                        // `IngameFancyUI.Close`: sound 11), returning to the
+                        // still-open menuMode 1127 Controls page; every other
+                        // key belongs to the panel (the Keyboard bind capture
+                        // is the `CheckRebindingProcessKeyboard` block above).
+                        if self.menu.is_some()
+                            && self.ingame_options.open
+                            && self.ingame_options.controls_open
+                        {
+                            if code == KeyCode::Escape
+                                || self.is_bound(crate::input_map::Action::Inventory, code)
+                            {
+                                self.sync_controls_binds();
+                                self.settings.dash_control =
+                                    self.ingame_options.controls.dash_control as i32;
+                                self.settings.glyph_style =
+                                    self.ingame_options.controls.glyph_style;
+                                self.ingame_options.close();
+                                let _ = self.settings.save();
+                                self.audio.play_menu("Menu_Close");
+                            }
+                            return;
+                        }
                         if self.menu.is_some() {
                             if let Some(text) = event.text.as_ref() {
                                 if let Some(m) = self.menu.as_mut() {
@@ -1369,8 +1397,7 @@ impl ApplicationHandler for App {
                 // (`UIList.ScrollWheel`, `UIList.cs:107-114`).
                 if self.ingame_options.open && self.ingame_options.controls_open {
                     if d != 0.0 {
-                        let (sw, sh) = self.hud_screen_size();
-                        let screen = Vec2::new(sw, sh);
+                        let (screen, pointer) = self.interface_space();
                         let l = crate::ui::manage_controls::layout(
                             screen,
                             &self.ingame_options.controls,
@@ -1383,7 +1410,7 @@ impl ApplicationHandler for App {
                         // Back, the sibling scrollbar gutter (`LIST_GUTTER`
                         // keeps it outside `l.list`) and the area outside the
                         // panel all miss.
-                        if crate::ui::in_rect(self.hud_pointer(), l.list) {
+                        if crate::ui::in_rect(pointer, l.list) {
                             let content = crate::ui::manage_controls::place(
                                 &self.ingame_options.controls,
                                 l.list,
@@ -1847,10 +1874,10 @@ impl ApplicationHandler for App {
                 // while the manage-controls panel holds a latch, the value
                 // follows the pointer every move.
                 if self.ingame_options.open && self.ingame_options.controls_open {
-                    let (sw, sh) = self.hud_screen_size();
+                    let (screen, pointer) = self.interface_space();
                     self.ingame_options.controls.drag(
-                        Vec2::new(sw, sh),
-                        self.hud_pointer(),
+                        screen,
+                        pointer,
                         self.mouse_down,
                     );
                 }
@@ -2405,8 +2432,21 @@ impl App {
                 self.achievements_scroll_drag = None;
                 self.debug_commands_scroll_drag = None;
                 self.debug_loadouts_scroll_drag = None;
+                // The manage-controls panel's scrollbar/slider drag latches
+                // (the world arm's twin).
+                self.ingame_options.controls.release_drag();
             }
             if pressed {
+                // `UIManageControls` opened from the Controls page (`Main.cs:
+                // 52035-52036`, menuMode 888, AUDIT 4 c6732) owns the press
+                // (`UserInterface.HandleClick` → `UIState.Click`); its Back
+                // closes the panel back to menuMode 1127.
+                if self.ingame_options.open && self.ingame_options.controls_open {
+                    self.ui_left_press = true;
+                    let (screen, pointer) = self.interface_space();
+                    let _ = crate::ui::ingame_options::click(self, screen, pointer);
+                    return true;
+                }
                 // `UIAchievementsMenu` rides over the legacy menu
                 // (`Main.MenuUI.SetState`), so its Back and filter
                 // toggles take the press first (M6-ACH-2).
@@ -3393,12 +3433,13 @@ impl App {
         false
     }
 
-    /// winit IME delivery for the chat editor (`Main.DrawPlayerChat`'s
-    /// `Platform.Get<IImeService>().CompositionString`, `Main.cs:42063-42067`):
-    /// `Preedit` mirrors the live composition string the draw appends in
-    /// `imeCompositionStringColor` after the parsed `chatText`; `Commit`
-    /// inserts the committed text into `Main.chatText` (the C# platform
-    /// text-input path) and clears the preedit; `Disabled` drops it.
+    /// winit IME delivery for the chat and sign editors (`Main.DrawPlayerChat`'s
+    /// and `NPCChatPanel.Draw`'s `Platform.Get<IImeService>().CompositionString`,
+    /// `Main.cs:42063-42067`, `NPCChatPanel.cs:244-255`):
+    /// `Preedit` mirrors the live composition string the draws append in
+    /// `imeCompositionStringColor` after the parsed chat text / at the sign
+    /// caret; `Commit` inserts the committed text into `Main.chatText` (or the
+    /// open sign keyboard session) and clears the preedit; `Disabled` drops it.
     fn chat_ime_event(&mut self, ime: Ime) {
         match ime {
             Ime::Preedit(text, _) => {
@@ -3406,9 +3447,14 @@ impl App {
             }
             Ime::Commit(text) => {
                 self.chat.ime_composition.clear();
-                if self.chat.open && !text.is_empty() {
+                if text.is_empty() {
+                    return;
+                }
+                if self.chat.open {
                     self.chat.text.push_str(&text);
                     self.chat.text_dirty = true;
+                } else if self.sign_editing() {
+                    self.sign_ime_commit(&text);
                 }
             }
             Ime::Enabled => {}
@@ -3418,21 +3464,56 @@ impl App {
         }
     }
 
-    /// Pushes the live chat IME state to the window: `set_ime_allowed(true)`
-    /// while the input is open (so winit delivers `Ime::Preedit`/`Commit`),
-    /// the `SetIMEPanelAnchor` position (`Main.cs:42061-42062`:
-    /// `(88 + x, screenHeight - 36)`, logical × HUD `UIScale`) through
-    /// `set_ime_cursor_area`, and the release when the input closes.
+    /// Inserts a committed IME string into the open sign keyboard session —
+    /// `Main.GetInputText`'s typed-char queue (`Main.cs:20067-20083`,
+    /// `UIVirtualKeyboard.cs:827`) — then syncs it into `Main.npcChatText`
+    /// (`CopyTextToSign`, `UIVirtualKeyboard.cs:1049-1059`). Only the sign
+    /// editor parks its textbox off-screen (`KeyboardTail::SignEdit`), so the
+    /// committed glyphs land in the dialog text the panel draws.
+    fn sign_ime_commit(&mut self, text: &str) {
+        let typed: Vec<u32> = text
+            .chars()
+            .filter(|ch| !ch.is_control())
+            .map(|ch| ch as u32)
+            .collect();
+        if typed.is_empty() {
+            return;
+        }
+        let keys = crate::ui::keyboard::InputKeys {
+            typed,
+            ..Default::default()
+        };
+        if let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() {
+            session.state.set_ime_composition(false);
+            let _ = session.state.get_input_text(&keys, "", true);
+        }
+        self.keyboard_sync_chat_text();
+    }
+
+    /// Pushes the live chat / sign IME state to the window:
+    /// `set_ime_allowed(true)` while either input is open (so winit delivers
+    /// `Ime::Preedit`/`Commit`), the `SetIMEPanelAnchor` position through
+    /// `set_ime_cursor_area` — the chat input's (`Main.cs:42061-42062`:
+    /// `(88 + x, screenHeight - 36)`, logical × HUD `UIScale`) or the sign
+    /// editor's (`NPCChatPanel.cs:253`: `vector2 + (0, 54)`, recorded by
+    /// `ui::npc_chat::draw_panel` on `App::sign_ime_anchor`) — and the
+    /// release when both close.
     fn sync_chat_ime(&mut self) {
         let Some(window) = self.window.as_ref() else {
             return;
         };
-        if self.chat.open {
+        let sign_editing = self.sign_editing();
+        if self.chat.open || sign_editing {
             if !self.chat.ime_allowed {
                 self.chat.ime_allowed = true;
                 window.set_ime_allowed(true);
             }
-            if let Some((x, y)) = self.chat.ime_anchor {
+            let anchor = if self.chat.open {
+                self.chat.ime_anchor
+            } else {
+                self.sign_ime_anchor
+            };
+            if let Some((x, y)) = anchor {
                 let s = self.hud_ui_scale();
                 window.set_ime_cursor_area(
                     Position::Physical(PhysicalPosition::new(
@@ -3923,6 +4004,11 @@ impl App {
         self.window_focused = focused;
         if !focused {
             self.reset_held_input();
+            // The IME session dies with the window focus: drop the live
+            // composition (`Main.imeCompositionActive` reads the now-empty
+            // `CompositionString`, `Main.cs:20393`).
+            self.ime_composition = false;
+            self.chat.ime_composition.clear();
         }
     }
 

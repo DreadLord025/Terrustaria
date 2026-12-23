@@ -1995,9 +1995,8 @@ fn generic_merge_chain(
     // vs any-solid bottom and the up!=num side merges. For rope kinds the
     // generic families above are no-ops (no rope id is in their sets), so
     // this tail call site is observation-identical to the C#'s arm
-    // position. The :83434-83441 neighbour re-frame requests only write
-    // the NEIGHBOURS' frames — never this cell's neighbour kinds — and the
-    // port's square reframe covers them (framing_rope module doc).
+    // position. The :83434-83441 neighbour re-frame requests run in the
+    // mutating callers (`reframe_rope_neighbours`).
     if td::TILE_ROPE.has(me) {
         let (up, down, left, right) =
             crate::framing_rope::rope_frame_arm(world, x, y, num, n[0], n[1], n[2], n[3]);
@@ -3198,6 +3197,66 @@ fn reframe_generic_neighbours(
     }
 }
 
+/// The rope arm's neighbour re-frame requests (`WorldGen.cs:83434-83441`):
+/// `up == -1` → `TileFrame(i, j-1)`, `down == -1` → `TileFrame(i, j+1)`.
+/// The rope kinds are outside every generic merge family, so the arm's input
+/// slots are `merge_slots`' (already slope-adjusted) sides; the arm itself
+/// yields the post-slots the request test reads.
+fn rope_arm_reframes(world: &World, x: i32, y: i32, tile: &Tile) -> (bool, bool) {
+    let me = framing_type(tile.kind);
+    let num = me as i32;
+    let n = merge_slots(world, x, y, tile, me, num);
+    let (up, down, _, _) =
+        crate::framing_rope::rope_frame_arm(world, x, y, num, n[0], n[1], n[2], n[3]);
+    crate::framing_rope::rope_neighbour_reframes(up, down)
+}
+
+/// One rope-arm neighbour `TileFrame(x, y)` request (`WorldGen.cs:83434-83441`),
+/// the framing layer's half: the five-tile edge guard (`:82839`), the inactive
+/// head cleanup (`:82847-82852`), else the stored-variant cosmetic reframe
+/// (`:82891`). `count` is the symbolic `tileReframeCount` (cap 25).
+fn reframe_rope_neighbour(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    count: u32,
+    show_invisible: bool,
+) {
+    if count >= 25 || tile_frame_edge(x, y, world) {
+        return;
+    }
+    let idx = world.index(x, y);
+    if !world.tiles[idx].active() {
+        clear_inactive_tile_frame(world, idx, x, y);
+        return;
+    }
+    reframe_cosmetic_cell(world, x, y, count, show_invisible);
+}
+
+/// Run the rope arm's two neighbour requests (`WorldGen.cs:83434-83441`) for
+/// cell `(x, y)` before its own frame write (`:86304`).
+fn reframe_rope_neighbours(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    idx: usize,
+    kind: u16,
+    count: u32,
+    show_invisible: bool,
+) {
+    if !td::TILE_ROPE.has(kind) {
+        return;
+    }
+    let tile = world.tiles[idx];
+    let (up, down) = rope_arm_reframes(world, x, y, &tile);
+    if up {
+        reframe_rope_neighbour(world, x, y - 1, count + 1, show_invisible);
+    }
+    if down {
+        reframe_rope_neighbour(world, x, y + 1, count + 1, show_invisible);
+    }
+}
+
 /// One recursive `TileFrameCosmetic(i, j, tile)` call of the neighbour cascade
 /// (`WorldGen.cs:86315-86318`): border, inactive and frame-important cells
 /// return (`WorldGen.cs:82901-82909`); the stored `frameNumber` variant is
@@ -3232,6 +3291,7 @@ fn reframe_cosmetic_cell(
     else {
         return;
     };
+    reframe_rope_neighbours(world, x, y, idx, kind, count, show_invisible);
     {
         let t = &mut world.tiles[idx];
         t.frame_x = fx;
@@ -3368,6 +3428,9 @@ fn reframe_area_inner_rng(
                         // `:83157-83209`) — so later cells of this square must
                         // see this write. Buffering the whole square until
                         // after the scan left them stale (F9).
+                        // `WorldGen.cs:83434-83441` — the rope arm's neighbour
+                        // requests, before the frame write.
+                        reframe_rope_neighbours(world, x, y, idx, kind, 0, show_invisible);
                         {
                             let t = &mut world.tiles[idx];
                             t.frame_x = fx;
@@ -3492,6 +3555,7 @@ pub fn section_tile_frame(
                         // Per-cell write, like `WorldGen.cs:86304-86305`; the
                         // 165/693 merges read the neighbour's stored row, so
                         // the next cell of this scan must see it (F9).
+                        reframe_rope_neighbours(world, x, y, idx, kind, 0, show_invisible);
                         {
                             let t = &mut world.tiles[idx];
                             t.frame_x = fx;

@@ -15552,8 +15552,8 @@ mod tests {
             S2c::ChestUpdates(d) => assert_eq!(d, u),
             other => panic!("expected 34, got {:?}", other.msg_id()),
         }
-        // The client's destroy ask (`Player.cs:53787`): action 1, style and
-        // index default to 0 — the writer's else branch (`:924-927`).
+        // The client's destroy ask (`Player.cs:54455`): action 1, style and
+        // index default to 0 — the writer's else branch (`NetMessage.cs:932-935`).
         let c = C2s::ChestUpdates(ChestUpdates {
             action: 1,
             x: 120,
@@ -15580,7 +15580,7 @@ mod tests {
         }
     }
 
-    // ---- W4-g52: the SendData relay arms (NetMessage.cs:1692-1826) ----
+    // ---- W4-g52: the SendData relay arms (NetMessage.cs:1799-1917) ----
 
     /// A live server with `n` raw-socket peers (no handshake — the relay
     /// tests drive the slot state directly and read the pushed frames).
@@ -16695,7 +16695,7 @@ mod tests {
 
 
 
-    // ---- W4-g52: the SendData relay arms (NetMessage.cs:1692-1826) ----
+    // ---- W4-g52: the SendData relay arms (NetMessage.cs:1799-1917) ----
 
 
 

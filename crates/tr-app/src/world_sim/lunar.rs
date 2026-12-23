@@ -294,13 +294,14 @@ pub fn start_impending_doom(app: &mut App, countdown: i32) {
     // retain): compacting the row leaves no death path to run.
     let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+    let minion_uid = app.minion_target_uid();
     app.npcs.retain(|n| {
         !matches!(
             n.kind,
             NpcKind::CultistTablet | NpcKind::CultistDevote | NpcKind::CultistArcherBlue
         )
     });
-    app.remap_npc_latches(talk_uid, shop_uid);
+    app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
 }
 
 /// `Main.UpdateTime`'s Moon-Lord block (`Main.cs:66808-66832`): the

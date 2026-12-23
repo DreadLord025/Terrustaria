@@ -400,11 +400,14 @@ pub(crate) fn draw(
 
     // The header block (`:69-90`): the name (0.7 large, Gold, centred),
     // the author (0.9, bottom-left, Top -6) and the version (0.9, Silver,
-    // bottom-right, Top -6).
-    let name_w = match &lookups.death_font {
-        Some(f) => font_width(f, &pack.name, 0.7),
-        None => r.text_width(&pack.name, 0.7),
-    };
+    // bottom-right, Top -6). Each is a `UIText` whose `InternalSetText`
+    // (`UIText.cs:176-180`) parses markup with `ChatManager.ParseMessage`
+    // and lays out the snippets (`LayoutSnippets`).
+    let name_spans = crate::chat::parse_message(&pack.name, [255, 215, 0]); // Color.Gold
+    let name_w: f32 = name_spans
+        .iter()
+        .map(|span| snippet_width(r, lookups, span, 0.7, true))
+        .sum();
     let name_x = l.header[0] + (l.header[2] - name_w) * 0.5;
     // `UIText.DrawSelf` large: Y -= 10*scale (`UIText.cs:134`).
     let name_y = l.header[1] - 10.0 * 0.7;
@@ -412,9 +415,11 @@ pub(crate) fn draw(
     // (`UIText.cs:156-159`) — four ±1.5 px passes from `ShadowDirections`
     // (`ChatManager.cs:202-207`), not a single (+1, +1) corner (K8-15); its
     // colour is `_shadowColor * A/255` (`UIText.cs:156`), i.e. the faded form.
-    text::draw_border_string_faded(
-        r, lookups, text::BorderFont::Death, name_x, name_y, 0.7,
-        &text::BORDER_STRING_SHADOW, color::tint([255, 215, 0, 255]), &pack.name, // Color.Gold
+    draw_row_shadow(
+        r, lookups, text::BorderFont::Death, name_x, name_y, 0.7, true, &name_spans,
+    );
+    draw_row_colors(
+        r, lookups, text::BorderFont::Death, name_x, name_y, 0.7, true, &name_spans,
     );
     let author = kit::author_line(pack);
     // The baseline rides the element's outer height, not a measured line: a
@@ -423,27 +428,40 @@ pub(crate) fn draw(
     // puts the top at `header.bottom - 16*0.9`; `Top -6` and the small
     // `Y -= 2*scale` complete the pen (`:76-90`, `UIText.cs:134-138`).
     let line_y = l.header[1] + l.header[3] - 16.0 * 0.9 - 6.0 - 2.0 * 0.9;
-    text::draw_border_string_faded(
-        r, lookups, text::BorderFont::Ui, l.header[0], line_y, 0.9,
-        &text::BORDER_STRING_SHADOW, [1.0; 4], &author,
+    let author_spans = crate::chat::parse_message(&author, [255, 255, 255]);
+    draw_row_shadow(
+        r, lookups, text::BorderFont::Ui, l.header[0], line_y, 0.9, false, &author_spans,
+    );
+    draw_row_colors(
+        r, lookups, text::BorderFont::Ui, l.header[0], line_y, 0.9, false, &author_spans,
     );
     let version = kit::version_line(pack);
-    let version_w = text::hud_text_width(r, lookups, &version, 0.9);
-    text::draw_border_string_faded(
-        r, lookups, text::BorderFont::Ui,
-        l.header[0] + l.header[2] - version_w, line_y, 0.9,
-        &text::BORDER_STRING_SHADOW, color::tint([192, 192, 192, 255]), &version, // Color.Silver
+    let version_spans = crate::chat::parse_message(&version, [192, 192, 192]); // Color.Silver
+    let version_w: f32 = version_spans
+        .iter()
+        .map(|span| snippet_width(r, lookups, span, 0.9, false))
+        .sum();
+    let version_x = l.header[0] + l.header[2] - version_w;
+    draw_row_shadow(
+        r, lookups, text::BorderFont::Ui, version_x, line_y, 0.9, false, &version_spans,
+    );
+    draw_row_colors(
+        r, lookups, text::BorderFont::Ui, version_x, line_y, 0.9, false, &version_spans,
     );
 
     // The divider (`:91-100`): the sheet stretched over the padding-6 box.
+    // `UIImage.DrawSelf`'s `ScaleToFit` path draws through
+    // `dimensions.ToRectangle()` (`UIImage.cs:86-89`, `CalculatedStyle.cs:
+    // 15-18`), truncating X/Y/W/H to ints — the same `trunc_rect` the
+    // selection screen's card divider uses (`resource_packs.rs:1366`).
     if let Some(sheet) = lookups.ui_divider {
-        crate::ui::push_whole(r, lookups, &sheet, l.divider, [1.0; 4]);
+        crate::ui::push_whole(r, lookups, &sheet, l.divider.map(f32::trunc), [1.0; 4]);
     }
 
     // The description list (`:110-130`): the wrapped UIText at the list's
     // inner top, lifted by the scroll (`UIList.cs:181`), clipped to the
     // container (`UIList.cs:59`'s OverflowHidden — the port's row filter).
-    let lines = description_lines(lookups, &pack.description, l.list[2] - 20.0);
+    let rows = description_rows(lookups, &pack.description, l.list[2] - 20.0);
     let line_h = text::line_height(lookups);
     // `UIScrollbar.SetView` re-clamps `ViewPosition` every frame
     // (`UIScrollbar.cs:72-78`, driven by `UIList.Recalculate`
@@ -453,10 +471,10 @@ pub(crate) fn draw(
     // `ChatManager.GetStringSize`'s Y over the same laid-out rows
     // (`ChatManager.cs:191-199`, `UIText.cs:179-183`): one line spacing per
     // row, `WrappedTextBottomPadding = 0` (`:117`).
-    let desc_h = kit::wrapped_height(lookups, lines.len(), 1.0, false, 0.0);
+    let desc_h = kit::wrapped_height(lookups, rows.len(), 1.0, false, 0.0);
     state.scroll =
         crate::ui::char_select::clamp_scroll(state.scroll, l.container[3], desc_h);
-    let mut ty = l.list[1] - state.scroll - 2.0; // UIText small: Y -= 2*scale
+    let ty = l.list[1] - state.scroll - 2.0; // UIText small: Y -= 2*scale
     // The `UIList`'s `OverflowHidden` scissor (`UIList.cs:54-60`,
     // `UIElement.cs:222-237`) reads the list's inner rect — the `PaddingRight
     // 20` (`:125`) narrows it. K9-3.
@@ -469,19 +487,32 @@ pub(crate) fn draw(
     // `Position.X = 0` (`ChatManager.cs:170-172`) and draw at
     // `position + snippet.Position` (`:225-232`), so the block shares one left
     // edge instead of centring each row. K9-9.
-    let block_w = lines
-        .iter()
-        .fold(0.0f32, |acc, line| {
-            acc.max(text::hud_text_width(r, lookups, line, 1.0))
-        });
+    let block_w = rows.iter().fold(0.0f32, |acc, row| {
+        acc.max(
+            row.iter()
+                .map(|span| snippet_width(r, lookups, span, 1.0, false))
+                .sum::<f32>(),
+        )
+    });
     let tx = l.list[0] + (l.list[2] - 20.0 - block_w) * 0.5;
-    for line in &lines {
-        // The viewport filter: a line fully outside the container is skipped
-        // (the scissor's draw-side equivalent).
-        if ty + line_h > l.container[1] && ty < l.container[1] + l.container[3] {
-            text::border_string(r, lookups, tx, ty, [1.0; 4], line);
+    // The viewport filter: a line fully outside the container is skipped
+    // (the scissor's draw-side equivalent). `UIText.DrawSelf` draws the
+    // shadow ring of the whole `_textLayout` first, then the colour pass
+    // (`UIText.cs:158-159`, `ChatManager.cs:202-239`).
+    let in_view = |y: f32| y + line_h > l.container[1] && y < l.container[1] + l.container[3];
+    let mut y = ty;
+    for row in &rows {
+        if in_view(y) {
+            draw_row_shadow(r, lookups, text::BorderFont::Ui, tx, y, 1.0, false, row);
         }
-        ty += line_h;
+        y += line_h;
+    }
+    let mut y = ty;
+    for row in &rows {
+        if in_view(y) {
+            draw_row_colors(r, lookups, text::BorderFont::Ui, tx, y, 1.0, false, row);
+        }
+        y += line_h;
     }
     r.pop_clip();
 
@@ -700,6 +731,26 @@ mod tests {
             .iter()
             .fold(0.0f32, |acc, line| acc.max(text::font_width(font, line, 1.0)));
         assert_eq!(block_w, 40.0);
+    }
+
+    /// c23017 — `UIText.InternalSetText` (`UIText.cs:176-180`) runs
+    /// `ChatManager.ParseMessage` before layout: a `[c/HEX:...]` tag is
+    /// coloured and stripped from the metrics instead of measured/drawn
+    /// literally.
+    #[test]
+    fn the_pack_text_fields_parse_snippet_markup() {
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let mut lookups = assets::Lookups::default();
+        lookups.ui_font = Some(flat_font());
+        let rows = description_rows(&lookups, "[c/FF0000:hi]", 1000.0);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].len(), 1);
+        assert_eq!(rows[0][0].text, "hi");
+        assert_eq!(rows[0][0].color, [255, 0, 0]);
+        assert_eq!(
+            description_lines(&lookups, "[c/FF0000:hi]", 1000.0),
+            vec!["hi"]
+        );
     }
 
     /// c2562 — `UIScrollbar.DrawSelf` (`UIScrollbar.cs:113-123`): the handle

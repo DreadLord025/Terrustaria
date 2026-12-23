@@ -241,7 +241,7 @@ pub(crate) fn fire(
             98 | 533 => vec![spread_shot(&frame, proj, rng, -40, 41, 0.01)],
             // `:48009-48022` — the Snowball Cannon 1319 (useAmmo Snowball 949)
             // and the Nail Gun 3107 (useAmmo NailFriendly 3108): ±40×0.02. Both
-            // are non-bullet ammo, so `editing.rs` must route them here first.
+            // are non-bullet ammo, so `editing.rs` routes them here by kind.
             1319 | 3107 => vec![spread_shot(&frame, proj, rng, -40, 41, 0.02)],
             // `:48136-48147` — the Gatligator 2270.
             2270 => vec![gatligator(&frame, proj, rng)],
@@ -695,6 +695,25 @@ mod tests {
         assert!((shots[0].vel.x - vx).abs() < 1e-5);
         assert!((shots[0].vel.y - vy).abs() < 1e-5);
         assert_eq!(stream_of(&mut app), draws_after(0x5EED, 2));
+    }
+
+    #[test]
+    fn s1_p_i14_the_snowball_cannon_and_nail_gun_arms_spread_two_draws() {
+        // `Player.cs:48009-48022`: the Snowball Cannon 1319 and the Nail Gun
+        // 3107 add `Next(-40, 41) * 0.02f` on each velocity axis, X first —
+        // TWO draws; `editing.rs` routes both (non-bullet ammo) here by kind.
+        let mut app = rig(0x5EED);
+        let cursor = cursor_right(&app);
+        let mut probe = UnifiedRandom::new(0x5EED);
+        let vx = 11.0 + probe.next_range(-40, 41) as f32 * 0.02;
+        let vy = probe.next_range(-40, 41) as f32 * 0.02;
+        fire(&mut app, 1319, 166, 11.0, 25, 4.0, 0, 0, cursor, 19, 1.0);
+        let shots = live(&app);
+        assert_eq!(shots.len(), 1, "one snowball");
+        assert_eq!(shots[0].kind, 166);
+        assert!((shots[0].vel.x - vx).abs() < 1e-5, "x = aim + 0.02×draw");
+        assert!((shots[0].vel.y - vy).abs() < 1e-5, "y = 0.02×draw");
+        assert_eq!(stream_of(&mut app), draws_after(0x5EED, 2), "two draws, X then Y");
     }
 
     #[test]

@@ -1816,10 +1816,10 @@ mod tests {
         };
         assert_eq!(run(11), run(11), "the same seed replays exactly");
         assert_ne!(run(11), run(12), "the Next(20) offset is live");
-        // a04-s103-5 — the state-3 jitter (X then Y, `:30985-30986`) is
-        // carried in the trace so a swapped pair fails the replay/diff
-        // assertions; the player sits below the NPC bottom so the fire
-        // ticks run.
+        // a04-s103-5 — pin the exact state-3 draw ORDER: `Next(20)` every
+        // tick (`NPC.cs:30936`), then on the first fire tick (tick 39,
+        // `ai[1]` 39 % 40 == 39) the jitter X `Next(-80, 81)` BEFORE the
+        // jitter Y `Next(-40, 41)` (`NPC.cs:30985-30986`), 8.0 speed.
         let run3 = |seed: i32| -> Vec<(f32, f32, f32, Option<(f32, f32)>)> {
             let mut rng = UnifiedRandom::new(seed);
             let mut n = bee(2000.0, 2000.0);
@@ -1835,23 +1835,69 @@ mod tests {
         };
         assert_eq!(run3(11), run3(11), "the state-3 jitter replays per seed");
         assert_ne!(run3(11), run3(12), "the jitter draws are live");
-        // a04-s103-5 — the get-good `Next(3)` (`NPC.cs:81731`) is a real
-        // draw on a spawn tick: the plain and FOR_THE_WORTHY worlds at
-        // the same seed leave the streams at different offsets.
+        // The reference stream in C# order: 39 `Next(20)` (the pre-fire
+        // ticks plus the fire tick's own draw), then X window, then Y.
+        let mut ref3 = UnifiedRandom::new(11);
+        for _ in 0..39 {
+            let _ = ref3.next_max(20);
+        }
+        let jx = ref3.next_range(-80, 81);
+        let jy = ref3.next_range(-40, 41);
+        let mut rng3 = UnifiedRandom::new(11);
+        let mut n3 = bee(2000.0, 2000.0);
+        n3.ai[0] = 3.0;
+        let mut shot = None;
+        for _ in 0..39 {
+            let out = queen_bee_ai(&mut n3, &w, &p, true, false, &mut rng3);
+            if let Some(s) = out.stinger {
+                shot = Some(s);
+                break;
+            }
+            n3.x += n3.vx;
+            n3.y += n3.vy;
+        }
+        let s = shot.expect("the 39th tick fires");
+        // A swapped jitter pair changes these values (the X window is 80,
+        // the Y window 40); same operations as `:30985-30989`.
+        let num655 = p.x + p.width * 0.5 - s.x + jx as f32;
+        let num656 = p.y + p.height * 0.5 - s.y + jy as f32;
+        let num657 = 8.0f32 / (num655 * num655 + num656 * num656).sqrt();
+        assert_eq!(s.vx, num655 * num657, "jitter X drawn before Y (:30985-30986)");
+        assert_eq!(s.vy, num656 * num657, "jitter Y drawn after X (:30985-30986)");
+        assert_eq!(rng3.next(), ref3.next(), "Next(20), then X, then Y");
+        // a04-s103-5 — the get-good `Next(3)` (`NPC.cs:81731`) is drawn
+        // AFTER the type `Next(210, 212)` (`NPC.cs:30860`): seed 21 gives
+        // kind 211 in the C# order and 210 if `Next(3)` were moved before
+        // the type draw. The plain (2 draws) and FOR_THE_WORTHY (3 draws)
+        // streams also end at different offsets.
         let mut wg = air();
         wg.seeds = tr_core::seeds::SeedFlags::from(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
-        let spawn_tick = |world: &World| -> i32 {
-            let mut rng = UnifiedRandom::new(3);
+        let spawn_tick = |world: &World| -> (i32, i32) {
+            let mut rng = UnifiedRandom::new(21);
             let mut n = bee(2000.0, 2000.0);
             n.ai[0] = 1.0;
             n.ai[1] = 40.0; // ++ = 41 > the threshold → one spawn.
             let out = queen_bee_ai(&mut n, world, &p, true, false, &mut rng);
-            assert!(out.bee.is_some(), "the volley tick spawns");
-            rng.next()
+            let b = out.bee.expect("the volley tick spawns");
+            (b.kind, rng.next())
         };
+        let mut ref1 = UnifiedRandom::new(21);
+        let _ = ref1.next_max(20);
+        let want_kind = ref1.next_range(BEE, BEE_SMALL + 1);
+        let _ = ref1.next_max(3);
+        let (kind_g, next_g) = spawn_tick(&wg);
+        assert_eq!(
+            kind_g, want_kind,
+            "Next(210,212) precedes Next(3) (:30860/:81731)"
+        );
+        assert_eq!(
+            next_g,
+            ref1.next(),
+            "Next(20), Next(210,212), Next(3) in that order"
+        );
         assert_ne!(
-            spawn_tick(&w),
-            spawn_tick(&wg),
+            spawn_tick(&w).1,
+            next_g,
             "the get-good Next(3) is consumed"
         );
     }

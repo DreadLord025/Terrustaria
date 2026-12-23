@@ -1,17 +1,25 @@
 //! S1-D-3 (aiStyle-16) — the fish/swimmer family, `NPC.AI`'s
-//! `if (this.aiStyle == 16)` block (`NPC.cs:23492-24021`), ported 1:1 as a
+//! `if (this.aiStyle == 16)` block (`NPC.cs:23636-24165`), ported 1:1 as a
 //! PURE velocity machine (code-only mode: no compiler/tests were run on this
 //! branch; the witness tests below are written, not executed).
 //!
+//! ANCHOR NOTE: every C# line citation in this file is against the
+//! `decompiled/Terraria/NPC.cs` 1.4.6.2 tree: the aiStyle-16 block is
+//! 23636-24165 (`if (direction == 0)` 23638-23641, Pufferfish 688
+//! 23642-23715, Dolphin 615 23716-23841, the shared wet/dry machine
+//! 23842-24133, the rotation tail 24134-24163); `NPC.FindFrame`'s family
+//! cases are 157 -> 75082-75128, 55/57/58/102/241/465/592/607 ->
+//! 75129-75174, 615 -> 75175-75191, 688 -> 75192-75238, 692 -> 75641-75710.
+//!
 //! The C# family is NOT the spiders — aiStyle 16 is the flopping fish. The
 //! 13 vanilla members (`SetDefaults`' `this.aiStyle = 16;` rows):
-//! Goldfish 55 (`NPC.cs:9465`), CorruptGoldfish 57 (`:9494`), Piranha 58
-//! (`:9508`), Shark 65 (`:9615`), AnglerFish 102 (`:10208`), Arapaima 157
-//! (`:10995`), BloodFeeder 241 (`:12111`), CrimsonGoldfish 465 (`:14488`),
-//! GoldGoldfish 592 (`:16684`), Pupfish 607 (`:16800`), Dolphin 615
-//! (`:16897`), Pufferfish 688 (`:17658`), Orca 692 (`:17714`) —
-//! `NPCID.cs:10787`/`:10791`/`:10793`/`:10807`/`:10881`/`:10991`/`:11159`/
-//! `:11603`/`:11861`/`:11891`/`:11907`/`:12053`/`:12061`.
+//! Goldfish 55 (`NPC.cs:9500`), CorruptGoldfish 57 (`:9529`), Piranha 58
+//! (`:9542`), Shark 65 (`:9650`), AnglerFish 102 (`:10242`), Arapaima 157
+//! (`:11029`), BloodFeeder 241 (`:12145`), CrimsonGoldfish 465 (`:14523`),
+//! GoldGoldfish 592 (`:16719`), Pupfish 607 (`:16837`), Dolphin 615
+//! (`:16935`), Pufferfish 688 (`:17697`), Orca 692 (`:17753`) —
+//! `NPCID.cs:11181`/`:11185`/`:11187`/`:11201`/`:11275`/`:11385`/`:11553`/
+//! `:11997`/`:12255`/`:12285`/`:12301`/`:12447`/`:12455`.
 //! The port's roster carries three of them (`NpcKind::Goldfish`/`Piranha`/
 //! `Shark`, `npc/data.rs`'s aiStyle-16 row); the per-type branches for the
 //! other ten are ported verbatim and reachable through [`ai_016_arm`]'s
@@ -37,7 +45,7 @@
 //! `waterMovementSpeed` 0.5, `:6015`/`:92561`). The bob phase rides the
 //! C#'s own `ai[0]` now — the port's `swim_phase` mirror and the
 //! `npc_ai::swim_step` approximation are retired. The distrust-verbatim
-//! audit re-read the whole arm against `NPC.cs:23492-24021` at the wiring
+//! audit re-read the whole arm against `NPC.cs:23636-24165` at the wiring
 //! — verdict FAITHFUL (the Dolphin draw-before-increment order, the flop
 //! triple order, the Arapaima snap caps and the 157 damp exemption all
 //! match; no f1701eb0-class defect found).
@@ -48,9 +56,11 @@
 //! `wet`/`collideX`/`collideY` a tick late, exactly like the source (the
 //! collision pass sets them in `UpdateNPC`, `NPC.cs:92538+`). It does NOT
 //! integrate position: the C# arm ends before `UpdateCollision`. The
-//! `Lighting.AddLight` call (`:23764`) leaves as an [`Ai16Effects`] request;
-//! the `SoundEngine.PlaySound(45, ...)` (`:23680`) is a documented skip —
-//! its gating `Main.rand.Next(2)` draw is KEPT so the stream cannot drift.
+//! `Lighting.AddLight` call (`:23908`) leaves as an [`Ai16Effects`] request;
+//! the `SoundEngine.PlaySound(45, ...)` (`:23824`) leaves as the
+//! [`Ai16Effects::sound`] request and is played by the `update_swimmer`
+//! caller on its stream (the gating `Main.rand.Next(2)` draw is KEPT and
+//! stays ahead of the sound's own `Next(-10, 11)` pitch roll).
 //! `Main.netMode != 1` folds to true (the port is single-player);
 //! `NetUpdateIgnoreSpamLimit` (`NPC.cs:91807-91815`) sets `netUpdate` and arms
 //! the `net_update_ignore_spam` latch the cadence routes through
@@ -58,14 +68,14 @@
 //! `netSpam` budget).
 //!
 //! RNG by construction: the arm's ONLY `Main.rand` draws are
-//! * the Dolphin idle timer `Next(300, 1200)` (`:23576`) — drawn EVERY tick
+//! * the Dolphin idle timer `Next(300, 1200)` (`:23720`) — drawn EVERY tick
 //!   while `ai[2] == 0`, before the `++ai[3]` compare;
-//! * the Dolphin state pick `Next(1, 3)` (`:23579`) — only when the timer
+//! * the Dolphin state pick `Next(1, 3)` (`:23723`) — only when the timer
 //!   fires;
-//! * the Dolphin surface-splash sound gate `Next(2)` (`:23678`) — only at
+//! * the Dolphin surface-splash sound gate `Next(2)` (`:23822`) — only at
 //!   `ai[3] == 60` inside the water-line arm;
 //! * the dry flop triple `Next(-50, -20)`, `Next(-20, 20)`, `Next(2)`
-//!   (`:23977-23979`) — only when `velocity.Y == 0` and the type is neither
+//!   (`:24121-24123`) — only when `velocity.Y == 0` and the type is neither
 //!   65 nor 692, in that order.
 //! All ride the caller's `UnifiedRandom` (the `Main.rand` analogue,
 //! `tr_core::unified_random`). The wet Goldfish/Piranha/Shark paths draw

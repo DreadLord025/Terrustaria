@@ -1230,6 +1230,10 @@ pub fn draw_hud(
     edit_sign: bool,
     chest_editing: bool,
     sign_blinker: &mut chest::TextBlinker,
+    // `Main.imePanelAnchor` (`Main.cs:41917-41924`, the sign editor's
+    // `NPCChatPanel.cs:253` `vector2 + (0, 54)` target, xAnchor 0): recorded
+    // by `npc_chat::draw_panel` for the window layer's `set_ime_cursor_area`.
+    sign_ime_anchor: &mut Option<(f32, f32)>,
     // `Main.signBubble`/`signX`/`signY` (`Main.cs:2079-2083`) — the
     // placed-sign bubble anchor (`DrawInterface_19_SignTileBubble`,
     // `Main.cs:45739-45760`). `None` while the latch is clear. W4-f22.
@@ -1533,7 +1537,11 @@ pub fn draw_hud(
                 mouse_pos,
                 sign_blinker,
                 &chat_ctx,
-                "",
+                // `Platform.Get<IImeService>().CompositionString`
+                // (`NPCChatPanel.cs:244`): the live winit preedit, shared with
+                // the chat input (`ChatMonitor::ime_composition`).
+                &chat_state.ime_composition,
+                sign_ime_anchor,
             );
             // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
             // rectangle.TopLeft())` right after the text, before the buttons
@@ -1745,9 +1753,22 @@ pub fn draw_hud(
                     r, lookups, mouse_pos, false, &label, color, screen, pulse,
                 );
                 bestiary_mouse_text = true;
-            } else if let Some(i) =
-                world_hover::hovered_npc_with_lookups(npcs, mouse_world, lookups)
+            } else if let Some(rp) =
+                world_hover::hovered_remote_player(emote_remote_players, mouse_world)
             {
+                // `Main.cs:44048-44071`: the stealthed remote player's
+                // `name: life/lifeMax2` (+ PvP flag) in the difficulty colour.
+                let (label, color) = world_hover::remote_player_hover_text(rp);
+                world_hover::draw_hover_text(
+                    r, lookups, mouse_pos, false, &label, color, screen, pulse,
+                );
+                bestiary_mouse_text = true;
+            } else if let Some(i) = world_hover::hovered_npc_with_lookups_and_hunter(
+                npcs,
+                mouse_world,
+                lookups,
+                player.is_some_and(|p| p.detect_creature),
+            ) {
                 let label = world_hover::npc_hover_text(npcs, i);
                 world_hover::draw_hover_text(
                     r, lookups, mouse_pos, false, &label, [1.0; 4], screen, pulse,
@@ -3621,9 +3642,22 @@ pub fn draw_hud(
                 r, lookups, mouse_pos, false, &label, color, screen, pulse,
             );
             world_hover_drawn = true;
-        } else if let Some(i) =
-            world_hover::hovered_npc_with_lookups(npcs, mouse_world, lookups)
+        } else if let Some(rp) =
+            world_hover::hovered_remote_player(emote_remote_players, mouse_world)
         {
+            // `Main.cs:44048-44071`: the stealthed remote player's
+            // `name: life/lifeMax2` (+ PvP flag) in the difficulty colour.
+            let (label, color) = world_hover::remote_player_hover_text(rp);
+            world_hover::draw_hover_text(
+                r, lookups, mouse_pos, false, &label, color, screen, pulse,
+            );
+            world_hover_drawn = true;
+        } else if let Some(i) = world_hover::hovered_npc_with_lookups_and_hunter(
+            npcs,
+            mouse_world,
+            lookups,
+            player.is_some_and(|p| p.detect_creature),
+        ) {
             let label = world_hover::npc_hover_text(npcs, i);
             world_hover::draw_hover_text(
                 r, lookups, mouse_pos, false, &label, [1.0; 4], screen, pulse,

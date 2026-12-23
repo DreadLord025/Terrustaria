@@ -10,12 +10,12 @@
 //! (no rope id is in BLEND_ALL / the dirt / mud / moss sets), so the late
 //! call site is observation-identical to the C#'s arm position.
 //!
-//! The two neighbour re-frame requests (`:83434-83441`) only WRITE the
-//! neighbours' frames — they never change this cell's neighbour KINDS, so
-//! this cell's mask is independent of them; the port's square reframe
-//! (`framing::reframe_area` after every edit, and the full `frame_world`
-//! pass) covers the neighbour writes (recorded deviation, ANALYSIS "The
-//! rope-coil lane (W4-g82)").
+//! The two neighbour re-frame requests (`:83434-83441`, `up == -1` →
+//! `TileFrame(i, j-1)`, `down == -1` → `TileFrame(i, j+1)`) are returned
+//! through [`rope_neighbour_reframes`] and executed by the mutating callers
+//! (`framing::reframe_rope_neighbours` in `reframe_area_inner_rng`,
+//! `reframe_cosmetic_cell` and `section_tile_frame`) before this cell's frame
+//! write; the whole-world `frame_world` pass already visits every neighbour.
 
 use crate::tiledata as td;
 use crate::world::World;
@@ -71,9 +71,9 @@ fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
 /// `TileFrameCosmetic`'s rope arm (`WorldGen.cs:83405-83441`), verbatim —
 /// the seven-write order the render twin documents. `num` is the framing
 /// kind; `up/down/left/right` are the four side slots AFTER the slope
-/// adjustments and the generic merges. Returns the merged side slots (the
-/// `-1` re-frame requests are the caller's square-reframe concern, see the
-/// module doc).
+/// adjustments and the generic merges. Returns the merged side slots; the
+/// `-1` neighbour re-frame requests (`:83434-83441`) follow from them via
+/// [`rope_neighbour_reframes`], which the mutating callers run.
 pub fn rope_frame_arm(
     world: &World,
     x: i32,
@@ -111,6 +111,13 @@ pub fn rope_frame_arm(
         }
     }
     (up, down, left, right)
+}
+
+/// The rope arm's two neighbour re-frame requests (`WorldGen.cs:83434-83441`):
+/// `up == -1` → `TileFrame(i, j-1)`, `down == -1` → `TileFrame(i, j+1)`.
+#[inline]
+pub fn rope_neighbour_reframes(up: i32, down: i32) -> (bool, bool) {
+    (up == -1, down == -1)
 }
 
 #[cfg(test)]
@@ -171,5 +178,28 @@ mod tests {
         let w = world_with(&[(10, 10, 213), (9, 10, 1), (11, 10, 1)]);
         let (fx, fy) = crate::framing::frame_of_variant(&w, 10, 10, 0).unwrap();
         assert_eq!((fx, fy), (108, 72));
+    }
+
+    // c28021 — `WorldGen.cs:83434-83441`: an open end (up/down == -1) makes
+    // the rope arm call `TileFrame(i, j±1)` on that neighbour (inactive head:
+    // clears stale half-brick/slope, `WorldGen.cs:82847-82852`).
+    #[test]
+    fn c28021_the_rope_arm_reframes_its_open_neighbours() {
+        assert_eq!(rope_neighbour_reframes(213, 213), (false, false));
+        assert_eq!(rope_neighbour_reframes(-1, 213), (true, false));
+        assert_eq!(rope_neighbour_reframes(213, -1), (false, true));
+        let mut w = world_with(&[(10, 10, 213)]);
+        for y in [9, 11] {
+            let t = w.tile_mut(10, y).unwrap();
+            t.flags |= crate::tile::FLAG_HALF_BRICK;
+            t.set_slope(2);
+        }
+        // Frame only the rope cell: the two requests clean the open neighbours.
+        let _ = crate::framing::reframe_tiles_rect(&mut w, 10, 10, 10, 10);
+        for y in [9, 11] {
+            let t = w.tile(10, y).unwrap();
+            assert_eq!(t.flags & crate::tile::FLAG_HALF_BRICK, 0, "half-brick at y {y}");
+            assert_eq!(t.slope(), 0, "slope at y {y}");
+        }
     }
 }

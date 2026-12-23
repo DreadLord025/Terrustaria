@@ -681,7 +681,7 @@ mod tests {
     }
 
     /// W4-g83 census pin: the frame-important asymmetry that routes the two
-    /// checks — the seaweed 549 IS frame-important (`Main.cs:7373`, so
+    /// checks — the seaweed 549 IS frame-important (`Main.cs:7659`, so
     /// `TileFrame` dispatches `TileFrameImportant` case 549 →
     /// `CheckUnderwaterPlant`, `WorldGen.cs:86483-86485`), while NONE of the
     /// 8 vine kinds is (no `tileFrameImportant[52/62/…]` write exists in
@@ -692,11 +692,17 @@ mod tests {
     /// it; the dispatch gate admits the vine kinds explicitly).
     #[test]
     fn w4_g83_only_the_seaweed_is_frame_important() {
-        // The port's generated table has no frame-important set; the C#
-        // census is pinned here as data (Main.cs:7373 vs the absent writes).
-        const FRAME_IMPORTANT_549: bool = true; // Main.cs:7373
-        assert!(FRAME_IMPORTANT_549);
+        // Pin the C# census against the port's generated `Main.tileFrameImportant`
+        // table (`tileobject::frame_important`, Main.cs:7659).
+        assert!(
+            crate::tileobject::frame_important(549),
+            "549 is frame-important (Main.cs:7659)"
+        );
         for id in [52u16, 382, 62, 115, 205, 528, 636, 638] {
+            assert!(
+                !crate::tileobject::frame_important(id),
+                "vine {id} is NOT frame-important — it rides the non-solid TileFrame arm"
+            );
             assert!(
                 crate::tileobject::is_vine(id),
                 "vine {id} rides the non-solid TileFrame arm, not case dispatch"

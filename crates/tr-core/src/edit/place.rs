@@ -221,9 +221,9 @@ pub fn place_tile_with_entities(
     }
     // `:60051-60068` — a liquid-filled cell refuses the listed kinds. The
     // torch arm routes above (`place_torch` owns its `WaterPlacement` gate);
-    // the port's tiles carry no `checkingLiquid` bit, so that half folds to
-    // false (the `place_torch` precedent).
-    if t.liquid > 0
+    // the `tile.checkingLiquid()` half is the runtime-published
+    // `World::checking_liquid` snapshot (`World::is_checking_liquid`).
+    if (t.liquid > 0 || world.is_checking_liquid(x, y))
         && matches!(
             num,
             3 | 20

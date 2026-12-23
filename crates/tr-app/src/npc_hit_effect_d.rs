@@ -74,7 +74,7 @@
 //!   the `:87405` Velocity/Position/Type triple draws Next(-80,81),
 //!   Next(-60,21), Next(140,143) in that written order);
 //! * each `NewGore` then draws ONLY its two kicks, Y then X
-//!   (`Gore.cs:1327-1328`, pool-side: `velocity.y -= Next(10,31)*0.1` then
+//!   (`Gore.cs:1401-1402`, pool-side: `velocity.y -= Next(10,31)*0.1` then
 //!   `velocity.x += Next(-20,21)*0.1`); the types/anchors are data.
 //!
 //! The post-spawn writes land on the returned slot, the sentinel included

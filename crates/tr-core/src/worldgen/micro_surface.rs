@@ -831,15 +831,15 @@ fn no_infection(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) 
 /// `worldSurface + Next(3)` with the hallow conversion (type 2), walls
 /// included.
 ///
-/// F3: `:1963` — `for (j = 0; j < num + Next(3); j++)` draws `Next(3)` on
+/// F3: `:1956` — `for (j = 0; j < num + Next(3); j++)` draws `Next(3)` on
 /// every row (a condition draw), so the band wobbles per row and the stream
 /// advances once per visited row.
 ///
-/// F7: `:1957-1959` — the noSurface depth is `rockLayer/2` ONLY when BOTH
+/// F7: `:1949-1953` — the noSurface depth is `rockLayer/2` ONLY when BOTH
 /// `worldIsInfected` and `noInfection` are enabled; otherwise the full
 /// `rockLayer` (`(!worldIsInfected || !noInfection) ? rockLayer : rockLayer/2`).
 fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSeedFlags) {
-    // `:1952-1955` — the skyblock early-out.
+    // `:1945-1948` — the skyblock early-out.
     if world.seeds.contains(SeedFlags::SKYBLOCK) {
         return;
     }
@@ -853,7 +853,7 @@ fn hallow_on_the_surface(world: &mut World, rng: &mut super::Rng, micro: MicroSe
         top = if halve { rock / 2 } else { rock };
     }
     for x in 0..world.width {
-        // `for (j = 0; j < num + Next(3); j++)` (`:1963`) — the Next(3) is a
+        // `for (j = 0; j < num + Next(3); j++)` (`:1956`) — the Next(3) is a
         // per-row condition draw (F3).
         let mut y = 0i32;
         while (y as f64) < top as f64 + rng.range(0, 3) as f64 && y < world.height {
@@ -1060,6 +1060,54 @@ mod tests {
         );
     }
 
+    /// Audit 4 c30862/c30864: `DoWorldIsFrozen` (`WorldGen.cs:2211-2280`)
+    /// pins the whole band mapping — stone 1 → 161, ebonstone 25 → 163,
+    /// crimstone 203 → 200, pearlstone 117 → 164, dirt/grass/corrupt/crimson/
+    /// hallow 0/2/23/199/109 → 147, 123 → 224, 196 → 460, walls 2/59 → 40 —
+    /// and leaves unmapped tiles/walls and the rows below the band alone.
+    #[test]
+    fn the_frozen_band_pins_the_tile_and_wall_mapping() {
+        let mut w = World::new("t".into(), 40, 80);
+        w.rock_layer = 20.0; // active >= 6: the band top is the rock layer
+        let pairs: [(u16, u16); 11] = [
+            (1, 161),
+            (25, 163),
+            (203, 200),
+            (117, 164),
+            (0, 147),
+            (2, 147),
+            (23, 147),
+            (199, 147),
+            (109, 147),
+            (123, 224),
+            (196, 460),
+        ];
+        for (i, (kind, _)) in pairs.iter().enumerate() {
+            put(&mut w, 1 + i as i32 * 2, 4, *kind, 0, true);
+        }
+        put(&mut w, 1, 5, 5, 2, false); // wall 2 -> 40
+        put(&mut w, 3, 5, 5, 59, false); // wall 59 -> 40
+        put(&mut w, 5, 5, 3, 1, true); // tree 3 / wall 1: unmapped
+        put(&mut w, 7, 50, 1, 2, true); // below the band: untouched
+        let mut rng = super::super::Rng(0x1234);
+        world_is_frozen(&mut w, &mut rng, MicroSeedFlags::none(), 6);
+        for (i, (_, expect)) in pairs.iter().enumerate() {
+            let x = 1 + i as i32 * 2;
+            assert_eq!(
+                w.tile(x, 4).unwrap().kind,
+                *expect,
+                "the frozen band maps the tile at x = {x}"
+            );
+        }
+        assert_eq!(w.tile(1, 5).unwrap().kind, 5, "the wall cell's tile is untouched");
+        assert_eq!(w.tile(1, 5).unwrap().wall, 40, "wall 2 -> 40");
+        assert_eq!(w.tile(3, 5).unwrap().wall, 40, "wall 59 -> 40");
+        assert_eq!(w.tile(5, 5).unwrap().kind, 3, "an unmapped tile is untouched");
+        assert_eq!(w.tile(5, 5).unwrap().wall, 1, "an unmapped wall is untouched");
+        assert_eq!(w.tile(7, 50).unwrap().kind, 1, "below the band: tile untouched");
+        assert_eq!(w.tile(7, 50).unwrap().wall, 2, "below the band: wall untouched");
+    }
+
     /// `surfaceIsMushrooms` runs the band (`WorldGen.cs:2082-2168`): the
     /// surface pass writes 2 → 60 and CONVERTS pre-existing jungle grass
     /// 60 → 70 (mushroom grass, the `:2168` Convert arm). The observable
@@ -1124,17 +1172,24 @@ mod tests {
         // one failing draw. The band is `worldSurface + Next(3)` ∈ [10, 13),
         // so every column visits rows 0..=9 at minimum; the exact count is
         // data-dependent — replay the same loop shape and compare states.
+        // Column 5's two Convert cells also re-frame on the pass stream
+        // (`SquareTileFrame`/`SquareWallFrame` centre reset roll,
+        // `WorldGen.cs:56878`/`:56894`): one Next(0,3) for the 60→70 tile at
+        // row 3 and one for the wall-15→80 at row 4.
         let mut replay = super::super::Rng(0x5EED);
-        for _x in 0..40 {
+        for x in 0..40 {
             let mut y = 0i32;
             while (y as f64) < 10.0 + replay.range(0, 3) as f64 && y < 60 {
+                if x == 5 && (y == 3 || y == 4) {
+                    replay.range(0, 3);
+                }
                 y += 1;
             }
         }
         assert_eq!(rng.0, replay.0, "the condition-draw ledger");
     }
 
-    /// W4-g42 G6: the skyblock early-out (`:2089-2092`) — the flag-carrying
+    /// W4-g42 G6: the skyblock early-out (`:2084-2087`) — the flag-carrying
     /// world draws NOTHING and writes nothing.
     #[test]
     fn w4_g42_the_mushroom_seed_arm_skips_skyblock() {
@@ -1171,7 +1226,7 @@ mod tests {
         };
         // Trunk 323 at (5,5) on jungle grass 60 at (5,6): inside the surface
         // band and inside `ConvertTreeAndGround`'s `InWorld(5)` guard
-        // (`:54904-54907`), and the ground row is active (`:54908-54912`).
+        // (`:55458-55461`), and the ground row is active (`:55462-55466`).
         put(&mut w, 5, 5, 323);
         put(&mut w, 5, 6, 60);
         let mut rng = super::super::Rng(0x5EED);
@@ -1180,7 +1235,7 @@ mod tests {
         assert_eq!(
             w.tile(5, 5).unwrap().kind,
             5,
-            "the palm 323 re-rolls to tree 5 (`:54884-54895`)"
+            "the palm 323 re-rolls to tree 5 (`:55439-55445`)"
         );
         // The tree frame lottery is the NEXT pass-stream sample after the
         // condition rolls at column 5 up to row 6 (the draw that enters
@@ -1222,7 +1277,7 @@ mod tests {
             count(&classic, 53)
         );
         // `DoSurfaceIsDesertFinish` CLEARS the surface dirt/sandstone walls
-        // under the sand (`WorldGen.cs:2329-2331`, `:2585`) — it does not add
+        // under the sand (`WorldGen.cs:2331-2345`, `:2580-2583`) — it does not add
         // wall 187, so the old `desert >= classic` pin inverted the C#. The
         // natural desert biome (both worlds) keeps its underground sandstone.
         assert!(sandstone(&classic) > 0, "the classic desert keeps its 187 walls");
@@ -1333,7 +1388,7 @@ mod tests {
         }
     }
 
-    /// F1 (`WorldGen.cs:1905-1948`, `:55527-55664`): `no_infection` PURIFIES
+    /// F1 (`WorldGen.cs:1898-1941`, `:56081-56218`): `no_infection` PURIFIES
     /// through Convert type 0 — it never zeroes tiles. Ebonstone→stone,
     /// corrupt grass→grass, ordinary stone/dirt/sand untouched, mushroom
     /// grass 70 / wall 80 kept.
@@ -1386,7 +1441,7 @@ mod tests {
         assert_eq!(rng.0, replay.0, "one Next(3) per visited row");
     }
 
-    /// F3/F7 (`WorldGen.cs:1954-1963`): hallow's band is per row, and the
+    /// F3/F7 (`WorldGen.cs:1949-1956`): hallow's band is per row, and the
     /// noSurface half-band applies only when worldIsInfected AND noInfection
     /// are both on.
     #[test]

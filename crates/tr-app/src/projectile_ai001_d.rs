@@ -115,35 +115,10 @@ pub(crate) fn step(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
-    // `Projectile.cs:54944-54951` — the `AI_001` head every aiStyle-1
-    // projectile runs: once the 6181 Harpy Charm sets PhoenixQuivered in
-    // `ai[2]`, each tick draws `Next(3)`; the taken branch is the dust-6
-    // sparkle at `Center` (`NextVector2Circular(3, 3)` = two NextFloat, the
-    // `NewDustPerfect` body, then `1.3 + NextFloat() * 0.4`). Mirrors
-    // `special_arrows::step_dust` (`special_arrows.rs:198-223`).
-    if crate::projectile_harpy_charm::bits(p) & crate::projectile_harpy_charm::PHOENIX_QUIVERED != 0
-        && rng.next_range(0, 3) == 0
-    {
-        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-        let vel = crate::projectile_trail_dust::next_vector2_circular(rng, 3.0, 3.0);
-        let idx = dust.new_dust_perfect(
-            &mut crate::projectile_trail_dust::DustDraw(rng),
-            dust_ctx,
-            world,
-            center,
-            6,
-            Some(vel),
-            0,
-            Color::default(),
-            1.0,
-        );
-        let scale = 1.3 + rng.next_float() * 0.4;
-        if let Some(d) = dust.slots_mut().get_mut(idx) {
-            d.no_gravity = true;
-            d.scale = scale;
-            d.velocity += p.vel * 0.1;
-        }
-    }
+    // `Projectile.cs:54944-54951` — the `AI_001` head (the PhoenixQuivered
+    // `Next(3)` + dust-6 gate) runs ONCE per aiStyle-1 sub-step ahead of
+    // this body in the pool dispatch (`projectile.rs` →
+    // `projectile_harpy_charm::phoenix_quivered_head`, c19289).
     match p.kind {
         STAKE => {
             // `:55082-55089` — `alpha -= 50`, clamp 0 (the row seeds
@@ -1192,6 +1167,9 @@ mod tests {
         p.ai[2] = f32::from_bits(crate::projectile_harpy_charm::PHOENIX_QUIVERED);
         let mut r = CountRng { draws: 0 };
         let mut dust = DustPool::new();
+        // c19289: the head gate now runs ONCE in the pool dispatch ahead of
+        // every aiStyle-1 arm; the slice-D body no longer repeats it.
+        crate::projectile_harpy_charm::phoenix_quivered_head(&p, &w, &mut r, &mut dust, &c);
         step(&mut p, &w, &[], &[], &mut r, &mut dust, &c);
         assert_eq!(r.draws, 1 + 2 + 7 + 1 + 7, "head 11 + 485 body 7");
         assert_eq!(dust.slots()[0].dust_type, 6, "the sparkle is dust 6");

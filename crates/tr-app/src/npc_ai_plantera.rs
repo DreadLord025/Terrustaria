@@ -1020,7 +1020,7 @@ mod tests {
         assert_eq!(pl2.wants_hostile_shot.len(), 1, "the clear line fires");
     }
 
-    /// `NPC.cs:32026-32032` + `Gore.cs:1327-1328` — the gore burst
+    /// `NPC.cs:32026-32032` + `Gore.cs:1401-1402` — the gore burst
     /// consumes TWELVE Main.rand values (4 per gore: the position pair
     /// then the NewGore velocity kicks), not 6 (LEAD-REVIEW G3).
     #[test]

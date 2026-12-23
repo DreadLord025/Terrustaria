@@ -2068,7 +2068,8 @@ mod tests {
     fn w4_g24_tall_gate_flips_from_any_row_and_gates_on_entities() {
         let mut w = object_world();
         // The closed gate at column 10, rows 14-18. The 5 CoordinateHeights
-        // [18,16,16,16,18] stride by `height + CoordinatePadding` (2 px) in
+        // [18,16,16,16,18] (`TileObjectData.cs:2301`; tiles 388/389 at
+        // `:2323-2325`) stride by `height + CoordinatePadding` (2 px) in
         // `TileObject.Place` (`tileobject.rs:2120`), so the real placement grid
         // is 0/20/38/56/74 (full height 94 = 84 + 5*2) — not the raw
         // height prefix (a18-e5-3).
@@ -2579,7 +2580,7 @@ mod tests {
 
     #[test]
     fn the_clock_reads_the_time() {
-        // `Player.cs:33038-33070`: noon (time 27000, day) → the `Game.Time`
+        // `Player.cs:33035-33070`: noon (time 27000, day) → the `Game.Time`
         // row (`en-US` "Time: {0}") wraps the `GameUI.TimePastMorning`
         // suffix ("PM") → "Time: 12:00 PM".
         let mut w = object_world();
@@ -2606,7 +2607,7 @@ mod tests {
 
     #[test]
     fn the_clock_read_resolves_the_live_language_rows() {
-        // `Player.cs:33038-33070` goes through `Language.GetTextValue`:
+        // `Player.cs:33035-33070` goes through `Language.GetTextValue`:
         // de-DE "Game.Time" = "Zeit: {0}", "TimeAtMorning" = "Vormittag",
         // "TimePastMorning" = "Nachmittag".
         let mut w = object_world();
@@ -2671,7 +2672,7 @@ mod tests {
     }
 
     /// Converts a freshly placed closed door into the open state with the
-    /// frames `WorldGen.OpenDoor` writes (:37727-37770): `frameX = num2 +
+    /// frames `WorldGen.OpenDoor` writes (:38144-38193): `frameX = num2 +
     /// dx*18` (`num2` 0 for the right leaf, 36 for the left), `frameY =
     /// dy*18` for style row 0.
     pub(super) fn open_the_door(w: &mut World, left_leaf: bool) -> Vec<(i32, i32)> {
@@ -2696,7 +2697,7 @@ mod tests {
     #[test]
     fn test_object_tiles_at_resolves_origins_through_the_frames() {
         // The anchor lookup generalizes the C# per-type frame math
-        // (`WorldGen.cs:57929-57937` etc.): any cell of the object resolves
+        // (`WorldGen.cs:87948-87966` etc.): any cell of the object resolves
         // the same top-left origin.
         let mut w = object_world();
         assert!(place_item_tile(&mut w, 14, 19, 21, 0, 1)); // chest origin (14, 18)
@@ -2718,7 +2719,7 @@ mod tests {
         assert!(crate::tileobject::object_tiles_at(&w, 200, 200).is_none());
         // The open door's left leaf (frameX 54): dx = 54/18 % 2 = 1 → origin
         // one column left — matches the C# `frameX % 72` case 54 mapping
-        // (:86366-86368).
+        // (:87962-87965).
         let mut w2 = doorway_world();
         assert!(place_item_tile(&mut w2, 10, 18, 10, 0, 1));
         open_the_door(&mut w2, true);
@@ -3537,8 +3538,8 @@ mod tests {
 
     #[test]
     fn dw_2_1_lmb_sundial_arms_fast_forward_with_cooldown() {
-        // `Player.cs:32636-32645`: the click on tile 356 fires
-        // `Main.Sundialing()` (SP branch, `Main.cs:6178-6180`) — the
+        // `Player.cs:32937-32945`: the click on tile 356 fires
+        // `Main.Sundialing()` (SP branch, `Main.cs:6452-6465`) — the
         // FF-to-dawn flag arms and the 8-day cooldown starts.
         let mut w = object_world();
         set_active(&mut w, 10, 19, 356);
@@ -3555,7 +3556,7 @@ mod tests {
 
     #[test]
     fn dw_2_2_retrigger_while_dialing_is_consumed_without_effect() {
-        // `Player.cs:32637-32638`: the second click while
+        // `Player.cs:32939-32940`: the second click while
         // `fastForwardTimeToDawn` runs is still consumed (`flag2`) but the
         // gate refuses — no state change, no cue.
         let mut w = object_world();
@@ -3575,7 +3576,7 @@ mod tests {
 
     #[test]
     fn dw_2_3_cooldown_blocks_the_dial_without_cue() {
-        // `Player.cs:32638`: `Main.sundialCooldown == 0` is the gate's other
+        // `Player.cs:32940`: `Main.sundialCooldown == 0` is the gate's other
         // conjunct — a running cooldown refuses the dial (consumed silently,
         // no cue since `SoundID.Item4` sits behind the gate).
         let mut w = object_world();
@@ -3592,7 +3593,7 @@ mod tests {
 
     #[test]
     fn dw_2_4_moondial_mirrors_sundial() {
-        // `Player.cs:32646-32653` + `Main.Moondialing` (`Main.cs:6184-6196`):
+        // `Player.cs:32946-32954` + `Main.Moondialing` (`Main.cs:6467-6480`):
         // tile 663 arms the FF-to-dusk and its own 8-day cooldown.
         let mut w = object_world();
         set_active(&mut w, 10, 19, 663);
@@ -3607,7 +3608,7 @@ mod tests {
         assert_eq!(w.sundial_cooldown, 0);
 
         // The refused mirror: a re-click mid-dial is consumed, changes
-        // nothing (`:32648`).
+        // nothing (`:32949`).
         match interact_at(&mut w, 10, 19, 1, &blocked, &mut rng()) {
             TileInteraction::DialRefused => {}
             other => panic!("expected DialRefused, got {other:?}"),
@@ -3643,7 +3644,7 @@ mod tests {
         assert_eq!(w.moondial_cooldown, 0);
     }
 
-    /// W4-e10 — the right-click toggle family (`Player.cs:32228-32284`):
+    /// W4-e10 — the right-click toggle family (`Player.cs:32529-32585`):
     /// the music box 139, the campfire 215, the fountain 207 and the party
     /// centre 455 answer `RightClickToggle` with the CLICKED cell (the
     /// Mech-28 click's position, the app half plays it); the nine monolith
@@ -3801,7 +3802,7 @@ mod tests {
     #[test]
     fn inactive_dial_tile_has_no_interaction() {
         // `TileInteractionsCheck` gates on active tiles only
-        // (`Player.cs:32031-32041`): an inactive dial cell is invisible to
+        // (`Player.cs:32326-32337`): an inactive dial cell is invisible to
         // the use path.
         let mut w = object_world();
         let i = w.index(10, 19);

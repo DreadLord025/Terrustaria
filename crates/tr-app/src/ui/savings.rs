@@ -1,7 +1,7 @@
 //! The shop/reforge savings display — `ItemSlot.DrawSavings`
-//! (`ItemSlot.cs:3704-3741`) + `ItemSlot.DrawMoney` (`:3652-3702`), the
-//! `Main.cs:41637` reforge-menu call (`num51 + 130, invBottom`, horizontal)
-//! and the `Main.cs:41791` shop-panel call (`504, invBottom`, vertical).
+//! (`ItemSlot.cs:3729-3766`) + `ItemSlot.DrawMoney` (`:3677-3727`), the
+//! `Main.cs:42731` reforge-menu call (`num54 + 130, invBottom`, horizontal)
+//! and the `Main.cs:42885` shop-panel call (`504, invBottom`, vertical).
 //! W4-d122 fifth round.
 //!
 //! The C# counts the four banks' coin stacks (`Utils.CoinsCount`,
@@ -13,12 +13,12 @@
 //! Deviations (recorded, ANALYSIS "the savings draw" +
 //! research/142-savings-keep-one.md): the reforge call site draws only
 //! while the reforge slot holds an item (the C#'s `reforgeItem.type > 0`
-//! block, `Main.cs:41584`); the shop-panel call (`:41791`) rides
+//! block, `Main.cs:42677`); the shop-panel call (`:42885`) rides
 //! `ui::shop_happiness::draw`. The third C# caller — `DrawHairWindow`
-//! (`Main.cs:43862`, horizontal, price-gated) — has its price + position
+//! (`Main.cs:44856`, horizontal, price-gated) — has its price + position
 //! core in `ui::hair_window` (the final phase); the window itself is a
 //! task-seed (the 213-texture hair grid is unported). The
-//! `_customCurrencyForSavings` latch (`ItemSlot.cs:308/:363/:520/:3177`) is
+//! `_customCurrencyForSavings` latch (`ItemSlot.cs:280/:335/:492/:3189`) is
 //! threaded in as `currency` and dispatches to the medal arm
 //! (`CustomCurrencyManager.DrawSavings` `:28-62` +
 //! `CustomCurrencySingleCoin.DrawSavingsMoney` `:76-101`).
@@ -89,7 +89,7 @@ pub(crate) fn savings_counts(banks: &[&[ItemSlot]; 4]) -> ([i64; 4], i64) {
 }
 
 /// The bank-furniture pile's centres + item ids — `DrawSavings`'s four
-/// `sb.Draw` sites (`ItemSlot.cs:3723-3738`), in draw order: the Void Vault
+/// `sb.Draw` sites (`ItemSlot.cs:3744-3763`), in draw order: the Void Vault
 /// 4076 (bank4) at (+70, +45), the Defenders Forge 3813 (bank3) at
 /// (+92, +45), the Safe 346 (bank2) at (+80, +50), the Piggy Bank 87 (bank)
 /// at (+70, +60). Each draws only when its bank holds coins.
@@ -111,8 +111,8 @@ pub(crate) fn pile_icons(counts: &[i64; 4], shopx: f32, shopy: f32) -> Vec<(u16,
 }
 
 /// One coin cell's draw position — `DrawMoney`'s horizontal arm
-/// (`ItemSlot.cs:3680`): `(shopx + MeasureString(text).X + 24*i + 45,
-/// shopy + 50)`; the vertical arm (`:3699`): `(shopx + 11 + 24*j,
+/// (`ItemSlot.cs:3705`): `(shopx + MeasureString(text).X + 24*i + 45,
+/// shopy + 50)`; the vertical arm (`:3724`): `(shopx + 11 + 24*j,
 /// shopy + 75)`. The savings jump offset subtracts from Y at the draw.
 pub(crate) fn money_coin_pos(
     horizontal: bool,
@@ -129,11 +129,11 @@ pub(crate) fn money_coin_pos(
 }
 
 /// The stack-count text's top-left — `DrawMoney`'s horizontal arm
-/// (`ItemSlot.cs:3682`): `(vector.X - 11, vector.Y + LineSpacing*0.75)`
+/// (`ItemSlot.cs:3707`): `(vector.X - 11, vector.Y + LineSpacing*0.75)`
 /// with origin `(0, LineSpacing)` and scale `0.75 * stackTextScale`; the
-/// vertical arm (`:3700`): `(shopx + 24*j + num2, shopy + 75 + ls*0.75)`,
+/// vertical arm (`:3725`): `(shopx + 24*j + num2, shopy + 75 + ls*0.75)`,
 /// same origin/scale, `num2 = -6` when the platinum cell's RAW count
-/// exceeds 99 (`:3689`). `DrawString` SCALES the origin
+/// exceeds 99 (`:3714`). `DrawString` SCALES the origin
 /// (`DynamicSpriteFont.InternalDrawFast`, `DynamicSpriteFont.cs:194`:
 /// `position -= origin * scale`), so the net top-left is
 /// `y + ls*0.75 - ls*scale` — at rest (scale 0.75) the ls terms cancel;
@@ -164,12 +164,12 @@ pub(crate) fn money_text_pos(
     }
 }
 
-/// `ItemSlot.DrawMoney` (`ItemSlot.cs:3652-3702`): the "Savings" label at
+/// `ItemSlot.DrawMoney` (`ItemSlot.cs:3677-3727`): the "Savings" label at
 /// `(shopx, shopy + 40)` (`DrawBorderStringFourWay`, MouseText, white ×
 /// `mouseTextColor/255`), then the four coin cells (platinum first —
 /// `coinsArray[3 - i]`, kind `74 - i`), each clamped at 999 for display
-/// (`:3672-3675`/`:3691-3694`), the savings animation state feeding the
-/// jump offset + the text scale (`fromSavings: true`, `:3676-3679`).
+/// (`:3696-3700`/`:3715-3719`), the savings animation state feeding the
+/// jump offset + the text scale (`fromSavings: true`, `:3701-3704`/`:3720-3723`).
 #[allow(clippy::too_many_arguments)]
 fn draw_money(
     r: &mut SpriteRenderer,
@@ -182,7 +182,7 @@ fn draw_money(
     horizontal: bool,
     text_alpha: f32,
 ) {
-    // `:3654`: the label — four ±2 px black passes then the colour pass.
+    // `:3679`: the label — four ±2 px black passes then the colour pass.
     draw_border_string(
         r,
         lookups,
@@ -197,15 +197,15 @@ fn draw_money(
     let text_w = hud_text_width(r, lookups, text, 1.0);
     let ls = lookups.item_font.as_ref().map(|f| f.line_spacing).unwrap_or(8.0);
     for i in 0..4 {
-        // `:3671`/`:3690`: the cell reads the REVERSED array (platinum
+        // `:3696`/`:3715`: the cell reads the REVERSED array (platinum
         // first); the display count clamps at 999.
         let raw = coins[3 - i];
         let num = raw.min(999);
-        // `:3676-3679`/`:3695-3698`: `UpdateSavings(i, num, out drawState)`
+        // `:3701-3704`/`:3720-3723`: `UpdateSavings(i, num, out drawState)`
         // — the state machine reads the CLAMPED count.
         let d: CoinDrawState = coin_slot.update_savings(i, num as u32);
         let (cx, cy) = money_coin_pos(horizontal, i, shopx, shopy, text_w);
-        // `:3681`/`:3699`: the coin draws at the position minus the jump
+        // `:3706`/`:3724`: the coin draws at the position minus the jump
         // offset; kind `74 - i` → strip index `3 - i`.
         draw_item_coin(
             r,
@@ -220,7 +220,7 @@ fn draw_money(
         );
         let scale = 0.75 * d.stack_text_scale;
         let (tx, ty) = money_text_pos(horizontal, i, raw, shopx, shopy, cx, cy, ls, scale);
-        // `:3682`/`:3700`: the count text, ItemStack, scale
+        // `:3707`/`:3725`: the count text, ItemStack, scale
         // `0.75 * stackTextScale`, four-way black border.
         draw_border_string(
             r,
@@ -236,12 +236,12 @@ fn draw_money(
     }
 }
 
-/// `ItemSlot.DrawSavings` (`ItemSlot.cs:3704-3741`): the bank-furniture
+/// `ItemSlot.DrawSavings` (`ItemSlot.cs:3729-3766`): the bank-furniture
 /// pile + the money row, only when the combined bank total is positive
-/// (`:3717`). `text_alpha` is `Main.mouseTextColor / 255` (the label's
-/// `Color.White *` multiplier, `:3654`). `currency` is
+/// (`:3742`). `text_alpha` is `Main.mouseTextColor / 255` (the label's
+/// `Color.White *` multiplier, `:3679`). `currency` is
 /// `ItemSlot._customCurrencyForSavings` — `!= -1` routes to
-/// `CustomCurrencyManager.DrawSavings` and RETURNS (`:3707-3711`); the
+/// `CustomCurrencyManager.DrawSavings` and RETURNS (`:3732-3736`); the
 /// only registered currency is the Defender Medals (index 0,
 /// `CustomCurrencyManager.cs:17`).
 #[allow(clippy::too_many_arguments)]
@@ -256,7 +256,7 @@ pub(crate) fn draw_savings(
     text_alpha: f32,
     currency: i32,
 ) {
-    // `:3707-3711` — the custom-currency branch runs INSTEAD of the coin
+    // `:3732-3736` — the custom-currency branch runs INSTEAD of the coin
     // arm. The single registration means any non-(-1) latch is the medal
     // wallet (`CustomCurrencyID.DefenderMedals = 0`).
     if currency != crate::custom_currency::CURRENCY_NONE {
@@ -265,12 +265,12 @@ pub(crate) fn draw_savings(
     }
     let (counts, total) = savings_counts(banks);
     if total <= 0 {
-        return; // `:3717`'s gate — an empty savings draws nothing
+        return; // `:3742`'s gate — an empty savings draws nothing
     }
-    // `:3719-3738`: the pile — `GetItemDrawFrame`'s full frame (none of
+    // `:3744-3763`: the pile — `GetItemDrawFrame`'s full frame (none of
     // 4076/3813/346/87 registers an item animation, `Main.cs:3641-3679`),
     // `Utils.CenteredRectangle(center, frame.Size() * 0.65)` (`Utils.cs:
-    // 947-950` — the (int) truncations), `Color.White`.
+    // 961-964` — the (int) truncations), `Color.White`.
     for (id, cx, cy) in pile_icons(&counts, shopx, shopy) {
         if let Some((uv, w, h)) = lookups.item_icon(id) {
             let (sw, sh) = (w * 0.65, h * 0.65);
@@ -279,7 +279,7 @@ pub(crate) fn draw_savings(
             r.push_ui_sprite([x, y], [sw as i32 as f32, sh as i32 as f32], uv, [1.0; 4]);
         }
     }
-    // `:3739`: `DrawMoney(sb, Lang.inter[66], shopx, shopy,
+    // `:3764`: `DrawMoney(sb, Lang.inter[66], shopx, shopy,
     // CoinsSplit(total), horizontal, fromSavings: true)`.
     draw_money(
         r,
@@ -385,7 +385,7 @@ fn draw_savings_medals(
             r.push_ui_sprite([x, y], [sw as i32 as f32, sh as i32 as f32], uv, [1.0; 4]);
         }
     }
-    // `:59` — the Savings label, identical to the coin arm's `:3654`.
+    // `:59` — the Savings label, identical to the coin arm's `:3679`.
     let label = crate::lang::inter(66);
     draw_border_string(
         r,
@@ -488,7 +488,7 @@ mod tests {
         assert_eq!(coins_split(100), [0, 1, 0, 0]);
     }
 
-    /// The pile's draw order + per-bank gates (`ItemSlot.cs:3723-3738`):
+    /// The pile's draw order + per-bank gates (`ItemSlot.cs:3744-3763`):
     /// vault → forge → safe → piggy, each only when its bank holds coins.
     #[test]
     fn the_pile_draws_one_icon_per_funded_bank_in_order() {
@@ -610,7 +610,7 @@ mod tests {
 
     /// The savings machine feeds the draw: a stack change arms the text
     /// pulse, the jump fires in the trigger window, the clamped count is
-    /// what the machine reads (`DrawMoney`'s `:3672-3679`).
+    /// what the machine reads (`DrawMoney`'s `:3696-3704`).
     #[test]
     fn the_savings_machine_tracks_the_clamped_count() {
         let mut st = CoinSlotState::new();

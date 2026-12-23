@@ -7840,6 +7840,7 @@ pub(crate) mod front_flow_tests {
             shop_sellback: crate::shop::SellbackHelper::default(),
             in_reforge_menu: false,
             reforge_slot: crate::item::EMPTY_SLOT,
+            reforge_favorite: false,
             reforge_cooldown: 0,
             mouse_reforge: false,
             reforge_scale: 0.8, // `Main.cs:2129`
@@ -8134,6 +8135,7 @@ pub(crate) mod front_flow_tests {
             game_paused: false,
             window_focused: true,
             ime_composition: false,
+            sign_ime_anchor: None,
             mouse_back_held: false,
             mouse_middle_held: false,
             mouse_forward_held: false,

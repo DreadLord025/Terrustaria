@@ -2178,6 +2178,12 @@ mod tests {
 
     #[test]
     fn the_item_triple_round_trips_the_c_sharp_layout() {
+        // Pure tr-core codec pass (the tr-app `Item.Prefix` validator hook is
+        // not installed in this crate's unit tests), so the raw wire byte 42
+        // on kind 75 survives as-is. With tr-app's `validate_te_prefix`
+        // installed (`prefix.rs`), `Item.Prefix(byte)` (`Item.cs:505-512`)
+        // resets a non-prefixable kind's prefix to 0; what this test pins is
+        // the wire layout.
         let item = TeItem {
             kind: 75,
             prefix: 42,
@@ -2309,7 +2315,9 @@ mod tests {
             }
         );
         // A mapped negative id (-1 → 3521, `Item.cs:1212-1214`) keeps the
-        // wire prefix (the port does not validate prefixes).
+        // wire prefix: 3521 is prefixable and prefix 7 only changes size, so
+        // `Item.Prefix(7)` accepts it (`Item.cs:558-562`, `:1058-1074`) — 7
+        // with or without the tr-app decode hook installed.
         let mut w = Writer::new();
         w.i16(-1);
         w.u8(7);
@@ -2355,7 +2363,11 @@ mod tests {
         // check/LED/grace, the pylon's nothing, the hat rack's slots.
         assert!(set_dummy_npc(&mut w, 5, 5, 7));
         let frame = w.tile_entities.get_at(10, 10).unwrap().id;
-        assert!(w.tile_entities.set_item(frame, Some(TeItem { kind: 42, prefix: 3, stack: 7 })));
+        // Prefixable sword (3507 Copper Shortsword) with its accepted
+        // Legendary prefix 81 (`Item.Prefix`, `Item.cs:558-562`, `prefix.rs`
+        // witness), so the loaded payload is unchanged with the tr-app
+        // validator installed as well.
+        assert!(w.tile_entities.set_item(frame, Some(TeItem { kind: 3507, prefix: 81, stack: 7 })));
         w.tile_entities.get_at_mut(15, 15).unwrap().data = TeData::Logic {
             check: SENSOR_NIGHT,
             on: true,
@@ -2404,7 +2416,7 @@ mod tests {
         assert_eq!(loaded.get_by_id(0).unwrap().data, TeData::Dummy(7));
         assert_eq!(
             loaded.get_by_id(1).unwrap().data,
-            TeData::Item(Some(TeItem { kind: 42, prefix: 3, stack: 7 }))
+            TeData::Item(Some(TeItem { kind: 3507, prefix: 81, stack: 7 }))
         );
         assert_eq!(
             loaded.get_by_id(2).unwrap().data,
@@ -2704,7 +2716,7 @@ mod tests {
         let mut buf = Writer::new();
         buf.u32(2);
         // The earlier record carries the HIGHER id: an id-ordered winner would
-        // take kind 9, the file order keeps kind 42.
+        // take kind 9, the file order keeps the sword 3507.
         TileEntity {
             id: 5,
             x: 10,
@@ -2723,8 +2735,8 @@ mod tests {
             y: 10,
             kind: TeKind::ItemFrame,
             data: TeData::Item(Some(TeItem {
-                kind: 42,
-                prefix: 3,
+                kind: 3507,
+                prefix: 81,
                 stack: 7,
             })),
         }
@@ -2737,8 +2749,8 @@ mod tests {
         assert_eq!(
             loaded.get_at(10, 10).unwrap().data,
             TeData::Item(Some(TeItem {
-                kind: 42,
-                prefix: 3,
+                kind: 3507,
+                prefix: 81,
                 stack: 7
             }))
         );

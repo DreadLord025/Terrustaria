@@ -714,7 +714,7 @@ mod wrapped_tests {
 mod tests {
     use super::*;
 
-    /// `TrimUserString` (`Utils.cs:2839-2850`): the cut is in UTF-16 units
+    /// `TrimUserString` (`Utils.cs:3002-3013`): the cut is in UTF-16 units
     /// and a dangling high surrogate backs the cut off one more — trimming
     /// an emoji at its middle drops the whole pair.
     #[test]

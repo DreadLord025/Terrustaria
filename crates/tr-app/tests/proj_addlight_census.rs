@@ -27,7 +27,9 @@
 //! arm-structure pins, and (AUDIT 3 c2945, a17-041) the Rust-witness pins
 //! that read the landed `proj_ai_lights.rs` / `proj_lights.rs` /
 //! `proj_lights_a.rs` sources. A future decomp refresh or lossy merge cannot
-//! silently move/drop/add a site or drop a ported arm without a test failing.
+//! silently move/drop/add a C# site; on the Rust side only a SAMPLE of ported
+//! arm markers (not every arm) is pinned, so dropping an unpinned arm does
+//! not fail this test.
 //!
 //! Reads the gitignored `decompiled/` junction at test time and FAILS when
 //! absent (the S1-L-12d localization precedent, g19's
@@ -273,8 +275,8 @@ fn the_two_claimed_slices_cover_all_107_sites() {
 fn the_ported_rust_light_sources_keep_their_arms() {
     // AUDIT 3 c2945 (a17-041): the C# census tests above read only the
     // decompilation; a lossy merge over the Rust side would pass them
-    // silently. Pin the landed port sources too (functions + every arm
-    // marker the C# site table claims is ported).
+    // silently. Pin the landed port sources too (functions + a sample of
+    // the arm markers; not exhaustive - both sources have many more arms).
     let ai = rust_source("proj_ai_lights.rs");
     for marker in [
         "pub(crate) fn proj_ai_lights(",
@@ -460,7 +462,31 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
         line_at(&lines, 146),
         "AddLight((int)(position.X / 16f), (int)(position.Y / 16f), r, g, b);"
     );
-    // Every overload funnels into the int form behind the pause/server gate.
+    // The torchID overload (int,int,int,float) bypasses the pause/server gate
+    // and writes _activeEngine directly (Lighting.cs:149-153).
+    assert_eq!(
+        line_at(&lines, 149),
+        "public static void AddLight(int i, int j, int torchID, float lightAmount)"
+    );
+    assert_eq!(
+        line_at(&lines, 151),
+        "TorchID.TorchColor(torchID, out var R, out var G, out var B);"
+    );
+    assert_eq!(
+        line_at(&lines, 152),
+        "_activeEngine.AddLight(i, j, new Vector3(R * lightAmount, G * lightAmount, B * lightAmount));"
+    );
+    // The Vector2/torchID overload funnels into the GATED int/float form
+    // (Lighting.cs:155-159).
+    assert_eq!(
+        line_at(&lines, 155),
+        "public static void AddLight(Vector2 position, int torchID)"
+    );
+    assert_eq!(
+        line_at(&lines, 158),
+        "AddLight((int)position.X / 16, (int)position.Y / 16, R, G, B);"
+    );
+    // The remaining overloads funnel into the int form behind the pause/server gate.
     assert_eq!(
         line_at(&lines, 161),
         "public static void AddLight(int i, int j, float r, float g, float b)"
@@ -469,5 +495,11 @@ fn the_lighting_cs_funnel_and_gate_are_pinned() {
     assert_eq!(
         line_at(&lines, 165),
         "_activeEngine.AddLight(i, j, new Vector3(r, g, b));"
+    );
+    // Exactly five AddLight overloads exist (lines 139/144/149/155/161).
+    assert_eq!(
+        text.matches("public static void AddLight(").count(),
+        5,
+        "Lighting.cs AddLight overload count moved - re-check the funnel pins"
     );
 }

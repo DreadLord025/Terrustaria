@@ -2856,7 +2856,7 @@ pub(crate) fn family_dust_loop(
 /// The 1053 lava death's gore body (`Projectile.cs:76429-76444`): four gores
 /// at `pos + (w/2 − 24, h/2 − 24)` (INTEGER division — the caller resized to
 /// 64×64 first), each the `Next(61, 64)` type pick THEN the `NewGore` kicks
-/// (`Next(10, 31)` Y then `Next(-20, 21)` X, `Gore.cs:1327-1328` — the G3
+/// (`Next(10, 31)` Y then `Next(-20, 21)` X, `Gore.cs:1401-1402` — the G3
 /// order, inside `new_gore`), post `scale = 1.5` + the sign pairs ±1.5 in
 /// order (+,+ / −,+ / +,− / −,−). The g16 `lava_boulder_gores` body.
 pub(crate) fn lava_death_gore<R: tr_core::gore::GoreRng + ?Sized>(

@@ -9,7 +9,7 @@
 //!
 //! **A1-1 (2026-12-02): worldgen no longer uses this core.** The passes draw the
 //! C# Knuth subtractive [`crate::UnifiedRandom`] through
-//! `worldgen::noise::PassRng` (`WorldGenerator.cs:497` per-pass re-seed), so
+//! `worldgen::noise::PassRng` (`WorldGenerator.cs:499` per-pass re-seed), so
 //! this xorshift64 core now feeds only the wind walk (and the frozen wind/
 //! replay tests).
 //!

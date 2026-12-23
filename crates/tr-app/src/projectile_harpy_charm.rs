@@ -354,6 +354,42 @@ fn apply_harpy_charm(
     harpy_charm_particle_draws(rng, item_id);
 }
 
+/// `Projectile.cs:54944-54951` — the `AI_001` head every aiStyle-1
+/// sub-step runs BEFORE its per-kind arm: while `ai[2]` carries
+/// `PhoenixQuivered`, `Main.rand.Next(3)` is drawn every tick, and on 0 a
+/// dust-6 sparkle spawns at `Center` with a `NextVector2Circular(3, 3)`
+/// velocity (two draws), `noGravity`, `scale = 1.3 + NextFloat() * 0.4`
+/// (one draw) and `velocity += base.velocity * 0.1`. Called ONCE per
+/// aiStyle-1 tick from the pool dispatch (`projectile.rs`), ahead of the
+/// special-arrow/slice/rider/generic flight arms (c19289).
+pub(crate) fn phoenix_quivered_head(
+    p: &Projectile,
+    world: &World,
+    rng: &mut dyn tr_core::loot::DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
+) {
+    if bits(p) & PHOENIX_QUIVERED != 0 && rng.next_range(0, 3) == 0 {
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let vel = crate::projectile_trail_dust::next_vector2_circular(rng, 3.0, 3.0);
+        let idx = dust.new_dust_perfect(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            center,
+            6,
+            Some(vel),
+            0,
+            tr_core::particles::Color::default(),
+            1.0,
+        );
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.scale = 1.3 + rng.next_float() * 0.4;
+        d.velocity += p.vel * 0.1;
+    }
+}
+
 /// `ParticleOrchestrator.Spawn_HarpyCharm`'s cue
 /// (`ParticleOrchestrator.cs:478-485`, `:512`): `SoundID.Item39` at the
 /// arrow centre, or `SoundID.Item20` for the Phoenix Quiver (itemID

@@ -603,7 +603,7 @@ impl SliderLocks {
     }
 }
 
-/// `UIVerticalSlider` (`GameContent/UI/Elements/UIVerticalSlider.cs:9-140`),
+/// `UIVerticalSlider` (`GameContent/UI/Elements/UIVerticalSlider.cs:9-142`),
 /// research/18b row 57 (W4-d83): the vertical volume-style slider — a
 /// spliced `ColorBar` frame (5/4/4/4 depths) around a `MagicPixel` column
 /// that fills bottom-up, with a white knob line at the fill's top edge.
@@ -618,11 +618,11 @@ pub struct VerticalSlider {
     /// `EmptyColor = Color.Black` (`:15`).
     pub empty_color: [u8; 4],
     /// `_isReallyMouseOvered` (`:23`) — the raw hit, refreshed by the bar
-    /// pass (`:107`); the gamepad action reads it (`:75-78`).
+    /// pass (`:109`); the gamepad action reads it (`:75-78`).
     pub really_mouse_overed: bool,
-    /// `_soundedUsage` (`:25`) — the keyboard-slide one-shot (`:60-68`).
+    /// `_soundedUsage` (`:25`) — the keyboard-slide one-shot (`:60-69`).
     sounded_usage: bool,
-    /// `_alreadyHovered` (`:27`) — the bar-hover one-shot (`:121-132`).
+    /// `_alreadyHovered` (`:27`) — the bar-hover one-shot (`:123-134`).
     already_hovered: bool,
 }
 
@@ -639,7 +639,7 @@ impl Default for VerticalSlider {
     }
 }
 
-/// The bar's geometry (`UIVerticalSlider.cs:85-106`), all int rects.
+/// The bar's geometry (`UIVerticalSlider.cs:85-108`), all int rects.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerticalBarRects {
     /// The spliced `ColorBar` frame — the element rect, depths
@@ -654,15 +654,15 @@ pub struct VerticalBarRects {
     /// y pushed down by the empty remainder — the fill grows **upward**.
     pub filled: [i32; 4],
     /// The knob line (`:100-104`): `CenteredRectangle((filled.Center.X + 1,
-    /// filled.Top), (filled.W + 16, 4))` (`Utils.cs:947-950` float form),
+    /// filled.Top), (filled.W + 16, 4))` (`Utils.cs:961-964` float form),
     /// then a Black copy inflated (2, 2) under the White one.
     pub knob: [i32; 4],
-    /// The hit rect (`:105-106`): the inner column inflated (4, 0).
+    /// The hit rect (`:107-108`): the inner column inflated (4, 0).
     pub hit: [i32; 4],
 }
 
 impl VerticalSlider {
-    /// `DrawValueBarDynamicWidth`'s geometry (`:85-106`). `rect` is the
+    /// `DrawValueBarDynamicWidth`'s geometry (`:85-108`). `rect` is the
     /// element's `ToRectangle()` (already truncated).
     pub fn bar_rects(&self, rect: [i32; 4]) -> VerticalBarRects {
         let inner = [
@@ -675,7 +675,7 @@ impl VerticalSlider {
         let filled = [inner[0], inner[1] + inner[3] - fill_h, inner[2], fill_h]; // `:98`
         // `:100` — `Rectangle.Center` is `X + Width / 2` in **integer**
         // division (XNA), then +1; CenteredRectangle's float form
-        // (`Utils.cs:947-950`) truncates each part after the halving.
+        // (`Utils.cs:961-964`) truncates each part after the halving.
         let center_x = (filled[0] + filled[2] / 2 + 1) as f32;
         let knob_w = filled[2] + 16;
         let knob = [
@@ -689,11 +689,11 @@ impl VerticalSlider {
             inner,
             filled,
             knob,
-            hit: [inner[0] - 4, inner[1], inner[2] + 8, inner[3]], // `:106` Inflate(4, 0)
+            hit: [inner[0] - 4, inner[1], inner[2] + 8, inner[3]], // `:108` Inflate(4, 0)
         }
     }
 
-    /// One `DrawSelf` pass (`:39-79` + `:107-138`). `id` is this slider's
+    /// One `DrawSelf` pass (`:39-79` + `:107-140`). `id` is this slider's
     /// key in the shared [`SliderLocks`]; `mouse` the screen pointer;
     /// `mouse_left` = `Main.mouseLeft`, `mouse_left_trigger` =
     /// `PlayerInput.Triggers.Current.MouseLeft`, `ignore_mouse` =
@@ -723,7 +723,7 @@ impl VerticalSlider {
         }
         self.fill_percent = fill_value; // `:47`
         let rects = self.bar_rects(rect);
-        // `:107` — the raw hit: Rectangle.Contains on the truncated point.
+        // `:109` — the raw hit: Rectangle.Contains on the truncated point.
         let mx = mouse[0] as i32;
         let my = mouse[1] as i32;
         let h = rects.hit;
@@ -731,32 +731,33 @@ impl VerticalSlider {
             mx >= h[0] && mx < h[0] + h[2] && my >= h[1] && my < h[1] + h[3] && !ignore_mouse;
         let mut flag = self.really_mouse_overed;
         if ignores_interaction {
-            flag = false; // `:108-111`
+            flag = false; // `:110-113`
         }
         let usage = locks.usage_level(id);
         if usage == USAGE_OTHER_ELEMENT_IS_LOCKED {
-            flag = false; // `:113-116`
+            flag = false; // `:115-118`
         }
         if usage == USAGE_SELECTED_AND_LOCKED {
-            flag = true; // `:117-120`
+            flag = true; // `:119-122`
         }
-        // The bar-hover one-shot (`:121-132`).
+        // The bar-hover one-shot (`:123-134`).
         let mut hover_sound = false;
         if flag || usage == USAGE_SELECTED_AND_LOCKED {
             if !self.already_hovered {
-                hover_sound = true; // `:123-126`
+                hover_sound = true; // `:125-128`
             }
             self.already_hovered = true;
         } else {
             self.already_hovered = false;
         }
-        // The value (`:133-137`): GetLerpValue(bottom, top, mouseY, clamped)
-        // — bottom-up, so the top of the column reads 1.
+        // The value (`:135-139`): GetLerpValue(bottom, top, mouseY, clamped)
+        // — bottom-up, so the top of the column reads 1; `Main.mouseY` is the
+        // int pointer (`my`), not the fractional f32.
         let mut slide_value = None;
         let bar_set = if flag {
             let from = (rects.inner[1] + rects.inner[3]) as f32; // Bottom
             let to = rects.inner[1] as f32; // Top
-            let t = ((mouse[1] - from) / (to - from)).clamp(0.0, 1.0);
+            let t = ((my as f32 - from) / (to - from)).clamp(0.0, 1.0);
             slide_value = Some(t);
             true
         } else {
@@ -792,16 +793,16 @@ impl VerticalSlider {
 //
 // The bar/knob/value geometry + the CurrentAimed/CurrentLocked latch are
 // pre-landed in `char_creation` (`hsl_slider_rects`/`hsl_slider_knob`/
-// `hsl_sliders_update`, `UIColoredSlider.cs:47-133` over the HSL menu); these
+// `hsl_sliders_update`, `UIColoredSlider.cs:46-171` over the HSL menu); these
 // port the element's own drawPosition offset, the usage-level gates and the
 // two sound latches. The `IngameOptions.DrawValueBar` chrome above is the
 // settings-screen twin, not this element.
 
-/// `DrawSelf`'s drawPosition (`UIColoredSlider.cs:56`, `:76`): the bar's
+/// `DrawSelf`'s drawPosition (`UIColoredSlider.cs:54`, `:85`): the bar's
 /// right edge sits at `dimensions.X + dimensions.Width - 10`, its centre at
 /// `dimensions.Y + 10 + 8` (`num = 8f`, `:54`).
 pub fn colored_slider_bar_anchor(dims: [f32; 4]) -> [f32; 2] {
-    [dims[0] + dims[2] - 10.0, dims[1] + 10.0 + 8.0] // `:76`
+    [dims[0] + dims[2] - 10.0, dims[1] + 10.0 + 8.0] // `:85`
 }
 
 /// `GetUsageLevel`'s hover override (`UIColoredSlider.cs:60-68`): usage 2
@@ -815,38 +816,46 @@ pub fn colored_slider_hover(usage_level: i32, is_mouse_hovering: bool) -> bool {
     }
 }
 
-/// `DrawValueBar`'s in-bar hit rectangle (`UIColoredSlider.cs:112-121`):
-/// `num = rect.X + 5*scale`, `num2 = rect.Y + 4*scale`, then
+/// `DrawValueBar`'s in-bar hit rectangle (`UIColoredSlider.cs:119-133`):
+/// the bar is built as an int `Rectangle` (`(int)drawPosition`, `(int)vector`),
+/// then `num = rect.X + 5*scale`, `num2 = rect.Y + 4*scale`, and
 /// `(num - 2, num2, rect.W - 4, rect.H - 8)` — the scale-1 form the HSL rows
 /// draw at (`char_creation::hsl_slider_rects` pins the same pair).
 pub fn colored_slider_hit_rect(rect: [f32; 4]) -> [f32; 4] {
-    [rect[0] + 5.0 - 2.0, rect[1] + 4.0, rect[2] - 4.0, rect[3] - 8.0] // `:118-121`
+    let r = [
+        rect[0] as i32 as f32,
+        rect[1] as i32 as f32,
+        rect[2] as i32 as f32,
+        rect[3] as i32 as f32,
+    ]; // `:119` — the int `Rectangle`
+    [r[0] + 5.0 - 2.0, r[1] + 4.0, r[2] - 4.0, r[3] - 8.0] // `:130-133`
 }
 
-/// `DrawValueBar`'s highlight gate (`UIColoredSlider.cs:122-143`): the
+/// `DrawValueBar`'s highlight gate (`UIColoredSlider.cs:134-143`): the
 /// `ColorHighlight` overlay (and the `_alreadyHovered` sound-12 edge) fires
 /// when the mouse is in the hit rect OR `lockMode == 1` — but never under
-/// `IgnoresMouseInteraction` or `lockMode == 2` (`:123-130` clear the hover
-/// first; the lock-1 arm still draws, `:131`).
+/// `IgnoresMouseInteraction` or `lockMode == 2` (`:135-142` clear the hover
+/// first; the lock-1 arm still draws, `:143`).
 pub fn colored_slider_highlight(
     mouse_in_bar: bool,
     ignores_mouse: bool,
     lock_mode: i32,
 ) -> bool {
-    let mut flag = mouse_in_bar; // `:122`
+    let mut flag = mouse_in_bar; // `:134`
     if ignores_mouse {
-        flag = false; // `:123-126`
+        flag = false; // `:135-138`
     }
     if lock_mode == 2 {
-        flag = false; // `:127-130`
+        flag = false; // `:139-142`
     }
-    flag || lock_mode == 1 // `:131`
+    flag || lock_mode == 1 // `:143`
 }
 
-/// `DrawValueBar`'s `wasInBar` + returned value (`UIColoredSlider.cs:144-158`):
+/// `DrawValueBar`'s `wasInBar` + returned value (`UIColoredSlider.cs:156-170`):
 /// under `IgnoresMouseInteraction` no knob draws and `wasInBar` stays false;
 /// inside the hit rect's x-range the value is `(mouseX - rect.X) / rect.Width`
 /// and `wasInBar` mirrors the (gated) hover flag; outside, 0 left / 1 right.
+/// `mouse_x` is truncated like C#'s int `Main.mouseX`.
 /// Returns `(value, was_in_bar)`.
 pub fn colored_slider_read(
     hit: [f32; 4],
@@ -854,21 +863,22 @@ pub fn colored_slider_read(
     hover_flag: bool,
     ignores_mouse: bool,
 ) -> (f32, bool) {
+    let mouse_x = mouse_x as i32 as f32; // `Main.mouseX` is an int
     if ignores_mouse {
-        // `:145` skips the knob + in-bar arm; `:154-158` still clamps.
+        // `:157` skips the knob + in-bar arm; `:166-170` still clamps.
         return (if hit[0] >= mouse_x { 0.0 } else { 1.0 }, false);
     }
     if mouse_x >= hit[0] && mouse_x <= hit[0] + hit[2] {
-        // `:148-152` — both edges inclusive.
+        // `:160-164` — both edges inclusive.
         return ((mouse_x - hit[0]) / hit[2], hover_flag);
     }
     if hit[0] >= mouse_x {
-        return (0.0, false); // `:154-157`
+        return (0.0, false); // `:166-169`
     }
-    (1.0, false) // `:158`
+    (1.0, false) // `:170`
 }
 
-/// `DrawSelf`'s usage-sound latch (`UIColoredSlider.cs:80-92`): while the
+/// `DrawSelf`'s usage-sound latch (`UIColoredSlider.cs:87-103`): while the
 /// mouse trigger is held (no gamepad) on the locked slider, the keyboard
 /// action fires every frame but sound 12 only on the first (`_soundedUsage`);
 /// any other frame clears the latch. Returns whether to play.
@@ -879,11 +889,11 @@ pub fn colored_slider_usage_sound(
     sounded_usage: &mut bool,
 ) -> bool {
     if trigger_held && !using_gamepad && is_locked {
-        let play = !*sounded_usage; // `:83-86`
-        *sounded_usage = true; // `:87`
+        let play = !*sounded_usage; // `:93-97`
+        *sounded_usage = true; // `:97`
         play
     } else {
-        *sounded_usage = false; // `:89-92`
+        *sounded_usage = false; // `:99-102`
         false
     }
 }
@@ -900,13 +910,20 @@ pub const SIMPLE_SLIDER_FILLED_DEFAULT: [u8; 4] = OUR_FAVORITE_COLOR; // `:11`
 pub const SIMPLE_SLIDER_EMPTY_DEFAULT: [u8; 4] = [0, 0, 0, 255]; // `:13`
 
 /// `DrawValueBarDynamicWidth`'s inner fill rects (`UIColoredSliderSimple.cs:
-/// 23-36`): the spliced frame's corner box is `(5, 4, 4, 4)` (`:24`), and the
+/// 20-37`): `GetDimensions().ToRectangle()` (`:23`) truncates the layout
+/// dims to ints; the spliced frame's corner box is `(5, 4, 4, 4)` (`:24`), and the
 /// fill rect insets by its Left/Right/Top/Bottom — `X += 5, Width -= 9,
 /// Y += 4, Height -= 8` (`:26-30`, `rectangle2.Right = 9`, `Bottom = 8`).
 /// The filled rect is the same with `Width = (int)(Width * FillPercent)`
 /// (`:34-35`, truncating). Returns `(empty_rect, filled_rect)`.
 pub fn simple_slider_fill_rects(dims: [f32; 4], fill_percent: f32) -> ([f32; 4], [f32; 4]) {
-    let inner = [dims[0] + 5.0, dims[1] + 4.0, dims[2] - 9.0, dims[3] - 8.0]; // `:26-30`
+    let d = [
+        dims[0] as i32 as f32,
+        dims[1] as i32 as f32,
+        dims[2] as i32 as f32,
+        dims[3] as i32 as f32,
+    ]; // `:23` — `ToRectangle()` truncates X/Y/W/H
+    let inner = [d[0] + 5.0, d[1] + 4.0, d[2] - 9.0, d[3] - 8.0]; // `:26-30`
     let filled = [inner[0], inner[1], (inner[2] * fill_percent) as i32 as f32, inner[3]]; // `:35`
     (inner, filled)
 }
@@ -915,7 +932,7 @@ pub fn simple_slider_fill_rects(dims: [f32; 4], fill_percent: f32) -> ([f32; 4],
 mod tests {
     use super::*;
 
-    /// The bar geometry (`UIVerticalSlider.cs:85-106`): a 20×100 rect at
+    /// The bar geometry (`UIVerticalSlider.cs:85-108`): a 20×100 rect at
     /// (100, 50) insets to (105, 54, 11, 92) — the Right/Bottom edge reads
     /// make it -9/-8, not -8/-8; a 0.5 fill takes the bottom 46 px; the
     /// knob centres on the fill top +1 with the float truncation.
@@ -938,7 +955,7 @@ mod tests {
     }
 
     /// The lock machine + one-shots (`UIVerticalSlider.cs:39-79`,
-    /// `:107-138`): a fresh in-hit hover sounds once and grabs the lock;
+    /// `:107-140`): a fresh in-hit hover sounds once and grabs the lock;
     /// the locked slider fires the keyboard action (with its own one-shot)
     /// even outside the hit; the value reads bottom-up clamped.
     #[test]
@@ -950,7 +967,7 @@ mod tests {
         // keyboard action yet (the lock did not exist at the arm's check).
         let (v, hover, usage, gp) =
             s.draw_frame(0, &mut locks, rect, [110.0, 100.0], true, true, false, false, false, 0.25);
-        assert!(hover, "the first hover sounds (`:123-126`)");
+        assert!(hover, "the first hover sounds (`:125-128`)");
         assert!(!usage);
         assert!(v.is_none());
         assert!(gp);
@@ -962,6 +979,11 @@ mod tests {
             s.draw_frame(0, &mut locks, rect, [110.0, 100.0], true, true, false, false, false, 0.25);
         assert!(!hover);
         assert!(usage, "the first sliding frame sounds (`:60-63`)");
+        assert_eq!(v, Some(0.5));
+        // Fractional pointer: C#'s int `Main.mouseY` truncates 100.9 to 100,
+        // so the lerp still reads 0.5 (not 0.5107).
+        let (v, _, _, _) =
+            s.draw_frame(0, &mut locks, rect, [110.0, 100.9], true, true, false, false, false, 0.25);
         assert_eq!(v, Some(0.5));
         let (v, _, usage, _) =
             s.draw_frame(0, &mut locks, rect, [110.0, 100.0], true, true, false, false, false, 0.25);
@@ -1057,7 +1079,7 @@ mod tests {
 
     #[test]
     fn color_slider_geometry_matches_the_hsl_block() {
-        // `Main.cs:52498` (`num52 = num9`) and the `+= 26` steps (`:52547`,
+        // `Main.cs:52498` (`num53 = num9`) and the `+= 26` steps (`:52547`,
         // `:52581`, `:52623`).
         assert_eq!(color_slider_tops(320.0), [320.0, 346.0, 372.0, 398.0]);
         // `Main.cs:52499`: screenWidth/2 - Hue.Width()/2 = 800 - 89.
@@ -1219,11 +1241,11 @@ mod tests {
 
     // --- W4-d81 batch 8: UIColoredSlider (row 20) + UIColoredSliderSimple (21) --
     // Written in code-only mode — NOT RUN here. Hand-derived from
-    // `UIColoredSlider.cs:47-158`, `UIColoredSliderSimple.cs:11-36`.
+    // `UIColoredSlider.cs:46-171`, `UIColoredSliderSimple.cs:11-36`.
 
     #[test]
     fn the_colored_slider_anchors_gates_and_reads() {
-        // drawPosition (`:54`, `:76`): (X + W - 10, Y + 18). The HSL panel's
+        // drawPosition (`:54`, `:85`): (X + W - 10, Y + 18). The HSL panel's
         // first row element (690, 342, 220, 30) -> (900, 360)... the actual
         // layout passes (890, 360) because the row is Width (-10, 1); over a
         // plain (690, 342, 210, 30) rect the anchor is (890, 360).
@@ -1233,31 +1255,35 @@ mod tests {
         assert!(colored_slider_hover(1, false));
         assert!(colored_slider_hover(0, true));
         assert!(!colored_slider_hover(0, false));
-        // The hit rect (`:112-121`) over the (712, 352, 178, 16) bar:
-        // (715, 356, 174, 8) — the pair `hsl_slider_rects` pins.
+        // The hit rect (`:130-133`) over the (712, 352, 178, 16) bar:
+        // (715, 356, 174, 8) — the pair `hsl_slider_rects` pins. Fractional
+        // dims truncate first, like the int `Rectangle` at `:119`.
         assert_eq!(colored_slider_hit_rect([712.0, 352.0, 178.0, 16.0]), [715.0, 356.0, 174.0, 8.0]);
-        // The highlight gate (`:122-131`): hover, lock-1 forced, lock-2 and
+        assert_eq!(colored_slider_hit_rect([712.9, 352.9, 178.9, 16.9]), [715.0, 356.0, 174.0, 8.0]);
+        // The highlight gate (`:134-143`): hover, lock-1 forced, lock-2 and
         // IgnoresMouseInteraction clear the hover but lock-1 still draws.
         assert!(colored_slider_highlight(true, false, 0));
         assert!(!colored_slider_highlight(true, true, 0));
         assert!(!colored_slider_highlight(true, false, 2));
         assert!(colored_slider_highlight(false, true, 1));
         assert!(!colored_slider_highlight(false, false, 0));
-        // The read (`:144-158`): mid-bar ratio + wasInBar mirrors the flag;
+        // The read (`:156-170`): mid-bar ratio + wasInBar mirrors the flag;
         // outside clamps 0/1 with wasInBar false; ignores-mouse never in-bar.
         let hit = [715.0, 356.0, 174.0, 8.0];
         assert_eq!(colored_slider_read(hit, 802.0, true, false), (0.5, true));
         assert_eq!(colored_slider_read(hit, 700.0, true, false), (0.0, false));
         assert_eq!(colored_slider_read(hit, 950.0, true, false), (1.0, false));
         assert_eq!(colored_slider_read(hit, 802.0, true, true), (1.0, false));
-        // Both x-edges inclusive (`:148`).
+        // Both x-edges inclusive (`:160`); `Main.mouseX` is an int, so a
+        // fractional 715.9 truncates to 715 and stays on the left edge.
         assert_eq!(colored_slider_read(hit, 715.0, true, false), (0.0, true));
+        assert_eq!(colored_slider_read(hit, 715.9, true, false), (0.0, true));
         assert_eq!(colored_slider_read(hit, 889.0, true, false), (1.0, true));
     }
 
     #[test]
     fn the_usage_sound_latches_once_per_hold() {
-        // `:80-92`: sound 12 on the first held frame of the locked slider,
+        // `:87-103`: sound 12 on the first held frame of the locked slider,
         // silent while held, re-armed on release; gamepad never sounds.
         let mut sounded = false;
         assert!(colored_slider_usage_sound(true, false, true, &mut sounded));
@@ -1278,6 +1304,11 @@ mod tests {
         let (empty, filled) = simple_slider_fill_rects([100.0, 200.0, 400.0, 15.0], 0.5);
         assert_eq!(empty, [105.0, 204.0, 391.0, 7.0]);
         assert_eq!(filled, [105.0, 204.0, 195.0, 7.0]); // (int)(391*0.5) = 195
+        // Fractional dims truncate via `ToRectangle()` (`:23`) first:
+        // 400.9 -> 400 -> inner 391 -> fill (int)(391*0.999) = 390 (not 391).
+        let (empty, filled) = simple_slider_fill_rects([100.9, 200.9, 400.9, 15.9], 0.999);
+        assert_eq!(empty, [105.0, 204.0, 391.0, 7.0]);
+        assert_eq!(filled, [105.0, 204.0, 390.0, 7.0]);
         // Full/empty fills; the truncation floors (`:35`).
         assert_eq!(simple_slider_fill_rects([0.0, 0.0, 109.0, 15.0], 1.0).1[2], 100.0);
         assert_eq!(simple_slider_fill_rects([0.0, 0.0, 109.0, 15.0], 0.0).1[2], 0.0);

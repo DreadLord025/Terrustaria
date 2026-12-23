@@ -98,7 +98,7 @@ use crate::npc::Npc;
 use crate::npc_transform_visuals::DustPressure;
 use crate::player::Player;
 
-/// One sibling NPC as the separation scan reads it (`NPC.cs:45073`):
+/// One sibling NPC as the separation scan reads it (`NPC.cs:45626`):
 /// `active && damage > 0 && !friendly` filtered by the caller, the
 /// hitbox rect + centre for `Hitbox.Distance(Center) <= 100`.
 #[derive(Clone, Copy, Debug)]
@@ -114,7 +114,7 @@ pub struct LacewingThreat {
 /// The per-tick outcome beside the NPC mutations.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LacewingOut {
-    /// `this.active = false` (`:44921`) — the vanish, NOT a death: no
+    /// `this.active = false` (`:45441`) — the vanish, NOT a death: no
     /// loot, no death events (the port's `encourage_despawn(0)` shape).
     pub deactivate: bool,
 }
@@ -142,7 +142,7 @@ fn get_lerp_value(from: f32, to: f32, t: f32, clamped: bool) -> f32 {
     (t - from) / (to - from)
 }
 
-/// `Utils.ToDirectionInt` (`Utils.cs:2010-2017`) — bool → ±1 (NOT 0/1).
+/// `Utils.ToDirectionInt` (`Utils.cs:2123-2128`) — bool → ±1 (NOT 0/1).
 fn to_direction_int(b: bool) -> f32 {
     if b { 1.0 } else { -1.0 }
 }
@@ -192,17 +192,19 @@ fn new_dust_admitted(rng: &mut UnifiedRandom, slot: usize, max_dust_to_draw: i32
 
 /// One `Dust.NewDust` census: the pressure band for `slot`
 /// (`Dust.cs:121-155`), then — only when admitted — the six
-/// default-block draws. `slot` advances past the newly occupied index on
-/// an admit and stays put on a refusal (the next call rescans to the same
-/// index, `Dust.cs:110-116`). `pressure = None` is the pool-less census
-/// (the documented assumed-empty pool); it always rolls the six.
-/// Returns whether the spawn was admitted.
+/// default-block draws. `slot` advances on an admit to the pool's
+/// rescanned next free index (`next_slot_after_admit`, `Dust.cs:110-116`)
+/// or to `slot + 1` when the caller has no occupancy scan, and stays put
+/// on a refusal (the next call rescans to the same index). `pressure =
+/// None` is the pool-less census (the documented assumed-empty pool); it
+/// always rolls the six. Returns whether the spawn was admitted.
 fn census_new_dust(
     rng: &mut UnifiedRandom,
     width: i32,
     height: i32,
     slot: &mut usize,
     pressure: Option<DustPressure>,
+    next_slot_after_admit: Option<usize>,
 ) -> bool {
     let Some(p) = pressure else {
         new_dust_draws(rng, width, height);
@@ -212,18 +214,18 @@ fn census_new_dust(
         return false;
     }
     new_dust_draws(rng, width, height);
-    *slot += 1;
+    *slot = next_slot_after_admit.unwrap_or(*slot + 1);
     true
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit angle
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit angle
 /// draw THEN the radius `NextFloat` (2 draws).
 fn next_vector2_circular_draws(rng: &mut UnifiedRandom) {
     rng.next_float(); // NextVector2Unit's angle
     rng.next_float(); // the radius scale
 }
 
-/// `Utils.Distance(this Rectangle, Vector2)` (`Utils.cs:1507-1540`) —
+/// `Utils.Distance(this Rectangle, Vector2)` (`Utils.cs:1548-1583`) —
 /// 0 inside, the edge gap on the axis bands, the corner distance
 /// outside both.
 fn rect_distance(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> f32 {
@@ -243,8 +245,8 @@ fn rect_distance(x: f32, y: f32, w: f32, h: f32, px: f32, py: f32) -> f32 {
 }
 
 /// One fixed step of the 661 branch + the shared tail
-/// (`NPC.cs:44896-45110`). `threats` is the pre-filtered sibling slice
-/// (`active && damage > 0 && !friendly`, `:45073`); the caller owns the
+/// (`NPC.cs:45416-45673`). `threats` is the pre-filtered sibling slice
+/// (`active && damage > 0 && !friendly`, `:45626`); the caller owns the
 /// movement integration (`UpdateCollision`).
 ///
 /// This is the pool-less entry: the `Dust.NewDust` pressure bands are
@@ -258,7 +260,7 @@ pub fn lacewing_step(
     threats: &[LacewingThreat],
     rng: &mut UnifiedRandom,
 ) -> LacewingOut {
-    lacewing_step_with_pressure(n, world, player, threats, rng, None)
+    lacewing_step_impl(n, world, player, threats, rng, None, None)
 }
 
 /// One fixed step with the live `Dust.NewDust` pool state:
@@ -275,13 +277,49 @@ pub fn lacewing_step_with_pressure(
     rng: &mut UnifiedRandom,
     pressure: Option<DustPressure>,
 ) -> LacewingOut {
+    lacewing_step_impl(n, world, player, threats, rng, pressure, None)
+}
+
+/// Like [`lacewing_step_with_pressure`], with the pool's next free slot
+/// after `pressure.first_free_slot`: `Dust.CloneDust` calls `NewDust`
+/// again, whose `i = 0..6000` scan (`Dust.cs:110-116`) skips active holes
+/// instead of blindly taking `i + 1` (`NPC.cs:45467`).
+pub fn lacewing_step_with_pressure_next_free(
+    n: &mut Npc,
+    world: &World,
+    player: &Player,
+    threats: &[LacewingThreat],
+    rng: &mut UnifiedRandom,
+    pressure: Option<DustPressure>,
+    next_free_slot: usize,
+) -> LacewingOut {
+    lacewing_step_impl(
+        n,
+        world,
+        player,
+        threats,
+        rng,
+        pressure,
+        Some(next_free_slot),
+    )
+}
+
+fn lacewing_step_impl(
+    n: &mut Npc,
+    world: &World,
+    player: &Player,
+    threats: &[LacewingThreat],
+    rng: &mut UnifiedRandom,
+    pressure: Option<DustPressure>,
+    next_free_slot: Option<usize>,
+) -> LacewingOut {
     let mut out = LacewingOut::default();
     let mut num = n.ai[0]; // the desired velocity X
     let mut num2 = n.ai[1]; // the desired velocity Y
     let (w, h) = n.size();
     let (cx, cy) = (n.x + w * 0.5, n.y + h * 0.5);
-    // `:44900-44926` — the release/vanish gate. `GetTargetData`
-    // (`NPC.cs:6901-6912`): the session player when the target is
+    // `:45420-45447` — the release/vanish gate. `GetTargetData`
+    // (`NPC.cs:6932-6943`): the session player when the target is
     // valid, the (0,0) default otherwise.
     let target_valid = n.target >= 0 && n.target < 255 && !player.dead;
     let (pcx, pcy) = if target_valid { player.center() } else { (0.0, 0.0) };
@@ -289,58 +327,67 @@ pub fn lacewing_step_with_pressure(
     let mut flag = false;
     let mut num4 = 50.0f32;
     if !target_valid || ((pcx - cx) * (pcx - cx) + (pcy - cy) * (pcy - cy)).sqrt() >= 300.0 {
-        flag = true; // :44908-44911
+        flag = true; // :45429-45432
     }
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     if !remix && target_valid && !player.zones.hallow {
-        // `:44912-44916` — the target is the session PLAYER by the
+        // `:45433-45437` — the target is the session PLAYER by the
         // single-player fold (`NPCTargetType.Player`).
         num4 = num3;
         flag = true;
     }
-    n.ai[2] = (n.ai[2] + to_direction_int(flag)).clamp(0.0, num4); // :44917
+    n.ai[2] = (n.ai[2] + to_direction_int(flag)).clamp(0.0, num4); // :45438
     if n.ai[2] >= num3 {
-        // `:44919-44926` — active = false + return: the tail is SKIPPED.
+        // `:45439-45446` — active = false + return: the tail is SKIPPED.
         out.deactivate = true;
         return out;
     }
-    // `:44927` — the INVERTED-range Opacity ramp; the port's alpha is
-    // the truncating `(1 - v) * 255` cast (`NPC.cs:6826-6829`).
+    // `:45448` — the INVERTED-range Opacity ramp; the port's alpha is
+    // the truncating `(1 - v) * 255` cast (`NPC.cs:6851-6861`).
     let opacity = get_lerp_value(num3, num4 / 2.0, n.ai[2], true);
     n.alpha = ((1.0 - opacity) * 255.0).clamp(0.0, 255.0) as u8;
     if n.ai[2] > 0.0 {
-        // `:44949-44974` — the 1-iteration dust loop: Next(5) ALWAYS,
+        // `:45449-45474` — the 1-iteration dust loop: Next(5) ALWAYS,
         // then the `Dust.NewDust` census. On a hit the pool-less path
         // spends 6 (NewDust) + 2 + 1 + 1 + 6 (CloneDust) = 16; with the
         // live `DustPressure` the band roll lands first and a refusal
         // spends no defaults and skips the CloneDust pair (`:45465`).
         if rng.next_max(5) == 0 {
             let mut slot = pressure.map_or(0, |p| p.first_free_slot);
-            let admitted = census_new_dust(rng, w as i32, h as i32, &mut slot, pressure); // :45458
+            let admitted = census_new_dust(
+                rng,
+                w as i32,
+                h as i32,
+                &mut slot,
+                pressure,
+                next_free_slot,
+            ); // :45458
             next_vector2_circular_draws(rng); // :45459
             rng.next_float(); // :45460 velocity *= NextFloat() * 0.8f
             rng.next_float(); // :45463 fadeIn
             if admitted {
                 // `Dust.CloneDust` → `NewDust(position, 0, 0, type)`
                 // (`Dust.cs:270-276`); the C# skips it when the first
-                // spawn returned 6000 (`:45465`).
-                census_new_dust(rng, 0, 0, &mut slot, pressure); // :45467
+                // spawn returned 6000 (`:45465`). `slot` holds the pool's
+                // rescanned next free index, not blindly `i + 1`
+                // (`Dust.cs:110-116`).
+                census_new_dust(rng, 0, 0, &mut slot, pressure, None); // :45467
             }
         }
     }
-    // `:44954` — INTEGER num4/2 (25 or 30).
+    // `:45475` — INTEGER num4/2 (25 or 30).
     n.dont_take_damage = n.ai[2] >= (num4 / 2.0).trunc();
-    // `:44956-45013` — the shared netMode != 1 block. The `ai[2] == 0`
-    // colour init EXCLUDES 661 (`:44958`); the scale latch does not.
+    // `:45477-45566` — the shared netMode != 1 block. The `ai[2] == 0`
+    // colour init EXCLUDES 661 (`:45479`); the scale latch does not.
     if n.ai[3] == 0.0 {
-        n.ai[3] = rng.next_range(75, 111) as f32 * 0.01; // :44971-44974
+        n.ai[3] = rng.next_range(75, 111) as f32 * 0.01; // :45523-45526
     }
-    n.local_ai[0] -= 1.0; // :44975
+    n.local_ai[0] -= 1.0; // :45527
     if n.local_ai[0] <= 0.0 {
-        n.local_ai[0] = rng.next_range(90, 240) as f32; // :44977
+        n.local_ai[0] = rng.next_range(90, 240) as f32; // :45530
         let cand = crate::npc_target::session_candidate_for(player, n.kind);
-        crate::npc_target::target_closest(n, world, &[cand], true, 65, 0); // :44978
-        // `:44979-45011` — the re-aim reads Main.player[target]; an
+        crate::npc_target::target_closest(n, world, &[cand], true, 65, 0); // :45531
+        // `:45532-45564` — the re-aim reads Main.player[target]; an
         // invalid target reads slot 255's zero position (documented).
         let (tpcx, tpcy) = if n.target >= 0 && n.target < 255 {
             player.center()
@@ -350,7 +397,7 @@ pub fn lacewing_step_with_pressure(
         let tpy = if n.target >= 0 && n.target < 255 { player.y } else { 0.0 };
         let num17 = (cx - tpcx).abs();
         if num17 > 700.0 && n.local_ai[3] == 0.0 {
-            // `:44981-44999` — the long-range ladder.
+            // `:45535-45552` — the long-range ladder.
             let mut num18 = rng.next_range(50, 151) as f32 * 0.01;
             if num17 > 1000.0 {
                 num18 = rng.next_range(150, 201) as f32 * 0.01;
@@ -366,7 +413,7 @@ pub fn lacewing_step_with_pressure(
             num = num19 as f32 * num21;
             num2 = num20 as f32 * num21;
         } else {
-            // `:45001-45009` — the one-shot close-range scatter.
+            // `:45556-45562` — the one-shot close-range scatter.
             n.local_ai[3] = 1.0;
             let num22 = rng.next_range(26, 301) as f32 * 0.01;
             let num23 = rng.next_range(-100, 101);
@@ -375,14 +422,14 @@ pub fn lacewing_step_with_pressure(
             num = num23 as f32 * num25;
             num2 = num24 as f32 * num25;
         }
-        n.net_update = true; // :45011
+        n.net_update = true; // :45564
     }
-    n.scale = n.ai[3]; // :45014
-    // `:45015-45017` — the 60:1 blend.
+    n.scale = n.ai[3]; // :45567
+    // `:45568-45570` — the 60:1 blend.
     let num26 = 60.0f32;
     n.vx = (n.vx * (num26 - 1.0) + num) / num26;
     n.vy = (n.vy * (num26 - 1.0) + num2) / num26;
-    // `:45018-45032` — the 3-tile-down probe (solid OR liquid).
+    // `:45571-45587` — the 3-tile-down probe (solid OR liquid).
     if n.vy > 0.0 {
         let tx = (cx / 16.0) as i32;
         let ty = (cy / 16.0) as i32;
@@ -399,7 +446,7 @@ pub fn lacewing_step_with_pressure(
             }
         }
     }
-    // `:45033-45056` — the 30-tile-up probe (solid only, ANY hit blocks).
+    // `:45588-45609` — the 30-tile-up probe (solid only, ANY hit blocks).
     if n.vy < 0.0 {
         let tx = (cx / 16.0) as i32;
         let ty = (cy / 16.0) as i32;
@@ -421,11 +468,11 @@ pub fn lacewing_step_with_pressure(
             }
         }
     }
-    // `:45057-45086` — the enemy-separation push (10-tick for 661).
+    // `:45610-45642` — the enemy-separation push (10-tick for 661).
     if n.local_ai[1] > 0.0 {
         n.local_ai[1] -= 1.0;
     } else {
-        n.local_ai[1] = 10.0; // :45065-45068
+        n.local_ai[1] = 10.0; // :45616-45620
         let mut num33 = 0.0f32;
         let (mut zx, mut zy) = (0.0f32, 0.0f32);
         for t in threats {
@@ -447,7 +494,7 @@ pub fn lacewing_step_with_pressure(
             n.vy += zy / num33 * 2.0;
             let len = (n.vx * n.vx + n.vy * n.vy).sqrt();
             if len > 16.0 {
-                // `SafeNormalize(Vector2.Zero) * 16f` (`:45081-45084`).
+                // `SafeNormalize(Vector2.Zero) * 16f` (`:45637-45640`).
                 if len > 0.0 {
                     n.vx = n.vx / len * 16.0;
                     n.vy = n.vy / len * 16.0;
@@ -458,20 +505,20 @@ pub fn lacewing_step_with_pressure(
             }
         }
     }
-    // `:45087-45091` — the collideX bounce.
+    // `:45643-45647` — the collideX bounce.
     if n.collide_x {
         num = if !(n.vx < 0.0) { 0.0 - num.abs() } else { num.abs() };
         n.vx *= -0.2;
     }
-    // `:45092-45099` — the direction latch.
+    // `:45648-45655` — the direction latch.
     if n.vx < 0.0 {
         n.facing = -1;
     }
     if n.vx > 0.0 {
         n.facing = 1;
     }
-    n.ai[0] = num; // :45100
-    n.ai[1] = num2; // :45101
+    n.ai[0] = num; // :45656
+    n.ai[1] = num2; // :45657
     out
 }
 

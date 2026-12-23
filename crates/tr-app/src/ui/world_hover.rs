@@ -504,7 +504,7 @@ mod tests {
     use super::*;
     use crate::npc::NpcKind;
 
-    /// `Main.cs:42893-42895`: the drop's hover rect is the draw frame
+    /// `Main.cs:44027-44029`: the drop's hover rect is the draw frame
     /// bottom-centred on `item.Bottom` — with no atlas icon the 16x16
     /// `WorldItem` box (`WorldItem.cs:138`) stands in.
     #[test]
@@ -515,7 +515,7 @@ mod tests {
         // (100 + 8, 200 + 16) = (108, 216); the 16x16 rect's top-left =
         // (108 − 8, 216 − 16) = (100, 200).
         assert_eq!(drop_hover_rect(&drop, &lookups), [100.0, 200.0, 16.0, 16.0]);
-        // The walk picks the first hit (`:42910`'s break).
+        // The walk picks the first hit (`:44044`'s break).
         let items = vec![drop];
         assert!(hovered_drop(&items, &lookups, Vec2::new(107.0, 210.0)).is_some());
         assert!(hovered_drop(&items, &lookups, Vec2::new(98.0, 210.0)).is_none());
@@ -603,7 +603,7 @@ mod tests {
         );
     }
 
-    /// `Main.cs:43090-43099`: the NPC text is `GivenOrTypeName` plus the
+    /// `Main.cs:44229-44238`: the NPC text is `GivenOrTypeName` plus the
     /// carrier's `life/lifeMax` while `lifeMax > 1 && ShowLife`.
     #[test]
     fn g53_the_npc_text_appends_the_carrier_life() {
@@ -619,15 +619,16 @@ mod tests {
         let mut named = npcs.clone();
         named[0].given_name = "Andrew".into();
         assert!(npc_hover_text(&named, 0).starts_with("Andrew"));
-        // lifeMax == 1: no suffix (`:43096`).
+        // lifeMax == 1: no suffix (`:44235`).
         let mut one = npcs.clone();
         one[0].max_hp = 1;
         one[0].hp = 1;
         assert_eq!(npc_hover_text(&one, 0), "Guide");
     }
 
-    /// `Main.cs:42997` + `:43018`: dead / shimmer-transparent NPCs never
-    /// hover; the buried-mimic gate hides 341 while `ai[0] == 0`.
+    /// `Main.cs:44131` + `:44153`: dead / shimmer-transparent NPCs (or a
+    /// hunter-visible shimmered hostile one, c23552-c23554) never hover; the
+    /// buried-mimic gate hides 341 while `ai[0] == 0`.
     #[test]
     fn g53_the_npc_pick_gates_on_life_shimmer_and_the_buried_state() {
         let mut n = Npc::new(NpcKind::Guide, 100.0, 100.0, 1, 0.0);
@@ -652,7 +653,47 @@ mod tests {
         assert_eq!(hovered_npc(&[dead], over), None);
         let mut shimmer = n.clone();
         shimmer.shimmer_transparency = 0.5;
-        assert_eq!(hovered_npc(&[shimmer], over), None);
+        assert_eq!(hovered_npc(&[shimmer.clone()], over), None);
+        // c23552-c23554 — `NPC.CurrentlyShimmerTransparent` (`NPC.cs:92253-92264`):
+        // with the Hunter Potion (`detect_creature`) a shimmered hostile NPC is
+        // NOT transparent and stays hoverable; a hunter-friendly one stays hidden.
+        let mut hostile = Npc::new(NpcKind::DemonEye, 100.0, 100.0, 1, 0.0);
+        hostile.hp = hostile.max_hp;
+        hostile.shimmer_transparency = 0.5;
+        let (hw, hh) = hostile.size();
+        let over_hostile = Vec2::new(hostile.x + hw * 0.5, hostile.y + hh * 0.5);
+        assert_eq!(
+            hovered_npc_with_lookups_and_hunter(
+                std::slice::from_ref(&hostile),
+                over_hostile,
+                &lookups,
+                true,
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            hovered_npc_with_lookups_and_hunter(
+                std::slice::from_ref(&hostile),
+                over_hostile,
+                &lookups,
+                false,
+            ),
+            None
+        );
+        let mut town = Npc::new(NpcKind::Merchant, 100.0, 100.0, 1, 0.0);
+        town.hp = town.max_hp;
+        town.friendly = true;
+        town.shimmer_transparency = 0.5;
+        let (tw, th) = town.size();
+        assert_eq!(
+            hovered_npc_with_lookups_and_hunter(
+                std::slice::from_ref(&town),
+                Vec2::new(town.x + tw * 0.5, town.y + th * 0.5),
+                &lookups,
+                true,
+            ),
+            None
+        );
         // The PresentMimic (341) buried (`ai[0] == 0`): excluded; dug up
         // (`ai[0] != 0`): hoverable.
         n.kind = NpcKind::PresentMimic;
@@ -662,9 +703,9 @@ mod tests {
         assert!(!npc_hover_excluded(&n));
     }
 
-    /// `Main.cs:20196-20243`: the plain MouseText position — mouse + 14,
-    /// ThickMouse +6/+6 (`:20203-20207`), +34 X while carrying
-    /// (`:20208-20211`), the 40 px clamp int-truncated.
+    /// `Main.cs:20482-20534`: the plain MouseText position — mouse + 14,
+    /// ThickMouse +6/+6 (`:20489-20493`), +34 X while carrying
+    /// (`:20494-20497`), the 40 px clamp int-truncated.
     #[test]
     fn g53_the_mouse_text_position_clamps_at_forty() {
         let screen = Vec2::new(1280.0, 720.0);
@@ -679,12 +720,12 @@ mod tests {
             mouse_text_pos(Vec2::new(100.9, 123.9), false, [50.0, 20.0], screen, false),
             [114.0, 137.0]
         );
-        // `Main.ThickMouse` (`:20203-20207`): +6/+6.
+        // `Main.ThickMouse` (`:20489-20493`): +6/+6.
         assert_eq!(
             mouse_text_pos(Vec2::new(100.0, 100.0), false, [50.0, 20.0], screen, true),
             [120.0, 120.0]
         );
-        // Carrying shifts X by 34 (`:20210`) after the thick shift.
+        // Carrying shifts X by 34 (`:20496`) after the thick shift.
         assert_eq!(
             mouse_text_pos(Vec2::new(100.0, 100.0), true, [50.0, 20.0], screen, false),
             [148.0, 114.0]
@@ -735,5 +776,52 @@ mod tests {
                 "{kind:?} NPC_{id} cell"
             );
         }
+    }
+
+    /// c23547 — `Main.cs:44048-44071`: the stealthed remote-player hover
+    /// (`active && !dead && stealth > 0.5`, 32x48 rect at the hitbox bottom)
+    /// prints `name: max(0,statLife)/statLifeMax2` in the difficulty colour
+    /// (`Main.hcColor` for hardcore).
+    #[test]
+    fn c23547_the_stealthed_remote_player_hover() {
+        let mut rp = crate::net::PlayerNet::default();
+        rp.id = 3;
+        rp.name = "Bob".into();
+        rp.active = true;
+        rp.stealth = 0.75;
+        rp.x = 100.0;
+        rp.y = 200.0;
+        rp.hp = 80;
+        rp.stat_life_max2 = 100;
+        rp.difficulty = 2;
+        let mut peers = std::collections::HashMap::new();
+        peers.insert(rp.id, rp.clone());
+        let (_, _, w, h) = rp.hitbox();
+        let rx = (rp.x + w as f32 * 0.5 - 16.0) as i32 as f32;
+        let ry = (rp.y + h as f32 - 48.0) as i32 as f32;
+        assert_eq!(
+            hovered_remote_player(&peers, Vec2::new(rx + 1.0, ry + 1.0)).map(|p| p.id),
+            Some(3)
+        );
+        assert_eq!(
+            hovered_remote_player(&peers, Vec2::new(rx - 1.0, ry + 1.0)).map(|p| p.id),
+            None
+        );
+        let (label, color) = remote_player_hover_text(&rp);
+        assert_eq!(label, "Bob: 80/100");
+        assert_eq!(color, [1.0, 38.0 / 255.0, 25.0 / 255.0, 1.0]);
+        let mut faded = rp.clone();
+        faded.stealth = 0.5;
+        let mut peers2 = std::collections::HashMap::new();
+        peers2.insert(faded.id, faded);
+        assert!(hovered_remote_player(&peers2, Vec2::new(rx + 1.0, ry + 1.0)).is_none());
+        let mut dead = rp.clone();
+        dead.dead = true;
+        let mut peers3 = std::collections::HashMap::new();
+        peers3.insert(dead.id, dead);
+        assert!(hovered_remote_player(&peers3, Vec2::new(rx + 1.0, ry + 1.0)).is_none());
+        let mut hurt = rp;
+        hurt.hp = -5;
+        assert_eq!(remote_player_hover_text(&hurt).0, "Bob: 0/100");
     }
 }

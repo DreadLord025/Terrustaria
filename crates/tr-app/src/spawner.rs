@@ -6290,17 +6290,16 @@ pub(crate) fn invasion_spawn_pick(
         return Some(NpcKind::GoblinWarrior); // 28
     }
     // `invasionType == 2`, the frost legion (`:1453-1466`): the Balla
-    // 1/7 (145, the port's `MysterySnowman`), the Snowman Gangsta 1/3
-    // (143), else the Stabby (144, the port's `SnowBalla`) — the port's
-    // net-id kinds per arm.
+    // 1/7 (145), the Snowman Gangsta 1/3 (143), else the Stabby (144) —
+    // matching the vanilla NPCID names.
     if ctx.invasion_type == 2 {
         if rng.next_max(7) == 0 {
-            return Some(NpcKind::MysterySnowman); // 145
+            return Some(NpcKind::SnowBalla); // 145
         }
         if rng.next_max(3) == 0 {
             return Some(NpcKind::SnowmanGangsta); // 143
         }
-        return Some(NpcKind::SnowBalla); // 144
+        return Some(NpcKind::MisterStabby); // 144
     }
     // `invasionType == 3`, the pirates (`:1460-1484`): the Flying Dutchman
     // window (`invasionSize < invasionSizeStart / 2`, the drained
@@ -12658,15 +12657,14 @@ mod tests {
     fn the_frost_spawn_table_picks_the_trio() {
         // `invasionType == 2` (`NPC.cs:1455-1469`): the Snow Balla's net 145
         // rides the 1/7 arm, the Snowman Gangsta 143 the 1/3 arm, Mister
-        // Stabby 144 the else — always the frost trio by NET ID. The port's
-        // kind labels are shifted vs NPCID: `SnowBalla` is net 144 (= C#
-        // MisterStabby) and `MysterySnowman` is net 145 (= C# SnowBalla),
-        // pinned by `WIRE_IDS` (npc/data.rs) and the bestiary roster.
+        // Stabby 144 the else — always the frost trio by NET ID, with the
+        // port's kind names matching NPCID (pinned by `WIRE_IDS` in
+        // npc/data.rs and the bestiary roster).
         assert_eq!(
             (
                 NpcKind::SnowmanGangsta.cs_id(),
-                NpcKind::SnowBalla.cs_id(),
-                NpcKind::MysterySnowman.cs_id()
+                NpcKind::MisterStabby.cs_id(),
+                NpcKind::SnowBalla.cs_id()
             ),
             (143, 144, 145),
             "NPCID: 143 SnowmanGangsta, 144 MisterStabby, 145 SnowBalla"
@@ -12679,11 +12677,11 @@ mod tests {
             let kind = inv_pick(&c, &mut rng).expect("type 2 picks");
             assert!(matches!(
                 kind,
-                NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman
+                NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla
             ));
             gangsta |= kind == NpcKind::SnowmanGangsta; // net 143
-            stabby |= kind == NpcKind::SnowBalla; // net 144 = C# MisterStabby
-            balla |= kind == NpcKind::MysterySnowman; // net 145 = C# SnowBalla
+            stabby |= kind == NpcKind::MisterStabby; // net 144 = C# MisterStabby
+            balla |= kind == NpcKind::SnowBalla; // net 145 = C# SnowBalla
         }
         assert!(gangsta && stabby && balla, "the trio's three arms fire");
         // The roll order by net id: `Next(7) == 0` → 145, else

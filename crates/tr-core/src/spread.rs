@@ -941,7 +941,7 @@ fn convert_powder_cell(
         return;
     };
     let (kind, wall, active) = (t.kind, t.wall, t.active());
-    // `:55087-55097` — the InWorld gate rides `convert_sized`; the empty
+    // `:55641-55651` — the InWorld gate rides `convert_sized`; the empty
     // cell (no tile, no wall) converts nothing.
     if !active && wall == 0 {
         return;
@@ -1105,35 +1105,36 @@ fn convert_powder_cell(
     }
 }
 
-/// `Convert`'s type-3 cell (`WorldGen.cs:55336-55359`), the glowing-mushroom
+/// `Convert`'s type-3 cell (`WorldGen.cs:55891-55916`), the glowing-mushroom
 /// flavour (W4-g42 G7): the wall arm (`WallID.Sets.
 /// CanBeConvertedToGlowingMushroom` = {64, 67, 15, 247}, `WallID.cs:88`) →
 /// 80 through `Convert_ActuallyConvertWall`'s non-zero+different gate
-/// (`:56329-56343`), then the tile else-if ladder — the torch style-22 arm
+/// (`:56883-56897`), then the tile else-if ladder — the torch style-22 arm
 /// (`TileID.Sets.Conversion.Torch(tile, 3)`'s default switch {0, 9, 16, 18,
 /// 19, 20, 21, 22}, `TileID.cs:63-77`), the jungle grass 60 → 70
 /// (`Convert_ActuallyConvertTile`'s active+different + tree-above kill,
-/// `:56312-56327`) and the thorn kill (`Conversion.Thorn` = {32, 352, 69,
+/// `:56866-56881`) and the thorn kill (`Conversion.Thorn` = {32, 352, 69,
 /// 655}, `TileID.cs:95`). The type-3 WALL/torch ladder draws nothing; the
-/// 60→70 tree cross-kill draws the caller's `genRand` (`:56317`) through
+/// 60→70 tree cross-kill draws the caller's `genRand` (`:56871`) through
 /// [`convert_cell_mushroom_rng`], whose streamless wrapper keeps the
 /// `world.seed` stand-in. The `SquareTileFrame` /
-/// `SquareWallFrame` calls ride the port's `reframe_tiles_area` /
-/// `reframe_walls_area` split (a03-P5-2); the netMode sends are MP-only.
+/// `SquareWallFrame` calls ride the port's `reframe_tiles_area_rng` /
+/// `reframe_walls_area_rng` split (a03-P5-2); the netMode sends are MP-only.
 pub fn convert_cell_mushroom(world: &mut World, x: i32, y: i32) {
     convert_cell_mushroom_rng(world, x, y, None);
 }
 
 /// The stream-threaded form of [`convert_cell_mushroom`]: the 60→70 tree
-/// cross-kill rides the caller's `genRand` (`:56317`); the type-3 wall and
-/// torch arms draw nothing.
+/// cross-kill rides the caller's `genRand` (`:56871`); the type-3 wall and
+/// torch arms draw nothing (though their `SquareWallFrame`/`SquareTileFrame`
+/// re-frame reset roll takes the caller stream as in C#).
 fn convert_cell_mushroom_rng(
     world: &mut World,
     x: i32,
     y: i32,
     mut rng: Option<&mut UnifiedRandom>,
 ) {
-    // `!InWorld(i2, j2, 1)` (`:55087`) — the size-0 walk's only cell gate.
+    // `!InWorld(i2, j2, 1)` (`:55641`) — the size-0 walk's only cell gate.
     if !in_world(world, x, y, 1) {
         return;
     }
@@ -1141,11 +1142,11 @@ fn convert_cell_mushroom_rng(
         return;
     };
     let (kind, wall, active) = (t.kind, t.wall, t.active());
-    // `!theTile.active() && wall <= 0` (`:55092-55095`).
+    // `!theTile.active() && wall <= 0` (`:55648-55651`).
     if !active && wall == 0 {
         return;
     }
-    // The wall half (`:55337-55340`): the shared type-3 ladder row.
+    // The wall half (`:55892-55898`): the shared type-3 ladder row.
     if let Some(new_wall) = crate::growth::convert_wall_by_case(wall, 3, y, world.world_surface, None)
     {
         // `Convert_ActuallyConvertWall`: non-zero, different.
@@ -1159,12 +1160,12 @@ fn convert_cell_mushroom_rng(
             };
         }
     }
-    // The tile half (`:55345-55358`) — the else-if ladder in source order.
+    // The tile half (`:55900-55916`) — the else-if ladder in source order.
     if active && kind == 4 {
         // `Conversion.Torch(tile, 3)` — the default-switch style set.
         let num = world.tile(x, y).map_or(0, |t| t.frame_y as i32 / 22);
         if matches!(num, 0 | 9 | 16 | 18 | 19 | 20 | 21 | 22) {
-            // `Convert_ActuallyConvertTorch` (`:56287-56310`): style 22, the
+            // `Convert_ActuallyConvertTorch` (`:56841-56864`): style 22, the
             // type-0 mushroom quirk does not apply (conversionType 3).
             if num != 22 {
                 if let Some(t) = world.tile_mut(x, y) {
@@ -1185,7 +1186,7 @@ fn convert_cell_mushroom_rng(
         // `Convert_ActuallyConvertTile`: active, different, the tree-above
         // validity check, then the write + re-frame.
         if active && kind != 70 {
-            // `:56317` — the tree cross-kill draws the caller's `genRand`
+            // `:56871` — the tree cross-kill draws the caller's `genRand`
             // when the walk was given a stream; the streamless entry keeps
             // the seed stand-in (the tr-app caller seam).
             match rng.as_deref_mut() {
@@ -1214,7 +1215,7 @@ fn convert_cell_mushroom_rng(
     }
 }
 
-/// `WorldGen.Convert(i, j, 3, size)` (`WorldGen.cs:55067-55083`) — the sized
+/// `WorldGen.Convert(i, j, 3, size)` (`WorldGen.cs:55621-55637`) — the sized
 /// mushroom walk for the Clentaminator's DarkBlueSolution spray (W4-g42
 /// GROWTH SEAL: the FOURTH Convert(3) call site, `Projectile.cs:26834` —
 /// the aiStyle-31 ladder `:26805-26808` maps projectile 148 → type 3, the

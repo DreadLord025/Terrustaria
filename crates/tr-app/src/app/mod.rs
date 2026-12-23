@@ -403,6 +403,13 @@ pub(crate) struct App {
     /// `Main.reforgeItem` — the slot at the menu's (50, 270); the transfer
     /// keeps it at one item (`ItemSlot.cs:821-836`).
     pub(crate) reforge_slot: ItemSlot,
+    /// `Main.reforgeItem.favorited` (ctx 5): the port's positional
+    /// `favorite_slots` has no entry for the reforge slot, so this carries its
+    /// favourite bit; ctx 5 is in `retainFavoriteOnMoveAt`
+    /// (`ItemSlot.cs:366`, `:1227-1235`), so it travels with the item on every
+    /// swap and `GetAlternateClickAction`'s head guard (`:604-607`) refuses
+    /// the shift cursor while set.
+    pub(crate) reforge_favorite: bool,
     /// `Main.reforgeCooldown` (`Main.cs:1945`): 60 ticks after a top-tier
     /// roll (`:43008`), decremented per tick (`:17396-17398`) and cleared
     /// while the button is unhovered (`:42661`).
@@ -1671,6 +1678,13 @@ pub(crate) struct App {
     /// empty preedit / `Ime::Commit` / disable clears it) and read by
     /// `get_input_text` ([`crate::ui::keyboard::InputKeys::ime_composition`]).
     pub(crate) ime_composition: bool,
+    /// `Main.imePanelAnchor` (`Main.cs:41917-41924`, `SetIMEPanelAnchor`):
+    /// the sign editor's `NPCChatPanel.cs:253` `vector2 + (0, 54)` target
+    /// (xAnchor 0), recorded by `ui::npc_chat::draw_panel` each draw and
+    /// pushed to the window through `set_ime_cursor_area` in `app/loop.rs`
+    /// (`sync_chat_ime`) while the sign editor owns the IME. `None` when no
+    /// composition is drawn.
+    pub(crate) sign_ime_anchor: Option<(f32, f32)>,
     /// `PlayerInput.MouseInfo.XButton1`'s held state (`WorldUpdateStepper.cs:48`
     /// — the step key's mouse arm). Fed by winit's `MouseButton::Back`
     /// (`app/loop.rs`); consumed by the Phase-2 stepper.
@@ -4062,7 +4076,28 @@ impl App {
     /// `talk_uid`/`shop_uid` are the `Npc.uid`s captured before the
     /// compaction; a vanished NPC clears its latch (the `SetTalkNPC(-1)`
     /// close: chat text cleared, mood reset) or closes the shop.
-    pub(crate) fn remap_npc_latches(&mut self, talk_uid: Option<u32>, shop_uid: Option<u32>) {
+    /// c13417 — the local player's commanded minion target as its stable
+    /// `Npc.uid`: `Player.MinionAttackTargetNPC` holds a dense `app.npcs`
+    /// index where C# stores a fixed `Main.npc[]` slot (`Player.cs:57672-57686`),
+    /// so the index must be re-resolved across every `app.npcs` compaction.
+    /// Captured BEFORE the compaction and passed to [`Self::remap_npc_latches`]
+    /// (`None` when there is no target).
+    pub(crate) fn minion_target_uid(&self) -> Option<u32> {
+        let p = self.player.as_ref()?;
+        if p.minion_attack_target_npc < 0 {
+            return None;
+        }
+        self.npcs
+            .get(p.minion_attack_target_npc as usize)
+            .map(|n| n.uid)
+    }
+
+    pub(crate) fn remap_npc_latches(
+        &mut self,
+        talk_uid: Option<u32>,
+        shop_uid: Option<u32>,
+        minion_uid: Option<u32>,
+    ) {
         let talk = talk_uid.and_then(|u| self.npcs.iter().position(|n| n.uid == u));
         if talk.is_none() && self.talk_npc.is_some() {
             self.set_talk_npc(None);
@@ -4075,6 +4110,23 @@ impl App {
             self.close_shop();
         } else {
             self.shop_npc = shop;
+        }
+        // c13417 — the commanded minion target (dense index) follows its
+        // stable `Npc.uid`; a vanished target clears to -1.
+        self.remap_minion_target(minion_uid);
+    }
+
+    /// c13417 — re-resolves the local player's `minion_attack_target_npc`
+    /// dense index from the `minion_uid` captured before an `app.npcs`
+    /// compaction (death/despawn retain, wyvern deactivation, catch).
+    pub(crate) fn remap_minion_target(&mut self, minion_uid: Option<u32>) {
+        let minion = minion_uid
+            .and_then(|u| self.npcs.iter().position(|n| n.uid == u))
+            .map_or(-1, |i| i as i32);
+        if let Some(p) = self.player.as_mut() {
+            if p.minion_attack_target_npc >= 0 {
+                p.minion_attack_target_npc = minion;
+            }
         }
     }
 
@@ -4304,9 +4356,10 @@ impl App {
                 && self.reforge_slot.prefix == self.mouse_item.prefix;
             if !same {
                 std::mem::swap(&mut self.mouse_item, &mut self.reforge_slot);
-                // ctx 5 retain keeps the flag with the item; the reforge slot
-                // has no favourite store, so the cursor's incoming item is plain.
-                self.mouse_favorited = false;
+                // `retainFavoriteOnMoveAt[5]` (`ItemSlot.cs:366`): `MouseItemSwap`
+                // swaps the whole Item, so both sides' `favorited` travel with
+                // the items (`:1227-1235`).
+                std::mem::swap(&mut self.mouse_favorited, &mut self.reforge_favorite);
                 true
             } else {
                 false
@@ -4314,17 +4367,20 @@ impl App {
         } else if self.mouse_item.kind == 0 && self.reforge_slot.kind != 0 {
             // `:1044-1046` — air cursor takes the held item out.
             std::mem::swap(&mut self.mouse_item, &mut self.reforge_slot);
-            self.mouse_favorited = false;
+            std::mem::swap(&mut self.mouse_favorited, &mut self.reforge_favorite);
             true
         } else if self.mouse_item.kind != 0 && self.reforge_slot.kind == 0 {
             if self.mouse_item.count == 1 {
                 // `:1060-1077` — a single item places whole.
                 std::mem::swap(&mut self.mouse_item, &mut self.reforge_slot);
-                self.mouse_favorited = false;
+                std::mem::swap(&mut self.mouse_favorited, &mut self.reforge_favorite);
             } else {
-                // `:1078-1084` — a stack clones ONE into the empty slot.
+                // `:1078-1084` — a stack clones ONE into the empty slot
+                // (`inv[slot] = Main.mouseItem.Clone()`, `:1052`: the clone
+                // copies `favorited`).
                 self.reforge_slot = self.mouse_item;
                 self.reforge_slot.count = 1;
+                self.reforge_favorite = self.mouse_favorited;
                 self.mouse_item.count -= 1;
             }
             true
@@ -4333,6 +4389,9 @@ impl App {
         };
         if self.mouse_item.count == 0 {
             self.mouse_favorited = false;
+        }
+        if self.reforge_slot.count == 0 {
+            self.reforge_favorite = false;
         }
         if moved {
             // W4-d79 — case-7 Grab: one `Next(-10, 11) * 0.01` pitch draw
@@ -4695,6 +4754,7 @@ impl App {
             // leftover goes to the world (the C# `GetOrDropItem` shape).
             let pending = self.fill_pickup(it.kind, it.prefix, it.count);
             self.reforge_slot = EMPTY_SLOT;
+            self.reforge_favorite = false;
             if pending > 0 {
                 // `Player.GetOrDropItem` (`Player.cs:7180-7186`) →
                 // `Item.RequestNewItem(..., Center, ..., ReserveForLocalPlayer)`
@@ -8212,6 +8272,7 @@ impl App {
                 .as_ref()
                 .and_then(|f| f.temp_slots[3])
                 .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
+            reforge_favorite: false,
             reforge_cooldown: 0,
             mouse_reforge: false,
             reforge_scale: 0.8, // `Main.cs:2129`
@@ -8881,6 +8942,7 @@ impl App {
             game_paused: false,
             window_focused: true,
             ime_composition: false,
+            sign_ime_anchor: None,
             mouse_back_held: false,
             mouse_middle_held: false,
             mouse_forward_held: false,

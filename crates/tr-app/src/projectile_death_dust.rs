@@ -4965,7 +4965,7 @@ fn scatter_x_dust(
 /// `Kill()`'s trailing gore loop, draws-only census (`:73147-73158` /
 /// `:73401-73405` / `:75273-75278`): per gore the position Next(100) X/Y
 /// pair, the Next(61,64) TYPE argument (before the call), the NewGore kicks
-/// Next(10,31) Y then Next(-20,21) X (`Gore.cs:1327-1328`); `scatter` adds
+/// Next(10,31) Y then Next(-20,21) X (`Gore.cs:1401-1402`); `scatter` adds
 /// the RotatedByRandom(π)+NextDouble position scatter and `lift` the
 /// Next(2) −30 gate; then the two Next(-10,11) velocity nudges. The bodies
 /// stay the gore lane's (the beenade precedent).

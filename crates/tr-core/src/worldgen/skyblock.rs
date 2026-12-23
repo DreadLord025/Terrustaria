@@ -1,8 +1,8 @@
 //! The Skyblock generator's statics + gate census — `WorldGen.Skyblock`
-//! (`WorldGen.cs:3063-3281`) and the `denyAllGeneration` /
+//! (`WorldGen.cs:3016-3219`) and the `denyAllGeneration` /
 //! `denySomeGeneration` pass gates the C# reads inside each pass body.
 //!
-//! W4-f24 lane A (the gated `Skyblock` pass, `WorldGen.cs:11511`). The C#
+//! W4-f24 lane A (the gated `Skyblock` pass, `WorldGen.cs:11545-11549`). The C#
 //! `Skyblock.denyAllGeneration => WorldGen.skyblockWorldGen` (`WorldGen.cs:3084`) is
 //! true for EVERY skyblock world, so the 75 passes whose body opens with
 //! `if (!Skyblock.denyAllGeneration …)` never run; the 21 `denySomeGeneration`
@@ -13,14 +13,15 @@
 //!
 //! The `Skyblock` statics (`noAltars`/`noDungeon`/…/`hasTile`/`hasWall`/
 //! `lowTiles`) are the runtime tile-presence scan (`ScanTiles`/`Calculate`,
-//! `:3149-3265`) the skyblock shop/spawn conditions read; the port carries
+//! `:3191-3218`/`:3102-3189`) the skyblock shop/spawn conditions read; the port carries
 //! them on a struct the generator owns (the C# statics are world-global).
-//! `Calculate`'s `NetMessage.SendData(7)` (`:3234`) is a runtime sync — no
+//! `Calculate`'s `NetMessage.SendData(7)` (`:3187`) is a runtime sync — no
 //! worldgen effect, cited skip.
 //!
-//! UNWIRED until A4 lands the gated step: the pruning tables only fire under
-//! `SeedFlags::SKYBLOCK`, so a classic world runs the byte-identical ledger —
-//! both classic world-hash pins stay; `a == b` untouched.
+//! Wired: the pruning tables are consulted by `pipeline.rs:1627`
+//! (`pass_disabled_by_special_seeds`) and `pipeline.rs:10498` (`run_pass`).
+//! They only fire under `SeedFlags::SKYBLOCK`, so a classic world runs the
+//! byte-identical ledger — both classic world-hash pins stay; `a == b` untouched.
 
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK};
@@ -29,7 +30,7 @@ use crate::world::World;
 
 /// `Skyblock.denyAllGeneration` (`WorldGen.cs:3084`) — true for every
 /// skyblock world. The 74 passes whose body gates on it (the C# anchor
-/// census, `AddPasses` `:11502-22143`, mapped to the port's `VANILLA_CHAIN`
+/// census, `AddPasses` `:11536-22689`, mapped to the port's `VANILLA_CHAIN`
 /// names). TerrainPass is a class pass with no inline gate (it always runs;
 /// the Skyblock pass clears its tiles), so it is NOT here; the `Dunes` pass is
 /// added unconditionally and runs its dungeon-setup prefix before its own
@@ -115,7 +116,7 @@ pub(crate) const SKYBLOCK_DENY_ALL_PASSES: &[&str] = &[
 /// `Skyblock.denySomeGeneration` (`WorldGen.cs:3086-3100`) — the 21 passes
 /// whose body gates on it. They run under a skyblock world ONLY when one of
 /// the eight micro-seeds below is on, or extraLivingTrees with none of them.
-/// `SmoothWorld` (`:16419`) is NOT one of them: its body has no
+/// `SmoothWorld` (`:16518`) is NOT one of them: its body has no
 /// `denySomeGeneration` wrapper (only its `addTeleporters` sub-branch does),
 /// so it runs on every skyblock world.
 pub(crate) const SKYBLOCK_DENY_SOME_PASSES: &[&str] = &[
@@ -142,7 +143,7 @@ pub(crate) const SKYBLOCK_DENY_SOME_PASSES: &[&str] = &[
     "Tile Cleanup",                       // :21520
 ];
 
-/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3139-3141`): true when
+/// `Skyblock.denySomeGeneration` (`WorldGen.cs:3086-3100`): true when
 /// skyblock AND none of the eight listed micro-seeds is on AND
 /// extraLivingTrees is off. The eight: worldIsFrozen, surfaceIsDesert,
 /// surfaceIsMushrooms, worldIsInfected, hallowOnTheSurface, noInfection,
@@ -167,13 +168,13 @@ pub(crate) fn deny_some_generation(flags: SeedFlags, micro: MicroSeedFlags) -> b
     !micro.contains(MicroSeedFlags::EXTRA_LIVING_TREES)
 }
 
-/// `Skyblock.denyFloatingIslands` (`WorldGen.cs:3087-3097`): skyblock AND
+/// `Skyblock.denyFloatingIslands` (`WorldGen.cs:3040-3050`): skyblock AND
 /// NOT extraFloatingIslands.
 pub(crate) fn deny_floating_islands(flags: SeedFlags, micro: MicroSeedFlags) -> bool {
     flags.contains(SeedFlags::SKYBLOCK) && !micro.contains(MicroSeedFlags::EXTRA_FLOATING_ISLANDS)
 }
 
-/// `Skyblock.spawnSolidifier` (`WorldGen.cs:3099-3113`): skyblock AND
+/// `Skyblock.spawnSolidifier` (`WorldGen.cs:3052-3066`): skyblock AND
 /// (tenthAnniversary OR NOT getGoodWorld).
 pub(crate) fn spawn_solidifier(flags: SeedFlags) -> bool {
     if !flags.contains(SeedFlags::SKYBLOCK) {
@@ -185,7 +186,7 @@ pub(crate) fn spawn_solidifier(flags: SeedFlags) -> bool {
     !flags.contains(SeedFlags::FOR_THE_WORTHY)
 }
 
-/// `Skyblock.spawnShimmerPool` (`WorldGen.cs:3115-3129`): the same gate as
+/// `Skyblock.spawnShimmerPool` (`WorldGen.cs:3068-3082`): the same gate as
 /// spawnSolidifier (the C# bodies are identical).
 pub(crate) fn spawn_shimmer_pool(flags: SeedFlags) -> bool {
     spawn_solidifier(flags)
@@ -208,12 +209,12 @@ pub(crate) fn skyblock_prunes(vanilla: &str, flags: SeedFlags, micro: MicroSeedF
     false
 }
 
-/// The `WorldGen.Skyblock` statics (`WorldGen.cs:3063-3281`) — the runtime
+/// The `WorldGen.Skyblock` statics (`WorldGen.cs:3016-3219`) — the runtime
 /// tile-presence ledger the skyblock shop/spawn conditions read. The C#
 /// statics are world-global; the port carries them on the generator's world
-/// state. `ScanTiles` (`:3238-3265`) fills `hasTile`/`hasWall`/
+/// state. `ScanTiles` (`:3191-3218`) fills `hasTile`/`hasWall`/
 /// `currentActiveTiles` from the 40-margin interior; `Calculate`
-/// (`:3149-3236`) derives the no* flags + lowTiles from them.
+/// (`:3102-3189`) derives the no* flags + lowTiles from them.
 #[derive(Clone, Debug)]
 pub(crate) struct SkyblockState {
     pub no_altars: bool,
@@ -230,7 +231,7 @@ pub(crate) struct SkyblockState {
 }
 
 impl Default for SkyblockState {
-    /// The static ctor (`WorldGen.cs:3267-3280`): all no* false, lowTiles
+    /// The field initialisers (`WorldGen.cs:3018-3038`): all no* false, lowTiles
     /// false, the has* arrays sized to the ID counts, currentActiveTiles 0.
     fn default() -> Self {
         SkyblockState {
@@ -267,7 +268,7 @@ impl SkyblockState {
         is_dungeon_tile: impl Fn(u16) -> bool,
         is_dungeon_wall: impl Fn(u16) -> bool,
     ) {
-        // `:3151-3157`: reset the no* flags to true.
+        // `:3104-3110`: reset the no* flags to true.
         self.no_altars = true;
         self.no_dungeon = true;
         self.no_temple = true;
@@ -275,7 +276,7 @@ impl SkyblockState {
         self.no_fossils = true;
         self.no_life_crystals = true;
         self.no_hellforge = true;
-        // `:3158-3195`: the tile scan unsets the matching no* flag.
+        // `:3111-3148`: the tile scan unsets the matching no* flag.
         for i in 0..TILE_COUNT {
             if self.has_tile[i] {
                 let t = i as u16;
@@ -302,7 +303,7 @@ impl SkyblockState {
                 }
             }
         }
-        // `:3196-3209`: the wall scan.
+        // `:3149-3162`: the wall scan.
         for j in 0..WALL_COUNT {
             if self.has_wall[j] {
                 let w = j as u16;
@@ -314,7 +315,7 @@ impl SkyblockState {
                 }
             }
         }
-        // `:3210-3218`: lowTiles from the active fraction (< 0.1).
+        // `:3163-3171`: lowTiles from the active fraction (< 0.1).
         let num = max_x * max_y;
         let num2 = self.current_active_tiles as f32 / num as f32;
         self.current_active_tiles = 0;
@@ -322,7 +323,7 @@ impl SkyblockState {
         if num2 < 0.1 && skyblock_world {
             self.low_tiles = true;
         }
-        // `:3219-3226`: clear the has* arrays.
+        // `:3172-3179`: clear the has* arrays.
         for t in self.has_tile.iter_mut() {
             *t = false;
         }
@@ -337,7 +338,7 @@ impl SkyblockState {
         }
     }
 
-    /// `Skyblock.ScanTiles` (`WorldGen.cs:3238-3265`) — count the active
+    /// `Skyblock.ScanTiles` (`WorldGen.cs:3191-3218`) — count the active
     /// tiles + record the has* presence over the 40-margin interior.
     pub fn scan_tiles(&mut self, world: &crate::world::World) {
         self.current_active_tiles = 0;
@@ -363,7 +364,7 @@ impl SkyblockState {
     }
 }
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:86914`) = 380.
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`) = 380.
 const BEACH_DISTANCE: i32 = 380;
 
 /// `LandmassDataType` (`WorldBuilding/LandmassDataType.cs:3-8`) — the kind
@@ -385,7 +386,7 @@ pub(crate) enum LandmassDataType {
 }
 
 /// `LandmassData` (`WorldBuilding/LandmassData.cs:5-28`) — the skyblock
-/// island ledger entry (`GenVars.landmassData`, `WorldGen.cs:23546-23554`).
+/// island ledger entry (`GenVars.landmassData`, `WorldGen.cs:23810-23818`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LandmassData {
     /// `LandmassData.DataType` (`LandmassData.cs:7`) — which pass wrote the
@@ -399,15 +400,16 @@ pub(crate) struct LandmassData {
     pub extra_data: i32,
 }
 
-/// `WorldGen.InWorld(int, int, int fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(int, int, int fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
 
 /// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`) — the strict
 /// solid test (active + tileSolid + !tileSolidTop + !halfBrick + slope 0 +
-/// !inActive); a null tile reads as solid, an out-of-bounds tile as not solid
-/// (the C# index throw is caught and falls through to `return false`).
+/// !inActive); an out-of-bounds tile reads as not solid (`World.tile` returns
+/// `None` only outside the grid; the C# index throw is caught and falls
+/// through to `return false`, and the dense Rust grid has no null tiles).
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return false;
@@ -420,7 +422,7 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.isTileSurroundedBySolidTiles` (`WorldGen.cs:23657-23670`) — the
+/// `WorldGen.isTileSurroundedBySolidTiles` (`WorldGen.cs:23921-23934`) — the
 /// 3×3 `SolidTile3` test (the loose solid: active + !inactive + tileSolid +
 /// !tileSolidTop, no slope/half-brick term).
 fn tile_surrounded_by_solid(world: &World, i: i32, j: i32) -> bool {
@@ -447,7 +449,7 @@ fn any_shimmer(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.IsTileNearby` (`WorldGen.cs:8862-8884`) — any active `kind` in
+/// `WorldGen.IsTileNearby` (`WorldGen.cs:8810-8832`) — any active `kind` in
 /// the square radius (the 235 stride-3 special case kept).
 fn is_tile_nearby(world: &World, x: i32, y: i32, kind: u16, distance: i32) -> bool {
     let stride = if kind == 235 { 3 } else { 1 };
@@ -476,7 +478,7 @@ fn set_island_tile(world: &mut World, x: i32, y: i32, kind: u16) {
     }
 }
 
-/// `WorldGen.SkyblockIsland` (`WorldGen.cs:22818-23556`) — place one skyblock
+/// `WorldGen.SkyblockIsland` (`WorldGen.cs:23021-23820`) — place one skyblock
 /// island: the proximity veto, the style-dependent tile/wall palette, the
 /// two drifting ellipsoid blobs (the dirt body + the inner retype/liquid
 /// core), the stalactite drip, the shimmer pool (style 1), the wall backing,
@@ -502,7 +504,7 @@ pub(crate) fn skyblock_island(
     let max_y = world.height;
     let world_surface = world.world_surface;
     let underworld_layer = max_y - 200;
-    // `:22820-22832`: the proximity veto (forced, or any style > 1).
+    // `:23080-23092`: the proximity veto (forced, or any style > 1).
     if force_proximity_check || island_style > 1 {
         for k in i - 200..=i + 200 {
             for l in j - 100..=j + 100 {
@@ -512,7 +514,7 @@ pub(crate) fn skyblock_island(
             }
         }
     }
-    // `:22833-22843`: the palette defaults.
+    // `:23093-23103`: the palette defaults.
     let mut num = rng.range(220, 250) as f64; // the blob budget
     let mut num2 = 4.5f64; // the x ellipse scale
     let mut num3 = 4.0f64; // the y ellipse scale
@@ -524,7 +526,7 @@ pub(crate) fn skyblock_island(
     let mut num9 = 196u16; // the cloud-puff tile B
     let mut num10 = 73u16; // the backing wall
     let num11 = 56u16; // the shimmer-rim tile
-    // `:22844-22856`: the underworld / notTheBees overrides.
+    // `:23104-23116`: the underworld / notTheBees overrides.
     if island_style <= 1 || island_style == 13 {
         if j > underworld_layer {
             num4 = 57;
@@ -534,7 +536,7 @@ pub(crate) fn skyblock_island(
             num10 = 86;
         }
     }
-    // `:22857-22872`: the style switch (the budget + ellipse scales).
+    // `:23117-23132`: the style switch (the budget + ellipse scales).
     match island_style {
         1 => {
             num = rng.range(145, 156) as f64;
@@ -548,7 +550,7 @@ pub(crate) fn skyblock_island(
             num3 = 2.5;
         }
     }
-    // `:22873-22960`: the per-style palette.
+    // `:23133-23220`: the per-style palette.
     if island_style == 2 {
         num4 = if (j as f64) > world_surface { 161 } else { 147 };
         num9 = 460;
@@ -612,11 +614,11 @@ pub(crate) fn skyblock_island(
         num5 = 3;
         num9 = 189;
     }
-    // `:22961-22964`: the deep cloud-puff swap.
+    // `:23221-23224`: the deep cloud-puff swap.
     if num9 == 196 && (j as f64) > (world.rock_layer + underworld_layer as f64) / 2.0 {
         num9 = 717;
     }
-    // `:22965-22981`: the blob drift setup.
+    // `:23225-23241`: the blob drift setup.
     let mut num12 = num;
     let mut num13 = rng.range(20, 30) as f64;
     let num14 = num;
@@ -630,7 +632,7 @@ pub(crate) fn skyblock_island(
         vel.x = rng.range(-20, 21) as f64 * 0.2;
     }
     vel.y = rng.range(-20, -10) as f64 * 0.02;
-    // `:22982-23072`: the first blob (the dirt/cloud body).
+    // `:23242-23332`: the first blob (the dirt/cloud body).
     while num > 0.0 && num13 > 0.0 {
         num -= rng.range(0, 4) as f64;
         num13 -= 1.0;
@@ -700,7 +702,7 @@ pub(crate) fn skyblock_island(
             vel.y = -0.2;
         }
     }
-    // `:23073-23116`: the stalactite drip under the body.
+    // `:23333-23377`: the stalactite drip under the body.
     let mut num26 = num15 + rng.range(0, 5);
     while num26 < num16 {
         let mut num27 = num18 + 10;
@@ -733,7 +735,7 @@ pub(crate) fn skyblock_island(
         }
         num26 += rng.range(num28, (num28 as f64 * 1.5) as i32);
     }
-    // `:23117-23218`: the second blob (the inner retype / liquid core).
+    // `:23378-23479`: the second blob (the inner retype / liquid core).
     num = num14 * 0.800000011920929;
     num12 = num;
     num13 = rng.range(10, 15) as f64;
@@ -819,7 +821,7 @@ pub(crate) fn skyblock_island(
             vel.y = -0.2;
         }
     }
-    // `:23219-23276`: the liquid-surface / retype tidy sweep.
+    // `:23480-23538`: the liquid-surface / retype tidy sweep.
     let mut num39 = num15 + rng.range(0, 5);
     while num39 < num16 {
         let mut num40 = num18;
@@ -869,7 +871,7 @@ pub(crate) fn skyblock_island(
         }
         num39 += rng.range(num41, (num41 as f64 * 1.5) as i32);
     }
-    // `:23277-23381`: the shimmer pool (style 1 only).
+    // `:23539-23643`: the shimmer pool (style 1 only).
     if island_style == 1 {
         num = rng.range(40, 51) as f64;
         num12 = num;
@@ -954,7 +956,7 @@ pub(crate) fn skyblock_island(
             }
         }
     }
-    // `:23382-23407`: the wall backing (the 3×3 all-active-or-num10 test).
+    // `:23644-23669`: the wall backing (the 3×3 all-active-or-num10 test).
     for x in num15 - 20..=num16 + 20 {
         for y in num17 - 20..=num18 + 20 {
             if !in_world(world, x, y, 5) {

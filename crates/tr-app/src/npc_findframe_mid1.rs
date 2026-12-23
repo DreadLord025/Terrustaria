@@ -890,10 +890,13 @@ pub(crate) struct TownPoseFx {
 
 /// Audit 4 c12273-c12278/c12280 — the live side-effect pass of the humanoid
 /// town pose chain ([`humanoid_town_pose_full`]). The machine itself stays
-/// pure; this reads its post-tick state and emits the C# effects. The
-/// `NewBubbleNPC` arms (`:69917`, `:69933`, `:70182`, `:70186`) depend on
-/// `EmoteBubble.PickNPCEmote` (an emote-id probe over the world, not ported
-/// yet) and are left to the emote system.
+/// pure; this reads its post-tick state and emits the C# effects: the
+/// `ai[0] == 6` eight-dust burst (`:69879-69893`), the `ai[0] == 11`
+/// counter-50 dust/gore burst (`:69821-69838`), the explicit
+/// `EmoteBubble.NewBubble` arms (`:69850`, `:70078`, `:70082`), the
+/// `ai[0] == 16` partner emote picker (`:70296-70397`) and the
+/// `EmoteBubble.NewBubbleNPC` arms (`:69917`, `:69933`, `:70182`, `:70186`)
+/// through the ported `EmoteBubble.PickNPCEmote` (`emotes::pick_npc_emote`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn town_pose_fx_tail(
     npc: &crate::npc::Npc,
@@ -902,8 +905,13 @@ pub(crate) fn town_pose_fx_tail(
     rng: &mut tr_core::UnifiedRandom,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
     world: &tr_core::World,
     npcs: &[crate::npc::Npc],
+    player: &crate::player::Player,
+    scene: &tr_core::scene::SceneMetrics,
+    party_is_up: bool,
+    cloud_bg_active: f32,
 ) -> TownPoseFx {
     let mut fx = TownPoseFx::default();
     if npc.vy != 0.0 {
@@ -951,6 +959,49 @@ pub(crate) fn town_pose_fx_tail(
         }
         return fx;
     }
+    if ai0 == 11.0 && npc.frame == num60.saturating_sub(1) && counter == 50.0 {
+        // `:69821-69838`: the counter-50 dust burst (Next(4) + 3+num66
+        // type-216 dust) and the Next(30) gore 580..582 roll. Runs on every
+        // netMode (the C# draws before any `Main.netMode` gate).
+        let (cx, cy) = npc.center();
+        let dir = npc.facing as f32;
+        let num66 = rng.next_max(4);
+        let pos = glam::Vec2::new(cx - dir * 8.0 - 5.0, cy + 3.0);
+        for _ in 0..3 + num66 {
+            let idx = dust.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                pos,
+                3,
+                6,
+                216,
+                -dir,
+                1.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            let d = dust.slot_mut(idx);
+            d.velocity /= 2.0;
+            d.scale = 0.8;
+        }
+        if rng.next_max(30) == 0 {
+            let gtype = rng.next_range(580, 583);
+            let idx = gore.new_gore(
+                rng,
+                world,
+                glam::Vec2::new(cx - dir * 8.0, cy),
+                glam::Vec2::ZERO,
+                gtype,
+                1.0,
+            );
+            let g = gore.slot_mut(idx);
+            g.velocity /= 2.0;
+            g.velocity.y = g.velocity.y.abs();
+            g.velocity.x = -g.velocity.x.abs() * dir;
+        }
+    }
     if net_mode == 1 {
         return fx;
     }
@@ -973,11 +1024,71 @@ pub(crate) fn town_pose_fx_tail(
         }
         return fx;
     }
+    let probe = crate::emotes::NpcEmoteProbe {
+        world,
+        player,
+        npcs,
+        scene,
+        party_is_up,
+        cloud_bg_active,
+    };
+    if (ai0 == 7.0 || ai0 == 19.0) && !npc.kind.is_town_pet() {
+        // `:69915-69918`/`:69931-69934`: `EmoteBubble.NewBubbleNPC(this,
+        // 112/60)` (the emote is `PickNPCEmote`, `other = null`).
+        if counter == 16.0 {
+            let emote = crate::emotes::pick_npc_emote(rng, &probe, self_index, None);
+            fx.bubbles.push((emote, self_index, 112));
+        }
+        if counter == 160.0 {
+            let emote = crate::emotes::pick_npc_emote(rng, &probe, self_index, None);
+            fx.bubbles.push((emote, self_index, 60));
+        }
+        return fx;
+    }
     let can_talk = npc.kind.is_town_npc_like()
         && npc.kind.ai_style() == 7
         && !npc.kind.is_town_pet();
     if !can_talk {
         return fx;
+    }
+    if ai0 == 3.0 {
+        // `:70130`/`:70148`/`:70175`/`:70180-70187`: `num94` 70 at 216 and
+        // 100 at 320 (this anchor), `num95` 90 at 70 (the `ai[2]` partner,
+        // only when its CanTalk holds). The `flag5 = ai[0] == 3` gate.
+        let partner_f = npc.ai[2];
+        let partner_index = if partner_f >= 0.0 && partner_f < npcs.len() as f32 {
+            partner_f as usize
+        } else {
+            usize::MAX
+        };
+        let partner_other = if partner_index < npcs.len() {
+            Some(partner_index as u32)
+        } else {
+            None
+        };
+        if counter == 70.0 {
+            if let Some(pn) = npcs.get(partner_index) {
+                let partner_can_talk = pn.vy == 0.0
+                    && pn.kind.is_town_npc_like()
+                    && pn.kind.ai_style() == 7
+                    && !pn.kind.is_town_pet();
+                if partner_can_talk {
+                    let emote = crate::emotes::pick_npc_emote(
+                        rng,
+                        &probe,
+                        partner_index as u32,
+                        Some(self_index),
+                    );
+                    fx.bubbles.push((emote, partner_index as u32, 90));
+                }
+            }
+        }
+        if counter == 216.0 || counter == 320.0 {
+            let num94 = if counter == 216.0 { 70 } else { 100 };
+            let emote =
+                crate::emotes::pick_npc_emote(rng, &probe, self_index, partner_other);
+            fx.bubbles.push((emote, self_index, num94));
+        }
     }
     if ai0 == 16.0 && (counter == 40.0 || counter == 100.0 || counter == 160.0) {
         // `:70232`/`:70260`/`:70288` numbers and `:70296-70397` picker.

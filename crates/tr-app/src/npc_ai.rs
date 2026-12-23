@@ -442,9 +442,10 @@ pub(crate) fn walker_integrate(
     // I2-5 — the C# `UpdateNPC_UpdateGravity` (`NPC.cs:92134-92212`) scales
     // gravity by the depth factor (0.25..1) and carries the wet merges for
     // EVERY type; the pre-AI latch (`NPC.cs:91614`) holds the resulting pair.
-    // Audit 4 c9661 — route the default pair AND every live (pre-AI-latched)
-    // caller through the shared depth-scaled producer, so the custom-pair
-    // seam (the 426 caller's 0.1/3.0 row) no longer bypasses the factor;
+    // Audit 4 c9661 / p00284 c8456-c8458 — route the default pair AND every
+    // live (pre-AI-latched) caller through the shared depth-scaled producer;
+    // the 426 caller now passes the default `(GRAVITY, MAX_FALL)` pair too
+    // (its `0.1` row + `vy > 3` pre-clamp live in `apply_depth_gravity`);
     // only a direct call that never ran the pre-AI step keeps its explicit
     // values.
     let default_pair = gravity == crate::npc::GRAVITY && max_fall == crate::npc::MAX_FALL;

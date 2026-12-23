@@ -28,7 +28,7 @@
 //! routes through `NewDust` with a 0x0 box, `Dust.cs:57`), while the
 //! dust/gore BODIES stay skipped. The `Gore.NewGore` internal
 //! kicks DO stay тАФ `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
-//! (`Gore.cs:1327-1328`, the LEAD-REVIEW G3 standard, ANALYSIS "Gore: the
+//! (`Gore.cs:1401-1402`, the LEAD-REVIEW G3 standard, ANALYSIS "Gore: the
 //! pool"). Per style:
 //! - 31: no EXPLICIT `Main.rand` calls in the arm тАФ the dust ladder rolls
 //!   nothing; the conversion forwards the live `genRand` stream (the types
@@ -644,7 +644,7 @@ pub(crate) fn betsy_arrow_death_draws(rng: &mut dyn DropRng) {
 /// (`:72312-72318`) tails — per step a pair only; then 2 gore rows
 /// (`:72319-72326`), each 7 ranges + a pair + a double: the position
 /// `Next(100)` pair, the `Next(61, 64)` type, the `NewGore` kicks
-/// `Next(10, 31)`/`Next(-20, 21)` (`Gore.cs:1327-1328`), the reposition
+/// `Next(10, 31)`/`Next(-20, 21)` (`Gore.cs:1401-1402`), the reposition
 /// `RotatedByRandom(π)` pair + `NextDouble` radius, and the two
 /// `Next(-10, 11)` velocity kicks. The dust/gore BODIES skip.
 /// NOTE (a07-dd-03-2): this census is RETIRED from the live path — the
@@ -1087,7 +1087,7 @@ pub(crate) fn bubble_pop_kill(p: &mut Projectile, _rng: &mut dyn DropRng) {
 /// - 10× dust 31 (`:46104-46110`): alpha 0 scale 1.5, the same UnitX shape.
 /// - 2× gore 61-63 (`:46111-46118`): the spawn position `pos + (width *
 ///   Next(100) / 100f, height * Next(100) / 100f) - One * 10`, type
-///   `Next(61, 64)`; the `NewGore` kicks (`Gore.cs:1327-1328`); the
+///   `Next(61, 64)`; the `NewGore` kicks (`Gore.cs:1401-1402`); the
 ///   reposition spin + radius; velocity ×0.3 then the two `Next(-10, 11) *
 ///   0.05f` kicks.
 /// The `shader` post-arms are the dye layer's (dropped fields). The C#
@@ -1268,7 +1268,7 @@ pub(crate) fn solar_flare_blast_draws(rng: &mut dyn DropRng) {
     // 2× gore: the position pair, the type, the RotatedByRandom +
     // NextDouble reposition and the two velocity kicks (`:46111-46118`).
     // The `NewGore` internal kicks (`Next(10, 31)`/`Next(-20, 21)`,
-    // `Gore.cs:1327-1328`) are NOT call-site draws — they ride the pool.
+    // `Gore.cs:1401-1402`) are NOT call-site draws — they ride the pool.
     for _ in 0..2 {
         let _ = rng.next_range(0, 100);
         let _ = rng.next_range(0, 100);
@@ -1287,7 +1287,7 @@ pub(crate) fn solar_flare_blast_draws(rng: &mut dyn DropRng) {
 /// via [`new_dust_draws_typed`]; the dust/gore bodies are skipped. Per
 /// state (the gore rows are 7 range draws each: the position `Next(100)`
 /// pair, the `Next(61, 64)` type, the `NewGore` kicks `Next(10, 31)` /
-/// `Next(-20, 21)` — `Gore.cs:1327-1328` — and the two `Next(-10, 11)`
+/// `Next(-20, 21)` — `Gore.cs:1401-1402` — and the two `Next(-10, 11)`
 /// velocity kicks):
 /// - 0 (`:54052-54071`): 4 dust-31 + 20×2 dust-130 internals, then 1 gore.
 /// - 1 (`:54078-54103`): one DISCARDED `NextFloat` (`:54078`), the 0.0125
@@ -1926,7 +1926,7 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
 // EXPLICIT `Main.rand` call-site draw stays in C# order (gates included,
 // with the C#'s `&&` short-circuits); the `Dust.NewDust*` bodies + their
 // internal rolls go with the dust layer; the `Gore.NewGore` kicks
-// `Next(10, 31)` / `Next(-20, 21)` stay (`Gore.cs:1327-1328`).
+// `Next(10, 31)` / `Next(-20, 21)` stay (`Gore.cs:1401-1402`).
 //
 // CODE-ONLY MODE (W4-d16): the witness tests are WRITTEN NOT RUN.
 
@@ -1996,7 +1996,7 @@ pub(crate) fn ai_super_star(
     if on_screen && rng.next_range(0, 6) == 0 {
         // `Utils.SelectRandom(Main.rand, 16, 17, 17, 17)` тАФ one `Next(4)`
         // (`Utils.cs:2459-2462`); the gore body is skipped, the NewGore
-        // kicks stay (`Gore.cs:1327-1328`).
+        // kicks stay (`Gore.cs:1401-1402`).
         let _ = rng.next_range(0, 4);
         let _ = rng.next_range(10, 31);
         let _ = rng.next_range(-20, 21);

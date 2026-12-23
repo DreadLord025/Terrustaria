@@ -4749,8 +4749,9 @@ mod tests {
 
     #[test]
     fn test_DW_3_4_winner_priority_tie_activation_order() {
-        // `EndCapture`'s last-visible-wins over the (priority, insertion)-sorted
-        // list (`FilterManager.cs:71-80,154-180`).
+        // `EndCapture` applies every visible filter in list order and its
+        // final pick (`winner()`) is the last visible entry over the
+        // (priority, insertion)-sorted list (`FilterManager.cs:71-80,154-180`).
         let mut board = FilterBoard::new();
         // Blood moon first, graveyard the same frame later (ApplyVisuals order:
         // `:92` then `:100`) — both Medium, the later activation wins.
@@ -4776,7 +4777,8 @@ mod tests {
         assert_eq!(board.winner(), Some(FilterId::Sandstorm));
 
         // During fade-out a filter stays visible and keeps its list position:
-        // deactivating the storm hands the pass back to the graveyard.
+        // deactivating the storm drops through to BloodMoon, the last visible
+        // entry in list order (`EndCapture` applies all visible filters).
         board.manage(FilterId::Sandstorm, false, false);
         assert_eq!(board.winner(), Some(FilterId::Sandstorm), "still fading");
         board.update(1.0);
@@ -4833,7 +4835,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_4_skip_transitions_snap() {
-        // `ManageSpecialBiomeVisuals`'s instant tail (`SceneState.cs:355-365`).
+        // `ManageSpecialBiomeVisuals`'s instant tail (`SceneState.cs:401-411`).
         let mut board = FilterBoard::new();
         board.manage(FilterId::Graveyard, true, true);
         assert_eq!(board.state_opacity(FilterId::Graveyard), 1.0);
@@ -5003,7 +5005,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_3_sandstorm_params() {
-        // `SceneState.cs:138-140`.
+        // `SceneState.cs:177-182`.
         let (intensity, opacity) = sandstorm_foreground_params(0.8, 1.0);
         assert!((intensity - 0.4 * 0.8).abs() < 1e-6);
         let saturate = (0.8f32 * 1.5).min(1.0);
@@ -5026,7 +5028,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_3_blizzard_params() {
-        // `SceneState.cs:175-181` with the deerclops term 0.
+        // `SceneState.cs:221-227` with the deerclops term 0.
         let (intensity, fg, bg) = blizzard_foreground_params(0.5, 1.0, 0.0);
         assert!((intensity - (1.0 * 0.4 * 1.0 * 0.9 + 0.1)).abs() < 1e-6);
         assert!((fg - 1.0).abs() < 1e-6);
@@ -5040,6 +5042,16 @@ mod tests {
         let (_, fg, bg) = blizzard_foreground_params(0.5, 0.0, 0.0);
         assert_eq!(fg, 0.0);
         assert_eq!(bg, 1.0);
+        // Deerclops proximity (`SceneState.cs:223-224`): the smoothed effect
+        // Lerps both terms toward half (0.5 → 0.75/0.25, 1.0 → 0.5/0.5).
+        let (intensity, fg, bg) = blizzard_foreground_params(0.5, 1.0, 0.5);
+        assert!((intensity - (0.46 * 0.75)).abs() < 1e-6);
+        assert!((fg - 0.75).abs() < 1e-6);
+        assert!((bg - 0.25).abs() < 1e-6);
+        let (intensity, fg, bg) = blizzard_foreground_params(0.5, 1.0, 1.0);
+        assert!((intensity - (0.46 * 0.5)).abs() < 1e-6);
+        assert!((fg - 0.5).abs() < 1e-6);
+        assert!((bg - 0.5).abs() < 1e-6);
     }
 
     #[test]
@@ -5055,8 +5067,9 @@ mod tests {
 
     #[test]
     fn noir_image_offset_is_deterministic_per_tenth_second() {
-        // `SceneState.cs:149`: the seed is (int)(GlobalTime * 10) — stable
-        // within a tenth of a second, changing across tenths.
+        // `SceneState.cs:149-151`: the seed is (int)(GlobalTimeWrappedHourly * 10)
+        // and the offset is two .NET Framework `System.Random.NextDouble()`
+        // draws cast to f32 — stable within a tenth, changing across tenths.
         let a = noir_image_offset(1.234);
         let b = noir_image_offset(1.239);
         assert_eq!(a, b);
@@ -5064,6 +5077,17 @@ mod tests {
         assert_ne!(a, c);
         // Repeats exactly (determinism).
         assert_eq!(a, noir_image_offset(1.234));
+        // Reference (x, y) from .NET Framework System.Random for seeds
+        // 12 (1.25 -> 12), 13 (1.375 -> 13) and 1235 (123.5 -> 1235).
+        for (t, want) in [
+            (1.25f32, [0.99534702f32, 0.33834878]),
+            (1.375f32, [0.51777238, 0.63176739]),
+            (123.5f32, [0.92150629, 0.18931809]),
+        ] {
+            let got = noir_image_offset(t);
+            assert!((got[0] - want[0]).abs() < 1e-6, "x at {t}: {got:?}");
+            assert!((got[1] - want[1]).abs() < 1e-6, "y at {t}: {got:?}");
+        }
     }
 
     // --- Distortion filters (phase 4) ---
@@ -5075,7 +5099,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_3_water_intensity_world_centre_and_edge() {
-        // `SceneState.cs:128-129`: mid-world the edge term is -0.25 (clamp = 1),
+        // `SceneState.cs:159-173`: mid-world the edge term is -0.25 (clamp = 1),
         // at the world edge it is +0.25 (clamp = 0).
         assert!((water_i(2100, 300, 0.0, 0.0) - 0.75).abs() < 1e-6);
         assert!((water_i(100, 300, 0.0, 0.0) - 1.25).abs() < 1e-6);
@@ -5111,11 +5135,11 @@ mod tests {
 
     #[test]
     fn test_DW_4_3_water_distortion_gate_and_progress_clock() {
-        // `SceneState.cs:105`: WaveQuality > 0.
+        // `SceneState.cs:129`: WaveQuality > 0.
         assert!(!water_distortion_active(0));
         assert!(water_distortion_active(1));
         assert!(water_distortion_active(3));
-        // `WaterShaderData.cs:126-127`.
+        // `WaterShaderData.cs:121-122`.
         let mut shader = WaterShader::new();
         assert_eq!((shader.progress, shader.intensity), (0.0, 1.0));
         shader.update(1.0);
@@ -5130,7 +5154,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_1_heat_zone_flags_and_activation() {
-        // `SceneState.cs:79-80`: flag2 = Y > maxTilesY - 320; flag3 = above the
+        // `SceneState.cs:103-104`: flag2 = Y > maxTilesY - 320; flag3 = above the
         // surface desert without rain/sandstorm.
         assert_eq!(
             heat_zone_flags(881, 1200, 300.0, false, false, false),
@@ -5236,12 +5260,12 @@ mod tests {
         board.set_hidden(FilterId::BloodMoon, true);
         assert_eq!(board.winner(), None);
     }
-    // --- biome zones for the ambience gates (SceneMetrics.cs:671-691) ---
+    // --- biome zones for the ambience gates (SceneMetrics.cs:678-698) ---
 
     #[test]
     fn corruption_crimson_hallow_jungle_thresholds_bound_their_zones() {
         // Thresholds: corruption/crimson 300, hallow 125, jungle 140
-        // (`SceneMetrics.cs:922-929`).
+        // (`SceneMetrics.cs:26,34,38`).
         let cases: [(u16, u16, i32, &str); 4] = [
             (23, 0, 300, "corrupt"),  // ebonstone
             (199, 0, 300, "crimson"), // crimstone
@@ -5280,7 +5304,7 @@ mod tests {
     #[test]
     fn jungle_needs_the_overworld_and_sunflowers_suppress_evil() {
         // `ZoneJungle = EnoughTilesForJungle && !ZoneUnderworldHeight`
-        // (`SceneMetrics.cs:674`): the same count in the underworld is not a
+        // (`SceneMetrics.cs:681`): the same count in the underworld is not a
         // jungle (UnderworldLayer = maxTilesY - 200 -> 1000 here).
         let mut m = metrics_with_counts(&[(60, 140)]);
         m.tile_center = (100, 1001);
@@ -5288,7 +5312,7 @@ mod tests {
         m.calculate_zones(300.0, 1000, 135.0, 4200, 400, false, false);
         assert!(!m.zone_jungle);
 
-        // Sunflowers count as -10 evil tiles each (`SceneMetrics.cs:575,613`),
+        // Sunflowers count as -10 evil tiles each (`SceneMetrics.cs:588,613`),
         // so 31 sunflowers cancel 300 ebonstone... 31 * -10 = -310: exactly
         // one tile short stays short, one more cancels the zone entirely.
         let mut m = metrics_with_counts(&[(23, 300), (27, 31)]);
@@ -5301,7 +5325,7 @@ mod tests {
 
     #[test]
     fn holy_and_evil_cancel_each_other_before_the_thresholds() {
-        // The cross-subtraction (`SceneMetrics.cs:645-653`): holy loses to both
+        // The cross-subtraction (`SceneMetrics.cs:648-652`): holy loses to both
         // evil and blood, evil/blood each lose to the *pre-subtraction* holy.
         // 200 holy + 250 evil: holy -> 0, evil -> 50 (< 300: no zone).
         let mut m = metrics_with_counts(&[(109, 200), (23, 250)]);
@@ -5316,7 +5340,7 @@ mod tests {
 
     #[test]
     fn zone_beach_follows_ocean_depths() {
-        // `ZoneBeach = WorldGen.oceanDepths(TileCenter)` (`SceneMetrics.cs:691`):
+        // `ZoneBeach = WorldGen.oceanDepths(TileCenter)` (`SceneMetrics.cs:698`):
         // inside the 380-tile edge bands above oceanLevel, else false.
         let mut m = SceneMetrics::new();
         m.tile_center = (100, 50); // x < 380, y <= oceanLevel
@@ -5331,7 +5355,7 @@ mod tests {
         assert!(!m.zone_beach);
     }
 
-    /// `SceneState.UpdateShimmer` (`SceneState.cs:283-309`): the zone ramps
+    /// `SceneState.UpdateShimmer` (`SceneState.cs:329-355`): the zone ramps
     /// the alpha at 0.025/tick, the darken follows past 0.5; losing the zone
     /// decays the darken first, then (after the 4-tick delay) the alpha.
     #[test]
@@ -5381,7 +5405,7 @@ mod tests {
         );
     }
 
-    /// The zone needs the depth window (`SceneMetrics.cs:704`): the count
+    /// The zone needs the depth window (`SceneMetrics.cs:711`): the count
     /// alone is not enough above `worldSurface + 84`.
     #[test]
     fn shimmer_zone_needs_the_depth_window() {
@@ -5395,7 +5419,7 @@ mod tests {
         assert!(m.zone_shimmer, "in the window");
     }
 
-    /// W4-e19 aether arm — the monolith terms (`SceneState.cs:285-289`):
+    /// W4-e19 aether arm — the monolith terms (`SceneState.cs:331-335`):
     /// state 1 (the placed Shimmer Monolith's ON row, tile 658 frameY/54)
     /// ramps the alpha WITHOUT the zone; state 2 (the OFF toggle) suppresses
     /// every term, even inside the zone.
@@ -5408,7 +5432,7 @@ mod tests {
             st.update(&m);
         }
         assert!(st.shimmer_alpha >= 0.99, "state 1 ramps: {}", st.shimmer_alpha);
-        // State 2 wins over the zone (`:286-289`).
+        // State 2 wins over the zone (`:332-335`).
         m.zone_shimmer = true;
         m.underground_for_shimmering = true;
         m.shimmer_monolith_state = 2;
@@ -5770,7 +5794,7 @@ mod s1_e_16_screen_effect_tests {
         assert!(st.moonlord_light_sources.is_empty());
     }
 
-    /// `DangerousDungeonCurse.cs:5-27`: the zone ladder is checked in order.
+    /// `DangerousDungeonCurse.cs:7-30`: the zone ladder is checked in order.
     #[test]
     fn the_curse_tier_ladder_follows_the_zone_order() {
         assert_eq!(curse_progress_needed(true, true, true, true, true), curse_tiers::TEMPLE);

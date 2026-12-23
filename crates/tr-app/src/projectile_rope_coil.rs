@@ -36,9 +36,11 @@
 //!   `projectile.rs::ai_rope_coil`, NOT [`coil_step`]. [`coil_step`] is the
 //!   g82 witness twin (tests only), kept in lockstep with it; its
 //!   `kill_tile` call uses a throwaway RNG and its returned `TileKill`
-//!   records are DISCARDED (the cascade runs, the per-cell drops stay
-//!   unspawned, recorded in ANALYSIS) while the live twin threads the
-//!   pass RNG.
+//!   records are handed back to the caller. The live twin threads the pass
+//!   RNG and parks each cut's `TileKill` on `wants_cut_kill_drops`, which
+//!   the pool forwards to `pending_cut_kills` for the world sim's
+//!   `resolve_projectile_cut_kills` (the C# `KillTile` drops,
+//!   `Projectile.cs:27598`).
 //! * [`coil_chain_segments`] + [`draw_coil_chain`] — `Projectile::draw_with_hand`
 //!   (`projectile.rs`), ahead of the sprite emit, gated on [`is_coil`]
 //!   (the c6 pumpking-chain precedent — the C# chain arms run before the

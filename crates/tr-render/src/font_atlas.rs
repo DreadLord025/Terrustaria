@@ -51,7 +51,9 @@ impl FontPageData {
 #[derive(Clone, Copy, Debug)]
 pub struct PageRect {
     /// 1-based instance layer (0 is reserved for the main atlas); the shader
-    /// subtracts 1 before indexing the array.
+    /// subtracts 1 before indexing the array. In [`FontAtlas::rects`] a 0 is
+    /// the skipped-page sentinel: the page has no array layer and consumers
+    /// must not draw its glyphs (`uv` stays `[0.0; 4]`).
     pub layer: u32,
     /// Normalized uv rect inside the layer.
     pub uv: [f32; 4],
@@ -89,26 +91,40 @@ impl Layer {
     /// still pack on block boundaries (`font.rs:129` accepts 8..=4096).
     fn place(&mut self, page: &FontPageData) -> Option<PageRect> {
         let (bw, bh) = page.bc2_grid()?;
-        // A page wider than a whole layer can never fit at any block origin,
-        // and a layer always starts one guard block below its top edge.
+        // A page larger than a whole layer can never fit at any block origin.
         if bw > BLOCKS || bh > BLOCKS {
             return None;
         }
-        if self.x_blocks + bw + 1 > BLOCKS {
-            self.x_blocks = 1;
-            self.y_blocks += self.row_height_blocks + 1;
-            self.row_height_blocks = 0;
+        // Work on a candidate shelf cursor and commit it only once the page is
+        // actually placed: a page rejected by the height check must leave the
+        // layer's cursor (and the free width of its current row) untouched.
+        let (mut x, mut y, mut row_height) =
+            (self.x_blocks, self.y_blocks, self.row_height_blocks);
+        let fresh = x == 1 && y == 1 && row_height == 0;
+        if x + bw + 1 > BLOCKS {
+            x = 1;
+            y += row_height + 1;
+            row_height = 0;
             // A full-width page leaves no room for the trailing guard on a
             // fresh row, so pin it to the row origin to keep the copy inside
             // the stride (`bw == BLOCKS` would otherwise write past the row).
             if bw + 1 > BLOCKS {
-                self.x_blocks = 0;
+                x = 0;
             }
         }
-        if self.y_blocks + bh + 1 > BLOCKS {
+        // Mirror the full-width pin for height: a page as tall as the whole
+        // layer has no room for the top/bottom guard blocks, so it is pinned
+        // to the layer origin and fits only on a fresh layer (y = 0 there is
+        // addressable and nothing sits above it).
+        if bh == BLOCKS {
+            if !fresh {
+                return None;
+            }
+            y = 0;
+        }
+        if y + bh + u32::from(bh < BLOCKS) > BLOCKS {
             return None;
         }
-        let (x, y) = (self.x_blocks, self.y_blocks);
         let stride = (BLOCKS * 16) as usize;
         let src_stride = (bw * 16) as usize;
         for row in 0..bh as usize {
@@ -116,8 +132,9 @@ impl Layer {
             let dst = (y as usize + row) * stride + x as usize * 16;
             self.data[dst..dst + src_stride].copy_from_slice(&page.blocks[src..src + src_stride]);
         }
-        self.x_blocks += bw + 1;
-        self.row_height_blocks = self.row_height_blocks.max(bh);
+        self.x_blocks = x + bw + 1;
+        self.y_blocks = y;
+        self.row_height_blocks = row_height.max(bh);
         Some(PageRect {
             layer: 0,
             uv: [
@@ -157,10 +174,10 @@ pub struct FontAtlas {
 impl FontAtlas {
     /// Shelf-packs `pages` (tallest first) into `LAYER_SIZE` layers. A page
     /// whose `blocks` is not a complete BC2 surface for its dimensions (or
-    /// one larger than a layer) is skipped: it keeps the zeroed placeholder
-    /// rect (uv at the transparent guard block) instead of panicking or
-    /// copying a mismatched layout. [`FontAtlas::try_build`] reports such a
-    /// page as an error instead.
+    /// one larger than a layer) is skipped: it keeps the layer-0 placeholder
+    /// rect (`layer: 0`, `uv: [0.0; 4]` — no array layer, so callers skip
+    /// its glyphs) instead of panicking or copying a mismatched layout.
+    /// [`FontAtlas::try_build`] reports such a page as an error instead.
     pub fn build(pages: Vec<FontPageData>) -> Self {
         // `strict = false` skips invalid pages, so this never yields `Err`.
         Self::pack(pages, false).unwrap_or_else(|_| FontAtlas {
@@ -363,5 +380,46 @@ mod tests {
             assert_eq!(atlas.rects[0].uv, [0.0; 4], "case {i}: zeroed placeholder");
             assert_eq!(atlas.rects[0].layer, 0, "case {i}: no layer assigned");
         }
+    }
+
+    /// A page as tall as a whole layer (8192 px = 2048 blocks) is pinned to
+    /// its layer origin and packs instead of being rejected (c32174); a second
+    /// one cannot share that layer and starts the next.
+    #[test]
+    fn packs_a_full_layer_height_page() {
+        let page = |fill: u8| FontPageData {
+            width: 64,
+            height: 8192,
+            blocks: vec![fill; 16 * 2048 * 16],
+        };
+        let atlas = FontAtlas::try_build(vec![page(3), page(4)])
+            .expect("two full-height layers");
+        assert_eq!(atlas.layers.len(), 2);
+        assert_eq!((atlas.rects[0].layer, atlas.rects[1].layer), (1, 2));
+        let uv = atlas.rects[0].uv;
+        assert_eq!((uv[1], uv[3]), (0.0, 1.0), "pinned to the origin, full height");
+        assert_eq!(uv[0], 4.0 / LAYER_SIZE as f32, "top guard kept on x");
+    }
+
+    /// A page rejected by the height check leaves the shelf cursor intact:
+    /// the row it would have closed still takes the next small page
+    /// (c32175/c32176).
+    #[test]
+    fn rejected_height_leaves_the_shelf_cursor_intact() {
+        let page = |width: u32, height: u32| FontPageData {
+            width,
+            height,
+            blocks: vec![0u8; (width.div_ceil(4) * height.div_ceil(4) * 16) as usize],
+        };
+        let mut layer = Layer::new();
+        // 64x8128 (16x2032 blocks) fills the first row's height.
+        assert!(layer.place(&page(64, 8128)).is_some());
+        // 8180x56 (2045x14 blocks) wraps to the next row (y = 2034) and then
+        // overflows the layer: refused without moving the cursor.
+        assert!(layer.place(&page(8180, 56)).is_none());
+        assert_eq!((layer.x_blocks, layer.y_blocks), (18, 1), "cursor untouched");
+        let r = layer.place(&page(32, 32)).expect("fits the old row");
+        assert_eq!(r.uv[0], 72.0 / LAYER_SIZE as f32, "x = 18 blocks");
+        assert_eq!(r.uv[1], 4.0 / LAYER_SIZE as f32, "y = 1 block");
     }
 }

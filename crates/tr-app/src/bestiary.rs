@@ -2061,13 +2061,13 @@ mod tests {
     fn the_frost_trio_credit_ids_follow_the_vanilla_npc_names() {
         // `ContentSamples.cs:854-857`: the bestiary credit id is
         // `NPCID.Search.GetName(netID)` — net 144 is `MisterStabby` and
-        // net 145 is `SnowBalla` (`NPCID.cs:11359`/`:11361`), whatever
-        // the port's kind names call them.
-        let stabby = entry_for_npc(NpcKind::SnowBalla, SlimeVariant::Blue);
+        // net 145 is `SnowBalla` (`NPCID.cs:11359`/`:11361`); the port's
+        // kind names now match.
+        let stabby = entry_for_npc(NpcKind::MisterStabby, SlimeVariant::Blue);
         assert_eq!(stabby.net_id, 144);
         assert_eq!(stabby.credit_id, "MisterStabby");
         assert_eq!(stabby.name, "Mister Stabby");
-        let balla = entry_for_npc(NpcKind::MysterySnowman, SlimeVariant::Blue);
+        let balla = entry_for_npc(NpcKind::SnowBalla, SlimeVariant::Blue);
         assert_eq!(balla.net_id, 145);
         assert_eq!(balla.credit_id, "SnowBalla");
         assert_eq!(balla.name, "Snow Balla");

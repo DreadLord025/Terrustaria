@@ -1329,7 +1329,7 @@ mod tests {
             let _ = mirror.next_range(-20, 21);
         }
         for _ in 0..3 {
-            // Gore.NewGore: the two velocity kicks (Gore.cs:1327-1328).
+            // Gore.NewGore: the two velocity kicks (Gore.cs:1401-1402).
             let _ = mirror.next_range(10, 31);
             let _ = mirror.next_range(-20, 21);
         }

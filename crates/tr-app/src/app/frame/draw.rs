@@ -3941,6 +3941,20 @@ impl App {
                         // (`Main.cs:54282`, a17-bg-02-1/-08-1).
                         if player.as_ref().is_some_and(|p| p.blind) { 1.0 } else { 1.2 },
                     );
+                    // `Main.cs:54305`/`:54312`: the drawToScreen arm's
+                    // `DrawBackground` (`:63914`, run inside this sky pass)
+                    // leaves `Lighting.GlobalBrightness = 1.2 - 0.2*value`
+                    // for the rest of the frame — `DoDraw_WallsTilesNPCs`
+                    // (`:63934`) draws tiles/walls/entities with it. The
+                    // default target path's `LightTiles` (`:63850` ->
+                    // `Lighting.cs:109-116`) resets it to 1.2/1.0 before the
+                    // tiles, so only this arm takes the post-pass ramp (the
+                    // legacy modes rebuild the frame key every frame anyway,
+                    // so the pre-bg key above cannot serve a stale range).
+                    if draw_to_screen {
+                        style.brightness =
+                            crate::render::bg::post_bg_global_brightness();
+                    }
                     // `Main.cs:64698-64699`: `DrawSunAndMoon` decays the sun
                     // and moon drag offsets by *0.999 once per draw frame,
                     // after the body + hit rect have read them (`:64659`,
@@ -6822,6 +6836,10 @@ impl App {
                                 edit_sign: true,
                                 ..Default::default()
                             };
+                            // `Main.imePanelAnchor` (`NPCChatPanel.cs:253`): the
+                            // sign editor's IME panel target, handed to the
+                            // window layer (`app/loop.rs` `sync_chat_ime`).
+                            let mut sign_ime_anchor_out: Option<(f32, f32)> = None;
                             ui::npc_chat::draw_panel(
                                 renderer,
                                 lookups,
@@ -6855,8 +6873,10 @@ impl App {
                                 ui_mouse,
                                 &mut self.sign_text_blinker,
                                 &sign_ctx,
-                                "",
+                                &self.chat.ime_composition,
+                                &mut sign_ime_anchor_out,
                             );
+                            self.sign_ime_anchor = sign_ime_anchor_out;
                         }
                         // `ChestUI.DrawName` (`ChestUI.cs:102-180`): the
                         // chest-rename editor's live name line. The in-game
@@ -7529,6 +7549,10 @@ impl App {
                         // dialog draw: `draw_hud` raises this flag when the
                         // dialog gate passes but `CanHoldConversation` fails.
                         let mut close_chat_text = false;
+                        // `NPCChatPanel.cs:253` — the sign editor's
+                        // `SetIMEPanelAnchor(vector2 + (0, 54), 0)` target,
+                        // recorded by `draw_hud`'s `npc_chat::draw_panel` call.
+                        let mut sign_ime_anchor: Option<(f32, f32)> = None;
                         // `Main.SmartCursorIsUsed` (`Main.cs:2889`, `:46478-46480`):
                         // the smart-select cursor and its `Cursors[12]` ring.
                         let smart_cursor =
@@ -7837,6 +7861,7 @@ impl App {
                             matches!(front.as_ref(), Some(crate::app::flow::FrontScreen::Keyboard(s)) if s.tail == crate::app::flow::KeyboardTail::SignEdit),
                             chest_editing,
                             &mut self.sign_text_blinker,
+                            &mut sign_ime_anchor,
                             // `Main.signBubble`/`signX`/`signY` — the
                             // placed-sign bubble anchor (W4-f22).
                             self.sign_bubble.then_some((self.sign_x, self.sign_y)),
@@ -8044,6 +8069,7 @@ impl App {
                             // the chat `[g:N]` glyph row (-1 auto).
                             settings.glyph_style,
                         );
+                        self.sign_ime_anchor = sign_ime_anchor;
                         // c22830 — `NPCChatPanel.Close` (`NPCChatPanel.cs:54-57`,
                         // `:267-276`): the draw's `CanHoldConversation` false arm
                         // cleared `Main.npcChatText` and reset `_lastHovered`.
@@ -8090,6 +8116,19 @@ impl App {
                                 11 => "Menu_Close",
                                 _ => "Menu_Tick", // 12
                             });
+                        }
+                        // `Main.cs:52035-52036` (menuMode 888
+                        // `ManageControlsMenu`, AUDIT 4 c6732): the
+                        // `UIManageControls` panel opened by the Controls
+                        // "Keybindings" row draws over the live menu page.
+                        if self.ingame_options.open && self.ingame_options.controls_open {
+                            ui::manage_controls::draw_screen(
+                                renderer,
+                                lookups,
+                                &self.ingame_options.controls,
+                                ui_screen,
+                                ui_mouse,
+                            );
                         }
                         // `Main.DrawMenu`'s cursor tail (`Main.cs:53273`): the
                         // game draws its own cursor on the menu screens too
@@ -8364,11 +8403,23 @@ impl App {
                                         &ui::tooltip_lines2::TooltipWorld::STOCK,
                                     ),
                                 );
-                            } else if let Some(i) = ui::world_hover::hovered_npc_with_lookups(
-                                &npcs[..],
+                            } else if let Some(rp) = ui::world_hover::hovered_remote_player(
+                                remote_players,
                                 mouse_world,
-                                lookups,
                             ) {
+                                // `Main.cs:44048-44071`: the stealthed remote
+                                // player's `name: life/lifeMax2` (+ PvP flag)
+                                // in the difficulty colour.
+                                fancy_mouse_text =
+                                    Some(ui::world_hover::remote_player_hover_text(rp));
+                            } else if let Some(i) =
+                                ui::world_hover::hovered_npc_with_lookups_and_hunter(
+                                    &npcs[..],
+                                    mouse_world,
+                                    lookups,
+                                    player.as_ref().is_some_and(|p| p.detect_creature),
+                                )
+                            {
                                 fancy_mouse_text =
                                     Some((ui::world_hover::npc_hover_text(&npcs[..], i), [1.0; 4]));
                             }

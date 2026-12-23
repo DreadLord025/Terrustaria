@@ -1785,23 +1785,23 @@ pub const ARMOR_NECK_COUNT: i32 = 15;
 /// kept as a witness: the two must agree until `player.rs` reads the generated
 /// field instead of `item_neck_slot` — the `ARMOR_NECK` convention.
 /// `(item_id, neckSlot, Item.cs line)`:
-/// * 554 Cross Necklace → 2 (`:7992`) — the dodge family's parry item;
-/// * 862 Star Veil → 5 (`:11476`);
-/// * 1158 Pygmy Necklace → 4 (`:14256`);
-/// * 1290 Panic Necklace → 3 (`:15955`);
-/// * 1303 Jellyfish Necklace → 1 (`:16111`);
-/// * 1578 Sweetheart Necklace → 6 (`:18924`);
-/// * 3212 Shark Tooth Necklace → 7 (`:28976`);
-/// * 3224 Worm Scarf → 8 (`:29756`, expert);
-/// * 3809 Apprentice Scarf → 9 (`:33719`);
-/// * 4007 Stinger Necklace → 10 (`:35559`);
-/// * 4038 Molten Charm → 12 (`:35570`);
-/// * 5107 Magiluminescence → 11 (`:40917`);
-/// * 6180 Seraph Necklace → 14 (`:47603`);
-/// * 6187 Crossed Heart Necklace → 13 (`:47640`).
-/// The default is −1 (`Item.cs:227`); the `SetDefaults` epilogue reset
-/// (`:49041`) only re-defaults air items. `ArmorIDs.Neck.Sets.IsAScarf`
-/// = {8, 9} (`ArmorIDs.cs:2289`) — the two scarves, no draw consumer
+/// * 554 Cross Necklace → 2 (`:6891`) — the dodge family's parry item;
+/// * 862 Star Veil → 5 (`:9795`);
+/// * 1158 Pygmy Necklace → 4 (`:11985`);
+/// * 1290 Panic Necklace → 3 (`:13420`);
+/// * 1303 Jellyfish Necklace → 1 (`:13550`);
+/// * 1578 Sweetheart Necklace → 6 (`:15913`);
+/// * 3212 Shark Tooth Necklace → 7 (`:24429`);
+/// * 3224 Worm Scarf → 8 (`:25129`, expert);
+/// * 3809 Apprentice Scarf → 9 (`:28553`);
+/// * 4007 Stinger Necklace → 10 (`:30139`);
+/// * 4038 Molten Charm → 12 (`:30150`);
+/// * 5107 Magiluminescence → 11 (`:34625`);
+/// * 6180 Seraph Necklace → 14 (`:39845`);
+/// * 6187 Crossed Heart Necklace → 13 (`:39882`).
+/// The default is −1 (`Item.cs:224`); the `SetDefaults` epilogue reset
+/// (`:41231-41232`) only re-defaults air items. `ArmorIDs.Neck.Sets.IsAScarf`
+/// = {8, 9} (`ArmorIDs.cs:2140`) — the two scarves, no draw consumer
 /// beyond the shared layer.
 pub const ITEM_NECK_SLOT: &[(u16, i32)] = &[
     (554, 2),
@@ -1821,8 +1821,8 @@ pub const ITEM_NECK_SLOT: &[(u16, i32)] = &[
 ];
 
 /// `Item.neckSlot` for an item kind — −1 when the item has no neck
-/// visual (the `Item.cs:227` default). The `UpdateVisibleAccessory`
-/// arm (`Player.cs:36927-36930`) reads it.
+/// visual (the `Item.cs:224` default). The `UpdateVisibleAccessory`
+/// arm (`Player.cs:37267-37270`) reads it.
 pub fn item_neck_slot(kind: u16) -> i32 {
     ITEM_NECK_SLOT
         .iter()
@@ -1860,9 +1860,9 @@ pub fn item_draw_unsafe_indicator(kind: u16) -> bool {
     ITEM_DRAW_UNSAFE_INDICATOR.contains(&kind)
 }
 
-/// `Item.faceSlot` assignments (`Item.cs:3765..:44234`) — the eighteen
+/// `Item.faceSlot` assignments (`Item.cs:3382..37378`) — the eighteen
 /// accessory face slots the port derives `Player.face`/`Player.faceHead`
-/// from. The C# default is −1 (`Item.cs:227`).
+/// from. The C# default is −1 (`Item.cs:226`).
 ///
 /// * 223 NaturesGift → 1, 208 JungleRose → 8, 193 ObsidianSkull → 12,
 /// * 394 DivingGear → 4, 888 Blindfold → 5, 1323 ObsidianRose → 6,
@@ -1900,37 +1900,37 @@ pub fn item_face_slot(kind: u16) -> i32 {
         .map_or(-1, |&(_, s)| s)
 }
 
-/// `ArmorIDs.Face.Sets.PreventHairDraw` (`ArmorIDs.cs:2354`):
+/// `ArmorIDs.Face.Sets.PreventHairDraw` (`ArmorIDs.cs:2180`):
 /// `CreateBoolSet(false, 2, 3, 4, 19)`. A worn face item in one of these
-/// slots hides the hair (`GetHairSettings` `Player.cs:16905-16908`).
+/// slots hides the hair (`GetHairSettings` `Player.cs:17007-17009`).
 pub const FACE_PREVENT_HAIR_DRAW: [i32; 4] = [2, 3, 4, 19];
 
 /// `ArmorIDs.Face.Sets.OverrideHelmet` (`ArmorIDs.cs:2182`):
 /// `CreateBoolSet(false, 2, 3, 4, 19)`. `PlayerFrame`'s face block
-/// (`Player.cs:36310-36320`) drops the head armor (`head = -1`) and the
+/// (`Player.cs:36310-36321`) drops the head armor (`head = -1`) and the
 /// face-head slot when the worn face slot is one of these.
 pub const FACE_OVERRIDE_HELMET: [i32; 4] = [2, 3, 4, 19];
 
 /// `ArmorIDs.Face.Sets.DrawInFaceUnderHairLayer` (`ArmorIDs.cs:2184`):
 /// `CreateBoolSet(false, 5)`. The face slot survives the face block; every
-/// other non-override slot clears `face` (`Player.cs:36316-36319`).
+/// other non-override slot clears `face` (`Player.cs:36317-36320`).
 pub const FACE_DRAW_IN_UNDER_HAIR: [i32; 1] = [5];
 
-/// `ArmorIDs.Face.Sets.DrawInFaceHeadLayer` (`ArmorIDs.cs:2359`):
+/// `ArmorIDs.Face.Sets.DrawInFaceHeadLayer` (`ArmorIDs.cs:2190`):
 /// `CreateBoolSet(false, 12, 10, 13, 11)`. These face slots fill
-/// `Player.faceHead` instead of `Player.face` (`Player.cs:36933-36935`);
+/// `Player.faceHead` instead of `Player.face` (`Player.cs:37273-37276`);
 /// a non-zero `faceHead` hides the hair under any head armor
-/// (`GetHairSettings` `:16909-16912`).
+/// (`GetHairSettings` `:17011-17013`).
 pub const FACE_DRAW_IN_FACE_HEAD_LAYER: [i32; 4] = [10, 11, 12, 13];
 
-/// `ArmorIDs.Face.Sets.DrawInFaceMaskLayer` (`ArmorIDs.cs:2357`).
+/// `ArmorIDs.Face.Sets.DrawInFaceMaskLayer` (`ArmorIDs.cs:2186`).
 const FACE_DRAW_IN_FACE_MASK_LAYER: [i32; 1] = [22];
 
-/// `ArmorIDs.Face.Sets.DrawInFaceFlowerLayer` (`ArmorIDs.cs:2358`).
+/// `ArmorIDs.Face.Sets.DrawInFaceFlowerLayer` (`ArmorIDs.cs:2188`).
 const FACE_DRAW_IN_FACE_FLOWER_LAYER: [i32; 4] = [1, 6, 8, 9];
 
 /// The `face`/`faceHead` split of `Player.UpdateVisibleAccessory`
-/// (`Player.cs:36931-36949`): a face slot in the face-head layer fills
+/// (`Player.cs:37271-37288`): a face slot in the face-head layer fills
 /// `faceHead`; the mask and flower layers fill their own fields (not
 /// modelled); every other slot fills `face`.
 pub fn face_slot_layer(slot: i32) -> FaceSlotLayer {
@@ -1946,7 +1946,7 @@ pub fn face_slot_layer(slot: i32) -> FaceSlotLayer {
 }
 
 /// Which `Player.*face*` field an `ArmorIDs.Face` slot fills
-/// (`Player.cs:36931-36949`).
+/// (`Player.cs:37271-37288`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FaceSlotLayer {
     Face,
@@ -1955,26 +1955,26 @@ pub enum FaceSlotLayer {
     FaceFlower,
 }
 
-/// `ArmorIDs.Head.Sets.HidesHead` (`ArmorIDs.cs:37`):
+/// `ArmorIDs.Head.Sets.HidesHead` (`ArmorIDs.cs:18`):
 /// `CreateBoolSet(false, 38, 135, 269, 282, 288)`. Under one of these the
-/// face block (`PlayerDrawLayers.cs:2512`, `:2544`) is skipped entirely.
+/// face block (`DataStructures/PlayerDrawLayers.cs:2578`, `:2615`) is skipped entirely.
 pub const HIDES_HEAD: [i16; 5] = [38, 135, 269, 282, 288];
 
-/// `ArmorIDs.Head.Sets.HidesHead[head]` (`PlayerDrawLayers.cs:2512`).
+/// `ArmorIDs.Head.Sets.HidesHead[head]` (`DataStructures/PlayerDrawLayers.cs:2578`).
 pub fn hides_head(slot: i16) -> bool {
     HIDES_HEAD.contains(&slot)
 }
 
-/// `ArmorIDs.Head.Sets.UseSkinColor` (`ArmorIDs.cs:36`):
+/// `ArmorIDs.Head.Sets.UseSkinColor` (`ArmorIDs.cs:16`):
 /// `CreateBoolSet(false, 274, 277)`. These helmets tint with `colorHead`
-/// (the skin light/dye) instead of `colorArmorHead` (`:2089-2093`,
-/// `:2266-2274`).
+/// (the skin light/dye) instead of `colorArmorHead`
+/// (`DataStructures/PlayerDrawLayers.cs:2147-2151`, `:2225-2229`, `:2332-2336`).
 pub fn head_uses_skin_color(slot: i16) -> bool {
     matches!(slot, 274 | 277)
 }
 
-/// `ArmorIDs.Head.Sets.CanDrawOnVelociraptorMount` (`ArmorIDs.cs:43`).
-/// Mount 54 hides every other helmet (`PlayerDrawLayers.cs:2049-2055`).
+/// `ArmorIDs.Head.Sets.CanDrawOnVelociraptorMount` (`ArmorIDs.cs:30`).
+/// Mount 54 hides every other helmet (`DataStructures/PlayerDrawLayers.cs:2106-2111`).
 pub const CAN_DRAW_ON_VELOCIRAPTOR_MOUNT: [i16; 136] = [
     212, 241, 274, 277, 5, 278, 34, 205, 41, 42, 30, 8, 84, 79, 33, 91, 90, 99, 35, 4, 256, 257, 36,
     85, 80, 1, 112, 2, 215, 201, 202, 199, 194, 206, 262, 259, 234, 226, 238, 250, 280, 232, 225,
@@ -1990,22 +1990,22 @@ pub fn can_draw_head_on_velociraptor(slot: i16) -> bool {
     CAN_DRAW_ON_VELOCIRAPTOR_MOUNT.contains(&slot)
 }
 
-/// `ArmorIDs.Face.Sets.CanDrawOnVelociraptorMount` (`ArmorIDs.cs:2361`).
+/// `ArmorIDs.Face.Sets.CanDrawOnVelociraptorMount` (`ArmorIDs.cs:2194`).
 pub fn can_draw_face_on_velociraptor(slot: i16) -> bool {
     matches!(slot, 1 | 6 | 9 | 8 | 19 | 7 | 20 | 21 | 23)
 }
 
-/// `ArmorIDs.Body.Sets.shouldersAreAlwaysInTheBack` (`ArmorIDs.cs:715`):
-/// body 190 clears `compShoulderOverFrontArm` (`PlayerDrawSet.cs:2028-2031`).
+/// `ArmorIDs.Body.Sets.shouldersAreAlwaysInTheBack` (`ArmorIDs.cs:679`):
+/// body 190 clears `compShoulderOverFrontArm` (`DataStructures/PlayerDrawSet.cs:2034-2037`).
 pub fn shoulders_always_in_the_back(body: i16) -> bool {
     body == 190
 }
 
-/// `ShouldOverrideLegs_CheckPants` (`PlayerDrawLayers.cs:1177-1200`): the
-/// armor-leg slots whose pants layer is the armor set's own art, so the skin
-/// bottom and the `Player_0_11/12` pair are skipped (`:1152`, `:1243`,
-/// `:1452`, `:1527`, `:1711`). The `CheckShoes` guard (`:1178-1181`) makes
-/// the function false while shoe 15 (Frog Leg) is equipped.
+/// `ShouldOverrideLegs_CheckPants` (`DataStructures/PlayerDrawLayers.cs:1218-1241`):
+/// the armor-leg slots whose pants layer is the armor set's own art, so the
+/// skin bottom and the `Player_0_11/12` pair are skipped. The `CheckShoes`
+/// guard (`:1220-1223`) makes the function false while shoe 15 (Frog Leg) is
+/// equipped.
 pub fn legs_override_pants(legs: i16, shoe: i16) -> bool {
     if shoe == 15 {
         return false;
@@ -2013,20 +2013,20 @@ pub fn legs_override_pants(legs: i16, shoe: i16) -> bool {
     matches!(legs, 55 | 63 | 67 | 106 | 138 | 140 | 143 | 217 | 222 | 226 | 228)
 }
 
-/// `ShouldOverrideLegs_CheckShoes` (`PlayerDrawLayers.cs:1202-1209`): shoe 15
+/// `ShouldOverrideLegs_CheckShoes` (`DataStructures/PlayerDrawLayers.cs:1243-1251`): shoe 15
 /// (the frog-leg shoe) suppresses the skin/pants/shoes stack and draws the
 /// `Acc_Shoes` layer instead.
 pub fn shoe_overrides_legs(shoe: i16) -> bool {
     shoe == 15
 }
 
-/// `PlayerDrawSet.hidesBottomSkin` (`PlayerDrawSet.cs:1790`): legs 20/21/214/
+/// `PlayerDrawSet.hidesBottomSkin` (`DataStructures/PlayerDrawSet.cs:1796`): legs 20/21/214/
 /// 215/216 or body 93.
 pub fn hides_bottom_skin(body: i16, legs: i16) -> bool {
     matches!(legs, 20 | 21 | 214 | 215 | 216) || body == 93
 }
 
-/// `PlayerDrawSet.hidesTopSkin` (`PlayerDrawSet.cs:1789`): body 82/83/93/21/22.
+/// `PlayerDrawSet.hidesTopSkin` (`DataStructures/PlayerDrawSet.cs:1795`): body 82/83/93/21/22.
 pub fn hides_top_skin(body: i16) -> bool {
     matches!(body, 82 | 83 | 93 | 21 | 22)
 }
@@ -2034,49 +2034,49 @@ pub fn hides_top_skin(body: i16) -> bool {
 /// `ArmorIDs.Body.Sets.UsesNewFramingCode` (`ArmorIDs.cs:673`): the composite
 /// `Armor/Armor_{n}` bodies (1..=106 and 165..=261). The 107..=164 slots keep
 /// the legacy framing and draw `Images/Armor_Body_{n}` / `Female_Body_{n}`
-/// (`PlayerDrawSet.cs:1920`, `PlayerDrawLayers.cs:1928-1946`).
+/// (`DataStructures/PlayerDrawSet.cs:1920`, `DataStructures/PlayerDrawLayers.cs:1928-1949`).
 pub fn body_uses_new_framing(body: i16) -> bool {
     (1..=106).contains(&body) || (165..=261).contains(&body)
 }
 
-/// `ArmorIDs.Shoe.Sets.MaleToFemaleID` (`ArmorIDs.cs:1980`): shoe 25 draws as
-/// 26 on a female player (`Player.cs:36914-36917`).
+/// `ArmorIDs.Shoe.Sets.MaleToFemaleID` (`ArmorIDs.cs:1869`): shoe 25 draws as
+/// 26 on a female player (`Player.cs:37254-37256`).
 pub fn male_to_female_shoe(shoe: i16) -> i16 {
     if shoe == 25 { 26 } else { -1 }
 }
 
-/// `ArmorIDs.Back.Sets.DrawInBackpackLayer` (`ArmorIDs.cs:1802`).
+/// `ArmorIDs.Back.Sets.DrawInBackpackLayer` (`ArmorIDs.cs:1717`).
 pub fn back_draw_in_backpack(slot: i16) -> bool {
     matches!(slot, 7 | 8 | 9 | 10 | 15 | 16 | 32 | 33)
 }
 
-/// `ArmorIDs.Back.Sets.DrawInTailLayer` (`ArmorIDs.cs:1803`).
+/// `ArmorIDs.Back.Sets.DrawInTailLayer` (`ArmorIDs.cs:1719`).
 pub fn back_draw_in_tail(slot: i16) -> bool {
     matches!(slot, 18 | 19 | 21 | 25 | 26 | 27 | 28)
 }
 
-/// `ArmorIDs.Back.Sets.IsACape` (`ArmorIDs.cs:1804`).
+/// `ArmorIDs.Back.Sets.IsACape` (`ArmorIDs.cs:1721`).
 pub fn back_is_cape(slot: i16) -> bool {
     matches!(slot, 1 | 2 | 3 | 4 | 5 | 6 | 14 | 24 | 34 | 36 | 39 | 41)
 }
 
-/// `ArmorIDs.Neck.Sets.IsAScarf` (`ArmorIDs.cs:2289`).
+/// `ArmorIDs.Neck.Sets.IsAScarf` (`ArmorIDs.cs:2140`).
 pub fn neck_is_scarf(slot: i16) -> bool {
     matches!(slot, 8 | 9)
 }
 
-/// `ArmorIDs.Waist.Sets.UsesTorsoFraming` (`ArmorIDs.cs:2068`):
+/// `ArmorIDs.Waist.Sets.UsesTorsoFraming` (`ArmorIDs.cs:1945`):
 /// `CreateBoolSet(false, 5, 10, 10, 12, 17)`.
 pub fn waist_uses_torso_framing(slot: i16) -> bool {
     matches!(slot, 5 | 10 | 12 | 17)
 }
 
-/// `ArmorIDs.Balloon.Sets.UsesTorsoFraming` (`ArmorIDs.cs:2433`): slot 18.
+/// `ArmorIDs.Balloon.Sets.UsesTorsoFraming` (`ArmorIDs.cs:2254`): slot 18.
 pub fn balloon_uses_torso_framing(slot: i16) -> bool {
     slot == 18
 }
 
-/// `ArmorIDs.Balloon.Sets.DrawInFrontOfBackArmLayer` (`ArmorIDs.cs:2432`):
+/// `ArmorIDs.Balloon.Sets.DrawInFrontOfBackArmLayer` (`ArmorIDs.cs:2252`):
 /// slot 18.
 pub fn balloon_draws_in_front(slot: i16) -> bool {
     slot == 18
@@ -2121,25 +2121,25 @@ pub fn body_include_cape_front_and_back(body: i16) -> Option<(i16, i16)> {
     }
 }
 
-/// `ArmorIDs.Front.Sets.DontDrawIfWearingAScarfOrCape` (`ArmorIDs.cs:1919`):
+/// `ArmorIDs.Front.Sets.DontDrawIfWearingAScarfOrCape` (`ArmorIDs.cs:1819`):
 /// slot 13.
 pub fn front_dont_draw_if_scarf_or_cape(slot: i16) -> bool {
     slot == 13
 }
 
 /// `ArmorIDs.Front.Sets.DrawsInNeckLayerRegardlessOfPlayerFrame`
-/// (`ArmorIDs.cs:1918`): front slot 13 (`DrawPlayerSet.cs:1797-1800`).
+/// (`ArmorIDs.cs:1817`): front slot 13 (`DataStructures/PlayerDrawSet.cs:1801-1810`).
 pub fn front_draws_in_neck_layer_always(slot: i16) -> bool {
     slot == 13
 }
 
-/// `ArmorIDs.Front.Sets.DrawsInNeckLayer` (`ArmorIDs.cs:1917`) at body row 5
-/// (`PlayerDrawSet.cs:1801-1803`): front slot 6.
+/// `ArmorIDs.Front.Sets.DrawsInNeckLayer` (`ArmorIDs.cs:1815`) at body row 5
+/// (`DataStructures/PlayerDrawSet.cs:1807-1809`): front slot 6.
 pub fn front_draws_in_neck_layer_row5(slot: i16) -> bool {
     slot == 6
 }
 
-/// `ArmorIDs.Head.Sets.FrontToBackID` (`ArmorIDs.cs:35`):
+/// `ArmorIDs.Head.Sets.FrontToBackID` (`ArmorIDs.cs:14`):
 /// `CreateIntSet(-1, 242,246, 243,247, 244,248, 245,249, 133,252, 224,253)`.
 /// Returns the back-head armour slot for the six two-layer helmets, or −1.
 pub fn head_front_to_back(slot: i16) -> i16 {
@@ -2154,7 +2154,7 @@ pub fn head_front_to_back(slot: i16) -> i16 {
     }
 }
 
-/// `PlayerDrawLayers.GetMatchingBodyExtension` (`PlayerDrawLayers.cs:1799-1875`):
+/// `PlayerDrawLayers.GetMatchingBodyExtension` (`DataStructures/PlayerDrawLayers.cs:1850-1926`):
 /// the `ArmorLegs` slot whose long-coat extension matches the body armour
 /// (`DrawPlayer_16_ArmorLongCoat`). `male` selects the gendered pairs.
 pub fn matching_body_extension(body: i16, male: bool) -> i16 {
@@ -2216,7 +2216,7 @@ pub fn matching_body_extension(body: i16, male: bool) -> i16 {
     }
 }
 
-/// `PlayerDrawLayers.GetMatchingBodyExtensionBack` (`:1789-1797`): the
+/// `PlayerDrawLayers.GetMatchingBodyExtensionBack` (`DataStructures/PlayerDrawLayers.cs:1840-1848`): the
 /// carried coat 251 draws the `ArmorLegs[239]` back coat.
 pub fn matching_body_extension_back(coat: i16) -> i16 {
     if coat == 251 {
@@ -2226,12 +2226,12 @@ pub fn matching_body_extension_back(coat: i16) -> i16 {
     }
 }
 
-/// `ArmorIDs.Legs.Sets.DoesNotSupportSittingDraw` (`ArmorIDs.cs:1154`): slot 195.
+/// `ArmorIDs.Legs.Sets.DoesNotSupportSittingDraw` (`ArmorIDs.cs:1107`): slot 195.
 pub fn does_not_support_sitting_draw(legs: i16) -> bool {
     legs == 195
 }
 
-/// `ArmorIDs.Head.Sets.DrawFaceMaskUnderHeadLayer` (`ArmorIDs.cs:38`).
+/// `ArmorIDs.Head.Sets.DrawFaceMaskUnderHeadLayer` (`ArmorIDs.cs:20`).
 const DRAW_FACE_MASK_UNDER_HEAD: [i16; 22] = [
     26, 51, 289, 81, 92, 106, 291, 10, 12, 178, 198, 267, 279, 160, 52, 53, 71, 55, 166, 167, 278, 203,
 ];
@@ -2241,7 +2241,7 @@ pub fn draw_face_mask_under_head(head: i16) -> bool {
     DRAW_FACE_MASK_UNDER_HEAD.contains(&head)
 }
 
-/// `ArmorIDs.Head.Sets.PreventFaceMaskDraw` (`ArmorIDs.cs:40`).
+/// `ArmorIDs.Head.Sets.PreventFaceMaskDraw` (`ArmorIDs.cs:24`).
 const PREVENT_FACE_MASK_DRAW: [i16; 48] = [
     27, 20, 107, 108, 127, 162, 168, 118, 123, 164, 155, 150, 137, 186, 125, 136, 153, 154, 169, 148,
     165, 151, 173, 146, 147, 175, 193, 271, 268, 260, 221, 236, 208, 209, 207, 187, 192, 188, 276,
@@ -2254,7 +2254,7 @@ pub fn prevent_face_mask_draw(head: i16) -> bool {
 }
 
 /// `ArmorIDs.Head.Sets.PreventFaceFlowerDraw` (`ArmorIDs.cs:22`): the heads
-/// that hide the visible face-flower accessory (`PlayerDrawLayers.cs:2841`).
+/// that hide the visible face-flower accessory (`DataStructures/PlayerDrawLayers.cs:2841`).
 const PREVENT_FACE_FLOWER_DRAW: [i16; 2] = [92, 275];
 
 /// `ArmorIDs.Head.Sets.PreventFaceFlowerDraw[head]`.
@@ -2263,7 +2263,7 @@ pub fn prevent_face_flower_draw(head: i16) -> bool {
 }
 
 /// `ArmorIDs.Head.Sets.PreventBeardDraw` (`ArmorIDs.cs:26`): the helmets that
-/// hide the beard layer (`PlayerDrawLayers.cs:2428-2429`).
+/// hide the beard layer (`DataStructures/PlayerDrawLayers.cs:2428-2432`).
 const PREVENT_BEARD_DRAW: [i16; 47] = [
     118, 119, 107, 129, 127, 125, 136, 162, 168, 210, 213, 28, 135, 31, 17, 261, 169, 186, 47,
     22, 105, 102, 120, 137, 199, 207, 260, 132, 155, 179, 108, 153, 164, 172, 208, 241, 271,
@@ -2277,13 +2277,13 @@ pub fn prevent_beard_draw(head: i16) -> bool {
 
 /// `ArmorIDs.Beard.Sets.UseHairColor` (`ArmorIDs.cs:2321`): beards 2-4 tint
 /// with the hair colour instead of `colorArmorHead`
-/// (`PlayerDrawLayers.cs:2437-2440`).
+/// (`DataStructures/PlayerDrawLayers.cs:2437-2440`).
 pub fn beard_uses_hair_color(beard: i16) -> bool {
     matches!(beard, 2 | 3 | 4)
 }
 
-/// `ItemID.Sets.ItemIconPulse` (`ItemID.cs:1319`): the held-item glow's
-/// `Main.essScale` pulse in `ItemSlot.GetItemLight` (`ItemSlot.cs:3782-3790`).
+/// `ItemID.Sets.ItemIconPulse` (`ID/ItemID.cs:1104`): the held-item glow's
+/// `Main.essScale` pulse in `ItemSlot.GetItemLight` (`UI/ItemSlot.cs:3807-3815`).
 pub const ITEM_ICON_PULSE: [u16; 12] = [
     520, 521, 575, 549, 548, 547, 3456, 3457, 3458, 3459, 3580, 3581,
 ];
@@ -2417,10 +2417,10 @@ pub fn player_item_slot_count() -> i32 {
 mod tests {
     use super::*;
 
-    /// f6-mounts-p2 — the `Item.faceSlot` census (`Item.cs:3765..:44234`):
+    /// f6-mounts-p2 — the `Item.faceSlot` census (`Item.cs:3382..37378`):
     /// all eighteen assignments, the `PreventHairDraw` membership
-    /// (`ArmorIDs.cs:2354`) and the face-head split driving
-    /// `GetHairSettings` (`Player.cs:16905-16912`).
+    /// (`ArmorIDs.cs:2180`) and the face-head split driving
+    /// `GetHairSettings` (`Player.cs:17007-17013`).
     #[test]
     fn f6m_the_face_slot_table_and_hair_sets_match_the_csharp() {
         assert_eq!(ITEM_FACE_SLOT.len(), 18, "the eighteen faceSlot assignments");
@@ -2436,9 +2436,9 @@ mod tests {
         assert_eq!(item_face_slot(3999), 10, "LavaSkull -> faceHead");
         assert_eq!(item_face_slot(5628), 23, "ChippysHeadband");
         assert_eq!(item_face_slot(0), -1);
-        // `PreventHairDraw = {2,3,4,19}` (`ArmorIDs.cs:2354`).
+        // `PreventHairDraw = {2,3,4,19}` (`ArmorIDs.cs:2180`).
         assert_eq!(FACE_PREVENT_HAIR_DRAW, [2, 3, 4, 19]);
-        // The face-head layer = {10,11,12,13} (`:2359`); the mask/flower
+        // The face-head layer = {10,11,12,13} (`:2190`); the mask/flower
         // slots leave `face` unset (they fill their own fields).
         assert_eq!(FACE_DRAW_IN_FACE_HEAD_LAYER, [10, 11, 12, 13]);
         assert_eq!(face_slot_layer(12), FaceSlotLayer::FaceHead);
@@ -2944,7 +2944,7 @@ mod tests {
             (90, "GemRuby"), (91, "GemDiamond"), (138, "GemAmber"),
         ];
         assert_eq!(DUST_ID, cs, "the DustID walk");
-        assert_eq!(DUST_COUNT, 332, "`DustID.Count = 332` (`DustID.cs:423`)");
+        assert_eq!(DUST_COUNT, 332, "`DustID.Count = 332` (`DustID.cs:373`)");
     }
 
     /// W4-c45 -- `SoundID`'s two size counters (`SoundID.cs:414`/`:838`
@@ -3083,7 +3083,7 @@ mod tests {
     }
 
     /// W4-d115 wiring round — the `Item.neckSlot` census: all fourteen
-    /// assignments (`Item.cs:7992..:47640`), each slot in 1..15, every
+    /// assignments (`Item.cs:6891..39882`), each slot in 1..15, every
     /// `ArmorIDs.Neck` slot 1..14 covered exactly once, and the lookup
     /// defaults −1 for a non-neck item.
     #[test]
@@ -3096,7 +3096,7 @@ mod tests {
         assert_eq!(item_neck_slot(554), 2);
         assert_eq!(item_neck_slot(3224), 8, "the Worm Scarf");
         assert_eq!(item_neck_slot(6180), 14, "the Seraph Necklace");
-        // Non-neck items default −1 (Item.cs:227).
+        // Non-neck items default −1 (Item.cs:226).
         assert_eq!(item_neck_slot(963), -1, "the Black Belt has no neckSlot");
         assert_eq!(item_neck_slot(0), -1);
         // Every row's item exists in the registry and is an accessory.

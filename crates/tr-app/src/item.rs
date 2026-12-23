@@ -559,7 +559,7 @@ pub(crate) fn fill_pickup_with_sound(
 
 // --- The pickup predicates (S1-P-i47) ----------------------------------------
 
-/// `ItemID.Sets.IsAPickup` (`ItemID.cs:493`): the hearts/stars/nebula/mana
+/// `ItemID.Sets.IsAPickup` (`ID/ItemID.cs:252`): the hearts/stars/nebula/mana
 /// pickups — `Player.ItemSpace` always answers `CanTakeItem` for them
 /// (`Player.cs:39542-39547`). Their consume-on-touch effects are i52's.
 pub(crate) fn is_a_pickup(kind: u16) -> bool {
@@ -1919,7 +1919,7 @@ impl ItemDrop {
     /// `GrabDelayForAllPlayers` arms (`WorldItem.cs:306-313`): the 100-tick
     /// lock. `Player.DropSelectedItem` spawns with the local-player delay
     /// (the voodoo doll 267 with the all-players one, `Player.cs:5199`,
-    /// `ItemID.cs:430`).
+    /// `ID/ItemID.cs:179`).
     pub fn apply_grab_delay(&mut self, player: u8) {
         self.grab_delay_time = DEFAULT_GRAB_DELAY;
         self.grab_delay_player = player;

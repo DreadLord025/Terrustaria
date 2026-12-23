@@ -1467,6 +1467,7 @@ impl App {
         self.mouse_item = crate::item::EMPTY_SLOT;
         self.mouse_favorited = false;
         self.reforge_slot = crate::item::EMPTY_SLOT;
+        self.reforge_favorite = false;
         self.journey.sacrifice = crate::item::EMPTY_SLOT;
         self.guide_item = crate::item::EMPTY_SLOT;
         self.fake_cursor.reset();

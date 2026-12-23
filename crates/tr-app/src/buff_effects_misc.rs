@@ -8,12 +8,12 @@
 //! exactly like the C# arm writes into the `Player` fields.
 //!
 //! LIVE SURFACE (read before trusting any field below): the ONLY caller is
-//! `buff_frame_wiring.rs:413`, and it runs solely for the eleven ids of its
+//! `buff_frame_wiring.rs:427`, and it runs solely for the eleven ids of its
 //! `MISC_DISPATCH` (`70, 397, 20, 24, 137, 67, 68, 39, 323, 44, 324`,
-//! `buff_frame_wiring.rs:100-102`); `apply_misc_slot` (`:610-632`) folds
+//! `buff_frame_wiring.rs:100-102`); `apply_misc_slot` (`:624-646`) folds
 //! ONLY `buff_time_set`, those DoT flags and `delete_buff` onto the live
 //! `Player`. Everything else written here — `PET_ARMS`/`pet_flags`/
-//! `pet_spawns`/`crystal_leaf_dedupe`, `mount_type` + the six mount flags,
+//! `pet_spawns`/`crystal_leaf_kills`, `mount_type` + the six mount flags,
 //! `buff_grants` (Rabid), `shimmering`/`frozen`/`fall_start_set`, `webbed*`/
 //! `no_knockback`/`remove_grappling_hooks`, `well_fed`/`hungry`/`starving`,
 //! `tipsy`, `melee_enchant`, `potion_delay`, `blind`/`blackout`/`no_items`/
@@ -44,6 +44,9 @@ pub struct MiscEffectContext<'a> {
     /// `ownedProjectileCounts` (`Player.cs:12260-12291`, reset `:12293-12301`)
     /// — the pet spawn gates read it (`:12313`).
     pub owned_projectile_counts: &'a [i32],
+    /// `Main.projectile[0..1000]` snapshot of `(active, owner, kind)` in slot
+    /// order — the Crystal Leaf (60) arm's pool walk reads it (`:11738-11748`).
+    pub projectiles: &'a [(bool, u8, u16)],
     /// `Main.dayTime` — the Werewolf arm's gate (`:11970`).
     pub day_time: bool,
     /// `wolfAcc` / `merman` (`:11970`) — the Moon Charm / Neptune's Shell
@@ -291,9 +294,9 @@ pub struct MiscEffects {
     /// kind, 0, 0f, whoAmI)` requests (`:12332`) — only when the owned
     /// count is 0. `dx` is the buff-341 ±10·direction offset (`:12318-12328`).
     pub pet_spawns: Vec<(u16, f32)>,
-    /// Crystal Leaf (60): kill every owned 226 beyond the first
-    /// (`:11738-11748`); the pool walk itself rides the wiring step.
-    pub crystal_leaf_dedupe: bool,
+    /// Crystal Leaf (60): the pool slots of every extra owned 226 the C# walk
+    /// kills (`:11738-11748`), in slot order.
+    pub crystal_leaf_kills: Vec<usize>,
     /// `mount.SetMount(type, this)` (`:9958`) — the mount type to re-affirm.
     pub mount_type: Option<i32>,
     // Mount sub-arm flags (`:9960-9987`).
@@ -480,18 +483,24 @@ fn apply_fairy_arm(e: &mut MiscEffects, ctx: &MiscEffectContext, buff_type: i32)
     }
 }
 
-/// The Crystal Leaf arm (`Player.cs:11733-11753`): unlike the other pets it
-/// walks the pool and kills every owned 226 beyond the first (`:11738-11748`);
-/// it spawns only when NONE is owned. The kill walk rides the wiring step
-/// (`crystal_leaf_dedupe`); the count gate is exact from the recount.
+/// The Crystal Leaf arm (`Player.cs:11733-11753`): pin the time, set the
+/// flag, then walk `Main.projectile[0..1000]` in slot order — the first
+/// active owned 226 is kept (`flag29 = false`, `:11746`) and every later one
+/// is killed (`:11742-11745`); it spawns at the centre only when no owned 226
+/// was found (`:11749-11752`). `whoAmI == Main.myPlayer` folds to `owner == 0`.
 fn apply_crystal_leaf_arm(e: &mut MiscEffects, ctx: &MiscEffectContext) {
     e.buff_time_set = Some(18000); // `:11735`
     e.pet_flags.push(PetFlag::CrystalLeaf); // `:11736`
-    let owned = ctx.owned_projectile_counts.get(226).copied().unwrap_or(0);
-    if owned > 1 {
-        e.crystal_leaf_dedupe = true; // `:11742-11746`
+    let mut flag29 = true; // `:11737`
+    for (i, &(active, owner, kind)) in ctx.projectiles.iter().take(1000).enumerate() {
+        if active && owner == 0 && kind == 226 {
+            if !flag29 {
+                e.crystal_leaf_kills.push(i); // `:11744`
+            }
+            flag29 = false; // `:11746`
+        }
     }
-    if owned == 0 {
+    if flag29 {
         e.pet_spawns.push((226, 0.0)); // `:11749-11752`
     }
 }
@@ -612,7 +621,7 @@ fn apply_hunger_arm(e: &mut MiscEffects, starving: bool) {
 
 /// One arm of the `UpdateBuffs` mount/pet/misc block. Returns `true` when
 /// the id is handled (the caller's `else if` chain stops), `false` for ids
-/// outside this wave's range. Its ONLY caller is `buff_frame_wiring.rs:413`
+/// outside this wave's range. Its ONLY caller is `buff_frame_wiring.rs:427`
 /// and it runs for the `MISC_DISPATCH` ids only — so in production the arms
 /// below the DoT tail (mount/pet/fairy/341/Rabid/Shimmering/Webbed/Werewolf/
 /// fed/flask) never fire; they are kept as C#-faithful witnesses and their
@@ -781,6 +790,7 @@ mod tests {
         static SOLID: fn(i32, i32) -> bool = |_, _| false;
         MiscEffectContext {
             owned_projectile_counts: counts,
+            projectiles: &[],
             day_time: true,
             wolf_acc: false,
             merman: false,
@@ -871,21 +881,39 @@ mod tests {
     }
 
     #[test]
-    fn crystal_leaf_dedupes_the_extra_leaves_and_spawns_only_at_zero() {
-        // `Player.cs:11733-11753`.
-        let mut c = counts();
+    fn crystal_leaf_walks_the_pool_kills_extra_leaves_and_spawns_only_at_zero() {
+        // `Player.cs:11733-11753`: the 1000-slot walk keeps the FIRST active
+        // owned 226 (`flag29`) and kills every later one; spawn only if none.
+        let c = counts();
         let e = run(60, 5, &ctx(&c));
         assert_eq!(e.pet_spawns, vec![(226, 0.0)]);
-        assert!(!e.crystal_leaf_dedupe);
-        c[226] = 1;
-        let e = run(60, 5, &ctx(&c));
-        assert!(e.pet_spawns.is_empty());
-        assert!(!e.crystal_leaf_dedupe);
-        c[226] = 3;
-        let e = run(60, 5, &ctx(&c));
-        assert!(e.pet_spawns.is_empty());
-        assert!(e.crystal_leaf_dedupe);
+        assert!(e.crystal_leaf_kills.is_empty());
         assert_eq!(e.pet_flags, vec![PetFlag::CrystalLeaf]);
+        // One owned 226 (slot 1) plus foreign / inactive 226s → kept, no spawn.
+        let pool = [
+            (true, 1, 226),
+            (false, 0, 226),
+            (true, 0, 226),
+            (true, 0, 225),
+            (true, 0, 226),
+        ];
+        let mut cc = ctx(&c);
+        cc.projectiles = &pool;
+        let e = run(60, 5, &cc);
+        assert!(e.pet_spawns.is_empty());
+        assert_eq!(e.crystal_leaf_kills, vec![4]); // only the extra owned 226
+        // Three owned 226s (slots 0, 2, 3) → keep 0, kill 2 and 3 in order.
+        let pool = [
+            (true, 0, 226),
+            (true, 0, 7),
+            (true, 0, 226),
+            (true, 0, 226),
+        ];
+        let mut cc = ctx(&c);
+        cc.projectiles = &pool;
+        let e = run(60, 5, &cc);
+        assert!(e.pet_spawns.is_empty());
+        assert_eq!(e.crystal_leaf_kills, vec![2, 3]);
     }
 
     #[test]

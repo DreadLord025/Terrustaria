@@ -79,6 +79,20 @@ impl DropRng for crate::UnifiedRandom {
     }
 }
 
+/// One active `Main.player[i]` slot for the `Main.netMode == 2` arm of
+/// `CommonCode.DropItemForEachInteractingPlayerOnThePlayer`
+/// (`CommonCode.cs:43-51`): the slot index (`Main.player[i]` /
+/// `npc.playerInteraction[i]`), `player.Center` (the
+/// `Item.NewItem(..., player.Center, ...)` drop point, `:48`) and whether the
+/// player interacted with the dying NPC (`npc.playerInteraction[i]`).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct LootPlayer {
+    pub slot: u8,
+    pub center_x: f32,
+    pub center_y: f32,
+    pub interacted: bool,
+}
+
 /// `DropAttemptInfo` (`DropAttemptInfo.cs`): the roll inputs. The NPC and the
 /// player references stay with the caller; the engine only reads the scalars
 /// the rules consume.
@@ -106,6 +120,15 @@ pub struct DropAttemptInfo<'a> {
     pub flags: LootFlags,
     /// The dying NPC's fields the conditions read (`info.npc.*`).
     pub npc: LootNpc<'a>,
+    /// `Main.netMode` (`0` single-player, `1` client, `2` host/server) —
+    /// `CommonCode.DropItemForEachInteractingPlayerOnThePlayer` branches on
+    /// `Main.netMode == 2` (`CommonCode.cs:41-56`).
+    pub net_mode: u8,
+    /// The active `Main.player[i]` slots for that `netMode == 2` arm, slot
+    /// ascending (the C# `for (i = 0; i < 255; i++)` walk) — `player.Center`
+    /// + `npc.playerInteraction[i]` (`CommonCode.cs:43-51`). Empty in
+    /// single-player (the non-server arm reads no slots).
+    pub players: &'a [LootPlayer],
 }
 
 /// The world/event snapshot the drop conditions read — `Main.hardMode`,
@@ -244,6 +267,11 @@ pub struct DropRequest {
     pub stack: i32,
     pub scattered: bool,
     pub resets_money: bool,
+    /// `Some(slot)` — the `Main.netMode == 2` arm of
+    /// `CommonCode.DropItemForEachInteractingPlayerOnThePlayer`
+    /// (`CommonCode.cs:48`): `Item.NewItem(..., player.Center, ...)` spawns at
+    /// that `Main.player[slot]`'s centre instead of the NPC rect centre.
+    pub player_slot: Option<u8>,
 }
 
 fn drop_request(item: i32, stack: i32, scattered: bool) -> DropRequest {
@@ -252,6 +280,7 @@ fn drop_request(item: i32, stack: i32, scattered: bool) -> DropRequest {
         stack,
         scattered,
         resets_money: false,
+        player_slot: None,
     }
 }
 
@@ -1433,6 +1462,7 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
                     stack,
                     scattered: false,
                     resets_money: true,
+                    player_slot: None,
                 },
                 &mut *info.rng,
             );
@@ -2411,23 +2441,50 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // (`CommonCode.cs:46/:53` — NOT RollLuck), and the CommonCode
         // tail zeroes `npc.value` unconditionally (`CommonCode.cs:57`).
         //
+        // `Main.netMode == 2` (`CommonCode.cs:41-52`): the 255-slot walk
+        // `for (i = 0; i < 255; i++)` gated `player.active &&
+        // (npc.playerInteraction[i] || !interactionRequired)` — this rule
+        // passes the default `interactionRequired: true`
+        // (`DropPerPlayerOnThePlayer.cs:24`), so only active slots that
+        // interacted with the NPC (`info.players`, slot ascending) roll, and
+        // each hit drops that player's copy at `player.Center`
+        // (`DropRequest.player_slot`, `:48`). The C# `&&` short-circuit means
+        // a skipped slot draws NOTHING.
+        //
         // `Main.netMode != 2` (`CommonCode.cs:53-56`): exactly ONE plain
         // `Next(chanceDenominator)` roll regardless of `ActivePlayersCount`
-        // (so `active_players == 0` still rolls once). The server arm's
-        // 255-slot `player.active && (npc.playerInteraction[i] ||
-        // !interactionRequired)` walk (`CommonCode.cs:43-51`) is not
-        // modelled: `DropAttemptInfo` carries no net-mode/player-interaction
-        // snapshot and net play does not drive loot yet (the live death path
-        // is this single-player arm).
+        // (so `active_players == 0` still rolls once), dropped at the NPC.
         let stack = info.rng.next_range(self.amount_min, self.amount_max + 1);
-        let hit = info.rng.next_range(0, self.chance_denominator.max(1)) < 1;
-        if hit {
+        let denominator = self.chance_denominator.max(1);
+        let mut any_hit = false;
+        if info.net_mode == 2 {
+            for p in info.players {
+                if p.slot >= 255 || !p.interacted {
+                    continue;
+                }
+                if info.rng.next_range(0, denominator) < 1 {
+                    any_hit = true;
+                    out.push(
+                        DropRequest {
+                            item: self.item,
+                            stack,
+                            scattered: false,
+                            resets_money: true,
+                            player_slot: Some(p.slot),
+                        },
+                        &mut *info.rng,
+                    );
+                }
+            }
+        } else if info.rng.next_range(0, denominator) < 1 {
+            any_hit = true;
             out.push(
                 DropRequest {
                     item: self.item,
                     stack,
                     scattered: false,
                     resets_money: true,
+                    player_slot: None,
                 },
                 &mut *info.rng,
             );
@@ -2437,13 +2494,14 @@ impl ItemDropRule for DropPerPlayerOnThePlayer {
         // signal the side effect with an item-less request (`item = 0` is
         // skipped by the drop loop, exactly like `DropItemFromNPC`'s
         // `itemId > 0` guard).
-        if !hit {
+        if !any_hit {
             out.push(
                 DropRequest {
                     item: 0,
                     stack: 0,
                     scattered: false,
                     resets_money: true,
+                    player_slot: None,
                 },
                 &mut *info.rng,
             );
@@ -3158,6 +3216,8 @@ mod tests {
             get_text_value: None,
             flags: LootFlags::default(),
             npc: LootNpc::default(),
+            net_mode: 0,
+            players: &[],
         }
     }
 
@@ -4052,6 +4112,8 @@ mod s1_e_14_tests {
             get_text_value: None,
             flags: LootFlags::default(),
             npc,
+            net_mode: 0,
+            players: &[],
         }
     }
 
@@ -4090,7 +4152,8 @@ mod s1_e_14_tests {
                     item,
                     stack: out[0].stack,
                     scattered: false,
-                    resets_money: false
+                    resets_money: false,
+                    player_slot: None,
                 }
             );
             assert!(
@@ -4125,7 +4188,8 @@ mod s1_e_14_tests {
                     item: 37,
                     stack: 1,
                     scattered: false,
-                    resets_money: false
+                    resets_money: false,
+                    player_slot: None,
                 }
             );
         }
@@ -4176,7 +4240,8 @@ mod s1_e_14_tests {
                 item: 6195,
                 stack: 1,
                 scattered: false,
-                resets_money: false
+                resets_money: false,
+                player_slot: None,
             }
         );
     }
@@ -4291,7 +4356,8 @@ mod s1_e_14_tests {
                 item: 1153,
                 stack: 1,
                 scattered: false,
-                resets_money: false
+                resets_money: false,
+                player_slot: None,
             }
         );
         // No roll: the stream stays at its first draw.
@@ -4345,7 +4411,8 @@ mod s1_e_14_tests {
                 item: 556,
                 stack: 1,
                 scattered: false,
-                resets_money: false
+                resets_money: false,
+                player_slot: None,
             }
         );
         assert!(rng.values.is_empty());
@@ -4624,7 +4691,8 @@ mod s1_e_14_tests {
                 item: 700,
                 stack: 1,
                 scattered: false,
-                resets_money: false
+                resets_money: false,
+                player_slot: None,
             }
         );
         assert_eq!(rng.ranges, [(0, 1)]);
@@ -4765,6 +4833,84 @@ mod s1_e_14_tests {
             drop(i);
             assert_eq!(rng.ranges, [(1, 2), (0, 4)], "players {players}");
         }
+    }
+
+    /// c28563: the `Main.netMode == 2` arm of
+    /// `CommonCode.DropItemForEachInteractingPlayerOnThePlayer`
+    /// (`CommonCode.cs:41-52`): the 255-slot walk only rolls for active
+    /// `playerInteraction[i]` slots (slot ascending), skips non-interacting
+    /// slots without a draw, and tags each hit with the player slot
+    /// (`player.Center` drop); a zero-hit run still zeroes `npc.value`.
+    #[test]
+    fn drop_per_player_server_arm_walks_interacting_slots_only() {
+        let rule = DropPerPlayerOnThePlayer::new(4797, 4, 1, 1, None);
+        let players = [
+            LootPlayer {
+                slot: 2,
+                center_x: 100.0,
+                center_y: 200.0,
+                interacted: true,
+            },
+            LootPlayer {
+                slot: 5,
+                center_x: 300.0,
+                center_y: 400.0,
+                interacted: false,
+            },
+            LootPlayer {
+                slot: 7,
+                center_x: 500.0,
+                center_y: 600.0,
+                interacted: true,
+            },
+        ];
+        // Stack (1,2)=1; slot 2 gate (0,4)=0 hits; slot 5 skipped (no
+        // draw); slot 7 gate (0,4)=3 misses. One drop on slot 2.
+        let mut rng = ScriptRng::new(&[], &[1, 0, 3]);
+        let mut i = DropAttemptInfo {
+            net_mode: 2,
+            players: &players,
+            ..info_npc(&mut rng, LootNpc::default())
+        };
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(
+            out,
+            vec![DropRequest {
+                item: 4797,
+                stack: 1,
+                scattered: false,
+                resets_money: true,
+                player_slot: Some(2),
+            }]
+        );
+        drop(i);
+        assert_eq!(rng.ranges, [(1, 2), (0, 4), (0, 4)]);
+
+        // No interacting slot: only the stack draw, the tail still zeroes
+        // `npc.value` (item-less resets_money request).
+        let mut rng = ScriptRng::new(&[], &[1]);
+        let mut i = DropAttemptInfo {
+            net_mode: 2,
+            players: &players[1..2],
+            ..info_npc(&mut rng, LootNpc::default())
+        };
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(
+            out,
+            vec![DropRequest {
+                item: 0,
+                stack: 0,
+                scattered: false,
+                resets_money: true,
+                player_slot: None,
+            }]
+        );
+        drop(i);
+        assert_eq!(rng.ranges, [(1, 2)]);
     }
 
     /// c28594: `OneFromRulesRule.TryDroppingItem`

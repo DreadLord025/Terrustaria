@@ -10,10 +10,10 @@
 //! `else if (this.type == 473 || 474 || 475 || 476)` row
 //! (`:14548-14561`) — the BigMimicCorruption 473 / BigMimicCrimson 474
 //! / BigMimicHallow 475 / BigMimicJungle 476 (`ID/NPCID.cs:12013-12019`).
-//! No dynamic `aiStyle` reassignment to 87 exists. None of the four
-//! kinds has an `NpcKind` yet — the module lands UNWIRED (the
-//! style73/style86 precedent); the machine keys on the vanilla
-//! `npc_type` until the roster wave.
+//! No dynamic `aiStyle` reassignment to 87 exists. All four kinds are
+//! wired: `NpcKind::BigMimicCorruption/Crimson/Hallow/Jungle`
+//! (`npc/data.rs` cs_id 473-476, `ai_style() == 87`) dispatch through
+//! `npc.rs`'s `87 => self.axis_style87(...)` arm into `style87_step`.
 //!
 //! ## The machine
 //!
@@ -58,7 +58,7 @@
 //! direction from vx, retarget; hover at player Center −350 Y with
 //! the ×12 / 6-weight steer; within 40 X and 300 above → the
 //! `ai[2] = 1` dive latch, the ×8 / 5-weight steer for 6 ticks, then
-//! state 4.1 with `velocity = vector170` verbatim.
+//! state 4.1 with `velocity = vector166` verbatim.
 //!
 //! State 4.1 fall (`:38070-38104`): the LOS + free-space latch, the
 //! bottom-edge/ascending 10-tick timer → state 2 (or 5 when inside
@@ -68,8 +68,8 @@
 //! the (player −4 Y) ×10 / 5-weight steer, the <200 px + free-space
 //! return to state 2; the ≤10 px delta is NOT normalized (verbatim).
 //!
-//! State 6 charge (`:38136-38201`): grounded hops every 5 ticks
-//! with the SIX stacked player-height kicks (−1.25/−1.5/−1.75/−2/
+//! State 6 charge (`:38136-38201`): grounded hops every 6th grounded tick
+//! (`ai[1]++ > 5`) with the SIX stacked player-height kicks (−1.25/−1.5/−1.75/−2/
 //! −2.25/−2.5 past cy−0/40/80/120/160/200) + the LOS-missed −2,
 //! vx = 12·direction; airborne ×0.98 with the ±8 floors; 3 hops
 //! grounded → state 2.
@@ -130,14 +130,14 @@
 //!   cited no-ops.
 //!
 //! See docs/ANALYSIS.md "The Big Mimics (W4-d32 aiStyle-87, code-only)".
-#![allow(dead_code)] // wiring deferred — the kinds + dispatch arm land with the roster wave
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::{UnifiedRandom, World};
 
 /// The grouped 473-476 `SetDefaults` row (`NPC.cs:14548-14561`),
 /// verbatim — all four Big Mimics share it.
+#[allow(dead_code)] // asserted by the witness tests; no live reader yet
 pub struct BigMimicDefaults {
     pub width: i32,
     pub height: i32,
@@ -155,6 +155,7 @@ pub struct BigMimicDefaults {
 }
 
 /// `NPC.cs:14548-14561` — `else if (this.type == 473 || 474 || 475 || 476)`.
+#[allow(dead_code)] // asserted by the witness tests; no live reader yet
 pub const BIG_MIMIC: BigMimicDefaults = BigMimicDefaults {
     width: 28,
     height: 44,
@@ -279,16 +280,12 @@ fn knockback_scaled(normal: f32, difficulty: f32) -> f32 {
     normal * m
 }
 
-/// The target slot's candidate — the style74 `target_of` fallback
-/// (the C# indexes `Main.player[this.target]`, 255 slots always
-/// exist; an unset/stale slot falls back to slot 0).
+/// The target slot's candidate — the C# indexes `Main.player[this.target]`,
+/// 255 slots always exist (`Main.cs:1834`); the unset 255 sentinel or a
+/// stale slot is the inactive origin dummy [`NO_TARGET`]
+/// (`npc_target.rs:63-82`), never slot 0 (the live session player).
 fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandidate {
-    let i = if npc.target >= 0 && (npc.target as usize) < players.len() {
-        npc.target as usize
-    } else {
-        0
-    };
-    &players[i]
+    players.get(npc.target as usize).unwrap_or(&NO_TARGET)
 }
 
 /// `Entity.Center` for a player candidate (the style74 shape):
@@ -353,7 +350,7 @@ pub fn style87_step(npc: &mut Npc, ty: i32, env: &mut Style87Env<'_>) -> Style87
     // on a dormant mimic (`aiStyle == 87 && ai[0] == 0f`, `netMode != 1`
     // folds true) flips `ai[0] = 1f`, `ai[1] = 0f`, `netUpdate = true`
     // BEFORE `AI()` runs. The port's strike paths live in `npc.rs` (out of
-    // this module) and arm the one-tick `just_hit` flag (`NPC.cs:81274`,
+    // this module) and arm the one-tick `just_hit` flag (`NPC.cs:82258`,
     // cleared at the update tail `:91755`), so the hook's write is folded
     // here at the AI head — still before every state arm, so on the strike
     // tick the state-1 arm's `ai[1]++` (`:37914`) is the only timer write
@@ -810,12 +807,18 @@ mod tests {
         assert_eq!(n.ai[0], 7.0);
         assert_eq!((n.ai[1], n.ai[2], n.ai[3]), (0.0, 0.0, 0.0));
         assert!(n.net_update);
-        // State 7 itself: the fade + the stats request.
+        // State 7 itself: the fade + the direct stat writes (`NPC.cs:38204-38206`).
         n.alpha = 250;
         n.vx = 10.0;
+        n.hp = 1;
+        n.damage_override = None;
+        n.defense_override = None;
         let out = style87_step(&mut n, 473, &mut e);
         assert_eq!(n.alpha, 255, "the +7 fade caps at 255");
         assert_eq!(n.vx, 10.0 * 0.98);
+        assert_eq!(n.hp, n.max_hp, "life = lifeMax");
+        assert_eq!(n.damage_override, Some(0), "damage = 0");
+        assert_eq!(n.defense_override, Some(9999), "defense = 9999");
         assert!(out.despawn_stats);
         assert!(out.no_tile_collide);
     }
@@ -918,6 +921,25 @@ mod tests {
         let flip = oracle.next_max(2);
         assert_eq!(rng.peek(), oracle.peek(), "the override draws Next(2)");
         assert_eq!(n.ai[0], if flip == 0 { 8.0 } else { 3.0 });
+        // A non-476 type with the same get-fixed-world gate and shell roll
+        // never draws the second Next(2) (`NPC.cs:37993`, the `type == 476`).
+        for ty in [473, 474, 475] {
+            let mut rng = UnifiedRandom::new(seed);
+            let mut oracle = UnifiedRandom::new(seed);
+            let mut n = mimic(100.0, 100.0);
+            n.ai[0] = 2.0;
+            n.ai[2] = 210.0;
+            let mut e = env(&w, &players, &mut rng);
+            e.tenth_anniversary = true;
+            let _ = style87_step(&mut n, ty, &mut e);
+            assert_eq!(oracle.next_max(3), 0, "the seed's shell roll");
+            assert_eq!(n.ai[0], 3.0, "type {ty}: no get-fixed override");
+            assert_eq!(
+                rng.peek(),
+                oracle.peek(),
+                "type {ty}: exactly one Next(3), no Next(2)"
+            );
+        }
     }
 
     /// `:38003-38019` — the shell: dontTakeDamage, the 180-tick
@@ -963,13 +985,29 @@ mod tests {
         assert_eq!(out.stuff_cannon_items.len(), 10);
         for shot in &out.stuff_cannon_items {
             let item = ITEMS_FOR_STUFF_CANNON[oracle.next_max(50) as usize];
-            let _speed = oracle.next_range(10, 26);
-            let _ax = oracle.next_range(-50, 51);
-            let _ay = oracle.next_range(-50, 51);
-            let _vx = oracle.next_range(-50, 51);
-            let _vy = oracle.next_range(-50, 51);
+            // `NPC.cs:45346-45358` — speed, aim jitter (x, y), velocity
+            // jitter (x, y), in that draw order.
+            let speed = oracle.next_range(10, 26) as f32;
+            let ax = oracle.next_range(-50, 51) as f32;
+            let ay = oracle.next_range(-50, 51) as f32;
+            let jx = oracle.next_range(-50, 51) as f32;
+            let jy = oracle.next_range(-50, 51) as f32;
+            // The C# aim maths: `Center - (0, 120)` from the NPC centre.
+            let (cx, cy) = (100.0f32 + 28.0 / 2.0, 100.0f32 + 44.0 / 2.0);
+            let (pcx, pcy) = (300.0f32 + 20.0 / 2.0, 400.0f32 + 42.0 / 2.0);
+            let mut n2 = pcx - cx;
+            let mut n3 = (pcy - 120.0) - cy;
+            n2 += ax * 0.1;
+            n3 += ay * 0.1;
+            let n4 = speed / sqrt_f32(n2, n3);
+            n2 = n2 * n4;
+            n3 = n3 * n4;
+            n2 += jx * 0.1;
+            n3 += jy * 0.1;
             assert_eq!(shot.item_type, item, "the rolled roster item");
             assert_eq!((shot.x, shot.y, shot.width, shot.height), (100, 100, 28, 44));
+            assert_eq!(shot.vx, n2, "the aimed + jittered X velocity");
+            assert_eq!(shot.vy, n3, "the aimed + jittered Y velocity");
         }
         assert_eq!(e.rng.peek(), oracle.peek(), "the 60-draw burst order");
         // The 180-tick exit (get-fixed-world keeps firing until then).
@@ -1063,7 +1101,7 @@ mod tests {
         assert_eq!(n.direction_y, -1);
         assert_eq!(n.sprite_dir, -1);
         assert_eq!(n.target_set_frame, 0);
-        assert!(!out.fall_through, "target 255 falls back to slot 0 (y = 100)");
+        assert!(!out.fall_through, "target 255 reads NO_TARGET (y = 0, above the feet)");
         // Next tick: the timer keeps growing (1 -> 2), no re-wake arm.
         n.just_hit = false;
         let _ = style87_step(&mut n, 473, &mut e);

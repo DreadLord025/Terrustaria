@@ -10,13 +10,14 @@
 //! `localNPCImmunity` rows).
 //!
 //! Out of scope until M4-PROJ-8: the `minion`/`sentry` shot kinds the hit
-//! gate admits (the gate rejects every ported shot until then — the synthetic
-//! tests set the flag directly), and the tag effects' projectile spawns
-//! (the DarkHarvest's 916, the Firecracker's 918, the Starcrash's 1037, the
-//! FlowerWhip's 1038, the Constellation's 1039 fan). The Eel's chain bolts and
-//! the SwordWhip's MegaSlash RNG ride `modify_hit` (the proc arm); the
-//! per-slot reset (`ResetNPCSlotData`) runs from `world_sim/npcs.rs`'s
-//! `update_npcs` through `sync_npc_slots`.
+//! gate admits (the gate rejects every ported shot until then - the synthetic
+//! tests set the flag directly). The tag effects' projectile spawns are live
+//! in `projectile.rs`'s `tag_on_hit` / `whip_on_hit` (the DarkHarvest's 916,
+//! the Firecracker's 918, the Starcrash's 1037, the FlowerWhip's 1038, the
+//! Constellation's 1039 fan, the Moon Lord's 1045): only the Eel's chain bolts
+//! and the SwordWhip's MegaSlash RNG ride `modify_hit` (the proc arm) and
+//! stay unwired; the per-slot reset (`ResetNPCSlotData`) runs from
+//! `world_sim/npcs.rs`'s `update_npcs` through `sync_npc_slots`.
 //! The pure math and the tables are `tr_core::whip`'s.
 
 use tr_core::loot::DropRng;

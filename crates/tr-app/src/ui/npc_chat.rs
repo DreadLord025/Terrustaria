@@ -17,12 +17,13 @@
 //!
 //! Still deferred (docs/ANALYSIS.md "Town chatter UI (S1-E-10b)"): the coin
 //! rows (`TryAddCoins`), the corner item
-//! (`Main.DrawNPCChatBottomRightItem`, `:39789`), the sign-editing IME
-//! feed/panel anchor (`NPCChatPanel.cs:242-255`; the draw half is ported
-//! behind the `ime_composition` parameter), the gamepad/virtual-keyboard
+//! (`Main.DrawNPCChatBottomRightItem`, `:39789`), the gamepad/virtual-keyboard
 //! arms, and the unported action bodies that currently only play their
 //! sound/hop or clear the text (`Main.HelpText`, `Lang.BartenderHelpText`,
-//! `NPC.SpawnSkeletron`). The NPC portrait's Detailed arm landed with the
+//! `NPC.SpawnSkeletron`). The sign-editing IME draw / panel anchor
+//! (`NPCChatPanel.cs:242-255`) is ported: the caller feeds the platform
+//! `IImeService.CompositionString` via `ime_composition` and receives the
+//! `SetIMEPanelAnchor(vector2 + (0, 54), 0)` target via `ime_anchor`. The NPC portrait's Detailed arm landed with the
 //! W4-g58 retire (`ui::chat_portrait`, the `:79` call site); its hop math
 //! lives below (`portrait_hop_lift`).
 
@@ -492,7 +493,12 @@ pub(crate) fn draw_panel(
     blinker: &mut super::chest::TextBlinker,
     ctx: &InteractionCtx,
     ime_composition: &str,
+    // `Main.SetIMEPanelAnchor` (`NPCChatPanel.cs:253`): the sign editor's
+    // IME panel target `vector2 + (0, 54)` in panel/screen coordinates,
+    // `None` while no composition is drawn.
+    ime_anchor: &mut Option<(f32, f32)>,
 ) -> bool {
+    *ime_anchor = None;
     let lines = panel_lines(lookups, chat_text);
     // `PrepareInteractions`' live count (`NPCChatPanel.cs:164-175`): every
     // conditioned `NPCInteractions.All` entry ([`live_interactions`]).
@@ -605,10 +611,11 @@ pub(crate) fn draw_panel(
     // `amountOfLines * 30` past 460 px) and advances the caret x by its
     // width, the blinker is `++count >= 20` toggle (`:256-260` — the same
     // 20-frame half-period as the chest editor's), the "|" draws at state 1
-    // (`:261-264`). The platform `IImeService.CompositionString` feed and
-    // `Main.SetIMEPanelAnchor` window anchor still have no port route (the
-    // chat input passes `""` for the same reason, C2546), so the caller
-    // supplies `ime_composition` (empty today).
+    // (`:261-264`). The platform `IImeService.CompositionString` feed is the
+    // caller's `ime_composition` (`ChatMonitor::ime_composition`, fed by
+    // winit `Ime::Preedit`/`Commit` in `app/loop.rs`); the `:253` anchor
+    // `vector2 + (0, 54)` is returned through `ime_anchor` for the window
+    // layer's `set_ime_cursor_area`.
     if ctx.edit_sign && !lines.is_empty() {
         let last = &lines[lines.len() - 1];
         let last_w = text::ui_font_width(lookups, last, 1.0)
@@ -624,6 +631,9 @@ pub(crate) fn draw_panel(
                 cx = x + 20.0;
                 cy = y + 20.0 + lines.len() as f32 * 30.0;
             }
+            // `:253` — `SetIMEPanelAnchor(vector2 + new Vector2(0f, 54f), 0f)`:
+            // the composition origin (post-wrap, pre-advance) offset 54 px down.
+            *ime_anchor = Some((cx, cy + 54.0));
             let ime_rgb = super::IME_COMPOSITION_STRING_COLOR;
             let ime_color = [
                 ime_rgb[0] as f32 / 255.0,

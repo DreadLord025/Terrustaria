@@ -383,8 +383,8 @@ pub const SAND_BALL_FALLING: u16 = 31;
 /// The Destroyer's segment laser (`ProjectileID.DeathLaser`, 100, `ProjectileID.cs:652`;
 /// `NPC.cs`'s `num11 = 100`, `:49886`).
 pub const DESTROYER_LASER: u16 = 100;
-/// `ProjectileID.SnowBallHostile` (109) — the Snow Balla's (net 145,
-/// the port's `MysterySnowman`) aimed throw (`aiStyle 10`,
+/// `ProjectileID.SnowBallHostile` (109) — the Snow Balla's (net 145)
+/// aimed throw (`aiStyle 10`,
 /// `Projectile.cs` type 109's SetDefaults).
 pub const SNOW_BALL_HOSTILE: u16 = 109;
 /// `ProjectileID.BulletSnowman` (110) — the Snowman Gangsta's bottle
@@ -3082,7 +3082,8 @@ pub(crate) fn set_defaults_friendly_with_hostile(kind: u16) -> bool {
         kind,
         12 | 31 | 39 | 40 | 43 | 56 | 67 | 71 | 98 | 99 | 108 | 164 | 179 | 184 | 185 | 186
             | 188 | 201..=205 | 241 | 527..=531 | 578 | 579 | 654 | 655 | 727 | 763 | 812 | 813
-            | 980 | 1002 | 1005 | 1007 | 1013 | 1014 | 1048 | 1049 | 1053 | 1078 | 1091 | 1136
+            | 980 | 1002 | 1005 | 1007 | 1013 | 1014 | 1048 | 1049 | 1053 | 1054 | 1055 | 1057
+            | 1078 | 1091 | 1136
     )
 }
 

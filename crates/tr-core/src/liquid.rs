@@ -294,6 +294,21 @@ pub trait LiquidSink {
         rng: &mut crate::UnifiedRandom,
         kill: crate::edit::TileKill,
     );
+    /// `WorldGen.ReplaceTile`'s dust burst (`WorldGen.cs:63179-63183`):
+    /// `KillTile_GetTileDustAmount(fail: false)` + `KillTile_MakeTileDust` on
+    /// the pre-swap anchor cell, run BEFORE the cue/drop/fossil tails on the
+    /// pass's `Main.rand` stream (`rng`) + the frame rng. The pure record
+    /// queue ignores it (no dust pool).
+    fn tile_dust(
+        &mut self,
+        world: &mut World,
+        rng: &mut crate::UnifiedRandom,
+        x: i32,
+        y: i32,
+        old: crate::tile::Tile,
+    ) {
+        let _ = (world, rng, x, y, old);
+    }
 }
 
 impl LiquidSink for Vec<crate::edit::TileKill> {
@@ -1916,8 +1931,9 @@ impl LiquidSystem {
     /// with the C# pre-write tails (`WorldGen.cs:63179-63186`):
     /// `KillTile_DropItems(includeLargeObjectDrops: true)` queued on
     /// `edit_kills`, `KillTile_PlaySounds` on the record's `check_sounds`,
-    /// and `AttemptFossilShattering` run inline (dust stays the port-wide
-    /// visual seam). `!active || !ReplaceTile`
+    /// `AttemptFossilShattering` run inline, and the `:63179-63183` dust
+    /// burst through the [`LiquidSink::tile_dust`] app seam before them.
+    /// `!active || !ReplaceTile`
     /// falls back to the
     /// C#'s own `KillTile` + `PlaceTile(mute: true, forced: true)`
     /// (`:1374-1375`). The `PlayLiquidChangeSound` (`:1368`, R-32-8's
@@ -1984,6 +2000,14 @@ impl LiquidSystem {
             let replaced = here.active()
                 && match crate::edit::replace_tile_prepare(world, x, y, liquid_merge_tile_type) {
                     Some(mut plan) => {
+                        // `WorldGen.cs:63179-63183` — `KillTile_GetTileDustAmount`
+                        // (fail: false) + the `KillTile_MakeTileDust` burst at
+                        // the moved anchor on the pre-swap tile, BEFORE the
+                        // sound/drop/fossil tails (`:63184-63186`). The pure
+                        // record queue ignores the seam.
+                        if let Some(s) = sink.as_deref_mut() {
+                            s.tile_dust(world, rng, plan.x, plan.y, plan.old);
+                        }
                         // `WorldGen.cs:63184` — `KillTile_PlaySounds(x, y,
                         // fail: false, tileSafely)` runs BEFORE the drops: the
                         // Main.rand draws ride the pass stream, the cues ride

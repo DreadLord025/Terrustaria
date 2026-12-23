@@ -1080,6 +1080,25 @@ pub(crate) struct DashNpcStrike {
     pub solar_blast: Option<((f32, f32), i32)>,
 }
 
+/// One queued `Player.CollideWithNPCs` request (`Player.cs:20521-20554`) from
+/// the `HorizontalMovement` tail's mount-dash blocks (`:20221-20305`): types
+/// 10/47/40-42 (item 4787), 44 (4792), 45 (4793), 14 (3771) and 17 (4264).
+/// The tick has only `&World`, so it snapshots the `getRect()`-derived box,
+/// the damage/knockback and the immunity pair; the world-sim drain resolves
+/// the first eligible intersecting NPC (c13409).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MountDashCollide {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    pub damage: f32,
+    pub knockback: f32,
+    pub npc_immune: i32,
+    pub player_immune: i32,
+    pub source_item: i32,
+}
+
 /// One queued `SpawnFastRunParticles` dust trail (`Player.cs:20348-20429`):
 /// the tick picks the arm (wings-3/rocket-6, sailDash, desertDash, coldDash,
 /// fairyBoots, hellfireTreads, else the plain foot puff) and snapshots the
@@ -2207,6 +2226,14 @@ pub struct Player {
     /// exemption (`ItemCheck_CheckCanUse_Inner` `:52140-52148`) and
     /// `Dismount`'s restore (`Mount.cs:6152-6155`) read it.
     pub no_items: bool,
+    /// `Player.noBuilding` (`Player.cs:1022`): the DD2 arena building block.
+    /// `Player.Update` sets it while `DD2Event.Ongoing` and
+    /// `DD2Event.ShouldBlockBuilding(Center)` holds (`:26147-26155`, together
+    /// with buff 199 for 3 ticks); `ResetEffects` clears it (`:18422`). Read
+    /// by `ItemCheck_UseBuckets` (`:46797`), the mining-tool reach (`:46074`)
+    /// and the `PlaceThing` tile/wall routes (`:39983`). NOT the frozen/webbed
+    /// CC gate.
+    pub no_building: bool,
     /// `Player.afkCounter` / `afkCounterForKiting` (`Player.cs:972`/`:978`,
     /// W4-d16 residual 8): the standing-still counters the `Player.Update`
     /// tail bumps (`:25678-25687` — `IsConsideredStandingStill &&
@@ -2453,6 +2480,26 @@ pub struct Player {
     /// reads the `equipped`/`equipped_prefix` kind cache instead, since the
     /// C# has ONE `armor[]` array and the port splits it in two.
     pub armor_items_live: bool,
+    /// `Main.curMusic` (`Main.cs:11379` chain's current track): the Music Box
+    /// (item 576) recording arm reads it (`Player.cs:15711`). The world-sim
+    /// copies `app.music.cur_music` here before the tick. AUDIT-4 c4052.
+    pub cur_music: u32,
+    /// `Player.musicBox` (`Player.cs:2026`; `ResetEffects` `:18584` resets it
+    /// to −1): the WORN music-box accessory's track index, set by
+    /// `ApplyMusicBox` (`:16097-16402`) from the functional/vanity passes and
+    /// read by `SceneMetrics.AddPlayerEffects` (`SceneMetrics.cs:769-776`).
+    /// AUDIT-4 c4052.
+    pub music_box: i32,
+    /// `Player.musicBoxSilence` (`Player.cs:2006`; reset `:18509`): the 6146
+    /// silence box. AUDIT-4 c4052.
+    pub music_box_silence: bool,
+    /// One-shot write-back of the item-576 recording arm's slot replacement
+    /// (`currentItem.SetDefaults`, `Player.cs:15767-16070`): the world-sim
+    /// writes it into `App.equip.armor` after the tick. AUDIT-4 c4052.
+    pending_music_box_armor: Option<(usize, ItemSlot)>,
+    /// One-shot `SoundID.Item166` cue at `Center` (`Player.cs:15713`):
+    /// `(style, x, y, pre-rolled case-2 Next(-6, 7) pitch)`. AUDIT-4 c4052.
+    pending_music_box_cue: Option<(i32, f32, f32, i32)>,
     /// `Player.eyebrellaCloud` (`Player.cs:1992`): the Eyebrella (5101) worn in
     /// the head armor slot 0 or the vanity head slot 10 arms it
     /// (`UpdateEquips`, `Player.cs:13083-13087`); `ResetEffects` clears it
@@ -3559,6 +3606,12 @@ pub struct Player {
     /// hurt arm (`:38255-38269`) spawns the 861 return + clears the slot.
     /// W4-f50.
     pub has_football: bool,
+    /// `Main.NotifyOfEvent(GameNotificationType.Damage)` (`Player.cs:38604-
+    /// 38606`, `Main.cs:17092-17101`): every landed local hit (the port's
+    /// Player IS `Main.myPlayer`) queues a `Damage` notification. The app
+    /// layer flashes the taskbar icon while unfocused
+    /// (`FocusHelper.AllowTaskbarFlash = !IsSelectedApplication`).
+    pub damage_notification: bool,
     /// W4-f50 deviation 4 — `Player.boneArmor`/`frostArmor` (`Player.cs:
     /// 1376`/`:1378`): the Necro/Frost texture-id sets
     /// `ApplyArmorSoundAndDustChanges` derives (`:38519-38538`);
@@ -5105,6 +5158,10 @@ pub struct Player {
     /// (`Player.cs:21278-21392`): queued on the tick (the roster is `&[Npc]`
     /// there), drained by the world-sim after the player tick.
     pub(crate) pending_dash_strikes: Vec<DashNpcStrike>,
+    /// c13409 — `HorizontalMovement`'s mount-dash `CollideWithNPCs` requests
+    /// (`Player.cs:20221-20305`): queued on the tick, drained by the world-sim
+    /// at the same tail slot as the Lawn Mower drain.
+    pub(crate) pending_mount_dash_collide: Vec<MountDashCollide>,
     // `Player.shroomiteStealth` + `stealth` (`Player.cs:1538`/`:1546`): the
     // shroomite armour's ranged knockback scale (`Main.cs:20342-20345`).
     pub shroomite_stealth: bool,
@@ -6685,6 +6742,11 @@ impl Player {
             equipped: [0; 20],
             armor_items: [crate::item::EMPTY_SLOT; 20],
             armor_items_live: false,
+            cur_music: 0,
+            music_box: -1,
+            music_box_silence: false,
+            pending_music_box_armor: None,
+            pending_music_box_cue: None,
             eyebrella_cloud: false,
             dye_slots: [0; 10],
             dye_items: [crate::item::EMPTY_SLOT; 10],
@@ -6867,6 +6929,7 @@ impl Player {
             beetle_frame: 0,
             beetle_frame_counter: 0,
             has_football: false,
+            damage_notification: false,
             bone_armor: false,
             frost_armor: false,
             shadow_dodge_timer: 0,
@@ -7247,6 +7310,7 @@ impl Player {
             pending_progression_events: Vec::new(),
             pending_flower_placements: Vec::new(),
             pending_dash_strikes: Vec::new(),
+            pending_mount_dash_collide: Vec::new(),
             shroomite_stealth: false,
             // `Player.cs:1546`: `public float stealth = 1f` — the f3
             // reconcile fix (the port's old 0.0 made the Vortex recovery
@@ -7365,6 +7429,7 @@ impl Player {
             silence: false,
             dazed: false,
             no_items: false,
+            no_building: false,
             afk_counter_for_kiting: 0,
             selected_kite: -1,
             cursed: false,
@@ -8393,6 +8458,11 @@ impl Player {
     /// Takes the tick's queued `DashMovement` Solar/mount NPC hits.
     pub(crate) fn take_dash_strikes(&mut self) -> Vec<DashNpcStrike> {
         std::mem::take(&mut self.pending_dash_strikes)
+    }
+
+    /// c13409 — takes the tick's queued mount-dash `CollideWithNPCs` requests.
+    pub(crate) fn take_mount_dash_collide(&mut self) -> Vec<MountDashCollide> {
+        std::mem::take(&mut self.pending_mount_dash_collide)
     }
 
     pub(crate) fn take_solar_blast(&mut self) -> Option<((f32, f32), i32)> {
@@ -11387,6 +11457,14 @@ impl Player {
         }
     }
 
+    /// Drains the queued `GameNotificationType.Damage` notification
+    /// (`Player.cs:38604-38606`): the app layer calls this each frame and
+    /// flashes the taskbar icon when the window is unfocused
+    /// (`Main.cs:17092-17101`).
+    pub(crate) fn take_damage_notification(&mut self) -> bool {
+        std::mem::take(&mut self.damage_notification)
+    }
+
     /// `Player.AllowShimmerDodge` (`Player.cs:39128-39152`), verbatim: a
     /// dodgeable hit is negated while shimmering unless it is the BossNoCheese
     /// counter, a boss / invasion / `CanHitPastShimmer` NPC, or a
@@ -11617,6 +11695,12 @@ impl Player {
             self.buffs.add_buff(205, 300);
         }
         self.stealth = 1.0;
+        // `Player.cs:38604-38606`: `if (whoAmI == Main.myPlayer)
+        // Main.NotifyOfEvent(GameNotificationType.Damage);` — the first
+        // statement of the post-dodge head, before the hasFootball arm. The
+        // port's Player is the local player, so no whoAmI test is needed; the
+        // app layer drains the flag (taskbar flash when unfocused).
+        self.damage_notification = true;
         // W4-f48 retire receipt (SHIELDS RETIRE keep-one, 51eefdf84): the
         // panic-63 + squire-205 grants above are the ONE f50-canonical copy;
         // f48 keeps only its dodge block lane and the separate DD2
@@ -13662,6 +13746,10 @@ impl Player {
             if matches!(kind, 4822 | 4874) {
                 self.try_flame_waders(true, world);
             }
+            // `ApplyEquipVanity` (`:14322` `ApplyMusicBox(currentItem)`, before
+            // `UpdateBootVisualEffects` `:14323`): a vanity-worn music box
+            // registers its track (`Player.cs:16097-16402`). AUDIT-4 c4052.
+            self.apply_music_box_kind(kind);
             self.update_boot_visual_effects(kind);
         }
         // W4-c14 doc-sweep - `Player.cs:13167-13177`: the Red's Leggings 668
@@ -13944,6 +14032,33 @@ impl Player {
 
 
 
+    /// `Player.ApplyMusicBox` (`Player.cs:16097-16402`): a WORN music-box
+    /// accessory registers its track in `music_box` (read by
+    /// `SceneMetrics.AddPlayerEffects`, `SceneMetrics.cs:769-776`); the 6146
+    /// silence box sets `music_box_silence`. AUDIT-4 c4052.
+    fn apply_music_box_kind(&mut self, kind: u16) {
+        if let Some(track) = crate::world_sim::scene_scan::music_box_of_kind(kind) {
+            self.music_box = track;
+        }
+        if kind == 6146 {
+            self.music_box_silence = true;
+        }
+    }
+
+    /// One-shot drain of the Music Box (item 576) recording arm's live slot
+    /// replacement (`currentItem.SetDefaults(...)`, `Player.cs:15767-16070`):
+    /// the world-sim writes the recorded box back into `App.equip.armor`.
+    /// AUDIT-4 c4052.
+    pub(crate) fn take_music_box_armor(&mut self) -> Option<(usize, ItemSlot)> {
+        self.pending_music_box_armor.take()
+    }
+
+    /// One-shot drain of the item-576 arm's `SoundID.Item166` cue at `Center`
+    /// (`Player.cs:15713`): `(style, x, y, pre-rolled case-2 pitch)`. AUDIT-4 c4052.
+    pub(crate) fn take_music_box_cue(&mut self) -> Option<(i32, f32, f32, i32)> {
+        self.pending_music_box_cue.take()
+    }
+
     fn apply_equip_functional(
         &mut self,
         item_slot: usize,
@@ -13957,6 +14072,50 @@ impl Player {
         // !Main.expertMode) return;` (`Main.expertMode` is `buffs.expert_mode`).
         if crate::registry::get(kind).is_some_and(|d| d.expert_only) && !self.buffs.expert_mode {
             return;
+        }
+        // `Player.cs:15705-16073` (the `Main.myPlayer == whoAmI` block) — the
+        // Music Box (item 576) recording arm. AUDIT-4 c4052: the port had
+        // `audio::music_box_item`/`can_be_recorded` as dead code — nothing
+        // rolled the 1/540 chance, played Item166 or rewrote the worn box.
+        if kind == 576 {
+            // `:15711` — `Main.rand.Next(540)` is drawn for EVERY worn 576
+            // (it precedes the curMusic gate in the `&&` chain).
+            let roll = rng.next_range(0, 540);
+            if roll == 0
+                && self.cur_music > 0
+                && self.cur_music <= crate::audio::MAX_MUSIC as u32
+                && crate::audio::can_be_recorded(self.cur_music)
+            {
+                let (cx, cy) = self.center();
+                // `SoundEngine.PlaySound(SoundID.Item166, Center)`: the
+                // LegacySoundStyle(2, 166) façade — attenuation gate, then case
+                // 2's default `Next(-6, 7)` (`LegacySoundPlayer.cs:631-633`) on
+                // this (UpdatePlayers) stream, drawn here in C# order; the
+                // audio-side prepitched play drains after the tick.
+                let pitch_roll = rng.next_range(-6, 7);
+                self.pending_music_box_cue = Some((166, cx.trunc(), cy.trunc(), pitch_roll));
+                // `:15712-16070` — the box item is rewritten to the recorded
+                // id (`music_box_item` mirrors the num7 remap + the explicit
+                // chain) and `ApplyMusicBox` (`:16072`) registers it.
+                if let Some(box) = crate::audio::music_box_item(self.cur_music) {
+                    let box = box as u16;
+                    let fresh = ItemSlot {
+                        kind: box,
+                        name: crate::registry::name(box),
+                        count: 1,
+                        prefix: 0,
+                    };
+                    self.armor_items[item_slot] = fresh;
+                    self.equipped[item_slot] = box;
+                    self.pending_music_box_armor = Some((item_slot, fresh));
+                    self.apply_music_box_kind(box);
+                }
+            } else {
+                self.apply_music_box_kind(kind);
+            }
+        } else {
+            // `ApplyMusicBox(currentItem)` (`:16072`) for every other worn item.
+            self.apply_music_box_kind(kind);
         }
         // `Player.cs:14879` -> `ApplyShader(4054)` (`:14354-14356`):
         // `bloodMoonMonolithShader` — a functional-slot Blood Moon Monolith.
@@ -15747,6 +15906,7 @@ impl Player {
         self.pending_progression_events.clear();
         self.pending_flower_placements.clear();
         self.pending_dash_strikes.clear();
+        self.pending_mount_dash_collide.clear();
         self.hover_light = None;
         // `Player.grappling[0] != -1` is rebuilt per tick by the attached
         // hook's AI (`Player.cs:28300` + `Projectile.cs:52860-52864`) — the
@@ -16435,6 +16595,9 @@ impl Player {
         // W4-c46 — `ResetEffects`' `accDivingHelm = false` (`Player.cs:18432`):
         // the helm rows re-grant per tick (`:13251`/`:15201`/`:15238`/`:15252`).
         self.acc_diving_helm = false;
+        // `Player.cs:18422`: `noBuilding = false` — the DD2 arena block the
+        // Update tail re-arms below (`:26147-26155`).
+        self.no_building = false;
         self.no_items = false;
         self.cursed = false;
         // `Player.cs:18556`: `empressBrooch = false`.
@@ -16577,6 +16740,12 @@ impl Player {
         // (`:13083-13087`) re-arms it per tick from the head/vanity-head slots
         // (g67 `356a1ac0` fold, research/134 R6).
         self.eyebrella_cloud = false;
+        // `:18584` / `:18509`: `musicBox = -1; musicBoxSilence = false;` — the
+        // worn music boxes re-register in the `ApplyEquipFunctional` /
+        // `ApplyEquipVanity` passes below (`ApplyMusicBox`, `:16072`/`:14322`).
+        // AUDIT-4 c4052.
+        self.music_box = -1;
+        self.music_box_silence = false;
         // S1-P-i10 — `ResetEffects`' on-hit accessory flag clears
         // (`Player.cs:18709` catalystBand, `:18711` magmaStone): the
         // `apply_equip_functional` arms (1322/1343/6178/6185) re-grant
@@ -18842,6 +19011,36 @@ impl Player {
             self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
             if self.vy == 0.0 && self.vx.abs() > 3.0 {
                 self.vx /= 2.0;
+            }
+        }
+        // `Player.cs:26147-26155` — the DD2 arena building block: while the
+        // Old One's Army runs, `DD2Event.FindArenaHitbox` rebuilds the arena
+        // rect from the live Eternia Crystal (548) / lane portal (549) NPCs
+        // (`DD2Event.cs:754-797`) and a player whose centre falls in it gets
+        // `noBuilding = true` + buff 199 for 3 ticks (`ShouldBlockBuilding`,
+        // `:799-802`). It is NOT the frozen/webbed CC gate. `ResetEffects`
+        // clears the flag at the tick head (`:18422`); the buckets
+        // (`ItemCheck_UseBuckets` `:46797`), the mining-tool reach
+        // (`:46074`) and the `PlaceThing` tile/wall routes (`:39983`) read it.
+        if world.dd2_event_ongoing {
+            let hitbox = tr_core::dd2::find_arena_hitbox(
+                npcs.iter()
+                    .filter(|n| {
+                        n.hp > 0
+                            && matches!(
+                                n.kind,
+                                crate::npc::NpcKind::DD2EterniaCrystal
+                                    | crate::npc::NpcKind::DD2LanePortal
+                            )
+                    })
+                    .map(|n| {
+                        let (w, h) = n.size();
+                        (n.x, n.y, w, h)
+                    }),
+            );
+            if tr_core::dd2::should_block_building(hitbox, self.center()) {
+                self.no_building = true;
+                self.buffs.add_buff(199, 3);
             }
         }
         // `Player.cs:26188-26193`: the run-speed merge runs AFTER `UpdateEquips`
@@ -28178,11 +28377,61 @@ impl Player {
                 }
             }
         }
-        // `Player.cs:20221-20305`: the mount-dash `CollideWithNPCs` blocks
-        // (types 10/47/40-42, 44, 45, 14, 17) and `TryUsingDiggerCart`
-        // (`:20306`, `MinecartDiggerHelper`) stay BLOCKED-CROSSFILE — this
-        // helper holds no NPC roster or digger-helper context; the C# runs
-        // them after the wind tail and before MowTheLawn.
+        // `Player.cs:20221-20305` (c13409): the mount-dash `CollideWithNPCs`
+        // blocks. The tick decides the box (`getRect()` shifted by
+        // `width - 1` when `direction == 1`, `Width = 2`, `Inflate(6, 12)`)
+        // and the damage/knockback/immunity constants; the world-sim drain
+        // resolves the first eligible intersecting NPC (`CollideWithNPCs`,
+        // `:20521-20554`). `TryUsingDiggerCart` (`:20306`, mount 39,
+        // `MinecartDiggerHelper`) stays unported — the helper's track-item
+        // inventory / `PlaceTile` / fitting pass is a separate system.
+        if self.mount.is_active() {
+            let kind = self.mount.kind();
+            let flag4 = matches!(kind, 40..=42);
+            let abs_vx = self.vx.abs();
+            let dash_speed = self.mount.dash_speed();
+            let run_speed = self.mount.run_speed();
+            // `:20221-20304`: (damage multiplier, knockback, NPC immune,
+            // player immune, source item) in source order.
+            let hit = if (kind == 10 || kind == 47 || flag4)
+                && abs_vx > dash_speed - run_speed / 2.0
+            {
+                if flag4 {
+                    Some((30.0f32, 7.0f32, 30, 6, 4787))
+                } else {
+                    Some((60.0f32, 10.0f32, 30, 6, 4787))
+                }
+            } else if kind == 44 && abs_vx > dash_speed - run_speed / 4.0 {
+                Some((100.0f32, 12.0f32, 30, 6, 4792))
+            } else if kind == 45 && abs_vx > dash_speed * 0.9 {
+                Some((120.0f32, 12.0f32, 30, 6, 4793))
+            } else if kind == 14 && abs_vx > run_speed / 2.0 {
+                Some((90.0f32, 10.0f32, 30, 6, 3771))
+            } else if kind == 17 && abs_vx > run_speed / 2.0 {
+                Some((40.0f32, 10.0f32, 30, 12, 4264))
+            } else {
+                None
+            };
+            if let Some((mult, knockback, npc_immune, player_immune, source_item)) = hit {
+                let mut rx = self.x as i32;
+                let ry = self.y as i32;
+                if self.facing == 1 {
+                    rx += self.width as i32 - 1;
+                }
+                // `rect.Width = 2; rect.Inflate(6, 12)`.
+                self.pending_mount_dash_collide.push(MountDashCollide {
+                    x: rx - 6,
+                    y: ry - 12,
+                    w: 14,
+                    h: self.height as i32 + 24,
+                    damage: mult * self.minion_damage,
+                    knockback,
+                    npc_immune,
+                    player_immune,
+                    source_item,
+                });
+            }
+        }
         // `Player.cs:20307-20310`: the Lawn Mower (4049) swing puff at the
         // HorizontalMovement tail (`HeldItem.type == 4049 && whoAmI ==
         // Main.myPlayer`, the port's single player). It runs AFTER the

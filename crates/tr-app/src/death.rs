@@ -64,6 +64,27 @@ fn try_drop_single_item(
     y: f32,
     stream: DeathRng,
 ) {
+    let (width, height) = app.player.as_ref().map_or(
+        (crate::player::WIDTH, crate::player::HEIGHT),
+        |p| (p.width, p.height),
+    );
+    try_drop_single_item_sized(app, kind, count, prefix, x, y, width, height, stream);
+}
+
+/// [`try_drop_single_item`] with an explicit hitbox size — the host's remote
+/// `118`→`KillMe` drops ([`remote_drop_items`]) have no live `App::player` for
+/// the peer (`MessageBuffer.cs:3993-4005` runs `Main.player[whoAmI].KillMe`).
+fn try_drop_single_item_sized(
+    app: &mut App,
+    kind: u16,
+    count: u32,
+    prefix: u16,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    stream: DeathRng,
+) {
     // `Player.cs:55094`: `stack > 0 && Main.netMode != 1`. A multiplayer
     // CLIENT spawns no item and draws neither velocity roll; the caller still
     // subtracts the stack / airs the slot (`:55098-55102`).
@@ -95,10 +116,6 @@ fn try_drop_single_item(
     // `(int)position` truncation, then the live `width / 2`, `height / 2`
     // integer centre (`Item.cs:41843`, `Player.cs:55096`; `DropItems` runs
     // BEFORE `mount.Dismount`, `:39242` vs `:39288`).
-    let (width, height) = app.player.as_ref().map_or(
-        (crate::player::WIDTH, crate::player::HEIGHT),
-        |p| (p.width, p.height),
-    );
     let cx = (x as i32 + width as i32 / 2) as f32;
     let cy = (y as i32 + height as i32 / 2) as f32;
     app.items.push(crate::item::ItemDrop::new(
@@ -631,6 +648,218 @@ pub fn roll_tombstone(rng: &mut tr_core::UnifiedRandom, coins_owned: u64) -> Tom
     }
 }
 
+/// Host-side `Player.KillMe` drops for a REMOTE peer (`MessageBuffer.cs:3993-4005`:
+/// `Main.player[whoAmI].KillMe` under `netMode == 2`): the server copy's
+/// `DropItems(difficulty == 0 || == 3)` (`Player.cs:55025-55085`) over the
+/// peer's synced `PlayerNet.inventory` (the `PlayerItemSlotID` slot ids the
+/// `5 PlayerInventory` rows carry: 0..=58 inventory/coins/ammo/cursor,
+/// 59..=78 armour, 79..=88 dye, 89..=93 misc, 94..=98 misc-dye, 900..=989
+/// loadouts). The server copy is never mutated here — the owning client's own
+/// `KillMe` (`netMode == 1`) mutates and re-syncs its slots. Draws on the bare
+/// `Main.rand` (`Global`) like the `118`→`KillMe` path. Returns `coinsOwned`
+/// (`:39228` `Utils.CoinsCount(inventory)`) for `DropTombstone`.
+pub fn remote_drop_items(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    inventory: &std::collections::HashMap<i16, crate::net::NetItem>,
+    difficulty: i32,
+) -> u64 {
+    const GEMS: [u16; 7] = [1522, 1523, 1524, 1525, 1526, 1527, 3643];
+    let stream = DeathRng::Global;
+    let slot_item = |slot: i16| -> Option<(u16, u32, u16)> {
+        let it = inventory.get(&slot)?;
+        if it.stack <= 0 || it.kind <= 0 {
+            return None;
+        }
+        Some((it.kind as u16, it.stack as u32, it.prefix as u16))
+    };
+    // `:39228` — `Utils.CoinsCount(inventory)` walks the 59 inventory cells.
+    let mut coins_owned = 0u64;
+    for slot in 0..=58i16 {
+        if let Some((kind, count, _)) = slot_item(slot) {
+            if crate::registry::is_coin(kind) {
+                coins_owned += crate::registry::coin_value(kind) * count as u64;
+            }
+        }
+    }
+    if difficulty == 0 || difficulty == 3 {
+        // `:55030-55041` — gems-only, the 59-cell walk in slot order.
+        for slot in 0..=58i16 {
+            if let Some((kind, count, prefix)) = slot_item(slot) {
+                if GEMS.contains(&kind) {
+                    try_drop_single_item_sized(
+                        app, kind, count, prefix, x, y, width, height, stream,
+                    );
+                }
+            }
+        }
+        return coins_owned;
+    }
+    // `:55042-55053` — mediumcore/hardcore: the whole carry; starter tools
+    // (3507/3506/3509) `TurnToAir` in every one of the 59 cells.
+    for slot in 0..=58i16 {
+        if let Some((kind, count, prefix)) = slot_item(slot) {
+            if !matches!(kind, 3507 | 3506 | 3509) {
+                try_drop_single_item_sized(app, kind, count, prefix, x, y, width, height, stream);
+            }
+        }
+    }
+    // `:55054-55073` — armor -> dye -> miscEquips -> miscDyes, slot order.
+    for slot in 59..=98i16 {
+        if let Some((kind, count, prefix)) = slot_item(slot) {
+            try_drop_single_item_sized(app, kind, count, prefix, x, y, width, height, stream);
+        }
+    }
+    // `:55074-55078` — loadout sweep: each stored set's Armor[20] then Dye[10]
+    // (`EquipmentLoadout.TryDroppingItems`, `EquipmentLoadout.cs:82-92`).
+    for li in 0..3i16 {
+        let armor_base = 900 + li * 30;
+        let dye_base = 920 + li * 30;
+        for i in 0..20i16 {
+            if let Some((kind, count, prefix)) = slot_item(armor_base + i) {
+                try_drop_single_item_sized(app, kind, count, prefix, x, y, width, height, stream);
+            }
+        }
+        for j in 0..10i16 {
+            if let Some((kind, count, prefix)) = slot_item(dye_base + j) {
+                try_drop_single_item_sized(app, kind, count, prefix, x, y, width, height, stream);
+            }
+        }
+    }
+    // `:55079-55084` — the starter re-grant's `Prefix(-1)` natural rolls still
+    // draw on the server stream (3507 -> 3509 -> 3506); the peer's own copy
+    // receives the re-granted tools from its client.
+    for kind in [3507u16, 3509, 3506] {
+        let _ = crate::prefix::roll_prefix(kind, -1, stream.rngs(&mut app.rngs));
+    }
+    coins_owned
+}
+
+/// Host-side `Player.DropCoins` for a remote peer (`Player.cs:54984-55023`,
+/// called from `KillMe` `:39306-39317` only for difficulty 0/3). `pvp` books
+/// `lostCoins = 0` and draws no RNG. Coins come from the peer's
+/// `PlayerNet.inventory` given the `5 PlayerInventory` coin-row ids 50..=53
+/// (and any coin stack parked in the 59 cells); the kept half stays in the
+/// server copy, the dropped half spawns via `TryDroppingSingleItem`.
+pub fn remote_drop_coins(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    inventory: &std::collections::HashMap<i16, crate::net::NetItem>,
+    difficulty: i32,
+    pvp: bool,
+) -> u64 {
+    if difficulty != 0 && difficulty != 3 {
+        return 0;
+    }
+    if pvp {
+        return 0; // `:39308-39311`
+    }
+    let stream = DeathRng::Global;
+    let expert = app.expert_mode();
+    let master = app.master_mode();
+    let mut dropped = 0u64;
+    for slot in 0..=58i16 {
+        let Some(it) = inventory.get(&slot) else {
+            continue;
+        };
+        if it.stack <= 0 || it.kind <= 0 {
+            continue;
+        }
+        let kind = it.kind as u16;
+        if !crate::registry::is_coin(kind) {
+            continue;
+        }
+        let count = it.stack as u32;
+        let mut kept = if expert { count / 4 } else { count / 2 };
+        if master {
+            kept = 0;
+        }
+        let num3 = count - kept;
+        if num3 > 0 {
+            dropped += crate::registry::coin_value(kind) * num3 as u64;
+            try_drop_single_item_sized(
+                app,
+                kind,
+                num3,
+                it.prefix as u16,
+                x,
+                y,
+                width,
+                height,
+                stream,
+            );
+        }
+    }
+    dropped
+}
+
+/// Host-side `Player.DropTombstone` for a remote peer (`Player.cs:39489-39526`,
+/// `KillMe` `:39326`): the whole body is `if (Main.netMode != 1)`, so the host
+/// rolls scatter/kind/launch and spawns the aiStyle-17 gravestone with
+/// `owner = Main.myPlayer` (`app.local_id`) and `ai[0] = whoAmI`
+/// (`subject_slot`, the dead peer's index — the `ByProjectile` attribution key).
+pub fn remote_drop_tombstone(
+    app: &mut App,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    coins_owned: u64,
+    death_text: &str,
+    hit_direction: i32,
+    subject_slot: u8,
+) {
+    if crate::bug_net::app_net_mode(app) == 1 {
+        return;
+    }
+    let stream = DeathRng::Global;
+    let tomb = {
+        let rng = stream.rngs(&mut app.rngs);
+        roll_tombstone(rng, coins_owned)
+    };
+    let get_good = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let (vx, vy, damage, kb) = {
+        let rng = stream.rngs(&mut app.rngs);
+        let launch_x = rng.next_range(10, 30) as f32 * 0.1 * hit_direction as f32;
+        let launch_y = rng.next_range(-40, -20) as f32 * 0.1;
+        let vx = tomb.vel.x + launch_x;
+        if get_good {
+            (vx * 1.5, launch_y * 1.5, 70, 10.0)
+        } else {
+            (vx, launch_y, 0, 0.0)
+        }
+    };
+    let owner = app.local_id as u8;
+    let cx = x + (width / 2.0).floor();
+    let cy = y + (height / 2.0).floor();
+    if let Some(slot) = app.projectiles.spawn_with_data_ai_owned(
+        tomb.kind,
+        owner,
+        cx - 12.0,
+        cy - 12.0,
+        vx,
+        vy,
+        damage,
+        kb,
+        subject_slot as f32,
+        0.0,
+    ) {
+        let p = &mut app.projectiles.slots_mut()[slot];
+        p.friendly = get_good;
+        p.hostile = get_good;
+        p.misc_text = format!("{}\n{}", death_text, tombstone_date());
+    }
+}
+
 /// `Main.surviveHardcoreDeath` (`Main.cs:2837-2847`): a world with BOTH the
 /// Don't Starve (the constant) and the 10th Anniversary (celebrationmk10)
 /// flags survives hardcore death unless it is also For The Worthy. Every
@@ -959,8 +1188,10 @@ pub fn on_player_death_reason_pvp(
 /// (the host's/receiver's copy of a peer): the line names `name` (the slot's
 /// own `Main.player[i].name`), resolves the wire reason's source names and
 /// draws its generic/variant rows on the bare `Main.rand` (`global`) stream
-/// like the net `118`→`KillMe` path. No drops, coins or tombstone (the peer's
-/// own client runs those); returns the resolved line for the broadcast.
+/// like the net `118`→`KillMe` path. Only the text: the host's `KillMe`
+/// server copy runs [`remote_drop_items`]/[`remote_drop_coins`]/
+/// [`remote_drop_tombstone`] around this call in `apply_player_death` (c5145);
+/// returns the resolved line for the broadcast.
 pub fn death_text_for_peer(
     app: &mut App,
     name: &str,

@@ -992,6 +992,19 @@ pub(crate) fn pass_dirt_to_mud(
     }
 }
 
+/// The `GlowingMushroomPatches` cluster count: `num = maxTilesX / 700.0`
+/// clamped to `GenVars.maxMushroomBiomes = 50`, looped on the DOUBLE
+/// comparison `(double)k < num` (`WorldGen.cs:12616-12621`), so a fractional
+/// count runs its ceiling (width 6400 → 9.142… → 10 clusters; W4-g42 G1).
+fn mushroom_cluster_count(width: i32) -> i32 {
+    let num = (width as f64 / 700.0).min(50.0);
+    let mut k = 0i32;
+    while (k as f64) < num {
+        k += 1;
+    }
+    k
+}
+
 /// The glowing mushroom pass (`GlowingMushroomPatches`,
 /// `WorldGen.cs:12592-12809`): `maxTilesX / 700` clusters (capped at
 /// `GenVars.maxMushroomBiomes = 50`) in the cavern band, each placed after the
@@ -1034,15 +1047,12 @@ pub(crate) fn pass_mushroom(
         }
     }
     // `num = maxTilesX / 700.0`, clamped to maxMushroomBiomes = 50
-    // (`:12616-12621`). The loop bound is the DOUBLE comparison
-    // `(double)k < num` (`:12621`) — a fractional count runs its ceiling
-    // (width 6400 → 9.142… → 10 clusters; W4-g42 G1).
+    // (`:12616-12621`); the DOUBLE loop bound `(double)k < num` (`:12621`)
+    // gives the ceiling (width 6400 → 9.142… → 10 clusters; W4-g42 G1).
     let max_biomes = 50usize;
-    let num = (w as f64 / 700.0).min(max_biomes as f64);
+    let clusters = mushroom_cluster_count(w);
     let mut positions: Vec<(i32, i32)> = Vec::new();
-    let mut k = 0i32;
-    while (k as f64) < num {
-        k += 1;
+    for _ in 0..clusters {
         let mut attempts = 0;
         loop {
             // The middle 60% band, widening to 95% after w/4 attempts
@@ -1276,7 +1286,7 @@ fn shroom_patch(
                 } else if num12 < num5 * 0.4 * (0.95 + rng.next_f64() * 0.1) {
                     if let Some(t) = world.tile_mut(k, l) {
                         t.kind = TILE_MUD;
-                        // The first-ring activation guard (`:79925-79928`):
+                        // The first-ring activation guard (`WorldGen.cs:81399-81403`):
                         // `num2--` ran at the loop top, so `num2 == num4`
                         // holds on the FIRST iteration only; the mud write
                         // activates only that ring's lower half (W4-g42 G3
@@ -1471,9 +1481,9 @@ fn shroom_tidy(world: &mut World, i: i32, j: i32, rng: &mut super::Rng) {
                 // `PlaceTile(k, l, 59)` (`:12785`): the inactive target is
                 // cleared before activating mud.
                 let _ = crate::edit::place_tile_forced(world, k, l, TILE_MUD);
-                // The vertical re-mud (`:12731-12738`): the C# reads
-                // `tile[num16, num15 - 1]` / `tile[num16, num15 + 1]` — the
-                // INNER column k (= num16) and the OUTER row j (= num15) ±1,
+                // The vertical re-mud (`WorldGen.cs:12786-12793`): the C# reads
+                // `tile[num18, num17 - 1]` / `tile[num18, num17 + 1]` — the
+                // INNER column k (= num18) and the OUTER row j (= num17) ±1,
                 // NOT the outer column i / inner row l (W4-g42 G4).
                 if world
                     .tile(k, j - 1)
@@ -1875,7 +1885,7 @@ fn marble_place_slab(
     }
 }
 
-/// `TileID.Sets.Ore` (`TileID.cs:614`) verbatim — the slab keeps the ores.
+/// `TileID.Sets.Ore` (`TileID.cs:403`) verbatim — the slab keeps the ores.
 fn tile_is_ore(kind: u16) -> bool {
     matches!(
         kind,
@@ -3156,13 +3166,15 @@ mod tests {
     }
 
     /// W4-g42 G2: the underground-desert rect vetoes a cluster site
-    /// (`WorldGen.cs:12630-12634`) — a site whose 100-box scan touches the
-    /// rect rejects; the same site without the rect accepts.
+    /// (`WorldGen.cs:12663-12686`; `UndergroundDesertLocation.Contains` at
+    /// 12675-12679) — a site whose 100-box scan touches the rect rejects;
+    /// the same site without the rect accepts.
     #[test]
     fn w4_g42_the_desert_rect_vetoes_the_cluster_site() {
         let (world, _surf, _rock) = flat_world(100, 512, 512);
         // A rect covering (250, 300)..(270, 320); the site (256, 306) scans
-        // it (the ±100 box, step 3, hits (250, 300) exactly).
+        // from (156, 206) in steps of 3 (l ≡ 0, m ≡ 2 mod 3), so the first
+        // sampled cell inside the rect is (252, 302).
         let desert = super::super::desert::Rect::new(250, 300, 20, 20);
         assert!(
             shroom_site_rejected(&world, 256, 306, Some(desert)),
@@ -3180,36 +3192,34 @@ mod tests {
         );
     }
 
-    /// W4-g42 G1: the cluster count is the DOUBLE loop bound's ceiling
-    /// (`(double)k < num`, `:12570`) — a 6400-wide world runs 10 clusters
-    /// (6400/700 = 9.142…), not the truncated 9. The witness counts the
-    /// accepted sites on an empty rejection-free world (every site accepts;
-    /// the 500-separation never fires because the first accept ends each
-    /// cluster's while).
+    /// W4-g42 G1: the cluster count is `mushroom_cluster_count`'s DOUBLE
+    /// loop bound (`(double)k < num`, `WorldGen.cs:12616-12621`) — a
+    /// 6400-wide world runs 10 clusters (6400/700 = 9.142…), not the
+    /// truncated 9. `pass_mushroom` drives its cluster loop from this same
+    /// helper, and widths above 700*50 stop at `maxMushroomBiomes = 50`.
     #[test]
     fn w4_g42_the_cluster_count_uses_the_double_bound() {
-        // The count formula alone, pinned against the C# comparison for the
-        // three vanilla widths (the full pass on a 6400-wide world is the
-        // gate's job — the formula is the load-bearing delta).
-        let count = |w: i32| -> i32 {
-            let num = (w as f64 / 700.0).min(50.0);
-            let mut k = 0i32;
-            while (k as f64) < num {
-                k += 1;
-            }
-            k
-        };
-        assert_eq!(count(4200), 6, "4200/700 = 6 exact");
-        assert_eq!(count(6400), 10, "6400/700 = 9.142… → 10 (the ceiling)");
-        assert_eq!(count(8400), 12, "8400/700 = 12 exact");
-        assert_eq!(count(512), 1, "512/700 = 0.731… → 1");
+        assert_eq!(mushroom_cluster_count(4200), 6, "4200/700 = 6 exact");
+        assert_eq!(
+            mushroom_cluster_count(6400),
+            10,
+            "6400/700 = 9.142… → 10 (the ceiling)"
+        );
+        assert_eq!(mushroom_cluster_count(8400), 12, "8400/700 = 12 exact");
+        assert_eq!(mushroom_cluster_count(512), 1, "512/700 = 0.731… → 1");
+        assert_eq!(
+            mushroom_cluster_count(700 * 60),
+            50,
+            "capped at maxMushroomBiomes = 50"
+        );
     }
 
     /// W4-g42 G3: the ShroomPatch first-ring activation guard
-    /// (`:79925-79928`) — only the FIRST ring's lower half activates; later
-    /// rings write the mud kind on possibly-inactive cells. The witness
-    /// runs one patch over an all-inactive world and checks that the mud
-    /// writes outside the first ring's lower half stay inactive.
+    /// (`WorldGen.cs:81399-81403`, inside `ShroomPatch` at 81310) — only the
+    /// FIRST ring's lower half activates; later rings write the mud kind on
+    /// possibly-inactive cells. The witness runs one patch over an
+    /// all-inactive world and checks that the mud writes outside the first
+    /// ring's lower half stay inactive.
     #[test]
     fn w4_g42_the_shroom_patch_activates_only_the_first_ring_lower_half() {
         let mut world = World::new("t".into(), 300, 300);
@@ -3235,8 +3245,9 @@ mod tests {
     }
 
     /// W4-g42 G4: the tidy sweep's vertical re-mud reads the INNER column
-    /// and the OUTER row ±1 (`:12731-12738`: `tile[num16, num15 ± 1]`), not
-    /// the outer column / inner row. The fixture plants a grass tile at
+    /// and the OUTER row ±1 (`WorldGen.cs:12786-12793`:
+    /// `tile[num18, num17 ± 1]`), not the outer column / inner row. The
+    /// fixture plants a grass tile at
     /// (k, j-1) — the inner column, outer row −1 — and checks it re-muds
     /// when the vertical-gap arm fires at (k, l).
     #[test]
@@ -3248,7 +3259,8 @@ mod tests {
             w.tiles[i].flags |= FLAG_ACTIVE;
         };
         // The grass anchor (i=20, j=20). The 3x3 tidy box is (19..21, 19..21).
-        // The box is processed row-major, and the rail-shape arms KILL any
+        // The box is processed column-major (x outer, y inner), and the
+        // rail-shape arms KILL any
         // active cell with both horizontal (or both vertical) neighbours
         // inactive — so the discriminator grass must be protected on both
         // axes or it dies before the re-mud arm reaches it.
@@ -3359,7 +3371,7 @@ mod tests {
         assert!(world.tile(80, 100).unwrap().active());
     }
 
-    /// The `SpreadGrass` gate slice (`WorldGen.cs:75171-75199`): a fully
+    /// The `SpreadGrass` gate slice (`WorldGen.cs:75978-76037`): a fully
     /// solid 3x3 (no non-solid neighbour, no lava) never spreads; mud with
     /// air above does.
     #[test]
@@ -3463,7 +3475,7 @@ mod tests {
         assert_eq!(sand_after, sand_before, "sand ignored by every runner");
     }
 
-    /// The runner count is the area formula's ceil (`WorldGen.cs:13127`:
+    /// The runner count is the area formula's ceil (`WorldGen.cs:13188-13189`:
     /// `(maxTilesX * maxTilesY) * 0.001` with `(double)i < num`): a 101x101
     /// world runs 11 runners, each drawing x, y, strength, steps plus the
     /// runner's own 2 velocity + 1 lottery + 2*steps draws (the sand world
@@ -3518,7 +3530,7 @@ mod tests {
                 let strength = probe.range(2, 6) as f64;
                 let _steps = probe.range(2, 40);
                 // The remix strength wobble (`tile_runner.rs` mirrors
-                // `WorldGen.cs:76772-76788`): `strength *= 1 + Next(-50, 51)*0.01`.
+                // `WorldGen.cs:77907-77910`): `strength *= 1 + Next(-50, 51)*0.01`.
                 let strength = strength * (1.0 + probe.range(-50, 51) as f64 * 0.01);
                 let left = (x as f64 - strength * 0.5) as i32;
                 let right = (x as f64 + strength * 0.5) as i32;
@@ -3564,16 +3576,16 @@ mod tests {
     /// made them dungeon-side aware) and re-derives the band through
     /// `plan_spans`, then checks the band's mud and the consumers. The hives
     /// are deliberately NOT band-checked: the faithful W4-c31 `Beehives`
-    /// pass samples the whole width (`WorldGen.cs:15946`
+    /// pass samples the whole width (`WorldGen.cs:16039-16042`
     /// `RandomWorldPoint(..., 20, 300, 20)` — x is
-    /// `Next(20, maxTilesX - 20)`, `:27111-27114`), unlike the retired
+    /// `Next(20, maxTilesX - 20)`, `:27386-27389`), unlike the retired
     /// shape-level `structures::pass_beehives`. The shrine hut material
     /// (`GenVars.jungle_hut`, the Reset pick) and the mushroom patches stay
     /// count-only for the reasons the old witness recorded (the shrine x is
     /// `Next(40, width/2 - 40)`; `GlowingMushroomPatches` is global,
-    /// `:12578-12582`). The underground mahogany (383) is not band-checked:
+    /// `:12592`). The underground mahogany (383) is not band-checked:
     /// `MahoganyTreeBiome.Place` samples the whole width via
-    /// `RandomWorldPoint` (`:27111-27114`, called at `:21113`).
+    /// `RandomWorldPoint` (`:27386-27389`, called at `:21286-21292`).
     #[test]
     fn test_DW_3_4_interim_consumers_place_in_the_rederived_band() {
         let opts = crate::worldgen::GenOptions {
@@ -3610,14 +3622,14 @@ mod tests {
                 // `plan_spans` band).
                 hive += 1;
             } else if t.kind == 70 {
-                // `GlowingMushroomPatches` is global (`:12578-12582`).
+                // `GlowingMushroomPatches` is global (`:12592`).
                 shroom += 1;
             }
         }
         assert!(shrine > 0, "the shrines placed");
         // The hive rewrite dropped the shape-level jungle-band pin: the C#
         // pass rolls its origin across the whole width
-        // (`WorldGen.cs:15946`), so membership in `plan_spans`' band is not
+        // (`WorldGen.cs:16039`), so membership in `plan_spans`' band is not
         // asserted (seed 77 puts every hive inside this wide band).
         assert!(hive > 0, "the hives placed");
         assert!(shroom > 0, "the mushroom patches placed");
@@ -3637,21 +3649,54 @@ mod tests {
     // --- W4-g40 marble/granite residual witnesses (WRITTEN NOT RUN —
     // code-only mode; the merge gate runs them) ------------------------------
 
-    /// `MarbleBiome.SlabStates` (`MarbleBiome.cs:14-47`): every pattern's
-    /// per-cell predicate transcribed independently over the 3x3 slab grid.
+    /// `MarbleBiome.SlabStates` (`MarbleBiome.cs:14-47`): the expected
+    /// per-cell booleans are hardcoded 3x3 (row `y`, column `x`) tables
+    /// derived from the C# delegates, not from `SlabState::active_at`'s
+    /// match arms, so a transcription slip in either one fails the test.
     #[test]
     fn w4_g40_slab_state_predicates_match_the_csharp_delegates() {
-        for x in 0..3 {
-            for y in 0..3 {
-                assert!(!SlabState::Empty.active_at(x, y, 3));
-                assert!(SlabState::Solid.active_at(x, y, 3));
-                assert_eq!(SlabState::HalfBrick.active_at(x, y, 3), y >= 3 / 2);
-                assert_eq!(SlabState::BottomRightFilled.active_at(x, y, 3), x >= 3 - y);
-                assert_eq!(SlabState::BottomLeftFilled.active_at(x, y, 3), x < y);
-                assert_eq!(SlabState::TopRightFilled.active_at(x, y, 3), x > y);
-                assert_eq!(SlabState::TopLeftFilled.active_at(x, y, 3), x < 3 - y);
+        const F: bool = false;
+        const T: bool = true;
+        let cases: [(SlabState, [[bool; 3]; 3]); 7] = [
+            (SlabState::Empty, [[F, F, F], [F, F, F], [F, F, F]]),
+            (SlabState::Solid, [[T, T, T], [T, T, T], [T, T, T]]),
+            (SlabState::HalfBrick, [[F, F, F], [T, T, T], [T, T, T]]),
+            (SlabState::BottomRightFilled, [[F, F, F], [F, F, T], [F, T, T]]),
+            (SlabState::BottomLeftFilled, [[F, F, F], [T, F, F], [T, T, F]]),
+            (SlabState::TopRightFilled, [[T, T, T], [F, T, T], [F, F, T]]),
+            (SlabState::TopLeftFilled, [[T, T, T], [T, T, F], [T, F, F]]),
+        ];
+        for (pattern, want) in cases {
+            for y in 0..3usize {
+                for x in 0..3usize {
+                    assert_eq!(
+                        pattern.active_at(x as i32, y as i32, 3),
+                        want[y][x],
+                        "{pattern:?} at ({x},{y}) scale 3"
+                    );
+                }
             }
         }
+        // A second scale (5) pins that the predicates read `scale` rather
+        // than the hardcoded 3: `HalfBrick` splits at row 2, the corner
+        // diagonals at `x + y == 5` / `x == y`.
+        let scale5: [(SlabState, i32, i32, bool); 9] = [
+            (SlabState::Empty, 2, 2, false),
+            (SlabState::Solid, 2, 2, true),
+            (SlabState::HalfBrick, 4, 1, false),
+            (SlabState::HalfBrick, 1, 2, true),
+            (SlabState::BottomRightFilled, 2, 2, false),
+            (SlabState::BottomRightFilled, 3, 2, true),
+            (SlabState::BottomLeftFilled, 3, 3, false),
+            (SlabState::TopRightFilled, 2, 2, false),
+            (SlabState::TopLeftFilled, 2, 3, false),
+        ];
+        for (pattern, x, y, want) in scale5 {
+            assert_eq!(pattern.active_at(x, y, 5), want, "{pattern:?} at ({x},{y}) scale 5");
+        }
+        assert!(SlabState::BottomLeftFilled.active_at(2, 3, 5));
+        assert!(SlabState::TopRightFilled.active_at(3, 2, 5));
+        assert!(SlabState::TopLeftFilled.active_at(1, 3, 5));
     }
 
     /// `MarbleBiome.SmoothSlope`'s mask map (`MarbleBiome.cs:88-108`): the
@@ -3696,18 +3741,47 @@ mod tests {
         assert_eq!(slabs[4], (SlabState::Empty, false));
     }
 
-    /// `TileID.Sets.Ore` (`TileID.cs:614`) — the literal set transcribed
-    /// from the decompile, both directions (the old port list carried
-    /// 170/171/172/174/176/408/224/403, none of which are Ore).
+    /// `TileID.Sets.Ore` (`TileID.cs:403`): `Factory.CreateBoolSet(7, 166, 6,
+    /// 167, 9, 168, 8, 169, 22, 204, 37, 58, 107, 221, 108, 222, 111, 223,
+    /// 211)`. The expected kinds are listed by their `TileID` names (not the
+    /// production `matches!` order), the negatives include the old port list
+    /// (170/171/172/174/176/224/403/408 — none are Ore), and the exhaustive
+    /// cardinality pins that no other kind in 0..700 is accepted.
     #[test]
     fn w4_g40_tile_is_ore_is_the_tileid_sets_ore_literal() {
-        let ore = [
-            7u16, 166, 6, 167, 9, 168, 8, 169, 22, 204, 37, 58, 107, 221, 108, 222, 111, 223,
-            211,
+        let ores = [
+            7u16,  // Copper
+            166,   // Tin
+            6,     // Iron
+            167,   // Lead
+            9,     // Silver
+            168,   // Tungsten
+            8,     // Gold
+            169,   // Platinum
+            22,    // Demonite
+            204,   // Crimtane
+            37,    // Meteorite
+            58,    // Hellstone
+            107,   // Cobalt
+            221,   // Palladium
+            108,   // Mythril
+            222,   // Orichalcum
+            111,   // Adamantite
+            223,   // Titanium
+            211,   // Chlorophyte
         ];
-        for kind in 0..700u16 {
-            assert_eq!(tile_is_ore(kind), ore.contains(&kind), "kind {kind}");
+        for &kind in &ores {
+            assert!(tile_is_ore(kind), "{kind} is in TileID.Sets.Ore");
         }
+        let not_ores = [
+            0u16, 1, 30, 53, 59, 60, 170, 171, 172, 174, 176, 224, 367, 368, 403, 407, 408,
+            699,
+        ];
+        for &kind in &not_ores {
+            assert!(!tile_is_ore(kind), "{kind} is not in TileID.Sets.Ore");
+        }
+        let total = (0..700u16).filter(|&k| tile_is_ore(k)).count();
+        assert_eq!(total, 19, "TileID.Sets.Ore has 19 kinds");
     }
 
     /// `MarbleBiome.PlaceSlab` (`MarbleBiome.cs:112-161`) with an EMPTY slab
@@ -3804,7 +3878,7 @@ mod tests {
         );
     }
 
-    /// `Tile.SmoothSlope`'s single-cell mask map (`Tile.cs:814-845`): the
+    /// `Tile.SmoothSlope`'s single-cell mask map (`Tile.cs:792-865`): the
     /// five named arms over a stone cell with toggled neighbours. The
     /// `flag2` veto (an active-but-not-solid tile above) blocks the two
     /// top-corner arms (`:817`/`:824`).
@@ -3931,16 +4005,31 @@ mod tests {
     }
 
     /// `GraniteBiome.PlaceDecorations`' FastRandom ledger
-    /// (`GraniteBiome.cs:319-353`): over an all-air world every active map
-    /// cell spends `Next(8)` then (the active-bit gate fails → no stalactite
-    /// draws) the unconditional `Next(2)`. The per-cell stream is
-    /// `FastRandom(worldSeed).WithModifier(65440).WithModifier(x, y)` —
-    /// replayed here independently. No worldgen-stream draw exists (the
-    /// function takes no `Rng`).
+    /// (`GraniteBiome.cs:319-353`), observed through the production pass's
+    /// tile writes. Seed 10368 makes (10,10) fire (`Next(8) == 0`: below
+    /// `Next(2)=0, Next(3)=0` small; above `Next(2)=1, Next(3)=2` tall;
+    /// smoothing `Next(2)=1`) and (11,10) roll `Next(8)=1`, smoothing
+    /// `Next(2)=0`. Production's writes over a 3x3 active chamber are
+    /// compared tile-for-tile against a per-cell independent replay of the
+    /// C# body (`FastRandom(worldSeed).WithModifier(65440)`, then a per-cell
+    /// `WithModifier(x, y)`: `Next(8)` gate, `Next(2)`/`Next(3)` per open
+    /// side, unconditional `Next(2)` smoothing).
     #[test]
     fn w4_g40_granite_decorations_fastrandom_ledger() {
+        const SEED: u64 = 10368;
         let mut w = World::new("t".into(), 40, 40);
-        w.seed = 0x1234_5678;
+        w.seed = SEED;
+        // The firing support cell.
+        let i = w.index(10, 10);
+        w.tiles[i].kind = TILE_GRANITE;
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        // A second live cell whose smoothing roll is 0: the preset slope is
+        // reset by the smoothing draw (`tile_smooth_slope`, mask 2).
+        let j = w.index(11, 10);
+        w.tiles[j].kind = TILE_GRANITE;
+        w.tiles[j].flags |= FLAG_ACTIVE;
+        w.tiles[j].set_slope(2);
+        let initial = w.clone();
         let side = 200usize;
         let mut map = vec![MagmaCell::empty(1.0); side * side];
         for my in 10..=12 {
@@ -3948,26 +4037,50 @@ mod tests {
                 map[my * side + mx] = MagmaCell::flow(5.0, 0.0);
             }
         }
-        let before = w.tiles.clone();
-        granite_decorations(&mut w, 0, 0, &map, (10, 12, 10, 12));
-        // All cells inactive: the smoothing rolls fire but write nothing.
-        assert_eq!(w.tiles, before, "no writes on an all-air chamber");
-        // The ledger: the C# walk is X-major; each cell's draws come from
-        // its own WithModifier copy, so the replay is per-cell.
-        let fast = FastRandom::new(w.seed as i32 as u64).with_modifier_u64(65440);
+        // Independent per-cell replay of `GraniteBiome.cs:322-351`.
+        let mut expected = initial.clone();
+        let fast = FastRandom::new(SEED as i32 as u64).with_modifier_u64(65440);
         for mx in 10..=12i32 {
             for my in 10..=12i32 {
-                let mut f = fast.with_modifier(mx, my);
-                let eight = f.next(8);
-                assert!((0..8).contains(&eight));
-                // The active-bit gate fails (all air) → straight to Next(2).
-                let _two = f.next(2);
+                if !map[my as usize * side + mx as usize].active {
+                    continue;
+                }
+                let (x, y) = (mx, my);
+                let mut f = fast.with_modifier(x, y);
+                if f.next(8) == 0 && expected.tile(x, y).is_some_and(|t| t.active()) {
+                    if !expected.tile(x, y + 1).is_some_and(|t| t.active()) {
+                        let small = f.next(2) == 0;
+                        let variation = f.next(3);
+                        place_unchecked_stalactite(&mut expected, x, y + 1, small, variation, false);
+                    }
+                    if !expected.tile(x, y - 1).is_some_and(|t| t.active()) {
+                        let small = f.next(2) == 0;
+                        let variation = f.next(3);
+                        place_unchecked_stalactite(&mut expected, x, y - 1, small, variation, false);
+                    }
+                }
+                if f.next(2) == 0 {
+                    tile_smooth_slope(&mut expected, x, y);
+                }
             }
         }
-        // a == b: the pass is a pure function of (world, map) — a second
-        // run over a clone is tile-equal.
-        let mut w2 = World::new("t".into(), 40, 40);
-        w2.seed = 0x1234_5678;
+        // The replay itself must be non-vacuous on this seed.
+        assert_eq!(
+            expected.tile(10, 11).unwrap().kind,
+            165,
+            "replay grows the hanging stalactite"
+        );
+        assert_eq!(
+            expected.tile(11, 10).unwrap().slope(),
+            0,
+            "replay's smoothing roll fired"
+        );
+        // Production observed through its effects.
+        granite_decorations(&mut w, 0, 0, &map, (10, 12, 10, 12));
+        assert_ne!(w.tiles, initial.tiles, "the pass wrote tiles");
+        assert_eq!(w.tiles, expected.tiles, "production matches the FastRandom replay");
+        // a == b: same seed, same map, same tiles.
+        let mut w2 = initial.clone();
         granite_decorations(&mut w2, 0, 0, &map, (10, 12, 10, 12));
         assert_eq!(w.tiles, w2.tiles);
     }
@@ -3982,7 +4095,7 @@ mod tests {
     /// granite stalactite (frame 432, frame_y 72) at (10,11), then the
     /// above rising TALL pair (frame 432+2*18 = 468, frame_y 36/54) at
     /// (10,8)/(10,9) — `PlaceUncheckedStalactite`'s granite arms
-    /// (`WorldGen.cs:38448-38476` hanging, `:38582-38610` rising). The
+    /// (`WorldGen.cs:38762`; hanging `:38883-38911`, rising `:39017-39045`). The
     /// smoothing roll is 1 → no slope write.
     #[test]
     fn w4_g40_granite_decorations_firing_arm_writes_the_stalactite_pair() {

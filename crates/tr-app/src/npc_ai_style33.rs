@@ -155,10 +155,11 @@ fn dock_vector(npc: &Npc, ctx: &Style33Context) -> (f32, f32) {
 }
 
 /// `NPC.AI()`'s aiStyle-33 arm (`NPC.cs:28142-28446`), one tick.
-/// `players` is the target-scan slice (at least one slot — the C#
-/// always has the 255 `Main.player` slots; the port's session player
-/// is slot 0). No shot is fired by this arm — the saw is a contact
-/// weapon; the dash IS the attack.
+/// `players` is the target-scan slice (the C# always has the 255
+/// `Main.player` slots; the port's session player is slot 0); a stale
+/// or sentinel `target` past the slice reads the inactive dummy
+/// [`NO_TARGET`] instead of panicking. No shot is fired by this arm —
+/// the saw is a contact weapon; the dash IS the attack.
 pub fn style33_step(npc: &mut Npc, world: &World, ctx: &Style33Context, players: &[TargetCandidate]) {
     let (w, _h) = npc.size();
     // `:28144-28147` — the dock distance for the desync gate.

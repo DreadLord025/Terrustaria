@@ -9280,7 +9280,7 @@ mod tests {
         assert!(half_brick_join(&w6, w6.tile(20, 20).unwrap(), 20, 20).is_none());
     }
 
-    // The smooth-border set shrinks the corner strip 4 → 2 (`:1621-1624`/`:1635-1639`),
+    // The smooth-border set shrinks the corner strip 4 → 2 (`:1621-1624`/`:1636-1639`),
     // and the both-sides column pick reads the tile ABOVE (`:1612-1614`).
     #[test]
     fn half_brick_join_smooth_and_same_above_flags() {
@@ -9387,7 +9387,7 @@ mod tests {
     // Draw-order witness: the slope family sits in the C# `if`-chain order —
     // the platform arm (with its side-fill) BEFORE the generic slope columns,
     // the HasSlopeFrames arm between them, and the half-brick join arm BEFORE
-    // the cell's own half-brick arm (`TileDrawing.cs:1515-1629`).
+    // the cell's own half-brick arm (`TileDrawing.cs:1527-1648`).
     #[test]
     fn slope_family_dispatch_matches_the_csharp_chain() {
         let src = include_str!("tiles.rs");
@@ -9400,14 +9400,14 @@ mod tests {
         let columns = body.find("push_slope(r, pos").expect("the generic slope columns");
         let join = body.find("half_brick_join(world, tile, tx, ty)").expect("the join arm");
         let half = body.find("else if tile.half_brick()").expect("the half-brick arm");
-        assert!(gate < platform, "flag2 gates the whole slope family (:1515)");
-        assert!(platform < side_fill && side_fill < slope_frames, "the platform arm draws its fill first (:1517-1545)");
-        assert!(slope_frames < columns, "HasSlopeFrames precedes the columns (:1546)");
+        assert!(gate < platform, "flag2 gates the whole slope family (:1530)");
+        assert!(platform < side_fill && side_fill < slope_frames, "the platform arm draws its fill first (:1537-1564)");
+        assert!(slope_frames < columns, "HasSlopeFrames precedes the columns (:1566)");
         assert!(columns < join && join < half, "the join arm precedes the half-brick arm (:1606)");
         // The platform arm draws the FULL normal rect flat (never columns).
         let arm = &body[platform..slope_frames];
-        assert!(arm.contains("flat_src_uv"), "the platform rect is normalTileRect (:1739-1742)");
-        assert!(!arm.contains("push_slope"), "the C# returns early (:1544)");
+        assert!(arm.contains("flat_src_uv"), "the platform rect is normalTileRect (:1543; cf. :1739-1742)");
+        assert!(!arm.contains("push_slope"), "the C# returns early (:1564)");
     }
 }
 #[cfg(test)]
@@ -9426,20 +9426,37 @@ mod w4_g75_retire_contract_tests {
         let call = src
             .find("stats.quads += draw_tile_liquid_behind(")
             .expect("the solid-layer liquid-behind call");
-        let tail = &src[call..call + 600];
-        let end = tail.find(");").expect("the call's argument list closes");
+        // Walk the call's own argument list to its matching `)` by paren
+        // depth instead of a fixed byte window.
+        let open = call + "stats.quads += draw_tile_liquid_behind".len();
+        let mut depth = 0usize;
+        let mut close = None;
+        for (i, ch) in src[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close.expect("the call's argument list closes");
         assert!(
-            tail[..end].contains("waterfall,"),
+            src[open..close].contains("waterfall,"),
             "the :3890 spout clause needs the manager handle at the call site"
         );
     }
 
     /// W4-g73 retire phase — the `CalculateWaterStyle` fountain head arm
-    /// (`Main.cs:57390-57393`) reaches the tile pass: `draw_tiles` takes the
+    /// (`Main.cs:58997-59002`) reaches the tile pass: `draw_tiles` takes the
     /// scene scan (`SceneMetrics`) + live `Main.bgStyle` and resolves
     /// `water_style` through `calculate_water_style_with_fountain` (the head
     /// arm BEFORE the bgStyle switch), so a flowing fountain recolours the
-    /// liquid/waterfall sheets exactly like `Main.waterStyle` (`Main.cs:57475`).
+    /// liquid/waterfall sheets exactly like `Main.waterStyle` (`Main.cs:59084`).
     #[test]
     fn the_tile_pass_water_style_carries_the_fountain_head_arm() {
         let src = include_str!("tiles.rs");
@@ -9456,29 +9473,62 @@ mod w4_g75_retire_contract_tests {
         let resolve = body
             .find("calculate_water_style_with_fountain(")
             .expect("the head-arm resolution");
-        let tail = &body[resolve..resolve + 250];
+        // Walk the call's own argument list to its matching `)` by paren
+        // depth instead of a fixed byte window.
+        let open = resolve + "calculate_water_style_with_fountain".len();
+        let mut depth = 0usize;
+        let mut close = None;
+        for (i, ch) in body[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close.expect("the resolver's argument list closes");
+        let args = &body[open..close];
         assert!(
-            tail.contains("metrics.active_fountain_color,"),
-            "the resolution feeds the fountain colour (the :57390 arm)"
+            args.contains("metrics.active_fountain_color,"),
+            "the resolution feeds the fountain colour (the :58999 arm)"
         );
         // The frame's caller supplies the scene-metric values.
         let frame = include_str!("../app/frame/draw.rs");
         let call = frame
             .find("tile_stats = draw_tiles(")
             .expect("the frame's tile-pass call");
-        let tail = &frame[call..call + 20000];
-        // The argument list itself contains nested closures that end in
-        // `);`, so walk to the call's own closing line rather than the first
-        // `);` (the water inputs are the 26th/27th arguments).
-        let end = tail
-            .find("\n                        );")
-            .expect("the call's argument list closes");
+        // Walk the call's own argument list to its matching `)` by paren
+        // depth (the arguments contain nested closures), so the check does
+        // not depend on the call's byte offset or indentation.
+        let open = call + "tile_stats = draw_tiles".len();
+        let mut depth = 0usize;
+        let mut close = None;
+        for (i, ch) in frame[open..].char_indices() {
+            match ch {
+                '(' => depth += 1,
+                ')' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(open + i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let close = close.expect("the call's argument list closes");
+        let args = &frame[open..close];
         assert!(
-            tail[..end].contains("&self.scene_metrics,"),
+            args.contains("&self.scene_metrics,"),
             "the frame feeds the scan"
         );
         assert!(
-            tail[..end].contains("self.bg_style,"),
+            args.contains("self.bg_style,"),
             "the frame feeds the live bgStyle"
         );
     }

@@ -64,7 +64,7 @@
 //! * Enchant-7: the `Next(20)` dust gate (`:17453`) is the DUST host's and
 //!   rolls there (`projectile_dust.rs:3491`), before this fn — the gore fn
 //!   starts at the `Next(40)` gore gate (`:17463`), then the taken branch's
-//!   `Next(276, 283)` type, the pool's two kicks (`Gore.cs:1327-1328`) and
+//!   `Next(276, 283)` type, the pool's two kicks (`Gore.cs:1401-1402`) and
 //!   the five post-writes' rolls (`:17467-17471`). Every fn here starts at
 //!   its own gate (the ai503/ai_style2 convention).
 //! * The trail gates (`Next(6)`/`Next(24)`/`Next(20)`) roll ONLY when the

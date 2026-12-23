@@ -919,16 +919,10 @@ impl Menu {
             .scaled(0.78),
             // Row 2 (`Main.cs:52031-52037`): `Lang.menu[222]` plays 10
             // (`:52034`) and opens the menuMode 888 `ManageControlsMenu`
-            // UIState (`:52035-52036`).
-            // KNOWN GAP (AUDIT 4 c6618/c6619/c6620), NOT the vanilla contract:
-            // `UIManageControls` is ported (`ui/manage_controls.rs`) but is only
-            // mounted by the in-game options window; the main-menu mount is not
-            // wired yet, so the row keeps the explicit not-ported notice.
-            Item::new(
-                crate::lang::menu(222),
-                Act::Hint("The manage-controls screen is not ported yet"),
-            )
-            .scaled(0.78),
+            // UIState (`:52035-52036`). The port mounts the ported
+            // `UIManageControls` panel (`ui/manage_controls.rs`) over this
+            // page from the `Action::ManageControls` arm (AUDIT 4 c6732).
+            Item::new(crate::lang::menu(222), Act::Out(Action::ManageControls)).scaled(0.78),
             // Row 3 (`Main.cs:52039-52045`): Back opens 11.
             Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).scaled(0.78).at(18.0),
         ]

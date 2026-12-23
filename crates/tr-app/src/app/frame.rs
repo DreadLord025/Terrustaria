@@ -746,6 +746,25 @@ impl App {
             self.os_cursor_hidden = Some(vanilla_cursor);
         }
 
+        // `Main.NotifyOfEvent(GameNotificationType.Damage)` (`Main.cs:17092-
+        // 17101`, `Player.cs:38606`): the queued `Damage` notification flashes
+        // the taskbar icon while the window is unfocused
+        // (`FocusHelper.AllowTaskbarFlash = !IsSelectedApplication`,
+        // `FocusHelper.cs:131`); winit's `Informational` is the taskbar-button
+        // flash. `FlashIconForEvents` (default `All`, `Main.cs:292`) stays
+        // unmodelled (settings.rs `UNMODELLED`), so the `Damage` bit is
+        // treated as armed. C#'s `QueueMainThreadAction` -> this frame.
+        if self
+            .player
+            .as_mut()
+            .is_some_and(|p| p.take_damage_notification())
+            && !self.window_focused
+        {
+            if let Some(w) = &self.window {
+                w.request_user_attention(Some(winit::window::UserAttentionType::Informational));
+            }
+        }
+
         // a13-mod-05-2 / c1416: the in-game chest/sign rename is a `Main.InGameUI`
         // overlay (`IngameFancyUI.OpenVirtualKeyboard`, `IngameFancyUI.cs:86-160`)
         // that never touches `Main.gameMenu` (the world branch reads the same

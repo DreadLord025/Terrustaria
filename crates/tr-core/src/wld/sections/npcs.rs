@@ -13,9 +13,8 @@
 //! 3. The `SavesAndLoads` non-town NPCs (the four lunar towers): `bool active,
 //!    i32 netID, Vector2`, terminator-delimited (`>= 140`).
 //!
-//! The file is untrusted input: a shimmer count above `NPCID.Count`, a truth
-//! index outside `0..NPCID.Count`, a record count past the 201 `Main.npc`
-//! slots or any short read is refused rather than trusted; no record
+//! The file is untrusted input: a truth index outside `0..NPCID.Count`, a
+//! record count past the 201 `Main.npc` slots or any short read is refused rather than trusted; no record
 //! pre-allocates from a hostile length, and every arm mirrors a C# branch so a
 //! crafted stream cannot desynchronise the cursor. (C# itself bounds these only
 //! by throwing on the out-of-range array write; a negative shimmer count is a
@@ -25,8 +24,8 @@
 //!
 //! The `version < 251` recompute of the eight `unlocked*Spawn` flags
 //! (`LoadNPCs:2977-2987`) is live spawning state, so it sits with the other
-//! app-side load glue in `tr_app::app::mod` (`app/mod.rs:6212-6225`), not in
-//! this codec.
+//! app-side load glue in `tr_app::app::mod` (the `sections.version < 251`
+//! recompute in `app/mod.rs`), not in this codec.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{BitsByte, Reader, Writer};
@@ -132,9 +131,8 @@ pub fn read(r: &mut Reader, version: i32) -> Option<WldNpcs> {
     // `LoadNPCs:2920-2926` — the shimmered bitmap.
     if version >= 268 {
         let count = r.i32()?;
-        if count > NPCID_COUNT as i32 {
-            return None; // `array.Count(value: true)` cannot exceed the array
-        }
+        // No upper bound on the count: C# bounds only each index
+        // (`LoadNPCs:2922-2926`) and repeated `true` writes are idempotent.
         // A negative count reads zero indices and the load continues:
         // `while (num-- > 0)` (`LoadNPCs:2923`) is false immediately.
         let count = count.max(0);
@@ -175,8 +173,9 @@ fn read_town_record(r: &mut Reader, version: i32) -> Option<WldTownNpc> {
     let home_x = r.i32()?;
     let home_y = r.i32()?;
     // `LoadNPCs:2947-2950`: the BitsByte only exists from 213, and bit 0 is
-    // what tells the reader whether the variation index follows.
-    let mut town_npc = false;
+    // what tells the reader whether the variation index follows. Below 213
+    // there is no wire bit: `SetDefaults` sets `townNPC = true`.
+    let mut town_npc = version < 213;
     let mut variation_index = 0;
     if version >= 213 {
         let bits = r.bits_byte()?;
@@ -551,7 +550,7 @@ mod tests {
                 homeless: false,
                 home_x: 10,
                 home_y: 20,
-                town_npc: false,
+                town_npc: true,
                 variation_index: 0,
                 homeless_despawn: false,
             }],
@@ -705,14 +704,21 @@ mod tests {
     // --- the defensive arms ----------------------------------------------
 
     #[test]
-    fn an_implausible_shimmer_count_is_refused() {
-        // `NPC.ShimmeredTownNPCs` has 697 entries: a count above that is not
-        // a vanilla file (`array.Count(value: true)` cannot produce it). The
-        // upper bound is a deliberate Rust-only guard — the C# would only
-        // throw when the stray index is written (`LoadNPCs:2925`).
+    fn an_oversized_shimmer_count_with_in_range_indices_loads() {
+        // `LoadNPCs:2922-2926`: C# has no upper bound on the count — only an
+        // out-of-range index throws, and repeated writes of `true` are
+        // idempotent. A count above `NPCID.Count` whose indices all lie in
+        // `0..NPCID.Count` (duplicates) must therefore load, not refuse.
         let mut bytes = i32_bytes(698);
-        bytes.extend_from_slice(&zeros(4 * 698));
-        assert!(read_at(&bytes, VER).0.is_none());
+        for i in 0..698 {
+            bytes.extend_from_slice(&i32_bytes(i % NPCID_COUNT as i32));
+        }
+        bytes.push(0); // the town terminator
+        bytes.push(0); // the tower terminator
+        let (npcs, pos) = read_at(&bytes, VER);
+        let npcs = npcs.expect("in-range duplicate indices load");
+        assert_eq!(npcs.shimmered.len(), 698);
+        assert_eq!(pos, bytes.len(), "the read consumes every byte");
     }
 
     #[test]

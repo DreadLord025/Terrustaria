@@ -12,48 +12,38 @@
 //! * The original draws randomness from `Main.rand` (`UnifiedRandom`) for the
 //!   target walk and from an independent `FastRandom.CreateWithRandomSeed()`
 //!   in `ResetWindCounter`. The shared xorshift64 core
-//!   (`crate::rng::Xorshift64`) replaces both: the *relative* order of the
-//!   `Main.rand` draws is preserved, and the `ResetWindCounter` draws (which
-//!   consumed no `Main.rand` in the original) are folded into the same
-//!   stream, so a seed fully determines the history.
+//!   (`crate::rng::Xorshift64`) replaces `Main.rand`, and a second, separately
+//!   seeded `Xorshift64` stands in for the per-reset `FastRandom`: the walk
+//!   stream advances only at the C# `Main.rand` sites, and a seed still fully
+//!   determines the history.
 //! * This module is the single-player/server branch. The creative-power freeze
 //!   is [`Wind::frozen`], an early-out AFTER the drift — only the target walk
-//!   skips (`Main.cs:58853-58854`); the Lantern Night early-out has its own
-//!   [`Wind::lanterns_up`] gate (`Main.cs:58856-58859`). The C# client sync /
-//!   menu pause returns AFTER the drift (`Main.cs:58850-58853`) and is *not*
+//!   skips (`Main.cs:60494`); the Lantern Night early-out has its own
+//!   [`Wind::lanterns_up`] gate (`Main.cs:60496-60499`). The C# client sync /
+//!   menu pause returns AFTER the drift (`Main.cs:60490-60493`) and is *not*
 //!   folded here: no client path exists in the port, so wiring one needs its
 //!   own early return between the drift and the target walk.
 //! * [`Wind::update_rain`] takes the real 0..1 `Main.maxRaining` intensity
-//!   (`Main.cs:58832`); the world tick feeds it per dayRate iteration.
+//!   (`Main.cs:60472`); the world tick feeds it per dayRate iteration.
 //! * `world_surface` defaults to +infinity, which is treated as "not
 //!   configured yet": the altitude gate in `GetWindCycle` is skipped until the
 //!   caller supplies `Main.worldSurface`.
-//! * The C# wind counters are `double`; the port's counters stay `f32`, but
-//!   [`advance_phase`] folds the integer part away at [`COUNTER_WRAP`], so only
-//!   the fractional phase (all `cycle`'s `cos` reads) is carried and the f32
-//!   ULP never stalls the sway (a17-wind-01-2).
+//! * The sway counters are `f64` like the C# `TileDrawing` fields and are
+//!   accumulated without any wrap, matching `TileDrawing.Update`
+//!   (`TileDrawing.cs:377-380`).
 //!
 //! There is no `windSpeedSet` in the 1.4.5.8 decompile; the second persistent
-//! counter used by the walk is `Main.extremeWindCounter` (`Main.cs:1269`,
-//! 58893-58932), ported here as `extreme_counter`.
+//! counter used by the walk is `Main.extremeWindCounter` (`Main.cs:1368`,
+//! `60533-60572`), ported here as `extreme_counter`.
 
 /// `6.2831854820251465` — the float-widened 2π literal used by `GetWindCycle`
-/// (`TileDrawing.cs:7682`), not `f64::TAU`.
+/// (`TileDrawing.cs:7834`), not `f64::TAU`.
 const WIND_TAU: f64 = 6.283_185_482_025_146_5;
 
-/// `TileDrawing._grassWindCounter` / `_treeWindCounter` live in `double`; this is
-/// the smallest period of sway (`TileDrawing.cs:371-373`).
-const GRASS_PERIOD: f32 = 180.0;
-const TREE_PERIOD: f32 = 240.0;
-
-/// f32 phase cap for the sway counters: `advance_*` folds the counter back
-/// into `[0, 1)` once it passes this mark. The C# keeps the counters in
-/// `double`, so they never stall; an f32 counter at >= 2^19 has a ULP bigger
-/// than the largest per-tick increment (5/180), and `+=` would then round back
-/// to the same value and freeze the sway for good (a17-wind-01-2). At 1024
-/// the ULP is ~1.2e-4, far below the smallest increment, and only the
-/// fractional phase reaches `cycle`'s `cos`, so the fold is exact.
-const COUNTER_WRAP: f32 = 1024.0;
+/// `TileDrawing._grassWindCounter` / `_treeWindCounter` live in `double`; these
+/// are their sway periods (`TileDrawing.cs:377-378`).
+const GRASS_PERIOD: f64 = 180.0;
+const TREE_PERIOD: f64 = 240.0;
 
 /// `Main.WindSpeedCurrent` / `Main.WindSpeedTarget` / `Main.windCounter` /
 /// `Main.extremeWindCounter` plus the state `GetWindCycle` needs from the world.
@@ -62,7 +52,7 @@ use crate::world::World;
 
 #[derive(Clone, Debug)]
 pub struct Wind {
-    /// `Main.windSpeedCurrent` (also `Main.WindForVisuals`, `Main.cs:2823`).
+    /// `Main.windSpeedCurrent` (also `Main.WindForVisuals`, `Main.cs:3033`).
     pub speed_current: f32,
     /// `Main.windSpeedTarget`.
     pub speed_target: f32,
@@ -79,31 +69,35 @@ pub struct Wind {
     /// extreme-wind tier rolls toward the calm branch (see
     /// [`Xorshift64::next_u32`]'s doc).
     rng: Xorshift64,
+    /// Stand-in for the fresh `FastRandom.CreateWithRandomSeed()` that
+    /// `Main.ResetWindCounter` (`Main.cs:60334`) mints per call: its draws never
+    /// advance the [`Self::rng`] walk stream.
+    reset_rng: Xorshift64,
     /// `Main.worldSurface`, in tile rows. `+inf` disables the altitude gate.
     pub world_surface: f64,
     /// `Main.remixWorld`: flips the altitude gate.
     pub remix_world: bool,
-    /// `Main.SettingsEnabled_TilesSwayInWind` (`TileDrawing.cs:7678`).
+    /// `Main.SettingsEnabled_TilesSwayInWind` (`TileDrawing.cs:7829`).
     pub sway_enabled: bool,
-    /// Player with `statLifeMax >= 120` exists (`flag`, `Main.cs:58863-58871`).
+    /// Player with `statLifeMax >= 120` exists (`flag`, `Main.cs:60503-60511`).
     /// While false the walk caps `|speed_target|` at 0.35.
     pub any_player_120_life: bool,
     /// Creative wind freeze: skip the target walk, but keep the drift above it
-    /// (`Main.cs:58854`). This is *not* the C# client/menu early-out
-    /// (`Main.cs:58850-58853`), which also returns after the drift — the port
+    /// (`Main.cs:60494`). This is *not* the C# client/menu early-out
+    /// (`Main.cs:60490-60493`), which also returns after the drift — the port
     /// has no client path, so wiring one needs its own return between the drift
     /// and the target walk.
     pub frozen: bool,
-    /// `LanternNight.LanternsUp` (`Main.cs:58856-58859`): the lantern-night
+    /// `LanternNight.LanternsUp` (`Main.cs:60496-60499`): the lantern-night
     /// early-out — its own return AFTER the creative-freeze gate, so the
     /// drift still eases but the target walk (and the ±0.8 clamp behind it)
     /// skips. Written per world tick from `WorldEvents` (W4-d130).
     pub lanterns_up: bool,
-    /// `Main._shouldUseWindyDayMusic` (`Main.cs:2903`, `Main.IsItAHappyWindyDay`):
+    /// `Main._shouldUseWindyDayMusic` (`Main.cs:2361`, `Main.IsItAHappyWindyDay`):
     /// the sticky windy-day flag. The ambience gates for the Airship, Slime
     /// Balloons and the Lost Kite read it (`AmbienceServer.cs:62-66`).
     pub happy_windy_day: bool,
-    /// `Main._shouldUseStormMusic` (`Main.cs:2904`, `Main.IsItStorming`): the
+    /// `Main._shouldUseStormMusic` (`Main.cs:2363`, `Main.IsItStorming`): the
     /// sticky storm flag; the Lost Kite's speed and frame rate read it
     /// (`AmbientSky.cs:259-271`).
     pub storming: bool,
@@ -116,20 +110,23 @@ pub struct Wind {
 impl Wind {
     /// Deterministic start: `PostContentLoadInitialize` picks
     /// `windSpeedCurrent` in `[-0.8, 0.8]` and copies it to the target
-    /// (`Main.cs:10874-10875`); world setup then runs
-    /// `ResetWindCounter(resetExtreme: true)` (`WorldGen.cs:6949`,
-    /// `Main.cs:60332-60339`).
+    /// (`Main.cs:11177-11178`); world setup then runs
+    /// `ResetWindCounter(resetExtreme: true)` (`WorldGen.cs:6897`,
+    /// `Main.cs:60332-60340`).
     pub fn new(seed: u32) -> Self {
         let mut rng = Xorshift64::from_seed(seed);
         let speed_current = rng.range(-800, 801) as f32 * 0.001;
-        let counter = rng.range(900, 2701);
-        let extreme_counter = rng.range(10, 31);
+        // `ResetWindCounter`'s fresh `FastRandom` draws from its own stream.
+        let mut reset_rng = Xorshift64::from_seed(seed ^ 0x9E37_79B9);
+        let counter = reset_rng.range(900, 2701);
+        let extreme_counter = reset_rng.range(10, 31);
         Self {
             speed_current,
             speed_target: speed_current,
             counter,
             extreme_counter,
             rng,
+            reset_rng,
             world_surface: f64::INFINITY,
             remix_world: false,
             sway_enabled: true,
@@ -142,17 +139,17 @@ impl Wind {
         }
     }
 
-    /// `Main.UpdateWindyDayState` (`Main.cs:12990-13027`): the sticky
+    /// `Main.UpdateWindyDayState` (`Main.cs:13257-13295`): the sticky
     /// windy-day / storm music flags. `cloud_alpha` is `Main.cloudAlpha`,
     /// `time` is `Main.time`, `day_time` is `Main.dayTime`. Inside the
     /// hysteresis bands both flags *hold* their previous value. The remixWorld
-    /// override (`:13021-13024`) is wired: a remix world clears the STORM flag
+    /// override (`:13286-13289`) is wired: a remix world clears the STORM flag
     /// instead of the windy-day flag when the sky is not fully clear (W4-g68
     /// final-phase missing-arm port; `remix_world` rides the seed flag,
     /// `app/mod.rs:3407`).
     pub fn update_windy_day_state(&mut self, cloud_alpha: f32, time: f64, day_time: bool) {
         // `Main._minWind = 0.34f; _maxWind = 0.4f; _minRain = 0.4f;
-        // _maxRain = 0.5f;` (`Main.cs:67224-67227`).
+        // _maxRain = 0.5f;` (`Main.cs:2375-2381`).
         const MIN_WIND: f32 = 0.34;
         const MAX_WIND: f32 = 0.4;
         const MIN_RAIN: f32 = 0.4;
@@ -175,10 +172,10 @@ impl Wind {
             } else if cloud_alpha >= MAX_RAIN && self.speed_target.abs() >= MAX_WIND {
                 self.storming = true;
             }
-            // The remix branch (`:13021-13024`): a remix world clears the
+            // The remix branch (`:13286-13289`): a remix world clears the
             // STORM flag and leaves the windy-day flag alone; non-remix
             // worlds clear the windy-day flag whenever the sky is not fully
-            // clear (`:13025-13027`).
+            // clear (`:13290-13293`).
             if self.remix_world {
                 self.storming = false;
             } else {
@@ -187,14 +184,14 @@ impl Wind {
         }
     }
 
-    /// `NPC.TooWindyForButterflies` (`NPC.cs:6885`): a pure threshold on the
+    /// `NPC.TooWindyForButterflies` (`NPC.cs:6916`): a pure threshold on the
     /// wind *target*.
     pub fn too_windy_for_butterflies(&self) -> bool {
         self.speed_target.abs() >= 0.4
     }
 
-    /// `Main.WindyEnoughForKiteDrops` (`Main.cs:2907`):
-    /// `|windSpeedTarget| >= _maxWind` (`_maxWind = 0.4f`, `Main.cs:67226`).
+    /// `Main.WindyEnoughForKiteDrops` (`Main.cs:3119`):
+    /// `|windSpeedTarget| >= _maxWind` (`_maxWind = 0.4f`, `Main.cs:2377`).
     /// The kite-drop loot condition (`loot.rs`'s
     /// `Cond::WindyEnoughForKiteDrops`, the Wyvern/Harpy/Sand-Elemental
     /// kite rows) reads it. Same 0.4 threshold as the butterfly gate, but a
@@ -206,14 +203,14 @@ impl Wind {
 
     /// One 60 Hz `UpdateWeather` tick with the real `Main.maxRaining` value.
     /// The world tick (`world_sim::weather::update_world_tick`) calls this
-    /// `Main.dayRate` times per step — `Main.cs:17228-17231`.
+    /// `Main.dayRate` times per step — `Main.cs:17503-17505`.
     ///
-    /// `Main.cs:58830-58849`:
+    /// `Main.cs:60470-60489`:
     /// ```text
     /// step    = 0.0003 + |target*(1 + 5/9*rain) - current| * 0.0015
     /// current = move_towards(current, target*(1 + 5/9*rain), step)
     /// ```
-    /// followed by the `windCounter` target walk (`Main.cs:58850-58950`).
+    /// followed by the `windCounter` target walk (`Main.cs:60490-60591`).
     pub fn update_rain(&mut self, max_raining: f32) {
         // `float num6 = 0.8f; float num7 = 0.0003f;`
         const MAX_TARGET: f32 = 0.8;
@@ -236,14 +233,14 @@ impl Wind {
         }
 
         // `if (!CreativePowerManager.Instance.GetPower<...>().Enabled) { ... }`
-        // (`Main.cs:58853-58854`): the creative freeze skips the target walk
+        // (`Main.cs:60494`): the creative freeze skips the target walk
         // but not the drift above. The C# client/menu early-out
-        // (`Main.cs:58850-58853`) returns AFTER the drift and is NOT folded
+        // (`Main.cs:60490-60493`) returns AFTER the drift and is NOT folded
         // here — no client path exists in the port (see `Wind::frozen`).
         if self.frozen {
             return;
         }
-        // `if (LanternNight.LanternsUp) return;` (`Main.cs:58856-58859`): the
+        // `if (LanternNight.LanternsUp) return;` (`Main.cs:60496-60499`): the
         // lantern night's OWN early-out inside the creative gate — the drift
         // above ran, the target walk below (and its ±0.8 clamp) skips.
         if self.lanterns_up {
@@ -330,15 +327,18 @@ impl Wind {
     }
 
     /// `Main.ResetWindCounter`: `windCounter = rand(900, 2701)` and optionally
-    /// `extremeWindCounter = rand(10, 31)` (`Main.cs:58698-58706`).
+    /// `extremeWindCounter = rand(10, 31)` (`Main.cs:60332-60340`). The C#
+    /// draws from a fresh `FastRandom.CreateWithRandomSeed()` (no `Main.rand`
+    /// draw), so the port draws from its own [`Self::reset_rng`] stream and
+    /// leaves the walk stream [`Self::rng`] untouched.
     fn reset_wind_counter(&mut self, reset_extreme: bool) {
-        self.counter = self.rng.range(900, 2701);
+        self.counter = self.reset_rng.range(900, 2701);
         if reset_extreme {
-            self.extreme_counter = self.rng.range(10, 31);
+            self.extreme_counter = self.reset_rng.range(10, 31);
         }
     }
 
-    /// `TileDrawing.GetWindCycle` (`TileDrawing.cs:7676-7700`).
+    /// `TileDrawing.GetWindCycle` (`TileDrawing.cs:7827-7853`).
     ///
     /// `counter` is `_grassWindCounter` for tiles and `_treeWindCounter` for
     /// canopies (advance with [`advance_counter`] / [`advance_tree_counter`]).
@@ -347,7 +347,7 @@ impl Wind {
     /// The raw result is `(0.5*cos(...) + wind) * lerp`, so at
     /// `|wind| = 0.8` it can reach ±1.3. That is the C# range; only
     /// `speed_target` is clamped to ±0.8.
-    pub fn cycle(&self, x: i32, y: i32, counter: f32) -> f32 {
+    pub fn cycle(&self, x: i32, y: i32, counter: f64) -> f32 {
         // `if (!Main.SettingsEnabled_TilesSwayInWind) return 0f;`
         if !self.sway_enabled {
             return 0.0;
@@ -355,7 +355,7 @@ impl Wind {
 
         // The original computes the cosine first, then applies the altitude gate.
         let offset = x as f32 * 0.5 + (y / 100) as f32 * 0.5;
-        let mut num = (counter as f64 * WIND_TAU + offset as f64).cos() as f32 * 0.5;
+        let mut num = (counter * WIND_TAU + offset as f64).cos() as f32 * 0.5;
 
         if self.remix_world {
             // `if (!(y > Main.worldSurface)) return 0f;`
@@ -386,7 +386,7 @@ impl Wind {
         self.extreme_counter
     }
 
-    /// `WorldGen.DoesWindBlowAtThisHeight` (`WorldGen.cs:86848-86856`).
+    /// `WorldGen.DoesWindBlowAtThisHeight` (`WorldGen.cs:88444-88452`).
     pub fn blows_at_height(&self, y: i32) -> bool {
         let mut blows = (y as f64) < self.world_surface;
         if self.remix_world {
@@ -395,20 +395,20 @@ impl Wind {
         blows
     }
 
-    /// `WorldGen.InAPlaceWithWind` (`WorldGen.cs:86858-86879`): the region is
+    /// `WorldGen.InAPlaceWithWind` (`WorldGen.cs:88454-88479`): the region is
     /// at a wind-blown height and none of its cells holds liquid or a
     /// wind-blocking wall. The C# wraps each cell read in `InWorld(x+i, y+j)`
-    /// (`:86868`, fluff 0 — `WorldGen.cs:9688-9695`): an OUT-OF-BOUNDS cell is
+    /// (`:88464`, fluff 0 — `WorldGen.cs:9640-9647`): an OUT-OF-BOUNDS cell is
     /// SKIPPED, not a refusal — only a null tile inside the world refuses
-    /// (`:86871-86874`). The port's `World::tile` returns `None` exactly for
+    /// (`:88467-88470`). The port's `World::tile` returns `None` exactly for
     /// out-of-bounds cells (the dense grid has no interior nulls), so the
     /// `None` arm continues the scan (W4-g68 final-phase missing-arm port:
     /// the old `return false` refused every probe that touched the world
     /// edge — the sunflower's 2x5 window at the map border, the player's
     /// `wind_here` at the edge).
     /// wind-blocking wall. W4-d16 residual 7: the C# `InWorld` guard
-    /// (`:86868`) SKIPS out-of-world cells — only an in-world null tile
-    /// refuses (`:86871-86874`, never occurs with the `Main.tile`
+    /// (`:88464`) SKIPS out-of-world cells — only an in-world null tile
+    /// refuses (`:88467-88474`, never occurs with the `Main.tile`
     /// allocation); the port's `World::tile` answers `None` out of bounds,
     /// so `None` continues (the old refuse-on-`None` folded every
     /// edge-of-map region calm; the kite pool's own copy carries the same
@@ -419,9 +419,9 @@ impl Wind {
         }
         for i in 0..w {
             for j in 0..h {
-                // `:86868` — out-of-world cells are SKIPPED, not a refusal.
+                // `:88464` — out-of-world cells are SKIPPED, not a refusal.
                 let Some(tile) = world.tile(x + i, y + j) else {
-                    // `InWorld` false (`:86868`): the cell is outside the
+                    // `InWorld` false (`:88464`): the cell is outside the
                     // world — the C# skips it, the scan continues.
                     continue;
                 };
@@ -436,34 +436,26 @@ impl Wind {
     }
 }
 
-/// `TileDrawing.Update`, grass/plant counter (`TileDrawing.cs:371-373`):
+/// `TileDrawing.Update`, grass/plant counter (`TileDrawing.cs:378`):
 /// `counter += 1/180 + 1/180 * num * 4`, where
 /// `num = Utils.GetLerpValue(0.08, 1.2, |Main.WindForVisuals|, clamped)`.
-pub fn advance_counter(counter: &mut f32, wind_speed: f32) {
-    let num = visual_wind_amount(wind_speed);
-    advance_phase(counter, 1.0 / GRASS_PERIOD + 1.0 / GRASS_PERIOD * num * 4.0);
+/// The counter is an unwrapped `f64` like `TileDrawing._grassWindCounter`.
+pub fn advance_counter(counter: &mut f64, wind_speed: f32) {
+    let num = f64::from(visual_wind_amount(wind_speed));
+    *counter += 1.0 / GRASS_PERIOD + 1.0 / GRASS_PERIOD * num * 4.0;
 }
 
-/// `TileDrawing.Update`, tree-canopy counter (`TileDrawing.cs:372`):
+/// `TileDrawing.Update`, tree-canopy counter (`TileDrawing.cs:377`):
 /// `counter += 1/240 + 1/240 * num * 2`, same `num` as [`advance_counter`].
-pub fn advance_tree_counter(counter: &mut f32, wind_speed: f32) {
-    let num = visual_wind_amount(wind_speed);
-    advance_phase(counter, 1.0 / TREE_PERIOD + 1.0 / TREE_PERIOD * num * 2.0);
-}
-
-/// Add one tick's counter increment, folding the integer part away at
-/// [`COUNTER_WRAP`] so the f32 phase cannot stall (a17-wind-01-2).
-#[inline]
-fn advance_phase(counter: &mut f32, delta: f32) {
-    *counter += delta;
-    if *counter >= COUNTER_WRAP {
-        *counter %= 1.0;
-    }
+/// The counter is an unwrapped `f64` like `TileDrawing._treeWindCounter`.
+pub fn advance_tree_counter(counter: &mut f64, wind_speed: f32) {
+    let num = f64::from(visual_wind_amount(wind_speed));
+    *counter += 1.0 / TREE_PERIOD + 1.0 / TREE_PERIOD * num * 2.0;
 }
 
 /// `Utils.GetLerpValue(0.08f, 1.2f, |Main.WindForVisuals|, clamped: true)`.
 ///
-/// This is the `num` in `TileDrawing.Update` (`TileDrawing.cs:371`), not the
+/// This is the `num` in `TileDrawing.Update` (`TileDrawing.cs:375-376`), not the
 /// raw wind speed: it is 0 below 0.08, rises linearly and saturates at 1 above
 /// 1.2. Full storms (`speed_current ≈ 1.24`) therefore use the same counter
 /// rate as `|wind| = 1.2`.
@@ -886,7 +878,7 @@ mod tests {
     use super::*;
 
     /// `0.8 * (1 + 5/9)` — `windSpeedCurrent` follows the rain-scaled target,
-    /// which is not clamped to ±0.8 in the C# (`Main.cs:58832-58849`).
+    /// which is not clamped to ±0.8 in the C# (`Main.cs:60470-60489`).
     const MAX_RAIN_CURRENT: f32 = 0.8 * (1.0 + 5.0 / 9.0);
 
     #[test]
@@ -937,7 +929,7 @@ mod tests {
 
     #[test]
     fn w4_c39_the_lanterns_up_freezes_the_wind_walk() {
-        // `Main.cs:58856-58859`: `if (LanternNight.LanternsUp) return;` —
+        // `Main.cs:60496-60499`: `if (LanternNight.LanternsUp) return;` —
         // the lantern night skips the windCounter walk like the creative
         // freeze, but on its own flag; the drift towards the target still
         // runs (the early return sits after it).
@@ -946,7 +938,7 @@ mod tests {
         for w in [&mut walking, &mut lantern] {
             // Above 1 so the plain walk only decrements; at 1 it would fire
             // the whole target walk AND reset the counter in the same tick
-            // (`Main.cs:58861-58872`, the compose witness below pins that).
+            // (`Main.cs:60500-60532`, the compose witness below pins that).
             w.counter = 5;
             w.speed_current = 0.0;
             w.speed_target = 0.3;
@@ -964,7 +956,7 @@ mod tests {
 
     /// W4-c39 final phase (research/114 §10) — the compose-verify against
     /// d130's landed gate (`560a02ea`, research/83): the C# nests the
-    /// lantern check INSIDE the creative block (`Main.cs:58854-58859`),
+    /// lantern check INSIDE the creative block (`Main.cs:60494-60499`),
     /// so creative-frozen AND lanterns-up must behave exactly like either
     /// alone: the drift ran, the walk + clamp skipped. The port's two
     /// sequential returns (`frozen` then `lanterns_up`) compose to the
@@ -1031,7 +1023,7 @@ mod tests {
 
     #[test]
     fn lanterns_up_skips_the_target_walk_but_not_the_drift() {
-        // `Main.cs:58856-58859`: `LanternNight.LanternsUp` is its OWN early-out
+        // `Main.cs:60496-60499`: `LanternNight.LanternsUp` is its OWN early-out
         // inside the creative gate — the drift above it ran, the windCounter
         // walk below it (and the ±0.8 clamp behind the walk) skips. The port
         // splits it out of `frozen` (W4-d130): a same-seed twin with the flag
@@ -1056,7 +1048,7 @@ mod tests {
             lanterns.update_rain(0.0);
             creative.update_rain(0.0);
             // The lantern twin behaves EXACTLY like the creative-frozen twin:
-            // the drift ran (both sit after `:58832-58849`), the walk skipped.
+            // the drift ran (both sit after `:60470-60489`), the walk skipped.
             assert_eq!(
                 lanterns.speed_current.to_bits(),
                 creative.speed_current.to_bits()
@@ -1095,9 +1087,9 @@ mod tests {
             (2.0, 1.0),
         ];
         for (wind_speed, num) in cases {
-            let mut counter = 0.0_f32;
+            let mut counter = 0.0_f64;
             advance_counter(&mut counter, wind_speed);
-            let expected = 1.0 / 180.0 + 1.0 / 180.0 * num * 4.0;
+            let expected = 1.0 / 180.0 + 1.0 / 180.0 * f64::from(num) * 4.0;
             assert!(
                 (counter - expected).abs() < 1e-7,
                 "speed {wind_speed}: {counter} != {expected}"
@@ -1105,7 +1097,7 @@ mod tests {
         }
 
         // 180 ticks at full sway add 180 * (5/180) = 5.
-        let mut counter = 0.25_f32;
+        let mut counter = 0.25_f64;
         for _ in 0..180 {
             advance_counter(&mut counter, 1.2);
         }
@@ -1114,7 +1106,7 @@ mod tests {
 
     #[test]
     fn advance_tree_counter_matches_tree_formula() {
-        let mut counter = 0.0_f32;
+        let mut counter = 0.0_f64;
         for _ in 0..240 {
             advance_tree_counter(&mut counter, 1.2);
         }
@@ -1125,7 +1117,7 @@ mod tests {
     #[test]
     fn test_DW_4_1_sunflower_sway_counter() {
         // `TileDrawing.Update`'s sunflower counter
-        // (`TileDrawing.cs:374`): `counter += 1/420 + 1/420 * num * 5`
+        // (`TileDrawing.cs:379`): `counter += 1/420 + 1/420 * num * 5`
         // with `num = GetLerpValue(0.08, 1.2, |wind|, clamped)`.
         let cases = [
             (0.0_f32, 0.0_f32),
@@ -1135,9 +1127,9 @@ mod tests {
             (2.0, 1.0),
         ];
         for (wind_speed, num) in cases {
-            let mut counter = 0.0_f32;
+            let mut counter = 0.0_f64;
             advance_sunflower_counter(&mut counter, wind_speed);
-            let expected = 1.0 / 420.0 + 1.0 / 420.0 * num * 5.0;
+            let expected = 1.0 / 420.0 + 1.0 / 420.0 * f64::from(num) * 5.0;
             assert!(
                 (counter - expected).abs() < 1e-7,
                 "speed {wind_speed}: {counter} != {expected}"
@@ -1147,7 +1139,7 @@ mod tests {
         // 420 ticks at full sway add 420 * (6/420) = 6; the grass counter adds
         // 5/180 per tick, so the flower's 70-tick period is ≈1.94× the grass
         // 36-tick period at the same wind (`TileDrawing.cs:378-379`).
-        let mut counter = 0.0_f32;
+        let mut counter = 0.0_f64;
         for _ in 0..420 {
             advance_sunflower_counter(&mut counter, 1.2);
         }
@@ -1162,7 +1154,7 @@ mod tests {
             for x in [-123, -1, 0, 1, 57] {
                 for y in [0, 100, 250] {
                     for k in 0..16 {
-                        let counter = k as f32 * 0.125;
+                        let counter = k as f64 * 0.125;
                         let v = wind.cycle(x, y, counter);
                         // cos term is ±0.5; the lerp saturates at 1.
                         assert!(
@@ -1210,7 +1202,7 @@ mod tests {
     }
 
     /// W4-d16 residual 7 — `InAPlaceWithWind`'s out-of-world arm
-    /// (`WorldGen.cs:86868`): the `InWorld` guard SKIPS outside cells, so
+    /// (`WorldGen.cs:88464`): the `InWorld` guard SKIPS outside cells, so
     /// an edge-of-map region straddling the border still reads windy when
     /// its in-world cells are clear (the old refuse-on-`None` folded it
     /// calm). The liquid/wall refusals stand for in-world cells only.
@@ -1256,7 +1248,7 @@ mod tests {
         }
     }
 
-    // --- UpdateWindyDayState (Main.cs:12990-13027) ---
+    // --- UpdateWindyDayState (Main.cs:13257-13295) ---
     // (Rescued 2026-11-05, M1.4-BG-22: these three tests had been pasted
     // INSIDE `advance_vine_counter`'s body — nested fn items compile but the
     // test harness never collects them, so they silently never ran.)
@@ -1265,7 +1257,7 @@ mod tests {
     fn windy_day_holds_inside_the_band_and_flips_at_the_boundaries() {
         let mut w = Wind::new(1);
         // Clear day, inside the time window: target in [0.34, 0.4) holds the
-        // previous value (`Main.cs:13007-13012`).
+        // previous value (`Main.cs:13267-13274`).
         w.speed_target = 0.36;
         w.update_windy_day_state(0.0, 20000.0, true);
         assert!(!w.happy_windy_day); // started false, held
@@ -1283,7 +1275,7 @@ mod tests {
         assert!(!w.happy_windy_day);
 
         // Outside the time window or at night it is false regardless
-        // (`Main.cs:13000-13005`).
+        // (`Main.cs:13262-13266`).
         w.speed_target = 0.8;
         w.update_windy_day_state(0.0, 10000.0, true);
         assert!(!w.happy_windy_day);
@@ -1295,13 +1287,13 @@ mod tests {
     fn storm_holds_inside_the_band_and_any_rain_kills_windy_day() {
         let mut w = Wind::new(1);
         // The hold/turn-on bands gate on |windSpeedTarget| too
-        // (`Main.cs:13013-13020`); pin it inside the storm band — the seeded
+        // (`Main.cs:13278-13285`); pin it inside the storm band — the seeded
         // `Wind::new(1)` target is not, and this test never ran while it sat
         // inside `advance_vine_counter`, so the assumption went unvalidated.
         w.speed_target = 0.45;
-        // Raining: windy-day is false (`Main.cs:13025-13027`) and the storm
+        // Raining: windy-day is false (`Main.cs:13290-13293`) and the storm
         // flag holds inside rain [0.4, 0.5) x wind [0.34, 0.4)
-        // (`Main.cs:13013-13020`).
+        // (`Main.cs:13278-13285`).
         w.storming = true;
         w.happy_windy_day = true;
         w.update_windy_day_state(0.45, 20000.0, true);
@@ -1320,7 +1312,7 @@ mod tests {
         w.storming = true;
         w.update_windy_day_state(0.39, 20000.0, true);
         assert!(!w.storming);
-        // Fully clear sky always clears the storm flag (`:12992-12994`).
+        // Fully clear sky always clears the storm flag (`:13259-13261`).
         w.storming = true;
         w.update_windy_day_state(0.0, 20000.0, true);
         assert!(!w.storming);
@@ -1328,7 +1320,7 @@ mod tests {
 
     #[test]
     fn too_windy_for_butterflies_is_a_pure_target_threshold() {
-        // `NPC.TooWindyForButterflies` = |windSpeedTarget| >= 0.4 (NPC.cs:6885).
+        // `NPC.TooWindyForButterflies` = |windSpeedTarget| >= 0.4 (NPC.cs:6916).
         let mut w = Wind::new(1);
         w.speed_target = 0.399999;
         assert!(!w.too_windy_for_butterflies());
@@ -1337,13 +1329,13 @@ mod tests {
     }
 
     /// W4-g68 final-phase — the remix branch of `UpdateWindyDayState`
-    /// (`Main.cs:13021-13027`): when the sky is NOT fully clear a remix world
+    /// (`Main.cs:13286-13293`): when the sky is NOT fully clear a remix world
     /// clears the STORM flag and leaves the windy-day flag alone, while a
     /// non-remix world clears the windy-day flag. Written, NOT run (code-only).
     #[test]
     fn w4_g68_the_remix_branch_clears_storm_not_windy_day() {
         // Non-remix: rain >= 0.5 + wind >= 0.4 arms the storm, then the
-        // `:13025-13027` else clears the windy-day flag (storm stays).
+        // `:13290-13293` else clears the windy-day flag (storm stays).
         let mut classic = Wind::new(1);
         classic.speed_target = 0.45;
         classic.happy_windy_day = true;
@@ -1351,7 +1343,7 @@ mod tests {
         assert!(classic.storming, "the storm band armed it");
         assert!(!classic.happy_windy_day, "non-remix clears windy-day");
 
-        // Remix: the same band arms the storm, but `:13021-13024` clears the
+        // Remix: the same band arms the storm, but `:13286-13289` clears the
         // STORM flag instead and the windy-day flag is left untouched.
         let mut remix = Wind::new(1);
         remix.remix_world = true;
@@ -1362,7 +1354,7 @@ mod tests {
         assert!(remix.happy_windy_day, "remix leaves windy-day alone");
     }
 
-    /// W4-g68 final-phase — `Main.WindyEnoughForKiteDrops` (`Main.cs:2907`) is
+    /// W4-g68 final-phase — `Main.WindyEnoughForKiteDrops` (`Main.cs:3119`) is
     /// a pure |windSpeedTarget| >= `_maxWind` (0.4) threshold, the same value
     /// as the butterfly gate but a DISTINCT property (kept separate so a
     /// future `_maxWind` change moves only this one). Written, NOT run.
@@ -1382,8 +1374,8 @@ mod tests {
         assert!(!w.windy_enough_for_kite_drops());
     }
 
-    /// W4-g68 final-phase — `WorldGen.InAPlaceWithWind` (`WorldGen.cs:86858-
-    /// 86879`): an OUT-OF-BOUNDS cell is SKIPPED (`InWorld` false, `:86868`),
+    /// W4-g68 final-phase — `WorldGen.InAPlaceWithWind` (`WorldGen.cs:88454-
+    /// 88479`): an OUT-OF-BOUNDS cell is SKIPPED (`InWorld` false, `:88464`),
     /// not a refusal — only an in-world liquid / wind-blocking wall refuses.
     /// The old `return false` on `None` wrongly refused every probe touching
     /// the map edge (the sunflower's 2x5 window, the player's `wind_here`).
@@ -1417,13 +1409,14 @@ mod tests {
         assert!(w.in_a_place_with_wind(&world, 5, 10, 1, 1));
 
         // Below the wind-blown height the whole probe refuses up front
-        // (`DoesWindBlowAtThisHeight`, `:86860-86863`).
+        // (`DoesWindBlowAtThisHeight`, `:88444-88452`).
         assert!(!w.in_a_place_with_wind(&world, 5, 150, 1, 1));
     }
 }
 
 /// `TileID.Sets.SwaysInWindBasic` (`TileID.cs:273`, read by
-/// `TileDrawing.DrawGrass` at `TileDrawing.cs:7861`): the 1x1 tiles drawn with
+/// `TileDrawing.ShouldSwayInWind` at `TileDrawing.cs:7861`; `DrawGrass` reads
+/// the grass wind counter at `TileDrawing.cs:8541`): the 1x1 tiles drawn with
 /// the grass wind counter
 /// (`{ 3, 20, 24, 61, 703, 71, 73, 74, 83, 84, 110, 113, 201, 227, 529, 590,
 /// 595, 615, 624, 700, 656, 701, 637 }`). Re-exported from the generator's
@@ -1441,8 +1434,8 @@ pub fn wall_allows_wind(wall: u16) -> bool {
     )
 }
 
-/// `TileDrawing.UpdateLeafFrequency` (`TileDrawing.cs:7719-7771`): how often a
-/// visible tree part rolls for a leaf, as `1/Next()` ticks, times 7 (line 7770).
+/// `TileDrawing.UpdateLeafFrequency` (`TileDrawing.cs:7872-7924`): how often a
+/// visible tree part rolls for a leaf, as `1/Next()` ticks, times 7 (line 7923).
 pub fn leaf_frequency(wind_speed: f32) -> i32 {
     let num = wind_speed.abs();
     let base: i32 = if num <= 0.1 {
@@ -1473,18 +1466,20 @@ pub fn leaf_frequency(wind_speed: f32) -> i32 {
     base * 7
 }
 
-/// `TileDrawing.Update`'s sunflower counter (`TileDrawing.cs:374`):
-/// `counter += 1/420 + 1/420 * num * 5`.
-pub fn advance_sunflower_counter(counter: &mut f32, wind_speed: f32) {
-    let num = visual_wind_amount(wind_speed);
-    advance_phase(counter, 1.0 / 420.0 + 1.0 / 420.0 * num * 5.0);
+/// `TileDrawing.Update`'s sunflower counter (`TileDrawing.cs:379`):
+/// `counter += 1/420 + 1/420 * num * 5`. An unwrapped `f64` like the C#
+/// `_sunflowerWindCounter`.
+pub fn advance_sunflower_counter(counter: &mut f64, wind_speed: f32) {
+    let num = f64::from(visual_wind_amount(wind_speed));
+    *counter += 1.0 / 420.0 + 1.0 / 420.0 * num * 5.0;
 }
 
-/// `TileDrawing.Update`'s vine counter (`TileDrawing.cs:375`):
-/// `counter += 1/120 + 1/120 * num * 0.4000000059604645`.
-pub fn advance_vine_counter(counter: &mut f32, wind_speed: f32) {
-    let num = visual_wind_amount(wind_speed);
-    advance_phase(counter, 1.0 / 120.0 + 1.0 / 120.0 * num * 0.400_000_005_960_464_5);
+/// `TileDrawing.Update`'s vine counter (`TileDrawing.cs:380`):
+/// `counter += 1/120 + 1/120 * num * 0.4000000059604645`. An unwrapped `f64`
+/// like the C# `_vineWindCounter`.
+pub fn advance_vine_counter(counter: &mut f64, wind_speed: f32) {
+    let num = f64::from(visual_wind_amount(wind_speed));
+    *counter += 1.0 / 120.0 + 1.0 / 120.0 * num * 0.400_000_005_960_464_5;
 }
 
 #[cfg(test)]

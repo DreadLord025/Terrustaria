@@ -10228,7 +10228,7 @@ fn reset_genvars(core: &StreamCore, opts: &GenOptions) -> GenVars {
     ));
     gv.reset_surface = Some(super::bg_rolls::randomize_backgrounds(&mut reset_rng));
     gv.reset_moon = Some(reset_rng.next_max(9) as u8); // `RandomizeMoonState` (`:7787`)
-    // `:11344` `dungeonSide = genRand.Next(2) == 0 ? Left : Right`. The Reset
+    // `:11371` `dungeonSide = genRand.Next(2) == 0 ? Left : Right`. The Reset
     // formulas below honour the drawn side (jungle origin, snow band, beach
     // extras, dungeon column), but the port still LAYS OUT the dungeon on the
     // Right: the ~10 modules that derive `dungeon_side` from the column

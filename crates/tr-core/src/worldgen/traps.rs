@@ -51,7 +51,8 @@ fn solid_trap(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTile2` (`WorldGen.cs:71253-71272`) under the window.
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`) under the
+/// window: the `Place2x2` floor overload (no platform exemption).
 fn solid2_trap(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
@@ -64,6 +65,34 @@ fn solid2_trap(world: &World, x: i32, y: i32) -> bool {
         return false;
     }
     t.active() && td::TILE_SOLID.has(t.kind) && t.slope() == 0 && !t.half_brick() && !t.inactive()
+}
+
+/// `WorldGen.SolidTile2(int, int)` (`WorldGen.cs:71253-71272`) under the
+/// window: the `Place1x1` seat overload, which exempts an active solid
+/// platform (19 and peers) via `Platforms && (halfBrick || topSlope)`.
+fn solid2_1x1_trap(world: &World, x: i32, y: i32) -> bool {
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    if t.kind == 379
+        || (t.kind == 190 && !world.tile_solid_190)
+        || (t.kind == 192 && !world.tile_solid_192)
+        || (t.kind == 659 && !world.tile_solid_659)
+    {
+        return false;
+    }
+    t.active()
+        && td::TILE_SOLID.has(t.kind)
+        && ((td::SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope()))
+            || t.slope() == 0)
+        && !t.half_brick()
+        && !t.inactive()
+}
+
+/// `Main.tileSolid[kind]` under the Traps window (`tileSolid[379] = false`,
+/// `:18790`/`:18914`): a Bubble (379) reads non-solid.
+fn sand_solid_trap(kind: u16) -> bool {
+    kind != 379 && td::TILE_SOLID.has(kind)
 }
 
 /// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`)
@@ -221,7 +250,7 @@ fn place_1x1(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     }
     let below_kind = world.tile(x, y + 1).map(|t| t.kind).unwrap_or(0);
     let mechanism_veto = td::SET_IS_A_MECHANISM.has(kind) && is_boulder(below_kind);
-    if mechanism_veto || !solid2_trap(world, x, y + 1) || world.tile(x, y).is_some_and(|t| t.active())
+    if mechanism_veto || !solid2_1x1_trap(world, x, y + 1) || world.tile(x, y).is_some_and(|t| t.active())
     {
         return;
     }
@@ -287,9 +316,9 @@ fn place_2x2(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 
 /// `WorldGen.KillTile` during generation — the port's `edit::kill_tile`
 /// with `no_item: true` (the C# forces noItem while generating,
-/// `:63545-63548`).
-fn kill(world: &mut World, x: i32, y: i32) {
-    crate::edit::kill_tile_legacy(world, x, y, true);
+/// `:63545-63548`) drawing from the pass `genRand` stream (`:64145`).
+fn kill(world: &mut World, x: i32, y: i32, rng: &mut Rng) {
+    crate::edit::kill_tile(world, x, y, true, &mut rng.0);
 }
 
 /// The red-wire walk between the plate and the trap
@@ -454,7 +483,7 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
             .tile(x, num11)
             .is_some_and(|t| t.active() && matches!(t.kind, 481 | 482 | 483))
     };
-    // The left walk (`:9061-9070`).
+    // The left walk (`:9017-9025`).
     let mut num10 = x2;
     while !solid_trap(world, num10, num11) && !cracked(world, num10) {
         num10 -= 1;
@@ -463,7 +492,7 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
         }
     }
     let num12 = num10;
-    // The right walk (`:9072-9081`).
+    // The right walk (`:9028-9036`).
     num10 = x2;
     while !solid_trap(world, num10, num11) && !cracked(world, num10) {
         num10 += 1;
@@ -494,7 +523,7 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
     if flag4 && bad_housing(world, num13) {
         flag4 = false;
     }
-    // `:9113-9140`: the side pick.
+    // `:9066-9091`: the side pick.
     let (wall_x, from_left) = if flag3 && flag4 {
         if rng.range(0, 2) == 0 {
             (num13, false)
@@ -514,11 +543,11 @@ fn trap_dart(world: &mut World, x2: i32, num: i32, floor_wall: u16, rng: &mut Rn
     if world.tile(wall_x, num11).map(|t| t.wall).unwrap_or(0) == 350 {
         return false;
     }
-    // `:9153-9161`: the plate.
+    // `:9102-9109`: the plate.
     let plate_style = if floor_wall > 0 { 2 } else { rng.range(2, 4) };
     place_1x1(world, x2, num, 135, plate_style);
-    // `:9162`: the dart's niche.
-    kill(world, wall_x, num11);
+    // `:9110`: the dart's niche.
+    kill(world, wall_x, num11, rng);
     // `:9110` `KillTile` leaves the niche inactive with `frameX = frameY =
     // -1`; `PlaceTile`'s pre-step (`:60070-60073`) then `Clear(Tile |
     // TilePaint | Slope)`s an inactive destination (`Tile.cs:744-777`: type
@@ -559,7 +588,7 @@ fn trap_boulder(
     boulder_pets: &mut i32,
     rng: &mut Rng,
 ) -> bool {
-    // `:9204-9210`: the pet cap by world size (`GetWorldSize`
+    // `:9158-9168`: the pet cap by world size (`GetWorldSize`
     // `:6559-6570`: ≤4200 → 0, ≤6400 → 1, else 2).
     let num20 = if world.width <= 4200 {
         2
@@ -570,7 +599,7 @@ fn trap_boulder(
     };
     let num21 = x2 + rng.range(-1, 2);
     let mut num22 = num - 8;
-    // `:9221-9264`: the upward body scan.
+    // `:9173-9220`: the upward body scan.
     loop {
         let mut flag6 = true;
         let mut num23 = 0;
@@ -606,7 +635,7 @@ fn trap_boulder(
             break;
         }
     }
-    // `:9270-9281`: the height + chest + boulder gates.
+    // `:9221-9241`: the height + chest + boulder gates.
     if num - num22 <= 5 || num - num22 >= 40 {
         return false;
     }
@@ -616,15 +645,15 @@ fn trap_boulder(
     if boulder_nearby(world, num21, num22, 10) {
         return false;
     }
-    // `:9282-9292`: the shaft carve.
+    // `:9242-9251`: the shaft carve.
     for num26 in num21..=(num21 + 1) {
         for num27 in num22..=num {
             if world.tile(num26, num27).map(|t| t.kind).unwrap_or(0) != 379 {
-                kill(world, num26, num27);
+                kill(world, num26, num27, rng);
             }
         }
     }
-    // `:9293-9302`: the stone rim.
+    // `:9252-9261`: the stone rim.
     for num28 in (num21 - 2)..=(num21 + 3) {
         for num29 in (num22 - 2)..=(num22 + 3) {
             if solid_trap(world, num28, num29) {
@@ -634,11 +663,11 @@ fn trap_boulder(
             }
         }
     }
-    // `:9303-9305`: the plate + the two stone supports.
+    // `:9262-9264`: the plate + the two stone supports.
     place_1x1(world, x2, num, 135, 7);
     place_stone(world, num21, num22 + 2);
     place_stone(world, num21 + 1, num22 + 2);
-    // `:9306-9355`: the boulder-type roll chain (the classic maxValues
+    // `:9265-9311`: the boulder-type roll chain (the classic maxValues
     // 7/2/3/6; the noTraps overrides are the seed lane's).
     let mut num30: u16 = 138;
     if rng.range(0, 2) == 0 && close_to_spiders(world, num21, num22) {
@@ -652,13 +681,13 @@ fn trap_boulder(
     } else if rng.range(0, 20) == 0 {
         num30 = 664;
     }
-    // `:9356-9360`: the pet boulder.
+    // `:9312-9316`: the pet boulder.
     if num30 == 138 && *boulder_pets < num20 {
         *boulder_pets += 1;
         num30 = 716;
     }
     place_2x2(world, num21 + 1, num22 + 1, num30, 0);
-    // `:9362-9375`: the 2×3 actuated stone grid.
+    // `:9318-9329`: the 2×3 actuated stone grid.
     num22 += 2;
     for num31 in 0..2 {
         for num32 in 0..3 {
@@ -731,7 +760,7 @@ fn trap_explosive(world: &mut World, x2: i32, num: i32, rng: &mut Rng) -> bool {
             }
         }
     }
-    kill(world, num5, num6);
+    kill(world, num5, num6, rng);
     if let Some(t) = world.tile_mut(num5, num6) {
         t.flags |= FLAG_ACTIVE;
         t.kind = 141;
@@ -741,7 +770,7 @@ fn trap_explosive(world: &mut World, x2: i32, num: i32, rng: &mut Rng) -> bool {
     place_1x1(world, x2, num, 135, rng.range(2, 4));
     wire_walk(world, x2, num, num5, num6);
     // The C# `break`s out of the switch to the shared `return false`
-    // (`:9508-9512`) — the explosive case reports failure even on a
+    // (`:9459-9464`) — the explosive case reports failure even on a
     // successful place (the trapDiag success bump is the only effect).
     false
 }
@@ -761,6 +790,18 @@ fn trap_geyser(world: &mut World, x2: i32, num: i32, rng: &mut Rng) -> bool {
     }
     if !trap_can_continue(world, x2, num) {
         return false;
+    }
+    // `:9430-9440`: the no-traps gate (`Next(3)` roll + the 443 scan).
+    if world.seeds.contains(crate::seeds::SeedFlags::NO_TRAPS)
+        && (world.seeds.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY)
+            || world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES))
+    {
+        if rng.range(0, 3) != 0 {
+            return false;
+        }
+        if is_tile_nearby(world, x2, num, 443, 30) {
+            return false;
+        }
     }
     for k in x2..=(x2 + 1) {
         let num2 = num + 1;
@@ -807,7 +848,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     let num2 = 4;
     let num3 = 25;
     let underworld = world.height - 200;
-    // `:35472-35477`: the drop scan.
+    // `:35888-35894`: the drop scan.
     let mut k = j;
     while !world.tile(i, k).is_some_and(|t| t.active()) && k < underworld {
         k += 1;
@@ -815,18 +856,18 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     if k >= underworld {
         return false;
     }
-    // `:35478-35485`: the floor + sand/wall gates.
+    // `:35895-35902`: the floor + sand/wall gates.
     let Some(floor) = world.tile(i, k) else {
         return false;
     };
-    if !td::TILE_SOLID.has(floor.kind) || floor.half_brick() || floor.top_slope() {
+    if !sand_solid_trap(floor.kind) || floor.half_brick() || floor.top_slope() {
         return false;
     }
     if !matches!(floor.kind, 53 | 397 | 396) || !matches!(floor.wall, 216 | 187) {
         return false;
     }
     k -= 1;
-    // `:35487-35519`: the ±25 veto box.
+    // `:35907-35944`: the ±25 veto box.
     let mut num4 = -1;
     let num5 = rng.range(6, 12);
     let num6 = rng.range(6, 14);
@@ -846,12 +887,12 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             }
         }
     }
-    // `:35520-35531`: the solid floor + the 162 veto.
+    // `:35945-35958`: the solid floor + the 162 veto.
     for n in (i - 2)..=(i + 2) {
         for num7 in (k + 1)..=(k + 3) {
             if !world
                 .tile(n, num7)
-                .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind))
+                .is_some_and(|t| t.active() && sand_solid_trap(t.kind))
             {
                 return false;
             }
@@ -860,7 +901,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     if world.tile(i, k + 1).is_some_and(|t| t.kind == 162) {
         return false;
     }
-    // `:35532-35545`: the 30-up sandstone ceiling search.
+    // `:35959-35977`: the 30-up sandstone ceiling search + gates.
     let mut num8 = k;
     while num8 > k - 30 {
         if let Some(t) = world.tile(i, num8) {
@@ -880,13 +921,13 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     if k - num4 < num6 + num2 {
         return false;
     }
-    // `:35561-35585`: the mid-row clear + the ore veto + the solid count.
+    // `:35979-36006`: the mid-row clear + the ore veto + the solid count.
     let mut num9 = 0;
     let num10 = (k + num4) / 2;
     for num11 in (i - num5)..=(i + num5) {
         if world
             .tile(num11, num10)
-            .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind))
+            .is_some_and(|t| t.active() && sand_solid_trap(t.kind))
         {
             return false;
         }
@@ -896,7 +937,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
                     if td::SET_ORE.has(t.kind) || t.kind == 404 {
                         return false;
                     }
-                    if td::TILE_SOLID.has(t.kind) {
+                    if sand_solid_trap(t.kind) {
                         num9 += 1;
                     }
                 }
@@ -906,12 +947,12 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
     if (num9 as f64) < ((num5 * 2 + 1) * (num6 + 1)) as f64 * 0.75 {
         return false;
     }
-    // `:35586-35634`: the shell write.
+    // `:36007-36060`: the shell write.
     for num13 in (i - num5 - 1)..=(i + num5 + 1) {
         for num14 in (num4 - num6)..=num4 {
             let flag = world
                 .tile(num13, num14)
-                .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind));
+                .is_some_and(|t| t.active() && sand_solid_trap(t.kind));
             if num14 == num4 {
                 if let Some(t) = world.tile_mut(num13, num14) {
                     t.set_slope(0);
@@ -924,7 +965,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             } else if num14 == num4 - num6 {
                 let above_solid = world
                     .tile(num13, num14 - 1)
-                    .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind));
+                    .is_some_and(|t| t.active() && sand_solid_trap(t.kind));
                 if let Some(t) = world.tile_mut(num13, num14) {
                     clear_tile(t);
                     t.flags |= FLAG_ACTIVE;
@@ -948,7 +989,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             }
         }
     }
-    // `:35635-35675`: the side-column slope tidy.
+    // `:36061-36093`: the side-column slope tidy.
     let lo = (num4 as f64 - num6 as f64 * 0.666) as i32;
     let hi = num4 as f64 - num6 as f64 * 0.333;
     let mut num15 = lo;
@@ -975,7 +1016,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             }
             if !world
                 .tile(side, num15)
-                .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind))
+                .is_some_and(|t| t.active() && sand_solid_trap(t.kind))
             {
                 if let Some(t) = world.tile_mut(side, num15) {
                     t.flags |= FLAG_ACTIVE;
@@ -985,7 +1026,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
         }
         num15 += 1;
     }
-    // `:35676-35693`: the inner-column slope clear + the top-row tidy.
+    // `:36094-36113`: the inner-column slope clear + the top-row tidy.
     for num16 in (num4 - num6)..=num4 {
         for side in [i - num5 - 2, i - num5 - 1, i - num5 + 1, i - num5 + 2] {
             if let Some(t) = world.tile_mut(side, num16) {
@@ -1003,13 +1044,13 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             t.flags &= !FLAG_HALF_BRICK;
         }
     }
-    // `:35694-35698`: the plate row carve + the plate.
-    kill(world, i - 2, k);
-    kill(world, i - 1, k);
-    kill(world, i + 1, k);
-    kill(world, i + 2, k);
+    // `:36114-36118`: the plate row carve + the plate.
+    kill(world, i - 2, k, rng);
+    kill(world, i - 1, k, rng);
+    kill(world, i + 1, k, rng);
+    kill(world, i + 2, k, rng);
     place_1x1(world, i, k, 135, 7);
-    // `:35699-35733`: the actuated/wired sand column.
+    // `:36119-36153`: the actuated/wired sand column.
     for num19 in (i - num5)..=(i + num5) {
         let mut num20 = k;
         let off = (num19 - i).abs() as f64;
@@ -1027,7 +1068,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
             }
             if world
                 .tile(num19, num21)
-                .is_some_and(|t| t.active() && td::TILE_SOLID.has(t.kind))
+                .is_some_and(|t| t.active() && sand_solid_trap(t.kind))
             {
                 if num21 < num4 + num - 4 {
                     if let Some(t) = world.tile_mut(num19, num21) {
@@ -1035,7 +1076,7 @@ fn place_sand_trap(world: &mut World, i: i32, j: i32, rng: &mut Rng) -> bool {
                     }
                     world.wires.set(num19, num21, crate::wiring::WireColor::Red, true);
                 } else if num21 < num20 {
-                    kill(world, num19, num21);
+                    kill(world, num19, num21, rng);
                 }
             }
         }

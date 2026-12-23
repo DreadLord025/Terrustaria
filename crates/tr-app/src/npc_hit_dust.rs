@@ -927,7 +927,7 @@ pub fn replay_hit_dust(
             // §§3-4, g62 EMIT-AT-WIRING). Per iteration the C# order:
             // `:83067` NewGore((position.X, Center.Y - 10f), Zero, 1218)
             // draws the 2 pool kicks FIRST (Next(10,31) Y then
-            // Next(-20,21) X, Gore.cs:1327-1328; Scale = 1f default),
+            // Next(-20,21) X, Gore.cs:1401-1402; Scale = 1f default),
             // THEN `:83068` OVERWRITES the slot velocity, its
             // Next(1,10) then Next(4) consumed in argument order
             // (×2 / −(2.5+…) — NOT the death arm's ×2.5 / −(3+…)).
@@ -3694,7 +3694,7 @@ mod tests {
         }
         for _ in 0..5 {
             let _ = twin_rng.next_range(276, 283);
-            // `Gore.NewGore`'s own two kicks (`Gore.cs:1327-1328`).
+            // `Gore.NewGore`'s own two kicks (`Gore.cs:1401-1402`).
             let _ = twin_rng.next_range(10, 31);
             let _ = twin_rng.next_range(-20, 21);
             let _ = twin_rng.next_range(-20, 21); // `:85854` scale jitter

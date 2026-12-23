@@ -1,12 +1,12 @@
 //! The crafting recipe grid's nested element classes — W4-f23 (census lane 4,
-//! research/18e): `NewCraftingUI.RecipeEntry` (`GameContent/UI/NewCraftingUI.cs:23-39`)
-//! and `NewCraftingUI.ItemGrid : UIDynamicItemCollection<RecipeEntry>` (`:41-76`).
+//! research/18e): `NewCraftingUI.RecipeEntry` (`GameContent/UI/NewCraftingUI.cs:24-40`)
+//! and `NewCraftingUI.ItemGrid : UIDynamicItemCollection<RecipeEntry>` (`:42-77`).
 //! The d81-d83 census enumerated `Elements/` files only; this nested
 //! `UIElement` subclass (the in-game crafting grid) was in no lane's rows.
 //! `ui/crafting.rs` ports the panel chrome + `recipe_cell` geometry (the
 //! `UIDynamicItemCollection` half, d82 row 30's `item_collection` module on
 //! that lane); this ports the *entry state + DrawSlot machine* the geometry
-//! feeds. `DisabledSlotColor` (`:226`, `:994`) and `IsGridPoint` (`:754-761`)
+//! feeds. `DisabledSlotColor` (`:228`) and `IsGridPoint` (`:760-767`)
 //! ride along — they are the class's own statics.
 //!
 //! Immediate-mode ruling (research/18): pure state/geometry helpers; the
@@ -23,26 +23,26 @@
 
 use super::color;
 
-/// `NewCraftingUI.DisabledSlotColor` (`NewCraftingUI.cs:226`, set in the
-/// static ctor `:994`): `new Color(160, 160, 160, 255)` — the tint an
-/// unavailable recipe's slot draws with (`:74`, `:563`).
+/// `NewCraftingUI.DisabledSlotColor` (`NewCraftingUI.cs:228`, inline field):
+/// `new Color(160, 160, 160, 255)` — the tint an
+/// unavailable recipe's slot draws with (`:75`, `:569`).
 pub const DISABLED_SLOT_COLOR: [u8; 4] = [160, 160, 160, 255];
 
-/// `RecipeEntry` (`NewCraftingUI.cs:23-39`): the raw recipe index plus the
+/// `RecipeEntry` (`NewCraftingUI.cs:24-40`): the raw recipe index plus the
 /// two -1-initialised list positions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecipeEntry {
-    /// `public readonly int index` (`:25`) — the `Main.recipe` index.
+    /// `public readonly int index` (`:26`) — the `Main.recipe` index.
     pub index: usize,
-    /// `availableIndex = -1` (`:27`) — position in `Main.availableRecipe`,
+    /// `availableIndex = -1` (`:28`) — position in `Main.availableRecipe`,
     /// -1 while the recipe's requirements are unmet.
     pub available_index: i32,
-    /// `gridIndex = -1` (`:29`) — position in the shown grid list.
+    /// `gridIndex = -1` (`:30`) — position in the shown grid list.
     pub grid_index: i32,
 }
 
 impl RecipeEntry {
-    /// The ctor (`:35-38`): index set, both list positions -1.
+    /// The ctor (`:36-39`): index set, both list positions -1.
     pub fn new(index: usize) -> Self {
         Self {
             index,
@@ -51,25 +51,25 @@ impl RecipeEntry {
         }
     }
 
-    /// `Available => availableIndex >= 0` (`:31`).
+    /// `Available => availableIndex >= 0` (`:32`).
     pub fn available(&self) -> bool {
         self.available_index >= 0
     }
 
-    /// `Recipe => Main.recipe[this.index]` (`:33`) — the port's recipe table.
+    /// `Recipe => Main.recipe[this.index]` (`:34`) — the port's recipe table.
     pub(crate) fn recipe(&self) -> &'static crate::craft::Recipe {
         &crate::craft::RECIPES[self.index]
     }
 }
 
-/// `UpdateContents`'s `recipeEntry.availableIndex = i` (`NewCraftingUI.cs:610`):
+/// `UpdateContents`'s `recipeEntry.availableIndex = i` (`NewCraftingUI.cs:616`):
 /// `i` walks `Main.availableRecipe` — the RAW available list — so a shown
 /// entry's `availableIndex` is its position in that raw list, NOT its grid
-/// position. With a filter tab active the two diverge (`:596-611`: the
+/// position. With a filter tab active the two diverge (`:596-617`: the
 /// `gridIndex` counts `_filteredRecipes`, the `availableIndex` counts
 /// `availableRecipe`), and `Main.focusRecipe` rides the raw position
-/// (`HandleCraftSlot` `:510`, `UpdateContents` `:622`). A recipe absent from
-/// the raw list keeps the ctor's -1 (`:592`) — `Available` false.
+/// (`HandleCraftSlot` `:514`, `UpdateContents` `:628`). A recipe absent from
+/// the raw list keeps the ctor's -1 (`:598`) — `Available` false.
 pub fn available_position(available: &[usize], recipe: usize) -> i32 {
     available
         .iter()
@@ -77,7 +77,7 @@ pub fn available_position(available: &[usize], recipe: usize) -> i32 {
         .map_or(-1, |p| p as i32)
 }
 
-/// `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): the persistent
+/// `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-634`): the persistent
 /// `_recipes` / `_filteredRecipes` lists. All entries reset to
 /// `availableIndex = -1`, then every raw `Main.availableRecipe[i]` creates its
 /// entry on first sight (appended in first-seen order), adds it to the shown
@@ -114,34 +114,34 @@ pub fn update_contents(
     }
 }
 
-/// `NewCraftingUI.IsGridPoint` (`:754-761`): the grid's gamepad link-point
+/// `NewCraftingUI.IsGridPoint` (`:760-767`): the grid's gamepad link-point
 /// window is `[20100, 21000)` — `point >= 20100 && point < 21000`.
 pub fn is_grid_point(point: i32) -> bool {
     point >= 20100 && point < 21000
 }
 
-/// `ItemGrid.DrawSlot`'s observable outputs (`NewCraftingUI.cs:55-75`), in
+/// `ItemGrid.DrawSlot`'s observable outputs (`NewCraftingUI.cs:56-76`), in
 /// the C#'s write order: the two highlight statics, then the hover latch,
 /// then the `ItemSlot.Draw` tint. The draw call itself is context 41 at the
-/// hitbox's `TopLeft()` (`:58`, `:74`; the base walk passes it,
-/// `UIDynamicItemCollection.cs:52`).
+/// hitbox's `TopLeft()` (`:59`, `:75`; the base walk passes it,
+/// `UIDynamicItemCollection.cs:53`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SlotDraw {
-    /// `ItemSlot.DrawSelectionHighlightForGridSlot` (`:61`/`:66`) — the
+    /// `ItemSlot.DrawSelectionHighlightForGridSlot` (`:62`/`:67`) — the
     /// context-41 `InventoryBack24` overlay gate (`ItemSlot.cs:2355-2358`).
     pub grid_selection_highlight: bool,
     /// `UILinkPointNavigator.Shortcuts.ItemSlotShouldHighlightAsSelected`
-    /// (`:62`/`:67`) — gamepad-only, unported consumer, kept as data.
+    /// (`:63`/`:68`) — gamepad-only, unported consumer, kept as data.
     pub gamepad_selected_highlight: bool,
-    /// `hovering` (`:69-73`): the parent's `_hoveredEntry = entry` +
+    /// `hovering` (`:70-74`): the parent's `_hoveredEntry = entry` +
     /// `HandleCraftSlot(entry, 41)` fire only on this edge.
     pub hovered: bool,
-    /// The `ItemSlot.Draw` tint (`:74`): `entry.Available ? Color.White :
+    /// The `ItemSlot.Draw` tint (`:75`): `entry.Available ? Color.White :
     /// DisabledSlotColor`.
     pub tint: [u8; 4],
 }
 
-/// The base walk's hover gate (`UIDynamicItemCollection.cs:52`):
+/// The base walk's hover gate (`UIDynamicItemCollection.cs:53`):
 /// `base.IsMouseHovering && itemSlotHitbox.Contains(value) &&
 /// !PlayerInput.IgnoreMouseInterface`, where `value` is
 /// `UserInterface.ActiveInstance.MousePosition.ToPoint()` — the mouse
@@ -161,10 +161,10 @@ pub fn slot_hovering(
         && !ignore_mouse_interface
 }
 
-/// `ItemGrid.DrawSlot` (`NewCraftingUI.cs:55-75`). `selected_recipe_index`
-/// is the parent's `_selectedRecipeIndex` (`:196`, `int?` — `None` is null,
-/// which never equals an entry index, `:66`); `using_gamepad` +
-/// `current_point` drive the `:59` arm (`PlayerInput.UsingGamepad &&
+/// `ItemGrid.DrawSlot` (`NewCraftingUI.cs:56-76`). `selected_recipe_index`
+/// is the parent's `_selectedRecipeIndex` (`:198`, `int?` — `None` is null,
+/// which never equals an entry index, `:67`); `using_gamepad` +
+/// `current_point` drive the `:60` arm (`PlayerInput.UsingGamepad &&
 /// IsGridPoint(UILinkPointNavigator.CurrentPoint)`).
 pub fn draw_slot(
     entry: &RecipeEntry,
@@ -173,21 +173,21 @@ pub fn draw_slot(
     current_point: i32,
     hovering: bool,
 ) -> SlotDraw {
-    // `int context = 41` (`:58`) is constant — the caller's draw context.
+    // `int context = 41` (`:59`) is constant — the caller's draw context.
     let (grid_selection_highlight, gamepad_selected_highlight) =
         if using_gamepad && is_grid_point(current_point) {
-            // `:61-62`: the grid overlay off, the gamepad shortcut rides hover.
+            // `:62-63`: the grid overlay off, the gamepad shortcut rides hover.
             (false, hovering)
         } else {
-            // `:66-67`: the overlay marks the selected recipe; shortcut off.
+            // `:67-68`: the overlay marks the selected recipe; shortcut off.
             (selected_recipe_index == Some(entry.index), false)
         };
     SlotDraw {
         grid_selection_highlight,
         gamepad_selected_highlight,
-        hovered: hovering, // `:69-73`
+        hovered: hovering, // `:70-74`
         tint: if entry.available() {
-            [255, 255, 255, 255] // `Color.White` (`:74`)
+            [255, 255, 255, 255] // `Color.White` (`:75`)
         } else {
             DISABLED_SLOT_COLOR
         },
@@ -207,7 +207,7 @@ pub fn slot_tint(entry: &RecipeEntry) -> [f32; 4] {
 mod tests {
     use super::*;
 
-    /// The ctor + `Available` (`NewCraftingUI.cs:27-38`): both positions
+    /// The ctor + `Available` (`NewCraftingUI.cs:24-40`): both positions
     /// start -1, `Available` is the `availableIndex >= 0` gate.
     #[test]
     fn entries_start_unavailable_until_placed() {
@@ -221,7 +221,7 @@ mod tests {
         assert_eq!(placed.recipe().create, crate::craft::RECIPES[7].create);
     }
 
-    /// `IsGridPoint` (`:754-761`): the half-open `[20100, 21000)` window.
+    /// `IsGridPoint` (`:760-767`): the half-open `[20100, 21000)` window.
     #[test]
     fn the_grid_point_window_is_half_open() {
         assert!(!is_grid_point(20099));
@@ -231,7 +231,7 @@ mod tests {
         assert!(!is_grid_point(0));
     }
 
-    /// `DrawSlot`'s two arms (`:59-68`) + the tint pick (`:74`): mouse mode
+    /// `DrawSlot`'s two arms (`:60-69`) + the tint pick (`:75`): mouse mode
     /// marks the selected recipe on the grid overlay, gamepad mode moves the
     /// highlight to the hover-driven shortcut; unavailable recipes grey to
     /// (160,160,160,255).
@@ -248,14 +248,14 @@ mod tests {
         assert!(!draw_slot(&e, Some(4), false, 0, false).grid_selection_highlight);
         assert!(!draw_slot(&e, None, false, 0, false).grid_selection_highlight);
         // Gamepad arm inside the window: overlay OFF even when selected,
-        // shortcut = hovering (`:61-62`).
+        // shortcut = hovering (`:62-63`).
         let g = draw_slot(&e, Some(3), true, 20150, true);
         assert!(!g.grid_selection_highlight);
         assert!(g.gamepad_selected_highlight);
         assert!(g.hovered);
-        // Gamepad outside the window falls back to the mouse arm (`:59`).
+        // Gamepad outside the window falls back to the mouse arm (`:60`).
         assert!(draw_slot(&e, Some(3), true, 21000, false).grid_selection_highlight);
-        // Unavailable: the DisabledSlotColor grey, alpha 255 (`:994`).
+        // Unavailable: the DisabledSlotColor grey, alpha 255 (`:228`).
         let u = RecipeEntry::new(3);
         assert_eq!(
             draw_slot(&u, None, false, 0, false).tint,
@@ -267,7 +267,7 @@ mod tests {
         );
     }
 
-    /// The base walk's hover gate (`UIDynamicItemCollection.cs:52`): all
+    /// The base walk's hover gate (`UIDynamicItemCollection.cs:53`): all
     /// three conjuncts, int-truncated mouse, exclusive right/bottom edges.
     #[test]
     fn hovering_needs_element_hover_containment_and_mouse_interface() {
@@ -289,10 +289,10 @@ mod tests {
         );
     }
 
-    /// W4-f23 deviation fix: `availableIndex = i` (`NewCraftingUI.cs:610`)
+    /// W4-f23 deviation fix: `availableIndex = i` (`NewCraftingUI.cs:616`)
     /// counts the RAW `Main.availableRecipe` list, not the shown grid — with
-    /// a filter active the two diverge (`:596-611`), and `Main.focusRecipe`
-    /// rides the raw position (`HandleCraftSlot` `:510`, `:622`).
+    /// a filter active the two diverge (`:596-617`), and `Main.focusRecipe`
+    /// rides the raw position (`HandleCraftSlot` `:514`, `:628`).
     #[test]
     fn available_position_counts_the_raw_list_not_the_grid() {
         // Raw availableRecipe = [7, 3, 12, 5]; a filter shows only [3, 5].
@@ -301,11 +301,11 @@ mod tests {
         // The shown entries' availableIndex values are their RAW positions.
         assert_eq!(available_position(&raw, shown[0]), 1, "not grid index 0");
         assert_eq!(available_position(&raw, shown[1]), 3, "not grid index 1");
-        // Every raw entry maps to its own position (`:596-610`'s loop).
+        // Every raw entry maps to its own position (`:596-616`'s loop).
         for (i, &r) in raw.iter().enumerate() {
             assert_eq!(available_position(&raw, r), i as i32);
         }
-        // A recipe outside the raw list keeps the ctor's -1 (`:592`) —
+        // A recipe outside the raw list keeps the ctor's -1 (`:598`) —
         // `Available` false, the DisabledSlotColor arm.
         assert_eq!(available_position(&raw, 99), -1);
         let mut e = RecipeEntry::new(99);

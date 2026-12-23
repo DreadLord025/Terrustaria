@@ -12,8 +12,9 @@
 //! exists (the egg's `Transform(479)` swaps the WHOLE defaults row —
 //! the new type carries aiStyle 90). The kind is wired:
 //! `NpcKind::MothronEgg` (cs_id 478, aiStyle 89, `npc/data.rs`), the
-//! `89 =>` axis arm `npc.rs::axis_style89`, and the `Transform(479)`
-//! drain arm resolves 479 → `NpcKind::MothronSpawn` (`world_sim/npcs.rs`).
+//! `89 =>` axis arm `npc.rs::axis_style89`, which resolves the
+//! `Transform(479)` request INLINE before the hatch tick's integration
+//! (the C# `AI()` order; 479 → `NpcKind::MothronSpawn`).
 //!
 //! ## The machine
 //!
@@ -26,8 +27,9 @@
 //! justHit tick SUBTRACTS `Next(10,21)` — and a SECOND `Next(10,21)`
 //! when NOT expert (`:38789-38792`, the classic double-draw); then
 //! `ai[0]++`; at ≥ the threshold the `Transform(479)` request
-//! (`NPC.cs:82064-82125` — the port's `wants_transform` seam; the
-//! drain resolves 479 → `NpcKind::MothronSpawn`). `Transform`'s body is
+//! (`NPC.cs:82064-82125` — the port's [`Style89Outcome::transform`]
+//! seam; `npc.rs::axis_style89` resolves 479 → `NpcKind::MothronSpawn`
+//! inline, before the hatch tick's gravity/collision). `Transform`'s body is
 //! `if (Main.netMode != 1)` (`:82066`), so a client's hatch is a no-op:
 //! no request, no visuals, `ai[0]` keeps growing.
 //!
@@ -57,9 +59,10 @@
 //! * The egg integrates under GRAVITY with tile collision (the
 //!   caller's movement step — no flags written by the arm).
 //! * `Transform(479)` is a REQUEST ([`Style89Outcome::transform`])
-//!   — the sim's transform drain owns the defaults swap + the
-//!   bottom-anchored reposition (`npc.rs::transform_to_kind`) and maps
-//!   479 → `NpcKind::MothronSpawn` (`world_sim/npcs.rs`).
+//!   — the caller owns the defaults swap + the bottom-anchored
+//!   reposition (`npc.rs::transform_to_kind`); `npc.rs::axis_style89`
+//!   runs it inline at the hatch (the C# `AI()` position, before this
+//!   tick's integration) and maps 479 → `NpcKind::MothronSpawn`.
 //! * `TransformVisuals(478, 479)` (`:81956-81969`) runs inline at the
 //!   hatch, before the wiggle check: the live pools ride
 //!   [`Style89Env::hatch_pools`] from `npc.rs::axis_style89` (30

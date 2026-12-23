@@ -65,9 +65,10 @@
 //! **Round 5 (the phaseblade pair, sites 35/36):** the 18 light-carrying
 //! `IsAPhaseblade` kinds (1059-1076, 1101/1102) now emit their centre +
 //! tile-above pair (`phase_blade_color`); the 1074 stays dark by the C#
-//! `type != 1074` gate. Accounting: **63 ported sites (58 in this feed +
-//! 1 draw-side 855 graft + 4 rand-armed in the sim) / 67 light
-//! contributions, 2 audit-landed, 2 absent** (731; 756). The 1101/1102
+//! `type != 1074` gate. Accounting (audit 4 c14211/c14212 adds the 731 and
+//! 756 arms): **65 ported sites (60 in this feed + 1 draw-side 855 graft +
+//! 4 rand-armed in the sim) / 67 light contributions, 2 audit-landed, 0
+//! absent** (731 and 756 are ported but still unrowed). The 1101/1102
 //! rainbow reads `miscCounterNormalized` off `proj_lights_a_ctx`'s
 //! `misc_counter` (C# `Item.cs:41289`; audit 3 c1513); the plain
 //! `proj_lights_a` keeps counter 0 until `draw.rs` threads it (cross-file).
@@ -185,11 +186,12 @@
 //!   `AddLight(Center, (0.3,0.9,0.7)·Opacity)` (AI_123, the 641 arm).
 //!   PORTED.
 //! * `:38449` — site 31, the 731 ThunderStaffShot's
-//!   `AddLight(Center, 0.2, 0.5, 0.7)` (AI_029's 731 arm). Absent: 731 no
-//!   row on any pushed lane (round-4 re-probe). Task seed: the row is
-//!   `:7694-7704` (10x10 aiStyle 29, alpha 255, magic/friendly,
-//!   extraUpdates 1, timeLeft 90); the light is unconditional after the
-//!   rand dust — a d-lane row activates this arm with no further work.
+//!   `AddLight(Center, 0.2, 0.5, 0.7)` (AI_029's 731 arm). PORTED (audit 4
+//!   c14211): the arm below emits it unconditionally after the rand dust;
+//!   731 has no `proj_data` row on any pushed lane yet (round-4 re-probe),
+//!   so the slot gate keeps it dormant until a d-lane row lands. Task seed:
+//!   the row is `:7694-7704` (10x10 aiStyle 29, alpha 255, magic/friendly,
+//!   extraUpdates 1, timeLeft 90); a d-lane row activates this ported arm.
 //! * `:38638` — site 32, the gem bolts' per-kind
 //!   `AddLight(Center, num25, num26, num27)` (AI_029_GemStaffs_ActuallyGemStaffs
 //!   tail, `num24 = (type-121+86) - 85`): 121 (0.9,0,0.9), 122 (0.9,0.9,0),
@@ -296,11 +298,13 @@
 //!   `AddLight(Center, 0.9, 0.1, 0.3)` (AI_067's `type == 500` arm). PORTED.
 //! * `:52384` — site 62, the 756 SharpTears'
 //!   `AddLight(Center, (0.5,0.1,0.1)·scale)` (AI_157's `type == 756` arm).
-//!   Absent: 756 no row on any pushed lane (round-4 re-probe; the rowed
-//!   961 DeerclopsIceSpike rides the same style but the light gates on
-//!   756 specifically). Task seed: the row is `:7793-7806` (32x32
-//!   aiStyle 157, friendly/magic, alpha 255, penetrate 4, local immunity
-//!   25); the light is unconditional at the arm tail.
+//!   PORTED (audit 4 c14212): the arm below emits the scale-scaled light;
+//!   756 has no `proj_data` row on any pushed lane yet (round-4 re-probe;
+//!   the rowed 961 DeerclopsIceSpike rides the same style but the light
+//!   gates on 756 specifically), so the slot gate keeps it dormant. Task
+//!   seed: the row is `:7793-7806` (32x32 aiStyle 157, friendly/magic,
+//!   alpha 255, penetrate 4, local immunity 25); the light is unconditional
+//!   at the arm tail.
 //! * `:53508` — site 63, the 446 AntiGravityHook's
 //!   `AddLight(mountedCenter, 0, 0.4, 0.3)` (AI_007's 446 arm; the
 //!   `PlotTileLine` rope spread is the light-map write with no port —
@@ -456,7 +460,7 @@ pub(crate) fn chillet_mount_light(
 /// list.
 ///
 /// `p` is the slot's post-step state; `mounted_center` is the owner's
-/// `MountedCenter` (the hooks' anchor, `Projectile.cs:52572`), resolved by the
+/// `MountedCenter` (the hooks' anchor, `Player.cs:3324`), resolved by the
 /// feed for `owner == 0` to the local player (the e6 single-player fold) and
 /// `None` otherwise; `disco` is the `Main.DiscoR/G/B` draw-pass snapshot the
 /// 502 Meowmere tail reads (round 4, the 79 ProjLight `LightParams::disco`
@@ -763,7 +767,7 @@ pub(crate) fn proj_lights_a_ctx(
         }
     } else if p.kind == MOONLORD_TURRET {
         // `:37686` — AI_123's 641 arm: `(0.3, 0.9, 0.7) * this.Opacity`.
-        // `Opacity` is the `1 - alpha/255` view (`Projectile.cs:540-545`);
+        // `Opacity` is the `1 - alpha/255` view (`Projectile.cs:543-553`);
         // the sim's `ai_floating_turrets` runs the −5 fade and the scale
         // pin before this read.
         let opacity = 1.0 - p.alpha as f32 / 255.0;
@@ -775,6 +779,11 @@ pub(crate) fn proj_lights_a_ctx(
         // the channel charge that advances ai[0].
         let n = remap(p.ai[0], 0.0, 60.0, 0.5, 1.0);
         out.push((cx, cy, [0.2 * n, 0.5 * n, 0.8 * n]));
+    } else if p.kind == 731 {
+        // `:38449` — AI_029's 731 ThunderStaffShot arm (after the rand
+        // dust): `AddLight(Center, 0.2, 0.5, 0.7)`, unconditional (audit 4
+        // c14211). No `proj_data` row yet; the slot gate keeps it dormant.
+        out.push((cx, cy, [0.2, 0.5, 0.7]));
     } else if let Some(rgb) = gem_bolt_light(p.kind) {
         // `:38592-38638` — AI_029_GemStaffs_ActuallyGemStaffs' tail:
         // `num23 = 1f`, the per-gem switch on `num24 = (type - 121 + 86)
@@ -792,13 +801,15 @@ pub(crate) fn proj_lights_a_ctx(
     } else if p.kind == 1098 || p.kind == 1123 {
         // `:39239-39244` + `:39310` + `:39361` — AI_204_Digtoise: the light
         // lives in the `flag8 = ai[0] in {1,2,3}` block (the mining states)
-        // AND behind `ai[1] > num4` (`num4 = 40`): the first ~41 frames of a
-        // mining phase increment ai[1] and return before the light
-        // (`:39379-39388`), so they are dark in C#. The appear (0) / despawn
-        // (4) / petting (5) states return before it too. (0.3, 0.3, 0.1) at
-        // the centre. Rowed by W4-d21 (`:10241-10250` / `:10504-10513`); its
-        // `ai_digtoise` drives the ai[0] state machine.
-        if matches!(p.ai[0] as i32, 1 | 2 | 3) && p.ai[1] > 40.0 {
+        // AND behind `ai[1] > num4` (`num4 = 40`), tested BEFORE the tick's
+        // increments: the first ~41 frames of a mining phase increment ai[1]
+        // and return before the light (`:39379-39388`), so they are dark in
+        // C#. The appear (0) / despawn (4) / petting (5) states return before
+        // it too. (0.3, 0.3, 0.1) at the centre. Rowed by W4-d21
+        // (`:10241-10250` / `:10504-10513`); its `ai_digtoise` drives the
+        // ai[0] state machine. Post-step read (audit 4 c14222): pre=40 ends
+        // at 42 dark, pre=42 ends at 43 lit, so the post-step gate is > 42.
+        if matches!(p.ai[0] as i32, 1 | 2 | 3) && p.ai[1] > 42.0 {
             out.push((cx, cy, [0.3, 0.3, 0.1]));
         }
     } else if p.kind == 1091 || p.kind == 1117 || p.kind == 1122 {
@@ -842,13 +853,13 @@ pub(crate) fn proj_lights_a_ctx(
         let n = (1.0 - p.alpha as f32 / 255.0) * p.scale;
         out.push((cx, cy, [0.2 * n, 0.275 * n, 0.075 * n]));
     } else if p.kind == 1038 || p.kind == 1116 {
-        // `:40466-40513` — AI_196_Petal. `vector` = (0.5, 0, 0.2) for the
+        // `:41141-41189` — AI_196_Petal. `vector` = (0.5, 0, 0.2) for the
         // 1038 FlowerWhipPetal, (0, 0.6, 0.6) for the 1116 PetalstormShot.
-        // The C# captures `flag = ai[0] < 20` at the head (`:40468`) BEFORE
-        // the `ai[0]++` (`:40501`), so the post-step slot reads the boundary
-        // shifted by one: site 40 (`:40507`) fires for `10 <= ai[0] <= 20`
+        // The C# captures `flag = ai[0] < 20` at the head (`:41144`) BEFORE
+        // the `ai[0]++` (`:41177`), so the post-step slot reads the boundary
+        // shifted by one: site 40 (`:41183`) fires for `10 <= ai[0] <= 20`
         // (the pre-increment `ai[0] >= 10` gate), full `vector`; site 41
-        // (`:40513`) is the 1116's `ai[0] > 20` half, scaled by
+        // (`:41189`) is the 1116's `ai[0] > 20` half, scaled by
         // `Remap(timeLeft, 120, 0, 1, 0)`. Rowed by W4-d20 (`:9793-9806` /
         // `:10413-10425`); its `ai_petal` runs the age counter. The 248
         // FlowerPowPetal is aiStyle 1 and never reaches this style.
@@ -866,22 +877,27 @@ pub(crate) fn proj_lights_a_ctx(
             out.push((cx, cy, [vector[0] * n, vector[1] * n, vector[2] * n]));
         }
     } else if p.kind == 614 {
-        // `:40890-40892` — AI_113_TargetSticker's tail: (0.2, 0.6, 0.7) at
+        // `:41568-41570` — AI_113_TargetSticker's tail: (0.2, 0.6, 0.7) at
         // the centre, unconditional (after the state machine). Rowed by
         // W4-d12 F1 (`:6611-6619`).
         out.push((cx, cy, [0.2, 0.6, 0.7]));
     } else if p.kind == 636 {
-        // `:40894-40896` — AI_113's 636 Daybreak arm: (0.8, 0.7, 0.4) at
+        // `:41572-41574` — AI_113's 636 Daybreak arm: (0.8, 0.7, 0.4) at
         // the centre, unconditional. Rowed by W4-d12 F1 (`:6838-6849`).
         out.push((cx, cy, [0.8, 0.7, 0.4]));
+    } else if p.kind == 756 {
+        // `:52382-52384` — AI_157's `type == 756` SharpTears tail:
+        // `AddLight(Center, (0.5, 0.1, 0.1) * scale)`, unconditional (audit
+        // 4 c14212). No `proj_data` row yet; the slot gate keeps it dormant.
+        out.push((cx, cy, [0.5 * p.scale, 0.1 * p.scale, 0.1 * p.scale]));
     } else if p.kind == 1020 {
-        // `:41031` — AI_195_JimsDrone's tail: `Vector3.One * 0.3f` at the
+        // `:41717` — AI_195_JimsDrone's tail: `Vector3.One * 0.3f` at the
         // centre, unconditional (after the speed clamp). Rowed by W4-d20
         // (`:9659-9665`); its `ai_jims_drone` runs the input-bit flight.
         out.push((cx, cy, [0.3, 0.3, 0.3]));
     } else if p.kind == 985 {
-        // `:41773-41775` — AI_191_TrueNightsEdge's 985 TerraBlade2Shot arm
-        // (AFTER the `type != 985` return at `:41726`): the lead anchor
+        // `:42477-42479` — AI_191_TrueNightsEdge's 985 TerraBlade2Shot arm
+        // (AFTER the `type != 985` return at `:42428`): the lead anchor
         // `Center + rotation.ToRotationVector2() * 85 * scale`, colour
         // `new Color(64, 220, 96)`. Rowed by W4-d20 (`:9405-9421`); its
         // `ai_true_nights_edge` runs the rot/scale choreography. The 973
@@ -895,7 +911,7 @@ pub(crate) fn proj_lights_a_ctx(
             [64.0 / 255.0, 220.0 / 255.0, 96.0 / 255.0],
         ));
     } else if p.kind == 1126 {
-        // `:42176-42181` — AI_190_NightsEdge's 1126 ChlorophyteClaymoreBlade
+        // `:42893-42898` — AI_190_NightsEdge's 1126 ChlorophyteClaymoreBlade
         // arm: `new Color(0, 96, 0)`, lerped toward (34, 128, 0) by
         // `num = localAI[0] / ai[1]` when `localAI[2] == 1` (the ground-bloom
         // latch the first-tick block sets at `vel.y == 0`). Rowed by W4-d19
@@ -914,22 +930,22 @@ pub(crate) fn proj_lights_a_ctx(
         }
         out.push((cx, cy, rgb));
     } else if p.kind == 984 {
-        // `:42204-42206` — AI_190's 984 TerraBlade2 arm: `new Color(15, 84,
+        // `:42921-42923` — AI_190's 984 TerraBlade2 arm: `new Color(15, 84,
         // 125)` at the centre, unconditional. Rowed by W4-d19 (`:9388-9404`).
         out.push((cx, cy, [15.0 / 255.0, 84.0 / 255.0, 125.0 / 255.0]));
     } else if p.kind == 933 || p.kind == 1100 {
-        // `:43156-43173` — AI_182_FinalFractal's first-second trail: the
+        // `:43941-43944` — AI_182_FinalFractal's first-second trail: the
         // profile colour `trailColor` (the `(int)ai[1]` sword-id lookup),
         // `vector4 * 0.5 * Opacity` at the centre + `Lerp(One, vector4, 0.7)
         // * Opacity * 0.15` at the owner's MountedCenter. Rowed by W4-d19
         // (`:8857-8873` / `:10265-10281`); its `ai_final_fractal` runs the
-        // orbit + the opacity window. The light reads the slot's Opacity
-        // (`1 - alpha/255`); the mounted half needs the owner anchor. The C#
-        // writes `this.Opacity` only after both lights (`:43175`), so the
-        // post-step read is one tick ahead (the file's post-step convention,
-        // B4).
+        // orbit + the opacity window. The light reads the slot's PRE-STEP
+        // Opacity (`1 - prev_alpha/255`, the alpha before this sub-step's
+        // `set_opacity`); the mounted half needs the owner anchor. The C#
+        // writes `this.Opacity` only after both lights (`:43946`), which
+        // `prev_alpha` now mirrors (audit 4 c14224).
         if p.local_ai[0] < 60.0 {
-            let opacity = 1.0 - p.alpha as f32 / 255.0;
+            let opacity = 1.0 - p.prev_alpha as f32 / 255.0;
             let tc = final_fractal_trail_color(p.ai[1] as i32);
             let v4 = [
                 tc[0] as f32 / 255.0,
@@ -1540,6 +1556,14 @@ mod tests {
         p.friendly = false;
         assert!(chillet_mount_light(&p, Some(62)).is_empty());
         p.friendly = true;
+        // c14213 — the `npcProj` early-return (`:17303`): a friendly
+        // town-NPC shot (kind 14/24) stays dark even with a Chillet mount.
+        p.npc_proj = true;
+        assert!(
+            chillet_mount_light(&p, Some(62)).is_empty(),
+            "npcProj town shot"
+        );
+        p.npc_proj = false;
         // The class gate: no melee/ranged → dark (the whip precedent).
         p.melee = false;
         assert!(chillet_mount_light(&p, Some(62)).is_empty());
@@ -1688,23 +1712,41 @@ mod tests {
         // are below. The 465 cultist orb was rows-only owed at round 4 but
         // F8-1 rowed it (`data.rs:4700`) and wired its AI arm, so it now
         // lights (its witness is with the 466/580 arm above). What stays
-        // absent: the still-unrowed kinds — the 731 thunder staff (31) and
-        // the 756 sharp tears (62); the 978 Volcano's d12 row is aiStyle
-        // 189, not the trio's 117 (the third term unreachable); and the 248
+        // absent: the 978 Volcano's d12 row is aiStyle 189, not the trio's
+        // 117 (the third term unreachable); and the 248
         // FlowerPowPetal (aiStyle 1, never reaches AI_196) plus the 973/972
         // sword beams (rowed by d19/d20 but with NO light arm — the wave-1
         // register misattributed sites 45/46 to them). The phaseblades
         // (sites 35/36) now LIGHT — their witness is the pair test below;
-        // only the 1074 stays dark, by the C# `type != 1074` gate. A slot
-        // carrying any of the kinds here feeds no light.
+        // only the 1074 stays dark, by the C# `type != 1074` gate. The 731
+        // (site 31) and 756 (site 62) arms are PORTED (audit 4 c14211/
+        // c14212, witness below) though their data rows are still unrowed.
+        // A slot carrying any of the kinds here feeds no light.
         for kind in [
-            978u16, 731, 1074, 248, 973, 972, 756,
+            978u16, 1074, 248, 973, 972,
             // The rand-gated four: armed in the sim, dark in this feed.
             409, 590, 849, 912,
         ] {
             let p = slot(kind);
             assert!(proj_lights_a(&p, None, DISCO).is_empty(), "kind {kind}");
         }
+    }
+
+    #[test]
+    fn the_731_and_756_unrowed_arms_light_their_colours() {
+        // Audit 4 c14211/c14212 — sites 31/62 (`:38449` / `:52382-52384`):
+        // the arms are ported ahead of the data rows; 731 is unconditional
+        // and 756 scales `(0.5, 0.1, 0.1)` by `scale`.
+        assert_eq!(
+            proj_lights_a(&slot(731), None, DISCO),
+            vec![(10, 11, [0.2, 0.5, 0.7])]
+        );
+        let mut p = slot(756);
+        p.scale = 0.5;
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO),
+            vec![(10, 11, [0.25, 0.05, 0.05])]
+        );
     }
 
     #[test]
@@ -1992,6 +2034,21 @@ mod tests {
         assert_eq!(got[1].1, 30);
         // The mounted half without an owner anchor: only the centre lands.
         assert_eq!(proj_lights_a(&p, None, DISCO).len(), 1);
+        // c14224 — the light reads the PRE-step Opacity (`prev_alpha`), the
+        // value before this tick's `set_opacity` (`:43946`): a fresh alpha
+        // of 0 with prev_alpha 255 stays dark (a zeroed light is pushed).
+        p.prev_alpha = 255;
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO)[0].2,
+            [0.0, 0.0, 0.0]
+        );
+        p.prev_alpha = 0;
+        p.alpha = 255;
+        assert_eq!(
+            proj_lights_a(&p, None, DISCO)[0].2,
+            [236.0 / 255.0 * 0.5, 62.0 / 255.0 * 0.5, 192.0 / 255.0 * 0.5]
+        );
+        p.alpha = 0;
         // Past the first second (localAI[0] >= 60) → dark.
         p.local_ai[0] = 60.0;
         assert!(proj_lights_a(&p, None, DISCO).is_empty());
@@ -2046,14 +2103,15 @@ mod tests {
         // Site 33 (`:39112`) — the 1105 RC car: One·0.3.
         assert_eq!(proj_lights_a(&slot(1105), None, DISCO), vec![(10, 11, [0.3, 0.3, 0.3])]);
         // Site 34 (`:39361`) — the 1098/1123 digtoise: the light sits inside
-        // `flag8` (ai[0] in {1,2,3}) AND `ai[1] > num4` (num4 = 40), so a
-        // fresh mining phase is dark for its first ~40 frames.
+        // `flag8` (ai[0] in {1,2,3}) AND `ai[1] > num4` (num4 = 40) tested
+        // BEFORE the tick increments; the post-step gate is > 42 (audit 4
+        // c14222: pre 40 ends at 42 dark, pre 42 ends at 43 lit).
         for k in [1098u16, 1123] {
             let mut p = slot(k);
             p.ai[0] = 2.0;
-            p.ai[1] = 40.0; // the `:39384` gate is strict: 40 is still dark
-            assert!(proj_lights_a(&p, None, DISCO).is_empty(), "ai[1] == 40");
-            p.ai[1] = 41.0;
+            p.ai[1] = 42.0; // post-step of the pre-40 tick → still dark
+            assert!(proj_lights_a(&p, None, DISCO).is_empty(), "ai[1] == 42");
+            p.ai[1] = 43.0;
             assert_eq!(proj_lights_a(&p, None, DISCO)[0].2, [0.3, 0.3, 0.1]);
             p.ai[0] = 0.0; // the appear state → dark
             assert!(proj_lights_a(&p, None, DISCO).is_empty());

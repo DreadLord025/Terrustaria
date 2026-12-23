@@ -195,32 +195,11 @@ pub(crate) fn step_dust(
 ) {
     // W4-f20 F7 — `immune` feeds the Harpy-charm tail (`:58735-58759`):
     // the special arrows ARE charm-eligible (the producer's `arrow` gate).
-    // `:54944-54951` — the `AI_001_Features` head ABOVE the type switch
-    // (F2-S1 W5): once `ai[2]` carries PhoenixQuivered (the 6181
-    // producer), EVERY tick draws `Next(3)`. The taken branch is the dust-6
-    // sparkle at `Center` with a `NextVector2Circular(3, 3)` velocity (2
-    // draws), `noGravity`, `scale = 1.3 + NextFloat() * 0.4`,
-    // `velocity += base.velocity * 0.1`. The port had the gate absent, so
-    // the charmed arrow's stream diverged on every tick.
-    if phoenix_quivered(p) && rng.next_range(0, 3) == 0 {
-        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-        let vel = crate::projectile_trail_dust::next_vector2_circular(rng, 3.0, 3.0);
-        let idx = dust.new_dust_perfect(
-            &mut crate::projectile_trail_dust::DustDraw(rng),
-            dust_ctx,
-            world,
-            center,
-            6,
-            Some(vel),
-            0,
-            tr_core::particles::Color::default(),
-            1.0,
-        );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.scale = 1.3 + rng.next_float() * 0.4;
-        d.velocity += p.vel * 0.1;
-    }
+    // `:54944-54951` — the `AI_001_Features` PhoenixQuivered `Next(3)` +
+    // dust-6 head runs ONCE per aiStyle-1 sub-step in the pool dispatch
+    // (`projectile.rs` → `projectile_harpy_charm::phoenix_quivered_head`),
+    // ahead of every per-kind arm (c19289: the duplicate that used to sit
+    // here was removed so the gate is not spent twice).
     // `Projectile.cs:54952-54955` (1.4.6.2) — the 469 water kill at the
     // AI_001 head: `type == 469 && wet && !honeyWet && !shimmerWet` →
     // `Kill()`. The C# `wet`/`honeyWet`/`shimmerWet` are the STICKY flags the

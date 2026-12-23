@@ -1750,13 +1750,14 @@ impl App {
                         self.talk_npc.and_then(|i| self.npcs.get(i)).map(|n| n.uid);
                     let shop_uid =
                         self.shop_npc.and_then(|i| self.npcs.get(i)).map(|n| n.uid);
+                    let minion_uid = self.minion_target_uid();
                     // The `70` dispatch runs under poll_net's swapped-out
                     // role (`NetRole::Off`, `netglue.rs:725`), so the host
                     // server rides in explicitly: the `106`/`22` broadcasts
                     // (`NPC.cs:80888`/`:80892-80895`) need it.
                     if crate::bug_net::catch_npc_host(self, slot, id as u8, server) {
                         self.npcs.remove(slot);
-                        self.remap_npc_latches(talk_uid, shop_uid);
+                        self.remap_npc_latches(talk_uid, shop_uid, minion_uid);
                     }
                 }
             }
@@ -1795,7 +1796,7 @@ impl App {
                 }
                 // `MessageBuffer.cs:1797-1800`: a `flag20` key miss breaks
                 // before the relay, so nothing is forwarded.
-                if !self.projectiles.upsert_remote(&ps) {
+                if !self.projectiles.upsert_remote_with_rng(&ps, self.rngs.global()) {
                     return;
                 }
                 // `MessageBuffer.cs:1833`: the host relays a RE-ENCODED body
@@ -4907,17 +4908,74 @@ impl App {
                 }
             }
         } else {
-            let Some(name) = self
+            // `MessageBuffer.cs:3993-4005` — on the host (`netMode == 2`) the
+            // `118` handler forces `whoAmI = sender` and runs
+            // `Main.player[whoAmI].KillMe`: the server copy's `DropItems`
+            // (`:39242`), `GetDeathText` (`:39300`), `DropCoins` (`:39314`) and
+            // `DropTombstone` (`:39326`) with `PlayerNet.inventory` (c5145). A
+            // client (`netMode == 1`) spawns none of them (the host owns the
+            // drops); `KillMe`'s head gate (`:39188`) skips an already-dead
+            // peer.
+            let Some((name, px, py, pw, ph, inventory, difficulty, was_dead)) = self
                 .remote_players
                 .get(&(subject as u32))
-                .map(|p| p.name.clone())
+                .map(|p| {
+                    let (_, _, w, h) = p.hitbox();
+                    (
+                        p.name.clone(),
+                        p.x,
+                        p.y,
+                        w as f32,
+                        h as f32,
+                        p.inventory.clone(),
+                        p.difficulty,
+                        p.dead,
+                    )
+                })
             else {
                 return;
+            };
+            let run_drops = !is_client && !was_dead;
+            let coins_owned = if run_drops {
+                crate::death::remote_drop_items(
+                    self,
+                    px,
+                    py,
+                    pw,
+                    ph,
+                    &inventory,
+                    difficulty,
+                )
+            } else {
+                0
             };
             // `KillMe` `:39300`: the wire reason's `GetDeathText` for the
             // host's copy of the peer (the sender's name), drawn on the bare
             // `Main.rand` stream like the local net path.
             let death_text = crate::death::death_text_for_peer(self, &name, &d.reason);
+            if run_drops {
+                let _ = crate::death::remote_drop_coins(
+                    self,
+                    px,
+                    py,
+                    pw,
+                    ph,
+                    &inventory,
+                    difficulty,
+                    d.pvp,
+                );
+                crate::death::remote_drop_tombstone(
+                    self,
+                    px,
+                    py,
+                    pw,
+                    ph,
+                    coins_owned,
+                    &death_text,
+                    d.hit_direction as i32,
+                    subject,
+                );
+            }
             if !is_client {
                 crate::chat::broadcast_death(&mut self.chat, &death_text);
                 if let Some(srv) = server {
@@ -9709,63 +9767,31 @@ impl App {
                 {
                     return;
                 }
-                // `MessageBuffer.cs:1797-1800`: a `flag20` key miss breaks.
-                let pre_generations: Vec<u16> = if ps.force_new {
-                    self.projectiles
-                        .slots()
-                        .iter()
-                        .map(|p| p.generation)
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                if !self.projectiles.upsert_remote(&ps) {
-                    return;
-                }
-                // `MessageBuffer.cs:1801-1805`/`:1835-1838`: a client that
-                // applied a `flag21` (`force_new`) packet relays it back to
-                // the host with `number5 = 2`. `NewProjectileSetup(default)`
-                // (`Projectile.cs:10879-10926`) gives the new projectile a NEW
-                // local key `(Main.myPlayer, num, ++slotGenerations[num])`
-                // (`:10919-10922`) and `owner = key.Spawner`
-                // (`MessageBuffer.cs:1815`), and the relay writes THAT key;
-                // reusing the incoming key kept the foreign spawner the host
-                // refuses (`:1785`, a18-134).
+                // c15397-c15400 — `MessageBuffer.cs:1801-1805`/`:1835-1838`:
+                // `flag21` (`force_new`) calls `NewProjectileSetup(default)`
+                // (`Projectile.cs:10879-10926`), which leaves the keyed occupant
+                // alive in its own slot, allocates a SEPARATE slot and mints a
+                // fresh LOCAL key `(Main.myPlayer, num, ++slotGenerations[num])`
+                // (`:10919-10925`); `owner = key.Spawner` (`:1815`) and the
+                // client relays THAT key with `number5 = 2` (`:1835-1838`).
                 if ps.force_new {
+                    let local = self.local_id as u8;
+                    let rng = self.rngs.global();
+                    let Some(slot) =
+                        self.projectiles.upsert_remote_force_new_local(&ps, local, rng)
+                    else {
+                        return;
+                    };
                     let mut resend = *ps;
                     resend.force_new = true;
                     resend.update_active_only = false;
-                    let (wire_owner, wire_slot, wire_generation) =
-                        net::projectile_key_parts(ps.key);
-                    let local = self.local_id as u8;
-                    let kind = ps.kind.max(0) as u16;
-                    // The `NewProjectileSetup(default)` slot: the fresh active
-                    // occupant matching the applied body.
-                    let slot = self.projectiles.slots().iter().position(|p| {
-                        p.active
-                            && p.owner == wire_owner
-                            && p.generation == wire_generation
-                            && p.kind == kind
-                            && p.pos.x == ps.x
-                            && p.pos.y == ps.y
-                    });
-                    resend.key = if let Some(slot) = slot {
-                        let next_gen = pre_generations
-                            .get(slot)
-                            .copied()
-                            .unwrap_or(wire_generation)
-                            .wrapping_add(1);
-                        if let Some(p) = self.projectiles.slots_mut().get_mut(slot) {
-                            p.owner = local;
-                            p.generation = next_gen;
-                        }
-                        net::projectile_key(local, slot, next_gen)
-                    } else {
-                        // Fallback when the payload is not uniquely
-                        // identifiable (NaN position): still a local key.
-                        net::projectile_key(local, wire_slot, wire_generation.wrapping_add(1))
-                    };
+                    resend.key = self.projectiles.key_of(slot);
                     client.send(&C2s::Projectile(Box::new(resend)));
+                    return;
+                }
+                // `MessageBuffer.cs:1797-1800`: a `flag20` key miss breaks.
+                if !self.projectiles.upsert_remote_with_rng(&ps, self.rngs.global()) {
+                    return;
                 }
             }
             // `case 29` — the projectile is gone (`MessageBuffer.cs:1825-
@@ -18255,8 +18281,8 @@ fn npc_seed(
         | crate::npc::NpcKind::GoblinPeon
         | crate::npc::NpcKind::GoblinSummoner
         | crate::npc::NpcKind::SnowmanGangsta
+        | crate::npc::NpcKind::MisterStabby
         | crate::npc::NpcKind::SnowBalla
-        | crate::npc::NpcKind::MysterySnowman
         | crate::npc::NpcKind::MartianOfficer
         | crate::npc::NpcKind::GrayGrunt
         | crate::npc::NpcKind::MartianEngineer

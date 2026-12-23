@@ -291,6 +291,67 @@ pub fn check_progress(
     }
 }
 
+/// `DD2Event.FindArenaHitbox` (`DD2Event.cs:754-797`): the Old One's Army
+/// arena rectangle — the bounding box of the active Eternia Crystal (548) /
+/// lane portal (549) NPCs (`NPC.TopLeft` / `NPC.BottomRight`), widened by
+/// `new Vector2(16f, 16f) * 50f` (`:789-791`) on every side. `boxes` yields
+/// each candidate's `(x, y, width, height)` top-left position + box size;
+/// the caller filters to the live 548/549 kinds (`NPC.active` = `hp > 0`).
+///
+/// The C# caches the rect behind a 60-call cooldown
+/// (`_arenaHitboxingCooldown`, `:756-761`); the port recomputes it per call:
+/// the two gate NPCs are stationary, so the cached and fresh rects agree
+/// outside the spawn tick. An empty roster returns the zero rect, which
+/// contains nothing (C#'s `float.MaxValue` corner is an empty rect too).
+pub fn find_arena_hitbox(
+    boxes: impl Iterator<Item = (f32, f32, f32, f32)>,
+) -> (i32, i32, i32, i32) {
+    let mut top_left = (f32::MAX, f32::MAX);
+    let mut bottom_right = (0.0f32, 0.0f32);
+    let mut any = false;
+    for (x, y, w, h) in boxes {
+        any = true;
+        if top_left.0 > x {
+            top_left.0 = x;
+        }
+        if top_left.1 > y {
+            top_left.1 = y;
+        }
+        if bottom_right.0 < x + w {
+            bottom_right.0 = x + w;
+        }
+        if bottom_right.1 < y + h {
+            bottom_right.1 = y + h;
+        }
+    }
+    if !any {
+        return (0, 0, 0, 0);
+    }
+    let pad = 16.0 * 50.0; // `new Vector2(16f, 16f) * 50f` `:789`
+    let left = top_left.0 - pad;
+    let top = top_left.1 - pad;
+    let right = bottom_right.0 + pad;
+    let bottom = bottom_right.1 + pad;
+    // `ArenaHitbox.X/Y = (int)vector.X/Y; Width/Height = (int)vector4.X/Y`
+    // (`:792-796`): the `(int)` casts truncate toward zero.
+    (
+        left as i32,
+        top as i32,
+        (right - left) as i32,
+        (bottom - top) as i32,
+    )
+}
+
+/// `DD2Event.ShouldBlockBuilding` (`DD2Event.cs:799-802`):
+/// `ArenaHitbox.Contains(worldPosition.ToPoint())` — the `(int)` truncation
+/// of the position, then XNA `Rectangle.Contains` (left/top inclusive,
+/// right/bottom exclusive).
+pub fn should_block_building(hitbox: (i32, i32, i32, i32), world_position: (f32, f32)) -> bool {
+    let (x, y, w, h) = hitbox;
+    let (px, py) = (world_position.0 as i32, world_position.1 as i32);
+    px >= x && px < x.saturating_add(w) && py >= y && py < y.saturating_add(h)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -388,6 +449,32 @@ mod tests {
         let mut edge = vec![(100.0, 100.0), (100.0, 950.5)];
         let taken = take_raiseable_goblin_spots(&edge, (100.0, 100.0));
         assert_eq!(taken, vec![(100.0, 100.0)]);
+    }
+
+    #[test]
+    fn the_arena_hitbox_wraps_the_gate_npcs_with_a_50_tile_pad() {
+        // `FindArenaHitbox` (`DD2Event.cs:754-797`): a 548 crystal at
+        // (1000, 600) 44x40 and a 549 portal at (1200, 620) 30x60 →
+        // top-left (1000, 600), bottom-right (1230, 680), pad 800 →
+        // X 200, Y -200, W 1830, H 880.
+        let hitbox = find_arena_hitbox(
+            [(1000.0, 600.0, 44.0, 40.0), (1200.0, 620.0, 30.0, 60.0)].into_iter(),
+        );
+        assert_eq!(hitbox, (200, -200, 1830, 880));
+        // `ShouldBlockBuilding` (`:799-802`): point truncation + the
+        // left/top-inclusive, right/bottom-exclusive Rectangle.Contains.
+        assert!(should_block_building(hitbox, (1000.0, 600.0)));
+        assert!(should_block_building(hitbox, (200.0, 0.0)), "left edge is inside");
+        assert!(!should_block_building(hitbox, (199.0, 0.0)));
+        assert!(
+            !should_block_building(hitbox, (2030.0, 0.0)),
+            "the right edge is outside"
+        );
+        // An empty roster blocks no cell.
+        assert!(!should_block_building(
+            find_arena_hitbox(std::iter::empty()),
+            (0.0, 0.0)
+        ));
     }
 }
 

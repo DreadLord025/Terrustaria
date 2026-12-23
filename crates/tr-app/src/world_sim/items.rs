@@ -790,7 +790,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     }
                     // The vault last resort (`Player.cs:39784-39787`,
                     // `PickupItemFromWorld`'s `CanGoIntoVoidVault: true`,
-                    // `GetItemSettings.cs:57`) — coins included; the fills
+                    // `GetItemSettings.cs:13`) — coins included; the fills
                     // chime per accepted slot INSIDE the helper (`:39834`/
                     // `:39924`, S1-P-i43) on the `UpdatePlayers` stream.
                     if remaining > 0 && vault_enabled && crate::bank::can_void_vault_accept(kind)
@@ -849,7 +849,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
                 // `PickupItem`'s inventory arm (`:35438-35445`): `GetItem`
-                // with `PickupItemFromWorld` (`GetItemSettings.cs:57` —
+                // with `PickupItemFromWorld` (`GetItemSettings.cs:13` —
                 // `CanGoIntoVoidVault`), the remainder `ReplaceWith`'d back
                 // into the world drop. The deposit walk is the C#'s order:
                 // ammo pre-pass → occupied forward → usable hotbar → empty
@@ -2540,7 +2540,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // The dead-player skip is the port's fold of the C# call sites: the
     // local `Player.Update` reaches `:25214` only on the alive path
     // (`UpdateDead` returns first), and death returns the cursor to the
-    // inventory FIRST (`KillMe`, `Player.cs:38937-38944`) — so a dead
+    // inventory FIRST (`KillMe`, `Player.cs:39318-39325`) — so a dead
     // player neither throws nor drops, and the noThrow timer does not tick.
     let alive = app.player.as_ref().is_some_and(|p| !p.dead);
     if !alive {
@@ -2567,7 +2567,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // in single-player, which `spawn_inventory_overflow_drop` applies.
     // The fill plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`
     // `Player.cs:39491` — `ReturnItemFromSlot` is NOT NoSound,
-    // `GetItemSettings.cs:59`), once per pickup event (the port's
+    // `GetItemSettings.cs:17`), once per pickup event (the port's
     // merged-fill convention), on the `UpdatePlayers` stream.
     if app.mouse_item.kind > 0 && !app.inventory_open {
         let it = app.mouse_item;
@@ -6051,7 +6051,7 @@ mod drop_witness_tests {
     /// A closed inventory returns the cursor stack to the inventory
     /// (`dropItemCheck` `:5141-5146` → `GetOrDropItem`), NOT a world drop,
     /// when it fits. The fill plays the Grab chime — `ReturnItemFromSlot`
-    /// is NOT NoSound (`GetItemSettings.cs:59`), ONE `Next(-10, 11)` pitch
+    /// is NOT NoSound (`GetItemSettings.cs:17`), ONE `Next(-10, 11)` pitch
     /// draw (`LegacySoundPlayer.cs:725`) on the `UpdatePlayers` stream.
     #[test]
     fn a_closed_inventory_returns_the_cursor_to_the_inventory() {
@@ -6089,7 +6089,7 @@ mod drop_witness_tests {
     }
 
     /// The dead player neither throws nor drops (`KillMe` returns the cursor
-    /// first, `Player.cs:38937-38944`; the alive-only `:25214` call site).
+    /// first, `Player.cs:39318-39325`; the alive-only `:25214` call site).
     #[test]
     fn a_dead_player_does_not_throw() {
         let mut app = drop_app();

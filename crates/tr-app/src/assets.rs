@@ -3924,7 +3924,10 @@ pub fn load_fonts() -> LoadedFonts {
     }
     let [ui, item, death, combat_text, combat_crit] = slots;
     LoadedFonts {
-        atlas: Some(font_atlas),
+        // No packed layer (every page skipped) means there is no texture array
+        // to upload: treat it as "no atlas" so a 0-layer wgpu texture is never
+        // created.
+        atlas: (!font_atlas.layers.is_empty()).then_some(font_atlas),
         ui,
         item,
         death,
@@ -3950,6 +3953,12 @@ pub fn build_ui_font(
     };
     for (page, pg) in font.pages.iter().enumerate() {
         let rect = *font_atlas.rects.get(rect_cursor + page)?;
+        // `layer == 0` is the skipped-page placeholder (no array layer): leave
+        // the page's glyphs unbound instead of sampling array layer 0 at the
+        // raw page offset.
+        if rect.layer == 0 {
+            continue;
+        }
         for g in &pg.glyphs {
             let [sx, sy, w, h] = g.src;
             let u0 = rect.uv[0] + sx as f32 / FONT_LAYER_SIZE;

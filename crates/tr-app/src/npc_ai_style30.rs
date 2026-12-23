@@ -64,7 +64,7 @@
 //! 3. spin transition burst, only when NOT entering `ai[0] == 3`:
 //!    2 x 3 gores x (2 argument draws `Next(-30, 31) * 0.2` +
 //!    `NewGore`'s 2 kicks `Next(10, 31)`/`Next(-20, 21)`) = 24
-//!    (`:26747-26752`, `Gore.cs:1327-1328`), then 20 dusts x
+//!    (`:26747-26752`, `Gore.cs:1401-1402`), then 20 dusts x
 //!    (2 argument draws + 6 `NewDust` internals) = 160
 //!    (`:26753-26756`) — 184 draws;
 //! 4. per-tick spin dust: 2 argument draws `Next(-30, 31) * 0.2`
@@ -1268,8 +1268,8 @@ mod tests {
         assert_eq!(rng.peek(), witness.peek(), "drip gate + spin pair");
         assert!((n.ai[2] - 0.005).abs() < 1e-6, "the ramp steps 0.005");
         // The transition into phase 2: the gore hand-off now pays
-        // `Gore.NewGore`'s two internal kicks per gore (`Gore.cs:1327-
-        // 1328`) after the two velocity rolls: 2 x 3 gores x 4 = 24 gore
+        // `Gore.NewGore`'s two internal kicks per gore (`Gore.cs:1401-
+        // 1402`) after the two velocity rolls: 2 x 3 gores x 4 = 24 gore
         // draws (`NPC.cs:26747-26752`), then the 20-dust burst (2 argument
         // rolls + its own `NewDust` internals = 160), then the per-tick
         // pair.

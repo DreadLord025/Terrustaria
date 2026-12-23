@@ -13,8 +13,8 @@
 //!   - 870 flips `aiStyle = 170` once `ai[1] > 0` (`:25065-25068`);
 //!   - 473's spelunker spot helper (`:25069-25081`) — the 10-tick
 //!     `localAI[0]` counter is kept, the `SpelunkerProjectileHelper` call
-//!     runs only with a [`SpelunkerSpot`] attached (the unwired production
-//!     dispatch passes `None`);
+//!     runs behind the netMode gate with the dispatch's [`SpelunkerSpot`]
+//!     (the aiStyle-14 arm passes the pool helper + player/screen snapshot);
 //!   - 53's stick scan (`:25150-25201`): the box-vs-solid overlap zeroes X
 //!     and pins `velocity.Y = -0.2f` (the hover), the `BreaksFromToyBreaker`
 //!     kill on a `BreaksToys` tile (740, the rainbow boulder) included.
@@ -128,9 +128,8 @@ pub(crate) const FLARE_KINDS: [u16; 6] = [
 /// generic aiStyle-keyed code such as `Projectile.Shimmer()` must see 170 —
 /// C#'s `else if (aiStyle == 14 || aiStyle == 16)` arm (`:22633-22640`:
 /// `if (timeLeft > 3000) timeLeft -= 60; velocity.Y -= 0.5f;`) no longer
-/// matches the fairy. The live `Projectile::shimmer` in `projectile.rs` still
-/// computes the style from `proj_data(kind)` (cross-file landing target).
-#[allow(dead_code)] // STAGED: call-site swap in projectile.rs::shimmer (cross-file for F457)
+/// matches the fairy. The live `Projectile::shimmer` in `projectile.rs`
+/// reads the style through this helper.
 pub(crate) fn effective_ai_style(p: &Projectile) -> u8 {
     if p.kind == FAIRY_GLOWSTICK && p.local_ai[2] > 0.0 {
         170
@@ -185,8 +184,8 @@ fn glowstick_head(p: &mut Projectile, world: &World) {
 /// helper + the per-tick player/screen snapshot + the dust-request sink.
 /// `net_mode_ok` is the C# `Main.netMode != 2` gate (`Projectile.cs:25069` /
 /// `:27442`) — the WHOLE 473 counter block (not just the helper call) is
-/// server-skipped in C#; the unwired `None` path keeps the S1-P-i42
-/// unconditional counter (the documented SP form).
+/// server-skipped in C#; the `None` path keeps the S1-P-i42 unconditional
+/// counter (the legacy/unit-test form).
 pub(crate) struct SpelunkerSpot<'a> {
     pub helper: &'a mut crate::spelunker_helper::SpelunkerProjectileHelper,
     pub player_center: Option<Vec2>,
@@ -226,9 +225,9 @@ fn glowstick_head_inner(
     // with a `SpelunkerSpot` attached the counter-wrap runs the C# distance
     // gate + `AddSpotToCheck` (the helper's Next(4) draws ride the caller's
     // UpdateProjectiles stream); the C# `Main.netMode != 2` gate wraps the
-    // WHOLE block (`:25069`). The unwired `None` path keeps the S1-P-i42
-    // unconditional counter (the SP form, the documented skip until the
-    // dispatch swap lands — research/77 §1.1).
+    // WHOLE block (`:25069`). The `None` path keeps the S1-P-i42
+    // unconditional counter (the legacy/unit-test form; the live dispatch
+    // passes `Some(SpelunkerSpot { … })`).
     if p.kind == SPELUNKER_GLOWSTICK && spot.as_ref().is_none_or(|s| s.net_mode_ok) {
         p.local_ai[0] += 1.0;
         if p.local_ai[0] >= 10.0 {

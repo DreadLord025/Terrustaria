@@ -1020,8 +1020,8 @@ fn debuff_immune_ids(kind: NpcKind) -> &'static [i32] {
         // `SpecificallyImmuneTo = [20, 44, 324]`
         NpcKind::ArmoredViking
         | NpcKind::IceSlime
-        | NpcKind::MysterySnowman
         | NpcKind::SnowBalla
+        | NpcKind::MisterStabby
         | NpcKind::SnowmanGangsta
         | NpcKind::SpikedIceSlime
         | NpcKind::UndeadViking => &[20, 44, 324],
@@ -2388,15 +2388,14 @@ mod tests {
             b.add_buff(31, 600);
             assert!(b.find_buff_index(31).is_some(), "{kind:?} takes the add");
         }
-        // The [20] rows and their derived 30/375 chain. Port labels: the
-        // port's SnowBalla is C# net 144 (MisterStabby) and the port's
-        // MysterySnowman is C# net 145 (SnowBalla) — see `NpcKind`.
+        // The [20] rows and their derived 30/375 chain (net 144 MisterStabby,
+        // net 145 SnowBalla).
         for kind in [
             NpcKind::Skeleton,            // 21 [20]
             NpcKind::UndeadMiner,         // 44 [20]
             NpcKind::SnowmanGangsta,      // 143 [20, 44, 324]
-            NpcKind::SnowBalla,           // 144 [20, 44, 324] (C# MisterStabby)
-            NpcKind::MysterySnowman,      // 145 [20, 44, 324] (C# SnowBalla)
+            NpcKind::MisterStabby,        // 144 [20, 44, 324]
+            NpcKind::SnowBalla,           // 145 [20, 44, 324]
             NpcKind::DD2SkeletonT3,       // 567 [20, 31]
         ] {
             let b = NpcBuffs::for_kind(kind);

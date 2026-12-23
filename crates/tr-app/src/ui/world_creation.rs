@@ -1393,7 +1393,7 @@ fn crc32(text: &str) -> i32 {
     tr_core::seeds::crc32(text)
 }
 
-/// `WorldFileData.TranslateSeed` (`WorldFileData.cs:380-392`): a numeric text
+/// `WorldFileData.TranslateSeed` (`WorldFileData.cs:389-400`): a numeric text
 /// parses i32 and takes `Math.Abs` (`"-5"` -> 5; `int.MinValue` clamps to
 /// `int.MaxValue`); everything else — non-numeric, out-of-i32, or empty —
 /// goes through [`crc32`]. (`int.TryParse`'s `NumberStyles.Integer` also
@@ -2732,7 +2732,7 @@ mod tests {
         assert_eq!(l.create, [650.0, 509.0, 240.0, 50.0]);
     }
 
-    /// `MakeBackAndCreatebuttons` (`UIWorldCreation.cs:635-662`): each panel is
+    /// `MakeBackAndCreatebuttons` (`UIWorldCreation.cs:639-667`): each panel is
     /// `Width (-10, 0.5)` = 240 on the 500 px root, `HAlign 0`/`1` — flush with
     /// the root's left/right edges, a 20 px gutter between them, `VAlign 1`
     /// with `Top -45` leaving a 45 px bottom margin.
@@ -3106,9 +3106,9 @@ mod tests {
         crate::lang::set_language(tr_core::localization::GameCulture::English);
     }
 
-    /// `MakeBackAndCreatebuttons` (`UIWorldCreation.cs:635-663`): the two
+    /// `MakeBackAndCreatebuttons` (`UIWorldCreation.cs:639-667`): the two
     /// `UITextPanel<LocalizedText>` ctors take `Language.GetText("UI.Back")`
-    /// (`:637`) and `Language.GetText("UI.Create")` (`:650`) — the port used
+    /// (`:641`) and `Language.GetText("UI.Create")` (`:654`) — the port used
     /// plain `"Back"`/`"Create"` literals.
     #[test]
     fn back_and_create_labels_resolve_the_ui_keys() {

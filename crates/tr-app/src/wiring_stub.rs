@@ -7,7 +7,7 @@
 //! spawn id itself when empty, plus the seasonal item ids and style 63's
 //! 165 veto), and the app counts its entities through their C# ids.
 
-/// `NPC.MechSpawn` (`NPC.cs:7454-7526`) — the implementation lives in
+/// `NPC.MechSpawn` (`NPC.cs:7454-7542`) — the implementation lives in
 /// [`tr_core::wiring::npc_mech_spawn`] so the core's style-28 statue arm can
 /// run its cap inline against the app-stamped NPC snapshot
 /// (`Wiring.cs:2426-2431`). `entities` yields the active NPCs' positions and

@@ -60,9 +60,9 @@
 //!   (`:56221`) selects the played cue (the golf-strike precedent).
 //! - Light (`Lighting.AddLight`/`PlotTileLine`) and `netUpdate` — no
 //!   such layers in the pool. SOUND rides the `wants_sound` seam
-//!   (S1-E-21h d76): the 601 portal pair, the 259/438/462/389/980 latch
-//!   chain, the 270 skull and the 581 vortex dart (686's
-//!   `DD2_BetsyFireballShot` rides `wants_tracked`, W4-d80).
+//!   (S1-E-21h d76): the 601 portal pair, the 462/980 latch chain and
+//!   the 581 vortex dart (686's `DD2_BetsyFireballShot` rides `wants_tracked`,
+//!   W4-d80; the 259/270/325/389/436/438 cues are slice A's).
 //! - The Harpy-charm tail (`:58735-58759`, `AI_001_Features`) runs at the end
 //!   of [`finish_flight`] (after the `+16` clamp, before the movement
 //!   stand-in) via `projectile_harpy_charm::charm_tail`; the `npcs`/`immune`
@@ -422,16 +422,16 @@ fn finish_flight(
 }
 
 /// `AI_001`'s slice-B body for one slot, in the C#'s own block order.
-/// `owner` is the slot's owner centre (`Main.player[owner].Center`) — the
-/// 270's `Player.FindClosest` (`:57022`) resolves to it in the single-player
-/// port (the same stand-in the other owner-aware arms use); `None` means no
-/// player resolved and the steering is skipped. Every early `Kill(); return`
-/// is the port's death convention (`active = false`, `time_left = 0`).
+/// `_owner` is the slot's owner centre (`Main.player[owner].Center`) — the
+/// 270's `Player.FindClosest` was the only consumer and it lives in slice A
+/// (c17548); the parameter stays so the dispatch call shape is unchanged.
+/// Every early `Kill(); return` is the port's death convention
+/// (`active = false`, `time_left = 0`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn step_dust(
     p: &mut Projectile,
     world: &World,
-    owner: Option<(f32, f32)>,
+    _owner: Option<(f32, f32)>,
     rng: &mut dyn DropRng,
     npcs: &[Npc],
     immune: &[i32],
@@ -986,17 +986,12 @@ mod tests {
     }
 
     /// The flag3 membership (`Projectile.cs:56908-57004`): the resting
-    /// kinds hold ai[0]; the counting kinds increment once per tick.
+    /// kinds hold ai[0]; the counting kinds increment once per tick. Only
+    /// the dispatched slice-B kinds (the six overlap kinds are slice A's).
     #[test]
     fn flag3_holds_the_listed_counters() {
         let w = air();
         for k in [
-            GOLEM_EYE_BEAM,
-            SKULL,
-            FLAMING_WOOD,
-            MINI_RETINA_LASER,
-            BRAIN_SCRAMBLER,
-            RAY_GUNNER,
             SAUCER_LASER,
             PHANTASMAL_BOLT,
             CANNON_EXPLOSIVE,
@@ -1020,78 +1015,12 @@ mod tests {
         }
     }
 
-    /// 259 (`:56188-56192` + `:57662-57672`): the ai[1] latch on tick 1,
-    /// the alpha fade 10/tick from a 255 spawn, the resting counter.
-    #[test]
-    fn the_eye_beam_latches_and_fades_ten() {
-        let w = air();
-        let mut p = shot(GOLEM_EYE_BEAM);
-        p.alpha = 255;
-        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(p.ai[1], 1.0);
-        assert_eq!(p.alpha, 245);
-        for _ in 0..25 {
-            step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        }
-        assert_eq!(p.alpha, 0); // 255 − 26×10 clamps at 0
-        assert_eq!(p.ai[0], 0.0); // flag3 rest
-    }
-
-    /// 325 (`:56113-56145` + `:58709-58712`): alpha 255 → 155 → 55 → 0
-    /// (the fade 100 clamps), the ai[1] latch, the rotation = angle − π/2.
-    #[test]
-    fn the_flaming_wood_fades_hundred_and_faces_minus_pi2() {
-        let w = air();
-        let mut p = shot(FLAMING_WOOD); // the row's spawn alpha is 255
-        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(p.alpha, 155);
-        assert_eq!(p.ai[1], 1.0);
-        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(p.alpha, 55);
-        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(p.alpha, 0);
-        // vel (10, 0) → angle 0 → rot = −π/2.
-        assert!((p.rot + std::f32::consts::FRAC_PI_2).abs() < 1e-6);
-    }
-
-    /// 436 (`:55090-55114` + `:58627-58635`): the 4-frame cycle at 3
-    /// ticks/frame, the alpha fade 40, the rotation + π (a leftward shot
-    /// adds the second π).
-    #[test]
-    fn the_scrambler_cycles_four_frames_at_three() {
-        let w = air();
-        let mut p = shot(BRAIN_SCRAMBLER);
-        p.alpha = 255;
-        for t in 1..=12 {
-            step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-            assert_eq!(p.frame, (t / 3) % 4, "tick {t}");
-        }
-        assert_eq!(p.alpha, 0); // 255 − 12×40 clamps
-        assert_eq!(p.ai[1], 1.0);
-        // vel (10, 0): rot = 0 + π.
-        assert!((p.rot - std::f32::consts::PI).abs() < 1e-5);
-        let mut left = shot(BRAIN_SCRAMBLER);
-        left.vel = Vec2::new(-10.0, 0.0);
-        // `:17025-17036`: the AI reads the direction written by the
-        // PREVIOUS tick's `HandleMovement` — a leftward-flying shot has
-        // been flipped for at least one tick by the time AI_001 runs.
-        left.direction = -1;
-        step(&mut left, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        // angle(−10, 0) = π; + π + π = 3π.
-        assert!((left.rot - 3.0 * std::f32::consts::PI).abs() < 1e-5);
-        assert_eq!(left.sprite_direction, -1);
-    }
-
-    /// 438/462 (`:56609-56620`): the byte-truncated speed fade — speed 10
-    /// → `(byte)(10 × 0.9) = 9` per tick; speed 5 → `(byte)4.5 = 4`.
+    /// 462 (`:56609-56620`): the byte-truncated speed fade — speed 5 →
+    /// `(byte)(5 × 0.9) = 4` per tick. (438 is slice A's; its half of the
+    /// old witness pinned the dead reference arm — c17548.)
     #[test]
     fn the_speed_fade_truncates_like_the_byte_cast() {
         let w = air();
-        let mut p = shot(RAY_GUNNER);
-        p.alpha = 255;
-        step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(p.alpha, 246); // 255 − 9
-        assert_eq!(p.ai[1], 1.0); // the `:56203` latch
         let mut b = shot(PHANTASMAL_BOLT);
         b.alpha = 100;
         b.vel = Vec2::new(3.0, 4.0); // speed 5
@@ -1320,38 +1249,6 @@ mod tests {
         }
     }
 
-    /// 270 (`:57019-57052` + `:57620-57661` + `:58562-58573`): the ai[1]
-    /// age, the < 18 speed-up ×1.02, the forced alpha 0, the 3-frame
-    /// cycle, the localAI[0] one-shot, the homing blend.
-    #[test]
-    fn the_skull_ages_speeds_and_cycles_three_frames() {
-        let w = air();
-        let mut p = shot(SKULL);
-        step(&mut p, &w, Some((1600.0, 800.0)), &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(p.ai[1], 1.0); // age (the 31..109 window not yet open)
-        assert_eq!(p.local_ai[0], 1.0);
-        assert_eq!(p.alpha, 0);
-        assert_eq!(p.frame, 1);
-        assert!((p.vel.x - 10.2).abs() < 1e-4); // 10 × 1.02
-        for t in 2..=6 {
-            step(&mut p, &w, Some((1600.0, 800.0)), &mut tr_core::unified_random::UnifiedRandom::new(0));
-            assert_eq!(p.frame, t % 3, "tick {t}");
-        }
-        // The homing window: ai[1] = 31..109 steers toward the owner.
-        let mut h = shot(SKULL);
-        h.ai[1] = 40.0;
-        h.vel = Vec2::new(18.0, 0.0); // ≥ 18: no speed-up, pure steering
-        step(&mut h, &w, Some((1600.0, 400.0)), &mut tr_core::unified_random::UnifiedRandom::new(0)); // the owner straight above
-        assert_eq!(h.ai[1], 41.0);
-        // The blend pulls Y negative (toward the owner above) and the
-        // renormalisation keeps the speed at 18 — or, if the f32
-        // renormalised length lands a hair under 18, the C#'s own < 18
-        // arm multiplies by 1.02 (18.36); both are faithful outcomes.
-        assert!(h.vel.y < 0.0);
-        let len = h.vel.length();
-        assert!((len - 18.0).abs() < 1e-3 || (len - 18.36).abs() < 1e-2);
-    }
-
     /// 686 (`:57467-57495` + `:58487-58506` + `:58623-58626`): the alpha
     /// fade 25 opens on the tick the hook sees ai[0] >= 2 (tick 2 — the
     /// counter at `:57001` rides BEFORE the hook at `:57467`), the
@@ -1445,9 +1342,9 @@ mod tests {
         assert!((p.vel.y - (-8.0 + 0.30)).abs() < 1e-5);
     }
 
-    /// 581/980/389: the latch-only kinds — the state writes ride, the
+    /// 581/980: the latch-only kinds — the state writes ride, the
     /// flight is the generic resting/counting flight with the default
-    /// rotation.
+    /// rotation. (389 is slice A's; its dead reference arm is gone — c17548.)
     #[test]
     fn the_latch_kinds_keep_the_generic_flight() {
         let w = air();
@@ -1459,13 +1356,8 @@ mod tests {
         step(&mut v, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
         assert_eq!(v.ai[1], 1.0); // the `:56275` latch
         assert_eq!(v.ai[0], 0.0); // 980 rests (flag3)
-        let mut m = shot(MINI_RETINA_LASER);
-        step(&mut m, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));
-        assert_eq!(m.ai[1], 1.0); // the `:56245` latch
-        assert_eq!(m.alpha, 240); // 255 − 15 (the 389 fade, `:56574-56583`)
-        assert_eq!(m.ai[0], 0.0);
-        // The default rotation for all three: atan2(vy, vx) + 1.57.
-        for p in [&d, &v, &m] {
+        // The default rotation for both: atan2(vy, vx) + 1.57.
+        for p in [&d, &v] {
             assert!((p.rot - 1.57).abs() < 1e-5);
         }
     }
@@ -1505,16 +1397,14 @@ mod tests {
 
     // ---- S1-E-21h d76: the slice-B cue witnesses (WRITTEN, NOT RUN) --------
 
-    /// The ai[1] latch chain (`:56158-56279`): 259→Item33, 438→Item12,
-    /// 389→Item12, 980→Item17, each once per life at the play-time position.
+    /// The ai[1] latch chain (`:56158-56279`), slice-B member only: 980 →
+    /// Item17, once per life at the play-time position. (259/438/389 are
+    /// slice A's — their dead reference arms are gone, c17548.)
     #[test]
     fn s1_e_21h_d76_the_slice_b_latches_carry_their_cues() {
         let w = air();
         for (kind, style) in [
-            (GOLEM_EYE_BEAM, 33), // :56191
-            (RAY_GUNNER, 12),     // :56206
-            (MINI_RETINA_LASER, 12), // :56248
-            (TRAP_VENOM_DART, 17),   // :56278
+            (TRAP_VENOM_DART, 17), // :56278
         ] {
             let mut p = shot(kind);
             step(&mut p, &w, None, &mut tr_core::unified_random::UnifiedRandom::new(0));

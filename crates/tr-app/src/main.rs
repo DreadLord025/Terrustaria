@@ -295,9 +295,9 @@ mod npc_ai_style75;
 // the dispatch is dormant until they merge (see the module doc).
 mod npc_ai_style83;
 mod npc_ai_style86;
-// W4-d32 style 87: UNWIRED Big Mimic machine (NPC.cs:37471-37826) -
-// the 473-476 kinds + the axis arm wait on the roster wave (the
-// style86 precedent; see the module doc).
+// W4-d32 style 87: WIRED Big Mimic machine (NPC.cs:37471-37826) -
+// the BigMimicCorruption/Crimson/Hallow/Jungle kinds (473-476) and the
+// 87 axis arm (npc.rs::axis_style87) are live (see the module doc).
 mod npc_ai_style87;
 // W4-d32 style 88: UNWIRED Mothron machine (NPC.cs:38238-38768) -
 // the 477 kind + the axis arm wait on the roster wave (the style86

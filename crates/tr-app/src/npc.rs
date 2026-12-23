@@ -172,19 +172,14 @@ pub enum NpcKind {
     /// (`NPC.cs:10845-10858`: 26×40, aiStyle 38 (the speed 3/accel 0.7), dmg 50,
     /// def 20, 200 HP, kb 0.6, value 400).
     SnowmanGangsta,
-    /// Net 144 = `NPCID.MisterStabby` (`NPCID.cs:10965`) — the kicker
+    /// Net 144 = `NPCID.MisterStabby` (`NPCID.cs:11359`) — the kicker
     /// (`NPC.cs:10859-10872`: 26×40, aiStyle 38 (the default speed 4/accel 1),
-    /// dmg 65, def 26, 240 HP, kb 0.6, value 400). The port's kind name
-    /// `SnowBalla` is the pre-existing roster label — the C#'s SnowBalla
-    /// is net 145 (the port's `MysterySnowman`); the rename is the
-    /// bestiary pass's concern (ANALYSIS "the Frost Legion residuals").
-    SnowBalla,
-    /// `NPCID.MysterySnowman` is not a 1.4.5 id — net 145 is
-    /// `NPCID.SnowBalla` (`NPCID.cs:10967`), the snowball
+    /// dmg 65, def 26, 240 HP, kb 0.6, value 400).
+    MisterStabby,
+    /// `NPCID.SnowBalla` (145, `NPCID.cs:11361`), the snowball
     /// thrower (`NPC.cs:10873-10886`: 26×40, aiStyle 38 (the speed 3.5/accel 0.8),
-    /// dmg 55, def 22, 220 HP, kb 0.6, value 400). The port's kind name
-    /// `MysterySnowman` is the pre-existing roster label (see above).
-    MysterySnowman,
+    /// dmg 55, def 22, 220 HP, kb 0.6, value 400).
+    SnowBalla,
     /// `NPCID.MartianOfficer` (383) — the martian officer (`NPC.cs:13909-13921`: 18×40,
     /// aiStyle 3, dmg 75, def 50, 300 HP, kb 0.25, value 1200).
     MartianOfficer,
@@ -3837,7 +3832,7 @@ pub enum NpcSoundCue {
     /// value — the `NpcDeath10Pitched` / `Item8Pitched` convention.
     NpcHitPitched(i32),
     /// `PlaySound(4, pos, style)` — the int killed overload: the tower
-    /// dissolve's 60-tick cry (`NPC.cs:39059`, style 22), the Moon
+    /// dissolve's 60-tick cry (`NPC.cs:39484`, style 22), the Moon
     /// parts' laser wind-up (`:41838`/`:42338`/`:42611`, style 6), the
     /// Vile Spits' every-`ai[0]==2`-tick cry (`:21480`, style 9, the e9
     /// union — research/94 §3); case 4's one pitch draw, NO NextFloat.
@@ -3876,10 +3871,10 @@ pub enum NpcSoundCue {
     /// tunnel-entry burst (`NPC.cs:50968`, the style façade); case 4.
     NpcDeath13,
     /// `PlaySound(SoundID.NPCDeath58, position)` — the pillar shield-state
-    /// flip (`NPC.cs:39089`, W4-c2); the style façade, case 4.
+    /// flip (`NPC.cs:39514`, W4-c2); the style façade, case 4.
     NpcDeath58,
     /// `PlaySound(SoundID.NPCDeath3, position)` — the pillar shield-hit
-    /// flash's first tick (`NPC.cs:39093`, W4-c2); the style façade, case 4.
+    /// flash's first tick (`NPC.cs:39518`, W4-c2); the style façade, case 4.
     NpcDeath3,
     /// `PlaySound(SoundID.EOWDiggin, pos)` — the EoW head's dig rumble
     /// (`NPC.cs:51990`, the trackable façade, case 42 — no gameplay
@@ -4346,10 +4341,10 @@ pub struct Npc {
     /// `Next(4)`], [FTW `Next(3)` of `NewNPC`], vx, vy, `ai[0]` — land at
     /// the C# stream position instead of after every later NPC's AI.
     pub wants_minion_spawns: Vec<(NpcKind, f32, f32, f32, f32, f32)>,
-    /// The town NPC's assigned home tile (`homeTileX/Y`); a homeless NPC keeps
-    /// `None` here (the C# pair is ignored while `homeless` is set). The
-    /// in-memory state — the world-file persistence lands with M6-SAVE-1's
-    /// NPC sections (M6-SAVE-1e).
+    /// The town NPC's home tile (`homeTileX/Y`); the `(-1, -1)` `SetDefaults`
+    /// sentinel (no home tile yet) is `None`. Kept independent of
+    /// [`Npc::homeless`] like the C# fields (`LoadNPCs:2944-2946`), so a
+    /// homeless record can carry its raw (stale) pair.
     pub home: Option<(i32, i32)>,
     /// `NPC.homeTileX/Y`'s anchor while `homeless` (`WorldGen.cs:5094-5095`
     /// writes it before `homeless = true`; `QuickFindHome` leaves it on a
@@ -5265,6 +5260,22 @@ pub struct Npc {
     /// (`tile_mut` — the `pending_dummy_deactivate` pattern). Empty outside
     /// the two FTW sites.
     pub wants_torch_clear: Vec<(i32, i32)>,
+    /// Audit 4 c10317 — the Web Slime's (150) `WorldGen.PlaceTile(num12,
+    /// num13, 51, mute: true)` request (`NPC.cs:61515-61522`): the AI holds
+    /// `&World`, so the inactive-cell check runs at the AI and the tile write
+    /// lands in the sim's per-slot world-edit drain (`world_sim/npcs.rs`).
+    pub wants_slime_web: Option<(i32, i32)>,
+    /// Audit 4 c10318 — the Herb Slime's (314) `PlaceSuitableHerbHere` site
+    /// `(Center.X/16, (Bottom.Y-8)/16)` (`NPC.cs:61595-61607`): the drain
+    /// places the herb at `num17 + 1` and bumps `local_ai[3]` when the cell
+    /// became active (`:61600-61602`).
+    pub wants_slime_herb: Option<(i32, i32)>,
+    /// Audit 4 c10318 — the Hive Slime's (1124) `NewNPC(210/211)` minion
+    /// (`NPC.cs:61568-61578`): the C# writes `localAI[0] = 60`,
+    /// `ai[1] = 60` and `CanBeReplacedByOtherNPCs = true` on the fresh
+    /// minion, so the spawn rides its own slot (`kind`, bottom-centre x/y,
+    /// vx, vy) drained with the sim's `NewNPC` pass (`world_sim/npcs.rs`).
+    pub wants_slime_bee: Option<(NpcKind, f32, f32, f32, f32)>,
     /// `NPC.HitSound` (`NPC.cs:39240-39246`): the aiStyle-92 dummy resamples
     /// `SoundID.NPCHit15/16/17` at runtime, so the cue is per-NPC state, not
     /// a static kind row. `strike_hit_cue` reads it before the kind default.
@@ -8244,6 +8255,9 @@ impl Npc {
             wants_ai_light: Vec::new(),
             pending_dummy_deactivate: None,
             wants_torch_clear: Vec::new(),
+            wants_slime_web: None,
+            wants_slime_herb: None,
+            wants_slime_bee: None,
             hit_sound_override: None,
             // `NPC.alpha`'s `SetDefaults` row — the kind-level default (the
             // Poltergeist's 100, `NPC.cs:13202`); the Destroyer family's
@@ -12040,7 +12054,7 @@ impl Npc {
             NpcKind::GoblinSorcerer => 0.6,
             // The frost trio: kb 0.6.
             NpcKind::GoblinSummoner => 0.15,
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => 0.6,
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => 0.6,
             // The martians: 0.25/0/0.4/0.3/0.
             NpcKind::MartianOfficer => 0.25,
             NpcKind::GrayGrunt => 0.0,
@@ -12880,8 +12894,8 @@ impl Npc {
             NpcKind::Antlion | NpcKind::Tumbleweed => 6,
             // The frost trio: 20/26/22.
             NpcKind::SnowmanGangsta => 20,
-            NpcKind::SnowBalla => 26,
-            NpcKind::MysterySnowman => 22,
+            NpcKind::MisterStabby => 26,
+            NpcKind::SnowBalla => 22,
             // The martians: 50/30/34/38/40.
             NpcKind::MartianOfficer => 50,
             NpcKind::GrayGrunt => 30,
@@ -13686,7 +13700,7 @@ impl Npc {
             NpcKind::GoblinWarrior => 150.0,
             NpcKind::GoblinSummoner => 5000.0,
             // The frost trio: value 400.
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => 400.0,
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => 400.0,
             // The martians: 1200/600/1200/1200/0 (the walker has no value row —
             // the vanilla's 2000-HP body drops through the kill chain).
             NpcKind::MartianOfficer => 1200.0,
@@ -20117,7 +20131,7 @@ impl Npc {
             // The frost trio: aiStyle 38's own machine (`NPC.cs:28995-29144`,
             // R-25-1) — the hop cycle, the per-type 3/4/3.5 speeds, the
             // Gangsta's bottle throw, the Stabby's pause, the Balla's aim.
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => {
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => {
                 self.update_frost_legion(world, player, dt)
             }
             // The martians: W4-d22 — the GrayGrunt (385, the plain num83
@@ -21180,7 +21194,7 @@ impl Npc {
     /// row 2); airborne writes row 1 with a reset counter, and the
     /// `:69647` type list pins row 0 in the air. The pets/town slimes keep
     /// their own blocks in `npc_findframe_pet`.
-    fn humanoid_town_frame(&mut self) {
+    fn humanoid_town_frame(&mut self, mut rng: Option<&mut UnifiedRandom>) {
         if self.vy == 0.0 {
             // `:69528-69535` — the grounded sprite flip: only `direction`
             // ±1 writes (`direction == 0` leaves the sprite alone).
@@ -21197,9 +21211,27 @@ impl Npc {
             let can_talk = self.kind.is_town_npc_like()
                 && self.kind.ai_style() == 7
                 && !self.kind.is_town_pet();
+            // Audit 4 c12268/c12269 — the `ai[0] == 11` hold's
+            // `Main.rand.Next(20) == 0` roll (`NPC.cs:69840`, Pirate 229 is
+            // the only type that enters state 11): drawn on the hold ticks
+            // with the row on `num60 - 1` and `frameCounter + 1 >= 100`.
+            let mut rand_next20_zero = false;
+            if self.ai[0] == 11.0
+                && self.frame
+                    == self
+                        .kind
+                        .humanoid_frame_count()
+                        .saturating_sub(self.kind.attack_frame_count())
+                        .saturating_sub(1)
+                && self.frame_counter + 1.0 >= 100.0
+            {
+                if let Some(r) = rng.as_deref_mut() {
+                    rand_next20_zero = r.next_max(20) == 0;
+                }
+            }
             let env = crate::npc_findframe_extra3::FrameEnv {
                 net_mode: self.buffs.net_mode as i32,
-                rand_next20_zero: false,
+                rand_next20_zero,
             };
             if let Some((row, counter)) =
                 crate::npc_findframe_mid1::humanoid_town_pose_full(
@@ -21887,7 +21919,7 @@ impl Npc {
             // case 43 (`:75920-75944`) is the 3-row bite cycle; the Bunny's
             // case 46 (`:77803-77856`) is the 7-row hop.
             NpcKind::AngryBones => {
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             // Audit 4 c7821 — `case 37` (`NPC.cs:69432`, townNPC at
             // `:9239`): the Old Man rides the dedicated low-1 machine, whose
@@ -21908,7 +21940,7 @@ impl Npc {
                     self.frame_counter = 0.0;
                     self.frame = 1;
                 }
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             // `case 199` (`NPC.cs:75980-76018`) owns the crawler's own
             // two-clock; the humanoid-group fold above used to shadow it
@@ -22445,11 +22477,11 @@ impl Npc {
             // carries them (`NPC.cs:69443`/`:69445`, `:69513`) with no arm of
             // their own — they ride the shared town body like Guide/Merchant.
             // F204 c0887: the empty arms left them frozen on row 0.
-            NpcKind::Wizard | NpcKind::Mechanic => self.humanoid_town_frame(),
-            NpcKind::Stylist | NpcKind::TaxCollector => self.humanoid_town_frame(),
-            NpcKind::Golfer => self.humanoid_town_frame(),
-            NpcKind::Zoologist | NpcKind::Princess => self.humanoid_town_frame(),
-            NpcKind::DyeTrader | NpcKind::PartyGirl => self.humanoid_town_frame(),
+            NpcKind::Wizard | NpcKind::Mechanic => self.humanoid_town_frame(rng.as_deref_mut()),
+            NpcKind::Stylist | NpcKind::TaxCollector => self.humanoid_town_frame(rng.as_deref_mut()),
+            NpcKind::Golfer => self.humanoid_town_frame(rng.as_deref_mut()),
+            NpcKind::Zoologist | NpcKind::Princess => self.humanoid_town_frame(rng.as_deref_mut()),
+            NpcKind::DyeTrader | NpcKind::PartyGirl => self.humanoid_town_frame(rng.as_deref_mut()),
             // The Prime's limbs: `Main.npcFrameCount` 128 = 1, 129 = 2,
             // 130 = 2, 131 = 1 (`Main.cs:67082`) — the cannon and the
             // laser have NO `FindFrame` case at all (row 0 forever), while
@@ -22465,7 +22497,7 @@ impl Npc {
             // (`NPC.cs:69487`) is the shared town-NPC body (`:69513`, the
             // `ai[0]` walk/attack/sit states the town machine ports).
             // F204 c0887: the empty arm left him frozen on row 0.
-            NpcKind::Angler => self.humanoid_town_frame(),
+            NpcKind::Angler => self.humanoid_town_frame(rng.as_deref_mut()),
             NpcKind::PrimeSaw => {
                 // `case 129`: `spriteDirection = direction` while grounded
                 // (the AI's own `-ai[0]` write stands otherwise); the row
@@ -22494,7 +22526,7 @@ impl Npc {
             // (`NPC.cs:74216-74327`) — the vy-driven frameCounter bands
             // over the 4/5/7-frame strips (`Main.npcFrameCount`,
             // `Main.cs:67082`), the 144 idle blink and the 145 windup row.
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => {
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => {
                 self.frost_legion_find_frame();
             }
             // ═══════════════════════════════════════════════════════════
@@ -23777,7 +23809,7 @@ impl Npc {
             // (`NPC.cs:68585-68586`) and ride the shared fighter walk;
             // 214-216 share case 110/214/215/216/293's shooter body
             // (`:76969-77011`, the SkeletonCommando arm below).
-            NpcKind::PirateDeckhand | NpcKind::PirateCaptainsMate => self.humanoid_town_frame(),
+            NpcKind::PirateDeckhand | NpcKind::PirateCaptainsMate => self.humanoid_town_frame(rng.as_deref_mut()),
             // The Goblin Summoner: `FindFrame` case 471's ai[3] phase
             // machine (`NPC.cs:76484-76569`) — the shadowflame bands /
             // the summoning row-16 pin / the grounded walk / the air
@@ -24047,7 +24079,7 @@ impl Npc {
             NpcKind::Skeleton | NpcKind::UndeadMiner => {
                 // The humanoid-group walk (the cave walkers ride the same
                 // town machine — 15 rows).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             // Case 49 — Cave Bat (`AI_014_Bats`): the plain flap over the
             // 5-frame strip (`Main.npcFrameCount[49] = 5`, `Main.cs:67082`).
@@ -24337,7 +24369,7 @@ impl Npc {
             | NpcKind::GoblinWarrior => {
                 // The humanoid-group walk (the goblins ride the same town
                 // machine — 16 rows; the Archer is NOT one of them).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             // Audit 4 c7874/c7875 — `FindFrame`'s `case 111` (`NPC.cs:77090-77130`,
             // shared with 291/292): 111 is absent from the humanoid-group case
@@ -24506,7 +24538,7 @@ impl Npc {
             NpcKind::GoblinTinkerer => {
                 // The humanoid-group walk (the Tinkerer 107 rides the
                 // same town machine — 25 rows).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::BoundGoblin => {
                 // The tied pose: the single frame holds (`aiStyle 0` runs
@@ -24708,12 +24740,12 @@ impl Npc {
             NpcKind::Clothier => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::WitchDoctor => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             // The bound Wizard/Mechanic: `Main.npcFrameCount` 106/123 = 1
             // (`Main.cs:67094`/`:67096`) and `FindFrame` has no case for
@@ -24814,42 +24846,42 @@ impl Npc {
                 // `ExtraFramesCount` 10 (`Main.cs:67120`,
                 // `NPCID.cs:10464`). The earlier 3-row stand-in sampled the
                 // top of the sheet and never left rows 0-2.
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::Painter => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::Demolitionist => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::ArmsDealer => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::Nurse => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::Dryad => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::Merchant => {
                 // The humanoid-group walk (the town machine's
                 // default arm — rows 2..count-1).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::Guide => {
                 // The humanoid-group walk (the Guide 22 rides the same
                 // town machine — 26 rows).
-                self.humanoid_town_frame();
+                self.humanoid_town_frame(rng.as_deref_mut());
             }
             NpcKind::GolemHeadFree => {
                 // `FindFrame`'s case 249 (`NPC.cs:72963-72976`): the mouth
@@ -24893,7 +24925,7 @@ impl Npc {
             | NpcKind::Scarecrow8
             | NpcKind::Scarecrow9
             | NpcKind::Scarecrow10
-            | NpcKind::Splinterling => self.humanoid_town_frame(),
+            | NpcKind::Splinterling => self.humanoid_town_frame(rng.as_deref_mut()),
             // 325 MourningWood (`NPC.cs:72491-72520`): idle 0..4, walking
             // 5..9 on the same > 4 step.
             NpcKind::MourningWood => {
@@ -25006,7 +25038,7 @@ impl Npc {
             // wrapping over their own 15-frame strips
             // (`Main.npcFrameCount[338..340]`).
             NpcKind::ZombieElf | NpcKind::ZombieElfBeard | NpcKind::ZombieElfGirl => {
-                self.humanoid_town_frame()
+                self.humanoid_town_frame(rng.as_deref_mut())
             }
             // The Gingerbread Man (342) is a member of `FindFrame`'s plain
             // walker case list (`NPC.cs:76343`, the `case 3` group
@@ -25822,11 +25854,11 @@ impl Npc {
             NpcKind::AngryBonesBig | NpcKind::AngryBonesBigHelmet => {
                 match crate::npc_findframe_b::find_frame_kind_b(self.kind.net_id() as i16) {
                     Some(kind) => self.find_frame_wave_b(kind),
-                    None => self.humanoid_town_frame(),
+                    None => self.humanoid_town_frame(rng.as_deref_mut()),
                 }
             }
             // W4-d38 b3 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::AngryBonesBigMuscle => self.humanoid_town_frame(),
+            NpcKind::AngryBonesBigMuscle => self.humanoid_town_frame(rng.as_deref_mut()),
             // W4-d38 b2 — case 281-286 (NPC.cs:77023-77054): the grounded flip,
             // row 0 standing, row 1 windup (ai[1] > 0), row 2 airborne.
             NpcKind::DiabolistWhite => {
@@ -25839,7 +25871,7 @@ impl Npc {
                 else if self.ai[1] > 0.0 { self.frame = 1; }
             }
             // W4-d38 b2 — FindFrame humanoid-group case list (NPC.cs:68590-68601).
-            NpcKind::BoneLee => self.humanoid_town_frame(),
+            NpcKind::BoneLee => self.humanoid_town_frame(rng.as_deref_mut()),
             // W4-d38 b2 — case 289 (NPC.cs:72652-72675): the <4/<8/else counter
             // bands rows 0/1/2, the ai[3]==1 dash adds row 3.
             NpcKind::GiantCursedSkull => {
@@ -26671,7 +26703,7 @@ impl Npc {
             }
             // The pirate (229) rides the humanoid-group arm (`NPC.cs:68590`'s
             // case list) — the 26-row town strip (the Guide precedent).
-            NpcKind::Pirate => self.humanoid_town_frame(),
+            NpcKind::Pirate => self.humanoid_town_frame(rng.as_deref_mut()),
             // The goldfish walker (230, `NPC.cs:75883-75922`): the grounded
             // flip + rotation reset, the |vx|*2+1 accumulator advancing every
             // >10 over the 6-row strip; the air holds row 0 with the vy>4
@@ -27644,17 +27676,23 @@ impl Npc {
             NpcKind::PirateGhost => self.find_frame_wave_extra7k(E7k::PirateGhost),
             // npc_findframe_mid1 — the bats/RedDevil/Arapaima/Vampire/town-
             // humanoid/BlackRecluse/WallCreeper wave.
-            NpcKind::IceBat => self.find_frame_wave_mid1(Mid1::IceBat),
-            NpcKind::Lavabat => self.find_frame_wave_mid1(Mid1::Lavabat),
-            NpcKind::GiantFlyingFox => self.find_frame_wave_mid1(Mid1::GiantFlyingFox),
-            NpcKind::RedDevil => self.find_frame_wave_mid1(Mid1::RedDevil),
-            NpcKind::VampireBat => self.find_frame_wave_mid1(Mid1::VampireBat),
-            NpcKind::Vampire => self.find_frame_wave_mid1(Mid1::Vampire),
-            NpcKind::Truffle => self.find_frame_wave_mid1(Mid1::Truffle),
-            NpcKind::Frankenstein => self.find_frame_wave_mid1(Mid1::Frankenstein),
-            NpcKind::BlackRecluse => self.find_frame_wave_mid1(Mid1::BlackRecluse),
-            NpcKind::WallCreeper => self.find_frame_wave_mid1(Mid1::WallCreeper),
-            NpcKind::WallCreeperWall => self.find_frame_wave_mid1(Mid1::WallCreeperWall),
+            NpcKind::IceBat => self.find_frame_wave_mid1_rng(Mid1::IceBat, rng),
+            NpcKind::Lavabat => self.find_frame_wave_mid1_rng(Mid1::Lavabat, rng),
+            NpcKind::GiantFlyingFox => {
+                self.find_frame_wave_mid1_rng(Mid1::GiantFlyingFox, rng)
+            }
+            NpcKind::RedDevil => self.find_frame_wave_mid1_rng(Mid1::RedDevil, rng),
+            NpcKind::VampireBat => self.find_frame_wave_mid1_rng(Mid1::VampireBat, rng),
+            NpcKind::Vampire => self.find_frame_wave_mid1_rng(Mid1::Vampire, rng),
+            NpcKind::Truffle => self.find_frame_wave_mid1_rng(Mid1::Truffle, rng),
+            NpcKind::Frankenstein => {
+                self.find_frame_wave_mid1_rng(Mid1::Frankenstein, rng)
+            }
+            NpcKind::BlackRecluse => self.find_frame_wave_mid1_rng(Mid1::BlackRecluse, rng),
+            NpcKind::WallCreeper => self.find_frame_wave_mid1_rng(Mid1::WallCreeper, rng),
+            NpcKind::WallCreeperWall => {
+                self.find_frame_wave_mid1_rng(Mid1::WallCreeperWall, rng)
+            }
             // npc_findframe_mid2 — the Swamp Thing/Corrupt Penguin/Ice
             // Elemental/pigrons/Rune Wizard/Crimera/Angry Trapper/Moss
             // Hornet/Steampunker/Crimson Axe wave.
@@ -28468,7 +28506,11 @@ impl Npc {
 
     /// The mid-1 bridge (`npc_findframe_mid1`): the four fields plus `wet`
     /// and the four `ai` slots (the fish/jelly gates).
-    fn find_frame_wave_mid1(&mut self, kind: crate::npc_findframe_mid1::FindFrameMid1Kind) {
+    fn find_frame_wave_mid1_rng(
+        &mut self,
+        kind: crate::npc_findframe_mid1::FindFrameMid1Kind,
+        mut rng: Option<&mut UnifiedRandom>,
+    ) {
         // `NPC.frameCounter` is a C# `double` (`NPC.cs:6499`) fed float
         // increments (`|vx| * 1.1f`, `(|vx| + |vy|) * 0.5f`); the exact
         // f64 accumulator rides `frame_counter_f64` (re-seeded when the
@@ -28489,9 +28531,31 @@ impl Npc {
             wet: self.wet,
             ai: self.ai,
         };
+        // Audit 4 c12268/c12269 — the `ai[0] == 11` hold's
+        // `Main.rand.Next(20) == 0` roll (`NPC.cs:69840`) on the tick
+        // stream: drawn only on the hold ticks with the pre-increment row on
+        // `num60 - 1` and `frameCounter + 1 >= 100` (the C# short-circuit).
+        let mut rand_next20_zero = false;
+        let attack = match kind {
+            crate::npc_findframe_mid1::FindFrameMid1Kind::Truffle => 2u32,
+            _ => 0u32,
+        };
+        if self.vy == 0.0
+            && self.ai[0] == 11.0
+            && self.frame
+                == kind
+                    .frame_count()
+                    .saturating_sub(attack)
+                    .saturating_sub(1)
+            && self.frame_counter_f64 + 1.0 >= 100.0
+        {
+            if let Some(r) = rng.as_deref_mut() {
+                rand_next20_zero = r.next_max(20) == 0;
+            }
+        }
         let env = crate::npc_findframe_extra3::FrameEnv {
             net_mode: self.buffs.net_mode as i32,
-            rand_next20_zero: false,
+            rand_next20_zero,
         };
         crate::npc_findframe_mid1::find_frame_mid1_with(kind, &mut s, &i, &env);
         self.frame = s.row;
@@ -30605,7 +30669,7 @@ impl Npc {
             num551 = 3.0;
             num552 = 0.7;
         }
-        if self.kind == NpcKind::MysterySnowman {
+        if self.kind == NpcKind::SnowBalla {
             num551 = 3.5;
             num552 = 0.8;
         }
@@ -30666,7 +30730,7 @@ impl Npc {
         // The Stabby/Balla attack states; everything else — and the whole
         // Gangsta — rides the hop core (`:29094-29131`).
         let in_attack_state = match self.kind {
-            NpcKind::SnowBalla if self.ai[1] >= 3.0 => {
+            NpcKind::MisterStabby if self.ai[1] >= 3.0 => {
                 target_closest(self, world, player);
                 self.sprite_dir = self.facing;
                 if self.vy == 0.0 {
@@ -30682,7 +30746,7 @@ impl Npc {
                 }
                 true
             }
-            NpcKind::MysterySnowman if self.ai[1] >= 3.0 => {
+            NpcKind::SnowBalla if self.ai[1] >= 3.0 => {
                 target_closest(self, world, player);
                 self.sprite_dir = self.facing;
                 let in_range = player_alive && firing_distance(cx, cy);
@@ -30780,16 +30844,16 @@ impl Npc {
     /// All three ride the vy-driven `frameCounter` (fall → ++, rise → --,
     /// clamped 0..17) over three-row bands; the strips are 4/5/7 rows
     /// (`Main.npcFrameCount`, `Main.cs:67082`). The Gangsta's band is rows
-    /// 1-3 (`:73277-73288` — row 0 never shows); the Stabby (net 144, the
-    /// port's `SnowBalla`) blinks on the fully-still idle via `localAI[3]`
+    /// 1-3 (`:73277-73288` — row 0 never shows); MisterStabby (net 144)
+    /// blinks on the fully-still idle via `localAI[3]`
     /// (rows 0/1, reset at ≥11, `:73299-73314`) and flies rows 2-4; the
-    /// Balla (net 145, the port's `MysterySnowman`) shows the windup row
+    /// SnowBalla (net 145) shows the windup row
     /// `max(0, min(3, (int)(ai[2]/4)))` while grounded with `ai[1] >= 3`
     /// (`:73346-73350`) and flies rows 4-6. The port's `frame` is the row
     /// index (the C#'s `frame.Y / num`).
     fn frost_legion_find_frame(&mut self) {
         // The 144 idle blink (`:73299-73315`): both velocity axes zero.
-        if self.kind == NpcKind::SnowBalla && self.vx == 0.0 && self.vy == 0.0 {
+        if self.kind == NpcKind::MisterStabby && self.vx == 0.0 && self.vy == 0.0 {
             self.local_ai[3] += 1.0;
             if self.local_ai[3] < 6.0 {
                 self.frame = 0;
@@ -30803,7 +30867,7 @@ impl Npc {
         }
         // The 145 windup row (`:73346-73350`): grounded + the post-3-hop
         // attack state. `(int)` truncates toward zero — the Rust `as`.
-        if self.kind == NpcKind::MysterySnowman && self.vy == 0.0 && self.ai[1] >= 3.0 {
+        if self.kind == NpcKind::SnowBalla && self.vy == 0.0 && self.ai[1] >= 3.0 {
             self.frame = ((self.ai[2] / 4.0) as i32).clamp(0, 3) as u32;
             return;
         }
@@ -30817,7 +30881,7 @@ impl Npc {
         // Balla 4-6 (`:73277-73288`/`:73324-73335`/`:73359-73370`).
         let base_row = match self.kind {
             NpcKind::SnowmanGangsta => 1,
-            NpcKind::SnowBalla => 2,
+            NpcKind::MisterStabby => 2,
             _ => 4,
         };
         if self.frame_counter < 6.0 {
@@ -33087,6 +33151,80 @@ impl Npc {
             self.live_no_tile_collide = false;
         }
         flag2
+    }
+
+    /// `NPC.cs:65149-65221` — the `flag2 && noTileCollide` portal-flight
+    /// tail of `AI_107_ImprovedWalkers`: the `flag29` alpha walk-in to
+    /// `localAI[3] = 40`, the 200-px homing Lerp and the floor/ceiling hover.
+    /// Audit 4 p00291 c8569/c8573/c8576.
+    fn dd2_portal_flight(
+        &mut self,
+        world: &World,
+        player: &Player,
+        cx: f32,
+        cy: f32,
+        pcx: f32,
+        pcy: f32,
+        h: f32,
+        target_valid: bool,
+        flag29: bool,
+    ) {
+        self.wet = false;
+        if flag29 {
+            if self.alpha < 60 {
+                self.alpha = self.alpha.saturating_add(20);
+            }
+            self.caster_counter = 40;
+        }
+        let flag43 = self.vy == 0.0;
+        if (pcx - cx).abs() > 200.0 {
+            let dir = if pcx > cx { 1 } else { -1 };
+            self.facing = dir;
+            self.sprite_dir = dir;
+            self.vx += (dir as f32 - self.vx) * 0.05;
+        }
+        let (rect_y, rect_h) = if target_valid {
+            (player.y, player.height)
+        } else {
+            (0.0, 0.0)
+        };
+        let num67 = 80.0f32;
+        let probe_x = cx - num67 / 2.0;
+        let probe_y = self.y;
+        let flag44 = self.y + h < rect_y + rect_h - 16.0;
+        if flag44 {
+            self.vy += 0.5;
+        } else if crate::player::Player::solid_collision(world, probe_x, probe_y, num67, h)
+            || pcy - cy < -100.0
+            || (pcy - cy < 10.0 && (pcx - cx).abs() < 60.0)
+        {
+            if self.vy > 0.0 {
+                self.vy = 0.0;
+            }
+            if (self.vy as f64) > -0.2 {
+                self.vy -= 0.025;
+            } else {
+                self.vy -= 0.2;
+            }
+            if self.vy < -4.0 {
+                self.vy = -4.0;
+            }
+        } else {
+            if self.vy < 0.0 {
+                self.vy = 0.0;
+            }
+            if (self.vy as f64) < 0.1 {
+                self.vy += 0.025;
+            } else {
+                self.vy += 0.5;
+            }
+        }
+        if self.vy > 10.0 {
+            self.vy = 10.0;
+        }
+        if flag43 {
+            self.vy = 0.0;
+        }
     }
 
     /// `NPC.cs:64565-64603` — the DD2 portal materialize on `local_ai[3]`
@@ -41043,11 +41181,6 @@ impl Npc {
             0.01 + self.local_ai[3] as f32 / 60.0 * 0.05
         };
         let engage = if portal_open { 600.0 } else { 1.0 };
-        // `:64793-64808` — the AI_107 head's target re-pick (flag20 false,
-        // flag21 = EnemiesShouldChasePlayers folded true, `ai[3] < 30`): the
-        // facing/target refresh the port's walker used to carry.
-        let cand = crate::npc_target::session_candidate_for(player, self.kind);
-        crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
         let t2 = self.kind == NpcKind::DD2DrakinT2;
         // `:63937-63964` — the per-tier row.
         let flag15 = self.ai[1] > 40.0;
@@ -41098,6 +41231,94 @@ impl Npc {
         }
         // `:64565-64603` — the `flag29` portal materialize on `localAI[3]`.
         self.dd2_portal_appear_ai3(world, rng, dust, dust_ctx);
+        // `:64647-64650` — `flag18` is cleared while the `flag12` burst is
+        // armed (`(flag12 | flag5) && ai[0] > 0`); `flag17` is false and
+        // `flag30` is true (`:63812`).
+        let flag18 = !(self.ai[0] > 0.0);
+        // `:64734-64791` — the shared AI_107 stall counter (`ai[3]`): it
+        // climbs while the body did not move (`position.X == oldPosition.X`),
+        // is already >= `num21` (30) or walks against `direction` grounded,
+        // decays while moving fast, wraps past `num21 * 10`, clears on the
+        // target touch, and at exactly 30 runs the `flag30` portal teleport
+        // (`position.X += direction * width * 2` + 20 `Next(5)` dust rolls)
+        // and returns.
+        if flag18 {
+            let flag19 = self.vy == 0.0 && self.vx * self.facing as f32 < 0.0;
+            if self.x == self.old_x || self.ai[3] >= 30.0 || flag19 {
+                self.ai[3] += 1.0;
+            } else if self.vx.abs() > 0.9 && self.ai[3] > 0.0 {
+                self.ai[3] -= 1.0;
+            }
+            if self.ai[3] > 300.0 {
+                self.ai[3] = 0.0;
+            }
+            if target_valid && self.touches(player) {
+                self.ai[3] = 0.0;
+            }
+            if self.ai[3] == 30.0 {
+                self.net_update = true;
+                self.live_no_gravity = true;
+                self.live_no_tile_collide = true;
+                self.x += self.facing as f32 * w * 2.0;
+                let len = ((w * w + h * h) as f64).sqrt() as f32;
+                let num56 = (len / 2.0) / 20.0;
+                for _ in 0..20 {
+                    if rng.next_max(5) == 0 {
+                        let idx = dust.new_dust_direct(
+                            rng,
+                            dust_ctx,
+                            world,
+                            Vec2::new(self.x, self.y),
+                            w as i32,
+                            h as i32,
+                            27,
+                            self.vx,
+                            0.0,
+                            100,
+                            tr_core::particles::Color::default(),
+                            1.0,
+                        );
+                        let d = dust.slot_mut(idx);
+                        d.scale = 0.55;
+                        d.fade_in = 0.7;
+                        d.velocity *= 3.0 * num56;
+                        d.no_gravity = true;
+                        d.fade_in = 1.5;
+                        d.velocity *= 3.0;
+                    }
+                }
+                // The C# `return` exits AI only; `UpdateNPC` still runs the
+                // noTileCollide raw add (`noTileCollide = true` above).
+                self.integrate_no_tile_collide(world);
+                return;
+            }
+        }
+        // `:64793-64808` — the `!flag20` AI_107 head (`flag20` is false for the
+        // `flag12` drakin, `flag21` folded true): while `ai[3] < 30` refresh
+        // the target/facing; otherwise (`!flag22`, `flag22 = ai[1] > 0`) the
+        // idle `ai[2]` turnaround (`:64809-64838`).
+        if self.ai[3] < 30.0 {
+            let cand = crate::npc_target::session_candidate_for(player, self.kind);
+            crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+        } else if self.ai[1] <= 0.0 {
+            if self.vx == 0.0 {
+                if self.vy == 0.0 {
+                    self.ai[2] += 1.0;
+                    if self.ai[2] >= 2.0 {
+                        self.facing *= -1;
+                        self.sprite_dir = self.facing;
+                        self.ai[2] = 0.0;
+                        self.net_update = true;
+                    }
+                }
+            } else if self.ai[2] != 0.0 {
+                self.ai[2] = 0.0;
+                self.net_update = true;
+            }
+            if self.facing == 0 {
+                self.facing = 1;
+            }
+        }
         // `:64854-64870` — the `flag12` head: the Confused clear, the timer
         // decrement and the `justHit` stagger (`num19 = 30`, `ai[0] = 0`).
         if (self.confused || self.buffs.find_buff_index(31).is_some()) {
@@ -41299,6 +41520,55 @@ impl Npc {
         // the plain 700-px chase (num23 = 0.88).
         let lit = self.ai[1] > 0.0 && self.ai[0] == 0.0;
         let (speed, num4, mut accel) = if lit {
+            // `:64118-64137` — the lit per-tick dust gates: Next(6) then
+            // (on 0) Next(-2, 3) x2 + NewDustDirect(213, 1x1) + Next(0, 51);
+            // Next(12) then (on 0) NewDustPerfect(6, velocity) + NextFloat.
+            let vector3 = Vec2::new(cx + (self.sprite_dir * 12) as f32, cy);
+            if rng.next_max(6) == 0 {
+                let dvx = rng.next_range(-2, 3) as f32;
+                let dvy = rng.next_range(-2, 3) as f32;
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    vector3,
+                    1,
+                    1,
+                    213,
+                    dvx,
+                    dvy,
+                    100,
+                    tr_core::particles::Color::new(255, 255, 255, 0),
+                    1.0,
+                );
+                let n51 = rng.next_range(0, 51) as f32;
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.fade_in = d.scale + 1.0 + 0.01 * n51;
+                d.velocity *= 0.3;
+                d.velocity.x += -(self.sprite_dir as f32) * 1.2;
+                d.velocity.y += -3.5;
+                d.velocity.x += self.vx;
+            }
+            if rng.next_max(12) == 0 {
+                let idx = dust.new_dust_perfect(
+                    rng,
+                    dust_ctx,
+                    world,
+                    vector3,
+                    6,
+                    Some(Vec2::new(self.vx, self.vy)),
+                    100,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let nf = rng.next_float();
+                let d = dust.slot_mut(idx);
+                d.no_gravity = true;
+                d.velocity.y -= 1.0 + nf;
+                d.scale = 1.1;
+                d.fade_in = 0.5;
+            }
             (4.0, 64.0, 0.3f32)
         } else {
             (0.88, 700.0, 0.07f32)
@@ -41311,7 +41581,6 @@ impl Npc {
         // `:64565-64603` — the `flag29` portal materialize on `localAI[3]`
         // (after the switch/sound checks, before `flag5`).
         self.dd2_portal_appear_ai3(world, rng, dust, dust_ctx);
-        let dist = (pcx - cx).hypot(pcy - cy);
         let los = crate::projectile::can_hit(
             world,
             self.x,
@@ -41726,7 +41995,7 @@ impl Npc {
         let target_valid =
             self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
         // `NPC.cs:63790-63810` — the `flag2` portal-appear hover for 568/569.
-        self.dd2_portal_flag2(world, cx, cy, pcx, pcy, dist, target_valid);
+        let flag2 = self.dd2_portal_flag2(world, cx, cy, pcx, pcy, dist, target_valid);
         // `:64160-64163` — below `localAI[3]` 60 the accel is the wave ramp
         // instead of the 0.16 default.
         let num24 = if self.local_ai[3] >= 60.0 {
@@ -41746,9 +42015,30 @@ impl Npc {
             self.hit_sound_override =
                 Some(NpcHitCue::Kind("dd2_wither_beast_crystal_impact_0"));
             self.ai[0] += 1.0;
-            // `:64176-64183` — the type-271 crystal dust gate (the dust body
-            // is the visual lane; the gate draw still rides the stream).
-            let _ = rng.next_max(10);
+            // `:64176-64183` — the type-271 crystal dust gate and its
+            // `NewDustDirect(TopLeft, width, height, 271, 0, -3, alpha 0,
+            // Color.Transparent, 0.6)` body.
+            if rng.next_max(10) == 0 {
+                let idx = dust.new_dust_direct(
+                    rng,
+                    dust_ctx,
+                    world,
+                    Vec2::new(self.x, self.y),
+                    w as i32,
+                    h as i32,
+                    271,
+                    0.0,
+                    -3.0,
+                    0,
+                    tr_core::particles::Color::TRANSPARENT,
+                    0.6,
+                );
+                let d = dust.slot_mut(idx);
+                d.velocity.x /= 2.0;
+                d.no_gravity = true;
+                d.fade_in = 1.5;
+                d.position.y += 4.0;
+            }
             // `:64184-64194` — ActiveSound aura pulse ensure/follow.
             self.wants_sound.push(NpcSoundRequest {
                 cue: NpcSoundCue::WitherAuraEnsureFollow,
@@ -41756,16 +42046,39 @@ impl Npc {
                 y: cy,
             });
             // `:64195-64206` — localAI[0]++ (caster_counter) and the 400-px
-            // ring gate: `> 60 && Next(10) == 0`, then the angle/radius pair.
+            // ring gate: `> 60 && Next(10) == 0`, the angle/radius pair,
+            // the `!WorldGen.SolidTile` check and the type-27 NewDustPerfect.
             self.caster_counter += 1;
             if self.caster_counter > 60 && rng.next_max(10) == 0 {
                 let ang = rng.next_float() * std::f32::consts::TAU;
                 let radius = 400.0 * (0.3 + 0.7 * rng.next_float());
-                let (rx, ry) = (cx + ang.cos() * radius, cy + ang.sin() * radius);
-                // The WorldGen.SolidTile check + type-27 dust are the
-                // documented dust skip; the two floats above preserve the
-                // explicit C# roll order.
-                let _ = (rx, ry);
+                let vec = Vec2::new(cx + ang.cos() * radius, cy + ang.sin() * radius);
+                // `:64199` — `vec.ToTileCoordinates()` = `(int)X >> 4`.
+                let (tx, ty) = ((vec.x as i32) >> 4, (vec.y as i32) >> 4);
+                if !crate::drawdata_cases_a::solid_tile(world, tx, ty) {
+                    let idx = dust.new_dust_perfect(
+                        rng,
+                        dust_ctx,
+                        world,
+                        vec,
+                        27,
+                        Some(Vec2::new(0.0, -3.0)),
+                        0,
+                        tr_core::particles::Color::new(255, 255, 255, 127),
+                        1.5,
+                    );
+                    let d = dust.slot_mut(idx);
+                    let len = d.velocity.length();
+                    let (dx, dy) = (d.position.x - cx, d.position.y - cy);
+                    let dl = (dx * dx + dy * dy).sqrt();
+                    let (ux, uy) = if dl == 0.0 {
+                        (0.0, 0.0)
+                    } else {
+                        (dx / dl, dy / dl)
+                    };
+                    d.velocity = Vec2::new(ux * len, uy * len);
+                    d.fade_in = 1.5;
+                }
             }
             // `:64207-64214` — the 400-px wither debuff (buff 195, 3 ticks).
             if !player.dead
@@ -41785,6 +42098,8 @@ impl Npc {
                 let heal = (self.max_hp / 20).min(self.max_hp - self.hp);
                 if heal > 0 {
                     self.hp = (self.hp + heal).min(self.max_hp);
+                    // `:64235` — `netUpdate = true` on the heal (c8567).
+                    self.net_update = true;
                 }
             }
         }
@@ -41888,7 +42203,7 @@ impl Npc {
         let target_valid =
             self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
         // `NPC.cs:63790-63810` — the `flag2` portal-appear hover for 561-563.
-        self.dd2_portal_flag2(world, cx, cy, pcx, pcy, dist, target_valid);
+        let flag2 = self.dd2_portal_flag2(world, cx, cy, pcx, pcy, dist, target_valid);
         // `:64244-64271` — `flag32 = localAI[3] >= 60` (pre-increment):
         // below 60 the base engage radius is 1 and the accel is the wave
         // ramp; the per-tier `num13 -= 100/50` applies after.
@@ -41900,11 +42215,19 @@ impl Npc {
         };
         // `:64255-64293` — the per-tier row: walk speed, engage range, the
         // spread weight, the projectile, damage and shot speed.
-        let (speed, base13, tier_sub, num16, proj, dmg, shot_speed) = match self.kind {
-            NpcKind::DD2JavelinT3 => (1.0, 600.0, 0.0, 0.4, 685u16, 45, 13.0),
-            NpcKind::DD2JavelinT2 => (0.94, 600.0, 50.0, 0.5, 662u16, 30, 12.2),
-            _ => (0.88, 600.0, 100.0, 0.6, 662u16, 15, 11.5),
-        };
+        let (speed, base13, tier_sub, num16, proj, dmg_normal, dmg_expert, shot_speed) =
+            match self.kind {
+                NpcKind::DD2JavelinT3 => (1.0, 600.0, 0.0, 0.4, 685u16, 45.0, 30.0, 13.0),
+                NpcKind::DD2JavelinT2 => (0.94, 600.0, 50.0, 0.5, 662u16, 30.0, 20.0, 12.2),
+                _ => (0.88, 600.0, 100.0, 0.6, 662u16, 15.0, 10.0, 11.5),
+            };
+        // `:64276/64284/64292` — `GetAttackDamage_ForProjectiles(normal, expert)`
+        // (`NPC.cs:7086-7089`): Classic 15/30/45, Expert+ 10/20/30.
+        let dmg = crate::npc_ai_style37::attack_damage_for_projectiles(
+            self.difficulty,
+            dmg_normal,
+            dmg_expert,
+        );
         let num13 = (if portal_open { base13 } else { 1.0 }) - tier_sub;
         // The aim octant (`:64902-64913` / `:64945-64956`): the shot's
         // resulting `ai[0]` state from a vector's dominant axis.
@@ -41919,6 +42242,19 @@ impl Npc {
                 4.0
             }
         };
+        // `:64245-64250` — pre-decrement `ai[1] == 82`: the attack cue and
+        // the taunt roll declaration (`num22 = 7`). `flag15 = ai[1] > 82`.
+        let taunt_roll = self.ai[1] == 82.0;
+        let flag15 = self.ai[1] > 82.0;
+        if taunt_roll {
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::JavelinAttack,
+                x: cx,
+                y: cy,
+            });
+        }
+        // `:64565-64603` — the `flag29` portal materialize on `localAI[3]`.
+        self.dd2_portal_appear_ai3(world, rng, dust, dust_ctx);
         // `:64854-64870` — the flag12 head: the confused clear, the timer
         // decrement, then the justHit stagger (`ai[1] = num19 = 30`,
         // `ai[0] = 0`).
@@ -41936,6 +42272,11 @@ impl Npc {
             // post-decrement `ai[1] == num9` (82), the octant state write and
             // the `vx *= 0.9` / airborne exit.
             if self.ai[0] > 0.0 {
+                if flag15 {
+                    // `:64873-64877` — the TargetClosest refresh.
+                    let cand = crate::npc_target::session_candidate_for(player, self.kind);
+                    crate::npc_target::target_closest(self, world, &[cand], true, 3, 0);
+                }
                 if self.ai[1] == 82.0 {
                     // `:64880-64901` — `vector4 = Center + (0, -14)`,
                     // `SafeNormalize(-UnitY) * num10`, the ±num16 jitter and
@@ -41994,28 +42335,72 @@ impl Npc {
                 self.ai[1] = 90.0;
             }
         }
-        // `:64840-64853` / `:64963-64981` — the walk: the per-tier speed
-        // while unarmed; the armed burst stands (no steering) and integrates
-        // with the 0.9 brake above.
-        if self.ai[0] > 0.0 {
+        // `:64793-64808` — the AI_107 shared head (`flag21` folded true):
+        // while `ai[3] < 30` the `Next(7)` taunt roll (on the throw cue tick)
+        // and the target refresh; else the `!flag22` (`ai[1] <= 0`) idle
+        // turnaround.
+        if self.ai[3] < 30.0 {
+            if taunt_roll && rng.next_max(7) == 0 {
+                self.wants_sound.push(NpcSoundRequest {
+                    cue: NpcSoundCue::JavelinTaunt,
+                    x: cx,
+                    y: cy,
+                });
+            }
+            if target_valid && dist <= 200.0 {
+                self.target = 0;
+                self.target_rect =
+                    (player.x as i32, player.y as i32, player.width as i32, player.height as i32);
+                self.facing = if pcx - cx >= 0.0 { 1 } else { -1 };
+            }
+        } else if self.ai[1] <= 0.0 {
+            if self.vx == 0.0 {
+                if self.vy == 0.0 {
+                    self.ai[2] += 1.0;
+                    if self.ai[2] >= 2.0 {
+                        self.facing *= -1;
+                        self.sprite_dir = self.facing;
+                        self.ai[2] = 0.0;
+                        self.net_update = true;
+                    }
+                }
+            } else if self.ai[2] != 0.0 {
+                self.ai[2] = 0.0;
+                self.net_update = true;
+            }
+            if self.facing == 0 {
+                self.facing = 1;
+            }
+        }
+        // `:64963-64981` — the idle accel (`num23 = speed`, `num24 = 0.07`
+        // or the portal wave ramp, `num25 = 0.8`) and the shared integration
+        // (the armed burst stands on its 0.9 brake).
+        if self.ai[0] <= 0.0 {
+            self.facing = if pcx - cx >= 0.0 { 1 } else { -1 };
+            self.sprite_dir = self.facing;
+            self.direction_y = if pcy < cy { -1 } else { 1 };
+            let cap = speed;
+            if self.vx < -cap || self.vx > cap {
+                if self.vy == 0.0 {
+                    self.vx *= 0.8;
+                }
+            } else if (self.vx < cap && self.facing == 1)
+                || (self.vx > -cap && self.facing == -1)
+            {
+                self.vx = (self.vx + num24 * self.facing as f32).clamp(-cap, cap);
+            }
+        }
+        // `:65149-65221` — the `flag2 && noTileCollide` portal-flight tail
+        // (`flag29` true for 561-563: the alpha walk-in to localAI[3] = 40).
+        if flag2 && self.live_no_tile_collide {
+            self.dd2_portal_flight(world, player, cx, cy, pcx, pcy, h, target_valid, true);
+        }
+        if self.live_no_tile_collide {
+            self.integrate_no_tile_collide(world);
+        } else {
             crate::npc_ai::walker_integrate(
                 self,
                 world,
-                crate::npc_ai::WalkerParams {
-                    speed,
-                    jump: -6.0,
-                    aggro_x: 80.0 * TILE_PX,
-                    aggro_y: 40.0 * TILE_PX,
-                },
-                GRAVITY,
-                MAX_FALL,
-            );
-        } else {
-            crate::npc_ai::walker_step(
-                self,
-                world,
-                pcx,
-                pcy,
                 crate::npc_ai::WalkerParams {
                     speed,
                     jump: -6.0,
@@ -43813,7 +44198,9 @@ impl Npc {
     fn golem_retarget(&mut self, world: &World, player: &Player, ai_style: i32) {
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         crate::npc_target::target_closest(self, world, &[cand], true, ai_style, 0);
-        self.sprite_dir = self.facing;
+        // `SetTargetTrackingValues` writes `direction`/`directionY` only: the
+        // C# never assigns `spriteDirection` in aiStyles 45/47/48/54, so it
+        // stays at the ctor's -1 (audit 4 c8658/c8661).
     }
 
     /// `NPC.cs:19619-19636` (AI_045_Golem body) + `:19444-19461` (AI_047
@@ -44676,21 +45063,28 @@ impl Npc {
             // fresh active Creepers in the same tick.
             self.brain_local[2] += count as f32;
         }
+        // `NPC.cs:32673` — the pre-check `TargetClosest()` (netMode != 1; the
+        // port is single-player) re-faces toward the player before the despawn
+        // distance test (audit 4 c8661).
+        self.golem_retarget(world, player, 54);
         // `:32387-32399` — the distance despawn: beyond 6000 px of
         // MANHATTAN centre distance (`Math.Abs(dx) + Math.Abs(dy)`) the
-        // Brain deactivates (`active = false`, `life = 0` — the port's
-        // `hp = 0`; `NPC.cs:32677-32678`). There is NO early return in the
-        // C#: the tick falls through into the `ai[0]` arm below (`:32685`/
-        // `:32817`), so the re-aim and the state machine still run.
+        // Brain deactivates (`active = false`, `life = 0`; `NPC.cs:32677-32678`).
+        // The port's silent `active = false` shape is `hp = 0` PLUS the
+        // `moon_despawn_kill` dead-pass bypass and the pre-suppressed
+        // HitEffect (no checkDead/loot/death cue/HitEffect dust or gore; audit
+        // 4 c8662/c8663). There is NO early return in the C#: the tick falls
+        // through into the `ai[0]` arm below (`:32685`/`:32817`), so the
+        // re-aim and the state machine still run.
         if (cx - pcx).abs() + (cy - pcy).abs() > 6000.0 {
             self.hp = 0;
+            self.moon_despawn_kill = true;
+            self.suppress_death_hit_effect = true;
         }
-        // The `WorldGen.SolidTile` analog (the active + the solid set).
-        let solid_tile = |x: i32, y: i32| -> bool {
-            world
-                .tile(x, y)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-        };
+        // `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`): the shared full
+        // predicate (active, solid, not top-only, no slope, not actuated; OOB
+        // -> false). `solid_block` is the exact port (audit 4 c8664/c8665).
+        let solid_tile = |x: i32, y: i32| -> bool { solid_block(world, x, y) };
         if self.ai[0] < 0.0 {
             // `NPC.cs:32687-32690` — on For The Worthy `brainOfGravity = whoAmI`
             // reverses the player's gravity within 4000 px (`Player.cs:26476-26483`,
@@ -44751,6 +45145,9 @@ impl Npc {
             // `:32705` — the retreat clears the SetDefaults shield
             // (`dontTakeDamage = false`).
             self.dont_take_damage = false;
+            // `NPC.cs:32706` — the retreat branch's `TargetClosest()` (every
+            // tick, before the velocity blend; audit 4 c8661).
+            self.golem_retarget(world, player, 54);
             let dx = pcx - cx;
             let dy = pcy - cy;
             let d = (dx * dx + dy * dy).sqrt().max(0.001);
@@ -44768,6 +45165,9 @@ impl Npc {
                     let period = 60.0 + rng.next_max((120) as i32) as u32 as f32;
                     if self.brain_local[1] >= period {
                         self.brain_local[1] = 0.0;
+                        // `NPC.cs:32734` — `TargetClosest()` before the pick
+                        // (audit 4 c8661).
+                        self.golem_retarget(world, player, 54);
                         // The tile pick: up to 100 tries, 10-12 tiles out
                         // (`:32440-32474`). The retreat has no sight gate.
                         if let Some((tx, ty)) = brain_pick_tile(
@@ -44822,6 +45222,9 @@ impl Npc {
                 _ => {}
             }
         } else {
+            // `NPC.cs:32819` — the normal branch's `TargetClosest()` (every
+            // tick, before the velocity; audit 4 c8661).
+            self.golem_retarget(world, player, 54);
             // `NPC.cs:32820-32839` — the normal phase's velocity: straight at
             // the player at 1 px/tick, x3 on For The Worthy (`:32824-32828`).
             let dx = pcx - cx;
@@ -44858,6 +45261,9 @@ impl Npc {
                     if self.brain_local[1] >= 120.0 + rng.next_max((300) as i32) as u32 as f32
                     {
                         self.brain_local[1] = 0.0;
+                        // `NPC.cs:32863` — `TargetClosest()` before the pick
+                        // (audit 4 c8661).
+                        self.golem_retarget(world, player, 54);
                         // The tile pick: 12-40 tiles out, with the sight gate
                         // after the 75th try (`:32546-32578`).
                         let sight = |tx: i32, ty: i32| {
@@ -44934,12 +45340,15 @@ impl Npc {
         } else if self.brain_local[3] > 0.0 {
             self.brain_local[3] -= 1.0;
         }
-        self.facing = if self.vx >= 0.0 { 1 } else { -1 };
-        self.sprite_dir = self.facing;
+        // `facing`/`directionY` come from the `TargetClosest` writes above —
+        // the C# aiStyle 54 neither re-derives `direction` from
+        // `velocity.X` nor touches `spriteDirection` (audit 4 c8661/c8658).
         self.x += self.vx;
         self.y += self.vy;
         if self.y > world.height as f32 * TILE_PX + 400.0 {
             self.hp = 0;
+            self.moon_despawn_kill = true;
+            self.suppress_death_hit_effect = true;
         }
     }
 
@@ -45239,8 +45648,8 @@ impl Npc {
         matches!(
             self.kind,
             NpcKind::SnowmanGangsta
+                | NpcKind::MisterStabby
                 | NpcKind::SnowBalla
-                | NpcKind::MysterySnowman
                 | NpcKind::IceSlime
                 | NpcKind::IceBat
                 | NpcKind::IceTortoise
@@ -45285,8 +45694,10 @@ impl Npc {
     pub(crate) fn contact(&mut self, player: &mut Player, rng: &mut UnifiedRandom) {
         // I1-16 — the C# player-phase collision skips `!npc.active`
         // (`Player.cs:31620-31625`); a DoT-killed NPC is already inactive
-        // by this tail and must not connect.
-        if self.hp <= 0 {
+        // by this tail and must not connect. Audit-4 c8806: the same
+        // `active = false` is the port's `encourage_despawn(0)`
+        // (`despawn_timer == 0`), so a despawned NPC must not connect either.
+        if self.hp <= 0 || self.despawn_expired() {
             return;
         }
         // `Player.cs:31622-31625` — the loop head also skips `friendly` and
@@ -45387,7 +45798,10 @@ impl Npc {
             && phy < npc_rect.1 + npc_rect.3
             && phy + crate::player::HEIGHT > npc_rect.1
         {
-            let (cx, _) = self.center();
+            // c8730 — `Player.cs:31677` reads the NPC centre as
+            // `position.X + (float)(width / 2)`: the integer half. `center()`
+            // (`x + w * 0.5`) is 0.5 px right for every odd-width kind.
+            let cx = self.x + (self.size().0 as i32 / 2) as f32;
             // `Player.Update_NPCCollision` has no EoC-dash damage arm: the
             // Shield of Cthulhu hit lives in `Player::dash_movement`
             // (`Player.cs:21209-21263`), queued for the world-sim drain
@@ -45472,7 +45886,7 @@ impl Npc {
                         player.thorns
                     };
                     let knockback = if parry { 5.0 } else { 10.0 };
-                    let (ncx, _) = self.center();
+                    let ncx = cx;
                     // `Player.cs:31677-31680` — `num2 = 1` while the NPC
                     // centre sits left of the player's; the strike hands
                     // `-num2` as the `hitDirection` (`:31698`) so the
@@ -45651,8 +46065,8 @@ impl Npc {
             NpcKind::GoblinPeon => 60,
             NpcKind::GoblinSummoner => 61,
             NpcKind::SnowmanGangsta => 65,
-            NpcKind::SnowBalla => 66,
-            NpcKind::MysterySnowman => 67,
+            NpcKind::MisterStabby => 66,
+            NpcKind::SnowBalla => 67,
             NpcKind::MartianOfficer => 68,
             NpcKind::GrayGrunt => 69,
             NpcKind::MartianEngineer => 70,
@@ -46262,9 +46676,29 @@ impl Npc {
         // rendered frame into the five free low bits (all zero on a fresh
         // shell, so the slot base is preserved bit-for-bit).
         h |= self.frame & 0x1F;
+        // c8733 — the frame reaches 47 (the ported DD2 rows, e.g.
+        // `npc_findframe_extra12.rs` DarkMage/Ogre), so 5 bits alias
+        // 32..47 onto 0..15: mix the full frame into the high bits too.
+        h ^= self.frame.wrapping_mul(0x9E37_79B1) & 0xFFFF_0000;
         h ^= (self.x.to_bits().wrapping_mul(0x9E37_79B1)) & 0xFFFF_0000;
         h ^= (self.y.to_bits().wrapping_mul(0x85EB_CA77)) & 0xFFFF_0000;
         h ^= (self.rotation.to_bits().wrapping_mul(0x27D4_EB2F)) & 0xFFFF_0000;
+        // c8732 — the draw reads these fields every frame
+        // (`render/entities.rs`: `flip_uv(.., sprite_dir > 0)`, `scale`,
+        // `1 - alpha/255`, `shimmer_transparency`, the ai/localAI arms) but
+        // the key did not, so an only-these-changed tick kept stale pixels.
+        // The neutral defaults (sprite_dir -1, alpha 0, scale 1.0, shimmer
+        // 0.0, zero ai/local_ai) mix to 0, so a fresh shell keeps the slot base.
+        h ^= (self.sprite_dir.wrapping_add(1) as u32).wrapping_mul(0x85EB_CA77) & 0xFFFF_0000;
+        h ^= (self.alpha as u32).wrapping_mul(0xC2B2_AE3D) & 0xFFFF_0000;
+        h ^= (self.scale.to_bits() ^ 1.0f32.to_bits()).wrapping_mul(0x27D4_EB2F) & 0xFFFF_0000;
+        h ^= self.shimmer_transparency.to_bits().wrapping_mul(0x1656_67B1) & 0xFFFF_0000;
+        for (i, v) in self.ai.iter().chain(self.local_ai.iter()).enumerate() {
+            h ^= v
+                .to_bits()
+                .wrapping_mul(0x9E37_79B1 ^ (i as u32).wrapping_mul(0x85EB_CA77))
+                & 0xFFFF_0000;
+        }
         // A20/s020-7 — the tint-relevant buff bar the cache docs promise
         // (`npc_hunter_tint::tint_key`, the `GetNPCColorTintedByBuffs`
         // chain, `Main.cs:23379`): a fresh shell has no buffs, so tint_key
@@ -46355,11 +46789,12 @@ pub fn from_wld(section: &tr_core::wld::sections::WldNpcs) -> Vec<Npc> {
         npc.given_name = record.given_name.clone();
         npc.variation_index = record.variation_index;
         npc.homeless_despawn = record.homeless_despawn;
-        // `homeTileX/homeTileY + homeless`: the port models the pair as one
-        // `Option` (a homeless NPC keeps no home — `happiness.rs:228` and
-        // `world_sim/npcs.rs:1287` read it that way), so a homeless record's
-        // stale coordinates are not carried into live state.
-        npc.home = if record.homeless {
+        // c8734-c8736 — `LoadNPCs:2944-2946` reads `homeless` and the raw
+        // `homeTileX/homeTileY` pair independently (a homeless record keeps
+        // its stale tiles, C# `SaveNPCs:1750-1752` writes the pair raw), so
+        // keep the pair unless it is the `(-1, -1)` `SetDefaults` sentinel
+        // (`homeTileX == -1` gates); `homeless` stays its own flag.
+        npc.home = if record.home_x == -1 && record.home_y == -1 {
             None
         } else {
             Some((record.home_x, record.home_y))
@@ -46428,10 +46863,10 @@ pub fn to_wld(npcs: &[Npc]) -> tr_core::wld::sections::WldNpcs {
         if npc.kind.is_town_npc_flag() && net_id != tr_core::wld::sections::npcs::TRAVELLING_MERCHANT {
             // `SaveNPCs:1727`'s bit 0 is `townNPC`, which is what the filter
             // above has already established — always set on the write side.
-            // `SaveNPCs:1750-1752` writes the raw `homeTileX/homeTileY` pair;
-            // a homeless NPC's `SetDefaults` default is `(-1, -1)`
-            // (`NPC.cs:8556-8557`), the sentinel the `homeTileX == -1` gates
-            // expect (`npc_ai_town.rs:2124`/`npc_ai_critter.rs:181`).
+            // `SaveNPCs:1750-1752` writes the raw `homeTileX/homeTileY` pair
+            // and `nPC.homeless` independently; the `(-1, -1)` default is the
+            // sentinel the `homeTileX == -1` gates expect
+            // (`npc_ai_town.rs:2124`/`npc_ai_critter.rs:181`).
             let (home_x, home_y) = npc.home.unwrap_or((-1, -1));
             out.town.push(tr_core::wld::sections::WldTownNpc {
                 net_id,
@@ -46439,7 +46874,9 @@ pub fn to_wld(npcs: &[Npc]) -> tr_core::wld::sections::WldNpcs {
                 given_name: npc.given_name.clone(),
                 x: npc.x,
                 y: npc.y,
-                homeless: npc.homeless || npc.home.is_none(),
+                // c8734-c8736 — the flag is its own C# field, not derived
+                // from the pair (a non-homeless `(-1, -1)` record stays false).
+                homeless: npc.homeless,
                 home_x,
                 home_y,
                 town_npc: true,
@@ -47496,8 +47933,8 @@ impl Npc {
             dust_ctx,
         );
         // The C#'s plays sit inside the arm, before `UpdateCollision`:
-        // position reads are the PRE-integration ones (`NPC.cs:39089`/
-        // `:39093` pass `base.position`; `:39059` passes `base.Center`).
+        // position reads are the PRE-integration ones (`NPC.cs:39514`/
+        // `:39518` pass `position`; `:39484` passes `Center`).
         if fx.shield_break_sound {
             self.wants_sound.push(NpcSoundRequest {
                 cue: NpcSoundCue::NpcDeath58,
@@ -47512,17 +47949,12 @@ impl Npc {
                 y: entry_pos.1,
             });
         }
-        if fx.dissolve_drone_sound {
-            let (ccx, ccy) = self.center();
-            self.wants_sound.push(NpcSoundRequest {
-                cue: NpcSoundCue::NpcDeath(22),
-                x: ccx,
-                y: ccy,
-            });
-        }
-        // `:39047` — the dissolve burst's `PlaySound(3, vector196,
+        // `:39472` — the dissolve burst's `PlaySound(3, vector193,
         // Utils.SelectRandom(Main.rand, 1, 18))`, up to three per tick while
-        // `ai[1] < 150`. The module fills the queue in C# order (the
+        // `ai[1] < 150`. C# plays the burst inside the dissolve loop FIRST and
+        // the 60-tick drone (`:39482-39485`) LAST, so the burst rows are
+        // queued before the drone (audit 4 c8780; the sim drains `wants_sound`
+        // in FIFO order). The module fills the queue in C# order (the
         // SelectRandom `Next(2)` pick rides its stream); the drain plays each
         // row as the int hit overload, whose case-3 pitch draw then rides
         // this pass's stream (`audio::play_npc_hit_int`'s `18` row lands the
@@ -47532,6 +47964,16 @@ impl Npc {
                 cue: NpcSoundCue::NpcHit(style),
                 x: sx,
                 y: sy,
+            });
+        }
+        // `:39484` — the 60-tick drone `PlaySound(4, Center, 22)`, queued
+        // AFTER the bursts to match the C# call order (audit 4 c8780).
+        if fx.dissolve_drone_sound {
+            let (ccx, ccy) = self.center();
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::NpcDeath(22),
+                x: ccx,
+                y: ccy,
             });
         }
         if let Some(goop) = fx.solar_goop {
@@ -47568,14 +48010,14 @@ impl Npc {
     /// `cs_id`. The mid-arm mimic Transform rides `transform_core`
     /// in-place; the kind-swap completion queues on `wants_transform`
     /// (the sim drain, chain item 1). The integration tail is the C#'s
-    /// `UpdateNPC` own: the DEFAULT depth-scaled 0.3 gravity / 10 cap
-    /// (`UpdateNPC_UpdateGravity` `:90877-90955` — the birds have no
-    /// per-type gravity arm; the wet 0.2/7 water row) gated by the arm's
-    /// last `noGravity` write, the dead-band X snap (`:90473-90476`) and
-    /// the ground UpdateCollision stand-in (the d38 `update_bird` tail's
-    /// shape — collide flags reset, X then Y, snap-to-tile). RNG: only
-    /// the poop gate's roll draws (negative luck only), on the caller's
-    /// `UpdateNPCs` stream.
+    /// `UpdateNPC` own: the pre-AI gravity latch (`apply_depth_gravity`,
+    /// the depth-scaled default row + the wet water/honey/shimmer rows) gated
+    /// by the arm's last `noGravity` write, then the shared full
+    /// `UpdateCollision` port (`integrate_town_collision`: dead-band X snap,
+    /// `WalkDownSlopes`, platform-aware `TileCollision` with `fall = false`,
+    /// `MoveWhileWet`/`MoveWhileDry` with 0.5/0.25/0.375 and
+    /// `MoveSlopesAndStairFall`). RNG: only the poop gate's roll draws
+    /// (negative luck only), on the caller's `UpdateNPCs` stream.
     fn ai_024_bird_family(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let cand = crate::npc_target::session_candidate_for(player, self.kind);
         let p = crate::npc_ai_style24::Style24Player {
@@ -47917,10 +48359,12 @@ impl Npc {
         let target_invalid = !(self.target >= 0 && self.target < 255) || player.dead;
         let (tcx, tcy) = if target_invalid { (0.0, 0.0) } else { (pcx, pcy) };
         let env = EmpressEnv {
-            // `this.difficulty` (latched at SetDefaults, `:18150`): the
-            // port is single-difficulty classic; the expert flag rides
-            // the player buff mirror (the fishron convention).
-            difficulty: if player.buffs.expert_mode { 2.0 } else { 1.0 },
+            // `this.difficulty` (latched at `SetDefaults`, `:18150`, then
+            // overwritten by `ScaleStats` from `strengthOverride ??
+            // Main.Difficulty`, `NPC.cs:18194`): the scaled field written by
+            // `write_scaled_stats` (Journey slider override, game-mode row and
+            // the FTW +1 all included).
+            difficulty: self.difficulty,
             day_time: world.day_time,
             time: world.time,
             remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
@@ -48053,6 +48497,10 @@ impl Npc {
         // case) refresh the centre with the moved position, matching the
         // C# contact pass's live `Main.npc[num].Center`.
         let mut scan_env = env;
+        // Audit-4 c8807 — the sticky latch the step just returned is the
+        // post-AI `empressRageMode`; the recompute must see it so the remix
+        // short-circuit (`NPC.cs:46490-46493`/`:46505`) matches C#.
+        scan_env.empress_rage_mode = out.empress_rage_mode;
         if self.empress_scan_is_self {
             scan_env.remix_scan_center = Some(self.center());
         }
@@ -48063,16 +48511,14 @@ impl Npc {
             match req {
                 EmpressRequest::Projectile { kind, x, y, vx, vy, damage, ai0, ai1 } => {
                     // The C#'s NewProjectile takes the CENTRE; the
-                    // port's spawn takes the top-left (the fishron-bolt
-                    // precedent). The five kinds' boxes come from
-                    // `proj_data` (30x30 for 872/873/874/923, 8x8 919).
-                    let (pw, ph) = crate::projectile::proj_data(kind as u16)
-                        .map(|d| (d.w, d.h))
-                        .unwrap_or((30.0, 30.0));
+                    // `wants_hostile_shot_ai` drain converts centre ->
+                    // top-left once via `new_projectile_pos`
+                    // (`world_sim/npcs.rs`, `Projectile.cs:10943-10944`),
+                    // so pass the raw centre (audit-4 c8809/c8810/c8811).
                     self.wants_hostile_shot_ai.push(crate::npc::HostileShotAi {
                         kind: kind as u16,
-                        x: x - pw * 0.5,
-                        y: y - ph * 0.5,
+                        x,
+                        y,
                         vx,
                         vy,
                         damage,
@@ -49847,6 +50293,58 @@ mod tests {
             total_good <= total_bad,
             "S1-C-5: positive player luck must not increase contact damage (good {total_good} > bad {total_bad})"
         );
+    }
+
+    /// Audit 4 c8713-c8721 — `contact()` gates on the NPC's `friendly` flag
+    /// (and `damage <= 0`), mirroring `Player.cs:31622-31625`
+    /// (`!active || friendly || damage <= 0` -> `continue`), NOT on a
+    /// hand-kept town list. The kinds the retired `matches!` list missed
+    /// (Golfer, SleepingGolfer, DD2Bartender, SkeletonMerchant,
+    /// BartenderUnconscious, SantaClaus, Truffle, Steampunker, Cyborg) and
+    /// the town pets all carry contact damage 10: none may hurt the player,
+    /// draw contact RNG or take the thorns reflect.
+    #[test]
+    fn audit4_c8713_c8721_friendly_kinds_deal_no_contact_damage() {
+        let w = ground();
+        for kind in [
+            NpcKind::Guide,
+            NpcKind::Golfer,
+            NpcKind::SleepingGolfer,
+            NpcKind::DD2Bartender,
+            NpcKind::SkeletonMerchant,
+            NpcKind::BartenderUnconscious,
+            NpcKind::SantaClaus,
+            NpcKind::Truffle,
+            NpcKind::Steampunker,
+            NpcKind::Cyborg,
+            NpcKind::TownCat,
+            NpcKind::TownDog,
+            NpcKind::TownBunny,
+            NpcKind::TownSlimeBlue,
+            NpcKind::TownSlimeCopper,
+        ] {
+            assert!(kind.is_friendly(), "{kind:?} is a friendly kind");
+            assert!(
+                kind.contact_damage() > 0,
+                "{kind:?} carries contact damage (the witness must be live)"
+            );
+            let mut npc = Npc::new(kind, 32.0, 16.0, 1, 0.0);
+            assert!(npc.friendly, "{kind:?} spawns friendly");
+            let mut player = crate::player::Player::spawn(&w);
+            player.x = npc.x;
+            player.y = npc.y;
+            player.hurt_cd = 0.0;
+            player.thorns = 2.0;
+            let hp0 = player.hp;
+            let npc_hp0 = npc.hp;
+            let mut rng = UnifiedRandom::new(11);
+            npc.contact(&mut player, &mut rng);
+            assert_eq!(hp0, player.hp, "{kind:?}: friendly contact hurt the player");
+            assert_eq!(
+                npc_hp0, npc.hp,
+                "{kind:?}: friendly contact took the thorns reflect"
+            );
+        }
     }
 
     #[test]
@@ -52959,6 +53457,8 @@ mod tests {
                     local_ai: npc.local_ai,
                     ..Default::default()
                 },
+                net_mode: 0,
+                players: &[],
             };
             use tr_core::loot::DropCondition as _;
             assert_eq!(
@@ -54547,8 +55047,8 @@ mod tests {
         NpcKind::GoblinPeon,
         NpcKind::GoblinSummoner,
         NpcKind::SnowmanGangsta,
+        NpcKind::MisterStabby,
         NpcKind::SnowBalla,
-        NpcKind::MysterySnowman,
         NpcKind::MartianOfficer,
         NpcKind::GrayGrunt,
         NpcKind::MartianEngineer,
@@ -59083,6 +59583,9 @@ mod tests {
         fn live_npc(kind: NpcKind, home: Option<(i32, i32)>) -> Npc {
             let mut npc = Npc::new(kind, 100.0, 200.0, 1, 0.0);
             npc.home = home;
+            // `homeless` is its own C# field (`SaveNPCs:1750`); the helper's
+            // `None` home means a homeless NPC, `Some` a housed one.
+            npc.homeless = home.is_none();
             npc.given_name = "Test".into();
             npc.variation_index = 2;
             npc
@@ -60866,7 +61369,10 @@ mod tests {
         let mut rng2 = UnifiedRandom::new(31);
         fish.contact(&mut q, &mut rng2);
         assert!(!q.immune, "0-damage NPC cannot be parried (Player.cs:31622)");
-        assert!(!q.buffs.has_buff(198), "no parry buff 198 from a 0-damage NPC");
+        assert!(
+            q.buffs.find_buff_index(198).is_none(),
+            "no parry buff 198 from a 0-damage NPC"
+        );
     }
 
     /// c0982/c0983 — `NPC.cs:59776-60403`: the Goblin Archer's justHit
@@ -61491,7 +61997,7 @@ mod s1_d_3b_tests {
         // decay) counts `ai[2]` to 200 and resets the hop count.
         let w = flat_world();
         let mut player = crate::player::Player::spawn(&w);
-        let mut n = bare(NpcKind::SnowBalla);
+        let mut n = bare(NpcKind::MisterStabby);
         n.x = 90.0 * 16.0;
         n.y = 66.0 * 16.0;
         n.ai = [0.0, 3.0, 199.0, 0.0];
@@ -61510,7 +62016,7 @@ mod s1_d_3b_tests {
         let mut player = crate::player::Player::spawn(&w);
         player.x = 94.0 * 16.0;
         player.y = 65.0 * 16.0;
-        let mut n = bare(NpcKind::MysterySnowman);
+        let mut n = bare(NpcKind::SnowBalla);
         n.x = 90.0 * 16.0;
         n.y = 66.0 * 16.0;
         n.ai = [0.0, 3.0, 7.0, 0.0];
@@ -61532,7 +62038,7 @@ mod s1_d_3b_tests {
         // tick flips the direction and arms the 60-tick cooldown.
         let w = flat_world();
         let mut player = crate::player::Player::spawn(&w);
-        let mut n = bare(NpcKind::SnowBalla);
+        let mut n = bare(NpcKind::MisterStabby);
         n.x = 90.0 * 16.0;
         n.y = 66.0 * 16.0;
         n.ai = [0.0; 4];
@@ -61547,9 +62053,8 @@ mod s1_d_3b_tests {
 
     #[test]
     fn frost_legion_per_type_speeds_and_accel_match_the_csharp() {
-        // `NPC.cs:28997-29008`: the Gangsta (143) 3/0.7, the Balla (145,
-        // the port's MysterySnowman) 3.5/0.8, the Stabby (144, the port's
-        // SnowBalla) the defaults 4/1. The small hop beat adds
+        // `NPC.cs:28997-29008`: the Gangsta (143) 3/0.7, the SnowBalla (145)
+        // 3.5/0.8, MisterStabby (144) the defaults 4/1. The small hop beat adds
         // `direction * num552 * 0.9` (`:29120`) plus the per-tick
         // `* 0.01` (`:29130`) — 0.91 * num552 on the first grounded tick.
         let w = flat_world();
@@ -61558,8 +62063,8 @@ mod s1_d_3b_tests {
         player.y = 66.0 * 16.0;
         for (kind, cap, accel) in [
             (NpcKind::SnowmanGangsta, 3.0f32, 0.7f32),
-            (NpcKind::SnowBalla, 4.0, 1.0),
-            (NpcKind::MysterySnowman, 3.5, 0.8),
+            (NpcKind::MisterStabby, 4.0, 1.0),
+            (NpcKind::SnowBalla, 3.5, 0.8),
         ] {
             let mut n = bare(kind);
             n.x = 90.0 * 16.0;
@@ -61621,7 +62126,7 @@ mod s1_d_3b_tests {
         // `FindFrame` case 144 (`NPC.cs:73298-73344`): the fully-still
         // idle blinks via `localAI[3]` (rows 0/1, reset at ≥ 11); the
         // moving/air arm flies rows 2-4.
-        let mut n = bare(NpcKind::SnowBalla);
+        let mut n = bare(NpcKind::MisterStabby);
         n.vx = 0.0;
         n.vy = 0.0;
         for i in 1..=5 {
@@ -61655,7 +62160,7 @@ mod s1_d_3b_tests {
         // `FindFrame` case 145 (`NPC.cs:73345-73379`): grounded with
         // `ai[1] >= 3` the windup row is `max(0, min(3, (int)(ai[2]/4)))`;
         // the air arm flies rows 4-6.
-        let mut n = bare(NpcKind::MysterySnowman);
+        let mut n = bare(NpcKind::SnowBalla);
         n.vy = 0.0;
         n.ai[1] = 3.0;
         for (timer, row) in [(0.0f32, 0u32), (4.0, 1), (8.0, 2), (12.0, 3), (20.0, 3)] {
@@ -61703,7 +62208,7 @@ mod s1_d_3b_tests {
         );
         // The hop reset: the big beat bumps ai[1] (2 → 3), then confused
         // zeroes it — the state must start below 3 or the pause arm runs.
-        let mut n = bare(NpcKind::SnowBalla);
+        let mut n = bare(NpcKind::MisterStabby);
         n.x = 90.0 * 16.0;
         n.y = 66.0 * 16.0;
         n.ai = [2.0, 2.0, 0.0, 0.0];
@@ -65927,8 +66432,8 @@ mod s1_d_2_tests {
         (NpcKind::GoblinPeon, 3),
         (NpcKind::GoblinSummoner, 3),
         (NpcKind::SnowmanGangsta, 38),
+        (NpcKind::MisterStabby, 38),
         (NpcKind::SnowBalla, 38),
-        (NpcKind::MysterySnowman, 38),
         (NpcKind::EyeOfCthulhu, 4),
         (NpcKind::BrainOfCthulhu, 54),
         (NpcKind::Creeper, 55),
@@ -75735,8 +76240,16 @@ mod f047_tests {
             n.hp = n.max_hp;
             // 960 px: past every tier's engage range (500/550/600).
             grounded(&mut n, 52.0 * TILE_PX, 80.0 * TILE_PX);
+            // Audit 4 p00288: materialized (localAI[3] >= 60) so the walk is
+            // the full-speed one, not the portal ramp.
+            n.local_ai[3] = 60.0;
             let mut rng = UnifiedRandom::new(3);
-            n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            // The C# idle accel is `velocity.X = clamp(velocity.X + num24 *
+            // direction, -num23, num23)` (num24 = 0.07), so it reaches the
+            // cap within a few dozen ticks rather than on tick 1.
+            for _ in 0..40 {
+                n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            }
             assert_eq!(n.ai[0], 0.0, "{kind:?} unarmed at 960 px");
             assert!(
                 (n.vx.abs() - speed).abs() < 1e-4,
@@ -75760,6 +76273,9 @@ mod f047_tests {
         let mut n = Npc::new(NpcKind::DD2JavelinT1, 0.0, 0.0, 1, 0.0);
         n.hp = n.max_hp;
         grounded(&mut n, 105.0 * TILE_PX, 80.0 * TILE_PX);
+        // Audit 4 p00288: materialized (localAI[3] >= 60) clears the
+        // localAI[3] < 60 engage-radius gate (num13 = 1 / tier minuses).
+        n.local_ai[3] = 60.0;
         let mut rng = UnifiedRandom::new(11);
         let mut first_fire = None;
         let mut second_fire = None;
@@ -79209,7 +79725,7 @@ mod f034_tests {
     #[test]
     fn p00284_c8454_diving_flyer_separates_from_same_type_siblings() {
         let w = air();
-        let p = player_centered(&w, 4000.0, 4000.0);
+        let p = player_centered(&w, 2000.0, 2000.0);
         let mut ctrl = Npc::new(NpcKind::DD2WyvernT1, 100.0, 100.0, 1, 0.0);
         ctrl.hp = ctrl.max_hp;
         ctrl.vx = 1.0;
@@ -79398,6 +79914,9 @@ mod f034_tests {
         grounded(&mut a, 105.0 * TILE_PX, 120.0 * TILE_PX);
         a.ai = [0.0; 4];
         a.vx = 2.0;
+        // Audit 4 p00288: materialized (localAI[3] >= 60) clears the
+        // localAI[3] < 60 engage-radius gate (num13 = 1).
+        a.local_ai[3] = 60.0;
         a.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
         assert_eq!(a.ai[1], 60.0, "the grounded + CanHit arm");
         assert!((1.0..=5.0).contains(&a.ai[0]), "the octant state: {}", a.ai[0]);
@@ -80708,8 +81227,10 @@ mod f506_tests {
     }
 
     /// c0978 — `NPC.cs:19354-19365`: at the `ai[1] >= 60` cadence the fist
-    /// calls `TargetClosest()` BEFORE the side gate; the facing/sprite_dir
-    /// refresh comes from the scan even when the gate then refuses the dash.
+    /// calls `TargetClosest()` BEFORE the side gate; the facing refresh
+    /// comes from the scan even when the gate then refuses the dash
+    /// (`spriteDirection` stays at the ctor's -1 — the C# never writes it,
+    /// audit 4 c8658).
     #[test]
     fn f506_c0978_golem_fist_follow_retargets_at_the_60_cadence() {
         let mut w = ground();
@@ -80750,7 +81271,7 @@ mod f506_tests {
         let ctx = crate::npc::permissive_dust_ctx(&w);
         f.update_golem_rng(&w, &player, &mut rng, &mut dust, &ctx);
         assert_eq!(f.facing, 1, "the 60-cadence TargetClosest faces the player");
-        assert_eq!(f.sprite_dir, 1, "sprite_dir follows the scan");
+        assert_eq!(f.sprite_dir, -1, "C# never writes spriteDirection for the golem family");
         assert_eq!(f.ai[1], 0.0, "the cadence resets at >= 60");
         assert_eq!(f.ai[0], 0.0, "the blocked side gate keeps the follow state");
     }

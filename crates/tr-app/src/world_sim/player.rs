@@ -1297,6 +1297,113 @@ pub(crate) fn resync_frame_inputs_swing(app: &mut App) {
     }
 }
 
+/// c13409 — `Player.CollideWithNPCs` (`Player.cs:20521-20554`): the FIRST
+/// eligible NPC in `app.npcs` struck by the box `(rx, ry, rw, rh)` takes
+/// `ApplyDamageToNPC(nPC, damage, knockback, num2, crit: false, null,
+/// sourceItemId)` (`:20545`: banner DamageDealt fold + the strike core, no
+/// melee `hurt_cd` gate), `nPC.immune[whoAmI] = npc_immune` and
+/// `GiveImmuneTimeForCollisionAttack(player_immune)`. `whoAmI == Main.myPlayer`
+/// folds to the local player (the port runs one).
+fn collide_with_npcs(
+    app: &mut App,
+    p: &mut Player,
+    rx: i32,
+    ry: i32,
+    rw: i32,
+    rh: i32,
+    damage: i32,
+    knockback: f32,
+    npc_immune: i32,
+    player_immune: i32,
+) {
+    let owner = app.local_id as u8;
+    let owner_idx = (app.local_id as usize).min(255);
+    let expert = p.buffs.expert_mode;
+    let critter_shield = p.dont_hurt_critters;
+    let mut dir = p.facing;
+    if p.vx < 0.0 {
+        dir = -1;
+    }
+    if p.vx > 0.0 {
+        dir = 1;
+    }
+    let mut hit_idx: Option<usize> = None;
+    for idx in 0..app.npcs.len() {
+        let ok = {
+            let n = &app.npcs[idx];
+            if n.hp <= 0 || n.dont_take_damage || n.friendly || n.immune[owner_idx] != 0 {
+                false
+            } else {
+                // `CanNPCBeHitByPlayerOrPlayerProjectile(nPC)` (no projectile):
+                // the dontHurtCritters shield.
+                let hostile_critter =
+                    n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
+                        && crate::npc_ai3_speeds::TURN_CRITTERS
+                            .contains(&n.kind.cs_id());
+                let critter_block = crate::projectile::COUNTS_AS_CRITTER
+                    .contains(&n.kind.cs_id())
+                    && critter_shield
+                    && !hostile_critter;
+                if critter_block {
+                    false
+                } else {
+                    let (nw, nh) = n.size();
+                    let (nx, ny) = (n.x as i32, n.y as i32);
+                    rx < nx + nw as i32
+                        && rx + rw > nx
+                        && ry < ny + nh as i32
+                        && ry + rh > ny
+                        && (n.live_no_tile_collide
+                            || crate::world_sim::editing::player_can_hit(
+                                &app.world,
+                                p.x,
+                                p.y,
+                                p.width,
+                                p.height,
+                                p.facing,
+                                n,
+                            ))
+                }
+            }
+        };
+        if ok {
+            hit_idx = Some(idx);
+            break;
+        }
+    }
+    if let Some(idx) = hit_idx {
+        let mut amount = damage;
+        let net_id = crate::banners::npc_banner_net_id(&app.npcs[idx]);
+        let banner = tr_core::bestiary::npc_to_banner(net_id);
+        if banner > 0
+            && p.npc_banner_buff
+                .get(banner as usize)
+                .copied()
+                .unwrap_or(false)
+        {
+            let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
+            amount = (amount as f32 * dealt) as i32;
+        }
+        let prev_hurt_cd = app.npcs[idx].hurt_cd;
+        let landed = crate::npc::Npc::strike_projectile_with_hit_direction(
+            &mut app.npcs,
+            idx,
+            amount,
+            knockback,
+            false,
+            Some(owner),
+            expert,
+            dir,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
+        if landed {
+            app.npcs[idx].hurt_cd = prev_hurt_cd;
+        }
+        app.npcs[idx].immune[owner_idx] = npc_immune;
+        p.give_immune_time_for_collision_attack(player_immune);
+    }
+}
+
 /// The single-tick player entry (`Player.Update` body + `PlayerFrame`), kept
 /// for the direct test rigs / callers. The world frame splits the pair around
 /// ItemCheck ([`update_player_body`] -> `update_editing` ->
@@ -2897,6 +3004,9 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // invasion, moon/DD2 events, active boss / DangerThatPreventsOtherDangers
             // NPCs; `AnyActiveBossNPC` is the same roster check, `Main.cs:18233`).
             let danger_near = crate::world_sim::npcs::any_danger(app);
+            // `Main.curMusic` (`Main.cs:11379` chain): the Music Box (item 576)
+            // recording arm reads it (`Player.cs:15711`). AUDIT-4 c4052.
+            p.cur_music = app.music.cur_music;
             p.update_with_grapple_pooled(
                 &mut crate::player::WorldHandle::Mut(&mut app.world),
                 input,
@@ -2940,6 +3050,24 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
                 // `update_player_frames` after the ItemCheck port.
                 false,
             );
+            // AUDIT-4 c4052 — the Music Box (item 576) recording arm
+            // (`Player.cs:15711-16072`): write the recorded box back into the
+            // live armor slot (`currentItem.SetDefaults(...)`) and play the
+            // Item166 cue at Center (the gameplay `Next(-6, 7)` draw already
+            // rode the UpdatePlayers stream in-tick; the audio-side
+            // GetRandomPitch NextFloat + case-2 slot bookkeeping run here).
+            if let Some((slot, item)) = p.take_music_box_armor() {
+                app.equip.armor[slot] = item;
+            }
+            if let Some((style, x, y, pitch_roll)) = p.take_music_box_cue() {
+                app.audio.play_npc_item_cue_prepitched(
+                    style,
+                    x,
+                    y,
+                    pitch_roll,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
             // c26619 — `Player.cs:6396-6399`: QuickGrapple's client `51
             // MiscDataSync` `(whoAmI, 2)` right after the UseSound; the host
             // relays it (`MessageBuffer.cs:2570-2579`) and the other clients
@@ -3978,6 +4106,28 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             // chains below).
             if let Some(burst) = p.take_fast_run_dust() {
                 crate::player_dust::drain_fast_run(app, burst);
+            }
+            // c13409 — `Player.cs:20221-20305`: the mount-dash
+            // `CollideWithNPCs` requests queued at the `HorizontalMovement`
+            // tail (the C# runs them after the wind tail and BEFORE
+            // `MowTheLawn`). Each request hits the first eligible NPC for
+            // `(int)Damage` (crit false, item 4787/4792/4793/3771/4264),
+            // `immune[whoAmI] = NPCImmuneTime` and
+            // `GiveImmuneTimeForCollisionAttack(PlayerImmuneTime)`.
+            for c in p.take_mount_dash_collide() {
+                let _ = c.source_item; // ApplyDamageToNPC's sourceItemId (no stat consumer here yet)
+                collide_with_npcs(
+                    app,
+                    p,
+                    c.x,
+                    c.y,
+                    c.w,
+                    c.h,
+                    c.damage as i32,
+                    c.knockback,
+                    c.npc_immune,
+                    c.player_immune,
+                );
             }
             // W4-e1 — the Lawn Mower puff (20320). MowTheLawn is the TAIL of
             // HorizontalMovement (`:20307-20311`, inside `:19884`, called

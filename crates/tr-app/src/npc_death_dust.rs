@@ -518,10 +518,9 @@
 //!   52882` (re-derived in the sweep). The 6/7 pair writes no alpha row
 //!   (the Devourer's `scale *= 1.3` `:8784` is the only family tweak),
 //!   so their feed keeps reading the ctor 0.
-//! * The 143/144/145 trio shares ONE arm; the port's bestiary id rows for
-//!   SnowBalla/MysterySnowman (144/145 vs `NPCID.cs:10965-10967`'s
-//!   MisterStabby/SnowBalla naming) are dust-neutral — every id in the
-//!   trio draws the same burst.
+//! * The 143/144/145 trio shares ONE arm; the port's bestiary id rows
+//!   MisterStabby/SnowBalla (144/145, `NPCID.cs:11359-11361`) are
+//!   dust-neutral — every id in the trio draws the same burst.
 
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -4105,7 +4104,7 @@ mod tests_union_b {
         assert!(dust.slots().iter().all(|d| !d.active));
     }
 
-    /// `NPC.cs:87594-87596` — the Demon Eye: 50 type-5 puffs at
+    /// `NPC.cs:87594-87597` — the Demon Eye: 50 type-5 puffs at
     /// 2×hitDirection/-2; the gore tail (1 + 2, `NPC.cs:87633-87637`) draws no
     /// arguments, so the twin replay is the dust loop alone.
     #[test]
@@ -4131,7 +4130,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 5));
     }
 
-    /// `NPC.cs:88648-88681` / `:88702-88717` / `:88768-88796` — the
+    /// `NPC.cs:88648-88682` / `:88702-88718` / `:88768-88797` — the
     /// type-18 trio (6/7/13): 50 puffs at `this.alpha`/`this.scale`,
     /// SpeedX = hitDirection (NOT doubled), SpeedY -2. All three ids draw
     /// the identical census on the same ctor state.
@@ -4361,7 +4360,7 @@ mod tests_union_b {
         assert!(live.iter().all(|d| d.dust_type == 18));
     }
 
-    /// `NPC.cs:88746-88749` / `:91063-91066` — the Piranha (10) and
+    /// `NPC.cs:87516-87519` / `:91063-91066` — the Piranha (10) and
     /// Voodoo Demon (50): the 2×dir/-2 type-5 shape at two counts.
     #[test]
     fn w4_g59_the_piranha_and_voodoo_counts() {
@@ -4451,7 +4450,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:87594-87596` — the eye pair (190/191): 50 type-5 puffs at
+    /// `NPC.cs:87594-87597` — the eye pair (190/191): 50 type-5 puffs at
     /// 2×dir/-2 (the demon-eye arm's shape on the new kinds).
     #[test]
     fn w4_g59_the_eye_pair_draws_fifty() {
@@ -4470,7 +4469,7 @@ mod tests_union_b {
         assert!(states.windows(2).all(|p| p[0] == p[1]));
     }
 
-    /// `NPC.cs:87594-87596` — the eye trio (192/193/194): the demon-eye
+    /// `NPC.cs:87594-87597` — the eye trio (192/193/194): the demon-eye
     /// arm's 50-count census on the remaining eye kinds.
     #[test]
     fn w4_g59_the_eye_trio_draws_fifty() {
@@ -4579,7 +4578,7 @@ mod tests_union_b {
     // batch-1 snowman-trio precedent — `death_dust` matches on the type
     // argument, the shell only supplies the box/alpha/scale reads).
 
-    /// `NPC.cs:88946-88951` — the mummy trio (78/79/80): 20 type-31
+    /// `NPC.cs:90110-90139` / `:90153-90159` — the mummy trio (78/79/80): 20 type-31
     /// puffs, scale 1.5, velocity×2 + noGravity; the wraith (82) shares
     /// the shape at type 54, alpha 50.
     #[test]

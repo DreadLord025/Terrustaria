@@ -1205,7 +1205,9 @@ impl SpriteRenderer {
     /// verbatim, so GPU sampling reproduces the retail pixels).
     fn upload_font_atlas(gpu: &Gpu, font: &FontAtlas) -> wgpu::TextureView {
         let device = &gpu.device;
-        let layers = font.layers.len() as u32;
+        // A `FontAtlas` with no packed layer still uploads one layer: wgpu
+        // rejects `depth_or_array_layers: 0`.
+        let layers = (font.layers.len() as u32).max(1);
         let tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("font-atlas"),
             size: wgpu::Extent3d {
@@ -2203,6 +2205,11 @@ impl SpriteRenderer {
         color: [f32; 4],
         layer: u32,
     ) {
+        // Layer 0 is the skipped-page placeholder in `font_atlas::PageRect`:
+        // it has no array layer, so draw nothing instead of sampling layer 0.
+        if layer == 0 {
+            return;
+        }
         self.ui.push(SpriteInstance {
             pos,
             size,

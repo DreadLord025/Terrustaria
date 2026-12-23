@@ -6057,7 +6057,7 @@ impl App {
     /// (`Player.cs:7170-7199`): the `Player.GetItem` fill (the ammo pre-pass,
     /// the occupied merge, the hotbar-first + reverse empty walks, the coin
     /// rows for coins) with the void vault as the last resort
-    /// (`PickupItemFromWorld`'s `CanGoIntoVoidVault`, `GetItemSettings.cs:57`);
+    /// (`PickupItemFromWorld`'s `CanGoIntoVoidVault`, `GetItemSettings.cs:13`);
     /// the overflow spawns a world drop at the player's centre
     /// (`Item.RequestNewItem`, `:7198`). The whole open is a UI click OUTSIDE
     /// every `SwapRandom` block, so the bag rolls AND the fill chimes ride
@@ -6817,6 +6817,11 @@ impl App {
                     let mut item = self.reforge_slot;
                     self.quick_transfer_slot_to_backpack(&mut item);
                     self.reforge_slot = item;
+                    if self.reforge_slot.count == 0 {
+                        // `inv[slot] = GetItem(...)` (`ItemSlot.cs:765`) turns a
+                        // drained slot to air — its favourite clears.
+                        self.reforge_favorite = false;
+                    }
                 } else if self.swing <= 0.0 && self.item_time <= 0.0 {
                     // `ItemSlot.cs:894-898` — a press edge refuses the movement
                     // action while `itemAnimation != 0 || itemTime != 0`; only
@@ -8268,13 +8273,21 @@ impl App {
                                 ..item
                             };
                             self.inventory[slot].count -= 1;
+                            // `ItemSlot.cs:803-804` — `reforgeItem = item.Clone()`
+                            // copies `favorited` (c0783).
+                            self.reforge_favorite = self.is_favorite(slot);
                             // W4-d79 — case-7 Grab pitch + pool, bare stream
                             // (`SoundEngine.PlaySound(7)`, the reforge place-one).
                             self.audio
                                 .play_grab_sound(-1.0, -1.0, self.rngs.global());
                         }
                     } else if item.count == 1 {
+                        // `ItemSlot.cs:797` — a bare `Utils.Swap` moves the whole
+                        // Item, `favorited` included (c0783).
+                        let mut slot_fav = self.is_favorite(slot);
                         std::mem::swap(&mut self.inventory[slot], &mut self.reforge_slot);
+                        std::mem::swap(&mut self.reforge_favorite, &mut slot_fav);
+                        set_favorite_slot(&mut self.favorite_slots, slot, slot_fav);
                         // W4-d79 — case-7 Grab pitch + pool, bare stream.
                         self.audio
                             .play_grab_sound(-1.0, -1.0, self.rngs.global());
@@ -8814,7 +8827,14 @@ impl App {
             let mouse = self.hud_pointer();
             if self.in_reforge_menu && ui::inventory::reforge_slot_hit(mouse, cell) {
                 let item = self.reforge_slot;
+                // `GetAlternateClickAction`'s head (`ItemSlot.cs:604-607`):
+                // `if (item.IsAir || item.favorited) return null;` — the ctx-5
+                // reforge slot retains the flag (`retainFavoriteOnMoveAt[5] = true`,
+                // `:366`), so a favorited reforge item never lights cursor 7.
+                // (ctx 6 trashes clear `favorited` in `MouseItemSwap`, `:1230-1234`,
+                // so the trash arm keeps no favourite gate.)
                 if !item.is_air()
+                    && !self.reforge_favorite
                     && chest::inventory_has_room_for_prefixed(self, item.kind, item.prefix)
                 {
                     self.cursor_override = CURSOR_UNEQUIP;
@@ -10040,6 +10060,7 @@ impl App {
         // `vault_favorites[slot_idx]`; ctx 3/4 items cannot be favourited.
         let slot_fav = match context {
             0 | 1 | 2 => self.is_favorite(slot_idx as usize),
+            5 => self.reforge_favorite,
             32 => self.player.as_ref().is_some_and(|p| {
                 p.vault_favorites
                     .get(slot_idx as usize)
@@ -10065,6 +10086,7 @@ impl App {
                     0 | 1 | 2 => {
                         set_favorite_slot(&mut self.favorite_slots, slot_idx as usize, false)
                     }
+                    5 => self.reforge_favorite = false,
                     32 => {
                         if let Some(p) = self.player.as_mut() {
                             if let Some(f) = p.vault_favorites.get_mut(slot_idx as usize) {
@@ -10478,6 +10500,28 @@ impl App {
                 self.achievements_handle_hover = false;
                 // The menu row's `SoundEngine.PlaySound(10)` already fired in
                 // `Menu::click`.
+            }
+            // menuMode 1127 row 2 (`Main.cs:52031-52037`, AUDIT 4 c6732):
+            // `Lang.menu[222]` plays 10 (`:52034`, already fired in
+            // `Menu::click`) then `menuMode = 888;
+            // MenuUI.SetState(ManageControlsMenu)`. The port hosts the ported
+            // `UIManageControls` panel in the `ingame_options` window over the
+            // Controls page (as the in-game Keybinds row does); the main menu
+            // is the `Main.gameMenu` container (`UIManageControls.cs:707-711`),
+            // so `on_activate(true)`. Back (`GoBackClick`, `:949-953`) closes
+            // the panel and returns to the still-open Controls page (1127).
+            Action::ManageControls => {
+                self.ingame_options.controls.on_activate(true);
+                self.ingame_options.controls.scroll = 0.0;
+                self.ingame_options.controls.dash_control =
+                    if self.settings.dash_control == 0 {
+                        crate::input_profiles::DashPreference::AllowDoubleTap
+                    } else {
+                        crate::input_profiles::DashPreference::OnlyThroughHotkeys
+                    };
+                self.ingame_options.controls.glyph_style = self.settings.glyph_style;
+                self.ingame_options.controls_open = true;
+                self.ingame_options.open = true;
             }
             // menuMode 0 row 3 (`Main.cs:50297-50302`): `OpenResourcePacksMenu(null)`
             // — the pack-selection screen with
@@ -20290,6 +20334,14 @@ mod f499_fix_tests {
         app.reforge_slot = slot(9, 7);
         app.mouse_pos = Vec2::new(55.0, 275.0);
         app.keys.insert(KeyCode::ShiftLeft);
+        // c0783: a favorited reforge item gets no cursor 7 (`ItemSlot.cs:604-607`).
+        app.reforge_favorite = true;
+        app.handle_chest_clicks();
+        assert_eq!(
+            app.cursor_override, -1,
+            "a favorited reforge item gets no cursor 7 (ItemSlot.cs:604-607)"
+        );
+        app.reforge_favorite = false;
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_UNEQUIP, "ctx-5 lights cursor 7");
         app.ui_left_press = true;

@@ -2834,13 +2834,13 @@ fn portrait_data(
                 .unwrap_or(40.0);
             (sheet_i, h, 26.0, h, white)
         }
-        (NpcKind::SnowBalla, _) => {
+        (NpcKind::MisterStabby, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| (s.height / 5) as f32)
                 .unwrap_or(40.0);
             (sheet_i, h, 26.0, h, white)
         }
-        (NpcKind::MysterySnowman, _) => {
+        (NpcKind::SnowBalla, _) => {
             let h = entry_sheet(lookups, entry)
                 .map(|s| (s.height / 7) as f32)
                 .unwrap_or(40.0);

@@ -114,6 +114,8 @@ mod tests {
             get_text_value: None,
             flags: LootFlags::default(),
             npc: LootNpc::default(),
+            net_mode: 0,
+            players: &[],
         }
     }
 
@@ -232,6 +234,8 @@ mod tests {
             get_text_value: None,
             flags: LootFlags::default(),
             npc: LootNpc { kind: 3, ..Default::default() },
+            net_mode: 0,
+            players: &[],
         };
         let mut out = Vec::new();
         tr_core::loot::try_dropping(db, 3, &mut info, &mut out);
@@ -381,6 +385,8 @@ mod s1_e_14_tests {
             get_text_value,
             flags,
             npc,
+            net_mode: 0,
+            players: &[],
         }
     }
 
@@ -742,6 +748,8 @@ mod s1_e_14a_tests {
             get_text_value: None,
             flags,
             npc,
+            net_mode: 0,
+            players: &[],
         }
     }
 

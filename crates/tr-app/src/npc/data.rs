@@ -401,8 +401,8 @@ impl NpcKind {
             NpcKind::GoblinPeon => 60,
             NpcKind::GoblinSummoner => 61,
             NpcKind::SnowmanGangsta => 65,
-            NpcKind::SnowBalla => 66,
-            NpcKind::MysterySnowman => 67,
+            NpcKind::MisterStabby => 66,
+            NpcKind::SnowBalla => 67,
             NpcKind::MartianOfficer => 68,
             NpcKind::GrayGrunt => 69,
             NpcKind::MartianEngineer => 70,
@@ -1562,8 +1562,8 @@ impl NpcKind {
             60 => NpcKind::GoblinPeon,
             61 => NpcKind::GoblinSummoner,
             65 => NpcKind::SnowmanGangsta,
-            66 => NpcKind::SnowBalla,
-            67 => NpcKind::MysterySnowman,
+            66 => NpcKind::MisterStabby,
+            67 => NpcKind::SnowBalla,
             68 => NpcKind::MartianOfficer,
             69 => NpcKind::GrayGrunt,
             70 => NpcKind::MartianEngineer,
@@ -3604,8 +3604,8 @@ impl NpcKind {
             NpcKind::GoblinPeon => "NPC_Hit_1",
             NpcKind::GoblinSummoner => "NPC_Hit_40",
             NpcKind::SnowmanGangsta => "NPC_Hit_11",
+            NpcKind::MisterStabby => "NPC_Hit_11",
             NpcKind::SnowBalla => "NPC_Hit_11",
-            NpcKind::MysterySnowman => "NPC_Hit_11",
             NpcKind::MartianOfficer => "NPC_Hit_39",
             NpcKind::GrayGrunt => "NPC_Hit_39",
             NpcKind::MartianEngineer => "NPC_Hit_39",
@@ -4469,8 +4469,8 @@ impl NpcKind {
             NpcKind::GoblinPeon => "NPC_Killed_1",
             NpcKind::GoblinSummoner => "NPC_Killed_42",
             NpcKind::SnowmanGangsta => "NPC_Killed_15",
+            NpcKind::MisterStabby => "NPC_Killed_15",
             NpcKind::SnowBalla => "NPC_Killed_15",
-            NpcKind::MysterySnowman => "NPC_Killed_15",
             NpcKind::MartianOfficer => "NPC_Killed_57",
             NpcKind::GrayGrunt => "NPC_Killed_57",
             NpcKind::MartianEngineer => "NPC_Killed_57",
@@ -6255,7 +6255,7 @@ impl NpcKind {
             // aiStyle 5 - NPC.cs:10725 (the Probe rides AI_005's type-139 arm)
             NpcKind::Probe => 5,
             // aiStyle 38 - NPC.cs:10809, :10823, :10837
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => 38,
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => 38,
             // aiStyle 39 - NPC.cs:15360
             NpcKind::SolarSroller => 39,
             // aiStyle 43 - NPC.cs:11859
@@ -7499,7 +7499,7 @@ impl NpcKind {
             NpcKind::GoblinArcher => (17.0, 36.0),
             NpcKind::GoblinSummoner => (18.0, 38.0),
             // The frost trio: 26x40 (`NPC.cs`'s cases 143/144/145).
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => (26.0, 40.0),
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => (26.0, 40.0),
             // The martians: 18x40 (`NPC.cs`'s cases 383/385/386/389) + the walker's 34x110.
             NpcKind::MartianOfficer => (18.0, 40.0),
             NpcKind::GrayGrunt => (18.0, 40.0),
@@ -9670,8 +9670,8 @@ impl NpcKind {
             NpcKind::GoblinSummoner => 2000,
             // The frost trio: 200/240/220 (`NPC.cs`'s cases 143-145).
             NpcKind::SnowmanGangsta => 200,
-            NpcKind::SnowBalla => 240,
-            NpcKind::MysterySnowman => 220,
+            NpcKind::MisterStabby => 240,
+            NpcKind::SnowBalla => 220,
             // The martians: 300/750/400/600/2000 (`NPC.cs`'s cases 383-520).
             NpcKind::MartianOfficer => 300,
             NpcKind::GrayGrunt => 750,
@@ -10553,8 +10553,8 @@ impl NpcKind {
             NpcKind::DesertDjinn => 40,
             // The frost trio: 50/65/55.
             NpcKind::SnowmanGangsta => 50,
-            NpcKind::SnowBalla => 65,
-            NpcKind::MysterySnowman => 55,
+            NpcKind::MisterStabby => 65,
+            NpcKind::SnowBalla => 55,
             // The martians: 75/80/40/75/60.
             NpcKind::MartianOfficer => 75,
             NpcKind::GrayGrunt => 80,
@@ -11413,7 +11413,7 @@ impl NpcKind {
 /// Generated from `decompiled/Terraria/ID/NPCID.cs`'s constant table against
 /// the `NpcKind` variant names; the port's renamed labels are pinned by hand
 /// from the `npc.rs` declaration comments (`Slime` -> BlueSlime 1,
-/// `SnowBalla`/`MysterySnowman` -> 144/145, `PirateCaptainsMate`/`PirateArcher`
+/// `MisterStabby`/`SnowBalla` -> 144/145, `PirateCaptainsMate`/`PirateArcher`
 /// /`PirateCorsair` -> 213/214/215, the lunar towers, the DD2 tiers, ...).
 /// Fold families therefore carry their OWN type (Destroyer body 135, not the
 /// head's 134 `cs_id` credit), and no syncable kind falls to the bestiary
@@ -11448,8 +11448,8 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
     (NpcKind::GoblinPeon, 26),
     (NpcKind::GoblinSummoner, 471),
     (NpcKind::SnowmanGangsta, 143),
-    (NpcKind::SnowBalla, 144),
-    (NpcKind::MysterySnowman, 145),
+    (NpcKind::MisterStabby, 144),
+    (NpcKind::SnowBalla, 145),
     (NpcKind::MartianOfficer, 383),
     (NpcKind::GrayGrunt, 385),
     (NpcKind::MartianEngineer, 386),

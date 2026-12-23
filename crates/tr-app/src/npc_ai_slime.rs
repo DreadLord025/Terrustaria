@@ -1454,18 +1454,24 @@ fn ai_001_slimes_impl(
                 // server-side only (`Main.netMode != 1`, :61511); on a hit the
                 // two tile-coordinate rolls (`Next((int)(Left.X/16f),
                 // (int)(Right.X/16f)+1)` and the Y twin, :61513-61514) are
-                // consumed in source order. `PlaceTile(51, mute: true)` +
-                // `SendTileSquare` (:61515-61522, inactive cell only) needs
-                // the world-edit seam (deferred, cross-file).
+                // consumed in source order. `:61515-61522` — on a hit the
+                // inactive cell takes `WorldGen.PlaceTile(num12, num13, 51,
+                // mute: true)` (`SendTileSquare` is the netMode == 2 arm; the
+                // port's net_mode is 0). The AI holds `&World`, so the write
+                // queues on `Npc::wants_slime_web` for the sim's slot-turn
+                // drain (audit 4 c10317).
                 if ctx.net_mode != 1 && rng.next_max(120) == 0 {
-                    let _num12 = rng.next_range(
+                    let num12 = rng.next_range(
                         (npc.x / 16.0) as i32,
                         ((npc.x + w) / 16.0) as i32 + 1,
                     );
-                    let _num13 = rng.next_range(
+                    let num13 = rng.next_range(
                         (npc.y / 16.0) as i32,
                         ((npc.y + h) / 16.0) as i32 + 1,
                     );
+                    if world.tile(num12, num13).is_some_and(|t| !t.active()) {
+                        npc.wants_slime_web = Some((num12, num13));
+                    }
                 }
             }
             3086 => {
@@ -1519,19 +1525,19 @@ fn ai_001_slimes_impl(
                                 NpcKind::BeeSmall
                             };
                             let (cx, cy) = npc.center();
-                            npc.wants_npc_spawn.push(crate::npc::NpcSpawnRequest {
+                            // audit 4 c10318 — `localAI[0] = 60`,
+                            // `ai[1] = 60` and `CanBeReplacedByOtherNPCs`
+                            // (`:61570-61577`) ride `wants_slime_bee`: the
+                            // sim's `NewNPC` drain applies all three on the
+                            // fresh minion (the generic `NpcSpawnRequest`
+                            // carries neither field).
+                            npc.wants_slime_bee = Some((
                                 kind,
-                                x: (cx as i32) as f32,
-                                y: (cy as i32) as f32,
-                                vx: nx * 3.0,
-                                vy: ny * 3.0,
-                                ai0: 0.0,
-                                ai1: 60.0,
-                                ai2: 0.0,
-                                ai3: 0.0,
-                                producer_uid: npc.uid,
-                                backref_slot: None,
-                            });
+                                (cx as i32) as f32,
+                                (cy as i32) as f32,
+                                nx * 3.0,
+                                ny * 3.0,
+                            ));
                         }
                     }
                 }
@@ -1584,8 +1590,28 @@ fn ai_001_slimes_impl(
                 let (cx, cy) = npc.center();
                 npc.wants_ai_light
                     .push(((cx / 16.0) as i32, (cy / 16.0) as i32, [0.4, 0.9, 1.0]));
-                if ctx.net_mode != 1 && npc.vy == 0.0 && npc.local_ai[3] < 5.0 {
-                    let _grow_gate = rng.next_max(180) == 0;
+                if ctx.net_mode != 1
+                    && npc.vy == 0.0
+                    && npc.local_ai[3] < 5.0
+                    && rng.next_max(180) == 0
+                {
+                    // audit 4 c10318 — `:61595-61609`: `num16 = (int)(Center.X
+                    // / 16f)`, `num17 = (int)((Bottom.Y - 8f) / 16f)`; with
+                    // `InWorld && !active` the C# calls `PlaceSuitableHerbHere(
+                    // num16, num17 + 1)` and bumps `localAI[3]` when the cell
+                    // became active. The AI holds `&World`, so the write
+                    // queues on `Npc::wants_slime_herb` for the sim drain.
+                    let (_, bh) = npc.size();
+                    let num16 = (cx / 16.0) as i32;
+                    let num17 = ((npc.y + bh - 8.0) / 16.0) as i32;
+                    if num16 >= 0
+                        && num16 < world.width
+                        && num17 >= 0
+                        && num17 < world.height
+                        && world.tile(num16, num17).is_some_and(|t| !t.active())
+                    {
+                        npc.wants_slime_herb = Some((num16, num17));
+                    }
                 }
             }
             3736 | 3737 | 3738 => {

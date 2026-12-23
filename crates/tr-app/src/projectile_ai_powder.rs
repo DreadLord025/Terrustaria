@@ -468,9 +468,12 @@ mod tests {
 
     /// a07-powder-01-1 witness — the type-11 wall 69/70/81 surface roll rides
     /// the pass genRand (`WorldGen.cs:56337` `genRand.Next(10) != 0 ? 63 : 65`
-    /// above `worldSurface`): the wall never falls to the streamless 64, and
-    /// exactly one `Next(10)` is spent. The old `convert_sized` (no stream)
-    /// wrote 64, so this fails on the pre-fix code.
+    /// above `worldSurface`): the wall never falls to the streamless 64. The
+    /// `Convert_ActuallyConvertWall` tail then runs `SquareWallFrame`
+    /// (`WorldGen.cs:56894`), whose centre reset variant roll
+    /// (`Framing.WallFrame` frameNumber `genRand.Next(0, 3)`) consumes the
+    /// same stream — one `Next(10)` plus one reset roll. The old `convert_sized`
+    /// (no stream) wrote 64, so this fails on the pre-fix code.
     #[test]
     fn a07_powder_purify_wall_roll_spends_gen_rand() {
         let mut p = proj(PURIFICATION_POWDER);
@@ -494,7 +497,8 @@ mod tests {
             rolled,
             "the genRand 63/65 roll"
         );
-        assert_eq!(rng.peek(), probe.peek(), "exactly one Next(10) consumed");
+        let _reset_variant = probe.next_range(0, 3);
+        assert_eq!(rng.peek(), probe.peek(), "the wall reset roll follows the Next(10)");
         assert_eq!(rng.next_max(10), probe.next_max(10), "the streams stay aligned");
     }
 

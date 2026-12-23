@@ -31,6 +31,23 @@ const MUSIC_BOX_IDS: [u16; 73] = [
     5362, 5578, 5538, 5579, 5580, 5539, 5581, 5582, 5637, 5638, 5639, 6144, 6145,
 ];
 
+/// `Player.ApplyMusicBox` (`Player.cs:16097-16402`): a worn music-box accessory
+/// item kind → the `musicBox` track index (0..=99), or `None` for any other
+/// item (6146 is the separate silence box). Shared by `Player`'s
+/// `apply_music_box_kind` and the held-item mirror below. AUDIT-4 c4052.
+pub(crate) fn music_box_of_kind(kind: u16) -> Option<i32> {
+    match kind {
+        // `:16099-16106`: the two music-box id ranges.
+        562..=574 => Some((kind - 562) as i32),
+        1596..=1609 => Some((kind - 1596 + 13) as i32),
+        // `:16107-16398`: the explicit one-id table, 27..=99 in order.
+        _ => MUSIC_BOX_IDS
+            .iter()
+            .position(|&id| id == kind)
+            .map(|i| 27 + i as i32),
+    }
+}
+
 /// `Main.SceneMetrics.Scan(new SceneMetricsScanSettings { BiomeScanCenterPositionInWorld =
 /// player.Center … })` (`Main.cs:64245-64255`, `SceneMetrics.cs:327-352`): reset,
 /// compute the tile center, run the window pass, derive the counts and the zones.
@@ -722,9 +739,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
             _ => {}
         }
         // `SceneMetrics.AddPlayerEffects`' held music box (`:769-776`): the
-        // `Player.ApplyMusicBox` map (`Player.cs:16099-16401`). The Rust
-        // `Player` carries no `musicBox`/`musicBoxSilence` field (C#
-        // `Player.cs:2006/:2026`), so the held item is read here instead.
+        // `Player.ApplyMusicBox` map (`Player.cs:16099-16401`) used as the
+        // pre-first-tick fallback; the WORN box (`Player.music_box`, AUDIT-4
+        // c4052) overrides it just below.
         if let Some(kind) = app.inventory.get(app.selected).map(|slot| slot.kind) {
             match kind {
                 // `:16099-16106`: the two music-box id ranges.
@@ -738,6 +755,18 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
                         metrics.active_music_box = 27 + i as i32;
                     }
                 }
+            }
+        }
+        // `SceneMetrics.AddPlayerEffects` `:769-776`: the WORN box
+        // (`Player.musicBox`/`musicBoxSilence`, set by `ApplyMusicBox` from the
+        // functional/vanity passes, `Player.cs:16097-16402`) overrides the
+        // held-item mirror above. AUDIT-4 c4052.
+        if let Some(p) = app.player.as_ref() {
+            if p.music_box >= 0 {
+                metrics.active_music_box = p.music_box;
+            }
+            if p.music_box_silence {
+                metrics.music_box_silence = true;
             }
         }
         // `GameContent/Events/ScreenDarkness.cs:17-32` (`ScreenDarkness.Update`)'s

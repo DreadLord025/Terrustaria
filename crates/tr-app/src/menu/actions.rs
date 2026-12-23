@@ -119,6 +119,12 @@ pub enum Action {
     /// (`Main.cs:50199-50205`, `:50218-50224`): 11 + menuMode 0 +
     /// netMode 0. The `flag5` OR rides the same branch.
     CancelLoadFailed,
+    /// menuMode 1127 row 2 (`Main.cs:52031-52037`, AUDIT 4 c6732):
+    /// `Lang.menu[222]` plays 10 (`:52034`) and opens the menuMode 888
+    /// `ManageControlsMenu` UIState (`:52035-52036`). The App mounts the
+    /// ported `UIManageControls` panel (`ui/manage_controls.rs`) over the
+    /// Controls page; Back returns to menuMode 1127 (`UIManageControls.cs:951`).
+    ManageControls,
 }
 
 /// One settings row. Every variant is a `Main`/`ItemSlot` field the screens toggle.
@@ -395,6 +401,13 @@ impl Menu {
                 Action::Achievements => {
                     self.pending_cue = Some("Menu_Open");
                     Action::Achievements
+                }
+                // menuMode 1127 row 2 (`Main.cs:52031-52037`, AUDIT 4 c6732):
+                // `Lang.menu[222]` plays 10 (`:52034`) then opens the menuMode
+                // 888 `ManageControlsMenu` UIState (`:52035-52036`).
+                Action::ManageControls => {
+                    self.pending_cue = Some("Menu_Open"); // `:52034` sound 10
+                    Action::ManageControls
                 }
                 // menuMode 0 row 3 (`Main.cs:50297-50302`): `SoundEngine.
                 // PlaySound(10)` then `OpenResourcePacksMenu(null)` — the App

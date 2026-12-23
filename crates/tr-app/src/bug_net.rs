@@ -807,10 +807,11 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     removed.dedup();
     let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
     let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+    let minion_uid = app.minion_target_uid();
     for i in removed.into_iter().rev() {
         app.npcs.remove(i);
     }
-    app.remap_npc_latches(talk_uid, shop_uid);
+    app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
     // `Player.cs:44075-44080`: the golden/fireproof pair cuts tiles with
     // `cutExtraTiles: true` on every swing tick, AFTER the catch pass.
     if row.cuts_tiles {

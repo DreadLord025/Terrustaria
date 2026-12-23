@@ -901,6 +901,562 @@ pub fn seasonal_help_text_gate(w: &tr_core::World, help_text: i32) -> Option<&'s
     None
 }
 
+/// The live-world snapshot `EmoteBubble.PickNPCEmote` (`EmoteBubble.cs:239-1009`)
+/// probes read. `player` stands in for `Main.player[Player.FindClosest(anchor.Center,
+/// 0, 0)]` (the port's single session player, the world_sim slot-0 convention).
+pub struct NpcEmoteProbe<'a> {
+    pub world: &'a tr_core::World,
+    pub player: &'a crate::player::Player,
+    pub npcs: &'a [crate::npc::Npc],
+    pub scene: &'a tr_core::scene::SceneMetrics,
+    /// `BirthdayParty.PartyIsUp` (`world_events::party_is_up`).
+    pub party_is_up: bool,
+    /// `Main.cloudBGActive` (the live cloud-field mirror).
+    pub cloud_bg_active: f32,
+}
+
+/// `EmoteBubble.PickNPCEmote` (`EmoteBubble.cs:239-299`): the probe list order
+/// and every `Main.rand` draw follow the C# exactly. `anchor_index` is the
+/// anchoring NPC slot (`Main.npc[anchor]`), `other_index` the optional `other`
+/// WorldUIAnchor's NPC. Returns 0 when the list is empty (`NewBubbleNPC`
+/// builds the bubble with emote 0 before the pick).
+pub fn pick_npc_emote(
+    rng: &mut tr_core::UnifiedRandom,
+    p: &NpcEmoteProbe,
+    anchor_index: u32,
+    other_index: Option<u32>,
+) -> i32 {
+    let Some(anchor) = p.npcs.get(anchor_index as usize) else {
+        return 0;
+    };
+    let other = other_index.and_then(|i| p.npcs.get(i as usize));
+    let mut list: Vec<i32> = Vec::new();
+    let boss_active = p.npcs.iter().any(|n| n.hp > 0 && n.boss);
+    if !boss_active {
+        if rng.next_max(3) == 0 {
+            probe_town_npcs(&mut list, p, anchor);
+        }
+        if rng.next_max(3) == 0 {
+            probe_emotions(&mut list, p, rng);
+        }
+        if rng.next_max(3) == 0 {
+            probe_biomes(&mut list, p);
+        }
+        if rng.next_max(2) == 0 {
+            probe_critters(&mut list, p, anchor, rng);
+        }
+        if rng.next_max(2) == 0 {
+            probe_items(&mut list, p);
+        }
+        if rng.next_max(5) == 0 {
+            probe_bosses(&mut list, p, rng);
+        }
+        if rng.next_max(2) == 0 {
+            probe_debuffs(&mut list, p, anchor, rng);
+        }
+        if rng.next_max(2) == 0 {
+            probe_events(&mut list, p, rng);
+        }
+        if rng.next_max(2) == 0 {
+            probe_weather(&mut list, p);
+        }
+        probe_exceptions(&mut list, p, anchor, other);
+    } else {
+        list.extend_from_slice(&[16, 1, 2, 91, 93, 84, 84]);
+    }
+    if list.is_empty() {
+        0
+    } else {
+        let idx = rng.next_max(list.len() as i32) as usize;
+        list[idx]
+    }
+}
+
+/// `ProbeTownNPCs` (`EmoteBubble.cs:410-431`) over `NPCID.Sets.FaceEmote`
+/// (`NPCID.cs:4835`): the non-zero rows in ascending NPCID order (the
+/// `for k = 0..NPCID.Count` scan, `CountNPCs[k] > 0 && k != type`).
+fn probe_town_npcs(list: &mut Vec<i32>, p: &NpcEmoteProbe, anchor: &crate::npc::Npc) {
+    const FACE_EMOTE: [(i32, i32); 28] = [
+        (17, 101),
+        (18, 102),
+        (19, 103),
+        (20, 104),
+        (22, 105),
+        (37, 106),
+        (38, 107),
+        (54, 108),
+        (107, 109),
+        (108, 110),
+        (124, 111),
+        (142, 112),
+        (160, 113),
+        (178, 114),
+        (207, 115),
+        (208, 116),
+        (209, 117),
+        (227, 118),
+        (228, 119),
+        (229, 120),
+        (353, 121),
+        (368, 122),
+        (369, 123),
+        (441, 125),
+        (453, 124),
+        (588, 140),
+        (633, 141),
+        (663, 145),
+    ];
+    let anchor_type = anchor.kind.cs_id() as i32;
+    let mut present = [false; 700];
+    for n in p.npcs {
+        if n.hp > 0 {
+            let t = n.kind.cs_id() as usize;
+            if t < present.len() {
+                present[t] = true;
+            }
+        }
+    }
+    for (k, emote) in FACE_EMOTE {
+        if k != anchor_type && present[k as usize] {
+            list.push(emote);
+        }
+    }
+}
+
+/// `ProbeEmotions` (`EmoteBubble.cs:538-562`).
+fn probe_emotions(list: &mut Vec<i32>, p: &NpcEmoteProbe, rng: &mut tr_core::UnifiedRandom) {
+    list.extend_from_slice(&[0, 1, 2, 3, 15, 16, 17, 87, 91, 136, 134, 135, 137, 138, 139]);
+    if p.world.blood_moon && !p.world.day_time {
+        let choices = [16, 1, 138];
+        let item = choices[rng.next_max(3) as usize];
+        list.push(item);
+        list.push(item);
+        list.push(item);
+    }
+}
+
+/// `ProbeBiomes` (`EmoteBubble.cs:433-479`).
+fn probe_biomes(list: &mut Vec<i32>, p: &NpcEmoteProbe) {
+    let w = p.world;
+    let py16 = (p.player.y / 16.0) as f64;
+    if py16 < w.world_surface * 0.45 {
+        list.push(22);
+    } else if py16 > w.rock_layer + (w.height / 2) as f64 - 100.0 {
+        list.push(31);
+    } else if py16 > w.rock_layer {
+        list.push(30);
+    } else if p.scene.zone_hallow {
+        list.push(27);
+    } else if p.scene.zone_corrupt {
+        list.push(26);
+    } else if p.scene.zone_crimson {
+        list.push(25);
+    } else if p.scene.zone_jungle {
+        list.push(24);
+    } else if p.scene.zone_snow {
+        list.push(32);
+    } else if py16 < w.world_surface
+        && (p.player.x < 4000.0 || p.player.x > (16 * (w.width - 250)) as f32)
+    {
+        list.push(29);
+    } else if p.scene.zone_desert {
+        list.push(28);
+    } else {
+        list.push(23);
+    }
+}
+
+/// `ProbeCritters` (`EmoteBubble.cs:481-536`).
+fn probe_critters(
+    list: &mut Vec<i32>,
+    p: &NpcEmoteProbe,
+    anchor: &crate::npc::Npc,
+    rng: &mut tr_core::UnifiedRandom,
+) {
+    let w = p.world;
+    let (_, cy) = anchor.center();
+    let mut num = 1.0f32;
+    let mut num2 = 1.0f32;
+    if (cy as f64) < w.rock_layer * 16.0 {
+        num2 = 0.2;
+    } else {
+        num = 0.2;
+    }
+    if rng.next_float() <= num {
+        if w.day_time {
+            list.extend_from_slice(&[13, 12, 68, 62, 63, 69, 70]);
+        }
+        if !w.day_time || (w.day_time && (w.time < 5400.0 || w.time > 48600.0)) {
+            list.push(61);
+        }
+        if w.downed_goblins {
+            list.push(64);
+        }
+        if w.downed_frost {
+            list.push(66);
+        }
+        if w.downed_pirates {
+            list.push(65);
+        }
+        if w.downed_martians {
+            list.push(71);
+        }
+        if w.crimson {
+            list.push(67);
+        }
+    }
+    if rng.next_float() <= num2 {
+        list.push(72);
+        list.push(69);
+    }
+}
+
+/// `ProbeItems` (`EmoteBubble.cs:396-408`).
+fn probe_items(list: &mut Vec<i32>, p: &NpcEmoteProbe) {
+    list.extend_from_slice(&[7, 73, 74, 75, 78, 90]);
+    if p.player.hp < p.player.stat_life_max2 / 2 {
+        list.push(84);
+    }
+}
+
+/// `ProbeBosses` (`EmoteBubble.cs:564-702`): the `||` short-circuits keep the
+/// exact `Main.rand.Next` draw order.
+fn probe_bosses(list: &mut Vec<i32>, p: &NpcEmoteProbe, rng: &mut tr_core::UnifiedRandom) {
+    let w = p.world;
+    let mut num = 0;
+    if (!w.downed_eoc && !w.day_time) || w.downed_eoc {
+        num = 1;
+    }
+    if w.downed_eow {
+        num = 2;
+    }
+    if w.downed_queen_bee || w.downed_skeletron {
+        num = 3;
+    }
+    if w.hard_mode {
+        num = 4;
+    }
+    if w.downed_mech_boss_any {
+        num = 5;
+    }
+    if w.downed_plant_boss {
+        num = 6;
+    }
+    if w.downed_golem {
+        num = 7;
+    }
+    if w.downed_ancient_cultist {
+        num = 8;
+    }
+    let mut max_value = 10;
+    if w.downed_moon_lord {
+        max_value = 1;
+    }
+    if (num >= 1 && num <= 2) || (num >= 1 && rng.next_max(max_value) == 0) {
+        list.push(39);
+        if w.crimson {
+            list.push(41);
+        } else {
+            list.push(40);
+        }
+        list.push(51);
+    }
+    if (num >= 2 && num <= 3) || (num >= 2 && rng.next_max(max_value) == 0) {
+        list.push(43);
+        list.push(42);
+    }
+    if (num >= 4 && num <= 5) || (num >= 4 && rng.next_max(max_value) == 0) {
+        list.push(44);
+        list.push(47);
+        list.push(45);
+        list.push(46);
+    }
+    if (num >= 5 && num <= 6) || (num >= 5 && rng.next_max(max_value) == 0) {
+        if !w.downed_mech_boss1 {
+            list.push(47);
+        }
+        if !w.downed_mech_boss2 {
+            list.push(45);
+        }
+        if !w.downed_mech_boss3 {
+            list.push(46);
+        }
+        list.push(48);
+    }
+    if num == 6 || (num >= 6 && rng.next_max(max_value) == 0) {
+        list.push(48);
+        list.push(49);
+        list.push(50);
+    }
+    if num == 7 || (num >= 7 && rng.next_max(max_value) == 0) {
+        list.push(49);
+        list.push(50);
+        list.push(52);
+    }
+    if num == 8 || (num >= 8 && rng.next_max(max_value) == 0) {
+        list.push(52);
+        list.push(53);
+    }
+    if w.downed_pirates && w.game_mode >= 1 {
+        list.push(59);
+    }
+    if w.downed_martians {
+        list.push(60);
+    }
+    if w.downed_christmas_ice_queen {
+        list.push(57);
+    }
+    if w.downed_christmas_santank {
+        list.push(58);
+    }
+    if w.downed_christmas_tree {
+        list.push(56);
+    }
+    if w.downed_halloween_king {
+        list.push(55);
+    }
+    if w.downed_halloween_tree {
+        list.push(54);
+    }
+    if w.downed_empress_of_light {
+        list.push(143);
+    }
+    if w.downed_queen_slime {
+        list.push(144);
+    }
+    if w.downed_deerclops {
+        list.push(150);
+    }
+}
+
+/// `ProbeDebuffs` (`EmoteBubble.cs:376-394`): NPC fire/poison are buffs 24/20.
+fn probe_debuffs(
+    list: &mut Vec<i32>,
+    p: &NpcEmoteProbe,
+    anchor: &crate::npc::Npc,
+    rng: &mut tr_core::UnifiedRandom,
+) {
+    let w = p.world;
+    let center_y = p.player.center().1;
+    if center_y > (w.height as f32 * 16.0 - 3200.0)
+        || p.player.on_fire
+        || anchor.buffs.has_buff(24)
+        || p.player.on_fire2
+    {
+        list.push(9);
+    }
+    if rng.next_max(2) == 0 {
+        list.push(11);
+    }
+    if p.player.poisoned || anchor.buffs.has_buff(20) || p.scene.zone_jungle {
+        list.push(8);
+    }
+    if p.player.held_item_kind == 215 || rng.next_max(3) == 0 {
+        list.push(10);
+    }
+}
+
+/// `ProbeEvents` (`EmoteBubble.cs:344-374`).
+fn probe_events(list: &mut Vec<i32>, p: &NpcEmoteProbe, rng: &mut tr_core::UnifiedRandom) {
+    let w = p.world;
+    if p.party_is_up && rng.next_max(3) == 0 {
+        let choices = [127, 128, 129, 126];
+        list.push(choices[rng.next_max(4) as usize]);
+    }
+    if w.blood_moon || (!w.day_time && rng.next_max(4) == 0) {
+        list.push(18);
+    }
+    if w.eclipse || (w.hard_mode && rng.next_max(4) == 0) {
+        list.push(19);
+    }
+    if (!w.day_time || w.spawn_meteor) && w.downed_eow {
+        list.push(99);
+    }
+    if w.pumpkin_moon
+        || ((w.downed_halloween_king || w.downed_halloween_tree) && !w.day_time)
+    {
+        list.push(20);
+    }
+    if w.snow_moon
+        || ((w.downed_christmas_ice_queen
+            || w.downed_christmas_santank
+            || w.downed_christmas_tree)
+            && !w.day_time)
+    {
+        list.push(21);
+    }
+    if w.dd2_event_ongoing || w.dd2_downed_t1 || w.dd2_downed_t2 || w.dd2_downed_t3 {
+        list.push(133);
+    }
+}
+
+/// `ProbeWeather` (`EmoteBubble.cs:312-342`).
+fn probe_weather(list: &mut Vec<i32>, p: &NpcEmoteProbe) {
+    let w = p.world;
+    if p.cloud_bg_active > 0.0 {
+        list.push(96);
+    }
+    if w.cloud_alpha > 0.0 {
+        if !w.day_time {
+            list.push(5);
+        }
+        list.push(4);
+        if p.scene.zone_snow {
+            list.push(98);
+        }
+        if p.player.x < 4000.0
+            || (p.player.x > (w.width * 16 - 4000) as f32
+                && (p.player.y as f64) < w.world_surface / 16.0)
+        {
+            list.push(97);
+        }
+    } else {
+        list.push(95);
+    }
+    if p.scene.zone_hallow {
+        list.push(6);
+    }
+}
+
+/// `ProbeExceptions` (`EmoteBubble.cs:704-1009`).
+fn probe_exceptions(
+    list: &mut Vec<i32>,
+    p: &NpcEmoteProbe,
+    anchor: &crate::npc::Npc,
+    other: Option<&crate::npc::Npc>,
+) {
+    let w = p.world;
+    let ty = anchor.kind.cs_id() as i32;
+    let other_ty = other.map(|n| n.kind.cs_id() as i32);
+    match ty {
+        17 => list.extend_from_slice(&[80, 85, 85, 85, 85]),
+        18 => list.extend_from_slice(&[73, 73, 84, 75]),
+        19 => {
+            if other_ty == Some(22) {
+                list.extend_from_slice(&[1, 1, 93, 92]);
+            } else {
+                list.extend_from_slice(&[82, 82, 85, 85, 77, 93]);
+            }
+        }
+        20 => {
+            if list.contains(&121) {
+                list.push(121);
+                list.push(121);
+            }
+            list.push(14);
+            list.push(14);
+        }
+        22 => {
+            if !w.blood_moon {
+                if other_ty == Some(19) {
+                    list.extend_from_slice(&[1, 1, 93, 92]);
+                } else {
+                    list.push(79);
+                }
+            }
+            if !w.day_time {
+                list.push(16);
+                list.push(16);
+                list.push(16);
+            }
+        }
+        37 => list.extend_from_slice(&[43, 43, 43, 72, 72]),
+        38 => {
+            if w.blood_moon {
+                list.extend_from_slice(&[77, 77, 77, 81]);
+            } else {
+                list.extend_from_slice(&[77, 77, 81, 81, 81, 90, 90]);
+            }
+        }
+        54 => {
+            if w.blood_moon {
+                list.extend_from_slice(&[43, 72, 1]);
+            } else {
+                if list.contains(&111) {
+                    list.push(111);
+                }
+                list.push(17);
+            }
+        }
+        107 => {
+            if other_ty == Some(124) {
+                if let Some(i) = list.iter().position(|&e| e == 111) {
+                    list.remove(i);
+                }
+                list.extend_from_slice(&[0, 0, 0, 17, 17, 86, 88, 88]);
+            } else {
+                if list.contains(&111) {
+                    list.push(111);
+                    list.push(111);
+                    list.push(111);
+                }
+                list.extend_from_slice(&[91, 92, 91, 92]);
+            }
+        }
+        108 => list.extend_from_slice(&[100, 89, 11]),
+        124 => {
+            if other_ty == Some(107) {
+                if let Some(i) = list.iter().position(|&e| e == 111) {
+                    list.remove(i);
+                }
+                list.extend_from_slice(&[0, 0, 0, 17, 17, 88, 88]);
+                return;
+            }
+            if list.contains(&109) {
+                list.push(109);
+                list.push(109);
+                list.push(109);
+            }
+            if list.contains(&108) {
+                if let Some(i) = list.iter().position(|&e| e == 108) {
+                    list.remove(i);
+                }
+                if w.hard_mode {
+                    list.push(108);
+                    list.push(108);
+                } else {
+                    list.push(106);
+                    list.push(106);
+                }
+            }
+            list.push(43);
+            list.push(2);
+        }
+        142 => list.extend_from_slice(&[32, 66, 17, 15, 15]),
+        160 => list.extend_from_slice(&[10, 89, 94, 8]),
+        178 => list.extend_from_slice(&[83, 83]),
+        207 => list.extend_from_slice(&[28, 95, 93]),
+        208 => list.extend_from_slice(&[94, 17, 3, 77]),
+        209 => list.extend_from_slice(&[48, 83, 5, 5]),
+        227 => list.extend_from_slice(&[63, 68]),
+        228 => list.extend_from_slice(&[24, 24, 95, 8]),
+        229 => list.extend_from_slice(&[93, 9, 65, 120, 59]),
+        353 => {
+            if list.contains(&104) {
+                list.push(104);
+                list.push(104);
+            }
+            if list.contains(&111) {
+                list.push(111);
+                list.push(111);
+            }
+            list.push(67);
+        }
+        368 => list.extend_from_slice(&[85, 7, 79]),
+        369 => {
+            if !w.blood_moon {
+                list.extend_from_slice(&[70, 70, 76, 76, 79, 79]);
+                if (anchor.y as f64) < w.world_surface {
+                    list.push(29);
+                }
+            }
+        }
+        453 => list.extend_from_slice(&[72, 69, 87, 3]),
+        441 => list.extend_from_slice(&[100, 100, 1, 1, 1, 87]),
+        _ => {}
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

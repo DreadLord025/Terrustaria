@@ -162,49 +162,49 @@ impl Page {
             Page::Multiplayer => Layout { y0: 250.0, row: 80.0, scale: 1.0 },
             // menuMode 26 (`Main.cs:51732-51737`).
             Page::Volume => Layout { y0: 200.0, row: 10.0, scale: 1.0 },
-            // menuMode 28 (`Main.cs:50381-50384`).
+            // menuMode 28 (`Main.cs:51751-51757`).
             Page::Parallax => Layout { y0: 240.0, row: 60.0, scale: 1.0 },
-            // menuMode 1125 (`Main.cs:50242-50246`).
+            // menuMode 1125 (`Main.cs:51612-51621`).
             Page::Cursor => Layout { y0: 232.0, row: 38.0, scale: 0.73 },
-            // menuMode 25 / 252 (`Main.cs:50318-50361`).
+            // menuMode 25 / 252 (`Main.cs:51688-51718`).
             Page::CursorColor | Page::BorderColor => {
                 Layout { y0: 200.0, row: 10.0, scale: 1.0 }
             }
-            // menuMode 111 (`Main.cs:50169-50173`).
+            // menuMode 111 (`Main.cs:51538-51545`).
             Page::Resolution => Layout { y0: 210.0, row: 55.0, scale: 0.85 },
-            // menuMode 2008 (`Main.cs:50099-50107`): every `array7` is 0.6, the
+            // menuMode 2008 (`Main.cs:51466-51479`): every `array7` is 0.6, the
             // header row overrides to 0.7.
             Page::Effects => Layout { y0: 210.0, row: 28.0, scale: 0.6 },
-            // menuMode 1213 (`Main.cs:48525-48534`): `array7` 0.65, header 0.85,
+            // menuMode 1213 (`Main.cs:49839-49880`): `array7` 0.65, header 0.85,
             // Back 0.8.
             Page::Language => Layout { y0: 200.0, row: 26.0, scale: 0.65 },
-            // menuMode 1212 (`Main.cs:48460-48488`): `array7` 0.65, header 1.0.
+            // menuMode 1212 (`Main.cs:49804-49837`): `array7` 0.65, header 1.0.
             Page::LanguageInitial => Layout { y0: 200.0, row: 30.0, scale: 0.65 },
-            // menuMode 1127 (`Main.cs:50638-50642`).
+            // menuMode 1127 (`Main.cs:51986-51994`).
             Page::Controls => Layout { y0: 250.0, row: 52.0, scale: 0.78 },
-            // menuMode 27 (`Main.cs:50501-50505`).
+            // menuMode 27 (`Main.cs:51861-51865`).
             Page::Keybindings => Layout { y0: 176.0, row: 22.0, scale: 0.45 },
-            // menuMode 272727 (`Main.cs:50401-50405`).
+            // menuMode 272727 (`Main.cs:51771-51775`).
             Page::MapKeys => Layout { y0: 200.0, row: 30.0, scale: 0.55 },
-            // menuMode 13 (`Main.cs:50737-50742`).
+            // menuMode 13 (`Main.cs:52055-52121`).
             Page::JoinIp => Layout { y0: 180.0, row: 30.0, scale: 1.0 },
             // menuMode 131 / 30 / 31 keep the vanilla `num2`/`num4` defaults of
-            // 250/80 (`Main.cs:48419-48421`; `:50884`, `:48660`, `:48536`).
+            // 250/80 (`Main.cs:49765-49767`).
             Page::JoinPort | Page::HostPassword | Page::JoinPassword => {
                 Layout { y0: 250.0, row: 80.0, scale: 1.0 }
             }
-            // menuMode 889 (`Main.cs:48726-48809`).
+            // menuMode 889 (`Main.cs:50071-50154`).
             Page::ServerSettings => Layout { y0: 200.0, row: 60.0, scale: 1.0 },
             // menuModes 5 / 9 / 40 (`Main.cs:50766-50785`, `:51039-51057`,
             // `:50806-50833`) do not override `num2`/`num4`, so the vanilla
-            // defaults of 250/80 hold (`:48419 = int num2 = 250`, `:48421 =
+            // defaults of 250/80 hold (`:49765 = int num2 = 250`, `:49767 =
             // int num4 = 80`) — rows at y 250/330/410. (220/52 is mode 0's
-            // override, `:48911-48913`.)
+            // override, `:50257-50259`.)
             Page::ConfirmDeletePlayer
             | Page::ConfirmDeleteWorld
             | Page::ConfirmDiscard => Layout { y0: 250.0, row: 80.0, scale: 1.0 },
             // menuMode 3000 (`Main.cs:51058-51063`): `num5 = 1`, `num2 = 500`,
-            // `array7[0] = 0.9f`; `num4` stays at the 80 default (`:48421`).
+            // `array7[0] = 0.9f`; `num4` stays at the 80 default (`:49767`).
             Page::Credits => Layout { y0: 500.0, row: 80.0, scale: 0.9 },
             // menuModes 200/201 (`Main.cs:50172-50206`, `:50207-50225`):
             // `num2 -= 30` over the 250 default -> 220, `num4 = 80` keeps;
@@ -227,9 +227,9 @@ struct Item {
     x: f32,
     /// `array[]`: drawn but not clickable (screen titles).
     header: bool,
-    /// `array8[]` (`Main.cs:51773`): drawn left-aligned from
+    /// `array8[]` (`Main.cs:51793` / `:51891`): drawn left-aligned from
     /// `num3 + array5` with origin `(0, h/2)` instead of centred — the
-    /// menuMode 27/272727 bind rows (`Main.cs:50543-50545`, `:50433-50435`).
+    /// menuMode 27/272727 bind rows (`Main.cs:51891-51893`, `:51793-51795`).
     left_aligned: bool,
     act: Act,
 }
@@ -258,15 +258,15 @@ impl Item {
     }
 
     /// `array5[i] = n`: the horizontal offset (the bind rows' -80/-140 nudge,
-    /// `Main.cs:50545` / `:50435`).
+    /// `Main.cs:51893` / `:51795`).
     fn offset_x(mut self, x: f32) -> Self {
         self.x = x;
         self
     }
 
-    /// `array8[i] = true` (`Main.cs:50543` / `:50433`): draw and hit-test from
-    /// the left edge `num3 + array5` instead of centred (`Main.cs:53166`,
-    /// `:53195-53218`).
+    /// `array8[i] = true` (`Main.cs:51891` / `:51793`): draw and hit-test from
+    /// the left edge `num3 + array5` instead of centred (`Main.cs:53153`,
+    /// `:53166`, `:53195-53218`).
     fn left(mut self) -> Self {
         self.left_aligned = true;
         self
@@ -280,7 +280,7 @@ impl Item {
     }
 }
 
-/// `Math.Round(volume * 100f) + "%"` (`Main.cs:51501-51510`): the product is
+/// `Math.Round(volume * 100f) + "%"` (`Main.cs:52887-52896`): the product is
 /// computed in `f32` like the C#, then widened to double for `Math.Round`,
 /// which rounds ties to even — 0.125 prints "12%", not "13%" (Review Focus 2).
 pub fn volume_percent(v: f32) -> String {
@@ -288,7 +288,7 @@ pub fn volume_percent(v: f32) -> String {
     format!("{:.0}%", product.round_ties_even())
 }
 
-/// `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:51588`): the
+/// `Lang.menu[52].Value + ": " + Main.bgScroll` (`Main.cs:52974`): the
 /// menuMode 28 parallax label through the active culture (menu[52] is
 /// "Parallax" / "Параллакс" — `LegacyMenu` in
 /// `Terraria.Localization.Content.ru-RU.Legacy.json:694`; the old literal was
@@ -300,22 +300,22 @@ fn parallax_label(scroll: i32) -> String {
 }
 
 /// `byte b = (byte)((255 + Main.tileColor.R * 2) / 3)` — the backdrop grey
-/// from `Main.cs:49599-49600` (the same fold as `:48253`).
+/// from `Main.cs:49599-49600`.
 fn backdrop_grey(backdrop_r: u8) -> u8 {
     ((255u32 + 2 * backdrop_r as u32) / 3) as u8
 }
 
-/// The volume/parallax label colour (`Main.cs:48253-48254` + `:51515-51525`):
+/// The volume/parallax label colour (`Main.cs:52901-52911`):
 /// `b = (255 + 2 * tileColor.R) / 3` of the backdrop grey, then the draw-site
 /// `R = (255 + b) / 2`; the final
-/// `new Color((byte)num85, (byte)num85, (byte)num85, (byte)num84)` repeats
+/// `new Color((byte)num88, (byte)num88, (byte)num88, (byte)num87)` repeats
 /// `color10.R` for all three channels, so the G/B assignments at
-/// `:51516-51518` are dead stores (the parallax twin: `:51596-51606`).
+/// `:52903-52904` are dead stores (the parallax twin: `:52978-52992`).
 pub fn slider_label_color(backdrop_r: u8) -> [u8; 4] {
-    // `byte b = (byte)((255 + Main.tileColor.R * 2) / 3)` (`Main.cs:48253`).
+    // `byte b = (byte)((255 + Main.tileColor.R * 2) / 3)` (`Main.cs:49599-49600`).
     let b = backdrop_grey(backdrop_r);
-    // `color10.R = (byte)((255 + color10.R) / 2)` (`Main.cs:51515-51516`); the
-    // G/B twins at `:51516-51518` are overwritten before anything is drawn.
+    // `color10.R = (byte)((255 + color10.R) / 2)` (`Main.cs:52902`); the
+    // G/B twins at `:52903-52904` are overwritten before anything is drawn.
     let r = ((255u32 + b as u32) / 2) as u8;
     [r, r, r, 255]
 }
@@ -608,11 +608,11 @@ pub struct Menu {
     item_scale: [f32; MAX_ITEMS],
     /// Screen-space boxes of the last frame, for hit-testing.
     boxes: Vec<[f32; 4]>,
-    /// `Main.getIP` (`Main.cs:1953`): the menuMode 13 input string. The static
+    /// `Main.getIP` (`Main.cs:2133`): the menuMode 13 input string. The static
     /// initializer seeds it from `Main.defaultIP`, which is `""`
     /// (`:67159` / `:66711`).
     pub get_ip: String,
-    /// `Main.getPort` (`Main.cs:1955`): the menuMode 131 input string, seeded
+    /// `Main.getPort` (`Main.cs:2135`): the menuMode 131 input string, seeded
     /// from `Netplay.ListenPort` — `7777` in the static ctor
     /// (`:67160` / `Netplay.cs:863`).
     pub get_port: String,
@@ -624,10 +624,10 @@ pub struct Menu {
     /// (cleared on entry by the password demand, `MessageBuffer.cs:2212`); the
     /// port keeps a separate string (plan Task 6).
     pub join_password: String,
-    /// `Main.textBlinkerCount` (`Main.cs:2287`): frames since the input cursor
+    /// `Main.textBlinkerCount` (`Main.cs:2469`): frames since the input cursor
     /// last toggled. Advanced once per drawn frame on the input screens.
     pub blink_timer: u32,
-    /// `Main.textBlinkerState` (`Main.cs:2289`): `1` draws the `|` cursor and
+    /// `Main.textBlinkerState` (`Main.cs:2471`): `1` draws the `|` cursor and
     /// nudges the row one pixel right (`array5[1] = 1`).
     pub blink_on: bool,
     /// `Main.MenuServerMode & ServerMode.Lobby` (`Main.cs:50071-50153`; the
@@ -705,7 +705,7 @@ pub struct Menu {
     /// the live edit colour of the 25/252 screens. Seeded `Color.White`
     /// (`Main.cs:2617`), i.e. `[255, 255, 255, 255]`.
     pub sel_color: [u8; 4],
-    /// `Main.focusColor` (`Main.cs:2423`): the HSL block's focus id — 1 hue,
+    /// `Main.focusColor` (`Main.cs:2619`): the HSL block's focus id — 1 hue,
     /// 2 sat, 3 lum, 4 alpha, 0 none. The W4-g23 wiring reads the change edge
     /// for the `:51274-51277` tick (`main_sounds_batch3::color_focus_tick`).
     /// The vanilla static is never reset off-screen; the port mirrors that.
@@ -855,7 +855,7 @@ impl Menu {
             color_block_mouse: false,
             hsl_bars: sliders::HslBars { h: -1.0, s: -1.0, l: -1.0, a: -1.0 },
             sel_color: [255, 255, 255, 255], // `Main.cs:2617`: `selColor = Color.White`
-            focus_color: 0, // `Main.focusColor` (`Main.cs:2423`, static default 0)
+            focus_color: 0, // `Main.focusColor` (`Main.cs:2619`, static default 0)
             pending_ticks: Vec::new(),
             set_key: None,
             // Seeded from the persisted table (`Main.LoadSettings`'s `Key*`
@@ -874,7 +874,7 @@ impl Menu {
             credits_opacity: 0.0,
             persist: true,
             time: 0.0,
-            // `Main.cs:2243-2251`: the instance defaults are scale 1.0,
+            // `Main.cs:2425-2433`: the instance defaults are scale 1.0,
             // rotation direction -1, both speeds 1 (no grow-in).
             logo_scale: 1.0,
             logo_dir: 1.0,
@@ -1434,7 +1434,7 @@ impl Menu {
             let row_y = layout.y0 + layout.row * i as f32 + item.y;
             // `origin.Y * array7` keeps the row centred while `menuItemScale` eases.
             // The `array8` rows draw from the left edge `num3 + array5` with origin
-            // `(0, h/2)` instead (`Main.cs:51773`).
+            // `(0, h/2)` instead (`Main.cs:53159`).
             let top = if item.left_aligned {
                 [cx + item.x, row_y + origin[1] * item.scale * (1.0 - self.item_scale[i])]
             } else {
@@ -2503,7 +2503,7 @@ mod tests {
     #[test]
     fn volume_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50362-50380`: `array9 = ["", Lang.menu[65], Lang.menu[5]]`,
+        // `Main.cs:51732-51750`: `array9 = ["", Lang.menu[65], Lang.menu[5]]`,
         // `array4 = [0, 10, 250]`, `array[1] = true`.
         let items = menu(Page::Volume).items();
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
@@ -2513,7 +2513,7 @@ mod tests {
         assert_eq!(ys, [0.0, 10.0, 250.0]);
         assert!(items[1].header, "array[1] = true");
         assert!(!items[0].header && !items[2].header);
-        // Back opens 11 (`Main.cs:50375-50379`).
+        // Back opens 11 (`Main.cs:51744-51749`).
         let mut m = menu(Page::Volume);
         m.activate(2);
         assert_eq!(m.page, Page::Settings);
@@ -2522,7 +2522,7 @@ mod tests {
     #[test]
     fn parallax_screen_matches_the_vanilla_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.cs:50381-50400`: `array9 = ["", Lang.menu[52], Lang.menu[5]]`,
+        // `Main.cs:51751-51770`: `array9 = ["", Lang.menu[52], Lang.menu[5]]`,
         // `array4 = [0, 10, 170]`, `array[1] = true`.
         let items = menu(Page::Parallax).items();
         let labels: Vec<&str> = items.iter().map(|i| i.label.as_str()).collect();
@@ -2531,13 +2531,13 @@ mod tests {
         let ys: Vec<f32> = items.iter().map(|i| i.y).collect();
         assert_eq!(ys, [0.0, 10.0, 170.0]);
         assert!(items[1].header, "array[1] = true");
-        // Back opens 1111 (`Main.cs:50395-50399`).
+        // Back opens 1111 (`Main.cs:51764-51769`).
         let mut m = menu(Page::Parallax);
         m.activate(2);
         assert_eq!(m.page, Page::Video);
     }
 
-    /// F17 — `Main.cs:51588`: the menuMode 28 slider title is
+    /// F17 — `Main.cs:52974`: the menuMode 28 slider title is
     /// `Lang.menu[52].Value + ": " + Main.bgScroll`. The old literal
     /// `"Parallax: N"` stayed English under every culture.
     #[test]
@@ -2557,7 +2557,7 @@ mod tests {
     #[test]
     fn volume_and_parallax_rows_navigate_from_their_parents() {
         // The Settings "Volume" row and the Video "Parallax" row open 26 and 28
-        // (`Main.cs:50375-50379`, `:49996-50002`).
+        // (`Main.cs:51104-51108`, `:51368-51372`).
         let mut m = menu(Page::Settings);
         m.activate(3);
         assert_eq!(m.page, Page::Volume);
@@ -2585,8 +2585,8 @@ mod tests {
         assert_eq!(slider_label_color(255), [255, 255, 255, 255]);
         // b = (255 + 2*85)/3 = 141, r = (255 + 141)/2 = 198; the final
         // `new Color((byte)num85, (byte)num85, (byte)num85, (byte)num84)`
-        // repeats `color10.R` for G and B (`Main.cs:51519-51525`) — the G/B
-        // twins at `:51516-51518` are dead stores.
+        // repeats `color10.R` for G and B (`Main.cs:52905-52911`) — the G/B
+        // twins at `:52903-52904` are dead stores.
         assert_eq!(slider_label_color(85), [198, 198, 198, 255]);
     }
 

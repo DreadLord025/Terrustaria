@@ -1024,6 +1024,37 @@ fn rock_slice_thresholds(gfx_quality: f32) -> (i32, i32) {
     )
 }
 
+/// `Lighting.GlobalBrightness` left after the `DrawBackground` passes:
+/// `Main.cs:54305`/`:54312` writes `1.2 - 0.2*value` (`value` from
+/// `Main.cs:54283-54284`) and `OldDrawBackground` writes its twin
+/// `Main.cs:55864`/`:56632`; `Main.cs:63934` `DoDraw_WallsTilesNPCs` then draws
+/// tiles/walls/entities with it. The default target path's `LightTiles`
+/// (`Main.cs:63850` -> `Lighting.cs:109-116`) resets it to 1.2/1.0 before the
+/// tiles, so only the `drawToScreen` arm (`:63912-63914`) and `DrawCapture`
+/// (`:58537` then `:58540+`) observe the ramp.
+static POST_BG_GLOBAL_BRIGHTNESS: AtomicU32 = AtomicU32::new(0x3f99_999a); // 1.2f32
+
+/// Write the post-background `Lighting.GlobalBrightness` (`Main.cs:54312`).
+pub(crate) fn set_post_bg_global_brightness(b: f32) {
+    POST_BG_GLOBAL_BRIGHTNESS.store(b.to_bits(), Ordering::Relaxed);
+}
+
+/// The `Lighting.GlobalBrightness` the last `DrawBackground` left behind.
+pub(crate) fn post_bg_global_brightness() -> f32 {
+    f32::from_bits(POST_BG_GLOBAL_BRIGHTNESS.load(Ordering::Relaxed))
+}
+
+/// `Main.cs:54283-54284`/`:54305`: `value = clamp((screenPosition.Y -
+/// screenHeight/2 + 200 - rockLayer*16)/300, 0, 1)` and the post-pass
+/// brightness `1.2 - 0.2*value` (the C#'s `(float)((double)(f32 sum) -
+/// rockLayer*16.0) / 300f`).
+fn post_background_brightness(screen_pos_y: f32, screen_height: f32, rock_layer: f64) -> f32 {
+    let half_h = (screen_height as i32 / 2) as f32;
+    let top = (screen_pos_y - half_h + 200.0) as f64 - rock_layer * 16.0;
+    let value = (top as f32 / 300.0).clamp(0.0, 1.0);
+    1.2 - 0.2 * value
+}
+
 /// `Lighting.GlobalBrightness` inside the background pass (`Main.cs:54282` with
 /// `Lighting.cs:109-116`'s per-frame reset to 1.2, or 1.0 while the player is
 /// blinded): `G*(1-num3) + 1*num3`, `num3 = clamp((screenTop - worldSurface*16)/300)`.
@@ -1100,6 +1131,10 @@ pub(crate) fn draw_background(
     // it, so a layer callback that re-renders every 4th frame does not slow
     // the magma animation.
     let frame = current_magma_bg_frame();
+    // `Lighting.LightTiles` (`Main.cs:63850` -> `Lighting.cs:109-116`) reset
+    // the live brightness to 1.2/1.0 right before this pass; the early returns
+    // below (`Main.cs:54261-54270`) leave that value for the frame.
+    set_post_bg_global_brightness(global_brightness);
     // `Main.cs:52800-52805`: full shimmer skips the pass and zeroes the fade.
     if shimmer_alpha == 1.0 {
         ug_back.transition = 0.0;
@@ -1164,8 +1199,8 @@ pub(crate) fn draw_background(
     // `Main.cs:54281-54282`/`:54305`/`:54312`: after the passes C# writes
     // `Lighting.GlobalBrightness = 1.2 - 0.2*value` (`value = clamp((screenPosition.Y
     // - screenHeight/2 + 200 - rockLayer*16)/300, 0, 1)`, `:54283-54284`) for the
-    // rest of the frame (the tiles). NOT ported yet: the port's tile light keeps its
-    // own 1.2/1.0 and only the backdrop folds the ramp here.
+    // rest of the frame; the assignment sits after the magma pass below and
+    // lands in `POST_BG_GLOBAL_BRIGHTNESS`.
     // `Main.cs:54285-54303`: `PickUndergroundBackgroundStyle` + the `ugBackTransition`
     // cross-fade — LIVE since W4-g72 final: the pick reads the World's rolled cave
     // arrays + the frame's SceneMetrics (`bg_style_pick_input`), the latch/decay
@@ -1299,6 +1334,13 @@ pub(crate) fn draw_background(
         show_invisible_walls,
         &old,
     );
+    // `Main.cs:54305`/`:54312`: `Lighting.GlobalBrightness = 1.2 - 0.2*value`
+    // (`value` from `Main.cs:54283-54284`) for the rest of the frame.
+    set_post_bg_global_brightness(post_background_brightness(
+        screen_pos.y,
+        screen.y,
+        world.rock_layer,
+    ));
 }
 
 /// `Main.DrawBackground_SurfaceTransitionBackground` (`Main.cs:53736`): the single
@@ -4358,6 +4400,10 @@ fn old_draw_background(
             }
         }
     }
+    // `Main.cs:55864`/`:56632`: `OldDrawBackground` leaves
+    // `Lighting.GlobalBrightness = 1.2*(1-value) + 1*value` (= `1.2 - 0.2*value`,
+    // the same `value` as `Main.cs:54283-54284`) for the rest of the frame.
+    set_post_bg_global_brightness(1.2 * (1.0 - value) + value);
 }
 
 #[cfg(test)]

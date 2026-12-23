@@ -463,7 +463,7 @@ impl HoverLatch {
     }
 }
 
-/// `GetJoinedSecretSeedString` (`UIWorldCreation.cs:786-815`): the
+/// `GetJoinedSecretSeedString` (`UIWorldCreation.cs:790-819`): the
 /// entered (or parked) texts joined with `|`, wrapped at `maxWidth` by
 /// the font measure, lines dropped past `maxHeight`. Empty list → "-".
 /// `measure` is the caller's font-width fn at scale 1 (the C# divides

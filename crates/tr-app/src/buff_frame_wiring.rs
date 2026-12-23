@@ -238,8 +238,22 @@ pub fn update_buff_frame(
         solid3: inputs.solid3,
     };
 
+    // Crystal Leaf (60) witness walk (`:11738-11748`) needs the slot-ordered
+    // `(active, owner, kind)` view of the 1000-slot pool; snapshot it only
+    // when 60 is on the bar (60 is not MISC_DISPATCHed, so the live path
+    // allocates nothing and the status module owns the real walk).
+    let crystal_pool: Vec<(bool, u8, u16)> = if p.buffs.buff_type.contains(&60) {
+        pool.slots()
+            .iter()
+            .map(|s| (s.active, s.owner, s.kind))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     let misc_ctx = MiscEffectContext {
         owned_projectile_counts: &owned_counts,
+        projectiles: &crystal_pool,
         day_time: inputs.day_time,
         // The misc module's 28 arm is NOT dispatched (the status module owns
         // it), so this flag is read by no dispatched arm — kept faithful to

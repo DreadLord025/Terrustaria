@@ -153,22 +153,22 @@ pub(crate) fn use_buckets(app: &mut App, tx: i32, ty: i32) -> bool {
         super::start_use_timers(app, held);
     }
     // `:46797` — the Simple reach rect with the item's tileBoost
-    // (`TileReachCheckSettings.cs:81-85`, multiplier 1 / limit 20). The
-    // `noBuilding` half (`DD2Event.Ongoing` → `FindArenaHitbox` →
-    // `ShouldBlockBuilding(Center)` → `noBuilding = true; AddBuff(199, 3)`,
-    // `Player.cs:26147-26155`) is unported — the port has no `Player.no_building`
-    // state nor the DD2 arena hitbox (see `editing.rs`'s standing noBuilding
-    // note); it is NOT the frozen/webbed CC gate.
+    // (`TileReachCheckSettings.cs:81-85`, multiplier 1 / limit 20) AND the
+    // `noBuilding` term: the DD2 arena building block (`DD2Event.Ongoing` →
+    // `FindArenaHitbox` → `ShouldBlockBuilding(Center)` → `noBuilding = true;
+    // AddBuff(199, 3)`, `Player.cs:26147-26155`) refuses the bucket exactly
+    // like a miss, BEFORE the icon latch. It is NOT the frozen/webbed CC gate.
     let boost = registry::get(held.kind).map_or(0, |d| d.tile_boost);
     let in_reach = app.player.as_ref().is_some_and(|p| {
-        super::tile_in_reach_rect(
-            p,
-            tx,
-            ty,
-            p.tile_range_x() as i32,
-            p.tile_range_y() as i32,
-            boost,
-        )
+        !p.no_building
+            && super::tile_in_reach_rect(
+                p,
+                tx,
+                ty,
+                p.tile_range_x() as i32,
+                p.tile_range_y() as i32,
+                boost,
+            )
     });
     if !in_reach {
         return true;

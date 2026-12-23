@@ -55407,14 +55407,14 @@ render around:
 
 Deliberate deviations:
 
-* **UNWIRED, code-only.** The `render/tiles.rs::draw_tiles` seam is contested
-  by the in-flight W4-d57/d58/d59/d60 tile-draw siblings, so the pure
-  decision maths lands in `tr-render` first (the W4-d58 `chest_frames`
-  pattern — no `tr-core` dependency, every world/engine input a parameter).
-  The intended call sites are documented in the module header: the vision
-  floors after `GetTileDrawData` and before the `flag` light test
-  (`:897-963`), `light_override` right after (`:969`). No pixel changes until
-  the wiring step.
+* **WIRED (updated).** The `render/tiles.rs::draw_tiles` pass now calls the
+  vision floors (`is_tile_dangerous` / `is_tile_spelunkable` /
+  `is_tile_biome_sightable` + `vision_changer_light` and the dust-gate rolls)
+  after `GetTileDrawData` and before the `flag` light test (`:897-963`), then
+  `light_override` right after (`:969`); `render/vines.rs` consumes the
+  biome-sight predicate + dust gate. The module stays pure decision maths
+  (every world/engine input a parameter); the dust rolls still ride the
+  caller's RNG stream.
 * **The dust rolls ride the caller.** The three `Next(30)/Next(60)/Next(480)`
   gates are returned as `VisionDust` requests (the d60 particles convention)
   — the module never touches RNG. The per-arm roll conditions differ and are
@@ -55454,7 +55454,8 @@ blend, the lily wrap, the breathe truncation) hand-derived and pinned by the
 cargo/rustc/rustfmt/tests/graphify invoked**, the code-only lane rule). The
 frame witnesses pin the chain ORDER (floors → override, `DrawSingleTile`
 :897-969) and the no-buff pass-through for the torch/candle/fall-block
-families (the pre-W4-d56 pixels are unchanged until the wiring lands).
+families (the chain is wired in `render/tiles.rs::draw_tiles` and
+`render/foliage.rs::marker_draw_gate`).
 
 ### Phase 2 — the draw gate + final colour (W4-d56, 2026-11-20)
 
@@ -55473,17 +55474,21 @@ case-326 group) do, and every family rides the gate.
 
 Deliberate deviations (phase 2):
 
-* **UNWIRED, code-only** — same as phase 1: the pure decision maths lands in
-  `tr-render::animated_tiles` (no `tr-core` dependency), the `draw_tiles`
-  seam stays contested by d57/d58/d59/d60. The intended call sites: the gate
-  replaces the dark-cell-merge + `IsVisible` gates (`tiles.rs:786-848`), and
-  `final_light` replaces the actuation-ghost-only `l` (`tiles.rs:610-619`).
+* **WIRED (updated)** — same as phase 1: `render/tiles.rs` consumes
+  `tile_draw_gate` (the dark-cell-merge + `IsVisible` gates),
+  `should_tile_shine` / `shine_color` / `final_light` (replacing the
+  actuation-ghost-only `l`) and `tile_shine2`; `render/foliage.rs`
+  (`marker_draw_gate`) consumes the draw gate.
 * **The dynamic `tileShine2[185]/[186]` rows are per-tile.** The C# writes
-  them inside `GetTileDrawData` (`TileDrawing.cs:5150-5173`) as a GLOBAL
+  them inside `GetTileDrawData` (`TileDrawing.cs:5234-5258`) as a GLOBAL
   last-write-wins flag (the last 185/186 cell drawn sets the flag every
-  other 185/186 cell reads in `ShouldTileShine`/`shine`). The port evaluates
-  the same frame window per tile — identical for the common single-tile
-  case; the cross-tile quirk is recorded here.
+  other 185/186 cell reads in `ShouldTileShine`/`shine`). In `DrawSingleTile`
+  the write (`GetTileDrawData`, `:884`) always precedes the read
+  (`GetFinalLight`, `:1028`) for the same tile, so the port's per-tile frame
+  window is identical for every drawn cell (the sliced-block / minecart-track
+  `GetFinalLight` callers never read the 185/186 rows); only a cross-tile
+  stale global read could differ, and that quirk is recorded here. Pinned by
+  `shine2_static_census_and_dynamic_windows`.
 * **`Main.shine`'s double arms.** The `B` multiplies marked `(double)` in
   the C# (`1.1`/`1.2`/`1.15` literals, `:21568/:21573/:21592/:21597/:21602`)
   run in f64; the rest are f32 with the product rounded to nearest before

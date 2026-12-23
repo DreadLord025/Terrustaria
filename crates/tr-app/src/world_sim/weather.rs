@@ -1058,13 +1058,14 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 if !world.day_time || post > 48600.0 {
                     let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
                     let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+                    let minion_uid = app.minion_target_uid();
                     unspawn_travel_npc_with_players(
                         &mut app.npcs,
                         app.player.as_ref(),
                         &app.remote_players,
                         &mut app.chat,
                     );
-                    app.remap_npc_latches(talk_uid, shop_uid);
+                    app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
                 }
             } else if !world.is_fast_forwarding()
                 && world.day_time
@@ -1114,12 +1115,13 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         if not_client && (!world.day_time || post > 48600.0) {
             let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
             let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
+            let minion_uid = app.minion_target_uid();
             crate::town_spawn::unspawn_homeless_npc(
                 &mut app.npcs,
                 app.player.as_ref(),
                 &mut app.chat,
             );
-            app.remap_npc_latches(talk_uid, shop_uid);
+            app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
         } else if not_client
             && world.day_time
             && post < 27000.0

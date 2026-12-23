@@ -1055,7 +1055,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         } else {
             shot.kind
         };
-        // `WorldGen.cs:51204-51207`: `BunnyCannonCanFire` refuses only the
+        // `WorldGen.cs:51204-51211`: `BunnyCannonCanFire` refuses only the
         // spawn — the cooldowns were already assigned in the engine.
         if kind == crate::projectile::CANNON_BUNNY && !bunny_cannon_can_fire(app) {
             continue;
@@ -2112,7 +2112,7 @@ mod tests {
             pl.y = 32.0;
             a.player = Some(pl);
         };
-        assert!(probe(&mut app, 4, 2), "the player is past the 2x2's right edge - free");
+        assert!(probe(&mut app, 4, 2), "the 2x2 at x=64 is past the player box's right edge - free");
         // Touching edges are free (XNA `Rectangle.Intersects`): the player
         // at x=48 spans [48,68] and only touches cell (2,3)'s right edge 48.
         let mut app2 = rig();
@@ -3067,7 +3067,7 @@ mod tests {
             "both requests are blocked, but the shared tail still emits the (0,0) artifact"
         );
         // `Projectile.NewProjectile` centres the box on the passed point
-        // (`Projectile.cs:10876-10877`: `position = X - width*0.5`), so the
+        // (`Projectile.cs:10943-10944`: `position = X - width*0.5`), so the
         // untouched (0,0) request lands the 14x14 ball's top-left at (-7,-7).
         let (half_w, half_h) = crate::projectile::proj_data(crate::projectile::TRAP_SPIKY_BALL)
             .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
@@ -3113,7 +3113,7 @@ mod tests {
     /// friendly-true default off (`Projectile.cs:2775-2785` sets neither
     /// flag; the jet's damage rides its 188 children). frameX 18 → +1 X:
     /// the jet CENTRE is `(10*16+8+10, 20*16+8)` = (178, 328); the 6x6 box
-    /// lands at (175, 325) (`Projectile.cs:10876-10877`) with velocity (5, 0),
+    /// lands at (175, 325) (`Projectile.cs:10943-10944`) with velocity (5, 0),
     /// damage 40, knockback 2. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_g43_the_flame_trap_spawns_the_jet_friendly_false() {
@@ -3127,7 +3127,7 @@ mod tests {
             .expect("the 187 jet spawns (the style-2 trap fires)");
         // `Wiring.cs:1778`: `vector3 = (i*16+8+10*num111, j*16+8)`, the
         // frameX-18 arm → center (178, 328); `Projectile.NewProjectile`
-        // subtracts the 6x6 half-box (`Projectile.cs:10876-10877`) → (175, 325).
+        // subtracts the 6x6 half-box (`Projectile.cs:10943-10944`) → (175, 325).
         assert_eq!(jet.pos, Vec2::new(175.0, 325.0), "the centred +10 px X offset");
         assert_eq!(jet.vel, Vec2::new(5.0, 0.0), "the flame speed 5");
         assert_eq!(jet.damage, 40);
@@ -3191,9 +3191,9 @@ mod tests {
 
     #[test]
     fn dw_4_2_the_bunny_gate_blocks_only_the_spawn() {
-        // `WorldGen.cs:51204-51207`: `BunnyCannonCanFire` refuses only the
+        // `WorldGen.cs:51204-51211`: `BunnyCannonCanFire` refuses only the
         // spawn. H2-9 gave the ExplosiveBunny 281 its `SetDefaults` row, so
-        // the wired cannon's shot now lands instead of dropping.
+        // with a clear pool the wired cannon's shot now lands instead of dropping.
         let mut app = app_with(209, 72 + 18, 54); // the bunny cannon's firing cell
         trip_and_tick(&mut app);
         let bunnies = app
@@ -3203,6 +3203,35 @@ mod tests {
             .filter(|p| p.active && p.kind == 281)
             .count();
         assert_eq!(bunnies, 1, "the ported 281 family lands the cannon shot");
+    }
+
+    #[test]
+    fn dw_4_2_the_bunny_gate_refuses_at_four_live_bunnies() {
+        // `WorldGen.cs:51204-51211` gate + `WorldGen.cs:51229-51270`
+        // `BunnyCannonCanFire`: four live type-281 bunnies refuse the spawn
+        // (the cooldowns were already assigned in the engine).
+        let mut app = app_with(209, 72 + 18, 54); // the bunny cannon's firing cell
+        for k in 0..4 {
+            app.projectiles
+                .spawn_with_data(
+                    crate::projectile::CANNON_BUNNY,
+                    400.0 + k as f32,
+                    400.0,
+                    0.0,
+                    0.0,
+                    0,
+                    2.0,
+                )
+                .expect("a free slot");
+        }
+        trip_and_tick(&mut app);
+        let bunnies = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active && p.kind == 281)
+            .count();
+        assert_eq!(bunnies, 4, "the four live bunnies refuse the fifth spawn");
     }
 
     #[test]

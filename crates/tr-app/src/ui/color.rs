@@ -1,57 +1,57 @@
 //! The cyan-theme colour maths behind the modern crafting UI: a faithful port of
-//! `Main.rgbToHsl` / `Main.hslToRgb` / `Main.hue2rgb` (`Main.cs:47885-47980`) and
-//! `Utils.ShiftHue` / `Utils.ShiftBlueToCyanTheme` (`Utils.cs:412-426`).
+//! `Main.rgbToHsl` / `Main.hslToRgb` / `Main.hue2rgb` (`Main.cs:49226-49318`) and
+//! `Utils.ShiftHue` / `Utils.ShiftBlueToCyanTheme` (`Utils.cs:415-429`).
 //!
 //! The original mixes `float` (`rgbToHsl`) with `double` (`hslToRgb` / `hue2rgb`),
 //! uses `Math.Round` (**banker's rounding**, ties-to-even) for the output bytes and
 //! XNA `Color * float` **truncation** for the multipliers. Both are ported exactly:
 //! a rounding slip shifts every themed colour by one byte.
 
-/// `Main.rgbToHsl` (`Main.cs:47944-47980`): `(hue, saturation, lightness)`, all 0..1.
+/// `Main.rgbToHsl` (`Main.cs:49280-49318`): `(hue, saturation, lightness)`, all 0..1.
 ///
 /// The original computes in `float`; the arithmetic is kept in `f32` here and only
 /// widened to `f64` on return (the `hslToRgb` signature's type).
 pub fn rgb_to_hsl(rgb: [u8; 4]) -> (f64, f64, f64) {
-    // `float num = (int)newColor.R; num /= 255f;` (`Main.cs:47946-47951`).
+    // `float num = (int)newColor.R; num /= 255f;` (`Main.cs:49282-49287`).
     let mut num = rgb[0] as f32;
     let mut num2 = rgb[1] as f32;
     let mut num3 = rgb[2] as f32;
     num /= 255.0;
     num2 /= 255.0;
     num3 /= 255.0;
-    // `num4 = Math.Max(Math.Max(num, num2), num3)` (`:47952`).
+    // `num4 = Math.Max(Math.Max(num, num2), num3)` (`:49288-49289`).
     let num4 = num.max(num2).max(num3);
-    // `num5 = Math.Min(Math.Min(num, num2), num3)` (`:47953`).
+    // `num5 = Math.Min(Math.Min(num, num2), num3)` (`:49290-49291`).
     let num5 = num.min(num2).min(num3);
     let mut num6 = 0.0f32; // hue
-    let num7 = (num4 + num5) / 2.0; // lightness (`:47955`)
+    let num7 = (num4 + num5) / 2.0; // lightness (`:49293`)
     let y; // saturation
     if num4 == num5 {
-        // `num6 = (y = 0f);` (`Main.cs:47959`).
+        // `num6 = (y = 0f);` (`Main.cs:49297`).
         num6 = 0.0;
         y = 0.0;
     } else {
         let num8 = num4 - num5;
         y = if num7 > 0.5 {
-            num8 / (2.0 - num4 - num5) // `:47964`
+            num8 / (2.0 - num4 - num5) // `:49302`
         } else {
             num8 / (num4 + num5)
         };
         if num4 == num {
-            num6 = (num2 - num3) / num8 + if num2 < num3 { 6.0 } else { 0.0 }; // `:47967`
+            num6 = (num2 - num3) / num8 + if num2 < num3 { 6.0 } else { 0.0 }; // `:49305`
         }
         if num4 == num2 {
-            num6 = (num3 - num) / num8 + 2.0; // `:47971`
+            num6 = (num3 - num) / num8 + 2.0; // `:49309`
         }
         if num4 == num3 {
-            num6 = (num - num2) / num8 + 4.0; // `:47975`
+            num6 = (num - num2) / num8 + 4.0; // `:49313`
         }
-        num6 /= 6.0; // `:47977`
+        num6 /= 6.0; // `:49315`
     }
     (num6 as f64, y as f64, num7 as f64)
 }
 
-/// `Main.hue2rgb` (`Main.cs:47919-47942`), in `double` as the original does.
+/// `Main.hue2rgb` (`Main.cs:49255-49278`), in `double` as the original does.
 pub fn hue2rgb(c: f64, t1: f64, t2: f64) -> f64 {
     let mut c = c;
     if c < 0.0 {
@@ -61,24 +61,24 @@ pub fn hue2rgb(c: f64, t1: f64, t2: f64) -> f64 {
         c -= 1.0;
     }
     if 6.0 * c < 1.0 {
-        return t1 + (t2 - t1) * 6.0 * c; // `:47931`
+        return t1 + (t2 - t1) * 6.0 * c; // `:49267`
     }
     if 2.0 * c < 1.0 {
-        return t2; // `:47935`
+        return t2; // `:49271`
     }
     if 3.0 * c < 2.0 {
-        return t1 + (t2 - t1) * (2.0 / 3.0 - c) * 6.0; // `:47939`
+        return t1 + (t2 - t1) * (2.0 / 3.0 - c) * 6.0; // `:49275`
     }
     t1
 }
 
-/// `Main.hslToRgb` (`Main.cs:47890-47917`) + `Main.hue2rgb` (`:47919-47942`).
+/// `Main.hslToRgb` (`Main.cs:49226-49253`) + `Main.hue2rgb` (`:49255-49278`).
 ///
 /// `Math.Round` returns a `double` and is **banker's rounding**, so the output bytes
 /// use `f64::round_ties_even`. The `Saturation == 0f` test is on the `float` the
 /// original receives, so the parameters are narrowed to `f32` for it and for the
 /// `Luminosity + Saturation - Luminosity * Saturation` sub-expression, which the C#
-/// casts to `double` **after** evaluating in `float` (`:47904`).
+/// casts to `double` **after** evaluating in `float` (`:49240`).
 ///
 /// The `(byte)` casts wrap modulo 256 (ECMA-335 `conv.u1`) rather than saturate, so
 /// they go through an `i64` first (e.g. `(byte)(-20.0) == 236`).
@@ -87,48 +87,48 @@ pub fn hsl_to_rgb(h: f64, s: f64, l: f64, a: u8) -> [u8; 4] {
     let sat = s as f32;
     let lum = l as f32;
     if sat == 0.0 {
-        // `r = (byte)Math.Round((double)Luminosity * 255.0);` (`Main.cs:47897-47899`).
+        // `r = (byte)Math.Round((double)Luminosity * 255.0);` (`Main.cs:49233-49235`).
         let v = (lum as f64 * 255.0).round_ties_even() as i64 as u8;
         return [v, v, v, a];
     }
-    let num = hue as f64; // `double num = Hue;` (`:47903`)
+    let num = hue as f64; // `double num = Hue;` (`:49239`)
     let num2 = if !(lum < 0.5) {
-        // `(double)(Luminosity + Saturation - Luminosity * Saturation)` (`:47904`):
+        // `(double)(Luminosity + Saturation - Luminosity * Saturation)` (`:49240`):
         // float arithmetic widened to double.
         (lum + sat - lum * sat) as f64
     } else {
-        // `(double)Luminosity * (1.0 + (double)Saturation)` (`:47904`).
+        // `(double)Luminosity * (1.0 + (double)Saturation)` (`:49240`).
         lum as f64 * (1.0 + sat as f64)
     };
-    let t = 2.0 * lum as f64 - num2; // `:47905`
-    let c = num + 1.0 / 3.0; // `:47906`
-    let c2 = num; // `:47907`
-    let c3 = num - 1.0 / 3.0; // `:47908`
-    let r = (hue2rgb(c, t, num2) * 255.0).round_ties_even() as i64 as u8; // `:47912`
-    let g = (hue2rgb(c2, t, num2) * 255.0).round_ties_even() as i64 as u8; // `:47913`
-    let b = (hue2rgb(c3, t, num2) * 255.0).round_ties_even() as i64 as u8; // `:47914`
+    let t = 2.0 * lum as f64 - num2; // `:49241`
+    let c = num + 1.0 / 3.0; // `:49242`
+    let c2 = num; // `:49243`
+    let c3 = num - 1.0 / 3.0; // `:49244`
+    let r = (hue2rgb(c, t, num2) * 255.0).round_ties_even() as i64 as u8; // `:49248`
+    let g = (hue2rgb(c2, t, num2) * 255.0).round_ties_even() as i64 as u8; // `:49249`
+    let b = (hue2rgb(c3, t, num2) * 255.0).round_ties_even() as i64 as u8; // `:49250`
     [r, g, b, a]
 }
 
-/// `Utils.ShiftHue` (`Utils.cs:412-421`).
+/// `Utils.ShiftHue` (`Utils.cs:415-424`).
 ///
 /// `hueShift` is wrapped into `[0, 1)`, `luminanceShift` is clamped to `[0, 1]`, and
-/// `saturationBoost` is passed to `hslToRgb` **unclamped** (`Utils.cs:420`).
+/// `saturationBoost` is passed to `hslToRgb` **unclamped** (`Utils.cs:423`).
 pub fn shift_hue(rgb: [u8; 4], hue_shift: f32, lum_shift: f32, sat_boost: f32) -> [u8; 4] {
     let (h, s, l) = rgb_to_hsl(rgb);
-    // `float num = (vector.X + hueShift) % 1f; if (num < 0f) num++;` (`:415-419`).
+    // `float num = (vector.X + hueShift) % 1f; if (num < 0f) num++;` (`:418-422`).
     let mut num = (h as f32 + hue_shift) % 1.0;
     if num < 0.0 {
         num += 1.0;
     }
     // `Main.hslToRgb(num, vector.Y + saturationBoost, Utils.Clamp(vector.Z +
-    // luminanceShift, 0f, 1f), color.A)` (`:420`). Saturation is intentionally not
+    // luminanceShift, 0f, 1f), color.A)` (`:423`). Saturation is intentionally not
     // clamped; luminance uses `Utils.Clamp` (max then min, `Utils.cs:223-234`).
     let lum = (l as f32 + lum_shift).clamp(0.0, 1.0);
     hsl_to_rgb(num as f64, (s as f32 + sat_boost) as f64, lum as f64, rgb[3])
 }
 
-/// `Utils.ShiftBlueToCyanTheme` (`Utils.cs:423-426`) = `ShiftHue(c, -0.04, 0.04, 0.2)`.
+/// `Utils.ShiftBlueToCyanTheme` (`Utils.cs:426-429`) = `ShiftHue(c, -0.04, 0.04, 0.2)`.
 pub fn shift_blue_to_cyan(rgb: [u8; 4]) -> [u8; 4] {
     shift_hue(rgb, -0.04, 0.04, 0.2)
 }
@@ -155,10 +155,10 @@ pub fn lerp(a: [u8; 4], b: [u8; 4], amount: f32) -> [u8; 4] {
     [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2]), f(a[3], b[3])]
 }
 
-/// `Utils.MultiplyRGBA` (`Utils.cs:1995-1998`): per-channel
+/// `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`): per-channel
 /// `(byte)((float)(a * b) / 255f)` — the product computed as int, divided in
 /// float, truncated to the byte. Alpha rides along (unlike `MultiplyRGB`,
-/// `:1990-1993`, which drops it to the `Color(byte,byte,byte)` ctor's 255).
+/// `:2103-2106`, which drops it to the `Color(byte,byte,byte)` ctor's 255).
 pub fn multiply_rgba(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
     let f = |x: u8, y: u8| ((x as i32 * y as i32) as f32 / 255.0) as i64 as u8;
     [f(a[0], b[0]), f(a[1], b[1]), f(a[2], b[2]), f(a[3], b[3])]
@@ -178,8 +178,8 @@ pub fn tint(rgb: [u8; 4]) -> [f32; 4] {
 mod tests {
     use super::*;
 
-    // Expected values derived independently from `Utils.cs:412-426` /
-    // `Main.cs:47890-47980` (float32 `rgbToHsl`, double `hslToRgb`, `Math.Round` =
+    // Expected values derived independently from `Utils.cs:415-429` /
+    // `Main.cs:49226-49318` (float32 `rgbToHsl`, double `hslToRgb`, `Math.Round` =
     // ties-to-even, XNA `Color * float` truncation) -- never from this code.
 
     #[test]
@@ -195,24 +195,24 @@ mod tests {
     #[test]
     fn themed_colours_match_the_source_table() {
         // Panel background: `ShiftBlueToCyanTheme((63,82,151)*0.7f) * 0.8f`
-        // (`NewCraftingUI.cs:326,328`).
+        // (`NewCraftingUI.cs:328-331`).
         assert_eq!(
             mul(shift_blue_to_cyan(mul([63, 82, 151, 255], 0.7)), 0.8),
             [26, 64, 108, 142]
         );
-        // Panel border: `ShiftBlueToCyanTheme(Color.Black) * 0.8f` (`:327,329`).
+        // Panel border: `ShiftBlueToCyanTheme(Color.Black) * 0.8f` (`:329-331`).
         assert_eq!(
             mul(shift_blue_to_cyan([0, 0, 0, 255]), 0.8),
             [9, 6, 7, 204]
         );
         // Craft-slot tint: `ShiftBlueToCyanTheme((16,36,56,180)*0.9f)`
-        // (`ItemSlot.cs:2270-2271`, `:2299-2300`).
+        // (`ItemSlot.cs:2280-2282`, `:2279-2284`).
         assert_eq!(
             shift_blue_to_cyan(mul([16, 36, 56, 180], 0.9)),
             [10, 58, 74, 162]
         );
         // Separator: `ShiftBlueToCyanTheme((89,116,213,255)*0.9f)`
-        // (`NewCraftingUI.cs:361`).
+        // (`NewCraftingUI.cs:365-367`).
         assert_eq!(
             shift_blue_to_cyan(mul([89, 116, 213, 255], 0.9)),
             [73, 139, 218, 229]
@@ -223,7 +223,7 @@ mod tests {
 
     #[test]
     fn grey_round_trip_uses_the_zero_saturation_branch() {
-        // `Main.cs:47895-47900`: `Saturation == 0f` returns `Luminosity*255` rounded
+        // `Main.cs:49231-49236`: `Saturation == 0f` returns `Luminosity*255` rounded
         // on every channel.
         let (h, s, l) = rgb_to_hsl([128, 128, 128, 255]);
         assert_eq!(h, 0.0);
@@ -247,7 +247,7 @@ mod tests {
 
     #[test]
     fn shift_hue_keeps_saturation_unclamped_and_wraps_channels() {
-        // `Utils.cs:420` feeds `hslToRgb` `vector.Y + saturationBoost` with no clamp.
+        // `Utils.cs:423` feeds `hslToRgb` `vector.Y + saturationBoost` with no clamp.
         // For (204,102,0) the source saturation is exactly 1.0, so the boost makes it
         // 1.2. Derived from the C# `hslToRgb` by hand: `num2 = 0.4*(1+1.2) = 0.88`,
         // `t = -0.08`; red reads the `2c < 1` branch -> `t2*255 = 224.4 -> 224`, and
@@ -271,7 +271,7 @@ mod tests {
         ]);
     }
 
-    /// `Utils.MultiplyRGBA` (`Utils.cs:1995-1998`): the keybinding rows' rest
+    /// `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`): the keybinding rows' rest
     /// tint `(63,65,151,255).MultiplyRGBA((180,180,180,255))` —
     /// `63*180/255 = 44.47 -> 44`, `65*180/255 = 45.88 -> 45`,
     /// `151*180/255 = 106.58 -> 106`, alpha `255*255/255 = 255`.

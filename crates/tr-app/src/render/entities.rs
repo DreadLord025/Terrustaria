@@ -10159,10 +10159,10 @@ pub(crate) fn draw_npcs(
                 boss_draw(leech_sheet(assets, n.kind), 1, n, w, h)
             }
             // The frost trio: the 4/5/7-frame strips over the 26x40 frames.
-            NpcKind::SnowmanGangsta | NpcKind::SnowBalla | NpcKind::MysterySnowman => {
+            NpcKind::SnowmanGangsta | NpcKind::MisterStabby | NpcKind::SnowBalla => {
                 let (tex, frames) = match n.kind {
                     NpcKind::SnowmanGangsta => (assets.snowman_gangsta.as_ref(), 4.0),
-                    NpcKind::SnowBalla => (assets.snow_balla.as_ref(), 5.0),
+                    NpcKind::MisterStabby => (assets.snow_balla.as_ref(), 5.0),
                     _ => (assets.mystery_snowman.as_ref(), 7.0),
                 };
                 (

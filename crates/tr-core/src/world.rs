@@ -11,7 +11,7 @@ pub struct World {
     pub name: String,
     /// Sparse per-tile extras for the rare paint/coating states that do not fit
     /// the packed 12-byte `Tile` (`WorldGen.paintWall`/`paintCoatWall`,
-    /// `WorldGen.cs:44189-44253`): wall paint (5 bits),
+    /// `WorldGen.cs:44548`/`:44620`/`:44668`): wall paint (5 bits),
     /// `invisibleBlock`/`invisibleWall`/`fullbrightWall` (one bit each) —
     /// `C# Tile.bTileHeader&0x1F` (wall color) and the `bTileHeader3`/
     /// `sTileHeader` coating bits. Keyed by `index(x, y)`; absent = zero.
@@ -23,10 +23,10 @@ pub struct World {
     /// — and the packed 12-byte `Tile` carries no header). Written by the
     /// wire-placing items, read by the wiring engine (`crate::wiring`).
     pub wires: crate::wiring::WireState,
-    /// `TileEntity.ByID`/`ByPosition` (`TileEntity.cs:15-16`) — the placed
+    /// `TileEntity.ByID`/`ByPosition` (`TileEntity.cs:21-23`) — the placed
     /// tile entities and their position book (`crate::tile_entities`).
     pub tile_entities: crate::tile_entities::TileEntities,
-    /// `Main.sign[0..31999]` (`Sign.cs:8`, `SaveSigns:1678`): the placed signs.
+    /// `Main.sign[0..31999]` (`Sign.cs:5`, `SaveSigns:1678`): the placed signs.
     /// The store holds exactly the non-null signs in slot order, which is the
     /// whole observable state of the C# array — `LoadSigns` defines every slot,
     /// so the null slots carry nothing. The section's fix-up halves live in
@@ -114,7 +114,7 @@ pub struct World {
     /// Runtime-only (not persisted); empty = no cell is pending a check.
     pub checking_liquid: Vec<u32>,
     /// The `Liquid.tilesIgnoreWater(ignoreSolids: true)` window
-    /// (`Liquid.cs:69-73` -> `WorldGen.SetBoulderSolidity` `:11009-11019`,
+    /// (`Liquid.cs:69-73` -> `WorldGen.SetBoulderSolidity` `:11035-11046`,
     /// `Main.tileSolid[546]`): while set, the grate 546 and the nine boulder
     /// kinds read as non-solid in the worldgen `SolidTile` predicates — the
     /// ShimmerCleanUp Shimmerator window (`WorldGen.cs:35162`/`:35205`) whose
@@ -177,16 +177,19 @@ pub struct World {
     pub extra_spawn_points: Vec<(i16, i16)>,
     /// Spawn point from the save header (tile coordinates).
     pub spawn_x: i32,
-    /// `Main.dungeonX`/`Main.dungeonY` (`Main.cs:1115-1117`) — the dungeon
+    /// `Main.dungeonX`/`Main.dungeonY` (`Main.cs:1214-1216`) — the dungeon
     /// entrance anchor. Written by the dungeon step (the `plan_spans`
     /// `dungeon_x` + its surface row) and read from the `.wld` header; the
     /// Plantera bulb event's jungle-half rectangle keys on it
-    /// (`WorldGen.cs:74129`, W4-c31 jungle residuals). 0 = unset here, while
-    /// the C# reset sentinel is -1 (`WorldGen.cs:3182-3183`) — readers must
-    /// test `> 0`, not `>= 0` (`growth.rs:638`; the `world_sim/npcs.rs` Old
-    /// Man arm tests `> 0` too, a01-s64-4).
+    /// (`WorldGen.cs:74129`, W4-c31 jungle residuals). The C# `WorldGen.Reset`
+    /// writes 0 (`WorldGen.cs:6995-6996`); -1 is only the noDungeon/Skyblock
+    /// sentinel (`WorldGen.cs:3182-3183`); discovery tests `< 0`
+    /// (`WorldGen.cs:73277`) and the Old Man spawn tests `>= 0`
+    /// (`Main.cs:67619`; the port's `world_sim/npcs.rs` arm matches). A
+    /// never-generated port world starts 0: `growth.rs`'s recovery probe
+    /// treats `<= 0` as unknown, the documented port deviation.
     pub dungeon_x: i32,
-    /// `Main.dungeonY` (`Main.cs:1117`) — the dungeon anchor row (the same
+    /// `Main.dungeonY` (`Main.cs:1216`) — the dungeon anchor row (the same
     /// reset/discovery sites as [`Self::dungeon_x`]).
     pub dungeon_y: i32,
     /// `Main.worldSurface`: below this row the sun does not reach the surface.
@@ -227,7 +230,7 @@ pub struct World {
     pub time: f64,
     /// `Main.dayTime`: whether the saved world is in daylight.
     pub day_time: bool,
-    /// `Main.sunModY` (`Main.cs:2395` region): the sun vertical offset,
+    /// `Main.sunModY` (`Main.cs:1284`): the sun vertical offset,
     /// written by the client `18 SetTime` reader (`MessageBuffer.cs:1347`;
     /// a14-g19-7) and read by `DrawSunAndMoon` (`Main.cs:64659`, hit rect
     /// `:64696`); decays *0.999 per draw (`:64698`). `gameMenu && netMode
@@ -244,60 +247,62 @@ pub struct World {
     /// (`WorldFile.cs:2100`/`:1293`), so the field is `i32` (not `u8`) and any
     /// stored int round-trips unchanged (audit c29790-c29797).
     pub moon_phase: i32,
-    /// `Main.sundialCooldown` (`Main.cs:2161`): ticks down once per dawn until
+    /// `Main.sundialCooldown` (`Main.cs:2343`): ticks down once per dawn until
     /// the sundial may fast-forward again (0..=8). Saved in TRWLD v4.
     pub sundial_cooldown: u8,
-    /// `Main.moondialCooldown` (`Main.cs:2165`): ticks down once per dusk
+    /// `Main.moondialCooldown` (`Main.cs:2347`): ticks down once per dusk
     /// (0..=8). Saved in TRWLD v4.
     pub moondial_cooldown: u8,
-    /// `Main.fastForwardTimeToDawn` (`Main.cs:2159`): the sundial's fast-forward
-    /// request, consumed by the next dawn transition. Runtime-only, not saved
-    /// (the C# has written it to `.wld` since v264, but it is transient).
+    /// `Main.fastForwardTimeToDawn` (`Main.cs:2341`): the sundial's fast-forward
+    /// request, consumed by the next dawn transition. Persisted in the `.wld`
+    /// world-flags block (`WorldFile.cs:1359` write / `:2234` read, since
+    /// v264) and in the TRWLD world-flags block (`save.rs`).
     pub fast_forward_to_dawn: bool,
-    /// `Main.fastForwardTimeToDusk` (`Main.cs:2163`): the moondial's
-    /// fast-forward request, consumed by the next dusk transition. Runtime-only.
+    /// `Main.fastForwardTimeToDusk` (`Main.cs:2345`): the moondial's
+    /// fast-forward request, consumed by the next dusk transition. Persisted
+    /// like the dawn flag (`WorldFile.cs:1433` write / `:2480` read).
     pub fast_forward_to_dusk: bool,
-    /// `Main.hellBackStyle` (0..2): picks the animated magma sheet `Background_125..127`
-    /// and the hell floor row `Background_185..187` (`Main.cs:54000-54008`).
-    /// Rolled by `WorldGen.RandomizeCaveBackgrounds` (`WorldGen.cs:8247`) at
-    /// generation (`:11339`, the `Next(3)` folded into the wired cave block)
-    /// and once at process boot (`Main.cs:6603`, `Initialize_AlmostEverything`
-    /// — BEFORE any world load, so the load's `WorldFile.cs:2067` read
+    /// `Main.hellBackStyle` (`Main.cs:682`, 0..2): picks the animated magma sheet `Background_125..127`
+    /// and the hell floor row `Background_185..187` (`Main.cs:55313`/`:55470`).
+    /// Rolled by `WorldGen.RandomizeCaveBackgrounds` (`WorldGen.cs:8194`) at
+    /// generation (`:11366`, the `Next(3)` folded into the wired cave block)
+    /// and once at process boot (`Main.cs:6888`, `Initialize_AlmostEverything`
+    /// — BEFORE any world load, so the load's `WorldFile.cs:2093` read
     /// overwrites the boot roll, not vice versa; research/64 §2 corrected).
-    /// The `.wld` DOES persist it (`WorldFile.cs:1269` write / `:2067` read —
+    /// The `.wld` DOES persist it (`WorldFile.cs:1286` write / `:2093` read —
     /// the old "not part of the format" note here was wrong); loaded worlds
-    /// keep the stored value. C# keeps the full `Int32` (`:2093`/`:1286`), so
+    /// keep the stored value. C# keeps the full `Int32`, so
     /// the field is `i32` (audit c29790-c29797).
     pub hell_back_style: i32,
-    /// `Main.caveBackX[0..4]` (`Main.cs:595`, `new int[4]` `Main.cs:66696`): the
+    /// `Main.caveBackX[0..4]` (`Main.cs:676`): the
     /// tile-x dividers between the four cave background bands, rolled by
-    /// `RandomizeCaveBackgrounds` (`WorldGen.cs:8192-8249`) and consumed by g72's
+    /// `RandomizeCaveBackgrounds` (`WorldGen.cs:8139-8196`) and consumed by g72's
     /// cave-style machine (`render/bg_styles.rs::BgStylePickInput`). Only
-    /// `[0..3]` are rolled/persisted (`WorldFile.cs:1260-1262`) or sent
+    /// `[0..3]` are rolled/persisted (`WorldFile.cs:1277-1279`) or sent
     /// (`NetMessage.cs:258-278`); `[3]` keeps its C# initial 0 forever. The
     /// FINAL keep-one (research/92 §2.1-FINAL) adopts g72's `[i32; 4]` shape.
     pub cave_back_x: [i32; 4],
-    /// `Main.caveBackStyle[0..4]` (`Main.cs:597`): the four pairwise-distinct cave
-    /// band styles (`Next(8)` + rejection loops, `WorldGen.cs:8200-8244`). Persisted
-    /// (`WorldFile.cs:1263-1266`).
+    /// `Main.caveBackStyle[0..4]` (`Main.cs:678`): the four pairwise-distinct cave
+    /// band styles (`Next(8)` + rejection loops, `WorldGen.cs:8147-8191`). Persisted
+    /// (`WorldFile.cs:1280-1283`).
     pub cave_back_style: [i32; 4],
-    /// `Main.iceBackStyle` (`Main.cs:599`, `Next(4)` `WorldGen.cs:8246`) and
-    /// `Main.jungleBackStyle` (`Main.cs:603`, `Next(2)` `:8248`): the ice/jungle
-    /// cavern back styles. Persisted (`WorldFile.cs:1267-1268`), full `Int32`
-    /// in the C# (`:2091-2092`/`:1284-1285`).
+    /// `Main.iceBackStyle` (`Main.cs:680`, `Next(4)` `WorldGen.cs:8193`) and
+    /// `Main.jungleBackStyle` (`Main.cs:684`, `Next(2)` `:8195`): the ice/jungle
+    /// cavern back styles. Persisted (`WorldFile.cs:1284-1285`), full `Int32`
+    /// in the C# (read `:2091-2092`).
     pub ice_back_style: i32,
     pub jungle_back_style: i32,
-    /// `Main.treeX[0..3]` (`Main.cs:591`): the tile-x dividers between the four
-    /// forest sets, rolled by `RandomizeTreeStyle` (`WorldGen.cs:8117-8190`) and
+    /// `Main.treeX[0..3]` (`Main.cs:672`): the tile-x dividers between the four
+    /// forest sets, rolled by `RandomizeTreeStyle` (`WorldGen.cs:8064-8137`) and
     /// consumed by `GetPreferredBGStyleForPlayer` (`Main.cs:64247-64254`) and the
     /// tree-top area pick (`TreeTopsInfo.cs:141`). The vanilla reset pins all three
-    /// to `maxTilesX` (`WorldGen.cs:7125-7127`); the port keeps the reset values in
-    /// `World::new` and rolls them in the wired tail. Persisted (`WorldFile.cs:1253-1255`).
+    /// to `maxTilesX` (`WorldGen.cs:7073-7075`); the port keeps the reset values in
+    /// `World::new` and rolls them in the wired tail. Persisted (`WorldFile.cs:1270-1272`).
     pub tree_x: [i32; 3],
-    /// `Main.treeStyle[0..4]` (`Main.cs:593`): the four tree-top variations
-    /// (`Next(6)` + rejection + the 0→4 promotion, `WorldGen.cs:8122-8189`), copied
+    /// `Main.treeStyle[0..4]` (`Main.cs:674`): the four tree-top variations
+    /// (`Next(6)` + rejection + the 0→4 promotion, `WorldGen.cs:8069-8136`), copied
     /// into `TreeTops._variations[0..4]` (`TreeTopsInfo.cs:224-227`). Persisted
-    /// (`WorldFile.cs:1256-1259`). Distinct from `forest_bg_styles` (the treeBG1..4
+    /// (`WorldFile.cs:1273-1276`). Distinct from `forest_bg_styles` (the treeBG1..4
     /// setBG styles) — the C# keeps them as two separate arrays.
     pub tree_style: [i32; 4],
     /// `WorldGen.TreeTops._variations` (`TreeTopsInfo.cs:40`, `int[]`, 13 areas —
@@ -311,17 +316,17 @@ pub struct World {
     pub tree_tops: [i32; 13],
     /// `WorldGen.treeBG1..4` (`setBG` slots 0/10/11/12): the four pairwise-distinct
     /// forest tree-set styles rolled by `RandomizeBackgrounds`
-    /// (`WorldGen.cs:7949-7968`). `SetForestBGSet` (`WorldGen.cs:7639-7768`) expands
+    /// (`WorldGen.cs:7895-7958`). `SetForestBGSet` (`WorldGen.cs:7639-7768`) expands
     /// each into its tree-line/hill ids — g70 owns that draw-side table; this lane
-    /// owns the roll + the style bytes. Persisted (`WorldFile.cs:1318`, `:1376-1379`).
+    /// owns the roll + the style bytes. Persisted (`WorldFile.cs:1335`, `:1394-1396`).
     pub forest_bg_styles: [u8; 4],
-    /// `WorldGen.underworldBG` (`setBG` slot 9, `Next(3)` `WorldGen.cs:8011`): the
+    /// `WorldGen.underworldBG` (`setBG` slot 9, `Next(3)` `WorldGen.cs:7957`): the
     /// underworld stack style — g72 owns the draw side (`render/underworld_bg.rs`);
-    /// this lane owns the roll + the byte. Persisted (`WorldFile.cs:1374`).
+    /// this lane owns the roll + the byte. Persisted (`WorldFile.cs:1393`).
     pub underworld_bg_style: u8,
     // Per-biome surface background *style* variants (`WorldGen.corruptBG`,
     // `jungleBG`, `hallowBG`, `crimsonBG`, `mushroomBG`). The `.wld` stores the
-    // style byte (`IO/WorldFile.cs:1318-1325`, `:1375`) and `WorldGen.setBG`
+    // style byte (`IO/WorldFile.cs:1336-1340`, `:1392`) and `WorldGen.setBG`
     // expands it into the three `Background_<id>` textures — see
     // [`surface_bg_texture_ids`].
     pub corrupt_bg_style: u8,
@@ -332,7 +337,7 @@ pub struct World {
     /// `WorldGen.crimson` (`WorldGen.cs:4158`) — the WORLD evil type: true
     /// crimson, false corruption. Set at generation from `GenOptions.crimson`
     /// (the UI pick / `roll_crimson`), persisted in the `.wld` flags block
-    /// (`WorldFile.cs:1281`/`:2080`) and the `.trwld` v18 tail. W4-g69: the
+    /// (`WorldFile.cs:1298`/`:2106`) and the `.trwld` v18 tail. W4-g69: the
     /// cloud lane's `RollRareCloud` type-36 gate (`Cloud.cs:196`,
     /// `NPC.downedBoss2 && WorldGen.crimson`) reads it; the shop/lang/loot
     /// consumers still fold their own defaults (their lanes' rows).
@@ -370,7 +375,7 @@ pub struct World {
     /// Generation seed (`0` for worlds loaded from the original `.wld` format).
     pub seed: u64,
     /// The seed *text* (`Main.ActiveWorldFileData.SeedText`, the `.wld`
-    /// header's `WorldFile.cs:1224` write / `:1958-1960` read) kept verbatim,
+    /// header's `WorldFile.cs:1241` write / `:1982-1986` read) kept verbatim,
     /// so a text seed (a secret-seed spelling like `getfixedboi`) survives a
     /// re-save instead of being replaced by its derived number. [`World::seed`]
     /// is derived from it through `WorldFileData.TranslateSeed`
@@ -379,7 +384,7 @@ pub struct World {
     /// falls back to `seed.to_string()`. `seed_text_known == true` with an
     /// empty string is a real `.wld` text (`SetSeedToEmpty`, or a pre-179
     /// file where `LoadHeader` calls `SetSeedToEmpty`) and must be written
-    /// back verbatim (`WorldFile.cs:1224`).
+    /// back verbatim (`WorldFile.cs:1241`).
     pub seed_text: String,
     /// Whether [`World::seed_text`] is authoritative (true for a `.wld` load
     /// and for the explicit setters) rather than the "no text" default of a
@@ -393,7 +398,7 @@ pub struct World {
     /// and `bottom = maxTilesY * 16` (`WorldGen.cs:6497-6503`), so the writer
     /// falls back to that same derivation with `0` left/top.
     pub bounds: Option<[i32; 4]>,
-    /// `Main.GameMode` (`WorldFile.cs:1240` write / `:1985` read): the world's
+    /// `Main.GameMode` (`WorldFile.cs:1257` write / `:2011` read): the world's
     /// difficulty — 0 Classic / 1 Expert / 2 Master / 3 Journey
     /// (`GameModeID.cs:15-22`, `Main.IsJourneyMode` `:2634`). The expert/master
     /// scaling lane (W4-e25) reads it; the creation draft's `_optionDifficulty`
@@ -475,10 +480,10 @@ pub struct World {
     pub revision: u64,
     /// `Main.eclipse` — the hardmode event flag (readers: `AmbienceServer
     /// .cs:34`, `:66`). Persisted in the flags block — the C# writes the
-    /// save-time snapshot `_tempEclipse` (`WorldFile.cs:1280`).
+    /// save-time snapshot `_tempEclipse` (`WorldFile.cs:1295`).
     pub eclipse: bool,
     /// `Main.bloodMoon` (`AmbienceServer.cs:50`); persisted the same way
-    /// (`_tempBloodMoon`, `WorldFile.cs:1279`).
+    /// (`_tempBloodMoon`, `WorldFile.cs:1294`).
     pub blood_moon: bool,
     /// `Main.AnnouncementBoxDisabled` (`Main.cs:3073`): the `-disableannouncementbox`
     /// launch switch gates the announcement box's case 425 (`Wiring.cs:1190`).
@@ -489,8 +494,8 @@ pub struct World {
     /// `Main.raining` / `Main.rainTime` / `Main.maxRaining` — the rain
     /// event's persisted state. The C#'s flag block writes the save-time
     /// snapshot (`_tempRaining`/`_tempRainTime`/`_tempMaxRain`,
-    /// `WorldFile.cs:1312-1314`; `SetTempToOngoing` `:1058-1060` copies the
-    /// live values before the write) and `SetOngoingToTemps` (`:159-162`)
+    /// `WorldFile.cs:1329-1331`; `SetTempToOngoing` `:1073-1075` copies the
+    /// live values before the write) and `SetOngoingToTemps` (`:160-162`)
     /// restores them on load — `Main.cloudAlpha` comes back as `maxRaining`.
     /// The live state lives on the App's `Rain` (`tr-app/src/rain.rs`);
     /// these are the file payload the save path syncs both ways (S1-J-7).
@@ -507,8 +512,8 @@ pub struct World {
     /// `Sandstorm.Happening` / `TimeLeft` / `Severity` / `IntendedSeverity`
     /// (`Sandstorm.cs:14-20`): the sandstorm event's persisted state. The
     /// C# writes the save-time snapshot `_tempSandstorm*` in the flags block
-    /// (`WorldFile.cs:1369-1372`, filled by `SetTempToOngoing:1053-1056`) and
-    /// restores it on load (`SetOngoingToTemps:169-172`). The live state lives
+    /// (`WorldFile.cs:1386-1389`, filled by `SetTempToOngoing:1069-1072`) and
+    /// restores it on load (`SetOngoingToTemps:170-173`). The live state lives
     /// on the App (`App.sandstorm`, `tr_core::scene::Sandstorm`); these are the
     /// file payload the save path syncs both ways.
     pub sandstorm_happening: bool,
@@ -527,7 +532,7 @@ pub struct World {
     /// flags block (M6-SAVE's world sections).
     pub downed_slime_king: bool,
     /// `NPC.downedQueenSlime` (`Chest.cs:3428`'s stock gate) — the vanilla
-    /// `.wld` flags block carries it (`WorldFile.cs:1396`); the port's own
+    /// `.wld` flags block carries it (`WorldFile.cs:1413`); the port's own
     /// save rides the v15 tail (S1-F-16).
     pub downed_queen_slime: bool,
     pub downed_eoc: bool,
@@ -544,7 +549,7 @@ pub struct World {
     pub downed_mech_boss1: bool,
     pub downed_mech_boss3: bool,
     pub downed_mech_boss2: bool,
-    /// `NPC.downedMechBossAny` (`WorldFile.cs:1289` write / `:2088` read):
+    /// `NPC.downedMechBossAny` (`WorldFile.cs:1306` write / `:2114` read):
     /// the C# keeps this as its own saved byte (it is normally the OR of the
     /// three, but a hand-edited file can differ). The port writes the stored
     /// value and the runtime predicate ORs it (D5-8).
@@ -582,7 +587,7 @@ pub struct World {
     /// event flag 7, `NPC.cs:79349`'s case 370). S1-D-3 W-9 fishron
     /// wiring.
     pub downed_fishron: bool,
-    /// `NPC.downedEmpressOfLight` (`NPC.cs:6393`; `WorldFile.cs:1395`'s
+    /// `NPC.downedEmpressOfLight` (`NPC.cs:6393`; `WorldFile.cs:1412`'s
     /// flags byte) — the Empress's defeat (the event flag 23,
     /// `NPC.cs:79351-79353`'s case 636). W4-d125 empress wiring; the
     /// .wld flags block owns it.

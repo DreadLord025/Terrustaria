@@ -35,6 +35,40 @@ impl tr_core::liquid::LiquidSink for LiquidInlineSink<'_> {
         std::mem::swap(world, &mut self.app.world);
         std::mem::swap(liquids, &mut self.app.liquids);
     }
+
+    /// `WorldGen.ReplaceTile`'s dust burst (`WorldGen.cs:63179-63183`) on
+    /// the pre-swap anchor cell: the `UpdateLiquid` stream is `Main.rand`
+    /// (the `SwapRandom("UpdateLiquid")` swap, `WorldGen.cs:72297`) and the
+    /// world's `frame_rng` is `genRand`, then the world is swapped back.
+    fn tile_dust(
+        &mut self,
+        world: &mut tr_core::World,
+        rng: &mut tr_core::UnifiedRandom,
+        x: i32,
+        y: i32,
+        old: tr_core::tile::Tile,
+    ) {
+        std::mem::swap(world, &mut self.app.world);
+        let key = crate::app::RngKey::UpdateLiquid;
+        std::mem::swap(rng, self.app.rngs.stream(key));
+        let ctx = self.app.spawn_ctx();
+        let mut gen_rng = self.app.world.frame_rng.clone();
+        crate::world_dust_tile::tile_break_burst(
+            rng,
+            &mut gen_rng,
+            self.app.disco,
+            &mut self.app.dust,
+            &ctx,
+            &self.app.world,
+            x,
+            y,
+            &old,
+            false,
+        );
+        self.app.world.frame_rng = gen_rng;
+        std::mem::swap(rng, self.app.rngs.stream(key));
+        std::mem::swap(world, &mut self.app.world);
+    }
 }
 
 /// Fixed 60 Hz liquid stepping; the `WorldGen.UpdateWorld` driver

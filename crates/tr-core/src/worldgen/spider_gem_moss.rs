@@ -3357,9 +3357,10 @@ mod tests {
         );
     }
 
-    /// M5-SEED-1: `WorldGen.cs:17624-17630` — the for-the-worthy neon-moss
-    /// anchor is re-rolled out of the 0.42-0.48 band, while the classic (and
-    /// drunk) arm draws `num4` exactly once.
+    /// M5-SEED-1: `WorldGen.cs:17624-17637` — the for-the-worthy neon-moss
+    /// anchor is re-rolled out of the 0.42-0.48 band (`:17624-17630`); the
+    /// classic (!drunk, !worthy) arm re-rolls out of 0.38-0.62 (`:17631-17637`)
+    /// and only the drunk arm draws `num4` exactly once.
     #[test]
     fn the_for_the_worthy_neon_moss_anchor_avoids_the_centre_band() {
         let width = 2000i32;
@@ -3423,7 +3424,7 @@ mod tests {
         assert!(worthy_rerolled, "the worthy re-roll never fired");
     }
 
-    /// M5-SEED-1: `WorldGen.cs:9801-9805` — the neon-moss blob scale is
+    /// M5-SEED-1: `WorldGen.cs:9774-9780` — the neon-moss blob scale is
     /// `maxTilesX / 4200.0`, 1.5x for the worthy (the radius `num` and the
     /// step count `num2` both ride it).
     #[test]
@@ -3439,7 +3440,7 @@ mod tests {
     }
 
     /// M5-SEED-1: the for-the-worthy blob covers strictly more stone than the
-    /// classic one on identical worlds and seeds — `WorldGen.cs:9806-9807`
+    /// classic one on identical worlds and seeds — `WorldGen.cs:9779-9780`
     /// scales both `num` and `num2`.
     #[test]
     fn the_for_the_worthy_neon_moss_blob_covers_more_stone() {
@@ -3582,7 +3583,8 @@ mod tests {
             Some(0),
             "the below anchor wins the priority pick"
         );
-        // A boulder neighbour is not an anchor (`Sets.Boulders`, `:60299`).
+        // A boulder neighbour is not an anchor (`Sets.Boulders`, `:60896`,
+        // `ValidAnchorForMultiDirectionalTile`).
         let mut b = flat_world(600, 300, 40);
         carve_pocket(&mut b, 290, 125, 30, 1);
         let seat = b.index(305, 126);
@@ -3602,8 +3604,8 @@ mod tests {
     #[test]
     fn w4_c29_the_neon_moss_blob_stays_under_the_rock_line() {
         let mut w = flat_world(2000, 600, 60);
-        // The rock line sits at row 300 (flat_world: surface 60, half the
-        // remaining height); anchor the blob well ABOVE it.
+        // The rock line sits at row 330 (flat_world: surface 60, half the
+        // remaining height: 60 + (600 - 60) / 2); anchor the blob well ABOVE it.
         let rock = w.rock_layer as i32;
         // The pocket ENDS at the rock line: the blob's top-edge clamp pushes
         // every painted row to `>= rock`. The pocket spans the full width so
@@ -3627,8 +3629,8 @@ mod tests {
         assert!(painted_below, "the blob painted under the rock line");
     }
 
-    /// W4-c29: the moss pass's arm A reject ledger (`WorldGen.cs:17640-
-    /// 17686`) — a rejected anchor bumps the consecutive-reject streak and
+    /// W4-c29: the moss pass's arm A reject ledger (`WorldGen.cs:17675-17693`,
+    /// inside the `:17641-17674` scan) — a rejected anchor bumps the consecutive-reject streak and
     /// only advances the placed count once the streak passes `maxTilesX`;
     /// an accepted anchor resets the streak. The exclusion is driven through
     /// the PRODUCTION scan ([`neon_anchor_rejected`]) and through `pass_moss`
@@ -3674,13 +3676,13 @@ mod tests {
     }
 
     /// W4-c29: arm F walks the map LIVE column-major over `Main.tileMoss`
-    /// (`WorldGen.cs:17781-17820`, the set carries 627 `Main.cs:7031`) — a
+    /// (`WorldGen.cs:17781-17820`, the set carries 627 `Main.cs:7317`) — a
     /// rainbow-moss 627 tile spreads onto its stone neighbours exactly like
     /// the five classic mosses. The witness drives the production `pass_moss`
     /// (the arm lives inside it); the fixture gives the target's 3x3 box one
     /// air cell (the `spread_grass` enclosure gate refuses a fully-solid box,
-    /// `:75186-75201`). Row 150 sits above every other arm's band, so only
-    /// arm F can paint it.
+    /// `SpreadGrass` `WorldGen.cs:75978-76037`). Row 150 sits above every
+    /// other arm's band, so only arm F can paint it.
     #[test]
     fn w4_c29_the_moss_arm_f_sweeps_the_rainbow_moss_live() {
         let mut w = flat_world(600, 900, 60);

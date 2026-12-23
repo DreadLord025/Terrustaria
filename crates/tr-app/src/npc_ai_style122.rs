@@ -42,14 +42,14 @@
 //!
 //! ## FindFrame case 662
 //!
-//! `NPC.cs:75782-75835` (the shared 662/664 case): the 662 path skips
+//! `NPC.cs:75785-75835` (the shared 662/664 case): the 662 path skips
 //! the type-60/634 dust arms and the 210/211 double-counter; the
 //! vx-sign spriteDirection, `rotation = vx * 0.1`, the 6-tick row
 //! advance over `Main.npcFrameCount[662] = 4`. The LIVE seam is
 //! `Npc::find_frame_wave_extra7k(E7k::PirateGhost)`
 //! (`npc_findframe_extra7k.rs`), so this module carries no second copy
 //! (a04-s065-4).
-#![allow(dead_code)] // wiring deferred — the kind + dispatch arm land with the roster wave
+#![allow(dead_code)] // the defaults table feeds the witnesses; the arm is wired via npc.rs axis_style122
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate};
@@ -65,9 +65,9 @@ pub struct PirateGhostDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit1`.
+    /// `(SoundType, Style)` — `SoundID.NPCHit1` (`SoundID.cs:162`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath6` (`SoundID.cs:1320`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath6` (`SoundID.cs:288`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
     pub value: f32,
@@ -95,7 +95,7 @@ pub const PIRATE_GHOST: PirateGhostDefaults = PirateGhostDefaults {
     no_gravity: true,
 };
 
-/// One `Main.npc[i]` slot as the separation scan sees it (`:45389`).
+/// One `Main.npc[i]` slot as the separation scan sees it (`:45388-45390`).
 #[derive(Clone, Copy, Debug)]
 pub struct GhostNeighbor {
     /// `i != whoAmI` — the self skip, precomputed by the wiring.
@@ -201,7 +201,7 @@ pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcom
     let v = move_towards(Vec2::new(npc.vx, npc.vy), desired, 2.0 / 15.0);
     npc.vx = v.x;
     npc.vy = v.y;
-    // `:45387-45400` — the separation.
+    // `:45388-45401` — the separation.
     for n in env.neighbors {
         if n.active && n.ty == 662 && !n.is_self {
             let their_center = Vec2::new(n.x + n.width as f32 / 2.0, n.y + n.height as f32 / 2.0);
@@ -210,7 +210,7 @@ pub fn style122_step(npc: &mut Npc, env: &mut Style122Env<'_>) -> Style122Outcom
                 let push = normalize_xna(delta) * 0.1;
                 npc.vx -= push.x;
                 npc.vy -= push.y;
-                // The X double-push (`:45397`).
+                // The X double-push (`:45398`).
                 npc.vx -= push.x * 1.0;
             }
         }
@@ -347,7 +347,7 @@ mod tests {
         assert!((n.vy - unit.y * step).abs() < 1e-6, "vy {}", n.vy);
     }
 
-    /// `:45387-45400` — the separation: the near sibling pushes away
+    /// `:45388-45401` — the separation: the near sibling pushes away
     /// with the X double-push.
     #[test]
     fn w4_d33_s122_the_separation() {
@@ -384,7 +384,7 @@ mod tests {
         };
         let _ = style122_step(&mut n, &mut env);
         // `:45386-45387` gives the 2/15 chase step along the unit aim; the
-        // sibling at (+30, 0) is inside 50 px, so `:45396-45397` applies
+        // sibling at (+30, 0) is inside 50 px, so `:45396-45398` applies
         // the ±0.1 push plus the extra X push (vx -= 0.2, vy unchanged).
         let unit = Vec2::new(1010.0 - 109.0, 121.0 - 120.0).normalize();
         let step = 2.0 / 15.0;

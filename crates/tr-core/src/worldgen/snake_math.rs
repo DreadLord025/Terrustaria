@@ -1,7 +1,7 @@
 //! The double-precision 2D vector + scalar math the dual-dungeon dither
 //! snake rides — `ReLogic.Utilities.Vector2D` (`Vector2D.cs`) and the
 //! `Terraria.Utils` scalar/extension helpers the snake calls
-//! (`Utils.cs:107/:315/:350/:740/:1755/:1908/:1937`).
+//! (`Utils.cs:107/:345/:350/:740/:1755/:1908/:1937`).
 //!
 //! W4-f24 lane B (the gated `Dual Dungeons Dither Snake` pass,
 //! `WorldGen.cs:14755`). The C# snake geometry is f64 throughout
