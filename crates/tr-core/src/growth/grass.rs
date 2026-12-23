@@ -35,6 +35,7 @@ pub fn update_world_grass_growth(
     rng: &mut UnifiedRandom,
     fx_ctx: &super::GrowthFxCtx<'_>,
     fx: &mut super::TreeFxRequests,
+    mut sink: Option<&mut dyn super::GrowthSink>,
 ) {
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
         return;
@@ -184,6 +185,15 @@ pub fn update_world_grass_growth(
         // PlayerLOS(i, j)` chain queues the `TreeGrowFXCheck(i, j - 1)`.
         if rng.next_max(250) == 0 {
             let grew = super::trees::grow_tree_runtime(world, i, j, rng);
+            // `if (Main.netMode == 2) NetMessage.SendTileSquare(-1, i - 1,
+            // j - num2, 3, num2)` (`WorldGen.cs:30551-30554`).
+            if grew {
+                if let Some((sx, sy, sw, sh)) = super::trees::grown_tree_tile_square(world, i, j) {
+                    if let Some(sink) = sink.as_deref_mut() {
+                        sink.tile_square(world, rng, sx, sy, sw, sh);
+                    }
+                }
+            }
             if grew && crate::tree::player_los(i, j, fx_ctx.players) {
                 fx.push((i, j - 1));
             }
@@ -1531,8 +1541,8 @@ mod tests {
         let mut rng_a = UnifiedRandom::new(77);
         let mut rng_b = UnifiedRandom::new(77);
         for _ in 0..50 {
-            update_world_grass_growth(&mut open, 100, 100, 99, 102, 99, 102, true, &mut rng_a, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
-            update_world_grass_growth(&mut buried, 100, 100, 99, 102, 99, 102, true, &mut rng_b, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+            update_world_grass_growth(&mut open, 100, 100, 99, 102, 99, 102, true, &mut rng_a, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
+            update_world_grass_growth(&mut buried, 100, 100, 99, 102, 99, 102, true, &mut rng_b, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
         }
         assert_eq!(
             open.tile(100, 101).unwrap().kind,
@@ -1662,7 +1672,7 @@ mod tests {
         put(&mut w, 101, 200, 0, 0); // the dirt neighbour
         let mut rng = UnifiedRandom::new(7);
         for _ in 0..50 {
-            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, false, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, false, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
         }
         assert_eq!(
             w.tile(101, 200).unwrap().kind,
@@ -1672,7 +1682,7 @@ mod tests {
         // With the flag back on the same arm converts the dirt.
         let mut rng = UnifiedRandom::new(7);
         for _ in 0..50 {
-            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
         }
         assert_eq!(
             w.tile(101, 200).unwrap().kind,
@@ -1896,7 +1906,7 @@ mod tests {
         w.tiles[i] = Tile { kind: 0, flags: FLAG_ACTIVE, ..Default::default() };
         let mut rng = UnifiedRandom::new(7);
         let witness = UnifiedRandom::new(7);
-        update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+        update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
         assert_eq!(rng, witness, "the unmapped kind draws nothing");
         assert_eq!(w.tile(101, 200).unwrap().kind, 0, "no underground plain-grass spread");
     }
@@ -1923,7 +1933,7 @@ mod tests {
         for seed in 1i32..200 {
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
             let roll = witness.next_max(10);
             assert_eq!(rng, witness, "seed {seed}: one Next(10), the veto adds no draw");
             if roll == 0 {
@@ -1970,7 +1980,7 @@ mod tests {
             let mut w = build(true);
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
             let roll = witness.next_max(10);
             if roll == 0 {
                 assert!(
@@ -1996,7 +2006,7 @@ mod tests {
             let mut w = build(false);
             let mut rng = UnifiedRandom::new(seed);
             let mut witness = UnifiedRandom::new(seed);
-            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new());
+            update_world_grass_growth(&mut w, 100, 200, 99, 102, 199, 202, true, &mut rng, &crate::growth::GrowthFxCtx::default(), &mut Vec::new(), None);
             let roll = witness.next_max(10);
             if roll == 0 {
                 let fx = witness.next_max(5) * 18;
@@ -2310,6 +2320,7 @@ mod tests {
             &mut rng,
             &crate::growth::GrowthFxCtx::default(),
             &mut Vec::new(),
+            None,
         );
         assert_eq!(w.tile(101, 100).unwrap().kind, 23, "the soil-scan neighbour converted");
         assert_eq!(

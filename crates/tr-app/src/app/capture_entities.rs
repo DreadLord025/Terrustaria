@@ -29,7 +29,7 @@ pub(crate) struct CaptureEntities<'a> {
     pub npcs: &'a [crate::npc::Npc],
     pub items: &'a [crate::item::ItemDrop],
     pub projectiles: &'a crate::projectile::ProjectilePool,
-    pub rain: &'a crate::rain::Rain,
+    pub rain: &'a mut crate::rain::Rain,
     // The gore pool lives on `CaptureWorld` (the W4-g68 `&mut` tile-pass
     // channel); this view reads it through `cw.gore`.
     // The dust pool lives on `CaptureWorld` (the tile pass's `&mut` orb
@@ -757,7 +757,9 @@ mod tests {
         let wf = &ce[ce.find("pub(crate) fn draw_capture_waterfalls").unwrap()
             ..ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()];
         let take = wf.find("let staged_npcs = renderer.take_world();").unwrap();
-        let quads_at = wf.find("for d in &quads").unwrap();
+        // c0294/c0295: the capture shares the live emitter (rain-before-falls
+        // partition + the type-25 shimmer pair) instead of the old raw loop.
+        let quads_at = wf.find("emit_waterfall_quads(").unwrap();
         let extend = wf.find("renderer.world.extend(staged_npcs);").unwrap();
         assert!(
             take < quads_at && quads_at < extend,
@@ -820,6 +822,24 @@ mod tests {
         assert!(wf.contains("find_waterfalls("));
         assert!(wf.contains("screen_info,"));
         assert!(wf.contains("cw.scratch.waterfall_lights = lights;"));
+        // c0290/c0291: the ScreenInfo extent is the chunk pixel size
+        // (`area << 4`, `Main.cs:58303-58305`), not the 2048 framebuffer.
+        assert!(wf.contains("width: chunk_screen.x,"));
+        // c0292/c0293: live `Main.mouseTextColor` + the TrySparkling drain.
+        assert!(wf.contains("cw.mouse_text_color,"));
+        assert!(wf.contains("ents.rain.spawn_sparkles(cw.waterfall.take_sparkles());"));
+        // c0287/c0288/c0289: the live NPC context (party/empress/filter), no
+        // `None`/`0.0` pins left in the capture arms.
+        let mid = &ce[ce.find("pub(crate) fn draw_capture_mid_entities").unwrap()
+            ..ce.find("pub(crate) fn capture_npc_ctx").unwrap()];
+        assert!(mid.contains("capture_npc_ctx("));
+        let tail = &ce[ce.find("pub(crate) fn draw_capture_entity_tail").unwrap()
+            ..ce.find("fn render_screen_ranges").unwrap()];
+        assert!(tail.contains("capture_npc_ctx("));
+        assert_eq!(
+            ce.matches("// No empress/party/glow context exists for the chunk render.").count(),
+            0
+        );
     }
 
     /// c0299/c0300/c0301/c0304/c0305/c0307/c0308: the capture tail fills the

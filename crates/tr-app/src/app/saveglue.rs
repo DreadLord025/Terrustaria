@@ -396,21 +396,34 @@ impl App {
         // world's file payload — the cultist delay (`:1063`), the party
         // quad + celebrant list (`:1064-1068`) and the lantern quad
         // (`:1076-1079`). The wind target (`Main.windSpeedTarget`, `:1345`)
-        // snapshots from `App.wind`. The celebrant list carries the C#'s
-        // stable `Main.npc` slots (`BirthdayParty.CelebratingNPCs` stores
-        // `whoAmI`, `BirthdayParty.cs:125`); the port's live list holds the
-        // matching stable `Npc.uid` identity (`world_events.rs`), so the ids
-        // go to the file as-is and come back verbatim on load (c3629/c3630).
+        // snapshots from `App.wind`. The celebrant list is format-dependent:
+        // the native `.trwld` carries the live `Npc.uid` ids verbatim
+        // (world_events.rs), while a `.wld` must carry the C# `Main.npc` slot
+        // (`BirthdayParty.CelebratingNPCs` stores `whoAmI`,
+        // `BirthdayParty.cs:125`), so the `.wld` arm maps each uid back to its
+        // live roster position (c2338).
         self.world.cultist_delay = self.world_events.cultist_delay;
         self.world.party_manual = self.world_events.manual_party;
         self.world.party_genuine = self.world_events.genuine_party;
         self.world.party_cooldown = self.world_events.party_days_on_cooldown;
-        self.world.party_celebrants = self
-            .world_events
-            .celebrating_npcs
-            .iter()
-            .map(|&i| i as i32)
-            .collect();
+        self.world.party_celebrants = if is_native_trwld(&self.world_path) {
+            self.world_events
+                .celebrating_npcs
+                .iter()
+                .map(|&i| i as i32)
+                .collect()
+        } else {
+            self.world_events
+                .celebrating_npcs
+                .iter()
+                .filter_map(|&uid| {
+                    self.npcs
+                        .iter()
+                        .position(|n| n.uid as usize == uid)
+                        .map(|slot| slot as i32)
+                })
+                .collect()
+        };
         self.world.lantern_night_cooldown = self.world_events.lantern_nights_on_cooldown;
         self.world.lantern_night_genuine = self.world_events.genuine_lanterns;
         self.world.lantern_night_manual = self.world_events.manual_lanterns;
@@ -611,7 +624,7 @@ impl App {
                     given_name: n.given_name.clone(),
                     x: n.x,
                     y: n.y,
-                    homeless: n.home.is_none(),
+                    homeless: n.homeless || n.home.is_none(),
                     home_x: n.home.map_or(-1, |(hx, _)| hx),
                     home_y: n.home.map_or(-1, |(_, hy)| hy),
                     // W4-f43b: `SaveNPCs:1758`'s variation payload — the
@@ -1228,10 +1241,9 @@ impl App {
             // temp block is serialized from the LIVE cursor slots, not the
             // read file's copy — a held cursor/reforge/sacrifice item must
             // survive the save instead of vanishing into the stale block.
-            // Slots 0/1/3 are `Main.mouseItem` / the creative-menu slot 0 /
-            // `Main.reforgeItem`; the guide slot (2) has no App twin
-            // (`Main.guideItem` lives in the crafting UI state), so its read
-            // value rides unchanged.
+            // `Main.mouseItem` / the creative-menu slot 0 /
+            // `Main.reforgeItem`; slot 2 is `Main.guideItem` (c3663), carried
+            // by the App's `guide_item` twin.
             let live_slot = |s: &crate::item::ItemSlot| {
                 if s.kind != 0 && s.count > 0 {
                     Some((s.kind as i32, s.count as i32, s.prefix as u8))
@@ -1241,6 +1253,7 @@ impl App {
             };
             file.temp_slots[0] = live_slot(&self.mouse_item);
             file.temp_slots[1] = live_slot(&self.journey.sacrifice);
+            file.temp_slots[2] = live_slot(&self.guide_item);
             file.temp_slots[3] = live_slot(&self.reforge_slot);
             // `Player.cs:55638-55642`: the super-cart BitsByte is the live
             // `unlockedSuperCart`/`enabledSuperCart` pair.
@@ -1295,8 +1308,10 @@ impl App {
     /// call site, the g24 seam set + this branch's tracked drain).
     /// are wired below (W4-g24 doc-sweep).
     pub(crate) fn save_and_quit(&mut self) {
-        // `WorldGen.cs:6649`: `SoundEngine.PlaySound(11)`.
-        self.audio.play("Menu_Close");
+        // `WorldGen.cs:6649`: `SoundEngine.PlaySound(11)` — through the menu
+        // single-voice route (`LegacySoundPlayer.cs:760-768` case 11 stops
+        // the old instance and re-creates it; c3664).
+        self.audio.play_menu("Menu_Close");
         // `WorldGen.cs:6650`: `StopWaterfallAmbienceAudio()` — the 34/35
         // sentinel pair stops both liquid loops at the quit moment
         // (`WorldGen.cs:6635-6645`, the `LegacySoundPlayer.cs:1266`/:1298
@@ -1368,25 +1383,15 @@ impl App {
         // `WorldGen.cs:6624-6625`: both fast-forward flags drop.
         self.world.fast_forward_to_dawn = false;
         self.world.fast_forward_to_dusk = false;
-        // W4-f39 (folded, co-lane compose): `Main.cs:49562-49565` (`DrawMenu`):
-        // `menuMode <= 1 && Main.slimeRain → Main.StopSlimeRain()` — the event
-        // ends when the player returns to the main menu. The port's
-        // save-and-quit is the in-world → menuMode-0 transition; the stop runs
-        // AFTER the save (the C# saves the live event, then the menu frame
-        // stops it), so the saved world keeps the running rain and the
-        // menu-side state carries the negative cooldown. The draw rides the
-        // bare Main.rand stand-in (the menu frame is outside every SwapRandom
-        // block).
-        if self.world.slime_rain {
-            crate::world_sim::weather::stop_slime_rain(&mut self.world, self.rngs.global());
-        }
-        // W4-d70: `Main.ClearVisualPostProcessEffects` (`Main.cs:53515-53653`,
-        // called at `:50255` on the return to `menuMode = 0`): every active
-        // scene filter deactivates. The port's board carries the M1 subset;
-        // the tower/monolith/MoonLord/test rows have no activation reader.
-        for id in tr_core::scene::FilterId::ALL {
-            self.filter_driver.board.deactivate(id);
-        }
+        // `WorldGen.cs:6627`: `Main.QueueMainThreadAction(Main.ClearVisualPostProcessEffects)`
+        // — the full `Main.ClearVisualPostProcessEffects` (`Main.cs:53515-53653`)
+        // runs on the return to the menu (c3665/c3666/c3667): filters off,
+        // slime triple zeroed, party/lantern/sandstorm/credits/rain/seed flags
+        // cleared, with NO `Main.rand` draw. The saved world above already
+        // snapshotted the live event, so `DrawMenu`'s
+        // `menuMode <= 1 && slimeRain -> StopSlimeRain()` (`Main.cs:49562-49565`)
+        // sees `slimeRain == false` and never runs.
+        self.clear_visual_post_process_effects();
         // `WorldGen.cs:6628`: `Main.menuMode = 0` — back to the main menu
         // (`Main.gameMenu` stays true; the port's `menu.is_some()` is that
         // flag, `frame.rs:256`).
@@ -1398,15 +1403,52 @@ impl App {
         }
     }
 
+    /// `Main.ClearVisualPostProcessEffects` (`Main.cs:53515-53653`), queued
+    /// by `SaveAndQuitCallBack` (`WorldGen.cs:6627`) and `JustQuit` (`:6598`)
+    /// and drained by `ConsumeAllMainThreadActions` in `Main.Update` before
+    /// the next `Draw` (so it runs ahead of `DrawMenu`'s
+    /// `menuMode <= 1 && slimeRain -> StopSlimeRain()` gate, `Main.cs:49562`).
+    /// No RNG: every reset is a plain field clear.
+    fn clear_visual_post_process_effects(&mut self) {
+        // `Main.cs:53515-53634`: every active scene filter/sky/overlay
+        // deactivates. The port's board carries the M1 subset; the
+        // tower/monolith/MoonLord/test rows have no activation reader.
+        for id in tr_core::scene::FilterId::ALL {
+            self.filter_driver.board.deactivate(id);
+        }
+        // `Main.cs:53643-53645`: the slime triple zeroes unconditionally.
+        self.world.slime_rain = false;
+        self.world.slime_rain_time = 0.0;
+        self.world.slime_warning_time = 0;
+        // `Main.cs:53646-53647`: `BirthdayParty.WorldClear` +
+        // `LanternNight.WorldClear` (`BirthdayParty.cs:174-181`,
+        // `LanternNight.cs:119-125`).
+        crate::world_events::clear_visual_world_events(&mut self.world_events);
+        // `Main.cs:53648`: `Sandstorm.WorldClear` (`Sandstorm.cs:27-30`).
+        self.sandstorm.world_clear();
+        self.world.sandstorm_happening = false;
+        // `Main.cs:53649`: `CreditsRollEvent.Reset` (`CreditsRollEvent.cs:40-43`).
+        self.world.credits_roll_remaining_time = 0;
+        // `Main.cs:53650-53651`: `maxRaining = 0f; raining = false;`.
+        self.rain.clear_raining_state();
+        self.world.raining = false;
+        self.world.max_raining = 0.0;
+        // `Main.cs:53652`: `ClearWorldSeedFlags` (`Main.cs:53655-53673`) — the
+        // classic seed flags drop (the micro seeds are a separate registry),
+        // and the variant table follows (`registry::install_variant_flags`).
+        self.world.seeds = tr_core::seeds::SeedFlags::none();
+        crate::registry::install_variant_flags(crate::variants::SeedFlags::none());
+    }
+
     /// `Player.ClearPlayerTempInfo` (`Player.cs:55750-55758`): `Main.mouseItem`,
-    /// `Main.reforgeItem`, `Main.CreativeMenu.GetItemByIndex(0)` and
-    /// `FakeCursorItem` turn to air; `CraftingRequests.Clear()` has no port
-    /// store. `Main.guideItem` lives in the crafting UI state, not the App
-    /// (recorded in ANALYSIS). L6-12.
+    /// `Main.reforgeItem`, `Main.CreativeMenu.GetItemByIndex(0)`,
+    /// `Main.guideItem` (`:55753`) and `FakeCursorItem` turn to air;
+    /// `CraftingRequests.Clear()` has no port store. L6-12.
     pub(crate) fn clear_player_temp_info(&mut self) {
         self.mouse_item = crate::item::EMPTY_SLOT;
         self.reforge_slot = crate::item::EMPTY_SLOT;
         self.journey.sacrifice = crate::item::EMPTY_SLOT;
+        self.guide_item = crate::item::EMPTY_SLOT;
         self.fake_cursor.reset();
     }
 
@@ -1425,7 +1467,8 @@ impl App {
     /// `CaptureInterface.ResetFocus`/`StopPlayTimer`/`UpdateTimeRate` are
     /// engine-side (not modelled — the port keeps no play timer and the
     /// frame's listener flip covers the menu transition);
-    /// `ClearVisualPostProcessEffects` is modelled below (the filter sweep).
+    /// `ClearVisualPostProcessEffects` is modelled below (the full clear,
+    /// c3666/c3669).
     // The only production caller is the F3 debug panel's quit row (the
     // `debug` feature, OFF by default); the test module exercises it in
     // every build. The allow keeps the default build warning-clean
@@ -1457,12 +1500,12 @@ impl App {
         // `WorldGen.cs:6595-6596`: both fast-forward flags drop.
         self.world.fast_forward_to_dawn = false;
         self.world.fast_forward_to_dusk = false;
-        // a13-save-03-5 — `JustQuit` queues `Main.ClearVisualPostProcessEffects`
-        // (`WorldGen.cs:6598`, same as `SaveAndQuitCallBack:6627`): every active
-        // scene filter deactivates. Same sweep as `save_and_quit`.
-        for id in tr_core::scene::FilterId::ALL {
-            self.filter_driver.board.deactivate(id);
-        }
+        // a13-save-03-5 / c3666 / c3669 — `JustQuit` queues
+        // `Main.ClearVisualPostProcessEffects` (`WorldGen.cs:6598`, same as
+        // `SaveAndQuitCallBack:6627`): the full clear (filters, slime trip
+        // zeroed, party/lantern/sandstorm/credits/rain/seed flags) runs BEFORE
+        // the menu arm, so the just_quit landing never keeps slime rain up.
+        self.clear_visual_post_process_effects();
         if single {
             // `WorldGen.cs:6601`: `Main.GoToWorldSelect()` (`Main.cs:
             // 49515-49524`: menuMode 888 + the world-select UIState) — the
@@ -1750,7 +1793,8 @@ mod tests {
     }
 
     /// The live books' tile entities as `(kind, x, y)` triples in id order —
-    /// the ids themselves are reassigned on load (`LoadTileEntities:3323`),
+    /// the ids themselves are reassigned on load (`LoadTileEntities:3377`,
+    /// the id write at `:3385`),
     /// so they are not a persisted field.
     fn te_triples(app: &App) -> Vec<(tr_core::tile_entities::TeKind, i16, i16)> {
         app.world
@@ -1836,7 +1880,13 @@ mod tests {
         let kinds: Vec<u8> = sections.tile_entities.iter().map(|e| e.ty).collect();
         assert!(kinds.contains(&(tr_core::tile_entities::TeKind::ItemFrame as u8)));
         assert!(kinds.contains(&(tr_core::tile_entities::TeKind::KiteAnchor as u8)));
+        // Rebase on a world WITHOUT tile entities (the load rebuilds the
+        // books, `apply_loaded` -> `TileEntity.Clear()`), so a no-op load
+        // cannot pass by keeping the stocked pair, then compare the payloads
+        // too — `SaveTileEntities:3371`/`LoadTileEntities:3384` round-trip
+        // each `TileEntity.Write`/`Read` extra data, not just (kind, x, y).
         let mut reloaded = stocked_app();
+        reloaded.world.tile_entities = tr_core::tile_entities::TileEntities::default();
         tr_core::wld::sections::tile_entities::apply_loaded(
             &mut reloaded.world,
             &sections.tile_entities,
@@ -1844,7 +1894,33 @@ mod tests {
         assert_eq!(
             te_triples(&reloaded),
             te_triples(&app),
-            "the anchored pair lands back with their payloads"
+            "the anchored pair is restored by the load, not kept from the fixture"
+        );
+        let frame = reloaded
+            .world
+            .tile_entities
+            .get_at(40, 20)
+            .expect("the item frame lands back at its anchor");
+        assert_eq!(frame.kind, tr_core::tile_entities::TeKind::ItemFrame);
+        assert_eq!(
+            frame.data,
+            tr_core::tile_entities::TeData::Item(Some(tr_core::tile_entities::TeItem {
+                kind: 9,
+                prefix: 0,
+                stack: 1,
+            })),
+            "the item frame's item payload survives the round-trip"
+        );
+        let kite = reloaded
+            .world
+            .tile_entities
+            .get_at(50, 20)
+            .expect("the kite anchor lands back at its anchor");
+        assert_eq!(kite.kind, tr_core::tile_entities::TeKind::KiteAnchor);
+        assert_eq!(
+            kite.data,
+            tr_core::tile_entities::TeData::Anchor(0),
+            "the kite anchor's payload survives the round-trip"
         );
         // --- pressure plates (section 8) ----------------------------------
         assert_eq!(
@@ -1926,8 +2002,8 @@ mod tests {
         assert_eq!(sections.tile_entities.len(), 2);
 
         // The second save (F9) writes the same state with the revision bumped
-        // and LastPlayed re-stamped (`SaveWorldFlags:1251` writes
-        // `DateTime.UtcNow.ToBinary()` on every save, W4-c43) — the two
+        // and LastPlayed re-stamped (`SaveWorldFlags:1268` writes
+        // `DateTime.UtcNow.ToBinary()` on every save, called at `:1251`, W4-c43) — the two
         // wall-moving fields are the metadata revision (bytes 12..16) and
         // the flags block's LastPlayed long; everything else is identical.
         app.save_world();
@@ -2013,7 +2089,7 @@ mod tests {
         // skips it, and the table must always be long enough for every pointer
         // that version dereferences (`load_sections_impl`, `wld/mod.rs:907-925`).
         //
-        // Built from the port's own v326 output with the table truncated to
+        // Built from the port's own v329 output with the table truncated to
         // six pointers and the bodies past the NPCs section dropped, then
         // handed to the app's load entry: `load_with_sections` must REFUSE it.
         // (The legal defaults case — a well-formed table whose sections were
@@ -2059,12 +2135,12 @@ mod tests {
 
         let path = dir.join("short-table.wld");
         std::fs::write(&path, &file).expect("write the short-table file");
-        // A v326 table needs pointer 10 (`sections::DEFS`); stopping at the
-        // NPCs section means the walk's first v326 read (pointer 6, the tile
+        // A v329 table needs pointer 10 (`sections::DEFS`); stopping at the
+        // NPCs section means the walk's first v329 read (pointer 6, the tile
         // entities) is already past the table. The load fails there — the
         // town-rooms/bestiary/creative sections are never defaulted.
         let err = tr_core::wld::load_with_sections(&path)
-            .expect_err("a v326 table short of its gated pointers is rejected, not defaulted");
+            .expect_err("a v329 table short of its gated pointers is rejected, not defaulted");
         let err = format!("{err:#}");
         assert!(
             err.contains("6 pointers") && err.contains("tile entities"),
@@ -2077,7 +2153,8 @@ mod tests {
     fn test_DW_7_2_the_trwld_path_is_unchanged() {
         // DW-7.2: the native `.trwld` branch keeps its exact behaviour — the
         // world and its sidecar round-trip. Since W4-c43 the v18 tail's
-        // LastPlayed is the save-time `UtcNow` stamp (`SaveWorldFlags:1251`),
+        // LastPlayed is the save-time `UtcNow` stamp (`SaveWorldFlags:1268`,
+        // called at `:1251`),
         // so a double-run pair is equal apart from that one long (the C# is
         // wall-clock-bearing there too); the pair is pinned with the stamp
         // normalized, strictly stronger than SHA256 equality for every other
@@ -2100,8 +2177,8 @@ mod tests {
         let sidecar_two = std::fs::read(crate::persist::player_path(&path))
             .expect("the .trplayer sidecar written");
         // Since v23 the file carries TWO wall-clock `LastPlayed` longs — the
-        // fixed header's listing copy (`WorldFileData`/`SaveWorldFlags:1250-
-        // 1251`) and the v18 identity block's — so normalise both, then demand
+        // fixed header's listing copy (`WorldFileData`/`SaveWorldFlags:1267-
+        // 1268`, called at `:1251`) and the v18 identity block's — so normalise both, then demand
         // byte equality. The head's [107..115] sits 115 bytes before the tail
         // (the dungeon anchor, the packed variants block and the
         // banner-claimable section ride after it in `save.rs`'s writer order),
@@ -3049,12 +3126,13 @@ mod chest_save_tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// W4-f39 (folded, co-lane compose) — the menu-return `StopSlimeRain`
-    /// (`Main.cs:49562-49565`): `save_and_quit` stops a live slime rain AFTER
-    /// the save — the saved world keeps the running event, the menu-side
-    /// state carries the negative cooldown (`-Next(3024,6048)*100` on the
-    /// bare global stream). A world with no slime rain draws nothing.
-    /// WRITTEN NOT RUN (code-only).
+    /// W4-f39 (folded, co-lane compose; c3665/c3666/c3667) — the menu-return
+    /// `Main.ClearVisualPostProcessEffects` (`Main.cs:53643-53645`, queued at
+    /// `WorldGen.cs:6627`): `save_and_quit` zeroes the slime triple AFTER the
+    /// save — the saved world keeps the running event, the menu-side state
+    /// lands on `slimeRain=false`, `slimeRainTime=0.0`, `slimeWarningTime=0`
+    /// with NO `Main.rand` draw (`DrawMenu`'s `StopSlimeRain` gate sees
+    /// `slimeRain == false` when the menu opens).
     #[test]
     fn w4_f39_compose_the_menu_return_stops_the_slime_rain_after_the_save() {
         let world = chest_rig();
@@ -3069,18 +3147,17 @@ mod chest_save_tests {
         app.settings.map_enabled = false;
         app.world.slime_rain = true;
         app.world.slime_rain_time = 30_000.0;
-        // Twin the bare global stream: the stop's one Next(3024,6048) draw.
-        let mut twin = app.rngs.global().clone();
-        let want = -(twin.next_range(3024, 6048) as f64) * 100.0;
+        // The quit clear draws nothing on the bare global stream.
+        let state = app.rngs.global().clone();
         app.save_and_quit();
-        assert!(!app.world.slime_rain, "the menu frame stopped the event");
-        assert_eq!(app.world.slime_rain_time, want, "the negative cooldown");
+        assert!(!app.world.slime_rain, "the menu clear stopped the event");
         assert_eq!(
-            app.world.slime_warning_time,
-            crate::world_sim::weather::SLIME_WARNING_DELAY,
-            "the announcement armed"
+            app.world.slime_rain_time, 0.0,
+            "ClearVisualPostProcessEffects zeroes the clock"
         );
-        // The SAVED world kept the live event (the stop ran after the write).
+        assert_eq!(app.world.slime_warning_time, 0, "no 420-tick warning armed");
+        assert_eq!(*app.rngs.global(), state, "no Main.rand draw on the quit clear");
+        // The SAVED world kept the live event (the clear ran after the write).
         let (saved, _) = crate::app::load_world(&path).expect("the saved world reloads");
         let _ = std::fs::remove_file(&path);
         assert!(saved.slime_rain, "the save snapshotted the running event");

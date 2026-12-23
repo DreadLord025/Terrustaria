@@ -604,6 +604,22 @@ impl Ambience {
         amb
     }
 
+    /// World-swap re-arm (`Main.LoadWorld` -> `WorldGen.Hooks.OnWorldLoad`,
+    /// `Main.cs:6763-6765`): `SkyManager.Instance` keeps the one `AmbientSky`
+    /// across loads (`Reset()` is empty, `AmbientSky.cs:1421-1423`), so
+    /// `_frameCounter` survives a swap; only the `AmbienceServer` scheduler is
+    /// reconstructed and its ctor pays a fresh `ResetSpawnTime()` draw
+    /// (`Next(600, 7200)`, `AmbienceServer.cs:133`) on the carried `Main.rand`.
+    pub(crate) fn rearmed_at_world_load(
+        self,
+        rng: &mut UnifiedRandom,
+        tenth_anniversary: bool,
+    ) -> Self {
+        let mut fresh = Self::new_at_world_load(rng, tenth_anniversary);
+        fresh.frame_counter = self.frame_counter;
+        fresh
+    }
+
     /// `AmbienceServer.ForceEntitySpawn` (`:139-142`).
     pub(crate) fn force_spawn(&mut self, ty: SkyEntityType, target_player: i32) {
         self.forced_spawns.push((ty, target_player));
@@ -3194,7 +3210,7 @@ fn draw_depth_range(
         let parallax = Vec2::new(1.0 / depth, 0.9 / depth);
         let draw_pos = ctx.camera + (e.position - ctx.camera) * parallax;
         // The sprite's screen-space centre: the batch position is
-        // `drawPos - Main.Camera.UnscaledPosition` (`:63`) — the unscaled
+        // `drawPos - Main.Camera.UnscaledPosition` (`:67`) - the unscaled
         // top-left of the view is `camera - screen*0.5/zoom`.
         let top_left = ctx.camera - ctx.screen * 0.5 / ctx.zoom;
         let centre = (draw_pos - top_left) * ctx.zoom;

@@ -1235,10 +1235,32 @@ impl App {
             }
             module_id::CREATIVE_POWERS => {
                 // `NetCreativePowersModule.cs:16-25`: `[ushort id]` + the
-                // power's own `DeserializeNetMessage` body.
+                // power's own `DeserializeNetMessage` body. The wind/rain
+                // sliders' `UpdateInfoFromSliderValueCache` effects run here
+                // (`CreativePowers.cs:1207-1210` wind target, `:1339-1349`
+                // rain ladder), as the local-UI path does in journey_clicks.
                 let my_player = self.local_id as u8;
-                self.creative_powers
-                    .deserialize_net_message(body, my_player);
+                let (_, effect) = self
+                    .creative_powers
+                    .deserialize_net_message_effect(body, my_player);
+                match effect {
+                    Some(crate::creative::NetPowerEffect::SetWindTarget(target)) => {
+                        self.wind.speed_current = target;
+                        self.wind.speed_target = target;
+                    }
+                    Some(crate::creative::NetPowerEffect::SetRainCache(cache)) => {
+                        let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+                        let rng = self.rngs.global();
+                        self.rain.set_rain_power(
+                            &mut Some(rng),
+                            cache,
+                            &mut self.world,
+                            self.wind.remix_world,
+                            luck,
+                        );
+                    }
+                    None => {}
+                }
             }
             module_id::TELEPORT_PYLON => {
                 // `NetTeleportPylonModule.cs:36-80`: `[byte sub][short x]

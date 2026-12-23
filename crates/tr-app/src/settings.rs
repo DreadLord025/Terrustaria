@@ -128,6 +128,12 @@ pub struct Settings {
     /// the multiplayer close-players team name-plate radius
     /// (`NewMultiplayerClosePlayersOverlay.cs:98-106`, <= 0 hides the overlay).
     pub team_nameplate_distance: i32,
+    /// `Main.multiplayerNPCSmoothingRange` (`Main.cs:1764`, default 300),
+    /// persisted as `"MultiplayerNPCSmoothingRange"` (`Put` `Main.cs:4376`,
+    /// `Get` `:4690`): the window inside which a networked position snap
+    /// accrues visual lag (`MessageBuffer.cs:1058`, `:1688`, `NPC.cs:91545`,
+    /// `:91556`).
+    pub multiplayer_npc_smoothing_range: i32,
     /// `Main.graphics.IsFullScreen`, persisted as `"Fullscreen"` (`Put`
     /// `Main.cs:4383`) and read back into `Main.startFullscreen` (`Get`
     /// `:4548`) — the boot `Main.FullscreenStartup()` arm (`:66439-66447`).
@@ -165,6 +171,12 @@ pub struct Settings {
     /// `Main.cs:4468`, `Get` `:4609`). The menuMode 11 row inverts it into the
     /// "Pause When Unfocused" label ("Off" when the flag is true).
     pub play_when_unfocused: bool,
+    /// `Main.ThrottleWhenInactive` (`Main.cs:2275`, default **true**),
+    /// persisted under `"ThrottleWhenInactive"` (`Put` `Main.cs:4457`, `Get`
+    /// `:4784`): an inactive window runs the fixed-step 20 ms throttle
+    /// (`IsFixedTimeStep = ThrottleWhenInactive && !IsActive`,
+    /// `InactiveSleepTime`, `Main.cs:17228`/`:17236`) only while this is set.
+    pub throttle_when_inactive: bool,
     /// `Main.showItemText`, persisted under `"ShowItemText"` (`Put`
     /// `Main.cs:4135`, `Get` `:4409`) — the port's old key was `"PickupText"`.
     pub pickup_text: bool,
@@ -266,8 +278,8 @@ pub struct Settings {
     /// `Main._uiScaleWanted` (`Main.cs:251`), the persisted **wanted** UI scale
     /// — the value `Main.SaveSettings` writes under `"UIScale"`
     /// (`Put` `Main.cs:4201`, read back by `LoadSettings` `:4487`). The setter
-    /// (`Main.UIScale`, `:2557-2573`) stores the raw `value` here and clamps only
-    /// the *used* value to `UIScaleMax` (`:2566-2571`, `:2576-2583`), so the
+    /// (`Main.UIScale`, `:2755-2772`) stores the raw `value` here and clamps only
+    /// the *used* value to `UIScaleMax` (`:2764-2768`, getter `:2774-2782`), so the
     /// wanted and the applied scale can differ; [`Settings::applied_ui_scale`]
     /// is the used value. A 100 %-scaling desktop's `GetScaling()` is 1.0, which
     /// is the port's default; the vanilla's `newDefaultUIScale` pick
@@ -535,6 +547,8 @@ impl Default for Settings {
             world_rollbacks_to_keep: 2,
             // `Main.teamNamePlateDistance = 2000` (`Main.cs:1762`).
             team_nameplate_distance: 2000,
+            // `Main.multiplayerNPCSmoothingRange = 300` (`Main.cs:1764`).
+            multiplayer_npc_smoothing_range: 300,
             // The display statics: `Main.startFullscreen` is a plain bool
             // (default false, `Main.cs:2331`), `screenMaximized`/`screenBorderless`
             // are true (`Main.cs:1756`/`:1758`). C# initialises the pending
@@ -556,6 +570,8 @@ impl Default for Settings {
             hide_password: false,
             // `Main.SettingPlayWhenUnfocused = false` (`Main.cs:66512`).
             play_when_unfocused: false,
+            // `Main.ThrottleWhenInactive = true` (`Main.cs:2275`).
+            throttle_when_inactive: true,
             pickup_text: true,
             // `Main.invasionProgressMode = 2` (`Main.cs:67080`) — the
             // "Event Progress Bar: On" row of menuMode 1112.
@@ -671,7 +687,7 @@ impl Settings {
     }
 
     /// `Main.UIScale`'s *used* value: the setter clamps the wanted value down to
-    /// `UIScaleMax` and never below it (`Main.cs:2563-2572`). See
+    /// `UIScaleMax` and never below it (`Main.cs:2761-2771`). See
     /// [`ui_scale_max`].
     pub fn applied_ui_scale(&self, real_screen_w: f32, real_screen_h: f32) -> f32 {
         self.ui_scale
@@ -684,7 +700,7 @@ impl Settings {
     /// (`"ResetDefaultUIScale": true`, `:4547`). The pick is
     /// `displayHeight / 1080f * 1.1f`, cleared afterwards; it lands on the
     /// **wanted** scale (`:4513-4518`), so the `UIScaleMax` clamp stays in
-    /// [`Settings::applied_ui_scale`] (`:2566-2571`, applied at `:4746-4750`).
+    /// [`Settings::applied_ui_scale`] (`:2764-2768`, applied at `:4746-4750`).
     /// `startFullscreen` skips the whole pick (`:4577-4585`).
     ///
     /// `Settings` cannot see the boot display, so the caller runs this once
@@ -1036,6 +1052,12 @@ impl Settings {
                     me.team_nameplate_distance =
                         pref_num::<i32>(value, me.team_nameplate_distance);
                 }
+                // `Main.cs:4376` (`Put`) / `:4690` (`Get`):
+                // `Main.multiplayerNPCSmoothingRange`.
+                "MultiplayerNPCSmoothingRange" => {
+                    me.multiplayer_npc_smoothing_range =
+                        pref_num::<i32>(value, me.multiplayer_npc_smoothing_range);
+                }
                 // `Main.cs:4111-4129` (`SaveSettings`) / `:4545-4551`
                 // (`LoadSettings`): the display block is three bools + two ints.
                 // The bools sit inside `if (!flag)` (`currentValue >= 219`), so a
@@ -1104,6 +1126,11 @@ impl Settings {
                 }
                 "PlayWhenUnfocused" => {
                     me.play_when_unfocused = pref_bool(value, me.play_when_unfocused)
+                }
+                // `configuration.Put("ThrottleWhenInactive", ThrottleWhenInactive)`
+                // (`Main.cs:4457`), read back with default true (`:4784`).
+                "ThrottleWhenInactive" => {
+                    me.throttle_when_inactive = pref_bool(value, me.throttle_when_inactive)
                 }
                 // `configuration.Put("ShowItemText", Main.showItemText)`
                 // (`Main.cs:4135`), read back at `:4409`; the port's old key
@@ -1661,9 +1688,10 @@ impl Settings {
     /// the stored value.
     pub fn to_json(&self) -> String {
         format!(
-            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"TeamNameplateDistance\": {},\n  \"Language\": \"{}\",\n  \"KeyFavoriteModifier\": \"{}\",\n  \
+            "{{\n  \"ResetDefaultUIScale\": false,\n  \"AutoSave\": {},\n  \"AutoPause\": {},\n  \"WorldRollbacksToKeep\": {},\n  \"TeamNameplateDistance\": {},\n  \"MultiplayerNPCSmoothingRange\": {},\n  \"Language\": \"{}\",\n  \"KeyFavoriteModifier\": \"{}\",\n  \
              \"Fullscreen\": {},\n  \"WindowMaximized\": {},\n  \
              \"WindowBorderless\": {},\n  \"ControllerGlyphs\": {},\n  \"DisplayWidth\": {},\n  \"DisplayHeight\": {},\n  \
+             \"ThrottleWhenInactive\": {},\n  \
              \"MapEnabled\": {},\n  \
              \"HidePasswords\": {},\n  \"PlayWhenUnfocused\": {},\n  \"ShowItemText\": {},\n  \
              \"LastLaunchedVersion\": 329,\n  \"InvasionBarMode\": {},\n  \"PlacementPreview\": {},\n  \
@@ -1699,6 +1727,7 @@ impl Settings {
             self.auto_pause,
             self.world_rollbacks_to_keep,
             self.team_nameplate_distance,
+            self.multiplayer_npc_smoothing_range,
             json_escape(&self.language),
             json_escape(&self.favorite_key),
             self.fullscreen,
@@ -1707,6 +1736,7 @@ impl Settings {
             self.glyph_style,
             self.display_width,
             self.display_height,
+            self.throttle_when_inactive,
             self.map_enabled,
             self.hide_password,
             self.play_when_unfocused,
@@ -3645,6 +3675,27 @@ mod tests {
         );
     }
 
+    /// c2077 — `Main.ThrottleWhenInactive` (`Main.cs:2275`, `:4457`, `:4784`):
+    /// default true, the persisted key is read back and written out.
+    #[test]
+    fn throttle_when_inactive_round_trips_the_vanilla_key() {
+        assert!(Settings::default().throttle_when_inactive, "Main.cs:2275");
+        let s = Settings::parse(
+            "{\n  \"LastLaunchedVersion\": 329,\n  \"ThrottleWhenInactive\": false\n}\n",
+        );
+        assert!(!s.throttle_when_inactive, "the stored false is read back");
+        assert!(Settings::parse("{}").throttle_when_inactive, "missing keeps true");
+        assert!(
+            Settings::default()
+                .to_json()
+                .contains("\"ThrottleWhenInactive\": true,"),
+            "SaveSettings writes the key (Main.cs:4457)"
+        );
+        let mut s = Settings::default();
+        s.throttle_when_inactive = false;
+        assert!(!Settings::parse(&s.to_json()).throttle_when_inactive);
+    }
+
     /// `Main.TryPickingDefaultUIScale` (`Main.cs:4509-4518`): the fresh-install
     /// / reset pick is `displayHeight / 1080f * 1.1f`, clamped by `UIScaleMax`,
     /// then the flag is cleared so a second boot keeps the stored scale.
@@ -3969,6 +4020,8 @@ mod tests {
                 // `:4686`). The port writes it right after `AutoPause`, matching
                 // the port's own writer order.
                 "WorldRollbacksToKeep",
+                "TeamNameplateDistance",
+                "MultiplayerNPCSmoothingRange",
                 "Language",
                 // `configuration.Put("KeyFavoriteModifier", cFavoriteKey)`
                 // (`Main.cs:4382`): the `Main.FavoriteKey` config string.
@@ -3979,6 +4032,8 @@ mod tests {
                 "ControllerGlyphs",
                 "DisplayWidth",
                 "DisplayHeight",
+                // `configuration.Put("ThrottleWhenInactive", …)` (`Main.cs:4457`).
+                "ThrottleWhenInactive",
                 "MapEnabled",
                 "HidePasswords",
                 "PlayWhenUnfocused",

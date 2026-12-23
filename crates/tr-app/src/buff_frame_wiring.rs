@@ -287,6 +287,12 @@ pub fn update_buff_frame(
     let mut j = 0usize;
     while j < MAX_BUFFS {
         let buff = p.buffs.buff_type[j];
+        // c13190 — the entry `DelBuff` compacted into the deleted Wet (103)
+        // slot is skipped by the C# `DelBuff(j); continue;` + `j++` walk.
+        if p.wet_del_skipped_slot() == Some(j) {
+            j += 1;
+            continue;
+        }
         // F4-6 — the C# `buffTime <= 0` skip (`:9942-9945`) runs BEFORE the
         // decrement, so a buff that reached 0 THIS tick still runs its arm;
         // the purge moved to `:25791-25797`. `update_buffs_tick` already

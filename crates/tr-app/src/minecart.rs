@@ -1209,7 +1209,7 @@ const SPARK_BODY_ROLLS: usize = 13;
 /// The results of one spark's drain-time body calls, recorded inline at queue
 /// time (c0781): the C# runs `Minecart.WheelSparks` → the `MinecartDust`
 /// delegate → `Dust.NewDust` synchronously after each gate roll
-/// (`Player.cs:19988-19999`, `Minecart.cs:1644`, `DelegateMethods.cs:226-242`),
+/// (`Player.cs:19988-19999`, `Minecart.cs:1644`, `DelegateMethods.cs:227-243`),
 /// so its 11/12/13 rolls sit between the gate rolls. The port queues the
 /// request and replays these values at the pool drain instead of spending the
 /// stream draws there.
@@ -1240,32 +1240,55 @@ impl SparkRollRecorder<'_> {
 
 impl tr_core::particles::DustRng for SparkRollRecorder<'_> {
     fn next_max(&mut self, max: i32) -> i32 {
-        let v = tr_core::particles::DustRng::next_max(&mut self.rng, max);
+        let v = tr_core::loot::DropRng::next_max(&mut *self.rng, max);
         self.push(v as f32);
         v
     }
     fn next_range(&mut self, min: i32, max: i32) -> i32 {
-        let v = tr_core::particles::DustRng::next_range(&mut self.rng, min, max);
+        let v = tr_core::loot::DropRng::next_range(&mut *self.rng, min, max);
         self.push(v as f32);
         v
     }
     fn next_float(&mut self) -> f32 {
-        let v = tr_core::particles::DustRng::next_float(&mut self.rng);
+        let v = tr_core::loot::DropRng::next_float(&mut *self.rng);
         self.push(v);
         v
     }
 }
 
-/// Replays a recorded [`SparkBodyRolls`] through the `DustRng` seam.
+/// Replays a recorded [`SparkBodyRolls`] through the `DustRng` seam. The
+/// pressure-band roll is NOT recorded (it is a live pool-pressure decision,
+/// `Dust.cs:121-155`): it draws on the live stream (`live`) at the first
+/// free slot `first_free` against the real `max_dust_to_draw`. When the band
+/// refuses, `Dust.NewDust` skips the recorded six default-block draws and the
+/// replay jumps to the delegate's post-spawn arms (which C# still rolls on
+/// `Main.dust[6000]`). `skip_defaults` covers the refusals before the loop
+/// (guards/cull, or a full scan): same six-draw skip, no band draw.
 struct SparkReplayRand<'a> {
     rolls: &'a SparkBodyRolls,
     pos: usize,
     /// The `pos` at which `Dust.NewDust` makes its pressure-band roll (after
     /// the TerraFart green arm's colour `NextFloat`, so 1 there, else 0).
     band_at: usize,
+    /// The live stream (band roll only; the recorded body does not move it).
+    live: &'a mut dyn tr_core::particles::DustRng,
+    /// The first inactive slot `NewDust` scans to (`Dust.cs:110-121`).
+    first_free: usize,
+    /// `Main.maxDustToDraw` from the live spawn ctx (`Dust.cs:121-155`).
+    max_dust_to_draw: i32,
+    /// `NewDust` refuses before the default block (guard/cull or no free
+    /// slot): skip the six recorded defaults before the delegate arms.
+    skip_defaults: bool,
 }
 
 impl SparkReplayRand<'_> {
+    fn skip_refused_defaults(&mut self) {
+        if self.skip_defaults && self.pos == self.band_at {
+            self.pos = self.band_at + 6;
+            self.skip_defaults = false;
+        }
+    }
+
     fn next_val(&mut self) -> f32 {
         assert!(
             self.pos < self.rolls.len as usize,
@@ -1279,30 +1302,48 @@ impl SparkReplayRand<'_> {
 
 impl tr_core::particles::DustRng for SparkReplayRand<'_> {
     fn next_max(&mut self, max: i32) -> i32 {
-        // The C# pressure-band roll (`Dust.cs:114-152`) precedes `NewDust`'s
-        // six default-block draws, i.e. precedes the inline-recorded body.
-        // Under pool pressure (>50% of slots live by scan index) the port
-        // cannot know it at queue time; pass the band without consuming a
-        // recorded value so the body stays aligned (documented residual: a
-        // pre-rolled spark is not refused by a pressure band).
+        self.skip_refused_defaults();
+        // `Dust.cs:121-155`: the pressure-band roll precedes `NewDust`'s six
+        // default-block draws (the first default draw is `Next(1)`, never a
+        // band divisor). It draws on the live stream with the real
+        // `max_dust_to_draw`; a refusal skips the recorded six defaults.
         if self.pos == self.band_at && max != 1 {
-            return 1;
+            let v = self.live.next_max(max);
+            let fi = self.first_free as f64;
+            let maxd = self.max_dust_to_draw as f64;
+            let refused = if fi > maxd * 0.9 {
+                v != 0
+            } else if fi > maxd * 0.8 {
+                v != 0
+            } else if fi > maxd * 0.7 {
+                v == 0
+            } else if fi > maxd * 0.6 {
+                v == 0
+            } else {
+                v == 0
+            };
+            if refused {
+                self.pos = self.band_at + 6;
+            }
+            return v;
         }
         self.next_val() as i32
     }
     fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+        self.skip_refused_defaults();
         self.next_val() as i32
     }
     fn next_float(&mut self) -> f32 {
+        self.skip_refused_defaults();
         self.next_val()
     }
 }
 
-/// Roll one spark's drain-time body inline (`DelegateMethods.cs:226-242`,
-/// `:330-345`, `:355-370`, `:376-391` + `Dust.cs:177-197`): the 6 `NewDust`
+/// Roll one spark's drain-time body inline (`DelegateMethods.cs:227-243`,
+/// `:331-347`, `:356-372`, `:377-393` + `Dust.cs:177-197`): the 6 `NewDust`
 /// internal draws then the delegate's post-spawn arms, in the exact order
 /// [`spawn_spark`] replays them.
-fn roll_spark_body(rng: &mut tr_core::UnifiedRandom, body: SparkBody) -> SparkBodyRolls {
+fn roll_spark_body(rng: &mut dyn tr_core::loot::DropRng, body: SparkBody) -> SparkBodyRolls {
     let mut rec = SparkRollRecorder {
         rng,
         vals: [0.0; SPARK_BODY_ROLLS],
@@ -1323,7 +1364,7 @@ fn roll_spark_body(rng: &mut tr_core::UnifiedRandom, body: SparkBody) -> SparkBo
     let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
     let _ = tr_core::particles::DustRng::next_range(&mut rec, -20, 21);
     match body {
-        // `:227-242` (`Sparks`) / `:376-391` (`SparksMech`): fadeIn, the three
+        // `:228-243` (`Sparks`) / `:378-393` (`SparksMech`): fadeIn, the three
         // velocity rolls, gravity.
         SparkBody::Dust213 | SparkBody::Dust260 => {
             let _ = tr_core::particles::DustRng::next_max(&mut rec, 51);
@@ -1332,7 +1373,7 @@ fn roll_spark_body(rng: &mut tr_core::UnifiedRandom, body: SparkBody) -> SparkBo
             let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 31);
             let _ = tr_core::particles::DustRng::next_max(&mut rec, 3);
         }
-        // `:332-345` (`SparksFart`): two alpha bumps, gravity, three velocity.
+        // `:333-346` (`SparksFart`): two alpha bumps, gravity, three velocity.
         SparkBody::Dust211 => {
             let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
             let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
@@ -1341,7 +1382,7 @@ fn roll_spark_body(rng: &mut tr_core::UnifiedRandom, body: SparkBody) -> SparkBo
             let _ = tr_core::particles::DustRng::next_range(&mut rec, 25, 101);
             let _ = tr_core::particles::DustRng::next_range(&mut rec, 15, 31);
         }
-        // `:357-370` (`SparksTerraFart`'s green arm): same as Fart after the
+        // `:358-371` (`SparksTerraFart`'s green arm): same as Fart after the
         // colour `NextFloat` (drawn above before `NewDust`).
         SparkBody::Dust107 => {
             let _ = tr_core::particles::DustRng::next_max(&mut rec, 2);
@@ -1368,7 +1409,7 @@ pub(crate) fn live_type(pool: &tr_core::particles::DustPool, ty: i32) -> usize {
 }
 
 /// The drain-time half of the cart's `MinecartDust` delegate
-/// (`DelegateMethods.Minecart.Sparks` `DelegateMethods.cs:227-242` and its
+/// (`DelegateMethods.Minecart.Sparks` `DelegateMethods.cs:228-243` and its
 /// variants): the pool's verbatim spawn — its rolls ride the client's stream
 /// (or replay the inline [`SparkBodyRolls`] recorded by [`wheel_sparks`]) —
 /// then the delegate's post-spawn arms. The arms roll even when the pool
@@ -1384,23 +1425,32 @@ pub(crate) fn spawn_spark<R: tr_core::particles::DustRng>(
     match spawn.body_rolls {
         Some(rolls) => {
             let band_at = if spawn.body == SparkBody::Dust107 { 1 } else { 0 };
+            let dust_type = match spawn.body {
+                SparkBody::Dust213 => 213,
+                SparkBody::Dust260 => 260,
+                SparkBody::Dust211 => 211,
+                SparkBody::Dust107 => 107,
+            };
+            // `Dust.cs:102-155`: the guard chain + screen cull and the pool
+            // scan decide the pressure band at drain time, on the live stream
+            // and the live `ctx.max_dust_to_draw`; a refusal before the loop
+            // (or a full scan) skips the recorded six defaults.
+            let precheck_ok = pool.new_dust_precheck(ctx, spawn.pos, dust_type);
+            let first_free = pool
+                .slots()
+                .iter()
+                .take(tr_core::particles::DUST_SENTINEL)
+                .position(|d| !d.active);
             let mut replay = SparkReplayRand {
                 rolls: &rolls,
                 pos: 0,
                 band_at,
+                live: rng,
+                first_free: first_free.unwrap_or(0),
+                max_dust_to_draw: ctx.max_dust_to_draw,
+                skip_defaults: !precheck_ok || first_free.is_none(),
             };
-            // The recorded body has no pressure-band roll (the band is a
-            // pool-pressure decision the queue-time roll cannot know). Run
-            // the replay with a wide budget so `NewDust` takes its bottom
-            // `else` arm: the band passes without consuming a recorded value
-            // and the body stays aligned (documented residual).
-            let mut replay_ctx = *ctx;
-            replay_ctx.max_dust_to_draw = replay_ctx
-                .max_dust_to_draw
-                .max(0)
-                .saturating_mul(2)
-                .max(12_000);
-            spawn_spark_body(pool, &mut replay, &replay_ctx, world, spawn)
+            spawn_spark_body(pool, &mut replay, ctx, world, spawn)
         }
         None => spawn_spark_body(pool, rng, ctx, world, spawn),
     }
@@ -1421,9 +1471,9 @@ fn spawn_spark_body<R: tr_core::particles::DustRng>(
     }
 }
 
-/// `DelegateMethods.Minecart.Sparks` (`DelegateMethods.cs:226-241`) — the
-/// type-213 body. `SparksMeow` (`:397-413`) is the SAME body plus the
-/// `dust.shader = GameShaders.Armor.GetShaderFromItemId(2870)` write (`:398`,
+/// `DelegateMethods.Minecart.Sparks` (`DelegateMethods.cs:224-243`) — the
+/// type-213 body. `SparksMeow` (`:395-415`) is the SAME body plus the
+/// `dust.shader = GameShaders.Armor.GetShaderFromItemId(2870)` write (`:399`,
 /// the documented `Dust.shader` drop — no draw-shader chain).
 fn spawn_spark_213<R: tr_core::particles::DustRng>(
     pool: &mut tr_core::particles::DustPool,
@@ -1432,7 +1482,7 @@ fn spawn_spark_213<R: tr_core::particles::DustRng>(
     world: &World,
     spawn: SparkSpawn,
 ) -> usize {
-    // `DelegateMethods.cs:226`: `Dust.NewDust(dustPosition, 1, 1, 213,
+    // `DelegateMethods.cs:227`: `Dust.NewDust(dustPosition, 1, 1, 213,
     // Next(-2,3), Next(-2,3))` — the speed args were rolled at queue time
     // ([`wheel_sparks`]); the pool rolls its own chain on the same stream.
     let idx = pool.new_dust(
@@ -1449,18 +1499,18 @@ fn spawn_spark_213<R: tr_core::particles::DustRng>(
         tr_core::particles::Color::default(),
         1.0,
     );
-    // `:227-229`: `noGravity = true` twice (verbatim), then the fadeIn band
+    // `:228-230`: `noGravity = true` twice (verbatim), then the fadeIn band
     // over the pool's rolled scale.
     let slot = pool.slot_mut(idx);
     slot.no_gravity = true;
     slot.fade_in = slot.scale + 1.0 + 0.01 * rng.next_max(51) as f32;
     slot.no_gravity = true;
-    // `:230-232`: the velocity recipe — three rolls, then the `:233` lift.
+    // `:231-233`: the velocity recipe — three rolls, then the `:234` lift.
     slot.velocity *= rng.next_range(15, 51) as f32 * 0.01;
     slot.velocity.x *= rng.next_range(25, 101) as f32 * 0.01;
     slot.velocity.y -= rng.next_range(15, 31) as f32 * 0.1;
     slot.position.y -= 4.0;
-    // `:234-241`: 2-in-3 the spark gains gravity; otherwise it stays
+    // `:235-242`: 2-in-3 the spark gains gravity; otherwise it stays
     // weightless and shrinks.
     if rng.next_max(3) != 0 {
         slot.no_gravity = false;
@@ -1495,31 +1545,8 @@ impl Default for DustPlayerSnap {
     }
 }
 
-/// `Main.UpdateWorld_Dust`'s single ported pass (`Main.cs:18045-18047`): the
-/// shared `Dust.UpdateDust` loop (`Dust.cs:420-2423`,
-/// `DustPool::update_dust`) drives the head (incl. the `pre_move` shrink/lift
-/// + the canonical inline lava-bubble increment, `:468-476`), the move and
-/// the kills, and the hook is the W4-d50 physics chain
-/// (`tr_core::dust_physics::type_chain`, `:478-2334`) over the
-/// `DustPhysicsEnv` seam — the 213/268 hand-dispatches retired into it
-/// (research/69 §4-6+8). ONE pass per frame: the C# calls `UpdateDust` once,
-/// so every active slot integrates exactly once. The hook's bool is the
-/// SECOND-chain match (`:2130-2334`), suppressing the skeleton's `:2335`
-/// gravity tail exactly as the C#'s else-if does; the FIRST-ladder arms
-/// (213/268 included) return false and take the tail alongside.
-/// Post-pass: the `SandStormCount`/`snowDust` env deltas land on the pool
-/// (the head resets ride `update_dust`, `:428-429` — the d54 ONE-EDIT hunk
-/// `84eb739b` landing shape). The child-spawn sink is allocated **inline** by
-/// `DustPool::update_dust_spawning`: `NewDust` runs at the triggering slot, on
-/// the same stream position and with the running `Dust.dCount` (`:440`, its
-/// `:97` cull), so a spawned child also takes its first update in this pass
-/// when it lands after the current slot (`Dust.cs:103-107`, `:1084-1089`).
-/// `spawn_ctx` is the inline `NewDust` ctx (the App's `spawn_ctx()`);
-/// `light_color` is the `Lighting.GetColor` probe (43's death check,
-/// `:1405`) — the caller passes the bright default until the S1-E-5 sample
-/// seam lands (`dust_physics` module docs).
-/// `DelegateMethods.Minecart.SparksMech` (`DelegateMethods.cs:376-391`) — the
-/// 213 body with dust 260 and a `+0.5` fadeIn band (`:378`, vs the 213 `+1`).
+/// `DelegateMethods.Minecart.SparksMech` (`DelegateMethods.cs:374-393`) — the
+/// 213 body with dust 260 and a `+0.5` fadeIn band (`:379`, vs the 213 `+1`).
 fn spawn_spark_mech<R: tr_core::particles::DustRng>(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut R,
@@ -1527,7 +1554,7 @@ fn spawn_spark_mech<R: tr_core::particles::DustRng>(
     world: &World,
     spawn: SparkSpawn,
 ) -> usize {
-    // `:376`: `Dust.NewDust(dustPosition, 1, 1, 260, Next(-2,3), Next(-2,3))`.
+    // `:377`: `Dust.NewDust(dustPosition, 1, 1, 260, Next(-2,3), Next(-2,3))`.
     let idx = pool.new_dust(
         rng,
         ctx,
@@ -1543,18 +1570,18 @@ fn spawn_spark_mech<R: tr_core::particles::DustRng>(
         1.0,
     );
     let slot = pool.slot_mut(idx);
-    // `:377` — noGravity, then `:378` the fadeIn band
+    // `:378` — noGravity, then `:379` the fadeIn band
     // `scale + 0.5 + 0.01*Next(0,51)` from the SPAWN scale (the C# assigns it
-    // before the velocity recipe and the 1-in-3 ×0.6 shrink, `:384-391`).
+    // before the velocity recipe and the 1-in-3 ×0.6 shrink, `:385-392`).
     slot.no_gravity = true;
     let fade_roll = rng.next_max(51) as f32;
     slot.fade_in = slot.scale + 0.5 + 0.01 * fade_roll;
-    // `:379-383`: the same velocity recipe + lift.
+    // `:380-384`: the same velocity recipe + lift.
     slot.velocity *= rng.next_range(15, 51) as f32 * 0.01;
     slot.velocity.x *= rng.next_range(25, 101) as f32 * 0.01;
     slot.velocity.y -= rng.next_range(15, 31) as f32 * 0.1;
     slot.position.y -= 4.0;
-    // `:384-391`: the same 2-in-3 gravity flip.
+    // `:385-392`: the same 2-in-3 gravity flip.
     if rng.next_max(3) != 0 {
         slot.no_gravity = false;
     } else {
@@ -1563,7 +1590,7 @@ fn spawn_spark_mech<R: tr_core::particles::DustRng>(
     idx
 }
 
-/// `DelegateMethods.Minecart.SparksFart` (`DelegateMethods.cs:330-345`) —
+/// `DelegateMethods.Minecart.SparksFart` (`DelegateMethods.cs:329-347`) —
 /// dust 211, alpha 50, scale 0.8; two independent 50% `alpha += 25` rolls,
 /// `noLight = true`, the `Next(3) == 0` gravity pick, then the velocity
 /// recipe + lift. NO fadeIn band (the 213 body's is absent here).
@@ -1574,7 +1601,7 @@ fn spawn_spark_fart<R: tr_core::particles::DustRng>(
     world: &World,
     spawn: SparkSpawn,
 ) -> usize {
-    // `:331`: `Dust.NewDust(dustPosition, 1, 1, 211, Next(-2,3), Next(-2,3),
+    // `:332`: `Dust.NewDust(dustPosition, 1, 1, 211, Next(-2,3), Next(-2,3),
     // 50, default, 0.8f)`.
     let idx = pool.new_dust(
         rng,
@@ -1591,17 +1618,17 @@ fn spawn_spark_fart<R: tr_core::particles::DustRng>(
         0.8,
     );
     let slot = pool.slot_mut(idx);
-    // `:332-339`: two independent `Next(2) == 0` alpha bumps.
+    // `:333-340`: two independent `Next(2) == 0` alpha bumps.
     if rng.next_max(2) == 0 {
         slot.alpha += 25;
     }
     if rng.next_max(2) == 0 {
         slot.alpha += 25;
     }
-    // `:340-341`: `noLight = true`, then the gravity pick.
+    // `:341-342`: `noLight = true`, then the gravity pick.
     slot.no_light = true;
     slot.no_gravity = rng.next_max(3) == 0;
-    // `:342-345`: the velocity recipe + lift.
+    // `:343-346`: the velocity recipe + lift.
     slot.velocity *= rng.next_range(15, 51) as f32 * 0.01;
     slot.velocity.x *= rng.next_range(25, 101) as f32 * 0.01;
     slot.velocity.y -= rng.next_range(15, 31) as f32 * 0.1;
@@ -1610,7 +1637,7 @@ fn spawn_spark_fart<R: tr_core::particles::DustRng>(
 }
 
 /// `DelegateMethods.Minecart.SparksTerraFart`'s green arm
-/// (`DelegateMethods.cs:355-370`) — dust 107, alpha 100, scale 0.8, the
+/// (`DelegateMethods.cs:349-372`) — dust 107, alpha 100, scale 0.8, the
 /// `Color.Lerp(new Color(64,220,96), White, NextFloat()*0.3)` spawn colour
 /// (the NextFloat draws AFTER the two speed args, inside the NewDust arg
 /// list), two 50% alpha bumps, `noLightEmittance = true`, the gravity pick,
@@ -1622,7 +1649,7 @@ fn spawn_spark_terra<R: tr_core::particles::DustRng>(
     world: &World,
     spawn: SparkSpawn,
 ) -> usize {
-    // `:356`: the colour's `NextFloat()*0.3f` lerp amount draws here (the C#
+    // `:357`: the colour's `NextFloat()*0.3f` lerp amount draws here (the C#
     // evaluates the NewDust args left-to-right: the two speeds were rolled at
     // queue time, the colour's NextFloat is the next draw).
     let amount = rng.next_float() * 0.3;
@@ -1642,17 +1669,17 @@ fn spawn_spark_terra<R: tr_core::particles::DustRng>(
         0.8,
     );
     let slot = pool.slot_mut(idx);
-    // `:357-364`: two independent `Next(2) == 0` alpha bumps.
+    // `:358-365`: two independent `Next(2) == 0` alpha bumps.
     if rng.next_max(2) == 0 {
         slot.alpha += 25;
     }
     if rng.next_max(2) == 0 {
         slot.alpha += 25;
     }
-    // `:365-366`: `noLightEmittance = true`, then the gravity pick.
+    // `:366-367`: `noLightEmittance = true`, then the gravity pick.
     slot.no_light_emittance = true;
     slot.no_gravity = rng.next_max(3) == 0;
-    // `:367-370`: the velocity recipe + lift.
+    // `:368-371`: the velocity recipe + lift.
     slot.velocity *= rng.next_range(15, 51) as f32 * 0.01;
     slot.velocity.x *= rng.next_range(25, 101) as f32 * 0.01;
     slot.velocity.y -= rng.next_range(15, 31) as f32 * 0.1;
@@ -1672,7 +1699,8 @@ fn terra_fart_color(amount: f32) -> tr_core::particles::Color {
 /// The cart-spark `Dust.UpdateDust` pass over the pool's 213/260/211/107 slots,
 /// in the C# source order. Death deactivates the slot (`Dust.cs:449` and
 /// passim) — the pool keeps its 6000 fixed slots.
-/// `Main.UpdateWorld_Dust`'s single ported pass (`Main.cs:18045-18047`): the
+/// `Main.UpdateWorld_Dust`'s single ported pass (`Main.cs:18326`, called at
+/// `:18065`): the
 /// shared `Dust.UpdateDust` loop (`Dust.cs:420-2423`,
 /// `DustPool::update_dust`) drives the head, the move and the kills, and this
 /// entry dispatches the ported per-type arms — the wheel sparks' 213 + the
@@ -1707,6 +1735,7 @@ pub(crate) fn tick(
         show_sandstorm_visuals,
         spawn_ctx,
         None,
+        &[],
     )
 }
 
@@ -1716,6 +1745,10 @@ pub(crate) fn tick(
 /// chain's only ambient reader is type 43's full-dark kill
 /// (`dust_physics.rs`, `Dust.cs:1412-1438`); the white default made it inert
 /// (a18-dp1-5, the S1-E-5 seam).
+///
+/// `npc_deltas[i]` is `Main.npc[i].position - Main.npc[i].oldPosition` for
+/// this tick — the type-272 `customData is NPC` follower (`Dust.cs:2405-2409`)
+/// reads it for dusts tagged through [`tr_core::particles::Dust::custom_npc`].
 pub(crate) fn tick_lit(
     pool: &mut tr_core::particles::DustPool,
     rng: &mut impl tr_core::particles::DustRng,
@@ -1729,6 +1762,7 @@ pub(crate) fn tick_lit(
     spawn_ctx: &tr_core::particles::SpawnCtx,
     light_map: &tr_core::lighting::LightMap,
     brightness: f32,
+    npc_deltas: &[Vec2],
 ) {
     tick_with_light(
         pool,
@@ -1742,6 +1776,7 @@ pub(crate) fn tick_lit(
         show_sandstorm_visuals,
         spawn_ctx,
         Some((light_map, brightness)),
+        npc_deltas,
     )
 }
 
@@ -1757,6 +1792,7 @@ fn tick_with_light(
     show_sandstorm_visuals: bool,
     spawn_ctx: &tr_core::particles::SpawnCtx,
     light_probe: Option<(&tr_core::lighting::LightMap, f32)>,
+    npc_deltas: &[Vec2],
 ) {
     // The `Collision` probes bind the landed tr-app ports (the same seam
     // shape as the pool's `WetProbe`): `Collision.SolidCollision`
@@ -1799,6 +1835,16 @@ fn tick_with_light(
         |d: &mut tr_core::particles::Dust,
          rng: &mut _,
          spawns: &mut Vec<tr_core::dust_physics::DustChildSpawn>| {
+            // `Dust.cs:2405-2409` — the type-272 `customData is NPC` follower:
+            // `dust.position += npc.position - npc.oldPosition`. The tag is the
+            // `Main.npc` slot; the delta snapshot is this tick's displacement.
+            if d.dust_type == 272 {
+                if let Some(i) = d.custom_npc {
+                    if let Some(delta) = npc_deltas.get(i) {
+                        d.position += *delta;
+                    }
+                }
+            }
             let mut env = tr_core::dust_physics::DustPhysicsEnv {
                 world,
                 show_sandstorm_visuals,
@@ -2013,13 +2059,13 @@ fn dust_black_kill(c: tr_core::particles::Color) -> bool {
 
 /// `Main.rand.Next(max)` (`UnifiedRandom.cs:135-142`): `Next(0)` rolls 0 and
 /// still pays its `Sample()` draw.
-fn next_int(rng: &mut tr_core::UnifiedRandom, max: u32) -> u32 {
-    rng.next_max(max.max(1) as i32) as u32
+fn next_int(rng: &mut dyn tr_core::loot::DropRng, max: u32) -> u32 {
+    tr_core::loot::DropRng::next_max(rng, max.max(1) as i32) as u32
 }
 
 /// `Main.rand.Next(min, max)` (`UnifiedRandom.cs:121-133`).
-fn next_range(rng: &mut tr_core::UnifiedRandom, min: i32, max_exclusive: i32) -> i32 {
-    rng.next_range(min, max_exclusive)
+fn next_range(rng: &mut dyn tr_core::loot::DropRng, min: i32, max_exclusive: i32) -> i32 {
+    tr_core::loot::DropRng::next_range(rng, min, max_exclusive)
 }
 
 /// `Minecart.WheelSparks` (`Minecart.cs:1640-1648`): the magnet-formula spark
@@ -2033,7 +2079,7 @@ fn next_range(rng: &mut tr_core::UnifiedRandom, min: i32, max_exclusive: i32) ->
 #[allow(dead_code)]
 pub(crate) fn wheel_sparks(
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut tr_core::UnifiedRandom,
+    rng: &mut dyn tr_core::loot::DropRng,
     position: Vec2,
     width: i32,
     height: i32,
@@ -2058,7 +2104,7 @@ pub(crate) fn wheel_sparks(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn wheel_sparks_with(
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut tr_core::UnifiedRandom,
+    rng: &mut dyn tr_core::loot::DropRng,
     position: Vec2,
     width: i32,
     height: i32,
@@ -2116,7 +2162,7 @@ pub(crate) fn wheel_sparks_with(
 pub(crate) fn rolling_wheel_sparks(
     sounds: &mut Vec<CartCue>,
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut tr_core::UnifiedRandom,
+    rng: &mut dyn tr_core::loot::DropRng,
     position: Vec2,
     width: i32,
     height: i32,
@@ -2146,7 +2192,7 @@ pub(crate) fn rolling_wheel_sparks(
 pub(crate) fn rolling_wheel_sparks_with(
     sounds: &mut Vec<CartCue>,
     sparks: &mut Vec<SparkSpawn>,
-    rng: &mut tr_core::UnifiedRandom,
+    rng: &mut dyn tr_core::loot::DropRng,
     position: Vec2,
     width: i32,
     height: i32,
@@ -5065,14 +5111,39 @@ mod tests {
         spawn_spark(&mut pool_b, &mut rng_b, &ctx, &world, direct);
         assert_eq!(pool_a.slot(0), pool_b.slot(0), "replayed dust equals the drain-time draw");
         assert_eq!(rng, rng_b, "both paths end at the same stream position");
-        // Under pool pressure the replay passes the band without consuming a
-        // recorded value, so the body values stay aligned (the documented
-        // residual: a pre-rolled spark is not refused by a pressure band).
+        // Under pool pressure the replay runs the real `Dust.cs:121-155` band
+        // on the live stream with the real `ctx.max_dust_to_draw` (first free
+        // slot 5401 > 6000*0.9 → the `Next(4) != 0` refusal band). A refusing
+        // stream consumes the one band draw and returns the sentinel without
+        // taking the slot; the delegate arms replay onto the sentinel.
+        let mut pool_refuse = tr_core::particles::DustPool::new();
+        for i in 0..=5400 {
+            pool_refuse.slot_mut(i).active = true;
+        }
+        let mut rng_refuse = seed_with_first_next4_refused();
+        let mut twin_refuse = seed_with_first_next4_refused();
+        let _ = twin_refuse.next_max(4);
+        let refused = spawn_spark(&mut pool_refuse, &mut rng_refuse, &ctx, &world, queue[0]);
+        assert_eq!(
+            refused,
+            tr_core::particles::DUST_SENTINEL,
+            "the 0.9 pressure band refused the spawn"
+        );
+        assert!(!pool_refuse.slot(5401).active, "no slot taken on refusal");
+        assert_eq!(rng_refuse, twin_refuse, "one band `Next(4)` consumed");
+        // A passing stream consumes the same one band draw (and only that
+        // draw: the recorded six defaults + five arms are replayed), lands on
+        // the first free slot and mirrors the unpressured body.
         let mut pool_p = tr_core::particles::DustPool::new();
         for i in 0..=5400 {
             pool_p.slot_mut(i).active = true;
         }
-        spawn_spark(&mut pool_p, &mut rng, &ctx, &world, queue[0]);
+        let mut rng_p = seed_with_first_next4_passed();
+        let mut twin_p = seed_with_first_next4_passed();
+        let _ = twin_p.next_max(4);
+        let idx_p = spawn_spark(&mut pool_p, &mut rng_p, &ctx, &world, queue[0]);
+        assert_eq!(idx_p, 5401, "the band passed at the first free slot");
+        assert_eq!(rng_p, twin_p, "exactly the band `Next(4)` consumed");
         let da = pool_a.slot(0);
         let dp = pool_p.slot(5401);
         assert!(dp.active && dp.dust_type == 213, "the band passed");

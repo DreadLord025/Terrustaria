@@ -334,7 +334,7 @@ pub fn find_npc_looking_for_home_that_can_move_in(
         if npc.hp <= 0 {
             continue;
         }
-        if npc.home.is_none()
+        if (npc.homeless || npc.home.is_none())
             && npc.kind.net_id() == npc_type
             && npc.look_for_home_timeout == 0
             && tr_core::housing::check_special_town_npc_spawning_conditions(
@@ -367,7 +367,7 @@ pub fn find_any_homeless_town_npc(npcs: &[Npc], include_guide: bool) -> Option<u
         // The full vanilla `townNPC` flag (I8-1) — a homeless seller is a valid
         // relocation target.
         if npc.kind.is_town_npc_like()
-            && npc.home.is_none()
+            && (npc.homeless || npc.home.is_none())
             && !matches!(id, 37 | 453 | 368 | 160)
             && (include_guide || id != 22)
         {
@@ -580,6 +580,7 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
         // set (I8-1, the housing-subset `is_town_npc` missed every seller).
         if !npc.kind.is_town_npc_like()
             || matches!(npc.kind.net_id(), 368 | 37 | 453)
+            || npc.homeless
             || npc.home.is_none()
             || npc.hp <= 0
         {

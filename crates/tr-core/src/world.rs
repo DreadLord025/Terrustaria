@@ -843,6 +843,11 @@ pub struct World {
     /// UNCONDITIONALLY (its base predates the four-case fix); at merge
     /// keep ONE field/drain and THIS case-31 gate.
     pub orb_smash_notify_pending: bool,
+    /// `WorldGen.Check3x2`'s case-26 arm (`WorldGen.cs:49940-49945`): a real
+    /// 3x2 altar (kind 26) reframed broken queues `SmashAltar`'s trigger cell
+    /// here; the app's break seam drains it (ore seeding, chat, Wraiths,
+    /// BEGONE_EVIL). Port-only bookkeeping — no C# field, no save byte.
+    pub altar_smash_pending: Vec<(i32, i32)>,
     /// `Main.invasionType` (`Main.cs:64455`): 1 = the Goblin Army.
     /// `DD2Event.Ongoing` (the Old One's Army) — the crystal summon
     /// raises it, the win/loss clears it.
@@ -1518,6 +1523,7 @@ impl World {
             orb_smash_crimson: false,
             orb_smash_chat_count: 0,
             orb_smash_notify_pending: false,
+            altar_smash_pending: Vec::new(),
             downed_goblins: false,
             downed_frost: false,
             downed_pirates: false,

@@ -794,7 +794,7 @@ impl Menu {
             pending_ticks: Vec::new(),
             set_key: None,
             // Seeded from the persisted table (`Main.LoadSettings`'s `Key*`
-            // reads, `Main.cs:4582-4600`) so the settings screen shows what the
+            // reads, `Main.cs:4616+`, `:4860-4879`) so the settings screen shows what the
             // input pass actually uses; `close_menu`/`park_menu` copy the edits
             // back.
             keybinds: seed_binds,

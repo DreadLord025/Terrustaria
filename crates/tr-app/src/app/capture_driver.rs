@@ -649,7 +649,7 @@ impl App {
             npcs: &self.npcs,
             items: &self.items,
             projectiles: &self.projectiles,
-            rain: &self.rain,
+            rain: &mut self.rain,
             scene_state: &self.scene_state,
         };
         let mut gpu_renderer = crate::app::capture_render::GpuCaptureRenderer {

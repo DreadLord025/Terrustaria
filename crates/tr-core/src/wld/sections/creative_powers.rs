@@ -34,30 +34,20 @@
 //! from the caller's list (all six are ported today, including freeze
 //! rain/wind and the difficulty slider).
 //!
-//! The slider values are remapped here, not stored verbatim
+//! The slider values are the raw caches, stored verbatim
 //! The two slider records' payload is `ASharedSliderPower._sliderCurrentValue
 //! Cache` — a float in **[0,1]** (`ModifyTimeRate.Save:972`,
 //! `DifficultySliderPower.Save:1181`) that the C# turns into its gameplay
 //! quantity on load through `UpdateInfoFromSliderValueCache`
 //! (`ModifyTimeRate.UpdateInfoFromSliderValueCache:882-885` =
 //! `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))`, so cache 0.5 is **x12**
-//! and cache 1 is **x24**; the difficulty slider's is at `:1023-1035`). The
-//! port's state owner (`tr_app::creative::PowerState::Slider`) carries that
-//! *derived* quantity — the time rate 1..24, the difficulty strength
-//! 0.5..3 — so the codec remaps in both directions; this module is the
-//! canonical home of the two representations (`tr_app::ui::journey`
-//! re-implements the same forward/inverse maps for the slider fill). The
-//! difficulty inverse picks the cache whose forward remap reads back the same
-//! quantised strength (the C# only ever writes the cache the slider held; the
-//! port stores the strength, so the inverse is the seam's own canonical pick —
-//! documented in `tr_app::creative`).
-//!
-//! The derived value round-trips exactly, but the cache byte does not: a
-//! vanilla cache in the middle of a rate/strength cell is written back as that
-//! cell's canonical cache (the x12 middle-click cache 0.5 reads as 12 and
-//! saves as 11/23 ≈ 0.478). Gameplay is identical either way; only the on-disk
-//! cache differs. Retaining the exact byte needs the state owner to carry the
-//! cache, not just the derived value.
+//! and cache 1 is **x24**; the difficulty slider's is at `:1023-1035`). This
+//! codec writes and reads that f32 **verbatim**, exactly like the C#'s
+//! `Save`/`Load`: the state owner (`tr_app::creative::persistent_powers` /
+//! `apply_persistent`) emits the raw `_sliderCurrentValueCache` and derives
+//! the rate/strength on load, so the on-disk cache byte round-trips (the x12
+//! middle-click cache 0.5 stays 0.5). [`slider_to_wire`] and
+//! [`difficulty_strength_from_cache`] remain the shared forward/inverse maps.
 
 use super::{SectionData, SectionPayload};
 use crate::binio::{Reader, Writer};
@@ -151,25 +141,8 @@ fn difficulty_cache_from_strength(strength: f32) -> f32 {
 
 /// The wire cache → the ported value for the id's slider payload
 /// (`ModifyTimeRate.Load:977-981` / `DifficultySliderPower.Load:1186-1190`'s
-/// `UpdateInfoFromSliderValueCache` calls). `None` = the id's payload rides
-/// the file verbatim (a toggle).
-fn slider_from_wire(id: u16, cache: f32) -> Option<f32> {
-    match id {
-        8 => Some(
-            // `(int)Math.Round(Utils.Remap(cache, 0, 1, 1, 24))` — banker's
-            // rounding, the C# `Math.Round` (`damage::round_bankers`).
-            round_bankers(f64::from(remap(
-                cache,
-                0.0,
-                1.0,
-                TIME_RATE_MIN,
-                TIME_RATE_MAX,
-            ))) as f32,
-        ),
-        12 => Some(difficulty_strength_from_cache(cache)),
-        _ => None,
-    }
-}
+/// `UpdateInfoFromSliderValueCache` calls). The state owner applies it on
+/// load; the codec keeps the raw cache verbatim.
 
 /// The ported value → the wire cache (`ModifyTimeRate.Save:972` /
 /// `DifficultySliderPower.Save:1181`'s inverse: the cache whose
@@ -211,10 +184,7 @@ pub fn read(r: &mut Reader, _version: i32) -> Option<WldCreativePowers> {
         };
         let value = match kind {
             PayloadKind::Bool => WldCreativeValue::Bool(r.boolean()?),
-            PayloadKind::F32 => {
-                let cache = r.f32()?;
-                WldCreativeValue::F32(slider_from_wire(id, cache).unwrap_or(cache))
-            }
+            PayloadKind::F32 => WldCreativeValue::F32(r.f32()?),
         };
         records.push((id, value));
     }
@@ -236,9 +206,9 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
         w.u16(id);
         match value {
             WldCreativeValue::Bool(v) => w.boolean(v),
-            // The slider's cache, not the ported value
-            // (`ModifyTimeRate.Save:972`'s inverse — the module header).
-            WldCreativeValue::F32(v) => w.f32(slider_to_wire(id, v)),
+            // The raw `_sliderCurrentValueCache`, verbatim
+            // (`ModifyTimeRate.Save:972` / `DifficultySliderPower.Save:1181`).
+            WldCreativeValue::F32(v) => w.f32(v),
         }
     }
     // `writer.Write(value: false)` (`:137`) — the list terminator.
@@ -341,63 +311,49 @@ mod tests {
 
     #[test]
     fn test_DW_7_6_a_hand_built_vanilla_slider_record_reads_as_the_rate() {
-        // F3 (Phase-6 review N1): a vanilla file carries the [0,1]
+        // F3 (Phase-6 review N1) + c5074: a vanilla file carries the [0,1]
         // `_sliderCurrentValueCache` (`ModifyTimeRate.Save:972`), which the C#
         // derives its rate from (`UpdateInfoFromSliderValueCache:882-885` =
-        // round(Remap(cache, 0, 1, 1, 24))). A record of 0.5 is x12, not 0.5x.
-        let mut bytes = record(8, &WldCreativeValue::F32(0.5));
-        bytes.push(0); // the terminator
-        let (back, pos) = read_at(&bytes);
-        let records = back.expect("reads").records;
-        assert_eq!(pos, bytes.len(), "the cursor lands on the terminator");
-        assert_eq!(
-            records,
-            vec![(8, WldCreativeValue::F32(12.0))],
-            "cache 0.5 reads back as the rate 12"
-        );
+        // round(Remap(cache, 0, 1, 1, 24))). The codec keeps the raw cache
+        // verbatim; the state owner derives x12 on load.
+        for cache in [0.0f32, 0.5, 1.0, 24.0, -7.0] {
+            let mut bytes = record(8, &WldCreativeValue::F32(cache));
+            bytes.push(0); // the terminator
+            let (back, pos) = read_at(&bytes);
+            let records = back.expect("reads").records;
+            assert_eq!(pos, bytes.len(), "the cursor lands on the terminator");
+            assert_eq!(
+                records,
+                vec![(8, WldCreativeValue::F32(cache))],
+                "the raw cache {cache} rides the file verbatim"
+            );
+        }
         // The C#'s own mapping, pinned at the endpoints and the middle text:
         // 0 → x1, 0.5 → x12, 1 → x24 (`x1`/`x12`/`x24` are the slider's three
         // labels, `ProvideSlider`'s `bottom/middle/topText_OnClick`).
         for (cache, rate) in [(0.0, 1.0), (0.5, 12.0), (1.0, 24.0)] {
-            let mut wire = record(8, &WldCreativeValue::F32(cache));
-            wire.push(0);
-            let (back, _) = read_at(&wire);
-            assert_eq!(
-                back.unwrap().records,
-                vec![(8, WldCreativeValue::F32(rate))],
-                "cache {cache} → x{rate}"
-            );
+            let derived = round_bankers(f64::from(remap(cache, 0.0, 1.0, 1.0, 24.0))) as f32;
+            assert_eq!(derived, rate, "cache {cache} → x{rate}");
         }
-        // A hostile cache outside [0,1] clamps to the slider's end
-        // (`Utils.Remap`'s clamped lerp, `Utils.cs:345-348`), never extrapolates.
-        let mut huge = record(8, &WldCreativeValue::F32(24.0));
-        huge.push(0);
-        let (back, _) = read_at(&huge);
-        assert_eq!(back.unwrap().records, vec![(8, WldCreativeValue::F32(24.0))]);
-        let mut low = record(8, &WldCreativeValue::F32(-7.0));
-        low.push(0);
-        let (back, _) = read_at(&low);
-        assert_eq!(back.unwrap().records, vec![(8, WldCreativeValue::F32(1.0))]);
     }
 
     #[test]
     fn test_DW_7_6_the_port_s_write_emits_the_vanilla_cache() {
-        // The mirror image: the port's state holds the rate, so the writer
-        // emits the cache the C# would have read that rate from.
-        let bytes = section(&[f32_record(8, 12.0)]);
-        // 12.0 → (12-1)/23 = 0.47826087f = 0x3EF50A3D.
-        assert_eq!(&bytes[3..7], &remap(12.0, 1.0, 24.0, 0.0, 1.0).to_le_bytes());
-        assert_eq!(&bytes[3..7], &0.47826087f32.to_le_bytes());
+        // c5074: the writer is the C#'s `writer.Write(_sliderCurrentValueCache)`
+        // (`ModifyTimeRate.Save:972`) — verbatim, no inverse remap, so the
+        // x12 middle-click cache 0.5 stays 0.5 on disk.
+        let bytes = section(&[f32_record(8, 0.5)]);
+        assert_eq!(&bytes[3..7], &0.5f32.to_le_bytes());
         let (back, _) = read_at(&bytes);
         assert_eq!(
             back.unwrap().records,
-            vec![(8, WldCreativeValue::F32(12.0))],
-            "the remap is an involution on the integral rates"
+            vec![(8, WldCreativeValue::F32(0.5))],
+            "the cache byte round-trips exactly"
         );
         // The two ends of the slider, and the byte the C# writes at x24:
         // `SetValueKeyboardForced(1f)` → cache 1.0 = 0x3F800000.
-        assert_eq!(&section(&[f32_record(8, 24.0)])[3..7], &1.0f32.to_le_bytes());
-        assert_eq!(&section(&[f32_record(8, 1.0)])[3..7], &0.0f32.to_le_bytes());
+        assert_eq!(&section(&[f32_record(8, 1.0)])[3..7], &1.0f32.to_le_bytes());
+        assert_eq!(&section(&[f32_record(8, 0.0)])[3..7], &0.0f32.to_le_bytes());
     }
 
     #[test]
@@ -424,7 +380,7 @@ mod tests {
             Some(WldCreativePowers {
                 records: vec![
                     bool_record(0, true),
-                    f32_record(8, 24.0),
+                    f32_record(8, 1.0),
                     bool_record(13, false)
                 ],
             })
@@ -435,7 +391,7 @@ mod tests {
         assert_eq!(
             section(&[
                 bool_record(0, true),
-                f32_record(8, 24.0),
+                f32_record(8, 1.0),
                 bool_record(13, false)
             ]),
             want
@@ -542,12 +498,9 @@ mod tests {
     #[test]
     fn test_DW_6_3_an_unported_vanilla_id_round_trips_through_the_codec() {
         // Freeze-rain (9) and freeze-wind (10) are per-world toggles; the
-        // difficulty slider (12) decodes its cache into the derived strength
-        // (`UpdateInfoFromSliderValueCache:1023-1035`) — cache 0.33 is the
-        // segment seam, strength 1.0. Build the records hand-written from the
-        // C#: id 12's payload is the raw [0,1] cache, NOT the derived strength,
-        // so `section()` (which applies the strength→cache inverse) would
-        // double-remap it.
+        // difficulty slider (12) carries its raw cache verbatim
+        // (`UpdateInfoFromSliderValueCache:1023-1035` is the state owner's job,
+        // cache 0.33 is the segment seam).
         let mut bytes = record(9, &WldCreativeValue::Bool(true));
         bytes.extend(record(10, &WldCreativeValue::Bool(true)));
         bytes.extend(record(12, &WldCreativeValue::F32(0.33))); // raw cache
@@ -559,7 +512,7 @@ mod tests {
                 records: vec![
                     bool_record(9, true),
                     bool_record(10, true),
-                    f32_record(12, 1.0)
+                    f32_record(12, 0.33)
                 ],
             })
         );
@@ -582,22 +535,23 @@ mod tests {
         assert_eq!(
             back,
             Some(WldCreativePowers {
-                records: vec![f32_record(12, 2.25)],
+                records: vec![f32_record(12, 0.75)],
             }),
-            "id 12 decodes into the quantised strength"
+            "id 12 keeps the raw cache verbatim"
         );
         assert_eq!(pos, bytes.len());
-        // The write inverse: the strength's canonical cache — the segment's
-        // un-remap (0.33 + 0.67 * (2.25-1)/2 = 0.74875), whose forward remap
-        // reads back the same 2.25.
+        // The writer emits the cache verbatim (`DifficultySliderPower.Save:1181`).
         let mut bag = SectionData::default();
-        bag.creative_powers.records = vec![f32_record(12, 2.25)];
+        bag.creative_powers.records = vec![f32_record(12, 0.75)];
         let mut w = Writer::new();
         write(&mut w, &bag, VER);
         let out = w.into_inner();
         let cache = f32::from_le_bytes(out[3..7].try_into().unwrap());
-        assert!((cache - 0.74875).abs() < 1e-6, "the canonical cache: {cache}");
-        assert_eq!(difficulty_strength_from_cache(cache), 2.25);
+        assert_eq!(cache, 0.75);
+        // The state owner derives the strength from that cache
+        // (`UpdateInfoFromSliderValueCache:1023-1035`): 0.75 →
+        // Remap(0.33,1,1,3) = 2.2537313 → *20 = 45.07 → round 45 → 2.25.
+        assert_eq!(difficulty_strength_from_cache(0.75), 2.25);
         // The endpoints: strength 0.5 ↔ cache 0, strength 3 ↔ cache 1.
         assert_eq!(difficulty_strength_from_cache(0.0), 0.5);
         assert_eq!(difficulty_strength_from_cache(1.0), 3.0);

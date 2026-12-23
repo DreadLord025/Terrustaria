@@ -2,18 +2,18 @@
 //! / `Player.GetAnglerReward`) — M4-TOWN-15.
 //!
 //! The vanilla keeps the quest on the Main statics: a 41-entry item pool
-//! (`Main.anglerQuestItemNetIDs`, `Main.cs:67032-67039`), a per-day re-roll
-//! (`AnglerQuestSwap`, `Main.cs:3754-3902`) that runs from
-//! `UpdateTime_StartDay` (`Main.cs:65373`), a turn-in
-//! (`NPCChatText_DoAnglerQuest`, `Main.cs:40227-40263`) and a four-part
-//! reward (`Player.GetAnglerReward`, `Player.cs:56302-56311`).
+//! (`Main.anglerQuestItemNetIDs`, `Main.cs:1888-1895`), a per-day re-roll
+//! (`AnglerQuestSwap`, `Main.cs:3967-4115`) that runs from
+//! `UpdateTime_StartDay` (`Main.cs:67206-67215`, call at `:67214`), a turn-in
+//! (`NPCChatText_DoAnglerQuest`, `Main.cs:41297-41333`) and a four-part
+//! reward (`Player.GetAnglerReward`, `Player.cs:57033-57043`).
 //! The port carries the state on the World (the single player collapses
 //! `anglerWhoFinishedToday`'s name list to one flag) and this module holds
 //! the pool, the roll ladder and the reward table.
 
 use tr_core::UnifiedRandom;
 
-/// `Main.anglerQuestItemNetIDs` (`Main.cs:67032-67039`): the 41 quest fish —
+/// `Main.anglerQuestItemNetIDs` (`Main.cs:1888-1895`): the 41 quest fish —
 /// the 39 Dye/Trap/Oyster/Boot/Mucus rows 2450-2488 plus the two Legendary
 /// quest fish 4393/4394.
 pub const QUEST_POOL: [u16; 41] = [
@@ -22,7 +22,7 @@ pub const QUEST_POOL: [u16; 41] = [
     2482, 2483, 2484, 2485, 2486, 2487, 2488, 4393, 4394,
 ];
 
-/// `Main.AnglerQuestSwap`'s `flag` (`Main.cs:3762`): the "any progression"
+/// `Main.AnglerQuestSwap`'s `flag` (`Main.cs:3975`): the "any progression"
 /// gate the 2476/2453/2473 rows need — `downedBoss1 || downedBoss2 ||
 /// downedBoss3 || hardMode || downedSlimeKing || downedQueenBee` (the port's
 /// `downed_eoc`/`downed_eow`/`downed_skeletron` are the C#'s Boss1/2/3).
@@ -39,7 +39,7 @@ pub struct QuestGates {
     pub has_world_surface: bool,
 }
 
-/// `Player.GetAnglerRewardRarityMultiplier` (`Player.cs:56313-56317`): the
+/// `Player.GetAnglerRewardRarityMultiplier` (`Player.cs:57045-57061`): the
 /// rarity reduction that scales every reward denominator. The C# multiplies
 /// the tier result by 0.9.
 pub fn reward_rarity_multiplier(quests_done: i32) -> f32 {
@@ -79,7 +79,7 @@ impl RewardSink for Vec<RewardLine> {
     }
 }
 
-/// `Main.AnglerQuestSwap` (`Main.cs:3754-3902`): the per-day quest re-roll.
+/// `Main.AnglerQuestSwap` (`Main.cs:3967-4115`): the per-day quest re-roll.
 ///
 /// The `netMode == 1` early return, the `anglerWhoFinishedToday.Clear()` and
 /// `anglerQuestFinished = false` day reset ride the caller (the World's
@@ -87,9 +87,9 @@ impl RewardSink for Vec<RewardLine> {
 /// id draws a fresh `Next(41)` (the global `Main.rand` stream, so the
 /// re-rolls consume it in order). The stream is the caller's
 /// `UpdateTime` (the swap runs from `UpdateTime_StartDay`,
-/// `Main.cs:65373`).
+/// `Main.cs:67206-67215`).
 pub fn angler_quest_swap(gates: &QuestGates, rng: &mut UnifiedRandom) -> u16 {
-    // `:3762`'s progression gate.
+    // `:3975`'s progression gate.
     let progressed = gates.downed_boss1
         || gates.downed_boss2
         || gates.downed_boss3
@@ -143,7 +143,7 @@ pub fn angler_quest_swap(gates: &QuestGates, rng: &mut UnifiedRandom) -> u16 {
         if (item == 2476 || item == 2453 || item == 2473) && !progressed {
             reject = true;
         }
-        // `:3825-3899`: the no-surface world's exclusions.
+        // `:4038-4112`: the no-surface world's exclusions.
         if !gates.has_world_surface {
             const NO_SURFACE: [u16; 18] = [
                 2476, 2479, 2480, 2452, 2453, 2481, 2483, 2456, 2458, 2459, 2461, 2467, 2468, 2487,

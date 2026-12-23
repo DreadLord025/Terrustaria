@@ -85,6 +85,13 @@ pub struct ChestCtx {
     /// The dungeon family (`Main.wallDungeon` at the anchor,
     /// `IsDungeon`'s probe).
     pub dungeon: bool,
+    /// The RESOLVED PRE-retype C# `flag12` (`:36592-36594`:
+    /// `chestTileType == 21 && (num9 == 13 || num10 in {159, 65, 158, 2219})`)
+    /// returned by the placement core (`BuriedChestPlace::flag12`): the remix
+    /// corrupt retype writes kind 467/style 3 AFTER the flag is set
+    /// (`:36608-36609`), so the 467 tail can still read it. `context_at`
+    /// leaves it `false` (a direct 467/style-3 event gets no flag12, c4855-c4858).
+    pub flag12: bool,
 }
 
 impl ChestCtx {
@@ -267,6 +274,7 @@ pub fn context_at(world: &World, x: i32, y: i32) -> ChestCtx {
             && world
                 .tile(x, y)
                 .is_some_and(|t| crate::scene::is_dungeon_wall(t.wall)),
+        flag12: false,
     }
 }
 
@@ -365,9 +373,15 @@ pub struct ChestSiteEvent {
     pub anniversary: bool,
     /// `SecretSeed.rainbowStuff.Enabled` (`MicroSeedFlags::RAINBOW_STUFF`):
     /// the rainbow glowstick 5643 (`GenerateRainbowGlowsticks` also trips on
-    /// `tenthAnniversaryWorldGen`, `WorldGen.cs:439-449`) and the rainbow
-    /// flare 5379 rows (`:37057-37066`/`:37355-37364`).
+    /// `tenthAnniversaryWorldGen`, `WorldGen.cs:439-449`), the rainbow
+    /// flare 5379 rows (`:37057-37066`/`:37355-37364`) and the rainbow
+    /// locked-chest 1260 row (`:37949-37954`).
     pub rainbow: bool,
+    /// `Main.vampireSeed` (`MicroSeedFlags::VAMPIRISM`): the deep torch row's
+    /// extra gate / doubled stack (`:37540-37547`), the deep weapon arm's
+    /// 1800/900 reroll (`:37368-37380`), the 5597 row (`:37955-37957`) and
+    /// the monster voice else-if (`:37963-37966`).
+    pub vampire: bool,
     /// `Main.notTheBeesWorld` (`SeedFlags::NOT_THE_BEES`): the `flag18`
     /// half (`flag18 = notTheBeesWorld && tenthAnniversaryWorld`, `:36433`)
     /// that arms the `(21, 29)`/`(467, 11)` jungle-family disjuncts.
@@ -498,6 +512,41 @@ pub fn stock_placed_chest_plain(
     not_near_other_chests: bool,
     plain_wood: Option<bool>,
 ) {
+    stock_placed_chest_plain_flag12(
+        world,
+        hook,
+        rng,
+        x,
+        y,
+        chest_style,
+        resolved_style,
+        chest_tile_type,
+        main_item,
+        not_near_other_chests,
+        plain_wood,
+        false,
+    );
+}
+
+/// [`stock_placed_chest_plain`] with the placement core's resolved PRE-retype
+/// `flag12` carried in (`WorldGen.cs:36592-36594`): the remix corrupt retype
+/// (`:36608-36609`) writes kind 467/style 3 AFTER the flag is set, so the
+/// stocking hook cannot re-derive it from the post-retype pair (c4855-c4858).
+#[allow(clippy::too_many_arguments)]
+pub fn stock_placed_chest_plain_flag12(
+    world: &mut World,
+    hook: Option<&mut ChestStockHook<'_>>,
+    rng: &mut impl WorldGenRand,
+    x: i32,
+    y: i32,
+    chest_style: i32,
+    resolved_style: i32,
+    chest_tile_type: u16,
+    main_item: u16,
+    not_near_other_chests: bool,
+    plain_wood: Option<bool>,
+    flag12: bool,
+) {
     let Some(hook) = hook else {
         // a02-FS1-3: vanilla records one `Main.chest` entry per successful
         // placement (`Chest.FindEmptyChest`/`PlaceChest`) whether or not a
@@ -519,6 +568,7 @@ pub fn stock_placed_chest_plain(
     // `num7`; `y` here is the chest's top-left, two rows above it.
     let floor_y = y + 2;
     let mut ctx = context_at(world, x + 1, floor_y);
+    ctx.flag12 = flag12;
     // `:36505` (flag4) is the site's ARGUMENT test — the jungle family is
     // `(chestTileType == 21 && (chestStyle == 10 || ((chestStyle == 8 ||
     // chestStyle == 29) && dualDungeons) || (chestStyle == 29 && flag18))) ||
@@ -572,6 +622,9 @@ pub fn stock_placed_chest_plain(
         rainbow: world
             .micro_seeds
             .contains(crate::seeds::MicroSeedFlags::RAINBOW_STUFF),
+        vampire: world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::VAMPIRISM),
         not_the_bees: world.seeds.contains(crate::seeds::SeedFlags::NOT_THE_BEES),
         dual_dungeons,
     };

@@ -1,7 +1,7 @@
-//! Item prefixes — `Item.Prefix` (`Item.cs:504-618`), the per-category roll
-//! tables (`PrefixLegacy.cs`), the stat multipliers
-//! (`Item.TryGetPrefixStatMultipliersForItem`, `Item.cs:709-1080`) and the
-//! equipment pass (`Player.GrantPrefixBenefits`, `Player.cs:13953-14047`).
+//! Item prefixes — `Item.Prefix` (`Item.cs:498-613`), the per-category roll
+//! tables (`GameContent/Prefixes/PrefixLegacy.cs`), the stat multipliers
+//! (`Item.TryGetPrefixStatMultipliersForItem`, `Item.cs:704-1075`) and the
+//! equipment pass (`Player.GrantPrefixBenefits`, `Player.cs:14040-14134`).
 //!
 //! The port recomputes the prefixed stats from the kind's defaults on demand
 //! (`prefixed_stats`) instead of mutating an instance: a natural drop is a
@@ -14,14 +14,14 @@
 //! kinds consume no stream draws. The draws are the C# `Main.rand`
 //! (`UnifiedRandom`) stream (`S1-A-5`); the worldgen chest seam feeds its pass
 //! stream through the blanket `WorldGenRand` adapter below (S1-A-4: vanilla's
-//! single `genRand`, `Item.cs:528`).
+//! single `genRand`, `Item.cs:522`).
 
 use crate::itemdata::ItemDef;
 use crate::player::Player;
 use tr_core::UnifiedRandom;
 use tr_core::damage::round_bankers;
 
-// --- The roll tables (`PrefixLegacy.Prefixes`, static ctor :29-59) ----------
+// --- The roll tables (`GameContent/Prefixes/PrefixLegacy.cs`, field init :9-62)
 
 pub(crate) const PREFIXES_FOR_SWORDS: &[u16] = &[
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 36, 37, 38, 53, 54, 55, 39, 40, 56, 41, 57,
@@ -53,9 +53,9 @@ pub(crate) const PREFIXES_FOR_ACCESSORIES: &[u16] = &[
     62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80,
 ];
 
-// --- The category membership sets (`PrefixLegacy.ItemSets`, static ctor
-// :62-71; membership decides the roll table in `Item.GetRollablePrefixes`
-// order, `Item.cs:1101-1140`) ----------------------------------------------
+// --- The category membership sets (`PrefixLegacy.ItemSets`, field init
+// :65-81; membership decides the roll table in `Item.GetRollablePrefixes`
+// order, `Item.cs:1096-1132`) ----------------------------------------------
 
 const SWORDS_HAMMERS_AXES_PICKS: &[u16] = &[
     1, 4, 6, 7, 10, 24, 45, 46, 65, 103, 104, 121, 122, 155, 186, 190, 196, 198, 199, 200, 201,
@@ -106,7 +106,7 @@ const BOOMERANGS_CHAKRAMS: &[u16] = &[
 ];
 const ITEMS_THAT_CAN_HAVE_LEGENDARY_2: &[u16] = &[3389];
 
-/// `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:14`): the weak prefixes
+/// `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:9`): the weak prefixes
 /// only survive a natural roll 1/3 of the time. The verbatim C#-order carrier
 /// is `prefix_id::SETS_REDUCED_NATURAL_CHANCE` (W4-c45); this working copy is
 /// the same membership sorted for the binary searches, cross-pinned there.
@@ -114,7 +114,7 @@ pub(crate) const REDUCED_NATURAL_CHANCE: &[u16] = &[
     7, 8, 9, 10, 11, 22, 23, 24, 29, 30, 31, 39, 40, 41, 47, 48, 49, 56,
 ];
 
-/// `ItemID.Sets.CanGetPrefixes` (`ItemID.cs:429`): `CreateBoolSet(true, ...)`
+/// `ItemID.Sets.CanGetPrefixes` (`ItemID.cs:177`): `CreateBoolSet(true, ...)`
 /// is a denial list — every id prefixes except these (the guide doll, dyes,
 /// pet licenses and the other vanity accessories).
 const CAN_GET_PREFIXES_EXCLUDED: &[u16] = &[
@@ -133,9 +133,9 @@ pub(crate) fn in_set(set: &[u16], kind: u16) -> bool {
     set.binary_search(&kind).is_ok()
 }
 
-/// `Item.CanHavePrefixes` (`Item.cs:493-496`): the kind has a rollable
+/// `Item.CanHavePrefixes` (`Item.cs:487-490`): the kind has a rollable
 /// prefix table at all. The crafting cursor gate reads it
-/// (`Main.CursorHasSpaceToCraftRecipe`, `Main.cs:42325`).
+/// (`Main.CursorHasSpaceToCraftRecipe`, `Main.cs:43461`).
 pub(crate) fn can_have_prefixes(kind: u16) -> bool {
     rollable_prefixes(kind).is_some()
 }
@@ -173,7 +173,7 @@ pub(crate) fn explicit_prefix_without_reroll(kind: u16, prefix_want: u16) -> u16
 // through [`roll_prefix`] with the bare-`Main.rand` stream; the old
 // membership-only `sanitize_prefix` had no callers and was removed (c1507).
 
-/// `Item.GetRollablePrefixes` (`Item.cs:1101-1137`): the check order decides
+/// `Item.GetRollablePrefixes` (`Item.cs:1096-1132`): the check order decides
 /// the table for kinds that sit in several sets.
 pub(crate) fn rollable_prefixes(kind: u16) -> Option<&'static [u16]> {
     if in_set(SWORDS_HAMMERS_AXES_PICKS, kind) {
@@ -197,7 +197,7 @@ pub(crate) fn rollable_prefixes(kind: u16) -> Option<&'static [u16]> {
     if in_set(ITEMS_THAT_CAN_HAVE_LEGENDARY_2, kind) {
         return Some(PREFIXES_FOR_TERRARIAN);
     }
-    // `IsAPrefixableAccessory` (`Item.cs:1150-1157`): `accessory && !vanity
+    // `IsAPrefixableAccessory` (`Item.cs:1145-1152`): `accessory && !vanity
     // && CanGetPrefixes[type]`. The vanity flag is the C#'s own `Item.vanity`
     // (the generated row) — the capes/rings/monoliths/tails sit in the
     // accessory family but take no prefix, and the denial list alone does
@@ -216,7 +216,7 @@ pub(crate) fn rollable_prefixes(kind: u16) -> Option<&'static [u16]> {
 // --- The stat application ---------------------------------------------------
 
 /// The multipliers `TryGetPrefixStatMultipliersForItem` produces for one
-/// prefix (`Item.cs:709-1078`'s switch); identity for prefix 0 and the
+/// prefix (`Item.cs:704-1075`'s switch); identity for prefix 0 and the
 /// accessory ids (62-80 grant player benefits, not item stats).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Multipliers {
@@ -327,9 +327,9 @@ impl Multipliers {
         }
     }
 
-    /// `Item.cs:1046`: the value multiplier the rarity ladder and the price
+    /// `Item.cs:1041`: the value multiplier the rarity ladder and the price
     /// both read. The accessory ids (62-80) carry no stat multipliers, only
-    /// these bumps (`Item.cs:1047-1062`).
+    /// these bumps (`Item.cs:1042-1057`).
     fn value_multiplier(prefix: u16, m: &Multipliers) -> f32 {
         let mut v = 1.0_f32 * m.dmg * (2.0 - m.spd) * (2.0 - m.mcst) * m.size * m.kb * m.shtspd
             * (1.0 + m.crt as f32 * 0.02)
@@ -390,7 +390,7 @@ impl Multipliers {
 }
 
 /// The effective per-instance stats of a prefixed item — `Item.Prefix`'s
-/// application block (`Item.cs:576-586`) computed from the kind's defaults.
+/// application block (`Item.cs:571-581`) computed from the kind's defaults.
 /// `prefix == 0` returns the defaults unchanged.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrefixedStats {
@@ -413,9 +413,9 @@ pub struct PrefixedStats {
 }
 
 /// The prefix's ADDITIVE crit bonus — the `crt` out-parameter of
-/// `Item.TryGetPrefixStatMultipliersForItem` (`Item.cs:709-1078`), NOT the
+/// `Item.TryGetPrefixStatMultipliersForItem` (`Item.cs:704-1075`), NOT the
 /// prefixed item's total crit. The Revolver's per-tick clamp reads it
-/// (`Player.cs:42697-42698`: `Clamp(item.crit + bonus, crt, 20 + crt)`);
+/// (`Player.cs:43103`: `Clamp(item.crit + bonus, crt, 20 + crt)`);
 /// prefix 0 and the accessory ids grant 0.
 pub fn prefix_crit_bonus(prefix: u16) -> i32 {
     Multipliers::stat_switch(prefix).crt
@@ -432,7 +432,7 @@ pub fn prefixed_stats(kind: u16, prefix: u16) -> Option<PrefixedStats> {
 
 /// [`prefixed_stats`] over a caller-supplied row — the tooltip's seam
 /// (W4-e16, salvaged per research/128 §3): the C# reads the PREFIXED
-/// hovered instance (`Item.Prefix` already applied, `Item.cs:576-586`),
+/// hovered instance (`Item.Prefix` already applied, `Item.cs:571-581`),
 /// and the port's tooltip receives the hovered row directly (a witness
 /// may override fields), so the application runs on THAT row rather than
 /// re-reading the registry.
@@ -472,7 +472,7 @@ pub fn prefixed_stats_of(def: &ItemDef, prefix: u16) -> PrefixedStats {
     }
 }
 
-/// The rarity ladder + clamp (`Item.cs:587-613`): the value multiplier shifts
+/// The rarity ladder + clamp (`Item.cs:582-608`): the value multiplier shifts
 /// `rare` by ±1/±2 and the band clamps to [-1, 11] (a quest-fish −11 stays).
 /// The C# compares `(double)num2` — the f32 multiplier promoted to f64 —
 /// against DOUBLE literals, so the compares run in f64: `1.05f` is
@@ -524,21 +524,24 @@ impl<T: tr_core::worldgen::chest_stock::WorldGenRand + ?Sized> PrefixRandom for 
     }
 }
 
-/// `Item.Prefix(prefixWeWant)` (`Item.cs:504-618`): returns the rolled prefix
+/// `Item.Prefix(prefixWeWant)` (`Item.cs:498-613`): returns the rolled prefix
 /// (0 = none). The caller reads the applied stats with [`prefixed_stats`].
 ///
 /// The modes: an exact id applies directly (a rejected multiplier set retries
 /// from the category table); `-1` is the natural spawn roll (1/4 no prefix,
 /// the reduced set 1/3 none); `-2` rolls a non-zero prefix (the best-value
-/// marker feeds `rolledPrefixIsTopTier`, which [`reforge_roll`] returns); `-3`
-/// keeps the current prefix (a no-op here); `-4` clears to none.
+/// marker feeds `rolledPrefixIsTopTier`, which [`reforge_roll`] returns); `-4`
+/// clears to none. `-3` is the C# keep-current no-op (`Item.cs:513-516`):
+/// this pure roll does not see the current prefix, so it returns 0 and draws
+/// nothing; callers holding the item keep its prefix themselves (no production
+/// caller passes `-3`).
 pub fn roll_prefix<T: PrefixRandom + ?Sized>(
     kind: u16,
     prefix_want: i32,
     rng: &mut T,
 ) -> u16 {
     let Some(rollable) = rollable_prefixes(kind) else {
-        // `CanHavePrefixes` gate — no roll, no draws (`Item.cs:515-518`).
+        // `CanHavePrefixes` gate — no roll, no draws (`Item.cs:509-512`).
         return 0;
     };
     if prefix_want == 0 || prefix_want == -3 {
@@ -557,7 +560,7 @@ pub fn roll_prefix<T: PrefixRandom + ?Sized>(
             rolled = -1;
         }
         if (-3..=-1).contains(&rolled) {
-            // `RollAPrefix` (`Item.cs:1139-1148`).
+            // `RollAPrefix` (`Item.cs:1134-1143`).
             rolled = rollable[rng.next_max(rollable.len() as i32) as usize] as i32;
         }
         if prefix_want == -1
@@ -572,7 +575,7 @@ pub fn roll_prefix<T: PrefixRandom + ?Sized>(
         let m = Multipliers::stat_switch(rolled as u16);
         if rolled != 0 && m.rejected(def) {
             // `flag = true; rolledPrefix = -1` — the retry rolls again
-            // (including the natural 1/4 gate, `Item.cs:564-568`).
+            // (including the natural 1/4 gate, `Item.cs:558-562`).
             rolled = -1;
             continue;
         }
@@ -604,7 +607,7 @@ pub(crate) fn apply_loaded_prefix<T: PrefixRandom + ?Sized>(
     roll_prefix(kind, i32::from(prefix), rng) as u8
 }
 
-/// `Item.Prefix`'s multiplier block (`Item.cs:570-611`) applied to a LIVE
+/// `Item.Prefix`'s multiplier block (`Item.cs:571-611`) applied to a LIVE
 /// item stats snapshot — the C# mutates the `Item` fields in place.
 fn apply_prefix_stats(live: &mut PrefixedStats, prefix: u16) {
     let m = Multipliers::stat_switch(prefix);
@@ -627,7 +630,7 @@ fn apply_prefix_stats(live: &mut PrefixedStats, prefix: u16) {
 
 /// `Item.Prefix(prefixWeWant)`'s roll loop (`Item.cs:523-568`) evaluated
 /// against a LIVE item's stats, applying the chosen prefix's multiplier
-/// block (`:570-611`) on success. Callers that invoke `Prefix` several times
+/// block (`:571-611`) on success. Callers that invoke `Prefix` several times
 /// on one item (`chest_gen::prefix_item_from_options`) need this: the C#
 /// `Item` compounds its fields across every applied try and the next
 /// `TryGetPrefixStatMultipliersForItem` (`:1058-1074`) reads those live values.
@@ -684,7 +687,7 @@ pub(crate) fn roll_prefix_live<T: PrefixRandom + ?Sized>(
     }
 }
 
-/// `Item.BestPrefixValue` (`Item.cs:1082-1099`): the max value multiplier
+/// `Item.BestPrefixValue` (`Item.cs:1077-1094`): the max value multiplier
 /// over the rollable table, counting only the prefixes that survive the
 /// no-visible-change rejection (the vanilla takes `TryGet...`'s `out val`
 /// when it returns true). 0 when the kind is not prefixable.

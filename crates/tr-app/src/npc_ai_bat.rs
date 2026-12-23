@@ -2286,7 +2286,7 @@ mod tests {
         assert_eq!(n.alpha, 0, "the strike resets alpha to 0");
     }
 
-    /// `NPC.cs:21023-21030` — the 172's six 75-spaced triggers wind the
+    /// `NPC.cs:21109-21116` — the 172's six 75-spaced triggers wind the
     /// 30-tick windup (the same-tick decrement reads 29).
     #[test]
     fn w4_g5_the_rune_wizard_triggers_every_75_ticks() {
@@ -2309,7 +2309,7 @@ mod tests {
         assert_eq!(n.ai[1], 0.0, "101 is not a 75-spaced trigger");
     }
 
-    /// `NPC.cs:21264-21274` — the 172's shadow beam: the 129 RuneBlast at
+    /// `NPC.cs:21351-21366` — the 172's shadow beam: the 129 RuneBlast at
     /// speed 10, damage 40, the two Next(-10,11) aim jitters (X then Y).
     /// The spawn point is the body centre; the Item8 puff is SILENT.
     #[test]
@@ -2336,7 +2336,7 @@ mod tests {
         assert_eq!(rng, mirror, "the two jitters + the ambient Next(255)");
     }
 
-    /// `NPC.cs:21310-21325` — the 172's ambient alpha dust: 1 Next(255)
+    /// `NPC.cs:21402-21421` — the 172's ambient alpha dust: 1 Next(255)
     /// iteration below alpha 255, 2 at alpha 255.
     #[test]
     fn w4_g5_the_rune_wizard_ambient_draws_next255_per_iteration() {
@@ -2350,7 +2350,7 @@ mod tests {
         let (bw, bh) = (bw as i32, bh as i32);
         let mut rng = UnifiedRandom::new(7);
         ai_style_8_step_draws(&mut n, &w, &p, &mut rng);
-        assert_eq!(n.alpha, 101, "the :20844-20854 ramp");
+        assert_eq!(n.alpha, 101, "the :20914-20924 ramp");
         let mut mirror = UnifiedRandom::new(7);
         // The single gate iteration at alpha 101: `Next(255) > 154` runs
         // the type-106 NewDust internals + the two Next(30) scales + the
@@ -2374,7 +2374,7 @@ mod tests {
         let mut mirror2 = UnifiedRandom::new(7);
         // Two gate iterations; each pass (`> 255 - 255 == 0`) then runs
         // the type-106 NewDust internals + the two Next(30) scales + the
-        // Next(6) bump (`:21310-21325`).
+        // Next(6) bump (`:21402-21421`).
         for _ in 0..2 {
             if mirror2.next_max(255) > 0 {
                 burst_block(&mut mirror2, 106, bw2, bh2);
@@ -2386,7 +2386,7 @@ mod tests {
         assert_eq!(rng2, mirror2, "2 gate rolls + the passed dusts at alpha 255");
     }
 
-    /// `NPC.cs:20994-21005` + `:21106-21111` — the 693's localAI clock:
+    /// `NPC.cs:21080-21091` + `:21192-21197` — the 693's localAI clock:
     /// localAI[0]++ per tick, localAI[3] latches the facing past 1, the
     /// teleport resets localAI[0]/[1]/[3].
     #[test]
@@ -2405,7 +2405,7 @@ mod tests {
         assert_eq!(n.local_ai[3], 1.0, "the facing latches past 1");
     }
 
-    /// `NPC.cs:21248-21263` — the 693's book shot: the 1092 at damage 13,
+    /// `NPC.cs:21335-21350` — the 693's book shot: the 1092 at damage 13,
     /// ai0 = 0, ai1 = 45. With no books in the world, the fallback draws
     /// two NextFloat (the NextVector2Circular angle + radius).
     #[test]
@@ -2568,12 +2568,12 @@ mod tests {
         let mut dust = tr_core::particles::DustPool::new();
         ai_style_8_step(&mut n, &w, &p, &mut rng, &mut dust, &ctx);
         // The DarkCaster's burst is type 172 with a CONSTANT scale — no
-        // Next(1,3) argument (`:20874-20879`): 2 × 50 × NewDust only.
+        // Next(1,3) argument (`:20945-20950`): 2 × 50 × NewDust only.
         for _ in 0..100 {
             burst_block(&mut probe, 172, bw, bh);
         }
         // The DarkCaster ambient gate spawns when `Next(3) != 0`; a pass
-        // then runs one extra type-172 NewDust (`:21292-21299`).
+        // then runs one extra type-172 NewDust (`:21382-21392`).
         let ambient_pass = probe.next_max(3) != 0;
         if ambient_pass {
             burst_block(&mut probe, 172, bw, bh);
@@ -2587,7 +2587,7 @@ mod tests {
         assert_eq!(n.ai[3], 0.0);
     }
 
-    /// W4-d52 — `NPC.cs:21279-21374`: the ambient tail's per-kind gate
+    /// W4-d52 — `NPC.cs:21371-21469`: the ambient tail's per-kind gate
     /// census. 29/45 `Next(5)==0`, 32 `Next(3)!=0`, the else group (24)
     /// `Next(6)==0` — the gate draw runs EVERY tick; 533 draws NOTHING.
     /// The mirror replays 200 ticks per kind from one seed, draining the
@@ -2654,9 +2654,9 @@ mod tests {
     }
 
     /// W4-d52 — the ambient post-spawn writes per kind: 29/45 noGravity +
-    /// velocity.X * 0.5 + velocity.Y = -2 (`:21285-21287`); 32 noGravity +
-    /// X * 0.3, Y * 0.2 then -1 (`:21295-21298`); the else group noGravity
-    /// + the C#'s literal x1 writes (`:21369-21371`).
+    /// velocity.X * 0.5 + velocity.Y = -2 (`:21378-21379`); 32 noGravity +
+    /// X * 0.3, Y * 0.2 then -1 (`:21388-21390`); the else group noGravity
+    /// + the C#'s literal x1 writes (`:21465-21466`).
     #[test]
     fn w4_d52_caster_ambient_dust_writes_the_post_fields() {
         let w = ground_air();

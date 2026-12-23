@@ -1,12 +1,12 @@
 //! The bestiary unlock-ladder data tables (W4-c37, research/30 gaps #4/#5):
 //! the per-entry UIInfoProvider overrides of
 //! `BestiaryDatabaseNPCsPopulator.ModifyEntriesThatNeedIt`
-//! (`BestiaryDatabaseNPCsPopulator.cs:649-730`), the boss/critter
+//! (`BestiaryDatabaseNPCsPopulator.cs:513-662`), the boss/critter
 //! classification the four `BestiaryEntry` factories ride
-//! (`BestiaryEntry.cs:21-103`, `NPC.CountsAsACritter` `NPC.cs:6887-6897`,
-//! `NPCID.Sets.ShouldBeCountedAsBossForBestiary` `NPCID.cs:10481`) and the
+//! (`BestiaryEntry.cs:21-109`, `NPC.CountsAsACritter` `NPC.cs:6918-6928`,
+//! `NPCID.Sets.ShouldBeCountedAsBossForBestiary` `NPCID.cs:4871`) and the
 //! rarity-star tiers (`ContentSamples.FillNpcRarities` +
-//! `GetNPCBestiaryRarityStarsCount`, `ContentSamples.cs:1094-1306`).
+//! `GetNPCBestiaryRarityStarsCount`, `ContentSamples.cs:1080-1293`).
 //!
 //! The ladder maths itself is `tr_core::bestiary` (the ½/⅕ steps +
 //! `kills_needed_for`); this module is the DATA half: which provider an
@@ -18,7 +18,7 @@ use crate::bestiary::BestiaryEntryDef;
 /// One entry's `IBestiaryUICollectionInfoProvider`
 /// (`BestiaryEntryUnlockState` producers). `credit_net` is the net id whose
 /// bestiary credit id the provider reads (`GetBestiaryCreditId`,
-/// `NPC.cs:95139-95142` — the fold rows read the BOSS's credit, not their
+/// `NPC.cs:96754-96757` — the fold rows read the BOSS's credit, not their
 /// own).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gate {
@@ -48,9 +48,9 @@ pub enum Gate {
     Highest(&'static [Gate]),
 }
 
-/// The Skeletron head's override (`BestiaryDatabaseNPCsPopulator.cs:677`):
+/// The Skeletron head's override (`BestiaryDatabaseNPCsPopulator.cs:589`):
 /// its own quick-unlock ladder OR the Clothier's chat. The Skeletron hand
-/// 68 / Old Man 37 wider triples live at `:676`/`:678` (`gate` below).
+/// 68 / Old Man 37 wider triples live at `:588`/`:590` (`gate` below).
 const SKELETRON_GATES: &[Gate] = &[
     Gate::Common {
         credit_net: 35,
@@ -60,7 +60,7 @@ const SKELETRON_GATES: &[Gate] = &[
 ];
 
 /// The Tortured Soul / Demon Tax Collector's override
-/// (`BestiaryDatabaseNPCsPopulator.cs:653`): `HighestOfMultiple(Common(534,
+/// (`BestiaryDatabaseNPCsPopulator.cs:565`): `HighestOfMultiple(Common(534,
 /// quickUnlock: false), Town(441))` — chatting with the Tax Collector
 /// unlocks the 534 card; its own kill ladder is the common half.
 const TORTURED_SOUL_GATES: &[Gate] = &[
@@ -71,7 +71,7 @@ const TORTURED_SOUL_GATES: &[Gate] = &[
     Gate::Town { credit_net: 441 },
 ];
 
-/// The Dungeon Guardian's override (`BestiaryDatabaseNPCsPopulator.cs:676`):
+/// The Dungeon Guardian's override (`BestiaryDatabaseNPCsPopulator.cs:588`):
 /// `HighestOfMultiple(own 68 quick, 35 quick, Clothier 54 town)`.
 const DUNGEON_GUARDIAN_GATES: &[Gate] = &[
     Gate::Common {
@@ -85,7 +85,7 @@ const DUNGEON_GUARDIAN_GATES: &[Gate] = &[
     Gate::Town { credit_net: 54 },
 ];
 
-/// The Old Man's override (`BestiaryDatabaseNPCsPopulator.cs:678`):
+/// The Old Man's override (`BestiaryDatabaseNPCsPopulator.cs:590`):
 /// `HighestOfMultiple(own 37 town, Clothier 54 town, 35 quick)`.
 const OLD_MAN_GATES: &[Gate] = &[
     Gate::Town { credit_net: 37 },
@@ -97,12 +97,12 @@ const OLD_MAN_GATES: &[Gate] = &[
 ];
 
 /// The town-NPC roster the populator registers by hand
-/// (`AddTownNPCs_Manual`, `BestiaryDatabaseNPCsPopulator.cs:802-844`),
+/// (`AddTownNPCs_Manual`, `BestiaryDatabaseNPCsPopulator.cs:716-758`),
 /// narrowed to the ids the port's `ENTRIES` carries. Every one reads the
 /// chat provider — the Guide included (research/30 gap #5: it must NOT
 /// ride the kill ladder).
 const TOWN_NET_IDS: &[i32] = &[
-    // `AddTownNPCs_Manual` verbatim (`BestiaryDatabaseNPCsPopulator.cs:802-844`):
+    // `AddTownNPCs_Manual` verbatim (`BestiaryDatabaseNPCsPopulator.cs:716-758`):
     // shop NPCs, the bound/rescue forms' freed rows, the tavernkeep, the
     // travelling merchant and the eleven town pets.
     17, 18, 19, 20, 22, 37, 38, 54, 107, 108, 124, 142, 160, 178, 207, 208, 209, 227, 228, 229,
@@ -110,19 +110,20 @@ const TOWN_NET_IDS: &[i32] = &[
     683, 684,
 ];
 
-/// `NPC.CountsAsACritter` (`NPC.cs:6887-6897`): `lifeMax <= 5 &&
-/// damage == 0 && type != 594 && type != 686`. Of the port's roster only
-/// the Goldfish 55 (`NPC.cs:9460-9470`: 5 HP, 0 damage, catchItem 261) and
-/// the Etherian Portal 549 (`NPC.cs:16033-16040`: 5 HP, 0 damage,
-/// dontTakeDamage) qualify — the automated pass registers both through
-/// `BestiaryEntry.Critter` (`BestiaryDatabaseNPCsPopulator.cs:858-861`).
-/// The W4-c8 wave's nine crawler kinds (357/374/375/448/484-486/606/661)
-/// join this list when their ENTRIES rows land on the union - the c8
-/// census's `is_critter_entry` set, recorded here for the compose. The
-/// Prismatic Lacewing 661 joins now (`NPC.cs:17351-17366`: 5 HP, 0 damage).
-const CRITTER_NET_IDS: &[i32] = &[55, 549, 661];
+// `NPC.CountsAsACritter` (`NPC.cs:6918-6928`): `lifeMax <= 5 &&
+// damage == 0 && type != 594 && type != 686`. The automated pass
+// registers every non-excluded roster row that satisfies it through
+// `BestiaryEntry.Critter` (`BestiaryDatabaseNPCsPopulator.cs:772-775`;
+// exclusions `:784-800`), so `gate()` derives its `Gate::Critter` rows
+// from the same roster predicate (`bestiary::is_critter_net`) instead of
+// a hand-picked id list: Goldfish 55 (`NPC.cs:9500-9513`), Frog 361,
+// LadyBug 604, Prismatic Lacewing 661 (`NPC.cs:17395-17412`) and every
+// other 5-HP / 0-damage roster critter follow `SetDefaults` automatically.
+// The Etherian Portal 549 passes the raw predicate (`NPC.cs:16073-16093`:
+// 5 HP, 0 damage) but is `Hide = true` and has no `ENTRIES` row, so it is
+// not a critter row here.
 
-/// `NPCID.Sets.GoldCrittersCollection` (`NPCID.cs:10121-10125`), verbatim
+/// `NPCID.Sets.GoldCrittersCollection` (`NPCID.cs:4452-4456`), verbatim
 /// order — the gold provider's any-seen gate
 /// (`GoldCritterUICollectionInfoProvider.cs:56-66`).
 pub const GOLD_CRITTERS_COLLECTION: &[i32] = &[
@@ -130,9 +131,9 @@ pub const GOLD_CRITTERS_COLLECTION: &[i32] = &[
 ];
 
 /// The gold-critter override dictionary
-/// (`BestiaryDatabaseNPCsPopulator.cs:703-720`), verbatim: the gold entry's
+/// (`BestiaryDatabaseNPCsPopulator.cs:615-632`), verbatim: the gold entry's
 /// normal-critter peer list (the 539 row carries TWO peers). The provider
-/// is `GoldCritterUICollectionInfoProvider(peers, ownCredit)` (`:719`).
+/// is `GoldCritterUICollectionInfoProvider(peers, ownCredit)` (`:631`).
 const GOLD_CRITTER_PEERS: &[(i32, &[i32])] = &[
     (443, &[46]),
     (442, &[74]),
@@ -149,24 +150,27 @@ const GOLD_CRITTER_PEERS: &[(i32, &[i32])] = &[
     (539, &[299, 538]),
 ];
 
-/// The four critter-twin folds (`:721-730`) are the match arms in `gate`
+/// The four critter-twin folds (`:633-642`) are the match arms in `gate`
 /// below — the dictionary verbatim: {362:363, 364:365, 602:603, 608:609}.
 
 /// The entry's provider — the populator's override walk
 /// (`ModifyEntriesThatNeedIt`) over the factory defaults.
 ///
-/// Unported override family (it needs world state this table does not have):
-/// the Salamander/Shelly/Dad 494-506 world-roster gate (`:649-652`,
+/// The Salamander/Shelly/Dad 494-506 world-roster gate
+/// (`BestiaryDatabaseNPCsPopulator.cs:561-564`,
 /// `SalamanderShellyDadUICollectionInfoProvider.cs:18-66`) substitutes the
 /// MINIMUM state across the world's `cavernMonsterType` entries, so it
-/// cannot be expressed as a static per-id gate; 494/496/499 stay on their own
-/// kill ladder. The Tortured Soul 534 (`:653`) is tabled below; the Dungeon
-/// Guardian / Old Man triples (`:676`/`:678`) are tabled below. The
-/// gold-critter collection gate (`:703-720`)
-/// and the four critter-twin folds (`:721-730`) are TABLED below (the
-/// W4-c8 census compose) — their ids await the c8/d42 roster waves.
+/// cannot be expressed as a static per-id gate: `gate()` returns the plain
+/// `Gate::Common` ladder for 494/496/499 and the world-aware clamp runs at
+/// evaluation in `bestiary::unlock_state_gate_inner`
+/// (`salamander_shelly_dad_unlock_state`, fed by
+/// `WorldBestiary::cavern_monster_type`, mirrored from `World`).
+/// The Tortured Soul 534 (`:565`) is tabled below; the Dungeon
+/// Guardian / Old Man triples (`:588`/`:590`) are tabled below. The
+/// gold-critter collection gate (`:615-632`)
+/// and the four critter-twin folds (`:633-642`) are TABLED below.
 pub fn gate(net_id: i32) -> Gate {
-    // The DD2 mini-boss quick rows (`BestiaryDatabaseNPCsPopulator.cs:679-682`):
+    // The DD2 mini-boss quick rows (`BestiaryDatabaseNPCsPopulator.cs:591-594`):
     // quickUnlock on the provider even though the factory flag is false
     // (none of the four is a `SetDefaults` boss).
     match net_id {
@@ -178,7 +182,7 @@ pub fn gate(net_id: i32) -> Gate {
         }
         _ => {}
     }
-    // The quick-unlock credit folds (`:683-702`, the dictionary verbatim):
+    // The quick-unlock credit folds (`:595-614`, the dictionary verbatim):
     // the minion's entry reads the BOSS's kill count with quickUnlock: true.
     // The ids without a port row (116/139/658-660/454/521) stay listed so
     // the table is the C#'s, not a hand-picked subset.
@@ -225,14 +229,14 @@ pub fn gate(net_id: i32) -> Gate {
                 quick: true,
             };
         } // Cultist minions -> AncientCultist
-        // The Dungeon Guardian and Old Man triples (`:676`/`:678`).
+        // The Dungeon Guardian and Old Man triples (`:588`/`:590`).
         68 => return Gate::Highest(DUNGEON_GUARDIAN_GATES),
         37 => return Gate::Highest(OLD_MAN_GATES),
         35 => return Gate::Highest(SKELETRON_GATES),
         534 => return Gate::Highest(TORTURED_SOUL_GATES),
         _ => {}
     }
-    // The gold-critter dictionary (`:703-720`): the max(own, peers) sight
+    // The gold-critter dictionary (`:615-632`): the max(own, peers) sight
     // provider behind the any-gold-seen collection gate.
     if let Some(&(_, peers)) = GOLD_CRITTER_PEERS.iter().find(|&&(id, _)| id == net_id) {
         return Gate::GoldCritter {
@@ -240,7 +244,7 @@ pub fn gate(net_id: i32) -> Gate {
             peers,
         };
     }
-    // The critter-twin folds (`:721-730`): HighestOfMultiple over the two
+    // The critter-twin folds (`:633-642`): HighestOfMultiple over the two
     // sight providers (the C# builds both from the dictionary's pair).
     match net_id {
         362 => {
@@ -272,7 +276,10 @@ pub fn gate(net_id: i32) -> Gate {
     if TOWN_NET_IDS.contains(&net_id) {
         return Gate::Town { credit_net: net_id };
     }
-    if CRITTER_NET_IDS.contains(&net_id) {
+    // `NPC.CountsAsACritter` + the populator's Hide exclusion
+    // (`BestiaryDatabaseNPCsPopulator.cs:772-775`): every critter roster
+    // row rides the sight provider (`CritterUICollectionInfoProvider`).
+    if crate::bestiary::is_critter_net(net_id) {
         return Gate::Critter { credit_net: net_id };
     }
     Gate::Common {
@@ -281,7 +288,7 @@ pub fn gate(net_id: i32) -> Gate {
     }
 }
 
-/// `NPCID.Sets.ShouldBeCountedAsBossForBestiary` (`NPCID.cs:10481`):
+/// `NPCID.Sets.ShouldBeCountedAsBossForBestiary` (`NPCID.cs:4871`):
 /// the four pillars + the Eater of Worlds head + the Torch God count as
 /// bosses for the bestiary even though `SetDefaults` never sets `boss`.
 pub fn counted_as_boss_for_bestiary(net_id: i32) -> bool {
@@ -331,54 +338,54 @@ pub fn set_defaults_boss(net_id: i32) -> bool {
 /// `RareSpawnBestiaryInfoElement.cs:20-27`) and the star formula read it.
 pub fn rarity(net_id: i32) -> i32 {
     match net_id {
-        -4 => 2,  // Pinky (`NPC.cs:7697`)
-        44 => 1,  // UndeadMiner (`:9320`)
-        45 => 4,  // Tim (`:9334`)
-        52 => 2,  // DoctorBones (`:9430`)
-        53 => 2,  // TheGroom (`:9444`)
-        66 => 1,  // VoodooDemon (`:9638`)
-        71 => 1,  // DungeonSlime (`:9712`)
-        216 => 1, // PirateCaptain (`:11786`)
-        399 => 1, // MartianProbe (`:14080`)
-        471 => 1, // GoblinSummoner (`:15740`)
+        -4 => 2,  // Pinky (`NPC.cs:7723`)
+        44 => 1,  // UndeadMiner (`:9348`)
+        45 => 4,  // Tim (`:9362`)
+        52 => 2,  // DoctorBones (`:9458`)
+        53 => 2,  // TheGroom (`:9472`)
+        66 => 1,  // VoodooDemon (`:9664`)
+        71 => 1,  // DungeonSlime (`:9737`)
+        216 => 1, // PirateCaptain (`:11814`)
+        399 => 1, // MartianProbe (`:14104`)
+        471 => 1, // GoblinSummoner (`:15768`)
         // The C# `this.rarity` rows the first pass missed (the 1.4.5.8
         // `SetDefaults` blocks; the negative slime variants ride
         // `SetDefaultsFromNetId` and are untouched above).
         73 | 109 | 217 | 218 | 219 | 221 | 244 | 287 | 292 | 293 | 477 | 480 | 586 | 587
         | 618 | 620 | 621 | 624 => 1,
         220 | 243 | 251 | 290 | 583 | 584 | 585 => 2,
-        // The gold critters (`:14260-14345` 442-448, `:15896` 539,
-        // `:16692`/`:16705` 592/593, `:16733` 601, `:16774` 605,
-        // `:16871` 613, `:17062` 627) - rarity 3 -> 5 stars.
-        442 | 443 | 444 | 445 | 446 | 447 | 448 | 592 | 601 | 605 | 613 | 627 => 3,
+        // The gold critters (`:14287-14385` 442-448, `:15925` 539,
+        // `:16719`/`:16734` 592/593, `:16760` 601, `:16804` 605,
+        // `:16902` 613, `:17094` 627) - rarity 3 -> 5 stars.
+        442 | 443 | 444 | 445 | 446 | 447 | 448 | 592 | 593 | 601 | 605 | 613 | 627 => 3,
         85 | 375 | 629 => 4,
         473 | 474 | 475 | 476 => 5,
         // bestiary-roster — the missing per-NPC `rarity` rows for the 96
         // added database entries (`NPC.SetDefaults`, `FillNpcRarities`).
-        291 => 1,                                   // SkeletonSniper (`NPC.cs:12795`)
+        291 => 1,                                   // SkeletonSniper (`NPC.cs:12823`)
         172 => 4,                                   // RuneWizard
         195 | 196 | 205 | 534 | 536 | 687 => 2,     // LostGirl/Nymph/Moth/TorturedSoul/Bride/MysticFrog
         539 => 3,                                   // SquirrelGold
-        // B3: the first pass missed 541 (`NPC.cs:15910` rarity 2), so the
+        // B3: the first pass missed 541 (`NPC.cs:15938` rarity 2), so the
         // Sand Elemental — a normal Enemy entry (`BestiaryEntry.Enemy`
         // adds its `RareSpawnBestiaryInfoElement`) — never matched the rare
         // filter nor the "rare" search. The three Critter/Town rows
-        // (`:13774`/`:14412`/`:17365`) are tabled for fidelity; the
+        // (`:13802`/`:14439`/`:17395`) are tabled for fidelity; the
         // `has_rare_element` kind gate excludes them, so only 541 changes
         // behaviour.
-        541 => 2,                                   // SandElemental (`NPC.cs:15910`)
-        374 => 4,                                   // TruffleWorm (`NPC.cs:13774`)
-        453 => 1,                                   // SkeletonMerchant (`NPC.cs:14412`)
-        661 => 4,                                   // PrismaticLacewing (`NPC.cs:17365`)
+        541 => 2,                                   // SandElemental (`NPC.cs:15938`)
+        374 => 4,                                   // TruffleWorm (`NPC.cs:13802`)
+        453 => 1,                                   // SkeletonMerchant (`NPC.cs:14439`)
+        661 => 4,                                   // PrismaticLacewing (`NPC.cs:17395`)
         _ => 0,
     }
 }
 
 /// `ContentSamples.GetNPCBestiaryRarityStarsCount`
-/// (`ContentSamples.cs:1245-1306`): the star tier from rarity, the boss
+/// (`ContentSamples.cs:1231-1293`): the star tier from rarity, the boss
 /// flag and the `damage + defense + lifeMax/4` bulk ladder, capped at 5
 /// and truncated to an int. The stats are the Classic-difficulty
-/// `SetDefaults` sample (`FillNpcRarities:1096-1104`) — the port's
+/// `SetDefaults` sample (`FillNpcRarities:1080-1091`) — the port's
 /// `entry_stats` reads the same tables.
 pub fn stars_from_stats(rarity: i32, boss: bool, damage: i32, defense: i32, life_max: i32) -> i32 {
     let mut num = 1.0f32 + rarity as f32;
@@ -443,7 +450,7 @@ fn sample_stats(net_id: i32, stats: crate::npc::EntryStats) -> crate::npc::Entry
     }
 }
 
-/// The `FillNpcRarities` override table (`ContentSamples.cs:1106-1242`),
+/// The `FillNpcRarities` override table (`ContentSamples.cs:1092-1229`),
 /// verbatim — the rows win over the formula. Ids without a port entry
 /// stay listed so the table is the C#'s, not a hand-picked subset.
 pub fn stars_override(net_id: i32) -> Option<i32> {
@@ -472,7 +479,7 @@ pub fn stars_override(net_id: i32) -> Option<i32> {
 }
 
 /// `ContentSamples.NpcBestiaryRarityStars[netId]`
-/// (`ContentSamples.cs:1100-1104` + the override table): the entry's
+/// (`ContentSamples.cs:1086-1091` + the override table): the entry's
 /// filled-star count (`NPCPortraitInfoElement`, `BestiaryEntry.cs:28`).
 /// The portrait's star container (`CreateStarsContainer`,
 /// `NPCPortraitInfoElement.cs:107-152`) draws `Icon_Rank_Light/Dim` —
@@ -517,5 +524,15 @@ mod tests {
         assert!(!set_defaults_boss(13));
         assert!(counted_as_boss_for_bestiary(13));
         assert!(counted_as_boss_for_bestiary(664));
+    }
+
+    /// c4237/c4239/c4240 — gold critter 593 (`GoldGoldfishWalker`) is
+    /// `rarity = 3` (`NPC.cs:16734-16746`) like its 592 twin (`:16719-16733`),
+    /// so the star formula reads 5 stars, not the class-default 0 -> 1.
+    #[test]
+    fn c4237_gold_critter_593_is_rarity_three() {
+        assert_eq!(rarity(592), 3);
+        assert_eq!(rarity(593), 3);
+        assert_eq!(stars_from_stats(rarity(593), false, 0, 0, 5), 5);
     }
 }

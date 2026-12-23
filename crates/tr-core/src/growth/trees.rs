@@ -28,7 +28,7 @@ trait TreeRandExt: WorldGenRand {
 }
 impl<R: WorldGenRand + ?Sized> TreeRandExt for R {}
 
-/// `UpdateWorld_OvergroundTile`'s port slice (`:72030+`): the herb branch.
+/// `UpdateWorld_OvergroundTile`'s port slice (`:72834+`): the herb branch.
 /// The other arms (the trees, the cacti, the beach shells, the bamboo) land
 /// with M7-GROWTH-2.
 /// `WorldGen.IsTileTypeFitForTree` (`:29997-30017`).
@@ -771,15 +771,16 @@ fn reframe_tree_span(world: &mut World, cx: i32, top: i32, bottom: i32) {
 /// kind). Returns `None` when no grown trunk stands there (a refused grow or
 /// a non-tree cell).
 pub fn grown_tree_tile_square(world: &World, i: i32, y: i32) -> Option<(i32, i32, i32, i32)> {
-    let is_tree = |t: &crate::tile::Tile| {
-        t.active() && matches!(t.kind, 5 | 323 | 596 | 616 | 634 | 583..=589)
-    };
-    let kind = [y - 1, y]
-        .into_iter()
-        .find_map(|row| world.tile(i, row).filter(|t| is_tree(t)).map(|t| t.kind))?;
-    let seed_row = [y - 1, y]
-        .into_iter()
-        .find(|&row| world.tile(i, row).is_some_and(|t| is_tree(t) && t.kind == kind))?;
+    let kind = [y - 1, y].into_iter().find_map(|row| {
+        let t = world.tile(i, row)?;
+        (t.active() && matches!(t.kind, 5 | 323 | 596 | 616 | 634 | 583..=589))
+            .then_some(t.kind)
+    })?;
+    let seed_row = [y - 1, y].into_iter().find(|&row| {
+        world
+            .tile(i, row)
+            .is_some_and(|t| t.active() && t.kind == kind)
+    })?;
     let mut top = seed_row;
     while world
         .tile(i, top - 1)

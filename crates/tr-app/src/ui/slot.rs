@@ -1,11 +1,11 @@
 //! Inventory and hotbar slots: a faithful port of `ItemSlot.Draw`
-//! (`decompiled/Terraria/UI/ItemSlot.cs:2105-2776`).
+//! (`decompiled/Terraria/UI/ItemSlot.cs:2083-2782`, w4-c23209).
 //!
 //! Covered contexts (the ones the P2 inventory panels use): 0 (main grid/hotbar),
 //! 1 (coins), 2 (ammo), 3 (the world-chest panel, `Inventory_Back5`), 5 (reforge),
 //! 6 (trash), 7 (guide), 8-12 (armour/vanity/dye), 13 (the closed hotbar,
 //! `GUIHotbarDrawInner`), 21 (the mouse-carried item, no background —
-//! `Main.cs:45194`), 22 (crafting materials, `Inventory_Back4`), 16-20 (misc
+//! `Main.cs:46359`), 22 (crafting materials, `Inventory_Back4`), 16-20 (misc
 //! equips) and 33 (misc dyes).
 
 use tr_render::{SheetRect, SpriteRenderer};
@@ -15,13 +15,13 @@ use super::text::hud_item_text;
 use crate::assets;
 use crate::item::ItemSlot;
 
-/// `ItemSlot.cs:2148-2304`: which `Inventory_Back*` sheet a slot uses.
+/// `ItemSlot.cs:2126-2286`: which `Inventory_Back*` sheet a slot uses.
 ///
 /// The numbers are indices into this port's sheet set: `0` `Inventory_Back`,
 /// `1` `Inventory_Back9`, `2` `Inventory_Back4`, `3` `Inventory_Back7`,
 /// `4` `Inventory_Back13`, `5` `Inventory_Back3`, `6` `Inventory_Back12`,
 /// `7` `Inventory_Back18`, `8` `Inventory_Back5`, `9` `Inventory_Back10`,
-/// `10` `Inventory_Back6`.
+/// `10` `Inventory_Back6`, `11` `Inventory_Back2`, `12` `Inventory_Back8`.
 /// Tests assert on this because `SheetRect` has no `PartialEq`.
 fn context_texture_index(context: i32, index: i32) -> u8 {
     match context {
@@ -44,13 +44,22 @@ fn context_texture_index(context: i32, index: i32) -> u8 {
         22 => 2,
         // `ItemSlot.cs:2206-2208`: trash (6) is `Inventory_Back7`.
         6 => 3,
+        // `ItemSlot.cs:2156-2160`: context 28 is `Inventory_Back7` (and the C#
+        // forces `color2 = Color.White` at the draw site).
+        28 => 3,
         // `ItemSlot.cs:2169-2173`, `:2181-2185`, `:2191-2194`: armour (8/10),
         // vanity (9/11) and dye (12) are `Inventory_Back13`.
         8..=12 => 4,
         // `ItemSlot.cs:2161-2164`: misc equips (16-20) are `Inventory_Back3`.
         16..=20 => 5,
-        // `ItemSlot.cs:2186-2190`: misc dyes (33) are `Inventory_Back12`.
-        33 => 6,
+        // `ItemSlot.cs:2186-2190`: misc dyes (25/27/33) are `Inventory_Back12`.
+        25 | 27 | 33 => 6,
+        // `ItemSlot.cs:2174-2180`: equipment / display-doll contexts 23/24/26/
+        // 38/39 are `Inventory_Back8`.
+        23 | 24 | 26 | 38 | 39 => 12,
+        // `ItemSlot.cs:2268-2278`: context 35 (the shop buyback / gold-BG
+        // crafting cell) is `Inventory_Back2`.
+        35 => 11,
         // `ItemSlot.cs:2244-2258` / `:2279-2284`: crafting contexts 41/42/43 end
         // up on `Inventory_Back18` (42/43 start on `_4` and are then overridden).
         41 | 42 | 43 => 7,
@@ -65,7 +74,7 @@ fn context_texture_index(context: i32, index: i32) -> u8 {
     }
 }
 
-/// `ItemSlot.Draw`: the background sheet for a slot (`ItemSlot.cs:2148-2304`).
+/// `ItemSlot.Draw`: the background sheet for a slot (`ItemSlot.cs:2126-2286`).
 pub(crate) fn background_for(
     lookups: &assets::Lookups,
     context: i32,
@@ -83,15 +92,17 @@ pub(crate) fn background_for(
         9 => lookups.ui_back10,      // Inventory_Back10
         10 => lookups.ui_back6,      // Inventory_Back6
         11 => lookups.ui_back2,      // Inventory_Back2 (banks/vault, W4-g56)
+        12 => lookups.ui_back8,      // Inventory_Back8 (23/24/26/38/39)
         _ => lookups.ui_back,        // Inventory_Back
     }
 }
 
-/// `ItemSlot.cs:2270-2271` / `:2299-2300`: the `Inventory_Back18` tint for the
-/// crafting-recipe slots (contexts 41/42/43) =
+/// `ItemSlot.cs:2250-2252` (42/43, then `:2253-2258` overrides to Back18) /
+/// `:2280-2282` (41): the `Inventory_Back18` tint for the crafting-recipe
+/// slots (contexts 41/42/43) =
 /// `ShiftBlueToCyanTheme(new Color(16, 36, 56, 180) * 0.9f)`.
 ///
-/// `ItemSlot.cs:2340-2343` then multiplies it by `lightColor`; the crafting panel
+/// `ItemSlot.cs:2324-2327` then multiplies it by `lightColor`; the crafting panel
 /// passes `Color.White` (`NewCraftingUI.cs:563`), so this is applied as-is.
 pub fn craft_slot_tint() -> [f32; 4] {
     super::color::tint(super::color::shift_blue_to_cyan(super::color::mul(
@@ -100,7 +111,7 @@ pub fn craft_slot_tint() -> [f32; 4] {
     )))
 }
 
-/// `ItemSlot.cs:2149-2156`'s favorited-background arm gate:
+/// `ItemSlot.cs:2130-2137`'s favorited-background arm gate:
 /// `!item.IsAir && item.favorited && ItemSlot.retainFavoriteOnMoveAt[context]`
 /// (the contexts whose moves keep the flag — `chest::retain_favorite_on_move_at`).
 /// Non-air is `count > 0` (the port's implicit-air shape).
@@ -108,7 +119,7 @@ pub(crate) fn favorited_background_active(context: i32, favorited: bool, item: &
     favorited && item.count > 0 && crate::chest::retain_favorite_on_move_at(context)
 }
 
-/// `ItemSlot.cs:2154-2158`: the sheet the favorited arm swaps in — the gold
+/// `ItemSlot.cs:2132-2136`: the sheet the favorited arm swaps in — the gold
 /// `Inventory_Back10`, or `Inventory_Back19` for context 32 (the void
 /// vault's purple frame, W4-g56). The tint stays `Main.inventoryBack`;
 /// `Main.OurFavoriteColor` (`Main.cs:66748`) colours the tooltip name, not
@@ -118,7 +129,7 @@ pub(crate) fn favorited_background_for(
     context: i32,
 ) -> Option<SheetRect> {
     if context == 32 {
-        // `:2155-2158` — the vault favorite frame; the packed sheet may be
+        // `:2133-2136` — the vault favorite frame; the packed sheet may be
         // absent (a content-less build), the gold frame stands in then.
         lookups.ui_back19.or(lookups.ui_back10)
     } else {
@@ -126,11 +137,11 @@ pub(crate) fn favorited_background_for(
     }
 }
 
-/// `ItemSlot.cs:2403-2470`: the `Extra_54` frame index for an empty equipment
+/// `ItemSlot.cs:2387-2454`: the `Extra_54` frame index for an empty equipment
 /// slot (`num15`), or `-1` when the context has no glyph.
 fn equip_glyph_index(context: i32, index: i32) -> i32 {
     match context {
-        // `case 8:` and `case 23:` (`ItemSlot.cs:2406-2420`) — slot 0/1/2 ->
+        // `case 8:` and `case 23:` (`ItemSlot.cs:2390-2404`) — slot 0/1/2 ->
         // 0/6/12.
         8 | 23 => match index {
             0 => 0,
@@ -138,40 +149,40 @@ fn equip_glyph_index(context: i32, index: i32) -> i32 {
             2 => 12,
             _ => -1,
         },
-        // `case 26:` (`:2421-2423`) — the single `0` glyph.
+        // `case 26:` (`:2405-2407`) — the single `0` glyph.
         26 => 0,
-        // `case 9:` (`:2424-2437`) — slot 10/11/12 -> 3/9/15.
+        // `case 9:` (`:2408-2421`) — slot 10/11/12 -> 3/9/15.
         9 => match index {
             10 => 3,
             11 => 9,
             12 => 15,
             _ => -1,
         },
-        // `case 10:` and `case 24:` (`:2438-2441`) -> 11.
+        // `case 10:` and `case 24:` (`:2422-2425`) -> 11.
         10 | 24 => 11,
-        // `case 11:` (`:2442-2444`) -> 2.
+        // `case 11:` (`:2426-2428`) -> 2.
         11 => 2,
-        // `case 12:`, `case 25:`, `case 27:` and `case 33:` (`:2445-2450`) -> 1.
+        // `case 12:`, `case 25:`, `case 27:` and `case 33:` (`:2429-2434`) -> 1.
         12 | 25 | 27 | 33 => 1,
-        // `case 16:` (`:2451-2453`) -> 4.
+        // `case 16:` (`:2435-2437`) -> 4.
         16 => 4,
-        // `case 17:` and `case 39:` (`:2454-2457`) -> 13.
+        // `case 17:` and `case 39:` (`:2438-2441`) -> 13.
         17 | 39 => 13,
-        // `case 18:` (`:2461-2463`) -> 7.
+        // `case 18:` (`:2445-2447`) -> 7.
         18 => 7,
-        // `case 19:` (`:2458-2460`) -> 10.
+        // `case 19:` (`:2442-2444`) -> 10.
         19 => 10,
-        // `case 20:` (`:2464-2466`) -> 17.
+        // `case 20:` (`:2448-2450`) -> 17.
         20 => 17,
-        // `case 7:` (`:2467-2469`) -> 18.
+        // `case 7:` (`:2451-2453`) -> 18.
         7 => 18,
         // Contexts the C# switch has no `case` for keep the `-1` sentinel
-        // (`int num15 = -1;`, `:2403`).
+        // (`int num15 = -1;`, `:2387`).
         _ => -1,
     }
 }
 
-/// `ItemSlot.cs:2494-2496`: the source sub-rect of the `Extra_54` sheet for glyph
+/// `ItemSlot.cs:2478-2480`: the source sub-rect of the `Extra_54` sheet for glyph
 /// `num15` — `Frame(3, 7, num15 % 3, num15 / 3)` with `Width`/`Height` shrunk by
 /// 2 px. Returns `(offset_x, offset_y, width, height)` inside the sheet.
 fn glyph_frame(sheet_w: u32, sheet_h: u32, num15: i32) -> Option<(u32, u32, u32, u32)> {
@@ -191,7 +202,7 @@ fn glyph_frame(sheet_w: u32, sheet_h: u32, num15: i32) -> Option<(u32, u32, u32,
     ))
 }
 
-/// `ItemSlot.cs:2755-2760`: the hotbar label is `slot + 1`, except slot 10 which
+/// `ItemSlot.cs:2759-2777`: the hotbar label is `slot + 1`, except slot 10 which
 /// is drawn as `"0"`.
 fn hotbar_digit(index: i32) -> String {
     let text = format!("{}", index + 1);
@@ -202,7 +213,7 @@ fn hotbar_digit(index: i32) -> String {
     }
 }
 
-/// `ItemSlot.cs:2762-2770`: the hotbar digit sits at
+/// `ItemSlot.cs:2761-2776`: the hotbar digit sits at
 /// `position + (6, 4 + num29) * inventoryScale` with `num29 = selected ? -2 : 0`
 /// and origin zero.
 fn hotbar_digit_offset(x: f32, y: f32, selected: bool, scale: f32) -> (f32, f32) {
@@ -210,27 +221,27 @@ fn hotbar_digit_offset(x: f32, y: f32, selected: bool, scale: f32) -> (f32, f32)
     (x + 6.0 * scale, y + (4.0 + num29) * scale)
 }
 
-/// `ItemSlot.cs:2693-2701`: the closed-hotbar (context 13) digit sits at
+/// `ItemSlot.cs:2701-2709`: the closed-hotbar (context 13) digit sits at
 /// `position + (8, 4) * inventoryScale` — unlike the context-0 row it never
 /// lifts 2 px and is tinted by the caller's `lightColor`, not `Main.inventoryBack`.
 fn closed_hotbar_digit_offset(x: f32, y: f32, scale: f32) -> (f32, f32) {
     (x + 8.0 * scale, y + 4.0 * scale)
 }
 
-/// `GUIHotbarDrawInner` (`Main.cs:43615`): the `lightColor` every context-13
+/// `GUIHotbarDrawInner` (`Main.cs:44760-44761`): the `lightColor` every context-13
 /// element is tinted by — `new Color(255, 255, 255, (int)(75f + 150f * scale))`,
 /// so the item, its stack text and the digit fade with the slot's animation scale.
 fn closed_hotbar_light_color(scale: f32) -> [f32; 4] {
-    // `(int)(75f + 150f * num2)` — the C# truncates the alpha to a byte
-    // BEFORE building the Color, so the port must truncate too (K1-20).
+    // `(int)(75f + 150f * num2)` (`Main.cs:44760`) — the C# truncates the alpha
+    // to a byte BEFORE building the Color, so the port must truncate too (K1-20).
     [1.0, 1.0, 1.0, (75.0 + 150.0 * scale) as i32 as f32 / 255.0]
 }
 
-/// `GUIHotbarDrawInner` (`Main.cs:43614,43639`): the closed hotbar's per-slot
-/// metrics at `scale` — the draw row `y` `(int)(20 + 22 * (1 - scale))`, the x
-/// advance `(int)(InventoryBack.Width() * scale) + 4` (the retail sheet is 52 px
-/// wide) and the untruncated `Width * scale` hover size the C# hit test uses
-/// (`Main.cs:43616`). Returns `(y, x_advance, hover_size)`.
+/// `GUIHotbarDrawInner` (`Main.cs:44758-44785`): the closed hotbar's per-slot
+/// metrics at `scale` — the draw row `y` `(int)(20 + 22 * (1 - scale))` (`:44759`),
+/// the x advance `(int)(InventoryBack.Width() * scale) + 4` (the retail sheet is 52 px
+/// wide, `:44785`) and the untruncated `Width * scale` hover size the C# hit test uses
+/// (`Main.cs:44762`). Returns `(y, x_advance, hover_size)`.
 pub(crate) fn closed_hotbar_metrics(scale: f32) -> (f32, f32, f32) {
     let y = (20.0 + 22.0 * (1.0 - scale)) as i32 as f32;
     let advance = (52.0 * scale) as i32 as f32 + 4.0;
@@ -263,14 +274,14 @@ pub(crate) fn closed_hotbar_background(
     (sheet, [b; 4])
 }
 
-/// `ItemSlot.cs:2699-2706`: the stack count's net top-left. The C# draws at
+/// `ItemSlot.cs:2691-2699`: the stack count's net top-left. The C# draws at
 /// `position + (10, 26 + LineSpacing) * inventoryScale` with origin
 /// `(0, LineSpacing)` and scale `num23 = inventoryScale * stackTextScale`;
 /// `DrawString` scales the origin (`DynamicSpriteFont.cs:194`), so the net y
 /// is `y + (26 + ls) * scale - ls * num23`. At rest (`stackTextScale = 1`)
 /// the ls terms cancel and the count sits at `(10, 26) * scale`; during the
 /// coin-jump text pulse the count lifts. Context 43 shifts `(-5, +7)` and
-/// scales `num23` by 1.2 (`:2701-2704`).
+/// scales `num23` by 1.2 (`:2693-2697`).
 fn stack_number_pos(
     x: f32,
     y: f32,
@@ -289,11 +300,11 @@ fn stack_number_pos(
     (x + ox * scale, y + oy * scale - line_spacing * num23)
 }
 
-/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:333-353`): four
+/// `ChatManager.DrawColorCodedStringWithShadow` (`ChatManager.cs:335-355`): four
 /// copies offset by `spread` along `±x`/`±y` (`ShadowDirections`,
-/// `ChatManager.cs:376-382`), then the coloured text on top. The shadow colour is
+/// `ChatManager.cs:30`), then the coloured text on top. The shadow colour is
 /// `baseColor.MultiplyRGBA(Color.Black)` — black with the base colour's own alpha
-/// (`ChatManager.cs:334`), so a slot faded by `lightColor` fades its shadow too.
+/// (`ChatManager.cs:337`), so a slot faded by `lightColor` fades its shadow too.
 fn hud_item_text_shadowed(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -322,10 +333,11 @@ fn hud_item_text_shadowed(
 /// The item's own icon rect at a live animation frame — `Item_<id>` first, the
 /// plain 16 px sheet as the fallback (the `draw_item_icon` lookup, shared with
 /// the cursor interact-icon pass, `Main.DrawInterface_40_InteractItemIcon`).
-/// `ticks` is the global 60 Hz `Main.itemAnimations[*].Frame` clock
-/// (`anim_time * 60`, [`item_anim_tick`] — NOT `Player.miscCounter`, which
-/// resets at 300); a caller that draws a static frame passes 0. Context `-1`
-/// is the non-31 arm of `ItemSlot.cs:2862-2871` (the 5644 override-0 rule).
+/// `ticks` is the persistent 60 Hz `Main.itemAnimations[*].Frame` tick
+/// ([`item_anim_tick`] — one increment per `Main.Update` from launch, NOT
+/// `Player.miscCounter`, which resets at 300); a caller that draws a static
+/// frame passes 0. Context `-1` is the non-31 arm of `ItemSlot.cs:2862-2871`
+/// (the 5644 override-0 rule).
 pub(crate) fn item_icon_rect(
     lookups: &assets::Lookups,
     kind: u16,
@@ -334,32 +346,55 @@ pub(crate) fn item_icon_rect(
     item_source_rect(lookups, kind, ticks, -1)
 }
 
-/// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:49595-49632`): the size the
-/// cursor interact icon centres on (`Main.cs:45090-45091`). Food is one row of
-/// the `Frame(1,3,0,1)` strip (`:49599-49602`); 75's `Frame(1,8)` and the
+/// `Texture2D.Frame(1, rows, 0, frame_y, 0, -trim)` (`Utils.cs:1381-1386`):
+/// the row height is the INTEGER `Height / rows`, then `Height -= trim`
+/// (`DrawAnimationVertical.cs:56-57`; `DrawAnimationScryingOrb.cs:65` passes
+/// `-2`), as the `(uv, w, h)` source rect. `h` is clamped at 0 only.
+fn frame_rect(
+    uv: [f32; 4],
+    w: f32,
+    h: f32,
+    rows: u32,
+    frame_y: u32,
+    trim: i32,
+) -> ([f32; 4], f32, f32) {
+    let rows = rows.max(1) as i32;
+    let row_h = h as i32 / rows;
+    let visible_h = (row_h - trim).max(0);
+    let px_v = (uv[3] - uv[1]) / h.max(1.0);
+    let v0 = uv[1] + px_v * (frame_y as i32 * row_h) as f32;
+    let v1 = v0 + px_v * visible_h as f32;
+    ([uv[0], v0, uv[2], v1], w, visible_h as f32)
+}
+
+/// `Item.GetDrawHitbox(type, null).Size()` (`Item.cs:41787-41824`): the size the
+/// cursor interact icon centres on (`Main.cs:46256-46257`). Food is one row of
+/// the `Frame(1,3,0,1)` strip (`:41794-41797`); 75's `Frame(1,8)` and the
 /// `Frame(1,4)` animation set are the first frame cell of that many rows
-/// (`:49604-49617`); any other `Main.itemAnimations` entry (5644) is its live
-/// `GetFrame` rect with the `Height -= 2` trim (`:49619-49625`); everything else
-/// is `Frame()`, the whole texture (`:49627-49631`).
+/// (`:41798-41816`); any other `Main.itemAnimations` entry (5644) is its live
+/// `GetFrame` rect with the `Height -= 2` trim (`:41818-41820`,
+/// `DrawAnimationVertical.cs:56-57`); everything else is `Frame()`, the whole
+/// texture (`:41822`).
 pub(crate) fn item_draw_hitbox_size(lookups: &assets::Lookups, kind: u16) -> Option<(f32, f32)> {
     let (_, w, h) = match lookups.item_icon(kind) {
         Some(v) => v,
         None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0))?,
     };
+    let h_px = h as i32;
     if crate::sortdata::IS_FOOD.get(kind) {
-        return Some((w, h / 3.0));
+        return Some((w, (h_px / 3) as f32));
     }
     match kind {
-        // `Frame(1, 8)` (`Item.cs:49604-49605`).
-        75 => return Some((w, h / 8.0)),
-        // `Frame(1, 4)` (`Item.cs:49606-49617`).
+        // `Frame(1, 8)` (`Item.cs:41800-41801`).
+        75 => return Some((w, (h_px / 8) as f32)),
+        // `Frame(1, 4)` (`Item.cs:41802-41816`).
         520 | 521 | 547 | 548 | 549 | 575 | 3453 | 3454 | 3455 | 3580 | 3581 | 4068 | 4069
-        | 4070 => return Some((w, h / 4.0)),
+        | 4070 => return Some((w, (h_px / 4) as f32)),
         _ => {}
     }
     if let Some((_, frames, _, _)) = item_animation(kind) {
-        let frames = frames.max(1) as f32;
-        return Some((w, (h / frames - 2.0).max(1.0)));
+        let row_h = h_px / frames.max(1) as i32;
+        return Some((w, (row_h - 2) as f32));
     }
     Some((w, h))
 }
@@ -368,8 +403,8 @@ pub(crate) fn item_draw_hitbox_size(lookups: &assets::Lookups, kind: u16) -> Opt
 /// `(uv, w, h)` source rect: the same arms as [`item_draw_hitbox_size`], with
 /// the UV slice — food's `Frame(1, 3, 0, 1)` is row 1 of 3, 75's `Frame(1, 8)`
 /// and the 520-series' `Frame(1, 4)` are row 0, 5644 is its live
-/// `Frame(1, 9, 0, frameY, 0, -2)` (`Height -= 2`), everything else the whole
-/// sheet (`Frame()`, `:41822`).
+/// `GetFrame` rect `Frame(1, 9, 0, frameY, 0, -2)` (`Height -= 2`), everything
+/// else the whole sheet (`Frame()`, `:41822`).
 pub(crate) fn item_draw_hitbox_rect(
     lookups: &assets::Lookups,
     kind: u16,
@@ -378,23 +413,17 @@ pub(crate) fn item_draw_hitbox_rect(
         Some(v) => v,
         None => lookups.plain_tex(kind).map(|t| (t.uv, 16.0, 16.0))?,
     };
-    let row = |frame: u32, rows: f32| {
-        let dv = (uv[3] - uv[1]) / rows;
-        let v0 = uv[1] + dv * frame as f32;
-        ([uv[0], v0, uv[2], v0 + dv], w, h / rows)
-    };
     if crate::sortdata::IS_FOOD.get(kind) {
-        return Some(row(1, 3.0));
+        return Some(frame_rect(uv, w, h, 3, 1, 0));
     }
     match kind {
-        75 => return Some(row(0, 8.0)),
+        75 => return Some(frame_rect(uv, w, h, 8, 0, 0)),
         520 | 521 | 547 | 548 | 549 | 575 | 3453 | 3454 | 3455 | 3580 | 3581 | 4068
-        | 4069 | 4070 => return Some(row(0, 4.0)),
+        | 4069 | 4070 => return Some(frame_rect(uv, w, h, 4, 0, 0)),
         _ => {}
     }
     if kind == 5644 {
-        let (uv_r, _, _) = row(scrying_orb_frame(), 9.0);
-        return Some((uv_r, w, (h / 9.0 - 2.0).max(1.0)));
+        return Some(frame_rect(uv, w, h, 9, scrying_orb_frame(), 2));
     }
     Some((uv, w, h))
 }
@@ -410,7 +439,7 @@ pub(crate) fn item_draw_hitbox_rect(
 /// multi-row crop still applies (the whole strip must not be drawn).
 fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
     Some(match kind {
-        // `Main.cs:3641-3655` — the (ticks, frames) rows.
+        // `Main.cs:3854-3868` — the (ticks, frames) rows.
         3581 => (4, 4, false, false),
         3580 => (6, 4, false, false),
         75 => (5, 8, true, false), // PingPong
@@ -492,11 +521,29 @@ static SCRYING_ORB: std::sync::Mutex<ScryingOrbAnim> = std::sync::Mutex::new(Scr
     frame_counter: 0,
 });
 
+/// `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`, call `:17426`):
+/// each registered `Main.itemAnimations` entry's `Update()` once per game
+/// update. Every `DrawAnimationVertical` increments its own `FrameCounter`
+/// each call and `Frame` forever after (`DrawAnimationVertical.cs:21-39`),
+/// from the `Main.InitializeItemAnimations` zero state (`Main.cs:6845`, once
+/// at startup, never reset on world load), so one monotonic tick fed to
+/// [`item_anim_frame`] reproduces their `Frame` exactly; the stateful 5644
+/// `DrawAnimationScryingOrb` is ticked here on `Main.rand`.
+static ITEM_ANIMATION_TICK: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(0);
+
+/// The monotonic 60 Hz `Main.itemAnimations[*]` tick — one increment per game
+/// update by [`update_item_animations`], never wrapped at 3600 s.
+pub(crate) fn item_animation_tick() -> u32 {
+    ITEM_ANIMATION_TICK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`): each registered
-/// `Main.itemAnimations` entry's `Update()` once per game update. Only the
-/// stateful 5644 `DrawAnimationScryingOrb` needs ticking here — the
-/// `DrawAnimationVertical` rows derive from the 60 Hz clock instead.
+/// `Main.itemAnimations` entry's `Update()` once per game update, in
+/// registration order (the vertical animations draw no RNG; the stateful 5644
+/// `DrawAnimationScryingOrb` is last and draws `Main.rand`).
 pub(crate) fn update_item_animations(rng: &mut tr_core::UnifiedRandom) {
+    ITEM_ANIMATION_TICK.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     SCRYING_ORB
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -511,22 +558,14 @@ pub(crate) fn scrying_orb_frame() -> u32 {
         .frame_y()
 }
 
-/// `Main.itemAnimations[*].Frame`'s clock: `DoUpdate_AnimateItemIcons`
-/// (`Main.cs:17004-17014`) advances every registered `DrawAnimationVertical`
-/// once per game update from load (`Update`, `DrawAnimationVertical.cs:21-39`),
-/// independent of `Player.miscCounter` (which resets at 300,
-/// `Player.cs:29295-29301`). `pulse.global_time` is the port's global 60 Hz
-/// clock (`Main.GlobalTimeWrappedHourly = TotalSeconds % 3600`), so the tick
-/// count is `global_time * 60`. A caller that only filled the legacy
-/// `misc_counter` clock (the `interact_icon::draw` compatibility wrapper) keeps
-/// that pre-fix clock until its `draw_hud` pulse is threaded in.
+/// `Main.itemAnimations[*].Frame`'s clock: `pulse.item_anim_ticks` carries the
+/// monotonic update tick (`item_animation_tick()`, advanced once per game
+/// update by [`update_item_animations`] like `DoUpdate_AnimateItemIcons`,
+/// `Main.cs:17004-17014` / `:17426`), NOT `pulse.global_time * 60` (wrapped at
+/// 3600 s) and NOT `Player.miscCounter` (resets at 300 and is a different
+/// phase). The tick is 0 for a static-frame pulse (`UiPulse::default()`).
 fn item_anim_tick(pulse: super::UiPulse) -> u32 {
-    let g = pulse.global_time;
-    if g > 0.0 {
-        (g * 60.0) as u32
-    } else {
-        pulse.misc_counter
-    }
+    pulse.item_anim_ticks
 }
 
 /// `DrawItemIcon`'s per-context frame rule (`ItemSlot.cs:2862-2871`, 1.4.6.2):
@@ -546,7 +585,7 @@ fn item_anim_frame_ctx(kind: u16, ticks: u32, context: i32) -> Option<u32> {
 /// `DrawAnimationVertical.GetFrame` (`DrawAnimationVertical.cs:41-68`) for the
 /// live (`frameCounterOverride = -1`) arm: the animation's own `Frame` advances
 /// once every `TicksPerFrame` game ticks; a ping-pong style folds past
-/// `FrameCount`. `ticks` is the global clock ([`item_anim_tick`]), NOT
+/// `FrameCount`. `ticks` is the monotonic update tick ([`item_anim_tick`]), NOT
 /// `Player.miscCounter` (which resets at 300 and is a different phase).
 pub(crate) fn item_anim_frame(kind: u16, ticks: u32) -> Option<u32> {
     let (tpf, frames, ping_pong, frozen) = item_animation(kind)?;
@@ -583,14 +622,7 @@ fn item_source_rect(
         return Some((uv, w, h));
     };
     let frame = item_anim_frame_ctx(kind, ticks, context)?;
-    let frames = frames.max(1) as f32;
-    let dv = (uv[3] - uv[1]) / frames;
-    let frame_h = h / frames;
-    let v0 = uv[1] + dv * frame as f32;
-    // `Rectangle.Height -= 2` (`DrawAnimationVertical.cs:57`): the source crop
-    // loses 2 px off the bottom, so the drawn height is `frame_h - 2`.
-    let v1 = v0 + dv - dv * (2.0 / frame_h.max(1.0));
-    Some(([uv[0], v0, uv[2], v1], w, (frame_h - 2.0).max(1.0)))
+    Some(frame_rect(uv, w, h, frames, frame, 2))
 }
 
 /// `DrawItem_GetColorAndScale`'s size clamp (`ItemSlot.cs:2966-2970`): the
@@ -1982,8 +2014,9 @@ pub(crate) fn should_highlight_slot_for_mouse_item(
 ///   context, out color4)` — the RAW `LoadoutSlotColors[loadout][col]` RGB
 ///   with `color4.A = color2.A` (`:2375-2379`). `back13_rgb` is that palette
 ///   entry (threaded by the inventory equip rows via
-///   `ui::inventory::loadout_highlight_rgb`); `None` keeps the `bg_tint`
-///   fallback for callers without a loadout (K1-5 / c23256).
+///   `ui::inventory::loadout_highlight_rgb`); when `TryGetSlotColor` fails
+///   (`None`) `color4` stays C#'s `default` `(0,0,0)` RGB with `color4.A =
+///   color2.A` — never `color2`/`bg_tint` (K1-5 / c23256, c23307).
 /// (`Inventory_Back8` at `:2367-2370` has no ported context.)
 /// Then `color4 *= 2f` (`:2380`) per channel, clamped to the 0..1 render tint.
 fn highlight_frame_tint(
@@ -2009,7 +2042,9 @@ fn highlight_frame_tint(
         match back13_rgb {
             // `TryGetSlotColor` raw palette (`:2375-2379`).
             Some([r, g, b]) => (r as f32, g as f32, b as f32),
-            None => (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0),
+            // `TryGetSlotColor` false leaves `color4 = default` (`:2807`):
+            // RGB (0,0,0), A from `color2` (`:2378`); never `color2` RGB.
+            None => (0.0, 0.0, 0.0),
         }
     } else {
         (bg_tint[0] * 255.0, bg_tint[1] * 255.0, bg_tint[2] * 255.0)
@@ -2020,6 +2055,23 @@ fn highlight_frame_tint(
         (b0 / 255.0 * 2.0).clamp(0.0, 1.0),
         (a * 2.0).clamp(0.0, 1.0),
     ]
+}
+
+/// `ItemSlot.cs:2141-2143` (1.4.6.2): the new-and-shiny `Inventory_Back15`
+/// tint — `color2 = Main.inventoryBack.MultiplyRGBA(new Color(n, n, n))` with
+/// `n = mouseTextColor / 255 * 0.2 + 0.8`. XNA's 3-arg `Color(n,n,n)` truncates
+/// RGB to bytes and keeps A = 255, so `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`)
+/// scales ONLY RGB (`(byte)((ib * s) / 255f)`, `s = (byte)(n * 255)`) and
+/// leaves the alpha at `inventory_back[3]` (no alpha reduction by `n`).
+fn new_and_shiny_scale(ib: [f32; 4], mouse_text_color: u8) -> [f32; 4] {
+    let n = mouse_text_color as f32 / 255.0 * 0.2 + 0.8;
+    let to_byte = |c: f32| (c * 255.0).round() as u8;
+    let s = (n * 255.0) as u8;
+    let scaled = super::color::multiply_rgba(
+        [to_byte(ib[0]), to_byte(ib[1]), to_byte(ib[2]), to_byte(ib[3])],
+        [s, s, s, 255],
+    );
+    super::color::tint(scaled)
 }
 
 /// `ItemSlot.cs:2350-2351` (1.4.6.2): the blocked-slot pulse tint.
@@ -2091,7 +2143,7 @@ fn draw_slot_flagged(
     // K1-5 / c23256: the RAW `LoadoutSlotColors[current_loadout][col]` RGB
     // (`TryGetSlotColor`, `ItemSlot.cs:2375-2379`) for the `Inventory_Back22`
     // mouse-fit highlight when `back` is `Inventory_Back13` (contexts 8-12);
-    // `None` (other callers) keeps the `bg_tint` fallback.
+    // `None` (`TryGetSlotColor` false) gives C#'s default `(0,0,0)` RGB.
     back13_rgb: Option<[u8; 3]>,
 ) {
     // `ItemSlot.cs:2109-2112` + `Main.cs:43615`: the derived `lightColor`.
@@ -2178,19 +2230,10 @@ fn draw_slot_flagged(
             }
         });
     let (back, tint) = if let Some(mouse_text_color) = new_shiny {
-        let n = mouse_text_color as f32 / 255.0 * 0.2 + 0.8;
-        // `:2163-2164`: `color2 = Main.inventoryBack.MultiplyRGBA(new Color(n,n,n))`.
-        // XNA's 3-arg `Color(n,n,n)` truncates RGB to bytes and keeps A = 255,
-        // so `Utils.MultiplyRGBA` (`Utils.cs:2108-2111`) scales only RGB (byte
-        // truncation, `(byte)((ib * s) / 255f)`) and leaves alpha at `ib[3]`.
-        let ib = pulse.inventory_back;
-        let to_byte = |c: f32| (c * 255.0).round() as u8;
-        let s = (n * 255.0) as u8;
-        let scaled = super::color::multiply_rgba(
-            [to_byte(ib[0]), to_byte(ib[1]), to_byte(ib[2]), to_byte(ib[3])],
-            [s, s, s, 255],
-        );
-        (lookups.ui_back15, super::color::tint(scaled))
+        (
+            lookups.ui_back15,
+            new_and_shiny_scale(pulse.inventory_back, mouse_text_color),
+        )
     } else {
         (back, tint)
     };
@@ -3386,6 +3429,23 @@ mod tests {
         assert_eq!(blocked_pulse_tint(color, 1.0), [0.0; 4]);
     }
 
+    /// c23264 / c23265 — `ItemSlot.cs:2141-2143`: the new-and-shiny background
+    /// tint scales ONLY RGB by `n = mouseTextColor/255*0.2 + 0.8` (through
+    /// `MultiplyRGBA((n,n,n))`: the 3-arg `Color` has A = 255), so the alpha
+    /// stays `pulse.inventory_back[3]` (never reduced by `n`).
+    #[test]
+    fn c23264_new_and_shiny_scales_rgb_only_and_keeps_alpha() {
+        let ib = [220.0 / 255.0; 4];
+        // mouseTextColor 0: n = 0.8, s = trunc(204) = 204,
+        // (220 * 204) / 255 = 176; alpha stays 220.
+        assert_eq!(
+            new_and_shiny_scale(ib, 0),
+            [176.0 / 255.0, 176.0 / 255.0, 176.0 / 255.0, 220.0 / 255.0]
+        );
+        // mouseTextColor 255: n = 1.0, s = 255 -> unchanged (alpha 220).
+        assert_eq!(new_and_shiny_scale(ib, 255), ib);
+    }
+
     /// `ItemSlot.DrawItemIcon`'s second pass (`ItemSlot.cs:2889`): the
     /// `(255, 255, 255, 0)` `SetDefaults` rows are NOT `Color.Transparent`
     /// `(0, 0, 0, 0)` (`Item.cs:41195`), so they draw the alpha-0 env-light
@@ -3596,12 +3656,12 @@ mod tests {
             highlight_frame_tint(lk.ui_inv_bg13, &lk, bg, Some([35, 106, 126])),
             [70.0 / 255.0, 212.0 / 255.0, 252.0 / 255.0, 1.0]
         ));
-        // Callers without a loadout (None) keep the documented bg_tint
-        // fallback: (0.5,0.25,0.75)*255*2 clamped. The inventory equip rows
-        // thread `loadout_highlight_rgb(..)` as Some (c23256).
+        // `TryGetSlotColor` false (None / invalid loadout or context) leaves
+        // `color4` at C#'s `default` `(0,0,0)`, then `color4.A = color2.A`
+        // and `*= 2f`: RGB stays 0, A = 0.8*2 clamped to 1. Never bg_tint.
         assert!(close(
             highlight_frame_tint(lk.ui_inv_bg13, &lk, bg, None),
-            [1.0, 0.5, 1.0, 1.0]
+            [0.0, 0.0, 0.0, 1.0]
         ));
         // Any other sheet keeps color2 doubled.
         assert!(close(

@@ -198,14 +198,17 @@ pub fn npc_hover_rect_with_lookups(n: &Npc, lookups: &assets::Lookups) -> [f32; 
     npc_hover_box(n, npc_sprite_cell(n, lookups).unwrap_or_else(|| n.size()))
 }
 
-/// The NPC sprite cell (`NPC.cs:17830`): the loaded sheet's width and its
-/// row height (`TextureAssets.Npc[type].Height() / Main.npcFrameCount[type]`,
-/// the same integer division `ui::bestiary::npc_frame_size` performs).
-/// `None` while the sheet is not loaded (the hitbox fallback).
+/// The NPC sprite cell (`NPC.cs:17830`): the loaded `NPC_<net_id>` draw
+/// sheet's width and its row height (`TextureAssets.Npc[type].Height() /
+/// Main.npcFrameCount[type]`, the same integer division
+/// `ui::bestiary::npc_frame_size` performs). Resolved from
+/// [`assets::Lookups::npc_draw_sheets`] by the kind's draw sheet id
+/// (`render::entities::texture_net_id`), not from the bestiary card table:
+/// Hide kinds (261/384/595 …) still draw their own sheet (c3821).
+/// `None` while the sheet is absent (the hitbox fallback).
 fn npc_sprite_cell(n: &Npc, lookups: &assets::Lookups) -> Option<(f32, f32)> {
-    let id = n.kind.net_id() as u16;
-    let slot = lookups.bestiary_sheet_index(id)?;
-    let sheet = lookups.bestiary_npc_sheets.get(slot)?.as_ref()?;
+    let id = crate::render::entities::texture_net_id(n.kind);
+    let sheet = lookups.npc_draw_sheets.get(&id)?;
     let rows = crate::render::entities::npc_rows(id).max(1);
     Some((sheet.width as f32, (sheet.height / rows) as f32))
 }
@@ -611,5 +614,42 @@ mod tests {
             mouse_text_pos(Vec2::new(1270.0, 700.0), false, [50.0, 20.0], screen, false),
             [1190.0, 660.0]
         );
+    }
+
+    /// c3821 — the hover cell reads the `NPC_<id>` draw sheet map, so a Hide
+    /// kind the bestiary card table omits (BlackDragonfly 595, ForceBubble
+    /// 384) still gets its sprite-frame cell (`NPC.cs:17830`), not the hitbox.
+    #[test]
+    fn c3821_the_hover_cell_reads_the_npc_draw_sheet() {
+        let mut lookups = assets::Lookups::default();
+        for id in [595u16, 384] {
+            lookups.npc_draw_sheets.insert(
+                id,
+                tr_render::SheetRect {
+                    x: 0,
+                    y: 0,
+                    width: 20,
+                    height: 300,
+                    plain_frame: (0, 0),
+                },
+            );
+        }
+        for kind in [NpcKind::BlackDragonfly, NpcKind::ForceBubble] {
+            let n = Npc::new(kind, 100.0, 200.0, 1, 0.0);
+            let id = crate::render::entities::texture_net_id(kind);
+            let rows = crate::render::entities::npc_rows(id).max(1);
+            let cell_h = (300 / rows) as f32;
+            let (w, h) = n.size();
+            assert_eq!(
+                npc_hover_rect_with_lookups(&n, &lookups),
+                [
+                    (100.0 + w * 0.5) as i32 as f32 - 10.0,
+                    (200.0 + h) as i32 as f32 - cell_h,
+                    20.0,
+                    cell_h,
+                ],
+                "{kind:?} NPC_{id} cell"
+            );
+        }
     }
 }

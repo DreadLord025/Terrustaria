@@ -454,10 +454,9 @@ pub fn item_case2_pool(num: i32) -> bool {
 /// (the C# reaches the switch only past `:390-436`). Returns
 /// `(slot, volume_scale, pitch)`.
 ///
-/// The port has no `Main.starGame` state (the same standing model as case 38
-/// and `star_field.rs`), so both callers pass `star_game = false` and the
-/// `Style * 0.05` arm is live; the explicit `* 0.15f` star arm is carried
-/// here so a future `starGame` field only has to change the argument. This is
+/// `star_game` is `Main.starGame` (the Everything seed's
+/// `SeedFlags::ZENITH`, carried on [`Audio`](crate::audio::Audio)); while set,
+/// the volume is the explicit `0.15` arm. This is
 /// the ONE case-37 body — [`meowcart_case37`] and [`star_chime_case37`] were
 /// byte-identical copies before drain a19-sound-core-4.
 fn case37_item(
@@ -474,8 +473,12 @@ fn case37_item(
 /// [`case37_item`] for the mount's Meowcart sounds (`:1337`, W4-c14 —
 /// `Mount.MeowcartLandingSound` `Mount.cs:666` style 5 /
 /// `MeowcartBumperSound` `:671` style 3).
-pub fn meowcart_case37(style: i32, rng: &mut dyn FnMut(i32, i32) -> i32) -> (i32, f32, f32) {
-    case37_item(style, false, rng)
+pub fn meowcart_case37(
+    style: i32,
+    star_game: bool,
+    rng: &mut dyn FnMut(i32, i32) -> i32,
+) -> (i32, f32, f32) {
+    case37_item(style, star_game, rng)
 }
 
 /// One `LegacySoundPlayer.PlaySound` case-3 (NPC hit) play's decisions

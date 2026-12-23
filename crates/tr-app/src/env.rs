@@ -386,16 +386,46 @@ pin_str! {
     "TR_NAME"
 }
 
-pin_str! {
-    /// `TR_JOIN=<addr>`: the auto-join target.
-    join_target,
-    "TR_JOIN"
+/// The vanilla client launch parameters (`-j`/`-join`, `-pass`/`-password`,
+/// `-host`; `LaunchInitializer.cs:40-57`) parsed from argv in `main`.
+#[derive(Default)]
+pub(crate) struct LaunchParams {
+    /// `-j`/`-join` (with the `-p`/`-port` listen port) as an `ip:port` target.
+    pub(crate) join: Option<String>,
+    /// `-pass`/`-password`, URL-unescaped (`Main.ConvertFromSafeArgument`).
+    pub(crate) password: String,
+    /// `-host`: `Main.AutoHost` on the `-p`/`-port` listen port.
+    pub(crate) host: Option<u16>,
 }
 
-pin_str! {
-    /// `TR_JOIN_PW=<pw>`: the auto-join password (empty when unset).
-    join_password,
-    "TR_JOIN_PW"
+static LAUNCH_PARAMS: OnceLock<LaunchParams> = OnceLock::new();
+
+/// Publishes the argv launch parameters once (`main::run`); the accessors
+/// below prefer them over the `TR_JOIN*`/`TR_HOST` harness pins.
+pub(crate) fn set_launch_params(p: LaunchParams) {
+    let _ = LAUNCH_PARAMS.set(p);
+}
+
+/// `TR_JOIN=<addr>` / `-j`/`-join` (`LaunchInitializer.cs:43-46`): the auto-join
+/// target.
+pub(crate) fn join_target() -> Option<String> {
+    static V: OnceLock<Option<String>> = OnceLock::new();
+    if let Some(j) = LAUNCH_PARAMS.get().and_then(|p| p.join.as_ref()) {
+        return Some(j.clone());
+    }
+    V.get_or_init(|| std::env::var("TR_JOIN").ok()).clone()
+}
+
+/// `TR_JOIN_PW=<pw>` / `-pass`/`-password` (`LaunchInitializer.cs:48-52`): the
+/// auto-join password (empty when unset).
+pub(crate) fn join_password() -> Option<String> {
+    static V: OnceLock<Option<String>> = OnceLock::new();
+    if let Some(p) = LAUNCH_PARAMS.get() {
+        if p.join.is_some() || !p.password.is_empty() {
+            return (!p.password.is_empty()).then(|| p.password.clone());
+        }
+    }
+    V.get_or_init(|| std::env::var("TR_JOIN_PW").ok()).clone()
 }
 
 pin_str! {
@@ -406,11 +436,14 @@ pin_str! {
     "TR_MOTD"
 }
 
-pin_num! {
-    /// `TR_HOST=<port>`: auto-host a server on this port.
-    auto_host,
-    "TR_HOST",
-    u16
+/// `TR_HOST=<port>` / `-host` + `-p`/`-port` (`LaunchInitializer.cs:30-33`,
+/// `:53-56`): auto-host a server on this port.
+pub(crate) fn auto_host() -> Option<u16> {
+    static V: OnceLock<Option<u16>> = OnceLock::new();
+    if let Some(h) = LAUNCH_PARAMS.get().and_then(|p| p.host) {
+        return Some(h);
+    }
+    *V.get_or_init(|| std::env::var("TR_HOST").ok().and_then(|v| v.parse().ok()))
 }
 
 pin_str! {

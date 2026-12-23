@@ -123,6 +123,7 @@ fn spawn_mana_text(app: &mut App, amount: i32) {
         // `CombatText.cs:93`: `Main.player[Main.myPlayer].gravDir` — the port's
         // player gravity flip is unported (always 1), so the branch stays closed.
         1.0,
+        crate::bug_net::role_net_mode(&app.net),
         rng,
     );
 }

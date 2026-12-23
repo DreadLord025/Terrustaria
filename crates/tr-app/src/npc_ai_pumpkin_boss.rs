@@ -10,8 +10,8 @@
 //! Retinazer's own aiStyle-30 routing and the aiStyle-26/22 kinds —
 //! another worker's slice — are untouched).
 //!
-//! Faithful details kept: the hp-band speed (`num836` 2/3/4, day 8), the
-//! `(vx*20 ± num836)/21` approach, the `Main.rand` draw ORDER inside every
+//! Faithful details kept: the hp-band speed (`num891` 2/3/4, day 8), the
+//! `(vx*20 ± num891)/21` approach, the `Main.rand` draw ORDER inside every
 //! shot arm (aim jitters → speed jitters → kind pick — C# evaluates the
 //! named arguments in textual order, so `Type: Main.rand.Next(326, 329)`
 //! draws AFTER the SpeedX/SpeedY jitters), the player-TOP aim
@@ -19,27 +19,33 @@
 //! `Collision.SolidCollision` probe under the Wood, the Pumpking's
 //! `localAI` frame cycle, the 300-tick `ai[3]` attack pick
 //! (`Main.rand.Next(3)`), the Greek-fire arm's `WorldGen.SolidTile` origin
-//! gate and `(dy + Next(50,201)) * 0.2` lob, and the `num875`/15 hover
+//! gate and `(dy + Next(50,201)) * 0.2` lob, and the `num933`/15 hover
 //! lerp with its 6/8/10/12 distance bands.
 //!
 //! Documented deviations (ANALYSIS, S1-F-13b2 slice B):
-//! * the `Lighting.AddLight` lines (`:33073`/`:33077`/`:33377`) are
-//!   skipped — the same call as the Retinazer's faithful port
-//!   (`npc_ai_style30.rs`'s dust notes): no light layer on these machines
-//!   yet. The type-344 dust arm (`:33113-33118`) belongs to the Everscream
+//! * the `Lighting.AddLight` lines (`:33077` 325 / `:33377` 327) are not
+//!   pushed from the AI machines — they are fed by the W4-c20 draw-side
+//!   light layer (`npc_lights_a::npc_light_a` sites 16/18 in `Main.npc`
+//!   slot order, `app/frame/draw.rs`), anchored on the PRE-integration
+//!   `old_x`/`old_y` stamp that the `integrate_no_tile_collide` tail
+//!   writes (C# evaluates `Bottom`/`Center` inside `AI()`, before
+//!   `position += velocity`). The type-344 light (`:33073`) and dust arm
+//!   (`:33113-33118`) belong to the Everscream
 //!   (`npc_ai_frost_boss_b.rs`, S1-F-13c); neither machine in this module
-//!   draws `Main.rand` outside the omitted arms, so the stream is exact;
+//!   draws `Main.rand` at all, so the stream is exact;
 //! * the type-344 (Everscream) branches of the same aiStyle-57 block are
 //!   not ported here — they live in `npc_ai_frost_boss_b.rs`
 //!   (`everscream_ai` / `frost_boss_b_step`, S1-F-13c); only the type-325
 //!   arms run in this module;
 //! * the Pumpking's two `PumpkingBlade` (328, aiStyle 59) spawns
 //!   (`:33415-33425`) ride the W4-c6 style-59 wiring: the init arm raises
-//!   `wants_blade_pair` and the sim's drain spawns the pair (the
-//!   `wants_force_bubble` shape). The `NPC.NewNPC` calls draw no
-//!   `Main.rand` outside the `getGoodWorld` variant roll
-//!   (`NPC.cs:81731`), which the port's spawn plumbing does not model
-//!   (`variants.rs`), so the stream stays exact.
+//!   `wants_blade_pair` and snapshots the PRE-integration `(int)Center.X/Y`
+//!   (`blade_spawn_center`, c10252), and the sim's drain spawns the pair
+//!   from that snapshot (the `wants_force_bubble` shape); the blades still
+//!   first tick on the next tick (the drain runs after the pass). The
+//!   `NPC.NewNPC` calls draw no `Main.rand` outside the `getGoodWorld`
+//!   variant roll (`NPC.cs:81731`), which the port's spawn plumbing does
+//!   not model (`variants.rs`), so the stream stays exact.
 
 use crate::npc::Npc;
 use crate::player::Player;
@@ -78,8 +84,10 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
 /// solid probe. Ends with the `noTileCollide` integration
 /// (`NPC.cs:91733-91742`).
 pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut UnifiedRandom) {
-    // `:33055-33057` — `num836 = 2f`, the gravity/tile flags off (the
-    // port's integration below is the raw one).
+    // `:33055-33057` — `num891 = 2f`, the gravity/tile flags off (the
+    // port's integration below is the raw one). The two live flags
+    // (`noGravity = true` / `noTileCollide = true`, `:33056-33057`) are
+    // folded into `NpcKind::no_gravity()` / `no_tile_collide()` (c10248).
     let mut num836 = 2.0f32;
     // `:33058-33061` — retarget only at night.
     if !world.day_time {
@@ -96,7 +104,8 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
     if (npc.hp as f64) < (npc.max_hp as f64) * 0.5 {
         num836 = 4.0;
     }
-    // `:33075-33078` — the type-325 light is skipped (module docs).
+    // `:33075-33078` — the type-325 light is fed by the draw-side
+    // `npc_lights_a::npc_light_a` (module docs).
     if world.day_time {
         // `:33079-33083` — dawn: the despawn window and the flee speed.
         npc.encourage_despawn(10);
@@ -294,7 +303,7 @@ pub fn mourning_wood_step(npc: &mut Npc, world: &World, player: &Player, rng: &m
 
 /// `NPC.AI`'s aiStyle-58 block (`NPC.cs:33362-33520`) — the Pumpking: the
 /// `localAI` frame cycle, the 300-tick attack-mode pick, the Greek-fire
-/// lob while mode 0, the hover (`num875`/15) / scythe-charge (16/50) /
+/// lob while mode 0, the hover (`num933`/15) / scythe-charge (16/50) /
 /// flee states and the velocity tilt. The blade pair spawn rides the
 /// `wants_blade_pair` request (W4-c6 — the sim's drain, module docs).
 /// Ends with the `noTileCollide` integration.
@@ -313,7 +322,8 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     let (cx, cy) = (npc.x + w * 0.5, npc.y + h * 0.5);
     let (mut pcx, mut pcy) = player.center();
     let mut ptop = player.y;
-    // `:33375-33378` — the type-327 light is skipped (module docs).
+    // `:33375-33378` — the type-327 light is fed by the draw-side
+    // `npc_lights_a::npc_light_a` (module docs).
     // `:33379-33408` — the attack-mode timer (`Main.netMode != 1` is the
     // port's single-player truth).
     npc.local_ai[2] += 1.0;
@@ -348,12 +358,17 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     // rides the sim's `wants_blade_pair` drain (the pool grows there —
     // the ForceBubble request's shape); the two `NewNPC` calls draw no
     // `Main.rand` outside the `getGoodWorld` variant roll
-    // (`NPC.cs:81731`, constants-off), so the stream is untouched.
+    // (`NPC.cs:81731`, constants-off), so the stream is untouched. c10252:
+    // `NewNPC(..., (int)Center.X, (int)Center.Y, 328, whoAmI)`
+    // (`:33415`/`:33420`) runs BEFORE the `position += velocity` tail
+    // (`:91737`), so the pair's spawn centre is snapshotted here from the
+    // pre-integration `cx`/`cy` above (the drain runs after the move).
     if npc.ai[0] == 0.0 {
         target_closest(npc, world, player, 58);
         npc.ai[0] = 1.0;
         npc.net_update = true;
         npc.wants_blade_pair = true;
+        npc.blade_spawn_center = Some((cx as i32, cy as i32));
     }
     // `:33427-33439` — the dead/far retarget: beyond 2000 px on either
     // axis (or a dead target) the boss gives up and flees.
@@ -381,7 +396,7 @@ pub fn pumpking_step(npc: &mut Npc, world: &World, player: &Player, rng: &mut Un
     } else if npc.ai[1] == 0.0 {
         // `:33445-33491` — the hover: 300 ticks, then the mode-1 scythe
         // charge (or the hover restarts). The aim hovers 200 px above the
-        // player's centre; `num875` (6, or 8/10/12 by distance in mode 1)
+        // player's centre; `num933` (6, or 8/10/12 by distance in mode 1)
         // rides the `/15` lerp.
         npc.ai[2] += 1.0;
         if npc.ai[2] >= 300.0 {
@@ -460,7 +475,7 @@ mod tests {
     /// An air world with a solid floor at tile row 100 (the npc.rs tests'
     /// ground shape). The world is 200 tiles tall on purpose:
     /// `Collision.SolidCollision` clamps its sample rows to `maxTilesY - 40`
-    /// (`Collision.cs:2712-2713` — the `Player::solid_collision` port), so
+    /// (`Collision.cs:2721-2722` — the `Player::solid_collision` port), so
     /// in a 120-tall world row 100 would be invisible to the Wood's probe.
     fn ground_air() -> World {
         let mut w = World::new("t".into(), 200, 200);
@@ -673,7 +688,7 @@ mod tests {
 
     /// `:33288-33310` — above the player (|dx| < 50) the horizontal
     /// velocity damps ×0.9 and snaps to 0 inside ±0.1; otherwise the
-    /// `(vx*20 + num836)/21` approach runs at the hp-band speed.
+    /// `(vx*20 + num891)/21` approach runs at the hp-band speed.
     #[test]
     fn s1_f_13b2_wood_horizontal_damp_and_hp_band_approach() {
         let w = ground_air();
@@ -846,9 +861,10 @@ mod tests {
         assert_eq!(rng2, UnifiedRandom::new(8), "and every draw with it");
     }
 
-    /// `:33409-33426` + `:33445-33491` — the init arms ai[0]=1 and the
-    /// hover lerps toward 200 px above the player at `num875 = 6`: from
-    /// rest, vx = dx·(6/dist)/15 on the first tick.
+    /// `:33409-33426` + `:33445-33491` — the init arms ai[0]=1 (and
+    /// snapshots the pre-integration `(int)Center` for the blade pair,
+    /// c10252) and the hover lerps toward 200 px above the player at
+    /// `num933 = 6`: from rest, vx = dx·(6/dist)/15 on the first tick.
     #[test]
     fn s1_f_13b2_pumpking_init_and_hover_lerp() {
         let w = ground_air();
@@ -862,6 +878,11 @@ mod tests {
         pumpking_step(&mut n, &w, &p, &mut UnifiedRandom::new(0));
         assert_eq!(n.ai[0], 1.0, "the init arms the hover");
         assert!(n.net_update);
+        // c10252 — the blade pair's `(int)Center` spawn snapshot is the
+        // PRE-integration centre (`NPC.cs:33415`/`:33420`, read inside
+        // `AI()` ahead of `:91737`), not the moved centre below.
+        assert!(n.wants_blade_pair);
+        assert_eq!(n.blade_spawn_center, Some((cx as i32, cy as i32)));
         assert_eq!(n.vx, (0.0 * 14.0 + dx * (6.0 / dist)) / 15.0);
         assert_eq!(n.vy, (0.0 * 14.0 + dy * (6.0 / dist)) / 15.0);
         // The integration ran (noTileCollide).

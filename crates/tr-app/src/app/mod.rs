@@ -454,10 +454,10 @@ pub(crate) struct App {
     /// `Main.EquipPage`: 0 armour/vanity/dye, 2 misc equips, 3 camera.
     pub(crate) equip_page: i32,
     /// `Main.EquipPageSelected` (`Main.cs:749`): the page the player *asked*
-    /// for with the tab icons (`DrawPageIcons`' click arm, `:42846-42858`).
+    /// for with the tab icons (`DrawPageIcons`' click arm, `:43982-43988`).
     /// `Main.EquipPage` above is the page actually drawn, recomputed every frame
-    /// by `ItemSlot.SelectEquipPage` (`ItemSlot.cs:4622-4652`) from the held item
-    /// and falling back to this when nothing overrides it (`Main.cs:42864-42867`).
+    /// by `ItemSlot.SelectEquipPage` (`ItemSlot.cs:4657-4687`) from the held item
+    /// and falling back to this when nothing overrides it (`Main.cs:43996-44000`).
     pub(crate) equip_page_selected: i32,
     /// `ItemSlot.dyeSwapCounter` (`ItemSlot.cs:3549-3564`): the round-robin
     /// slot `DyeSwap` starts its empty scan from and advances past.
@@ -1007,12 +1007,24 @@ pub(crate) struct App {
     /// both decision layers once per fixed step here, then drains the outboxes
     /// on the 10 Hz `net_tick` below.
     pub(crate) net_sync_cadence_timer: f32,
+    /// c1898: the client's pre-gate `TrySyncingMyPlayer` cadence (`Main.cs:
+    /// 17465-17468`) accumulator (`client_player_presync`).
+    pub(crate) net_player_presync_timer: f32,
+    /// c1898: set by `client_player_presync` on a frame whose pre-gate pass
+    /// ran; `net_tick` consumes it and skips its step-gated player cadence
+    /// copy for that frame (direct net-only test pumps leave it false and
+    /// keep the step-gated cadence).
+    pub(crate) net_player_presync_done: bool,
     /// W4-d100: the remote-entity smoothing's own 60 Hz accumulator — the
     /// C# runs `Player.UpdateNetOffset` once per `Player.Update`
     /// (`Player.cs:28172`, `Main.cs:17824-17857`'s fixed-step walk) and
     /// `NPC.UpdateNetOffset` once per `UpdateNPC`; the port steps both on
     /// this timer (`net_interp_tick`), never per render frame.
     pub(crate) net_interp_timer: f32,
+    /// `NPC.offSetDelayTime` (`NPC.cs:6658`, starts at 60; `ResetNetOffsets`
+    /// `:91529-91536` sets 180 from `Main.BlackFadeCameraTeleport`): while
+    /// > 0 the client's `UpdateNetOffset` zeroes every NPC `netOffset`.
+    pub(crate) npc_offset_delay_time: i32,
     /// The host's per-slot NPC bookkeeping: `(kind, generation)` — the
     /// generation bumps on a kind change so the client recreates the slot
     /// (`MessageBuffer.cs:1602-1613`'s test).
@@ -1518,19 +1530,30 @@ pub(crate) struct App {
     /// (`DoUpdate_F10_ToggleFPS`, `Main.cs:18772-18793`) — `DrawFPS`
     /// (`Main.cs:21910-21935`) draws the fps/ups line while it holds.
     pub(crate) show_frame_rate: bool,
-    /// `Main.releaseUI` (`Main.cs:2087`): the F11 press-edge latch.
+    /// `Main.releaseUI` (`Main.cs:2269`): the F11 press-edge latch.
     pub(crate) release_ui: bool,
-    /// `Main.drawRelease` (`Main.cs:511`): the F7 press-edge latch.
+    /// `Main.drawRelease` (`Main.cs:592`): the F7 press-edge latch.
     pub(crate) draw_release: bool,
-    /// `Main.netRelease` (`Main.cs:987`): the F8 press-edge latch.
+    /// `Main.netRelease` (`Main.cs:1070`): the F8 press-edge latch.
     pub(crate) net_release: bool,
-    /// `Main.frameRelease` (`Main.cs:989`): the F10 press-edge latch.
+    /// `Main.frameRelease` (`Main.cs:1072`): the F10 press-edge latch.
     pub(crate) frame_release: bool,
+    /// `Main.RGBRelease` (`Main.cs:1066`): the Shift+F9 lighting-chord
+    /// latch (`DoUpdate_F9_ToggleLighting`, `Main.cs:18755-18770`) — cleared
+    /// while the chord is held, re-armed when it is not. The C# starts it
+    /// false but its per-frame else-arm arms it before any key arrives; the
+    /// event-driven port starts armed (like `alt_enter_latch`).
+    pub(crate) rgb_release: bool,
     /// `Main.toggleFullscreen` (`Main.cs:1961`): the Alt+Enter press-edge
     /// latch (`DoUpdate_AltEnter_ToggleFullscreen`, `Main.cs:18665-18680`).
     /// The C# starts it false but its per-frame else-arm arms it before any
     /// key arrives; the event-driven port starts armed.
     pub(crate) alt_enter_latch: bool,
+    /// `Player.releaseInventory` (`Player.cs:1843`): the `controlInv`
+    /// press-edge latch (`Player.cs:25253-25264`). `TryOpeningFullscreenMap`
+    /// (`:29360`) and `ToggleInv`'s map arm (`:4970`) clear it, so a key bound
+    /// to BOTH map-full and inventory never runs both arms on one press.
+    pub(crate) release_inventory: bool,
     /// `Main.allChestStackHover` (`Main.cs:1297`): the quick-stack button's
     /// hover latch (`DoStatefulTickSound`, `Main.cs:41865`, W4-g21 batch 3).
     pub(crate) all_chest_stack_hover: bool,
@@ -1587,7 +1610,7 @@ pub(crate) struct App {
     /// seeded true in `App::new`/`app/flow.rs`, read as `key && !quick_heal_prev`
     /// in `world_sim/player.rs`).
     pub(crate) quick_heal_prev: bool,
-    /// `Main.gamePaused` (`Main.cs:645`): the world-sim freeze written by the
+    /// `Main.gamePaused` (`Main.cs:1052`): the world-sim freeze written by the
     /// two pause sources — the focus arm (`Main.cs:17410`) and the in-game
     /// gate's arm pair (`Main.cs:17472-17476`). The constructor starts it
     /// `false`, and the shared world-install tail [`App::enter_loaded_world`]
@@ -1853,7 +1876,8 @@ pub(crate) struct App {
     /// `Main.cs:13761-13771`). `tr_core::retro_water::ambient_lava_scan`
     /// ports the scan and the frame's legacy-light tail runs it in
     /// Retro/Trippy (W4-g73 closeout); non-retro modes never write, so the
-    /// triple keeps its declaration default (-1, -1, 0) until a retro frame.
+    /// triple keeps its declaration default (0, -1, -1) in (strength, x, y)
+    /// order until a retro frame (`Main.cs:2395-2399`).
     pub(crate) ambient_lava: (f32, f32, f32),
     /// `Main.ambientCounter` — the ¼ s gate of `Main.Ambience`
     /// (`Main.cs:13739-13747`).
@@ -1881,12 +1905,12 @@ pub(crate) struct App {
     /// here because `impl App` in that file cannot add state, and the struct
     /// literals below (`App::new`) are the only construction sites.
     pub(crate) world_phase_step: FixedStepper,
-    /// `Main.atmo` (`Main.cs:2503`): the atmosphere density
+    /// `Main.atmo` (`Main.cs:2701`): the atmosphere density
     /// `UpdateAtmosphereTransparencyToSkyColor` derives per draw
     /// (`Main.cs:61983`, formula `:63185-63199`); the ambient-sky creatures
     /// multiply their colour by it (`AmbientSky.cs:63`).
     pub(crate) atmo: f32,
-    /// `Main.SceneMetrics` (`Main.cs:1789`): the per-frame sensor state
+    /// `Main.SceneMetrics` (`Main.cs:3021`): the per-frame sensor state
     /// `update_scene` derives; the ambience gates read its zone flags
     /// (`AmbienceServer.cs:77-84`).
     pub(crate) scene_metrics: tr_core::scene::SceneMetrics,
@@ -1948,10 +1972,10 @@ pub(crate) struct App {
     /// `item_lights::update_ess_scale`). The step-time light arms read it.
     pub(crate) ess_scale: f32,
     pub(crate) ess_dir: i32,
-    /// `Main.liquidAlpha` (`Main.cs:1103`): the per-water-style cross-fade the
+    /// `Main.liquidAlpha` (`Main.cs:1202`): the per-water-style cross-fade the
     /// `DrawWaters` ramp drives (`Main.cs:57476-57489`); the liquid and
     /// waterfall passes consume it. Zeros, like the original's allocation
-    /// (`Main.cs:66805`), so the liquids fade in over the first frames.
+    /// (`Main.cs:1202`), so the liquids fade in over the first frames.
     pub(crate) liquid_alpha: [f32; 15],
     /// World item drops (`Terraria.Item` first pass).
     pub(crate) items: Vec<ItemDrop>,
@@ -1992,16 +2016,17 @@ pub(crate) struct App {
     pub(crate) mine_prev_down: bool,
     pub(crate) mine_released: bool,
     /// `Player.itemTime` in seconds: the action accumulator inside a swing
-    /// (`Player.cs:4416-4418`); placement re-fires whenever it hits zero.
+    /// (`Player.cs:3002`, declared in the field block); placement re-fires
+    /// whenever it hits zero.
     pub(crate) item_time: f32,
     /// `Player.itemTimeMax` in seconds (`Player.cs:3004`): the armed action
     /// timer (`SetItemTime` writes `itemTime = itemTimeMax = frames`,
     /// `:4400-4401`), scaled alongside `item_time` by `UndoSlowMagicUse`
     /// (`:52622`).
     pub(crate) item_time_max: f32,
-    /// `Player.toolTime` in seconds (`Player.cs:3022`): the mining-action
+    /// `Player.toolTime` in seconds (`Player.cs:3006`): the mining-action
     /// cadence. `ItemCheck_StartActualUse` arms 1 tick for the tools
-    /// (`Player.cs:51660-51663`); the per-tick block mirrors `itemTime`
+    /// (`Player.cs:52386`); the per-tick block mirrors `itemTime`
     /// while not channeling, or counts down to `useTime - 1` on a channel
     /// drill (`Player.cs:43576-43587`). The pick hit fires at
     /// `toolTime == 0 && itemAnimation > 0 && controlUseItem`
@@ -2067,9 +2092,9 @@ pub(crate) struct App {
     pub(crate) invasion_progress_display_left: i32,
     pub(crate) invasion_progress_alpha: f32,
     pub(crate) invasion_progress_near: bool,
-    /// `Main.musicPitch` (`Main.cs:697`, reset 0f `:66720`): the music-box /
-    /// instrument pitch the `58 InstrumentSound` client arm stores
-    /// (`MessageBuffer.cs:2666`) and the case-2 music styles read back
+    /// `Main.musicPitch` (`Main.cs:778`, static init 0f; no reset in 1.4.6.2):
+    /// the music-box / instrument pitch the `58 InstrumentSound` client arm
+    /// stores (`MessageBuffer.cs:2748`) and the case-2 music styles read back
     /// (`LegacySoundPlayer.cs:638`). W4-g49.
     pub(crate) music_pitch: f32,
     /// `WorldGen.tGood/tEvil/tBlood` (`WorldGen.cs:4180-4184`, the world-evil
@@ -2092,17 +2117,18 @@ pub(crate) struct App {
     pub(crate) summon_shot: bool,
     /// G6: identity of the last world instance range; a hit lets the frame reuse it.
     pub(crate) world_key: Option<WorldFrameKey>,
-    /// `Main.hellBlackBoxBottom` (`Main.cs:2463`): world Y of the hell floor line the
-    /// previous frame's magma pass produced, clamping the underworld black box. It is
+    /// `Main.hellBlackBoxBottom` (`Main.cs:2661`, `private float`, not static):
+    /// world Y of the hell floor line the previous frame's magma pass
+    /// produced, clamping the underworld black box. It is
     /// written after the box draws, so the box always consumes the previous frame's
     /// value (0 on the first frame — a negative height draws nothing, like XNA).
     pub(crate) hell_black_box_bottom: f32,
     /// `Main.undergroundBackground`/`oldUndergroundBackground`/`ugBackTransition`
-    /// (`Main.cs:52823-52841`): the cavern style latch + cross-fade, stepped once
-    /// per `DrawBackground` (W4-g72 final — the pick reads the rolled cave arrays
+    /// (`Main.cs:570`/`:572`/`:1262`): the cavern style latch + cross-fade, stepped
+    /// once per `DrawBackground` (W4-g72 final — the pick reads the rolled cave arrays
     /// + `scene_metrics`; the fade overlay draws stay atlas-blocked).
-    /// (`Main.cs:52823-52841`): the cavern style latch + cross-fade, carried
-    /// across frames like `hellBlackBoxBottom`. The g72e 14-arg
+    /// (`Main.cs:54288-54300`/`:55686-55696`): the cavern style latch + cross-fade,
+    /// carried across frames like `hellBlackBoxBottom`. The g72e 14-arg
     /// `draw_background` consumes it (`&mut`); the layer callback threads
     /// this field (W4-g72 closeout delta 64d §2 — `bg_styles::UgBackState`
     /// lands with the g72 lane).
@@ -2183,9 +2209,11 @@ pub(crate) struct WorldFrameKey {
     /// hash of every back-eligible (`is_back_slot`) slot's position/frame/
     /// alpha/scale/rotation/type. Zero while no drip slot draws (the
     /// waterfall convention: gore-free frames keep the pre-wiring cache
-    /// behaviour). The pass latch `Main.drawBackGore` (`:21876`/
-    /// `:21883-21886`) is derived every frame from this same slot set
-    /// (render/gore.rs `draws_in_back`), so it needs no separate key bit.
+    /// behaviour). The pass latch `Main.drawBackGore` (`Main.cs:22292-22306`)
+    /// is consumed inside the tile pass and re-latched by the front `DrawGore`
+    /// walk after it, so it is folded into the key as its low bit
+    /// (`back_gore_key`): a steady drip keeps a stable key and reuses the
+    /// cached range, and only the latch transition forces a rebuild.
     pub(crate) back_gore: u64,
     /// W4-d70: `MoonLordScreenShaderData.LatestFilterStrength` — the Moon Lord
     /// parts' `GetMoonLordColoring` tint (`Main.cs:26325`) rides the cached
@@ -2199,8 +2227,8 @@ pub(crate) struct WorldFrameKey {
     /// arm (different pixels), so the adaptive quality must ride the key.
     pub(crate) gfx_quality: u32,
     /// W4-d127 — the WoF draw inputs inside the cached world range: the
-    /// mouth clock (`Main.wofDrawFrameIndex`, `Main.cs:761`), the band
-    /// statics (`wofDrawAreaTop/Bottom`, `:757`/`:759`) and the tongue
+    /// mouth clock (`Main.wofDrawFrameIndex`, `Main.cs:844`), the band
+    /// statics (`wofDrawAreaTop/Bottom`, `Main.cs:840`/`:842`) and the tongue
     /// gate (`Player.tongued`). Non-zero only while a wall lives, so
     /// wall-free worlds keep the pre-wiring cache behaviour bit-for-bit
     /// (the waterfall/tile_anim key convention).
@@ -2209,13 +2237,16 @@ pub(crate) struct WorldFrameKey {
 
 impl WorldFrameKey {
     /// The `back_gore` input: one hash over the back-eligible drip slots
-    /// (`Main.cs:21842-21854`'s per-slot gate), every field its quad
-    /// reads. Order is the pool walk order (slot index ascending). The
-    /// pass-level `Main.drawBackGore` latch (`:63417-63421`) is re-derived
-    /// from this same slot set by every `DrawGore` walk (`:21876`/
-    /// `:21883-21886`) and only trails the pool by one onboarding frame, on
-    /// which the pass draws nothing — so keying on the slot set over-keys
-    /// that frame (a redundant rebuild) but can never serve stale pixels.
+    /// (`Main.cs:22270`'s per-slot gate), every field its quad
+    /// reads. Order is the pool walk order (slot index ascending). The low
+    /// bit is the pass-level `Main.drawBackGore` latch the tile pass consumes
+    /// this frame (`Main.drawBackGore` reset at `Main.cs:22295` and set at
+    /// `:22302-22305`; `draw_behind` clears it, render/gore.rs), re-latched
+    /// by the front `DrawGore` walk after the tile pass. The slot hash rides
+    /// the upper 63 bits: a steady drip keeps a stable key (cache reuse),
+    /// while the one-frame latch transition (the onboarding frame drawn with
+    /// the latch still false) changes the key and forces the single rebuild
+    /// that paints the behind pass. Zero while no back-eligible slot exists.
     pub(crate) fn back_gore_key(pool: &tr_core::gore::GorePool) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -2238,7 +2269,15 @@ impl WorldFrameKey {
             g.frame.column_count.hash(&mut h);
             g.frame.row_count.hash(&mut h);
         }
-        if any { h.finish() } else { 0 }
+        if any {
+            // Low bit = the `Main.drawBackGore` latch the tile pass consumes
+            // this frame; the slot hash rides the upper 63 bits so a steady
+            // drip reuses the cached range and only the latch transition
+            // invalidates it (c2193 / a13-draw-04-1).
+            (h.finish() << 1) | crate::render::gore::back_gore_latch() as u64
+        } else {
+            0
+        }
     }
 }
 
@@ -2955,7 +2994,7 @@ impl App {
 
     /// `Main.DrawPageIcons`' tail (`Main.cs:43996-44000`): `EquipPage` is the
     /// page the held item forces (`ItemSlot.SelectEquipPage`,
-    /// `ItemSlot.cs:4622-4652`), falling back to `Main.EquipPageSelected`. Run
+    /// `ItemSlot.cs:4657-4687`), falling back to `Main.EquipPageSelected`. Run
     /// once per frame from `frame()` so the auto-jump is undone as soon as the
     /// cursor stack empties.
     ///
@@ -4280,6 +4319,9 @@ impl App {
     /// `DropSelectedItem` (`Player.cs:5170-5184`), the sell/drop pass's seam.
     pub(crate) fn trash_swap(&mut self) {
         std::mem::swap(&mut self.equip.trash, &mut self.mouse_item);
+        // Context 6 is not in `retainFavoriteOnMoveAt` (`ItemSlot.cs:362-366`):
+        // `MouseItemSwap` clears both items' `favorited` (`:1230-1234`).
+        self.mouse_favorited = false;
     }
 
     /// `Player.SetTalkNPC` (`Player.cs:4375-4404`): the latch write plus
@@ -5234,7 +5276,7 @@ impl App {
     /// `Main.ActivePlayerFileData.Player.difficulty`'s port stand-in
     /// (`UIWorldSelect.cs:179` / `UIWorldCreation.cs:319`): the difficulty of
     /// the card `CharPlay` selected (`SelectPlayer`'s `data.SetAsActive()`,
-    /// `Main.cs:66208-66216`), else the just-created session draft, else the
+    /// `Main.cs:68049-68057`), else the just-created session draft, else the
     /// fresh `Player()` default 0 (`Player.cs:1654`). The played card is found
     /// by its parked `.plr` path (`App::play_player`) so the list's re-sort
     /// cannot invalidate an index.
@@ -5910,7 +5952,7 @@ impl App {
         );
         let back = session.back.clone();
         // `Cancel`'s cue (`SoundEngine.PlaySound(11)`,
-        // `UIVirtualKeyboard.cs:984`) — the C# cancels play it before the
+        // `UIVirtualKeyboard.cs:1084-1091`, `:1088`) — the C# cancels play it before the
         // `_cancelAction` (the buttons `:321`/:387, Escape's
         // `TryEscapingMenu` :806-810).
         self.audio.play_menu("Menu_Close");
@@ -6243,7 +6285,7 @@ impl App {
         let noise_tex = self.noise_tex.take();
         let water_mask = self.water_mask.take();
         // W4-c24 seal — `Main.ActivePlayerFileData` survives `Main.LoadWorld`
-        // (`Main.cs:66208-66216`: `SelectPlayer` → `data.SetAsActive` caches
+        // (`Main.cs:68049-68057`: `SelectPlayer` → `data.SetAsActive` caches
         // the hydrated Player; the world load never re-opens the `.plr`).
         // The Journey per-CHARACTER state rides the App reset: the research
         // counts (`Player.creativeTracker`, `Player.cs:794` — the CharPlay
@@ -6274,9 +6316,17 @@ impl App {
         // included) so a swapped world is indistinguishable from a booted one
         // for RNG state, like the C#.
         let carried_rngs = std::mem::replace(&mut self.rngs, NamedRngs::new(0));
+        // `Main.cs:6763-6765` (`OnWorldLoad`) rebuilds `AmbienceServer` (its
+        // ctor pays `Main.rand.Next(600, 7200)` on the carried global stream)
+        // while `SkyManager.Instance` keeps the `AmbientSky` singleton, whose
+        // `_frameCounter` survives (`Reset()` is empty, `AmbientSky.cs:1421-1423`).
+        let carried_ambience = std::mem::replace(
+            &mut self.ambience,
+            crate::ambience::Ambience::new(),
+        );
         // L1-9 — `Main.tileFrame`/`tileFrameCounter` (and the animator's
         // fixed-step phase) are PROCESS state: `Initialize_AlmostEverything`
-        // zeroes them once at boot (`Main.cs:8393-8394`), never on a world
+        // zeroes them once at boot (`Main.cs:8679-8680`), never on a world
         // load. The fresh `App::new` builds a zeroed animator, so carry the
         // live one across the swap or animated-tile phase restarts per Play.
         let carried_tile_anim = std::mem::replace(
@@ -6385,6 +6435,24 @@ impl App {
         // a13-rng-01-2 — the per-process stage streams land back (the C#
         // `Main._rngs` never restarts on a world load).
         self.rngs = carried_rngs;
+        // c2336 — `WorldFile.cs:781` `NPC.setFireFlyChance()` draws from the
+        // LIVE process `Main.rand`. The `App::new` load-tail call ran on the
+        // fresh throwaway registry that the line above discarded, so replay
+        // the roll on the carried stream (same world state, same result):
+        // one advance per load, matching cold boot and the C#.
+        crate::world_sim::clock::set_firefly_chances(
+            &mut self.world,
+            self.rngs.stream(crate::app::RngKey::UpdateTime),
+        );
+        // `Main.cs:6763-6765` (`OnWorldLoad`) reconstructs `AmbienceServer`
+        // (ctor draw `ResetSpawnTime` on the carried global stream) while the
+        // `AmbientSky` singleton keeps its `_frameCounter` (`Reset()` empty).
+        let tenth = self
+            .world
+            .seeds
+            .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+        let ambience = carried_ambience.rearmed_at_world_load(self.rngs.global(), tenth);
+        self.ambience = ambience;
         self.window = window;
         self.gpu = gpu;
         // `audio`/`music` went into the `App::new` call above (B17).
@@ -6405,7 +6473,7 @@ impl App {
         // the select-world Play loaded the world and then drew the lobby over
         // it instead of entering the world (BUG-21).
         // D4-A2: `playWorldCallBack` loads the explored map right after the
-        // world (`WorldGen.cs:6813-6816`), so a world entered through the menu
+        // world (`WorldGen.cs:6763`), so a world entered through the menu
         // restores its `.map` too (the boot path calls this in `main.rs`).
         self.load_map();
         self.enter_loaded_world();
@@ -6427,7 +6495,7 @@ impl App {
         }
         self.zoom = self.settings.zoom.clamp(1.0, 2.0);
         if let Some(z) = crate::env::zoom_pin() {
-            // Main.cs:16801-16815 — vanilla GameZoomTarget clamps to 1.0..2.0;
+            // Main.cs:17083-17087 — vanilla GameZoomTarget clamps to 1.0..2.0;
             // TR_ZOOM must not widen it (S1-B-5).
             self.zoom = z.clamp(1.0, 2.0);
             self.zoom_pinned = true;
@@ -6516,15 +6584,22 @@ impl App {
         let player_enabled = !crate::env::no_player();
         let mut player = player_enabled.then(|| Player::spawn(&world));
         // W4-f44 SEAL — the character-load hydration (`Main.SelectPlayer`
-        // → `data.SetAsActive`, `Main.cs:66208-66216`; research/132 §2c's
+        // → `data.SetAsActive`, `Main.cs:68049-68057`; research/132 §2c's
         // precedence: character-load FIRST, the sidecar restore SECOND,
         // sidecar wins as the newer state). The played card's `.plr`
         // re-reads through the full walk and its per-player state lands
         // on the live Player; a failed read keeps the fresh spawn (the
         // C# `GetFileData` null-skip shape, `Player.cs:55862-55881`).
         let mut loaded_character: Option<crate::player_file::PlayerFile> = None;
+        // `Main.rand` stand-in for the `.plr` load's `Item.Prefix(byte)`
+        // re-rolls (`Item.cs:522`, `:558-568`): the bare `NamedRngs::global`
+        // stream the ambience load-time draw below also uses. Built here
+        // (lazily — `NamedRngs::new` draws nothing) so a rejected saved prefix
+        // consumes its draws in the C# order, BEFORE that ambience draw. An
+        // accepted prefix (every vanilla file) takes no draw.
+        let mut rngs = NamedRngs::new(world.seed as i32);
         if let (Some(path), Some(p)) = (play_player.as_ref(), player.as_mut()) {
-            match crate::player_file::read_player_file(path) {
+            match crate::player_file::read_player_file_with_rng(path, rngs.global()) {
                 Ok(file) => {
                     p.hydrate_from_file(&file);
                     // a13-216 — the `.plr` loadout block (`Player.cs:56444-56452`)
@@ -7688,10 +7763,11 @@ impl App {
         // `Main.cs:6763-6765` (`WorldGen.Hooks.OnWorldLoad`): the
         // `AmbienceServer` ctor runs at world load and immediately calls
         // `ResetSpawnTime()`, drawing `Main.rand.Next(600, 7200)` on the
-        // global stream (`AmbienceServer.cs:57-59`, `:131-138`). Build `rngs`
-        // here so ambience uses the same world-seeded `NamedRngs` stream
-        // (`Main.cs:3212`) and the draw happens before any first-tick consumer.
-        let mut rngs = NamedRngs::new(world_seed as i32);
+        // global stream (`AmbienceServer.cs:57-59`, `:131-138`). `rngs` was
+        // built above (before the `.plr` load, which draws the prefix
+        // re-rolls on the same stream) so ambience uses the same world-seeded
+        // `NamedRngs` stream (`Main.cs:3212`) and the draw happens before any
+        // first-tick consumer.
         let mut ambience = crate::ambience::Ambience::new_at_world_load(
             rngs.global(),
             world
@@ -8262,7 +8338,10 @@ impl App {
             net_proj_outbox: Vec::new(),
             net_proj_prev: HashMap::new(),
             net_sync_cadence_timer: 0.0,
+            net_player_presync_timer: 0.0,
+            net_player_presync_done: false,
             net_interp_timer: 0.0,
+            npc_offset_delay_time: 60,
             net_npc_gen: HashMap::new(),
             net_items: HashMap::new(),
             net_items_dirty: false,
@@ -8344,7 +8423,8 @@ impl App {
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
             new_and_shiny: [false; crate::inv::INV_SLOTS],
-            ui_right_release_latch: true,
+            // `Main.mouseRightRelease` starts false (`Main.cs:1790`).
+            ui_right_release_latch: false,
             ui_left_release: false,
             // `Main.cs:1008`: `buffAlpha = new float[BuffID.Count]` boots
             // zeroed; `DrawInterface_Resources_Buffs` writes 0.4 for empty
@@ -8439,7 +8519,9 @@ impl App {
             draw_release: false,
             net_release: false,
             frame_release: false,
+            rgb_release: true,
             alt_enter_latch: true,
+            release_inventory: true,
             all_chest_stack_hover: false,
             inventory_sort_hover: false,
             hotbar_lock_hover: false,
@@ -8656,11 +8738,11 @@ impl App {
         // from the world; vanilla seeds it from the clock (`Main.cs:6744-6747`).
         app.wiring.seed_rand(world_seed | 1);
         // W4-g72: the boot cave-background roll — `WorldGen.RandomizeCaveBackgrounds()`
-        // (`Main.cs:6603`, `Initialize_AlmostEverything`, fired once per
-        // process from the splash tail `:52572` / dedServ `:6499`).
+        // (`Main.cs:6888`, inside `Initialize_AlmostEverything` at `Main.cs:6823`,
+        // fired once per process from the splash tail `Main.cs:54029`).
         // A9-5: only this CAVE leg runs; the preceding surface leg
         // `RandomizeBackgrounds(Main.rand)` + the two `treeBGSet1[0] == 173`
-        // retries (`Main.cs:6594-6601`) are NOT called. Bounded deviation:
+        // retries (`Main.cs:6879-6887`) are NOT called. Bounded deviation:
         // the port has already loaded/generated the world before `App::new`,
         // so the C# pre-load surface statics would be overwritten by the
         // load/generation tail anyway (`step_world_tail` writes every surface
@@ -8669,23 +8751,19 @@ impl App {
         // Before any world load `Main.maxTilesX` is its static initialiser
         // 8401 (`Main.cs:1088-1094`: `rightWorld = 134400f`,
         // `maxTilesX = (int)rightWorld / 16 + 1`), not 0 — the pre-load
-        // roll therefore runs with width 8401 (four distinct styles + the
-        // ice/hell/jungle tail), matching the literal passed below. The
-        // subsequent load's flags read (`WorldFile.cs:2058-2067`) then
-        // OVERWRITES the rolled statics: in the port the load has ALREADY run
-        // (`load_world` before `App::new`), so the boot roll's values are dead
-        // stores — every world carries its persisted (or generation-rolled)
+        // boot roll takes the else arm (`WorldGen.cs:8171-8175`: three real
+        // band draws at 0.25/0.5/0.75 * 8401, not `Next(0,0)`) plus the four
+        // distinct styles and the ice/hell/jungle tail. The subsequent load's
+        // flags read (`WorldFile.cs:2084-2093`) then OVERWRITES the rolled
+        // statics: in the port the load has ALREADY run (`load_world` before
+        // `App::new`), so the boot roll's values are dead stores in the C#
+        // too — every world carries its persisted (or generation-rolled)
         // arrays.
-        // The roll still executes on a DEDICATED `UnifiedRandom(world_seed)`
-        // stream (the bare-`Main.rand` stand-in's seeding convention), NOT
-        // `rngs.global()` — advancing the shared stand-in would shift every
-        // menu-path witness pinned against a fresh global, and the C# boot
-        // roll draws the clock-seeded process stream the port cannot
-        // reproduce anyway (the recorded NamedRngs deviation).
-        let _boot_cave_roll = {
-            let mut rng = tr_core::UnifiedRandom::new(world_seed as i32);
-            tr_core::worldgen::cave_bg::randomize_cave_backgrounds(&mut rng, 8401, [0; 4])
-        };
+        // The port therefore does not replay the boot roll: its result was
+        // discarded (c2331), and executing it on a dedicated
+        // `UnifiedRandom(world_seed)` would neither advance `rngs` (the C#
+        // boot roll draws the clock-seeded process `Main.rand` stream) nor be
+        // observable anywhere.
         // `WorldFile.cs:164-179` (`SetOngoingToTemps`): the load path RESTORES
         // the schedulers from the file's `_temp*` values — the cultist delay,
         // the party quad + celebrant list, the lantern quad — and never
@@ -8705,19 +8783,30 @@ impl App {
         app.sandstorm.time_left = app.world.sandstorm_time_left;
         app.sandstorm.severity = app.world.sandstorm_severity;
         app.sandstorm.intended_severity = app.world.sandstorm_intended_severity;
-        // `WorldFile.cs:767-769`: the load tail runs
+        // `WorldFile.cs:783-786`: the load tail runs
         // `if (Main.slimeRainTime > 0.0) Main.StartSlimeRain(announce: false)`,
         // which sets the live flag and clears the kill count. `StartSlimeRain`
         // keeps a non-zero clock (the re-arm only fires from a spent one), so
         // no RNG is drawn here.
         if app.world.slime_rain_time > 0.0 {
-            let raining = app.world.raining;
+            // C# `clearWorld` (`Main.cs:53643-53651`) leaves the live flags
+            // down before `LoadWorld`: `slimeRain = false`,
+            // `slimeWarningTime = 0` and `raining = false` (`SetOngoingToTemps`
+            // restores the saved `_tempRaining` only AFTER `LoadWorld` returns,
+            // `WorldFile.cs:155-160`). The port's `.trwld` persists the runtime
+            // `slime_rain` flag, and its `world.raining` is already restored
+            // above, so clear the flag and feed the stale pre-restore `false`
+            // rain gate exactly as the C# sees them: `StartSlimeRain` then sets
+            // `slime_rain = true`, resets `slime_rain_kills = 0` and lets the
+            // sky activate (c2332-c2335).
+            app.world.slime_rain = false;
+            app.world.slime_warning_time = 0;
             // `StartSlimeRain(announce: false)` (`WorldFile.cs:783-786`): a
             // mid-rain save must NOT re-arm the 420-tick warning
             // (`Main.cs:66610-66614` sits inside `if (announce)`; a20-s11-2).
             let started = crate::world_sim::weather::start_slime_rain_announce(
                 &mut app.world,
-                raining,
+                false,
                 false,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
             );
@@ -8792,22 +8881,45 @@ impl App {
         // W4-f45 — `SetOngoingToTemps:163-176`: the cultist delay, the party
         // quad + celebrant list and the lantern quad restore the schedulers'
         // live state from the world payload (the save snapshots them in
-        // `saveglue.rs::save_world`). The celebrant slots come back as the
-        // file's `Main.npc` indices (the compacted-vec deviation recorded in
-        // `world_events.rs`). Both formats run this: the `.wld` flags block and
-        // the v23 `.trwld` scheduler block carry the same fields, and the load
-        // restores them verbatim (`SetOngoingToTemps`, `WorldFile.cs:164-179`;
-        // a13-save-05-1 — no load-time re-derive from the seed masks).
+        // `saveglue.rs::save_world`). The live list holds `Npc.uid` ids
+        // (`world_events.rs`); the native `.trwld` scheduler block carries
+        // those uids verbatim, while a `.wld` stores the C# `Main.npc` slots
+        // (`whoAmI`, `WorldFile.cs:2289-2294`), so the `.wld` arm maps each
+        // slot through the freshly loaded roster (c2338). Both formats run
+        // this restore (`WorldFile.cs:164-179`; a13-save-05-1 — no load-time
+        // re-derive from the seed masks).
         app.world_events.cultist_delay = app.world.cultist_delay;
         app.world_events.manual_party = app.world.party_manual;
         app.world_events.genuine_party = app.world.party_genuine;
         app.world_events.party_days_on_cooldown = app.world.party_cooldown;
-        app.world_events.celebrating_npcs = app
-            .world
-            .party_celebrants
-            .iter()
-            .map(|&i| i.max(0) as usize)
-            .collect();
+        app.world_events.celebrating_npcs = if sections.from_wld {
+            // The loaded roster takes its uids in vec order (the same
+            // first-tick assignment `world_sim/npcs.rs` performs), so a
+            // celebrant slot resolves to its NPC's stable uid.
+            let mut next = app.next_npc_uid;
+            for n in app.npcs.iter_mut() {
+                if n.uid == 0 {
+                    n.uid = next;
+                    next += 1;
+                }
+            }
+            app.next_npc_uid = next;
+            let mut out = Vec::new();
+            for &slot in &app.world.party_celebrants {
+                let s = slot.max(0) as usize;
+                if let Some(n) = app.npcs.get(s) {
+                    out.push(n.uid as usize);
+                }
+            }
+            out
+        } else {
+            app
+                .world
+                .party_celebrants
+                .iter()
+                .map(|&i| i.max(0) as usize)
+                .collect()
+        };
         app.world_events.lantern_nights_on_cooldown = app.world.lantern_night_cooldown;
         app.world_events.genuine_lanterns = app.world.lantern_night_genuine;
         app.world_events.manual_lanterns = app.world.lantern_night_manual;
@@ -9106,19 +9218,39 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
             },
         )
     };
+    // C# raises `WorldGen.isGeneratingOrLoadingWorld` around the load-time
+    // liquid settle (`WorldFile.cs:749`/`:780`), so a crash during load gets
+    // the `Creating world - ...` prefix (`Program.cs:253-257`). Publish the
+    // loaded header's context for the rest of `LoadWorld` (the loaded world's
+    // evil/expert stand in for the statics `Program.DisplayException` reads);
+    // the guard clears it on every exit: success, error or unwind.
+    crate::set_world_gen_crash_context(Some(crate::WorldGenCrashContext {
+        seed_text: world.seed_text.clone(),
+        width: world.width,
+        height: world.height,
+        evil: if world.crimson { 1 } else { 0 },
+        expert: matches!(world.game_mode, 1 | 2)
+            || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+    }));
+    let _crash_ctx = crate::WorldGenCrashContextGuard;
     // The identity fallbacks the C# runs at load (W4-c43):
-    // * `LoadHeader:1962-1969`: a pre-181 `.wld` (no GUID field) gets
-    //   `UniqueId = Guid.NewGuid()`. That roll already happened in the
-    //   `.wld` parser (`wld`'s `new_identity_guid` arm), so a retail file
-    //   must NOT be re-rolled here — the parser's GUID is the C#'s single
-    //   `Guid.NewGuid` and a v >= 181 file keeps its stored GUID even when it
-    //   is Guid.Empty (a15-wld02-6). Only a pre-v18 `.trwld`, which has no
-    //   GUID field at all, reads as absent.
-    // * `WorldFileData.GetFileData:315-318`: a file with no LastPlayed
-    //   field falls back to `File.GetLastWriteTimeUtc(file)`. The port's
-    //   zero stamp (a pre-v18 `.trwld`, a pre-284 `.wld`, or a never-saved
-    //   world) takes the same mtime fallback.
-    let guid_absent = !sections.from_wld && world.unique_id == [0u8; 16];
+    // * `LoadHeader` (`IO/WorldFile.cs:1978`, GUID branch `:1988-1995`): a
+    //   pre-181 `.wld` (no GUID field) gets `UniqueId = Guid.NewGuid()`. That
+    //   roll already happened in the `.wld` parser (`wld`'s `new_identity_guid`
+    //   arm), so a retail file must NOT be re-rolled here — the parser's GUID
+    //   is the C#'s single `Guid.NewGuid` and a v >= 181 file keeps its stored
+    //   GUID even when it is Guid.Empty (a15-wld02-6). Only a pre-v18 `.trwld`,
+    //   whose header predates the v18 identity block and has no GUID field at
+    //   all, reads as absent; a v >= 18 `.trwld` stores its GUID verbatim
+    //   (`save.rs` v18 head), so the roll is gated on the header version, not
+    //   on the value.
+    // * `WorldFileData.GetFileData` (`IO/WorldFile.cs:315-322`): a file with
+    //   no LastPlayed field falls back to `File.GetLastWriteTimeUtc(file)`.
+    //   The port's zero stamp (a pre-v18 `.trwld`, a pre-284 `.wld`, or a
+    //   never-saved world) takes the same mtime fallback.
+    let guid_absent = !sections.from_wld
+        && sections.native_version < 18
+        && world.unique_id == [0u8; 16];
     if guid_absent {
         let mut rng = tr_core::wld::identity_rng();
         let mut guid = [0u8; 16];
@@ -10755,18 +10887,36 @@ pub(crate) mod tr_hooks {
 
     /// BUG-05/07: the no-world front end. The production fallback is the empty
     /// path (vanilla boots with `Main.ActiveWorldFileData == null`,
-    /// `Main.cs:1883`), and `load_world` turns it into the all-air backdrop
-    /// world without reading or writing any file.
+    /// `UIWorldListItem.cs:360-384`), and `load_world` turns it into the all-air
+    /// backdrop world without reading or writing any file. The sentinel uses
+    /// the C# title-screen static defaults (`Main.cs:1088-1096`: 8401x2401).
     #[test]
     fn the_front_end_boot_has_no_world_and_no_generated_save() {
         assert_eq!(front_end_world_path(), PathBuf::new());
         assert!(is_front_end_world_path(Path::new("")));
         assert!(!is_front_end_world_path(Path::new("Worlds/Somewhere.trwld")));
         let (world, sections) = load_world(&front_end_world_path()).unwrap();
-        assert_eq!((world.width, world.height), (4200, 1200));
+        assert_eq!((world.width, world.height), (8401, 2401));
         assert!(world.tiles.iter().all(|t| !t.active()), "all-air backdrop");
         assert!(world.column_surface.iter().all(|&s| s == world.height));
         assert!(sections.native.chests.is_empty());
+    }
+
+    /// c2352/c2353: a v >= 18 `.trwld` stores its GUID verbatim (`save.rs`
+    /// v18 identity head) — a stored Guid.Empty must NOT be re-rolled at load;
+    /// only a pre-v18 `.trwld` (no identity block) reads as absent.
+    #[test]
+    fn a_stored_zero_guid_in_a_native_save_is_not_rerolled() {
+        let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = crate::test_world_helpers::test_scratch("zero-guid");
+        let path = dir.join("tr-zero-guid.trwld");
+        let mut w = World::new("zero-guid".into(), 32, 32);
+        w.unique_id = [0u8; 16];
+        save::save(&path, &w, &save::WorldSide::default()).unwrap();
+        let (loaded, sections) = load_world(&path).expect("scratch world loads");
+        crate::test_world_helpers::remove_scratch(&dir);
+        assert!(sections.native_version >= 18, "the current writer is v18+");
+        assert_eq!(loaded.unique_id, [0u8; 16], "a stored Guid.Empty is kept");
     }
 
     /// The core `edit.rs` doorway fixture: stone floor y = 20, ceiling y = 16
@@ -12374,6 +12524,51 @@ mod w4_g70_forest_style_tests {
         app.camera = Vec2::new(900.0 * TILE_PX, 0.0);
         app.scene_metrics.zone_snow = true;
         assert_eq!(app.preferred_bg_style(), 7);
+    }
+}
+
+/// AUDIT 4: the RenderZoom 1/128 snap (c2222-c2225) and the ZoneGlowshroom
+/// background-style read (c2228/c2229).
+#[cfg(test)]
+mod audit4_render_zoom_bg_style_tests {
+    use super::*;
+    use crate::app::flow::front_flow_tests::flow_app;
+
+    /// c2222-c2225: `Main.GameViewMatrix.RenderZoom` is `ZoomMatrix.M11`,
+    /// built from `Utils.Round(_zoom / (1/128)) * (1/128)`
+    /// (`SpriteViewMatrix.cs:98`/`:149-154`), and `SetZoom_MouseInWorld`
+    /// divides by it (`PlayerInput.cs:2570`).
+    #[test]
+    fn render_zoom_and_mouse_world_snap_to_128ths() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.zoom = 1.02;
+        let screen = Vec2::new(1280.0, 720.0); // ForcedMinimumZoom 1.0
+        assert_eq!(app.render_zoom(screen), 131.0 / 128.0, "1.02 -> 131/128");
+        app.camera = Vec2::new(100.0, 200.0);
+        app.mouse_pos = Vec2::new(640.0 + 639.0, 360.0);
+        // 639 / (131/128) = 624.36 -> +640 = 1264.36 -> int 1264.
+        assert_eq!(app.mouse_world(screen), Vec2::new(724.0, 200.0));
+        // A 2560x1440 backbuffer floors at 2560/1920; still 1/128-snapped.
+        let big = Vec2::new(2560.0, 1440.0);
+        let raw = App::forced_minimum_zoom((big.x, big.y));
+        let want = (raw / (1.0 / 128.0)).round_ties_even() * (1.0 / 128.0);
+        app.zoom = 1.0;
+        assert_eq!(app.render_zoom(big), want);
+    }
+
+    /// c2228/c2229: `Main.cs:65963` reads `SceneMetrics.ZoneGlowshroom` (the
+    /// dual-dungeons scan can clear it while the raw count stays above the
+    /// threshold, `SceneMetrics.cs:716-724`), not `enough_tiles_for_glowing_mushroom()`.
+    #[test]
+    fn preferred_bg_style_reads_zone_glowshroom_not_the_raw_tile_count() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.camera = Vec2::new(900.0 * TILE_PX, 0.0);
+        app.scene_metrics.mushroom_tile_count = 500;
+        assert!(app.scene_metrics.enough_tiles_for_glowing_mushroom());
+        app.scene_metrics.zone_glowshroom = false;
+        assert_eq!(app.preferred_bg_style(), 0, "raw count ignored, zone flag clears style 9");
+        app.scene_metrics.zone_glowshroom = true;
+        assert_eq!(app.preferred_bg_style(), 9);
     }
 }
 

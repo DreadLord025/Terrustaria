@@ -72,7 +72,7 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// `NPC.SetDefaults` case 370 (`NPC.cs:13701-13718`): 150x100, aiStyle
+/// `NPC.SetDefaults` case 370 (`NPC.cs:13741-13758`): 150x100, aiStyle
 /// 69, damage 100, defense 50, lifeMax 60000, knockBackResist 0,
 /// noTileCollide + noGravity, npcSlots 10, value 25 gold, boss,
 /// netAlways. `defDamage`/`defDefense` latch these at spawn
@@ -96,7 +96,7 @@ pub struct FishronState {
     pub ai2: f32,
     /// `this.ai[3]` — the cycle counter (charges/bubbles/sharknado).
     pub ai3: f32,
-    /// `this.localAI[0]` — the first-tick latch (`:48877-48887`).
+    /// `this.localAI[0]` — the first-tick latch (`:49462-49472`).
     pub local_ai0: f32,
     /// `base.position` (top-left) — `base.Center` derives from it.
     pub x: f32,
@@ -153,8 +153,11 @@ impl Default for FishronState {
 /// The per-tick environment the arm reads from `Main`/the target.
 #[derive(Clone, Copy, Debug)]
 pub struct FishronEnv {
-    /// `Main.expertMode` (`:48776`).
+    /// `Main.expertMode` (`:49360`).
     pub expert: bool,
+    /// `Main.netMode` (`:49467`): 0 single-player, 1 client, 2 server.
+    /// The first-tick latch gates `ai[0] = -1` / `netUpdate` on `!= 1`.
+    pub net_mode: i32,
     /// The target player's centre (`Main.player[this.target].Center`).
     pub player_cx: f32,
     pub player_cy: f32,
@@ -162,15 +165,15 @@ pub struct FishronEnv {
     pub player_x: f32,
     pub player_y: f32,
     pub player_dead: bool,
-    /// `this.target` — the re-pick gate reads it (`:48848`).
+    /// `this.target` — the re-pick gate reads it (`:49433`).
     pub target: i32,
-    /// `player.active` (`:48848`).
+    /// `player.active` (`:49433`).
     pub player_active: bool,
-    /// `Main.worldSurface` in TILES (the gate multiplies by 16, `:48868`).
+    /// `Main.worldSurface` in TILES (the gate multiplies by 16, `:49453`).
     pub world_surface: f64,
     /// `Main.maxTilesX`.
     pub max_tiles_x: i32,
-    /// `Collision.SolidCollision(position, width, height)` (`:48978`) —
+    /// `Collision.SolidCollision(position, width, height)` (`:49563`) —
     /// the wiring probes the world; the pure core takes the answer.
     pub solid_collision: bool,
 }
@@ -179,13 +182,13 @@ pub struct FishronEnv {
 /// The wiring resolves them; the pure core never touches the pools.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FishronRequest {
-    /// `NPC.NewNPC(..., (int)p.X, (int)p.Y + 45, 371)` (`:49246`) —
+    /// `NPC.NewNPC(..., (int)p.X, (int)p.Y + 45, 371)` (`:49831`) —
     /// the Detonating Bubble at the aim point (phase-1 volley).
     Bubble { x: i32, y: i32 },
-    /// The phase-2 spin trail's bubble (`:49476-49481`): the spawned
+    /// The phase-2 spin trail's bubble (`:50061-50066`): the spawned
     /// 371 inherits the target + the rotated 6-speed velocity + the
     /// `ai[3] = Main.rand.Next(80, 121) / 100f` scale draw (the wiring
-    /// draws it — the RNG order cite is `:49481`).
+    /// draws it — the RNG order cite is `:50066`).
     TrailBubble {
         x: i32,
         y: i32,
@@ -194,8 +197,8 @@ pub enum FishronRequest {
         target: i32,
     },
     /// `Projectile.NewProjectile(..., 385)` — the Sharknado bolt.
-    /// Phase 1 (`:49279-49280`): two bolts at ±2/8 from the muzzle
-    /// with every ai slot zero; phase 2 (`:49505`): one still bolt at
+    /// Phase 1 (`:49864-49865`): two bolts at ±2/8 from the muzzle
+    /// with every ai slot zero; phase 2 (`:50090`): one still bolt at
     /// the centre with `ai[0] = 1`, `ai[1] = target + 1`, and
     /// `ai[2] = enrage` (the third `NewProjectile` float — NOT
     /// `localAI[0]`).
@@ -206,16 +209,21 @@ pub enum FishronRequest {
         vy: f32,
         ai0: f32,
         ai1: f32,
-        /// The C#'s third spawn float (`:49505`'s `flag6 ? 1 : 0`),
+        /// The C#'s third spawn float (`:50090`'s `flag6 ? 1 : 0`),
         /// which XNA stores in `projectile.ai[2]`; the bolt reads it
-        /// for the +12 enraged chase (`Projectile.cs:29565`). The
-        /// historical field name is kept; the drain writes `set_ai2`.
-        local_ai0: f32,
+        /// for the +12 enraged chase (`Projectile.cs:29981`).
+        ai2: f32,
     },
-    /// `this.TargetClosest()` (`:48850`) — the wiring runs the S1-D-3p
+    /// `SoundEngine.PlaySound(id, (int)center.X, (int)center.Y, style)`
+    /// (`:49619`/`:49823`/`:49827`/`:49859`/`:49883`/`:50054`/`:50058`/
+    /// `:50086`/`:50135`/`:50279`/`:50327`): `id` 29 plays the case-29
+    /// fighter moan (`NpcSoundCue::FighterMoan(style)`), `id` 4 the
+    /// case-4 death cue (`NpcSoundCue::NpcDeath(style)`).
+    Sound { id: i32, style: i32, x: i32, y: i32 },
+    /// `this.TargetClosest()` (`:49435`) — the wiring runs the S1-D-3p
     /// `npc_target::target_closest` helper.
     TargetClosest,
-    /// `this.EncourageDespawn(10)` (`:48857`) — no port `timeLeft`
+    /// `this.EncourageDespawn(10)` (`:49442`) — no port `timeLeft`
     /// yet (the documented deviation).
     EncourageDespawn(i32),
 }
@@ -226,8 +234,11 @@ pub struct FishronOut {
     pub requests: Vec<FishronRequest>,
     /// `this.netUpdate = true` was written this tick.
     pub net_update: bool,
-    /// `this.dontTakeDamage = !flag7` (`:49753`) — the tail write.
+    /// `this.dontTakeDamage = !flag7` (`:50341`) — the tail write.
     pub dont_take_damage: bool,
+    /// The phase-3 hover first-tick flip zeroed `oldPos` (`:50170-50173`);
+    /// the adapter clears the NPC trail ring.
+    pub reset_trail: bool,
 }
 
 /// `Vector2.Normalize` — XNA divides by the length UNGUARDED (a zero
@@ -267,9 +278,9 @@ fn rotated(x: f32, y: f32, r: f32) -> (f32, f32) {
     (x * c - y * s, x * s + y * c)
 }
 
-/// `NPC.SimpleFlyMovement` (`NPC.cs:77397-77431`) — the per-axis
+/// `NPC.SimpleFlyMovement` (`NPC.cs:78350-78384`) — the per-axis
 /// approach with the sign-reversal double-add. The inline copies in
-/// states 0/2/5 (`:49052-49083` etc.) are byte-identical to this.
+/// states 0/2/5 (`:49637-49668` etc.) are byte-identical to this.
 pub fn simple_fly_movement(vx: &mut f32, vy: &mut f32, dx: f32, dy: f32, speed: f32) {
     if *vx < dx {
         *vx += speed;
@@ -296,7 +307,7 @@ pub fn simple_fly_movement(vx: &mut f32, vy: &mut f32, dx: f32, dy: f32, speed: 
 }
 
 /// The hover approach toward `player + (side, -200)` at the cycle speed
-/// (`:49051`/`:49203`/`:49316`/`:49577` — the desired vector subtracts
+/// (`:49636`/`:49788`/`:49901`/`:50162` — the desired vector subtracts
 /// the CURRENT velocity, then `SimpleFlyMovement` walks toward it).
 fn hover_toward(s: &mut FishronState, env: &FishronEnv, side: f32, speed: f32, accel: f32) {
     let (cx, cy) = center(s);
@@ -311,8 +322,8 @@ fn center(s: &FishronState) -> (f32, f32) {
     (s.x + FISHRON_WIDTH / 2.0, s.y + FISHRON_HEIGHT / 2.0)
 }
 
-/// The charge launch shared by states 0→1 (`:49135-49150`), 5→6
-/// (`:49396-49411`) and 10→11 (`:49618-49633`): the velocity snaps to
+/// The charge launch shared by states 0→1 (`:49720-49735`), 5→6
+/// (`:49981-49996`) and 10→11 (`:50204-50219`): the velocity snaps to
 /// the player aim × the charge speed, the rotation follows the
 /// velocity, the facing flips add π when the sprite was facing right.
 fn launch_charge(s: &mut FishronState, env: &FishronEnv, charge_speed: f32, facing: i32) {
@@ -330,17 +341,17 @@ fn launch_charge(s: &mut FishronState, env: &FishronEnv, charge_speed: f32, faci
     }
 }
 
-/// W4-f4 — the materialize ring (`NPC.cs:49022-49033`, site 49029): at
-/// `ai[2] == num11 - 30` (60) of state -1, 36 type-172 dusts on the
+/// W4-f4 — the materialize ring (`NPC.cs:49607-49618`, site 49614): at
+/// `ai[2] == num12 - 30` (60) of state -1, 36 type-172 dusts on the
 /// rotated ellipse `(Normalize(velocity) * (width/2, height) * 0.75 *
 /// 0.5).RotatedBy((i - 17) * 2π/36) + Center`, spawned at `vector +
 /// vector2` (a 0×0 box), speeds `vector2 * 2`, alpha 100, scale 1.4;
 /// post-spawn noGravity + noLight + `velocity = Normalize(vector2) * 3`.
 /// ZERO explicit rand draws — only the pool internals roll (the 172
 /// type hits no per-type tweak, `Dust.cs:214-252`). The sound 29 at
-/// `:49034` stays the machine's queue. `num24 / 2 - 1` is INTEGER
+/// `:49619` stays the machine's queue. `num24 / 2 - 1` is INTEGER
 /// division (36/2 - 1 = 17). The ring reads the velocity AFTER the
-/// state's own pre-ring writes (`:48998` ×0.98 damp, `:49007` the
+/// state's own pre-ring writes (`:49583` ×0.98 damp, `:49592` the
 /// ai[2] > 20 rise pins vy = -2) — RNG-free writes, so the pre-step
 /// adapter placement re-derives them here (the stream is unchanged).
 fn fishron_materialize_ring(
@@ -382,15 +393,15 @@ fn fishron_materialize_ring(
             1.4,
         );
         let d = dust.slot_mut(idx);
-        d.no_gravity = true; // `:49030`
-        d.no_light = true; // `:49031`
+        d.no_gravity = true; // `:49615`
+        d.no_light = true; // `:49616`
         let (nx, ny) = normalize(vector2.x, vector2.y);
-        d.velocity = Vec2::new(nx * 3.0, ny * 3.0); // `:49032`
+        d.velocity = Vec2::new(nx * 3.0, ny * 3.0); // `:49617`
     }
 }
 
-/// W4-f4 — the charge dust trail (`NPC.cs:49177-49186` / `:49445-49454`
-/// / `:49657-49666`, sites 49181/49449/49661 — three identical bodies):
+/// W4-f4 — the charge dust trail (`NPC.cs:49761-49771` / `:50029-50039`
+/// / `:50242-50252`, sites 49766/50034/50247 — three identical bodies):
 /// 7 type-172 dusts per charge tick. Per j the ARGUMENT draws run FIRST
 /// (C# evaluates arguments before the call): `NextDouble()` for the
 /// angle `(NextDouble * 3.1415927410125732 - π/2).ToRotationVector2()`,
@@ -460,14 +471,14 @@ fn fishron_charge_trail(
 /// head, before any velocity write), and the arm's one other draw (the
 /// trail bubble's scale, state 7) is disjoint from the dust states
 /// -1/1/6/11. The caller MUST skip the sites on a despawn tick (the
-/// `:48854-48867` gate: `player.dead || dist > 5600`): that arm rewrites
+/// `:49439-49452` gate: `player.dead || dist > 5600`): that arm rewrites
 /// `ai[0]`/`ai[2]` before the state switch, so the C# charge-state heads
 /// never run, while a pre-step gate still sees the stale charge state —
 /// running them would add dust and RNG draws the C# does not make. The
-/// first-tick latch (`:48877-48887`) is likewise excluded by the caller
-/// (it rewrites `ai[0] = -1` before the switch). `num11` is the
-/// sharknado-bolt tick constant 90 (`:48839`); the materialize ring
-/// fires at `ai[2] == num11 - 30` (60).
+/// first-tick latch (`:49462-49472`) is likewise excluded by the caller
+/// (it rewrites `ai[0] = -1` before the switch). `num12` is the
+/// sharknado-bolt tick constant 90 (`:49421`); the materialize ring
+/// fires at `ai[2] == num12 - 30` (60).
 pub fn fishron_dust_sites(
     s: &FishronState,
     rng: &mut UnifiedRandom,
@@ -476,14 +487,14 @@ pub fn fishron_dust_sites(
     world: &World,
 ) {
     if s.ai0 == -1.0 && s.ai2 == 60.0 {
-        fishron_materialize_ring(s, rng, dust, ctx, world); // site 49029
+        fishron_materialize_ring(s, rng, dust, ctx, world); // site 49614
     } else if s.ai0 == 1.0 || s.ai0 == 6.0 || s.ai0 == 11.0 {
-        fishron_charge_trail(s, rng, dust, ctx, world); // sites 49181/49449/49661
+        fishron_charge_trail(s, rng, dust, ctx, world); // sites 49766/50034/50247
     }
 }
 
-/// The facing block shared by the hover states (`:49084-49097`,
-/// `:49349-49362`, `:49578-49595`): the first-tick direction change
+/// The facing block shared by the hover states (`:49669-49682`,
+/// `:49934-49947`, `:50164-50181`): the first-tick direction change
 /// adds π, every sprite flip adds π. Returns the facing sign (`num26`/
 /// `num31`/`num36`) for the charge launch.
 fn hover_facing(s: &mut FishronState, env: &FishronEnv, first_tick_flip: bool) -> i32 {
@@ -502,22 +513,22 @@ fn hover_facing(s: &mut FishronState, env: &FishronEnv, first_tick_flip: bool) -
     facing
 }
 
-/// One tick of `AI_069_DukeFishron` (`NPC.cs:48774-49754`). The order
+/// One tick of `AI_069_DukeFishron` (`NPC.cs:49358-50342`). The order
 /// is the source's: the hp-band stat block, the tunables, the target
 /// re-pick + dead/despawn arm, the enrage gate, the first-tick latch,
 /// the rotation tracking, the solid-collision alpha, the state switch,
 /// the `dontTakeDamage` tail.
 pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
     let mut out = FishronOut::default();
-    let expert = env.expert; // `:48776`
-    let num = if expert { 1.2f32 } else { 1.0 }; // `:48777`
-    let flag = (s.life as f64) <= (s.life_max as f64) * 0.5; // `:48778`
-    let flag2 = expert && (s.life as f64) <= (s.life_max as f64) * 0.15; // `:48779`
-    let flag3 = s.ai0 > 4.0; // `:48780`
-    let flag4 = s.ai0 > 9.0; // `:48781`
-    let flag5 = s.ai3 < ((if flag3 { 3 } else { 5 }) * 2) as f32; // `:48782`
+    let expert = env.expert; // `:49360`
+    let num = if expert { 1.2f32 } else { 1.0 }; // `:49361`
+    let flag = (s.life as f64) <= (s.life_max as f64) * 0.5; // `:49362`
+    let flag2 = expert && (s.life as f64) <= (s.life_max as f64) * 0.15; // `:49363`
+    let flag3 = s.ai0 > 4.0; // `:49364`
+    let flag4 = s.ai0 > 9.0; // `:49365`
+    let flag5 = s.ai3 < ((if flag3 { 3 } else { 5 }) * 2) as f32; // `:49367`
 
-    // The phase stat block (`:48783-48797`) — f32 multiplies then the
+    // The phase stat block (`:49368-49382`) — f32 multiplies then the
     // truncating int cast, exactly as the C#.
     if flag4 {
         s.damage = (s.def_damage as f32 * 1.1 * num) as i32;
@@ -530,7 +541,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         s.defense = s.def_defense;
     }
 
-    // The cycle tunables (`:48798-48816`): num2 the hover ticks, num3
+    // The cycle tunables (`:49383-49401`): num2 the hover ticks, num3
     // the accel, num4 the hover speed.
     let mut num2: i32 = if expert { 40 } else { 60 };
     let mut num3: f32 = if expert { 0.55 } else { 0.45 };
@@ -540,7 +551,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         num4 = 12.0;
         num2 = 30;
     } else if flag3 & flag5 {
-        // the C#'s non-short-circuit `&` (`:48807`) — same result.
+        // the C#'s non-short-circuit `&` (`:49392`) — same result.
         num3 = if expert { 0.6 } else { 0.5 };
         num4 = if expert { 10.0 } else { 8.0 };
         num2 = if expert { 40 } else { 20 };
@@ -548,7 +559,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         num2 = 30;
     }
 
-    // The charge tunables (`:48817-48831`): num5 the charge ticks,
+    // The charge tunables (`:49402-49416`): num5 the charge ticks,
     // num6 the charge speed.
     let mut num5: i32 = if expert { 28 } else { 30 };
     let mut num6: f32 = if expert { 17.0 } else { 16.0 };
@@ -562,7 +573,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         }
     }
 
-    // The fixed constants (`:48832-48845`).
+    // The fixed constants (`:49417-49430`).
     let num7: i32 = 80; // the bubble volley ticks
     let num8: i32 = 4; // the volley's spawn cadence
     let num9: f32 = 0.3; // the volley's accel
@@ -578,11 +589,11 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
     let num19: f32 = PI * 2.0 / (num15 / 2) as f32; // the spin step
     let num20: i32 = 75; // the materialize ticks
 
-    // `:48846` — the C# refreshes `center` in the teleport (`:49701`);
+    // `:49431` — the C# refreshes `center` in the teleport (`:50288`);
     // only the X rides a later read (num40), so only cx is mutable here.
     let (mut cx, cy) = center(s);
 
-    // The target re-pick gate (`:48848-48853`). The C# re-reads the
+    // The target re-pick gate (`:49433-49438`). The C# re-reads the
     // player after TargetClosest; the pure core carries the caller's
     // target (the request rides the wiring).
     let dist = ((env.player_cx - cx).powi(2) + (env.player_cy - cy).powi(2)).sqrt();
@@ -592,7 +603,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         out.net_update = true;
     }
 
-    // The dead/far despawn arm (`:48854-48867`).
+    // The dead/far despawn arm (`:49439-49452`).
     if env.player_dead || dist > 5600.0 {
         s.vy -= 0.4;
         out.requests.push(FishronRequest::EncourageDespawn(10));
@@ -604,7 +615,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         s.ai2 = 0.0;
     }
 
-    // The enrage gate (`:48868-48875`) — flag6.
+    // The enrage gate (`:49453-49460`) — flag6.
     let flag6 = env.player_y < 800.0
         || (env.player_y as f64) > env.world_surface * 16.0
         || (env.player_x > 6400.0 && env.player_x < (env.max_tiles_x * 16 - 6400) as f32);
@@ -615,20 +626,22 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         num6 += 6.0;
     }
 
-    // flag7 — the damageable latch (`:48876`, the tail `:49753`).
+    // flag7 — the damageable latch (`:49461`, the tail `:50341`).
     let mut flag7 = true;
 
-    // The first-tick latch (`:48877-48887`) — single-player takes the
-    // `Main.netMode != 1` branch.
+    // The first-tick latch (`:49462-49472`): localAI[0]/alpha/rotation
+    // always; `ai[0] = -1` and `netUpdate` only when `Main.netMode != 1`.
     if s.local_ai0 == 0.0 {
         s.local_ai0 = 1.0;
         s.alpha = 255;
         s.rotation = 0.0;
-        s.ai0 = -1.0;
-        out.net_update = true;
+        if env.net_mode != 1 {
+            s.ai0 = -1.0;
+            out.net_update = true;
+        }
     }
 
-    // The rotation tracking (`:48888-48975`).
+    // The rotation tracking (`:49473-49560`).
     let mut num21 = ((env.player_cy - cy) as f64).atan2((env.player_cx - cx) as f64) as f32; // (float)Math.Atan2 (49473)
     if s.sprite_direction == 1 {
         num21 += PI;
@@ -640,14 +653,14 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         num21 -= PI * 2.0;
     }
     if s.ai0 == -1.0 || s.ai0 == 3.0 || s.ai0 == 4.0 || s.ai0 == 8.0 {
-        num21 = 0.0; // `:48901-48916`
+        num21 = 0.0; // `:49486-49501`
     }
     let mut num22 = 0.04f32;
     if s.ai0 == 1.0 || s.ai0 == 6.0 || s.ai0 == 7.0 {
-        num22 = 0.0; // `:48918-48925`
+        num22 = 0.0; // `:49502-49510`
     }
     if s.ai0 == 3.0 || s.ai0 == 4.0 || s.ai0 == 8.0 {
-        num22 = 0.01; // `:48926-48937`
+        num22 = 0.01; // `:49511-49522`
     }
     if s.rotation < num21 {
         if (num21 - s.rotation) as f64 > std::f64::consts::PI {
@@ -676,7 +689,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         s.rotation = num21;
     }
 
-    // The solid-collision alpha (`:48976-48994`) — every state except
+    // The solid-collision alpha (`:49561-49579`) — every state except
     // the materialize and phase 3 (>= 9).
     if s.ai0 != -1.0 && s.ai0 < 9.0 {
         if env.solid_collision {
@@ -687,9 +700,9 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         s.alpha = s.alpha.clamp(0, 150);
     }
 
-    // ---- the state switch (`:48995-49752`) ----
+    // ---- the state switch (`:49580-50340`) ----
     if s.ai0 == -1.0 {
-        // The materialize (`:48995-49044`): damp, face the player,
+        // The materialize (`:49580-49629`): damp, face the player,
         // rise after tick 20, the 36-dust ring at tick 60 (armed by
         // [`fishron_dust_sites`]), hand off to the hover at tick 75.
         flag7 = false;
@@ -708,10 +721,18 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             }
             s.alpha = s.alpha.clamp(0, 150);
         }
-        // `:49022-49035`: the tick-60 dust ring is ARMED by
+        // `:49607-49620`: the tick-60 dust ring is ARMED by
         // [`fishron_dust_sites`] (it draws only through the
         // `Dust.NewDust` pool internals — zero explicit `Main.rand`
-        // calls); the sound 29 at `:49034` is skipped (cosmetic).
+        // calls); the sound 29 style 20 at `:49619` queues here.
+        if s.ai2 == (num11 - 30) as f32 {
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
+        }
         s.ai2 += 1.0;
         if s.ai2 >= num20 as f32 {
             s.ai0 = 0.0;
@@ -720,7 +741,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 0.0 && !env.player_dead {
-        // The phase-1 hover + cycle picker (`:49045-49173`).
+        // The phase-1 hover + cycle picker (`:49630-49758`).
         if s.ai1 == 0.0 {
             s.ai1 = 300.0 * sign(cx - env.player_cx) as f32;
         }
@@ -728,7 +749,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         let num26 = hover_facing(s, env, true);
         s.ai2 += 1.0;
         if s.ai2 >= num2 as f32 {
-            // The cycle table (`:49101-49132`): ai[3] 0..9 → charge,
+            // The cycle table (`:49684-49717`): ai[3] 0..9 → charge,
             // 10 → bubbles (reset 1), 11 → sharknado (reset 0); the
             // enrage swaps bubbles → sharknado; the half-hp band
             // forces the transform.
@@ -781,7 +802,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 1.0 {
-        // The phase-1 charge (`:49174-49196`): the 7-dust trail is
+        // The phase-1 charge (`:49759-49781`): the 7-dust trail is
         // emitted by [`fishron_dust_sites`] (the state-6/11 trails draw
         // identically; the state-7 bubble scale is the wiring's own
         // draw), then the num5-tick hand-off with ai[3] += 2.
@@ -794,15 +815,29 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 2.0 {
-        // The bubble volley (`:49197-49267`): the slower hover
+        // The bubble volley (`:49782-49852`): the slower hover
         // (0.3/5), a 371 every 4 ticks at the aim muzzle + 45 down,
-        // the facing flip WITHOUT the first-tick π (`:49249-49258`),
+        // the facing flip WITHOUT the first-tick π (`:49834-49843`),
         // 80 ticks then back to the hover.
         if s.ai1 == 0.0 {
             s.ai1 = 300.0 * sign(cx - env.player_cx) as f32;
         }
         hover_toward(s, env, s.ai1, num10, num9);
+        if s.ai2 == 0.0 {
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
+        }
         if s.ai2 % num8 as f32 == 0.0 {
+            out.requests.push(FishronRequest::Sound {
+                id: 4,
+                style: 19,
+                x: cx as i32,
+                y: cy as i32,
+            });
             let (nx, ny) = normalize(env.player_cx - cx, env.player_cy - cy);
             let mx = nx * (FISHRON_WIDTH + 20.0) / 2.0 + cx;
             let my = ny * (FISHRON_WIDTH + 20.0) / 2.0 + cy;
@@ -827,13 +862,20 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 3.0 {
-        // The sharknado bolt (`:49268-49290`): damp + the Y lerp, the
+        // The sharknado bolt (`:49853-49875`): damp + the Y lerp, the
         // two 385 bolts at tick 60 from the rotation muzzle, 90 ticks.
         s.vx *= 0.98;
         s.vy *= 0.98;
         s.vy = lerp(s.vy, 0.0, 0.02);
         if s.ai2 == (num11 - 30) as f32 {
-            // `:49278`: rotation.ToRotationVector2() * (UnitX *
+            // `:49857-49860`: the sound 29 style 9.
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 9,
+                x: cx as i32,
+                y: cy as i32,
+            });
+            // `:49863`: rotation.ToRotationVector2() * (UnitX *
             // direction) — the COMPONENT-WISE multiply keeps only the
             // X term: (cos(rot) * direction, 0).
             let mx = (s.rotation as f64).cos() as f32 * s.direction as f32 * (FISHRON_WIDTH + 20.0) / 2.0 + cx;
@@ -845,7 +887,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
                 vy: 8.0,
                 ai0: 0.0,
                 ai1: 0.0,
-                local_ai0: 0.0,
+                ai2: 0.0,
             });
             out.requests.push(FishronRequest::Sharknado {
                 x: mx,
@@ -854,7 +896,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
                 vy: 8.0,
                 ai0: 0.0,
                 ai1: 0.0,
-                local_ai0: 0.0,
+                ai2: 0.0,
             });
         }
         s.ai2 += 1.0;
@@ -865,12 +907,20 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 4.0 {
-        // The phase-1 transform pause (`:49291-49309`): invulnerable,
+        // The phase-1 transform pause (`:49876-49894`): invulnerable,
         // damp + lerp, 180 ticks then phase 2 (ai[3] reset).
         flag7 = false;
         s.vx *= 0.98;
         s.vy *= 0.98;
         s.vy = lerp(s.vy, 0.0, 0.02);
+        if s.ai2 == (num12 - 60) as f32 {
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
+        }
         s.ai2 += 1.0;
         if s.ai2 >= num12 as f32 {
             s.ai0 = 5.0;
@@ -880,7 +930,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 5.0 && !env.player_dead {
-        // The phase-2 hover + cycle picker (`:49310-49441`).
+        // The phase-2 hover + cycle picker (`:49895-50026`).
         if s.ai1 == 0.0 {
             s.ai1 = 300.0 * sign(cx - env.player_cx) as f32;
         }
@@ -888,7 +938,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         let num31 = hover_facing(s, env, true);
         s.ai2 += 1.0;
         if s.ai2 >= num2 as f32 {
-            // The cycle table (`:49366-49393`): ai[3] 0..5 → charge,
+            // The cycle table (`:49949-49978`): ai[3] 0..5 → charge,
             // 6 → Cthulunado (reset 1), 7 → aimed sharknado (reset 0);
             // the expert 15 % band forces the vanish BEFORE the
             // enrage swap (the source's order).
@@ -919,7 +969,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
                     launch_charge(s, env, num6, num31);
                 }
                 2 => {
-                    // The Cthulunado launch (`:49412-49427`): the
+                    // The Cthulunado launch (`:49997-50012`): the
                     // 20-speed snap BEFORE the state write.
                     launch_charge(s, env, num18, num31);
                     s.ai0 = 7.0;
@@ -941,7 +991,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 6.0 {
-        // The phase-2 charge (`:49442-49464`): the dust trail skipped,
+        // The phase-2 charge (`:50027-50049`): the dust trail skipped,
         // num5 ticks then ai[3] += 2 back to 5.
         s.ai2 += 1.0;
         if s.ai2 >= num5 as f32 {
@@ -952,11 +1002,27 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 7.0 {
-        // The Cthulunado spin (`:49465-49494`): a trail bubble every 4
+        // The Cthulunado spin (`:50050-50079`): a trail bubble every 4
         // ticks (the rotated 6-speed + the target inherit + the scale
         // draw), the velocity/rotation spin by −num19·direction, 120
         // ticks.
+        if s.ai2 == 0.0 {
+            // `:50052-50055`: the sound 29 style 20.
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
+        }
         if s.ai2 % num16 as f32 == 0.0 {
+            // `:50058`: the bubble-pop 4 style 19, before the spawn.
+            out.requests.push(FishronRequest::Sound {
+                id: 4,
+                style: 19,
+                x: cx as i32,
+                y: cy as i32,
+            });
             let (nx, ny) = normalize(s.vx, s.vy);
             let mx = nx * (FISHRON_WIDTH + 20.0) / 2.0 + cx;
             let my = ny * (FISHRON_WIDTH + 20.0) / 2.0 + cy;
@@ -981,13 +1047,20 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 8.0 {
-        // The aimed sharknado (`:49495-49515`): damp + lerp, ONE still
+        // The aimed sharknado (`:50080-50100`): damp + lerp, ONE still
         // 385 at the centre at tick 60 carrying ai[0]=1,
         // ai[1]=target+1, ai[2]=enrage, 90 ticks.
         s.vx *= 0.98;
         s.vy *= 0.98;
         s.vy = lerp(s.vy, 0.0, 0.02);
         if s.ai2 == (num11 - 30) as f32 {
+            // `:50086`: the sound 29 style 20.
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
             out.requests.push(FishronRequest::Sharknado {
                 x: cx,
                 y: cy,
@@ -995,7 +1068,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
                 vy: 0.0,
                 ai0: 1.0,
                 ai1: (env.target + 1) as f32,
-                local_ai0: if flag6 { 1.0 } else { 0.0 },
+                ai2: if flag6 { 1.0 } else { 0.0 },
             });
         }
         s.ai2 += 1.0;
@@ -1006,7 +1079,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 9.0 {
-        // The phase-2 vanish (`:49516-49561`): invulnerable; the
+        // The phase-2 vanish (`:50101-50146`): invulnerable; the
         // solid-alpha until tick 90, then the +4 fade to 255; damp +
         // lerp; 180 ticks then phase 3 (ai[3] reset).
         flag7 = false;
@@ -1026,6 +1099,15 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         s.vx *= 0.98;
         s.vy *= 0.98;
         s.vy = lerp(s.vy, 0.0, 0.02);
+        if s.ai2 == (num13 - 60) as f32 {
+            // `:50135`: the sound 29 style 20.
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
+        }
         s.ai2 += 1.0;
         if s.ai2 >= num13 as f32 {
             s.ai0 = 10.0;
@@ -1035,7 +1117,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 10.0 && !env.player_dead {
-        // The phase-3 hover + cycle picker (`:49562-49647`):
+        // The phase-3 hover + cycle picker (`:50147-50233`):
         // unchaseable, the +25 fade, the ±360 side, SimpleFlyMovement,
         // the cycle table (0/2/3/5/6/7 → charge, 1/4/8 → teleport;
         // num37 == 3 is DEAD — no table row writes 3).
@@ -1050,9 +1132,12 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             s.ai1 = 360.0 * sign(cx - env.player_cx) as f32;
         }
         hover_toward(s, env, s.ai1, num4, num3);
+        let old_dir = s.direction;
         let num36 = hover_facing(s, env, true);
-        // (`:49584-49587`: the first-tick flip also wipes oldPos —
-        // the trail is unported, skipped.)
+        // `:50167-50174`: the first-tick flip also wipes oldPos.
+        if s.ai2 == 0.0 && num36 != 0 && num36 != old_dir {
+            out.reset_trail = true;
+        }
         s.ai2 += 1.0;
         if s.ai2 >= num2 as f32 {
             let mut num37 = 0;
@@ -1073,7 +1158,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
                     s.ai1 = 0.0;
                     s.ai2 = 0.0;
                 }
-                // `:49639-49643`: case 3 → state 13 exists but no
+                // `:50225-50229`: case 3 → state 13 exists but no
                 // table row picks it (the spin is unreachable in
                 // vanilla phase 3) — ported as-is.
                 3 => {
@@ -1086,7 +1171,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 11.0 {
-        // The phase-3 charge (`:49648-49676`): chaseable again, the
+        // The phase-3 charge (`:50234-50262`): chaseable again, the
         // −25 fade-in, the dust skipped, num5 ticks then ai[3]++ (NO
         // wrap here — the wrap lives in the teleport).
         s.chaseable = true;
@@ -1103,7 +1188,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 12.0 {
-        // The teleport (`:49677-49734`): invulnerable + unchaseable,
+        // The teleport (`:50263-50322`): invulnerable + unchaseable,
         // the +17 fade, damp + lerp; at tick 15 re-centre over the
         // player (the ±300 side latched HERE if still 0), the facing
         // block, 30 ticks then ai[3]++ with the 9-wrap.
@@ -1119,20 +1204,27 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         s.vy *= 0.98;
         s.vy = lerp(s.vy, 0.0, 0.02);
         if s.ai2 == (num14 / 2) as f32 {
+            // `:50279`: the sound 29 style 20 (before the teleport).
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
             if s.ai1 == 0.0 {
                 s.ai1 = 300.0 * sign(cx - env.player_cx) as f32;
             }
-            // `:49701` — base.Center = player + (−ai[1], −200); the
+            // `:50288` — base.Center = player + (−ai[1], −200); the
             // position follows the centre.
             let ncx = env.player_cx - s.ai1;
             let ncy = env.player_cy - 200.0;
             s.x = ncx - FISHRON_WIDTH / 2.0;
             s.y = ncy - FISHRON_HEIGHT / 2.0;
-            cx = ncx; // the C#'s `center = ...` refresh (`:49701`)
+            cx = ncx; // the C#'s `center = ...` refresh (`:50289`)
             let num40 = sign(env.player_cx - cx);
             if num40 != 0 {
-                // (`:49705-49712`: the ai2==0 flip is dead here —
-                // ai2 is 15 — and the oldPos wipe is skipped.)
+                // (`:50290-50307`: the ai2==0 flip/oldPos wipe at
+                // `:50293-50300` is dead here — ai2 is 15.)
                 if s.ai2 == 0.0 && num40 != s.direction {
                     s.rotation += PI;
                 }
@@ -1155,8 +1247,17 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
             out.net_update = true;
         }
     } else if s.ai0 == 13.0 {
-        // The phase-3 spin (`:49735-49752`) — reachable only through
+        // The phase-3 spin (`:50323-50340`) — reachable only through
         // the dead case-3 row above; ported for completeness.
+        if s.ai2 == 0.0 {
+            // `:50325-50328`: the sound 29 style 20.
+            out.requests.push(FishronRequest::Sound {
+                id: 29,
+                style: 20,
+                x: cx as i32,
+                y: cy as i32,
+            });
+        }
         let (rx, ry) = rotated(s.vx, s.vy, (0.0 - num19) * s.direction as f32);
         s.vx = rx;
         s.vy = ry;
@@ -1171,7 +1272,7 @@ pub fn fishron_ai_step(s: &mut FishronState, env: &FishronEnv) -> FishronOut {
         }
     }
 
-    // The tail (`:49753`).
+    // The tail (`:50341`).
     out.dont_take_damage = !flag7;
     out
 }
@@ -1194,10 +1295,11 @@ mod tests {
     /// An env with the player at the given centre, ALIVE and inside
     /// every non-enrage gate: position y = 4000 (800 <= y <=
     /// worldSurface*16 = 19200) and x < 6400 (outside the interior
-    /// margin band, `:48868`). The enrage tests override `player_y`.
+    /// margin band, `:49453`). The enrage tests override `player_y`.
     fn env_at(player_cx: f32, player_cy: f32) -> FishronEnv {
         FishronEnv {
             expert: false,
+            net_mode: 0,
             player_cx,
             player_cy,
             player_x: player_cx - 9.0,

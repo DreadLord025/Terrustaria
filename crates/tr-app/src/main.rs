@@ -1145,19 +1145,34 @@ fn main() {
     .init();
     // The release build has no console; leave evidence for any panic instead of
     // losing the message when the window closes. `Program.DisplayException`
-    // (`Program.cs:248-278`) writes `client-crashlog.txt` and then always calls
-    // `MessageBox.Show(text, "Terraria: Error", ...)` (`Program.cs:263/273`), so
-    // the port keeps the log best-effort on a writable path and shows the text
-    // in a native dialog instead of discarding the write result.
+    // (`Program.cs:248-278`) writes `client-crashlog.txt` and then calls
+    // `MessageBox.Show(text, "Terraria: Error", ...)` (`Program.cs:263/273`)
+    // inside one try with an empty catch, so a failed write skips the dialog.
+    // Deliberate deviation (c6263): the port appends best-effort to the CWD,
+    // the exe dir and the temp dir (`write_crash_log`) and always shows the
+    // native dialog, so the report is never lost on a read-only CWD.
     std::panic::set_hook(Box::new(|info| {
+        // A panic the worldgen job recovers (`run_worker_guarded` in
+        // `app/worldgen_job.rs`; per-pass catches inside tr-core's `apply_step`
+        // mirror `WorldGenerator.cs:501-508`) is not a fatal crash: C# only
+        // reaches `DisplayException` for exceptions escaping `main.Run()`
+        // (`Program.cs:225-241`). Skip the crash log and dialog while unwinding
+        // through a guarded region.
+        if panic_is_recovering() {
+            return;
+        }
         let backtrace = std::backtrace::Backtrace::force_capture();
         // `Program.cs:252`: `string text = e.ToString();` — no trailing newline;
         // `DisplayException` prepends the world-generation context line when the
         // flag is set (`:253-262`) and appends the line breaks (`:265-267`).
         let msg = crash_report(&format!("panic: {info}\n{backtrace}"));
         write_crash_log(&msg);
-        eprintln!("{msg}");
+        // Dialog before the stderr echo, and the echo is fallible: the
+        // console-less Windows release build has no valid stderr handle and
+        // `eprintln!` panics on a write error (a second panic inside the hook
+        // aborts before the dialog).
         show_crash_dialog(&msg);
+        write_crash_stderr(&msg);
     }));
     if let Err(e) = run() {
         // `Program.cs:225-241`: the startup + `main.Run()` body sits in a
@@ -1165,19 +1180,60 @@ fn main() {
         // (the crash log + MessageBox path); every `?` in `run` lands here.
         let msg = crash_report(&format!("{e:?}"));
         write_crash_log(&msg);
-        eprintln!("{msg}");
         show_crash_dialog(&msg);
+        write_crash_stderr(&msg);
         std::process::exit(1);
     }
+}
+
+thread_local! {
+    /// True while the current thread is inside a guarded recovery region
+    /// (`scope_panic_recovery` around the worldgen worker's `catch_unwind`).
+    static PANIC_RECOVERING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the current thread is unwinding through a recovered region; the
+/// global panic hook skips the crash log + dialog when this is set.
+pub(crate) fn panic_is_recovering() -> bool {
+    PANIC_RECOVERING.with(|c| c.get())
+}
+
+struct PanicRecoveringGuard;
+
+impl Drop for PanicRecoveringGuard {
+    fn drop(&mut self) {
+        PANIC_RECOVERING.with(|c| c.set(false));
+    }
+}
+
+/// Marks the current thread as recovering while `f` runs, so the global panic
+/// hook does not report a caught panic as a fatal crash (`Program.cs:238-241`
+/// reaches `DisplayException` only for exceptions escaping `main.Run()`).
+pub(crate) fn scope_panic_recovery<T>(f: impl FnOnce() -> T) -> T {
+    PANIC_RECOVERING.with(|c| c.set(true));
+    let _guard = PanicRecoveringGuard;
+    f()
 }
 
 /// `Program.RunGame`'s try block (`Program.cs:225-236`): the bootstrap and
 /// the event loop. Split out of [`main`] so an `anyhow::Error` takes the
 /// crash-log/dialog route instead of Rust's `Termination` stderr print.
 fn run() -> Result<()> {
-    let args: Vec<String> = std::env::args().collect();
-    // `TR_WORLD=<path>` is the explicit debug/test path, and a positional
-    // argument still loads a `.wld` from the original game or a saved `.trwld`.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `Utils.ParseArguements` (`Utils.cs:178-214`) + the shared/client arms of
+    // `LaunchInitializer.LoadParameters` (`LaunchInitializer.cs:12-57`,
+    // `Program.cs:230`): `-p`/`-port` (`Netplay.ListenPort`, default 7777),
+    // `-j`/`-join` + `-pass`/`-password` (URL-unescaped) auto-join, `-host`
+    // auto-hosts on the same port. `-loadlib` and `-nogns` have no port seam
+    // (no plugin loader, no GNS sockets) and are accepted as no-ops.
+    let launch = client_launch_params(&args);
+    crate::env::set_launch_params(crate::env::LaunchParams {
+        join: launch.join.clone(),
+        password: launch.password.clone(),
+        host: launch.host,
+    });
+    // `TR_WORLD=<path>` is the explicit debug/test path, and a leading
+    // positional argument still loads a `.wld` from the original game or a saved `.trwld`.
     // The production path always boots the LOBBY: the player's worlds are
     // listed from disk and chosen in the UI, never pre-loaded at launch
     // (vanilla `Main.ActiveWorldFileData` is null until `PlayGame`). The
@@ -1186,24 +1242,7 @@ fn run() -> Result<()> {
     let world_path = if let Some(p) = crate::env::world_path() {
         p
     } else {
-        // Vanilla argv is `-flag [value]` (`Utils.ParseArguements`,
-        // `Utils.cs:177-214`), so skip each `-`/`+` token and the value that
-        // follows it; the first non-flag token is the positional world path.
-        let mut positional = None;
-        let mut i = 1;
-        while i < args.len() {
-            let a = &args[i];
-            if a.starts_with('-') || a.starts_with('+') {
-                i += 1;
-                if i < args.len() && !args[i].starts_with('-') && !args[i].starts_with('+') {
-                    i += 1;
-                }
-                continue;
-            }
-            positional = Some(a);
-            break;
-        }
-        match positional {
+        match launch.positional.clone() {
             Some(p) => PathBuf::from(p),
             None => app::terrstaria_world()?,
         }
@@ -1245,7 +1284,8 @@ fn run() -> Result<()> {
     // (`:4746-4750`): a fresh install — or a config carrying
     // `"ResetDefaultUIScale": true` — replaces the stored `UIScale` with
     // `displayHeight / 1080f * 1.1f`; the `UIScaleMax` clamp stays in
-    // `Settings::applied_ui_scale` (`:2566-2571`). For a borderless boot the
+    // `Settings::applied_ui_scale` (`Main.cs:2755-2772` UIScale setter,
+    // `2774-2782` UIScaleMax). For a borderless boot the
     // `SetDisplayMode` arm (`SetDisplayModeAsBorderless`, `Main.cs:53717-53726`)
     // consumes the flag with the monitor bounds height first, so the saved
     // `DisplayHeight` pick at `:4584` is a no-op. The event loop is created
@@ -1316,7 +1356,7 @@ fn run() -> Result<()> {
         music,
     );
     // L1-11 — `playWorldCallBack`'s "world is live" tail (`WorldGen.cs:
-    // 6755-6845`, called from `Player.Spawn`/`Hooks.EnterWorld`): the boot
+    // 6761-6791`, called from `Player.Spawn`/`Hooks.EnterWorld`): the boot
     // with a real path skipped it, leaving the lobby menu over the loaded
     // world and no season/NPC/achievement re-derivation. `swap_world` and the
     // net install already run it; this is the third world-install route.
@@ -1331,11 +1371,137 @@ fn run() -> Result<()> {
     // equivalent, so the achievements save has a destination.
     app.bind_achievements_save_path();
     app.load_map();
-    // The bind table the `config.json` we just read carries (`Main.cs:4582`,
-    // `PlayerInput.CurrentProfile`'s re-seed at `:4602`).
+    // The bind table the `config.json` we just read carries (`Main.cs:4616+`
+    // key reads; `PlayerInput.CurrentProfile`'s `KeyStatus` re-seed at
+    // `Main.cs:4860-4879`, profile at `PlayerInput.cs:368/722`).
     app.apply_settings();
     event_loop.run_app(&mut app)?;
     Ok(())
+}
+
+/// The client launch parameters resolved from argv (`main::run`).
+#[derive(Debug, Default, PartialEq)]
+struct ClientLaunchParams {
+    join: Option<String>,
+    password: String,
+    host: Option<u16>,
+    positional: Option<String>,
+}
+
+/// `Utils.ParseArguements` (`Utils.cs:178-214`): a token starting with `-`/`+`
+/// opens a lower-cased key; every following non-empty non-key token is
+/// appended to that key's value joined by single spaces. Empty tokens are
+/// skipped (`:185-188`). The C# `Dictionary.Add` throws on a duplicate key;
+/// the port keeps the first occurrence.
+fn parse_arguments(args: &[String]) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let mut key: Option<String> = None;
+    let mut value = String::new();
+    for a in args {
+        if a.is_empty() {
+            continue;
+        }
+        if a.starts_with('-') || a.starts_with('+') {
+            if let Some(prev) = key.take() {
+                map.entry(prev).or_insert_with(|| value.clone());
+                value.clear();
+            }
+            key = Some(a.to_lowercase());
+        } else {
+            if !value.is_empty() {
+                value.push(' ');
+            }
+            value.push_str(a);
+        }
+    }
+    if let Some(prev) = key {
+        map.entry(prev).or_insert(value);
+    }
+    map
+}
+
+/// `Uri.UnescapeDataString` (`Main.ConvertFromSafeArgument`,
+/// `Main.cs:5174-5177`): percent-decode `%XX` bytes; an invalid escape stays
+/// literal.
+fn unescape_uri(s: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `LaunchInitializer.LoadSharedParameters` + `LoadClientParameters`
+/// (`LaunchInitializer.cs:22-57`) for the client. `-p`/`-port` sets
+/// `Netplay.ListenPort` (default 7777, `Netplay.cs:93`); `-j`/`-join` becomes
+/// the `ip:port` auto-join target (`Main.AutoJoin`, `Main.cs:5419-5427`);
+/// `-pass`/`-password` is URL-unescaped (`Main.ConvertFromSafeArgument`,
+/// `:5174-5177`); `-host` is `Main.AutoHost` (`:5429-5435`) mapped onto the
+/// port's in-process auto-host seam.
+fn client_launch_params(args: &[String]) -> ClientLaunchParams {
+    let launch = parse_arguments(args);
+    let port = launch
+        .get("-p")
+        .or_else(|| launch.get("-port"))
+        .and_then(|v| v.parse::<u16>().ok())
+        .unwrap_or(7777);
+    let join = launch
+        .get("-j")
+        .or_else(|| launch.get("-join"))
+        .map(|ip| {
+            if ip.is_empty() || ip.contains(':') {
+                ip.clone()
+            } else {
+                format!("{ip}:{port}")
+            }
+        });
+    let password = launch
+        .get("-pass")
+        .or_else(|| launch.get("-password"))
+        .map(|v| unescape_uri(v))
+        .unwrap_or_default();
+    let host = launch.contains_key("-host").then_some(port);
+    // Only tokens before the first flag are the port's positional debug world
+    // path: `Utils.ParseArguements` ignores them (`text` is still null,
+    // `Utils.cs:180-212`), and every non-flag token after a flag belongs to
+    // that flag's space-joined value (`:199-206`).
+    let positional = {
+        let mut leading: Vec<&str> = Vec::new();
+        for a in args {
+            if a.is_empty() {
+                continue;
+            }
+            if a.starts_with('-') || a.starts_with('+') {
+                break;
+            }
+            leading.push(a);
+        }
+        (!leading.is_empty()).then(|| leading.join(" "))
+    };
+    ClientLaunchParams {
+        join,
+        password,
+        host,
+        positional,
+    }
 }
 
 /// The disk half of `Program.DisplayException` (`Program.cs:263-268`): the
@@ -1362,13 +1528,25 @@ fn write_crash_log(msg: &str) {
     for path in &candidates {
         match append_crash_log(path, &entry) {
             Ok(()) => return,
-            Err(e) => eprintln!("client-crashlog.txt: {}: {e}", path.display()),
+            Err(e) => write_crash_stderr(&format!(
+                "client-crashlog.txt: {}: {e}",
+                path.display()
+            )),
         }
     }
-    eprintln!(
+    write_crash_stderr(&format!(
         "client-crashlog.txt: no writable location (tried {} paths)",
         candidates.len()
-    );
+    ));
+}
+
+/// Best-effort stderr echo of the crash report: `eprintln!` panics when the
+/// console-less Windows release build's stderr write fails, which would abort
+/// the panic hook or the `run()` error arm before `show_crash_dialog`.
+fn write_crash_stderr(msg: &str) {
+    use std::io::Write;
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "{msg}");
 }
 
 /// `new StreamWriter("client-crashlog.txt", append: true)` (`Program.cs:263`):
@@ -1461,6 +1639,13 @@ fn show_crash_dialog(_msg: &str) {}
 #[cfg(test)]
 mod boot_tests {
     use super::*;
+
+    #[test]
+    fn game_version_matches_the_1_4_6_2_reference() {
+        // Main.cs:222/226/322-324: `versionNumber = "v1.4.6.2"`,
+        // `assemblyVersionNumber = "1.4.6.2"`.
+        assert_eq!(GAME_VERSION, "1.4.6.2");
+    }
 
     #[test]
     fn boot_ui_scale_pick_uses_the_monitor_height_when_borderless() {
@@ -1585,5 +1770,65 @@ mod crash_log_tests {
         );
         set_world_gen_crash_context(None);
         assert_eq!(crash_report("panic: boom"), "panic: boom");
+    }
+}
+
+#[cfg(test)]
+mod launch_args_tests {
+    use super::*;
+
+    fn argv(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn c6266_multi_token_flag_values_are_joined_and_not_positional() {
+        let args = argv(&["-flag", "a", "b"]);
+        let p = client_launch_params(&args);
+        assert_eq!(p.positional, None, "`b` belongs to `-flag`'s value");
+        assert_eq!(
+            parse_arguments(&args).get("-flag").map(String::as_str),
+            Some("a b")
+        );
+    }
+
+    #[test]
+    fn c6268_empty_tokens_are_skipped_and_only_leading_tokens_are_positional() {
+        let args = argv(&["", "world.wld", "-j", "1.2.3.4", "extra"]);
+        let p = client_launch_params(&args);
+        assert_eq!(p.positional.as_deref(), Some("world.wld"));
+        assert_eq!(p.join.as_deref(), Some("1.2.3.4:7777"));
+        let only_flags = argv(&["-world", "My", "World.wld"]);
+        assert_eq!(client_launch_params(&only_flags).positional, None);
+        let empty = argv(&["", ""]);
+        assert_eq!(client_launch_params(&empty).positional, None);
+    }
+
+    #[test]
+    fn c6267_client_launch_parameters_map_to_the_join_and_host_seams() {
+        let args = argv(&["-j", "10.0.0.5", "-pass", "a%20b", "-p", "7778"]);
+        let p = client_launch_params(&args);
+        assert_eq!(p.join.as_deref(), Some("10.0.0.5:7778"));
+        assert_eq!(p.password, "a b");
+        assert_eq!(p.host, None);
+        let via_long = argv(&["-join", "10.0.0.5:7779", "-password", "pw"]);
+        let p = client_launch_params(&via_long);
+        assert_eq!(p.join.as_deref(), Some("10.0.0.5:7779"));
+        assert_eq!(p.password, "pw");
+        assert_eq!(client_launch_params(&argv(&["-host", "-port", "7779"])).host, Some(7779));
+        assert_eq!(client_launch_params(&argv(&["-host"])).host, Some(7777));
+    }
+
+    #[test]
+    fn c6261_recovered_panic_scope_sets_and_resets_the_hook_flag() {
+        assert!(!panic_is_recovering());
+        let r = scope_panic_recovery(|| {
+            std::panic::catch_unwind(|| {
+                assert!(panic_is_recovering(), "the guard is visible to the hook");
+                panic!("recovered");
+            })
+        });
+        assert!(r.is_err());
+        assert!(!panic_is_recovering(), "the flag resets after the guarded region");
     }
 }

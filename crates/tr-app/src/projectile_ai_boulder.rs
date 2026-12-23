@@ -2650,12 +2650,15 @@ fn poulder_spread_cells<F>(
 /// The 655 bee-hive death's bee payload (`Projectile.cs:76646-76668`): the
 /// base-2 count + three `Next(3)` bump gates, the slot-cap fold
 /// (`100 - npc_count`, the module-doc deviation), then per bee the
-/// `Next(210, 212)` kind and the two `Next(-200, 201) * 0.002` velocity
-/// kicks. The wet arm's honey drop (`:76642`, `Next(2, 6)` stack) is the
-/// caller's. Returns the bee spawns at the truncated centre.
+/// `Next(210, 212)` kind, `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate
+/// (`NPC.cs:81731`, between the kind and the velocity pair — c26840) and the
+/// two `Next(-200, 201) * 0.002` velocity kicks. The wet arm's honey drop
+/// (`:76642`, `Next(2, 6)` stack) is the caller's. Returns the bee spawns at
+/// the truncated centre.
 pub(crate) fn bee_hive_bees(
     p: &Projectile,
     npc_count: usize,
+    ftw: bool,
     rng: &mut dyn DropRng,
 ) -> Vec<BoulderBee> {
     let mut want = 2;
@@ -2673,6 +2676,9 @@ pub(crate) fn bee_hive_bees(
     let mut out = Vec::new();
     for _ in 0..available {
         let kind = rng.next_range(210, 212) as u16;
+        // `NPC.NewNPC`'s FTW gate runs per bee between the kind roll and the
+        // velocity pair (`Projectile.cs:76662-76665`, `NPC.cs:81731`).
+        let kind = crate::world_sim::projectiles::new_npc_ftw_type(ftw, rng, kind);
         let vx = rng.next_range(-200, 201) as f32 * 0.002;
         let vy = rng.next_range(-200, 201) as f32 * 0.002;
         out.push((kind, c.x as i32 as f32, c.y as i32 as f32, vx, vy));
@@ -3487,7 +3493,7 @@ mod tests {
             &[0, 0, 0, 210, 100, -100, 211, 0, 0, 210, 0, 0, 211, 0, 0, 210, 0, 0],
             &[],
         );
-        let bees = bee_hive_bees(&p, 0, &mut rng);
+        let bees = bee_hive_bees(&p, 0, false, &mut rng);
         assert_eq!(bees.len(), 5);
         assert_eq!(
             rng.draws[..9],
@@ -3501,7 +3507,19 @@ mod tests {
         assert_eq!((bees[0].1, bees[0].2), (1615.0, 1615.0), "the truncated centre");
         // The cap: 98 live NPCs → only 2 of the 5 spawn.
         let mut rng2 = ScriptRng::new(&[0, 0, 0, 210, 0, 0, 211, 0, 0], &[]);
-        assert_eq!(bee_hive_bees(&p, 98, &mut rng2).len(), 2);
+        assert_eq!(bee_hive_bees(&p, 98, false, &mut rng2).len(), 2);
+        // FTW: the `Next(3)` gate runs per bee BETWEEN the kind and the
+        // velocity pair (`NPC.cs:81731`, `:76662-76665`).
+        let mut rng3 = ScriptRng::new(&[0, 0, 0, 210, 1, 100, -100, 211, 0, 0, 0], &[]);
+        let bees3 = bee_hive_bees(&p, 98, true, &mut rng3);
+        assert_eq!(bees3.len(), 2);
+        assert_eq!(
+            rng3.draws,
+            [(0, 3), (0, 3), (0, 3), (210, 212), (0, 3), (-200, 201), (-200, 201),
+             (210, 212), (0, 3), (-200, 201), (-200, 201)],
+        );
+        assert_eq!(bees3[0].0, 210);
+        assert!((bees3[0].3 - 0.2).abs() < 1e-6);
     }
 
     /// The 1047 kill body (`:72380-72450`): the seed float, per filled ring

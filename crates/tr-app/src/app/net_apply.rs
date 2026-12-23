@@ -2054,6 +2054,7 @@ fn heal_effect_at_peer(app: &mut App, peer: u32, amount: i16) {
         false,
         size,
         grav_dir,
+        crate::bug_net::role_net_mode(&app.net),
         app.rngs.global(),
     );
 }

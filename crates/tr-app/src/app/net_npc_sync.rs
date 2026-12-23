@@ -319,7 +319,7 @@ fn stream_updates_to_nearby_players(
 /// `NPC.UpdateNetworkCode` (`NPC.cs:91822-91871`) — the per-tick cadence
 /// gate. Call once per NPC per fixed step, in slot order (the
 /// `Main.UpdateWorld_NPCs` loop, `Main.cs:17948-17952`); the caller clears
-/// `net_update` afterwards (`NPC.cs:91622-91623`, see [`npc_sync_tick`]).
+/// `net_update` afterwards (`NPC.cs:91752-91754`, see [`npc_sync_tick`]).
 pub(crate) fn update_network_code(
     st: &mut NpcNetState,
     view: &NpcView,
@@ -382,8 +382,8 @@ pub(crate) fn update_network_code(
 }
 
 /// The `UpdateNPC` tail hook `net_tick` can call: per slot, in index order,
-/// `UpdateNetworkCode(i)` then `netUpdate = false` (`NPC.cs:91622-91623`).
-/// The death arm (`NPC.cs:91752-91754`) is the same pair with `active`
+/// `UpdateNetworkCode(i)` then `netUpdate = false` (`NPC.cs:91752-91754`).
+/// The death arm (`NPC.cs:91622-91623`) is the same pair with `active`
 /// already false — the caller marks the view inactive and this tick emits
 /// the despawn `23` (priority via `!active`, `NetMessage.cs:1827`).
 pub(crate) fn npc_sync_tick(
@@ -404,7 +404,7 @@ pub(crate) fn npc_sync_tick(
             npc_stream_speed,
             &mut out,
         );
-        st.net_update = false; // NPC.cs:90515 (and :90389 on the death arm)
+        st.net_update = false; // NPC.cs:91754 (and :91623 on the death arm)
     }
     out
 }
@@ -782,7 +782,8 @@ pub(crate) fn add_strike_damage(
 /// (`MessageBuffer.cs:1720-1728`). The client gate `netMode == 1` is the
 /// caller's, like [`add_strike_damage`]; `current` is the stable id
 /// [`push_pending_damage`] returned (C#'s `_currentStrikePendingDamage`).
-#[allow(dead_code)] // ponytail: caller wiring (client-strike plumbing) lands separately; drop once called.
+/// `netglue.rs::send_npc_strike` calls it right after the push when the local
+/// strike resolved a `checkDead` phase arm (371/396/397/398/517/422/507/493).
 pub(crate) fn set_strike_phase_change(
     queue: &mut [PendingDamage],
     current: Option<u64>,

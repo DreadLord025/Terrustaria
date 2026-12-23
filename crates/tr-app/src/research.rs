@@ -52,6 +52,38 @@ fn remap_research_id(item_id: u16) -> u16 {
     }
 }
 
+/// The canonical persistent id of a loaded `(persistentId, count)` row
+/// (`ItemsSacrificedUnlocksTracker.Load`, `ItemsSacrificedUnlocksTracker.cs:
+/// 182-193`): `ContentSamples.ItemNetIdsByPersistentIds` (the port's `NAMES`
+/// reverse lookup) -> `CreativeResearchItemPersistentIdOverride` remap
+/// (`:184-187`) -> re-key to the credited item's persistent id
+/// (`ItemPersistentIdsByNetIds`, `:189-192`). An unknown id stays verbatim
+/// (`:194`).
+pub(crate) fn canonical_persistent_id(name: &str) -> &str {
+    let Some(id) = crate::itemdata::NAMES
+        .iter()
+        .position(|n| *n == name)
+        .map(|id| remap_research_id(id as u16) as usize)
+    else {
+        return name;
+    };
+    crate::itemdata::NAMES.get(id).copied().unwrap_or(name)
+}
+
+/// `_sacrificeCountByItemPersistentId[key] = value` (`ItemsSacrificedUnlocksTracker
+/// .cs:194`): the dictionary write is last-wins on an existing key and keeps
+/// the first-insertion slot for a new one (the ordered-list stand-in for the
+/// C# dictionary; `Save` `:160` writes each unique key once).
+pub(crate) fn upsert_research_row(rows: &mut Vec<(String, i32)>, key: &str, value: i32) {
+    for (row_key, row_value) in rows.iter_mut() {
+        if row_key == key {
+            *row_value = value;
+            return;
+        }
+    }
+    rows.push((key.to_string(), value));
+}
+
 /// `TryGetSacrificeCountCapToUnlockInfiniteItems` (`:95-102`): the item
 /// id's needed count via the ItemID const name, after the
 /// `CreativeResearchItemPersistentIdOverride` remap (`:79-82`).
@@ -437,7 +469,7 @@ pub fn research_tooltip_rows(
 /// `fired` through `notify_progression_net(45)`.
 ///
 /// Wiring (W4-f30): the C# calls this from `Player.UpdateArmorSets`' per-tick
-/// tail (`Player.cs:25703`) and `Player.Hooks.EnterWorld` (`:325`, forced).
+/// tail (`Player.cs:25703`) and `Player.Hooks.EnterWorld` (`:321`, forced).
 /// Both call sites are wired — the per-tick check rides `world_sim/player.rs`'s
 /// armor tail, the forced check rides `App::enter_loaded_world`. The tracker
 /// is `App.research` (the `LastEditId` latch is `App.last_research_version`).
@@ -811,7 +843,7 @@ mod tests {
         assert!(fired, "the whole catalogue is past half");
     }
 
-    /// W4-f30 — the EnterWorld forced check (`Player.cs:325` →
+    /// W4-f30 — the EnterWorld forced check (`Player.cs:321` →
     /// `CheckResearchAchievement(forced: true)`): a world whose tracker is
     /// already past half fires 45 on entry; an empty tracker does not. The
     /// `enter_loaded_world` call site reads `App.research`. WRITTEN NOT RUN.

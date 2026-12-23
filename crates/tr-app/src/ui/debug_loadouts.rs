@@ -140,9 +140,14 @@ pub fn icon_groups() -> [(f32, f32, f32); 4] {
 pub fn preview_groups(loadout: &ScenarioTestLoadout) -> [Vec<ItemSlot>; 4] {
     let mut inventory = vec![None; 59];
     let mut armor = vec![None; 20];
-    crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_inventory, 0);
-    crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_ammo, 0);
-    crate::loadout::apply_items_sparse(&mut armor, &loadout.items_armor, 0);
+    // `loadout.Apply` calls `Item.Prefix` (`ScenarioTestLoadout.cs:193`) whose
+    // invalid-prefix reroll draws from `Main.rand`; the port rebuilds this
+    // preview every frame, so a local stream keeps the icon pass deterministic
+    // (a rerolled prefix never changes the icon, `UIItemIcon.cs:16-25`).
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_inventory, 0, &mut rng);
+    crate::loadout::apply_items_sparse(&mut inventory, &loadout.items_ammo, 0, &mut rng);
+    crate::loadout::apply_items_sparse(&mut armor, &loadout.items_armor, 0, &mut rng);
     let group = |slots: &[Option<ItemSlot>], range: std::ops::Range<usize>| -> Vec<ItemSlot> {
         range.filter_map(|i| slots.get(i).copied().flatten()).collect()
     };

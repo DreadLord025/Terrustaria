@@ -585,12 +585,6 @@ pub fn replace_tile_write(
     })
 }
 
-/// `WorldGen.ReplaceTile_EliminateNaturalExtras`
-/// (`WorldGen.cs:62649-62662`): the vine-adjacent cells above/below die
-/// when the replacement lands (the `ReplaceTileBreakUp`/`BreakDown` sets +
-/// the stalactite/stalagmite 165 frame rows). The kills are plain
-/// `KillTile(x, y┬▒1)` тАФ the full cascade + sounds + drops, app-resolved
-/// through `Replaced::extras_kills`.
 /// `ReplaceTile_EliminateNaturalExtras`' per-side gate
 /// (`WorldGen.cs:63263`/`:63267`): `dy` is -1 (the cell above) or 1 (the
 /// cell below). True when `(x, y + dy)` is an active natural-extra tile the
@@ -635,6 +629,12 @@ pub fn eliminate_natural_extra(
     kill_tile(world, x, y + dy, false, rng).map(|k| (x, y + dy, k))
 }
 
+/// `WorldGen.ReplaceTile_EliminateNaturalExtras`
+/// (`WorldGen.cs:62649-62662`): the vine-adjacent cells above/below die
+/// when the replacement lands (the `ReplaceTileBreakUp`/`BreakDown` sets +
+/// the stalactite/stalagmite 165 frame rows). The kills are plain
+/// `KillTile(x, y┬▒1)` тАФ the full cascade + sounds + drops, app-resolved
+/// through `Replaced::extras_kills`.
 fn eliminate_natural_extras_kills(
     world: &mut World,
     x: i32,

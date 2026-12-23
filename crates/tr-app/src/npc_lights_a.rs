@@ -769,6 +769,11 @@ pub(crate) fn npc_light_a(n: &Npc, world: &World, player_dead: bool) -> Option<(
     // WITHOUT `netOffset` except the BurningSphere's dust-loop else arm
     // (the `:21614` bracket), which adds it explicitly.
     let pos = Vec2::new(n.x, n.y);
+    // The pre-integration stamp (`oldPosition = position` before
+    // `position += velocity`, `NPC.cs:91735-91737`): the aiStyle-57/58
+    // head lights below (325/327) are evaluated inside `AI()`, so their
+    // `Bottom`/`Center` is this position, not the post-move `pos`.
+    let pre = Vec2::new(n.old_x, n.old_y);
     match n.kind {
         // Site 4 — `:21665`, the aiStyle-9 else arm (offset position).
         // C# evaluates this AddLight inside `AI()` BEFORE UpdateNPC's
@@ -785,10 +790,13 @@ pub(crate) fn npc_light_a(n: &Npc, world: &World, player_dead: bool) -> Option<(
         // `hp = 0` (the feed's dead skip).
         NpcKind::Hungry => Some(hungry_light(pos, w, h)),
         // Sites 16/17 — `:33073`/`:33077`, the aiStyle-57 head lights.
+        // c10250: the 325 light reads the pre-integration `pre` (the
+        // `integrate_no_tile_collide` tail stamps `old_x`/`old_y`).
         NpcKind::Everscream => Some(moon_boss_bottom_light(344, pos, w, h)),
-        NpcKind::MourningWood => Some(moon_boss_bottom_light(325, pos, w, h)),
-        // Site 18 — `:33377`, the aiStyle-58 head light.
-        NpcKind::Pumpking => Some(pumpking_light(pos, w, h)),
+        NpcKind::MourningWood => Some(moon_boss_bottom_light(325, pre, w, h)),
+        // Site 18 — `:33377`, the aiStyle-58 head light (pre-integration
+        // `Center`, c10250).
+        NpcKind::Pumpking => Some(pumpking_light(pre, w, h)),
         // Site 19 — `:34046`, the aiStyle-61 centre light (tile probe).
         NpcKind::SantaNK1 => santa_nk1_light(pos, w, h, world),
         // Site 29 — `:35834`, the aiStyle-74 state-3 implosion light.

@@ -6,10 +6,10 @@
 //! ## Census
 //!
 //! The family has exactly ONE vanilla member: the SandElemental 541
-//! (`NPCID.SandElemental`, `ID/NPCID.cs:11759`; `SetDefaults` row
-//! `NPC.cs:15898-15911`). The census of `this.aiStyle = 102;` across the
-//! decompiled tree returns four hits: `NPC.cs:15902` (the `type == 541`
-//! branch) and `Projectile.cs:6146`/`:6234`/`:6243` (the projectile-space
+//! (`NPCID.SandElemental`, `ID/NPCID.cs:12153`; `SetDefaults` row
+//! `NPC.cs:15938-15951`). The census of `this.aiStyle = 102;` across the
+//! decompiled tree returns four hits: `NPC.cs:15942` (the `type == 541`
+//! branch) and `Projectile.cs:6186`/`:6274`/`:6283` (the projectile-space
 //! 539/573/574 rows — a different machine, out of NPC scope). The port's
 //! roster DOES carry the kind — `NpcKind::SandElemental` (`npc.rs`), with
 //! `npc/data.rs:6919` mapping it to the `102` axis and
@@ -24,22 +24,22 @@
 //! ## The machine
 //!
 //! The arm is the generic aiStyle-26-style hover-walker skeleton with a
-//! 541-only head (`:40168-40319`). The locals (`:40149-40167`): the
-//! forward probe depth 4 (`num1378`), ceiling probe height 3
-//! (`num1379`), foot probe depth 0 (`num1380` — 3 for 541), gravity 0.2
-//! (`num1381` — 0.1 for 541) capped 2 (`num1382`), lift -0.2 (`num1383` —
-//! -0.1 for 541) capped -4 (`num1384`), X top speed 2 (`num1385`), X
-//! accel 0.1 (`num1386`), Y top speed 1 (`num1387`), Y accel 0.04
-//! (`num1388`), the charge damp 0.96 (`num1389`). `flag111` is born
-//! false and never set — the `if (!flag111)` stuck block ALWAYS runs.
-//! `flag114` (the ceiling probe) is FALSE for 541 — the elemental never
-//! ceiling-jumps; only the stuck-counter path sets `flag110`.
+//! 541-only head (`:40609-40761`). The locals (`:40590-40608`): the
+//! forward probe depth 4 (`num1459`), ceiling probe height 3
+//! (`num1460`), foot probe depth 0 (`num1461` — 3 for 541), gravity 0.2
+//! (`num1462` — 0.1 for 541) capped 2 (`num1463`), lift -0.2 (`num1464` —
+//! -0.1 for 541) capped -4 (`num1465`), X top speed 2 (`num1466`), X
+//! accel 0.1 (`num1467`), Y top speed 1 (`num1468`), Y accel 0.04
+//! (`num1469`), the charge damp 0.96 (`num1470`). `flag113` is born
+//! false and never set — the `if (!flag113)` stuck block ALWAYS runs.
+//! `flag116` (the ceiling probe) is FALSE for 541 — the elemental never
+//! ceiling-jumps; only the stuck-counter path sets `flag112`.
 //!
 //! The 541 head: `rotation = vx * 0.04`, `spriteDirection =
 //! sign(direction)`; the life ratio `life / lifeMax` ramps the X speed
 //! `2 + (1-r)*2` and accel `0.1 + (1-r)*0.02`, and below half life
 //! `knockBackResist = 0` (the port's `kb_resist_override` seam, the
-//! style39 precedent). The sand skirt (`:40183-40205`): position +=
+//! style39 precedent). The sand skirt (`:40624-40646`): position +=
 //! netOffset around TWO `Next(2) != 0` dust gates — type 268 at Bottom,
 //! position `Lerp(BottomLeft+(0,-12), BottomRight, NextFloat ×2) +
 //! (-spriteDirection*10, -4)`; iteration 1 OVERWRITES the position with
@@ -48,45 +48,45 @@
 //! (the XNA truncating byte multiply), scale 0.8, `velocity.Y += -0.3 +
 //! Max(vy*2, 0)`, `velocity.X += spriteDirection * 0.2`.
 //!
-//! The charge cycle (`:40206-40318`): `localAI[2] = 0`; a negative
+//! The charge cycle (`:40647-40760`): `localAI[2] = 0`; a negative
 //! `ai[0]` counts up (`Min(ai[0]+1, 0)`); a positive `ai[0]` disables
-//! retargeting (`flag116 = false`), charges (`flag115 = true`) and
+//! retargeting (`flag118 = false`), charges (`flag117 = true`) and
 //! increments — at 135 it resets to -300 (+netUpdate). At exactly 54
-//! on a non-client the sandnado placement runs (`:40223-40265`): the
+//! on a non-client the sandnado placement runs (`:40664-40707`): the
 //! target's centre lead `(vx*30, 0)`; if `Distance < 900`, up to 1000
 //! `Next(px-30, px+31)` column rolls (min 10 tiles apart, max 3 marks),
 //! each dropped by `ExpandVertically(col, py-20, 1, 51)` and gated by
 //! `CanSpawnSandstormHostile((col, bottomY-15)*16, 15, 15)` — a type-658
-//! `SandnadoHostileMark` (`Projectile.cs:7071-7081`, aiStyle 128) at
+//! `SandnadoHostileMark` (`Projectile.cs:7113-7124`, aiStyle 128) at
 //! `(col*16, row*16)`, zero velocity/damage/knockback. Out of range:
-//! `ai[0] = -200` (+netUpdate). The trail (`:40266-40309`): while
+//! `ai[0] = -200` (+netUpdate). The trail (`:40709-40751`): while
 //! `0 < ai[0] < 114` and `t = (ai[0]-54)/30` is in `[0, 0.95)`, each
 //! active 658 mark's centre rides the CatmullRom spline
 //! `(mouth+(0,1500), mouth, mark, mark+(0,1500))` (mouth = `Center +
 //! UnitX*direction*50 - UnitY*6`); 2/3/4 type-269 dusts per mark by the
 //! `Distance(value3, value4)` 5/10 thresholds, position `Lerp(v3, v4,
 //! i/count) + RandomVector2(-2, 2)`, `noLight`, `scale = 0.3 + t`. The
-//! dead locals `vector216` (`:40221`), `vector219` (`:40266`) and
-//! `num1397` (`:40286-40290`) are computed and never read — documented,
+//! dead locals `vector213` (`:40662`), `vector216` (`:40708`) and
+//! `num1478` (`:40728-40732`) are computed and never read — documented,
 //! zero effect. `ai[0] == 0` arms the charge (`ai[0] = 1`, netUpdate).
 //!
-//! The stuck block (`:40320-40375`, the aiStyle-26 skeleton): justHit
+//! The stuck block (`:40762-40817`, the aiStyle-26 skeleton): justHit
 //! zeroes `localAI[2]`; while non-negative, the ±16 px anchor window
 //! (widened to ±40 when moving against the facing) counts stuck ticks —
-//! 30 on the NARROW window flags the jump (`flag110`), 60 flips the
+//! 30 on the NARROW window flags the jump (`flag112`), 60 flips the
 //! facing + vx, rests on -180 and clears collideX; outside the window
-//! the anchor re-seeds. `flag116` gates `TargetClosest`. The cooldown
+//! the anchor re-seeds. `flag118` gates `TargetClosest`. The cooldown
 //! arm (`localAI[2] < 0`) counts up and faces the target.
 //!
-//! The movement tail (`:40376-40541`): the probe coordinates (the
+//! The movement tail (`:40818-40983`): the probe coordinates (the
 //! INTEGER `width / 2`, the `(int)Bottom.Y / 16` cast-before-divide);
-//! charging (`flag115`) damps the velocity ×0.96 and RETURNS. The
-//! forward probe (4 rows, near-ground ≤ +1), the foot probe (`num1380`
+//! charging (`flag117`) damps the velocity ×0.96 and RETURNS. The
+//! forward probe (4 rows, near-ground ≤ +1), the foot probe (`num1461`
 //! rows — 3 for 541) and the (non-541) ceiling probe set the gravity /
-//! lift / jump flags; `flag110` forces gravity. The collideX/Y bounces
+//! lift / jump flags; `flag112` forces gravity. The collideX/Y bounces
 //! (-0.4 / -0.25 with the ±1 floors), then the four accel arms. The
-//! `:40523` clamp is the C#'s own BUG, ported verbatim: the upward Y
-//! clamp writes `0f - num1385` (the X top speed), NOT `num1387`.
+//! `:40965` clamp is the C#'s own BUG, ported verbatim: the upward Y
+//! clamp writes `0f - num1466` (the X top speed), NOT `num1468`.
 //!
 //! ## RNG order (by construction)
 //!
@@ -98,21 +98,20 @@
 //! `CanSpawnSandstormHostile` are draw-free); the trail dusts (per dust:
 //! the `NewDust` internals then TWO `NextDouble`) — on the volley tick
 //! the freshly spawned marks are already in the list (`:40711` scans
-//! after `:40697`), so that tick draws their dusts too. ORDERING NOTE
-//! (a09-040, documented deviation): the port prepends the volley marks
-//! ahead of the pre-step snapshot, while C# spawns them into the first
-//! FREE `Main.projectile` slots (`:40699`) and then scans slots 0..999
-//! in slot order (`:40711-40719`) — a pre-existing 658 in a lower slot
-//! precedes the fresh marks in C#. Fixing the interleave needs the
-//! caller (`npc.rs` + `world_sim/npcs.rs`) to carry slot indices; the
-//! pure module only sees centres. `TargetClosest` is
-//! RNG-free (`NPC.cs:77652-77781`); the probes, the stuck block, the
+//! after `:40697`), so that tick draws their dusts too. ORDERING: the
+//! caller passes the pre-existing 658s WITH their `Main.projectile` slot
+//! indices (`env.mark_slots`) and the first FREE slots the volley's marks
+//! take (`env.free_slots` — `:40699` `Projectile.GetNextSlot`), and the
+//! merge sorts pre-existing + fresh marks by slot, so an existing 658 in
+//! a slot lower than the first free slot precedes the fresh marks exactly
+//! as the C# post-spawn 0..999 scan (`:40711-40719`) does. `TargetClosest` is
+//! RNG-free (`NPC.cs:78605-78737`); the probes, the stuck block, the
 //! bounces and the accel arms draw NOTHING.
 //!
 //! ## FindFrame case 541
 //!
-//! `NPC.cs:69734-69772` over `Main.npcFrameCount[541] = 13`
-//! (`Main.cs:67138`, the 540-549 row): a positive `ai[0]` picks the row
+//! `NPC.cs:70649-70687` over `Main.npcFrameCount[541] = 13`
+//! (`Main.cs:2103`, the 540-549 row): a positive `ai[0]` picks the row
 //! directly (the charge strip 5-8 cycling `n/8 % 4`, the 9 hold, the
 //! 10-12 release `(n-114)/7`); otherwise the counter accumulates
 //! `velocity.Length()*0.1 + 1` and advances the 4-row walk at 8. The live
@@ -133,7 +132,7 @@ use tr_core::stray::expand_vertically;
 use tr_core::tiledata::TILE_SOLID;
 use tr_core::{UnifiedRandom, World};
 
-/// The type-541 `SetDefaults` row (`NPC.cs:15898-15911`), verbatim.
+/// The type-541 `SetDefaults` row (`NPC.cs:15938-15951`), verbatim.
 pub struct SandElementalDefaults {
     pub width: i32,
     pub height: i32,
@@ -141,17 +140,17 @@ pub struct SandElementalDefaults {
     pub damage: i32,
     pub defense: i32,
     pub life_max: i32,
-    /// `(SoundType, Style)` — `SoundID.NPCHit23` (`SoundID.cs:1279`).
+    /// `(SoundType, Style)` — `SoundID.NPCHit23` (`SoundID.cs:206`).
     pub hit_sound: (i32, i32),
-    /// `(SoundType, Style)` — `SoundID.NPCDeath39` (`SoundID.cs:1353`).
+    /// `(SoundType, Style)` — `SoundID.NPCDeath39` (`SoundID.cs:354`).
     pub death_sound: (i32, i32),
     pub knock_back_resist: f32,
-    /// `Item.buyPrice(0, 1, 50)` = 15000 copper (`Item.cs:49417-49420`).
+    /// `Item.buyPrice(0, 1, 50)` = 15000 copper (`Item.cs:41608-41611`).
     pub value: i32,
     pub rarity: i32,
 }
 
-/// `NPC.cs:15898-15911` — `else if (this.type == 541)`.
+/// `NPC.cs:15938-15951` — `else if (this.type == 541)`.
 pub const SAND_ELEMENTAL: SandElementalDefaults = SandElementalDefaults {
     width: 30,
     height: 76,
@@ -166,7 +165,7 @@ pub const SAND_ELEMENTAL: SandElementalDefaults = SandElementalDefaults {
     rarity: 2,
 };
 
-/// `Main.npcFrameCount[541]` = 13 (`Main.cs:67138`, the 540-549 row:
+/// `Main.npcFrameCount[541]` = 13 (`Main.cs:2103`, the 540-549 row:
 /// `7, 13, 4, …` — index 541 is the second entry).
 pub const SAND_ELEMENTAL_FRAME_COUNT: u32 = 13;
 
@@ -1206,12 +1205,12 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "4 dusts × 2 marks × 2 draws");
     }
 
-    /// `:40435-40453` + `:40510-40524` — the :40523 clamp BUG: the
-    /// upward Y clamp writes -num1385 (the X speed), not -num1387.
+    /// `:40877-40895` + `:40952-40966` — the :40965 clamp BUG: the
+    /// upward Y clamp writes -num1466 (the X speed), not -num1468.
     /// Ground under the feet (flag113), vy = -0.88, directionY = -1:
     /// lift → -0.98, accel → -1.02 < -1 → clamp to -2 (full life). The
     /// EMPTY slice exercises the inactive-dummy `TargetClosest` fallback
-    /// (`NPC.cs:40367`); the dummy's centre still picks directionY = -1.
+    /// (`NPC.cs:40809`); the dummy's centre still picks directionY = -1.
     #[test]
     fn w4_d33_s102_the_40523_clamp_uses_the_x_speed() {
         let mut w = air();
@@ -1258,7 +1257,7 @@ mod tests {
         assert_eq!(n.vy, -3.0, "the life-ramped X speed rides the bug");
     }
 
-    /// `NPC.cs:69734-69772` — the FindFrame rows: the charge strip, the
+    /// `NPC.cs:70649-70687` — the FindFrame rows: the charge strip, the
     /// release ladder, the ≥135 row-ONE fallback, and the idle 4-row
     /// wrap over the live `npc_findframe_extra10` accumulator.
     #[test]

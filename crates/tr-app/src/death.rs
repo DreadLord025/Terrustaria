@@ -1245,6 +1245,7 @@ fn death_pipeline(
                     &mut app.dust,
                     &ctx,
                     &app.world,
+                    app.disco,
                 );
             }
         }

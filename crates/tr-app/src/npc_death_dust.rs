@@ -733,7 +733,8 @@ pub(crate) fn lane_covers(ty: u16) -> bool {
             | 576 | 577 | 564 | 565 | 572..=575 | 570 | 571 | 568 | 569 | 550 | 441
             | 588 | 589 | 633 | 368 | 353 | 354 | 369 | 376 | 662 | 663 | 676 | 342
             | 338..=340 | 343 | 348 | 349 | 350 | 351 | 489 | 490 | 305..=314
-            | 352 | 327 | 325 | 326 | 330 | 329 | 315 | 250 | 261 | 288
+            | 352 | 327 | 325 | 326 | 330 | 316 | 329 | 315 | 250 | 261 | 288
+            | 277..=280 | 289
             | 344 | 262..=264 | 265 | 266 | 267 | 370 | 372 | 373
             | 439 | 381 | 382 | 390 | 383 | 384 | 385 | 386 | 387 | 389
             | 391 | 392..=395 | 399 | 520 | 341 | 471 | 533
@@ -943,16 +944,45 @@ pub(crate) fn death_dust_draws(fx: &mut DeathFx) {
                 fx.d_full(fx.pos, fx.w, fx.h, 191, 2.0 * hd, -2.0, 0, Color::default(), 1.1);
             }
         }
-        // `NPC.cs:90170-90188` — Poltergeist (330; the 316 Pirate
-        // ghost shares the arm, no port kind): 50×192 at `(2×hd, -2)`,
-        // alpha 100, Color(100,100,100,100), post-spawn noGravity.
-        330 => {
+        // `NPC.cs:90170-90188` — Poltergeist 330 / Ghost 316 (the shared
+        // arm): 50×192 at `(2×hd, -2)`, alpha 100,
+        // Color(100,100,100,100), post-spawn noGravity.
+        316 | 330 => {
             for _ in 0..50 {
                 let i = fx.d_full(
                     fx.pos, fx.w, fx.h, 192, 2.0 * hd, -2.0, 100,
                     Color::new(100, 100, 100, 100), 1.0,
                 );
                 fx.dust.slot_mut(i).no_gravity = true;
+            }
+        }
+        // `NPC.cs:89875-89895` — Ragged Caster family (277-280): 75×174
+        // at `(1.5×hd, -0.5)`, then velocity ×2, scale = 1.4, noGravity.
+        277..=280 => {
+            for _ in 0..75 {
+                let i = fx.d_full(
+                    fx.pos, fx.w, fx.h, 174, 1.5 * hd, -0.5, 0,
+                    Color::default(), 1.0,
+                );
+                let d = fx.dust.slot_mut(i);
+                d.velocity *= 2.0;
+                d.scale = 1.4;
+                d.no_gravity = true;
+            }
+        }
+        // `NPC.cs:90351-90375` — Giant Cursed Skull (289): 50×181 at
+        // `(-velocity × 0.2)`, alpha 100, scale 1.8, then noLight +
+        // noGravity + velocity ×1.3.
+        289 => {
+            let (sx, sy) = (-fx.vel.x * 0.2, -fx.vel.y * 0.2);
+            for _ in 0..50 {
+                let i = fx.d_full(
+                    fx.pos, fx.w, fx.h, 181, sx, sy, 100, Color::default(), 1.8,
+                );
+                let d = fx.dust.slot_mut(i);
+                d.no_light = true;
+                d.no_gravity = true;
+                d.velocity *= 1.3;
             }
         }
         // `NPC.cs:87745-87751` — Hellhound: 50×5; three constant gores.

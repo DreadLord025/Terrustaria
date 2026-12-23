@@ -7,12 +7,12 @@
 //! `WorldGenerator.cs:497`):
 //!
 //! ```text
-//! OceanSand (WorldGen.cs:11580)  — wedge sand over both beach bands
+//! OceanSand (WorldGen.cs:11614)  — wedge sand over both beach bands
 //!   └── writes Main.tile[j,k].type = 53 only (no walls, no water)
-//! BeachesAndOceanCleanup (:14888) — the ocean carve, anchors GenVars.shellStart*
-//!   └── WorldGen.TuneOceanDepth (:26960)  — the per-column seafloor curve
-//! GravitatingSandCleanup (:15138) — fills the air gaps the carve leaves
-//!   └── WorldGen.SolidOrSlopedTile (:69985), Tile.ResetToType (Tile.cs:249)
+//! BeachesAndOceanCleanup (:14958) — the ocean carve, anchors GenVars.shellStart*
+//!   └── WorldGen.TuneOceanDepth (:27235)  — the per-column seafloor curve
+//! GravitatingSandCleanup (:15209) — fills the air gaps the carve leaves
+//!   └── WorldGen.SolidOrSlopedTile (:70745), Tile.ResetToType (Tile.cs:249)
 //! ```
 //!
 //! The beach anchors (`leftBeachEnd`/`rightBeachStart`) come from the `Beaches`
@@ -99,7 +99,7 @@ pub(crate) fn clear_place_tile_target(world: &mut World, x: i32, y: i32) {
 }
 
 /// `WorldGen.SolidOrSlopedTile(Tile, includePlatforms: false)`
-/// (`WorldGen.cs:69985-70009`): active, `tileSolid`, not `tileSolidTop` and
+/// (`WorldGen.cs:70745-70784`): active, `tileSolid`, not `tileSolidTop` and
 /// not wired-inactive (`!tile.inActive()`).
 #[inline]
 fn solid_or_sloped(t: &Tile) -> bool {
@@ -110,7 +110,7 @@ fn solid_or_sloped(t: &Tile) -> bool {
         && !t.inactive()
 }
 
-/// `Ocean Sand` (`WorldGen.cs:11580-11687`). The per-iteration `num` draw and
+/// `Ocean Sand` (`WorldGen.cs:11614-11721`). The per-iteration `num` draw and
 /// the `i == 1` full-draw `continue` are RNG-burn quirks of the original —
 /// ported verbatim: the middle iteration draws `num`, `num2`, the extra
 /// `next(20,40) * num3`, the two `Next(3)` doubles and `continue`s.
@@ -220,7 +220,7 @@ pub(crate) fn ocean_sand(
     }
 }
 
-/// `WorldGen.TuneOceanDepth` (`WorldGen.cs:26960-27093`): the per-column
+/// `WorldGen.TuneOceanDepth` (`WorldGen.cs:27235-27369`): the per-column
 /// seafloor depth increment — one `genRand.Next(10, 20)` draw, scaled by the
 /// column-count factor table. The garden-variety curve falls 0.2 → 0.001
 /// then rises to 0.1; the `floridaStyle` curve is the mirror (0.001 → 0.6).
@@ -420,7 +420,7 @@ fn carve_column(
     let _ = max_y;
 }
 
-/// `Beaches` / `BeachesAndOceanCleanup` (`WorldGen.cs:14888-15047`): the
+/// `Beaches` / `BeachesAndOceanCleanup` (`WorldGen.cs:14958-15208`): the
 /// ocean carve on both sides. The `floridaStyle`/`floridaStyle2` flags come
 /// from the shared `Next(4)`/`Next(2)` opener; the forced 275 water start
 /// follows the DRAWN dungeon side — the left ocean is forced when the
@@ -539,7 +539,7 @@ pub(crate) fn gravitating_sand(world: &mut World, world_surface: f64) {
 
 // --- Create Ocean Caves (the faithful walker) ---------------------------------
 
-/// `WorldGen.beachDistance` (`WorldGen.cs:86914`, decl `:4154`) — the
+/// `WorldGen.beachDistance` (`WorldGen.cs:4058`) — the
 /// dungeon-side ocean caves only run in the outer band. Shared with the
 /// Water Chests scatter's trySlope beach test (W4-c33).
 pub(crate) const BEACH_DISTANCE: i32 = 380;
@@ -866,7 +866,7 @@ pub(crate) fn ocean_cave(
     gv.num_ocean_cave_treasure += 1;
 }
 
-/// `Create Ocean Caves` (`WorldGen.cs:15167-15194`): the wrapper — the
+/// `Create Ocean Caves` (`WorldGen.cs:15239-15266`): the wrapper — the
 /// per-side dungeon-side gate, the `Next(maxValue)` roll, the anchor scan and
 /// the walker. The gate is `(i != 0 || dungeonSide < Right) &&
 /// (i != 1 || dungeonSide > Left)` (`:15250`): the LEFT ocean runs only when
@@ -888,7 +888,7 @@ pub(crate) fn ocean_caves(
         if !side_ok {
             continue;
         }
-        // `WorldGen.cs:15171-15178`: `maxValue = 3` (2 on remix); the gate is
+        // `WorldGen.cs:15243-15250`: `maxValue = 3` (2 on remix); the gate is
         // `Next(maxValue)==0 || drunk || tenthAnniversary`.
         let max_value = if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
             2
@@ -903,13 +903,13 @@ pub(crate) fn ocean_caves(
         if !(roll || drunk || tenth) {
             continue;
         }
-        // `WorldGen.cs:15181-15185`: the `Next(55,95)` is drawn FIRST (even on
+        // `WorldGen.cs:15253-15257`: the `Next(55,95)` is drawn FIRST (even on
         // the right side, where the second draw overwrites it).
         let mut num = rng.range(55, 95);
         if i == 1 {
             num = rng.range(world.width - 95, world.width - 55);
         }
-        // The anchor scan (`:15186-15189`): the first active tile down.
+        // The anchor scan (`:15258-15261`): the first active tile down.
         let mut j = 0;
         while j < world.height - 4 && !world.tile(num, j).is_some_and(|t| t.active()) {
             j += 1;
@@ -2228,7 +2228,7 @@ const TILE_BEACH_PILES: u16 = 324;
 const TILE_SEA_OATS: u16 = 529;
 const TILE_OASIS_PLANTS: u16 = 530;
 const TILE_PALM: u16 = 323;
-/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:86914`) — the zone margins
+/// `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`) - the zone margins
 /// and the sea-oat/oasis excision band.
 pub(crate) const ZONE_MARGIN: i32 = 380;
 /// The sand family the palm ground test accepts (`WorldGen.cs:27148`).
@@ -2290,7 +2290,7 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         && !t.half_brick()
 }
 
-/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70134-70148`): active, solid,
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`): active, solid,
 /// no slope, no half brick (no solidTop arm).
 #[inline]
 fn solid_tile_2(t: &Tile) -> bool {

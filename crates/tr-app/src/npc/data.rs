@@ -5197,43 +5197,20 @@ impl NpcKind {
             // W4-g5 — the two casters' `DeathSound` rows: `SoundID.NPCDeath2`
             // (`NPC.cs:11163`/`:17730`).
             NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => "NPC_Killed_2",
-            // W4-g8 lane 1 batch 1 — the `DeathSound` rows: 61 NPCDeath31
-            // (`NPC.cs:9564`), 63/64 NPCDeath28 (`:9592`/`:9606`), 69
-            // NPCDeath34 (`:9675`), 70 NPCDeath1 (`:9690`), 75 NPCDeath7
-            // (`:9783`), 82 NPCDeath52 (`:9863`), 83/84/85 NPCDeath6
-            // (`:9888`/`:9901`/`:9914`).
-            NpcKind::Vulture => "NPC_Killed_31",
-            NpcKind::BlueJellyfish | NpcKind::PinkJellyfish => "NPC_Killed_28",
+            NpcKind::PinkJellyfish => "NPC_Killed_28",
             NpcKind::Antlion => "NPC_Killed_34",
             NpcKind::SpikeBall => "NPC_Killed_1",
-            NpcKind::CursedHammer | NpcKind::EnchantedSword | NpcKind::Mimic => "NPC_Killed_6",
             // W4-g8 lane 1 batch 2 — the `DeathSound` rows: 103 NPCDeath28
             // (`NPC.cs:10226`), 122/174/195 NPCDeath1 (`:10490`/`:11204`/
             // `:11501`), 164/165 NPCDeath32 (`:11068`/`:11083`), 169
             // NPCDeath7 (`:11124`), 177 NPCDeath25 (`:11248`), 179
             // NPCDeath6 (`:11275`), 182/196 NPCDeath2 (`:11327`/`:11515`).
-            NpcKind::Gastropod | NpcKind::Herpling | NpcKind::LostGirl => "NPC_Killed_1",
+            NpcKind::Herpling | NpcKind::LostGirl => "NPC_Killed_1",
             NpcKind::WallCreeper | NpcKind::WallCreeperWall => "NPC_Killed_32",
             NpcKind::IceElemental => "NPC_Killed_7",
             NpcKind::Derpling => "NPC_Killed_25",
             NpcKind::CrimsonAxe => "NPC_Killed_6",
             NpcKind::FloatyGross | NpcKind::Nymph => "NPC_Killed_2",
-            // W4-g8 lane 1 batch 3 — the `DeathSound` rows: 34 NPCDeath2
-            // (`NPC.cs:9159`), 62 NPCDeath24 (`:9578`), 93/150/151/152
-            // NPCDeath4 (`:10058`/`:10896`/`:10911`/`:10927`), 121
-            // NPCDeath1 (no row, the head default), 137/158 NPCDeath6
-            // (`:10745`/`:15477`), 226 NPCDeath26 (`:11922`).
-            NpcKind::CursedSkull => "NPC_Killed_2",
-            NpcKind::Demon => "NPC_Killed_24",
-            NpcKind::GiantBat | NpcKind::IceBat | NpcKind::Lavabat | NpcKind::GiantFlyingFox => "NPC_Killed_4",
-            NpcKind::IlluminantBat | NpcKind::VampireBat => "NPC_Killed_6",
-            // W4-g8 lane 1 batch 4 — the `DeathSound` rows: 221/48
-            // NPCDeath1 (`NPC.cs:11850`/`:9370`), 156 NPCDeath24 (`:10985`).
-            NpcKind::Squid | NpcKind::Harpy => "NPC_Killed_1",
-            NpcKind::RedDevil => "NPC_Killed_24",
-            // W4-g8 machine round 3 — the Vampire 159's NPCDeath6
-            // (`NPC.cs:15490`).
-            NpcKind::Vampire => "NPC_Killed_6",
             // The dragonflies (W4-d33): NPCDeath1 each (`NPC.cs:16730`).
             NpcKind::BlackDragonfly
             | NpcKind::BlueDragonfly
@@ -5252,26 +5229,6 @@ impl NpcKind {
             // (`NPC.cs:16716`, `SoundID.cs:1377`). d42 batch-3's row,
             // constants-copy (keep-one d37c-E3).
             NpcKind::WindyBalloon => "NPC_Killed_63",
-            // W4-f42 — the sandstorm debris + desert family's death cues:
-            // 546 NPCDeath15 (`NPC.cs:15981`), 61 NPCDeath31 (`:9564`),
-            // 69 NPCDeath34 (`:9675`), 78/79/80 NPCDeath6 (`:9808`/`:9821`/
-            // `:9834`), 630 NPCDeath6 (`:17116`), 580 NPCDeath34 (`:14863`),
-            // 581 NPCDeath35 (`:14878`).
-            NpcKind::Antlion | NpcKind::WalkingAntlion => "NPC_Killed_34",
-            NpcKind::FlyingAntlion => "NPC_Killed_35",
-            NpcKind::Mummy
-            | NpcKind::DarkMummy
-            | NpcKind::BloodMummy
-            | NpcKind::LightMummy => "NPC_Killed_6",
-            // W4-d9 wiring (d40 rows): the SetDefaults DeathSound rows —
-            // the dragon family NPCDeath60 (`NPC.cs:14426`/`:14444`/
-            // `:14463`), the 521 squidhead NPCDeath6 (`NPC.cs:15777`).
-            NpcKind::CultistDragonHead
-            | NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3
-            | NpcKind::CultistDragonBody4
-            | NpcKind::CultistDragonTail => "NPC_Killed_60",
             NpcKind::AncientCultistSquidhead => "NPC_Killed_6",
             // W4-d39: the Butterfly's `SoundID.NPCDeath1` row
             // (`NPC.cs:13540`); the scorpion pair `:13670`, the
@@ -5288,51 +5245,19 @@ impl NpcKind {
             // The luck critters (W4-e26, E8 keep-one): NPCDeath1 each
             // (`NPC.cs:13609` / `:16772`).
             NpcKind::Frog | NpcKind::LadyBug | NpcKind::GoldLadyBug => "NPC_Killed_1",
-            // W4-f18 first-20 port — the critters' `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13526`/`:13540`/`:13554`/`:13568`/`:13582`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::Worm | NpcKind::LightningBug | NpcKind::Snail => "NPC_Killed_1",
-            // W4-f18 batch 2 — the critters' `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13592`/`:13606`/`:13618`/`:13630`/`:13642`).
-            NpcKind::GlowingSnail | NpcKind::Frog | NpcKind::Duck | NpcKind::Duck2 | NpcKind::DuckWhite => "NPC_Killed_1",
-            // W4-f18 batch 3 — the critters' `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13654`/`:13666`/`:13767`/`:13782`).
-            NpcKind::DuckWhite2 | NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => "NPC_Killed_1",
-            // W4-f18 first-20 port — the critters' `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13526`/`:13540`/`:13554`/`:13568`/`:13582`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::LightningBug | NpcKind::Snail => "NPC_Killed_1",
-            // W4-f18 batch 2 — the critters' `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13592`/`:13606`/`:13618`/`:13630`/`:13642`).
-            NpcKind::GlowingSnail | NpcKind::Frog => "NPC_Killed_1",
-            // W4-f18 batch 3 — the critters' `SoundID.NPCDeath1` rows
-            // (`NPC.cs:13654`/`:13666`/`:13767`/`:13782`).
-            NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => "NPC_Killed_1",
-            // W4-f18 batch 4 — the `SoundID.NPCDeath1` rows (`NPC.cs:
-            // 13816`/`:13830`/`:13844`); the ArmedZombie 430's NPCDeath2
-            // (`:8617`).
-            NpcKind::Grasshopper | NpcKind::ChatteringTeethBomb | NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => "NPC_Killed_1",
-            NpcKind::ArmedZombie => "NPC_Killed_2",
             NpcKind::PalworldCattivaDistressed => "pal_cattiva_pain",
             NpcKind::PalworldFoxsparksDistressed => "pal_foxparks_pain",
             NpcKind::OwlMimic => "NPC_Killed_1",
             NpcKind::StatueMimic => "NPC_Killed_67",
             NpcKind::MossZombie => "NPC_Killed_2",
             NpcKind::Orca => "NPC_Killed_1",
-            NpcKind::LibrarianSkeleton => "NPC_Killed_2",
-            NpcKind::TownSlimeCopper => "NPC_Killed_6",
             NpcKind::BoundTownSlimeOld => "NPC_Killed_6",
             NpcKind::BoundTownSlimePurple => "NPC_Killed_63",
             NpcKind::BoundTownSlimeYellow => "NPC_Killed_6",
             NpcKind::Pufferfish => "NPC_Killed_1",
-            NpcKind::TownSlimeOld => "NPC_Killed_6",
-            NpcKind::TownSlimePurple => "NPC_Killed_6",
-            NpcKind::TownSlimeRainbow => "NPC_Killed_6",
-            NpcKind::TownSlimeRed => "NPC_Killed_6",
-            NpcKind::TownSlimeYellow => "NPC_Killed_6",
             NpcKind::YellowCockatiel => "NPC_Killed_1",
             NpcKind::GrayCockatiel => "NPC_Killed_1",
-            NpcKind::TownSlimeGreen => "NPC_Killed_6",
             NpcKind::Stinkbug => "NPC_Killed_1",
-            NpcKind::TownSlimeBlue => "NPC_Killed_6",
             NpcKind::ScarletMacaw => "NPC_Killed_1",
             NpcKind::BlueMacaw => "NPC_Killed_1",
             NpcKind::Toucan => "NPC_Killed_1",
@@ -5343,13 +5268,9 @@ impl NpcKind {
             NpcKind::QueenSlimeBoss => "NPC_Killed_64",
             NpcKind::QueenSlimeMinionBlue => "NPC_Killed_1",
             NpcKind::QueenSlimeMinionPink => "NPC_Killed_1",
-            NpcKind::QueenSlimeMinionPurple => "NPC_Killed_1",
             NpcKind::EmpressButterfly => "NPC_Killed_1",
             NpcKind::GemBunnyAmber => "NPC_Killed_1",
             NpcKind::HellButterfly => "NPC_Killed_1",
-            NpcKind::Lavafly => "NPC_Killed_1",
-            NpcKind::MagmaSnail => "NPC_Killed_1",
-            NpcKind::TownBunny => "NPC_Killed_6",
             NpcKind::GemBunnyTopaz => "NPC_Killed_1",
             NpcKind::GemBunnySapphire => "NPC_Killed_1",
             NpcKind::GemBunnyEmerald => "NPC_Killed_1",
@@ -5360,14 +5281,11 @@ impl NpcKind {
             NpcKind::GemSquirrelDiamond => "NPC_Killed_1",
             NpcKind::GemSquirrelAmber => "NPC_Killed_1",
             NpcKind::GemBunnyAmethyst => "NPC_Killed_1",
-            NpcKind::TownCat => "NPC_Killed_6",
-            NpcKind::TownDog => "NPC_Killed_6",
             NpcKind::GemSquirrelAmethyst => "NPC_Killed_1",
             NpcKind::GemSquirrelTopaz => "NPC_Killed_1",
             NpcKind::GemSquirrelSapphire => "NPC_Killed_1",
             NpcKind::RockGolem => "NPC_Killed_43",
             NpcKind::MaggotZombie => "NPC_Killed_2",
-            NpcKind::SporeBat => "NPC_Killed_4",
             NpcKind::SporeSkeleton => "NPC_Killed_2",
             NpcKind::HallowBoss => "NPC_Killed_65",
             // W4-d36 census batch 0: 141/148/149 NPCDeath1 (`NPC.cs:10785`/
@@ -5375,8 +5293,6 @@ impl NpcKind {
             NpcKind::ToxicSludge
             | NpcKind::Penguin
             | NpcKind::PenguinBlack
-            // W4-d36 E4: the Wolf's NPCDeath1 (`NPC.cs:10970`).
-            | NpcKind::Wolf
             // W4-d36 E4 batch 3: the Corrupt Penguin's NPCDeath1
             // (`NPC.cs:11110`).
             | NpcKind::CorruptPenguin
@@ -5423,22 +5339,6 @@ impl NpcKind {
             NpcKind::Crimera
             | NpcKind::MossHornet
             | NpcKind::Moth => "NPC_Killed_1",
-            // W4-g5 — the two casters' `DeathSound` rows: `SoundID.NPCDeath2`
-            // (`NPC.cs:11163`/`:17730`).
-            NpcKind::RuneWizard | NpcKind::LibrarianSkeleton => "NPC_Killed_2",
-            | NpcKind::CultistDragonTail => "NPC_Killed_60",
-            // W4-f42 — the sandstorm debris + desert family's death cues:
-            // 546 NPCDeath15 (`NPC.cs:15981`), 61 NPCDeath31 (`:9564`),
-            // 69 NPCDeath34 (`:9675`), 78/79/80 NPCDeath6 (`:9808`/`:9821`/
-            // `:9834`), 630 NPCDeath6 (`:17116`), 580 NPCDeath34 (`:14863`),
-            // 581 NPCDeath35 (`:14878`).
-            NpcKind::Tumbleweed => "NPC_Killed_15",
-            NpcKind::Vulture => "NPC_Killed_31",
-            NpcKind::Antlion | NpcKind::WalkingAntlion => "NPC_Killed_34",
-            NpcKind::Mummy
-            | NpcKind::DarkMummy
-            | NpcKind::BloodMummy
-            | NpcKind::LightMummy => "NPC_Killed_6",
             // W7-lane05 — the Sand Elemental's NPCDeath39
             // (`NPC.cs:15907`) and the four Sand Sharks' NPCDeath1
             // (`:15922`/`:15937`/`:15952`/`:15967`) had no arm.
@@ -7824,11 +7724,11 @@ impl NpcKind {
             NpcKind::Hornet => (34.0, 32.0),
             NpcKind::MeteorHead => (22.0, 22.0),
             // The volley bees: `SetDefaults` case 210 is 12x12
-            // (`NPC.cs:11698-11699`), case 211 is 8x8 (`:11711-11712`).
+            // (`NPC.cs:11736-11739`), case 211 is 8x8 (`:11749-11752`).
             NpcKind::Bee => (12.0, 12.0),
             NpcKind::BeeSmall => (8.0, 8.0),
             // The casters: `SetDefaults` case 29 is 18x38, the cases
-            // 45/32/24 18x40 (`NPC.cs:8951`/`:9322`/`:9121`/`:9078`).
+            // 45/32/24 18x40 (`NPC.cs:15728-15729`/`:9364-9365`/`:9163-9164`/`:9121-9122`).
             // The Goblin Sorcerer 29: 18x38 (`NPC.cs`'s case 29). The other
             // five goblins are the per-type scaled rows near the top of
             // `size()` (the old grouped duplicate here was dead).
@@ -7836,28 +7736,28 @@ impl NpcKind {
             NpcKind::Tim => (18.0, 40.0),
             NpcKind::DarkCaster => (18.0, 40.0),
             NpcKind::FireImp => (18.0, 40.0),
-            // `NPCID.DesertDjinn` (533) — 28x62 (`NPC.cs:14976-14977`).
+            // `NPCID.DesertDjinn` (533) — 28x62 (`NPC.cs:15014-15017`).
             NpcKind::DesertDjinn => (28.0, 62.0),
             // The spheres: the cases 30/25/33 are 16x16.
             NpcKind::ChaosBall => (16.0, 16.0),
             NpcKind::BurningSphere => (16.0, 16.0),
             NpcKind::WaterSphere => (16.0, 16.0),
-            // The swimmers: `SetDefaults` cases 55/58/65 (`NPC.cs:9460`/
-            // `:9502`/`:9610`).
+            // The swimmers: `SetDefaults` cases 55/58/65 (`NPC.cs:9503-9504`/
+            // `:9546-9547`/`:9653-9654`).
             NpcKind::Goldfish => (20.0, 18.0),
             NpcKind::Piranha => (18.0, 20.0),
             NpcKind::Shark => (100.0, 24.0),
             // W4-c4 (the style-16 swimmers): 57/241/465 18x20
-            // (`NPC.cs:9492-9493`/`:12109-12110`/`:14486-14487`), 157
-            // 74x20 (`:10993-10994`), 592/607/615 20x18 (`:16682-16683`/
-            // `:16798-16799`/`:16895-16896`), 688 32x16 (`:17656-17657`),
-            // 692 120x34 (`:17712-17713`).
+            // (`NPC.cs:9532-9533`/`:12149-12150`/`:14526-14527`), 157
+            // 74x20 (`:11033-11034`), 592/607/615 20x18 (`:16722-16723`/
+            // `:16840-16841`/`:16938-16939`), 688 32x16 (`:17700-17701`),
+            // 692 120x34 (`:17756-17757`).
             // E8 merge drops: CorruptGoldfish/BloodFeeder (d34/d37 rows
             // above), Pufferfish/Orca (d43 lands later).
             NpcKind::CrimsonGoldfish => (18.0, 20.0),
             NpcKind::Arapaima => (74.0, 20.0),
             NpcKind::GoldGoldfish | NpcKind::Pupfish | NpcKind::Dolphin => (20.0, 18.0),
-            // W4-e21 — the bunny pair: 18x20 (`NPC.cs:9338-9339`).
+            // W4-e21 — the bunny pair: 18x20 (`NPC.cs:9378-9379`).
             NpcKind::Bunny | NpcKind::PartyBunny => (18.0, 20.0),
             // The worms: the Devourer 22x22 (`:8763`), the Giant Worm 14x14
             // (`:8850`), the Eater of Worlds 38x38 (`:8903`).
@@ -7868,9 +7768,9 @@ impl NpcKind {
             NpcKind::EaterOfWorldsHead
             | NpcKind::EaterOfWorldsBody
             | NpcKind::EaterOfWorldsTail => (38.0, 38.0),
-            // The wyvern family: every kind 32x32 (`NPC.cs:9943-9944`/
-            // `:9960-9961`/`:9978-9979`/`:9996-9997`/`:10014-10015`/
-            // `:10032-10033`).
+            // The wyvern family: every kind 32x32 (`NPC.cs:9983-9984`/
+            // `:10000-10001`/`:10018-10019`/`:10036-10037`/`:10054-10055`/
+            // `:10072-10073`).
             NpcKind::WyvernHead
             | NpcKind::WyvernLegs
             | NpcKind::WyvernBody
@@ -7879,13 +7779,13 @@ impl NpcKind {
             | NpcKind::WyvernTail => (32.0, 32.0),
             NpcKind::CaveBat => (22.0, 18.0),
             // The aiStyle-14 flyer family (W4-d23): the thirteen kinds'
-            // SetDefaults boxes — 48 24x34 (`NPC.cs:9362-9363`), 62/156
-            // 28x48 (`:9570-9571`/`:10977-10978`), 93/137 26x20
-            // (`:10050-10051`/`:10737-10738`), 121/660 40x30
-            // (`:10468-10469`/`:17340-17341`), 150/151/158 22x22
-            // (`:10888-10889`/`:10903-10904`/`:15469-15470`), 152 38x34
-            // (`:10919-10920`), 159 18x40 (`:15483-15484`), 226 34x50
-            // (`:11914-11915`), 634 22x18 (`:17164-17165`).
+            // SetDefaults boxes — 48 24x34 (`NPC.cs:9402-9403`), 62/156
+            // 28x48 (`:9610-9611`/`:11017-11018`), 93/137 26x20
+            // (`:10090-10091`/`:10777-10778`), 121/660 40x30
+            // (`:10508-10509`/`:17384-17385`), 150/151/158 22x22
+            // (`:10928-10929`/`:10943-10944`/`:15509-15510`), 152 38x34
+            // (`:10959-10960`), 159 18x40 (`:15523-15524`), 226 34x50
+            // (`:11954-11955`), 634 22x18 (`:17208-17209`).
             NpcKind::Harpy => (24.0, 34.0),
             NpcKind::Demon | NpcKind::RedDevil => (28.0, 48.0),
             NpcKind::GiantBat | NpcKind::IlluminantBat => (26.0, 20.0),
@@ -7898,17 +7798,18 @@ impl NpcKind {
             NpcKind::FlyingSnake => (34.0, 50.0),
             NpcKind::SporeBat => (22.0, 18.0),
             NpcKind::KingSlime => (122.0, 115.0),
-            // `NPC.cs:8717` (the servant 20×20); the eye 100×110 row is the earlier `NPC.cs:8705` arm.
+            // `NPC.cs:8762-8763` (the servant 20×20); the eye 100×110 row is the earlier `NPC.cs:8745-8746` arm.
             NpcKind::ServantOfCthulhu => (20.0, 20.0),
             // `NPC.cs`'s 115 (30×30) / 117-118 (14×14).
             NpcKind::Hungry => (30.0, 30.0),
-            // `NPC.cs:10407`/`:10423`/`:10439`: 14x14 (W-A2-3: the tail).
+            // `NPC.cs:10420-10421`/`:10447-10448`/`:10463-10464`: 14x14 (W-A2-3: the tail).
             NpcKind::LeechHead | NpcKind::LeechBody | NpcKind::LeechTail => (14.0, 14.0),
-            // The Pumpkin Moon family (`S1-F-13b`): the 305-314 group and
-            // the Splinterling share the C#'s 18x40 (`NPC.cs:12929-12977`
-            // /`:13129-13133`); 315 is 74x70 (`:12978`), 325 164x154
-            // (`:13115`), 327 100x100 (`:13142`), 329 46x30 (`:13175`),
-            // 330 24x44 (`:13188`).
+            // The Pumpkin Moon family (`S1-F-13b`): the 305-314 group
+            // (`NPC.cs:12971-12972`) and the Splinterling 326
+            // (`:13171-13172`) share the C#'s 18x40; 315 is 74x70
+            // (`:13020-13021`), 325 164x154 (`:13157-13158`), 327 100x100
+            // (`:13184-13185`), 329 46x30 (`:13217-13218`), 330 24x44
+            // (`:13232-13233`).
             // I4-4 — the scarecrow pairs' `scale` rows (1.0/1.05/0.9/
             // 0.95/1.1): 18x40 -> 18x40 / 18x42 / 16x36 / 17x38 / 19x44.
             NpcKind::Scarecrow1 | NpcKind::Scarecrow6 | NpcKind::Splinterling => (18.0, 40.0),
@@ -7924,10 +7825,10 @@ impl NpcKind {
             NpcKind::Hellhound => (46.0, 30.0),
             NpcKind::Poltergeist => (24.0, 44.0),
             // The Frost Moon family, slice A (`S1-F-13c`): the 338-340 group
-            // and the Gingerbread Man share the C#'s 18x40
-            // (`NPC.cs:13283-13284`/`:13329-13330`); 341 is 24x24
-            // (`:13316-13317`), 343 38x78 (`:13342-13343`), 344 172x130
-            // (`:13357-13358`).
+            // and the Gingerbread Man 342 share the C#'s 18x40
+            // (`NPC.cs:13323-13324`/`:13369-13370`); 341 is 24x24
+            // (`:13356-13357`), 343 38x78 (`:13382-13383`), 344 172x130
+            // (`:13397-13398`).
             // I4-4 — the frost elf `scale` rows (1.0/1.05/0.9).
             NpcKind::ZombieElf | NpcKind::GingerbreadMan => (18.0, 40.0),
             NpcKind::ZombieElfBeard => (18.0, 42.0),
@@ -7936,11 +7837,11 @@ impl NpcKind {
             NpcKind::Yeti => (38.0, 78.0),
             NpcKind::Everscream => (172.0, 130.0),
             // The Frost Moon family (`S1-F-13c` slice B): 345 is 130x140
-            // (`NPC.cs:13371-13372`), 346 112x140 (`:13388-13389`), 347
-            // 50x50 (`:13402-13403`), the nutcracker pair 28x76
-            // (`:13418-13419`/`:13432-13433`), 350 18x40
-            // (`:13446-13447`), 351 18x90 (`:13459-13460`), 352 54x54
-            // (`:13473-13474`).
+            // (`NPC.cs:13411-13412`), 346 112x140 (`:13428-13429`), 347
+            // 50x50 (`:13442-13443`), the nutcracker pair 28x76
+            // (`:13458-13459`/`:13472-13473`), 350 18x40
+            // (`:13486-13487`), 351 18x90 (`:13499-13500`), 352 54x54
+            // (`:13513-13514`).
             NpcKind::IceQueen => (130.0, 140.0),
             NpcKind::SantaNK1 => (112.0, 140.0),
             NpcKind::ElfCopter => (50.0, 50.0),
@@ -7949,16 +7850,16 @@ impl NpcKind {
             NpcKind::Krampus => (18.0, 90.0),
             NpcKind::Flocko => (54.0, 54.0),
             // S1-D-3 W-9 fishron wiring — the `SetDefaults` boxes:
-            // 370 150x100 (`NPC.cs:13703-13704`), 371 36x36
-            // (`:13721-13722`), 372 120x24 (`:13736-13737`), 373 100x24
-            // (`:13750-13751`).
+            // 370 150x100 (`NPC.cs:13743-13744`), 371 36x36
+            // (`:13761-13762`), 372 120x24 (`:13777-13778`), 373 100x24
+            // (`:13791-13792`).
             NpcKind::DukeFishron => (150.0, 100.0),
             NpcKind::DetonatingBubble => (36.0, 36.0),
             NpcKind::Sharkron => (120.0, 24.0),
             NpcKind::Sharkron2 => (100.0, 24.0),
-            // The small-kinds wiring wave: 72 34x34 (`NPC.cs:9717-9718`),
-            // 250 34x26 (`:12223-12224`), 288 20x20 (`:12740-12741`),
-            // 384 18x40 (`:13885`/`:13887`).
+            // The small-kinds wiring wave: 72 34x34*1.2=40x40
+            // (`NPC.cs:9757-9758`, scale :9770), 250 34x26 (`:12263-12264`),
+            // 288 20x20 (`:12780-12781`), 384 18x40 (`:13925`/`:13927`).
             NpcKind::BlazingWheel => (40.0, 40.0),
             NpcKind::AngryNimbus => (34.0, 26.0),
             // W4-d40: the SetDefaults width/height boxes (`NPC.cs`).
@@ -8280,9 +8181,9 @@ impl NpcKind {
             // (`:12352-12353`).
             NpcKind::AngryTrapper => (30.0, 30.0),
             // The aiStyle-9 spit/flare family (W4-d23): 112 and 666 are
-            // both 16x16 at scale 0.9, so the final hitbox is 14x14
-            // (`NPC.cs:10328-10339`/`:17418-17431`); 516 is 26x26
-            // (`:15396-15397`).
+            // both 16x16 at scale 0.9 (`NPC.cs:10368-10369`/`:10379`,
+            // `:17464-17465`/`:17475`), so the final hitbox is 14x14;
+            // 516 is 26x26 (`:15396-15397`).
             NpcKind::VileSpit => (14.0, 14.0),
             NpcKind::VileSpitEoW => (14.0, 14.0),
             NpcKind::SolarFlare => (26.0, 26.0),
@@ -8297,8 +8198,8 @@ impl NpcKind {
             NpcKind::SantaClaus | NpcKind::Truffle | NpcKind::Steampunker | NpcKind::Cyborg => {
                 (18.0, 40.0)
             }
-            // W4-d125: 636 100x100 (`NPC.cs:17191-17192`), 661 10x10
-            // (`:17352-17353`).
+            // W4-d125: 636 100x100 (`NPC.cs:17235-17236`), 661 10x10
+            // (`:17397-17398`).
             NpcKind::EmpressOfLight => (100.0, 100.0),
             NpcKind::PrismaticLacewing => (10.0, 10.0),
             // W4-g5 — the two casters' `SetDefaults` boxes: 172 18x40
@@ -8340,14 +8241,14 @@ impl NpcKind {
             // 521 squidhead's 60x60 (`NPC.cs:15770-15771`).
             NpcKind::AncientCultistSquidhead => (60.0, 60.0),
             // W4-d39: the Butterfly's `SetDefaults` box — 356 10x10
-            // (`NPC.cs:13533-13534`); the scorpion pair 26x18
-            // (`:13663-13664`), the grasshopper 14x10 (`:13813-13814`).
+            // (`NPC.cs:13573-13574`); the scorpion pair 26x18
+            // (`:13703-13704`), the grasshopper 14x10 (`:13853-13854`).
             NpcKind::Butterfly => (10.0, 10.0),
             NpcKind::ScorpionBlack | NpcKind::Scorpion => (26.0, 18.0),
             NpcKind::Grasshopper => (14.0, 10.0),
-            // W4-d39 batch 3: the teeth bomb 20x26 (`NPC.cs:13828-
-            // 13829` — the explosion's 160x160 resize rides
-            // `size_override`), the archer pair 18x40 (`:13841-13842`).
+            // W4-d39 batch 3: the teeth bomb 20x26 (`NPC.cs:13868-13869` —
+            // the explosion's 160x160 resize rides `size_override`), the
+            // archer pair 18x40 (`:13881-13882`).
             NpcKind::ChatteringTeethBomb => (20.0, 26.0),
             NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => (18.0, 40.0),
             // W4-d41 — the cavern crawdads'/shellies' 28x22 boxes
@@ -8398,9 +8299,9 @@ impl NpcKind {
             NpcKind::DesertScorpionWall => (36.0, 36.0),
             // W4-d41 — the basilisk's 32x31 box (`NPC.cs:14962-14963`),
             // the tortured soul's + the bride's 18x40
-            // (`:15815-15816`/`:15845-15846`), the spiked slime's 24x18
-            // (`:15831-15832`), the sand slime's 30x24
-            // (`:15860-15861`).
+            // (`:15855-15856`/`:15885-15886`), the spiked slime's
+            // 24x18*1.1=26x19 (`:15871-15872`, scale :15877), the sand
+            // slime's 30x24 (`:15900-15901`).
             NpcKind::DesertBeast => (32.0, 31.0),
             NpcKind::DemonTaxCollector | NpcKind::TheBride => (18.0, 40.0),
             NpcKind::SlimeSpiked => (26.0, 19.0),
@@ -8432,18 +8333,18 @@ impl NpcKind {
             // Doc-sweep lane 36 — 676 24x18 (`NPC.cs:17568-17569`).
             NpcKind::ShimmerSlime => (24.0, 18.0),
             // W4-f18 first-20 port — the critters' `SetDefaults` boxes:
-            // 355 10x10 (`NPC.cs:13519-13520`), 356 10x10
-            // (`:13533-13534`), 357 10x4 (`:13547-13548`), 358 12x12
-            // (`:13561-13562`), 359 12x12 (`:13575-13576`).
-            // W4-f18 batch 2 — 360 14x14 (`NPC.cs:13587-13588`), 361 12x10
-            // (`:13601-13602`), 362/364 22x26 (`:13613-13614`/
-            // `:13637-13638`), 363 28x22 (`:13625-13626`).
-            // W4-f18 batch 3 — 365 28x22 (`NPC.cs:13649-13650`), 366/367
-            // 26x18 (`:13661-13662`), 374 20x10 (`:13762-13763`), 375
-            // 10x10 (`:13777-13778`).
-            // W4-f18 batch 4 — 377 14x10 (`NPC.cs:13811-13812`), 378 20x26
-            // (`:13825-13826`), 379/380 18x40 (`:13839-13840`), 430 18x40
-            // (`:8612-8613`).
+            // 355 10x10 (`NPC.cs:13559-13560`), 356 10x10
+            // (`:13573-13574`), 357 10x4 (`:13587-13588`), 358 12x12
+            // (`:13601-13602`), 359 12x12 (`:13615-13616`).
+            // W4-f18 batch 2 — 360 14x14 (`NPC.cs:13629-13630`), 361 12x10
+            // (`:13643-13644`), 362/364 22x26 (`:13655-13656`/
+            // `:13679-13680`), 363 28x22 (`:13667-13668`).
+            // W4-f18 batch 3 — 365 28x22 (`NPC.cs:13691-13692`), 366/367
+            // 26x18 (`:13703-13704`), 374 20x10 (`:13804-13805`), 375
+            // 10x10 (`:13819-13820`).
+            // W4-f18 batch 4 — 377 14x10 (`NPC.cs:13853-13854`), 378 20x26
+            // (`:13868-13869`), 379/380 18x40 (`:13881-13882`), 430 18x40
+            // (`:8654-8655`).
             // The Shimmerfly (W4-c9's rowing, adopted by W4-g62): 677
             // 10x10 (`NPC.cs:17581-17582`).
             // W4-d42 - the NPCID 620-624 SetDefaults rows.
@@ -8491,8 +8392,9 @@ impl NpcKind {
             NpcKind::MaggotZombie => (18.0, 40.0),
             NpcKind::SporeSkeleton => (18.0, 40.0),
             NpcKind::HallowBoss => (100.0, 100.0),
-            // W4-d36 census batch 0 (`NPC.cs:10778-10779`/`:10863-10864`/
-            // `:10875-10876`/`:10933-10934`/`:10948-10949`).
+            // W4-d36 census batch 0 (`NPC.cs:10818-10819`/`:10903-10904`/
+            // `:10915-10916`/`:10973-10974`/`:10988-10989`; ToxicSludge 141:
+            // 34x28*1.1=37x30, scale `:10828`).
             NpcKind::ToxicSludge => (37.0, 30.0),
             NpcKind::Penguin
             | NpcKind::PenguinBlack => (16.0, 34.0),
@@ -8528,9 +8430,10 @@ impl NpcKind {
             NpcKind::LihzahrdCrawler => (42.0, 30.0),
             // W4-d36 E4 batch 5 (`NPC.cs:11574-11575`/`:11587-11588`/
             // `:11600-11601`/`:11613-11614`/`:11642-11643`): the bone
-            // trio + the Icy Merman 18x40, the Spiked Jungle Slime
-            // 24x18 (its 1.15 scale rides `Npc::scale`, the draw only —
-            // the ToxicSludge precedent).
+            // trio + the Icy Merman 18x40; the Spiked Jungle Slime 204 is
+            // 24x18 with `scale = 1.15f` (`NPC.cs:11653-11654`/`:11659`),
+            // baked into the hitbox at `:17854-17855` -> 27x20 (the arm
+            // lists the post-scale truncated box, as ToxicSludge 37x30).
             NpcKind::HeadacheSkeleton
             | NpcKind::MisassembledSkeleton
             | NpcKind::PantlessSkeleton
@@ -8542,18 +8445,18 @@ impl NpcKind {
             NpcKind::MossHornet => (34.0, 32.0),
             NpcKind::Moth => (40.0, 40.0),
             // (f18's Worm box deduped into the W4-c10 crawler group above.)
-            // W4-f18 batch 2 — 360 14x14 (`NPC.cs:13587-13588`), 361 12x10
-            // (`:13601-13602`), 362/364 22x26 (`:13613-13614`/
-            // `:13637-13638`), 363 28x22 (`:13625-13626`).
+            // W4-f18 batch 2 — 360 14x14 (`NPC.cs:13629-13630`), 361 12x10
+            // (`:13643-13644`), 362/364 22x26 (`:13655-13656`/
+            // `:13679-13680`), 363 28x22 (`:13667-13668`).
             // (f18's Duck/DuckWhite box deduped into the W4-c10 walker group above.)
             // (f18's Duck2 box deduped into the W4-c10 swimmer group above.)
-            // W4-f18 batch 3 — 365 28x22 (`NPC.cs:13649-13650`), 366/367
-            // 26x18 (`:13661-13662`), 374 20x10 (`:13762-13763`), 375
-            // 10x10 (`:13777-13778`).
+            // W4-f18 batch 3 — 365 28x22 (`NPC.cs:13691-13692`), 366/367
+            // 26x18 (`:13703-13704`), 374 20x10 (`:13804-13805`), 375
+            // 10x10 (`:13819-13820`).
             // (f18's DuckWhite2 box deduped into the W4-c10 swimmer group above.)
-            // W4-f18 batch 4 — 377 14x10 (`NPC.cs:13811-13812`), 378 20x26
-            // (`:13825-13826`), 379/380 18x40 (`:13839-13840`), 430 18x40
-            // (`:8612-8613`).
+            // W4-f18 batch 4 — 377 14x10 (`NPC.cs:13853-13854`), 378 20x26
+            // (`:13868-13869`), 379/380 18x40 (`:13881-13882`), 430 18x40
+            // (`:8654-8655`).
             // W4-f42 — the sandstorm debris + desert family's `SetDefaults`
             // boxes: 546 30x30 (`NPC.cs:15974-15975`), 61 36x36
             // (`:9556-9557`), 69 24x24 (`:9668-9669`), the mummies 18x40
@@ -8649,7 +8552,7 @@ impl NpcKind {
             NpcKind::Hornet => 42,
             NpcKind::MeteorHead => 23, // `NPCID.MeteorHead` (the net id's correction, S1-F-3)
             // The volley bees' vanilla `NPC.type` (the AI branch reads it):
-            // `NPCID.Bee` 210 / `BeeSmall` 211 (`NPCID.cs:11097-11099`).
+            // `NPCID.Bee` 210 / `BeeSmall` 211 (`NPCID.cs:11491-11493`).
             NpcKind::Bee => 210,
             NpcKind::BeeSmall => 211,
             NpcKind::FireImp => 24,
@@ -9770,6 +9673,7 @@ impl NpcKind {
         )
     }
 
+    #[deny(unreachable_patterns)]
     pub(crate) fn max_hp(self) -> i32 {
         match self {
             NpcKind::Slime => 25,         // NPC.cs:8572
@@ -9988,26 +9892,6 @@ impl NpcKind {
             | NpcKind::SolarCrawltipedeTail => 10000,
             NpcKind::StardustWormHead => 1200,
             NpcKind::SolarSpearman => 1000,
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => 10000,
-            NpcKind::StardustWormHead => 1200,
-            NpcKind::SolarSpearman => 1000,
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => 10000,
-            NpcKind::StardustWormHead => 1200,
-            NpcKind::SolarSpearman => 1000,
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => 10000,
-            NpcKind::StardustWormHead => 1200,
-            NpcKind::SolarSpearman => 1000,
-            NpcKind::SolarCrawltipedeHead
-            | NpcKind::SolarCrawltipedeBody
-            | NpcKind::SolarCrawltipedeTail => 10000,
-            NpcKind::StardustWormHead => 1200,
-            NpcKind::SolarSpearman => 1000,
             NpcKind::SolarSelenian => 800,
             NpcKind::NebulaFloater => 1300,
             NpcKind::BrainSuckler => 330,
@@ -10068,8 +9952,6 @@ impl NpcKind {
             NpcKind::GoldGoldfish | NpcKind::Pupfish | NpcKind::Dolphin => 5,
             // W4-e21 — the bunny pair: lifeMax 5 (`NPC.cs:9343`).
             NpcKind::Bunny | NpcKind::PartyBunny => 5,
-            // W4-e21 — PartyBunny (540) lifeMax 5; Bunny (46) is the d34 arm above.
-            NpcKind::PartyBunny => 5,
             // The worms: the segment HP per family (`:8763`/`:8850`/`:8903`).
             NpcKind::DevourerHead | NpcKind::DevourerBody | NpcKind::DevourerTail => 100,
             NpcKind::GiantWormHead | NpcKind::GiantWormBody | NpcKind::GiantWormTail => 30,
@@ -10086,8 +9968,7 @@ impl NpcKind {
             | NpcKind::WyvernBody3
             | NpcKind::WyvernTail => 4000,
             NpcKind::KingSlime => 2000,
-            // `NPC.cs:8710` (the eye) / `:8722` (the servant).
-            NpcKind::EyeOfCthulhu => 2800,
+            // `NPC.cs:8722` (the servant).
             NpcKind::ServantOfCthulhu => 8,
             // DesertDjinn: lifeMax 220 (`NPC.cs:14981`).
             NpcKind::DesertDjinn => 220,
@@ -10282,7 +10163,6 @@ impl NpcKind {
             NpcKind::AngryBones => 80,   // :9115
             NpcKind::OldMan => 250,      // :9206
             NpcKind::ManEater => 110,    // :9302
-            NpcKind::Bunny => 5,         // :9343
             NpcKind::BoneSerpentHead | NpcKind::BoneSerpentBody | NpcKind::BoneSerpentTail => 300, // :9234/:9251/:9269
             NpcKind::CorruptBunny => 70,   // :9355
             NpcKind::Snatcher => 60,          // :9483
@@ -10413,26 +10293,10 @@ impl NpcKind {
             NpcKind::Duck
             | NpcKind::Duck2
             | NpcKind::DuckWhite
-            | NpcKind::DuckWhite2
-            | NpcKind::Seagull
-            | NpcKind::Seagull2
-            | NpcKind::Grebe
-            | NpcKind::Grebe2 => 5,
-            // W4-c10 roster tail — the twelve critters' `lifeMax = 5` rows
-            // (`NPC.cs:13552`, `:14254`/`:14269`/`:14282`/`:14297`/
-            // `:14310`/`:14325`/`:14339`, the `:14583` range row).
-            NpcKind::Worm
-            | NpcKind::GoldBird
-            | NpcKind::GoldBunny
-            | NpcKind::GoldButterfly
-            | NpcKind::GoldFrog
-            | NpcKind::GoldGrasshopper
-            | NpcKind::GoldMouse
-            | NpcKind::GoldWorm
-            | NpcKind::EnchantedNightcrawler
-            | NpcKind::Grubby
-            | NpcKind::Sluggy
-            | NpcKind::Buggy => 5,
+            | NpcKind::DuckWhite2 => 5,
+            // W4-c10 roster tail — Worm's `lifeMax = 5` row (`NPC.cs:13552`);
+            // the gold critters' rows are the d40 block above.
+            NpcKind::Worm => 5,
             // W4-c4 (the style-44 swimmers): 224 20 (`NPC.cs:11892`),
             // 509 90 (`:14848`), 581 60 (`:14875`), 587 300 (`:16630`).
             // E8 merge: FlyingFish's 20 is d37's row above.
@@ -10461,8 +10325,7 @@ impl NpcKind {
             // (`NPC.cs:13552`/`:13769`/`:13784`/`:14339`/`:14583`/
             // `:16788`).
             // E8 merge: the 5 d40-owned dups dropped (rows above).
-            NpcKind::Worm
-            | NpcKind::TruffleWorm
+            NpcKind::TruffleWorm
             | NpcKind::TruffleWormDigger
             | NpcKind::Maggot => 5,
             // The snail family + its shimmer target (W4-c9): lifeMax 5
@@ -10470,30 +10333,12 @@ impl NpcKind {
             // E8 merge: Shimmerfly's row is c7's above; the 5 gold rows
             // are d40's above (the dup drops).
             NpcKind::Snail | NpcKind::GlowingSnail | NpcKind::MagmaSnail => 5,
-            // W4-c10 — the waterfowl family's `lifeMax = 5` rows
-            // (`NPC.cs:13620`/`:13632`/`:13644`/`:13656`/`:16746`/
-            // `:16758`/`:16816`/`:16828`).
-            // E8 merge: Seagull/Grebe's lifeMax rows are d42's above.
-            NpcKind::Duck
-            | NpcKind::Duck2
-            | NpcKind::DuckWhite
-            | NpcKind::Duck
-            | NpcKind::Duck2
-            | NpcKind::DuckWhite
-            | NpcKind::DuckWhite2 => 5,
-            // E8 merge: the c10 12-critter lifeMax tail dropped (d40/c8's rows).
-            // The man-eater family (W4-d23): 43 110 (`NPC.cs:9302`), 56 60
-            // (`:9483`), 101 320 (`:10196`), 175 300 (`:11217`), 259 90
-            // (`:12341`), 260 300 (`:12357`).
-            NpcKind::ManEater => 110,
-            NpcKind::Snatcher => 60,
-            NpcKind::Clinger => 320,
+            // The man-eater family (W4-d23): 175 AngryTrapper 300
+            // (`NPC.cs:11217`); the other rows are the d34/d37 blocks above.
             NpcKind::AngryTrapper => 300,
-            NpcKind::FungiBulb => 90,
-            NpcKind::GiantFungiBulb => 300,
             // The aiStyle-9 spit/flare family (W4-d23): 112/666/516 all
             // `lifeMax = 1` (`NPC.cs:10333`/`:17425`/`:15401`).
-            NpcKind::VileSpit | NpcKind::VileSpitEoW | NpcKind::SolarFlare => 1,
+            NpcKind::VileSpitEoW | NpcKind::SolarFlare => 1,
             // W4-d25 STYLE-26 wiring: 86 400 (`NPC.cs:9933`), 155 300
             // (`:10968`), 546 50 (`:15979`). The Unicorn row mirrors
             // d35 (C).
@@ -10544,31 +10389,6 @@ impl NpcKind {
             // (`NPC.cs:11848`), 48 100 (`:9367`), 156 600 (`:10982`).
             // W4-g8 machine round 3 — the Vampire 159's 750
             // (`NPC.cs:15488`).
-            // The dragonflies (W4-d33): lifeMax 5 each (`NPC.cs:16728`).
-            NpcKind::BlackDragonfly
-            | NpcKind::BlueDragonfly
-            | NpcKind::GreenDragonfly
-            | NpcKind::OrangeDragonfly
-            | NpcKind::RedDragonfly
-            | NpcKind::YellowDragonfly
-            | NpcKind::GoldDragonfly => 5,
-            // The fairy critters (W4-d33 wiring): lifeMax 5 each
-            // (`NPC.cs:16590`); the windy balloon lifeMax 1 (`:16715`).
-            // d42 batch-2/3's rows, constants-copy (keep-one d37c-E3).
-            NpcKind::FairyCritterPink
-            | NpcKind::FairyCritterGreen
-            | NpcKind::FairyCritterBlue => 5,
-            NpcKind::WindyBalloon => 1,
-            // W4-f42 — the sandstorm debris + desert family's `lifeMax`:
-            // 546 50 (`NPC.cs:15979`), 61 40 (`:9561`), 69 45 (`:9672`),
-            // 78 130 (`:9806`), 79/630 180 (`:9819`/`:17114`), 80 200
-            // (`:9832`), 580 80 (`:14861`), 581 60 (`:14875`).
-            // W4-d9 wiring (d40 rows): the SetDefaults lifeMax rows —
-            // the dragon family 10000 (`NPC.cs:14424`/`:14442`/`:14461`),
-            // the 521 squidhead 2000 (`NPC.cs:15775`).
-            | NpcKind::CultistDragonBody2
-            | NpcKind::CultistDragonBody3
-            | NpcKind::CultistDragonTail => 10000,
             NpcKind::AncientCultistSquidhead => 2000,
             // W4-d39: the Butterfly's `lifeMax = 5` row
             // (`NPC.cs:13538`); the scorpion pair `:13668`, the
@@ -10608,7 +10428,7 @@ impl NpcKind {
             NpcKind::TombCrawlerHead
             | NpcKind::TombCrawlerBody
             | NpcKind::TombCrawlerTail => 60,
-            NpcKind::SolarFlare | NpcKind::SolarGoop => 1,
+            NpcKind::SolarGoop => 1,
             // W4-d41 — the Ancient Light's lifeMax 400 (`NPC.cs:15787`),
             // the Ancient Doom's 500 (`:15802`); the desert ghouls'
             // 180/250/220 (`:14889` + the `:14898`/`:14905` adds).
@@ -10632,7 +10452,7 @@ impl NpcKind {
             NpcKind::TheBride => 200,
             // W4-d41 — the critters' lifeMax 5 (`NPC.cs:15880`/`:15892`/
             // `:9343`), the tumbler's 50 (`:15979`).
-            NpcKind::SquirrelRed | NpcKind::SquirrelGold | NpcKind::PartyBunny => 5,
+            NpcKind::SquirrelRed | NpcKind::SquirrelGold => 5,
             // The luck critters (W4-e26, E8 keep-one): lifeMax 5 each
             // (`NPC.cs:13607` / `:16770`).
             NpcKind::Frog | NpcKind::LadyBug | NpcKind::GoldLadyBug => 5,
@@ -10653,21 +10473,6 @@ impl NpcKind {
             | NpcKind::TownSlimeCopper => 250,
             // Doc-sweep lane 36 — 676 lifeMax 80 (`NPC.cs:17573`).
             NpcKind::ShimmerSlime => 80,
-            // W4-f18 first-20 port — the critters' `lifeMax = 5` rows
-            // (`NPC.cs:13524`/`:13538`/`:13552`/`:13566`/`:13580`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::Worm | NpcKind::LightningBug | NpcKind::Snail => 5,
-            // W4-f18 batch 2 — the critters' `lifeMax = 5` rows
-            // (`NPC.cs:13590`/`:13604`/`:13616`/`:13628`/`:13640`).
-            NpcKind::GlowingSnail | NpcKind::Frog | NpcKind::Duck | NpcKind::Duck2 | NpcKind::DuckWhite => 5,
-            // W4-f18 batch 3 — the critters' `lifeMax = 5` rows
-            // (`NPC.cs:13652`/`:13664`/`:13765`/`:13780`).
-            NpcKind::DuckWhite2 | NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => 5,
-            // W4-f18 batch 4 — 377 5 (`NPC.cs:13814`), 378 200
-            // (`:13828`), 379/380 210 (`:13842`), 430 45 (`:8615`).
-            NpcKind::Grasshopper => 5,
-            // The Shimmerfly (W4-c9's rowing, adopted by W4-g62):
-            // lifeMax 5 (`NPC.cs:17586`).
-            NpcKind::Shimmerfly => 5,
             // W4-d42 - the NPCID 620-624 SetDefaults rows.
             NpcKind::PalworldCattivaDistressed => 250,
             NpcKind::PalworldFoxsparksDistressed => 250,
@@ -10696,8 +10501,6 @@ impl NpcKind {
             NpcKind::EmpressButterfly => 5,
             NpcKind::GemBunnyAmber => 5,
             NpcKind::HellButterfly => 5,
-            NpcKind::Lavafly => 5,
-            NpcKind::MagmaSnail => 5,
             NpcKind::GemBunnyTopaz => 5,
             NpcKind::GemBunnySapphire => 5,
             NpcKind::GemBunnyEmerald => 5,
@@ -10753,42 +10556,11 @@ impl NpcKind {
             NpcKind::Crimera => 40,
             NpcKind::MossHornet => 220,
             NpcKind::Moth => 1000,
-            NpcKind::CultistDragonHead
-            | NpcKind::CultistDragonBody1
-            | NpcKind::CultistDragonBody4 => 10000,
-            // W4-d120 - SetDefaults lifeMax rows: 142/160/178/579 250
-            // (`NPC.cs:10800`/`:11012`/`:11261`/`:16562`), 209 500
-            // (`:11691`).
-            NpcKind::SantaClaus | NpcKind::Truffle | NpcKind::Steampunker => 250,
-            NpcKind::Cyborg => 500,
-            // Doc-sweep lane 36 — 676 lifeMax 80 (`NPC.cs:17573`).
-            NpcKind::ShimmerSlime => 80,
-            // W4-f18 first-20 port — the critters' `lifeMax = 5` rows
-            // (`NPC.cs:13524`/`:13538`/`:13552`/`:13566`/`:13580`).
-            NpcKind::Firefly | NpcKind::Butterfly | NpcKind::LightningBug | NpcKind::Snail => 5,
-            // W4-f18 batch 2 — the critters' `lifeMax = 5` rows
-            // (`NPC.cs:13590`/`:13604`/`:13616`/`:13628`/`:13640`).
-            NpcKind::GlowingSnail | NpcKind::Frog => 5,
-            // W4-f18 batch 3 — the critters' `lifeMax = 5` rows
-            // (`NPC.cs:13652`/`:13664`/`:13765`/`:13780`).
-            NpcKind::ScorpionBlack | NpcKind::Scorpion | NpcKind::TruffleWorm | NpcKind::TruffleWormDigger => 5,
-            // W4-f18 batch 4 — 377 5 (`NPC.cs:13814`), 378 200
-            // (`:13828`), 379/380 210 (`:13842`), 430 45 (`:8615`).
-            NpcKind::Grasshopper => 5,
-            NpcKind::ChatteringTeethBomb => 200,
-            NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite => 210,
-            NpcKind::ArmedZombie => 45,
             // W4-f42 — the sandstorm debris + desert family's `lifeMax`:
             // 546 50 (`NPC.cs:15979`), 61 40 (`:9561`), 69 45 (`:9672`),
             // 78 130 (`:9806`), 79/630 180 (`:9819`/`:17114`), 80 200
             // (`:9832`), 580 80 (`:14861`), 581 60 (`:14875`).
-            NpcKind::Tumbleweed => 50,
             NpcKind::Vulture => 40,
-            NpcKind::Antlion => 45,
-            NpcKind::Mummy => 130,
-            NpcKind::DarkMummy | NpcKind::BloodMummy => 180,
-            NpcKind::LightMummy => 200,
-            NpcKind::WalkingAntlion => 80,
 
             // RESTORE-5: 688-roster tail HP rows (`NPC.cs` SetDefaults).
             NpcKind::CursedSkull => 40,
@@ -12485,7 +12257,7 @@ const WIRE_IDS: &[(NpcKind, i16)] = &[
 pub const PORT_WIRE_BASE: i16 = 10_000;
 
 /// `NPC.netID` (`NPC.type`) for a kind — exactly what `23 SyncNPC` writes
-/// (`NetMessage.cs:699`'s `(short)npc.netID`). Unlike [`NpcKind::cs_id`] this
+/// (`NetMessage.cs:705`'s `(short)npc.netID`). Unlike [`NpcKind::cs_id`] this
 /// is the kind's OWN vanilla type for the folded segment families.
 pub fn wire_net_id(kind: NpcKind) -> i16 {
     WIRE_IDS
@@ -12497,13 +12269,42 @@ pub fn wire_net_id(kind: NpcKind) -> i16 {
         .unwrap_or(PORT_WIRE_BASE + kind.to_u16() as i16)
 }
 
-/// The inverse of [`wire_net_id`] (`MessageBuffer.cs:1588`'s `ReadInt16` ->
-/// `SetDefaults(netID)`). `None` for the C# air (0), the negative space, and
-/// every positive id that is neither in [`WIRE_IDS`] nor in the port band —
-/// an id the port does not model (the caller drops the NPC, exactly like C#
-/// turning an unknown `SetDefaults` id into `netID = 0`, `NPC.cs:8448`).
+/// C# `NPCID.NetIdMap` (`NPCID.cs:10451-10460`): `NPCID.FromNetId`
+/// (`NPCID.cs:12478-12484`) maps the legacy negative ids `-1..-65` to their
+/// base vanilla type.
+const NET_ID_MAP: [i32; 65] = [
+    81, 81, 1, 1, 1, 1, 1, 1, 1, 1,
+    6, 6, 31, 31, 77, 42, 42, 176, 176, 176,
+    176, 173, 173, 183, 183, 3, 3, 132, 132, 186,
+    186, 187, 187, 188, 188, 189, 189, 190, 191, 192,
+    193, 194, 2, 200, 200, 21, 21, 201, 201, 202,
+    202, 203, 203, 223, 223, 231, 231, 232, 232, 233,
+    233, 234, 234, 235, 235,
+];
+
+/// The base vanilla type for a legacy negative net id (`-1..-65`) via
+/// `NPCID.NetIdMap`; `None` outside the 65-entry table.
+fn legacy_net_id_base(net_id: i32) -> Option<i32> {
+    if !(-65..=-1).contains(&net_id) {
+        return None;
+    }
+    Some(NET_ID_MAP[(-net_id - 1) as usize])
+}
+
+/// The inverse of [`wire_net_id`] (`MessageBuffer.cs:1640`'s `ReadInt16` ->
+/// `SetDefaults(num240)` at `MessageBuffer.cs:1667`). `None` for the C# air
+/// (0) and for every positive id that is neither in [`WIRE_IDS`] nor the
+/// canonical port-band alias of a row (an id the port does not model: the
+/// caller dropping the NPC is a port coverage choice — C# `SetDefaults` for a
+/// positive type ends with `netID = type;`, `NPC.cs:17861`). The legacy
+/// negative ids `-1..-65` resolve through `NPCID.NetIdMap`
+/// (`NPCID.cs:10451-10460`, `FromNetId` `:12478-12484`) to their base kind.
 pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
-    if wire <= 0 {
+    if wire < 0 {
+        let base = legacy_net_id_base(wire as i32)?;
+        return kind_from_net_id(base).map(|(kind, _)| kind);
+    }
+    if wire == 0 {
         return None;
     }
     WIRE_IDS
@@ -12514,11 +12315,16 @@ pub fn kind_from_wire_id(wire: i16) -> Option<NpcKind> {
             (wire >= PORT_WIRE_BASE)
                 .then(|| NpcKind::from_u16((wire - PORT_WIRE_BASE) as u16))
                 .flatten()
+                // Only the canonical band alias a `WIRE_IDS` row actually
+                // emits (`wire_net_id(kind) == wire`: 10411/10661/10773) —
+                // never an arbitrary `10000 + to_u16()`.
+                .filter(|&kind| wire_net_id(kind) == wire)
         })
 }
 
 /// `NPC.SetDefaults(int netID)`'s resolution of a modern record
-/// (`LoadNPCs:2896`): the vanilla net id maps to the kind through the same
+/// (`IO/WorldFile.cs:2918` `LoadNPCs`, `SetDefaults(reader.ReadInt32())` at
+/// `:2935`): the vanilla net id maps to the kind through the same
 /// table the bestiary credits from. `None` for an id the port does not model:
 /// `MessageBuffer.cs:1640`/`:1667` reads a vanilla `ReadInt16` and calls
 /// `SetDefaults(num240)`, so an unmodelled vanilla type (403/404/408 =
@@ -12552,8 +12358,18 @@ fn net_kind_map() -> &'static std::collections::HashMap<i32, NpcKind> {
 }
 
 pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
-    // `NPCID.EmpressButterfly` (661, `NPCID.cs:11999`) IS the Prismatic
-    // Lacewing (`NPC.cs:17351-17366`). Two port kinds share that vanilla
+    // C# `SetDefaults(Type < 0)` -> `SetDefaultsFromNetId` (`NPC.cs:8472-8476`,
+    // `:7688-7691`): `NPCID.FromNetId` (`NPCID.cs:12478-12484`) maps the legacy
+    // negative ids -1..-65 through `NetIdMap` (`NPCID.cs:10451-10460`) to
+    // their base vanilla type; the port resolves that base kind here (the
+    // per-id scaled stats of `SetDefaultsFromNetId` are not applied).
+    if net_id < 0 {
+        let base = legacy_net_id_base(net_id)?;
+        let (kind, _) = kind_from_net_id(base)?;
+        return Some((kind, SlimeVariant::Blue));
+    }
+    // `NPCID.EmpressButterfly` (661, `NPCID.cs:12393`) IS the Prismatic
+    // Lacewing (`NPC.cs:17395-17410`). Two port kinds share that vanilla
     // id (the d43 butterfly roster row and the d125 machine kind); the
     // release/catch and death chains key on the d125 kind, so resolve it
     // explicitly ahead of the ENTRIES scan (whose first 661 row is the
@@ -12587,7 +12403,11 @@ pub fn kind_from_net_id(net_id: i32) -> Option<(NpcKind, SlimeVariant)> {
         .or_else(|| {
             WIRE_IDS
                 .iter()
-                .find(|(_, id)| *id as i32 == net_id)
+                .find(|(_, id)| {
+                    (*id as i32) == net_id
+                        && (*id as i32) > 0
+                        && (*id as i32) < PORT_WIRE_BASE as i32
+                })
                 .map(|&(kind, _)| (kind, SlimeVariant::Blue))
         })
 }
@@ -13083,11 +12903,12 @@ const LEGACY_NAME_TO_ID: &[(&str, i32)] = &[
 ///
 /// The negative ids -1 and -3..-10 are the pre-1.3 slime variant net ids
 /// (`NPCID.cs:10464-10473`), mapped onto the [`SlimeVariant`] table
-/// (`SlimeVariant::net_id`). `-2` "Slimer2" (`NPCID.cs:10465`, base type 81)
-/// has no port variant, and the `Little/Big <name>` sub-variant families
-/// (-11..-65, `NPCID.cs:10474-10528`) stay the documented deviation: they
-/// resolve to `None` and the record is parsed and discarded. A name outside
-/// the map or an unported positive id is also `None` (C# returns 0).
+/// (`SlimeVariant::net_id`). `-2` "Slimer2" (`NPCID.cs:10465`) and the
+/// `Little/Big <name>` sub-variant families (-11..-65, `NPCID.cs:10474-10528`)
+/// resolve through `NPCID.NetIdMap` (`NPCID.cs:10451-10460`) to their base
+/// vanilla kind (C# `SetDefaultsFromNetId` then applies per-id scaled stats,
+/// which the port does not model here). A name outside the map or an unported
+/// positive id is `None` (C# returns 0).
 pub fn kind_from_legacy_name(name: &str) -> Option<(NpcKind, SlimeVariant)> {
     let &(_, id) = LEGACY_NAME_TO_ID.iter().find(|&&(n, _)| n == name)?;
     if id > 0 {
@@ -13103,7 +12924,14 @@ pub fn kind_from_legacy_name(name: &str) -> Option<(NpcKind, SlimeVariant)> {
         -8 => SlimeVariant::Red,
         -9 => SlimeVariant::Yellow,
         -10 => SlimeVariant::Jungle,
-        _ => return None,
+        _ => {
+            // `-2` "Slimer2" and the Little/Big sub-variants (-11..-65) resolve
+            // through `NPCID.NetIdMap` (`NPCID.cs:10451-10460`) to their base
+            // vanilla kind (`NPCID.FromNetId`, `NPCID.cs:12478-12484`).
+            let base = legacy_net_id_base(id)?;
+            let (kind, _) = kind_from_net_id(base)?;
+            return Some((kind, SlimeVariant::Blue));
+        }
     };
     Some((NpcKind::Slime, variant))
 }

@@ -2315,12 +2315,19 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, rng: &mut super::Rng) {
     }
     for i in -10..=10 {
         for j in -10..=10 {
-            let below_ok = world
-                .tile(x + i, y + j + 1)
-                .is_some_and(|t| t.kind != 162) // `tile.type != 162`
-                && solid_tile2(world, x + i, y + j + 1);
+            // `WorldGen.cs:4404-4406`: `SolidTile2(tile)` is the `Tile`
+            // overload (no platform arm), mirrored by [`solid_tile2_tile`].
+            let below_ok = {
+                let below = world.tile(x + i, y + j + 1);
+                below.is_some_and(|t| t.kind != 162) // `tile.type != 162`
+                    && solid_tile2_tile(below)
+            };
             let here_air = !world.tile(x + i, y + j).is_some_and(|t| t.active());
             if here_air && below_ok {
+                // `WorldGen.cs:60070-60073` (the `PlaceTile` prologue): an
+                // inactive anchor is cleared (`Tile | TilePaint | Slope`)
+                // before the `case 135` `Place1x1` (`:60727-60735`).
+                clear_tile_and_paint_slope(world, x + i, y + j);
                 let _ = super::place_helpers::place_1x1(world, rng, x + i, y + j, 135, 0);
                 if world
                     .tile(x + i, y + j)
@@ -2365,7 +2372,17 @@ fn house_place_tile(
         }
         14 | 86 | 87 | 186 | 187 | 377 | 469 => place_3x2(world, x, y, kind, style),
         16 | 18 => place_2x1(world, x, y, kind, style),
-        19 | 380 => place_platform_action(world, x, y, style),
+        19 => place_platform_action(world, x, y, style),
+        380 => {
+            // `WorldGen.cs:60823-60827`: identical to the 19 arm but writes
+            // `tile.type = (ushort)num` (380). The bounds/empty gate and the
+            // inactive-anchor clear already ran above (`:59951`, `:60070-60073`).
+            if let Some(t) = world.tile_mut(x, y) {
+                t.frame_y = (18 * style) as i16;
+                t.flags |= FLAG_ACTIVE;
+                t.kind = 380;
+            }
+        }
         34 => place_chand(world, x, y, 34, style),
         94 => place_2x2(world, x, y, kind, style),
         101 => place_3x4(world, x, y, kind, style),
@@ -2744,17 +2761,14 @@ fn place_cave_house(
     // yields no room; otherwise the first `Main.tileSolid` cell below the
     // origin is the room's ground anchor (any solid kind — ice/jungle
     // grass/mud included, the Ice/Jungle house variants' grounds).
-    if world
-        .tile(x, y)
-        .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-    {
+    // `Conditions.IsSolid` (`Conditions.cs:88-96`) requires
+    // `InWorld(x, y, 10)`; `Searches.Down(200)` (`Searches.cs:62`) probes
+    // offsets 0..199 only, so a solid origin (offset 0, `result == origin`)
+    // yields no room and the scan covers y+1..=y+199 (`find_down_solid`).
+    if is_solid_condition(world, x, y) {
         return false;
     }
-    let Some(y) = (y + 1..=(y + 200)).find(|&gy| {
-        world
-            .tile(x, gy)
-            .is_some_and(|t| t.active() && crate::tiledata::TILE_SOLID.has(t.kind))
-    }) else {
+    let Some(y) = find_down_solid(world, x, y, 200) else {
         return false;
     };
     // `HouseUtils.FindRoom` (`HouseUtils.cs:118-154`) measures the vanilla

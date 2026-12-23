@@ -729,7 +729,7 @@ impl ApplicationHandler for App {
             BootWindowMode::BorderlessFullscreen { width, height }
             | BootWindowMode::BorderlessWindow { width, height } => attrs
                 .with_decorations(false)
-                // `Main.SetBorderlessFormStyle` (`Main.cs:52340-52344`):
+                // `Main.SetBorderlessFormStyle` (`Main.cs:53742-53746`):
                 // `form.Location = new Point(0, 0)` for the borderless window.
                 .with_position(PhysicalPosition::new(0i32, 0i32))
                 .with_inner_size(PhysicalSize::new(width, height)),
@@ -1019,7 +1019,7 @@ impl ApplicationHandler for App {
                         if self.chat.open {
                             self.keys.remove(&code);
                         }
-                        // `DoUpdate_HandleChat` (`Main.cs:18318-18372`): the
+                        // `DoUpdate_HandleChat` (`Main.cs:18579-18651`): the
                         // open chat eats the keyboard before the world routes —
                         // Enter sends + closes, Escape closes, Backspace trims,
                         // printable text appends (`GetInputText`). The cues
@@ -1118,24 +1118,16 @@ impl ApplicationHandler for App {
                             return;
                         }
                         // `UIAchievementsMenu`'s Back (`GoBackClick` sets
-                        // `Main.menuMode = 0`): Escape closes the overlay
-                        // before the legacy menu sees the key (M6-ACH-2).
-                        if self.achievements_open && matches!(code, KeyCode::Escape) {
-                            self.achievements_open = false;
-                            self.achievements_categories = [true; 4];
-                            self.achievements_scroll = 0.0;
-                            self.achievements_scroll_drag = None;
-                            self.achievements_back_sounded = false;
-                            self.achievements_back_faded = false;
-                            self.achievements_handle_hover = false;
-                            // `IngameFancyUI.Close` (`IngameFancyUI.cs:162-188`):
-                            // sound 11, then `Main.playerInventory = true` for
-                            // every in-game state that is not UIEmotesMenu /
-                            // UIVirtualKeyboard (`:169-184`).
-                            self.audio.play_menu("Menu_Close");
-                            if self.menu.is_none() && self.front.is_none() {
-                                self.inventory_open = true;
-                            }
+                        // `Main.menuMode = 0`): the `Action::Inventory` key
+                        // closes the overlay before the legacy menu sees it
+                        // (M6-ACH-2). The `Main.inFancyUI` close lives in
+                        // `ToggleInv`, so the hard-wired key is the bound
+                        // `Inventory` row (Escape by default) — a rebind moves
+                        // the whole close into `world_key` (c2114).
+                        if self.achievements_open
+                            && self.is_bound(crate::input_map::Action::Inventory, code)
+                        {
+                            self.close_achievements_panel();
                             return;
                         }
                         if self.menu.is_some() {
@@ -1669,6 +1661,9 @@ impl ApplicationHandler for App {
                         if pressed && self.bind_listening_mouse(button) {
                             return;
                         }
+                        if pressed && self.front_mouse_back(button) {
+                            return;
+                        }
                         if self.menu_front_mouse_left(pressed, event_loop) {
                             return;
                         }
@@ -1795,7 +1790,9 @@ impl ApplicationHandler for App {
                 // key. The mouse half of `world_key`'s bindable press arms
                 // runs here (the menu/front/listening arms returned above).
                 if pressed {
-                    self.world_mouse_press(button);
+                    if !self.front_mouse_back(button) {
+                        self.world_mouse_press(button);
+                    }
                 } else if !matches!(button, MouseButton::Left) {
                     // `Player.cs:28833-28839` hold mode: releasing the Smart
                     // button (Mouse2-Mouse5 bound) clears the wanted state.
@@ -1961,10 +1958,11 @@ impl ApplicationHandler for App {
             return;
         };
         // `Main.cs:17228,17236` — `IsFixedTimeStep = ThrottleWhenInactive
-        // && !IsActive` / `InactiveSleepTime = 20 ms`: an unfocused window
-        // is deliberately throttled to <=50 Hz with the game thread
-        // sleeping between frames.
-        if !self.window_focused {
+        // && !IsActive` / `InactiveSleepTime = (ThrottleWhenInactive ? 20 ms :
+        // Zero)`: an unfocused window is throttled to <=50 Hz with the game
+        // thread sleeping between frames only while the persisted setting is
+        // on (c2077; default true, `Main.cs:2275`/`:4784`).
+        if !self.window_focused && self.settings.throttle_when_inactive {
             std::thread::sleep(Duration::from_millis(20));
         }
         if self.bench_frames.is_some() {
@@ -2136,16 +2134,38 @@ impl App {
     /// `Action` table, but the manage-controls screen owns its profile entry
     /// (`input_profiles`), so read that row instead of hard-wiring the key.
     fn creative_menu_bound(&self, code: KeyCode) -> bool {
+        self.profile_row_bound("ToggleCreativeMenu", code)
+    }
+
+    /// Is `code` a key of the live Keyboard profile row `row`
+    /// (`PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus`)?
+    /// Covers the rows outside the 14-action `Action` table: the loadout rows
+    /// (`Loadout1`..`Loadout3`, `NextLoadout`, `PreviousLoadout`),
+    /// `ToggleCreativeMenu`, the hotbar rows.
+    fn profile_row_bound(&self, row: &str, code: KeyCode) -> bool {
         self.ingame_options
             .controls
             .registry
             .current()
-            .keys(
-                crate::input_profiles::InputMode::Keyboard,
-                "ToggleCreativeMenu",
-            )
+            .keys(crate::input_profiles::InputMode::Keyboard, row)
             .iter()
             .any(|k| crate::input_map::parse_key(k) == Some(code))
+    }
+
+    /// The mouse half of [`Self::profile_row_bound`]: `PlayerInput.KeyboardInput`
+    /// joins `MouseKeys` (`Mouse1`-`Mouse5`) into the `Processkey` scan
+    /// (`PlayerInput.cs:1511-1539`), so a row rebound to a mouse button fires
+    /// like a keyboard key (c2112/c2118).
+    fn profile_row_bound_mouse(&self, row: &str, button: MouseButton) -> bool {
+        crate::input_map::mouse_key_name(button).is_some_and(|name| {
+            self.ingame_options
+                .controls
+                .registry
+                .current()
+                .keys(crate::input_profiles::InputMode::Keyboard, row)
+                .iter()
+                .any(|k| k.as_str() == name)
+        })
     }
 
     /// `PlayerInput.CheckRebindingProcessKeyboard` writes the live
@@ -2592,7 +2612,7 @@ impl App {
             return;
         }
         // The C# borderless form is a windowed decoration-free window at the
-        // monitor bounds (`SetDisplayModeAsBorderless`, `Main.cs:52315-52338`,
+        // monitor bounds (`SetDisplayModeAsBorderless`, `Main.cs:53717-53727`,
         // `IsFullScreen == false`); only the persisted `Fullscreen`/forced arm
         // carries winit's `Fullscreen::Borderless` state and stretches the
         // chosen internal resolution (`SetDisplayMode`'s `IsFullScreen`
@@ -2777,10 +2797,15 @@ impl App {
                 p.afk_counter_for_kiting = 0;
             }
         }
-        // `Player.cs:25179-25182`: a hotbar digit that latched `num7 >= 0`
-        // drops the active capture interface in the same update.
+        // `Player.cs:25179-25182` (c2082): a hotbar digit that latched
+        // `num7 >= 0` sets `CaptureManager.Instance.Active = false` — through
+        // the setter (`CaptureManager.cs:29-42`), so the CaptureModeDisabled
+        // gate, the CameraLock early return, the sound-11 edge and the
+        // per-mode `ToggleActive` side effects run (`set_active`).
         if self.capture.interface.active {
-            self.capture.interface.active = false;
+            if let Some(cue) = self.capture.set_active(false) {
+                self.audio.play_menu(cue);
+            }
         }
     }
 
@@ -2794,7 +2819,16 @@ impl App {
     /// [`Self::world_key`] stays for the instant response.
     pub(crate) fn update_hotbar_digit_keys(&mut self) {
         // `Player.cs:25271` — `!drawingPlayerChat && !editSign && !editChest`.
-        if self.chat.open || self.chest_editing() || self.sign_editing() {
+        // c2085/c2086 — `PlayerInput.WritingText` also covers the Journey /
+        // crafting / bestiary search bars (`UISearchBar.cs:134,150`), and
+        // `PlayerInput.KeyboardInput` clears the pressed-key list while it is
+        // set (`PlayerInput.cs:1516-1519`), so `Hotbar1..10` triggers never
+        // fire while a search field owns the keyboard.
+        if self.chat.open
+            || self.chest_editing()
+            || self.sign_editing()
+            || self.text_input_active()
+        {
             return;
         }
         // `PlayerInput.Triggers.Current.Hotbar1..10` read the live
@@ -2811,6 +2845,28 @@ impl App {
         if let Some(slot) = held {
             self.hotbar_digit(slot);
         }
+    }
+
+    /// `Main.DoUpdate_HandleChat`'s input-width trim (`Main.cs:18618-18626`)
+    /// on the update-side edit path: typed edits, shortcut edits and the
+    /// Enter submit all trim before the change check / send, so the submitted
+    /// line is already trimmed and sound 12 only plays when the final
+    /// (trimmed) text differs from the pre-edit line. Returns `true` when the
+    /// trim changed `chat.text`. The draw-time call in `ui::draw_chat` stays
+    /// as the fallback for changes that bypass the editor.
+    fn trim_chat_input_now(&mut self) -> bool {
+        if !self.chat.open || !self.chat.text_dirty {
+            return false;
+        }
+        let (sw, _) = self.hud_screen_size();
+        // The in-world HUD is unscaled (K10), so `ChatLineWidthLimit` uses 1.0.
+        let width_limit = crate::chat::chat_line_width_limit(sw, 1.0);
+        let before = self.chat.text.clone();
+        let font = self.lookups.ui_font.as_ref();
+        self.chat.trim_input_width(width_limit, |t| {
+            crate::ui::text_wrap::measure_string(font, t).0
+        });
+        self.chat.text != before
     }
 
     /// The chat keyboard chain — `DoUpdate_Enter_ToggleChat` +
@@ -2837,8 +2893,11 @@ impl App {
             // `:18347-18350` diff the typed arms use.
             let shortcut_before = self.chat.text.clone();
             if self.chat_edit_shortcut(code) {
+                // `Main.cs:18616-18630`: trim first, tick only on a change
+                // of the post-trim line.
+                self.trim_chat_input_now();
                 if self.chat.text != shortcut_before {
-                    self.audio.play("Menu_Tick");
+                    self.audio.play_menu("Menu_Tick");
                 }
                 return true;
             }
@@ -2853,14 +2912,27 @@ impl App {
             let edit_chord = ctrl_held && !alt_held;
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter if !edit_chord => {
+                    // `DoUpdate_HandleChat` (`Main.cs:18616-18630`): the
+                    // width trim runs BEFORE the Enter branch; sound 12 plays
+                    // only when the trimmed line differs from the old text.
+                    if self.trim_chat_input_now() {
+                        self.audio.play_menu("Menu_Tick");
+                    }
                     // `DoUpdate_HandleChat` (`Main.cs:18355`): an empty
                     // `chatText` skips the command processor and just closes.
                     let text = self.chat.text.clone();
                     if text.is_empty() {
                         self.chat.text.clear();
                         self.chat.open = false;
+                        // `Main.ClosePlayerChat` (`Main.cs:18571-18577`):
+                        // the submit tail clears the hook/throw release
+                        // latches (`:18647-18648`).
+                        if let Some(p) = self.player.as_mut() {
+                            p.release_hook = false;
+                            p.release_throw = false;
+                        }
                         self.chat.reset_offset();
-                        self.audio.play("Menu_Close");
+                        self.audio.play_menu("Menu_Close");
                         return true;
                     }
                     // `ChatHelper.SendChatMessageFromClient`
@@ -2933,6 +3005,35 @@ impl App {
                                 } else {
                                     0
                                 };
+                            // `ListPlayersCommand.cs:14-16`, `AllDeathCommand.cs:
+                            // 12-25`: the roster walks every ACTIVE `Main.player`
+                            // slot — the host's own player at slot 0 plus each
+                            // in-world server slot (same order as the peer relay
+                            // in `app/netmodules.rs`).
+                            self.chat.command_roster.clear();
+                            if let crate::app::NetRole::Host(server) = &self.net {
+                                if let Some(p) = self.player.as_ref() {
+                                    self.chat.command_roster.push((
+                                        self.player_name.clone(),
+                                        p.deaths_pve.min(i16::MAX as i32) as i16,
+                                        p.deaths_pvp.min(i16::MAX as i32) as i16,
+                                    ));
+                                }
+                                let mut slots = server.slot_ids();
+                                slots.sort_unstable();
+                                for slot in slots {
+                                    if server.state(slot) < crate::net::slot_state::IN_WORLD {
+                                        continue;
+                                    }
+                                    let (pve, pvp) = self
+                                        .remote_players
+                                        .get(&slot)
+                                        .map_or((0, 0), |p| (p.deaths_pve, p.deaths_pvp));
+                                    self.chat
+                                        .command_roster
+                                        .push((server.slot_name(slot), pve, pvp));
+                                }
+                            }
                             // The chat commands draw the bare `Main.rand`
                             // stand-in (the C# chat path runs outside every
                             // swap); they also read the player state
@@ -3072,10 +3173,17 @@ impl App {
                     }
                     self.chat.text.clear();
                     self.chat.open = false;
+                    // `Main.ClosePlayerChat` (`Main.cs:18571-18577`):
+                    // `player[myPlayer].releaseHook/releaseThrow = false`
+                    // before the `:18370` close cue.
+                    if let Some(p) = self.player.as_mut() {
+                        p.release_hook = false;
+                        p.release_throw = false;
+                    }
                     self.chat.reset_offset();
                     // `Main.cs:18370` — the send tail plays sound 11 AFTER
                     // `ClosePlayerChat` + `chatRelease = false`.
-                    self.audio.play("Menu_Close");
+                    self.audio.play_menu("Menu_Close");
                 }
                 KeyCode::Escape if !edit_chord => {
                     // `Main.cs:18332-18335`: Escape only clears
@@ -3093,7 +3201,7 @@ impl App {
                     // `Main.GetInputText`'s press edge (`:20108`): one pop,
                     // then the per-update repeat machine (K8-21).
                     if self.chat.backspace_press() {
-                        self.audio.play("Menu_Tick");
+                        self.audio.play_menu("Menu_Tick");
                     }
                 }
                 _ => {
@@ -3112,7 +3220,7 @@ impl App {
         if matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) && self.chat_can_open() {
             // `DoUpdate_Enter_ToggleChat` (`Main.cs:18270`): sound 10 plays
             // BEFORE `OpenPlayerChat` + the `chatText = ""` reset.
-            self.audio.play("Menu_Open");
+            self.audio.play_menu("Menu_Open");
             self.chat.open = true;
             self.chat.text.clear(); // `:18272`
             // a13-loop-04-4 — mark the opening frame: C# samples the
@@ -3303,10 +3411,15 @@ impl App {
             String::new()
         };
         let mut field = crate::ui::keyboard::TextField::new(&self.chat.text, usize::MAX);
+        let before = self.chat.text.clone();
+        // The Backspace machine is owned by `ChatMonitor::input_tick`
+        // (`Main.cs:20369-20387`, once per update against the live held/old
+        // pair); this per-event edit pass must not reset it (`c2092`-`c2095`).
+        let mut scratch_repeat = crate::ui::keyboard::BackspaceRepeat::default();
         let (result, copy) = crate::ui::keyboard::get_input_text(
             &mut field,
             &keys,
-            &mut self.chat.backspace_repeat,
+            &mut scratch_repeat,
             &clipboard,
             false,
         );
@@ -3316,8 +3429,13 @@ impl App {
         if result.text != self.chat.text {
             self.chat.text = result.text;
             self.chat.text_dirty = true; // the width trim gates on this (F13)
-            // `Main.cs:18347-18350`: any change plays 12.
-            self.audio.play("Menu_Tick");
+        }
+        // `Main.cs:18616-18630`: trim the line width before deciding sound
+        // 12 — play it only when the post-trim text differs from the pre-edit
+        // line (`c2096`/`c2097`).
+        self.trim_chat_input_now();
+        if self.chat.text != before {
+            self.audio.play_menu("Menu_Tick");
         }
     }
 
@@ -3358,8 +3476,10 @@ impl App {
             return false;
         }
         if code == KeyCode::Backspace {
-            // The per-frame poll below owns the machine (`:20089-20107`).
-            self.front_keyboard_tick();
+            // The per-frame poll (`front_keyboard_tick`, `RedrawRequested`)
+            // owns the press edge + repeat machine (`Main.cs:20369-20392`);
+            // ticking here too double-stepped it on the press frame
+            // (`c2091`).
             return true;
         }
         let (control, shift, alt) = self.text_modifiers();
@@ -3407,11 +3527,15 @@ impl App {
         let Some(crate::app::flow::FrontScreen::Keyboard(session)) = self.front.as_mut() else {
             return false;
         };
+        // A typed/shortcut key event is not a `GetInputText` frame: restore
+        // the held-Backspace machine (rate/count) and held pair so the
+        // per-frame tick owns it — otherwise every typed char resets the
+        // repeat timer (`Main.cs:20369-20387`, `c2092`-`c2095`).
+        let saved_repeat = session.state.repeat.clone();
         let (_, copy) = session
             .state
             .get_input_text(&keys, &clipboard, allow_multi_line);
-        // This event is not a GetInputText frame: restore the held-Backspace
-        // pair so the per-frame tick owns the machine.
+        session.state.repeat = saved_repeat;
         session.state.backspace_held = back_held;
         if let Some(copy) = copy {
             crate::ui::clipboard::set_text(&copy);
@@ -3631,7 +3755,7 @@ impl App {
         self.window_focused
     }
 
-    /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`): the
+    /// `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18665-18680`): the
     /// Alt+Enter chord toggles fullscreen once while held (`toggleFullscreen`
     /// `Main.cs:1853` is the press-edge latch) and clears `chatRelease` so the
     /// same Enter never opens the chat. `pressed` is the winit edge; the latch
@@ -3647,7 +3771,7 @@ impl App {
             || self.physical_keys.contains(&KeyCode::NumpadEnter);
         if alt && enter {
             // The C# reads the pair's live state every update
-            // (`Main.cs:18385-18400`), so whichever key completes the chord
+            // (`Main.cs:18665-18680`), so whichever key completes the chord
             // (Enter→Alt or Alt→Enter) toggles once while the latch holds.
             if pressed && self.alt_enter_latch {
                 // `Main.ToggleFullScreen()` (`Main.cs:66253-66261`); the
@@ -3662,24 +3786,24 @@ impl App {
                     self.chat.text.clear();
                 }
             }
-            // `Main.cs:18394`: `Main.toggleFullscreen = false` while held.
+            // `Main.cs:18674`: `Main.toggleFullscreen = false` while held.
             self.alt_enter_latch = false;
             return pressed && is_enter;
         }
-        // `Main.cs:18398`: the else-arm re-arms only when the chord is clear.
+        // `Main.cs:18678`: the else-arm re-arms only when the chord is clear.
         self.alt_enter_latch = true;
         false
     }
 
     /// The F-key diagnostic toggles (`Main.DoUpdate_F10_ToggleFPS` /
     /// `DoUpdate_F8_ToggleNetDiagnostics` / `DoUpdate_F7_ToggleGraphicsDiagnostics`
-    /// / `DoUpdate_F11_ToggleUI`, `Main.cs:18402-18514`, called in that order
-    /// from `DoUpdate` `:17152-17156`). Each is a release-latch machine: the
+    /// / `DoUpdate_F11_ToggleUI`, `Main.cs:18682-18794`, called in that order
+    /// from `DoUpdate` `:17427-17431`). Each is a release-latch machine: the
     /// toggle fires once per press while the latch holds, then the latch
     /// clears; the else-arm (key up, or the chat/sign/chest-edit gate shut)
     /// re-arms it. `pressed` is the key state — the port feeds the winit
     /// press/release edges (the vanilla polls `keyState` every update).
-    /// W4-g21 batch 2: sites 19/20/21/23 (`:18416/:18432/:18460/:18498`) —
+    /// W4-g21 batch 2: sites 19/20/21/23 (`:18696/:18712/:18740/:18778`) —
     /// every toggle plays `SoundEngine.PlaySound(12)` (the int façade draws
     /// NO gameplay RNG, `SoundEngine.cs:102-108`).
     /// L3-12 — the front-end hover-enter edge: exactly ONE `Menu_Tick` on a
@@ -3712,7 +3836,7 @@ impl App {
     /// (`Lighting.NextLightMode`, `Lighting.cs:165-173`, S1-E-19). Shared by
     /// the pre-menu diagnostic pass (`diag_key`, c2046) and `world_key`.
     fn toggle_lighting_chord(&mut self) {
-        self.audio.play("Menu_Tick");
+        self.audio.play_menu("Menu_Tick");
         self.light_mode = self.light_mode.next();
         // `LightMode::ALL` port ordinal: Color 0, White 1, Retro 2, Trippy 3.
         self.settings.light_mode = tr_core::lighting::LightMode::ALL
@@ -3728,102 +3852,107 @@ impl App {
     }
 
     pub(crate) fn diag_key(&mut self, code: KeyCode, pressed: bool) {
-        // `!drawingPlayerChat && !editSign && !editChest` (`:18428/:18456/:18494`):
+        // `!drawingPlayerChat && !editSign && !editChest` (`:18708/:18736/:18774`):
         // the sign editor is the `KeyboardTail::SignEdit` front session
         // (`sign_editing`, `Main.editSign`), the chest editor is the rename
         // keyboard session (`chest_editing`).
         let gated = !self.chat.open && !self.chest_editing() && !self.sign_editing();
         match code {
-            // `DoUpdate_F11_ToggleUI` (`:18402-18424`) — NO chat/edit gate.
+            // `DoUpdate_F11_ToggleUI` (`:18682-18704`) — NO chat/edit gate.
             KeyCode::F11 => {
                 if pressed {
                     if self.release_ui {
-                        self.hide_ui = !self.hide_ui; // `:18408-18415`
-                        // `:18416` — the cue plays AFTER the flip.
-                        self.audio.play("Menu_Tick");
+                        self.hide_ui = !self.hide_ui; // `:18688-18695`
+                        // `:18696` — the cue plays AFTER the flip.
+                        self.audio.play_menu("Menu_Tick");
                     }
-                    self.release_ui = false; // `:18418`
+                    self.release_ui = false; // `:18698`
                 } else {
-                    self.release_ui = true; // `:18422`
+                    self.release_ui = true; // `:18702`
                 }
             }
-            // `DoUpdate_F7_ToggleGraphicsDiagnostics` (`:18426-18452`).
+            // `DoUpdate_F7_ToggleGraphicsDiagnostics` (`:18706-18732`).
             KeyCode::F7 => {
                 if pressed && gated {
                     if self.draw_release {
-                        self.audio.play("Menu_Tick"); // `:18432` — BEFORE the state
-                        let alt = self.keys.contains(&KeyCode::AltLeft)
-                            || self.keys.contains(&KeyCode::AltRight);
+                        self.audio.play_menu("Menu_Tick"); // `:18712` — BEFORE the state
+                        // C# reads the LIVE `keyState` (`Main.cs:18713`); the
+                        // raw physical set is the port's equivalent (`keys`
+                        // prunes keys pressed while the chat is open).
+                        let alt = self.physical_keys.contains(&KeyCode::AltLeft)
+                            || self.physical_keys.contains(&KeyCode::AltRight);
                         if alt {
-                            // `:18435` — `TimeLogger.ToggleLogging()`: the
+                            // `:18715` — `TimeLogger.ToggleLogging()`: the
                             // TimeLogger is unported (the render-target family
                             // deviation); the cue plays, the logging toggle
                             // is a no-op (ANALYSIS, W4-g21 batch 2).
                         } else {
-                            self.draw_diag = (self.draw_diag + 1) % 3; // `:18439`
+                            self.draw_diag = (self.draw_diag + 1) % 3; // `:18719`
                             if self.draw_diag > 0 {
-                                self.net_diag = false; // `:18440-18443`
+                                self.net_diag = false; // `:18720-18723`
                             }
                         }
                     }
-                    self.draw_release = false; // `:18446`
+                    self.draw_release = false; // `:18726`
                 } else {
-                    self.draw_release = true; // `:18450`
+                    self.draw_release = true; // `:18730`
                 }
             }
-            // `DoUpdate_F8_ToggleNetDiagnostics` (`:18454-18473`).
+            // `DoUpdate_F8_ToggleNetDiagnostics` (`:18734-18753`).
             KeyCode::F8 => {
                 if pressed && gated {
                     if self.net_release {
-                        self.audio.play("Menu_Tick"); // `:18460`
-                        self.net_diag = !self.net_diag; // `:18461`
+                        self.audio.play_menu("Menu_Tick"); // `:18740`
+                        self.net_diag = !self.net_diag; // `:18741`
                         if self.net_diag {
-                            self.draw_diag = 0; // `:18462-18465`
+                            self.draw_diag = 0; // `:18742-18745`
                         }
                     }
-                    self.net_release = false; // `:18467`
+                    self.net_release = false; // `:18747`
                 } else {
-                    self.net_release = true; // `:18471`
+                    self.net_release = true; // `:18751`
                 }
             }
-            // `DoUpdate_F10_ToggleFPS` (`:18492-18514`).
+            // `DoUpdate_F10_ToggleFPS` (`:18772-18794`).
             KeyCode::F10 => {
                 if pressed && gated {
                     if self.frame_release {
-                        self.audio.play("Menu_Tick"); // `:18498`
-                        self.show_frame_rate = !self.show_frame_rate; // `:18499-18506`
+                        self.audio.play_menu("Menu_Tick"); // `:18778`
+                        self.show_frame_rate = !self.show_frame_rate; // `:18779-18786`
                     }
-                    self.frame_release = false; // `:18508`
+                    self.frame_release = false; // `:18788`
                 } else {
-                    self.frame_release = true; // `:18512`
-                }
-            }
-            // `DoUpdate_F9_ToggleLighting` (`:18755-18770`) — runs in the
-            // same pre-menu/pre-front pass as F7/F8/F10/F11 (`Main.cs:17427-
-            // 17434` before the `gameMenu` return at `:17441-17447` and the
-            // fancy-UI/`CanUpdateGameplay` return at `:17453`), gated only on
-            // chat/sign/chest (`gated`); the palette key is Shift+F9. The
-            // winit press edge (repeats filtered at the event-loop entry)
-            // stands in for the C# `RGBRelease` latch (c2046).
-            KeyCode::F9 => {
-                if pressed
-                    && gated
-                    && (self.physical_keys.contains(&KeyCode::ShiftLeft)
-                        || self.physical_keys.contains(&KeyCode::ShiftRight))
-                {
-                    self.toggle_lighting_chord();
+                    self.frame_release = true; // `:18792`
                 }
             }
             _ => {}
+        }
+        // `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`): runs in the
+        // same pre-menu/pre-front pass as F7/F8/F10/F11 (`Main.cs:17427-17434`
+        // before the `gameMenu` return at `:17441-17447`) and samples the LIVE
+        // key state (`PressingShift() && IsKeyDown(F9)`) behind the
+        // `RGBRelease` latch: holding F9 then pressing Shift (or clearing the
+        // chat/sign/chest gate with both held) toggles once; a held chord does
+        // not repeat.
+        let shift = self.physical_keys.contains(&KeyCode::ShiftLeft)
+            || self.physical_keys.contains(&KeyCode::ShiftRight);
+        let f9 = self.physical_keys.contains(&KeyCode::F9);
+        if shift && f9 && gated {
+            if self.rgb_release {
+                self.toggle_lighting_chord();
+            }
+            self.rgb_release = false;
+        } else {
+            self.rgb_release = true;
         }
         // L3-13 — the AFK resets belong to `Player.SetSelectedItem`'s local
         // branch (`Player.cs:515-516`), not to the diagnostic toggles; the
         // old tail reset them on every F7/F8/F10/F11 press.
     }
 
-    /// `Player.TryOpeningFullscreenMap` (`Player.cs:29103-29119`): the open
+    /// `Player.TryOpeningFullscreenMap` (`Player.cs:29346-29362`): the open
     /// arm behind `Main.mapEnabled` — close the inventory, `CloseSign(quiet:
-    /// true)` (`:29108`), `SetTalkNPC(-1)` + `npcChatCornerItem = 0` (no port
+    /// true)` (`:29351`), `SetTalkNPC(-1)` + `npcChatCornerItem = 0` (no port
     /// counterpart), `PlaySound(10)`, scale 2.5 + `resetMapFull` (both ride
     /// `set_open`), `Main.MapPylonTile = (-1,-1)` (the overlay pick's
     /// pylon-click state — cleared on its seam; the union's `set_open` re-arm
@@ -3833,23 +3962,28 @@ impl App {
     /// (`Main.cs:41095-41104`) both ride it.
     pub(crate) fn try_open_fullscreen_map(&mut self) {
         if !self.settings.map_enabled {
-            return; // `:29105`
+            return; // `:29348`
         }
-        self.inventory_open = false; // `:29107`
-        // `CloseSign(quiet: true)` (`:29108`) — the latch clears and the
-        // chat text empties with NO cue; the map's own 10 (`:29111`) is the
+        self.inventory_open = false; // `:29350`
+        // `CloseSign(quiet: true)` (`:29351`) — the latch clears and the
+        // chat text empties with NO cue; the map's own 10 (`:29354`) is the
         // only sound.
-        crate::signs::close_sign(self, true); // `:29108`
-        self.talk_npc = None; // `:29109` — `SetTalkNPC(-1)`
-        // `:29110` only sets `Main.npcChatCornerItem = 0` (no port field); the
+        crate::signs::close_sign(self, true); // `:29351`
+        // `SetTalkNPC(-1)` (`:29352`) — the seam resets `shopping_settings` to
+        // `NotInShop` and `shop_mood` to 1.0 (`Player.cs:4371-4374`, c2110/c2111).
+        self.set_talk_npc(None);
+        // `:29353` only sets `Main.npcChatCornerItem = 0` (no port field); the
         // C# does NOT touch `Main.npcChatText` here, so the dialog text stays.
-        // `SoundEngine.PlaySound(10)` (`:29111`).
-        self.audio.play("Menu_Open");
+        // `SoundEngine.PlaySound(10)` (`:29354`).
+        self.audio.play_menu("Menu_Open");
         if let Some(m) = self.map.as_mut() {
-            // `set_open(true)` carries `:29112`/`:29114-29115` (scale 2.5,
+            // `set_open(true)` carries `:29357-29358` (scale 2.5,
             // `mapFullscreen = true`, `resetMapFull = true`).
             m.set_open(true);
         }
+        // `releaseInventory = false` (`Player.cs:29360`): suppresses the
+        // same-press `controlInv` arm when one key is bound to both (c2113).
+        self.release_inventory = false;
     }
 
     pub(crate) fn world_key(&mut self, code: KeyCode) {
@@ -3861,35 +3995,24 @@ impl App {
         // after the first hit; the bare block below keeps the same arms and
         // order as independent `if` blocks.
         {
-            // `Player.controlInv` (`Player.cs:25075-25082`) runs
-            // `Player.ToggleInv` for whatever key `Main.cInv` is bound to —
-            // Escape only by default (`Main.cs:67175`). The entire close chain
-            // below IS `ToggleInv`, so the arm is the binding guard, not the
-            // literal key (a rebind moves the whole chain).
-            if self.is_bound(crate::input_map::Action::Inventory, code) {
-                self.inventory_press();
-            }
-            if code == KeyCode::F1 {
+            // Event-driven press edge: each `world_key` call is a fresh press
+            // (repeats are filtered at the loop entry), so `releaseInventory`
+            // starts armed like the C# after a released `controlInv`
+            // (`Player.cs:25261-25264`); the map arm below can clear it for
+            // the same press (c2113).
+            self.release_inventory = true;
+            // Port-only debug overlay: F12 (c2119), behind the `debug` feature;
+            // F1 is vanilla's default `Loadout1` row (c2118).
+            #[cfg(feature = "debug")]
+            if code == KeyCode::F12 {
                 self.debug = !self.debug;
             }
             if code == KeyCode::F3 {
                 #[cfg(feature = "debug")]
                 crate::debug_panel::handle_key(self, KeyCode::F3);
             }
-            // `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`): the chord
-            // is Shift+F9, inert while the chat or a sign/chest editor owns
-            // the keyboard (`!drawingPlayerChat && !editSign && !editChest`).
-            // The winit press edge (repeats filtered at the event-loop entry)
-            // stands in for the C# `RGBRelease` latch.
-            if code == KeyCode::F9
-                && (self.physical_keys.contains(&KeyCode::ShiftLeft)
-                    || self.physical_keys.contains(&KeyCode::ShiftRight))
-                && !self.chat.open
-                && !self.sign_editing()
-                && !self.chest_editing()
-            {
-                self.toggle_lighting_chord();
-            }
+            // `DoUpdate_F9_ToggleLighting` (`Main.cs:18755-18770`) lives in
+            // the pre-route `diag_key` pass with the live `RGBRelease` latch.
             // The F3 workbench takes the keys first while it is open: its
             // filter consumes every character, so a typed `m`/`c` or Tab must
             // not also open the map / creative menu / cycle the map style.
@@ -3912,7 +4035,7 @@ impl App {
                 self.toggle_creative_menu_key();
             }
             if code == KeyCode::F11 {
-                // `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18402-18424`): the
+                // `Main.DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`): the
                 // press latch flips `Main.hideUI` + plays sound 12.
                 self.toggle_hide_ui(true);
             }
@@ -3921,16 +4044,56 @@ impl App {
                 // `Main.cs:67192`): with `Main.mapFullscreen` up the close
                 // plays ONE `PlaySound(11)` (`:24973`) and clears the flag
                 // (`:24974`); otherwise the open arm is
-                // `TryOpeningFullscreenMap` (`:24978` → `Player.cs:29103-
-                // 29119`), whose `PlaySound(10)` (`:29111`) is the single
-                // open cue behind `Main.mapEnabled` (`:29105`).
+                // `TryOpeningFullscreenMap` (`:24978` → `Player.cs:29346-
+                // 29362`), whose `PlaySound(10)` (`:29354`) is the single
+                // open cue behind `Main.mapEnabled` (`:29348`).
                 if self.map.as_ref().is_some_and(|m| m.open) {
-                    self.audio.play("Menu_Close"); // `:24973`
+                    self.audio.play_menu("Menu_Close"); // `:24973`
                     if let Some(m) = self.map.as_mut() {
                         m.set_open(false); // `:24974`
                     }
                 } else {
                     self.try_open_fullscreen_map(); // `:24978`
+                }
+            }
+            // `Player.controlInv` (`Player.cs:25253-25264`) runs AFTER the
+            // map-full block (`:25145-25164`): `TryOpeningFullscreenMap`
+            // cleared `releaseInventory` (`:29360`), so a key bound to both
+            // map-full and inventory runs only the map arm on open (c2113).
+            if self.is_bound(crate::input_map::Action::Inventory, code)
+                && self.release_inventory
+            {
+                self.inventory_press();
+                self.release_inventory = false; // `:25259`
+            }
+            // `TriggersSet.CopyInto` (`TriggersSet.cs:805-824`): the profile's
+            // `Loadout1`..`Loadout3`/`NextLoadout`/`PreviousLoadout` rows call
+            // `TrySwitchingLoadout(0..2)` / next / previous on the press edge
+            // (`JustBecameTrue`; repeats are filtered at the loop entry). The
+            // debug overlay moved to F12 so F1/F2/F3 reach these rows (c2118).
+            if self.profile_row_bound("Loadout1", code) {
+                let _ = self.try_switching_loadout(0);
+            }
+            if self.profile_row_bound("Loadout2", code) {
+                let _ = self.try_switching_loadout(1);
+            }
+            if self.profile_row_bound("Loadout3", code) {
+                let _ = self.try_switching_loadout(2);
+            }
+            if self.profile_row_bound("NextLoadout", code) {
+                if let Some(i) = self
+                    .player
+                    .as_ref()
+                    .map(|p| (p.current_loadout_index + 1) % p.loadouts.len())
+                {
+                    let _ = self.try_switching_loadout(i);
+                }
+            }
+            if self.profile_row_bound("PreviousLoadout", code) {
+                if let Some(i) = self.player.as_ref().map(|p| {
+                    (p.current_loadout_index + p.loadouts.len() - 1) % p.loadouts.len()
+                }) {
+                    let _ = self.try_switching_loadout(i);
                 }
             }
             // `MapAction::Style` is deliberately NOT handled here:
@@ -4022,33 +4185,85 @@ impl App {
         if self.menu.is_some() || self.front.is_some() || self.chat.open {
             return;
         }
-        if crate::input_map::is_bound_mouse(&self.keybinds, Action::Inventory, button) {
+        // Fresh press edge: arm the `releaseInventory` latch like the C#
+        // released `controlInv` tick (`Player.cs:25261-25264`).
+        self.release_inventory = true;
+        // `Player.ToggleCreativeMenu` on its `MouseKeys` bind (c2112).
+        if self.profile_row_bound_mouse("ToggleCreativeMenu", button) {
+            self.toggle_creative_menu_key();
+        }
+        // `TriggersSet.CopyInto`'s loadout rows (`TriggersSet.cs:805-824`) on a
+        // mouse-button bind (c2118).
+        if self.profile_row_bound_mouse("Loadout1", button) {
+            let _ = self.try_switching_loadout(0);
+        }
+        if self.profile_row_bound_mouse("Loadout2", button) {
+            let _ = self.try_switching_loadout(1);
+        }
+        if self.profile_row_bound_mouse("Loadout3", button) {
+            let _ = self.try_switching_loadout(2);
+        }
+        if self.profile_row_bound_mouse("NextLoadout", button) {
+            if let Some(i) = self
+                .player
+                .as_ref()
+                .map(|p| (p.current_loadout_index + 1) % p.loadouts.len())
+            {
+                let _ = self.try_switching_loadout(i);
+            }
+        }
+        if self.profile_row_bound_mouse("PreviousLoadout", button) {
+            if let Some(i) = self.player.as_ref().map(|p| {
+                (p.current_loadout_index + p.loadouts.len() - 1) % p.loadouts.len()
+            }) {
+                let _ = self.try_switching_loadout(i);
+            }
+        }
+        // `mapFullScreen` (`Player.cs:25145-25164`) runs BEFORE `controlInv`
+        // (`:25253-25264`), and its open arm clears `releaseInventory`.
+        if crate::input_map::mouse_key_name(button).is_some_and(|name| {
+            self.map_binds[crate::input_map::MapAction::Full.index()].as_str() == name
+        }) {
+            if self.map.as_ref().is_some_and(|m| m.open) {
+                self.audio.play_menu("Menu_Close"); // `:25151`
+                if let Some(m) = self.map.as_mut() {
+                    m.set_open(false); // `:25152`
+                }
+            } else {
+                self.try_open_fullscreen_map(); // `:25156`
+            }
+        }
+        if crate::input_map::is_bound_mouse(&self.keybinds, Action::Inventory, button)
+            && self.release_inventory
+        {
             self.inventory_press();
+            self.release_inventory = false; // `:25259`
         }
         if crate::input_map::is_bound_mouse(&self.keybinds, Action::Smart, button) {
             self.smart_press();
         }
     }
 
-    /// `Player.ToggleInv` (`Player.cs:4972-5035`) — the Inventory press edge
+    /// `Player.ToggleInv` (`Player.cs:4964-5073`) — the Inventory press edge
     /// (bound key from `world_key`, or a mouse button from
     /// [`Self::world_mouse_press`]).
     fn inventory_press(&mut self) {
-        // `Player.ToggleInv` (`Player.cs:4972-5035`) close order:
+        // `Player.ToggleInv` (`Player.cs:4964-5073`) close order:
         // mapFullscreen → InBuildingMode → ingameOptionsWindow →
         // inFancyUI → CaptureManager.Active → talkNPC → sign →
         // clothesWindow → NewCraftingUI.Visible → inventory. The port
         // has no InBuildingMode/clothesWindow state (documented
         // deviations in ANALYSIS); the fullscreen map is FIRST.
         if self.map.as_ref().is_some_and(|m| m.open) {
-            // `Player.ToggleInv`'s first arm (`Player.cs:4972-4976`):
+            // `Player.ToggleInv`'s first arm (`Player.cs:4967-4971`):
             // `Main.mapFullscreen = false`, `releaseInventory = false`,
             // then ONE `SoundEngine.PlaySound(11)` — the press is
             // consumed, no inventory toggle.
             if let Some(m) = self.map.as_mut() {
                 m.set_open(false);
             }
-            self.audio.play("Menu_Close"); // `:4976`
+            self.release_inventory = false; // `Player.cs:4970`
+            self.audio.play_menu("Menu_Close"); // `:4971`
         } else if self.ingame_options.open {
             // BUG-11 + HUD #26: `IngameOptions.Close`
             // (`IngameOptions.cs:89-101`) is the vanilla's first close
@@ -4058,7 +4273,7 @@ impl App {
             // and the equipment column it gates — must come back, not
             // disappear with the panel.
             self.ingame_options.close();
-            self.audio.play("Menu_Close"); // `:96` PlaySound(11)
+            self.audio.play_menu("Menu_Close"); // `:96` PlaySound(11)
             self.inventory_open = true; // `:98`
             let _ = self.settings.save(); // `:99`
         } else if self.bestiary_open {
@@ -4068,10 +4283,17 @@ impl App {
             // runs `IngameFancyUI.Close`, which plays sound 11 and
             // re-opens `Main.playerInventory` for the bestiary (not
             // UIEmotesMenu/UIVirtualKeyboard, `IngameFancyUI.cs:169-184`).
-            self.audio.play("Menu_Close");
+            self.audio.play_menu("Menu_Close");
             if self.menu.is_none() && self.front.is_none() {
                 self.inventory_open = true;
             }
+        } else if self.achievements_open {
+            // `Player.ToggleInv`'s `Main.inFancyUI` arm (`Player.cs:4992-4995`)
+            // — `IngameFancyUI.Close` (`IngameFancyUI.cs:162-188`): a
+            // non-quiet close plays sound 11 and re-opens `Main.playerInventory`
+            // for `UIAchievementsMenu` (`:181-184`). Reached on whatever key
+            // `Action::Inventory` is bound to, not a hard-coded Escape (c2114).
+            self.close_achievements_panel();
         } else if self.debug_commands_open {
             // The overlay's Escape closes it (`IngameFancyUI`'s
             // GoBack — the port's Escape stand-in, the achievements
@@ -4084,7 +4306,7 @@ impl App {
             // `IngameFancyUI.Close` (`:162-188`) plays sound 11 for
             // every non-quiet close; UIEmotesMenu leaves
             // `Main.playerInventory` untouched (`:176-179`).
-            self.audio.play("Menu_Close");
+            self.audio.play_menu("Menu_Close");
         } else if self.capture.interface.active {
             // `Player.ToggleInv`'s capture arm (`Player.cs:5001-5004`):
             // `CaptureManager.Instance.Active = false` — no sound, no
@@ -4096,9 +4318,11 @@ impl App {
             // `PlaySound(11)` (`:5010`) and `playerInventory =
             // false` — the press is consumed, no inventory toggle.
             // (`npcChatCornerItem` has no port field.)
-            self.talk_npc = None;
+            // `SetTalkNPC(-1)` resets `shopping_settings` to `NotInShop` and
+            // `shop_mood` to 1.0 (`Player.cs:4371-4374`, c2110/c2111).
+            self.set_talk_npc(None);
             self.npc_chat_text.clear();
-            self.audio.play("Menu_Close");
+            self.audio.play_menu("Menu_Close");
             self.inventory_open = false;
         } else if self.player.as_ref().is_some_and(|p| p.sign >= 0) {
             // `Player.ToggleInv`'s sign arm (`Player.cs:5017-5020`):
@@ -4117,13 +4341,13 @@ impl App {
             // the boot state must fall through to the open arm below.)
             self.crafting_open = false;
             self.inventory_open = false;
-            self.audio.play("Menu_Close");
+            self.audio.play_menu("Menu_Close");
         } else {
             self.inventory_open = !self.inventory_open;
             // W4-e10 — `ToggleInv`'s close arm plays 11
             // (`Player.cs:5056`); the open arm's `OpenInventory()`
             // plays 10 (`Player.cs:5087`, `quiet` false).
-            self.audio.play(if self.inventory_open {
+            self.audio.play_menu(if self.inventory_open {
                 "Menu_Open"
             } else {
                 "Menu_Close"
@@ -4131,20 +4355,29 @@ impl App {
         }
     }
 
-    /// `Player.TryToToggleSmartCursor` press edge (`Player.cs:28814-28839`) —
+    /// `Player.TryToToggleSmartCursor` press edge (`Player.cs:29053-29083`) —
     /// reached from a bound key (`world_key`) or a bound mouse button
     /// ([`Self::world_mouse_press`]).
     fn smart_press(&mut self) {
+        // `Player.cs:24955-24986`: the `Main.mapFullscreen` block zeroes
+        // `controlSmart` before `TryToToggleSmartCursor` runs, so the smart
+        // key neither toggles nor plays 12 while the fullscreen map is open
+        // (hold mode also drops the wanted state, `:29068-29078`).
+        if self.map.as_ref().is_some_and(|m| m.open) {
+            if !self.settings.smart_cursor_toggle {
+                self.smart_cursor_used = false;
+            }
+            return;
+        }
         // `Player.cs:25041-25054`: the toggle runs only inside
         // `if (PlayerInput.UsingGamepad || !mouseInterface ||
         // !ItemSlot.Options.DisableLeftShiftTrashCan)`; with no
-        // gamepad and the vanilla default
-        // `DisableLeftShiftTrashCan = true` (`UI/ItemSlot.cs:28`) the
-        // live gate is `!mouseInterface`, so a pointer over UI does not
-        // toggle.
-        if !self.mouse_interface_now() {
+        // gamepad the live gate is `!mouseInterface ||
+        // !settings.disable_left_shift_trash`, so a pointer over UI does not
+        // toggle only while the option is on (vanilla default).
+        if !self.mouse_interface_now() || !self.settings.disable_left_shift_trash {
             // The smart-cursor toggle (`Player.TryToToggleSmartCursor`,
-            // `Player.cs:24867`/`:28814-28820`): the press edge flips
+            // `Player.cs:24867`/`:29053-29061`): the press edge flips
             // `Main.SmartCursorWanted_Mouse` while
             // `Main.cSmartCursorModeIsToggleAndNotHold` (`Main.cs:67178`,
             // the port's persisted `settings.smart_cursor_toggle`) selects
@@ -4153,15 +4386,15 @@ impl App {
             // persisted setting is never read as the state.
             //
             // `SoundEngine.PlaySound(12)` — BOTH the toggle-mode press
-            // (`Player.cs:28820`) and the hold-mode press (`Player.cs:28827`)
+            // (`Player.cs:29059`) and the hold-mode press (`Player.cs:29066`)
             // play the same Menu_Tick cue; the port's single press-edge play
             // covers the pair (the hold mode's state tracks the key, the
             // release arm in `window_event` clears it).
-            self.audio.play_menu("Menu_Tick"); // `:28820`/`:28827`
+            self.audio.play_menu("Menu_Tick"); // `:29059`/`:29066`
             if self.settings.smart_cursor_toggle {
                 self.smart_cursor_used = !self.smart_cursor_used;
             } else {
-                // The hold mode (`:28835-28839`): the state tracks the key
+                // The hold mode (`:29068-29082`): the state tracks the key
                 // (the release arm in `window_event` clears it).
                 self.smart_cursor_used = true;
             }
@@ -4626,6 +4859,32 @@ mod tests {
         assert!(!app.smart_cursor_used, "LeftShift is not the smart-cursor key");
     }
 
+    /// AUDIT 4 c2128/c2130 — `Player.cs:25041-25054`: the smart-cursor gate
+    /// is `!mouseInterface || !DisableLeftShiftTrashCan`; with the option off
+    /// the toggle runs even while the pointer is over UI.
+    #[test]
+    fn c2128_smart_cursor_toggles_over_ui_when_the_trash_option_is_off() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.chat_mouse_interface = true; // `mouseInterface` claimed (UI hover)
+        app.settings.disable_left_shift_trash = true;
+        app.world_key(KeyCode::ControlLeft);
+        assert!(!app.smart_cursor_used, "default option gates over UI");
+        app.settings.disable_left_shift_trash = false;
+        app.world_key(KeyCode::ControlLeft);
+        assert!(app.smart_cursor_used, "option off: `:25041` third disjunct");
+    }
+
+    /// AUDIT 4 c2129 — `Player.cs:24955-24986` zeroes `controlSmart` while
+    /// `Main.mapFullscreen` is up, so the smart key neither toggles nor plays.
+    #[test]
+    fn c2129_smart_cursor_key_is_dead_while_the_map_is_fullscreen() {
+        let mut app = map_app();
+        let before = app.audio.played_count();
+        app.world_key(KeyCode::ControlLeft);
+        assert!(!app.smart_cursor_used, "controlSmart = false under the map");
+        assert_eq!(app.audio.played_count(), before, "no Menu_Tick under the map");
+    }
+
     #[test]
     fn m7_ui_5_a_rebound_key_drives_the_action_and_frees_the_old_one() {
         // `Main.cMapFull` (`Main.cs:2241`, default `M`): the row the
@@ -4732,6 +4991,26 @@ mod tests {
         assert!(app.inventory_open, "Mouse4 toggles the inventory");
         app.world_mouse_press(MouseButton::Back);
         assert!(!app.inventory_open, "a second Mouse4 closes it");
+    }
+
+    /// c5724 — a front screen's `KeyboardUI` `Inventory` (Back / `FancyExit`)
+    /// row rebound to `Mouse4` (`MouseKeys`, `PlayerInput.cs:1435-1459`,
+    /// `:1506-1521`, `:1539`) backs out on the mouse press like Escape.
+    #[test]
+    fn c5724_front_mouse_back_fires_for_a_mouse_bound_ui_inventory_row() {
+        use crate::app::flow::FrontScreen;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.front = Some(FrontScreen::CharSelect);
+        app.ingame_options.controls.listening = Some((
+            "Inventory",
+            crate::input_profiles::InputMode::KeyboardUi,
+        ));
+        assert!(app.ingame_options.controls.bind_key("Mouse4"));
+        assert!(app.is_bound_ui_mouse(crate::input_map::Action::Inventory, MouseButton::Back));
+        assert!(!app.is_bound_ui_mouse(crate::input_map::Action::Inventory, MouseButton::Middle));
+        assert!(app.front_mouse_back(MouseButton::Back), "Mouse4 backs out");
+        assert!(app.front.is_none(), "CharSelect Back leaves the front screen");
+        assert!(app.menu.is_some(), "and lands on the main menu");
     }
 
     /// a13-161 — `KeyboardUI`'s `KeyStatus["MouseLeft"] = ["Mouse1", "Space"]`
@@ -5385,20 +5664,35 @@ mod tests {
         let mut app = flow_app(None, vec![], vec![]);
         let mode_before = app.light_mode;
         let before = app.audio.played_count();
-        app.world_key(KeyCode::F9);
+        // F9 alone: the chord is not complete.
+        app.physical_keys.insert(KeyCode::F9);
+        app.diag_key(KeyCode::F9, true);
         assert_eq!(app.light_mode, mode_before, "F9 alone does not cycle");
         assert_eq!(app.audio.played_count(), before, "no bare-F9 cue");
+        // Shift pressed while F9 is already held completes the chord
+        // (`RGBRelease` is armed, `Main.cs:18757-18769`).
         app.physical_keys.insert(KeyCode::ShiftLeft);
-        app.world_key(KeyCode::F9);
+        app.diag_key(KeyCode::ShiftLeft, true);
         assert_eq!(app.light_mode, mode_before.next(), "the mode cycled");
         assert_eq!(app.audio.played_count(), before + 1, "one Menu_Tick cue");
+        // A held chord does not repeat (`RGBRelease = false`).
+        app.diag_key(KeyCode::F9, true);
+        assert_eq!(app.light_mode, mode_before.next(), "no repeat while held");
+        assert_eq!(app.audio.played_count(), before + 1);
+        // Releasing Shift re-arms the latch; pressing it again toggles once.
+        app.physical_keys.remove(&KeyCode::ShiftLeft);
+        app.diag_key(KeyCode::ShiftLeft, false);
+        app.physical_keys.insert(KeyCode::ShiftLeft);
+        app.diag_key(KeyCode::ShiftLeft, true);
+        assert_eq!(app.light_mode, mode_before.next().next());
+        assert_eq!(app.audio.played_count(), before + 2);
     }
 
     // ------------------------------------------------------------------
     // W4-g21 batch 2 — the F-key diagnostic toggles (sites 19/20/21/23).
     // ------------------------------------------------------------------
 
-    /// `DoUpdate_F11_ToggleUI` (`Main.cs:18402-18424`): the release latch
+    /// `DoUpdate_F11_ToggleUI` (`Main.cs:18682-18704`): the release latch
     /// fires the flip + sound 12 once per press; the key-up re-arms it.
     #[test]
     fn w4_g21_f11_toggles_hide_ui_once_per_press() {
@@ -5419,7 +5713,7 @@ mod tests {
         assert_eq!(app.audio.played_count(), before + 2);
     }
 
-    /// `DoUpdate_F7_ToggleGraphicsDiagnostics` (`Main.cs:18426-18452`): the
+    /// `DoUpdate_F7_ToggleGraphicsDiagnostics` (`Main.cs:18706-18732`): the
     /// `(drawDiag + 1) % 3` cycle plays sound 12 first; `drawDiag > 0` clears
     /// the net-diagnostics flag.
     #[test]
@@ -5430,7 +5724,7 @@ mod tests {
         let before = app.audio.played_count();
         app.diag_key(KeyCode::F7, true);
         assert_eq!(app.draw_diag, 1);
-        assert!(!app.net_diag, "`:18440-18443` clears the net flag");
+        assert!(!app.net_diag, "`:18720-18723` clears the net flag");
         assert_eq!(app.audio.played_count(), before + 1);
         app.diag_key(KeyCode::F7, false);
         app.diag_key(KeyCode::F7, true);
@@ -5440,7 +5734,7 @@ mod tests {
         assert_eq!(app.draw_diag, 0, "the cycle wraps at 3");
     }
 
-    /// `DoUpdate_F8_ToggleNetDiagnostics` (`Main.cs:18454-18473`): turning the
+    /// `DoUpdate_F8_ToggleNetDiagnostics` (`Main.cs:18734-18753`): turning the
     /// net flag on zeroes `drawDiag`; the cue plays before the flip.
     #[test]
     fn w4_g21_f8_toggles_net_diag_and_zeroes_draw_diag() {
@@ -5450,11 +5744,11 @@ mod tests {
         let before = app.audio.played_count();
         app.diag_key(KeyCode::F8, true);
         assert!(app.net_diag);
-        assert_eq!(app.draw_diag, 0, "`:18462-18465`");
+        assert_eq!(app.draw_diag, 0, "`:18742-18745`");
         assert_eq!(app.audio.played_count(), before + 1);
     }
 
-    /// `DoUpdate_F10_ToggleFPS` (`Main.cs:18492-18514`): the FPS flag flips
+    /// `DoUpdate_F10_ToggleFPS` (`Main.cs:18772-18794`): the FPS flag flips
     /// with sound 12.
     #[test]
     fn w4_g21_f10_toggles_show_frame_rate() {
@@ -5469,7 +5763,7 @@ mod tests {
         assert!(!app.show_frame_rate);
     }
 
-    /// The chat/edit gate (`:18428/:18456/:18494`): while the chat is open the
+    /// The chat/edit gate (`:18708/:18736/:18774`): while the chat is open the
     /// F7/F8/F10 toggles stand down (and re-arm their latches); F11 has no gate.
     #[test]
     fn w4_g21_the_chat_gate_shuts_f7_f8_f10_but_not_f11() {
@@ -5506,7 +5800,7 @@ mod tests {
         assert!(app.debug, "F1 remains the debug overlay");
     }
 
-    /// f2 L3-5 — `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18385-18400`):
+    /// f2 L3-5 — `DoUpdate_AltEnter_ToggleFullscreen` (`Main.cs:18665-18680`):
     /// the chord toggles once while held, re-arms on release, and the same
     /// Enter is consumed (never opens the chat).
     #[test]
@@ -5563,7 +5857,7 @@ mod tests {
         app.physical_keys.remove(&KeyCode::AltLeft);
         assert!(!app.alt_enter_key(KeyCode::Enter, true));
         // Enter pressed first, then Alt: the C# polls the pair every update,
-        // so the completed chord still toggles (`Main.cs:18385-18400`).
+        // so the completed chord still toggles (`Main.cs:18665-18680`).
         let before_enter_first = app.ingame_options.display.fullscreen;
         app.physical_keys.insert(KeyCode::AltLeft);
         assert!(
@@ -5619,7 +5913,7 @@ mod tests {
             &crate::settings::Settings::default(),
         );
         let monitor = PhysicalSize::new(2560, 1440);
-        // Vanilla's first-run defaults (`Main.cs:67004-67005`).
+        // Vanilla's first-run defaults (`Main.cs:1756-1758`).
         assert!(!d.fullscreen && d.borderless);
         assert_eq!(
             boot_window_mode(&d, true, false, monitor),
@@ -5629,7 +5923,7 @@ mod tests {
             },
             "borderless + maximized fills the monitor with a borderless window"
         );
-        // `SetDisplayModeAsBorderless` (`Main.cs:52315-52338`): a borderless
+        // `SetDisplayModeAsBorderless` (`Main.cs:53717-53727`): a borderless
         // window without maximize takes the MONITOR bounds, not the saved pair.
         d.width = 1920;
         d.height = 1080;
@@ -5646,7 +5940,7 @@ mod tests {
             boot_window_mode(&d, true, false, monitor),
             BootWindowMode::Fullscreen
         );
-        // Decorated: the plain and maximized arms (`Main.cs:4305-4313`).
+        // Decorated: the plain and maximized arms (`Main.cs:4549-4565`).
         d.fullscreen = false;
         d.borderless = false;
         assert_eq!(
@@ -5971,7 +6265,8 @@ mod tests {
         app.settings.light_mode = 0;
         app.light_mode = tr_core::lighting::LightMode::ALL[0];
         app.physical_keys.insert(KeyCode::ShiftLeft);
-        app.world_key(KeyCode::F9);
+        app.physical_keys.insert(KeyCode::F9);
+        app.diag_key(KeyCode::F9, true);
         let expected = tr_core::lighting::LightMode::ALL[0].next();
         assert_eq!(app.light_mode, expected, "Shift+F9 cycles the live mode");
         let ordinal = tr_core::lighting::LightMode::ALL
@@ -6147,7 +6442,7 @@ mod display_surface_tests {
     /// f2 L3-4 — winit reports the borderless form and exclusive fullscreen
     /// through the same `Fullscreen` state; only the persisted
     /// `Fullscreen`/`TR_FORCE_FULLSCREEN` arm stretches the chosen internal
-    /// resolution. `SetDisplayModeAsBorderless` (`Main.cs:52315-52338`) uses
+    /// resolution. `SetDisplayModeAsBorderless` (`Main.cs:53717-53727`) uses
     /// the monitor, so a borderless window must NOT stretch the saved pair.
     #[test]
     fn f2_l3_4_borderless_fullscreen_is_not_the_internal_resolution_arm() {

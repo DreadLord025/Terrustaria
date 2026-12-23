@@ -676,6 +676,23 @@ pub(crate) fn world_clear(ev: &mut WorldEvents) {
     // restore), so this fn leaves them alone (the C#'s own scope).
 } 
 
+/// `BirthdayParty.WorldClear` + `LanternNight.WorldClear` alone
+/// (`BirthdayParty.cs:174-181`, `LanternNight.cs:119-125`) — the two clears
+/// `Main.ClearVisualPostProcessEffects` runs (`Main.cs:53646-53647`).
+/// Unlike [`world_clear`] this leaves `free_cake` alone (the
+/// ClearVisualPostProcessEffects body does not touch `NPC.freeCake`).
+pub(crate) fn clear_visual_world_events(ev: &mut WorldEvents) {
+    ev.manual_lanterns = false;
+    ev.genuine_lanterns = false;
+    ev.lantern_nights_on_cooldown = 0;
+    ev.was_lantern_night = false;
+    ev.manual_party = false;
+    ev.genuine_party = false;
+    ev.party_days_on_cooldown = 0;
+    ev.celebrating_npcs.clear();
+    ev.was_celebrating = false;
+}
+
 
 #[cfg(test)]
 mod tests {

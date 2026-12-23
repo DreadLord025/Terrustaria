@@ -208,8 +208,12 @@ struct ProjStepWatch {
 /// world-sim spawn drains call this once per newly created NPC on the
 /// `UpdateProjectiles` stream (the C# call sits inside the projectile AI/Kill
 /// under the `Main.cs:17775` swap).
-fn new_npc_ftw_type(ftw: bool, rng: &mut tr_core::UnifiedRandom, npc_type: u16) -> u16 {
-    if ftw && rng.next_max(3) != 0 {
+pub(crate) fn new_npc_ftw_type(
+    ftw: bool,
+    rng: &mut dyn tr_core::loot::DropRng,
+    npc_type: u16,
+) -> u16 {
+    if ftw && tr_core::loot::DropRng::next_max(rng, 3) != 0 {
         match npc_type {
             46 => 614,
             62 => 66,
@@ -1830,7 +1834,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             app.audio.play_star_chime(style, x, y, app.rngs.stream(crate::app::RngKey::UpdateProjectiles));
         } else if id == 2 && style == -34 {
             // S1-E-21h d75 part 4 — the 1106 Foxparks flame's per-life cue
-            // (`Projectile.cs:41369`, `PlaySound(SoundID.FoxparksFlame,
+            // (`Projectile.cs:42058`, `PlaySound(SoundID.FoxparksFlame,
             // Center)`): the −34 named-row marker routes to the NAMED
             // (2, 34) row at volume 0.15 (`SoundID.cs:1725`) — the plain
             // +34 tuple stays Item34's (d76's Nebula Blaze latch, volume
@@ -2197,7 +2201,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // (`attempt_grow_tree_from_sapling_ext`): the C# calls pass the parked
     // addon and `ignoreWalls: true` (`Projectile.cs:24425/24427`).
     for (x, y, underground, addon) in app.projectiles.drain_sapling_grows() {
-        let _ = tr_core::growth::attempt_grow_tree_from_sapling_ext(
+        let grew = tr_core::growth::attempt_grow_tree_from_sapling_ext(
             &mut app.world,
             x,
             y,
@@ -2206,6 +2210,16 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             true,
             app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
         );
+        // The grow bodies' `if (Main.netMode == 2) NetMessage.SendTileSquare(…)`
+        // tail (`WorldGen.cs:30551-30554` GrowTree, `:31145-31148`
+        // GrowTreeWithSettings, `:27479` GrowPalmTree); host-only relay.
+        if grew {
+            if let Some((sx, sy, sw, sh)) =
+                tr_core::growth::grown_tree_tile_square(&app.world, x, y)
+            {
+                app.send_tile_square_echo(sx, sy, sw, sh);
+            }
+        }
     }
     // W4-d4 — the beach ball's `Game.BallBounceResult` broadcasts
     // (`Projectile.cs:18605-18608`, the type-155 movement arm): the C#
@@ -2423,16 +2437,16 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             0,
         );
     }
-    // W4-d4 — `Kill()`'s world-drop drain (`Projectile.cs:77572-77615` the
-    // rope-coil refund ladder, `:77620-77623` the beach ball's return): the
+    // W4-d4 — `Kill()`'s world-drop drain (`Projectile.cs:79311-79354` the
+    // rope-coil refund ladder, `:79359-79362` the beach ball's return): the
     // pool's death hook queued `(item, stack, base.Center, zero_velocity)`;
     // each spawns an `Item.NewItem` WORLD drop at the recorded centre (NOT
     // a bobber catch — no inventory hand-off). The COIL calls pass no
     // velocity, so the C# draws the pair inline under `Kill()`
-    // (`Item.cs:49749-49750`: X = Next(-30,31)*0.1, Y = Next(-40,-15)*0.1 —
+    // (`Item.cs:41941-41942`: X = Next(-30,31)*0.1, Y = Next(-40,-15)*0.1 —
     // none of the kinds is `ItemNoGravity`, `ItemID.cs:1320`); the BALL
-    // call passes `Vector2.Zero` (`:77622`) — the `velocity.HasValue` arm
-    // (`Item.cs:49738-49741`) sets (0,0) and draws NOTHING (the SEAL-VERIFY
+    // call passes `Vector2.Zero` (`:79361`) — the `velocity.HasValue` arm
+    // (`Item.cs:41930-41933`) sets (0,0) and draws NOTHING (the SEAL-VERIFY
     // fix). `prefix: 0` draws nothing. The C# `RequestNewItem` runs
     // synchronously in `Kill()` under the `UpdateProjectiles` swap
     // (`Main.cs:17775`), so the port draws the pair on `UpdateProjectiles`
@@ -2453,7 +2467,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 rng.next_range(-40, -15) as f32 * 0.1,
             )
         };
-        // `WorldItem.Center = center` (`Item.cs:49736`) — the port's 14×14
+        // `WorldItem.Center = center` (`Item.cs:41928`) — the port's 14×14
         // drop box centred on the dead projectile's centre (the universal
         // `ItemDrop` box deviation, the bug-net catch precedent).
         let half = crate::item::SIZE * 0.5;
@@ -2494,7 +2508,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         }
     }
     // W4-d6 residual — the Spectre-heal orb spawns (`Projectile.ghostHeal`,
-    // `Projectile.cs:12095`): the damage walk queued `(owner, x, y, ai0,
+    // `Projectile.cs:12008-12040`): the damage walk queued `(owner, x, y, ai0,
     // ai1)` per qualifying hit; the pass spawns each 298 CENTRED on the
     // victim point (`NewProjectile`'s half-extent subtract,
     // `Projectile.cs:10876-10877` — the c6 BladeShot precedent), zero
@@ -2517,7 +2531,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         );
     }
     // W4-d6 residual 5 — the Spectre-Mask damage-share spawns
-    // (`Projectile.ghostHurt`, `Projectile.cs:12060`): the damage walk
+    // (`Projectile.ghostHurt`, `Projectile.cs:11952-12006`): the damage walk
     // queued `(owner, x, y, vx, vy, damage, ai0 target)` per qualifying hit
     // (the direction rolls ran at the hit); the pass spawns each 356
     // CENTRED on the victim point (the `NewProjectile` half-extent
@@ -2540,7 +2554,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         );
     }
     // W4-d6 residual 5 — the Vampire Knives' heal-orb spawns
-    // (`Projectile.vampireHeal`, `Projectile.cs:12104`): `(owner, x, y,
+    // (`Projectile.vampireHeal`, `Projectile.cs:12043-12052`): `(owner, x, y,
     // ai0 owner, ai1 float share)` per qualifying 304 hit; the pass spawns
     // each 305 centred on the victim, zero velocity, damage 0. Draw-free.
     for (owner, x, y, ai0, ai1) in app.projectiles.drain_vampire_orbs() {
@@ -2597,18 +2611,16 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         );
     }
     // W4-d20 — the aiStyle-192 jumino's completion gift (`AI_192_JuminoAnimation`
-    // `Projectile.cs:41632-41637`): `Item.NewItem(EntitySource_Gift, Center +
+    // `Projectile.cs:42214`, gift at `:42333-42338`): `Item.NewItem(EntitySource_Gift, Center +
     // (0, 12), 5276)` then `velocity = (0, 0)`. `Item.NewItem`'s default
     // velocity draws TWO bounded ints on `Main.rand` (the `UpdateProjectiles`
     // swap, `Main.cs:17775`) before the explicit zeroing overrides them; prefix
-    // 0 rolls nothing (`Item.Prefix(0)`, `Item.cs:49730`). The port keeps those
+    // 0 rolls nothing (`Item.Prefix(0)`, `Item.cs:505-508`). The port keeps those
     // two draws, then zeroes the velocity (the death drop's convention). The
     // drop centres on the gift point (`WorldItem.Center = center`,
-    // `Item.cs:49736`).
-    for (owner, item, x, y) in app.projectiles.drain_gift_items() {
-        if owner != app.local_id as u8 {
-            continue;
-        }
+    // `Item.cs:41928`). C# has no `owner == Main.myPlayer` gate here
+    // (`Projectile.cs:42333-42337`), so every drained gift (c26833/c26834).
+    for (_owner, item, x, y) in app.projectiles.drain_gift_items() {
         let rng = app.rngs.stream(crate::app::RngKey::UpdateProjectiles);
         let _ = rng.next_range(-30, 31);
         let _ = rng.next_range(-40, -15);
@@ -2777,8 +2789,12 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                         app.swing_max = max as f32 / 60.0;
                     }
                     if cancel_use {
+                        // `Main.blockMouse = true` (`Projectile.cs:53415`) —
+                        // the right-click cancel's claim so the click is not
+                        // processed this tick (c26837).
+                        app.block_mouse = true;
                         // `SetItemTime(0)` + `itemAnimation/Max = 0` +
-                        // `reuseDelay = 0` (`Projectile.cs:52515-52518`)
+                        // `reuseDelay = 0` (`Projectile.cs:53416-53419`)
                         // — the port's seconds timers.
                         app.item_time = 0.0;
                         app.item_time_max = app.item_time;
@@ -2842,18 +2858,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // Bottom placement (`NPC.cs:80769-80770` — the Queen-Bee volley precedent,
     // `world_sim/npcs.rs:5507`), the rolled velocity kicks, `netUpdate`.
     // `CanBeReplacedByOtherNPCs` has no port field — dropped (the volley's
-    // recorded fold).
+    // recorded fold). The For-the-Worthy `Next(3)` gate already ran inside
+    // the kill hook (`NPC.cs:81731`), between the kind roll and the velocity
+    // pair, so the payload's kind is final here (c26840).
     let mut boulder_bees = Vec::new();
     for (kind, x, y, vx, vy) in app.projectiles.drain_boulder_bees() {
-        // `NPC.NewNPC`'s For-the-Worthy `Next(3)` gate (`NPC.cs:81731`):
-        // one draw per bee/creeper on the `UpdateProjectiles` stream
-        // (`Projectile.cs:76663`'s 210/211 volley and `:71733`'s 164/165
-        // spider).
-        let kind = new_npc_ftw_type(
-            ftw,
-            app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
-            kind,
-        );
         let npc_kind = match kind {
             210 => crate::npc::NpcKind::Bee,
             211 => crate::npc::NpcKind::BeeSmall,
@@ -2882,6 +2891,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         .flat_map(|p| std::mem::take(&mut p.wants_boulder_switches))
         .collect();
     for (px, py, ox, oy, w, h, obj_type) in boulder_switches {
+        // The §8.1 stamp first (the trip can shift a wired trapdoor/gate).
+        crate::world_sim::wiring::stamp_wiring_entity_boxes(app);
         let outcome = crate::collision::switch_tiles(
             &mut app.wiring,
             &mut app.world,
@@ -2911,6 +2922,19 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 cy as f32,
                 app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
             );
+        }
+        // W4-c42 — the boulder trip's wired door cues (same stream).
+        for (open, dpx, dpy) in app.wiring.take_door_cues() {
+            app.audio.play_door_sound(
+                open,
+                dpx as f32,
+                dpy as f32,
+                app.rngs.stream(crate::app::RngKey::UpdateProjectiles),
+            );
+        }
+        // The §8.2 echoes: SP discards (the netMode-0 return).
+        for (n, ex, ey, d) in app.wiring.take_door_echoes() {
+            app.send_door_toggle(n as u8, ex, ey, d);
         }
     }
     // S1-W4-g81 residuals — the Wire Kite's owner writes
@@ -3077,9 +3101,15 @@ mod w4_d6_heal_orb_chain_tests {
         assert_eq!(orb.ai[0], 0.0, "the target scan picked the local player");
         let strike = 10_000 - n.hp;
         assert!(strike > 0, "the hit landed");
-        // The drain runs at the pass TAIL, so the orb's first AI tick is
-        // the NEXT pass — this tick it holds the spawn velocity 0.
-        assert!(orb.vel.length() < 1e-6, "the drain spawns at rest");
+        // Deliberate pass-tail deviation (docs/ANALYSIS.md, W4-d6 residual 7):
+        // C# spawns the 298 inline at the hit (`Projectile.cs:12095`) and the
+        // same tick's projectile loop reaches the new slot (`Main.cs:18282-18288`),
+        // so AI_052 blends it to a nonzero velocity immediately; the port drains
+        // at the pass tail, so the orb holds spawn velocity 0 until the next pass.
+        assert!(
+            orb.vel.length() < 1e-6,
+            "pass-tail deferral: at rest until the next pass (not C# parity)"
+        );
         let heal = orb.ai[1];
         assert!((heal - strike as f32 * 0.2).abs() < 1e-3, "the 0.2 share");
         // The next ticks: the armed 52 dispatch blends toward the player
@@ -3104,9 +3134,9 @@ mod w4_d6_heal_orb_chain_tests {
 
 /// W4-d4 union — the `Kill()` world-drop drain's wire + stream contract
 /// (written, NOT run — code-only): the coil refund ladder
-/// (`Projectile.cs:77572-77615`) spawns `Item.NewItem` world drops at the
+/// (`Projectile.cs:79311-79354`) spawns `Item.NewItem` world drops at the
 /// recorded centre, TWO integer draws on the `UpdateProjectiles` stream per drop
-/// (`Item.cs:49749-49750`, c26826); the beach ball's return (`:77620-77623`) passes
+/// (`Item.cs:41941-41942`, c26826); the beach ball's return (`:79359-79362`) passes
 /// `Vector2.Zero` — the `HasValue` arm draws NOTHING (the SEAL-VERIFY
 /// fix). Every other stage stream pristine.
 #[cfg(test)]
@@ -3140,15 +3170,15 @@ mod w4_d4_death_drop_tests {
         update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "one refund drop");
         let d = &app.items[0];
-        assert_eq!((d.kind, d.count), (985, 1), "the coil item back (`:77576`)");
+        assert_eq!((d.kind, d.count), (985, 1), "the coil item back (`:79315`)");
         // The 14×14 box centred on (39, 39) — the coil's centre at death.
         assert!((d.center().x - 39.0).abs() < 1e-3 && (d.center().y - 39.0).abs() < 1e-3);
-        assert_eq!(d.prefix, 0, "prefix: 0 (`:77576`)");
+        assert_eq!(d.prefix, 0, "prefix: 0 (`:79315`)");
         assert_eq!(d.grab_delay_time, 0, "netMode 0 sets no player delay");
         // c26826: the `Item.NewItem` scatter pair draws on the
         // `UpdateProjectiles` stream (the C# `RequestNewItem` runs
         // synchronously inside `Kill()` under the swap, `Main.cs:17775`):
-        // X = Next(-30,31)*0.1, Y = Next(-40,-15)*0.1 (`Item.cs:49749-49750`),
+        // X = Next(-30,31)*0.1, Y = Next(-40,-15)*0.1 (`Item.cs:41941-41942`),
         // after the death-tick Dig cue pair.
         let mut expect = UnifiedRandom::new(0);
         let _ = expect.next_range(0, 3);
@@ -3162,9 +3192,8 @@ mod w4_d4_death_drop_tests {
             "the item stream stays pristine"
         );
         // The unplaced coil's death ALSO plays the Dig thud
-        // (`Projectile.cs:74683`: `if (this.ai[1] == 0f)
-        // SoundEngine.PlaySound(0, (int)base.position.X, ...)` for type 171,
-        // `:74619` for 475/505/506) — the port's id-0 façade draws its
+        // (`Projectile.cs:76138` for 475/505/506, `:76203` for type 171:
+        // `if (this.ai[1] == 0f) SoundEngine.PlaySound(0, ...)`) — the port's id-0 façade draws its
         // case-0 pair `Next(3)` (the variation) then `Next(-10, 11)` (the
         // pitch, `LegacySoundPlayer.cs:442`/`:450`) on the `UpdateProjectiles`
         // stream. Pin it against a MUTED control run of the same death: the
@@ -3208,7 +3237,7 @@ mod w4_d4_death_drop_tests {
                 key.name()
             );
         }
-        // The partial refund: ai[1] = 4 → 6 vine-rope items (`:77591`).
+        // The partial refund: ai[1] = 4 → 6 vine-rope items (`:79330`).
         let mut app2 = coil_app(VINE_ROPE_COIL, 4.0);
         update_projectiles(&mut app2, 1.0 / 60.0);
         assert_eq!(app2.items.len(), 1);
@@ -3223,9 +3252,9 @@ mod w4_d4_death_drop_tests {
     }
 
     /// The beach ball's zero-velocity death returns ONE Beach Ball (859)
-    /// at `base.Center` (`:77620-77623`) — the same drain, but the call
-    /// passes `Vector2.Zero` (`:77622`): the `velocity.HasValue` arm
-    /// (`Item.cs:49738-49741`) sets (0,0) and draws NOTHING (the
+    /// at `base.Center` (`:79359-79362`) — the same drain, but the call
+    /// passes `Vector2.Zero` (`:79361`): the `velocity.HasValue` arm
+    /// (`Item.cs:41930-41933`) sets (0,0) and draws NOTHING (the
     /// SEAL-VERIFY fix — the earlier two-draw pin misread the call).
     #[test]
     fn w4_d4_union_the_beach_ball_return_drains_on_the_items_stream() {
@@ -3235,10 +3264,10 @@ mod w4_d4_death_drop_tests {
         update_projectiles(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "the ball returns");
         let d = &app.items[0];
-        assert_eq!((d.kind, d.count), (859, 1), "`:77622`");
+        assert_eq!((d.kind, d.count), (859, 1), "`:79361`");
         // The 44×44 ball's centre: (54, 54) — `Kill()`'s request queues at the
-        // AI's zero-velocity arm BEFORE the `:27019-27043` gravity/drag tail
-        // (`Projectile.cs:27002-27005`), so the recorded `base.Center` is the
+        // AI's zero-velocity arm BEFORE the `:27321-27362` gravity/drag tail
+        // (`Projectile.cs:27317-27320`), so the recorded `base.Center` is the
         // pre-tail one (no dead-tick gravity move).
         assert!(
             (d.center().x - 54.0).abs() < 1e-3 && (d.center().y - 54.0).abs() < 1e-3,
@@ -3399,13 +3428,13 @@ mod s1_e_21h_sound_stream_tests {
     /// (id 15/36) draw NOTHING from the pass stream at the drain (cases
     /// 13/15/36 are draw-free in the legacy player) — the dash's own
     /// `Next(100)` roll already drew inside the arm, and the shard's own
-    /// `:25945-25951` first-tick burst (36 draws) precedes the drain. The
+    /// `:26214-26230` first-tick burst (36 draws) precedes the drain. The
     /// sonar trackable (id 42) is draw-free too.
     #[test]
     fn s1_e_21h_d75_p2_the_shatter_and_roar_drains_are_draw_free() {
         use crate::projectile::{CRYSTAL_SHARD_MELEE, EYE_OF_CTHULHU_DASH};
         // The lead shard: the C# first tick does BOTH the 6x dust-70 burst
-        // (`Projectile.cs:25945-25951`: 36 NewDust internals) AND queues the
+        // (`Projectile.cs:26214-26230`: 36 NewDust internals) AND queues the
         // Shatter (id 13) cue — the shard arm is NOT RNG-free. The burst's 36
         // draws are the exact census, and the Shatter drain adds ZERO on top.
         // `flow_app` leaves `maxDustToDraw` at the C# pre-quality default 0;
@@ -3447,7 +3476,7 @@ mod s1_e_21h_sound_stream_tests {
                 key.name()
             );
         }
-        // The burst's six type-70 dusts (`:25945-25951`).
+        // The burst's six type-70 dusts (`:26214-26230`).
         let sparks = (0..tr_core::particles::DUST_SENTINEL)
             .filter(|&i| {
                 let d = app.dust.slot(i);
@@ -3576,7 +3605,7 @@ mod s1_e_21h_sound_stream_tests {
         app.audio.set_listener(listener(0.0));
         update_projectiles(&mut app, 1.0 / 60.0);
         let mut dust_witness = UnifiedRandom::new(0);
-        // `Projectile.cs:17069-17077` — the Jester's Arrow's per-tick AI
+        // `Projectile.cs:17079-17088` — the Jester's Arrow's per-tick AI
         // trail (`Next(3)` type pick + one `NewDust`, 7 draws) queues on the
         // dying sub-step BEFORE the Kill burst.
         let _ = dust_witness.next_max(3);
@@ -3644,8 +3673,8 @@ mod s1_e_21h_sound_stream_tests {
     /// S1-E-21h d75 part 4 — the two new drain routes' stream contract:
     /// the RainbowBoulder trackable `(42, 274)` (d3's hard-bounce cue,
     /// `Projectile.cs:20104`) draws NOTHING (case 42,
-    /// `LegacySoundPlayer.cs:1376-1381`); the FoxparksFlame named-row
-    /// marker `(2, -34)` (`:41369`) draws exactly ONE case-2 default
+    /// `LegacySoundPlayer.cs:1387-1392`); the FoxparksFlame named-row
+    /// marker `(2, -34)` (`Projectile.cs:42058`) draws exactly ONE case-2 default
     /// pitch (`Next(-6, 7)`) — the same draw the plain +34 tuple makes,
     /// only the volume differs (0.15 vs 1.0). Both fire only past the
     /// attenuation gate. The intents are parked through the empty-AI DD2
@@ -3768,7 +3797,7 @@ mod s1_e_21h_sound_stream_tests {
             app.projectiles.slots_mut()[slot].time_left = 1;
             app
         }
-        // The 14x14 bottle (`Projectile.cs:1488-1511`): 5x dust-13 then 30x
+        // The 14x14 bottle (`Projectile.cs:1518-1525`): 5x dust-13 then 30x
         // dust-33; each `NewDust` takes the six default-block draws
         // (`Dust.cs:177-197`).
         let mut witness = UnifiedRandom::new(0);
@@ -3887,7 +3916,7 @@ mod s1_e_21h_sound_stream_tests {
         );
         // The 502 Meowmere star chime (37, style): case 37's TWO draws —
         // the Next(57,59) slot pick, then the Next(-40,41) pitch
-        // (`LegacySoundPlayer.cs:1328`/`:1332`).
+        // (`LegacySoundPlayer.cs:1339`/`:1344`).
         let mut app = sound_carrier_app();
         app.audio.set_listener(listener(1.0));
         let slot = app
@@ -3955,7 +3984,7 @@ mod a06_f099_drop_drain_tests {
     /// `Item.Prefix(0)` returns before any roll (`Item.cs:505-508`). A
     /// prefixable kind (the Slime Staff 1309) with every inventory slot
     /// occupied must drop with prefix 0 and ONLY the velocity pair drawn on
-    /// `UpdateProjectiles` (c26826) — no `roll_prefix(-1)` draw (`Item.cs:49730`).
+    /// `UpdateProjectiles` (c26826) — no `roll_prefix(-1)` draw (`Item.cs:505-508`).
     #[test]
     fn a06_438_the_bobber_catch_overflow_drops_its_carried_prefix_zero() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -3988,10 +4017,10 @@ mod a06_f099_drop_drain_tests {
         assert_eq!(d.kind, 1309, "the caught Slime Staff");
         assert_eq!(d.count, 1, "`catch_stack`'s default stack");
         assert_eq!(d.prefix, 0, "the carried prefix 0 (Item.cs:505-508)");
-        // Only the two velocity scatter draws (`Item.cs:49749-49750`) on
+        // Only the two velocity scatter draws (`Item.cs:41941-41942`) on
         // `UpdateProjectiles` (c26826: the C# `Item.NewItem` runs synchronously
         // inside the bobber's `Kill()` under the swap, `Main.cs:17775`),
-        // never a `Prefix(-1)` roll (`Item.cs:49730`).
+        // never a `Prefix(-1)` roll (`Item.cs:505-508`).
         let mut expect = UnifiedRandom::new(0);
         let vx = expect.next_range(-30, 31) as f32 * 0.1;
         let vy = expect.next_range(-40, -15) as f32 * 0.1;

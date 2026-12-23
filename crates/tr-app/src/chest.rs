@@ -623,29 +623,31 @@ pub(crate) fn currently_open_chests(open_player_chest: i32) -> Vec<usize> {
     }
 }
 
-/// `Chest.UpdateChestFrames` (`Chest.cs:3603-3662`), the open/close lid
-/// animation the world step runs once per tick (`Main.cs:17810`, after
-/// `UpdateWorld_ServerOrClient` and before the camera walks). Every live
-/// chest's `frameCounter` steps +1 while a player browses it, −1 otherwise
-/// (`:3620-3627`), floored at `eatingAnimationTime` then 0 and capped at 10
-/// (`:3636-3647`); the draw frame is 0 at counter 0, 2 at counter 10, 1
-/// between (`:3648-3659`). The `_chestInUse` set collapses to the local
-/// player's open index (single player); the removed slots are the C# null
-/// continue. The eat-animation sound (`:3628-3631`, `PlaySound(7)` at
+/// `Chest.UpdateChestFrames` (`Chest.cs:3617-3696`), the open/close lid
+/// animation the world step runs once per tick (`Main.cs:18090`, after
+/// `UpdateWorld_ServerOrClient` and before `_ambientWindSys.Update`). Every
+/// live chest's `frameCounter` steps +1 while a player browses it, −1
+/// otherwise (`:3649-3661`), floored at `eatingAnimationTime` then 0 and
+/// capped at 10 (`:3670-3681`); the draw frame is 0 at counter 0, 2 at
+/// counter 10, 1 between (`:3682-3693`). c1881: the in-use set is every
+/// active player's open chest (`:3632-3648`) — the local player's
+/// `open_container()` plus every remote peer's synced `PlayerNet.chest` —
+/// passed in as `open_chests`; the removed slots are the C# null continue.
+/// The eat-animation sound (`:3662-3665`, `PlaySound(7)` at
 /// `eatingAnimationTime == 9 && frame == 1`) and the timer's decrement
-/// (`:3632-3635`) ride verbatim — no producer sets the timer yet
+/// (`:3666-3669`) ride verbatim. No producer sets the timer yet
 /// (`AskForChestToEatItem`'s particle caller is unported), so both are
 /// dormant but exact. Returns the chest indices whose `frame` hit 1 with
 /// the eat timer at 9 this tick so the caller plays the cue (the audio
 /// borrow stays out of the store walk).
-pub(crate) fn update_chest_frames(chests: &mut [WorldChest], open_player_chest: i32) -> Vec<usize> {
+pub(crate) fn update_chest_frames(chests: &mut [WorldChest], open_chests: &[i32]) -> Vec<usize> {
     let mut eat_cues = Vec::new();
     for (j, chest) in chests.iter_mut().enumerate() {
         if is_removed(chest) {
             continue; // `:3618` — the null slot
         }
-        // `:3620-3627` — in use counts up, idle counts down.
-        if open_player_chest == j as i32 {
+        // `:3649-3661` — in use counts up, idle counts down.
+        if open_chests.contains(&(j as i32)) {
             chest.frame_counter += 1;
         } else {
             chest.frame_counter -= 1;

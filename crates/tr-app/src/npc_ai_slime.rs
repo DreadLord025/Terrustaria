@@ -1143,7 +1143,7 @@ fn ai_001_slimes_impl(
     ctx: &SlimeCtx,
     rng: &mut UnifiedRandom,
     mut gore: Option<&mut tr_core::gore::GorePool>,
-    dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+    mut dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
     tve: f32,
 ) -> SlimeEffects {
     let mut fx = SlimeEffects::default();
@@ -1858,7 +1858,7 @@ fn ai_001_slimes_impl(
             // pool-less scratch path consumes the assumed-empty-pool six.
             let px = npc.x as i32 as f32 + rng.next_float() * wi as f32;
             let py = npc.y as i32 as f32 + rng.next_float() * hi as f32;
-            if let Some((pool, dust_ctx)) = dust {
+            if let Some((pool, dust_ctx)) = dust.as_mut() {
                 // `Dust.NewDustPerfect` (`Dust.cs:54-63`): the allocator's
                 // draws land HERE, before the hue and scale floats.
                 let idx = pool.new_dust_perfect(
@@ -1935,21 +1935,48 @@ fn ai_001_slimes_impl(
         // `:61855-61862` — Next(8) EVERY tick; on a hit the dust body runs
         // at `position - velocity`, type 76, noGravity, velocity *= 0.15;
         // C# wraps it in `position += netOffset` / `-=` (`:61857`, `:61861`).
+        // Audit 4 c7952 — C# calls `Dust.NewDust` HERE, before the shot
+        // gates/rolls (`:61881-61913`); with a live pool the allocator's
+        // draws run inline on the same stream (the 676 precedent), and the
+        // pool-less scratch path keeps the request queued.
         if rng.next_max(8) == 0 {
-            fx.dust.push(SlimeDustSpawn {
-                x: npc.x - npc.vx + npc.net_offset.x,
-                y: npc.y - npc.vy + npc.net_offset.y,
-                width: wi,
-                height: hi,
-                dust_type: 76,
-                speed_x: 0.0,
-                speed_y: 0.0,
-                alpha: 0,
-                color: [0; 4],
-                scale: 1.0,
-                velocity_scale: 0.15,
-                no_gravity: true,
-            });
+            if let Some((pool, dust_ctx)) = dust.as_mut() {
+                let idx = pool.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    glam::Vec2::new(
+                        npc.x - npc.vx + npc.net_offset.x,
+                        npc.y - npc.vy + npc.net_offset.y,
+                    ),
+                    wi,
+                    hi,
+                    76,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let slot = pool.slot_mut(idx);
+                slot.no_gravity = true;
+                slot.velocity *= 0.15;
+            } else {
+                fx.dust.push(SlimeDustSpawn {
+                    x: npc.x - npc.vx + npc.net_offset.x,
+                    y: npc.y - npc.vy + npc.net_offset.y,
+                    width: wi,
+                    height: hi,
+                    dust_type: 76,
+                    speed_x: 0.0,
+                    speed_y: 0.0,
+                    alpha: 0,
+                    color: [0; 4],
+                    scale: 1.0,
+                    velocity_scale: 0.15,
+                    no_gravity: true,
+                });
+            }
         }
         flag3 = true;
         // :61864-61867 — the shot cooldown.

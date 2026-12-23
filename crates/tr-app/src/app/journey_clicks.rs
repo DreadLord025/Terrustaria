@@ -652,10 +652,8 @@ impl App {
                         j::CATEGORY_TIME => {
                             if v != self.journey.time_rate_cache {
                                 self.journey.time_rate_cache = v;
-                                self.creative_powers.set(
-                                    PowerId::TimeRate,
-                                    PowerState::Slider(j::time_rate_from_cache(v)),
-                                );
+                                self.creative_powers
+                                    .set_slider_from_cache(PowerId::TimeRate, v);
                             }
                         }
                         j::CATEGORY_WEATHER => {
@@ -699,10 +697,8 @@ impl App {
                             // (`:1023-1035`).
                             if v != self.journey.difficulty_cache {
                                 self.journey.difficulty_cache = v;
-                                self.creative_powers.set(
-                                    PowerId::Difficulty,
-                                    PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
-                                );
+                                self.creative_powers
+                                    .set_slider_from_cache(PowerId::Difficulty, v);
                             }
                         }
                     }
@@ -1276,10 +1272,8 @@ impl App {
                     self.ui_left_press = false;
                     self.audio.play("Menu_Tick");
                     self.journey.time_rate_cache = v;
-                    self.creative_powers.set(
-                        PowerId::TimeRate,
-                        PowerState::Slider(j::time_rate_from_cache(v)),
-                    );
+                    self.creative_powers
+                        .set_slider_from_cache(PowerId::TimeRate, v);
                     return true;
                 }
             }
@@ -1504,10 +1498,8 @@ impl App {
     /// (`UpdateInfoFromSliderValueCache`, `CreativePowers.cs:1023-1035`).
     fn journey_set_difficulty(&mut self, v: f32) {
         self.journey.difficulty_cache = v;
-        self.creative_powers.set(
-            PowerId::Difficulty,
-            PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
-        );
+        self.creative_powers
+            .set_slider_from_cache(PowerId::Difficulty, v);
     }
 
     /// The per-frame `UIList.DrawSelf` clamp (`UIList.cs:177-184` →

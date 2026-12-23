@@ -1,5 +1,5 @@
 //! S1-D-4 moon-lord projectile family completeness — the three Moon Lord
-//! drop-weapon shots' `AI_001` per-type arms (`Projectile.cs:54002-57798`):
+//! drop-weapon shots' `AI_001` per-type arms (`Projectile.cs:54933-58760`):
 //! **638 MoonlordBullet** (the S.D.M.G.'s bullet), **639 MoonlordArrow** (the
 //! Phantasm's arrow) and **640 MoonlordArrowTrail** (the arrow's ghost).
 //!
@@ -12,8 +12,8 @@
 //! - 641 MoonlordTurret / 642 MoonlordTurretLaser — S1-D-4b-3
 //!   (`ai_floating_turrets` / `ai_moonlord_turret_laser`).
 //! - 645 LunarFlare — the row exists under the misnamed `POISON_DART`
-//!   constant (the C# `ProjectileID.PoisonDart` is 98, `ProjectileID.cs:750`;
-//!   645 is `LunarFlare`, `:1844`); the placed-cloud arm is in flight on
+//!   constant (the C# `ProjectileID.PoisonDart` is 98, `ProjectileID.cs:648`;
+//!   645 is `LunarFlare`, `:1742`); the placed-cloud arm is in flight on
 //!   `task/S1-D-5-aistyle1-types-c` — EXCLUDED here (kind-disjoint).
 //! - 634/635 NebulaBlaze — ai001-C (R19b), EXCLUDED.
 //! - 615 VortexBeater / 616 VortexBeaterRocket / 607 SolarFlareRay /
@@ -38,31 +38,28 @@
 //! 4. the rotation tail (640's own `:58702-58708`, the others the default
 //!    `:58715`) + the ±16 clamp (`:58726-58733`, the port convention) +
 //!    movement (the `HandleMovement` stand-in; 640's stick arm
-//!    `:18308-18316` + the `:17590` collision skip).
+//!    `:18324-18332` + the `:17604` collision skip).
 //!
-//! The 640's `ai[1]` spawn-delay countdown (`Projectile.cs:16679-16683`) is
+//! The 640's `ai[1]` spawn-delay countdown (`Projectile.cs:16713-16717`) is
 //! pool-side (it skips the WHOLE sub-step, ahead of the out-of-world guard)
 //! — it lives in `ProjectilePool::update`, cited there. The 639's `Kill()`
-//! trail spawn (`:73431-73452`) is the pool's death hook
+//! trail spawn (`:74827-74850`) is the pool's death hook
 //! (`moonlord_arrow_kill`, projectile.rs); the 638/639/640 on-hit damage
-//! decay (`:14177-14180`) rides `damage_pve`'s landed block.
+//! decay (`:14169-14172`) rides `damage_pve`'s landed block.
 //!
 //! CODE-ONLY MODE (S1-D-4): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked on this branch); they were verified by re-reading
 //! the cited C# blocks and hand arithmetic.
 //!
-//! RNG by construction: this module takes NO rng parameter and draws
-//! nothing. Every C# `Main.rand` draw in the three arms is dust-only and is
-//! SKIPPED with the dust layer (the ai001_a/b convention, cited at each
-//! point). ACCEPTED SKIP recorded explicitly (F377 c1959/c1960, 1.4.6.2):
+//! RNG: this module consumes the shared `UpdateProjectiles` stream in C#
+//! statement order (the ai001_a/b/d convention), replaying every dust draw:
 //! - 638 MoonlordBullet (`:56827-56862`): after the alpha fade
 //!   (`:56829-56837`), the velocity-offset hitbox NPC scan
 //!   (`:56838-56849`; pure reads, gates only the burst) and, when it hits,
 //!   `Next(15, 31)` (`:56852`) followed by that many
 //!   `Dust.NewDust(Center, 0, 0, 229, 0f, 0f, 100, default, 0.8f)` bodies
-//!   (`:56853-56860`, 6 stream draws each: `Dust.cs:177-197`). All on the
-//!   `UpdateProjectiles` stream (`genRand => Main.rand`); no state is
-//!   written beyond the dust layer.
+//!   (`:56853-56860`, 6 stream draws each: `Dust.cs:177-197`) on the live
+//!   pool.
 //! - 640 MoonlordArrowTrail (`:56379-56431`): inside `velocity == ZERO`
 //!   after the all-equal `Kill(); return` (`:56386-56401`), the at-rest
 //!   dust gate (`:56402-56420`): `Next(extraUpdates)` (`:56402`), and only
@@ -75,29 +72,25 @@
 //!   (numUpdates == 1)` trail dust (`:56422-56430`): `Next(2)` +
 //!   `NextDouble` + `Dust.NewDust(position, 0, 0, 229, vx, vy)`
 //!   (`:56427`, 6 draws; the port's `num_updates` field mirrors the C#
-//!   `numUpdates`, projectile.rs:933). None of these draws gates observable
-//!   state — the dust bodies are the only consumers — so skipping them
-//!   keeps every state-bearing decision identical; the argument is recorded
-//!   in ANALYSIS. Re-arming them needs `step` to take the pass `rng` +
-//!   `DustPool` (the `projectile_ai_pets124` signature shape) and the call
-//!   site `projectile.rs:42843-42845` updated — CROSS-FILE (out of F377
-//!   scope; the exact patch is in the F377 report). (The 639/640
-//!   `Kill()` dust `Next(5, 10)` (`:73433`) was RECLAIMED by W4-g65 batch 16
-//!   and the 638 `Kill()` dust `Next(2, 5)` (`:76123`) by batch 24 — the
-//!   death-dust drain now runs the real bodies + those draws,
+//!   `numUpdates`, projectile.rs:933). (The 639/640 `Kill()` dust
+//!   `Next(5, 10)` (`:74829`) was RECLAIMED by W4-g65 batch 16 and the 638
+//!   `Kill()` dust `Next(2, 5)` (`:76123`) by batch 24 — the death-dust
+//!   drain now runs the real bodies + those draws,
 //!   `projectile_death_dust.rs`.)
 //!
 //! Other deliberate skips (ANALYSIS "The Moon Lord projectile family"):
 //! - Dust, light, sound, `netUpdate` — no such layers in the pool.
-//! - The 638's `base.wet = false` (`:16786-16789`) — no wet state.
+//! - The 638's `base.wet = false` (`:16796-16799`) — no wet state.
 //! - The 640's `TrailCacheLength` is 20 (`ProjectileID.Sets.TrailCacheLength`,
 //!   `ProjectileID.cs:387`); the port's ring depth is PER-KIND
-//!   (`trail_cache_length`, projectile.rs:21612) over an 80-slot storage cap
+//!   (`trail_cache_length`, projectile.rs:21612) over a 120-slot storage cap
 //!   (`TRAIL_RING_CAP`), and the shift runs per sub-step inside the
 //!   `numUpdates` loop (projectile.rs:45288). The all-equal kill check reads
 //!   the slot's live `trail_len` (20 for the 640).
 
 use glam::Vec2;
+use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::World;
 
 use crate::npc::Npc;
@@ -118,8 +111,8 @@ pub(crate) fn covers(kind: u16) -> bool {
     MOONLORD_SHOT_KINDS.contains(&kind)
 }
 
-/// The `flag3` skip switch (`Projectile.cs:55947-56032`): 638 (`:56018`)
-/// and 639 (`:56019`) rest their counters — the 639's `ai[0]` holds the
+/// The `flag3` skip switch (`Projectile.cs:56908-57004`): 638 (`:56981`)
+/// and 639 (`:56982`) rest their counters — the 639's `ai[0]` holds the
 /// latched spawn velocity X, so counting would corrupt the trail spawn.
 /// 640 is NOT on the C# list — it counts like an arrow.
 fn counts_flight(kind: u16) -> bool {
@@ -128,18 +121,18 @@ fn counts_flight(kind: u16) -> bool {
 
 /// The shared flight tail — the port's `ai_style1_flight` stand-in
 /// (projectile.rs:5244-5267, the ai001_b `finish_flight` replication): the
-/// default rotation (`:57750` `atan2(vy, vx) + 1.57f`, computed FIRST), then
-/// the upper Y clamp only (`:57764-57767`; `flag4`'s lower clamp is 1006-only,
-/// `:56034-56036`), and the kill-on-tile integration (the `HandleMovement`
-/// default arm `:19849-19853`: one last `TileCollision`-resolved step, then
+/// default rotation (`:58715` `atan2(vy, vx) + 1.57f`, computed FIRST), then
+/// the upper Y clamp only (`:58730-58733`; `flag4`'s lower clamp is 1006-only,
+/// `:58726-58729`), and the kill-on-tile integration (the `HandleMovement`
+/// default arm `:19869-19873`: one last `TileCollision`-resolved step, then
 /// `Kill()`). `kill_time_left` captures the C# `Kill()`'s `num`
-/// (`:70649`) for the 639's death-hook trail spawn.
+/// (`:71798`) for the 639's death-hook trail spawn.
 fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
-    p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
+    p.rot = ((p.vel.y as f64).atan2(p.vel.x as f64) as f32) + 1.57;
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `Projectile.cs:57769-57793` — the Harpy-charm tail (W4-f20 F7):
+    // `Projectile.cs:58735-58759` — the Harpy-charm tail (W4-f20 F7):
     // after the clamp, before the movement. The 639 IS an arrow (the
     // producer's `arrow` gate charms it); the 638 is not.
     crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
@@ -163,19 +156,28 @@ fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]
             // residual (Kill does NOT zero it), then `HandleMovement` ALWAYS
             // calls `UpdatePosition` (`:19878`) whose dry branch
             // `position += velocity` (`:20466`) adds the SAME clipped vector
-            // again — the corpse advances by it twice.
+            // again — the corpse advances by it twice. While wet,
+            // `HandleMovement`'s wet arm (`:17626-17669`) first computes
+            // `wetVelocity` from the FULL pre-collision velocity (drag +
+            // changed-axis restore), the kill arm still adds the clipped
+            // `velocity`, and `UpdatePosition` (`:20460-20463`) adds that
+            // `wetVelocity` instead of the clipped velocity (c18463).
+            let wet_disp = if p.wet {
+                Some(crate::projectile_wet::wet_velocity_mut(p, world))
+            } else {
+                None
+            };
             p.vel = clipped;
-            let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-            p.pos += wet_disp;
+            p.pos += clipped;
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
-            let wet_disp_2 = crate::projectile_wet::wet_velocity_mut(p, world);
-            p.pos += wet_disp_2;
+            p.pos += wet_disp.unwrap_or(clipped);
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
-            // replica stays byte-identical): `:20441`'s `wet ? wetVelocity :
-            // velocity` via `wet_velocity` (the `:17612-17655` drag wet).
+            // replica stays byte-identical): `:20460-20467`'s `wet ?
+            // wetVelocity : velocity` via `wet_velocity` (the `:17626-17669`
+            // drag wet).
             let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
             p.pos += wet_disp;
         }
@@ -187,16 +189,23 @@ fn finish_flight(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]
 /// `AI_001`'s moon-lord-shot body for one slot, in the C#'s own block order.
 /// Every early `Kill(); return` is the port's death convention
 /// (`active = false`, `time_left = 0`) plus the `kill_time_left` capture.
-/// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:57769-57793`).
-pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i32]) {
+/// W4-f20 F7: `npcs`/`immune` feed the Harpy-charm tail (`:58735-58759`).
+pub(crate) fn step(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    immune: &[i32],
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     // ---- 1. The hook group above the counter ------------------------------
     // `:56827-56862` — the Moonlord Bullet (638): the speed-scaled alpha
     // fade `alpha -= (byte)((double)velocity.Length() * 0.3)` (the double
     // product truncated toward zero, then the unchecked byte cast wraps mod
     // 256) `:56829-56837`, then the velocity-offset hitbox NPC scan and its
-    // `Next(15, 31)` dust-229 burst (`:56838-56861`, SKIPPED — dust-only, the
-    // draw goes with the layer; ACCEPTED SKIP F377 c1959, exact draws in the
-    // module doc).
+    // `Next(15, 31)` dust-229 burst (`:56838-56861`, replayed on the pass
+    // stream + live dust pool in C# order).
     if p.kind == MOONLORD_BULLET {
         let speed = p.vel.length();
         if p.alpha > 0 {
@@ -206,6 +215,61 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
         }
         if p.alpha < 0 {
             p.alpha = 0;
+        }
+        // `:56838-56849` — the hitbox offset by `(int)velocity` and the NPC
+        // scan (pure reads; gates the burst). The port's NPC list carries no
+        // `active` flag: active == `hp > 0`.
+        let mut hitbox = tr_core::whip::Rect::new(
+            p.pos.x as i32,
+            p.pos.y as i32,
+            p.w as i32,
+            p.h as i32,
+        );
+        hitbox.x += p.vel.x as i32;
+        hitbox.y += p.vel.y as i32;
+        let mut flag2 = false;
+        for (num130, n) in npcs.iter().enumerate() {
+            if n.hp <= 0 || n.dont_take_damage || n.immune[p.owner as usize] != 0 {
+                continue;
+            }
+            if immune.get(num130).copied().unwrap_or(0) != 0 || n.friendly {
+                continue;
+            }
+            let (nw, nh) = n.size();
+            if tr_core::whip::Rect::new(n.x as i32, n.y as i32, nw as i32, nh as i32)
+                .intersects(hitbox)
+            {
+                flag2 = true;
+                break;
+            }
+        }
+        if flag2 {
+            // `:56852-56860` — `Next(15, 31)` then that many dust-229 bodies
+            // with the `*1.6`, `Y--`, `+= velocity`, `noGravity` writes.
+            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            let num131 = rng.next_range(15, 31);
+            for _ in 0..num131 {
+                let idx = dust.new_dust(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    center,
+                    0,
+                    0,
+                    229,
+                    0.0,
+                    0.0,
+                    100,
+                    Color::default(),
+                    0.8,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity *= 1.6;
+                    d.velocity.y -= 1.0;
+                    d.velocity += p.vel;
+                    d.no_gravity = true;
+                }
+            }
         }
     }
     // `:56364-56378` — the Moonlord Arrow (639): the one-shot latch (both
@@ -230,8 +294,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
     // `Next(extraUpdates)` roll, the `Next(2|6)` at-rest roll gated on it,
     // the two `Next(2)` sign picks + `NextDouble` speeds, the `Next(10)`
     // dust-31 roll) and the `numUpdates == 1` trail dust (`:56422-56430`)
-    // are SKIPPED — dust-only draws, no observable state (ACCEPTED SKIP
-    // F377 c1960; exact draw order in the module doc).
+    // are replayed on the pass stream + live pool in C# order (c18464-c18467).
     if p.kind == MOONLORD_ARROW_TRAIL {
         p.alpha -= 25;
         if p.alpha < 0 {
@@ -249,17 +312,106 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
                 p.time_left = 0;
                 return;
             }
+            // `:56402-56420` — the at-rest dust gate. `velocity == Zero`
+            // inside this branch, so the `(velocity != Zero || Next(2|6))`
+            // second operand is always evaluated once the first roll is 0.
+            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            if rng.next_range(0, p.extra_updates as i32) == 0
+                && (p.vel != Vec2::ZERO
+                    || rng.next_range(0, if p.local_ai[1] == 2.0 { 2 } else { 6 }) == 0)
+            {
+                for _ in 0..2 {
+                    let sign = if rng.next_range(0, 2) == 1 { -1.0f32 } else { 1.0f32 };
+                    let num92 = p.rot + sign * (std::f32::consts::PI / 2.0);
+                    let num93 = rng.next_double() as f32 * 0.8 + 1.0;
+                    let vector22 = Vec2::new(
+                        (num92 as f64).cos() as f32 * num93,
+                        (num92 as f64).sin() as f32 * num93,
+                    );
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        center,
+                        0,
+                        0,
+                        229,
+                        vector22.x,
+                        vector22.y,
+                        0,
+                        Color::default(),
+                        1.0,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.no_gravity = true;
+                        d.scale = 1.2;
+                    }
+                }
+                if rng.next_range(0, 10) == 0 {
+                    // `:56415-56418` — the `NextDouble` draw is spent; the
+                    // offset `velocity.RotatedBy(PI/2) * (n - 0.5) * width`
+                    // is zero because `velocity == Zero` in this branch.
+                    let n = rng.next_double() as f32;
+                    let vector23 = Vec2::ZERO * (n - 0.5) * p.w;
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        center + vector23 - Vec2::ONE * 4.0,
+                        8,
+                        8,
+                        31,
+                        0.0,
+                        0.0,
+                        100,
+                        Color::default(),
+                        1.5,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.velocity *= 0.5;
+                        d.velocity.y = -(d.velocity.y.abs());
+                    }
+                }
+            }
+        } else if p.num_updates == 1 {
+            // `:56422-56430` — the `numUpdates == 1` trail dust.
+            let sign = if rng.next_range(0, 2) == 1 { -1.0f32 } else { 1.0f32 };
+            let num96 = p.rot + std::f32::consts::FRAC_PI_2
+                + sign * (std::f32::consts::PI / 2.0);
+            let num97 = rng.next_double() as f32 * 0.25 + 0.25;
+            let vector24 = Vec2::new(
+                (num96 as f64).cos() as f32 * num97,
+                (num96 as f64).sin() as f32 * num97,
+            );
+            let idx = dust.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                dust_ctx,
+                world,
+                p.pos,
+                0,
+                0,
+                229,
+                vector24.x,
+                vector24.y,
+                0,
+                Color::default(),
+                1.0,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.no_gravity = true;
+                d.scale = 1.2;
+            }
         }
     }
 
-    // ---- 2. The flight counter (`:55945-56041`) ---------------------------
+    // ---- 2. The flight counter (`:56908-57004`) ---------------------------
     if counts_flight(p.kind) {
         p.ai[0] += 1.0;
     }
 
     // ---- 3. The gravity else-if chain -------------------------------------
-    // `:57542-57548` — the 639's own arm: from `timeLeft <= MaxUpdates * 45
-    // - 14` (= 2 * 45 - 14 = 76, the row's `MaxUpdates = 2`, `:6881`) the
+    // `:58507-58513` — the 639's own arm: from `timeLeft <= MaxUpdates * 45
+    // - 14` (= 2 * 45 - 14 = 76, the row's `MaxUpdates = 2`, `:6923`) the
     // +0.1 gravity. No counter pin (the ai[0] holds the latched velocity).
     // The 638 rests its counter at 0 and never reaches the generic arm.
     if p.kind == MOONLORD_ARROW {
@@ -267,7 +419,7 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
             p.vel.y += 0.1;
         }
     } else if p.kind == MOONLORD_ARROW_TRAIL && p.ai[0] >= 15.0 {
-        // The generic arm (`:57568-57579`): the counter pinned at 15, the
+        // The generic arm (`:58533-58544`): the counter pinned at 15, the
         // +0.1 gravity (flag4's −0.1 is the 1006-only reverse — no kind
         // here sets it). While the trail rests, the at-rest hook resets
         // ai[0] to 0 each sub-step BEFORE this counter runs (→ 1), so the
@@ -279,41 +431,42 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
 
     // ---- 4. The rotation tail + clamp (AI_001) then movement --------------
     if p.kind == MOONLORD_ARROW_TRAIL {
-        // The 640's own rotation tail (`:57737-57743`) runs FIRST: the flight
-        // angle + π/2 ONLY while moving. The upper Y clamp (`:57764-57767`;
+        // The 640's own rotation tail (`:58702-58708`) runs FIRST: the flight
+        // angle + π/2 ONLY while moving. The upper Y clamp (`:58730-58733`;
         // `flag4`'s lower clamp is 1006-only) follows, so `rot` reads the
         // pre-clamp component. Both run inside AI_001, BEFORE HandleMovement
         // (so the stick tick still records the flight heading).
         if p.vel != Vec2::ZERO {
-            p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2;
+            p.rot = ((p.vel.y as f64).atan2(p.vel.x as f64) as f32)
+                + std::f32::consts::FRAC_PI_2;
         }
         if p.vel.y > 16.0 {
             p.vel.y = 16.0;
         }
-        // `Projectile.cs:57769-57793` — the Harpy-charm tail (W4-f20 F7):
+        // `Projectile.cs:58735-58759` — the Harpy-charm tail (W4-f20 F7):
         // the 640 is not an arrow (the producer never charms it), so the
         // tail is the two-bit no-op; the slice keeps the C# shape.
         crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
-        // `HandleMovement`'s 466/580/640 arm (`:18308-18316`): on the first
+        // `HandleMovement`'s 466/580/640 arm (`:18324-18332`): on the first
         // blocked move (`localAI[1] < 1`) the counter jumps to 2, the
         // projectile takes ONE last `TileCollision`-resolved (clipped) step
         // and the velocity zeroes (the stick). While `localAI[1] > 0` the
-        // `:17590` gate skips `TileCollision` entirely — the resolved
+        // `:17604` gate skips `TileCollision` entirely — the resolved
         // velocity never differs, so the arm cannot re-fire and
-        // `UpdatePosition` (`:19858`) integrates freely. S1-P-i57: the stuck
-        // arm's integrate rides `wet_velocity` — the `:17590` 640-latch gate
+        // `UpdatePosition` (`:19878`) integrates freely. S1-P-i57: the stuck
+        // arm's integrate rides `wet_velocity` — the `:17604` 640-latch gate
         // exempts it from the drag (the un-scaled capture, wet AND dry
         // byte-identical).
         if p.local_ai[1] > 0.0 {
             let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
             p.pos += wet_disp;
         } else {
-            // `HandleMovement`'s `:17849` `TileCollision` (the `:17887-17890`
+            // `HandleMovement`'s `:17865` `TileCollision` (the `:17886-17890`
             // slope-snap is an identity on flat ground, the port's existing
             // stand-in convention): the velocity becomes the collision-CLIPPED
             // move — the free gap to the wall, `tile.X - (pos.X + width)` — not
             // the requested vector and NOT a zeroed axis. Only a clamped move
-            // sets the C# `flag` (`:17896`, `lastVelocity != base.velocity`)
+            // sets the C# `flag` (`:17894-17901`, `lastVelocity != base.velocity`)
             // that gates the type switches in this `if (flag)` block.
             let last = p.vel;
             let tc = crate::collision::tile_collision(
@@ -327,23 +480,34 @@ pub(crate) fn step(p: &mut Projectile, world: &World, npcs: &[Npc], immune: &[i3
             );
             let clipped = Vec2::new(tc.vel[0], tc.vel[1]);
             if clipped != last {
-                // `:18310-18314` — `localAI[1] += 2f; position += velocity;
-                // velocity = Vector2.Zero`; at `:18313` `base.velocity` is the
-                // `:17849` TileCollision RESULT (the clipped residual), so the
-                // last step is exactly the permitted amount.
+                // `:18328-18330` — `localAI[1] += 2f; position += velocity;
+                // velocity = Vector2.Zero`; `base.velocity` is the `:17865`
+                // TileCollision RESULT (the clipped residual), so the last
+                // step is exactly the permitted amount. While wet,
+                // `HandleMovement`'s wet arm (`:17626-17669`, BEFORE the
+                // latch increment arms the `:17604` gate) rewrites
+                // `wetVelocity` from the pre-collision velocity and
+                // `UpdatePosition` (`:20460-20463`) adds it after the stick
+                // (c18463); dry adds the zeroed velocity (nothing).
+                let wet_disp = if p.wet {
+                    Some(crate::projectile_wet::wet_velocity_mut(p, world))
+                } else {
+                    None
+                };
                 p.local_ai[1] += 2.0;
-                p.vel = clipped;
-                let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-                p.pos += wet_disp;
+                p.pos += clipped;
                 p.vel = Vec2::ZERO;
+                if let Some(d) = wet_disp {
+                    p.pos += d;
+                }
             } else {
-                // S1-P-i57 — `:20441`'s wet swap on the unblocked move.
+                // S1-P-i57 — `:20460-20467`'s wet swap on the unblocked move.
                 let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
                 p.pos += wet_disp;
             }
         }
     } else {
-        // 638/639 keep the default rotation (`:57750`) the shared tail
+        // 638/639 keep the default rotation (`:58715`) the shared tail
         // writes; the movement is the kill-on-tile default arm.
         finish_flight(p, world, npcs, immune);
     }
@@ -361,6 +525,30 @@ mod tests {
 
     fn air() -> World {
         tr_core::World::new("t".into(), 200, 200)
+    }
+
+    /// The scratch dust pool frame ctx (the slice-D witness shape): the
+    /// screen covers the whole test world, so `NewDust`'s cull passes.
+    fn ctx(w: &World) -> SpawnCtx {
+        SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(
+                w.width as f32 * tr_core::TILE_PX,
+                w.height as f32 * tr_core::TILE_PX,
+            ),
+            max_dust_to_draw: 6000,
+        }
+    }
+
+    /// One moon-lord AI tick on a scratch stream + scratch dust pool.
+    fn tick(p: &mut Projectile, w: &World) {
+        let mut rng = tr_core::tile_light::FastRandom::new(7);
+        let mut dust = DustPool::new();
+        let c = ctx(w);
+        step(p, w, &[], &[], &mut rng, &mut dust, &c);
     }
 
     /// A rowed moon-lord shot at (1600, 800) — tile (100, 50), open air in
@@ -403,7 +591,7 @@ mod tests {
     }
 
     /// The three rows are the verbatim `SetDefaults` slices
-    /// (`Projectile.cs:6858-6872` / `:6873-6888` / `:6889-6903`).
+    /// (`Projectile.cs:6900-6914` / `:6915-6930` / `:6931-6945`).
     #[test]
     fn the_rows_are_verbatim() {
         let b = proj_data(MOONLORD_BULLET).unwrap();
@@ -419,10 +607,10 @@ mod tests {
         assert_eq!(b.alpha, 255);
         let a = proj_data(MOONLORD_ARROW).unwrap();
         assert_eq!((a.w, a.h), (10.0, 10.0));
-        assert!(a.arrow, "`this.arrow = true` (`:6875`)");
+        assert!(a.arrow, "`this.arrow = true` (`:6917`)");
         assert_eq!(a.penetrate, 4);
-        // `MaxUpdates = 2` (`:6881`) → extraUpdates 1; `timeLeft =
-        // MaxUpdates * 45` = 90 (`:6882`).
+        // `MaxUpdates = 2` (`:6923`) → extraUpdates 1; `timeLeft =
+        // MaxUpdates * 45` = 90 (`:6924`).
         assert_eq!(a.extra_updates, 1);
         assert_eq!(a.time_left, 90);
         assert_eq!(a.alpha, 255);
@@ -432,7 +620,7 @@ mod tests {
         assert_eq!((t.w, t.h), (10.0, 10.0));
         assert!(!t.arrow);
         assert_eq!(t.penetrate, 4);
-        assert_eq!(t.extra_updates, 2, "`MaxUpdates = 3` (`:6896`)");
+        assert_eq!(t.extra_updates, 2, "`MaxUpdates = 3` (`:6938`)");
         assert_eq!(t.time_left, 90);
         assert_eq!(t.alpha, 255);
         // The TrailingMode-0 ring entries (`ProjectileID.cs:521`).
@@ -448,16 +636,16 @@ mod tests {
     fn flag3_holds_the_bullet_and_arrow_counters() {
         let w = air();
         let mut b = shot(MOONLORD_BULLET);
-        step(&mut b, &w, &[], &[]);
+        tick(&mut b, &w);
         assert_eq!(b.ai[0], 0.0, "the 638 rests (`:56018`)");
         let mut a = shot(MOONLORD_ARROW);
-        step(&mut a, &w, &[], &[]);
+        tick(&mut a, &w);
         assert_eq!(a.ai[0], 10.0, "the latched vx (`:55421`)");
         assert_eq!(a.ai[1], 0.0);
         assert_eq!(a.local_ai[0], 1605.0, "the latched Centre.X (`:55419`)");
         assert_eq!(a.local_ai[1], 805.0);
         let mut t = shot(MOONLORD_ARROW_TRAIL);
-        step(&mut t, &w, &[], &[]);
+        tick(&mut t, &w);
         assert_eq!(t.ai[0], 1.0, "the 640 counts (not on the C# list)");
     }
 
@@ -467,15 +655,15 @@ mod tests {
     fn the_bullet_fades_by_the_truncated_speed_product() {
         let w = air();
         let mut p = shot(MOONLORD_BULLET);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.alpha, 252);
         // Speed 0 → no fade; the alpha floors at 0, never negative.
         p.vel = Vec2::ZERO;
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.alpha, 252);
         p.vel = Vec2::new(10.0, 0.0);
         p.alpha = 2;
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.alpha, 0);
     }
 
@@ -485,12 +673,12 @@ mod tests {
     fn the_arrow_drops_only_after_fourteen_sub_steps() {
         let w = air();
         let mut p = shot(MOONLORD_ARROW);
-        step(&mut p, &w, &[], &[]); // timeLeft 90 > 76 — no gravity
+        tick(&mut p, &w); // timeLeft 90 > 76 — no gravity
         assert_eq!(p.vel.y, 0.0);
         assert_eq!(p.alpha, 230, "the fade 25 (`:55424`)");
         p.time_left = 76;
         p.vel = Vec2::new(10.0, 0.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.vel.y, 0.1, "`timeLeft <= 76` → +0.1 (`:57546`)");
         // The latch does not re-fire (localAI non-zero).
         assert_eq!(p.local_ai[0], 1605.0);
@@ -512,7 +700,7 @@ mod tests {
         }
         let mut p = shot(MOONLORD_ARROW_TRAIL);
         p.pos = Vec2::new(1620.0, 800.0);
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.local_ai[1], 2.0, "the stick latch (`:18312`)");
         // `:17849` clips `velocity` to `tile.X - (pos.X + width)` = 1632 - 1630
         // = 2, and `:18313` adds THAT (not the requested 10, not a zeroed
@@ -526,7 +714,7 @@ mod tests {
         // all-equal — alive. (The pool shifts the ring per update; the
         // direct-step fixture records the newest entry by hand.)
         p.old_pos[0] = p.pos;
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert_eq!(p.ai[0], 1.0);
         assert!(p.active);
     }
@@ -544,7 +732,7 @@ mod tests {
         // seeds the settled ring by hand (every entry equal to the centre).
         p.old_pos = [Vec2::new(1600.0, 800.0); 120];
         p.old_pos[..p.trail_len].fill(Vec2::new(1600.0, 800.0));
-        step(&mut p, &w, &[], &[]);
+        tick(&mut p, &w);
         assert!(!p.active, "the all-equal Kill (`:56399`)");
         assert_eq!(p.kill_time_left, 90, "the Kill() `num` capture (`:70649`)");
     }

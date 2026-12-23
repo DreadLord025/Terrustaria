@@ -1,29 +1,29 @@
 //! W4-d9 aiStyle 81 — the InfluxWaver 451's melee wave (`AI()`'s inline arm
-//! `Projectile.cs:31001-31213`). Census: aiStyles 82/83/84/85/88 were armed
+//! `Projectile.cs:31482-31704`). Census: aiStyles 82/83/84/85/88 were armed
 //! on main; 81 was a gap (the row + id landed with the W4-d9 census commit).
 //!
 //! The four-leg state machine (`ai[0]`):
-//! * `-1` the launch fade (`:31005-31040`): tileCollide on, the localAI[0]
+//! * `-1` the launch fade (`:31487-31524`): tileCollide on, the localAI[0]
 //!   counter, the speed-scaled alpha ramp to 75 then the hand-off to 0.
-//! * `0` the pulse (`:31041-31089`): the alpha oscillation 0↔75 via the
+//! * `0` the pulse (`:31525-31575`): the alpha oscillation 0↔75 via the
 //!   localAI[1] direction latch.
-//! * `1..1+penetrate` the homing teleport (`:31090-31153`): tileCollide off,
+//! * `1..1+penetrate` the homing teleport (`:31576-31642`): tileCollide off,
 //!   the alpha ramp + the 0.98/speed velocity decay, the nearest-chaseable
 //!   scan, the random-angle teleport at alpha 255 and the target-velocity
 //!   ride.
-//! * `1+penetrate..1+2·penetrate` the strike decay (`:31154-31210`): the
+//! * `1+penetrate..1+2·penetrate` the strike decay (`:31643-31701`): the
 //!   0.9 scale, the ai[1] counter, the alpha/velocity fade and the kill.
 //!
 //! The supporting seams (the C# sites outside `AI()`):
 //! * the on-hit `ai[0]` ladder — `Damage_PVE_Inner`'s type-451 arm
-//!   (`:14051-14065`): the first hit adds penetrate, later hits subtract
+//!   (`:14043-14057`): the first hit adds penetrate, later hits subtract
 //!   penetrate+1, `ai[1]` resets, the walk stops.
-//! * the no-damage window — `Damage_CanDealDamage`'s 451 clause (`:12448`).
-//! * the tile bounce — `HandleMovement`'s type-451 arm (`:18111-18117`):
+//! * the no-damage window — `Damage_CanDealDamage`'s 451 clause (`:12394`).
+//! * the tile bounce — `HandleMovement`'s type-451 arm (`:18127-18133`):
 //!   a contact arms `ai[0]=1` and halves the velocity.
 //!
 //! Movement: the AI body carries no `position += velocity` of its own (the
-//! C# `HandleMovement` integrates it, `:17015`); the dispatch runs the
+//! C# `HandleMovement` integrates it, `:17025`); the dispatch runs the
 //! generic `kill_step` after the arm, with the type-451 bounce override on
 //! a tile contact. The homing/strike legs set `tileCollide = false`, so the
 //! free-move branch applies; the launch/pulse legs keep it true.
@@ -32,14 +32,12 @@
 //! skipped (no dust layer), but each body's internal `NewDust` six-draw
 //! default block IS consumed in the C#'s order — the launch/pulse
 //! `SelectRandom(226,229)` + `NewDust` + `Next(6)` noGravity gate
-//! (`:31011-31022`/`:31047-31058`), the homing `Next(3)` gate + `NewDust`
-//! (`:31141-31151`) and the strike `SelectRandom` + `NewDust`
-//! (`:31201-31209`). The ONE state-bearing draw is the teleport angle's
-//! `NextDouble` (`:31128`).
+//! (`:31491-31507`/`:31529-31545`), the homing `Next(3)` gate + `NewDust`
+//! (`:31627-31641`) and the strike `SelectRandom` + `NewDust`
+//! (`:31690-31700`). The ONE state-bearing draw is the teleport angle's
+//! `NextDouble` (`:31614`).
 //!
 //! Code-only round (W4-d9): the witness tests below are WRITTEN NOT RUN.
-
-#![allow(dead_code)] // wiring deferred (W4-d9, code-only mode)
 
 use std::f32::consts::PI;
 
@@ -47,9 +45,9 @@ use glam::Vec2;
 use tr_core::loot::DropRng;
 
 use crate::npc::Npc;
-use crate::projectile::{chaseable, npc_center, safe_normalize, Projectile, INFLUX_WAVER};
+use crate::projectile::{chaseable, npc_center, Projectile, INFLUX_WAVER};
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -62,33 +60,43 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// `Utils.SelectRandom<int>(Main.rand, 226, 229)` (`Utils.cs:2459-2462`):
+/// `Vector2.ToRotation` (`Utils.cs:1721-1724`): the double `Math.Atan2` cast
+/// to f32 (the `projectile_ai_sword_styles::to_rotation` seam; glam's f32
+/// `to_angle` is <=1 ulp off).
+fn to_rotation(v: Vec2) -> f32 {
+    (v.y as f64).atan2(v.x as f64) as f32
+}
+
+/// `Utils.SelectRandom<int>(Main.rand, 226, 229)` (`Utils.cs:2620-2623`):
 /// `choices[Next(choices.Length)]` — one `Next(2)` draw. The dust colour is
 /// a skipped visual; the draw is consumed in order.
 fn influx_dust_colour(rng: &mut dyn DropRng) {
     let _ = rng.next_range(0, 2);
 }
 
-/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`, `:190`):
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
 /// the two box `Next(w-4)`/`Next(h-4)` (dimensions clamped to 5,
-/// `:155-162`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
-/// then the scale `Next(-20, 21)`. The dust body is a skipped visual; the
-/// slot-scan pressure bands (`:114-152`) and ChildSafety re-type
-/// (`:194-213`) depend on unmodelled `Main.dust` occupancy and stay with
-/// the dust layer. `NewDust` is called with a `4 * 2` box (`:31017`).
+/// `:162-169`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// then the scale `Next(-20, 21)`. The dust body is a skipped visual: the
+/// off-screen cull (`:102-108`, the 10×10 box against the screen padded by
+/// `400*(1-dCount)`) and the slot-scan pressure bands (`:121-155`) depend
+/// on the unmodelled `Main.dust` occupancy / screen and stay with the dust
+/// layer — an accepted deviation (the staged `projectile_dust::
+/// style81_influx_spark_451` rides `DustPool::new_dust`, which models
+/// both). `NewDust` is called with a `4 * 2` box (`:31500`).
 fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
-    let _ = rng.next_max(w - 4); // `:170` position.X
-    let _ = rng.next_max(h - 4); // `:171` position.Y
-    let _ = rng.next_range(-20, 21); // `:172` velocity.X
-    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
-    let _ = rng.next_max(3); // `:175` frame.Y
-    let _ = rng.next_range(-20, 21); // `:190` scale
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
 /// The nearest chaseable NPC within `range` of the projectile's centre
-/// (`:31098-31115` / `:31179-31196`): `(index, centre)`, index −1 if none.
+/// (`:31587-31601` / `:31671-31685`): `(index, centre)`, index −1 if none.
 fn nearest_chaseable(p: &Projectile, npcs: &[Npc], range: f32) -> (i32, Vec2) {
     let c = center(p);
     let mut best = -1i32;
@@ -109,23 +117,23 @@ fn nearest_chaseable(p: &Projectile, npcs: &[Npc], range: f32) -> (i32, Vec2) {
     (best, best_center)
 }
 
-/// `AI()`'s aiStyle-81 arm (`Projectile.cs:31001-31213`). `npcs` is the live
+/// `AI()`'s aiStyle-81 arm (`Projectile.cs:31482-31704`). `npcs` is the live
 /// NPC list (the homing scan), `rng` the `UpdateProjectiles` stream.
 pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn DropRng) {
-    // `:31003-31004` — the penetrate snapshot + the speed scale.
+    // `:31484-31486` — the penetrate snapshot + the speed scale.
     let num618 = p.penetrate;
     let num619 = (p.vel.length() / 11.0).max(1.0);
     if p.ai[0] == -1.0 {
-        // `:31005-31040` — the launch fade.
+        // `:31487-31524` — the launch fade.
         p.tile_collide = true;
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 7.0 {
-            // `:31011-31022` — the dust is a skipped body, but its
+            // `:31491-31507` — the dust is a skipped body, but its
             // SelectRandom + NewDust six-draw block + Next(6) gate are on
             // the stream in this order.
             influx_dust_colour(rng);
             new_dust_draws(rng, 8, 8);
-            let _ = rng.next_range(0, 6); // the noGravity gate (`:31019`)
+            let _ = rng.next_range(0, 6); // the noGravity gate (`:31503`)
         }
         let num624 = 0.01 * num619;
         let num625 = (5.0 * num619) as i32;
@@ -140,17 +148,17 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
                 p.net_update = true;
             }
         }
-        p.rot = p.vel.to_angle() + PI / 4.0;
+        p.rot = to_rotation(p.vel) + PI / 4.0;
     } else if p.ai[0] == 0.0 {
-        // `:31041-31089` — the pulse.
+        // `:31525-31575` — the pulse.
         p.tile_collide = true;
         p.local_ai[0] += 1.0;
         if p.local_ai[0] > 7.0 {
-            // `:31047-31058` — SelectRandom + the NewDust six-draw block,
+            // `:31529-31545` — SelectRandom + the NewDust six-draw block,
             // then the Next(6) noGravity gate.
             influx_dust_colour(rng);
             new_dust_draws(rng, 8, 8);
-            let _ = rng.next_range(0, 6); // the noGravity gate (`:31055`)
+            let _ = rng.next_range(0, 6); // the noGravity gate (`:31541`)
         }
         let num632 = 0.01;
         let num633 = 5;
@@ -174,16 +182,16 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
                 }
             }
         }
-        p.rot = p.vel.to_angle() + PI / 4.0;
+        p.rot = to_rotation(p.vel) + PI / 4.0;
     } else if p.ai[0] >= 1.0 && p.ai[0] < (1 + num618) as f32 {
-        // `:31090-31153` — the homing teleport leg.
+        // `:31576-31642` — the homing teleport leg.
         p.tile_collide = false;
         let num637 = (15.0 * num619) as i32;
         let num638 = 0.98 / num619;
         p.alpha += num637;
         p.vel *= num638;
         p.local_ai[0] = 0.0;
-        // `:31098-31115` — the nearest chaseable NPC within 250 px.
+        // `:31587-31601` — the nearest chaseable NPC within 250 px.
         let (num639, vector66) = nearest_chaseable(p, npcs, 250.0);
         if p.alpha >= 255 {
             p.alpha = 255;
@@ -194,7 +202,7 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             if num639 >= 0 {
                 p.net_update = true;
                 p.ai[0] += num618 as f32;
-                // `:31128` / `Projectile.cs:31614` — the teleport: a random
+                // `Projectile.cs:31614` — the teleport: a random
                 // angle ×100 around the target, re-centred. The ONE
                 // state-bearing draw. C#:
                 // `((float)Main.rand.NextDouble() * ((float)Math.PI * 2f)).ToRotationVector2() * 100f`
@@ -204,28 +212,28 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
                 let offset =
                     Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32) * 100.0;
                 p.pos = vector66 + offset - Vec2::new(p.w, p.h) / 2.0;
-                p.vel = safe_normalize(vector66 - center(p)) * 15.0;
-                p.rot = p.vel.to_angle() + PI / 4.0;
+                p.vel = crate::bow_launch::safe_normalize(vector66 - center(p), Vec2::ZERO) * 15.0;
+                p.rot = to_rotation(p.vel) + PI / 4.0;
             } else {
                 kill(p);
             }
         }
-        // `:31137-31140` — ride the target's velocity.
+        // `:31623-31626` — ride the target's velocity.
         if p.active && num639 >= 0 {
             let n = &npcs[num639 as usize];
             p.pos += Vec2::new(n.vx, n.vy);
         }
-        // `:31141-31151` — the 1/3 dust gate, then the NewDust six-draw
+        // `:31627-31641` — the 1/3 dust gate, then the NewDust six-draw
         // block (the body itself is a skipped visual).
         if rng.next_range(0, 3) == 0 {
             influx_dust_colour(rng);
             new_dust_draws(rng, 8, 8);
         }
     } else if p.ai[0] >= (1 + num618) as f32 && p.ai[0] < (1 + num618 * 2) as f32 {
-        // `:31154-31210` — the strike decay leg.
+        // `:31643-31701` — the strike decay leg.
         p.scale = 0.9;
         p.tile_collide = false;
-        p.rot = p.vel.to_angle() + PI / 4.0;
+        p.rot = to_rotation(p.vel) + PI / 4.0;
         p.ai[1] += 1.0;
         if p.ai[1] >= 15.0 {
             p.alpha += 51;
@@ -241,21 +249,21 @@ pub(crate) fn ai_influx_waver(p: &mut Projectile, npcs: &[Npc], rng: &mut dyn Dr
             p.vel *= 0.98;
         }
         p.local_ai[0] += 1.0;
-        // `:31179-31200` — the nearest chaseable + the velocity ride.
+        // `:31668-31689` — the nearest chaseable + the velocity ride.
         let (num647, _) = nearest_chaseable(p, npcs, 250.0);
         if num647 >= 0 {
             let n = &npcs[num647 as usize];
             p.pos += Vec2::new(n.vx, n.vy);
         }
-        // `:31201-31209` — SelectRandom, then the NewDust six-draw block
+        // `:31690-31700` — SelectRandom, then the NewDust six-draw block
         // (the body itself is a skipped visual).
         influx_dust_colour(rng);
         new_dust_draws(rng, 8, 8);
     }
-    // `:31211-31212` — the light (skipped: the ProjLight seam owns lights).
+    // `:31702-31703` — the light (skipped: the ProjLight seam owns lights).
 }
 
-/// `Damage_PVE_Inner`'s type-451 on-hit arm (`Projectile.cs:14051-14065`):
+/// `Damage_PVE_Inner`'s type-451 on-hit arm (`Projectile.cs:14043-14057`):
 /// the first hit (`ai[0] == 0`) adds penetrate, every later hit subtracts
 /// penetrate+1; `ai[1]` resets and the walk stops (`keepIterating = false`).
 /// Returns true when the walk must stop.
@@ -270,22 +278,22 @@ pub(crate) fn influx_waver_on_hit(p: &mut Projectile) -> bool {
     true
 }
 
-/// `Damage_CanDealDamage`'s type-451 clause (`Projectile.cs:12448`): the
+/// `Damage_CanDealDamage`'s type-451 clause (`Projectile.cs:12394`): the
 /// 451 deals no damage while `((int)(ai[0]-1)/penetrate == 0 || ai[1] < 5)
 /// && ai[0] != 0`. Returns true when the hit is refused.
 pub(crate) fn influx_waver_refuses_damage(p: &Projectile) -> bool {
-    if p.kind != INFLUX_WAVER {
+    if p.kind != INFLUX_WAVER || p.penetrate == 0 {
         return false;
     }
     // The C# integer division `(int)(ai[0]-1f)/penetrate` truncates toward
-    // zero; penetrate is the live count (3 at spawn, decays per hit). The
-    // C# divides by the live penetrate (a 0 would throw; the port guards).
-    let q = ((p.ai[0] - 1.0) as i32) / p.penetrate.max(1);
+    // zero; the C# divides by the live penetrate (a 0 would throw; the row
+    // carries 3 and the guard keeps the arm-total shape for a 0 divisor).
+    let q = ((p.ai[0] - 1.0) as i32) / p.penetrate;
     (q == 0 || p.ai[1] < 5.0) && p.ai[0] != 0.0
 }
 
-/// `HandleMovement`'s type-451 blocked-move arm (`Projectile.cs:18111-
-/// 18117`): a tile contact arms the homing leg (`ai[0] = 1`, `ai[1] = 0`)
+/// `HandleMovement`'s type-451 blocked-move arm (`Projectile.cs:18127-
+/// 18133`): a tile contact arms the homing leg (`ai[0] = 1`, `ai[1] = 0`)
 /// and halves the velocity. Called from the dispatch's kill_step override.
 pub(crate) fn influx_waver_tile_bounce(p: &mut Projectile, last_velocity: Vec2) {
     p.ai[0] = 1.0;
@@ -310,12 +318,29 @@ pub(crate) fn influx_waver_tile_bounce(p: &mut Projectile, last_velocity: Vec2) 
 /// (`:20454-20467`). `tileCollide = false` (the homing/strike legs) skips
 /// the whole collision/flag block — only the integrate runs.
 ///
-/// Residual cross-file (this function's signature has no `rng` /
-/// `local_owner`): the flag block's tile-cut prologue (`:17926-18001`, the
-/// `Next(3)` first-operand draw + the 484/cracked-brick walks) and the
+/// The flag block's tile-cut prologue (`:17926-18001`, the `Next(3)`
+/// first-operand draw + the 484/cracked-brick walks) and the
 /// `SwitchTiles(..., 4)` calls (`:17803-17806` per step, `:19879-19884`
-/// tail) need the dispatch (`projectile.rs:44397-44400`) to thread them.
-pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
+/// tail) are threaded from the dispatch (`rng` + `local_owner`): the cut
+/// walk shares `projectile_ai_falling::cut_tiles_in_flight_box` (the 451 is
+/// not on the `CanCutTiles` refusal list, `:15336-15347`); the SwitchTiles
+/// requests park on `wants_boulder_switches` (`flag4`/`flag5` false for
+/// 451: `ForcePlateDetection[451]` is null, `ProjectileID.cs:297`).
+/// `Vector2.Length`/`Distance`: the f32 squared sum, double sqrt, f32 cast.
+fn vec_length(v: Vec2) -> f32 {
+    ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32
+}
+
+pub(crate) fn influx_waver_move(
+    p: &mut Projectile,
+    world: &mut tr_core::World,
+    local_owner: u8,
+    rng: &mut dyn DropRng,
+) {
+    // `:17023` — `oldPosition = position` before `HandleMovement`.
+    let old_pos = p.pos;
+    // `:17802` — `flag2`: the hoik sub-step loop ran (gates the tail scan).
+    let mut hoik_ran = false;
     if !p.tile_collide {
         // `UpdatePosition` (`:20454-20467`): the free move integrates the
         // (un-collided) velocity — wet integrates the `:16775` pre-AI capture.
@@ -388,7 +413,7 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
     } else {
         // `:17716-17910` — the dry arm.
         let num2 = (w.min(h) as i32).clamp(3, 16) as f32;
-        if velocity.length() > num2 {
+        if vec_length(velocity) > num2 {
             // `:17725-17862` — the hoik sub-step loop.
             let probe = crate::collision::tile_collision(
                 world,
@@ -399,8 +424,8 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
                 true,
                 true,
             );
-            let mut num3 = velocity.length();
-            let mut dir = crate::projectile::safe_normalize(velocity);
+            let mut num3 = vec_length(velocity);
+            let mut dir = crate::bow_launch::safe_normalize(velocity, Vec2::ZERO);
             if probe.vel[1] == 0.0 {
                 dir.y = 0.0;
             }
@@ -411,6 +436,9 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
                 if steps > 300 {
                     break;
                 }
+                // `:17748` — `vector9` snapshots the box top-left before the
+                // chunk (`:17803` SwitchTiles compare).
+                let vector9 = vector;
                 let num6 = num3.min(num2);
                 num3 -= num6;
                 let chunk = dir * num6;
@@ -450,6 +478,22 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
                 vector = Vec2::new(sc.pos[0], sc.pos[1]);
                 p.pos = vector + delta;
                 velocity = Vec2::new(sc.vel[0], sc.vel[1]);
+                // `:17802-17806` — `flag2 = true`; the per-step `SwitchTiles`
+                // (objType 4) when the box moved and the owner is local
+                // (`flag4` false: 451 is not in `ForcePlateDetection`).
+                // Parked for the world-sim drain (the kite/empress precedent).
+                hoik_ran = true;
+                if p.owner == local_owner && vector != vector9 {
+                    p.wants_boulder_switches.push((
+                        vector.x,
+                        vector.y,
+                        vector9.x,
+                        vector9.y,
+                        w as i32,
+                        h as i32,
+                        4,
+                    ));
+                }
                 zero += velocity;
             }
             velocity = zero;
@@ -529,6 +573,17 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
     }
     p.vel = velocity;
     if blocked {
+        // `:17926-18001` — the flag block's tile-cut prologue runs BEFORE
+        // the type-451 arm: the 484 walk, then the unconditional
+        // `Main.rand.Next(3)` draw (the first `&&` operand) and the
+        // CrackedBricks walk on a 0 roll. `p.pos`/`p.vel` are the
+        // post-collision values the C# box reads; the owner/friendly/damage
+        // gate lives in `cut_tiles_in_flight_box`.
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, false);
+        let cut_roll = rng.next_range(0, 3);
+        if cut_roll == 0 {
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, local_owner, true);
+        }
         // `:18127-18133` — the type-451 arm: arm the homing leg and halve
         // the LAST velocity.
         influx_waver_tile_bounce(p, last);
@@ -539,6 +594,22 @@ pub(crate) fn influx_waver_move(p: &mut Projectile, world: &tr_core::World) {
         p.pos += wet_vel;
     } else {
         p.pos += p.vel;
+    }
+    // `:19879-19884` — the tail `SwitchTiles` (objType 4): `!flag2`,
+    // `!flag4` (451 not in `ForcePlateDetection`), local owner,
+    // `tileCollide | flag5` (flag5 false) and a moved box. The default 451
+    // collision params (`resizeAnchor` 0.5/0.5, `colW`=w, `colH`=h) make
+    // `vector25 = Size/2 - (w,h)*0.5` zero, so the scan box is `position`.
+    if !hoik_ran && p.owner == local_owner && p.pos != old_pos {
+        p.wants_boulder_switches.push((
+            p.pos.x,
+            p.pos.y,
+            old_pos.x,
+            old_pos.y,
+            w as i32,
+            h as i32,
+            4,
+        ));
     }
 }
 
@@ -592,7 +663,7 @@ mod tests {
         p
     }
 
-    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5229-5239`).
+    /// The row matches `SetDefaults` verbatim (`Projectile.cs:5266-5276`).
     #[test]
     fn w4_d9_the_influx_row_matches_set_defaults() {
         let d = proj_data(INFLUX_WAVER).unwrap();
@@ -767,7 +838,8 @@ mod tests {
         let mut p = proj(11.0, 0.0);
         p.pos = Vec2::new(330.0, 320.0); // right edge 346, wall at 352
         p.tile_collide = true;
-        influx_waver_move(&mut p, &w);
+        let mut rng = Recorder::new(1);
+        influx_waver_move(&mut p, &mut w, 0, &mut rng);
         // TileCollision: 352 − (330 + 16) = 6.0 (clip); last = 11.
         // flag: last != velocity → 451 arm: vel = 11 / 2 = 5.5.
         // UpdatePosition: 330 + 5.5 = 335.5.
@@ -776,6 +848,56 @@ mod tests {
         assert_eq!(p.ai[0], 1.0, "the homing leg arms");
         assert_eq!(p.ai[1], 0.0);
         assert!(p.net_update);
+        // `:17964` — the flagged move's unconditional Next(3) prologue draw.
+        assert_eq!(rng.draws, vec![(0, 3)], "the flagged move draws Next(3)");
+    }
+
+    /// c18647 — `:17926-18001`: the flagged move's cut prologue runs BEFORE
+    /// the 451 arm: the 484 walk on every blocked tick, then the `Next(3)`
+    /// roll and the CrackedBricks (481-483) walk on a 0. The gate is
+    /// `owner == local_owner && friendly|hostile && damage > 0`.
+    #[test]
+    fn c18647_the_blocked_influx_move_cuts_484_and_cracked_on_zero() {
+        let mut w = World::new("t".into(), 512, 256);
+        for y in 18..24 {
+            let i = w.index(22, y);
+            w.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let put = |w: &mut World, x: i32, y: i32, kind: u16| {
+            let i = w.index(x, y);
+            w.tiles[i] = Tile { kind, ..Default::default() };
+            w.tiles[i].flags |= FLAG_ACTIVE;
+        };
+        put(&mut w, 21, 19, 484);
+        put(&mut w, 21, 20, 481);
+        let mut p = proj(11.0, 0.0);
+        p.friendly = true;
+        p.pos = Vec2::new(330.0, 320.0);
+        p.tile_collide = true;
+        let mut rng = Recorder::new(0);
+        influx_waver_move(&mut p, &mut w, 0, &mut rng);
+        assert_eq!(rng.draws, vec![(0, 3)], "one Next(3) draw");
+        assert!(!w.tile(21, 19).unwrap().active(), "484 cut on the flagged move");
+        assert!(!w.tile(21, 20).unwrap().active(), "cracked brick cut on roll 0");
+        // Roll 1 keeps the cracked brick but still cuts the 484.
+        let mut w2 = World::new("t".into(), 512, 256);
+        for y in 18..24 {
+            let i = w2.index(22, y);
+            w2.tiles[i] = Tile { kind: 1, ..Default::default() };
+            w2.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        put(&mut w2, 21, 19, 484);
+        put(&mut w2, 21, 20, 481);
+        let mut p2 = proj(11.0, 0.0);
+        p2.friendly = true;
+        p2.pos = Vec2::new(330.0, 320.0);
+        p2.tile_collide = true;
+        let mut rng2 = Recorder::new(1);
+        influx_waver_move(&mut p2, &mut w2, 0, &mut rng2);
+        assert_eq!(rng2.draws, vec![(0, 3)]);
+        assert!(!w2.tile(21, 19).unwrap().active(), "484 cut");
+        assert!(w2.tile(21, 20).unwrap().active(), "roll 1 keeps the cracked brick");
     }
 
     /// c1981 — a slope shift alone marks `flag` (`:17886-17900`,
@@ -791,10 +913,12 @@ mod tests {
         let mut p = proj(0.0, 0.0);
         p.pos = Vec2::new(320.0, 433.0); // 16×16 box, feet 449, ramp 448
         p.tile_collide = true;
-        influx_waver_move(&mut p, &w);
+        let mut rng = Recorder::new(1);
+        influx_waver_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.pos, Vec2::new(320.0, 432.0), "pulled up onto the ramp");
         assert_eq!(p.ai[0], 1.0, "the slope shift flags the move");
         assert_eq!(p.vel, Vec2::ZERO, "0 / 2 stays zero");
+        assert_eq!(rng.draws, vec![(0, 3)], "the slope flag draws Next(3)");
     }
 
     /// c1981 — the wet arm (`Projectile.cs:17626-17713` + `:20454-20467`):
@@ -803,12 +927,13 @@ mod tests {
     /// `wetVelocity` (shimmer ×0.375 / honey ×0.25 / water ×0.5).
     #[test]
     fn c1981_the_influx_wet_arm_scales_the_integrate() {
-        let w = World::new("t".into(), 512, 256);
+        let mut w = World::new("t".into(), 512, 256);
         let mut p = proj(10.0, 2.0);
         p.pos = Vec2::new(320.0, 320.0);
         p.tile_collide = true;
         p.wet = true; // water ×0.5
-        influx_waver_move(&mut p, &w);
+        let mut rng = Recorder::new(1);
+        influx_waver_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.vel, Vec2::new(10.0, 2.0), "velocity keeps the full value");
         assert_eq!(p.pos, Vec2::new(325.0, 321.0), "UpdatePosition adds ×0.5");
         assert_eq!(p.ai[0], 0.0, "a free wet move does not bounce");
@@ -817,14 +942,14 @@ mod tests {
         s.tile_collide = true;
         s.wet = true;
         s.shimmer_wet = true; // ×0.375
-        influx_waver_move(&mut s, &w);
+        influx_waver_move(&mut s, &mut w, 0, &mut rng);
         assert_eq!(s.pos, Vec2::new(323.75, 320.75), "shimmer ×0.375");
         let mut h = proj(10.0, 2.0);
         h.pos = Vec2::new(320.0, 320.0);
         h.tile_collide = true;
         h.wet = true;
         h.honey_wet = true; // ×0.25
-        influx_waver_move(&mut h, &w);
+        influx_waver_move(&mut h, &mut w, 0, &mut rng);
         assert_eq!(h.pos, Vec2::new(322.5, 320.5), "honey ×0.25");
     }
 
@@ -833,15 +958,17 @@ mod tests {
     /// bounce), and `UpdatePosition` integrates the full 20 px.
     #[test]
     fn c1981_the_influx_fast_move_takes_the_substep_loop() {
-        let w = World::new("t".into(), 512, 256);
+        let mut w = World::new("t".into(), 512, 256);
         let mut p = proj(20.0, 0.0);
         p.pos = Vec2::new(320.0, 100.0);
         p.tile_collide = true;
-        influx_waver_move(&mut p, &w);
+        let mut rng = Recorder::new(1);
+        influx_waver_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.pos, Vec2::new(340.0, 100.0), "the full 20 px integrates");
         assert_eq!(p.vel, Vec2::new(20.0, 0.0), "the snap restores last");
         assert_eq!(p.ai[0], 0.0, "no flag, no bounce");
         assert!(!p.net_update);
+        assert!(rng.draws.is_empty(), "no flag, no Next(3)");
     }
 
     /// c1981 — the free-move leg (`tileCollide = false`) skips the whole
@@ -857,7 +984,8 @@ mod tests {
         let mut p = proj(11.0, -3.0);
         p.pos = Vec2::new(330.0, 320.0);
         p.tile_collide = false;
-        influx_waver_move(&mut p, &w);
+        let mut rng = Recorder::new(1);
+        influx_waver_move(&mut p, &mut w, 0, &mut rng);
         assert_eq!(p.pos, Vec2::new(341.0, 317.0));
         assert_eq!(p.vel, Vec2::new(11.0, -3.0));
         assert_eq!(p.ai[0], 0.0);

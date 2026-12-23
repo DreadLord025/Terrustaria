@@ -2526,7 +2526,9 @@ target of every desert variant is slot 2, which is never an outgoing variant slo
 `GetPreferredBGStyleForPlayer`'s desert branch (`:64225`) now selects 5/14/2/13 through
 the pure `desert_preferred_style` helper. `UpdateOceanWaterLineForAmbience`'s geometry
 (`:59965-59984`) is ported as `ocean_water_line_offset`; the ambience ocean-line
-**opacity** term stays the documented Q4 constant-1 deviation. 15 witnesses written
+**opacity** term now rides `SkyDrawCtx::ocean_line` (render/sky.rs Step2 sets
+`(yScreenPosition, bgAlphaFarBackLayer[3])`) into `ocean_water_line_factor`
+(`AmbientSky.cs:76-85`, `:165-168`). 15 witnesses written
 not run (no compiler invoked, code-only mode).
 
 **W4-g71 WIRING phase (2026-11-21, code-only)** wired the background style rolls into
@@ -3508,11 +3510,14 @@ byte-identical to no-entity runs, which is itself the sandwich proof: the eyebal
 draws behind the front tree rows, exactly where the C# depth boundaries put it.
 
 Deviations, all deliberate:
-- **Ocean-line fade deferred** (research Q4): `Helper_GetOpacityWithAccountingFor
-  BackgroundsOff`'s sibling `Helper_GetOpacityWithAccountingForOceanWaterLine`
-  (`AmbientSky.cs:72-79`) is constant 1; the producer
-  (`Main.cs:59889` `UpdateOceanWaterLineForAmbience`) is cited for the follow-up.
-  Only visible when entities cross the ocean water line.
+- **Ocean-line fade** (research Q4) is ported: `SkyDrawCtx::ocean_line` carries
+  `AmbientSkyDrawCache.OceanLineInfo` (`YScreenPosition`, `OceanOpacity`), written
+  in `render/sky.rs`'s Step2 pass from `ocean_water_line_offset` +
+  `bg_alpha_far[3]` (`Main.UpdateOceanWaterLineForAmbience`, `Main.cs:61644-61663`),
+  and `SkyEntity::ocean_water_line_factor` applies
+  `Helper_GetOpacityWithAccountingForOceanWaterLine` (`AmbientSky.cs:76-85`) to the
+  `FadingSkyEntity` base `GetColor` (`:165-168`); the Gastropod/HellBat overrides
+  stay exempt as in C#.
 - **The atlas grows**: loading the 28 `Images/Backgrounds/Ambience/*` sheets
   reshuffles the tallest-first shelf packer, so screenshots differ from pre-task
   binaries by 89 edge pixels (the B10 "normalised UV phase" class; the BG-11
@@ -3526,7 +3531,7 @@ Deviations, all deliberate:
   the landing window (`Main.cs:65471-65489`); the queue and window hook shape
   are ported.
 - **`BoneSerpent` stays dead**: the enum value and the texture exist, but
-  `AmbientSky.Spawn` has no case (`AmbientSky.cs:1394-1480`) вЂ” ported as-is.
+  `AmbientSky.Spawn` has no case (`AmbientSky.cs:1425-1537`) вЂ” ported as-is.
 - **The scheduler pool pins `_spawnConditions` declaration order**; the C#
   enumerates a `Dictionary`, whose order is implementation-defined.
 - **dayRate** landed with BG-21 (ANALYSIS "Sundial/moondial fast-forward
@@ -3566,6 +3571,17 @@ MoveTowards `:472-491`). Deviations:
   grid (M3-CRAFT, same atlas limitation).
 - Harness: `TR_POST=1`, `TR_SANDSTORM`/`TR_GRAVEYARD`/`TR_BLOODMOON`/
   `TR_STORM`/`TR_XY` pins for deterministic per-filter shots.
+- Screen-space coordinate convention (c1083 / c1096 / c1097): C#
+  `ScreenShaderData.Apply` (`ScreenShaderData.cs:142,148-149`) subtracts
+  `Main.offScreenRange` (192, `Main.cs:59802`) from both `uScreenPosition` and
+  `uTargetPosition`, and `UnscaledScreenPosition` (`:86-94`) carries the
+  `SpriteViewMatrix` translation rounding and the 1/256 pixel-perfect offset.
+  The port's scene target is unpadded, so `base_params` passes the view
+  top-left world pixel (`view_center - screen_resolution/2`) and raw world
+  anchors; `post.wgsl`'s `world_px` adds them directly, keeping distance and
+  noise terms internally consistent. Effect: absolute world-anchored noise
+  phase differs from vanilla by the 192 px shift (0.75 of the 256 px noise
+  tile) and subpixel rounding is omitted; distance-based terms cancel.
 
 ## Player (M2 first pass)
 
@@ -5583,7 +5599,9 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   not auto-generate `Terrustaria`. `terrstaria_world()` now returns
   `front_end_world_path()` (the empty path) unless the explicit debug pins
   `TR_SEED`/`TR_REGEN` are set, and `load_world("")` builds the in-memory
-  all-air Small-world backdrop (4200x1200, `Main.cs:50990`) that the title
+  all-air title-screen backdrop (the C# static defaults 8401x2401,
+  `Main.cs:1088-1096`; the 4200x1200 Small dims are only the world-creation
+  path `Main.cs:5147-5148`) that the title
   screen draws over: sky/clouds/parallax, no tiles, no file. Every save
   route's `with_extension` on the empty path stays empty, so a title-screen
   Quit cannot write a world or a `.map`. `TR_WORLD=<path>`/a positional
@@ -30735,6 +30753,8 @@ What remains: E-2's if-chain arms and light arms (`Dust.cs:467-2334`) and the `c
 
 **Dust shader drop (`c5295`/`c5298`).** C# `Main.cs:39883` + `:39899-39912` switches the sprite batch whenever `dust.shader` (`ArmorShaderData`, `Dust.cs:49`) differs from the current one: `End`, then `Begin(SpriteSortMode.Deferred)` for null or `Begin(SpriteSortMode.Immediate)` + `dust.shader.Apply(null)` for a dye, and many spawn sites assign one (`Player.cs` dye wings/shoes/pet/waist, `Mount.cs` cart/mount, `Projectile.cs` pet/light, `DelegateMethods.cs:399` Meowmere 2870, `PlayerDrawLayers.cs:409-429`). The port drops the field (`tr-core/src/particles.rs:125-127`): the Dust struct has no shader slot and `plan_capped` emits plain `fx` quads, so shader-bearing dust renders untinted/undyed. This is an accepted visual-only deviation until a dye id is carried on `Dust` and emitted through `push_fx_sprite_dye`; the C# switch site is cited in the `dust_draw.rs` header.
 
+**Pre-rolled cart sparks bypass the `NewDust` pressure band (`c6755`).** `minecart::wheel_sparks` records each cart spark's `Dust.NewDust` body rolls inline at queue time (`SparkBodyRolls`) so the stream stays interleaved with the gate rolls; `spawn_spark` replays them through `SparkReplayRand` and widens `ctx.max_dust_to_draw` to at least 12000 so the pressure-band gate (`Dust.cs:114-152`) never fires and no recorded value is consumed (`SparkReplayRand::next_max` returns 1 at `band_at`). In C# the band roll (`Next(4/3/2/4/5)`) precedes the six default draws and can refuse the spawn (sentinel 6000, `Dust.cs:79`); a pre-rolled cart spark is therefore never refused by pool pressure and the band draw does not move the stream. Accepted residual (the band decision depends on live pool occupancy at drain time, unknown when the body rolls are recorded; visual-only for these short-lived sparks).
+
 **Split passes, one owner each.** The four existing draw arms keep their slots: `sand::draw` owns 268, `rain::draw_splashes` owns `33 | 98..=105 | 123 | 288`, `minecart::draw` owns `213/260/211/107`, `snow::draw` owns 76. `dust_draw::handled_elsewhere` is that union, and the new pass skips drawing them, so no dust is drawn twice. The C# else-kill (`:40087-40090`) lands before the cart-spark draw: `minecart::draw_with_brightness` applies the same `dust_in_cull_rect` test to 213/260/211/107 and deactivates a miss ahead of its draw (`c5297`/`c5299`), and `dust_draw` keeps the same kill for its own direct callers. The other owned types keep their owners' own cull/else-kill. The remaining deviations are the global z-order between the split passes (the C# is one slot-ordered loop) and that per-type cart light sample: `minecart::draw` uses `rain::light_at` without the C# `(pos + 4)` shift (a `minecart.rs` follow-up outside this task's files).
 
 Deviations recorded at the site: the `customData` test in the 226/272 arm (`:40007`) cannot fire because `Dust` has no `customData` field; the loop bound is `DUST_SENTINEL` (the other four passes' convention) rather than the caller's `maxDustToDraw`; the light bytes use the `rain::light_at` sample (no `Lighting.GlobalBrightness` term) exactly like the other four dust passes (J9-12's systemic fix is separate); `GetAlpha` is the globals-aware entry, so type 157 reads `Main.mouseTextColor` and type 327 consumes its three draw-pass `Main.rand.NextFloat()` calls at night (the day branch delegates to the pure formula without touching the stream); the full-dark kill is covered (`a_bright_dust_survives_the_black_kill`: a populated lit `LightMap` with an open-sky surface reads white and survives, while an empty map reads zero like `LightingEngine.cs:68-77` and deactivates the slot through `:40082-40085`).
@@ -38331,6 +38351,41 @@ text and the author id; the receiver prepends `[n:<name>] `
 (`ChatHelper.cs:84-88`) and the local author's overhead. Remote authors'
 overhead has no per-peer store yet, so only the local player's is armed.
 
+Chat command deviations recorded for the audit 4 chat sweep:
+
+- **`/bossdamage` is a no-op** — the `NPCDamageTracker` /
+  `BossDamageTracker` / `InvasionDamageTracker` system
+  (`decompiled/Terraria/GameContent/NPCDamageTracker.cs`,
+  `BossDamageTracker.cs`) is unported: there is no attempt lifecycle
+  (`AddDamage` / `AddDamageToLastAttack` / `BossKilled` / `Update`),
+  no `RecentAttempts()` list and no `GetReport(player)` formatter. In C#
+  `BossDamageCommand.ProcessIncomingMessage` (`:11-23`) walks
+  `RecentAttempts()` and sends `item.GetReport(Main.player[i])` in
+  `ChatColors.World` to every active player, so after a tracked boss
+  attempt the command prints damage reports; the port's `BossDamage` arm
+  in `chat.rs` therefore prints nothing (the empty-attempt result). The
+  `NPCDamageTracker.BossKilled` hook at the boss-death tail
+  (`world_sim/npcs.rs`) is deferred with it. The command stays reachable
+  and never falls through to the help text or Say.
+- **The input-width trim saturates instead of throwing** — the C#
+  `DoUpdate_HandleChat` trim (`Main.cs:18623-18624`) computes
+  `length = text.Length - 1 - num2` and passes it to
+  `Utils.TrimUserString`, which calls `Substring(0, length)` and throws
+  `ArgumentOutOfRangeException` for a negative `length` (`Utils.cs:
+  3008-3012`). With any real font measurement `length` stays positive;
+  the port's `trim_input_width` uses `saturating_sub` to clamp keep to 0
+  (deliberate wire/safety guard, not C# parity). The unit test pins the
+  clamped empty result.
+- **`command_roster` supplies the `/players` and `/alldeath` /
+  `/allpvpdeath` slot list** — `ListPlayersCommand.cs:14-16` and
+  `AllDeathCommand.cs:12-25` walk every active `Main.player` slot in
+  slot order; the host relay (`app/netmodules.rs`) and the local
+  Host&Play send path (`app/loop.rs`) fill `ChatMonitor::command_roster`
+  with slot 0 (the host player) plus the in-world server slots before
+  running the command. Single-player falls back to the one local player.
+  Death counters are formatted as the raw signed int, matching
+  `DeathCommand.cs:13` (no clamp).
+
 ## The player motion smear (fix/player-motion-blur)
 
 User report: "персонаж мылится при любом движении" — the character smears/blurs
@@ -41381,7 +41436,7 @@ dependency tier of `SyncConnectedPlayer` (`NetMessage.cs:2806-2822`) /
 - `135 DeadPlayer` вЂ” `(byte)plr` only (`:1569-1571`); sent when `statLife <= 0` (`:2897-2900`), the client raises `immuneAlpha` to 255 (`MessageBuffer.cs:4195-4203`).
 - `140 SetMiscEventValues` вЂ” `(byte)kind + (int)value` (`:1591-1594`); the join bundle sends kind 0 only (the credits roll's remaining frames). Kinds 1/2 (the server-side slime transforms, `MessageBuffer.cs:4250-4260`) decode but have no port application.
 - `142 SyncProjectileTrackers` вЂ” `(byte)plr` + two `TrackedProjectileReference` bodies, each `(int)Key + (short)type` (`TrackedProjectileReference.cs:22-26`/`:33-37`).
-- `147 SyncLoadout` вЂ” `(byte)plr + (byte)CurrentLoadoutIndex` + the `hideVisibleAccessory` `bool[10]` (`Player.cs:1708`) packed into one `(ushort)` вЂ” bit `i` per slot (`WriteAccessoryVisibility`, `NetMessage.cs:1882-1893`; unpack `MessageBuffer.cs:4494-4501`).
+- `147 SyncLoadout` вЂ” `(byte)plr + (byte)CurrentLoadoutIndex` + the `hideVisibleAccessory` `bool[10]` (`Player.cs:1708`) packed into one `(ushort)` вЂ” bit `i` per slot (`WriteAccessoryVisibility`, `NetMessage.cs:1987-1998`; unpack `MessageBuffer.cs:4654-4661`).
 
 Deliberate scope boundary: **bodies + codecs only**. The two `netglue`
 dispatchers carry explicit parked arms for the new variants вЂ” nothing sends
@@ -81958,7 +82013,11 @@ hit on a high-life zombie → the intent drains into a centred 298 at
 rest → the next pass's armed dispatch blends it toward the player → the
 contact heals and kills. The soul flies out of the fixture world so
 exactly one hit lands (the id-static 10-tick window would otherwise
-re-hit). WRITTEN NOT RUN (code-only):
+re-hit). Recorded deviation (c26844): C# spawns the 298 inline during the
+hit and the same tick's `Main.cs:18282-18288` loop reaches the new slot,
+so AI_052 blends it immediately; the port's pass-tail drain leaves it at
+rest for one tick. The test asserts that deferral as a deliberate
+deviation, not as C# parity. WRITTEN NOT RUN (code-only):
 `w4_d6_the_hit_intent_drains_into_a_flying_orb_that_heals_on_contact`.
 ## W4-d6 residual 8 — the gun-splash Kill dust (358/406/1042, ported)
 **The claim read (co-lanes).** The g65 death-dust lane
@@ -84604,7 +84663,10 @@ table rows 11-12; the research/18 task seed "M — UIWorldCreationAdvanced
   container, the 56 px description, the attach-on-overflow scrollbar.
 - **Deviations**: (1) the special-seed ring + particle systems
   (`DrawSeedSystems`, `SpawnParticles`, `DrawSpecialSeedRingCallback`)
-  are not drawn; (2) `SecretSeedsTracker`'s settings persistence is not
+  are not drawn; the `OnFinishedSettingSeed` unlock burst's `Main.rand`
+  draws ARE consumed (`prefix::secret_seed_particle_draws`, `app/mod.rs`,
+  c2274: 2+272+272+2+272+272+48 = 1140 draws from the Advanced tab,
+  2+272+2+272+48 = 596 from the base screen; only the visuals are skipped); (2) `SecretSeedsTracker`'s settings persistence is not
   ported — the interface rows derive from the draft's entered/parked
   lists (a removed text leaves the list, where the C#'s tracker keeps
   it); (3) the option list's scrollbar only exists under
@@ -95847,3 +95909,13 @@ passes 0). Three C# arms are deliberately NOT modelled:
   500-slot cap is still modelled via `truncate(500)`), so only the update/draw
   order after slot reuse differs (visible as sprite overlap order within a
   depth band; the update math is order-independent).
+- **Crash-log write failure (c6263, audit 4 p01444).** C#
+  `Program.DisplayException` (`Program.cs:263-273`) opens
+  `client-crashlog.txt` in the CWD and calls `MessageBox.Show` inside one try
+  with an empty catch, so a failed write skips the dialog. Deliberate deviation
+  in `crates/tr-app/src/main.rs`: `write_crash_log` falls back across
+  CWD -> exe dir -> temp dir and `show_crash_dialog` is always called, so the
+  report is not lost on a read-only CWD; the panic hook skips both for panics
+  recovered by the worldgen worker (`scope_panic_recovery` /
+  `run_worker_guarded`), matching the per-pass `RunPass` catch rather than
+  `Program.DisplayException`.

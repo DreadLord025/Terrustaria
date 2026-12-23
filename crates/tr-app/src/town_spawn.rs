@@ -890,7 +890,7 @@ pub(crate) fn unspawn_homeless_npc(
     };
     // `:5129-5133`: `!homeless || !active || !townNPC` clears the flag.
     // The port's `home.is_none()` is `homeless`; the live list is active.
-    if npcs[num].home.is_some() || !npcs[num].kind.is_town_npc_like() {
+    if (!npcs[num].homeless && npcs[num].home.is_some()) || !npcs[num].kind.is_town_npc_like() {
         npcs[num].homeless_despawn = false;
         num = usize::MAX; // the C#'s `num = -1`
     }

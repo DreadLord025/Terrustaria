@@ -1245,6 +1245,7 @@ pub(crate) fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::Rn
         false,
         size,
         1.0,
+        crate::bug_net::role_net_mode(&app.net),
         rng,
     );
 }
@@ -1283,6 +1284,7 @@ pub(crate) fn spawn_heal_text_with(app: &mut App, amount: i32, rng: &mut tr_core
         false,
         size,
         1.0,
+        crate::bug_net::role_net_mode(&app.net),
         rng,
     );
 }
@@ -1444,20 +1446,25 @@ fn quick_buff_should_use_item(app: &mut App, loc: QuickSlot) -> Option<i32> {
         return None; // `:5866` buffType <= 0 || summon
     }
     let mut btype = def.buff_type; // `:5874`
+    // `Main.runningCollectorsEdition` (`Main.cs:4480-4490`): the port's
+    // `TR_CE` env stand-in, the same flag `Player::update_pet_grant`
+    // (`Player.cs:17404`) reads.
+    let ce = crate::env::present_raw("TR_CE");
     let mut flag = {
         let p = app.player.as_ref()?;
         if potion_use_blocked(p, def) {
             return None; // `:5870` (`:52878-52881`)
         }
+        if !p.can_use_item_past_no_items(&app.world, false) {
+            return None; // `:5870` (`:52801-52809`, `:52806-52808`)
+        }
         if def.mana > 0 && p.silence {
             return None; // `:5870` (`:52882-52885`)
         }
         // `:5870` (`:52781-52784`): the Carrot (603) without the
-        // Collector's Edition refuses inside TryStartUse —
-        // `Main.runningCollectorsEdition` is false in the port (no
-        // registry/DLC probe, `Main.cs:4480-4490`). The `:5880-5883` twin
-        // arm below is unreachable after this, kept cited there.
-        if slot.kind == 603 {
+        // Collector's Edition refuses inside TryStartUse; the `:5880-5883`
+        // twin arm below repeats the gate.
+        if slot.kind == 603 && !ce {
             return None;
         }
         quick_buff_should_bother_using_this_buff(p, btype) // `:5875`
@@ -1465,9 +1472,9 @@ fn quick_buff_should_use_item(app: &mut App, loc: QuickSlot) -> Option<i32> {
     if crate::buffs::is_light_pet(btype) || crate::buffs::is_vanity_pet(btype) {
         flag = false; // `:5876-5879`
     }
-    // `:5880-5883`: the 603 twin (the TryStartUse gate above already
-    // refused it; the C# carries both).
-    if slot.kind == 603 {
+    // `:5880-5883`: the 603 twin (`item.type == 603 && !Main.runningCollectorsEdition`;
+    // the C# carries both).
+    if slot.kind == 603 && !ce {
         flag = false;
     }
     // `:5884-5899`: the fairy bell's 27 rolls one of 27/101/102 — ONE
@@ -1554,11 +1561,11 @@ pub fn quick_buff(app: &mut App) -> bool {
             return false;
         };
         if app.mouse_item.count > 0
-            || p.buffs.find_buff_index(23).is_some()
+            || p.cursed
             || p.cced()
             || p.dead
         {
-            return false; // `:5765-5768`
+            return false; // `:5765-5768` (`cursed` is the cached Player flag, `:2318`)
         }
         if p.buffs.count_buffs() == crate::buffs::MAX_BUFFS as i32 {
             return false; // `:5770-5773`
@@ -1570,10 +1577,11 @@ pub fn quick_buff(app: &mut App) -> bool {
     if let Some(loc) = quick_buff_pick_best_food_item(app) {
         let held = loc.slot(app);
         if let Some(def) = registry::get(held.kind) {
-            let can_use = app
-                .player
-                .as_ref()
-                .is_some_and(|p| !potion_use_blocked(p, def)); // `:5775`
+            let can_use = app.player.as_ref().is_some_and(|p| {
+                // `:5775` `ItemCheck_TryStartUse` (`potionDelay`, then the
+                // `:52801-52809` noItems gate).
+                !potion_use_blocked(p, def) && p.can_use_item_past_no_items(&app.world, false)
+            });
             if can_use {
                 if let Some(p) = app.player.as_mut() {
                     p.try_early_dismount(&app.world); // `:5777-5780`
@@ -1647,14 +1655,25 @@ pub fn quick_buff(app: &mut App) -> bool {
 // (`world_sim/editing.rs`, cross-file) - tracked as PARTIAL in the F520
 // report (c1495/a05-380).
 
-/// `Player.MouthPosition` (`Player.cs:4159-4174`), default arm: the mount
-/// override (52/54) has no port seam, so
+/// `Player.MouthPosition` (`Player.cs:4159-4174`): the active mount's
+/// MouthPosition delegate first (`:4163-4170`) — the Wolf (52) and
+/// Velociraptor (54) overrides (`Mount.cs:2253`/`:2317`,
+/// `DelegateMethods.cs:203-215`, the same helper as the drowning dust) —
+/// then the default arm:
 /// `RotatedRelativePoint(MountedCenter, reverseRotation: false,
 /// addGfxOffY: false) + (direction*8, -gravDir*4).RotatedBy(fullRotation)`
 /// with the port `gravDir == 1`. `rotated_relative_point` always adds
 /// `gfx_off_y` to `pos` (`Player.cs:4225-4228`), so pre-subtract it to match
 /// the source `addGfxOffY: false` (`:4172`).
 fn mouth_position(p: &Player) -> Vec2 {
+    if p.mount.is_active() {
+        let dir = p.facing as f32;
+        match p.mount.kind() {
+            52 => return p.mount_mouth_position(Vec2::new(dir * 22.0, -6.0)),
+            54 => return p.mount_mouth_position(Vec2::new(dir * 24.0, -12.0)),
+            _ => {}
+        }
+    }
     let (mcx, mcy) = p.mounted_center();
     let base = p.rotated_relative_point(Vec2::new(mcx, mcy - p.gfx_off_y), 0);
     let spin = Vec2::new(p.facing as f32 * 8.0, -4.0).rotate(Vec2::from_angle(p.full_rotation));

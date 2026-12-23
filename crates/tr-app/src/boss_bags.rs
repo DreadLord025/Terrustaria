@@ -952,9 +952,11 @@ mod tests {
         });
     }
 
-    /// The `TryGettingDevArmor` replay (`Player.cs:7885-8026`) for the
+    /// The `TryGettingDevArmor` replay (`Player.cs:7892-8033`) for the
     /// mech-bag twins — the gate + the set pick + the pieces + the two
-    /// torch tails, in the C# order.
+    /// torch tails, in the C# order. (A draw-interleave twin only: the
+    /// 21 sets are pinned literally by
+    /// [`w4_f35_dev_armor_all_21_sets_match_the_csharp_literals`].)
     fn dev_armor_replay(r: &mut UnifiedRandom, want: &mut Vec<BagGrant>, tenth: bool) {
         if r.next_max(if tenth { 8 } else { 16 }) != 0 {
             return;
@@ -995,7 +997,7 @@ mod tests {
 
     #[test]
     fn w4_f35_the_boss_bag_set_is_the_21_id_table() {
-        // `ItemID.cs:1383` — 3318-3332 (15), 3860/3861/3862, 4782,
+        // `ItemID.cs:1213` — 3318-3332 (15), 3860/3861/3862, 4782,
         // 4957, 5111. The grant-less Ogre/Dark Mage bags ARE in it.
         for k in 3318..=3332u16 {
             assert!(is_boss_bag(k), "{k}");
@@ -1010,7 +1012,7 @@ mod tests {
 
     #[test]
     fn w4_f35_quick_spawn_gates_the_stack_and_rolls_the_prefix() {
-        // `Player.cs:7172` — stack <= 0 grants nothing, draws nothing.
+        // `Player.cs:7159` — stack <= 0 grants nothing, draws nothing.
         let mut rng = UnifiedRandom::new(7);
         let mut out = Vec::new();
         quick_spawn(&mut rng, &mut out, 2430, 0);
@@ -1018,7 +1020,7 @@ mod tests {
         assert!(out.is_empty());
         assert_eq!(rng, UnifiedRandom::new(7), "no draws on the gate");
         // A non-prefixable kind (the Solidifier 998) grants with no
-        // prefix draws (`Item.cs:515-518`'s CanHavePrefixes gate).
+        // prefix draws (`Item.cs:509-512`'s CanHavePrefixes gate).
         quick_spawn(&mut rng, &mut out, 998, 1);
         assert_eq!(out, vec![BagGrant { item: 998, stack: 1, prefix: 0 }]);
         assert_eq!(rng, UnifiedRandom::new(7), "998 is not prefixable");
@@ -1047,6 +1049,20 @@ mod tests {
         let mut out = Vec::new();
         quick_spawn(&mut rng, &mut out, 1309, 1);
         assert_eq!(rng.ranges, [(0, 4)], "the Slime Staff 1309 takes one Next(4)");
+        // The 3/4 miss branch (`Item.cs:538-549`, `:1134-1143`): a
+        // non-zero `Next(4)` falls into `RollAPrefix`, which draws
+        // `Next(rollablePrefixes.Length)` — the Slime Staff 1309's summon
+        // table has 22 entries (`PREFIXES_FOR_SUMMONS`), so `[1, 0]` picks
+        // index 0 (Ruthless 85) and consumes exactly two draws.
+        let mut rng = ScriptRng::new(&[1, 0]);
+        let mut out = Vec::new();
+        quick_spawn(&mut rng, &mut out, 1309, 1);
+        assert_eq!(
+            rng.ranges,
+            [(0, 4), (0, 22)],
+            "the Next(4) miss draws RollAPrefix's Next(22) table pick"
+        );
+        assert_eq!(out[0].prefix, 85, "the summon table's index 0 is prefix 85");
         // The King Slime arm end to end: the six chance rolls, then the
         // two prefix gates (the Slime Staff 1309 and the Royal Gel 3090 -
         // the arm's only prefixable grants), then the money tail.
@@ -1227,7 +1243,7 @@ mod tests {
 
     #[test]
     fn w4_f35_eow_bag_master_mode_bumps_the_ore_and_scales() {
-        // `:7258-7273` — master: ore Next(110,136), scales Next(30,51).
+        // `:7254-7273` — master: ore Next(110,136), scales Next(30,51).
         // The all-zero script hits every chance (bone + mask grant too);
         // the ore/scales MINIMA pin the master ranges (110/30 vs the
         // classic 80/20). The ore 56 is NOT prefixable (CanHavePrefixes
@@ -1492,7 +1508,7 @@ mod tests {
 
     #[test]
     fn w4_f35_wof_bag_demon_heart_skips_with_the_extra_slot() {
-        // `:7380` — extraAccessory=true (the Demon Heart already used)
+        // `:7384` — extraAccessory=true (the Demon Heart already used)
         // skips the second heart; the emblem/weapon picks still run. The
         // all-zero script hits every chance (mask grants, emblem 0 →
         // Sorcerer 489, weapon 0 → Laser Rifle 514); the heart is absent.
@@ -1903,7 +1919,7 @@ mod tests {
 
     #[test]
     fn w4_f35_fishron_bag_option_six_swaps_on_the_remix_seed() {
-        // `:7560-7567` — option 6: remix → the Aqua Scepter 157, else
+        // `:7564-7573` — option 6: remix → the Aqua Scepter 157, else
         // the Bubble Gun 2623. The other options never swap.
         for (remix, want) in [(false, 2623u16), (true, 157)] {
             let env = BagEnv { remix, ..Default::default() };
@@ -2020,7 +2036,7 @@ mod tests {
 
     #[test]
     fn w4_f35_moon_lord_bag_portal_gun_skips_when_owned() {
-        // `:7726` — HasItem(3384) skips the second Portal Gun; the
+        // `:7731` — HasItem(3384) skips the second Portal Gun; the
         // bundle still drops two distinct weapons.
         let env = BagEnv { has_portal_gun: true, ..Default::default() };
         let mut rng = ScriptRng::new(&[1, 6, 9]); // dev/mask/minecart miss
@@ -2403,6 +2419,19 @@ mod tests {
             (262, 1.0, &[(73, 15)]),   // 150,000 -> 15 gold
             (398, 1.0, &[(73, 100)]),  // 1,000,000: NOT > 1,000,000 -> 100 gold
             (13, 0.0625, &[(71, 50)]), // 50 -> 50 copper (the < 100 tier)
+            // The remaining C# NPC.cs value rows — every boss base pinned.
+            (222, 1.0, &[(73, 5)]),    // NPC.cs:11909 50,000
+            (35, 1.0, &[(73, 5)]),     // :9218 50,000
+            (113, 1.0, &[(73, 8)]),    // :10399 80,000
+            (134, 1.0, &[(73, 12)]),   // :10714 120,000
+            (125, 1.0, &[(73, 12)]),   // :10576 120,000
+            (127, 1.0, &[(73, 12)]),   // :10608 120,000
+            (245, 1.0, &[(73, 15)]),   // :12214 buyPrice(0, 15)
+            (370, 1.0, &[(73, 25)]),   // :13755 250,000
+            (439, 1.0, &[(73, 10)]),   // :14266 100,000
+            (636, 1.0, &[(73, 25)]),   // :17244 250,000
+            (657, 1.0, &[(73, 6)]),    // :17366 60,000
+            (668, 1.0, &[(73, 5)]),    // :17507 buyPrice(0, 5)
             (551, 1.0, &[]),           // the zero-value bosses mint nothing
             (576, 1.0, &[]),
             (564, 1.0, &[]),
@@ -2416,6 +2445,49 @@ mod tests {
                 .map(|&(item, stack)| BagGrant { item, stack, prefix: 0 })
                 .collect();
             assert_eq!(out, want, "boss {boss} x{mult}");
+        }
+    }
+
+    #[test]
+    fn w4_f35_the_money_tail_bonus_gates_draw_the_csharp_inner_spreads() {
+        // `Player.cs:7843-7858`: each of the four bonus gates draws
+        // `Next(5)` / `Next(10)` / `Next(15)` / `Next(20)` and, on a hit,
+        // the inner spread `Next(5,11)` / `Next(10,21)` / `Next(15,31)` /
+        // `Next(20,41)`. LITERAL coins from the 10,000 base (boss 50): the
+        // +0 % spread (draw 20) and a non-minimum inner draw 5 (+10 % /
+        // +15 % / +20 % / +25 %), so a wrong inner bound or offset fails.
+        let cases: &[(&[i32], &[(i32, i32)], &[(u16, u32)])] = &[
+            (
+                &[20, 0, 5, 1, 1, 1],
+                &[(0, 41), (0, 5), (0, 6), (0, 10), (0, 15), (0, 20)],
+                &[(73, 1), (72, 10)],
+            ),
+            (
+                &[20, 1, 0, 5, 1, 1],
+                &[(0, 41), (0, 5), (0, 10), (0, 11), (0, 15), (0, 20)],
+                &[(73, 1), (72, 15)],
+            ),
+            (
+                &[20, 1, 1, 0, 5, 1],
+                &[(0, 41), (0, 5), (0, 10), (0, 15), (0, 16), (0, 20)],
+                &[(73, 1), (72, 20)],
+            ),
+            (
+                &[20, 1, 1, 1, 0, 5],
+                &[(0, 41), (0, 5), (0, 10), (0, 15), (0, 20), (0, 21)],
+                &[(73, 1), (72, 25)],
+            ),
+        ];
+        for &(script, spans, coins) in cases {
+            let mut rng = ScriptRng::new(script);
+            let mut out = Vec::new();
+            bag_money(&mut rng, &mut out, 50, 1.0);
+            assert_eq!(rng.ranges.as_slice(), spans, "script {script:?}: the draw spans");
+            let want: Vec<BagGrant> = coins
+                .iter()
+                .map(|&(item, stack)| BagGrant { item, stack, prefix: 0 })
+                .collect();
+            assert_eq!(out, want, "script {script:?}: the coins");
         }
     }
 
@@ -2443,7 +2515,7 @@ mod tests {
     fn w4_f35_the_money_tail_expert_multiplier_truncates_like_scalestats() {
         // The e25 seam: `value = (int)(value * EnemyMoneyDropMultiplier)`
         // BEFORE the spread (`NPC.cs:18220`, `ScaleStats_ByDifficulty`
-        // `NPC.cs:18176`). 800f × 2.5 = 2000 exactly -> 20 silver.
+        // `NPC.cs:18215`). 800f × 2.5 = 2000 exactly -> 20 silver.
         let mut rng = ScriptRng::new(&[20, 4, 9, 14, 19]); // spread +0, all gates miss
         let mut out = Vec::new();
         bag_money(&mut rng, &mut out, 13, 2.5);
@@ -2478,7 +2550,7 @@ mod tests {
             bag_money(&mut rng, &mut out, boss, 1.0);
             assert!(out.is_empty(), "boss {boss} mints nothing");
             // The zero script hits all four gates, so each draws its inner
-            // spread too (`Player.cs:7836-7851`): 1 (the -20..20 spread) +
+            // spread too (`Player.cs:7842-7858`): 1 (the -20..20 spread) +
             // 4 gates + 4 inner spreads = 9.
             assert_eq!(rng.ranges.len(), 9, "the spread + 4 gates + 4 spreads drew");
         }
@@ -2508,7 +2580,7 @@ mod tests {
 
     #[test]
     fn w4_f35_dev_armor_gate_miss_draws_once_and_grants_nothing() {
-        // `:7887` — a non-zero gate draw consumes exactly one draw.
+        // `:7894` — a non-zero gate draw consumes exactly one draw.
         let mut rng = ScriptRng::new(&[1]);
         let mut out = Vec::new();
         try_getting_dev_armor(&mut rng, &mut out, false);
@@ -2524,7 +2596,7 @@ mod tests {
 
     #[test]
     fn w4_f35_dev_armor_set_zero_grants_the_five_pieces_in_order() {
-        // Gate 0, set 0: the 666/667/668/665/3287 set (`:7891-7897`).
+        // Gate 0, set 0: the 666/667/668/665/3287 set (`:7898-7904`).
         let mut rng = ScriptRng::new(&[0, 0]);
         let mut out = Vec::new();
         try_getting_dev_armor(&mut rng, &mut out, false);
@@ -2534,7 +2606,7 @@ mod tests {
 
     #[test]
     fn w4_f35_dev_armor_sets_ten_and_eleven_carry_the_torch_tails() {
-        // `:7952-7965` — the 3024×4 / 3599×4 torch grants close sets
+        // `:7964` / `:7971` — the 3024×4 / 3599×4 torch grants close sets
         // 10/11 (the only stack-4 grants in the whole switch).
         for (set, tail) in [(10i32, 3024u16), (11, 3599)] {
             let mut rng = ScriptRng::new(&[0, set]);
@@ -2549,5 +2621,43 @@ mod tests {
         let mut out = Vec::new();
         try_getting_dev_armor(&mut rng, &mut out, false);
         assert_eq!(items(&out), [6137, 6138, 6139, 6140, 6141]);
+    }
+
+    #[test]
+    fn w4_f35_dev_armor_all_21_sets_match_the_csharp_literals() {
+        // `Player.cs:7898-8031` — every one of the 21 `Next(21)` cases
+        // pinned piece-for-piece (ids + stacks) as a C# literal instead of
+        // through the `dev_armor_replay` twin; sets 10/11 carry the
+        // 3024/3599 ×4 torch tails (`:7964` / `:7971`).
+        let sets: [&[(u16, u32)]; 21] = [
+            &[(666, 1), (667, 1), (668, 1), (665, 1), (3287, 1)],
+            &[(1554, 1), (1555, 1), (1556, 1), (1586, 1)],
+            &[(1554, 1), (1587, 1), (1588, 1), (1586, 1)],
+            &[(1557, 1), (1558, 1), (1559, 1), (1585, 1)],
+            &[(1560, 1), (1561, 1), (1562, 1), (1584, 1)],
+            &[(1563, 1), (1564, 1), (1565, 1), (3582, 1)],
+            &[(1566, 1), (1567, 1), (1568, 1)],
+            &[(1580, 1), (1581, 1), (1582, 1), (1583, 1)],
+            &[(3226, 1), (3227, 1), (3228, 1), (3288, 1)],
+            &[(3583, 1), (3581, 1), (3578, 1), (3579, 1), (3580, 1)],
+            &[(3585, 1), (3586, 1), (3587, 1), (3588, 1), (3024, 4)],
+            &[(3589, 1), (3590, 1), (3591, 1), (3592, 1), (3599, 4)],
+            &[(3368, 1), (3921, 1), (3922, 1), (3923, 1), (3924, 1)],
+            &[(3925, 1), (3926, 1), (3927, 1), (3928, 1), (3929, 1)],
+            &[(4732, 1), (4733, 1), (4734, 1), (4730, 1)],
+            &[(4747, 1), (4748, 1), (4749, 1), (4746, 1)],
+            &[(4751, 1), (4752, 1), (4753, 1), (4750, 1)],
+            &[(4755, 1), (4756, 1), (4757, 1), (4754, 1)],
+            &[(5583, 1), (5584, 1), (5585, 1), (5586, 1), (5587, 1)],
+            &[(5683, 1), (5684, 1), (5685, 1), (5686, 1)],
+            &[(6137, 1), (6138, 1), (6139, 1), (6140, 1), (6141, 1)],
+        ];
+        for (set, want) in sets.into_iter().enumerate() {
+            let mut rng = ScriptRng::new(&[0, set as i32]);
+            let mut out = Vec::new();
+            try_getting_dev_armor(&mut rng, &mut out, false);
+            let got: Vec<(u16, u32)> = out.iter().map(|g| (g.item, g.stack)).collect();
+            assert_eq!(got.as_slice(), want, "set {set}");
+        }
     }
 }

@@ -93,7 +93,12 @@ pub fn menu_pointer(pos: glam::Vec2, screen_h: f32) -> glam::Vec2 {
 /// `(int)` cast). Returns `(logical_w, logical_h, scale)`; `scale` stays
 /// fractional — it is `Main.UIScale`, not a pixel size.
 pub fn front_grid(real_w: f32, real_h: f32) -> (f32, f32, f32) {
-    let scale = menu_ui_scale(real_h);
+    // c2078 — `Main.PreDrawMenu` assigns `UIScale = num` (`Main.cs:53696`),
+    // which runs the setter: it clamps the value to `UIScaleMax =
+    // Math.Max(1f, Math.Min(realH / 600f, realW / 800f))`
+    // (`Main.cs:2762-2782`; [`crate::settings::ui_scale_max`]), so a narrow
+    // tall window (800x1200) stays at scale 1 rather than 1.333.
+    let scale = menu_ui_scale(real_h).min(crate::settings::ui_scale_max(real_w, real_h));
     let inv = 1.0 / scale;
     // `Main.screenWidth/Height = (int)(_originalScreen * scale)` (`:2550-2551`).
     ((real_w * inv).trunc(), (real_h * inv).trunc(), scale)

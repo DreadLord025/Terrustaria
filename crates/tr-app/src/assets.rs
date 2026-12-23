@@ -4070,6 +4070,26 @@ const GLOW_SHEET_NAMES: &[&str] = &[
     "Glow_253", // Everscream 344 (Main.cs:26243)
     "Glow_254", // SantaNK1 346 (:26250)
     "Glow_255", // HeadlessHorseman 315 (:26260)
+    // Audit 4 p01665 — the remaining NPC_GLOW_RECORDS body overlays the generic
+    // pass draws (`npc_glow.rs` `body_glow_plan`): the Truffle/Cyborg town
+    // variants 166/167/350/351/352, the gem critter masks 286/287, the
+    // Lavafly/HellButterfly 290/288, the CultistTablet/ShadowFlameApparition
+    // 109/108/110 and the desert ghouls 169/170/171 (`Main.cs:25511-26892`).
+    "Glow_166",
+    "Glow_167",
+    "Glow_350",
+    "Glow_351",
+    "Glow_352",
+    "Glow_286",
+    "Glow_287",
+    "Glow_288",
+    "Glow_290",
+    "Glow_108",
+    "Glow_109",
+    "Glow_110",
+    "Glow_169",
+    "Glow_170",
+    "Glow_171",
     "Glow_257", // JackOLantern projectile 312 (`Projectile.cs:4089` glowMask 257, `:4055`)
     "Glow_318", // glow bobber 987 (Projectile.cs:9432) + item 5140
     "Glow_319", // 988 / 5141
@@ -4306,53 +4326,35 @@ pub struct AmbienceTex {
 }
 
 /// The bestiary NPC sheet slots in `bestiary_npc_sheets`'s exact order
-/// (the vanilla net ids). The ui derives a portrait's sheet index from
-/// the entry's `net_id` through `Lookups::bestiary_sheet_index` instead
-/// of a hand-maintained table — that table had drifted twice (the
-/// martian sheets' insert shifted the tower/shards rows again).
-// W4-d34+d38+d37+d40+d35 wave-1 union (367 s1): 181 base + 17 d34 + 35 d38
-// + 43 d37 + 21 d40 (minus the dropped CrimsonGoldfish 465 dup - c4 owns
-// @465) + 16 d35 (the 71-140 band's visible packed kinds; the 96/97/99/100/
-// 112 Hide folds ride their heads) = 313 slots; + W4-c3's WaterBoltMimic
-// 694 (the 34/289 dups dropped per the d37 E8 tables) = 314.
-// + W4-c8's 3 visible crawlers (357/374/606; the digger 375 is
-// Hide=true - folds onto the TruffleWorm; the 448/484-487 dups dropped,
-// d40's slots above own them) = 317.
-// + W4-c9's 3 snails (359/360/655; the 677 + 5 gold dups dropped -
-// c7/d40's slots above own them) = 320.
-// + W4-c10's 8 waterfowl sheets (362-365/602/603/608/609; the
-// 12-critter tail dropped - d40/c8's slots above own them) = 328.
-// + W4-d23's 12 portrait slots (175/112/666/516/150/151/152/156/158/159/634/660; the
-// 43/56/101/259/260/48/62/93/121/137/226 sheets already ride the rows above) = 340.
-// The later appends below (the Old One's Army / Tesla Turret / W4-d34 phases /
-// W4-d38 / W4-d40 / W4-d35 / d33 / e26 / town pets / W4-d23 / W4-f18 / W4-f42 /
-// the fix15 H34 Cultist 439 row and the 172-slot bestiary-portrait-gap tail)
-// bring the table to its declared 613 slots (441 + 172; the
-// `BESTIARY_NPC_SHEET_IDS.len()` pin in the tests, 613 unique ids).
-pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
+/// (the vanilla net ids): the 537 positive `bestiary_roster::ENTRIES` ids.
+/// The C# registers a bestiary entry only for non-Hide NPCs
+/// (`BestiaryDatabaseNPCsPopulator.cs:765-800`; `GetExclusions` drops every
+/// `NPCBestiaryDrawOffset` `Hide = true` id), so a Hide id (8/9/112/363/365/
+/// 516/666/685-696 …) has no card and no slot here (c3822/c3823). The ui
+/// derives a portrait's sheet index from the entry's `net_id` through
+/// `Lookups::bestiary_sheet_index` instead of a hand-maintained table — that
+/// table had drifted twice (the martian sheets' insert shifted the
+/// tower/shards rows again).
+// The earlier 613-entry superset appended the 76 Hide ids plus the
+// portrait-gap tail; the Hide ids are dropped and the remaining rows keep
+// their relative order (the 172-slot portrait-gap tail is still here).
+pub const BESTIARY_NPC_SHEET_IDS: [u16; 537] = [
         1, 2, 133, 3, 50, 22, 21, 44, 49, 51,
-        60, 66, 6, 42, 23, 29, 45, 32, 24, 30,
-        25, 33, 55, 58, 65, 7, 17, 8, 9, 10,
-        11, 12, 13, 14, 15, 20, 18, 19, 38, 227,
-        228, 54, 4, 222, 35, 5, 113, 115, 143, 144,
-        145, 383, 520, 212, 216, 117, 118, 134, 127, 125,
-        126, 262, 266, 267, 26, 27, 28, 111, 471, 105,
-        107, 245, 246, 247, 249, 668, 36, 114, 128, 129,
-        130, 131, 399, 388, 381, 382, 390, 391, 392, 393,
-        394, 395, 491, 492, 552, 553, 554, 555, 556, 557,
-        561, 562, 563, 566, 567, 564, 551, 568, 550, 548,
-        422, 493, 507, 517, 406, 407, 423, 425, 429, 426,
-        427, 420, 421, 409, 410, 411, 415, 416, 417, 418,
-        412, 413, 414, 402, 518, 419, 424, 428, 405, 396,
-        397, 398, 400, 401, 368, 369, 376, 108, 106, 124, 123,
-        353, 354, 441, 588, 589, 633, 663, 207, 208,
-        // The Old One's Army's lane gate (M4-EVENT-18) — appended last so
-        // the earlier slots keep their indexes.
-        549,
+        60, 66, 6, 42, 23, 29, 45, 32, 24, 55,
+        58, 65, 7, 17, 10, 13, 20, 18, 19, 38,
+        227, 228, 54, 4, 222, 35, 5, 113, 115, 143,
+        144, 145, 383, 520, 212, 216, 117, 134, 127, 125,
+        126, 262, 266, 267, 26, 27, 28, 111, 471, 107,
+        245, 668, 399, 388, 381, 382, 390, 391, 395, 491,
+        554, 557, 563, 567, 551, 550, 422, 493, 507, 517,
+        406, 407, 423, 425, 429, 426, 427, 420, 421, 409,
+        411, 415, 416, 417, 418, 412, 402, 518, 419, 424,
+        428, 405, 398, 368, 369, 108, 124, 353, 441, 588,
+        633, 663, 207, 208,
         // The Old One's Army's tier-2/3 families (M4-EVENT-19), appended
-        // after the lane gate so the earlier slots keep their indexes.
-        558, 559, 560, 565, 569, 570, 571,
-        572, 573, 574, 575, 576, 577,
+        // after the lane gate so the earlier slots keep their indexes (549/
+        // 558/559/570/572/574/576 are Hide=true, no card).
+        560, 565, 569, 571, 573, 575, 577,
         // The Desert Djinn (S1-E-5) — appended last so the earlier slots
         // keep their indexes.
         533,
@@ -4361,13 +4363,13 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // The Tesla Turret (S1-F-13d) — appended last for the same reason.
         387,
         // The small-kinds wiring wave (S1-D-3-wire-smallkinds) - appended
-        // last so the earlier slots keep their indexes.
-        72, 250, 288,
+        // last so the earlier slots keep their indexes (72 is Hide).
+        250, 288,
         // W4-d34 kinds 1-70 coverage wave (phase 1) — appended last so the
         // earlier slots keep their indexes.
         31, 34, 37, 43, 46,
         // W4-d34 kinds 1-70 coverage wave (phase 2) — appended last.
-        39, 40, 41, 47, 48,
+        39, 47, 48,
         // W4-d34 kinds 1-70 coverage wave (phase 3) — appended last.
         56, 57, 61, 62, 63,
         // W4-d34 kinds 1-70 coverage wave (phase 4) — appended last
@@ -4376,7 +4378,7 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // W4-d38 crossnote — the wave's 35 packed kinds' portrait slots
         // (research/108 §5's d38 half of the gap close), appended last so
         // the earlier slots keep their indexes; ENTRIES order (b7..b1).
-        333, 334, 335, 336, 337, 318, 322, 323, 324, 328,
+        333, 334, 335, 336, 337, 318, 322, 323, 324,
         302, 303, 304, 316, 317, 297, 298, 299, 300, 301,
         292, 293, 294, 295, 296, 286, 287, 289, 290, 291,
         281, 282, 283, 284, 285,
@@ -4402,7 +4404,7 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // the bottom (465 too, the CrimsonGoldfish dup d40 dropped); only 440
         // and 476 stay deferred: their sheets are unpacked, the portrait
         // rests the SetDefaults box (entry_sheet returns None).
-        437, 438, 442, 443, 444, 445, 446, 447, 448, 454,
+        438, 442, 443, 444, 445, 446, 447, 448, 454,
         462, 463, 464, 469, 470, 472, 482, 484, 485,
         486, 487,
         // W4-d35 sheets phase — the 16 visible packed kinds' portrait slots,
@@ -4424,9 +4426,10 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // The snail family (W4-c9) - appended last for the same reason
         // (the 677 + 5 gold dups dropped - c7/d40's slots above).
         359, 360, 655,
-        // W4-c10 — the waterfowl family's eight sheets, appended last in
+        // W4-c10 — the waterfowl family's four visible sheets (the Hide
+        // folds 363/365/603/609 have no card), appended last in
         // `bestiary_npc_sheets`'s exact order.
-        362, 363, 364, 365, 602, 603, 608, 609,
+        362, 364, 602, 608,
         // E8 merge: the c10 12-critter slot tail dropped (d40/c8's slots above).
         // W4-d33 — the dragonfly family's TWO visible bestiary cards: the
         // Red 599 "Dragonfly" (the five Hide=true colours fold onto it,
@@ -4472,12 +4475,9 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         // The man-eater family (W4-d23) — appended last so the earlier
         // slots keep their indexes.
         175,
-        // The aiStyle-9 spit/flare family (W4-d23) — appended last so the
-        // earlier slots keep their indexes.
-        112, 666, 516,
         // The aiStyle-14 flyer family (W4-d23) — appended last so the
-        // earlier slots keep their indexes.
-        150, 151, 152, 156, 158, 159, 634, 660,
+        // earlier slots keep their indexes (158 is Hide=true, no card).
+        150, 151, 152, 156, 159, 634, 660,
         // W4-f18 first-20 port — batch 1's critters, appended last so the
         // earlier slots keep their indexes.
         355, 356, 358,
@@ -4489,19 +4489,17 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
         366, 367,
         // W4-f18 batch 4 — the entry-bearing kinds (the CultistArcherWhite
         // 380 folds onto 379, so it has no slot of its own).
-        377, 378, 379, 430,
+        377, 378, 379,
         // W4-f42 — the sandstorm debris + desert family (appended last so
         // the earlier slots keep their indexes).
         546, 69, 79, 630, 80, 580, 581,
     636,
     661,
     64,
-    70,
     84,
     85,
     103,
     122,
-    164,
     165,
     169,
     174,
@@ -4533,10 +4531,7 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
     657,
     658,
     659,
-    662,
     664,
-    665,
-    667,
     669,
     671,
     672,
@@ -4544,15 +4539,11 @@ pub const BESTIARY_NPC_SHEET_IDS: [u16; 613] = [
     674,
     675,
     676,
-    685,
-    686,
     687,
     688,
     690,
     691,
     692,
-    695,
-    696,
     // fix15 H34 follow-up — the Lunatic Cultist's OWN bestiary card
     // (`NPCID.CultistBoss` 439; the old row rested on NPC_422's Vortex
     // tower art). Appended last so every earlier slot keeps its index; the
@@ -4639,7 +4630,7 @@ pub struct Lookups {
     pub fishing_line: Option<tr_render::SheetRect>,
     /// W4-g82: the rope coils' trailing-chain sheets, keyed by the C#
     /// texture name (`Chain16`/`Chain38`/`Chain39`/`Chains_4..7`,
-    /// `Main.cs:28546`/`:28601-28605`/`:28660-28666`).
+    /// `Main.cs:29271`/`:29326`/`:29330`/`:29391` and `:29812-29822`).
     pub coil_chains: HashMap<&'static str, tr_render::SheetRect>,
     /// M4-PROJ-4c: the yoyo and counterweight sprite sheets, keyed by the
     /// projectile id (`Projectile_<id>` naming, the `AssetInitializer.cs:436`
@@ -4725,7 +4716,7 @@ pub struct Lookups {
     pub extra_255: Option<tr_render::SheetRect>,
     pub extra_256: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[257]`: the Rubblemaker's 3x1 placement-size
-    /// overlay strip (`UI/ItemSlot.cs:2544-2570`).
+    /// overlay strip (`UI/ItemSlot.cs:2543-2562`).
     pub extra_257: Option<tr_render::SheetRect>,
     /// `TextureAssets.Wire` (`Images/Wires`, `Initializers/AssetInitializer.cs:703`):
     /// the TrapSigned badge draws its `(4, 58, 8, 8)` cell
@@ -4749,7 +4740,7 @@ pub struct Lookups {
     /// swap toggle's 4-frame sheet (`Main.cs:42573-42574`). S1-W4-g81.
     pub extra_211: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[259]`: the loadout-button sheet
-    /// (`Main.DrawLoadoutButtons`, `Main.cs:41950`) — `Frame(3, 3, frameX, i)`,
+    /// (`Main.DrawLoadoutButtons`, `Main.cs:43033`) — `Frame(3, 3, frameX, i)`,
     /// frameX 0 idle / 1 active / 2 hover-overlay, frameY the loadout index.
     pub extra_259: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[310..=315]`: the loadout-share corner badges
@@ -4764,9 +4755,6 @@ pub struct Lookups {
     /// (`Main.cs:57248`) — loaded for S1-E-16, the draw is gated on
     /// `Player.hasPaladinShield` (unported).
     pub extra_98: Option<tr_render::SheetRect>,
-    /// `TextureAssets.Extra[134]`: the lantern-night sky's lantern sheet
-    /// (`LanternSky.cs:79`), 3 variants across.
-    pub extra_134: Option<tr_render::SheetRect>,
     /// `TextureAssets.Extra[69..71]`: the birthday-party balloon sheets
     /// (`PartySky.cs:88`), each a 3x3 grid.
     pub extra_balloons: [Option<tr_render::SheetRect>; 3],
@@ -4792,7 +4780,7 @@ pub struct Lookups {
     /// point, `[2]` the bokeh (`Flare1`), `[3]` the spectra (`Flare2`).
     pub sunflare_lens: [Option<tr_render::SheetRect>; 4],
     /// `TextureAssets.Buff[type]` (`Images/Buff_<id>`): the buff bar's icons
-    /// (`Main.DrawBuffIcon`, `Main.cs:43310`).
+    /// (`Main.DrawBuffIcon`, `Main.cs:44452`).
     pub buff_icons: HashMap<u16, tr_render::SheetRect>,
     /// `Fonts/Mouse_Text` for UI labels and item names.
     pub ui_font: Option<UiFont>,
@@ -4892,9 +4880,13 @@ pub struct Lookups {
     pub ui_back19: Option<tr_render::SheetRect>,
     /// `Inventory_Back6`: shop slot frame (`ItemSlot.cs:2292`).
     pub ui_back6: Option<tr_render::SheetRect>,
-    /// `Inventory_Back7`: the trash slot frame (`ItemSlot.cs:2295`).
+    /// `Inventory_Back7`: the trash slot frame (`ItemSlot.cs:2206-2208`)
+    /// and context 28's frame (`:2156-2160`).
     pub ui_back7: Option<tr_render::SheetRect>,
-    /// `Inventory_Back12`: misc-dye slot frame (`ItemSlot.cs:2310`).
+    /// `Inventory_Back8`: the equipment / display-doll slot frame
+    /// (contexts 23/24/26/38/39, `ItemSlot.cs:2174-2180`).
+    pub ui_back8: Option<tr_render::SheetRect>,
+    /// `Inventory_Back12`: misc-dye slot frame (`ItemSlot.cs:2186-2190`).
     pub ui_back12: Option<tr_render::SheetRect>,
     /// `Trash`: the trash-can glyph (`TextureAssets.Trash`).
     pub ui_trash: Option<tr_render::SheetRect>,
@@ -4902,7 +4894,7 @@ pub struct Lookups {
     /// (`ItemSlot.cs:2717-2727`, G4-9).
     pub ui_cd: Option<tr_render::SheetRect>,
     /// `Extra_54`: the empty-equipment slot glyphs (`TextureAssets.Extra[54]`,
-    /// `ItemSlot.cs:2490-2498`).
+    /// `ItemSlot.cs:2477`).
     pub ui_equip_glyph: Option<tr_render::SheetRect>,
     /// `UI/DisplaySlots_0..10`: the equipment page tabs (`DrawPageIcons`,
     /// `Main.cs:42787`).
@@ -4913,14 +4905,15 @@ pub struct Lookups {
     /// `Extra_58`: the defence shield (`DrawDefenseCounter`, `Main.cs:42148`).
     pub ui_defense_shield: Option<tr_render::SheetRect>,
     /// `Inventory_Tick_On` / `Inventory_Tick_Off` — the little eye toggles at
-    /// the right of every accessory row (`Main.cs:41436-41460`).
+    /// the right of every accessory row (`Main.cs:42311-42318`/`:42518-42521`;
+    /// loaded at `AssetInitializer.cs:865-866`).
     pub ui_tick_on: Option<tr_render::SheetRect>,
     pub ui_tick_off: Option<tr_render::SheetRect>,
     /// `UI/ChestStack_0..3`: the quick-stack-all button's frames
-    /// (`Main.cs:41838-41867`, W4-g21 batch 3 host 62).
+    /// (`Main.cs:42965`, W4-g21 batch 3 host 62).
     pub chest_stack: [Option<tr_render::SheetRect>; 4],
     /// `UI/Sort_0..1`: the sort-inventory button's idle/hover frames
-    /// (`Main.cs:41891`, W4-g21 batch 3 host 64).
+    /// (`Main.cs:42989`, W4-g21 batch 3 host 64).
     pub inventory_sort: [Option<tr_render::SheetRect>; 2],
     /// `UI/House_Banner`: the world housing banner (`Main.cs:40783`,
     /// W4-g21 batch 4 host 53).
@@ -4964,7 +4957,7 @@ pub struct Lookups {
     /// (`UIManageControls.cs:130`/`:195-210`).
     pub ui_settings_inputs_2_border: Option<tr_render::SheetRect>,
     /// `UI/Settings_Panel`: the keybind-row strip (`Utils.DrawSettingsPanel`,
-    /// `Utils.cs:2602-2605` → `DrawPanel(SettingsPanel, 2, 0)`).
+    /// `Utils.cs:2764` → `DrawPanel(SettingsPanel, 2, 0)`).
     pub ui_settings_panel: Option<tr_render::SheetRect>,
     /// `UI/Settings_Toggle`: the two-frame on/off switch
     /// (`UIKeybindingToggleListItem.cs:23`).
@@ -5094,6 +5087,12 @@ pub struct Lookups {
     /// was not packed. Derived from the table at build time so the two can
     /// never drift (l8-assets L8-2).
     pub bestiary_npc_sheets: Vec<Option<tr_render::SheetRect>>,
+    /// The `NPC_<net_id>` draw sheets (`TextureAssets.Npc[type]`, the sheet
+    /// `NPC.SetFrameSize` sizes the frame from, `NPC.cs:17830`), keyed by
+    /// vanilla net id. Unlike [`Self::bestiary_npc_sheets`] this carries the
+    /// `Hide = true` draw sheets too (e.g. 261/384/595): the live NPC hover
+    /// box reads it directly (`ui::world_hover::npc_sprite_cell`).
+    pub npc_draw_sheets: std::collections::HashMap<u16, tr_render::SheetRect>,
     /// `UI/SearchCancel`: the search-bar cancel button (`UIWrappedSearchBar.cs:145`).
     pub ui_search_cancel: Option<tr_render::SheetRect>,
     /// `UI/Achievements`: the 8-per-row 64 px icons (index
@@ -5328,6 +5327,18 @@ pub struct Lookups {
     pub atlas_size: (u32, u32),
 }
 
+/// `NPCID.FromNetId`'s 65-entry `NetIdMap` (`ID/NPCID.cs:10451-10460`):
+/// index `-id - 1` for a negative `net_id` (the slime/legacy net ids).
+const NET_ID_MAP: [u16; 65] = [
+    81, 81, 1, 1, 1, 1, 1, 1, 1, 1,
+    6, 6, 31, 31, 77, 42, 42, 176, 176, 176,
+    176, 173, 173, 183, 183, 3, 3, 132, 132, 186,
+    186, 187, 187, 188, 188, 189, 189, 190, 191, 192,
+    193, 194, 2, 200, 200, 21, 21, 201, 201, 202,
+    202, 203, 203, 223, 223, 231, 231, 232, 232, 233,
+    233, 234, 234, 235, 235,
+];
+
 impl Lookups {
     /// The cursor-override sheet for a `Main.cursorOverride` id
     /// (`Main.cs:46435-46476`): 2 the chat-share grab cursor
@@ -5358,14 +5369,13 @@ impl Lookups {
     /// way instead of a hand-maintained index table).
     pub fn bestiary_sheet_index(&self, net_id: u16) -> Option<usize> {
         // `NPCID.FromNetId` (`ID/NPCID.cs:12478-12485`, the 65-entry
-        // `NetIdMap` at `:10451-10460`): a negative net id is a slime colour
-        // variant whose portrait draws the base slime's strip — -1/-2 map to
-        // `81` (Corrupt Slime), -3..=-10 to `1` (the base slime). `entry_sheet`
-        // passes `entry.net_id as u16`, so unwind that two's-complement here.
-        let net_id = match net_id {
-            0xFFFF | 0xFFFE => 81, // -1, -2
-            0xFFF6..=0xFFFD => 1,  // -10..=-3
-            other => other,
+        // `NetIdMap` at `:10451-10460`): `if (id < 0) return NetIdMap[-id - 1]`.
+        // `entry_sheet` passes `entry.net_id as u16`, so unwind that
+        // two's-complement here for every id in -65..=-1 (`0xFFBF..=0xFFFF`).
+        let net_id = if net_id >= 0xFFBF {
+            NET_ID_MAP[(0xFFFFu16 - net_id) as usize]
+        } else {
+            net_id
         };
         let slot = BESTIARY_NPC_SHEET_IDS.iter().position(|&id| id == net_id)?;
         self.bestiary_npc_sheets.get(slot).and_then(|s| s.as_ref().map(|_| slot))
@@ -5575,7 +5585,6 @@ impl Lookups {
             }),
             extra_49: atlas.sheet("Extra_49").copied(),
             extra_98: atlas.sheet("Extra_98").copied(),
-            extra_134: atlas.sheet("Extra_134").copied(),
             extra_balloons: [69, 70, 71].map(|i| atlas.sheet(&format!("Extra_{i}")).copied()),
             extra_72: atlas.sheet("Extra_72").copied(),
             extra_66: atlas.sheet("Extra_66").copied(),
@@ -5614,6 +5623,7 @@ impl Lookups {
             ui_back19: atlas.sheet("Inventory_Back19").copied(),
             ui_back6: atlas.sheet("Inventory_Back6").copied(),
             ui_back7: atlas.sheet("Inventory_Back7").copied(),
+            ui_back8: atlas.sheet("Inventory_Back8").copied(),
             ui_back12: atlas.sheet("Inventory_Back12").copied(),
             ui_trash: atlas.sheet("Trash").copied(),
             ui_cd: atlas.sheet("CoolDown").copied(),
@@ -5731,6 +5741,17 @@ impl Lookups {
             bestiary_npc_sheets: BESTIARY_NPC_SHEET_IDS
                 .iter()
                 .map(|&id| atlas.sheet(&format!("NPC_{id}")).copied())
+                .collect(),
+            // Every packed `NPC_<id>` draw sheet, keyed by the vanilla net id
+            // (the same prefix scan as `gore_sheets`/`item_icons`). `NPC_Head`
+            // names do not parse as u16 and stay out.
+            npc_draw_sheets: atlas
+                .sheets
+                .iter()
+                .filter_map(|(name, rect)| {
+                    let id = name.strip_prefix("NPC_")?.parse::<u16>().ok()?;
+                    Some((id, *rect))
+                })
                 .collect(),
 
 
@@ -6179,7 +6200,7 @@ impl Lookups {
     }
 
     /// The party-hat strip's `column` cell (`Extra_72`, 20 columns × 1 row,
-    /// `Main.DrawNPCExtras` `Main.cs:26939`): the UV quad plus the cell's
+    /// `Main.DrawNPCExtras` `Main.cs:27599`/`:27609-27628`): the UV quad plus the cell's
     /// native size. The 2-px trim (`Width -= 2; Height -= 2`) is the caller's
     /// (the hat draw's `cell`), so this returns the FULL cell.
     pub fn party_hat_cell(&self, column: u32) -> Option<([f32; 4], [f32; 2])> {
@@ -6214,7 +6235,7 @@ impl Lookups {
     }
 
     /// One cell of `TextureAssets.Extra[257]`'s 3x1 Rubblemaker strip
-    /// (`UI/ItemSlot.cs:2544-2570`): `Frame(3, 1, frame)` cuts the width in
+    /// (`UI/ItemSlot.cs:2543-2562`): `Frame(3, 1, frame)` cuts the width in
     /// three. `frame` is 2 for the small marker (5324), 1 medium (5329),
     /// 0 large (5330). Returns `(uv, cell_w, cell_h)`.
     pub fn extra_257_frame(&self, frame: u32) -> Option<([f32; 4], f32, f32)> {
@@ -6318,7 +6339,7 @@ impl Lookups {
 
     /// UV of a source rectangle inside `Images/Flame_{sheet}` — the tile-flame
     /// sheets share the tile's own frame coordinates
-    /// (`TextureAssets.Flames`, `TileDrawing.cs:2722` and peers).
+    /// (`TextureAssets.Flames`, `TileDrawing.cs:2745` and peers).
     pub fn flame_uv(&self, sheet: usize, sx: i32, sy: i32, w: u32, h: u32) -> Option<[f32; 4]> {
         let rect = self.flames.get(sheet)?.as_ref()?;
         Some(uv_rect(rect, self.atlas_size, sx, sy, w, h))
@@ -6378,7 +6399,7 @@ impl Lookups {
         let sx = 18 * (slope.clamp(1, 4) as i32 - 1);
         // a19-assets-uv-3 — the `Liquid_*` sheets are 16 rows tall; crop the
         // mask to the sheet bottom exactly like the non-slope branch
-        // (`render/liquids.rs:999`), so rows 4..19 do not read the atlas
+        // (`render/liquids.rs:1246`), so rows 4..19 do not read the atlas
         // neighbour.
         let h = h.min(16u32.saturating_sub(sy.max(0) as u32)).max(1);
         Some(uv_rect(rect, self.atlas_size, sx, sy, 16, h))
@@ -6632,7 +6653,7 @@ pub(crate) fn uv_rect(
     // a19-assets-uv-1 — `Utils.Frame` (`Utils.cs:1381-1386`) returns an
     // unclamped source rect on a per-sheet Texture2D, where XNA's PointClamp
     // saturates at the texture edge. Every sheet here shares one atlas sampled
-    // with `ClampToEdge` (`tr-render/src/sprite.rs:397-403`), so an oversize or
+    // with `ClampToEdge` (`tr-render/src/sprite.rs:592-593`), so an oversize or
     // negative-offset rect would read the neighbouring packed sprite instead.
     // Clamp the source rect to the sheet before converting to UVs.
     let sx = sx.max(0) as u32;
@@ -7085,10 +7106,10 @@ mod tests {
         // a19-assets-tests-1-8 — INDEPENDENT pins: the vector is derived from the
         // table by construction, so without these a hand literal re-drift (the
         // historical slot-293 bug) or an accidental table edit is invisible.
-        assert_eq!(BESTIARY_NPC_SHEET_IDS.len(), 613, "613 slots (441 + 172)");
+        assert_eq!(BESTIARY_NPC_SHEET_IDS.len(), 537, "537 positive bestiary roster slots");
         assert_eq!(BESTIARY_NPC_SHEET_IDS[0], 1, "slot 0 is NPC 1");
-        assert_eq!(BESTIARY_NPC_SHEET_IDS[135], 419, "the net-419 card");
-        assert_eq!(BESTIARY_NPC_SHEET_IDS[440], 439, "the Lunatic Cultist card");
+        assert_eq!(BESTIARY_NPC_SHEET_IDS[98], 419, "the net-419 card");
+        assert_eq!(BESTIARY_NPC_SHEET_IDS[364], 439, "the Lunatic Cultist card");
         assert_eq!(*BESTIARY_NPC_SHEET_IDS.last().unwrap(), 629, "the appended tail");
         let images: Vec<tr_render::AtlasImage> = BESTIARY_NPC_SHEET_IDS
             .iter()
@@ -7153,6 +7174,66 @@ mod tests {
             assert!(
                 STATIC_SHEET_NAMES.contains(&name.as_str()),
                 "{name} is a bestiary entry but never packed"
+            );
+        }
+    }
+
+    /// c3822/c3823 — the sheet table is the positive `bestiary_roster::ENTRIES`
+    /// set only: every `NPCBestiaryDrawOffset` `Hide = true` id (8/9/112/363/
+    /// 365/516/666/685-696 …) is excluded by C# `GetExclusions` and has no
+    /// slot (`BestiaryDatabaseNPCsPopulator.cs:765-800`). c3828/c3829 — all 65
+    /// `NPCID.FromNetId` `NetIdMap` entries unwind to a positive sheet id.
+    #[test]
+    fn bestiary_sheet_ids_are_the_positive_roster_only() {
+        let roster: Vec<u16> = crate::bestiary_roster::ENTRIES
+            .iter()
+            .filter(|e| e.net_id > 0)
+            .map(|e| e.net_id as u16)
+            .collect();
+        assert_eq!(BESTIARY_NPC_SHEET_IDS.len(), roster.len());
+        for &id in BESTIARY_NPC_SHEET_IDS.iter() {
+            assert!(
+                roster.contains(&id),
+                "net {id} is Hide or not a bestiary entry"
+            );
+        }
+        for hide in [8u16, 9, 112, 363, 365, 516, 666, 685, 696] {
+            assert!(
+                !BESTIARY_NPC_SHEET_IDS.contains(&hide),
+                "Hide id {hide} has no card and no sheet slot"
+            );
+        }
+        let mut lk = Lookups::default();
+        lk.bestiary_npc_sheets = BESTIARY_NPC_SHEET_IDS
+            .iter()
+            .map(|_| {
+                Some(tr_render::SheetRect {
+                    x: 0,
+                    y: 0,
+                    width: 22,
+                    height: 448,
+                    plain_frame: (0, 0),
+                })
+            })
+            .collect();
+        // `NPCID.FromNetId` maps -11 (Little Eater) -> 6, -16 (Crimera) -> 42,
+        // -65 -> 235; the old 10-value match returned None for all of these.
+        assert_eq!(
+            lk.bestiary_sheet_index((-11i32) as u16),
+            lk.bestiary_sheet_index(6)
+        );
+        assert_eq!(
+            lk.bestiary_sheet_index((-16i32) as u16),
+            lk.bestiary_sheet_index(42)
+        );
+        assert!(lk.bestiary_sheet_index((-16i32) as u16).is_some());
+        for (i, &base) in NET_ID_MAP.iter().enumerate() {
+            let neg = 0xFFFFu16 - i as u16;
+            assert_eq!(
+                lk.bestiary_sheet_index(neg),
+                lk.bestiary_sheet_index(base),
+                "net -{} must unwind to {base}",
+                i + 1
             );
         }
     }

@@ -103,13 +103,13 @@ fn top_slope(t: &Tile) -> bool {
     s == 1 || s == 2
 }
 
-/// A missing tile reads as the C#'s `new Tile()` (`NPC.cs:59889-59912` /
-/// `:59957-59988`'s null-init guards): inactive, type 0.
+/// A missing tile reads as the C#'s `new Tile()` (`NPC.cs:60583-60606` /
+/// `:60651-60682`'s null-init guards): inactive, type 0.
 fn tile_or_blank(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
 }
 
-/// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70196-70218`): an
+/// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70957-70979`): an
 /// active, non-platform, solid-or-solidTop, non-actuated tile.
 /// Out-of-world and null cells count as SOLID (`InWorld`/null → `true` —
 /// the vanilla quirk, kept 1:1).
@@ -150,8 +150,8 @@ fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         && !t.half_brick()
 }
 
-/// The `flag24` door-bash type list (`NPC.cs:59996`), verbatim. NOTE 489
-/// (BloodZombie) is NOT in the list — flag27 (`:60007`,
+/// The `flag24` door-bash type list (`NPC.cs:60690`), verbatim. NOTE 489
+/// (BloodZombie) is NOT in the list — flag27 (`:60701`,
 /// `(!bloodMoon || getGoodWorld) && !flag25 & flag24`) is false for it
 /// on EVERY night, so its `ai[1]` accumulates and it opens doors on a
 /// NORMAL night too. The flag24 types (the zombie family) reset `ai[1]`
@@ -165,12 +165,12 @@ const DOOR_BASH_TYPES: [u16; 35] = [
     323, 322, 44, 196, 167, 77, 197, 202, 203, 449, 450, 451, 452, 481, 201, 635,
 ];
 
-/// W4-d22 (style-3 axis) — `flag8` (`NPC.cs:57067-57075`): false for the
+/// W4-d22 (style-3 axis) — `flag8` (`NPC.cs:57744-57752`): false for the
 /// turn-on-player critters and the long type list, true for every other
 /// fighter. The zombie family folds to true (none of its ids is listed —
 /// the S1-D-3z module note); the scarecrows 305-309, the Scutlix 391, the
 /// Drakomire 415, the Selenian 419 and the Yeti 343 fold to FALSE (their
-/// bash gate `:59990` and the no-obstacle resets `:60140`/`:60280` skip).
+/// bash gate `:60684` and the no-obstacle resets `:60835`/`:60975` skip).
 pub(crate) fn fighter_flag8(t: u16) -> bool {
     if crate::npc_ai3_speeds::TURN_CRITTERS.contains(&t) {
         return false;
@@ -257,9 +257,9 @@ pub(crate) fn fighter_flag8(t: u16) -> bool {
         && !(524..=527).contains(&t)
 }
 
-/// W4-d22 — the wide-body ahead-probe override list (`NPC.cs:59953`):
+/// W4-d22 — the wide-body ahead-probe override list (`NPC.cs:60647`):
 /// these types probe `centre + (width/2 + 16) * direction` instead of the
-/// plain `centre + 15 * direction` (`:59951`).
+/// plain `centre + 15 * direction` (`:60645`).
 pub(crate) fn wide_probe_body(t: u16) -> bool {
     matches!(
         t,
@@ -268,11 +268,11 @@ pub(crate) fn wide_probe_body(t: u16) -> bool {
     )
 }
 
-/// W4-d22 — the post-ladder charge-hop type list (`NPC.cs:60205`): the
+/// W4-d22 — the post-ladder charge-hop type list (`NPC.cs:60900`): the
 /// grounded close-range `vx *= 2` (cap ±3) + `vy = -4` hop. Among the
 /// ported axis walkers only the GrayGrunt 385 is listed (389 GigaZapper
 /// rides its own deferred shot machine); the 586 expert inner arm
-/// (`:60209-60241`) is unported (no expert flag, 586 has no kind).
+/// (`:60911-60936`) has no port kind (586 has no kind).
 fn charge_hop_type(t: u16) -> bool {
     matches!(
         t,
@@ -280,10 +280,10 @@ fn charge_hop_type(t: u16) -> bool {
     ) || (524..=527).contains(&t)
 }
 
-/// `AI_003_Fighters`' obstacle scan (`NPC.cs:59831-60284`) for the zombie
+/// `AI_003_Fighters`' obstacle scan (`NPC.cs:60525-60992`) for the zombie
 /// family, one fixed step at the C#'s pre-integration position. Returns
-/// `true` when the ground probe's `flag23` early-return fired (`:59863-
-/// 59866` — a null cell inside the body's column span): the C# returns
+/// `true` when the ground probe's `flag23` early-return fired (`:60557-
+/// 60560` — a null cell inside the body's column span): the C# returns
 /// from `AI_003_Fighters` itself, skipping the step-up/bash/ladder tail;
 /// the caller still integrates (the C#'s `UpdateCollision` runs after
 /// `AI()` regardless).
@@ -324,24 +324,26 @@ pub(crate) fn fighter_obstacle_scan_with_flag6(
     flag6: bool,
     hop_flag: bool,
 ) -> bool {
-    // W4-d22: the zombie fold — flag8 true, num57 60 (the S1-D-3z module
-    // docs). The general entry below serves the axis. The player centre
-    // rides the target rect (`npc_target`'s SetTargetTrackingValues write);
-    // no zombie id is in the charge-hop list, so the window read never fires
-    // for this entry.
+    // W4-d22: the zombie / WalkingAntlion fold — flag8 from the type gate
+    // (`NPC.cs:57744-57752`, 580 WalkingAntlion is in the false list),
+    // num57 60 (the S1-D-3z module docs). The general entry below serves
+    // the axis. The player centre rides the target rect
+    // (`npc_target`'s SetTargetTrackingValues write); no fold id is in the
+    // charge-hop list, so the window read never fires for this entry.
+    let flag8 = fighter_flag8(npc.kind.cs_id());
     let r = npc.target_rect;
     let pc = (
         (r.0 + r.2 / 2) as f32,
         (r.1 + r.3 / 2) as f32,
     );
-    fighter_obstacle_scan_g(npc, world, rng, true, hop_flag, flag6, 60.0, pc)
+    fighter_obstacle_scan_g(npc, world, rng, flag8, hop_flag, flag6, 60.0, pc)
 }
 
 /// W4-d22 (style-3 axis) — the GENERAL scan: `flag8` from the type gate,
 /// `hop_flag` the ladder's `fx.hop_flag` (the scarecrow 305-309 arm,
-/// `NPC.cs:57847`), `num57` the idle cap (60; the type-120 row's 180),
+/// `NPC.cs:58495-58528`), `num57` the idle cap (60; the type-120 row's 180),
 /// `player_center` the C#'s `Main.player[target].Center` for the
-/// charge-hop window (`:60214`). Every type fold the S1-D-3z module
+/// charge-hop window (`:60909`). Every type fold the S1-D-3z module
 /// documented is now computed from the live type — the zombie family's
 /// results are unchanged (flag8 true for all 17 ids, none in the
 /// wide-probe/step-up-reach/charge-hop lists).
@@ -349,7 +351,7 @@ pub(crate) fn fighter_obstacle_scan_with_flag6(
 /// W4-d22 reconcile — the signature UNION with W4-g4 lane 15: `rng` is the
 /// caller's `UpdateNPCs` stream (g4b's threading), the type folds are the
 /// axis generalisation (d22's). The only draw is the graveyard bash gate
-/// (`:59997`); outside a graveyard the scan stays draw-free.
+/// (`:60691`); outside a graveyard the scan stays draw-free.
 pub(crate) fn fighter_obstacle_scan_g(
     npc: &mut Npc,
     world: &World,
@@ -364,11 +366,11 @@ pub(crate) fn fighter_obstacle_scan_g(
     let t = npc.kind.cs_id();
     // `:57693-57702` — flag6 comes from the AI head (the caller samples it
     // BEFORE the ladder writes vx; `fighter_core_step` / the zombie fold).
-    // `:59831-59867` — the flag5 ground probe. The gate is
+    // `:60525-60561` — the flag5 ground probe. The gate is
     // `(velocity.Y == 0) | flag` — the scarecrow hop flag rides along.
     let mut flag5 = false;
     if npc.vy == 0.0 || hop_flag {
-        // `:59833-59838` — the C#'s `(int)` casts truncate toward zero
+        // `:60527-60532` — the C#'s `(int)` casts truncate toward zero
         // (positions are non-negative in-world; the cast keeps the shape).
         let num185 = (npc.y + h + 7.0) as i32 / 16;
         let num186 = (npc.y - 9.0) as i32 / 16;
@@ -380,19 +382,19 @@ pub(crate) fn fighter_obstacle_scan_g(
         for num191 in num189..=num190 {
             let tile = world.tile(num191, num185);
             let tile2 = world.tile(num191, num186);
-            // `:59844-59848` — a null cell inside the body span: flag23,
+            // `:60538-60542` — a null cell inside the body span: flag23,
             // continue (the head probe below is skipped for this column).
             if num191 >= num187 && num191 <= num188 && tile.is_none() {
                 flag23 = true;
                 continue;
             }
-            // `:59849-59853` — a solid head-room cell kills flag5 and
+            // `:60543-60547` — a solid head-room cell kills flag5 and
             // breaks the loop.
             if tile2.is_some() && solid_tile_no_platforms(world, num191, num186) {
                 flag5 = false;
                 break;
             }
-            // `:59854-59857` — a solid floor cell under the body sets it.
+            // `:60548-60551` — a solid floor cell under the body sets it.
             if !flag23
                 && num191 >= num187
                 && num191 <= num188
@@ -401,23 +403,23 @@ pub(crate) fn fighter_obstacle_scan_g(
                 flag5 = true;
             }
         }
-        // `:59859-59862` — no floor and rising: the jump is cancelled.
+        // `:60553-60556` — no floor and rising: the jump is cancelled.
         if !flag5 && npc.vy < 0.0 {
             npc.vy = 0.0;
         }
-        // `:59863-59866` — the null-cell early return.
+        // `:60557-60560` — the null-cell early return.
         if flag23 {
             return true;
         }
     }
-    // `:59868-59871` — the type-428 flag5 reset (the VortexHeadcrab).
+    // `:60562-60565` — the type-428 flag5 reset (the VortexHeadcrab).
     if t == 428 {
         flag5 = false;
     }
-    // `:59872-59948` — the 1-tile step-up assist (the unicorn machine's
+    // `:60566-60642` — the 1-tile step-up assist (the unicorn machine's
     // inline copy shape, `npc_ai_unicorn.rs:328-387`, but the AI_003
     // probe rows). Only while falling or level; the type-580 directionY
-    // gate (`:59872`) is live for the axis kinds.
+    // gate (`:60566`) is live for the axis kinds.
     if npc.vy >= 0.0 && (t != 580 || npc.direction_y != 1) {
         let num192 = if npc.vx < 0.0 {
             -1i32
@@ -426,12 +428,12 @@ pub(crate) fn fighter_obstacle_scan_g(
         } else {
             0
         };
-        // `:59883-59886` — the probe at the NEXT x position.
+        // `:60577-60580` — the probe at the NEXT x position.
         let vx_pos = npc.x + npc.vx;
         let num193 =
             ((vx_pos + (w as i32 / 2) as f32 + ((w as i32 / 2 + 1) * num192) as f32) / 16.0) as i32;
         let num194 = ((npc.y + h - 1.0) / 16.0) as i32;
-        // `:59887` — `WorldGen.InWorld(num193, num194, 4)`: the 4-tile
+        // `:60581` — `WorldGen.InWorld(num193, num194, 4)`: the 4-tile
         // margin gate, verbatim.
         if num193 >= 4
             && num194 >= 4
@@ -444,7 +446,7 @@ pub(crate) fn fighter_obstacle_scan_g(
             let t3 = tile_or_blank(world, num193, num194 - 3);
             let t4 = tile_or_blank(world, num193 - num192, num194 - 3);
             let tm4 = tile_or_blank(world, num193, num194 - 4);
-            // `:59913` — the ledge gate, verbatim conjunct order.
+            // `:60607` — the ledge gate, verbatim conjunct order.
             let base_ok = (nactive(&t0)
                 && !top_slope(&t0)
                 && !top_slope(&t1)
@@ -465,8 +467,8 @@ pub(crate) fn fighter_obstacle_scan_g(
                 && head_clear
                 && body_clear
             {
-                // `:59915-59945` — the lift: half-brick offsets, the 16.1
-                // reach (+8 for the 163/164/236/239/530 list, `:59928`),
+                // `:60609-60640` — the lift: half-brick offsets, the 16.1
+                // reach (+8 for the 163/164/236/239/530 list, `:60622`),
                 // the gfxOffY record and the 1/2 step speed.
                 let mut num195 = num194 as f32 * 16.0;
                 if t0.half_brick() {
@@ -491,7 +493,7 @@ pub(crate) fn fighter_obstacle_scan_g(
         }
     }
     if flag5 {
-        // `:59951-59956` — the ahead probe: centre + 15 * direction, the
+        // `:60645-60650` — the ahead probe: centre + 15 * direction, the
         // body's bottom - 15 row; the wide-body override list switches to
         // centre + (width/2 + 16) * direction.
         let reach = if wide_probe_body(t) {
@@ -502,16 +504,16 @@ pub(crate) fn fighter_obstacle_scan_g(
         let num198 = ((npc.x + (w as i32 / 2) as f32 + reach * npc.facing as f32) / 16.0) as i32;
         let num199 = ((npc.y + h - 15.0) / 16.0) as i32;
         let ahead = tile_or_blank(world, num198, num199 - 1);
-        // `:59990` — the door (10) / tall gate (388) bash gate.
+        // `:60684` — the door (10) / tall gate (388) bash gate.
         if nactive(&ahead) && (ahead.kind == 10 || ahead.kind == 388) && flag8 {
-            // `:59992-59993` — the bash counter ticks, the idle counter
+            // `:60686-60687` — the bash counter ticks, the idle counter
             // resets.
             npc.ai[2] += 1.0;
             npc.ai[3] = 0.0;
             if npc.ai[2] >= 60.0 {
-                // `:59996` — flag24: the door-bash type list.
+                // `:60690` — flag24: the door-bash type list.
                 let flag24 = DOOR_BASH_TYPES.contains(&npc.kind.cs_id());
-                // `:59997` — flag25: `ZoneGraveyard && rand.Next(60) == 0`.
+                // `:60691` — flag25: `ZoneGraveyard && rand.Next(60) == 0`.
                 // W4-g4 lane 15: the zone rides the sim's pre-stamp
                 // (`target_zone_graveyard` ← `scene_metrics.zone_graveyard`,
                 // the d120 biome pass). Outside a graveyard the `&&`

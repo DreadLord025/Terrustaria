@@ -380,7 +380,7 @@ pub fn update_accessory_buff_arms(
                     body = 21;
                     legs = 20;
                 }
-                if p.merman && !p.hide_merman {
+                if (p.merman || p.force_merman) && !p.hide_merman {
                     head = 39;
                     body = 22;
                     legs = 21;

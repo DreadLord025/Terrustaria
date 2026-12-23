@@ -8,23 +8,23 @@
 //! The C# arms ported here, keyed by the vanilla `NPC.type` / `aiStyle`
 //! (the `SetDefaults` rows):
 //!
-//! * **Everscream (344, aiStyle 57)** — the `NPC.cs:13355-13368` row
+//! * **Everscream (344, aiStyle 57)** — the `NPC.cs:13395-13408` row
 //!   (172×130, damage 110, defense 38, lifeMax 13000). aiStyle 57 is
 //!   SHARED with the pumpkin MourningWood (325); the machine below ports
-//!   the whole `aiStyle == 57` arm (`NPC.cs:32761-33043`) but runs ONLY
+//!   the whole `aiStyle == 57` arm (`NPC.cs:33053-33361`) but runs ONLY
 //!   the `type == 344` branches — the type-325 arms (and the untyped
 //!   `else` arms, which are the 325 paths at runtime) belong to
 //!   S1-F-13b2's `npc_ai_pumpkin_boss.rs` (982d3caf) and stay untouched
 //!   there. The Everscream-specific differences: the idle attack pick
-//!   is ALWAYS `Next(1, 3)` (the `type != 344` guard at `:32806` kills
+//!   is ALWAYS `Next(1, 3)` (the `type != 344` guard at `:33098` kills
 //!   the low-hp `Next(3, 5)` arm), phase 1 is the pine-needle spray
 //!   (345, every 5 ticks, 180-tick phase, the per-tick 245-dust arm) and
 //!   phase 2 the ornament lob (346, every 15 ticks strictly between 60
 //!   and 240, 300-tick phase). Phases 3/4 are unreachable for 344 (the
 //!   idle pick only ever yields 1/2) and are not ported.
-//! * **SantaNK1 (346, aiStyle 61)** — the `NPC.cs:13386-13399` row
+//! * **SantaNK1 (346, aiStyle 61)** — the `NPC.cs:13426-13439` row
 //!   (112×140, damage 120, defense 56, lifeMax 18000); the whole
-//!   `aiStyle == 61` arm (`NPC.cs:33681-33921`): the 300-tick idle →
+//!   `aiStyle == 61` arm (`NPC.cs:34018-34275`): the 300-tick idle →
 //!   240-tick bullet volley (180 BulletDeadeye) cycle gated on the
 //!   `flag64` target-live-and-close check, the three independent
 //!   attack rolls (600/1200/2700, hp-scaled) — the 352 Spike
@@ -35,7 +35,7 @@
 //!
 //! **Deferred (docs/ANALYSIS.md, "Everscream + SantaNK1 core AI"):**
 //! the `FindFrame` arms, `GetBossHeadRotation`, the death/bag/drop arms,
-//! the `Lighting.AddLight` lines (`:32781`, `:33709` — no rand) and the
+//! the `Lighting.AddLight` lines (`:33073`, `:34046` — no rand) and the
 //! `netUpdate` writes (no rand; the port is single-player). The
 //! Everscream dust arm IS ported (it rolls `Main.rand` — see below), so
 //! unlike S1-F-13b2's MourningWood port nothing rand-bearing is skipped.
@@ -50,12 +50,12 @@
 //! keys on the vanilla type ids + the C# `aiStyle` constants. The
 //! wiring worker copies `Npc`'s fields in/out and runs
 //! `npc_target::target_closest` where the C# calls `TargetClosest()`
-//! (`:32768`, `:33688`, `:33725`); the resolved slot rides
+//! (`:33060`, `:34025`, `:34062`); the resolved slot rides
 //! [`FrostBossBTarget`] (Santa's `flag64` reads `active`/`dead` too).
-//! `Main.netMode != 1` (`:32803`, `:33723`, `:33769`) is the port's
+//! `Main.netMode != 1` (`:33095`, `:34060`, `:34110`) is the port's
 //! always-true server/local path. Both bosses set
-//! `noGravity`/`noTileCollide` INSIDE the arm (`:32764-32765`,
-//! `:33684-33685`) — the caller integrates the velocity directly.
+//! `noGravity`/`noTileCollide` INSIDE the arm (`:33056-33057`,
+//! `:34021-34022`) — the caller integrates the velocity directly.
 //!
 //! **RNG order (by construction — every `Main.rand.Next` in the arms):**
 //!
@@ -865,19 +865,7 @@ pub fn frost_boss_b_ai_step(
 /// (`npc_target.rs`, S1-D-3p) — one session player, the zombie/pumpkin
 /// wiring's candidate shape (`npc_ai_pumpkin_boss.rs::target_closest`).
 fn target_closest(npc: &mut Npc, world: &World, player: &Player, ai_style: i32) {
-    let cand = crate::npc_target::TargetCandidate {
-        active: true,
-        dead: player.dead,
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     crate::npc_target::target_closest(npc, world, &[cand], true, ai_style, 0);
 }
 
@@ -946,7 +934,7 @@ pub fn frost_boss_b_step(
     let target = FrostBossBTarget {
         x: player.x,
         y: player.y,
-        width: crate::player::WIDTH,
+        width: player.width,
         height: player.height,
         active: true,
         dead: player.dead,

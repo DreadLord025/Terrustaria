@@ -6820,11 +6820,13 @@ pub(crate) fn draw_player_map_icon(
 /// [`draw_npc_health_bars`]'s loop before the 134-136 arm); once inside, the
 /// C# passes the head's (`num5`) life/lifeMax straight to `DrawHealthBar`,
 /// which only returns early on `Health <= 0` — so a full head with a damaged
-/// segment still draws the full 36-px bar. `None` is the `:22330-22333`
-/// early return; the width is `(int)(36 * clamp(life/max))` floored at 3
-/// (`:22334-22339`, `:22391-22394`).
+/// segment still draws the full 36-px bar, and `max_life <= 0` with
+/// `life > 0` divides to +Infinity (clamped to 1 -> 36 px) / a negative ratio
+/// (3 px). `None` is the `:22330-22333` early return; the width is
+/// `(int)(36 * clamp(life/max))` floored at 3 (`:22334-22339`,
+/// `:22391-22394`).
 fn destroyer_bar_filled_width(life: i32, max_life: i32) -> Option<i32> {
-    if life <= 0 || max_life <= 0 {
+    if life <= 0 {
         return None;
     }
     let ratio = (life as f32 / max_life as f32).clamp(0.0, 1.0);
@@ -6833,6 +6835,27 @@ fn destroyer_bar_filled_width(life: i32, max_life: i32) -> Option<i32> {
         width = 3;
     }
     Some(width)
+}
+
+/// `Main.DrawHealthBar`'s Y for the entity bars: `Z(Y)` normally, or the
+/// `gravDir == -1f && !noFlip` mirror `Z(screenHeight - (Y - screenPosition.Y))`
+/// (`Main.cs:22342-22346`) mapped through the zoom matrix like
+/// `popup_text::screen_origin` (c1489).
+fn health_bar_screen_y(
+    wy: f32,
+    camera_y: f32,
+    zoom: f32,
+    screen_y: f32,
+    reversed_gravity: bool,
+) -> f32 {
+    let raw_y = wy - camera_y;
+    if reversed_gravity && zoom > 0.0 {
+        let half_zoom_y = screen_y * 0.5 / zoom;
+        let translation_y = (screen_y * 0.5 - half_zoom_y).round_ties_even();
+        (screen_y - raw_y - 2.0 * translation_y - half_zoom_y) * zoom
+    } else {
+        raw_y * zoom + screen_y * 0.5
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -6864,6 +6887,9 @@ pub(crate) fn draw_npc_health_bars(
     world: &tr_core::World,
     // `Main.destroyerHB` (`Main.cs:366`): the shared 49:50 smoothing state.
     destroyer_hb: &std::cell::Cell<Vec2>,
+    // `player[myPlayer].gravDir == -1f` (`Main.cs:22342`): mirrors each bar's
+    // Y (the C# `DrawHealthBar` calls here pass `noFlip` false).
+    reversed_gravity: bool,
 ) {
     let (Some(hb1), Some(hb2)) = (
         lookups.ui_health_bar1.as_ref(),
@@ -6978,7 +7004,7 @@ pub(crate) fn draw_npc_health_bars(
             let wx = smoothed.x + w * 0.5;
             let wy = smoothed.y + h * 0.5;
             let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * scale * zoom;
-            let sy = (wy - camera.y) * zoom + screen.y * 0.5;
+            let sy = health_bar_screen_y(wy, camera.y, zoom, screen.y, reversed_gravity);
             // `Main.cs:47195`: `DrawHealthBar(..., npc[num5].life,
             // npc[num5].lifeMax, ...)` — the head's pool with only the
             // `Health <= 0` early return (`:22330-22333`), NO `life != lifeMax`
@@ -7069,8 +7095,8 @@ pub(crate) fn draw_npc_health_bars(
         // `dst_x * scale` step and the quad size all grow with RenderZoom,
         // exactly like the anchor here. The old code zoomed only the anchor.
         let sx = (wx - camera.x) * zoom + screen.x * 0.5 - 18.0 * scale * zoom;
-        let sy = (wy - camera.y) * zoom + screen.y * 0.5;
-        // `Main.DrawHealthBar`'s slices (`Main.cs:21976-21998`): below 34
+        let sy = health_bar_screen_y(wy, camera.y, zoom, screen.y, reversed_gravity);
+        // `Main.DrawHealthBar`'s slices (`Main.cs:22395-22418`): below 34
         // filled pixels the C# keeps a 2 px seam (Hb2 columns 2..4 at the
         // fill edge, Hb1 columns 32..34 capping it); at 34+ the two sheets
         // butt. `bar_slices` carries the layout in the C# draw order.
@@ -8848,6 +8874,285 @@ fn draw_cultist_extra(
             screen,
         );
         quads += 1;
+    }
+    quads
+}
+
+/// The `Glow_{mask}` sheet key for a census mask id (`npc_glow::NPC_GLOW_RECORDS`).
+fn npc_glow_sheet_name(mask: u16) -> Option<&'static str> {
+    Some(match mask {
+        11 => "Glow_11",
+        31 => "Glow_31",
+        32 => "Glow_32",
+        33 => "Glow_33",
+        34 => "Glow_34",
+        48 => "Glow_48",
+        49 => "Glow_49",
+        50 => "Glow_50",
+        100 => "Glow_100",
+        109 => "Glow_109",
+        110 => "Glow_110",
+        136 => "Glow_136",
+        137 => "Glow_137",
+        138 => "Glow_138",
+        139 => "Glow_139",
+        141 => "Glow_141",
+        142 => "Glow_142",
+        144 => "Glow_144",
+        145 => "Glow_145",
+        146 => "Glow_146",
+        147 => "Glow_147",
+        150 => "Glow_150",
+        151 => "Glow_151",
+        154 => "Glow_154",
+        155 => "Glow_155",
+        157 => "Glow_157",
+        158 => "Glow_158",
+        159 => "Glow_159",
+        160 => "Glow_160",
+        161 => "Glow_161",
+        163 => "Glow_163",
+        166 => "Glow_166",
+        167 => "Glow_167",
+        169 => "Glow_169",
+        170 => "Glow_170",
+        171 => "Glow_171",
+        172 => "Glow_172",
+        253 => "Glow_253",
+        254 => "Glow_254",
+        255 => "Glow_255",
+        286 => "Glow_286",
+        287 => "Glow_287",
+        288 => "Glow_288",
+        290 => "Glow_290",
+        350 => "Glow_350",
+        352 => "Glow_352",
+        360 => "Glow_360",
+        _ => return None,
+    })
+}
+
+/// The `Main.DrawNPC` GlowMask tint for one `npc_glow::NpcGlowTint` class
+/// (`Main.cs:25511-26892`: literal `new Color(...)` bytes, `Color.White * k`
+/// and `GetAlpha` cases).
+fn npc_glow_tint(tint: crate::npc_glow::NpcGlowTint, n: &Npc, fade: f32) -> [f32; 4] {
+    use crate::npc_glow::NpcGlowTint as T;
+    let a0 = (255 - n.alpha) as f32 / 255.0;
+    match tint {
+        T::Grey255A0 => [a0, a0, a0, 0.0],
+        T::Grey128A0 => {
+            let v = (128 - (n.alpha / 2)) as f32 / 255.0;
+            [v, v, v, 0.0]
+        }
+        T::Grey127A0 => {
+            let v = (127 - (n.alpha / 2)) as f32 / 255.0;
+            [v, v, v, 0.0]
+        }
+        T::Grey255A255 => [a0, a0, a0, a0],
+        T::WhiteA0 => [1.0, 1.0, 1.0, 0.0],
+        T::WhiteA100 => [1.0, 1.0, 1.0, 100.0 / 255.0],
+        T::Grey200A100 => [
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+            100.0 / 255.0,
+        ],
+        T::Grey200A200 => [
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+            200.0 / 255.0,
+        ],
+        T::Grey200A0 => [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 0.0],
+        T::White200 => [1.0, 1.0, 1.0, 200.0 / 255.0],
+        T::Grey200A100Half => [
+            100.0 / 255.0,
+            100.0 / 255.0,
+            100.0 / 255.0,
+            50.0 / 255.0,
+        ],
+        // `Main.cs:26550-26557`: `Color(1,1,1,1) * 0.75f`; while `ai[0] > 0`
+        // lerp to White by `clamp((ai[0] + 1) / 60)`, then A to 0; `* Opacity`.
+        T::Turret387 => {
+            let mut col = [0.75f32; 4];
+            if n.ai[0] > 0.0 {
+                let amount = ((n.ai[0] + 1.0) / 60.0).clamp(0.0, 1.0);
+                for k in 0..4 {
+                    col[k] += (1.0 - col[k]) * amount;
+                }
+                col[3] *= 1.0 - amount;
+            }
+            [col[0] * fade, col[1] * fade, col[2] * fade, col[3] * fade]
+        }
+        // `Main.cs:26752-26762`: (255-alpha) grey a0; the 414 tail recolours
+        // to `(255-n, n, n, 255-n)` when `localAI[2] != 0` (the <0 +128 form).
+        T::Crawltipede => {
+            if n.kind == NpcKind::SolarCrawltipedeTail && n.local_ai[2] != 0.0 {
+                let mut num303 = n.local_ai[2] as i32;
+                if n.local_ai[2] < 0.0 {
+                    num303 = 128 + (n.local_ai[2] as i32);
+                }
+                let num304 = 255 - num303;
+                [
+                    num304 as f32 / 255.0,
+                    num303 as f32 / 255.0,
+                    num303 as f32 / 255.0,
+                    num304 as f32 / 255.0,
+                ]
+            } else {
+                [a0, a0, a0, 0.0]
+            }
+        }
+        // `Main.cs:26869-26875`: (128 - alpha/2) grey dimmed by `1 - shimmer`.
+        T::Grey128A0Shimmer => {
+            let mut b = (128 - (n.alpha / 2)) as f32;
+            if n.shimmer_transparency > 0.0 {
+                b = (b * (1.0 - n.shimmer_transparency)) as u8 as f32;
+            }
+            let v = b / 255.0;
+            [v, v, v, 0.0]
+        }
+    }
+}
+
+/// The generic `Main.DrawNPC` GlowMask overlay pass, driven by the
+/// `npc_glow::NPC_GLOW_RECORDS` census (`Main.cs:23873-26888` through
+/// `npc_glow::body_glow_plan`): the `Bottom + 4 + num47 + num46 + gfxOffY`
+/// anchor with `origin = halfSize` (the 392/394/395 Centre-floored anchor),
+/// the per-row tint, the 653 `+3`, 518's `-10` origin and the 4-copy
+/// `(64, 64, 64, 0)` ghost rings. The dedicated arms keep their own draws.
+#[allow(clippy::too_many_arguments)]
+fn draw_npc_glow_overlays(
+    r: &mut SpriteRenderer,
+    n: &Npc,
+    lookups: Option<&assets::Lookups>,
+    c: [f32; 3],
+    fade: f32,
+    w: f32,
+    h: f32,
+    fw: f32,
+    frame_h: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) -> u32 {
+    use crate::npc_glow::{NpcGlowGhosts, body_glow_plan};
+    let Some(lookups) = lookups else {
+        return 0;
+    };
+    // `Main.cs:25947-25956`: while 421 is latched onto the player (`ai[0] == 5`)
+    // the arm draws at the player's Top and the body-arm switch is skipped.
+    if n.kind == NpcKind::BrainSuckler && n.ai[0] == 5.0 {
+        return 0;
+    }
+    let Some(plan) = body_glow_plan(texture_net_id(n.kind), n.variation_index) else {
+        return 0;
+    };
+    let Some(gname) = npc_glow_sheet_name(plan.mask) else {
+        return 0;
+    };
+    let Some((guv, gw, gh)) = lookups.glow_frame_uv(gname) else {
+        return 0;
+    };
+    let scale = n.scale;
+    // The C# passes `rCurrentNPC.frame` (the NPC's own pixel rect, `fw x
+    // frame_h`) as the source rectangle of the glow texture: map that rect
+    // into the glow sheet's UVs.
+    let row = n.frame() as f32;
+    let (du, dv) = (
+        (guv[2] - guv[0]) * (fw / gw.max(1.0)),
+        (guv[3] - guv[1]) * (frame_h / gh.max(1.0)),
+    );
+    let fuv = flip_uv(
+        [
+            guv[0],
+            guv[1] + dv * row,
+            guv[0] + du,
+            guv[1] + dv * (row + 1.0),
+        ],
+        n.sprite_dir > 0,
+    );
+    let size = [fw * scale, frame_h * scale];
+    let hs = [fw * 0.5, frame_h * 0.5];
+    let origin = [(hs[0] + plan.origin_x) * scale, hs[1] * scale];
+    let half_w = (w as i32 / 2) as f32;
+    let pivot = if plan.centre_anchor {
+        // `Main.cs:25154-25155`: `vec = (Center + (0, gfxOffY)).Floor()`.
+        let (cx, cy) = n.center();
+        [cx.floor(), (cy + n.gfx_off_y).floor()]
+    } else {
+        [
+            n.x + half_w - fw * scale * 0.5 + hs[0] * scale,
+            n.y + h - frame_h * scale
+                + plan.y_plus
+                + hs[1] * scale
+                + npc_anchor_nudge(n)
+                + n.gfx_off_y,
+        ]
+    };
+    let tint = npc_glow_tint(plan.tint, n, fade);
+    let ghost_tint = [64.0 / 255.0, 64.0 / 255.0, 64.0 / 255.0, 0.0];
+    let ghosts = if n.kind == NpcKind::SolarSelenian && n.ai[2] < -6.0 {
+        NpcGlowGhosts::UnitXAfter
+    } else {
+        plan.ghosts
+    };
+    let push_ghost = |r: &mut SpriteRenderer, off: [f32; 2]| {
+        push_centered(
+            r,
+            [pivot[0] + off[0], pivot[1] + off[1]],
+            size,
+            origin,
+            fuv,
+            ghost_tint,
+            n.rotation,
+            camera,
+            zoom,
+            screen,
+        );
+    };
+    let mut quads = 0u32;
+    if ghosts == NpcGlowGhosts::UnitXBefore {
+        for i in 0..4u32 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_2;
+            let (sx, cx) = a.sin_cos();
+            push_ghost(r, [cx * plan.ghost_base, sx * plan.ghost_base]);
+            quads += 1;
+        }
+    }
+    push_centered(r, pivot, size, origin, fuv, tint, n.rotation, camera, zoom, screen);
+    quads += 1;
+    match ghosts {
+        NpcGlowGhosts::None | NpcGlowGhosts::UnitXBefore => {}
+        NpcGlowGhosts::UnitXAfter => {
+            for i in 0..4u32 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_2;
+                let (sx, cx) = a.sin_cos();
+                push_ghost(r, [cx * 4.0, sx * 4.0]);
+                quads += 1;
+            }
+        }
+        NpcGlowGhosts::Velocity => {
+            // `rCurrentNPC.GetAlpha(npcColor).ToVector3() - 0.5` length.
+            let ga = |v: f32| ((((v * 255.0) as u8 as f32) * fade) as u8) as f32 / 255.0;
+            let len = ((ga(c[0]) - 0.5).powi(2)
+                + (ga(c[1]) - 0.5).powi(2)
+                + (ga(c[2]) - 0.5).powi(2))
+            .sqrt();
+            let radius = plan.ghost_base + len * plan.ghost_base;
+            for i in 0..4u32 {
+                let a = i as f32 * std::f32::consts::FRAC_PI_2;
+                let (sx, cx) = a.sin_cos();
+                push_ghost(
+                    r,
+                    [
+                        (n.vx * cx - n.vy * sx) * radius,
+                        (n.vx * sx + n.vy * cx) * radius,
+                    ],
+                );
+                quads += 1;
+            }
+        }
     }
     quads
 }
@@ -14026,6 +14331,22 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
+        // The generic GlowMask overlays, driven by the `npc_glow::NPC_GLOW_RECORDS`
+        // census (`Main.cs:23873-26888`; the plain body arms not drawn above).
+        quads += draw_npc_glow_overlays(
+            r,
+            n,
+            lookups,
+            c,
+            fade,
+            w,
+            h,
+            tex.w,
+            frame_h,
+            camera,
+            zoom,
+            screen,
+        );
         quads += 1;
         // No health bar here: `Main.DrawNPC` (`Main.cs:22469`) /
         // `DrawNPCDirect` never draw one. The single NPC bar is
@@ -17405,7 +17726,7 @@ mod f491_tests {
         assert_eq!(destroyer_bar_filled_width(2000, 1000), Some(36));
         assert_eq!(destroyer_bar_filled_width(0, 1000), None);
         assert_eq!(destroyer_bar_filled_width(-5, 1000), None);
-        assert_eq!(destroyer_bar_filled_width(100, 0), None);
+        assert_eq!(destroyer_bar_filled_width(100, 0), Some(36));
     }
 
     /// c2107 (a16-096) — `Main.cs:26301-26304`: the Wraith's nine trail

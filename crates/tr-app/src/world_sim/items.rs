@@ -483,6 +483,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                                 false,
                                 size,
                                 1.0,
+                                crate::bug_net::role_net_mode(&app.net),
                                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                             );
                         }
@@ -522,6 +523,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             false,
                             size,
                             1.0,
+                            crate::bug_net::role_net_mode(&app.net),
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                         if p.mana > p.mana_max {
@@ -572,6 +574,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             false,
                             size,
                             1.0,
+                            crate::bug_net::role_net_mode(&app.net),
                             app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                         if p.mana > p.mana_max {

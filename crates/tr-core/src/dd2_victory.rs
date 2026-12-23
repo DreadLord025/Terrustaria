@@ -13,11 +13,11 @@
 //! velocity/phase triplet order stays intact. The witness tests below pin
 //! that the decisions consume no stream.
 
-/// `DD2Event.WinInvasionInternal` (`:314-342`) — the victory's medal drop:
-/// tier 1 → 3, tier 2 → 15, tier 3 → 60 (`:328-340`). `DropMedals` (`:802-813`)
+/// `DD2Event.WinInvasionInternal` (`:315-343`) — the victory's medal drop:
+/// tier 1 → 3, tier 2 → 15, tier 3 → 60 (`:329-341`). `DropMedals` (`:804-815`)
 /// drops one `Item.NewItem(..., 3817, numberOfMedals)` stack per live
 /// Eternia Crystal (548); `None` here = no drop. The tier flags
-/// `DownedInvasionT1/2/3` (`:316-327`) latch at `>= tier`, not `==`.
+/// `DownedInvasionT1/2/3` (`:317-328`) latch at `>= tier`, not `==`.
 pub fn victory_medals(difficulty: i32) -> Option<i32> {
     // The three `if (OngoingDifficulty == n)` statements in source order.
     if difficulty == 1 {
@@ -131,10 +131,10 @@ pub fn is_stand_active(stand_bottom: (f32, f32), click_tile: (i32, i32)) -> bool
     (dx * dx + dy * dy).sqrt() < 36.0
 }
 
-/// `DD2Event.AttemptToSkipWaitTime` (`:1795-1801`) — the wave-break skip:
+/// `DD2Event.AttemptToSkipWaitTime` (`:1797-1803`) — the wave-break skip:
 /// `TimeLeftBetweenWaves > 60` → `SetEnemySpawningOnHold(60)`. Returns the
 /// new hold value when the skip fires, `None` when refused. The
-/// `RequestToSkipWaitTime` gate (`:1779-1793`) adds the stand check and
+/// `RequestToSkipWaitTime` gate (`:1781-1795`) adds the stand check and
 /// the `NPCDeath7` cue; single-player collapses its netMode arms to this
 /// call. The skip is refused at exactly 60 (strict `>`).
 pub fn attempt_skip_wait_time(time_left: i32) -> Option<i32> {
@@ -155,7 +155,7 @@ pub struct CrystalDropState {
     pub already_dropped: i32,
 }
 
-/// `DD2Event.ShouldDropCrystals` (`:815-912`) — the per-kill crystal
+/// `DD2Event.ShouldDropCrystals` (`:817-914`) — the per-kill crystal
 /// budget. Called from `NPC.checkDead`'s DD2 arms (`NPC.cs:79246`,
 /// `:79274`): true → `Item.NewItem(source, Center, 3822)` (one crystal).
 ///
@@ -330,7 +330,7 @@ mod tests {
 
     #[test]
     fn the_skip_clamps_the_hold_to_60_only_above_60() {
-        // `AttemptToSkipWaitTime` (`:1795-1801`): strict `> 60`.
+        // `AttemptToSkipWaitTime` (`:1797-1803`): strict `> 60`.
         assert_eq!(attempt_skip_wait_time(1800), Some(60));
         assert_eq!(attempt_skip_wait_time(61), Some(60));
         assert_eq!(attempt_skip_wait_time(60), None);
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn the_stand_radius_is_36px_from_the_bottom() {
-        // `IsStandActive` (`:1765-1777`): Bottom.Distance(target) < 36.
+        // `IsStandActive` (`:1767-1779`): Bottom.Distance(target) < 36.
         // target for tile (10, 10) = (168, 168).
         assert!(is_stand_active((168.0, 168.0), (10, 10)));
         assert!(is_stand_active((168.0 + 35.9, 168.0), (10, 10)));
@@ -365,7 +365,7 @@ mod tests {
 
     #[test]
     fn the_crystal_budget_paces_drops_by_kill_progress() {
-        // `ShouldDropCrystals` (`:815-912`), tier 1 wave 1: budget 20,
+        // `ShouldDropCrystals` (`:817-914`), tier 1 wave 1: budget 20,
         // required 60. At 30 kills the pace is 20 * 0.5 = 10 drops.
         let mut s = CrystalDropState::default();
         let mut drops = 0;
@@ -500,7 +500,7 @@ mod tests {
 
     #[test]
     fn the_won_gate_refuses_the_kill_progress_like_the_lost_gate() {
-        // `CheckProgress`'s gate (`DD2Event.cs:364`) refuses on EITHER
+        // `CheckProgress`'s gate (`DD2Event.cs:365`) refuses on EITHER
         // decided flag: once `WonThisRun` latches (the win sentinel), no
         // further kill advances the wave — the same refusal `LostThisRun`
         // gets. Victory never double-fires with loss (S1-E-12c).

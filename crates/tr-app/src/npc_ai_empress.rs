@@ -62,30 +62,30 @@
 //! order (each draw = one `InternalSample`, `UnifiedRandom.cs:62-88`):
 //! * `DoMagicEffect` (`:46393-46484`): per dust, the `NewDustPerfect`
 //!   ARGUMENTS evaluate first — `NextVector2CircularEdge` (1,
-//!   `Utils.cs:1271-1274` → `NextVector2Unit` `:1261-1264`), the scale
+//!   `Utils.cs:1298-1301` → `NextVector2Unit` `:1288-1291`), the scale
 //!   `NextFloat` (1), the colour `NextFloat` (1), the scale `NextFloat`
-//!   (1) — then `Dust.NewDust`'s own 6 (`Dust.cs:170-175`, `:190`:
+//!   (1) — then `Dust.NewDust`'s own 6 (`Dust.cs:177-182`, `:197`:
 //!   `Next(w-4)`, `Next(h-4)` with w/h clamped ≥ 5, `Next(-20,21)` ×2,
 //!   `Next(3)`, `Next(-20,21)`). Effect 5 with 0 < progress draws
-//!   `Next(86,92)` ONCE (`:45869`) even when progress ≥ 1 zeroes the
-//!   count; progress == 0 draws NOTHING (count 0, `:45862-45865` — the
-//!   `customData` dust branch `:45902-45909` is dead code).
+//!   `Next(86,92)` ONCE (`:46430`) even when progress ≥ 1 zeroes the
+//!   count; progress == 0 draws NOTHING (count 0, `:46422-46426` — the
+//!   `customData` dust branch `:46462-46481` is dead code).
 //! * case 0 trail (`:46601-46619`): per dust 6 (`NewDust`, w/h = 100)
-//!   + 2 (`NextVector2Circular`, `Utils.cs:1266-1269`) + 1 (velocity)
-//!   + 1 (fadeIn) + 6 (`CloneDust` → `NewDust`, `Dust.cs:263-269`) = 16;
+//!   + 2 (`NextVector2Circular`, `Utils.cs:1293-1296`) + 1 (velocity)
+//!   + 1 (fadeIn) + 6 (`CloneDust` → `NewDust`, `Dust.cs:270-276`) = 16;
 //! * case 13 trail (`:47453-47471`): 1 (colour) + 6 + 2 + 1 (velocity)
 //!   + 1 (scale) + 1 (fadeIn) + 6 = 18 per dust ×5;
 //! * gameplay: case 2 `NextFloatDirection` (`:46854`, +`NextFloat`
 //!   `:46857` when phase-2 expert), case 5 `NextFloat` (`:47037`),
 //!   case 7 the DISCARDED `NextFloat` (`:47119`).
 //! Dust-pool assumption (documented deviation): the pool is below the
-//! 50 % `maxDustToDraw` threshold (`Dust.cs:139-143` — the FIRST skip
+//! 50 % `maxDustToDraw` threshold (`Dust.cs:149-155` — the 0.5 skip
 //! tier) and on-screen, so `Dust.NewDust`'s skip draws and early-outs
 //! (`Dust.cs:77-101`) never fire; `ChildSafety.Disabled` is true by
-//! default (`GameContent/ChildSafety.cs:33`) so its branch
-//! (`Dust.cs:194-213`) never draws. Dust type 267 is in NONE of the
-//! extra-draw type lists (`Dust.cs:214-253`), so exactly 6 draws per
-//! `NewDust`; `CloneDust` (`Dust.cs:263-281`) forwards w/h = 0 → 6 more.
+//! default (`GameContent/ChildSafety.cs:15`) so its branch
+//! (`Dust.cs:201-220`) never draws. Dust type 267 is in NONE of the
+//! extra-draw type lists (`Dust.cs:221-259`), so exactly 6 draws per
+//! `NewDust`; `CloneDust` (`Dust.cs:265-293`) forwards w/h = 0 → 6 more.
 //!
 //! Documented deviations (also `docs/ANALYSIS.md`, S1-D-3 empress):
 //! * the dust VISUALS, sounds (`SoundID.Item160-165`), the
@@ -96,9 +96,11 @@
 //! * single-player assumed (`Main.netMode != 1`): every `NewProjectile`
 //!   fires and the `Boss_CanShootExtraAt` scans (`:47537-47557`) run
 //!   over the caller's ascending-slot player slice;
-//! * the remix scan (`:46494-46507`) takes THIS boss as the first live
-//!   636 (the single-Empress invariant — `Main.cs:17922-17924` clears
-//!   the latch when no 636 is alive);
+//! * the remix scan (`:46494-46509`) resolves the FIRST `Main.npc`
+//!   slot with `type == 636` (no active/life check) and returns false
+//!   with the latch cleared when none exists (`num < 0`); the adapter
+//!   passes that centre through `EmpressEnv::remix_scan_center`
+//!   (`Main.cs:18202-18204` clears the latch when no 636 is alive);
 //! * `Vector2.Normalize` of an exactly-zero vector yields NaN in XNA;
 //!   the port guards to zero (the Fishron precedent) — only differs on
 //!   exact overlap;
@@ -131,7 +133,7 @@ pub struct EmpressState {
     pub ai2: f32,
     /// `this.ai[3]` — the phase/enrage latch (0/1/2/3).
     pub ai3: f32,
-    /// `this.localAI[0]` — the 44-tick wing-frame clock (`:46933-46936`).
+    /// `this.localAI[0]` — the 44-tick wing-frame clock (`:47508-47511`).
     pub local_ai0: f32,
     /// `base.position` (top-left); `base.Center` derives from it.
     pub x: f32,
@@ -167,7 +169,7 @@ impl Default for EmpressState {
             y: 0.0,
             vx: 0.0,
             vy: 0.0,
-            alpha: 255, // Opacity = 0f in SetDefaults (`:17203`)
+            alpha: 255, // Opacity = 0f in SetDefaults (`:17247`)
             damage: EMPRESS_DEF_DAMAGE,
             defense: EMPRESS_DEF_DEFENSE,
             life: EMPRESS_LIFE_MAX,
@@ -181,7 +183,7 @@ impl Default for EmpressState {
 }
 
 impl EmpressState {
-    /// `base.Center` (`Entity.cs:122-132` — position + size/2).
+    /// `base.Center` (`Entity.cs:50-60` — position + size/2).
     pub fn center(&self) -> (f32, f32) {
         (self.x + EMPRESS_WIDTH / 2.0, self.y + EMPRESS_HEIGHT / 2.0)
     }
@@ -225,11 +227,11 @@ pub struct EmpressExtraPlayer {
 pub struct EmpressEnv {
     /// `this.difficulty` (latched at `SetDefaults`, `NPC.cs:18150`;
     /// `GameDifficultyLevel` Classic 1 / Expert 2 / Master 3,
-    /// `DataStructures/GameDifficultyLevel.cs:16-20`).
+    /// `DataStructures/GameDifficultyLevel.cs:7-11`).
     pub difficulty: f32,
     /// `Main.dayTime`.
     pub day_time: bool,
-    /// `Main.time` (the dusk gate reads ≥ 53400, `:46242`).
+    /// `Main.time` (the dusk gate reads ≥ 53400, `:46805`).
     pub time: f64,
     /// `Main.remixWorld` (`:46488`).
     pub remix_world: bool,
@@ -239,7 +241,7 @@ pub struct EmpressEnv {
     /// `Main.worldSurface` in TILES (the gate multiplies by 16,
     /// `:46503` — a DOUBLE compare in the C#).
     pub world_surface: f64,
-    /// `Main.getGoodWorld` (`:46079`).
+    /// `Main.getGoodWorld` (`:46641`).
     pub get_good_world: bool,
     /// The target player's centre/velocity (`GetTargetData`,
     /// `NPC.cs:6932-6943`).
@@ -247,13 +249,13 @@ pub struct EmpressEnv {
     pub target_cy: f32,
     pub target_vx: f32,
     pub target_vy: f32,
-    /// `!HasValidTarget` (`NPC.cs:6657-6671`: target out of 0..254,
+    /// `!HasValidTarget` (`NPC.cs:6688-6702`: target out of 0..254,
     /// player inactive/dead/ghost) — `NPCAimedTarget.Invalid`.
     pub target_invalid: bool,
     /// The FIRST `Main.npc` slot whose `type == 636` (no active/life check —
     /// `ShouldEmpressBeEnraged`'s scan, `:46494-46502`) and its `Center.Y`.
-    /// `None` means "no 636 in the book / caller did not scan": the gate then
-    /// falls back to this boss's centre (the documented single-Empress case).
+    /// `None` means "no 636 slot exists" (`num < 0`): the gate then clears
+    /// the latch and returns false, exactly like the C# `num >= 0` guard.
     pub remix_scan_center: Option<(f32, f32)>,
 }
 
@@ -344,7 +346,7 @@ fn normalize(a: V2) -> V2 {
         (0.0, 0.0)
     }
 }
-/// `Utils.SafeNormalize` (`Utils.cs:1837-1844`) — zero/NaN → default.
+/// `Utils.SafeNormalize` (`Utils.cs:1928-1935`) — zero/NaN → default.
 fn safe_normalize(a: V2, default: V2) -> V2 {
     if (a.0 == 0.0 && a.1 == 0.0) || a.0.is_nan() || a.1.is_nan() {
         default
@@ -352,14 +354,14 @@ fn safe_normalize(a: V2, default: V2) -> V2 {
         normalize(a)
     }
 }
-/// `Utils.RotatedBy` (`Utils.cs:1675-1684`) — cos/sin in DOUBLE of the
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`) — cos/sin in DOUBLE of the
 /// double angle, cast to f32, then the f32 component math.
 fn rotated_by(a: V2, radians: f64) -> V2 {
     let c = radians.cos() as f32;
     let s = radians.sin() as f32;
     (a.0 * c - a.1 * s, a.0 * s + a.1 * c)
 }
-/// `Utils.ToRotation` (`Utils.cs:1655-1658`) — `Atan2` in double.
+/// `Utils.ToRotation` (`Utils.cs:1721-1724`) — `Atan2` in double.
 fn to_rotation(a: V2) -> f32 {
     (a.1 as f64).atan2(a.0 as f64) as f32
 }
@@ -397,7 +399,7 @@ fn get_lerp_value(from: f32, to: f32, t: f32, clamped: bool) -> f32 {
 fn remap(from_value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
     lerp(to_min, to_max, get_lerp_value(from_min, from_max, from_value, true))
 }
-/// `Utils.ToDirectionInt` (`Utils.cs:2010-2017`) — bool → ±1 (NOT 0/1).
+/// `Utils.ToDirectionInt` (`Utils.cs:2123-2130`) — bool → ±1 (NOT 0/1).
 fn to_direction_int(b: bool) -> i32 {
     if b {
         1
@@ -443,21 +445,23 @@ fn attack_damage_for_projectiles(difficulty: f32, normal: f32, expert: f32) -> i
 /// `NPC.ShouldEmpressBeEnraged` (`NPC.cs:46486-46512`). The remix scan
 /// (`:46494-46502`) takes the FIRST 636 in `Main.npc` slot order (no
 /// active/life check — a stale corpse still decides the latch); the
-/// adapter passes that centre through [`EmpressEnv::remix_scan_center`]
-/// (the single-Empress fallback is this boss's own centre). Returns the
-/// updated sticky latch beside the answer; the non-remix arm leaves it
-/// untouched. `pub(crate)` since W4-d125: the wiring's `IsDamageDodgeable`
-/// stamp (`npc.rs::ai_120_empress`) reads the same gate at contact time.
-pub(crate) fn should_empress_be_enraged(s: &EmpressState, env: &EmpressEnv) -> (bool, bool) {
+/// adapter passes that centre through [`EmpressEnv::remix_scan_center`],
+/// and `None` means NO 636 slot exists (`num < 0`): the latch clears and
+/// the gate answers false. Returns the updated sticky latch beside the
+/// answer; the non-remix arm leaves it untouched. `pub(crate)` since
+/// W4-d125: the wiring's `IsDamageDodgeable` stamp (`npc.rs::ai_120_empress`)
+/// reads the same gate at contact time.
+pub(crate) fn should_empress_be_enraged(_s: &EmpressState, env: &EmpressEnv) -> (bool, bool) {
     if env.remix_world {
         if env.empress_rage_mode {
             return (true, true);
         }
-        // `:46503` — the DOUBLE compare `Center.Y < worldSurface * 16.0`
-        // against the first-636 slot's centre.
-        let scan_y = env
-            .remix_scan_center
-            .map_or(s.center().1, |center| center.1);
+        // `:46503-46509` — `num >= 0` (a 636 slot exists) AND the DOUBLE
+        // compare `Center.Y < worldSurface * 16.0` of the first-636 slot;
+        // no slot clears the latch and returns false.
+        let Some((_, scan_y)) = env.remix_scan_center else {
+            return (false, false);
+        };
         if (scan_y as f64) < env.world_surface * 16.0 {
             return (true, true);
         }
@@ -466,33 +470,33 @@ pub(crate) fn should_empress_be_enraged(s: &EmpressState, env: &EmpressEnv) -> (
     (env.day_time, env.empress_rage_mode)
 }
 
-/// `Dust.NewDust`'s RNG consumption (`Dust.cs:170-175`, `:190`) under
+/// `Dust.NewDust`'s RNG consumption (`Dust.cs:177-180`, `:182`, `:197`) under
 /// the documented pool assumption (no skip draws, no early-out):
 /// `Next(max(w,5)-4)`, `Next(max(h,5)-4)`, `Next(-20,21)` ×2,
 /// `Next(3)`, `Next(-20,21)` — six draws, in order. The visuals are
 /// skipped; only the stream advances.
 fn new_dust_draws(rng: &mut UnifiedRandom, width: i32, height: i32) {
-    let w = width.max(5); // `Dust.cs:155-162`
+    let w = width.max(5); // `Dust.cs:160-169`
     let h = height.max(5);
-    rng.next_max(w - 4); // :170
-    rng.next_max(h - 4); // :171
-    rng.next_range(-20, 21); // :172
-    rng.next_range(-20, 21); // :173
-    rng.next_max(3); // :175
-    rng.next_range(-20, 21); // :190
+    rng.next_max(w - 4); // :177
+    rng.next_max(h - 4); // :178
+    rng.next_range(-20, 21); // :179
+    rng.next_range(-20, 21); // :180
+    rng.next_max(3); // :182
+    rng.next_range(-20, 21); // :197
 }
 
-/// `Utils.NextVector2Unit` (`Utils.cs:1261-1264`) — one `NextFloat`;
+/// `Utils.NextVector2Unit` (`Utils.cs:1288-1291`) — one `NextFloat`;
 /// the angle is FLOAT arithmetic (`startRotation + rotationRange *
 /// NextFloat()`, default range `(float)Math.PI * 2f`), then
-/// `ToRotationVector2` (`Utils.cs:1665-1668`) cos/sin in double of the
+/// `ToRotationVector2` (`Utils.cs:1733-1736`) cos/sin in double of the
 /// widened float, cast back to f32.
 fn next_vector2_unit(rng: &mut UnifiedRandom) -> V2 {
     let angle = PI * 2.0 * rng.next_float();
     ((angle as f64).cos() as f32, (angle as f64).sin() as f32)
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`) — the unit draw
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`) — the unit draw
 /// THEN a second `NextFloat` radius scale.
 fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V2 {
     let unit = next_vector2_unit(rng);
@@ -504,38 +508,38 @@ fn next_vector2_circular(rng: &mut UnifiedRandom, half_w: f32, half_h: f32) -> V
 /// dust RNG consumption ONLY (the visuals are the documented skip).
 /// Per-dust argument order: CircularEdge (1) → scale NextFloat (1) →
 /// colour NextFloat (1) → scale NextFloat (1) → NewDust's own 6
-/// (`NewDustPerfect` forwards w/h = 0 → clamped 5, `Dust.cs:54-63`).
+/// (`NewDustPerfect` forwards w/h = 0 → clamped 5, `Dust.cs:55-64`).
 fn do_magic_effect_draws(rng: &mut UnifiedRandom, effect_type: i32, progress: f32) {
-    let mut count = 2; // num4, `:45838`
+    let mut count = 2; // num4, `:46399`
     match effect_type {
-        2 | 4 => count = 4, // `:45853`
+        2 | 4 => count = 4, // `:46414`
         5 => {
-            // `:45861-45875` — progress == 0: count 0, NO draws at all
-            // (the customData branch `:45902-45909` is dead code).
+            // `:46422-46436` — progress == 0: count 0, NO draws at all
+            // (the customData branch `:46462-46481` is dead code).
             if progress == 0.0 {
                 count = 0;
             } else {
                 count = 5;
-                rng.next_range(86, 92); // :45869 — drawn even if >= 1 zeroes the count
+                rng.next_range(86, 92); // :46430 — drawn even if >= 1 zeroes the count
             }
             if progress >= 1.0 {
-                count = 0; // :45871-45874
+                count = 0; // :46432-46435
             }
         }
         _ => {}
     }
     for _ in 0..count {
-        // `:45879` — the NewDustPerfect ARGUMENTS evaluate first:
-        next_vector2_unit(rng); // NextVector2CircularEdge, Utils.cs:1271-1274
+        // `:46440` — the NewDustPerfect ARGUMENTS evaluate first:
+        next_vector2_unit(rng); // NextVector2CircularEdge, Utils.cs:1298-1301
         rng.next_float(); // the velocity's NextFloat() * (1-num3) + num3
         rng.next_float(); // hslToRgb(Main.rand.NextFloat(), ...)
         rng.next_float(); // (NextFloat() * 2 + 2) * num2
-        new_dust_draws(rng, 0, 0); // Dust.cs:54-63 → NewDust(Position, 0, 0, ...)
+        new_dust_draws(rng, 0, 0); // Dust.cs:55-64 → NewDust(Position, 0, 0, ...)
     }
 }
 
 /// `NPC.AI_120_HallowBoss_DashTo` (`NPC.cs:47519-47535`). The first
-/// `base.DirectionTo` result is discarded (`:46946`); the aim point is
+/// `base.DirectionTo` result is discarded (`:47521`); the aim point is
 /// target + (0,-300), pulled 100 px toward the boss when > 200 away;
 /// the velocity lerps between the capped-18 aim and `vector / 6f` by
 /// the 100..600 length ramp.
@@ -600,7 +604,7 @@ pub fn empress_ai_step(
         active: true,
         empress_rage_mode: env.empress_rage_mode,
     };
-    // The five hover anchors (`:45955-45959`).
+    // The five hover anchors (`:46516-46520`).
     let anchor_left = (-150.0f32, -250.0f32); // vector
     let anchor_right = (150.0f32, -250.0f32); // vector2
     let anchor_up = (0.0f32, -350.0f32); // vector3 AND vector4
@@ -609,14 +613,14 @@ pub fn empress_ai_step(
     let num2 = 12.0f32; // desired speed
     let num3 = 40.0f32; // the hover dead-band
     let num4 = 6400.0f32; // the despawn distance
-    let num5 = 40; // the aurora damage (`:45964`)
+    let num5 = 40; // the aurora damage (`:46525`)
     let mut num6 = 50; // lance damage
     let mut num7 = 70; // wall damage
     let mut num8 = 45; // streak damage
     let mut num9 = 45; // rainbow damage
     let mut num10 = 50; // sun-dance damage
     let flag = s.is_in_phase2();
-    let mut flag2 = env.difficulty >= 2.0; // Main.expertMode, Main.cs:2700
+    let mut flag2 = env.difficulty >= 2.0; // Main.expertMode, Main.cs:2899
     let flag3 = flag && flag2;
     let (flag4, rage_mode) = should_empress_be_enraged(s, env);
     out.empress_rage_mode = rage_mode;
@@ -632,7 +636,7 @@ pub fn empress_ai_step(
     let mut num14 = 35;
     let mut num15 = 65;
     if flag {
-        // `:45984-45996`
+        // `:46545-46557`
         num6 = 60;
         num8 = 50;
         num9 = 50;
@@ -644,7 +648,7 @@ pub fn empress_ai_step(
         num14 = 40;
         num15 = 30;
     }
-    // `:45997-46001` — the difficulty Remaps.
+    // `:46558-46562` — the difficulty Remaps.
     let d = env.difficulty;
     num6 = attack_damage_for_projectiles(d, num6 as f32, num11 as f32);
     num8 = attack_damage_for_projectiles(d, num8 as f32, num12 as f32);
@@ -664,10 +668,10 @@ pub fn empress_ai_step(
     let mut flag6 = true; // the dontTakeDamage gate
     let mut num17 = 0; // the phase/expert timer shave
     if flag {
-        num17 += 15; // :46016
+        num17 += 15; // :46577
     }
     if flag2 {
-        num17 += 5; // :46020
+        num17 += 5; // :46581
     }
     let target_center = if env.target_invalid {
         s.center()
@@ -680,7 +684,7 @@ pub fn empress_ai_step(
         (env.target_vx, env.target_vy)
     };
     // `GetTargetData().Center` WITH the invalid fallback: the raw
-    // NPCAimedTarget default is (0,0) (`NPCAimedTarget.cs:21`,
+    // NPCAimedTarget default is (0,0) (`NPCAimedTarget.cs:20-24`,
     // `GetTargetData` `NPC.cs:6932-6943` returns `default` when
     // invalid; 636 is NOT in `UsesNewTargeting`, `NPCID.cs:10434`).
     // Cases 1 (despawn distance + expert side-step), 3 (the volley),
@@ -697,7 +701,7 @@ pub fn empress_ai_step(
             if s.ai1 == 0.0 {
                 s.vx = 0.0;
                 s.vy = 5.0;
-                // :46030 — the 874 Death Aurora, still, no damage.
+                // :46591 — the 874 Death Aurora, still, no damage.
                 let c = s.center();
                 out.requests.push(EmpressRequest::Projectile {
                     kind: 874,
@@ -710,7 +714,7 @@ pub fn empress_ai_step(
                     ai1: 0.0,
                 });
             }
-            // :46033-46036 — SoundID.Item161 at tick 10 (skipped).
+            // :46594-46597 — SoundID.Item161 at tick 10 (skipped).
             s.vx *= 0.95;
             s.vy *= 0.95;
             if s.ai1 > 10.0 && s.ai1 < 150.0 {
@@ -722,7 +726,7 @@ pub fn empress_ai_step(
                     next_vector2_circular(rng, EMPRESS_WIDTH * 3.0, EMPRESS_HEIGHT * 3.0);
                     rng.next_float(); // velocity *= NextFloat() * 0.8f
                     rng.next_float(); // fadeIn 0.6 + NextFloat() * 0.7 * num66
-                    new_dust_draws(rng, 0, 0); // CloneDust, Dust.cs:258-281
+                    new_dust_draws(rng, 0, 0); // CloneDust, Dust.cs:265-293
                 }
             }
             s.ai1 += 1.0;
@@ -730,7 +734,7 @@ pub fn empress_ai_step(
             flag6 = false;
             s.set_opacity((s.ai1 / 180.0).clamp(0.0, 1.0)); // :46625
             if s.ai1 >= 180.0 {
-                // `:46064-46074` — the second enrage-latch site.
+                // `:46626-46636` — the second enrage-latch site.
                 if flag4 && !s.is_genuinely_enraged() {
                     s.ai3 += 2.0;
                 }
@@ -744,15 +748,15 @@ pub fn empress_ai_step(
             // `:46638-46827` — the dash + pattern pick.
             let mut num33 = if flag { 20.0f32 } else { 45.0f32 };
             if env.get_good_world {
-                num33 /= 2.0; // :46081
+                num33 /= 2.0; // :46641-46644
             }
             let mut bail = false;
             if s.ai1 <= 10.0 {
                 if s.ai1 == 0.0 {
-                    out.requests.push(EmpressRequest::TargetClosest); // :46087
+                    out.requests.push(EmpressRequest::TargetClosest); // :46649
                 }
                 if env.target_invalid {
-                    // `:46090-46098` — the despawn hand-off.
+                    // `:46651-46660` — the despawn hand-off.
                     s.ai0 = 13.0;
                     s.ai1 = 0.0;
                     s.ai2 += 1.0;
@@ -761,7 +765,7 @@ pub fn empress_ai_step(
                     out.net_update = true;
                     bail = true;
                 } else {
-                    dash_to(s, (env.target_cx, env.target_cy)); // :46099
+                    dash_to(s, (env.target_cx, env.target_cy)); // :46662
                     out.net_update = true;
                 }
             }
@@ -1636,7 +1640,7 @@ mod tests {
         assert_eq!(EMPRESS_DEF_DEFENSE, 50);
         assert_eq!(EMPRESS_LIFE_MAX, 70000);
         let s = EmpressState::default();
-        assert_eq!(s.alpha, 255); // Opacity = 0f (`:17203`)
+        assert_eq!(s.alpha, 255); // Opacity = 0f (`:17247`)
         assert_eq!(s.opacity(), 0.0);
         assert_eq!(s.damage, 80);
         assert_eq!(s.defense, 50);
@@ -1681,6 +1685,8 @@ mod tests {
         let mut env = EmpressEnv {
             remix_world: true,
             world_surface: 100.0, // ×16 = 1600
+            // The first 636 slot's centre (single-Empress: this boss).
+            remix_scan_center: Some((0.0, 1000.0)),
             ..env_night()
         };
         assert_eq!(should_empress_be_enraged(&s, &env), (true, true)); // 1000 < 1600
@@ -1688,10 +1694,16 @@ mod tests {
         let deep = state_at_center(0.0, 5000.0);
         assert_eq!(should_empress_be_enraged(&deep, &env), (true, true)); // sticky
         env.empress_rage_mode = false;
+        env.remix_scan_center = Some((0.0, 5000.0));
         assert_eq!(should_empress_be_enraged(&deep, &env), (false, false)); // reset
         // The boundary: Center.Y == surface×16 is NOT above.
         let edge = state_at_center(0.0, 1600.0);
+        env.remix_scan_center = Some((0.0, 1600.0));
         assert_eq!(should_empress_be_enraged(&edge, &env), (false, false));
+        // `:46503` — the `num >= 0` guard: no 636 slot at all answers false
+        // even for a boss above the surface.
+        env.remix_scan_center = None;
+        assert_eq!(should_empress_be_enraged(&s, &env), (false, false));
     }
 
     #[test]
@@ -1736,6 +1748,7 @@ mod tests {
         let mut env = EmpressEnv {
             remix_world: true,
             world_surface: 100.0, // ×16 = 1600
+            remix_scan_center: Some((0.0, 1000.0)),
             ..env_night()
         };
         let mut s = state_at_center(0.0, 1000.0); // 1000 < 1600
@@ -1746,6 +1759,7 @@ mod tests {
         // Second tick: feed the latch back (this is the C# re-read) and
         // step a DEEP boss — the latch sticks.
         env.empress_rage_mode = out.empress_rage_mode;
+        env.remix_scan_center = Some((0.0, 5000.0));
         let mut deep = state_at_center(0.0, 5000.0);
         deep.life = 60000;
         let out2 = empress_ai_step(&mut deep, &env, &mut rng, &[]);

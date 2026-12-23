@@ -223,7 +223,7 @@ pub(crate) fn cloud_family_step(
     slots[i].local_ai[0] += slots[i].direction as f32;
     slots[i].rot = i as f32 * 0.4002029
         + slots[i].local_ai[0] * (std::f32::consts::PI * 2.0) / 480.0;
-    // `:32626-32637` — the per-kind drag.
+    // `:33153-33164` — the per-kind drag.
     if flag44 {
         slots[i].vel = Vec2::ZERO;
     } else if flag46 {
@@ -231,30 +231,30 @@ pub(crate) fn cloud_family_step(
     } else {
         slots[i].vel *= 0.96;
     }
-    // `:32638-32705` — the mutual repulsion scans.
+    // `:33165-33243` — the mutual repulsion scans.
     if flag45 {
         toxic_cloud_repulsion(slots, i);
     }
     if flag46 {
         spore_repulsion(slots, i);
     }
-    // `:32706-32783` — the wall probe + the bounce.
+    // `:33244-33329` — the wall probe + the bounce.
     cloud_wall_bounce(&mut slots[i], world, flag44, flag46);
-    // `:32784-32787` — only the gas continues.
+    // `:33330-33333` — only the gas continues.
     if !flag44 {
         return;
     }
     gas_trap_buff(&mut slots[i], player, npcs, from_value2);
 }
 
-/// The arm's per-kind scale/opacity half (`Projectile.cs:32600-32623`):
+/// The arm's per-kind scale/opacity half (`Projectile.cs:33127-33150`):
 /// the 1007 grows 1→6 over 95% of its life with the clamped double-remap
 /// fade; the 1128 blooms 0.25→1.1 over the first 10% then shrinks its box
 /// with the scale and floats up (`velocity.Y -= 0.01`); the toxic clouds
 /// only fade.
 fn cloud_scale_and_opacity(p: &mut Projectile, flag44: bool, flag46: bool, fv: f32) {
     if flag44 {
-        // `:32603-32608`.
+        // `:33128-33136`.
         p.scale = remap(fv, 0.0, 0.95, 1.0, 6.0);
         let c = center_of(p);
         p.w = (50.0 * p.scale) as i32 as f32;
@@ -265,7 +265,7 @@ fn cloud_scale_and_opacity(p: &mut Projectile, flag44: bool, flag46: bool, fv: f
             * 0.85;
         set_opacity(p, o);
     } else if flag46 {
-        // `:32612-32618`.
+        // `:33137-33146`.
         p.scale = remap(fv, 0.0, 0.1, 0.25, 1.1);
         let c = center_of(p);
         p.w = (30.0 * p.scale / 1.1) as i32 as f32;
@@ -275,13 +275,13 @@ fn cloud_scale_and_opacity(p: &mut Projectile, flag44: bool, flag46: bool, fv: f
         set_opacity(p, o);
         p.vel.y -= 0.01;
     } else {
-        // `:32622`.
+        // `:33149`.
         let o = remap(fv, 0.0, 0.3, 0.0, 1.0) * remap(fv, 0.3, 1.0, 1.0, 0.0) * 0.7;
         set_opacity(p, o);
     }
 }
 
-/// The 511-513 mutual repulsion (`Projectile.cs:32638-32670`): every
+/// The 511-513 mutual repulsion (`Projectile.cs:33165-33202`): every
 /// overlapping toxic cloud pair pushes apart along the centre delta —
 /// `SafeNormalize(UnitX) * 0.005`, both velocities lerped 0.6 toward the
 /// push (the C# writes each slot live, so a later pair reads the earlier
@@ -306,7 +306,7 @@ fn toxic_cloud_repulsion(slots: &mut [Projectile], i: usize) {
     }
 }
 
-/// The 1128 mutual repulsion (`Projectile.cs:32671-32705`): the same scan
+/// The 1128 mutual repulsion (`Projectile.cs:33203-33243`): the same scan
 /// with the overlap-depth push — `normalized * max(width − dist, 0) /
 /// width * 0.005`, subtracted from self / added to the other (no lerp).
 fn spore_repulsion(slots: &mut [Projectile], i: usize) {
@@ -330,7 +330,7 @@ fn spore_repulsion(slots: &mut [Projectile], i: usize) {
     }
 }
 
-/// The wall probe + bounce (`Projectile.cs:32706-32783`): the point 16 px
+/// The wall probe + bounce (`Projectile.cs:33244-33329`): the point 16 px
 /// along the normalized velocity; a solid hit (platforms non-solid) brakes
 /// the toxic clouds with the 0.5 lerp, while the 1128 walks the reflection
 /// ladder — the X-mirror first (when the flight is more horizontal), then
@@ -344,14 +344,14 @@ fn cloud_wall_bounce(p: &mut Projectile, world: &World, flag44: bool, flag46: bo
         return;
     }
     if !flag46 {
-        // `:32781` — the toxic clouds' brake.
+        // `:33327` — the toxic clouds' brake.
         p.vel = p.vel.lerp(p.vel - vector108 * 1.0, 0.5);
         return;
     }
     let speed = p.vel.length();
     let c = center_of(p);
     let mut flag47 = false;
-    // `:32713-32749` — the X-mirror ladder (the horizontal flight).
+    // `:33250-33292` — the X-mirror ladder (the horizontal flight).
     if vector108.x.abs() > vector108.y.abs() {
         let mut v110 = Vec2::new(vector108.x, -vector108.y);
         if !solid(c + v110 * 16.0) {
@@ -372,7 +372,7 @@ fn cloud_wall_bounce(p: &mut Projectile, world: &World, flag44: bool, flag46: bo
     if flag47 {
         return;
     }
-    // `:32750-32777` — the Y-mirror ladder.
+    // `:33293-33318` — the Y-mirror ladder.
     let v110 = Vec2::new(-vector108.x, vector108.y);
     vector109 = c + v110 * 16.0;
     if !solid(vector109) {
@@ -386,11 +386,11 @@ fn cloud_wall_bounce(p: &mut Projectile, world: &World, flag44: bool, flag46: bo
             return;
         }
     }
-    // `:32775` — the fallback brake.
+    // `:33321` — the fallback brake.
     p.vel = p.vel.lerp(p.vel - vector108 * 1.0, 0.5);
 }
 
-/// The 1007 gas buff (`Projectile.cs:32788-32819`): the radius opens over
+/// The 1007 gas buff (`Projectile.cs:33334-33365`): the radius opens over
 /// the first 20% of the 80-tick life to 180 px; every 15 ticks the local
 /// player and every non-immune NPC inside it take Poisoned (20) for 2940
 /// ticks. `ApplyBuffTo`'s trap + deadMansSweater halving (F4-13) halves the
@@ -404,7 +404,7 @@ fn gas_trap_buff(
     let num767 = 20;
     let num768 = 2940;
     let num769 = remap(fv, 0.0, 0.2, 0.0, 1.0).clamp(0.0, 1.0) * 180.0;
-    // `:32791-32799` — the 15-tick cadence.
+    // `:33337-33345` — the 15-tick cadence.
     if p.local_ai[1] > 0.0 {
         p.local_ai[1] -= 1.0;
     }
@@ -413,12 +413,12 @@ fn gas_trap_buff(
     }
     p.local_ai[1] = 15.0;
     let c = center_of(p);
-    // `:32800-32807` — the local player (netMode != 2 folds true).
+    // `:33346-33353` — the local player (netMode != 2 folds true).
     if let Some(pl) = player {
         if !pl.dead {
             let (pcx, pcy) = pl.center();
             if Vec2::new(pcx, pcy).distance(c) <= num769 {
-                // F4-13 — `Projectile.ApplyBuffTo` (`:12391-12398`): a TRAP
+                // F4-13 — `Projectile.ApplyBuffTo` (`:12337-12344`): a TRAP
                 // source halves the player buff time under the Dead Man's
                 // Sweater (the 1007 gas trap is a trap).
                 let time = if p.trap && pl.dead_mans_sweater {
@@ -430,7 +430,7 @@ fn gas_trap_buff(
             }
         }
     }
-    // `:32812-32819` — the NPC scan (netMode == 1 folds false).
+    // `:33358-33365` — the NPC scan (netMode == 1 folds false).
     for n in npcs.iter_mut() {
         if n.hp <= 0 || n.buffs.buff_immune[num767 as usize] {
             continue;
@@ -443,13 +443,13 @@ fn gas_trap_buff(
 }
 
 /// The 1128/1129 child drain for the aiStyle-190 spore machine
-/// (`SpawnChlorophyteSporeCloud` `:41944`/`:41967`, the sweep spawn
-/// `:42172`): the queued clouds spawn as 1128 with their lifetime seed in
-/// ai[1]; the slam spawns as 1129 with ai1 = 128 / ai2 = 96. Both ride
-/// `NewProjectile`'s centre convention (`:10876-10877` — the payload is a
-/// CENTRE, the slot takes the top-left). The 1129 row + arm are W4-d21's
-/// (module doc) — until they merge, the data seam refuses the slam and the
-/// clouds still bloom.
+/// (`SpawnChlorophyteSporeCloud` `:42565`/`:42889`, the sweep spawn
+/// `:42653`, the slam spawn `:42678`): the queued clouds spawn as 1128 with
+/// their lifetime seed in ai[1]; the slam spawns as 1129 with ai1 = 128 /
+/// ai2 = 96. Both ride `NewProjectile`'s centre convention (`:10943-10944`
+/// — the payload is a CENTRE, the slot takes the top-left). The 1129 row +
+/// arm landed with W4-d21 — the data seam is LIVE, so the slam spawns
+/// (module doc).
 pub(crate) fn drain_claymore_spores(
     pool: &mut crate::projectile::ProjectilePool,
     owner: u8,
@@ -474,7 +474,7 @@ pub(crate) fn drain_claymore_spores(
         // BATCH-D: the 1129 row + the aiStyle-209 arm landed with d21 -
         // the slam spawn is LIVE (the 26g s5 cross-branch contract
         // composed: the centre offset reads the row, `NewProjectile`
-        // `:10876-10877`).
+        // `:10943-10944`).
         if let Some(row) = proj_data(1129) {
             if let Some(slot) = pool.spawn_with_data_ai_owned(
                 1129,
@@ -567,43 +567,43 @@ mod tests {
     fn w4_d19_the_cloud_rows_are_verbatim() {
         for (k, w, h) in [(511u16, 35.0, 35.0), (512, 44.0, 41.0), (513, 33.0, 30.0)] {
             let d = proj_data(k).unwrap();
-            assert_eq!(d.ai_style, 92, "kind {k} (`:5809`/`:5821`/`:5833`)");
+            assert_eq!(d.ai_style, 92, "kind {k} (`:5846`/`:5858`/`:5870`)");
             assert_eq!((d.w, d.h), (w, h), "kind {k}");
             assert_eq!(d.penetrate, -1);
             assert_eq!(d.alpha, 255);
             assert_eq!(d.scale, 1.1);
-            assert!(d.magic, "kind {k} (`:5813`)");
-            // `UseGroupStaticImmunity(511)` (`:10676-10681`).
+            assert!(d.magic, "kind {k} (`:5850`/`:5862`/`:5874`)");
+            // `UseGroupStaticImmunity(511)` (`:10732-10737`).
             assert!(d.uses_id_static_immunity);
             assert_eq!(d.id_static_hit_cooldown, 10);
             assert_eq!(d.immunity_identity, 511);
         }
         let gas = proj_data(1007).unwrap();
-        assert_eq!(gas.ai_style, 92, "`:9562`");
+        assert_eq!(gas.ai_style, 92, "`:9616`");
         assert_eq!((gas.w, gas.h), (55.0, 55.0), "50 × 1.1 (`:10727`)");
-        assert!(gas.trap, "`:9567`");
+        assert!(gas.trap, "`:9621`");
         assert_eq!(gas.scale, 1.1);
         assert_eq!(gas.penetrate, -1);
         let spore = proj_data(1128).unwrap();
-        assert_eq!(spore.ai_style, 92, "`:10570`");
+        assert_eq!(spore.ai_style, 92, "`:10626`");
         assert_eq!((spore.w, spore.h), (33.0, 33.0), "30 × 1.1 (`:10727`)");
-        assert!(!spore.tile_collide, "`:10567`");
-        assert!(spore.melee, "`:10572`");
+        assert!(!spore.tile_collide, "`:10623`");
+        assert!(spore.melee, "`:10628`");
         assert_eq!(spore.scale, 1.1);
         assert_eq!(spore.penetrate, -1);
         assert!(spore.uses_id_static_immunity);
-        assert_eq!(spore.id_static_hit_cooldown, 30, "`:10577`");
-        // The 1128 sheet slices 5 frames (`Main.cs:8726`).
+        assert_eq!(spore.id_static_hit_cooldown, 30, "`:10633`");
+        // The 1128 sheet slices 5 frames (`Main.cs:9012`).
         assert_eq!(proj_frames(1128), 5);
         // The 1129 row is W4-d21's claim: absent on this branch, aiStyle
         // 209 once it merges (the drain's documented contract — the
         // witness holds in BOTH states).
         if let Some(slam) = proj_data(1129) {
-            assert_eq!(slam.ai_style, 209, "d21's row (`:10584`)");
+            assert_eq!(slam.ai_style, 209, "d21's row (`:10640`)");
         }
     }
 
-    /// The 1128 first tick (`:32563-32566`, `:32580`, `:32612-32618`): ONE
+    /// The 1128 first tick (`:33090-33093`, `:33107`, `:33137-33146`): ONE
     /// `Next(5)` frame roll, the age, the bloom scale and the float-up.
     #[test]
     fn w4_d19_the_spore_first_tick_rolls_the_frame_and_blooms() {
@@ -613,7 +613,7 @@ mod tests {
         let mut rng = census();
         let mut npcs: Vec<Npc> = Vec::new();
         cloud_family_step(&mut slots, 0, &w, None, &mut npcs, &mut rng);
-        assert_eq!(rng.ranges, vec![(0, 5)], "the ONLY draw (`:32565`)");
+        assert_eq!(rng.ranges, vec![(0, 5)], "the ONLY draw (`:33092`)");
         assert_eq!(rng.floats, 0);
         assert_eq!(slots[0].frame, 0, "CensusRng returns min");
         assert_eq!(slots[0].ai[0], 1.0);
@@ -632,7 +632,7 @@ mod tests {
         // The box shrinks with the scale: (int)(30·scale/1.1).
         assert_eq!(slots[0].w, (30.0 * expected / 1.1) as i32 as f32);
         assert_eq!(slots[0].h, slots[0].w);
-        // velocity.Y -= 0.01 then ×0.97 (`:32618`/`:32632`).
+        // velocity.Y -= 0.01 then ×0.97 (`:33145`/`:33159`).
         assert!((slots[0].vel.y - (-0.01 * 0.97)).abs() < 1e-6);
         assert!((slots[0].vel.x - 2.0 * 0.97).abs() < 1e-6);
         // The second tick draws NOTHING (ai[0] != 0).
@@ -640,13 +640,13 @@ mod tests {
         assert_eq!(rng.ranges.len(), 1, "no second frame roll");
     }
 
-    /// The lifetime caps (`:32585-32599`): the 1128's ai[1] seed (90 from
+    /// The lifetime caps (`:33112-33126`): the 1128's ai[1] seed (90 from
     /// the sweep), 220 when the bloom passed none, 260 for the toxic
     /// clouds, 80 for the gas; the kill pins ai[0] AT the cap. ANY cloud
-    /// with ai[1] >= 1 ages triple (`:32581-32584`) — the sweep seed
+    /// with ai[1] >= 1 ages triple (`:33108-33111`) — the sweep seed
     /// doubles as the hit-acceleration flag (the C# verbatim: the sweep
     /// clouds age 3/tick AND `Damage_CanDealDamage` refuses them,
-    /// `:12448`; only the bloom clouds with ai1 = 0 deal damage).
+    /// `:12394`; only the bloom clouds with ai1 = 0 deal damage).
     #[test]
     fn w4_d19_the_cloud_lifetime_caps_pin_the_age() {
         let w = world();
@@ -662,7 +662,7 @@ mod tests {
         assert!(slots[0].active, "tick 30 is AT the cap, not past it");
         assert_eq!(slots[0].ai[0], 90.0);
         cloud_family_step(&mut slots, 0, &w, None, &mut npcs, &mut rng);
-        assert!(!slots[0].active, "the > cap kill (`:32594-32596`)");
+        assert!(!slots[0].active, "the > cap kill (`:33121-33123`)");
         assert_eq!(slots[0].ai[0], 90.0, "the age pins at the cap");
         // The bloom cloud (ai1 = 0) ages 1/tick and lives 220.
         let mut slots = slots_with(proj(1128));
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(slots[0].ai[0], 260.0);
     }
 
-    /// The 1128 repulsion (`:32671-32705`): two overlapping spores push
+    /// The 1128 repulsion (`:33203-33243`): two overlapping spores push
     /// apart along the centre delta with the overlap-depth factor; the
     /// zero-delta tie-break leans on the index order. Both start mid-life
     /// (ai[0] = 22 → the scale ramp is done, the box is the full 30).
@@ -726,7 +726,7 @@ mod tests {
         cloud_family_step(&mut slots, 0, &w, None, &mut npcs, &mut rng);
         let n = Vec2::new(1.0, -1.0).normalize();
         // The tie-break delta (1,−1) has length √2 (the C# reads
-        // `vector106.Length()` AFTER the override, `:32699`) → factor
+        // `vector106.Length()` AFTER the override, `:33236`) → factor
         // (w−√2)/w; the −0.01 float-up and the ×0.97 drag ran first.
         let width = slots[0].w;
         let factor = (width - 2.0f32.sqrt()) / width;
@@ -734,7 +734,7 @@ mod tests {
         assert!((slots[0].vel - expected).length() < 1e-6);
     }
 
-    /// The wall bounce (`:32706-32783`): a solid probe ahead mirrors the
+    /// The wall bounce (`:33244-33329`): a solid probe ahead mirrors the
     /// 1128's vertical component (the horizontal flight); the toxic cloud
     /// takes the 0.5 lerp brake instead.
     #[test]
@@ -752,8 +752,8 @@ mod tests {
         let mut npcs: Vec<Npc> = Vec::new();
         cloud_family_step(&mut slots, 0, &w, None, &mut npcs, &mut rng);
         // |dir.X| > |dir.Y| → the X-mirror (x, −y) at the pre-bounce
-        // speed (the −0.01 float ran BEFORE the ×0.97 drag, `:32618`
-        // then `:32632`).
+        // speed (the −0.01 float ran BEFORE the ×0.97 drag, `:33145`
+        // then `:33159`).
         let v = Vec2::new(4.0 * 0.97, (1.0 - 0.01) * 0.97);
         let speed = v.length();
         let dir = v.normalize();
@@ -771,12 +771,12 @@ mod tests {
         assert!((slots[0].vel - expected).length() < 1e-4, "the 0.5 brake");
     }
 
-    /// The 1007 gas (`:32788-32819`): the 15-tick cadence, the radius
+    /// The 1007 gas (`:33334-33365`): the 15-tick cadence, the radius
     /// ramp, the player + NPC Poisoned (20, 2940), the immunity gate.
     /// The first tick ALSO queues the broadcast's Item16 cue at the
     /// PRE-growth centre (the W4-d10 keep-one fold —
-    /// `ParticleOrchestrator.cs:2913`, `PositionInWorld = base.Center`
-    /// captured at `:32576` BEFORE the `:32605` resize) and spends
+    /// `ParticleOrchestrator.cs:2926`, `PositionInWorld = base.Center`
+    /// captured at `:33103` BEFORE the `:33132` resize) and spends
     /// `Spawn_GasTrap`'s 110 Main.rand draws (`ParticleOrchestrator.cs:
     /// 2924-2968`: 12 x 5 + 10 x 5; the GasParticle bodies stay the skip).
     #[test]
@@ -804,7 +804,7 @@ mod tests {
             Some((2, 16, c0.0, c0.1, 0.0, 1.0)),
             "the broadcast cue at the pre-growth centre"
         );
-        assert!(slots[0].scale > 1.0, "the 1→6 growth ramp (`:32603`)");
+        assert!(slots[0].scale > 1.0, "the 1→6 growth ramp (`:33130`)");
         assert_eq!(slots[0].local_ai[1], 15.0, "the cadence re-arms");
         assert!(pl.buffs.find_buff_index(20).is_some(), "the player poisoned");
         assert!(npcs[0].buffs.find_buff_index(20).is_some(), "the NPC poisoned");
@@ -826,17 +826,17 @@ mod tests {
         // observe the counter (the buff refresh is idempotent).
         cloud_family_step(&mut slots, 0, &w, Some(&mut pl), &mut npcs, &mut rng);
         assert_eq!(slots[0].local_ai[1], 14.0);
-        // The gas velocity is pinned zero every tick (`:32628`).
+        // The gas velocity is pinned zero every tick (`:33155`).
         assert_eq!(slots[0].vel, Vec2::ZERO);
         // The cue is ONE-shot: the `localAI[0] == 0` gate re-reads the
         // spin accumulator, which the first tick already advanced by
-        // `direction` (`:32624`) — tick 2 never re-broadcasts.
+        // `direction` (`:33151`) — tick 2 never re-broadcasts.
         slots[0].wants_sound = None;
         cloud_family_step(&mut slots, 0, &w, Some(&mut pl), &mut npcs, &mut rng);
         assert_eq!(slots[0].wants_sound, None, "no second broadcast");
     }
 
-    /// F4-13 — `Projectile.ApplyBuffTo` (`:12391-12398`): the 1007 gas trap
+    /// F4-13 — `Projectile.ApplyBuffTo` (`:12337-12344`): the 1007 gas trap
     /// is a TRAP source, so the Dead Man's Sweater halves the local player's
     /// Poisoned time (2940 → 1470). The NPC arm is unaffected (the sweater is
     /// the player's field).
@@ -857,7 +857,7 @@ mod tests {
     }
 
     /// The toxic cloud's opacity ramp + the whoAmI rotation seed
-    /// (`:32622`, `:32624-32625`) — the d10 keep-one fold's numeric pins.
+    /// (`:33149`, `:33151-33152`) — the d10 keep-one fold's numeric pins.
     /// Tick 1 at index 2: fv = 1/260, opacity = Remap(fv,0,.3,0,1) ·
     /// Remap(fv,.3,1,1,0) · 0.7 ≈ 0.008941 → alpha = (int)((1−o)·255) =
     /// 252; rot = 2·0.4002029 + direction·2π/480. ZERO draws.
@@ -877,13 +877,13 @@ mod tests {
             2.0 * 0.4002029 + 1.0 * (std::f32::consts::PI * 2.0) / 480.0;
         assert!((slots[2].rot - expected_rot).abs() < 1e-5, "whoAmI seed");
         assert!(rng.ranges.is_empty() && rng.floats == 0, "ZERO draws");
-        // The hit counter triples the age (`:32581-32584`): 1 → 4.
+        // The hit counter triples the age (`:33108-33111`): 1 → 4.
         slots[2].ai[1] = 1.0;
         cloud_family_step(&mut slots, 2, &w, None, &mut npcs, &mut rng);
         assert_eq!(slots[2].ai[0], 4.0);
     }
 
-    /// The TOXIC pair separation (`:32638-32670`) — the d10 keep-one
+    /// The TOXIC pair separation (`:33165-33202`) — the d10 keep-one
     /// fold: the 0.005 UnitX push lerped 0.6 on BOTH slots, the
     /// zero-delta index tie-break. (The 1128 scan is pinned above.)
     #[test]
@@ -902,7 +902,7 @@ mod tests {
         // Exact overlap: j > i → the (+1,−1) tie-break delta; SELF lerps
         // toward velocity − push, so it moves (−1,+1). (d10's witness
         // asserted the opposite sign — a written-not-run defect, the
-        // C# `:32667` subtraction re-derived; research/26g §1.7.)
+        // C# `:33199` subtraction re-derived; research/26g §1.7.)
         slots[1].pos = slots[0].pos;
         slots[0].vel = Vec2::ZERO;
         slots[1].vel = Vec2::ZERO;
@@ -913,9 +913,9 @@ mod tests {
         assert!(slots[1].vel.x > 0.0 && slots[1].vel.y < 0.0, "sibling takes +push");
     }
 
-    /// The drain (`:41944`/`:41967`/`:42172`): the clouds spawn as 1128
-    /// CENTRED with their ai[1] seed; the slam no-ops until d21's 1129 row
-    /// merges (the documented contract).
+    /// The drain (`SpawnChlorophyteSporeCloud` `:42565`/`:42889`, the sweep
+    /// `:42653`): the clouds spawn as 1128 CENTRED with their ai[1] seed;
+    /// the slam spawns as 1129 (`:42678`) now that d21's row + arm are live.
     #[test]
     fn w4_d19_the_spore_drain_centres_the_clouds_and_parks_the_slam() {
         let mut pool = ProjectilePool::new();
@@ -929,23 +929,22 @@ mod tests {
             .iter()
             .find(|p| p.active && p.kind == 1128)
             .expect("the cloud spawned");
-        // NewProjectile centres the box (`:10876-10877`): the 33×33
+        // NewProjectile centres the box (`:10943-10944`): the 33×33
         // post-scale row (`:10727`) → −16.5.
         assert_eq!(cloud.pos, Vec2::new(1608.0 - 16.5, 832.0 - 16.5));
         assert_eq!(cloud.vel, Vec2::new(1.5, -2.0));
         assert_eq!(cloud.damage, 75);
         assert_eq!(cloud.ai[1], 90.0, "the lifetime seed rides ai[1]");
         assert_eq!(cloud.owner, 0);
-        // The 1129 slam: absent until d21's row merges; once it does, it
-        // spawns CENTRED with ai1 = 128 / ai2 = 96 (the witness holds in
-        // BOTH states — the cross-branch contract).
+        // The 1129 slam: spawned CENTRED with ai1 = 128 / ai2 = 96 once
+        // d21's row is present (the arm is live — BATCH-D).
         let slam = pool.slots().iter().find(|p| p.active && p.kind == 1129);
         match proj_data(1129) {
             None => assert!(slam.is_none(), "the slam waits for d21's row"),
             Some(row) => {
                 let slam = slam.expect("the slam spawned with d21's row");
                 assert_eq!(slam.pos, Vec2::new(1700.0 - row.w * 0.5, 700.0 - row.h * 0.5));
-                assert_eq!(slam.damage, 100, "the full damage (`:41967`)");
+                assert_eq!(slam.damage, 100, "the full damage (`:42678`)");
                 assert_eq!(slam.ai[1], 128.0);
                 assert_eq!(slam.ai[2], 96.0);
             }

@@ -807,7 +807,7 @@ fn ui_zoom_scaled(v: Vec2, ui_scale: f32) -> Vec2 {
 /// padding and the `4..maxTiles-4` world clamps. `use_offscreen_range` is
 /// `!Main.drawToScreen` (`:7928`; `offScreenRange = 192` at `Main.cs:59802`)
 /// (`c0130`).
-fn screen_draw_area_tiles(
+pub(super) fn screen_draw_area_tiles(
     camera_center: Vec2,
     screen: Vec2,
     world_zoom: f32,
@@ -1535,7 +1535,6 @@ impl App {
                     tree_wind_counter,
                     grass_wind_counter,
                     sunflower_wind_counter,
-                    sunflower_wind_step,
                     vine_wind_counter,
                     items,
                     swing,
@@ -3082,124 +3081,13 @@ impl App {
                     if let Some(f) = crate::env::wind_force() {
                         wind.speed_current = f.clamp(-1.24, 1.24);
                     }
-                    // `TileDrawing.Update`'s counter block (`TileDrawing.cs:374-375`):
-                    // `_treeWindCounter` / `_grassWindCounter` / the sunflower and
-                    // vine counters ALL advance in the same 60 Hz `TilesRenderer.
-                    // Update()` (`Main.cs:18092`), so they ride the one accumulator —
-                    // never the redraw cadence (a20-s35-1: the tree/grass pair used
-                    // to step per rendered frame, 2-2.4x fast at 120/144 Hz). The
-                    // flower's cadence stays tick-quantised at any refresh rate.
-                    // `TilesRenderer.Update()` (`TileDrawing.cs:371-391`: the four
-                    // sway counters, `EnsureWindGridSize`, `_windGrid.Update` and
-                    // `ScanPlayers`) runs only inside `DoUpdateInWorld`, under
-                    // `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()`
-                    // (`Main.cs:17553`), past the capture / focus-pause / gameMenu /
-                    // `CanPauseGame` early returns. In the port
-                    // `stepper.drawn_this_update` is still false only on a frame
-                    // whose world step ran (`world_step_head` resets it and
-                    // `frame()` re-arms it after the draw): the counter and
-                    // WindGrid ticks sit under `!self.stepper.drawn_this_update`
-                    // (`c1591`-`c1595`).
-                    if !self.stepper.drawn_this_update {
-                        sunflower_wind_step.tick(dt, |_| {
-                            tr_core::wind::advance_tree_counter(
-                                tree_wind_counter,
-                                wind.speed_current,
-                            );
-                            tr_core::wind::advance_counter(
-                                grass_wind_counter,
-                                wind.speed_current,
-                            );
-                            tr_core::wind::advance_sunflower_counter(
-                                sunflower_wind_counter,
-                                wind.speed_current,
-                            );
-                            // `_vineWindCounter` advances in the same
-                            // `TileDrawing.Update` (`TileDrawing.cs:375`), so it
-                            // rides the same 60 Hz step (S1-G-1).
-                            tr_core::wind::advance_vine_counter(
-                                vine_wind_counter,
-                                wind.speed_current,
-                            );
-                        });
-                    }
-
-                    // `TileDrawing.Update`'s WindGrid chain (`TileDrawing.cs:377-378`,
-                    // S1-G-8): the grid covers the screen's DRAW AREA
-                    // (`EnsureWindGridSize`, `:7926-7930` → `GetScreenDrawArea`,
-                    // `:6672-6680`) and ticks every update; then the moving player
-                    // stamps the tiles their hitbox overlaps (`WindGrid.ScanPlayers`,
-                    // `WindGrid.cs:73-101` — netMode 0: the local slot; netMode 1:
-                    // all 255 slots = local + remote peers; netMode 2: none). The
-                    // push family's draw-pass consumers
-                    // are the S1-G-1 tile passes (the grass/vine sway reads the grid).
-                    // Same world-step gate as the counter block above.
-                    if !self.stepper.drawn_this_update {
-                        // `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`) ->
-                        // `GetScreenDrawArea(!Main.drawToScreen, ...)`
-                        // (`:6672-6696`): scaled position/size from
-                        // `Main.Camera`, the `-1/+2/+5` padding and the
-                        // `4..maxTiles-4` world clamps (`c0130`).
-                        // `Main.drawToScreen = Lighting.UpdateEveryFrame`
-                        // (`Main.cs:63436-63443`, `Lighting.cs:77-87`):
-                        // `!RenderTargetsRequired && !NotRetro` — `!NotRetro`
-                        // is Retro/Trippy only (`Lighting.cs:63-73`) and
-                        // `!RenderTargetsRequired` is both zooms at 1
-                        // (`Main.cs:2784-2793`).
-                        let draw_to_screen = matches!(
-                            *light_mode,
-                            tr_core::lighting::LightMode::Retro
-                                | tr_core::lighting::LightMode::Trippy
-                        ) && *zoom <= 1.0 && world_zoom <= 1.0;
-                        let (vx0, vx1, vy0, vy1) = screen_draw_area_tiles(
-                            *camera,
-                            screen,
-                            world_zoom,
-                            !draw_to_screen,
-                            world.width,
-                            world.height,
-                        );
-                        wind.wind_grid.set_size(vx1 - vx0, vy1 - vy0);
-                        wind.wind_grid.update();
-                        if wind.sway_enabled {
-                            // `WindGrid.ScanPlayers` (`WindGrid.cs:73-86`): netMode 0
-                            // scans the local slot only, netMode 1 (client) scans
-                            // all 255 slots — the local player plus every remote
-                            // peer snapshot — and netMode 2 (server) scans none.
-                            let client = matches!(self.net, crate::app::NetRole::Client(_));
-                            if !matches!(self.net, crate::app::NetRole::Host(_)) {
-                                // `WindGrid.cs:91`: the `!player.active || player.dead`
-                                // head gates — a dead player's corpse drift must not
-                                // stamp gusts (W4-g68 final-phase census fix; the
-                                // active half is the `Some(p)` itself).
-                                if let Some(p) = player.as_ref().filter(|p| !p.dead) {
-                                    wind.scan_player(
-                                        world,
-                                        (p.x, p.y),
-                                        (p.x + crate::player::WIDTH, p.y + p.height),
-                                        (p.vx, p.vy),
-                                        (camera.x, camera.y),
-                                        (screen.x, screen.y),
-                                    );
-                                }
-                                if client {
-                                    for rp in remote_players.values().filter(|rp| !rp.dead) {
-                                        wind.scan_player(
-                                            world,
-                                            (rp.x, rp.y),
-                                            (
-                                                rp.x + crate::player::WIDTH,
-                                                rp.y + crate::player::HEIGHT,
-                                            ),
-                                            (rp.vx, rp.vy),
-                                            (camera.x, camera.y),
-                                            (screen.x, screen.y),
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    // c1899: `TilesRenderer.Update()` (`TileDrawing.cs:371-391`:
+                    // the four sway counters, `EnsureWindGridSize`,
+                    // `_windGrid.Update` and `ScanPlayers`) and
+                    // `WallsRenderer.Update()` moved to the step-gated world tail
+                    // (`world.rs::tiles_renderer_phase`, `Main.cs:18092-18093`,
+                    // under the `:17553` gate), so they no longer ride the draw
+                    // cadence.
 
                     // `LiquidRenderer.Update` (`LiquidRenderer.cs:826-843`,
                     // called once per client update at `Main.cs:17043`): the
@@ -5353,6 +5241,9 @@ impl App {
                             overlay_cam,
                             overlay_zoom,
                             screen,
+                            // `Main.cs:64096`: the local player's `gravDir == -1f`
+                            // mirrors the combat-text Y.
+                            player.as_ref().map_or(1.0, |p| p.grav_dir),
                         );
                     }
                     // `Main.cs:62397-62402` — `PopupText.DrawItemTextPopups`
@@ -5510,6 +5401,8 @@ impl App {
                             player_center,
                             &*world,
                             destroyer_hb,
+                            // `Main.cs:22342`: local player's `gravDir == -1f`.
+                            player.as_ref().is_some_and(|p| p.grav_dir == -1.0),
                         );
                         // `Main.cs:47342-47358`: the layer-14 remote-player
                         // health bars (`c0138`).
@@ -7075,6 +6968,7 @@ impl App {
                                         misc_counter: p.misc_counter,
                                         disco: self.disco,
                                         global_time: anim_time % 3600.0,
+                                        item_anim_ticks: crate::ui::slot::item_animation_tick(),
                                         // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
                                         // (`Main.cs:20203-20211`, K8-4).
                                         thick_mouse: ui::cursor::is_thick_mouse(
@@ -7477,6 +7371,7 @@ impl App {
                                     .map_or(0, |p| p.misc_counter),
                                 disco: self.disco,
                                 global_time: anim_time % 3600.0,
+                                item_anim_ticks: crate::ui::slot::item_animation_tick(),
                                 // `Main.ThickMouse` + `!Main.mouseItem.IsAir`
                                 // (`Main.cs:20203-20211`, K8-4).
                                 thick_mouse: ui::cursor::is_thick_mouse(settings.mouse_border_color),
@@ -8073,21 +7968,25 @@ impl App {
                     }
                     // K10-7 / c0155: vanilla draws the cursor after the fancy
                     // state inside `IngameFancyUI.Draw` (`IngameFancyUI.cs:224-227`,
-                    // `Main.DrawCursor(Main.DrawThickCursor())`), then the layer
-                    // walk stops at layer 12 (`Main.cs:47386-47389`), and the
-                    // post-loop `DrawPendingMouseText` (`Main.cs:46103`) runs
-                    // `MouseTextInner` plus a SECOND `DrawInterface_36_Cursor`
-                    // when `_mouseTextCache.isValid && !mapFullscreen`
-                    // (`Main.cs:46190-46196`).
-                    // Deliberate deviation: the port calls `ui::draw_hud` with
-                    // `suppress_cursor = true` for `fancy_ui_open`, so both its
-                    // layer-36 cursor and its pending-tail cursor are skipped
-                    // (`ui/mod.rs`); this tail emits the single
-                    // `IngameFancyUI.cs:227` pass over the HUD/mouse text. A
-                    // second pass would need the `_mouseTextCache.isValid` flag
-                    // out of `draw_hud` and would only re-composite the same
-                    // cursor sprite over itself. In normal play the layer-36
-                    // cursor stays under the carried item (K10-2).
+                    // `DrawMouseOver` then `DrawCursor(DrawThickCursor())`),
+                    // then the layer walk stops at layer 12
+                    // (`Main.cs:47386-47389`), and the post-loop
+                    // `DrawPendingMouseText` (`Main.cs:46103` → `:46185-46198`)
+                    // paints the cached mouse text and re-runs
+                    // `DrawInterface_36_Cursor` — but only inside
+                    // `if (_mouseTextCache.isValid)` and `if (!mapFullscreen)`
+                    // (`Main.cs:46190-46196`). The cache is filled by
+                    // `DrawMouseOver` (`IngameFancyUI.cs:224` → `Main.cs:44004-44125`,
+                    // the dropped-item / NPC hovers through `MouseTextHackZoom`),
+                    // NOT by the overlays' inline hover text (the achievements
+                    // category tooltip draws directly via `DrawBorderStringFourWay`,
+                    // `UIAchievementsMenu.cs:132`). So the tail computes that
+                    // hover text first, emits the `IngameFancyUI.cs:227` cursor
+                    // pass, then emits the pending text and the SECOND cursor
+                    // pass only when the hover text is valid — the exact C#
+                    // order (`!mapFullscreen` is the enclosing `!fullscreen_map`
+                    // branch). In normal play the layer-36 cursor stays under
+                    // the carried item (K10-2).
                     if fancy_ui_open
                         && menu.is_none()
                         && front.is_none()
@@ -8104,6 +8003,16 @@ impl App {
                         // The HUD branch is skipped for these overlays, so the
                         // bars repaint here (the same `ui::resources::draw`
                         // the bestiary tail and layer 25 use).
+                        let fancy_pulse = ui::UiPulse {
+                            text: self.mouse_text_color as f32 / 255.0,
+                            cursor_scale: self.cursor.scale(),
+                            thick_mouse: ui::cursor::is_thick_mouse(
+                                settings.mouse_border_color,
+                            ),
+                            holding_item: !self.mouse_item.is_air(),
+                            disco: self.disco,
+                            ..ui::UiPulse::default()
+                        };
                         ui::resources::draw(
                             renderer,
                             lookups,
@@ -8111,51 +8020,122 @@ impl App {
                             player.as_ref(),
                             *camera,
                             *zoom / ui_scale.max(1e-6),
-                            ui::UiPulse {
-                                text: self.mouse_text_color as f32 / 255.0,
-                                cursor_scale: self.cursor.scale(),
-                                thick_mouse: ui::cursor::is_thick_mouse(
-                                    settings.mouse_border_color,
-                                ),
-                                holding_item: !self.mouse_item.is_air(),
-                                ..ui::UiPulse::default()
-                            },
+                            fancy_pulse,
                             self.inventory_open,
                             self.ingame_options.open,
                             true,
                         );
-                        if !ui::cursor::draw_override(
-                            renderer,
-                            lookups,
-                            &self.cursor,
-                            ui_mouse,
-                            self.cursor_override,
-                        ) {
-                            // K10-29: `Main.LocalPlayer.hasRainbowCursor` (item
-                            // 5075 equipped) recolours the cursor with
-                            // `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)`.
-                            // `UpdateVisibleAccessories` (`Player.cs:37092-37144`):
-                            // slots 3..9 need `!hideVisibleAccessory[i]` + the
-                            // unlock/usable gate, slots 13..19 always, each
-                            // through `GetEffectiveArmor`; misc_equips never
-                            // counts. c1761-c1764: the shared helper models it.
-                            let rainbow_cursor = ui::has_rainbow_cursor(
-                                player.as_ref(),
-                                &self.equip,
-                                &hide_visible_accessory,
+                        // `IngameFancyUI.MouseOver` (`IngameFancyUI.cs:232-238`):
+                        // `Main.inFancyUI && Main.InGameUI.IsElementUnderMouse()`
+                        // raises `Main.mouseText`, which shuts `DrawMouseOver`'s
+                        // world-hover pass (`Main.cs:44019`/`:44094`). The
+                        // overlay panel is the `IsElementUnderMouse` stand-in
+                        // (the bestiary arm's `panel_rect` convention).
+                        let over_overlay = if self.achievements_open {
+                            ui::in_rect(ui_mouse, ui::achievements::panel_rect(ui_screen, false))
+                        } else if self.debug_commands_open {
+                            ui::in_rect(
+                                ui_mouse,
+                                ui::debug_commands::panel_rect(
+                                    &ui::debug_commands::container_rect(ui_screen),
+                                ),
+                            )
+                        } else if self.debug_loadouts_open {
+                            ui::in_rect(
+                                ui_mouse,
+                                ui::debug_loadouts::panel_rect(
+                                    &ui::debug_loadouts::container_rect(ui_screen),
+                                ),
+                            )
+                        } else {
+                            false
+                        };
+                        // `Main.DrawMouseOver` (`Main.cs:44004-44125`): the
+                        // dropped-item walk then `HoverOverNPCs`; both call
+                        // `MouseTextHackZoom` (`_mouseTextCache.isValid = true`)
+                        // and the text only paints later in
+                        // `DrawPendingMouseText`.
+                        let mut fancy_mouse_text: Option<(String, [f32; 4])> = None;
+                        if !over_overlay && !player.as_ref().is_some_and(|p| p.ghost) {
+                            let mouse_world = ui::world_hover::mouse_world_point(
+                                ui_mouse,
+                                *camera,
+                                *zoom / ui_scale.max(1e-6),
+                                ui_screen,
                             );
-                            // `IngameFancyUI.cs:227` / `Main.cs:63843` draw the
-                            // non-smart `DrawCursor(DrawThickCursor())`, so the
-                            // fancy-UI tail keeps the plain Cursor_0 arm.
-                            ui::cursor::draw_thick_cursor(
+                            if let Some(drop) =
+                                ui::world_hover::hovered_drop(&items[..], lookups, mouse_world)
+                            {
+                                fancy_mouse_text = Some(
+                                    ui::world_hover::drop_hover_text_with_world(
+                                        drop,
+                                        &ui::tooltip_lines2::TooltipWorld::STOCK,
+                                    ),
+                                );
+                            } else if let Some(i) = ui::world_hover::hovered_npc_with_lookups(
+                                &npcs[..],
+                                mouse_world,
+                                lookups,
+                            ) {
+                                fancy_mouse_text =
+                                    Some((ui::world_hover::npc_hover_text(&npcs[..], i), [1.0; 4]));
+                            }
+                        }
+                        // K10-29: `Main.LocalPlayer.hasRainbowCursor` (item
+                        // 5075 equipped) recolours the cursor with
+                        // `hslToRgb(GlobalTimeWrappedHourly*0.25 % 1, 1, 0.5)`.
+                        // `UpdateVisibleAccessories` (`Player.cs:37092-37144`):
+                        // slots 3..9 need `!hideVisibleAccessory[i]` + the
+                        // unlock/usable gate, slots 13..19 always, each
+                        // through `GetEffectiveArmor`; misc_equips never
+                        // counts. c1761-c1764: the shared helper models it.
+                        let rainbow_cursor = ui::has_rainbow_cursor(
+                            player.as_ref(),
+                            &self.equip,
+                            &hide_visible_accessory,
+                        );
+                        // `IngameFancyUI.cs:227` → `DrawCursor(DrawThickCursor())`
+                        // (`Main.cs:63843`, the non-smart `Cursor_0` arm): pass 1.
+                        // Then `DrawPendingMouseText` (`Main.cs:46190-46196`):
+                        // ONLY on `_mouseTextCache.isValid` does `MouseTextInner`
+                        // paint and `DrawInterface_36_Cursor()` run again.
+                        let cursor_passes = if fancy_mouse_text.is_some() { 2 } else { 1 };
+                        for pass in 0..cursor_passes {
+                            if pass == 1 {
+                                if let Some((label, color)) = fancy_mouse_text.as_ref() {
+                                    ui::world_hover::draw_hover_text(
+                                        renderer,
+                                        lookups,
+                                        ui_mouse,
+                                        false,
+                                        label,
+                                        *color,
+                                        ui_screen,
+                                        fancy_pulse,
+                                    );
+                                }
+                            }
+                            if !ui::cursor::draw_override(
                                 renderer,
                                 lookups,
                                 &self.cursor,
                                 ui_mouse,
-                                rainbow_cursor,
-                                anim_time % 3600.0,
-                                settings.mouse_border_color,
-                            );
+                                self.cursor_override,
+                            ) {
+                                // `IngameFancyUI.cs:227` / `Main.cs:63843` draw
+                                // the non-smart `DrawCursor(DrawThickCursor())`,
+                                // so the fancy-UI tail keeps the plain Cursor_0
+                                // arm.
+                                ui::cursor::draw_thick_cursor(
+                                    renderer,
+                                    lookups,
+                                    &self.cursor,
+                                    ui_mouse,
+                                    rainbow_cursor,
+                                    anim_time % 3600.0,
+                                    settings.mouse_border_color,
+                                );
+                            }
                         }
                     }
                     // W4-f46 salvage (research/84 §3): the section-draw
@@ -9584,7 +9564,10 @@ mod w4_g12_martian_light_tests {
     #[test]
     fn audit4_p01248_wind_draw_area_scan_and_liquid_clock_gates() {
         let src = include_str!("draw.rs");
-        let area = &src[..src.find("wind.wind_grid.set_size(").unwrap()];
+        // c1899: the counter tick + WindGrid chain live in the step-gated world
+        // tail (`world.rs::tiles_renderer_phase`, `Main.cs:18092-18093`).
+        let wind_src = include_str!("world.rs");
+        let area = &wind_src[..wind_src.find("wind.wind_grid.set_size(").unwrap()];
         let expr = &area[area.rfind("let draw_to_screen = ").unwrap()..];
         assert!(
             expr.contains("matches!(")
@@ -9598,8 +9581,10 @@ mod w4_g12_martian_light_tests {
             clock.contains("self.window_focused && !game_paused_for_specials"),
             "LiquidRenderer.Update skips while PauseLiquidRenderer"
         );
-        let scan_at = src.find("remote_players.values().filter(|rp| !rp.dead)").unwrap();
-        let sw = &src[src[..scan_at].rfind("if wind.sway_enabled").unwrap()..scan_at];
+        let scan_at = wind_src
+            .find("remote_players.values().filter(|rp| !rp.dead)")
+            .unwrap();
+        let sw = &wind_src[wind_src[..scan_at].rfind("if wind.sway_enabled").unwrap()..scan_at];
         assert!(
             sw.contains("crate::app::NetRole::Client(_)"),
             "client mode scans the remote peers (WindGrid.ScanPlayers)"
@@ -9646,10 +9631,12 @@ mod s1_p_i53_tests {
     /// `tiles.rs` include_str convention — the draw pass needs a GPU).
     #[test]
     fn w4_g68_the_wind_grid_scan_gates_the_dead_player() {
-        let src = include_str!("draw.rs");
+        // c1899: the scan moved to the step-gated world tail
+        // (`world.rs::tiles_renderer_phase`).
+        let src = include_str!("world.rs");
         let scan = &src[src.find("wind.scan_player(").unwrap()..];
         let head = &src[..src.find("wind.scan_player(").unwrap()];
-        let borrow = &head[head.rfind("if let Some(p) = player.as_ref()").unwrap()..];
+        let borrow = &head[head.rfind("if let Some(p) = self.player.as_ref()").unwrap()..];
         assert!(
             borrow.contains(".filter(|p| !p.dead)"),
             "the scan's player borrow filters the dead (WindGrid.cs:91)"
@@ -11253,20 +11240,31 @@ mod audit3_f551_tests {
         assert!(!src.contains(bare2.as_str()), "ungated loadouts overlay is gone");
     }
 
-    /// c0155 — the port documents its deliberate single-cursor deviation for
-    /// the fancy overlays: vanilla draws `IngameFancyUI.Draw`'s cursor
-    /// (`IngameFancyUI.cs:227`) and the post-loop `DrawPendingMouseText`
-    /// re-runs `DrawInterface_36_Cursor` when `_mouseTextCache.isValid`
-    /// (`Main.cs:46190-46196`).
+    /// c0155 — the fancy-UI tail follows C#'s cursor order
+    /// (`IngameFancyUI.cs:224-227`, `Main.cs:46185-46198`): the
+    /// `DrawMouseOver` world-hover text is computed first, the
+    /// `IngameFancyUI.cs:227` cursor pass is always emitted, and the pending
+    /// text + the second `DrawInterface_36_Cursor` run only when
+    /// `_mouseTextCache.isValid` (the data-driven two-pass loop).
     #[test]
-    fn c0155_fancy_cursor_deviation_is_documented() {
+    fn c0155_fancy_tail_emits_the_conditional_second_cursor() {
         let src = include_str!("draw.rs");
         let marker = ["c01", "55: vanilla draws the cursor"].concat();
         assert!(src.contains(marker.as_str()), "c0155 comment present");
-        let tail = ["when `_mouseTextCache.", "isValid && !mapFullscreen`"].concat();
-        assert!(src.contains(tail.as_str()));
-        let deliberate = ["Deliberate ", "deviation: the port calls `ui::draw_hud`"].concat();
-        assert!(src.contains(deliberate.as_str()));
+        let passes = ["let cursor_passes = if fancy_mouse_text.", "is_some() { 2 } else { 1 };"].concat();
+        let at = src.find(passes.as_str()).expect("the conditional pass count");
+        let gate = ["if pass == ", "1 {"].concat();
+        let text_at = src[at..].find(gate.as_str()).expect("the pending text pass") + at;
+        let hover_at = src[text_at..].find("draw_hover_text(").expect("the pending hover text") + text_at;
+        let cursor_at = src[hover_at..]
+            .find("ui::cursor::draw_thick_cursor(")
+            .expect("the second cursor pass")
+            + hover_at;
+        assert!(at < text_at && text_at < hover_at && hover_at < cursor_at);
+        let hover = ["ui::world_hover::", "hovered_drop(&items[..], lookups, mouse_world)"].concat();
+        assert!(src.contains(hover.as_str()), "DrawMouseOver's drop hover fills the cache");
+        let old = ["Deliberate ", "deviation: the port calls `ui::draw_hud`"].concat();
+        assert!(!src.contains(old.as_str()), "the single-pass deviation claim is gone");
     }
 
     /// c0156 — `Main.cs:63567-63569` gates the map section sweep on

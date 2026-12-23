@@ -2303,7 +2303,7 @@ mod tests {
         let mut wm = WorldMap::new(&world);
         assert!(!wm.needs_full_upload);
         assert!(wm.load(&world, &path));
-        // `WorldMap.cs:210`: the load clears the 40-tile edge bands after
+        // `WorldMap.cs:211`: the load clears the 40-tile edge bands after
         // the file body — the interior compares, the bands are wiped.
         let mut expected = saved.clone();
         crate::map::clear_edges(&mut expected, world.width, world.height);
@@ -2317,9 +2317,9 @@ mod tests {
     }
 
     /// W4-e18 final sweep (written, not run - code-only): `WorldMap.Load`'s
-    /// catch arm (`WorldMap.cs:217-230`) — a corrupt-but-present `.map` is
-    /// copied to `<path>.bad` (`:227`) and the tiles are cleared (`:229`);
-    /// an ABSENT file takes the `TryGetMapPath` early return (`:184-188`)
+    /// catch arm (`WorldMap.cs:218-231`) — a corrupt-but-present `.map` is
+    /// copied to `<path>.bad` (`:228`) and the tiles are cleared (`:230`);
+    /// an ABSENT file takes the `TryGetMapPath` early return (`:185-189`)
     /// with neither side effect.
     #[test]
     fn w4_e18_a_corrupt_map_is_copied_to_bad_and_cleared() {
@@ -2327,14 +2327,15 @@ mod tests {
         let dir = unique_dir("badmap");
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("w.map");
-        // A truncated file: present, but the prefix read fails.
+        // A truncated file: release 0 <= 91 routes to LoadMapVersion1, whose
+        // body read (`decode_tiles_v1`) fails on the 2-byte remainder.
         std::fs::write(&path, [0u8; 6]).unwrap();
         let mut wm = WorldMap::new(&world);
         // Seed a revealed tile so the clear is observable.
         wm.tiles[0] = MapTile::create(1, 255, 0);
         assert!(!wm.load(&world, &path));
-        assert!(dir.join("w.map.bad").exists(), "the .bad copy (:227)");
-        assert_eq!(wm.tiles[0], MapTile::default(), "Clear() (:229)");
+        assert!(dir.join("w.map.bad").exists(), "the .bad copy (:228)");
+        assert_eq!(wm.tiles[0], MapTile::default(), "Clear() (:230)");
         assert!(!wm.needs_full_upload, "the catch arm does not arm the upload");
         // The absent file: no .bad copy, no clear.
         let mut fresh = WorldMap::new(&world);
@@ -2391,7 +2392,7 @@ mod tests {
     /// c0731 — `MapHelper.LoadMapVersionCompressed` (`MapHelper.cs:3588`):
     /// `ptr2[n].Type = array7[ptr2[n].Type]` is unguarded, so a `Type` past the
     /// remap table throws `IndexOutOfRangeException`; `WorldMap.Load`'s catch
-    /// (`WorldMap.cs:218-230`) copies `<path>.bad` and clears the map.
+    /// (`WorldMap.cs:218-231`) copies `<path>.bad` and clears the map.
     /// `tr-core`'s `decode_tiles_compressed` (`crates/tr-core/src/map/file.rs`,
     /// F133) returns `Err` for that index; this pins the app seam: the error is
     /// `Rejected` -> `.bad` + `Clear`, never a silent raw index.
@@ -2473,7 +2474,7 @@ mod tests {
     use tr_core::lighting::{LightMap, LightParams};
     use tr_core::tile::{FLAG_ACTIVE, Tile};
 
-    /// The `ground_world` from `player.rs`: a 64x128 world with a solid band
+    /// The `ground_world` from `player.rs`: a 200x128 world with a solid band
     /// `y in 60..128`, spawn at `(10, 40)`.
     fn ground_world() -> World {
         // The world is 200 wide so the reveal rect's world-bounds inset 40
@@ -2497,7 +2498,7 @@ mod tests {
 
     #[test]
     fn w4_c21_fullscreen_hover_reads_the_map_legend_and_chest_names() {
-        // `Main.cs:55782-55913` + `DrawMap_FindChestName` (`:56631-56643`):
+        // `Main.cs:57305-57380` + `DrawMap_FindChestName` (`:58236-58248`):
         // the hovered cell answers the legend row, the chest style rows
         // carry the stored ": <name>" suffix, and a dark cell / a cursor
         // outside the drawable window answers nothing.
@@ -2524,13 +2525,13 @@ mod tests {
             fullscreen_hover_name(&world, &m, &[], mouse_at(100, 60), screen).as_deref(),
             Some("Iron")
         );
-        // A dark cell (`Light <= 40`, `:55809`) answers nothing.
+        // A dark cell (`Light <= 40`, `:57332`) answers nothing.
         m.tiles[i] = MapTile::create(table.tile_lookup[6], 40, 0);
         assert_eq!(fullscreen_hover_name(&world, &m, &[], mouse_at(100, 60), screen), None);
-        // Outside the drawable window (`flag2`, `:55786-55802`).
+        // Outside the drawable window (`flag2`, `:57310-57325`).
         assert_eq!(fullscreen_hover_name(&world, &m, &[], mouse_at(5, 60), screen), None);
         // A chest cell (tile 21 style 0) with a named chest at the anchor:
-        // "<style row>: <name>" (`:56640`).
+        // "<style row>: <name>" (`:58245`).
         m.tiles[i] = MapTile::create(table.tile_lookup[21], 200, 0);
         world.tiles[i] = Tile { kind: 21, ..Default::default() };
         world.tiles[i].flags |= FLAG_ACTIVE;
@@ -2540,14 +2541,14 @@ mod tests {
             fullscreen_hover_name(&world, &m, &[chest], mouse_at(100, 60), screen).as_deref(),
             Some("Chest: Loot")
         );
-        // No chest at the anchor -> the bare row 0 (`:56634-56637`).
+        // No chest at the anchor -> the bare row 0 (`:58239-58242`).
         assert_eq!(
             fullscreen_hover_name(&world, &m, &[], mouse_at(100, 60), screen).as_deref(),
             Some("Chest")
         );
     }
 
-    /// W4-e17 — the pylon right-click's view fit (`Player.cs:32188-32212`):
+    /// W4-e17 — the pylon right-click's view fit (`Player.cs:32482-32513`):
     /// the rect spans the anchor + every revealed pylon, inflated 20 per
     /// side; the centre is the INTEGER rect centre; the scale clamps so the
     /// rect fits inside `screen - 40`.
@@ -2574,7 +2575,7 @@ mod tests {
         assert_eq!(pos, [50.0, 60.0]);
     }
 
-    /// W4-f29 fix F6 — `Main.cs:55361-55385`: the pan step — a press
+    /// W4-f29 fix F6 — `Main.cs:56868-56892`: the pan step — a press
     /// cancels, within 1 tile snaps, far lerps by 0.15, and `dist*0.15 < 1`
     /// takes the `1/dist` amount (a 1-tile step).
     #[test]
@@ -2599,22 +2600,26 @@ mod tests {
     }
 
     /// W4-e17 — `set_open(true)` clears `Main.MapPylonTile`
-    /// (`TryOpeningFullscreenMap`, `Player.cs:29113`); the pan state survives
-    /// a close (the C# only clears it on the reset/open paths).
+    /// (`TryOpeningFullscreenMap`, `Player.cs:29346-29361`: scale 2.5 at
+    /// `:29355`, pylon (-1,-1) at `:29356`, `resetMapFull = true` at
+    /// `:29358`); the pan state survives a close (the C# only clears it on
+    /// the reset/open paths).
     #[test]
     fn w4_e17_opening_the_map_clears_the_selected_pylon() {
         let world = ground_world();
         let mut m = WorldMap::new(&world);
         assert_eq!(m.pylon_tile, (-1, -1), "the default is no selection");
         m.pylon_tile = (40, 30);
+        // Poison both fields the constructor already seeds (the C# statics:
+        // `resetMapFull` starts false, `Main.cs:926`), so the assertions
+        // below actually witness `set_open` writing them.
+        m.reset_pos = false;
+        m.scale = 9.0;
         m.set_open(true);
         assert_eq!(m.pylon_tile, (-1, -1), "the open clears the selection");
         assert!(m.reset_pos, "the open arms the recentre");
         assert_eq!(m.scale, MAP_FULLSCREEN_SCALE_DEFAULT);
     }
-
-    #[test]
-    // [merge-P] duplicate fn w4_c21_fullscreen_hover_reads_the_map_legend_and_chest_names removed (same-scope duplicate; longest implementation kept)
 
     #[test]
     fn update_type_refreshes_a_queued_tile_after_an_edit() {
@@ -2725,7 +2730,7 @@ mod tests {
 
     #[test]
     fn clear_edges_wipes_the_40_tile_bands() {
-        // `WorldMap.cs:260-285`.
+        // `WorldMap.cs:261-291`.
         let world = ground_world();
         let mut m = WorldMap::new(&world);
         for t in m.tiles.iter_mut() {
@@ -2739,6 +2744,10 @@ mod tests {
         assert_eq!(m.tiles[world.index(100, 39)].light, 0, "the top band");
         assert_eq!(m.tiles[world.index(100, 40)].light, 255, "the first interior row");
         assert_eq!(m.tiles[world.index(100, 88)].light, 0, "the bottom band");
+        assert_eq!(m.tiles[world.index(20, 60)].light, 0, "the left band");
+        assert_eq!(m.tiles[world.index(180, 60)].light, 0, "the right band");
+        assert_eq!(m.tiles[world.index(40, 60)].light, 255, "the first interior column");
+        assert_eq!(m.tiles[world.index(159, 60)].light, 255, "the last interior column");
     }
 
     /// S1-L-3 — `WorldMap.UnlockMapSection` (`WorldMap.cs:109-138`) drives a
@@ -2751,9 +2760,15 @@ mod tests {
         let world = ground_world();
         let mut m = WorldMap::new(&world);
         m.unlock_section(&world, 0, 0, false);
-        // Section 0 clamps to [40, 200+40) — `:111-119`.
+        // Section 0 clamps to [40, maxTilesX - 40) x [40, maxTilesY - 40) —
+        // `:111-120` clamps BOTH edges (0 and 200 / 0 and 150) into
+        // [40, max - 40], so on the 200x128 world the rect is
+        // [40, 160) x [40, 88), not [40, 200+40).
         assert_eq!(m.tiles[world.index(100, 60)].light, 255, "inside the section");
         assert_eq!(m.tiles[world.index(30, 60)].light, 0, "before the 40 inset");
+        assert_eq!(m.tiles[world.index(170, 60)].light, 0, "past the maxTilesX - 40 clamp");
+        assert_eq!(m.tiles[world.index(100, 100)].light, 0, "past the maxTilesY - 40 clamp");
+        assert_eq!(m.tiles[world.index(100, 87)].light, 255, "the last interior row");
         assert!(
             m.dirty.contains(&(100, 60)),
             "the revealed rect queues for re-upload"

@@ -845,8 +845,8 @@ mod tests {
         assert_eq!(mini[3], 28.0 * s);
     }
 
-    /// W4-f29 fix F5 — `Main.cs:56448-56453` (fullscreen transform) vs
-    /// `:55746-55751` (the minimap inline copy): the sub-tile offsets add
+    /// W4-f29 fix F5 — `Main.cs:58041-58049` (fullscreen transform) vs
+    /// `:57267-57273` (the minimap inline copy): the sub-tile offsets add
     /// and there is no `-10*scale` inset; the y-offset is
     /// `-(2 - scale/5*2)` = -1.2 at scale 2, NOT the head's `-2*scale/5`.
     #[test]

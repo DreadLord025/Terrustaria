@@ -47,7 +47,7 @@ use std::f32::consts::PI;
 use glam::Vec2;
 use tr_core::loot::DropRng;
 
-use crate::projectile::{rotate, Projectile, CULTIST_BOSS_ICE_MIST};
+use crate::projectile::{Projectile, CULTIST_BOSS_ICE_MIST};
 
 /// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
@@ -112,7 +112,9 @@ pub(crate) fn ai_ice_mist(p: &mut Projectile, rng: &mut dyn DropRng, hostile_loc
         // `ai[0] % 30 == 0 && Main.netMode != 1`, realised here by the pool's
         // `!is_client()` authority flag (`hostile_local`).
         if p.ai[0] % 30.0 == 0.0 && hostile_local {
-            let dir = Vec2::new(p.rot.cos(), p.rot.sin());
+            // `rotation.ToRotationVector2()` (`:32370`): double
+            // `Math.Cos`/`Math.Sin` cast to f32 (`Utils.cs:1721-1724` seam).
+            let dir = Vec2::new((p.rot as f64).cos() as f32, (p.rot as f64).sin() as f32);
             let c = center(p);
             p.wants_dart_spawns.push((
                 CULTIST_BOSS_ICE_MIST,
@@ -161,11 +163,17 @@ pub(crate) fn ice_mist_colliding(p: &Projectile, target: tr_core::whip::Rect) ->
     if p.kind != CULTIST_BOSS_ICE_MIST || p.ai[1] == 1.0 {
         return false;
     }
-    let spinningpoint = rotate(Vec2::new(0.0, -720.0), p.vel.to_angle()) * (p.ai[0] % 45.0 / 45.0);
+    // `:32399-32404` — `velocity.ToRotation()` is double `Math.Atan2` cast
+    // to f32 (`Utils.cs:1721-1724`); `RotatedBy` is double cos/sin cast to
+    // f32 (`Utils.cs:1744-1747`, `bow_launch::rotated_by`).
+    let spinningpoint = crate::bow_launch::rotated_by(
+        Vec2::new(0.0, -720.0),
+        (p.vel.y as f64).atan2(p.vel.x as f64) as f32 as f64,
+    ) * (p.ai[0] % 45.0 / 45.0);
     let c = center(p);
     for num43 in 0..6 {
         let num44 = num43 as f32 * (PI * 2.0) / 6.0;
-        let sc = c + rotate(spinningpoint, num44);
+        let sc = c + crate::bow_launch::rotated_by(spinningpoint, num44 as f64);
         // Utils.CenteredRectangle(sc, (30,30)) (`Utils.cs:961-964`).
         let attacker = tr_core::whip::Rect::new(
             (sc.x - 15.0) as i32,

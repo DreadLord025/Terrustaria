@@ -271,7 +271,10 @@ fn read_items(v: &serde_json::Value, key: &str, slot_count: usize) -> Option<Vec
 /// target array and an unknown buff name (the `Apply` array writes /
 /// `BuffID.Search.GetId` throws, `:165`/`:195`).
 pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
-    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    // `File.ReadAllText` strips a BOM before `JsonConvert` sees the text
+    // (`ScenarioTestLoadout.cs:238`); callers passing a raw string strip it too.
+    let json = json.strip_prefix('\u{feff}').unwrap_or(json);
+    let v: serde_json::Value = serde_json::from_str(&json_lenient(json)).ok()?;
     if !v.is_object() {
         return None;
     }
@@ -298,20 +301,20 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
         return None;
     }
     let mut minions = Vec::new();
-    if let Some(arr) = v.get("Minions").and_then(|x| x.as_array()) {
+    if let Some(arr) = get_ci(&v, "Minions").and_then(|x| x.as_array()) {
         for e in arr {
             let known = ["ItemType", "ItemPrefix"];
             if !e.is_object() || !known.iter().all(|k| int_or_missing(e, k)) {
                 return None;
             }
             minions.push(MinionRecord {
-                item_type: int_value(e, "ItemType").unwrap_or(0) as u16,
-                item_prefix: int_value(e, "ItemPrefix").unwrap_or(0) as u16,
+                item_type: int_value(e, "ItemType").unwrap_or(0),
+                item_prefix: int_value(e, "ItemPrefix").unwrap_or(0),
             });
         }
     }
     let mut buffs = Vec::new();
-    if let Some(arr) = v.get("Buffs").and_then(|x| x.as_array()) {
+    if let Some(arr) = get_ci(&v, "Buffs").and_then(|x| x.as_array()) {
         for e in arr {
             let ints = ["Index", "Time"];
             if !e.is_object()
@@ -320,10 +323,10 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
             {
                 return None;
             }
-            let Some(kind_name) = e.get("Type").and_then(|x| x.as_str()) else {
+            let Some(kind_name) = get_ci(e, "Type").and_then(|x| x.as_str()) else {
                 continue;
             };
-            let index = int_value(e, "Index").unwrap_or(0) as usize;
+            let index = usize::try_from(int_value(e, "Index").unwrap_or(0)).ok()?;
             // `buffType[record.Index] = BuffID.Search.GetId(record.Type)`
             // (`:165`): an out-of-range index or an unknown name throws in the
             // C#; the port rejects the file (`None`) instead of skipping it or
@@ -334,18 +337,18 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
             buffs.push(BuffRecord {
                 index,
                 kind_name: kind_name.to_string(),
-                time: int_value(e, "Time").unwrap_or(0) as i32,
+                time: int_value(e, "Time").unwrap_or(0),
             });
         }
     }
     Some(ScenarioTestLoadout {
-        day_time: v.get("DayTime").and_then(|x| x.as_bool()).unwrap_or(false),
-        time_of_day: int_value(&v, "TimeOfDay").unwrap_or(0) as i32,
-        selected_item: int_value(&v, "SelectedItem").unwrap_or(0) as usize,
-        life: int_value(&v, "Life").unwrap_or(0) as i32,
-        life_max: int_value(&v, "LifeMax").unwrap_or(0) as i32,
-        mana: int_value(&v, "Mana").unwrap_or(0) as i32,
-        mana_max: int_value(&v, "ManaMax").unwrap_or(0) as i32,
+        day_time: bool_value(&v, "DayTime").unwrap_or(false),
+        time_of_day: int_value(&v, "TimeOfDay").unwrap_or(0),
+        selected_item: usize::try_from(int_value(&v, "SelectedItem").unwrap_or(0)).ok()?,
+        life: int_value(&v, "Life").unwrap_or(0),
+        life_max: int_value(&v, "LifeMax").unwrap_or(0),
+        mana: int_value(&v, "Mana").unwrap_or(0),
+        mana_max: int_value(&v, "ManaMax").unwrap_or(0),
         minions,
         items_inventory: read_items(&v, "Items_Inventory", inv::INV_SLOTS + 1)?,
         items_ammo: read_items(&v, "Items_Ammo", inv::INV_SLOTS + 1)?,
@@ -355,11 +358,138 @@ pub fn deserialize(json: &str) -> Option<ScenarioTestLoadout> {
     })
 }
 
+/// Json.NET's reader accepts `//` and `/* */` comments and trailing commas
+/// before `}`/`]` (`JsonTextReader`, reached through
+/// `JsonConvert.DeserializeObject`, `ScenarioTestLoadout.cs:202`), which
+/// `serde_json` rejects; strip both outside strings before the strict parse.
+fn json_lenient(json: &str) -> String {
+    let b = json.as_bytes();
+    let mut out = String::with_capacity(json.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < b.len() {
+        if in_string {
+            let ch = json[i..].chars().next().unwrap_or('"');
+            out.push(ch);
+            i += ch.len_utf8();
+            if ch == '\\' {
+                if let Some(esc) = json[i..].chars().next() {
+                    out.push(esc);
+                    i += esc.len_utf8();
+                }
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match b[i] {
+            b'"' => {
+                in_string = true;
+                out.push('"');
+                i += 1;
+            }
+            b'/' if i + 1 < b.len() && b[i + 1] == b'/' => {
+                i += 2;
+                while i < b.len() && b[i] != b'\n' && b[i] != b'\r' {
+                    i += 1;
+                }
+            }
+            b'/' if i + 1 < b.len() && b[i + 1] == b'*' => {
+                i += 2;
+                while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                    i += 1;
+                }
+                i = (i + 2).min(b.len());
+            }
+            b',' if {
+                let j = skip_json_trivia(b, i + 1);
+                j < b.len() && matches!(b[j], b'}' | b']')
+            } => {
+                i += 1;
+            }
+            _ => {
+                let ch = json[i..].chars().next().unwrap_or(' ');
+                out.push(ch);
+                i += ch.len_utf8();
+            }
+        }
+    }
+    out
+}
+
+/// Skip whitespace and Json.NET comments from `i`.
+fn skip_json_trivia(b: &[u8], mut i: usize) -> usize {
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i + 1 < b.len() && b[i] == b'/' && b[i + 1] == b'/' {
+            i += 2;
+            while i < b.len() && b[i] != b'\n' && b[i] != b'\r' {
+                i += 1;
+            }
+        } else if i + 1 < b.len() && b[i] == b'/' && b[i + 1] == b'*' {
+            i += 2;
+            while i + 1 < b.len() && !(b[i] == b'*' && b[i + 1] == b'/') {
+                i += 1;
+            }
+            i = (i + 2).min(b.len());
+        } else {
+            return i;
+        }
+    }
+}
+
+/// `File.ReadAllText`'s BOM detection (`StreamReader`): UTF-8 BOM, UTF-16
+/// LE/BE, UTF-32 LE/BE, otherwise UTF-8 with replacement characters (the
+/// default encoding does not throw on invalid bytes).
+fn decode_file_text(bytes: &[u8]) -> String {
+    if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        return String::from_utf8_lossy(rest).into_owned();
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        if rest.len() >= 2 && rest[0] == 0 && rest[1] == 0 {
+            return decode_utf32(&rest[2..], true);
+        }
+        return decode_utf16(rest, u16::from_le_bytes);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0x00, 0x00, 0xFE, 0xFF]) {
+        return decode_utf32(rest, false);
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return decode_utf16(rest, u16::from_be_bytes);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+fn decode_utf16(rest: &[u8], to_u16: fn([u8; 2]) -> u16) -> String {
+    let units: Vec<u16> = rest
+        .chunks_exact(2)
+        .map(|c| to_u16([c[0], c[1]]))
+        .collect();
+    String::from_utf16_lossy(&units)
+}
+
+fn decode_utf32(rest: &[u8], little_endian: bool) -> String {
+    rest.chunks_exact(4)
+        .filter_map(|c| {
+            let raw = [c[0], c[1], c[2], c[3]];
+            let unit = if little_endian {
+                u32::from_le_bytes(raw)
+            } else {
+                u32::from_be_bytes(raw)
+            };
+            char::from_u32(unit)
+        })
+        .collect()
+}
+
 /// `ScenarioTestLoadout.TryReadFromFilePath` (`:222-238`): missing file or
-/// any read/parse failure answers `None`.
+/// any read/parse failure answers `None`. Reads bytes and decodes exactly like
+/// `File.ReadAllText` (`:238`), BOMs included.
 pub fn try_read_from_file_path(path: &Path) -> Option<ScenarioTestLoadout> {
-    let text = std::fs::read_to_string(path).ok()?;
-    deserialize(&text)
+    let bytes = std::fs::read(path).ok()?;
+    deserialize(&decode_file_text(&bytes))
 }
 
 /// The `Directory.GetFiles(path, "*json")` pattern: the name ends with
@@ -387,35 +517,34 @@ pub fn find_all(dir: &Path) -> Vec<PathBuf> {
 }
 
 /// `Item.Prefix(record.Prefix)` on the fresh item (`ScenarioTestLoadout.cs:
-/// 186`): `Item.cs:511-518` returns before any roll when `prefixWeWant == 0`
-/// or `!CanHavePrefixes()`, so a kind without a rollable prefix table keeps
-/// the fresh item's 0. The C# REROLLS a prefix that is invalid for the kind
-/// through `Main.rand` (`:552-568`); the port keeps it (a deliberate
-/// deviation — a reroll would add draws to the debug path's stream).
-fn normalised_prefix(kind: u16, prefix: u16) -> u16 {
-    if prefix == 0 || !crate::prefix::can_have_prefixes(kind) {
-        0
-    } else {
-        prefix
-    }
-}
-
-/// The fresh slot the C# `Apply` writes (`new Item(id)` + `Prefix` + `stack`,
-/// `ScenarioTestLoadout.cs:184-189`).
-fn record_slot(id: u16, record: &ItemRecord) -> ItemSlot {
+/// 193`): the full `Item.Prefix` loop (`Item.cs:498-613`), including the
+/// invalid-prefix reroll on the caller's `Main.rand` stream and the `(byte)`
+/// store (`:611`). The port's `prefix::roll_prefix` carries the same loop
+/// (`-1..-4` sentinels, the 1/4 + reduced-chance gates, `RollAPrefix`, the
+/// rejected-multiplier retry), so a negative sentinel is never wrapped and a
+/// prefix with no visible effect is rerolled instead of kept.
+fn record_slot(id: u16, record: &ItemRecord, rng: &mut tr_core::UnifiedRandom) -> ItemSlot {
     ItemSlot {
         kind: id,
         name: crate::registry::name(id),
-        count: record.stack,
-        prefix: normalised_prefix(id, record.prefix),
+        // `item.stack = record.Stack` (`:194`): a negative C# int stack is
+        // `IsAir` (`Item.cs:385-388`), the port's 0.
+        count: u32::try_from(record.stack).unwrap_or(0),
+        prefix: crate::prefix::roll_prefix(id, record.prefix, rng) as u8 as u16,
     }
 }
 
 /// `Apply(Item[] items, List<ItemRecord>)` (`:179-191`): a record whose
 /// type name resolves writes a fresh item at its index (unknown names are
 /// skipped, `TryGetId`'s false arm). `index_base` is subtracted from the
-/// record's vanilla absolute index.
-pub fn apply_items(slots: &mut [ItemSlot], records: &[ItemRecord], index_base: usize) {
+/// record's vanilla absolute index. `rng` is the caller's `Main.rand` stream
+/// for `Item.Prefix`'s rerolls (`ScenarioTestLoadout.cs:193`).
+pub fn apply_items(
+    slots: &mut [ItemSlot],
+    records: &[ItemRecord],
+    index_base: usize,
+    rng: &mut tr_core::UnifiedRandom,
+) {
     for record in records {
         let Some(id) = item_id_for_name(&record.kind_name) else {
             continue; // `TryGetId` false (`:183`)
@@ -424,7 +553,7 @@ pub fn apply_items(slots: &mut [ItemSlot], records: &[ItemRecord], index_base: u
             continue;
         };
         if local < slots.len() {
-            slots[local] = record_slot(id, record);
+            slots[local] = record_slot(id, record, rng);
         }
     }
 }
@@ -440,22 +569,29 @@ fn apply_inventory_records(
     records: &[ItemRecord],
     inventory: &mut [ItemSlot; crate::item::INV],
     equip: &mut inv::EquipSlots,
+    rng: &mut tr_core::UnifiedRandom,
 ) {
-    apply_items(inventory, records, 0);
-    apply_items(&mut equip.coins, records, crate::item::INV);
-    apply_items(&mut equip.ammo, records, crate::item::INV + inv::COINS);
-    apply_items(std::slice::from_mut(&mut equip.trash), records, inv::INV_SLOTS);
+    apply_items(inventory, records, 0, rng);
+    apply_items(&mut equip.coins, records, crate::item::INV, rng);
+    apply_items(&mut equip.ammo, records, crate::item::INV + inv::COINS, rng);
+    apply_items(
+        std::slice::from_mut(&mut equip.trash),
+        records,
+        inv::INV_SLOTS,
+        rng,
+    );
 }
 
 /// The row-preview twin of [`apply_items`] over a sparse `Option` array —
 /// the `UIDebugLoadoutItem` ctor's `Item[]` starts all-null and only the
 /// records' indices fill (`UIDebugLoadoutItem.cs:47-51`); a null cell draws
 /// no icon (`:56`). The live [`apply_items`] writes onto the player's real
-/// (non-null) slots instead.
+/// (non-null) slots instead. `rng` feeds `Item.Prefix`'s rerolls.
 pub fn apply_items_sparse(
     slots: &mut [Option<ItemSlot>],
     records: &[ItemRecord],
     index_base: usize,
+    rng: &mut tr_core::UnifiedRandom,
 ) {
     for record in records {
         let Some(id) = item_id_for_name(&record.kind_name) else {
@@ -465,7 +601,7 @@ pub fn apply_items_sparse(
             continue;
         };
         if local < slots.len() {
-            slots[local] = Some(record_slot(id, record));
+            slots[local] = Some(record_slot(id, record, rng));
         }
     }
 }
@@ -549,10 +685,10 @@ pub fn apply(
     }
     // `:100-101`: both lists write the whole 59-slot `player.inventory`
     // (grid + coins + ammo), then the armor/equip arrays (`:102-103`).
-    apply_inventory_records(&loadout.items_inventory, inventory, equip);
-    apply_inventory_records(&loadout.items_ammo, inventory, equip);
-    apply_items(&mut equip.armor, &loadout.items_armor, 0);
-    apply_items(&mut equip.misc_equips, &loadout.items_equipment, 0);
+    apply_inventory_records(&loadout.items_inventory, inventory, equip, rng);
+    apply_inventory_records(&loadout.items_ammo, inventory, equip, rng);
+    apply_items(&mut equip.armor, &loadout.items_armor, 0, rng);
+    apply_items(&mut equip.misc_equips, &loadout.items_equipment, 0, rng);
     // `Apply(player, Minions)` (`:124-137`): every owned minion dies, then
     // `MinionRespawner.Replace` + `RestoreMinionsFor` respawns the recorded
     // ones from the matching inventory items.
@@ -635,7 +771,9 @@ fn try_respawn(
     // `FindMatchingItem` (`:49-61`): inventory[0..50], type + prefix.
     let Some(item) = inventory[..50]
         .iter()
-        .find(|s| s.kind == record.item_type && s.prefix == record.item_prefix)
+        .find(|s| {
+            i32::from(s.kind) == record.item_type && i32::from(s.prefix) == record.item_prefix
+        })
         .copied()
     else {
         return;
@@ -1297,6 +1435,108 @@ mod tests {
         assert!(deserialize("[1,2]").is_none());
     }
 
+    /// c6168-c6178 — Newtonsoft binding: float/bool/string coercions, case-
+    /// insensitive member names, Int32 range rejection, BOM + comment +
+    /// trailing-comma leniency, and `File.ReadAllText` UTF-8/UTF-16 decoding.
+    #[test]
+    fn c6168_json_matches_newtonsoft_coercions_case_and_encoding() {
+        // `Convert.ToInt32(double)`: banker's rounding on a float token.
+        let l = deserialize(r#"{ "Life": 300.0, "LifeMax": 300.5, "Mana": 301.5 }"#).unwrap();
+        assert_eq!((l.life, l.life_max, l.mana), (300, 300, 302));
+        // Bool coercion: "true"/"false" strings and 0/1 numbers.
+        assert!(deserialize(r#"{ "DayTime": "true" }"#).unwrap().day_time);
+        assert!(deserialize(r#"{ "DayTime": 1 }"#).unwrap().day_time);
+        assert!(!deserialize(r#"{ "DayTime": " False " }"#).unwrap().day_time);
+        assert!(deserialize(r#"{ "DayTime": "maybe" }"#).is_none());
+        assert!(deserialize(r#"{ "DayTime": null }"#).is_none());
+        // Newtonsoft's member lookup ignores case; item records too.
+        let l = deserialize(
+            r#"{ "daytime": true, "life": 42,
+                 "items_inventory": [ { "index": 0, "type": "CopperShortsword", "stack": 1 } ] }"#,
+        )
+        .unwrap();
+        assert!(l.day_time);
+        assert_eq!(l.life, 42);
+        assert_eq!(l.items_inventory[0].kind_name, "CopperShortsword");
+        // Int32 range: out-of-range / non-numeric / null reject the file
+        // (Newtonsoft throws, `TryReadFromFilePath` catches).
+        assert!(deserialize(r#"{ "Life": 2147483648 }"#).is_none());
+        assert!(deserialize(r#"{ "Life": -2147483649 }"#).is_none());
+        assert!(deserialize(r#"{ "Life": "x" }"#).is_none());
+        assert!(deserialize(r#"{ "Life": null }"#).is_none());
+        assert!(
+            deserialize(r#"{ "Items_Inventory": [ { "Index": 0, "Type": "CopperShortsword", "Prefix": -1, "Stack": 1 } ] }"#)
+                .unwrap()
+                .items_inventory[0]
+                .prefix
+                == -1,
+            "a negative Prefix sentinel is kept as an int"
+        );
+        // Minion int fields are C# ints: a non-u16 value never matches.
+        let l = deserialize(r#"{ "Minions": [ { "ItemType": 65536, "ItemPrefix": -1 } ] }"#).unwrap();
+        assert_eq!((l.minions[0].item_type, l.minions[0].item_prefix), (65536, -1));
+        // UTF-8 BOM in the text, Json.NET comments, trailing commas.
+        assert_eq!(deserialize("\u{feff}{ \"Life\": 12 }").unwrap().life, 12);
+        let l = deserialize("{ /* c */ \"Life\": 13, // x\n \"LifeMax\": 14, }").unwrap();
+        assert_eq!((l.life, l.life_max), (13, 14));
+        // `File.ReadAllText` decoding: UTF-8 BOM and UTF-16 LE BOM files.
+        let path = std::env::temp_dir().join(format!("tr_p01438_bom_{}.json", std::process::id()));
+        let mut utf8 = vec![0xEF, 0xBB, 0xBF];
+        utf8.extend_from_slice(br#"{ "Life": 21 }"#);
+        std::fs::write(&path, &utf8).unwrap();
+        assert_eq!(try_read_from_file_path(&path).unwrap().life, 21);
+        let mut utf16 = vec![0xFF, 0xFE];
+        for u in "{ \"Life\": 22 }".encode_utf16() {
+            utf16.extend_from_slice(&u.to_le_bytes());
+        }
+        std::fs::write(&path, &utf16).unwrap();
+        assert_eq!(try_read_from_file_path(&path).unwrap().life, 22);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// c6179-c6185 — `Item.Prefix(record.Prefix)` (`Item.cs:498-613`): the
+    /// loadout applies the full roll loop on the caller's stream, keeps the
+    /// `-3` no-op, rerolls a rejected/negative prefix, and stores `(byte)`.
+    #[test]
+    fn c6179_loadout_prefix_rerolls_like_item_prefix() {
+        let kind = item_id_for_name("CopperShortsword").unwrap();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let mut twin = tr_core::UnifiedRandom::new(7);
+        let want = crate::prefix::roll_prefix(kind, -1, &mut twin) as u8 as u16;
+        let records = vec![ItemRecord {
+            index: 0,
+            kind_name: "CopperShortsword".into(),
+            prefix: -1,
+            stack: 1,
+        }];
+        let mut inv = [crate::item::EMPTY_SLOT; crate::item::INV];
+        apply_items(&mut inv, &records, 0, &mut rng);
+        assert_eq!(inv[0].prefix, want, "the -1 sentinel rerolls, not wraps");
+        assert_eq!(rng.peek(), twin.peek(), "same draws on the caller stream");
+        // `-3` keeps the fresh item's zero prefix with no draw.
+        let before = rng.peek();
+        let records = vec![ItemRecord {
+            index: 1,
+            kind_name: "CopperShortsword".into(),
+            prefix: -3,
+            stack: 1,
+        }];
+        apply_items(&mut inv, &records, 0, &mut rng);
+        assert_eq!(inv[1].prefix, 0);
+        assert_eq!(rng.peek(), before, "no draw for -3");
+        // `(byte)rolledPrefix` (`Item.cs:611`): 300 truncates to 44.
+        let records = vec![ItemRecord {
+            index: 2,
+            kind_name: "CopperShortsword".into(),
+            prefix: 300,
+            stack: 1,
+        }];
+        apply_items(&mut inv, &records, 0, &mut rng);
+        let expected =
+            (crate::prefix::roll_prefix(kind, 300, &mut tr_core::UnifiedRandom::new(7)) as u8) as u16;
+        assert_eq!(inv[2].prefix, expected);
+    }
+
     /// `Apply(items, records)` writes only resolvable names at their index
     /// (`:179-191`); the ammo group's indices are the vanilla 54..57.
     #[test]
@@ -1306,12 +1546,12 @@ mod tests {
             ItemRecord { index: 3, kind_name: "CopperShortsword".into(), prefix: 0, stack: 1 },
             ItemRecord { index: 4, kind_name: "NoSuchItem".into(), prefix: 0, stack: 1 },
         ];
-        apply_items(&mut inv, &records, 0);
+        apply_items(&mut inv, &records, 0, &mut tr_core::UnifiedRandom::new(1));
         assert_eq!(inv[3].kind, item_id_for_name("CopperShortsword").unwrap());
         assert_eq!(inv[4], crate::item::EMPTY_SLOT);
         let mut ammo = [crate::item::EMPTY_SLOT; inv::AMMO];
         let ammo_records = vec![ItemRecord { index: 55, kind_name: "WoodenArrow".into(), prefix: 0, stack: 99 }];
-        apply_items(&mut ammo, &ammo_records, 54);
+        apply_items(&mut ammo, &ammo_records, 54, &mut tr_core::UnifiedRandom::new(1));
         assert_eq!(ammo[1].count, 99, "index 55 is ammo cell 1");
         assert_eq!(ammo[0], crate::item::EMPTY_SLOT);
     }
@@ -1339,7 +1579,7 @@ mod tests {
             prefix: 0,
             stack: 1,
         }];
-        apply_inventory_records(&records, &mut inv, &mut equip);
+        apply_inventory_records(&records, &mut inv, &mut equip, &mut tr_core::UnifiedRandom::new(1));
         assert_eq!(
             equip.trash.kind,
             item_id_for_name("CopperShortsword").unwrap(),

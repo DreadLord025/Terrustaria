@@ -42,45 +42,42 @@
 //! by re-reading the cited C# blocks and hand arithmetic.
 //!
 //! Deliberate skips (recorded in ANALYSIS "aiStyle-1 per-type arms, slice B"):
-//! - The `Main.rand` draws that feed DUST only — the dust BODIES stay
-//!   skipped (no pool is threaded through these arms; the precedent
-//!   `ai_style1_rider`, projectile.rs:5109-5127), but the explicit draws
-//!   that keep the UpdateProjectiles stream aligned ARE consumed: the 686
-//!   Betsy's two dust-gate rolls (`Next(4)` / `Next(3)`, `:56519` /
-//!   `:56525`) plus the six of each gate's hit, the 606 Scutlix beam's
-//!   first-ramp 4× dust-182 burst (`:54804-54813`, 24 draws once per
-//!   life — audit a06-x113-1), the 462 Phantasmal Bolt's
-//!   per-tick `NewDust` six (`:54862`) and its `Next(5, 10)` latch count +
-//!   each `Dust.NewDust`'s six internal draws (`:55281-55289`), the 601
-//!   portal window's 4× `NewDust` + `Utils.RandomVector2` (32 draws,
-//!   `:54076-54086`) and its alpha-0 dust 263 six (`:54113`), the 622's
-//!   `Next(3)` gate + body (`:56168-56176`), the 581's 2× `SelectRandom` +
-//!   body (`:56316-56325`) and the 962 ice chunk's two 5× dust-16 bursts
-//!   (`:57883-57895`, 130 draws on the first tick). The allocation's
-//!   pressure-band draw alone is not modelled. Every draw is cited at its
-//!   point. S1-E-21h d76 THREADS `rng` for the ONE state-bearing cue pick:
-//!   the Phantasmal Bolt 462's `Next(2)` Item124/125 choice (`:55272`),
-//!   which selects the played cue (the golf-strike precedent).
-//! - Dust, light (`Lighting.AddLight`/`PlotTileLine`) and `netUpdate` — no
-//!   such layers in the pool. SOUND now rides the `wants_sound` seam
+//! - DUST now rides the live `DustPool` (`DustPool::new_dust` ≡ `Dust.cs:75-256`):
+//!   the guards, the off-screen cull (`Dust.cs:97-101`), the pressure bands
+//!   (`:114-152`), the six default draws (`:153-193`) and the per-type tweaks
+//!   (`:214-252`) run in C# order, and the dust BODIES are spawned +
+//!   configured at every cited site: the 601 portal window's 4× dust 264
+//!   (`:55016-55026`) and its alpha-0 dust 263 (`:55049-55059`), the 606
+//!   Scutlix beam's first-ramp 4× dust-182 burst (`:55752-55761`), the 462
+//!   Phantasmal Bolt's per-tick dust 229 (`:55808-55815`) and its
+//!   `Next(5, 10)` latch burst (`:56229-56238`), the 622's `Next(3)` gate +
+//!   dust 229 body (`:57130-57139`), the 581's 2× `SelectRandom` + dust
+//!   229/161 bodies (`:57279-57288`), the 686 Betsy's two dust-55 gates
+//!   (`:57482-57494`) and the 962 ice chunk's two 5× dust-16 bursts
+//!   (`:57883-57895`). The scratch test entry ([`step`]) runs a throwaway
+//!   pool; the live sim ([`step_dust`]) threads the real pool + `SpawnCtx`.
+//!   The 462's state-bearing cue pick `Next(2)` Item124/125 choice
+//!   (`:56221`) selects the played cue (the golf-strike precedent).
+//! - Light (`Lighting.AddLight`/`PlotTileLine`) and `netUpdate` — no
+//!   such layers in the pool. SOUND rides the `wants_sound` seam
 //!   (S1-E-21h d76): the 601 portal pair, the 259/438/462/389/980 latch
 //!   chain, the 270 skull and the 581 vortex dart (686's
 //!   `DD2_BetsyFireballShot` rides `wants_tracked`, W4-d80).
-//! - The Harpy-charm tail (`:57769-57793`, `AI_001_Features`) is NOT called
-//!   from this module: the ported feature exists
-//!   (`projectile_harpy_charm::charm_tail`, slice A calls it), but [`step`]
-//!   has no `npcs`/`immune` parameters and the only call site
-//!   (projectile.rs:37203) does not thread them — BLOCKED on that dispatch
-//!   signature (reported c1056).
+//! - The Harpy-charm tail (`:58735-58759`, `AI_001_Features`) runs at the end
+//!   of [`finish_flight`] (after the `+16` clamp, before the movement
+//!   stand-in) via `projectile_harpy_charm::charm_tail`; the `npcs`/`immune`
+//!   slices are threaded from the dispatch (projectile.rs:49813).
 //! - The clamp is the C# 's upper bound only for non-1006 kinds
-//!   (`:57760-57767`): no slice-B kind sets `flag4`, so `-16` never applies
-//!   here. The rotation is computed before the clamp, matching `:57582` then
-//!   `:57753`.
+//!   (`:58726-58733`): no slice-B kind sets `flag4`, so `-16` never applies
+//!   here. The rotation is computed before the clamp, matching `:58547` then
+//!   `:58718`.
 
 use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 
+use crate::npc::Npc;
 use crate::projectile::{
     BALLISTA_SHOT, BETSY_FIREBALL, BLOWUP_SMOKE_MOONLORD, BRAIN_SCRAMBLER, CANNON_EXPLOSIVE,
     DEERCLOPS_ICE_CHUNK, FLAMING_WOOD, GOLEM_EYE_BEAM, MINI_RETINA_LASER, PHANTASMAL_BOLT,
@@ -114,14 +111,14 @@ pub(crate) fn covers(kind: u16) -> bool {
     SLICE_B_KINDS.contains(&kind)
 }
 
-/// The `flag3` skip switch (`Projectile.cs:55947-56032`): the kinds whose
-/// flight counter holds at rest (no `ai[0]++` at `:56038-56041`). The
-/// slice-B members of the C# list: 259 (`:55972`), 270 (`:55974`), 325
-/// (`:55984`), 389 (`:55991`), 436 (`:55993`), 438 (`:55994`), 449
-/// (`:55997`), 462 (`:55999`), 601 (`:56013`), 606 (`:56014`, M2-MOUNT-4),
-/// 980 (`:56029`). The other five (581/622/680/686/962) are NOT on the
+/// The `flag3` skip switch (`Projectile.cs:56908-57004`): the kinds whose
+/// flight counter holds at rest (no `ai[0]++` at `:57001-57004`). The
+/// slice-B members of the C# list: 259 (`:56935`), 270 (`:56937`), 325
+/// (`:56947`), 389 (`:56954`), 436 (`:56956`), 438 (`:56957`), 449
+/// (`:56960`), 462 (`:56962`), 601 (`:56976`), 606 (`:56977`, M2-MOUNT-4),
+/// 980 (`:56992`). The other five (581/622/680/686/962) are NOT on the
 /// list — they count like arrows. `flag4` (the inverted gravity) is
-/// 1006-only (`:56034-56036`) — no slice-B kind sets it.
+/// 1006-only (`:56997-56998`) — no slice-B kind sets it.
 fn counts_flight(kind: u16) -> bool {
     !matches!(
         kind,
@@ -134,58 +131,166 @@ fn counts_flight(kind: u16) -> bool {
             | SAUCER_LASER
             | PHANTASMAL_BOLT
             | CANNON_EXPLOSIVE
-            // W4-d8 DOC-SWEEP (3): the 606 is on the flag3 list (`:56014`).
+            // W4-d8 DOC-SWEEP (3): the 606 is on the flag3 list (`:56977`).
             | SCUTLIX_LASER
             | TRAP_VENOM_DART
     )
 }
 
-/// Consume the six `Main.rand` draws `Dust.NewDust`'s default block spends
-/// after a successful allocation (`Dust.cs:170-190`): the two `Next(1)` box
-/// offsets (width/height < 5 clamp to 5), the two `Next(-20, 21)` velocity
-/// rolls, the `Next(3)` frame-Y pick and the `Next(-20, 21)` scale roll. The
-/// pressure-band draw (`Dust.cs:114-152`) depends on the live pool slot the
-/// slice-B arms do not model; the audit counts only these six (B483-3/4/5).
-/// The dust bodies stay skipped — only the stream step is reproduced.
-///
-/// NOT modelled — audit **a06-x113-2** (BLOCKED-CROSSFILE, deliberately left
-/// as a doc note): `Dust.NewDust`'s `Dust.cs:103-108` off-screen early-out
-/// (`return 6000` BEFORE any draw when the padded screen rect misses the
-/// position) and the `Dust.cs:121-155` pressure-band `Next(k)` gate both need
-/// inputs this seam does not receive — the screen rect (`Main.screenPosition`
-/// / `screenWidth` / `screenHeight`, i.e. `ProjectilePool::screen_width` in
-/// this port) and the live dust-pool occupancy. `step`'s only call site
-/// (projectile.rs:38381) passes `(p, world, owner, rng)`, and the helper is
-/// also shared with `projectile_ai001_c`. So every replay here spends the six
-/// draws even where the C# would have spent ZERO; closing that needs the
-/// `step` signature (projectile.rs) widened, not this file alone.
-pub(crate) fn consume_new_dust_draws(rng: &mut dyn DropRng) {
-    let _ = rng.next_max(1); // position.X (`num2 - 4`, `:170`)
-    let _ = rng.next_max(1); // position.Y (`num3 - 4`, `:171`)
-    let _ = rng.next_range(-20, 21); // velocity.X (`:172`)
-    let _ = rng.next_range(-20, 21); // velocity.Y (`:173`)
-    let _ = rng.next_max(3); // frame.Y (`:175`)
-    let _ = rng.next_range(-20, 21); // scale (`:190`)
+/// `Dust.NewDust(pos, w, h, type, sx, sy, alpha, color, scale)` on the live
+/// pool (`DustPool::new_dust` ≡ `Dust.cs:75-256`): the guards, the off-screen
+/// cull (`Dust.cs:97-101`), the pressure bands (`:114-152`), the six default
+/// draws (`:153-193`), ChildSafety (`:194-213`) and the per-type tweaks
+/// (`:214-252`) all run in C# order on the caller's `UpdateProjectiles`
+/// stream. Returns the slot index (the `6000` sentinel on a refusal).
+#[allow(clippy::too_many_arguments)]
+fn spawn_dust(
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+    rng: &mut dyn DropRng,
+    pos: Vec2,
+    w: i32,
+    h: i32,
+    dust_type: i32,
+    speed_x: f32,
+    speed_y: f32,
+    alpha: i32,
+    color: Color,
+    scale: f32,
+) -> usize {
+    dust.new_dust(
+        &mut crate::projectile_trail_dust::DustDraw(rng),
+        dust_ctx,
+        world,
+        pos,
+        w,
+        h,
+        dust_type,
+        speed_x,
+        speed_y,
+        alpha,
+        color,
+        scale,
+    )
+}
+
+/// `Dust.NewDustDirect` (`Dust.cs:65-73`): a NaN-velocity guard on top of
+/// [`spawn_dust`].
+#[allow(clippy::too_many_arguments)]
+fn spawn_dust_direct(
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+    rng: &mut dyn DropRng,
+    pos: Vec2,
+    w: i32,
+    h: i32,
+    dust_type: i32,
+    speed_x: f32,
+    speed_y: f32,
+    alpha: i32,
+    color: Color,
+    scale: f32,
+) -> usize {
+    dust.new_dust_direct(
+        &mut crate::projectile_trail_dust::DustDraw(rng),
+        dust_ctx,
+        world,
+        pos,
+        w,
+        h,
+        dust_type,
+        speed_x,
+        speed_y,
+        alpha,
+        color,
+        scale,
+    )
+}
+
+/// `Dust.NewDustPerfect` (`Dust.cs:55-64`): a 0×0 `NewDust` whose position and
+/// velocity are overwritten.
+fn spawn_dust_perfect(
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    world: &World,
+    rng: &mut dyn DropRng,
+    pos: Vec2,
+    dust_type: i32,
+    velocity: Vec2,
+) -> usize {
+    dust.new_dust_perfect(
+        &mut crate::projectile_trail_dust::DustDraw(rng),
+        dust_ctx,
+        world,
+        pos,
+        dust_type,
+        Some(velocity),
+        0,
+        Color::default(),
+        1.0,
+    )
+}
+
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`):
+/// `NextVector2Unit() * (half_w, half_h) * NextFloat()` — two `NextFloat`
+/// draws (the angle first, the radius after the half-extent scale).
+fn next_vector2_circular(rng: &mut dyn DropRng, half_w: f32, half_h: f32) -> Vec2 {
+    let angle = std::f32::consts::PI * 2.0 * rng.next_float();
+    let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+    Vec2::new(unit.x * half_w, unit.y * half_h) * rng.next_float()
+}
+
+/// `Utils.RandomVector2` (`Utils.cs:2591-2594`): two `NextDouble` draws
+/// widened to f32 with `(max - min) * d + min`.
+fn random_vector2(rng: &mut dyn DropRng, min: f32, max: f32) -> Vec2 {
+    let dx = (max - min) * rng.next_double() as f32 + min;
+    let dy = (max - min) * rng.next_double() as f32 + min;
+    Vec2::new(dx, dy)
+}
+
+/// `MathHelper.Lerp` (`a + (b - a) * t`, no clamping).
+fn lerp(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+/// `PortalHelper.GetPortalColor(owner, (int)ai[0])` (`PortalHelper.cs:380-394`)
+/// with the alpha forced to 255 (`Projectile.cs:55015`/`:55052`): the
+/// single-player `netMode == 0` colour through the teleport-dust helper.
+fn portal_dust_color(p: &Projectile) -> Color {
+    let c = crate::teleport_dust::portal_color(p.owner as i32 * 2 + p.ai[0] as i32, 0);
+    Color::new(c.r, c.g, c.b, 255)
 }
 
 /// The shared flight tail — a replication of
 /// `Projectile::ai_style1_flight`'s body below the gravity
-/// (projectile.rs:5064-5080): the default rotation (`AI_001`'s `:57750`
-/// `atan2(vy, vx) + 1.57f`), the `:57753-57768` upper clamp and the
-/// movement's kill-on-tile integration (the port's `HandleMovement`
-/// stand-in). The C# order is rotation (`:57582-57752`) THEN clamp
-/// (`:57753-57768`); no slice-B kind sets `flag4`/`flag8`, so only the
+/// (projectile.rs:12661-12714): the default rotation (`AI_001`'s `:58715`
+/// `atan2(vy, vx) + 1.57f`), the `:58718-58734` upper clamp, the Harpy-charm
+/// tail (`:58735-58759`) and the movement's kill-on-tile integration (the
+/// port's `HandleMovement` stand-in). The C# order is rotation
+/// (`:58547-58717`) THEN clamp (`:58718-58734`) THEN the charm tail
+/// (`:58735-58759`); no slice-B kind sets `flag4`/`flag8`, so only the
 /// `+16` bound applies (`-16` is 1006-only). The per-kind rotation tails
 /// overwrite `rot` AFTER this call, exactly as `ai_style1_rider` does
-/// (projectile.rs:5154-5157); they must read the pre-clamp velocity.
-fn finish_flight(p: &mut Projectile, world: &World, _rng: &mut dyn DropRng) {
-    // `:57582-57750` — the rotation tail runs first, before the clamp.
+/// (projectile.rs:12728); they must read the pre-clamp velocity.
+fn finish_flight(
+    p: &mut Projectile,
+    world: &World,
+    npcs: &[Npc],
+    immune: &[i32],
+    _rng: &mut dyn DropRng,
+) {
+    // `:58547-58717` — the rotation tail runs first, before the clamp.
     p.rot = p.vel.y.atan2(p.vel.x) + 1.57;
-    // `:57753-57768` — `flag8` is true and `flag4` false for every
+    // `:58718-58734` — `flag8` is true and `flag4` false for every
     // slice-B kind, so the C# clamps the upper bound only.
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
+    // `:58735-58759` — the Harpy-charm tail (`AI_001_Features`): runs after
+    // the clamp, before the movement stand-in (c17546).
+    crate::projectile_harpy_charm::charm_tail(p, world, npcs, immune);
     // W4-d8 DOC-SWEEP (3) — `HandleMovement`'s Martian-laser arm
     // (`:18294-18301`): on the FIRST blocked move the 440/449/606 latch
     // `ai[1] = 1`, take one last step with the collision-clipped `velocity`
@@ -247,41 +352,50 @@ fn finish_flight(p: &mut Projectile, world: &World, _rng: &mut dyn DropRng) {
                 p.pos += Vec2::new(sc.vel[0], sc.vel[1]);
                 // velocity = lastVelocity: p.vel is unchanged (the C# restore).
             } else {
-                // `:17865`/`:17904-17906` + `:18113-18119` — the 601 portal
-                // bolt's impact: C# takes the collision-clipped last step
+                // `:17865`/`:17904-17906` — the collision-clipped last step
                 // (`TileCollision(flag6=true, flag6=true)` then
-                // `SlopeCollision(..., fall: true)`), calls
-                // `PortalHelper.TryPlacingPortal(this, lastVelocity, velocity)`
-                // for the local owner (`owner == Main.myPlayer`), then
-                // `position += velocity; Kill();`. The placement intent is
+                // `SlopeCollision(..., fall: true)`): the 601 portal bolt's
+                // impact (`:18113-18119`: `TryPlacingPortal(this,
+                // lastVelocity, velocity)` for the local owner, then
+                // `position += velocity; Kill();`) and the aiStyle-1 fallback
+                // (`:19871-19872`: `position += velocity; Kill();`) both
+                // advance by the clipped delta before the kill, and the
+                // trailing `UpdatePosition` (`:19878` → `:20466`) advances by
+                // that same clipped velocity once more (no slice-B kind is in
+                // its `:20456` skip list here — the 449/606 stick rides the
+                // branch above with ai[1] == 1). The 601 placement intent is
                 // parked for the pool (this arm has no slot pool; the pool
                 // runs `portal_try_place` + `AddPortal` on the same sub-step).
-                // The 601 `Kill()` dust census (`:72454-72469`) is owned by
+                // The 601 `Kill()` dust census (`:73763-73779`) is owned by
                 // the deferred death-dust lane (`projectile_death_dust.rs`),
                 // which replays it once per death — no draws here.
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [p.pos.x, p.pos.y],
+                    [p.vel.x, p.vel.y],
+                    p.w,
+                    p.h,
+                    true,
+                    true,
+                );
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [p.pos.x, p.pos.y],
+                    tc.vel,
+                    p.w,
+                    p.h,
+                    true,
+                );
                 if p.kind == CANNON_EXPLOSIVE {
-                    let tc = crate::collision::tile_collision(
-                        world,
-                        [p.pos.x, p.pos.y],
-                        [p.vel.x, p.vel.y],
-                        p.w,
-                        p.h,
-                        true,
-                        true,
-                    );
-                    let sc = crate::collision::slope_collision(
-                        world,
-                        [p.pos.x, p.pos.y],
-                        tc.vel,
-                        p.w,
-                        p.h,
-                        true,
-                    );
                     p.wants_portal_place = Some(([p.pos.x, p.pos.y], [p.vel.x, p.vel.y]));
-                    p.pos += Vec2::new(sc.vel[0], sc.vel[1]);
                 }
+                let clipped = Vec2::new(sc.vel[0], sc.vel[1]);
+                p.pos += clipped;
                 p.active = false;
                 p.time_left = 0;
+                // `:19878`/`:20466` — the trailing `UpdatePosition` adds the
+                // resolved velocity again on the death tick.
+                p.pos += clipped;
             }
         } else {
             // S1-P-i57 — the `ai_style1_flight` swap rides here too (the
@@ -306,37 +420,51 @@ fn finish_flight(p: &mut Projectile, world: &World, _rng: &mut dyn DropRng) {
 /// port (the same stand-in the other owner-aware arms use); `None` means no
 /// player resolved and the steering is skipped. Every early `Kill(); return`
 /// is the port's death convention (`active = false`, `time_left = 0`).
-pub(crate) fn step(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn step_dust(
     p: &mut Projectile,
     world: &World,
     owner: Option<(f32, f32)>,
     rng: &mut dyn DropRng,
+    npcs: &[Npc],
+    immune: &[i32],
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     // ---- 1. The hook group above the counter ------------------------------
-    // `:54066-54120` — the Cannon Explosive (601): the portal light
-    // (`:54068-54071`, skipped), the alpha-1..15 dust window (`:54072-54086`
-    // — the 4× dust 264 BODIES skipped, but each `Dust.NewDust` (6 draws) +
-    // `Utils.RandomVector2(Main.rand, -1, 1)` (2 draws) is consumed) + the
-    // Item114/115 portal cues (PORTED below, S1-E-21h d76),
+    // `:55006-55060` — the Cannon Explosive (601): the portal light
+    // (`:55008-55011`, skipped), the alpha-1..15 dust window (`:55012-55035`
+    // — the 4× dust 264 bodies + the Item114/115 portal cues, ported below),
     // the alpha fade 15, the 2-frame cycle at 4 ticks/frame
-    // (`Main.projFrames[601] = 2`), the alpha-0 dust 263 (`:54109-54119`;
-    // its six draws are consumed, the body stays unspawned).
+    // (`Main.projFrames[601] = 2`) and the alpha-0 dust 263 (`:55049-55059`).
     if p.kind == CANNON_EXPLOSIVE {
-        // `:54072-54095` — the alpha-1..15 window: the 4× dust 264 bodies
-        // are not spawned but their `NewDust` + `Utils.RandomVector2` draws are
-        // consumed, and the portal cue plays — `ai[0] != 0` → Item114, else
-        // Item115 (`:54087-54094`,
+        // `:55012-55035` — the alpha-1..15 window: the 4× dust 264 body
+        // (`Dust.NewDust(Center, 0, 0, 264)`) is configured and the portal
+        // cue plays — `ai[0] != 0` → Item114, else Item115 (`:55027-55034`,
         // S1-E-21h d76), at `base.position`, once per tick while the window
         // holds (the C# has no latch here — the alpha fade closes it).
         if p.alpha > 0 && p.alpha <= 15 {
-            // `:54076-54086` — the 4× dust 264 BODIES stay skipped, but each
-            // spends a `Dust.NewDust` (6 draws) + `Utils.RandomVector2`
-            // (2 `NextDouble`), i.e. 32 stream steps per tick while the
-            // window holds (B483-4).
+            // `:55018-55026` — the 4× dust 264: `NewDust(Center, 0, 0, 264)`
+            // then position = Center, velocity = velocity * 2f +
+            // Utils.RandomVector2(Main.rand, -1f, 1f), the portal colour
+            // (A = 255), scale 1.2, noLight, noGravity (`customData` is the
+            // dropped player reference).
+            let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
+            let color = portal_dust_color(p);
             for _ in 0..4 {
-                consume_new_dust_draws(rng);
-                let _ = rng.next_double();
-                let _ = rng.next_double();
+                let idx = spawn_dust(
+                    dust, dust_ctx, world, rng, center, 0, 0, 264, 0.0, 0.0, 0,
+                    Color::default(), 1.0,
+                );
+                let rv = random_vector2(rng, -1.0, 1.0);
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.position = center;
+                    d.velocity = p.vel * 2.0 + rv;
+                    d.color = color;
+                    d.scale = 1.2;
+                    d.no_light = true;
+                    d.no_gravity = true;
+                }
             }
             let style = if p.ai[0] != 0.0 { 114 } else { 115 };
             p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
@@ -353,10 +481,23 @@ pub(crate) fn step(
                 p.frame = 0;
             }
         }
-        // `:54109-54119` — the alpha-0 dust 263's six `NewDust` draws are
-        // consumed (the body stays unspawned).
+        // `:55049-55059` — the alpha-0 dust 263: `NewDust(Center, 0, 0, 263)`,
+        // position = Center, velocity = velocity / 4f, portal colour (A = 255),
+        // noGravity, scale 0.6.
         if p.alpha == 0 {
-            consume_new_dust_draws(rng);
+            let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
+            let color = portal_dust_color(p);
+            let idx = spawn_dust(
+                dust, dust_ctx, world, rng, center, 0, 0, 263, 0.0, 0.0, 0,
+                Color::default(), 1.0,
+            );
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.position = center;
+                d.velocity = p.vel / 4.0;
+                d.color = color;
+                d.no_gravity = true;
+                d.scale = 0.6;
+            }
         }
     }
     // `:54150-54174` — the Brain Scrambler (436): the ai[1] sound latch
@@ -420,16 +561,25 @@ pub(crate) fn step(
         };
         if p.ai[1] == 0.0 {
             p.local_ai[0] += step;
-            // `:54804-54813` — the 606's first-ramp-tick dust burst: four
+            // `:55752-55761` — the 606's first-ramp-tick dust burst: four
             // `Dust.NewDust(Center - velocity / 2f, 0, 0, 182, 0f, 0f, 100,
-            // default, 1.4f)` bodies (0×0 → the 5×5 clamp, `Dust.cs:160-168`)
-            // stay unspawned, but each spends the six default draws
-            // (`Dust.cs:177-197`) = 24 stream steps, ONCE per life — on the
-            // tick `localAI[0]` first reaches `num57` (5). RNG order: after
-            // the ramp add, before the cap.
+            // default, 1.4f)` bodies with `velocity *= 0.2f;
+            // velocity += velocity / 10f; noGravity = true`, ONCE per life —
+            // on the tick `localAI[0]` first reaches `num57` (5). RNG order:
+            // after the ramp add, before the cap.
             if p.local_ai[0] == step && p.kind == SCUTLIX_LASER {
+                let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
+                let origin = center - p.vel / 2.0;
                 for _ in 0..4 {
-                    consume_new_dust_draws(rng);
+                    let idx = spawn_dust(
+                        dust, dust_ctx, world, rng, origin, 0, 0, 182, 0.0, 0.0, 100,
+                        Color::default(), 1.4,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.velocity *= 0.2;
+                        d.velocity += p.vel / 10.0;
+                        d.no_gravity = true;
+                    }
                 }
             }
 
@@ -445,13 +595,25 @@ pub(crate) fn step(
             }
         }
     }
-    // `:54829-54832` — the Ray Gunner (438): light only (skipped); the
+    // `:55777-55780` — the Ray Gunner (438): light only (skipped); the
     // kind's state rides the ai[1] latch + the speed fade below.
-    // `:54860-54876` — the Phantasmal Bolt (462): the dust 229
-    // (`:54862-54867`; the body stays unspawned, its six `NewDust` draws
-    // come FIRST, before the counter), the 5-frame cycle at 9 ticks/frame.
+    // `:55808-55824` — the Phantasmal Bolt (462): the dust 229
+    // (`:55810-55815`, `Dust.NewDust(Center, 0, 0, 229, 0f, 0f, 100)` +
+    // noLight/noGravity/velocity/position −4/scale 0.8; it comes FIRST,
+    // before the counter), the 5-frame cycle at 9 ticks/frame.
     if p.kind == PHANTASMAL_BOLT {
-        consume_new_dust_draws(rng);
+        let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
+        let idx = spawn_dust(
+            dust, dust_ctx, world, rng, center, 0, 0, 229, 0.0, 0.0, 100,
+            Color::default(), 1.0,
+        );
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_light = true;
+            d.no_gravity = true;
+            d.velocity = p.vel;
+            d.position -= Vec2::ONE * 4.0;
+            d.scale = 0.8;
+        }
         p.frame_counter += 1;
         if p.frame_counter >= 9 {
             p.frame_counter = 0;
@@ -461,10 +623,12 @@ pub(crate) fn step(
             }
         }
     }
-    // `:55164-55196` — the Flaming Wood (325): the alpha fade 100, the
-    // light (`:55171`, skipped), the two dust rolls at alpha == 0
+    // `:56113-56145` — the Flaming Wood (325): the alpha fade 100, the
+    // light (`:56120`, skipped), the two dust rolls at alpha == 0
     // (`Main.rand.Next(3)` / `Next(4)` + their inner `Next(10)`/`Next(5)`
-    // draws, `:55175-55189`, SKIPPED — zero RNG in the aiStyle-1 pool),
+    // draws, `:56121-56139`: the dust-6/31 BODIES stay unspawned, but the
+    // gate rolls and each taken body's six `NewDust` internals + the extra
+    // scale/fadeIn roll are consumed — the `:45-60` draw-mirror policy),
     // the ai[1] sound latch (Item42 is played by slice A — F519 c1881;
     // this slice-B step is kind-disjoint for 325).
     if p.kind == FLAMING_WOOD {
@@ -472,9 +636,19 @@ pub(crate) fn step(
         if p.alpha < 0 {
             p.alpha = 0;
         }
+        if p.alpha == 0 {
+            if rng.next_range(0, 3) != 0 {
+                consume_new_dust_draws(rng);
+                let _ = rng.next_range(0, 10); // `Main.rand.Next(10)` (`:56127`)
+            }
+            if rng.next_range(0, 4) == 0 {
+                consume_new_dust_draws(rng);
+                let _ = rng.next_range(0, 5); // `Main.rand.Next(5)` (`:56136`)
+            }
+        }
         if p.ai[1] == 0.0 {
             p.ai[1] = 1.0;
-            // SoundID.Item42 (`:55194`, legacy id-2 style 42, SoundID.cs:498)
+            // SoundID.Item42 (`:56143`, legacy id-2 style 42, SoundID.cs:498)
             // is queued by the live slice-A arm (projectile_ai001_a.rs).
         }
     }
@@ -499,17 +673,29 @@ pub(crate) fn step(
             }
             PHANTASMAL_BOLT => {
                 p.ai[1] = 1.0;
-                // `:55272-55279` — the ONE Next(2) cue pick: 0 → Item124,
+                // `:56221-56228` — the ONE Next(2) cue pick: 0 → Item124,
                 // else Item125. The draw rides UpdateProjectiles.
                 let style = if rng.next_range(0, 2) == 0 { 124 } else { 125 };
                 p.wants_sound = Some((2, style, p.pos.x, p.pos.y, 0.0, 1.0));
-                // `:55281-55289` — the `Next(5, 10)` dust count and the
-                // `num81` × `Dust.NewDust` BODIES: the bodies stay skipped,
-                // but the count roll and each body's six internal draws are
-                // consumed so the stream stays aligned (B483-3).
+                // `:56229-56238` — `vector20 = Vector2.Normalize(velocity)`,
+                // the `Next(5, 10)` dust count and the `num83` ×
+                // `Dust.NewDust(Center, 0, 0, 229, 0f, 0f, 100)` bodies
+                // (velocity.Y--, += vector20 * 2f, position −4, noGravity).
+                let center = p.pos + Vec2::new(p.w * 0.5, p.h * 0.5);
+                let len = (p.vel.x * p.vel.x + p.vel.y * p.vel.y).sqrt();
+                let vector20 = p.vel / len;
                 let count = rng.next_range(5, 10);
                 for _ in 0..count {
-                    consume_new_dust_draws(rng);
+                    let idx = spawn_dust(
+                        dust, dust_ctx, world, rng, center, 0, 0, 229, 0.0, 0.0, 100,
+                        Color::default(), 1.0,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.velocity.y -= 1.0;
+                        d.velocity += vector20 * 2.0;
+                        d.position -= Vec2::ONE * 4.0;
+                        d.no_gravity = true;
+                    }
                 }
             }
             MINI_RETINA_LASER => {
@@ -1177,13 +1363,16 @@ mod tests {
                 style.map(|s| (2, s, 1600.0, 800.0, 0.0, 1.0)),
                 "ai1 {ai1} alpha {alpha}"
             );
-            // `:18113-18117` — the clipped last step: the 10-wide bolt at
-            // x 1600 stops flush at the wall face 1616 (`velocity` = +6),
-            // and `TryPlacingPortal(this, lastVelocity, velocity)` parks the
-            // PRE-move position + lastVelocity for the pool.
+            // `:18117` + `:19878`/`:20466` — the clipped last step: the
+            // 10-wide bolt at x 1600 stops flush at the wall face 1616
+            // (`velocity` = +6), `position += velocity; Kill();` advances it
+            // once and the trailing `UpdatePosition` advances it by the same
+            // clipped velocity again (1600 + 6 + 6); `TryPlacingPortal(this,
+            // lastVelocity, velocity)` parks the PRE-move position +
+            // lastVelocity for the pool.
             assert_eq!(
-                p.pos.x, 1606.0,
-                "the clipped last step `position += velocity` (`:18117`)"
+                p.pos.x, 1612.0,
+                "the clipped last step `position += velocity` (`:18117`) + `UpdatePosition` (`:20466`)"
             );
             assert_eq!(
                 p.wants_portal_place,

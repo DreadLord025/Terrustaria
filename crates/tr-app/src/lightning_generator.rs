@@ -5,23 +5,23 @@
 //! (`Utilities/Terraria/Utilities/FloatRange.cs:6-47`).
 //!
 //! CENSUS VERDICT (fold 4): the generator is NOT render-only. The
-//! `SolidTileCollision` probe (`:112-117`, `:164-181`) truncates the bolt
+//! `SolidTileCollision` probe (`:150-155`, `:209-226`) truncates the bolt
 //! at the first solid-or-sloped tile / liquid surface, sets
 //! `collidedWithTile` (the 203 Kill's `flag6` → the projectile RE-CENTERS
 //! on the bolt's last position and `localAI[0]` picks 1 vs 2,
-//! `Projectile.cs:70818-70825`), and the generated `positions` array IS
+//! `Projectile.cs:71972-71983`), and the generated `positions` array IS
 //! the damage hitbox (`customHitbox = new MultiPointHitbox(new Point(16,
-//! 16), bolt.positions)`, `:70795`/`:70834`). Only `CalcRotations`/
-//! `SmoothRotations` (`:206-241`) are render-only — they feed the bolt
-//! DRAW angles, no gameplay reads them; they stay the documented skip
-//! (the `calc_rotations` parameter rides for parity, the rotations array
-//! stays `None` on the damage path — `GenerateMainBoltPath` passes
-//! `calcRotations: false` anyway, `:248-251`).
+//! 16), bolt.positions)`, `:71948`/`:71987`). `CalcRotations`/
+//! `SmoothRotations` (`:251-286`) feed the bolt DRAW angles; `Generate`
+//! fills `Bolt.rotations` for every listed bolt when `calcRotations` is
+//! true (`:106-112`), so `generate` carries the same flag. The damage
+//! path is unaffected (`GenerateMainBoltPath` and `CanHitTarget` pass
+//! `calcRotations: false`, `:288-296`).
 //!
 //! RNG contract: the whole family draws ZERO `Main.rand` — every roll
 //! rides its OWN `LCG32Random(seed)` where the seed is the projectile's
 //! `ai[2]` (the storm spawn's `Main.rand.Next(MaxFloatInt + 1)` draw,
-//! `WorldGen.cs:72005`, happens at SPAWN time, not here). The bolt path
+//! `WorldGen.cs:72809`, happens at SPAWN time, not here). The bolt path
 //! is therefore a pure function of `(seed, target, direction, config,
 //! world tiles)` — deterministic by construction, no stream interference
 //! (the `npc_ai_style28` unwired-maths precedent).
@@ -30,7 +30,7 @@
 //! `PickLayerToReroll` comparisons/divisions run in f64 exactly like the
 //! C# (`r >= (double)(1f - chance)`, `r /= (double)chance`); `NextFloat`
 //! is the f32 CAST of the double (`:40-43`). `Utils.RotatedBy` takes the
-//! double angle and spins with float cos/sin (`Utils.cs:1675-1684`, the
+//! double angle and spins with float cos/sin (`Utils.cs:1744-1753`, the
 //! shared [`crate::bow_launch::rotated_by`]). `Utils.Remap` is the
 //! clamped lerp (the shared [`crate::projectile::remap`]).
 //!
@@ -52,7 +52,7 @@ use crate::projectile::remap;
 /// 48-bit `FastRandom`: `state = (uint)((int)state * -1856014347 + 1)`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Lcg32Random {
-    /// `public uint state` — the fork seed reads `state + 1` (`:141`).
+    /// `public uint state` — the fork seed reads `state + 1` (`:184`).
     pub state: u32,
 }
 
@@ -155,7 +155,7 @@ impl MultiPointHitbox {
     }
 }
 
-/// `Utils.Including` (`Utils.cs:957-963`): the rect grown to contain the
+/// `Utils.Including` (`Utils.cs:971-978`): the rect grown to contain the
 /// point — `min(Left, X)`, `max(Right, X)`, `min(Top, Y)`, `max(Bottom,
 /// Y)`. NOTE the C# reads `Right`/`Bottom` (exclusive edges), so a point
 /// exactly on the right edge does NOT grow the rect.
@@ -166,8 +166,10 @@ fn including(rect: Rect, x: i32, y: i32) -> Rect {
     Rect::new(num, num3, num2 - num, rect.bottom().max(y) - num3)
 }
 
-/// `LightningGenerator.Bolt` (`:11-24`). `rotations` stays `None` on the
-/// damage path (`CalcRotations` is the render-only skip, module doc).
+/// `LightningGenerator.Bolt` (`:11-24`). `rotations` is filled by
+/// `generate` when `calc_rotations` is true (`:106-112`); it stays `None`
+/// on the damage path (`generate_main_bolt_path`/`can_hit_target` pass
+/// `calcRotations: false`).
 #[derive(Clone, Debug)]
 pub(crate) struct Bolt {
     pub positions: Vec<Vec2>,
@@ -210,7 +212,7 @@ pub(crate) struct LightningGenerator {
 }
 
 impl LightningGenerator {
-    /// The static ctor's `StormLightning` (`:285-304`).
+    /// The static ctor's `StormLightning` (`:60-79`).
     pub fn storm_lightning() -> Self {
         Self {
             source_rotation_limit: std::f32::consts::PI / 9.0,
@@ -233,7 +235,7 @@ impl LightningGenerator {
         }
     }
 
-    /// The static ctor's `LightningStrikeWeapon` (`:305-324`): the 1117
+    /// The static ctor's `LightningStrikeWeapon` (`:81-100`): the 1117
     /// weapon bolt — shorter (750), tighter source cone (PI/36), and
     /// `SolidTileCollision = false` (it phases through tiles).
     pub fn lightning_strike_weapon() -> Self {
@@ -258,7 +260,7 @@ impl LightningGenerator {
         }
     }
 
-    /// `GetArcSurgeWeaponGenerator` (`:258-281`): the 1122's generator,
+    /// `GetArcSurgeWeaponGenerator` (`:303-326`): the 1122's generator,
     /// parameterized on the hand→target distance (`Utils.Remap` over
     /// 0..1000). `SourceRotationLimit = 0`, `Length = 1` — the direction
     /// vector is the hand→centre delta itself, unscaled.
@@ -286,10 +288,12 @@ impl LightningGenerator {
     }
 
     /// `Generate(List<Bolt>, uint, Vector2, Vector2, bool, bool)`
-    /// (`:64-76`): the source-direction jitter (ONE `NextDouble` on a
+    /// (`:102-114`): the source-direction jitter (ONE `NextDouble` on a
     /// FRESH `LCG32Random(seed)` — the bolt walk then re-seeds its own
-    /// instance), the `Length` scale, the main-bolt walk. The
-    /// `calcRotations` tail is the render-only skip (module doc).
+    /// instance), the `Length` scale, the main-bolt walk. With
+    /// `calc_rotations` the `CalcRotations` tail (`:106-112`) fills
+    /// `rotations` for every bolt in the list (and the returned main bolt).
+    #[allow(clippy::too_many_arguments)]
     pub fn generate(
         &self,
         bolts: Option<&mut Vec<Bolt>>,
@@ -298,11 +302,12 @@ impl LightningGenerator {
         direction: Vec2,
         world: &World,
         calc_positions: bool,
+        calc_rotations: bool,
     ) -> Bolt {
         let jitter = (Lcg32Random::new(seed).next_double() * 2.0 - 1.0)
             * self.source_rotation_limit as f64;
         let direction = rotated_by(direction, jitter) * self.length;
-        self.generate_bolt(
+        let mut result = self.generate_bolt(
             bolts,
             seed,
             0,
@@ -313,10 +318,19 @@ impl LightningGenerator {
             self.step_size as f32,
             FloatRange::new(0.0, 1.0),
             world,
-        )
+        );
+        if calc_rotations {
+            result.rotations = Some(Self::calc_rotations(&result.positions));
+            if let Some(list) = bolts {
+                for bolt in list.iter_mut() {
+                    bolt.rotations = Some(Self::calc_rotations(&bolt.positions));
+                }
+            }
+        }
+        result
     }
 
-    /// `GenerateMainBoltPath` (`:248-251`) — the 203 Kill's call:
+    /// `GenerateMainBoltPath` (`:293-296`) — the 203 Kill's call:
     /// `calcPositions: true`, `calcRotations: false`, no fork list.
     pub fn generate_main_bolt_path(
         &self,
@@ -332,11 +346,12 @@ impl LightningGenerator {
             direction.unwrap_or(Vec2::Y),
             world,
             true,
+            false,
         )
     }
 
-    /// `CanHitTarget` (`:243-246`) — the worldgen storm-spawn gate
-    /// (`WorldGen.cs:72012`): the position-free walk's collision verdict.
+    /// `CanHitTarget` (`:288-291`) — the worldgen storm-spawn gate
+    /// (`WorldGen.cs:72816`): the position-free walk's collision verdict.
     pub fn can_hit_target(
         &self,
         seed: u32,
@@ -352,14 +367,15 @@ impl LightningGenerator {
                 direction.unwrap_or(Vec2::Y),
                 world,
                 false,
+                false,
             )
             .collided_with_tile
     }
 
-    /// `GenerateBolt` (`:78-162`) — the layer-reroll walk, verbatim. The
+    /// `GenerateBolt` (`:116-207`) — the layer-reroll walk, verbatim. The
     /// fork recursion only fires with a bolt list (`bolts != null`,
-    /// `:137`); the damage path passes `None`, but the fork-roll DRAWS
-    /// (`NextFloat` at `:134`) still happen — they ride this generator's
+    /// `:179`); the damage path passes `None`, but the fork-roll DRAWS
+    /// (`NextFloat` at `:176`) still happen — they ride this generator's
     /// own LCG, not `Main.rand`.
     #[allow(clippy::too_many_arguments)]
     fn generate_bolt(
@@ -378,7 +394,7 @@ impl LightningGenerator {
         let mut rng = Lcg32Random::new(seed);
         let mut num = 0.0f32;
         let mut array = vec![0.0f32; self.layers];
-        // `ToTileCoordinates` (`Utils.cs:1807-1810`): `(int)v >> 4` — an
+        // `ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4` — an
         // arithmetic shift (floor), NOT a truncating `/16` (differs for
         // `v.x` in `(-16, 0)`, where the C# tile is `-1`).
         let point = ((target_pos.x as i32) >> 4, (target_pos.y as i32) >> 4);
@@ -387,7 +403,7 @@ impl LightningGenerator {
         let num2 = value.length();
         value /= num2;
         let value2 = Vec2::new(value.y, 0.0 - value.x);
-        // `:89` — `(int)Math.Max(num2 * 2f / stepSize, 1f)`. `Math.Max` returns
+        // `:127` — `(int)Math.Max(num2 * 2f / stepSize, 1f)`. `Math.Max` returns
         // NaN when either operand is NaN, unlike `f32::max` which returns the
         // non-NaN operand; the second operand is the finite constant `1`, so
         // testing the first suffices. A zero-length bolt (`num2 == 0`) is NOT
@@ -425,7 +441,7 @@ impl LightningGenerator {
                 break;
             }
             let num6 = (1.0 - num5 / num2).clamp(0.0, 1.0);
-            // `:112-117` — the tile truncation: a NEW tile (not the
+            // `:150-155` — the tile truncation: a NEW tile (not the
             // target's own) that reads solid-or-sloped or liquid-surface.
             let vt = ((vector.x as i32) >> 4, (vector.y as i32) >> 4);
             if self.solid_tile_collision && vt != point && self.tile_collision(vector, world) {
@@ -494,14 +510,14 @@ impl LightningGenerator {
             vector += rotated_by(vector2, num as f64) * step_size;
             i += 1;
         }
-        // `:152-156` — the early-break resize (`Array.Resize(i + 1)`).
+        // `:197-201` — the early-break resize (`Array.Resize(i + 1)`).
         if calc_positions {
             if i < num3 {
                 positions.truncate((i + 1) as usize);
             }
             bolt.positions = positions;
         }
-        // `:157-160` — the main bolt always joins the list; a fork only
+        // `:202-205` — the main bolt always joins the list; a fork only
         // when it walked past 2 steps.
         if let Some(list) = bolts {
             if bolt.is_main_bolt() || i > 2 {
@@ -511,7 +527,7 @@ impl LightningGenerator {
         bolt
     }
 
-    /// `TileCollision` (`:164-181`): out-of-world/null → false;
+    /// `TileCollision` (`:209-226`): out-of-world/null → false;
     /// `SolidOrSlopedTile` → true; else the liquid-surface probe —
     /// `liquid > 0 && (int)Y % 16 > 16 * (255 - liquid) / 255` (INTEGER
     /// division on the right, the C#'s own).
@@ -533,7 +549,7 @@ impl LightningGenerator {
         false
     }
 
-    /// `PickLayerToReroll` (`:183-194`): the geometric layer pick — the
+    /// `PickLayerToReroll` (`:228-239`): the geometric layer pick — the
     /// f64 `r` against `(double)(1f - chance)`, then `r /= (double)
     /// chance` per layer. The out-param lands on `Layers` when no layer
     /// fired (the C# `for` leaves `layer == Layers`).
@@ -549,7 +565,7 @@ impl LightningGenerator {
         false
     }
 
-    /// `PickHighLayerToReroll` (`:196-204`): the mirrored pick.
+    /// `PickHighLayerToReroll` (`:241-249`): the mirrored pick.
     fn pick_high_layer_to_reroll(&self, r: f64, chance: f32, layer: &mut usize) -> bool {
         if !self.pick_layer_to_reroll(r, chance, layer) {
             return false;
@@ -557,6 +573,60 @@ impl LightningGenerator {
         *layer = self.layers - 1 - *layer;
         true
     }
+
+    /// `CalcRotations` (`:251-274`) + `SmoothRotations` (`:276-286`):
+    /// the per-point heading array `Generate` fills for every listed bolt
+    /// when `calcRotations` is true (`:106-112`); `EmitSpawnDust` reads it
+    /// (`StormLightningParticle.cs:97-106`).
+    pub(crate) fn calc_rotations(positions: &[Vec2]) -> Vec<f32> {
+        let mut rotations = vec![0.0f32; positions.len()];
+        if rotations.len() >= 2 {
+            let mut num = 0usize;
+            let mut num2 = to_rotation(positions[0] - positions[1]);
+            rotations[num] = num2;
+            num += 1;
+            while num < rotations.len() - 1 {
+                let num3 = to_rotation(positions[num] - positions[num + 1]);
+                rotations[num] = num2 + wrap_angle(num3 - num2) / 2.0;
+                num += 1;
+                num2 = num3;
+            }
+            rotations[num] = num2;
+            Self::smooth_rotations(&mut rotations);
+        }
+        rotations
+    }
+
+    /// `SmoothRotations` (`:276-286`).
+    fn smooth_rotations(rotations: &mut [f32]) {
+        let mut num = rotations[0];
+        for i in 1..rotations.len() - 1 {
+            let num2 = rotations[i];
+            let num3 = rotations[i + 1];
+            rotations[i] = num2 + (wrap_angle(num - num2) + wrap_angle(num3 - num2)) / 2.0;
+            num = num2;
+        }
+    }
+}
+
+/// XNA `Vector2.ToRotation` (`(float)Math.Atan2(Y, X)`).
+fn to_rotation(v: Vec2) -> f32 {
+    (v.y as f64).atan2(v.x as f64) as f32
+}
+
+/// `MathHelper.WrapAngle` — folds into (-pi, pi] (XNA semantics; the
+/// `npc::angle_lerp` convention). In-range angles return unchanged, exactly
+/// like the C# early return.
+fn wrap_angle(angle: f32) -> f32 {
+    if angle > -std::f32::consts::PI && angle <= std::f32::consts::PI {
+        return angle;
+    }
+    let mut wrapped = (angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
+        - std::f32::consts::PI;
+    if wrapped <= -std::f32::consts::PI {
+        wrapped += std::f32::consts::TAU;
+    }
+    wrapped
 }
 
 // =====================================================================
@@ -619,17 +689,20 @@ mod tests {
 
     /// Intersects: the target inflates by PointSize/2 = 8 (`:27`), the
     /// bounding early-out, then the per-point Contains with the (int)
-    /// truncation. A single point at (100.5, 100.5) truncates to (100,
-    /// 100): the target rect (90, 90, 4, 4) inflates to (82, 82, 20, 20)
-    /// → contains (100, 100) → hit. The rect (110, 110, 4, 4) inflates
-    /// to (102, 102, 20, 20) → 100 < 102 → miss (the bounding rect
-    /// (100, 100, 0, 0) also fails the strict intersect).
+    /// truncation. A point at (100.5, 100.5) truncates to (100, 100):
+    /// the target rect (90, 90, 4, 4) inflates to (82, 82, 20, 20),
+    /// which strictly straddles (100, 100) → hit. The rect (110, 110, 4,
+    /// 4) inflates to (102, 102, 20, 20) → Contains fails → miss (for a
+    /// single-point zero-width bounding rect (100, 100, 0, 0), the
+    /// strict intersect also fails there: 102 < 100 is false).
     #[test]
     fn w4_d21_the_hitbox_inflates_the_target_and_tests_points() {
         // A SINGLE point's `CenteredRectangle(p, Zero)` + `Including` leaves a
-        // zero-width BoundingRect (C# `Utils.cs:957-963`), and XNA's strict
-        // `Intersects` rejects it before the Contains walk — so the fixture
-        // carries a second point to give the bounding rect extent.
+        // zero-width BoundingRect (C# `Utils.cs:971-978`), which still passes
+        // the strict `Intersects` whenever the inflated target strictly
+        // straddles the point (82 < 100 < 102); the second point only widens
+        // the bbox so the edge-touching target below is not cut off by the
+        // zero-width early-out.
         let h = MultiPointHitbox::new(
             (16, 16),
             vec![Vec2::new(100.5, 100.5), Vec2::new(140.0, 140.0)],
@@ -645,8 +718,8 @@ mod tests {
         assert!(!h.intersects(Rect::new(109, 109, 1, 1)));
     }
 
-    /// The three configs are the verbatim static-ctor rows (`:285-324`)
-    /// and the Arc Surge distance remaps (`:258-281`).
+    /// The three configs are the verbatim static-ctor rows (`:60-100`)
+    /// and the Arc Surge distance remaps (`:303-326`).
     #[test]
     fn w4_d21_the_generator_configs_are_verbatim() {
         let storm = LightningGenerator::storm_lightning();
@@ -654,7 +727,7 @@ mod tests {
         assert_eq!((storm.length, storm.step_size, storm.layers), (1000.0, 8, 4));
         assert!((storm.source_rotation_limit - std::f32::consts::PI / 9.0).abs() < 1e-7);
         let strike = LightningGenerator::lightning_strike_weapon();
-        assert!(!strike.solid_tile_collision, ":323 — the 1117 phases");
+        assert!(!strike.solid_tile_collision, ":99 — the 1117 phases");
         assert_eq!((strike.length, strike.step_size), (750.0, 8));
         assert!((strike.source_rotation_limit - std::f32::consts::PI / 36.0).abs() < 1e-7);
         // Arc Surge at distance 0: the remaps sit at their from-min ends.
@@ -673,7 +746,7 @@ mod tests {
     /// The bolt walk is a pure function of the seed: two runs off the
     /// same seed produce IDENTICAL positions; a different seed diverges.
     /// The main bolt reaches the target neighbourhood (the last position
-    /// is within one step of the target, `:107-110` breaks at
+    /// is within one step of the target, `:144-146` breaks at
     /// `num5 < stepSize`).
     #[test]
     fn w4_d21_the_bolt_path_is_seed_deterministic() {
@@ -691,11 +764,11 @@ mod tests {
         assert!(last.distance(target) < 64.0, "the walk closes on the target");
         // The walk advances stepSize (8) per step over the ~1000-px
         // source distance → ~125 positions; num3 = (int)(dist*2/8) = 250
-        // is only the capacity ceiling (`:89-91`, the break trims).
+        // is only the capacity ceiling (`:127`, the break trims).
         assert!(a.positions.len() > 100 && a.positions.len() <= 251);
     }
 
-    /// The tile truncation (`:112-117`): a solid row across the world at
+    /// The tile truncation (`:150-155`): a solid row across the world at
     /// tile y=5 (world y 80..96) stops the storm bolt — collidedWithTile
     /// true, the last position inside the row. The 1117's generator
     /// (SolidTileCollision false) phases through the SAME row.
@@ -710,18 +783,18 @@ mod tests {
         let target = Vec2::new(160.0, 160.0);
         let storm = LightningGenerator::storm_lightning()
             .generate_main_bolt_path(42, target, None, &w);
-        assert!(storm.collided_with_tile, ":115");
+        assert!(storm.collided_with_tile, ":153");
         let last = *storm.positions.last().unwrap();
         assert!((64.0..112.0).contains(&last.y), "the walk died at/above the row");
         assert!(storm.positions.len() < 251, "the resize trimmed the tail");
         // The progress window narrowed to the collision fraction.
-        assert!(storm.progress_range.maximum < 1.0, ":114");
+        assert!(storm.progress_range.maximum < 1.0, ":152");
         let strike = LightningGenerator::lightning_strike_weapon()
             .generate_main_bolt_path(42, target, None, &w);
-        assert!(!strike.collided_with_tile, ":323 — no tile collision");
+        assert!(!strike.collided_with_tile, ":99 — no tile collision");
     }
 
-    /// The liquid-surface probe (`:175-179`): a FULL liquid cell (255)
+    /// The liquid-surface probe (`:220-224`): a FULL liquid cell (255)
     /// collides at any Y inside it (`16*(255-255)/255 = 0`, every
     /// `(int)Y % 16 >= 0 > 0` is false at Y%16==0 — the top pixel row
     /// passes, the rest collide). A half cell (128) collides only below
@@ -741,11 +814,11 @@ mod tests {
         assert!(!g.tile_collision(Vec2::new(160.0, 167.0), &w));
         // Y%16 = 8 → 8 > 7 → collision.
         assert!(g.tile_collision(Vec2::new(160.0, 168.0), &w));
-        // Out of world → false (`:167-170`).
+        // Out of world → false (`:211-215`).
         assert!(!g.tile_collision(Vec2::new(-16.0, 160.0), &w));
     }
 
-    /// CanHitTarget is the position-free walk's verdict (`:243-246`):
+    /// CanHitTarget is the position-free walk's verdict (`:288-291`):
     /// air → true, the solid row → false.
     #[test]
     fn w4_d21_can_hit_target_is_the_collision_verdict() {

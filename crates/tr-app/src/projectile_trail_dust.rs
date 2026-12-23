@@ -894,7 +894,7 @@ pub(crate) fn trident_pulse_dust(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 28 — the Frost Bolt family (`Projectile.cs:26555-26675`).
+// aiStyle 28 — the Frost Bolt family (`Projectile.cs:26857-26984`).
 // ---------------------------------------------------------------------------
 
 /// Site 26633 — the Frost Blast 309's per-tick 3× dust 185

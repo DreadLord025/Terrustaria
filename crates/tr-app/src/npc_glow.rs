@@ -4,9 +4,13 @@
 //! hard-codes its sheet index(es), gate and colour; this module ports those
 //! RECORDS as a census of the sheet ids (the port's pillar ghosts
 //! `render/entities.rs:3347-3392` already draw their own hard-coded ids; this
-//! table pins their ids and completes the census). Census only: no render
-//! path reads [`NPC_GLOW_RECORDS`] yet — the entity glow-draw binding that
-//! will consume it is still pending.
+//! table pins their ids and completes the census). Consumed by the entity
+//! renderer's generic glow pass (`render/entities.rs` `draw_npc_glow_overlays`
+//! via [`body_glow_plan`]): the per-row sheet id, tint class and 4-copy ghost
+//! ring for the plain `DrawNPC` body arms. The arms that already have their
+//! own dedicated draws (427/426, 541, 568/569, 520, 416, 548, 493/507/422/517)
+//! and the still-unwired complex arms (DD2 551/564/565, 402's oldPos trail,
+//! 381's rider frame) are skipped by [`body_glow_plan`].
 //!
 //! Census notes (verbatim source state, not port gaps):
 //! - The Firefly 355 / LightningBug 358 arms draw the NAMED sheets
@@ -19,7 +23,7 @@
 //! - The Golem 245/246/249 arms draw `Golem[1..3]`/`Extra[106/107]`
 //!   (`:25729-25768`), not GlowMask ids.
 //! - 393 (SaucerTurret) shares the 392-395 arm but draws NO glow (only the
-//!   −8 origin shift, `:24594-24597`); 382 (RayGunner) draws `Extra[1]`
+//!   −8 origin shift, `:25157-25160`); 382 (RayGunner) draws `Extra[1]`
 //!   only (`:25932`) — its glow is not a GlowMask sheet.
 
 /// One NPC glow record: the type, its GlowMask sheet id(s) and the C# draw
@@ -34,9 +38,200 @@ pub struct NpcGlowRecord {
     pub line: u32,
 }
 
+/// How `Main.DrawNPC` tints the overlay of one [`NPC_GLOW_RECORDS`] row
+/// (`Main.cs:25511-26892`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NpcGlowTint {
+    /// `new Color(255 - alpha, ..., 0)`.
+    Grey255A0,
+    /// `new Color(128 - alpha / 2, ..., 0)`.
+    Grey128A0,
+    /// `new Color(127 - alpha / 2, ..., 0)` (399).
+    Grey127A0,
+    /// `new Color(255 - alpha, ..., 255 - alpha)` (also `GetAlpha(Color.White)`).
+    Grey255A255,
+    /// literal `new Color(255, 255, 255, 0)`.
+    WhiteA0,
+    /// literal `new Color(255, 255, 255, 100)`.
+    WhiteA100,
+    /// literal `new Color(200, 200, 200, 100)`.
+    Grey200A100,
+    /// literal `new Color(200, 200, 200, 200)`.
+    Grey200A200,
+    /// literal `new Color(200, 200, 200, 0)` (392/394/395).
+    Grey200A0,
+    /// `Color.White` with `A = 200` (437's first mask).
+    White200,
+    /// `new Color(200, 200, 200, 100) * 0.5f` (344).
+    Grey200A100Half,
+    /// 387: `White * 0.75`, lerped to White while `ai[0] > 0`, `* Opacity`.
+    Turret387,
+    /// 412-414: `(255 - alpha)` grey, or the 414 tail's `localAI[2]` recolour.
+    Crawltipede,
+    /// 160: `(128 - alpha / 2)` grey dimmed by `1 - shimmerTransparency`.
+    Grey128A0Shimmer,
+}
+
+/// The 4-copy `(64, 64, 64, 0)` ghost ring a body arm draws with its overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NpcGlowGhosts {
+    None,
+    /// After the body: `velocity.RotatedBy(i*pi/2) * (base + |GetAlpha(c)-0.5|*base)`.
+    Velocity,
+    /// After the body: `UnitX.RotatedBy(i*pi/2) * 4` (419, `ai[2] < -6`).
+    UnitXAfter,
+    /// Before the body: `UnitX.RotatedBy(i*pi/2) * base` (346, 315).
+    UnitXBefore,
+}
+
+/// The draw spec the entity renderer derives from one [`NPC_GLOW_RECORDS`] row.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct NpcGlowPlan {
+    pub mask: u16,
+    pub tint: NpcGlowTint,
+    pub ghosts: NpcGlowGhosts,
+    pub ghost_base: f32,
+    /// The `+ 4f` anchor term (653 draws `+ 3f`).
+    pub y_plus: f32,
+    /// The `origin = halfSize + (origin_x, 0)` X shift (518 draws -10).
+    pub origin_x: f32,
+    /// The 392/394/395 `Center`-floored anchor instead of the generic bottom anchor.
+    pub centre_anchor: bool,
+}
+
+/// The body-arm record of `npc`: the largest `line` (419's and 421's earlier
+/// rows are the oldPos-trail / player-latch arms, not the body overlay).
+pub(crate) fn body_glow_record(npc: u16) -> Option<&'static NpcGlowRecord> {
+    NPC_GLOW_RECORDS
+        .iter()
+        .filter(|r| r.npc == npc)
+        .max_by_key(|r| r.line)
+}
+
+/// Resolve the overlay the generic NPC glow pass draws for `npc`, reading the
+/// sheet ids from [`NPC_GLOW_RECORDS`] and the per-row tint/ghost detail from
+/// `Main.cs:25511-26892`. `None` for the rows dedicated arms already draw
+/// (427/426, 541, 568/569, 520, 416, 548, 493/507/422/517) and the still
+/// unwired arms (551, 564/565, 402's trail, 381's rider frame).
+pub(crate) fn body_glow_plan(npc: u16, variation_index: i32) -> Option<NpcGlowPlan> {
+    let rec = body_glow_record(npc)?;
+    let mut plan = NpcGlowPlan {
+        mask: rec.masks[0],
+        tint: NpcGlowTint::Grey255A0,
+        ghosts: NpcGlowGhosts::None,
+        ghost_base: 0.0,
+        y_plus: 4.0,
+        origin_x: 0.0,
+        centre_anchor: false,
+    };
+    match npc {
+        // Dedicated arms in `render/entities.rs`.
+        427 | 426 | 541 | 568 | 569 | 520 | 416 | 548 | 493 | 507 | 422 | 517 => return None,
+        // Still-unwired complex arms: DD2Betsy (24068), DD2DarkMage (24440),
+        // the StardustWormHead oldPos trail (24824) and BrainScrambler's
+        // Extra[0] rider frame (26442).
+        551 | 564 | 565 | 402 | 381 => return None,
+        // `:25164-25172`: (200, 200, 200, 0) at the floored Centre anchor.
+        392 | 395 | 394 => {
+            plan.tint = NpcGlowTint::Grey200A0;
+            plan.centre_anchor = true;
+        }
+        // `:25671`: mask 100 is the body overlay (101 rides Extra[20]).
+        399 => plan.tint = NpcGlowTint::Grey127A0,
+        // `GetAlpha(Color.White)` / literal (255-alpha) grey.
+        24 | 639 | 640 | 641 | 642 | 643 | 644 | 645 | 646 | 647 | 648 | 649 | 650 | 651
+        | 652 => plan.tint = NpcGlowTint::Grey255A255,
+        // `:26292`: literal (255, 255, 255, 0), +4 anchor.
+        654 | 383 | 386 | 388 | 389 => plan.tint = NpcGlowTint::WhiteA0,
+        // `:26296`: literal (255, 255, 255, 0), +3 anchor.
+        653 => {
+            plan.tint = NpcGlowTint::WhiteA0;
+            plan.y_plus = 3.0;
+        }
+        // `:26558`: White*0.75, lerped to White while ai[0] > 0.
+        387 => plan.tint = NpcGlowTint::Turret387,
+        // `:26585`: mask 109 on the frame (mask 108 is the full-sheet twin).
+        437 => plan.tint = NpcGlowTint::White200,
+        // `:26643`, `:26700`, `:26703`, `:26706`: (255-alpha) all four channels.
+        472 | 409 | 410 | 407 => plan.tint = NpcGlowTint::Grey255A255,
+        // `:26764`: 157 + type - 412; 414's tail recolours on localAI[2] != 0.
+        412 | 413 | 414 => plan.tint = NpcGlowTint::Crawltipede,
+        // `:26697`, `:26709-26736`: (128 - alpha/2) grey a0.
+        411 | 405 | 406 | 424 | 423 | 420 | 425 | 429 | 421 => {
+            plan.tint = NpcGlowTint::Grey128A0;
+        }
+        // `:26740`: 4 velocity ghosts, radius 0.25 + |...|*0.25.
+        418 => {
+            plan.tint = NpcGlowTint::Grey255A255;
+            plan.ghosts = NpcGlowGhosts::Velocity;
+            plan.ghost_base = 0.25;
+        }
+        // `:26772`: 4 velocity ghosts, radius 0.5 + |...|*0.5.
+        415 => {
+            plan.tint = NpcGlowTint::Grey255A255;
+            plan.ghosts = NpcGlowGhosts::Velocity;
+            plan.ghost_base = 0.5;
+        }
+        // `:26781-26798`: velocity ghosts while ai[2] >= -6, else UnitX * 4.
+        419 => {
+            plan.tint = NpcGlowTint::Grey255A255;
+            plan.ghosts = NpcGlowGhosts::Velocity;
+            plan.ghost_base = 0.5;
+        }
+        // `:26801`: 4 velocity ghosts, radius 0.25 + |...|*0.25.
+        417 => {
+            plan.tint = NpcGlowTint::Grey255A255;
+            plan.ghosts = NpcGlowGhosts::Velocity;
+            plan.ghost_base = 0.25;
+        }
+        // `:26822-26828`: 4 velocity ghosts, origin halfSize + (-10, 0).
+        518 => {
+            plan.tint = NpcGlowTint::Grey255A255;
+            plan.ghosts = NpcGlowGhosts::Velocity;
+            plan.ghost_base = 0.5;
+            plan.origin_x = -10.0;
+        }
+        // `:26831`: (200, 200, 200, 100) * 0.5.
+        344 => plan.tint = NpcGlowTint::Grey200A100Half,
+        // `:26838`: 4 UnitX * 4 ghosts, then the (200, 200, 200, 100) body.
+        346 => {
+            plan.tint = NpcGlowTint::Grey200A100;
+            plan.ghosts = NpcGlowGhosts::UnitXBefore;
+            plan.ghost_base = 4.0;
+        }
+        // `:26848`: 4 UnitX * 2 ghosts, then the (200, 200, 200, 200) body.
+        315 => {
+            plan.tint = NpcGlowTint::Grey200A200;
+            plan.ghosts = NpcGlowGhosts::UnitXBefore;
+            plan.ghost_base = 2.0;
+        }
+        // `:26854-26860`: (200, 200, 200, 100).
+        525 | 526 | 527 => plan.tint = NpcGlowTint::Grey200A100,
+        // `:26863`: (255, 255, 255, 100).
+        533 => plan.tint = NpcGlowTint::WhiteA100,
+        // `:26868`: variation != 1 -> 166, else 352; shimmer dims RGB.
+        160 => {
+            plan.tint = NpcGlowTint::Grey128A0Shimmer;
+            if variation_index == 1 {
+                plan.mask = rec.masks[1];
+            }
+        }
+        // `:26884`: variation != 1 -> 167, else 350 (altTexture != 1; the port
+        // has no altTexture field) / 351.
+        209 => {
+            plan.tint = NpcGlowTint::Grey128A0;
+            if variation_index == 1 {
+                plan.mask = rec.masks[1];
+            }
+        }
+        _ => return None,
+    }
+    Some(plan)
+}
+
 /// The census, in `Main.DrawNPC` source order. Colour/gate detail rides the
-/// per-row comments. Census only: no render/draw pass reads this table yet
-/// (the entity glow-draw binding is still pending).
+/// per-row comments; [`body_glow_plan`] turns a row into the draw spec the
+/// renderer consumes.
 pub const NPC_GLOW_RECORDS: &[NpcGlowRecord] = &[
     // :23873 — VortexHornet, (255-alpha) grey a0.
     NpcGlowRecord { npc: 427, masks: &[152], line: 23873 },
@@ -210,12 +405,15 @@ pub const NPC_GLOW_RECORDS: &[NpcGlowRecord] = &[
     NpcGlowRecord { npc: 209, masks: &[167, 350, 351], line: 26884 },
 ];
 // The census is COMPLETE for `Main.DrawNPC`'s GlowMask draws
-// (`Main.cs:23873-26888`): 76 records over 74 npc types. No draw pass reads
-// `NPC_GLOW_RECORDS` yet — it is the verified census that the pending
-// entity glow-draw binding will consume. The named-sheet
-// arms (Firefly/Lightningbug, Prime's Bone_Eyes/Bone_Laser/EyeLaser/Probe,
-// the Golem extras, the Wraith/Reaper eyes) and the non-glow twins (393,
-// 382, 516) are documented in the module header.
+// (`Main.cs:23873-26888`): 76 records over 74 npc types. The entity renderer's
+// `draw_npc_glow_overlays` (`render/entities.rs`) consumes it through
+// [`body_glow_plan`] for every plain body arm; the dedicated arms listed in
+// the module header draw their own rows, and the unwired complex arms
+// (551/564/565, 402's trail, 381's rider frame) remain as documented gaps.
+// The named-sheet arms (Firefly/Lightningbug, Prime's
+// Bone_Eyes/Bone_Laser/EyeLaser/Probe, the Golem extras, the Wraith/Reaper
+// eyes) and the non-glow twins (393, 382, 516) are documented in the module
+// header.
 
 
 #[cfg(test)]
@@ -257,5 +455,45 @@ mod tests {
         let r = |npc| NPC_GLOW_RECORDS.iter().find(|r| r.npc == npc).unwrap();
         assert_eq!(r(160).masks, &[166, 352]);
         assert_eq!(r(209).masks, &[167, 350, 351]);
+    }
+
+    #[test]
+    fn body_glow_plan_consumes_the_census_for_the_plain_arms() {
+        // 392/394/395 saucers: the Centre-floored (200,200,200,0) overlays.
+        let p = body_glow_plan(392, 0).unwrap();
+        assert_eq!((p.mask, p.tint, p.centre_anchor), (48, NpcGlowTint::Grey200A0, true));
+        assert_eq!(body_glow_plan(395, 0).unwrap().mask, 49);
+        assert_eq!(body_glow_plan(394, 0).unwrap().mask, 50);
+        // 24 FireImp GetAlpha(White) -> the 360 mask, (255-alpha) in all channels.
+        let p = body_glow_plan(24, 0).unwrap();
+        assert_eq!((p.mask, p.tint, p.ghosts), (360, NpcGlowTint::Grey255A255, NpcGlowGhosts::None));
+        // 653 HellButterfly uses the +3 anchor term; 654 Lavafly +4.
+        assert_eq!(body_glow_plan(653, 0).unwrap().y_plus, 3.0);
+        assert_eq!(body_glow_plan(654, 0).unwrap().mask, 290);
+        // 418 = 4 velocity ghosts at 0.25; 518 = 0.5 with the -10 origin shift.
+        let p = body_glow_plan(418, 0).unwrap();
+        assert_eq!((p.ghosts, p.ghost_base), (NpcGlowGhosts::Velocity, 0.25));
+        let p = body_glow_plan(518, 0).unwrap();
+        assert_eq!((p.ghost_base, p.origin_x), (0.5, -10.0));
+        // 346/315 draw their UnitX ghosts BEFORE the body.
+        assert_eq!(body_glow_plan(346, 0).unwrap().ghosts, NpcGlowGhosts::UnitXBefore);
+        assert_eq!(body_glow_plan(315, 0).unwrap().ghost_base, 2.0);
+        // 160/209 pick the town variant mask from the record's alternates.
+        assert_eq!(body_glow_plan(160, 0).unwrap().mask, 166);
+        assert_eq!(body_glow_plan(160, 1).unwrap().mask, 352);
+        assert_eq!(body_glow_plan(209, 0).unwrap().mask, 167);
+        assert_eq!(body_glow_plan(209, 1).unwrap().mask, 350);
+        // 421's body arm is the later record (26721 -> mask 146).
+        assert_eq!(body_glow_plan(421, 0).unwrap().mask, 146);
+        // Dedicated / unwired arms stay with their own draws.
+        for npc in [427u16, 426, 541, 568, 569, 520, 416, 548, 493, 507, 422, 517, 551, 564, 565, 402, 381, 393] {
+            assert!(body_glow_plan(npc, 0).is_none(), "npc {npc} is not a generic arm");
+        }
+        // Every plan comes from a census row's masks.
+        for npc in [24u16, 392, 399, 405, 412, 415, 418, 419, 429, 437, 518, 533] {
+            let plan = body_glow_plan(npc, 0).unwrap();
+            let rec = body_glow_record(npc).unwrap();
+            assert!(rec.masks.contains(&plan.mask), "npc {npc} mask {} not in census", plan.mask);
+        }
     }
 }

@@ -198,7 +198,13 @@ impl GenProgressHook for WorkerHook {
 /// surfaces the failure through `front_hint` and leaves the loading screen
 /// (`session.rs:373-375`).
 fn run_worker_guarded(body: impl FnOnce() -> JobResult) -> JobResult {
-    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+    // Inside `scope_panic_recovery` the global panic hook skips the crash log
+    // and modal dialog: this panic is recovered into `JobResult::Failed`, like
+    // C#'s per-pass `RunPass` catch (`WorldGenerator.cs:501-508`), never a
+    // fatal `DisplayException` (`Program.cs:238-241`).
+    match crate::scope_panic_recovery(|| {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(body))
+    }) {
         Ok(result) => result,
         Err(payload) => {
             let detail = payload

@@ -359,7 +359,9 @@ pub fn ai_style70(
 /// `life <= 0` (the `checkDead` gate `:78998-79001`; `realLife` is -1
 /// for the bubble, the `active` term is the caller's).
 /// `SetStrikePhaseChange` (`:78993`, `:91951-91957`) is
-/// `netMode == 1`-only — inert in single-player, not ported. RNG-free.
+/// `netMode == 1`-only — inert in single-player; the predicted client strike
+/// latches `PendingDamage.phase_change` from this post-strike state in
+/// `netglue.rs::send_npc_strike`. RNG-free.
 pub fn bubble_check_dead(npc: &mut Npc) {
     // `:79004-79005` — ai[0] = 1, ai[1] = 4.
     npc.ai[0] = 1.0;

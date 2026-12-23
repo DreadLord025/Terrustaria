@@ -4927,7 +4927,11 @@ impl App {
         // favourites hydrate too (BUG-03's card→session half).
         if let FlowClick::CharPlay(i) = click {
             if let Some(path) = self.players.get(i).and_then(|p| p.path.clone()) {
-                if let Ok(file) = crate::player_file::read_player_file(&path) {
+                // The card's `.plr` load draws any rejected-prefix re-roll on
+                // the shared `Main.rand` (`Item.cs:522`), the app's global stream.
+                if let Ok(file) =
+                    crate::player_file::read_player_file_with_rng(&path, self.rngs.global())
+                {
                     self.research.load_pairs(&file.research);
                     self.hydrate_favorites(file.inv_favorites);
                     self.player_name = file.name.clone();
@@ -7534,7 +7538,10 @@ pub(crate) mod front_flow_tests {
             net_proj_outbox: Vec::new(),
             net_proj_prev: std::collections::HashMap::new(),
             net_sync_cadence_timer: 0.0,
+            net_player_presync_timer: 0.0,
+            net_player_presync_done: false,
             net_interp_timer: 0.0,
+            npc_offset_delay_time: 60,
             net_npc_gen: std::collections::HashMap::new(),
             net_items: std::collections::HashMap::new(),
             net_items_dirty: false,
@@ -7593,7 +7600,8 @@ pub(crate) mod front_flow_tests {
             void_lens_selection: Vec::new(),
             slot_glow: crate::ui::glow::GlowState::default(),
             new_and_shiny: [false; crate::inv::INV_SLOTS],
-            ui_right_release_latch: true,
+            // `Main.mouseRightRelease` starts false (`Main.cs:1790`).
+            ui_right_release_latch: false,
             ui_left_release: false,
             buff_alpha: [0.0; crate::buffs::MAX_BUFFS],
             buff_removals: Vec::new(),
@@ -7681,7 +7689,9 @@ pub(crate) mod front_flow_tests {
             draw_release: false,
             net_release: false,
             frame_release: false,
+            rgb_release: true,
             alt_enter_latch: true,
+            release_inventory: true,
             all_chest_stack_hover: false,
             inventory_sort_hover: false,
             hotbar_lock_hover: false,

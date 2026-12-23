@@ -264,7 +264,7 @@ pub fn find_frame_extra7f(kind: FindFrameExtra7fKind, s: &mut FrameState, i: &Fr
                 s.row = 2;
             }
         }
-        // `case 534` in the humanoid-group case list (`NPC.cs:69422`)
+        // `case 534` in the humanoid-group case list (`NPC.cs:69494`)
         // → the shared fighter walk (`:69526-70570`) with the ONE
         // per-type override: the walk stride `num108 = 12`
         // (`:70443-70446` — the > 12 step, not the group's > 6; the

@@ -122,9 +122,10 @@ impl Color {
 }
 
 /// One dust record — `Dust.cs:10-52` with the three statics moved to
-/// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:48`) and `customData`
-/// (`Dust.cs:50`) are dropped: the port has no draw-time shader chain and the
-/// `customData` follower arms live in `UpdateDust` (S1-E-3).
+/// [`DustPool`]. `shader` (`ArmorShaderData`, `Dust.cs:48`) is dropped: the
+/// port has no draw-time shader chain. `customData` (`Dust.cs:50`) is carried
+/// only for the two tag kinds the follower arms read: a `Color`
+/// ([`Dust::custom_color`]) and an NPC slot ([`Dust::custom_npc`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Dust {
     /// The slot's own index, written once at pool init (`Main.cs:6686-6689`).
@@ -150,6 +151,12 @@ pub struct Dust {
     /// `Projectile.cs:40513`); `None` = no `Color` customData. Cleared on spawn
     /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
     pub custom_color: Option<Color>,
+    /// C# `Dust.customData` when it holds an `NPC` (`Dust.cs:50`,
+    /// `:2405-2409`) — the `Main.npc` slot whose per-tick displacement
+    /// `position - oldPosition` the type-272 follower adds to `position`
+    /// (`Dust.cs:2405-2409`). `None` = no NPC customData. Cleared on spawn
+    /// (`Dust.cs:184`) and copied by `CloneDust` (`:291`).
+    pub custom_npc: Option<usize>,
     pub alpha: i32,
     /// C# `Rectangle frame` (`Dust.cs:46`) — the 8×8 sheet cell
     /// (`frame.X = 10*Type`, per-100 shift, `Dust.cs:174-188`).
@@ -248,7 +255,7 @@ pub struct UpdateCtx {
     pub max_dust_to_draw: i32,
     /// `Main.screenPosition` (`Dust.cs:2420`).
     pub screen_position: Vec2,
-    /// `Main.screen_height` (`Dust.cs:2420`).
+    /// `Main.screenHeight` (`Dust.cs:2420`).
     pub screen_height: f32,
 }
 
@@ -615,6 +622,43 @@ impl DustPool {
         self.d_count = d_count;
     }
 
+    /// `Dust.NewDust`'s pre-loop guard chain and off-screen cull
+    /// (`Dust.cs:77-108`): `true` when the call proceeds to the slot scan,
+    /// `false` when it returns [`DUST_SENTINEL`] before any RNG draw.
+    pub fn new_dust_precheck(&self, ctx: &SpawnCtx, position: Vec2, dust_type: i32) -> bool {
+        // Guards (`Dust.cs:77-96`). The `Main.rand == null` re-seed
+        // (`:81-84`) has no port equivalent: streams are caller-owned and
+        // never null.
+        if ctx.game_menu {
+            return false;
+        }
+        if ctx.game_paused {
+            return false;
+        }
+        if ctx.generating {
+            return false;
+        }
+        // `Main.netMode == 2` (`:93-96`): server-only, dropped (single-player
+        // port).
+        // `Type < 0 || Type >= DustID.Count` (`:98-101`): the id-range arm sits
+        // between the `netMode == 2` drop and the cull in the C# order.
+        if !(0..DUST_ID_COUNT).contains(&dust_type) {
+            return false;
+        }
+        // Off-screen cull (`:97-101`): margin `num = (int)(400f*(1f-dCount))`.
+        // The `(int)` casts use the .NET `cvttss2si` conversion ([`csharp_int_cast`]),
+        // not Rust's saturating `as i32` (a NaN/huge position differs).
+        let margin = csharp_int_cast(400.0f32 * (1.0f32 - self.d_count));
+        let rx = csharp_int_cast(ctx.screen_position.x - margin as f32);
+        let ry = csharp_int_cast(ctx.screen_position.y - margin as f32);
+        let rw = ctx.screen_size.x as i32 + margin * 2;
+        let rh = ctx.screen_size.y as i32 + margin * 2;
+        let sx = csharp_int_cast(position.x);
+        let sy = csharp_int_cast(position.y);
+        // XNA `Rectangle.Intersects`: strict `<` on both axes.
+        rx < sx + 10 && sx < rx + rw && ry < sy + 10 && sy < ry + rh
+    }
+
     /// `Dust.NewDust` (`Dust.cs:75-256`) — the only allocator, verbatim:
     /// guards → cull → scan + pressure bands → default block → ChildSafety →
     /// per-type tweaks. Returns the slot index, or [`DUST_SENTINEL`]. The
@@ -636,37 +680,9 @@ impl DustPool {
         color: Color,
         scale: f32,
     ) -> usize {
-        // Guards (`Dust.cs:77-96`). The `Main.rand == null` re-seed
-        // (`:81-84`) has no port equivalent: streams are caller-owned and
-        // never null.
-        if ctx.game_menu {
-            return DUST_SENTINEL;
-        }
-        if ctx.game_paused {
-            return DUST_SENTINEL;
-        }
-        if ctx.generating {
-            return DUST_SENTINEL;
-        }
-        // `Main.netMode == 2` (`:93-96`): server-only, dropped (single-player
-        // port).
-        // `Type < 0 || Type >= DustID.Count` (`:98-101`): the id-range arm sits
-        // between the `netMode == 2` drop and the cull in the C# order.
-        if !(0..DUST_ID_COUNT).contains(&dust_type) {
-            return DUST_SENTINEL;
-        }
-        // Off-screen cull (`:97-101`): margin `num = (int)(400f*(1f-dCount))`.
-        // The `(int)` casts use the .NET `cvttss2si` conversion ([`csharp_int_cast`]),
-        // not Rust's saturating `as i32` (a NaN/huge position differs).
-        let margin = csharp_int_cast(400.0f32 * (1.0f32 - self.d_count));
-        let rx = csharp_int_cast(ctx.screen_position.x - margin as f32);
-        let ry = csharp_int_cast(ctx.screen_position.y - margin as f32);
-        let rw = ctx.screen_size.x as i32 + margin * 2;
-        let rh = ctx.screen_size.y as i32 + margin * 2;
-        let sx = csharp_int_cast(position.x);
-        let sy = csharp_int_cast(position.y);
-        // XNA `Rectangle.Intersects`: strict `<` on both axes.
-        if !(rx < sx + 10 && sx < rx + rw && ry < sy + 10 && sy < ry + rh) {
+        // Guards (`Dust.cs:77-96`) + off-screen cull (`:97-101`), before any
+        // RNG draw.
+        if !self.new_dust_precheck(ctx, position, dust_type) {
             return DUST_SENTINEL;
         }
         let armed = !self.child_safety.disabled;
@@ -733,8 +749,9 @@ impl DustPool {
                 d.frame_x = 10 * dust_type;
                 d.frame_y = 10 * rng.next_max(3);
                 // `dust.shader = null; dust.customData = null;` (`:183-184`) —
-                // `shader` dropped; `customData` clears the Color marker.
+                // `shader` dropped; `customData` clears the Color and NPC tags.
                 d.custom_color = None;
+                d.custom_npc = None;
                 d.no_light_emittance = false;
                 d.full_bright = false;
                 let mut num4 = dust_type;
@@ -968,6 +985,7 @@ impl DustPool {
                 obj.frame_w = rf.frame_w;
                 obj.frame_h = rf.frame_h;
                 obj.custom_color = rf.custom_color; // `:291` `obj.customData = rf.customData`
+                obj.custom_npc = rf.custom_npc;
                 // `obj.shader = rf.shader;` (`:290`) — dropped field. `noLightEmittance`, `fullBright`
                 // and `firstFrame` are not in the C# copy list either.
             }

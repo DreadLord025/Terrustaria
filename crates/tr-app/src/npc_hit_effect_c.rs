@@ -339,23 +339,23 @@ fn betsy_flipped_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos + Vec2::new(176.0, 54.0), vel, 1079, s); // :82206
-    gore.new_gore(rng, world, pos + Vec2::new(158.0, 90.0), vel, 1080, s); // :82207
-    gore.new_gore(rng, world, pos + Vec2::new(128.0, 94.0), vel, 1080, s); // :82208
-    gore.new_gore(rng, world, pos + Vec2::new(0.0, 0.0), vel, 1081, s); // :82209
-    gore.new_gore(rng, world, pos + Vec2::new(60.0, 12.0), vel, 1082, s); // :82210
-    gore.new_gore(rng, world, pos + Vec2::new(88.0, 18.0), vel, 1083, s); // :82211
-    gore.new_gore(rng, world, pos + Vec2::new(86.0, 26.0), vel, 1084, s); // :82212
-    gore.new_gore(rng, world, pos + Vec2::new(40.0, 16.0), vel, 1085, s); // :82213
-    gore.new_gore(rng, world, pos + Vec2::new(20.0, 10.0), vel, 1085, s); // :82214
-    gore.new_gore(rng, world, pos + Vec2::new(142.0, 36.0), vel, 1086, s); // :82215
+    gore.new_gore(rng, world, pos + Vec2::new(176.0, 54.0), vel, 1079, s); // :83232
+    gore.new_gore(rng, world, pos + Vec2::new(158.0, 90.0), vel, 1080, s); // :83233
+    gore.new_gore(rng, world, pos + Vec2::new(128.0, 94.0), vel, 1080, s); // :83234
+    gore.new_gore(rng, world, pos + Vec2::new(0.0, 0.0), vel, 1081, s); // :83235
+    gore.new_gore(rng, world, pos + Vec2::new(60.0, 12.0), vel, 1082, s); // :83236
+    gore.new_gore(rng, world, pos + Vec2::new(88.0, 18.0), vel, 1083, s); // :83237
+    gore.new_gore(rng, world, pos + Vec2::new(86.0, 26.0), vel, 1084, s); // :83238
+    gore.new_gore(rng, world, pos + Vec2::new(40.0, 16.0), vel, 1085, s); // :83239
+    gore.new_gore(rng, world, pos + Vec2::new(20.0, 10.0), vel, 1085, s); // :83240
+    gore.new_gore(rng, world, pos + Vec2::new(142.0, 36.0), vel, 1086, s); // :83241
 }
 
-/// The 572/573 DD2 Kobold Walker death (`NPC.cs:82232-82241`, sites 81-85):
+/// The 572/573 DD2 Kobold Walker death (`NPC.cs:83258-83267`, sites 81-85):
 /// the 20-dust type-5 burst, then 5 gores 993/996/995/994/994 at
 /// `Center - (10,10)` (+0/+20/+20/+34/+34 Y). The two tracked-sound stops
-/// (`:82230-82231`, `localAI[0]`/`localAI[1]`) draw NO random numbers — the
-/// tracked-sound seam is the wiring wave's (the S1-D-4b convention).
+/// (`:83256-83257`, `localAI[0]`/`localAI[1]`) draw NO random numbers and are
+/// returned as [`HitEffectOutcomeC::stop_local_ai_sounds`] (stops 0/1).
 fn kobold_walker_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -366,21 +366,22 @@ fn kobold_walker_death(
     hit_direction: f32,
 ) {
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
-    // `:82236` — vector6 = Center - (10,10).
+    // `:83262` — vector6 = Center - (10,10).
     let v6 = center(npc) - Vec2::new(10.0, 10.0);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, v6, vel, 993, s); // :82237
-    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 20.0), vel, 996, s); // :82238
-    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 20.0), vel, 995, s); // :82239
-    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 34.0), vel, 994, s); // :82240
-    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 34.0), vel, 994, s); // :82241
+    gore.new_gore(rng, world, v6, vel, 993, s); // :83263
+    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 20.0), vel, 996, s); // :83264
+    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 20.0), vel, 995, s); // :83265
+    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 34.0), vel, 994, s); // :83266
+    gore.new_gore(rng, world, Vec2::new(v6.x, v6.y + 34.0), vel, 994, s); // :83267
 }
 
-/// The 574/575 DD2 Kobold Flyer death (`NPC.cs:82256-82266`, sites 86-90):
+/// The 574/575 DD2 Kobold Flyer death (`NPC.cs:83282-83292`, sites 86-90):
 /// the 20-dust type-5 burst, then 5 gores 1050/1051/1052/1053/1054 at
 /// `Center - (30,10)` (+10/+30/+30/+0/+0 Y). The tracked-sound stop
-/// (`:82255`, `localAI[2]`) draws no random numbers (the wiring seam).
+/// (`:83281`, `localAI[2]`) draws no random numbers and is returned as
+/// [`HitEffectOutcomeC::stop_local_ai_sounds`] (stop 2).
 fn kobold_flyer_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -391,20 +392,20 @@ fn kobold_flyer_death(
     hit_direction: f32,
 ) {
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
-    // `:82260-82261` — num58 = 1050; vector7 = Center - (30,10).
+    // `:83286-83287` — num61 = 1050; vector7 = Center - (30,10).
     let v7 = center(npc) - Vec2::new(30.0, 10.0);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y + 10.0), vel, 1050, s); // :82262
-    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y + 30.0), vel, 1051, s); // :82263
-    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y + 30.0), vel, 1052, s); // :82264
-    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y), vel, 1053, s); // :82265
-    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y), vel, 1054, s); // :82266
+    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y + 10.0), vel, 1050, s); // :83288
+    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y + 30.0), vel, 1051, s); // :83289
+    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y + 30.0), vel, 1052, s); // :83290
+    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y), vel, 1053, s); // :83291
+    gore.new_gore(rng, world, Vec2::new(v7.x, v7.y), vel, 1054, s); // :83292
 }
 
-/// The 570/571 DD2 Drakin death (`NPC.cs:82280-82289`, sites 91-95): the
+/// The 570/571 DD2 Drakin death (`NPC.cs:83306-83315`, sites 91-95): the
 /// 20-dust type-5 burst, then 5 gores at the per-tier base
-/// (`num61 = type == 570 ? 1075 : 979`, `:82284`) with the type order
+/// (`num61 = type == 570 ? 1075 : 979`, `:83310`) with the type order
 /// `num61 / +2 / +2 / +3 / +1` at the +0/+20/+20/+20/+34 Y ladder.
 fn drakin_death(
     npc: &Npc,
@@ -417,22 +418,22 @@ fn drakin_death(
     hit_direction: f32,
 ) {
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
-    // `:82284` — the per-tier base.
+    // `:83310` — the per-tier base.
     let num61 = if npc_type == 570 { 1075 } else { 979 };
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, num61, s); // :82285
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num61 + 2, s); // :82286
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num61 + 2, s); // :82287
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num61 + 3, s); // :82288
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, num61 + 1, s); // :82289
+    gore.new_gore(rng, world, pos, vel, num61, s); // :83311
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num61 + 2, s); // :83312
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num61 + 2, s); // :83313
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num61 + 3, s); // :83314
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, num61 + 1, s); // :83315
 }
 
-/// The 568/569 DD2 Wither Beast death (`NPC.cs:82302-82311`, sites 96-100):
+/// The 568/569 DD2 Wither Beast death (`NPC.cs:83328-83337`, sites 96-100):
 /// the 20-dust type-5 burst, then the 5 fixed gores 1020/1021/1023/1022/1022
 /// at the +0/+20/+20/+34/+34 Y ladder (the type order is NOT a base+offset
-/// ladder — 1023 precedes the 1022 pair, `:82309-82311`).
+/// ladder — 1023 precedes the 1022 pair, `:83335-83337`).
 fn wither_beast_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -446,16 +447,16 @@ fn wither_beast_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 1020, s); // :82307
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1021, s); // :82308
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1023, s); // :82309
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 1022, s); // :82310
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 1022, s); // :82311
+    gore.new_gore(rng, world, pos, vel, 1020, s); // :83333
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1021, s); // :83334
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1023, s); // :83335
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 1022, s); // :83336
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 1022, s); // :83337
 }
 
-/// The 558/559/560 DD2 Wyvern death (`NPC.cs:82325-82344`, sites 101-107):
+/// The 558/559/560 DD2 Wyvern death (`NPC.cs:83351-83370`, sites 101-107):
 /// the 20-dust type-5 burst, then 7 gores at the per-tier base
-/// (`num66`: 558→974, 559→1040, 560→1045, `:82329-82337`) with the type
+/// (`num66`: 558→974, 559→1040, 560→1045, `:83355-83363`) with the type
 /// order `+2 / base / base / +4 / +1 / +3 / +3` at the +0/+10/+10/+10/+24/+24/+24
 /// Y ladder.
 fn wyvern_death(
@@ -469,7 +470,7 @@ fn wyvern_death(
     hit_direction: f32,
 ) {
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
-    // `:82329-82337` — the per-tier base (two independent ifs, not else-if).
+    // `:83355-83363` — the per-tier base (two independent ifs, not else-if).
     let mut num66 = 974;
     if npc_type == 559 {
         num66 = 1040;
@@ -480,16 +481,16 @@ fn wyvern_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, num66 + 2, s); // :82338
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, num66, s); // :82339
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, num66, s); // :82340
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, num66 + 4, s); // :82341
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 24.0), vel, num66 + 1, s); // :82342
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 24.0), vel, num66 + 3, s); // :82343
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 24.0), vel, num66 + 3, s); // :82344
+    gore.new_gore(rng, world, pos, vel, num66 + 2, s); // :83364
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, num66, s); // :83365
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, num66, s); // :83366
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, num66 + 4, s); // :83367
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 24.0), vel, num66 + 1, s); // :83368
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 24.0), vel, num66 + 3, s); // :83369
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 24.0), vel, num66 + 3, s); // :83370
 }
 
-/// The 566/567 DD2 Skeleton death (`NPC.cs:82358-82386`, sites 108-114):
+/// The 566/567 DD2 Skeleton death (`NPC.cs:83384-83412`, sites 108-114):
 /// the 20-dust type-236 burst, the 970 head, then SIX independent
 /// `Main.rand.Next(2) == 0` coin-gates (972/972/973/973/971/971). Each gate
 /// draws its `Next(2)` BEFORE the conditional spawn — a refused gate still
@@ -503,42 +504,42 @@ fn skeleton_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:82358-82361` — the dust is type 236 (NOT 5).
+    // `:83384-83387` — the dust is type 236 (NOT 5).
     death_dust_loop(npc, dust, dust_ctx, rng, world, 236, hit_direction, 20);
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 970, s); // :82362
-    // `:82363-82366` — gate 1: Next(2) then the conditional 972.
+    gore.new_gore(rng, world, pos, vel, 970, s); // :83388
+    // `:83389-83392` — gate 1: Next(2) then the conditional 972.
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 972, s); // :82365
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 972, s); // :83391
     }
-    // `:82367-82370` — gate 2: Next(2) then the conditional 972.
+    // `:83393-83396` — gate 2: Next(2) then the conditional 972.
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 972, s); // :82369
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 972, s); // :83395
     }
-    // `:82371-82374` — gate 3: Next(2) then the conditional 973.
+    // `:83397-83400` — gate 3: Next(2) then the conditional 973.
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 973, s); // :82373
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 973, s); // :83399
     }
-    // `:82375-82378` — gate 4: Next(2) then the conditional 973.
+    // `:83401-83404` — gate 4: Next(2) then the conditional 973.
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 973, s); // :82377
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 973, s); // :83403
     }
-    // `:82379-82382` — gate 5: Next(2) then the conditional 971 at +34.
+    // `:83405-83408` — gate 5: Next(2) then the conditional 971 at +34.
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 971, s); // :82381
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 971, s); // :83407
     }
-    // `:82383-82386` — gate 6: Next(2) then the conditional 971 at +34.
+    // `:83409-83412` — gate 6: Next(2) then the conditional 971 at +34.
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 971, s); // :82385
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 971, s); // :83411
     }
 }
 
-/// The 576/577 DD2 Ogre FLIPPED death (`NPC.cs:82404-82413`, sites 115-120):
+/// The 576/577 DD2 Ogre FLIPPED death (`NPC.cs:83430-83439`, sites 115-120):
 /// the 20-dust type-273 burst, then the 6 flipped gores. The head type is
-/// `1005 + (Next(5) == 0 ? 1 : 0)` (`:82406`, the draw rides the strike
-/// stream BEFORE the spawn); gores 1001 (`:82408`) and 1002 (`:82410`) get
+/// `1005 + (Next(5) == 0 ? 1 : 0)` (`:83432`, the draw rides the strike
+/// stream BEFORE the spawn); gores 1001 (`:83434`) and 1002 (`:83436`) get
 /// `rotation = π` post-writes on the returned slot (sentinel included).
 /// The non-flipped branch (`:83441-83449`) is the NEXT batch.
 fn ogre_flipped_death(
@@ -550,28 +551,28 @@ fn ogre_flipped_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:82400-82403` — the dust is type 273.
+    // `:83426-83429` — the dust is type 273.
     death_dust_loop(npc, dust, dust_ctx, rng, world, 273, hit_direction, 20);
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:82406` — the head's Next(5) type gate draws first.
+    // `:83432` — the head's Next(5) type gate draws first.
     let head = 1005 + if rng.next_max(5) == 0 { 1 } else { 0 };
     gore.new_gore(rng, world, pos, vel, head, s);
-    gore.new_gore(rng, world, pos + Vec2::new(18.0, 28.0), vel, 1000, s); // :82407
-    // `:82408-82409` — the 1001 gore, rotation = π on the slot.
+    gore.new_gore(rng, world, pos + Vec2::new(18.0, 28.0), vel, 1000, s); // :83433
+    // `:83434-83435` — the 1001 gore, rotation = π on the slot.
     let num71 = gore.new_gore(rng, world, pos + Vec2::new(-40.0, 70.0), vel, 1001, s);
     gore.slot_mut(num71).rotation = std::f32::consts::PI;
-    // `:82410-82411` — the 1002 gore, rotation = π on the slot.
+    // `:83436-83437` — the 1002 gore, rotation = π on the slot.
     let num71 = gore.new_gore(rng, world, pos + Vec2::new(4.0, 28.0), vel, 1002, s);
     gore.slot_mut(num71).rotation = std::f32::consts::PI;
-    gore.new_gore(rng, world, pos + Vec2::new(36.0, 90.0), vel, 1003, s); // :82412
-    gore.new_gore(rng, world, pos + Vec2::new(32.0, 90.0), vel, 1004, s); // :82413
+    gore.new_gore(rng, world, pos + Vec2::new(36.0, 90.0), vel, 1003, s); // :83438
+    gore.new_gore(rng, world, pos + Vec2::new(32.0, 90.0), vel, 1004, s); // :83439
 }
 
 /// The 576/577 DD2 Ogre NON-flipped death (`NPC.cs:83441-83449`, sites
 /// 121-126): the 20-dust type-273 burst, then the 6 non-flipped gores. The
-/// head type is `1005 + (Next(5) == 0 ? 1 : 0)` (`:82417`); unlike the
+/// head type is `1005 + (Next(5) == 0 ? 1 : 0)` (`:83443`); unlike the
 /// flipped branch, the 1001/1002 gores get NO rotation write here.
 fn ogre_death(
     npc: &Npc,
@@ -586,22 +587,22 @@ fn ogre_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:82417` — the head's Next(5) type gate draws first.
+    // `:83443` — the head's Next(5) type gate draws first.
     let head = 1005 + if rng.next_max(5) == 0 { 1 } else { 0 };
     gore.new_gore(rng, world, pos + Vec2::new(48.0, 0.0), vel, head, s);
-    gore.new_gore(rng, world, pos + Vec2::new(22.0, 28.0), vel, 1000, s); // :82418
-    gore.new_gore(rng, world, pos + Vec2::new(48.0, 70.0), vel, 1001, s); // :82419
-    gore.new_gore(rng, world, pos + Vec2::new(4.0, 28.0), vel, 1002, s); // :82420
-    gore.new_gore(rng, world, pos + Vec2::new(36.0, 90.0), vel, 1003, s); // :82421
-    gore.new_gore(rng, world, pos + Vec2::new(32.0, 90.0), vel, 1004, s); // :82422
+    gore.new_gore(rng, world, pos + Vec2::new(22.0, 28.0), vel, 1000, s); // :83444
+    gore.new_gore(rng, world, pos + Vec2::new(48.0, 70.0), vel, 1001, s); // :83445
+    gore.new_gore(rng, world, pos + Vec2::new(4.0, 28.0), vel, 1002, s); // :83446
+    gore.new_gore(rng, world, pos + Vec2::new(36.0, 90.0), vel, 1003, s); // :83447
+    gore.new_gore(rng, world, pos + Vec2::new(32.0, 90.0), vel, 1004, s); // :83448
 }
 
-/// The 564/565 DD2 Dark Mage death (`NPC.cs:82437-82452`, sites 127-137):
+/// The 564/565 DD2 Dark Mage death (`NPC.cs:83463-83478`, sites 127-137):
 /// the 20-dust type-5 burst, then 11 gores at base `num74 = 1009`
-/// (`:82441`). The type order is `base/+1/+2/+3/+4/+5/+6/+10/+7/+8/+9`
-/// (the +10 = 1019 gore precedes the +7/+8/+9 trio, `:82449-82452`) at the
+/// (`:83467`). The type order is `base/+1/+2/+3/+4/+5/+6/+10/+7/+8/+9`
+/// (the +10 = 1019 gore precedes the +7/+8/+9 trio, `:83475-83478`) at the
 /// Y ladder +0/+15/+15/+15/+35/+35/+35/+35/+25/+25/+25, the +4 gore shifted
-/// -20 in X (`:82446`).
+/// -20 in X (`:83472`).
 fn dark_mage_death(
     npc: &Npc,
     dust: &mut DustPool,
@@ -612,22 +613,22 @@ fn dark_mage_death(
     hit_direction: f32,
 ) {
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
-    // `:82441` — num74 = 1009.
+    // `:83467` — num74 = 1009.
     let num74 = 1009;
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, num74, s); // :82442
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 15.0), vel, num74 + 1, s); // :82443
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 15.0), vel, num74 + 2, s); // :82444
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 15.0), vel, num74 + 3, s); // :82445
-    gore.new_gore(rng, world, Vec2::new(pos.x - 20.0, pos.y + 35.0), vel, num74 + 4, s); // :82446
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 35.0), vel, num74 + 5, s); // :82447
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 35.0), vel, num74 + 6, s); // :82448
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 35.0), vel, num74 + 10, s); // :82449
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 25.0), vel, num74 + 7, s); // :82450
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 25.0), vel, num74 + 8, s); // :82451
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 25.0), vel, num74 + 9, s); // :82452
+    gore.new_gore(rng, world, pos, vel, num74, s); // :83468
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 15.0), vel, num74 + 1, s); // :83469
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 15.0), vel, num74 + 2, s); // :83470
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 15.0), vel, num74 + 3, s); // :83471
+    gore.new_gore(rng, world, Vec2::new(pos.x - 20.0, pos.y + 35.0), vel, num74 + 4, s); // :83472
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 35.0), vel, num74 + 5, s); // :83473
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 35.0), vel, num74 + 6, s); // :83474
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 35.0), vel, num74 + 10, s); // :83475
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 25.0), vel, num74 + 7, s); // :83476
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 25.0), vel, num74 + 8, s); // :83477
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 25.0), vel, num74 + 9, s); // :83478
 }
 
 /// The 578 DD2 Lightning Bug death (`NPC.cs:82466-82473`, sites 138-141):

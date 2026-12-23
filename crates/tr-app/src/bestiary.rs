@@ -91,7 +91,7 @@ pub fn unlock_state(entry: &BestiaryEntryDef, kills: &KillTracker) -> UnlockStat
 /// auto-covered the moment its `SetDefaults` rows land — all those C#
 /// rows are lifeMax 5 / damage 0 (e.g. `NPC.cs:13601-13655` the
 /// frog/duck block), so no per-lane provider wiring is needed.
-fn counts_as_a_critter(kind: NpcKind) -> bool {
+pub(crate) fn counts_as_a_critter(kind: NpcKind) -> bool {
     kind.max_hp() <= 5
         && kind.contact_damage() == 0
         && kind.cs_id() != 594
@@ -117,6 +117,17 @@ fn counts_as_a_critter(kind: NpcKind) -> bool {
 /// it) — kept.
 fn is_critter_entry(entry: &BestiaryEntryDef) -> bool {
     entry.kind != NpcKind::DD2LanePortal && counts_as_a_critter(entry.kind)
+}
+
+/// The net-id form of [`is_critter_entry`] over the roster — the
+/// `AddEmptyEntries_CrittersAndEnemies_Automated` `CountsAsACritter` branch
+/// (`BestiaryDatabaseNPCsPopulator.cs:772-775`, exclusions `:784-800`).
+/// `bestiary_data::gate` reads this so its `Gate::Critter` rows follow the
+/// same `CountsAsACritter` predicate instead of a hand list.
+pub(crate) fn is_critter_net(net_id: i32) -> bool {
+    ENTRIES
+        .iter()
+        .any(|e| e.net_id == net_id && is_critter_entry(e))
 }
 
 /// `BestiaryEntry.Enemy` adds an `NPCStatsReportInfoElement` (`BestiaryEntry.cs:

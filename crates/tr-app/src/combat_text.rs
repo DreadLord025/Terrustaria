@@ -406,20 +406,20 @@ pub fn damage_text_color(crit: bool, friendly: bool, from_net: bool) -> [u8; 4] 
     if crit { DAMAGED_HOSTILE_CRIT } else { DAMAGED_HOSTILE }
 }
 
-/// `Main.DrawHealthBar`'s fill geometry (`Main.cs:21915-21921`, `:21972-21975`):
-/// width `(int)(36f * ratio)` clamped to at least 3, height
+/// `Main.DrawHealthBar`'s fill geometry (`Main.cs:22334-22340`,
+/// `:22391-22394`): width `(int)(36f * ratio)` clamped to at least 3, height
 /// `TextureAssets.Hb1.Height()`, anchored `X - 18 * scale` under the hitbox
 /// (`Main.cs:46024`).
 pub fn bar_rect(hitbox: Rect, ratio: f32) -> Rect {
-    let ratio = ratio.clamp(0.0, 1.0); // `Main.cs:21916-21919`
-    // `int num2 = (int)(36f * num)` (`Main.cs:21920`) — the truncating cast.
+    let ratio = ratio.clamp(0.0, 1.0); // `Main.cs:22334-22338`
+    // `int num2 = (int)(36f * num)` (`Main.cs:22339`) — the truncating cast.
     let mut width = (BAR_WIDTH * ratio) as i32;
-    // `if (num2 < 3) num2 = 3` (`Main.cs:21972-21975`).
+    // `if (num2 < 3) num2 = 3` (`Main.cs:22391-22394`).
     if width < 3 {
         width = 3;
     }
     Rect {
-        // `float num3 = X - 18f * scale` (`Main.cs:21921`), `X` is the box
+        // `float num3 = X - 18f * scale` (`Main.cs:22340`), `X` is the box
         // centre-X and `Y` its bottom + 10 (`Main.cs:46024`).
         x: hitbox.x + hitbox.width * 0.5 - 18.0,
         y: hitbox.y + hitbox.height + BAR_GAP,
@@ -429,64 +429,66 @@ pub fn bar_rect(hitbox: Rect, ratio: f32) -> Rect {
 }
 
 /// The `life != lifeMax && ShowLife` gate (`Main.cs:45835`) with the
-/// `Health <= 0` early return (`Main.cs:21911-21914`). `ShowLife` defaults to
+/// `Health <= 0` early return (`Main.cs:22330-22333`). `ShowLife` defaults to
 /// true (`NPC.cs:6832-6842`; the pass-level gate lives in
 /// `render::entities::npc_shows_health_bar`).
 pub fn health_bar_rect(hitbox: Rect, life: i32, life_max: i32) -> Option<Rect> {
-    // `if (Health <= 0) return;` (`Main.cs:21911-21914`) and
+    // `if (Health <= 0) return;` (`Main.cs:22330-22333`) and
     // `life != lifeMax` (`Main.cs:45835`): an NPC healed above its max still
-    // draws a full bar (`:21915-21919` clamps the ratio to 1).
-    if life <= 0 || life_max <= 0 || life == life_max {
+    // draws a full bar (`:22334-22338` clamps the ratio to 1), and
+    // `life_max <= 0` with `life > 0` is never rejected by the C# either
+    // (0 -> +Infinity clamped to 1 -> 36 px; negative -> the 3 px minimum).
+    if life <= 0 || life == life_max {
         return None;
     }
     Some(bar_rect(hitbox, life as f32 / life_max as f32))
 }
 
-/// One `Main.DrawHealthBar` slice (`Main.cs:21976-21998`), in the C# draw
+/// One `Main.DrawHealthBar` slice (`Main.cs:22395-22418`), in the C# draw
 /// order: `(hb1, src_x, dst_x, width)` — `hb1` selects the filled `Hb1`
 /// sheet over the depleted `Hb2`, `src_x` is the source-rect X inside the
 /// 36x12 sheet, `dst_x` the offset from the bar's left edge in unscaled
 /// pixels, `width` the slice width. `filled` is `num2`, already floored at
-/// 3 (`Main.cs:21972-21975`).
+/// 3 (`Main.cs:22391-22394`).
 ///
 /// Below 34 the C# keeps a 2 px seam: `Hb2`'s columns 2..4 ride the fill
-/// edge and `Hb1`'s columns 32..34 cap it (`:21980-21990`); at 34+ the two
-/// sheets simply butt (`:21994-21998`).
+/// edge and `Hb1`'s columns 32..34 cap it (`:22399-22409`); at 34+ the two
+/// sheets simply butt (`:22415-22417`).
 pub fn bar_slices(filled: i32) -> Vec<(bool, i32, i32, u32)> {
-    let n = filled.max(3); // `Main.cs:21972-21975`
+    let n = filled.max(3); // `Main.cs:22391-22394`
     if n < 34 {
-        // `:21976-21990` — four slices (`n >= 3` makes `num2 < 36` and
+        // `:22395-22409` — four slices (`n >= 3` makes `num2 < 36` and
         // `num2 > 2` always true here).
         vec![
-            (false, 2, n, 2),                    // `:21980` Hb2 (2,0,2,H)
-            (false, n + 2, n + 2, (36 - n - 2) as u32), // `:21984`
-            (true, 0, 0, (n - 2) as u32),        // `:21988` Hb1 (0,0,n-2,H)
-            (true, 32, n - 2, 2),                // `:21990` Hb1 (32,0,2,H)
+            (false, 2, n, 2),                    // `:22399` Hb2 (2,0,2,H)
+            (false, n + 2, n + 2, (36 - n - 2) as u32), // `:22403`
+            (true, 0, 0, (n - 2) as u32),        // `:22407` Hb1 (0,0,n-2,H)
+            (true, 32, n - 2, 2),                // `:22409` Hb1 (32,0,2,H)
         ]
     } else {
-        // `:21992-21998` — the depleted strip only while `num2 < 36`.
+        // `:22411-22418` — the depleted strip only while `num2 < 36`.
         let mut v = Vec::with_capacity(2);
         if n < 36 {
-            v.push((false, n, n, (36 - n) as u32)); // `:21996`
+            v.push((false, n, n, (36 - n) as u32)); // `:22415`
         }
-        v.push((true, 0, 0, n as u32)); // `:21998`
+        v.push((true, 0, 0, n as u32)); // `:22417`
         v
     }
 }
 
-/// The green-to-red fill colour (`Main.cs:21932-21942`), before the
-/// `alpha * 0.95f` light multiply (`:21943-21944`).
+/// The green-to-red fill colour (`Main.cs:22351-22361`), before the
+/// `alpha * 0.95f` light multiply (`:22362-22365`).
 pub fn bar_color(ratio: f32) -> [u8; 3] {
-    let mut num = ratio.clamp(0.0, 1.0); // `Main.cs:21915-21919`
-    num -= 0.1; // `Main.cs:21932`
+    let mut num = ratio.clamp(0.0, 1.0); // `Main.cs:22334-22338`
+    num -= 0.1; // `Main.cs:22351`
     let (r, g) = if num > 0.5 {
-        // `:21933-21937` — green with the red channel ramping down.
+        // `:22352-22356` — green with the red channel ramping down.
         (255.0 * (1.0 - num) * 2.0, 255.0)
     } else {
-        // `:21938-21942` — red with the green channel ramping down.
+        // `:22357-22361` — red with the green channel ramping down.
         (255.0, 255.0 * num * 2.0)
     };
-    // `:21947-21969` clamps each channel into [0, 255] before the byte cast.
+    // `:22366-22389` clamps each channel into [0, 255] before the byte cast.
     [r.clamp(0.0, 255.0) as u8, g.clamp(0.0, 255.0) as u8, 0]
 }
 
@@ -608,16 +610,42 @@ fn push_rotated_font_text(
     }
 }
 
-/// `Main.DoDraw`'s combat-text pass (`Main.cs:62340-62396`): the four 1 px
-/// shadow passes (`:62360-62384`, colour × `scale·alpha·0.3`) then the fill
-/// (`:62381-62382`), drawn with `FontAssets.CombatText[crit ? 1 : 0]`
-/// (`:62348-62352`). The port draws in screen space (as the C# does after
-/// `position - Main.screenPosition`) and maps the world position through the
-/// render camera; the C# `ZoomMatrix` (`:62340`) therefore also scales the
-/// glyph and the four `±targetScale` offsets by `zoom`. The C# `DrawString`
-/// pins the `MeasureString/2` origin at the passed position and rotates the
-/// text around it (`Main.cs:64058-64059`, `:64100`/`:64104`); both are
-/// applied (c0582).
+/// XNA `new Color((int)num16, (int)num17, (int)num18, (int)num19)`
+/// (`Main.cs:64069`, `:64093`): each computed float channel is truncated to
+/// an 8-bit byte before blending. Returns the renderer's 0..1 tint.
+fn quantize_channel(v: f32) -> f32 {
+    (v as i32).clamp(0, 255) as f32 / 255.0
+}
+
+/// Screen-space Y of the combat-text base point:
+/// `Z(position.Y - screenPosition.Y)` normally, or
+/// `Z(screenHeight - (position.Y - screenPosition.Y))` when the local player's
+/// `gravDir == -1f` (`Main.cs:64096-64100`), mapped through the zoom matrix
+/// the same way as `popup_text::screen_origin` (c1489).
+fn screen_base_y(world_y: f32, camera_y: f32, zoom: f32, screen_y: f32, grav_dir: f32) -> f32 {
+    let raw_y = world_y - camera_y;
+    if grav_dir == -1.0 && zoom > 0.0 {
+        let half_zoom_y = screen_y * 0.5 / zoom;
+        let translation_y = (screen_y * 0.5 - half_zoom_y).round_ties_even();
+        (screen_y - raw_y - 2.0 * translation_y - half_zoom_y) * zoom
+    } else {
+        raw_y * zoom + screen_y * 0.5
+    }
+}
+
+/// `Main.DoDraw`'s combat-text pass (`Main.cs:64045-64107`): the font pick
+/// (`:64053-64057`), `MeasureString`/half (`:64058-64059`), the four 1 px
+/// shadow passes (`:64070-64088`, colour × `scale·alpha·0.3`) then the fill
+/// (`:64089-64093`), drawn with `FontAssets.CombatText[crit ? 1 : 0]`. The
+/// port draws in screen space (as the C# does after `position - Main.screenPosition`)
+/// and maps the world position through the render camera; the C# `ZoomMatrix`
+/// (`:64045`) therefore also scales the glyph and the four `±targetScale`
+/// offsets by `zoom`. `player[myPlayer].gravDir == -1f` mirrors Y as
+/// `screenHeight - (position.Y - screenPosition.Y)` (`:64096-64100`), mapped
+/// through the same zoom matrix as `popup_text::screen_origin` (c1489). The C#
+/// `DrawString` pins the `MeasureString/2` origin at the passed position and
+/// rotates the text around it (`Main.cs:64058-64059`, `:64100`/`:64104`); both
+/// are applied (c0582).
 pub fn draw(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -625,13 +653,14 @@ pub fn draw(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    grav_dir: f32,
 ) {
     let target = TARGET_SCALE;
     for t in texts.iter().take(MAX_TEXTS) {
         if !t.active {
             continue;
         }
-        // `int num14 = 0; if (crit) num14 = 1;` (`Main.cs:62348-62352`).
+        // `int num14 = 0; if (crit) num14 = 1;` (`Main.cs:64053-64057`).
         let font = if t.crit {
             lookups.combat_crit_font.as_ref()
         } else {
@@ -643,33 +672,36 @@ pub fn draw(
         // happens about the text centre instead of the top-left (c0582).
         let (m_w, m_h) = crate::ui::text_wrap::measure_string(Some(font), &t.text);
         let half = [m_w * 0.5, m_h * 0.5];
-        // `float num15 = scale / targetScale` (`Main.cs:62355`).
+        // `float num15 = scale / targetScale` (`Main.cs:64060`).
         let num15 = t.scale / target;
         // Shadow colour: `num16 *= num15 * alpha * 0.3f` with the alpha byte
-        // scaled by `num15 * alpha` (`Main.cs:62360-62361`).
+        // scaled by `num15 * alpha`, each channel cast to `(int)` in the
+        // `Color` constructor (`Main.cs:64065-64069`).
         let k = num15 * t.alpha;
         let shadow = [
-            t.color[0] as f32 / 255.0 * k * 0.3,
-            t.color[1] as f32 / 255.0 * k * 0.3,
-            t.color[2] as f32 / 255.0 * k * 0.3,
-            t.color[3] as f32 / 255.0 * k,
+            quantize_channel(t.color[0] as f32 * (k * 0.3)),
+            quantize_channel(t.color[1] as f32 * (k * 0.3)),
+            quantize_channel(t.color[2] as f32 * (k * 0.3)),
+            quantize_channel(t.color[3] as f32 * k),
         ];
-        // Fill colour (`Main.cs:62381-62382`).
+        // Fill colour: `(float)(int)color.R * num15 * alpha` then the same
+        // `(int)` truncation (`Main.cs:64089-64093`).
         let fill = [
-            t.color[0] as f32 / 255.0 * k,
-            t.color[1] as f32 / 255.0 * k,
-            t.color[2] as f32 / 255.0 * k,
-            t.color[3] as f32 / 255.0 * k,
+            quantize_channel(t.color[0] as f32 * num15 * t.alpha),
+            quantize_channel(t.color[1] as f32 * num15 * t.alpha),
+            quantize_channel(t.color[2] as f32 * num15 * t.alpha),
+            quantize_channel(t.color[3] as f32 * num15 * t.alpha),
         ];
-        // `position - Main.screenPosition` (`Main.cs:62389`), through the
-        // port's camera transform.
+        // `position - Main.screenPosition` (`Main.cs:64098-64104`), through the
+        // port's camera transform; the `gravDir == -1f` arm (`:64096-64100`)
+        // mirrors the pre-zoom Y before the `ZoomMatrix` (`screen_base_y`).
         let base = [
             (t.position[0] - camera.x) * zoom + screen.x * 0.5,
-            (t.position[1] - camera.y) * zoom + screen.y * 0.5,
+            screen_base_y(t.position[1], camera.y, zoom, screen.y, grav_dir),
         ];
-        // `for (int num20 = 0; num20 < 5; num20++)` (`Main.cs:62362`): four
+        // `for (int num20 = 0; num20 < 5; num20++)` (`Main.cs:64070`): four
         // ±targetScale offsets (left/right/up/down) then the fill pass. They
-        // are world px inside the C# `ZoomMatrix` (`:62340`), so a
+        // are world px inside the C# `ZoomMatrix` (`:64045`), so a
         // screen-space draw scales them by `zoom`.
         for pass in 0..5 {
             let (dx, dy) = match pass {
@@ -881,20 +913,20 @@ mod tests {
         assert!(pool[1].crit);
     }
 
-    /// `Main.cs:21915-21921`, `:21972-21975`, `:46024`: width
+    /// `Main.cs:22334-22340`, `:22391-22394`, `:46024`: width
     /// `(int)(36 * ratio)` floored at 3, height 12, `X - 18`, under the box.
     #[test]
     fn an_ordinary_mob_health_bar_rect_matches_the_csharp_geometry() {
         let box_ = Rect { x: 100.0, y: 200.0, width: 32.0, height: 48.0 };
         let r = bar_rect(box_, 0.5);
         assert_eq!(r, Rect { x: 100.0 + 16.0 - 18.0, y: 200.0 + 48.0 + 10.0, width: 18.0, height: 12.0 });
-        // A sliver still draws the 3 px minimum (`Main.cs:21972-21975`).
+        // A sliver still draws the 3 px minimum (`Main.cs:22391-22394`).
         assert_eq!(bar_rect(box_, 0.01).width, 3.0);
         assert_eq!(bar_rect(box_, 0.0).width, 3.0);
         assert_eq!(bar_rect(box_, 1.0).width, 36.0);
     }
 
-    /// `Main.cs:21932-21942`: green at full, red near empty, with the
+    /// `Main.cs:22351-22361`: green at full, red near empty, with the
     /// `num -= 0.1f` head start.
     #[test]
     fn the_bar_color_goes_green_to_red_per_the_ratio() {
@@ -906,10 +938,11 @@ mod tests {
         assert_eq!(bar_color(0.1), [255, 0, 0]);
     }
 
-    /// `Main.cs:45835` / `:21911-21919`: the NPC render loop calls the bar only
+    /// `Main.cs:45835` / `:22330-22338`: the NPC render loop calls the bar only
     /// when `life != lifeMax`, and `DrawHealthBar` itself rejects only
     /// `Health <= 0` then clamps the ratio to 1 — so a mob healed ABOVE its max
-    /// still draws a full 36 px bar.
+    /// still draws a full 36 px bar, and `MaxHealth <= 0` with `Health > 0`
+    /// divides to +Infinity (clamped to 1 -> 36 px) / a negative ratio (3 px).
     #[test]
     fn full_health_mobs_draw_no_bar() {
         let box_ = Rect { x: 0.0, y: 0.0, width: 32.0, height: 48.0 };
@@ -921,16 +954,27 @@ mod tests {
         );
         assert_eq!(health_bar_rect(box_, 0, 100), None);
         assert!(health_bar_rect(box_, 50, 100).is_some());
+        // c4982: C# has no `MaxHealth <= 0` rejection (`Main.cs:22330-22339`).
+        assert_eq!(
+            health_bar_rect(box_, 50, 0).map(|r| r.width),
+            Some(36.0),
+            "Health > 0 / MaxHealth == 0 -> +Infinity clamped to 1 -> 36 px"
+        );
+        assert_eq!(
+            health_bar_rect(box_, 50, -10).map(|r| r.width),
+            Some(3.0),
+            "a negative ratio floors at the 3 px minimum"
+        );
     }
 
-    /// `Main.cs:21976-21998`: below 34 filled pixels the four-slice seam
+    /// `Main.cs:22395-22418`: below 34 filled pixels the four-slice seam
     /// layout, at 34/35 the two-sheet butt with the depleted remainder, at
     /// 36 the single full Hb1 strip. `(hb1, src_x, dst_x, width)` in the C#
     /// draw order.
     #[test]
     fn the_bar_slices_match_the_csharp_seam_layout() {
         // num2 = 18 (ratio 0.5): Hb2 (2,0,2) at 18, Hb2 (20,0,16) at 20,
-        // Hb1 (0,0,16) at 0, Hb1 (32,0,2) at 16 (`:21980-21990`).
+        // Hb1 (0,0,16) at 0, Hb1 (32,0,2) at 16 (`:22399-22409`).
         assert_eq!(
             bar_slices(18),
             vec![
@@ -940,7 +984,7 @@ mod tests {
                 (true, 32, 16, 2),
             ]
         );
-        // The 3 px minimum still keeps the seam (`:21972-21975`):
+        // The 3 px minimum still keeps the seam (`:22391-22394`):
         // Hb1's body is 1 px, the cap rides at dst 1.
         assert_eq!(
             bar_slices(3),
@@ -952,11 +996,11 @@ mod tests {
             ]
         );
         // num2 = 34: the else arm — Hb2 (34,0,2) at 34, Hb1 (0,0,34)
-        // (`:21994-21998`).
+        // (`:22415-22417`).
         assert_eq!(bar_slices(34), vec![(false, 34, 34, 2), (true, 0, 0, 34)]);
         // num2 = 35: one depleted pixel.
         assert_eq!(bar_slices(35), vec![(false, 35, 35, 1), (true, 0, 0, 35)]);
-        // num2 = 36: the full strip, no Hb2 (`:21994`'s `num2 < 36` fails).
+        // num2 = 36: the full strip, no Hb2 (`:22413`'s `num2 < 36` fails).
         assert_eq!(bar_slices(36), vec![(true, 0, 0, 36)]);
         // Every slice set tiles [0, 36) exactly once — no gap, no overlap.
         for n in 3..=36 {
@@ -1050,5 +1094,22 @@ mod tests {
             spawn(&mut pool, loc, DAMAGED_HOSTILE, "48".into(), false, false, [12.0, 10.0], 1.0, 0, &mut r)
                 .is_some()
         );
+    }
+
+    /// c4991/c4992/c4993 — `Main.cs:64096-64100`: with `gravDir == -1f` the
+    /// pre-zoom Y is mirrored as `screenHeight - (position.Y - screenPosition.Y)`
+    /// before the `ZoomMatrix`; the unflipped path is unchanged. c4987/c4988 —
+    /// the `Color((int)...)` byte truncation (`Main.cs:64069`, `:64093`).
+    #[test]
+    fn c4991_combat_text_y_mirrors_under_inverted_gravity_and_channels_quantize() {
+        // zoom 1: translation = 0, half_zoom = screen/2; raw = 300 - 200 = 100.
+        assert_eq!(screen_base_y(300.0, 200.0, 1.0, 600.0, -1.0), 200.0);
+        assert_eq!(screen_base_y(300.0, 200.0, 1.0, 600.0, 1.0), 400.0);
+        // zoom 2: translation = 150, half_zoom = 150.
+        assert_eq!(screen_base_y(300.0, 200.0, 2.0, 600.0, -1.0), 100.0);
+        // C# `new Color((int)num16, ...)` truncates each channel to a byte.
+        assert_eq!(quantize_channel(255.0 * 0.999), 254.0 / 255.0);
+        assert_eq!(quantize_channel(255.0), 1.0);
+        assert_eq!(quantize_channel(0.0), 0.0);
     }
 }

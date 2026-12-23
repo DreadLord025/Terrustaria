@@ -211,7 +211,7 @@ fn next_vector2_circular(rng: &mut dyn DropRng, half_w: f32, half_h: f32) -> Vec
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 12 — the water/ichor stream (`Projectile.cs:24501-24635`).
+// aiStyle 12 — the water/ichor stream (`Projectile.cs:24720-24865`).
 // ---------------------------------------------------------------------------
 
 /// `:24738-24763` — the 280/288 Golden Shower's `ai[0] > 3f` trail: the
@@ -488,10 +488,10 @@ pub(crate) fn style14_greek_fire(p: &Projectile, world: &World, d: &mut ProjDust
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 18 — the Demon Sickle / Scythe (`Projectile.cs:25367-25476`).
+// aiStyle 18 — the Demon Sickle / Scythe (`Projectile.cs:25626-25737`).
 // ---------------------------------------------------------------------------
 
-/// `:25471-25475` — the 44/45's two dust-27 (noGravity). The caller owns the
+/// `:25732-25736` — the 44/45's two dust-27 (noGravity). The caller owns the
 /// rotation/acceleration ahead of this; the 263/274 early-return kinds never
 /// reach it (unrowed).
 pub(crate) fn style18_scythe_trail(p: &Projectile, world: &World, d: &mut ProjDust3) {
@@ -725,7 +725,7 @@ pub(crate) fn style23_eye_fire(
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 24 — the Crystal Storm / Crystal Shard (`Projectile.cs:25936-26014`).
+// aiStyle 24 — the Crystal Storm / Crystal Shard (`Projectile.cs:26212-26296`).
 // ---------------------------------------------------------------------------
 
 /// `:25945-25951` — the 1134 Crystal Shard's first-tick 6x dust-70 burst

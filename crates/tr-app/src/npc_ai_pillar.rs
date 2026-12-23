@@ -184,8 +184,9 @@ pub fn pillar_shield(world: &World, kind: NpcKind) -> i32 {
 /// Returns true when the death was intercepted (the caller keeps the NPC
 /// in the roster). `PrepareForDeathAnimation` (`:78032-78038`):
 /// `life = lifeMax`, `dontTakeDamage = true`, `netUpdate = true`;
-/// `SetStrikePhaseChange` (`:90695-90701`) is a `netMode == 1`-only write
-/// — a no-op in the single-player port (documented fold).
+/// `SetStrikePhaseChange` (`NPC.cs:91951-91957`) is a `netMode == 1`-only write
+/// — the predicted client strike latches `PendingDamage.phase_change` from
+/// this post-strike state in `netglue.rs::send_npc_strike`.
 ///
 /// The sim's death sweep (`world_sim/npcs.rs:3352+`) calls this BEFORE
 /// the retain, the same shape as the crystal's intercept already landed

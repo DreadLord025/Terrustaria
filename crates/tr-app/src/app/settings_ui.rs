@@ -211,7 +211,7 @@ impl App {
 
     /// Applies the options the renderer reads right away.
     pub(crate) fn apply_settings(&mut self) {
-        // `PlayerInput.CurrentProfile`'s `KeyStatus` re-seed (`Main.cs:4602`):
+        // `PlayerInput.CurrentProfile`'s `KeyStatus` re-seed (`Main.cs:4860-4879`):
         // the settings screen's edits become the live table.
         self.keybinds = self.settings.keybinds.clone();
         self.map_binds = self.settings.map_binds.clone();

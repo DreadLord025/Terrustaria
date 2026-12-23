@@ -880,6 +880,15 @@ fn run_recall_arm(app: &mut App, held: crate::item::ItemSlot) {
     if ticks_of(app.swing) <= 0 {
         return;
     }
+    // `Player.cs:43257`: the arms sit inside `!JustDroppedAnItem &&
+    // IsAllowedToHoldItems` (mounts 55/56/61 clear the flag, `Mount.cs:5201-5209`).
+    if app
+        .player
+        .as_ref()
+        .is_some_and(|p| p.just_dropped_an_item || !crate::player_lights::held_items_allowed(p))
+    {
+        return;
+    }
     let kind = held.kind;
     let item_time_ticks = ticks_of(app.item_time);
     let use_secs = use_time_secs(held);
@@ -981,6 +990,20 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     if !is_recall_cluster(held.kind) {
         return false;
     }
+    // `:43003-43008` CCed → channel = false, itemAnimation = itemAnimationMax = 0,
+    // return. `itemTime` is NOT cleared (the `:43244-43246` decrement sits below
+    // the early return, so it freezes). A dead player runs UpdateDead instead of
+    // ItemCheck (`:17124` clears only itemAnimation), so `itemTime` and
+    // `itemAnimationMax` survive death too.
+    if app.player.as_ref().is_some_and(|p| p.dead) {
+        app.swing = 0.0;
+        return false;
+    }
+    if app.player.as_ref().is_some_and(|p| p.cced()) {
+        app.swing = 0.0;
+        app.swing_max = 0.0;
+        return false;
+    }
     if held.count == 0 {
         // `Player.cs:43234-43238`: a 0-stack slot is `Item.IsAir`
         // (`Item.cs:379-389`) but keeps its type through the swing; the
@@ -994,15 +1017,6 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
         app.inventory[app.selected] = crate::item::EMPTY_SLOT;
         return false;
     }
-    // `:43003-43008` CCed → itemAnimation = itemAnimationMax = 0, return. The
-    // dead player runs UpdateDead instead of ItemCheck (Player.Update order).
-    if app.player.as_ref().is_some_and(|p| p.dead || p.cced()) {
-        app.swing = 0.0;
-        app.swing_max = 0.0;
-        app.item_time = 0.0;
-        app.item_time_max = app.item_time;
-        return false;
-    }
     if ticks_of(app.swing) > 0 {
         run_recall_arm(app, held);
         return false;
@@ -1013,6 +1027,8 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
     if app.mine_down
         && !app.inventory_open
         && press_edge
+        && !app.pending_item_reuse
+        && !app.selection.has_buffered_change()
         && !start_blocked_by_cursor_or_ui(app)
     {
         // `ItemCheck_StartActualUse` → ApplyItemAnimation (`:52381`/`:52404`): the swing
@@ -1025,12 +1041,12 @@ pub(crate) fn recall_item_check(app: &mut App, press_edge: bool) -> bool {
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
         app.swing = (app.swing_max - ONE_TICK_SECS).max(0.0);
         start_swing_extras(app, held.kind);
-        app.attack_cd = app.swing_max;
-        // The C# start tick sees itemTime == 0 (StartActualUse leaves it; the
-        // :43244-43246 decrement only runs when > 0) → the arm's ItemTimeIsZero leg
-        // fires THIS tick (ApplyItemTime, + the recall Item3/10 dust).
-        app.item_time = 0.0;
-        app.item_time_max = app.item_time;
+        // `ItemCheck_StartActualUse` (`:52402`): attackCD = 0.
+        app.attack_cd = 0.0;
+        // `ItemCheck_StartActualUse` never writes itemTime (`:52404`/
+        // `ApplyItemAnimation` leave it; only `:43244-43246` decrements when > 0,
+        // which the head decay already applied). The arm below decides
+        // ItemTimeIsZero / ==20 / ==useTime/2 from the residual value.
         run_recall_arm(app, held);
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -1542,7 +1558,7 @@ mod tests {
 
     #[test]
     fn the_recall_does_not_fire_at_use_time_over_two() {
-        // The hardcoded 20 vs useTime/2 = 15: at tick 15 (itemTime 15) the
+        // The hardcoded 20 vs useTime/2 = 15: at tick 9 (itemTime 21) the
         // recall has NOT teleported yet — it waits for itemTime 20 (tick 10).
         // This pins the mirror/recall timing difference: the recall is FASTER
         // (10 ticks) than half its useTime (15).
@@ -1665,7 +1681,7 @@ mod tests {
     }
 
     #[test]
-    fn the_recall_bursts_draw_sixty_per_dust_in_order() {
+    fn the_recall_bursts_draw_six_per_dust_in_order() {
         // The recall: 10 start dusts + 70 + 70 teleport dusts = 150 NewDust
         // calls, each six draws, on UpdatePlayers (audio muted → the Item3 /
         // Item6 cues draw nothing here). No per-tick gate (the recall has none).
@@ -1740,6 +1756,151 @@ mod tests {
             tick(&mut app);
         }
         assert_eq!(app.inventory[app.selected].kind, 0, "TurnToAir at the swing end");
+    }
+
+    // ---- ItemCheck gates / timing witnesses --------------------------------
+
+    #[test]
+    fn the_recall_arm_is_gated_by_just_dropped_an_item_and_held_items_allowed() {
+        // `Player.cs:43257`: the arms sit inside `!JustDroppedAnItem &&
+        // IsAllowedToHoldItems`; the start gate (`:43143`) is outside it.
+        // Mounts 55/56/61 clear IsAllowedToHoldItems (`Mount.cs:5203`/`:5208`).
+        let mut app = rig(RECALL_POTION, 3);
+        app.player.as_mut().unwrap().just_dropped_an_item = true;
+        press(&mut app);
+        assert!(recall_item_check(&mut app, true), "the start gate is outside :43257");
+        assert!(app.swing > 0.0, "the swing animation still starts");
+        assert_eq!(ticks_of(app.item_time), 0, "the gated arm never ApplyItemTime");
+        let mut app = rig(RECALL_POTION, 3);
+        let _ = app.player.as_mut().unwrap().mount.set_mount(55, false);
+        press(&mut app);
+        recall_item_check(&mut app, true);
+        let start_x = app.player.as_ref().unwrap().x;
+        for _ in 0..25 {
+            tick(&mut app);
+        }
+        assert_eq!(ticks_of(app.item_time), 0, "mount 55 never ApplyItemTime");
+        assert_eq!(app.player.as_ref().unwrap().x, start_x, "mount 55 never teleports");
+    }
+
+    #[test]
+    fn the_recall_start_preserves_a_residual_item_time() {
+        // `Player.cs:43143` has no itemTime==0 term; `:43244-43246` decrements
+        // any residual and the arm waits for `:43528` `itemTime == 20`.
+        let mut app = rig(RECALL_POTION, 3);
+        app.item_time = 25.0 * ONE_TICK_SECS;
+        app.item_time_max = app.item_time;
+        press(&mut app);
+        assert!(recall_item_check(&mut app, true), "start");
+        assert_eq!(ticks_of(app.item_time), 25, "start does not zero itemTime");
+        let start_x = app.player.as_ref().unwrap().x;
+        for _ in 0..4 {
+            tick(&mut app); // itemTime 24, 23, 22, 21
+        }
+        assert_eq!(ticks_of(app.item_time), 21);
+        assert_eq!(app.player.as_ref().unwrap().x, start_x, "no teleport before 20");
+        tick(&mut app); // itemTime 20
+        assert_ne!(app.player.as_ref().unwrap().x, start_x, "teleports at itemTime 20");
+    }
+
+    #[test]
+    fn a_use_start_resets_attack_cd_and_gate_vetoes() {
+        // `ItemCheck_StartActualUse` (`Player.cs:52402`): attackCD = 0.
+        let mut app = rig(50, 1);
+        app.attack_cd = 0.75;
+        press(&mut app);
+        assert!(recall_item_check(&mut app, true));
+        assert_eq!(app.attack_cd, 0.0, "attackCD = 0 at use start");
+        // `:43143`: `!selectedItemState.HasBufferedChange`.
+        let mut app = rig(50, 1);
+        app.selection.buffered = 1;
+        press(&mut app);
+        assert!(!recall_item_check(&mut app, true), "a buffered change vetoes the start");
+        assert_eq!(ticks_of(app.swing), 0);
+        // `ItemCheck`'s `itemAnimation == 0` pre-check: `pendingItemReuse`.
+        let mut app = rig(50, 1);
+        app.pending_item_reuse = true;
+        press(&mut app);
+        assert!(!recall_item_check(&mut app, true), "pendingItemReuse vetoes the start");
+    }
+
+    #[test]
+    fn dead_and_cced_keep_item_time_and_only_clear_the_animation() {
+        // `Player.cs:43003-43008`: CCed clears only channel/itemAnimation/
+        // itemAnimationMax; a dead player runs UpdateDead (`:17124` zeroes only
+        // itemAnimation) and ItemCheck is never called.
+        let mut app = rig(RECALL_POTION, 3);
+        app.item_time = 12.0 * ONE_TICK_SECS;
+        app.item_time_max = app.item_time;
+        app.swing = 0.5;
+        app.swing_max = 0.5;
+        app.player.as_mut().unwrap().dead = true;
+        assert!(!recall_item_check(&mut app, true));
+        assert_eq!(ticks_of(app.item_time), 12, "dead keeps itemTime");
+        assert_eq!(app.swing, 0.0, "UpdateDead zeroes itemAnimation");
+        assert_eq!(app.swing_max, 0.5, "UpdateDead keeps itemAnimationMax");
+        app.player.as_mut().unwrap().dead = false;
+        app.player.as_mut().unwrap().frozen = true;
+        app.swing = 0.5;
+        app.swing_max = 0.5;
+        assert!(!recall_item_check(&mut app, true));
+        assert_eq!(ticks_of(app.item_time), 12, "CCed keeps itemTime");
+        assert_eq!((app.swing, app.swing_max), (0.0, 0.0), "CCed clears the animation");
+    }
+
+    #[test]
+    fn a_team_anchor_miss_leaves_the_position_unchanged() {
+        // `Spawn_SetPositionAtTeamSpawn` (`Player.cs:38345-38363`): a seed-on
+        // miss (team out of bounds) has no world-spawn fallback; the position
+        // stays untouched through `spawn_recall`.
+        let mut app = rig(RECALL_POTION, 3);
+        app.world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS);
+        app.world.extra_spawn_points = vec![(100, 120)];
+        app.player.as_mut().unwrap().team = 3;
+        let (x, y) = {
+            let p = app.player.as_ref().unwrap();
+            (p.x, p.y)
+        };
+        spawn_recall(&mut app);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (x, y), "a team miss leaves the position untouched");
+    }
+
+    #[test]
+    fn spawn_force_clear_area_kills_solids_keeps_platforms_and_zeroes_liquid() {
+        // `Player.Spawn_ForceClearArea` (`Player.cs:38266-38287`): the 3×3
+        // strip above the floor — non-top solids die (their item drops through
+        // the kill cascade), platforms (solidTop) stay, liquid zeroes + the
+        // lava flag clears.
+        let mut w = ground_world();
+        let solid = w.index(99, 119);
+        w.tiles[solid] = Tile { kind: 1, ..Default::default() };
+        w.tiles[solid].flags |= FLAG_ACTIVE;
+        let plat = w.index(100, 118);
+        w.tiles[plat] = Tile { kind: 19, ..Default::default() };
+        w.tiles[plat].flags |= FLAG_ACTIVE;
+        let lava = w.index(101, 117);
+        w.tiles[lava].liquid = 255;
+        w.tiles[lava].set_liquid_kind(tr_core::tile::LiquidKind::Lava);
+        let mut app = rig(RECALL_POTION, 1);
+        app.world = w;
+        app.liquids = tr_core::liquid::LiquidSystem::new(&app.world);
+        spawn_force_clear_area(&mut app, 100, 120);
+        assert!(!app.world.tile(99, 119).unwrap().active(), "the solid died");
+        assert!(app.world.tile(100, 118).unwrap().active(), "the platform stays");
+        assert_eq!(app.world.tile(101, 117).unwrap().liquid, 0, "liquid zeroed");
+        assert_eq!(
+            app.world.tile(101, 117).unwrap().liquid_kind(),
+            tr_core::tile::LiquidKind::Water,
+            "the lava flag cleared"
+        );
+        assert!(
+            app.items.iter().any(|d| d.kind == 3),
+            "the killed solid dropped its item"
+        );
+        assert!(app.world.tile(100, 120).unwrap().active(), "the floor survives");
     }
 }
 

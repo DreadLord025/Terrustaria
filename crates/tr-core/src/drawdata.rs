@@ -162,7 +162,7 @@ pub fn draw_data(
 
     match kind {
         // `case 752` — PalworldChilletEgg: 36x38, top 2
-        // (TileDrawing.cs:4542-4546).
+        // (TileDrawing.cs:4582-4586).
         752 => {
             data.height = 38;
             data.width = 36;
@@ -1003,7 +1003,7 @@ pub fn draw_data(
         }
         // `case 207` — WaterFountain: top 2; above frame row 72 the
         // animation folds with the column parity, below it is 0
-        // (TileDrawing.cs:5908-5929).
+        // (TileDrawing.cs:6018-6039).
         207 => {
             data.top = 2;
             if fy >= 72 {
@@ -1111,7 +1111,7 @@ pub fn draw_data(
     data
 }
 
-/// `WorldGen.beachDistance` (WorldGen.cs:86914) — set once in the static
+/// `WorldGen.beachDistance` (WorldGen.cs:4058) — set once in the static
 /// constructor, constant for every world size.
 const BEACH_DISTANCE: i32 = 380;
 
@@ -1248,7 +1248,7 @@ pub fn tree_frame_x_offset(world: &World, x: i32, y: i32, frame_x: i16, frame_y:
     176 * (tree_biome(world, x, y, frame_x, frame_y) + 1)
 }
 
-/// `WorldGen.GetCactusType` (WorldGen.cs:47687-47737): walks down the cactus
+/// `WorldGen.GetCactusType` (WorldGen.cs:48153-48214): walks down the cactus
 /// column to the ground and reports which sand family it grows from —
 /// (evil, good, crimson) for ebonsand 112 / pearlsand 116 / crimsand 234.
 /// `frame_x`/`frame_y` select the probe column for the cactus sprite's side
@@ -1346,7 +1346,7 @@ pub fn cog_source_y_offset(x: i32, y: i32, tile_frame: i32) -> i32 {
     (tile_frame + x % 2 + y % 2 + x % 3 + y % 3) % 2 * 90
 }
 
-/// `Main.ConvertPaintIdToTileShaderIndex` (`Main.cs:58677-58696`): the paint
+/// `Main.ConvertPaintIdToTileShaderIndex` (`Main.cs:60311-60330`): the paint
 /// id → `Main.tileShader` pass index every baked paint render target selects
 /// (`TilePaintSystemV2.cs:77`, the wall settings carry
 /// `UseWallShaderHacks = true`, `TreePaintSystemData.cs:220-224`; the player
@@ -2314,7 +2314,7 @@ mod tests {
         assert_eq!(dd(658, 0, 0, 0, 54, 1).add_fr_y, 540);
         assert_eq!(dd(658, 0, 0, 0, 108, 1).add_fr_y, 1026);
         assert_eq!(dd(658, 0, 0, 0, 162, 1).add_fr_y, 54);
-        // 207 water fountain (TileDrawing.cs:5908-5929)
+        // 207 water fountain (TileDrawing.cs:6018-6039)
         assert_eq!(dd(207, 0, 0, 0, 36, 0).add_fr_y, 0);
         assert_eq!(dd(207, 5, 0, 0, 72, 0).add_fr_y, 360);
         assert_eq!(dd(207, 6, 0, 0, 72, 0).add_fr_y, 0);
@@ -2414,7 +2414,7 @@ mod tests {
     fn test_DW_2_1_palm_oasis_offset() {
         // `WorldGen.IsPalmOasisTree` (WorldGen.cs:27483-27490) adds 4 for the
         // interior band `x >= 380 && x <= width - 380` (`beachDistance = 380`,
-        // WorldGen.cs:86914).
+        // WorldGen.cs:4058).
         let mut w = World::new("t".into(), 1000, 40);
         for y in 10..14 {
             put(&mut w, 500, y, 323);
@@ -3210,18 +3210,18 @@ mod tests {
 
     #[test]
     fn w4_g79_the_paint_shader_pass_selection_is_verbatim() {
-        // `Main.cs:58677-58696`, tile flags (false, false) — the
+        // `Main.cs:60311-60330`, tile flags (false, false) — the
         // `PlayerDrawHelper.cs:55` call shape.
         let tile = |p| convert_paint_id_to_tile_shader_index(p, false, false);
-        // Illuminant 31 is pass 0 regardless of the flags (`:58679-58682`).
+        // Illuminant 31 is pass 0 regardless of the flags (`:60313-60316`).
         assert_eq!(tile(31), 0);
         assert_eq!(convert_paint_id_to_tile_shader_index(31, true, true), 0);
         // Negative 30: pass 42 on tiles (`>= 28` arm), pass 43 on walls
-        // (`:58683-58686`).
+        // (`:60317-60320`).
         assert_eq!(tile(30), 42);
         assert_eq!(convert_paint_id_to_tile_shader_index(30, false, true), 43);
         assert_eq!(convert_paint_id_to_tile_shader_index(30, true, true), 43);
-        // Brown 28 / shadow 29 shift by +12 (`:58687-58690`).
+        // Brown 28 / shadow 29 shift by +12 (`:60321-60324`).
         assert_eq!(tile(28), 40);
         assert_eq!(tile(29), 41);
         assert_eq!(convert_paint_id_to_tile_shader_index(29, true, true), 41);
@@ -3229,7 +3229,7 @@ mod tests {
         for p in 0..=27 {
             assert_eq!(tile(p), p, "tile pass {p}");
         }
-        // The grass arm remaps ONLY 1..12 (`:58691-58694`) — deep 13..24
+        // The grass arm remaps ONLY 1..12 (`:60325-60328`) — deep 13..24
         // keep their ids, 0/25..27 stay.
         let grass = |p| convert_paint_id_to_tile_shader_index(p, true, false);
         for p in 1..=12 {

@@ -372,8 +372,8 @@ pub fn process_mood(
 
     // The home anchor (`:293-297`): the homeless judge from their centre.
     let (home_x, home_y, homeless) = match npc.home {
-        Some((hx, hy)) => (hx as f32, hy as f32, false),
-        None => (
+        Some((hx, hy)) if !npc.homeless => (hx as f32, hy as f32, false),
+        _ => (
             (npc.x + npc.size().0 * 0.5) / 16.0,
             (npc.y + npc.size().1 * 0.5) / 16.0,
             true,
@@ -691,7 +691,7 @@ fn npc_full_name_by_id(all_npcs: &[crate::npc::Npc], id: i32) -> String {
 /// `Npc.homeless` field); the exclusion set rides the vanilla net ids.
 pub fn can_show_homeless_text(npc: Option<&crate::npc::Npc>) -> bool {
     match npc {
-        Some(n) => n.home.is_none() && !matches!(n.kind.net_id(), 37 | 368 | 453),
+        Some(n) => (n.homeless || n.home.is_none()) && !matches!(n.kind.net_id(), 37 | 368 | 453),
         None => false,
     }
 }

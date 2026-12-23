@@ -1181,14 +1181,20 @@ pub enum ShimmerFx {
     /// seam spawns the dust in-arm at the C# order instead.
     Dust { x: f32, y: f32, vx: f32, vy: f32, scale: f32 },
     /// `ParticleOrchestrator.RequestParticleSpawn(ShimmerBlock, ...)`
-    /// (`:53855-53859`) — the particle system is unported; the request is
-    /// recorded (position + movement vector) for the future seam.
+    /// (`:53855-53859`) — the state-25 ShimmerBlock triple. Spawned in-arm
+    /// (`orchestrator_dust::shimmer_block`) when the pool is lent; recorded
+    /// here for the drain fallback (position + movement vector).
     Particle { x: f32, y: f32, mx: f32, my: f32 },
     /// `ParticleOrchestrator.BroadcastParticleSpawn(ShimmerTownNPC,
     /// PositionInWorld = Center)` (`:53880-53883`) — the completion's
-    /// broadcast particle at the (unchanged) Centre; the particle system
-    /// is unported, the request is recorded for the future seam.
+    /// broadcast particle at the (unchanged) Centre; drained through the
+    /// ported `orch_dust_town::shimmer_town_npc` (`Spawn_ShimmerTownNPC`).
     TownNpc { x: f32, y: f32 },
+    /// `ParticleOrchestrator.BroadcastParticleSpawn(ShimmerTownNPCSend,
+    /// PositionInWorld = oldPos + Size/2)` (`:56212-56216`) — the landing
+    /// hop's send sparkle; drained as the `Spawn_ShimmerTownNPCSend`
+    /// 20-step draw loop (`ParticleOrchestrator.cs:2224-2261`).
+    TownNpcSend { x: f32, y: f32 },
 }
 
 /// `AI_007_TownEntities_UpdateSavedStates` (`NPC.cs:53547-53576`).
@@ -2241,14 +2247,12 @@ fn shimmer_teleport_to_landing_spot(
         if (mx * mx + my * my).sqrt() >= 560.0 {
             // `:56212-56217` — `ai[2] = 30f` + the `ShimmerTownNPCSend`
             // broadcast at `oldPos + Size / 2` with the movement vector. The
-            // orchestrator is unported, so the request is recorded on the
-            // `ShimmerFx::Particle` seam (the draws are already spent).
+            // port records it on the `ShimmerFx::TownNpcSend` seam (the
+            // draws ride the caller's drain, as in the C# `:56212`).
             npc.ai[2] = 30.0;
-            out.shimmer_fx.push(ShimmerFx::Particle {
+            out.shimmer_fx.push(ShimmerFx::TownNpcSend {
                 x: ox + w / 2.0,
                 y: oy + h / 2.0,
-                mx,
-                my,
             });
         }
         npc.net_update = true;
@@ -2330,7 +2334,7 @@ fn town_shimmer_state25(
     env: &TownEnv<'_>,
     rng: &mut UnifiedRandom,
     out: &mut TownOutputs,
-    dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
+    mut dust: Option<(&mut tr_core::particles::DustPool, &tr_core::particles::SpawnCtx)>,
 ) {
     let world = env.world;
     let (w, h) = npc.size();
@@ -2415,10 +2419,10 @@ fn town_shimmer_state25(
         // NewDust allocator draws land after the gate draw and BEFORE the
         // `Next(15)` below. When the caller lends the pool, spawn it here;
         // otherwise record it for the post-arm drain (the older order).
-        if let Some((pool, ctx)) = dust {
+        if let Some((pool, ctx)) = dust.as_mut() {
             pool.new_dust_perfect(
                 rng,
-                ctx,
+                *ctx,
                 world,
                 Vec2::new(px, py),
                 309,
@@ -2438,7 +2442,12 @@ fn town_shimmer_state25(
         }
     }
     // :53850-53861 — ai1 > 60 && Next(15) == 0 → three ShimmerBlock
-    // particles (the orchestrator is unported; the requests record).
+    // particles: each `RequestParticleSpawn` → `SpawnParticlesDirect` →
+    // `Spawn_ShimmerBlock` (`ParticleOrchestrator.cs:2358-2377`) runs its
+    // three `NextFloat` draws (hue/rotation/scale) INLINE per iteration,
+    // after that iteration's `NextFloat` magnitude. When a pool is lent the
+    // ported arm (`orchestrator_dust::shimmer_block`) spends them here;
+    // otherwise the request is recorded for the caller's drain.
     if npc.ai[1] > 60.0 && rng.next_max(15) == 0 {
         for _ in 0..3 {
             // `NextVector2FromRectangle(Hitbox)` — the unmodified integer
@@ -2450,12 +2459,24 @@ fn town_shimmer_state25(
             let rot = (std::f32::consts::PI * 9.0 / 20.0 * sign) as f64;
             let (rc, rs) = (rot.cos() as f32, rot.sin() as f32);
             let mag = rng.next_float();
-            out.shimmer_fx.push(ShimmerFx::Particle {
-                x: px,
-                y: py,
-                mx: (dx * rc - dy * rs) * mag,
-                my: (dx * rs + dy * rc) * mag,
-            });
+            let mx = (dx * rc - dy * rs) * mag;
+            let my = (dx * rs + dy * rc) * mag;
+            if dust.is_some() {
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: Vec2::new(px, py),
+                    movement: Vec2::new(mx, my),
+                    info: 0,
+                    invoker: 0,
+                };
+                crate::orchestrator_dust::shimmer_block(&settings, rng);
+            } else {
+                out.shimmer_fx.push(ShimmerFx::Particle {
+                    x: px,
+                    y: py,
+                    mx,
+                    my,
+                });
+            }
         }
     }
     // :53862-53863 — TargetClosest + GetTargetData (the target centre).
@@ -2481,11 +2502,11 @@ fn town_shimmer_state25(
         // `:53879` — Teleport(position, 12): the position is UNCHANGED (the
         // C# teleports to where it already stands), but the Entry/Exit
         // `Main.TeleportEffect` pair and the `teleportTime = 1f;
-        // teleportStyle = Style` latch (`NPC.cs:82032-82033`) are real. The
-        // caller replays the pair through `main_dust::npc_teleport` (which
-        // sets the same latch); record it here.
-        npc.teleport_time = 1.0;
-        npc.teleport_style_id = 12;
+        // teleportStyle = 12` latch (`NPC.cs:82022`/`:82032-82033`) are
+        // real. The request is replayed through `main_dust::npc_teleport`,
+        // which reads the OLD `teleport_time` (the C# `dustCountMult` is
+        // 1.0 on this completion tick) and sets the latch AFTER the pair —
+        // so it must NOT be pre-latched here.
         out.shimmer_teleport = Some((npc.x, npc.y, 12));
         // `:53880-53883` — `BroadcastParticleSpawn(ShimmerTownNPC,
         // PositionInWorld = Center)`; the same-position Teleport leaves
@@ -2516,11 +2537,18 @@ fn shimmer_remap(v: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32)
 /// shared `EntityLights` (the `(int)(v/16)` truncation, the
 /// `npc_lights.rs` convention), the 309 dust spawned IN-ARM through
 /// `NewDustPerfect` (its six allocator draws land at the C# `:53848`
-/// position — after the gate draw, before the `Next(15)`), the particle
-/// requests stay recorded (the orchestrator is unported). Progression 43
-/// credits through the caller's returned flag. Returns `true` when the
-/// state ran (the caller then skips the dry walk for this tick — the C#
-/// arm RETURNS at `:53890`).
+/// position — after the gate draw, before the `Next(15)`), the recorded
+/// particle requests drain through the ported orchestrator arms
+/// (`orch_dust_town::shimmer_town_npc` for `ShimmerTownNPC`,
+/// `orchestrator_dust::shimmer_block` for `ShimmerBlock`), and the
+/// completion's `Teleport(position, 12)` is handed to `Npc::town_out` for
+/// the post-tick `drain_town_outputs` replay (`main_dust::npc_teleport`).
+/// Progression 43 credits through the caller's returned flag. The bool
+/// return is the progression-43 flag (`NPC.cs:53886`,
+/// `AchievementsHelper.NotifyProgressionEvent(43)`): `true` only when the
+/// completion flipped `variation_index` to 1. The dry-walk skip is NOT
+/// driven by it — the caller's `shimmer25` branch (the C# arm RETURNS at
+/// `:53890`) skips the walk structurally.
 ///
 /// MERGE CONTRACT (b3): when `task/W4-b3-npc-ai-town-wire` lands, its
 /// `ai_007_town_family` adapter reaches the same `:53800` arm through
@@ -2601,11 +2629,14 @@ pub fn town_shimmer_step(
     };
     let mut out = TownOutputs::default();
     town_shimmer_state25(npc, &env, rng, &mut out, Some((&mut *dust, dust_ctx)));
-    // The visual drain: the 309 dust now spawns IN-ARM (its six NewDust
+    // The visual drain: the 309 dust spawns IN-ARM (its six NewDust
     // allocator draws land at the C# `:53848` position — after the gate
     // draw, before the `Next(15)`), so no `ShimmerFx::Dust` request is
     // produced on this path; the arm still lends the pool for it. The
-    // light and the (unported) particle requests drain here.
+    // light, the ShimmerBlock/ShimmerTownNPC particle requests (the ported
+    // orchestrator bodies — their draws ride `rng` here, in the C# order:
+    // they were spent in-arm for ShimmerBlock when the pool was lent) drain
+    // here.
     for fx in out.shimmer_fx {
         match fx {
             ShimmerFx::Light { x, y, rgb } => {
@@ -2624,16 +2655,49 @@ pub fn town_shimmer_step(
                     scale,
                 );
             }
-            ShimmerFx::Particle { .. } => {
-                // The orchestrator is unported — the request was recorded
-                // (the draws spent); nothing to spawn.
+            ShimmerFx::Particle { x, y, mx, my } => {
+                // `RequestParticleSpawn(ShimmerBlock, ...)` →
+                // `Spawn_ShimmerBlock` (`ParticleOrchestrator.cs:2358-2377`):
+                // the recorded fallback (the in-arm arm already spent these
+                // three draws on the live lent-pool path).
+                let settings = crate::orchestrator_dust::OrchestraSettings {
+                    position: Vec2::new(x, y),
+                    movement: Vec2::new(mx, my),
+                    info: 0,
+                    invoker: 0,
+                };
+                crate::orchestrator_dust::shimmer_block(&settings, rng);
             }
-            ShimmerFx::TownNpc { .. } => {
-                // `BroadcastParticleSpawn(ShimmerTownNPC, Center)` — the
-                // orchestrator is unported; the completion request is
-                // recorded (no draws in the completion).
+            ShimmerFx::TownNpc { x, y } => {
+                // `:53880-53883` — `BroadcastParticleSpawn(ShimmerTownNPC,
+                // PositionInWorld = Center)` → `Spawn_ShimmerTownNPC`
+                // (`ParticleOrchestrator.cs:2263-2315`).
+                crate::orch_dust_town::shimmer_town_npc(rng, dust, dust_ctx, world, Vec2::new(x, y));
+            }
+            ShimmerFx::TownNpcSend { .. } => {
+                // `:56212-56216` → `Spawn_ShimmerTownNPCSend`
+                // (`ParticleOrchestrator.cs:2224-2261`): twenty sparkle
+                // steps, each `Next(20,40)` + `NextFloat` (hsl) + a
+                // rectangle pair + two scale `NextFloat`s + a second
+                // rectangle pair = 1 int + 7 `NextFloat`. Renderer-only
+                // particles: the draws are the stream contract.
+                for _ in 0..20 {
+                    let _ = rng.next_range(20, 40);
+                    for _ in 0..7 {
+                        let _ = rng.next_float();
+                    }
+                }
             }
         }
+    }
+    // `:53879` — `Teleport(position, 12)`: the live sim drives state 25
+    // through this seam (not `town_npc_ai`), so hand the recorded replay to
+    // the post-tick `drain_town_outputs` (`main_dust::npc_teleport`), which
+    // emits the Entry/Exit pair and sets `teleport_time`/`teleport_style_id`
+    // after reading the OLD `teleport_time` (C# `:82022`/`:82032-82033`).
+    if out.shimmer_teleport.is_some() {
+        let stash = npc.town_out.get_or_insert_with(TownOutputs::default);
+        stash.shimmer_teleport = out.shimmer_teleport;
     }
     out.shimmer_town_progression
 }
@@ -2682,21 +2746,12 @@ pub fn town_npc_ai(
         npc.variation_index == 1 && shimmer_town_transform(net_id),
     ));
 
-    // `:53581-53589` — the Andrew/Slimefors easter eggs. The C# writes
-    // `defDefense` (the BASE the stat ladder below reads), so the port
-    // adjusts the seam's defaults copy BEFORE the ladder runs — a
-    // defense_override here would be clobbered by it.
-    let mut stats = stats;
-    // `:53745-53751` — the infected-seed Dryad's `defDefense = 99999`. The C#
-    // writes the persistent FIELD (after `defense` was computed at `:53615`,
-    // so the C# itself lags one tick); the port has no per-NPC defaults store,
-    // so seed the seam copy the ladder below reads. That makes the ladder base
-    // 99999 on every infected tick (the C# value from its second tick on).
-    if env.infected_seed && net_id == 20 {
-        stats.def_defense = 99999;
-    }
+    // `:53581-53589` — the Andrew/Slimefors easter eggs write the persistent
+    // `defDefense` field (`Npc::def_defense_override`), which the stat ladder
+    // below reads as its base (`:53613-53624`); both writes precede the ladder
+    // in the C#, so they are live on the same tick.
     if net_id == 441 && npc.given_name == "Andrew" {
-        stats.def_defense = 200;
+        npc.def_defense_override = Some(200);
     }
     // `Main.onlyShimmerOceanWorlds` (`Main.cs:2873-2883`) is a live
     // world-seed flag test; the `World.seeds` read is the canonical
@@ -2706,7 +2761,7 @@ pub fn town_npc_ai(
         && npc.given_name == "Slimefors"
     {
         npc.hp = npc.max_hp;
-        stats.def_defense = 99999;
+        npc.def_defense_override = Some(99999);
     }
 
     // `:53590-53594` — the sit-gate chance: 300, pets 0.
@@ -2734,6 +2789,13 @@ pub fn town_npc_ai(
     let dryad_ward = npc.buffs.find_buff_index(165).is_some();
     let tipsy = npc.buffs.find_buff_index(25).is_some();
     let (num2, num3) = town_stat_bonuses(npc, stats, env, dryad_ward, tipsy);
+    // `:53749` — the infected-seed Dryad's `defDefense = 99999` is a
+    // PERSISTENT field write that happens AFTER `defense` was computed at
+    // `:53613-53624`, so tick 1 uses the kind-row base and 99999 applies
+    // from the next tick on (nothing after this line reads `defDefense`).
+    if env.infected_seed && net_id == 20 {
+        npc.def_defense_override = Some(99999);
+    }
     let flag2 = env.infected_seed && net_id == 20; // the flee-TOWARD marker
 
     // `:53771-53774` — Santa outside xMas dies (the strike seam).
@@ -2983,7 +3045,7 @@ pub fn town_npc_ai(
             if npc.max_hp == 5 {
                 npc.max_hp = 25;
                 npc.hp = 25;
-                npc.defense_override = Some(stats.def_defense + 6);
+                npc.defense_override = Some(npc.def_defense_override.unwrap_or(stats.def_defense) + 6);
                 npc.damage_override = Some(20);
             }
             npc.ai_style_override = Some(3);
@@ -3477,6 +3539,14 @@ pub fn town_npc_ai(
     // ladder reads the POST-state centre.
     let cx = npc.x + w / 2.0;
     let cy = npc.y + h / 2.0;
+    // Refresh the self slot (`Main.npc[who_am_i]`) from the live
+    // post-state-machine NPC: `env.npcs` excludes it, but the heal scan
+    // and the `target_*` slot reads include the self slot.
+    let env_s = TownEnv {
+        self_view: Some((who_am_i, TownNpcView::from_live(npc))),
+        ..*env
+    };
+    let env = &env_s;
     if env.net_mode != 1 && npc.kind.is_town_npc_like() && (!flag5 | flag17) {
         let mut num3 = num3;
         let mut num14 = num14;
@@ -3536,18 +3606,35 @@ pub fn town_npc_ai(
         town_social_ladder(npc, env, rng, out, SocialCtx {
             can_talk, flag31, flag17, num12, num13, num14, num3, num, who_am_i,
         });
-        // `:56056-56076` — the Nurse's heal scan.
+        // `:56056-56076` — the Nurse's heal scan. The C# loop walks ALL
+        // of `Main.npc[]` including `whoAmI` (`:56059-56066`), so the
+        // ticked Nurse is merged at her own slot position (a wounded
+        // Nurse selects herself: Distance 0 < 500, CanHitLine self→self
+        // true, `nPC6.townNPC`).
         if env.net_mode != 1 && npc.ai[0] < 2.0 && npc.vy == 0.0 && net_id == 18 && env.breath > 0 {
             let mut num116 = -1i32;
             let mut worst = 0i32;
-            for (m, other) in env.npcs {
+            let self_view = TownNpcView::from_live(npc);
+            let mut i = 0usize;
+            let mut self_done = false;
+            while i < env.npcs.len() || !self_done {
+                let (m, other): (usize, &TownNpcView) = if !self_done
+                    && (i >= env.npcs.len() || who_am_i < env.npcs[i].0)
+                {
+                    self_done = true;
+                    (who_am_i, &self_view)
+                } else {
+                    let (m, v) = &env.npcs[i];
+                    i += 1;
+                    (*m, v)
+                };
                 // `:56062` — CanHitLine takes the FULL hitboxes
                 // (`base.position, width, height` vs the target's), not
                 // the centre points; the shared seam walks centre to
                 // centre, so the port passes the boxes through the
                 // projectile seam's box form.
                 if other.active
-                    && other.town_ai7
+                    && other.town_npc
                     && other.life != other.life_max
                     && (num116 == -1 || other.life_max - other.life > worst)
                     && crate::projectile::can_hit_line(
@@ -3555,7 +3642,7 @@ pub fn town_npc_ai(
                     )
                     && other.distance(cx, cy) < 500.0
                 {
-                    num116 = *m as i32;
+                    num116 = m as i32;
                     worst = other.life_max - other.life;
                 }
             }
@@ -3564,7 +3651,7 @@ pub fn town_npc_ai(
                 npc.ai[1] = 34.0;
                 npc.ai[2] = num116 as f32;
                 npc.local_ai[3] = 0.0;
-                let target_x = env.npcs.iter().find(|(s, _)| *s == num116 as usize).map(|(_, v)| v.x).unwrap_or(npc.x);
+                let target_x = target_view(env, num116).map(|v| v.x).unwrap_or(npc.x);
                 npc.facing = if npc.x < target_x { 1 } else { -1 };
                 npc.net_update = true;
             }
@@ -4383,13 +4470,12 @@ fn town_social_ladder(
         // (spawner lane), the emote probe (UI lane), the alt-texture
         // (NPC-texture lane), the bunny-statue swap (wiring lane) and the
         // NerdySlime spawn gate (town-spawn lane). This gate + state machine
-        // are the S1-D-3 port; the aiStyle-7 axis WIRING is W4-b3's
-        // (96a5d88f0: the axis arm npc.rs:4722 + the ai_007_town_family
-        // adapter :10121) and the live `party_up` feed at the TownEnv build
-        // is b3 phase 2's declared follow-up (its npc.rs:10160 still
-        // `party_up: false` — the solo adapter takes (&World, &Player), no
-        // App, so the feed rides the phase-2 live-list/talk threading) —
-        // co-lane, not ported here. The f41 party-center-FALSE census
+        // are the S1-D-3 port. The aiStyle-7 axis WIRING is live: the
+        // dispatch arm `npc.rs:9183` (`7 => self.ai_007_town_family(...)`)
+        // -> the adapter `npc.rs:42692`, and the live `party_up` feed at
+        // the TownEnv build is `npc.rs:42762` (`party_up: self.town_party_up`,
+        // stamped from `world_events::party_is_up` at
+        // `world_sim/npcs.rs:12455`). The f41 party-center-FALSE census
         // (research/70 §8h/§9b) confirms this gate + the facing machine are
         // the ONLY party-position-adjacent town behavior the C# has.
         for (n, p) in env.players.iter().enumerate() {
@@ -4452,7 +4538,8 @@ fn town_social_ladder(
         }
     } else if c.flag31 && npc.ai[0] == 1.0 && npc.vy == 0.0 && c.num > 0 && rng.next_max(c.num) == 0 {
         // `:55992-56034` — the walk-up sit (state 5).
-        let point = ((npc.x + w / 2.0) as i32 / 16, (npc.y + h - 2.0) as i32 / 16);
+        // `:55994` — `(Bottom + (0,-2)).ToTileCoordinates()` = `(int)v >> 4`.
+        let point = bottom_to_tile(npc.x, w, npc.y, h);
         let mut flag35 = in_world_fluff(world, point.0, point.1, 1);
         if flag35 {
             for (_, other) in env.npcs {
@@ -4464,9 +4551,10 @@ fn town_social_ladder(
             if flag35 {
                 for p in env.players {
                     if p.candidate.active && p.sitting {
+                        // `:56008` — `Center.ToTileCoordinates()` = `(int)v >> 4`.
                         let p_seat = (
-                            (p.candidate.x + p.candidate.width as f32 / 2.0) as i32 / 16,
-                            (p.candidate.y + p.candidate.height as f32 / 2.0) as i32 / 16,
+                            ((p.candidate.x + p.candidate.width as f32 / 2.0) as i32) >> 4,
+                            ((p.candidate.y + p.candidate.height as f32 / 2.0) as i32) >> 4,
                         );
                         if p_seat == point {
                             flag35 = false;
@@ -4498,7 +4586,8 @@ fn town_social_ladder(
         }
     } else if c.flag31 && npc.ai[0] == 1.0 && npc.vy == 0.0 && rng.next_max(600) == 0 && body_line_avoids(world, npc.x, npc.y, w, h) {
         // `:56035-56055` — the interact pause (state 9).
-        let point2 = ((cx + npc.facing as f32 * 10.0) as i32 / 16, (cy as i32) / 16);
+        // `:56037` — `(Center + (dir*10, 0)).ToTileCoordinates()` = `(int)v >> 4`.
+        let point2 = (((cx + npc.facing as f32 * 10.0) as i32) >> 4, (cy as i32) >> 4);
         let mut flag36 = in_world_fluff(world, point2.0, point2.1, 1);
         if flag36 {
             if let Some(t) = tile_at(world, point2.0, point2.1) {
@@ -5334,8 +5423,9 @@ mod tests {
         }
     }
 
-    /// The Nurse's `SetDefaults` row (`NPC.cs:9062-9075`): 250 lifeMax,
-    /// defense 15 — the default town row (Merchant, Dryad, Angler, ...).
+    /// The Dryad's `SetDefaults` row (`NPC.cs:9062-9075`, type 20): 250
+    /// lifeMax, defense 15 — the default town row (the Nurse type 18
+    /// shares 250/15; Merchant, Angler, ... too).
     fn stats() -> TownKindStats {
         TownKindStats { def_life_max: 250, def_defense: 15 }
     }
@@ -6913,5 +7003,61 @@ mod tests {
         assert!(v.can_be_chased_by(), "active + chaseable + lifeMax > 5");
         v.active = false;
         assert!(!v.can_be_chased_by(), "`active` is the first C# gate");
+    }
+
+    /// c11583/c11586/c11587/c11588 — the Nurse's heal scan (`NPC.cs:56056-56076`)
+    /// walks all of `Main.npc[]` including `whoAmI`: a wounded Nurse picks
+    /// herself (`ai[0] = 13`, `ai[2] = who_am_i`) and the next tick's
+    /// state-13 arm fires projectile 584 at her own slot.
+    #[test]
+    fn c11586_the_wounded_nurse_heals_herself() {
+        let w = ground();
+        let players: Vec<TownPlayer> = Vec::new();
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let e = env(&w, &players, &npcs);
+        let mut n = Npc::new(NpcKind::Nurse, 60.0 * 16.0, 120.0 * 16.0 - 40.0, 1, 0.0);
+        n.home = Some((60, 120));
+        n.max_hp = 250;
+        n.hp = 100;
+        n.ai[0] = 0.0;
+        n.ai[1] = 100.0;
+        n.vy = 0.0;
+        // wet => `flag31` false: the social ladder draws nothing this tick.
+        n.wet = true;
+        let mut door = TownDoorLatch::default();
+        let mut doors = FakeDoors { attempts: Vec::new(), succeed: false };
+        let mut out = TownOutputs::default();
+        let mut rng = UnifiedRandom::new(1);
+        town_npc_ai(&mut n, &e, stats(), &mut door, &mut doors, 3, &mut rng, &mut out);
+        assert_eq!(n.ai[0], 13.0, "the heal state starts");
+        assert_eq!(n.ai[2], 3.0, "the target is her own slot");
+        assert!(out.shots.is_empty(), "the bolt fires at localAI[3] == 1");
+        let mut out2 = TownOutputs::default();
+        town_npc_ai(&mut n, &e, stats(), &mut door, &mut doors, 3, &mut rng, &mut out2);
+        assert_eq!(out2.shots.len(), 1, "the self-targeted heal bolt is emitted");
+        assert_eq!(out2.shots[0].kind, 584);
+        assert_eq!(out2.shots[0].ai0, 3.0, "the projectile carries her own slot");
+    }
+
+    /// c11597 — `target_view` / `target_distance` resolve the FULL
+    /// `Main.npc[]` slot picture: the self slot (`self_view`) is found and
+    /// a missing slot reads Center (0,0) like a default `Main.npc[i]`,
+    /// never the `f32::MAX` sentinel.
+    #[test]
+    fn c11597_target_distance_reads_the_self_and_default_slots() {
+        let w = ground();
+        let players: Vec<TownPlayer> = Vec::new();
+        let npcs: Vec<(usize, TownNpcView)> = Vec::new();
+        let mut e = env(&w, &players, &npcs);
+        let mut n = Npc::new(NpcKind::Nurse, 100.0, 100.0, 1, 0.0);
+        n.hp = 100;
+        e.self_view = Some((2usize, TownNpcView::from_live(&n)));
+        let (sw, sh) = n.size();
+        let (sx, sy) = (n.x + sw / 2.0, n.y + sh / 2.0);
+        assert!(target_view(&e, 2).is_some(), "the self slot resolves");
+        assert_eq!(target_distance(&e, sx + 3.0, sy + 4.0, 2), 5.0, "real self distance");
+        // A never-used slot: Center (0,0) — the real distance to it.
+        assert_eq!(target_center(&e, 7), (0.0, 0.0));
+        assert_eq!(target_distance(&e, 3.0, 4.0, 7), 5.0, "missing slot reads Center (0,0), not MAX");
     }
 }

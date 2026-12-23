@@ -399,7 +399,7 @@ fn no_spider_caves_actually(micro: MicroSeedFlags) -> bool {
     micro.no_spiders()
 }
 
-/// The `NotTheBees` solid-tile conversion cascade (`WorldGen.cs:25195-25267`):
+/// The `NotTheBees` solid-tile conversion cascade (`WorldGen.cs:25471-25541`):
 /// the living-wood/leaf arms, then the big exclusion list, then the
 /// slush/sand → honey-block arms, the beach-band gate, the dungeon paint, and
 /// the grass/dirt/deep-hive conversions. `num2` is the deep-hive band line.
@@ -645,7 +645,7 @@ fn centre_strip_arm(world: &mut World, rng: &mut Rng, i: i32, j: i32, flags: See
     }
 }
 
-/// `WorldGen.NotTheBees` (`WorldGen.cs:25107-25360`): the hive-cluster world
+/// `WorldGen.NotTheBees` (`WorldGen.cs:25381-25634`): the hive-cluster world
 /// conversion. Draws exclusively on `pass_rng("NotTheBees")`.
 pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     not_the_bees_with(world, gv, rng, opts, false);
@@ -775,7 +775,7 @@ fn not_the_bees_cell(
             t.set_paint(14);
         }
     }
-    // `:25195-25267` — the solid-tile conversion cascade (the DST exclusion
+    // `:25471-25541` — the solid-tile conversion cascade (the DST exclusion
     // list + the ore/marble/granite/silt/clay/bubble vetoes).
     let kind = kind_at(world, i, j);
     let dst_ok = !dst
@@ -914,7 +914,7 @@ fn finish_cell(
     if (dst || no_traps) && !tenth && num8 == TILE_SPIKES {
         set_kind(world, m, n, TILE_WOODEN_SPIKES);
     }
-    // `:25459-25462` — the bamboo TileFrame rides the post-pipeline framer.
+    // `:25733-25736` — the bamboo TileFrame rides the post-pipeline framer.
     // `:25463-25493` — the corrupt radius.
     let num9 = if remix { 10 } else { 20 };
     if num8 == TILE_EBONSTONE || (remix && num8 == TILE_CORRUPT_GRASS && (n as f64) < world.world_surface) {
@@ -1018,7 +1018,7 @@ fn finish_ore_demotion(world: &mut World, rng: &mut Rng, m: i32, n: i32, num8: u
     }
 }
 
-/// `WorldGen.Place3x3` for the larva 231 (`WorldGen.cs:53534-53634`, the
+/// `WorldGen.Place3x3` for the larva 231 (`WorldGen.cs:54074-54174`, the
 /// `num = -2` arm): the 3×3 block sits with its bottom row at `y`, the two
 /// rows above it clear, and a solid floor at `y+1`. Draw-free. The frames
 /// ride the framer (the single-tile idiom).
@@ -1067,7 +1067,7 @@ fn place_larva(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `Spread.Wall2` (`WorldGen.cs:3416-3524`): the BFS wall flood. The C#'s
+/// `Spread.Wall2` (`WorldGen.cs:3343-3451`): the BFS wall flood. The C#'s
 /// two-list wave order (list[0] removal) is a FIFO queue here — the write
 /// order is identical (a cell's wall is set before its neighbours enqueue).
 /// `maxWallOut2 = 5000` caps the non-solid conversions; wall 62 stops at air
@@ -1238,7 +1238,7 @@ fn dst_cobwebs(world: &mut World, rng: &mut Rng) {
 /// clear honey + convert the honey drip, then (non-remix) jungle grass → dirt
 /// with the vanity-tree roll + grass placement, mud → dirt; remix grows a
 /// forest tree instead. The tree draws ride the host's pass `rng` (the C#
-/// `genRand`, `WorldGen.cs:4445`).
+/// `genRand`, `WorldGen.cs:4349`).
 fn surface_strip(world: &mut World, rng: &mut Rng, cloud_row: i32, remix: bool) {
     let width = world.width;
     for y in 20..cloud_row {
@@ -1362,7 +1362,7 @@ fn place_tile_jungle_plant(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
     }
 }
 
-/// `WorldGen.OverGrownDungeon` (`WorldGen.cs:23971-24035`): per-column, a
+/// `WorldGen.OverGrownDungeon` (`WorldGen.cs:24236-24300`): per-column, a
 /// random dungeon-wall anchor grows jungle grass over the NON-enclosed dungeon
 /// bricks (an open cell above), with a tree/jungle-plant above and a 1-in-3
 /// vine cascade below. The Left anchor draw always runs; the Right anchor
@@ -1479,12 +1479,12 @@ fn spider_wall_search(world: &mut World, rng: &mut Rng) {
     }
 }
 
-/// `WorldGen.FinishNotTheBees` (`WorldGen.cs:25388-25797`): the not-the-bees
+/// `WorldGen.FinishNotTheBees` (`WorldGen.cs:25662-26071`): the not-the-bees
 /// host — the cloud-row scan, the FTW+NTB spider-wall remover search loops
 /// (wiring the W4-g41 `spider_wall_remover`), the main conversion sweep, the
 /// DST spider-web arm, the surface strip and `OverGrownDungeon`. Draws
 /// exclusively on `pass_rng("FinishNotTheBees")`, tree growth included (the
-/// C# `genRand`, `WorldGen.cs:4445`).
+/// C# `genRand`, `WorldGen.cs:4349`).
 pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts: &GenOptions) {
     let flags = opts.flags;
     // `:25390-25393` — the seed/skyblock gate.
@@ -1497,7 +1497,7 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     let dst = flags.contains(SeedFlags::DONT_STARVE);
     let ftw = flags.contains(SeedFlags::FOR_THE_WORTHY);
     let tenth = flags.contains(SeedFlags::TENTH_ANNIVERSARY);
-    // `:25394` — tileSolid[379] = false (the in-window solid tests veto 379;
+    // `:25668` — tileSolid[379] = false (the in-window solid tests veto 379;
     // the boot table is immutable, so nothing is restored after).
     // `:25396-25406` — the cloud-row scan (keeps the LAST cloud row).
     let mut cloud_row = 0i32;
@@ -1532,7 +1532,7 @@ pub(crate) fn finish_not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng
     }
     // `:25754-25791` — the surface strip.
     surface_strip(world, rng, cloud_row, remix);
-    // `:25792` — tileSolid[379] = true (the boot table already carries it).
+    // `:26066` — tileSolid[379] = true (the boot table already carries it).
     // `:25793-25796` - OverGrownDungeon (!remix).
     if !remix {
         over_grown_dungeon(world, rng, dual, gv.dungeon_side_left);
@@ -1755,7 +1755,7 @@ mod tests {
         assert_eq!(spider_left, 300 * 50, "no FTW flag, no remover search");
     }
 
-    /// `Spread.Wall2` (`:3416-3524`): the wall-62 flood stops at air (the
+    /// `Spread.Wall2` (`:3343-3451`): the wall-62 flood stops at air (the
     /// `WallSpreadStopsAtAir` set) and converts walled non-solid cells; a
     /// solid cell takes the wall without spreading past it.
     #[test]
@@ -1795,7 +1795,7 @@ mod tests {
         assert_eq!(w.tiles[w.index(53, 60)].wall, 1, "the flood does not spread past the solid pair");
     }
 
-    /// The larva `Place3x3` (`:53534-53634`): a 3×3 larva lands on a solid
+    /// The larva `Place3x3` (`:54074-54174`): a 3×3 larva lands on a solid
     /// floor with the two rows above clear; an occupied roof refuses it.
     #[test]
     fn place_larva_needs_a_clear_roof_and_solid_floor() {

@@ -193,6 +193,75 @@ impl tr_core::growth::GrowthSink for GrowthInlineSink<'_> {
         });
         true
     }
+
+    /// `TreeGrowFXCheck(x, y)` on a runtime sapling grow (`WorldGen.cs:73661-
+    /// 73664`, `:29672-29682`): `netMode == 0` plays `TreeGrowFX` locally and
+    /// `netMode == 2` broadcasts `SendData(112)` kind 1 (`effect 1, x, y,
+    /// treeHeight, passStyle`) to the clients. Runs on the live world +
+    /// `UpdateWorldGen` stream (the FX + the height scan read the grown tiles).
+    fn tree_grow_fx(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        x: i32,
+        y: i32,
+    ) {
+        let net_mode = crate::bug_net::app_net_mode(self.app);
+        self.with_live(world, rng, |app| {
+            let Some((height, pass_style)) =
+                tr_core::tree::tree_grow_fx_check(&app.world, x, y)
+            else {
+                return;
+            };
+            if net_mode == 2 {
+                if let crate::app::NetRole::Host(server) = &app.net {
+                    server.broadcast(&crate::net::S2c::SpecialFx(crate::net::SpecialFx {
+                        effect: 1,
+                        x,
+                        y,
+                        b4: height as u8,
+                        s5: pass_style as i16,
+                        b6: 0,
+                    }));
+                }
+                return;
+            }
+            if net_mode == 0 {
+                let ctx = app.spawn_ctx();
+                crate::world_gore_a::tree_grow_fx(
+                    x,
+                    y,
+                    height,
+                    pass_style,
+                    false,
+                    &mut app.gore,
+                    &mut app.dust,
+                    &ctx,
+                    app.rngs.stream(RngKey::UpdateWorldGen),
+                    &app.world,
+                );
+            }
+        });
+    }
+
+    /// `NetMessage.SendTileSquare(-1, x, y, w, h)` on a runtime tree grow
+    /// (`WorldGen.cs:30551-30554` / `:31145-31148` / `:27479`): the host
+    /// relays the `20` through the wiring echo; SP/client are no-ops. Runs on
+    /// the live world + `UpdateWorldGen` stream (the square body reads the
+    /// tiles back out).
+    fn tile_square(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    ) {
+        self.with_live(world, rng, |app| {
+            app.send_tile_square_echo(x, y, w, h);
+        });
+    }
 }
 
 pub(crate) fn update_growth(app: &mut App, dt: f32) {
@@ -310,6 +379,16 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
         let max_raining = app.rain.max_raining();
         let wind_speed = app.wind.speed_current;
         let npc_spawn_period = app.town_spawn.npc_spawn_period;
+        // `Main.player[i]` roster for `WorldGen.PlayerLOS` (`WorldGen.cs:70199-
+        // 70214`): the local seat plus the synced peers, `(active, x, y, w, h)`
+        // (`tree::player_los` reads the 1.2× NPC.sWidth/sHeight box).
+        let mut los_players: Vec<(bool, f32, f32, f32, f32)> = Vec::new();
+        if let Some(p) = app.player.as_ref() {
+            los_players.push((true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+        }
+        for p in app.remote_players.values() {
+            los_players.push((true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT));
+        }
         let mut world = std::mem::replace(&mut app.world, World::new(String::new(), 1, 1));
         world.difficulty_override = app.game_mode_difficulty_override;
         let mut stream = std::mem::replace(
@@ -338,7 +417,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
             // (`:72344`) while `is_it_raining` scales the overground budget
             // (`:72330`). `plantera_alive` is the `NPC.AnyNPCs(262)` predicate
             // the 655 Plantera-thorns kill gate reads (`:72860`, A03-GR3-4).
-            tr_core::growth::update_world_ts_split(
+            tr_core::growth::update_world_ts_split_players(
                 &mut world,
                 world_day_rate,
                 raining,
@@ -352,6 +431,7 @@ pub(crate) fn update_growth(app: &mut App, dt: f32) {
                 &mut stream,
                 Some(&mut walker),
                 Some(sink_ref),
+                &los_players,
             );
         }
         app.town_spawn.npc_spawn_delay = spawn_delay;

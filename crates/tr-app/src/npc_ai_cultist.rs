@@ -1990,9 +1990,21 @@ mod tests {
         while s.ai0 == 3.0 {
             let before = fx.projectiles.len();
             cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
+            // Every tick draws the head gate (`ai[0] != -1`), and every shot
+            // tick pays the 3 fireball draws (`:65800-65802`): NextDouble
+            // speed + the two RotatedByRandom draws — shots #2 and #3 too
+            // (c9876).
+            mirror_head_gate(&mut mirror);
             if fx.projectiles.len() > before {
+                let _ = mirror.next_double();
+                let _ = mirror.next_double();
+                let _ = mirror.next_double();
+                let shot = *fx.projectiles.last().unwrap();
+                assert_eq!(shot.proj_type, 467);
+                assert_eq!(shot.damage, 30);
                 shots += 1;
             }
+            assert_eq!(rng, mirror, "head gate + 3 draws per shot, every tick");
         }
         assert_eq!(shots, 3);
     }
@@ -2069,13 +2081,25 @@ mod tests {
             assert_eq!(spawn.owner, 0.0);
             assert_eq!(spawn.local_ai1, 1.0);
         }
+        // `:65928-65939` — the two new clones at ring slots 1 and 2
+        // (idx 0 is the antipodal target): (int)(12 + 155.88) = 167 and
+        // (int)(12 - 155.88) = -143 (trunc toward zero), Y = 25 + 90 + 25
+        // = 140 (the INTEGER height/2 = 25). `:65949` — the 490 request at
+        // the boss Center (12, 25).
+        assert_eq!((fx.clone_spawns[0].x, fx.clone_spawns[0].y), (167, 140));
+        assert_eq!((fx.clone_spawns[1].x, fx.clone_spawns[1].y), (-143, 140));
+        assert_eq!(fx.ritual_spawn, Some((12.0, 25.0)));
         // num28 = 3; the player at +X makes idx 1 the nearest slot
         // (angle PI/6 -> the +X side); 1 >= num28/2 (INTEGER 1) ->
         // the antipodal flip SUBTRACTS: num30 = 0 (the -Y slot).
-        // The boss jumped by that slot's spun (180, 0) offset.
+        // The boss jumped by that slot's spun (180, 0) offset: slot 0's
+        // angle -PI/2 spins (180, 0) to (0, -180), so the FLOAT Center
+        // setter yields position (0, -180) (X differs only by the
+        // cos(-PI/2) f32 rounding, ~1e-6).
         let moved = s.x != old_x || s.y != old_y;
         assert!(moved, "the boss jumped to the antipodal ring slot");
-        assert!(s.y < old_y, "slot 0 spins (180,0) by -PI/2 -> (0,-180)");
+        assert!(s.x.abs() < 1e-4, "slot 0 X stays at 0");
+        assert_eq!(s.y, -180.0, "slot 0 spins (180,0) by -PI/2 -> (0,-180)");
         assert_eq!(s.alpha, 255);
         assert!(s.dont_take_damage && !s.chaseable);
     }
@@ -2201,14 +2225,33 @@ mod tests {
         cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
         assert_eq!(s.life, 0);
         assert!(fx.boss_interrupt);
-        // The orphan: no boss -> despawn + early return.
-        let mut s2 = s;
+        // The orphan: a FRESH clone state (default tail flags) with no boss
+        // -> despawn + early return (`:65283-65288`): no boss mirror, no
+        // state-5 fade, no tail flag writes. If the early return were
+        // missing, state 5 would tick ai[1] 17 -> 18, write alpha and the
+        // tail flags, failing these asserts (c9879).
+        let mut s2 = boss();
+        s2.npc_type = 440;
+        s2.def_defense = CLONE_DEF_DEFENSE;
         s2.life = CLONE_LIFE_MAX;
+        s2.life_max = CLONE_LIFE_MAX;
+        s2.local_ai0 = 1.0;
+        s2.ai0 = 5.0;
+        s2.ai1 = 17.0;
+        s2.ai3 = 0.0;
         env.boss_present = false;
         let mut fx = CultistEffects::default();
-        let out = cultist_ai_step(&mut s2, &env, &mut [], &mut fx, &mut rng);
+        let mut rng2 = UnifiedRandom::new(29);
+        let out = cultist_ai_step(&mut s2, &env, &mut [], &mut fx, &mut rng2);
         assert!(out.despawn);
         assert_eq!(s2.life, 0);
+        assert_eq!(s2.ai0, 5.0, "the orphan returns before the boss mirror");
+        assert_eq!(s2.ai1, 17.0, "no state-5 timer tick");
+        assert_eq!(s2.local_ai2, 0.0, "no state-5 pose write");
+        assert_eq!(s2.alpha, 0, "no fade-out alpha write");
+        assert!(!s2.dont_take_damage && s2.chaseable, "no tail flag writes");
+        assert_eq!(out.target_closest_calls, 0);
+        assert!(!out.net_update);
     }
 
     /// `:65372-65395` — the dead-player despawn kills the clones and
@@ -2368,6 +2411,155 @@ mod tests {
         assert_eq!(out.deferred_state, None, "the probe ran (the scan gated itself)");
     }
 
+    /// A scripted state-8 probe: rejects the first `nactive_left` `nactive`
+    /// queries and the first `solid_left` `SolidTiles` queries, then reports
+    /// clear, counting every query. Exercises the 7-tile player / 3-tile self
+    /// exclusion boxes (`:66176`), the `nactive` rejection (`:66178`) and the
+    /// 2-tile `SolidTiles` rejection (`:66179`) (c9880).
+    struct RejectFirst {
+        nactive_left: std::cell::Cell<usize>,
+        solid_left: std::cell::Cell<usize>,
+        nactive_calls: std::cell::Cell<usize>,
+        solid_calls: std::cell::Cell<usize>,
+    }
+
+    impl CultistTileProbe for RejectFirst {
+        fn tile_nactive(&self, _x: i32, _y: i32) -> bool {
+            self.nactive_calls.set(self.nactive_calls.get() + 1);
+            let left = self.nactive_left.get();
+            if left > 0 {
+                self.nactive_left.set(left - 1);
+                true
+            } else {
+                false
+            }
+        }
+        fn solid_tiles(&self, _x0: i32, _x1: i32, _y0: i32, _y1: i32) -> bool {
+            self.solid_calls.set(self.solid_calls.get() + 1);
+            let left = self.solid_left.get();
+            if left > 0 {
+                self.solid_left.set(left - 1);
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    /// Audit-4 c9880 — the rejecting path of the state-8 523 scan: every
+    /// discarded attempt still consumes its two `NextRange` draws
+    /// (`:66173-66175`); exclusion hits skip the probes, the first 2
+    /// `nactive` hits and the first 3 `SolidTiles` hits reject, and the
+    /// accepted attempt's mirrored pair gives the exact `num58 * 16 + 8` /
+    /// `num59 * 16 + 8` spawn coordinates.
+    #[test]
+    fn the_ancient_doom_scan_rejects_exclusions_and_probe_hits() {
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 8.0;
+        s.ai1 = 4.0;
+        let env = env_at(1000.0, 25.0);
+        let seed = 47;
+        let probe = RejectFirst {
+            nactive_left: std::cell::Cell::new(2),
+            solid_left: std::cell::Cell::new(3),
+            nactive_calls: std::cell::Cell::new(0),
+            solid_calls: std::cell::Cell::new(0),
+        };
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 0,
+            tile_probe: Some(&probe),
+        };
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(seed);
+        let out = cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        assert_eq!(fx.npc_spawns.len(), 1, "exactly one 523 once a tile passes");
+        let doom = fx.npc_spawns[0];
+        assert_eq!(doom.npc_type, 523);
+
+        // Replay the C# scan from the same seed.
+        let mut m = UnifiedRandom::new(seed);
+        mirror_head_gate(&mut m);
+        let (px, py) = (tile_coord(1000.0), tile_coord(25.0));
+        let (bx, by) = (tile_coord(12.0), tile_coord(25.0));
+        let mut na_left = 2usize;
+        let mut sol_left = 3usize;
+        let mut attempts = 0usize;
+        let (want_x, want_y) = loop {
+            attempts += 1;
+            assert!(attempts <= 100, "the scripted scan must accept in time");
+            let n58 = m.next_range(px - 20, px + 21);
+            let n59 = m.next_range(py - 20, py + 21);
+            let in_player =
+                n59 >= py - 7 && n59 <= py + 7 && n58 >= px - 7 && n58 <= px + 7;
+            let in_self = n59 >= by - 3 && n59 <= by + 3 && n58 >= bx - 3 && n58 <= bx + 3;
+            if in_player || in_self {
+                continue;
+            }
+            if na_left > 0 {
+                na_left -= 1;
+                continue;
+            }
+            if sol_left > 0 {
+                sol_left -= 1;
+                continue;
+            }
+            break (n58 * 16 + 8, n59 * 16 + 8);
+        };
+        assert_eq!(rng, m, "two NextRange draws per attempt, rejected ones included");
+        assert_eq!((doom.x, doom.y), (want_x, want_y));
+        assert!(attempts >= 6, "at least 2 nactive + 3 solid rejections");
+        assert_eq!(probe.nactive_calls.get(), 3, "2 rejecting + 1 clear query");
+        assert_eq!(probe.solid_calls.get(), 4, "3 rejecting + 1 clear query");
+        assert_eq!(out.deferred_state, None);
+    }
+
+    /// A state-8 probe whose `nactive` is always true: the 100-attempt cap
+    /// (`:66171`) ends each scan with 200 draws and no spawn.
+    struct AlwaysActive;
+
+    impl CultistTileProbe for AlwaysActive {
+        fn tile_nactive(&self, _x: i32, _y: i32) -> bool {
+            true
+        }
+        fn solid_tiles(&self, _x0: i32, _x1: i32, _y0: i32, _y1: i32) -> bool {
+            false
+        }
+    }
+
+    /// Audit-4 c9880 — the exact `num57 < 100` cap: 100 attempts consume
+    /// 100 `Next(px-20, px+21)` + 100 `Next(py-20, py+21)` draws and leave the
+    /// scan without a spawn.
+    #[test]
+    fn the_ancient_doom_scan_caps_at_100_attempts() {
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 8.0;
+        s.ai1 = 4.0;
+        let env = env_at(1000.0, 25.0);
+        let probe = AlwaysActive;
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 0,
+            tile_probe: Some(&probe),
+        };
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(47);
+        let out = cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        assert!(fx.npc_spawns.is_empty(), "no accepted tile in 100 attempts");
+        assert_eq!(s.ai1, 5.0, "the timer still advanced");
+        assert_eq!(out.deferred_state, None);
+        let mut m = UnifiedRandom::new(47);
+        mirror_head_gate(&mut m);
+        let (px, py) = (tile_coord(1000.0), tile_coord(25.0));
+        for _ in 0..100 {
+            let _ = m.next_range(px - 20, px + 21);
+            let _ = m.next_range(py - 20, py + 21);
+        }
+        assert_eq!(rng, m, "100 attempts x 2 NextRange draws");
+    }
+
     /// a04-s011-7 — the case-29 pitch gate: `sound_plays == false` skips
     /// the pitch draws while the `Next(1000)` / style pick stay in the
     /// stream; the default carrier keeps the fold-open draw.
@@ -2434,6 +2626,76 @@ mod tests {
         assert_eq!(fx2.moans.len(), 1);
         assert_eq!(fx2.moans[0].style, 89);
         assert_eq!(fx2.moans[0].pitch, want_pitch);
+    }
+
+    /// Audit-4 c9872/c9873 — the head gate's case-29 pitch draw is gated by
+    /// the picked style's Playing slot (`LegacySoundPlayer.cs:1041-1048`).
+    /// Seed 146 rolls `Next(1000) == 0` and picks style 90; seed 3758 rolls 0
+    /// and picks style 89 (the first-tick latch's style), so the same-tick
+    /// latch `PlaySound(29, .., 89)` (`:65399`) must skip its pitch once the
+    /// head gate started that instance.
+    #[test]
+    fn the_head_gate_pitch_draw_follows_the_picked_slots_playing_state() {
+        let env = env_at(1000.0, 0.0);
+        // (a) Seed 146: picked style 90 is already busy -> only the style
+        // pick is drawn (and the busy style-89 latch draws nothing).
+        let mut probe = UnifiedRandom::new(146);
+        assert_eq!(probe.next_max(1000), 0);
+        assert_eq!(probe.next_range(88, 92), 90);
+        let mut s = boss();
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(146);
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 4 | 2, // styles 90 and 89 busy
+            tile_probe: None,
+        };
+        cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        let mut m = UnifiedRandom::new(146);
+        let mut busy = 4u8 | 2;
+        mirror_head_gate_busy(&mut m, &mut busy, true);
+        assert_eq!(rng, m, "busy picked style: style pick paid, pitch skipped");
+        assert!(fx.moans.is_empty());
+
+        // (b) Seed 146 with style 90 free: style pick + pitch, one style-90
+        // moan carrying the drawn pitch.
+        let mut s = boss();
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(146);
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 2, // only the style-89 latch slot is busy
+            tile_probe: None,
+        };
+        cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        let mut m = UnifiedRandom::new(146);
+        let mut busy = 2u8;
+        mirror_head_gate_busy(&mut m, &mut busy, true);
+        assert_eq!(rng, m, "free picked style pays the pitch draw");
+        assert_eq!(fx.moans.len(), 1);
+        assert_eq!(fx.moans[0].style, 90);
+
+        // (c) Seed 3758: the head gate picks style 89 and starts that slot;
+        // the same-tick latch `PlaySound(29, 89)` sees Playing and skips its
+        // pitch draw (one pitch draw total).
+        let mut probe = UnifiedRandom::new(3758);
+        assert_eq!(probe.next_max(1000), 0);
+        assert_eq!(probe.next_range(88, 92), 89);
+        let mut s = boss();
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(3758);
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 0,
+            tile_probe: None,
+        };
+        cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        let mut m = UnifiedRandom::new(3758);
+        let mut busy = 0u8;
+        mirror_head_gate_busy(&mut m, &mut busy, true);
+        assert_eq!(rng, m, "head pitch only; the latch's same-style pitch is skipped");
+        assert_eq!(fx.moans.len(), 1);
+        assert_eq!(fx.moans[0].style, 89);
     }
 
     /// a04-s013-4 — state 4's tick-20 spawn gate (`:65830-65867`): the
@@ -2504,6 +2766,73 @@ mod tests {
         assert_eq!(fx.npc_spawns.len(), 5, "the 5-spoke fan");
         assert!(fx.npc_spawns.iter().all(|n| n.npc_type == 522));
         assert!(fx.projectiles.is_empty(), "shot #1 has no clone fan");
+    }
+
+    /// Audit-4 c9870/c9871 — on a For-the-Worthy world `NPC.NewNPC` consumes
+    /// `Main.rand.Next(3)` INSIDE each spawn call (`NPC.cs:81731`), so the
+    /// stream is interleaved: state 7 is `[NextFloat, Next(3)] x 5`
+    /// (`:66114-66115`) and state 8 is `[Next(x), Next(y), Next(3)]` per
+    /// accepted scan attempt (`:66174-66185`). The `wants_npc_spawn` drain
+    /// skips the already-paid 522/523 requests.
+    #[test]
+    fn the_ftw_new_npc_roll_is_interleaved_with_the_state7_and_state8_draws() {
+        // State 7: five spokes, each NextFloat then the spawn's Next(3).
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 7.0;
+        s.ai1 = 4.0;
+        let mut env = env_at(1000.0, 25.0);
+        env.get_good_world = true;
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(43);
+        let mut mirror = UnifiedRandom::new(43);
+        cultist_ai_step(&mut s, &env, &mut [], &mut fx, &mut rng);
+        mirror_head_gate(&mut mirror);
+        for _ in 0..5 {
+            let _ = mirror.next_float();
+            let _ = mirror.next_max(3); // the NewNPC roll before the next spoke
+        }
+        assert_eq!(rng, mirror, "state 7: NextFloat, Next(3) per spoke");
+        assert_eq!(fx.npc_spawns.len(), 5);
+        // Non-FTW: no NewNPC roll (the drain's FOR_THE_WORTHY roll is a no-op).
+        let mut s_off = boss();
+        s_off.local_ai0 = 1.0;
+        s_off.ai0 = 7.0;
+        s_off.ai1 = 4.0;
+        let env_off = env_at(1000.0, 25.0);
+        let mut fx_off = CultistEffects::default();
+        let mut rng_off = UnifiedRandom::new(43);
+        cultist_ai_step(&mut s_off, &env_off, &mut [], &mut fx_off, &mut rng_off);
+        let mut m_off = UnifiedRandom::new(43);
+        mirror_head_gate(&mut m_off);
+        for _ in 0..5 {
+            let _ = m_off.next_float();
+        }
+        assert_eq!(rng_off, m_off, "classic: five NextFloat only");
+
+        // State 8: one accepted attempt on the clear probe: the tile pair,
+        // then the spawn's Next(3).
+        let mut s = boss();
+        s.local_ai0 = 1.0;
+        s.ai0 = 8.0;
+        s.ai1 = 4.0;
+        let probe = ClearTiles;
+        let extra = CultistExtra {
+            sound_plays: true,
+            zombie_busy: 0,
+            tile_probe: Some(&probe),
+        };
+        let mut fx = CultistEffects::default();
+        let mut rng = UnifiedRandom::new(47);
+        let mut mirror = UnifiedRandom::new(47);
+        cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, &mut rng, extra);
+        mirror_head_gate(&mut mirror);
+        let _ = mirror.next_range(62 - 20, 62 + 21);
+        let _ = mirror.next_range(1 - 20, 1 + 21);
+        let _ = mirror.next_max(3); // the accepted 523's NewNPC roll
+        assert_eq!(rng, mirror, "state 8: tile pair, then Next(3)");
+        assert_eq!(fx.npc_spawns.len(), 1);
+        assert_eq!(fx.npc_spawns[0].npc_type, 523);
     }
 
     /// The scripted run is seed-sensitive: the same seed replays

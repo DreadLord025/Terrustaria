@@ -291,8 +291,8 @@ fn loadout_item_record(index: usize, slot: &ItemSlot) -> crate::loadout::ItemRec
             .copied()
             .unwrap_or("None")
             .to_string(),
-        prefix: slot.prefix,
-        stack: slot.count,
+        prefix: i32::from(slot.prefix),
+        stack: i32::try_from(slot.count).unwrap_or(i32::MAX),
     }
 }
 
@@ -328,8 +328,8 @@ fn prepare_loadout(app: &App) -> crate::loadout::ScenarioTestLoadout {
         if q.active && q.owner == my_player {
             if let Some((item_type, item_prefix)) = q.minion_spawn_info {
                 loadout.minions.push(MinionRecord {
-                    item_type,
-                    item_prefix,
+                    item_type: i32::from(item_type),
+                    item_prefix: i32::from(item_prefix),
                 });
             }
         }
@@ -390,10 +390,10 @@ fn loadout_to_json(loadout: &crate::loadout::ScenarioTestLoadout) -> serde_json:
                     }
                     o.insert("Type".into(), Value::from(r.kind_name.as_str()));
                     if r.prefix != 0 {
-                        o.insert("Prefix".into(), Value::from(u64::from(r.prefix)));
+                        o.insert("Prefix".into(), Value::from(r.prefix));
                     }
                     if r.stack != 0 {
-                        o.insert("Stack".into(), Value::from(u64::from(r.stack)));
+                        o.insert("Stack".into(), Value::from(r.stack));
                     }
                     Value::Object(o)
                 })
@@ -431,10 +431,10 @@ fn loadout_to_json(loadout: &crate::loadout::ScenarioTestLoadout) -> serde_json:
                 .map(|m| {
                     let mut r = Map::new();
                     if m.item_type != 0 {
-                        r.insert("ItemType".into(), Value::from(u64::from(m.item_type)));
+                        r.insert("ItemType".into(), Value::from(m.item_type));
                     }
                     if m.item_prefix != 0 {
-                        r.insert("ItemPrefix".into(), Value::from(u64::from(m.item_prefix)));
+                        r.insert("ItemPrefix".into(), Value::from(m.item_prefix));
                     }
                     Value::Object(r)
                 })
@@ -1751,7 +1751,7 @@ impl App {
                     self.audio
                         .play_grab_sound(-1.0, -1.0, self.rngs.global());
                 } else if !is_coin_kind(target.kind) {
-                    // `GetSellOrTrash` (`:198-209`): the coin kinds answer
+                    // `GetSellOrTrash` (`:186-197`): the coin kinds answer
                     // null; everything else sells into the open shop.
                     // The giveaway branch tests the INSTANCE value
                     // (`ItemSlot.cs:833`/`:1204`), i.e. the same prefix-scaled
@@ -1782,10 +1782,10 @@ impl App {
             }
             return;
         }
-        // `LeftClick`'s busy gate (`ItemSlot.cs:922-926`): a running item
+        // `LeftClick`'s busy gate (`ItemSlot.cs:894-898`): a running item
         // animation / use cooldown refuses the cell (the grid and equip arms
         // already apply it); `RightClick` refuses on `itemAnimation > 0`
-        // (`:1644-1647`).
+        // (`:1622-1625`).
         if (left && (self.swing > 0.0 || self.item_time > 0.0))
             || (!left && self.swing > 0.0)
         {
@@ -1814,7 +1814,16 @@ impl App {
             if !context_accepts(context, held.kind) {
                 return;
             }
-            if left_click_movement(&mut held, &mut target) {
+            let slot_fav = self.is_favorite(vs as usize);
+            let cursor_fav = self.mouse_favorited;
+            let (moved, slot_fav, cursor_fav) = left_click_movement_fav(
+                &mut held,
+                &mut target,
+                cursor_fav,
+                slot_fav,
+                true, // `retainFavoriteOnMoveAt[1]/[2]` (`ItemSlot.cs:363-364`)
+            );
+            if moved {
                 // W4-d79 — case-7 Grab: one `Next(-10, 11) * 0.01` pitch draw
                 // (`LegacySoundPlayer.cs:725`) + the single-voice Stop/re-create
                 // (`:718-722`), on the bare stream (the click handler runs
@@ -1822,6 +1831,8 @@ impl App {
                 self.audio
                     .play_grab_sound(-1.0, -1.0, self.rngs.global());
             }
+            set_favorite_slot(&mut self.favorite_slots, vs as usize, slot_fav);
+            self.mouse_favorited = cursor_fav;
             self.mouse_item = held;
         } else if can_take {
             // `RightClick`'s pickup block (`ItemSlot.cs:1678-1691`): the paced
@@ -1911,7 +1922,7 @@ impl App {
         // `OverrideLeftClick`'s cursor-3 arm (`ItemSlot.cs:745-756`): the
         // equip contexts are `canLoadoutShareAt`, so Alt+click toggles the
         // loadout share (`ToggleLoadoutShare`, `ItemSlot.cs:851-861`) and consumes the
-        // press before the movement arms (`LeftClick:922-926` returns on it).
+        // press before the movement arms (`LeftClick:894-898` returns on it).
         if left && self.cursor_override == CURSOR_FAVORITE {
             self.toggle_loadout_share(context, idx);
             return;
@@ -1966,7 +1977,7 @@ impl App {
             }
             return;
         }
-        // `LeftClick`'s busy gate (`ItemSlot.cs:922-926`): while an item
+        // `LeftClick`'s busy gate (`ItemSlot.cs:894-898`): while an item
         // animation or the use cooldown runs, the press does nothing (the
         // `OverrideLeftClick` half rides the cursor-override arms above).
         // `App::swing` is `player.itemAnimation > 0`, `App::item_time` the
@@ -1996,6 +2007,7 @@ impl App {
                         // slot's favorited/share flag (`ItemSlot.cs:1230-1242`;
                         // equip contexts are not in `retainFavoriteOnMoveAt`).
                         self.clear_equip_share(context, idx);
+                        self.mouse_favorited = false;
                         // W4-d79 — case-7 Grab pitch + pool, bare stream
                         // (`ItemSlot.cs:1023,1057,1075,1083`).
                         self.audio
@@ -2009,6 +2021,7 @@ impl App {
                         // Same `MouseItemSwap` share clear as action 1
                         // (`ItemSlot.cs:1125/1161/1179/1186`).
                         self.clear_equip_share(context, idx);
+                        self.mouse_favorited = false;
                         // W4-d79 — case-7 Grab pitch + pool, bare stream
                         // (`ItemSlot.cs:1125,1161,1179,1186`).
                         self.audio
@@ -2020,7 +2033,7 @@ impl App {
             }
             self.mouse_item = held;
         } else {
-            // `RightClick`'s busy gate (`ItemSlot.cs:1644-1647`):
+            // `RightClick`'s busy gate (`ItemSlot.cs:1622-1625`):
             // `player.itemAnimation > 0` returns before every arm.
             if self.swing > 0.0 {
                 return;
@@ -2029,7 +2042,7 @@ impl App {
             // one that cannot stack with the cell.
             let can_stack = crate::bank::can_stack(&held, &target);
             if held.count == 0 || !can_stack {
-                // `:1668-1675` — the `HasItemSwap` variant cycle
+                // `:1646-1653` — the `HasItemSwap` variant cycle
                 // (`ItemID.cs:1385`), on the press edge, for a single item in
                 // a `canItemSwapAt` context (0/3/4/32/8/10, `:451-456`).
                 // S1-P-i48: the equipment contexts 8/10 join the grid's arm.
@@ -2050,7 +2063,7 @@ impl App {
                     }
                     return;
                 }
-                // The C#'s `:1685-1697` `SwapEquip` arm covers contexts
+                // The C#'s `:1667-1675` `SwapEquip` arm covers contexts
                 // 0/3/4/32 ONLY — an equip cell (8/10/12/16-20/33) right-
                 // clicks straight into the pickup block below (unequip is
                 // the SHIFT arm, `GetAlternateClickAction` `:700-715`, and
@@ -2078,7 +2091,7 @@ impl App {
         // `AchievementsHelper.HandleOnEquip(player, inv[slot], context)` ONLY
         // inside the action-1/action-2 success branches, when the cell is
         // non-empty afterwards (`:1003-1011`, `:1064-1074`, `:1105-1115`,
-        // `:1167-1177`). `RightClick`'s pickup (`:1685-1691`) never fires it,
+        // `:1167-1177`). `RightClick`'s pickup (`:1678-1691`) never fires it,
         // and a refused left action (`result == -1`) or a take-out (cell left
         // empty) has nothing to report. Contexts 25/27 (the loadout rows) have
         // no port system.
@@ -3504,14 +3517,12 @@ impl App {
             &adj,
             &zones,
             &gates,
-            // The craft rolls ride the App's craft stream (S1-L-11e
-            // territory); the crafted item's `Item.Prefix(-1)` roll
-            // (`CraftingRequests.cs:139`) draws the bare `Main.rand` — the
-            // crafting interaction runs in `UpdateInventory` outside every
-            // `SwapRandom` block (`Main.cs` ~17180 vs `DoUpdateInWorld`
-            // :17226) — so the port stands it in with `NamedRngs::global()`,
-            // the stream reforge and char-creation randomize also draw
-            // (S1-A-11's bare-`Main.rand` stand-in).
+            // c5019: C# draws both the alchemy discount (`Main.rand.Next(3)`,
+            // `Recipe.cs:221`) and the crafted item's `Item.Prefix(-1)` roll
+            // (`CraftingRequests.cs:104-105,129,139`) from the one `Main.rand`
+            // stream in that order; `try_craft` now draws both from
+            // `craft_rng` (the port's craft `Main.rand` stand-in). The second
+            // argument is the retained, unused compatibility parameter.
             &mut self.craft_rng,
             self.rngs.global(),
             num,
@@ -3550,6 +3561,9 @@ impl App {
                     count: made.count + self.mouse_item.count,
                     prefix: made.prefix,
                 };
+                // The crafted result is a fresh item (`Main.CraftItem_GrantItem`
+                // `:43740-43761`): `mouseItem = result` carries no favourited.
+                self.mouse_favorited = false;
                 // `HandleWeirdCrafts` (`Main.cs:43763-43785`):
                 // `KillProjectilesOfTypeForLocalPlayer` over `recipe.createItem.type`.
                 let kill_kind = match recipe.create.0 {
@@ -4157,6 +4171,12 @@ impl App {
             // `IngameOptions::open`).
             self.chat.open = false;
             self.chat.text.clear();
+            // `IngameOptions.Open` calls `Main.ClosePlayerChat()` (`:68`):
+            // reset the hook/throw release latches too (`Main.cs:18575-18576`).
+            if let Some(p) = self.player.as_mut() {
+                p.release_hook = false;
+                p.release_throw = false;
+            }
             self.npc_chat_text.clear();
             self.inventory_open = false;
             self.ingame_options.open();
@@ -4461,6 +4481,11 @@ impl App {
     fn close_all_ingame_windows(&mut self) {
         self.chat.open = false; // `Main.ClosePlayerChat`
         self.chat.text.clear(); // `Main.chatText = ""`
+        // `Main.ClosePlayerChat` (`Main.cs:18575-18576`): release latches.
+        if let Some(p) = self.player.as_mut() {
+            p.release_hook = false;
+            p.release_throw = false;
+        }
         // `Main.mapFullscreen = false` (`:12-19`).
         if let Some(m) = self.map.as_mut() {
             if m.open {
@@ -6361,7 +6386,7 @@ impl App {
                             }
                             // W4-g56 — the bank Sort row (id 4,
                             // `ItemSorting.SortChest`, `ItemSorting.cs:
-                            // 1629-1653`): every container kind sorts its
+                            // 1573-1597`): every container kind sorts its
                             // own slots; the damage-ranked layer order reads
                             // the local player's class multipliers (the
                             // world-chest `chest_sort_click` precedent).
@@ -6455,7 +6480,7 @@ impl App {
                 }
                 // W4-g56 — the void vault's Alt+left favorite toggle
                 // (`ItemSlot.cs:581-592`'s cursor-3 arm over context 32 —
-                // `canFavoriteAt[32]` is true, `:386-394`): the toggle eats
+                // `canFavoriteAt[32]` is true, `:358-366`): the toggle eats
                 // the press before the movement arms, sound 12 on both
                 // flips (`ToggleFavorited`, `:873-877`). The favorite bit
                 // rides `Player.vault_favorites` (the `.plr` per-slot bools).
@@ -6558,6 +6583,35 @@ impl App {
                     }
                     return;
                 }
+                // `OverrideLeftClick`'s cursor-8 arm (`ItemSlot.cs:772-784`)
+                // over a ctx-4/ctx-32 bank cell: `inv[slot] =
+                // player.GetItem(inv[slot], QuickTransferFromSlot)` — the stack
+                // moves out of the bank into the player's inventory; banks have
+                // no net-32 sync (`chest > -1` gate, `:778`), and the arm closes
+                // with `CoinSlot.ForceSlotState(slot, context, inv[slot])`
+                // (`:782`).
+                if left && self.cursor_override == CURSOR_FROM_CHEST {
+                    let before = self
+                        .player
+                        .as_ref()
+                        .map(|p| p.banks[bi][bank_idx])
+                        .unwrap_or(EMPTY_SLOT);
+                    if before.kind != 0 && before.count > 0 {
+                        chest::quick_transfer_from_bank(self, bi, bank_idx);
+                        let after = self
+                            .player
+                            .as_ref()
+                            .map(|p| p.banks[bi][bank_idx])
+                            .unwrap_or(EMPTY_SLOT);
+                        self.coin_slot.force_slot_state(
+                            bank_idx as i32,
+                            if bi == 3 { 32 } else { 4 },
+                            after.kind,
+                            after.count,
+                        );
+                    }
+                    return;
+                }
                 // The busy gates (S1-P-i48): `LeftClick` refuses the press
                 // edge while `itemAnimation != 0 || itemTime != 0`
                 // (`ItemSlot.cs:894-898`), AFTER `OverrideLeftClick`'s cursor
@@ -6585,10 +6639,10 @@ impl App {
                     || (crate::bank::can_stack(&held, &target)
                         && held.count < crate::registry::max_stack(target.kind));
                 // W4-g56 — `RightClick`'s ctx-32 swap block
-                // (`ItemSlot.cs:1685-1697`): a single wearable / dye jumps
+                // (`ItemSlot.cs:1667-1675`): a single wearable / dye jumps
                 // to its equipment row on the press edge (the ctx-0/3/4
                 // ladder covers 32 too), ahead of the pickup split. The
-                // `HasItemSwap` cycle (`:1668-1675`) runs first — the
+                // `HasItemSwap` cycle (`:1646-1653`) runs first — the
                 // Void Bag 4131 ↔ Closed Void Bag 5325 pair is in the set.
                 if !left
                     && (held.count == 0 || !crate::bank::can_stack(&held, &target))
@@ -6643,25 +6697,59 @@ impl App {
                     }
                 }
                 if left {
+                    // `PickItemMovementAction` (`ItemSlot.cs:1483-1492`) for
+                    // ctx 4/32: `ChestUI.IsBlockedFromTransferIntoChest`
+                    // (`ChestUI.cs:1283-1294`) refuses a favourited Money
+                    // Trough (3213) into the piggy bank (`bank.item`, bi 0)
+                    // and a favourited Void Bag (4131/5325) into the void
+                    // vault (`bank4.item`, bi 3). A refused move (`result ==
+                    // -1`) runs no case-0 swap, sound or `ForceSlotState`.
+                    let blocked = self.mouse_favorited
+                        && ((held.kind == 3213 && bi == 0)
+                            || ((held.kind == 4131 || held.kind == 5325) && bi == 3));
+                    if blocked {
+                        return;
+                    }
                     // The action-0 movement shared with the chest/inventory
                     // grids (`left_click_movement`); the C# plays 7 when an
                     // item sits on either side after the move
                     // (`ItemSlot.cs:976-983`), banks included.
-                    if left_click_movement(&mut held, &mut target) {
+                    // `MouseItemSwap` (`ItemSlot.cs:1227-1235`):
+                    // `retainFavoriteOnMoveAt[4]` is false (both sides
+                    // clear) while `[32]` is true (the vault cell's
+                    // `vault_favorites` bit and the cursor's
+                    // `mouse_favorited` travel with the stacks).
+                    let slot_fav = bi == 3
+                        && self
+                            .player
+                            .as_ref()
+                            .is_some_and(|p| p.vault_favorites[bank_idx]);
+                    let cursor_fav = self.mouse_favorited;
+                    let (moved, slot_fav, cursor_fav) = left_click_movement_fav(
+                        &mut held,
+                        &mut target,
+                        cursor_fav,
+                        slot_fav,
+                        bi == 3,
+                    );
+                    if moved {
                         // W4-d79 — case-7 Grab pitch + pool, bare stream
                         // (`ItemSlot.cs:982`).
                         self.audio
                             .play_grab_sound(-1.0, -1.0, self.rngs.global());
                     }
-                    // `MouseItemSwap`'s favorite clear (`ItemSlot.cs:1230-1234`):
-                    // context 4 is NOT in `retainFavoriteOnMoveAt`
-                    // (`:362-366`), so both sides lose `favorited`; context 32
-                    // is in the table and keeps it. The port tracks favorites
-                    // positionally (`App.favorite_slots`), so the moved item's
-                    // flag sits on the emptied inventory slot it was lifted
-                    // from — drop the stale empty-slot indexes on the ctx-4
-                    // move.
-                    if bi != 3 {
+                    if bi == 3 {
+                        if let Some(p) = self.player.as_mut() {
+                            p.vault_favorites[bank_idx] = slot_fav;
+                        }
+                    }
+                    self.mouse_favorited = cursor_fav;
+                    // The positional grid/coin/ammo favourites: a ctx-4 move
+                    // clears (`retain[4]` false), and a ctx-32 move carries the
+                    // bit onto the vault/cursor item — either way an emptied
+                    // inventory cell's index is stale and drops
+                    // (`ItemSlot.cs:1230-1234`).
+                    {
                         let App {
                             inventory,
                             equip,
@@ -6724,9 +6812,9 @@ impl App {
                 return;
             }
         }
-        // The quick-stack-all / sort-inventory buttons (`Main.cs:41833-41897`,
+        // The quick-stack-all / sort-inventory buttons (`Main.cs:42939-42986`,
         // W4-g21 batch 3 hosts 62/63/64): both ride `chest == -1 && npcShop == 0`
-        // (`:41833/:41869`) and the `!LocalPlayerHasPendingInventoryActions`
+        // (`:42939-42976`) and the `!LocalPlayerHasPendingInventoryActions`
         // hover gate. The quick-stack button's left press runs QuickStackAllChests
         // (sound 12), its right press cycles the mode (sound 10 + SaveSettings);
         // the sort button's left press runs SortInventory (sound 12). A hit
@@ -6736,7 +6824,7 @@ impl App {
             && self.shop_npc.is_none()
             && !local_player_has_pending_inventory_actions(self)
         {
-            // `Main.cs:41842`/`:41878` gate on
+            // `Main.cs:42939`/`:42976` gate on
             // `!LocalPlayerHasPendingInventoryActions()` (`Main.cs:43731-
             // 43738`), NOT on the cursor: `FakeCursorItem` is the
             // banner-claim overlay and `Item.IsAir` stays true for its type 0
@@ -6766,15 +6854,16 @@ impl App {
             }
         }
         // The trash slot's left click (`ItemSlot.LeftClick`'s context-6 arm,
-        // `ItemSlot.cs:909-917` + `:918`): with a NON-AIR cursor vanilla zeroes
-        // the trash cell first (`inv[slot].SetDefaults(0)`, :916) and only then
-        // runs `MouseItemSwap(ref inv[slot], 6)` (:918), so the previous trash
-        // contents are destroyed and the cursor ends EMPTY (no favorited-held
-        // guard exists in the swap; the can't-drop rule lives in
-        // `DropSelectedItem`, `Player.cs:5170-5184`). `:982` plays 7 when an
-        // item sits on either side; the separate `TrashItem` cue (`:978-981`)
-        // is the post-swap EMPTY-cursor arm (the research `flag2` is
-        // unported). Right-click stays unported (the Journey research arm).
+        // `ItemSlot.cs:909-917` + `:918`): with a NON-AIR cursor vanilla first
+        // runs the Journey research pre-step (`:909-916`: the cursor clone
+        // only-finishes | the trash cell's current stack, non-short-circuit
+        // `|` -> `flag2`), zeroes the trash cell (`inv[slot].SetDefaults(0)`,
+        // :916) and only then runs `MouseItemSwap(ref inv[slot], 6)` (:918),
+        // so the previous trash contents are destroyed and the cursor ends
+        // EMPTY. `:982` plays 7 when an item sits on either side; the separate
+        // `TrashItem` cue (`:978-981`) is the post-swap EMPTY-cursor arm and
+        // is suppressed when `flag2` is set. Right-click stays unported (the
+        // Journey research arm).
         let trash_shifted = ui::inventory::chest_or_shop_ui_visible(
             self.open_container(),
             self.shop_npc.is_some(),
@@ -6814,14 +6903,26 @@ impl App {
             && !local_player_has_pending_inventory_actions(self)
             && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         {
-            // `:909-917`: the pre-clear (checks `Item.type`, not the stack).
+            // `LeftClick`'s busy gate (`ItemSlot.cs:895-897`): after
+            // `OverrideLeftClick`'s cursor arms above, a left press is refused
+            // while the player is using an item.
+            if self.swing > 0.0 || self.item_time > 0.0 {
+                return;
+            }
+            // `:909-917`: the Journey research pre-step runs before the
+            // pre-clear - the cursor stack's clone (only when it would finish
+            // the research) and the trash cell's current stack, as a
+            // non-short-circuit `|`; either success sets `flag2`, which
+            // suppresses the `TrashItem` cue (`:978-981`).
+            let mut flag2 = false;
             if self.mouse_item.kind != 0 {
+                flag2 = self.cursor_trash_research(self.mouse_item);
                 self.equip.trash = EMPTY_SLOT;
             }
             self.trash_swap();
             if self.mouse_item.count > 0 || self.equip.trash.count > 0 {
                 // `:978-981`: context 6 + an EMPTY cursor after the swap.
-                if self.mouse_item.kind == 0 {
+                if self.mouse_item.kind == 0 && !flag2 {
                     if let Some(idx) = crate::soundid::SOUND_STYLES
                         .iter()
                         .position(|s| s.name == "TrashItem")
@@ -7084,7 +7185,7 @@ impl App {
             // `ItemSlot.cs:746` — the arm's tail
             // `CoinSlot.ForceSlotState(slot, context, inv[slot])` (ctx 0, the
             // grid; `CoinSlot.cs:294-308` resets the cell's coin jump/fade
-            // state). The other transfer arms already call it (`:1119`/:1747).
+            // state). The other transfer arms already call it (`:984-988`/:1747).
             self.coin_slot.force_slot_state(slot as i32, 0, 0, 0);
             // W4-d79 — `SoundID.TrashItem` (`ItemSlot.cs:736`,
             // `SoundID.cs:1738`'s `CreateTrackable("trash_item", 2)
@@ -7119,8 +7220,8 @@ impl App {
         // `RightClick` independently on the same cell, so a left press-edge
         // coinciding with a held right button runs both (LeftClick first, then
         // RightClick on the post-move state). `LeftClick` refuses while
-        // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:922-926`);
-        // `RightClick` only on `itemAnimation > 0` (`:1644-1647`).
+        // `itemAnimation != 0 || itemTime != 0` (`ItemSlot.cs:894-898`);
+        // `RightClick` only on `itemAnimation > 0` (`:1622-1625`).
         // `App::swing` is `player.itemAnimation > 0`, `App::item_time` the
         // `player.itemTime` countdown.
         if self.swing > 0.0 {
@@ -7168,7 +7269,7 @@ impl App {
             let target = self.inventory[slot];
             // The `:1707` pickup gate: an air cursor, or the same kind/prefix
             // with cursor room. `RightClick` has no place/merge arm — the
-            // source loop (`ItemSlot.cs:1685-1691`) only runs
+            // source loop (`ItemSlot.cs:1678-1691`) only runs
             // `PickupItemIntoMouse`.
             let can_stack = crate::bank::can_stack(&held, &target);
             let can_take =
@@ -7198,10 +7299,10 @@ impl App {
                 }
                 return;
             }
-            // `RightClick`'s `HasItemSwap` arm (`ItemSlot.cs:1668-1675`,
+            // `RightClick`'s `HasItemSwap` arm (`ItemSlot.cs:1646-1653`,
             // S1-P-i48): a single variant-swap kind (`ItemID.cs:1385`) cycles
             // in place on the press edge — BEFORE the `SwapEquip` ladder
-            // (`:1685-1697`), so an Ammo Cycler right-click changes its mode
+            // (`:1667-1675`), so an Ammo Cycler right-click changes its mode
             // instead of equipping.
             if (held.count == 0 || !can_stack)
                 && target.count == 1
@@ -7211,7 +7312,7 @@ impl App {
                     let mut target = target;
                     if let Some(new_kind) = crate::app::equip_swap::try_item_swap(&mut target) {
                         self.inventory[slot] = target;
-                        // `AfterItemSwap` (`:1997-2009`). W4-d79 — case 22 Unlock
+                        // `AfterItemSwap` (`:1975-1987`). W4-d79 — case 22 Unlock
                         // draw-free pool, case 7 Grab pitch + pool, bare stream.
                         match crate::app::equip_swap::after_item_swap_cue(new_kind) {
                             "Unlock" => {
@@ -7228,7 +7329,7 @@ impl App {
                 }
                 return;
             }
-            // `RightClick`'s swap ladder (`ItemSlot.cs:1658,1685-1697`): an air
+            // `RightClick`'s swap ladder (`ItemSlot.cs:1663-1675`): an air
             // cursor or one that cannot stack with the cell enters the swap block
             // first, and a single wearable / dye jumps to its equipment row on the
             // press edge (`Main.mouseRightRelease`) instead of being picked up.
@@ -7343,6 +7444,7 @@ impl App {
                         &item,
                     );
                     self.mouse_item = EMPTY_SLOT;
+                    self.mouse_favorited = false;
                     // `SoundEngine.PlaySound(18)` on the sale, 7 on the giveaway
                     // (`ItemSlot.cs:1229`/:1236). W4-d79 — case 18 Coins is
                     // draw-free (overwrite-no-Stop, `LegacySoundPlayer.cs:866`);
@@ -7603,7 +7705,7 @@ impl App {
         // the (73, 258) rect (`Main.cs:41799-41818`), so the chest dispatch
         // stands down — the inventory handler's shop arm takes the pointer.
         if self.open_container() >= 0 && !self.crafting_open && self.shop_npc.is_none() {
-            // `ChestUI.DrawButton`'s click dispatch (`ChestUI.cs:281-308`) —
+            // `ChestUI.DrawButton`'s click dispatch (`ChestUI.cs:279-303`) —
             // the C# `DrawButtons` pass runs before `DrawSlots`, so the
             // buttons take the press before the slot grid sees it. IDs 0-3
             // are the M3-STORE-2 transfers, 4 Sort (`ItemSorting.SortChest`,
@@ -7834,7 +7936,7 @@ impl App {
                 }
             }
             // `:607-609` — air returns before the key block; `:616-619` — the
-            // canFavoriteAt gate (contexts 0/1/2, `ItemSlot.cs:386-389`).
+            // canFavoriteAt gate (contexts 0/1/2, `ItemSlot.cs:358-361`).
             if let Some((ctx, k)) = self.coin_ammo_at_mouse() {
                 let item = if ctx == 1 {
                     self.equip.coins[k]
@@ -7854,7 +7956,7 @@ impl App {
                 }
             }
             // W4-g56 — the void vault's cells (context 32) favorite too
-            // (`canFavoriteAt[32]`, `ItemSlot.cs:386-394`); the other banks
+            // (`canFavoriteAt[32]`, `ItemSlot.cs:358-366`); the other banks
             // (4) are not in the table. The chat-share arm (`:611-615`) is
             // true for both bank contexts (`canShareAt[4]`/`[32]`), so a
             // chat-open Alt+hover shares them as well (B7).
@@ -8054,7 +8156,7 @@ impl App {
                     && item.count > 0
                     && !favorited
                     // `ItemSpace(inv[slot])` runs on the WORN piece itself —
-                    // its prefix included (`Player.cs:39153-39197`'s
+                    // its prefix included (`Player.cs:39542-39624`'s
                     // `CanTakeItem` merge gate is same-prefix).
                     && chest::inventory_has_room_for_prefixed(self, item.kind, item.prefix)
                 {
@@ -8159,48 +8261,64 @@ impl App {
                 return;
             }
         }
-        // The ctx-3 arms are the world-chest panel's (`chest >= 0`) — banks
-        // keep the STORE-1 panel and no cursor-8/9 shift route (the recorded
-        // panel-fidelity deviation: the port's `try_placing_from` refuses
-        // banks, whereas the C# `TryPlacingInChest` deposits into the open
-        // bank via `GetCurrentContainer`).
-        // While a shop is open the shop grid owns the (73, 258) rect, so the
-        // chest-cell probe stands down (the chest panel does not draw).
-        if chest >= 0 && !self.crafting_open && self.shop_npc.is_none() {
-            // `ChestUI.cs:376-377`: the hit test shares the draw's `maxItems`
-            // window bound, not the 40-slot default.
-            let max_items = chest::chest_max_items(&self.world_chests, chest);
-            if let Some(abs) = ui::chest::slot_at_with_max_items(
-                self.hud_pointer(),
-                self.chest_scroll_row,
-                max_items,
-            ) {
-                if let Some(s) = chest::chest_slot(&self.world_chests, chest as usize, abs) {
-                    if s.kind != 0 && s.count > 0 && self.chest_cell_has_room(&s) {
+        // The ctx-3/ctx-4/ctx-32 shift-take arms (`ItemSlot.cs:664-671`): a
+        // hovered world-chest cell (`chest >= 0`) or bank cell
+        // (`bank_for_chest`, `GetCurrentContainer` `Player.cs:33812-33823`)
+        // lights cursor 8 when `ItemSpace(item).CanTakeItemToPersonalInventory`
+        // holds. While a shop is open the shop grid owns the (73, 258) rect, so
+        // the cell probe stands down (the panel does not draw).
+        if !self.crafting_open && self.shop_npc.is_none() {
+            if let Some(bi) = crate::bank::bank_for_chest(chest) {
+                if let Some(idx) = ui::inventory::bank_slot_at(self.hud_pointer()) {
+                    let item = self
+                        .player
+                        .as_ref()
+                        .map(|p| p.banks[bi][idx])
+                        .unwrap_or(EMPTY_SLOT);
+                    let favorited = bi == 3
+                        && self
+                            .player
+                            .as_ref()
+                            .is_some_and(|p| p.vault_favorites[idx]);
+                    if item.kind != 0
+                        && item.count > 0
+                        && !favorited
+                        && self.chest_cell_has_room(&item)
+                    {
                         self.cursor_override = CURSOR_FROM_CHEST;
                     }
+                    return;
                 }
-                return;
+            }
+            if chest >= 0 {
+                // `ChestUI.cs:376-377`: the hit test shares the draw's
+                // `maxItems` window bound, not the 40-slot default.
+                let max_items = chest::chest_max_items(&self.world_chests, chest);
+                if let Some(abs) = ui::chest::slot_at_with_max_items(
+                    self.hud_pointer(),
+                    self.chest_scroll_row,
+                    max_items,
+                ) {
+                    if let Some(s) = chest::chest_slot(&self.world_chests, chest as usize, abs) {
+                        if s.kind != 0 && s.count > 0 && self.chest_cell_has_room(&s) {
+                            self.cursor_override = CURSOR_FROM_CHEST;
+                        }
+                    }
+                    return;
+                }
             }
         }
-        if chest >= 0 {
-            // `ItemSlot.cs:652-658`: the ctx-1/ctx-2 arms reach the same
-            // `TryPlacingInChest` check, so a hovered coin/ammo cell lights the
-            // transfer cursor exactly like a grid slot.
+        // ctx-0/ctx-1/ctx-2 deposit arms (`ItemSlot.cs:652-658`): any open
+        // container (`chest != -1`, world chest or bank) takes the hovered
+        // stack via `TryPlacingInChest` -> `GetCurrentContainer`; the coin/ammo
+        // rows reach the same check. The trash/sell tail below must not fire
+        // while a container is open.
+        if chest != crate::bank::CHEST_CLOSED {
             if let Some(src) = self.chest_transfer_source() {
                 if chest::try_placing_from(self, src, true) {
                     self.cursor_override = CURSOR_TO_CHEST;
                 }
             }
-            return;
-        }
-        // An open BANK (`chest -2..-5`) is an open container: the C# ctx-0 arm
-        // deposits via `TryPlacingInChest` → `GetCurrentContainer`
-        // (`ItemSlot.cs:652-658`, `Player.cs:33492-33502`). The port's
-        // `try_placing_from` refuses banks (the unported bank-store follow-up),
-        // so the trash/sell tail below must NOT fire — it would dump the held
-        // stack into the trash and destroy the previous trash item (item loss).
-        if chest != crate::bank::CHEST_CLOSED {
             return;
         }
         // The tail arm — `GetAlternateClickAction`'s else-chain close
@@ -8348,7 +8466,7 @@ impl App {
         }
     }
 
-    /// The chest panel's transfer-button dispatch (`ChestUI.cs:281-308`'s
+    /// The chest panel's transfer-button dispatch (`ChestUI.cs:279-303`'s
     /// cases 0-3, M3-STORE-2) against the open world chest's slots, with the
     /// C# world/bank deltas: LootAll rides the void vault when enabled, the
     /// DepositAll MoveCoins pre-pass runs for every container kind
@@ -8496,12 +8614,12 @@ impl App {
         }
     }
 
-    /// `ChestUI.cs:304-306` → `ItemSorting.SortChest` (`ItemSorting.cs:1629-1653`)
+    /// `ChestUI.cs:299-301` → `ItemSorting.SortChest` (`ItemSorting.cs:1573-1597`)
     /// → `SortInventory(chest, withSync: true, withFeedback: true)` over the open
     /// world chest's slots. The damage-ranked layer order
-    /// (`AddSortingPrioritiesBasedOnPlayerDamage`, `:1412-1425`) reads the local
+    /// (`AddSortingPrioritiesBasedOnPlayerDamage`, `:1356-1369`) reads the local
     /// player's `melee/ranged/magic/minionDamage` multipliers; the net-sync half
-    /// is a no-op outside multiplayer (`Main.netMode != 1`, `:1669`).
+    /// is a no-op outside multiplayer (`Main.netMode != 1`, `:1613`).
     fn chest_sort_click(&mut self) {
         let idx = self.open_container() as usize;
         // The open-container gate in `handle_chest_clicks` guarantees a live
@@ -8510,7 +8628,7 @@ impl App {
             return;
         };
         // W4-c28: the pre-sort snapshot for the `32` stamp diff
-        // (`ItemSorting.cs:1658-1678`).
+        // (`ItemSorting.cs:1604-1623`).
         let before = wc.slots.clone();
         let mult = match self.player.as_ref() {
             Some(p) => [
@@ -8522,12 +8640,12 @@ impl App {
             None => [1.0; 4],
         };
         let glow = crate::item_sorting::sort_chest(&mut wc.slots, mult);
-        // W4-g56 — the Sort-feedback glow (`ItemSorting.cs:1586`, `chest !=
+        // W4-g56 — the Sort-feedback glow (`ItemSorting.cs:1528-1530`, `chest !=
         // -1` true — a world chest is open): arm the chest glow pair.
         for (slot, hue) in glow {
             self.slot_glow.set_glow(slot, hue, true);
         }
-        // `ItemSorting.cs:1669-1678` — the withSync `32` per changed slot
+        // `ItemSorting.cs:1613-1623` — the withSync `32` per changed slot
         // (netMode 1 + a world chest open; the helper gates both).
         self.send_chest_item_diff(idx as i32, &before);
     }
@@ -8992,7 +9110,7 @@ impl App {
     }
 
     /// One ctx-3 cell's click pair (`ItemSlot.Handle`'s `LeftClick` +
-    /// `RightClick` order, `ItemSlot.cs:588-597`): the left press runs the
+    /// `ItemSlot.Handle`'s `LeftClick` + `RightClick` order, `ItemSlot.cs:560-569`): the left press runs the
     /// cursor-8 shift transfer or the action-0 movement, the held right
     /// button runs the stack-split.
     fn chest_slot_click(&mut self, abs: usize, left: bool, right_held: bool) {
@@ -9106,29 +9224,57 @@ impl App {
             let mut target =
                 chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
             // `PickItemMovementAction` ctx 3 → action 0 (`ItemSlot.cs:1480-1482`)
-            // — the shared movement.
-            if left_click_movement(&mut held, &mut target) {
+            // — the shared movement. Context 3 is not in
+            // `retainFavoriteOnMoveAt` (`:362-366`), so both sides lose
+            // `favorited` (`MouseItemSwap` `:1227-1235`).
+            let (moved, _, _) =
+                left_click_movement_fav(&mut held, &mut target, false, false, false);
+            if moved {
                 // W4-d79 — case-7 Grab pitch + pool, bare stream
                 // (`ItemSlot.cs:1010`).
                 self.audio
                     .play_grab_sound(-1.0, -1.0, self.rngs.global());
+            }
+            self.mouse_favorited = false;
+            // The positional grid/coin/ammo favourites: a ctx-3 move clears
+            // (`retainFavoriteOnMoveAt[3]` false), so an emptied source cell's
+            // stale index drops (mirrors the ctx-4/32 prune,
+            // `ItemSlot.cs:1230-1234`).
+            {
+                let App {
+                    inventory,
+                    equip,
+                    favorite_slots,
+                    ..
+                } = self;
+                favorite_slots.retain(|&f| {
+                    if f < crate::item::INV {
+                        inventory[f].count > 0
+                    } else if f < crate::item::INV + crate::inv::COINS {
+                        equip.coins[f - crate::item::INV].count > 0
+                    } else if f < crate::item::INV + crate::inv::COINS + crate::inv::AMMO {
+                        equip.ammo[f - crate::item::INV - crate::inv::COINS].count > 0
+                    } else {
+                        true
+                    }
+                });
             }
             // `:976-979` — the emptied slot turns to air (the air-normalizing
             // write; the moved-in item keeps its prefix).
             chest::set_chest_slot(&mut self.world_chests, chest_idx, abs, target);
             self.mouse_item = held;
             // `CoinSlot.ForceSlotState(slot, context, inv[slot])` — the
-            // chest transfer's tail (`ItemSlot.cs:1119`, S1-H-9; ctx 3).
+            // chest transfer's tail (`ItemSlot.cs:984-988`, S1-H-9; ctx 3).
             self.coin_slot
                 .force_slot_state(abs as i32, 3, target.kind, target.count);
-            // `:1014` — the ctx-3 left-click's `32` (W4-c28 container cadence).
+            // `:984-988` — the ctx-3 left-click's `32` (W4-c28 container cadence).
             self.send_chest_item(chest_idx as i32, abs);
         }
         } // 'left
         // `RightClick`'s `itemAnimation > 0` refusal (`ItemSlot.cs:1622-1625`
         // — `itemTime` gates `LeftClick` only, `:895`).
         if right_held && self.swing <= 0.0 {
-            // `RightClick`'s ctx-3 swap block (`ItemSlot.cs:1658-1697`,
+            // `RightClick`'s ctx-3 swap block (`ItemSlot.cs:1663-1675`,
             // S1-P-i48): an air cursor or one that cannot stack with the
             // cell enters the `HasItemSwap` cycle then the `SwapEquip`
             // ladder before the paced pickup split.
@@ -9136,12 +9282,12 @@ impl App {
             let can_stack = crate::bank::can_stack(&self.mouse_item, &target);
             if self.mouse_item.count == 0 || !can_stack {
                 if target.count == 1 && crate::sortdata::HAS_ITEM_SWAP.get(target.kind) {
-                    // `:1668-1675` — the variant cycle on the press edge.
+                    // `:1646-1653` — the variant cycle on the press edge.
                     if self.ui_right_press {
                         let mut item = target;
                         if let Some(new_kind) = crate::app::equip_swap::try_item_swap(&mut item) {
                             chest::set_chest_slot(&mut self.world_chests, chest_idx, abs, item);
-                            // `AfterItemSwap` (`:1997-2009`). W4-d79 — case 22
+                            // `AfterItemSwap` (`:1975-1987`). W4-d79 — case 22
                             // Unlock draw-free pool, case 7 Grab pitch + pool,
                             // bare stream.
                             match crate::app::equip_swap::after_item_swap_cue(new_kind) {
@@ -9155,9 +9301,10 @@ impl App {
                             }
                             self.stack_split = 30; // `:2007`
                             self.ui_right_press = false; // `:2008`
-                            // The ctx-3 `32` tail (`ItemSlot.cs:1750`'s
-                            // right-click send covers the swap arms too).
-                            self.send_chest_item(chest_idx as i32, abs);
+                            // No ctx-3 `32` here: the HasItemSwap arm returns
+                            // before `PickupItemIntoMouse` (`ItemSlot.cs:1646-1653`),
+                            // and `TryItemSwap`/`AfterItemSwap` (`:1879-1987`)
+                            // send nothing.
                         }
                     }
                     return;
@@ -9167,7 +9314,7 @@ impl App {
                     && (crate::app::equip_swap::can_be_equipped(&target)
                         || registry::get(target.kind).is_some_and(|d| d.dye > 0))
                 {
-                    // `:1685-1697` — `SwapEquip` on the press edge. The
+                    // `:1667-1675` — `SwapEquip` on the press edge. The
                     // chest-source favourite clear has no port key space
                     // (the favourites are grid-positional).
                     if self.ui_right_press {
@@ -9175,7 +9322,7 @@ impl App {
                         if self.swap_equip_click(None, &mut item) {
                             chest::set_chest_slot(&mut self.world_chests, chest_idx, abs, item);
                         }
-                        // `:3359-3362` — SwapEquip's ctx-3 `32` tail (fires
+                        // `:3380-3383` — SwapEquip's ctx-3 `32` tail (fires
                         // on the attempt, success or not — the C# sends
                         // after the swap ladder unconditionally).
                         self.send_chest_item(chest_idx as i32, abs);
@@ -9192,12 +9339,10 @@ impl App {
     /// stack 0 — name and prefix included (`:1721`'s `inv[slot].Clone()`) —
     /// then `mouseItem.stack++` / `slot--` (`:1738-1742`); the emptied slot
     /// turns to air (`:1743-1746`). Returns false when the `:1707` gate
-    /// refuses (an air slot, or an alien/full cursor). The `:1728-1735`
+    /// refuses (an air slot, or an alien/full cursor). The `:1706-1713`
     /// favourite carry (a favourited stack of 1 moves its flag onto the
-    /// cursor clone) is unrepresentable in the port's slot-positional
-    /// favourite model — the grid slots CAN be favourited (`toggle_favorite`),
-    /// but the cursor carries no flag; the recorded research/20 §4 deviation
-    /// (favourites follow the slot, not the item).
+    /// cursor clone, else clears it) runs in `right_click_split` through
+    /// `App.mouse_favorited` and the positional `favorite_slots` key.
     fn pickup_one_into_mouse(&mut self, slot: &mut ItemSlot) -> bool {
         if slot.kind == 0 || slot.count == 0 {
             return false;
@@ -9246,10 +9391,46 @@ impl App {
         // land before its `SendData(32)` reads the cell back (`NetMessage.cs:
         // 864-877`).
         let chest_idx = if context == 3 { self.open_container() } else { -1 };
+        // The slot's favourite bit before the pickup (`PickupItemIntoMouse`
+        // `:1706-1713`): grid / coin / ammo slots ride the positional
+        // `favorite_slots` keys, the void vault (ctx 32) rides
+        // `vault_favorites[slot_idx]`; ctx 3/4 items cannot be favourited.
+        let slot_fav = match context {
+            0 | 1 | 2 => self.is_favorite(slot_idx as usize),
+            32 => self.player.as_ref().is_some_and(|p| {
+                p.vault_favorites
+                    .get(slot_idx as usize)
+                    .copied()
+                    .unwrap_or(false)
+            }),
+            _ => false,
+        };
         let transfers = self.super_fast_stack + 1; // `:1682`
         for _ in 0..transfers {
+            if self.mouse_item.count == 0 {
+                // `:1706-1713`: an air cursor clones the slot and copies its
+                // `favorited` only when the slot stack is a single item.
+                self.mouse_favorited = slot_fav && slot.count == 1;
+            }
             if !self.pickup_one_into_mouse(&mut slot) {
                 break; // the `:1685` condition refuses (air/alien/full cursor)
+            }
+            if slot.count == 0 {
+                // `:1721-1724`: the drained cell becomes `new Item()` —
+                // its favourite clears (`favorited = false`).
+                match context {
+                    0 | 1 | 2 => {
+                        set_favorite_slot(&mut self.favorite_slots, slot_idx as usize, false)
+                    }
+                    32 => {
+                        if let Some(p) = self.player.as_mut() {
+                            if let Some(f) = p.vault_favorites.get_mut(slot_idx as usize) {
+                                *f = false;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
             if chest_idx >= 0 {
                 chest::set_chest_slot(
@@ -12009,7 +12190,7 @@ mod tests {
     }
 
     /// W4-g21 batch 3 hosts 62/63/64 — the quick-stack-all / sort buttons
-    /// (`Main.cs:41833-41897`): the left press runs the engine + sound 12, the
+    /// (`Main.cs:42939-42986`): the left press runs the engine + sound 12, the
     /// quick-stack right press cycles the mode + sound 10. The buttons ride
     /// `chest == -1 && npcShop == 0`, so the test closes the container first.
     #[test]
@@ -12042,14 +12223,14 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.world_chests[0].slots[0].count, 9950, "the wood quick-stacked");
         assert!(app.inventory[10].count == 0, "the source drained");
-        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:41849`)");
+        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:42946`)");
         // The quick-stack button's right press cycles the mode + sound 10.
         app.mouse_pos = Vec2::new(505.0, 250.0);
         let before = app.audio.played_count();
         app.ui_right_press = true;
         app.handle_inventory_clicks();
         assert_eq!(app.settings.stack_to_chests_mode, 1, "the mode cycled");
-        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(10)` (`:41855`)");
+        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(10)` (`:42952`)");
         // The sort button's left press (534, 244) runs SortInventory + sound 12.
         app.inventory[11] = slot(2, 30);
         app.inventory[12] = slot(9, 20);
@@ -12057,7 +12238,7 @@ mod tests {
         let before = app.audio.played_count();
         app.ui_left_press = true;
         app.handle_inventory_clicks();
-        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:41887`)");
+        assert_eq!(app.audio.played_count(), before + 1, "`PlaySound(12)` (`:42985`)");
     }
 
     /// F033/a13-064 — `Main.cs:42939`/`:42976` gate the Quick Stack All and
@@ -13404,7 +13585,7 @@ mod tests {
     }
 
     /// W4-g56 — the bank Sort row (id 4, `ItemSorting.SortChest`,
-    /// `ItemSorting.cs:1629-1653`): the vault's slots reorder through the
+    /// `ItemSorting.cs:1573-1597`): the vault's slots reorder through the
     /// same layer engine the world chest uses.
     #[test]
     fn w4_g56_the_bank_sort_row_reorders_the_vault() {
@@ -13468,7 +13649,7 @@ mod tests {
     }
 
     /// W4-g56 — `RightClick`'s ctx-32 `HasItemSwap` cycle
-    /// (`ItemSlot.cs:1668-1675`): a single Void Bag 4131 in the vault
+    /// (`ItemSlot.cs:1646-1653`): a single Void Bag 4131 in the vault
     /// cycles to the Closed Void Bag 5325 on the press edge (the pair is
     /// in `ItemID.Sets.HasItemSwap`), ahead of the pickup split.
     #[test]
@@ -13491,7 +13672,7 @@ mod tests {
     }
 
     /// W4-g56 — `RightClick`'s ctx-32 `SwapEquip` ladder
-    /// (`ItemSlot.cs:1685-1697`): a single wearable in the vault jumps to
+    /// (`ItemSlot.cs:1667-1675`): a single wearable in the vault jumps to
     /// its equipment row on the press edge; the source's favorite clears.
     #[test]
     fn w4_g56_the_vault_right_click_equips_a_single_wearable() {
@@ -14724,7 +14905,7 @@ mod tests {
         assert_eq!(app.mouse_item, slot(493, 1));
     }
 
-    /// `TryItemSwap` through the grid right-click (`ItemSlot.cs:1668-1675`):
+    /// `TryItemSwap` through the grid right-click (`ItemSlot.cs:1646-1653`):
     /// an Ammo Cycler cycles its mode IN PLACE instead of equipping, plays
     /// the Unlock cue (`AfterItemSwap` `:2001`), arms `stackSplit = 30`
     /// (`:2007`) and consumes the press edge (`:2008`).
@@ -14762,7 +14943,7 @@ mod tests {
         assert_eq!(app.stack_split, 30);
     }
 
-    /// The busy gates (`ItemSlot.cs:922-926` / `:1644-1647`): while the
+    /// The busy gates (`ItemSlot.cs:894-898` / `:1622-1625`): while the
     /// swing runs (`App::swing` = `itemAnimation > 0`) neither button moves
     /// equipment; the use cooldown (`App::item_time`) blocks the left only.
     #[test]
@@ -14775,7 +14956,7 @@ mod tests {
         app.handle_inventory_clicks();
         assert_eq!(app.equip.armor[0].count, 0, "the swing refused the left");
         assert_eq!(app.mouse_item, slot(89, 1));
-        // The right-click pickup is refused too (`:1644-1647`).
+        // The right-click pickup is refused too (`:1622-1625`).
         app.mouse_item = EMPTY_SLOT;
         app.equip.armor[0] = slot(89, 1);
         app.ui_right_press = true;
@@ -14826,7 +15007,7 @@ mod tests {
         assert_eq!(app.inventory[0].count, 0);
     }
 
-    /// S1-P-i48 — the ctx-3 chest `RightClick` ladder (`ItemSlot.cs:1685-1697`
+    /// S1-P-i48 — the ctx-3 chest `RightClick` ladder (`ItemSlot.cs:1667-1675`
     /// with `canItemSwapAt[3]` `:454`): a single wearable in a chest cell
     /// right-clicks into its equipment row on the press edge (the `SwapEquip`
     /// arm, `:3348-3358` -> `ArmorSwap`), NOT onto the cursor.
@@ -14840,7 +15021,7 @@ mod tests {
         assert_eq!(app.equip.armor[3], slot(15, 1), "the ladder equipped it");
         assert_eq!(chest::chest_slot(&app.world_chests, 0, 0), Some(EMPTY_SLOT));
         assert_eq!(app.mouse_item.count, 0, "not a pickup");
-        // The `HasItemSwap` cycle comes FIRST (`:1668-1675`): a chest cycler
+        // The `HasItemSwap` cycle comes FIRST (`:1646-1653`): a chest cycler
         // changes mode in place instead of equipping.
         let mut app = chest_app(vec![slot(6168, 1)]);
         app.mouse_pos = CHEST_SLOT_0;
@@ -14874,7 +15055,7 @@ mod tests {
     }
 
     /// S1-P-i53 — the ammo row (ctx 2) has NO `SwapEquip` arm: the C#'s
-    /// `:1685-1697` switch covers contexts 0/3/4/32 only (`InventoryAmmo =
+    /// `:1667-1675` switch covers contexts 0/3/4/32 only (`InventoryAmmo =
     /// 2`, `ItemSlot.cs:48`), so a single ammo stack right-clicks into the
     /// paced pickup — no "quick-equip" jump exists in the source.
     #[test]
@@ -16754,7 +16935,7 @@ mod housing_query_tests {
 
 /// S1-P-i44 — the shop CLICK witnesses: the ctx-15 grid dispatch
 /// (`Main.cs:41811-41814` → `ItemSlot.HandleShopSlot`), the cursor-10
-/// Shift-sell (`ItemSlot.cs:851-869` + `GetSellOrTrash` `:198-209`) and
+/// Shift-sell (`ItemSlot.cs:851-869` + `GetSellOrTrash` `:186-197`) and
 /// the shop grid's geometry (`Main.cs:41807-41811`). Written, not run.
 #[cfg(test)]
 mod s1_p_i44_shop_click_tests {
@@ -16941,7 +17122,7 @@ mod s1_p_i44_shop_click_tests {
     #[test]
     fn the_ctrl_click_sells_from_the_inventory_grid() {
         // `GetAlternateClickAction`'s Control arm (`ItemSlot.cs:637-643`) +
-        // `GetSellOrTrash` (`:198-209`): with a shop open the Ctrl-hover
+        // `GetSellOrTrash` (`:186-197`): with a shop open the Ctrl-hover
         // lights cursor 10; the click runs the cursor-10 arm (`:851-869`) —
         // the slot turns to air, the purse grows, the shop re-stocks the
         // sold units. (The default `DisableLeftShiftTrashCan` makes Control
@@ -18253,7 +18434,7 @@ mod f129_fix_tests {
     //! (`Main.cs:42112-42116`), `mouse_interface_now`'s missing hover
     //! surfaces (`Main.cs:42177`, `:42320-42322`, `:42956`, `:43067`), the
     //! shift-trash `CoinSlot.ForceSlotState` (`ItemSlot.cs:746`) and the
-    //! `HandleOnEquip` call sites (`ItemSlot.cs:1003-1011`, `:1685-1691`).
+    //! `HandleOnEquip` call sites (`ItemSlot.cs:1003-1011`, `:1678-1691`).
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
 
@@ -18446,7 +18627,7 @@ mod f129_fix_tests {
 
     #[test]
     fn f129_handle_on_equip_only_fires_on_a_successful_left_equip() {
-        // Right-click pickup never fires `HandleOnEquip` (`ItemSlot.cs:1685-1691`).
+        // Right-click pickup never fires `HandleOnEquip` (`ItemSlot.cs:1678-1691`).
         let mut app = inv_app();
         app.equip.misc_equips[4] = slot(84, 2);
         app.equip_slot_click(16, 4, false, false);

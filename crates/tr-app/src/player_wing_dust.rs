@@ -336,11 +336,11 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 }
             }
         }
-        // `:30059-30101`: the Bat sparkles — two 4-iteration loops at the
+        // `:30059-30101`: the Vortex sparkles — two 4-iteration loops at the
         // centre, 1/4 then 1/8 gates; the rotation-vector offsets, the
         // position/velocity overwrites, the 1/10 fadeIn 0.5 (the else arm
         // sets customData — a dropped field, the draw still happens).
-        30 => bat_sparkles(app, &b),
+        30 => vortex_sparkles(app, &b),
         // `:30483-30491`: the Rainbow glow — 1/8, the centred 40×24 box at
         // Bottom, type 43 White×0.5 scale 0.2, fadeIn 0.4, velocity +=
         // playerVel then ×0.35.
@@ -376,17 +376,17 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
                 d.velocity.y += 0.5;
             }
         }
-        // W4-g66 gap-fill — `:30597-30649`: the Fairy-33 eye-colour pair.
-        33 => fairy_eye_pair(app, &b),
-        // W4-g66 gap-fill — `:30696-30733`: the Leaf-38 orbit triples.
-        38 => leaf_orbits(app, &b),
+        // W4-g66 gap-fill — `:30597-30649`: the Yoraiz0r-33 eye-colour pair.
+        33 => yoraizor_eye_pair(app, &b),
+        // W4-g66 gap-fill — `:30696-30733`: the Arkhalis-38 orbit triples.
+        38 => arkhalis_orbits(app, &b),
         // W4-g66 gap-fill — `:30817-30895`: the Chicken Bones-47 bursts.
         47 => chicken_bones(app, &b),
         // W4-g66 gap-fill — `:30897-30980`: the Heroicis-49 light-gated rolls.
         49 => heroicis(app, &b),
         // W4-g66 gap-fill — `:30982-31023`: the Kazzymodus-50 sparkle rolls.
         50 => kazzymodus(app, &b),
-        // `:30793-30809`: the Nebula-29 rest roll — 1/5 type-6 scale 2.4 at
+        // `:30793-30809`: the Solar-29 rest roll — 1/5 type-6 scale 2.4 at
         // the mid box, the 1/10 fadeIn 2.
         29 => {
             if roll(app, 5) {
@@ -406,7 +406,7 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
     }
 }
 
-/// `:30059-30101` — the Bat-30 sparkle loops. Loop 1: 4 iterations, 1/4
+/// `:30059-30101` — the Vortex-30 sparkle loops. Loop 1: 4 iterations, 1/4
 /// gate, the `(-0.74539816 + PI/8*j + 0.03*j)` rotation scaled by
 /// `(-direction*20, 20)`; type 229 White scale 0.8, position = centre +
 /// offset, velocity = DirectionTo(position)*2. Loop 2: 1/8 gate, the
@@ -414,7 +414,7 @@ pub(crate) fn drain_wing_frame(app: &mut App, b: WingFrameDust) {
 /// plus `(-direction*16, 0)`; scale 0.5, velocity = Normalize(position −
 /// centre − (-direction*16, 0))*2, position += velocity*5. Both: the 1/10
 /// fadeIn-0.5-vs-customData draw (customData is dropped).
-fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
+fn vortex_sparkles(app: &mut App, b: &WingFrameDust) {
     let center = Vec2::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
     let dir = b.facing as f32;
     for j in 0..4 {
@@ -457,7 +457,7 @@ fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
     }
 }
 
-/// W4-g66 gap-fill — `:30612-30646`: the Fairy-33 eye-colour pair. The
+/// W4-g66 gap-fill — `:30612-30646`: the Yoraiz0r-33 eye-colour pair. The
 /// colour is `hslToRgb(rgbToHsl(eyeColor).X, 1, 0.5)` (the tested
 /// `ui::color` round-trip); TWO type-182 puffs over the body box (speed =
 /// player velocity, alpha 127), each pinned to a foot corner (facing-left
@@ -466,7 +466,7 @@ fn bat_sparkles(app: &mut App, b: &WingFrameDust) {
 /// 6000` gate is on the source slot; the pool's own `>= maxDustToDraw`
 /// early return (`Dust.cs:272`) hands the source back, so the ×0.65/White
 /// writes land on it in place.
-fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
+fn yoraizor_eye_pair(app: &mut App, b: &WingFrameDust) {
     let (h, _, _) = crate::ui::color::rgb_to_hsl(b.eye_color);
     let c = crate::ui::color::hsl_to_rgb(h, 1.0, 0.5, 255);
     let new_color = Color::new(c[0], c[1], c[2], c[3]);
@@ -514,14 +514,14 @@ fn fairy_eye_pair(app: &mut App, b: &WingFrameDust) {
     }
 }
 
-/// W4-g66 gap-fill — `:30696-30733`: the Leaf-38 orbit triples. THREE
+/// W4-g66 gap-fill — `:30696-30733`: the Arkhalis-38 orbit triples. THREE
 /// iterations × THREE `NewDustPerfect` type-267 puffs tinted
 /// `underShirtColor`: the orbit anchors (−39,6)/(−23,2)/(−31,−6) scaled by
 /// `(direction, gravDir)` plus a 2-px rotation vector at
 /// `miscCounter*direction / −15` (the third: /−20) turns, velocity =
 /// 0.5× the player velocity plus the iteration's −0.33/−0.66 fold.
 /// Scales 0.47/0.35/0.49; noGravity + noLight.
-fn leaf_orbits(app: &mut App, b: &WingFrameDust) {
+fn arkhalis_orbits(app: &mut App, b: &WingFrameDust) {
     let center = Vec2::new(b.x + b.width * 0.5, b.y + b.height * 0.5);
     let dirs = Vec2::new(b.facing as f32, 1.0);
     let value = Vec2::new(b.vx, b.vy) * 0.5;
@@ -904,7 +904,7 @@ mod tests {
     /// `:31106-31117` — wings 6: the 1/4 gate, type 55, velocity ×0.3, no
     /// noGravity (the arm never sets it).
     #[test]
-    fn w4_g66_the_bone_wing_arm_keeps_gravity() {
+    fn w4_g66_the_fairy_wing_arm_keeps_gravity() {
         let mut seed = 1;
         while UnifiedRandom::new(seed).next_max(4) != 0 {
             seed += 1;
@@ -927,10 +927,10 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:31130-31162` — the Beetle pair: the first puff unconditional, the
+    /// `:31130-31162` — the Fishron pair: the first puff unconditional, the
     /// second on a 1/2 roll; both ÷4 then −playerVel.
     #[test]
-    fn w4_g66_the_beetle_trail_folds_the_player_velocity() {
+    fn w4_g66_the_fishron_trail_folds_the_player_velocity() {
         for facing in [1, -1] {
             let mut app = rig(0x5EED);
             let mut b = burst(26);
@@ -983,10 +983,10 @@ mod tests {
         assert_eq!(s.wings, 10);
         assert_eq!(s.facing, p.facing);
     }
-    /// `:31163-31207` — the Festive pair: the SelectRandom draws (all 31),
+    /// `:31163-31207` — the Betsy pair: the SelectRandom draws (all 31),
     /// the Direct spawn, ÷4 then −playerVel/2; the second on a 1/3 roll.
     #[test]
-    fn w4_g66_the_festive_trail_halves_the_velocity_fold() {
+    fn w4_g66_the_betsy_trail_halves_the_velocity_fold() {
         let mut app = rig(0x5EED);
         let b = burst(37);
         drain_wing_air(&mut app, b);
@@ -1017,10 +1017,10 @@ mod tests {
         assert_eq!(stream_of(&mut app), rng);
     }
 
-    /// `:31208-31224` — wings 29: the 1/3 gate, the type-6 tweak chain, the
+    /// `:31208-31224` — wings 29 (Solar): the 1/3 gate, the type-6 tweak chain, the
     /// ×0.3 fold and the 1/10 fadeIn 2 roll.
     #[test]
-    fn w4_g66_the_nebula_hover_arm_rolls_the_fade() {
+    fn w4_g66_the_solar_hover_arm_rolls_the_fade() {
         let mut seed = 1;
         while UnifiedRandom::new(seed).next_max(3) != 0 {
             seed += 1;
@@ -1246,10 +1246,10 @@ mod tests {
         }
     }
 
-    /// `:30059-30101` — the Bat sparkle loops: the 4+4 gates ride the
+    /// `:30059-30101` — the Vortex sparkle loops: the 4+4 gates ride the
     /// stream in order; the passing ones overwrite position/velocity.
     #[test]
-    fn w4_g66_the_bat_sparkles_overwrite_the_ring() {
+    fn w4_g66_the_vortex_sparkles_overwrite_the_ring() {
         let mut app = rig(0x5EED);
         let b = frame_burst(30);
         drain_wing_frame(&mut app, b);
@@ -1379,12 +1379,12 @@ mod tests {
 
     // -- W4-g66 gap-fill: the wings-33/38/47/49/50 appearance arms ----------
 
-    /// `:30612-30646` — the Fairy-33 pair: the eye-colour HSL round-trip,
+    /// `:30612-30646` — the Yoraiz0r-33 pair: the eye-colour HSL round-trip,
     /// the two foot-corner pins, the ±2 velocity folds and the ×0.65 White
     /// clones. Each source spawn = the six default draws + the clone's own
     /// six (the clone re-spawns at scale 1 then overwrites).
     #[test]
-    fn w4_g66_the_fairy_pair_pins_the_corners_and_clones() {
+    fn w4_g66_the_yoraizor_pair_pins_the_corners_and_clones() {
         let mut app = rig(0x5EED);
         let mut b = frame_burst(33);
         b.eye_color = [200, 40, 40, 255]; // a red-ish eye → hue ≈ 0
@@ -1435,11 +1435,11 @@ mod tests {
         assert_eq!(slots[2].position.x, 316.0);
     }
 
-    /// `:30696-30733` — the Leaf-38 orbits: nine type-267 perfects tinted
+    /// `:30696-30733` — the Arkhalis-38 orbits: nine type-267 perfects tinted
     /// underShirtColor, the miscCounter phase, the three anchors/scales,
     /// the −0.33/−0.66 velocity folds.
     #[test]
-    fn w4_g66_the_leaf_orbits_ride_the_misc_phase() {
+    fn w4_g66_the_arkhalis_orbits_ride_the_misc_phase() {
         let mut app = rig(0x5EED);
         let mut b = frame_burst(38);
         b.misc_counter = 7;
@@ -1705,5 +1705,155 @@ mod tests {
             assert_eq!(slots.len(), 16);
         }
         assert_eq!(stream_of(&mut app), rng);
+    }
+
+    /// c14042 — C# `WingFrame` computes `bool flag = wingsLogic != wings`
+    /// (`Player.cs:29713`) and writes it to `noLightEmittance` on every
+    /// WingFrame dust (`:29762`, `:30066`/`:30087`, `:30622`/`:30644`,
+    /// `:30716`/`:30723`/`:30730`, `:30802`, `:30871`/`:30885`,
+    /// `:30955`/`:30970`, `:31003`/`:31020`). The snapshot flag must reach
+    /// every arm; the CloneDust copies (`:30637-30645`) do NOT copy it
+    /// (`Dust.cs:277-291` copy list), so the wing-33 clones stay false.
+    #[test]
+    fn w4_g66_the_frame_arms_carry_the_no_light_emittance_flag() {
+        for flag in [false, true] {
+            // 4 — the jetpack flap: always 2 puffs.
+            let mut app = rig(0x5EED);
+            let mut b = frame_burst(4);
+            b.no_light_emittance = flag;
+            drain_wing_frame(&mut app, b);
+            let slots = live(&app);
+            assert_eq!(slots.len(), 2, "wing 4");
+            assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 4");
+
+            // 30 — Vortex sparkles: 1/4 + 1/8 gates, seed-scan for a spawn.
+            let mut seed = 1;
+            loop {
+                let mut app = rig(seed);
+                let mut b = frame_burst(30);
+                b.no_light_emittance = flag;
+                drain_wing_frame(&mut app, b);
+                let slots = live(&app);
+                if !slots.is_empty() {
+                    assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 30");
+                    break;
+                }
+                seed += 1;
+                assert!(seed < 10_000, "wing 30 never spawned");
+            }
+
+            // 33 — Yoraiz0r eye pair: sources carry it, clones do not.
+            let mut app = rig(0x5EED);
+            let mut b = frame_burst(33);
+            b.no_light_emittance = flag;
+            drain_wing_frame(&mut app, b);
+            let slots = live(&app);
+            assert_eq!(slots.len(), 4, "wing 33");
+            assert!(
+                slots.iter().step_by(2).all(|d| d.no_light_emittance == flag),
+                "wing 33 sources"
+            );
+            assert!(
+                slots.iter().skip(1).step_by(2).all(|d| !d.no_light_emittance),
+                "wing 33 clones"
+            );
+
+            // 38 — Arkhalis orbits: always 9.
+            let mut app = rig(0x5EED);
+            let mut b = frame_burst(38);
+            b.no_light_emittance = flag;
+            drain_wing_frame(&mut app, b);
+            let slots = live(&app);
+            assert_eq!(slots.len(), 9, "wing 38");
+            assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 38");
+
+            // 47 — Chicken Bones burst (frame 6 + justSwitched): always 8+.
+            let mut app = rig(0x5EED);
+            let mut b = frame_burst(47);
+            b.wing_frame = 6;
+            b.just_switched = true;
+            b.no_light_emittance = flag;
+            drain_wing_frame(&mut app, b);
+            let slots = live(&app);
+            assert!(slots.len() >= 8, "wing 47");
+            assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 47");
+
+            // 49 — Heroicis light-gated burst on a lit map: always 8+.
+            let mut app = rig(0x5EED);
+            app.world.world_surface = 60.0;
+            app.light = tr_core::lighting::LightMap::compute(
+                &app.world,
+                10,
+                30,
+                30,
+                45,
+                &tr_core::lighting::LightParams {
+                    sky: [1.0; 3],
+                    day_time: true,
+                    ..Default::default()
+                },
+            );
+            let mut b = frame_burst(49);
+            b.wing_frame = 6;
+            b.just_switched = true;
+            b.no_light_emittance = flag;
+            drain_wing_frame(&mut app, b);
+            let slots = live(&app);
+            assert!(slots.len() >= 8, "wing 49");
+            assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 49");
+
+            // 50 — Kazzymodus burst (frame 1 + justSwitched): always 16+.
+            let mut app = rig(0x5EED);
+            let mut b = frame_burst(50);
+            b.wing_frame = 1;
+            b.just_switched = true;
+            b.no_light_emittance = flag;
+            drain_wing_frame(&mut app, b);
+            let slots = live(&app);
+            assert!(slots.len() >= 16, "wing 50");
+            assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 50");
+
+            // 29 — Solar rest roll: 1/5 gate, seed-scan for a spawn.
+            let mut seed = 1;
+            loop {
+                let mut app = rig(seed);
+                let mut b = frame_burst(29);
+                b.no_light_emittance = flag;
+                drain_wing_frame(&mut app, b);
+                let slots = live(&app);
+                if !slots.is_empty() {
+                    assert!(slots.iter().all(|d| d.no_light_emittance == flag), "wing 29");
+                    break;
+                }
+                seed += 1;
+                assert!(seed < 10_000, "wing 29 never spawned");
+            }
+        }
+    }
+
+    /// c14042 — facing=-1 mirrors the jetpack arm around the body centre
+    /// with fixed C#-derived offsets (`Player.cs:29739-29751`: the box sits
+    /// at `+16`/`−26` and `+8`/`−20`, so the left-facing spawns shift exactly
+    /// +42 / +28 in X at the same Y, velocity and scale for the same stream).
+    #[test]
+    fn w4_g66_the_jetpack_flames_mirror_the_facing() {
+        let b = frame_burst(4);
+        let mut right = rig(0x5EED);
+        drain_wing_frame(&mut right, b);
+        let mut left = rig(0x5EED);
+        let mut bl = b;
+        bl.facing = -1;
+        drain_wing_frame(&mut left, bl);
+        let r = live(&right);
+        let l = live(&left);
+        assert_eq!(r.len(), 2);
+        assert_eq!(l.len(), 2);
+        for (i, (dr, dl)) in r.iter().zip(&l).enumerate() {
+            let shift = if i == 0 { 42.0 } else { 28.0 };
+            assert_eq!(dl.position.x - dr.position.x, shift, "puff {i}");
+            assert_eq!(dl.position.y, dr.position.y, "puff {i}");
+            assert_eq!(dl.velocity, dr.velocity, "puff {i}");
+            assert_eq!(dl.scale, dr.scale, "puff {i}");
+        }
     }
 }

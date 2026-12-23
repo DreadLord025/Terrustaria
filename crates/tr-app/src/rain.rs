@@ -468,6 +468,15 @@ impl Rain {
         }
     }
 
+    /// `Main.ClearVisualPostProcessEffects`'s tail (`Main.cs:53650-53651`):
+    /// `maxRaining = 0f; raining = false;` — the event latch and the ramp
+    /// target drop. `cloudAlpha` (`intensity`) and `rainTime` are NOT touched
+    /// by the C# clear.
+    pub(crate) fn clear_raining_state(&mut self) {
+        self.raining = false;
+        self.target = 0.0;
+    }
+
     /// `Main.rainTime`: ticks left in the event (`Main.cs:66710` drains it).
     pub(crate) fn rain_time(&self) -> i32 {
         self.rain_time

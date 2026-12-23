@@ -483,7 +483,8 @@ impl WrappedSearchBar {
 
     /// `searchCancelButton_OnClick` (`:153-164`): with contents, clear and
     /// play sound **11**; without, just sound **12**. Returns the sound id.
-    /// Unmeasured; the production click path uses [`Self::cancel_click_trimmed`].
+    /// Unmeasured convenience; callers with geometry use
+    /// [`Self::cancel_click_trimmed`].
     pub fn cancel_click(&mut self) -> i32 {
         self.cancel_click_trimmed([0.0; 4], 0.0, 0, |_| 0.0)
     }
@@ -508,7 +509,8 @@ impl WrappedSearchBar {
 
     /// `SearchBox_OnRightClick` (`:230-237`): clear (forced), then start
     /// taking input if not already. Returns `true` when the toggle fired.
-    /// Unmeasured; the production click path uses [`Self::right_click_trimmed`].
+    /// Unmeasured convenience; callers with geometry use
+    /// [`Self::right_click_trimmed`].
     pub fn right_click(&mut self) -> bool {
         self.right_click_trimmed([0.0; 4], 0.0, 0, |_| 0.0)
     }
@@ -817,5 +819,62 @@ mod tests {
         assert!(bar.is_writing_text);
         assert!(bar.on_deactivate());
         assert!(!bar.is_writing_text);
+    }
+
+    /// `actualContents` starts `null` (`UISearchBar.cs:17`): the first
+    /// unforced `SetContents("", false)` — and one after the wrapper's cancel
+    /// `SetContents(null, forced: true)` (`UIWrappedSearchBar.cs:158`) —
+    /// enters the `:69` branch (`null != ""`), fires `OnContentsChanged` and
+    /// lands `_searchString = ""` (`:215`); a second empty write is the
+    /// same-string no-op.
+    #[test]
+    fn the_null_contents_state_fires_once_on_the_first_empty_set_contents() {
+        let mut bar = SearchBar::new("Name:", 0.8);
+        assert!(
+            bar.set_contents("", false),
+            "null != \"\": the first unforced empty write fires"
+        );
+        assert!(!bar.set_contents("", false), "now \"\" == \"\": no event");
+
+        let mut w = WrappedSearchBar::new("Name:", SearchTheme::Blue);
+        assert!(w.set_contents("sword", false));
+        w.cancel_click(); // `SetContents(null, forced: true)` -> C# `actualContents == null`
+        assert!(w.bar.contents_unset);
+        assert!(
+            w.set_contents("", false),
+            "null != \"\" after cancel fires OnContentsChanged"
+        );
+        assert_eq!(w.search_string, "", "UpdateSearchContents(\"\")");
+        assert!(!w.set_contents("", false), "\"\" == \"\": the `:69` no-op");
+    }
+
+    /// `UISearchBar.OnActivate` (`:198-201`) -> `SetContents(actualContents,
+    /// forced: true)` runs the `:83` `TrimDisplayIfOverElementDimensions(0)`
+    /// before `OnContentsChanged`: `on_activate_trimmed` re-trims overflowing
+    /// contents and writes them back (`:111`), while the wrapper keeps the
+    /// raw payload in `search_string` (`UIWrappedSearchBar.cs:215`).
+    #[test]
+    fn on_activate_trimmed_trims_the_overflowing_contents_like_set_contents() {
+        let mut bar = SearchBar::new("", 1.0);
+        assert!(bar.set_contents("abcdefghijk", false));
+        // Element right = 100, text at x=0, 10 px per char: "abcdefghijk"
+        // (110) does not fit, so the `:83` trim drops one character.
+        assert!(bar.on_activate_trimmed([0.0, 0.0, 100.0, 20.0], 0.0, 0, |t| {
+            t.len() as f32 * 10.0
+        }));
+        assert_eq!(bar.display_text, "abcdefghij", "the `:83` trim on activate");
+        assert_eq!(bar.actual_contents, "abcdefghij", "the write-back (`:111`)");
+
+        let mut w = WrappedSearchBar::new("Name:", SearchTheme::Blue);
+        assert!(w.set_contents("abcdefghijk", false));
+        assert!(w.on_activate_trimmed([0.0, 0.0, 100.0, 20.0], 0.0, 0, |t| {
+            t.len() as f32 * 10.0
+        }));
+        assert_eq!(w.bar.display_text, "abcdefghij", "the wrapper's `:83` trim");
+        assert_eq!(w.bar.actual_contents, "abcdefghij");
+        assert_eq!(
+            w.search_string, "abcdefghijk",
+            "the raw payload (`:215`) is not trimmed"
+        );
     }
 }

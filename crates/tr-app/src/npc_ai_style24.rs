@@ -4,7 +4,7 @@
 //! Bird 74 / BirdBlue 297 / BirdRed 298 (`NPC.cs:9787-9811`), GoldBird 442
 //! (`:14287-14301`), Owl 611 (`:16888-16901`), ScarletMacaw 671 / BlueMacaw
 //! 672 / Toucan 673 / YellowCockatiel 674 / GrayCockatiel 675
-//! (`:17496-17565`) and OwlMimic 689 (`:17667-17679`).
+//! (`:17540-17609`) and OwlMimic 689 (`:17711-17723`).
 //!
 //! **WIRED — all 11 style-24 kinds are live.** Every member carries
 //! `aiStyle = 24` in the port's kind table (`npc/data.rs::ai_style`:
@@ -36,7 +36,7 @@
 #![allow(dead_code)] // the public seam types (BirdDefaults/STYLE24_BIRDS/...) stay crate-visible.
 
 use crate::npc::Npc;
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
 use tr_core::tiledata::TILE_SOLID;
 use tr_core::{UnifiedRandom, World};
 
@@ -66,7 +66,7 @@ pub const STYLE24_BIRDS: &[BirdDefaults] = &[
     BirdDefaults { ty: 442, width: 14, height: 14, life_max: 5, catch_item: 2889, npc_slots: 0.4, rarity: 3 },
     // NPC.cs:16888-16901 — Owl (18×34, npcSlots 0.4).
     BirdDefaults { ty: 611, width: 18, height: 34, life_max: 5, catch_item: 4395, npc_slots: 0.4, rarity: 0 },
-    // NPC.cs:17496-17565 — the five jungle birds (14×14, npcSlots 1).
+    // NPC.cs:17540-17609 — the five jungle birds (14×14, npcSlots 1).
     BirdDefaults { ty: 671, width: 14, height: 14, life_max: 5, catch_item: 5212, npc_slots: 1.0, rarity: 0 },
     BirdDefaults { ty: 672, width: 14, height: 14, life_max: 5, catch_item: 5300, npc_slots: 1.0, rarity: 0 },
     BirdDefaults { ty: 673, width: 14, height: 14, life_max: 5, catch_item: 5311, npc_slots: 1.0, rarity: 0 },
@@ -244,14 +244,15 @@ fn select_target(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticker
 /// The core of `NPC.Transform(317)` (`NPC.cs:82064-82125`) that the rest
 /// of THIS arm observes: the ±height reposition around `SetDefaults`
 /// (`:82072-82080` — old height 34 down, new height 32 up → net +2), the
-/// `ai[]`/`localAI[]` zeroing (`SetDefaults`, `:8604-8607`), the
+/// `ai[]`/`localAI[]` zeroing (`SetDefaults`, `:8604-8611`), the
 /// `ClearTarget` 255 sentinel (`:8579`), `netUpdate = true` (`:8570`), the
-/// collide-flag reset (`:8527-8528`), `timeLeft = activeTime` (`:8582`),
+/// collide-flag reset (`:8567-8568`), the visual reset (`:8552`, `:8563`,
+/// `:8565`, `:8566`, `:8569`, `:8576`), `timeLeft = activeTime` (`:8582`),
 /// the `releaseOwner = 255` / `catchItem = 0` head resets (`:8485-8486`),
 /// the `flag = value == 0f` restore (`:82082-82085`, the 689 row's value
-/// is 0 so the reveal drops no coins), the `TargetClosest()` (`:81101`)
+/// is 0 so the reveal drops no coins), the `TargetClosest()` (`:82081`)
 /// and the life rescale `life * lifeMax / oldLifeMax` floored at 1
-/// (`:81106-81110`, integer division). The DemonEyeOwl row: 30×32, aiStyle
+/// (`:82086-82090`, integer division). The DemonEyeOwl row: 30×32, aiStyle
 /// 2, lifeMax 75 (`NPC.cs:13047-13059`). The knockback/sound/visual halves
 /// (`TransformVisuals`, `GiveTownUniqueDataToNPCsThatNeedIt`) are the
 /// wiring's full-`Transform` job — recorded in ANALYSIS.
@@ -259,18 +260,27 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     let (_, old_h) = npc.size();
     let old_life = npc.hp;
     let old_life_max = npc.max_hp;
-    // :81094 — `position.Y += height` (the OLD height).
+    // :82074 — `position.Y += height` (the OLD height).
     npc.y += old_h;
-    // :81096 SetDefaults(317) — the observable subset.
-    npc.size_override = Some((30.0, 32.0)); // :13009-13010
+    // :82076 SetDefaults(317) — the observable subset.
+    npc.size_override = Some((30.0, 32.0)); // :13049-13050
     npc.ai = [0.0; 4]; // :8604-8607
-    npc.local_ai = [0.0; 4]; // :8568-8571
+    npc.local_ai = [0.0; 4]; // :8608-8611
     npc.target = 255; // ClearTarget, :8579
-    npc.old_target = npc.target; // :8540
-    npc.target_rect = (0, 0, 0, 0); // :8541
+    npc.old_target = npc.target; // :8580
+    npc.target_rect = (0, 0, 0, 0); // :8581
     npc.net_update = true; // :8570
-    npc.collide_x = false; // :8527-8528
+    npc.collide_x = false; // :8567-8568
     npc.collide_y = false;
+    // SetDefaults head resets (:8552, :8563, :8565, :8566, :8569, :8576):
+    // the visual/animation/wet state must not leak from the pre-transform
+    // owl (its FindFrame writes `rotation = velocity.X * 0.1f`) into 317.
+    npc.wet_count = 0; // :8552
+    npc.rotation = 0.0; // :8563
+    npc.alpha = 0; // :8565
+    npc.color = [0; 4]; // :8566
+    npc.frame_counter = 0.0; // :8569
+    npc.scale = 1.0; // :8576
     // :8582 — `timeLeft = activeTime` (750): the reveal must NOT inherit
     // the critter's expiring despawn countdown.
     npc.despawn_timer = Npc::ACTIVE_TIME;
@@ -283,12 +293,12 @@ fn transform_core(npc: &mut Npc, world: &World, cands: &[TargetCandidate], ticke
     // `value`; `value_override` is the channel and `Npc::value()` consults it
     // first (npc.rs), so the reveal drops no coins.
     npc.value_override = Some(0.0);
-    npc.max_hp = 75; // :13014
-    // :81099 — `position.Y -= height` (the NEW height).
+    npc.max_hp = 75; // :13054
+    // :82079 — `position.Y -= height` (the NEW height).
     npc.y -= 32.0;
-    // :81101.
+    // :82081.
     select_target(npc, world, cands, ticker);
-    // :81106-81110 — the integer rescale, floored at 1.
+    // :82086-82090 — the integer rescale, floored at 1.
     npc.hp = (old_life * npc.max_hp / old_life_max).max(1);
 }
 
@@ -363,7 +373,7 @@ pub fn ai_style_24(
                     // the NEW type (the C# `this.type` is now 317).
                     transform_core(npc, world, &cands, ctx.ticker);
                     out.transform = Some(317);
-                    // :81096 `SetDefaults(317)` → :8575 — the transform
+                    // :82076 `SetDefaults(317)` → :8575 — the transform
                     // unconditionally clears `noGravity` and the 317 row
                     // (:13047-13059) does not set it back, so the revealed
                     // owl leaves this tick falling (`:25542` never runs —
@@ -438,18 +448,20 @@ pub fn ai_style_24(
                 // int-truncated rect vs the bird's rect grown 100 px on
                 // every side, XNA Rectangle.Intersects (strict edges),
                 // or any damage taken.
-                if let Some(p) = cands.get(npc.target.max(0) as usize) {
-                    let (pw, ph) = (p.width, p.height);
-                    let (px, py) = (p.x as i32, p.y as i32);
-                    let (bx, by) = (npc.x as i32 - 100, npc.y as i32 - 100);
-                    let (bw, bh) = (w as i32 + 200, h as i32 + 200);
-                    let intersects = px < bx + bw && bx < px + pw && py < by + bh && by < py + ph;
-                    if intersects || npc.hp < npc.max_hp {
-                        npc.ai[0] = 1.0;
-                        npc.vy -= 6.0; // :25562
-                        npc.net_update = true;
-                        npc.facing = -npc.facing;
-                    }
+                // C# reads the fixed 256-slot `Main.player[target]` (a
+                // missing slot is the inactive dummy NO_TARGET, 0,0 20×42)
+                // and `life < lifeMax` is an unconditional OR term (:25559).
+                let p = cands.get(npc.target.max(0) as usize).unwrap_or(&NO_TARGET);
+                let (pw, ph) = (p.width, p.height);
+                let (px, py) = (p.x as i32, p.y as i32);
+                let (bx, by) = (npc.x as i32 - 100, npc.y as i32 - 100);
+                let (bw, bh) = (w as i32 + 200, h as i32 + 200);
+                let intersects = px < bx + bw && bx < px + pw && py < by + bh && by < py + ph;
+                if intersects || npc.hp < npc.max_hp {
+                    npc.ai[0] = 1.0;
+                    npc.vy -= 6.0; // :25562
+                    npc.net_update = true;
+                    npc.facing = -npc.facing;
                 }
             }
         }
@@ -633,7 +645,7 @@ mod tests {
     }
 
     /// `NPC.cs:9787-9811`, `:14287-14301`, `:16888-16901`,
-    /// `:17496-17565`, `:17667-17679` — the 11 SetDefaults rows.
+    /// `:17540-17609`, `:17711-17723` — the 11 SetDefaults rows.
     #[test]
     fn the_style24_rows_match_set_defaults() {
         assert_eq!(STYLE24_BIRDS.len(), 11);
@@ -799,8 +811,9 @@ mod tests {
     #[test]
     fn the_perch_flutters_when_the_player_comes_close() {
         let w = air();
-        // Player centre ~250 px away: outside the grown rect
-        // (bird rect x 900..1214 with the +200 growth).
+        // Player centre (1510, 1021) is ~503 px from the bird centre
+        // (1007, 1007): outside the grown rect (bird rect x 900..1114,
+        // width 14 + 200 = 214, from NPC.cs:25559).
         let far = [player(1500.0, 1000.0, 0.0, false)];
         let c = ctx(&far, &[]);
         let mut n = bird(74, 1000.0, 1000.0);
@@ -868,8 +881,9 @@ mod tests {
         // vx = -2, facing -1: the steering subtracts 0.1 (+0.05 while > 0
         // is skipped, vx < 0), floor -4 untouched.
         assert_eq!(n.vx, -2.1);
-        // The small-X bounce floor (:25424-25427): facing -1 with a tiny
-        // positive bounce velocity floors to top_speed - 1 = 2 BEFORE the
+        // The small-X bounce floor (:25594-25601; :25594-25597 for the
+        // facing -1 arm): facing -1 with a tiny positive bounce velocity
+        // floors to top_speed - 1 = 2 BEFORE the
         // steering (2 > 0 adds the extra -0.05).
         let mut n3 = bird(74, 1000.0, 1000.0);
         n3.ai[0] = 1.0;
@@ -1038,9 +1052,9 @@ mod tests {
         let out = ai_style_24(&mut n, 689, &w, &c, &mut UnifiedRandom::new(1));
         assert_eq!(out.transform, Some(317));
         assert_eq!(n.y, 1002.0, "the ±height reposition nets +2");
-        assert_eq!(n.size(), (30.0, 32.0), "the DemonEyeOwl box (:13009-13010)");
+        assert_eq!(n.size(), (30.0, 32.0), "the DemonEyeOwl box (:13049-13050)");
         assert_eq!(n.max_hp, 75);
-        assert_eq!(n.hp, 45, "the integer life rescale (:81106)");
+        assert_eq!(n.hp, 45, "the integer life rescale (:82086)");
         assert_eq!(n.ai[0], 1.0, "the init branch re-arms after the reset");
         assert_eq!(n.local_ai[0], 1.0);
         assert!(n.net_update);
@@ -1088,7 +1102,7 @@ mod tests {
         // the eye family's stats, not a big mimic's (473 is 28×44,
         // aiStyle 87, 3500 HP, the chest-mimic machine, :14508-14520).
         assert_eq!(n.size(), (30.0, 32.0), "the 317 box, not a 473 box");
-        assert_eq!(n.max_hp, 75, "the 317 lifeMax (:13014)");
+        assert_eq!(n.max_hp, 75, "the 317 lifeMax (:13054)");
         // Neither 689 nor 317 is catchable — the reveal is combat-only
         // (the 473 big mimic is a chest, also not npcCatchable, but it
         // is NOT this chain's target).
@@ -1110,8 +1124,8 @@ mod tests {
         assert_eq!(
             members,
             vec![74, 297, 298, 442, 611, 671, 672, 673, 674, 675, 689],
-            "the 11 aiStyle-24 SetDefaults members (NPC.cs:9791/14291/16890/\
-             17500/17514/17528/17542/17556/17671)"
+            "the 11 aiStyle-24 SetDefaults members (NPC.cs:9791/14291/16892/\
+             17544/17558/17572/17586/17600/17715)"
         );
         // The four waterfowl are in the poop set but NOT style-24 members.
         for ty in [363, 365, 603, 609] {
@@ -1196,30 +1210,44 @@ mod tests {
         n.ai[0] = 1.0;
         n.local_ai[0] = 1.0;
         n.hp = 1; // the floor: 1 * 75 / 5 = 15 (no floor needed)
+        // Stale pre-transform visual/animation/wet state (SetDefaults head
+        // resets it: :8552/:8563/:8565/:8566/:8569/:8576).
+        n.rotation = 0.5;
+        n.alpha = 120;
+        n.color = [10, 20, 30, 40];
+        n.frame_counter = 7.0;
+        n.scale = 2.0;
+        n.wet_count = 9;
         let out = ai_style_24(&mut n, 689, &w, &c, &mut UnifiedRandom::new(1));
         assert_eq!(out.transform, Some(317), "the drain request");
         // The drain's completion writes are exactly: kind swap +
         // override clear. Everything else is ALREADY C#-faithful:
-        assert_eq!(n.y, 1002.0, "the ±height reposition ran ONCE (:81094/:81099)");
+        assert_eq!(n.y, 1002.0, "the ±height reposition ran ONCE (:82074/:82079)");
         assert_eq!(n.size_override, Some((30.0, 32.0)));
-        assert_eq!(n.max_hp, 75, "the 317 row (:13014)");
-        assert_eq!(n.hp, 15, "1 * 75 / 5 — integer (:81106)");
+        assert_eq!(n.max_hp, 75, "the 317 row (:13054)");
+        assert_eq!(n.hp, 15, "1 * 75 / 5 — integer (:82086)");
         assert_eq!(n.local_ai, [1.0, 0.0, 0.0, 0.0], "reset then owl init re-arm");
+        assert_eq!(n.rotation, 0.0, "SetDefaults rotation reset (:8563)");
+        assert_eq!(n.alpha, 0, "SetDefaults alpha reset (:8565)");
+        assert_eq!(n.color, [0; 4], "SetDefaults color reset (:8566)");
+        assert_eq!(n.frame_counter, 0.0, "SetDefaults frameCounter reset (:8569)");
+        assert_eq!(n.scale, 1.0, "SetDefaults scale reset (:8576)");
+        assert_eq!(n.wet_count, 0, "SetDefaults wetCount reset (:8552)");
         assert_eq!(n.despawn_timer, Npc::ACTIVE_TIME, "timeLeft = activeTime (:8582)");
         assert_eq!(n.release_owner, 255, "the releaseOwner reset (:8485)");
         assert_eq!(n.value_override, Some(0.0), "the flag restore (:82082-82085)");
         assert!(n.net_update);
-        assert_eq!(n.target, 0, "the Transform TargetClosest (:81101)");
+        assert_eq!(n.target, 0, "the Transform TargetClosest (:82081)");
         // The life floor: hp 0 cannot occur (life > 0 gate), but the
         // rescale of a 1-hp 5-max slot into a 5-max target floors at 1
-        // (`:81108-81109`) — the core's `.max(1)` mirrors it.
+        // (`:82087-82089`) — the core's `.max(1)` mirrors it.
         let mut m = bird(689, 1000.0, 1000.0);
         m.ai[0] = 1.0;
         m.local_ai[0] = 1.0;
         m.hp = 1;
         m.max_hp = 500; // synthetic: 1 * 75 / 500 = 0 → floor 1
         transform_core(&mut m, &w, &cands_of(&players), 7);
-        assert_eq!(m.hp, 1, "the rescale floors at 1 (:81108-81109)");
+        assert_eq!(m.hp, 1, "the rescale floors at 1 (:82087-82089)");
     }
 
     fn cands_of(players: &[Style24Player]) -> Vec<TargetCandidate> {
@@ -1238,8 +1266,8 @@ mod tests {
         // NPC.cs:13047-13059 — 30x32, aiStyle 2, dmg 16, def 6, 75 HP,
         // kb 0.7, value 100, NPCHit1/NPCDeath1. The transform_core's
         // observable subset reads exactly these two stat rows:
-        let (w, h) = (30.0f32, 32.0f32); // :13009-13010
-        let life_max = 75; // :13014
+        let (w, h) = (30.0f32, 32.0f32); // :13049-13050
+        let life_max = 75; // :13054
         let mut n = bird(689, 0.0, 0.0);
         n.hp = 5;
         let players: [Style24Player; 0] = [];

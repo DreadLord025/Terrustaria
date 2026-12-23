@@ -2857,6 +2857,10 @@ mod tests {
         b.buff_time[1] = 50;
         let mut hp = 100;
         let flags = b.update_buffs_tick(&mut hp, 100);
+        assert!(
+            b.expired_send,
+            "the non-quiet DelBuff(i) latches the host 54"
+        );
         assert!(!flags.shimmering, "the immune branch never sets the flag");
         assert!(!flags.poisoned, "the shifted-in slot is skipped this tick");
         assert_eq!(b.buff_type[0], 20);
@@ -2874,9 +2878,12 @@ mod tests {
         let mut b = NpcBuffs::default();
         b.try_adding_repeated_buff(353, 100, 10);
         assert_eq!(b.buff_time_of(353), 100);
-        // Above the threshold: no refresh.
+        // Above the threshold: no refresh. Start below the offered time (50)
+        // so an unconditional AddBuff(353, 100) would raise it to 100
+        // (AddBuff's `buffTime >= time` early return only hides it at 100).
+        b.buff_time[0] = 50;
         b.try_adding_repeated_buff(353, 100, 10);
-        assert_eq!(b.buff_time_of(353), 100);
+        assert_eq!(b.buff_time_of(353), 50);
         // At/below the threshold: refresh.
         b.buff_time[0] = 10;
         b.try_adding_repeated_buff(353, 100, 10);
@@ -2892,14 +2899,18 @@ mod tests {
     fn w4_f47_remove_buff_deletes_the_found_index() {
         // The town arm's FindBuffIndex(353) → DelBuff (NPC.cs:92846-92850).
         let mut b = NpcBuffs::default();
-        b.add_buff(20, 60);
         b.add_buff(353, 100);
+        b.add_buff(20, 60);
         b.remove_buff(353);
         assert_eq!(b.find_buff_index(353), None);
         assert_eq!(b.find_buff_index(20), Some(0), "the tail shifted left");
-        // Absent → no-op.
+        assert_eq!(b.buff_time[0], 60, "the shifted buff keeps its time");
+        assert!(b.expired_send, "remove_buff is the non-quiet DelBuff (host 54)");
+        // Absent → no-op, no latch.
+        b.expired_send = false;
         b.remove_buff(353);
         assert_eq!(b.find_buff_index(20), Some(0));
+        assert!(!b.expired_send, "a missed FindBuffIndex queues nothing");
     }
 
     #[test]
@@ -3064,6 +3075,35 @@ mod tests {
         );
         assert_eq!(seg_hp2, 100);
         assert_eq!(seg2.life_regen_count, 0, "the count was consumed");
+    }
+
+    /// c11773 — the LIVE tick path (Npc::update_preamble_with fed the real
+    /// Npc::buff_context / Npc::dryad_bane_input snapshots, what
+    /// world_sim::npcs::live_update_preamble and the style wrapper call) must
+    /// see the NPC + world progression, not a defaulted Classic snapshot:
+    /// hardMode + infectedSeed → buff 186 dps 11 → Add(11*2, 11/3) = -22.
+    #[test]
+    fn live_npc_preamble_buff_tick_uses_the_real_npc_and_world_context() {
+        use crate::npc::Npc;
+        use tr_core::world::World;
+        let mut world = World::new("t".into(), 200, 200);
+        world.hard_mode = true;
+        world
+            .micro_seeds
+            .insert(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED);
+        let mut n = Npc::new(NpcKind::Zombie, 100.0, 100.0, 1, 0.0);
+        n.buffs.add_buff(186, 1000);
+        let ctx = n.buff_context(&world);
+        let bane = Npc::dryad_bane_input(&world);
+        assert_eq!(bane.damage_per_second(), 11, "(int)(8 * 1.4)");
+        let hp_before = n.hp;
+        let flags = n.update_preamble_with(1.0 / 60.0, ctx, bane, None);
+        assert!(flags.dryad_bane, "buff 186 maps to the flag");
+        assert_eq!(
+            n.buffs.life_regen_count, -22,
+            "the live tick uses the world dps, not the default 4 (-8)"
+        );
+        assert_eq!(n.hp, hp_before, "-22 has not reached the -120 chunk");
     }
 }
 

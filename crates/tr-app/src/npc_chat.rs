@@ -248,7 +248,7 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
     let flags = Flags::scan(ctx.npcs);
     // `NPC.homeless` — the port's `Npc` keeps the home as `Option`, so
     // "homeless" is "no home assigned" (`NPC.cs:6551-6553`).
-    let homeless = npc.home.is_none();
+    let homeless = npc.homeless || npc.home.is_none();
     let ty = npc.kind.cs_id();
     match npc.kind {
         NpcKind::Merchant => merchant(ctx, &flags),

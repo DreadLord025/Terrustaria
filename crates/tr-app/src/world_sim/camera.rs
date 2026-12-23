@@ -88,7 +88,7 @@ fn quantized_zoom(zoom: f32) -> f32 {
 /// derived size (`Graphics/Camera.cs:14`): the render zoom is quantized to
 /// 1/128 (`Utils.Round(zoom/(1/128))*(1/128)`), the zoom-frame translation is
 /// `round(V/2 − V/(2q))` (banker's) and `ScaledSize = V − translation*2`.
-fn view_frame(screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
+pub(crate) fn view_frame(screen: Vec2, zoom: f32) -> (Vec2, Vec2) {
     // `zoom` is `ForcedMinimumZoom * Clamp(GameZoomTarget, 1, 2)` >= 1
     // (`Main.cs:63704`), so the quantized divisor cannot reach zero.
     let q = quantized_zoom(zoom);
@@ -346,8 +346,10 @@ pub(crate) fn black_fade_camera_teleport(app: &mut App) {
     // `:64260` — `renderNow = true`.
     app.render_now = true;
     // `:64261-64262` — `NPC.ResetNetOffsets()` / `Player.ResetNetOffsets()`:
-    // the NPC pool zeroes its net offset; the local player carries none, the
-    // remote peers carry theirs as `off_x/off_y` (`net::PlayerNet`).
+    // the NPC pool zeroes its net offset (`offSetDelayTime = 180`,
+    // `NPC.cs:91529-91536`); the local player carries none, the remote peers
+    // carry theirs as `off_x/off_y` (`net::PlayerNet`).
+    app.npc_offset_delay_time = 180;
     for npc in app.npcs.iter_mut() {
         npc.net_offset = Vec2::ZERO;
     }

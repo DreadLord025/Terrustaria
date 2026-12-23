@@ -1,11 +1,11 @@
 //! The aiStyle-41 family — `NPC.AI()`'s `else if (this.aiStyle == 41)`
-//! block (`NPC.cs:29899-30159`), S1-D-3 (aiStyle-41 round). The jungle
-//! hopper family: the Herpling 174 (`SetDefaults` `NPC.cs:11194-11207`:
+//! block (`NPC.cs:30122-30385`), S1-D-3 (aiStyle-41 round). The jungle
+//! hopper family: the Herpling 174 (`SetDefaults` `NPC.cs:11234-11247`:
 //! 52x26, damage 65, defense 26, lifeMax 220, kb 0.3, value 450), the
-//! Derpling 177 (`:11238-11251`: 58x44, damage 80, defense 26, lifeMax
+//! Derpling 177 (`:11278-11291`: 58x44, damage 80, defense 26, lifeMax
 //! 300, kb 0.5, value 500, NPCHit22/NPCDeath25) and the Chattering Teeth
-//! Bomb 378 (`:13825-13838`: 20x26, damage 120, defense 30, lifeMax 200,
-//! kb 0.5, value 450). `ID/NPCID.cs:11025`/`:11031`/`:11433`.
+//! Bomb 378 (`:13865-13878`: 20x26, damage 120, defense 30, lifeMax 200,
+//! kb 0.5, value 450). `ID/NPCID.cs:11419`/`:11425`/`:11827`.
 //!
 //! **Wired:** all three kinds carry `NpcKind` rows and the live dispatch
 //! (`npc.rs`'s `41 =>` arm) calls [`style41_step`] — Herpling 174, Derpling
@@ -18,14 +18,14 @@
 //!
 //! W4-e2 wires the four dust sites through the S1-E-1 `DustPool` on the
 //! caller's `UpdateNPCs` stream (`rng` + `dust` + `dust_ctx` parameters):
-//! 1. the 378 fuse trail gate `Main.rand.Next(3)` (`:29916`) — on 0 the
+//! 1. the 378 fuse trail gate `Main.rand.Next(3)` (`:30139`) — on 0 the
 //!    type-6 `NewDust` body rolls (site 29919; the type-6 tweak adds the
-//!    `Next(-10, 6)` vy re-roll, `Dust.cs:215-219`).
-//! 2. the `ai[2] > 7` explosion burst (`:29939-29958`): 8 type-31 spawns
+//!    `Next(-10, 6)` vy re-roll, `Dust.cs:221-226`).
+//! 2. the `ai[2] > 7` explosion burst (`:30160-30184`): 8 type-31 spawns
 //!    (site 29941), then 32 type-6 PAIRS (sites 29945/29948), then 2 gore
 //!    iterations of 7 draws each: the argument draws `Next(100)` ×2,
 //!    `Next(61, 64)`, the two `NewGore`-internal draws `Next(10, 31)` /
-//!    `Next(-20, 21)` (`Gore.cs:1327-1328`), then the caller's velocity
+//!    `Next(-20, 21)` (`Gore.cs:1401-1402`), then the caller's velocity
 //!    nudges `Next(-10, 11)` ×2 — all in C# order (the gore ENTITY spawn
 //!    stays W4-d55's lane).
 //! 3. the sounds (`NPC.cs:30187` Item14, `:30309` style 29/124) — queued
@@ -39,8 +39,8 @@
 //!
 //! ## The AI / integration split
 //!
-//! The C# arm's three `return`s (`:29971` explosion, `:29981` arming,
-//! `:30120` no-target) exit `AI()` only — `UpdateNPC` STILL runs the
+//! The C# arm's three `return`s (`:30197` explosion, `:30207` arming,
+//! `:30346` no-target) exit `AI()` only — `UpdateNPC` STILL runs the
 //! gravity + collision afterwards (`NPC.cs:91614-91731`). The port folds
 //! that integration into the family step (the frost-legion shape,
 //! `npc.rs` `update_frost_legion`), so `style41_step` runs `ai_041_body`
@@ -55,7 +55,7 @@
 //! below), the per-liquid wet slowdown
 //! (`Collision_MoveWhileWet`, `:94068-94088`: shimmer 0.375 / honey 0.25
 //! / lava+water 0.5 — `NPC.cs:6029-6035`), the ±0.005 f64 X deadband
-//! (`:90473`). `oldVelocity` is captured before the tile clip (`:93821`)
+//! (`:91712`). `oldVelocity` is captured before the tile clip (`:93821`)
 //! and `collideX`/`collideY` latch on a changed axis (`:93880-93887`/
 //! `:94075-94084`) — the next tick's wet bounce reads them. Slopes stay
 //! unported like every family arm (the `TileCollision` clip + dry/wet
@@ -64,30 +64,35 @@
 //!
 //! ## Documented stand-ins
 //!
-//! * `NPC.wet` (`CheckFacetedLiquid`'s faceted cache, `:90474`'s read)
-//!   rides the port's `is_wet` — any liquid tile overlapping the body
-//!   (the swimmer's stand-in, `npc.rs:13821`), so the wet gravity merge
-//!   takes the 0.2/7 water row. The `UpdateCollision` move instead reads
+//! * `NPC.wet` is the `Collision_WaterCollision` field (`NPC.cs:93809`,
+//!   written at `:94458`/`:94463` from the `Collision.WetCollision` probe
+//!   at `:94346`). C# writes it AFTER `AI()` in the same tick, so the AI
+//!   (and the gravity pass) read the value stamped at the end of the
+//!   PREVIOUS tick's `UpdateCollision`; this step does the same (the
+//!   post-AI `npc_ai_slime::wet_collision` probe below stamps it). The
+//!   `UpdateCollision` move reads
 //!   `npc_ai_slime::wet_collision` (the exact `Collision.WetCollision`
 //!   box) for the honey/shimmer slowdown (`:93828-93845`); lava keeps
 //!   the water 0.5 (`NPC.cs:6029-6031`).
 //! * `Collision_WaterCollision`'s wet-transition block (`:94335-94558`,
 //!   reached from `UpdateCollision` `:93809-93819`) is split across the
-//!   port: the sim's post-AI `ambient_sound::water_collision_sounds` /
-//!   `water_collision_tail` pass (`world_sim/npcs.rs:11849-11988`,
-//!   `ambient_sound.rs:1532-1726`) owns the entry/exit `PlaySound(19)`
+//!   port: the sim's post-AI (`world_sim/npcs.rs:14339-14383`)
+//!   `ambient_sound::water_collision_sounds_with_effects` /
+//!   `water_collision_tail` pass (`ambient_sound.rs:1639-2130`) owns the
+//!   entry/exit `PlaySound(19)`
 //!   cue, the `wetCount` arm/decrement, the per-liquid latches and the
 //!   exit `velocity.X *= 0.5f` (one-tick-late residual, a05-S05-108-3);
 //!   this step latches `honey_wet`/`shimmer_wet` at the pre-move
 //!   `WetCollision` probe (`:94347-94358`, cleared when dry
 //!   `:93810-93814`) so `MoveWhileWet` reads the C# slow row. The splash
 //!   dust bursts (`:94379-94434` / `:94477-94532`) and their shimmer
-//!   `Main.rand.Next(6)` draws stay unported at the global pass (the
-//!   documented skip: it has no dust handles / `water_style` there).
-//! * `Main.player[this.target]` (`:29976`/`:30036-30037`/`:30125`) —
+//!   `Main.rand.Next(6)` draws run in `water_collision_sounds_with_effects`
+//!   on the caller's `DustPool` + `water_style` seam, in C# order before
+//!   each `PlaySound`.
+//! * `Main.player[this.target]` (`:30202`/`:30262-30263`/`:30351`) —
 //!   the C# reads slot 255 (the inactive zero player) before the first
 //!   target pick; the port's one session player stands in on every
-//!   tick. The airborne `target >= 255` return (`:30118`) is kept
+//!   tick. The airborne `target >= 255` return (`:30344`) is kept
 //!   literally.
 //! * `life = -1; HitEffect(); active = false` (`NPC.cs:30190-30195`)
 //!   rides the port's silent-despawn convention (`despawn_timer = 0` +
@@ -95,14 +100,14 @@
 //!   `checkDead` runs for an `active = false` body in 1.4.6.2, so the
 //!   retain drops the slot with no loot / coins / bestiary credit / death
 //!   cue; the `HitEffect` gore is the same documented skip.
-//! * The gore ENTITY spawn (`:29954`) is W4-d55's lane — only its RNG
+//! * The gore ENTITY spawn (`:30179`) is W4-d55's lane — only its RNG
 //!   intake is consumed here (5 argument/nudge draws plus the 2
 //!   `NewGore`-internal draws, 7 per gore); the two sounds are queued on
 //!   `wants_sound` (the RNG header); the `netOffset` add/subtract pairs
 //!   are kept verbatim around the spawns (zero in single-player).
 
 use crate::npc::{Npc, NpcSoundCue, NpcSoundRequest};
-use crate::npc_target::{target_closest, TargetCandidate};
+use crate::npc_target::target_closest;
 use crate::player::Player;
 use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
@@ -122,8 +127,8 @@ const SHIMMER_SLOWDOWN: f32 = 0.375;
 /// The C# unchecked `(int)` float cast (ECMA-335 `conv.i4`): NaN and any
 /// out-of-range value (incl. ±inf) become `int.MinValue` on the x86
 /// `cvttss2si` the vanilla runs — NOT Rust's saturating `as i32`. The
-/// arm's only cast is `ai[0] += (int)num615` (`NPC.cs:30045`); `num615`
-/// is capped at 30 (`:30041-30044`) so the cast is in-range for every
+/// arm's only cast is `ai[0] += (int)num615` (`NPC.cs:30271`); `num615`
+/// is capped at 30 (`:30267-30270`) so the cast is in-range for every
 /// finite position, but a NaN delta (a NaN position) keeps the C#
 /// `int.MinValue` wrap instead of saturating to 0.
 fn csharp_int_cast(x: f32) -> i32 {
@@ -135,34 +140,20 @@ fn csharp_int_cast(x: f32) -> i32 {
     }
 }
 
-/// The shared `TargetClosest()` (`NPC.cs:77652-77666`) through
-/// `npc_target::target_closest` — the arm calls it at `:29909` (the
-/// init latch), `:29993` (the wet floor bounce) and `:30051` (the hop
-/// re-aim while `ai[2] == 1`). The candidate is the session player with
-/// the stock unported fields (the S1-D-3p zombie precedent); the
+/// The shared `TargetClosest()` (`NPC.cs:78605-78619`) through
+/// `npc_target::target_closest` — the arm calls it at `:30132` (the
+/// init latch), `:30219` (the wet floor bounce) and `:30277` (the hop
+/// re-aim while `ai[2] == 1`). The candidate is the shared
+/// `session_candidate_for` (live `player.width`/`height`, `player.aggro`,
+/// `swing_active` and the per-kind `npcTypeNoAggro`); the
 /// `EverLastingTicker` stamp passes 0 (same stand-in).
 fn pick_target(npc: &mut Npc, world: &World, player: &Player) {
-    let cand = TargetCandidate {
-        active: true,
-        dead: player.dead,
-        // The port has no hardcore ghosts (`Player.ghost`).
-        ghost: false,
-        x: player.x,
-        y: player.y,
-        width: crate::player::WIDTH as i32,
-        height: crate::player::HEIGHT as i32,
-        // `Player.aggro`/`npcTypeNoAggro`/`tankPet` are unported — the
-        // stock 0/false/None (the S1-D-3p zombie precedent).
-        aggro: 0,
-        item_animation: player.frame_inputs.swing_anim as i32,
-        npc_type_no_aggro: false,
-        tank_pet: None,
-    };
+    let cand = crate::npc_target::session_candidate_for(player, npc.kind);
     target_closest(npc, world, &[cand], true, 41, 0);
 }
 
 /// One fixed step of the aiStyle-41 family: the `AI()` block
-/// (`NPC.cs:29899-30159`, `ai_041_body`) followed by the generic
+/// (`NPC.cs:30122-30385`, `ai_041_body`) followed by the generic
 /// post-AI integration on EVERY path (the module header). `npc_type` is
 /// the C# `this.type` (174/177/378); the npc's box rides `npc.size()`
 /// (the wiring's kinds carry the `SetDefaults` sizes; the 378 explosion
@@ -214,13 +205,11 @@ pub fn style41_step(
     // including the shimmer `Main.rand.Next(6)` colour rolls), the
     // `PlaySound(19)` cue, the `wetCount` arm/decrement (`:93816-93819`)
     // and the exit `velocity.X *= 0.5f` (`:94462`) — is owned by the
-    // sim's post-AI `ambient_sound::water_collision_sounds` /
-    // `water_collision_tail` pass (`world_sim/npcs.rs:11849-11988`,
-    // `ambient_sound.rs:1532-1726`), which runs for these kinds
-    // (`no_tile_collide` is false). The dust/RNG half is still the
-    // documented skip at that site; porting it here would need the
-    // caller's `water_style` seam plus skipping the global pass (cross-
-    // file, see the audit report).
+    // sim's post-AI `ambient_sound::water_collision_sounds_with_effects`
+    // / `water_collision_tail` pass (`world_sim/npcs.rs:14339-14383`,
+    // `ambient_sound.rs:1639-2130`), which runs for these kinds
+    // (`no_tile_collide` is false) and spawns the dust bursts with the
+    // `DustPool` + `water_style` seam on the caller's `UpdateNPCs` stream.
     let (w, h) = npc.size();
     let (wet_now, honey_now, shimmer_now) =
         crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
@@ -294,7 +283,7 @@ pub fn style41_step(
     npc.on_ground = npc.collide_y && npc.vy >= 0.0;
 }
 
-/// The `AI()` aiStyle-41 block (`NPC.cs:29899-30159`). The `return`s
+/// The `AI()` aiStyle-41 block (`NPC.cs:30122-30385`). The `return`s
 /// mirror the C#'s exactly — they skip the rest of the AI, NOT the
 /// caller's integration.
 fn ai_041_body(
@@ -306,11 +295,11 @@ fn ai_041_body(
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
 ) {
-    // `:29901-29904` — the cooldown decrement (stops at 1, never 0).
+    // `:30124-30127` — the cooldown decrement (stops at 1, never 0).
     if npc.ai[2] > 1.0 {
         npc.ai[2] -= 1.0;
     }
-    // `:29905-29911` — the init latch: only the spawn's `ai[2] == 0`
+    // `:30128-30134` — the init latch: only the spawn's `ai[2] == 0`
     // reaches it (the decrement above floors at 1).
     if npc.ai[2] == 0.0 {
         npc.ai[0] = -100.0;
@@ -318,9 +307,9 @@ fn ai_041_body(
         pick_target(npc, world, player);
         npc.sprite_dir = npc.facing;
     }
-    // `:29912-29973` — the Chattering Teeth Bomb's own block.
+    // `:30135-30199` — the Chattering Teeth Bomb's own block.
     if npc_type == 378 {
-        // W4-e2 (site 29919) — `:29914-29925`: the fuse trail. vector72 =
+        // W4-e2 (site 29919) — `:30137-30148`: the fuse trail. vector72 =
         // (-6·spriteDirection, -10); the `ai[1] != 5 && Next(3) == 0`
         // gate (the C# && short-circuits — no draw on the explosion arm).
         let mut vector72 = Vec2::new(-6.0, -10.0);
@@ -329,7 +318,7 @@ fn ai_041_body(
             npc.x += npc.net_offset.x;
             npc.y += npc.net_offset.y;
             let (cx, cy) = npc.center();
-            // `:29919` — NewDust(Center + vector72 − (5, 5), 4, 4, 6):
+            // `:30142` — NewDust(Center + vector72 − (5, 5), 4, 4, 6):
             // the 8-arg overload (speeds/alpha/color/scale default
             // 0/0/default/1). The type-6 tweak rolls inside the pool.
             let idx = dust.new_dust(
@@ -338,9 +327,9 @@ fn ai_041_body(
                 4, 4, 6, 0.0, 0.0, 0, Color::default(), 1.0,
             );
             let d = dust.slot_mut(idx);
-            d.scale = 1.5; // `:29920`
-            d.no_gravity = true; // `:29921`
-            // `:29922` — velocity ×0.25 + Normalize(vector72).
+            d.scale = 1.5; // `:30143`
+            d.no_gravity = true; // `:30144`
+            // `:30145` — velocity ×0.25 + Normalize(vector72).
             let len = (vector72.x * vector72.x + vector72.y * vector72.y).sqrt();
             let (nx, ny) = if len > 0.0 {
                 (vector72.x / len, vector72.y / len)
@@ -348,8 +337,8 @@ fn ai_041_body(
                 (0.0, 0.0)
             };
             d.velocity = d.velocity * 0.25 + Vec2::new(nx, ny);
-            // `:29923` — RotatedBy(−π/2 · direction), the double cos/sin
-            // form (Utils.cs:1675-1684).
+            // `:30146` — RotatedBy(−π/2 · direction), the double cos/sin
+            // form (Utils.cs:1744-1753).
             let a = (-(std::f32::consts::PI / 2.0) * npc.facing as f32) as f64;
             let (cos, sin) = (a.cos() as f32, a.sin() as f32);
             let (vx, vy) = (d.velocity.x, d.velocity.y);
@@ -358,11 +347,11 @@ fn ai_041_body(
             npc.y -= npc.net_offset.y;
         }
         if npc.ai[1] == 5.0 {
-            // `:29928-29935` — the explosion: velocity zero, the box
+            // `:30151-30158` — the explosion: velocity zero, the box
             // swells to 160x160 about the centre. The half-extent adds
-            // are INTEGER division (`base.width / 2`, `:29929-29930` —
+            // are INTEGER division (`base.width / 2`, `:30152-30153` —
             // 20/2 = 10, 26/2 = 13), the subtracts read the NEW 160 box
-            // (`:29933-29934`, 160/2 = 80): the net shift is (-70, -67).
+            // (`:30156-30157`, 160/2 = 80): the net shift is (-70, -67).
             npc.vx = 0.0;
             npc.vy = 0.0;
             let (w, h) = npc.size();
@@ -374,10 +363,10 @@ fn ai_041_body(
             npc.dont_take_damage = true;
             npc.x += npc.net_offset.x;
             npc.y += npc.net_offset.y;
-            // W4-e2 (sites 29941/29945/29948) — `:29937-29963`: the
+            // W4-e2 (sites 29941/29945/29948) — `:30160-30188`: the
             // ai[2] > 7 burst on the 160×160 box at position.
             if npc.ai[2] > 7.0 {
-                // `:29939-29942` — 8 type-31 dusts, alpha 100, scale 1.5,
+                // `:30162-30165` — 8 type-31 dusts, alpha 100, scale 1.5,
                 // NO post-writes.
                 for _ in 0..8 {
                     dust.new_dust(
@@ -385,7 +374,7 @@ fn ai_041_body(
                         160, 160, 31, 0.0, 0.0, 100, Color::default(), 1.5,
                     );
                 }
-                // `:29943-29951` — 32 type-6 pairs: scale 2.5 (noGravity,
+                // `:30166-30176` — 32 type-6 pairs: scale 2.5 (noGravity,
                 // velocity ×3) then scale 1.5 (velocity ×2, noGravity).
                 for _ in 0..32 {
                     let idx = dust.new_dust(
@@ -393,27 +382,27 @@ fn ai_041_body(
                         160, 160, 6, 0.0, 0.0, 100, Color::default(), 2.5,
                     );
                     let d = dust.slot_mut(idx);
-                    d.no_gravity = true; // `:29946`
-                    d.velocity *= 3.0; // `:29947`
+                    d.no_gravity = true; // `:30169`
+                    d.velocity *= 3.0; // `:30171`
                     let idx = dust.new_dust(
                         rng, dust_ctx, world, Vec2::new(npc.x, npc.y),
                         160, 160, 6, 0.0, 0.0, 100, Color::default(), 1.5,
                     );
                     let d = dust.slot_mut(idx);
-                    d.velocity *= 2.0; // `:29949`
-                    d.no_gravity = true; // `:29950`
+                    d.velocity *= 2.0; // `:30174`
+                    d.no_gravity = true; // `:30175`
                 }
-                // `:29952-29958` — the 2 gores: every draw stays here in C#
+                // `:30177-30183` — the 2 gores: every draw stays here in C#
                 // order (the gore ENTITY spawn is d55's lane). Per gore:
                 // Next(100) ×2 (the offsets), Next(61, 64) (the type), the
                 // two `NewGore`-internal writes Next(10, 31)/Next(-20, 21)
-                // (`Gore.cs:1327-1328`), then the Next(-10, 11) ×2 caller
-                // velocity nudges (`:29956-29957`) — 7 draws.
+                // (`Gore.cs:1401-1402`), then the Next(-10, 11) ×2 caller
+                // velocity nudges (`:30182-30183`) — 7 draws.
                 for _ in 0..2 {
                     let _ox = (160 * rng.next_max(100)) as f32 / 100.0;
                     let _oy = (160 * rng.next_max(100)) as f32 / 100.0;
                     let _gore_type = rng.next_range(61, 64);
-                    // `Gore.cs:1327-1328` — NewGore applies these to the
+                    // `Gore.cs:1401-1402` — NewGore applies these to the
                     // freshly spawned gore AFTER the argument draws; they
                     // are stream-only here (no gore slot is taken).
                     let _vy = rng.next_range(10, 31);
@@ -448,20 +437,25 @@ fn ai_041_body(
                         160, 160, 7, 0.0, 0.0, 0, Color::default(), 1.0,
                     );
                 }
-                // The timer-0 retain drops the slot this tick (the
-                // aiStyle-104 snail convention); the HitEffect gore stays
-                // unspawned.
+                // `life = -1` then `active = false` (the timer-0 retain +
+                // the `moon_despawn_kill` dead-slot bypass drop it with no
+                // checkDead: no loot/coins/bestiary credit/death cue, and
+                // the pre-suppressed HitEffect dust/gore lanes stay silent;
+                // the aiStyle-104 snail convention).
+                npc.hp = -1;
                 npc.despawn_timer = 0;
                 npc.damage_override = Some(0);
+                npc.moon_despawn_kill = true;
+                npc.suppress_death_hit_effect = true;
             }
             npc.x -= npc.net_offset.x;
             npc.y -= npc.net_offset.y;
-            // `:29971` — the explosion returns before the arming check
+            // `:30197` — the explosion returns before the arming check
             // and the hop machine (the caller still integrates).
             return;
         }
     }
-    // `:29974-29983` — the bomb's arming: wet OR within 64 px of the
+    // `:30200-30208` — the bomb's arming: wet OR within 64 px of the
     // player's centre (`Vector2.Distance`, float halves —
     // `Entity.cs:50-55`). The early return skips the hop machine.
     if npc_type == 378 && npc.ai[1] != 5.0 {
@@ -477,19 +471,19 @@ fn ai_041_body(
             return;
         }
     } else if npc.wet && npc_type != 177 {
-        // `:29984-30013` — the wet bounce (the Herpling and the bomb;
+        // `:30210-30239` — the wet bounce (the Herpling and the bomb;
         // the Derpling is excluded). NOTE the C# `else if`: a 378 with
         // `ai[1] != 5` took the branch above and NEVER runs this one.
         if npc.collide_x {
-            // `:29988` — `base.direction *= -base.direction`: the C#
+            // `:30214` — `base.direction *= -base.direction`: the C#
             // quirk is a SET TO -1 (dir * -dir = -dir² = -1 for ±1),
             // not a flip. Kept literally.
             npc.facing *= -npc.facing;
             npc.sprite_dir = npc.facing;
         }
         if npc.collide_y {
-            // `:29993-30002` — re-aim, then the floor bounce reads the
-            // PRE-resolve velocity (`Entity.oldVelocity`, `:92538`).
+            // `:30219-30228` — re-aim, then the floor bounce reads the
+            // PRE-resolve velocity (`Entity.oldVelocity`, `:93821`).
             pick_target(npc, world, player);
             if npc.old_vy < 0.0 {
                 npc.vy = 5.0;
@@ -498,7 +492,7 @@ fn ai_041_body(
             }
             npc.sprite_dir = npc.facing;
         }
-        // `:30004-30012` — the buoyancy: damp above 4, lift 0.3, cap -4.
+        // `:30230-30238` — the buoyancy: damp above 4, lift 0.3, cap -4.
         if npc.vy > 4.0 {
             npc.vy *= 0.95;
         }
@@ -508,30 +502,30 @@ fn ai_041_body(
         }
     }
     if npc.vy == 0.0 {
-        // `:30016-30020` — the stuck detector: the last big hop anchored
+        // `:30242-30246` — the stuck detector: the last big hop anchored
         // `ai[3]` at its X; landing on the SAME X flips the direction
         // and arms the 300-tick no-retarget cooldown.
         if npc.ai[3] == npc.x {
             npc.facing *= -1;
             npc.ai[2] = 300.0;
         }
-        // `:30021-30026` — clear the anchor, damp the walk, the f64
-        // ±0.1 deadband (`(double)base.velocity.X`, `:30023`).
+        // `:30247-30252` — clear the anchor, damp the walk, the f64
+        // ±0.1 deadband (`(double)base.velocity.X`, `:30249`).
         npc.ai[3] = 0.0;
         npc.vx *= 0.8;
         if (npc.vx as f64) > -0.1 && (npc.vx as f64) < 0.1 {
             npc.vx = 0.0;
         }
-        // `:30027-30034` — the per-kind windup rate: the Derpling 2,
+        // `:30253-30260` — the per-kind windup rate: the Derpling 2,
         // everyone else 5.
         if npc_type == 177 {
             npc.ai[0] += 2.0;
         } else {
             npc.ai[0] += 5.0;
         }
-        // `:30035-30045` — the distance-scaled windup bonus: the player
-        // centre delta (FLOAT halves, `:30036-30037`), `400 / dist`
-        // FIRST then the per-kind ×10/×5 (`:30039-30040` — the multiply
+        // `:30261-30271` — the distance-scaled windup bonus: the player
+        // centre delta (FLOAT halves, `:30262-30263`), `400 / dist`
+        // FIRST then the per-kind ×10/×5 (`:30266` — the multiply
         // order is kept), the 30 cap, the `(int)` truncation.
         let (w, h) = npc.size();
         let cx = npc.x + w * 0.5;
@@ -550,19 +544,19 @@ fn ai_041_body(
         }
         npc.ai[0] += csharp_int_cast(num615) as f32;
         if npc.ai[0] >= 0.0 {
-            // `:30046-30109` — the hop.
+            // `:30272-30335` — the hop.
             npc.net_update = true;
             if npc.ai[2] == 1.0 {
-                // `:30049-30052` — re-aim only outside the stuck
+                // `:30275-30278` — re-aim only outside the stuck
                 // cooldown (the 300 countdown keeps the flipped side).
                 pick_target(npc, world, player);
             }
-            // The 200 < dist < 350 band bonus (`:30059`/`:30071`/
-            // `:30089`/`:30101` — STRICT on both ends, one extra
+            // The 200 < dist < 350 band bonus (`:30285`/`:30297`/
+            // `:30315`/`:30327` — STRICT on both ends, one extra
             // direction step).
             let band = num614 < 350.0 && num614 > 200.0;
             if npc_type == 177 {
-                // `:30053-30077` — the Derpling's 3-hop cycle: two
+                // `:30279-30304` — the Derpling's 3-hop cycle: two
                 // -7.5/4 hops then the -11.5/2 big hop.
                 if npc.ai[1] == 2.0 {
                     npc.vy = -11.5;
@@ -575,7 +569,7 @@ fn ai_041_body(
                     npc.ai[3] = npc.x;
                 } else {
                     npc.vy = -7.5;
-                    // `:30070` — `4 * base.direction` is an INT multiply
+                    // `:30296` — `4 * base.direction` is an INT multiply
                     // widened to float; ±4 either way, the value is kept.
                     npc.vx += (4 * npc.facing) as f32;
                     if band {
@@ -585,7 +579,7 @@ fn ai_041_body(
                     npc.ai[1] += 1.0;
                 }
             } else {
-                // `:30079-30108` — the Herpling/bomb 4-hop cycle: three
+                // `:30305-30334` — the Herpling/bomb 4-hop cycle: three
                 // -5/5 hops then the -9/3 big hop.
                 if npc_type == 378 {
                     // `NPC.cs:30307-30310` — `PlaySound(29, (int)position.X,
@@ -619,22 +613,22 @@ fn ai_041_body(
                 }
             }
         } else if npc.ai[0] >= -30.0 {
-            // `:30110-30113` — the windup frame hint (`FindFrame`'s
-            // `aiAction == 1` row, `:66701-66704`). The C# never clears
+            // `:30336-30339` — the windup frame hint (`FindFrame`'s
+            // `aiAction == 1` row, `:67572-67575`). The C# never clears
             // it inside this arm — the quirk is kept.
             npc.ai_action = 1;
         }
-        // `:30114` — the grounded sprite lockstep.
+        // `:30340` — the grounded sprite lockstep.
         npc.sprite_dir = npc.facing;
     } else {
-        // `:30116-30158` — the airborne steer.
+        // `:30342-30384` — the airborne steer.
         if npc.target >= 255 {
-            // `:30118-30121` — no target: the AI returns before the
+            // `:30344-30346` — no target: the AI returns before the
             // steer (the caller still integrates, like the vanilla).
             return;
         }
         if npc_type == 177 {
-            // `:30122-30146` — the Derpling's above-player hover damp.
+            // `:30348-30372` — the Derpling's above-player hover damp.
             let (w, h) = npc.size();
             let mut flag49 = false;
             if npc.y + h < player.y
@@ -651,7 +645,7 @@ fn ai_041_body(
             if !flag49
                 && ((npc.facing == 1 && npc.vx < 4.0) || (npc.facing == -1 && npc.vx > -4.0))
             {
-                // `:30137` — the f64 inner gate: accelerate while the
+                // `:30363` — the f64 inner gate: accelerate while the
                 // velocity is behind the facing's +0.1/-0.1 line, damp
                 // otherwise (the backwards-moving case).
                 if (npc.facing == -1 && (npc.vx as f64) < 0.1)
@@ -663,7 +657,7 @@ fn ai_041_body(
                 }
             }
         } else if (npc.facing == 1 && npc.vx < 3.0) || (npc.facing == -1 && npc.vx > -3.0) {
-            // `:30147-30157` — the Herpling/bomb steer: the same shape
+            // `:30373-30383` — the Herpling/bomb steer: the same shape
             // with the 3 cap.
             if (npc.facing == -1 && (npc.vx as f64) < 0.1)
                 || (npc.facing == 1 && (npc.vx as f64) > -0.1)
@@ -739,9 +733,9 @@ mod tests {
     /// bottom sits on tile y 120 (px 1920).
     fn hopper(npc_type: i32, x: f32) -> Npc {
         let (w, h) = match npc_type {
-            174 => (52.0, 26.0), // `NPC.cs:11197-11198`
-            177 => (58.0, 44.0), // `:11241-11242`
-            378 => (20.0, 26.0), // `:13828-13829`
+            174 => (52.0, 26.0), // `NPC.cs:11237-11238`
+            177 => (58.0, 44.0), // `:11281-11282`
+            378 => (20.0, 26.0), // `:13868-13869`
             _ => unreachable!(),
         };
         let mut n = Npc::new(NpcKind::Zombie, x, 1920.0 - h, 1, 0.0);

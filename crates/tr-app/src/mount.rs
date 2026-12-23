@@ -10,14 +10,13 @@
 //! `impl Player` blocks at the bottom wire it into the fixed step (the
 //! per-tick block is `Player.cs:26623-26688`).
 //!
-//! Scope (M2-MOUNT-1, framework + ground mounts): the 12 ground-mount rows
-//! (Rudolph, Bunny, Slime, Scutlix, Unicorn, Basilisk, the three horses,
-//! PogoStick, WoFGoat, QueenSlime) and the state/equip core. Out of scope:
-//! the hover/flyer fatigue pool (M2-MOUNT-2) and the minecart rows
-//! (M2-MOUNT-3), everything minecart
-//! (`SetAsMinecart` `Mount.cs:2752-2804`, SuperCart — M2-MOUNT-3), the
-//! per-type abilities (`UpdateDrill`/`UseAbility` — M2-MOUNT-4), the net sync
-//! (msg 13 — no multiplayer), and the draw path (Phase 5 of the plan).
+//! Scope (M2-MOUNT-1..3 + the self-contained ability halves): all the vanilla
+//! `MountData` rows — the ground mounts, the hover/flyer rows (M2-MOUNT-2)
+//! and the 27 minecart rows (`SetAsMinecart` `Mount.cs:2752-2804`, SuperCart —
+//! M2-MOUNT-3) — plus the state/equip core. Out of scope: the net sync (msg 13
+//! — no multiplayer), the draw path (Phase 5 of the plan), the `UseDrill`
+//! mining write (`Mount.cs:3071-3191`) and the Santank (46) ability
+//! (M2-MOUNT-4).
 //!
 //! W4-d8 DOC-SWEEP (3)/(4) exception: the Scutlix (9) ability's
 //! SELF-CONTAINED half is ported here — `AimAbility`'s head aim
@@ -41,16 +40,15 @@
 //! (`Tile.cs:792-865`) landed in `tr-core/src/edit/hammer.rs`; the write
 //! half now only owes the App seams + the press wiring. The Santank (46)
 //! ability stays M2-MOUNT-4.
-//! (`SetAsMinecart` `Mount.cs:2752-2804`, SuperCart — M2-MOUNT-3), the net
-//! sync (msg 13 — no multiplayer), and the draw path (Phase 5 of the plan).
 //! M2-MOUNT-4 (W4-c14) adds the two projectile abilities — the Scutlix (9)
 //! laser pair and the Santank (46) missile/gift barrage: `UseAbility`
 //! (`Mount.cs:3267-3356` cases 9/46), `AimAbility` (`:5401-5566`),
 //! `ClampToDeadZone` (`:5362-5399`), `StopAbilityCharge` (`:2934-2943`),
 //! `ResetHeadPosition` (`:5349-5360`) and the auto-fire target scan
 //! (`UpdateEffects` case 9/46, `:4943-5012`, driven from
-//! `Player::update_mount_ability`). The Drill (8) arm stays unported — its
-//! `UseDrill` mining consumer is the mount lane's (research/371 §2 contract).
+//! `Player::update_mount_ability`). The Drill (8) mining WRITE (`UseDrill`)
+//! stays M2-MOUNT-4; its self-contained half is ported above (W4-d8
+//! FINAL-PHASE (1)).
 //! The `AimAbility` eye-glow `Lighting.AddLight` heads are the light lane's.
 
 use glam::Vec2;
@@ -403,7 +401,7 @@ const RUDOLPH: MountData = MountData {
     ..BASE
 };
 
-/// 1 Bunny (`Mount.cs:810-864`): the fall-damage nullify is `Player.cs:25315-25318`.
+/// 1 Bunny (`Mount.cs:810-864`): the fall-damage nullify is `Player.cs:25496-25499`.
 static BUNNY_Y_OFFSETS: [i32; 7] = [14, 14, 16, 18, 22, 22, 14];
 const BUNNY: MountData = MountData {
     id: 1,
@@ -458,7 +456,8 @@ const BUNNY: MountData = MountData {
 };
 
 /// 3 Slime (`Mount.cs:865-916`): constant-jump bouncer; wet-slime handling is
-/// `Player.cs:27985-27998` (M2-MOUNT-2).
+/// `Player.cs:28161-28186` (`wetSlime = 30` at :28179-28186; the wetSlime gate
+/// is :20799-20803, hyper-jump gate :4115) (M2-MOUNT-2).
 static SLIME_Y_OFFSETS: [i32; 4] = [20, 22, 20, 18];
 const SLIME: MountData = MountData {
     id: 3,
@@ -2220,8 +2219,8 @@ const SUPER_CART_ACCELERATION: f32 = 0.1;
 const SUPER_CART_JUMP_HEIGHT: i32 = 15;
 const SUPER_CART_JUMP_SPEED: f32 = 5.15;
 
-/// `Player.defaultGravity` (`Player.cs:57118`, `0.4f`) — the denominator of
-/// the hover fatigue rate (`Mount.cs:3360`).
+/// `Player.defaultGravity` (`Player.cs:2494`, `0.4f`) — the denominator of
+/// the hover fatigue rate (read at `Mount.cs:3378`).
 const DEFAULT_GRAVITY: f32 = 0.4;
 
 /// What the caller must apply after a successful [`MountState::set_mount`]:
@@ -2486,14 +2485,12 @@ impl MountState {
     /// `UpdatePlayers`).
     /// Returns the possibly re-routed state for the frame-table switch.
     /// The non-dust extras (drill rotation `:3532-3557`, the 8/17/43/54
-    /// extras tails) stay with their machines. F016 c0791 PARTIAL: the Golf
-    /// Cart (17) tail — the `Mount.cs:4667-4672` wheel-dust pair (states
-    /// 1/5, gated `Main.rand.Next(5) == 0` + solid-tile probe) and the
-    /// every-tick `EmitGolfCartlight` — has no `MountDustRequest` variant
-    /// yet (the emitter needs the World/dust/RNG; the light uses the
-    /// existing `storm_lightning::plot_tile_line` +
-    /// `tile_lights::cast_light_open_stop_scale`); cross-file
-    /// (`mount_dust.rs` / player light lane), not wired in F016. The
+    /// extras tails) stay with their machines. The Golf Cart (17) tail
+    /// (`Mount.cs:4667-4672`) is wired: the `17` arm queues the two
+    /// `EmitGolfCartWheelDust` probes (`MountDustRequest::GolfCartWheelDust`,
+    /// `mount_dust.rs` — `Next(5)` + solid probe + `KillTile_MakeTileDust`),
+    /// and the every-tick `EmitGolfCartlight` is
+    /// `player_lights::golf_cart_lights`. The
     /// `cMount == 0` FloorVisuals
     /// hop (`:4140-4145`) is returned by [`Self::update_frame_extras`] (the
     /// caller applies it around its `FloorVisuals` pass).
@@ -2637,6 +2634,23 @@ impl MountState {
                     vy,
                     run_speed: self.run_speed(),
                 });
+                state
+            }
+            // `:4667-4672` — the Golf Cart (17) tail: two `EmitGolfCartWheelDust`
+            // probes while `state` is not 2/0/3/4; the every-tick
+            // `EmitGolfCartlight` is `player_lights::golf_cart_lights`.
+            17 => {
+                if state != 2 && state != 0 && state != 3 && state != 4 {
+                    let dir = snap.facing as f32;
+                    let bottom =
+                        glam::Vec2::new(snap.pos_x + snap.width * 0.5, snap.pos_y + snap.height);
+                    dust_out.push(Req::GolfCartWheelDust {
+                        leg_spot: bottom + glam::Vec2::new(dir * -20.0, 0.0),
+                    });
+                    dust_out.push(Req::GolfCartWheelDust {
+                        leg_spot: bottom + glam::Vec2::new(dir * 20.0, 0.0),
+                    });
+                }
                 state
             }
             _ => state,

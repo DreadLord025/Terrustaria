@@ -3428,8 +3428,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-d10 — the Gas Trap's poison gas (`Projectile.cs:9612-9623`):
             // 55×55 POST-SCALE (the 50×50 literal folded through the
             // `SetDefaults` tail, `:10727-10728`), aiStyle 92, hostile AND
-            // friendly, penetrate −1, scale 1.1, trap, hide (no port field —
-            // the draw layer). The AI re-derives the box each tick from
+            // friendly, penetrate −1, scale 1.1, trap, hide (ported:
+            // `set_defaults_hide` → the spawn row + the `DrawProjectiles` skip
+            // `Main.cs:22618`, `capture_entities.rs`). The AI re-derives the box each tick from
             // `50f * scale` (`:33132-33133`).
             GAS_TRAP => (
                 55.0, 55.0, 92, -1, TIME_LEFT_DEFAULT, 0, true, false, true,

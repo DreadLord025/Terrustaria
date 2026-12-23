@@ -374,8 +374,11 @@ pub(crate) fn town_slime_light(n: &Npc, p: &LightParams) -> Option<Light> {
         [c[0] * 0.35, c[1] * 0.35, c[2] * 0.35]
     } else if t == 683 || t == 687 {
         // `Utils.WrappedLerp` (`Utils.cs:305-313`): `num = percent * 2;
-        // if (num > 1) num = 2 - num; Lerp(v1, v2, num)`.
-        let mut num = (((p.time_for_visuals % 120.0) / 120.0) * 2.0) as f32;
+        // if (num > 1) num = 2 - num; Lerp(v1, v2, num)`. C# narrows
+        // `timeForVisualEffects` to f32 BEFORE the `% 120f / 120f`
+        // (`NPC.cs:56195`), so the maths stays in f32 (audit 4 c12631).
+        let tv = p.time_for_visuals as f32;
+        let mut num = ((tv % 120.0) / 120.0) * 2.0;
         if num > 1.0 {
             num = 2.0 - num;
         }
@@ -405,15 +408,18 @@ pub(crate) fn town_slime_light(n: &Npc, p: &LightParams) -> Option<Light> {
 /// arms (`:57032`/`:57067`, `:57072`) — the feed reads the offset
 /// position. The charge-up dust (`:57051-57065` and the hold loop) is
 /// the wholesale skip; the `num26 == 1` sound (`:57047-57050`) is the
-/// audio task's. `NpcKind::Medusa` is ported (cs_id 480), but its
-/// type-480 AI arm is still deferred (`npc_ai_style3.rs` header): this
-/// draw-side gate reads the POST-tick `ai[2]`, so against C# it adds a
-/// frame on the 0 -> negative wind-up start and misses the end/abort
-/// reset tick. The exact fix is a sim-side `wants_ai_light` push at the
-/// two AddLight points (the FungiSpore / Hungry II precedent) once that
-/// AI arm lands — cross-file, F171 c1205 PARTIAL.
+/// audio task's. `NpcKind::Medusa` is ported (cs_id 480), but its type-480
+/// AI arm is still deferred (`npc_ai_style3.rs` header). The gate reads the
+/// PRE-tick `ai[2]` snapshot (`Npc::pre_ai_ai2`, stamped before `AI()`):
+/// C# adds the light inside the tick iff the `ai[2]` the branch read was
+/// negative — the deep arm `:57030-57068` (:57066) and the hold arm
+/// `:57070-57073` (:57073) together cover every negative value, and the
+/// wind-up start `:57020-57027` (pre-tick `ai[2] == 0`) adds none — so
+/// the post-tick reset/increment skew is gone (audit 4 c12634/c12637).
+/// When the AI arm lands it can push onto `wants_ai_light` at :57066/
+/// :57073 instead (this gate already agrees tick-for-tick).
 pub(crate) fn medusa_light(n: &Npc) -> Option<Light> {
-    if cs_type(n) != 480 || n.ai[2] >= 0.0 {
+    if cs_type(n) != 480 || !(n.pre_ai_ai2 < 0.0) {
         return None;
     }
     let (w, h) = n.size();
@@ -751,11 +757,11 @@ pub(crate) fn cast_flicker_light(
 /// sim-side in-tick now (audit 4 c12629): the town states 14/24/25 push
 /// onto `Npc::wants_ai_light` / `entity_lights` from `npc_ai_town`, and
 /// the 75/ore/314/59 slime lights push from `npc_ai_slime` — the draw
-/// side no longer reads their post-tick `ai[]`. Medusa 480's `ai[2]` gate
-/// stays here only because the type-480 AI arm is still deferred
-/// (`npc_ai_style3.rs` header; `ai[2]` stays >= 0, so the gate never
-/// fires today) — once that arm lands it must push at `NPC.cs:57066`/
-/// `:57073` and [`medusa_light`] is dropped.
+/// side no longer reads their post-tick `ai[]`. Medusa 480's [`medusa_light`]
+/// gates on the PRE-tick `ai[2]` snapshot (`Npc::pre_ai_ai2`) because the
+/// type-480 AI arm is still deferred (`npc_ai_style3.rs` header); when
+/// that arm lands it can instead push at `NPC.cs:57066`/`:57073` — the
+/// pre-tick gate is exact tick-for-tick either way.
 pub(crate) fn npc_lights_b(n: &Npc, world: &World, p: &LightParams) -> Vec<Light> {
     let mut out = Vec::new();
     out.extend(cast_lights(n));
@@ -942,21 +948,39 @@ mod tests {
         // 0.1)` inside the `ai[2] < 0` arms, with `position += netOffset`
         // (`:57032`/`:57072`). Medusa 480 is an 18x40 box: at (160, 160)
         // the centre (169, 180) is tile (10, 11); with offset (16, 0) the
-        // centre (185, 180) is tile (11, 11). `ai[2] >= 0` is the
-        // no-charge state.
+        // centre (185, 180) is tile (11, 11). The gate reads the PRE-tick
+        // `pre_ai_ai2` snapshot (the `ai[2]` the C# arm branched on).
         let mut n = Npc::new(NpcKind::Medusa, 160.0, 160.0, 1, 0.0);
         assert_eq!(cs_type(&n), 480);
+        assert!(medusa_light(&n).is_none(), "fresh ai[2] == 0 does not light");
         n.ai[2] = -5.0;
+        n.pre_ai_ai2 = -5.0;
         assert_eq!(medusa_light(&n), Some((10, 11, [0.9, 0.75, 0.1])));
         n.net_offset = glam::Vec2::new(16.0, 0.0);
         assert_eq!(medusa_light(&n), Some((11, 11, [0.9, 0.75, 0.1])));
         n.ai[2] = 0.0;
+        n.pre_ai_ai2 = 0.0;
         assert!(medusa_light(&n).is_none(), "ai[2] == 0 is not charging");
         n.ai[2] = 5.0;
+        n.pre_ai_ai2 = 5.0;
         assert!(medusa_light(&n).is_none(), "positive ai[2] is not charging");
+        // C# `:57020-57027` wind-up start: pre-tick `ai[2] == 0` writes it
+        // negative and adds NO light — the post-tick negative must not light.
+        n.ai[2] = -200.0;
+        n.pre_ai_ai2 = 0.0;
+        assert!(medusa_light(&n).is_none(), "wind-up start tick adds no light");
+        // C# `:57066`/`:57073`: the abort/end tick still lights even though
+        // the post-tick `ai[2]` is `num21`/`num22` (>= 0).
+        n.ai[2] = 300.0;
+        n.pre_ai_ai2 = -1.0;
+        assert_eq!(
+            medusa_light(&n),
+            Some((11, 11, [0.9, 0.75, 0.1])),
+            "end/abort reset tick still lights"
+        );
         // The type gate: only 480 lights.
         let mut z = Npc::new(NpcKind::Zombie, 160.0, 160.0, 1, 0.0);
-        z.ai[2] = -5.0;
+        z.pre_ai_ai2 = -5.0;
         assert!(medusa_light(&z).is_none());
     }
 

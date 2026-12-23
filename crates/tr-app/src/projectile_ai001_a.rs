@@ -869,27 +869,29 @@ mod tests {
         assert_eq!(
             p.wants_sound,
             Some((2, 42, px, py, 0.0, 1.0)),
-            "the Item42 cue queues with the latch (`:55191-55195`)"
+            "the Item42 cue queues with the latch (`:56140-56144`)"
         );
         p.wants_sound = None;
         ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.alpha, 55);
         ai001_slice_a(&mut p, &w, None, &[], &[]);
         assert_eq!(p.alpha, 0, "55 − 100 clamps at 0");
-        assert_eq!(p.ai[1], 1.0, "the `:55191` latch");
+        assert_eq!(p.ai[1], 1.0, "the `:56140` latch");
         assert_eq!(p.wants_sound, None, "one cue per life (ai[1] latched)");
         assert!(
             (p.rot + std::f32::consts::FRAC_PI_2).abs() < 1e-6,
             "atan2(0, 2) − π/2"
         );
-        assert_eq!(p.vel.y, 0.0, "flag3 = false (`:55984`)");
+        assert_eq!(p.vel.y, 0.0, "flag3 = false (`:56947`)");
     }
 
-    /// `:54150-54174` + `:57664-57669`: the scrambler fades 40/tick,
+    /// `:55090-55114` + `:58627-58635`: the scrambler fades 40/tick,
     /// runs the 3-tick frame machine (wrap 4) and faces angle + π (+ π
-    /// more when moving left). Hand arithmetic: alpha 255 → 0 after 7
+    /// more when `direction == -1`). Hand arithmetic: alpha 255 → 0 after 7
     /// ticks (255 − 280); 12 ticks → frame 0, frameCounter 0 (4 frames
-    /// × 3 ticks); (2, 0) → rot π; (−2, 0) → rot 3π (no wrap in the C#).
+    /// × 3 ticks); (2, 0) → rot π; a fresh (−2, 0) still has direction +1
+    /// (`Entity.direction` default; updated after HandleMovement,
+    /// `:17026-17036`) → rot 2π, sprite +1, then direction = −1.
     #[test]
     fn s1_d_5a_the_brain_scrambler_fades_flaps_and_faces_backwards() {
         let w = world();
@@ -899,26 +901,32 @@ mod tests {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
         assert_eq!(p.alpha, 0);
-        assert_eq!(p.ai[1], 1.0, "the `:54152` latch");
+        assert_eq!(p.ai[1], 1.0, "the `:55092` latch");
         for _ in 0..5 {
             ai001_slice_a(&mut p, &w, None, &[], &[]);
         }
-        assert_eq!(p.frame, 0, "12 ticks = 4 frames, wrapped (`:54168`)");
+        assert_eq!(p.frame, 0, "12 ticks = 4 frames, wrapped (`:55108`)");
         assert_eq!(p.frame_counter, 0);
         assert!((p.rot - std::f32::consts::PI).abs() < 1e-5, "angle + π");
         assert_eq!(p.sprite_direction, 1);
         let mut q = proj(BRAIN_SCRAMBLER, -2.0, 0.0);
         ai001_slice_a(&mut q, &w, None, &[], &[]);
         assert!(
-            (q.rot - 3.0 * std::f32::consts::PI).abs() < 1e-4,
-            "atan2(0, −2) = π, + π + π = 3π"
+            (q.rot - 2.0 * std::f32::consts::PI).abs() < 1e-4,
+            "fresh direction +1: atan2(0, −2) = π, + π = 2π"
         );
-        assert_eq!(q.sprite_direction, -1);
+        assert_eq!(q.sprite_direction, 1, "spriteDirection = direction (+1)");
+        assert_eq!(q.direction, -1, "post-move direction update (`:17026-17036`)");
+        ai001_slice_a(&mut q, &w, None, &[], &[]);
+        assert!(
+            (q.rot - 3.0 * std::f32::consts::PI).abs() < 1e-4,
+            "next tick direction == −1 adds the second π → 3π"
+        );
     }
 
-    /// `:55660-55671`: the ray gunner's fade is (byte)(speed·0.9)/tick.
+    /// `:56609-56620`: the ray gunner's fade is (byte)(speed·0.9)/tick.
     /// Hand arithmetic: (10, 0) → speed 10 → 9/tick; alpha 255 → 165
-    /// after 10 ticks. The latch (`:55254`) holds; flight is straight.
+    /// after 10 ticks. The latch (`:56203`) holds; flight is straight.
     #[test]
     fn s1_d_5a_the_ray_gunner_fades_by_nine_at_speed_ten() {
         let w = world();
@@ -929,7 +937,7 @@ mod tests {
         }
         assert_eq!(p.alpha, 165, "255 − 10 × (byte)(10 × 0.9)");
         assert_eq!(p.ai[1], 1.0);
-        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:55994`)");
+        assert_eq!(p.ai[0], 0.0, "flag3 = false (`:56957`)");
         assert_eq!(p.vel.y, 0.0);
     }
 
@@ -966,7 +974,7 @@ mod tests {
 
         // A slice-B kind (449 ≥ 449): now rides slice B's arm (landed —
         // the flag3 list rests its counter and the localAI[0] flight-time
-        // ramp runs +3/tick, `:54794-54795`).
+        // ramp runs +3/tick, `:55742-55751`).
         let mut saucer = ProjectilePool::new();
         saucer.spawn_with_data(SAUCER_LASER, 160.0, 160.0, 2.0, 0.0, 200, 0.0);
         let mut w = world();
@@ -975,37 +983,37 @@ mod tests {
         }
         assert_eq!(
             saucer.slots()[0].ai[0], 0.0,
-            "449 rides slice B's resting counter (flag3, :55997)"
+            "449 rides slice B's resting counter (flag3, :56960)"
         );
         assert_eq!(
             saucer.slots()[0].local_ai[0], 100.0,
             "slice B's +3/tick flight-time ramp saturates at the 100 cap \
-             (20 ticks x 2 sub-steps x 3 = 120 -> 100, :54794-54795; the \
+             (20 ticks x 2 sub-steps x 3 = 120 -> 100, :55751-55765; the \
              row's extraUpdates = 1)"
         );
         assert!(!handles(SAUCER_LASER), "the kind sets are disjoint");
     }
 
     /// W4-c3 — the Shadowflames bolt (299): the `SetDefaults` row
-    /// (`Projectile.cs:3893-3905`) and the `AI_001` arm
-    /// (`Projectile.cs:56631-56656`). The bolt rests its flight counter
-    /// (`flag3 = false`, `:55981`), flies straight (no gravity), and its
+    /// (`Projectile.cs:3927-3939`) and the `AI_001` arm
+    /// (`Projectile.cs:57594-57619`). The bolt rests its flight counter
+    /// (`flag3 = false`, `:56944`), flies straight (no gravity), and its
     /// `localAI[0]` counter fires the Item8 cue exactly once at 6. The
     /// on-hit Cursed debuff rides `damage_player` (the `StatusPlayer`
-    /// `:12280-12283` arm). WRITTEN, NOT RUN (code-only mode).
+    /// `:12226-12229` arm). WRITTEN, NOT RUN (code-only mode).
     #[test]
     fn w4_c3_the_shadowflames_bolt_row_and_arm() {
         // The row: 6x6, aiStyle 1, penetrate -1, extraUpdates 2,
         // tileCollide false, alpha 255.
         let d = proj_data(SHADOWFLAMES).expect("the 299 row");
-        assert_eq!((d.w, d.h), (6.0, 6.0), "Projectile.cs:3895-3896");
-        assert_eq!(d.ai_style, 1, "Projectile.cs:3897");
-        assert_eq!(d.penetrate, -1, "Projectile.cs:3900");
-        assert_eq!(d.extra_updates, 2, "Projectile.cs:3901");
-        assert!(!d.tile_collide, "Projectile.cs:3904");
-        assert_eq!(d.alpha, 255, "Projectile.cs:3899");
-        assert!(d.magic, "Projectile.cs:3902");
-        assert!(d.ignore_water, "Projectile.cs:3903");
+        assert_eq!((d.w, d.h), (6.0, 6.0), "Projectile.cs:3929-3930");
+        assert_eq!(d.ai_style, 1, "Projectile.cs:3931");
+        assert_eq!(d.penetrate, -1, "Projectile.cs:3934");
+        assert_eq!(d.extra_updates, 2, "Projectile.cs:3935");
+        assert!(!d.tile_collide, "Projectile.cs:3938");
+        assert_eq!(d.alpha, 255, "Projectile.cs:3933");
+        assert!(d.magic, "Projectile.cs:3936");
+        assert!(d.ignore_water, "Projectile.cs:3937");
         assert!(handles(SHADOWFLAMES), "the slice-A gate claims 299");
         // The arm: the counter rests, the flight is straight, the Item8 cue
         // fires once at localAI[0] == 6 (the 7th tick). The cue rides the
@@ -1024,8 +1032,8 @@ mod tests {
                 assert_eq!(p.wants_sound, Some((2, 8, px, py, 0.0, 1.0)));
             }
         }
-        assert_eq!(cues, 1, "one Item8 cue per life (:56633-56635)");
-        assert_eq!(p.ai[0], 0.0, "the flag3 counter rests (:55981)");
+        assert_eq!(cues, 1, "one Item8 cue per life (:57596-57598)");
+        assert_eq!(p.ai[0], 0.0, "the flag3 counter rests (:56944)");
         assert_eq!(p.vel.y, 0.0, "no gravity — straight flight");
         assert_eq!(p.local_ai[0], 10.0, "the counter increments every tick");
     }
@@ -1057,7 +1065,7 @@ mod tests {
         assert!(!p.friendly, "spawn_hostile clears friendly");
         assert_eq!(p.damage, 25, "the volley's num157 (:21807)");
         assert_eq!((p.w, p.h), (6.0, 6.0), "the row rides the spawn");
-        assert_eq!(p.extra_updates, 2, "Projectile.cs:3901");
+        assert_eq!(p.extra_updates, 2, "Projectile.cs:3935");
         assert_eq!(p.penetrate, -1);
         assert!(!p.tile_collide);
         // One pool step routes it through the slice-A arm (the resting
@@ -1070,7 +1078,7 @@ mod tests {
         assert_eq!(p.local_ai[0], 3.0, "3 sub-steps (extraUpdates 2) per tick");
 
     }
-    /// S1-E-21h d76 (`:56078`): the skull's first-tick Item8 queues at
+    /// S1-E-21h d76 (`:57041`): the skull's first-tick Item8 queues at
     /// base.position with the localAI[0] one-shot, once per life.
     #[test]
     fn s1_e_21h_d76_the_skull_first_tick_cue() {
@@ -1078,7 +1086,7 @@ mod tests {
         let mut p = proj(SKULL, 10.0, 0.0);
         let (x0, y0) = (p.pos.x, p.pos.y);
         ai001_slice_a(&mut p, &w, None, &[], &[]);
-        assert_eq!(p.local_ai[0], 1.0, "the one-shot (`:56077`)");
+        assert_eq!(p.local_ai[0], 1.0, "the one-shot (`:57040`)");
         assert_eq!(
             p.wants_sound,
             Some((2, 8, x0, y0, 0.0, 1.0)),

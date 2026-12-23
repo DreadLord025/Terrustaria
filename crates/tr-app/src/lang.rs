@@ -377,7 +377,7 @@ pub fn refresh_global_substitutions(app: &crate::app::App) {
     let homeless = app
         .talk_npc
         .and_then(|i| app.npcs.get(i))
-        .map(|n| n.home.is_none())
+        .map(|n| n.homeless || n.home.is_none())
         .unwrap_or(false);
     values.push(("Homeless", Substitution::Bool(homeless)));
     // `Main.cInv` (`Lang.cs:137`) — the live inventory bind.

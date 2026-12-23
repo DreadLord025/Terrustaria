@@ -998,6 +998,14 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `CaptureBehind` batch below (`:56951`).
         if capture_entities {
             if let Some(ents) = self.entities.as_ref() {
+                let (empress_ctx, party, filter) =
+                    crate::app::capture_entities::capture_npc_ctx(
+                        self.cw.world,
+                        &*self.cw.lookups,
+                        self.cw.party_is_up,
+                        self.cw.latest_filter_strength,
+                        ents.player,
+                    );
                 renderer.begin_world_batch();
                 crate::render::entities::draw_npcs(
                     renderer,
@@ -1010,9 +1018,9 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                     1.0,
                     screen,
                     crate::render::entities::NpcDrawPass::MoonMoon,
-                    None,
-                    None,
-                    self.cw.latest_filter_strength,
+                    empress_ctx,
+                    party,
+                    filter,
                     Some(&*self.cw.lookups),
                 );
                 renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, self.cw.anim_time, None);
@@ -1062,10 +1070,13 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
             renderer, &mut self.cw, TileFilter::ScreenExtras, tile_cam, tile_screen, &liquid_alpha, ws,
         );
         renderer.render_world_only(gpu, &fb, camera.to_array(), 1.0, anim_time, None);
-        if capture_entities && self.entities.is_some() {
-            crate::app::capture_entities::draw_capture_waterfalls(
-                gpu, renderer, &mut self.cw, camera, screen, &fb, &liquid_alpha,
-            );
+        if capture_entities {
+            if let Some(ents) = self.entities.as_mut() {
+                crate::app::capture_entities::draw_capture_waterfalls(
+                    gpu, renderer, &mut self.cw, ents, camera, screen, chunk_screen,
+                    &fb, &liquid_alpha,
+                );
+            }
         }
         composite_capture(gpu, renderer, &*capture_family, self.compositor, camera, screen, &fb, anim_time, SceneLayer::Tile);
         // `Main.cs:58601` — `DrawTileEntities(solidLayer: true)` right after

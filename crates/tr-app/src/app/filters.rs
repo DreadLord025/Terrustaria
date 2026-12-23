@@ -1,12 +1,12 @@
 //! The screen-filter driver — `SceneState.ApplyVisuals`'s port
-//! (`SceneState.cs:64-253`, M1 subset). Per frame it steps the filter board's
-//! fades (the `Filters.Scene.Update` half, `Main.cs:17041`), evaluates the
+//! (`SceneState.cs:68-299`, M1 subset). Per frame it steps the filter board's
+//! fades (the `Filters.Scene.Update` half, `Main.cs:17316`), evaluates the
 //! `ManageSpecialBiomeVisuals` conditions, refreshes the storm shader state
 //! and assembles the visible filters' uniforms for the post pass. The pure
 //! state machines (board, storm shaders, parameter formulas) live in
 //! `tr_core::scene`; this module owns the uniform assembly because
 //! `FilterParams` is a render type. `FilterManager.EndCapture`
-//! (`FilterManager.cs:154-200`) applies every visible filter in the
+//! (`FilterManager.cs:154-195`) applies every visible filter in the
 //! `_activeFilters` list order — the tints stack instead of competing for
 //! one winner.
 //!
@@ -30,11 +30,11 @@ use tr_core::scene::{
 };
 use tr_render::{FilterParams, FilterPass, PassId};
 
-/// `Main.WaveQuality` default (`Main.cs:66571`, the static constructor).
+/// `Main.WaveQuality` default (`Main.cs:435`, field initializer — no static ctor).
 const DEFAULT_WAVE_QUALITY: i32 = 3;
 
 /// `TR_WAVES=<0..3>`: pins `Main.WaveQuality` (clamped to its load range,
-/// `Main.cs:4439-4446`); unset/garbage is no pin.
+/// `Main.cs:4695-4703`); unset/garbage is no pin.
 fn pin_wave_quality(raw: Option<&str>) -> Option<i32> {
     raw.and_then(|v| v.trim().parse::<i32>().ok())
         .map(|q| q.clamp(0, 3))
@@ -51,7 +51,7 @@ fn pin_use_heat(raw: Option<&str>) -> Option<bool> {
     raw.map(|v| v.trim() != "0")
 }
 
-/// [`pin_use_heat`] resolved against the retail default true (`Main.cs:66573`).
+/// [`pin_use_heat`] resolved against the retail default true (`Main.cs:439`).
 fn parse_use_heat(raw: Option<&str>) -> bool {
     pin_use_heat(raw).unwrap_or(true)
 }
@@ -88,32 +88,32 @@ impl EnvPins {
 
 /// `Player.sunScorchCounter` — W4-d70 DOC-SWEEP: the vampire seed's
 /// sunlight-burn ramp is ported (`Player::update_sun_scorch`); the
-/// HeatDistortion branches that read it (`SceneState.cs:98,146`) take the
+/// HeatDistortion branches that read it (`SceneState.cs:122,187`) take the
 /// live counter through [`SceneVisualInputs::sun_scorch_counter`].
 
 /// The `Main.*` statics and per-frame values `ApplyVisuals` reads
-/// (`SceneState.cs:64-253`).
+/// (`SceneState.cs:68-299`).
 pub(crate) struct SceneVisualInputs<'a> {
     /// `Sandstorm` (the event state; `Severity` feeds the storm parameters).
     pub(crate) storm: &'a Sandstorm,
     /// `Main.windSpeedCurrent` (`SandstormShaderData.cs:12`).
     pub(crate) wind_speed_current: f32,
-    /// `Main.cloudAlpha` — the Blizzard block's `num8` (`SceneState.cs:169`).
+    /// `Main.cloudAlpha` — the Blizzard block's `num10` (`SceneState.cs:214`).
     pub(crate) cloud_alpha: f32,
-    /// `Main.remixWorld` (`SceneState.cs:170`, `BloodMoonScreenShaderData.cs:16`):
+    /// `Main.remixWorld` (`SceneState.cs:215`, `BloodMoonScreenShaderData.cs:16`):
     /// the remix cloudAlpha=0.4 override and the blood-moon depth formula.
     pub(crate) remix: bool,
     /// `Main.shimmerAlpha` (`BloodMoonScreenShaderData.cs:20-23`): the blood-moon
     /// opacity is multiplied by `1 - shimmerAlpha`.
     pub(crate) shimmer_alpha: f32,
-    /// `SceneState._deerclopsBlizzardSmoothedEffect` (`SceneState.cs:174`): the
+    /// `SceneState._deerclopsBlizzardSmoothedEffect` (`SceneState.cs:220`): the
     /// Deerclops-near blizzard fade.
     pub(crate) deerclops_smoothed: f32,
     /// Frame elapsed — the board's 1/s fades and the storm texture scroll.
     pub(crate) dt: f32,
     /// The `SceneState.skipTransitions` value captured before
     /// `SceneState::update` (vanilla reads it inside `Update` before the
-    /// `:62` flip) — the first-frame snap.
+    /// `:65` flip) — the first-frame snap.
     pub(crate) skip_transitions: bool,
     /// `Main.screenPosition.Y + Main.screenHeight / 2` — the view centre the
     /// BloodMoon depth probe reads (`BloodMoonScreenShaderData.cs:15`), in
@@ -128,10 +128,10 @@ pub(crate) struct SceneVisualInputs<'a> {
     pub(crate) rock_layer: f64,
     pub(crate) max_tiles_x: i32,
     pub(crate) max_tiles_y: i32,
-    /// `Main.maxRaining` — the WaterDistortion rain term (`SceneState.cs:129`).
+    /// `Main.maxRaining` — the WaterDistortion rain term (`SceneState.cs:163`).
     pub(crate) max_raining: f32,
     /// `Main.tileColor` — the frame's tile tint; only the Noir formula reads
-    /// its brightness (`SceneState.cs:117`).
+    /// its brightness (`SceneState.cs:143`).
     pub(crate) tile_color: [f32; 3],
     /// `Main.bgStyle` / `Main.bgDelay` — `Sandstorm.ShowSandstormVisuals`'s
     /// desert-variant gate (`Sandstorm.cs:131-138`).
@@ -143,8 +143,8 @@ pub(crate) struct SceneVisualInputs<'a> {
     /// (`MoonLordScreenShaderData.cs:30-68`): the core (398) and deathray eyes
     /// (400). Filled by `update_scene` from the live NPC list (W4-d70).
     pub(crate) moon_lord_npcs: &'a [tr_core::scene::MoonLordShaderNpc],
-    /// `Player.sunScorchCounter` (`Player.cs:2356`) — the HeatDistortion
-    /// branches' third term (`SceneState.cs:98,146`). W4-d70 DOC-SWEEP.
+    /// `Player.sunScorchCounter` (`Player.cs:2340`) — the HeatDistortion
+    /// branches' third term (`SceneState.cs:122,187`). W4-d70 DOC-SWEEP.
     pub(crate) sun_scorch_counter: i32,
     /// `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): the window is
     /// selected and the game is not paused. `FocusHelper.UpdateVisualEffects`
@@ -155,7 +155,7 @@ pub(crate) struct SceneVisualInputs<'a> {
     pub(crate) update_visual_effects: bool,
 }
 
-/// `SceneMetrics.NPCEventZoneRadius` (`SceneMetrics.cs:942`): the radius the
+/// `SceneMetrics.NPCEventZoneRadius` (`SceneMetrics.cs:130`): the radius the
 /// four `CloseEnoughTo*Tower` probes use (`SceneMetrics.cs:276-282`).
 const NPCEVENT_ZONE_RADIUS: f64 = 4000.0;
 
@@ -257,11 +257,11 @@ fn insert_active(list: &mut Vec<ActiveEntry>, entry: ActiveEntry) {
 }
 
 /// `SceneState.ManageSpecialBiomeVisuals`'s `Filters.Scene` row half
-/// (`SceneState.cs:374-389`) plus the `skipTransitions` tail (`:401-411`) for
+/// (`SceneState.cs:370-389`) plus the `skipTransitions` tail (`:401-411`) for
 /// one per-row filter: flip `Active` on an edge, insert per [`insert_active`]
 /// on activation, snap the fade when `skip_transitions`, and refresh the
 /// row's `UseTargetPosition` anchor on every active frame
-/// (`SceneState.cs:108,387`).
+/// (`SceneState.cs:105-108,387`).
 fn manage_row(
     list: &mut Vec<ActiveEntry>,
     entry: ActiveEntry,
@@ -307,16 +307,16 @@ pub(crate) struct FilterDriver {
     /// `BlizzardShaderData` state (smoothed wind + scroll).
     blizzard_fx: tr_core::scene::StormShader,
     /// `Main.UseStormEffects`: the graphics toggle the Sandstorm/Blizzard
-    /// gates read (`SceneState.cs:96-97`). Retail default is **true** — the
-    /// static constructor overrides the `:429` field initializer
-    /// (`Main.cs:66572`). Fed from `Settings` each frame by
+    /// gates read (`SceneState.cs:117,120-121`). Retail default is **true** —
+    /// the field initializer (`Main.cs:437`; there is no static constructor).
+    /// Fed from `Settings` each frame by
     /// [`FilterDriver::sync_settings`]; `TR_STORM` pins it.
     pub(crate) use_storm_effects: bool,
-    /// `Main.WaveQuality` (default 3, `Main.cs:66571`): `> 0` activates
-    /// WaterDistortion (`SceneState.cs:105`). Fed from `Settings`;
+    /// `Main.WaveQuality` (default 3, `Main.cs:435`): `> 0` activates
+    /// WaterDistortion (`SceneState.cs:129`). Fed from `Settings`;
     /// `TR_WAVES=<0..3>` pins it.
     pub(crate) wave_quality: i32,
-    /// `Main.UseHeatDistortion` (default true, `Main.cs:66573`). Fed from
+    /// `Main.UseHeatDistortion` (default true, `Main.cs:439`). Fed from
     /// `Settings`; `TR_HEAT=0|1` pins it.
     pub(crate) use_heat_distortion: bool,
     /// The `TR_*` overrides, re-applied over every settings sync.
@@ -324,12 +324,12 @@ pub(crate) struct FilterDriver {
     /// `WaterShaderData` state: the progress clock + last `UseIntensity`.
     water_fx: WaterShader,
     /// `Filters.Scene["HeatDistortion"].GetShader().Intensity` — the
-    /// initializer's `UseIntensity(4f)` (`ScreenEffectInitializer.cs:41`)
+    /// initializer's `UseIntensity(4f)` (`ScreenEffectInitializer.cs:40`)
     /// until `ApplyVisuals` sets it, then it persists while inactive.
     heat_intensity: f32,
     /// The last visible tint filter's uniform this frame (`None` = no tint
     /// runs). Vanilla stacks every visible filter (`FilterManager.EndCapture`,
-    /// `FilterManager.cs:154-200`); [`FilterDriver::tint`] carries the full
+    /// `FilterManager.cs:154-195`); [`FilterDriver::tint`] carries the full
     /// chain and this stays the last applied one.
     pub(crate) output: Option<FilterParams>,
     /// The `Filters.Scene` list in C# `_activeFilters` order
@@ -363,21 +363,25 @@ pub(crate) struct FilterDriver {
     /// (the keyboard's text lerp, `UIVirtualKeyboard.cs:875-878`).
     pub(crate) tile_color: [f32; 3],
     /// `Filters.Scene["MoonLordShake"].GetShader().Intensity` — the
-    /// `UseIntensity` the ritual tick feeds (`Main.cs:64980`, S1-G-6); it
+    /// `UseIntensity` the ritual tick feeds (`Main.cs:66818`, S1-G-6); it
     /// persists while the filter is inactive, like the C# shader state.
     pub(crate) moon_lord_shake_intensity: Option<f32>,
-    /// The activation gate: `NPC.MoonLordCountdown > 0` (`Main.cs:64976`).
+    /// The activation gate: `NPC.MoonLordCountdown > 0` (`Main.cs:66810`).
     pub(crate) moon_lord_shake_wanted: bool,
     /// MoonLordShake's uniform while its filter is visible.
     pub(crate) moon_lord_shake: Option<FilterParams>,
     /// `Overlays.Scene["Sandstorm"]`'s uniform while its overlay is visible:
     /// the storm's background side renders inside the scene
-    /// (`SceneState.cs:140`), never in the `EndCapture` pick
+    /// (`SceneState.cs:181`), never in the `EndCapture` pick
     /// (`FilterManager.cs:154-180`).
     pub(crate) sandstorm_overlay: Option<FilterParams>,
     /// `Overlays.Scene["Blizzard"]`'s uniform while its overlay is visible
-    /// (`SceneState.cs:169-178`).
+    /// (`SceneState.cs:227`).
     pub(crate) blizzard_overlay: Option<FilterParams>,
+    /// `OverlayManager._activeOverlays[High]` (`OverlayManager.cs:12,47`):
+    /// the storm overlays in activation order (`OnActivate` `AddLast`), the
+    /// order `OverlayManager.Draw` (`:90-112`) draws them in (c1049).
+    overlay_order: Vec<FilterId>,
     /// The last storm `(UseIntensity, UseOpacity, overlay UseOpacity)` the
     /// sandstorm writes produced while `Filters.Scene["Sandstorm"].IsActive()`
     /// held (`SceneState.cs:177-182`): those writes sit inside the `IsActive`
@@ -391,6 +395,18 @@ pub(crate) struct FilterDriver {
     /// the values frozen while only the 1 s board fade drains
     /// (`FilterManager.cs:109-116`; c0092).
     blizzard_freeze: Option<(f32, f32, f32)>,
+    /// The last active-frame Graveyard shader triple
+    /// `(UseProgress, UseTargetPosition, UseIntensity)` (`SceneState.cs:132-139`):
+    /// those writes sit inside `if (Filters.Scene["Graveyard"].IsActive())`,
+    /// so after the deactivate edge the shader keeps its last values while
+    /// only the 1 s board fade drains (`Filter.cs:44-47`,
+    /// `FilterManager.cs:109-116`; c1085-c1089).
+    graveyard_freeze: Option<(f32, [f32; 2], f32)>,
+    /// The last active-frame Noir shader triple
+    /// `(UseTargetPosition, UseIntensity, UseImageOffset)`
+    /// (`SceneState.cs:140-156`): active-gated like Graveyard, frozen through
+    /// the fade-out.
+    noir_freeze: Option<([f32; 2], f32, [f32; 2])>,
     /// The last visible celestial-pillar row uniform this frame (the topmost
     /// in `active_order`); the passes come from [`FilterDriver::chain`].
     pub(crate) tower: Option<FilterParams>,
@@ -400,23 +416,24 @@ pub(crate) struct FilterDriver {
     /// The last visible `MoonLord`/`MonolithMoonLord` row uniform this frame
     /// (the topmost in `active_order`; `SceneState.cs:109,115`).
     pub(crate) moon_lord: Option<FilterParams>,
-    /// W4-c40: the `SceneState.cs:97` condition
+    /// W4-c40: the `SceneState.cs:121` condition
     /// (`Main.UseStormEffects && Sandstorm.ShowSandstormVisuals()`) — the
     /// SAME boolean the Sandstorm filter manage reads; the SkyManager half
-    /// of `ManageSpecialBiomeVisuals` (`:313-321`) flips
+    /// of `ManageSpecialBiomeVisuals` (`SceneState.cs:359-369`) flips
     /// `App::sandstorm_sky` on its edge in `update_scene`.
     pub(crate) sandstorm_visuals_on: bool,
     /// `MoonLordScreenShaderData.LatestFilterStrength`
-    /// (`MoonLordScreenShaderData.cs:10`, static ctor `:98-101` starts at 1):
-    /// the value `Main.GetMoonLordColoring` (`Main.cs:26325`) lerps the Moon
-    /// Lord's parts toward `(183, 255, 255)` with. Refreshed by the shake's
-    /// `Apply` each frame it runs (W4-d70).
+    /// (`MoonLordScreenShaderData.cs:10`, field initializer = 1f — the file
+    /// has no static constructor): the value `Main.GetMoonLordColoring`
+    /// (`Main.cs:26919-26928`) lerps the Moon Lord's parts toward
+    /// `(183, 255, 255)` with. Refreshed by the shake's `Apply` each frame
+    /// it runs (W4-d70).
     pub(crate) latest_filter_strength: f32,
 }
 
 impl FilterDriver {
     /// A fresh driver: the gates start at the `Settings` defaults (the
-    /// `Main.cs:66571-66573` values) under the process's `TR_*` pins.
+    /// `Main.cs:435,437,439` values) under the process's `TR_*` pins.
     pub(crate) fn new() -> Self {
         Self::with_pins(EnvPins::from_env())
     }
@@ -449,13 +466,16 @@ impl FilterDriver {
             moon_lord_shake: None,
             sandstorm_overlay: None,
             blizzard_overlay: None,
+            overlay_order: Vec::new(),
             sandstorm_freeze: None,
             blizzard_freeze: None,
+            graveyard_freeze: None,
+            noir_freeze: None,
             tower: None,
             minitower: None,
             moon_lord: None,
             sandstorm_visuals_on: false,
-            // `MoonLordScreenShaderData.cs:98-101`: the static ctor starts
+            // `MoonLordScreenShaderData.cs:10`: the field initializer starts
             // `LatestFilterStrength` at 1.
             latest_filter_strength: 1.0,
             water: None,
@@ -493,6 +513,22 @@ impl FilterDriver {
             }
         }
         self.board.manage(id, in_zone, skip_transitions);
+    }
+
+    /// `Overlays.Scene` half of `ManageSpecialBiomeVisuals`
+    /// (`SceneState.cs:390-400`) plus `OverlayManager.OnActivate`'s
+    /// `AddLast` (`OverlayManager.cs:24-49`): records the per-priority
+    /// activation order `OverlayManager.Draw` walks (`:90-112`), removing an
+    /// overlay once its FadeOut reaches Inactive (`:74-82`; c1049).
+    fn manage_overlay(&mut self, id: FilterId, in_zone: bool, skip_transitions: bool) {
+        let was_active = self.board.is_active(id);
+        self.board.manage(id, in_zone, skip_transitions);
+        if !self.board.is_active(id) {
+            self.overlay_order.retain(|&x| x != id);
+        } else if !was_active {
+            self.overlay_order.retain(|&x| x != id);
+            self.overlay_order.push(id);
+        }
     }
 
     /// The per-row half of `FilterManager.Update` (`FilterManager.cs:90-127`):
@@ -826,9 +862,9 @@ impl FilterDriver {
         // The `ManageSpecialBiomeVisuals` subset, in the source's call order
         // (the activation order is the same-priority tie-break). Aurora (`:95`)
         // and Sepia/CRT/Test2 (`:101,103-104`) have no activation reader. Noir
-        // (`:102`) has a scanned `noir_monolith` metric but no board manage
-        // call either — its pass + parameter block are ported, the activation
-        // reader is the gap (W4-d70 DOC-SWEEP census, research/111).
+        // (`:102`) activates off the scanned `noir_monolith` metric below
+        // (the `|| perspectivePlayer.noirShader` term is unported, like the
+        // other player monolith-shader flags).
         let (heat_underworld, heat_desert) = heat_zone_flags(
             metrics.tile_center.1,
             inputs.max_tiles_y,
@@ -1059,6 +1095,32 @@ impl FilterDriver {
         let weather = state.outside_weather_effect_intensity;
         if self.board.is_active(FilterId::Sandstorm) {
             self.sandstorm_freeze = Some(self.sandstorm_shader_values(weather, inputs));
+        }
+        // `SceneState.cs:132-139` / `:140-156`: the Graveyard and Noir shader
+        // writes sit inside `if (Filters.Scene["<name>"].IsActive())`. After
+        // the deactivate edge vanilla stops writing and the shader keeps the
+        // last active-frame values while only the 1 s board fade drains
+        // (`FilterManager.cs:109-116`, `Filter.cs:44-47`; c1085-c1089).
+        // Cache the active-frame triples; `build_params` replays them while
+        // the filter is merely fading.
+        if self.board.is_active(FilterId::Graveyard) {
+            self.graveyard_freeze = Some((
+                graveyard_progress(state.graveyard_visual_intensity),
+                [metrics.center[0], metrics.center[1]],
+                1.2,
+            ));
+        }
+        if self.board.is_active(FilterId::Noir) {
+            self.noir_freeze = Some((
+                [metrics.center[0], metrics.center[1]],
+                noir_intensity(
+                    inputs.tile_color,
+                    inputs.world_surface as i32,
+                    metrics.tile_center.1,
+                    inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:2790
+                ),
+                noir_image_offset(inputs.global_time),
+            ));
         }
         // `FilterManager.EndCapture` (`FilterManager.cs:154-200`) applies EVERY
         // visible filter in `_activeFilters` order — the tint filters stack
@@ -1399,26 +1461,47 @@ impl FilterDriver {
                 self.latest_filter_strength = strength;
             }
             FilterId::Graveyard => {
-                // `SceneState.cs:107-114` (`:113`'s UseIntensity(1.2) is a
-                // constant; `:109`'s progress ramps with the intensity).
+                // `SceneState.cs:132-139`: the writes sit inside
+                // `if (Filters.Scene["Graveyard"].IsActive())`; the last
+                // active-frame `(progress, target_pos, intensity)` persist
+                // through the fade-out (`Filter.cs:44-47`,
+                // `FilterManager.cs:109-116`; c1085-c1089).
                 params.pass_index = tr_render::PassId::GRAVEYARD.0;
-                params.target_pos = [metrics.center[0], metrics.center[1]];
-                params.progress = graveyard_progress(state.graveyard_visual_intensity);
-                params.intensity = 1.2;
+                let frozen = self.graveyard_freeze;
+                let (progress, target, intensity) = match frozen {
+                    Some(triple) => triple,
+                    None => (
+                        graveyard_progress(state.graveyard_visual_intensity),
+                        [metrics.center[0], metrics.center[1]],
+                        1.2,
+                    ),
+                };
+                params.target_pos = target;
+                params.progress = progress;
+                params.intensity = intensity;
             }
             FilterId::Noir => {
-                // `SceneState.cs:115-125`. Unreachable in M1 (no monolith) —
-                // kept complete so the pass stays faithful once the reader
-                // lands.
+                // `SceneState.cs:140-156`: active-gated writes; the last
+                // active-frame `(target_pos, intensity, image_offset)` persist
+                // through the fade-out like Graveyard.
                 params.pass_index = tr_render::PassId::NOIR.0;
-                params.target_pos = [metrics.center[0], metrics.center[1]];
-                params.intensity = noir_intensity(
-                    inputs.tile_color,
-                    inputs.world_surface as i32,
-                    metrics.tile_center.1,
-                    inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:2790
-                );
-                params.image_offset = noir_image_offset(inputs.global_time);
+                let frozen = self.noir_freeze;
+                let (target, intensity, image_offset) = match frozen {
+                    Some(triple) => triple,
+                    None => (
+                        [metrics.center[0], metrics.center[1]],
+                        noir_intensity(
+                            inputs.tile_color,
+                            inputs.world_surface as i32,
+                            metrics.tile_center.1,
+                            inputs.max_tiles_y - 200, // `Main.UnderworldLayer`, Main.cs:2790
+                        ),
+                        noir_image_offset(inputs.global_time),
+                    ),
+                };
+                params.target_pos = target;
+                params.intensity = intensity;
+                params.image_offset = image_offset;
             }
             FilterId::BloodMoon => {
                 // `ScreenEffectInitializer.cs:27`'s UseColor(2, -0.8, -0.6) +
@@ -2000,8 +2083,11 @@ mod tests {
         let mut inputs = inputs_with(&storm); // tile y 25: full 0.75 opacity
         let mut driver = graveyard_driver(&metrics, &mut state, &mut inputs);
         state.blood_moon = true;
-        // The activation frame fades from 0 (`FilterManager.Update` runs
-        // before the manage call), so the moon is visible from the next frame.
+        // A: activation frame pushes `_globalOpacity` 0 (`Filter.Activate`,
+        // `Filter.cs:37-42`). A+1: `Filter.Update` latches the pre-step
+        // Opacity 0 before ramping it to dt (`FilterManager.cs:105,111`), so
+        // the moon is still invisible. A+2: it latches dt and draws.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         driver.apply_visuals(&metrics, &mut state, &inputs);
         let p = driver
             .apply_visuals(&metrics, &mut state, &inputs)
@@ -2054,8 +2140,14 @@ mod tests {
         // Both activate on the first (skip) frame — the world-load frame
         // vanilla snaps via `skipTransitions` (`SceneState.cs:401-411`).
         inputs.skip_transitions = true;
-        driver.apply_visuals(&metrics, &mut state, &inputs);
+        // Activation/skip frame: `Filter.Activate` pushes `_globalOpacity` 0
+        // (`Filter.cs:37-42`) before the skip tail snaps `Opacity = 1`.
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
         inputs.skip_transitions = false;
+        // Next frame: `Filter.Update` latches the snapped Opacity 1.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         // Activation order is the `SceneState.cs` call order: Sandstorm (`:121`)
         // before Graveyard (`:124`). Graveyard (Medium) inserts after the first
         // node with priority >= Medium (Sandstorm, High), so the list is
@@ -2091,7 +2183,17 @@ mod tests {
         );
         assert_eq!(chain[1].pass, tr_render::PassId::GRAVEYARD);
         assert!((chain[1].params.opacity - 1.0).abs() < 1e-6);
-        // Next frame the storm's fade drains (`FilterManager.Update` `:111-116`).
+        // First frame after deactivation: `Filter.Update` latches the pre-step
+        // Opacity 1 and only then ramps it down (`FilterManager.cs:105,115`),
+        // so the storm still renders at full strength.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let chain = driver.chain(false);
+        assert_eq!(chain.len(), 2);
+        assert!(
+            (chain[0].params.opacity - 1.0).abs() < 1e-6,
+            "lagged global opacity: still full one frame after deactivation"
+        );
+        // The following frame latches the drained pre-step opacity.
         driver.apply_visuals(&metrics, &mut state, &inputs);
         let chain = driver.chain(false);
         assert_eq!(chain.len(), 2);
@@ -2114,7 +2216,7 @@ mod tests {
 
     #[test]
     fn test_DW_4_3_driver_water_params_follow_apply_visuals() {
-        // `SceneState.cs:126-133` + `WaterShaderData.cs:117-134,361-376`.
+        // `SceneState.cs:129,157-174` + `WaterShaderData.cs:112-129,362-377`.
         let mut metrics = SceneMetrics::new();
         metrics.tile_center = (500, 100);
         let mut state = SceneState::new();
@@ -2309,6 +2411,10 @@ mod tests {
         let mut driver = FilterDriver::new();
         driver.wave_quality = 3;
         driver.apply_visuals(&metrics, &mut state, &inputs);
+        // The skip frame only writes `Filter.Opacity` (`SceneState.cs:401-411`);
+        // the next `Filter.Update` pushes it into `_globalOpacity` (`Filter.cs:20-24`).
+        inputs.skip_transitions = false;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let order: Vec<u32> = driver.chain(true).iter().map(|p| p.pass.0).collect();
         assert_eq!(
             order,
@@ -2332,6 +2438,8 @@ mod tests {
         driver.use_storm_effects = true;
         driver.wave_quality = 3;
         driver.apply_visuals(&metrics, &mut state, &inputs);
+        inputs.skip_transitions = false;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let order: Vec<u32> = driver.chain(true).iter().map(|p| p.pass.0).collect();
         assert_eq!(*order.last().unwrap(), 9, "water is last");
         assert!(order.contains(&PassId::SANDSTORM_FOREGROUND.0));
@@ -2347,7 +2455,8 @@ mod tests {
 
     #[test]
     fn test_settings_defaults_feed_the_driver_gates() {
-        // `Main.cs:66571-66573`: storm effects on, heat on, WaveQuality 3.
+        // `Main.cs:435-439`: storm effects on, heat on, WaveQuality 3 (load
+        // clamp 0..=3 at `Main.cs:4696-4703`).
         let driver = FilterDriver::with_pins(EnvPins::default());
         assert!(driver.use_storm_effects, "UseStormEffects = true");
         assert!(driver.use_heat_distortion, "UseHeatDistortion = true");
@@ -2385,6 +2494,13 @@ mod tests {
         settings.use_storm_effects = true;
         driver.sync_settings(&settings);
         assert!(driver.use_storm_effects, "toggling back re-enables");
+        // Activation frame latches `_globalOpacity` 0 (`Filter.cs:37-42`); the
+        // next `Filter.Update` pushes the snapped Opacity (`Filter.cs:20-24`).
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none()
+        );
         assert!(
             driver
                 .apply_visuals(&metrics, &mut state, &inputs)
@@ -2424,18 +2540,40 @@ mod tests {
 
     #[test]
     fn driver_without_conditions_is_identity() {
-        // No forces, no zones, no graveyard: nothing activates and the post
-        // branch falls back to the passthrough (DW-2.1's identity holds).
+        // No forces, no zones, no graveyard: no TINT filter activates and the
+        // post branch falls back to the passthrough (DW-2.1's identity holds).
+        // `WaterDistortion` is the one exception: `Main.WaveQuality` defaults
+        // to 3 (`Main.cs:435`) so `SceneState.cs:129` activates it every
+        // frame, but it is a distortion pass, never the tint slot, and its
+        // activation frame latches `_globalOpacity` 0 (`Filter.cs:37-42`).
         let metrics = SceneMetrics::new();
         let mut state = SceneState::new();
         let storm = Sandstorm::new();
-        let inputs = inputs_with(&storm);
+        let mut inputs = inputs_with(&storm);
+        inputs.skip_transitions = true;
         let mut driver = FilterDriver::new();
         assert!(
             driver
                 .apply_visuals(&metrics, &mut state, &inputs)
                 .is_none()
         );
+        assert!(driver.output.is_none());
+        assert!(
+            driver.board.is_active(FilterId::WaterDistortion),
+            "WaveQuality 3 activates WaterDistortion from frame 1"
+        );
+        assert!(
+            driver.water.is_none(),
+            "activation frame renders no pass (global opacity 0)"
+        );
+        // Next frame `Filter.Update` pushes the snapped opacity: the water
+        // pass exists, still never a tint.
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none()
+        );
+        assert!(driver.water_wanted(), "water pass visible on the next frame");
         assert!(driver.output.is_none());
     }
 
@@ -2462,6 +2600,14 @@ mod tests {
         state.blood_moon = true;
         state.outside_weather_effect_intensity = 1.0;
         let mut driver = FilterDriver::new();
+        // The skip frame only snaps `Filter.Opacity` (`SceneState.cs:401-411`);
+        // `_globalOpacity` latches on the next `Filter.Update` (`Filter.cs:20-24`).
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "activation frame latches global opacity 0"
+        );
         let params = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("tint chain");
@@ -2495,6 +2641,12 @@ mod tests {
         state.outside_weather_effect_intensity = 1.0;
         let mut driver = FilterDriver::new();
         driver.use_storm_effects = true;
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "activation frame latches global opacity 0"
+        );
         let params = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("tint chain");
@@ -2527,9 +2679,24 @@ mod tests {
         let mut driver = FilterDriver::new();
         driver.use_heat_distortion = false;
         driver.wave_quality = 0;
+        // Skip frame: `Filter.Activate` latches `_globalOpacity` 0
+        // (`Filter.cs:37-42`) before the `skipTransitions` tail writes
+        // `Filter.Opacity = 1` (`SceneState.cs:401-411`).
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "pillar row never claims the tint slot"
+        );
+        assert!(driver.tower.is_none(), "pillar row invisible on the skip frame");
+        assert_eq!(
+            driver.tower_rows[0].opacity, 1.0,
+            "skip frame snaps the fade"
+        );
+        inputs.skip_transitions = false;
+        // Next frame `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`).
         driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!(driver.tower.is_some(), "pillar row visible after snap");
-        inputs.skip_transitions = false;
 
         // The pillar leaves range: the deactivation frame still renders the
         // row at full strength with the stored anchor.
@@ -2541,6 +2708,12 @@ mod tests {
         assert_eq!(tower.target_pos, [1600.0, 290.0], "stored anchor persists");
 
         // The fade drains 1/s: visible while opacity > 0, gone once drained.
+        // `Filter.Update` pushes the PRE-step Opacity (`Filter.cs:20-24`,
+        // `FilterManager.cs:105`), so this frame still renders the 1.0 pushed
+        // before the first drain step and the next one shows 1 tick of drain.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        let held = driver.tower.expect("fading row still renders");
+        assert!((held.opacity - 0.5).abs() < 1e-6, "pre-step Opacity 1.0");
         driver.apply_visuals(&metrics, &mut state, &inputs);
         let fading = driver.tower.expect("fading row still renders");
         let drained = fading.opacity;
@@ -2580,12 +2753,18 @@ mod tests {
         driver.use_heat_distortion = false;
         driver.wave_quality = 0;
         driver.apply_visuals(&metrics, &mut state, &inputs);
-        assert_eq!(driver.minitower.expect("stardust row").color, [0.0, 0.5, 1.0, 0.0]);
+        assert!(driver.minitower.is_none(), "monolith row invisible on the skip frame");
         inputs.skip_transitions = false;
+        driver.apply_visuals(&metrics, &mut state, &inputs);
+        assert_eq!(driver.minitower.expect("stardust row").color, [0.0, 0.5, 1.0, 0.0]);
 
         metrics.active_monolith_type = 3; // Solar
         driver.apply_visuals(&metrics, &mut state, &inputs); // deactivation/activation frame
         driver.apply_visuals(&metrics, &mut state, &inputs); // fade tick
+        // `Filter.Update` pushes the PRE-step Opacity (`FilterManager.cs:105`):
+        // the first fade tick still renders the Stardust 1.0 and the Solar row
+        // latched 0 on Activate, so the cross-fade shows one frame later.
+        driver.apply_visuals(&metrics, &mut state, &inputs); // pre-step lag frame
         let passes: Vec<(u32, [f32; 4], f32)> = driver
             .chain(false)
             .iter()
@@ -2654,6 +2833,10 @@ mod tests {
                 .is_none(),
             "pillar rows never claim the tint slot"
         );
+        // Skip frame latches `_globalOpacity` 0 (`Filter.cs:37-42`); the next
+        // `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`).
+        assert!(driver.tower.is_none(), "pillar rows invisible on the skip frame");
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let tower_passes: Vec<([f32; 4], f32, [f32; 2])> = driver
             .chain(false)
             .iter()
@@ -2714,11 +2897,17 @@ mod tests {
         driver.use_heat_distortion = false;
         driver.wave_quality = 0;
         driver.apply_visuals(&metrics, &mut state, &inputs);
+        // Skip frame latches `_globalOpacity` 0 (`Filter.cs:37-42`); the next
+        // `Filter.Update` pushes the snapped Sandstorm/Graveyard opacities.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         inputs.skip_transitions = false;
 
         metrics.active_monolith_type = 4; // MonolithMoonLord
         // Activation frame: Opacity starts at 0 (`FilterManager.cs:60`, Update
-        // already ran); the next frame ramps it to 1/60.
+        // already ran) and `Filter.Activate` latches `_globalOpacity` 0
+        // (`Filter.cs:37-42`); the next frame still pushes that 0 and the one
+        // after pushes the first 1/60 ramp step.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         driver.apply_visuals(&metrics, &mut state, &inputs);
         driver.apply_visuals(&metrics, &mut state, &inputs);
 
@@ -2769,6 +2958,14 @@ mod tests {
         driver.use_heat_distortion = false;
         driver.wave_quality = 0;
 
+        // Skip frame latches `_globalOpacity` 0 (`Filter.cs:37-42`); the next
+        // `Filter.Update` pushes the snapped Opacity (`Filter.cs:20-24`).
+        assert!(
+            driver
+                .apply_visuals(&metrics, &mut state, &inputs)
+                .is_none(),
+            "activation frame is invisible"
+        );
         let params = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("blizzard active");
@@ -2803,6 +3000,14 @@ mod tests {
         );
 
         // A later fade frame keeps the frozen values; only the board fade drains.
+        // `Filter.Update` pushes the PRE-step Opacity (`FilterManager.cs:105`),
+        // so this frame still renders the 1.0 pushed before the first drain
+        // step and the one after shows 1 tick of drain.
+        let held = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("still fading");
+        assert!((held.intensity - want_intensity).abs() < 1e-6);
+        assert!((held.opacity - want_fg).abs() < 1e-6, "pre-step Opacity 1.0");
         let draining = driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .expect("still fading");
@@ -2843,6 +3048,10 @@ mod tests {
                 .is_none(),
             "MoonLord never claims the tint slot"
         );
+        // Skip frame latches `_globalOpacity` 0 (`Filter.cs:37-42`); the next
+        // `Filter.Update` pushes the snapped 1 (`Filter.cs:20-24`).
+        assert!(driver.moon_lord.is_none(), "boss row invisible on the skip frame");
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         let active = driver.moon_lord.expect("boss row visible");
         assert_eq!(active.pass_index, PassId::MOON_LORD.0);
         assert_eq!(active.target_pos, [6000.0, 0.0], "tracks the NPC anchor");
@@ -2878,6 +3087,14 @@ mod tests {
         );
 
         // The next fade frame still uses the boss branch, not the centre.
+        // `Filter.Update` pushes the PRE-step Opacity (`FilterManager.cs:105`):
+        // this frame still renders the 1.0 pushed before the first drain step.
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        let held = driver.moon_lord.expect("still fading");
+        assert_eq!(held.target_pos, [0.0, 0.0]);
+        assert!((held.opacity - 1.0).abs() < 1e-6, "pre-step Opacity 1.0");
         assert!(driver
             .apply_visuals(&metrics, &mut state, &inputs)
             .is_none());
@@ -2932,6 +3149,9 @@ mod tests {
         driver.apply_visuals(&metrics, &mut state, &inputs);
         metrics.active_monolith_type = 4;
         driver.apply_visuals(&metrics, &mut state, &inputs);
+        // Activation frame latches `_globalOpacity` 0 (`Filter.cs:37-42`); the
+        // next frame pushes the snapped 1 so the monolith row is visible.
+        driver.apply_visuals(&metrics, &mut state, &inputs);
         assert!(
             (driver.latest_filter_strength - 1.0).abs() < 1e-6,
             "monolith row after the shake wins, got {}",
@@ -2980,5 +3200,47 @@ mod tests {
             params.screen_resolution[0]
         );
         assert!((params.screen_resolution[1] - 720.0 / snapped).abs() < 1e-3);
+    }
+
+    /// c1085-c1089: the Graveyard shader writes sit inside
+    /// `if (Filters.Scene["Graveyard"].IsActive())` (`SceneState.cs:132-139`);
+    /// after the deactivate edge the last active-frame `(progress, target_pos,
+    /// intensity)` persist through the opacity fade (`Filter.cs:44-47`,
+    /// `FilterManager.cs:109-116`).
+    #[test]
+    fn graveyard_fade_out_replays_last_active_shader_values() {
+        let mut metrics = SceneMetrics::new();
+        metrics.center = [1600.0, 400.0];
+        let mut state = SceneState::new();
+        let storm = Sandstorm::new();
+        let mut inputs = inputs_with(&storm);
+        let mut driver = FilterDriver::new();
+        driver.use_heat_distortion = false;
+        driver.wave_quality = 0;
+        state.graveyard_visual_intensity = 1.0;
+        inputs.skip_transitions = true;
+        // Activation/skip frame: `_globalOpacity` latched 0, nothing drawn yet.
+        assert!(driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .is_none());
+        inputs.skip_transitions = false;
+        let active = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("graveyard visible after the latched fade");
+        assert!((active.progress - 0.75).abs() < 1e-6, "Lerp(0, 0.75, 1.0)");
+        assert_eq!(active.target_pos, [1600.0, 400.0], "UseTargetPosition(Center)");
+        assert_eq!(active.intensity, 1.2, "UseIntensity(1.2)");
+
+        // The intensity reaches 0 (`SceneState.cs:124`) and the camera moves:
+        // the filter deactivates, and the fade replays the frozen triple.
+        state.graveyard_visual_intensity = 0.0;
+        metrics.center = [2400.0, 900.0];
+        let fading = driver
+            .apply_visuals(&metrics, &mut state, &inputs)
+            .expect("visible on the frame it deactivates");
+        assert!(!driver.board.is_active(FilterId::Graveyard));
+        assert!((fading.progress - 0.75).abs() < 1e-6, "frozen progress");
+        assert_eq!(fading.target_pos, [1600.0, 400.0], "frozen target");
+        assert_eq!(fading.intensity, 1.2, "frozen intensity");
     }
 }

@@ -10714,7 +10714,7 @@ mod tests {
 
     /// W4-f23: the display-name → `GenPassNameID` mapping the loading
     /// screen's icon lookup needs (`Step::vanilla`,
-    /// `GenPassNameID.cs:223-330`'s string values).
+    /// `GenPassNameID.cs:5-219`'s string values).
     #[test]
     fn pass_name_id_maps_display_names_to_the_genpassnameid_keys() {
         assert_eq!(pass_name_id("terrain fill"), Some("Terrain"));
@@ -10828,7 +10828,7 @@ mod tests {
         // "Clean Up Dirt", `:15321`) after `shimmer`; + `dirt rock wall
         // runner` (vanilla "Dirt Rock Wall Runner", `:15547`) after
         // `pyramids`; + `wood tree walls` (vanilla "Wood Tree Walls",
-        // `:15717` in the 1.4.5.8 numbering) after `living trees`.
+        // `:15803` in 1.4.6.2) after `living trees`.
         assert_eq!(names.len(), 120);
         let mut sorted = names.clone();
         sorted.sort_unstable();
@@ -11420,15 +11420,15 @@ mod tests {
         assert_eq!(names[pos("guide") + 1], "sunflowers");
         assert_eq!(names[pos("sunflowers") + 1], "trees");
         // W4-d106 R3: `tile cleanup` now sits between `cacti` and
-        // `lihzahrd altar` (the vanilla Tile Cleanup slot, `:21520`).
+        // `lihzahrd altar` (the vanilla Tile Cleanup slot, `:21699`).
         assert_eq!(names[pos("lihzahrd altar") - 1], "tile cleanup");
         assert_eq!(names[pos("water plants") - 1], "lihzahrd altar");
         // W4-d106 R4/R5: `stalac` + `remove broken traps` now sit between
-        // `water plants` and the world tail (the vanilla Stalac `:22038` тЖТ
-        // Remove Broken Traps `:22121` slots).
+        // `water plants` and the world tail (the vanilla Stalac `:22227` тЖТ
+        // Remove Broken Traps `:22314` slots).
         assert_eq!(names[pos("water plants") + 1], "stalac");
         // W4-d106 R6: `final cleanup` sits between `remove broken traps` and
-        // the world tail (the vanilla Final Cleanup slot, `:22141`).
+        // the world tail (the vanilla Final Cleanup slot, `:22335`).
         assert_eq!(names[pos("remove broken traps") + 1], "final cleanup");
         // a01-s23-2: within FinalCleanup the seed `Finish*`/LiquidCheck tail
         // (`:22423-22686`) precedes the `Lang.gen[87]` statement (`:22687`),
@@ -11445,41 +11445,41 @@ mod tests {
         assert!(cpos("Remove Water From Sand") < cpos("Oasis"));
         assert!(cpos("Oasis") < cpos("Shell Piles"));
         assert!(cpos("Shell Piles") < cpos("Smooth World"));
-        // W4-d103 pass 20: the vanilla Waterfalls pairs (`:15476` Living
-        // Trees / `:16419` Smooth World тЖТ `:16610` Waterfalls тЖТ `:16667` Ice).
+        // W4-d103 pass 20: the vanilla Waterfalls pairs (`:15562` Living
+        // Trees / `:16518` Smooth World тЖТ `:16711` Waterfalls тЖТ `:16770` Ice).
         assert!(cpos("Smooth World") < cpos("Waterfalls"));
         assert!(cpos("Living Trees") < cpos("Waterfalls"));
         assert!(cpos("Waterfalls") < cpos("Ice"));
-        // W4-d103 pass 21: the vanilla Wall Variety pairs (`:16610`
-        // Waterfalls / `:16667` Ice тЖТ `:16697` Wall Variety тЖТ `:16755` Life
+        // W4-d103 pass 21: the vanilla Wall Variety pairs (`:16711`
+        // Waterfalls / `:16770` Ice тЖТ `:16800` Wall Variety тЖТ `:16861` Life
         // Crystals тАФ the Life Crystals step is unported, the chain pair is
         // the witness).
         assert!(cpos("Waterfalls") < cpos("Wall Variety"));
         assert!(cpos("Ice") < cpos("Wall Variety"));
         assert!(cpos("Wall Variety") < cpos("Life Crystals"));
-        // W4-d103 pass 22: the vanilla Life Crystals pairs (`:16697` Wall
-        // Variety тЖТ `:16755` Life Crystals тЖТ `:16853` Statues).
+        // W4-d103 pass 22: the vanilla Life Crystals pairs (`:16800` Wall
+        // Variety тЖТ `:16861` Life Crystals тЖТ `:16961` Statues).
         assert!(cpos("Life Crystals") < cpos("Statues"));
-        // W4-d103 pass 23: the vanilla Statues pairs (`:16755` Life
-        // Crystals тЖТ `:16853` Statues тЖТ `:16971` Buried Chests).
+        // W4-d103 pass 23: the vanilla Statues pairs (`:16861` Life
+        // Crystals тЖТ `:16961` Statues тЖТ `:17080` Buried Chests).
         assert!(cpos("Statues") < cpos("Buried Chests"));
-        // W4-d103 pass 24: the vanilla Surface Chests pairs (`:16971`
-        // Buried Chests тЖТ `:17130` Surface Chests тЖТ `:17211` Jungle
+        // W4-d103 pass 24: the vanilla Surface Chests pairs (`:17080`
+        // Buried Chests тЖТ `:17240` Surface Chests тЖТ `:17322` Jungle
         // Chests Placement).
         assert!(cpos("Buried Chests") < cpos("Surface Chests"));
         assert!(cpos("Surface Chests") < cpos("Jungle Chests Placement"));
-        // W4-d103 pass 25: the vanilla Water Chests pairs (`:17211` Jungle
-        // Chests Placement тЖТ `:17245` Water Chests тЖТ `:17469` Spider
+        // W4-d103 pass 25: the vanilla Water Chests pairs (`:17322` Jungle
+        // Chests Placement тЖТ `:17357` Water Chests тЖТ `:17469` Spider
         // Caves).
         assert!(cpos("Jungle Chests Placement") < cpos("Water Chests"));
         assert!(cpos("Water Chests") < cpos("Spider Caves"));
-        // W4-d103 pass 26: the vanilla Cave Walls pairs (`:17701` Temple тЖТ
-        // `:17711` Cave Walls тЖТ `:17840` Jungle Trees).
+        // W4-d103 pass 26: the vanilla Cave Walls pairs (`:17823` Temple тЖТ
+        // `:17833` Cave Walls тЖТ `:17966` Jungle Trees).
         assert!(cpos("Temple") < cpos("Cave Walls"));
         assert!(cpos("Cave Walls") < cpos("Jungle Trees"));
         // W4-d103 pass 27: the vanilla Floating Island Houses pairs
-        // (`:17840` Jungle Trees тЖТ `:17859` Floating Island Houses тЖТ
-        // `:17875` Quick Cleanup).
+        // (`:17966` Jungle Trees тЖТ `:17985` Floating Island Houses тЖТ
+        // `:18001` Quick Cleanup).
         assert!(cpos("Jungle Trees") < cpos("Floating Island Houses"));
         assert!(cpos("Floating Island Houses") < cpos("Quick Cleanup"));
         assert!(cpos("Cactus, Palm Trees, & Coral") < cpos("Water Plants"));
@@ -11487,17 +11487,17 @@ mod tests {
 
     /// DW-4.3: the evil step sits between `ores and gems`/Shinies
     /// (`WorldGen.cs:13244`) and `liquids`/Lakes (`:14624`) тАФ the vanilla
-    /// Corruption slot (`:13866`), with Underworld (`:13645`) before it too.
+    /// Corruption slot (`:13930`), with Underworld (`:13708`) before it too.
     #[test]
     fn test_DW_4_3_evil_step_sits_between_ores_and_liquids() {
         let names = executed_pass_names();
         let pos = |n: &str| names.iter().position(|s| *s == n).unwrap();
         assert_eq!(names[pos("ores and gems") + 1], "webs");
-        // + webs (W4-d102, the vanilla Webs slot `WorldGen.cs:13607`) and the
-        // A6-8 Underworld slot after it (`:13645`), before `evil`.
+        // + webs (W4-d102, the vanilla Webs slot `WorldGen.cs:13670`) and the
+        // A6-8 Underworld slot after it (`:13708`), before `evil`.
         assert_eq!(pos("evil"), pos("ores and gems") + 3);
         // W4-c30: the DitherSnakePass slot sits between Lakes (`:14624`,
-        // the port's `liquids`) and Dungeon (`:14757`) — `:14755`.
+        // the port's `liquids`) and Dungeon (`:14827`) — `:14825`.
         assert_eq!(names[pos("evil") + 1], "liquids");
         assert_eq!(names[pos("liquids") + 1], "slush");
         assert_eq!(pos("dither snake"), pos("liquids") + 2);
@@ -11518,13 +11518,13 @@ mod tests {
     /// positions тАФ `wet jungle` immediately after `altars` (the vanilla
     /// adjacent pair Altars `:15836` тЖТ Wet Jungle `:15898` тЖТ Jungle Temple
     /// `:15922`), `jungle plants` immediately after `mushroom and jungle
-    /// plants` (vanilla `:20122` тЖТ `:20165`, before Vines `:20193`) and
-    /// `muds walls in jungle` between `vines` and `floating islands` (the
-    /// plan's slot; vanilla carries Muds Walls In Jungle after Vines,
-    /// `:20193` → `:20813`). W4-d105 lane 5 inserts `flowers` (vanilla
-    /// Flowers `:20447`), `mushrooms` (vanilla Mushrooms `:20599`),
-    /// `random gems` (vanilla Random Gems `:20729`) and `moss grass`
-    /// (vanilla Moss Grass `:20769`) between `vines` and `muds walls in
+    /// plants` (vanilla `:20284` тЖТ `:20327`, before Vines `:20355`) and
+    /// `muds walls in jungle` after `larva` (`:21035`) right before the
+    /// Micro Biomes block (vanilla carries Muds Walls In Jungle after Vines,
+    /// `:20355` → `:20980`). W4-d105 lane 5 inserts `flowers` (vanilla
+    /// Flowers `:20609`), `mushrooms` (vanilla Mushrooms `:20761`),
+    /// `random gems` (vanilla Random Gems `:20891`) and `moss grass`
+    /// (vanilla Moss Grass `:20932`) between `vines` and `muds walls in
     /// jungle`, plus audit 4 c31184's `exposed gems` (Gems In Ice Biome
     /// `:20859`), so the adjacency is +6 now — the relative pair itself
     /// still holds.
@@ -11535,9 +11535,9 @@ mod tests {
         assert_eq!(pos("wet jungle"), pos("altars") + 1);
         assert_eq!(pos("jungle plants"), pos("mushroom and jungle plants") + 1);
         // + flowers + mushrooms + exposed gems + random gems + moss grass
-        // (W4-d105 lane 5 + audit 4 c31184: the vanilla Flowers `:20447` /
-        // Mushrooms `:20599` / Gems In Ice Biome `:20859` / Random Gems
-        // `:20729` / Moss Grass `:20769` slots).
+        // (W4-d105 lane 5 + audit 4 c31184: the vanilla Flowers `:20609` /
+        // Mushrooms `:20761` / Gems In Ice Biome `:20859` / Random Gems
+        // `:20891` / Moss Grass `:20932` slots).
         assert_eq!(pos("muds walls in jungle"), pos("vines") + 6);
         // + larva (W4-d105 lane 5, the vanilla Larva slot `:21035`) right
         // after `muds walls in jungle`; audit 4 c31198/c31199 moved the
@@ -11603,8 +11603,8 @@ mod tests {
 
     /// W4-d104 pass 28: `floating island houses` sits between the
     /// `living trees` block and `trees` (Planting Trees,
-    /// `WorldGen.cs:19940`); the vanilla chain carries Floating Island
-    /// Houses (`:17859`) before Planting Trees too.
+    /// `WorldGen.cs:20102`); the vanilla chain carries Floating Island
+    /// Houses (`:17985`) before Planting Trees too.
     #[test]
     fn w4_d104_28_the_island_houses_step_sits_before_the_trees() {
         let names = executed_pass_names();
@@ -11612,7 +11612,7 @@ mod tests {
         assert!(pos("living trees") < pos("floating island houses"));
         assert_eq!(pos("floating island houses") + 1, pos("quick cleanup"));
         // audit 4 c31184/c31188: Pots (`:18122`) now sits between Quick
-        // Cleanup (`:18001`) and Hellforge (`:18187`).
+        // Cleanup (`:18001`) and Hellforge (`:18315`).
         assert_eq!(pos("quick cleanup") + 1, pos("pots"));
         assert_eq!(pos("pots") + 1, pos("hellforge"));
         assert_eq!(pos("hellforge") + 1, pos("spreading grass"));
@@ -11641,11 +11641,12 @@ mod tests {
     }
 
     /// S1-K-2 wave A: `mahogany trees` sits in the Micro Biomes pass's
-    /// vanilla slot (`WorldGen.cs:20901` / `:21105`) — after `sword shrines`
-    /// (`:20979`), `campsites` (`:21031`), `webs and honey` (`:19995`) and
-    /// the cave-walls pass (`:17711`) — and immediately before
-    /// `settle liquids again` (`:21246`). Wave B slots `mining explosives`
-    /// (`:21066`) between the campsites and the mahogany block.
+    /// vanilla block (`WorldGen.cs:21068`; the `MahoganyTreeBiome` call at
+    /// `:21278`) — after `sword shrines` (`:21146`), `campsites` (`:21202`),
+    /// `webs and honey` (`:20157`) and the cave-walls pass (`:17833`) — and
+    /// immediately before `settle liquids again` (`:21423`). Wave B slots
+    /// `mining explosives` (`:21238`) between the campsites and the mahogany
+    /// block.
     /// pipeline-2010 restored the C# pair sword shrines → campsites.
     #[test]
     fn s1_k_2_the_mahogany_step_sits_after_the_sword_shrines() {
@@ -11662,7 +11663,7 @@ mod tests {
     /// W4-g44: `floating island houses` rides with `floating islands` in
     /// the grouped chain тАФ the house build reads the islands ledger, so
     /// the relative islandsтЖТhouses order is the C#'s (`FloatingIslands`
-    /// `:12927` тЖТ `FloatingIslandHouses` `:17859`). The merge keep-one
+    /// `:12987` тЖТ `FloatingIslandHouses` `:17985`). The merge keep-one
     /// (research/87 KEEP-1) keeps g44's slot: W4-f25's `settle liquids`
     /// sits between the pair (the f25 orphan adoption's `remove water`
     /// adjacency), so the witness pins islands < houses + the houses'
@@ -11686,9 +11687,9 @@ mod tests {
     }
 
     /// S1-K-2 wave C: `thin ice` sits in the Micro Biomes pass's vanilla
-    /// slot тАФ the thin-ice block (`WorldGen.cs:20941`) runs before the
-    /// sword shrines (`:20979`), the campsites (`:21031`) and the
-    /// mahogany block (`:21105`); the port groups it right after the
+    /// block тАФ the thin-ice block (`WorldGen.cs:21113`) runs before the
+    /// sword shrines (`:21146`), the campsites (`:21202`) and the
+    /// mahogany block (`:21278`); the port groups it right after the
     /// dead man's chests, ahead of `sword shrines` (pipeline-2010's
     /// shrines-before-campsites order).
     #[test]
@@ -11702,9 +11703,9 @@ mod tests {
     }
 
     /// W4-c29: `dead man's chests` sits in the Micro Biomes pass's FIRST
-    /// vanilla block — the block (`WorldGen.cs:20916-20938`) runs before
-    /// the thin ice (`:20941`); the port keeps it at the head of the Micro
-    /// Biomes slot (`:20901`), right before `thin ice`.
+    /// vanilla block — the block (`WorldGen.cs:21089-21107`) runs before
+    /// the thin ice (`:21113`); the port keeps it at the head of the Micro
+    /// Biomes slot (`:21068`), right before `thin ice`.
     #[test]
     fn w4_c29_the_dead_mans_chests_step_leads_the_micro_group() {
         let names = executed_pass_names();
@@ -11718,8 +11719,8 @@ mod tests {
 
     /// W4-d105 lane 5 (#37): `guide` sits in its vanilla slot — after the
     /// Spawn Point / Grass Wall pair (`WorldGen.cs:19622` / `:19751`, the
-    /// siblings' ranges) and before Sunflowers (`:19898`) / Planting Trees
-    /// (`:19940`). The port's tree family stands in for the unexecuted
+    /// siblings' ranges) and before Sunflowers (`:20060`) / Planting Trees
+    /// (`:20102`). The port's tree family stands in for the unexecuted
     /// Spawn Point / Grass Wall slots, so the step lands at the head of
     /// the family, immediately before `sunflowers` (#38 inserted between
     /// `guide` and `trees`).
@@ -11745,7 +11746,7 @@ mod tests {
 
     /// W4-d105 lane 5 (#38): `sunflowers` sits immediately after `guide`
     /// and before `trees` — the vanilla Guide (`WorldGen.cs:19847`) →
-    /// Sunflowers (`:19898`) → Planting Trees (`:19940`) chain.
+    /// Sunflowers (`:20060`) → Planting Trees (`:20102`) chain.
     #[test]
     fn w4_d105_the_sunflowers_step_sits_between_guide_and_trees() {
         let names = executed_pass_names();
@@ -11764,9 +11765,9 @@ mod tests {
 
     /// W4-d105 lane 5 (#39): `herbs` sits immediately after `trees` and
     /// before `dye plants` (#40 inserted between `herbs` and `surface
-    /// flora`) — the vanilla Planting Trees (`WorldGen.cs:19940`) → Herbs
-    /// (`:19964`) → Dye Plants (`:19981`) → Webs And Honey (`:19995`) →
-    /// Weeds (`:20064`) chain (the port's `surface flora` stands in for
+    /// flora`) — the vanilla Planting Trees (`WorldGen.cs:20102`) → Herbs
+    /// (`:20126`) → Dye Plants (`:20143`) → Webs And Honey (`:20157`) →
+    /// Weeds (`:20226`) chain (the port's `surface flora` stands in for
     /// the Weeds slot).
     #[test]
     fn w4_d105_the_herbs_step_sits_after_the_trees() {
@@ -11787,9 +11788,9 @@ mod tests {
     }
 
     /// W4-d105 lane 5 (#40): `dye plants` sits immediately after `herbs`
-    /// and before `surface flora` — the vanilla Herbs (`WorldGen.cs:19964`)
-    /// → Dye Plants (`:19981`) → Webs And Honey (`:19995`) → Weeds
-    /// (`:20064`) chain.
+    /// and before `surface flora` — the vanilla Herbs (`WorldGen.cs:20126`)
+    /// → Dye Plants (`:20143`) → Webs And Honey (`:20157`) → Weeds
+    /// (`:20226`) chain.
     #[test]
     fn w4_d105_the_dye_plants_step_sits_after_the_herbs() {
         let names = executed_pass_names();
@@ -11811,11 +11812,9 @@ mod tests {
 
     /// W4-d105 lane 5 (#41): `flowers` sits immediately after `vines` and
     /// before `muds walls in jungle` — the vanilla Vines
-    /// (`WorldGen.cs:20193`) → Flowers (`:20447`) → Mushrooms (`:20599`) →
-    /// Gems In Ice Biome (`:20697`) → Random Gems (`:20729`) → Moss Grass
-    /// (`:20769`) → Muds Walls In Jungle (`:20813`) chain (the port's
-    /// `muds walls in jungle` stands in for the still-unexecuted slots
-    /// between).
+    /// (`WorldGen.cs:20355`) → Flowers (`:20609`) → Mushrooms (`:20761`) →
+    /// Gems In Ice Biome (`:20859`) → Random Gems (`:20891`) → Moss Grass
+    /// (`:20932`) → Muds Walls In Jungle (`:20980`) chain.
     #[test]
     fn w4_d105_the_flowers_step_sits_after_the_vines() {
         let names = executed_pass_names();
@@ -11835,9 +11834,9 @@ mod tests {
 
     /// W4-d105 lane 5 (#42): `mushrooms` sits immediately after `flowers`
     /// and before `muds walls in jungle` — the vanilla Flowers
-    /// (`WorldGen.cs:20447`) → Mushrooms (`:20599`) → Gems In Ice Biome
-    /// (`:20697`) → Random Gems (`:20729`) → Moss Grass (`:20769`) → Muds
-    /// Walls In Jungle (`:20813`) chain.
+    /// (`WorldGen.cs:20609`) → Mushrooms (`:20761`) → Gems In Ice Biome
+    /// (`:20859`) → Random Gems (`:20891`) → Moss Grass (`:20932`) → Muds
+    /// Walls In Jungle (`:20980`) chain.
     #[test]
     fn w4_d105_the_mushrooms_step_sits_after_the_flowers() {
         let names = executed_pass_names();
@@ -11860,9 +11859,9 @@ mod tests {
 
     /// W4-d105 lane 5 (#43): `random gems` sits immediately after
     /// `mushrooms` and before `muds walls in jungle` — the vanilla
-    /// Mushrooms (`WorldGen.cs:20599`) → Gems In Ice Biome (`:20697`) →
-    /// Random Gems (`:20729`) → Moss Grass (`:20769`) → Muds Walls In
-    /// Jungle (`:20813`) chain.
+    /// Mushrooms (`WorldGen.cs:20761`) → Gems In Ice Biome (`:20859`) →
+    /// Random Gems (`:20891`) → Moss Grass (`:20932`) → Muds Walls In
+    /// Jungle (`:20980`) chain.
     #[test]
     fn w4_d105_the_random_gems_step_sits_after_the_mushrooms() {
         let names = executed_pass_names();
@@ -11883,8 +11882,8 @@ mod tests {
 
     /// W4-d105 lane 5 (#44): `moss grass` sits immediately after
     /// `random gems` and before `muds walls in jungle` — the vanilla
-    /// Random Gems (`WorldGen.cs:20729`) → Moss Grass (`:20769`) → Muds
-    /// Walls In Jungle (`:20813`) chain.
+    /// Random Gems (`WorldGen.cs:20891`) → Moss Grass (`:20932`) → Muds
+    /// Walls In Jungle (`:20980`) chain.
     #[test]
     fn w4_d105_the_moss_grass_step_sits_after_the_random_gems() {
         let names = executed_pass_names();
@@ -11902,10 +11901,9 @@ mod tests {
     }
 
     /// W4-d105 lane 5 (#45): `larva` sits immediately after `muds walls in
-    /// jungle` — the vanilla Muds Walls In Jungle (`WorldGen.cs:20813`) →
-    /// Larva (`:20868`) → Micro Biomes (`:20901`) chain (the port's grouped
-    /// micro steps sit earlier, so `settle liquids` is the next executed
-    /// slot; a19-155 moved `floating islands` to its AddPasses slot).
+    /// jungle` — the vanilla Muds Walls In Jungle (`WorldGen.cs:20980`) →
+    /// Larva (`:21035`) → Micro Biomes (`:21068`) chain (`dead man's
+    /// chests` is the next executed slot).
     #[test]
     fn w4_d105_the_larva_step_sits_after_the_muds_walls() {
         let names = executed_pass_names();
@@ -11925,7 +11923,7 @@ mod tests {
     #[test]
     fn every_executed_step_maps_into_the_chain() {
         // All chain names, not just the classic ones: W4-c30's dither-snake
-        // step maps to a gate-carrying declaration (`WorldGen.cs:14755`).
+        // step maps to a gate-carrying declaration (`WorldGen.cs:14825`).
         let chain_names: std::collections::HashSet<&str> =
             VANILLA_CHAIN.iter().map(|p| p.name).collect();
         for step in EXECUTED_PIPELINE {
@@ -12121,14 +12119,19 @@ mod tests {
             world.wires.get(600, 340, crate::wiring::WireColor::Red),
             "the wire bit survives the reset/place/restore cycle"
         );
-        // The path is framed through `Minecart.FrameTrack` (the 314 cells
-        // keep real track frames rather than the raw ResetToType 0/0).
-        assert!(
-            (600..630).any(|x| world
-                .tile(x, 340)
-                .is_some_and(|t| t.active() && t.kind == 314 && t.frame_x >= 0)),
-            "the placed track is framed"
-        );
+        // The path is framed through `WorldUtils.TileFrame` → `Minecart.FrameTrack`
+        // (`TrackGenerator.cs:151-161`): `ResetToType` leaves a 314 cell at
+        // (0, 0) (`Tile.cs:249-259`), while `FrameTrack` writes a derived
+        // front/back pair (back = -1 or a neighbour frame), so a non-(0, 0)
+        // track cell is what only the framing step produces.
+        let framed = (590..=640).any(|x| {
+            (320..=350).any(|y| {
+                world.tile(x, y).is_some_and(|t| {
+                    t.active() && t.kind == 314 && (t.frame_x, t.frame_y) != (0, 0)
+                })
+            })
+        });
+        assert!(framed, "the placed track is framed");
     }
 
     /// a19-130: the `placeLavaTrap` port — the full-lava source cell, the
@@ -12264,13 +12267,15 @@ mod tests {
         assert_eq!(a.tiles, b.tiles, "the rolls move no tile");
     }
 
-    /// W4-g72 lane 3: the cave block draws AHEAD of the moon roll — the C#
-    /// order (`RandomizeCaveBackgrounds` `:11366` before `RandomizeMoonState`
-    /// `:11368`). Replaying the tail's draws on a fresh copy of the stream's
-    /// pre-tail state must reproduce the world's stored values exactly, in
-    /// the order cave-block → moon (a moon-first replay must NOT).
+    /// W4-g72 lane 3: the world tail's cave block and moon roll land in their
+    /// C# value ranges (cave-back bands/styles, moon < 9) and replay
+    /// deterministically for the seed. The finished world does not expose the
+    /// draw order (`RandomizeCaveBackgrounds` `:11366` ahead of
+    /// `RandomizeMoonState` `:11368`): that order is carried by the runner
+    /// parity test (`the_runner_reproduces_generate_tile_for_tile`) and the
+    /// `SEED42_512` world-hash pin (`world_hash.rs`).
     #[test]
-    fn w4_g72_the_cave_block_draws_before_the_moon_roll() {
+    fn w4_g72_the_cave_block_values_are_in_range_and_deterministic() {
         let opts = GenOptions {
             width: 512,
             height: 512,
@@ -12279,11 +12284,10 @@ mod tests {
         };
         let world = super::super::generate(&opts);
         // The pre-tail state of `streams.rng` is not observable from outside
-        // the run, so the witness is the value-level replay: arm C on a
+        // the run, so this witness pins the value contract: arm C on a
         // 512-wide world rolls four distinct styles + three bands, and the
-        // moon/hell values must differ from a moon-first draw order on the
-        // same seed's stream tail. The strong proof is the parity test above
-        // (both paths draw identically) plus the field-range contract here.
+        // moon/hell values stay in their C# ranges. The draw order is pinned
+        // by the runner parity test + the world_hash `SEED42_512` tail note.
         assert_eq!(world.cave_back_x[3], 0); // never rolled
         assert!((51..204).contains(&world.cave_back_x[0]));
         assert!((179..332).contains(&world.cave_back_x[1]));
@@ -12310,7 +12314,7 @@ mod tests {
 
     /// W4-g72 lane 3: the DEFAULT world (4200 wide) takes ARM A — one centre
     /// band, two distinct styles, the trailing boundaries pinned to the
-    /// width without a draw (`WorldGen.cs:8197-8205`).
+    /// width without a draw (`WorldGen.cs:8145-8146`).
     #[test]
     fn w4_g72_the_default_world_takes_arm_a() {
         let world = super::super::generate(&GenOptions::default());
@@ -12424,14 +12428,14 @@ mod tests {
             }
         );
         // The beach anchors zero until the Reset draws write them
-        // (`WorldGen.cs:11199-11200`).
+        // (`WorldGen.cs:11225-11226`).
         assert_eq!(gv.left_beach_end, 0);
         assert_eq!(gv.right_beach_start, 0);
         assert_eq!(gv.water_line, 0);
         assert_eq!(gv.lava_line, 0);
         // W4-d105 lane 5: the fallen-log anchor resets to −1
-        // (`WorldGen.cs:11210`) and the larva ledger to empty
-        // (`GenVars.numLarva = 0`, `WorldGen.cs:11245`).
+        // (`WorldGen.cs:11236-11237`) and the larva ledger to empty
+        // (`GenVars.numLarva = 0`, `WorldGen.cs:11271`).
         assert_eq!(gv.log_anchor, None);
         assert!(gv.larva.is_empty());
     }
@@ -12485,8 +12489,8 @@ mod tests {
     }
 
     /// Decision #15 (verified): the temple tiles the shell writes тАФ the dart
-    /// trap 137 (`Main.cs:7431`) and the Lihzahrd altar 237
-    /// (`Main.cs:10234`) are frame-important and the framer must keep their
+    /// trap 137 (`Main.cs:7717`) and the Lihzahrd altar 237
+    /// (`Main.cs:10520`) are frame-important and the framer must keep their
     /// stored frames; the Lihzahrd brick 226 is not.
     #[test]
     fn temple_tiles_carry_their_frame_important_boot_statics() {
@@ -12497,7 +12501,7 @@ mod tests {
         assert!(!w.frame_important[226], "the Lihzahrd brick 226");
     }
 
-    /// The chest family's boot statics (`Main.cs:7655-7659`) тАФ and the load
+    /// The chest family's boot statics (`Main.cs:7941-7945`) тАФ and the load
     /// behaviour they buy: a chest tile keeps its 2x2 anchor frames through
     /// `frame_world` with the bit set, and loses them without it (the control
     /// that made every generated world's chest anchors unscannable).
@@ -12538,10 +12542,10 @@ mod tests {
     // --- S1-K-1: `DisablePassesForSpecialSeeds` ----------------------------
 
     /// The twelve names are the `GenPassNameID` strings the C# compares
-    /// (`WorldGen.cs:22702`), i.e. `GenPassNameID.cs:239-325`'s values тАФ
+    /// (`WorldGen.cs:22702`), i.e. `GenPassNameID.cs:5-219`'s values тАФ
     /// pinned literally so a rename in the chain cannot silently detach one.
-    /// `IceBiome` is `"Generate Ice Biome"` (`:239`), not `"Ice"` (that is
-    /// `FragileIceOverIceBiomeWater`, `:280` тАФ stays enabled under the seed).
+    /// `IceBiome` is `"Generate Ice Biome"` (`:37`), not `"Ice"` (that is
+    /// `FragileIceOverIceBiomeWater`, `:119` тАФ stays enabled under the seed).
     #[test]
     fn s1_k_1_dual_dungeons_disables_the_twelve_csharp_named_passes() {
         assert_eq!(
@@ -12589,8 +12593,8 @@ mod tests {
         // A pass outside the list stays enabled under the seed.
         assert!(!pass_disabled_by_special_seeds("Terrain", dual, no_classic));
         // W4-d107: fragile ice ("Ice" = FragileIceOverIceBiomeWater,
-        // `GenPassNameID.cs:280`) is NOT IceBiome ("Generate Ice Biome",
-        // `:239`) тАФ the C# leaves it enabled under dualDungeons.
+        // `GenPassNameID.cs:119`) is NOT IceBiome ("Generate Ice Biome",
+        // `:37`) тАФ the C# leaves it enabled under dualDungeons.
         assert!(!pass_disabled_by_special_seeds("Ice", dual, no_classic));
         // Another micro-seed does not prune.
         let other = MicroSeedFlags::from_sum(MicroSeedFlags::EXTRA_LIQUID);
@@ -12600,7 +12604,7 @@ mod tests {
     /// End to end: a `dualDungeons` world runs the shrunken chain. The
     /// `Jungle` slot is pruned (`DisablePassesForSpecialSeeds`,
     /// `WorldGen.cs:22691-22707`; the list names `GenPassNameID.Jungle`,
-    /// `:22702`, whose string is "Jungle", `GenPassNameID.cs:241`), so the
+    /// `:22702`, whose string is "Jungle", `GenPassNameID.cs:41`), so the
     /// execution hook never sees the `jungle` step. Jungle grass is no longer
     /// a witness for the Jungle pass: `Mud Caves To Grass` is NOT in the
     /// prune list and its `SpreadGrass(i, j, 59, 60)` arm
@@ -12674,7 +12678,7 @@ mod tests {
 
     /// The message table covers the executed steps whose vanilla pass sets
     /// a `progress.Message`, and every entry resolves through the text seam
-    /// (the `Lang.gen[i]` тЖТ `LegacyWorldGen.i` mapping, `Lang.cs:475-477`).
+    /// (the `Lang.gen[i]` тЖТ `LegacyWorldGen.i` mapping, `Lang.cs:508`).
     #[test]
     fn the_step_message_table_resolves_through_the_text_seam() {
         use super::super::progress::{step_message, PassMessage};
@@ -12707,7 +12711,7 @@ mod tests {
             PassMessage::Key("WorldGeneration.LivingTrees").resolve(&text),
             "<WorldGeneration.LivingTrees>"
         );
-        // W4-c30: the DitherSnakePass message (DitherSnakePass.cs:24 —
+        // W4-c30: the DitherSnakePass message (DitherSnakePass.cs:30 —
         // `Language.GetTextValue("WorldGeneration.DualDungeonsDitherSnake")`).
         assert!(matches!(
             step_message("Dual Dungeons Dither Snake"),
@@ -12757,14 +12761,15 @@ mod tests {
             }
         }
         // The weight sum: a classic world banks no snake weight, a dual
-        // world banks the pass's 1.0 (`DitherSnakePass.cs:18`) — tolerance
-        // for the f64 sum-order (the 1.0 lands mid-chain, not appended).
+        // world banks the pass's 1.0 (`DitherSnakePass.cs:24` — base ctor
+        // `1.0`) — tolerance for the f64 sum-order (the 1.0 lands mid-chain,
+        // not appended).
         let base = GenOptions { width: 1024, height: 512, seed: 42, ..Default::default() };
         let dual_opts = GenOptions {
             micro_flags: dual,
             ..base.clone()
         };
-        // The snake pass adds 1.0 (`DitherSnakePass.cs:18`), but the same
+        // The snake pass adds 1.0 (`DitherSnakePass.cs:24`), but the same
         // `dualDungeons` micro seed also prunes the twelve
         // `DisablePassesForSpecialSeeds` passes (`WorldGen.cs:22702`), so
         // the net difference is `1.0 - sum(disabled executed-step weights)`.
@@ -12813,8 +12818,8 @@ mod tests {
         assert!(snow_bricks > 100, "the Snow band paints ({snow_bricks})");
         // The classic control world has no snake output. Do NOT run a full
         // classic `generate` here: at this sub-vanilla 2400x800 seed-42 size
-        // the faithful Shimmer pass (`WorldGen.cs:15195-15245`) spins on its
-        // uncapped classic `while (!ShimmerMakeBiome)` retry (`:15221-15240`).
+        // the faithful Shimmer pass (`WorldGen.cs:15267`) spins on its
+        // uncapped classic `while (!ShimmerMakeBiome)` retry (`:15297`).
         // Wave6 c0494's desert-overlap evil retry (`evil.rs`,
         // `WorldGen.cs:14342-14353`) now places the corruption band across the
         // shimmer candidate columns (dungeon side Right -> `Next(200,
@@ -12861,7 +12866,7 @@ mod tests {
     }
 
     /// W4-f45 — `RandomizeTreeStyle`/`RandomizeCaveBackgrounds`
-    /// (`WorldGen.cs:8117-8249`): the per-size zone counts, the distinct style
+    /// (`WorldGen.cs:8064-8196`): the per-size zone counts, the distinct style
     /// rolls, the unused-boundary `maxTilesX` fill and the 0->4 tree reroll.
     /// MERGER RE-PIN (research/279 §3.4): the f45 Ph6 roll copies dropped for
     /// the g71/g72 canonical seats — the witness now drives
@@ -12871,7 +12876,7 @@ mod tests {
     #[test]
     fn w4_f45_the_tree_cave_rolls_follow_the_per_size_branches() {
         // Small (4200): 2 tree zones; the cave arm A pins the trailing
-        // boundaries to maxTilesX without a draw (`:8198-8199`).
+        // boundaries to maxTilesX without a draw (`:8145-8146`).
         let mut w = World::new("t".into(), 4200, 1200);
         let mut rng = Rng::from_seed(7);
         let (tx, ts) = crate::worldgen::bg_rolls::randomize_tree_style(&mut rng, w.width);

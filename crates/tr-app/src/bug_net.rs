@@ -2,25 +2,25 @@
 //! catch rectangle, the catchable-NPC list, the critter→item conversion, the
 //! golden/lavaproof variants' tile cut, and the captured-critter release.
 //!
-//! C# chain (all citations 1.4.5.8):
-//! * `Player.cs:43648-43686` — the melee-hitbox block admits the three nets
+//! C# chain (decompiled 1.4.6.2):
+//! * `Player.cs:44063-44105` — the melee-hitbox block admits the three nets
 //!   (1991 Bug Net, 3183 Golden Bug Net, 4821 Fireproof Bug Net) even though
-//!   their `damage` is −1; `ItemCheck_CatchCritters` runs for the local
-//!   player (`:43654-43657`), the golden/fireproof pair additionally cuts
-//!   tiles with `cutExtraTiles: true` (`:43658-43661`), and the
-//!   `damage > 0` gate (`:43662`) keeps the nets OUT of `MeleeHitNPCs`.
-//! * `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45099-45190`) over the
-//!   useStyle-1 `itemLocation` thirds (`Player.cs:50715-50852`) — the catch
+//!   their `damage` is −1 (`:44063`); `ItemCheck_CatchCritters` runs for the
+//!   local player (`:44070-44074`), the golden/fireproof pair additionally
+//!   cuts tiles with `cutExtraTiles: true` (`:44075-44080`), and the
+//!   `damage > 0` gate (`:44081`) keeps the nets OUT of `MeleeHitNPCs`.
+//! * `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45571-45662`) over the
+//!   useStyle-1 `itemLocation` thirds (`Player.cs:51423-51560`) — the catch
 //!   radius is the swung item's frame rectangle, NOT a cursor circle.
 //! * `Player.ItemCheck_CatchCritters` (`Player.cs:45170-45203`) — per-NPC
 //!   verdicts in slot order; the plain net burns on lava bait
-//!   (`ItemID.Sets.IsLavaBait`, `ItemID.cs:1306`), the 583/584/585
+//!   (`ItemID.Sets.IsLavaBait`, `ItemID.cs:1078`), the 583/584/585
 //!   firefly family refuses `ai[2] > 1` (a released, still-glowing critter).
 //! * `NPC.CatchNPC` (`NPC.cs:80863-80899`) — the conversion: client `70`,
 //!   mystic frog 687 teleport, statue poof, else `Item.NewItem` of
 //!   `NPC.catchItem` at the player's centre under
-//!   `Item.DefaultAssignNewItemsToPlayer` (`Item.cs:49634-49637`,
-//!   `:49753-49765` → `ReserveForLocalPlayer`).
+//!   `Item.DefaultAssignNewItemsToPlayer` (`Item.cs:41826-41829`,
+//!   `:41945-41957` → `ReserveForLocalPlayer`).
 //! * The `catchItem` rows: `NPC.SetDefaults` (per-type cites at
 //!   [`catch_item`]); the butterfly 356 re-derives it from `ai[2]` every
 //!   AI tick (`NPC.cs:45658-45661`).
@@ -31,7 +31,7 @@
 //! * `Player.ItemCheck_ReleaseCritter` (`Player.cs:44486-44505`) +
 //!   `NPC.ReleaseNPC` (`NPC.cs:81078-81142`) + `NPC.CanReleaseNPCs`
 //!   (`NPC.cs:81042-81076`) — the makeNPC items' LMB use; the consumable
-//!   stack drains on the release tick (`Player.cs:43280-43322`,
+//!   stack drains on the release tick (`Player.cs:43691-43735`,
 //!   `itemTime == itemTimeMax`).
 //! * `NPC.SubAI_HandleTemporaryCatchableNPCPlayerInvulnerability`
 //!   (`NPC.cs:91773-91796`) + the `SetDefaults` arm (`NPC.cs:17895-17899`):
@@ -39,18 +39,17 @@
 //!   or statue-spawned one never is.
 //!
 //! RNG order (the `UpdatePlayers` swap, `Main.cs:18034` — `ItemCheck` runs
-//! under it): `ItemCheck_GetMeleeHitboxParticles` (`Player.cs:45048-45097`,
+//! under it): `ItemCheck_GetMeleeHitboxParticles` (`Player.cs:45520-45569`,
 //! only the 1450 Drill Containment Unit / 3779 Zenith arms — neither is a
-//! net) and `ItemCheck_EmitUseVisuals` (`Player.cs:44754-45046`) consume
+//! net) and `ItemCheck_EmitUseVisuals` (`Player.cs:45217-45518`) consume
 //! ZERO draws for the nets (no type arm matches; the frostBurn/magmaStone/
 //! meleeEnchant tails all gate on `sItem.melee`, false for the nets), then
 //! per caught NPC in slot order the `Hurt` dodge rolls (only when a dodge
 //! accessory is armed — `Player.cs:38214-38236`) and the `Item.NewItem`
-//! draws (`Item.cs:49730` `Prefix(0)` — critter items are not prefixable,
-//! `CanHavePrefixes` draws nothing — then the velocity pair `:49749-49750`:
+//! draws (`Item.cs:41922` `Prefix(0)` — critter items are not prefixable,
+//! `CanHavePrefixes` draws nothing — then the velocity pair `Item.cs:41941-41942`:
 //! X = `Next(-30,31)*0.1`, Y = `Next(-40,-15)*0.1`; the port's
-//! `spawn_item_drop_px` seam keeps its pinned velocity/phase-triplet draw
-//! order, the recorded deviation), then the golden/fireproof tile cut's
+//! `spawn_item_drop_centre` seam draws the same pair), then the golden/fireproof tile cut's
 //! `KillTile` draws (the port's `break_tile` seam, its own pinned order).
 //! The release's 148 penguin variant roll (`NPC.cs:81106`, `Next(2)`) draws
 //! on the same stream (the shimmer release's runs under `UpdateItems`,
@@ -59,16 +58,17 @@
 //! `poof_of_smoke` at `Center - (20,20)` (`:80855`/`:80884`) — the
 //! gore/dust pools + the `UpdatePlayers` stream, W4-g61 wiring.
 //!
-//! Deviations (docs/ANALYSIS.md "The bug net (S1-P-i36)"): the mystic frog's
-//! on the same stream. W4-f6 wiring: the statue-poof/frog
-//! `Utils.PoofOfSmoke` draws (`Utils.cs:1078-1093`, site 1089) now ride the
+//! W4-f6 wiring: the statue-poof/frog
+//! `Utils.PoofOfSmoke` draws (`Utils.cs:1105-1120`, site 1116) now ride the
 //! same stream via `world_dust::poof_of_smoke` (the gore ARGUMENT draws +
 //! the 10-dust tail; the `NewGore` bodies stay d55's).
 //!
 //! Deviations (docs/ANALYSIS.md "The bug net (S1-P-i36)"): the
 //! `Utils.PoofOfSmoke` gore BODIES are d55's lane (the argument draws are
 //! consumed in order, the e2 split); the mystic frog's
-//! `AI_AttemptToFindTeleportSpot` is unported (kind 687 has no roster row);
+//! `TryTeleportingCaughtMysticFrog` runs the shared `npc.rs`
+//! `AI_AttemptToFindTeleportSpot` sampler and `NPC.Teleport(..., 13)`
+//! (kind 687 is `NpcKind::BoundTownSlimeYellow`, so the arm is reachable);
 //! the `WrongBugNet` immunity counter collapses onto the port's single
 //! damage lane (the M4-HAZARD-1 admission); `gravDir` is the normal 1f;
 //! the catch item's drop box is the port's universal 16×16 (`ItemDrop`,
@@ -96,11 +96,11 @@ use crate::registry;
 /// module carries its own copy for the release tail).
 const ONE_TICK_SECS: f32 = 1.0 / 60.0;
 
-/// The three nets' `Item.SetDefaults` rows (`Item.cs:21305-21315` (1991),
-/// `:29541-29553` (3183), `:39480-39492` (4821)) plus the measured
-/// `Item_<id>.xnb` frame sizes — `Item.GetDrawHitbox` (`Item.cs:49595-49632`)
+/// The three nets' `Item.SetDefaults` rows (`Item.cs:17852-17860` (1991),
+/// `:24950-24960` (3183), `:33392-33402` (4821)) plus the measured
+/// `Item_<id>.xnb` frame sizes — `Item.GetDrawHitbox` (`Item.cs:41787-41824`)
 /// returns the whole texture for the nets (no `Main.itemAnimations` row is
-/// registered for them, `Main.cs:3634-3680`), so the frame IS the sheet.
+/// registered for them, `Main.cs:3847-3893`), so the frame IS the sheet.
 /// Measured with the repo's LZX harness (`tools/atlas_sim.js::sheetDims`):
 /// Item_1991 36×40, Item_3183 44×48, Item_4821 48×50.
 pub(crate) struct NetRow {
@@ -108,11 +108,11 @@ pub(crate) struct NetRow {
     /// `Item.useTime` == `Item.useAnimation` for all three (25/18/21).
     pub use_ticks: i32,
     /// `Item.scale` — 1f / 1.15f / 0.85f. The nets are not `melee`, so
-    /// `GetAdjustedItemScale` (`Player.cs:42566-42574`) applies no glove.
+    /// `GetAdjustedItemScale` (`Player.cs:42970-42978`) applies no glove.
     pub scale: f32,
     pub frame_w: i32,
     pub frame_h: i32,
-    /// `Player.cs:43658` — only the golden/fireproof pair cuts tiles
+    /// `Player.cs:44075-44080` — only the golden/fireproof pair cuts tiles
     /// (`cutExtraTiles: true`).
     pub cuts_tiles: bool,
 }
@@ -131,7 +131,7 @@ pub(crate) fn is_bug_net(kind: u16) -> bool {
     net_row(kind).is_some()
 }
 
-/// `ItemID.Sets.IsLavaBait` (`ItemID.cs:1306`): the three underworld
+/// `ItemID.Sets.IsLavaBait` (`ItemID.cs:1078`): the three underworld
 /// critters' items — the plain net burns on them (`Player.cs:45184-45190`).
 pub(crate) fn is_lava_bait(item: i32) -> bool {
     matches!(item, 4845 | 4847 | 4849)
@@ -144,10 +144,10 @@ pub(crate) fn is_lava_bait(item: i32) -> bool {
 /// LIVE style, not the spawn default.
 pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
     match npc_type {
-        // `NPC.cs:9336-9347` — the bunny family (46 + the statue/variant
+        // `NPC.cs:9386` — the bunny family (46 + the statue/variant
         // forms 303/337/540) all convert to the Bunny item 2019.
         46 | 303 | 337 | 540 => 2019,
-        55 => 261,   // Goldfish (`NPC.cs:9460-9473`)
+        55 => 261,   // Goldfish (`NPC.cs:9500-9512`)
         230 => 261,  // the walker goldfish (`NPC.cs:11977`)
         74 => 2015,  // Bird (`NPC.cs:9800`)
         297 => 2016, // Blue Jay (`NPC.cs:9804`)
@@ -155,7 +155,7 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
         299 => 2018, // Squirrel (`NPC.cs:12874`)
         300 => 2003, // Bunny (the `NPC.cs:12887` row)
         148 | 149 => 2205, // Penguin pair (`NPC.cs:10871`/`:10883`)
-        355 => 1992, // Firefly (`NPC.cs:13529`)
+        355 => 1992, // Firefly (`NPC.cs:13557-13570`)
         // Butterfly (`NPC.cs:13583` + the per-tick `:45660` re-derive).
         356 => 1994 + ai2 as i32 - 1,
         357 => 2002, // Worm (`NPC.cs:13596`)
@@ -175,7 +175,7 @@ pub(crate) fn catch_item(npc_type: i32, ai2: f32) -> i32 {
         484..=487 => 3191 + npc_type - 484,
         538 => 3563, // (`NPC.cs:15883`)
         539 => 3564, // (`NPC.cs:15895`)
-        // The 583/584/585 firefly family (`NPC.cs:16623-16647`).
+        // The 583/584/585 firefly family (`NPC.cs:16633-16643`).
         583 => 4068,
         584 => 4069,
         585 => 4070,
@@ -302,17 +302,17 @@ fn intersects(ax: i32, ay: i32, aw: i32, ah: i32, bx: i32, by: i32, bw: i32, bh:
     ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by
 }
 
-/// `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45099-45190`) for a
+/// `Player.ItemCheck_GetMeleeHitbox` (`Player.cs:45571-45662`) for a
 /// useStyle-1 net, over the generic `itemLocation` thirds
-/// (`Player.cs:50715-50852` — the nets are neither `Item.claw`
+/// (`Player.cs:51423-51560` — the nets are neither `Item.claw`
 /// (`Main.cs:6793-6795`: only 1827) nor `UsesBetterMeleeItemLocation`
 /// (`ItemID.cs:348`: only 426)). `anim`/`max` are the integer
 /// `itemAnimation`/`itemAnimationMax` tick counts; `px`/`py` the player's
 /// `base.position`; `mount_offset` the C# `mountOffset`
-/// (`Player.cs:42604`'s `HeightOffsetHitboxCenter`); `width` the player's
+/// (`Player.cs:43009`'s `HeightOffsetHitboxCenter`, def `:3240-3254`); `width` the player's
 /// `base.width`; `dir` ±1; `gravDir` folds to 1 (no flipped gravity in
 /// the port). Returns `(dontAttack, x, y, w, h)` — `dontAttack` is only
-/// ever set by the useStyle-3 arm (`:45168-45172`), never for the nets.
+/// ever set by the useStyle-3 arm (`:45640-45644`), never for the nets.
 pub(crate) fn net_swing_rect(
     row: &NetRow,
     scale: f32,
@@ -331,9 +331,9 @@ pub(crate) fn net_swing_rect(
     let d_max = max as f64;
     // The itemLocation thirds. The C# cascades run on the FRAME size; the
     // net frames (36/44/48 × 40/48/50) reach the `> 32` bands, and 4821's
-    // 48-wide frame reaches the start-third `>= 48` band (`:50805-50808`).
+    // 48-wide frame reaches the start-third `>= 48` band (`:51513-51516`).
     let (loc_x, loc_y) = if d_anim < d_max * 0.333 {
-        // Swing END (`:50715-50744`): num 10 / >32:14 / >=52:24 / >=64:28 /
+        // Swing END (`:51423-51453`): num 10 / >32:14 / >=52:24 / >=64:28 /
         // >=92:38; Y = position.Y + 24.
         let mut num = if fw > 32.0 { 14.0 } else { 10.0 };
         if fw >= 52.0 {
@@ -347,7 +347,7 @@ pub(crate) fn net_swing_rect(
         }
         (px + width * 0.5 + (fw * 0.5 - num) * d, py + 24.0 + mount_offset)
     } else if d_anim < d_max * 0.666 {
-        // Middle third (`:50746-50796`): num2 10 / >32:18 / >=52:24 /
+        // Middle third (`:51454-51505`): num2 10 / >32:18 / >=52:24 /
         // >=64:28 / >=92:38; Y num2 10 / >32:8 / >52:12 / >64:14.
         let mut num = if fw > 32.0 { 18.0 } else { 10.0 };
         if fw >= 52.0 {
@@ -370,7 +370,7 @@ pub(crate) fn net_swing_rect(
         };
         (px + width * 0.5 + (fw * 0.5 - num) * d, py + num_y + mount_offset)
     } else {
-        // Swing START (`:50798-50852`): num3 6 / >32:14 / >=48:18 /
+        // Swing START (`:51506-51561`): num3 6 / >32:14 / >=48:18 /
         // >=52:24 / >=64:28 / >=92:38, SUBTRACTED; Y num3 10 / >32:10 /
         // >52:12 / >64:14.
         let mut num = if fw > 32.0 { 14.0 } else { 6.0 };
@@ -395,19 +395,19 @@ pub(crate) fn net_swing_rect(
         };
         (px + width * 0.5 - (fw * 0.5 - num) * d, py + num_y + mount_offset)
     };
-    // `:45102`/`:45126`: the rect anchors at the TRUNCATED itemLocation,
+    // `:45574`/`:45598`: the rect anchors at the TRUNCATED itemLocation,
     // sized by the frame; `:45128-45130` scales by GetAdjustedItemScale
     // (the instance scale — the prefix's size multiplier rides it).
     let mut x = loc_x as i32;
     let mut y = loc_y as i32;
     let mut w = (row.frame_w as f32 * scale) as i32;
     let mut h = (row.frame_h as f32 * scale) as i32;
-    // `:45131-45138`: the direction flip and the gravDir 1 lift.
+    // `:45603-45610`: the direction flip and the gravDir 1 lift.
     if dir == -1 {
         x -= w;
     }
     y -= h;
-    // `:45139-45160`: the useStyle-1 thirds over the SCALED box. The C#
+    // `:45611-45633`: the useStyle-1 thirds over the SCALED box. The C#
     // multiplies in double (`(double)Width * 1.4`).
     if d_anim < d_max * 0.333 {
         if dir == -1 {
@@ -648,16 +648,18 @@ pub(crate) fn release_position(
 // ---------------------------------------------------------------------------
 
 /// The swing start + per-tick catch pass for the three nets. Called from
-/// `update_editing` after the HUD gates, BEFORE the cursor-reach gate —
-/// the C# catch arm is player-relative (`Player.cs:43654`), not
-/// cursor-gated. Returns `true` when the held item is a net (the caller
-/// skips the mining/melee arms — the C# nets never mine, and
-/// `Player.cs:43662`'s `damage > 0` gate keeps them out of
+/// `update_editing`: the per-tick catch pass also runs while the map/minimap/
+/// HUD blocks the cursor (`ui_blocked` early branch, `swing > 0` only), so an
+/// in-flight swing keeps catching/cutting behind the UI; the swing START
+/// stays behind the UI gate. The C# catch arm is player-relative
+/// (`Player.cs:44070`), not cursor-gated. Returns `true` when the held item
+/// is a net (the caller skips the mining/melee arms — the C# nets never mine,
+/// and `Player.cs:44081`'s `damage > 0` gate keeps them out of
 /// `MeleeHitNPCs`).
 ///
-/// Order per tick (the C# `ItemCheck` block, `Player.cs:43648-43686`):
+/// Order per tick (the C# `ItemCheck` block, `Player.cs:44063-44105`):
 /// the catch pass runs on EVERY `itemAnimation > 0` tick (no `itemTime`
-/// gate — `:43654`), then the golden/fireproof tile cut. The swing start
+/// gate — `:44063`), then the golden/fireproof tile cut. The swing start
 /// rides the port's autoReuse cadence (all three nets are `autoReuse`
 /// with `useTime == useAnimation`).
 pub(crate) fn update_bug_net(app: &mut App) -> bool {
@@ -668,10 +670,10 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
     if held.count == 0 {
         return true;
     }
-    // The swing start (`Player.cs:42733`'s `controlUseItem &&
+    // The swing start (`Player.cs:43143`'s `controlUseItem &&
     // releaseUseItem && itemAnimation == 0` + the autoReuse restart
-    // `:42819-42822` — all three nets are autoReuse, so no release edge
-    // is needed).
+    // `:53546-53563` — all three nets are autoReuse, so no release edge
+    // is needed; the C# gate has no attackCD term).
     if app.mine_down
         && !app.inventory_open
         && app.swing <= 0.0
@@ -719,7 +721,7 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
         p.width,
         dir,
     );
-    // `ItemCheck_CatchCritters` (`Player.cs:44715-44739`): the slot-order
+    // `ItemCheck_CatchCritters` (`Player.cs:45170-45203`): the slot-order
     // scan. The verdicts are collected first (the player borrow above is
     // immutable; the applies below mutate).
     let mut actions: Vec<(usize, CatchVerdict)> = Vec::new();
@@ -746,7 +748,7 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
         match verdict {
             CatchVerdict::Skip => {}
             CatchVerdict::LavaHurt { hit_dir, npc_kind } => {
-                // `Player.cs:44723-44726`: `Hurt(ByNPC(i), 1, hitDir,
+                // `Player.cs:45184-45186`: `Hurt(ByNPC(i), 1, hitDir,
                 // cooldownCounter: WrongBugNet) > 0 && !dead` → buff 24
                 // (On Fire!) 300 ticks. M4-HAZARD-1: the lane rides its own
                 // `hurt_cooldowns[IMMUNITY_WRONG_BUG_NET]` slot (the C#'s
@@ -808,7 +810,7 @@ pub(crate) fn update_bug_net(app: &mut App) -> bool {
         app.npcs.remove(i);
     }
     app.remap_npc_latches(talk_uid, shop_uid);
-    // `Player.cs:43658-43661`: the golden/fireproof pair cuts tiles with
+    // `Player.cs:44075-44080`: the golden/fireproof pair cuts tiles with
     // `cutExtraTiles: true` on every swing tick, AFTER the catch pass.
     if row.cuts_tiles {
         cut_tiles(app, rx, ry, rw, rh);
@@ -837,6 +839,30 @@ fn poof_of_smoke_packet(poof_at: Vec2) -> crate::net::PoofOfSmoke {
 /// (`Main.cs`'s `SwapRandom` around `MessageBuffer.GetData`); the port
 /// keeps the one `UpdatePlayers` seam for both (ANALYSIS).
 pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
+    catch_npc_with_host(app, i, who, None)
+}
+
+/// [`catch_npc`] with the host's `Server` handle threaded in for the `70`
+/// dispatch (`host_event` runs while `poll_net` has swapped `app.net` to
+/// `NetRole::Off`, `netglue.rs:725`): the `106 PoofOfSmoke` and the
+/// `22 ItemOwner` broadcasts use this handle instead of re-reading
+/// `app.net` (C# `SendData(106, -1, ...)` `NPC.cs:80888`/`:80859` and
+/// `ReserveFor`'s `SendData(22, -1, ...)` under `Main.netMode == 2`).
+pub(crate) fn catch_npc_host(
+    app: &mut App,
+    i: usize,
+    who: u8,
+    server: &crate::net::Server,
+) -> bool {
+    catch_npc_with_host(app, i, who, Some(server))
+}
+
+fn catch_npc_with_host(
+    app: &mut App,
+    i: usize,
+    who: u8,
+    host: Option<&crate::net::Server>,
+) -> bool {
     let Some(n) = app.npcs.get(i) else {
         return false;
     };
@@ -846,7 +872,9 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
     // borrow (app.npcs) must end before the poof arm's whole-app
     // `spawn_ctx()` / field borrows (the NLL last-use is the center read).
     let (cx, cy) = n.center();
-    let net_mode = app_net_mode(app);
+    // The `70` host dispatch sees `app.net == NetRole::Off` (poll_net's
+    // swap) while C# has `Main.netMode == 2`; `host` carries that role.
+    let net_mode = if host.is_some() { 2 } else { app_net_mode(app) };
     let outcome = catch_outcome(net_mode, n.hp > 0, ci, ty, n.spawned_from_statue);
     match outcome {
         CatchOutcome::Nothing => false,
@@ -883,6 +911,14 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                     let (nw, nh) = app.npcs.get(i).map_or((0.0, 0.0), |n| n.size());
                     let new_x = tx as f32 * 16.0 - ((nw as i32) / 2) as f32;
                     let new_y = ty as f32 * 16.0 - nh;
+                    // `:80851` — `SendData(23, -1, -1, null, whoAmI)` before
+                    // the move (the host's full state broadcast).
+                    with_host_server(app, host, |app, server| {
+                        app.send_npc_state_broadcast(server, i);
+                    });
+                    // `:80852` — `Teleport(newPos, 13)` (`NPC.cs:82015-82038`):
+                    // Entry/Exit style-13 effects + the position write +
+                    // `teleportTime`/`teleportStyle` grants.
                     crate::main_dust::npc_teleport(
                         app,
                         crate::main_dust::NpcTeleportReq {
@@ -894,6 +930,22 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                             key: crate::app::RngKey::UpdatePlayers,
                         },
                     );
+                    // `:82034-82037` — `Main.netMode == 2 && Style != 4`:
+                    // `SendData(65, -1, -1, null, 1, whoAmI, newPos.X,
+                    // newPos.Y, Style)`.
+                    with_host_server(app, host, |_, server| {
+                        server.broadcast(&crate::net::S2c::TeleportEntity(
+                            crate::net::TeleportEntity {
+                                entity: i as i16,
+                                x: new_x,
+                                y: new_y,
+                                style: 13,
+                                kind: 1,
+                                get_pos_from_player: false,
+                                extra_info: None,
+                            },
+                        ));
+                    });
                     return false;
                 }
             }
@@ -916,11 +968,8 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             // `Utils.PoofOfSmoke` (`MessageBuffer.cs:3742-3751`). The
             // client arm never reaches here (`netMode == 1` sends `70`
             // first, `NPC.cs:80873-80877`) and SP has no server.
-            if let crate::app::NetRole::Host(server) = &app.net {
-                server.broadcast(&crate::net::S2c::PoofOfSmoke(
-                    poof_of_smoke_packet(poof_at),
-                ));
-            }
+            let pkt = crate::net::S2c::PoofOfSmoke(poof_of_smoke_packet(poof_at));
+            with_host_server(app, host, |_, server| server.broadcast(&pkt));
             true
         }
         CatchOutcome::Convert => {
@@ -952,7 +1001,7 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                     .unwrap_or((0.0, 0.0))
             };
             let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
-            // The C# `worldItem.Center = center` (`Item.cs:49736`) anchors
+            // The C# `worldItem.Center = center` (`Item.cs:41928`) anchors
             // the drop's CENTRE on the truncated player centre; the centre
             // entry places the port's 16×16 box (`ItemDrop::SIZE`,
             // `WorldItem.cs:138`) at `centre - SIZE/2` with no +1 bias
@@ -985,12 +1034,12 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
             if let Some(drop) = app.items.get_mut(slot) {
                 drop.apply_enemy_grab_delay();
             }
-            // The host's own swing reaches the `NetRole::Host` arm and sends
-            // the `22`; the remote `70` handler runs inside `poll_net`'s
-            // swapped-out role (`NetRole::Off`, `netglue.rs:359`), so only
-            // the per-slot hold is recorded there — the wire `22` for that
-            // path needs the handler's `server` (cross-file follow-up).
-            if matches!(&app.net, crate::app::NetRole::Host(_))
+            // The `22` goes out whenever a host server is available: the
+            // host's own swing resolves `NetRole::Host`, the remote `70`
+            // handler carries `host` (poll_net has swapped `app.net` to
+            // `NetRole::Off` around `host_event`, `netglue.rs:725`).
+            if host.is_some()
+                || matches!(&app.net, crate::app::NetRole::Host(_))
                 || !app.remote_players.is_empty()
             {
                 app.net_reserved.insert(
@@ -998,28 +1047,54 @@ pub(crate) fn catch_npc(app: &mut App, i: usize, who: u8) -> bool {
                     (who, crate::item::DEFAULT_GRAB_DELAY as u32),
                 );
             }
-            if let crate::app::NetRole::Host(server) = &app.net {
-                let (ox, oy) = app
-                    .items
-                    .get(slot)
-                    .map_or((drop_pos.x, drop_pos.y), |d| (d.pos.x, d.pos.y));
-                server.broadcast(&crate::net::S2c::ItemOwner(Box::new(
-                    crate::net::ItemOwner {
-                        slot: slot as i16,
-                        reserved_for: who,
-                        hold: crate::item::DEFAULT_GRAB_DELAY as u32,
-                        // `ReserveFor` leaves the fresh `grabDelayPlayer` at
-                        // its 0 default (`WorldItem.cs:24`).
-                        grab_delay_player: 0,
-                        grab_delay: 0,
-                        x: ox,
-                        y: oy,
-                    },
-                )));
-            }
+            // `NetMessage.cs:683-689`: the `22` body writes the drop's LIVE
+            // `grabDelayPlayer`/`grabDelayTime` (a fresh `NewItem` drop under
+            // `ReserveForLocalPlayer` keeps 0/0, `WorldItem.cs:24-26`,
+            // `:282-294`).
+            let (ox, oy, gdp, gd) = app.items.get(slot).map_or(
+                (drop_pos.x, drop_pos.y, 0u8, 0u32),
+                |d| {
+                    (
+                        d.pos.x,
+                        d.pos.y,
+                        d.grab_delay_player,
+                        d.grab_delay_time.max(0) as u32,
+                    )
+                },
+            );
+            let frame = crate::net::S2c::ItemOwner(Box::new(crate::net::ItemOwner {
+                slot: slot as i16,
+                reserved_for: who,
+                hold: crate::item::DEFAULT_GRAB_DELAY as u32,
+                grab_delay_player: gdp,
+                grab_delay: gd,
+                x: ox,
+                y: oy,
+            }));
+            with_host_server(app, host, |_, server| server.broadcast(&frame));
             true
         }
     }
+}
+
+/// Resolve the host's `Server`: the caller's explicit handle (the `70`
+/// dispatch runs inside `poll_net`'s swapped-out `NetRole::Off`) or the live
+/// `NetRole::Host`. The live role is taken out around the closure so the
+/// closure can borrow `&mut App` and `&Server` at once.
+fn with_host_server(
+    app: &mut App,
+    host: Option<&crate::net::Server>,
+    f: impl FnOnce(&mut App, &crate::net::Server),
+) {
+    if let Some(server) = host {
+        f(app, server);
+        return;
+    }
+    let role = std::mem::replace(&mut app.net, crate::app::NetRole::Off);
+    if let crate::app::NetRole::Host(server) = &role {
+        f(app, server);
+    }
+    app.net = role;
 }
 
 /// `Main.netMode` as the port's role enum: 0 SP, 1 client, 2 host.
@@ -1039,16 +1114,16 @@ pub(crate) fn role_net_mode(net: &crate::app::NetRole) -> u8 {
     }
 }
 
-/// `Player.ItemCheck_CutTiles` (`Player.cs:44646-44710`) for the nets:
+/// `Player.ItemCheck_CutTiles` (`Player.cs:45104-45168`) for the nets:
 /// `shouldIgnore` is `TileCutIgnore.None` (the nets are not the Staff of
 /// Regrowth 213/5295, and `dontHurtNature` — the Guide to Plant Fiber
 /// Cordage 5309/5323 grant, `Player.cs:12829-12832` — has no ported
 /// granter, so the flag is always false today; ANALYSIS). The cell walk
 /// is `X / 16 .. (X + W) / 16 + 1` clamped to the world
-/// (`Utils.ClampWithinWorld`, `Utils.cs:428-435`), the cut gate is
+/// (`Utils.ClampWithinWorld`, `Utils.cs:431-438`), the cut gate is
 /// `Main.tileCut[type] || (cutExtraTiles && bonusCutTiles[type])`
-/// (`TileID.cs:566`: the bonus set is {233}) and `WorldGen.CanCutTile`
-/// (`WorldGen.cs:86828-86839`). The 1786 dart arm never fires for the
+/// (`ID/TileID.cs:307`: the bonus set is {233}) and `WorldGen.CanCutTile`
+/// (`WorldGen.cs:88424-88435`). The 1786 dart arm never fires for the
 /// nets. Each cut cell rides the port's full `break_tile` kill (the C#
 /// `WorldGen.KillTile(i, j)` — drops, sounds, the `17` net send).
 fn cut_tiles(app: &mut App, rx: i32, ry: i32, rw: i32, rh: i32) {
@@ -1121,7 +1196,7 @@ fn tile_in_reach_rect(
     let x = range_x.min(20) + tb;
     let y = range_y.min(20) + tb;
     let lx = (p.x / TILE_PX) as i32 - x;
-    let hx = ((p.x + crate::player::WIDTH) / TILE_PX).ceil() as i32 - 1 + x;
+    let hx = ((p.x + p.width) / TILE_PX).ceil() as i32 - 1 + x;
     let ly = (p.y / TILE_PX) as i32 - y;
     let hy = ((p.y + p.height) / TILE_PX).ceil() as i32 - 1 + y;
     tx >= lx && tx <= hx && ty >= ly && ty <= hy
@@ -1142,7 +1217,7 @@ fn tile_in_reach_rect(
 /// itself fires at `ItemTimeIsZero && itemAnimation > 0 && controlUseItem
 /// && altFunctionUse == 0` (`:44035` — the port's `!place_down` stands in
 /// for the alt-use suppression). The consumable stack drains on the
-/// release tick (`Player.cs:43280-43322` — `itemTime == itemTimeMax`
+/// release tick (`Player.cs:43691-43735` — `itemTime == itemTimeMax`
 /// right after `ApplyItemTime`).
 pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     let held = app.inventory[app.selected];
@@ -1235,7 +1310,7 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     } else {
         release_npc(app, x, y, make_npc, registry::place_style(held.kind), who);
     }
-    // The consumable drain (`Player.cs:43315-43322`): the stack--, and
+    // The consumable drain (`Player.cs:43691-43737`): the stack--, and
     // the emptied slot's `itemTime = itemAnimation` tail rides the
     // port's swing counter (the slot airs out).
     app.inventory[app.selected].count = app.inventory[app.selected].count.saturating_sub(1);
@@ -1249,7 +1324,7 @@ pub(crate) fn update_critter_release(app: &mut App, world_pos: Vec2) -> bool {
     true
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70133`): an active,
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`): an active,
 /// fully solid tile — not a solid-top, not a half brick, no slope and
 /// not inactive. The out-of-world read is `false` (the C# catch arm) —
 /// the same body as `grapple.rs`/`npc.rs`'s private copies (the house
@@ -1388,8 +1463,8 @@ fn release_npc_impl(
     let mut npc = Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 0, 0.0);
     npc.slime = slime;
     npc.release_owner = who;
-    // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:80772`,
-    // `activeTime = 750` `NPC.cs:95186`).
+    // `NewNPC`'s `timeLeft = (int)(activeTime * 1.25)` (`NPC.cs:81751`,
+    // `activeTime = 750` `NPC.cs:6195`).
     npc.despawn_timer = (750.0 * 1.25) as i32;
     if let Some(ai2) = plan.ai2 {
         npc.ai[2] = ai2;
@@ -1485,9 +1560,9 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_net_rows_match_the_item_registry() {
-        // Item.cs:21305-21315 (1991), :29541-29553 (3183), :39480-39492
+        // Item.cs:17852-17860 (1991), :24950-24960 (3183), :33392-33402
         // (4821): useTime == useAnimation, autoReuse, useTurn, useStyle 1,
-        // damage −1 (the explicit type OR admits them, Player.cs:43648).
+        // damage −1 (the explicit type OR admits them, Player.cs:44063).
         for row in NET_ROWS.iter() {
             let d = registry::get(row.kind).expect("the net row exists");
             assert_eq!(d.use_time as i32, row.use_ticks, "kind {}", row.kind);
@@ -1508,11 +1583,11 @@ mod tests {
     #[test]
     fn s1_p_i36_the_catch_item_rows_match_set_defaults() {
         // The base rows, one per cited SetDefaults arm.
-        assert_eq!(catch_item(46, 0.0), 2019); // NPC.cs:9346
+        assert_eq!(catch_item(46, 0.0), 2019); // NPC.cs:9386
         assert_eq!(catch_item(303, 0.0), 2019); // the bunny variants share it
         assert_eq!(catch_item(337, 0.0), 2019);
         assert_eq!(catch_item(540, 0.0), 2019);
-        assert_eq!(catch_item(55, 0.0), 261); // NPC.cs:9472
+        assert_eq!(catch_item(55, 0.0), 261); // NPC.cs:9512
         assert_eq!(catch_item(230, 0.0), 261); // NPC.cs:11977
         assert_eq!(catch_item(74, 0.0), 2015); // NPC.cs:9800
         assert_eq!(catch_item(297, 0.0), 2016);
@@ -1521,7 +1596,7 @@ mod tests {
         assert_eq!(catch_item(300, 0.0), 2003); // NPC.cs:12887
         assert_eq!(catch_item(148, 0.0), 2205); // NPC.cs:10871
         assert_eq!(catch_item(149, 0.0), 2205);
-        assert_eq!(catch_item(355, 0.0), 1992); // NPC.cs:13529
+        assert_eq!(catch_item(355, 0.0), 1992); // NPC.cs:13569
         assert_eq!(catch_item(357, 0.0), 2002); // NPC.cs:13596
         assert_eq!(catch_item(358, 0.0), 2004);
         assert_eq!(catch_item(359, 0.0), 2006);
@@ -1538,7 +1613,7 @@ mod tests {
         assert_eq!(catch_item(377, 0.0), 2740);
         assert_eq!(catch_item(538, 0.0), 3563);
         assert_eq!(catch_item(539, 0.0), 3564);
-        assert_eq!(catch_item(583, 0.0), 4068); // NPC.cs:16596
+        assert_eq!(catch_item(583, 0.0), 4068); // NPC.cs:16635-16642
         assert_eq!(catch_item(584, 0.0), 4069);
         assert_eq!(catch_item(585, 0.0), 4070);
         assert_eq!(catch_item(592, 0.0), 4274);
@@ -1682,7 +1757,7 @@ mod tests {
 
     #[test]
     fn s1_p_i36_the_lava_bait_set_is_the_three_underworld_items() {
-        // ItemID.cs:1306 — CreateBoolSet(4849, 4845, 4847).
+        // ItemID.cs:1078 — CreateBoolSet(4849, 4845, 4847).
         assert!(is_lava_bait(4845));
         assert!(is_lava_bait(4847));
         assert!(is_lava_bait(4849));
@@ -1744,7 +1819,7 @@ mod tests {
         assert_eq!(catch_outcome(2, true, 261, 55, false), CatchOutcome::Convert);
     }
 
-    // ---- The swing rectangle (Player.cs:45099-45190 + 50715-50852) ----
+    // ---- The swing rectangle (Player.cs:45571-45662 + 51423-51560) ----
 
     #[test]
     fn s1_p_i36_the_plain_net_rect_walks_the_thirds() {
@@ -2175,6 +2250,32 @@ mod tests {
             assert_eq!(def.id, cage as u16);
             assert_eq!(def.tile, Some(tile), "cage {cage} furniture tile");
         }
+    }
+
+    /// c4517 — the net swing start uses the post-decrement convention
+    /// (`app.swing = max - 1` ticks, `attack_cd = 0`) and no stale
+    /// `attack_cd` refuses the use (`Player.cs:43143`/`:52402`).
+    #[test]
+    fn c4517_bug_net_starts_with_the_post_decrement_swing() {
+        use crate::app::flow::front_flow_tests::flow_app;
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("net".into(), 64, 64);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.inventory[app.selected] = crate::item::ItemSlot {
+            kind: 1991,
+            name: "",
+            count: 1,
+            prefix: 0,
+        };
+        app.mine_down = true;
+        app.swing = 0.0;
+        app.attack_cd = 5.0;
+        app.reuse_delay = 0.0;
+        app.item_time = 0.0;
+        assert!(update_bug_net(&mut app));
+        assert_eq!((app.swing_max * 60.0).round() as i32, 25);
+        assert_eq!((app.swing * 60.0).round() as i32, 24, "max - 1 on the start tick");
+        assert_eq!(app.attack_cd, 0.0, "StartActualUse resets attackCD");
     }
 
     /// c0523 — `NPC.CatchNPC` wraps `Item.NewItem` in

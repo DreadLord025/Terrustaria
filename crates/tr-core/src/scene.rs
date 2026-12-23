@@ -10,7 +10,6 @@
 //! feeds [`SceneMetrics`] lives in `tr-app` (`world_sim::scene_scan`) because
 //! the scan is centered on the player, which is a `tr-app` type.
 
-use crate::tile_light::FastRandom;
 use crate::world::World;
 
 /// How many tile kinds the window counts cover (`_tileCounts`, `TileID.Count`).
@@ -2719,7 +2718,8 @@ pub enum FilterId {
     Graveyard,
     /// `Filters.Scene["BloodMoon"]` — `BloodMoonScreenShaderData` (`:27`).
     BloodMoon,
-    /// `Filters.Scene["Noir"]` (`:29`); monolith-gated, no M1 activation path.
+    /// `Filters.Scene["Noir"]` (`:29`); monolith-gated (`metrics.noir_monolith`,
+/// tile 725 with `frame_y >= 54`; `SceneState.cs:126`).
     Noir,
     /// `Filters.Scene["Sandstorm"]` — the foreground Filter (`:30-31`).
     Sandstorm,
@@ -3292,8 +3292,9 @@ pub fn blood_moon_opacity(
 /// ±40 tiles) and the depth into the underworld (`TileCenter.Y -
 /// UnderworldLayer`; `Main.UnderworldLayer = maxTilesY - 200`, `Main.cs:2790`).
 /// The tileColor leg's range is inverted (0.5 → 0.1): darker tiles read as
-/// more noir. No M1 activation path (the monolith is M4 content) — the
-/// formula is ported for DW-3.2 and wired to the FilterNoir pass.
+/// more noir. Activated off the scanned `noir_monolith` metric
+/// (`filters.rs` `apply_visuals`, `SceneState.cs:126`); wired to the
+/// `FilterNoir` pass.
 pub fn noir_intensity(
     tile_color: [f32; 3],
     world_surface: i32,
@@ -3320,14 +3321,15 @@ pub fn noir_intensity(
     lerp(deep, 0.15, underworld_leg)
 }
 
-/// `SceneState.cs:118-124`: the Noir dither offset re-rolls from
-/// `new Random((int)(Main.GlobalTimeWrappedHourly * 10f))` per frame. The
-/// .NET `System.Random` sequence is not ported — the house `FastRandom`
-/// stands in (unobservable in M1: Noir never activates; deviation recorded
-/// for ANALYSIS).
+/// `SceneState.cs:149-151`: the Noir dither offset re-rolls from
+/// `Random random = new Random((int)(Main.GlobalTimeWrappedHourly * 10f))`
+/// with two `NextDouble()` draws. `UnifiedRandom` is the .NET Framework
+/// `System.Random` Knuth subtractive generator (same `SetSeed` warm-up,
+/// `InternalSample`/`Sample`), so the two draws match `System.Random.NextDouble`
+/// bit for bit; cast to f32 like C# `(float)random.NextDouble()`.
 pub fn noir_image_offset(global_time: f32) -> [f32; 2] {
-    let mut rng = FastRandom::new((global_time * 10.0) as i32 as u32 as u64);
-    [rng.next_float(), rng.next_float()]
+    let mut rng = crate::UnifiedRandom::new((global_time * 10.0) as i32);
+    [rng.next_double() as f32, rng.next_double() as f32]
 }
 
 /// `SceneState.cs:136-141` — the Sandstorm Filter (foreground) parameters:
@@ -4931,7 +4933,7 @@ mod tests {
 
     #[test]
     fn noir_image_offset_is_deterministic_per_tenth_second() {
-        // `SceneState.cs:118`: the seed is (int)(GlobalTime * 10) — stable
+        // `SceneState.cs:149`: the seed is (int)(GlobalTime * 10) — stable
         // within a tenth of a second, changing across tenths.
         let a = noir_image_offset(1.234);
         let b = noir_image_offset(1.239);

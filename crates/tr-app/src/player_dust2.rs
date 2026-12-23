@@ -561,6 +561,15 @@ pub(crate) struct MowLawnDust {
     /// `num = (1 - itemAnimation/itemAnimationMax)*2`; the lerp t is
     /// `num < 1 ? 1-num : num-1`.
     pub num: f32,
+    /// c13361/c13362 — the C# `vector` anchor (`:20438-20448`): the
+    /// `CenteredRectangle(vector, 8x20)` NPC box and the `MowGrassTile` probe.
+    pub vector: Vec2,
+    /// c13361/c13362 — C# `direction` (`:20463-20475`): the inset box is
+    /// inset toward the swing and `rectangle.X -= direction * 10`.
+    pub facing: i32,
+    /// c13361/c13362 — `:20464`: `velocity.X * direction > 0 || velocity.Y *
+    /// gravDir > 0` (gravDir 1), gates the `CollideWithNPCs` half.
+    pub moving: bool,
 }
 
 /// `:20455-20462` — one type-31 `NewDustDirect`, box 0×0 at the lerp point,
@@ -1120,6 +1129,9 @@ mod tests {
             a: Vec2::new(100.0, 200.0),
             b: Vec2::new(110.0, 200.0),
             num: 0.5, // t = 1−0.5 = 0.5 → lerp midpoint (105, 200)
+            vector: Vec2::new(105.0, 200.0),
+            facing: 1,
+            moving: false,
         };
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(1);

@@ -58,7 +58,7 @@ pub(crate) fn update_prioritized_town_npc(npcs: &[Npc], state: &mut ArrivalState
         // `:72406`: active && homeless && townNPC && timeout == 0 && type
         // != 368 && type != 160. The live list holds only active NPCs.
         if n.kind.is_town_npc_flag()
-            && n.home.is_none()
+            && (n.homeless || n.home.is_none())
             && n.look_for_home_timeout == 0
             && !matches!(n.kind.net_id(), 368 | 160)
         {

@@ -1,17 +1,17 @@
 //! The Empress of Light's dedicated NPC draw (`Main.DrawNPCDirect_HallowBoss`,
-//! `Main.cs:26471-26652`, dispatched from `DrawNPCDirect`'s case 636 at
-//! `:24150-24152`) + the arm-frame picker (`DrawNPCDirect_GetHallowBossArmFrame`,
-//! `:26654-26807`) + the 636 `GetAlpha` tint arm (`NPC.cs:93501-93505`).
+//! `Main.cs:27083-27269`, dispatched from `DrawNPCDirect`'s case 636 at
+//! `:24668-24670`) + the arm-frame picker (`DrawNPCDirect_GetHallowBossArmFrame`,
+//! `:27271-27494`) + the 636 `GetAlpha` tint arm (`NPC.cs:94787-94791`).
 //!
 //! W4-d125 remainders 2+5 (the OurFavoriteColor tint + the trail/draw work).
 //! The census correction: `Main.OurFavoriteColor` is a STATIC
-//! `new Color(255, 231, 69)` (`Main.cs:66748`, the only write in the whole
+//! `new Color(255, 231, 69)` (`Main.cs:892`, the only write in the whole
 //! decompile) — there is NO hue-cycle on the static itself. The hue-cycle
-//! the brief means is the arm's GLOW colour (`:26611-26614`):
+//! the brief means is the arm's GLOW colour (`:27226-27229`):
 //! `hslToRgb((sin(GlobalTimeWrappedHourly * 2π * 0.5) * 0.5 + 0.5) * 0.08
-//! + 0.6, 1, 0.5)`, A=0, ×0.6 — and the ENRAGED branch (`:26615-26620`)
+//! + 0.6, 1, 0.5)`, A=0, ×0.6 — and the ENRAGED branch (`:27230-27235`)
 //! replaces it with `OurFavoriteColor`, A=0, ×0.3. Both then scale by
-//! `num4 * Opacity` (`:26621`).
+//! `num4 * Opacity` (`:27236`).
 //!
 //! Pure fns over byte colours (the XNA two-step truncation convention,
 //! `render/special_tiles.rs`'s `xna_*` helpers): the wiring in
@@ -24,10 +24,10 @@
 //!   `Extra_187` the 8-frame phase-2 wings) were deferred on the solo page
 //!   (+64..+214 px, `tools/_d125_sheets_measure.js`); the multi-page atlas
 //!   now packs all five (J4-1/J4-3), so the arms and the shader copy draw.
-//! * The `GameShaders.Misc["HallowBoss"]` body pass (`:26599-26610`) is a
+//! * The `GameShaders.Misc["HallowBoss"]` body pass (`:27214-27225`) is a
 //!   compiled HLSL effect not in the decompile — the port draws the
 //!   `Extra_157` copy with the plain tint (the pillar-glow precedent).
-//! * The state-8/9/10 ghost copies (`:26523-26594`) read
+//! * The state-8/9/10 ghost copies (`:27135-27209`) read
 //!   `Matrix.CreateRotationX/Y/Z` 3-D spins + `Main.timeForVisualEffects`;
 //!   ported as pure geometry here ([`hallow_boss_ghost_ring`]), the wiring
 //!   pushes every copy when the overlay sheets exist.
@@ -39,7 +39,7 @@ use crate::ui::color::multiply_rgba;
 use tr_core::scene::get_lerp_value;
 use tr_core::tile_light::hsl_to_rgb;
 
-/// `Main.OurFavoriteColor` (`Main.cs:66748`) — the static UI gold.
+/// `Main.OurFavoriteColor` (`Main.cs:892`) — the static UI gold.
 pub(crate) const OUR_FAVORITE_COLOR: [u8; 4] = [255, 231, 69, 255];
 
 /// XNA `Color.Lerp` per channel, truncating cast (the `dust_table.rs`

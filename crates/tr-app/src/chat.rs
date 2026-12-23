@@ -16,20 +16,20 @@ pub const COLOR_SERVER_MESSAGE: [u8; 3] = [255, 240, 20];
 pub const COLOR_COMMAND: [u8; 3] = [250, 250, 0];
 pub const COLOR_ERROR: [u8; 3] = [250, 0, 0];
 
-/// `Player.KillMe`'s broadcast literal (`Player.cs:38920`):
+/// `Player.KillMe`'s broadcast literal (`Player.cs:39301`):
 /// `new Color(225, 25, 25)` — **not** `ChatColors.Death` (255, 25, 25,
 /// which the `/death` commands use, K8-8).
 pub const COLOR_DEATH_BROADCAST: [u8; 3] = [225, 25, 25];
 
-/// `Main.mcColor` (`Main.cs:66765`): `new Color(1f, 0.6f, 0f)` → the
+/// `Main.mcColor` (`Main.cs:984`): `new Color(1f, 0.6f, 0f)` → the
 /// truncating `(int)(c * 255)` ctor → (255, 153, 0). Mediumcore chat colour
-/// (`Player.ChatColor()`, `Player.cs:34745-34752`, K8-7).
+/// (`Player.ChatColor()`, `Player.cs:35074-35082`, K8-7).
 pub const COLOR_MEDIUMCORE: [u8; 3] = [255, 153, 0];
-/// `Main.hcColor` (`Main.cs:66766`): `new Color(1f, 0.15f, 0.1f)` →
+/// `Main.hcColor` (`Main.cs:986`): `new Color(1f, 0.15f, 0.1f)` →
 /// (255, 38, 25). Hardcore chat colour (K8-7).
 pub const COLOR_HARDCORE: [u8; 3] = [255, 38, 25];
 
-/// `Player.ChatColor()` (`Player.cs:34745-34752`): difficulty 1 → `mcColor`,
+/// `Player.ChatColor()` (`Player.cs:35074-35082`): difficulty 1 → `mcColor`,
 /// 2 → `hcColor`, everything else (classic/Journey) → `Color.White`.
 pub fn chat_color(difficulty: u8) -> [u8; 3] {
     match difficulty {
@@ -1494,8 +1494,9 @@ impl ChatMonitor {
         }
         // `Main.cs:20089-20107`: the held-Backspace repeat machine. The
         // press edge is consumed by `backspace_press` (the event loop),
-        // which also sets `backspace_held_old`; here only the held&old
-        // countdown can fire.
+        // which leaves `backspace_held_old` false so the same-frame tick
+        // takes the press-frame `else` arm; the held&old countdown starts on
+        // the next update.
         if self.backspace_repeat.step(self.backspace_held, self.backspace_held_old) {
             if !self.text.is_empty() {
                 delete_last_token(&mut self.text);
@@ -1546,8 +1547,11 @@ impl ChatMonitor {
     }
 
     /// The press edge of `Main.GetInputText`'s Backspace arm
-    /// (`Main.cs:20108`): the edge trims once, the machine seeds 7/15, and
-    /// the next update's `backspace_held_old` makes the counter tick.
+    /// (`Main.cs:20108`): the edge trims once and the press frame takes the
+    /// `else` branch of the repeat machine (rate 7 / count 15, no decrement,
+    /// `:20383-20387`). `backspace_held_old` stays `false` so the same
+    /// frame's `input_tick` also takes that press-frame `else` arm (setting
+    /// `old = held`); the first held&&old decrement is the next update.
     pub fn backspace_press(&mut self) -> bool {
         self.backspace_repeat.step(true, false);
         let changed = !self.text.is_empty();
@@ -1558,7 +1562,7 @@ impl ChatMonitor {
             self.text_dirty = true;
         }
         self.backspace_held = true;
-        self.backspace_held_old = true;
+        self.backspace_held_old = false;
         changed
     }
 
@@ -1733,7 +1737,7 @@ impl ChatMonitor {
         // relayed verbatim like the C# outgoing-message broadcast
         // (`Main.cs:18635-18646`), independent of the 500-line monitor cache.
         self.relay_out = Some(Vec::new());
-        // `Player.ChatColor()` (`Player.cs:34745-34752`) — the Say line and
+        // `Player.ChatColor()` (`Player.cs:35074-35082`) — the Say line and
         // the overhead both ride the player's difficulty colour (K8-7).
         let say_color = chat_color(player.map_or(0, |p| p.difficulty));
         match command {
@@ -1883,8 +1887,8 @@ impl ChatMonitor {
                 // the Death color. The host relayed a peer's `net::PlayerNet`
                 // counters through `deaths`.
                 let count = deaths.map_or_else(
-                    || player.map_or(0, |p| p.deaths_pve.max(0) as u32),
-                    |d| d.0.max(0) as u32,
+                    || player.map_or(0, |p| p.deaths_pve),
+                    |d| d.0 as i32,
                 );
                 let key = if count == 1 {
                     "LegacyMultiplayer.25"
@@ -1905,8 +1909,8 @@ impl ChatMonitor {
             "PVPDeath" => {
                 // `PVPDeathCommand` (`:11-18`): the PVP counter, same keys.
                 let count = deaths.map_or_else(
-                    || player.map_or(0, |p| p.deaths_pvp.max(0) as u32),
-                    |d| d.1.max(0) as u32,
+                    || player.map_or(0, |p| p.deaths_pvp),
+                    |d| d.1 as i32,
                 );
                 let key = if count == 1 {
                     "LegacyMultiplayer.26"
@@ -1933,14 +1937,12 @@ impl ChatMonitor {
                 // [`Self::command_roster`].
                 let pvp = command == "AllPVPDeath";
                 let fallback = match deaths {
-                    Some((pve, pvp_count)) => {
-                        (if pvp { pvp_count } else { pve }).max(0) as u32
-                    }
+                    Some((pve, pvp_count)) => (if pvp { pvp_count } else { pve }) as i32,
                     None => player.map_or(0, |p| {
-                        (if pvp { p.deaths_pvp } else { p.deaths_pve }).max(0) as u32
+                        if pvp { p.deaths_pvp } else { p.deaths_pve }
                     }),
                 };
-                let mut rows: Vec<(String, u32)> = if self.command_roster.is_empty() {
+                let mut rows: Vec<(String, i32)> = if self.command_roster.is_empty() {
                     vec![(player_name.to_string(), fallback)]
                 } else {
                     self.command_roster
@@ -1948,7 +1950,7 @@ impl ChatMonitor {
                         .map(|(name, pve, pvp_count)| {
                             (
                                 name.clone(),
-                                (if pvp { *pvp_count } else { *pve }).max(0) as u32,
+                                (if pvp { *pvp_count } else { *pve }) as i32,
                             )
                         })
                         .collect()
@@ -1983,10 +1985,13 @@ impl ChatMonitor {
             }
             "BossDamage" => {
                 // `BossDamageCommand.ProcessIncomingMessage` (`:11-25`)
-                // iterates `NPCDamageTracker.RecentAttempts()`; with no
-                // tracked attempt it prints **nothing** (never the help
-                // description). The port has no `NPCDamageTracker` yet, so
-                // this is the empty-attempt arm (K8-11).
+                // iterates `NPCDamageTracker.RecentAttempts()` and sends
+                // `item.GetReport(Main.player[i])` in `ChatColors.World` to
+                // every active player; with no tracked attempt it prints
+                // **nothing** (never the help description). The whole
+                // `NPCDamageTracker`/`BossDamageTracker` system is unported
+                // (documented deviation, docs/ANALYSIS.md), so this is the
+                // empty-attempt arm (K8-11).
             }
             _ => {
                 // The unknown-command fallback: Say consumes the text
@@ -2019,7 +2024,7 @@ impl ChatMonitor {
     }
 }
 
-/// `Player.KillMe`'s death broadcast (`Player.cs:38920`): the literal
+/// `Player.KillMe`'s death broadcast (`Player.cs:39301`): the literal
 /// `(225, 25, 25)`, not `ChatColors.Death` (K8-8).
 pub fn broadcast_death(chat: &mut ChatMonitor, text: &str) {
     // The C# line is the resolved NetworkText — "X was slain..." with the
@@ -2278,7 +2283,8 @@ mod tests {
             chat.messages[0].text,
             "*Peer was slain by other players 1 time."
         );
-        // A negative wire counter floors to 0, like the `PlayerNet` `i16`.
+        // C# formats the raw signed int (`DeathCommand.cs:13`), no clamp:
+        // a negative wire counter prints as-is (e.g. "-1 times").
         chat.execute_command_with_deaths(
             "AllDeath",
             "",
@@ -2288,7 +2294,7 @@ mod tests {
             None,
             Some((-1, 0)),
         );
-        assert_eq!(chat.messages[0].text, "*Peer was slain 0 times.");
+        assert_eq!(chat.messages[0].text, "*Peer was slain -1 times.");
     }
 
     #[test]
@@ -2402,7 +2408,7 @@ mod tests {
     #[test]
     fn the_death_broadcast_uses_the_killme_literal_color() {
         // `Player.KillMe` broadcasts `new Color(225, 25, 25)`
-        // (`Player.cs:38920`) — not `ChatColors.Death` (255, 25, 25).
+        // (`Player.cs:39301`) — not `ChatColors.Death` (255, 25, 25).
         let mut chat = ChatMonitor::default();
         broadcast_death(&mut chat, "Belsin was slain...");
         assert_eq!(chat.messages[0].text, "Belsin was slain...");
@@ -2410,8 +2416,8 @@ mod tests {
         assert_ne!(chat.messages[0].color, COLOR_DEATH);
     }
 
-    /// `Player.ChatColor()` (`Player.cs:34745-34752`) + `Main.mcColor`/`hcColor`
-    /// (`Main.cs:66765-66766`, XNA's truncating float→byte ctor): the Say
+    /// `Player.ChatColor()` (`Player.cs:35074-35082`) + `Main.mcColor`/`hcColor`
+    /// (`Main.cs:984/986`, XNA's truncating float→byte ctor): the Say
     /// line and its overhead intent both ride the local difficulty colour
     /// (K8-7).
     #[test]
@@ -2489,7 +2495,8 @@ mod tests {
         chat.send("/me waves", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
         assert_eq!(chat.messages[0].text, "*Belsin waves");
         assert_eq!(chat.messages[0].color, [200, 100, 0]);
-        // `/bossdamage` with no tracker prints nothing (never the help text).
+        // `/bossdamage` with no tracker prints nothing (never the help text);
+        // the `NPCDamageTracker` port is deferred (docs/ANALYSIS.md).
         let before = chat.messages.len();
         chat.send("/bossdamage", "Belsin", &mut tr_core::UnifiedRandom::new(1), &mut crate::emotes::EmoteSystem::default());
         assert_eq!(chat.messages.len(), before);
@@ -2627,7 +2634,7 @@ mod tests {
     }
 
     /// `RemadeChatMonitor.Offset`/`ClampMessageIndex` (`:131-168`) +
-    /// `Main.DoUpdate_HandleChat` (`Main.cs:18314-18334`): Up moves the window
+    /// `Main.DoUpdate_HandleChat` (`Main.cs:18579-18611`): Up moves the window
     /// toward the older lines, Down back, the clamp holds
     /// `len - _showCount`, and closing resets to the newest.
     #[test]
@@ -2729,7 +2736,7 @@ mod tests {
         assert_eq!(chat.messages[0].text, "plain [x] text");
     }
 
-    /// `DoUpdate_HandleChat` (`Main.cs:18355`): an empty Enter never reaches
+    /// `DoUpdate_HandleChat` (`Main.cs:18635`): an empty Enter never reaches
     /// the command processor, so no name-only "Belsin " line is appended.
     #[test]
     fn an_empty_send_appends_nothing() {
@@ -2744,8 +2751,8 @@ mod tests {
         assert_eq!(chat.pending_overhead, None);
     }
 
-    /// W4-g23 — the `NewText` cue tail wiring (`Main.cs:64632-64642`): every
-    /// append queues exactly one legacy 12 (`:64635`/`:64641`), the drain
+    /// W4-g23 — the `NewText` cue tail wiring (`Main.cs:66451-66461`): every
+    /// append queues exactly one legacy 12 (`:66454`/`:66460`), the drain
     /// empties the queue in append order, and `update` (the timer decay)
     /// queues nothing.
     #[test]
@@ -2780,14 +2787,14 @@ mod tests {
         assert_eq!(chat_line_width_limit(473.0, 1.1), 109);
     }
 
-    /// `Main.cs:18338-18345`: the input trims its tail while the measured
+    /// `Main.cs:18618-18625`: the input trims its tail while the measured
     /// width exceeds `ChatLineWidthLimit - 10`, removing `1 + (int)(excess)/100`
     /// UTF-16 units per pass. K8-6.
     #[test]
     fn the_chat_input_trims_to_the_width_limit() {
         let measure = |t: &str| t.chars().count() as f32 * 10.0;
         // 130 limit -> 120 px; 20 chars (200 px) shrink one at a time to 12.
-        // `Main.cs:18338` runs the trim only inside `if (text != chatText)` —
+        // `Main.cs:18618` runs the trim only inside `if (text != chatText)` —
         // the port's `text_dirty`. A test edit sets it exactly like a key.
         let mut chat = ChatMonitor::default();
         chat.text = "a".repeat(20);
@@ -2800,12 +2807,18 @@ mod tests {
         chat.text_dirty = true;
         chat.trim_input_width(130, measure);
         assert_eq!(chat.text, "abc");
-        // A pathological measure removes (int)(excess)/100 extra units.
+        // Pathological measure (5000 px on 5 chars): C# computes
+        // `num2 = 48`, `length = 5 - 1 - 48 = -44` and calls
+        // `Utils.TrimUserString` → `Substring(0, -44)`, which throws
+        // ArgumentOutOfRangeException (`Main.cs:18623-18624`,
+        // `Utils.cs:3008-3012`). The port's `saturating_sub` clamps keep to 0
+        // and empties the line: a deliberate safety deviation (not C# parity),
+        // recorded in docs/ANALYSIS.md.
         let huge = |_: &str| 5000.0;
         chat.text = "abcde".into();
         chat.text_dirty = true;
         chat.trim_input_width(130, huge);
-        assert!(chat.text.is_empty(), "the 48-unit removal empties it");
+        assert!(chat.text.is_empty(), "the saturating clamp empties it");
         // Empty text never loops.
         chat.text.clear();
         chat.text_dirty = true;
@@ -3076,7 +3089,7 @@ mod tests {
         assert_eq!(spans[2].text, "[gn:3]");
     }
 
-    /// `Main.GetInputText`'s whole-tag backspace (`Main.cs:20108-20112`): an
+    /// `Main.GetInputText`'s whole-tag backspace (`Main.cs:20388-20392`): an
     /// ending `[i:…]`/`[g:…]` tag drops as a unit, a plain tail trims one
     /// character (L3-20).
     #[test]
@@ -3211,7 +3224,7 @@ mod tests {
         assert_eq!(rows[1].text, "aaaaaaaaaa");
     }
 
-    /// `Main.cs:18322-18330`: the scroll is a **per-update** poll of the held
+    /// `Main.cs:18601-18610`: the scroll is a **per-update** poll of the held
     /// keys, Up winning over Down; the OS repeat path never advances it
     /// (K8-13b).
     #[test]
@@ -3233,7 +3246,7 @@ mod tests {
         chat.scroll_up_held = false;
         chat.update();
         assert_eq!(chat.start_line, 2);
-        // Closed: `Main.cs:18314-18318` resets the offset every update.
+        // Closed: `Main.cs:18594-18598` resets the offset every update.
         chat.open = false;
         chat.update();
         assert_eq!(chat.start_line, 0);
@@ -3250,12 +3263,17 @@ mod tests {
         chat.text = "abcdef".into();
         assert!(chat.backspace_press());
         assert_eq!(chat.text, "abcde");
+        // The same-frame input_tick is the C# press frame's `else` arm
+        // (rate 7 / count 15, no held&&old decrement); the countdown starts
+        // on the next update.
+        chat.update();
+        assert_eq!(chat.text, "abcde", "press frame never counts down");
         // 15 held updates only count the 15-frame seed down.
         for _ in 0..15 {
             chat.update();
         }
         assert_eq!(chat.text, "abcde", "no repeat yet");
-        // The 16th fires one repeat at `round(6.25) = 6`.
+        // The 16th held update fires one repeat at `round(6.2) = 6`.
         chat.update();
         assert_eq!(chat.text, "abcd");
         // A repeat change is one sound 12 (`Main.cs:18627-18630`), queued for

@@ -1,7 +1,6 @@
 //! The aiStyle-111 family — the DD2 Lightning Bug
 //! (`NPC.AI_111_DD2LightningBug`, `NPC.cs:67046-67254`, dispatched at
-//! `:41529-41532`). W4-d33, research/25 row 111, CODE-ONLY MODE (no
-//! compiler invoked; the witness tests below are written, not run).
+//! `:41529-41532`). W4-d33, research/25 row 111.
 //!
 //! ## Census
 //!
@@ -10,17 +9,17 @@
 //! row `NPC.cs:16576-16593`). The census of `this.aiStyle = 111;`
 //! across the decompiled tree returns exactly that one hit (`:16580`)
 //! — no projectile-space user. The arm's `type == 576 || type == 577`
-//! dust-gate branch (`:67137`) is DEAD for the style's own member (the
+//! dust-gate branch (`:67140`) is DEAD for the style's own member (the
 //! Ogres ride aiStyle 107) — ported verbatim behind the `npc_type`
 //! parameter anyway. The kind IS wired: the `npc.rs` variant
-//! `NpcKind::DD2LightningBug` (cs_id 578 at `npc/data.rs:985`;
-//! `ai_style() == 111` at `npc/data.rs:6685`) reaches
+//! `NpcKind::DD2LightningBug` (cs_id 578 in `npc/data.rs::cs_id`;
+//! `ai_style() == 111` in `npc/data.rs::ai_style`) reaches
 //! [`style111_step`] through the `111 => self.axis_style111(...)` arm of
 //! `Npc::update_ai` (fn `npc.rs::axis_style111`), and the live FindFrame
 //! case 578 is the `NpcKind::DD2LightningBug` arm of `npc.rs::find_frame`.
-//! Only the neighbourhood feed (the arm passes
-//! `neighbors: &[]`) and the sound drain (`let _ = out.sounds;`) are
-//! stubbed.
+//! Both seams are live: the arm passes the tick-stamped `dd2_neighbors`
+//! (`npc.rs::axis_style111`) and drains `out.sounds` into `wants_sound`
+//! (the tracked-cue drain).
 //!
 //! ## The machine
 //!
@@ -28,7 +27,7 @@
 //! apart from its siblings, hovers at the target and fires jittered
 //! bolts on a 5-tick charge / 30-tick rest cycle.
 //!
-//! The 578 head (`:67067-67115`): the tunables flip to speed 4, the
+//! The 578 head (`:67067-67116`): the tunables flip to speed 4, the
 //! 20/20 approach blends, separation 0.1, bolt 682
 //! (`ProjectileID.DD2LightningBugZap` — the C# writes the literal),
 //! damage 50, charge 5 / rest 30, bolt speed 10, hover band 50; the
@@ -39,10 +38,10 @@
 //! `vx*direction > 0` flip, the `vy > 0` ×-0.5 flip) and the
 //! `Next(80) == 0` spark pair (ONE `NextFloat` angle →
 //! `ToRotationVector2`, TWO `NewDustPerfect` 272 at Center with the
-//! ×1.1 / ×1.5 velocities, noGravity; `customData = this` is the
-//! dropped field — the port's Dust has no customData, documented).
+//! ×1.1 / ×1.5 velocities, noGravity, both tagged `customData = this`
+//! as `Dust::custom_npc`, the type-272 NPC follower).
 //!
-//! The materialize (`:67116-67156`, 578-only): `localAI[1] == 0` sets
+//! The materialize (`:67118-67156`, 578-only): `localAI[1] == 0` sets
 //! alpha 255; `== 30` plays the tracked portal-spawn cue (the audio
 //! seam); `< 60` increments, `alpha -= 5` floored 0, and runs
 //! `(int)localAI[1] / 10` dust iterations — each `Next(5) == 0` (1 for
@@ -55,7 +54,7 @@
 //! same-type NPC within Manhattan `width` pushes ±0.1 per axis (the
 //! sign of the position difference; ties push +).
 //!
-//! The hover (`:67182-67221`): `rotation = |vx| * direction * 0.1`,
+//! The hover (`:67182-67224`): `rotation = |vx| * direction * 0.1`,
 //! `spriteDirection = direction`; the aim
 //! `SafeNormalize(targetCenter - muzzle, UnitY) * speed`; the
 //! `CanHit(Center, 1, 1, targetCenter, 1, 1)` sight gate. The negative
@@ -76,7 +75,7 @@
 //!
 //! ## The target seam
 //!
-//! `NPCUtils.TargetClosestOldOnesInvasion` (`NPCUtils.cs:262-278`) is
+//! `NPCUtils.TargetClosestOldOnesInvasion` (`Utilities/NPCUtils.cs:262-278`) is
 //! the NEW targeting: `SearchForTarget(All, OnlyPlayersInCertainDistance
 //! (Center, 200), OnlyCrystal)` — the nearest player within 200 px
 //! (Distance − aggro, the +1000 no-aggro penalty when direction == 0)
@@ -121,8 +120,8 @@ use tr_core::tiledata::{TILE_SOLID, TILE_SOLID_TOP};
 use tr_core::{UnifiedRandom, World};
 
 /// The type-578 `SetDefaults` row (`NPC.cs:16576-16593`), verbatim.
-/// The two sounds are TRACKABLE façades (`SoundID.cs:1647-1648`,
-/// `CreateTrackable("dd2_lightning_bug_hurt"/"…_death", 3)`) — the
+/// The two sounds are TRACKABLE façades (`SoundID.cs:942-944`,
+/// `CreateTrackable("dd2_lightning_bug_death"/"dd2_lightning_bug_hurt", 3)`) — the
 /// names ride the audio seam, not a (type, style) pair.
 pub struct LightningBugDefaults {
     pub width: i32,
@@ -178,7 +177,7 @@ pub const LIGHTNING_BUG: LightningBugDefaults = LightningBugDefaults {
 pub const LIGHTNING_BUG_FRAME_COUNT: u32 = 4;
 
 /// One `Main.npc[j]` slot as the separation scan and the crystal
-/// search see it (`:67158`, `NPCUtils.cs:207-219`).
+/// search see it (`:67159`, `Utilities/NPCUtils.cs:207-219`).
 #[derive(Clone, Copy, Debug)]
 pub struct BugNeighbor {
     /// `j != whoAmI` — the self skip, precomputed by the wiring.
@@ -448,7 +447,7 @@ fn target_center(npc: &Npc, env: &Style111Env<'_>) -> Vec2 {
 /// [`Style111Outcome`].
 pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) -> Style111Outcome {
     let mut out = Style111Outcome::default();
-    // `:67048-67066` — the C# locals, verbatim. `flag` is born true and
+    // `:67049-67066` — the C# locals, verbatim. `flag` is born true and
     // never cleared (the despawn arm is dead code); `flag2`/`flag3`
     // are the 578 gates.
     let flag = true;
@@ -472,7 +471,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
     let target = target_center(npc, env); // GetTargetData().Center
     let mut materialize = false; // flag3
     if npc_type == 578 {
-        // `:67068-67083` — the 578 tuning.
+        // `:67069-67083` — the 578 tuning.
         speed = 4.0;
         blend_far = 20.0;
         blend_near = 20.0;
@@ -486,7 +485,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
         charge_ticks = 5;
         rest_ticks = 30;
         muzzle += Vec2::new(-npc.sprite_dir as f32 * 20.0, 10.0);
-        // `:67084-67117` — the two dust gates under the netOffset shift.
+        // `:67084-67116` — the two dust gates under the netOffset shift.
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
         if env.rng.next_max(15) == 0 {
@@ -539,9 +538,9 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
                 let d = env.dust.slot_mut(i1);
                 d.velocity *= 1.1;
                 d.no_gravity = true;
-                // `customData = this` — the dropped field (module docs);
-                // the type-272 NPC follower (`Dust.cs:2405-2409`) stays
-                // missing until tr-core carries the tag (S1-E-3).
+                // `customData = this` (`NPC.cs:67110`): the type-272 NPC
+                // follower reads `Dust::custom_npc` (`Dust.cs:2405-2409`).
+                d.custom_npc = Some(npc.slot);
             }
             let i2 = env.dust.new_dust_perfect(
                 env.rng,
@@ -558,6 +557,7 @@ pub fn style111_step(npc: &mut Npc, npc_type: i32, env: &mut Style111Env<'_>) ->
                 let d = env.dust.slot_mut(i2);
                 d.velocity *= 1.5;
                 d.no_gravity = true;
+                d.custom_npc = Some(npc.slot); // `customData = this` (`NPC.cs:67114`)
             }
         }
         npc.x -= npc.net_offset.x;
@@ -1140,6 +1140,11 @@ mod tests {
         let got = pool.slot(tr_core::particles::DUST_SENTINEL).velocity;
         assert_eq!(got.x.to_bits(), want.x.to_bits(), "spin x @seed {seed}");
         assert_eq!(got.y.to_bits(), want.y.to_bits(), "spin y @seed {seed}");
+        assert_eq!(
+            pool.slot(tr_core::particles::DUST_SENTINEL).custom_npc,
+            Some(n.slot),
+            "customData = this rides the NPC-follow tag"
+        );
     }
 
     /// `:67229-67253` — the lift tail: the target above lifts -0.2

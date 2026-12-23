@@ -1769,6 +1769,11 @@ pub struct Audio {
     liquid_cues: [Option<(u16, u32, Vec<i16>)>; 2],
     /// Per-frame `Main.Camera.Center` + the volume sliders (see [`crate::sound`]).
     listener: Listener,
+    /// `Main.starGame` (`WorldGen.cs:11238-11241`): the Everything seed's
+    /// `SeedFlags::ZENITH`, mirrored per frame from the loaded world
+    /// ([`Audio::set_star_game`]). The case-37/38 volume arms read it
+    /// (`LegacySoundPlayer.cs:1340`/`:1350-1353`). AUDIT-4 c3938-c3940.
+    star_game: bool,
     /// The played-cue counter (a test seam — the headless Apps have no output
     /// device, so the bug/UI flows assert the click sounds through this
     /// instead of a real playback).
@@ -2087,6 +2092,7 @@ impl Audio {
                 generating_or_loading: false,
                 server: false,
             },
+            star_game: false,
             style_random: tr_core::unified_random::UnifiedRandom::new(1),
             npc_hit_slots: std::array::from_fn(|_| None),
             npc_killed_slots: HashMap::new(),
@@ -2114,6 +2120,13 @@ impl Audio {
     /// `Main.soundVolume`/`Main.ambientVolume`, `Main.gameMenu`).
     pub fn set_listener(&mut self, listener: Listener) {
         self.listener = listener;
+    }
+
+    /// `Main.starGame` (`WorldGen.cs:11238-11241`): the Everything seed's
+    /// `SeedFlags::ZENITH` (the same derivation as `world_sim/weather.rs`).
+    /// AUDIT-4 c3938-c3940 — the case-37/38 volume arms read it.
+    pub fn set_star_game(&mut self, star_game: bool) {
+        self.star_game = star_game;
     }
 
     /// `Main.musicPitch` (`Main.cs:778`) — the case-2 music styles' pitch
@@ -4720,13 +4733,14 @@ impl Audio {
             .is_some_and(|s| !s.empty());
         let (tweak, pitch) =
             sound::splash_case19(style, playing, &mut |lo, hi| rng.next_range(lo, hi))?;
-        // AUDIT-19 `a19-xref-engine-2`: the 4/5 cross-slot suppression
-        // (`LegacySoundPlayer.cs:892-909`) gates the RETURNED instance on the
-        // partner slot; the pitch draw above already ran, but nothing plays
-        // and no slot is re-created (the same early-return model as the
-        // liquid-change shimmer arm).
+        // AUDIT-19 `a19-xref-engine-2` / AUDIT-4 c3935-c3937: the 4/5
+        // cross-slot suppression (`LegacySoundPlayer.cs:892-909`) gates the
+        // RETURNED instance on the partner slot (`9 - style`: style 4 checks
+        // slot 5, style 5 checks slot 4); the pitch draw above already ran,
+        // but nothing plays and no slot is re-created (the same early-return
+        // model as the liquid-change shimmer arm).
         if (style == 4 || style == 5)
-            && self.splash_slots[(5 - style) as usize]
+            && self.splash_slots[(9 - style) as usize]
                 .as_ref()
                 .is_some_and(|s| !s.empty())
         {
@@ -4777,10 +4791,11 @@ impl Audio {
             return None;
         }
         let (cue, tweak, pitch, coin_slot) = if is_coin {
-            // Case 38 — the port has no `Main.starGame` (the star seed is
-            // unported; ANALYSIS S1-E-21f), so the ×0.15 arm is off.
+            // Case 38 — `Main.starGame` (the Everything seed,
+            // `SeedFlags::ZENITH`) cuts the volume ×0.15; read from the
+            // per-frame Audio mirror (AUDIT-4 c3938-c3940).
             let (slot, tweak, pitch) =
-                sound::coin_pickup_case38(false, &mut |lo, hi| rng.next_range(lo, hi));
+                sound::coin_pickup_case38(self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
             let cue = match slot {
                 0 => "Coin_0",
                 1 => "Coin_1",
@@ -4860,7 +4875,7 @@ impl Audio {
             return None;
         }
         let (slot, tweak, pitch) =
-            sound::coin_pickup_case38(false, &mut |lo, hi| rng.next_range(lo, hi));
+            sound::coin_pickup_case38(self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = match slot {
             0 => "Coin_0",
             1 => "Coin_1",
@@ -5494,7 +5509,7 @@ impl Audio {
             return None;
         }
         let (slot, tweak, pitch) =
-            sound::meowcart_case37(style, &mut |lo, hi| rng.next_range(lo, hi));
+            sound::meowcart_case37(style, self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let sink = self.emit(
@@ -5535,7 +5550,7 @@ impl Audio {
             return None;
         }
         let (slot, tweak, pitch) =
-            sound::star_chime_case37(style, &mut |lo, hi| rng.next_range(lo, hi));
+            sound::star_chime_case37(style, self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.emit_once(cue, x, y, tweak, pitch.clamp(-1.0, 1.0));
@@ -5731,7 +5746,7 @@ impl Audio {
             return None;
         }
         let (slot, volume, pitch) =
-            sound::meowcart_case37(style, &mut |lo, hi| rng.next_range(lo, hi));
+            sound::meowcart_case37(style, self.star_game, &mut |lo, hi| rng.next_range(lo, hi));
         let cue = if slot == 57 { "Item_57" } else { "Item_58" };
         self.played.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.emit_once(cue, x, y, volume, pitch.clamp(-1.0, 1.0));

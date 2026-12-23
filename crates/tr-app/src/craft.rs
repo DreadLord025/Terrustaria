@@ -39,7 +39,7 @@ use crate::chest::DEFAULT_MAX_ITEMS;
 pub(crate) use crate::chest::WorldChest;
 use crate::bank::{BankStore, bank_for_chest};
 use crate::item::{INV, ItemSlot};
-use crate::player::{self, Player};
+use crate::player::Player;
 use crate::registry;
 use tr_core::World;
 use tr_core::unified_random::UnifiedRandom;
@@ -507,12 +507,9 @@ pub(crate) const COUNTS_AS_WATER: [u16; 2] = [172, 207];
 /// and `Matches` (`:124-131`) compares both. The style is
 /// `MapHelper.GetTileBaseOption(x, y, type, Main.tile[x, y], ref baseOption)`
 /// (`MapHelper.cs:2085-3029`, ported as `tr_core::map::get_tile_base_option`;
-/// `Player.cs:33632-33640`). The port still carries `tile` only: adding a
-/// `style` field breaks the enum patterns/literals in `ui/crafting.rs`
-/// (`:452`, `:2906`), `app/clicks.rs` (`:2287`, `:12483`, `:13546`, `:13877`)
-/// and `world_sim/editing/doors.rs` (`:3301`), and the resolver needs the
-/// clicked tile's frame - so the style identity/title stays PARTIAL (c0583,
-/// cross-file).
+/// `Player.cs:33623-33643`). The `style` is threaded from the clicked tile
+/// (`world_sim/editing/doors.rs::crafting_filter_tail`) and compared by the
+/// derived `PartialEq` (`Matches`, `:124-131`).
 ///
 /// `TileBasedRecipeFilter.CanRemainOpen` (`:110-113`,
 /// `Main.LocalPlayer.adjTile[tileType]`) is ported at
@@ -522,10 +519,10 @@ pub(crate) const COUNTS_AS_WATER: [u16; 2] = [172, 207];
 pub(crate) enum CraftingFilter {
     /// `CraftStationRecipeFilter` (`NewCraftingUI.cs:132-169`): the clicked
     /// station tile and its `TileCountsAs` descendants.
-    Station { tile: u16 },
+    Station { tile: u16, style: u8 },
     /// `WaterSourceRecipeFilter` (`NewCraftingUI.cs:171-186`): the sink /
     /// the water fountain.
-    WaterSource { tile: u16 },
+    WaterSource { tile: u16, style: u8 },
 }
 
 impl CraftingFilter {
@@ -546,7 +543,7 @@ impl CraftingFilter {
             return true;
         }
         match self {
-            CraftingFilter::Station { tile } => match r.stations.first() {
+            CraftingFilter::Station { tile, .. } => match r.stations.first() {
                 Some(&required) => station_accepts(*tile, required),
                 None => false,
             },
@@ -569,18 +566,18 @@ fn station_accepts(clicked: u16, required: u16) -> bool {
 /// `CountsAsWaterForCrafting` tiles get the water filter, and the
 /// `TileID.Sets.DoesNotOpenCraftingMenuOnInteract` pair (215, 207 —
 /// `ID/TileID.cs:279`) opens nothing.
-/// (The C# passes `(myX, myY)` and computes `baseOption` through
-/// `MapHelper.GetTileBaseOption` for the filter's `tileStyle` - c0583; the
-/// tile-only signature stays until the cross-file `style` field lands.)
-pub(crate) fn get_crafting_filter_for_tile(kind: u16) -> Option<CraftingFilter> {
+/// (`Player.cs:33633`/`:33639`) computes `baseOption` through
+/// `MapHelper.GetTileBaseOption` (passed in as `style`) for the filter's
+/// `tileStyle` (`NewCraftingUI.cs:92-100`).
+pub(crate) fn get_crafting_filter_for_tile(kind: u16, style: u8) -> Option<CraftingFilter> {
     if matches!(kind, 215 | 207) {
         return None;
     }
     if tile_used_in_recipes(kind) {
-        return Some(CraftingFilter::Station { tile: kind });
+        return Some(CraftingFilter::Station { tile: kind, style });
     }
     if COUNTS_AS_WATER.contains(&kind) {
-        return Some(CraftingFilter::WaterSource { tile: kind });
+        return Some(CraftingFilter::WaterSource { tile: kind, style });
     }
     None
 }
@@ -791,15 +788,6 @@ fn ingredient_discount(
 /// `NearbyChests.GetChestsInRangeOf`'s default range (`NearbyChests.cs:14`).
 pub(crate) const CHEST_RANGE_PX: f32 = 600.0;
 
-/// The chest-bearing tile kinds the range scan's fast filter admits
-/// (`GetChestsInRangeOf` walks `Main.chest[]`; the authoritative "has a
-/// chest" test below is the store lookup): `TileID.Sets.BasicChest` =
-/// {21 `Containers`, 467 `Containers2`} (`ID/TileID.cs:315`) plus
-/// 88 `Dressers` (`ID/TileID.cs:613`) — `WorldGen.PlaceDresserDirect` registers
-/// its chest in `Main.chest[]` (`WorldGen.cs:58473`), so a dresser anchors a
-/// chest too. 341 is `LivingDemonFire` (`ID/TileID.cs:1119`), never a chest.
-pub(crate) const CHEST_TILES: [u16; 3] = [21, 467, 88];
-
 /// `NearbyChests.GetBanksInRangeOf`'s tile arm (`NearbyChests.cs:68-86`): the
 /// bank furniture kinds and the `Player.chest` container index each answers
 /// (`ContainerIndexToPlayerBank`, `:105-134`). The C# reads
@@ -844,10 +832,9 @@ fn projectile_container_index(kind: u16) -> Option<i32> {
 /// nearby banks (`GetBanksInRangeOf`, `-2..=-5`: the container projectiles
 /// 525/960 -> -2, 734 -> -5 first, then the bank tiles, see
 /// [`bank_tile_container`]), then the nearby world chests (`GetChestsInRangeOf`
-/// over `player.position`, within [`CHEST_RANGE_PX`] of the hitbox top-left)
-/// in raster order (the vanilla iterates `Main.chest[]`'s instance order; the
-/// port has no instance registry - the deviation is recorded in
-/// `docs/ANALYSIS.md`).
+/// over `player.position`, within [`CHEST_RANGE_PX`] of the anchor centre
+/// `(x * 16 + 16, y * 16 + 16)`) in `Main.chest[]` slot order (the store
+/// index order, skipping removed/null slots; c5007/c5008).
 /// The negative container indices resolve through
 /// [`crate::bank::bank_for_chest`] in [`collect_owned`]/[`try_craft`].
 /// The `-5` Closed-Void-Bag item-5325 guard (`NearbyChests.cs:119-130`)
@@ -990,39 +977,40 @@ pub(crate) fn chests_in_range_with_projectiles(
     }
     let px = player.x;
     let py = player.y;
-    let reach = (CHEST_RANGE_PX / 16.0).floor() as i32 + 1;
-    let lx = ((px / 16.0).floor() as i32 - reach).max(0);
-    let hx =
-        (((px + player::WIDTH as f32) / 16.0).ceil() as i32 + reach).min(world.width as i32 - 1);
-    let ly = ((py / 16.0).floor() as i32 - reach).max(0);
-    let hy =
-        (((py + player::HEIGHT as f32) / 16.0).ceil() as i32 + reach).min(world.height as i32 - 1);
-    for i in lx..=hx {
-        for j in ly..=hy {
-            let Some(t) = world.tile(i, j) else { continue };
-            if !t.active() || !CHEST_TILES.contains(&t.kind) {
-                continue;
-            }
-            let cx = i as f32 * 16.0 + 16.0;
-            let cy = j as f32 * 16.0 + 16.0;
-            let dx = cx - px;
-            let dy = cy - py;
-            if dx * dx + dy * dy > CHEST_RANGE_PX * CHEST_RANGE_PX {
-                continue;
-            }
-            if let Some(idx) = chests.iter().position(|c| c.tile == (i, j)) {
-                // The open chest was already added above (the C# adds it
-                // unconditionally before this loop).
-                if out.contains(&(idx as i32)) {
-                    continue;
-                }
-                // `Recipe.cs:397`: the locked/in-use chest contributes nothing.
-                if crate::chest::is_locked_or_in_use(chests, world, idx, player.chest) {
-                    continue;
-                }
-                out.push(idx as i32);
-            }
+    // `NearbyChests.GetChestsInRangeOf(player.position)` (`NearbyChests.cs:18-30`):
+    // walk `Main.chest[0..8000]` in slot/instance order — the store index IS
+    // the `Main.chest[]` slot — skipping null (removed) slots and dead-tile
+    // stale entries, and keeping the chests whose anchor centre
+    // `(x * 16 + 16, y * 16 + 16)` is within the range (`Vector2.Distance`).
+    // That slot order feeds `_recipeChests` and the consume-drain priority
+    // (`Recipe.cs:395-401`, `CraftingRequests.cs:229-235`).
+    for (idx, c) in chests.iter().enumerate() {
+        if c.tile == crate::chest::removed_tile() {
+            continue;
         }
+        let Some(t) = world.tile(c.tile.0, c.tile.1) else {
+            continue;
+        };
+        if !t.active() || !CHEST_TILES.contains(&t.kind) {
+            continue;
+        }
+        let cx = c.tile.0 as f32 * 16.0 + 16.0;
+        let cy = c.tile.1 as f32 * 16.0 + 16.0;
+        let dx = cx - px;
+        let dy = cy - py;
+        if dx * dx + dy * dy > CHEST_RANGE_PX * CHEST_RANGE_PX {
+            continue;
+        }
+        // The open chest was already added above (the C# adds it
+        // unconditionally before this loop; `IsLockedOrInUse` also rejects it).
+        if out.contains(&(idx as i32)) {
+            continue;
+        }
+        // `Recipe.cs:397`: the locked/in-use chest contributes nothing.
+        if crate::chest::is_locked_or_in_use(chests, world, idx, player.chest) {
+            continue;
+        }
+        out.push(idx as i32);
     }
     out
 }
@@ -1537,10 +1525,11 @@ pub(crate) struct CreatedItem {
 /// and — for a single-item stack — `Item.Prefix(-1)`, the natural spawn roll
 /// (`Item.cs:504-610`).
 ///
-/// RNG (S1-A-10): the prefix roll draws from the port's shared `Main.rand`
-/// stand-in for the natural rolls (`App::prefix_rng`); the C# draws it from
-/// the same global `Main.rand` as the alchemy discount — the port's two
-/// stand-ins (`prefix_rng` / `craft_rng`) are the S1-A-11/S1-L-6c residual.
+/// RNG (S1-A-10 / c5019): the prefix roll draws from the same stream as the
+/// alchemy discount (`App::craft_rng`, the port's `Main.rand` stand-in) — the
+/// C# draws both from the global `Main.rand`: the per-requirement discount
+/// rolls first, then `Prefix(-1)` (`Recipe.cs:214-228`,
+/// `CraftingRequests.cs:104-139`).
 pub(crate) fn create_result(
     recipe: &Recipe,
     rng: &mut impl crate::prefix::PrefixRandom,
@@ -1574,9 +1563,10 @@ pub(crate) fn create_result(
 /// `CreateResult` (its own random prefix, `CraftingRequests.cs:139`); the
 /// port loops the single craft the same way (each iteration re-checks the
 /// ingredient availability, so a partial set crafts as many as it can — the
-/// vanilla request loop's net effect). The per-craft discount draw rides the
-/// shared `craft_rng` (the alchemy discount's stream); the created item's
-/// prefix rides `prefix_rng` (see [`create_result`]).
+/// vanilla request loop's net effect). Both the per-craft discount draws and
+/// the created item's prefix draw from the one `craft_rng` stream in C# order
+/// (discounts first, then `Prefix(-1)`; c5019); the second parameter is kept
+/// for caller/test compatibility and deliberately unused.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn try_craft_qty(
     inv: &mut [ItemSlot; INV],
@@ -1589,7 +1579,7 @@ pub(crate) fn try_craft_qty(
     zones: &Zones,
     gates: &Gates,
     craft_rng: &mut UnifiedRandom,
-    prefix_rng: &mut impl crate::prefix::PrefixRandom,
+    _prefix_rng: &mut impl crate::prefix::PrefixRandom,
     qty: u32,
 ) -> Vec<CreatedItem> {
     let mut crafted: Vec<CreatedItem> = Vec::new();
@@ -1611,7 +1601,7 @@ pub(crate) fn try_craft_qty(
             }
         }
         match try_craft(
-            inv, equip, chests, banks, in_range, recipe, adj, zones, gates, craft_rng, prefix_rng,
+            inv, equip, chests, banks, in_range, recipe, adj, zones, gates, craft_rng, _prefix_rng,
         ) {
             Some(made) => {
                 if made.count == 0 {
@@ -1656,7 +1646,7 @@ pub(crate) fn try_craft(
     zones: &Zones,
     gates: &Gates,
     craft_rng: &mut UnifiedRandom,
-    prefix_rng: &mut impl crate::prefix::PrefixRandom,
+    _prefix_rng: &mut impl crate::prefix::PrefixRandom,
 ) -> Option<CreatedItem> {
     if !can_craft_with_gates(inv, equip, chests, banks, in_range, recipe, adj, zones, gates) {
         return None;
@@ -1689,8 +1679,10 @@ pub(crate) fn try_craft(
     }
     // `CraftLocally` (`CraftingRequests.cs:133-140`): the drain, then
     // `CreateResult` — the created item's clone, its `OnCreated` swap and
-    // its random prefix (the C# draws that after the discount rolls).
-    Some(create_result(recipe, prefix_rng))
+    // its random prefix. The C# draws `Prefix(-1)` from the same `Main.rand`
+    // right after the discount rolls (`CraftingRequests.cs:104-105` then
+    // `:129`), so the prefix continues `craft_rng` (c5019).
+    Some(create_result(recipe, craft_rng))
 }
 
 /// The full recipe table - GENERATED from the decompiled `Recipe.cs`
@@ -3597,7 +3589,7 @@ mod tests {
         // Clicking the iron anvil (17): the player stands at it
         // (`this.AdjTiles()`, `Player.cs:33282`), the anvil row stays, the
         // 96 row drops.
-        let f17 = CraftingFilter::Station { tile: 17 };
+        let f17 = CraftingFilter::Station { tile: 17, style: 0 };
         let av17 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[17]), &zones, Some(&f17), None);
         assert!(av17.contains(&anvil_row), "the 17 row survives its own click");
         assert!(!av17.contains(&lasagna_row), "the 96 row drops under the 17 click");
@@ -3607,7 +3599,7 @@ mod tests {
             assert!(stations.is_empty() || station_accepts(17, stations[0]), "row {i}");
         }
         // Clicking the 96 station mirrors it.
-        let f96 = CraftingFilter::Station { tile: 96 };
+        let f96 = CraftingFilter::Station { tile: 96, style: 0 };
         let av96 = available(&inv, &empty_equip(), &[], &no_banks(), &[], &test_adj(&[96]), &zones, Some(&f96), None);
         assert!(av96.contains(&lasagna_row));
         assert!(!av96.contains(&anvil_row));
@@ -3631,7 +3623,7 @@ mod tests {
         let mut adj = test_adj(&[]);
         adj.water = true;
         let zones = Zones::default();
-        let f = CraftingFilter::WaterSource { tile: 172 };
+        let f = CraftingFilter::WaterSource { tile: 172, style: 0 };
         let av = available(&inv, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, Some(&f), None);
         assert!(!av.is_empty(), "the water recipes exist");
         let water_row = row_with_create(126);
@@ -3694,33 +3686,44 @@ mod tests {
 
     #[test]
     fn the_station_click_resolution_follows_the_c_sharp_sets() {
-        // `Player.GetCraftingFilterForTile` (`Player.cs:33312-33335`): the
+        // `Player.GetCraftingFilterForTile` (`Player.cs:33623-33643`): the
         // recipes-use tiles get the station filter, the
         // `CountsAsWaterForCrafting` pair gets the water filter, the
         // `DoesNotOpenCraftingMenuOnInteract` pair (215 excluded by the
         // ordering, 207) opens nothing, and a non-station tile opens
-        // nothing.
+        // nothing. The tile style (`MapHelper.GetTileBaseOption`,
+        // `:33633`/`:33639`) rides the filter and its equality.
         assert_eq!(
-            get_crafting_filter_for_tile(17),
-            Some(CraftingFilter::Station { tile: 17 })
+            get_crafting_filter_for_tile(17, 0),
+            Some(CraftingFilter::Station { tile: 17, style: 0 })
         );
         assert_eq!(
-            get_crafting_filter_for_tile(172),
-            Some(CraftingFilter::WaterSource { tile: 172 })
+            get_crafting_filter_for_tile(17, 1),
+            Some(CraftingFilter::Station { tile: 17, style: 1 }),
+            "the clicked tile's style stays in the filter"
         );
-        assert_eq!(get_crafting_filter_for_tile(207), None, "the fountain is excluded");
-        assert_eq!(get_crafting_filter_for_tile(5), None, "a tree is not a station");
+        assert_ne!(
+            CraftingFilter::Station { tile: 17, style: 0 },
+            CraftingFilter::Station { tile: 17, style: 1 },
+            "`Matches` (`NewCraftingUI.cs:124-131`) compares tileStyle too"
+        );
+        assert_eq!(
+            get_crafting_filter_for_tile(172, 0),
+            Some(CraftingFilter::WaterSource { tile: 172, style: 0 })
+        );
+        assert_eq!(get_crafting_filter_for_tile(207, 0), None, "the fountain is excluded");
+        assert_eq!(get_crafting_filter_for_tile(5, 0), None, "a tree is not a station");
     }
 
     /// c0583 - the tile-style source for `TileBasedRecipeFilter`:
-    /// `Player.GetCraftingFilterForTile` (`Player.cs:33632-33640`) computes
+    /// `Player.GetCraftingFilterForTile` (`Player.cs:33623-33643`) computes
     /// `baseOption` with `MapHelper.GetTileBaseOption` (`MapHelper.cs:2085-3029`),
     /// whose station splits are: tile 26/695 `frameX >= 54` -> 1
     /// (`MapHelper.cs:2379-2389`), tile 133 `frameX >= 52` -> 1
     /// (`:2456-2465`), tile 134 `frameX >= 28` -> 1 (`:2466-2475`). The port's
-    /// style source is `tr_core::map::get_tile_base_option`; the
-    /// `CraftingFilter` field itself is still tile-only (cross-file, see the
-    /// enum doc).
+    /// style source is `tr_core::map::get_tile_base_option`, threaded into
+    /// `CraftingFilter.style` (`crafting_filter_tail`) and its title
+    /// (`ui/crafting.rs::title_text_for`).
     #[test]
     fn c0583_the_tile_style_source_splits_the_csharp_stations() {
         let w = World::new("t".into(), 20, 20);
@@ -3760,27 +3763,22 @@ mod tests {
     // (recipe availability / ingredient consume / the nearby-chest scan).
     // Each witness pins one verbatim C# behaviour the census found wrong.
 
-    /// WRONG A — the nearby-chest scan's tile kinds are `TileID.Sets.
-    /// BasicChest` = {21 Containers, 467 Containers2} (`TileID.cs:570`,
-    /// `:671`/:1563) plus 88 `Dressers` (`TileID.cs:613`): a dresser also
-    /// registers its chest in `Main.chest[]` (`WorldGen.cs:58473`), so it is a
-    /// craft source. 341 is `LivingDemonFire` (`TileID.cs:1311`), a fire
-    /// block, not a chest. `GetChestsInRangeOf` walks `Main.chest[]`
-    /// (`NearbyChests.cs:18-28`), so the store lookup is the authority.
+    /// WRONG A — `GetChestsInRangeOf` walks `Main.chest[]` (`NearbyChests.cs:18-30`)
+    /// with no tile-kind or active test: every non-null chest record whose
+    /// anchor centre `(x * 16 + 16, y * 16 + 16)` is within the 600-px range
+    /// answers. `TileID.Sets.BasicChest` = {21 Containers, 467 Containers2}
+    /// (`ID/TileID.cs:315`) plus 88 `Dressers` (`:613`) are only the usual
+    /// anchors; a record on any other tile (341 `LivingDemonFire`,
+    /// `TileID.cs:1119`) or on a dead tile is still reachable.
     #[test]
-    fn the_nearby_scan_matches_the_chest_anchor_kinds() {
-        assert_eq!(
-            CHEST_TILES,
-            [21, 467, 88],
-            "BasicChest (TileID.cs:570) + Dressers (:613)"
-        );
+    fn the_nearby_scan_is_driven_by_the_chest_records() {
         let mut w = World::new("t".into(), 120, 120);
         let mut p = Player::spawn(&w);
         p.x = 40.0 * 16.0;
         p.y = 40.0 * 16.0;
         // A Containers2 (467) chest tile, a Dressers (88) tile and a
-        // LivingDemonFire (341) tile in reach — only the first two anchor a
-        // chest record; the fire is NOT a chest and must not answer.
+        // LivingDemonFire (341) tile in reach, each with a chest record —
+        // the record is the authority, regardless of the tile kind.
         for (x, kind) in [(45i32, 467u16), (46, 88), (47, 341)] {
             let i = w.index(x, 45);
             w.tiles[i].kind = kind;
@@ -3801,15 +3799,31 @@ mod tests {
                 max_items: DEFAULT_MAX_ITEMS as usize,
                 ..Default::default()
             },
+            WorldChest {
+                tile: (47, 45),
+                slots: vec![chest_slot(9, 20)],
+                name: String::new(),
+                max_items: DEFAULT_MAX_ITEMS as usize,
+                ..Default::default()
+            },
+            // A record whose tile is no longer active (dead tile) is still
+            // in `Main.chest[]` in the C# and answers the range walk.
+            WorldChest {
+                tile: (60, 60),
+                slots: vec![chest_slot(9, 20)],
+                name: String::new(),
+                max_items: DEFAULT_MAX_ITEMS as usize,
+                ..Default::default()
+            },
         ];
         let found = chests_in_range(&w, &p, &chests, true, false);
         assert_eq!(
-            found.len(),
-            2,
-            "the 467 chest and the 88 dresser answer, not the record-less 341 fire"
+            found,
+            vec![0, 1, 2, 3],
+            "every chest record in range answers, whatever its tile kind or liveness"
         );
-        assert_eq!(chests[found[0] as usize].tile, (45, 45));
-        assert_eq!(chests[found[1] as usize].tile, (46, 45));
+        assert_eq!(chests[found[2] as usize].tile, (47, 45));
+        assert_eq!(chests[found[3] as usize].tile, (60, 60));
     }
 
     /// WRONG B — the ingredient drain is one flat slot-order pass matching
@@ -4086,10 +4100,13 @@ mod tests {
 
     #[test]
     fn s1_l_11g_the_group_expansion_crafts_from_any_member() {
-        // `CreateRequiredItemQuickLookups` (`Recipe.cs:15162-15191`): an
-        // authored item that belongs to a group's members substitutes the
-        // whole member set — the torch's wood entry carries the Wood group,
-        // so ANY member crafts it; a plain bar row keeps item equality.
+        // `CreateRequiredItemQuickLookups` (`Recipe.cs:15162-15191`) expands
+        // an authored item into a group's whole member set ONLY for groups the
+        // recipe registered through `RequireGroup` (`acceptedGroups`,
+        // `Recipe.cs:143-153`): the torch's wood entry carries the Wood group,
+        // so ANY member crafts it; an item that merely belongs to a
+        // `RecipeGroup` stays plain unless registered — the iron helm's bar
+        // row has no `RequireGroup(IronBar)`, so it keeps item equality.
         let torch = recipe_by_create(8);
         assert_eq!(torch.required.len(), 2);
         assert_eq!(torch.required[0].item, 23, "gel first");

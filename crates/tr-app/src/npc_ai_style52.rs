@@ -1,19 +1,17 @@
 //! Plantera's Hook machine — the C#'s `else if (this.aiStyle == 52)` inline
 //! arm (`NPC.cs:32354-32521`; the family has no `AI_052_*` method). S1-D-3
-//! (aiStyle-52), **code-only mode**: the machine is ported here as pure
-//! functions over the NPC pool; the sim wiring is deferred — the family's
-//! only kind, `NPCID.PlanterasHook` (263, the single `this.aiStyle = 52;`
-//! row in `SetDefaults`, `NPC.cs:12442`), has no `NpcKind` yet, and the
-//! port's Plantera v1 (`npc.rs::update_plantera`) spawns no hooks. The
-//! machine activates unchanged when the kind lands. See docs/ANALYSIS.md
-//! "Plantera's Hook machine (aiStyle-52)".
+//! (aiStyle-52): the machine is ported here as pure functions over the NPC
+//! pool; the family's only kind is `NPCID.PlanterasHook` (263, the single
+//! `this.aiStyle = 52;` row in `SetDefaults`, `NPC.cs:12442`), driven by
+//! the landed wiring below. See docs/ANALYSIS.md "Plantera's Hook machine
+//! (aiStyle-52)".
 //!
 //! Wiring LANDED (S1-D-3-wire-plantera-minions, census §5 W-8):
 //! `NpcKind::PlanterasHook` (263) + the sim's pool pass
 //! `world_sim/npcs.rs::update_plantera_minions` drive this machine on
 //! the UpdateNPCs stream (the `type_of` closure reads `cs_id`; the
-//! orphan strike lands as hp = 0, the thorn burst is constants-off with
-//! getGoodWorld). The hook's timeLeft never ticks
+//! orphan strike lands as hp = 0, the ftw thorn burst runs the ported
+//! `spawn_plantera_thorns` when `getGoodWorld` is live). The hook's timeLeft never ticks
 //! (`DoesntDespawnToInactivity`, `NPC.cs:78744-78782`, case 263 at `:78782`).
 //!
 //! The C# family is ONE type — 263 (`SetDefaults`, `NPC.cs:12436-12449`:
@@ -59,8 +57,10 @@ use tr_core::{tiledata as td, UnifiedRandom, World};
 pub const PLANTERAS_HOOK_TYPE: i32 = 263;
 
 /// The per-NPC inputs the machine reads that `Npc` does not carry (or that
-/// live on `Main`/`NPC` statics in the C#). The wiring passes the port's
-/// stock values (single-player, classic, no getGoodWorld).
+/// live on `Main`/`NPC` statics in the C#). `stock` holds the single-player
+/// classic defaults (no getGoodWorld); the live wiring
+/// (`world_sim/npcs.rs::update_plantera_minions`) fills `expert_mode`,
+/// `get_good_world` and `boss_target_zone_jungle` per tick.
 #[derive(Clone, Debug)]
 pub struct HookCtx {
     /// `this.type` — 263 (the only `aiStyle = 52` row, `NPC.cs:12442`).
@@ -79,12 +79,13 @@ pub struct HookCtx {
     /// `Main.expertMode` (`:32477-32484`) — the +1 / +1 speed bumps.
     pub expert_mode: bool,
     /// `Main.getGoodWorld` (`:32499-32512`) — the thorn latch
-    /// (`localAI[3]`); no port flag → false.
+    /// (`localAI[3]`); the live caller passes the world's FOR_THE_WORTHY
+    /// seed flag (`world_sim/npcs.rs::update_plantera_minions`).
     pub get_good_world: bool,
     /// `Main.player[Main.npc[NPC.plantBoss].target].ZoneJungle`
-    /// (`:32368`) — the boss-target player's jungle zone. The port's
-    /// `Player` has no `zone_jungle` field yet (the scene metrics carry the
-    /// render-side flag), so the wiring passes it per tick.
+    /// (`:32368`) — the boss-target player's jungle zone. The live caller
+    /// passes `app.scene_metrics.zone_jungle` per tick (the scene metrics
+    /// flag is used deliberately instead of `player.zones.jungle`).
     pub boss_target_zone_jungle: bool,
 }
 
@@ -117,21 +118,22 @@ pub struct HookEvents {
     /// returns immediately after, nothing else runs.
     pub orphan_strike: bool,
     /// `WorldGen.SpawnPlanteraThorns(base.Center)` (`NPC.cs:32502`,
-    /// `WorldGen.cs:76113`) — the ftw thorn burst when the hook reaches its
-    /// anchor while `localAI[3] == 1`. The tile edits ride the caller.
+    /// `WorldGen.cs:77099`) — the ftw thorn burst when the hook reaches its
+    /// anchor while `localAI[3] == 1`. The tile edits ride the caller
+    /// (`spawn_plantera_thorns`, invoked from `update_plantera_minions`).
     pub spawn_thorns: bool,
 }
 
-/// `WorldGen.InWorld(x, y, fluff = 0)` (`WorldGen.cs:9688-9695`):
+/// `WorldGen.InWorld(x, y, fluff = 0)` (`WorldGen.cs:9640-9647`):
 /// `x >= 0 && x < maxTilesX && y >= 0 && y < maxTilesY`.
 fn in_world(world: &World, x: i32, y: i32) -> bool {
     x >= 0 && x < world.width && y >= 0 && y < world.height
 }
 
-/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70111-70132`): an active,
+/// `WorldGen.SolidTile(i, j)` (`WorldGen.cs:70872-70893`): an active,
 /// solid, non-solidTop, non-halfBrick, slopeless, non-actuated tile. The
 /// C# `try/catch` turns an out-of-array index into `false`; the `null`
-/// tile's `true` (`:70115-70118`) is unreachable behind the arm's
+/// tile's `true` (`:70876-70879`) is unreachable behind the arm's
 /// `InWorld` gate (`:32450`). Same shape as `tr_core::edit::solid_tile`
 /// (`edit.rs:501-511`, crate-private — kept local like the precedent's
 /// tile probes).
@@ -161,11 +163,10 @@ fn boss_target<'a>(
 /// The aiStyle-52 arm (`NPC.cs:32354-32521`) — one hook's tick. `npcs[me]`
 /// is the hook; `ctx.plant_boss` indexes the boss in the same slice.
 /// `type_of` resolves a pool NPC's vanilla `NPC.type` (the `:32407`
-/// same-type scan reads `Main.npc[num777].type`): the wiring passes the
-/// kind→id table; no ported kind resolves to 263 yet, so the sibling
-/// re-arm stays dormant until the hook kind lands (the witness tests pass
-/// a stand-in mapping). Returns the seam effects; the hook's fields are
-/// written in place.
+/// same-type scan reads `Main.npc[num825].type`): the live wiring passes
+/// `n.kind.cs_id()`, which resolves `NpcKind::PlanterasHook` to 263, so the
+/// sibling re-arm is live (the witness tests pass a stand-in mapping).
+/// Returns the seam effects; the hook's fields are written in place.
 pub fn planteras_hook_step(
     npcs: &mut [Npc],
     me: usize,
@@ -205,7 +206,7 @@ pub fn planteras_hook_step(
     // `:32368` - the C#'s `(double)position.Y < Main.worldSurface * 16.0`
     // is a double comparison; the underworld bound is the f32 cast of
     // `Main.UnderworldLayer * 16` (int product) with a strict `>`.
-    // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`).
+    // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:3000`).
     // NOTE the decompile's LAST operator is a non-short-circuit `| flag59`
     // (the first three ride `||`): a dead target always enters this arm,
     // so flag58 AND flag59 both set - the speed ladder multiplies x4.
@@ -398,13 +399,63 @@ pub fn planteras_hook_step(
         npcs[me].vy = num788 * num789;
     }
     // `:32517-32520` - the rotation faces the BOSS (not the anchor):
-    // `Atan2(x: bossCentre.X - centre.X, y: bossCentre.Y - centre.Y) -
-    // 1.57f` - Math.Atan2(y, x) with NAMED args means y = dy, x = dx,
-    // i.e. atan2(dy, dx) (the plantera-audit G1 precedent); the double
-    // seam widens, atan2 in f64, casts back; 1.57f is the literal.
+    // `num838 = bossCentre.X - centre.X; num839 = bossCentre.Y - centre.Y;
+    // rotation = (float)Math.Atan2(num839, num838) - 1.57f` - the positional
+    // Atan2(y, x) i.e. atan2(dy, dx); the double seam widens, atan2 in f64,
+    // casts back; 1.57f is the literal.
     let (bcx, bcy) = npcs[bi].center();
     npcs[me].rotation = ((bcy - cy) as f64).atan2((bcx - cx) as f64) as f32 - 1.57;
     ev
+}
+
+/// `WorldGen.SpawnPlanteraThorns(Vector2 position)` (`WorldGen.cs:77099-77153`):
+/// the ftw hook-arrival thorn burst (`NPC.cs:32502`). Exact `Main.rand`
+/// order: `Next(3, 6)` burst count; per thorn `Next(15, 31)` path length, the
+/// axis pick `Next(2)` + its sign `Next(2)`, then per step (after the move)
+/// the `Next(5)` turn roll + its `Next(2)` sign. Every inactive cell on the
+/// path goes through `PlaceTile(x, y, 655)` (PlanteraThorns: non-solid, so
+/// the placement gate passes on any inactive cell, `WorldGen.cs:59970`).
+/// The caller gates `netMode != 1`; `netMode == 2` tile-square broadcasts
+/// have no port analogue on the single-player host path.
+pub fn spawn_plantera_thorns(
+    world: &mut World,
+    rng: &mut UnifiedRandom,
+    px: f32,
+    py: f32,
+) {
+    let num = rng.next_range(3, 6);
+    for _ in 0..num {
+        let mut num2 = rng.next_range(15, 31);
+        let mut num3 = (px / 16.0) as i32;
+        let mut num4 = (py / 16.0) as i32;
+        let mut num5 = 0;
+        let mut num6 = 0;
+        if rng.next_max(2) != 0 {
+            num6 = if rng.next_max(2) == 0 { 1 } else { -1 };
+        } else {
+            num5 = if rng.next_max(2) == 0 { 1 } else { -1 };
+        }
+        while num2 > 0 {
+            num2 -= 1;
+            if !world.tile(num3, num4).is_some_and(|t| t.active()) {
+                let _ = tr_core::edit::place_tile(world, num3, num4, 655);
+            }
+            num3 += num5;
+            num4 += num6;
+            if !in_world(world, num3, num4) {
+                return;
+            }
+            if rng.next_max(5) == 0 {
+                if num6 == 0 {
+                    num5 = 0;
+                    num6 = if rng.next_max(2) == 0 { 1 } else { -1 };
+                } else {
+                    num6 = 0;
+                    num5 = if rng.next_max(2) == 0 { 1 } else { -1 };
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -759,16 +810,19 @@ mod tests {
         assert_eq!(pool[1].vx, 12.0, "the snap keeps the raw delta");
         assert_eq!(pool[1].vy, -4.0);
         // dist exactly 18 is NOT < 18 (strict) → the normalised flight at
-        // 6: anchor (33, 32) centre (520, 504), hook centre (520, 522).
+        // 6: anchor (33, 32) centre (520, 504), hook centre (520, 522)
+        // (the 16-box stand-in: x 512 → centre x 520, y 514 → centre y 522).
         let mut pool2 = [boss(900.0, 700.0), hook(500.0, 500.0)];
         pool2[1].ai = [33.0, 32.0, 0.0, 0.0];
+        pool2[1].x = 512.0;
         let (_, h) = pool2[1].size();
         pool2[1].y = 522.0 - h * 0.5;
         pool2[1].local_ai[0] = 500.0;
         step(&mut pool2, 1, &ctx, &w, &players, &mut rng);
         let dist = (pool2[1].vx * pool2[1].vx + pool2[1].vy * pool2[1].vy).sqrt();
         assert!((dist - 6.0).abs() < 1e-4, "dist {dist}: exactly 18 normalises to speed 6");
-        assert!(pool2[1].vy < 0.0);
+        assert_eq!(pool2[1].vx, 0.0);
+        assert!((pool2[1].vy + 6.0).abs() < 1e-4);
     }
 
     /// `NPC.cs:32428-32432` — the dead-target retreat anchors below the
@@ -808,6 +862,38 @@ mod tests {
         assert_eq!(pool[1].ai[1], 68.0, "(int)(position.Y + 400f) / 16 (:32431)");
     }
 
+    /// `WorldGen.cs:77099-77153` / `NPC.cs:32502` — `spawn_plantera_thorns`
+    /// places PlanteraThorns (tile 655) along each thorn's path from the
+    /// hook centre and replays the `Next(3, 6)` / `Next(15, 31)` draws.
+    #[test]
+    fn s1_d_3_s52_spawn_plantera_thorns_places_the_655_burst() {
+        let mut w = air();
+        let mut rng = UnifiedRandom::new(7);
+        let mut witness = rng.clone();
+        // Hook centre (320, 320) → tile (20, 20).
+        spawn_plantera_thorns(&mut w, &mut rng, 320.0, 320.0);
+        let burst = witness.next_range(3, 6);
+        assert!((3..6).contains(&burst));
+        let first_len = witness.next_range(15, 31);
+        assert!((15..31).contains(&first_len));
+        assert_ne!(rng, witness, "the burst consumed the stream");
+        let count = w
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == 655)
+            .count();
+        assert!(count >= first_len as usize, "count {count}: {first_len} path cells");
+        assert!(w.tile(20, 20).is_some_and(|t| t.active() && t.kind == 655));
+        // Deterministic: the same seed reproduces the same tiles + stream.
+        let mut w2 = air();
+        let mut rng2 = UnifiedRandom::new(7);
+        spawn_plantera_thorns(&mut w2, &mut rng2, 320.0, 320.0);
+        assert_eq!(rng2, rng, "same seed, same draw stream");
+        for (a, b) in w.tiles.iter().zip(w2.tiles.iter()) {
+            assert_eq!((a.active(), a.kind), (b.active(), b.kind));
+        }
+    }
+
     /// `NPC.cs:32464-32467` — a non-positive anchor returns before the
     /// speed ladder: no velocity, no rotation write.
     #[test]
@@ -817,16 +903,22 @@ mod tests {
         let mut rng = UnifiedRandom::new(4);
         let ctx = HookCtx::stock(1, 0);
         let mut pool = [boss(900.0, 700.0), hook(500.0, 500.0)];
-        pool[1].ai = [0.0, 10.0, 0.0, 0.0];
+        // Non-zero anchor (-1 keeps the `ai[0] == 0 || ai[1] == 0` reset
+        // skipped) and timer 500 > 0 keeps the anchor search skipped:
+        // the early return fires on the non-positive anchor alone.
+        pool[1].ai = [-1.0, 10.0, 0.0, 0.0];
         pool[1].local_ai[0] = 500.0; // no search this tick
+        let witness = rng.clone();
         let ev = step(&mut pool, 1, &ctx, &w, &players, &mut rng);
         assert!(!ev.orphan_strike);
+        assert_eq!(rng, witness, "no search: zero draws");
         assert_eq!((pool[1].vx, pool[1].vy), (0.0, 0.0));
         assert_eq!(pool[1].rotation, 0.0, "the rotation write is past the return");
     }
 
     /// `NPC.cs:32517-32520` — the rotation faces the BOSS centre with the
-    /// named-arg Atan2 (dx first) minus the 1.57f literal.
+    /// positional `Math.Atan2(num839, num838)` (num839 = dy, num838 = dx)
+    /// minus the 1.57f literal.
     #[test]
     fn s1_d_3_s52_the_rotation_faces_the_boss_with_the_literal() {
         let w = air();

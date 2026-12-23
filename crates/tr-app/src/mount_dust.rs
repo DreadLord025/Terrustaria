@@ -356,6 +356,65 @@ pub(crate) fn basilisk_charge_trail(
     }
 }
 
+/// `Mount.cs:4718-4748` — `EmitGolfCartWheelDust`: the `Main.rand.Next(5) == 0`
+/// gate, the `WorldGen.InWorld(p, 10)` bound on
+/// `p = (legSpot + (0, gravDir * 2)).ToTileCoordinates()`, the
+/// `WorldGen.SolidTile(p)` probe, then `KillTile_GetTileDustAmount(fail:
+/// true)` capped at 1 `KillTile_MakeTileDust` dusts (shared `Main.rand`
+/// stream: `WorldGen.genRand == Main.rand`, `WorldGen.cs:4349`): velocity
+/// ×0.2 + `(-direction, -gravDir)`, position pinned to `legSpot`, scale and
+/// fadeIn ×0.8.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn golf_cart_wheel_dust(
+    leg_spot: Vec2,
+    direction: i32,
+    grav_dir: f32,
+    disco: [u8; 3],
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    if rng.next_max(5) != 0 {
+        return; // `:4720-4723`
+    }
+    let v = leg_spot + Vec2::new(0.0, grav_dir * 2.0);
+    // `ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)v >> 4` per axis.
+    let (px, py) = ((v.x as i32) >> 4, (v.y as i32) >> 4);
+    if px < 10 || px >= world.width - 10 || py < 10 || py >= world.height - 10 {
+        return; // `:4725-4728` — WorldGen.InWorld(p.X, p.Y, 10)
+    }
+    let Some(t) = world.tile(px, py).copied() else {
+        return;
+    };
+    if !tr_core::edit::solid_tile(world, px, py) {
+        return; // `:4730`
+    }
+    let mut num = crate::collision::tile_dust_amount(t.kind, true, t.frame_x);
+    if num > 1 {
+        num = 1; // `:4733-4736`
+    }
+    let kick = Vec2::new(-direction as f32, -grav_dir); // `:4737`
+    for _ in 0..num {
+        let idx = tr_core::worldgen_dust_tile::kill_tile_make_tile_dust_shared(
+            px,
+            py,
+            &t,
+            (disco[0], disco[1], disco[2]),
+            rng,
+            dust,
+            ctx,
+            world,
+        );
+        let obj = dust.slot_mut(idx);
+        obj.velocity *= 0.2; // `:4741`
+        obj.velocity += kick; // `:4742`
+        obj.position = leg_spot; // `:4743`
+        obj.scale *= 0.8; // `:4744`
+        obj.fade_in *= 0.8; // `:4745`
+    }
+}
+
 /// Site 4626 — `EmitGolfCartSmoke` (`Mount.cs:4675-4691`). `gravDir` is
 /// the vanilla 1f (the port has no gravity flip — d51's cited
 /// convention), so `Directions = (direction, 1)`. Position = Bottom +
@@ -2793,6 +2852,10 @@ pub(crate) enum MountDustRequest {
         charge: f32, center: Vec2, bottom_left: Vec2, width: i32,
         facing: i32, vel: Vec2, vx: f32, vy: f32, run_speed: f32,
     },
+    /// `Mount.cs:4718-4748` - the Golf Cart (17) wheel dust
+    /// (`EmitGolfCartWheelDust`, two probes per tick while the frame state is
+    /// not 0/2/3/4). `leg_spot` is `Bottom + (direction * ±20, 0)`.
+    GolfCartWheelDust { leg_spot: Vec2 },
     /// `Mount.cs:3933-3945` - the WoF goat's tile-gated flames: the drain
     /// probes `tile[tx, ty]` (active && liquid == 0 &&
     /// SolidTileAllowBottomSlope) and only then spawns the orchestra at
@@ -2887,6 +2950,9 @@ pub(crate) fn drain_mount_dust(
     dust: &mut DustPool,
     ctx: &SpawnCtx,
     world: &World,
+    // `Main.DiscoR/G/B` (only the `KillTile_MakeTileDust` rainbow/disc arms of
+    // the Golf Cart wheel dust read it).
+    disco: [u8; 3],
 ) {
     for req in requests {
         match req {
@@ -2937,6 +3003,18 @@ pub(crate) fn drain_mount_dust(
                 debug_assert!(
                     false,
                     "Basilisk must be drained via drain_basilisk_run/drain_basilisk_trail"
+                );
+            }
+            MountDustRequest::GolfCartWheelDust { leg_spot } => {
+                golf_cart_wheel_dust(
+                    leg_spot,
+                    _player.facing,
+                    _player.grav_dir,
+                    disco,
+                    rng,
+                    dust,
+                    ctx,
+                    world,
                 );
             }
             MountDustRequest::GemSparkle { spawn_point, dust_type, snap } => {
@@ -4337,7 +4415,7 @@ mod tests_union_b {
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(97);
         let pl = crate::player::Player::spawn(&w);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w, [0, 0, 0]);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(97);
         wolf_spawn_dust(pos, 20, 42, vel, &mut drng, &mut dpool, &c, &w);
@@ -4419,7 +4497,7 @@ mod tests_union_b {
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(101);
         let pl = crate::player::Player::spawn(&w);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w, [0, 0, 0]);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(101);
         failed_dismount_dust(
@@ -4458,7 +4536,7 @@ mod tests_union_b {
         let mut pool = DustPool::new();
         let mut gore = GorePool::new();
         let mut rng = UnifiedRandom::new(71);
-        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w);
+        drain_mount_dust(vec![req], "Terrarian", &pl, &mut gore, &mut rng, &mut pool, &c, &w, [0, 0, 0]);
         let mut dpool = DustPool::new();
         let mut drng = UnifiedRandom::new(71);
         let fired = pixie_tail(center, vel, 0.0, "Terrarian", &mut drng, &mut dpool, &c, &w);

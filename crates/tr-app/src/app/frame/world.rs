@@ -473,7 +473,10 @@ impl App {
     self.raw_right_press = self.place_down && !self.place_prev_down;
     self.drop_right_edge =
         self.raw_right_press && !over_ui_slot;
-    self.update_player(dt);
+    // `Player.Update`'s body up to `ItemCheckWrapped` (`Player.cs:28498`):
+    // the frame derivation (`PlayerFrame`, `:28499`) is split out and runs
+    // AFTER `update_editing` (the ItemCheck port) below.
+    crate::world_sim::player::update_player_body(self, dt);
     // F-01: `Player.ItemCheck` (`Player.cs:28285`) is the TAIL of
     // `Player.Update` — i.e. `UpdateWorld_Players` (`Main.cs:17840`), the
     // first entity phase — NOT a post-world pass. `update_editing` is the
@@ -482,29 +485,55 @@ impl App {
     // state and the projectiles it spawns are advanced this tick.
     self.phase("editing");
     self.update_editing(dt, screen);
+    // `Main.UpdateWorld_Players`' tail (`Main.cs:18149-18154`): the journey
+    // godmode player's pools refill AFTER `Player.Update` (including the
+    // ItemCheck/mana-payment port), not inside `update_player`.
+    if let Some(p) = self.player.as_mut() {
+        p.refill_creative_god_mode();
+    }
     // `ItemCheck`'s per-tick use-visual arms (`Player.cs:44059-44062` —
     // `ItemCheck_EmitUseVisuals`): the melee sparkle, the use-visual gore
     // ladder and the lantern mote run every tick the item is in use, i.e.
     // in the same tick as `ItemCheck` itself (the `update_editing` port).
     crate::world_sim::editing::item_use_visuals_tick(self);
+    // `PlayerFrame` (`Player.cs:28499`) follows `ItemCheckWrapped` (`:28498`)
+    // — the frame derivation was split out of `update_with_grapple_pooled`
+    // (`player.rs`) and runs here, once per tick, after the ItemCheck port.
+    crate::world_sim::player::update_player_frames(self);
     // `PlayerFrame`'s walking-effect rolls (`Player.cs:36351-36475`) and the
     // Rudolph trail (`:36486-36556`) run AFTER the whole `ItemCheckWrapped`
     // (`:28498`) -> `PlayerFrame` (`:28499`) order: drain them here, after
     // `update_editing` (the ItemCheck port).
     crate::world_sim::player::drain_player_frame_dust(self);
-    // NOTE (#6, deep_ws_player, DEFERRED): the C# `PlayerFrame` (`:28286`)
-    // follows `ItemCheckWrapped` (`:28285`), but the port's `update_frames`
-    // lives inside `update_with_grapple_pooled` (called by `update_player`),
-    // so moving it after this call needs the frame derivation split out of
-    // that seam plus the ~50 `update_player` test rigs updated. Left as a
-    // follow-up: a second call here would double the frame RNG draws.
-    // `UpdateTimeRate` (`Main.cs:6199-6218`): the rate is ×5 while
-    // every active player is fully asleep
+    // `Main.UpdateWorld_Players` (`Main.cs:18112-18137`) + `UpdateTimeRate`
+    // (`:6492`): `ActivePlayersCount`/`SleepingPlayersCount` span every
+    // active non-ghost slot, and the rate is ×5 only when
+    // `SleepingPlayersCount == ActivePlayersCount && > 0`
     // (`PlayerSleepingHelper.FullyFallenAsleep`, 120 ticks).
-    self.world.all_players_asleep = self
-        .player
-        .as_ref()
-        .is_some_and(|p| p.sleeping && p.sleep_time >= 120);
+    let mut active_count = 0u32;
+    let mut sleeping_count = 0u32;
+    if let Some(p) = self.player.as_ref() {
+        if !p.ghost {
+            active_count += 1;
+            if p.sleeping && p.sleep_time >= 120 {
+                sleeping_count += 1;
+            }
+        }
+    }
+    for rp in self.remote_players.values() {
+        // bitsByte27 bit 6 = `ghost`, bitsByte29 bit 0 = `sleeping`
+        // (`MessageBuffer.cs:1039-1042`, stored on `PlayerNet`'s
+        // `control_flags_b`/`control_flags_d`). The peer is not simulated, so
+        // the synced sleeping flag stands in for `FullyFallenAsleep`.
+        if rp.control_flags_b.get(6) {
+            continue;
+        }
+        active_count += 1;
+        if rp.control_flags_d.get(0) {
+            sleeping_count += 1;
+        }
+    }
+    self.world.all_players_asleep = sleeping_count == active_count && active_count > 0;
     }
 
     /// `Main.Update()`'s `UpdateAudio()` (`Main.cs:17319`) - the boss scan
@@ -515,9 +544,14 @@ impl App {
     /// `Main.rand` draw of the frame (the old players-phase slot inverted that
     /// order, shifting the shared stream by a whole phase).
     pub(super) fn music_phase(&mut self, screen: Vec2) {
-    // `Main.UpdateAudio_DecideOnNewMusic` reads the scene centre, not the
-    // player: underground once the view centre passes the world surface
-    // (`Main.cs:13080`).
+    // `Main.UpdateAudio_DecideOnNewMusic` reads the scene centre
+    // (`SceneMetrics.Center` = `LocalPlayer.Center`, `Main.cs:64243-64252`;
+    // only spectate/drone/golf rebind it), not the view-centre `camera`:
+    // underground once the scene centre passes the world surface
+    // (`Main.cs:13080`). The port stores the same centre in
+    // `scene_metrics.center` (`scene_scan.rs`); `camera.y` is kept only for
+    // the screen-space formulas (the `num5` space band, `moon_tail_band`,
+    // `atmo`).
     // The boss scan (`Main.cs:12506-12711`): NPC slots in order; the FIRST
     // active NPC with a slot whose 5000-px box intersects the screen latches
     // the C# flag and the loop `break`s right there (`:12709`), so only ONE
@@ -526,10 +560,11 @@ impl App {
     // and the `flag -> newMusic` chain reduce to the pure
     // [`audio::boss_music_track`] map (AUDIT-19 `a19-audio-music-ladder-11`).
     //
-    // The unmodelled slot arms are the state-carrying ones — 438
-    // (`ai[1] == 1`) and 379 (`ai[3] >= 0`) are unported kinds. The
-    // invasion-group re-slots (`Main.cs:12601-12618`) are scanned below
-    // into `invasion_music` (35/37/39/41/13; TOW all → 82).
+    // The state-carrying arms are 438 (`ai[1] == 1`) and 379 (`ai[3] >= 0`)
+    // (`Main.cs:12569-12580`): slot 20 -> flag20 -> track 94 (TOW num2=2 ->
+    // 80) with a 1600-px box instead of the default 5000. The invasion-group
+    // re-slots (`Main.cs:12601-12618`) are scanned below into
+    // `invasion_music` (35/37/39/41/13; TOW all → 82).
     let (sw, sh) = self.screen_size();
     let screen_rect = [self.camera.x - sw * 0.5, self.camera.y - sh * 0.5, sw, sh];
     // `if (remixWorld && getGoodWorld && (type == 127 || 134 || 125 || 126))
@@ -546,6 +581,13 @@ impl App {
             continue;
         }
         let cs_id = n.kind.cs_id() as i32;
+        // `case 438: if (npc[j].ai[1] == 1f) { num2 = 1600; num3 = 20; }` /
+        // `case 379: if (npc[j].ai[3] >= 0f) { num2 = 1600; num3 = 20; }`
+        // (`Main.cs:12569-12580`): slot 20 -> flag20 -> track 94 (TOW
+        // num2 = 2 -> 80), box half-size 1600 instead of 5000.
+        let state_slot20 = (cs_id == 438 && n.ai[1] == 1.0)
+            || (cs_id == 379 && n.ai[3] >= 0.0);
+        let radius = if state_slot20 { 1600.0 } else { 5000.0 };
         // `switch (NPC.GetNPCInvasionGroup(npc[j].type))` (`Main.cs:12601-12618`,
         // TOW `:12039-12056`): the group re-slot OVERWRITES the type slot —
         // 2→3→flag4→13, 1→11→flag12→39, 3→8→flag9→35, 4→9→flag10→37,
@@ -563,6 +605,8 @@ impl App {
         // kind takes slot 1 (`Main.cs:12619-12622`) -> `newMusic = 5`.
         let track = if invasion.is_some() {
             invasion
+        } else if state_slot20 {
+            Some(94)
         } else {
             let mut track = audio::boss_music_track(cs_id)
                 .or_else(|| n.boss.then_some(audio::GENERIC_BOSS_MUSIC));
@@ -574,10 +618,10 @@ impl App {
         // `if (num3 == 0) continue;` (`:12627-12630`) — before the rect test.
         let Some(track) = track else { continue };
         let (cx, cy) = n.center();
-        let near = cx + 5000.0 >= screen_rect[0]
-            && cx - 5000.0 <= screen_rect[0] + screen_rect[2]
-            && cy + 5000.0 >= screen_rect[1]
-            && cy - 5000.0 <= screen_rect[1] + screen_rect[3];
+        let near = cx + radius >= screen_rect[0]
+            && cx - radius <= screen_rect[0] + screen_rect[2]
+            && cy + radius >= screen_rect[1]
+            && cy - radius <= screen_rect[1] + screen_rect[3];
         if near {
             if invasion.is_some() {
                 invasion_music = Some(track);
@@ -596,13 +640,17 @@ impl App {
     // music system (the draw counter `:33516`/`:63530` and the 102 callback).
     let rainbow_boulder_music = self.music.should_play_rainbow_boulder_music();
     let rainbow_boulder_finished = self.music.rainbow_boulder_started();
+    // `SceneMetrics.Center` (`Main.cs:64243-64252`): the player-centred scan
+    // centre, the C# depth/biome ladder input (NOT the view-centre camera).
+    let scene_center_x = self.scene_metrics.center[0];
+    let scene_center_y = self.scene_metrics.center[1];
     self.music.update(audio::MusicEnv {
         music_volume: self.settings.music_volume,
         day: self.world.day_time,
-        underground: self.camera.y
+        underground: scene_center_y
             >= self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
         // The strict `>` twin (`Main.cs:12971`/`:13060`, the evil/snow/TOW arms).
-        underground_strict: self.camera.y
+        underground_strict: scene_center_y
             > self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
         // g67b IsItRaining fix: the music rain branches read
         // `Main.cloudAlpha > 0` (`Main.cs:12859/:12880/:12932/:12973`),
@@ -651,7 +699,7 @@ impl App {
         // reads `ZoneSandstorm` (`ZoneDesert && SurfaceAtmospherics &&
         // Sandstorm.Happening`), not the raw event flag.
         sandstorm: self.scene_metrics.zone_sandstorm,
-        underworld: self.camera.y > underworld_px,
+        underworld: scene_center_y > underworld_px,
         blood_moon: self.world.blood_moon,
         windy_music: self.wind.happy_windy_day,
         // - the W4-f39 closeout inputs (`Main.cs:12200`/`:12919`/
@@ -682,7 +730,7 @@ impl App {
         },
         temple_wall: self
             .world
-            .tile((self.camera.x / 16.0) as i32, (self.camera.y / 16.0) as i32)
+            .tile((scene_center_x / 16.0) as i32, (scene_center_y / 16.0) as i32)
             .is_some_and(|t| t.wall == 87),
         dungeon: self.scene_metrics.zone_dungeon,
         // `Main.cs:12963`: `(bgStyle == 9 && surface band) ||
@@ -691,7 +739,7 @@ impl App {
         // helper keeps the expression and its unit witness in one place.
         mushroom_bg: audio::mushroom_background(
             self.bg_style,
-            self.camera.y,
+            scene_center_y,
             self.world.world_surface as f32 * TILE_PX + screen.y * 0.5,
             self.ug_back.style,
         ),
@@ -710,7 +758,7 @@ impl App {
         hallow: self.scene_metrics.zone_hallow,
         storm: self.wind.storming,
         ocean: self.scene_metrics.zone_beach,
-        center_y: self.camera.y,
+        center_y: scene_center_y,
         // `Main.maxTilesY` (tiles) — the remix underground mood override's
         // depth cap (`Main.cs:13122`: `Center.Y/16 < maxTilesY - 350`).
         max_tiles_y: self.world.height as f32,
@@ -765,6 +813,98 @@ impl App {
             &mut self.gore,
             self.rngs.global(),
         );
+    }
+
+    /// `TilesRenderer.Update()` + `WallsRenderer.Update()` (`Main.cs:18092-
+    /// 18093`): the step-gated tail between `_ambientWindSys.Update()`
+    /// (`:18091`) and `UpdateCameraPan()` (`:18094`), only reached under
+    /// `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()`
+    /// (`:17553`). `TileDrawing.Update` (`TileDrawing.cs:371-391`): the four
+    /// sway counters advance once per world step (constant step, no frame-dt
+    /// accumulation), then `EnsureWindGridSize`, `_windGrid.Update` and
+    /// `ScanPlayers` (`WindGrid.cs:73-101`: netMode 0 local slot; netMode 1
+    /// local + remote peers; netMode 2 none). `UpdateLeafFrequency` is
+    /// computed live at draw (`tr_core::wind::leaf_frequency`); the
+    /// invisible-block sight value is refreshed by the draw/light pass
+    /// (`ShouldShowInvisibleBlocksAndWalls`), and `WallDrawing.Update`
+    /// (`:41-47`) only caches that same value.
+    fn tiles_renderer_phase(&mut self) {
+        self.wind.sway_enabled = self.settings.tiles_sway && !crate::env::no_wind();
+        let speed = self.wind.speed_current;
+        let step = &mut self.sunflower_wind_step;
+        let (tree, grass, sunflower, vine) = (
+            &mut self.tree_wind_counter,
+            &mut self.grass_wind_counter,
+            &mut self.sunflower_wind_counter,
+            &mut self.vine_wind_counter,
+        );
+        // One advance per world step (each `do_update_in_world` tick), like
+        // `TileDrawing.Update` called once per `Main.Update`.
+        step.tick(1.0 / 60.0, |_| {
+            tr_core::wind::advance_tree_counter(tree, speed);
+            tr_core::wind::advance_counter(grass, speed);
+            tr_core::wind::advance_sunflower_counter(sunflower, speed);
+            tr_core::wind::advance_vine_counter(vine, speed);
+        });
+        step.cap_backlog();
+        // `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`) ->
+        // `GetScreenDrawArea(!Main.drawToScreen, ...)` (`:6672-6696`):
+        // `Main.drawToScreen = Lighting.UpdateEveryFrame`
+        // (`Main.cs:63436-63443`, `Lighting.cs:77-87`) = `!NotRetro` and both
+        // zooms at 1 (`Main.cs:2784-2793`).
+        let (sw, sh) = self.screen_size();
+        let screen = Vec2::new(sw, sh);
+        let world_zoom =
+            super::draw::snap_view_zoom(App::forced_minimum_zoom((sw, sh)) * self.zoom);
+        let draw_to_screen = matches!(
+            self.light_mode,
+            tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+        ) && self.zoom <= 1.0
+            && world_zoom <= 1.0;
+        let (vx0, vx1, vy0, vy1) = super::draw::screen_draw_area_tiles(
+            self.camera,
+            screen,
+            world_zoom,
+            !draw_to_screen,
+            self.world.width,
+            self.world.height,
+        );
+        let wind = &mut self.wind;
+        wind.wind_grid.set_size(vx1 - vx0, vy1 - vy0);
+        wind.wind_grid.update();
+        if wind.sway_enabled {
+            // `WindGrid.ScanPlayers` (`WindGrid.cs:73-86`). `WindGrid.cs:91`:
+            // the `!player.active || player.dead` head gates (the active half
+            // is the `Some(p)` itself).
+            let client = matches!(self.net, crate::app::NetRole::Client(_));
+            if !matches!(self.net, crate::app::NetRole::Host(_)) {
+                if let Some(p) = self.player.as_ref().filter(|p| !p.dead) {
+                    wind.scan_player(
+                        &self.world,
+                        (p.x, p.y),
+                        (p.x + crate::player::WIDTH, p.y + p.height),
+                        (p.vx, p.vy),
+                        (self.camera.x, self.camera.y),
+                        (screen.x, screen.y),
+                    );
+                }
+                if client {
+                    for rp in self.remote_players.values().filter(|rp| !rp.dead) {
+                        wind.scan_player(
+                            &self.world,
+                            (rp.x, rp.y),
+                            (
+                                rp.x + crate::player::WIDTH,
+                                rp.y + crate::player::HEIGHT,
+                            ),
+                            (rp.vx, rp.vy),
+                            (self.camera.x, self.camera.y),
+                            (screen.x, screen.y),
+                        );
+                    }
+                }
+            }
+        }
     }
 
     /// `Main.UpdateWorld_Gores` (`Main.cs:17971-17996`, called at
@@ -912,6 +1052,14 @@ impl App {
     // 1/60). The accumulator moves out so the closure can borrow the rest of
     // `App` (the same `mem::replace` dance `player.rs` uses for `player_step`):
     // the body touches `self.dust` and `self.rngs`.
+    // `Dust.cs:2405-2409` — the type-272 `customData is NPC` follower reads
+    // `npc.position - npc.oldPosition` at the dust pass (`npcs_phase` already
+    // ran): snapshot every `Main.npc` slot's displacement for this tick.
+    let npc_deltas: Vec<Vec2> = self
+        .npcs
+        .iter()
+        .map(|n| Vec2::new(n.x - n.old_x, n.y - n.old_y))
+        .collect();
     let mut dust_step = std::mem::replace(
         &mut self.dust_step,
         crate::world_sim::step::FixedStepper::new(1.0 / 60.0, 8),
@@ -932,6 +1080,7 @@ impl App {
             &spawn_ctx,
             &self.light,
             light_brightness,
+            &npc_deltas,
         );
     });
     dust_step.cap_backlog();
@@ -1507,8 +1656,11 @@ impl App {
     /// editing/net pass after worldgen; now they sit at the C# slot.
     fn floating_text_phase(&mut self, screen: Vec2) {
         self.phase("floating_text");
-        // `:18357` — `CombatText.UpdateCombatText()`.
-        crate::combat_text::update_all(&mut self.combat_texts);
+        // `:18354` — `if (netMode != 2) CombatText.UpdateCombatText();`: the
+        // host/server (netMode 2) never advances the texts.
+        if crate::bug_net::role_net_mode(&self.net) != 2 {
+            crate::combat_text::update_all(&mut self.combat_texts);
+        }
         // `:18358` — `PopupText.UpdateItemText()` right after the combat-text
         // walk (W4-g57): the reforge popups' rise/fade clock. Visual only.
         self.update_popup_texts(screen);
@@ -2036,6 +2188,14 @@ impl App {
         crate::world_sim::npcs::check_invasion_progress_display(self);
         // F-03: `Main.UpdateWindyDayState` (`Main.cs:17460`) is pre-gate too.
         self.windy_day_phase();
+        // c1898 — `Main.cs:17465-17468`: `if (netMode == 1)
+        // TrySyncingMyPlayer();` runs every update BEFORE `CanPauseGame`
+        // (`:17469`) and BEFORE the `ShouldUpdateEntities()` /
+        // `WorldUpdateStepper.ShouldUpdateWorld()` gate (`:17553`). Hoist the
+        // client's 60 Hz player-state cadence + outbox drain here so paused and
+        // stepper-blocked client frames still sync the clone like the C#;
+        // `net_tick` skips its own copy for the frame consumed below.
+        self.client_player_presync(dt);
         // `Main.cs:17124-17127`: the `Player.BlockInteractionWithProjectiles`
         // decrement (`if (Player.BlockInteractionWithProjectiles > 0 &&
         // !mouseRight && mouseRightRelease)`) sits in `Main.DoUpdate`'s head,
@@ -2124,6 +2284,10 @@ impl App {
             // `Main.cs:18091` — `_ambientWindSys.Update()`: after the
             // `UpdateServerOrClient` scope, before the camera walks.
             self.ambient_wind_phase();
+            // `Main.cs:18092-18093` — `TilesRenderer.Update()` +
+            // `WallsRenderer.Update()`: the step-gated tail between the
+            // ambient wind system and the camera walks (`:18094-18096`).
+            self.tiles_renderer_phase();
             // `SceneState.cs:106`: the party-sky opacity walk is the
             // `SceneState.Update` producer, so it rides the world tick — ahead
             // of the tail's `update_scene` (which clears `skipTransitions`).
@@ -2437,12 +2601,31 @@ mod fix_f207_tests {
         // (its liquid phase re-arms too). The needles are assembled at run
         // time so this test's own source never matches the scan.
         let src = include_str!("world.rs");
+        // c1905: scope the pin to the `update_world_frame` body and require a
+        // unique needle occurrence (global `str::find` hits the first textual
+        // occurrence anywhere in the file, including comments/other fns).
+        let u = src
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let u_end = src[u..]
+            .find("pub(super) fn draw_half_pre_snapshots")
+            .expect("draw_half_pre_snapshots")
+            + u;
+        let body = &src[u..u_end];
         let time_needle = ["self.time_phase", "(dt);"].concat();
         let restore_needle = ["self.liquids.set_bubble_solid", "(true);"].concat();
         let gate_needle = ["self.wiring_phase", "(dt);"].concat();
-        let time = src.find(time_needle.as_str()).expect("time phase call");
-        let restore = src.find(restore_needle.as_str()).expect("bubble re-arm");
-        let gate = src.find(gate_needle.as_str()).expect("client-gated WorldGen half");
+        let at = |needle: &str| {
+            assert_eq!(
+                body.matches(needle).count(),
+                1,
+                "needle must occur exactly once in update_world_frame: {needle}"
+            );
+            body.find(needle).expect("needle in update_world_frame")
+        };
+        let time = at(time_needle.as_str());
+        let restore = at(restore_needle.as_str());
+        let gate = at(gate_needle.as_str());
         assert!(
             time < restore && restore < gate,
             "`Main.cs:18079` tileSolid[379] = true sits after UpdateWorld_Time and before the `:18080` client gate"
@@ -2461,28 +2644,75 @@ mod fix_f207_tests {
     #[test]
     fn fix_f207_ambience_server_update_skips_clients() {
         let src = include_str!("world.rs");
+        // c1905: scope calls to the `update_world_frame` body, bodies to their
+        // own fn slices, require unique needle matches, and check that the
+        // scheduler call sits INSIDE the `if !is_client` block (brace nesting,
+        // not a position in the rest of the file).
+        let u = src
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let u_end = src[u..]
+            .find("pub(super) fn draw_half_pre_snapshots")
+            .expect("draw_half_pre_snapshots")
+            + u;
+        let frame_body = &src[u..u_end];
         let skies_needle = ["pub(super) fn event_skies_phase", "(&mut self, dt: f32)"].concat();
         let next_fn_needle = ["fn party_opacity_phase", "(&mut self)"].concat();
         let phase_needle = ["fn ambience_phase", "(&mut self, dt: f32)"].concat();
+        let phase_end_needle = ["fn collect_ambience_players", "(&self)"].concat();
         let call_skies_needle = ["self.event_skies_phase", "(dt);"].concat();
         let call_windy_needle = ["self.windy_day_phase", "();"].concat();
         let gate_needle = ["if !is_client", " {"].concat();
         let entities_needle = ["amb.update_entities", "(dt, &ctx);"].concat();
         let update_needle = ["ambience.update_scheduler_phase", "(dt, &ctx, ambience_rng);"].concat();
+        let only = |body: &str, needle: &str, what: &str| {
+            assert_eq!(
+                body.matches(needle).count(),
+                1,
+                "{what}: needle must occur exactly once: {needle}"
+            );
+            body.find(needle).expect(what)
+        };
         let skies = src.find(skies_needle.as_str()).expect("event_skies_phase");
         let next_fn = src.find(next_fn_needle.as_str()).expect("party_opacity_phase");
         let phase = src.find(phase_needle.as_str()).expect("ambience_phase");
-        let call_skies = src.find(call_skies_needle.as_str()).expect("event_skies_phase call");
-        let call_windy = src.find(call_windy_needle.as_str()).expect("windy_day_phase call");
+        let phase_end = src[phase..]
+            .find(phase_end_needle.as_str())
+            .expect("collect_ambience_players")
+            + phase;
+        let call_skies = only(frame_body, call_skies_needle.as_str(), "event_skies_phase call");
+        let call_windy = only(frame_body, call_windy_needle.as_str(), "windy_day_phase call");
         let skies_body = &src[skies..next_fn];
-        let entities = skies_body
-            .find(entities_needle.as_str())
-            .expect("amb.update_entities call");
-        let ambience_body = &src[phase..];
-        let gate = ambience_body.find(gate_needle.as_str()).expect("scheduler branch");
-        let update = ambience_body
-            .find(update_needle.as_str())
-            .expect("ambience.update_scheduler_phase call");
+        let entities = only(skies_body, entities_needle.as_str(), "amb.update_entities call");
+        let ambience_body = &src[phase..phase_end];
+        let gate = only(ambience_body, gate_needle.as_str(), "scheduler branch");
+        let update = only(
+            ambience_body,
+            update_needle.as_str(),
+            "ambience.update_scheduler_phase call",
+        );
+        // Brace-match the `if !is_client {` block and require the scheduler call
+        // inside it (nesting, not a global index order).
+        let open = gate + ambience_body[gate..].find('{').expect("gate brace");
+        let mut depth = 0i32;
+        let mut close = open;
+        for (i, c) in ambience_body[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = open + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            update > open && update < close,
+            "c1905: ambience.update_scheduler_phase must sit INSIDE the `if !is_client` block"
+        );
         assert!(
             entities < skies_body.len(),
             "c0104: the entity walk (`amb.update_entities`) sits inside the pre-gate `event_skies_phase` (the `SkyManager.Update` `Main.cs:17414` slot)"
@@ -2581,15 +2811,25 @@ mod fix_f207_tests {
     #[test]
     fn fix_f207_chest_frames_run_before_ambient_wind() {
         let src = include_str!("world.rs");
+        // c1905: scope the pin to the `update_world_frame` body and require
+        // unique occurrences.
+        let u = src
+            .find("pub(super) fn update_world_frame")
+            .expect("update_world_frame");
+        let body = &src[u..];
         // Assembled at run time so this test's own source never matches.
         let chest_needle = ["self.chest_frames_phase", "();"].concat();
         let wind_needle = ["self.ambient_wind_phase", "();"].concat();
-        let chest = src
-            .find(chest_needle.as_str())
-            .expect("update_world_frame calls chest_frames_phase");
-        let wind = src
-            .find(wind_needle.as_str())
-            .expect("update_world_frame calls ambient_wind_phase");
+        let at = |needle: &str, what: &str| {
+            assert_eq!(
+                body.matches(needle).count(),
+                1,
+                "{what}: needle must occur exactly once in update_world_frame: {needle}"
+            );
+            body.find(needle).expect(what)
+        };
+        let chest = at(chest_needle.as_str(), "update_world_frame calls chest_frames_phase");
+        let wind = at(wind_needle.as_str(), "update_world_frame calls ambient_wind_phase");
         assert!(
             chest < wind,
             "`Main.cs:18090` Chest.UpdateChestFrames() must run before `:18091` _ambientWindSys.Update()"

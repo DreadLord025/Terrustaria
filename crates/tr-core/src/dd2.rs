@@ -8,24 +8,21 @@
 //! downed-golem gates) — their rows land with the difficulty slice.
 
 /// `DD2Event._timeLeftUntilSpawningBegins` — the spawn hold's ticks; its
-/// being non-zero is `EnemySpawningIsOnHold` (`:113`).
-/// `DD2Event.Ongoing` — the Old One's Army event's live flag. The event's
-/// wave machinery is M4-EVENT-5's scope; this stub reports false. S1-P-i26:
-/// the sentry-summon path (the `TurretShouldPersist` gate
-/// `Projectile.cs:670-690`, the `UpdateMaxTurrets` sweep and the
-/// `IsADD2Turret` lifetime hold `:17197-17200`) reads the world's live
-/// `World::dd2_event_ongoing` flag directly instead of this stub, so the O'A
-/// sentries genuinely persist while the event runs. The remaining stub
-/// consumers (if any) keep the false stand-in until M4-EVENT-5.
-pub fn event_ongoing() -> bool {
-    false
-}
+/// being non-zero is `EnemySpawningIsOnHold` (`:114`).
+///
+/// `DD2Event.Ongoing` (`DD2Event.cs:68`) is the Old One's Army's live flag:
+/// the port carries it on `World::dd2_event_ongoing` (`StartInvasion` sets
+/// it, `StopInvasion` clears it) and every consumer — the sentry-summon
+/// paths (`TurretShouldPersist` `Projectile.cs:670-690`, the
+/// `UpdateMaxTurrets` sweep and the `IsADD2Turret` lifetime hold
+/// `:17197-17200`), the wave machinery and the tick — reads the world's live
+/// flag directly (S1-P-i26). No constant-false predicate is exposed.
 
 pub const SPAWN_HOLD_WAVE_BREAK: i32 = 1800;
-/// `DD2Event.SetEnemySpawningOnHold(300)` at `StartInvasion` (`:288`).
+/// `DD2Event.SetEnemySpawningOnHold(300)` at `StartInvasion` (`:289`).
 pub const SPAWN_HOLD_START: i32 = 300;
 
-/// `DD2Event.Difficulty_1_GetEnemiesForWave` (`:956-985`) — the wave's
+/// `DD2Event.Difficulty_1_GetEnemiesForWave` (`:955-977`) — the wave's
 /// roster and lane spawn rate (`LaneSpawnRate`).
 pub fn enemies_for_wave(wave: i32) -> (&'static [u16], i32) {
     match wave {
@@ -38,20 +35,23 @@ pub fn enemies_for_wave(wave: i32) -> (&'static [u16], i32) {
     }
 }
 
-/// `DD2Event.Difficulty_1_GetRequiredWaveKills` (`:977-1009`) — the wave's
-/// kill budget. Wave 5 caps `currentKillCount` at 139 (`:992-996`, unless
-/// the Dark Mage is downed) and wave 6 is the win sentinel (`:397`'s
-/// `return` after `StartVictoryScene`). Only the `-1` wave returns 0
-/// (`:981-982`); wave 0 takes the `default: return 10` arm (`:1006-1007`).
-pub fn required_wave_kills(wave: i32, current_kills: &mut i32, dark_mage_t1: bool) -> i32 {
-    match wave {
+/// `DD2Event.Difficulty_1_GetRequiredWaveKills` (`:979-1011`) — the wave's
+/// kill budget with the C#'s `ref` writes: wave 5 caps `currentKillCount` at
+/// 139 (`:994-999`, unless the Dark Mage is downed), wave 6 is the win
+/// sentinel (`:1000-1007`: `waveNumber = 5`, `currentKillCount = 1`).
+/// `StartVictoryScene` (`:1003-1006`, `currentlyInCheckProgress`) is the
+/// CheckProgress caller's step (`dd2_report_kill`). Only the `-1` wave
+/// returns 0 (`:983-984`); wave 0 takes the `default: return 10` arm
+/// (`:1008-1009`).
+pub fn required_wave_kills(wave: &mut i32, current_kills: &mut i32, dark_mage_t1: bool) -> i32 {
+    match *wave {
         -1 => 0,
         1 => 60,
         2 => 80,
         3 => 100,
-        // `:992`: `_deadGoblinSpots.Clear()` has no counterpart — the
-        // goblin-raise subsystem (`AnnounceGoblinDeath` `:694-697`,
-        // `RaiseGoblins` `:717`) is unported; the budget 120 matches.
+        // `:991-993`: `_deadGoblinSpots.Clear()` clears the world's
+        // `dd2_dead_goblin_spots` in the callers' status path (the tier-1
+        // wave-4 lookup); the budget 120 matches.
         4 => 120,
         5 => {
             if !dark_mage_t1 && *current_kills > 139 {
@@ -59,7 +59,12 @@ pub fn required_wave_kills(wave: i32, current_kills: &mut i32, dark_mage_t1: boo
             }
             140
         }
-        6 => 1,
+        6 => {
+            // `:1001-1002`: the win sentinel's `ref` writes.
+            *wave = 5;
+            *current_kills = 1;
+            1
+        }
         _ => 10,
     }
 }
@@ -67,10 +72,53 @@ pub fn required_wave_kills(wave: i32, current_kills: &mut i32, dark_mage_t1: boo
 /// The wave-5's `currentKillCount > 139` clamp's value.
 pub const WAVE_5_KILL_CAP: i32 = 139;
 
+/// `DD2Event.AnnounceGoblinDeath` (`:695-698`): a dead goblin's `Bottom`
+/// joins the Dark Mage's `_deadGoblinSpots` list (`World::dd2_dead_goblin_spots`).
+pub fn announce_goblin_death(spots: &mut Vec<(f32, f32)>, bottom: (f32, f32)) {
+    spots.push(bottom);
+}
+
+/// `DD2Event.CanRaiseGoblinsHere` (`:700-715`): three dead-goblin spots
+/// within 800 px (`Vector2.DistanceSquared <= 640000f`, `:705`) of `spot`.
+pub fn can_raise_goblins_here(spots: &[(f32, f32)], spot: (f32, f32)) -> bool {
+    let mut num = 0;
+    for &(sx, sy) in spots {
+        let dx = sx - spot.0;
+        let dy = sy - spot.1;
+        if dx * dx + dy * dy <= 640000.0 {
+            num += 1;
+            if num >= 3 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// `DD2Event.RaiseGoblins`'s spot selection (`:717-730`): the dead-goblin
+/// spots within 850 px (`Vector2.DistanceSquared <= 722500f`, `:722`) of
+/// `spot` — the mage's centre. The C# clears every selected spot from
+/// `_deadGoblinSpots` before the column scan (`:727-730`), even when the
+/// scan finds no ground; the caller removes them from the world list.
+pub fn take_raiseable_goblin_spots(
+    dead_goblin_spots: &[(f32, f32)],
+    spot: (f32, f32),
+) -> Vec<(f32, f32)> {
+    dead_goblin_spots
+        .iter()
+        .copied()
+        .filter(|&(sx, sy)| {
+            let dx = sx - spot.0;
+            let dy = sy - spot.1;
+            dx * dx + dy * dy <= 722500.0
+        })
+        .collect()
+}
+
 /// `DD2Event.GetRequiredWaveKills`'s clamp and the worth rows' latches —
-/// `DD2Event._downedDarkMageT1` / `_downedOgreT2` (`:61-63`): the wave
-/// bosses' deaths lift their wave's kill cap (`:993`, `:1181`). The
-/// invasion's start clears them (`:268-269`).
+/// `DD2Event._downedDarkMageT1` / `_downedOgreT2` (`:62-64`): the wave
+/// bosses' deaths lift their wave's kill cap (`:995`, `:1183`). The
+/// invasion's start clears them (`:269-270`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DownedLatches {
     pub dark_mage_t1: bool,
@@ -78,13 +126,14 @@ pub struct DownedLatches {
 }
 
 /// `(uint)(slainMonsterID - 551) <= 14u || (uint)(slainMonsterID - 568) <= 10u`
-/// (`:1117`): the two Old One's Army id ranges the worth rows score.
+/// (`:1119`, T2 `:1212`, T3 `:1521`): the two Old One's Army id ranges the
+/// worth rows score.
 fn in_worth_band(slain_id: u16) -> bool {
     (551..=565).contains(&slain_id) || (568..=578).contains(&slain_id)
 }
 
-/// `DD2Event.GetMonsterPointsWorth` (`:546-554`) — the kill's worth in a
-/// classic world (`!Main.expertMode`, `:1123-1126`). The expert-aware entry
+/// `DD2Event.GetMonsterPointsWorth` (`:547-555`) — the kill's worth in a
+/// classic world (`!Main.expertMode`, `:1125-1128`). The expert-aware entry
 /// point is [`monster_points_worth_expert`].
 pub fn monster_points_worth(
     tier: i32,
@@ -96,14 +145,14 @@ pub fn monster_points_worth(
     monster_points_worth_expert(tier, wave, wave_kills, slain_id, latches, false)
 }
 
-/// `DD2Event.GetMonsterPointsWorth` (`:546-554`) — the kill's worth: the
-/// tier bodies at `:1106-1130` (T1), `:1199-1223` (T2), `:1509-1528` (T3).
+/// `DD2Event.GetMonsterPointsWorth` (`:547-555`) — the kill's worth: the
+/// tier bodies at `:1108-1132` (T1), `:1201-1225` (T2), `:1511-1530` (T3).
 ///
 /// `expert` is `Main.expertMode` — `matches!(game_mode, 1 | 2)`, Expert or
 /// Master: the band's `!expertMode ? 1 : 2` scores 2 in an expert world. The
-/// bosses' exact-equality rows (`waveKills == 138` T1 `:1119`, `== 218` T2
-/// `:1212`) sit inside the band and keep scoring 1, so an expert run cannot
-/// overshoot its budget; T3 has no such row (`:1519-1526`).
+/// bosses' exact-equality rows (`waveKills == 138` T1 `:1121`, `== 218` T2
+/// `:1214`) sit inside the band and keep scoring 1, so an expert run cannot
+/// overshoot its budget; T3 has no such row (`:1521-1528`).
 pub fn monster_points_worth_expert(
     tier: i32,
     wave: i32,
@@ -114,7 +163,7 @@ pub fn monster_points_worth_expert(
 ) -> i32 {
     match tier {
         3 => {
-            // `:1511-1518`: wave 7 scores Betsy (551) alone.
+            // `:1513-1520`: wave 7 scores Betsy (551) alone.
             if wave == 7 {
                 return i32::from(slain_id == 551);
             }
@@ -127,7 +176,7 @@ pub fn monster_points_worth_expert(
             0
         }
         2 => {
-            // `:1201-1209`: wave 7's 219+ gate waits for the Ogres.
+            // `:1203-1211`: wave 7's 219+ gate waits for the Ogres.
             if wave == 7 && wave_kills >= 219.0 {
                 if slain_id == 576 || slain_id == 577 {
                     latches.ogre_t2 = true;
@@ -136,7 +185,7 @@ pub fn monster_points_worth_expert(
                 return 0;
             }
             if in_worth_band(slain_id) {
-                // `:1212-1215`: the 218 row caps an expert run's overshoot.
+                // `:1214-1217`: the 218 row caps an expert run's overshoot.
                 if wave == 7 && wave_kills == 218.0 {
                     return 1;
                 }
@@ -148,7 +197,7 @@ pub fn monster_points_worth_expert(
             0
         }
         _ => {
-            // `:1108-1116`: wave 5's 139+ gate waits for the Dark Mages.
+            // `:1110-1118`: wave 5's 139+ gate waits for the Dark Mages.
             if wave == 5 && wave_kills >= 139.0 {
                 if slain_id == 564 || slain_id == 565 {
                     latches.dark_mage_t1 = true;
@@ -157,7 +206,7 @@ pub fn monster_points_worth_expert(
                 return 0;
             }
             if in_worth_band(slain_id) {
-                // `:1119-1122`: the 138 row caps an expert run's overshoot.
+                // `:1121-1124`: the 138 row caps an expert run's overshoot.
                 if wave == 5 && wave_kills == 138.0 {
                     return 1;
                 }
@@ -171,13 +220,33 @@ pub fn monster_points_worth_expert(
     }
 }
 
-/// `NPC.waveKills` / `totalInvasionPoints`' advance (`:363-370`) — the
+/// The result of a wave completion in [`check_progress`] — C#'s
+/// `CheckProgress` (`:363-480`): after `NPC.waveNumber++` (`:380`) the second
+/// `GetInvasionStatus(..., currentlyInCheckProgress: true)` (`:382`) reads
+/// the started wave and kill count, rewriting them on the win-sentinel arm
+/// (`:1001-1006`: wave 6 → 5, kills 1) and calling `StartVictoryScene`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProgressStarted {
+    /// The started wave the second `GetInvasionStatus` returns (the sentinel
+    /// rewrites 6 → 5 for tier 1).
+    pub wave: i32,
+    /// The second `GetInvasionStatus`'s `currentKillCount` (1 on the sentinel).
+    pub current_kills: i32,
+    /// `currentlyInCheckProgress` hit the win sentinel: the caller runs
+    /// `StartVictoryScene` (`:1003-1006`, `:383` `WonThisRun`).
+    pub start_victory_scene: bool,
+}
+
+/// `NPC.waveKills` / `totalInvasionPoints`' advance (`:363-480`) — the
 /// wave's check runs while the event is on, no wave break is active and
-/// nothing is decided yet. Returns the wave number that started (if a
-/// wave completed on this kill). The two counter writes ride the caller:
-/// the live driver `dd2_report_kill` (`world_sim/npcs.rs`) accumulates
-/// `NPC.totalInvasionPoints += num` (`:373`), and this helper only decides
-/// the advance from the pre-kill `NPC.waveKills`.
+/// nothing is decided yet (tier-1 `Difficulty_1_GetRequiredWaveKills`;
+/// the live driver `dd2_report_kill` in `world_sim/npcs.rs` carries the
+/// tier dispatch). Returns the started wave / kill count of the second
+/// `GetInvasionStatus` (`:382`) when a wave completed on this kill — the
+/// win sentinel rewrites them to 5 / 1 with `start_victory_scene` set
+/// (`:1000-1007`). The live counter writes ride the caller: the driver
+/// accumulates `NPC.totalInvasionPoints += num` (`:373`) and the second
+/// status runs against the `waveNumber++` wave (`:380`).
 pub fn check_progress(
     ongoing: bool,
     lost: bool,
@@ -188,21 +257,35 @@ pub fn check_progress(
     points: f32,
     worth: f32,
     dark_mage_t1: bool,
-) -> Option<i32> {
+) -> Option<ProgressStarted> {
     if !ongoing || lost || won || spawn_hold != 0 {
         return None;
     }
-    // `GetInvasionStatus` (`:369`, `:522`) reads `(int)NPC.waveKills` BEFORE
-    // `CheckProgress` adds the worth (`:370-374`), so the wave-5 cap clamps
-    // the PRE-kill count (`:994-998`).
+    // `GetInvasionStatus` (`:369`, `:518-535`) reads `(int)NPC.waveKills`
+    // BEFORE `CheckProgress` adds the worth (`:370-374`), so the wave-5 cap
+    // clamps the PRE-kill count (`:995-998`).
     let mut current_kills = wave_kills as i32;
     let mut current_wave = wave;
-    let required = required_wave_kills(wave, &mut current_kills, dark_mage_t1);
+    let required = required_wave_kills(&mut current_wave, &mut current_kills, dark_mage_t1);
     if wave_kills + worth >= required as f32 && required != 0 {
         // `NPC.totalInvasionPoints += num` (`:373`) is the driver's write
         // (`dd2_report_kill`): this helper owns neither live counter.
         let _ = points;
-        Some(current_wave)
+        // `:379-382`: `NPC.waveKills = 0f; NPC.waveNumber++;` then the
+        // second `GetInvasionStatus(..., currentlyInCheckProgress: true)`.
+        let completed_wave = wave;
+        let mut started_wave = completed_wave + 1;
+        let mut started_kills = 0;
+        let _ = required_wave_kills(&mut started_wave, &mut started_kills, dark_mage_t1);
+        // `:383-396`: the sentinel arm rewrote `currentWave` (6 → 5) and
+        // latched `WonThisRun` via `StartVictoryScene`; the wave-complete
+        // report is skipped and the rewritten pair is what the caller sees.
+        let start_victory_scene = started_wave != completed_wave + 1;
+        Some(ProgressStarted {
+            wave: started_wave,
+            current_kills: started_kills,
+            start_victory_scene,
+        })
     } else {
         None
     }
@@ -214,22 +297,27 @@ mod tests {
 
     #[test]
     fn the_wave_budgets_climb() {
-        // `Difficulty_1_GetRequiredWaveKills` (`:977-1009`) — the tiers
+        // `Difficulty_1_GetRequiredWaveKills` (`:979-1011`) — the tiers
         // 60/80/100/120/140 with the wave-6 win sentinel.
         let mut kills = 0;
-        assert_eq!(required_wave_kills(1, &mut kills, false), 60);
-        assert_eq!(required_wave_kills(2, &mut kills, false), 80);
-        assert_eq!(required_wave_kills(3, &mut kills, false), 100);
-        assert_eq!(required_wave_kills(4, &mut kills, false), 120);
-        assert_eq!(required_wave_kills(5, &mut kills, false), 140);
+        for (wave, budget) in [(1, 60), (2, 80), (3, 100), (4, 120), (5, 140)] {
+            let mut w = wave;
+            assert_eq!(required_wave_kills(&mut w, &mut kills, false), budget);
+        }
         let mut kills = 139;
-        assert_eq!(required_wave_kills(5, &mut kills, false), 140);
+        let mut w = 5;
+        assert_eq!(required_wave_kills(&mut w, &mut kills, false), 140);
         assert_eq!(kills, WAVE_5_KILL_CAP);
+        // `:1000-1007`: wave 6 is the win sentinel — the `ref` writes
+        // `waveNumber = 5`, `currentKillCount = 1`, budget 1.
+        let (mut w, mut kills) = (6, 42);
+        assert_eq!(required_wave_kills(&mut w, &mut kills, false), 1);
+        assert_eq!((w, kills), (5, 1), "the sentinel's ref rewrites");
     }
 
     #[test]
     fn the_wave_rosters_grow() {
-        // `Difficulty_1_GetEnemiesForWave` (`:956-985`): the roster grows
+        // `Difficulty_1_GetEnemiesForWave` (`:955-977`): the roster grows
         // with each wave, the lane spawn rate tightens.
         assert_eq!(enemies_for_wave(1), (&[552][..], 90));
         assert_eq!(enemies_for_wave(2), (&[552, 555][..], 60));
@@ -241,10 +329,18 @@ mod tests {
 
     #[test]
     fn the_kill_progress_advances_the_wave() {
-        // `CheckProgress` (`:363-392`): the kills that pass the wave's
+        // `CheckProgress` (`:363-480`): the kills that pass the wave's
         // budget advance it; the hold/lost/won gates refuse.
         let started = check_progress(true, false, false, 0, 1, 59.0, 59.0, 1.0, false);
-        assert_eq!(started, Some(1), "the wave completes");
+        assert_eq!(
+            started,
+            Some(ProgressStarted {
+                wave: 2,
+                current_kills: 0,
+                start_victory_scene: false,
+            }),
+            "wave 1 completes and wave 2 starts"
+        );
         assert!(check_progress(true, false, false, 0, 1, 59.0, 59.0, 0.5, false).is_none());
         // The spawn hold's refusal.
         assert!(check_progress(true, false, false, 100, 1, 59.0, 59.0, 1.0, false).is_none());
@@ -253,10 +349,23 @@ mod tests {
         assert!(check_progress(true, false, true, 0, 1, 59.0, 59.0, 1.0, false).is_none());
         // Not ongoing.
         assert!(check_progress(false, false, false, 0, 1, 59.0, 59.0, 1.0, false).is_none());
+        // `:1000-1006`: completing wave 5 enters the wave-6 win sentinel —
+        // the second `GetInvasionStatus` rewrites the started wave to 5 and
+        // the kill count to 1 and fires `StartVictoryScene`.
+        let sentinel = check_progress(true, false, false, 0, 5, 139.0, 139.0, 1.0, false);
+        assert_eq!(
+            sentinel,
+            Some(ProgressStarted {
+                wave: 5,
+                current_kills: 1,
+                start_victory_scene: true,
+            }),
+            "the wave-5 completion enters the wave-6 win sentinel"
+        );
     }
 }
 
-/// `DD2Event.Difficulty_2_GetEnemiesForWave` (`DD2Event.cs:1132-1159`) —
+/// `DD2Event.Difficulty_2_GetEnemiesForWave` (`DD2Event.cs:1134-1162`) —
 /// the tier-2 rosters (`ReadyForTier2`'s hardmode mech boss gate).
 pub fn enemies_for_wave_t2(wave: i32) -> (&'static [u16], i32) {
     match wave {
@@ -271,7 +380,7 @@ pub fn enemies_for_wave_t2(wave: i32) -> (&'static [u16], i32) {
     }
 }
 
-/// `DD2Event.Difficulty_3_GetEnemiesForWave` (`DD2Event.cs:1437-1463`) —
+/// `DD2Event.Difficulty_3_GetEnemiesForWave` (`DD2Event.cs:1439-1468`) —
 /// the tier-3 rosters (`ReadyForTier3`'s hardmode golem gate).
 pub fn enemies_for_wave_t3(wave: i32) -> (&'static [u16], i32) {
     match wave {
@@ -286,12 +395,13 @@ pub fn enemies_for_wave_t3(wave: i32) -> (&'static [u16], i32) {
     }
 }
 
-/// `DD2Event.Difficulty_2_GetRequiredWaveKills` (`:1162-1197`) — the
+/// `DD2Event.Difficulty_2_GetRequiredWaveKills` (`:1164-1199`) — the
 /// tier-2 budgets: 60/80/100/120/140/180/220 (the wave-7's 219 cap unless
-/// the Ogre is downed, `:1181-1184`), the wave-8 win sentinel. The `-1`
-/// wave is the only 0 (`:1164-1165`); wave 0 is the `default` 10.
-pub fn required_wave_kills_t2(wave: i32, current_kills: &mut i32, ogre_t2: bool) -> i32 {
-    match wave {
+/// the Ogre is downed, `:1183-1186`), the wave-8 win sentinel (`:1188-1195`:
+/// `waveNumber = 7`, `currentKillCount = 1`). The `-1` wave is the only 0
+/// (`:1168-1169`); wave 0 is the `default` 10.
+pub fn required_wave_kills_t2(wave: &mut i32, current_kills: &mut i32, ogre_t2: bool) -> i32 {
+    match *wave {
         -1 => 0,
         1 => 60,
         2 => 80,
@@ -305,19 +415,25 @@ pub fn required_wave_kills_t2(wave: i32, current_kills: &mut i32, ogre_t2: bool)
             }
             220
         }
-        8 => 1,
+        8 => {
+            // `:1189-1190`: the win sentinel's `ref` writes.
+            *wave = 7;
+            *current_kills = 1;
+            1
+        }
         _ => 10,
     }
 }
 
-/// `DD2Event.Difficulty_3_GetRequiredWaveKills` (`:1468-1500`) — the
+/// `DD2Event.Difficulty_3_GetRequiredWaveKills` (`:1470-1509`) — the
 /// tier-3 budgets: 60/80/100/120/140/180 then the wave-7 Betsy HP bucket
-/// (`100 - ceil(life/max*100)`, `:1495`), the wave-8 win sentinel. `betsy` is the
-/// Betsy's live life ratio (`NPC.FindFirstNPC(551)`, `:1487-1494`):
+/// (`100 - ceil(life/max*100)`, `:1495`), the wave-8 win sentinel
+/// (`:1498-1505`: `waveNumber = 7`, `currentKillCount = 1`). `betsy` is the
+/// Betsy's live life ratio (`NPC.FindFirstNPC(551)`, `:1490-1493`):
 /// `None` — no Betsy on the field — takes the C#'s `return 1` arm. The
-/// `-1` wave is the only 0 (`:1472-1473`); wave 0 is the `default` 10.
-pub fn required_wave_kills_t3(wave: i32, current_kills: &mut i32, betsy: Option<f32>) -> i32 {
-    match wave {
+/// `-1` wave is the only 0 (`:1474-1475`); wave 0 is the `default` 10.
+pub fn required_wave_kills_t3(wave: &mut i32, current_kills: &mut i32, betsy: Option<f32>) -> i32 {
+    match *wave {
         -1 => 0,
         1 => 60,
         2 => 80,
@@ -336,12 +452,17 @@ pub fn required_wave_kills_t3(wave: i32, current_kills: &mut i32, betsy: Option<
             *current_kills = 100 - (ratio * 100.0).ceil() as i32;
             100
         }
-        8 => 1,
+        8 => {
+            // `:1499-1500`: the win sentinel's `ref` writes.
+            *wave = 7;
+            *current_kills = 1;
+            1
+        }
         _ => 10,
     }
 }
 
-/// `DD2Event.FindProperDifficulty` (`:358-370`): the tier from the
+/// `DD2Event.FindProperDifficulty` (`:350-361`): the tier from the
 /// `ReadyForTier2/3` gates (hardmode mech any / golem downed).
 pub fn find_tier(hard_mode: bool, downed_mech_any: bool, downed_golem: bool) -> i32 {
     if hard_mode && downed_golem {
@@ -359,36 +480,49 @@ mod tier_tests {
 
     #[test]
     fn the_tier2_rosters_and_budgets_climb() {
-        // `Difficulty_2_*` (`:1132-1197`): the rosters grow, the budgets
+        // `Difficulty_2_*` (`:1134-1199`): the rosters grow, the budgets
         // climb 60→220 with the wave-7 cap.
         assert_eq!(enemies_for_wave_t2(1), (&[553, 562][..], 90));
         assert_eq!(enemies_for_wave_t2(7).0.len(), 8);
         let mut kills = 260;
-        assert_eq!(required_wave_kills_t2(1, &mut kills, false), 60);
+        let mut w = 1;
+        assert_eq!(required_wave_kills_t2(&mut w, &mut kills, false), 60);
         // The wave-7 cap reads the over-219 count down.
-        assert_eq!(required_wave_kills_t2(7, &mut kills, false), 220);
+        let mut w = 7;
+        assert_eq!(required_wave_kills_t2(&mut w, &mut kills, false), 220);
         assert_eq!(kills, 219);
+        // `:1188-1195`: wave 8 is the win sentinel — wave 7, kills 1.
+        let (mut w, mut kills) = (8, 5);
+        assert_eq!(required_wave_kills_t2(&mut w, &mut kills, false), 1);
+        assert_eq!((w, kills), (7, 1), "the sentinel's ref rewrites");
     }
 
     #[test]
     fn the_tier3_rosters_peak_at_betsy() {
-        // `Difficulty_3_*` (`:1437-1500`): the last wave rosters Betsy
+        // `Difficulty_3_*` (`:1439-1509`): the last wave rosters Betsy
         // (551) and the budget's the HP ratio.
         assert_eq!(enemies_for_wave_t3(7).0.last(), Some(&551));
         let mut kills = 0;
-        assert_eq!(required_wave_kills_t3(6, &mut kills, Some(0.4)), 180);
+        let mut w = 6;
+        assert_eq!(required_wave_kills_t3(&mut w, &mut kills, Some(0.4)), 180);
         let mut kills = 0;
-        assert_eq!(required_wave_kills_t3(7, &mut kills, Some(0.4)), 100);
+        let mut w = 7;
+        assert_eq!(required_wave_kills_t3(&mut w, &mut kills, Some(0.4)), 100);
         assert_eq!(kills, 60, "Betsy's HP bucket");
         // `NPC.FindFirstNPC(551) == -1` → the wave's budget is 1
-        // (`:1489-1492`).
+        // (`:1490-1493`).
         let mut kills = 0;
-        assert_eq!(required_wave_kills_t3(7, &mut kills, None), 1);
+        let mut w = 7;
+        assert_eq!(required_wave_kills_t3(&mut w, &mut kills, None), 1);
+        // `:1498-1505`: wave 8 is the win sentinel — wave 7, kills 1.
+        let (mut w, mut kills) = (8, 5);
+        assert_eq!(required_wave_kills_t3(&mut w, &mut kills, None), 1);
+        assert_eq!((w, kills), (7, 1), "the sentinel's ref rewrites");
     }
 
     #[test]
     fn the_tier_gates_pick_the_difficulty() {
-        // `FindProperDifficulty` (`:358-370`): hardmode alone → tier 1,
+        // `FindProperDifficulty` (`:350-361`): hardmode alone → tier 1,
         // the mech boss → 2, the golem → 3.
         assert_eq!(find_tier(false, true, true), 1);
         assert_eq!(find_tier(true, false, false), 1);
@@ -1104,16 +1238,20 @@ mod worth_tests {
     fn the_boss_latches_lift_the_caps() {
         // `:993` / `:1181`: the wave-5/-7 clamps read the latches.
         let mut kills = 200;
-        assert_eq!(required_wave_kills(5, &mut kills, false), 140);
+        let mut w = 5;
+        assert_eq!(required_wave_kills(&mut w, &mut kills, false), 140);
         assert_eq!(kills, 139);
         let mut kills = 200;
-        assert_eq!(required_wave_kills(5, &mut kills, true), 140);
+        let mut w = 5;
+        assert_eq!(required_wave_kills(&mut w, &mut kills, true), 140);
         assert_eq!(kills, 200, "the latch lifts the cap");
         let mut kills = 260;
-        assert_eq!(required_wave_kills_t2(7, &mut kills, false), 220);
+        let mut w = 7;
+        assert_eq!(required_wave_kills_t2(&mut w, &mut kills, false), 220);
         assert_eq!(kills, 219);
         let mut kills = 260;
-        assert_eq!(required_wave_kills_t2(7, &mut kills, true), 220);
+        let mut w = 7;
+        assert_eq!(required_wave_kills_t2(&mut w, &mut kills, true), 220);
         assert_eq!(kills, 260);
     }
 }
@@ -1124,7 +1262,7 @@ mod loss_tests {
 
     #[test]
     fn report_loss_latches_and_holds_the_spawns_30() {
-        // `ReportLoss` (`DD2Event.cs:507-515`): LostThisRun = true,
+        // `ReportLoss` (`DD2Event.cs:508-516`): LostThisRun = true,
         // SetEnemySpawningOnHold(30).
         let (mut lost, mut hold) = (false, 1800);
         report_loss(&mut lost, &mut hold);
@@ -1135,7 +1273,7 @@ mod loss_tests {
 
     #[test]
     fn the_crystal_death_flips_into_the_loss_scene_once() {
-        // `NPC.checkDead`'s intercept (`NPC.cs:78087-78095`): ai[1] != 1
+        // `NPC.checkDead`'s intercept (`NPC.cs:79043-79051`): ai[1] != 1
         // → the loss scene; ai[1] == 1 (the scene already running) → the
         // real death passes.
         assert!(crystal_death_starts_loss_scene(0.0));
@@ -1229,5 +1367,49 @@ mod lane_d3_tests {
             LaneSpawn::none(),
             "the bomber count alone fills the cap"
         );
+    }
+
+    /// `Main.CurrentFrameFlags.ActivePlayersCount` scaling
+    /// (`DD2Event.cs:1032-1037`, `:1261-1267`, `:1571-1578`): each extra
+    /// player multiplies the caps by 1.3 (1.35 for the `num`-derived D2/D3
+    /// tier-2 caps) with `(int)` truncation; the D2 flyer and D3 mystic caps
+    /// derive from the already-scaled squire cap (vanilla quirk).
+    #[test]
+    fn extra_active_players_scale_the_lane_caps() {
+        // D1 wave 1: goblin cap 50 -> 65 with 2 players.
+        for (n, want) in [(64, LaneSpawn::one(552)), (65, LaneSpawn::none())] {
+            let c = |t: u16| if t == 552 { n } else { 0 };
+            assert_eq!(lane_spawn_roll_d1(1, &c, 0, 60, false, || 0.9, 2), want);
+        }
+        // D2 wave 1: squire cap 50 -> 65.
+        for (n, want) in [(64, LaneSpawn::one(553)), (65, LaneSpawn::none())] {
+            let c = |t: u16| if t == 553 { n } else { 0 };
+            assert_eq!(lane_spawn_roll_d2(1, &c, 0, 60, false, || 0.9, 2), want);
+        }
+        // D2 wave 2 flyer: num5 = (int)(65 * 1.3) = 84 (overwrites base 8).
+        for (n, want) in [(83, LaneSpawn::one(572)), (84, LaneSpawn::one(553))] {
+            let c = |t: u16| match t {
+                572 => n,
+                562 => 10,
+                _ => 0,
+            };
+            assert_eq!(
+                lane_spawn_roll_d2(2, &c, 0, 60, false, || 0.01, 2),
+                want
+            );
+        }
+        // D3 wave 1: squire cap 60 -> 78.
+        for (n, want) in [
+            (77, LaneSpawn::pair(554, None)),
+            (78, LaneSpawn::none()),
+        ] {
+            let c = |t: u16| if t == 554 { n } else { 0 };
+            assert_eq!(lane_spawn_roll_d3(1, &c, || 0.9, 2), want);
+        }
+        // D3 wave 2 bomb: cap_bomb 4 -> 5.
+        for (n, want) in [(4, LaneSpawn::one(578)), (5, LaneSpawn::one(563))] {
+            let c = |t: u16| if t == 578 { n } else { 0 };
+            assert_eq!(lane_spawn_roll_d3(2, &c, || 0.01, 2), want);
+        }
     }
 }

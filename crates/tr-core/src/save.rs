@@ -18,9 +18,11 @@ use crate::world::World;
 const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// v2 added `moon_type`/`moon_phase`; v1 files still load with 0/0. v3 added
 /// the sparse paint/coating extras; v4 appended the two dial cooldown bytes;
-/// v5 appended the bed spawn (the vanilla keeps it in the *player* file's
-/// `spX/spY` arrays, `Player.cs:55607-55608` — read back `:56331-56332` — the
-/// port's single-player world save carries it world-side, `World::bed_spawn`);
+/// v5 appended the bed spawn (a port-only `.trwld` extension: the vanilla
+/// keeps it in the *player* file's `spX/spY` arrays, `Player.cs:55607-55608`
+/// — read back `:56331-56332` — and writes only `spawnTileX/Y` to the world
+/// file, `WorldFile.cs:1287-1288`; the port's single-player world save
+/// carries it world-side, `World::bed_spawn`);
 /// v6 appended the world
 /// flags block (the C# `SaveWorldFlags` progression subset, `WorldFile.cs:1255-1448`),
 /// the wire side table and the tile entities (`SaveTileEntities`, `WorldFile.cs:3364`)
@@ -414,9 +416,10 @@ where
 /// vanilla and the port. A `USERPROFILE` that names a different profile than
 /// the shell's (a test/portable pin) wins over the Known Folder, which would
 /// otherwise ignore the override; the `%USERPROFILE%\Documents` join is the
-/// fallback when the shell query fails. On non-Windows targets the Documents
-/// dir is `$HOME/Documents` (the C# `SpecialFolder.Personal` ≈ `HOME`), so a
-/// Linux/macOS build does not degrade to `None`.
+/// fallback when the shell query fails. On non-Windows targets
+/// `Environment.SpecialFolder.Personal` is `$HOME` itself (no extra `Documents`
+/// component), so a Linux/macOS build does not degrade to `None` and resolves
+/// the same `<Personal>/My Games/<game>` root the C# `IPathService` uses.
 fn documents_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -437,14 +440,17 @@ fn documents_dir() -> Option<PathBuf> {
             return Some(docs);
         }
     }
-    // Non-Windows: `Environment.SpecialFolder.Personal` is `$HOME/Documents`.
+    // Non-Windows: `Environment.SpecialFolder.Personal` is `$HOME` itself
+    // (Mono/.NET Unix maps Personal/MyDocuments to `HOME`, not `$HOME/Documents`
+    // — c28705; the old `.join("Documents")` produced
+    // `$HOME/Documents/My Games/...` instead of the C# `$HOME/My Games/...`).
     // (The old tail read `USERPROFILE` on every platform, so a Unix build
     // always returned `None` and the callers turned that into a CWD-relative
     // root.)
     #[cfg(not(windows))]
     {
         if let Some(home) = std::env::var_os("HOME") {
-            return Some(PathBuf::from(home).join("Documents"));
+            return Some(PathBuf::from(home));
         }
     }
     None
@@ -516,17 +522,23 @@ fn same_path(a: &Path, b: &Path) -> bool {
 
 /// The world-name → filename half of `Main.GetWorldPathFromName`
 /// (`Main.cs:5107-5116`): invalid filename characters become `-`, spaces
-/// become `_`, and only then `.` becomes `_`. `Path.GetInvalidFileNameChars()`
-/// on the shipped Windows target includes `*`, so the C# loop maps it to `-`
-/// before the later `Replace("*","_")` (which is consequently dead on Windows;
-/// it only fires on Unix, where `*` is a legal filename character).
+/// become `_`, and only then `.` becomes `_` and `*` becomes `_`. The invalid
+/// set is the platform's `Path.GetInvalidFileNameChars()`: on the shipped
+/// Windows target it includes `*` and the control chars, so `*` takes the `-`
+/// arm there (the later `Replace("*","_")` is dead); on Unix/Mono only `\0`
+/// and `/` are invalid, so `*` survives the loop and the `Replace("*","_")`
+/// maps it to `_`.
 fn world_file_stem(name: &str) -> String {
     let mut stem = String::with_capacity(name.len());
     for c in name.chars() {
+        #[cfg(windows)]
         let invalid = matches!(
             c,
             '"' | '<' | '>' | '|' | ':' | '*' | '?' | '\\' | '/' | '\0'
         ) || (c as u32) < 0x20;
+        // `Path.GetInvalidFileNameChars()` on Unix is only `\0` and `/`.
+        #[cfg(not(windows))]
+        let invalid = matches!(c, '/' | '\0');
         stem.push(if invalid {
             '-'
         } else if c == ' ' {
@@ -535,7 +547,9 @@ fn world_file_stem(name: &str) -> String {
             c
         });
     }
-    stem.replace('.', "_")
+    // `Main.cs:5115-5116`: `Replace(".", "_")` then `Replace("*", "_")`; the
+    // `*` replace is dead on Windows (already `-`), live on Unix.
+    stem.replace('.', "_").replace('*', "_")
 }
 
 /// The reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`,
@@ -549,7 +563,10 @@ fn world_file_stem(name: &str) -> String {
 /// writes `CON.wld`/`CON.plr`; on Windows that name is the console device, so
 /// the port appends `_` to keep `File::create`/`rename` writing a real file
 /// (`CON` -> `CON_.trwld`/`CON_.plr`), applied uniformly to both stems.
-/// Recorded in ANALYSIS "World path naming".
+/// Windows-only (c28707): the C# `\\.\` guard is a Windows-only `GetFullPath`
+/// result, so Unix/Mono keeps the stem verbatim. Recorded in ANALYSIS
+/// "World path naming".
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_reserved_device_name(stem: &str) -> bool {
     let trimmed = stem.trim_end();
     let upper = trimmed.to_ascii_uppercase();
@@ -587,12 +604,17 @@ fn is_reserved_device_name(stem: &str) -> bool {
 /// gap exactly like the C#.
 pub fn world_path_in_dir(dir: &Path, name: &str) -> PathBuf {
     let mut stem = world_file_stem(name);
+    // The device-name escape is a Windows-only port deviation (c28707).
+    #[cfg(windows)]
     if is_reserved_device_name(&stem) {
         stem.push('_');
     }
-    if dir.join(format!("{stem}.trwld")).exists() {
+    // `FileUtilities.Exists` is `File.Exists` (c28711): a directory with the
+    // candidate name is not a file and does not claim the name (`Path::exists`
+    // counted it and skipped to `2`).
+    if dir.join(format!("{stem}.trwld")).is_file() {
         let mut num = 2;
-        while dir.join(format!("{stem}{num}.trwld")).exists() {
+        while dir.join(format!("{stem}{num}.trwld")).is_file() {
             num += 1;
         }
         stem.push_str(&num.to_string());
@@ -800,16 +822,27 @@ pub fn achievements_path() -> Option<PathBuf> {
 }
 
 /// The name → filename half of `Main.GetPlayerPathFromName`
-/// (`Main.cs:5082-5089`): `.` and `*` become `_`, the Windows
-/// invalid-filename set becomes `-`, spaces become `_`. The character-name
-/// validation rules are unchanged — this is the file-name sanitizer only.
+/// (`Main.cs:5082-5089`): `.` and `*` become `_`, the platform's
+/// `Path.GetInvalidFileNameChars()` set becomes `-`, spaces become `_`. The
+/// Windows target's set is the control chars + `"<>|:*?\/`, so `*` never
+/// reaches the invalid arm (it is already `_`); on Unix/Mono only `\0` and `/`
+/// are invalid. The character-name validation rules are unchanged — this is
+/// the file-name sanitizer only.
 fn player_file_stem(name: &str) -> String {
+    #[cfg(windows)]
     const INVALID: &[char] = &['"', '<', '>', '|', ':', '?', '\\', '/', '\u{0}'];
+    // `Path.GetInvalidFileNameChars()` on Unix is only `\0` and `/`.
+    #[cfg(not(windows))]
+    const INVALID: &[char] = &['/', '\u{0}'];
     let mut safe = String::with_capacity(name.len());
     for c in name.chars() {
+        #[cfg(windows)]
+        let control = (c as u32) < 0x20;
+        #[cfg(not(windows))]
+        let control = false;
         safe.push(if c == '.' || c == '*' {
             '_'
-        } else if INVALID.contains(&c) || (c as u32) < 0x20 {
+        } else if INVALID.contains(&c) || control {
             '-'
         } else if c == ' ' {
             '_'
@@ -841,12 +874,14 @@ pub fn player_path_for_name(name: &str) -> Option<PathBuf> {
 /// `<PlayerPath>\<name>.plr` either: [`default_players_dir`] is always a
 /// normal absolute directory and `Path.GetFullPath` returns a normal path
 /// once the `.plr` extension is appended (dead in the C# too), so vanilla
-/// would use `CON.plr`. The port applies the same documented Windows safety
+/// would use `CON.plr`. On Windows the port applies the same documented safety
 /// deviation as [`world_path_in_dir`] ([`is_reserved_device_name`]:
 /// `CON`/`NUL`/`COM1` get `_` appended before the existence walk), keeping
-/// the two path families consistent (ANALYSIS "World path naming"). The
+/// the two path families consistent (ANALYSIS "World path naming"); Unix has
+/// no `\\.\` device paths so the stem is kept verbatim there (c28707). The
 /// existence test is the OS's own
-/// (`FileUtilities.Exists` → `File.Exists`), so duplicate detection keeps the
+/// (`FileUtilities.Exists` → `File.Exists`, which is false for a directory —
+/// `Path::is_file` here, c28711), so duplicate detection keeps the
 /// platform's case rules — case-insensitive on Windows (`Zealot.plr` collides
 /// with `zealot`), case-sensitive elsewhere, exactly like the vanilla on each
 /// platform.
@@ -859,21 +894,79 @@ pub fn default_player_path(name: &str) -> Option<PathBuf> {
 /// testable without touching `USERPROFILE`.
 fn player_path_in_dir(dir: &Path, name: &str) -> PathBuf {
     let mut stem = player_file_stem(name);
+    // The device-name escape is a Windows-only port deviation (c28707).
+    #[cfg(windows)]
     if is_reserved_device_name(&stem) {
         stem.push('_');
     }
-    // `FileUtilities.Exists(text2 + sep + text + ".plr")` (`:5095`).
-    if dir.join(format!("{stem}.plr")).exists() {
+    // `FileUtilities.Exists(text2 + sep + text + ".plr")` (`:5095`) —
+    // `File.Exists` is false for a directory (c28711).
+    if dir.join(format!("{stem}.plr")).is_file() {
         let mut num = 2;
         // `while (FileUtilities.Exists(... + text + num + ".plr")) num++;`
         // (`:5097-5101`).
-        while dir.join(format!("{stem}{num}.plr")).exists() {
+        while dir.join(format!("{stem}{num}.plr")).is_file() {
             num += 1;
         }
         // `text += num` (`:5102`) — the number rides the whole stem.
         stem.push_str(&num.to_string());
     }
     dir.join(format!("{stem}.plr"))
+}
+
+/// Witnesses for the c28705..c28716 save-path fixes: the platform invalid
+/// sets (`Main.cs:5082-5089` / `:5109-5116`), the `File.Exists` existence
+/// test (`FileUtilities.cs:14-20`) and the Unix default root.
+#[cfg(test)]
+mod save_path_witness {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "tr_save_path_witness_{}_{:?}_{tag}",
+            std::process::id(),
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// c28711 — the existence walk is `File.Exists`: a *directory* named
+    /// `<stem>.trwld`/`<stem>.plr` does not claim the name (`Path::exists`
+    /// counted it and skipped to `2`), so the base name stays free.
+    #[test]
+    fn a_directory_at_the_candidate_does_not_claim_the_name() {
+        let dir = scratch("dir-candidate");
+        std::fs::create_dir_all(dir.join("Same.trwld")).unwrap();
+        assert_eq!(world_path_in_dir(&dir, "Same"), dir.join("Same.trwld"));
+        std::fs::create_dir_all(dir.join("Zealot.plr")).unwrap();
+        assert_eq!(player_path_in_dir(&dir, "Zealot"), dir.join("Zealot.plr"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// c28706/c28708/c28709 — on Unix `Path.GetInvalidFileNameChars()` is
+    /// only `\0` and `/`, so `:` survives and `*` reaches `Replace("*","_")`.
+    #[cfg(not(windows))]
+    #[test]
+    fn non_windows_uses_the_unix_invalid_set_and_star_to_underscore() {
+        let dir = scratch("unix-set");
+        assert_eq!(world_path_in_dir(&dir, "A:B*C"), dir.join("A:B_C.trwld"));
+        assert_eq!(player_path_in_dir(&dir, "a:b*c"), dir.join("a:b_c.plr"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// c28705 — on Unix `SpecialFolder.Personal` is `$HOME` itself, so the
+    /// default root is `$HOME/My Games/...` (no extra `Documents`).
+    #[cfg(not(windows))]
+    #[test]
+    fn non_windows_default_root_has_no_documents_component() {
+        assert_eq!(
+            documents_dir(),
+            std::env::var_os("HOME").map(PathBuf::from),
+        );
+    }
 }
 
 /// The C# `WorldFile.IOLock` (`WorldFile.cs:900`, `Monitor.TryEnter(IOLock)`)

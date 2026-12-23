@@ -726,13 +726,32 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 // window just re-armed `recheck`; only the NON-danger arm calls
                 // `TrySpawning(Main.dungeonX, Main.dungeonY)`.
                 if !any_danger {
-                    let players: Vec<(bool, f32, f32, f32, f32)> = app
-                        .player
-                        .as_ref()
-                        .map(|p| {
-                            vec![(true, p.x, p.y, crate::player::WIDTH, crate::player::HEIGHT)]
-                        })
-                        .unwrap_or_default();
+                    // C# `PlayerLOS` scans every active `Main.player` slot
+                    // (audit 4 c26020): the local player plus the active
+                    // `remote_players` snapshots.
+                    let mut players: Vec<(bool, f32, f32, f32, f32)> =
+                        Vec::with_capacity(1 + app.remote_players.len());
+                    if let Some(p) = app.player.as_ref() {
+                        players.push((
+                            true,
+                            p.x,
+                            p.y,
+                            crate::player::WIDTH,
+                            crate::player::HEIGHT,
+                        ));
+                    }
+                    for (&id, p) in app.remote_players.iter() {
+                        if id == app.local_id {
+                            continue;
+                        }
+                        players.push((
+                            true,
+                            p.x,
+                            p.y,
+                            crate::player::WIDTH,
+                            crate::player::HEIGHT,
+                        ));
+                    }
                     let gates = crate::world_events::CultistGates {
                         delay: app.world_events.cultist_delay,
                         hard_mode: world.hard_mode,

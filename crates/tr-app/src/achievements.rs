@@ -990,7 +990,6 @@ mod tests {
     #[test]
     fn complete_condition_targets_one_row_not_the_flag_family() {
         let mut m = AchievementManager::registry();
-        m.take_completed_events(); // drain the warm-up completions
         assert_eq!(m.complete_condition("STAR_POWER", "Use"), Some("STAR_POWER"));
         let done = |m: &AchievementManager, name: &str| {
             m.list.iter().any(|a| a.name == name && a.completed)
@@ -1014,7 +1013,7 @@ mod tests {
     #[test]
     fn the_registry_is_the_initializers_full_table() {
         let m = AchievementManager::registry();
-        // 137 `new Achievement` blocks (`AchievementInitializer.cs:13-441`).
+        // 137 `new Achievement` blocks (`AchievementInitializer.cs:16-443`).
         assert_eq!(m.list.len(), 137);
         // `RegisterIconIndex` covers 0..136, one per row.
         let mut icons: Vec<u16> = m.list.iter().map(|a| a.icon).collect();
@@ -1075,7 +1074,8 @@ mod tests {
     fn the_multi_id_condition_completes_on_any_listed_id() {
         let mut m = AchievementManager::registry();
         // `NPCKilledCondition.Create(13, 14, 15)` is ONE condition
-        // (`NPCKilledCondition.cs:20-30`) — the Eater of Souls kill closes it.
+        // (`NPCKilledCondition.cs:20-30`) — the Eater of Worlds body
+        // (NPCID.EaterofWorldsBody = 14) kill closes it.
         assert_eq!(m.notify(CondKind::NpcKilled(14)), Some("WORM_FODDER"));
         // TIMBER's ten-wood set likewise opens on any listed wood.
         assert_eq!(m.notify(CondKind::ItemPickup(619)), Some("TIMBER"));
@@ -1110,7 +1110,7 @@ mod tests {
     #[test]
     fn the_sorted_list_puts_completed_rows_first() {
         let mut m = AchievementManager::registry();
-        m.notify(CondKind::NpcKilled(4)); // EYE_ON_YOU, id 9, icon 9
+        m.notify(CondKind::NpcKilled(4)); // EYE_ON_YOU, id 10, icon 9
         let order = m.sorted_indices();
         let names: Vec<&str> = order.iter().map(|&i| m.list[i].name).collect();
         assert_eq!(names[0], "EYE_ON_YOU");
@@ -1123,7 +1123,7 @@ mod tests {
     fn the_ported_hooks_still_complete_their_rows() {
         // GELATIN_WORLD_TOUR's tracker shape from the initializer: the 22-id
         // `CreateMany`, the three-gel `Create(183, -24, -25)` and `Create(-4)`
-        // — 24 distinct conditions (`AchievementInitializer.cs:187-189`).
+        // — 24 distinct conditions (`AchievementInitializer.cs:187-192`).
         let mut m = AchievementManager::registry();
         // `-25` closes only the three-gel condition; the row stays open.
         assert_eq!(m.notify(CondKind::NpcKilled(-25)), None);
@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!(m.notify_progression(29), Some("BOOK_WORM"));
         // W4-g90 lane 7: TRAINING_DAY's row (progression 40,
         // `AchievementInitializer.cs:414-415`) — the both-books hook
-        // (`Player.cs:25695-25698`) dispatches here.
+        // (`Player.cs:25876-25879`) dispatches here.
         assert_eq!(m.notify_progression(40), Some("TRAINING_DAY"));
         // I_AM_LOOT rides the `Peek` CustomFlag (`:347`) — the hook names the
         // row (`GetCondition("I_AM_LOOT", "Peek").Complete()`); an unknown
@@ -1280,10 +1280,12 @@ mod tests {
     /// W4-f33 — the torch-god achievement census: `GAIN_TORCH_GODS_FAVOR`
     /// is a `CustomFlagCondition("Use")` row (`AchievementInitializer.cs:360-362`),
     /// NOT a progression event — the f30 tail census's progression ids
-    /// (21/33-46) never name it. The ONLY notify site is the 5043 use's
-    /// `HandleSpecialEvent(24)` (`Player.cs:45233` → `AchievementsHelper.cs:367-369`);
-    /// the event-end survival grant (`TorchAttack` `:17870-17873`, the 5043
-    /// drop) fires NO achievement in the C#. WRITTEN NOT RUN (code-only).
+    /// (21/33-46) never name it. TWO completion sites in the C#: the 5043
+    /// use's `HandleSpecialEvent(24)` (`Player.cs:45705` → `AchievementsHelper.cs:367-369`)
+    /// and the world-enter `OnPlayerEnteredWorld` (`AchievementsHelper.cs:192-195`,
+    /// hooked at `:89-92`, `player.unlockedBiomeTorches`); the event-end
+    /// survival grant (`TorchAttack` `Player.cs:17914`, the 5043 drop
+    /// `:17971-17973`) fires NO achievement in the C#. WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_f33_the_torch_god_row_is_a_use_flag_not_a_progression() {
         let m = AchievementManager::registry();
@@ -1347,7 +1349,7 @@ mod tests {
         }
         // The completion event queued once; a second 24 is a no-op (the
         // row is already complete — `AchievementCondition.Complete()` on a
-        // completed condition fires nothing, `Achievement.cs:93-108`).
+        // completed condition fires nothing, `AchievementCondition.cs:37-47`).
         assert_eq!(m.take_completed_events(), vec!["GAIN_TORCH_GODS_FAVOR"]);
         assert_eq!(m.handle_special_event(24), None);
         assert!(m.take_completed_events().is_empty());
@@ -1478,7 +1480,7 @@ mod tests {
     /// S1-E-26 wave A: `Achievement.OnConditionComplete`
     /// (`Achievement.cs:93-108`) fires `OnCompleted` for EVERY row whose last
     /// condition closed on the event — the manager's `AchievementCompleted`
-    /// (`AchievementManager.cs:180-187`) saves + raises the event per row.
+    /// (`AchievementManager.cs:200-207`) saves + raises the event per row.
     /// The old port returned only the last completion; the event queue keeps
     /// them all, in registry order.
     #[test]

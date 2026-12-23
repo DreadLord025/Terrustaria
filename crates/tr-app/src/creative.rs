@@ -661,13 +661,28 @@ pub fn apply_persistent(
     }
 }
 
+/// The side effect of a module-6 slider message that the folded registry
+/// cannot carry: the C# `UpdateInfoFromSliderValueCache` writes
+/// `Main.windSpeedCurrent = Main.windSpeedTarget = Lerp(-0.8, 0.8, cache)`
+/// (`ModifyWindDirectionAndStrength`, `CreativePowers.cs:1207-1210`) and runs
+/// the rain ladder (`ModifyRainPower`, `:1339-1349`). The module-6 caller
+/// (`app/netmodules.rs::client_module`) applies it to `App.wind` / `App.rain`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum NetPowerEffect {
+    SetWindTarget(f32),
+    SetRainCache(f32),
+}
+
 /// The creative powers' network seam — the halves of
 /// `NetCreativePowersModule`/`NetCreativePowerPermissionsModule` that live in
 /// the state owner. The module-6/10 dispatch (`crates/tr-app/src/app/netglue.rs`
-/// and `app/netmodules.rs`'s `client_module`) is the caller; the port's folded
-/// state means only the local player's per-player rows can land here (the
-/// server's `_perPlayerIsEnabled`/`_cachePerPlayer` arrays are the
-/// M6-CREATIVE remainder).
+/// and `app/netmodules.rs`'s `client_module`) is the caller. This seam is the
+/// **client** (`Main.netMode == 1`) half: a per-player row lands in
+/// `_cachePerPlayer` and only the local player mirrors it into the folded
+/// slider (`CreativePowers.cs:249`). The C# `netMode == 2` server branches
+/// (`userId` override + `IsAvailableForPlayer` gate, shared-toggle/slider
+/// broadcast, `ASharedButtonPower.UsePower`'s `SkipToTime`) need a host-side
+/// module-6 dispatcher (`app/netmodules.rs::host_module` has no arm yet).
 #[allow(dead_code)] // M6-CREATIVE: the netglue module 6/10 arms are the callers
 impl CreativePowers {
     /// `ICreativePower.CurrentPermissionLevel` (`CreativePowers.cs:40-42`);
@@ -820,25 +835,21 @@ impl CreativePowers {
             // [0,1] cache, converted to the quantity the port stores.
             PowerId::WindStrength => {
                 // `ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`
-                // (`:1188-1191`): cache -> the derived target.
+                // (`:1207-1210`): cache -> the derived target.
                 let Some(cache) = r.f32() else { return false };
                 self.set(power, PowerState::Slider(wind_target_from_cache(cache)));
             }
             PowerId::RainStrength => {
-                // `ModifyRainPower`'s cache is the ported state (`:1311-1439`).
+                // `ModifyRainPower`'s cache is the ported state (`:1330-1458`).
                 let Some(cache) = r.f32() else { return false };
                 self.set(power, PowerState::Slider(cache));
             }
-            PowerId::TimeRate => {
+            PowerId::TimeRate | PowerId::Difficulty => {
+                // `ASharedSliderPower.DeserializeNetMessage` (`:568-582`) +
+                // `UpdateInfoFromSliderValueCache` (`:882-885` / `:1023-1035`):
+                // the raw cache is stored and the derived value computed.
                 let Some(cache) = r.f32() else { return false };
-                self.set(power, PowerState::Slider(time_rate_from_cache(cache)));
-            }
-            PowerId::Difficulty => {
-                let Some(cache) = r.f32() else { return false };
-                self.set(
-                    power,
-                    PowerState::Slider(difficulty_strength_from_cache(cache)),
-                );
+                self.set_slider_from_cache(power, cache);
             }
             // `APerPlayerSliderPower.DeserializeNetMessage` (`:236-254`): the
             // player byte then the cache; EVERY player's row lands in
@@ -854,6 +865,37 @@ impl CreativePowers {
             }
         }
         true
+    }
+
+    /// [`Self::deserialize_net_message`] plus the module-6 slider side effect
+    /// the folded registry cannot carry (`CreativePowers.cs:568-582`'s
+    /// `UpdateInfoFromSliderValueCache`): the wind slider's derived target
+    /// (`:1207-1210`) and the rain slider's cache (`:1339-1349`). The
+    /// `app/netmodules.rs` module-6 arm applies it to `App.wind` / `App.rain`.
+    pub fn deserialize_net_message_effect(
+        &mut self,
+        body: &[u8],
+        my_player: u8,
+    ) -> (bool, Option<NetPowerEffect>) {
+        if !self.deserialize_net_message(body, my_player) {
+            return (false, None);
+        }
+        let Some(id) = body
+            .get(0..2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+        else {
+            return (true, None);
+        };
+        let effect = match wire_power(id) {
+            Some(PowerId::WindStrength) => Some(NetPowerEffect::SetWindTarget(
+                self.slider(PowerId::WindStrength),
+            )),
+            Some(PowerId::RainStrength) => Some(NetPowerEffect::SetRainCache(
+                self.slider(PowerId::RainStrength),
+            )),
+            _ => None,
+        };
+        (true, effect)
     }
 
     /// `NetCreativePowerPermissionsModule.Deserialize` (`:20-37`):
@@ -940,7 +982,7 @@ mod tests {
         // `:734`, `:1562`).
         let mut p = CreativePowers::new();
         assert!(!p.god_mode());
-        // `FarPlacementRangePower._defaultToggleState = true` (`:736`) — the
+        // `FarPlacementRangePower._defaultToggleState = true` (`:740`) — the
         // fresh Journey world's "Infinite Placement Range" starts ON (K7-X1).
         assert!(p.far_placement_range());
         assert!(!p.stop_biome_spread());
@@ -1037,7 +1079,10 @@ mod tests {
             records.records,
             vec![
                 (0, WldCreativeValue::Bool(true)),
-                (8, WldCreativeValue::F32(24.0)),
+                // c5073/c5074: the slider record is the raw `[0,1]` cache the
+                // codec writes verbatim (`ModifyTimeRate.Save:972`); the
+                // derived rate is 24x (`time_rate_from_cache(1.0)`).
+                (8, WldCreativeValue::F32(1.0)),
                 (9, WldCreativeValue::Bool(false)),
                 (10, WldCreativeValue::Bool(false)),
                 (12, WldCreativeValue::F32(0.5)),
@@ -1078,7 +1123,9 @@ mod tests {
             records: vec![
                 (9, WldCreativeValue::Bool(true)),
                 (10, WldCreativeValue::Bool(true)),
-                (12, WldCreativeValue::F32(1.0)),
+                // The raw cache 0.33 is the difficulty slider's segment seam
+                // (`UpdateInfoFromSliderValueCache:1023-1035` → strength 1.0).
+                (12, WldCreativeValue::F32(0.33)),
                 (0, WldCreativeValue::Bool(true)),
             ],
         };
@@ -1089,7 +1136,7 @@ mod tests {
         assert!(loaded.freeze_wind(), "id 10 lands");
         assert!(
             (loaded.difficulty_strength() - 1.0).abs() < 1e-6,
-            "id 12 carries the derived strength (the codec owns the cache)"
+            "id 12 carries the raw cache (the state owner derives the strength)"
         );
         assert_eq!(
             loaded.states.len(),
@@ -1100,13 +1147,11 @@ mod tests {
 
     #[test]
     fn test_DW_6_3_the_slider_stores_the_rate_and_the_codec_remaps_it() {
-        // F3 (Phase-6 review N1): `ModifyTimeRate.Save:972-975` writes the
-        // `[0,1]` `_sliderCurrentValueCache`, which the C# derives the rate
-        // from (`UpdateInfoFromSliderValueCache:882-885`). The port's state
-        // (this seam's input) holds the *rate* — `TargetTimeRate`'s port — so
-        // the seam passes 0.5 through as-is and the section codec owns the
-        // cache. This test pins the seam's half; the wire half is
-        // `creative_powers::test_DW_7_6_*`.
+        // F3 (Phase-6 review N1) + c5073/c5074: `ModifyTimeRate.Save:972-975`
+        // writes the `[0,1]` `_sliderCurrentValueCache`, which the C# derives
+        // the rate from (`UpdateInfoFromSliderValueCache:882-885`). The seam
+        // emits the raw cache for the codec to write verbatim; a direct derived
+        // `set` keeps the sidecar at the canonical inverse (11/23 for x12).
         let mut powers = CreativePowers::new();
         powers.set(PowerId::TimeRate, PowerState::Slider(12.0));
         let records = persistent_powers(&powers);
@@ -1117,8 +1162,8 @@ mod tests {
             .expect("the time rate rides id 8");
         assert_eq!(
             rate.1,
-            WldCreativeValue::F32(12.0),
-            "the seam carries the rate, not the cache"
+            WldCreativeValue::F32(11.0 / 23.0),
+            "the seam emits the raw cache, not the derived rate"
         );
         let mut restored = CreativePowers::new();
         apply_persistent(&mut restored, &records);
@@ -1127,11 +1172,17 @@ mod tests {
             (restored.time_rate() - 12.0).abs() < 1e-6,
             "the freeze is off"
         );
-        // The rate is the slider's own range (`time_rate()` returns it
-        // verbatim), so a port-side 0.5 means half a x — deliberately not a
-        // vanilla-reachable state.
-        powers.set(PowerId::TimeRate, PowerState::Slider(0.5));
-        assert!((powers.time_rate() - 0.5).abs() < 1e-6);
+        // A cache-driven write (the UI/network path) keeps the exact cache:
+        // the x12 middle-click cache 0.5 stays 0.5 on the save seam.
+        powers.set_slider_from_cache(PowerId::TimeRate, 0.5);
+        assert_eq!(powers.slider(PowerId::TimeRate), 12.0);
+        assert_eq!(powers.slider_cache(PowerId::TimeRate), Some(0.5));
+        assert!(
+            persistent_powers(&powers)
+                .records
+                .contains(&(8, WldCreativeValue::F32(0.5))),
+            "the raw cache 0.5 is preserved"
+        );
     }
 
     #[test]
@@ -1141,6 +1192,8 @@ mod tests {
         let powers = CreativePowers {
             states: vec![(PowerId::SetDay, PowerState::Button)],
             permissions: Vec::new(),
+            default_permissions: Vec::new(),
+            slider_caches: Vec::new(),
             my_player: 0,
             spawn_rate_cache: [0.5; 256],
         };

@@ -3468,7 +3468,10 @@ pub fn generate_dungeon_with_data_variables(
     // precalculated Dome/Tower entrance keeps the constant shaft stand-in
     // (their type bodies live in `Entrances/DomeDungeonEntrance.cs` /
     // `TowerDungeonEntrance.cs`).
-    let (anchor_x, anchor_y) = entrance_anchor;
+    // `:474` — the entrance's `GenerateEntrance(data, i, j)` runs at the
+    // walked `generatingDungeonPosition` (`gen_pos`), for the Dome/Tower
+    // stand-in below as well as the Legacy arm.
+    let (anchor_x, anchor_y) = gen_pos;
     let mut entrance_shared_top: Option<i32> = None;
     let mut entrance_shared_rect: Option<(i32, i32, i32, i32)> = None;
     let mut entrance_platform: Option<(i32, i32)> = None;

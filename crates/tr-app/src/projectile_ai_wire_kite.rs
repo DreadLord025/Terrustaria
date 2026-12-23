@@ -2,7 +2,7 @@
 //! (`Projectile.cs:36291-36427`): the Wire Kite (651, the Grand Design's
 //! channel projectile — `ProjectileID.WireKite`, `ProjectileID.cs:1856`;
 //! the item 3611's `projectile: Some(651)` row). The `SetDefaults` row is
-//! `:6990-7000` (10x10, friendly, ignoreWater, tileCollide false,
+//! `:7032-7042` (10x10, friendly, ignoreWater, tileCollide false,
 //! penetrate -1, drawLayer 5 — a draw-side field with no pool consumer).
 //!
 //! **RNG census: ZERO draws.** The arm reads no `Main.rand` anywhere; the
@@ -247,7 +247,7 @@ mod w4_d13_style125_tests {
         p
     }
 
-    /// The row's `SetDefaults` slice (`Projectile.cs:6990-7000`).
+    /// The row's `SetDefaults` slice (`Projectile.cs:7032-7042`).
     #[test]
     fn w4_d13_the_wire_kite_row_carries_the_csharp_set_defaults() {
         let d = proj_data(WIRE_KITE).unwrap();

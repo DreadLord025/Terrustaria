@@ -39,16 +39,16 @@ the symbol owns it; this lane never duplicates a pushed claim.
 | Zoologist `altTexture==2` report suffix | `ShopHelper.cs:191-194` | claimed | **CO-LANE** — g58's `should_bestiary_girl_be_lycantrope` + the `Transformed` category suffix (the predicate `UpdateAltTexture` writes `altTexture=2` on) | g58 (not duplicated) |
 | `NPC.UpdateAltTexture` state machine | `NPC.cs:90210-90234` | claimed | **CO-LANE** — g61's "alt-texture halves" claim (the transition effects `MakeTransitionEffectsForTextureChanges` + the `UpdateAltTexture` tick); f37 adds NO `alt_texture` field | g61 (not duplicated) |
 | Reforge latch read | `Main.cs:41591` | claimed | **CO-LANE** — g58 `13be13a6a` (the reforge price reads `shopping_settings.price_adjustment`) | g58 (not duplicated) |
-| Hair-window open/cancel/buy state | `Main.cs:43653-43693` | MISSING | **PORTED** — `hair_window.rs` open/cancel/buy (the latch, the Stylist-only talk close, the bought style stays) | f37 `b8daa7855` |
-| Hair-window force-close gate | `Main.cs:43711-43715` | MISSING | **PORTED** — the six conditions cancel; `close_shop` rides the same seam | f37 `b8daa7855` |
-| Hair-window price + Buy label | `Main.cs:43786-43852` | price helper existed (f37 phase 3), the window read MISSING | **PORTED** — `restyle_price` resolves the change flags vs the latch; `buy_label` splits the coins into `Lang.inter[15..18]` + `GameUI.BuyWithValue` | f37 `b8daa7855` |
-| Hair-window HSL seed/recompose | `Main.cs:44001-44092` | MISSING | **PORTED** — the −1 bars seed from `rgbToHsl`, the recompose writes `hairColor` (the `ui::color` fns) | f37 `b8daa7855` |
-| Hair-window Buy/Cancel click tail | `Main.cs:43974-43989` | MISSING | **PORTED** — the Buy hover charges the purse + closes, the Cancel hover restores | f37 `b8daa7855` |
+| Hair-window open/cancel/buy state | `Main.cs:44800-44840` | MISSING | **PORTED** — `hair_window.rs` open/cancel/buy (the latch, the Stylist-only talk close, the bought style stays) | f37 `b8daa7855` |
+| Hair-window force-close gate | `Main.cs:44858-44862` | MISSING | **PORTED** — the six conditions cancel; `close_shop` rides the same seam | f37 `b8daa7855` |
+| Hair-window price + Buy label | `Main.cs:44934-45001` | price helper existed (f37 phase 3), the window read MISSING | **PORTED** — `restyle_price` resolves the change flags vs the latch; `buy_label` splits the coins into `Lang.inter[15..18]` + `GameUI.BuyWithValue` | f37 `b8daa7855` |
+| Hair-window HSL seed/recompose | `Main.cs:45150-45247` | MISSING | **PORTED** — the −1 bars seed from `rgbToHsl`, the recompose writes `hairColor` (the `ui::color` fns) | f37 `b8daa7855` |
+| Hair-window Buy/Cancel click tail | `Main.cs:45123-45138` | MISSING | **PORTED** — the Buy hover charges the purse + closes, the Cancel hover restores | f37 `b8daa7855` |
 | Stylist hairstyle list | `HairstyleUnlocksHelper.cs:47-112` | MISSING (the char-creation base list existed) | **PORTED** — `stylist_hairstyles` = the 213 base + Plantera 4 + Martian 10 + Moonlord 1 | f37 `b8daa7855` |
 | `Player.hair`/`hairColor` fields | `Player.cs:2568`/`:2554` | MISSING | **PORTED** — the fields land, the hair-layer tint rides `PlayerCompositeState.hair_color`, the `render_key` gates the tint mix on non-default (G6 bit-identical default frames) | f37 `b8daa7855` |
-| Hair-window scroll step + cell pick | `Main.cs:43726-43785`/`:44110-44119` | claimed | **CO-LANE** — g22's `hair_window_scroll`/`hair_cell_pick` pure fns (`main_sounds.rs`) | g22 (not duplicated) |
-| Hair-window panel DRAW | `Main.cs:43709-44138` | deferred | **RECORDED DEVIATION** — M4-TOWN-17 (the HairStyleBack panel, the 15-cell grid, the HSL slider rows, the Buy/Cancel labels); the state machine lands unwired behind witnesses | M4-TOWN-17 |
-| `Main.UnlockedMaxHair` | `Main.cs:43695-43707` | dead code | **DEAD CODE** — definition only, ZERO callers in the whole decompilation (the window reads `AvailableHairstyles.Count`); unported | — |
+| Hair-window scroll step + cell pick | `Main.cs:44873-44933`/`:45265-45275` | claimed | **CO-LANE** — g22's `hair_window_scroll`/`hair_cell_pick` pure fns (`main_sounds.rs`) | g22 (not duplicated) |
+| Hair-window panel DRAW | `Main.cs:44856-45293` | deferred | **RECORDED DEVIATION** — M4-TOWN-17 (the HairStyleBack panel, the 15-cell grid, the HSL slider rows, the Buy/Cancel labels); the state machine lands unwired behind witnesses | M4-TOWN-17 |
+| `Main.UnlockedMaxHair` | `Main.cs:44842-44854` | dead code | **DEAD CODE** — definition only, ZERO callers in the whole decompilation (the window reads `AvailableHairstyles.Count`); unported | — |
 | Hair persistence across world swap | `Player.cs:54788` (save) | deferred | **RECORDED DEVIATION** — the `.trplayer` sidecar carries no hair row (M6-SAVE); a bought style does not survive a swap | M6-SAVE |
 | Town pets `housingCategory` filter | `TownRoomManager.cs:153-161` | inert | **RECORDED DEVIATION** — no category-1 kind ships; the filter is a no-op until a pet kind lands (g58 armed it) | pet lane |
 | `shopSpecialCurrency` (defender medals) | `CustomCurrencyManager.cs` | deferred | **RECORDED DEVIATION** — the S1-C-11 note stands; d122 owns the medal-savings arm | d122 |
@@ -122,27 +122,28 @@ one-draw counts, no coins on the refusal).
 ### 4. The Stylist hair-window STATE machine (`b8daa7855`)
 
 `Main.OpenHairWindow`/`CancelHairWindow`/`BuyHairWindow`/`DrawHairWindow`
-(`Main.cs:43653-44138`) + `HairstyleUnlocksHelper.RebuildList`
+(`Main.cs:44800-45293`) + `HairstyleUnlocksHelper.RebuildList`
 (`HairstyleUnlocksHelper.cs:47-112`):
-- **open** (`:43653-43664`): the HSL bars reset to −1, the inventory
+- **open** (`:44800-44811`): the HSL bars reset to −1, the inventory
   closes, the chat clears, `oldHairStyle`/`oldHairColor` latch, the window
   opens, sound 10.
-- **cancel** (`:43666-43683`): restore the latched hair, close the window,
+- **cancel** (`:44813-44830`): restore the latched hair, close the window,
   `SetTalkNPC(-1)` ONLY when the talked NPC is the Stylist (353), sound 11
   unless quiet.
-- **buy** (`:43685-43693`): sound 18, close the window, `SetTalkNPC(-1)`
+- **buy** (`:44832-44840`): sound 18, close the window, `SetTalkNPC(-1)`
   unconditional, the bought style STAYS.
-- **force-close gate** (`:43711-43715`): chat-text / inventory / chest /
+- **force-close gate** (`:44858-44862`): chat-text / inventory / chest /
   shop / talk-end / craft each cancel; `close_shop` rides the same seam.
-- **price** (`:43786-43799`): the change flags read the latch, the math is
+- **price** (`:44934-44948`): the change flags read the latch, the math is
   `shop::hair_restyle_cost` (f37 phase 3, the f32-bits banker's round).
-- **Buy label** (`:43800-43852`): the coin split into `Lang.inter[15..18]`
+- **Buy label** (`:44949-45001`): the coin split into `Lang.inter[15..18]`
   + `GameUI.BuyWithValue` (`"Buy ({0})"`), the zero price answers the bare
-  `GameUI.Buy`; the `< 0 → 0` clamp is display-only.
-- **HSL seed/recompose** (`:44001-44092`): the −1 bars seed from
+  `GameUI.Buy`; the `< 0 → 0` clamp is written back into `num11` (44961),
+  so both the label and the `BuyItem` charge use the clamped price.
+- **HSL seed/recompose** (`:45150-45247`): the −1 bars seed from
   `rgbToHsl(hairColor)`, the recompose writes `hairColor = hslToRgb(h,s,l)`
   (the `ui::color` fns); the luminosity floors at 0.15.
-- **Buy/Cancel click** (`:43974-43989`): the Buy hover charges the purse
+- **Buy/Cancel click** (`:45123-45138`): the Buy hover charges the purse
   (`BuyItem(num11)`, the aggregate-purse gate) + closes, the Cancel hover
   restores.
 - **stylist list** (`HairstyleUnlocksHelper.cs:51-111`): the 213 base

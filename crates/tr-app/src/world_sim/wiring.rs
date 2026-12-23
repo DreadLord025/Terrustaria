@@ -186,21 +186,33 @@ pub(crate) fn update_pressure_plates(
 /// (`:17767`). The pokes queue `HitSwitch` clicks/doors, played on the
 /// `UpdatePressurePlates` stream (the C# `SwapRandom` at the call site).
 pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
+    // c27097: `PressurePlateHelper.Update` runs under
+    // `SwapRandom("UpdatePressurePlates")` (`Main.cs:17763-17765`), so the
+    // core's own `Main.rand` draws inside the poked `hit_switch` (lever reframe
+    // etc.) join that named stream instead of the private wiring RNG.
+    std::mem::swap(
+        app.wiring.rand_mut(),
+        app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+    );
     app.wiring.pressure_plate_wakeup(&mut app.world);
-    for (px, py) in app.wiring.take_switch_clicks() {
-        app.audio.play_switch_click(
-            px as f32,
-            py as f32,
-            app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
-        );
-    }
-    for (open, px, py) in app.wiring.take_door_cues() {
-        app.audio.play_door_sound(
-            open,
-            px as f32,
-            py as f32,
-            app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
-        );
+    std::mem::swap(
+        app.wiring.rand_mut(),
+        app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+    );
+    for cue in app.wiring.take_sound_cues() {
+        match cue {
+            tr_core::wiring::SoundCue::SwitchClick(px, py) => app.audio.play_switch_click(
+                px as f32,
+                py as f32,
+                app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+            ),
+            tr_core::wiring::SoundCue::Door(open, px, py) => app.audio.play_door_sound(
+                open,
+                px as f32,
+                py as f32,
+                app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
+            ),
+        }
     }
     // `PokeLocation`'s `SendData(59, -1, -1, null, x, y)`
     // (`PressurePlateHelper.cs:162`): host broadcast / client send.
@@ -285,7 +297,22 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // the old pre-step snapshot + post-step re-resolve gap).
         app.wiring
             .set_party_state(app.world_events.manual_party, app.world_events.genuine_party);
+        // c27096/c27097/c27100: C# runs `Wiring.UpdateMech` inside
+        // `using (Main.SwapRandom("UpdateWorldGen"))` (`Main.cs:18082-18085`),
+        // so EVERY `Main.rand` draw in the flood (faulty-lamp share,
+        // `Utils.SelectRandom`, trap spreads, cannon/firework variants) reads
+        // the single UpdateWorldGen stream. Swap that stream into the core
+        // for the update and back out after: the canonical state stays in
+        // `app.rngs`, the private `wiring.rand` is only the carrier.
+        std::mem::swap(
+            app.wiring.rand_mut(),
+            app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+        );
         app.wiring.update(&mut app.world);
+        std::mem::swap(
+            app.wiring.rand_mut(),
+            app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+        );
         // `HitWireSingle`'s case 455 (`Wiring.cs:2106-2108`) runs inline in
         // the wire flood: apply this trip's toggles to the app's `WorldEvents`
         // book and credit the up-state edge (`CheckForAchievement` —
@@ -329,7 +356,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     ) {
                         continue;
                     }
-                    if let Some(mut npc) = statue_npc(npc_id, x, y) {
+                    if let Some(mut npc) = statue_npc(app, npc_id, x, y) {
                         // `Wiring.cs:2546-2552`: `value = 0`, `npcSlots = 0`,
                         // `SpawnedFromStatue`, `CanBeReplacedByOtherNPCs`.
                         npc.value_override = Some(0.0);
@@ -372,7 +399,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                         let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
                         choices[rng.next_max(choices.len() as i32) as usize]
                     };
-                    if let Some(mut npc) = statue_npc(npc_id, x, y) {
+                    if let Some(mut npc) = statue_npc(app, npc_id, x, y) {
                         npc.value_override = Some(0.0);
                         npc.npc_slots = 0.0;
                         npc.spawned_from_statue = true;
@@ -471,18 +498,15 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                     // `Wiring.cs:2512`/`:2540`: the statue's `NPC.Teleport`
                     // moves the NPC INLINE during the wire flood with the C#
                     // integer `width / 2` / `height` (before the pad
-                    // `Teleport()` walk at `:661` scans the moved box).
-                    crate::main_dust::npc_teleport(
-                        app,
-                        crate::main_dust::NpcTeleportReq {
-                            index: slot,
-                            new_x: x as f32 - (w as i32 / 2) as f32,
-                            new_y: y as f32 - (h as i32) as f32 - 1.0,
-                            style: 14,
-                            extra_info: 0,
-                            key: crate::app::RngKey::UpdateWorldGen,
-                        },
-                    );
+                    // `Teleport()` walk at `:661` scans the moved box). Style
+                    // 14 has no `TeleportEffect` arm — the whole observable is
+                    // the move + the `:81052-81053` grants.
+                    if let Some(n) = app.npcs.get_mut(slot) {
+                        n.x = x as f32 - (w as i32 / 2) as f32;
+                        n.y = y as f32 - (h as i32) as f32 - 1.0;
+                        n.teleport_time = 1.0;
+                        n.teleport_style_id = 14;
+                    }
                 }
                 // W4-d3 — the boulder statue's projectile 99 (`Wiring.cs:2002-
                 // 2010`): `NewProjectile((num89+1)*16, num90*16+28, 0, 0, 99,
@@ -683,23 +707,25 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // rides the `UpdateWorldGen` swap (`Main.cs:17802-17805` →
         // `UpdateWorld_WorldGenAndInvasion`), so the pitch draws use that
         // stream — drained at the step tail like the statue spawns.
-        for (px, py) in app.wiring.take_switch_clicks() {
-            app.audio.play_switch_click(
-                px as f32,
-                py as f32,
-                app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-            );
-        }
-        // W4-c42 — the wired door arms' PlaySound(8/9) cues
-        // (`WorldGen.cs:37732`/`:31906` inside `HitWireSingle`): the same
-        // `UpdateWorldGen` stage stream as the switch clicks.
-        for (open, px, py) in app.wiring.take_door_cues() {
-            app.audio.play_door_sound(
-                open,
-                px as f32,
-                py as f32,
-                app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
-            );
+        // c27093: the switch clicks (`PlaySound(28)`, timer/switch
+        // `HitSwitch`) and the door cues (`PlaySound(8/9)`, `HitWireSingle`'s
+        // door arms) are played from ONE cue list in the wire flood's hit
+        // order (the C# runs both inline inside `HitWireSingle`), on the
+        // `UpdateWorldGen` stage stream (`Main.cs:17802-17805`).
+        for cue in app.wiring.take_sound_cues() {
+            match cue {
+                tr_core::wiring::SoundCue::SwitchClick(px, py) => app.audio.play_switch_click(
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                ),
+                tr_core::wiring::SoundCue::Door(open, px, py) => app.audio.play_door_sound(
+                    open,
+                    px as f32,
+                    py as f32,
+                    app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+                ),
+            }
         }
         // The §8.2 echoes (f11 §8.2 drain re-point): the send-half rides
         // `send_door_toggle` — SP's `Off` arm is the C# `SendData` netMode-0
@@ -817,7 +843,17 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                             tr_core::wiring::TrapRequest::Spear {
                                 deferred_roll: true,
                                 ..
-                            } => app.wiring.roll_ceiling_spiky_ball(),
+                            } => {
+                                // c27095/c27096: `Wiring.cs:2030-2031` — both
+                                // spread rolls are `Main.rand` draws under
+                                // `SwapRandom("UpdateWorldGen")`
+                                // (`Main.cs:18082-18085`), not the private
+                                // wiring RNG.
+                                let rng = app.rngs.stream(crate::app::RngKey::UpdateWorldGen);
+                                let sx = (rng.next_max(41) - 20) as f32 * 0.05;
+                                let sy = 4.0 + rng.next_max(21) as f32 * 0.05;
+                                (sx, sy)
+                            }
                             tr_core::wiring::TrapRequest::Spear { vx, vy, .. } => (vx, vy),
                             tr_core::wiring::TrapRequest::Shot { .. } => unreachable!(),
                         };
@@ -921,7 +957,13 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             if fountain_anchored(app, shot.ai0, shot.ai1) {
                 continue;
             }
-            app.wiring.rand_next(4) as u16 + 419
+            // c27100/c27101: `Wiring.cs:1546` — `419 + Main.rand.Next(4)`
+            // under `SwapRandom("UpdateWorldGen")` (`Main.cs:18082-18085`),
+            // not the private wiring RNG.
+            app.rngs
+                .stream(crate::app::RngKey::UpdateWorldGen)
+                .next_max(4) as u16
+                + 419
         } else {
             shot.kind
         };
@@ -966,7 +1008,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     }
 }
 
-/// The C#'s `NPC.NewNPC` (`NPC.cs:80750-80780`): the entity is constructed at
+/// The C#'s `NPC.NewNPC` (`NPC.cs:81729-81774`): the entity is constructed at
 /// the request's anchor as its **bottom-center** (`nPC.Bottom = (X, Y)`), with
 /// `SetDefaults` standing in for the port's `Npc::new`. c2931: every C# statue
 /// id resolves through the same vanilla-type table the save/net `SetDefaults`
@@ -975,10 +1017,28 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
 /// spawns instead of the old 15-id match silently dropping the rest after the
 /// core had spent its rolls. An id with no ported kind still drops (the
 /// roster gap is the ANALYSIS subset note).
-fn statue_npc(npc_id: i16, x: i32, y: i32) -> Option<Npc> {
+fn statue_npc(app: &mut App, npc_id: i16, x: i32, y: i32) -> Option<Npc> {
+    // `NPC.NewNPC` (`NPC.cs:81731-81741`): `if (Main.getGoodWorld &&
+    // Main.rand.Next(3) != 0) { if (Type == 46) Type = 614; if (Type == 62)
+    // Type = 66; }`. The `&&` short-circuits, so the `UpdateWorldGen` draw
+    // (the `Wiring.UpdateMech` swap) happens only on For-the-Worthy worlds.
+    let ftw = app
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let npc_id = crate::world_sim::projectiles::new_npc_ftw_type(
+        ftw,
+        app.rngs.stream(crate::app::RngKey::UpdateWorldGen),
+        npc_id as u16,
+    ) as i16;
     let (kind, _) = crate::npc::kind_from_net_id(npc_id as i32)?;
     let (w, h) = kind.size();
-    Some(Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 1, 0.0))
+    // `NPC` ctor leaves `direction = 0` and `NewNPC` writes no direction
+    // (`NPC.cs:8390-8393`); `NewNPC` stamps `timeLeft = (int)(activeTime *
+    // 1.25)` = 937 (`NPC.cs:81751`).
+    let mut npc = Npc::new(kind, x as f32 - w * 0.5, y as f32 - h, 0, 0.0);
+    npc.stamp_new_npc_window();
+    Some(npc)
 }
 
 /// The spiky ball's proximity cap (`Wiring.cs:1814-1822`/`:1945-1953`): the
@@ -1407,9 +1467,10 @@ fn bunny_cannon_can_fire(app: &App) -> bool {
     let live = app.npcs.len().min(100);
     let mut free = (100 - live) as i32;
     let mut bunnies = 0;
-    // `WorldGen.cs:50710-50725`: live type-614 NPCs (the For-the-Worthy bunny
-    // remap) count toward the 4 cap before the projectile scan.
-    for n in app.npcs.iter() {
+    // `WorldGen.cs:51236-51251`: only the first 100 slots are scanned; live
+    // type-614 NPCs (the For-the-Worthy bunny remap) count toward the 4 cap
+    // before the projectile scan.
+    for n in app.npcs.iter().take(100) {
         if n.kind == NpcKind::ExplosiveBunny {
             bunnies += 1;
             if bunnies >= 4 {
@@ -1482,14 +1543,10 @@ fn spawn_device_kind(
         .spawn_with_data_ai(kind, x, y, vx, vy, damage, knock_back, ai0, ai1);
     // c2936 — `Projectile.cs:7066-7079` (type 654, Geyser Trap): `friendly =
     // true; hostile = true;` (`:7075-7076`), alongside `trap = true` and
-    // `penetrate = -1` (`:7077-7078`). The data row carries neither flag
-    // (`projectile/data.rs` row census), so the spawn seam writes the C#
-    // pair here (replacing the old `friendly = false` hostile-proxy flip).
-    // Cross-file note: the port's `Damage()` player-contact dispatch
-    // (`projectile.rs:48748`) still keys on `!friendly` plus its kind sets,
-    // and `spawn_with_data_ai_owned`'s `hostile` set (`projectile.rs:27331`)
-    // does not list 654 — routing the friendly+hostile row through the
-    // `hostile` EVP lane needs `projectile.rs` (not this file).
+    // `penetrate = -1` (`:7077-7078`). The spawn seam already yields that pair
+    // from `spawn_with_data_ai_owned` (the `set_defaults_friendly` row plus
+    // `set_defaults_hostile`, which lists 654), so the explicit write here is a
+    // defensive mirror of `SetDefaults`.
     if kind == crate::projectile::GEYSER_TRAP {
         if let Some(s) = slot {
             let p = &mut app.projectiles.slots_mut()[s];
@@ -1681,12 +1738,12 @@ pub(crate) fn mass_wire_operation(
     }
 }
 
-/// `WorldGen.ShootFromCannon`'s client replay (`WorldGen.cs:50586-50701`,
+/// `WorldGen.ShootFromCannon`'s client replay (`WorldGen.cs:51112-51227`,
 /// the `108` reader's `fromWire: true` arm, `MessageBuffer.cs:3758-3773`,
 /// W4-g50): the ammo→kind/speed map, the angle 0..8 velocity table
 /// normalized to that speed, the `(x+2, y+2)*16` anchor with the ammo-4/5
-/// offsets, the bunny's `ai0=1` / cannonball's `ai1=owner+1`, the
-/// `BunnyCannonCanFire` gate, then the pool spawn owned by the local player.
+/// offsets, the cannonball's `ai0=1` (ammo 5) / bunny's `ai1=owner+1` (ammo 2),
+/// the `BunnyCannonCanFire` gate, then the pool spawn owned by the local player.
 /// The engine's private `shoot_from_cannon` queues a `DeviceShot` for the
 /// wiring tick; this net replay spawns directly (the C# `NewProjectile`
 /// runs inside the message handler).
@@ -1699,23 +1756,25 @@ pub(crate) fn replay_wired_cannon_shot(
     damage: i32,
     knock_back: f32,
 ) {
-    // `:50588-50609`: the projectile kind and the speed in units/tick.
+    // `WorldGen.cs:51117-51135`: the projectile kind and the speed in units/tick.
     let (kind, speed) = match ammo {
         2 => (281u16, 14.0f32),
         3 => (178, 14.0),
         4 | 5 => (601, 3.0),
         _ => (162, 14.0),
     };
-    // `:50610-50619`: the bunny carries `ai0 = 1`, the cannonball
-    // `ai1 = owner + 1` (the local player's slot).
+    // `:51136-51145`: the cannonball (ammo 5) carries `ai0 = 1`, the bunny
+    // (ammo 2) `ai1 = owner + 1` (the local player's slot).
     let ai0 = if ammo == 5 { 1.0 } else { 0.0 };
     let ai1 = if ammo == 2 {
         app.local_id as f32 + 1.0
     } else {
         0.0
     };
-    // `:50620-50664`: the angle table (0..8), the fixed row of 9 values.
+    // `:51146-51190`: the angle table (0..8); only exact 0..8 assign, any
+    // other angle leaves (0, 0) as in the C# (14/0 = +Inf → 0*Inf = NaN vel).
     let (num2, num3): (f32, f32) = match angle {
+        0 => (10.0, 0.0),
         1 => (7.5, -2.5),
         2 => (5.0, -5.0),
         3 => (2.75, -6.0),
@@ -1724,7 +1783,7 @@ pub(crate) fn replay_wired_cannon_shot(
         6 => (-5.0, -5.0),
         7 => (-7.5, -2.5),
         8 => (-10.0, 0.0),
-        _ => (10.0, 0.0),
+        _ => (0.0, 0.0),
     };
     let mut vx_pos = (x + 2) as f32 * 16.0;
     let mut vy_pos = (y + 2) as f32 * 16.0;
@@ -2724,7 +2783,8 @@ mod tests {
         p.width = 4.0;
         p.height = 42.0;
         app.player = Some(p);
-        app.wiring.push_teleport_event_for_test(pad_pair);
+        app.wiring
+            .push_teleport_event_for_test((pad_pair.0, pad_pair.1, false));
         update_wiring(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
         assert_eq!(
@@ -2736,11 +2796,38 @@ mod tests {
         // The same top-left with a 12-px live width reaches pad A's box
         // (`150 + 12 >= 160`) and teleports by the pad delta (+320, +64).
         app.player.as_mut().unwrap().width = 12.0;
-        app.wiring.push_teleport_event_for_test(pad_pair);
+        app.wiring
+            .push_teleport_event_for_test((pad_pair.0, pad_pair.1, false));
         update_wiring(&mut app, 1.0 / 60.0);
         let p = app.player.as_ref().unwrap();
         assert_eq!((p.x, p.y), (470.0, 342.0), "the live box hits the pad");
         assert_eq!(p.teleport_time, 1.0);
+    }
+
+    /// c27083-c27091 — the one-iteration player-teleport block is snapshotted
+    /// into the event at `Teleport()` time (`Wiring.cs:3225`): the player arm
+    /// is skipped while the NPC arm still moves (`:3245-3256`).
+    #[test]
+    fn c2928_blocked_pad_event_skips_the_player_but_moves_the_npc() {
+        let pad_pair = ((10.0f32, 20.0f32), (30.0f32, 24.0f32));
+        let mut app = flow_app(None, vec![], vec![]);
+        app.world = world();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 170.0;
+        p.y = 278.0;
+        app.player = Some(p);
+        app.npcs.push(npc_of(crate::npc::NpcKind::Nurse, 170.0, 278.0));
+        app.wiring
+            .push_teleport_event_for_test((pad_pair.0, pad_pair.1, true));
+        update_wiring(&mut app, 1.0 / 60.0);
+        let p = app.player.as_ref().unwrap();
+        assert_eq!((p.x, p.y), (170.0, 278.0), "blocked player stays on pad A");
+        assert_eq!(p.teleport_time, 0.0);
+        assert_eq!(
+            (app.npcs[0].x, app.npcs[0].y),
+            (490.0, 342.0),
+            "the NPC arm is ungated per Wiring.cs:3245-3256"
+        );
     }
 
     /// c2929 — the W4-g11 pad replay order. C# `Wiring.Teleport` loops the

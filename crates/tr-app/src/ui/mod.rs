@@ -268,6 +268,14 @@ pub struct UiPulse {
     /// 3858 3-row rect (`:2913`) and the 5670/5671 phase MultiLerp
     /// (`Item.cs:49099`).
     pub misc_counter: u32,
+    /// Monotonic 60 Hz `Main.itemAnimations[*]` update tick
+    /// (`Main.DoUpdate_AnimateItemIcons`, `Main.cs:17004-17014` / `:17426`,
+    /// one increment per game update from launch, never wrapped at 3600 s):
+    /// the `DrawAnimationVertical` `FrameCounter` clock
+    /// (`DrawAnimationVertical.cs:21-39`), independent of `misc_counter` and
+    /// `Main.GlobalTimeWrappedHourly`. Fed by
+    /// `ui::slot::item_animation_tick()`.
+    pub item_anim_ticks: u32,
     /// `Main.DiscoR/G/B` — the 5146 rainbow bobber's glow tint
     /// (`ItemSlot.cs:2902`).
     pub disco: [u8; 3],
@@ -316,6 +324,7 @@ impl Default for UiPulse {
             text: 1.0,
             cursor_scale: 1.0,
             misc_counter: 0,
+            item_anim_ticks: 0,
             // `Main.Initialize`'s stock (`Main.cs:959-961`): R 255, G/B 0.
             disco: [255, 0, 0],
             global_time: 0.0,

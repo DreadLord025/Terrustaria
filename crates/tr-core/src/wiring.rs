@@ -384,22 +384,18 @@ pub struct Wiring {
     /// `GenuineParty || ManualParty` (`BirthdayParty.cs:23-33`), so a natural
     /// party keeps the flag up even when `ManualParty` toggles.
     party_genuine: bool,
-    /// The switch-click positions from `HitSwitch`'s seven
+    /// The switch clicks and door cues from `HitSwitch`'s seven
     /// `SoundEngine.PlaySound(28, ...)` sites (`Wiring.cs:267`/`:272`/
-    /// `:285`/`:310`/`:323`/`:339`/`:375`, S1-E-21i) in world pixels, queued
-    /// in play order. The sound draw rides the CALLER's `Main.rand` stream
-    /// (the stage swap around the `HitSwitch` call), NOT the wiring stand-in
-    /// [`Self::rand`] — so the app layer drains these and plays them on its
-    /// stage's named stream (`take_statue_spawns`' event-queue seam).
-    switch_clicks: Vec<(i32, i32)>,
-    /// The door cues from `HitWireSingle`'s door arms (`Wiring.cs:1461-1488`
-    /// → `WorldGen.CloseDoor`/`OpenDoor`'s `PlaySound(9/8, i*16, j*16)`,
-    /// `WorldGen.cs:31906`/`:37732`): `(open, px, py)` in play order, queued
-    /// only when the toggle SUCCEEDS (the C# plays inside the WorldGen body,
-    /// past its guards). The pitch draw rides the CALLER's stage stream —
-    /// the [`Self::take_switch_clicks`] seam; the app drains these beside
-    /// the switch clicks.
-    door_cues: Vec<(bool, i32, i32)>,
+    /// `:285`/`:310`/`:323`/`:339`/`:375`, S1-E-21i) and `HitWireSingle`'s
+    /// door arms (`Wiring.cs:1461-1488` → `WorldGen.CloseDoor`/`OpenDoor`'s
+    /// `PlaySound(9/8, i*16, j*16)`, `WorldGen.cs:31906`/`:37732`), queued in
+    /// one play-order list (c27093: the C# runs both inline in the wire flood,
+    /// so the pitch draws interleave in hit order). The pitch draws ride the
+    /// CALLER's `Main.rand` stage stream, NOT the wiring stand-in [`Self::rand`]
+    /// — the app drains these and plays them on its stage's named stream
+    /// (`take_sound_cues`; [`Self::take_switch_clicks`] /
+    /// [`Self::take_door_cues`] remain the single-kind drains).
+    sound_cues: Vec<SoundCue>,
     /// `NetMessage.SendData(19)` door/gate/trapdoor echoes (research/95
     /// §8.2): `(number, x, y, number4)` computed verbatim at the five
     /// C# sites (`Wiring.cs:1450/:1458/:1465/:1480/:1485`) — the subtype
@@ -427,6 +423,17 @@ pub struct Wiring {
     /// `:2444`/`:2583`): the app registers them into the shared
     /// `TemporaryAnimations` registry.
     temporary_animation_requests: Vec<TemporaryAnimationRequest>,
+}
+
+/// One ordered sound cue from the wiring flood (c27093): a switch click
+/// (`PlaySound(28)`, the position is the click site in world pixels) or a
+/// successful door open/close (`PlaySound(8/9)`, `(open, px, py)`). The C#
+/// plays both inline inside `HitWireSingle`/`HitSwitch` in wire-hit order, so
+/// one list keeps the shared stage-stream pitch draws in that order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SoundCue {
+    SwitchClick(i32, i32),
+    Door(bool, i32, i32),
 }
 
 /// One `Animation.NewTemporaryAnimation` request (`Animation.cs:102-118`)
@@ -989,18 +996,18 @@ impl Wiring {
         // (`Wiring.cs:259-264`); an actuated (inActive) switch still fires.
         // The standard switches/levers/plates: a 1×1 trip (`:265-272`).
         if matches!(kind, 135 | 314 | 423 | 428 | 442 | 476) {
-            self.switch_clicks.push((i * 16, j * 16)); // `PlaySound(28)` `:267`
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `PlaySound(28)` `:267`
             self.trip_wire(world, i, j, 1, 1);
         } else if kind == 440 {
             // The wide switch: a 3×3 trip (`:274-277`). The click's position
             // is the device's far corner (`:272`: `i * 16 + 16, j * 16 + 16`).
-            self.switch_clicks.push((i * 16 + 16, j * 16 + 16));
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16 + 16, j * 16 + 16));
             self.trip_wire(world, i, j, 3, 3);
         } else if kind == 136 {
             // The lever toggles its frame and trips (`:279-288`).
             let next = if frame_y == 0 { 18 } else { 0 };
             world.set_tile_frame_y(i, j, next);
-            self.switch_clicks.push((i * 16, j * 16)); // `:285`
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `:285`
             self.trip_wire(world, i, j, 1, 1);
         } else if kind == 144 {
             // The timer arms a 18000-tick cooldown when switched on (`:293`).
@@ -1014,19 +1021,19 @@ impl Wiring {
             } else {
                 world.set_tile_frame_y(i, j, 0);
             }
-            self.switch_clicks.push((i * 16, j * 16)); // `:310`
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `:310`
         } else if kind == 441 || kind == 468 {
             // The signal flags/gem-lock buttons trip their 2×2 device rect
             // (`:300-315`): the corner is derived from the negative frame
             // offsets, wrapped by 4. The click sounds at the clicked cell
             // (`:323`), not the corner.
             let (num, num2) = corner_from_frame(frame_x, frame_y, i, j);
-            self.switch_clicks.push((i * 16, j * 16));
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16));
             self.trip_wire(world, num, num2, 2, 2);
         } else if kind == 467 && frame_x / 36 == 4 {
             // The large gem lock's trigger variant (`:317-330`).
             let (num, num2) = corner_from_frame(frame_x, frame_y, i, j);
-            self.switch_clicks.push((i * 16, j * 16)); // `:339`
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `:339`
             self.trip_wire(world, num, num2, 2, 2);
         } else if kind == 210 {
             // The land mine explodes through the switch too (`:289-292`).
@@ -1079,7 +1086,7 @@ impl Wiring {
             let mut drops = Vec::new();
             check_2x2_lever(world, num6, num7, &mut drops, self.rand_mut());
             self.actuation_drops.extend(drops);
-            self.switch_clicks.push((i * 16, j * 16)); // `PlaySound(28)` `:375`
+            self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `PlaySound(28)` `:375`
             self.trip_wire(world, num6, num7, 2, 2); // `:368`
         }
     }
@@ -1170,15 +1177,39 @@ impl Wiring {
     /// call (`Main.cs:17754`/`:17763`/`:17767`/`:17802`), never on the
     /// wiring stand-in stream.
     pub fn take_switch_clicks(&mut self) -> Vec<(i32, i32)> {
-        std::mem::take(&mut self.switch_clicks)
+        let cues = std::mem::take(&mut self.sound_cues);
+        let mut clicks = Vec::new();
+        for cue in cues {
+            match cue {
+                SoundCue::SwitchClick(x, y) => clicks.push((x, y)),
+                other => self.sound_cues.push(other),
+            }
+        }
+        clicks
     }
 
-    /// Drains the door cues queued by the door arms (see [`Self::door_cues`])
-    /// — `(open, px, py)`, world pixels, in play order. The app plays each on
-    /// its stage's stream (`audio::play_door_sound`, the `switch_clicks`
-    /// seam).
+    /// Drains the door cues queued by the door arms (see [`SoundCue`]) —
+    /// `(open, px, py)`, world pixels, in play order. The app plays each on
+    /// its stage's stream (`audio::play_door_sound`).
     pub fn take_door_cues(&mut self) -> Vec<(bool, i32, i32)> {
-        std::mem::take(&mut self.door_cues)
+        let cues = std::mem::take(&mut self.sound_cues);
+        let mut doors = Vec::new();
+        for cue in cues {
+            match cue {
+                SoundCue::Door(open, x, y) => doors.push((open, x, y)),
+                other => self.sound_cues.push(other),
+            }
+        }
+        doors
+    }
+
+    /// Drains every sound cue (switch clicks and door cues) in the single
+    /// hit order the wire flood produced them (c27093): the C#
+    /// `HitWireSingle` runs the timer/switch `PlaySound(28)` and the door
+    /// `PlaySound(8/9)` arms inline in wire traversal order, so their shared
+    /// stage-stream pitch draws interleave.
+    pub fn take_sound_cues(&mut self) -> Vec<SoundCue> {
+        std::mem::take(&mut self.sound_cues)
     }
 
     /// Drains the `SendData(19)` echoes (see [`Self::door_echoes`]) —
@@ -3188,7 +3219,9 @@ impl Wiring {
                 for cell in skips {
                     self.skip.insert(cell);
                 }
-                self.door_cues.extend(cues);
+                for (open, px, py) in cues {
+                    self.sound_cues.push(SoundCue::Door(open, px, py));
+                }
             }
             // The tall-gate pair (388 closed / 389 open, `Wiring.cs:1454-
             // 1460`): `ShiftTallGate(i, j, type == 389)` — the result is
@@ -3220,7 +3253,9 @@ impl Wiring {
                 for cell in skips {
                     self.skip.insert(cell);
                 }
-                self.door_cues.extend(cues);
+                for (open, px, py) in cues {
+                    self.sound_cues.push(SoundCue::Door(open, px, py));
+                }
             }
             // The open door (11 → `WorldGen.CloseDoor(i, j, forced: true)`,
             // `Wiring.cs:1461-1468`): the forced close skips the entity
@@ -3254,7 +3289,7 @@ impl Wiring {
                     for cell in skips {
                         self.skip.insert(cell);
                     }
-                    self.door_cues.push((false, i * 16, j * 16));
+                    self.sound_cues.push(SoundCue::Door(false, i * 16, j * 16));
                     self.door_echoes.push((1, i, j, 0)); // `:1465`
                 }
             }
@@ -3310,7 +3345,7 @@ impl Wiring {
                     for cell in skips {
                         self.skip.insert(cell);
                     }
-                    self.door_cues.push((true, i * 16, j * 16));
+                    self.sound_cues.push(SoundCue::Door(true, i * 16, j * 16));
                     self.door_echoes.push((0, i, j, dir)); // `:1480`/`:1485`
                 }
             }
