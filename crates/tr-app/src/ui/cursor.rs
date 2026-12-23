@@ -864,13 +864,14 @@ mod tests {
     #[test]
     fn cursor_oscillates_between_0_6_and_1() {
         let mut c = CursorState::with_mouse_color([255, 50, 95, 255]);
-        // 108 ticks = 2 full periods: 27 ticks up (0.6 -> 1.0) + 27 down
-        // (1.0 -> 0.6) = 54, so 108 lands exactly on the 0.6 extreme.
-        for _ in 0..108 {
+        // Tick 1 clamps the zero seed to 0.6 (`Main.cs:53929-53938`); from
+        // there 27 ticks up (0.6 -> 1.0) + 27 down (1.0 -> 0.6) = 54, so
+        // tick 109 = 1 + 2*54 lands exactly on the 0.6 extreme.
+        for _ in 0..109 {
             c.advance(ONE_TICK);
             assert!((0.6..=1.0).contains(&c.alpha));
         }
-        assert!((c.alpha - 1.0).abs() < 1e-3 || (c.alpha - 0.6).abs() < 1e-3);
+        assert!((c.alpha - 0.6).abs() < 1e-3);
     }
 
     /// `Main.DoUpdate_AnimateCursorColors` (`Main.cs:17419`) is called once per

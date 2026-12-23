@@ -645,7 +645,7 @@ fn living_tree_trunk_edges(
     (left, right, hollow, width_pre)
 }
 
-/// `WorldGen.GrowLivingTree` (`WorldGen.cs:27973-28627`).
+/// `WorldGen.GrowLivingTree` (`WorldGen.cs:28254-28897`).
 pub(crate) fn grow_living_tree(
     world: &mut World,
     rng: &mut Rng,

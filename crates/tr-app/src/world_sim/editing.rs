@@ -9062,8 +9062,9 @@ fn try_petting(
     }
     let (pcx, pcy) = app.player.as_ref().expect("the player check above").center();
     let closest = closest_point_in_rect(Vec2::new(pcx, pcy), q.pos, q.w, q.h);
-    let tx = (closest.x / TILE_PX) as i32;
-    let ty = (closest.y / TILE_PX) as i32;
+    // `Utils.ToTileCoordinates` (`Utils.cs:1891-1894`): `(int)vec.X >> 4`.
+    let tx = (closest.x as i32) >> 4;
+    let ty = (closest.y as i32) >> 4;
     {
         let p = app.player.as_ref().expect("the player check above");
         let (reach_x, reach_y) = p.tile_interaction_reach();

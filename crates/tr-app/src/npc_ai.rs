@@ -712,6 +712,26 @@ pub fn walker_step_fighter(
     gravity: f32,
     max_fall: f32,
 ) {
+    // Test/legacy entry without an `UpdateNPCs` stream: the scan's only draw
+    // (the graveyard door-bash `Next(60)`, `NPC.cs:60691`) runs on a private
+    // stream; the live rng-bearing callers use [`walker_step_fighter_rng`].
+    let mut rng = tr_core::UnifiedRandom::new(0);
+    walker_step_fighter_rng(npc, world, player, params, gravity, max_fall, &mut rng);
+}
+
+/// [`walker_step_fighter`] with the caller's `UpdateNPCs` stream threaded into
+/// the AI_003 obstacle scan (`NPC.cs:60525-60990`, the shared tail after the
+/// ladder and before the integration: ground probe, step-up, door bash, jump
+/// ladder; the only draw is the graveyard bash `Next(60)`).
+pub fn walker_step_fighter_rng(
+    npc: &mut Npc,
+    world: &World,
+    player: &crate::player::Player,
+    params: WalkerParams,
+    gravity: f32,
+    max_fall: f32,
+    rng: &mut tr_core::UnifiedRandom,
+) {
     // The fighter core is `AI_003_Fighters`' — a kind of another style
     // riding this entry as a documented stand-in (the Present Mimic's
     // aiStyle-25 chest machine, `npc.rs`'s dispatch note) keeps the legacy
@@ -725,11 +745,18 @@ pub fn walker_step_fighter(
     // `AI_003_Fighters`, before the chase gate. The in-gate `:58048-58051`
     // recheck below subsumes it while chasing but not in the discouraged arm.
     crate::npc_ai_fighter_scan::fighter_head_direction_y(npc, player.y + player.height);
+    // `:57693-57702` — flag6 (`vx == 0 && !justHit`) sampled at the AI head,
+    // BEFORE the ladder writes vx.
+    let flag6 = npc.vx == 0.0 && !npc.just_hit;
+    // `:57743-57752` — flag8 from the type gate.
+    let flag8 = crate::npc_ai_fighter_scan::fighter_flag8(npc.kind.cs_id());
     // `:57711-57714` — num57 (the 120 teleport arm's 180; no batch kind
     // is 120, the fold keeps the gate verbatim).
     let num57 = if npc.kind.cs_id() == 120 { 180.0 } else { 60.0 };
+    let mut chasing = false;
     // `:58014` — the chase gate.
     if npc.ai[3] < num57 && fighters_not_discouraged(npc, world) {
+        chasing = true;
         // `:58047` — the shared selection (`npc_target.rs`, the
         // `update_zombie` wiring convention: one session player, stock
         // aggro/no-aggro/tank inputs, ticker 0 until the EverLastingTicker
@@ -745,19 +772,36 @@ pub fn walker_step_fighter(
         if npc.direction_y > 0 && player.center().1 <= npc.y + h {
             npc.direction_y = -1;
         }
-        // The velocity write — byte-identical to `walker_step_ladder`'s
-        // (the ladder at the C#'s post-target position, the direct-write
-        // fallback for the declined kinds).
-        let (pcx, pcy) = player.center();
-        if run_ai3_ladder(npc, world, pcx, pcy, gravity, player.dead).is_none() {
-            npc.vx = npc.facing as f32 * params.speed;
-        }
     } else if !(npc.ai[2] > 0.0)
         || !fighter_can_be_busy_with_action(npc.kind.cs_id())
     {
         // `:58053` — `else if (!(ai[2] > 0f) || !CanBeBusyWithAction(type))`.
         fighter_discouraged_wander(npc, world);
     }
+    // `:58081-59082` — the velocity ladder runs EVERY tick in the C# (a
+    // sibling of the chase/wander if-chain, as `npc_ai_style3::fighter_core_step`);
+    // the direct `facing * speed` fallback stays chase-only for the declined
+    // kinds.
+    let (pcx, pcy) = player.center();
+    let ladder = run_ai3_ladder(npc, world, pcx, pcy, gravity, player.dead);
+    if chasing && ladder.is_none() {
+        npc.vx = npc.facing as f32 * params.speed;
+    }
+    // `:60525-60990` — the shared obstacle scan tail at the C# position:
+    // after the ladder, BEFORE the integration (the ground probe, the
+    // step-up, the door bash and the jump ladder). `hop_flag` is the ladder's
+    // `fx.hop_flag` (the `:57847`/`:58525` scarecrow flag).
+    let hop_flag = ladder.unwrap_or(false);
+    crate::npc_ai_fighter_scan::fighter_obstacle_scan_g(
+        npc,
+        world,
+        rng,
+        flag8,
+        hop_flag,
+        flag6,
+        num57,
+        player.center(),
+    );
     walker_integrate(npc, world, params, gravity, max_fall);
 }
 

@@ -243,9 +243,8 @@ const GET_GOOD_ITEM: u16 = 52;
 /// `Next(num)` draw ALWAYS runs on a getGoodWorld (`num = 15`, tripled on a
 /// tenth-anniversary world, `:36300-36304`) and replaces the pick on 0.
 /// F369 c0551: the two flags come from `ChestStock` (`get_good` /
-/// `anniversary`) — `ChestSiteEvent` (tr-core `chest_stock.rs`) carries
-/// neither yet, so the production hook keeps them false until that
-/// cross-file wiring lands (see the module doc).
+/// `anniversary`; production ORs the `ChestSiteEvent` flags resolved from
+/// `world.seeds` — `FOR_THE_WORTHY` / `TENTH_ANNIVERSARY`).
 fn apply_get_good_override(
     rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
     item: u16,

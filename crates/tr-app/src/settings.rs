@@ -630,9 +630,26 @@ impl Default for Settings {
 impl Settings {
     /// `Documents/My Games/Terrustaria/config.json` — the game root, not `Worlds/`,
     /// matching `Main.SaveSettings`' location in the original.
+    ///
+    /// Under `cfg(test)` the path is a per-process temp directory instead:
+    /// headless tests drive the production save paths (`Settings::save`,
+    /// `IngameOptions::close`, `signs::open_sign`), which must never overwrite
+    /// the user's real `config.json` / `input profiles.json`
+    /// (`input_profiles::path()` derives from this one).
     pub fn path() -> Option<PathBuf> {
-        tr_core::save::default_world_dir()
-            .and_then(|d| d.parent().map(|root| root.join("config.json")))
+        #[cfg(test)]
+        {
+            Some(
+                std::env::temp_dir()
+                    .join(format!("terrustaria-test-{}", std::process::id()))
+                    .join("config.json"),
+            )
+        }
+        #[cfg(not(test))]
+        {
+            tr_core::save::default_world_dir()
+                .and_then(|d| d.parent().map(|root| root.join("config.json")))
+        }
     }
 
     /// `Main.UIScale`'s *used* value: the setter clamps the wanted value down to

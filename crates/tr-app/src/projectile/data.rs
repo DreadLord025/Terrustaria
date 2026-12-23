@@ -5408,10 +5408,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `tileCollide = false`, `ignoreWater`, `penetrate = -1`,
             // `timeLeft = 18000`.
             RAIN_CLOUD_RAINING => (54.0, 28.0, 45, -1, 18000, 0, false, false, false, RESET_STATE),
-            // `:3204-3217` — the rain drop: 4x40, aiStyle 45, `penetrate = 5`,
+            // `:3204-3217` — the rain drop: 4x44 post-scale (4x40 base,
+            // `(int)(40 * 1.1f)`), aiStyle 45, `penetrate = 5`,
             // `timeLeft = 300`, `scale = 1.1f`, `extraUpdates = 1`, the
             // id-static immunity with the 10-tick cooldown.
-            RAIN_FRIENDLY => (4.0, 40.0, 45, 5, 300, 1, true, false, false, (false, -2, true, 10, 0, 1.1)),
+            RAIN_FRIENDLY => (4.0, 44.0, 45, 5, 300, 1, true, false, false, (false, -2, true, 10, 0, 1.1)),
             // W4-g2 (d5 F5) — `:3255-3262`: the Blood Rain's flying cloud:
             // 28x28, aiStyle 45, `penetrate = -1`, `netImportant` — the 237
             // twin verbatim (the stock tileCollide true / timeLeft 3600).

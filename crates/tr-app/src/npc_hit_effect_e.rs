@@ -380,7 +380,7 @@ pub fn santa_nk1_half_hp_gore(
     true
 }
 
-/// E17 — the loveStruck heart (`NPC.cs:91335-91343`,
+/// E17 — the loveStruck heart (`NPC.cs:92595-92604`,
 /// `UpdateNPC_BuffApplyVFX`): the `Next(5)==0` gate, then the direction
 /// `(Next(-10,11), Next(-10,11))` normalized (XNA's unconditional
 /// `1/sqrt` — the sum in f32, `Math.Sqrt` in double, cast back to f32 —

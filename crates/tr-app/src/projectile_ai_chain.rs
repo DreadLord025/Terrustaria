@@ -42,18 +42,26 @@
 //!   helper (`:22655-22680`) gates on `alpha == 0` + the held item's
 //!   `shoot == type`, then aims `itemRotation` at the owner's
 //!   MountedCenter (+gfxOffY) with the left-side π flip.
-//! * **The movement** (`HandleMovement` `:19531-19592`): a blocked
-//!   move zeroes the blocked axis (`Collision.TileCollision`'s
-//!   effect, the port's per-axis probe stand-in — the M4-PROJ-3
-//!   deviation), then the 23 zeroes BOTH axes (the stick, `:19539-
-//!   19542`), every other kind keeps the collision velocity; all set
-//!   `ai[0] = 1` (the return — NO velocity reversal for style 13,
-//!   `:19583-19588`) + the Dig thud (`PlaySound(0)` `:19591`). The
-//!   world-edge flag (`:17916`) is aiStyle-3-ONLY — style 13 probes
-//!   tiles only. `UpdatePosition` integrates the POST-bounce
-//!   velocity (`:20466`); `AutomaticallyChangesDirection` (`:17292`)
-//!   excludes 13 at `ai[0] == 1` — the direction follows the X sign
-//!   only while outbound.
+//! * **The movement** (`HandleMovement` `:19531-19592`): `GetCollisionParams`
+//!   (`:19887-19981`), the wet branch (`:17626-17713`, wetVelocity 0.375/
+//!   0.25/0.5 with the blocked-axis restore) or the dry `TileCollision` +
+//!   `SlopeCollision` pass (`:17716-17907`, the 16-px hoik sub-step loop
+//!   above the step cap), the `flag` gate (`lastVelocity != velocity` /
+//!   slope change), the blocked-move tile-cut prologue (`:17926-18001`: the
+//!   484 cut, then the UNCONDITIONAL `Main.rand.Next(3)` roll `:17964` and
+//!   the cracked-brick cut on the 1-in-3); then the 23 zeroes BOTH axes
+//!   (the stick, `:19539-19542`), every other kind keeps the collision
+//!   velocity, `Collision.HitTiles` dust (`:19568`), all set `ai[0] = 1`
+//!   (the return — NO velocity reversal for style 13, `:19583-19588`) + the
+//!   Dig thud (`PlaySound(0)` `:19591`). The world-edge flag (`:17916`) is
+//!   aiStyle-3-ONLY — style 13 probes tiles only. `UpdatePosition`
+//!   integrates the POST-bounce velocity (or `wetVelocity` when wet,
+//!   `:20460-20467`); `AutomaticallyChangesDirection` (`:17292`) excludes
+//!   13 at `ai[0] == 1` — the direction follows the X sign only while
+//!   outbound. A `Kill(); return;` inside `AI()` (`:24876`/`:25026`) leaves
+//!   only `AI()`, so the tick sets the kill state and skips only the AI
+//!   body remainder — this movement half still runs (`Update` has no
+//!   active gate before `:17037`).
 //! * **The on-hit return** (`Damage_PVE_Inner` `:14140-14157`): the
 //!   23's own arm (penetrate ≤ 0 → the outbound zero + penetrate −1 +
 //!   return) precedes the generic aiStyle-13 `ai[0] = 1` — wired in

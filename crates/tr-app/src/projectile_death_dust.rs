@@ -3656,15 +3656,19 @@ fn death_bursts(
             }
         }
         // `:78571-78594` — the 1023 Dead Cells barrel: resize 192×192
-        // centred; then 40× dust-31 Direct at the resized box,
+        // centred; the `ParticleOrchestrator.RequestParticleSpawn(DeadCells
+        // BarrelExplosion, Center)` (`:78580-78583`) runs FIRST (c18894:
+        // `dead_cells_barrel_explosion`, 2 + 75 + 49 Main.rand draws + 7
+        // dust-267); then 40× dust-31 Direct at the resized box,
         // vel = DirectionTo(own pos).SafeNormalize(Zero)×NextFloat×8. The 8
         // gore-Direct rows (`:78584-78588`: the Circular(192,192)×0.125
         // position, the 61+Next(3) type, the kicks, the NextFloat velocity)
         // are `gore_death_arms`'s `barrel_gores` (projectile.rs:37900-37907,
-        // which applies the 192 resize first) — no census here. The
-        // ParticleOrchestrator + Damage are unported state (a08-032).
+        // which applies the 192 resize first) — no census here. The Damage
+        // is `gore_death_arms`'s 1023 arm (owner-gated).
         1023 => {
             let center = resize_center(s);
+            crate::orch_dust_boulder::dead_cells_barrel_explosion(rng, dust, ctx, world, center);
             let pos = center - Vec2::splat(96.0);
             for _ in 0..40 {
                 let idx = dust.new_dust_direct(rng, ctx, world, pos, 192, 192, 31, 0.0, 0.0, 0, Color::default(), 1.0);

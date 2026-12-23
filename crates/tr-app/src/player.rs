@@ -1375,6 +1375,9 @@ pub(crate) struct WingFrameDust {
     /// `blind` — the drain's `Lighting.GetColor` brightness pick
     /// (`Lighting.cs:109-116`: 1.2, or 1.0 under Darkness).
     pub(crate) blind: bool,
+    /// audit-4 c13390 — `flag = wingsLogic != wings` (`Player.cs:29713`), the
+    /// `noLightEmittance` every `WingFrame` dust arm writes (`:29762`, etc.).
+    pub(crate) no_light_emittance: bool,
 }
 
 impl WingFrameDust {

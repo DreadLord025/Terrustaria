@@ -671,6 +671,8 @@ impl Menu {
             blink_timer: 0,
             blink_on: false,
             server_lobby: true, // `Main.cs:1462`: Lobby | FriendsCanJoin
+            server_friends_can_join: true,
+            server_friends_of_friends: false,
             error: None,
             connecting: false,
             load_failed_path: None,

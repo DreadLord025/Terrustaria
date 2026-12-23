@@ -319,6 +319,10 @@ fn slope_apply(
 /// the tile-cut loops are omitted (`CanCutTiles` excludes 379, `:15336-15342`,
 /// so neither body runs; the `Next(3)` draw still does).
 pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
+    // `:17023` — `oldPosition = position` immediately before
+    // `HandleMovement` (`:17025`): the AI (incl. StepUp) has already run, so
+    // the entry position is the C# latch the `:19879` tail compares against.
+    let old_pos = p.pos;
     if !p.tile_collide {
         // `:17476`'s gate — no tile pass; `UpdatePosition` `:20460-20466`
         // integrates `wetVelocity` (`:16775` pre-AI capture) while wet,

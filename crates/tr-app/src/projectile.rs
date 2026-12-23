@@ -27658,6 +27658,12 @@ pub struct ProjectilePool {
     /// it per tick (`set_screen_width`, the `set_disco` pattern). The
     /// default is the headless 1280 fallback (`App::screen_size`).
     screen_width: f32,
+    /// W4-g78 — the `Main.instance.SpelunkerProjectileHelper` host
+    /// (`SpelunkerProjectileHelper.cs:6-67`): the 473 head's counter wrap
+    /// and the 1008 stuck arm's `AddSpotToCheck` seams run live through this
+    /// pool-owned instance; `on_pre_update_all_projectiles` clears its
+    /// dedupe sets on the 10-pass cadence (`:16-25`).
+    spelunker_helper: crate::spelunker_helper::SpelunkerProjectileHelper,
     /// W4-d13 вЂ” the aiStyle-125 Wire Kite's per-tick mouse/channel snapshot
     /// (`Projectile.cs:35697-35833`'s `Main.mouseRight`/`mouseRightRelease`
     /// + the screen-space mouse point). The world sim feeds it before the

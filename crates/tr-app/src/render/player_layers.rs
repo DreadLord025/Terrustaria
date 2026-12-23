@@ -4284,6 +4284,7 @@ fn arm_stack(
                 pos,
                 rotation,
                 false,
+                !shoulder,
                 body_index,
                 flip,
             );

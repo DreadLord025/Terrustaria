@@ -1663,8 +1663,36 @@ mod tests {
         let dir = crate::test_world_helpers::test_scratch("persist-bread");
         let path = dir.join("tr-persist-bread.trwld");
         save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
-        let s = load(&path).expect("v7 sidecar");
+        let s = load(&path).expect("sidecar");
         assert!(s.ate_artisan_bread, "the flag survives the round trip");
+        assert!(!s.used_aegis_fruit, "the aegis slot stays clear");
+        // The fresh player never ate one: the flag loads false.
+        let fresh = Player::spawn(&world);
+        save(&path, &fresh, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        assert!(!load(&path).expect("sidecar").ate_artisan_bread);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c12881: a stray single-token post-dye line that is not `0`/`1` (a
+    /// truncated/hand-edited line) must not overwrite `ate_artisan_bread`
+    /// — only the 0/1 flag shape writes the bread bool, like the unlock
+    /// and torch-pair shape gates.
+    #[test]
+    fn a_stray_single_token_post_dye_line_does_not_overwrite_the_bread_flag() {
+        let world = World::new("t".into(), 32, 32);
+        let mut p = Player::spawn(&world);
+        p.ate_artisan_bread = true;
+        let dir = crate::test_world_helpers::test_scratch("persist-bread-stray");
+        let path = dir.join("tr-persist-bread-stray.trwld");
+        save(&path, &p, [(0, 0); 50], 0, [0, 0, 0], &[0; 10], &[], 0).unwrap();
+        let mut text = std::fs::read_to_string(player_path(&path)).unwrap();
+        text.push_str("x\n");
+        std::fs::write(player_path(&path), text).unwrap();
+        let s = load(&path).expect("sidecar");
+        assert!(
+            s.ate_artisan_bread,
+            "a stray non-0/1 one-token line must not clear the bread flag"
+        );
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
