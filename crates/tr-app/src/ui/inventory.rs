@@ -1324,7 +1324,7 @@ pub fn draw(
             }
         }
     } else if equip_page == EQUIP_PAGE_HOUSING {
-        // `Main.cs:41993-42107`: the housing page — one `Inventory_Back11` cell
+        // `Main.cs:43091-43204`: the housing page — one `Inventory_Back11` cell
         // per town NPC type the world holds, in `NPCHeadID.Sets.HeadListOrder`,
         // starting at the equipment columns' top row (`inventoryTop`) on the
         // right edge. Vanilla draws no armour on this page, so the `else` arm
@@ -1342,7 +1342,7 @@ pub fn draw(
             INVENTORY_SCALE,
         );
         housing::draw(r, lookups, &cells, INVENTORY_SCALE, inv_back);
-        // `:42059-42065`: the mouse-text probe (`Main.mouseText = true`, then
+        // `:43148-43168`: the mouse-text probe (`Main.mouseText = true`, then
         // the cell's name). Vanilla also sets `player.mouseInterface`, i.e. this
         // text is the one on screen for the page.
         hit.housing = housing::hover(&cells, [mouse.x, mouse.y], INVENTORY_SCALE);

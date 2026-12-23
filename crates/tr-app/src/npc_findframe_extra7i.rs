@@ -62,11 +62,14 @@
 //! `:17286`) — the hop arm reads NO aiStyle at all (no dead branch to
 //! document, unlike the squirrel's backpedal).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the roster wave owns
-//! them) — the `npc_findframe_extra7h.rs` precedent: pure machines
-//! over [`FrameState`]/[`FrameInput`], the wiring seam
-//! [`find_frame_kind_extra7i`] hooked later at `npc.rs::find_frame`
-//! by `cs_id`.
+//! Shape: the roster and wiring are LIVE — `NpcKind` carries the four
+//! `GemBunny*` kinds; `npc.rs::find_frame_unwired_waves` dispatches
+//! them to `Npc::find_frame_wave_extra7i`, whose bridge copies the
+//! state fields out, runs one tick of the pure machine over a small
+//! [`FrameState`]/[`FrameInput`] pair and copies them back (the
+//! `Npc::find_frame_wave_a` bridge precedent). The id→kind mapper
+//! [`find_frame_kind_extra7i`] is a test-only helper (the production
+//! dispatch keys on `NpcKind`, not on vanilla ids).
 //!
 //! RNG: NONE — the mechanical grep over the cited range
 //! (`:77803-77856`, 54 lines) = ZERO `Main.rand`/`.Next(`/`NextFloat`/
@@ -82,9 +85,8 @@
 //! `render/entities.rs::NPC_FRAME_COUNT` (all 697 slots re-diffed =
 //! ZERO mismatches, a mechanical text-parse diff).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_extra7h.rs` precedent.
-#![allow(dead_code)]
+// `find_frame_kind_extra7i` and `vanilla_type` are test-only seams (the
+// live wiring in `npc.rs` dispatches by `NpcKind`); everything else is live.
 
 /// The extra-wave-7i kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
@@ -105,7 +107,9 @@ pub enum FindFrameExtra7iKind {
 }
 
 impl FindFrameExtra7iKind {
-    /// The vanilla `NPC.type` id.
+    /// The vanilla `NPC.type` id (test/table cross-check; production
+    /// dispatch keys on `NpcKind`).
+    #[allow(dead_code)]
     pub fn vanilla_type(self) -> i16 {
         match self {
             Self::GemBunnyAmethyst => 646,
@@ -122,9 +126,10 @@ impl FindFrameExtra7iKind {
     }
 }
 
-/// The vanilla-id wiring seam: `Some(kind)` for exactly this wave's
-/// ids (the `find_frame_kind_extra7h` precedent). The wiring round
-/// hooks it at the `npc.rs::find_frame` head by `cs_id`.
+/// Test-only vanilla-id mapper: `Some(kind)` for exactly this wave's
+/// ids. Production dispatch keys on `NpcKind` in
+/// `npc.rs::find_frame_unwired_waves` (`find_frame_wave_extra7i`).
+#[cfg(test)]
 pub fn find_frame_kind_extra7i(vanilla_type: i16) -> Option<FindFrameExtra7iKind> {
     Some(match vanilla_type {
         646 => FindFrameExtra7iKind::GemBunnyAmethyst,

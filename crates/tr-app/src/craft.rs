@@ -526,14 +526,14 @@ pub(crate) enum CraftingFilter {
 }
 
 impl CraftingFilter {
-    /// `CraftStationRecipeFilter.Accepts` (`NewCraftingUI.cs:157-169`) /
-    /// `WaterSourceRecipeFilter.Accepts` (`:178-185`): a recipe without a
+    /// `CraftStationRecipeFilter.Accepts` (`NewCraftingUI.cs:159-170`) /
+    /// `WaterSourceRecipeFilter.Accepts` (`:180-187`): a recipe without a
     /// station and a liquid need passes both filters
     /// (`recipe.DoesNotNeedTileOrLiquid`, `Recipe.cs:106-115` — no
     /// `requiredTile` and no water/honey/lava need), the station filter
     /// keeps only recipes whose `requiredTile` sits in the accept set (the
     /// clicked tile + its `TileCountsAs` descendants,
-    /// `:143-156`), and the water filter keeps the `needWater` rows.
+    /// `:145-157`), and the water filter keeps the `needWater` rows.
     pub(crate) fn accepts(&self, r: &Recipe) -> bool {
         let does_not_need_tile_or_liquid = r.stations.is_empty()
             && !r.need_honey
@@ -552,7 +552,7 @@ impl CraftingFilter {
     }
 }
 
-/// `CraftStationRecipeFilter`'s `acceptTileTypes` membership (`:143-156`):
+/// `CraftStationRecipeFilter`'s `acceptTileTypes` membership (`:145-157`):
 /// the clicked tile, plus everything its `TileCountsAs` chain reaches —
 /// the same walk [`satisfies_station`] reads from the other end.
 fn station_accepts(clicked: u16, required: u16) -> bool {
@@ -1164,7 +1164,7 @@ fn missing_environment(
     missing
 }
 
-/// `NewCraftingUI.GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:530-539`):
+/// `NewCraftingUI.GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:534-543`):
 /// the environment list joined with ", " behind `Lang.inter[22]`
 /// ("Required objects:"), else `GameUI.NotEnoughMaterials`.
 /// Called from the `ui/mod.rs` crafting hover pass (`HandleCraftSlot`
@@ -1183,7 +1183,7 @@ pub(crate) fn reason_not_available(
     crate::lang::game_ui("NotEnoughMaterials")
 }
 
-/// `NewCraftingUI.AddTooltipLines` (`NewCraftingUI.cs:541-549`): while the
+/// `NewCraftingUI.AddTooltipLines` (`NewCraftingUI.cs:545-553`): while the
 /// crafting panel is visible, ONE row — the hovered unavailable recipe's
 /// reason in (255, 140, 160). The C#'s `_missingRequirementsTooltipText`
 /// is set by `HandleCraftSlot` (`:524-527`) when the hovered/selected
@@ -1259,7 +1259,7 @@ pub(crate) fn available_item_count(req: &Requirement, owned: &HashMap<u16, u32>)
 
 /// The panel's recipe list — `Recipe.UpdateRecipeList` (`Recipe.cs:230-259`):
 /// the guide-item branch replaces the whole list with the recipes naming the
-/// held item (`CollectGuideRecipes`, `:262-284`) only when the guide item is
+/// held item (`CollectGuideRecipes`, `:441-466`) only when the guide item is
 /// not air (`!Main.guideItem.IsAir && Main.guideItem.Name != ""`, `:235`); an
 /// air guide item (`Some(0)`, c0589) falls through to the normal list.
 /// Otherwise the station filter (`CraftingUI.RecipeFilterHack`) gates first,
@@ -1323,7 +1323,7 @@ pub(crate) fn available_with_gates(
         .iter()
         .enumerate()
         .filter(|(_, r)| {
-            // `:246`: `(recipeFilterHack == null || recipeFilterHack.Accepts(recipe))`
+            // `:252`: `(recipeFilterHack == null || recipeFilterHack.Accepts(recipe))`
             // comes before the environment and the ingredient tests.
             filter.is_none_or(|f| f.accepts(r))
                 && craftable(r, &owned, adj, zones)
@@ -1363,7 +1363,7 @@ pub(crate) fn try_refocusing_recipe(available: &[usize], old_recipe: usize, focu
     focus
 }
 
-/// `Recipe.CollectGuideRecipes` (`Recipe.cs:262-284`): every recipe with a
+/// `Recipe.CollectGuideRecipes` (`Recipe.cs:441-466`): every recipe with a
 /// requirement matching the guide item — the groups match their members
 /// (`RequiredItemEntry.Matches`). The caller filters the air guide item
 /// (`Some(0)`, c0589); the `0` guard stays for direct callers.
@@ -1384,7 +1384,6 @@ fn collect_guide_recipes(guide_item: u16) -> Vec<usize> {
 /// with an air `guideItem` it answers 0 for DISPLAY only; the underlying
 /// `Recipe.UpdateRecipeList` (`Recipe.cs:235-241`) still builds the normal
 /// list for an air guide item (c0589).
-#[allow(dead_code)] // the UI draw pass (`app/clicks.rs`) still reads the raw list (cross-file)
 pub(crate) fn num_recipes_to_display(
     num_available: usize,
     in_guide_menu: bool,
@@ -1404,7 +1403,7 @@ fn count_kind(inv: &[ItemSlot; INV], kind: u16) -> u32 {
 
 /// `CraftingRequests.ConsumeItemsFrom` (`CraftingRequests.cs:244-290`) over the
 /// **58 carry slots** (`Consume` → `ConsumeItemsFrom(Main.LocalPlayer.inventory,
-/// 58, …)`, `CraftingRequests.cs:227`): the 50-slot grid, then the four coin and
+/// 58, …)`, `CraftingRequests.cs:228`): the 50-slot grid, then the four coin and
 /// four ammo slots, in that index order (the C# array order 0..57). One flat
 /// pass matching `RequiredItemEntry.Matches` (`Recipe.cs:36-43` — the authored
 /// item, or any member of the accepted group) — partial decrement when
@@ -3801,7 +3800,7 @@ mod tests {
         let air = available(&stocked, &empty_equip(), &[], &no_banks(), &[], &adj, &zones, None, Some(0));
         assert_eq!(air, normal, "an air guide item falls through to the normal list");
         assert!(!air.is_empty(), "the normal list is non-empty for this fixture");
-        // `GetNumRecipes` (`NewCraftingUI.cs:256-260`): the InGuideCraftMenu &&
+        // `GetNumRecipes` (`NewCraftingUI.cs:254-262`): the InGuideCraftMenu &&
         // guideItem.IsAir arm answers 0 rows for display only.
         assert_eq!(num_recipes_to_display(air.len(), true, true), 0);
         assert_eq!(num_recipes_to_display(air.len(), true, false), air.len());
@@ -3870,17 +3869,6 @@ mod tests {
         // Tile 134: `frameX < 28` -> 0, else 1.
         assert_eq!(style(134, 27), 0);
         assert_eq!(style(134, 28), 1);
-    }
-
-    /// The 50-slot inventory with `count` of `kind` in the first slot.
-    fn full_inventory_with(kind: u16, count: u32) -> [ItemSlot; INV] {
-        let mut inv = [crate::item::EMPTY_SLOT; INV];
-        inv[0] = ItemSlot {
-            kind,
-            count,
-            ..crate::item::EMPTY_SLOT
-        };
-        inv
     }
 
     // --- S1-P-i46: the craft USE machinery census fixes -------------------
@@ -3993,7 +3981,7 @@ mod tests {
 
     /// WRONG C — the nearby scan drops the locked / in-use chest
     /// (`Recipe.cs:397` `!item2.chest.IsLockedOrInUse()`). A locked chest
-    /// (the golden-key frame band, `Chest.IsLocked` `Chest.cs:307`) contributes
+    /// (the golden-key frame band, `Chest.IsLocked` `Chest.cs:303`) contributes
     /// nothing even when in range.
     #[test]
     fn the_nearby_scan_drops_a_locked_chest() {
@@ -4002,7 +3990,7 @@ mod tests {
         p.x = 40.0 * 16.0;
         p.y = 40.0 * 16.0;
         // Two chest tiles in reach: (45,45) unlocked, (47,45) locked (the
-        // frameX 72..106 golden-lock band, `Chest.cs:307`).
+        // frameX 72..106 golden-lock band, `Chest.cs:303`).
         for x in [45i32, 47] {
             let i = w.index(x, 45);
             w.tiles[i].kind = 21;
@@ -4034,7 +4022,7 @@ mod tests {
     /// WRONG D — the ingredient collection/consumption spans the **58 carry
     /// slots** (`CollectItems(player.inventory, 58)`, `Recipe.cs:369`;
     /// `ConsumeItemsFrom(Main.LocalPlayer.inventory, 58, …)`,
-    /// `CraftingRequests.cs:227`): the 50-slot grid PLUS the four coin and four
+    /// `CraftingRequests.cs:228`): the 50-slot grid PLUS the four coin and four
     /// ammo slots. The coin-conversion rows (`Recipe.cs:15121-15147`, e.g.
     /// 100 CopperCoin -> 1 SilverCoin) need coins that live in the dedicated
     /// coin slots, which the former 50-slot-only craft never saw.
@@ -4315,7 +4303,7 @@ mod tests {
 
     #[test]
     fn s1_l_11g_the_consume_order_is_grid_coins_ammo_then_chests() {
-        // `CraftingRequests.Consume` (`CraftingRequests.cs:227`):
+        // `CraftingRequests.Consume` (`CraftingRequests.cs:228`):
         // `ConsumeItemsFrom(Main.LocalPlayer.inventory, 58, …)` — the 50-slot
         // grid, then the four coin and four ammo slots in array order — then
         // the chest passes in `Recipe._recipeChests` order (`:218-254`). One
@@ -4429,7 +4417,7 @@ mod tests {
 
     // --- W4-f28: the crafting-context tooltip rows -------------------------
     // (`NewCraftingUI.AddTooltipLines` / `GetReasonForRecipeNotAvailable`,
-    // `NewCraftingUI.cs:530-549`; `Recipe.PlayerMeetsEnvironmentConditions`'
+    // `NewCraftingUI.cs:534-553`; `Recipe.PlayerMeetsEnvironmentConditions`'
     // missing-object list form, `Recipe.cs:322-364`). WRITTEN NOT RUN
     // (code-only mode).
 
@@ -4484,7 +4472,7 @@ mod tests {
         assert_eq!(crimson, vec![crate::lang::map_object_name_for_tile(26, 1)]);
     }
 
-    /// `GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:530-539`): the
+    /// `GetReasonForRecipeNotAvailable` (`NewCraftingUI.cs:534-543`): the
     /// environment list joins behind `Lang.inter[22]`; with no missing
     /// objects the row is `GameUI.NotEnoughMaterials`.
     #[test]
@@ -4504,7 +4492,7 @@ mod tests {
         );
     }
 
-    /// `AddTooltipLines` (`NewCraftingUI.cs:541-549`): ONE row in
+    /// `AddTooltipLines` (`NewCraftingUI.cs:545-553`): ONE row in
     /// (255, 140, 160), appended last; the air hover suppresses it.
     #[test]
     fn w4_f28_the_crafting_row_appends_pink_and_skips_air() {

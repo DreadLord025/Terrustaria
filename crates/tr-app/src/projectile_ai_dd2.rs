@@ -34,10 +34,15 @@
 //! Recorded folds (docs/ANALYSIS.md "The W4-d15 DD2 slice"):
 //! - the tracked sounds (`AI_143`'s `DD2_GhastlyGlaiveImpactGhost`
 //!   `:71055`, `AI_145`'s `DD2_BookStaffTwisterLoop` `:71423` + the volume
-//!   ramp `:71430`) — the pool has no tracked-sound layer (S1-E-23); the
-//!   `localAI[1]` slot latch is kept as inert state (`SlotId.Invalid` =
+//!   ramp `:71430`) ride the `wants_tracked` queue (`HandlePlayFollow` /
+//!   `TrackedFollow`, drained in `world_sim/projectiles.rs`), which keeps
+//!   the `localAI[1]` slot latch live (`SlotId.Invalid` =
 //!   `f32::from_bits(65535)`, `ReLogic.Utilities/SlotId.cs:5`/`:75-78`),
 //!   zero draws.
+//! - the DD2 141-144 `Dust.NewDust*` / `KillTile_MakeTileDust` sites spawn
+//!   their `Dust` bodies through the pool (`dust.new_dust_direct` /
+//!   `worldgen_dust_tile::kill_tile_make_tile_dust_shared`) on the pass's
+//!   stream, with the C# post-writes at each site (c18045).
 //! - `AI_144`'s four `Utils.PlotTileLine` light casts (`Projectile.cs:
 //!   71171-71175` in 1.4.6.2) ride `wants_ai_lights` (drained at
 //!   `projectile.rs:52283-52286`; `cast_line_light` in this module), and
@@ -2313,6 +2318,50 @@ mod tests {
         // hover = mounted + (30 − 64, −20) → the dragon sits on it:
         // velocity stays zero.
         assert_eq!(d.vel, Vec2::ZERO, "the shifted hover point");
+    }
+
+    /// c18044 witness: the DD2 dust arms spawn REAL pool bodies with the C#
+    /// post-writes — 699 228 ×2 + sparkle, 700 228 ×2, 702 135
+    /// (`Projectile.cs:70935`/`70946`/`71112`/`71156`).
+    #[test]
+    fn the_dd2_arms_spawn_real_dust_bodies() {
+        let w = world();
+        let ctx = storm_ctx(&w);
+        // 699: two trail dusts + the 1-in-3 sparkle (the census min takes it).
+        let mut dust = tr_core::particles::DustPool::new();
+        let o = owner(20, 20);
+        let mut p = proj(MONK_STAFF_T2);
+        p.vel = Vec2::new(12.0, 0.0);
+        let mut rng = census();
+        ai_monk_staff_t2_and_3(&mut p, 0, &o, 0, &mut rng, &w, &mut dust, &ctx);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 3, "2 trail + the sparkle (:70935/:70946)");
+        assert!(live.iter().all(|d| d.dust_type == 228 && d.no_gravity));
+        // 700: tick 10 opens the trail window — two type-228 dusts (`:71112`).
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut p = proj(MONK_STAFF_T2_GHAST);
+        p.ai[0] = 9.0;
+        p.vel = Vec2::new(10.0, 0.0);
+        let mut rng = census();
+        ai_monk_staff_t2_ghast(&mut p, &w, &mut rng, &mut dust, &ctx);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active && d.dust_type == 228).count(),
+            2,
+            ":71112"
+        );
+        // 702: the 1-in-24 sparkle spawns one type-135 dust (`:71156`).
+        let mut dust = tr_core::particles::DustPool::new();
+        let mut o = owner(0, 0);
+        o.pet_flag_dd2_ghost = true;
+        let mut p = proj(DD2_PET_GHOST);
+        p.pos = o.mounted_center - Vec2::new(10.0, 10.0);
+        let mut rng = census();
+        ai_dd2_pet(&mut p, &o, &w, &mut rng, &mut Vec::new(), &mut dust, &ctx);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active && d.dust_type == 135).count(),
+            1,
+            ":71156"
+        );
     }
 
     /// The 764 owns its counter (flag): localAI[0] advances INSIDE the

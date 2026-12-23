@@ -293,11 +293,14 @@ mod tests {
         assert_eq!(loop_limit(9000), DUST_SENTINEL);
         assert_eq!(loop_limit(-1), 0);
         let draw_src = include_str!("app/frame/draw.rs");
+        // c1656/c1657: the flake draws through the per-slot `snow::draw_slot`
+        // from the single slot-ordered `DrawDust` loop; the loop bound is the
+        // live `self.gfx_quality.max_dust_to_draw`.
         let call = draw_src
-            .find("crate::snow::draw_capped(")
-            .expect("draw.rs calls snow::draw_capped");
+            .find("crate::snow::draw_slot(")
+            .expect("draw.rs calls snow::draw_slot");
         assert!(
-            draw_src[call..call + 600].contains("self.gfx_quality.max_dust_to_draw"),
+            draw_src[..call].contains("self.gfx_quality.max_dust_to_draw"),
             "the main draw pass threads Main.maxDustToDraw"
         );
         let cap_src = include_str!("app/capture_entities.rs");

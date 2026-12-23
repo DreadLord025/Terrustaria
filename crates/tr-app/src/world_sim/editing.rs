@@ -8732,7 +8732,7 @@ fn fire_non_ammo_shot(
                         dolls,
                         rng,
                         luck,
-                        app.player.as_ref(),
+                        app.player.as_mut(),
                     );
                 }
             }

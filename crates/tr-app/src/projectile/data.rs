@@ -3793,6 +3793,23 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 (false, -2, false, -1, 255, 1.0),
             ),
+            // `Projectile.cs:5794-5806` — the Butcher's Chainsaw hit-shard
+            // (504, spawned by the 509 volley at `:13146-13158`): 10x10,
+            // aiStyle 2, `penetrate = 2`, `alpha = 255`, the id-static
+            // immunity (10-tick cooldown). `melee = true` rides the census
+            // list in `set_defaults_melee` (`:5794-5800`).
+            504 => (
+                10.0,
+                10.0,
+                2,
+                2,
+                TIME_LEFT_DEFAULT,
+                0,
+                true,
+                false,
+                false,
+                (false, -2, true, 10, 255, 1.0),
+            ),
             // S1-P-i28 — the thrown-consumable family's missing rows.
             // `Projectile.cs:1366-1374` — the poisoned knife (54): 12x12,
             // aiStyle 2, `penetrate = 2` (the throwing knife's box).
@@ -5127,6 +5144,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             926 => (
                 12.0, 12.0, 1, 2, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:8959-8970` -- the VolatileGelatinBall (937):
+            // 10x10, aiStyle 1, friendly (hostile false), alpha 255,
+            // penetrate 3, idStatic-10; stock timeLeft 3600 / tileCollide.
+            937 => (
+                10.0, 10.0, 1, 3, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, true, 10, 255, 1.0),
             ),
             // W4-d9 — `Projectile.cs:5610-5624`: the ClingerStaff (482): 16x200,
             // aiStyle 87, friendly, tileCollide false, penetrate −1, alpha 255,
@@ -8391,6 +8415,14 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             307 => (
                 16.0, 16.0, 36, 1, 600, 3, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
+            ),
+            // `Projectile.cs:5794-5806` — the 504 Butcher's Chainsaw shard
+            // (the 509 hit's child volley): 10x10, aiStyle 2, friendly, melee
+            // (the census below), alpha 255, penetrate 2, id-static immunity
+            // cooldown 10; the stock tileCollide/timeLeft stand.
+            504 => (
+                10.0, 10.0, 2, 2, TIME_LEFT_DEFAULT, 0, true, false, false,
+                (false, -2, true, 10, 255, 1.0),
             ),
             _ => return None,
         };

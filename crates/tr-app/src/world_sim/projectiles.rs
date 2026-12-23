@@ -2735,6 +2735,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // The 949 id-66 kill burst's `color = new
             // Color(Main.DiscoR, Main.DiscoG, Main.DiscoB)` (`:72154`).
             app.disco,
+            // c16016 — the 1037/1049 gore bodies ride the threaded pool.
+            app.projectiles.gore_pool_mut(),
         );
     }
     // W4-d20 — the aiStyle-192 jumino's completion gift (`AI_192_JuminoAnimation`

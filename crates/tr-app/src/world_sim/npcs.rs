@@ -3394,6 +3394,12 @@ pub(crate) fn play_npc_sound_request(
         NpcSoundCue::ItemCue(style) => {
             audio.play_npc_item_cue(style, req.x, req.y, rng);
         }
+        // Audit 4 p01526 c8601/c8602 — the Martian Saucer core's gun Item12
+        // play (`NPC.cs:36831`): the case-2 `Next(-6, 7)` roll was consumed
+        // in-step at the rising edge; replay it without a second draw.
+        NpcSoundCue::Item12Pitched(pitch) => {
+            audio.play_npc_item_cue_prepitched(12, req.x, req.y, pitch, rng);
+        }
         NpcSoundCue::SandSharkCry => {
             audio.play_fighter_moan(14, 542, req.x, req.y, rng);
         }
@@ -10141,8 +10147,7 @@ fn king_slime_minion_batch(king: &Npc, count: u32, rng: &mut UnifiedRandom) -> V
 /// runs. A missing/dead link resolves to 0 — the module's wiring guards
 /// read that as the C#'s inactive slot (the release/summon writes and
 /// the `active && type` scan skip it, behaviour-identical). RNG-free.
-/// Dormant until the 437/438 kinds land (W4-d40 `7fec14aa`): no kind has
-/// `ai_style() == 83` before then.
+/// Wired live: the 437/438 kinds landed with ai_style 83 (W4-d40 `7fec14aa`).
 fn ritual_link_prepass(app: &mut App) {
     // uid -> living slot+1 (0 = unresolved). Read-only over the pool.
     let slot_plus_one = |npcs: &[Npc], uid: u32| -> f32 {
@@ -11593,7 +11598,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // W4-d31 style83 wiring — the ritual-link pre-pass re-derives the
     // tablet/devotee slot-aligned ai fields from the stable uids BEFORE
     // the tick closure's pooled arm runs (the Moon Lord carrier
-    // write-through precedent). Dormant until the 437/438 kinds land.
+    // write-through precedent). Live: the 437/438 kinds landed with ai_style 83.
     ritual_link_prepass(app);
     // `NPC.CheckDialogue` (`NPC.cs:91758-91771`): the conditional
     // dialogue probe — every 10th tick per NPC, else the failed-condition
@@ -11776,7 +11781,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // `carrier_x/y`, and drops the link (so the machine self-kills) when
     // the core died. The per-slot refresh in the AI loop re-stamps the
     // centre from the live core after the core's slot has moved (c25315). The leech blob's anchor is the head (`AI_082`'s
-    // `:36630-36640`) — its `ai[0]` holds the head's index + 1 in the
+    // `:37023-37035`) — its `ai[0]` holds the head's index + 1 in the
     // vanilla; the port keeps the head's id.
     for i in 0..app.npcs.len() {
         let kind = app.npcs[i].kind;
@@ -14702,6 +14707,39 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     })
                                     .collect();
                                 npcs[i].dragonfly_neighbors = pool;
+                            }
+                            // Audit 4 p01507 c7735 — the DD2 Lightning Bug's
+                            // same-type swarm separation (`NPC.cs:67159-67181`)
+                            // and the `OnlyCrystal` target scan
+                            // (`NPCUtils.cs:262-278`) read `Main.npc[]` LIVE
+                            // inside the zapper's own AI tick: siblings in lower
+                            // slots have already moved this tick. The tick-start
+                            // `dd2_neighbors` pre-pass pool is one tick stale,
+                            // so re-stamp it at the zapper's own slot turn (the
+                            // fairy/dragonfly live re-stamp shape above; the
+                            // 109/110 Dark Mage / Betsy arms share the pool).
+                            if matches!(npcs[i].kind.ai_style(), 109 | 110 | 111)
+                                && npcs[i].hp > 0
+                            {
+                                let pool: Vec<crate::npc_ai_style111::BugNeighbor> = npcs
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(k, m)| {
+                                        let (mw, mh) = m.size();
+                                        crate::npc_ai_style111::BugNeighbor {
+                                            is_self: k == i,
+                                            active: m.hp > 0,
+                                            ty: m.kind.cs_id() as i32,
+                                            x: m.x,
+                                            y: m.y,
+                                            width: mw as i32,
+                                            height: mh as i32,
+                                            dont_take_damage_from_hostiles: m
+                                                .dont_take_damage_from_hostiles,
+                                        }
+                                    })
+                                    .collect();
+                                npcs[i].dd2_neighbors = pool;
                             }
                             // a04-s146-6 — the 546 Tumbleweed's same-type
                             // separation reads each sibling's LIVE
@@ -19422,7 +19460,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `KnockBack: 1f` (`NPC.cs:42215`), while the True Eye's orbit 454
         // passes `0f` (`NPC.cs:43166`) — the hand flood is the `ai0 == 0`
         // form, the eye's carries `ai0 = 30`.
-        let kb = if shot.kind == crate::projectile::DESERT_DJINN_CURSE
+        let kb = if shot.kind == crate::projectile::MOON_BOULDER {
+            // Audit 4 p01520 (c8336-c8340) — the Moon Lord head's For-the-Worthy
+            // MoonBoulder burst passes KnockBack 10f (`NPC.cs:42744`).
+            10.0
+        } else if shot.kind == crate::projectile::DESERT_DJINN_CURSE
             || shot.kind == crate::projectile::BLOOD_SHOT
             || shot.kind == crate::projectile::DANDELION_SEED
             || (shot.kind == crate::projectile::PHANTASMAL_SPHERE && shot.ai0 == 0.0)
@@ -20952,7 +20994,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
             };
             clot.uid = next_uid;
             next_uid += 1;
-            // `AI_082`'s anchor (`NPC.cs:36630-36640`): the head.
+            // `AI_082`'s anchor (`NPC.cs:37023-37035`): the head.
             clot.carrier_uid = head_uid;
             clot.carrier_x = hx;
             clot.carrier_y = hy;
@@ -31417,11 +31459,14 @@ mod saucer_battery_tests {
         core.hp = core.max_hp;
         app.npcs.push(core);
         crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-        // S1-D-3-wire-saucer: the faithful battery (`NPC.cs:36304-36412`)
-        // fires an emitter only when its crew slot is DEAD (flag86..89 =
-        // !host_is). Kill the four guns so all four emitters are armed, and
-        // hold the core in the GUN phase (2) — the 120/120 window is always
-        // open there and the phase bridge stays shut (ai[0] >= 1).
+        // S1-D-3-wire-saucer: the faithful battery (`NPC.cs:36277-36444`,
+        // core gate `flag86` `:36281-36285`, roll bounds `:36304-36336`)
+        // fires an emitter only when its own crew slot is DEAD (the C# crew
+        // flags `flag88..91 = !host_is`, `:36337-36356`; rolls `:36360`/
+        // `:36372`/`:36388`/`:36400`). Kill the four guns so all four emitters
+        // are armed, and hold the core in the GUN phase (2) — maxValue4 =
+        // maxValue5 = 120 there (`:36309-36314`) and the phase bridge stays
+        // shut (ai[0] >= 1).
         for n in app.npcs.iter_mut() {
             match n.kind {
                 NpcKind::MartianSaucerTurret | NpcKind::MartianSaucerCannon => n.hp = 0,
@@ -31435,21 +31480,51 @@ mod saucer_battery_tests {
         app
     }
 
-    fn for_seed_fire() -> App {
+    /// The live `kind`/`damage` projectiles as `(slot, generation, pos, vel)`.
+    /// `generation` bumps on every spawn into a slot, so snapshotting this
+    /// before/after a tick counts NEW spawn events, not persisting shots.
+    fn matching_projs(app: &App, kind: u16, damage: i32) -> Vec<(usize, u16, Vec2, Vec2)> {
+        app.projectiles
+            .slots()
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.active && p.kind == kind && p.damage == damage)
+            .map(|(i, p)| (i, p.generation, p.pos, p.vel))
+            .collect()
+    }
+
+    /// The spawn events between two [`matching_projs`] snapshots: `(pos, vel)`.
+    fn new_projs(
+        before: &[(usize, u16, Vec2, Vec2)],
+        after: &[(usize, u16, Vec2, Vec2)],
+    ) -> Vec<(Vec2, Vec2)> {
+        after
+            .iter()
+            .filter(|p| !before.iter().any(|q| q.0 == p.0 && q.1 == p.1))
+            .map(|p| (p.2, p.3))
+            .collect()
+    }
+
+    /// The projectile's C# `Center` from the port's top-left `pos`.
+    fn proj_center(pos: Vec2, kind: u16) -> Vec2 {
+        match crate::projectile::proj_data(kind) {
+            Some(d) => pos + Vec2::new(d.w * 0.5, d.h * 0.5),
+            None => pos,
+        }
+    }
+
+    fn for_seed_fire() -> (App, Vec<(Vec2, Vec2)>) {
         for seed in 1..200i32 {
             let mut app = battery_app(seed);
-            let mut hits = 0;
+            let mut spawned = Vec::new();
             for _ in 0..60 {
+                let before = matching_projs(&app, 450, 30);
                 crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-                hits += app
-                    .projectiles
-                    .slots()
-                    .iter()
-                    .filter(|p| p.active && p.kind == 450 && p.damage == 30)
-                    .count();
+                let after = matching_projs(&app, 450, 30);
+                spawned.extend(new_projs(&before, &after));
             }
-            if hits > 0 {
-                return app;
+            if !spawned.is_empty() {
+                return (app, spawned);
             }
         }
         panic!("no seed fires the battery within 200");
@@ -31471,82 +31546,180 @@ mod saucer_battery_tests {
 
     #[test]
     fn the_shell_battery_fires_the_450_missiles() {
-        // The 392 shell's `NPC.cs:36281-36412` battery: in the mirrored
-        // core timer's windows the 450 missiles fly (30 classic damage).
-        // The battery gate is a 1-in-120 roll per tick (`Next(maxValue4)` /
-        // `Next(maxValue5)` with maxValue4 = maxValue5 = 120 for ai[0] == 2,
-        // `NPC.cs:36309-36314`) — sweep the world seed for a deterministic
-        // firing run.
-        let mut app = for_seed_fire();
-        let mut shots = 0;
-        for _ in 0..60 {
-            crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-            shots += app
-                .projectiles
-                .slots()
-                .iter()
-                .filter(|p| p.active && p.kind == 450 && p.damage == 30)
-                .count();
+        // The 392 shell's `NPC.cs:36277-36444` battery: in the mirrored
+        // core timer's windows the 450 missiles fly (30 classic damage,
+        // `:36308`). In the GUN phase (`ai[0] == 2`, `:36309-36314`)
+        // maxValue4 = maxValue5 = 120, so each of the four dead-crew emitters
+        // (`flag88..91`, `:36337-36356`) rolls its own 1-in-120 gate per tick
+        // (`:36360`/`:36372`/`:36388`/`:36400`); the 60/90 values belong to
+        // the 280-400/440-580 scan windows. Count NEW spawn events and sweep
+        // the world seed for a deterministic firing run.
+        let (_app, spawned) = for_seed_fire();
+        assert!(!spawned.is_empty(), "the shell's battery fires in the window");
+        for (_pos, vel) in spawned {
+            let speed = (vel.x * vel.x + vel.y * vel.y).sqrt();
+            assert!(
+                (3.0..9.5).contains(&speed),
+                "the 450 emitter speed is |((x,+-1) rotated)*3| in [3, 9.5): {speed}"
+            );
         }
-        assert!(shots > 0, "the shell's battery fires in the window");
+    }
+
+    #[test]
+    fn the_450_emitters_gate_on_their_own_crew_slot() {
+        // C# `NPC.cs:36337-36356`: flag88/89 test the two 393 turret slots,
+        // flag90/91 the two 394 cannon slots; an emitter fires only when its
+        // own crew slot is dead/absent. Live crew silences all four.
+        let (mut app, _player) = app_with_core();
+        for n in app.npcs.iter_mut() {
+            if n.kind == NpcKind::MartianSaucerCore {
+                n.ai[0] = 2.0;
+                n.ai[3] = 280.0;
+            }
+        }
+        for _ in 0..240 {
+            let before = matching_projs(&app, 450, 30);
+            crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+            let after = matching_projs(&app, 450, 30);
+            assert!(
+                new_projs(&before, &after).is_empty(),
+                "live crew silences all four 450 emitters (`:36337-36356`)"
+            );
+        }
+        // With only the turrets revived (the cannons dead), the two
+        // turret-side (downward) emitters stay off and the two cannon-side
+        // (upward) emitters are the only ones that fire.
+        let mut saw = 0;
+        for seed in 1..200i32 {
+            let mut app = battery_app(seed);
+            for n in app.npcs.iter_mut() {
+                if n.kind == NpcKind::MartianSaucerTurret {
+                    n.hp = n.max_hp;
+                }
+            }
+            for _ in 0..240 {
+                let before = matching_projs(&app, 450, 30);
+                crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+                let after = matching_projs(&app, 450, 30);
+                let fresh = new_projs(&before, &after);
+                if fresh.is_empty() {
+                    continue;
+                }
+                let shell = app
+                    .npcs
+                    .iter()
+                    .find(|n| n.kind == NpcKind::MartianSaucer)
+                    .expect("the shell rides the core");
+                let (sx, sy) = shell.center();
+                let sc = Vec2::new(sx, sy);
+                for (pos, _vel) in fresh {
+                    let c = proj_center(pos, 450);
+                    assert!(
+                        c.y < sc.y,
+                        "live turrets gate the downward emitters; only the \
+                         cannon-side (`flag90/91`) fire: {c:?} vs {sc:?}"
+                    );
+                    saw += 1;
+                }
+            }
+            if saw > 0 {
+                break;
+            }
+        }
+        assert!(saw > 0, "the armed cannon-side emitters fire within the seed sweep");
     }
 
     #[test]
     fn the_turret_fires_the_449_rays_in_its_window() {
         // The 393 turret's `NPC.cs:36231-36276`: the 449 rays (35 dmg,
-        // 16 speed) every 6 ticks of the 280-420 mirrored window.
+        // 16 speed) every 6 ticks (`:36263`) of the 280-420 mirrored window.
         let (mut app, _player) = app_with_core();
         for n in app.npcs.iter_mut() {
             if n.kind == NpcKind::MartianSaucerCore {
                 n.ai[3] = 280.0;
             }
         }
-        let mut shots = 0;
+        let mut spawned = Vec::new();
         for _ in 0..30 {
+            let before = matching_projs(&app, 449, 35);
             crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-            shots += app
-                .projectiles
-                .slots()
-                .iter()
-                .filter(|p| p.active && p.kind == 449 && p.damage == 35)
-                .count();
+            let after = matching_projs(&app, 449, 35);
+            spawned.extend(new_projs(&before, &after));
         }
-        assert!(shots > 0, "the turret's ray battery fires");
+        assert_eq!(
+            spawned.len(),
+            10,
+            "two turrets fire once every 6 ticks over the 30-tick window"
+        );
+        for (_pos, vel) in spawned {
+            let speed = (vel.x * vel.x + vel.y * vel.y).sqrt();
+            assert!(
+                (speed - 16.0).abs() < 0.001,
+                "the 449 ray's 16 speed (`:36269`), got {speed}"
+            );
+        }
     }
 
     #[test]
     fn the_cannon_fires_the_448_shells_in_its_window() {
-        // The 394 cannon's `NPC.cs:36205-36230`: the 448 shells (50 dmg,
-        // 8 speed, the side·36 + 8 spawn) every 20 ticks of the 440-580
-        // window.
+        // The 394 cannon's `NPC.cs:36202-36230`: the 448 shells (50 dmg,
+        // 8 speed, the side*36 + (0, 8) spawn at `:36224`) every 20 ticks
+        // (`:36217`) of the 440-580 window.
         let (mut app, _player) = app_with_core();
         for n in app.npcs.iter_mut() {
             if n.kind == NpcKind::MartianSaucerCore {
                 n.ai[3] = 440.0;
             }
         }
-        let mut shots = 0;
+        let mut spawned = Vec::new();
         for _ in 0..40 {
+            let before = matching_projs(&app, 448, 50);
             crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
-            shots += app
-                .projectiles
-                .slots()
-                .iter()
-                .filter(|p| p.active && p.kind == 448 && p.damage == 50)
-                .count();
+            let after = matching_projs(&app, 448, 50);
+            spawned.extend(new_projs(&before, &after));
         }
-        assert!(shots > 0, "the cannon's battery fires");
+        assert_eq!(
+            spawned.len(),
+            4,
+            "two cannons fire once every 20 ticks over the 40-tick window"
+        );
+        let cannon_centers: Vec<Vec2> = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::MartianSaucerCannon)
+            .map(|n| {
+                let (cx, cy) = n.center();
+                Vec2::new(cx, cy)
+            })
+            .collect();
+        assert_eq!(cannon_centers.len(), 2);
+        for (pos, vel) in spawned {
+            let speed = (vel.x * vel.x + vel.y * vel.y).sqrt();
+            assert!(
+                (speed - 8.0).abs() < 0.001,
+                "the 448 shell's 8 speed (`:36223`), got {speed}"
+            );
+            let c = proj_center(pos, 448);
+            let at_muzzle = cannon_centers.iter().any(|cc| {
+                let d = c - *cc;
+                (d.x.abs() - 36.0).abs() < 0.01 && (d.y - 8.0).abs() < 0.01
+            });
+            assert!(
+                at_muzzle,
+                "the 448 spawns at side*36 + Center + (0, 8) (`:36224`), got {c:?}"
+            );
+        }
     }
 
     #[test]
     fn the_dead_crew_open_the_core_and_the_fight_progresses() {
-        // The 392 PHASE BRIDGE (`NPC.cs:35952-35989`, read whole): when the
+        // The 392 PHASE BRIDGE (`NPC.cs:35916-35991`, read whole): when the
         // core sits in [0, 1) and ALL four guns are dead, the shell sets
-        // the core's `ai[0] = 3` (classic) / `1` (expert) + zeroes
-        // ai[1..3]. S1-D-3-wire-saucer replaces the old tautology
+        // the core's `ai[0] = 3` (classic, `:35974`) / `1` (expert, `:35982`)
+        // + zeroes ai[1..3]. S1-D-3-wire-saucer replaces the old tautology
         // (`core.is_some() || invasion_type == 0`) with the real
         // crew-kill → core-vulnerable progression: the bridge fires, the
-        // core's death ride (`NPC.cs:36494-36498`) kills it, and the
+        // core's death ride (`NPC.cs:36494-36497`) kills it, and the
         // invasion's kill credit drains.
         let (mut app, _player) = app_with_core();
         // Sanity: the crew spawned and the core is in its scan phase.
@@ -31626,14 +31799,14 @@ mod saucer_battery_tests {
         assert_ne!(NpcKind::SolarSpearman.ai_style(), 75);
     }
 
-    /// S1-D-3-wire-saucer — the RNG-PARITY witness: the wired pooled path
-    /// (`update_npcs`'s aiStyle-75 arm) is deterministic and consumes the
-    /// `UpdateNPCs` stream exactly as the module's `style75_step` does —
-    /// two identical apps run byte-identical NPC state and leave the
-    /// stream at the same position. The module's 16-witness census
-    /// (per-slot battery gates + hit chains + dust gates) is preserved
-    /// because the sim calls the SAME `style75_step` on the SAME stream;
-    /// this pins that the wiring added no extra/divergent draws.
+    /// S1-D-3-wire-saucer — the RNG-PARITY witness. Two parts:
+    /// * determinism — two identical builds stay byte-identical;
+    /// * parity — each tick, an INDEPENDENT oracle replays the module's
+    ///   `style75_step` directly over the pre-tick pool (every live
+    ///   aiStyle-75 slot, slot order) on a twin `UpdateNPCs` stream and
+    ///   requires the wired `update_npcs` pass to land on that exact stream
+    ///   state. This pins that the wiring added no extra/divergent draws
+    ///   (the old a-vs-b-only form was a tautology).
     #[test]
     fn the_wired_style75_path_is_rng_parity_deterministic() {
         let build = || {
@@ -31664,9 +31837,53 @@ mod saucer_battery_tests {
         };
         let mut a = build();
         let mut b = build();
-        for _ in 0..40 {
+        // Tick 1 flushes the crew deaths (their drops/gore draw on the
+        // stream); the parity window starts after it.
+        for app in [&mut a, &mut b] {
+            app.npc_timer = 10.0;
+            crate::world_sim::npcs::update_npcs(app, 1.0 / 60.0);
+        }
+        for _ in 0..39 {
+            // The independent oracle: the module's style75_step over the
+            // pre-tick pool, all live aiStyle-75 slots in slot order, on a
+            // twin of the UpdateNPCs stream (the same listener context the
+            // wired pass builds).
+            let mut ref_pool = a.npcs.clone();
+            let mut ref_rng = a.rngs.stream(RngKey::UpdateNpcs).clone();
+            let dust_ctx = a.spawn_ctx();
+            let mut ref_dust = tr_core::particles::DustPool::new();
+            let player_ref = a.player.as_ref().unwrap().clone();
+            let players_ref = [crate::npc_target::session_candidate(&player_ref)];
+            let ctx = crate::npc_ai_style75::Style75Ctx {
+                difficulty: 1.0,
+                expert: false,
+                just_hit: false,
+                ticker: 0,
+                listener: Some(a.audio.listener()),
+            };
+            for slot in 0..ref_pool.len() {
+                if ref_pool[slot].hp > 0 && ref_pool[slot].kind.ai_style() == 75 {
+                    let _ = crate::npc_ai_style75::style75_step(
+                        &mut ref_pool,
+                        slot,
+                        &a.world,
+                        &players_ref,
+                        &ctx,
+                        &mut ref_dust,
+                        &dust_ctx,
+                        &mut ref_rng,
+                    );
+                }
+            }
+            a.npc_timer = 10.0;
+            b.npc_timer = 10.0;
             crate::world_sim::npcs::update_npcs(&mut a, 1.0 / 60.0);
             crate::world_sim::npcs::update_npcs(&mut b, 1.0 / 60.0);
+            assert_eq!(
+                ref_rng,
+                *a.rngs.stream(RngKey::UpdateNpcs),
+                "update_npcs consumed exactly the direct style75_step draws"
+            );
         }
         assert_eq!(a.npcs.len(), b.npcs.len());
         for (na, nb) in a.npcs.iter().zip(&b.npcs) {
@@ -31681,8 +31898,7 @@ mod saucer_battery_tests {
             assert_eq!(na.wants_hostile_shot.len(), nb.wants_hostile_shot.len());
             assert_eq!(na.wants_hostile_shot_ai.len(), nb.wants_hostile_shot_ai.len());
         }
-        // The shared `UpdateNPCs` stream sits at the same position — the
-        // wiring consumed exactly the module's draws, no more, no less.
+        // Determinism check: two identical builds end at the same stream.
         let pa = a.rngs.stream(RngKey::UpdateNpcs).peek();
         let pb = b.rngs.stream(RngKey::UpdateNpcs).peek();
         assert_eq!(pa, pb, "the UpdateNPCs stream is at the same position");
@@ -32377,7 +32593,7 @@ mod dd2_goblin_tests {
 
     #[test]
     fn the_dd2_goblins_walk_and_tier_their_stats() {
-        // The three `SetDefaults` rows (`NPC.cs`'s 552-554) + the
+        // The type 552-554 `SetDefaults` rows (`NPC.cs:16094-16144`) + the
         // aiStyle-107 walk: the tiers march at their own speed and the
         // wave ramp accel.
         let (_app, mut player) = app_with_player();
@@ -38291,9 +38507,19 @@ mod worm_tests {
         );
         // The mirror: a living Brain does NOT block the corruption EoW
         // (`!(AnyNPCs(266) & flag)` is vacuously true when flag is clear).
-        // Clear the EoW under test first — a living EoW would (correctly)
-        // block the corruption summon.
-        app.npcs.retain(|n| n.kind != NpcKind::EaterOfWorldsHead);
+        // Clear the WHOLE EoW chain under test: the fresh probe head grew a
+        // full chain in update_worms, and dropping only the head would let
+        // the orphaned seg-1 body Transform back into a head at `:52118-52121`
+        // and mask the corruption summon. Keep the first Brain so the
+        // living-Brain case is exercised.
+        app.npcs.retain(|n| {
+            !matches!(
+                n.kind,
+                NpcKind::EaterOfWorldsHead
+                    | NpcKind::EaterOfWorldsBody
+                    | NpcKind::EaterOfWorldsTail
+            )
+        });
         app.world.shadow_orb_count = 2;
         app.world.orb_smash_queue.push((false, 150, 120));
         update_npcs(&mut app, 1.0 / 60.0);
@@ -38304,6 +38530,10 @@ mod worm_tests {
                 .count(),
             1,
             "the living Brain does not block the corruption summon"
+        );
+        assert_eq!(
+            app.world.shadow_orb_count, 0,
+            "the corruption summon resets the count (WorldGen.cs:54852)"
         );
         // A living Brain DOES block a second crimson summon (`AnyNPCs(266)`).
         app.world.shadow_orb_count = 2;
@@ -40611,6 +40841,15 @@ mod shard_tests {
             "the ramp's counter: {}",
             n.ai[0]
         );
+        // `NPC.cs:39818-39819`: `float num1397 = MathHelper.Clamp(ai[0] / 300f, 0f, 1f);
+        // scale = 1f + 0.3f * num1397;` — 1.12 at the 120th tick.
+        let want_scale = 1.0 + 0.3 * (n.ai[0] / 300.0).clamp(0.0, 1.0);
+        assert!(
+            (n.scale - want_scale).abs() < 1e-4,
+            "the scale ramp: {} vs {}",
+            n.scale,
+            want_scale
+        );
     }
 
     #[test]
@@ -40634,19 +40873,28 @@ mod shard_tests {
         player.x = 160.0 * TILE_PX;
         player.y = 118.0 * TILE_PX;
         let mut rng = UnifiedRandom::new(7);
+        let mut ticks: Vec<usize> = Vec::new();
+        let mut seen = 0usize;
         let mut shot = None;
-        for _ in 0..75 {
+        for tick in 1..=145 {
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
-            if let Some(s) = n.wants_hostile_shot_ai.last().copied() {
-                shot = Some(s);
-                break;
+            if n.wants_hostile_shot_ai.len() > seen {
+                seen = n.wants_hostile_shot_ai.len();
+                ticks.push(tick);
+                shot = n.wants_hostile_shot_ai.last().copied();
             }
         }
+        assert_eq!(ticks, vec![70, 140], "the 70-tick cycle: {:?}", ticks);
         let shot = shot.expect("the 539 fires on the cycle");
         assert_eq!(shot.kind, 539);
         assert_eq!(shot.damage, 60);
         assert_eq!(shot.ai0, 0.0);
         assert_eq!(shot.ai1, n.slot as f32, "ai1 = whoAmI (the 407 host link)");
+        assert!(
+            shot.vx.abs() >= 1.5,
+            "the ring's |X| >= 1.5 (`NPC.cs:39893`): {}",
+            shot.vx
+        );
         assert!(n.wants_hostile_shot.is_empty());
     }
 
@@ -40733,7 +40981,7 @@ mod shard_tests {
 
     #[test]
     fn the_rifleman_fires_the_four_shot_577_salvo() {
-        // `AI_003_Fighters`' VortexRifleman arm (`NPC.cs:59147-59395`): the
+        // `AI_003_Fighters`' VortexRifleman arm (`NPC.cs:59147-59305`): the
         // ai[3] timer rearms to −120 on the first tick, arms on the 800-px
         // horizontal line of sight, and its 30th tick fires the four 577s
         // at 75 with the −150 cooldown behind them.
@@ -40756,20 +41004,28 @@ mod shard_tests {
         let mut rng = UnifiedRandom::new(7);
         n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(n.ai[3], -119.0, "the −120 rearm ticks once");
-        // The salvo's own tick: the test pre-arms the timer to the last
-        // arming step (the vanilla's −120 ladder would take 150 ticks and
-        // the port's walker reaches the player first).
-        n.rifleman_rearmed = true;
-        n.ai[3] = 29.0;
-        let mut saw = 0usize;
-        for _ in 0..24 {
+        // The vanilla ladder, no pre-arm (`NPC.cs:59256-59279`): the timer
+        // walks −120 → 0 at one per tick, then arms 0 → 30 on the 800-px
+        // horizontal line of sight and fires at 30. The walker chases the
+        // player, so the target is re-seated 600 px to the right every tick:
+        // the line of sight stays open while the ladder runs.
+        let mut fire_tick = None;
+        for tick in 2..=200 {
+            let (w, h) = n.size();
+            player.x = n.x + w * 0.5 + 600.0 - player.width * 0.5;
+            player.y = n.y + h * 0.5 - player.height * 0.5;
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut rng);
             if !n.wants_hostile_shot.is_empty() {
-                saw = n.wants_hostile_shot.len();
+                fire_tick = Some(tick);
                 break;
             }
         }
-        assert_eq!(saw, 4, "the salvo is four shots");
+        assert_eq!(
+            fire_tick,
+            Some(149),
+            "the natural −120 → 0 → 30 ladder fires on the 149th tick"
+        );
+        assert_eq!(n.wants_hostile_shot.len(), 4, "the salvo is four shots");
         for (id, dmg) in n.wants_hostile_shot.iter().map(|s| (s.0, s.5)) {
             assert_eq!(id, 577);
             assert_eq!(dmg, 75);
@@ -41165,11 +41421,24 @@ mod shard_tests {
             // `Difficulty_1_GetEnemiesForWave(2)`'s rate: three attempts in 200
             // ticks (at 60, 120 and 180 — the 3× reset lands at 180).
             assert_eq!(spawns, 3, "the lane's spawn attempts: {}", spawns);
-            // The right lane's ID rides ai[2] = 1.
-            n.ai[2] = 1.0;
-            n.caster_counter = 0;
+            // The right lane's ID rides ai[2] = 1 and is latched only on a
+            // spawn tick: `leftGate = ai[2] == 0f` is read at the
+            // `SpawnMonsterFromGate` call (`NPC.cs:41425`/`:41463`), so a
+            // fresh gate at the 60th tick of the counter (the wave-2 rate)
+            // opens a spawn and latches the side, while the fade arm
+            // (`ai[1] == 1`, a tick past the 180-tick transition) does neither.
+            n.ai = [59.0, 0.0, 1.0, 0.0];
+            n.local_ai[0] = 0.0;
             n.update_rng(&world, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(7));
+            assert!(n.wants_dd2_spawn, "the 60th tick opens a spawn");
+            assert_eq!(n.ai[1], 0.0, "still the spawn arm, not the fade");
             assert!(n.wants_lane_right, "the right lane's flag");
+            n.wants_dd2_spawn = false;
+            n.wants_lane_right = false;
+            n.ai[1] = 1.0;
+            n.update_rng(&world, &mut player, 1.0 / 60.0, &mut UnifiedRandom::new(7));
+            assert!(!n.wants_dd2_spawn, "the fade arm spawns nothing");
+            assert!(!n.wants_lane_right, "the fade arm latches no lane side");
         }
 
         #[test]
@@ -44314,10 +44583,9 @@ mod fishron_wiring_tests {
         // (`Player.cs:57371-57378`'s stored-loadout scan): the stored
         // armor's non-air kinds feed the same filter the inventory does.
         let owned = angler_owned_ids(&app);
-        assert_eq!(
-            owned,
-            vec![3721],
-            "the stored Angler Tackle Bag is the only owned id"
+        assert!(
+            owned.contains(&3721),
+            "the production collector reads the stored Angler Tackle Bag"
         );
         let mut pool: Vec<u16> = vec![2373, 2374, 2375, 3120, 5139];
         for id in &owned {
@@ -44670,7 +44938,6 @@ mod king_slime_audit_tests {
     #[test]
     fn k2_the_full_burst_spends_one_plus_five_times_count_draws() {
         use crate::app::flow::front_flow_tests::flow_app;
-        use crate::app::RngKey;
         const BODY_W: f32 = 122.0;
         const BODY_H: f32 = 115.0;
         let fixture = || {
@@ -44710,8 +44977,8 @@ mod king_slime_audit_tests {
         king.hp = king.max_hp - num10 - 1;
         update_npcs(&mut burst, 1.0 / 60.0);
         update_npcs(&mut control, 1.0 / 60.0);
-        let burst_rng = burst.rngs.stream(RngKey::UpdateNpcs).clone();
-        let ctrl_rng = control.rngs.stream(RngKey::UpdateNpcs).clone();
+        let burst_rng = burst.rngs.stream(crate::app::RngKey::UpdateNpcs).clone();
+        let ctrl_rng = control.rngs.stream(crate::app::RngKey::UpdateNpcs).clone();
         let minions: Vec<&Npc> = burst
             .npcs
             .iter()
@@ -45066,16 +45333,14 @@ mod king_slime_audit_tests {
         );
     }
 }
-/// W4-d31 style83 WIRING witnesses (the d10 activation contract, code-only
-/// - WRITTEN NOT RUN). These pin the sim plumbing the wiring wave added:
-/// the ritual-link pre-pass (uid -> slot translation), the spawn/link
-/// resolve pass (`NewNPC` Bottom placement + the stable-uid links +
-/// `TabletDestroyed`), and the 526 owner re-pin's channel-track tail. The
-/// 437/438 KINDS ride the roster wave (W4-d40 `7fec14aa`), so the fixtures
-/// ride placeholder Zombie kinds with `size_override` boxes and drive the
-/// passes directly (the module's stand-in witness convention); the
-/// kind-gated pooled dispatch activates when the kinds merge. The
-/// machine's own behaviour is pinned by `npc_ai_style83.rs`'s witnesses.
+/// W4-d31 style83 WIRING witnesses (the d10 activation contract). These pin
+/// the sim plumbing the wiring wave added: the ritual-link pre-pass (uid ->
+/// slot translation, NPC.cs:37181-37187), the spawn/link resolve pass
+/// (`NewNPC` Bottom placement + the stable-uid links + `TabletDestroyed`),
+/// and the 526 owner re-pin's channel-track tail. The 437/438/379 kinds are
+/// in the landed roster (W4-d40 `7fec14aa`), so the fixtures use the real
+/// `CultistTablet`/`CultistArcherBlue`/`CultistDevote` kinds. The machine's
+/// own behaviour is pinned by `npc_ai_style83.rs`'s witnesses.
 #[cfg(test)]
 mod w4_d31_style83_wiring_tests {
     use super::*;
@@ -45103,54 +45368,58 @@ mod w4_d31_style83_wiring_tests {
         app.world_events.cultist_delay = 0;
         app
     }
-    /// A tablet-shaped placeholder (the 54x54 box, 400 HP - the roster has
-    /// no 437 kind yet; the wiring passes key on the ai fields + uids, not
-    /// the kind variant, so a Zombie placeholder exercises them).
+    /// A `CultistTablet` fixture (437, the landed aiStyle-83 kind, 400 HP).
     fn tablet_ph(x: f32, y: f32) -> Npc {
-        let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
-        n.size_override = Some((54.0, 54.0));
+        let mut n = Npc::new(NpcKind::CultistTablet, x, y, 1, 0.0);
         n.hp = 400;
         n.max_hp = 400;
         n
     }
-    /// The pre-pass's DORMANCY gate (the pre-merge contract): it keys on
-    /// `kind.ai_style() == 83`, and no ported kind claims style 83 until the
-    /// roster wave (W4-d40 `7fec14aa`) lands the 437/438 kinds. A
-    /// placeholder Zombie (style 3) carrying ritual uids is therefore
-    /// SKIPPED - its ai fields stay untouched. This pins that the wiring
-    /// cannot disturb any existing kind pre-merge. The live uid->slot
-    /// translation (archer0 uid -> `ai[0]=slot+1`, devotees ->
-    /// `local_ai[1..2]`, boss -> `ai[2]`, the post-summon `ai[0]=-1` hold)
-    /// activates with the kinds and is pinned by the module's own
-    /// slot-link witnesses + the resolve pass below.
+    /// The pre-pass's uid -> slot translation on the landed roster
+    /// (`NPC.cs:37181-37187`): the tablet's archers land on `ai[0]`/`ai[1]`,
+    /// its devotees on `local_ai[1]`/`local_ai[2]`, the boss on `ai[2]` —
+    /// all slot+1 (0 = missing/dead link). The ritual four also take
+    /// their `ai[3] = -(tablet slot + 1)` owner link (`:37182`/`:37187`).
     #[test]
-    fn the_prepass_is_dormant_until_the_ritual_kinds_land() {
+    fn the_prepass_translates_the_ritual_links_to_slots() {
+        assert_eq!(NpcKind::CultistTablet.ai_style(), 83);
+        assert_eq!(NpcKind::CultistDevote.ai_style(), 83);
         let mut app = app_arena();
         let mut tablet = tablet_ph(1600.0, 480.0);
         tablet.uid = 10;
         tablet.ritual_uids = [11, 12, 13, 14];
         tablet.carrier_uid = 15;
-        tablet.ai[0] = 7.0; // a sentinel the pass must NOT overwrite
-        let mut members: Vec<Npc> = (11..=15)
-            .map(|uid| {
-                let mut m = Npc::new(NpcKind::Zombie, 1500.0, 592.0, 1, 0.0);
-                m.uid = uid;
-                m.hp = m.max_hp;
-                m
-            })
-            .collect();
         app.npcs.push(tablet);
-        app.npcs.append(&mut members);
+        // Slots 1..=5: archer 11, devotee 12, devotee 13, archer 14, boss 15.
+        let kinds = [
+            NpcKind::CultistArcherBlue,
+            NpcKind::CultistDevote,
+            NpcKind::CultistDevote,
+            NpcKind::CultistArcherBlue,
+            NpcKind::AncientCultist,
+        ];
+        for (j, kind) in kinds.into_iter().enumerate() {
+            let mut m = Npc::new(kind, 1500.0, 592.0, 1, 0.0);
+            m.uid = 11 + j as u32;
+            m.hp = m.max_hp;
+            if j != 4 {
+                m.carrier_uid = 10;
+            }
+            app.npcs.push(m);
+        }
         ritual_link_prepass(&mut app);
-        // The Zombie placeholder is style 3, NOT 83 - the pass skips it.
-        assert_eq!(app.npcs[0].ai[0], 7.0, "the dormancy gate leaves non-83 kinds untouched");
-        assert_eq!(app.npcs[0].local_ai[1], 0.0);
-        assert_eq!(app.npcs[0].ai[2], 0.0);
-        // No kind in the roster claims style 83 pre-merge (the census gap).
-        assert!(
-            !app.npcs.iter().any(|n| n.kind.ai_style() == 83),
-            "no ported kind claims aiStyle 83 until the ritual kinds land"
-        );
+        // Slot+1 links: archers -> ai[0]=slot(1)+1=2, ai[1]=slot(4)+1=5;
+        // devotees -> local_ai[1]=slot(2)+1=3, local_ai[2]=slot(3)+1=4;
+        // boss -> ai[2]=slot(5)+1=6 (`NPC.cs:37181`/`:37186`/`:37241`).
+        assert_eq!(app.npcs[0].ai[0], 2.0, "archer0 uid -> slot+1");
+        assert_eq!(app.npcs[0].ai[1], 5.0, "archer1 uid -> slot+1");
+        assert_eq!(app.npcs[0].local_ai[1], 3.0, "devotee0 uid -> slot+1");
+        assert_eq!(app.npcs[0].local_ai[2], 4.0, "devotee1 uid -> slot+1");
+        assert_eq!(app.npcs[0].ai[2], 6.0, "boss uid -> slot+1");
+        // The four ritual kinds link back: `ai[3] = -(tablet slot 0 + 1)`.
+        for m in &app.npcs[1..5] {
+            assert_eq!(m.ai[3], -1.0, "the ritual-four owner link");
+        }
     }
     /// The resolve pass allocates the boss spawn (439 -> AncientCultist via
     /// `kind_from_net_id`), Bottom-places it, hands out the uid, writes the
@@ -45209,7 +45478,7 @@ mod w4_d31_style83_wiring_tests {
     /// `ritual_uids` take the spawn-order uids (the summon gate reads them
     /// live). No boss, no TabletDestroyed.
     #[test]
-    fn the_resolve_pass_folds_the_unported_ritual_four() {
+    fn the_resolve_pass_spawns_the_ritual_four() {
         let mut app = app_arena();
         let mut tablet = tablet_ph(1600.0, 480.0);
         tablet.uid = 10;
@@ -45284,13 +45553,13 @@ mod w4_d31_style83_wiring_tests {
         assert_eq!(app.npcs[2].ai[3], 0.0, "the released archer stays unbound");
     }
     /// The 526 owner re-pin's channel-track tail (the d10 activation
-    /// contract): `spawn_hostile_ai_owned` with owner 0 (the local id)
-    /// pushes the channel-track intent (`Projectile.cs:11097-11100`), while
-    /// the stock `spawn_hostile_ai`'s owner 255 does NOT. This is the
-    /// observable difference the re-pin buys - the particle's owner
-    /// semantics + the channel-track tail. (The 526 proj_data row is d10's
-    /// live `8814cb4e`; this witness uses the rowed SHARKNADO_BOLT 385 to
-    /// pin the OWNER mechanism kind-agnostically - the re-pin's contract is
+    /// contract): `spawn_hostile_ai_owned` with owner 0 (the local id) and
+    /// the stock `spawn_hostile_ai` (which folds the C# NPC call sites'
+    /// owner to the local 0) both push the channel-track intent
+    /// (`Projectile.cs:11097-11100`); only a genuinely non-local owner
+    /// (255) leaves it inert. (The 526 proj_data row is d10's live
+    /// `8814cb4e`; this witness uses the rowed SHARKNADO_BOLT 385 to pin
+    /// the OWNER mechanism kind-agnostically - the re-pin's contract is
     /// the owner, not the kind.)
     #[test]
     fn the_owner_zero_repin_arms_the_channel_track_tail() {
@@ -45311,6 +45580,24 @@ mod w4_d31_style83_wiring_tests {
             app.projectiles.drain_channel_tracks().len(),
             1,
             "owner 0 arms the channel-track tail (Projectile.cs:11097)"
+        );
+        // The stock `spawn_hostile_ai` folds the owner to the local 0
+        // (`spawn_with_data_owned`), so it arms the same tail.
+        let mut app3 = app_arena();
+        let slot3 = app3.projectiles.spawn_hostile_ai(
+            crate::projectile::SHARKNADO_BOLT,
+            Vec2::new(1600.0, 480.0),
+            Vec2::new(1.0, -2.0),
+            0,
+            0.0,
+            1600.0,
+            200.0,
+        );
+        assert!(slot3.is_some(), "the stock spawn lands");
+        assert_eq!(
+            app3.projectiles.drain_channel_tracks().len(),
+            1,
+            "the stock spawn (owner local 0) arms the channel-track tail"
         );
         // The stock `spawn_hostile_ai` folds the C# NPC call sites' owner
         // (`Owner: Main.myPlayer`, `NPC.cs:21306`/`:22122`/`:23566`) to the

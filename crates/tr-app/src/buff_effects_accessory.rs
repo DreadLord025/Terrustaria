@@ -241,8 +241,7 @@ fn feral_bite_debuff_arm(p: &mut Player, id: i32) {
         31 => p.confused = true, // `:10108-10111` Confused
         32 => p.slow = true,     // `:10112-10115` Slow
         33 => {
-            // `:11986-11992` Weak
-            p.weak_stacks += 1;
+            // `:11986-11992` Weak (4 flat subtractions, no C# counter)
             p.melee_damage -= 0.051;
             p.melee_speed_bonus -= 0.051;
             p.stat_defense -= 4;
@@ -432,6 +431,7 @@ pub fn update_accessory_buff_arms(
                 // (`Player.cs:11399-11402`). The stream is the caller's
                 // `UpdatePlayers` stage stream (S1-A-10).
                 let mut arm_id: Option<i32> = None;
+                let mut reapply_weak = false;
                 if rng.next_range(0, 1200) == 0 {
                     let which = rng.next_range(0, 6);
                     let num18 = rng.next_range(60, 100) as f32 * 0.01;
@@ -457,6 +457,15 @@ pub fn update_accessory_buff_arms(
                     // slot the loop has not passed yet. A debuff placed in an
                     // earlier hole (`k < j`) was already passed by the C# loop
                     // and stays untouched.
+                    // c4342 — an EXISTING Weak slot at k > j already had its
+                    // arm applied by the port's inline pass (before this
+                    // rabid arm), while the C# forward `for j` loop adds the
+                    // rabid `+0.2f` at slot j FIRST and only then reaches
+                    // slot k's Weak arm (`:11425-11428` then `:11986-11992`).
+                    // Compensate the inline Weak `melee_damage` delta around
+                    // the four `+= 0.2` adds so the f32 order is C#'s
+                    // `(x + 0.2) - 0.051` (the other three Weak stats are not
+                    // touched by the +0.2 block).
                     let previous = p
                         .buffs
                         .buff_type
@@ -478,6 +487,10 @@ pub fn update_accessory_buff_arms(
                                         p.buffs.buff_time[k] -= 1; // `:9948`
                                     }
                                     // Its arm already ran in the inline pass.
+                                    if id == 33 {
+                                        p.melee_damage += 0.051;
+                                        reapply_weak = true;
+                                    }
                                 }
                                 None => {
                                     // Fresh slot: the loop decrements it and
@@ -495,6 +508,11 @@ pub fn update_accessory_buff_arms(
                 p.magic_damage += 0.2;
                 p.ranged_damage += 0.2;
                 p.minion_damage += 0.2;
+                // c4342 — re-apply the deferred Weak `melee_damage` delta
+                // AFTER the +0.2 adds (C#'s `(x + 0.2) - 0.051` order).
+                if reapply_weak {
+                    p.melee_damage -= 0.051;
+                }
                 // The reached slot's arm runs after the rabid +0.2 adds
                 // (`:11986-11992` Weak subtracts from them).
                 if let Some(id) = arm_id {
@@ -981,8 +999,7 @@ mod tests {
                 33 => {
                     // Weak arm `:11986-11992`: -0.051 meleeDamage after the
                     // rabid +0.2 add, statDefense -4 (the C# Weak arm is a
-                    // flat penalty; `weak_stacks` is port-internal and not
-                    // asserted here).
+                    // flat penalty with no counter).
                     assert!((p.melee_damage - (m0 + 0.2 - 0.051)).abs() < 1e-4);
                     assert_eq!(p.stat_defense, d0 - 4);
                 }
@@ -1010,6 +1027,36 @@ mod tests {
         let i = p.buffs.find_buff_index(32).expect("the Slow debuff");
         assert_eq!(p.buffs.buff_time[i], 166, "raised to 167, then :9948 → 166");
         assert!(!p.slow, "existing slot's arm is not replayed here");
+    }
+
+    /// c4342 — a pre-existing Weak (33) at slot 1 (k > j = 0) already ran its
+    /// arm in the inline pass; the C# forward `for j` loop adds the rabid
+    /// `+0.2f` at slot 0 (`:11425-11428`) BEFORE the Weak slot 1 subtracts
+    /// `-0.051f` (`:11986-11992`), so the f32 order is `(x + 0.2) - 0.051`,
+    /// not `(x - 0.051) + 0.2` (the two differ by 1 ULP at x = 1.801).
+    #[test]
+    fn c4342_feral_bite_existing_weak_orders_the_rabid_add_before_weak() {
+        let mut p = player();
+        let mut pool = ProjectilePool::default();
+        p.buffs.add_buff(148, 60);
+        p.buffs.add_buff(33, 100);
+        p.buffs.update_buffs_tick(); // live timer head: 148→59, 33→99
+        // The inline pass's Weak arm at slot 1 (the arm the tick already ran).
+        p.melee_damage = 1.801f32;
+        p.melee_damage -= 0.051;
+        // which = 4 → Weak, num18 = 0.70 → grant (int)(60 * 0.7 * 5) = 210.
+        let mut rng = ScriptRng(vec![0, 4, 70]);
+        run(&mut p, &mut pool, &[], &mut rng);
+        let expected = (1.801f32 + 0.2) - 0.051;
+        let old_order = (1.801f32 - 0.051) + 0.2;
+        assert_ne!(expected.to_bits(), old_order.to_bits(), "fixture is order-sensitive");
+        assert_eq!(
+            p.melee_damage.to_bits(),
+            expected.to_bits(),
+            "C# f32 order: rabid +0.2 first, then Weak -0.051"
+        );
+        let i = p.buffs.find_buff_index(33).expect("the Weak debuff");
+        assert_eq!(p.buffs.buff_time[i], 209, "raised to 210, then :9948 → 209");
     }
 
     #[test]

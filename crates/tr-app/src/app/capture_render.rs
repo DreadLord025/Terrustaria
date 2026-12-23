@@ -732,6 +732,70 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
                 capture_bg_frame.origin,
                 capture_bg_frame.scale,
             ));
+            // `Main.cs:58425`: `HorizonRenderer.DrawHorizon()` right after
+            // `spriteBatchBeginner.Begin` (`:58424`), before `sceneArea` /
+            // `DrawStarsInBackground` (`:58441`) / `DrawSunAndMoon` (`:58445`) /
+            // `DrawSurfaceBG` (`:58447`). `NextHorizonRenderer.cs:74-99` returns
+            // early unless `Main.ShouldDrawSurfaceBackground()` (`mapFullscreen`
+            // was forced false for the head at `:58381`, and the capture is never
+            // `gameMenu`). `DrawSimpleSurfaceBackground` (`:58374`) already ran in
+            // the `tileBatch` pass: flush the back batch so the dither drawers +
+            // sunrise/sunset sheets paint over it. The head transform maps
+            // logical `q -> fb = origin + scale * q` (`:58412-58418`), so push
+            // through `push_screen` with the inverse pre-camera (`zoom = 1`,
+            // logical screen) and render with `camera = 0`, `zoom = scale`.
+            if crate::render::sky::should_draw_surface_background(
+                self.cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                false,
+                false,
+            ) {
+                self.renderer.render_back(
+                    self.gpu,
+                    &fb,
+                    camera.to_array(),
+                    1.0,
+                    self.cw.anim_time,
+                    None,
+                );
+                self.renderer.begin_back_batch();
+                let head_logical = capture_bg_frame.screen_logical;
+                let horizon_cam = (capture_bg_frame.origin
+                    - Vec2::splat(FB as f32 * 0.5))
+                    / capture_bg_frame.scale
+                    + head_logical * 0.5;
+                crate::render::sky::draw_horizon(
+                    &mut self.renderer,
+                    horizon_cam,
+                    1.0,
+                    head_logical,
+                    self.cw.world,
+                    self.cw.sky,
+                    capture_bg_head_y,
+                    sky_back.tint,
+                    self.cw.background_enabled,
+                    &bg_front,
+                    self.cw.world.time,
+                    self.cw.world.day_time,
+                    sky_back.atmo,
+                    self.cw.rain_cloud_alpha,
+                    self.cw.mushroom_influence,
+                    self.cw.world.eclipse,
+                    false,
+                    self.cw
+                        .world
+                        .seeds
+                        .contains(tr_core::seeds::SeedFlags::DRUNK),
+                );
+                self.renderer.render_back(
+                    self.gpu,
+                    &fb,
+                    [0.0, 0.0],
+                    capture_bg_frame.scale,
+                    self.cw.anim_time,
+                    None,
+                );
+                self.renderer.begin_back_batch();
+            }
             // `Main.cs:58433-58438`: the cloud field is scaled by
             // `vector7 = (screenWidth, screenHeight) / (num6, num7)` for the
             // head and restored after; the port's cloud field is drawn

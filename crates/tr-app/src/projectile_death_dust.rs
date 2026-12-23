@@ -84,6 +84,7 @@
 //! (28/29/30/37/397/516/517/519) has a drain arm.
 
 use glam::Vec2;
+use tr_core::gore::GorePool;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::UnifiedRandom;
 use tr_core::World;
@@ -666,9 +667,10 @@ pub(crate) fn drain(
     ctx: &SpawnCtx,
     world: &World,
     disco: [u8; 3],
+    mut gore: Option<&mut GorePool>,
 ) {
     for s in snapshots {
-        death_bursts(s, dust, rng, ctx, world, disco);
+        death_bursts(s, dust, rng, ctx, world, disco, gore.as_deref_mut());
     }
 }
 
@@ -717,6 +719,7 @@ fn death_bursts(
     ctx: &SpawnCtx,
     world: &World,
     disco: [u8; 3],
+    gore: Option<&mut GorePool>,
 ) {
     match s.kind {
         // `:77814-77821` — the 17: 5 plain dust-0 (no explicit draw).
@@ -2405,7 +2408,9 @@ fn death_bursts(
         // 22 vs 30 + Damage stay unported state); 4× dust-31 alpha 100
         // scale 1.5 Y-scatter÷2 (gravity ON); 20× dust-27 alpha 0 scale 2.5
         // Y-scatter÷2 noGravity vel×2; 10× dust-31 alpha 0 scale 1.5
-        // X-scatter÷2 noGravity vel×2.
+        // X-scatter÷2 noGravity vel×2. Unreachable on the live path: the
+        // death hook excludes 596 from the snapshot because `djinn_curse_kill`
+        // emits these three loops inline (`curse_kill_draws`, the C# order).
         596 => {
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
             let pos = center - Vec2::splat(30.0);
@@ -2949,7 +2954,7 @@ fn death_bursts(
         // resize (192×scale then 64/112), 6 dust-31 + 3 circular-scatter
         // gores + the !wet-gated 24 pairs + 4 SelectRandom fan (see
         // `cursed_flame_death`).
-        1037 | 1049 => cursed_flame_death(s, dust, rng, ctx, world),
+        1037 | 1049 => cursed_flame_death(s, dust, rng, ctx, world, gore),
         // `:75361-75394` — the 399: 5× dust-12 Red at Center−(10,10) box
         // 20×20 defaults; 10× dust-31 alpha 100 scale 1.5 vel×1.4; 20
         // PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×5, then scale
@@ -5071,6 +5076,7 @@ fn cursed_flame_death(
     rng: &mut UnifiedRandom,
     ctx: &SpawnCtx,
     world: &World,
+    mut gore: Option<&mut GorePool>,
 ) {
     let size = if s.kind == 1049 { 112 } else { 64 };
     // `:75303-75316`: `position += width / 2` (INTEGER), then the inline
@@ -5082,15 +5088,40 @@ fn cursed_flame_death(
     for _ in 0..6 {
         dust.new_dust(rng, ctx, world, pos, size, size, 31, 0.0, 0.0, 100, Color::default(), 1.5);
     }
+    // c16016 — `:75327-75335`: three gores, each `Gore.NewGore(pos + (w*Next(100)/100,
+    // h*Next(100)/100) - (10,10), default, Next(61,64))`, then the position is
+    // overwritten to `Center + NextVector2Circular(25,25) - (20,20)`, the
+    // velocity ×0.3, then a ±0.05 kick; the gore pool (when threaded) spawns the
+    // REAL bodies on the same draws (the draw-only row stays for pool-less callers).
+    let center = pos + Vec2::splat((size / 2) as f32);
     for _ in 0..3 {
-        let _ = rng.next_max(100);
-        let _ = rng.next_max(100);
-        let _ = rng.next_range(61, 64);
-        let _ = rng.next_range(10, 31);
-        let _ = rng.next_range(-20, 21);
-        let _ = next_vector2_circular(rng, 25.0, 25.0); // the gore scatter
-        let _ = rng.next_range(-10, 11);
-        let _ = rng.next_range(-10, 11);
+        let gx = rng.next_max(100);
+        let gy = rng.next_max(100);
+        let ty = rng.next_range(61, 64);
+        match gore.as_deref_mut() {
+            Some(gp) => {
+                let seed_pos = Vec2::new(
+                    pos.x + (size as f32 * gx as f32) / 100.0,
+                    pos.y + (size as f32 * gy as f32) / 100.0,
+                ) - Vec2::splat(10.0);
+                let idx = gp.new_gore(&mut *rng, world, seed_pos, Vec2::ZERO, ty, 1.0);
+                let scatter = next_vector2_circular(rng, 25.0, 25.0);
+                let kx = rng.next_range(-10, 11) as f32 * 0.05;
+                let ky = rng.next_range(-10, 11) as f32 * 0.05;
+                let g = gp.slot_mut(idx);
+                g.position = center + scatter + Vec2::new(-20.0, -20.0);
+                g.velocity *= 0.3;
+                g.velocity.x += kx;
+                g.velocity.y += ky;
+            }
+            None => {
+                let _ = rng.next_range(10, 31);
+                let _ = rng.next_range(-20, 21);
+                let _ = next_vector2_circular(rng, 25.0, 25.0); // the gore scatter
+                let _ = rng.next_range(-10, 11);
+                let _ = rng.next_range(-10, 11);
+            }
+        }
     }
     if !s.wet {
         for _ in 0..24 {
@@ -5317,7 +5348,7 @@ mod tests {
         ctx: &SpawnCtx,
         world: &World,
     ) {
-        super::drain(snapshots, dust, rng, ctx, world, [255, 0, 0]);
+        super::drain(snapshots, dust, rng, ctx, world, [255, 0, 0], None);
     }
 
     fn snap(kind: u16) -> DeathSnapshot {

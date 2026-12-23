@@ -2291,9 +2291,9 @@ pub fn frame_of_variant(world: &World, x: i32, y: i32, variant: usize) -> Option
 /// [`frame_of`] with `Main.ShouldShowInvisibleBlocksAndWalls()` threaded
 /// (`WorldGen.cs:86351-86354`): with echo sight `GetTileMergeCulling` returns
 /// the default cache, so the tile merge cull never rewrites a slot and
-/// echo-coated neighbours merge normally (c3021). The plain entries stay the
-/// hidden-echo path, mirroring [`wall_frame_of`] / [`wall_frame_of_showing_invisible`];
-/// the app layer owns the sight signal.
+/// echo-coated neighbours merge normally (c3021). The plain entries read the
+/// live sight mirror ([`set_show_invisible_blocks_and_walls`]); this stays the
+/// explicit-`true` entry (`wall_frame_of_showing_invisible`'s twin).
 pub fn frame_of_showing_invisible(world: &World, x: i32, y: i32) -> Option<(i16, i16)> {
     let variant = world.frame_number(world.index(x, y)) as usize;
     frame_of_variant_with_show_invisible(world, x, y, variant, true)

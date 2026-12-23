@@ -26218,7 +26218,9 @@ Deliberate deviations and skips:
   padding, the TrailCache cycle) is the render row's.
 - **The drawers' shader alpha quirks are dropped** (`A /= 2`, `A /= 8`,
   `A = 0`) вЂ” they feed the VertexStrip/shaders, and verbatim they blank
-  the Rainbow Rod's strip; the end fade alone drives the port's tint.
+  the Rainbow Rod's strip; the end fade alone drives the port's tint. The
+  F163 c1800 trail-strip tests (`projectile.rs` `RECORDED DEVIATION, NOT C#
+  PARITY`) pin these port values and are excluded from C# parity.
 - **The Nebula arm 618's parent-follow keeps the last-seen parent position
   in `local_ai[0..2]`** вЂ” the C# reads `proj.oldPos[1]`, and the port has no
   per-slot history until Phase 7's TrailingMode rings; the arm's accel

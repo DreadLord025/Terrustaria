@@ -80,6 +80,10 @@ pub struct StarField {
     spawn_counter: u64,
     /// The world seed the spawn streams pin to.
     seed: u64,
+    /// `Main.starsHit` (`Main.cs:2735`): the star-game hit counter bumped by
+    /// the DrawStar hit branch (`Main.cs:64876`), read by `starGameMath`
+    /// (`:64548-64560`).
+    pub stars_hit: i32,
 }
 
 impl StarField {
@@ -91,6 +95,7 @@ impl StarField {
             day_check: false,
             spawn_counter: 0,
             seed,
+            stars_hit: 0,
         };
         f.spawn_stars(None);
         f
@@ -105,6 +110,7 @@ impl StarField {
             day_check: false,
             spawn_counter: 0,
             seed: 0,
+            stars_hit: 0,
         }
     }
 

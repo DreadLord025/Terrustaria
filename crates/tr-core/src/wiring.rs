@@ -3144,17 +3144,24 @@ impl Wiring {
     /// `_GatesNext`, and the pass re-trips each changed gate's own 1×1 wire
     /// once (`_GatesDone` guards repeats) — that is how gates chain.
     pub fn logic_gate_pass(&mut self, world: &mut World) {
-        self.logic_gate_pass_hook(world, None);
+        self.logic_gate_pass_hook(
+            world,
+            &mut |w: &mut Wiring, ev| w.teleport_events.push(ev),
+        );
     }
 
     /// [`Self::logic_gate_pass`] with the synchronous `Wiring.Teleport` entity
     /// hook (c27092): a chained gate trip that reaches a teleporter pad hands
     /// its pair to the hook at the C# `Teleport()` point.
     pub fn logic_gate_pass_with_hook(&mut self, world: &mut World, hook: TeleportHook<'_>) {
-        self.logic_gate_pass_hook(world, Some(hook));
+        self.logic_gate_pass_hook(world, hook);
     }
 
-    fn logic_gate_pass_hook(&mut self, world: &mut World, mut hook: Option<TeleportHook<'_>>) {
+    fn logic_gate_pass_hook(
+        &mut self,
+        world: &mut World,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
+    ) {
         if !self.gates_next.is_empty() {
             return;
         }
@@ -3313,7 +3320,7 @@ impl Wiring {
         width: i32,
         height: i32,
         color: WireColor,
-        hook: Option<TeleportHook<'_>>,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
     ) {
         // `if (Main.netMode == 1) { return; }` (`Wiring.cs:527-530`) — the
         // outer `trip_wire` already refuses a client; this keeps the helper
@@ -3349,7 +3356,7 @@ impl Wiring {
         world: &mut World,
         seeds: Vec<(i32, i32)>,
         color: WireColor,
-        mut hook: Option<TeleportHook<'_>>,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
     ) {
         // W4-f11 census (fold-133): the C# clears ONLY `_wireDirectionList`
         // at entry (`Wiring.cs:839`) — `_wireSkip`/`_toProcess` are cleared
@@ -3470,7 +3477,12 @@ impl Wiring {
     /// the actuator toggle, the tile-144 timer re-trigger, the 421/422 lamp
     /// state swap. The other devices' effects are M7-WIRE-2 passthroughs.
     fn hit_wire_single(&mut self, world: &mut World, i: i32, j: i32) {
-        self.hit_wire_single_hook(world, i, j, None);
+        self.hit_wire_single_hook(
+            world,
+            i,
+            j,
+            &mut |w: &mut Wiring, ev| w.teleport_events.push(ev),
+        );
     }
 
     fn hit_wire_single_hook(
@@ -3478,7 +3490,7 @@ impl Wiring {
         world: &mut World,
         i: i32,
         j: i32,
-        mut hook: Option<TeleportHook<'_>>,
+        hook: &mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool)),
     ) {
         let Some(tile) = world.tile(i, j) else {
             return;

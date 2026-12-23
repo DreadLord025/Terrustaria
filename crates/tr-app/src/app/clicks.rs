@@ -3798,6 +3798,17 @@ impl App {
     /// order) only when FitsFilter (tab + search + station filter) passes at
     /// creation; lapsed recipes stay in the shown list as unavailable.
     pub(crate) fn craft_grid_sync(&mut self, raw: &[usize]) {
+        // `NewCraftingUI.GetNumRecipes` (`NewCraftingUI.cs:254-262`): while
+        // the guide-craft menu is open with an air `guideItem` the count is 0
+        // for display, so `UpdateContents`'s `for (i < numRecipes)` loop
+        // (`:600-617`) appends/stamps nothing even though `availableRecipe`
+        // holds the normal list (c5048).
+        let shown_rows = craft::num_recipes_to_display(
+            raw.len(),
+            self.in_guide_craft_menu,
+            self.guide_item.is_air(),
+        );
+        let raw = &raw[..shown_rows];
         let unseen: Vec<usize> = raw
             .iter()
             .copied()

@@ -190,6 +190,7 @@ pub(crate) fn fighter_core_step(
     // `Transform(199)` (SetDefaults subset, ai reset, bottom-anchored box
     // swap, TargetClosest, integer life share).
     if npc.kind == NpcKind::Lihzahrd
+        && npc.buffs.net_mode != 1
         && (npc.hp as f64) <= (npc.max_hp as f64) * 0.55
     {
         npc.transform_to_kind(world, player, NpcKind::LihzahrdCrawler);

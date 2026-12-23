@@ -894,7 +894,7 @@ mod tests {
         let mut dust = tr_core::particles::DustPool::new();
         let mut rng = UnifiedRandom::new(7);
         crate::projectile_death_dust::drain(
-            &[snap], &mut dust, &mut rng, &on_ctx, &w, [255, 0, 0],
+            &[snap], &mut dust, &mut rng, &on_ctx, &w, [255, 0, 0], None,
         );
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 5);
@@ -911,7 +911,7 @@ mod tests {
         let mut dust_off = tr_core::particles::DustPool::new();
         let mut rng_off = UnifiedRandom::new(7);
         crate::projectile_death_dust::drain(
-            &[snap_off], &mut dust_off, &mut rng_off, &on_ctx, &w, [255, 0, 0],
+            &[snap_off], &mut dust_off, &mut rng_off, &on_ctx, &w, [255, 0, 0], None,
         );
         assert_eq!(dust_off.slots().iter().filter(|d| d.active).count(), 0);
         let mut want5 = UnifiedRandom::new(7);

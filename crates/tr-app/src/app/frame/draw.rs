@@ -5015,43 +5015,117 @@ impl App {
                         deferred_back_gore = Some(crate::render::gore::back_gore_latch());
                         crate::render::gore::set_draw_back_gore(prev_back_gore);
                     }
-                    // `Main.DrawDust`'s 268 entries: the flying sand, the same
-                    // world-effect range as the rain (`Main.DrawRain`'s draw call
-                    // site — world content, under the map batches and the UI).
+                    // `Main.DrawDust` (`Main.cs:39877-40095`; `DoDraw` `:63998`):
+                    // ONE loop over the dust slots in index order (`:39885`
+                    // `i < Main.maxDustToDraw`), each slot dispatched on
+                    // `dust.type` inside the same loop. c1656/c1657: the port
+                    // ran five family passes (sand, splashes, minecart sparks,
+                    // snow, generic) that reordered cross-family dust; the
+                    // per-slot drawers now share this C# slot walk.
                     draw_phase("dust");
-                    crate::sand::draw(
-                        dust,
-                        renderer,
-                        lookups,
-                        light,
-                        style.brightness,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        self.gfx_quality.max_dust_to_draw,
-                    );
-                    // The type-213 wheel sparks — `Main.DrawDust`'s generic
-                    // 213-draw (self-lit gray, `Dust.cs:2498-2501`), the same
-                    // world-content range as the rain/sand dust.
-                    // g67 (transplanted): the rain collision splashes —
-                    // `Main.DrawDust`'s generic path over the `dustWater()`
-                    // family slots (`Rain.cs:122`'s spawns), same
-                    // world-effect range.
-                    crate::rain::draw_splashes(
-                        dust,
-                        renderer,
-                        lookups,
-                        light,
-                        style.brightness,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        self.gfx_quality.max_dust_to_draw,
-                    );
+                    let dust_globals = tr_core::dust_table::DustDrawGlobals {
+                        mouse_text_color: self.mouse_text_color,
+                        day_time: world.day_time,
+                        disco_rgb: self.disco.map(i32::from),
+                    };
+                    let dust_limit = (self.gfx_quality.max_dust_to_draw.max(0) as usize)
+                        .min(tr_core::particles::DUST_SENTINEL);
+                    // The type-76 flake cull reads the integer
+                    // `Main.screenPosition` (`(camera - screen/2).trunc()`,
+                    // `a20-s19-2`); the other families the un-zoomed
+                    // `camera - screen * 0.5`.
+                    let dust_snow_screen_pos = (*camera - screen * 0.5).trunc();
+                    let mut dust_quads: Vec<crate::dust_draw::DustQuad> =
+                        Vec::with_capacity(64);
+                    for di in 0..dust_limit {
+                        if !dust.slot(di).active {
+                            continue;
+                        }
+                        let dtype = dust.slot(di).dust_type;
+                        if dtype == 268 {
+                            // The flying sand (`W4-d50`).
+                            crate::sand::draw_slot(
+                                dust,
+                                di,
+                                renderer,
+                                lookups,
+                                light,
+                                style.brightness,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                            );
+                        } else if crate::rain::is_splash_type(dtype) {
+                            // The `dustWater()` collision splashes (`g67`).
+                            crate::rain::draw_splash_slot(
+                                dust,
+                                di,
+                                renderer,
+                                lookups,
+                                light,
+                                style.brightness,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                            );
+                        } else if matches!(dtype, 213 | 260 | 211 | 107) {
+                            // The cart wheel sparks (self-lit 213|260, the
+                            // light-tinted 211/107).
+                            crate::minecart::draw_slot(
+                                dust,
+                                di,
+                                renderer,
+                                lookups,
+                                light,
+                                style.brightness,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                            );
+                        } else if dtype == 76 {
+                            // The type-76 snowflakes (`W4-d130`).
+                            crate::snow::draw_slot(
+                                dust,
+                                di,
+                                renderer,
+                                lookups,
+                                light,
+                                style.brightness,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                                dust_snow_screen_pos,
+                            );
+                        } else {
+                            // J8-3: `Main.DrawDust`'s generic body
+                            // (`Main.cs:39896-40090`) over every other type.
+                            dust_quads.clear();
+                            crate::dust_draw::plan_slot(
+                                dust,
+                                di,
+                                lookups,
+                                light,
+                                style.brightness,
+                                draw_cam,
+                                world_zoom,
+                                screen,
+                                &dust_globals,
+                                self.rngs.global(),
+                                &mut dust_quads,
+                            );
+                            for q in &dust_quads {
+                                renderer.push_fx_sprite_rot(
+                                    q.pos, q.size, q.uv, q.color, q.rotation,
+                                );
+                            }
+                        }
+                    }
                     // `WaterfallManager.TrySparkling`'s type-43 sparkles —
                     // `Main.DrawDust`'s generic path (`Main.cs:39877-40095`)
                     // at the DrawDust position after `DrawGore`, culled and
-                    // bounded by `maxDustToDraw` like the sibling passes.
+                    // bounded by `maxDustToDraw` like the sibling passes. The
+                    // port's sparkle lane is a separate `Vec` (documented
+                    // deviation: it cannot ride the dust-slot loop).
                     rain.draw_sparkles(
                         renderer,
                         lookups,
@@ -5060,56 +5134,6 @@ impl App {
                         draw_cam,
                         world_zoom,
                         screen,
-                        self.gfx_quality.max_dust_to_draw,
-                    );
-                    // The cart wheel sparks (213/260/211/107) — `Main.DrawDust`'s
-                    // self-lit 213|260 gray + the light-tinted 211/107 generic
-                    // path, the same world-content range as the rain/sand dust.
-                    crate::minecart::draw_with_brightness(
-                        dust,
-                        renderer,
-                        lookups,
-                        light,
-                        style.brightness,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                    );
-                    // The type-76 snowflakes — `Main.DrawDust`'s generic path
-                    // (`Main.cs:38968-39018`), the same world-content range
-                    // (W4-d130).
-                    crate::snow::draw_capped(
-                        dust,
-                        renderer,
-                        lookups,
-                        light,
-                        style.brightness,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        (*camera - screen * 0.5).trunc(),
-                        self.gfx_quality.max_dust_to_draw,
-                    );
-                    // J8-3: `Main.DrawDust`'s generic pass (`Main.cs:38828-
-                    // 39027`) over every dust type the four specialised
-                    // passes above do not own (they exclude their own types
-                    // via `dust_draw::handled_elsewhere`).
-                    let dust_globals = tr_core::dust_table::DustDrawGlobals {
-                        mouse_text_color: self.mouse_text_color,
-                        day_time: world.day_time,
-                        disco_rgb: self.disco.map(i32::from),
-                    };
-                    crate::dust_draw::draw(
-                        dust,
-                        renderer,
-                        lookups,
-                        light,
-                        style.brightness,
-                        draw_cam,
-                        world_zoom,
-                        screen,
-                        &dust_globals,
-                        self.rngs.global(),
                         self.gfx_quality.max_dust_to_draw,
                     );
                     // c1443/c1449: `Main.DrawWaters()` (`Main.cs:64005`) — the
@@ -10296,6 +10320,33 @@ mod w4_f23_closeout_craft_list_tests {
         assert!(
             guided.iter().any(|&r| craft::RECIPES[r].create.0 == 2243),
             "a non-air guide item replaces the available list"
+        );
+    }
+
+    /// Audit-4 c5048: `GetNumRecipes` (`NewCraftingUI.cs:254-262`) answers 0
+    /// rows to `UpdateContents` while the guide-craft menu is open with an
+    /// air `guideItem`, so the grid sync appends nothing even though the raw
+    /// `availableRecipe` list holds the normal rows.
+    #[test]
+    fn audit4_c5048_guide_menu_with_air_item_shows_zero_rows() {
+        let mut app = flow_app(None, vec![], vec![]);
+        app.player = Some(crate::player::Player::spawn(&app.world));
+        app.inventory_open = true;
+        app.inventory[0] = crate::item::ItemSlot { kind: 9, name: "Wood", count: 30, prefix: 0 };
+        let raw = app.craft_raw_list();
+        assert!(!raw.is_empty(), "the normal list is non-empty");
+        app.in_guide_craft_menu = true;
+        app.guide_item = crate::item::EMPTY_SLOT;
+        app.craft_grid_sync(&raw);
+        assert!(
+            app.craft_grid_shown.is_empty() && app.craft_grid_entries.is_empty(),
+            "an air guide item in the guide menu displays 0 rows"
+        );
+        app.in_guide_craft_menu = false;
+        app.craft_grid_sync(&raw);
+        assert!(
+            !app.craft_grid_shown.is_empty(),
+            "the normal menu shows the recipe rows"
         );
     }
 }

@@ -1585,6 +1585,11 @@ pub struct Player {
     /// `Player.shoeColor` (`Player.cs:2550`, `new Color(160, 105, 60)`):
     /// the shoes tint (`colorShoes`, `PlayerDrawLayers.cs:934/944`).
     pub shoe_color: [u8; 3],
+    /// `Player.lastCreatureHit = -1` (`Player.cs:2576`): the banner id of the
+    /// last creature hit — written by `Damage_PVE_Inner`'s owned-hit arm
+    /// (`Projectile.cs:13307-13313`) and read by the info display
+    /// (`Main.cs:48339-48347`, the kill count of the last creature hit).
+    pub last_creature_hit: i32,
     /// `Player.chatOverhead` (`Player.cs:784`) — the overhead chat text
     /// (`Main.DrawPlayerChatBubbles`, `Main.cs:63248-63263`).
     pub chat_overhead: OverheadMessage,
@@ -2359,11 +2364,6 @@ pub struct Player {
     /// (`:6037-6043`) clears the count on death/dismount/moved-tile.
     pub failed_no_space_count: i32,
     pub failed_no_space_location: (i32, i32),
-    /// The per-slot Weak count — `meleeDamage -= 0.051f` and
-    /// `moveSpeed -= 0.1f` per slot (`Player.cs:11873-11878`); the
-    /// `statDefense -= 4` half has no player-defense consumer yet
-    /// (M3-EQUIP-3) and rides `weak_stacks` until it lands.
-    pub weak_stacks: i32,
     /// Top-left of the 20x42 hitbox, world pixels.
     pub x: f32,
     pub y: f32,
@@ -3586,6 +3586,11 @@ pub struct Player {
     /// `Player.accHoneyedBarb` (`Player.cs:1228`): the Sweet Barb 6184 grant
     /// (`:14703-14707`).
     pub acc_honeyed_barb: bool,
+    /// `Player.phantasmTime` (`Player.cs:1964`): the Phantasm's arrow-volley
+    /// window — the 714 AI sets it to 2 each tick (`Projectile.cs:68230`, not
+    /// ported yet, so it stays 0), `ResetEffects` decrements it (`:18891-18894`)
+    /// and the on-hit Phantasm arm reads `> 0` (`Projectile.cs:13862-13870`).
+    pub phantasm_time: i32,
     pub strong_bees: bool,
     /// `Player.panic` (`Player.cs:1154`): the Panic Necklace family's hurt
     /// reaction flag — an accepted hit grants buff 63 (Panic!, `Hurt`
@@ -6463,6 +6468,8 @@ impl Player {
             shirt_color: [175, 165, 140],
             pants_color: [255, 230, 175],
             shoe_color: [160, 105, 60],
+            // `Player.cs:2576` — `lastCreatureHit = -1`.
+            last_creature_hit: -1,
             difficulty: 0,
             ghost: false,
             ghost_frame: 0,
@@ -6572,7 +6579,6 @@ impl Player {
             frozen: false,
             webbed: false,
             blind: false,
-            weak_stacks: 0,
             melee_crit: 4,
             ranged_crit: 4,
             magic_crit: 4,
@@ -6938,6 +6944,7 @@ impl Player {
             honey_comb: false,
             acc_poison_barb: false,
             acc_honeyed_barb: false,
+            phantasm_time: 0,
             strong_bees: false,
             panic: false,
             beetle_defense: false,
@@ -14250,18 +14257,18 @@ impl Player {
                 // `:15712-16070` — the box item is rewritten to the recorded
                 // id (`music_box_item` mirrors the num7 remap + the explicit
                 // chain) and `ApplyMusicBox` (`:16072`) registers it.
-                if let Some(box) = crate::audio::music_box_item(self.cur_music) {
-                    let box = box as u16;
+                if let Some(box_id) = crate::audio::music_box_item(self.cur_music) {
+                    let box_id = box_id as u16;
                     let fresh = ItemSlot {
-                        kind: box,
-                        name: crate::registry::name(box),
+                        kind: box_id,
+                        name: crate::registry::name(box_id),
                         count: 1,
                         prefix: 0,
                     };
                     self.armor_items[item_slot] = fresh;
-                    self.equipped[item_slot] = box;
+                    self.equipped[item_slot] = box_id;
                     self.pending_music_box_armor = Some((item_slot, fresh));
-                    self.apply_music_box_kind(box);
+                    self.apply_music_box_kind(box_id);
                 }
             } else {
                 self.apply_music_box_kind(kind);
@@ -16966,7 +16973,6 @@ impl Player {
         self.confused = false;
         self.silence = false;
         self.dazed = false;
-        self.weak_stacks = 0;
         // `Player.cs:18478`: `aggro = 0` — ResetEffects zeroes it every tick;
         // the stealth machines (`:25779`/`:25820`/`:25847`) and the accessory
         // rows subtract from it per tick (W4-f3: the stealth writers landed).
@@ -17351,6 +17357,10 @@ impl Player {
         if self.brain_of_confusion_dodge_animation_counter > 0 {
             self.brain_of_confusion_dodge_animation_counter -= 1;
         }
+        // `:18891-18894` — `if (phantasmTime > 0) phantasmTime--;`.
+        if self.phantasm_time > 0 {
+            self.phantasm_time -= 1;
+        }
         // W4-f20 F7 — the Harpy-charm family's ResetEffects clears
         // (`Player.cs:18572-18573` accHarpyCharm/accSeraphNecklace,
         // `:18710` hasPhoenixQuiver). The COOLDOWN persists (the C# does
@@ -17720,7 +17730,6 @@ impl Player {
                 // −0.051 (W4-f12 sweep gap 5 — the speed half was missing),
                 // statDefense −4, moveSpeed −0.1, per Weak slot.
                 33 => {
-                    self.weak_stacks += 1; // `BuffID.Weak`
                     self.melee_damage -= 0.051; // `:11988`
                     self.melee_speed_bonus -= 0.051; // `:11989`
                     self.stat_defense -= 4; // `:11990`
@@ -35641,7 +35650,6 @@ mod tests {
         p.update(&w, PlayerInput::default());
         assert!((p.melee_speed_bonus + 0.051).abs() < 1e-6, "`:11989`");
         assert!((p.melee_damage - (1.0 - 0.051)).abs() < 1e-6, "`:11988`");
-        assert_eq!(p.weak_stacks, 1);
     }
 
     /// W4-f12 sweep gap 10 — Ichor (69) completes its flag half

@@ -1621,25 +1621,25 @@ pub const ARMOR_SHIELD_COUNT: i32 = 13;
 /// `ImmunityCooldownID` (`ID/ImmunityCooldownID.cs:48-62`) — the seven
 /// per-source hurt-cooldown ids verbatim. `Player.hurtCooldowns` is a
 /// `Count`-sized array (`Player.cs:3144`); `General = -1` rides the
-/// `immune`/`immuneTime` pair instead (`Hurt` `:38208`).
+/// `immune`/`immuneTime` pair instead (`Hurt` `:38754-38758`).
 ///
 /// W4-d115 wiring round usage census (C# → port, M4-HAZARD-1 closed —
 /// `Player.hurt_cooldowns` is the ported per-source array):
 /// * `General` −1 — `Hurt`'s default counter; the contact lane
-///   (`:31332`), the hostile-shot lane (`Projectile.cs:14779`) and the
-///   PVP sends (`:10260`/`:44144`, `Projectile.cs:14687`). Port: the
+///   (`:31626-31717`), the hostile-shot lane (`Projectile.cs:14781-14799`) and the
+///   PVP sends (`:10332`/`:44529`, `Projectile.cs:14685`). Port: the
 ///   `immune`/`immune_time` pair (+ the `hurt_cd` seconds mirror the
 ///   collapsed-lane witnesses keep) — `hurt`/`hurt_with_source` default.
-/// * `TileContactDamage` 0 — spike/block hurt (`:28981`) and the
-///   cactus hurt (`:45723`). Port: `touch_damage.rs` + the Don't Starve
+/// * `TileContactDamage` 0 — spike/block hurt (`:29223`) and the
+///   cactus hurt (`:46197`). Port: `touch_damage.rs` + the Don't Starve
 ///   cactus chop (`world_sim/editing.rs`) pass the id; slot 0 gates and
 ///   re-arms (not a Retaliate member).
 /// * `BossNoCheese` 1 — the no-cheese contact kinds 396/397/398/400/401
-///   (Moon Lord) + 636 (Empress, `:31335-31348`) and the hostile shots
+///   (Moon Lord) + 636 (Empress, `:31627-31642`) and the hostile shots
 ///   452/454/455/462 + 871-874/919/923/924 (`Projectile.cs:14782-14796`).
 ///   Port: `npc.rs`'s contact + `projectile.rs`'s `damage_player` pick
 ///   the id per kind; the hits land THROUGH the General i-frames
-///   (`:38208`'s per-counter flag). The Empress (636) kind + its
+///   (`:38560`'s per-counter flag). The Empress (636) kind + its
 ///   `ai[0] 0/10` skip arrive with d125 — the `hurt_cooldown` entry is
 ///   the split-contract API it passes `IMMUNITY_BOSS_NO_CHEESE` through.
 /// * `LegacyUnused2` 2 — the DD2-ogre slam lane, not dead: on the frame rows
@@ -1648,17 +1648,17 @@ pub const ARMOR_SHIELD_COUNT: i32 = 13;
 ///   (`Player.cs:31651`) and reads `hurtCooldowns[2]` (`:31687-31689`), so the
 ///   slam lands through the General lane's i-frames via slot 2. Port:
 ///   `npc_ai_other.rs` passes this constant at the same four rows.
-/// * `WrongBugNet` 3 — the lava-bait bug-net burn (`:44723`). Port:
+/// * `WrongBugNet` 3 — the lava-bait bug-net burn (`:45186`). Port:
 ///   `bug_net.rs`'s `LavaHurt` arm passes the id (not a Retaliate member).
-/// * `Lava` 4 — the lava hurt (`:27708`, gated `:27679`). Port: the
-///   `update_survival` lava lane passes the id; the `:27679` gate covers
+/// * `Lava` 4 — the lava hurt (`:27902`, gated `:27873`). Port: the
+///   `update_survival` lava lane passes the id; the `:27873` gate covers
 ///   the budget drain AND the hit (not a Retaliate member).
-/// * `PaladinsShield` 5 — the team-share redirect (`:38361`,
+/// * `PaladinsShield` 5 — the team-share redirect (`:38716`,
 ///   `dodgeable: false`). Port: the redirect itself is MP-only and
 ///   unported, but the lane's SEMANTICS are table-side: the sole
 ///   `ImmuneTimerOnlyLimitsEffects` member — a cooldown-active hit skips
-///   `Hurt`'s `:38210` early-return (damage still lands `:38383`), only
-///   the re-arm (`:38391`'s `== 0`) and the retaliate (`:38401`'s
+///   `Hurt`'s `:38562` early-return (damage still lands `:38739`), only
+///   the re-arm (`:38759`'s `== 0`) and the retaliate (`:38769`'s
 ///   `& flag`) are limited. `hurt_inner` implements the exemption for
 ///   any caller passing the id.
 pub const IMMUNITY_COOLDOWN_ID: &[(i32, &str)] = &[
@@ -1680,7 +1680,7 @@ pub const IMMUNITY_COOLDOWN_COUNT: i32 = 6;
 /// `IMMUNITY_COOLDOWN_ID` table above is the `(id, name)` census; these
 /// are the values the sim passes to `hurt_cooldown` / `Hurt`'s
 /// `cooldownCounter`. `General` (−1) rides the `immune`/`immuneTime`
-/// pair, NOT the array (`Hurt` `:38208`); the other six index
+/// pair, NOT the array (`Hurt` `:38560`); the other six index
 /// `Player.hurt_cooldowns` directly.
 pub const IMMUNITY_GENERAL: i32 = -1;
 pub const IMMUNITY_TILE_CONTACT_DAMAGE: i32 = 0;
@@ -1691,7 +1691,7 @@ pub const IMMUNITY_LAVA: i32 = 4;
 pub const IMMUNITY_PALADINS_SHIELD: i32 = 5;
 
 /// `ImmunityCooldownID.Sets.Retaliate` (`:29`) — {General, BossNoCheese,
-/// PaladinsShield}. Consumed at `Hurt`'s retaliate gate (`:38401`); the
+/// PaladinsShield}. Consumed at `Hurt`'s retaliate gate (`:38769`); the
 /// port reads the membership from the counter directly in `hurt_inner`
 /// (M4-HAZARD-1 — the S1-C-7 wave B `retaliate_lane` bool is retired,
 /// the counter carries both the gate and the membership).
@@ -1703,7 +1703,7 @@ pub fn immunity_retaliate(id: i32) -> bool {
 }
 
 /// `ImmunityCooldownID.Sets.Counter` (`:31`) - {General, BossNoCheese}.
-/// Consumed at the Solar Flare consume gate (`:38305`): only these two
+/// Consumed at the Solar Flare consume gate (`:38658`): only these two
 /// counters spend a shield charge / take the ×0.8 cut / queue the 150-blast
 /// (F2-1; lava 4, tile-contact 0 and bug-net 3 are NOT members).
 pub fn immunity_counter(id: i32) -> bool {
@@ -1741,17 +1741,17 @@ pub fn projectile_can_hit_past_shimmer(id: i32) -> bool {
 
 /// `ImmunityCooldownID.Sets.TeamDamageShare` (`:33`) — {General,
 /// BossNoCheese}. Consumed at the Paladin's Shield team-share gate
-/// (`:38338`, `defendedByPaladin && num2 >= 4 && Damage < 9999` —
+/// (`:38693`, `defendedByPaladin && num2 >= 4 && Damage < 9999` —
 /// MP-only, unported).
 pub fn immunity_team_damage_share(id: i32) -> bool {
     matches!(id, IMMUNITY_GENERAL | IMMUNITY_BOSS_NO_CHEESE)
 }
 
 /// `ImmunityCooldownID.Sets.ImmuneTimerOnlyLimitsEffects` (`:35`) —
-/// {PaladinsShield}. Consumed at `Hurt`'s early-return (`:38210`): a
+/// {PaladinsShield}. Consumed at `Hurt`'s early-return (`:38562`): a
 /// cooldown-active PaladinsShield hit still runs the WHOLE body — the
-/// damage lands (`:38383`) — while only the cooldown re-arm (`:38391`'s
-/// `== 0` gate) and the retaliate (`:38401`'s `& flag`) are limited. The
+/// damage lands (`:38739`) — while only the cooldown re-arm (`:38759`'s
+/// `== 0` gate) and the retaliate (`:38769`'s `& flag`) are limited. The
 /// C# `BoolSet` indexer shifts by +1 (`:11-20`) so General's −1 maps to
 /// slot 0 — the port's membership fns need no array.
 pub fn immunity_timer_only_limits_effects(id: i32) -> bool {
@@ -3096,7 +3096,7 @@ mod tests {
         assert_eq!(item_neck_slot(554), 2);
         assert_eq!(item_neck_slot(3224), 8, "the Worm Scarf");
         assert_eq!(item_neck_slot(6180), 14, "the Seraph Necklace");
-        // Non-neck items default −1 (Item.cs:226).
+        // Non-neck items default −1 (Item.cs:224: neckSlot).
         assert_eq!(item_neck_slot(963), -1, "the Black Belt has no neckSlot");
         assert_eq!(item_neck_slot(0), -1);
         // Every row's item exists in the registry and is an accessory.

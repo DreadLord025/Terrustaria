@@ -1543,6 +1543,36 @@ pub(crate) fn should_draw_surface_background(
     (!remix || game_menu) && !map_fullscreen
 }
 
+/// The star-game hit branch's state (`Main.cs:64874-64886`): `Main.mouseX/Y`
+/// under `PlayerInput.SetZoom_Background()` (`Main.cs:63736`) — the logical
+/// `sceneArea` frame `vector2` lives in — `Main.starGame` (the port's
+/// `SeedFlags::ZENITH`), `Main.starsHit`, and the handles the two `PlaySound`s
+/// need (`Main.rand` stream + audio). `None` on the capture path (the capture
+/// never owns the live RNG/audio and never plays the star game).
+pub(crate) struct StarHitCtx<'a> {
+    pub mouse: [f32; 2],
+    pub star_game: bool,
+    pub stars_hit: &'a mut i32,
+    pub audio: &'a mut crate::audio::Audio,
+    pub rng: &'a mut tr_core::unified_random::UnifiedRandom,
+}
+
+/// One falling star's star-game hit (`Main.cs:64874-64886`): the 70 px
+/// `Vector2.Distance(mouse, starPos) < 70f` gate on the logical `sceneArea`
+/// frame, then the reflect (`star_hit_reflect`). Returns the reflected
+/// `fallSpeed` when the star is hit.
+fn star_game_hit(
+    star_pos: [f32; 2],
+    mouse: [f32; 2],
+    fall_speed_y: f32,
+    star_game: bool,
+) -> Option<[f32; 2]> {
+    let dx = mouse[0] - star_pos[0];
+    let dy = mouse[1] - star_pos[1];
+    let within_70 = (dx * dx + dy * dy).sqrt() < 70.0;
+    crate::main_sounds_batch3::star_hit_reflect(star_pos, mouse, fall_speed_y, within_70, star_game)
+}
+
 /// `Main.DrawStarsInBackground` (`Main.cs:64745-64773`) + `DrawStar`
 /// (`:64775-64889`) — the shared star field for the live sky pass
 /// (`draw_sky`, natural pass only) and `Main.DrawCapture`'s
@@ -1577,6 +1607,7 @@ pub(crate) fn draw_stars_in_background(
     scene_logical: Vec2,
     bg_top_y: f32,
     artificial: bool,
+    mut hit: Option<StarHitCtx<'_>>,
 ) {
     if map_fullscreen {
         return;
@@ -1697,6 +1728,21 @@ pub(crate) fn draw_stars_in_background(
                     ghost.map(|c| c as f32 / 255.0),
                     s.rotation,
                 );
+            }
+            // `Main.cs:64874-64886`: the star-game hit — `fallSpeed.Y > 0`
+            // and the pointer within 70 px of the LOGICAL `vector2` reflect
+            // the fall speed, bump `starsHit`, then play the 38/37 pair on
+            // `Main.rand` (two PlaySound calls, RNG order pinned by
+            // `star_hit_sound_pair`).
+            if let Some(h) = hit.as_mut() {
+                if let Some(v) =
+                    star_game_hit([lx, ly], h.mouse, s.fall_speed_y, h.star_game)
+                {
+                    *h.stars_hit += 1; // `:64876`
+                    s.fall_speed_x = v[0]; // `:64877-64883`
+                    s.fall_speed_y = v[1];
+                    let _ = h.audio.play_star_hit_pair(h.rng); // `:64884-64885`
+                }
             }
         }
         // `Main.cs:64888`: `tex.Size() * scale * twinkle`, rotated about

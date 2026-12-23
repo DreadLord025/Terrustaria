@@ -40,9 +40,12 @@
 //! (`dust_in_cull_rect`, the C# else-kill `:40087-40090`) BEFORE that pass
 //! draws them, so an off-screen spark is deactivated without the extra
 //! off-screen draw; this pass still applies the same else-kill to them for its
-//! own direct callers. The relative z-order between the split passes
-//! (`draw.rs` runs sand/rain/minecart/snow before this pass) remains the one
-//! deviation from the C# single slot-ordered loop (`docs/ANALYSIS.md` J8-3).
+//! own direct callers. c1656/c1657: the live pass (`draw.rs`) now walks the
+//! dust slots ONCE in index order (`Main.DrawDust` `Main.cs:39885-40090`) and
+//! dispatches each slot to the specialised per-slot drawers (`sand::draw_slot`,
+//! `rain::draw_splash_slot`, `minecart::draw_slot`, `snow::draw_slot`) or
+//! [`plan_slot`] here, so the cross-family z-order is the C# slot order (the
+//! `plan`/`draw` wrappers below stay for direct callers).
 //! The `customData` colour test in the 226/272 arm (`:40007-40011`) is
 //! emulated from the spawn colour: `Dust` carries no `customData` field, but
 //! the only C# spawner that sets it (`SpawnLightningExplosionDust`) sets it to
@@ -333,13 +336,13 @@ pub(crate) fn plan_slot(
         // `:39913-40034` — the trail arms, before the main sprite.
         if (130..=134).contains(&t) {
             let tint = trail_tint(&d, light, brightness, globals, rng);
-            push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
+            push_trail(out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 278 {
             let tint = trail_tint(&d, light, brightness, globals, rng);
-            push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
+            push_trail(out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if (219..=223).contains(&t) && d.fade_in == 0.0 {
             let tint = trail_tint(&d, light, brightness, globals, rng);
-            push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
+            push_trail(out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 264 && d.fade_in == 0.0 {
             // `:39979-39989`: the tint is dimmed by 0.3 and the overlay pass
             // re-derives from that dimmed colour.
@@ -396,7 +399,7 @@ pub(crate) fn plan_slot(
             if t == 226 && d.color != Color::default() {
                 tint = tr_core::dust_table::get_color(&d, tint);
             }
-            push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
+            push_trail(out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         } else if t == 331 && d.fade_in == 0.0 {
             // `:40015-40034`: `color3 = GetColor(GetAlpha(White))`.
             let white = Color::WHITE;
@@ -404,7 +407,7 @@ pub(crate) fn plan_slot(
                 &d,
                 tr_core::dust_table::get_alpha_with_globals(&d, white, globals, rng),
             );
-            push_trail(&mut out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
+            push_trail(out, &to_screen, &d, uv, tint, 0.3, 4.0, zoom);
         }
 
         // `:40035-40040` — the light, the white overrides, `GetAlpha`.
