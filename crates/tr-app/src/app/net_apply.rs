@@ -2226,7 +2226,7 @@ pub(crate) fn host_player_zone(app: &mut App, server: &net::Server, id: u32, z: 
             let screen_players: Vec<crate::spawner::ScreenPlayer> = {
                 let dual = app
                     .world
-                    .seeds
+                    .micro_seeds
                     .contains(tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS);
                 let mut v = Vec::with_capacity(1 + app.remote_players.len());
                 if let Some(lp) = app.player.as_ref() {
@@ -2588,11 +2588,8 @@ fn replace_tile_apply(
     // the two candidate cells BEFORE the kills clear/overwrite them — the
     // post-kill tile no longer carries the pre-kill frames the drop tables and
     // the dust loop read (`KillTile_GetItemDrops`' `tileCache`, `:63964`).
-    let pre_kill_extra = |ex: i32, ey: i32| -> Option<tr_core::Tile> {
-        app.world.tile(ex, ey).filter(|t| t.active()).copied()
-    };
-    let extra_up = pre_kill_extra(ax, ay - 1);
-    let extra_down = pre_kill_extra(ax, ay + 1);
+    let extra_up = app.world.tile(ax, ay - 1).filter(|t| t.active()).copied();
+    let extra_down = app.world.tile(ax, ay + 1).filter(|t| t.active()).copied();
     let hit_of = |t: &tr_core::Tile, ex: i32, ey: i32| crate::world_sim::editing::HitCell {
         x: ex,
         y: ey,
@@ -2671,10 +2668,10 @@ fn replace_tile_apply(
             // piles, pots and the object records (a18-021). The client
             // discards the drops (the loot arrives as `21`).
             if host {
-                let ctx = crate::world_sim::editing::drop_ctx(app);
                 if !kill.survived && !kill.suppress_cell_drop {
                     crate::world_sim::editing::kill_tile_drop_bait(app, &hit, true);
                 }
+                let ctx = crate::world_sim::editing::drop_ctx(app);
                 {
                     let rng = app.rngs.global();
                     crate::world_sim::items::spawn_prefixed_object_drops(

@@ -620,6 +620,8 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
     // DangerThatPreventsOtherDangers`). Read before the destructured field
     // borrows below (`any_danger` takes `&App`).
     let any_danger = crate::world_sim::npcs::any_danger(app);
+    let mut pending_travel_latch_remap: Option<(Option<u32>, Option<u32>, Option<u32>)> = None;
+    let mut pending_homeless_latch_remap: Option<(Option<u32>, Option<u32>, Option<u32>)> = None;
     {
         let App {
             world,
@@ -1058,14 +1060,19 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 if !world.day_time || post > 48600.0 {
                     let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
                     let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-                    let minion_uid = app.minion_target_uid();
+                    let minion_uid = app
+                        .player
+                        .as_ref()
+                        .filter(|p| p.minion_attack_target_npc >= 0)
+                        .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
+                        .map(|n| n.uid);
                     unspawn_travel_npc_with_players(
                         &mut app.npcs,
                         app.player.as_ref(),
                         &app.remote_players,
                         &mut app.chat,
                     );
-                    app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
+                    pending_travel_latch_remap = Some((talk_uid, shop_uid, minion_uid));
                 }
             } else if !world.is_fast_forwarding()
                 && world.day_time
@@ -1115,13 +1122,18 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
         if not_client && (!app.world.day_time || post > 48600.0) {
             let talk_uid = app.talk_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
             let shop_uid = app.shop_npc.and_then(|i| app.npcs.get(i)).map(|n| n.uid);
-            let minion_uid = app.minion_target_uid();
+            let minion_uid = app
+                .player
+                .as_ref()
+                .filter(|p| p.minion_attack_target_npc >= 0)
+                .and_then(|p| app.npcs.get(p.minion_attack_target_npc as usize))
+                .map(|n| n.uid);
             crate::town_spawn::unspawn_homeless_npc(
                 &mut app.npcs,
                 app.player.as_ref(),
                 &mut app.chat,
             );
-            app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
+            pending_homeless_latch_remap = Some((talk_uid, shop_uid, minion_uid));
         } else if not_client
             && app.world.day_time
             && post < 27000.0
@@ -1192,6 +1204,12 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 }
             }
         }
+    }
+    if let Some((talk_uid, shop_uid, minion_uid)) = pending_travel_latch_remap {
+        app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
+    }
+    if let Some((talk_uid, shop_uid, minion_uid)) = pending_homeless_latch_remap {
+        app.remap_npc_latches(talk_uid, shop_uid, minion_uid);
     }
     // The homeless-arrival NO_HOBO rows (`WorldGen.cs:5460`/`:5780`), after
     // the mutable pass releases the field borrows.

@@ -341,9 +341,10 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         app.summon_shot = false;
     }
     // The boomerangs' return seek reads the owner's center (`AI_003`'s
-    // `Main.player[owner]` inputs); the whips anchor their curve on the same
-    // center (the `GetArmPosition` stand-in) and aim the Moon Lord arms
-    // along `swing_aim` (`AI_165_Whip`'s mouse aim, `:47709`).
+    // `Main.player[owner]` inputs); the whips' `GetArmPosition()` anchor and
+    // held-item reads come from the live player at the dispatch
+    // (`AI_165_Whip`, `:48527`/`:49155-49164`), and the Moon Lord arms aim
+    // along `swing_aim` (`:47709`).
     let owner = app.player.as_ref().map(|p| {
         let (x, y) = p.center();
         (x, y)
@@ -931,8 +932,8 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             remote_players: app
                 .remote_players
                 .iter()
-                .filter(|(&id, _)| id != app.local_id && id < 255)
-                .map(|(&id, peer)| {
+                .filter(|(id, _)| **id != app.local_id && **id < 255)
+                .map(|(id, peer)| {
                     let (x, y, w, h) = peer.hitbox();
                     let held_slot = (peer.selected as u8).min(58);
                     let held = peer
@@ -948,7 +949,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                     let cx = x as f32 + w as f32 * 0.5;
                     let cy = y as f32 + h as f32 * 0.5;
                     (
-                        id as u8,
+                        **id as u8,
                         crate::projectile_ai_golf::GolfClubPlayer {
                             active: true,
                             center: Vec2::new(cx, cy),
@@ -1861,7 +1862,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             // S1-E-21h d75 part 2 + d77 — the Shatter plays: case 13 draws
             // NOTHING (`LegacySoundPlayer.cs:783-792`), attenuation gate
             // first. The queue's sixth term carries the call-site
-            // volumeScale: the Crystal Shard's lead (`Projectile.cs:25943`,
+            // volumeScale: the Crystal Shard's lead (`Projectile.cs:26219`,
             // `PlaySound(13, x, y, 0, 0.35f)`) queues 0.35; the Kill-tail
             // water bottles (`:77018`/`:77033`/`:77048`) and the molotov
             // (`:73923`) queue the stock 1.0 (d77's wall-break int arm

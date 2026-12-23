@@ -3197,10 +3197,6 @@ pub(crate) fn update_worms(app: &mut App) {
     // `NPC.cs:51680`: `Main.netMode != 1 && Main.expertMode` — the expert
     // Eater of Worlds Vile Spit block runs only off-client in expert mode.
     let eow_expert = !app.is_client() && app.expert_mode();
-    // `AI_006_Worms` runs inside each NPC's `Update` — the `UpdateNPCs`
-    // swap's stream (`Main.cs:18047-18049`).
-    let rng = app.rngs.stream(RngKey::UpdateNpcs);
-    let world = &app.world;
     // The head machine's player snapshot: the surface gate reads
     // `player.position.Y`/`dead` (`NPC.cs:51137-51148`), the corruption
     // escape the target's `ZoneCorrupt`/`ZoneCrimson` (`:52614-52635`).
@@ -3225,7 +3221,12 @@ pub(crate) fn update_worms(app: &mut App) {
     // convention, the destroyer precedent).
     let dust_ctx = crate::npc::permissive_dust_ctx(&app.world);
     let minion_uid = app.minion_target_uid();
-    update_worms_ctx(world, ctx, &mut app.npcs, rng, &mut app.next_worm_id, Some(&mut app.dust), &dust_ctx, eow_expert);
+    // `AI_006_Worms` runs inside each NPC's `Update` — the `UpdateNPCs`
+    // swap's stream (`Main.cs:18047-18049`). The stream is re-borrowed per
+    // stage (`stream` is a stable lookup) so the `&mut app` remap call below
+    // is not overlapped by the `app.rngs` borrow.
+    let world = &app.world;
+    update_worms_ctx(world, ctx, &mut app.npcs, app.rngs.stream(RngKey::UpdateNpcs), &mut app.next_worm_id, Some(&mut app.dust), &dust_ctx, eow_expert);
     app.remap_minion_target(minion_uid);
     // W4-g59 DOC-SWEEP — the EoW spawn fade (`AI_006_Worms`'s tail,
     // `NPC.cs:52862-52882`) ALREADY ran per link inside `update_worms_ctx`
@@ -3235,6 +3236,7 @@ pub(crate) fn update_worms(app: &mut App) {
     // S1-E-21g — the worm pass's queued plays (the leech entry burst,
     // the dig roars): the same drain as the per-NPC loop, after the
     // pass's draws on the same UpdateNPCs stream.
+    let rng = app.rngs.stream(RngKey::UpdateNpcs);
     for n in app.npcs.iter_mut() {
         for req in std::mem::take(&mut n.wants_sound) {
             play_npc_sound_request(&mut app.audio, n, req, rng);
@@ -3688,12 +3690,13 @@ fn death_hit_effect_dispatch(
             // `:82101` — TargetClosest() after the defaults swap.
             if let Some(p) = app.player.as_ref() {
                 let cand = crate::npc_target::session_candidate_for(p, slime.kind);
+                let ai_style = slime.kind.ai_style() as i32;
                 crate::npc_target::target_closest(
                     &mut slime,
                     &app.world,
                     &[cand],
                     true,
-                    slime.kind.ai_style() as i32,
+                    ai_style,
                     0,
                 );
             }
@@ -13644,8 +13647,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             }
                             n.alt_texture = new_alt;
                             if old_alt != new_alt {
-                                let mut no_sound =
-                                    |_: i32, _: i32, _: f32, _: f32, _: &mut _| {};
+                                let mut no_sound = |_, _, _, _, _| {};
                                 let mut alt_env = crate::npc_spawn_visuals::SpawnVisualsEnv {
                                     world,
                                     dust: &mut *dust,

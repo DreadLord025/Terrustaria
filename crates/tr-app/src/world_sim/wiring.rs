@@ -448,7 +448,11 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // C# `Wiring.Teleport` sequence (`Wiring.cs:3218-3257`): per pad, the
     // player(s) hit first, then the NPC pool in index order.
     let mut teleport_replays: Vec<TeleportReplay> = Vec::new();
-    app.wiring_step.tick(dt.min(0.25), |_| {
+    let mut wiring_step = std::mem::replace(
+        &mut app.wiring_step,
+        super::step::FixedStepper::new(1.0 / 60.0, 8),
+    );
+    wiring_step.tick(dt.min(0.25), |_| {
         // The §8.1 stamp: the timer re-trips inside `update` can shift
         // trapdoors/gates — the entity gate reads the live boxes.
         // The parts form: the whole-`app` helper would capture `*app`
@@ -872,6 +876,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         tile_square_echoes.extend(app.wiring.take_tile_square_echoes());
         hit_switch_echoes.extend(app.wiring.take_hit_switch_echoes());
     });
+    app.wiring_step = wiring_step;
     // c29515 — the burnt-out logic gates' smoke poofs (`Wiring.cs:824-826`):
     // `Utils.PoofOfSmoke` at `(lampX, i) * 16 - (10, 10)` on the
     // `UpdateWorldGen` stream (the wiring tick's swap) plus the host `106`
@@ -1231,7 +1236,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // `KillTile_DropItems` (`WorldGen.cs:52094-52100`) resolve through
     // `cell_drops` on the same `UpdateWorldGen` stream.
     crate::world_sim::editing::spawn_cell_kills(
-        &mut app,
+        app,
         &actuation_cell_kills,
         Some(crate::app::RngKey::UpdateWorldGen),
     );

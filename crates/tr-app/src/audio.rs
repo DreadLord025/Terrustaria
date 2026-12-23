@@ -1383,7 +1383,8 @@ pub(crate) const MOUNT_CUSTOM_CUES: &[&str] = &["pal_chillet", "pal_chillet_joy"
 /// (`pal_digtoise` `:1094`, `pal_summon`, the foxsparks/cattiva joys) ride
 /// their machines' follow-ups — the 204's idle cues are the documented
 /// sound-body skip, the 1093/1094/1112/1113/1118 AI machines are unported.
-pub(crate) const PROJ_CUSTOM_CUES: &[&str] = &["pal_digtoise_joy", "glommer_bounce_0"];
+pub(crate) const PROJ_CUSTOM_CUES: &[&str] =
+    &["pal_digtoise_joy", "glommer_bounce_0", "dd2_explosive_trap_explode_0"];
 
 /// W4-d85 FINAL — the `Sounds/Custom/` trackables the UI layer plays:
 /// `SoundID.DD2_ExplosiveTrapExplode` (`SoundID.cs:856`'s

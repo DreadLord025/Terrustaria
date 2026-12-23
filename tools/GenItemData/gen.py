@@ -388,7 +388,7 @@ def price_value(kind, args, src, line):
 
 
 def parse_named_prices(item_lines):
-    """`private readonly int NAME = sellPrice(...);` (Item.cs:71-79) → values."""
+    """`private readonly int NAME = sellPrice(...);` (Item.cs:68-80) → values."""
     prices = {}
     pat = re.compile(r"private readonly int (\w+) = (?:Item\.)?(sell|buy)Price\(([\d,\s]*)\);")
     for i, line in enumerate(item_lines[:200]):

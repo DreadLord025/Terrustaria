@@ -262,6 +262,9 @@ pub(crate) struct CaptureWorld<'a> {
     /// `Main.mapFullscreen` (`settings.map_enabled && map.open`): the live
     /// term in `Main.ShouldDrawSurfaceBackground` (`Main.cs:61313-61316`).
     pub map_fullscreen: bool,
+    /// The live `FilterDriver` — the active `Filters.Scene` chain (the
+    /// `Filters.Scene["Noir"].Opacity` gate in the capture tile pass).
+    pub filter_driver: Option<&'a crate::app::filters::FilterDriver>,
 }
 
 /// The GPU capture renderer — `Main.DrawCapture` through the family. Owns
@@ -398,7 +401,7 @@ impl CaptureRenderer for GpuCaptureRenderer<'_> {
         // `:64891-64899`) seeds `Main.tileColor`, which `TileLightScanner`
         // reads as the surface light — the CAPTURE biome's sky, not the live
         // frame's parked `cw.params.sky`.
-        let sky_back = capture_sky_back(&self.cw, settings, area.height);
+        let sky_back = capture_sky_back(&mut self.cw, settings, area.height);
         let mut light_params = *self.cw.params;
         light_params.sky = sky_back.tile_sky;
         self.cw.light.compute_into(self.cw.world, x0, y0, x1, y1, &light_params);
@@ -2054,7 +2057,7 @@ struct CaptureSkyBack {
 }
 
 fn capture_sky_back(
-    cw: &CaptureWorld<'_>,
+    cw: &mut CaptureWorld<'_>,
     settings: &CaptureSettings,
     chunk_height: i32,
 ) -> CaptureSkyBack {

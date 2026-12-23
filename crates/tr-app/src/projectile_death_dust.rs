@@ -674,33 +674,6 @@ pub(crate) fn drain(
     }
 }
 
-/// Emit the `Kill()` body's dust loops of an inline kind at their C# position
-/// (before the gore rows / the 617 sweep): 664/666/668/706 (DD2 explosion),
-/// 681 (goblin bomb), 617 (Nebula Arcanum), 452 (phantasmal eye), 856
-/// (Stellar Tune), 955/12 (falling star), 9/503 (Starfury / Star Wrath), 240
-/// (Dutchman shell). The arms below own the exact draws; callers skip the
-/// deferred death-dust queue for these kinds so the loops draw once.
-pub(crate) fn inline_kill_dust(
-    p: &Projectile,
-    apprentice_t3: bool,
-    dust: &mut DustPool,
-    rng: &mut UnifiedRandom,
-    ctx: &SpawnCtx,
-    world: &World,
-    disco: [u8; 3],
-) -> bool {
-    if !matches!(
-        p.kind,
-        664 | 666 | 668 | 706 | 681 | 617 | 452 | 856 | 955 | 12 | 9 | 503 | 240
-    ) {
-        return false;
-    }
-    let mut s = DeathSnapshot::of(p, p.old_velocity);
-    s.apprentice_t3 = apprentice_t3;
-    death_bursts(&s, dust, rng, ctx, world, disco, None);
-    true
-}
-
 /// `Projectile.SpawnWebs()` (`Projectile.cs:71677-71716`), called by
 /// `Kill_Inner`'s For-the-Worthy WebSpit arm (`:71844-71849`, kind 472)
 /// BEFORE its 472 dust burst (`:74815`). Scans the 6-tile box around

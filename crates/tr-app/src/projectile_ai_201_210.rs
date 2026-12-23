@@ -1988,7 +1988,7 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
 /// `num3 >= 0.9` stay).
 /// `withParticles` (`:39473`) gates only the dust loop — the alpha fade still
 /// runs before the early return (c1903/a07-042).
-fn do_pal_appear_effect(
+pub(crate) fn do_pal_appear_effect(
     p: &mut Projectile,
     _master: &crate::player::Player,
     with_particles: bool,

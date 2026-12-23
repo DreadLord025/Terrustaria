@@ -1263,7 +1263,7 @@ pub(crate) fn update_player_frames(app: &mut App) {
     // here, against the moved player, before `update_frames`.
     if let Some(p) = app.player.as_mut() {
         if p.grappling_active {
-            let (reg, count) = app.projectiles.hook_reg();
+            let (reg, count) = app.projectiles.hook_reg(app.local_id as u8);
             if count > 0 {
                 let mut dx = 0.0f32;
                 let mut dy = 0.0f32;
@@ -2573,7 +2573,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         // the attached slots in slot order, handed to `GrappleMovement`.
         // The tuple's third element is the hook's rotated direction — only the
         // Squirrel Hook's steering reads it (`GetGrapplingForces :22803`).
-        let (reg, count) = app.projectiles.hook_reg();
+        let (reg, count) = app.projectiles.hook_reg(app.local_id as u8);
         let grapple_for_tick: Vec<(u16, Vec2, f32)> = reg[..count]
             .iter()
             .map(|&i| {
@@ -2711,7 +2711,7 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
             let mut dx = 0.0f32;
             let mut dy = 0.0f32;
             if p.grappling_active {
-                let (reg, count) = app.projectiles.hook_reg();
+                let (reg, count) = app.projectiles.hook_reg(app.local_id as u8);
                 if count > 0 {
                     for &idx in reg[..count].iter() {
                         let pr = &app.projectiles.slots()[idx as usize];

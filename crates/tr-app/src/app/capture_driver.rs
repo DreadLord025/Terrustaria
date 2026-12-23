@@ -585,6 +585,7 @@ impl App {
             orb_ctx: &capture_spawn_ctx,
             game_paused: self.game_paused,
             latest_filter_strength: self.filter_driver.latest_filter_strength,
+            filter_driver: Some(filter_driver),
             tile_draw_rand: &mut self.tile_draw_rand,
             // `Main.netMode` / `Main.myPlayer` — the 209 glow portal colour
             // (`PortalHelper.cs:383-391`).

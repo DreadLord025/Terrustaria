@@ -6706,23 +6706,23 @@ mod tests {
         app.ingame_options.controls.listening =
             Some(("HotbarMinus", crate::input_profiles::InputMode::Keyboard));
         assert!(app.ingame_options.controls.bind_key("F6"));
-        assert!(front_movement_key(&app, KeyCode::KeyF6), "rebound HotbarMinus");
+        assert!(front_movement_key(&app, KeyCode::F6), "rebound HotbarMinus");
         app.ingame_options.controls.listening =
             Some(("MenuUp", crate::input_profiles::InputMode::Keyboard));
         assert!(app.ingame_options.controls.bind_key("F7"));
-        assert!(front_movement_key(&app, KeyCode::KeyF7), "rebound MenuUp");
+        assert!(front_movement_key(&app, KeyCode::F7), "rebound MenuUp");
         app.ingame_options.controls.listening =
             Some(("MenuLeft", crate::input_profiles::InputMode::Keyboard));
         assert!(app.ingame_options.controls.bind_key("F8"));
-        assert!(front_movement_key(&app, KeyCode::KeyF8), "rebound MenuLeft");
+        assert!(front_movement_key(&app, KeyCode::F8), "rebound MenuLeft");
         app.ingame_options.controls.listening =
             Some(("MenuDown", crate::input_profiles::InputMode::Keyboard));
         assert!(app.ingame_options.controls.bind_key("F10"));
-        assert!(front_movement_key(&app, KeyCode::KeyF10), "rebound MenuDown");
+        assert!(front_movement_key(&app, KeyCode::F10), "rebound MenuDown");
         app.ingame_options.controls.listening =
             Some(("MenuRight", crate::input_profiles::InputMode::Keyboard));
         assert!(app.ingame_options.controls.bind_key("F12"));
-        assert!(front_movement_key(&app, KeyCode::KeyF12), "rebound MenuRight");
+        assert!(front_movement_key(&app, KeyCode::F12), "rebound MenuRight");
         // The live `W/S/A/D` binds and arrows stay movement keys; an
         // unrelated key is not one.
         assert!(front_movement_key(&app, KeyCode::KeyW));

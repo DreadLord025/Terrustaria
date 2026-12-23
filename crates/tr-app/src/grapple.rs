@@ -1392,7 +1392,7 @@ mod hook_multi_tests {
         for _ in 0..20 {
             tick(&mut pool, &mut w, center);
         }
-        let (reg, n) = pool.hook_reg();
+        let (reg, n) = pool.hook_reg(0);
         assert_eq!(n, 3, "three registered (the default cap is 3)");
         let slots = pool.slots();
         for &i in reg.iter().take(n) {
@@ -1402,7 +1402,7 @@ mod hook_multi_tests {
         let dead = reg[2];
         pool.kill(dead as usize);
         tick(&mut pool, &mut w, center);
-        let (reg, n) = pool.hook_reg();
+        let (reg, n) = pool.hook_reg(0);
         assert!(!reg[..n].contains(&dead), "the dead slot is gone");
         assert_eq!(n, 2, "the count follows the live set");
     }

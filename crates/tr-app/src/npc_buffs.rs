@@ -1519,7 +1519,7 @@ impl NpcBuffs {
         ctx: NpcBuffContext,
         carrier: Option<NpcDotLife<'_>>,
     ) -> NpcBuffFlags {
-        let flags = self.set_flags_tick(&ctx);
+        let flags = self.set_flags_tick(&ctx, true);
         self.clear_expired_buffs();
         if !dont_take_damage {
             self.apply_dots(&flags, hp, max_hp, stacks, bane, &ctx, carrier);
@@ -1562,7 +1562,15 @@ impl NpcBuffs {
     /// under vampirism (`npc_ai_slime.rs:626-632`). The `dripping` tail
     /// (`TryRemovingWaterPerishableEffects(false)`, `:93407-93410`,
     /// `:94560-94584`) strips 24/323 and 120 after the slot loop.
-    fn set_flags_tick(&mut self, ctx: &NpcBuffContext) -> NpcBuffFlags {
+    /// `UpdateNPC_BuffSetFlags(lowerBuffTime: false)` (`NPC.cs:93227-93411`),
+    /// the mid-hit refresh `ProjectileID.Sets.ImmediatelyUpdatesNPCBuffFlags`
+    /// (636 only, `Projectile.cs:13570-13573`) runs after `StatusNPC`: rebuild
+    /// the flags from the live buff table without decaying timers.
+    pub fn update_buff_flags_no_lower(&mut self, ctx: &NpcBuffContext) -> NpcBuffFlags {
+        self.set_flags_tick(ctx, false)
+    }
+
+    fn set_flags_tick(&mut self, ctx: &NpcBuffContext, lower_buff_time: bool) -> NpcBuffFlags {
         let mut flags = NpcBuffFlags::default();
         for i in 0..NPC_MAX_BUFFS {
             let t = self.buff_type[i];
@@ -1572,7 +1580,9 @@ impl NpcBuffs {
             if t == 398 {
                 flags.accelerate_poisons = true; // NPC.cs:93235-93238
             }
-            self.buff_time[i] -= 1; // NPC.cs:93239-93242
+            if lower_buff_time {
+                self.buff_time[i] -= 1; // NPC.cs:93239-93242
+            }
             match t {
                 20 => flags.poisoned = true,
                 25 => flags.tipsy = true,

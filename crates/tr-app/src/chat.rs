@@ -539,7 +539,7 @@ fn parse_item_slot_with<'p, 'h>(
                     // (`prefix::roll_prefix` is that loop); `Prefix(0)` / a
                     // rejection does not overwrite an earlier `p` option.
                     let resolved = match rng.as_deref_mut() {
-                        Some(r) => crate::prefix::roll_prefix(id, i32::from(want), &mut **r),
+                        Some(r) => crate::prefix::roll_prefix(id, i32::from(want), r),
                         None => crate::prefix::explicit_prefix_without_reroll(id, want),
                     };
                     if resolved != 0 {

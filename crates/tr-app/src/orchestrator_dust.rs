@@ -794,6 +794,35 @@ pub(crate) fn format_c(
     }
 }
 
+/// `ParticleOrchestrator.Spawn_StellarTune` (`ParticleOrchestrator.cs:3675-3701`)
+/// — `ParticleOrchestraType.StellarTune` (byte 2), the 856 death burst
+/// (`Projectile.cs:72850-72853`). `num = NextFloat() * 2π`, then five
+/// iterations `num3 = 0, 0.2, …, 0.8` (float step `1f / 5f`): each draws
+/// `NextFloatDirection` (the angle), `NextVector2Circular(12, 12)` (the two
+/// NextFloat draws), the `NextFloat` tint pick, `Next(2)` (a 0 re-rolls the
+/// tint with another `NextFloat`) and the scale `NextFloat`. The
+/// PrettySparkle particle requests are the documented renderer skip
+/// (research/15); the draws ride the caller's stream in statement order.
+fn stellar_tune(s: &OrchestraSettings, rng: &mut UnifiedRandom) {
+    let num = rng.next_float() * (std::f32::consts::PI * 2.0); // `:3677`
+    let vector = Vec2::new(0.7, 0.7); // `:3679`
+    let num2 = 5.0f32; // `:3678`
+    let mut num3 = 0.0f32;
+    while num3 < 1.0 {
+        let _num4 = std::f32::consts::PI * 2.0 * num3
+            + num
+            + rng.next_float_direction() * 0.25; // `:3682`
+        let _vector3 = next_vector2_circular(rng, 12.0, 12.0) * vector; // `:3685`
+        let _tint_t = rng.next_float(); // `:3686` Lerp(Gold, HotPink, NextFloat)
+        if rng.next_max(2) == 0 {
+            let _tint_t2 = rng.next_float(); // `:3689` Lerp(Violet, HotPink, NextFloat)
+        }
+        let _scale = vector * (rng.next_float() * 0.8 + 0.2); // `:3697`
+        let _ = s;
+        num3 += 1.0 / num2;
+    }
+}
+
 /// The FlameWaders / WoFGoatMountFlames shared shape
 /// (`:3885-3921` / `:3923-3959`): three iterations i = -1..1, each draws
 /// `NextFromList([326,327,328])` (one Next(3)), a scale float, then a
@@ -881,6 +910,10 @@ pub(crate) fn next_vector2_from_rectangle(
 pub(crate) mod orchestra_kind {
     pub const KEYBRAND: u8 = 0;
     pub const FLAME_WADERS: u8 = 1;
+    /// `ParticleOrchestraType.StellarTune` (`ParticleOrchestraType.cs:7`,
+    /// byte 2): the 856 death burst (`Projectile.cs:72850-72853`,
+    /// `Spawn_StellarTune` `ParticleOrchestrator.cs:3675-3701`).
+    pub const STELLAR_TUNE: u8 = 2;
     pub const WOF_GOAT_MOUNT_FLAMES: u8 = 3;
     pub const RAINBOW_ROD_HIT: u8 = 5;
     pub const STARDUST_PUNCH: u8 = 7;
@@ -921,7 +954,7 @@ pub(crate) mod orchestra_kind {
     /// `router_kind_sets_partition_the_enum` pins e4 + d54 + this list
     /// against the 82-value `ParticleOrchestraType`.
     pub const UNPORTED: &[u8] = &[
-        2, 4, 6, 11, 16, 17, 18, 19, 22, 23, 24, 33, 34, 40, 43, 45, 46, 51, 52, 54, 62, 64, 66, 67, 71,
+        4, 6, 11, 16, 17, 18, 19, 22, 23, 24, 33, 34, 40, 43, 45, 46, 51, 52, 54, 62, 64, 66, 67, 71,
     ];
 }
 
@@ -1037,6 +1070,8 @@ pub(crate) fn spawn_orchestra(
         BLUE_LIGHTNING_SMALL_LONG => blue_lightning_small_long(s, rng, dust, ctx, world),
         CLASSY_CANE => classy_cane(s, rng, dust, gore, ctx, world),
         FORMAT_C => format_c(s, rng, dust, ctx, world),
+        // `Spawn_StellarTune` (`:3675-3701`): draw-only sparkle burst.
+        STELLAR_TUNE => stellar_tune(s, rng),
         // `Spawn_Chlorophyte` (`:3798-3814`): RNG-free particle-only body.
         SPORE_CLOUD => spore_cloud(),
         // `Spawn_HarpyCharm` (`:472-591`) for the three item ids: sound is
@@ -1582,7 +1617,7 @@ mod tests {
 
     /// c12829 — the three router sets partition the 82-value
     /// `ParticleOrchestraType` (`ParticleOrchestraType.cs:5-86`): e4's
-    /// match arms (26 bytes), d54's 31 kind bytes, and `UNPORTED` (the
+    /// match arms (27 bytes), d54's 31 kind bytes, and `UNPORTED` (the
     /// still-unported `Spawn_*` bodies `spawn_orchestra` logs once).
     /// Disjoint, and every enum value sits in exactly one set.
     #[test]
@@ -1602,6 +1637,7 @@ mod tests {
             orchestra_kind::HARPY_CHARM, orchestra_kind::PHOENIX_QUIVER,
             orchestra_kind::SERAPH_NECKLACE, orchestra_kind::SLAP_HAND,
             orchestra_kind::FLY_MEAL, orchestra_kind::WAFFLE_IRON,
+            orchestra_kind::STELLAR_TUNE,
         ];
         let d54 = [
             d54_kind::TOWN_SLIME_TRANSFORM, d54_kind::LOADOUT_CHANGE, d54_kind::DIGESTION,

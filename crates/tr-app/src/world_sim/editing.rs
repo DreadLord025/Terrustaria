@@ -9320,10 +9320,7 @@ fn fire_non_ammo_shot(
         }
         // `Player.cs:50060-50063` — the Proximity Mine Launcher 760's
         // post-spawn `DestroyOldestProximityMinesOverMinesCap(20)`.
-        if held.kind == 760 {
-            let local_id = app.local_id as u8;
-            destroy_oldest_proximity_mines_over_cap(app, local_id, 20);
-        }
+        let destroy_oldest_mines = held.kind == 760;
         // `Player.cs:50072-50076` — the `ShootsOnUseRelease` tail
         // (`ItemID.cs:60`): `SetItemTime(itemAnimation); itemAnimation = 0;`.
         // The release shot ends the swing and latches the remaining animation
@@ -9404,6 +9401,13 @@ fn fire_non_ammo_shot(
         if ammo75 && loot_rng.next_range(0, 4) == 0 {
             consume = false;
         }
+    }
+    // `Player.cs:50060-50063` — the Proximity Mine Launcher 760's
+    // post-spawn `DestroyOldestProximityMinesOverMinesCap(20)` (deferred
+    // past the `loot_rng` borrow, which the 760 spawn block still held).
+    if destroy_oldest_mines {
+        let local_id = app.local_id as u8;
+        destroy_oldest_proximity_mines_over_cap(app, local_id, 20);
     }
     // `IsACoin` / `ItemID.Sets.ForceConsumption` / `CanConsumeConsumableItem`
     // are unmodelled — the port's consumable rows take the default arm.

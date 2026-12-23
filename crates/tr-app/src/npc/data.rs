@@ -5226,14 +5226,14 @@ impl NpcKind {
     }
 
     /// `NPC.noGravity` as `StrikeNPC_Inner`'s knockback reads it
-    /// (`NPC.cs:81453`/`:81465`) — the Y-pop's 0.5-vs-0.75 selector and the
+    /// (`NPC.cs:82445`/`:82457`) — the Y-pop's 0.5-vs-0.75 selector and the
     /// weak-hit branch's coefficient. The value is the LIVE flag at strike
     /// time: the `SetDefaults` row plus the AI-head writes. The port models
     /// the AI-head sources that reach a knockback-relevant kind:
-    /// `AI_002_FloatingEye` sets it for every eye (`NPC.cs:52280`), the
+    /// `AI_002_FloatingEye` sets it for every eye (`NPC.cs:52891`), the
     /// aiStyle-14 bat block for the bat family + Voodoo Demon
-    /// (`NPC.cs:22851`), and the aiStyle-49 head for the Angry Nimbus
-    /// (`NPC.cs:31589`). The Pumpkin/Frost tables carry their own rows.
+    /// (`NPC.cs:22982`), and the aiStyle-49 head for the Angry Nimbus
+    /// (`NPC.cs:31860`). The Pumpkin/Frost tables carry their own rows.
     /// The CONDITIONAL AI writes (the aiStyle-107 DD2 charge state
     /// `:63016`/`:63797`/`:63956`, the Goblin Summoner's ghost `:56497` —
     /// which also zeroes kb) are live state the static table does not model
@@ -5260,7 +5260,7 @@ impl NpcKind {
                 || matches!(self, NpcKind::Everscream | NpcKind::SantaNK1);
         }
         match self {
-            // AI_002_FloatingEye's head write (`NPC.cs:52280`) — every eye.
+            // AI_002_FloatingEye's head write (`NPC.cs:52891`) — every eye.
             NpcKind::DemonEye
             | NpcKind::WanderingEye
             | NpcKind::CataractEye
@@ -5276,16 +5276,16 @@ impl NpcKind {
             | NpcKind::DemonEyeOwl
             | NpcKind::DemonEyeSpaceship
             // W4-d36 E4 batch 3 — the pigron trio rides the SAME AI_002
-            // head write (`NPC.cs:52280` — no SetDefaults row, the AI
+            // head write (`NPC.cs:52891` — no SetDefaults row, the AI
             // sets it every tick), kb 0.5 (`:11138`/`:11151`/`:11289`).
             | NpcKind::PigronCorruption
             | NpcKind::PigronHallow
             | NpcKind::PigronCrimson => true,
-            // The aiStyle-14 bat block (`NPC.cs:22851`) — the bat family and
+            // The aiStyle-14 bat block (`NPC.cs:22982`) — the bat family and
             // the Voodoo Demon (66, `NPC.cs:9629`).
             NpcKind::CaveBat | NpcKind::JungleBat | NpcKind::Hellbat | NpcKind::VoodooDemon => true,
             // The aiStyle-14 flyer family (W4-d23): the same AI-head
-            // `noGravity = true` (`NPC.cs:22851`) reaches all thirteen —
+            // `noGravity = true` (`NPC.cs:22982`) reaches all thirteen —
             // their SetDefaults rows write none, the axis arm does (the
             // four-bat row's precedent). The Vampire 159 is aiStyle 3
             // (gravity walker), NOT here.
@@ -5400,8 +5400,8 @@ impl NpcKind {
             | NpcKind::NebulaFloater
             | NpcKind::BrainSuckler => true,
             // The DD2 flyers: the Wyvern T1/T2/T3 (558/559/560,
-            // `:16217`/`:16235`/`:16253`, kb 0.2/0.2/0.05) and the Kobold
-            // Flyer T2/T3 (574/575, `:16491`/`:16509`, kb 0.4/0.25).
+            // `:16257`/`:16275`/`:16293`, kb 0.2/0.2/0.05) and the Kobold
+            // Flyer T2/T3 (574/575, `:16531`/`:16549`, kb 0.4/0.25).
             NpcKind::DD2WyvernT1
             | NpcKind::DD2WyvernT2
             | NpcKind::DD2WyvernT3
@@ -5409,7 +5409,7 @@ impl NpcKind {
             | NpcKind::DD2KoboldFlyerT3 => true,
             // The Angry Nimbus (250) — `SetDefaults` writes no flag, but the
             // aiStyle-49 AI head sets `noGravity = true` every tick
-            // (`NPC.cs:31589`); kb 0.3 (`:12231`).
+            // (`NPC.cs:31860`); kb 0.3 (`:12231`).
             // W4-d38 b2 — the noGravity SetDefaults rows.
             NpcKind::GiantCursedSkull => true,
             // W4-d38 b5 — the noGravity SetDefaults rows.
@@ -5472,7 +5472,7 @@ impl NpcKind {
             // writes `noGravity = true` AND `knockBackResist > 0` (the Y-pop's
             // 0.5 selector reaches them). The squid/blood jelly/fungo fish
             // (aiStyle 18, `NPC.cs:11842`/`:12121`/`:12291`, kb 1f default),
-            // the flying snake (aiStyle-14 head, `:22851`, kb 0.65), the
+            // the flying snake (aiStyle-14 head, `:22982`, kb 0.65), the
             // hornets + parrot (aiStyle 5, `:11991`/`:12250`, kb 0.3-0.7),
             // the wall crawlers (aiStyle 40, `:12065`/`:11046`/`:12093`,
             // kb 0.25/0.5), the blood feeder (aiStyle 16, `:12108`, kb 1f),

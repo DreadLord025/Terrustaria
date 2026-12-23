@@ -156,7 +156,7 @@ pub(crate) fn repoint(app: &mut App, tx: i32, ty: i32, mouse: (f32, f32)) -> Opt
     // aiStyle-7 slot (an in-flight hook is not registered yet). The port's
     // `Projectiles::hook_reg`/`hook_grap_count` mirror that list; the
     // slot's `grapple_center` is its `Center`.
-    let (reg, count) = app.projectiles.hook_reg();
+    let (reg, count) = app.projectiles.hook_reg(app.local_id as u8);
     let grapple_centers: Vec<(f32, f32)> = reg[..count]
         .iter()
         .map(|&i| {
@@ -410,7 +410,7 @@ mod tests {
                 false,
             );
         }
-        let (reg, count) = app.projectiles.hook_reg();
+        let (reg, count) = app.projectiles.hook_reg(app.local_id as u8);
         assert_eq!(count, 1, "the hook latched and registered");
         let slot = &app.projectiles.slots()[reg[0] as usize];
         assert_eq!(
