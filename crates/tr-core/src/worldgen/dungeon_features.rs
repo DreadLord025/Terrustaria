@@ -75,9 +75,9 @@ pub(crate) enum FeatureKind {
 /// veto a `DungeonRoom` contributes (`DungeonData.cs:157-164`) and the
 /// per-dungeon cracked-brick set (`DungeonCrawler.cs:134-183`).
 ///
-/// The live `generate_dungeon_with_setup` call site (`dungeon.rs:3040-3055`)
+/// The live `generate_dungeon_with_setup` call site (`dungeon.rs:3738-3756`)
 /// passes [`place_spikes_scoped`] the `entrance`/`entrance_type` and the
-/// EarlyDual `trap_bounds` (`dungeon.rs:3020-3032`); the room-style veto stays
+/// EarlyDual `trap_bounds` (`dungeon.rs:3695-3707`); the room-style veto stays
 /// hard-coded `false` because the crawler only materialises style-0 rooms.
 /// [`place_spikes`] remains the neutral wrapper ([`SpikeGate::default`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -364,7 +364,7 @@ fn mark_important(world: &mut World, kind: u16) {
 /// Returns the number of runs placed (the C#'s `num5`), for tests.
 ///
 /// This wrapper runs with the neutral gate ([`SpikeGate::default`]); the live
-/// `generate_dungeon_with_setup` call (`dungeon.rs:3040-3055`) uses
+/// `generate_dungeon_with_setup` call (`dungeon.rs:3738-3756`) uses
 /// [`place_spikes_scoped`] with the entrance box/type, the EarlyDual
 /// `trap_bounds` and the per-dungeon cracked-brick set.
 pub fn place_spikes(
@@ -1142,7 +1142,7 @@ fn lights_generate_switch(
 /// wrapper (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720`:
 /// `Style = 0`, empty item arrays) and there are no generated feature bounds.
 /// The live call uses [`place_lights_scoped`] with the real `style_list` and
-/// `trap_bounds` (`dungeon.rs:3172`).
+/// `trap_bounds` (`dungeon.rs:3891-3902`).
 #[allow(clippy::too_many_arguments)]
 pub fn place_lights(
     world: &mut World,

@@ -26,15 +26,16 @@
 //! The shared 48-bit LCG behind `Utils.RandomInt` is also here because the
 //! flame spread is its only tile-render consumer. `Main.TileFrameSeed` is the
 //! seed source: C# initialises it from `Guid.NewGuid().GetHashCode()`
-//! (`Main.cs:66567`) — unobservable randomness — and advances it every fifth
-//! draw (`Main.cs:61716-61721`). The port keeps the same advance schedule and
-//! starts from a fixed 32-bit constant, so flame jitter is deterministic
-//! across runs while staying distribution-identical to the original.
+//! (`Main.cs:425`) and advances it before the first draw (`Main.cs:427` makes
+//! `_drawCycleCounter` start at 0) and every fifth draw after that
+//! (`Main.cs:63404-63408`). The port starts from a fixed 32-bit constant, so
+//! flame jitter is deterministic across runs while staying distribution-
+//! identical to the original.
 
 use crate::drawdata::TileDrawData;
 
 /// `Main.TileFrameSeed`'s port start value. C# uses
-/// `(ulong)Guid.NewGuid().GetHashCode()` (`Main.cs:66567`) — any 32-bit value;
+/// `(ulong)Guid.NewGuid().GetHashCode()` (`Main.cs:425`) — any 32-bit value;
 /// this one is fixed so two runs render identical frames.
 pub const TILE_FRAME_SEED_INIT: u64 = 0x5F37_59DF;
 
@@ -81,12 +82,15 @@ pub fn frame_seed_for(tile_frame_seed: u64, tile_x: i32, tile_y: i32) -> u64 {
     tile_frame_seed ^ (((tile_x as i64) << 32) as u64 | (tile_y as u32) as u64)
 }
 
-/// `Main.DoDraw`'s seed schedule (`Main.cs:61716-61721`) rebuilt as a pure
-/// function of the animation clock: C# advances `Main.TileFrameSeed` once
-/// every fifth rendered frame (`_drawCycleCounter`), which at the game's 60 fps
-/// is 12 advances per second. The port has no deterministic frame counter, so
-/// the pass derives the seed from `Main.animTime`-equivalent seconds instead —
-/// same LCG, same cadence, and the flame jitter stays a pure function of time.
+/// `Main.DoDraw`'s seed schedule (`Main.cs:63404-63408`) rebuilt as a pure
+/// function of the animation clock: C# advances `Main.TileFrameSeed` before
+/// the first draw (`_drawCycleCounter` is zero-initialised, `Main.cs:427`) and
+/// then once every fifth rendered frame, which at the game's 60 fps is 12
+/// advances per second. Deliberate deviation (docs/ANALYSIS.md): the port has
+/// no deterministic frame counter, so it derives the advances from
+/// `Main.animTime`-equivalent seconds at the same 12 Hz cadence — with the
+/// `+ 1` so the first draw is already advanced once, exactly as in C# — and
+/// the flame jitter stays a pure function of time.
 ///
 /// The `steps`-th iterate is evaluated by square-and-multiply on the affine map
 /// `x -> 25214903917 * x + 11 (mod 2^48)` instead of replaying the loop: the
@@ -95,7 +99,7 @@ pub fn frame_seed_for(tile_frame_seed: u64, tile_x: i32, tile_y: i32) -> u64 {
 /// and no longer grows with the session's uptime.
 pub fn tile_frame_seed_at(anim_time: f32) -> u64 {
     const MASK: u128 = 0xFFFF_FFFF_FFFF;
-    let steps = (anim_time.max(0.0) * 12.0) as u64;
+    let steps = 1 + (anim_time.max(0.0) * 12.0) as u64;
     // `acc` is the identity map, `base` is `f^(2^i)`; `acc = base ∘ acc` on a
     // set bit, `base = base ∘ base` each round. `f(x) = 25214903917*x + 11`,
     // so `(m, b)` means `x -> m*x + b` and composes as
@@ -139,12 +143,12 @@ pub struct FlameEnv {
     pub moondial_cooldown: i32,
 }
 
-/// `Main.tileFlame` (`Main.cs:9300-9313`): tiles that draw the animated
+/// `Main.tileFlame` (`Main.cs:9586-9598`): tiles that draw the animated
 /// `Images/Flame_N` overlay in `DrawSingleTile_Flames`.
 const TILE_FLAME: &[u16] = &[4, 33, 34, 35, 42, 49, 93, 98, 100, 173, 174, 372, 646];
 
 /// The tile types with a glow branch in `DrawSingleTile_Flames` outside the
-/// `Main.tileFlame` table (`TileDrawing.cs:2686-2825`, `:3463-3491`). Type 85
+/// `Main.tileFlame` table (`TileDrawing.cs:2707-2847`, `:3488-3514`). Type 85
 /// (the graveyard tombstone flames, `:2747-2773`) is excluded because that
 /// branch is a no-op upstream — `Main.tileFlame[85]` is false, so
 /// `GetTileFlameData` returns `default` with `flameCount == 0` — see
@@ -168,7 +172,7 @@ pub fn has_glow_branch(kind: u16) -> bool {
 }
 
 /// The `int num = 0; switch (type)` selection of the `Images/Flame_N` sheet
-/// (`TileDrawing.cs:1880-1897`, duplicated at `:2830-2869`).
+/// (`TileDrawing.cs:1903-1940`, duplicated at `:2854-2891`).
 #[inline]
 pub fn flame_sheet(kind: u16) -> usize {
     match kind {
@@ -281,9 +285,9 @@ fn wrapped_furniture_flame_color(base: [f32; 4], global_time: f32, min: f32) -> 
     [quantize(base[0]), quantize(base[1]), quantize(base[2]), quantize(base[3])]
 }
 
-/// `GetCloudFurnitureFlameColor` (`:1822-1825`), `GetLibrarianFurnitureFlameColor`
-/// (`:1827-1830`), `GetForbiddenFurnitureFlameColor` (`:1832-1835`),
-/// `GetBoulderFurnitureFlameColor` (`:1836-1839`): white with a different
+/// `GetCloudFurnitureFlameColor` (`:1844-1847`), `GetLibrarianFurnitureFlameColor`
+/// (`:1849-1852`), `GetForbiddenFurnitureFlameColor` (`:1854-1857`),
+/// `GetBoulderFurnitureFlameColor` (`:1859-1862`): white with a different
 /// minimum. `style` 0 = cloud (0.75), 1 = librarian/forbidden/boulder (0.25).
 fn wrapped_white_furniture_flame_color(style: u8, global_time: f32) -> [f32; 4] {
     wrapped_furniture_flame_color(
@@ -344,7 +348,7 @@ pub fn tile_flame_data(
     global_time: f32,
     disco: [u8; 3],
 ) -> TileFlameData {
-    // `TileDrawing.cs:1849-1874`: the three jar types use their own textures and
+    // `TileDrawing.cs:1872-1894`: the three jar types use their own textures and
     // never reach the flame-sheet table.
     match kind {
         270 => {
@@ -385,11 +389,11 @@ pub fn tile_flame_data(
         seed,
         ..Default::default()
     };
-    // `TileDrawing.cs:1903-2704`.
+    // `TileDrawing.cs:1903-2701`.
     match sheet {
-        // `TileDrawing.cs:1925-1934` — sheet 7 (candelabra, type 35).
+        // `TileDrawing.cs:1948-1957` — sheet 7 (candelabra, type 35).
         7 => set(&mut d, 4, col(50, 50, 50, 0), (-10, 11), (-10, 10), 0.0, 0.0),
-        // `TileDrawing.cs:1935-2074` — sheet 1 (chandeliers, types 33/174),
+        // `TileDrawing.cs:1958-2097` — sheet 1 (chandeliers, types 33/174),
         // styled by `Main.tile[x, y].frameY / 22`.
         1 => match frame_y as i32 / 22 {
             5 | 6 | 7 | 10 => set(&mut d, 7, col(50, 50, 50, 0), (-10, 11), (-10, 11), 0.075, 0.075),
@@ -409,7 +413,7 @@ pub fn tile_flame_data(
             47 | 48 | 49 | 51 | 52 | 54 => d.count = 0,
             _ => set(&mut d, 7, col(100, 100, 100, 0), (-10, 11), (-10, 1), 0.15, 0.35),
         },
-        // `TileDrawing.cs:2075-2211` — sheet 2 (types 100/173), styled by
+        // `TileDrawing.cs:2098-2234` — sheet 2 (types 100/173), styled by
         // `Main.tile[x, y].frameY / 36`.
         2 => match frame_y as i32 / 36 {
             3 => set(&mut d, 3, col(50, 50, 50, 0), (-10, 11), (-10, 11), 0.05, 0.15),
@@ -429,7 +433,7 @@ pub fn tile_flame_data(
             48 | 49 | 50 | 52 | 53 | 55 => d.count = 0,
             _ => set(&mut d, 7, col(100, 100, 100, 0), (-10, 11), (-10, 1), 0.15, 0.35),
         },
-        // `TileDrawing.cs:2212-2366` — sheet 3 (chandeliers, type 34), styled by
+        // `TileDrawing.cs:2235-2389` — sheet 3 (chandeliers, type 34), styled by
         // `frameY / 54` plus `37 * (frameX / 108)` from `frameX >= 108`.
         3 => {
             let mut n = frame_y as i32 / 54;
@@ -456,7 +460,7 @@ pub fn tile_flame_data(
                 _ => set(&mut d, 7, col(100, 100, 100, 0), (-10, 11), (-10, 1), 0.15, 0.35),
             }
         }
-        // `TileDrawing.cs:2367-2524` — sheet 4 (type 93), styled by
+        // `TileDrawing.cs:2390-2547` — sheet 4 (type 93), styled by
         // `Main.tile[x, y].frameY / 54`.
         4 => match frame_y as i32 / 54 {
             1 => set(&mut d, 3, col(50, 50, 50, 0), (-10, 11), (-10, 11), 0.15, 0.15),
@@ -478,7 +482,7 @@ pub fn tile_flame_data(
             48 | 49 | 50 | 52 | 53 | 55 => d.count = 0,
             _ => set(&mut d, 7, col(100, 100, 100, 0), (-10, 11), (-10, 1), 0.15, 0.35),
         },
-        // `TileDrawing.cs:2525-2663` — sheet 13 (candles, type 42), styled by the
+        // `TileDrawing.cs:2548-2686` — sheet 13 (candles, type 42), styled by the
         // `tileFrameY / 36` parameter.
         13 => match frame_y as i32 / 36 {
             1 | 3 | 6 | 8 | 19 | 27 | 29 | 30 | 31 | 32 | 36 | 39 | 53 | 57 | 60 | 62 | 66 | 69 => {
@@ -499,7 +503,7 @@ pub fn tile_flame_data(
             54 | 55 | 56 | 58 | 59 | 61 => d.count = 0,
             _ => d.count = 0,
         },
-        // `TileDrawing.cs:2664-2677` — every other sheet index (torches are
+        // `TileDrawing.cs:2687-2700` — every other sheet index (torches are
         // sheet 0), with the disco-torch colour override.
         _ => {
             let color = if frame_y as i32 / 22 == 14 {
@@ -548,7 +552,7 @@ pub fn flame_quads(
     disco: [u8; 3],
 ) -> Vec<FlameQuad> {
     let mut out = Vec::new();
-    // `TileDrawing.cs:2828`.
+    // `TileDrawing.cs:2851`.
     let mut seed = frame_seed_for(tile_frame_seed, tile_x, tile_y);
     let sheet = flame_sheet(kind);
     let fx = frame_x;
@@ -583,7 +587,7 @@ pub fn flame_quads(
         }
     }
 
-    // A single flame with no jitter (`TileDrawing.cs:2960-2961` and peers).
+    // A single flame with no jitter (`TileDrawing.cs:2965-2968` and peers).
     fn single(out: &mut Vec<FlameQuad>, color: [f32; 4], src: (i16, i16)) {
         out.push(FlameQuad {
             dx: 0.0,
@@ -594,7 +598,7 @@ pub fn flame_quads(
         });
     }
 
-    // The `GetTileFlameData`-driven path (`TileDrawing.cs:2946-2959` and peers):
+    // The `GetTileFlameData`-driven path (`TileDrawing.cs:2969-2984` and peers):
     // the seed quirk `if (seed2 == 0L) seed2 = tileFlameData.flameSeed;` is a
     // no-op by construction (both are `TileFrameSeed ^ position`), ported anyway.
     fn from_data(
@@ -638,9 +642,9 @@ pub fn flame_quads(
         }
     }
 
-    // `TileDrawing.cs:2871-3462` (`switch (num9)`).
+    // `TileDrawing.cs:2892-3485` (`switch (num9)`).
     match sheet {
-        // `TileDrawing.cs:2871-2880` — sheet 7: four flames whose offsets are
+        // `TileDrawing.cs:2894-2905` — sheet 7: four flames whose offsets are
         // drawn from the seed but drawn at `+ 0f` (C# computes `num93/num94`
         // and discards them; the RNG consumption is the only effect).
         7 => {
@@ -650,7 +654,7 @@ pub fn flame_quads(
                 single(&mut out, col(50, 50, 50, 0), plain);
             }
         }
-        // `TileDrawing.cs:2881-2988` — sheet 1 (types 33/174).
+        // `TileDrawing.cs:2906-3013` — sheet 1 (types 33/174).
         1 => {
             let n = frame_y as i32 / 22;
             let flag = n >= 44;
@@ -671,7 +675,7 @@ pub fn flame_quads(
                 }
             }
         }
-        // `TileDrawing.cs:2989-3093` — sheet 2 (types 100/173).
+        // `TileDrawing.cs:3014-3118` — sheet 2 (types 100/173).
         2 => {
             let n = frame_y as i32 / 36;
             let flag = n >= 45;
@@ -692,7 +696,7 @@ pub fn flame_quads(
                 }
             }
         }
-        // `TileDrawing.cs:3094-3213` — sheet 3 (type 34).
+        // `TileDrawing.cs:3119-3238` — sheet 3 (type 34).
         3 => {
             let mut n = frame_y as i32 / 54;
             if frame_x >= 108 {
@@ -717,7 +721,7 @@ pub fn flame_quads(
                 }
             }
         }
-        // `TileDrawing.cs:3214-3336` — sheet 4 (type 93). Note the drawing
+        // `TileDrawing.cs:3239-3361` — sheet 4 (type 93). Note the drawing
         // branch styles case 13 with (75,75,75,0) while `GetTileFlameData`
         // uses (50,50,50,0); the C# tables genuinely disagree and both are
         // ported as written.
@@ -731,7 +735,7 @@ pub fn flame_quads(
                 5 => spread(&mut out, &mut seed, 7, (-10, 11), 0.3, (-10, 11), 0.3, col(50, 50, 50, 0), plain),
                 9 => spread(&mut out, &mut seed, 7, (-10, 11), 0.1, (-10, 1), 0.15, col(50, 50, 50, 0), plain),
                 13 => spread(&mut out, &mut seed, 8, (-10, 11), 0.1, (-10, 11), 0.1, col(75, 75, 75, 0), plain),
-                // `TileDrawing.cs:3280-3285`: two jitter axes at 0.01 and the
+                // `TileDrawing.cs:3306-3312`: two jitter axes at 0.01 and the
                 // colour drawn from three more `RandomInt(90, 111)` calls.
                 12 => {
                     let dx = random_int(&mut seed, -10, 11) as f32 * 0.01;
@@ -758,7 +762,7 @@ pub fn flame_quads(
                 }
             }
         }
-        // `TileDrawing.cs:3337-3430` — sheet 13 (type 42, candles). The nested
+        // `TileDrawing.cs:3362-3455` — sheet 13 (type 42, candles). The nested
         // `default` re-lists `case 29` (unreachable — 29 is in the first
         // group); the port keeps only the reachable arms.
         13 => {
@@ -778,7 +782,7 @@ pub fn flame_quads(
                 }
             }
         }
-        // `TileDrawing.cs:3431-3462` — torches (sheet 0) and every other sheet:
+        // `TileDrawing.cs:3456-3485` — torches (sheet 0) and every other sheet:
         // the disco/ultrabright overrides keyed on the torch style.
         _ => {
             let mut color = col(100, 100, 100, 0);
@@ -871,7 +875,7 @@ pub fn glow_quads(
     let add_fr_y = [fx, fy + dd.add_fr_y as i32, w, h];
     let opaque = [1.0, 1.0, 1.0, 1.0];
 
-    // `TileDrawing.cs:2686-2710` — the five per-type glow-mask sheets.
+    // `TileDrawing.cs:2709-2728` — the five per-type glow-mask sheets.
     if kind == 548 && fx / 54 > 6 {
         out.push(GlowQuad { sheet: GlowSheet::GlowMask(297), src: full, dx: dx0, dy: dy0, color: opaque });
     }
@@ -887,7 +891,7 @@ pub fn glow_quads(
     if kind == 594 {
         out.push(GlowQuad { sheet: GlowSheet::GlowMask(296), src: full, dx: dx0, dy: dy0, color: opaque });
     }
-    // `TileDrawing.cs:2706-2723` — the trophy pedestal's `Flames[15]`
+    // `TileDrawing.cs:2729-2746` — the trophy pedestal's `Flames[15]`
     // overlay, colour-switched on `tileFrameX / 54`.
     if kind == 215 && frame_y < 36 {
         let color = match fx / 54 {
@@ -903,7 +907,7 @@ pub fn glow_quads(
         };
         out.push(GlowQuad { sheet: GlowSheet::Flames(15), src: add_fr_y, dx: dx0, dy: dy0, color });
     }
-    // `TileDrawing.cs:2751-2765` — the sundial's seven-jitter glow. The seed
+    // `TileDrawing.cs:2774-2788` — the sundial's seven-jitter glow. The seed
     // mixes the tile's own cell minus the frame offset
     // (`tileX - tileFrameX / 18`), so the whole multi-cell sundial jitters as
     // one flame.
@@ -925,7 +929,7 @@ pub fn glow_quads(
             });
         }
     }
-    // `TileDrawing.cs:2766-2772` — the moondial glow, one source row per moon
+    // `TileDrawing.cs:2789-2795` — the moondial glow, one source row per moon
     // phase, tinted `Color.White * mouseTextColor / 255` (all four channels —
     // the alpha rides along, unlike the other glow tints).
     if kind == 663 && env.moondial_cooldown == 0 {
@@ -938,7 +942,7 @@ pub fn glow_quads(
             color: [m, m, m, m],
         });
     }
-    // `TileDrawing.cs:2773-2804` — the static per-type overlays.
+    // `TileDrawing.cs:2796-2831` — the static per-type overlays.
     if kind == 286 {
         out.push(GlowQuad { sheet: GlowSheet::Named("GlowSnail"), src: full, dx: dx0, dy: dy0, color: col(75, 100, 255, 0) });
     }
@@ -970,11 +974,11 @@ pub fn glow_quads(
         };
         out.push(GlowQuad { sheet: GlowSheet::Named(name), src: full, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
-    // `TileDrawing.cs:2805-2808` — the Christmas-light strand's lit bulbs.
+    // `TileDrawing.cs:2828-2831` — the Christmas-light strand's lit bulbs.
     if kind == 149 && frame_x < 54 {
         out.push(GlowQuad { sheet: GlowSheet::Named("XmasLight"), src: plain, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
-    // `TileDrawing.cs:2809-2825` — the campfire variants on `Flames[9..12]`.
+    // `TileDrawing.cs:2832-2848` — the campfire variants on `Flames[9..12]`.
     if matches!(kind, 300 | 302 | 303 | 306) {
         let sheet = match kind {
             302 => 10,
@@ -984,7 +988,7 @@ pub fn glow_quads(
         };
         out.push(GlowQuad { sheet: GlowSheet::Flames(sheet), src: add_fr_y, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
-    // `TileDrawing.cs:3463-3470` — the timer face and the sun altar.
+    // `TileDrawing.cs:3488-3495` — the timer face and the sun altar.
     if kind == 144 {
         out.push(GlowQuad { sheet: GlowSheet::Named("Timer"), src: plain, dx: dx0, dy: dy0, color: col(200, 200, 200, 0) });
     }
@@ -993,7 +997,7 @@ pub fn glow_quads(
         let m = (env.mouse_text_color / 2) as f32 / 255.0;
         out.push(GlowQuad { sheet: GlowSheet::Named("SunAltar"), src: plain, dx: dx0, dy: dy0, color: [m, m, m, 0.0] });
     }
-    // `TileDrawing.cs:3471-3491` — the teleporter pulse: only the top-left
+    // `TileDrawing.cs:3496-3513` — the teleporter pulse: only the top-left
     // cell of the 3x3 frame draws, on the whole `Glow_334` sheet, 10 px up
     // and centred on `tileX * 16 - tileWidth / 2`.
     if kind == 658 && fx % 36 == 0 && fy % 54 == 0 {
@@ -1073,7 +1077,7 @@ mod tests {
 
     #[test]
     fn flame_sheet_matches_the_type_switch() {
-        // `TileDrawing.cs:1880-1897`.
+        // `TileDrawing.cs:1903-1940`.
         let table = [
             (4u16, 0usize),
             (33, 1),
@@ -1098,7 +1102,7 @@ mod tests {
 
     #[test]
     fn tile_flame_table_lists_the_main_types() {
-        // `Main.cs:9300-9313`.
+        // `Main.cs:9586-9598`.
         for kind in [4, 33, 34, 35, 42, 49, 93, 98, 100, 173, 174, 372, 646] {
             assert!(tile_flame(kind), "type {kind}");
         }
@@ -1109,7 +1113,7 @@ mod tests {
 
     #[test]
     fn torch_flame_uses_the_default_spread() {
-        // `TileDrawing.cs:2664-2677` (num 0 → default): 7 flames,
+        // `TileDrawing.cs:2687-2700` (num 0 → default): 7 flames,
         // Color(100,100,100,0), x in [-10,11]*0.15, y in [-10,1]*0.35.
         let d = tile_flame_data(10, 10, 4, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [255, 0, 0]);
         assert_eq!(d.sheet, 0);
@@ -1122,7 +1126,7 @@ mod tests {
 
     #[test]
     fn torch_disco_style_gets_the_disco_colour() {
-        // `TileDrawing.cs:2666-2669`: `tileFrameY / 22 == 14` (disco torch).
+        // `TileDrawing.cs:2690-2693`: `tileFrameY / 22 == 14` (disco torch).
         let d = tile_flame_data(10, 10, 4, 0, 14 * 22, TILE_FRAME_SEED_INIT, 0.0, [12, 34, 56]);
         assert_eq!(d.color, col(12, 34, 56, 0));
         // Style 22/23 override in the *drawing* branch only; `GetTileFlameData`
@@ -1133,7 +1137,7 @@ mod tests {
 
     #[test]
     fn candelabra_sheet_seven_is_four_steady_flames() {
-        // `TileDrawing.cs:1925-1934`.
+        // `TileDrawing.cs:1948-1957`.
         let d = tile_flame_data(10, 10, 35, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         assert_eq!(d.sheet, 7);
         assert_eq!(d.count, 4);
@@ -1144,7 +1148,7 @@ mod tests {
 
     #[test]
     fn chandelier_styles_map_to_their_table_rows() {
-        // `TileDrawing.cs:1935-2074`, sheet 1 keyed on `frameY / 22`.
+        // `TileDrawing.cs:1958-2097`, sheet 1 keyed on `frameY / 22`.
         let mk = |fy: i16| tile_flame_data(10, 10, 33, 0, fy, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         let d = mk(5 * 22);
         assert_eq!((d.count, d.mx, d.my), (7, 0.075, 0.075));
@@ -1173,7 +1177,7 @@ mod tests {
 
     #[test]
     fn chandelier_sheet_three_adds_the_frame_x_block() {
-        // `TileDrawing.cs:2215-2219`: `num2 += 37 * (frameX / 108)` once
+        // `TileDrawing.cs:2237-2241`: `num2 += 37 * (frameX / 108)` once
         // `frameX >= 108`.
         let d = tile_flame_data(10, 10, 34, 108, 8 * 54, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         // 8 + 37*1 = 45 → falls through to the default row.
@@ -1191,7 +1195,7 @@ mod tests {
 
     #[test]
     fn sheet_four_style_three_spreads_downwards() {
-        // `TileDrawing.cs:2377-2384`: y in [-20, 1], mult 0.35.
+        // `TileDrawing.cs:2414-2423`: y in [-20, 1], mult 0.35.
         let d = tile_flame_data(10, 10, 93, 0, 3 * 54, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         assert_eq!(d.sheet, 4);
         assert_eq!(d.ry, (-20, 1));
@@ -1201,7 +1205,7 @@ mod tests {
 
     #[test]
     fn candle_styles_key_on_frame_y_over_36() {
-        // `TileDrawing.cs:2525-2663`, sheet 13.
+        // `TileDrawing.cs:2548-2686`, sheet 13.
         let mk = |fy: i16| tile_flame_data(10, 10, 42, 0, fy, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         let d = mk(1 * 36);
         assert_eq!((d.count, d.color, d.my), (7, col(100, 100, 100, 0), 0.35));
@@ -1218,7 +1222,7 @@ mod tests {
 
     #[test]
     fn jar_types_use_their_own_table_rows() {
-        // `TileDrawing.cs:1849-1874`.
+        // `TileDrawing.cs:1872-1894`.
         let d = tile_flame_data(10, 10, 270, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         assert_eq!((d.count, d.color), (1, col(200, 200, 200, 0)));
         let d = tile_flame_data(10, 10, 271, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
@@ -1262,7 +1266,7 @@ mod tests {
 
     #[test]
     fn torch_quads_follow_the_lcg_sequence() {
-        // `TileDrawing.cs:3431-3462`: seven quads, colour (100,100,100,0),
+        // `TileDrawing.cs:3456-3485`: seven quads, colour (100,100,100,0),
         // offsets (RandomInt(-10,11)*0.15, RandomInt(-10,1)*0.35). The oracle
         // sequence was precomputed with the exact C# algorithm:
         // (-9,-10) (-3,-8) (0,-6) (2,-2) (-3,-4) (1,-9) (-8,-3).
@@ -1288,7 +1292,7 @@ mod tests {
 
     #[test]
     fn candelabra_quads_discard_their_offsets() {
-        // `TileDrawing.cs:2871-2880`: four flames at (0,0); the two
+        // `TileDrawing.cs:2894-2905`: four flames at (0,0); the two
         // RandomInt calls per flame only advance the seed. Oracle:
         // (-9,-8) (-3,-9) (0,0) (2,-2).
         let q = flame_quads(35, 10, 10, 44, 0, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
@@ -1321,7 +1325,7 @@ mod tests {
 
     #[test]
     fn sheet_four_style_twelve_draws_the_random_colour() {
-        // `TileDrawing.cs:3280-3285`: dx/dy at 0.01 then three RandomInt(90,111).
+        // `TileDrawing.cs:3306-3312`: dx/dy at 0.01 then three RandomInt(90,111).
         // Oracle from seed 0xa5f3759d5: dx=-9, dy=-1, rgb=(97,110,100).
         let q = flame_quads(93, 10, 10, 0, 12 * 54, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         assert_eq!(q.len(), 1);
@@ -1331,7 +1335,7 @@ mod tests {
 
     #[test]
     fn data_driven_paths_forward_to_get_tile_flame_data() {
-        // Sheet 2 style 44 (`TileDrawing.cs:3040-3053`): one fallen-star flame
+        // Sheet 2 style 44 (`TileDrawing.cs:3074-3089`): one fallen-star flame
         // on the `addFr`-shifted source rect; at time 1.0 the colour is
         // (150,150,150,50). The source rect is absolute: (frameX + addFrX,
         // frameY + addFrY) = (22, 44*36 + 6).
@@ -1340,7 +1344,7 @@ mod tests {
         assert_eq!((q[0].dx, q[0].dy), (0.0, 0.0));
         assert_eq!(q[0].color, [150.0 / 255.0, 150.0 / 255.0, 150.0 / 255.0, 50.0 / 255.0]);
         assert_eq!((q[0].src_x, q[0].src_y), (22, 44 * 36 + 6));
-        // Sheet 13 style 51+ uses the flag path (`TileDrawing.cs:3416-3429`).
+        // Sheet 13 style 51+ uses the flag path (`TileDrawing.cs:3434-3452`).
         let q = flame_quads(42, 10, 10, 0, 51 * 36, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         // GetTileFlameData sheet 13, style 51 → 3 (200,200,200,150) flames.
         assert_eq!(q.len(), 3);
@@ -1349,7 +1353,7 @@ mod tests {
 
     #[test]
     fn shadow_candle_overrides_the_default_colour() {
-        // `TileDrawing.cs:3451-3453`: type 646 → Color(100,100,100,150).
+        // `TileDrawing.cs:3474-3477`: type 646 → Color(100,100,100,150).
         let q = flame_quads(646, 10, 10, 0, 0, 0, 0, TILE_FRAME_SEED_INIT, 0.0, [0, 0, 0]);
         assert_eq!(q.len(), 7);
         assert_eq!(q[0].color, col(100, 100, 100, 150));
@@ -1357,33 +1361,33 @@ mod tests {
 
     #[test]
     fn tile_frame_seed_advances_on_the_vanilla_cadence() {
-        // `Main.cs:61716-61721`: one `RandomNextSeed` step every fifth draw —
-        // 12 per second at 60 fps. The port folds the same steps out of the
-        // animation clock, so equal times give equal seeds and the seed always
-        // moves forward with time.
-        assert_eq!(tile_frame_seed_at(0.0), TILE_FRAME_SEED_INIT);
-        assert_eq!(
-            tile_frame_seed_at(1.0 / 12.0),
-            random_next_seed(TILE_FRAME_SEED_INIT)
-        );
+        // `Main.cs:63404-63408`: `_drawCycleCounter` starts at 0 (`Main.cs:427`),
+        // so the very first draw already steps `TileFrameSeed` once and every
+        // fifth draw after that — 12 steps per second at 60 fps. The port
+        // folds the same `1 + elapsed` steps out of the animation clock, so
+        // equal times give equal seeds and the seed always moves forward.
+        let first = random_next_seed(TILE_FRAME_SEED_INIT);
+        assert_eq!(tile_frame_seed_at(0.0), first);
+        assert_eq!(tile_frame_seed_at(1.0 / 12.0), random_next_seed(first));
         let mut expected = TILE_FRAME_SEED_INIT;
-        for _ in 0..24 {
+        for _ in 0..25 {
             expected = random_next_seed(expected);
         }
         assert_eq!(tile_frame_seed_at(2.0), expected);
-        // Sub-steps truncate: below the first 12 Hz boundary the seed stays
-        // at the initial value.
-        assert_eq!(tile_frame_seed_at(0.08), TILE_FRAME_SEED_INIT);
-        // Negative clocks clamp to the initial seed.
-        assert_eq!(tile_frame_seed_at(-5.0), TILE_FRAME_SEED_INIT);
+        // Sub-steps truncate: below the first 12 Hz boundary only the
+        // pre-first-draw step has happened.
+        assert_eq!(tile_frame_seed_at(0.08), first);
+        // Negative clocks clamp to the first-draw seed.
+        assert_eq!(tile_frame_seed_at(-5.0), first);
     }
 
     #[test]
     fn tile_frame_seed_jump_ahead_matches_the_lcg_loop() {
         // The O(log steps) affine jump must reproduce the straight
         // `random_next_seed` chain bit for bit. `anim_time` is nudged just past
-        // the 12 Hz boundary so the `as u64` truncation lands on `n` exactly.
-        let mut expected = TILE_FRAME_SEED_INIT;
+        // the 12 Hz boundary so the `as u64` truncation lands on `n` exactly;
+        // the first draw already carries the pre-first-draw step.
+        let mut expected = random_next_seed(TILE_FRAME_SEED_INIT);
         for n in 0..=200u64 {
             assert_eq!(
                 tile_frame_seed_at(n as f32 / 12.0 + 1.0e-4),
@@ -1410,7 +1414,7 @@ mod tests {
     fn glow_quads_match_the_branch_table() {
         let dd = TileDrawData::default();
         let e = env();
-        // `TileDrawing.cs:2690-2692`: type 613 draws GlowMask[298] on the
+        // `TileDrawing.cs:2713-2716`: type 613 draws GlowMask[298] on the
         // `addFr`-shifted tile frame, white, on the standard anchor.
         let q = glow_quads(613, 10, 10, 36, 54, &dd, &e);
         assert_eq!(q.len(), 1);
@@ -1418,18 +1422,18 @@ mod tests {
         assert_eq!(q[0].src, [36, 54, 16, 16]);
         assert_eq!((q[0].dx, q[0].dy), (0.0, 0.0));
         assert_eq!(q[0].color, [1.0; 4]);
-        // `:2805-2808`: Xmas lights only glow on the first strand cell.
+        // `:2828-2831`: Xmas lights only glow on the first strand cell.
         assert!(glow_quads(149, 10, 10, 54, 0, &dd, &e).is_empty());
         let q = glow_quads(149, 10, 10, 0, 0, &dd, &e);
         assert_eq!(q[0].sheet, GlowSheet::Named("XmasLight"));
         assert_eq!(q[0].color, col(200, 200, 200, 0));
-        // `:2809-2825`: the campfire picks Flames[9..12] per variant.
+        // `:2832-2848`: the campfire picks Flames[9..12] per variant.
         for (kind, sheet) in [(300u16, 9usize), (302, 10), (303, 11), (306, 12)] {
             let q = glow_quads(kind, 10, 10, 0, 0, &dd, &e);
             assert_eq!(q[0].sheet, GlowSheet::Flames(sheet), "kind {kind}");
             assert_eq!(q[0].color, col(200, 200, 200, 0));
         }
-        // `:3463-3470`: the sun altar tints with `mouseTextColor / 2`.
+        // `:3488-3495`: the sun altar tints with `mouseTextColor / 2`.
         let q = glow_quads(237, 10, 10, 0, 0, &dd, &e);
         assert_eq!(q[0].color, col(112, 112, 112, 0));
         // Non-glow tiles stay empty.
@@ -1444,7 +1448,7 @@ mod tests {
     #[test]
     fn dial_glows_follow_their_cooldown_and_phase() {
         let dd = TileDrawData::default();
-        // `TileDrawing.cs:2751-2765`: the sundial draws seven jittered quads on
+        // `TileDrawing.cs:2774-2788`: the sundial draws seven jittered quads on
         // `GlowMask[325]`; the seed mixes `tile - frame / 18`.
         let q = glow_quads(356, 10, 10, 36, 54, &dd, &env());
         assert_eq!(q.len(), 7);
@@ -1463,7 +1467,7 @@ mod tests {
         let mut e = env();
         e.sundial_cooldown = 1;
         assert!(glow_quads(356, 10, 10, 36, 54, &dd, &e).is_empty());
-        // `:2766-2772`: the moondial rides the moon phase's 54 px row and
+        // `:2789-2795`: the moondial rides the moon phase's 54 px row and
         // `Color.White * mouseTextColor / 255` (alpha included).
         let q = glow_quads(663, 10, 10, 0, 0, &dd, &env());
         assert_eq!(q.len(), 1);
@@ -1476,7 +1480,7 @@ mod tests {
 
     #[test]
     fn teleporter_pulse_draws_one_cell() {
-        // `TileDrawing.cs:3471-3491`: the pulse draws for the frame cells with
+        // `TileDrawing.cs:3496-3513`: the pulse draws for the frame cells with
         // `frameX % 36 == 0` (the left/right columns of the 3x3 — 0 and 36 of
         // {0,18,36}) and `frameY % 54 == 0` (the top row), on the whole
         // `Glow_334` sheet (src w == 0), 10 px up and centred on

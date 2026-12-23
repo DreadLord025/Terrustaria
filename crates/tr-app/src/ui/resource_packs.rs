@@ -936,7 +936,7 @@ fn death_width(r: &SpriteRenderer, lookups: &assets::Lookups, text: &str) -> f32
 /// `CalculatedStyle.ToRectangle()` (`CalculatedStyle.cs:15-18`):
 /// `new Rectangle((int)X, (int)Y, (int)Width, (int)Height)` — truncation
 /// toward zero on all four components.
-fn trunc_rect(rect: [f32; 4]) -> [f32; 4] {
+pub(crate) fn trunc_rect(rect: [f32; 4]) -> [f32; 4] {
     [
         rect[0].trunc(),
         rect[1].trunc(),

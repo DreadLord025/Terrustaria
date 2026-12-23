@@ -95,14 +95,13 @@
 //! (`SlimeBodyItemDropRule`, `tr-core/loot.rs`).
 //!
 //! STILL DEFERRED (the A1-5 slice + content waves):
-//! * The 244 rainbow COLOUR write (`color = DiscoRGB(,100)`,
-//!   `AI_001_SetRainbowSlimeColor` `:62444-62451`, called `:61751-61761`) —
-//!   `Npc::color` exists (the paint-tint writer below), but the `DiscoRGB`
-//!   value is computed draw-side (`npc_lights_b::slime_lights`), so the
-//!   per-tick `color = (DiscoR, …)` write is not re-pushed here; its light
-//!   is the draw-side
-//!   `npc_lights_b::slime_lights` feed (`:61751-61761`) and the per-tick
-//!   `alpha = 175` half IS ported in-arm. The 377/446 friendly latch
+//! * The 244 rainbow colour write (`color = DiscoRGB(,100)`,
+//!   `AI_001_SetRainbowSlimeColor` `:62444-62451`, called `:61751-61761`) IS
+//!   ported in-arm: `SlimeCtx::disco` carries the `Main.DiscoR/G/B` snapshot
+//!   (`App::disco`, stamped onto `Npc::disco` at the sim slot head) and the
+//!   `t == 244` arm writes `npc.color = (DiscoR, DiscoG, DiscoB, 100)` +
+//!   `alpha = 175` every tick; its light is the draw-side
+//!   `npc_lights_b::slime_lights` feed (`:61751-61761`). The 377/446 friendly latch
 //!   (`:62157-62167`) IS ported (377 in-arm, 446 in its wrapper); the
 //!   59/667 lights (`:62168-62175`, `:61811-61814` — the
 //!   `npc_lights.rs` seam) and every `Dust.NewDust` INTERNAL draw (the
@@ -266,6 +265,13 @@ pub struct SlimeCtx<'a> {
     /// the loop break (`num43 > 4`). Zero outside the sim (a lone 658 is 1
     /// in the C#, which passes the same `< 5` gate).
     pub count_npcs_658: i32,
+    /// `Main.DiscoR/G/B` (`Main.cs:17421`, `DoUpdate_AnimateDiscoRGB`): the
+    /// live disco snapshot the 244 RainbowSlime colour write reads
+    /// (`AI_001_SetRainbowSlimeColor`, `NPC.cs:62444-62451`). The sim stamps
+    /// `App::disco` onto `Npc::disco` at the slot head and passes it here;
+    /// `ai_001_slimes` writes `npc.color = [disco[0], disco[1], disco[2], 100]`
+    /// for `t == 244` every tick (zero RNG draws).
+    pub disco: [u8; 3],
 }
 
 /// One `Projectile.NewProjectile` request from the 184 spike-shooter
@@ -1186,12 +1192,36 @@ fn ai_001_slimes_impl(
             let py = cy + h * 0.2 + sin_a * (h * 0.6) * radius;
             // the velocity `(0, -NextFloat()*0.3 - 1.5)` (the THIRD draw).
             let vy = (0.0 - rng.next_float()) * 0.3 - 1.5;
-            fx.lantern_dust.push(SlimeLanternDust {
-                x: px,
-                y: py,
-                vx: 0.0,
-                vy,
-            });
+            if let Some((pool, dust_ctx)) = dust.as_mut() {
+                // audit 4 c10301 — `Dust.NewDustPerfect` runs HERE, in
+                // source order (`:61044`), before the item init (`:61051`)
+                // and every later AI draw; the allocator's own draws land on
+                // the same stream at the call point.
+                let idx = pool.new_dust_perfect(
+                    rng,
+                    dust_ctx,
+                    world,
+                    glam::Vec2::new(px, py),
+                    228,
+                    Some(glam::Vec2::new(0.0, vy)),
+                    127,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                    slot.scale = 0.5;
+                    slot.fade_in = 1.1;
+                    slot.no_gravity = true;
+                    slot.no_light = true;
+                }
+            } else {
+                fx.lantern_dust.push(SlimeLanternDust {
+                    x: px,
+                    y: py,
+                    vx: 0.0,
+                    vy,
+                });
+            }
         }
     }
 
@@ -1517,20 +1547,39 @@ fn ai_001_slimes_impl(
                 // `Next(180)` herb-placement gate (`PlaceSuitableHerbHere` +
                 // `localAI[3]++` is a world edit — deferred, cross-file).
                 if rng.next_max(60) == 0 {
-                    fx.dust.push(SlimeDustSpawn {
-                        x: npc.x,
-                        y: npc.y,
-                        width: wi,
-                        height: hi,
-                        dust_type: 41,
-                        speed_x: 0.0,
-                        speed_y: 0.0,
-                        alpha: 250,
-                        color: [0; 4],
-                        scale: 0.8,
-                        velocity_scale: 1.0,
-                        no_gravity: false,
-                    });
+                    if let Some((pool, dust_ctx)) = dust.as_mut() {
+                        // audit 4 c10301 — inline `Dust.NewDust(41)` at the
+                        // gate position (`:61590`); no post-spawn writes.
+                        let _ = pool.new_dust(
+                            rng,
+                            dust_ctx,
+                            world,
+                            glam::Vec2::new(npc.x, npc.y),
+                            wi,
+                            hi,
+                            41,
+                            0.0,
+                            0.0,
+                            250,
+                            tr_core::particles::Color::default(),
+                            0.8,
+                        );
+                    } else {
+                        fx.dust.push(SlimeDustSpawn {
+                            x: npc.x,
+                            y: npc.y,
+                            width: wi,
+                            height: hi,
+                            dust_type: 41,
+                            speed_x: 0.0,
+                            speed_y: 0.0,
+                            alpha: 250,
+                            color: [0; 4],
+                            scale: 0.8,
+                            velocity_scale: 1.0,
+                            no_gravity: false,
+                        });
+                    }
                 }
                 let (cx, cy) = npc.center();
                 npc.wants_ai_light
@@ -1558,22 +1607,48 @@ fn ai_001_slimes_impl(
                 // the dust-only callers consume the identical draws inline.
                 if rng.next_max(30) == 0 {
                     let num18 = rng.next_range(139, 143);
-                    fx.dust.push(SlimeDustSpawn {
-                        x: npc.x,
-                        y: npc.y,
-                        width: wi,
-                        height: hi,
-                        dust_type: num18,
-                        speed_x: 0.0,
-                        speed_y: -10.0,
-                        alpha: 0,
-                        color: [0; 4],
-                        scale: 1.2,
-                        velocity_scale: 1.0,
-                        no_gravity: false,
-                    });
-                    let _scale_jitter = rng.next_range(-30, 31);
-                    let _vx_jitter = rng.next_range(-50, 51);
+                    if let Some((pool, dust_ctx)) = dust.as_mut() {
+                        // audit 4 c10301 — `Dust.NewDust` runs inline
+                        // (`:61625`), then the two post-write rolls
+                        // (`:61626-61627`) in C# order.
+                        let idx = pool.new_dust(
+                            rng,
+                            dust_ctx,
+                            world,
+                            glam::Vec2::new(npc.x, npc.y),
+                            wi,
+                            hi,
+                            num18,
+                            0.0,
+                            -10.0,
+                            0,
+                            tr_core::particles::Color::default(),
+                            1.2,
+                        );
+                        let scale_jitter = rng.next_range(-30, 31) as f32;
+                        let vx_jitter = rng.next_range(-50, 51) as f32;
+                        if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                            slot.scale *= 1.0 + scale_jitter * 0.01;
+                            slot.velocity.x += vx_jitter * 0.05;
+                        }
+                    } else {
+                        fx.dust.push(SlimeDustSpawn {
+                            x: npc.x,
+                            y: npc.y,
+                            width: wi,
+                            height: hi,
+                            dust_type: num18,
+                            speed_x: 0.0,
+                            speed_y: -10.0,
+                            alpha: 0,
+                            color: [0; 4],
+                            scale: 1.2,
+                            velocity_scale: 1.0,
+                            no_gravity: false,
+                        });
+                        let _scale_jitter = rng.next_range(-30, 31);
+                        let _vx_jitter = rng.next_range(-50, 51);
+                    }
                 }
                 if let Some(g) = gore.as_deref_mut() {
                     // `:61629-61635` — the confetti slime's ambient gore
@@ -1599,41 +1674,111 @@ fn ai_001_slimes_impl(
                 // `SlimeDustSpawn` field gaps — cross-file drain), then
                 // `Next(4) == 0`.
                 if rng.next_max(3) == 0 {
-                    fx.dust.push(SlimeDustSpawn {
-                        x: npc.x + npc.net_offset.x - 2.0,
-                        y: npc.y + npc.net_offset.y - 2.0,
-                        width: wi + 4,
-                        height: hi + 4,
-                        dust_type: 135,
-                        speed_x: npc.vx * 0.4,
-                        speed_y: npc.vy * 0.4,
-                        alpha: 100,
-                        color: [0; 4],
-                        scale: 2.5,
-                        velocity_scale: 1.8,
-                        no_gravity: true,
-                    });
-                    let _scale_gate = rng.next_max(4) == 0;
+                    let px = npc.x + npc.net_offset.x - 2.0;
+                    let py = npc.y + npc.net_offset.y - 2.0;
+                    if let Some((pool, dust_ctx)) = dust.as_mut() {
+                        // audit 4 c10301 — `Dust.NewDustDirect` inline
+                        // (`:61643`/`:61661`), then the post-writes
+                        // (`noGravity`, `velocity *= 1.8`, `velocity.Y -= 0.75`)
+                        // and the `Next(4) == 0` noGravity/scale roll in
+                        // source order.
+                        let idx = pool.new_dust_direct(
+                            rng,
+                            dust_ctx,
+                            world,
+                            glam::Vec2::new(px, py),
+                            wi + 4,
+                            hi + 4,
+                            135,
+                            npc.vx * 0.4,
+                            npc.vy * 0.4,
+                            100,
+                            tr_core::particles::Color::default(),
+                            2.5,
+                        );
+                        if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                            slot.no_gravity = true;
+                            slot.velocity *= 1.8;
+                            slot.velocity.y -= 0.75;
+                        }
+                        if rng.next_max(4) == 0 {
+                            if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                                slot.no_gravity = false;
+                                slot.scale *= 0.5;
+                            }
+                        }
+                    } else {
+                        fx.dust.push(SlimeDustSpawn {
+                            x: px,
+                            y: py,
+                            width: wi + 4,
+                            height: hi + 4,
+                            dust_type: 135,
+                            speed_x: npc.vx * 0.4,
+                            speed_y: npc.vy * 0.4,
+                            alpha: 100,
+                            color: [0; 4],
+                            scale: 2.5,
+                            velocity_scale: 1.8,
+                            no_gravity: true,
+                        });
+                        let _scale_gate = rng.next_max(4) == 0;
+                    }
                 }
             }
             593 => {
                 // :61655-61672 — the Snow Slime (the Slush twin, type 135).
                 if rng.next_max(3) == 0 {
-                    fx.dust.push(SlimeDustSpawn {
-                        x: npc.x + npc.net_offset.x - 2.0,
-                        y: npc.y + npc.net_offset.y - 2.0,
-                        width: wi + 4,
-                        height: hi + 4,
-                        dust_type: 135,
-                        speed_x: npc.vx * 0.4,
-                        speed_y: npc.vy * 0.4,
-                        alpha: 100,
-                        color: [0; 4],
-                        scale: 2.5,
-                        velocity_scale: 1.8,
-                        no_gravity: true,
-                    });
-                    let _scale_gate = rng.next_max(4) == 0;
+                    let px = npc.x + npc.net_offset.x - 2.0;
+                    let py = npc.y + npc.net_offset.y - 2.0;
+                    if let Some((pool, dust_ctx)) = dust.as_mut() {
+                        // audit 4 c10301 — `Dust.NewDustDirect` inline
+                        // (`:61643`/`:61661`), then the post-writes
+                        // (`noGravity`, `velocity *= 1.8`, `velocity.Y -= 0.75`)
+                        // and the `Next(4) == 0` noGravity/scale roll in
+                        // source order.
+                        let idx = pool.new_dust_direct(
+                            rng,
+                            dust_ctx,
+                            world,
+                            glam::Vec2::new(px, py),
+                            wi + 4,
+                            hi + 4,
+                            135,
+                            npc.vx * 0.4,
+                            npc.vy * 0.4,
+                            100,
+                            tr_core::particles::Color::default(),
+                            2.5,
+                        );
+                        if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                            slot.no_gravity = true;
+                            slot.velocity *= 1.8;
+                            slot.velocity.y -= 0.75;
+                        }
+                        if rng.next_max(4) == 0 {
+                            if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                                slot.no_gravity = false;
+                                slot.scale *= 0.5;
+                            }
+                        }
+                    } else {
+                        fx.dust.push(SlimeDustSpawn {
+                            x: px,
+                            y: py,
+                            width: wi + 4,
+                            height: hi + 4,
+                            dust_type: 135,
+                            speed_x: npc.vx * 0.4,
+                            speed_y: npc.vy * 0.4,
+                            alpha: 100,
+                            color: [0; 4],
+                            scale: 2.5,
+                            velocity_scale: 1.8,
+                            no_gravity: true,
+                        });
+                        let _scale_gate = rng.next_max(4) == 0;
+                    }
                 }
             }
             3347 => {
@@ -1686,36 +1831,87 @@ fn ai_001_slimes_impl(
                 // replay on the same stream at the `fx.dust` drain (the
                 // `velocity.Y -= 2/-5` and type-31 scale/fade post-writes are
                 // `SlimeDustSpawn` field gaps — cross-file drain).
-                fx.dust.push(SlimeDustSpawn {
-                    x: npc.x + npc.net_offset.x,
-                    y: npc.y + npc.net_offset.y,
-                    width: wi,
-                    height: hi,
-                    dust_type: 6,
-                    speed_x: npc.vx * 0.2,
-                    speed_y: npc.vy * 0.2,
-                    alpha: 100,
-                    color: [0; 4],
-                    scale: 1.7 * 0.6,
-                    velocity_scale: 2.0,
-                    no_gravity: false,
-                });
-                let _scale_roll = rng.next_max(5);
-                let _fade_roll = rng.next_max(5);
-                fx.dust.push(SlimeDustSpawn {
-                    x: npc.x,
-                    y: npc.y,
-                    width: wi,
-                    height: hi,
-                    dust_type: 31,
-                    speed_x: 0.0,
-                    speed_y: 0.0,
-                    alpha: 50,
-                    color: [0; 4],
-                    scale: 1.0,
-                    velocity_scale: 1.0,
-                    no_gravity: true,
-                });
+                let (cw, ch) = npc.size();
+                let cwi = cw as i32;
+                let chi = ch as i32;
+                if let Some((pool, dust_ctx)) = dust.as_mut() {
+                    // audit 4 c10301 — the two `Dust.NewDust` bodies run
+                    // inline (`:61719`, `:61724`), with their post-writes and
+                    // the two `Next(5)` draws in source order (the second
+                    // allocator's draws land BEFORE the `Next(5)` pair).
+                    let idx1 = pool.new_dust(
+                        rng,
+                        dust_ctx,
+                        world,
+                        glam::Vec2::new(npc.x + npc.net_offset.x, npc.y + npc.net_offset.y),
+                        cwi,
+                        chi,
+                        6,
+                        npc.vx * 0.2,
+                        npc.vy * 0.2,
+                        100,
+                        tr_core::particles::Color::default(),
+                        1.7,
+                    );
+                    if let Some(slot) = pool.slots_mut().get_mut(idx1) {
+                        slot.scale *= 0.6;
+                        slot.velocity *= 2.0;
+                        slot.velocity.y -= 2.0;
+                    }
+                    let idx2 = pool.new_dust(
+                        rng,
+                        dust_ctx,
+                        world,
+                        glam::Vec2::new(npc.x, npc.y),
+                        cwi,
+                        chi,
+                        31,
+                        0.0,
+                        0.0,
+                        50,
+                        tr_core::particles::Color::default(),
+                        1.0,
+                    );
+                    let scale_roll = rng.next_max(5) as f32;
+                    let fade_roll = rng.next_max(5) as f32;
+                    if let Some(slot) = pool.slots_mut().get_mut(idx2) {
+                        slot.scale = 0.1 + scale_roll * 0.1;
+                        slot.fade_in = 1.5 + fade_roll * 0.1;
+                        slot.velocity.y -= 5.0;
+                        slot.no_gravity = true;
+                    }
+                } else {
+                    fx.dust.push(SlimeDustSpawn {
+                        x: npc.x + npc.net_offset.x,
+                        y: npc.y + npc.net_offset.y,
+                        width: cwi,
+                        height: chi,
+                        dust_type: 6,
+                        speed_x: npc.vx * 0.2,
+                        speed_y: npc.vy * 0.2,
+                        alpha: 100,
+                        color: [0; 4],
+                        scale: 1.7 * 0.6,
+                        velocity_scale: 2.0,
+                        no_gravity: false,
+                    });
+                    let _scale_roll = rng.next_max(5);
+                    let _fade_roll = rng.next_max(5);
+                    fx.dust.push(SlimeDustSpawn {
+                        x: npc.x,
+                        y: npc.y,
+                        width: cwi,
+                        height: chi,
+                        dust_type: 31,
+                        speed_x: 0.0,
+                        speed_y: 0.0,
+                        alpha: 50,
+                        color: [0; 4],
+                        scale: 1.0,
+                        velocity_scale: 1.0,
+                        no_gravity: true,
+                    });
+                }
             }
             215 | 5484 | 5485 | 5499..=5509 => {
                 // :61730-61737 — the voice-change item's HP row
@@ -1752,11 +1948,10 @@ fn ai_001_slimes_impl(
     // `alpha = 175` EVERY tick; the `AddLight(center, DiscoR/255, ...)` half
     // is the draw-side `npc_lights_b::slime_lights` feed (`:61751-61761`),
     // already ported, so it is NOT re-pushed here (the double-feed rule).
-    // The colour half is still UNPORTED: `Npc::color` exists (the paint-tint
-    // writer above), but the `DiscoRGB` value is computed draw-side
-    // (`npc_lights_b::slime_lights`), so the per-tick `color = (DiscoR, …)`
-    // write is not re-pushed here (the double-feed rule).
+    // The colour half reads the `Main.DiscoR/G/B` snapshot `ctx.disco`
+    // (`App::disco`, stamped onto `Npc::disco` at the sim slot head).
     if t == 244 {
+        npc.color = [ctx.disco[0], ctx.disco[1], ctx.disco[2], 100];
         npc.alpha = 175;
     }
 
@@ -1776,21 +1971,47 @@ fn ai_001_slimes_impl(
             // `:61776-61779` — `Dust.NewDust(position, width, height, 14,
             // 0, 0, alpha, this.color)`, velocity *= 0.3 after the spawn.
             // C# wraps the spawn in `position += netOffset` / `-=` (`:61776`,
-            // `:61779`), so the queued spawn carries the shifted position.
-            fx.dust.push(SlimeDustSpawn {
-                x: npc.x + npc.net_offset.x,
-                y: npc.y + npc.net_offset.y,
-                width: wi,
-                height: hi,
-                dust_type: 14,
-                speed_x: 0.0,
-                speed_y: 0.0,
-                alpha: npc.alpha as i32,
-                color: npc.color,
-                scale: 1.0,
-                velocity_scale: 0.3,
-                no_gravity: false,
-            });
+            // `:61779`), so the spawn carries the shifted position.
+            if let Some((pool, dust_ctx)) = dust.as_mut() {
+                // audit 4 c10301 — inline allocator at the source point.
+                let idx = pool.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    glam::Vec2::new(npc.x + npc.net_offset.x, npc.y + npc.net_offset.y),
+                    wi,
+                    hi,
+                    14,
+                    0.0,
+                    0.0,
+                    npc.alpha as i32,
+                    tr_core::particles::Color {
+                        r: npc.color[0],
+                        g: npc.color[1],
+                        b: npc.color[2],
+                        a: npc.color[3],
+                    },
+                    1.0,
+                );
+                if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                    slot.velocity *= 0.3;
+                }
+            } else {
+                fx.dust.push(SlimeDustSpawn {
+                    x: npc.x + npc.net_offset.x,
+                    y: npc.y + npc.net_offset.y,
+                    width: wi,
+                    height: hi,
+                    dust_type: 14,
+                    speed_x: 0.0,
+                    speed_y: 0.0,
+                    alpha: npc.alpha as i32,
+                    color: npc.color,
+                    scale: 1.0,
+                    velocity_scale: 0.3,
+                    no_gravity: false,
+                });
+            }
         }
     }
     // :61782-61785 — the Grasshopper/GoldGrasshopper proximity aggro
@@ -1821,27 +2042,93 @@ fn ai_001_slimes_impl(
         if rng.next_max(10) == 0 {
             // `:61805-61808` — `Dust.NewDust(position, width, height, 76)`,
             // noGravity, velocity *= 0.1. `position += netOffset` (`:61805`).
-            fx.dust.push(SlimeDustSpawn {
-                x: npc.x + npc.net_offset.x,
-                y: npc.y + npc.net_offset.y,
-                width: wi,
-                height: hi,
-                dust_type: 76,
-                speed_x: 0.0,
-                speed_y: 0.0,
-                alpha: 0,
-                color: [0; 4],
-                scale: 1.0,
-                velocity_scale: 0.1,
-                no_gravity: true,
-            });
+            if let Some((pool, dust_ctx)) = dust.as_mut() {
+                // audit 4 c10301 — inline allocator at the source point.
+                let idx = pool.new_dust(
+                    rng,
+                    dust_ctx,
+                    world,
+                    glam::Vec2::new(npc.x + npc.net_offset.x, npc.y + npc.net_offset.y),
+                    wi,
+                    hi,
+                    76,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                    slot.no_gravity = true;
+                    slot.velocity *= 0.1;
+                }
+            } else {
+                fx.dust.push(SlimeDustSpawn {
+                    x: npc.x + npc.net_offset.x,
+                    y: npc.y + npc.net_offset.y,
+                    width: wi,
+                    height: hi,
+                    dust_type: 76,
+                    speed_x: 0.0,
+                    speed_y: 0.0,
+                    alpha: 0,
+                    color: [0; 4],
+                    scale: 1.0,
+                    velocity_scale: 0.1,
+                    no_gravity: true,
+                });
+            }
         }
     }
     // :61811-61829 — GoldenSlime light (npc_lights seam) + the
     // speed-short-circuited dust gate: `Length() > 1 || Next(4) != 0` —
     // speed > 1 draws NOTHING.
     if t == 667 && (sqrt_f32(npc.vx, npc.vy) > 1.0 || rng.next_max(4) != 0) {
-        // dust body — the DustRng skip.
+        // :61815-61828 — audit 4 c10320: every triggering tick spawns dust
+        // 246 at `position + (-8, -8)` with a `(width+16) × (height+16)` box
+        // (`vector2` is built BEFORE `position += netOffset`, so the offset
+        // does not shift it). Inline on the live pool; queued for scratch.
+        let px = npc.x - 8.0;
+        let py = npc.y - 8.0;
+        let dw = wi + 16;
+        let dh = hi + 16;
+        if let Some((pool, dust_ctx)) = dust.as_mut() {
+            let idx = pool.new_dust(
+                rng,
+                dust_ctx,
+                world,
+                glam::Vec2::new(px, py),
+                dw,
+                dh,
+                246,
+                0.0,
+                0.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            if let Some(slot) = pool.slots_mut().get_mut(idx) {
+                slot.no_gravity = true;
+                slot.no_light_emittance = true;
+                slot.velocity *= 0.2;
+                slot.scale = 1.5;
+            }
+        } else {
+            fx.dust.push(SlimeDustSpawn {
+                x: px,
+                y: py,
+                width: dw,
+                height: dh,
+                dust_type: 246,
+                speed_x: 0.0,
+                speed_y: 0.0,
+                alpha: 0,
+                color: [0; 4],
+                scale: 1.5,
+                velocity_scale: 0.2,
+                no_gravity: true,
+            });
+        }
     }
     // :61830-61852 — the 676 ShimmerSlime light/dust (W4-f47 keep-one 144:
     // the kind landed, the censused skip retired). The LIGHT half is the
@@ -2692,6 +2979,7 @@ mod tests {
             no_life_crystals: false,
             any_life_crystal_slimes: false,
             count_npcs_658: 0,
+            disco: [255, 0, 0],
         }
     }
 
@@ -3920,5 +4208,28 @@ mod tests {
         // Clearing the platform restores the checked sight line.
         w.tiles[i] = tr_core::tile::Tile::default();
         assert!(slime_can_hit_with_check(&w, 80.0, 80.0, 16.0, 16.0, &p));
+    }
+
+    /// c10326/c10327/c10328/c10329/c10330/c10331 — `NPC.cs:61751-61761` +
+    /// `AI_001_SetRainbowSlimeColor` (`:62444-62451`): every tick for type
+    /// 244 the RainbowSlime writes `color = (Main.DiscoR, Main.DiscoG,
+    /// Main.DiscoB, 100)` and `alpha = 175` from the live disco snapshot
+    /// (`SlimeCtx::disco`), overwriting any stale tint.
+    #[test]
+    fn rainbow_slime_writes_disco_color_every_tick() {
+        let w = day_world();
+        let mut n = slime(NpcKind::RainbowSlime);
+        n.color = [1, 2, 3, 4]; // stale tint: the arm must overwrite it
+        let mut rng = UnifiedRandom::new(9);
+        let mut ctx = ctx_classic(&[]);
+        ctx.disco = [12, 34, 56];
+        let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.color, [12, 34, 56, 100], "color = (DiscoR, DiscoG, DiscoB, 100)");
+        assert_eq!(n.alpha, 175, "alpha = 175 (:62450)");
+        // Next tick with a new disco triple: the write is per-tick.
+        ctx.disco = [200, 100, 50];
+        let _ = ai_001_slimes(&mut n, &w, &ctx, &mut rng);
+        assert_eq!(n.color, [200, 100, 50, 100]);
+        assert_eq!(n.alpha, 175);
     }
 }

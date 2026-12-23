@@ -186,6 +186,12 @@ impl GenProgressHook for WorkerHook {
     fn should_abort(&self) -> bool {
         self.queued_abort.load(Ordering::Relaxed)
     }
+    fn set_progress(&mut self, fraction: f64) {
+        self.progress
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .set(fraction);
+    }
     fn mid_step_progress(
         &mut self,
         message: tr_core::worldgen::progress::PassMessage,

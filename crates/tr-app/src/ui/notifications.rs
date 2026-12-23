@@ -121,9 +121,10 @@ pub struct NotificationsTracker {
 
 impl NotificationsTracker {
     /// `AddCompleted` (`InGameNotificationsTracker.cs:75-81`): append the
-    /// popup. The `Main.netMode != 2` gate rides the caller
-    /// (`App::drain_achievement_completions` — the port's `NetRole::Host`
-    /// server role, the `audio.rs` S1-E-24 convention).
+    /// popup. The C# `Main.netMode != 2` gate suppresses it only in the
+    /// dedicated server process; the port never runs one (`App::
+    /// drain_achievement_completions`, the c0209 convention — the Host & Play
+    /// game process is a netMode 1 client, so the listen host gets popups).
     pub fn add_completed(&mut self, name: &'static str, icon: u16, title: String) {
         self.popups.push(AchievementPopup::new(name, icon, title));
     }
@@ -468,24 +469,24 @@ mod tests {
     }
 
     /// `AddCompleted`'s `Main.netMode != 2` gate
-    /// (`InGameNotificationsTracker.cs:77`): the server role queues no
-    /// popup, but the chat/sound subscriber still runs (it has no net gate,
-    /// `AchievementInitializer.cs:728-735`).
+    /// (`InGameNotificationsTracker.cs:77`): the gate is the dedicated server
+    /// process only; the port's `NetRole::Host` is the listen-server Host &
+    /// Play role whose local game process is netMode 1 (`Main.cs:53415`
+    /// StartTcpClient -> `Netplay.cs:707`), so the popup is still queued
+    /// (c0209 convention), and the chat/sound subscriber runs too
+    /// (`AchievementInitializer.cs:728-735`).
     #[test]
-    fn the_server_role_skips_the_popup_but_keeps_the_chat_line() {
+    fn the_listen_host_role_still_adds_the_popup_and_keeps_the_chat_line() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
         app.player = Some(crate::player::Player::spawn(&app.world));
-        // The port's `netMode == 2` stand-in (the `audio.rs` S1-E-24
-        // convention): a Host role. The server never binds a listener, so
-        // the fixture's `Server::start` is not needed — the drain reads the
-        // role only.
         app.net = crate::app::NetRole::Host(crate::net::Server::start(0, String::new()).unwrap());
         app.achievements
             .notify(crate::achievements::CondKind::NpcKilled(14));
         app.drain_achievement_completions();
-        assert!(
-            app.notifications.popups.is_empty(),
-            "netMode == 2 adds no popup"
+        assert_eq!(
+            app.notifications.popups.len(),
+            1,
+            "the Host & Play game is netMode 1, not the dedicated server"
         );
         assert_eq!(app.chat.messages.len(), 1);
     }

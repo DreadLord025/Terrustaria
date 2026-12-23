@@ -410,22 +410,22 @@ pub(crate) fn draw_vines(
     quads
 }
 
-/// `TileID.Sets.ReverseVineThreads[type]` (`TileID.cs:545`,
+/// `TileID.Sets.ReverseVineThreads[type]` (`TileID.cs:265`,
 /// `CreateBoolSet(549)`): the seaweed is the only rising vine.
 #[inline]
 pub(crate) fn is_reverse_vine_thread(kind: u16) -> bool {
     td::SET_REVERSE_VINE_THREADS.has(kind)
 }
 
-/// `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`TileDrawing.cs:764-782`):
+/// `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`TileDrawing.cs:770-788`):
 /// crawl DOWN from the reverse-vine cell until a tile whose top edge accepts
 /// an attachment (or an inactive cell) is found; the root is the row ABOVE it
-/// (`y = k - 1`, `:772`). The root registers once per frame
-/// (`_reverseVineRootsPositions.Contains`, `:777-780`) — the caller's set is
-/// the per-frame list `ClearSpecialBlockCounts` resets (`TileDrawing.cs:391`).
+/// (`y = k - 1`, `:778`). The root registers once per frame
+/// (`_reverseVineRootsPositions.Contains`, `:783-786`) — the caller's set is
+/// the per-frame list `ClearSpecialBlockCounts` resets (`TileDrawing.cs:393`).
 ///
-/// Unlike the forward crawl (`:747` starts at `j - 1`), the reverse crawl
-/// starts AT `j` (`for (int k = j; k < Main.maxTilesY; k++)`, `:767`) and
+/// Unlike the forward crawl (`:753` starts at `j - 1`), the reverse crawl
+/// starts AT `j` (`for (int k = j; k < Main.maxTilesY; k++)`, `:773`) and
 /// runs to `maxTilesY` (no `- 1`); if no break fires the root stays `j`.
 pub(crate) fn collect_reverse_vine_root(
     world: &World,
@@ -435,7 +435,7 @@ pub(crate) fn collect_reverse_vine_root(
     roots: &mut Vec<(i32, i32)>,
 ) {
     let mut y = j;
-    // `for (int k = j; k < Main.maxTilesY; k++)` (`:767`).
+    // `for (int k = j; k < Main.maxTilesY; k++)` (`:773`).
     for k in j..world.height {
         // `WorldGen.TopEdgeCanBeAttachedTo(i, k) || !tile.active()` (`:776`);
         // an out-of-world cell reads false (the C# `Main.tile` throw caught at
@@ -453,7 +453,7 @@ pub(crate) fn collect_reverse_vine_root(
 }
 
 /// One drawn segment of a rising vine strip — the inputs of the `DrawNature`
-/// call (`TileDrawing.cs:9188`). Pure world/wind state, so the strip maths is
+/// call (`TileDrawing.cs:9384`). Pure world/wind state, so the strip maths is
 /// unit-testable without a GPU.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct RisingVineSegment {
@@ -462,46 +462,46 @@ pub(crate) struct RisingVineSegment {
     pub y: i32,
     pub frame_x: i16,
     pub frame_y: i16,
-    /// `GetTileDrawData`'s record for the cell (`:9173`).
+    /// `GetTileDrawData`'s record for the cell (`:9368`).
     pub dd: TileDrawData,
-    /// `halfBrickHeight` (`TileDrawing.cs:6045-6048`): 8 on a half-brick.
+    /// `halfBrickHeight` (`TileDrawing.cs:6156-6159`): 8 on a half-brick.
     pub half: i16,
-    /// The XNA `position` — where the rotation `origin` lands (`:9174`, the
-    /// running `vector` of `:9138`/`:9190`).
+    /// The XNA `position` — where the rotation `origin` lands (`:9369`, the
+    /// running `vector` of `:9332`/`:9386`).
     pub anchor: [f32; 2],
-    /// `num8 = num2 * (0 - num4) * windCycle + num5` (`:9179`).
+    /// `num8 = num2 * (0 - num4) * windCycle + num5` (`:9374`).
     pub rot: f32,
-    /// `IsVisible(tile)` (`:9185`): an Echo-coated segment draws nothing but
+    /// `IsVisible(tile)` (`:9380`): an Echo-coated segment draws nothing but
     /// the strip still walks through it.
     pub visible: bool,
-    /// `tile.fullbrightBlock()` → `Color.White` (`:9175-9178`).
+    /// `tile.fullbrightBlock()` → `Color.White` (`:9370-9373`).
     pub fullbright: bool,
     pub paint: u8,
     /// `seams: SideFlags.Top` when the cell ABOVE is a reverse vine too
-    /// (`:9187-9188`) — consumed only by the unported LitNature shader.
+    /// (`:9383-9384`) — consumed only by the unported LitNature shader.
     pub seam_top: bool,
 }
 
-/// `DrawRisingVineStrip` (`TileDrawing.cs:9134-9193`), maths only: walk UP
+/// `DrawRisingVineStrip` (`TileDrawing.cs:9328-9389`), maths only: walk UP
 /// from the root while the cells are active reverse-vine threads, accumulate
 /// the sway rotation and the `WindGrid` push, and advance the anchor 16 px
 /// along the rotated up-direction each segment.
 ///
 /// Differences from the hanging [`vine_strip_segments`], all verbatim:
-/// * the anchor starts at `(x*16+8, startY*16+16+2)` (`:9138`, +16+2 not -2);
-/// * the walk runs `num7 > 10` descending (`:9144`, not `< maxTilesY-10`);
+/// * the anchor starts at `(x*16+8, startY*16+16+2)` (`:9332`, +16+2 not -2);
+/// * the walk runs `num7 > 10` descending (`:9339`, not `< maxTilesY-10`);
 /// * the exposure gate has NO remix arm — always `num7 < worldSurface`
-///   (`:9163`);
-/// * the grid push is `GetWindGridPush(x, num7, 40, -0.004f)` (`:9167`, the
+///   (`:9358`);
+/// * the grid push is `GetWindGridPush(x, num7, 40, -0.004f)` (`:9362`, the
 ///   40-window / negative force, not 20 / 0.01);
-/// * the rotation negates the ladder: `num2 * (0 - num4) * cycle` (`:9179`);
-/// * the anchor advances along `(rot - PI/2)` (`:9190`, not `+ PI/2`);
-/// * the glow out-params are discarded (`:9173` `out var _`) — the rising
+/// * the rotation negates the ladder: `num2 * (0 - num4) * cycle` (`:9374`);
+/// * the anchor advances along `(rot - PI/2)` (`:9386`, not `+ PI/2`);
+/// * the glow out-params are discarded (`:9368` `out var _`) — the rising
 ///   strip draws NO glowmask.
 ///
 /// `show_invisible` is the g31 keep-one delta (contract §1.2, wire phase 2
 /// seam 4): the caller's `Main.ShouldShowInvisibleBlocksAndWalls()` override
-/// rides the FULL `IsVisible` read (`TileDrawing.cs:1411-1432` — the platform
+/// rides the FULL `IsVisible` read (`TileDrawing.cs:1431-1452` — the platform
 /// row-48 + the 541/631 invisible-wiring arms always ride the flag), not the
 /// bare `invisible_block` probe. The interim fused-pass caller passes
 /// `false` (the pre-wire behaviour); the g31 drain binds its own
@@ -515,31 +515,31 @@ pub(crate) fn rising_vine_strip_segments(
     show_invisible: bool,
 ) -> Vec<RisingVineSegment> {
     let mut out = Vec::new();
-    // `vector = new Vector2(x * 16 + 8, startY * 16 + 16 + 2)` (`:9138`).
+    // `vector = new Vector2(x * 16 + 8, startY * 16 + 16 + 2)` (`:9332`).
     let mut anchor = [x as f32 * 16.0 + 8.0, start_y as f32 * 16.0 + 16.0 + 2.0];
-    // `num3 = MathHelper.Lerp(0.2f, 1f, |WindForVisuals| / 1.2f)` (`:9139`).
+    // `num3 = MathHelper.Lerp(0.2f, 1f, |WindForVisuals| / 1.2f)` (`:9334`).
     let num3 = 0.2 + (1.0 - 0.2) * (wind.speed_current.abs() / 1.2);
-    // `num4 = -0.08f * num3` (`:9140`).
+    // `num4 = -0.08f * num3` (`:9335`).
     let mut num4 = -0.08 * num3;
-    // `GetWindCycle(x, startY, _vineWindCounter)` (`:9141`).
+    // `GetWindCycle(x, startY, _vineWindCounter)` (`:9336`).
     let wind_cycle = wind.cycle(x, start_y, vine_counter);
     let mut num5 = 0.0f32;
     let mut num6 = 0.0f32;
     let mut num2 = 0i32;
-    // `for (int num7 = startY; num7 > 10; num7--)` (`:9144`).
+    // `for (int num7 = startY; num7 > 10; num7--)` (`:9339`).
     let mut y = start_y;
     while y > 10 {
         let Some(tile) = world.tile(x, y) else {
             // `tile == null`: the C# `if (tile != null)` skips the body but
-            // the loop still decrements (`:9146-9147`, `:9191`); a null cell
+            // the loop still decrements (`:9342-9343`, `:9388`); a null cell
             // in the port's bounded world ends the strip.
             break;
         };
-        // `!tile.active() || !TileID.Sets.ReverseVineThreads[type]` (`:9150`).
+        // `!tile.active() || !TileID.Sets.ReverseVineThreads[type]` (`:9345`).
         if !tile.active() || !is_reverse_vine_thread(tile.kind) {
             break;
         }
-        // The per-segment sway ladder (`:9155-9162`), same thresholds.
+        // The per-segment sway ladder (`:9350-9357`), same thresholds.
         if num2 >= 5 {
             num4 += 0.0075 * num3;
         }
@@ -547,13 +547,13 @@ pub(crate) fn rising_vine_strip_segments(
             num4 += 0.0025;
         }
         // `WallID.Sets.AllowsWind[tile.wall] && num7 < worldSurface`
-        // (`:9163`) — NO remix arm here.
+        // (`:9358`) — NO remix arm here.
         let exposed = (y as f64) < wind.world_surface;
         if tr_core::wind::wall_allows_wind(tile.wall) && exposed {
             num2 += 1;
         }
-        // `GetWindGridPush(x, num7, 40, -0.004f)` (`:9167`) and the push
-        // accumulator (`:9168`): a live push subtracts, a dead one bounces
+        // `GetWindGridPush(x, num7, 40, -0.004f)` (`:9362`) and the push
+        // accumulator (`:9363`): a live push subtracts, a dead one bounces
         // the accumulated sway by -0.78.
         let push = wind.get_wind_grid_push(x, y, 40, -0.004);
         num5 = if push != 0.0 || num6 == 0.0 {
@@ -562,14 +562,14 @@ pub(crate) fn rising_vine_strip_segments(
             num5 * -0.78
         };
         num6 = push;
-        // `GetTileDrawData` (`:9173`) — the strip never runs the
+        // `GetTileDrawData` (`:9368`) — the strip never runs the
         // `DrawSingleTile` positional switch, so no world corrections.
         let solid_above = world.tile(x, y - 1).is_some_and(|t| {
             t.active() && td::TILE_SOLID.has(t.kind) && !td::TILE_SOLID_TOP.has(t.kind)
         });
         let dd = draw_data(tile.kind, x, y, tile.frame_x, tile.frame_y, 0, solid_above);
         let half = if tile.half_brick() { 8 } else { 0 };
-        // `num8 = num2 * (0 - num4) * windCycle + num5` (`:9179`).
+        // `num8 = num2 * (0 - num4) * windCycle + num5` (`:9374`).
         let rot = num2 as f32 * (0.0 - num4) * wind_cycle + num5;
         let above = world.tile(x, y - 1);
         out.push(RisingVineSegment {
@@ -582,14 +582,14 @@ pub(crate) fn rising_vine_strip_segments(
             half,
             anchor,
             rot,
-            // `IsVisible(tile)` (`:9185`) — the FULL read (the g31 keep-one
+            // `IsVisible(tile)` (`:9380`) — the FULL read (the g31 keep-one
             // delta): the platform row-48 / 541 / 631 arms ride the flag.
             visible: is_visible(world, x, y, show_invisible),
             fullbright: tile.fullbright_block(),
             paint: tile.paint(),
             seam_top: above.is_some_and(|t| t.active() && is_reverse_vine_thread(t.kind)),
         });
-        // `vector += (num8 - PI/2).ToRotationVector2() * 16f` (`:9190`,
+        // `vector += (num8 - PI/2).ToRotationVector2() * 16f` (`:9386`,
         // `Utils.cs:1665-1668`: `(cos, sin)`).
         let (s, c) = (rot - std::f32::consts::FRAC_PI_2).sin_cos();
         anchor = [anchor[0] + c * 16.0, anchor[1] + s * 16.0];
@@ -598,7 +598,7 @@ pub(crate) fn rising_vine_strip_segments(
     out
 }
 
-/// `TileDrawing.IsVisible` (`TileDrawing.cs:1411-1432`) — the g31 keep-one
+/// `TileDrawing.IsVisible` (`TileDrawing.cs:1431-1452`) — the g31 keep-one
 /// (contract §1.2): an Echo-coated block hides unless sight is granted
 /// (`show_invisible` = `Main.ShouldShowInvisibleBlocksAndWalls()`); the
 /// platform row-48 and the two invisible wiring tiles (541/631) always ride
@@ -618,11 +618,11 @@ pub(crate) fn is_visible(world: &World, x: i32, y: i32, show_invisible: bool) ->
     !flag || show_invisible
 }
 
-/// `DrawReverseVines` (`TileDrawing.cs:8903-8914`): one `DrawRisingVineStrip`
+/// `DrawReverseVines` (`TileDrawing.cs:9092-9105`): one `DrawRisingVineStrip`
 /// per registered reverse root, in registration (draw-area row-major) order.
 /// Returns the quad count. WIRED (W4-g83 wiring phase): `tiles.rs` calls this
 /// right after `draw_vines` (`PostDrawTiles` `DrawVines` → `DrawReverseVines`,
-/// `:429-430`); the g31-union rebind maps it onto the `ReverseVines` post step
+/// `:434-435`); the g31-union rebind maps it onto the `ReverseVines` post step
 /// (`docs/research/123-vine-wire-contract.md` §1). `show_invisible` threads
 /// the caller's sight override into the strip's `IsVisible` read (the g31
 /// keep-one delta, seam 4); the interim fused-pass caller passes `false`.
@@ -650,7 +650,7 @@ pub(crate) fn draw_reverse_vines(
             // the half-brick source rect CROPS the frame to its top `tileHeight
             // - halfBrickHeight` rows, same as the hanging strip (`:9318`).
             let cropped_dd = crop_vine_dd(&seg.dd, seg.half);
-            // `GetTileDrawTexture` null → `break` (`:9180-9184`); the port's
+            // `GetTileDrawTexture` null → `break` (`:9375-9379`); the port's
             // unframed-cell guard (`resolve_tile_frame`) is the same state.
             let Some(tf) = resolve_tile_frame(
                 lookups,
@@ -665,10 +665,10 @@ pub(crate) fn draw_reverse_vines(
                 break;
             };
             if !seg.visible {
-                continue; // `IsVisible` (`:9185`) — the walk still advances.
+                continue; // `IsVisible` (`:9380`) — the walk still advances.
             }
-            // `Lighting.GetColor(x, num7)` (`:9172`) — fullbright → White
-            // (`:9175-9178`); no `GetFinalLight` actuation ghost.
+            // `Lighting.GetColor(x, num7)` (`:9367`) — fullbright → White
+            // (`:9370-9373`); no `GetFinalLight` actuation ghost.
             let l = if seg.fullbright {
                 [1.0; 3]
             } else {
@@ -678,7 +678,7 @@ pub(crate) fn draw_reverse_vines(
             let w = seg.dd.width as f32;
             let h = (seg.dd.height - seg.half as u16) as f32;
             // `origin = (tileWidth / 2, halfBrickHeight - tileTop +
-            // tileHeight)` (`:9188`) — `tileWidth / 2` is INTEGER division,
+            // tileHeight)` (`:9384`) — `tileWidth / 2` is INTEGER division,
             // and the pivot adds the FULL `tileHeight` (not the source
             // `tileHeight - halfBrickHeight` the rect uses).
             let origin = [
@@ -696,7 +696,7 @@ pub(crate) fn draw_reverse_vines(
                 seg.paint,
             );
             quads += 1;
-            // NO glowmask: `:9173` discards the glow out-params and `:9188`
+            // NO glowmask: `:9368` discards the glow out-params and `:9384`
             // is the only draw call in the visible arm.
         }
     }
@@ -708,7 +708,7 @@ mod tests {
     use super::*;
     use tr_core::tile::FLAG_ACTIVE;
 
-    /// `TileID.Sets.ReverseVineThreads` (`TileID.cs:545`):
+    /// `TileID.Sets.ReverseVineThreads` (`TileID.cs:265`):
     /// `CreateBoolSet(549)` — the seaweed is the only rising vine.
     #[test]
     fn w4_g83_the_reverse_set_is_the_seaweed_alone() {
@@ -750,7 +750,7 @@ mod tests {
         wind
     }
 
-    // `CrawlToTopOfVineAndAddSpecialPoint` (`TileDrawing.cs:744-762`): every
+    // `CrawlToTopOfVineAndAddSpecialPoint` (`TileDrawing.cs:750-768`): every
     // cell of one strip resolves the SAME root (the row below the attachable
     // dirt), and the dedup list registers it once.
     #[test]
@@ -765,7 +765,7 @@ mod tests {
     }
 
     // A platform (solidTop) does NOT accept a bottom attachment
-    // (`WorldGen.cs:70449` excludes `tileSolidTop`), so the crawl walks past
+    // (`WorldGen.cs:71210` excludes `tileSolidTop`), so the crawl walks past
     // it to the first inactive cell — the root moves up one row.
     #[test]
     fn s1_g_1a_a_platform_root_does_not_stop_the_crawl() {
@@ -810,7 +810,7 @@ mod tests {
         assert!(!bottom(&w, 1000, 19));
     }
 
-    // Calm air (`TileDrawing.cs:9039-9043`, `:9088`, `:9130`): the cycle is 0
+    // Calm air (`TileDrawing.cs:9229-9233`, `:9280`, `:9324`): the cycle is 0
     // (the |wind| 0.08 gate), no grid stamps → every rotation is 0 and the
     // anchor walks straight down 16 px per segment from `(x*16+8, y*16-2)`.
     #[test]
@@ -833,7 +833,7 @@ mod tests {
         assert!(!segs[2].seam_bottom, "the last segment has no vine below");
     }
 
-    // The sway ladder (`:9057-9064`, `:9088`): `num4` starts at
+    // The sway ladder (`:9249-9256`, `:9280`): `num4` starts at
     // `-0.08 * num3`, gains `+0.0025` per segment once `num2 >= 2` and
     // `+0.0075 * num3` once `num2 >= 5`; `rot = num2 * num4 * cycle`.
     // Wall 0 allows wind and every cell is above the (infinite) surface, so
@@ -856,7 +856,7 @@ mod tests {
             let k = k as i32;
             // C# order per cell: the ladder updates with the PREVIOUS
             // exposed count, then the wall probe increments num2, then
-            // `num7 = num2 * num4 * cycle` (`:9057-9088`). So segment k
+            // `num7 = num2 * num4 * cycle` (`:9249-9280`). So segment k
             // rotates with num2 = k+1 and the ladder state after cells
             // 0..=k: +0.0025 for each j >= 2, +0.0075*num3 for each j >= 5.
             let num4 = -0.08 * num3
@@ -869,7 +869,7 @@ mod tests {
                 seg.rot
             );
         }
-        // The anchor advances along `(rot + PI/2)` (`:9130`).
+        // The anchor advances along `(rot + PI/2)` (`:9324`).
         for pair in segs.windows(2) {
             let (s, c) = (pair[0].rot + std::f32::consts::FRAC_PI_2).sin_cos();
             assert!((pair[1].anchor[0] - pair[0].anchor[0] - c * 16.0).abs() < 1e-3);
@@ -879,7 +879,7 @@ mod tests {
 
     // A wind-blocking wall (wall 1 is not in `WallID.Sets.AllowsWind`) keeps
     // `num2` at 0 → the ladder never widens and `rot` stays 0 even in wind
-    // (`:9065-9075`, `:9088`).
+    // (`:9257-9270`, `:9280`).
     #[test]
     fn s1_g_1a_a_blocking_wall_freezes_the_ladder() {
         let mut w = vine_world();
@@ -894,7 +894,7 @@ mod tests {
         }
     }
 
-    // The remix world flips the exposure gate (`:9065-9071`): below the
+    // The remix world flips the exposure gate (`:9257-9267`): below the
     // surface counts, above it does not.
     #[test]
     fn s1_g_1a_remix_exposes_below_the_surface() {
@@ -911,7 +911,7 @@ mod tests {
         }
     }
 
-    // The grid push accumulator (`:9076-9078`): a live push subtracts from
+    // The grid push accumulator (`:9268-9270`): a live push subtracts from
     // `num5`; the first dead cell after it bounces `num5 * -0.78`.
     #[test]
     fn s1_g_1a_the_grid_push_subtracts_then_bounces() {
@@ -934,7 +934,7 @@ mod tests {
     }
 
     // The strip breaks on the first non-vine / inactive cell
-    // (`:9052-9055`) and never walks past `maxTilesY - 10` (`:9044`).
+    // (`:9244-9247`) and never walks past `maxTilesY - 10` (`:9236`).
     #[test]
     fn s1_g_1a_the_strip_stops_at_the_first_gap() {
         let mut w = vine_world();
@@ -954,7 +954,7 @@ mod tests {
     }
 
     // An Echo-coated segment draws nothing but the walk continues
-    // (`IsVisible`, `:9121` — the `continue` is inside the draw arm only).
+    // (`IsVisible`, `:9314` — the `continue` is inside the draw arm only).
     #[test]
     fn s1_g_1a_an_echo_segment_hides_but_does_not_break() {
         let mut w = vine_world();
@@ -967,7 +967,7 @@ mod tests {
     }
 
     /// W4-g78 (WRITTEN NOT RUN): with Echo sight granted
-    /// (`_shouldShowInvisibleBlocks`, `TileDrawing.cs:379`) the coated
+    /// (`_shouldShowInvisibleBlocks`, `TileDrawing.cs:384`) the coated
     /// segment DRAWS — the strip maths is unchanged (same anchors/rotations
     /// either way), only the `IsVisible` flag flips.
     #[test]
@@ -1004,10 +1004,10 @@ mod tests {
         w
     }
 
-    // `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`:764-782`): every cell
+    // `CrawlToBottomOfReverseVineAndAddSpecialPoint` (`:770-788`): every cell
     // of one rising strip resolves the SAME root (the row ABOVE the
     // attachable dirt floor), and the dedup list registers it once. The
-    // crawl starts AT j (`:767`), so the floor cell itself is the stop.
+    // crawl starts AT j (`:773`), so the floor cell itself is the stop.
     #[test]
     fn w4_g83_the_reverse_crawl_finds_the_root_above_the_floor() {
         let w = rising_vine_world();
@@ -1020,7 +1020,7 @@ mod tests {
     }
 
     // A lone reverse-vine cell with an inactive cell directly below roots at
-    // its OWN row (`y = k - 1` with `k = j + 1`, `:772`) — the g30 fixture
+    // its OWN row (`y = k - 1` with `k = j + 1`, `:778`) — the g30 fixture
     // contract.
     #[test]
     fn w4_g83_a_lone_reverse_cell_roots_at_its_own_row() {
@@ -1037,7 +1037,7 @@ mod tests {
         assert_eq!(roots, vec![(10, 30)]);
     }
 
-    // Calm air (`:9139-9143`, `:9179`, `:9190`): the cycle is 0, no grid
+    // Calm air (`:9333-9337`, `:9374`, `:9386`): the cycle is 0, no grid
     // stamps → every rotation is 0 and the anchor walks straight UP 16 px
     // per segment from `(x*16+8, startY*16+16+2)`.
     #[test]
@@ -1059,8 +1059,8 @@ mod tests {
         assert!(!segs[2].seam_top);
     }
 
-    // The sway ladder negates the step (`num2 * (0 - num4) * cycle`, `:9179`)
-    // and the anchor advances along `(rot - PI/2)` (`:9190`). Wall 0 allows
+    // The sway ladder negates the step (`num2 * (0 - num4) * cycle`, `:9374`)
+    // and the anchor advances along `(rot - PI/2)` (`:9386`). Wall 0 allows
     // wind and every cell is above the (infinite) surface, so num2 == the
     // segment index when the rotation is computed.
     #[test]
@@ -1080,7 +1080,7 @@ mod tests {
         for (k, seg) in segs.iter().enumerate() {
             let k = k as i32;
             // Same ladder state as the hanging strip, but the rotation is
-            // num2 * (0 - num4) * cycle (`:9179`).
+            // num2 * (0 - num4) * cycle (`:9374`).
             let num4 = -0.08 * num3
                 + 0.0025 * (k - 1).max(0) as f32
                 + 0.0075 * num3 * (k - 4).max(0) as f32;
@@ -1091,7 +1091,7 @@ mod tests {
                 seg.rot
             );
         }
-        // The anchor advances along `(rot - PI/2)` (`:9190`) — upward.
+        // The anchor advances along `(rot - PI/2)` (`:9386`) — upward.
         for pair in segs.windows(2) {
             let (s, c) = (pair[0].rot - std::f32::consts::FRAC_PI_2).sin_cos();
             assert!((pair[1].anchor[0] - pair[0].anchor[0] - c * 16.0).abs() < 1e-3);
@@ -1100,12 +1100,12 @@ mod tests {
         }
     }
 
-    // The rising exposure gate has NO remix arm (`:9163` always
+    // The rising exposure gate has NO remix arm (`:9358` always
     // `num7 < worldSurface`). In a remix world BELOW the surface the cycle
-    // is live (`GetWindCycle`'s own remix gate passes, `:9141`), but the
+    // is live (`GetWindCycle`'s own remix gate passes, `:9336`), but the
     // rising exposure counts only `num7 < surface` — false here — so num2
     // stays 0 and the ladder never sways. The HANGING strip in the same
-    // world DOES sway (its gate flips to `y > surface`, `:9065-9071`): the
+    // world DOES sway (its gate flips to `y > surface`, `:9257-9267`): the
     // contrast pins the rising gate's missing remix arm.
     #[test]
     fn w4_g83_the_rising_gate_ignores_remix() {
@@ -1124,7 +1124,7 @@ mod tests {
         assert!(hsegs[2].rot != 0.0, "hanging remix below surface sways");
     }
 
-    // The grid push window is 40 / -0.004 (`:9167`), not the hanging strip's
+    // The grid push window is 40 / -0.004 (`:9362`), not the hanging strip's
     // 20 / 0.01: a stamp at game_time 5 leaves time_left 5 (< 40/2) → push
     // 5 * -0.004 * 1 = -0.02, subtracted from num5.
     #[test]
@@ -1146,8 +1146,8 @@ mod tests {
         );
     }
 
-    // The strip breaks on the first non-reverse / inactive cell (`:9150`)
-    // and never walks at or below row 10 (`:9144` `num7 > 10`).
+    // The strip breaks on the first non-reverse / inactive cell (`:9345`)
+    // and never walks at or below row 10 (`:9339` `num7 > 10`).
     #[test]
     fn w4_g83_the_rising_strip_stops_at_the_first_gap_and_row_10() {
         let mut w = rising_vine_world();
@@ -1167,7 +1167,7 @@ mod tests {
     }
 
     // An Echo-coated segment draws nothing but the walk continues
-    // (`IsVisible`, `:9185`).
+    // (`IsVisible`, `:9380`).
     #[test]
     fn w4_g83_a_rising_echo_segment_hides_but_does_not_break() {
         let mut w = rising_vine_world();
@@ -1179,7 +1179,7 @@ mod tests {
     }
 
     /// W4-g83 seam 4 (the g31 keep-one delta, contract §1.2): the strip's
-    /// `visible` field rides the FULL `IsVisible` (`TileDrawing.cs:1411-1432`)
+    /// `visible` field rides the FULL `IsVisible` (`TileDrawing.cs:1431-1452`)
     /// — the caller's `show_invisible` override un-hides the Echo segment,
     /// and the platform row-48 / 541 / 631 arms always ride the flag even
     /// when the cell is not Echo-coated. (The 549 strip itself never holds

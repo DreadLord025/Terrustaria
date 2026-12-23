@@ -1,29 +1,29 @@
 //! W4-d13 — `AI()`'s `else if (this.aiStyle == 127)` arm
-//! (`Projectile.cs:35998-36085`): the sandnado column — the Sand Elemental's
+//! (`Projectile.cs:36603-36690`): the sandnado column — the Sand Elemental's
 //! friendly Sandnado (656, `ProjectileID.SandnadoFriendly`,
-//! `ProjectileID.cs:1866`) and the hostile Sandnado (657,
-//! `ProjectileID.SandnadoHostile`, `:1868`). The `SetDefaults` rows are
-//! `:7048-7060` (656: friendly, magic, the LOCAL immunity pair 8,
-//! timeLeft 1200) and `:7061-7070` (657: hostile, no pair, timeLeft 1200).
+//! `ProjectileID.cs:1764`) and the hostile Sandnado (657,
+//! `ProjectileID.SandnadoHostile`, `:1766`). The `SetDefaults` rows are
+//! `:7090-7102` (656: friendly, magic, the LOCAL immunity pair 8,
+//! timeLeft 1200) and `:7103-7112` (657: hostile, no pair, timeLeft 1200).
 //! Both: 10x10, tileCollide false, penetrate -1.
 //!
 //! **RNG census (by construction).** The ONLY arm-level draw is the tail
-//! dust's (`:36064-36084`, one iteration): `NextFloat` (`:36068`, the lerp
-//! amount), `NextFloat` (`:36069`, the X lerp), then — only when
-//! `vector160.X > -1.2` — `NextFloat` (`:36081`, the velocity X), then
-//! `NextFloat` (`:36083`, the velocity Y). The `Dust.NewDust` internal rolls
+//! dust's (`:36669-36689`, one iteration): `NextFloat` (`:36673`, the lerp
+//! amount), `NextFloat` (`:36674`, the X lerp), then — only when
+//! `vector160.X > -1.2` — `NextFloat` (`:36686`, the velocity X), then
+//! `NextFloat` (`:36688`, the velocity Y). The `Dust.NewDust` internal rolls
 //! belong to the dust pool and are SKIPPED (the S1-D-4b-7 precedent); the
 //! dust body is skipped (no dust layer). The tail runs only while
-//! `ai[0] < num956 - 120` (`:36060`'s early return).
+//! `ai[0] < num956 - 120` (`:36665`'s early return).
 //!
 //! Deviations (the standing pool precedents, ANALYSIS): the
-//! `SoundID.Item82` cue (`:36008`) rides `wants_sound`; the
+//! `SoundID.Item82` cue (`:36613`) rides `wants_sound`; the
 //! `Collision.ExpandVertically` probe is a local verbatim port (the
 //! `tr-core/stray.rs` copy is private); the `Collision.CanHitLine` sight
 //! tests ride the pool's `can_hit_line`; `player.Top` folds to the body's
 //! top-centre (no mount offsets, the `mounted_top` precedent). The 656's
 //! `localAI[0]++` on-hit counter is `Damage_PVE_Inner`'s type-656 arm
-//! (`Projectile.cs:14181-14184`) — wired in the damage walk, NOT here.
+//! (`Projectile.cs:14173-14176`) — wired in the damage walk, NOT here.
 
 use glam::Vec2;
 use tr_core::World;
@@ -39,7 +39,7 @@ fn math_helper_lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// `Kill()` (`Projectile.cs:70644-70648`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -47,7 +47,7 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:70465-70483`): the LOOSEST
+/// `WorldGen.SolidTile3(int, int)` (`WorldGen.cs:71226-71246`): the LOOSEST
 /// solid test — `nactive() && tileSolid[type] && !tileSolidTop[type]`, no
 /// slope/half-brick term (the `tr-core/stray.rs` copy, verbatim).
 fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
@@ -63,11 +63,11 @@ fn solid_tile3(world: &World, x: i32, y: i32) -> bool {
         && !tr_core::tiledata::TILE_SOLID_TOP.has(t.kind)
 }
 
-/// `Collision.ExpandVertically` (`Collision.cs:4372-4416`): expand the
+/// `Collision.ExpandVertically` (`Collision.cs:4403-4451`): expand the
 /// column up/down from `(start_x, start_y)` until a `SolidTile3` cell or a
 /// bound. Returns `(topY, bottomY)` — both INCLUSIVE of the blocking cell
 /// (the caller does `topY++`/`bottomY--` for the free span). The
-/// `InWorld(x, y, 10)` gate (`:4376`) returns the unchanged start pair.
+/// `InWorld(x, y, 10)` gate (`:4407`) returns the unchanged start pair.
 /// The `tr-core/stray.rs` copy is private; this local mirror keeps the
 /// guards verbatim.
 fn expand_vertically(
@@ -108,11 +108,11 @@ fn expand_vertically(
 }
 
 impl Projectile {
-    /// `AI()`'s aiStyle-127 arm (`Projectile.cs:35998-36085`). `player` is
+    /// `AI()`'s aiStyle-127 arm (`Projectile.cs:36603-36690`). `player` is
     /// the owner link (the 656's sight test reads `Main.player[owner]`);
     /// `local_owner` gates that test (`owner == Main.myPlayer`). The
     /// movement is the dispatch's free integrate (`tileCollide = false`,
-    /// `UpdatePosition` `:20445`); the arm sets the box + Centre itself.
+    /// `UpdatePosition` generic `position += velocity` `:20466`); the arm sets the box + Centre itself.
     pub(crate) fn ai_sandnado_dust(
         &mut self,
         world: &World,
@@ -122,20 +122,20 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `:36000-36004` — the life cap: 900, the hostile 657's 300.
+        // `:36605-36609` — the life cap: 900, the hostile 657's 300.
         let num956 = if self.kind == SANDNADO_HOSTILE { 300.0f32 } else { 900.0 };
-        // `:36005-36009` — the one-shot Item82 cue at the Centre.
+        // `:36610-36614` — the one-shot Item82 cue at the Centre.
         if self.sound_delay == 0 {
             self.sound_delay = -1;
             let (cx, cy) = self.center();
             self.wants_sound = Some((2, 82, cx, cy, 0.0, 1.0));
         }
-        // `:36010-36014` — the age tick + the cap kill.
+        // `:36615-36619` — the age tick + the cap kill.
         self.ai[0] += 1.0;
         if self.ai[0] >= num956 {
             kill(self);
         }
-        // `:36015-36024` — the friendly 656's 30-hit fade: damage 0 and the
+        // `:36620-36629` — the friendly 656's 30-hit fade: damage 0 and the
         // age jumps into the last-120 window (the modulo keeps the phase).
         if self.kind == SANDNADO_FRIENDLY && self.local_ai[0] >= 30.0 {
             self.damage = 0;
@@ -145,11 +145,11 @@ impl Projectile {
                 self.net_update = true;
             }
         }
-        // `:36025-36038` — the column box from the vertical expand.
+        // `:36630-36643` — the column box from the vertical expand.
         let num958 = 15.0f32;
         let num959 = 15.0f32;
         let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-        // `base.Center.ToTileCoordinates()` (`Projectile.cs:36027`; `Utils.cs:1809`):
+        // `base.Center.ToTileCoordinates()` (`Projectile.cs:36632`; `Utils.cs:1891-1894`):
         // `(int)X >> 4` — the arithmetic shift floors negatives (NOT `/ 16`,
         // which truncates toward zero and maps `(-16,0)` to tile 0 instead of -1).
         let point8_x = (center.x as i32) >> 4;
@@ -166,7 +166,7 @@ impl Projectile {
         self.w = (vector159.x * 0.65) as i32 as f32;
         self.h = vector159.y as i32 as f32;
         self.pos = vector158 - Vec2::new(self.w * 0.5, self.h * 0.5);
-        // `:36039-36059` — the friendly 656's owner sight test: if NO point
+        // `:36644-36664` — the friendly 656's owner sight test: if NO point
         // along the column sees the owner's Centre or Top, jump the age into
         // the last-120 window.
         if self.kind == SANDNADO_FRIENDLY && self.owner == local_owner {
@@ -176,7 +176,7 @@ impl Projectile {
                 // `player.Top` — the body's top-centre (no mount offsets).
                 let top = Vec2::new(pl.x + pl.width * 0.5, pl.y);
                 let mut flag71 = false;
-                // `:36044` — the f32 accumulation loop (0 → 1 by 0.05).
+                // `:36649` — the f32 accumulation loop (0 → 1 by 0.05).
                 let mut num960 = 0.0f32;
                 while num960 < 1.0 {
                     let position = value11.lerp(value12, num960);
@@ -195,11 +195,11 @@ impl Projectile {
                 }
             }
         }
-        // `:36060-36063` — the tail dust only runs in the active window.
+        // `:36665-36668` — the tail dust only runs in the active window.
         if !(self.ai[0] < num956 - 120.0) {
             return;
         }
-        // `:36064-36084` — the single tail dust re-armed on the live pool
+        // `:36669-36689` — the single tail dust re-armed on the live pool
         // (F8-1): the emitters own the amount-first / conditional-X /
         // unconditional-Y draw order.
         crate::proj_trail_dust::trail_656(vector158, vector159, rng, dust, dust_ctx, world);
@@ -264,7 +264,7 @@ mod w4_d13_style127_tests {
         }
     }
 
-    /// The two rows' `SetDefaults` slice (`Projectile.cs:7048-7070`).
+    /// The two rows' `SetDefaults` slice (`Projectile.cs:7090-7112`).
     #[test]
     fn w4_d13_the_two_rows_carry_the_csharp_set_defaults() {
         for kind in [SANDNADO_FRIENDLY, SANDNADO_HOSTILE] {
@@ -277,13 +277,13 @@ mod w4_d13_style127_tests {
         }
         let f = proj_data(SANDNADO_FRIENDLY).unwrap();
         assert!(f.uses_local_immunity, "the 656's local pair");
-        assert_eq!(f.local_hit_cooldown, 8, "`:7058`");
-        assert!(f.magic, "`:7054`");
+        assert_eq!(f.local_hit_cooldown, 8, "`:7100`");
+        assert!(f.magic, "`:7096`");
         let h = proj_data(SANDNADO_HOSTILE).unwrap();
         assert!(!h.uses_local_immunity, "the 657 has no pair");
     }
 
-    /// `:36005-36014` — the one-shot Item82 cue and the age tick; the cap
+    /// `:36610-36619` — the one-shot Item82 cue and the age tick; the cap
     /// kill at the life boundary.
     #[test]
     fn w4_d13_the_cue_latches_and_the_age_ticks() {
@@ -301,7 +301,7 @@ mod w4_d13_style127_tests {
         assert!(!p.active, "the 657's 300 cap");
     }
 
-    /// `:36015-36024` — the friendly 656's 30-hit fade: damage 0 and the
+    /// `:36620-36629` — the friendly 656's 30-hit fade: damage 0 and the
     /// age jumps into the last-120 window with the modulo phase.
     #[test]
     fn w4_d13_the_656_fade_jumps_the_age() {
@@ -320,7 +320,7 @@ mod w4_d13_style127_tests {
         assert_eq!(rng.floats, 0, "no tail draws past the window");
     }
 
-    /// `:36064-36084` — the tail dust census in the active window: the two
+    /// `:36669-36689` — the tail dust census in the active window: the two
     /// lerp NextFloats, then the conditional velocity X (amount3 = 0 →
     /// vector160.X = -0.22 > -1.2, so it draws) and the velocity Y.
     #[test]

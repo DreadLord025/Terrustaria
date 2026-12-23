@@ -2133,8 +2133,12 @@ mod tests {
     fn do_rains_for_a_year_returns_the_csharp_weather_state() {
         use crate::seeds::MicroSeedFlags;
         let mut rng = crate::UnifiedRandom::new(1);
-        let state = do_rains_for_a_year(&mut rng, MicroSeedFlags::RAINS_FOR_A_YEAR, 120)
-            .expect("rainsForAYear state");
+        let state = do_rains_for_a_year(
+            &mut rng,
+            MicroSeedFlags::from(MicroSeedFlags::RAINS_FOR_A_YEAR),
+            120,
+        )
+        .expect("rainsForAYear state");
         assert!(state.raining);
         assert_eq!(state.rain_time, 1_892_160_000);
         assert_eq!(state.num_clouds, 200);
@@ -2142,7 +2146,7 @@ mod tests {
         assert!(state.max_raining >= 0.1 && state.max_raining <= 0.91);
         assert_eq!(state.max_raining, state.cloud_alpha);
 
-        let mut more = MicroSeedFlags::RAINS_FOR_A_YEAR;
+        let mut more = MicroSeedFlags::from(MicroSeedFlags::RAINS_FOR_A_YEAR);
         more |= MicroSeedFlags::MORE_LIGHTNING;
         let state = do_rains_for_a_year(&mut rng, more, 120).expect("moreLightning state");
         assert_eq!(state.wind_speed_target.map(f32::abs), Some(0.8));

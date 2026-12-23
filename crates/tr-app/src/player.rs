@@ -1571,15 +1571,6 @@ pub struct Player {
     /// minion block (`Projectile.cs:16736`, Phase 3), zeroed at `:28279` and
     /// on death (`:17009`); the buff-216 arm reads it (`:10706`).
     pub num_minions: i32,
-    /// PORT-ONLY / legacy field — NOT in C# 1.4.6.2: there is no
-    /// `Player.slotsMinions` (`grep decompiled` = 0 hits; the old
-    /// `Player.cs:1264` citation is actually `nextCycledSpiderMinionType`).
-    /// The C# minion budget sums `Projectile.minionSlots` inline inside
-    /// `Player.DespawnMinionsOverCap` (`Player.cs:52478-52509`) and the port
-    /// does the same (`projectile.rs::despawn_minions_over_cap`). This field
-    /// is only zeroed by the port's cache resets (`:28279` mirror) and kept
-    /// for existing callers; new code must read `Projectile.minion_slots`.
-    pub slots_minions: f32,
     /// `Player.maxTurrets = 1` (`Player.cs:2832`) — the sentry budget, raised
     /// by buff 348 and reset by `ResetEffects` (`:18550`).
     pub max_turrets: i32,
@@ -4730,6 +4721,12 @@ pub struct Player {
     /// velocity — the `pending_sticky_dust` convention.
     /// (g67 `356a1ac0` fold, research/134 R6.)
     pending_eyebrella_rain: Option<Vec2>,
+    /// `PlayerSittingHelper.UpdateSitting`'s night dungeon-bench easter egg
+    /// (`PlayerSittingHelper.cs:74-83`): the tick sets this when seated on a
+    /// type-89 tile whose `frame_x` is in `2322..=2358` at night; the
+    /// world-sim drain calls the `NPC.RedHatSkeletron` (`NPC.cs:81371-81396`)
+    /// port (`world_sim::npcs::red_hat_skeletron`).
+    pending_red_hat_skeletron: bool,
     /// `Player.channel` (`Player.cs:53616-53632`): a `channel` item is held
     /// and aiming — set by `StartChanneling`, cleared by `TryCancelChannel`
     /// (`:53639-53645`) and on the release. The aiStyle-9 magic spells (Magic
@@ -6475,7 +6472,6 @@ impl Player {
             rocket_damage: 1.0,
             max_minions: 1,
             num_minions: 0,
-            slots_minions: 0.0,
             max_turrets: 1,
             max_turrets_old: 1,
             owned_projectile_counts: [0; PROJ_ID_COUNT],
@@ -7097,6 +7093,7 @@ impl Player {
             pending_tile_kills: Vec::new(),
             pending_flame_waders: Vec::new(),
             pending_eyebrella_rain: None,
+            pending_red_hat_skeletron: false,
             // `Player.channel` is off until a `channel` item is held
             // (`Player.cs:53616-53632`).
             channel: false,
@@ -8691,6 +8688,14 @@ impl Player {
         self.pending_eyebrella_rain.take()
     }
 
+    /// Takes the tick's `NPC.RedHatSkeletron` request queued by
+    /// [`Self::update_sitting`] (`PlayerSittingHelper.cs:74-83`): the
+    /// world-sim drain owns the NPC list and calls
+    /// `world_sim::npcs::red_hat_skeletron`.
+    pub(crate) fn take_pending_red_hat_skeletron(&mut self) -> bool {
+        std::mem::take(&mut self.pending_red_hat_skeletron)
+    }
+
     /// `Player.DoEyebrellaRainEffect` (`Player.cs:14397-14424`): the Eyebrella
     /// vanity drip. The `netMode == 2 || dedServ || mapFullscreen ||
     /// !FocusHelper.AllowRain` gates fold into `allow_rain` (the caller derives
@@ -8754,15 +8759,16 @@ impl Player {
     /// any control input (`controlLeft || controlRight || controlUp ||
     /// controlDown || controlJump || pulley`) / the mount / a facing mismatch
     /// stands up (`:62-65`), and the seat offset refreshes (`:84-85`). The
-    /// 2-per-tile seat stack (`Main.sittingManager`, `:66-69`) and the
-    /// Skeletron-hat bench easter egg (`:74-83`) are the multiplayer/NPC
-    /// sides — SP no-op / not ported (`control_up` is its own input channel,
-    /// `input.up`, never merged into `control_jump`).
-    /// NB (audit 4 c13024-c13030): `:74-83` gates on `Main.netMode != 1`,
-    /// which IS true in single-player (netMode 0) — the night dungeon-bench
-    /// arm (`tile.type == 89 && frameX in 2322..=2358` -> `NPC.RedHatSkeletron`)
-    /// is a live SP behaviour that needs the unported `SpawnSkeletron(redHatMode)`
-    /// + NPC list (world_sim), so it stays wired there, not here.
+    /// 2-per-tile seat stack (`Main.sittingManager`, `:66-69`) is the
+    /// multiplayer registry — SP no-op. The night dungeon-bench easter egg
+    /// (`:74-83`: `Main.netMode != 1 && !Main.IsItDay()`, tile 89 with
+    /// `frameX` in `2322..=2358` -> `NPC.RedHatSkeletron(player.whoAmI)`)
+    /// IS live in single-player (`netMode == 0`): the tick queues
+    /// `pending_red_hat_skeletron` and the world-sim drain
+    /// (`world_sim/player.rs::update_player_body`) calls the
+    /// `NPC.RedHatSkeletron` port (`world_sim::npcs::red_hat_skeletron`,
+    /// `NPC.cs:81371-81396`). (`control_up` is its own input channel,
+    /// `input.up`, never merged into `control_jump`.)
     pub fn update_sitting(&mut self, world: &World) {
         if !self.sitting {
             return;
@@ -8793,6 +8799,19 @@ impl Player {
         {
             self.sit_up();
             return;
+        }
+        // `PlayerSittingHelper.cs:74-83`: `Main.netMode != 1 && !Main.IsItDay()`
+        // — the night dungeon-bench easter egg (`tile.type == 89`, `frameX`
+        // in `2322..=2358` -> `NPC.RedHatSkeletron(player.whoAmI)`). The
+        // net-mode check lives in `red_hat_skeletron` (the C# callee's own
+        // `Main.netMode == 1` guard, `NPC.cs:81373`); the tile read stays
+        // here because the sim has no seat tile read.
+        if !world.day_time {
+            if let Some(tile) = world.tile(tx, ty) {
+                if tile.kind == 89 && (2322..=2358).contains(&tile.frame_x) {
+                    self.pending_red_hat_skeletron = true;
+                }
+            }
         }
         self.offset_for_seat = seat_down_offset;
         self.seat_pos_offset = (seat_down_offset.0 * self.facing as f32, seat_down_offset.1);
@@ -9409,15 +9428,11 @@ impl Player {
         self.release_grappling_hooks = true;
         // `Player.cs:17117`: the dead tick zeroes the life pool.
         self.hp = 0;
-        // `Player.cs:17118`: the dead tick drops the channel.
+        // `Player.cs:17118`: the dead tick drops the channel flag ONLY —
+        // `_channelShotCache` is written only by `StartChanneling`
+        // (`:53616-53632`), so the cancel key (`channel_proj_expected` /
+        // `channel_index_expected`) survives death.
         self.channel = false;
-        self.channel_item = 0;
-        self.channel_prefix = 0;
-        self.channel_target = Vec2::ZERO;
-        self.channel_proj_expected = 0;
-        self.channel_index_expected = 0;
-        // S1-P-i20 seam: the shoot-id field clears with the latch.
-        self.channel_shoot = 0;
         // `Player.cs:17119-17120`: the dead tick zeroes both sickness clocks
         // (the buff-21 slot itself survives until expiry — only the counters
         // reset, exactly like the source).
@@ -9448,7 +9463,6 @@ impl Player {
         // budget zeroes while dead — the pool stays until AI_062's dead-owner
         // flag read (M4-PROJ-8 phase 4) despawns the minions.
         self.num_minions = 0;
-        self.slots_minions = 0.0;
         // `Player.cs:17121` — `this.chest = -1`: the dead tick force-closes
         // the open container SILENTLY (no sound — the range close's 11 never
         // fires; S1-P-i43). `chestX/Y` stay, exactly like the C#.
@@ -10256,7 +10270,7 @@ impl Player {
     ///   `:10248-10259`, the summon arms `:10561-11051`, `DelBuff(j); j--`
     ///   rescanning the slot the compaction filled) → `UpdateEquips`
     ///   (`:25814` — `grant_summon_caps`) → `numMinions = 0` (`:28489`,
-    ///   before ItemCheck; `slotsMinions` has no 1.4.6.2 counterpart).
+    ///   before ItemCheck).
     /// - `Main.Update` → `UpdateNPCs` (`Main.cs:18047-18050`) → `UpdateProjectiles`
     ///   (`Main.cs:18055-18058` — the pool pass accumulates `numMinions`,
     ///   `Projectile.cs:16744-16747`, M4-PROJ-8 phase 3). So the value this
@@ -10347,7 +10361,6 @@ impl Player {
     /// `UpdateEquips`), while the zero keeps its later C# position.
     pub fn reset_minion_counts(&mut self) {
         self.num_minions = 0;
-        self.slots_minions = 0.0;
     }
 
     /// Buff 216's arm (`Player.cs:10772-10803`): keep-alive on the 759 count;

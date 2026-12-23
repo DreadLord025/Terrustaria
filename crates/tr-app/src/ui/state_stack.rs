@@ -53,7 +53,7 @@ impl StateStack {
         self.current
     }
 
-    /// Report whether a hover is live (`_lastElementHover != null`); `SetState`
+    /// Set whether a hover is live (`_lastElementHover != null`); `SetState`
     /// and `ResetState` only fire `MouseOut` when it is.
     pub fn set_hover_live(&mut self, live: bool) {
         self.hover_live = live;
@@ -63,13 +63,13 @@ impl StateStack {
     /// by `SetState` (`:302`) makes the next `Draw` `Recalculate` the current
     /// state a second time, then clear the flag.
     pub fn draw_step(&mut self) -> Vec<StateChange> {
-        if let Some(current) = self.current {
-            if self.is_state_dirty {
+        match (self.is_state_dirty, self.current) {
+            (true, Some(current)) => {
                 self.is_state_dirty = false;
-                return vec![StateChange::Recalculate(current)];
+                vec![StateChange::Recalculate(current)]
             }
+            _ => Vec::new(),
         }
-        Vec::new()
     }
 
     /// `IsVisible = _currentState != null` (`:306`).
@@ -171,12 +171,14 @@ mod tests {
             e,
             StateChange::ResetPointer | StateChange::Activate(_) | StateChange::Recalculate(_)
         )));
+        stack.set_hover_live(true);
         let effects = stack.set_state(Some(CHAR_CREATE));
         assert_eq!(
             effects,
             vec![
                 StateChange::MouseOutLastHover,
                 StateChange::Deactivate(CHAR_SELECT),
+                StateChange::MouseOutLastHover,
                 StateChange::ResetPointer,
                 StateChange::Activate(CHAR_CREATE),
                 StateChange::Recalculate(CHAR_CREATE),
@@ -205,13 +207,51 @@ mod tests {
         assert_eq!(
             effects,
             vec![
-                StateChange::MouseOutLastHover,
                 StateChange::Deactivate(CHAR_SELECT),
                 StateChange::ResetPointer,
             ]
         );
         assert!(!stack.is_visible());
         assert_eq!(stack.history(), &[CHAR_SELECT]);
+        // `:300` never sets `_isStateDirty` for null; `Draw` skips a null state.
+        assert!(stack.draw_step().is_empty());
+    }
+
+    #[test]
+    fn hover_out_is_guarded_by_live_hover_and_fires_twice() {
+        // `:292-295` + `:171-174`: MouseOut only while `_lastElementHover != null`,
+        // once from SetState and once from ResetState, which then clears it.
+        let mut stack = StateStack::default();
+        stack.set_state(Some(CHAR_SELECT));
+        stack.set_hover_live(true);
+        let effects = stack.set_state(Some(CHAR_CREATE));
+        assert_eq!(
+            effects
+                .iter()
+                .filter(|e| matches!(**e, StateChange::MouseOutLastHover))
+                .count(),
+            2
+        );
+        let effects = stack.set_state(None);
+        assert_eq!(
+            effects,
+            vec![
+                StateChange::Deactivate(CHAR_CREATE),
+                StateChange::ResetPointer,
+            ]
+        );
+    }
+
+    #[test]
+    fn draw_step_recalculates_once_on_the_next_draw_and_clears_the_dirty_flag() {
+        // `:302` sets `_isStateDirty`; `Draw` (`:266-270`) recalculates once.
+        let mut stack = StateStack::default();
+        stack.set_state(Some(CHAR_SELECT));
+        assert_eq!(
+            stack.draw_step(),
+            vec![StateChange::Recalculate(CHAR_SELECT)]
+        );
+        assert!(stack.draw_step().is_empty());
     }
 
     #[test]
@@ -235,7 +275,7 @@ mod tests {
     }
 
     #[test]
-    fn go_back_to_the_current_state_still_pops_but_fires_nothing() {
+    fn go_back_from_a_duplicate_top_pops_two_and_reactivates_the_previous_state() {
         // A, B, A: GoBack targets history[len-2] = B (NOT A). `RemoveRange`
         // drops the last two, leaving [A], then SetState(B) re-appends it
         // (`UserInterface.cs:309-317`, `:286-288`) - B activates, so the

@@ -423,26 +423,97 @@ mod tests {
         assert!(gores.iter().all(|g| g.gore_type != 1278));
     }
 
-    /// `WorldGen.cs:29944-29972` — the ash shake's per-row draw order:
+    /// `WorldGen.cs:29944-29973` — the ash shake's per-row draw order:
     /// the Next(3) gates, the argument RandomVector2 draws BEFORE the
     /// dust internals, the type-6 tweak's extra Next(-10,6), the
     /// Next(2) gate, then the gore's position/type/kicks.
     #[test]
     fn w4_g17_the_ash_shake_mirrors_the_csharp_draw_order() {
-        let w = air();
-        let mut gore = GorePool::new();
-        let mut dust = DustPool::new();
-        let mut rng = UnifiedRandom::new(21);
-        tree_grow_fx_ash_shake(10, 50, 4, false, &mut gore, &mut dust, &ctx(), &mut rng, &w);
-        // The twin replays the gates and counts the dust/gore spawns
-        // the pool actually took (a cull refusal still consumes its
-        // draws — the pool owns them), so instead of a full replay we
-        // assert the stream ADVANCED and the gore velocity halved.
-        let mut fresh = UnifiedRandom::new(21);
-        assert_ne!(rng.peek(), fresh.peek(), "the shake drew");
-        for g in gore.slots().iter().filter(|g| g.active) {
-            // velocity *= 0.5 after the kicks: |v| stays small.
-            assert!(g.velocity.x.abs() < 2.0 && g.velocity.y.abs() < 3.0);
+        // Full twin-stream replay for BOTH hitTree arms: the Next(3) row
+        // gates, RandomVector2(-30,30), the NewDustDirect internals
+        // (type 31: 6 draws, type 6: +Next(-10,6)), NextVector2Circular(2,2),
+        // the Next(2) gate, then the gore's position/type/kicks. The pool
+        // spawned exactly the dust/gore the twin predicted.
+        for hit_tree in [false, true] {
+            let w = air();
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(21);
+            tree_grow_fx_ash_shake(10, 50, 4, hit_tree, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+            let mut twin = UnifiedRandom::new(21);
+            let rv2 = |r: &mut UnifiedRandom, min: f32, max: f32| {
+                let span = max - min;
+                Vec2::new(
+                    span * r.next_double() as f32 + min,
+                    span * r.next_double() as f32 + min,
+                )
+            };
+            let mut twin_dust = 0usize;
+            let mut twin_gore = 0usize;
+            for row in 0..4 {
+                let num = -row;
+                // `:29946-29953` — the upper-half type-31 shake.
+                if num >= -4 / 2 && twin.next_max(3) != 0 {
+                    let num2 = if hit_tree { 10 } else { 5 };
+                    for _ in 0..num2 {
+                        let _p = rv2(&mut twin, -30.0, 30.0);
+                        // NewDustDirect internals (type 31: no tweak): pos
+                        // x/y Next(1), vel x/y Next(-20,21), frame_y Next(3),
+                        // scale Next(-20,21).
+                        let _ = twin.next_max(1);
+                        let _ = twin.next_max(1);
+                        let _ = twin.next_range(-20, 21);
+                        let _ = twin.next_range(-20, 21);
+                        let _ = twin.next_max(3);
+                        let _ = twin.next_range(-20, 21);
+                        // NextVector2Circular(2,2): unit angle + radius.
+                        let _ = twin.next_float();
+                        let _ = twin.next_float();
+                        twin_dust += 1;
+                    }
+                }
+                // `:29954-29968` — the lower-70% type-6 shake.
+                if num as f32 >= (-4i32) as f32 * 0.7 && twin.next_max(3) != 0 {
+                    let num3 = if hit_tree { 16 } else { 10 };
+                    for _ in 0..num3 {
+                        let _p = rv2(&mut twin, -30.0, 30.0);
+                        let _s = twin.next_float(); // 1 + 0.7 * NextFloat
+                        let _ = twin.next_max(1);
+                        let _ = twin.next_max(1);
+                        let _ = twin.next_range(-20, 21);
+                        let _ = twin.next_range(-20, 21);
+                        let _ = twin.next_max(3);
+                        let _ = twin.next_range(-20, 21);
+                        let _ = twin.next_range(-10, 6); // type-6 tweak
+                        let _ = twin.next_float(); // NextVector2Circular unit
+                        let _ = twin.next_float(); // NextVector2Circular radius
+                        let _ = twin.next_max(2); // double-velocity gate
+                        twin_dust += 1;
+                    }
+                }
+                // `:29969-29972` — the leaf gore, grown trees only.
+                if !hit_tree {
+                    let _p = rv2(&mut twin, -40.0, 40.0);
+                    let ty = 61 + twin.next_max(3);
+                    assert!((61..=63).contains(&ty));
+                    let _ky = twin.next_range(10, 31); // NewGore Y kick
+                    let _kx = twin.next_range(-20, 21); // NewGore X kick
+                    twin_gore += 1;
+                }
+            }
+            assert_eq!(
+                rng.peek(),
+                twin.peek(),
+                "hitTree={hit_tree}: the ash shake mirrors the C# draws"
+            );
+            let dust_active = dust.slots().iter().filter(|d| d.active).count();
+            assert_eq!(dust_active, twin_dust, "hitTree={hit_tree}: dust count");
+            let gore_active = gore.slots().iter().filter(|g| g.active).count();
+            assert_eq!(gore_active, twin_gore, "hitTree={hit_tree}: gore count");
+            for g in gore.slots().iter().filter(|g| g.active) {
+                // velocity *= 0.5 after the kicks: |v| stays small.
+                assert!(g.velocity.x.abs() < 2.0 && g.velocity.y.abs() < 3.0);
+            }
         }
     }
 

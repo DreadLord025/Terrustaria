@@ -2268,40 +2268,39 @@ pub fn replay_hit_dust(
                 live_dust(s, t, dir, -1.0, s.alpha, s.color, s.scale, rng, dust, ctx, world);
             }
         }
-        // `:85704-85849` — the ×30 dust-5 critter groups: 153, 177,
-        // 494/495, 496/497, 498-506, 611/689.
+        // `NPC.cs:86838-86929`/`:86975-86992` — the ×30 dust-5 critter
+        // groups: 153, 177, 494/495, 496/497, 498-506, 611/689.
         153 | 177 | 494 | 495 | 496 | 497 | 498..=506 | 611 | 689 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 30.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:85860-85867` — 624: ×20 dust 5.
+        // `NPC.cs:86993-87011` — 624: ×20 dust 5.
         624 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:85879-85886` — 628: ×20 dust 3.
+        // `NPC.cs:87012-87030` — 628: ×20 dust 3.
         628 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 3, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:85898-85934` — the butterfly/moth groups: ×20, the per-type
+        // `NPC.cs:87031-87074` — the butterfly/moth groups: ×20, the per-type
         // dust 86+offset below the group's last id, else 138.
         646..=652 | 639..=645 => {
             let t = match s.npc_type {
-                646..=651 => 86 + (s.npc_type - 646), // `:85901-85904`
-                639..=644 => 86 + (s.npc_type - 639), // `:85924-85927`
+                646..=651 => 86 + (s.npc_type - 646), // `:87033-87037`
+                639..=644 => 86 + (s.npc_type - 639), // `:87056-87060`
                 _ => 138, // 652 / 645
             };
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, t, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:85942-85949`/`:86092-86135`/`:86244-86251` — the ×20 dust-5
-        // critter groups: the big list, the penguins/168/470, 361, the
-        // ducks.
+        // `NPC.cs:87075-87351` — the ×20 dust-5 critter/dust groups: the big
+        // list, the penguins/168/470, 361, the ducks.
         46 | 55 | 67 | 74 | 102 | 224 | 230 | 297 | 298 | 299 | 300 | 303 | 337 | 538
         | 540 | 587 | 610 | 614 | 616 | 617 | 625 | 626 | 627 | 615 | 671..=675
         | 148 | 149 | 168 | 470 | 361 | 362..=365 => {
@@ -2309,7 +2308,7 @@ pub fn replay_hit_dust(
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86145-86166` — the bound town slimes: 687 → dust 16, 685 →
+        // `NPC.cs:87278-87307` — the bound town slimes: 687 → dust 16, 685 →
         // dust 0 (the death PoofOfSmoke is g60's).
         687 | 685 => {
             let t = if s.npc_type == 687 { 16 } else { 0 };
@@ -2317,19 +2316,19 @@ pub fn replay_hit_dust(
                 live_dust(s, t, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86173-86197` — the fish pair 607/688: ×20 dust 45.
+        // `NPC.cs:87308-87351` — the fish pair 607/688: ×20 dust 45.
         607 | 688 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 45, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86217-86224` — the scorpions: ×20 dust 203.
+        // `NPC.cs:87352-87378` — the scorpions: ×20 dust 203.
         366 | 367 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 203, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86271-86378` — the ×20 dust-5 groups: the seagulls, grebes,
+        // `NPC.cs:87406-87543` — the ×20 dust-5 groups: the seagulls, grebes,
         // Nutcrackers, Krampus, Elf Archer, the corruption critters
         // (47/57/58/464/465).
         602 | 603 | 608 | 609 | 348 | 349 | 351 | 350 | 47 | 57 | 58 | 464 | 465 => {
@@ -2337,27 +2336,27 @@ pub fn replay_hit_dust(
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86409-86416` — the spectral group: ×100 dust 5, this.alpha.
+        // `NPC.cs:87544-87583` — the spectral group: ×100 dust 5, this.alpha.
         173 | 174 | 181 | 182 | 268 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, s.alpha, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86504-86511` — 157: ×100 dust 5.
+        // `NPC.cs:87639-87655` — 157: ×100 dust 5.
         157 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:86545-86559` — the antlions: dust 250; the Larvae (582)
-        // overrides the live multiplier to 30 (`:86549-86552`).
+        // `NPC.cs:87680-87741` — the antlions: dust 250; the Larvae (582)
+        // overrides the live multiplier to 30 (`:87684-87688`).
         69 | 581 | 580 | 508 | 509 | 582 => {
             let mult = if s.npc_type == 582 { 30.0 } else { 100.0 };
             for _ in 0..hit_count(s.dmg, s.life_max, mult) {
                 live_dust(s, 250, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:84534-84541`/`:84592-84623` — the martian-divisor rows:
+        // `NPC.cs:85645-85664`/`:85703-85747` — the martian-divisor rows:
         // Scutlix 227, 482/483 dust 240, 631 dust 1.
         391 | 482 | 483 | 631 => {
             let t = match s.npc_type {
@@ -2372,7 +2371,7 @@ pub fn replay_hit_dust(
                 count += 1;
             }
         }
-        // `:84554-84563` — the saucer parts: ×20 dust 228 at (-dir,-1),
+        // `NPC.cs:85665-85702` — the saucer parts: ×20 dust 228 at (-dir,-1),
         // the Centre-Lerp 0.25 + scale 0.5 (the 384 shape).
         392..=395 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
@@ -2383,13 +2382,14 @@ pub fn replay_hit_dust(
                 d.scale = 0.5;
             }
         }
-        // `:86898-86924` — 343/691: ×100 dust 5.
+        // `NPC.cs:88033-88071` — 343/691: ×100 dust 5.
         343 | 691 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:81813-81836` — the Rainbow Slime's live shimmer: ×100 loop,
+        // `NPC.cs:82821-82875` — the Prismatic Lacewing / Empress Butterfly
+        // (661)'s live shimmer: ×100 loop,
         // the Next(5)==0 gate per iteration; the hsl colour arg (×0.5
         // byte truncation, alpha 255·0.5 → 127), dust 267; the position
         // re-anchor = Centre + NextVector2Circular(w,h) (NextFloat unit
@@ -2401,7 +2401,7 @@ pub fn replay_hit_dust(
             let mut i = 0u32;
             while (i as f64) < bound {
                 if rng.next_max(5) == 0 {
-                    // `:81822` — hslToRgb(i/100 % 1, 1, 0.5) * 0.5f.
+                    // `:82830` — hslToRgb(i/100 % 1, 1, 0.5) * 0.5f.
                     let hsl = tr_core::tile_light::hsl_to_rgb(i as f32 / 100.0 % 1.0, 1.0, 0.5);
                     let tint = Color::new(
                         (hsl[0] * 255.0 * 0.5) as u8,
@@ -2410,19 +2410,19 @@ pub fn replay_hit_dust(
                         (255.0 * 0.5) as u8,
                     );
                     let idx = live_dust(s, 267, 0.0, 0.0, 0, tint, 1.0, rng, dust, ctx, world);
-                    // `:81823` — NextVector2Circular: unit angle draw,
+                    // `:82832` — NextVector2Circular: unit angle draw,
                     // then the radius draw (Utils.cs:1261-1268).
                     let angle = (std::f32::consts::TAU * rng.next_float()) as f64;
                     let unit = Vec2::new(angle.cos() as f32, angle.sin() as f32);
                     let circ = unit * Vec2::new(s.w as f32, s.h as f32) * rng.next_float();
                     let d = dust.slot_mut(idx);
                     d.position = Vec2::new(s.cx + circ.x, s.cy + circ.y);
-                    d.velocity = d.position - Vec2::new(s.cx, s.cy); // `:81824`
-                    d.no_gravity = true; // `:81825`
-                    d.fade_in = 0.6 + rng.next_float() * 0.7; // `:81826`
-                    d.scale = 0.35; // `:81827`
+                    d.velocity = d.position - Vec2::new(s.cx, s.cy); // `:82833`
+                    d.no_gravity = true; // `:82834`
+                    d.fade_in = 0.6 + rng.next_float() * 0.7; // `:82835`
+                    d.scale = 0.35; // `:82836`
                     if idx != 6000 {
-                        // `:81830-81833` — the CloneDust sibling.
+                        // `:82837-82845` — the CloneDust sibling.
                         let sib = dust.clone_dust(rng, ctx, world, idx);
                         let sd = dust.slot_mut(sib);
                         sd.scale /= 2.0;
@@ -2433,7 +2433,7 @@ pub fn replay_hit_dust(
                 i += 1;
             }
         }
-        // `:81862-81871` — 521: ×200 dust-228 NewDustDirect at (6·dir,
+        // `NPC.cs:82876-82898` — 521: ×200 dust-228 NewDustDirect at (6·dir,
         // vy), Transparent, scale 3, noGravity + velocity ×5.
         521 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 200.0) {
@@ -2442,11 +2442,11 @@ pub fn replay_hit_dust(
                     6.0 * dir, s.vy, 0, Color::TRANSPARENT, 3.0,
                 );
                 let d = dust.slot_mut(idx);
-                d.no_gravity = true; // `:81869`
-                d.velocity *= 5.0; // `:81870`
+                d.no_gravity = true; // `:82883`
+                d.velocity *= 5.0; // `:82885`
             }
         }
-        // `:89526-89548`/`:89690-89700` — the three spheres are handled
+        // `NPC.cs:90780-90807`/`:90948-90961` — the three spheres are handled
         // ABOVE the life gate (the every-strike arms); this match never
         // sees 25/33/30/665.
         _ => {}
@@ -2497,11 +2497,12 @@ mod tests {
             ai3: 0.0,
             ai1: 0.0,
             old_pos: [Vec2::ZERO; 60],
-            // The test helper's kinds: 519→20, 402→36, everything else
-            // the default 10 (`NPCID.cs:10450`'s full table).
+            // NPCID.Sets.TrailCacheLength (`NPCID.cs:4809`): 402→36,
+            // 519/522/620→20, 677→60, everything else the default 10.
             trail_len: match npc_type {
-                519 => 20,
+                519 | 522 | 620 => 20,
                 402 => 36,
+                677 => 60,
                 _ => 10,
             },
             // The latch witnesses arm the flag explicitly (the strike
@@ -2550,7 +2551,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 — the slime arm's draw mirror (`NPC.cs:84745-84748`):
+    /// W4-g62 — the slime arm's draw mirror (`NPC.cs:85858-85864`):
     /// ×(dmg/lifeMax·100) dust 4 with the NPC's alpha/color, each spawn
     /// the verbatim pool internals — replay equals a hand-rolled twin
     /// pool call-for-call, stream included.
@@ -2568,7 +2569,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(11);
         let mut dust = DustPool::new();
         replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
-        // The twin: 5/25 × 100 = 20 spawns, dust 4, (1, -1), alpha 0,
+        // The twin: 5/25 × 100 = 20 spawns, dust 4, (1, -1), alpha 175,
         // the blue tint, scale 1.
         let mut twin_rng = UnifiedRandom::new(11);
         let mut twin = DustPool::new();
@@ -2588,19 +2589,16 @@ mod tests {
     /// (0, 0, 0, 0) (`NPC.cs:8566`) stands and `hit_color` yields
     /// `Color::default()` (the old `[255, 255, 255, 255]` row is gone in
     /// `npc/data.rs:166-178`). The live runtime tint (paint / `ai[1]`
-    /// morph, `NPC.cs:61281-61385`) still overrides the variant row.
+    /// morph, `NPC.cs:61272-61385`) is gated `type == 1`, so a Slimeling
+    /// (81) never carries a non-default live colour.
     #[test]
     fn w4_g62_the_slimeling_hit_tint_is_the_default_transparent_black() {
         let mut n = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
-        n.slime = SlimeVariant::Slimeling;
+        n.set_slime_variant(SlimeVariant::Slimeling);
         n.hp = 40;
         n.max_hp = 40;
         let s = HitDustSnapshot::capture(&n, 5, 1);
         assert_eq!(s.color, Color::default(), "case -1 leaves color default");
-        // The runtime colour (`this.color`) wins when it is non-default.
-        n.color = [12, 34, 56, 78];
-        let s = HitDustSnapshot::capture(&n, 5, 1);
-        assert_eq!(s.color, Color::new(12, 34, 56, 78), "the live tint wins");
         // A plain Blue Slime keeps its SetDefaults row.
         let mut blue = Npc::new(NpcKind::Slime, 100.0, 100.0, 1, 0.0);
         blue.slime = SlimeVariant::Blue;
@@ -2608,7 +2606,7 @@ mod tests {
         assert_eq!(sb.color, Color::new(0, 80, 255, 100));
     }
 
-    /// W4-g62 — the zombie group's tail draws (`NPC.cs:86945-86966`):
+    /// W4-g62 — the zombie group's tail draws (`NPC.cs:88072-88102`):
     /// the 186 gore gate consumes exactly ONE Next(5) after the dust
     /// loop; on ==0 the body 242 spawns (batch 35 — the f5 hand-off),
     /// otherwise nothing; a plain zombie draws none.
@@ -2631,7 +2629,7 @@ mod tests {
             );
         }
         if twin_rng.next_max(5) == 0 {
-            // `:86947` — the gated body, scale 1f default, at position.
+            // `:88080-88082` — the gated body, scale 1f default, at position.
             twin_gore.new_gore(&mut twin_rng, &world, Vec2::new(100.0, 100.0), Vec2::ZERO, 242, 1.0);
         }
         assert_eq!(rng, twin_rng);
@@ -2654,7 +2652,7 @@ mod tests {
         assert_eq!(dust2.slots(), plain.slots());
     }
 
-    /// W4-g62 — the SlimedZombie's extra loop (`NPC.cs:86953-86959`):
+    /// W4-g62 — the SlimedZombie's extra loop (`NPC.cs:88088-88094`):
     /// ×200 dust 4 at height 24 (NOT the NPC's 18), alpha 125, the blue
     /// tint — after the ×100 dust-5 main loop.
     #[test]
@@ -2684,7 +2682,7 @@ mod tests {
         assert_eq!(dust.slots(), twin.slots());
     }
 
-    /// W4-g62 — the zombie-goldfish dry triple (`NPC.cs:86960-86966`):
+    /// W4-g62 — the zombie-goldfish dry triple (`NPC.cs:88095-88101`):
     /// 590/591 spawn 3 dust 6 ONLY when `!base.wet`; the wet snapshot
     /// stops after the main loop.
     #[test]
@@ -2707,7 +2705,7 @@ mod tests {
     }
 
     /// W4-g62 — the EoS/hornet arms pass the NPC's alpha/color/scale
-    /// through (`NPC.cs:87508`/`:89708`): dust 18, scale = this.scale.
+    /// through (`NPC.cs:88648-88656`/`:90962-90970`): dust 18, scale = this.scale.
     #[test]
     fn w4_g62_the_eos_arm_passes_the_npc_rows() {
         let world = air();
@@ -2741,7 +2739,7 @@ mod tests {
     }
 
     /// W4-g62 — the skeleton arm's dust 26 and ×50 bound
-    /// (`NPC.cs:88531-88534`), the bat arm's ×30 (`:85801`).
+    /// (`NPC.cs:89675-89683`), the bat arm's ×30 (`:86930-86938`).
     #[test]
     fn w4_g62_the_skeleton_and_bat_arms_match_their_rows() {
         let world = air();
@@ -2783,7 +2781,7 @@ mod tests {
     }
 
     /// W4-g62 batch 2 — the jellyfish trio's per-type tint
-    /// (`NPC.cs:85536-85544`): ×50 dust 4, the blue/pink/green rows.
+    /// (`NPC.cs:86666-86693`): ×50 dust 4, the blue/pink/green rows.
     #[test]
     fn w4_g62_the_jellyfish_tints_match_the_rows() {
         let world = air();
@@ -2794,7 +2792,7 @@ mod tests {
             (64, Color::new(225, 70, 140, 100)),
             (103, Color::new(70, 225, 140, 100)),
         ] {
-            let s = snap(t, 60, 60, 3.0); // ×50 → 2 (3/60·50 = 2.5 → 3? no: 2.5 → 3)
+            let s = snap(t, 60, 60, 3.0); // ×50 → 3 (3/60·50 = 2.5, i = 0,1,2 < 2.5)
             let mut rng = UnifiedRandom::new(21);
             let mut dust = DustPool::new();
             replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
@@ -2811,8 +2809,8 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 2 — the lava arm's per-dust Next(8) (`NPC.cs:85568-
-    /// 85572`): the roll rides AFTER the spawn internals, != 0 sets
+    /// W4-g62 batch 2 — the lava arm's per-dust Next(8) (`NPC.cs:86694-
+    /// 86715`): the roll rides AFTER the spawn internals, != 0 sets
     /// noGravity; the whole ×80 sequence mirrors call-for-call.
     #[test]
     fn w4_g62_the_lava_arm_rolls_next8_after_each_spawn() {
@@ -2839,7 +2837,7 @@ mod tests {
         assert_eq!(dust.slots(), twin.slots());
     }
 
-    /// W4-g62 batch 2 — the IceSlime pair (`NPC.cs:85343-85345`): each
+    /// W4-g62 batch 2 — the IceSlime pair (`NPC.cs:86456-86476`): each
     /// iteration spawns dust 76 (noGravity) THEN dust 4 (frost tint,
     /// alpha 100) — the pair order is the stream order.
     #[test]
@@ -2847,12 +2845,12 @@ mod tests {
         let world = air();
         let ctx = ctx();
         let mut gore = GorePool::new();
-        let s = snap(147, 30, 30, 1.0); // ×50 → 1 pair
+        let s = snap(147, 30, 30, 1.0); // ×50 → 2 pairs (1/30·50 = 1.67 → 2 iterations)
         let mut rng = UnifiedRandom::new(29);
         let mut dust = DustPool::new();
         replay_hit_dust(&s, &mut rng, &mut dust, &mut gore, &ctx, &world);
         let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        // `NPC.cs:85341`: dmg 1 / lifeMax 30 * 50 = 1.67 -> two pairs.
+        // `NPC.cs:86460`: dmg 1 / lifeMax 30 * 50 = 1.67 -> two pairs.
         assert_eq!(live.len(), 4);
         for (i, d) in live.iter().enumerate() {
             assert_eq!(d.dust_type, if i % 2 == 0 { 76 } else { 4 });
@@ -2866,7 +2864,7 @@ mod tests {
     }
 
     /// W4-g62 batch 2 — the Burning Sphere's every-strike burst
-    /// (`NPC.cs:89529-89536`): 40 dusts even on the KILLING blow (no
+    /// (`NPC.cs:90780-90793`): 40 dusts even on the KILLING blow (no
     /// life gate), the reflected-velocity pair shape, the stream
     /// mirrors the 20 pairs exactly.
     #[test]
@@ -2901,8 +2899,8 @@ mod tests {
         assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 40);
     }
 
-    /// W4-g62 batch 2 — King Slime's ×300 bound (`NPC.cs:85674-85677`)
-    /// and the hallow trio's velocity ×1.5 post-write (`:85484-85485`).
+    /// W4-g62 batch 2 — King Slime's ×300 bound (`NPC.cs:86802-86837`)
+    /// and the hallow trio's velocity ×1.5 post-write (`:86605-86625`).
     #[test]
     fn w4_g62_king_slime_and_hallow_rows() {
         let world = air();
@@ -2933,7 +2931,7 @@ mod tests {
     }
 
     /// W4-g62 batch 3 — the Water Sphere/Chaos Ball pair shapes
-    /// (`NPC.cs:89543-89547`/`:89695-89699`): dust 172 at 1.2/0.6 and
+    /// (`NPC.cs:90794-90807`/`:90948-90961`): dust 172 at 1.2/0.6 and
     /// dust 27 at 2/1, every strike, the stream mirrors all 20 pairs.
     #[test]
     fn w4_g62_the_water_and_chaos_sphere_pairs() {
@@ -2969,7 +2967,7 @@ mod tests {
     }
 
     /// W4-g62 batch 3 — the Meteor Head's selector-then-pair order
-    /// (`NPC.cs:89476-89483`): Next(2) BEFORE the first spawn, the
+    /// (`NPC.cs:90722-90755`): Next(2) BEFORE the first spawn, the
     /// dust-6 pair after; one iteration mirrors exactly.
     #[test]
     fn w4_g62_the_meteor_head_selector_rides_before_the_spawn() {
@@ -3004,7 +3002,7 @@ mod tests {
     }
 
     /// W4-g62 batch 3 — the Fire Imp's own-velocity dust 6
-    /// (`NPC.cs:89509-89510`): scale 2.5, alpha 100, noGravity.
+    /// (`NPC.cs:90756-90765`): scale 2.5, alpha 100, noGravity.
     #[test]
     fn w4_g62_the_fire_imp_rides_its_own_velocity() {
         let world = air();
@@ -3030,7 +3028,7 @@ mod tests {
     }
 
     /// W4-g62 batch 3 — the Fishron/Sharkron/WanderingEye live arms are
-    /// the plain ×100 dust-5 shape (`NPC.cs:84264`/`:84213`/`:86527`);
+    /// the plain ×100 dust-5 shape (`NPC.cs:85369-85376`/`:85317-85339`/`:87656-87679`);
     /// the Wandering Eye's eye-pop latch flag is FALSE here (the
     /// capture computes the gate — the latched body's witness is
     /// `w4_g62_the_eye_pop_latch_spawns_one_gore_once`).
@@ -3063,8 +3061,8 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 4 — the WoF/Hungry/Leech FLAT counts (`NPC.cs:87362`
-    /// 20, `:87414`/`:87440` 5): no dmg bound — a 1-damage hit and an
+    /// W4-g62 batch 4 — the WoF/Hungry/Leech FLAT counts (`NPC.cs:88504-88515`
+    /// 20, `:88556-88565`/`:88582-88591` 5): no dmg bound — a 1-damage hit and an
     /// overkill hit draw the same count.
     #[test]
     fn w4_g62_the_wof_family_counts_are_flat() {
@@ -3086,8 +3084,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 4 — the Wyvern's dust-16 post-writes (`NPC.cs:88915-
-    /// 88917`): scale 1.5 at spawn, velocity ×1.5, noGravity — the LIVE
+    /// W4-g62 batch 4 — the Wyvern's dust-16 post-writes (`NPC.cs:90082-90093`): scale 1.5 at spawn, velocity ×1.5, noGravity — the LIVE
     /// multiplier is 1.5, not the death half's 2.
     #[test]
     fn w4_g62_the_wyvern_live_multiplier_is_1_5() {
@@ -3112,8 +3109,8 @@ mod tests {
     }
 
     /// W4-g62 batch 4 — the worm/boss dust-18 arms pass the NPC rows and
-    /// the ×100/×50 bounds (`NPC.cs:87560`/`:87626`/`:87485`/`:87594`/
-    /// `:87345`/`:87279`).
+    /// the ×100/×50 bounds (`NPC.cs:88702-88717`/`:88768-88781`/`:88627-88647`/
+    /// `:88736-88751`/`:88487-88503`/`:88414-88446`).
     #[test]
     fn w4_g62_the_worm_and_boss_bounds() {
         let world = air();
@@ -3135,9 +3132,10 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 5 — the martian divisor (`NPC.cs:84306`): the ×50
-    /// sits INSIDE the divisor — a full-lifeMax hit draws 0, a 50×
-    /// lifeMax hit draws exactly 1 (NOT the ×mult arms' shape).
+    /// W4-g62 batch 5 — the martian divisor (`NPC.cs:85413-85421`): the
+    /// ×50 sits INSIDE the divisor — a full-lifeMax hit gives bound 0.02,
+    /// so index 0 < 0.02 still draws 1 (not 0); a 50× lifeMax hit gives
+    /// bound 1.0 → 1 too (NOT the ×mult arms' shape).
     #[test]
     fn w4_g62_the_martian_bound_divides_by_lifemax_times_50() {
         let world = air();
@@ -3145,7 +3143,7 @@ mod tests {
         let mut gore = GorePool::new();
         // 382/390/383/385/386/389 emit dust 227; the Drone 388 and Probe
         // 399 reuse the martian divisor but the dust-226 Lerp shape
-        // (`NPC.cs:84470-84479`/`:84502-84511`).
+        // (`NPC.cs:85581-85612`/`:85613-85644`).
         for (t, ty) in [
             (382, 227),
             (390, 227),
@@ -3173,7 +3171,7 @@ mod tests {
     }
 
     /// W4-g62 batch 5 — the ForceBubble/Turret/Walker Lerp arm
-    /// (`NPC.cs:84348-84350`): dust 226 at (-dir,-1), the position lerps
+    /// (`NPC.cs:85453-85560`): dust 226 at (-dir,-1), the position lerps
     /// 0.25 toward Centre, scale pinned 0.5 — the mirror replays the
     /// exact post-writes on the twin pool.
     #[test]
@@ -3183,7 +3181,7 @@ mod tests {
         let mut gore = GorePool::new();
         for (t, mult) in [(384, 50.0), (387, 20.0), (520, 20.0)] {
             // 40 dusts: 384 `dmg/lifeMax*50`, 387/520 `dmg/lifeMax*20`
-            // (`NPC.cs:84346` / `:84406` / `:84429`).
+            // (`NPC.cs:85453` / `:85513` / `:85536`).
             let dmg = 40.0 * 1000.0 / mult;
             let s = snap(t, 1000, 1000, dmg);
             let mut rng = UnifiedRandom::new(73);
@@ -3206,10 +3204,9 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 6 — the solar gated-child order (`NPC.cs:82791-
-    /// 82799`): the parent 241's internals draw FIRST, then the Next(4)
+    /// W4-g62 batch 6 — the solar gated-child order (`NPC.cs:83828-84046`): the parent 241's internals draw FIRST, then the Next(4)
     /// gate; on a hit the child 6 spawns with the four post-writes. The
-    /// 418 arm's gate is Next(2) (`:82966`) — twice the child rate.
+    /// 418 arm's gate is Next(2) (`:84017`) — twice the child rate.
     #[test]
     fn w4_g62_the_solar_child_gate_rides_after_the_parent() {
         let world = air();
@@ -3251,8 +3248,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 7 — the Vortex rows (`NPC.cs:83043-83053`/`:83090-
-    /// 83100`/`:83129-83139`/`:83211-83221`/`:83251-83254`): the 229
+    /// W4-g62 batch 7 — the Vortex rows (`NPC.cs:84098-84345`): the 229
     /// child, 426's ×50, 427's Next(2), and the Larva's gate-free live
     /// loop (a full-life hit draws exactly the parent count).
     #[test]
@@ -3305,8 +3301,7 @@ mod tests {
         assert_eq!(dust.slots(), twin.slots());
     }
 
-    /// W4-g62 batch 8 — the Nebula rows (`NPC.cs:83280-83288`/`:83318-
-    /// 83326`/`:83351-83359`/`:83384-83392`): dust 249 parent + 242
+    /// W4-g62 batch 8 — the Nebula rows (`NPC.cs:84346-84490`): dust 249 parent + 242
     /// child; 423 ×50 Next(4), 421/420 ×20 Next(2).
     #[test]
     fn w4_g62_the_nebula_rows() {
@@ -3343,7 +3338,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 9 — the Stardust Cell ring (`NPC.cs:83415-83432`):
+    /// W4-g62 batch 9 — the Stardust Cell ring (`NPC.cs:84491-84514`):
     /// bound 10 + dmg/10 (no lifeMax), the DEAD vector draws consumed
     /// per iteration, the re-anchor + velocity + scale draws mirror.
     #[test]
@@ -3388,7 +3383,7 @@ mod tests {
         assert_eq!(dust.slots(), twin.slots());
     }
 
-    /// W4-g62 batch 9 — the Stardust dust-17 arms (`NPC.cs:83487-83491`
+    /// W4-g62 batch 9 — the Stardust dust-17 arms (`NPC.cs:84561-84755`
     /// etc.): the child carries ONLY noGravity; 407's parent is scale
     /// 0.75 Transparent, its gate Next(2); 410's bound ×10.
     #[test]
@@ -3424,7 +3419,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 10 — the sandwalker gate (`NPC.cs:83765`): the
+    /// W4-g62 batch 10 — the sandwalker gate (`NPC.cs:84863`): the
     /// Next(4) draws for 524 TOO (the `&& child > 0` short-circuits
     /// AFTER the draw) — 524's stream carries the gate but no child.
     #[test]
@@ -3476,8 +3471,7 @@ mod tests {
         assert_eq!(dust2.slots(), twin2.slots());
     }
 
-    /// W4-g62 batch 10 — the Djinn's live post-writes (`NPC.cs:83873-
-    /// 83875`): ×2 NOT the death ×2+fadeIn; the sharks' alpha-100 dust
+    /// W4-g62 batch 10 — the Djinn's live post-writes (`NPC.cs:84967-84990`): ×2 NOT the death ×2+fadeIn; the sharks' alpha-100 dust
     /// 250 ×30; the tomb crawlers' dust 237 ×100.
     #[test]
     fn w4_g62_the_djinn_shark_and_crawler_rows() {
@@ -3514,7 +3508,7 @@ mod tests {
     }
 
     /// W4-g62 batch 11 — the ×150 groups and the dust-137/0 rows
-    /// (`NPC.cs:86734`/`:86791`/`:86811`/`:86832`/`:86852`/`:86872`).
+    /// (`NPC.cs:87777-88032`).
     #[test]
     fn w4_g62_the_batch11_rows() {
         let world = air();
@@ -3538,8 +3532,8 @@ mod tests {
     }
 
     /// W4-g62 batch 12 — the town-NPC arms are the ×100 dust-5 shape
-    /// (`NPC.cs:87658` etc.); the Princess 663 is NOT in this group (her
-    /// own `:88411` arm lands with the next batch — a live 663 snapshot
+    /// (`NPC.cs:89430-89558` etc.); the Princess 663 is NOT in this group (her
+    /// own `:89559` arm lands with the next batch — a live 663 snapshot
     /// currently emits nothing, the documented pending row).
     #[test]
     fn w4_g62_the_town_arms_share_the_dust5_shape() {
@@ -3557,8 +3551,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 13 — the Mimic's ai[3] selector (`NPC.cs:89924-
-    /// 89931`): 2 → dust 10, 3 → dust 37, else 7; the DD2 skeletons'
+    /// W4-g62 batch 13 — the Mimic's ai[3] selector (`NPC.cs:89921-89953`): 2 → dust 10, 3 → dust 37, else 7; the DD2 skeletons'
     /// scale-1.1 post-write; the Ice Elemental / Pigron trio's ×1.5 velocity.
     #[test]
     fn w4_g62_the_mimic_selector_and_the_batch13_rows() {
@@ -3595,7 +3588,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 14 — the Cursed Skull pair (`NPC.cs:89121-89127`):
+    /// W4-g62 batch 14 — the Cursed Skull pair (`NPC.cs:90318-90333`):
     /// dust 15 then dust 26 per iteration, both noLight ×1.3, the first
     /// also noGravity — the full mirror on one iteration.
     #[test]
@@ -3669,7 +3662,7 @@ mod tests {
     }
 
     /// W4-g62 batch 15 — the confetti slime's full draw sequence
-    /// (`NPC.cs:84730-84741`): 10 × (type arg + internals + 2 jitter
+    /// (`NPC.cs:85834-85857`): 10 × (type arg + internals + 2 jitter
     /// draws) then 5 × 3 gore-sibling draws, THEN the gel loop.
     #[test]
     fn w4_g62_the_confetti_burst_precedes_the_gel() {
@@ -3704,8 +3697,8 @@ mod tests {
             // `Gore.NewGore`'s own two kicks (`Gore.cs:1327-1328`).
             let _ = twin_rng.next_range(10, 31);
             let _ = twin_rng.next_range(-20, 21);
-            let _ = twin_rng.next_range(-20, 21); // `:84739` scale jitter
-            let _ = twin_rng.next_range(-50, 51); // `:84740` velocity
+            let _ = twin_rng.next_range(-20, 21); // `:85854` scale jitter
+            let _ = twin_rng.next_range(-50, 51); // `:85855` velocity
         }
         for _ in 0..10 {
             twin.new_dust(
@@ -3733,8 +3726,7 @@ mod tests {
     }
 
     /// W4-g62 batch 15 — the pillar tints and the moon-boss scale rows
-    /// (`NPC.cs:84693`/`:84801`/`:84823`/`:84844`/`:84873`/`:84898`/
-    /// `:84915`/`:84782`).
+    /// (`NPC.cs:85781-85814`/`:85815-85831`/`:85891-85909`/`:85910-86058`).
     #[test]
     fn w4_g62_the_pillar_tints_and_moon_scales() {
         let world = air();
@@ -3769,8 +3761,7 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 16 — the Plantera-hook selector (`NPC.cs:87171-
-    /// 87182`): 262 above half life draws Next(3) per iteration (!=0 →
+    /// W4-g62 batch 16 — the Plantera-hook selector (`NPC.cs:88304-88323`): 262 above half life draws Next(3) per iteration (!=0 →
     /// 166, else 167); at/below half NO draw, always 167; 263/264 never
     /// draw the gate. The half is INTEGER (`lifeMax / 2`).
     #[test]
@@ -3842,7 +3833,7 @@ mod tests {
     }
 
     /// W4-g62 batch 17 — the Truffle Worm bursts on EVERY strike (no
-    /// life gate, `NPC.cs:85246`), FLAT 6 regardless of dmg; the 154
+    /// life gate, `NPC.cs:86360-86369`), FLAT 6 regardless of dmg; the 154
     /// arm's ×0.2 velocity brake.
     #[test]
     fn w4_g62_the_truffle_worm_and_154_rows() {
@@ -3887,7 +3878,7 @@ mod tests {
         assert!(live.iter().all(|d| d.dust_type == 40));
     }
 
-    /// W4-g62 batch 18 — the 472 per-dust gate (`NPC.cs:89633-89638`):
+    /// W4-g62 batch 18 — the 472 per-dust gate (`NPC.cs:90885-90911`):
     /// Next(3) AFTER the internals, alpha 100 written unconditionally;
     /// the corruption trio's LIVE arm has no velocity ×2.
     #[test]
@@ -4017,12 +4008,13 @@ mod tests {
         }
     }
 
-    /// W4-g62 batch 22 — the Ogre pair (`NPC.cs:82569-82580`): two 268
-    /// spawns per iteration, the ×0.7 byte-truncated tint, the five
-    /// post-writes; the Empress's Next(2) rides BEFORE the spawn; 690
-    /// bursts FLAT 10 even on death.
+    /// W4-g62 batch 22 — the Sand Elemental pair (541,
+    /// `NPC.cs:83594-83616`): two 268 spawns per iteration, the ×0.7
+    /// byte-truncated tint, the five post-writes (the DD2 Ogre 576/577
+    /// is the single dust-273 arm, `NPC.cs:83415-83451`); the Empress's
+    /// Next(2) rides BEFORE the spawn; 690 bursts FLAT 10 even on death.
     #[test]
-    fn w4_g62_the_ogre_pairs_and_the_empress_selector() {
+    fn w4_g62_the_sand_elemental_pair_and_the_empress_selector() {
         let world = air();
         let ctx = ctx();
         let mut gore = GorePool::new();
@@ -4072,7 +4064,7 @@ mod tests {
         assert!(live.iter().all(|d| d.dust_type == 1));
     }
 
-    /// W4-g62 batch 23 — the fairy Lerp-arg draw (`NPC.cs:82715`): the
+    /// W4-g62 batch 23 — the fairy Lerp-arg draw (`NPC.cs:83737-83759`): the
     /// NextFloat rides BEFORE the spawn internals, the tint is the
     /// per-type named-colour lerp, the box is the 8×8 centre box.
     #[test]

@@ -1,5 +1,5 @@
 //! W4-e11 witness pins for the tile-based `TileObjectData.GetTileData(Tile)`
-//! frame-resolution consumer (`TileObjectData.cs:5196-5261`) — the d111
+//! frame-resolution consumer (`TileObjectData.cs:5197-5262`) — the d111
 //! research/08 "open half" (the registry itself is generated-complete, S1-F-7
 //! wave A; this batch ports the RESOLUTION logic, not defs).
 //!
@@ -15,7 +15,7 @@ use tr_core::tileobject::{
 use tr_core::world::World;
 
 /// An active tile of `kind` with the given frames — the resolver reads only
-/// `active`/`kind`/`frame_x`/`frame_y` (`TileObjectData.cs:5198-5213`).
+/// `active`/`kind`/`frame_x`/`frame_y` (`TileObjectData.cs:5199-5214`).
 fn framed(kind: u16, fx: i16, fy: i16) -> Tile {
     Tile {
         kind,
@@ -35,7 +35,7 @@ fn shape(t: &Tile) -> Option<(i32, i32, i32, i32)> {
 
 #[test]
 fn stalactite_165_framey_bands_pick_subtiles_2_1_0() {
-    // GetStyle_Stalactite (:5312-5327) on kind 165 (`Initialize` stalactite
+    // GetStyle_Stalactite (:5313-5328) on kind 165 (`Initialize` stalactite
     // chain): frameY >= 90 -> SubTiles[2] (D_165_S2, 1x1), >= 72 -> [1]
     // (D_165_S1, 1x1 top-anchored), >= 36 -> [0] (D_165_S0, 1x2 origin
     // (0,1)), else the base (1x2 origin (0,0)).
@@ -61,13 +61,13 @@ fn stalactite_165_framey_bands_pick_subtiles_2_1_0() {
     assert_eq!(s1.anchor_top.ty, 169);
     assert_eq!(s2.anchor_top.ty, 0);
     assert_eq!(s2.anchor_bottom.ty, 11);
-    // frameX is irrelevant to the override (:5222-5226 short-circuit).
+    // frameX is irrelevant to the override (:5223-5227 short-circuit).
     assert_eq!(shape(&framed(165, 702, 90)), Some((1, 1, 0, 0)));
 }
 
 #[test]
 fn small_piles_185_framey_18_flips_to_the_2x1_sub() {
-    // GetStyle_SmallPiles (:5303-5310) on kind 185: frameY >= 18 ->
+    // GetStyle_SmallPiles (:5304-5311) on kind 185: frameY >= 18 ->
     // SubTiles[0] (D_185_S0, 2x1), else the base (1x1).
     let base = def_for_tile(185).unwrap();
     assert_eq!(base.get_style_override, GetStyleOverride::SmallPiles);
@@ -79,7 +79,7 @@ fn small_piles_185_framey_18_flips_to_the_2x1_sub() {
 
 #[test]
 fn detritus_233_framey_36_flips_to_the_2x2_sub() {
-    // GetStyle_Detritus (:5294-5301) on kind 233: frameY >= 36 ->
+    // GetStyle_Detritus (:5295-5302) on kind 233: frameY >= 36 ->
     // SubTiles[0] (D_233_S0, 2x2 origin (0,1)), else the base (3x2 origin
     // (1,1)).
     let base = def_for_tile(233).unwrap();
@@ -93,7 +93,7 @@ fn detritus_233_framey_36_flips_to_the_2x2_sub() {
 #[test]
 fn torch_4_multiplier_6_walks_subtiles_then_alternates() {
     // Kind 4 (torch): horizontal, wrap 6, multiplier 6, 20-px coordinate
-    // cells (:5212-5221: full_w = 22, full_h = 22). num5 = num4/6 picks the
+    // cells (:5213-5222: full_w = 22, full_h = 22). num5 = num4/6 picks the
     // sub-tile {8, 11, 17}, num6 = num4%6 the alternate band. Base
     // alternates A1(style 1)/A2(style 2)/A3(style 0); sub8 carries its OWN
     // alternates (S1-F-7a: GetTileData indexes the resolved sub-tile).
@@ -133,7 +133,7 @@ fn torch_4_multiplier_6_walks_subtiles_then_alternates() {
 #[test]
 fn lightbulb_149_multiplier_1_collapses_the_remainder_to_zero() {
     // Kind 149: wrap 6, multiplier 1, alternates A1(style 12)/A2(style 6)/
-    // A3(style 18), all range 0. num6 = num4 % 1 = 0 ALWAYS (:5221), and no
+    // A3(style 18), all range 0. num6 = num4 % 1 = 0 ALWAYS (:5222), and no
     // band contains 0 — the tile-based overload never returns these
     // alternates (they are addressed by GetTileData(type, style, alternate)
     // at placement). Every frame answers the base (bottom-anchored 1).
@@ -149,7 +149,7 @@ fn lightbulb_149_multiplier_1_collapses_the_remainder_to_zero() {
 
 #[test]
 fn closed_door_10_vertical_line_skip_3_decodes_the_frame_pair() {
-    // Kind 10: VERTICAL, wrap 36, multiplier 1, line_skip 3 (:5235-5238:
+    // Kind 10: VERTICAL, wrap 36, multiplier 1, line_skip 3 (:5238-5239:
     // style = num/3*36 + num2, remainder = num%3). full_h = 3*18 = 54.
     let base = def_for_tile(10).unwrap();
     assert!(!base.style_horizontal);
@@ -178,11 +178,11 @@ fn closed_door_10_vertical_line_skip_3_decodes_the_frame_pair() {
 #[test]
 fn open_door_11_line_skip_2_remainder_selects_the_leaf_alternates() {
     // Kind 11 (open door): VERTICAL, wrap 36, multiplier 1, line_skip 2,
-    // full_w = 2*18 = 36. :5237-5238: style = num/2*36 + num2, remainder =
-    // num%2. Alternates in ADD order (:2262-2285): A1/A2 (Style 0, origins
+    // full_w = 2*18 = 36. :5238-5239: style = num/2*36 + num2, remainder =
+    // num%2. Alternates in ADD order (:2262-2286): A1/A2 (Style 0, origins
     // (0,1)/(0,2)) then A3/A4/A5 (Style 1, origins (1,0)/(1,1)/(1,2)) — the
     // remainder picks the first alternate whose Style band contains it
-    // (:5251-5257), so remainder 1 -> A3 (origin (1,0), the right leaf's TOP
+    // (:5252-5258), so remainder 1 -> A3 (origin (1,0), the right leaf's TOP
     // row; the per-row origins (1,1)/(1,2) are placement-addressed, never
     // frame-decoded because the row rides `num2`, not the remainder).
     let base = def_for_tile(11).unwrap();
@@ -205,7 +205,7 @@ fn open_door_11_line_skip_2_remainder_selects_the_leaf_alternates() {
 fn sunflower_20_multiplier_1_collapses_the_remainder_to_zero() {
     // Kind 20 (sunflower): multiplier 1, alternates A1..A10 with
     // Style = 3*i and RandomStyleRange = 3. num6 = num4 % 1 = 0 ALWAYS
-    // (:5221), and every band starts at 3 — the tile-based overload never
+    // (:5222), and every band starts at 3 — the tile-based overload never
     // returns these alternates (the RandomStyleRange bands only bite when
     // StyleMultiplier > 1, like the torch's 6). Every frame answers the
     // base; the alternates are placement-time (`TileObject.cs:761-825`).
@@ -247,10 +247,10 @@ fn campfire_215_wrap_16_horizontal_subtile_pick() {
         tr_core::tileobject::LiquidPlacement::NotAllowed
     );
     // fy 36, fx 54 -> style 17 -> SubTiles[17] (addSubTile(1 + wrap)
-    // :3343). Every 215 sub-tile is field-for-field identical (kind 0, 3x2
+    // :3344). Every 215 sub-tile is field-for-field identical (kind 0, 3x2
     // origin (1,1), water Allowed, anchor_bottom (11,3,0)), so `kind == 0`
     // would accept any sibling sub-tile; pin the resolved identity instead
-    // (the C# returns the `SubTiles[num5]` object, :5241-5248).
+    // (the C# returns the `SubTiles[num5]` object, :5242-5249).
     let s17 = base
         .subtiles
         .iter()
@@ -263,7 +263,7 @@ fn campfire_215_wrap_16_horizontal_subtile_pick() {
 
 #[test]
 fn try_get_tile_bounds_walks_the_frame_remainder() {
-    // TryGetTileBounds (:5163-5194) on a 2x2 chest (kind 21, coordinate
+    // TryGetTileBounds (:5164-5195) on a 2x2 chest (kind 21, coordinate
     // heights [16,18], padding 2 -> full_w 36, full_h 38, CoordinateWidth
     // 16): the bottom-right cell (frameX 18, frameY 20) walks left once
     // (18 >= 16) and up once (20 >= 16) -> origin (x-1, y-1), size 2x2.
@@ -301,7 +301,7 @@ fn try_get_tile_bounds_walks_the_frame_remainder() {
 
 #[test]
 fn tile_death_checks_resolve_the_frame_then_fall_back_to_the_globals() {
-    // CheckWaterDeath(Tile)/CheckLavaDeath(Tile) (:5083-5119).
+    // CheckWaterDeath(Tile)/CheckLavaDeath(Tile) (:5084-5120).
     // Torch 4: own flags water_death/lava_death true, global checks OFF —
     // both die regardless of the global tables.
     let t = framed(4, 0, 0);
@@ -323,7 +323,7 @@ fn tile_death_checks_resolve_the_frame_then_fall_back_to_the_globals() {
     let t = framed(51, 0, 0);
     assert!(check_water_death(&t));
     assert!(check_lava_death(&t));
-    // Inactive -> false (:5085-5088/:5109-5112).
+    // Inactive -> false (:5086-5089/:5110-5113).
     let mut t = framed(4, 0, 0);
     t.flags &= !tr_core::tile::FLAG_ACTIVE;
     assert!(!check_water_death(&t));

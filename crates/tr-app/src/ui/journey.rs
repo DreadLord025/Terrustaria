@@ -1515,13 +1515,9 @@ pub fn grid_hit(list: [f32; 4], scroll: f32, count: usize, mouse: Vec2) -> Optio
 }
 
 /// `UICreativeItemGrid.DrawSlot`'s context pick (`UICreativeItemGrid.cs:21`):
-/// 29 fully researched, 34 partial.
+/// 29 fully researched, 34 partial — the `creative_items` helper.
 pub fn grid_context(tracker: &ResearchTracker, kind: u16) -> i32 {
-    if tracker.is_fully_researched(kind) {
-        29
-    } else {
-        34
-    }
+    super::creative_items::slot_context(tracker.is_fully_researched(kind))
 }
 
 /// `ItemSlot.Draw`'s context tints (`ItemSlot.cs:2253-2259`): 29
@@ -2067,14 +2063,16 @@ fn draw_duplication_page(
         if cell[1] + 44.0 < l.list[1] || cell[1] > l.list[1] + l.list[3] {
             continue; // the view culling (`GetGridParameters`, `:89-96`)
         }
-        let ctx = grid_context(tracker, kind);
+        // `DrawSlot`'s context pick (`UICreativeItemGrid.cs:21`) via the
+        // `creative_items` helper.
+        let ctx = super::creative_items::slot_context(tracker.is_fully_researched(kind));
         let item = ItemSlot {
             kind,
             name: crate::registry::name(kind),
             count: 1,
             prefix: 0,
         };
-        if tracker.is_newly_researched(kind) {
+        if super::creative_items::shiny_override(tracker.is_newly_researched(kind)) {
             // `UICreativeItemGrid.DrawSlot` (`:31-33`): the new-item shimmer
             // override (Inventory_Back15 + the mouseTextColor-scale tint).
             slot::draw_slot_new_shiny(
@@ -2525,22 +2523,22 @@ pub fn slider_value_at(bar: [f32; 4], mouse_y: f32) -> f32 {
     ((mouse_y - bottom) / (top - bottom)).clamp(0.0, 1.0)
 }
 
-/// `ModifyTimeRate.UpdateInfoFromSliderValueCache` (`CreativePowers.cs:877-880`):
+/// `ModifyTimeRate.UpdateInfoFromSliderValueCache` (`CreativePowers.cs:882-885`):
 /// `TargetTimeRate = (int)Math.Round(Remap(v, 0, 1, 1, 24))` — banker's
 /// rounding (`Math.Round`), so 0.5 → 12.5 → 12.
 pub fn time_rate_from_cache(v: f32) -> f32 {
     (1.0 + v * 23.0).round_ties_even()
 }
 
-/// The inverse of [`time_rate_from_cache`] (`CreativePowers.cs:969-975`'s
-/// `ModifyTimeRate.Save`/`UpdateInfoFromSliderValueCache` pair): the wire
+/// The inverse of [`time_rate_from_cache`] (`CreativePowers.cs:972-981`'s
+/// `ModifyTimeRate.Save`/`Load`/`UpdateInfoFromSliderValueCache` pair): the wire
 /// cache whose `UpdateInfoFromSliderValueCache` reads back as `rate`.
 pub fn time_rate_cache_from_rate(rate: f32) -> f32 {
     ((rate - 1.0) / 23.0).clamp(0.0, 1.0)
 }
 
 /// The inverse of `difficulty_strength_from_cache` (`CreativePowers.cs:
-/// 1162-1171`'s `DifficultySliderPower.Load`): the canonical cache whose
+/// 1186-1190`'s `DifficultySliderPower.Load`): the canonical cache whose
 /// forward two-segment remap quantises to `strength`. Mirrors the private
 /// `tr-core` helper (`wld/sections/creative_powers.rs`).
 pub fn difficulty_cache_from_strength(strength: f32) -> f32 {
@@ -2552,7 +2550,7 @@ pub fn difficulty_cache_from_strength(strength: f32) -> f32 {
     cache.clamp(0.0, 1.0)
 }
 
-/// `value.ToString("F2")` (`CreativePowers.cs:1146`, `:1702`) under the
+/// `value.ToString("F2")` (`CreativePowers.cs:1152`, `:1725`) under the
 /// thread culture Terraria sets (`LanguageManager.cs:95`): two decimals with
 /// that culture's `NumberDecimalSeparator` (`,` on the shipped it/de/fr/es/
 /// ru/pt/pl cultures, `.` elsewhere).
@@ -2571,7 +2569,7 @@ fn format_f2(value: f32) -> String {
     }
 }
 
-/// The x24/x12/x1 labels' rects (`ProvideSlider`, `:893-922`): HAlign 1,
+/// The x24/x12/x1 labels' rects (`ProvideSlider`, `:898-927`): HAlign 1,
 /// VAlign 0/0.5/1 in the panel's inner rect; the hit boxes are the measured
 /// text (the draw pass measures; the click path uses the same fallback).
 pub fn time_label_rects(panel: [f32; 4], sizes: [[f32; 2]; 3]) -> [[f32; 4]; 3] {
@@ -2584,9 +2582,9 @@ pub fn time_label_rects(panel: [f32; 4], sizes: [[f32; 2]; 3]) -> [[f32; 4]; 3] 
 }
 
 /// The weather sliders' 132x180 panel (`ModifyWindDirectionAndStrength.
-/// ProvideSlider`, `CreativePowers.cs:1207-1211`; `ModifyRainPower`'s is the
-/// same, `:1346-1350`): Left 20 + 2*60 = 140 (`CreateSubcategoryButton`,
-/// `UICreativePowersMenu.cs:375`), VAlign 0.5.
+/// ProvideSlider`, `CreativePowers.cs:1222-1264`; `ModifyRainPower`'s is the
+/// same, `:1361-1403`): Left 20 + 2*60 = 140 (`CreateSubcategoryButton`,
+/// `UICreativePowersMenu.cs:376-387`), VAlign 0.5.
 pub fn weather_slider_panel(l: &Layout) -> [f32; 4] {
     [
         l.container[0] + 140.0,
@@ -2597,7 +2595,7 @@ pub fn weather_slider_panel(l: &Layout) -> [f32; 4] {
 }
 
 /// The spawn-rate slider's 77x180 panel (`SpawnRateSliderPerPlayerPower.
-/// ProvideSlider`, `CreativePowers.cs:1614-1618`): same Left 140.
+/// ProvideSlider`, `CreativePowers.cs:1633-1675`): same Left 140.
 pub fn spawn_slider_panel(l: &Layout) -> [f32; 4] {
     [
         l.container[0] + 140.0,
@@ -2608,8 +2606,8 @@ pub fn spawn_slider_panel(l: &Layout) -> [f32; 4] {
 }
 
 /// The difficulty slider's 82x180 panel (`DifficultySliderPower.
-/// ProvideSlider`, `CreativePowers.cs:1034-1038`): the MAIN strip's
-/// subcategory at depth 1 (`UICreativePowersMenu.cs:205`), so Left
+/// ProvideSlider`, `CreativePowers.cs:1037-1053`): the MAIN strip's
+/// subcategory at depth 1 (`UICreativePowersMenu.cs:209`), so Left
 /// 20 + 1*60 = 80.
 pub fn difficulty_slider_panel(l: &Layout) -> [f32; 4] {
     [
@@ -2622,7 +2620,7 @@ pub fn difficulty_slider_panel(l: &Layout) -> [f32; 4] {
 
 /// The vertical slider's bar inside an arbitrary-width panel — the same
 /// `CreateSlider` geometry as [`time_slider_bar`] (`CreativePowersHelper.cs:
-/// 172-184`): W 12, H (-10,1), Left 6, VAlign 0.5 in the inner rect.
+/// 148-160`): W 12, H (-10,1), Left 6, VAlign 0.5 in the inner rect.
 pub fn slider_bar(panel: [f32; 4]) -> [f32; 4] {
     [panel[0] + 12.0 + 6.0, panel[1] + 12.0 + 5.0, 12.0, panel[3] - 24.0 - 10.0]
 }
@@ -2639,7 +2637,7 @@ pub fn slider_label_rects(panel: [f32; 4], sizes: [[f32; 2]; 3]) -> [[f32; 4]; 3
 }
 
 /// The difficulty-indication icon size: the `IconDifficulty*` sheets' own
-/// dimensions (`AddIndication`, `CreativePowers.cs:1075-1082`), 32x32 fallback.
+/// dimensions (`AddIndication`, `CreativePowers.cs:1079-1100`), 32x32 fallback.
 /// W6-UI-CRAFT.
 pub fn difficulty_icon_size(lookups: &assets::Lookups) -> [f32; 2] {
     lookups
@@ -2650,7 +2648,7 @@ pub fn difficulty_icon_size(lookups: &assets::Lookups) -> [f32; 2] {
 }
 
 /// The difficulty slider's four indication icons (`AddIndication`,
-/// `CreativePowers.cs:1042-1045,1073-1094`): the 32x32 difficulty icons at
+/// `CreativePowers.cs:1041-1042,1079-1100`): the 32x32 difficulty icons at
 /// HAlign 1, VAlign 0/1⁄3/2⁄3/1, Left +4, Top +2 — the y anchors are the
 /// CLICK values' inverses (x3 at 0, x2 at 1/3, x1 at 2/3, x0.5 at 1).
 pub fn difficulty_icon_rects(panel: [f32; 4], icon: [f32; 2]) -> [[f32; 4]; 4] {
@@ -2667,7 +2665,7 @@ pub fn difficulty_icon_rects(panel: [f32; 4], icon: [f32; 2]) -> [[f32; 4]; 4] {
 }
 
 /// The difficulty icons' click caches (`Click_Master/Expert/Normal/Journey`,
-/// `CreativePowers.cs:1049-1071`): 1, 0.66, 0.33, 0 — top to bottom.
+/// `CreativePowers.cs:1055-1077`): 1, 0.66, 0.33, 0 — top to bottom.
 pub const DIFFICULTY_ICON_CACHES: [f32; 4] = [1.0, 0.66, 0.33, 0.0];
 
 /// The slider panel + the rate labels (`ProvideSlider`'s draw half).
@@ -2691,7 +2689,7 @@ fn draw_time_slider(
     let rects = time_label_rects(panel, sizes);
     for i in 0..3 {
         // The hovered label's shadow turns OurFavoriteColor
-        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:944-960`).
+        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:949-965`).
         let shadow = if in_rect(mouse, rects[i]) {
             color::tint(FAVORITE)
         } else {
@@ -2712,7 +2710,7 @@ fn draw_time_slider(
 
 /// The shared slider chrome — the panel, the ColorBar track, the fill and
 /// the knob (`UIPanel`'s default colours + `UIVerticalSlider.
-/// DrawValueBarDynamicWidth`, `UIVerticalSlider.cs:81-104`). The fill
+/// DrawValueBarDynamicWidth`, `UIVerticalSlider.cs:81-141`). The fill
 /// percent is the RAW `GetSliderValue` (unclamped — the wind slider's
 /// walked target can read past [0,1]; the C# draws the over-height fill
 /// verbatim, `(int)(h * FillPercent)`).
@@ -2770,7 +2768,7 @@ fn draw_slider_labels(
     let rects = slider_label_rects(panel, sizes);
     for i in 0..3 {
         // The hovered label's shadow turns OurFavoriteColor
-        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:944-960`).
+        // (`Button_OnMouseOver/Out`, `CreativePowers.cs:949-965`).
         let shadow = if in_rect(mouse, rects[i]) {
             color::tint(FAVORITE)
         } else {
@@ -2790,8 +2788,8 @@ fn draw_slider_labels(
 }
 
 /// The wind slider (`ModifyWindDirectionAndStrength.ProvideSlider`,
-/// `CreativePowers.cs:1203-1245`): the West/No Wind/East labels and the
-/// live-target fill (`GetSliderValueInner`, `:1193-1196`).
+/// `CreativePowers.cs:1222-1264`): the West/No Wind/East labels and the
+/// live-target fill (`GetSliderValueInner`, `:1212-1215`).
 fn draw_wind_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2815,9 +2813,9 @@ fn draw_wind_slider(
     );
 }
 
-/// The rain slider (`ModifyRainPower.ProvideSlider`, `:1342-1384`): the
+/// The rain slider (`ModifyRainPower.ProvideSlider`, `:1361-1403`): the
 /// Monsoon/Drizzle/Clear Sky labels and the live-`cloudAlpha` fill
-/// (`GetSliderValueInner`, `:1332-1335`).
+/// (`GetSliderValueInner`, `:1351-1354`).
 fn draw_rain_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -2841,7 +2839,7 @@ fn draw_rain_slider(
 }
 
 /// The spawn-rate slider (`SpawnRateSliderPerPlayerPower.ProvideSlider`,
-/// `:1610-1652`): the x10/x1/x0 labels and the raw-cache fill.
+/// `:1633-1675`): the x10/x1/x0 labels and the raw-cache fill.
 fn draw_spawn_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -3597,7 +3595,7 @@ mod tests {
 
     #[test]
     fn the_time_rate_remap_rounds_bankers() {
-        // `CreativePowers.cs:879`: Remap(v,0,1,1,24) then Math.Round.
+        // `CreativePowers.cs:882-885`: Remap(v,0,1,1,24) then Math.Round.
         assert_eq!(time_rate_from_cache(0.0), 1.0);
         assert_eq!(time_rate_from_cache(1.0), 24.0);
         assert_eq!(time_rate_from_cache(0.5), 12.0); // 12.5 → ties-to-even
@@ -3642,7 +3640,7 @@ mod tests {
     }
 
     /// I10-5 — the load-time inverses round-trip the C# slider payloads
-    /// (`CreativePowers.cs:969-975`, `:1162-1171`).
+    /// (`CreativePowers.cs:972-981`, `:1186-1190`).
     #[test]
     fn i10_5_the_slider_cache_inverses_round_trip() {
         for rate in [1.0, 2.0, 7.0, 12.0, 24.0] {

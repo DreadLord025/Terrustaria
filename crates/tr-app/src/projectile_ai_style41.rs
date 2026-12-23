@@ -4,7 +4,7 @@
 //!
 //! ## Census (research/156 row 41 — was 26d, registry §3)
 //!
-//! ONE vanilla member: FlowerPetal 221 (`ProjectileID.cs:996`,
+//! ONE vanilla member: FlowerPetal 221 (`ProjectileID.cs:894`,
 //! `SetDefaults` `Projectile.cs:3100-3112`: 20×20, friendly,
 //! `tileCollide = false`, `ignoreWater = true`, `timeLeft = 120`,
 //! `penetrate = -1`, `scale = 1f + Next(30) * 0.01f`, `extraUpdates = 2`).
@@ -20,7 +20,7 @@
 //! * `:28124` — every tick `rotation += velocity.X * 0.01f`.
 //!
 //! Movement: aiStyle 41 is NOT in `UpdatePosition`'s skip list
-//! (`:20435`), so the generic `position += velocity` (`:20445`) runs AFTER
+//! (`:20456-20459`), so the generic `position += velocity` (`:20466`) runs AFTER
 //! the AI — the wiring caller owns it (`tileCollide = false`, the
 //! `kill_step` free-move branch).
 //!
@@ -34,7 +34,7 @@
 use crate::projectile::Projectile;
 use tr_core::loot::DropRng;
 
-/// `ProjectileID.FlowerPetal` (`ProjectileID.cs:996`).
+/// `ProjectileID.FlowerPetal` (`ProjectileID.cs:894`).
 pub const FLOWER_PETAL: u16 = 221;
 
 /// The `SetDefaults` row (`Projectile.cs:3100-3112`) — the test fixture's

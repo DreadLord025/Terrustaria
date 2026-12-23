@@ -163,10 +163,12 @@ fn npc_light_anchor(
 /// MagmaSnail 655's orange (0.6, 0.3, 0.1) (`:34750`), both at
 /// `(int)Center.X / 16` — the cast BEFORE the int divide
 /// (`XAnchor::CenterTruncated`, NOT the quotient truncation). The plain
-/// Snail 359 and the Shimmerfly 677 emit nothing. RNG-free; the feed
-/// reads the post-step position (the small-kinds convention — the C#
-/// adds the light inside `AI()` before the move, one step of position
-/// lag, the `npc_light` precedent).
+/// Snail 359 and the Shimmerfly 677 emit nothing. RNG-free. The feed
+/// passes the AI-entry position snapshot (`pre_ai_x`/`pre_ai_y`,
+/// stamped before `AI()`): the C# adds the light inside `AI()` before
+/// `UpdateCollision`, so the post-step `n.x`/`n.y` would be one tick
+/// late (audit 4 c12610/c12611); the sim's `n.snail_light` request is
+/// still preferred when present.
 pub(crate) fn snail_light(
     kind: NpcKind,
     pos: Vec2,
@@ -192,9 +194,10 @@ pub(crate) fn snail_light(
 /// reads `TorchID.TorchColor(23)` — the SHIMMER torch
 /// (`TorchID.cs:131`/`:161`, `ShimmerTorchLight`: the animated
 /// mouseTextColor pulse, `tile_light::torch_color`'s id-23 arm). RNG-free
-/// — the draw-side feed convention (`npc_light` above); the C# runs it
-/// inside `AI_001_Slimes` per tick, the feed collects it after the step
-/// in slot order (the aiStyle-8 precedent).
+/// — the draw-side feed convention (`npc_light` above), fed the AI-entry
+/// position snapshot (`pre_ai_x`/`pre_ai_y`): the C# runs it inside
+/// `AI_001_Slimes` per tick before the move, the feed collects it after
+/// the step in slot order (audit 4 c12610/c12611).
 pub(crate) fn shimmer_slime_light(
     kind: NpcKind,
     pos: Vec2,

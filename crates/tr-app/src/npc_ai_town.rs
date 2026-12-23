@@ -73,13 +73,10 @@
 //!   animation rolls ([`pet_idle_animation`], `:56390-56425`) and the
 //!   pet gates are ported as pure fns, unreachable until the pets land;
 //! * the SHIMMER state 25 (`:53800-53890`) + the shimmer teleport scan
-//!   (`:56222-56279`, `ShimmerHelper.FindSpotWithoutShimmer`): the state
-//!   is a cited skip (returns, draws shimmer dust — the dust task's).
-//!   The RNG-free DECISION CORE (the ai[2] hold, the climb, the transparency
-//!   decay, the completion variant-flip + the progression-43 gate) is ported
-//!   as `crate::town_shimmer::town_shimmer_step` (W4-f30) — the wiring calls
-//!   it here once the shimmer trigger lands (f47's buff-353 ramp →
-//!   `GetShimmered` town-set arm); the visuals/teleport stay f47's seam;
+//!   (`:56222-56279`, `ShimmerHelper.FindSpotWithoutShimmer`): PORTED and
+//!   WIRED via [`town_shimmer_step`] -> `town_shimmer_state25` (W4-f47, the
+//!   visuals drain onto the shared pool/lights); the detached witness-only
+//!   mirror `crate::town_shimmer` (W4-f30) is retired;
 //! * the Old Man 37 / Clothier 54 / Santa 142 (`:53771-53774` +
 //!   the type arms), the Mechanic's owned-proj
 //!   (`:56222-56279`, `ShimmerHelper.FindSpotWithoutShimmer`): PORTED

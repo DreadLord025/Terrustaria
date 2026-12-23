@@ -1,24 +1,24 @@
 //! The worldgen-debug screen's nested element halves — W4-f23 (census lane 4,
 //! research/18e): `UIWorldGenDebug.TooltipElement`
 //! (`GameContent/UI/States/UIWorldGenDebug.cs:29-57`),
-//! `UIWorldGenDebug.UIImageButtonWithExtraIcon` (`:93-170`) and
-//! `UIWorldGenDebug.GenPassElement` (`:172-735`). The screen itself is the
+//! `UIWorldGenDebug.UIImageButtonWithExtraIcon` (`:87-164`) and
+//! `UIWorldGenDebug.GenPassElement` (`:166-727`). The screen itself is the
 //! d86 scope-out (dev-only, `UIWorldLoad.cs:50-52` F5); its nested
 //! `UIElement` subclasses were in no element census row — this ports their
 //! pure state/geometry halves so the scope-out loses no element behaviour.
 //! The controller/manifest/snapshot plumbing stays the screen's seam
 //! (inputs below stand in for `UIWorldGenDebug.Controller`/`WorldGen.Manifest`).
 //!
-//! Wiring census (W4-f23 wiring pass): DEBUG-DEFERRED — no live driver.
-//! `UIWorldGenDebug` itself is unported (the `UIWorldLoad.cs:50-53` F5 arm is
-//! parked at `app/flow.rs`'s WorldLoad key handler, research-19 L1); the F3
-//! developer workbench (`debug_panel.rs`, the e18 unlockMap precedent) has
-//! Items/NPCs/Bosses/World/Recipes tabs and no pass-list surface; the loading
-//! screen draws only the progress bar + message (`UIWorldLoad`, not the debug
-//! screen). The helpers stay parked until the screen (d86) lands.
-#![allow(dead_code)] // dev-only screen (d86 scope-out); helpers parked for it
+//! Wiring census (W4-f23 wiring pass): the read-only pass-list overlay driver
+//! is WIRED — `ui/worldgen_debug.rs` feeds `PassState` from the live job and
+//! calls the colour/title/description helpers below, and `app/flow.rs` (the F5
+//! arm, `UIWorldLoad.cs:50-53`) draws it over the loading screen (research/18e
+//! WIRED). Only the controller/snapshot action helpers stay parked until the
+//! full screen (d86) lands: the F3 developer workbench (`debug_panel.rs`) has
+//! no pass-list surface, and the loading screen draws only the progress bar +
+//! message (`UIWorldLoad`, not the debug screen).
+#![allow(dead_code)] // dev-only screen (d86 scope-out); action helpers parked for it
 
-use super::char_creation::lerp_rgb;
 use super::color;
 
 // --- TooltipElement (UIWorldGenDebug.cs:29-57) --------------------------------
@@ -63,18 +63,18 @@ pub const FAKE_ITEM_TYPE: u16 = 1;
 /// The fake item's rarity (`:52`, `ItemRarityColor.StrongRed10`).
 pub const TOOLTIP_ITEM_RARITY: i32 = 10;
 
-// --- UIImageButtonWithExtraIcon (UIWorldGenDebug.cs:93-170) -------------------
+// --- UIImageButtonWithExtraIcon (UIWorldGenDebug.cs:87-164) -------------------
 
-/// `UIImageButtonWithExtraIcon.DrawSelf`'s icon half (`:113-152`): after the
+/// `UIImageButtonWithExtraIcon.DrawSelf`'s icon half (`:107-146`): after the
 /// base button draw, the icon rides the element rect truncated to ints
-/// (`ToRectangle`, `CalculatedStyle.cs:15-18`), `Inflate(-2, -2)` (`:121` —
+/// (`ToRectangle`, `CalculatedStyle.cs:15-18`), `Inflate(-2, -2)` (`:115` —
 /// XNA adds the offsets to X/Y and subtracts twice from W/H), then the
-/// non-square aspect fit (`:134-150`): the SHORT side's ratio shrinks the
+/// non-square aspect fit (`:128-144`): the SHORT side's ratio shrinks the
 /// LONG side, the removed pixels split with integer-halved centre shift.
-/// `frame` is `_iconFrame` when set, else the whole texture (`:124-133`).
+/// `frame` is `_iconFrame` when set, else the whole texture (`:118-127`).
 /// Returns the destination rect `[x, y, w, h]` (ints).
 pub fn extra_icon_rect(rect: [f32; 4], frame: Option<[i32; 4]>, tex_size: [i32; 2]) -> [i32; 4] {
-    // `:120-121`: ToRectangle truncates; XNA `Inflate(h, v)` is
+    // `:114-115`: ToRectangle truncates; XNA `Inflate(h, v)` is
     // `X -= h; Y -= v; Width += 2h; Height += 2v`, so (-2,-2) insets 2 px
     // per side (X/Y +2, W/H -4).
     let mut d = [
@@ -84,18 +84,18 @@ pub fn extra_icon_rect(rect: [f32; 4], frame: Option<[i32; 4]>, tex_size: [i32; 
         rect[3] as i32 + (-2) * 2,
     ];
     let (width, height) = match frame {
-        Some(f) => (f[2], f[3]),            // `:126-127`
-        None => (tex_size[0], tex_size[1]), // `:131-132`
+        Some(f) => (f[2], f[3]),            // `:120-121`
+        None => (tex_size[0], tex_size[1]), // `:125-126`
     };
     if width != height {
         if width < height {
-            // `:138-141`: num = w/h; num2 = W - (int)(W*num); W -= num2; X += num2/2.
+            // `:132-135`: num = w/h; num2 = W - (int)(W*num); W -= num2; X += num2/2.
             let num = width as f32 / height as f32;
             let num2 = d[2] - (d[2] as f32 * num) as i32;
             d[2] -= num2;
             d[0] += num2 / 2;
         } else {
-            // `:145-148`: the mirrored vertical arm.
+            // `:139-142`: the mirrored vertical arm.
             let num3 = height as f32 / width as f32;
             let num4 = d[3] - (d[3] as f32 * num3) as i32;
             d[3] -= num4;
@@ -105,7 +105,7 @@ pub fn extra_icon_rect(rect: [f32; 4], frame: Option<[i32; 4]>, tex_size: [i32; 
     d
 }
 
-/// The icon's draw tint (`:151`): `IconColor * (hover ? _visibilityActive :
+/// The icon's draw tint (`:145`): `IconColor * (hover ? _visibilityActive :
 /// _visibilityInactive)` — the base `UIImageButton` visibilities
 /// (`UIImageButton.cs:13-15`, 1.0 / 0.4 defaults) with `SetVisibility`'s
 /// XNA clamp (`:71-75`, min-wins when min > max). XNA byte-truncates the
@@ -120,25 +120,25 @@ pub fn extra_icon_tint(icon_color: [u8; 4], hover: bool, active: f32, inactive: 
     color::mul(icon_color, m)
 }
 
-/// `UIWorldGenDebug.SetButtonState` (`:840-852`): `Enabled` →
+/// `UIWorldGenDebug.SetButtonState` (`:833-845`): `Enabled` →
 /// `SetVisibility(1f, 0.4f)`, `NotVisible` → `SetVisibility(0f, 0f)`;
-/// `IgnoresMouseInteraction = state != Enabled` (`:851`). Returns
+/// `IgnoresMouseInteraction = state != Enabled` (`:844`). Returns
 /// `(active, inactive, ignores_mouse)`.
 pub fn set_button_state(enabled: bool) -> (f32, f32, bool) {
     if enabled {
-        (1.0, 0.4, false) // `:844-846`
+        (1.0, 0.4, false) // `:838`
     } else {
-        (0.0, 0.0, true) // `:847-849`, `:851`
+        (0.0, 0.0, true) // `:841`, `:844`
     }
 }
 
-// --- GenPassElement (UIWorldGenDebug.cs:172-735) ------------------------------
+// --- GenPassElement (UIWorldGenDebug.cs:166-727) ------------------------------
 
-/// `GenPassElement.PassIconEntry` (`:174-233`): the icon sheet name, source
+/// `GenPassElement.PassIconEntry` (`:168-229`): the icon sheet name, source
 /// region and draw size. The two image factories share the 20 px fit with
-/// the 1.2 cap (`:203-208`, `:221-226`): `num = 20f / (region.Width >
+/// the 1.2 cap (`:196-201`, `:215-220`): `num = 20f / (region.Width >
 /// region.Height ? region.Width : asset.Height())` — NOTE the else branch
-/// reads the whole ASSET height (`:203`/`:221`), not the region's own.
+/// reads the whole ASSET height (`:196`/`:215`), not the region's own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PassIconEntry {
     pub icon: String,
@@ -154,7 +154,7 @@ fn frame_rect(tex: [i32; 2], cols: i32, rows: i32, fx: i32, fy: i32) -> [i32; 4]
     [w * fx, h * fy, w, h]
 }
 
-/// The shared 20 px fit (`:203-208`): `20 / (regionW > regionH ? regionW :
+/// The shared 20 px fit (`:196-201`): `20 / (regionW > regionH ? regionW :
 /// assetH)`, capped at 1.2, then `(int)(region * num)` truncation.
 fn fit_size(region: [i32; 4], asset_h: i32) -> (i32, i32) {
     let denom = if region[2] > region[3] {
@@ -173,7 +173,7 @@ fn fit_size(region: [i32; 4], asset_h: i32) -> (i32, i32) {
 }
 
 impl PassIconEntry {
-    /// `FromBestiaryIcon` (`:184-196`): `Icon_Tags_Shadow` framed 16×5 at
+    /// `FromBestiaryIcon` (`:178-189`): `Icon_Tags_Shadow` framed 16×5 at
     /// `(index % 16, index / 16)`, fixed 26×26 draw size (no fit).
     pub fn from_bestiary_icon(index: i32, tex: [i32; 2]) -> Self {
         Self {
@@ -184,7 +184,7 @@ impl PassIconEntry {
         }
     }
 
-    /// `FromItem` (`:197-215`): `Images/Item_<index>`, whole-sheet frame,
+    /// `FromItem` (`:191-209`): `Images/Item_<index>`, whole-sheet frame,
     /// the 20 px fit (asset height = the sheet's own height here).
     pub fn from_item(index: i32, tex: [i32; 2]) -> Self {
         let region = frame_rect(tex, 1, 1, 0, 0);
@@ -197,9 +197,9 @@ impl PassIconEntry {
         }
     }
 
-    /// `FromImageFrame` (`:216-232`): the sheet framed `rowCount × lineCount`
+    /// `FromImageFrame` (`:211-228`): the sheet framed `rowCount × lineCount`
     /// at `(index % rowCount, index / rowCount)`, the same 20 px fit against
-    /// the WHOLE asset height (`:221`).
+    /// the WHOLE asset height (`:215`).
     pub fn from_image_frame(
         image: &str,
         index: i32,
@@ -224,37 +224,37 @@ impl PassIconEntry {
     }
 }
 
-/// `GenPassElement.AddIcon` (`:431-444`): the `UIImage` child centred in the
+/// `GenPassElement.AddIcon` (`:427-439`): the `UIImage` child centred in the
 /// 26 px box with INTEGER halving — `Top = (26 - Height) / 2`,
-/// `Left = (26 - Width) / 2` (`:439-440`), `ScaleToFit = true`. Returns the
+/// `Left = (26 - Width) / 2` (`:434-435`), `ScaleToFit = true`. Returns the
 /// child's `(left, top)` offsets.
 pub fn icon_child_offsets(entry: &PassIconEntry) -> (i32, i32) {
     ((26 - entry.width) / 2, (26 - entry.height) / 2)
 }
 
-/// `GenPassElement`'s ctor pins (`:449-450`): `SetPadding(2f)`,
+/// `GenPassElement`'s ctor pins (`:445-446`): `SetPadding(2f)`,
 /// `Height.Set(96f, 0f)`.
 pub const PASS_ELEMENT_PADDING: f32 = 2.0;
 pub const PASS_ELEMENT_HEIGHT: f32 = 96.0;
 
 /// The pass row's state inputs — the C# reads them off
-/// `UIWorldGenDebug.Controller` / `WorldGen.Manifest` (`:243-275`); the port
+/// `UIWorldGenDebug.Controller` / `WorldGen.Manifest` (`:241-271`); the port
 /// takes them as data (the controller is the screen's unported seam).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PassState {
-    /// `IsRunning` (`:245`): `Controller.CurrentPass == Pass`.
+    /// `IsRunning` (`:241`): `Controller.CurrentPass == Pass`.
     pub running: bool,
-    /// `HasCompleted` (`:247`): `GenPassResults.Count > Index`.
+    /// `HasCompleted` (`:243`): `GenPassResults.Count > Index`.
     pub completed: bool,
-    /// `Skipped` (`:249-259`): the result's flag, false before completion.
+    /// `Skipped` (`:245-255`): the result's flag, false before completion.
     pub skipped: bool,
     /// `Pass.Enabled`.
     pub enabled: bool,
-    /// `IsHighlighted` (`:275`): the config's name set.
+    /// `IsHighlighted` (`:271`): the config's name set.
     pub highlighted: bool,
-    /// `CurrentTargetPass == Pass` (`:583`, `:604`).
+    /// `CurrentTargetPass == Pass` (`:577`, `:597`).
     pub is_target: bool,
-    /// `parent.MatchesSearch(pass)` (`:471`, `:1373-1380`).
+    /// `parent.MatchesSearch(pass)` (`:467`, `:1370-1377`).
     pub matches_search: bool,
 }
 
@@ -272,23 +272,27 @@ pub fn matches_search(pass_name: &str, search_text: &str) -> bool {
 /// `ToLowerInvariant` (`:1374`) is a 1:1 simple case map: every scalar maps to
 /// exactly one char. Rust's `str::to_lowercase` is the FULL map and expands some
 /// scalars to several chars (U+0130 → 'i' + U+0307), so it cannot be used here;
-/// take the first char of each scalar's `char::to_lowercase` instead. Residual
-/// divergence: .NET's invariant table leaves the special-cased U+0130/U+1E9E/
-/// U+212A unchanged, while this 1:1 map still lowercases them.
+/// take the first char of each scalar's `char::to_lowercase` instead. .NET
+/// Framework (net40, NLS) invariant leaves the special-cased U+0130/U+1E9E/
+/// U+212A unchanged (verified on CLR 4.0), while Rust's map lowercases them —
+/// exempt those three scalars so the two agree.
 pub(crate) fn lower_invariant(s: &str) -> String {
     s.chars()
-        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .map(|c| match c {
+            '\u{0130}' | '\u{1E9E}' | '\u{212A}' => c,
+            _ => c.to_lowercase().next().unwrap_or(c),
+        })
         .collect()
 }
 
-/// The name/index text colour (`:468-473`): running → Yellow, skipped →
+/// The name/index text colour (`:466-468`): running → Yellow, skipped →
 /// DarkGreen, completed → (0,230,0), disabled → DarkGray, else White; then
 /// `*= matchesSearch ? 1f : 0.6f` (XNA truncation, alpha rides).
 pub fn pass_text_color(s: &PassState) -> [u8; 4] {
     let base = if s.running {
         [255, 255, 0, 255] // Color.Yellow
-    } else if s.skipped {
-        [0, 100, 0, 255] // Color.DarkGreen
+    } else if s.completed && s.skipped {
+        [0, 100, 0, 255] // Color.DarkGreen (`Skipped` is gated on `HasCompleted`, `:245-255`)
     } else if s.completed {
         [0, 230, 0, 255] // `new Color(0, 230, 0)`
     } else if !s.enabled {
@@ -299,47 +303,47 @@ pub fn pass_text_color(s: &PassState) -> [u8; 4] {
     color::mul(base, if s.matches_search { 1.0 } else { 0.6 })
 }
 
-/// `SetColorsToHovered` (`:572-590`) / `SetColorsToNotHovered` (`:592-610`):
+/// `SetColorsToHovered` (`:568-586`) / `SetColorsToNotHovered` (`:588-606`):
 /// the panel pair with the highlight/target/disabled overrides in the C#'s
 /// order — target border wins over highlight, disabled lerps the CURRENT
 /// background toward grey and re-multiplies. Returns `(background, border)`.
 pub fn pass_panel_colors(s: &PassState, hovered: bool) -> ([u8; 4], [u8; 4]) {
     let (mut bg, mut border) = if hovered {
-        ([73, 94, 171, 255], [89, 116, 213, 255]) // `:574-575`
+        ([73, 94, 171, 255], [89, 116, 213, 255]) // `:570-571`
     } else {
         (
-            color::mul([63, 82, 151, 255], 0.7),  // `:594`
-            color::mul([89, 116, 213, 255], 0.7), // `:595`
+            color::mul([63, 82, 151, 255], 0.7),  // `:590`
+            color::mul([89, 116, 213, 255], 0.7), // `:591`
         )
     };
     if s.highlighted {
         if hovered {
-            bg = [110, 30, 150, 255]; // `:578`
-            border = [171, 53, 255, 255]; // `:579`
+            bg = [110, 30, 150, 255]; // `:574`
+            border = [171, 53, 255, 255]; // `:575`
         } else {
-            bg = color::mul([110, 30, 150, 255], 0.7); // `:598`
-            border = color::mul([171, 53, 255, 255], 0.7); // `:599`
+            bg = color::mul([110, 30, 150, 255], 0.7); // `:594`
+            border = color::mul([171, 53, 255, 255], 0.7); // `:595`
         }
     }
     if s.is_target {
-        border = [255, 231, 69, 255]; // `:583`/`:604` — NOT dimmed
+        border = [255, 231, 69, 255]; // `:579`/`:599` — NOT dimmed
     }
     if !s.enabled {
         if hovered {
-            border = color::mul([150, 150, 150, 255], 1.0); // `:587`
-            bg = color::mul(lerp_rgb(bg, [120, 120, 120, 255], 0.5), 1.0); // `:588`
+            border = color::mul([150, 150, 150, 255], 1.0); // `:583`
+            bg = color::mul(color::lerp(bg, [120, 120, 120, 255], 0.5), 1.0); // `:584`
         } else {
-            border = color::mul([127, 127, 127, 255], 0.7); // `:608`
-            bg = color::mul(lerp_rgb(bg, [80, 80, 80, 255], 0.5), 0.7); // `:609`
+            border = color::mul([127, 127, 127, 255], 0.7); // `:603`
+            bg = color::mul(color::lerp(bg, [80, 80, 80, 255], 0.5), 0.7); // `:604`
         }
     }
     (bg, border)
 }
 
-/// `GetTitle` (`:626-637`): "Skipped: name" / "Disabled: name" /
+/// `GetTitle` (`:622-633`): "Skipped: name" / "Disabled: name" /
 /// "Run to name" (not completed) / "Rerun to name".
 pub fn pass_title(name: &str, s: &PassState) -> String {
-    if s.skipped {
+    if s.completed && s.skipped {
         format!("Skipped: {name}")
     } else if !s.enabled {
         format!("Disabled: {name}")
@@ -348,7 +352,7 @@ pub fn pass_title(name: &str, s: &PassState) -> String {
     }
 }
 
-/// `GetDescription` (`:639-655`): the enabled block ("Hold shift…", the
+/// `GetDescription` (`:635-652`): the enabled block ("Hold shift…", the
 /// orange must-be-paused line when actions are locked AND (completed OR
 /// shift held)), then the not-completed-and-not-skipped right/left-click
 /// line + "Shift to edit ranges", then the always-on highlight line.
@@ -356,13 +360,13 @@ pub fn pass_title(name: &str, s: &PassState) -> String {
 pub fn pass_description(s: &PassState, can_submit_actions: bool, shift_held: bool) -> String {
     let mut text = String::new();
     if s.enabled {
-        text += "Hold shift to ignore snapshots\n"; // `:644`
+        text += "Hold shift to ignore snapshots\n"; // `:640`
         if !can_submit_actions && (s.completed || shift_held) {
-            text += "[c/FFA500:Must be paused to rerun or load snapshots]\n"; // `:647`
+            text += "[c/FFA500:Must be paused to rerun or load snapshots]\n"; // `:643`
         }
     }
-    if !s.completed && !s.skipped {
-        // `:652`: string.Concat(text + click-line, "Shift to edit ranges\n").
+    if !s.completed { // `!HasCompleted && !Skipped`; Skipped implies HasCompleted (`:245-255`)
+        // `:646-650`: string.Concat(text + click-line, "Shift to edit ranges\n").
         text += if s.enabled {
             "Right click to disable\n"
         } else {
@@ -370,7 +374,7 @@ pub fn pass_description(s: &PassState, can_submit_actions: bool, shift_held: boo
         };
         text += "Shift to edit ranges\n";
     }
-    text + "Alt click to toggle highlight\n" // `:654`
+    text + "Alt click to toggle highlight\n" // `:651`
 }
 
 // --- GenPassElement snapshot button + ctor state machine ----------------------
@@ -648,7 +652,7 @@ mod tests {
         assert_eq!(TOOLTIP_ITEM_RARITY, 10);
     }
 
-    /// `UIImageButtonWithExtraIcon.DrawSelf` (`:120-150`): ToRectangle
+    /// `UIImageButtonWithExtraIcon.DrawSelf` (`:114-144`): ToRectangle
     /// truncation + Inflate(-2,-2), the non-square fit's int truncation and
     /// integer-halved centre shift, square icons untouched.
     #[test]
@@ -659,24 +663,24 @@ mod tests {
             [12, 22, 36, 36]
         );
         // Wide icon 2:1 in a 36x36 box: num3 = 0.5, num4 = 36-18 = 18,
-        // H -= 18 → 18, Y += 18/2 = 9 (`:145-148`).
+        // H -= 18 → 18, Y += 18/2 = 9 (`:139-142`).
         assert_eq!(
             extra_icon_rect([0.0, 0.0, 40.0, 40.0], None, [64, 32]),
             [2, 11, 36, 18]
         );
-        // Tall icon 1:2: num = 0.5, num2 = 18, W → 18, X += 9 (`:138-141`).
+        // Tall icon 1:2: num = 0.5, num2 = 18, W → 18, X += 9 (`:132-135`).
         assert_eq!(
             extra_icon_rect([0.0, 0.0, 40.0, 40.0], None, [32, 64]),
             [11, 2, 18, 36]
         );
-        // The frame's own size drives the fit, not the texture (`:124-127`).
+        // The frame's own size drives the fit, not the texture (`:118-121`).
         assert_eq!(
             extra_icon_rect([0.0, 0.0, 40.0, 40.0], Some([0, 0, 20, 20]), [64, 32]),
             [2, 2, 36, 36]
         );
     }
 
-    /// The icon tint + `SetButtonState` (`:151`, `:840-852`): XNA
+    /// The icon tint + `SetButtonState` (`:145`, `:833-845`): XNA
     /// truncation on the visibility product, NotVisible zeroes both
     /// visibilities and ignores the mouse.
     #[test]
@@ -704,9 +708,9 @@ mod tests {
         );
     }
 
-    /// `PassIconEntry`'s factories (`:184-232`): the 16×5 bestiary grid,
+    /// `PassIconEntry`'s factories (`:178-228`): the 16×5 bestiary grid,
     /// the 20 px fit's region-width/ASSET-height denominator + 1.2 cap,
-    /// and `AddIcon`'s integer-halved centring (`:439-440`).
+    /// and `AddIcon`'s integer-halved centring (`:434-435`).
     #[test]
     fn pass_icons_frame_and_fit_like_the_source() {
         // Icon_Tags_Shadow is 16 cols × 5 rows of 26 px cells (416×130).
@@ -721,9 +725,9 @@ mod tests {
         // The 1.2 cap: a 10×10 region would fit at 2.0 → capped 1.2 → 12.
         let small = PassIconEntry::from_item(1, [10, 10]);
         assert_eq!((small.width, small.height), (12, 12));
-        // FromImageFrame("Images/Tiles_3", 5, 45, 1) (`:325`): Frame(45, 1,
+        // FromImageFrame("Images/Tiles_3", 5, 45, 1) (`:321`): Frame(45, 1,
         // 5, 0) — the region is 18 wide but the FULL 810 tall, and the fit's
-        // else branch divides by the whole asset height (`:221`): num =
+        // else branch divides by the whole asset height (`:215`): num =
         // 20/810, so width truncates to 0 while height stays 20. The quirk
         // is the port.
         let g = PassIconEntry::from_image_frame("Images/Tiles_3", 5, 45, 1, [810, 810]);
@@ -743,7 +747,7 @@ mod tests {
         assert_eq!(icon_child_offsets(&odd), (2, 0));
     }
 
-    /// The colour machine (`:468-473`, `:572-610`): state precedence
+    /// The colour machine (`:466-468`, `:568-606`): state precedence
     /// running > skipped > completed > disabled > white, the 0.6 search
     /// dim, target border over highlight, disabled lerp+re-multiply order.
     #[test]
@@ -755,10 +759,16 @@ mod tests {
         };
         assert_eq!(pass_text_color(&s), [255, 255, 255, 255]);
         s.running = true;
-        s.skipped = true; // running wins (`:470`)
+        s.completed = true;
+        s.skipped = true; // running wins (`:466`)
         assert_eq!(pass_text_color(&s), [255, 255, 0, 255]);
         s.running = false;
         assert_eq!(pass_text_color(&s), [0, 100, 0, 255]);
+        // Skipped is gated on HasCompleted in C# (`:245-255`): without
+        // completion the flag is ignored and the pass stays plain white.
+        s.completed = false;
+        assert_eq!(pass_text_color(&s), [255, 255, 255, 255]);
+        s.completed = true;
         s.matches_search = false;
         assert_eq!(
             pass_text_color(&s),
@@ -784,29 +794,34 @@ mod tests {
         assert_eq!(bg, [110, 30, 150, 255]);
         assert_eq!(border, [255, 231, 69, 255]);
         // Disabled rest: bg = Lerp(restBg → (80,80,80), 0.5) * 0.7 in that
-        // ORDER (`:609`) — the lerp rides the already-dimmed pair, alpha
-        // included; pin the composition (the f32 lerp truncation is
-        // `lerp_rgb`'s own pinned behaviour, char_creation.rs:1118).
+        // ORDER (`:604`) — XNA byte-space Color.Lerp rides the already-dimmed
+        // pair, alpha included. Independent C# bytes: Lerp byte
+        // [62,68,92,216] * 0.7 → [43,47,64,151]; border (127)*0.7 = 88.9 → 88.
         let dis = PassState {
             enabled: false,
             ..plain
         };
         let (bg, border) = pass_panel_colors(&dis, false);
-        assert_eq!(
-            bg,
-            color::mul(lerp_rgb([44, 57, 105, 178], [80, 80, 80, 255], 0.5), 0.7)
-        );
-        assert_eq!(border, [88, 88, 88, 178], "(127)*0.7 = 88.9 → 88");
+        assert_eq!(bg, [43, 47, 64, 151]);
+        assert_eq!(border, [88, 88, 88, 178]);
+        // Hover disabled: border (150,150,150)*1, bg Lerp(hover bg, (120,)*, 0.5)*1.
+        let (hbg, hborder) = pass_panel_colors(&dis, true);
+        assert_eq!(hborder, [150, 150, 150, 255]);
+        assert_eq!(hbg, [96, 107, 145, 255]);
     }
 
-    /// `MatchesSearch` (`:1373-1380`) + the title/description builders
-    /// (`:626-655`): whitespace search matches all, case-insensitive
+    /// `MatchesSearch` (`:1370-1377`) + the title/description builders
+    /// (`:622-652`): whitespace search matches all, case-insensitive
     /// substring; the description's line order and gates.
     #[test]
     fn search_titles_and_descriptions_match_the_source_strings() {
         assert!(matches_search("Generate Ice Biome", "  "));
         assert!(matches_search("Generate Ice Biome", " ICE "));
         assert!(!matches_search("Generate Ice Biome", "lava"));
+        // .NET Framework invariant leaves these three scalars unchanged.
+        assert_eq!(lower_invariant("\u{0130}\u{1E9E}\u{212A}"), "\u{0130}\u{1E9E}\u{212A}");
+        assert_eq!(lower_invariant("ABC"), "abc");
+        assert!(!matches_search("Generate Ice Biome", "\u{212A}"));
         let run = PassState {
             enabled: true,
             matches_search: true,
@@ -819,17 +834,28 @@ mod tests {
         };
         assert_eq!(pass_title("Terrain", &done), "Rerun to Terrain");
         let skip = PassState {
+            completed: true,
             skipped: true,
             ..run
         };
         assert_eq!(pass_title("Terrain", &skip), "Skipped: Terrain");
+        // Skipped without completion is unreachable in C# (`:245-255`).
+        let skip_unfinished = PassState {
+            skipped: true,
+            ..run
+        };
+        assert_eq!(pass_title("Terrain", &skip_unfinished), "Run to Terrain");
+        assert_eq!(
+            pass_description(&skip_unfinished, true, false),
+            "Hold shift to ignore snapshots\nRight click to disable\nShift to edit ranges\nAlt click to toggle highlight\n"
+        );
         let off = PassState {
             enabled: false,
             ..run
         };
         assert_eq!(pass_title("Terrain", &off), "Disabled: Terrain");
         // Fresh enabled pass, actions allowed: shift line + right-click +
-        // ranges + highlight (`:644`, `:652-654`).
+        // ranges + highlight (`:640`, `:646-651`).
         assert_eq!(
             pass_description(&run, true, false),
             "Hold shift to ignore snapshots\nRight click to disable\nShift to edit ranges\nAlt click to toggle highlight\n"

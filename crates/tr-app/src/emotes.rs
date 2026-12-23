@@ -470,6 +470,20 @@ pub struct EmoteSystem {
     /// (`:43536`), so a faithful first-hover frame emits the hover tick AND
     /// the click tick. `#[derive(Default)]` starts it clear.
     pub emote_button_mouse_over: bool,
+    /// `UIEmotesMenu` Back panel's `FadedMouseOver` hover latch
+    /// (`UIEmotesMenu.cs:311-316`): the sound-12 enter edge reads/writes it
+    /// (App hover tick, the achievements twin `achievements_back_sounded`).
+    pub back_hovered: bool,
+    /// `FadedMouseOut`'s persistent `*0.8` restore (`UIEmotesMenu.cs:318-322`):
+    /// set on the first Back hover-out, sticky until the wheel closes.
+    pub back_faded: bool,
+    /// `UIScrollbar._isHoveringOverHandle` (`UIScrollbar.cs:116-121`): the
+    /// wheel scrollbar's handle-hover latch, updated by the App hover tick
+    /// (sound 12 on the false→true edge) and read by the draw for the tint.
+    pub scroll_handle_hover: bool,
+    /// `UIScrollbar._isDragging` (`UIScrollbar.cs:109`/`:123`), synced from
+    /// the App's `emote_scroll_drag` latch so a dragged handle draws at 1.0.
+    pub scroll_dragging: bool,
 }
 
 impl EmoteGates {
@@ -523,6 +537,13 @@ impl EmoteSystem {
         // (`InitializePage`'s fresh `EmoteButton`s, `EmoteButton.cs:20`).
         self.button_tick = 0;
         self.hover = None;
+        // `IngameFancyUI.OpenUIState(new UIEmotesMenu())` builds a fresh
+        // state, so the Back panel's `FadedMouse*` latches and the scrollbar
+        // handle hover/drag flags start clear.
+        self.back_hovered = false;
+        self.back_faded = false;
+        self.scroll_handle_hover = false;
+        self.scroll_dragging = false;
     }
 
     /// [`open_with`](Self::open_with) with every gate closed — the fresh
@@ -538,6 +559,10 @@ impl EmoteSystem {
         self.menu_open = false;
         self.scroll = 0.0;
         self.hover = None;
+        self.back_hovered = false;
+        self.back_faded = false;
+        self.scroll_handle_hover = false;
+        self.scroll_dragging = false;
     }
 
     /// The wheel scroll (`UIList.ScrollWheel`, `UIList.cs:109-114`:

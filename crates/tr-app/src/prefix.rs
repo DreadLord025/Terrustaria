@@ -881,6 +881,51 @@ pub(crate) fn secret_seed_particle_draws(rng: &mut UnifiedRandom, two_sided: boo
     }
 }
 
+/// `UIWorldCreationAdvancedSecretSeedsList.Spawn_BestReforge`'s own
+/// `Main.rand` draws (`UIWorldCreationAdvancedSecretSeedsList.cs:310-344`,
+/// c1170 — the UI-state private copy, NOT the `ParticleOrchestrator` one):
+/// 2 sparkle iterations each drawing `NextVector2Circular(3,4)` (2) +
+/// `NextFloatDirection` (1) = 3, then one hue-base `NextFloat`, then 3 dust
+/// iterations each drawing `hslToRgb` (2 `NextFloat`) + `UIDust.NewDust`
+/// (6, the same shape as `reforge_new_dust_draws`) + `NextVector2Circular(1,1)`
+/// (2) + `NextFloatDirection` (1) + scale/fadeIn (2) + the `vector3`
+/// `NextFloatDirection` (1) + `CloneDust`'s `NewDust` (6) = 20. Total
+/// 2×3 + 1 + 3×20 = 67 draws under the empty UI-dust pool.
+fn ui_secret_best_reforge_draws(rng: &mut UnifiedRandom) {
+    for _ in 0..2 {
+        reforge_circular_draws(rng); // :316 — NextVector2Circular(3, 4)
+        rng.next_float_direction(); // :317
+    }
+    rng.next_float(); // :324 — num
+    for _ in 0..3 {
+        rng.next_float(); // :327 — hue
+        rng.next_float(); // :327 — lightness
+        reforge_new_dust_draws(rng); // :328 — SeedDust.NewDust(..., 0, 0, 267)
+        reforge_circular_draws(rng); // :329 — NextVector2Circular(1, 1)
+        rng.next_float_direction(); // :330
+        rng.next_float(); // :332 — scale
+        rng.next_float(); // :333 — fadeIn
+        rng.next_float_direction(); // :334 — vector3
+        reforge_new_dust_draws(rng); // :338 — SeedDust.CloneDust → NewDust
+    }
+}
+
+/// `ClickSecretSeed`'s enable burst (`UIWorldCreationAdvancedSecretSeedsList.cs:
+/// 231-344`, c1170): the settings' `NextVector2Circular(10, 2)` (2 draws,
+/// `:247`) + `Spawn_RainbowRodHit` (`:244`, 272 draws — the same body as
+/// `ParticleOrchestrator`'s, `reforge_rainbow_rod_hit_draws`) + 9
+/// `Spawn_BestReforge` (`:250`, `i < num + 1` with `num = 8`, 67 each) =
+/// 877 `Main.rand` draws under the empty-dust pool. Draw-only: the
+/// `ParticleRenderer`/`UIDust` visuals stay the documented deviation
+/// (docs/ANALYSIS.md W4-d85); the shared stream advances like the C#.
+pub(crate) fn secret_seeds_enable_particle_draws(rng: &mut UnifiedRandom) {
+    reforge_circular_draws(rng); // :247 — NextVector2Circular(10, 2)
+    reforge_rainbow_rod_hit_draws(rng); // :244 — Spawn_RainbowRodHit
+    for _ in 0..9 {
+        ui_secret_best_reforge_draws(rng); // :250 — Spawn_BestReforge
+    }
+}
+
 /// The reforge presentation tail (`Main.ReforgeItemInReforgeSlot`,
 /// `Main.cs:43000-43031`): the draws + sounds that follow the `Prefix(-2)`
 /// roll, in the C#'s order on the shared `Main.rand` (the port's `global()`).

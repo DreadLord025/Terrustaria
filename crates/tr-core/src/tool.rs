@@ -1,24 +1,24 @@
 //! The pickaxe damage model — `Player.GetPickaxeDamage`
-//! (`Player.cs:53902-54045`) ported verbatim: the per-tile damage multiplier
+//! (`Player.cs:54571-54760`) ported verbatim: the per-tile damage multiplier
 //! over the pick power, the zero-damage tier gates and the instant-break
-//! rows. `PickTile` (`Player.cs:53757-53826`) adds the damage into the
+//! rows. `PickTile` (`Player.cs:54424-54494`) adds the damage into the
 //! `HitTile` book until 100 breaks the tile; the mining cadence is
-//! `toolTime`/`itemTime` (`Player.cs:43576-43587`, `:45777-45780`), wired in
+//! `toolTime`/`itemTime` (`Player.cs:43988-43999`, `:46252-46255`), wired in
 //! `world_sim/editing.rs`.
 //!
 //! The axe tiles (`Main.tileAxe`) route to their own arm in
-//! `ItemCheck_UseMiningTools_ActuallyUseMiningTool` (`Player.cs:45706-45771`,
+//! `ItemCheck_UseMiningTools_ActuallyUseMiningTool` (`Player.cs:46120-46257`,
 //! S1-P-i30's [`axe_damage`] + the `HitTile` accumulation in
 //! `world_sim/editing.rs`); the hammer tiles (`Main.tileHammer`) keep their
 //! pre-i29 pacing until the i31 task. A pick never damages either set
-//! (`Player.cs:45656`). This module keeps the shared tile-set predicates,
+//! (`Player.cs:46130`). This module keeps the shared tile-set predicates,
 //! the pick side and the axe damage ladder.
 
 use crate::tiledata as td;
 
-/// `Main.tileAxe` (`Main.cs:7208-7223`, all 16 assignments — the gem-tree
-/// rows are `:7216-7223`) — the tiles an axe chops. A pick cannot mine them
-/// (`Player.cs:45656`).
+/// `Main.tileAxe` (`Main.cs:7494-7509`, all 16 assignments — the gem-tree
+/// rows are `:7502-7509`) — the tiles an axe chops. A pick cannot mine them
+/// (`Player.cs:46130`).
 pub fn is_axe_tile(kind: u16) -> bool {
     matches!(
         kind,
@@ -26,52 +26,52 @@ pub fn is_axe_tile(kind: u16) -> bool {
     )
 }
 
-/// `Main.tileHammer` (`Main.cs`, the `tileHammer[..] = true` assignments) —
-/// the tiles only a hammer damages (`Player.cs:45665-45704`): the demon
-/// altar 26, the shadow orb 31 and the crimson hearts 695/696.
+/// `Main.tileHammer` (`Main.cs:7490-7493`, the `tileHammer[..] = true`
+/// assignments) — the tiles only a hammer damages (`Player.cs:46139-46179`):
+/// the demon altar 26, the shadow orb 31 and the crimson hearts 695/696.
 pub fn is_hammer_tile(kind: u16) -> bool {
     matches!(kind, 26 | 31 | 695 | 696)
 }
 
 /// One axe hit's damage before the `HitTile` accumulation — the axe arm's
-/// damage line (`Player.cs:45708-45712`) verbatim:
+/// damage line (`Player.cs:46182-46186`) verbatim:
 /// `num2 = (tile.type != 80) ? num2 + (int)((float)sItem.axe * 1.2f)
 ///                        : num2 + (int)((float)(sItem.axe * 3) * 1.2f)`
 /// then the getGoodWorld `(int)((double)num2 * 1.3)`. `base` is the running
 /// `num2` the caller carries in — the `Main.tileNoFail` 100 head
-/// (`:45661-45664`); NO axe tile is `tileNoFail` (`Main.cs:7189-7203` vs
-/// `:7208-7223`), so the arm always passes 0. The C# multiplies in f32
+/// (`:46135-46138`); NO axe tile is `tileNoFail` (`Main.cs:7475-10575` vs
+/// `:7494-7509`), so the arm always passes 0. The C# multiplies in f32
 /// (`(float)sItem.axe * 1.2f`) and truncates toward zero on the int cast;
 /// the cactus 80 triples the axe power FIRST (`sItem.axe * 3`, integer),
-/// then the same f32 1.2 scale. The `CanKillTile` refusal (`:45717-45720`)
+/// then the same f32 1.2 scale. The `CanKillTile` refusal (`:46191-46194`)
 /// zeroes the result — the caller applies it, like the pick arm's
 /// `PickTile_DetermineDamage`.
 pub fn axe_damage(kind: u16, axe_power: i32, base: i32, get_good: bool) -> i32 {
-    // `:45708` — the cactus triple, then the f32 1.2 scale + truncation.
+    // `:46182` — the cactus triple, then the f32 1.2 scale + truncation.
     let scaled = if kind != 80 {
         axe_power as f32 * 1.2
     } else {
         (axe_power * 3) as f32 * 1.2
     };
     let mut num = base + scaled as i32;
-    // `:45709-45712` — the For-the-Worthy 1.3 (f64 in the C#).
+    // `:46183-46186` — the For-the-Worthy 1.3 (f64 in the C#).
     if get_good {
         num = (num as f64 * 1.3) as i32;
     }
     num
 }
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the bricks the dungeon gate
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the bricks the dungeon gate
 /// covers.
 fn is_dungeon_tile(kind: u16) -> bool {
     matches!(kind, 41 | 43 | 44 | 677..=679)
 }
 
-/// `Main.tileNoFail` (`Main.cs`'s `tileNoFail[..] = true` assignments — the
-/// full walk, including the nine echo-furniture rows set through
-/// `Main.AddEchoFurnitureTile`, `Main.cs:8412-8420` → `:8429`) — the tiles
-/// that start at 100 damage (`GetPickaxeDamage`'s head,
-/// `Player.cs:53905-53908`): one pick hit breaks them.
+/// `Main.tileNoFail` (`Main.cs:7475-10575`, the `tileNoFail[..] = true`
+/// assignments — the full walk, including the nine echo-furniture rows set
+/// through `Main.AddEchoFurnitureTile`, `Main.cs:8698-8706` → `:8712-8717`) —
+/// the tiles that start at 100 damage (`GetPickaxeDamage`'s head,
+/// `Player.cs:54574-54577`): one pick hit breaks them.
 pub fn is_no_fail_tile(kind: u16) -> bool {
     matches!(
         kind,
@@ -154,8 +154,8 @@ pub fn is_no_fail_tile(kind: u16) -> bool {
     )
 }
 
-/// `Main.tileRope` (`Main.cs`'s `tileRope[..] = true` assignments) — the
-/// ropes break instantly (`Player.cs:53980-53983`).
+/// `Main.tileRope` (`Main.cs:9599-9607`, the `tileRope[..] = true`
+/// assignments) — the ropes break instantly (`Player.cs:54693-54696`).
 pub fn is_rope_tile(kind: u16) -> bool {
     matches!(kind, 213 | 214 | 353 | 365 | 366 | 449 | 450 | 451 | 504)
 }
@@ -169,35 +169,35 @@ pub fn is_rope_tile(kind: u16) -> bool {
 pub struct PickWorld {
     /// `Main.worldSurface` — the demonite/crimtane + dungeon depth gates.
     pub world_surface: f64,
-    /// `Main.UnderworldLayer` (`Main.cs:2790`: `maxTilesY - 200`) — the
-    /// hellforge gate (`Player.cs:53934`).
+    /// `Main.UnderworldLayer` (`Main.cs:3000`: `maxTilesY - 200`) — the
+    /// hellforge gate (`Player.cs:54646-54649`).
     pub underworld_layer: i32,
     /// `Main.maxTilesX` — the dungeon band's 0.35/0.65 x window
-    /// (`Player.cs:53955`).
+    /// (`Player.cs:54666-54672`).
     pub max_tiles_x: i32,
     /// `Main.getGoodWorld` — the tombstone quarter-power and the ×2 damage
-    /// (`Player.cs:53909`, `:53836-53839`).
+    /// (`Player.cs:54580-54583`, `:54504-54507`).
     pub get_good: bool,
     /// `Main.infectedSeed` — the `worldIsInfected` secret seed
     /// (`MicroSeedFlags::WORLD_IS_INFECTED`; see the type doc).
     pub infected_seed: bool,
     /// `Main.notTheBeesWorld` / `Main.noTrapsWorld` /
     /// `Main.tenthAnniversaryWorld` — the trap gate's seed clause
-    /// (`Player.cs:53946`).
+    /// (`Player.cs:54658-54665`).
     pub not_the_bees: bool,
     pub no_traps: bool,
     pub tenth_anniversary: bool,
 }
 
 /// One pick hit's damage before the `HitTile` accumulation —
-/// `Player.GetPickaxeDamage` (`Player.cs:53902-54045`) verbatim. The C#
+/// `Player.GetPickaxeDamage` (`Player.cs:54571-54760`) verbatim. The C#
 /// re-reads `Main.tile[x, y]` after the mannequin/weapon-rack redirects
-/// (`:53984-54043`); the port passes a `tile_at` closure for those reads
+/// (`:54697-54758`); the port passes a `tile_at` closure for those reads
 /// (the hit buffer's `UpdatePosition` side rides the caller). `frame_x` /
 /// `frame_y` are the HIT cell's frames.
 ///
 /// The returned damage is the pre-`CanKillTile` value;
-/// `PickTile_DetermineDamage` (`:53828-53844`) zeroes it on a `CanKillTile`
+/// `PickTile_DetermineDamage` (`:54496-54512`) zeroes it on a `CanKillTile`
 /// refusal and doubles it on `getGoodWorld` — the caller applies both.
 pub fn pickaxe_damage(
     x: i32,
@@ -210,18 +210,18 @@ pub fn pickaxe_damage(
     tile_at: impl Fn(i32, i32) -> Option<crate::tile::Tile>,
 ) -> i32 {
     let p = pick_power;
-    // `:53904-53908` — the noFail head.
+    // `:54574-54577` — the noFail head.
     let mut num = if is_no_fail_tile(kind) { 100 } else { 0 };
-    // `:53909` — the multiplier ladder (the decompiled nested ternary,
+    // `:54578-54621` — the multiplier ladder (the decompiled nested ternary,
     // unrolled arm by arm; every `/` is the C# integer division).
     if is_dungeon_tile(kind) || kind == 58 || kind == 25 || kind == 117 || kind == 203 {
         num += p / 2;
     } else if kind == 85 {
-        // Tombstones (`TileID.cs:85`).
+        // Tombstones (`TileID.cs:607`).
         num += if !w.get_good { p } else { p / 4 };
     } else if kind == 48 || kind == 232 || td::SET_CLOUDS.has(kind) {
         // Spikes 48 / WoodenSpikes 232 / `TileID.Sets.Clouds`
-        // (`TileID.cs:505`: 189, 196, 460, 717-719).
+        // (`TileID.cs:197`: 189, 196, 460, 717-719).
         num += p * 2;
     } else if kind == 226 {
         // LihzahrdBrick.
@@ -241,12 +241,12 @@ pub fn pickaxe_damage(
     } else {
         num += p;
     }
-    // `:53910-53913` — the chlorophyte 200 gate (its own `if`, NOT part of
+    // `:54622-54625` — the chlorophyte 200 gate (its own `if`, NOT part of
     // the else-chain below — a verbatim quirk).
     if kind == 211 && p < 200 {
         num = 0;
     }
-    // `:53914-53971` — the zero-damage tier gates, the else-if chain in
+    // `:54626-54684` — the zero-damage tier gates, the else-if chain in
     // the C# order.
     if !w.infected_seed && (kind == 25 || kind == 203) && p < 65 {
         num = 0;

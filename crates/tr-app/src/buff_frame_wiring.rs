@@ -669,8 +669,10 @@ fn fold_booster(p: &mut Player, e: &BoosterEffects, s: &BoosterState) {
     p.ranged_crit += e.ranged_crit;
     p.magic_crit += e.magic_crit;
     // F609 c0510 — Sugar Rush 192's `move_speed` is taken at its own slot in
-    // the loop (`buff == 192` branch), never folded here.
-    p.pick_speed_bonus -= e.pick_speed; // the positive-bonus convention
+    // the loop (`buff == 192` branch), never folded here. `pick_speed` holds
+    // the signed C# delta (`:10012` `pickSpeed -= 0.2f`); subtracting it
+    // from `pick_speed_bonus` yields the positive bonus.
+    p.pick_speed_bonus -= e.pick_speed;
     if let Some(d) = e.latest_mana_potion_duration_set {
         p.latest_mana_potion_duration = d;
     }
@@ -925,8 +927,8 @@ mod tests {
 
     #[test]
     fn w4_f12_sugar_rush_pick_and_move() {
-        // `:10010-10014`: pickSpeed -= 0.2 (the positive-bonus convention +0.2),
-        // moveSpeed += 0.2.
+        // `:10010-10014`: pickSpeed -= 0.2 (signed C# delta; fold_booster
+        // subtracts it -> pick_speed_bonus +0.2), moveSpeed += 0.2.
         let mut p = player();
         let mut pool = ProjectilePool::default();
         let base_move = p.move_speed;

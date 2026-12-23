@@ -1912,9 +1912,11 @@ impl ApplicationHandler for App {
                 // draw-derived (`ui::emotes::draw`'s `card_at`).
                 if self.emotes.menu_open && self.menu.is_none() && self.front.is_none() {
                     let (sw, sh) = self.hud_screen_size();
+                    let screen = Vec2::new(sw, sh);
+                    let pointer = self.hud_pointer();
                     let hit = crate::ui::emotes::card_at(
-                        Vec2::new(sw, sh),
-                        self.hud_pointer(),
+                        screen,
+                        pointer,
                         &self.emotes.groups,
                         self.emotes.scroll,
                     );
@@ -1924,8 +1926,47 @@ impl ApplicationHandler for App {
                         }
                         self.emotes.hover = hit;
                     }
+                    let panel = crate::ui::emotes::panel_rect(screen, true);
+                    // `UIEmotesMenu.FadedMouseOver`/`FadedMouseOut`
+                    // (`UIEmotesMenu.cs:311-322`): the Back panel plays sound 12
+                    // on its hover-enter edge, and the `*0.8` restore sticks
+                    // after the first hover-out for the rest of the state.
+                    let back_hover = crate::ui::emotes::back_hit(&panel, pointer);
+                    if self.emotes.back_hovered && !back_hover {
+                        self.emotes.back_faded = true;
+                    }
+                    let back_edge = crate::ui::elements::GroupOptionButtonState::hover_sound_tick(
+                        back_hover,
+                        &mut self.emotes.back_hovered,
+                    );
+                    if back_edge {
+                        self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                    }
+                    // `UIScrollbar.DrawSelf`'s handle hover (`UIScrollbar.cs:116-121`):
+                    // sound 12 on the false→true enter edge; the latch feeds
+                    // the handle tint (`:123`).
+                    if crate::ui::emotes::scrollbar_attaches(&self.emotes.groups, &panel) {
+                        let sb = crate::ui::emotes::scrollbar_rect(&panel);
+                        let list = crate::ui::emotes::list_rect(&panel, true);
+                        let (hover, edge) = crate::ui::panel::scrollbar_hover_tick(
+                            sb,
+                            list[3],
+                            crate::ui::emotes::list_content_height(&self.emotes.groups),
+                            self.emotes.scroll,
+                            pointer,
+                            self.emotes.scroll_handle_hover,
+                        );
+                        self.emotes.scroll_handle_hover = hover;
+                        if edge {
+                            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)`
+                        }
+                    } else {
+                        self.emotes.scroll_handle_hover = false;
+                    }
                 } else {
                     self.emotes.hover = None;
+                    self.emotes.back_hovered = false;
+                    self.emotes.scroll_handle_hover = false;
                 }
                 // `UIScrollbar.DrawSelf`'s drag (`UIScrollbar.cs:109-112`):
                 // while the wheel's handle is held the view follows the
@@ -3831,6 +3872,7 @@ impl App {
         self.front_scroll_drag = None;
         self.achievements_scroll_drag = None;
         self.emote_scroll_drag = None;
+        self.emotes.scroll_dragging = false;
         self.bestiary_ui.info_scroll_drag = None;
         self.debug_commands_scroll_drag = None;
         self.debug_loadouts_scroll_drag = None;
@@ -6505,6 +6547,9 @@ mod tests {
         let Some(crate::app::flow::FrontScreen::WorldLoad(s)) = app.front.as_mut() else {
             panic!("the loading screen is live");
         };
+        // Mouse input put the screen in mouse mode (`PlayerInput.cs:1460-1464`);
+        // the movement key then seeds `PlayerInput.MouseX/Y` at the mouse.
+        s.clear_used_movement_key();
         s.activate_cursor([400.0, 300.0], 1.0, [64, 64, 64, 64]);
         assert!(s.used_movement_key, "a movement key sets UsedMovementKey");
         let seeded = s.cursor;

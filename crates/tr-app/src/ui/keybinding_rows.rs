@@ -569,7 +569,7 @@ impl KeybindingToggleRow {
 mod tests {
     use super::*;
 
-    /// The shared colour pair (`UIKeybindingListItem.cs:52-53`): rest is
+    /// The shared colour pair (`UIKeybindingListItem.cs:53-62`): rest is
     /// Silver and the panel dims through MultiplyRGBA(180); hover bases
     /// White (the lerp to White is a no-op) and the panel keeps its colour;
     /// listening bases Gold → Lerp(Gold, White, 0.5) = (255,235,127).
@@ -584,9 +584,9 @@ mod tests {
         assert_eq!(row_panel_tint(inv, false), [44, 45, 106, 255]);
     }
 
-    /// The row geometry (`UIKeybindingCycleListItem.cs:27-43`): panel width
+    /// The row geometry (`UIKeybindingCycleListItem.cs:27-44`): panel width
     /// W+1, title (X+8, Y+8), value right-aligned at X+W-strW-10; the
-    /// gamepad shift is -3 on y only (`UIKeybindingListItem.cs:71-74`).
+    /// gamepad shift is -3 on y only (`UIKeybindingListItem.cs:81-84`).
     #[test]
     fn the_row_geometry_walks_the_shared_constants() {
         let g = row_geometry([100.0, 50.0, 400.0, 30.0], 60.0, false);
@@ -597,9 +597,9 @@ mod tests {
         assert_eq!(gp.value_pos, [430.0, 55.0]);
     }
 
-    /// `GenInput` (`UIKeybindingListItem.cs:80-112`): empty → "", keyboard
+    /// `GenInput` (`UIKeybindingListItem.cs:90-122`): empty → "", keyboard
     /// joins raw names, gamepad joins glyph tags; unknown gamepad names pass
-    /// through (`GlyphTagHandler.cs:181`).
+    /// through (`GlyphTagHandler.cs:292`).
     #[test]
     fn gen_input_joins_names_or_glyph_tags_per_mode() {
         let kb = KeybindingRow::new("Jump", InputMode::Keyboard, [63, 65, 151, 255]);
@@ -623,11 +623,11 @@ mod tests {
         assert_eq!(row.on_click(None, false), Some(None));
     }
 
-    /// The draw's colour arms (`:52-86`): an unbound row reads the menu[195]
+    /// The draw's colour arms (`:53-86`): an unbound row reads the menu[195]
     /// key with only its VALUE dimmed (80,80,80) (`:76` runs after the title
     /// was drawn at `:67`); listening keeps the Gold lerp; a bound row keeps
     /// the shared pair on both. The friendly-name table maps the trigger to
-    /// its Lang key and falls back to the raw name (`:174`).
+    /// its Lang key and falls back to the raw name (`:184`).
     #[test]
     fn the_unbound_row_dims_and_the_friendly_name_maps_keys() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -660,7 +660,7 @@ mod tests {
         assert_eq!(KeybindingCycleRow::text_or_placeholder(Some("Style")), "Style");
     }
 
-    /// The simple row centres its text (`UIKeybindingSimpleListItem.cs:37`):
+    /// The simple row centres its text (`UIKeybindingSimpleListItem.cs:38`):
     /// X + W/2 - strW/2 with float halves (odd widths keep the half pixel),
     /// y stays Y+8; the chrome pair is the shared one.
     #[test]
@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(h.panel_tint, [63, 65, 151, 255]);
     }
 
-    /// The slider row's lock machine (`UIKeybindingSliderItem.cs:46-99`):
+    /// The slider row's lock machine (`UIKeybindingSliderItem.cs:46-110`):
     /// no mouse-left unlocks; a free in-bar hover grabs the lock; the locked
     /// row forces flag=true even unhovered and fires the keyboard action;
     /// another row's lock forces flag=false. The gamepad action reads the
@@ -690,9 +690,9 @@ mod tests {
         let d = row.draw_frame(rect, true, true, true, true, false, true, &mut hover, &mut lock);
         assert_eq!(d.bar_state, 0);
         assert!(d.flag);
-        assert_eq!(lock, 3, "the in-bar hover grabs (`:92-95`)");
+        assert_eq!(lock, 3, "the in-bar hover grabs (`:102-105`)");
         assert!(!d.slide_keyboard, "no action before the lock existed");
-        assert_eq!(d.value_position, [390.0, 16.0], "+10 not +2 (`:82`)");
+        assert_eq!(d.value_position, [390.0, 16.0], "+10 not +2 (`:91`)");
         // Locked, NOT hovered: flag forced true, keyboard action fires.
         let d = row.draw_frame(rect, false, true, true, true, false, false, &mut hover, &mut lock);
         assert_eq!(d.bar_state, 1);
@@ -705,19 +705,19 @@ mod tests {
         assert_eq!(d.bar_state, 2);
         assert!(!d.flag);
         assert_eq!(d.panel_tint, [44, 45, 106, 255], "flag=false dims");
-        assert!(d.slide_gamepad, "raw hover true + AllowEditing (`:96`)");
+        assert!(d.slide_gamepad, "raw hover true + AllowEditing (`:106`)");
         assert_eq!(lock, 7, "the other lock survives");
         // Mouse released: the lock drops (`:48-51`).
         let _ = row.draw_frame(rect, false, false, false, true, false, false, &mut hover, &mut lock);
         assert_eq!(lock, -1);
         assert_eq!(hover, -1);
-        // Gamepad in use blocks the keyboard action (`:87`).
+        // Gamepad in use blocks the keyboard action (`:97`).
         lock = 3;
         let d = row.draw_frame(rect, false, true, true, true, true, false, &mut hover, &mut lock);
         assert!(!d.slide_keyboard);
     }
 
-    /// The toggle frame (`UIKeybindingToggleListItem.cs:44-46`): a 30x14
+    /// The toggle frame (`UIKeybindingToggleListItem.cs:53-55`): a 30x14
     /// sheet halves to 14 (integer (30-2)/2), the on frame starts at 16
     /// (14+2); the switch rides the right edge at scale 1 and never dims.
     #[test]
@@ -732,5 +732,160 @@ mod tests {
         // An odd width keeps integer truncation: (31-2)/2 = 14, on at 16.
         let odd = row.draw_plan([0.0, 0.0, 100.0, 30.0], false, true, [31, 14]);
         assert_eq!(odd.toggle_src, [16, 0, 14, 14]);
+    }
+
+    /// The cycle row's `DrawSelf` (`UIKeybindingCycleListItem.cs:25-48`): the
+    /// shared chrome at `row_geometry(..., false)` (no gamepad shift), the
+    /// base/panel colour pair and the 0.85 value glyph window.
+    #[test]
+    fn the_cycle_row_draws_the_shared_chrome_at_glyph_scale_085() {
+        let row = KeybindingCycleRow::new([63, 65, 151, 255]);
+        let rect = [100.0, 50.0, 400.0, 30.0];
+        let d = row.draw_plan(rect, false, 60.0);
+        assert_eq!(d.geometry.panel_width, 401.0);
+        assert_eq!(d.geometry.title_pos, [108.0, 58.0]);
+        assert_eq!(d.geometry.value_pos, [430.0, 58.0]);
+        assert_eq!(d.base_color, [192, 192, 192, 255]);
+        assert_eq!(d.panel_tint, [44, 45, 106, 255]);
+        assert_eq!(d.value_glyphs_scale, 0.85);
+        let h = row.draw_plan(rect, true, 60.0);
+        assert_eq!(h.base_color, [255, 255, 255, 255]);
+        assert_eq!(h.panel_tint, [63, 65, 151, 255]);
+        assert_eq!(h.value_glyphs_scale, 0.85);
+    }
+
+    /// `GlyphIndexes` (`GlyphTagHandler.cs:160-260`): all 26 entries map to
+    /// their `[g:index]` tag via `GenerateTag(string)` (`:286-293`).
+    #[test]
+    fn glyph_tag_maps_every_index_table_entry() {
+        let table = [
+            ("A", 0),
+            ("B", 1),
+            ("X", 2),
+            ("Y", 3),
+            ("Back", 4),
+            ("Start", 5),
+            ("LeftShoulder", 6),
+            ("RightShoulder", 7),
+            ("LeftTrigger", 8),
+            ("RightTrigger", 9),
+            ("LeftStick", 10),
+            ("RightStick", 11),
+            ("RightStickAxis", 12),
+            ("DPadRight", 13),
+            ("DPadLeft", 14),
+            ("DPadDown", 15),
+            ("DPadUp", 16),
+            ("LeftThumbstickLeft", 17),
+            ("LeftThumbstickRight", 18),
+            ("LeftThumbstickUp", 19),
+            ("LeftThumbstickDown", 20),
+            ("RightThumbstickLeft", 21),
+            ("RightThumbstickRight", 22),
+            ("RightThumbstickUp", 23),
+            ("RightThumbstickDown", 24),
+            ("LR", 25),
+        ];
+        assert_eq!(table.len(), 26);
+        for (name, index) in table {
+            assert_eq!(glyph_tag(name), format!("[g:{index}]"), "{name}");
+        }
+        assert_eq!(glyph_tag("Mystery"), "Mystery");
+    }
+
+    /// `GenInput` (`UIKeybindingListItem.cs:90-122`) across all five
+    /// `InputMode` arms (`InputMode.cs:3-10`): only the two gamepad modes
+    /// glyph-tag their keys; Keyboard/KeyboardUI/Mouse join raw names.
+    #[test]
+    fn gen_input_covers_all_five_input_modes() {
+        let keys = ["A".to_string(), "Space".to_string()];
+        for mode in [InputMode::Keyboard, InputMode::KeyboardUi, InputMode::Mouse] {
+            let row = KeybindingRow::new("Jump", mode, [0, 0, 0, 255]);
+            assert_eq!(row.gen_input(&keys), "A/Space", "{mode:?}");
+            assert_eq!(row.gen_input(&[]), "", "{mode:?}");
+        }
+        for mode in [InputMode::XBoxGamepad, InputMode::XBoxGamepadUi] {
+            let row = KeybindingRow::new("Jump", mode, [0, 0, 0, 255]);
+            assert_eq!(row.gen_input(&keys), "[g:0]/Space", "{mode:?}");
+            assert_eq!(row.gen_input(&[]), "", "{mode:?}");
+        }
+    }
+
+    /// `GetFriendlyName` (`UIKeybindingListItem.cs:124-186`): the whole
+    /// trigger table, including the `UI.*` text keys and the raw fallback.
+    #[test]
+    fn the_friendly_name_table_maps_every_trigger() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        let menu_table = [
+            ("MouseLeft", 162),
+            ("MouseRight", 163),
+            ("Up", 148),
+            ("Down", 149),
+            ("Left", 150),
+            ("Right", 151),
+            ("Jump", 152),
+            ("Throw", 153),
+            ("Inventory", 154),
+            ("Grapple", 155),
+            ("SmartSelect", 160),
+            ("SmartCursor", 161),
+            ("QuickMount", 158),
+            ("QuickHeal", 159),
+            ("QuickMana", 156),
+            ("QuickBuff", 157),
+            ("MapZoomIn", 168),
+            ("MapZoomOut", 169),
+            ("MapAlphaUp", 171),
+            ("MapAlphaDown", 170),
+            ("MapFull", 173),
+            ("MapStyle", 172),
+            ("Hotbar1", 176),
+            ("Hotbar2", 177),
+            ("Hotbar3", 178),
+            ("Hotbar4", 179),
+            ("Hotbar5", 180),
+            ("Hotbar6", 181),
+            ("Hotbar7", 182),
+            ("Hotbar8", 183),
+            ("Hotbar9", 184),
+            ("Hotbar10", 185),
+            ("HotbarMinus", 174),
+            ("HotbarPlus", 175),
+            ("DpadRadial1", 186),
+            ("DpadRadial2", 187),
+            ("DpadRadial3", 188),
+            ("DpadRadial4", 189),
+            ("RadialHotbar", 190),
+            ("RadialQuickbar", 244),
+            ("DpadSnap1", 191),
+            ("DpadSnap2", 192),
+            ("DpadSnap3", 193),
+            ("DpadSnap4", 194),
+            ("LockOn", 231),
+        ];
+        let ui_table = [
+            ("ViewZoomIn", "UI.ZoomIn"),
+            ("ViewZoomOut", "UI.ZoomOut"),
+            ("ToggleCreativeMenu", "UI.ToggleCreativeMenu"),
+            ("Loadout1", "UI.Loadout1"),
+            ("Loadout2", "UI.Loadout2"),
+            ("Loadout3", "UI.Loadout3"),
+            ("Dash", "UI.Dash"),
+            ("NextLoadout", "UI.NextLoadout"),
+            ("PreviousLoadout", "UI.PreviousLoadout"),
+            ("ArmorSetAbility", "UI.ArmorSetAbility"),
+            ("ToggleCameraMode", "UI.ToggleCameraMode"),
+        ];
+        for (keybind, index) in menu_table {
+            let row = KeybindingRow::new(keybind, InputMode::Keyboard, [0, 0, 0, 255]);
+            assert_eq!(row.friendly_name(), crate::lang::menu(index), "{keybind}");
+        }
+        for (keybind, key) in ui_table {
+            let row = KeybindingRow::new(keybind, InputMode::Keyboard, [0, 0, 0, 255]);
+            assert_eq!(row.friendly_name(), crate::lang::text(key), "{keybind}");
+        }
+        let raw = KeybindingRow::new("SomeModdedTrigger", InputMode::Keyboard, [0, 0, 0, 255]);
+        assert_eq!(raw.friendly_name(), "SomeModdedTrigger");
     }
 }

@@ -158,7 +158,7 @@ pub(crate) trait DrainCellLight {
 
     /// `Main.mouseTextColor` (`Main.cs:1784`, oscillating 190..=255,
     /// `:18496-18503`): the pulse that colours the 656/701 wind-grass glow
-    /// (`TileDrawing.cs:6068`). It rides this seam because the drains carry no
+    /// (`TileDrawing.cs:6179`). It rides this seam because the drains carry no
     /// global state; the witness default is the brightest pulse (255), and
     /// the pixel binder passes `App.mouse_text_color`.
     fn mouse_text_color(&mut self) -> u8 {
@@ -2054,7 +2054,7 @@ mod tests {
 
     // -- ClimbCatTail --------------------------------------------------------
 
-    /// Witness: `ClimbCatTail` (`TileDrawing.cs:8807-8827`) counts the rows
+    /// Witness: `ClimbCatTail` (`TileDrawing.cs:8994-9014`) counts the rows
     /// up to (and including) the `frameX >= 180` flame top; a non-519 cell
     /// stops the walk without counting.
     #[test]
@@ -2073,7 +2073,7 @@ mod tests {
         assert_eq!(climb_cat_tail(&w2, 5, 22), 2);
     }
 
-    /// Witness: the `num2 > 10` floor (`:8811`) — a campfire at row 10 or
+    /// Witness: the `num2 > 10` floor (`:8998`) — a campfire at row 10 or
     /// below counts nothing.
     #[test]
     fn w4_g31_climb_cat_tail_stops_at_row_ten() {
@@ -2084,7 +2084,7 @@ mod tests {
 
     // -- The size tables -----------------------------------------------------
 
-    /// Witness: `DrawMultiTileVines`' size table (`TileDrawing.cs:8845-8884`).
+    /// Witness: `DrawMultiTileVines`' size table (`TileDrawing.cs:9032-9071`).
     #[test]
     fn w4_g31_multi_tile_vine_size_table() {
         assert_eq!(multi_tile_vine_size(34), (3, 3));
@@ -2099,8 +2099,8 @@ mod tests {
         assert_eq!(multi_tile_vine_size(999), (1, 1));
     }
 
-    /// Witness: `DrawMultiTileGrass`' size table (`TileDrawing.cs:8754-8801`),
-    /// incl. the 233 row-0 width split (`:8766`).
+    /// Witness: `DrawMultiTileGrass`' size table (`TileDrawing.cs:8941-8988`),
+    /// incl. the 233 row-0 width split (`:8953`).
     #[test]
     fn w4_g31_multi_tile_grass_size_table() {
         let mut w = world(20, 40);
@@ -2118,7 +2118,7 @@ mod tests {
 
     // -- The style tables ----------------------------------------------------
 
-    /// Witness: the 34/126 planter style table (`TileDrawing.cs:9269-9349`)
+    /// Witness: the 34/126 planter style table (`TileDrawing.cs:9462-9549`)
     /// — the `frameY/54 + frameX/108*37` index and the per-style tuples.
     #[test]
     fn w4_g31_planter_style_table() {
@@ -2139,8 +2139,8 @@ mod tests {
         assert_eq!(planter_style(108, 0), (None, -1.0, true, 0.5));
     }
 
-    /// Witness: the 42 bottle style table (`TileDrawing.cs:9354-9417`) —
-    /// incl. the `:9404-9405` dead-write (`num3 = 0f; num3 = null;` — the
+    /// Witness: the 42 bottle style table (`TileDrawing.cs:9550-9617`) —
+    /// incl. the `:9603-9604` dead-write (`num3 = 0f; num3 = null;` — the
     /// second write wins, so styles 40-43 are `(None, -1, true, 1)`).
     #[test]
     fn w4_g31_bottle_style_table_and_dead_write() {
@@ -2155,7 +2155,7 @@ mod tests {
 
     // -- DrawGrass -----------------------------------------------------------
 
-    /// Witness: `DrawGrass` (`TileDrawing.cs:8326-8381`) — the calm-wind
+    /// Witness: `DrawGrass` (`TileDrawing.cs:8507-8563`) — the calm-wind
     /// sprite anchors at `(x*16+8, y*16+16)`, origin `(w/2, 16-half-top)`,
     /// rotation 0; the `_rand.Next(4)` flag is consumed once per cell.
     #[test]
@@ -2176,7 +2176,7 @@ mod tests {
         assert_eq!(seam.flags.len(), 1); // one Next(4) per cell
     }
 
-    /// Witness: the wind gates (`:8360-8367`) — a wind-blocking wall zeroes
+    /// Witness: the wind gates (`:8542-8549`) — a wind-blocking wall zeroes
     /// the cycle even in a windy place; the grid push still adds.
     #[test]
     fn w4_g31_drain_grass_wall_blocks_wind() {
@@ -2196,7 +2196,7 @@ mod tests {
         assert_eq!(out[0].rot, 0.0);
     }
 
-    /// Witness: the active+visible gate (`:8338`) — an inactive cell and an
+    /// Witness: the active+visible gate (`:8519`) — an inactive cell and an
     /// Echo-coated cell (without sight) draw nothing, but the inactive cell
     /// consumes NO rand (the gate precedes the roll).
     #[test]
@@ -2214,13 +2214,36 @@ mod tests {
         drain_grass(&w, &wind, &light, 0.0, &mut rng, &mut seam, false, &[(5, 20)], &mut out);
         assert!(out.is_empty());
         assert!(seam.flags.is_empty()); // no roll for a gated cell
+        // Echo-coated active cell: `IsVisible(tile)` is false without sight
+        // (`TileDrawing.cs:1431-1452`), so the gate skips before the roll.
+        let mut w_echo = world(20, 40);
+        put(&mut w_echo, 5, 20, 3, 0, 0);
+        w_echo.set_invisible_block(5, 20, true);
+        let mut seam_echo = CountingLight { flags: Vec::new() };
+        let mut out_echo = Vec::new();
+        drain_grass(
+            &w_echo, &wind, &light, 0.4, &mut rng, &mut seam_echo, false, &[(5, 20)],
+            &mut out_echo,
+        );
+        assert!(out_echo.is_empty());
+        assert!(seam_echo.flags.is_empty());
+        // With sight (`show_invisible == true`) the Echo-coated cell draws and
+        // takes its one `Next(4)` roll.
+        let mut seam_sight = CountingLight { flags: Vec::new() };
+        let mut out_sight = Vec::new();
+        drain_grass(
+            &w_echo, &wind, &light, 0.0, &mut rng, &mut seam_sight, true, &[(5, 20)],
+            &mut out_sight,
+        );
+        assert_eq!(out_sight.len(), 1);
+        assert_eq!(seam_sight.flags.len(), 1);
     }
 
     /// Witness: the drain path runs the `GetTileDrawData` world corrections —
     /// a Daybloom (83, style 0 = `frameX / 18`) blooms by day
-    /// (`WorldGen.IsAlchemyPlantHarvestable`, `WorldGen.cs:66148-66175`) and
-    /// the draw texture re-picks sheet 84 (`TileDrawing.cs:1149-1151` /
-    /// `:1450-1455`, the `DrawGrass` repeat at `:8535-8539`). Before the fix
+    /// (`WorldGen.IsAlchemyPlantHarvestable`, `WorldGen.cs:66779-66811`) and
+    /// the draw texture re-picks sheet 84 (`TileDrawing.cs:1167-1169` /
+    /// `:1470-1475`, the `DrawGrass` repeat at `:8535-8539`). Before the fix
     /// the drain left `sheet_kind_override` at `None` and drew `Tiles_83`.
     #[test]
     fn w4_g31_drain_grass_blooming_herb_picks_sheet_84() {
@@ -2300,7 +2323,7 @@ mod tests {
 
     // -- DrawAnyDirectionalGrass --------------------------------------------
 
-    /// Witness: the four-direction switch (`TileDrawing.cs:8429-8467`) —
+    /// Witness: the four-direction switch (`TileDrawing.cs:8612-8650`) —
     /// each `frameY/54` row picks its origin + position nudges. Calm wind
     /// isolates the switch geometry (num3 = 0).
     #[test]
@@ -2672,7 +2695,7 @@ mod tests {
             &w, &wind, &light, 0.0, &mut rng, &mut seam, false, 5, 20, 1, 2,
             [0, 0, 0], 0.0, 0, 0.0, &mut out, &mut fairy, &mut jars, &mut flames,
         );
-        // Both tile sprites draw (`:9512` runs for every cell).
+        // Both tile sprites draw (`:9711` runs for every cell).
         assert_eq!(out.len(), 2);
         // Only the bottom row gets the Extra_260 pair.
         assert_eq!(fairy.len(), 1);
@@ -2680,10 +2703,10 @@ mod tests {
         assert!((fairy[0].glow_color[3] - 127.0 / 255.0).abs() < 1e-3);
     }
 
-    /// Witness: the shared flame seed (`TileDrawing.cs:9590-9594`) — the
+    /// Witness: the shared flame seed (`TileDrawing.cs:9794-9798`) — the
     /// first non-zero `flameSeed` across the object's cells is reused for
     /// every flame quad. The 270 firefly jar's `GetTileFlameData` returns
-    /// count 1 with a ZERO seed (`:1851-1857`), so it does NOT latch the
+    /// count 1 with a ZERO seed (`:1874-1880`), so it does NOT latch the
     /// shared seed; the 42 candle (sheet 13, frameY/36 == 1) returns count 7
     /// with a real per-cell seed — the first cell's seed wins for both.
     #[test]
@@ -2708,7 +2731,7 @@ mod tests {
         // 7 flames per cell, 14 total; all derive from the FIRST cell's seed.
         assert_eq!(flames.len(), 14);
         // Replay the first cell's seed independently. The quad position is
-        // `vector6 + (x2, y2)` (`:9519-9522`/`:9590-9600`), where
+        // `vector6 + (x2, y2)` (`:9701`/`:9794-9803`), where
         // `vector6 = (5*16 + 1*16/2, 20*16 - 2) = (88, 318)` (calm wind ->
         // `vector4_y == 0`; the 42 style's `num5 = 0` pins Y too). Pinning the
         // ABSOLUTE position — not `pos - x2` re-added — is what catches a
@@ -2739,7 +2762,7 @@ mod tests {
     // -- The drain order + bucket indices -----------------------------------
 
     /// Witness: `PostDrawTiles(false)`'s ten-pass order
-    /// (`TileDrawing.cs:421-430`) and each pass's bucket index.
+    /// (`TileDrawing.cs:426-435`) and each pass's bucket index.
     #[test]
     fn w4_g31_post_draw_drain_order_and_buckets() {
         assert_eq!(
@@ -2984,7 +3007,7 @@ mod tests {
         let mut items = Vec::new();
         let dd = draw_data(698, 5, 20, 0, 0, 0, false);
         drain_dead_cells_jar(
-            w, 5, 20, 5, 20, 0, dd, 0, [0.0, 0.0], 0.0, [0.0, 0.0],
+            w, 5, 20, 5, 20, 0, 0, 0, dd, 0, [0.0, 0.0], 0.0, [0.0, 0.0],
             [1.0, 1.0, 1.0], disco, 1.0, &mut items, &mut out,
         );
         (out, items)
@@ -3070,5 +3093,30 @@ mod tests {
             (out[1].alpha - 127.0 / 255.0).abs() < 1e-6,
             "num12 = -12 != -1 must give the A=127 row (raw rare was -1)"
         );
+    }
+
+    /// Witness: both 698 lid rows keep the cell's `frameY` and tile paint
+    /// (`TileDrawing.cs:9668-9669`, `:9769`, `:9787`), matching the base tile
+    /// sprite at `:9711` — C# draws them with the painted tile texture and the
+    /// `GetTileDrawData`-mutated `tileFrameY` (case 698 only rewrites X).
+    #[test]
+    fn w4_g31_dead_cells_jar_lid_rows_keep_frame_y_and_paint() {
+        use tr_core::tile_entities::TeItem;
+        let mut w = dead_cells_world(TeItem { kind: 1, prefix: 0, stack: 1 });
+        let idx = w.index(5, 20);
+        w.tiles[idx].frame_y = 54;
+        w.tiles[idx].set_paint(7);
+        let mut out = Vec::new();
+        let mut items = Vec::new();
+        let dd = draw_data(698, 5, 20, 0, 54, 0, false);
+        drain_dead_cells_jar(
+            &w, 5, 20, 5, 20, 0, 54, 7, dd, 0, [0.0, 0.0], 0.0, [0.0, 0.0],
+            [1.0, 1.0, 1.0], [0, 0, 0], 1.0, &mut items, &mut out,
+        );
+        assert_eq!(out.len(), 2);
+        for s in &out {
+            assert_eq!(s.frame_y, 54);
+            assert_eq!(s.paint, 7);
+        }
     }
 }

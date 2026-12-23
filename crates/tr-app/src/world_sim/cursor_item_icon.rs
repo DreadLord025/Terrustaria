@@ -800,7 +800,7 @@ pub(crate) fn hover_icon_constants(kind: u16, frame_x: i16, frame_y: i16) -> Opt
 }
 
 /// The Cannon hover arm (§5 row 17, tile 209,
-/// `Player.cs:33826-33858`): the frameX-band ID decode (928/1337/3369/
+/// `Player.cs:34149-34181`): the frameX-band ID decode (928/1337/3369/
 /// 3664 — the cannonball variants) + the Reversed flag (`(frameX/18)
 /// mod 4 < 2`, the verbatim subtract-4 loop). Returns `(id, reversed)`;
 /// the ID stays 0 for frameX >= 360 (the C# writes no ID there — the band
@@ -818,7 +818,7 @@ pub(crate) fn cannon_hover(frame_x: i16) -> (u16, bool) {
     } else {
         0
     };
-    // `:33846-33857` — the subtract-4 loop, then `< 2` → Reversed.
+    // `:34169-34180` — the subtract-4 loop, then `< 2` → Reversed.
     let mut n = fx / 18;
     while n >= 4 {
         n -= 4;
@@ -831,7 +831,7 @@ mod tests {
     use super::*;
 
     /// W4-g86 batch 1 — the demon altar's first 3 frame columns (group 0)
-    /// draw the Demon Altar item 6135 (`Player.cs:34535`'s `num42 == 0`
+    /// draw the Demon Altar item 6135 (`Player.cs:34862`'s `num42 == 0`
     /// arm). WRITTEN NOT RUN (code-only lane).
     #[test]
     fn w4_g86_the_demon_altar_columns_draw_6135() {
@@ -846,7 +846,7 @@ mod tests {
     }
 
     /// W4-g86 batch 1 — every later column group draws the Crimson Altar
-    /// 6136: the subtract-3 loop counts groups (`:34530-34534`). Column 3
+    /// 6136: the subtract-3 loop counts groups (`:34857-34861`). Column 3
     /// (frameX 54) loops once (3 > 2 → 0, group 1); column 6 (frameX 108)
     /// loops twice (6 → 3 → 0, group 2); a MID-group column 5 (frameX 90)
     /// loops once (5 → 2, group 1) — the verbatim loop, not `frameX / 54`,
@@ -864,14 +864,14 @@ mod tests {
     }
 
     /// W4-g86 batch 1 — the Lihzahrd altar 237 always draws the Power Cell
-    /// 1293 (`Player.cs:34313`, no frame decode), and a non-altar kind has
+    /// 1293 (`Player.cs:34634-34639`, no frame decode), and a non-altar kind has
     /// no arm (`None` — the caller's match default writes nothing).
     /// WRITTEN NOT RUN.
     #[test]
     fn w4_g86_the_lihzahrd_altar_draws_the_power_cell() {
         assert_eq!(altar_hover_icon(237, 0), Some(1293));
         assert_eq!(altar_hover_icon(237, 18), Some(1293));
-        // The workbench 18 rides its own arm (`:34518-34523`), not this one.
+        // The workbench 18 rides its own arm (`:34844-34850`), not this one.
         assert_eq!(altar_hover_icon(18, 0), None);
         assert_eq!(altar_hover_icon(695, 0), None);
     }
@@ -1022,30 +1022,30 @@ mod tests {
 
     /// `GetItemDrop_Chests` (`WorldGen.cs:41989`) + `GetChestIcon`
     /// (`:58578-58593`) + the `Chest.Initialize` overrides
-    /// (`Chest.cs:236-251`): the base/second families, the bounds (52/38)
+    /// (`Chest.cs:232-247`): the base/second families, the bounds (52/38)
     /// and the override rows.
     #[test]
     fn w4_g86_the_chest_icon_table_and_overrides() {
         // The base family (tile 21).
         assert_eq!(chest_icon(0, false), 48);
         assert_eq!(chest_icon(1, false), 306);
-        assert_eq!(chest_icon(2, false), 327, "the :236 override (306 → 327)");
-        assert_eq!(chest_icon(4, false), 329, "the :237 override (328 → 329)");
-        assert_eq!(chest_icon(23, false), 1533, "the :238 override");
-        assert_eq!(chest_icon(27, false), 1537, "the :242 override");
-        assert_eq!(chest_icon(36, false), 327, "the :243 override (2612 → 327)");
+        assert_eq!(chest_icon(2, false), 327, "the :232 override (306 → 327)");
+        assert_eq!(chest_icon(4, false), 329, "the :233 override (328 → 329)");
+        assert_eq!(chest_icon(23, false), 1533, "the :234 override");
+        assert_eq!(chest_icon(27, false), 1537, "the :238 override");
+        assert_eq!(chest_icon(36, false), 327, "the :239 override (2612 → 327)");
         assert_eq!(chest_icon(38, false), 327);
         assert_eq!(chest_icon(40, false), 327);
         assert_eq!(chest_icon(51, false), 3181);
-        assert_eq!(chest_icon(52, false), 0, "the 52 bound (:57999)");
+        assert_eq!(chest_icon(52, false), 0, "the 52 bound (:58588)");
         assert_eq!(chest_icon(-1, false), 0);
         // The second family (tile 467).
         assert_eq!(chest_icon(0, true), 3884);
         assert_eq!(chest_icon(4, true), 3988);
-        assert_eq!(chest_icon(13, true), 4714, "the :251 override (4712 → 4714)");
+        assert_eq!(chest_icon(13, true), 4714, "the :247 override (4712 → 4714)");
         assert_eq!(chest_icon(12, true), 4712);
         assert_eq!(chest_icon(37, true), 6118);
-        assert_eq!(chest_icon(38, true), 0, "the 38 bound (:57994)");
+        assert_eq!(chest_icon(38, true), 0, "the 38 bound (:58583)");
     }
 
     /// `IsHoveringOverABottomSideOfABed` (`Player.cs:33645`): the
@@ -1096,9 +1096,9 @@ mod tests {
         let p = crate::player::Player::spawn(&app.world);
         // Style 0 (frameX 0) → SurfacePurity 4876.
         assert_eq!(hover_icon_simple(597, 0, 0, &p, 0, 0), Some((4876, true)));
-        // Style 1 (frameX 54) → Jungle 4875 (the :33620 override).
+        // Style 1 (frameX 54) → Jungle 4875 (the :33939 override).
         assert_eq!(hover_icon_simple(597, 54, 0, &p, 0, 0), Some((4875, true)));
-        // Style 10 (frameX 540) → Shimmer 5653 (the :33656 override).
+        // Style 10 (frameX 540) → Shimmer 5653 (the :33975 override).
         assert_eq!(hover_icon_simple(597, 540, 0, &p, 0, 0), Some((5653, true)));
         // Out-of-range style → the `_ => 4876` default.
         assert_eq!(hover_icon_simple(597, 594, 0, &p, 0, 0), Some((4876, true)));
@@ -1109,7 +1109,7 @@ mod tests {
         assert_eq!(hover_icon_simple(597, 266 * 54, 0, &p, 0, 0), Some((4876, true)));
     }
 
-    /// The constant + candle arms (`Player.cs:33659-33682`) + the
+    /// The constant + candle arms (`Player.cs:33980-34004`) + the
     /// fake-chest icon arms (`:34013-34054`).
     #[test]
     fn w4_g86_the_constant_candle_and_fake_chest_arms() {
@@ -1175,7 +1175,7 @@ mod tests {
             ..Default::default()
         }];
         let (id, text, _, _) = container_hover(467, 144, 0, 10, 10, &dead);
-        assert_eq!(id, 306, "the :34805-34807 remap");
+        assert_eq!(id, 306, "the :35134-35136 remap");
         assert!(text.is_empty());
         // The 2x2 origin decode: a hovered right-half cell (frameX 18)
         // resolves the chest at x-1.
@@ -1245,7 +1245,7 @@ mod tests {
         assert_eq!(item_drop_dressers(65), 334, "out of range keeps the default");
     }
 
-    /// The door hover arm (`Player.cs:33772-33801`): the style decode
+    /// The door hover arm (`Player.cs:34094-34123`): the style decode
     /// (the subtract-54 loop + the frameX column), the style-11 Temple
     /// Key override, the icon-0 refusal.
     #[test]
@@ -1264,7 +1264,7 @@ mod tests {
         assert_eq!(door_hover_icon(10, 0, 3726), 0); // style 69
     }
 
-    /// The constant hover arms (`Player.cs:33802-33892`): clocks + the
+    /// The constant hover arms (`Player.cs:34124-34215`): clocks + the
     /// fixed ids + the 216 subtract-40 row.
     #[test]
     fn w4_g86_the_constant_hover_arms() {
@@ -1284,7 +1284,7 @@ mod tests {
         assert_eq!(hover_icon_constants(1, 0, 0), None);
     }
 
-    /// The Cannon hover arm (`Player.cs:33826-33858`): the frameX-band
+    /// The Cannon hover arm (`Player.cs:34149-34181`): the frameX-band
     /// ID + the Reversed subtract-4 loop.
     #[test]
     fn w4_g86_the_cannon_hover_bands_and_reversed() {
@@ -1302,7 +1302,7 @@ mod tests {
         assert_eq!(cannon_hover(360), (0, true));
     }
 
-    /// The dresser hover TEXT arm (`Player.cs:33733-33771`): the no-chest
+    /// The dresser hover TEXT arm (`Player.cs:34055-34093`): the no-chest
     /// default, the named chest, the style-name collapse → the icon, the
     /// lower-half 269. The lang lock + English init pin the style names.
     #[test]
@@ -1333,7 +1333,7 @@ mod tests {
         assert_eq!(text, "My Dresser");
         // The lower half (frameY > 0) → the generic Dresser 269, text "".
         let (id, text) = dresser_hover(54, 18, 10, 10, &chests);
-        assert_eq!(id, 269, ":33768 the lower-half icon");
+        assert_eq!(id, 269, ":34090 the lower-half icon");
         assert!(text.is_empty());
         // The 3x2 origin: a hovered right-column cell (frameX 18) resolves
         // the chest at x-1.
@@ -1343,6 +1343,20 @@ mod tests {
         }];
         let (id, _) = dresser_hover(18, 0, 10, 10, &off);
         assert_eq!(id, 334, "the style-0 icon via the x-1 origin");
+    }
+
+    /// Negative styles mirror the C# unbounded conditions: Lanterns
+    /// `style < 10` -> 1389 + style, MusicBoxes `style <= 12` -> 562 + style.
+    #[test]
+    fn w4_g86_negative_styles_mirror_the_csharp() {
+        assert_eq!(get_item_drop_lanterns(-1), 1388);
+        assert_eq!(get_item_drop_lanterns(0), 136);
+        assert_eq!(get_item_drop_lanterns(7), 1431);
+        assert_eq!(get_item_drop_music_boxes(-1), 561);
+        assert_eq!(get_item_drop_music_boxes(0), 562);
+        assert_eq!(get_item_drop_music_boxes(12), 574);
+        assert_eq!(get_item_drop_music_boxes(13), 1596);
+        assert_eq!(get_item_drop_music_boxes(101), 576);
     }
 }
 
@@ -1648,6 +1662,9 @@ pub(crate) fn get_item_drop_lanterns(style: i32) -> u16 {
         69 => 6101,
         70 => 6123,
         71..=300 => 136,
+        // C#: `else if (style < 10) result = 1389 + style;` — no lower
+        // bound, so negative styles also return 1389 + style (e.g. -1 -> 1388).
+        _ if style < 0 => 1389i32.wrapping_add(style) as u16,
         _ => 136,
     }
 }
@@ -2169,20 +2186,12 @@ pub(crate) fn get_item_drop_toilets(style: i32) -> u16 {
 }
 
 pub(crate) fn get_item_drop_music_boxes(style: i32) -> u16 {
+    // C#: `if (style <= 12) result = 562 + style;` — no lower bound, so
+    // negative styles also return 562 + style (e.g. -1 -> 561).
+    if style <= 12 {
+        return 562i32.wrapping_add(style) as u16;
+    }
     match style {
-        0 => 562,
-        1 => 563,
-        2 => 564,
-        3 => 565,
-        4 => 566,
-        5 => 567,
-        6 => 568,
-        7 => 569,
-        8 => 570,
-        9 => 571,
-        10 => 572,
-        11 => 573,
-        12 => 574,
         13 => 1596,
         14 => 1597,
         15 => 1598,

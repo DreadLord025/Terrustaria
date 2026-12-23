@@ -1039,6 +1039,14 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // lists, so the moan emitter stays draw-free for them.
             | StardustSpiderBig
             | StardustSoldier
+            // Audit 4 p00283 c8448/c8450/c8451 — the vortex trio (426/427/428)
+            // runs the AI_003_Fighters idle counter (`NPC.cs:57797-57826`;
+            // 426's flag10 row freezes it while `ai[2] > 0`); none sits in
+            // the `:58018-58042` moan lists, so the moan emitter stays
+            // draw-free for them.
+            | VortexHunter
+            | VortexAlien
+            | VortexHeadcrab
     )
 }
 

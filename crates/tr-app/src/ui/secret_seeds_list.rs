@@ -21,11 +21,13 @@
 //!
 //! Deviations: the enable particle burst (`SpawnParticles`, `:240-257`;
 //! `Spawn_RainbowRodHit` `:259-308`, `Spawn_BestReforge` `:310-344`,
-//! `DrawSeedSystems` `:441-447`; c2585) is not drawn and its `Main.rand`
-//! draws are not consumed (recorded in `docs/ANALYSIS.md`): it needs the
-//! state's persistent `SeedParticleSystem`/`SeedDust` on `SecretSeedsState`
+//! `DrawSeedSystems` `:441-447`; c2585) is not drawn; its `Main.rand` draws
+//! ARE consumed (`prefix::secret_seeds_enable_particle_draws`: 2 + 272 +
+//! 9×67 = 877 on the enable branch, c1170) — the visuals need the state's
+//! persistent `SeedParticleSystem`/`SeedDust` on `SecretSeedsState`
 //! (`app/flow.rs`) and the unported `ParticleRenderer`/`PrettySparkleParticle`
-//! renderer path; the gamepad snap points are out of scope (§J.3). The
+//! renderer path (recorded in `docs/ANALYSIS.md`); the gamepad snap points
+//! are out of scope (§J.3). The
 //! `MouseOverSeed` held-button re-click (`:174-177`) IS ported: the hover
 //! change onto a row with the left button held re-fires `ClickSecretSeed`
 //! (`App::front_hover_tick` → `secret_seeds_hover_reclick` →
@@ -434,7 +436,11 @@ pub fn draw_screen_with_faded(
         let Some(row) = rows.get(idx) else { break };
         let rect = row_rect(&list, idx);
         let shifted = [rect[0], rect[1] - scroll, rect[2], rect[3]];
-        let hovered = in_rect(mouse, shifted);
+        // `UIElement.GetElementAt` (`UI/UIElement.cs:330-358`) descends into
+        // a child only when it `ContainsPoint(point)` (`:336`), so a point
+        // outside `_worldList`'s rect never reaches a scrolled row scrolled
+        // above the list (c23153).
+        let hovered = in_rect(mouse, list) && in_rect(mouse, shifted);
         if hovered {
             hovered_desc = Some(row);
         }

@@ -1,7 +1,7 @@
 //! `Terraria.Star` (`Star.cs`) — the live 200..400-slot star field
 //! (W4-g70 DOC-SWEEP lane 8). The static BG-11/16 field is retired: the
 //! pool spawns through `Star.SpawnStars` (`:86-158`), ticks through
-//! `Star.Update`/`UpdateStars` (`:171-317`); the night's starfall boost
+//! `Star.Update` (`:171-237`)/`UpdateStars` (`:239-320`); the night's starfall boost
 //! is rolled at dusk by `World::roll_starfall_night_setup` (`NightSetup`,
 //! `:41-60`). It converts a sky star into a shooting-star trail when the
 //! starfall spawner calls `StarFall` (`:62-84`). The draw side
@@ -72,7 +72,7 @@ impl Default for Star {
 pub struct StarField {
     pub stars: Vec<Star>,
     /// `Star.dayCheck` (`Star.cs:33`): the decompile never sets it true
-    /// (the only writes are the two `false` resets, `:245`/`:321`), so the
+    /// (the only write is the `false` reset at `:247`), so the
     /// noon respawn scan runs on EVERY day tick past 27000 — kept verbatim.
     pub day_check: bool,
     /// The spawn-stream counter: each `SpawnStars` call mixes it into the
@@ -228,18 +228,17 @@ impl StarField {
         }
     }
 
-    /// `Star.Update` (`Star.cs:171-235`) for one star, at the given day
-    /// rate. The falling branch integrates the trail and retires below
-    /// y 1500; the idle branch decays `fadeIn` and oscillates the twinkle
+    /// `Star.Update` (`Star.cs:171-237`) for one star, at the given day
+    /// rate. `star_game` is `Main.starGame` (the Everything seed's
+    /// `SeedFlags::ZENITH`). The falling branch integrates the trail and
+    /// retires below y 1500 (or |position| > 99999 while `star_game`); the
+    /// idle branch decays `fadeIn` and oscillates the twinkle
     /// (0.6..1, speed sign-flip at the rails) and the rotation (6.28 wrap).
-    fn update_star(s: &mut Star, day_rate: i32) {
+    /// `fadeIn` is cleared in DrawStar's falling arm (`Main.cs:64858`,
+    /// mirrored in `render::sky`), not in the sim tick: the falling branch
+    /// here returns before the fadeIn decay (`Star.cs:207`), matching C#.
+    fn update_star(s: &mut Star, day_rate: i32, star_game: bool) {
         if s.falling && !s.hidden {
-            // `Main.cs:64858`: `theStar.fadeIn = 0f;` runs in DrawStar's falling
-            // arm before the trail is drawn (`Star.cs:207`'s falling branch
-            // returns before the fadeIn decay, so nothing else clears it). The
-            // draw loop holds `stars` immutably, so the equivalent clear rides
-            // the sim tick that precedes the first falling draw.
-            s.fade_in = 0.0;
             s.fall_time += day_rate;
             // `Star.cs:176`: `position += fallSpeed * (dayRate + 99) / 100f`
             // — multiply the full vector, then divide (left-to-right).
@@ -247,6 +246,11 @@ impl StarField {
             s.x += s.fall_speed_x * n / 100.0;
             s.y += s.fall_speed_y * n / 100.0;
             if s.y > 1500.0 {
+                s.hidden = true;
+            }
+            // `Star.cs:181-184`: `if (Main.starGame && position.Length() > 99999f)`
+            // `hidden = true;` — the starGame-only retire arm.
+            if star_game && (s.x * s.x + s.y * s.y).sqrt() > 99999.0 {
                 s.hidden = true;
             }
             s.twinkle += s.twinkle_speed * 3.0;
@@ -289,7 +293,7 @@ impl StarField {
         }
     }
 
-    /// `Star.UpdateStars` (`Star.cs:239-319`), called once per tick from
+    /// `Star.UpdateStars` (`Star.cs:239-320`), called once per tick from
     /// `Main.cs:17253` (the surface gate is the caller's). The C# opens with
     /// `if (Main.onlyDrawFancyUI) return;` (`Star.cs:241-244`); that flag is
     /// set ONLY by `UIWorldGenDebug.showMap` (`UIWorldGenDebug.cs:1433`/
@@ -301,7 +305,13 @@ impl StarField {
     /// respawns the hidden slots (the verbatim quirk). The secret-seed
     /// menu gravity block (`:261-316`) needs `gameMenu && generatingWorld`
     /// — unreachable in the port's frame loop, documented out.
-    pub fn update_stars(&mut self, day_time: bool, time: f64, day_rate: i32) {
+    pub fn update_stars(
+        &mut self,
+        day_time: bool,
+        time: f64,
+        day_rate: i32,
+        star_game: bool,
+    ) {
         if !day_time {
             self.day_check = false;
         } else if !self.day_check && time >= 27000.0 {
@@ -312,7 +322,7 @@ impl StarField {
             }
         }
         for s in &mut self.stars {
-            Self::update_star(s, day_rate);
+            Self::update_star(s, day_rate, star_game);
         }
     }
 }
@@ -348,13 +358,13 @@ mod tests {
         // `Star.cs:215-225`: +speed per tick; >1 clamps to 1 and flips the
         // speed; <0.6 clamps to 0.6 and flips.
         let mut s = Star { twinkle: 0.99, twinkle_speed: 0.05, ..Default::default() };
-        StarField::update_star(&mut s, 1);
+        StarField::update_star(&mut s, 1, false);
         assert_eq!(s.twinkle, 1.0);
         assert_eq!(s.twinkle_speed, -0.05);
-        StarField::update_star(&mut s, 1);
+        StarField::update_star(&mut s, 1, false);
         assert!((s.twinkle - 0.95).abs() < 1e-6);
         s.twinkle = 0.61;
-        StarField::update_star(&mut s, 1);
+        StarField::update_star(&mut s, 1, false);
         assert_eq!(s.twinkle, 0.6);
         assert_eq!(s.twinkle_speed, 0.05);
     }
@@ -372,7 +382,7 @@ mod tests {
             twinkle_speed: 0.01,
             ..Default::default()
         };
-        StarField::update_star(&mut s, 1);
+        StarField::update_star(&mut s, 1, false);
         assert_eq!(s.y, 1506.0);
         assert!(s.hidden);
         assert_eq!(s.fall_time, 1);
@@ -386,7 +396,7 @@ mod tests {
     fn fade_in_decays_at_the_cadence() {
         // `Star.cs:207-214`: −6.1728395E-05 * dayRate * 10 per tick.
         let mut s = Star { fade_in: 1.0, twinkle: 0.8, ..Default::default() };
-        StarField::update_star(&mut s, 1);
+        StarField::update_star(&mut s, 1, false);
         assert!((s.fade_in - (1.0 - 6.1728395E-05 * 10.0)).abs() < 1e-9);
     }
 
@@ -431,7 +441,7 @@ mod tests {
         let mut f = StarField::new(11);
         let n = f.stars.len();
         f.stars[3].hidden = true;
-        f.update_stars(true, 27000.0, 1);
+        f.update_stars(true, 27000.0, 1, false);
         assert!(!f.stars[3].hidden);
         // The respawn sets fadeIn 1, then the SAME call's twinkle walk decays
         // it one tick (`Star.cs:207-214`): 1 - 6.1728395E-05*1*10.
@@ -439,7 +449,7 @@ mod tests {
         assert_eq!(f.stars.len(), n);
         // Night resets dayCheck and runs no respawn.
         f.stars[4].hidden = true;
-        f.update_stars(false, 10000.0, 1);
+        f.update_stars(false, 10000.0, 1, false);
         assert!(f.stars[4].hidden);
     }
 }

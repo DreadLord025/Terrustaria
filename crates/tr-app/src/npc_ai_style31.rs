@@ -188,9 +188,10 @@ fn clamp_dead_band(v: &mut f32) {
 
 /// One fixed step of the Spazmatism (type 126) through the aiStyle-31
 /// arm (`NPC.cs:27203-27822`), ending with the `noTileCollide`
-/// integration (`NPC.cs:91712-91742` — the unconditional X dead-band,
-/// `oldPosition`/`oldDirection`, `position += velocity` and the
-/// WetCollision strip; `UpdateCollision` does not run, so `oldVelocity`
+/// integration (`NPC.cs:91729-91742`; the unconditional X dead-band
+/// just above it is `:91712-91715`) — `oldPosition`/`oldDirection`,
+/// `position += velocity` and the WetCollision strip;
+/// `UpdateCollision` does not run, so `oldVelocity`
 /// and the collide flags are left untouched).
 /// The caller's `rng` is the `UpdateNPCs` stream; the draw order is the
 /// module header's list.
@@ -207,8 +208,9 @@ pub fn spazmatism_ai(
     debug_assert_eq!(npc.kind, NpcKind::Spazmatism);
     ai_body(npc, world, player, rng, env, dust, dust_ctx, gore);
     // The C#'s `return`s leave `AI()` only — `NPC.Update`'s
-    // `noTileCollide` tail (`NPC.cs:91712-91742`) still runs: the
-    // unconditional |vx|<0.005 X dead-band, the `oldPosition`/
+    // `noTileCollide` tail (`NPC.cs:91729-91742`, preceded by the
+    // unconditional |vx|<0.005 X dead-band at `:91712-91715`) still
+    // runs: the `oldPosition`/
     // `oldDirection` capture, `position += velocity` and the WetCollision
     // buff strip, without touching `oldVelocity`/`collideX`/`collideY`.
     npc.integrate_no_tile_collide(world);
@@ -308,7 +310,7 @@ fn ai_body(
         let oy = -250.0 * 0.75;
         vector42 = (q.center_x + ox * c - oy * s, q.center_y + ox * s + oy * c);
     }
-    // `:27099` (`:27291` 1.4.6.2) — the unconditional every-tick
+    // `:27291` — the unconditional every-tick
     // `reflectsProjectiles = false`; the spin arm re-arms it under the
     // Mech Queen (`:27522-27525`). A stale `true` never survives a tick.
     npc.reflects_projectiles = false;
@@ -640,7 +642,7 @@ fn ai_body(
             npc.net_update = true;
         }
         // `:27681-27757` — the flamethrower behind `Collision.CanHit`
-        // (`Collision.cs:381-479`, the port's box walk).
+        // (`Collision.cs:383-480`, the port's box walk).
         if crate::projectile::can_hit(
             world,
             npc.x,
@@ -834,7 +836,7 @@ mod tests {
         Style31Env::CLASSIC_SOLO
     }
 
-    /// The `Dust.NewDust` internals census (`Dust.cs:170-190`): position
+    /// The `Dust.NewDust` internals census (`Dust.cs:160-197`): position
     /// X then Y `Next(w-4)`/`Next(h-4)`, velocity X then Y
     /// `Next(-20,21)`, `frame.Y Next(3)`, `scale Next(-20,21)` — six draws.
     /// The dimensions pass through the C#'s own `max(_, 5)` clamp.

@@ -11,9 +11,9 @@
 //! (`App::hit_replace`); `ClearMiningCacheAt` clears both (`:54514-54518`).
 //!
 //! Deliberate deviation (the `break_tile` convention, research D3): the
-//! `KillTile_MakeTileDust` dust (`:40269-40273` fail tick, `:63179-63183`
-//! success) is SKIPPED — the port has no per-tick tile-dust path (the
-//! ~2500-line dust-type table, `WorldGen.cs:67325-69926`, is unported).
+//! fail tick's `KillTile_MakeTileDust` dust (`Player.cs:40269-40273`) is still
+//! SKIPPED; the `ReplaceTile` success dust (`:63179-63183`) now runs through
+//! `world_dust_tile::tile_break_burst(..., fail: false)` before the sounds.
 //! The sounds + drops + the write + every gate ARE ported.
 
 use tr_core::tiledata as td;
@@ -908,9 +908,29 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
     let Some(old) = app.world.tile(tx, ty).copied() else {
         return SwapOutcome::Proceed;
     };
-    // `:62570-62574` — the success dust is the recorded visual skip (the
-    // module header).
-    // `:62575` — the sounds (ED-14: the faithful per-case path).
+    // `:63179-63183` — `KillTile_GetTileDustAmount(fail: false)` + the
+    // `KillTile_MakeTileDust` burst at the moved anchor, before the sounds
+    // and the drops. The player tick's `Main.rand` is the `UpdatePlayers`
+    // stream (same as `play_kill_sounds` below) and `genRand` the frame rng.
+    {
+        let dctx = app.spawn_ctx();
+        let mut gen_rng = app.world.frame_rng.clone();
+        let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+        crate::world_dust_tile::tile_break_burst(
+            rng,
+            &mut gen_rng,
+            app.disco,
+            &mut app.dust,
+            &dctx,
+            &app.world,
+            ax,
+            ay,
+            &old,
+            false,
+        );
+        app.world.frame_rng = gen_rng;
+    }
+    // `:63184` — the sounds (ED-14: the faithful per-case path).
     play_kill_sounds(app, old.kind, old.frame_x, false, ax as f32 * 16.0, ay as f32 * 16.0);
     // `:62576` — the drops (`includeLargeObjectDrops: true`): the OLD
     // cell's item at the anchor. The port's `cell_drops` + the

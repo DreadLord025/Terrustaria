@@ -541,6 +541,12 @@ pub(crate) struct CaptureInput {
     /// The DragBounds screen pointer (initial pin and hover boxes, `:394`, `:503-508`).
     pub mouse_zoom_x: f32,
     pub mouse_zoom_y: f32,
+    /// `Main.mouseX/Y` after `PlayerInput.SetZoom_Unscaled` (`PlayerInput.cs:2553-2561`):
+    /// the raw pointer the fullscreen-map selection arms read (`CaptureInterface.cs:117`,
+    /// `:398`, `:466`; `CaptureInterface.SetZoom_Context` -> `SetZoom_Unscaled` for
+    /// `SelectionContext.Map`).
+    pub mouse_raw_x: f32,
+    pub mouse_raw_y: f32,
     pub mouse_left: bool,
     pub mouse_right: bool,
     pub mouse_left_release: bool,
@@ -574,6 +580,11 @@ pub(crate) struct CaptureWorldInfo {
     pub screen_height: i32,
     pub screen_position_x: f32,
     pub screen_position_y: f32,
+    /// `Main.mapFullscreenPos` (`WorldMap::pos`, tiles) and
+    /// `Main.mapFullscreenScale` (`WorldMap::scale`, px per tile) — the
+    /// `GetMapCoords` inputs (`CaptureInterface.cs:1351-1377`).
+    pub map_pos: [f32; 2],
+    pub map_scale: f32,
 }
 
 /// `CaptureInterface` (`CaptureInterface.cs:15-1607`) — the selection UI's
@@ -754,11 +765,68 @@ impl CaptureInterface {
         }
     }
 
-    /// `ModeEdgeSelection.EdgePlacement` (`CaptureInterface.cs:105-139`)
-    /// minus the fullscreen-map arm (`GetMapCoords` needs the map renderer
-    /// — the port's map-fullscreen capture selection is the documented
-    /// gap; the world arm is 1:1): left pins A at `MouseWorld`'s tile,
-    /// right pins B, then the constraint clamp.
+    /// `GetMapCoords` (`CaptureInterface.cs:1333-1486`): the fullscreen-map
+    /// screen→tile (Goal 0) / tile→screen (Goal 1) mapping. The C# writes its
+    /// scale/pos clamps back into `Main.mapFullscreenScale/Pos`; the port
+    /// clamps local copies (the map draw clamps the live axes itself). The
+    /// 8400/6400/6300/4200 texture-size ladder (`:1386-1443`) only feeds
+    /// `num11..num14`, which neither Goal arm reads.
+    fn get_map_coords(
+        input: &CaptureInput,
+        info: &CaptureWorldInfo,
+        pin_x: i32,
+        pin_y: i32,
+        goal: i32,
+    ) -> Option<(i32, i32)> {
+        if !input.map_fullscreen {
+            return None;
+        }
+        let max_tiles_x = info.max_tiles_x as f32;
+        let max_tiles_y = info.max_tiles_y as f32;
+        let num4 = 10f32;
+        let num5 = 10f32;
+        let num6 = max_tiles_x - 10f32;
+        let num7 = max_tiles_y - 10f32;
+        let mut scale = info.map_scale;
+        let num8 = info.screen_width as f32 / max_tiles_x * 0.8f32;
+        if scale < num8 {
+            scale = num8;
+        }
+        if scale > 16f32 {
+            scale = 16f32;
+        }
+        let num3 = scale;
+        let pos_x = info.map_pos[0].clamp(num4, num6);
+        let pos_y = info.map_pos[1].clamp(num5, num7);
+        let num9 = pos_x * num3;
+        let y = pos_y * num3;
+        let mut num = -num9 + (info.screen_width / 2) as f32;
+        let mut num2 = -y + (info.screen_height / 2) as f32;
+        num += num4 * num3;
+        num2 += num5 * num3;
+        match goal {
+            0 => {
+                let num15 = ((-num + pin_x as f32) / num3 + num4) as i32;
+                let num16 = ((-num2 + pin_y as f32) / num3 + num5) as i32;
+                let flag = (num15 as f32) < num4
+                    || (num15 as f32) >= num6
+                    || (num16 as f32) < num5
+                    || (num16 as f32) >= num7;
+                if flag { None } else { Some((num15, num16)) }
+            }
+            1 => {
+                let vx = num + (pin_x as f32 * num3 - 10f32 * num3);
+                let vy = num2 + (pin_y as f32 * num3 - 10f32 * num3);
+                Some((vx as i32, vy as i32))
+            }
+            _ => None,
+        }
+    }
+
+    /// `ModeEdgeSelection.EdgePlacement` (`CaptureInterface.cs:97-131`):
+    /// left pins A, right pins B at `MouseWorld`'s tile (world) or the
+    /// `GetMapCoords` tile (fullscreen map, `:117-129`), then the constraint
+    /// clamp.
     fn edge_placement(&mut self, input: &CaptureInput, info: &CaptureWorldInfo) {
         if self.just_activated {
             return;
@@ -774,23 +842,48 @@ impl CaptureInterface {
                 self.edge_b =
                     Self::to_tile_coordinates(input.mouse_world_x, input.mouse_world_y);
             }
+        } else if let Some(result) = Self::get_map_coords(
+            input,
+            info,
+            input.mouse_raw_x as i32,
+            input.mouse_raw_y as i32,
+            0,
+        ) {
+            if input.mouse_left {
+                self.edge_a_pinned = true;
+                self.edge_a = result;
+            }
+            if input.mouse_right {
+                self.edge_b_pinned = true;
+                self.edge_b = result;
+            }
         }
         self.constraint_points(info);
     }
 
-    /// `ModeDragBounds.DragBounds` (`CaptureInterface.cs:384-565`), the
-    /// world arm (the fullscreen-map arm is the same documented gap as
-    /// `edge_placement`). The initial both-edges pin (`:386-421`), the
-    /// marked-area screen intersection (`:422-455`), the drag/aim/caught-
-    /// edge machine (`:456-563`) and the constraint tail (`:564`).
+    /// `ModeDragBounds.DragBounds` (`CaptureInterface.cs:379-560`): the
+    /// initial both-edges pin (`:381-416`, world or fullscreen-map
+    /// `GetMapCoords(..., 0)`), the marked-area screen intersection
+    /// (`:417-450`, world or map `GetMapCoords(..., 1)` rects), the
+    /// drag/aim/caught-edge machine (`:451-558`) and the constraint tail
+    /// (`:559`).
     fn drag_bounds_update(&mut self, input: &CaptureInput, info: &CaptureWorldInfo) {
+        // `mouse = new Vector2(Main.mouseX, Main.mouseY)` (`:351`):
+        // `SetZoom_Context` leaves the raw pointer in the Map context
+        // (`SetZoom_Unscaled`) and the world-zoom pointer in World.
+        let mx = if input.map_fullscreen { input.mouse_raw_x } else { input.mouse_zoom_x };
+        let my = if input.map_fullscreen { input.mouse_raw_y } else { input.mouse_zoom_y };
         if !self.edge_a_pinned || !self.edge_b_pinned {
             if input.mouse_left {
-                if !input.map_fullscreen {
-                    let point = Self::to_tile_coordinates(
+                let point = if !input.map_fullscreen {
+                    Some(Self::to_tile_coordinates(
                         info.screen_position_x + input.mouse_zoom_x,
                         info.screen_position_y + input.mouse_zoom_y,
-                    );
+                    ))
+                } else {
+                    Self::get_map_coords(input, info, mx as i32, my as i32, 0)
+                };
+                if let Some(point) = point {
                     if !self.edge_a_pinned {
                         self.edge_a_pinned = true;
                         self.edge_a = point;
@@ -812,23 +905,37 @@ impl CaptureInterface {
         let value = input.gravity_reversed;
         let num5 = if value { 0 } else { 1 };
         let num6 = if value { 1 } else { 0 };
-        // The world arm's marked-area/screen intersection (`:427-436`): both
-        // rects go through `Main.ReverseGravitySupport` (`Main.cs:3378-3386`).
-        let value2 = Self::reverse_gravity_support(
-            CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16),
-            info.screen_height,
-            value,
-        );
-        let value3 = Self::reverse_gravity_support(
-            CaptureRect::new(
-                info.screen_position_x as i32,
-                info.screen_position_y as i32,
-                info.screen_width + 1,
-                info.screen_height + 1,
-            ),
-            info.screen_height,
-            value,
-        );
+        // `:427-450`: the world arm intersects the ×16 tile rect (both rects
+        // through `Main.ReverseGravitySupport`); the map arm builds the rect
+        // from the two `GetMapCoords(..., 1)` corners against the raw screen.
+        let (value2, value3) = if !input.map_fullscreen {
+            (
+                Self::reverse_gravity_support(
+                    CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16),
+                    info.screen_height,
+                    value,
+                ),
+                Self::reverse_gravity_support(
+                    CaptureRect::new(
+                        info.screen_position_x as i32,
+                        info.screen_position_y as i32,
+                        info.screen_width + 1,
+                        info.screen_height + 1,
+                    ),
+                    info.screen_height,
+                    value,
+                ),
+            )
+        } else {
+            let r3 = Self::get_map_coords(input, info, num, num2, 1).unwrap_or((-1, -1));
+            let r4 =
+                Self::get_map_coords(input, info, num + num3 + 1, num2 + num4 + 1, 1)
+                    .unwrap_or((-1, -1));
+            (
+                CaptureRect::new(r3.0, r3.1, r4.0 - r3.0, r4.1 - r3.1),
+                CaptureRect::new(0, 0, info.screen_width + 1, info.screen_height + 1),
+            )
+        };
         let mut result2 = value3.intersect(&value2);
         if result2.width == 0 || result2.height == 0 {
             return;
@@ -841,10 +948,16 @@ impl CaptureInterface {
         }
         if self.drag_bounds.current_aim != -1 {
             self.drag_bounds.dragging = true;
-            if input.map_fullscreen {
-                return; // the GetMapCoords gap — no drag in map mode
-            }
-            let point = Self::to_tile_coordinates(input.mouse_world_x, input.mouse_world_y);
+            // `:459-471`: MouseWorld's tile (world) or `GetMapCoords(..., 0)`
+            // (map, early return on failure).
+            let point = if !input.map_fullscreen {
+                Self::to_tile_coordinates(input.mouse_world_x, input.mouse_world_y)
+            } else {
+                match Self::get_map_coords(input, info, mx as i32, my as i32, 0) {
+                    Some(point) => point,
+                    None => return,
+                }
+            };
             match self.drag_bounds.current_aim {
                 0 | 1 => {
                     if self.drag_bounds.caught_edge == 0 {
@@ -873,8 +986,8 @@ impl CaptureInterface {
                 value2.width,
                 value2.height,
             );
-            let mx = input.mouse_zoom_x as i32;
-            let my = input.mouse_zoom_y as i32;
+            let mx = mx as i32;
+            let my = my as i32;
             self.drag_bounds.in_map = drawbox.contains(mx, my);
             for i in 0..4 {
                 let bound = Self::get_bound(&drawbox, i);
@@ -1259,14 +1372,17 @@ impl CaptureInterface {
     /// The marked-area draw rect both selection modes share
     /// (`ModeEdgeSelection.DrawMarkedArea`, `CaptureInterface.cs:133-175`;
     /// `ModeDragBounds.DrawMarkedArea`, `:574-634`): the tile span ×16,
-    /// intersected with the screen, offset into screen space. Both rects go
-    /// through `Main.ReverseGravitySupport` (`Main.cs:3378-3386`). `None`
-    /// when an edge is unpinned or the intersection is empty. The world arm
-    /// only (the map arm is the GetMapCoords gap).
+    /// intersected with the screen, offset into screen space. The world arm
+    /// goes through `Main.ReverseGravitySupport` (`Main.cs:3378-3386`); the
+    /// fullscreen-map arm (`:160-174`, `:598-608`) uses the two
+    /// `GetMapCoords(..., 1)` corners against `(0, 0, screenWidth + 1,
+    /// screenHeight + 1)` with no gravity flip. `None` when an edge is
+    /// unpinned or the intersection is empty.
     pub(crate) fn marked_area_screen_rect(
         &self,
         info: &CaptureWorldInfo,
         gravity_reversed: bool,
+        map_fullscreen: bool,
     ) -> Option<CaptureRect> {
         if !self.edge_a_pinned || !self.edge_b_pinned {
             return None;
@@ -1275,21 +1391,34 @@ impl CaptureInterface {
         let num2 = self.edge_a.1.min(self.edge_b.1);
         let num3 = (self.edge_a.0 - self.edge_b.0).abs();
         let num4 = (self.edge_a.1 - self.edge_b.1).abs();
-        let value = Self::reverse_gravity_support(
-            CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16),
-            info.screen_height,
-            gravity_reversed,
-        );
-        let value2 = Self::reverse_gravity_support(
-            CaptureRect::new(
-                info.screen_position_x as i32,
-                info.screen_position_y as i32,
-                info.screen_width + 1,
-                info.screen_height + 1,
-            ),
-            info.screen_height,
-            gravity_reversed,
-        );
+        let input = CaptureInput { map_fullscreen, ..Default::default() };
+        let (value, value2) = if !map_fullscreen {
+            (
+                Self::reverse_gravity_support(
+                    CaptureRect::new(num * 16, num2 * 16, (num3 + 1) * 16, (num4 + 1) * 16),
+                    info.screen_height,
+                    gravity_reversed,
+                ),
+                Self::reverse_gravity_support(
+                    CaptureRect::new(
+                        info.screen_position_x as i32,
+                        info.screen_position_y as i32,
+                        info.screen_width + 1,
+                        info.screen_height + 1,
+                    ),
+                    info.screen_height,
+                    gravity_reversed,
+                ),
+            )
+        } else {
+            let r2 = Self::get_map_coords(&input, info, num, num2, 1).unwrap_or((-1, -1));
+            let r3 = Self::get_map_coords(&input, info, num + num3 + 1, num2 + num4 + 1, 1)
+                .unwrap_or((-1, -1));
+            (
+                CaptureRect::new(r2.0, r2.1, r3.0 - r2.0, r3.1 - r2.1),
+                CaptureRect::new(0, 0, info.screen_width + 1, info.screen_height + 1),
+            )
+        };
         let mut result = value2.intersect(&value);
         if result.width == 0 || result.height == 0 {
             return None;
@@ -1862,6 +1991,8 @@ mod tests {
             screen_height: 900,
             screen_position_x: 16000.0,
             screen_position_y: 4000.0,
+            map_pos: [100.0, 100.0],
+            map_scale: 2.0,
         }
     }
 
@@ -2701,18 +2832,18 @@ mod tests {
     fn s1_e_17_marked_area_screen_rect() {
         let mut i = CaptureInterface::default();
         let inf = info();
-        assert_eq!(i.marked_area_screen_rect(&inf, false), None, "unpinned");
+        assert_eq!(i.marked_area_screen_rect(&inf, false, false), None, "unpinned");
         i.edge_a_pinned = true;
         i.edge_b_pinned = true;
         // Tiles (1000,250)-(1010,260): pixels (16000,4000)-(16176,4176).
         i.edge_a = (1000, 250);
         i.edge_b = (1010, 260);
-        let r = i.marked_area_screen_rect(&inf, false).unwrap();
+        let r = i.marked_area_screen_rect(&inf, false, false).unwrap();
         assert_eq!(r, CaptureRect::new(0, 0, 176, 176));
         // Fully offscreen: no rect.
         i.edge_a = (0, 0);
         i.edge_b = (10, 10);
-        assert_eq!(i.marked_area_screen_rect(&inf, false), None);
+        assert_eq!(i.marked_area_screen_rect(&inf, false, false), None);
     }
 
     /// `Main.ReverseGravitySupport` (`Main.cs:3378-3386`): with
@@ -2736,14 +2867,14 @@ mod tests {
         i.edge_b = (1010, 260);
         // Normal gravity: the screen-space rect starts at the origin.
         assert_eq!(
-            i.marked_area_screen_rect(&inf, false),
+            i.marked_area_screen_rect(&inf, false, false),
             Some(CaptureRect::new(0, 0, 176, 176))
         );
         // Reversed: tile rect 4000..4176 -> 900-4000-176 = -3276..-3100;
         // screen rect 4000..4901 -> 900-4000-901 = -4001..-3100; after the
         // offset into screen space the rect starts at y = -3276 + 4001 = 725.
         assert_eq!(
-            i.marked_area_screen_rect(&inf, true),
+            i.marked_area_screen_rect(&inf, true, false),
             Some(CaptureRect::new(0, 725, 176, 176))
         );
         // The drag machine's drawbox uses the same flipped rects: the top

@@ -948,7 +948,7 @@ fn draw_direct_wof_back_gore(
     stats: &mut TileDrawStats,
 ) {
     renderer.begin_world_batch();
-    // `Main.DrawWoF` (`Main.cs:38377-38398`): the wall's body sweep + the
+    // `Main.DrawWoF` (`Main.cs:39411-39436`): the wall's body sweep + the
     // Hungry rope leashes + the tongue chains.
     let sheets = crate::render::wof::WofSheets {
         body: frame.npc_assets.wof_body,
@@ -959,6 +959,7 @@ fn draw_direct_wof_back_gore(
         world: frame.world,
         npcs: frame.npcs,
         player: frame.player,
+        remote: frame.remote,
         frame_index: frame.scratch.wof_draw_frame_index,
     };
     let (drew, body_drew) = crate::render::wof::draw_wof(

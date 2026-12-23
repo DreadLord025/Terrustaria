@@ -143,10 +143,10 @@ fn framing_type(kind: u16) -> u16 {
 }
 
 /// `-1` when the tile is not active, otherwise its framing type. C# collects
-/// a neighbour as `Main.tileStone[type] ? 1 : type` (`WorldGen.cs:81442`,
-/// `:81450`, `:81458`, `:81466`, `:81474-81486`) — it folds only the stone
+/// a neighbour as `Main.tileStone[type] ? 1 : type` (`WorldGen.cs:82951`,
+/// `:82959`, `:82967`, `:82975`, `:82983-82995`) — it folds only the stone
 /// set, never the 668→0 / 697→51 aliases the centre `num` gets at
-/// `:81508-81515`, so an adjacent 668/697 keeps its raw id (B08).
+/// `:83017-83024`, so an adjacent 668/697 keeps its raw id (B08).
 #[inline]
 fn neighbour(t: &Tile) -> i32 {
     if t.active() {
@@ -161,8 +161,8 @@ fn neighbour(t: &Tile) -> i32 {
 }
 
 /// The partner of a team block in `Main.tileMerge` (`Main.SetupTileMerge`,
-/// `Main.cs:3617-3622`). This is the whole relation that
-/// `TileMergeAttempt(num, Main.tileMerge[num], …)` (`WorldGen.cs:83394`) reads;
+/// `Main.cs:3817-3836`, pairs at `:3830-3835`). This is the whole relation that
+/// `TileMergeAttempt(num, Main.tileMerge[num], …)` (`WorldGen.cs:84905`) reads;
 /// the generated `td::merges` table does not carry these rows (B05).
 #[inline]
 fn tile_merge_partner(kind: u16) -> Option<u16> {
@@ -184,17 +184,17 @@ fn tile_merge_partner(kind: u16) -> Option<u16> {
 }
 
 // ---------------------------------------------------------------- grass
-// `WorldGen.TileFrameCosmetic`'s grass family (WorldGen.cs:82184-84836). Grass
+// `WorldGen.TileFrameCosmetic`'s grass family (WorldGen.cs:82899-86347). Grass
 // frames *against* its base dirt instead of merging with it: the base
-// neighbours are marked `-2` (WorldGen.cs:83380) and five override chains
+// neighbours are marked `-2` (WorldGen.cs:84891) and five override chains
 // translate the resulting type/`-1`/`-2` pattern into the transition
 // rectangles, so the green edge wraps steps and blends into the dirt mass
 // instead of ending in a hard rim.
 
 /// The eight neighbour slots of `TileFrameCosmetic`, mirroring the `ref int`
 /// arguments of the original: the neighbour's framing type, `-1` once a slot
-/// became "open" (`TileMergeAttemptWeird`, WorldGen.cs:82188) and `-2` for the
-/// base material after the dirt marker (WorldGen.cs:83380).
+/// became "open" (`TileMergeAttemptWeird`, WorldGen.cs:83699) and `-2` for the
+/// base material after the dirt marker (WorldGen.cs:84891).
 #[derive(Clone, Copy)]
 struct Nb {
     up: i32,
@@ -271,7 +271,7 @@ fn cull_invisible_slots(
 }
 
 /// `TileMergeAttempt(myType, lookfor, ref …)` — the eight-slot int overload
-/// (WorldGen.cs:81035): every slot equal to `lookfor` becomes `myType`.
+/// (WorldGen.cs:82544): every slot equal to `lookfor` becomes `myType`.
 fn merge_eq(n: &mut Nb, my: i32, lookfor: i32) {
     for v in n.slots() {
         if *v == lookfor {
@@ -280,7 +280,7 @@ fn merge_eq(n: &mut Nb, my: i32, lookfor: i32) {
     }
 }
 
-/// The `bool[] lookfor` overloads (WorldGen.cs:81071): every active slot in
+/// The `bool[] lookfor` overloads (WorldGen.cs:82580): every active slot in
 /// the set becomes `myType`.
 fn merge_set(n: &mut Nb, my: i32, lookfor: impl Fn(u16) -> bool) {
     for v in n.slots() {
@@ -290,7 +290,7 @@ fn merge_set(n: &mut Nb, my: i32, lookfor: impl Fn(u16) -> bool) {
     }
 }
 
-/// The grass-family gate of `TileFrameCosmetic` (WorldGen.cs:82185).
+/// The grass-family gate of `TileFrameCosmetic` (WorldGen.cs:83695-83696).
 fn is_grass_family(num: u16) -> bool {
     matches!(num, 2 | 23 | 661 | 662 | 60 | 477 | 492 | 70 | 109 | 199)
         || td::TILE_MOSS.has(num)
@@ -374,7 +374,7 @@ fn merge_after_premerge(me: i32, other: i32) -> bool {
 }
 
 /// The `-2` side/corner transition tables of `TileFrameCosmetic`
-/// (WorldGen.cs:83419-84241): translate the base-material marker (`-2`) into
+/// (WorldGen.cs:84930-85753): translate the base-material marker (`-2`) into
 /// the blended transition rectangles. The grass family and the non-grass
 /// `tileMergeDirt`/`ChecksForMerge` path share this table — in the C# it is one
 /// block reached by both (the gate is `tileMergeDirt || ChecksForMerge`).
@@ -387,7 +387,7 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
     let (up, down, left, right) = (n.up, n.down, n.left, n.right);
     let (ul, ur, dl, dr) = (n.ul, n.ur, n.dl, n.dr);
     if up != -1 && down != -1 && left != -1 && right != -1 {
-        // The `-2` side/corner tables (WorldGen.cs:83419-83797).
+        // The `-2` side/corner tables (WorldGen.cs:84930-85309).
         if up == -2 && down == num && left == num && right == num {
             Some((144 + v18, 108))
         } else if up == num && down == -2 && left == num && right == num {
@@ -419,7 +419,7 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
         } else if up == -2 && down == -2 && left == -2 && right == -2 {
             Some((108 + v18, 198))
         } else if up == num && down == num && left == num && right == num {
-            // Base corners (WorldGen.cs:83723-83797): four independent `if`s,
+            // Base corners (WorldGen.cs:85234-85309): four independent `if`s,
             // each overwriting the previous rectangle.
             let mut r = None;
             if ul == -2 {
@@ -439,7 +439,7 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
             None
         }
     } else {
-        // One or more open sides (WorldGen.cs:83799-84241).
+        // One or more open sides (WorldGen.cs:85391-85752).
         let open = if up != -1 && down != -1 && left == -1 && right == num {
             if up == -2 && down == num {
                 Some((72, 144 + v18))
@@ -506,7 +506,7 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
         if open.is_some() {
             open
         } else if !matches!(num, 2 | 23 | 60 | 70 | 109 | 199 | 477 | 492 | 633 | 661 | 662) {
-            // The non-grass arm (WorldGen.cs:83801-83878) — moss and moss
+            // The non-grass arm (WorldGen.cs:85312-85390) — moss and moss
             // brick land here.
             if up == -1 && down == -2 && left == num && right == num {
                 Some((234 + v18, 0))
@@ -529,9 +529,9 @@ fn transition_frame_of(num: i32, variant: usize, n: &Nb) -> Option<(i16, i16)> {
 /// the `-2` marker, the `-1`/`-2` merge tables and the generic chain fallback.
 /// `n` carries the raw framing types of the eight neighbours (`-1` when
 /// inactive), with the side slots slope-adjusted like the original
-/// (WorldGen.cs:81440-81507).
+/// (WorldGen.cs:82949-83016).
 fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16, i16) {
-    // `TileMergeAttempt(0, TileID.Sets.Dirt, …)` (WorldGen.cs:81516): every
+    // `TileMergeAttempt(0, TileID.Sets.Dirt, …)` (WorldGen.cs:83025): every
     // dirt-family neighbour counts as plain dirt before the type logic.
     merge_set(n, 0, |v| td::SET_DIRT.has(v));
     // Per-type pre-merges of the big `switch (num)` (`WorldGen.cs:83516`):
@@ -545,22 +545,22 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
             }
         }
     }
-    // Moss/brick vs dirt (WorldGen.cs:82131-82142; the dirt/stone arms concern
+    // Moss/brick vs dirt (WorldGen.cs:83642-83645; the dirt/stone arms concern
     // other tiles and stay in the generic path).
     if td::TILE_MOSS.has(num as u16) || td::SET_TILE_MOSS_BRICK.has(num as u16) {
         merge_set(n, num, |v| td::SET_DIRT.has(v));
     }
-    // Grass spreads over ore and ore over grass (WorldGen.cs:82143-82150).
+    // Grass spreads over ore and ore over grass (WorldGen.cs:83654-83661).
     if td::SET_GRASS.has(num as u16) {
         merge_set(n, num, |v| td::SET_ORE.has(v));
     }
-    // WorldGen.cs:82188: every non-solid neighbour becomes "open".
+    // WorldGen.cs:83699: every non-solid neighbour becomes "open".
     for v in n.slots() {
         if *v > -1 && *v != num && !td::TILE_SOLID.has(*v as u16) {
             *v = -1;
         }
     }
-    // The base material: `TileID.Sets.NeedsGrassFramingDirt` (WorldGen.cs:82189),
+    // The base material: `TileID.Sets.NeedsGrassFramingDirt` (WorldGen.cs:83700),
     // with the mud/moss/brick overrides and the grass↔corrupt-grass unification.
     let mut base = td::GRASS_DIRT[num as usize] as i32;
     if matches!(num, 60 | 70 | 661 | 662) {
@@ -577,10 +577,10 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
 
     // The `frameNumber` variant — the stored `Tile.bTileHeader2` bits 4-5
     // (`Tile.cs:464-470`), rolled from `genRand.Next(0, 3)` at reset events
-    // (`WorldGen.cs:81705-81729`); here the caller supplies it.
+    // (`WorldGen.cs:83214-83223`); here the caller supplies it.
     //
     // The C# grass/generic chains switch on `num6` with `case 0`, `case 1`,
-    // `default` (`WorldGen.cs:84407-84420` etc.), so a stored 3 renders the
+    // `default` (`WorldGen.cs:83731-83745` etc.), so a stored 3 renders the
     // third column exactly like 2. The three-column `RULES` arrays and the
     // `[18, 36, 54]` fallback are indexed by this value directly, so clamp it
     // here or a raw 3 panics; the generic path clamps with `.min(2)` (F10).
@@ -593,7 +593,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
     let (ul, ur, dl, dr) = (n.ul, n.ur, n.dl, n.dr);
     let in_base = |v: i32| v == num || v == base;
 
-    // Override chain A (WorldGen.cs:82216-82821).
+    // Override chain A (WorldGen.cs:83727-84332).
     let mut rect = if up != num && up != base && (down == num || down == base) {
         // Top edge: the green line overhangs the exposed side.
         if left == base && right == num {
@@ -613,7 +613,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
             None
         }
     } else if left != num && left != base && (right == num || right == base) {
-        // Left edge. The original's second branch (WorldGen.cs:82314) repeats
+        // Left edge. The original's second branch (WorldGen.cs:83825) repeats
         // the first condition verbatim and is unreachable; only the
         // dirt-above/grass-below case ever frames here.
         if up == base && down == num {
@@ -623,7 +623,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         }
     } else if right != num && right != base && (left == num || left == base) {
         // Right edge; the second condition is `down == num && right == up`
-        // verbatim (WorldGen.cs:82353).
+        // verbatim (WorldGen.cs:83864).
         if up == base && down == num {
             Some((90, 144 + v18))
         } else if down == num && right == up {
@@ -705,13 +705,13 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         || (up == num && down == num && left == base && right == num)
         || (up == num && down == num && left == num && right == base)
     {
-        // Exactly one base side, the rest grass (WorldGen.cs:82804).
+        // Exactly one base side, the rest grass (WorldGen.cs:84315).
         Some((18 + v18, 18))
     } else {
         None
     };
 
-    // Override chain B (WorldGen.cs:82822-82896): an independent `if`; a miss
+    // Override chain B (WorldGen.cs:84333-84407): an independent `if`; a miss
     // leaves the previous rectangle untouched.
     if in_base(up) && in_base(down) && in_base(left) && in_base(right) {
         let b = if ul != num && ul != base && in_base(ur) && in_base(dl) && in_base(dr) {
@@ -730,7 +730,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         }
     }
 
-    // Override chain C (WorldGen.cs:82897-83184): an unconditional `if` in the
+    // Override chain C (WorldGen.cs:84408-84695): an unconditional `if` in the
     // original — a match replaces any earlier rectangle.
     {
         let c = if up != base && up != num && down == num && left != base && left != num
@@ -857,7 +857,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         }
     }
 
-    // Override chain D (WorldGen.cs:83185-83340): three grass sides, one open,
+    // Override chain D (WorldGen.cs:84696-84851): three grass sides, one open,
     // with a base corner — also an unconditional `if`.
     {
         let d = if up != num && up != base && down == num && left == num && right == num {
@@ -900,7 +900,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         }
     }
 
-    // Override chain E (WorldGen.cs:83341-83379): the mowed-grass checkerboard.
+    // Override chain E (WorldGen.cs:84852-84890): the mowed-grass checkerboard.
     if in_base(up) && in_base(down) && in_base(left) && in_base(right)
         && ul != -1 && ur != -1 && dl != -1 && dr != -1
     {
@@ -911,7 +911,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
         };
     }
 
-    // WorldGen.cs:83380-83392: mark the base material as `-2` before the
+    // WorldGen.cs:84891-84902: mark the base material as `-2` before the
     // generic merge, so the tables below can tell "base" from "another solid".
     if base >= 0 && td::SET_DIRT.has(base as u16) {
         merge_set(n, -2, |v| td::SET_DIRT.has(v));
@@ -920,7 +920,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
     } else {
         merge_eq(n, -2, base);
     }
-    // `TileMergeAttempt(num, Main.tileMerge[num], …)` (WorldGen.cs:83394):
+    // `TileMergeAttempt(num, Main.tileMerge[num], …)` (WorldGen.cs:84905):
     // `Main.SetupTileMerge` only fills the six team-block pairs (B05).
     if let Some(partner) = tile_merge_partner(num as u16) {
         merge_set(n, num, |v| v == partner);
@@ -929,7 +929,7 @@ fn grass_frame_of(x: i32, y: i32, num: i32, variant: usize, n: &mut Nb) -> (i16,
     if rect.is_none()
         && (td::TILE_MERGE_DIRT.has(num as u16) || td::SET_CHECKS_FOR_MERGE.has(num as u16))
     {
-        // WorldGen.cs:83395-83417: `flag7` is already true for the grass
+        // WorldGen.cs:84906-84929: `flag7` is already true for the grass
         // family, so the second Weird merge is skipped; every remaining side
         // that is not the grass itself becomes "open".
         for v in n.sides() {
@@ -2934,6 +2934,34 @@ pub fn reframe_walls_area(world: &mut World, cx: i32, cy: i32, radius: i32, rese
     )
 }
 
+/// [`reframe_tiles_area`] drawing the centre reset roll from the caller's
+/// `genRand` stream (the pass / Convert stream) instead of `world.frame_rng`:
+/// `WorldGen.Convert_ActuallyConvert{Torch,Tile}`'s `SquareTileFrame(x, y)`
+/// (`WorldGen.cs:56861`/`:56878`) runs on the ambient `WorldGen.genRand`.
+pub fn reframe_tiles_area_with_rng(
+    world: &mut World,
+    cx: i32,
+    cy: i32,
+    radius: i32,
+    reset: bool,
+    rng: &mut crate::unified_random::UnifiedRandom,
+) -> Vec<crate::torch::TorchKill> {
+    let r = radius.max(1);
+    reframe_area_inner_rng(
+        world,
+        cx - r,
+        cy - r,
+        cx + r,
+        cy + r,
+        Some((cx, cy)),
+        reset,
+        true,
+        false,
+        false,
+        Some(rng),
+    )
+}
+
 /// [`reframe_walls_area`] drawing the centre reset roll from the caller's
 /// `genRand` stream (the worldgen pass `Rng.0`) instead of `world.frame_rng`:
 /// `Actions.PlaceWall`'s `WorldGen.SquareWallFrame` and the pit's per-cell
@@ -3222,7 +3250,7 @@ fn reframe_area_inner_rng(
     let important = world.frame_important.clone();
     let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
-    let mut torches = Vec::new();
+    let mut torch_kills = Vec::new();
     // `WorldGen.SquareTileFrame` / `SquareWallFrame` (`WorldGen.cs:81694-81718`)
     // walk their 3×3 x-OUTER, y-inner: `(i-1,j-1), (i-1,j), (i-1,j+1), (i,j-1),
     // (i,j), (i,j+1), (i+1,j-1), (i+1,j), (i+1,j+1)`. The port looped y-outer
@@ -3316,8 +3344,13 @@ fn reframe_area_inner_rng(
                         }
                     }
                 }
+                // `WorldGen.TileFrame` → `TileFrameImportant` → `CheckTorch(i, j)`
+                // (`WorldGen.cs:86490-86494`) runs INLINE at this cell, before the
+                // next cell of the scan frames (c27995); it is not deferred.
                 if active && !drip_killed && td::SET_TORCHES.has(kind) {
-                    torches.push((x, y));
+                    if let Some(kill) = crate::torch::check_torch(world, x, y) {
+                        torch_kills.push(kill);
+                    }
                 }
             }
             if with_walls {
@@ -3356,14 +3389,6 @@ fn reframe_area_inner_rng(
         t.set_wall_frame(col, t.wall_row());
         t.set_wall_frame(t.wall_col(), row);
     }
-    // `WorldGen.TileFrame` re-runs `CheckTorch` for the torches it touches: the frame
-    // follows the attachment and a torch whose support is gone is removed.
-    let mut torch_kills = Vec::new();
-    for (x, y) in torches {
-        if let Some(kill) = crate::torch::check_torch(world, x, y) {
-            torch_kills.push(kill);
-        }
-    }
     torch_kills
 }
 
@@ -3397,7 +3422,7 @@ pub fn section_tile_frame(
     let important = world.frame_important.clone();
     let show_invisible = show_invisible_blocks_and_walls();
     let mut walls = Vec::new();
-    let mut torches = Vec::new();
+    let mut torch_kills = Vec::new();
     // `:81857-81874` — the widened rectangle, column-major, reset EVERY cell.
     for x in (x0 - 1)..(x1 + 1) {
         for y in (y0 - 1)..(y1 + 1) {
@@ -3441,8 +3466,12 @@ pub fn section_tile_frame(
                         }
                     }
                 }
+                // `TileFrameImportant` → `CheckTorch(i, j)` (`:86490-86494`):
+                // INLINE at this cell in scan order (c27995).
                 if active && td::SET_TORCHES.has(kind) {
-                    torches.push((x, y));
+                    if let Some(kill) = crate::torch::check_torch(world, x, y) {
+                        torch_kills.push(kill);
+                    }
                 }
             }
             // `WorldGen.Reframe` runs `Framing.WallFrame(resetFrame: true)`
@@ -3467,12 +3496,6 @@ pub fn section_tile_frame(
         let t = &mut world.tiles[idx];
         t.set_wall_frame(col, t.wall_row());
         t.set_wall_frame(t.wall_col(), row);
-    }
-    let mut torch_kills = Vec::new();
-    for (x, y) in torches {
-        if let Some(kill) = crate::torch::check_torch(world, x, y) {
-            torch_kills.push(kill);
-        }
     }
     torch_kills
 }

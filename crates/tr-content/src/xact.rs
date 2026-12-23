@@ -331,11 +331,10 @@ impl XactSoundBank {
 
         let simple_count = u16_at(0x13)? as usize;
         let complex_count = u16_at(0x15)?;
-        let variation_count = u16_at(0x17)?;
-        if complex_count != 0 || variation_count != 0 {
-            bail!(
-                "sound bank has unsupported complex cues/variations ({complex_count} complex, {variation_count} variations)"
-            );
+        // 0x17 is a reserved header word (FAudio skips it); variations exist only
+        // through complex cues, so only `complex_count` gates the parse.
+        if complex_count != 0 {
+            bail!("sound bank has unsupported complex cues ({complex_count} complex)");
         }
         let simple_off = u32_at(0x22)? as usize;
         let name_entries_off = u32_at(0x42)? as usize;
@@ -497,26 +496,30 @@ mod tests {
     }
 
     #[test]
-    fn sound_bank_loads_a_simple_cue_and_rejects_complex_or_variation_tables() {
+    fn sound_bank_loads_a_simple_cue_and_rejects_complex_tables() {
         let raw = minimal_sound_bank();
         with_temp_xsb(&raw, |path| {
             let bank = XactSoundBank::load(path).expect("simple bank loads");
             assert_eq!(bank.cues, vec![("Music_1".to_string(), 0, 5)]);
         });
-        // complexCueCount @0x15 and variationCount @0x17: retail is 104/0/0, and
-        // the loader only implements the simple-cue table, so a non-zero count
-        // must be rejected instead of silently producing a truncated cue list.
-        for (complex, variation) in [(1u16, 0u16), (0, 1), (3, 4)] {
+        // 0x17 is a reserved header word (FAudio skips it), not a variation
+        // count: a non-zero value there must not reject a simple-only bank.
+        let mut raw = minimal_sound_bank();
+        raw[0x17..0x19].copy_from_slice(&0xABCDu16.to_le_bytes());
+        with_temp_xsb(&raw, |path| {
+            let bank = XactSoundBank::load(path).expect("reserved 0x17 word is ignored");
+            assert_eq!(bank.cues, vec![("Music_1".to_string(), 0, 5)]);
+        });
+        // complexCueCount @0x15: retail is 104/0, and the loader only implements
+        // the simple-cue table, so a non-zero count must be rejected instead of
+        // silently producing a truncated cue list.
+        for complex in [1u16, 3] {
             let mut raw = minimal_sound_bank();
             raw[0x15..0x17].copy_from_slice(&complex.to_le_bytes());
-            raw[0x17..0x19].copy_from_slice(&variation.to_le_bytes());
             with_temp_xsb(&raw, |path| {
-                let err = XactSoundBank::load(path).expect_err("complex/variation bank must bail");
+                let err = XactSoundBank::load(path).expect_err("complex bank must bail");
                 let msg = format!("{err:#}");
-                assert!(
-                    msg.contains("complex cues/variations"),
-                    "unexpected error: {msg}"
-                );
+                assert!(msg.contains("complex cues"), "unexpected error: {msg}");
             });
         }
     }
@@ -557,13 +560,12 @@ mod tests {
         assert_eq!(bank.music_cue(8), None);
     }
 
-    /// The retail bank is local-only; this pins the parser against it when present.
+    /// The retail bank is local-only; this pins the parser against it.
     #[test]
+    #[ignore = "requires TR_CONTENT"]
     fn reads_the_retail_wave_bank_metadata() {
-        let Some(dir) = content_dir() else {
-            eprintln!("TR_CONTENT unset; skipping");
-            return;
-        };
+        let dir = content_dir()
+            .expect("TR_CONTENT must point at a retail Content dir with Wave Bank.xwb");
         let bank = XactWaveBank::open(&dir.join("Wave Bank.xwb")).expect("wave bank");
         assert_eq!(bank.entries.len(), 104);
         let e0 = &bank.entries[0];
@@ -580,11 +582,10 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires TR_CONTENT"]
     fn sound_bank_maps_music_cues_to_wave_entries() {
-        let Some(dir) = content_dir() else {
-            eprintln!("TR_CONTENT unset; skipping");
-            return;
-        };
+        let dir = content_dir()
+            .expect("TR_CONTENT must point at a retail Content dir with Wave Bank.xwb");
         let bank = XactSoundBank::load(&dir.join("Sound Bank.xsb")).expect("sound bank");
         assert_eq!(bank.cues.len(), 104);
         // The retail cue order is not the track order: Music_1 -> entry 2,

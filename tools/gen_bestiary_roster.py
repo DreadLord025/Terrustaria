@@ -173,6 +173,16 @@ def parse_npc_names():
     names = {}
     for m in re.finditer(r'"([^"]+)"\s*:\s*"([^"]*)"', block):
         names[m.group(1)] = m.group(2)
+    # 1.4.6.2 stores some rows as Lang cross-references (`{$NPCName.X}`).
+    for _ in range(4):
+        changed = False
+        for k, v in names.items():
+            m = re.fullmatch(r"\{\$NPCName\.([^}]+)\}", v)
+            if m and m.group(1) in names:
+                names[k] = names[m.group(1)]
+                changed = True
+        if not changed:
+            break
     return names
 
 

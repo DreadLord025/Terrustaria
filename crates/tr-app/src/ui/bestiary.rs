@@ -4705,6 +4705,27 @@ fn drop_row_visible(
     })
 }
 
+/// The Misc spawn-condition tag rows of `AddInfoToList` (`:142`,
+/// `GetIndividualElementPriority:165-172`): the plain `FilterProviderInfoElement`
+/// rows only (`FilterProviderInfoElement.ProvideUIElement:57-64`: from tier 1,
+/// not `HideInPortraitInfo`, no Visuals/wrapped rows), ordered by
+/// `IBestiaryPrioritizedElement.OrderPriority` descending, stable by entry order.
+fn spawn_condition_tag_rows(net_id: i32, state: UnlockState) -> Vec<u32> {
+    if !state.known() {
+        return Vec::new();
+    }
+    let mut rows: Vec<(f32, usize, u32)> = Vec::new();
+    for (i, t) in crate::bestiary_tags::entry_tags(net_id).iter().enumerate() {
+        let def = &crate::bestiary_tags::TAGS[t.tag as usize];
+        if t.preferred || def.key.is_empty() || def.hide_in_portrait_info {
+            continue;
+        }
+        rows.push((def.order_priority, i, t.tag));
+    }
+    rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
+    rows.into_iter().map(|(_, _, tag)| tag).collect()
+}
+
 /// `AddInfoToList`'s row build (`UIBestiaryEntryInfoPage.cs:128-163`):
 /// the category order Nameplate → Portrait → FlavorText → Stats →
 /// ItemsFromDrops, a separator after every non-empty group except the
@@ -4780,30 +4801,17 @@ fn build_info_rows<'a>(
         }
     }
     // 6. Misc — the spawn-condition tag rows
-    // (`FilterProviderInfoElement.ProvideUIElement:55-95`): from tier 1,
-    // `HideInPortraitInfo` suppressed (`:57-64`), the plain rows only (the
-    // preference wraps / Visuals produce null — neither is a
-    // FilterProviderInfoElement). Within the group the C# orders by
-    // `OrderPriority` DESCENDING, stable (`UIBestiaryEntryInfoPage.cs:142`,
-    // `GetIndividualElementPriority:165-172`): the biome rows (0) first in
-    // entry order, then the Times (-1), then the Events (-2).
-    if state.known() {
-        let mut rows: Vec<(f32, usize, u32)> = Vec::new();
-        for (i, t) in crate::bestiary_tags::entry_tags(entry.net_id).iter().enumerate() {
-            let def = &crate::bestiary_tags::TAGS[t.tag as usize];
-            if t.preferred || def.key.is_empty() || def.hide_in_portrait_info {
-                continue;
-            }
-            rows.push((def.order_priority, i, t.tag));
-        }
-        rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
-        if !rows.is_empty() {
-            groups.push(
-                rows.into_iter()
-                    .map(|(_, _, tag)| (InfoRow::SpawnCondition { tag }, 34.0))
-                    .collect(),
-            );
-        }
+    // (`FilterProviderInfoElement.ProvideUIElement:57-64`), built and
+    // ordered by `spawn_condition_tag_rows` (from tier 1;
+    // `UIBestiaryEntryInfoPage.cs:142`, `GetIndividualElementPriority:165-172`).
+    let spawn_tags = spawn_condition_tag_rows(entry.net_id, state);
+    if !spawn_tags.is_empty() {
+        groups.push(
+            spawn_tags
+                .into_iter()
+                .map(|tag| (InfoRow::SpawnCondition { tag }, 34.0))
+                .collect(),
+        );
     }
     // Interleave the separators between groups, none after the last.
     let mut out = Vec::new();
@@ -7724,7 +7732,7 @@ mod tests {
         assert_eq!(portrait_backdrop(2), Some(("MapBG1", [35, 40, 40, 255])));
         // The Hornet (48) carries Sky (tag 25 in the port's table, MapBG33):
         // the C# populator registers `Biomes.Sky` for NPC 48
-        // (`BestiaryDatabaseNPCsPopulator.cs:1653`), not UndergroundMushroom.
+        // (`BestiaryDatabaseNPCsPopulator.cs:1567`), not UndergroundMushroom.
         assert_eq!(portrait_backdrop(48), Some(("MapBG33", [255, 255, 255, 255])));
     }
 
@@ -7759,7 +7767,7 @@ mod tests {
     #[test]
     fn the_moon_lord_provider_paints_black() {
         // `MoonLordPortraitBackgroundProviderBestiaryInfoElement.cs:10-18`
-        // (added at `BestiaryDatabaseNPCsPopulator.cs:639`): MapBG1 at
+        // (added at `BestiaryDatabaseNPCsPopulator.cs:550-551`): MapBG1 at
         // Color.Black. The Moon Lord (398) carries no tag rows, so its own
         // provider supplies both image and color.
         assert_eq!(portrait_backdrop(398), Some(("MapBG1", [0, 0, 0, 255])));
@@ -7779,7 +7787,7 @@ mod tests {
 
     // --- W4-e23 final phase: the decorative overlays + the biome flavor -----
 
-    /// `AddNPCBiomeRelationships_AddDecorations_Automated` (`:2028-2071`):
+    /// `AddNPCBiomeRelationships_AddDecorations_Automated` (`:1942-1985`):
     /// the Demon Eye (2) carries NightTime → Visuals.Moon (tag 61); the
     /// Blue Slime (1) carries DayTime → Visuals.Sun (tag 60); the Worm
     /// (357) carries Rain (no Snow) → Visuals.Rain (tag 66). WRITTEN, NOT
@@ -7793,7 +7801,7 @@ mod tests {
         let tags = crate::bestiary_tags::entry_tags(357);
         assert!(tags.iter().any(|t| t.tag == 66), "the Worm's rain");
         // The Meteor Head (23) carries the Meteor biome → BOTH the moon
-        // and the meteor overlays (`:2065-2069`), in that order.
+        // and the meteor overlays (`:1979-1983`), in that order.
         let tags = crate::bestiary_tags::entry_tags(23);
         let visual: Vec<u32> = tags.iter().map(|t| t.tag).filter(|&t| t >= 60).collect();
         assert_eq!(visual, vec![61, 65]);
@@ -7819,7 +7827,8 @@ mod tests {
         // The Eater of Souls (6) carries a PREFERENCE-matched Corruption
         // provider with an image → flag2 true → NO overlays (`:77`).
         assert!(portrait_overlays(6).is_empty());
-        // The Rain visual's tint is (200, 200, 200), not White (`:315`).
+        // The Rain visual's tint is (200, 200, 200), not White
+        // (`BestiaryDatabaseNPCsPopulator.cs:227`).
         assert_eq!(portrait_overlays(357), vec![("MapBGOverlay2", Some([200, 200, 200, 255]))]);
     }
 
@@ -7865,11 +7874,16 @@ mod tests {
         assert!(crate::bestiary_tags::entry_tags(25).is_empty());
     }
 
-    /// `FilterProviderInfoElement.ProvideUIElement` (`:55-95`): the Misc
-    /// spawn-condition rows produce from tier 1, `HideInPortraitInfo`
-    /// (Blizzard, tag 58) never does, the Visuals/wrapped rows never do;
-    /// the group orders by OrderPriority descending — the biome rows (0)
-    /// before the Times (-1) before the Events (-2). WRITTEN, NOT RUN.
+    /// The Misc spawn-condition row contract: the gate is
+    /// `FilterProviderInfoElement.ProvideUIElement` (`:57-64` — null when
+    /// `HideInPortraitInfo` or `UnlockState == NotKnownAtAll_0`), and the group
+    /// is ordered by `UIBestiaryEntryInfoPage.AddInfoToList` (`:142`) through
+    /// `GetIndividualElementPriority` (`:165-172`) over
+    /// `IBestiaryPrioritizedElement.OrderPriority`
+    /// (`SpawnConditionBestiaryInfoElement.cs:13`; the -1f/-2f values are set
+    /// in `BestiaryDatabaseNPCsPopulator.cs:36-91`, `:185`, `:191`): the biome
+    /// rows (0) before the Times (-1) before the Events (-2). `order_priority`
+    /// is the port of `OrderPriority`, NOT `DisplayTextPriority`.
     #[test]
     fn the_spawn_condition_rows_order_and_gate() {
         let tags = crate::bestiary_tags::TAGS;
@@ -7878,25 +7892,25 @@ mod tests {
         assert_eq!(tags[0].order_priority, 0.0); // Biomes.Surface
         assert_eq!(tags[1].order_priority, -1.0); // Times.DayTime
         assert_eq!(tags[4].order_priority, -2.0); // Events.Rain
-        // The Blue Slime (1): Surface (0) + DayTime (-1) + Visuals.Sun —
-        // the row order is Surface then DayTime, the Visuals row skipped.
-        let entry = crate::bestiary::ENTRIES.iter().find(|e| e.net_id == 1).unwrap();
-        let mut rows: Vec<(f32, usize, u32)> = Vec::new();
-        for (i, t) in crate::bestiary_tags::entry_tags(1).iter().enumerate() {
-            let def = &tags[t.tag as usize];
-            if t.preferred || def.key.is_empty() || def.hide_in_portrait_info {
-                continue;
-            }
-            rows.push((def.order_priority, i, t.tag));
-        }
-        rows.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
-        assert_eq!(rows.iter().map(|&(_, _, t)| t).collect::<Vec<_>>(), vec![0, 1]);
-        let _ = entry;
+        // The Blue Slime (1): the production row builder returns Surface (0)
+        // then DayTime (-1), skipping the Visuals.Sun row (empty key).
+        assert_eq!(
+            spawn_condition_tag_rows(1, UnlockState::CanShowStats),
+            vec![0, 1]
+        );
+        // The Meteor Head (23): only its biome row; the Visuals rows (61/65,
+        // empty key) never produce a spawn-condition row.
+        let meteor = spawn_condition_tag_rows(23, UnlockState::CanShowStats);
+        assert_eq!(meteor, vec![22]);
+        assert!(meteor.iter().all(|&t| t != 61 && t != 65), "no Visuals row");
+        // Tier 0 (`NotKnownAtAll_0`) produces no spawn-condition row at all.
+        assert!(spawn_condition_tag_rows(1, UnlockState::NotKnownAtAll).is_empty());
+        assert!(spawn_condition_tag_rows(23, UnlockState::NotKnownAtAll).is_empty());
     }
 
     /// W4-e23 final 2 — the bestiary NOTES compose contract
-    /// (`UIBestiaryInfoItemLine.cs:137-156` -> `Item.BestiaryNotes` ->
-    /// `Main.cs:21334-21342`): the writer joins the non-whitespace
+    /// (`UIBestiaryInfoItemLine.cs:140-159` -> `Item.BestiaryNotes` ->
+    /// `Main.cs:21752-21760`): the writer joins the non-whitespace
     /// condition descriptions with `"\n"`, the tooltip tail splits them
     /// back into white rows; a whitespace-only cache prints nothing
     /// (`IsNullOrWhiteSpace`); the hover gate refuses the locked line
@@ -7919,7 +7933,7 @@ mod tests {
                 ("Master only".to_string(), [1.0, 1.0, 1.0, 1.0]),
             ]
         );
-        // The empty/whitespace cache prints nothing (`:21335`).
+        // The empty/whitespace cache prints nothing (`:21753`).
         assert!(crate::ui::tooltip::bestiary_note_rows(Some("")).is_empty());
         assert!(crate::ui::tooltip::bestiary_note_rows(Some(" \n ")).is_empty());
         assert!(crate::ui::tooltip::bestiary_note_rows(None).is_empty());
@@ -7969,11 +7983,11 @@ fn full_bestiary_lookups() -> Lookups {
     lk
 }
 
-/// `Utils.PrettifyPercentDisplay` (`Utils.cs:1105-1109`) for a drop-rate
+/// `Utils.PrettifyPercentDisplay` (`Utils.cs:1132-1136`) for a drop-rate
 /// value: the C# call site picks `"P4"` under 0.1 % and the default `"P"`
-/// (two decimals) otherwise (`UIBestiaryInfoItemLine.cs:92-99`), and only
+/// (two decimals) otherwise (`UIBestiaryInfoItemLine.cs:95-99`), and only
 /// the `dropRate == 1f` case bypasses the formatter for a literal "100%"
-/// (`:101-103`). The trailing zeros are trimmed.
+/// (`:100-107`). The trailing zeros are trimmed.
 fn prettify_percent_display(rate: f32) -> String {
     if rate == 1.0 {
         return "100%".to_string();
@@ -7987,9 +8001,9 @@ fn prettify_percent_display(rate: f32) -> String {
 }
 
 /// `Utils.PrettifyPercentDisplay(report.CompletionPercent, "P2")`
-/// (`UIBestiaryTest.cs:190-196`): the completion share is ALWAYS formatted
+/// (`UIBestiaryTest.cs:192-199`): the completion share is ALWAYS formatted
 /// with the two-decimal `"P2"` spec — the drop-rate `"P4"` sub-0.1 %
-/// branch (`UIBestiaryInfoItemLine.cs:92-96`) never applies here, even
+/// branch (`UIBestiaryInfoItemLine.cs:95-99`) never applies here, even
 /// though the current 546-entry roster's smallest step (0.183 %) keeps the
 /// difference latent.
 fn prettify_completion_percent(fraction: f32) -> String {
@@ -8046,7 +8060,7 @@ fn trim_percent(s: &str) -> String {
             assert!(entry_sheet(&lk, entry).is_some(), "net {net_id} sheet");
             let (_sheet_i, frame_h, w, h, tint) = portrait_data(entry, &lk);
             assert_eq!((w, h), (bw, bh), "net {net_id} box");
-            // `SetFrameSize`'s integer division (`NPC.cs:66661-66669`):
+            // `SetFrameSize`'s integer division (`NPC.cs:67525-67533`):
             // 448 / 5 = 89, not 89.6.
             assert_eq!(
                 frame_h,
@@ -8064,7 +8078,7 @@ fn trim_percent(s: &str) -> String {
     /// W4-c10 — the waterfowl family's portrait arms: the four visible entries
     /// resolve their own sheet slot and draw the sheet's own frame —
     /// `SetFrameSize` sets `(texture.Width, texture.Height /
-    /// npcFrameCount)` (`NPC.cs:66661-66669`), an INTEGER division, so the
+    /// npcFrameCount)` (`NPC.cs:67525-67533`), an INTEGER division, so the
     /// 22x448 fixture gives 22x29. The 22x26/28x22 SetDefaults rects
     /// (`NPC.cs:13615-13660`/`:16741-16762`) are only the anchor hitbox.
     #[test]

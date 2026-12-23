@@ -3317,19 +3317,29 @@ fn chicken_bones_glow(s: &PlayerCompositeState) -> [f32; 4] {
 }
 
 /// `DrawLongCoat`'s ChickenBonesRobe glow (`PlayerDrawLayers.cs:1825-1837`):
-/// `GetChickenBonesGlowColor(scaleByShadow: true)` folds one `(1 - shadow)`
-/// through `GetImmuneAlphaPure` (`Player.cs:54903-54915`), then
-/// `num = stealth² · (1 - shadow)` (`:1833-1834`) multiplies a SECOND one.
-/// The whole-set [`apply_shadow`] pass already supplies the first factor (the
-/// `GetImmuneAlpha*` part every layer tint carries), so bake the `:1834`
-/// factor here and let `apply_shadow` apply the other.
+/// `GetChickenBonesGlowColor(scaleByShadow: true)` multiplies `(255,255,255,0)`
+/// by the `miscCounter` triangle, then `GetImmuneAlphaPure` (`Player.cs:54903-
+/// 54915`) by one `(1 - shadow)`, then `num = stealth² · (1 - shadow)`
+/// (`:1833-1834`) by a SECOND one — every step is XNA's byte-truncating
+/// `Color.Multiply` (255 → 191 → 35). The whole-set [`apply_shadow`] pass
+/// still multiplies every layer by `(1 - shadow)` (as for `GetImmuneAlpha`),
+/// so pre-divide by it (the wings-11 convention) and the assembled colour
+/// lands on the C# byte colour.
 fn chicken_bones_robe_glow(s: &PlayerCompositeState) -> [f32; 4] {
-    let n = s.stealth * s.stealth * (1.0 - s.shadow.clamp(0.0, 1.0));
-    let mut c = chicken_bones_glow(s);
-    for v in &mut c {
-        *v *= n;
+    let keep = 1.0 - s.shadow.clamp(0.0, 1.0);
+    if keep <= 0.0 {
+        return [0.0; 4];
     }
-    c
+    // `GetChickenBonesGlowColor` (`:173-174`): `(255,255,255,0) * v`.
+    let v = chicken_bones_glow(s)[0];
+    let c1 = crate::render::special_tiles::xna_scale_color([255, 255, 255, 0], v);
+    // `GetImmuneAlphaPure` (`Player.cs:54903-54915`): `Color.Multiply(c1, keep)`.
+    let c2 = crate::render::special_tiles::xna_scale_color(c1, keep);
+    // `DrawLongCoat` (`:1833-1835`): `Color.Multiply(c2, stealth² * (1 - shadow))`.
+    let n = s.stealth * s.stealth * keep;
+    let c3 = crate::render::special_tiles::xna_scale_color(c2, n);
+    let f = |b: u8| b as f32 / 255.0 / keep;
+    [f(c3[0]), f(c3[1]), f(c3[2]), f(c3[3])]
 }
 
 /// `PlayerDrawSet.cs:641-745`: the `bodyGlowColor`/`armGlowColor` a composite
@@ -6754,7 +6764,9 @@ fn item_draw_offset_color(
             let shoot = crate::registry::get(s.item_type.max(0) as u16)
                 .and_then(|d| d.projectile)
                 .unwrap_or(0);
-            let c = crate::ui::slot::phase_color(shoot, s.misc_counter, false);
+            // `Item.cs:41289`: the rainbow phase reads `Main.LocalPlayer.
+            // miscCounterNormalized`, not the drawn player's counter.
+            let c = crate::ui::slot::phase_color(shoot, s.local_misc_counter, false);
             color = [
                 c[0] as f32 / 255.0,
                 c[1] as f32 / 255.0,
@@ -7608,7 +7620,8 @@ fn held_item_layers_inner(
             let mut colors = vec![glow_color];
             if matches!(drawn_kind, 5670 | 5671) {
                 let shoot = def.and_then(|d| d.projectile).unwrap_or(0);
-                let c = crate::ui::slot::phase_color(shoot, s.misc_counter, true);
+                // `Item.cs:41289`: the LOCAL player's counter (`Main.LocalPlayer`).
+                let c = crate::ui::slot::phase_color(shoot, s.local_misc_counter, true);
                 let c = [
                     c[0] as f32 / 255.0,
                     c[1] as f32 / 255.0,
@@ -16370,7 +16383,11 @@ mod w5_player_visual_tests {
         s.item_type = 5670;
         s.item_uv = Some([0.0, 0.0, 1.0, 1.0]);
         s.item_size = [32.0, 32.0];
-        s.misc_counter = 0;
+        // `Item.cs:41289` seeds the multi-lerp from `Main.LocalPlayer.
+        // miscCounterNormalized`, not the drawn player's counter: keep the two
+        // different so the source is witnessed.
+        s.misc_counter = 150;
+        s.local_misc_counter = 0;
         let layers = held_item_layers_with(&s, &a);
         assert_eq!(layers.len(), 3, "base + two GlowMask[372] passes");
         let g1 = layers[1];
@@ -17320,11 +17337,11 @@ mod w5_player_visual_tests {
     /// ChickenBonesRobe (extension 238) glow multiplies
     /// `GetChickenBonesGlowColor(scaleByShadow: true)` (`GetImmuneAlphaPure`,
     /// `Player.cs:54903-54915`: one `(1 - shadow)`) by
-    /// `num = stealth² · (1 - shadow)` (`:1833-1834`), i.e. the RGB carries
-    /// `(1 - shadow)² · stealth²`. The port's whole-set `apply_shadow` supplies
-    /// the first `(1 - shadow)` (as it does for every layer's base tint), so
-    /// the baked colour is `stealth² · (1 - shadow)` pre-`apply_shadow` and
-    /// `(1 - shadow)² · stealth²` assembled.
+    /// `num = stealth² · (1 - shadow)` (`:1833-1834`). Every step is XNA's
+    /// byte-truncating `Color.Multiply`: 255 → 191 → 35, so the assembled RGB
+    /// is 35/255. `apply_shadow` still supplies the `GetImmuneAlphaPure`
+    /// `(1 - shadow)` factor, so `body_layers` returns the colour pre-divided
+    /// by it and the assembled layer lands on the C# byte colour.
     #[test]
     fn a16_c2170_chicken_bones_robe_glow_scales_by_shadow_twice() {
         let mut a = base_assets();
@@ -17336,7 +17353,10 @@ mod w5_player_visual_tests {
         s.misc_counter = 50; // the WrappedLerp triangle peaks at 1.0
         s.stealth = 0.5;
         s.shadow = 0.25;
-        let want: f32 = 0.5 * 0.5 * (1.0 - 0.25); // stealth² · (1 - shadow)
+        let keep = 1.0 - 0.25;
+        // C# byte chain: 255 * 1.0 = 255, * 0.75 = 191, * (0.25 * 0.75) = 35.
+        let want_byte: f32 = 35.0 / 255.0;
+        let want: f32 = want_byte / keep; // pre-`apply_shadow` value
         // Sitting leg armour 238 (`DrawSittingLegs` `case 238` -> `DrawLongCoat`,
         // `:1654-1662`/`:1747-1750`): the glow strips are the alpha-0 Pants.
         s.leg_armor = 238;
@@ -17349,21 +17369,20 @@ mod w5_player_visual_tests {
         assert!(!glow.is_empty(), "legs 238 adds the GlowMask[363] copy");
         assert!(
             (glow[0].color[0] - want).abs() < 1e-6,
-            "DrawLongCoat bakes stealth²·(1-shadow): {:?}",
+            "DrawLongCoat bakes the C# byte colour pre-apply_shadow: {:?}",
             glow[0].color
         );
-        // Through `assemble_layers` the whole-set `apply_shadow` adds the other
-        // (1 - shadow): assembled = (1 - shadow)² · stealth².
+        // Through `assemble_layers` the whole-set `apply_shadow` adds the
+        // GetImmuneAlphaPure (1 - shadow), landing on the C# 35/255.
         let out = assemble_layers(&s, &a);
         let glow: Vec<_> = out
             .iter()
             .filter(|l| l.part == PlayerPart::Pants && l.color[3] == 0.0)
             .collect();
         assert!(!glow.is_empty());
-        let want2: f32 = want * (1.0 - 0.25);
         assert!(
-            (glow[0].color[0] - want2).abs() < 1e-6,
-            "(1-shadow)²·stealth²: {:?}",
+            (glow[0].color[0] - want_byte).abs() < 1e-6,
+            "assembled byte colour 35/255: {:?}",
             glow[0].color
         );
         // Standing long coat: body 251 -> extension 238 (`matching_body_extension`).

@@ -23,6 +23,10 @@ use crate::app::capture_render::CaptureWorld;
 /// arm except the unconditional BehindNonSolid crystal pass (`Main.cs:58564`).
 pub(crate) struct CaptureEntities<'a> {
     pub player: Option<&'a crate::player::Player>,
+    /// The remote-player snapshots (`Main.player[i]` peers): the capture
+    /// `DrawWoF` tongue loop reads them like the live passes
+    /// (`Main.cs:39417-39423`).
+    pub remote: &'a [crate::net::PlayerNet],
     /// `DrawPlayer_27_HeldItem`'s input (kind, use fraction, prefix).
     pub held: Option<(u16, f32, u16)>,
     pub armor: crate::render::entities::ArmorKinds,
@@ -102,6 +106,7 @@ pub(crate) fn draw_capture_mid_entities(
                 world: cw.world,
                 npcs: ents.npcs,
                 player: ents.player,
+                remote: ents.remote,
                 frame_index: cw.scratch.wof_draw_frame_index,
             };
             let (_, body_drawn) = crate::render::wof::draw_wof(
@@ -524,6 +529,7 @@ pub(crate) fn draw_capture_entity_tail(
                 &mut *cw.main_rand,
                 ents.player.is_some_and(|pl| pl.slow_magic_use),
                 None,
+                ents.player.map_or(0, |pl| pl.misc_counter),
             );
         }
     }
@@ -754,6 +760,7 @@ pub(crate) fn draw_capture_proj_layer(
             &mut *cw.main_rand,
             ents.player.is_some_and(|pl| pl.slow_magic_use),
             None,
+            ents.player.map_or(0, |pl| pl.misc_counter),
         );
     }
     if renderer.ui.len() > projectile_ui_start {

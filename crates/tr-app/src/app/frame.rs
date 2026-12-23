@@ -75,10 +75,11 @@ fn draw_phase(#[cfg_attr(not(test), allow(unused_variables))] name: &'static str
 ///
 /// The world-load screen's gamepad link cursor (`Main.DrawMenu`'s
 /// `Main.DrawCursor` tail, `Main.cs:53273`; the link-point chase,
-/// `UILinkPointNavigator.cs:394-417`) draws while the sticky
-/// `UsedMovementKey` latch is set or the cursor is active — the same
-/// predicate as `ui::world_load::draw_cursor` — at the position the chase
-/// holds. The other front screens draw the standard cursor at the mouse
+/// `UILinkPointNavigator.cs:394-417`) draws while the port's
+/// `ShowGamepadCursor` stand-in is on — the same predicate as
+/// `ui::world_load::draw_cursor` (`state.show_gamepad_cursor`, default true
+/// for the keyboard stand-in, cleared by mouse input) — at the position the
+/// chase holds. The other front screens draw the standard cursor at the mouse
 /// (`frame/draw.rs`). The F5 debug overlay suppresses the gamepad cursor draw
 /// (`UIWorldLoad.cs:50-53` swaps the state in the C#).
 pub(crate) fn front_draws_own_cursor(
@@ -88,7 +89,7 @@ pub(crate) fn front_draws_own_cursor(
     matches!(
         front,
         Some(crate::app::flow::FrontScreen::WorldLoad(state))
-            if (state.used_movement_key || state.cursor_active) && !worldgen_debug_open
+            if state.show_gamepad_cursor && !worldgen_debug_open
     )
 }
 
@@ -1652,35 +1653,33 @@ mod tests {
     use winit::keyboard::KeyCode;
 
     /// The world-load screen draws its own gamepad link cursor while the
-    /// sticky `UsedMovementKey` latch or `cursor_active` is set
-    /// (`ui::world_load::draw_cursor`: `Main.cs:53273`, the chase at
-    /// `UILinkPointNavigator.cs:394-417`); the F5 overlay suppresses that
-    /// draw (`UIWorldLoad.cs:50-53`).
+    /// `ShowGamepadCursor` stand-in is on (`ui::world_load::draw_cursor`:
+    /// `Main.cs:53273`, `PlayerInput.cs:72-86`, the chase at
+    /// `UILinkPointNavigator.cs:394-417`); mouse input hands it back to the
+    /// standard mouse cursor and the F5 overlay suppresses the draw
+    /// (`UIWorldLoad.cs:50-53`).
     #[test]
     fn the_os_pointer_hides_only_while_the_front_draws_its_own_cursor() {
         assert!(!super::front_draws_own_cursor(None, false));
         let mut state = crate::ui::world_load::WorldLoadState::new();
         let front = FrontScreen::WorldLoad(Box::new(state.clone()));
         assert!(
-            !super::front_draws_own_cursor(Some(&front), false),
-            "not armed by a movement key yet"
+            super::front_draws_own_cursor(Some(&front), false),
+            "ShowGamepadCursor is on from the start, before any movement key"
         );
-        state.cursor_active = true;
-        let front = FrontScreen::WorldLoad(Box::new(state));
-        assert!(super::front_draws_own_cursor(Some(&front), false));
         assert!(
             !super::front_draws_own_cursor(Some(&front), true),
             "the F5 overlay suppresses the cursor draw"
         );
-        // The sticky `UsedMovementKey` latch keeps the game cursor drawn after
-        // `cursor_active` is released (c1358): `draw_cursor` returns early only
-        // when BOTH are false.
-        let mut sticky = crate::ui::world_load::WorldLoadState::new();
-        sticky.used_movement_key = true;
-        assert!(super::front_draws_own_cursor(
-            Some(&FrontScreen::WorldLoad(Box::new(sticky))),
-            false,
-        ));
+        // Mouse input leaves gamepad-cursor mode (`PlayerInput.cs:1460-1464`):
+        // the standard mouse cursor takes over.
+        state.clear_used_movement_key();
+        let front = FrontScreen::WorldLoad(Box::new(state.clone()));
+        assert!(!super::front_draws_own_cursor(Some(&front), false));
+        // A movement key (the keyboard stand-in for gamepad input) re-arms it.
+        state.activate_cursor([0.0, 0.0], 1.0, [64, 64, 64, 64]);
+        let front = FrontScreen::WorldLoad(Box::new(state));
+        assert!(super::front_draws_own_cursor(Some(&front), false));
         assert!(!super::front_draws_own_cursor(
             Some(&FrontScreen::CharSelect),
             false

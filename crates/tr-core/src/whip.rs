@@ -1189,11 +1189,17 @@ mod tests {
         assert_eq!(summon_tag_damage_multiplier(1), 1.0);
     }
 
-    /// A `DropRng` that returns a fixed `next(1,101)` roll — the crit arm has no other
-    /// consumer, so the deterministic roll drives the decision directly.
+    /// A `DropRng` that returns a fixed `next(0,100)` roll — the crit arm has no other
+    /// consumer, so the deterministic roll drives the decision directly. It asserts the
+    /// window bounds so a `next(1,101)` regression fails the test.
     struct FixedRoll(i32);
     impl DropRng for FixedRoll {
-        fn next_range(&mut self, _min: i32, _max: i32) -> i32 {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            assert_eq!(
+                (min, max),
+                (0, 100),
+                "WhipTagEffect.cs:66 rolls Main.rand.Next(100) => next_range(0, 100)"
+            );
             self.0
         }
         fn next_float(&mut self) -> f32 {

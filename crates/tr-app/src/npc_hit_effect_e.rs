@@ -849,6 +849,38 @@ mod tests {
         );
         assert_eq!(g.velocity, Vec2::new(kicked.x * 0.4, kicked.y * 0.4 - 0.6));
     }
+
+    /// E17 zero pair (`NPC.cs:92597-92598`): XNA `Normalize` divides by zero
+    /// unguarded, so a (0,0) direction pair yields NaN that is kept through
+    /// the velocity and the post-writes, with the same draw count as any fire.
+    /// Seed 868: Next(5)==0, then Next(-10,11) twice == 0.
+    #[test]
+    fn w4_f4_e_the_heart_zero_direction_propagates_nan() {
+        let w = air();
+        let n = boss(100.0, 100.0, 30.0, 30.0);
+        let seed = 868;
+        let mut probe = UnifiedRandom::new(seed);
+        assert_eq!(probe.next_max(5), 0);
+        assert_eq!(probe.next_range(-10, 11), 0);
+        assert_eq!(probe.next_range(-10, 11), 0);
+        let mut gore = GorePool::new();
+        let mut rng = UnifiedRandom::new(seed);
+        assert!(love_struck_heart_gore(&n, &mut gore, &mut rng, &w));
+        let mut twin = UnifiedRandom::new(seed);
+        let _ = twin.next_max(5);
+        let _ = (twin.next_range(-10, 11), twin.next_range(-10, 11));
+        let _ = (twin.next_max(31), twin.next_max(31));
+        let _ = twin.next_range(3, 6);
+        let _ = twin.next_range(40, 121);
+        let _ = twin.next_range(10, 31);
+        let _ = twin.next_range(-20, 21);
+        assert_eq!(rng.peek(), twin.peek(), "zero pair consumes the same draws");
+        let g = gore.slot(0);
+        assert_eq!(g.gore_type, 331);
+        assert!(!g.sticky);
+        assert!(g.velocity.x.is_nan(), "X keeps XNA's 0 * inf NaN");
+        assert!(g.velocity.y.is_nan(), "Y keeps XNA's 0 * inf NaN");
+    }
 }
 
 

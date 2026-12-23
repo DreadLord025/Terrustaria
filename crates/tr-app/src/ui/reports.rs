@@ -236,7 +236,10 @@ pub fn back_rect(container: &[f32; 4]) -> [f32; 4] {
 /// 1` rides the text's own height, so the row's outer height is
 /// `max(textH, dividerH)` = textH for any non-empty wrap).
 pub fn row_height(lines: usize, lookups: &Lookups) -> f32 {
-    (lines.max(1) as f32) * text::line_height(lookups)
+    // `ChatManager.LayoutSnippets` yields no snippet for an empty or
+    // newline-only text (`ChatManager.cs:153-163`), so `GetStringSize` is
+    // (0, 0) and the row height is 0 (c23015).
+    (lines as f32) * text::line_height(lookups)
 }
 
 /// The list content height (`UIList.RecalculateChildren`,
@@ -617,7 +620,7 @@ pub fn draw_screen(
     // this draw clamps the same value the hit/press paths read.
     let scroll = scroll.clamp(0.0, (content - list[3]).max(0.0));
 
-    r.push_clip(list);
+    r.push_clip(uistate::inner(list, [0.0, 0.0, 20.0, 0.0]));
     // The lattice: the leading empty element (0 + 40), then the rows.
     let mut y = list[1] + LIST_PADDING - scroll;
     for (i, lines) in wrapped.iter().enumerate() {
@@ -653,12 +656,12 @@ pub fn draw_screen(
                         r,
                         lookups,
                         &sheet,
-                        [
+                        super::resource_packs::trunc_rect([
                             list[0],
                             y + h - sheet.height as f32,
                             report_wrap_w(&list),
                             sheet.height as f32,
-                        ],
+                        ]),
                         [1.0; 4],
                     );
                 }
@@ -737,7 +740,7 @@ fn wrap_lines(lookups: &Lookups, text_in: &str, max_w: f32) -> Vec<String> {
         crate::lang::active_culture(),
     );
     let mut lines: Vec<String> = wrapped.split('\n').map(str::to_string).collect();
-    while lines.len() > 1 && lines.last().is_some_and(|line| line.is_empty()) {
+    while lines.last().is_some_and(|line| line.is_empty()) {
         lines.pop();
     }
     lines
@@ -1054,5 +1057,19 @@ mod tests {
             scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(700.0, 300.0), true),
             1.0
         );
+    }
+
+    /// c23015 — `ChatManager.LayoutSnippets` (`ChatManager.cs:151-172`)
+    /// yields no snippet for an empty or trailing empty paragraph, so
+    /// `GetStringSize` is (0, 0) and a `WrappedTextBottomPadding = 0` row
+    /// with no lines is 0 px tall; interior empty lines still count.
+    #[test]
+    fn empty_report_text_has_zero_lines_and_height() {
+        let lookups = Lookups::default();
+        assert!(wrap_lines(&lookups, "", 400.0).is_empty());
+        assert!(wrap_lines(&lookups, "\n\n", 400.0).is_empty());
+        assert_eq!(wrap_lines(&lookups, "a\n", 400.0), vec!["a".to_string()]);
+        assert_eq!(wrap_lines(&lookups, "a\n\nb", 400.0).len(), 3);
+        assert_eq!(row_height(0, &lookups), 0.0);
     }
 }

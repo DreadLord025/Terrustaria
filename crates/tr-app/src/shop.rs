@@ -950,7 +950,7 @@ fn setup_shop_with_any(
         ],
         // The Painter's shop (index 15, `Chest.cs:2439-2478`, W4-d123): the
         // rollers, the 1073-1084 paint loop (`:2451-2455`), the three
-        // paintings + 1966, the hardmode pair 1967/1968 (`:2464-2470`) and
+        // paintings + 1966, the hardmode pair 1967/1968 (`:2460-2466`) and
         // the graveyard arm — 4668 always inside it, 5344 behind
         // `downedPlantBoss || AnyNPCs(124)` (`:2471-2480`).
         15 => {
@@ -967,7 +967,7 @@ fn setup_shop_with_any(
             rows.push(row(1099, StockWhen::Always));
             rows.push(row(1098, StockWhen::Always));
             rows.push(row(1966, StockWhen::Always));
-            // `:2464-2470` — the hardmode pair.
+            // `:2460-2466` — the hardmode pair.
             rows.push(row(1967, StockWhen::HardMode));
             rows.push(row(1968, StockWhen::HardMode));
             // `:2471-2480` — the graveyard arm.
@@ -4906,7 +4906,7 @@ mod tests {
         );
     }
 
-    /// W4-d122 shop 5 — the Clothier (`Chest.cs:1814-1988`, the registry
+    /// W4-d122 shop 5 — the Clothier (`Chest.cs:1810-1984`, the registry
     /// `NPCInteractions.Shop(54, 5)`, `NPCInteractions.cs:492`): the
     /// day/night + exact-moon-phase hats, the cultist/frost day-night
     /// splits, the Tax Collector trio, the hardmode costume sets, the

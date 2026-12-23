@@ -133,8 +133,8 @@ pub struct FrameState {
     pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
-    /// `NPC.rotation` — 653 writes `vx * 0.3f` (`:72745`); the hop
-    /// and blink arms never touch it.
+    /// `NPC.rotation` — 653 writes `vx * 0.3f` (`:73691`); the hop
+    /// arm never touches it.
     pub rotation: f32,
     /// `NPC.localAI[0]`/`[1]` — never read/written this wave; carried
     /// for the uniform wiring copy.
@@ -147,13 +147,12 @@ pub struct FrameInput {
     pub vx: f32,
     pub vy: f32,
     /// `Entity.direction` (±1; for the hop arm 0 leaves
-    /// `spriteDirection` alone — the copy is ±1-gated; 653/654 copy
+    /// `spriteDirection` alone — the copy is ±1-gated; 653 copies
     /// it UNCONDITIONALLY).
     pub direction: i32,
-    /// The RESOLVED `NPC.localAI[2]` — 654's glow timer, owned by the
-    /// style-64 AI machine (`npc_ai_style64.rs`; the AI-side roll
-    /// `NPC.cs:34184` draws on `Main.rand` THERE, never in
-    /// `FindFrame`). Read by 654 ONLY; the other kinds ignore it.
+    /// The RESOLVED `NPC.localAI[2]` — carried for the uniform wiring
+    /// copy; the kinds in this module ignore it (654's glow timer is
+    /// served by the inline `npc.rs` arm).
     pub local_ai2: f32,
 }
 
@@ -163,30 +162,30 @@ impl Default for FrameInput {
     }
 }
 
-/// `NPC.FindFrame` (`NPC.cs:66684`) for the extra-wave-7j kinds — one
+/// `NPC.FindFrame` (`NPC.cs:67548`) for the extra-wave-7j kinds — one
 /// tick.
 pub fn find_frame_extra7j(kind: FindFrameExtra7jKind, s: &mut FrameState, i: &FrameInput) {
     match kind {
-        // The hop group (`NPC.cs:76866-76903`) — the VERBATIM 7i
+        // The hop group (`NPC.cs:77818-77855`) — the VERBATIM 7i
         // machine copy (the f27-540 ONE-group precedent).
         FindFrameExtra7jKind::GemBunnyRuby
         | FindFrameExtra7jKind::GemBunnyDiamond
         | FindFrameExtra7jKind::GemBunnyAmber => {
             if i.vy == 0.0 {
-                // `:76868-76875`.
+                // `:77820-77827`.
                 if i.direction == 1 {
                     s.sprite_dir = 1;
                 }
                 if i.direction == -1 {
                     s.sprite_dir = -1;
                 }
-                // `:76876-76881`.
+                // `:77828-77832`.
                 if i.vx == 0.0 {
                     s.row = 0;
                     s.counter = 0.0;
                     return;
                 }
-                // `:76882-76888` — |vx| * 1f THEN ++, STRICT > 6.0
+                // `:77834-77840` — |vx| * 1f THEN ++, STRICT > 6.0
                 // (`NPC.cs:77834-77836`; f32 term widened to the double
                 // accumulator).
                 s.counter += (i.vx.abs() * 1.0f32) as f64;
@@ -195,36 +194,34 @@ pub fn find_frame_extra7j(kind: FindFrameExtra7jKind, s: &mut FrameState, i: &Fr
                     s.row += 1;
                     s.counter = 0.0;
                 }
-                // `:76889-76892` — the FULL-count wrap to 0.
+                // `:77841-77844` — the FULL-count wrap to 0.
                 if s.row >= kind.frame_count() {
                     s.row = 0;
                 }
             } else if i.vy < 0.0 {
-                // `:76894-76898`.
+                // `:77846-77850`.
                 s.counter = 0.0;
                 s.row = 4;
             } else {
-                // `:76899-76903` (the C#'s `else if (Y > 0)` — the
+                // `:77851-77855` (the C#'s `else if (Y > 0)` — the
                 // vy != 0 gate makes the condition redundant).
                 s.counter = 0.0;
                 s.row = 6;
             }
         }
-        // The butterfly group (`NPC.cs:72743-72772`), 653/661's
-        // slice — NO colour bank (the `:72768` gate excludes
-        // 444/653/661). ONE machine, two claim rows (the 655
-        // delegation precedent).
-        FindFrameExtra7jKind::HellButterfly | FindFrameExtra7jKind::EmpressButterfly => {
+        // The butterfly group (`NPC.cs:73689-73718`), 653's slice —
+        // NO colour bank (the `:73714` gate excludes 444/653/661).
+        FindFrameExtra7jKind::HellButterfly => {
             let num143 = 7.0f64;
-            // `:72745-72746` — the tilt + the UNCONDITIONAL copy.
+            // `:73691-73692` — the tilt + the UNCONDITIONAL copy.
             s.rotation = i.vx * 0.3;
             s.sprite_dir = i.direction;
-            // `:72747` — the velocity-fed accumulator: the quotient is
+            // `:73693` — the velocity-fed accumulator: the quotient is
             // f32 in C# and widened to the double frameCounter
             // (`NPC.cs:73693`).
             let half = ((i.vx.abs() + i.vy.abs()) / 2.0f32) as f64;
             s.counter += 1.0 + half;
-            // `:72748-72767` — rows 0/1/2/1, reset at 7*4-1 = 27.
+            // `:73694-73713` — rows 0/1/2/1, reset at 7*4-1 = 27.
             if s.counter < num143 {
                 s.row = 0;
             } else if s.counter < num143 * 2.0 {
@@ -237,41 +234,6 @@ pub fn find_frame_extra7j(kind: FindFrameExtra7jKind, s: &mut FrameState, i: &Fr
                     s.counter = 0.0;
                 }
             }
-        }
-        // The firefly blink (`NPC.cs:72690-72708`) — the d44 wave-C
-        // Firefly twin, 654's own case.
-        FindFrameExtra7jKind::Lavafly => {
-            // `:72691-72692`.
-            s.sprite_dir = i.direction;
-            s.counter += 1.0;
-            // `:72693-72704` — the <4 / >=7 two-row blink.
-            if s.counter < 4.0 {
-                s.row = 0;
-            } else {
-                s.row = 1;
-                if s.counter >= 7.0 {
-                    s.counter = 0.0;
-                }
-            }
-            // `:72705-72708` — the glow-off bank shift (the RESOLVED
-            // AI-side timer rides the input).
-            if i.local_ai2 <= 0.0 {
-                s.row += 2;
-            }
-        }
-        // The snail body (`NPC.cs:72240-72295`) — ALREADY PORTED by
-        // the aiStyle-67 module: delegate, no second copy (the d44
-        // wave-C Snail/GlowingSnail precedent, the house
-        // shared-helper rule).
-        FindFrameExtra7jKind::MagmaSnail => {
-            let (row, counter) = crate::npc_ai_style67::snail_find_frame(
-                i.vx,
-                i.vy,
-                s.row,
-                s.counter as f32,
-            );
-            s.row = row;
-            s.counter = counter as f64;
         }
     }
 }
@@ -286,14 +248,11 @@ mod tests {
         FindFrameExtra7jKind::GemBunnyAmber,
     ];
 
-    const ALL: [FindFrameExtra7jKind; 7] = [
+    const ALL: [FindFrameExtra7jKind; 4] = [
         FindFrameExtra7jKind::GemBunnyRuby,
         FindFrameExtra7jKind::GemBunnyDiamond,
         FindFrameExtra7jKind::GemBunnyAmber,
         FindFrameExtra7jKind::HellButterfly,
-        FindFrameExtra7jKind::Lavafly,
-        FindFrameExtra7jKind::MagmaSnail,
-        FindFrameExtra7jKind::EmpressButterfly,
     ];
 
     fn input(vx: f32, vy: f32) -> FrameInput {
@@ -315,7 +274,7 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
     #[test]
     fn f26s7j_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -411,7 +370,7 @@ mod tests {
     /// every 3rd/2nd/2nd tick; the rotation is vx*0.3 (the f32
     /// product, compared against the SAME expression). NO colour
     /// bank: the row never leaves 0..2 on the 3-row sheet even at
-    /// high feed (the `:72768` gate excludes 653 — a 356-style
+    /// high feed (the `:73714` gate excludes 653 — a 356-style
     /// ai[2] bank would escape).
     #[test]
     fn f26s7j_the_hell_butterfly_velocity_feed_and_tilt() {
@@ -435,179 +394,29 @@ mod tests {
         assert_eq!(s.rotation, -2.0f32 * 0.3);
     }
 
-    /// The Lavafly blink, glow ON (local_ai2 > 0): the bare ++ feeds
-    /// +1.0 — rows 0 (ticks 1-3), 1 (4-6), the >= 7 reset lands tick
-    /// 7 SHOWING row 1, tick 8 back to row 0. The sprite copy is
-    /// UNCONDITIONAL.
-    #[test]
-    fn f26s7j_the_lavafly_lit_blink() {
-        let k = FindFrameExtra7jKind::Lavafly;
-        let lit = FrameInput { local_ai2: 10.0, ..Default::default() };
-        let mut s = FrameState::default();
-        let mut rows = Vec::new();
-        for _ in 0..8 {
-            find_frame_extra7j(k, &mut s, &lit);
-            rows.push(s.row);
-        }
-        assert_eq!(rows, vec![0, 0, 0, 1, 1, 1, 1, 0]);
-        assert_eq!(s.counter, 1.0);
-        let mut s = FrameState { sprite_dir: 1, ..Default::default() };
-        find_frame_extra7j(k, &mut s, &FrameInput { direction: 0, local_ai2: 10.0, ..Default::default() });
-        assert_eq!(s.sprite_dir, 0);
-    }
-
-    /// The Lavafly glow-off bank: local_ai2 <= 0 shifts EVERY tick's
-    /// row +2 — the unlit bank rows 2/3 on the 4-row sheet; the
-    /// boundary local_ai2 == 0 IS glow-off (the C#'s `<=`); the
-    /// timer value itself is NEVER written by the frame machine
-    /// (the AI-side style-64 machine owns it).
-    #[test]
-    fn f26s7j_the_lavafly_glow_off_bank_shift() {
-        let k = FindFrameExtra7jKind::Lavafly;
-        assert_eq!(
-            rows_over(k, input(0.0, 0.0), 8),
-            vec![2, 2, 2, 3, 3, 3, 3, 2]
-        );
-        // The <= boundary: exactly 0 is glow-off, 0.5 is lit.
-        let mut s = FrameState::default();
-        find_frame_extra7j(k, &mut s, &FrameInput { local_ai2: 0.0, ..Default::default() });
-        assert_eq!(s.row, 2);
-        let mut s = FrameState::default();
-        find_frame_extra7j(k, &mut s, &FrameInput { local_ai2: 0.5, ..Default::default() });
-        assert_eq!(s.row, 0);
-    }
-
-    /// The MagmaSnail delegation: the arm's (row, counter) equals the
-    /// already-ported `snail_find_frame` twin EXACTLY (one machine).
-    /// The pinned vectors hand-re-derived from `NPC.cs:72240-72295`:
-    /// the fall (vy 2 > 1) feeds +1 — rows 4 at counters 1..5, row 5
-    /// at 6..10, the >= 11 reset lands tick 11 SHOWING row 5, tick 12
-    /// back to row 4; the walk (vx 1, vy 0) feeds +1 — row 0 at
-    /// counters 1..9, row 1 at 10..19, row 2 at 20..29, row 3 at
-    /// 30..39, row 2 at 40..49, row 1 at 50..58, the >= 59 reset
-    /// lands tick 59 SHOWING row 1; the zero-velocity tick freezes
-    /// frame AND counter (`:72258-72261`'s break) and never touches
-    /// the sprite.
-    #[test]
-    fn f26s7j_the_magma_snail_delegates_to_the_snail_twin() {
-        let k = FindFrameExtra7jKind::MagmaSnail;
-        // The fall cycle: 12 ticks from fresh.
-        let mut s = FrameState::default();
-        let mut rows = Vec::new();
-        for _ in 0..12 {
-            find_frame_extra7j(k, &mut s, &input(0.0, 2.0));
-            rows.push(s.row);
-        }
-        assert_eq!(rows, vec![4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 4]);
-        assert_eq!(s.counter, 1.0);
-        // The walk cycle: the six phases + the reset tick, sampled at
-        // the phase edges (ticks 9/10, 19/20, 29/30, 39/40, 49/50,
-        // 58/59/60).
-        let mut s = FrameState::default();
-        let mut edge_rows = Vec::new();
-        for tick in 1..=60 {
-            find_frame_extra7j(k, &mut s, &input(1.0, 0.0));
-            if [9, 10, 19, 20, 29, 30, 39, 40, 49, 50, 58, 59, 60].contains(&tick) {
-                edge_rows.push(s.row);
-            }
-        }
-        assert_eq!(edge_rows, vec![0, 1, 1, 2, 2, 3, 3, 2, 2, 1, 1, 1, 0]);
-        assert_eq!(s.counter, 1.0);
-        // The zero-velocity freeze: frame + counter + sprite untouched.
-        let mut s = FrameState { row: 3, counter: 7.0, sprite_dir: -1, ..Default::default() };
-        find_frame_extra7j(k, &mut s, &facing(0.0, 0.0, 1));
-        assert_eq!((s.row, s.counter, s.sprite_dir), (3, 7.0, -1));
-        // The delegation is EXACT: same (row, counter) as the twin
-        // over a probe grid.
-        for vx in [0.0f32, 1.0, -2.0] {
-            for vy in [0.0f32, 0.5, 1.0, 2.0, -1.0] {
-                for row in [0u32, 3, 5] {
-                    for counter in [0.0f64, 5.0, 10.0, 58.0] {
-                        let mut s = FrameState { row, counter, ..Default::default() };
-                        find_frame_extra7j(k, &mut s, &input(vx, vy));
-                        let (r, c) = crate::npc_ai_style67::snail_find_frame(
-                            vx,
-                            vy,
-                            row,
-                            counter as f32,
-                        );
-                        assert_eq!(
-                            (s.row, s.counter),
-                            (r, c as f64),
-                            "vx {vx} vy {vy} row {row} c {counter}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    /// The seam maps exactly this wave's 7 ids — the hop group's
+    /// The seam maps exactly this wave's 4 ids — the hop group's
     /// other members 46/47/303/337/443/464/540/614, the 7i-claimed
-    /// 646-649, the snail siblings 359/360 (the twin's own kinds),
-    /// the butterfly-group siblings 356/444 and the firefly
-    /// siblings 355/358 stay `None`.
+    /// 646-649, the snail siblings 359/360, the butterfly-group
+    /// siblings 356/444, the firefly siblings 355/358 and the removed
+    /// 654/655/661 stay `None`.
     #[test]
     fn f26s7j_the_seam_maps_exactly_the_slice() {
         for k in ALL {
             let id = k.vanilla_type();
             assert_eq!(find_frame_kind_extra7j(id), Some(k));
         }
-        for id in [46, 47, 303, 337, 443, 464, 540, 614, 646, 647, 648, 649, 359, 360, 355, 356, 358, 444] {
+        for id in [46, 47, 303, 337, 443, 464, 540, 614, 646, 647, 648, 649, 359, 360, 355, 356, 358, 444, 654, 655, 661] {
             assert_eq!(find_frame_kind_extra7j(id), None, "type {id}");
         }
     }
 
-    /// The EmpressButterfly witness: 661 rides the SAME butterfly
-    /// machine as 653 (one machine, the claim-row add-on). The still
-    /// flap walks the verbatim 653 vector — rows 0/1/2/1 with the
-    /// reset tick 27 still showing row 1 — and the velocity-fed
-    /// tilt + the reset edge match the 653 twins exactly; no colour
-    /// bank (the `:72768` gate excludes 661), so the row never
-    /// leaves 0..2 on the 3-row sheet even at high feed.
-    #[test]
-    fn f26s7j_the_empress_butterfly_rides_the_hell_butterfly_machine() {
-        let k = FindFrameExtra7jKind::EmpressButterfly;
-        assert_eq!(
-            rows_over(k, input(0.0, 0.0), 28),
-            vec![
-                0, 0, 0, 0, 0, 0, // ticks 1-6
-                1, 1, 1, 1, 1, 1, 1, // 7-13
-                2, 2, 2, 2, 2, 2, 2, // 14-20
-                1, 1, 1, 1, 1, 1, // 21-26
-                1, // 27 — the reset tick still shows row 1
-                0, // 28
-            ]
-        );
-        // The velocity feed: vx 2, vy 2 feeds +3.0 a tick — the same
-        // 653 vector; the tilt is vx*0.3; no colour bank escape.
-        let mut s = FrameState::default();
-        let i = input(2.0, 2.0);
-        let mut rows = Vec::new();
-        for _ in 0..9 {
-            find_frame_extra7j(k, &mut s, &i);
-            rows.push(s.row);
-        }
-        assert_eq!(rows, vec![0, 0, 1, 1, 2, 2, 1, 1, 1]);
-        assert_eq!(s.counter, 0.0);
-        assert_eq!(s.rotation, 2.0f32 * 0.3);
-        // One machine: state-for-state identical to the 653 twin.
-        let mut a = FrameState { row: 2, counter: 26.0, ..Default::default() };
-        let mut b = a;
-        find_frame_extra7j(k, &mut a, &input(0.0, 0.0));
-        find_frame_extra7j(FindFrameExtra7jKind::HellButterfly, &mut b, &input(0.0, 0.0));
-        assert_eq!(a, b);
-        assert_eq!((a.row, a.counter), (1, 0.0));
-    }
-
-    /// The 7-kind strip sweep: every kind ticks 54 input combos
+    /// The 4-kind strip sweep: every kind ticks 54 input combos
     /// (vx 0/1/3 × vy 0/-2/2 × direction 1/-1/0 × local_ai2 0/10)
     /// for 40 ticks each from a fresh state — every row stays inside
-    /// its own sheet (the 7i sweep shape widened by the glow axis;
-    /// the butterfly's 27-reset and the blink's 7-reset both cycle
-    /// inside the window).
+    /// its own sheet (the 7i sweep shape; the butterfly's 27-reset
+    /// cycles inside the window).
     #[test]
-    fn f26s7j_the_7_kind_strip_sweep_stays_in_sheet() {
+    fn f26s7j_the_4_kind_strip_sweep_stays_in_sheet() {
         for k in ALL {
             let mut combo = 0;
             for vx in [0.0f32, 1.0, 3.0] {

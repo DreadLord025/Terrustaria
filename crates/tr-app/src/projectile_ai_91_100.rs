@@ -13,11 +13,11 @@
 //! | 93 | inline `:33367-33429` | NailFriendly 514 (`:5841-5850`) | MISSING → this module |
 //! | 94 | inline `:33430-33513` | CoinPortal 518 (`:5879-5888`) | MISSING → this module |
 //! | 95 | inline `:33514-33553` | ToxicBubble 523 (`:5929-5938`) | MISSING → this module |
-//! | 96 | inline `:33554-33581` | IchorSplash 524 (`:5939-5952`) | MISSING → this module |
-//! | 97 | inline `:33582-33686` | FlyingPiggyBank 525 (`:5953-5961`) | MISSING → this module |
-//! | 98 | inline `:33687-33708` | CultistBossParticle 526 (`:5962-5970`) | MISSING → this module |
-//! | 99 | `AI_099_1_Counterweights` `:68423-68775` (gate `:33709-33712`) + `AI_099_2_Yoyos` `:68777+` (gate `:33713-33716`) | yoyos 534/541-555/562-564/603/999; counterweights 556-561/1079 (`:6084-6093`) | yoyo half LANDED (`projectile.rs::ai_yoyo`); counterweight sub-arm MISSING (f19 F1) → this module |
-//! | 100 | `AI_100_Medusa` `:45265-45428` (gate `:33717-33720`) | MedusaHead 535 (`:6094-6106`) | MISSING → this module |
+//! | 96 | inline `:33554-33581` | IchorSplash 524 (`:5979-5992`) | MISSING → this module |
+//! | 97 | inline `:33582-33686` | FlyingPiggyBank 525 (`:5993-6001`) | MISSING → this module |
+//! | 98 | inline `:33687-33708` | CultistBossParticle 526 (`:6002-6010`) | MISSING → this module |
+//! | 99 | `AI_099_1_Counterweights` `:68423-68775` (gate `:33709-33712`) + `AI_099_2_Yoyos` `:68777+` (gate `:33713-33716`) | yoyos 534/541-555/562-564/603/999; counterweights 556-561/1079 (`:6124-6133`) | yoyo half LANDED (`projectile.rs::ai_yoyo`); counterweight sub-arm MISSING (f19 F1) → this module |
+//! | 100 | `AI_100_Medusa` `:45265-45428` (gate `:33717-33720`) | MedusaHead 535 (`:6134-6146`) | MISSING → this module |
 //!
 //! Spawn-source censuses (the DOC-SWEEP, `docs/research/166-projectile-ai-
 //! 91-100-docsweep.md`): the 94 CoinPortal 518 spawns from the POT break
@@ -2921,7 +2921,7 @@ mod tests {
         slots[0].time_left = 100;
         // Keep the weight 100 px from the owner: the no-yoyo sweep flips
         // ai[0] to -1 and the return state's 40-px arrival kill
-        // (`:67695-67730`) would otherwise fire on this same tick.
+        // (`:68739-68774`) would otherwise fire on this same tick.
         slots[0].pos = Vec2::new(1695.0, 795.0); // centre (1700, 800)
         ai_counterweight(
             &mut slots, 0, &w, &[], Some((1600.0, 800.0)), false, true, (0.0, 0.0), 0, crate::projectile::YoyoInputs::default(),
@@ -2945,8 +2945,8 @@ mod tests {
         assert!(!s3[0].active);
     }
 
-    /// The channel push (`:67517-67556`): the local owner's held channel
-    /// adds the INVERTED mouse delta × 0.1 (flag is the `:67383` literal
+    /// The channel push (`:68560-68599`): the local owner's held channel
+    /// adds the INVERTED mouse delta × 0.1 (flag is the `:68426` literal
     /// true), and the zero-velocity gate skips the add. The un-parked
     /// input (W4-d10): `YoyoInputs.mouse_delta` carries the frame-head
     /// snapshot; here it rides the fn argument directly.
@@ -2964,8 +2964,8 @@ mod tests {
         );
         // (5,0) + (-20,0)*0.1 = (3,0); the 9 floor lifts it back to 9.
         assert!((slots[0].vel.x - 9.0).abs() < 1e-4, "the inverted push + the floor");
-        assert!(slots[0].net_update, "`:67548`");
-        // The zero-velocity gate (`:67522`): no add, no netUpdate.
+        assert!(slots[0].net_update, "`:68591`");
+        // The zero-velocity gate (`:68565`): no add, no netUpdate.
         let mut s2 = vec![proj(556), proj(541)];
         s2[1].ai[0] = 0.0;
         s2[0].pos = Vec2::new(1595.0, 795.0);
@@ -2978,7 +2978,7 @@ mod tests {
         assert!(!s2[0].net_update, "the push never ran");
     }
 
-    /// The flag3 quadrant clamps (`:67528-67546`): beyond 0.9× the string
+    /// The flag3 quadrant clamps (`:68571-68589`): beyond 0.9× the string
     /// radius the inverted delta's outward components zero per axis. The
     /// counterweight right of the owner: a rightward mouse delta inverts
     /// leftward (inward, kept); a leftward delta inverts rightward
@@ -3009,7 +3009,7 @@ mod tests {
         assert!((s2[0].vel.x - 9.0).abs() < 1e-4, "the inward push lands");
     }
 
-    /// The string cap (`:67446-67516`): a counterweight beyond the 125-px
+    /// The string cap (`:68483-68559`): a counterweight beyond the 125-px
     /// radius snaps back onto it (the center-relative position), the
     /// velocity sheds the overshoot capped at len−1.
     #[test]
@@ -3029,7 +3029,7 @@ mod tests {
         assert!(slots[0].vel.length() < 10.0);
     }
 
-    /// The return state (`:67695-67730`): the 18-speed owner blend, the
+    /// The return state (`:68739-68774`): the 18-speed owner blend, the
     /// 40-px arrival kill, the 2000-px leash kill.
     #[test]
     fn w4_d10_s99_the_return_seeks_and_kills() {
@@ -3062,7 +3062,7 @@ mod tests {
         assert!(!s3[0].active, "the leash kill");
     }
 
-    /// The dropped state (`:67649-67693`): extraUpdates 0, the negative
+    /// The dropped state (`:68693-68738`): extraUpdates 0, the negative
     /// penetrate lifts to 1, the 0.3 gravity, the 16 cap.
     #[test]
     fn w4_d10_s99_the_dropped_twin_falls() {
@@ -3089,7 +3089,7 @@ mod tests {
         assert_eq!(s2[0].damage, 0);
     }
 
-    /// The yoyoString radius grant (`:67408-67411`, W4-d10 live): the
+    /// The yoyoString radius grant (`:68451-68454`, W4-d10 live): the
     /// 125-px string grows +25%+10 → 166.25 BEFORE the flight states. A
     /// counterweight 150 px out caps to 125 without the grant and flies
     /// free (inside 166.25) with it.
@@ -3117,7 +3117,7 @@ mod tests {
         assert!(boosted > 140.0, "the grant frees the 150-px orbit: {boosted}");
     }
 
-    /// The magicString ghost split (`:67635-67643`, W4-d10 live): the −1
+    /// The magicString ghost split (`:68679-68687`, W4-d10 live): the −1
     /// return state flips to −3 (the ghost: alpha 255, damage 0) and the
     /// 0.75-damage dropped twin rides the tick out — the parent's Centre
     /// anchor, the parent's velocity, `(int)(damage*0.75)` /
@@ -3159,7 +3159,7 @@ mod tests {
         assert!(t2.ghost.is_none());
     }
 
-    /// The bounce (`:18415-18440`): a blocked move reverses the axis and
+    /// The bounce (`:18431-18456`): a blocked move reverses the axis and
     /// blends 25% of the owner direction; over 6 the velocity halves.
     #[test]
     fn w4_d10_s99_the_counterweight_bounces_toward_the_owner() {
@@ -3192,7 +3192,7 @@ mod tests {
     }
 
     /// W4-d10 — `Player.Counterweight`'s equip gate + counterweight arm
-    /// (`Player.cs:12358-12361`/`:12394-12414`): no grants → no request;
+    /// (`Player.cs:12434-12437`/`:12470-12490`): no grants → no request;
     /// `counterWeight > 0` with one live yoyo and no counterweight → the
     /// rolled kind at the owner's Centre, the 16-speed aim at the hit
     /// point, the HIT's damage, `(kb+6)/2` knockback, ai0 = 0 (the first).
@@ -3214,13 +3214,13 @@ mod tests {
         assert_eq!(req.damage, 20, "the HIT's damage");
         assert_eq!(req.knock_back, 5.0, "(4+6)/2");
         assert_eq!(req.ai0, 0.0, "the first counterweight's 0f default");
-        // The vanity override (`:12402-12405`).
+        // The vanity override (`:12478-12481`).
         pl.vanity_counter_weight = 557;
         let req2 = counterweight_spawn(&slots, 0, &pl, (1700.0, 800.0), 20, 4.0).unwrap();
         assert_eq!(req2.kind, 557, "the vanity kind wins");
     }
 
-    /// W4-d10 — the scan's counts (`Player.cs:12365-12383`): the dropped
+    /// W4-d10 — the scan's counts (`Player.cs:12441-12459`): the dropped
     /// twins (ai0 = −2) count for NEITHER side; a second live counterweight
     /// blocks the spawn (`num3 < num2` fails); the follow-up weight seeds
     /// ai0 = 1 (`num3 > 0`).
@@ -3251,7 +3251,7 @@ mod tests {
         assert!(counterweight_spawn(&[foreign], 0, &pl, (1700.0, 800.0), 20, 4.0).is_none());
     }
 
-    /// W4-d10 — the glove's second yoyo (`Player.cs:12384-12393`): with
+    /// W4-d10 — the glove's second yoyo (`Player.cs:12460-12469`): with
     /// `yoyoGlove` and num2 < 2 the LAST live yoyo's type/damage/knockBack
     /// clone at the owner's Centre, ai0 = 1; two live yoyos block it (and
     /// without a counterweight grant nothing else fires).
@@ -3263,7 +3263,7 @@ mod tests {
         let mut first = proj(541);
         first.damage = 9;
         first.knock_back = 2.5;
-        // The scan skips `ai[0] == -2` (the dropped twin, `:12370`), so only
+        // The scan skips `ai[0] == -2` (the dropped twin, `:12454`), so only
         // the 555 counts: num2 = 1 < 2 and `num` lands on the 555.
         first.ai[0] = -2.0;
         let mut last = proj(555); // The Eye of Cthulhu
@@ -3282,9 +3282,9 @@ mod tests {
         assert!(counterweight_spawn(&[], 0, &pl, (1700.0, 800.0), 20, 4.0).is_none());
     }
 
-    /// The 535 row (`Projectile.cs:6094-6106`): 18×18, aiStyle 100,
+    /// The 535 row (`Projectile.cs:6134-6146`): 18×18, aiStyle 100,
     /// friendly, penetrate −1, tileCollide false, magic, ignoreWater, the
-    /// stock timeLeft. projFrames 535 = 12 (Main.cs:8479's table).
+    /// stock timeLeft. projFrames 535 = 12 (Main.cs:8834's table).
     #[test]
     fn w4_d10_s100_the_medusa_row_is_verbatim() {
         let d = proj_data(535).unwrap();
@@ -3298,7 +3298,7 @@ mod tests {
         // The ray kind 536 — the LITERAL (d11's `MEDUSA_HEAD_RAY` const
         // is the one definition at merge; d10's duplicate is dropped,
         // the keep-one hunk executed). RE-PINNED to d11's landed row
-        // shape (`6aca9b7f`, `Projectile.cs:6107-6119`): 10×10, aiStyle
+        // shape (`6aca9b7f`, `Projectile.cs:6147-6159`): 10×10, aiStyle
         // 101, penetrate −1, tileCollide false, magic, ignoreWater, the
         // stock timeLeft. On THIS branch the row is absent (the spawn
         // declines) — the assertions below are the POST-MERGE pin
@@ -3347,7 +3347,7 @@ mod tests {
         let tick2 = ai_medusa_head(
             &mut q, &w, &[], Some(&mut pl), Some(Vec2::new(-1.0, 0.0)), 0, &mut rng2,
         );
-        assert_eq!(q.frame_counter, 2, "the DOUBLE quirk (:44505-44506)");
+        assert_eq!(q.frame_counter, 2, "the DOUBLE quirk (:45294-45295)");
         assert_eq!(q.sound_delay, 4);
         assert_eq!(q.wants_sound.map(|s| (s.0, s.1)), Some((4, 17)));
         assert_eq!(q.direction, -1);
@@ -3372,7 +3372,7 @@ mod tests {
         assert_eq!(rng.floats, 0);
     }
 
-    /// The fire window (`:44552-44607`): a chaseable NPC in range + line
+    /// The fire window (`:45341-45406`): a chaseable NPC in range + line
     /// of sight triggers the CheckMana pay, the strike request, the
     /// ai0 = 60 pin and the `num5` average-rotation handback. The AI body
     /// itself draws ZERO — the four scatter rays (`:45396-45401`) are

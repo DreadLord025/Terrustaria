@@ -2420,13 +2420,53 @@ mod tests {
     #[test]
     fn s1_d_3p_ab_shooter_walkers_match_the_old_direct_step_bit_for_bit() {
         // update_stardust_spider_big (409), update_stardust_soldier
-        // (411), update_nebula_predictor (424) — the ladder declines the
-        // shooter ids (`:59001`'s exclusion), so the old path is the
-        // plain `walker_step` direct write and the new path's fallback
-        // is the same write.
+        // (411) — the ladder declines the shooter ids (`:59001`'s
+        // exclusion), so the old path is the plain `walker_step` direct
+        // write and the new path's fallback is the same write. The
+        // Predictor (424) no longer rides the direct write: its
+        // `:60407-60483` row (cap 1 / accel 0.07 / damp 0.8) is pinned in
+        // `s1_d_3p_the_predictor_walker_uses_the_60407_accel_brake_row`.
         ab_fighter_kind(NpcKind::StardustSpiderBig, 2.0, false);
         ab_fighter_kind(NpcKind::StardustSoldier, 2.0, false);
-        ab_fighter_kind(NpcKind::Predictor, 1.0, false);
+    }
+
+    #[test]
+    fn s1_d_3p_the_predictor_walker_uses_the_60407_accel_brake_row() {
+        // `NPC.cs:60409-60411`/`:60460-60482` — 424 has no override, so the
+        // walker row uses the defaults `num181 = 1`, `num182 = 0.07`,
+        // `num183 = 0.8` (audit 4 c8439-c8443).
+        let w = night_ground();
+        let params = WalkerParams {
+            speed: 1.0,
+            jump: -6.0,
+            aggro_x: 0.0,
+            aggro_y: 0.0,
+        };
+        let run = |vx0: f32, player_x: f32, vy0: f32| -> f32 {
+            let player = parked_player(&w, player_x, 118.0 * 16.0 - 42.0);
+            let mut n = Npc::new(
+                NpcKind::Predictor,
+                90.0 * 16.0,
+                118.0 * 16.0 - NpcKind::Predictor.size().1,
+                1,
+                0.0,
+            );
+            n.on_ground = vy0 == 0.0;
+            n.vx = vx0;
+            n.vy = vy0;
+            walker_step_fighter(&mut n, &w, &player, params, 0.4, 8.0);
+            n.vx
+        };
+        let right = 150.0 * 16.0;
+        let left = 30.0 * 16.0;
+        assert!((run(0.0, right, 0.0) - 0.07).abs() < 1e-6, "0 -> +0.07 (`:60469`)");
+        assert!((run(0.5, right, 0.0) - 0.57).abs() < 1e-5, "0.5 -> +0.57");
+        assert_eq!(run(0.96, right, 0.0), 1.0, "clamped at cap 1 (`:60470-60473`)");
+        assert!((run(1.5, right, 0.0) - 1.2).abs() < 1e-5, "over-cap grounded *= 0.8 (`:60464`)");
+        assert_eq!(run(2.5, right, 1.0), 2.5, "airborne over-cap does not brake");
+        assert!((run(0.0, left, 0.0) + 0.07).abs() < 1e-6, "0 -> -0.07 (`:60477`)");
+        assert_eq!(run(-0.96, left, 0.0), -1.0, "clamped at -cap (`:60478-60481`)");
+        assert!((run(-1.5, left, 0.0) + 1.2).abs() < 1e-5, "over-cap grounded *= 0.8");
     }
 
     #[test]

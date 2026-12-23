@@ -19,6 +19,12 @@ use crate::player::Player;
 /// `Main.cs:42187-42190`: the scale the fullscreen map opens at.
 pub const MAP_FULLSCREEN_SCALE_DEFAULT: f32 = 2.5;
 
+/// `Main.cs:928`: `public static float mapFullscreenScale = 4f;` — the static's
+/// initial value. Only `TryOpeningFullscreenMap` (`Player.cs:29355`) and the
+/// inventory map button (`Main.cs:42187`) reset it to the 2.5 open scale, so a
+/// session that never opened the map (e.g. `mapEnabled` off) keeps 4.0.
+pub const MAP_FULLSCREEN_SCALE_INITIAL: f32 = 4.0;
+
 /// `Main.DrawMap` scale clamp (`Main.cs:56894-56902`): floor
 /// `screen_w / world_w * 0.599`, and anything above `31.2` becomes `31.18`.
 pub fn map_scale_clamp(screen_w: f32, world_w: i32, proposed: f32) -> f32 {
@@ -929,7 +935,9 @@ impl WorldMap {
             tiles_w: world.width as usize,
             tiles_h: world.height as usize,
             open: false,
-            scale: MAP_FULLSCREEN_SCALE_DEFAULT,
+            // `Main.cs:928` `mapFullscreenScale = 4f` (the static's initial
+            // value; the 2.5 open scale is written only by `set_open`).
+            scale: MAP_FULLSCREEN_SCALE_INITIAL,
             pos: [0.0, 0.0],
             minimap_scale, // `Main.cs:912` default 1.05
             minimap_alpha, // `Main.cs:914` default 1.0

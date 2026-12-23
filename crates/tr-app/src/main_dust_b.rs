@@ -271,14 +271,14 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
         // `Main.cs:22754` — `npc[num].position += npc[num].netOffset`
         // wraps the DrawNPC call; the head read inside the chain stays raw.
         let (limb_x, limb_y) = (n.x + n.net_offset.x, n.y + n.net_offset.y);
-        let head_kind = match n.kind {
-            crate::npc::NpcKind::SkeletronHand => crate::npc::NpcKind::SkeletronHead,
-            crate::npc::NpcKind::PrimeCannon
+        match n.kind {
+            crate::npc::NpcKind::SkeletronHand
+            | crate::npc::NpcKind::PrimeCannon
             | crate::npc::NpcKind::PrimeSaw
             | crate::npc::NpcKind::PrimeVice
-            | crate::npc::NpcKind::PrimeLaser => crate::npc::NpcKind::SkeletronPrime,
+            | crate::npc::NpcKind::PrimeLaser => {}
             _ => continue,
-        };
+        }
         // `Main.cs:22747,22866` — the DrawNPCs screen-rect cull: the
         // ±800px-inflated screen box must intersect the NPC's integer rect
         // (`MustAlwaysDraw` = 113,114,115,116,125,126 holds no bone-arm
@@ -296,30 +296,37 @@ pub(crate) fn spawn_bone_arm_dust<R: DustRng>(
         if !(nx < rx + rw && rx < nx + cw as i32 && ny < ry + rh && ry < ny + ch as i32) {
             continue;
         }
-        // `Main.npc[(int)ai[1]]` (the C# trusts the slot); the port falls
-        // back to the live head when the limb's write-through has not
-        // landed yet (the render/entities.rs Prime-bone convention).
-        let head = if n.ai[1] >= 0.0 {
-            npcs.get(n.ai[1] as usize)
-                .filter(|c| c.kind == head_kind && c.hp > 0)
-        } else {
+        // `Main.cs:23134-23135`/`:23224-23225` — `Main.npc[(int)ai[1]]`,
+        // read unconditionally (no kind/hp filter, no live-head fallback).
+        // The port's hand spawn writes the head's stable `uid + 1` into
+        // `ai[1]` (`world_sim/npcs.rs:18283`) and a Prime limb's spawn
+        // writes the head's roster index (`:18034`); an unresolved slot
+        // keeps the C# empty-slot (0, 0, 0, 0) read (the
+        // `render/entities.rs` `skeletron_hand_head` convention, c19761).
+        let head = if n.ai[1] < 0.0 {
             None
-        }
-        .or_else(|| npcs.iter().find(|c| c.kind == head_kind && c.hp > 0));
-        let Some(head) = head else { continue };
+        } else if n.kind == crate::npc::NpcKind::SkeletronHand {
+            let id = n.ai[1] as u32;
+            npcs.iter().find(|c| c.uid != 0 && c.uid + 1 == id)
+        } else {
+            npcs.get(n.ai[1] as usize)
+        };
         let (hw, _hh) = n.size();
-        let (hx, hy) = head.size();
+        let (head_x, head_y, head_w, head_h) = head.map_or((0.0f32, 0.0f32, 0i32, 0i32), |c| {
+            let (w, h) = c.size();
+            (c.x, c.y, w as i32, h as i32)
+        });
         // `Main.cs:23134-23135`/`:23224-23225` — the C# delta is the head's
         // POSITION plus ONE integer half; `bone_arm_leg` adds that half, so
         // pass the top-left here (do not pre-add it).
         if n.kind == crate::npc::NpcKind::SkeletronHand {
             skeletron_hand_bone_dust(
-                limb_x, limb_y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
+                limb_x, limb_y, hw, n.ai[0], head_x, head_y, head_w, head_h,
                 allow_misc_dust, rng, dust, ctx, world,
             );
         } else {
             prime_limb_bone_dust(
-                limb_x, limb_y, hw, n.ai[0], head.x, head.y, hx as i32, hy as i32,
+                limb_x, limb_y, hw, n.ai[0], head_x, head_y, head_w, head_h,
                 allow_misc_dust, rng, dust, ctx, world,
             );
         }
@@ -398,38 +405,33 @@ mod tests {
         // Hand at (600,500), 52 wide, side +1; head at (800,400), 60×60.
         let (hx, hy, hw, side) = (600.0f32, 500.0f32, 52.0f32, 1.0f32);
         let (tx, ty, tw, th) = (800.0f32, 400.0f32, 60i32, 60i32);
-        // Re-derive the C# chain by hand (f64 sqrt, integer head halves).
-        let mut v = Vec2::new(hx + hw * 0.5 - 5.0 * side, hy + 20.0);
-        let mut tip = Vec2::ZERO;
-        let (mut ddx, mut ddy) = (0.0f32, 0.0f32);
-        for j in 0..2 {
-            let mut dx = tx + (tw / 2) as f32 - v.x;
-            let mut dy = ty + (th / 2) as f32 - v.y;
-            let reach = if j == 0 { dx -= 200.0 * side; dy += 130.0; 92.0f32 } else { dx -= 50.0 * side; dy += 80.0; 60.0f32 };
-            let norm = reach / ((dx * dx + dy * dy) as f64).sqrt() as f32;
-            v.x += dx * norm;
-            v.y += dy * norm;
-            if j == 0 {
-                v.x += dx * norm / 2.0;
-                v.y += dy * norm / 2.0;
-            } else {
-                v.x += dx * norm - 16.0;
-                v.y += dy * norm - 6.0;
-                tip = v;
-                ddx = dx;
-                ddy = dy;
-            }
-        }
+        // Hard-coded C#-derived chain for this fixture (Main.cs:23131-23176,
+        // f32 ops with a f64 Math.Sqrt/Atan2): leg-0 anchor
+        // (641.19513, 609.75610), leg-1 anchor (691.17932, 609.81171);
+        // leg-1 pre-normalisation deltas (128.70734, -144.63416) → speeds
+        // × 0.02 = (2.5741467, -2.892683); post-hop tip after the (16,6)
+        // nudge (715.06604, 558.98926). Pinned, NOT re-derived from
+        // `bone_arm_leg`, so a shared formula error cannot slip through.
+        let tip = Vec2::new(715.06604, 558.98926);
+        let (ddx, ddy) = (128.70734f32, -144.63416f32);
+        assert_eq!((ddx * 0.02f32, ddy * 0.02f32), (2.5741467f32, -2.892683f32));
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(23);
         skeletron_hand_bone_dust(hx, hy, hw, side, tx, ty, tw, th, true, &mut rng, &mut pool, &c, &w);
         let act = active(&pool);
         assert_eq!(act.len(), 1, "only the j==1 leg spawns");
+        let d = pool.slot(act[0]);
+        // The C# spawn tuple: 30×10 box at `tip`, speeds (ddx, ddy) × 0.02;
+        // `Dust.NewDust` jitters the position by +4..+29 / +4..+9
+        // (`Dust.cs:177-178`) and the velocity by ±2.
+        assert!(d.position.x >= tip.x + 4.0 && d.position.x <= tip.x + 29.0);
+        assert!(d.position.y >= tip.y + 4.0 && d.position.y <= tip.y + 9.0);
+        assert!((d.velocity.x - 2.5741467).abs() <= 2.0);
+        assert!((d.velocity.y + 2.892683).abs() <= 2.0);
         // Mirror the single spawn's internals at the pinned position.
         let mut mp = DustPool::new();
         let mut mr = UnifiedRandom::new(23);
         let mi = mp.new_dust(&mut mr, &c, &w, tip, 30, 10, 5, ddx * 0.02, ddy * 0.02, 0, Color::default(), 2.0);
-        let d = pool.slot(act[0]);
         let m = mp.slot(mi);
         // Type 5 is DangerousDust: the pool's ChildSafety arm may re-type
         // to 16 — both pools ride the same stream, so the records agree.
@@ -466,21 +468,18 @@ mod tests {
         assert!(d.no_gravity);
         // The tweak arm's scale fold: rolled scale × 2.5 × 0.7.
         assert!(d.scale > 0.0 && d.scale <= 1.21 * 2.5 * 0.7 + 1e-4);
-        // Mirror: re-derive the tip, then the internals + the type-6 arm.
-        let mut v = Vec2::new(hx + hw * 0.5 - 5.0 * side, hy + 20.0);
-        let mut tip = Vec2::ZERO;
-        let (mut ddx, mut ddy) = (0.0f32, 0.0f32);
-        for j in 0..2 {
-            let mut dx = tx + (tw / 2) as f32 - v.x;
-            let mut dy = ty + (th / 2) as f32 - v.y;
-            let reach = if j == 0 { dx -= 200.0 * side; dy += 130.0; 92.0f32 } else { dx -= 50.0 * side; dy += 80.0; 60.0f32 };
-            let norm = reach / ((dx * dx + dy * dy) as f64).sqrt() as f32;
-            v.x += dx * norm;
-            v.y += dy * norm;
-            if j == 0 { v.x += dx * norm / 2.0; v.y += dy * norm / 2.0; } else {
-                v.x += dx * norm - 16.0; v.y += dy * norm - 6.0; tip = v; ddx = dx; ddy = dy;
-            }
-        }
+        // Hard-coded C#-derived chain for this fixture (Main.cs:23221-23261):
+        // leg-0 anchor (813.91522, 509.86310), leg-1 anchor
+        // (798.75830, 509.92502); leg-1 pre-normalisation deltas
+        // (-170.37280, -59.794617) → speeds × 0.02 = (-3.4074559,
+        // -1.1958923); post-hop tip after the (16,6) nudge
+        // (726.14380, 484.05542). Pinned, not re-derived.
+        let tip = Vec2::new(726.14380, 484.05542);
+        let (ddx, ddy) = (-170.37280f32, -59.794617f32);
+        assert_eq!((ddx * 0.02f32, ddy * 0.02f32), (-3.4074559f32, -1.1958923f32));
+        assert!(d.position.x >= tip.x + 4.0 && d.position.x <= tip.x + 29.0);
+        assert!(d.position.y >= tip.y + 4.0 && d.position.y <= tip.y + 9.0);
+        // Mirror the internals + the type-6 arm at the pinned tuple.
         let mut mp = DustPool::new();
         let mut mr = UnifiedRandom::new(29);
         let mi = mp.new_dust(&mut mr, &c, &w, tip, 30, 10, 6, ddx * 0.02, ddy * 0.02, 0, Color::default(), 2.5);
@@ -573,29 +572,28 @@ mod tests {
         let (hx, hy, hw, side) = (600.0f32, 500.0f32, 52.0f32, 1.0f32);
         let (tx, ty, tw, th) = (800.0f32, 400.0f32, 60i32, 60i32);
         let sprites = bone_arm_sprites(hx, hy, hw, side, tx, ty, tw, th);
-        // Hand-re-derive the C# chain (f64 sqrt, integer head halves).
-        let mut v = Vec2::new(hx + hw * 0.5 - 5.0 * side, hy + 20.0);
-        let mut want = [(Vec2::ZERO, 0.0f32); 2];
-        let mut hop1 = Vec2::ZERO;
+        // Hard-coded C#-derived walk for the 600,500/800,400 fixture
+        // (Main.cs:23131-23168, f32 ops with a f64 Math.Sqrt/Atan2):
+        // leg-0 anchor (641.19513, 609.75610), rot -0.22051811;
+        // leg-1 anchor (691.17932, 609.81171), rot -2.41359949. Pinned,
+        // not re-derived from `bone_arm_leg`.
+        let want = [
+            (Vec2::new(641.19513, 609.75610), -0.22051811f32),
+            (Vec2::new(691.17932, 609.81171), -2.4135995f32),
+        ];
         for j in 0..2 {
-            let mut dx = tx + (tw / 2) as f32 - v.x;
-            let mut dy = ty + (th / 2) as f32 - v.y;
-            let reach = if j == 0 { dx -= 200.0 * side; dy += 130.0; 92.0f32 } else { dx -= 50.0 * side; dy += 80.0; 60.0f32 };
-            let norm = reach / ((dx * dx + dy * dy) as f64).sqrt() as f32;
-            v.x += dx * norm;
-            v.y += dy * norm;
-            // `(float)Math.Atan2(...)` — f64 atan2 narrowed (`Main.cs:23155`).
-            want[j] = (v, (dy as f64).atan2(dx as f64) as f32 - 1.57);
-            if j == 0 {
-                v.x += dx * norm / 2.0;
-                v.y += dy * norm / 2.0;
-            } else {
-                hop1 = Vec2::new(dx * norm, dy * norm);
-            }
-        }
-        for j in 0..2 {
-            assert_eq!(sprites[j].0, want[j].0, "leg {j} anchor");
-            assert_eq!(sprites[j].1, want[j].1, "leg {j} rotation");
+            assert!(
+                (sprites[j].0 - want[j].0).length() < 1e-3,
+                "leg {j} anchor {:?} vs C# {:?}",
+                sprites[j].0,
+                want[j].0
+            );
+            assert!(
+                (sprites[j].1 - want[j].1).abs() < 1e-5,
+                "leg {j} rotation {} vs C# {}",
+                sprites[j].1,
+                want[j].1
+            );
         }
         // The second sprite anchor + the (16,6) nudge IS the dust tip
         // position the site-12 witness pins (the shared walk).
@@ -606,15 +604,16 @@ mod tests {
         skeletron_hand_bone_dust(hx, hy, hw, side, tx, ty, tw, th, true, &mut rng, &mut pool, &c, &w);
         let act = active(&pool);
         assert_eq!(act.len(), 1);
-        // The C# advances the j==1 anchor by the leg hop for the sprite,
-        // then advances by the SAME hop again before the -16/-6 puff
-        // (`Main.cs:23131-23176`), so the tip carries a second hop.
-        let tip_base = sprites[1].0 + hop1 - Vec2::new(16.0, 6.0);
+        // The C# advances the j==1 anchor by the leg hop for the sprite
+        // (691.17932, 609.81171 + hop (39.88669, -44.82244)), then advances
+        // by the SAME hop again before the -16/-6 puff
+        // (`Main.cs:23131-23176`) — hard-coded tip (715.06604, 558.98926).
+        let tip_base = Vec2::new(715.06604, 558.98926);
         // The pool's NewDust jitters the position by Next(30-4)+4 /
         // Next(10-4)+4 (`Dust.cs:177-178`) — the tip is within the box.
         let p = pool.slot(act[0]).position;
-        assert!(p.x >= tip_base.x && p.x <= tip_base.x + 30.0, "tip x in the 30-box");
-        assert!(p.y >= tip_base.y && p.y <= tip_base.y + 10.0, "tip y in the 10-box");
+        assert!(p.x >= tip_base.x + 4.0 && p.x <= tip_base.x + 29.0, "tip x in the 30-box");
+        assert!(p.y >= tip_base.y + 4.0 && p.y <= tip_base.y + 9.0, "tip y in the 10-box");
     }
 
     /// c6366/c6367/c6368 — the DrawNPCs cull (`Main.cs:22747,22752,22866`):

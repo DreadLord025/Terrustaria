@@ -129,7 +129,7 @@ pub(crate) struct Streams<'a> {
     /// (`generate_with_progress`). The hook is the `WorldGenerator` pass-loop
     /// seam: `run` calls `begin_step`/`end_step` around each step exactly
     /// where `WorldGenerator.RunPass` calls `progress.Start(weight)` /
-    /// `progress.End()` (`WorldGenerator.cs:500`/`:507`). No RNG draw rides
+    /// `progress.End()` (`WorldGenerator.cs:500`/`:509`). No RNG draw rides
     /// the hook — the stream contract is untouched.
     pub(crate) progress: Option<&'a mut dyn GenProgressHook>,
 }
@@ -179,6 +179,11 @@ pub trait GenProgressHook {
     fn begin_step(&mut self, name: &str, weight: f64);
     /// `RunPass`'s `this._progress.End()` (`WorldGenerator.cs:509`).
     fn end_step(&mut self);
+    /// A pass-body `progress.Set(f)` (`GenerationProgress.cs:71-74`) with no
+    /// accompanying message write, e.g. the Water Chests scatter loop
+    /// (`WorldGen.cs:17391-17392`: `progress.Set(j / (9.0 * num5))`).
+    /// `fraction` is pass-relative. Default no-op so test hooks keep compiling.
+    fn set_progress(&mut self, _fraction: f64) {}
     /// `GenerateWorld`'s loop-top `if (this._controller.QueuedAbort)`
     /// (`WorldGenerator.cs:435-439`) — true stops the pipeline before the
     /// next step applies.
@@ -275,12 +280,14 @@ pub(crate) struct GenVars {
     spans: Option<BiomeSpans>,
     shrine_spots: Vec<(i32, i32)>,
     /// `GenVars.CurrentDungeonGenVars.dungeonSide == DungeonSide.Left` — the
-    /// Reset coin (`WorldGen.cs:11344` `genRand.Next(2) == 0`)
+    /// Reset coin (`WorldGen.cs:11371` `genRand.Next(2) == 0`)
     /// ([`reset_genvars`] draws it). The port still lays the dungeon out on
     /// the right (the M5-BIOME Decision #10 module sweep is separate work),
     /// but the Reset-derived origin/beach/band formulas now honour it, so a
     /// left-drawn seed mirrors them exactly as the C# does. Stored for the
-    /// later consumers; `false` (Right) until `reset_genvars` writes it.
+    /// later consumers; C# `dungeonSide` zero-inits to 0 = `DungeonSide.None`,
+    /// so `false` is only the unset placeholder until `reset_genvars` writes
+    /// the drawn side.
     #[allow(dead_code)] // written by the Reset stand-in; read by M5-BIOME #10 later
     pub(crate) dungeon_side_left: bool,
     /// The jungle origin column — `GenVars.jungleOriginX`
@@ -318,8 +325,8 @@ pub(crate) struct GenVars {
     /// draw): `Next(300, 340)` per side, the tenth-anniversary fixed 340
     /// skipped (no seed framework), the dungeon-side extra widths applied.
     /// pipeline-5936 honours the Reset coin: a Right dungeon adds
-    /// `beachSandDungeonExtraWidth` (40, `:11194`) to the left and removes
-    /// `beachSandJungleExtraWidth` (20, `:11195`) from the right
+    /// `beachSandDungeonExtraWidth` (40, `:11220`) to the left and removes
+    /// `beachSandJungleExtraWidth` (20, `:11221`) from the right
     /// (`:11452-11471`), a Left dungeon the mirror. Ocean Sand (P2) and
     /// Beaches (P2) consume them without redrawing.
     #[allow(dead_code)] // written here; consumed from Phase 2 on
@@ -6095,9 +6102,20 @@ fn step_temple(
     // loses this pass's draws — the later `srng` consumers shift along it
     // (the accepted world change, recorded for ANALYSIS).
     let dungeon_x = gv.spans().dungeon_x;
+    // `:16005`: the `!found` fallback mirrors `generatingDungeonPositionX`
+    // (the Dungeon pass's final generating column, `gv.generating_dungeon_x`),
+    // not the Reset `dungeonLocation` (`dungeon_x`, which still selects the
+    // dungeon side).
+    let generating_dungeon_x = gv.generating_dungeon_x;
     let rock_layer = gv.layers().rock_layer;
     let mut trng = streams.pass_rng();
-    gv.temple = temple::pass_lihzahrd_temple(world, dungeon_x, rock_layer, &mut trng);
+    gv.temple = temple::pass_lihzahrd_temple_with_dungeon_position(
+        world,
+        dungeon_x,
+        generating_dungeon_x,
+        rock_layer,
+        &mut trng,
+    );
 }
 
 fn step_cave_houses(
@@ -9024,6 +9042,7 @@ fn step_water_chests(
             .contains(crate::seeds::MicroSeedFlags::EXTRA_LIQUID),
         &mut streams.pass_rng(),
         streams.chest_stock.as_deref_mut(),
+        streams.progress.as_deref_mut(),
     );
 }
 
@@ -10393,7 +10412,7 @@ fn total_weight(opts: &GenOptions) -> f64 {
 }
 
 /// One step's apply with the `RunPass` bookends (`WorldGenerator.cs:500`/
-/// `:507`): the disabled-pass skip (`:488-495`), the trace, `begin_step`
+/// `:509`): the disabled-pass skip (`:488-495`), the trace, `begin_step`
 /// (`Start(pass.Weight)`), the adapter, `end_step` (`End()`). Returns false
 /// when the step was skipped. The hook draws no RNG — the step's stream
 /// schedule is byte-identical with or without it. Shared by [`run`] and
@@ -12582,6 +12601,9 @@ mod tests {
             jungle_end: 512,
             dungeon_x: 300,
         });
+        // The Dungeon pass runs before the temple and publishes the fallback
+        // column (`:16005` mirrors `generatingDungeonPositionX`).
+        gv.generating_dungeon_x = 300;
         gv.layers = Some(Layers {
             avg_surface: 100.0,
             world_surface: 100.0,

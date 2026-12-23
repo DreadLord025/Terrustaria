@@ -5410,7 +5410,8 @@ mod w4_d80_engine_loop_tests {
         assert!(slots[0].fuse_alive.is_none(), "no atomic armed");
     }
 
-    /// The drone's Kill stop (`:72017`): `GetActiveSound(localAI[2])?.Stop()`
+    /// The drone's Kill stop (`:72017`):
+    /// `SoundEngine.GetActiveSound(SlotId.FromFloat(localAI[2]))?.Stop()`
     /// — the explicit stop + the atomic flip. The C# does NOT zero
     /// `localAI[2]` here (contrast the bomb fuse's `:71828`).
     #[test]
@@ -5490,8 +5491,8 @@ mod a06_tracked_producer_tests {
     }
 
     /// a06-398 - `AI_016_Bombs`' fuse ensure (`Projectile.cs:47757-47763`):
-    /// `GetActiveSound(localAI[2]) == null && timeLeft > 1 &&
-    /// IsABombWithFuse[type]`; the stop is the aiStyle-16 Kill tail
+    /// `SoundEngine.GetActiveSound(SlotId.FromFloat(localAI[2])) == null &&
+    /// timeLeft > 1 && IsABombWithFuse[type]`; the stop is the aiStyle-16 Kill tail
     /// (`:71824-71828`: `GetActiveSound(...)?.Stop(); localAI[2] = 0f`).
     #[test]
     fn a06_bomb_fuse_ensure_plays_and_the_kill_tail_stops_it() {
@@ -5672,7 +5673,8 @@ mod a06_tracked_producer_tests {
     }
 
     /// a06-398 - the Jim's Drone (`1020`) Kill tail's explicit tracked stop
-    /// (`Projectile.cs:72011-72018`: `GetActiveSound(localAI[2])?.Stop()`):
+    /// (`Projectile.cs:72011-72018`:
+    /// `SoundEngine.GetActiveSound(SlotId.FromFloat(localAI[2]))?.Stop()`):
     /// the handle in `localAI[2]` is KEPT (contrast the bomb fuse's zero
     /// write) while the tracker atomic flips false and is released.
     #[test]
@@ -5716,8 +5718,9 @@ mod a06_tracked_producer_tests {
 }
 
 /// AUDIT 3 c2890 (a06-437 / a06-446) — the projectile pass-tail NPC spawn
-/// drains vs `NPC.NewNPC`: the 579's VortexAlien payload must resolve to the
-/// vanilla 427 (not PrimeCannon from the protocol 128), and the For-the-Worthy
+/// drains vs `NPC.NewNPC`: the 579's hornet payload (internal `NpcKind::VortexAlien`
+/// = C# `NPCID.VortexHornet` 427, "Alien Hornet", `NPCID.cs:11923` / `NPC.cs:15264-15276`)
+/// must resolve to the vanilla 427 (not PrimeCannon from the protocol 128), and the For-the-Worthy
 /// `Next(3)` gate (`NPC.cs:81731-81741`) must draw once per spawned NPC and
 /// remap 46 -> 614 / 62 -> 66.
 #[cfg(test)]
@@ -5740,7 +5743,7 @@ mod a06_new_npc_ftw_drain_tests {
     }
 
     #[test]
-    fn a06_437_the_579_payload_resolves_to_vortex_alien_not_prime_cannon() {
+    fn a06_437_the_579_payload_resolves_to_vortex_hornet_not_prime_cannon() {
         // `Projectile.cs:34419`: `NPC.NewNPC(..., (int)Center.X, (int)Center.Y, 427)`.
         // The 579 producer pushes `NpcKind::VortexAlien.to_u16()` = 128
         // (the `wants_mark_spawn` push in `projectile.rs`); 128 is PrimeCannon
@@ -5755,12 +5758,12 @@ mod a06_new_npc_ftw_drain_tests {
             .npcs
             .iter()
             .find(|n| n.kind == NpcKind::VortexAlien)
-            .expect("the 579 mark spawns a VortexAlien (vanilla 427)");
+            .expect("the 579 mark spawns the VortexHornet (internal NpcKind::VortexAlien, vanilla 427)");
         assert!(
             app.npcs.iter().all(|n| n.kind != NpcKind::PrimeCannon),
             "128 must not resolve to PrimeCannon"
         );
-        // Bottom = (X, Y) (`NPC.cs:81749`) minus the 40x28 VortexAlien box.
+        // Bottom = (X, Y) (`NPC.cs:81749`) minus the 40x28 VortexHornet box (`NPC.cs:15264-15276`).
         assert_eq!((alien.x, alien.y), (40.0, 52.0));
     }
 

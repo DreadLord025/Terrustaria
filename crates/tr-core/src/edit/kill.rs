@@ -12201,7 +12201,7 @@ mod tests {
             (probe.next_max(3) * 18) as i16
         };
         let mut stream = rng();
-        let kill = kill_tile(&mut w, 11, 20, false, &mut stream).expect("the stone dies");
+        let _ = kill_tile(&mut w, 11, 20, false, &mut stream).expect("the stone dies");
         let top = *w.tile(10, 19).unwrap();
         assert!(top.active(), "the top cell survives");
         assert_eq!(top.frame_x, 18, "frameX = 18 (`:87454/87459/87464`)");

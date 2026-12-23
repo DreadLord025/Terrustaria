@@ -723,9 +723,13 @@ pub struct IngameOptions {
     /// `IngameOptions.rightLock` (`:38`) — the sticky bar grab.
     pub right_lock: i32,
     /// `rightLock` as it stood at the END of the previous frame's draw — the
-    /// value `:419-425` reads when it writes a held bar. `click` runs between
-    /// frames and latches `right_lock` early, so it must not feed the same
-    /// frame's write; the press frame writes nothing, like the C#.
+    /// value `:430-437` reads when it writes a held bar. In C# `rightLock` is
+    /// latched from `rightHover` every frame while the button is up
+    /// (`:1436-1439`) and cleared only while it is up (`:403-406`), so a
+    /// pointer hovering the track already holds the row index before the
+    /// press and the press frame writes at once. `right_lock_prev` is needed
+    /// only because [`tick_hover`] overwrites `right_lock` later in the same
+    /// update; it carries the latched hover value into [`update`]'s write.
     right_lock_prev: i32,
     /// `IngameOptions.notBar` (`:42`) — a bar row's label (or the wide band)
     /// is hovered while no grab is held, so the bar must not follow the mouse.
@@ -758,12 +762,13 @@ pub struct IngameOptions {
     /// `new float[20]`) — 20 slots, so the General page's 18th row (the trailing
     /// spacer) has its own.
     pub right_scale: [f32; 20],
-    /// `Main.exitScale` (`Main.cs:45541`): the Settings button's animated scale,
+    /// `Main.exitScale` (`Main.cs:2125`): the Settings button's animated scale,
     /// `0.8` at rest and `0.96` hovered.
     pub button_scale: f32,
-    /// `Main.mouseExit` (`:45540`): whether the button was hovered last frame.
+    /// `Main.mouseExit` (`Main.cs:2123`): whether the button was hovered last frame.
     pub button_mouse_over: bool,
-    /// `Main._settingsButtonIsPushedToSide` (`:45520`), refreshed every frame by
+    /// `Main._settingsButtonIsPushedToSide` (`Main.cs:2595`, set at `:46745`),
+    /// refreshed every frame by
     /// [`refresh_button`] and read by the inventory's accessory column count.
     pub button_pushed_to_side: bool,
     /// The button geometry [`refresh_button`] measured this frame — the draw and
@@ -1900,7 +1905,7 @@ pub fn left_row_rect(screen: Vec2, lookups: &Lookups, i: usize, scale: f32) -> [
     [x as f32 - (wi / 2) as f32, (y + offset_y) as f32 - (hi / 2) as f32, wi as f32, hi as f32]
 }
 
-/// `vector6` (`:359-360`): the right column's label anchor.
+/// `vector6` (`:371`): the right column's label anchor.
 pub fn right_anchor(screen: Vec2, category: u8) -> [f32; 2] {
     let o = panel_origin(screen);
     let x = if long_label_culture() {
@@ -2774,7 +2779,7 @@ pub fn row_label_live(
     }
 }
 
-/// `:163-170`'s two independent hover-change tests: `(left, right)`.
+/// `:173-180`'s two independent hover-change tests: `(left, right)`.
 fn hover_ticks(state: &IngameOptions) -> (bool, bool) {
     (
         state.old_left_hover != state.left_hover && state.left_hover != -1,
@@ -2785,7 +2790,7 @@ fn hover_ticks(state: &IngameOptions) -> (bool, bool) {
 /// The per-frame hover/animation pass — the state half of `IngameOptions.Draw`
 /// (`:150-210` left, `:371-395` right), split out so `frame()` can run it
 /// before the HUD borrows the state. Returns the sound cue the frame should
-/// play (`SoundEngine.PlaySound(12)`, `:163-170`).
+/// play (`SoundEngine.PlaySound(12)`, `:173-180`).
 ///
 /// The C# reads the *previous* frame's hover for the scale steps and the tick
 /// cues, then recomputes the hover from the measured label boxes; the port
@@ -2807,7 +2812,7 @@ pub fn tick_hover(
     // (`:424`/`:943`) and Sound/Ambient drag (`:468`/`:501`) arms re-arm it
     // below for the next frame's press tick (`:181-184`).
     state.no_sound = false;
-    // `:163-170`: the tick cues fire off the previous frame's hover change,
+    // `:173-180`: the tick cues fire off the previous frame's hover change,
     // and the left/right tests are independent — both can fire in one frame.
     // The single return value carries one `Tick`; `update` re-reads the same
     // pair to sound the second (`B5`).
@@ -2827,8 +2832,8 @@ pub fn tick_hover(
         *s += if target { lspeed } else { -lspeed };
         *s = s.clamp(lmin, lmax);
     }
-    // `leftHover = -1` then the per-row hit test (`:211-306`); the first row
-    // under the mouse wins (`_canConsumeHover`, `:1471-1479`).
+    // `leftHover = -1` then the per-row hit test (`:222-318`); the first row
+    // under the mouse wins (`_canConsumeHover`, `:1484-1508`).
     state.left_hover = (0..LEFT_SLOTS)
         .find(|i| {
             contains(
@@ -2848,22 +2853,25 @@ pub fn tick_hover(
         *s += if target { rspeed } else { -rspeed };
         *s = s.clamp(rmin, rmax);
     }
-    // `if (!Main.mouseLeft) rightLock = -1;` (`:392-395`).
+    // `if (!Main.mouseLeft) rightLock = -1;` (`:403-406`).
     if !mouse_down {
         state.right_lock = -1;
     }
-    // `if (rightLock == -1) notBar = false;` (`:396-399`).
+    // `if (rightLock == -1) notBar = false;` (`:407-410`).
     if state.right_lock == -1 {
         state.not_bar = false;
     }
-    // `rightHover = -1` then the per-row hit test (`:391`, `:400-1408`): the
-    // label box (first wins — `_canConsumeHover`, `:1493-1500`), then — for a
-    // bar row — the bar's own hit rect (`inBar`, `:1567-1572`) and the wide
-    // `mouseX > 2/3 panel + 20 && mouseX < valuePosition.X + 3.75` band
-    // (`:427-434`), both of which overwrite `rightHover` unconditionally.
+    // `rightHover = -1` then the per-row hit test (`:402`, `:411-1435`): the
+    // label box (first wins — `_canConsumeHover`, `:1520-1528`), then — for a
+    // bar row — the bar's own hit rect (`inBar`, `:1573-1598`) and the wide
+    // `mouseX > 2/3 panel + 20 && mouseX < barLeft + 3.75` band
+    // (`:427-445`), both of which overwrite `rightHover` unconditionally.
     let page = page(category);
     let mut hover = -1i32;
-    let mut consumed = false;
+    // C# shares one `_canConsumeHover` across both columns (`:115`):
+    // `DrawLeftSide` (`:1484-1508`) runs first and consumes it when the mouse
+    // is over a left row, so the right rows cannot latch.
+    let mut consumed = state.left_hover != -1;
     let band_left = panel_origin(screen)[0] + PANEL_W * 2.0 / 3.0 + PAD;
     // The same live readouts [`draw_options`] prints, so the measured hover box
     // follows the drawn percentage (`:525`, `:567`).
@@ -2872,7 +2880,7 @@ pub fn tick_hover(
         let scale = state.right_scale[i];
         // `DrawRightSide` latches `_canConsumeHover = false` for **every** row
         // whose measured box holds the mouse, header captions included
-        // (`:1483-1502`); their callers ignore the return so `rightHover` stays
+        // (`:1517-1528`); their callers ignore the return so `rightHover` stays
         // unset, but later rows' label boxes can no longer latch (`B6`).
         if !consumed
             && contains(
@@ -2892,7 +2900,7 @@ pub fn tick_hover(
             if !matches!(row.act, RowAct::Header) && !row_inert(row) {
                 hover = i as i32;
                 // A bar row's label hover arms `notBar` while no grab is held
-                // (`:409-412`): the label must not drag the bar.
+                // (`:420-423`): the label must not drag the bar.
                 if matches!(row.act, RowAct::Bar(_) | RowAct::ColorBar(_)) && state.right_lock == -1
                 {
                     state.not_bar = true;
@@ -2907,7 +2915,7 @@ pub fn tick_hover(
         let (_rect, hit) = sliders::value_bar_rects_at(right_x, cy, BAR_SCALE);
         let in_bar = contains(mouse, hit);
         let locked = state.right_lock == i as i32;
-        // `(inBar || rightLock == num12) && !notBar` (`:419-426`).
+        // `(inBar || rightLock == num12) && !notBar` (`:430-437`).
         if (in_bar || locked) && !state.not_bar {
             hover = i as i32;
             // `:468`/`:501`: dragging Sound/Ambient (`mouseLeft && rightLock
@@ -2916,7 +2924,7 @@ pub fn tick_hover(
                 state.no_sound = true;
             }
         }
-        // The wide band (`:427`): from the 2/3 mark to the bar's left edge
+        // The wide band (`:438`): from the 2/3 mark to the bar's left edge
         // (`valuePosition.X` after `-= vector.X`), ±10 px around the centre.
         if mouse.x > band_left
             && mouse.x < right_x - (sliders::BAR_W * BAR_SCALE) as i32 as f32 + 3.75
@@ -2930,7 +2938,7 @@ pub fn tick_hover(
         }
     }
     state.right_hover = hover;
-    // `:1409-1412`: the lock follows the hover while no grab is held.
+    // `:1436-1439`: the lock follows the hover while no grab is held.
     if state.right_hover != -1 && state.right_lock == -1 {
         state.right_lock = state.right_hover;
     }
@@ -3012,12 +3020,14 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     let screen = Vec2::new(sw, sh);
     let mouse = app.hud_pointer();
     let category = app.ingame_options.category;
-    // `(inBar || rightLock == i) && !notBar` gates the write (`:419-425`);
+    // `(inBar || rightLock == i) && !notBar` gates the write (`:430-437`);
     // with the lock held the `inBar` half is redundant, so the port's
-    // condition is `mouseLeft && rightLock == i && !notBar`. `rightLock` is
-    // read BEFORE [`tick_hover`] latches this frame's hover (`:1409-1412`), so
-    // the press frame writes nothing — vanilla's first write is the second
-    // frame of the hold (`:403-406` resets the lock while the button is up).
+    // condition is `mouseLeft && rightLock == i && !notBar`. `rightLock` was
+    // latched from the hover frame's `rightHover` while the button was up
+    // (`:1436-1439`, carried in `right_lock_prev` because [`tick_hover`]
+    // overwrites `right_lock` later this frame), so a pointer already over
+    // the track writes on the press frame, exactly like vanilla; a cold press
+    // with no prior hover has no lock and writes nothing.
     if mouse_down && !app.ingame_options.not_bar {
         let locked = app.ingame_options.right_lock_prev;
         if locked >= 0 && (locked as usize) < page(category).len() {
@@ -3066,7 +3076,7 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     if category == 3 {
         enforce_cursor_luminance_floor(&mut app.settings);
     }
-    // `:163-170` sounds the left and right hover ticks independently;
+    // `:173-180` sounds the left and right hover ticks independently;
     // `tick_hover` returns at most one, so re-read the pair and play the
     // second here when both changed in the same frame (`B5`).
     let (left_tick, right_tick) = hover_ticks(&app.ingame_options);
@@ -3081,7 +3091,7 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
     if left_tick && right_tick {
         app.audio.play_menu("Menu_Tick");
     }
-    // The end-of-draw latch `:1409-1412`: the value next frame's write reads.
+    // The end-of-draw latch `:1436-1439`: the value next frame's write reads.
     app.ingame_options.right_lock_prev = app.ingame_options.right_lock;
     // `:594-598`: `if (!flag7 && Main.temporaryGUIScaleSliderUpdate &&
     // Main.temporaryGUIScaleSlider != -1f) Main.UIScale = ...` — `flag7` is the
@@ -3111,10 +3121,12 @@ pub fn update(app: &mut crate::app::App, mouse_down: bool) -> Option<&'static st
 }
 
 /// The click pass (`:128`'s `flag4`): a left row selects a category or runs an
+/// The click pass (`:128`'s `flag4`): a left row selects a category or runs an
 /// action, a right bar grabs, a toggle flips and a cycle advances. Returns
-/// `true` when the click was consumed. The bar grab only latches `rightLock`
-/// on the press frame (`:419-425` reads the previous frame's lock); [`update`]
-/// performs the first write on the following frame.
+/// `true` when the click was consumed. A right-row `rightLock` is already
+/// latched from the hover frame's `rightHover` (`:1436-1439`) when the track
+/// was hovered, so [`update`] writes the grabbed bar on the press frame; a
+/// cold press on the track only latches the grab for the next frame.
 pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
     if !app.ingame_options.open {
         return false;
@@ -3223,6 +3235,18 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     // container (`UIManageControls.cs:694-705`).
                     LeftAction::Keybinds => {
                         app.audio.play_menu("Menu_Close");
+                        // C# `Close()` (`:99-110`) runs `Main.SaveSettings()`
+                        // (`Main.cs:4475` → the `config.json` write plus
+                        // `PlayerInput.Save` of the input profiles) before
+                        // `OpenKeybinds()`. The window itself stays `open` to
+                        // host the panel (documented deviation), so replay
+                        // Close()'s persistence half here.
+                        let _ = app.settings.save();
+                        if let Some(path) = crate::input_profiles::path() {
+                            if let Err(e) = app.ingame_options.controls.registry.save_to(&path) {
+                                log::warn!("input profiles save failed: {e}");
+                            }
+                        }
                         app.ingame_options.controls.on_activate(false);
                         app.ingame_options.controls.scroll = 0.0;
                         // `UIManageControls` draws the C# statics
@@ -3273,7 +3297,7 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     color_bar_right_x(screen)
                 };
                 let cy = bar_center_y(screen, category, i);
-                // `IngameOptions.cs:1483-1502` (label) and `:427-434` (the
+                // `IngameOptions.cs:1510-1530` (label) and `:430-445` (the
                 // wide band from the 2/3 mark to the track, ±10 px): both set
                 // `rightHover`, so a press plays 12 and latches `rightLock`.
                 // `notBar` (`:420-423` / `:438-445`) keeps the label/band from
@@ -3315,10 +3339,11 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     // press on the TRACK only latches the grab here.
                     app.ingame_options.right_lock = i as i32;
                     app.ingame_options.not_bar = false;
-                    // `:419-425` runs inside Draw against the PREVIOUS frame's
-                    // `rightLock` (`:403-406` clears it while the button is up),
-                    // so the press frame only LATCHES the grab; [`update`] makes
-                    // the first write on the frame after, matching vanilla.
+                    // `:430-437` runs inside Draw against the latched
+                    // `rightLock` (`:403-406` clears it only while the button
+                    // is up; the hover frame latched it at `:1436-1439`): a
+                    // hovered track writes on this press frame, a cold press
+                    // only latches the grab and [`update`] writes on the next.
                     return true;
                 }
             }
@@ -3401,7 +3426,29 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
                     return true;
                 }
             }
-            RowAct::Header => {}
+            RowAct::Header => {
+                // `_canConsumeHover` (`:1520-1528`): a header caption is a
+                // `DrawRightSide` call whose hit clears the shared latch, so
+                // every later row returns false (no hover, no toggle, no
+                // tick). A click inside the header's measured label box is
+                // swallowed here instead of falling through to an overlapping
+                // next row.
+                if contains(
+                    mouse,
+                    right_row_rect_live(
+                        screen,
+                        &app.lookups,
+                        &app.settings,
+                        display,
+                        category,
+                        i,
+                        scale,
+                        RowLive::sample(&app.ingame_options),
+                    ),
+                ) {
+                    return true;
+                }
+            }
         }
     }
     // Anywhere else on the padded panel is swallowed — this is the vanilla's
@@ -3435,13 +3482,13 @@ pub fn click(app: &mut crate::app::App, screen: Vec2, mouse: Vec2) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// The Settings button — `Main.DrawSettingButton` (`Main.cs:45532-45580`)
+// The Settings button — `Main.DrawSettingButton` (`Main.cs:46767-46847`)
 // ---------------------------------------------------------------------------
 //
 // The button is **not** a framed box: it is a bare word in the death font with
-// a 4-way black outline (`:45562-45584`), its scale animating `0.8 -> 0.96`
-// while hovered (`:45547-45555`), positioned by `RefreshSettingsButtonStatus`
-// (`:45492-45527`) — bottom-right, pushed left/up when it would collide with the
+// a 4-way black outline (`:46790-46811`), its scale animating `0.8 -> 0.96`
+// while hovered (`:46773-46783`), positioned by `RefreshSettingsButtonStatus`
+// (`:46717-46748`) — bottom-right, pushed left/up when it would collide with the
 // accessory column. The port used to draw a 30x30 `Inventory_Back` box at a
 // hard-coded `(850, 580)`, which is what made its placement wrong at every
 // resolution but 1600x900.
@@ -3470,7 +3517,7 @@ pub fn advance_button_scale(scale: &mut f32, over: bool) {
     }
 }
 
-/// `Main.RefreshSettingsButtonStatus` (`Main.cs:45492-45527`): the label's centre
+/// `Main.RefreshSettingsButtonStatus` (`Main.cs:46717-46748`): the label's centre
 /// and whether the button had to be pushed beside the accessory column.
 ///
 /// `extra_accessory` is `Player.GetAmountOfExtraAccessorySlotsToShow()` (LIVE
@@ -3486,28 +3533,28 @@ pub fn settings_button_pos(
     extra_accessory: i32,
     push_equipment_up: bool,
 ) -> ([f32; 2], bool) {
-    let mut pos_x = screen.x - 110.0; // `:45496`
-    let mut pos_y = screen.y - 20.0; // `:45497`
+    let mut pos_x = screen.x - 110.0; // `:46721`
+    let mut pos_y = screen.y - 20.0; // `:46722`
     if dead {
-        pos_x += 40.0; // `:45499-45503`
+        pos_x += 40.0; // `:46724-46727`
         return ([pos_x, pos_y], false);
     }
     if push_equipment_up {
-        pos_y -= 30.0; // `:45506`
+        pos_y -= 30.0; // `:46729`
     }
     if options_open {
-        // `:45507`'s `if (!Main.ingameOptionsWindow)`: the column-avoidance
+        // `:46730`'s `if (!Main.ingameOptionsWindow)`: the column-avoidance
         // branch runs only while the window is closed.
         return ([pos_x, pos_y], false);
     }
-    // `:45509-45514`: the accessory column's bottom row, in ints like the C#.
+    // `:46732-46738`: the accessory column's bottom row, in ints like the C#.
     let mut num = 174 + m_h as i32;
     if screen.y < 950.0 && extra_accessory == 2 {
         num -= (47.600_002f32 * (extra_accessory - 1) as f32) as i32;
     }
     let num2 = num + (47.600_002f32 * (8 + extra_accessory) as f32) as i32;
     if pos_y - 28.0 <= num2 as f32 {
-        // `:45516-45521`: the button would sit on the last accessory row, so it
+        // `:46739-46745`: the button would sit on the last accessory row, so it
         // moves left of the column and up onto it.
         pos_x -= 140.0;
         pos_y = (num2 - 47 + 30) as f32;
@@ -3518,7 +3565,7 @@ pub fn settings_button_pos(
 
 /// Everything the button's draw and hit test need. The three sizes are the
 /// *unscaled* `MeasureString` results the C# keeps in `vector3` (the death-font
-/// label) and `vector` (the mouse-font "Settings" matcher, `:45535-45537`).
+/// label) and `vector` (the mouse-font "Settings" matcher, `:46769-46772`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ButtonLayout {
     /// The label's centre (`posX`, `posY`).
@@ -3527,17 +3574,17 @@ pub struct ButtonLayout {
     pub w: f32,
     /// ... and height.
     pub h: f32,
-    /// `vector.X / vector2.X` (`:45543-45546`): the `MouseText` width of
+    /// `vector.X / vector2.X` (`:46772`): the `MouseText` width of
     /// "Settings" over the `MouseText` width of the localized label — the
-    /// multiplier in `(scale - 0.2) * num` (`:45584`).
+    /// multiplier in `(scale - 0.2) * num` (`:46810`).
     pub word_scale: f32,
-    /// `Main._settingsButtonIsPushedToSide` (`:45520`).
+    /// `Main._settingsButtonIsPushedToSide` (`:46745`).
     pub pushed_to_side: bool,
 }
 
 impl ButtonLayout {
     /// `posX > x - w/2 < posX + w/2`, `posY - h/2 < y < posY + h/2 - 10`
-    /// (`:45589`) — note the `- 10` on the bottom edge and the strict compares.
+    /// (`:46821`) — note the `- 10` on the bottom edge and the strict compares.
     pub fn hit(&self, mouse: Vec2) -> bool {
         mouse.x > self.pos[0] - self.w * 0.5
             && mouse.x < self.pos[0] + self.w * 0.5
@@ -3575,19 +3622,19 @@ pub fn button_layout(
     }
 }
 
-/// `vector3`/`vector`/`vector2` (`:45535-45537`) from the loaded fonts. The
+/// `vector3`/`vector`/`vector2` (`:46769-46772`) from the loaded fonts. The
 /// bitmap fallbacks keep the button usable in the PNG-only runs; the estimate is
 /// `Mouse_Text`'s 7 px advance at scale 1 (`text::font_width`'s average).
 ///
 /// Returns `(death_w, death_h, num)` where `num` is the C# `vector.X /
-/// vector2.X` (`:45543-45546`) — **both** measured in `MouseText`, the
+/// vector2.X` (`:46772`) — **both** measured in `MouseText`, the
 /// text-size matcher "Settings" over the localized label. The death-font
-/// width is only the hit rect (`vector3`, `:45595`), never `num`.
+/// width is only the hit rect (`vector3`, `:46821`), never `num`.
 pub fn measure_button(lookups: &Lookups) -> (f32, f32, f32) {
     let label = crate::lang::inter(62);
     let w = text::death_font_width(lookups, &label).unwrap_or(7.0 * label.chars().count() as f32);
     let h = lookups.death_font.as_ref().map_or(17.0, |f| f.line_spacing);
-    // `:45543-45544` — `FontAssets.MouseText.MeasureString("Settings")` and
+    // `:46769-46770` — `FontAssets.MouseText.MeasureString("Settings")` and
     // `…MeasureString(Lang.inter[62])`.
     let matcher = text::ui_font_width(lookups, "Settings", 1.0).unwrap_or(7.0 * 8.0);
     let label_mouse = text::ui_font_width(lookups, &label, 1.0)
@@ -3597,8 +3644,8 @@ pub fn measure_button(lookups: &Lookups) -> (f32, f32, f32) {
 }
 
 /// The per-frame half of `Main.DrawInterface_29_SettingsButton`
-/// (`Main.cs:45512-45527`) and of `DrawSettingButton`'s `ref` state
-/// (`:45547-45555`, `:45589-45613`): recompute the position, step `exitScale`
+/// (`Main.cs:46750-46765`) and of `DrawSettingButton`'s `ref` state
+/// (`:46767-46783`, `:46821-46836`): recompute the position, step `exitScale`
 /// from the *previous* frame's hover and latch this frame's for the next, and
 /// remember the geometry so the draw and the click agree.
 ///
@@ -3629,7 +3676,7 @@ pub fn refresh_button(
     );
     state.button_layout = layout;
     state.button_pushed_to_side = layout.pushed_to_side;
-    // `:45547-45555`: the scale steps from last frame's `mouseExit`, so the
+    // `:46773-46783`: the scale steps from last frame's `mouseExit`, so the
     // value the draw reads is the one this frame's hover just produced.
     advance_button_scale(&mut state.button_scale, state.button_mouse_over);
     // `Main.cs:46821` `&& !LocalPlayer.mouseInterface`; the else arm (`:46839-46842`)
@@ -3638,7 +3685,7 @@ pub fn refresh_button(
     layout
 }
 
-/// `Main.DrawSettingButton`'s text (`:45562-45584`): the death-font label drawn
+/// `Main.DrawSettingButton`'s text (`:46785-46811`): the death-font label drawn
 /// five times — four black passes at `(+-2, +-2)` and the white pass on top —
 /// at `(scale - 0.2) * num`, centred on `pos` (the XNA origin is
 /// `MeasureString(label) / 2` in *texture* units, so the top-left moves by half

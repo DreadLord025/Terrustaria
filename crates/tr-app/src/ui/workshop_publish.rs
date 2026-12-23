@@ -700,21 +700,27 @@ pub(crate) fn size_plate_extra() -> f32 {
 ///
 /// The `Name` and `GetFileName()` keys go through `Comparer<string>.Default`
 /// (culture-sensitive `String.CompareTo` through the LINQ `orderby`);
-/// `Enumerable.ThenBy` uses the same default comparer. The port compares
-/// ordinal `str`/`OsStr` bytes instead — a deliberate deviation:
-/// reproducing .NET NLS collation would need a locale/ICU dependency (not
-/// available here) and an approximation would diverge on punctuation,
-/// digits and accents, so listing order stays deterministic. The sibling
-/// `save_list::sort_worlds` documents the same deviation for the same keys.
+/// `Enumerable.ThenBy` uses the same default comparer. The port has no ICU
+/// dependency, so both keys use the same case-folded approximation as the
+/// world-select list: `save_list::compare_names` (lowercase primary +
+/// lowercase-first tie-break, matching en-US ASCII order; accented/non-ASCII
+/// collation stays unmodelled — recorded in `docs/ANALYSIS.md`). Thus
+/// `"apple" < "Banana"`, unlike ordinal `str::cmp`.
 pub(crate) fn sort_publish_worlds(worlds: &mut [save_list::WorldEntry]) {
     worlds.sort_by(|a, b| {
         b.is_favorite
             .cmp(&a.is_favorite)
-            .then_with(|| a.name.cmp(&b.name))
+            .then_with(|| save_list::compare_names(&a.name, &b.name))
             .then_with(|| {
                 let fa = a.path.as_deref().and_then(std::path::Path::file_name);
                 let fb = b.path.as_deref().and_then(std::path::Path::file_name);
-                fa.cmp(&fb)
+                match (fa, fb) {
+                    (Some(fa), Some(fb)) => save_list::compare_names(
+                        &fa.to_string_lossy(),
+                        &fb.to_string_lossy(),
+                    ),
+                    _ => fa.cmp(&fb),
+                }
             })
     });
 }
@@ -818,8 +824,13 @@ pub(crate) fn draw_publish_worlds(
         // The name (`:115-116`): White (the rows are all valid — the Gray arm
         // is unreachable after PopulateEntries' RemoveAll), cropped at
         // 494 px (`GetWorldName(allowCropping: true)`, `WorldFileData.cs:
-        // 109-121`) — the port's names are short, the crop is a no-op.
-        text::border_string(r, lookups, row.name_pos[0], row.name_pos[1], [1.0; 4], &entry.name);
+        // 119-132`) like the sibling world-select card (K5-15).
+        let cropped = crate::ui::world_select::create_cropped_text(
+            &entry.name,
+            crate::ui::world_select::WORLD_NAME_CROP_WIDTH,
+            |s| text::hud_text_width(r, lookups, s, 1.0),
+        );
+        text::border_string(r, lookups, row.name_pos[0], row.name_pos[1], [1.0; 4], &cropped);
         // The difficulty plate (`:119-125`): GetDifficulty's label+colour.
         kit::draw_info_plate(r, lookups, row.plate1);
         let (diff_text, diff_color) = crate::ui::world_select::difficulty_text_with_ftw(
@@ -1093,16 +1104,19 @@ pub(crate) fn draw_import_worlds(
         if let Some(sheet) = sheet {
             crate::ui::push_whole(r, lookups, sheet, row.icon, [1.0; 4]);
         }
-        // The name (`:157-167`): White, or Gray with
-        // `"(" + StatusID.Search.GetName(LoadStatus) + ") "` when invalid.
-        // The port's `WorldEntry` carries only `valid` (not `LoadStatus`), so
-        // `FromInvalidWorld`'s two statuses (`LaterVersion` for a version past
-        // the ceiling, `UnknownError` for every other read failure,
-        // `WorldFile.cs:199/:586`) collapse here; name the catch-all status
-        // (`StatusID.UnknownError`, `StatusID.cs:27`) rather than inventing
-        // an id. Unreachable live — the import list stays empty without Steam.
-        let (name, gray) =
-            crate::ui::char_select::card_name_text(&entry.name, if entry.valid { 0 } else { 2 });
+        // The name (`:157-167`): `GetWorldName(allowCropping: true)` crops it
+        // at 494 px (`WorldFileData.cs:126-130`) BEFORE the invalid prefix;
+        // White, or Gray with `"(" + StatusID.Search.GetName(LoadStatus) + ") "`
+        // using the entry's real `load_status` (0 Ok, 1 LaterVersion,
+        // 2 UnknownError — `save_list::WorldEntry` records it; the
+        // world-select card passes the same field). Unreachable live — the
+        // import list stays empty without Steam.
+        let cropped = crate::ui::world_select::create_cropped_text(
+            &entry.name,
+            crate::ui::world_select::WORLD_NAME_CROP_WIDTH,
+            |s| text::hud_text_width(r, lookups, s, 1.0),
+        );
+        let (name, gray) = crate::ui::char_select::card_name_text(&cropped, entry.load_status);
         let tint = if gray {
             color::tint([128, 128, 128, 255])
         } else {

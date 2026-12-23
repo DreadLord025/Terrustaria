@@ -428,14 +428,16 @@ mod tests {
 
     #[test]
     fn s1_d_3_the_fist_fades_in_over_26_ticks() {
-        // `SetDefaults` `alpha = 255` (`:12204`) + the `alpha -= 10` fade
-        // (`:19247-19255`): 26 ticks to fully visible.
+        // `SetDefaults` `alpha = 255` (`NPC.cs:12244`) + the `alpha -= 10` fade
+        // (`:19296-19304`): 26 ticks to fully visible. Drives the live
+        // `Npc::update_rng` aiStyle-47 axis arm.
         let w = anchor_world();
-        let player = crate::player::Player::spawn(&w);
+        let mut player = crate::player::Player::spawn(&w);
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut f = fist(NpcKind::GolemFistLeft, 100.0 * 16.0, 100.0 * 16.0);
         f.alpha = 255;
         for t in 1..=26u16 {
-            ai_047_golem_fist(&mut f, &w, &player);
+            f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             let want = 255u8.saturating_sub((t * 10).min(255) as u8);
             assert_eq!(f.alpha, want, "the fade at tick {t}");
         }
@@ -444,35 +446,47 @@ mod tests {
 
     #[test]
     fn s1_d_3_the_fist_dies_without_the_body() {
-        // `:19242-19246` — `golemBoss < 0` => the 9999 self-strike.
+        // `:19291-19295` — `golemBoss < 0` => `StrikeNPCNoInteraction(9999)`:
+        // defense 28 -> 9985 per tick, so the 10000-HP fist has 15 HP after
+        // tick 1 and dies on tick 2 (live `Npc::update_rng` axis arm).
         let mut w = anchor_world();
         w.golem_present = false;
-        let player = crate::player::Player::spawn(&w);
+        let mut player = crate::player::Player::spawn(&w);
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut f = fist(NpcKind::GolemFistLeft, 100.0 * 16.0, 100.0 * 16.0);
-        ai_047_golem_fist(&mut f, &w, &player);
-        assert_eq!(f.hp, 0, "the bodyless fist strikes itself");
+        f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert_eq!(f.hp, 15, "the 9999 strike is defense-reduced (9985)");
+        f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        assert!(f.hp <= 0, "the second tick kills the bodyless fist");
+        // The unwired reference copy carries the same unclamped strike.
+        let mut r = fist(NpcKind::GolemFistLeft, 100.0 * 16.0, 100.0 * 16.0);
+        ai_047_golem_fist(&mut r, &w, &player);
+        assert_eq!(r.hp, 15, "the reference guard leaves 15 HP after tick 1");
+        ai_047_golem_fist(&mut r, &w, &player);
+        assert_eq!(r.hp, -9970, "the reference guard dies on tick 2 (unclamped)");
     }
 
     #[test]
     fn s1_d_3_the_left_fist_side_gate_blocks_the_right_player() {
-        // `:19308-19317` — the left fist only dashes when the player stands
+        // `:19357-19366` — the left fist only dashes when the player stands
         // left of `Center.X + 100`. A player far to the right keeps the
         // follow state forever (the cadence resets each 60).
         let w = anchor_world();
         let mut player = crate::player::Player::spawn(&w);
         player.x = 130.0 * 16.0;
         player.y = 100.0 * 16.0;
+        let mut rng = tr_core::UnifiedRandom::new(0);
         // The left fist's anchor centre is 1600 - 84 = 1516.
         let mut f = fist(NpcKind::GolemFistLeft, 1490.0, 100.0 * 16.0);
         for _ in 0..400 {
-            ai_047_golem_fist(&mut f, &w, &player);
+            f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         }
         assert_eq!(f.ai[0], 0.0, "the blocked gate keeps the follow state");
     }
 
     #[test]
     fn s1_d_3_the_fist_follows_wind_up_and_dash() {
-        // `:19231-19503` — the follow to the anchor, the 60-contact into the
+        // `:19280-19554` — the follow to the anchor, the 60-contact into the
         // 30 wind-up, the dash. The dash speed is `num6 = 12` (`NPC.cs:19410`)
         // then `num6 *= (num + 3f) / 4f` (`NPC.cs:19423`); `num` is the
         // `GetMyBalance()` result DOUBLED to 2 because the player stands
@@ -486,13 +500,14 @@ mod tests {
         let mut player = crate::player::Player::spawn(&w);
         player.x = 60.0 * 16.0;
         player.y = 100.0 * 16.0;
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut f = fist(NpcKind::GolemFistLeft, 1490.0, 100.0 * 16.0);
         // The follow pulls toward the anchor (to the right).
-        ai_047_golem_fist(&mut f, &w, &player);
+        f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert!(f.vx > 0.0, "the follow pulls toward the anchor");
         // 60 contact + 30 wind-up => the dash opens on the 92nd tick.
         for _ in 0..91 {
-            ai_047_golem_fist(&mut f, &w, &player);
+            f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         }
         assert_eq!(f.ai[0], 2.0, "the dash state after the wind-up");
         let sp = (f.vx * f.vx + f.vy * f.vy).sqrt();
@@ -502,22 +517,23 @@ mod tests {
 
     #[test]
     fn s1_d_3_the_damaged_body_speeds_the_cadence_and_dash() {
-        // `:19301-19304` / `:19370-19373` (current tree `NPC.cs:19350-19353`
-        // / `:19419-19422`) — the damaged body adds `10f * num5` to the
-        // cadence and `+10f` to the dash base. With `num = 2` (solo `1`,
-        // doubled outside both temple and jungle, `NPC.cs:19287-19290`)
-        // `num5 = 2`, so the contact tick adds 2 + 20 = 22 (60/22 -> the
-        // third contact tick crosses 60), and the dash is
-        // (12 + 10) * (2 + 3) / 4 = 22 * 1.25 = 27.5 (`NPC.cs:19410-19423`).
+        // `NPC.cs:19350-19353` / `:19419-19422` — the damaged body adds
+        // `10f * num5` to the cadence and `+10f` to the dash base. With
+        // `num = 2` (solo `1`, doubled outside both temple and jungle,
+        // `NPC.cs:19287-19290`) `num5 = 2`, so the contact tick adds
+        // 2 + 20 = 22 (60/22 -> the third contact tick crosses 60), and the
+        // dash is (12 + 10) * (2 + 3) / 4 = 22 * 1.25 = 27.5
+        // (`NPC.cs:19410-19423`).
         let mut w = anchor_world();
         w.golem_hp_ratio = 0.5;
         let mut player = crate::player::Player::spawn(&w);
         player.x = 60.0 * 16.0;
         player.y = 100.0 * 16.0;
+        let mut rng = tr_core::UnifiedRandom::new(0);
         let mut f = fist(NpcKind::GolemFistLeft, 1490.0, 100.0 * 16.0);
         let mut transition_tick = None;
         for t in 0..45 {
-            ai_047_golem_fist(&mut f, &w, &player);
+            f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             if f.ai[0] == 1.0 && transition_tick.is_none() {
                 transition_tick = Some(t);
             }
@@ -534,14 +550,15 @@ mod tests {
 
     #[test]
     fn s1_d_3_the_state0_rotation_aims_per_type() {
-        // `:19324-19328` — out of range, the left (247) rotation aims ALONG
+        // `:19373-19377` — out of range, the left (247) rotation aims ALONG
         // the velocity, the right (248) AGAINST it. The fist starts well
         // below its anchor so the follow is out of the contact band.
         let w = anchor_world();
-        let player = crate::player::Player::spawn(&w);
+        let mut player = crate::player::Player::spawn(&w);
+        let mut rng = tr_core::UnifiedRandom::new(0);
         // Left anchor centre (1516, 1591); the fist 109 px below it.
         let mut fl = fist(NpcKind::GolemFistLeft, 1516.0 - 20.0, 1700.0 - 15.0);
-        ai_047_golem_fist(&mut fl, &w, &player);
+        fl.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(fl.ai[0], 0.0);
         assert!(
             (fl.rotation - fl.vy.atan2(fl.vx)).abs() < 1e-4,
@@ -549,7 +566,7 @@ mod tests {
         );
         // Right anchor centre (1678, 1591).
         let mut fr = fist(NpcKind::GolemFistRight, 1678.0 - 20.0, 1700.0 - 15.0);
-        ai_047_golem_fist(&mut fr, &w, &player);
+        fr.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert!(
             (fr.rotation - (-fr.vy).atan2(-fr.vx)).abs() < 1e-4,
             "the right fist aims against the velocity"
@@ -558,16 +575,17 @@ mod tests {
 
     #[test]
     fn s1_d_3_the_dash_exits_past_700px() {
-        // `:19445-19449` — the dash returns to the follow once the anchor
+        // `:19495-19499` — the dash returns to the follow once the anchor
         // distance passes 700 (the collideX/Y terms stay false under the
         // raw integration).
         let w = anchor_world();
-        let player = crate::player::Player::spawn(&w);
+        let mut player = crate::player::Player::spawn(&w);
+        let mut rng = tr_core::UnifiedRandom::new(0);
         // Park the fist 800 px from its anchor, already dashing.
         let mut f = fist(NpcKind::GolemFistLeft, 1516.0 - 20.0, 1591.0 + 800.0 - 15.0);
         f.ai[0] = 2.0;
         f.ai[1] = 5.0;
-        ai_047_golem_fist(&mut f, &w, &player);
+        f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(f.ai[0], 0.0, "the >700 anchor distance ends the dash");
     }
 
@@ -575,10 +593,10 @@ mod tests {
     fn s1_d_3_the_axis_dispatch_arms_the_fists() {
         // The wiring pin (the S1-D-2 axis shape): `Npc::update_rng`'s
         // `match self.kind.ai_style()` claims style 47 for both fists.
-        // The bodyless guard's `hp = 0` proves the AXIS arm ran — the
-        // live `ai_047_golem_fist_family` / `update_golem_rng` branch
-        // (`npc.rs:31797-31976`), NOT this unwired reference module
-        // (whose bodyless guard is the same `hp = 0` above).
+        // The bodyless 9999 strike proves the AXIS arm ran — the live
+        // `ai_047_golem_fist_family` / `update_golem_rng` branch, NOT this
+        // unwired reference module: tick 1 leaves 15 HP (9999 - 28 * 0.5 =
+        // 9985), tick 2 kills (`NPC.cs:19291-19295`).
         assert_eq!(NpcKind::GolemFistLeft.ai_style(), 47);
         assert_eq!(NpcKind::GolemFistRight.ai_style(), 47);
         let mut w = anchor_world();
@@ -588,7 +606,10 @@ mod tests {
         for kind in [NpcKind::GolemFistLeft, NpcKind::GolemFistRight] {
             let mut f = fist(kind, 100.0 * 16.0, 100.0 * 16.0);
             f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-            assert_eq!(f.hp, 0, "{kind:?} rides the style-47 axis arm");
+            assert_eq!(f.hp, 15, "{kind:?} rides the style-47 axis arm (tick 1)");
+            assert!(f.net_update_low, "{kind:?} marks the low-priority net update");
+            f.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+            assert!(f.hp <= 0, "{kind:?} dies on the second strike tick");
         }
     }
 }

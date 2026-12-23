@@ -5195,6 +5195,18 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
     if let Some((fx, fy)) = force_clear {
         super::editing::spawn_force_clear_area(app, fx, fy);
     }
+    // Audit 4 c13024-c13030 — `NPC.RedHatSkeletron` (`NPC.cs:81371-81396`):
+    // the night dungeon-bench easter egg queued by `update_sitting`
+    // (`PlayerSittingHelper.cs:74-83`). The sitting tick only reads the seat
+    // tile; the spawn needs the full `App` (NPC list + chat), so it drains
+    // here on the same tick the C# calls it synchronously inside `Player.Update`.
+    let red_hat_pending = app
+        .player
+        .as_mut()
+        .is_some_and(|p| p.take_pending_red_hat_skeletron());
+    if red_hat_pending {
+        super::npcs::red_hat_skeletron(app);
+    }
 
     // c26691 — `Player.cs:25393-25396`: `dropItemCheck` runs at the C# slot
     // at the top of the live block (ahead of the shield raise that zeroes the

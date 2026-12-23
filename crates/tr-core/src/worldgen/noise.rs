@@ -67,7 +67,7 @@ impl Noise {
 }
 
 /// The worldgen pass stream — vanilla's per-pass `Main.rand`
-/// (`WorldGenerator.cs:499`: `Main.rand = new UnifiedRandom(this._seed)`
+/// (`WorldGenerator.cs:499`: `Main.rand = new UnifiedRandom(_seed)`
 /// immediately before every pass) in the C#'s own **Knuth subtractive**
 /// algorithm ([`crate::UnifiedRandom`], not xorshift). Seeded with the C# `int`
 /// world seed (`WorldGenerator.cs:388`: `private readonly int _seed`) — the

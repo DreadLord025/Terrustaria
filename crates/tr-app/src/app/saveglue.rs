@@ -1441,6 +1441,21 @@ impl App {
         // classic seed flags drop (the micro seeds are a separate registry),
         // and the variant table follows (`registry::install_variant_flags`).
         self.world.seeds = tr_core::seeds::SeedFlags::none();
+        // `Main.cs:53666-53672`: the micro-seed mirror bools
+        // (`vampireSeed`..`noLightningSeed`, plus the derived
+        // `Main.noSpidersSeed` at `:53672`) drop too. The port reads the six
+        // off `world.micro_seeds`; the raw SecretSeed enables stay (the C#
+        // clears the Main mirrors, not `SecretSeed.*.Enabled`).
+        self.world.micro_seeds = tr_core::seeds::MicroSeedFlags::from(
+            self.world.micro_seeds.bits()
+                & !(tr_core::seeds::MicroSeedFlags::VAMPIRISM
+                    | tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED
+                    | tr_core::seeds::MicroSeedFlags::TEAM_BASED_SPAWNS
+                    | tr_core::seeds::MicroSeedFlags::DUAL_DUNGEONS
+                    | tr_core::seeds::MicroSeedFlags::MORE_LIGHTNING
+                    | tr_core::seeds::MicroSeedFlags::NO_LIGHTNING),
+        );
+        self.world.no_spiders_seed = false;
         crate::registry::install_variant_flags(crate::variants::SeedFlags::none());
     }
 

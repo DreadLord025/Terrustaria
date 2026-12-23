@@ -4,7 +4,7 @@
 // run must produce an empty diff.
 
 //! `CreativeItemSacrificesCatalog`'s table (`CreativeItemSacrificesCatalog
-//! .cs:17-104`): the item name (the `ItemID` const name) -> the sacrifice
+//! .cs:16-99`): the item name (the `ItemID` const name) -> the sacrifice
 //! count needed for the full research. The E-grade (the unobtainable) rows
 //! are skipped like the vanilla's `flag`.
 
@@ -12,7 +12,7 @@
 /// binary-searches THIS table by the [`crate::itemdata::NAMES`] entry for the
 /// id (the C# keys by id directly, `CreativeItemSacrificesCatalog.cs:98`);
 /// `NAMES` itself is a direct index, never searched.
-pub static SACRIFICES: [(&str, u32); 6139] = [
+pub static SACRIFICES: [(&str, u32); 6138] = [
     ("AHorribleNightforAlchemy", 1),
     ("AMachineforTerrarians", 1),
     ("AaronsBreastplate", 1),
@@ -3670,7 +3670,6 @@ pub static SACRIFICES: [(&str, u32); 6139] = [
     ("MusicBoxOWDay", 1),
     ("MusicBoxOWDesert", 1),
     ("MusicBoxOWDungeon", 1),
-    ("MusicBoxOWHallow", 1),
     ("MusicBoxOWHallow", 1),
     ("MusicBoxOWInvasion", 1),
     ("MusicBoxOWJungle", 1),

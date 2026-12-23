@@ -920,12 +920,12 @@ const GEM_STAFF_BOLTS: [u16; 7] = [121, 122, 123, 124, 125, 126, 597];
 /// 1244, MagnetSphere 1266, GoldenShower 1336, ShadowbeamStaff 1444,
 /// InfernoFork 1445, SpectreStaff 1446, BatScepter 1801, Razorpine 1930,
 /// BlizzardStaff 1931). Gate-merge note: i20's GENERIC non-ammo
-/// `ItemTimeIsZero` volley gate (the C#-true `:43544-43570` cadence with the
-/// coins/shootsEveryUse/channel exclusions) supersedes the i21 staff-list
-/// gate — the same `fire_non_ammo_shot` chain serves both, and i21's four
-/// dedicated arms live inside it. Of this list only the GoldenShower
-/// (`useTime 6 < useAnimation 18`, `Item.cs:16545-16546`) and the
-/// BlizzardStaff (`5 < 10`, `:20976-20977`) volley mid-swing; the other ten
+/// `ItemTimeIsZero` volley gate (the C#-true `Player.cs:43956-43983` cadence
+/// with the coins/shootsEveryUse/channel exclusions) supersedes the i21
+/// staff-list gate — the same `fire_non_ammo_shot` chain serves both, and
+/// i21's four dedicated arms live inside it. Of this list only the GoldenShower
+/// (`useTime 6 < useAnimation 18`, `Item.cs:13920-13921`) and the
+/// BlizzardStaff (`5 < 10`, `Item.cs:17585-17586`) volley mid-swing; the other ten
 /// pace `useTime == useAnimation` (one shot per swing). Kept as the census
 /// record (the anchors row cites it).
 #[allow(dead_code)]
@@ -4308,6 +4308,30 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     {
         let held = app.inventory[app.selected];
         app.whip_snake_refire = false;
+        // c24616 — `Player.cs:43112-43118`: the gem-staff ArPenSpread re-fire
+        // (`(uint)(type - 739) <= 5u || type == 3377`,
+        // `PackGemStaffFeatures(item.shoot).ArPenSpread`, pre-decrement
+        // `itemAnimation == itemAnimationMax / 2 && itemAnimation > 0`)
+        // calls `ItemCheck_Shoot(..., withAudioVisualFeedback: false)`, which
+        // skips `ApplyItemTime` and re-shoots at mid-animation.
+        if matches!(held.kind, 739..=744 | 3377) && held.count > 0 && swing_was_running {
+            let anim = ticks_of(app.swing + dt);
+            let anim_max = ticks_of(app.swing_max);
+            let proj = registry::projectile(held.kind).unwrap_or(0);
+            let robe = app
+                .player
+                .as_ref()
+                .map_or(0, |p| p.get_effective_armor(1).0.kind);
+            if (proj == 125 || robe == 1286) && anim > 0 && anim == anim_max / 2 {
+                if let (Some(def), Some(_)) =
+                    (registry::get(held.kind), registry::projectile(held.kind))
+                {
+                    let held_fx = crate::prefix::prefixed_stats(held.kind, held.prefix);
+                    let world_pos = app.mouse_world(screen);
+                    fire_non_ammo_shot(app, held, held_fx, world_pos, proj, def, screen);
+                }
+            }
+        }
         if let Some(p) = app.player.as_ref() {
             if p.acc_snake_band
                 && held.count > 0
@@ -4489,7 +4513,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             let early_held = app.inventory[app.selected];
             let early_ammo = shooter_use_ammo(early_held.kind);
             let early_weapon =
-                early_held.count > 0 && registry::is_weapon(early_held.kind);
+                early_held.count > 0 && registry::has_projectile(early_held.kind);
             let _ = melee_swing_tick(
                 app,
                 thrust_took,
@@ -4864,7 +4888,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             return;
         }
     }
-    let held_weapon = held.count > 0 && registry::is_weapon(held.kind);
+    let held_weapon = held.count > 0 && registry::has_projectile(held.kind);
     // `Player.ItemCheck`'s Snake Band repeat swing moved above the
     // map/minimap/HUD/cursor early returns (c23999) — see the `ui_blocked`
     // block head.
@@ -5496,7 +5520,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             && !drill_tool
             && !kites::is_kite(held.kind)
             // c24022 — `Player.cs:43143`: `item.useStyle != 0` (ammo rows
-            // carry `projectile` so `is_weapon` is true, yet useStyle 0).
+            // carry `projectile` so `has_projectile` is true, yet useStyle 0).
             && crate::item::use_style(held.kind) != 0
             && !selection_change_pending
             && !pending_inventory_actions
@@ -7898,7 +7922,7 @@ fn fire_non_ammo_shot(
                 }
             }
         } else {
-            // `:49365-49372`: the single bolt, the SwirlTwins
+            // `:49869-49985`: the single bolt, the SwirlTwins
             // twin with `ai1 = 1f`.
             let (px, py) = spawn_center(proj, sx, sy);
             let slot = app.projectiles.spawn_with_data_ai(
@@ -11344,7 +11368,10 @@ fn item_use_arms(
                 }
                 false
             }
-        } else if !held_weapon || kites::is_kite(held.kind) {
+        } else if !held_weapon
+            || kites::is_kite(held.kind)
+            || registry::place_tile(held.kind).is_some()
+        {
             // `Player.PlaceThing` (`Player.cs:39976+`): the tile-placement
             // route. W4-d16: the kite items take the RMB anchor placement
             // (`PlaceThing_Tiles` `:39743` — `createTile = 723`); the
@@ -11593,7 +11620,7 @@ pub(crate) fn can_place_wall(app: &App, tx: i32, ty: i32) -> bool {
     let Some(create_wall) = registry::place_wall(held.kind) else {
         return false;
     };
-    if held.count == 0 || registry::is_weapon(held.kind) {
+    if held.count == 0 {
         return false;
     }
     // `:39997` — the same-wall refusal.
@@ -11918,7 +11945,7 @@ pub(crate) fn kill_cue((id, style): edit::SoundCue) -> Option<(&'static str, f32
 /// `:48473-48492`) + the
 /// `NPC.SpawnOnPlayer(plr, 262)` chain: the nearest-player Manhattan gate
 /// (`num8 / 16f < 50f`, the 255-slot scan collapses to the port's one
-/// player), the `AnyNPCs(262)` refusal (`NPC.cs:80477`), the generic ground
+/// player), the `AnyNPCs(262)` refusal (`NPC.cs:81453`), the generic ground
 /// scan ([`crate::spawner::spawn_on_player_tile`], `:80565-80632`), then
 /// `SpawnBoss(num10 * 16 + 8, num11 * 16, 262, plr)` (`:80631` →
 /// `NewNPC` `Bottom = (X, Y)` `:80770`, `Start = 1` `:80676`) + the
@@ -11927,7 +11954,7 @@ pub(crate) fn kill_cue((id, style): edit::SoundCue) -> Option<(&'static str, f32
 /// reader runs outside every `SwapRandom` and passes `None` for the bare
 /// global stream (the `tombstone_ghost_summon` convention).
 fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32, key: Option<crate::app::RngKey>) {
-    // `:80477` — one living Plantera blocks the summon.
+    // `:81453` — one living Plantera blocks the summon.
     if app
         .npcs
         .iter()
@@ -11938,7 +11965,7 @@ fn bulb_summon_plantera(app: &mut App, bx: i32, by: i32, key: Option<crate::app:
     let Some(player) = app.player.as_ref() else {
         return;
     };
-    // `:48013-48022` — the Manhattan distance to the bulb's trigger cell.
+    // `:48479-48488` — the Manhattan distance to the bulb's trigger cell.
     let dist = (player.x - bx as f32 * TILE_PX).abs() + (player.y - by as f32 * TILE_PX).abs();
     if dist / 16.0 >= 50.0 {
         return;
@@ -13082,8 +13109,9 @@ pub(crate) fn break_tile_fail(
             cell.kind = 38;
         }
     }
-    // `:63735` — `WorldGen.SquareTileFrame(i, j)`.
-    let _ = tr_core::framing::reframe_area(&mut app.world, tx, ty, 1, true);
+    // `:63735` — `WorldGen.SquareTileFrame(i, j)` (tile-only: the C# fail
+    // branch returns without the `SquareWallFrame` half).
+    let _ = tr_core::framing::reframe_tiles_area(&mut app.world, tx, ty, 1, true);
     app.world_key = None;
 }
 
@@ -13141,9 +13169,9 @@ fn check_falling_after_break(app: &mut App, tx: i32, ty: i32) {
         t.clear_tile();
     }
     let _ = app.projectiles.spawn_falling_plan(tx, fy, &plan);
-    // `SquareTileFrame(i, j)` (`:87659` / `:87681`).
+    // `SquareTileFrame(i, j)` (`:87659` / `:87681`) — tile-only.
     if plan.square_tile_frame {
-        let _ = tr_core::framing::reframe_area(&mut app.world, tx, fy, 1, true);
+        let _ = tr_core::framing::reframe_tiles_area(&mut app.world, tx, fy, 1, true);
     }
     // `NetMessage.SendTileSquare(-1, i, j)` (`:87682`), server branch.
     if plan.send_tile_square {
@@ -13153,7 +13181,8 @@ fn check_falling_after_break(app: &mut App, tx: i32, ty: i32) {
     // `:87683-87684`), drained by `CheckExploitDestroyQueue` (`:64552-64570`).
     for (qx, qy) in plan.exploit_destroy_queue {
         if app.world.tile(qx, qy).is_some_and(|t| t.active()) {
-            let _ = tr_core::framing::reframe_area(&mut app.world, qx, qy, 1, true);
+            // `:64563` — `SquareTileFrame(point.X, point.Y)` (tile-only).
+            let _ = tr_core::framing::reframe_tiles_area(&mut app.world, qx, qy, 1, true);
             if net_mode != 0 {
                 app.request_edit(qx, qy, 0, 0);
             }
@@ -13509,7 +13538,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // (`:57569`), one call per `PotEvent` (`pot_gore_drain`).
     pot_gore_drain(app, &kill);
     // The breaking player's staff bonus (`GetPlayerForTile(x, y)
-    // .staffOfRegrowthBonus`, `WorldGen.cs:65689` — the flag the placement
+    // .staffOfRegrowthBonus`, `WorldGen.cs:66322` — the flag the placement
     // path sets for held 213/5295): the port reads the held slot at the
     // break moment.
     let staff_bonus = staff_of_regrowth(app.inventory[app.selected].kind);
@@ -13792,7 +13821,7 @@ fn break_tile_inner(app: &mut App, tx: i32, ty: i32, no_item: bool) {
     // Plantera bulb summons Plantera when the nearest player is within 50
     // tiles (Manhattan distance, the 255-slot scan — the port has one
     // player). `NPC.SpawnOnPlayer(plr, 262)` refuses while a Plantera lives
-    // (`NPC.cs:80477`'s `AnyNPCs(262)` gate), then the generic ground scan
+    // (`NPC.cs:81453`'s `AnyNPCs(262)` gate), then the generic ground scan
     // (`:80565-80632`) + `SpawnBoss` (`:80661-80714`). The break runs under
     // the `UpdatePlayers` swap (`Main.cs:17754`), so the scan's `Main.rand`
     // draws ride that stream.
@@ -14375,14 +14404,14 @@ pub(crate) struct DropCtx {
     pub expert_mode: bool,
     pub dont_starve: bool,
     /// M5-SEED-2: `Main.vampireSeed` — `InitializeSecretSeeds` sets it for the
-    /// `vampirism` micro seed (`WorldGen.cs:555-558`), and
-    /// `SpawnThingsFromPot`'s four arms read it (`:57477`/`:57494`/`:57518`/
-    /// `:57539`). A classic world keeps it false, so the pot rolls are
-    /// unchanged.
+    /// `vampirism` micro seed (`WorldGen.cs:538-541`), and
+    /// `SpawnThingsFromPot`'s four arms read it (`:58056-58059`/`:58073-58076`/
+    /// `:58097-58110`/`:58118-58121`). A classic world keeps it false, so the
+    /// pot rolls are unchanged.
     pub vampirism: bool,
     /// The closest player (`Player.FindClosest` — the local one): the hearts
-    /// gate `statLife < statLifeMax2` (:57512) and the torch-stack scan
-    /// (:57482-57497, capped at the 20/30 threshold the C# loop breaks at).
+    /// gate `statLife < statLifeMax2` (:58077) and the torch-stack scan
+    /// (:58055-58072, capped at the 20/30 threshold the C# loop breaks at).
     /// No player (headless shots) reads full life + 0 torches.
     pub player_hurt: bool,
     pub torches: i32,
@@ -14397,7 +14426,7 @@ pub(crate) struct DropCtx {
     pub cordage: bool,
     /// `Player.GetClosestRollLuck(i, j, range)`'s luck input
     /// (`Player.cs:18236-18239` → the closest player's `luck`) — the Coin
-    /// Portal roll (`WorldGen.cs:57176`, W4-f32). No player reads 0.
+    /// Portal roll (`WorldGen.cs:57733`, W4-f32). No player reads 0.
     pub luck: f32,
     /// `NPC.downed*` (`NPC.cs:6340-6380`, the `World` latches): the twelve
     /// `SpawnThingsFromPot` coin `×1.1f` flags (`WorldGen.cs:58288-58335`),
@@ -14735,7 +14764,7 @@ fn drain_kill_side_effects(app: &mut App, kill: &edit::TileKill, key: crate::app
             crate::world_sim::npcs::spawn_queen_bee_on_player(app, Some(key));
         }
     }
-    // `CheckJunglePlant`'s 238 arm (`WorldGen.cs:48007-48026`, `:48412`): a
+    // `CheckJunglePlant`'s 238 arm (`WorldGen.cs:48473-48492`, `:48412`): a
     // broken Plantera bulb summons Plantera on `key`'s stream (the liquid/
     // growth/placement `KillTile` runs the same TileFrame → CheckJunglePlant
     // chain as the player break, c24270).
@@ -14763,22 +14792,27 @@ fn resolve_edit_kills_on_stream(
         // placement `KillTile` records (`hit_cells`, the pre-kill tile the
         // core snapshotted), before the check cues and the drops.
         for &(hx, hy, tile) in &kill.hit_cells {
-            let sounds = edit::kill_tile_sound_with_rng(
-                tile.kind,
-                tile.frame_x,
-                false,
-                app.rngs.stream(key),
-            );
-            for cue in [sounds.primary, sounds.extra, sounds.shatter]
-                .into_iter()
-                .flatten()
-            {
-                app.audio.play_kill_cue(
-                    cue,
-                    hx as f32 * TILE_PX,
-                    hy as f32 * TILE_PX,
+            // `:64178` — `KillTile_PlaySounds` sits under `!stopDrops`; the
+            // meteor body (`kill.stop_drops`) plays no hit-cell cue (the dust
+            // below still runs, `:64331` is outside that gate).
+            if !kill.stop_drops {
+                let sounds = edit::kill_tile_sound_with_rng(
+                    tile.kind,
+                    tile.frame_x,
+                    false,
                     app.rngs.stream(key),
                 );
+                for cue in [sounds.primary, sounds.extra, sounds.shatter]
+                    .into_iter()
+                    .flatten()
+                {
+                    app.audio.play_kill_cue(
+                        cue,
+                        hx as f32 * TILE_PX,
+                        hy as f32 * TILE_PX,
+                        app.rngs.stream(key),
+                    );
+                }
             }
             let spawn_ctx = app.spawn_ctx();
             let mut gen_rng = app.world.frame_rng.clone();
@@ -14888,6 +14922,14 @@ pub(crate) fn resolve_growth_edit_kills(app: &mut App, kills: Vec<edit::TileKill
     resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateWorldGen);
 }
 
+/// Resolves the `KillTile`/`SquareTileFrame` records a landed meteor produced
+/// (`WorldGen.meteor`, inside `Main.HandleMeteorFall`'s `UpdateTime` swap, so
+/// the drop rolls ride the `UpdateTime` stream). Their `stop_drops` flag keeps
+/// the hit-cell drops/sounds off and leaves the check-level drops live.
+pub(crate) fn resolve_weather_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
+    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateTime);
+}
+
 /// Resolves the `KillTile` records a successful `TileObject.Place` produced for
 /// the cut/breakable cells under the object (B2-6). The C# `Place` runs the
 /// inline `KillTile` under the player's `ItemCheck` swap
@@ -14908,21 +14950,36 @@ pub(crate) fn resolve_projectile_cut_kills(app: &mut App, kills: Vec<edit::TileK
 
 /// Builds [`DropCtx`] from the app state at the break moment.
 pub(crate) fn drop_ctx(app: &App) -> DropCtx {
+    // `Main.vampireSeed` (`WorldGen.cs:538-541`) sets the torch threshold 30
+    // (else 20) in the scan below (`WorldGen.cs:58056-58059`).
+    let vampirism = app
+        .world
+        .micro_seeds
+        .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+    let torch_threshold = if vampirism { 30 } else { 20 };
     let (player_hurt, torches) = match &app.player {
         Some(p) => (
             // `WorldGen.cs:58077` — `player2.statLife < player2.statLifeMax2`
             // (the EFFECTIVE cap, not the base `max_hp` = statLifeMax).
             p.hp < p.stat_life_max2,
-            app.inventory
-                .iter()
-                .take(50)
-                .filter(|slot| {
-                    slot.count > 0
+            // `WorldGen.cs:58060-58071` — the 50-slot scan adds each torch
+            // stack and breaks once the running sum reaches the threshold, so
+            // a 30-stack stops at 30 (not 60).
+            {
+                let mut sum = 0i32;
+                for slot in app.inventory.iter().take(50) {
+                    if slot.count > 0
                         && registry::place_tile(slot.kind)
                             .is_some_and(|tile| td::SET_TORCHES.has(tile))
-                })
-                .map(|slot| slot.count as i32)
-                .sum::<i32>(),
+                    {
+                        sum += slot.count as i32;
+                        if sum >= torch_threshold {
+                            break;
+                        }
+                    }
+                }
+                sum
+            },
         ),
         None => (false, 0),
     };
@@ -14947,13 +15004,10 @@ pub(crate) fn drop_ctx(app: &App) -> DropCtx {
             .world
             .seeds
             .contains(tr_core::seeds::SeedFlags::DONT_STARVE),
-        // M5-SEED-2: `Main.vampireSeed` (`WorldGen.cs:555-558`'s
+        // M5-SEED-2: `Main.vampireSeed` (`WorldGen.cs:538-541`'s
         // `SecretSeed.vampirism.Enabled` write) — `SpawnThingsFromPot`'s
-        // `:57477`/`:57494`/`:57518`/`:57539` arms.
-        vampirism: app
-            .world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM),
+        // `:58056`/`:58073`/`:58097`/`:58118` arms.
+        vampirism,
         player_hurt,
         torches,
         seeds_owned: app
@@ -15310,6 +15364,10 @@ fn break_drop_events_with(
         }
     }
     for cell in &kill.cell_kills {
+        // `:64489` — `stopDrops` gates every nested `KillTile_DropItems` too.
+        if kill.stop_drops {
+            break;
+        }
         let h = HitCell {
             x: cell.x,
             y: cell.y,
@@ -15446,7 +15504,7 @@ fn break_drop_events_with(
         );
         if portal {
             // `Projectile.NewProjectile(…, i * 16 + 16, j * 16 + 16, 0f,
-            // -12f, 518, 0, 0f, Main.myPlayer)` (:57176-57182).
+            // -12f, 518, 0, 0f, Main.myPlayer)` (:57733-57739).
             portals.push((event.x, event.y));
         }
         for (id, count) in loot {
@@ -15457,6 +15515,11 @@ fn break_drop_events_with(
     // The cascade-killed herb cells: the per-cell herb rolls (`Main.rand`
     // only — no `genRand` rolls, no seed throw).
     for herb in &kill.herb_events {
+        // `:64489` — a herb dies through a nested `KillTile`; `stopDrops`
+        // suppresses its drops.
+        if kill.stop_drops {
+            break;
+        }
         for (id, count) in herb_drops(
             herb.kind,
             herb.style,
@@ -15472,7 +15535,7 @@ fn break_drop_events_with(
     // The broken piles' loot blocks: 185's 2x1 coin/ore table and 488's
     // fallen-log wood stack on `genRand` (= `Main.rand`), `WorldGen.cs:47595-
     // 47690` / `:49553`; 187's sword-in-stone roll on `Main.rand.Next(30)`
-    // (`:49828-49839`).
+    // (`:50344-50356`).
     for pile in &kill.pile_events {
         if pile.kind == 254 {
             // c27655 — `Check2x2Style`'s `case 254` (`WorldGen.cs:52910-
@@ -15710,11 +15773,11 @@ fn mushroom_tree_drops(main_rng: &mut UnifiedRandom) -> Vec<(u16, u32)> {
     }
 }
 
-/// `Check3x2`'s `case 187` (`WorldGen.cs:49828-49839`): only the
+/// `Check3x2`'s `case 187` (`WorldGen.cs:50344-50356`): only the
 /// sword-in-stone styles (origin `frameX` 918..=970) drop anything —
 /// `Main.rand.Next(30) == 0` mints the Terragrim 4144, otherwise the
 /// Enchanted Sword 989. Every other 187 frame sits in the empty
-/// `GetItemDrops` group (:65759-65815).
+/// `GetItemDrops` case group (:66451).
 fn sword_pile_roll(frame_x: i32, rng: &mut UnifiedRandom) -> Option<u16> {
     if !(918..=970).contains(&frame_x) {
         return None;
@@ -15808,7 +15871,7 @@ fn cell_drops(
         78 => vec![(222, 1)],
         380 => vec![((3215 + i32::from(hit.frame_y) / 18) as u16, 1)],
         // `case 314: dropItem = Minecart.GetTrackItem(tileCache);`
-        // (`WorldGen.cs:65213-65215`, `Minecart.cs:1508-1517`): the track
+        // (`WorldGen.cs:65213-65215`, `Minecart.cs:1525-1534`): the track
         // piece drops by its FRONT frame's type — 0 → 2340 Minecart Track,
         // 1 → 2492 Pressure Track, 2 → 2739 Booster Track. The `by_tile`
         // fallback would leak 2340 for every frame (the first placing item).
@@ -16351,7 +16414,7 @@ fn herb_drops(
     main_rng: &mut UnifiedRandom,
 ) -> Vec<(u16, i32)> {
     // The case labels are 83/84 only — the immature 82 sits in the empty
-    // case group (:65759-65815) and drops nothing.
+    // case group (:66407) and drops nothing.
     if kind == 82 {
         return Vec::new();
     }
@@ -16528,9 +16591,9 @@ fn spawn_things_from_pot(
         let stack = main_rng.next_range(12, 21);
         early.push((1130, stack));
     }
-    // :57176-57182 — the Coin Portal (`Player.GetClosestRollLuck` →
-    // `Luck.RollLuck(luck, range)`, `Luck.cs:5-16`, `Player.cs:18236-
-    // 18239`); W4-f32: the roll rides `ctx.luck` — at luck 0 it
+    // :57733-57739 — the Coin Portal (`Player.GetClosestRollLuck` →
+    // `Luck.RollLuck(luck, range)`, `GameContent/Luck.cs:5-16`,
+    // `Player.cs:18236-18239`); W4-f32: the roll rides `ctx.luck` — at luck 0 it
     // degenerates to the same single `Main.rand.Next(range)` the
     // pre-luck port drew; the caller spawns the 518 projectile.
     if tr_core::loot::roll_luck(main_rng, ctx.luck, range) == 0 {
@@ -16619,33 +16682,33 @@ fn spawn_things_from_pot(
         let stack = main_rng.next_range(20, 41);
         return (with_pot_early(early, vec![(965, stack)]), false);
     }
-    // :57248-57462 — the potion table: `genRand.Next(45) == 0 || (
+    // :57827-58042 — the potion table: `genRand.Next(45) == 0 || (
     // Main.rand.Next(45) == 0 && expertMode)` — the `Main.rand` roll is
     // consumed whenever the `genRand` roll misses, expert or not.
     if main_rng.next_range(0, 45) == 0 || (main_rng.next_range(0, 45) == 0 && ctx.expert_mode) {
         return (with_pot_early(early, potion_table(ctx, y, flag, flag2, main_rng)), false);
     }
-    // :57464-57466 — the netMode-2 wormhole potion: skipped (single player).
-    // :57469-57475 — `num11 = Main.rand.Next(7)`, expert shifts it down one
+    // :58043-58047 — the netMode-2 wormhole potion: skipped (single player).
+    // :58048-58052 — `num11 = Main.rand.Next(7)`, expert shifts it down one
     // (no roll), and the full-torch inventory scan only flips `flag5`.
     let mut num11 = main_rng.next_range(0, 7);
     if ctx.expert_mode {
         num11 -= 1;
     }
-    // :57475-57492 — the 50-slot torch-stack scan: `num13 = 20` (30 under
-    // `Main.vampireSeed`, `:57477-57481`) is the loop's break threshold, so
+    // :58053-58072 — the 50-slot torch-stack scan: `num12 = 20` (30 under
+    // `Main.vampireSeed`, `:58056-58059`) is the loop's break threshold, so
     // the vampirism world needs 50 % more torches in the inventory before
     // `flag5` clears.
     let torch_threshold = if ctx.vampirism { 30 } else { 20 };
     let flag5 = ctx.torches < torch_threshold;
-    // :57494-57496 — `if (flag5 && Main.vampireSeed) num11 = 1;`: a torchless
+    // :58073-58076 — `if (flag5 && Main.vampireSeed) num11 = 1;`: a torchless
     // player in a vampirism world is FORCED into the torch arm below, past
     // the hearts. The roll has already been drawn, so the classic stream is
     // untouched (the C#'s guard short-circuits on a classic world).
     if flag5 && ctx.vampirism {
         num11 = 1;
     }
-    // :57498-57516 — the hearts (only while hurt).
+    // :58077-58096 — the hearts (only while hurt).
     if num11 == 0 && ctx.player_hurt {
         let mut drops = vec![(58, 1)];
         if main_rng.next_range(0, 2) == 0 {
@@ -16661,7 +16724,7 @@ fn spawn_things_from_pot(
         }
         return (with_pot_early(early, drops), false);
     }
-    // M5-SEED-2: `:57518-57523` — the vampire-seed wood. `if
+    // M5-SEED-2: `:58097-58110` — the vampire-seed wood. `if
     // (Main.vampireSeed && (flag2 | flag) && WorldGen.genRand.Next(6) == 0)`
     // → the pot's style wood (9 plain, 2503 for the 4-6 pots, 620 for the
     // 7-9 ones) × `Main.rand.Next(10, 31)`. `flag` is "below the rock layer"
@@ -16682,7 +16745,7 @@ fn spawn_things_from_pot(
             false,
         );
     }
-    // :57531-57591 — the torches (num11 == 1, or 0 while the player is below
+    // :58111-58169 — the torches (num11 == 1, or 0 while the player is below
     // the torch threshold).
     if num11 == 1 || (num11 == 0 && flag5) {
         return (
@@ -16690,7 +16753,7 @@ fn spawn_things_from_pot(
             false,
         );
     }
-    // :57590-57607 — the arrows and the healing potions.
+    // :58172-58212 — the arrows and the healing potions.
     if num11 == 2 {
         let stack = main_rng.next_range(10, 21);
         let mut arrow = 40;
@@ -16727,7 +16790,7 @@ fn spawn_things_from_pot(
         }
         return (with_pot_early(early, vec![(potion, count)]), false);
     }
-    // :57608-57643 — the bombs (styles 34-36 anywhere above the underworld,
+    // :58213-58230 — the bombs (styles 34-36 anywhere above the underworld,
     // otherwise the deep cells); a miss falls through to the rope/coins.
     if num11 == 4 && (flag4 || flag2) {
         let bomb = if flag4 { 4423 } else { 166 };
@@ -16737,7 +16800,7 @@ fn spawn_things_from_pot(
         }
         return (with_pot_early(early, vec![(bomb, count)]), false);
     }
-    // :57644-57647 — the pre-hardmode underground rope.
+    // :58231-58236 — the pre-hardmode underground rope.
     if (num11 == 4 || num11 == 5) && y < ctx.underworld_layer && !ctx.hard_mode {
         return (
             with_pot_early(early, vec![(965, main_rng.next_range(20, 41))]),
@@ -16887,7 +16950,7 @@ fn torch_drop(
     if ctx.expert_mode {
         num14 += main_rng.next_range(1, 7);
     }
-    // M5-SEED-2: `:57539-57542` — `if (Main.vampireSeed) num14 +=
+    // M5-SEED-2: `:58118-58121` — `if (Main.vampireSeed) num14 +=
     // Main.rand.Next(2, 7);`, the fourth stack adder in the C# order (after
     // the base and the expert one, before the per-style adds).
     if ctx.vampirism {
@@ -17645,12 +17708,12 @@ fn placement_overlap_blocked(app: &App, tx: i32, ty: i32) -> bool {
 /// 80 is `ItemID.CopperChainmail` (no createTile), `ItemID.Cactus` is 276
 /// (`Item.cs:4082-4091`, tile 188).
 fn item_gate_blocks(kind: u16, count: u32) -> bool {
-    // W4-d16 — the kite items carry `shoot > 0` (the port's is_weapon
+    // W4-d16 — the kite items carry `shoot > 0` (the port's has_projectile
     // shape) but their RMB places the anchor (`PlaceThing_Tiles`
     // `Player.cs:40107` — `createTile = 723`, `Item.DefaultToKite`
     // `Item.cs:40058`); the C# gate is `item.createTile >= 0`, never the
     // shoot flag, so the kites pass (the launch is LMB-only, above).
-    count == 0 || (registry::is_weapon(kind) && !kites::is_kite(kind))
+    count == 0 || (registry::has_projectile(kind) && registry::place_tile(kind).is_none())
 }
 
 /// `Player.PlaceThing_Tiles_IsBlockedByLava` (`Player.cs:41888-41903`): a
@@ -23376,6 +23439,12 @@ mod tests {
         assert_eq!(registry::place_tile(276), Some(188));
         // A stackable block item passes (dirt, `ItemID.DirtBlock` 2).
         assert!(!item_gate_blocks(2, 50));
+        // A placeable shooter passes too: Copper Coin 71 has shoot 158 AND
+        // createTile 330 (`Item.cs:2081-2099`), and the C# gate is
+        // createTile >= 0, never the shoot flag (c19600).
+        assert!(registry::has_projectile(71));
+        assert_eq!(registry::place_tile(71), Some(330));
+        assert!(!item_gate_blocks(71, 50));
         // The work bench item passes (`ItemID.WorkBench` 36).
         assert!(!item_gate_blocks(36, 1));
     }
@@ -30240,8 +30309,9 @@ mod tests {
         assert!(portal, "the portal roll fires on the found seed");
         assert!(loot.is_empty(), "the portal returns without loot");
 
-        // W4-f32 — the portal roll rides `ctx.luck` (`WorldGen.cs:57176` →
-        // `Player.GetClosestRollLuck` → `Luck.RollLuck`, `Luck.cs:5-16`):
+        // W4-f32 — the portal roll rides `ctx.luck` (`WorldGen.cs:57733` →
+        // `Player.GetClosestRollLuck` → `Luck.RollLuck`,
+        // `GameContent/Luck.cs:5-16`):
         // luck 0 is the plain Next(500) (the seed above proves it); luck
         // 1.0 shrinks the range to Next(Next(250, 500)) — a seed whose
         // plain Next(500) MISSES can still portal under the shrunk range.
@@ -30464,11 +30534,11 @@ mod tests {
         );
     }
 
-    // M5-SEED-2: `Main.vampireSeed` (`WorldGen.cs:555-558`) arms
+    // M5-SEED-2: `Main.vampireSeed` (`WorldGen.cs:538-541`) arms
     // `SpawnThingsFromPot` four times — the torch threshold 20 → 30
-    // (`:57477-57481`), the `flag5` forced-torch reassignment (`:57494-57497`),
-    // the extra wood drop (`:57518-57523`) and the extra `Next(2, 7)` stack
-    // (`:57539-57542`). Every arm is behind the flag, so a classic world's
+    // (`:58056-58059`), the `flag5` forced-torch reassignment (`:58073-58076`),
+    // the extra wood drop (`:58097-58110`) and the extra `Next(2, 7)` stack
+    // (`:58118-58121`). Every arm is behind the flag, so a classic world's
     // pot rolls are byte-identical.
     #[test]
     fn test_M5_SEED_2_the_vampirism_arms_change_the_pot_drops() {
@@ -30477,7 +30547,7 @@ mod tests {
         vamp.vampirism = true;
         let surface_y = 100; // above world_surface 200 → `flag` (below rock)
 
-        // (1) The forced-torch arm (`:57494-57497`): a torchless hurt player
+        // (1) The forced-torch arm (`:58073-58076`): a torchless hurt player
         // whose `num11` rolled 0 (the hearts branch) is reassigned to 1 and
         // walks into the torch arm instead — the hearts never drop. One
         // UnifiedRandom stream: portal, key, the two potion draws, `num11`,
@@ -30517,7 +30587,7 @@ mod tests {
         let _ = m.next_range(0, 6);
         assert_eq!(loot[0].1, m.next_range(2, 7) + m.next_range(2, 7));
 
-        // (2) The 20 → 30 threshold (`:57477-57481`): 25 torches clears the
+        // (2) The 20 → 30 threshold (`:58056-58059`): 25 torches clears the
         // classic scan (flag5 = false → `num11 == 0` falls through to the
         // coins) but not the vampirism one (flag5 = true → the torch arm).
         let mut stocked = pot_ctx();
@@ -30530,7 +30600,7 @@ mod tests {
         let (loot, _) = run_pot(&stocked_vamp, 0, 900, 0, heart_seed, 0, 0);
         assert_eq!(loot[0].0, 8, "25 torches is below the vampirism 30");
 
-        // (3) The extra wood arm (`:57518-57523`): `genRand.Next(6) == 0`
+        // (3) The extra wood arm (`:58097-58110`): `genRand.Next(6) == 0`
         // (after the portal/key/potion/num11 draws) with `flag2 | flag` → wood
         // × `Next(10, 31)`.
         let wood_seed = (1u64..1_000_000)
@@ -30572,7 +30642,7 @@ mod tests {
             "no wood below the underworld layer"
         );
         // And a classic torchless `num11 == 0` cell walks into the ordinary
-        // torch arm (`(num11 == 0) & flag5`, `:57590`).
+        // torch arm (`(num11 == 0) & flag5`, `:58111`).
         let torch_seed = main_seed_for_num11(0, 500, false);
         let (loot, _) = run_pot(&classic, 0, surface_y, 0, torch_seed, 0, 0);
         assert_eq!(loot.len(), 1);
@@ -30902,15 +30972,18 @@ mod tests {
         );
     }
 
-    // DW-3.5: the >50 coin shrink — a 51-copper pot splits when the gate
-    // roll hits and stays whole otherwise; value is always conserved.
+    // DW-3.5: the copper shrink — the first `Next(2)` gate is conditional on
+    // `n > 50` (divide by `Next(3)+1`), the second `Next(2)` is unconditional
+    // (divide by `Next(4)+1`, min 1); value is always conserved. A missed
+    // >50 gate therefore does NOT guarantee a 51 stack stays whole.
     #[test]
     fn test_DW_3_5_coin_split_shrinks_above_50() {
         let mut shrunk = 0u64;
         for seed in 0u64..100_000 {
             let mut main = tr_core::UnifiedRandom::new(seed as i32);
-            // The copper arm at 51: the gate `Next(2)` fires only above 50.
-            if main.next_range(0, 2) == 0 {
+            // The copper arm at 51: the >50 gate `Next(2)` fires and the
+            // divisor `Next(3)+1` is > 1, so the stack really divides.
+            if main.next_range(0, 2) == 0 && main.next_range(0, 3) + 1 > 1 {
                 shrunk = seed;
                 break;
             }
@@ -30922,11 +30995,31 @@ mod tests {
             drops.len() > 1 || drops[0].1 < 51,
             "the >50 gate divided the stack"
         );
-        // A seed whose gate misses keeps the 51 whole (`Next(2) != 0`).
+        // A seed whose >50 gate misses (first `Next(2) != 0`) still splits on
+        // the unconditional second `Next(2) == 0` -> `/ (Next(4)+1)`.
+        let mut second_gate = 0u64;
+        for seed in 0u64..100_000 {
+            let mut main = tr_core::UnifiedRandom::new(seed as i32);
+            if main.next_range(0, 2) != 0
+                && main.next_range(0, 2) == 0
+                && main.next_range(0, 4) + 1 > 1
+            {
+                second_gate = seed;
+                break;
+            }
+        }
+        let mut main = tr_core::UnifiedRandom::new(second_gate as i32);
+        let drops = split_coins(51.0, &mut main);
+        assert_eq!(coin_value(&drops) as f32, 51.0, "value conserved (2nd gate)");
+        assert!(
+            drops.len() > 1 || drops[0].1 < 51,
+            "the unconditional second gate divided the 51 stack"
+        );
+        // Only a seed where BOTH `Next(2)` rolls miss keeps the 51 whole.
         let mut whole = 0u64;
         for seed in 0u64..100_000 {
             let mut main = tr_core::UnifiedRandom::new(seed as i32);
-            if main.next_range(0, 2) != 0 {
+            if main.next_range(0, 2) != 0 && main.next_range(0, 2) != 0 {
                 whole = seed;
                 break;
             }
@@ -30989,7 +31082,7 @@ mod tests {
     }
 
     // DW-3.6 (amended): the seed route is the `flag2` tileCut rule
-    // (`Player.cs:41302-41340`), not the staff's replant block — a
+    // (`Player.cs:41702-41730`), not the staff's replant block — a
     // non-potted cuttable plant dies to any placement item regardless of
     // bloom (`num9`), and the clicked seed then plants ITSELF through the
     // normal placement route: consumed, its own style, stage 0.
@@ -31022,7 +31115,7 @@ mod tests {
 
     // DW-3.6 (amended): a potted herb in bloom — the kill needs
     // `flag7` (harvestable) & `flag8` (the seeds) on top of the pot support
-    // (`Player.cs:41307-41316`); the seed then plants itself into the pot
+    // (`Player.cs:41706-41713`); the seed then plants itself into the pot
     // and is consumed.
     #[test]
     fn test_DW_3_6_seed_on_potted_blooming_herb_kills_and_plants_the_seed() {
@@ -31054,7 +31147,7 @@ mod tests {
 
     // DW-3.6 (amended): a potted out-of-bloom 83 — `num9` false and `flag7`
     // false, so the C# kill rule fails and `canPlace = false`
-    // (`Player.cs:41322-41325`): the plant stands and the seed is kept.
+    // (`Player.cs:41723-41728`): the plant stands and the seed is kept.
     #[test]
     fn test_DW_3_6_seed_on_potted_out_of_bloom_herb_is_refused() {
         let mut w = object_world();
@@ -31077,9 +31170,10 @@ mod tests {
     }
 
     // DW-3.6 (amended): the Staff-of-Regrowth keeps the kill+replant block
-    // (`Player.cs:41262-41293` — `TryReplantingHerbs`'s only C# call sites)
+    // (`Player.cs:41661-41692` — `TryReplantingHerbs`'s only C# call sites,
+    // body `Player.cs:46300-46306`)
     // and `canPlace` stays false, so no grass is placed into the harvested
-    // cell; the staff rolls 1-2 herbs + 1-5 seeds (`WorldGen.cs:65689-65693`).
+    // cell; the staff rolls 1-2 herbs + 1-5 seeds (`WorldGen.cs:66322-66327`).
     #[test]
     fn test_DW_3_6_staff_click_harvests_replants_and_refuses_placement() {
         let mut w = object_world();
@@ -31311,7 +31405,7 @@ mod tests {
     }
 
     // DW-3.6: the Staff-of-Regrowth replant support matrix 78/380/579
-    // (`Player.cs:45826`, called from the `flag` block :41279/:41290).
+    // (`Player.cs:46300-46306`, called from the `flag` block :41678/:41689).
 
     // ---- W4-g84 final phase: the Life Fruit harvest + the bulb summon ------
 
@@ -31340,7 +31434,7 @@ mod tests {
     }
 
     /// W4-g84: mining a Life Fruit tile drops exactly ONE Life Fruit item
-    /// 1291 (`WorldGen.cs:48027-48030`) — the whole 2×2 dies, the drop is
+    /// 1291 (`WorldGen.cs:48493-48496`) — the whole 2×2 dies, the drop is
     /// the check-level `Item.NewItem` at the trigger cell, never four
     /// per-cell drops (236 is in the empty `KillTile_GetItemDrops` group).
     #[test]
@@ -31360,7 +31454,7 @@ mod tests {
         let fruits: Vec<_> = app.items.iter().filter(|it| it.kind == 1291).collect();
         assert_eq!(fruits.len(), 1, "exactly one Life Fruit drop");
         assert_eq!(fruits[0].count, 1);
-        // The 702 replica drops the same item (:48031-48034).
+        // The 702 replica drops the same item (:48497-48500).
         let mut w = object_world();
         set_jungle_plant(&mut w, 702);
         let mut app = break_app(w, 0x5EED);
@@ -31373,11 +31467,11 @@ mod tests {
     }
 
     /// W4-g84: breaking the bulb 238 within 50 tiles summons Plantera
-    /// (`WorldGen.cs:48007-48026` → `NPC.SpawnOnPlayer(plr, 262)`): the
+    /// (`WorldGen.cs:48473-48492` → `NPC.SpawnOnPlayer(plr, 262)`): the
     /// generic ground scan places the boss by `Bottom`, the `HasAwoken`
     /// broadcast fires in the boss colour, and the ×20 despawn window is
     /// stamped. A living Plantera blocks the second summon
-    /// (`NPC.cs:80477`).
+    /// (`NPC.cs:81453`).
     #[test]
     fn w4_g84_bulb_break_summons_plantera_once() {
         // LOC-3 — the announcement now reads the language resource, so pin the
@@ -31421,7 +31515,7 @@ mod tests {
     }
 
     /// W4-g84: the bulb break beyond the 50-tile Manhattan gate summons
-    /// nothing (`:48022` — `num8 / 16f < 50f`), and the fruit's drop is
+    /// nothing (`:48488` — `num8 / 16f < 50f`), and the fruit's drop is
     /// unaffected by the distance (the gate is the 238 arm's only).
     #[test]
     fn w4_g84_far_bulb_break_never_summons() {
@@ -31449,9 +31543,9 @@ mod tests {
 
     #[test]
     fn test_store_1_the_void_lens_routes_pickups_into_bank4() {
-        // `Player.cs:39395`'s pickup arm: holding 4131 (the Void Lens)
+        // `Player.cs:39784-39786`'s pickup arm: holding 4131 (the Void Lens)
         // enables the vault (`IsVoidVaultEnabled`) — but the vault is
-        // `GetItem`'s LAST resort (`:39395-39398`, S1-P-i47): the inventory
+        // `GetItem`'s LAST resort (`:39784-39786`, S1-P-i47): the inventory
         // passes run first, and only their overflow fills bank4. The grid
         // is full of stone here, so the wood has nowhere else to go.
         let mut app = mining_app(object_world(), 14, 260);
@@ -31472,7 +31566,7 @@ mod tests {
         let mut rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         crate::world_sim::items::spawn_item_drop(&mut app.items, rng, 9, 5, 14, 260);
         // The spawn pop (`Item.NewItem`'s vy) then the fall. The window covers
-        // the `WorldItem.cs:363-364` air gravity of 0.1/tick: the arc back
+        // the `WorldItem.cs:373-374` air gravity of 0.1/tick: the arc back
         // down to the grab rectangle is longer than the old 0.3 tuning assumed.
         for _ in 0..200 {
             crate::world_sim::items::update_items(&mut app, 1.0 / 60.0);
@@ -31516,7 +31610,7 @@ mod tests {
     }
 
     /// W4-g56 — the HELD-ITEM right-click variant swap
-    /// (`Player.ItemCheck_ManageRightClickFeatures`, `Player.cs:31560-31565`):
+    /// (`Player.ItemCheck_ManageRightClickFeatures`, `Player.cs:31854-31859`):
     /// right-clicking the held Void Bag 4131 flips it to the Closed Void Bag
     /// 5325 in place (sound 7, the press consumed), and the reverse flips back.
     /// The use button is up, no swing runs, the cursor is over an in-reach air
@@ -31543,11 +31637,11 @@ mod tests {
         update_editing(&mut app, 1.0 / 60.0, MINE_SCREEN);
         assert_eq!(
             app.inventory[app.selected].kind, 5325,
-            "the held 4131 flips to 5325 (:31563-31565)"
+            "the held 4131 flips to 5325 (:31857-31859)"
         );
         assert_eq!(app.inventory[app.selected].count, 1, "the stack survives");
-        assert_eq!(app.audio.played_count(), before + 1, "sound 7 (:31637)");
-        assert!(!app.ui_right_press, "the press is consumed (:31636)");
+        assert_eq!(app.audio.played_count(), before + 1, "sound 7 (:31931)");
+        assert!(!app.ui_right_press, "the press is consumed (:31929)");
         assert!(!app.drop_right_edge, "the shared press latch is consumed (:31930)");
         // The reverse: 5325 → 4131 on the next press edge.
         app.place_prev_down = false;
@@ -31556,11 +31650,11 @@ mod tests {
         update_editing(&mut app, 1.0 / 60.0, MINE_SCREEN);
         assert_eq!(
             app.inventory[app.selected].kind, 4131,
-            "the held 5325 flips back to 4131 (:31560-31562)"
+            "the held 5325 flips back to 4131 (:31854-31856)"
         );
     }
 
-    /// W4-g56 — the swap gate refusals (`Player.cs:31528-31534`): a running
+    /// W4-g56 — the swap gate refusals (`Player.cs:31822-31828`): a running
     /// swing (`itemAnimation != 0`), the use button held (`controlUseItem`),
     /// and a held (non-edge) right button each keep the kind unchanged.
     #[test]
@@ -31720,9 +31814,9 @@ mod tests {
     }
 
     // Beyond the DW list: the `drop_ctx` torch scan mirrors the C# inventory
-    // loop — torch items by their placed tile, summing the stacks. The 20
-    // threshold is the consumer's `flag5` compare, not a scan cap
-    // (`WorldGen.cs:57476-57497`, c0463/c0468 F1).
+    // loop — torch items by their placed tile, adding each stack and breaking
+    // once the running sum reaches the threshold (20; 30 under `vampireSeed`)
+    // (`WorldGen.cs:58053-58072`, c0463/c0468 F1).
     #[test]
     fn drop_ctx_counts_torch_stacks_to_the_threshold() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -31732,11 +31826,18 @@ mod tests {
         app.inventory[0] = slot(8, 30); // the torch item (places tile 4)
         app.inventory[1] = slot(8, 30);
         let ctx = drop_ctx(&app);
-        assert_eq!(ctx.torches, 60, "the stacks sum (no 20 scan cap)");
+        assert_eq!(
+            ctx.torches, 30,
+            "the scan breaks at the first 30-stack (threshold 20)"
+        );
         app.inventory[1] = slot(2, 30); // dirt is no torch
         assert_eq!(drop_ctx(&app).torches, 30, "one 30-stack remains");
         app.inventory[0] = slot(2, 30);
         assert_eq!(drop_ctx(&app).torches, 0, "no torches → flag5's true side");
+        // Two stacks below the threshold sum, then break on crossing 20.
+        app.inventory[0] = slot(8, 7);
+        app.inventory[1] = slot(8, 15);
+        assert_eq!(drop_ctx(&app).torches, 22, "7 + 15 crosses the threshold");
     }
 
     // Beyond the DW list: mining a planter box drops its own style row.
@@ -31838,12 +31939,13 @@ mod tests {
         assert!(!loot.iter().any(|(id, _)| matches!(id, 4286 | 4295)));
     }
 
-    // Beyond the DW list: the `num9` arm — any placement item cuts a
-    // non-potted cuttable plant (`Player.cs:41307-41316`); the seed's own
-    // placement then refuses on the sapling's stone floor (not a Daybloom
-    // soil), the seed kept.
+    // Beyond the DW list: the `flag2` cut rule on a flower/plant (`kind 3`,
+    // `TileID.Plants`, `Main.tileCut[3]`): the Daybloom seed's `tileAlch`
+    // createTile sets `flag8`, so `(flag3 | ...) & flag8` (`Player.cs:
+    // 41702-41720`) cuts the flower; the seed's own placement then refuses
+    // on the stone floor (not a Daybloom soil), the seed kept.
     #[test]
-    fn seed_click_cuts_a_sapling_and_its_own_planting_refuses_on_stone() {
+    fn seed_click_cuts_a_flower_and_its_own_planting_refuses_on_stone() {
         let mut w = object_world();
         let i = w.index(10, 19);
         w.tiles[i] = Tile {
@@ -31861,7 +31963,7 @@ mod tests {
         );
         assert!(
             !app.world.tile(10, 19).unwrap().active(),
-            "the sapling was cut"
+            "the flower was cut"
         );
         assert!(
             !app.world.tile(10, 18).unwrap().active(),
@@ -31872,7 +31974,7 @@ mod tests {
 
     // Beyond the DW list: the Staff of Regrowth seeds a mature 83 even
     // outside its bloom window (the staff branch precedes the harvest test,
-    // `WorldGen.cs:65689-65693`).
+    // `WorldGen.cs:66322-66327`).
     #[test]
     fn staff_seeds_the_mature_herb_outside_the_window() {
         let night = herb_ctx(false, 5, false, false, 0.0, 0.0);
@@ -31912,9 +32014,10 @@ mod tests {
 
     #[test]
     fn test_dw_5_1_the_ruby_staff_fires_one_bolt_with_the_shoot_speed() {
-        // `Player.cs:49365-49372`'s single-bolt arm: the plain staff fires
-        // its own bolt at the aim normalized to `shootSpeed`, the damage
-        // through the magic class multiplier.
+        // `Player.cs:49869-49985`'s gem-staff arm (`PackGemStaffFeatures`
+        // `:50080-50099`): the plain staff fires its own bolt at the aim
+        // normalized to `shootSpeed`, the damage through the magic class
+        // multiplier.
         let mut app = staff_app(743, "Ruby Staff");
         fire_once(&mut app);
         let bolts: Vec<_> = app
@@ -31926,18 +32029,35 @@ mod tests {
         assert_eq!(bolts.len(), 1, "one ruby bolt");
         assert_eq!(bolts[0].kind, 125, "the staff's Item.shoot");
         // The ruby bolt's own feature pack carries ArPenSpread, so the
-        // damage rides its 0.5 multiplier (`Projectile.cs:177-186`).
+        // damage rides its 0.5 multiplier (`Projectile.cs:183-187`).
         assert!(
             (bolts[0].vel.length() - 9.0).abs() < 0.05,
             "shootSpeed 9 toward the cursor (|v|={})",
             bolts[0].vel.length()
         );
         assert_eq!(bolts[0].damage, 9, "18 through the ArPenSpread 0.5");
+        // `Player.cs:43112-43118`: the ArPenSpread gem staff re-fires
+        // `ItemCheck_Shoot(..., withAudioVisualFeedback: false)` at
+        // `itemAnimation == itemAnimationMax / 2` (14 of the 29-tick swing).
+        for _ in 0..28 {
+            fire_once(&mut app);
+        }
+        let bolts: Vec<_> = app
+            .projectiles
+            .slots()
+            .iter()
+            .filter(|p| p.active)
+            .collect();
+        assert_eq!(
+            bolts.len(),
+            2,
+            "the start shot plus the mid-animation refire"
+        );
     }
 
     #[test]
     fn test_dw_5_1_the_sapphire_staff_fires_the_swirl_twins_pair() {
-        // `:49365-49372`: the SwirlTwins twin rides `ai1 = 1f`.
+        // `:49869-49985`: the SwirlTwins twin rides `ai1 = 1f` (`:49978-49981`).
         let mut app = staff_app(741, "Sapphire Staff");
         fire_once(&mut app);
         let bolts: Vec<_> = app
@@ -31949,7 +32069,7 @@ mod tests {
         assert_eq!(bolts.len(), 2, "the bolt and its twin");
         assert!(
             bolts.iter().any(|p| p.ai[1] == 1.0),
-            "the twin rides ai1 = 1f (`:49371`)"
+            "the twin rides ai1 = 1f (`:49980`)"
         );
     }
 
@@ -31982,8 +32102,10 @@ mod tests {
     #[test]
     fn test_dw_5_1_the_gem_spawn_is_seed_deterministic() {
         // The shoot rolls ride the app's item stream: two apps built the
-        // same way (same world seed) produce byte-equal spawns.
-        let seeds_match = |staff: u16| {
+        // same way (same world seed) produce byte-equal spawns. 6171 is
+        // deprecated (the test above asserts it fires nothing), so the
+        // random witness is the Ruby Staff's ArPenSpread jitter draw.
+        let seeds_match = |staff: u16, expected: usize| {
             let mut a = staff_app(staff, "Ruby Staff");
             let mut b = staff_app(staff, "Ruby Staff");
             assert_eq!(
@@ -31993,15 +32115,26 @@ mod tests {
             );
             fire_once(&mut a);
             fire_once(&mut b);
-            a.projectiles
+            let pa: Vec<_> = a
+                .projectiles
                 .slots()
                 .iter()
                 .filter(|p| p.active)
-                .zip(b.projectiles.slots().iter().filter(|p| p.active))
+                .collect();
+            let pb: Vec<_> = b
+                .projectiles
+                .slots()
+                .iter()
+                .filter(|p| p.active)
+                .collect();
+            assert_eq!(pa.len(), expected, "the expected active spawn count");
+            assert_eq!(pa.len(), pb.len(), "the same active spawn count");
+            pa.iter()
+                .zip(pb.iter())
                 .all(|(x, y)| x.kind == y.kind && x.pos == y.pos && x.vel == y.vel && x.ai == y.ai)
         };
-        assert!(seeds_match(741), "the SwirlTwins pair is seed-stable");
-        assert!(seeds_match(6171), "the AllGems random kind is seed-stable");
+        assert!(seeds_match(741, 2), "the SwirlTwins pair is seed-stable");
+        assert!(seeds_match(743, 1), "the Ruby Staff jitter draw is seed-stable");
     }
 
     #[test]
@@ -32045,11 +32178,12 @@ mod tests {
 
     #[test]
     fn test_dw_5_2_the_channel_holds_the_aim_and_the_release_clears_it() {
-        // `Player.cs:52958-52968` + `:52975-52981`: a `channel` item held
+        // `Player.cs:53622-53632` (StartChanneling): a `channel` item held
         // with the button down keeps the clamped aim on the player; the
-        // release clears it. The channel ARMS at the use start
-        // (`StartChanneling(sItem)` `:51677`), so the fixture drives a real
-        // press edge (`:42733`'s `controlUseItem && releaseUseItem` pair) —
+        // release clears it (`:43210-43217`). The channel ARMS at the use
+        // start (`StartChanneling(sItem)` from `ItemCheck_StartActualUse`
+        // `:52381-52417`), so the fixture drives a real press edge
+        // (`:43143`'s `controlUseItem && releaseUseItem` pair) —
         // the pre-i23 per-tick re-arm is gone (S1-P-i23).
         let mut app = staff_app(113, "Magic Missile");
         let (sw, sh) = app.screen_size();
@@ -32078,8 +32212,8 @@ mod tests {
 
     #[test]
     fn s1_p_i23_the_use_start_seeds_the_cancel_key() {
-        // `StartChanneling(sItem)` (`Player.cs:52958-52968`, called by
-        // `ItemCheck_StartActualUse` `:51677` after the mana pay): the key
+        // `StartChanneling(sItem)` (`Player.cs:53622-53632`, called at
+        // `:52401` from `ItemCheck_StartActualUse` `:52381-52417`): the key
         // carries the item's SHOOT (16 for the Magic Missile 113) and the
         // index resets to the struct's 0 default; the spawn's tracking
         // tail (`Projectile.cs:11097-11100`) then lands the slot index on
@@ -32251,13 +32385,10 @@ mod tests {
     fn s1_p_i23_the_dead_tick_drops_the_channel() {
         // `UpdateDead` (`Player.cs:17118`): the dead tick clears the
         // channel — the player-side clear the pool's owner-death kill
-        // (`Projectile.cs:67824`) pairs with. NOTE (c2736): C# clears ONLY
-        // `channel` there; `_channelShotCache` is written only at
-        // `StartChanneling` (`:53616-53632`), so the cancel key should
-        // survive death. The zeroing asserted below lives in
-        // `player.rs:8356-8357` (outside F357's assigned file); this witness
-        // stays pinned to the current port until that cross-file clear is
-        // removed (F357 PARTIAL).
+        // (`Projectile.cs:67824`) pairs with. C# clears ONLY `channel` there;
+        // `_channelShotCache` is written only at `StartChanneling`
+        // (`:53616-53632`), so the cancel key (and the port's channel
+        // companions) survives death.
         let w = World::new("t".into(), 64, 800);
         let mut p = crate::player::Player::spawn(&w);
         p.channel = true;
@@ -32267,10 +32398,10 @@ mod tests {
         p.channel_target = Vec2::new(500.0, 400.0);
         p.update_dead(false, false, false, false, false);
         assert!(!p.channel, "the dead tick clears the latch");
-        assert_eq!(p.channel_item, 0);
-        assert_eq!(p.channel_target, Vec2::ZERO);
-        assert_eq!(p.channel_proj_expected, 0);
-        assert_eq!(p.channel_index_expected, 0);
+        assert_eq!(p.channel_item, 113, "only channel clears (Player.cs:17118)");
+        assert_eq!(p.channel_target, Vec2::new(500.0, 400.0));
+        assert_eq!(p.channel_proj_expected, 16, "the cancel key survives death");
+        assert_eq!(p.channel_index_expected, 7, "the tracked slot survives death");
     }
 
     #[test]
@@ -32303,7 +32434,7 @@ mod tests {
 
     #[test]
     fn s1_p_i23_the_clamp_truncates_the_corner_and_centres_on_ints() {
-        // `Utils.CenteredRectangle` (`Utils.cs:947-950`): the corner is
+        // `Utils.CenteredRectangle` (`Utils.cs:961-965`): the corner is
         // `(int)(center − size/2)` — truncation toward zero — and the
         // centre is XNA's int `X + Width/2`. On a large world the clamp is
         // a no-op: centre (2000.7, 1500.2) → corner (1040, 900) → box
@@ -32326,7 +32457,7 @@ mod tests {
 
     #[test]
     fn s1_p_i23_the_clamp_insets_the_play_area_by_640() {
-        // `GetWorldPlayArea` (`WorldBuilding/WorldUtils.cs:16-22`): the
+        // `GetWorldPlayArea` (`WorldBuilding/WorldUtils.cs:18-24`): the
         // 640-px inset on every side. On a 200x200-tile world (3200x3200
         // px) the play area is (640, 640)..(2560, 2560); a player near the
         // left edge has the box's top-left clamped to 640 — the box centre
@@ -32348,8 +32479,8 @@ mod tests {
     #[test]
     fn test_dw_5_3_the_low_mana_use_is_blocked() {
         // S1-P-i19 — under the shipped `DebugOptions.ManaV2`
-        // (`DebugOptions.cs:85`, never toggled false) `CheckMana` NEVER
-        // refuses (`Player.cs:52610-52614`): a staff without the mana drains
+        // (`DebugOptions.cs:26`, never toggled false) `CheckMana` NEVER
+        // refuses (`Player.cs:53271-53276`): a staff without the mana drains
         // the bar to 0, arms the 2.5× slow cast and STILL fires. The old
         // V1 "no mana, no shot" expectation was the pre-1.4.5 machine the
         // source no longer ships.
@@ -32374,7 +32505,7 @@ mod tests {
         );
         // The regen delay re-armed from the empty bar: the long curve
         // (1×240+45)×0.7 = 199 is capped to 4 by the shipped ManaV2 cap
-        // (`Player.cs:19403-19410`) — the empty bar does NOT keep 199.
+        // (`Player.cs:19511-19523`) — the empty bar does NOT keep 199.
         assert_eq!(p.regen.mana_regen_delay, 4.0);
     }
 
@@ -32382,7 +32513,7 @@ mod tests {
     fn s1_p_i19_the_paid_cast_keeps_the_normal_pacing_and_four_tick_delay() {
         // A staff WITH mana pays `(int)(mana × manaCost)` and keeps its
         // normal animation; the ManaV2 delay pins at 4 while mana remains
-        // (`Player.cs:19403-19415`).
+        // (`Player.cs:19511-19524`).
         let mut app = staff_app(743, "Ruby Staff"); // mana 9, useAnimation 28
         fire_once(&mut app);
         let fired = app.projectiles.slots().iter().filter(|p| p.active).count();
@@ -32795,7 +32926,7 @@ mod tests {
         let screen = app.screen_size().into();
         update_editing(&mut app, ONE_TICK_SECS, screen);
         // `ApplyManaRegenerationDelay` (`:19398`): (1 - 10/20)*60*4 + 45 = 165,
-        // ×0.7 = 115.5 → 115 — THEN the shipped ManaV2 cap (`:19403-19415`,
+        // ×0.7 = 115.5 → 115 — THEN the shipped ManaV2 cap (`:19511-19524`,
         // the V2 fix round): >4 clamps to 4, and mana > 0 pins 4. The head
         // re-applied it on this anim tick (the i19 cap-4 re-pin — the
         // pre-V2 115 expectation was the legacy curve).
@@ -32949,7 +33080,7 @@ mod tests {
     // verified by re-reading the cited C# and hand arithmetic; a follow-up
     // build must run `cargo test -p tr-app` before merging.
 
-    /// `Player.cs:47647-47662` — the Razorpine fires `2 + Next(3)` needles
+    /// `Player.cs:48157-48176` — the Razorpine fires `2 + Next(3)` needles
     /// (2-4), each renormalized to shootSpeed 12, spawned ahead along the base
     /// aim. The first needle (index 0) has zero spread, so its velocity is the
     /// base aim exactly and its ai0 is `Next(0, 10)` (0-9).
@@ -32972,7 +33103,7 @@ mod tests {
         assert!((needles[0].vel - dir * 12.0).length() < 1e-3, "the first needle keeps the base aim");
         assert!(needles[0].ai[0] < 10.0, "the first needle's ai0 = Next(0, 10)");
         // The spawn lead: the first needle sits `1.75 * count` px ahead along
-        // the SCALED aim (`num4`/`num5` = aim * shootSpeed, `Player.cs:47659`),
+        // the SCALED aim (`num4`/`num5` = aim * shootSpeed, `Player.cs:48171-48172`),
         // NOT the unit direction — the lead is `shot * 1.75 * count`.
         // `NewProjectile` centres the box on the point (`Projectile.cs:
         // 10943-10944`), so compare the spawned CENTRE (pos + half-box).
@@ -32985,7 +33116,7 @@ mod tests {
         );
     }
 
-    /// `Player.cs:47647-47662` — the Razorpine's draw chain: the count roll
+    /// `Player.cs:48157-48176` — the Razorpine's draw chain: the count roll
     /// `Next(3)`, then per needle the spread X, spread Y and the ai0 roll —
     /// `1 + 3*count` draws total (the resync spawn-crit conversion dropped
     /// the throw-time crit).
@@ -33005,7 +33136,7 @@ mod tests {
         );
     }
 
-    /// `Player.cs:47663-47692` — the Blizzard Staff fires two icicles from the
+    /// `Player.cs:48177-48208` — the Blizzard Staff fires two icicles from the
     /// sky (600 px above the mounted centre), each with `ai1 = Next(5)` (the
     /// icicle row 0-4) and a downward velocity (the aim Y is flipped positive).
     #[test]
@@ -33028,7 +33159,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:47663-47692` — the Blizzard's draw chain: per icicle
+    /// `Player.cs:48177-48208` — the Blizzard's draw chain: per icicle
     /// Next(201), Next(-200, 201), spread X, spread Y, ai1 — 10 draws (the
     /// resync spawn-crit conversion dropped the throw-time crit).
     #[test]
@@ -33040,9 +33171,9 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(seed, 10), "5 draws per icicle");
     }
 
-    /// `Player.cs:48271-48277` — the Nimbus Rod spawns one cloud at the aim
+    /// `Player.cs:48833-48838` — the Nimbus Rod spawns one cloud at the aim
     /// normalized to shootSpeed 16, with `ai[0..1]` = the cursor world point.
-    /// No RNG beyond the crit (one draw).
+    /// No spawn-time RNG (zero draws; crit is per-hit).
     #[test]
     fn s1_p_i21_the_nimbus_cloud_carries_the_cursor() {
         let mut app = staff_app(1244, "Nimbus Rod");
@@ -33059,7 +33190,7 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(0xC10D, 0), "no spawn-time draw (crit is per-hit)");
     }
 
-    /// `Player.cs:48344-48354` — the Bat Scepter fires `Next(2, 4)` bats (2-3),
+    /// `Player.cs:48910-48922` — the Bat Scepter fires `Next(2, 4)` bats (2-3),
     /// each at the aim plus `Next(-35, 36) * 0.05` per axis (no renormalize).
     #[test]
     fn s1_p_i21_the_bat_scepter_fires_a_spread_flock() {
@@ -33080,7 +33211,7 @@ mod tests {
         }
     }
 
-    /// `Player.cs:48344-48354` — the Bat Scepter's draw chain: the count roll
+    /// `Player.cs:48910-48922` — the Bat Scepter's draw chain: the count roll
     /// `Next(2, 4)`, then per bat the spread X and spread Y — `1 + 2*count`
     /// draws total (the resync spawn-crit conversion dropped the crit).
     #[test]
@@ -33099,12 +33230,12 @@ mod tests {
     }
 
     /// W4-d4 DOC-SWEEP item 2 — the Beach Ball ITEM use (859, `ItemID.cs
-    /// :3401`; NOT 3060 — that is the Bone Rattle). `Item.cs:11439-11450`:
+    /// :3401`; NOT 3060 — that is the Bone Rattle). `Item.cs:9766-9777`:
     /// useStyle 1, shoot 155, shootSpeed 6, consumable, noUseGraphic,
     /// noMelee, useTime/useAnimation 20 — no channel, no useAmmo, no
     /// per-item `ItemCheck_Shoot` arm (the C# has no `type == 859` block),
     /// so the throw rides the GENERIC non-ammo tail (`Player.cs:50047`):
-    /// the aim normalized to 6, the centre+10 spawn, damage −1 through
+    /// the aim normalized to 6, the `pointPosition` spawn, damage −1 through
     /// `GetWeaponDamage`'s `damage <= 0` early return (`:54088-54091`),
     /// then the consumable decrement (`:43691-43737` — no ranged flag, so
     /// no not-consume rolls). The projectile side is d4's landed
@@ -33122,7 +33253,7 @@ mod tests {
             .collect();
         assert_eq!(balls.len(), 1, "one beach ball per throw");
         let b = balls[0];
-        assert!((b.vel.length() - 6.0).abs() < 0.05, "shootSpeed 6 (`Item.cs:11441`)");
+        assert!((b.vel.length() - 6.0).abs() < 0.05, "shootSpeed 6 (`Item.cs:9768`)");
         assert_eq!(b.damage, -1, "the −1 damage passes through (`:53424`)");
         assert_eq!(
             app.inventory[app.selected].count, 0,
@@ -33141,55 +33272,66 @@ mod tests {
 
     /// W4-d4 verify item 4 — the BeachBall 859 / PiranhaGun 1156 ITEM rows
     /// (the DOC-SWEEP census re-pinned against the generated table):
-    /// `Item.cs:11439-11450` (859: useStyle 1, shoot 155, shootSpeed 6,
-    /// consumable, useTime/useAnimation 20, value 20, 44×44, UseSound
-    /// Item1 = SOUND_STYLES index 126) and `Item.cs:14213-14230` (1156:
-    /// channel TRUE, useStyle 5, shoot 190, shootSpeed 14, ranged, damage
-    /// 40, kb 1, scale 1.1, rare 8, value sellPrice(0,20) = 1_000_000,
-    /// 30×10, UseSound Item10 = index 135). The generator carries both
-    /// (`python tools/GenItemData/gen.py --check` → check ok, 6196 rows);
-    /// noUseGraphic/noMelee are the generator's documented
-    /// not-provisioned flags (`gen.py:410`) — the port's melee lane never
-    /// swings a shoot-carrying useStyle-1/5 item, so the fold is
-    /// observationally inert. Written NOT run (code-only).
+    /// `Item.cs:9766-9777` (859: useStyle 1, shoot 155, shootSpeed 6,
+    /// consumable, noUseGraphic, noMelee, useTime/useAnimation 20, value 20,
+    /// UseSound Item1 = SOUND_STYLES index 126) and `Item.cs:11948-11963`
+    /// (1156: channel TRUE, useStyle 5, shoot 190, shootSpeed 14, ranged,
+    /// noMelee, damage 40, kb 1, scale 1.1, rare 8,
+    /// value sellPrice(0,20) = 1_000_000, UseSound Item10 = index 135). The
+    /// generator carries both (`python tools/GenItemData/gen.py --check` →
+    /// check ok, 6196 rows) and provisions no_melee/no_use_graphic per those
+    /// cases (859: true/true, 1156: true/false). The `width`/`height` fields
+    /// are port-local legacy icon-fallback sizes: 1.4.6.2 `Item.cs` sets
+    /// neither for 859/1156, and the dropped `WorldItem` hitbox is fixed
+    /// 16×16 (`WorldItem.cs:138`). Written NOT run (code-only).
     #[test]
     fn w4_d4_verify_the_beach_ball_and_piranha_gun_item_rows() {
         let b = registry::get(859).expect("the 859 row");
-        assert_eq!(b.projectile, Some(155), "`Item.cs:11442`");
-        assert_eq!(b.shoot_speed, 6.0, "`:11441`");
-        assert_eq!(b.use_style, 1, "`:11440`");
-        assert_eq!((b.use_time, b.use_animation), (20, 20), "`:11447-11448`");
-        assert!(b.consumable, "`:11445`");
+        assert_eq!(b.projectile, Some(155), "`Item.cs:9769`");
+        assert_eq!(b.shoot_speed, 6.0, "`:9768`");
+        assert_eq!(b.use_style, 1, "`:9767`");
+        assert_eq!((b.use_time, b.use_animation), (20, 20), "`:9772-9773`");
+        assert!(b.consumable, "`:9770`");
+        assert!(b.no_melee && b.no_use_graphic, "`:9774-9775`");
         assert!(!b.channel, "no channel write in the case");
-        assert_eq!((b.width, b.height), (44, 44), "`:11443-11444`");
-        assert_eq!(b.value, 20, "`:11451`");
+        assert_eq!(
+            (b.width, b.height),
+            (44, 44),
+            "legacy icon-fallback size (not in 1.4.6.2 Item.cs; WorldItem is 16×16, `WorldItem.cs:138`)"
+        );
+        assert_eq!(b.value, 20, "`:9776`");
         assert_eq!(b.damage, -1, "the stock −1 (`Item.cs` field default)");
-        assert_eq!(b.use_sound, Some(126), "SoundID.Item1 (`:11446`, SOUND_STYLES[126])");
+        assert_eq!(b.use_sound, Some(126), "SoundID.Item1 (`:9771`, SOUND_STYLES[126])");
         let g = registry::get(1156).expect("the 1156 row");
-        assert_eq!(g.projectile, Some(190), "`Item.cs:14223`");
-        assert_eq!(g.shoot_speed, 14.0, "`:14224`");
-        assert!(g.channel, "`:14214`");
-        assert_eq!(g.use_style, 5, "`:14215`");
-        assert_eq!((g.use_time, g.use_animation), (30, 30), "`:14216-14217`");
-        assert_eq!(g.damage, 40, "`:14221`");
-        assert_eq!(g.knock_back, 1.0, "`:14218`");
-        assert_eq!(g.scale, 1.1, "`:14222`");
-        assert!(g.ranged, "`:14228`");
-        assert_eq!(g.rare, 8, "`:14226`");
-        assert_eq!(g.value, 1_000_000, "sellPrice(0,20) (`:14227`)");
-        assert_eq!((g.width, g.height), (30, 10), "`:14219-14220`");
-        assert_eq!(g.use_sound, Some(135), "SoundID.Item10 (`:14225`, SOUND_STYLES[135])");
+        assert_eq!(g.projectile, Some(190), "`Item.cs:11956`");
+        assert_eq!(g.shoot_speed, 14.0, "`:11957`");
+        assert!(g.channel, "`:11949`");
+        assert_eq!(g.use_style, 5, "`:11950`");
+        assert_eq!((g.use_time, g.use_animation), (30, 30), "`:11951-11952`");
+        assert_eq!(g.damage, 40, "`:11954`");
+        assert_eq!(g.knock_back, 1.0, "`:11953`");
+        assert_eq!(g.scale, 1.1, "`:11955`");
+        assert!(g.ranged, "`:11961`");
+        assert_eq!(g.rare, 8, "`:11959`");
+        assert_eq!(g.value, 1_000_000, "sellPrice(0,20) (`:11960`)");
+        assert!(g.no_melee && !g.no_use_graphic, "`:11962`");
+        assert_eq!(
+            (g.width, g.height),
+            (30, 10),
+            "legacy icon-fallback size (not in 1.4.6.2 Item.cs; WorldItem is 16×16, `WorldItem.cs:138`)"
+        );
+        assert_eq!(g.use_sound, Some(135), "SoundID.Item10 (`:11958`, SOUND_STYLES[135])");
         assert!(!g.consumable, "no consumable write in the case");
     }
 
     /// W4-d4 DOC-SWEEP item 3 — the Piranha Gun ITEM use (1156,
     /// `ItemID.cs:3995`; NOT 3061 — that is the Architect Gizmo Pack).
-    /// `Item.cs:14213-14230`: channel TRUE, useStyle 5, shoot 190,
+    /// `Item.cs:11948-11963`: channel TRUE, useStyle 5, shoot 190,
     /// shootSpeed 14, ranged, noMelee, useTime/useAnimation 30. The C#
     /// `ItemCheck_Shoot` arm (`Player.cs:48935-48954`) spawns `3 − num`
     /// piranhas (the owner's active 190 recount), each at the aim plus
     /// `Next(-40, 41) * 0.05` per axis. The channel-refill gate
-    /// (`:43545-43558`) re-fires whenever the trio is short. The
+    /// (`Player.cs:43957-43971`) re-fires whenever the trio is short. The
     /// projectile side is d4's landed `piranha_step` (aiStyle 39,
     /// `5771c1f0`). First press: the trio + the channel latch.
     #[test]
@@ -33238,16 +33380,17 @@ mod tests {
 
     // ---- S1-P-i21 (the i01 non-ammo volley tick): the ItemTimeIsZero re-fire ----
     // WRITTEN, NOT RUN (code-only mode). The C# fires `ItemCheck_Shoot` at every
-    // `itemAnimation > 0 && ItemTimeIsZero` tick (`Player.cs:43544` → `:43568`),
-    // `ApplyItemTime` re-arming `itemTime = useTime` after each shot (`:47193`).
-    // A `useTime < useAnimation` staff therefore volleys inside ONE swing; the
+    // `itemAnimation > 0 && ItemTimeIsZero` tick (`Player.cs:43956-43983`),
+    // `ApplyItemTime` re-arming `itemTime = useTime` after each shot
+    // (`Player.cs:4404-4407`). A `useTime < useAnimation` staff therefore
+    // volleys inside ONE swing; the
     // pre-fix non-ammo path fired once per swing and never armed `item_time`.
 
-    /// `Item.cs:16545-16546` (useAnimation 18, useTime 6) + `Player.cs:43544`/
-    /// `:47193` — the Golden Shower fires THREE streams per swing (the shot at
+    /// `Item.cs:13916-13921` (useAnimation 18, useTime 6) + `Player.cs:43956-43983`/
+    /// `:4404-4407` — the Golden Shower fires THREE streams per swing (the shot at
     /// the swing start, then the `ItemTimeIsZero` re-fires 6 and 12 ticks later),
     /// not one. The mana pays ONCE per swing (`ItemCheck_TryStartUse`,
-    /// `Player.cs:52026`), so the whole volley costs the single 7-mana pay.
+    /// `Player.cs:52681-52686`), so the whole volley costs the single 7-mana pay.
     #[test]
     fn s1_p_i21_the_golden_shower_volleys_three_streams_per_swing() {
         let mut app = staff_app(1336, "Golden Shower");
@@ -33270,8 +33413,8 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().mana, 93, "one 7-mana pay per swing");
     }
 
-    /// `Item.cs:20976-20977` (useAnimation 10, useTime 5) + `Player.cs:47663-
-    /// 47692` — the Blizzard Staff fires TWO icicle pairs per swing (four
+    /// `Item.cs:17585-17586` (useAnimation 10, useTime 5) + `Player.cs:48177-
+    /// 48208` — the Blizzard Staff fires TWO icicle pairs per swing (four
     /// icicles): the pair at the swing start and the `ItemTimeIsZero` re-fire 5
     /// ticks later. Each pair re-derives its sky point and re-rolls `ai1`.
     #[test]
@@ -33296,7 +33439,7 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().mana, 91, "one 9-mana pay per swing");
     }
 
-    /// `Item.cs:7578-7579` (useAnimation 7 == useTime 7) — the Crystal Storm
+    /// `Item.cs:6555-6556` (useAnimation 7 == useTime 7) — the Crystal Storm
     /// fires ONE shard per swing: the `ItemTimeIsZero` re-arm keeps the cadence
     /// at `useTime`, so the next shot lands only when the swing restarts. The
     /// volley fix must not turn the `useTime == useAnimation` staves into
@@ -33321,11 +33464,12 @@ mod tests {
         assert_eq!(shards.len(), 1, "one shard per swing (useTime == useAnimation)");
     }
 
-    /// `Player.cs:47647-47662` + `:43544`/`:47193` — the Razorpine's volley
+    /// `Player.cs:48157-48176` + `:43956-43983`/`:4404-4407` — the Razorpine's volley
     /// re-fire rolls a FRESH count and spreads on the `UpdatePlayers` stream
     /// (the C#'s one `ItemCheck_Shoot` chain runs per shot). The draw chain per
     /// shot is count + 3·count (the resync spawn-crit conversion dropped the
-    /// crit); two shots in one swing spend the sum. (Razorpine useTime 8 ==
+    /// crit; crit is per-hit, `Projectile.cs:12847-12858`); one volley per
+    /// swing spends `1 + 3·count` draws. (Razorpine useTime 8 ==
     /// useAnimation 8 → the num bump makes the swing 9, so one volley per
     /// swing; this pins the per-shot draw order the re-fire inherits.)
     #[test]
@@ -33346,7 +33490,7 @@ mod tests {
 
     #[test]
     fn test_dw_5_1_the_nebula_blaze_roll_chain_is_seed_deterministic() {
-        // `Player.cs:47119-47130` + `:48778-48792`: the pre-pass roll precedes
+        // `Player.cs:47614-47625` + `:49374-49388`: the pre-pass roll precedes
         // the spawn-angle rolls on one stream — the same seed twice gives
         // byte-equal spawns.
         let run = || {
@@ -33368,12 +33512,12 @@ mod tests {
 
     #[test]
     fn test_dw_5_1_the_nebula_blaze_pre_pass_lands_on_both_sides_across_seeds() {
-        // The 20% gate splits the spawn (`Player.cs:47119-47130`): the miss
+        // The 20% gate splits the spawn (`Player.cs:47614-47625`): the miss
         // keeps 634 at the plain weapon damage with the decremented speed
         // (`else speed--`), the hit upgrades to 635 at the int ×3 with the
         // full speed; the pre-pass is the stream's FIRST draw (the crit is
         // per-hit now, no spawn draw), the multiplier the third, and the
-        // angle stays inside ±(π/4 · 0.7) (`:48778-48792`).
+        // angle stays inside ±(π/8 · 0.7) (`Player.cs:49374-49388`).
         let mut saw_miss = false;
         let mut saw_hit = false;
         for seed in 0..40u64 {
@@ -33418,7 +33562,8 @@ mod tests {
                 "seed {seed}: |v|={} against the replayed {want}",
                 bolt.vel.length()
             );
-            // The aim angle gate: the rotation stays inside ±(π/4 · 0.7).
+            // The aim angle gate: the rotation stays inside ±(π/8 · 0.7)
+            // (`(NextFloat() - 0.5) * π/4 * 0.7`).
             let aim = staff_aim(&app);
             let (cx, cy) = app.player.as_ref().unwrap().center();
             let dir = (aim - Vec2::new(cx, cy)).normalize_or_zero();
@@ -33426,7 +33571,7 @@ mod tests {
             let dot = dir.x * bolt.vel.x + dir.y * bolt.vel.y;
             let dev = cross.atan2(dot);
             assert!(
-                dev.abs() <= std::f32::consts::PI / 4.0 * 0.7 + 1e-3,
+                dev.abs() <= std::f32::consts::PI / 8.0 * 0.7 + 1e-3,
                 "seed {seed}: the aim angle gate (dev={dev})"
             );
             assert_eq!(
@@ -33444,8 +33589,8 @@ mod tests {
     #[test]
     fn test_dw_5_1_the_last_prism_fires_once_per_press_and_the_channel_holds() {
         // The Last Prism has NO shoot special — the C#'s generic spawn
-        // (`:49435`) fires once per press edge (`ItemCheck_AutoReuseLogic`
-        // `:52877` forces the re-fire only for autoReuse items; 3541 rides
+        // (`Player.cs:50047`) fires once per press edge (`ItemCheck_AutoReuseLogic`
+        // `:53540-53566` forces the re-fire only for autoReuse items; 3541 rides
         // reuseDelay 5 + channel), and the Phase-4 holder keep-alive reads
         // the channel the shoot block feeds (`Projectile.cs:66617`).
         let mut app = staff_app(3541, "Last Prism");
@@ -33533,12 +33678,12 @@ mod tests {
         assert_eq!(stream_of(&mut app), draws_after(seed, 0), "no spawn-time draw");
     }
 
-    /// The Band of Starpower (item 111) is an ACCESSORY (`Item.cs:2692-2699`:
+    /// The Band of Starpower (item 111) is an ACCESSORY (`Item.cs:2475-2480`:
     /// `accessory = true`, no shoot/damage/mana) — it is not a weapon, so the
-    /// use path never fires it (`registry::is_weapon` is false: no projectile).
+    /// use path never fires it (`registry::has_projectile` is false: no projectile).
     #[test]
     fn s1_p_i20_the_band_of_starpower_is_not_a_weapon() {
-        assert!(!crate::registry::is_weapon(111), "no Item.shoot");
+        assert!(!crate::registry::has_projectile(111), "no Item.shoot");
         assert_eq!(crate::registry::projectile(111), None, "no projectile");
         let mut app = staff_app(111, "Band of Starpower");
         fire_once(&mut app);
@@ -33551,8 +33696,9 @@ mod tests {
 
     /// The Aqua Scepter (item 157) fires proj 22 with the lava-bounce LCG seed
     /// in `ai[2]` (`Player.cs:50019-50022`'s `Next(0, 20000)`), `shootSpeed
-    /// 12.5`, the magic damage 27. The seed draw rides the generic tail after
-    /// the crit.
+    /// 12.5`, the magic damage 27. The `Next(0, 20000)` seed is the first and
+    /// only spawn-time draw (no spawn crit; crit is per-hit,
+    /// `Projectile.cs:12847-12858`).
     #[test]
     fn s1_p_i20_the_aqua_scepter_fires_with_the_lava_seed() {
         let mut app = staff_app(157, "Aqua Scepter");
@@ -33624,7 +33770,7 @@ mod tests {
         // The roll: one Next(10, 31) draw, ai[1] = draw * 0.1 in [1.0, 3.0].
         let mut probe = tr_core::UnifiedRandom::new(seed as i32);
         let draw = probe.next_range(10, 31);
-        assert_eq!(blobs[0].ai[1], draw as f32 * 0.1, "the :10915 roll");
+        assert_eq!(blobs[0].ai[1], draw as f32 * 0.1, "the :10980 roll");
         assert_eq!(blobs[0].ai[0], 0.0, "the case assigns no ai0");
         assert_eq!(
             stream_of(&mut app),
@@ -33658,7 +33804,7 @@ mod tests {
         );
         let mut probe = tr_core::UnifiedRandom::new(seed as i32);
         let draw = probe.next_range(10, 21);
-        assert_eq!(blobs[0].ai[1], draw as f32 * 0.1, "the :10918 roll");
+        assert_eq!(blobs[0].ai[1], draw as f32 * 0.1, "the :10983 roll");
         assert_eq!(stream_of(&mut app), draws_after(seed, 1));
     }
 
@@ -33690,8 +33836,8 @@ mod tests {
             "shootSpeed 10 (|v|={})",
             blobs[0].vel.length()
         );
-        assert_eq!(blobs[0].ai[0], 0.0, "the :49126 ai0 0f");
-        assert_eq!(blobs[0].ai[1], 1.0, "the :49126 ai1 1f");
+        assert_eq!(blobs[0].ai[0], 0.0, "the :49729 ai0 0f");
+        assert_eq!(blobs[0].ai[1], 1.0, "the :49729 ai1 1f");
         assert_eq!(
             stream_of(&mut app),
             draws_after(seed, 0),
@@ -33701,7 +33847,7 @@ mod tests {
 
     /// W4-d6 residual 5 — the Vampire Knives (item 1569, `Item.cs:15773`:
     /// melee, damage 29, shoot 304, shootSpeed 15, kb 2.75) fire the
-    /// `Player.cs:48157-48188` volley: 4 base knives + one per taken
+    /// `Player.cs:48715-48749` volley: 4 base knives + one per taken
     /// `Next(2)/Next(4)/Next(8)/Next(16)` gate (the four count rolls run
     /// FIRST), then per knife two `Next(-35, 36)` spread draws scaled
     /// `0.05 * index` and renormalised to speed. WRITTEN NOT RUN (code-only).
@@ -33728,7 +33874,7 @@ mod tests {
             .iter()
             .filter(|p| p.active)
             .collect();
-        assert_eq!(knives.len(), count as usize, "the :48159-48175 count");
+        assert_eq!(knives.len(), count as usize, "the :48717-48733 count");
         // The base aim: +x at speed 15 (the cursor 80 px right, same row;
         // meleeSpeed 1 leaves the speed alone).
         let (shot_x, shot_y) = (15.0f32, 0.0f32);
@@ -33736,7 +33882,7 @@ mod tests {
             assert_eq!(k.kind, crate::projectile::VAMPIRE_KNIFE, "Item.shoot 304");
             assert_eq!(k.damage, 29, "the item damage through the melee x1");
             // The spread pair per knife (index 0 draws but spreads 0),
-            // then the :48183-48184 renormalise.
+            // then the :48741-48742 renormalise.
             let spread = 0.05 * n as f32;
             let mut vx = shot_x + probe.next_range(-35, 36) as f32 * spread;
             let mut vy = shot_y + probe.next_range(-35, 36) as f32 * spread;
@@ -33756,7 +33902,7 @@ mod tests {
         );
     }
 
-    /// The Bee Gun (item 1121) fires 1-5 bees (`Player.cs:48309-48332`):
+    /// The Bee Gun (item 1121) fires 1-5 bees (`Player.cs:48871-48896`):
     /// `Next(1, 4)` base (1-3), +1 per `Next(6) == 0` (two rolls), +1 more only
     /// while `strongBees` and a third `Next(3) == 0`. Each bee is kind 181 (or
     /// 566 with the Hive Pack), the aim jittered by `Next(-35, 36) * 0.02`, the
@@ -33800,13 +33946,14 @@ mod tests {
     }
 
     /// The Bee Gun's Hive Pack arm (`strongBees`): the third `Next(3) == 0`
-    /// bonus and `beeType`'s `Next(2) == 0` coin flip (`Player.cs:12417-12426`).
+    /// bonus and `beeType`'s `Next(2) == 0` coin flip (`Player.cs:12493-12520`).
     /// A full RNG replay predicts the count and every bee's kind/damage/
     /// knockback; the actual spawns must match draw-for-draw. The draw order
-    /// (`Player.cs:48311-48328`): crit, count base `Next(1,4)`, two `Next(6)`
+    /// (`Player.cs:48871-48896`): count base `Next(1,4)`, two `Next(6)`
     /// bonuses, the `strongBees` `Next(3)` bonus, then per bee the two
     /// `Next(-35,36)` velocity jitters, `beeType`'s `Next(2)`, `beeDamage`'s
-    /// `Next(1,4)` (strong) / `Next(2)` (plain). `beeKB` draws nothing.
+    /// `Next(1,4)` (strong) / `Next(2)` (plain). `beeKB` draws nothing; there
+    /// is no spawn crit (crit is per-hit, `Projectile.cs:12847-12858`).
     #[test]
     fn s1_p_i20_the_bee_gun_hive_pack_rolls_the_giant_bee() {
         let mut saw_giant = false;
@@ -33925,6 +34072,11 @@ mod tests {
     #[test]
     fn s1_p_i20_the_flamelash_channel_carries_its_shoot_id() {
         let mut app = staff_app(218, "Flamelash");
+        // The Flamelash costs 21 mana. Under the shipped ManaV2 flag the stock
+        // 20 would not refuse the pay — CheckMana drains it to 0 and arms
+        // slowMagicUse (`Player.cs:53271-53276`, `:53280-53283`) — so give the
+        // witness enough mana and pin the normal cast.
+        app.player.as_mut().unwrap().mana = 30;
         fire_once(&mut app);
         let p = app.player.as_ref().unwrap();
         assert!(p.channel, "the channel item arms the channel");
@@ -34079,11 +34231,11 @@ mod tests {
 
     /// Each volley shot re-rolls the Aqua Scepter's lava-bounce LCG seed
     /// (`Next(0,20000)`, `Player.cs:50019-50022`) — the generic tail's per-shot
-    /// draw. The resync spawn-crit conversion dropped the throw-time crit, so
-    /// two shots spend exactly two draws, and the `ai[2]` seeds differ
-    /// (the stream advanced between them).
+    /// draw. The resync spawn-crit conversion dropped the throw-time crit (crit
+    /// is per-hit, `Projectile.cs:12847-12858`), so two shots spend exactly two
+    /// draws, and the `ai[2]` seeds differ (the stream advanced between them).
     #[test]
-    fn s1_p_i20_the_aqua_volley_rolls_crit_and_seed_per_shot() {
+    fn s1_p_i20_the_aqua_volley_rolls_seed_per_shot() {
         let seed = 0xA9A5i32;
         let mut app = staff_app(157, "Aqua Scepter");
         seed_stream(&mut app, seed);
@@ -34113,7 +34265,7 @@ mod tests {
     /// The Flamelash (item 218, shoot 34) refuses the use while wet (non-lava):
     /// `ItemCheck_CheckCanUse_Inner` (`Player.cs:52773-52776`) blocks the fire
     /// spells `{85, 15, 34, 1122}`. No shot, no mana pay, no swing. `base.wet`
-    /// is ANY liquid (`WetCollision`, `Collision.cs:1605-1645`); the port's
+    /// is ANY liquid (`WetCollision`, `Collision.cs:1575-1655`); the port's
     /// water/honey/shimmer union stands in (`player.rs:4315-4358`).
     #[test]
     fn s1_p_i20_the_wet_flamelash_refuses_the_use() {
@@ -34148,7 +34300,7 @@ mod tests {
         let mut app = staff_app(218, "Flamelash");
         let p = app.player.as_mut().unwrap();
         p.lava_wet = true;
-        p.mana = 30; // the Flamelash costs 21; the stock 20 would refuse the pay
+        p.mana = 30; // the Flamelash costs 21; under ManaV2 the stock 20 would drain to 0 and arm slowMagicUse, not refuse the pay
         fire_once(&mut app);
         assert_eq!(
             app.projectiles.slots().iter().filter(|p| p.active).count(),
@@ -34391,9 +34543,10 @@ mod tests {
         );
     }
 
-    /// The Sparkle Guitar with no chaseable target spends crit + the circular
+    /// The Sparkle Guitar with no chaseable target spends the circular
     /// pair (24) + the edge angle + (maybe) the Y-fix draw
-    /// (`Player.cs:47994-48025`); the note's ai0/ai1 carry the control point.
+    /// (`Player.cs:48536-48567`); the note's ai0/ai1 carry the control point.
+    /// No spawn crit (crit is per-hit, `Projectile.cs:12847-12858`).
     #[test]
     fn s1_p_i22_the_sparkle_guitar_no_target_arc() {
         let mut app = staff_app(4715, "Sparkle Guitar");
@@ -34457,7 +34610,7 @@ mod tests {
         );
     }
 
-    /// W4-f30 — SPICY_LICKS (progression 37, `Player.cs:46603`): the Sparkle
+    /// W4-f30 — SPICY_LICKS (progression 37, `Player.cs:47092`): the Sparkle
     /// Guitar's use fires the progression. The port's shot seam is the use
     /// stand-in, so one fired note completes the row.
     #[test]
@@ -34473,7 +34626,7 @@ mod tests {
         assert!(row.completed, "the guitar use fires progression 37");
     }
 
-    /// S1-P-i25 round 2 — `WorldGen.SolidTile2` (`WorldGen.cs:70895-70912`):
+    /// S1-P-i25 round 2 — `WorldGen.SolidTile2` (`WorldGen.cs:71253-71270`):
     /// an active solid flat block is solid; a half-brick, an actuated-off tile
     /// and a sloped block are not. Gate-merge: the i26 `sentry` module's
     /// `solid_tile2` is the canonical port — the out-of-bounds cell reads
@@ -37267,6 +37420,14 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         crate::lang::text("DungeonDefenders2.InvasionStart"),
         tr_core::dd2::INFO_START_INVASION_COLOR,
     );
+    // `Main.ReportInvasionProgress(0, 1, 3, 1)` (`DD2Event.cs:283`) — the
+    // single-player progress bar state (`Main.cs:49022-49029`), same five
+    // writes as `netglue.rs::summon_crystal_direct`.
+    app.invasion_progress = 0;
+    app.invasion_progress_max = 1;
+    app.invasion_progress_icon = 3;
+    app.invasion_progress_wave = 1;
+    app.invasion_progress_display_left = 160;
     // The crystal + the event start.
     // `NPC.NewNPC` assigns `Bottom = (X, Y)` (`NPC.cs:80770`), so the 40x40
     // crystal's top-left is `(sx - 20, sy - 40)` — not `sy - 20` (centre).
@@ -37279,20 +37440,9 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
     );
     // `NPC.cs:16038-16072` — the 548 `SetDefaults` progression scaling:
     // hardmode+any mech → 3000/def 18, Golem+hardmode → 5000/def 20, then
-    // master ×3 / expert ×2 (`Main.masterMode`/`expertMode` are the
-    // `Main.Difficulty` buckets, `Main.cs:2698-2727`).
-    let mut difficulty = match app.world.game_mode {
-        1 => 1,
-        2 => 2,
-        _ => 0,
-    };
-    if app
-        .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-    {
-        difficulty += 1;
-    }
+    // master ×3 / expert ×2 (`Main.masterMode`/`expertMode` derive from
+    // `Main.Difficulty`, `Main.cs:2897-2923`: the Journey override first,
+    // then GameMode, plus the For-the-Worthy bump — `App::world_difficulty`).
     if app.world.hard_mode && app.world.downed_mech_boss_any() {
         crystal.defense_override = Some(18);
         crystal.max_hp = 3000;
@@ -37301,9 +37451,9 @@ pub(crate) fn use_etherian_crystal_at(app: &mut App, tx: i32, ty: i32) -> bool {
         crystal.defense_override = Some(20);
         crystal.max_hp = 5000;
     }
-    if difficulty >= 2 {
+    if app.master_mode() {
         crystal.max_hp *= 3;
-    } else if difficulty >= 1 {
+    } else if app.expert_mode() {
         crystal.max_hp *= 2;
     }
     crystal.hp = crystal.max_hp;

@@ -5435,7 +5435,7 @@ fn spawn_npc_at_raw(
         }
         // `:4719-4723`: `ZoneGraveyard && RollOnlyBadLuckExtreme(30) == 0`
         // → Moss Zombie (691). (At luck >= 0 the helper returns -1 without
-        // drawing, `Luck.cs:50-58`.)
+        // drawing, `Luck.cs:53-60`.)
         if ctx.flags.zone_graveyard
             && tr_core::loot::roll_only_bad_luck_extreme(rng, ctx.luck, 30) == 0
         {
@@ -8599,7 +8599,7 @@ mod tests {
     /// `spawn_npc_at_raw` consumes before `GetZombieSettings`' style roll:
     /// the marble/granite scan (`NPC.cs:1058-1142`) and then the spider band
     /// (`:1148-1176`). The C# order is `SetSpawnFlagsForChosenTile` at
-    /// `NPC.cs:335` immediately before `SpawnAnNPC` at `:336`; tests that
+    /// `NPC.cs:336` immediately before `SpawnAnNPC` at `:337`; tests that
     /// hand-replay the spawner stream must consume these first to stay
     /// aligned with the port.
     fn replay_chosen_tile_head(
@@ -8633,13 +8633,13 @@ mod tests {
 
     #[test]
     fn night_surface_multiplies() {
-        // NPC.cs:540-544: rate x0.6 -> 360, max x1.3 -> (float)6.5 -> 6.
+        // NPC.cs:534-537: rate x0.6 -> 360, max x1.3 -> (float)6.5 -> 6.
         let w = ground();
         let r = get_spawn_rate(&ctx(&w, 25.0 * 16.0, false), &mut UnifiedRandom::new(1));
         assert_eq!((r.spawn_rate, r.max_spawns), (360, 6));
     }
 
-    /// I8-13 — `NPC.cs:507-524`: the below-surface band splits on hardmode
+    /// I8-13 — `NPC.cs:508-525`: the below-surface band splits on hardmode
     /// (`×0.45/×1.8`) vs classic (`×0.5/×1.7`). The ground fixture puts the
     /// band at 1680..1840 px (`worldSurface*16 + sHeight` .. `rockLayer*16 +
     /// sHeight`), so 1750 px is inside it.
@@ -8660,9 +8660,9 @@ mod tests {
         );
     }
 
-    /// I8-16 — `NPC.cs:582-586`: surface snow under rain cover grows the cap
+    /// I8-16 — `NPC.cs:583-587`: surface snow under rain cover grows the cap
     /// by `cloudAlpha` and thins the rate by `(1 - cloudAlpha + 1)/2`;
-    /// `:744-748`: a nearby fairy calms spawning (×1.2 rate, ×0.8 cap).
+    /// `:745-749`: a nearby fairy calms spawning (×1.2 rate, ×0.8 cap).
     #[test]
     fn snow_cloud_alpha_and_fairy_modify_the_rate() {
         let w = ground();
@@ -8677,8 +8677,8 @@ mod tests {
         assert_eq!((r.spawn_rate, r.max_spawns), (720, 4), "600×1.2, 5×0.8");
     }
 
-    /// I8-17 — `NPC.cs:399`/`:419-424`: a nearby Shadow Candle clears the
-    /// `:410` wall-house `noWorms` write AND sets the effective `townNPCs` to
+    /// I8-17 — `NPC.cs:400`/`:420-424`: a nearby Shadow Candle clears the
+    /// `:411` wall-house `noWorms` write AND sets the effective `townNPCs` to
     /// 0 before every town-block arm reads it. With the candle both the
     /// surface `town ≥ 3` latch and the count-driven cap are skipped.
     #[test]
@@ -8688,22 +8688,22 @@ mod tests {
         // (`tr-core/src/edit/wall.rs:399`).
         let wall_i = w.index(0, 25);
         w.tiles[wall_i].wall = 1;
-        // Baseline: the house-wall write latches `noWorms` (`:410`) and the
-        // surface town ≥ 3 arm (`:902-920`) sets friendly + the ×0.6 cap.
+        // Baseline: the house-wall write latches `noWorms` (`:411`) and the
+        // surface town ≥ 3 arm (`:903-922`) sets friendly + the ×0.6 cap.
         let mut base = ctx(&w, 25.0 * 16.0, true);
         base.town_npcs = 3;
         let r = get_spawn_rate(&base, &mut UnifiedRandom::new(1));
         assert!(r.no_worms, "the wall-house write latches noWorms");
         assert!(r.spawn_friendly, "the town ≥ 3 arm sets friendly");
         assert_eq!((r.spawn_rate, r.max_spawns), (600, 3));
-        // A Shadow Candle sees the SAME player: noWorms cleared (`:421`) and
-        // townNPCs = 0 (`:423`), so the town block leaves the plain defaults.
+        // A Shadow Candle sees the SAME player: noWorms cleared (`:422`) and
+        // townNPCs = 0 (`:424`), so the town block leaves the plain defaults.
         let mut candle = ctx(&w, 25.0 * 16.0, true);
         candle.town_npcs = 3;
         candle.flags.zone_shadow_candle = true;
         let r = get_spawn_rate(&candle, &mut UnifiedRandom::new(1));
-        assert!(!r.no_worms, "the candle clears the wall-house noWorms (`:421`)");
-        assert!(!r.spawn_friendly, "townNPCs = 0 skips the town arms (`:423`)");
+        assert!(!r.no_worms, "the candle clears the wall-house noWorms (`:422`)");
+        assert!(!r.spawn_friendly, "townNPCs = 0 skips the town arms (`:424`)");
         assert_eq!((r.spawn_rate, r.max_spawns), (600, 5), "plain surface defaults");
         // Control: a candle with no house wall is inert (and the fixture below
         // proves the wall was the only `noWorms` source).
@@ -8769,7 +8769,7 @@ mod tests {
 
     #[test]
     fn deep_rock_layer_multiplies() {
-        // NPC.cs:487-491: rate x0.4 -> 240, max x1.9 -> 9.5 -> 9. The position
+        // NPC.cs:487, 502-506: rate x0.4 -> 240, max x1.9 -> 9.5 -> 9. The position
         // must clear rock_layer*16 + sHeight (640 + 1200 = 1840 px = tile 115).
         let w = ground();
         let r = get_spawn_rate(&ctx(&w, 120.0 * 16.0, true), &mut UnifiedRandom::new(1));
@@ -8778,7 +8778,7 @@ mod tests {
 
     #[test]
     fn the_nearby_ramp_speeds_up_empty_areas() {
-        // NPC.cs:673-677: nearby < max x 0.2 multiplies the rate by 0.6 —
+        // NPC.cs:671-678: nearby < max x 0.2 multiplies the rate by 0.6 —
         // smaller = more frequent spawns. Day surface: 600 x 0.6 = 360.
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, true);
@@ -8789,8 +8789,9 @@ mod tests {
 
     #[test]
     fn blood_moon_night_compounds() {
-        // NPC.cs:545-548: night x0.6/x1.3 then blood x0.3/x1.8:
-        // 600 -> 360 -> 108; 6.5 -> 11.7 -> 11.
+        // NPC.cs:534-542: night x0.6/x1.3 then blood x0.3/x1.8 with per-step
+        // (int) truncation: 600 -> 360 -> 108; max 5 -> (int)(5f*1.3f)=6 ->
+        // (int)(6f*1.8f)=10.
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, false);
         c.flags.blood_moon = true;
@@ -8800,11 +8801,11 @@ mod tests {
 
     #[test]
     fn jungle_town_tiers() {
-        // NPC.cs:604-621: town 0 x0.4/x1.5, town 1 x0.55/x1.4, town 2 x0.7/x1.3.
-        // The town block rides AFTER the jungle arm (NPC.cs:799-923 — the
+        // NPC.cs:608-629: town 0 x0.4/x1.5, town 1 x0.55/x1.4, town 2 x0.7/x1.3.
+        // The town block rides AFTER the jungle arm (NPC.cs:800-924 — the
         // jungle zone is not one of its closures): town 1 draws `Next(3)`
-        // — `== 1` → friendly + ×0.6, else ×2 (`:869-877`); town 2 draws
-        // `Next(3)` — `!= 0` → friendly + ×0.6, else ×3 (`:892-900`).
+        // — `== 1` → friendly + ×0.6, else ×2 (`:870-878`); town 2 draws
+        // `Next(3)` — `!= 0` → friendly + ×0.6, else ×3 (`:893-901`).
         let w = ground();
         for (town, jrate, jmax) in [(0, 96, 13), (1, 132, 12), (2, 168, 11)] {
             let mut c = ctx(&w, 120.0 * 16.0, true);
@@ -8814,11 +8815,11 @@ mod tests {
             let (want_rate, want_max) = match town {
                 0 => (96, 13),
                 1 => {
-                    let d = ref_rng.next_max(3); // `:869`
+                    let d = ref_rng.next_max(3); // `:870`
                     if d == 1 {
                         (jrate, (jmax as f32 as f64 * 0.6) as i32)
                     } else {
-                        (jrate * 2, jmax) // `:876` — `(float)spawnRate * 2f`
+                        (jrate * 2, jmax) // `:877` — `(float)spawnRate * 2f`
                     }
                 }
                 _ => {
@@ -8826,7 +8827,7 @@ mod tests {
                     if d != 0 {
                         (jrate, (jmax as f32 as f64 * 0.6) as i32)
                     } else {
-                        (jrate * 3, jmax) // `:899`
+                        (jrate * 3, jmax) // `:900`
                     }
                 }
             };
@@ -8836,7 +8837,7 @@ mod tests {
         }
     }
 
-    // ---- S1-F-11: the town-NPC distribution block (`NPC.cs:799-923`) ----
+    // ---- S1-F-11: the town-NPC distribution block (`NPC.cs:800-924`) ----
 
     /// The stream fingerprint after `run` — equal to a fresh stream's draws
     /// iff `run` consumed nothing (the `Next(n)` widths differ, but any
@@ -8854,7 +8855,7 @@ mod tests {
 
     #[test]
     fn the_town_block_consumes_no_rng_without_town_npcs() {
-        // `NPC.cs:803-853`: `townNPCs == 0` matches no arm of the
+        // `NPC.cs:804-854`: `townNPCs == 0` matches no arm of the
         // underworld/surface ladders — the block draws nothing even with
         // every gate open (underworld included).
         let w = ground();
@@ -8872,12 +8873,12 @@ mod tests {
 
     #[test]
     fn the_underworld_town_arms_draw_next2_then_next10_and_rescale() {
-        // `NPC.cs:801-853`: the underworld ladders draw `Next(2)`/`Next(10)`
+        // `NPC.cs:802-855`: the underworld ladders draw `Next(2)`/`Next(10)`
         // (town 1), `Next(4)`/`Next(5)` (town 2), `Next(10)`/`Next(3)`
         // (town ≥3) — in that order — latch `noWorms` from the first roll
-        // (`:809/:826/:842`) and pick the friendly cap-halving
-        // (`:813-815/:829-832/:845-848`) over the rate rescale
-        // (×1.25/×1.5/×2, `:818/:835/:851`). The depth ladder doubles the
+        // (`:810/:827/:843`) and pick the friendly cap-halving
+        // (`:814-816/:830-833/:846-849`) over the rate rescale
+        // (×1.25/×1.5/×2, `:819/:836/:852`). The depth ladder doubles the
         // cap first (5 → 10), so the friendly arm halves it to 5.
         let w = ground();
         let y = 620.0 * 16.0; // tile 620 > UnderworldLayer 600
@@ -8887,18 +8888,18 @@ mod tests {
             let mut ref_rng = UnifiedRandom::new(42);
             let (d1, d2, want_nw, want_fr, want_rate, want_max) = match town {
                 1 => {
-                    let a = ref_rng.next_max(2); // `:807`
-                    let b = ref_rng.next_max(10); // `:811`
+                    let a = ref_rng.next_max(2); // `:808`
+                    let b = ref_rng.next_max(10); // `:812`
                     (a, b, a == 0, b == 0, 750, 5)
                 }
                 2 => {
-                    let a = ref_rng.next_max(4); // `:824`
-                    let b = ref_rng.next_max(5); // `:828`
+                    let a = ref_rng.next_max(4); // `:825`
+                    let b = ref_rng.next_max(5); // `:829`
                     (a, b, a != 0, b == 0, 900, 5)
                 }
                 _ => {
-                    let a = ref_rng.next_max(10); // `:840`
-                    let b = ref_rng.next_max(3); // `:844`
+                    let a = ref_rng.next_max(10); // `:841`
+                    let b = ref_rng.next_max(3); // `:845`
                     (a, b, a != 0, b == 0, 1200, 5)
                 }
             };
@@ -8921,11 +8922,11 @@ mod tests {
 
     #[test]
     fn the_surface_town_arms_latch_no_worms_and_roll_the_ladders() {
-        // `NPC.cs:856-922`: the surface latches `noWorms` unconditionally
+        // `NPC.cs:856-923`: the surface latches `noWorms` unconditionally
         // (`:858/:883/:905`) and rolls the graveyard/peace-candle ladders —
         // no graveyard: town 1 `Next(3) == 1` → friendly + ×0.6 else ×2
         // (`:870-878`), town 2 `Next(3) != 0` → friendly + ×0.6 else ×3
-        // (`:893-901`), town ≥3 classic sets friendly without a draw and
+        // (`:892-900`), town ≥3 classic sets friendly without a draw and
         // always ×0.6 (`:917-921`, `!Main.expertMode` = `!npc_expert_mode`).
         let w = ground();
         let y = 25.0 * 16.0; // surface, day
@@ -8943,7 +8944,7 @@ mod tests {
                     )
                 }
                 2 => {
-                    let d = ref_rng.next_max(3); // `:893`
+                    let d = ref_rng.next_max(3); // `:892`
                     (
                         d != 0,
                         if d != 0 { 600 } else { 1800 },
@@ -8962,10 +8963,11 @@ mod tests {
 
     #[test]
     fn the_graveyard_arms_rescale_and_roll_the_friendly_chance() {
-        // `NPC.cs:860-868/:883-891/:905-912`: with `ZoneGraveyard` and no
+        // `NPC.cs:861-869/:884-892/:906-914`: with `ZoneGraveyard` and no
         // peace candle the gate short-circuits without a draw, rescales
-        // ×1.66/×2.33/×3 (`:862/:885/:907`), then rolls
-        // `Next(9)/Next(6)/Next(3) == 1` for the friendly ×0.6 halving.
+        // ×1.66/×2.33/×3 (`:863/:886/:908`), then rolls
+        // `Next(9)/Next(6)/Next(3) == 1` (`:864/:887/:909`) for the friendly
+        // ×0.6 halving.
         let w = ground();
         let y = 25.0 * 16.0;
         for town in [1, 2, 3] {
@@ -8975,15 +8977,15 @@ mod tests {
             let mut ref_rng = UnifiedRandom::new(42);
             let (want_fr, want_max) = match town {
                 1 => {
-                    let e = ref_rng.next_max(9); // `:863`
+                    let e = ref_rng.next_max(9); // `:864`
                     (e == 1, if e == 1 { 3 } else { 5 })
                 }
                 2 => {
-                    let e = ref_rng.next_max(6); // `:886`
+                    let e = ref_rng.next_max(6); // `:887`
                     (e == 1, if e == 1 { 3 } else { 5 })
                 }
                 _ => {
-                    let e = ref_rng.next_max(3); // `:908`
+                    let e = ref_rng.next_max(3); // `:909`
                     (e == 1, if e == 1 { 3 } else { 5 })
                 }
             };
@@ -8992,9 +8994,9 @@ mod tests {
             assert_eq!(
                 r.spawn_rate,
                 match town {
-                    1 => 996,  // (int)((double)600 * 1.66)   `:862`
-                    2 => 1398, // (int)((double)600 * 2.33)   `:885`
-                    _ => 1800, // (int)((float)600 * 3f)      `:907`
+                    1 => 996,  // (int)((double)600 * 1.66)   `:863`
+                    2 => 1398, // (int)((double)600 * 2.33)   `:886`
+                    _ => 1800, // (int)((float)600 * 3f)      `:908`
                 },
                 "town {town} graveyard rescale"
             );
@@ -9005,26 +9007,26 @@ mod tests {
 
     #[test]
     fn the_graveyard_gate_draws_next3_against_a_peace_candle() {
-        // `NPC.cs:860`: `ZoneGraveyard && (!ZonePeaceCandle || Next(3) == 0)`
+        // `NPC.cs:861`: `ZoneGraveyard && (!ZonePeaceCandle || Next(3) == 0)`
         // — against a peace candle the gate draws `Next(3)`; a non-zero roll
         // falls to the `else if (Next(3) == 1)` arm, which draws AGAIN —
-        // the double draw the C#'s short-circuit produces (`:869`).
+        // the double draw the C#'s short-circuit produces (`:870`).
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, true);
         c.town_npcs = 1;
         c.flags.zone_graveyard = true;
         c.flags.zone_peace_candle = true;
         let mut ref_rng = UnifiedRandom::new(42);
-        let g = ref_rng.next_max(3); // the gate roll (`:860`)
+        let g = ref_rng.next_max(3); // the gate roll (`:861`)
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(42));
         // The peace-candle modifier already rescaled the rate to 780 and the
         // cap to 3 (`:738-739`, the candle block ahead of the town block).
         if g == 0 {
-            let e = ref_rng.next_max(9); // `:863`
+            let e = ref_rng.next_max(9); // `:864`
             assert_eq!(r.spawn_rate, 1294, "the graveyard rescale (780 × 1.66)");
             assert_eq!(r.spawn_friendly, e == 1, "the Next(9) friendly roll");
         } else {
-            let d = ref_rng.next_max(3); // the else-if roll (`:869`) — a second draw
+            let d = ref_rng.next_max(3); // the else-if roll (`:870`) — a second draw
             assert_eq!(r.spawn_friendly, d == 1, "the second Next(3) decides");
             if r.spawn_friendly {
                 assert_eq!(r.max_spawns, 1, "the friendly halving of the 3 cap");
@@ -9036,7 +9038,7 @@ mod tests {
 
     #[test]
     fn the_town_gate_closes_on_invasion_events_evil_and_meteor() {
-        // `NPC.cs:799`: `!invaders && ((!bloodMoon && !pumpkinMoon &&
+        // `NPC.cs:800`: `!invaders && ((!bloodMoon && !pumpkinMoon &&
         // !snowMoon) || dayTime) && (!eclipse || !dayTime) && !flag &&
         // !ZoneCrimson && !ZoneMeteor && !ZoneOldOneArmy` — each closure
         // leaves the stream untouched and the flags false. The port reads
@@ -9080,7 +9082,7 @@ mod tests {
 
     #[test]
     fn the_town_gate_follows_the_event_time_of_day_arms() {
-        // `NPC.cs:799`: an event closes the gate only in its own half —
+        // `NPC.cs:800`: an event closes the gate only in its own half —
         // blood/pumpkin/snow at night (`|| Main.dayTime`), an eclipse at day
         // (`|| !Main.dayTime`). In the other half the ladders still draw.
         let w = ground();
@@ -9309,7 +9311,7 @@ mod tests {
 
     #[test]
     fn dungeon_pre_skeletron_is_rate_ten() {
-        // NPC.cs:806-809: ZoneDungeon && !downedBoss3 -> spawnRate = 10 (the
+        // NPC.cs:787-790: ZoneDungeon && !downedBoss3 -> spawnRate = 10 (the
         // chain multipliers run first; the override is last).
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, true);
@@ -9488,7 +9490,7 @@ mod tests {
 
     #[test]
     fn w4_c3_the_water_bolt_mimic_spawns_at_the_closest_book_closed() {
-        // `NPC.cs:2745-2753`: Next(8) == 0 -> AI_FindNearbyBook (closest,
+        // `NPC.cs:2756-2764`: Next(8) == 0 -> AI_FindNearbyBook (closest,
         // on-screen-gated) -> SpawnNPC(bookX*16+8, bookY*16, 694, ai3=3).
         // A book tile (50) in the scan rect, off-screen; the mimic lands
         // at the book with ai[3] = 3 (the closed book).
@@ -9502,8 +9504,9 @@ mod tests {
         let mut found = None;
         for seed in 1..6000u64 {
             let mut c = dungeon_ctx(&w, false);
-            // The player far left so the book at x=215 passes the on-screen
-            // check (the spawn-screen rect is centred on the player).
+            // The player far left so the book at x=215 passes the off-screen
+            // check (CheckNotSpawningOnScreen: the spawn-screen rect is
+            // centred on the player).
             c.player_center = (0.0, 330.0 * 16.0);
             c.player_pos = (0.0, 330.0 * 16.0);
             if let Some(n) = spawn_npc_at(&c, &mut UnifiedRandom::new(seed as i32), 210, 340 * 16, false, false, false) {
@@ -9525,7 +9528,8 @@ mod tests {
     fn w4_c3_the_dungeon_band_is_terminal_and_deterministic() {
         // The band returns inside every arm (the C#'s return-per-arm shape);
         // the same seed replays the same outcome. The pre-Skeletron Guardian
-        // arm consumes nothing and returns None.
+        // arm first draws the `RollLuck(7)` wall re-roll (`NPC.cs:2649`) and
+        // then spawns the 68 Dungeon Guardian (`NPC.cs:2653-2662`).
         let w = dungeon_world();
         for seed in 1..200u64 {
             let c = dungeon_ctx(&w, true);
@@ -9610,20 +9614,20 @@ mod tests {
 
     #[test]
     fn the_rate_floor_and_cap_hold() {
-        // NPC.cs:741-751: rate >= 60 (600x0.1), max <= 15 (5x3). The deepest
+        // NPC.cs:750-757: rate >= 60 (600x0.1), max <= 15 (5x3). The deepest
         // vanilla-compoundable stack here: underground desert x0.2/x3 capped.
         let w = ground();
         let mut c = ctx(&w, 120.0 * 16.0, true);
         c.flags.zone_underground_desert = true;
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
-        // 600 x0.4 (deep) x0.2 (UD) = 48 -> floored at 60 (NPC.cs:741-744).
+        // 600 x0.4 (deep) x0.2 (UD) = 48 -> floored at 60 (NPC.cs:750-753).
         assert_eq!(r.spawn_rate, 60);
         assert_eq!(r.max_spawns, 15, "x3 of 5 capped at 15");
     }
 
     #[test]
     fn moon_event_forces_the_raid_pacing() {
-        // NPC.cs:771-775: maxSpawns = 5 x (2 + 0.3x1) = 11, spawnRate = 20 —
+        // NPC.cs:772-776: maxSpawns = 5 x (2 + 0.3x1) = 11, spawnRate = 20 —
         // gated on the player above the surface line (25 < worldSurface 30).
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, false);
@@ -9634,14 +9638,14 @@ mod tests {
 
     #[test]
     fn the_moon_pacing_keeps_the_unpaced_rate_underground() {
-        // `NPC.cs:771`: `(Main.pumpkinMoon || Main.snowMoon) &&
+        // `NPC.cs:772`: `(Main.pumpkinMoon || Main.snowMoon) &&
         // (Main.remixWorld || player.position.Y < Main.worldSurface * 16.0)`
         // — an UNDERGROUND player during a moon event keeps the un-paced
         // rate (research 24's errata; the port had applied it everywhere).
         // y = 600 px = tile 37.5 >= worldSurface 30, but below the depth
         // band's `worldSurface*16 + sHeight` = 1680 px, so the plain night
         // arm applies: 600 x0.6 = 360, (float)6.5 -> 6. The inner night
-        // moon arm (`:542-546`) carries the same `< worldSurface*16` gate,
+        // moon arm (`:543-547`) carries the same `< worldSurface*16` gate,
         // so neither the x0.2/x2 nor the 20/11 override fires.
         let w = ground();
         let mut c = ctx(&w, 600.0, false);
@@ -9657,7 +9661,7 @@ mod tests {
 
     #[test]
     fn invaders_override_forces_the_raid_pacing() {
-        // NPC.cs:781-785: maxSpawns = 5 x (2 + 0.3x1) = 11, spawnRate = 20.
+        // NPC.cs:782-786: maxSpawns = 5 x (2 + 0.3x1) = 11, spawnRate = 20.
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, false);
         c.invaders = true;
@@ -9669,7 +9673,7 @@ mod tests {
     fn dd2_reset_restores_defaults_after_moon_pacing_and_closes_the_town_gate() {
         // `NPC.cs:777-781`: `if (DD2Event.Ongoing && ZoneOldOneArmy) {
         // maxSpawns = defaultMaxSpawns; spawnRate = defaultSpawnRate; }`
-        // sits AFTER the moon-event pacing (`:771-775`) and BEFORE the
+        // sits AFTER the moon-event pacing (`:772-776`) and BEFORE the
         // invaders override (`:782-786`).
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, false);
@@ -9719,7 +9723,7 @@ mod tests {
         let seed = 11;
         let opened = post_draws(seed, |rng| {
             let r = get_spawn_rate(&open, rng);
-            assert!(r.no_worms, "the surface latch (`:904`)");
+            assert!(r.no_worms, "the surface latch (`:905`)");
         });
         assert_ne!(opened, fresh_draws(seed), "the open gate draws");
         let shut = post_draws(seed, |rng| {
@@ -9753,7 +9757,7 @@ mod tests {
         let seed = 42;
         let got = post_draws(seed, |rng| {
             let r = get_spawn_rate(&classic, rng);
-            assert!(r.no_worms, "the surface latch (`:904`)");
+            assert!(r.no_worms, "the surface latch (`:905`)");
             assert!(r.spawn_friendly, "classic short-circuits to friendly");
             assert_eq!(r.max_spawns, 3, "`(float)(5) * 0.6` (`:921`)");
         });
@@ -9832,7 +9836,7 @@ mod tests {
             let got = post_draws(seed, |rng| {
                 let r = get_spawn_rate(&c, rng);
                 if open {
-                    assert!(r.no_worms, "case {i}: the surface latch (`:882`)");
+                    assert!(r.no_worms, "case {i}: the surface latch (`:883`)");
                 } else {
                     assert!(!r.no_worms && !r.spawn_friendly, "case {i} closed");
                 }
@@ -9847,17 +9851,17 @@ mod tests {
 
     #[test]
     fn the_invaders_override_outranks_the_chain_but_yields_to_the_dungeon_ten() {
-        // The override (`NPC.cs:781-785`) runs AFTER the floor/cap
-        // (`:749-756`), so it overwrites whatever the chain produced; the
-        // pre-Skeletron dungeon arm (`:786-789`) runs AFTER it and takes
+        // The override (`NPC.cs:782-786`) runs AFTER the floor/cap
+        // (`:750-757`), so it overwrites whatever the chain produced; the
+        // pre-Skeletron dungeon arm (`:787-790`) runs AFTER it and takes
         // the rate back to 10 while the override's max 11 stays.
         let w = ground();
         let mut c = ctx(&w, 25.0 * 16.0, false);
-        c.flags.blood_moon = true; // the chain would give 108/10 (`:540-548`)
+        c.flags.blood_moon = true; // the chain would give 108/10 (`:534-542`)
         c.invaders = true;
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!((r.spawn_rate, r.max_spawns), (20, 11));
-        c.flags.zone_dungeon = true; // `:786-789` after the override
+        c.flags.zone_dungeon = true; // `:787-790` after the override
         let r = get_spawn_rate(&c, &mut UnifiedRandom::new(1));
         assert_eq!((r.spawn_rate, r.max_spawns), (10, 11));
         c.flags.downed_boss3 = true; // Skeletron down — the dungeon arm off
@@ -9867,8 +9871,8 @@ mod tests {
 
     #[test]
     fn the_invaders_rate_stage_draws_nothing() {
-        // The override (`NPC.cs:781-785`) is pure arithmetic and the town
-        // gate's `!invaders` term (`:799`) closes the block — the whole
+        // The override (`NPC.cs:782-786`) is pure arithmetic and the town
+        // gate's `!invaders` term (`:800`) closes the block — the whole
         // rate stage consumes zero draws even with town NPCs and a
         // graveyard up (the invasion ladder's draws come later, in
         // `SpawnAnNPC`).
@@ -9886,7 +9890,7 @@ mod tests {
         assert_eq!(got, fresh_draws(seed), "the rate stage must draw nothing");
     }
 
-    /// One C#-transcribed reference run of the town block (`NPC.cs:799-923`):
+    /// One C#-transcribed reference run of the town block (`NPC.cs:800-924`):
     /// consumes the arm's draws from `reference` in the vanilla order (the
     /// census — every width and condition re-derived from the source, not
     /// from the port) and returns the expected (rate, max, noWorms,
@@ -9898,6 +9902,8 @@ mod tests {
         town: i32,
         graveyard: bool,
         peace_candle: bool,
+        low_tiles: bool,
+        expert_mode: bool,
         base: (i32, i32),
     ) -> (i32, i32, bool, bool) {
         let (mut rate, mut max) = base;
@@ -9905,86 +9911,99 @@ mod tests {
         if underworld {
             match town {
                 1 => {
-                    nw = reference.next_max(2) == 0; // `:807`
-                    if reference.next_max(10) == 0 {
-                        // `:811` — always drawn, the `if` is not an else-if
-                        fr = true;
-                        max = (max as f32 as f64 * 0.5) as i32; // `:814`
-                    } else {
-                        rate = (rate as f32 as f64 * 1.25) as i32; // `:818`
+                    // `:806`: `!WorldGen.Skyblock.lowTiles` guards the whole arm.
+                    if !low_tiles {
+                        nw = reference.next_max(2) == 0; // `:808`
+                        if reference.next_max(10) == 0 {
+                            // `:812` — always drawn, the `if` is not an else-if
+                            fr = true;
+                            max = (max as f32 as f64 * 0.5) as i32; // `:815`
+                        } else {
+                            rate = (rate as f32 as f64 * 1.25) as i32; // `:819`
+                        }
                     }
                 }
                 2 => {
-                    nw = reference.next_max(4) != 0; // `:824`
+                    nw = reference.next_max(4) != 0; // `:825`
                     if reference.next_max(5) == 0 {
-                        // `:828`
+                        // `:829`
                         fr = true;
-                        max = (max as f32 as f64 * 0.5) as i32; // `:831`
+                        max = (max as f32 as f64 * 0.5) as i32; // `:832`
                     } else {
-                        rate = (rate as f32 as f64 * 1.5) as i32; // `:835`
+                        rate = (rate as f32 as f64 * 1.5) as i32; // `:836`
                     }
                 }
-                _ => {
-                    nw = reference.next_max(10) != 0; // `:840`
+                3.. => {
+                    nw = reference.next_max(10) != 0; // `:841`
                     if reference.next_max(3) == 0 {
-                        // `:844`
+                        // `:845`
                         fr = true;
-                        max = (max as f32 as f64 * 0.5) as i32; // `:847`
+                        max = (max as f32 as f64 * 0.5) as i32; // `:848`
                     } else {
-                        rate = (rate as f32 * 2.0) as i32; // `:851` `(float)x * 2f`
+                        rate = (rate as f32 * 2.0) as i32; // `:852` `(float)x * 2f`
                     }
                 }
+                _ => {}
             }
-        } else {
-            nw = true; // `:857/:882/:904` — the unconditional surface latch
-            // `:860/:883/:905`: `ZoneGraveyard && (!ZonePeaceCandle ||
-            // Next(3) == 0)` — the gate draw fires only against a candle.
-            let graveyard_arm = graveyard && (!peace_candle || reference.next_max(3) == 0);
-            match town {
-                1 => {
-                    if graveyard_arm {
-                        rate = (rate as f32 as f64 * 1.66) as i32; // `:862`
-                        if reference.next_max(9) == 1 {
-                            // `:863`
+        } else if town >= 1 {
+            nw = true; // `:858/:883/:905` — the unconditional surface latch
+            if town == 1 && low_tiles {
+                // `:859`: the low-tile worlds skip the townNPCs == 1 ladder.
+            } else {
+                // `:861/:884/:906`: `ZoneGraveyard && (!ZonePeaceCandle ||
+                // Next(3) == 0)` — the gate draw fires only against a candle.
+                let graveyard_arm =
+                    graveyard && (!peace_candle || reference.next_max(3) == 0);
+                match town {
+                    1 => {
+                        if graveyard_arm {
+                            rate = (rate as f32 as f64 * 1.66) as i32; // `:863`
+                            if reference.next_max(9) == 1 {
+                                // `:864`
+                                fr = true;
+                                max = (max as f32 as f64 * 0.6) as i32; // `:867`
+                            }
+                        } else if reference.next_max(3) == 1 {
+                            // `:870` — a SECOND Next(3) after a failed gate
                             fr = true;
-                            max = (max as f32 as f64 * 0.6) as i32; // `:866`
+                            max = (max as f32 as f64 * 0.6) as i32; // `:873`
+                        } else {
+                            rate = (rate as f32 * 2.0) as i32; // `:877`
                         }
-                    } else if reference.next_max(3) == 1 {
-                        // `:869` — a SECOND Next(3) after a failed gate
-                        fr = true;
-                        max = (max as f32 as f64 * 0.6) as i32; // `:872`
-                    } else {
-                        rate = (rate as f32 * 2.0) as i32; // `:876`
                     }
-                }
-                2 => {
-                    if graveyard_arm {
-                        rate = (rate as f32 as f64 * 2.33) as i32; // `:885`
-                        if reference.next_max(6) == 1 {
-                            // `:886`
+                    2 => {
+                        if graveyard_arm {
+                            rate = (rate as f32 as f64 * 2.33) as i32; // `:886`
+                            if reference.next_max(6) == 1 {
+                                // `:887`
+                                fr = true;
+                                max = (max as f32 as f64 * 0.6) as i32; // `:890`
+                            }
+                        } else if reference.next_max(3) != 0 {
+                            // `:892`
                             fr = true;
-                            max = (max as f32 as f64 * 0.6) as i32; // `:889`
+                            max = (max as f32 as f64 * 0.6) as i32; // `:896`
+                        } else {
+                            rate = (rate as f32 * 3.0) as i32; // `:900`
                         }
-                    } else if reference.next_max(3) != 0 {
-                        // `:892`
-                        fr = true;
-                        max = (max as f32 as f64 * 0.6) as i32; // `:895`
-                    } else {
-                        rate = (rate as f32 * 3.0) as i32; // `:899`
                     }
-                }
-                _ => {
-                    if graveyard_arm {
-                        rate = (rate as f32 * 3.0) as i32; // `:907`
-                        if reference.next_max(3) == 1 {
-                            // `:908`
-                            fr = true;
-                            max = (max as f32 as f64 * 0.6) as i32; // `:911`
+                    3.. => {
+                        if graveyard_arm {
+                            rate = (rate as f32 * 3.0) as i32; // `:908`
+                            if reference.next_max(3) == 1 {
+                                // `:909`
+                                fr = true;
+                                max = (max as f32 as f64 * 0.6) as i32; // `:912`
+                            }
+                        } else {
+                            // `:917`: `if (!Main.expertMode || Main.rand.Next(30) != 0)`
+                            if !expert_mode || reference.next_max(30) != 0 {
+                                fr = true; // `:919`
+                            }
+                            max = (max as f32 as f64 * 0.6) as i32; // `:921`
                         }
-                    } else {
-                        fr = true; // `:918` (`Main.expertMode` off, `:916` draws nothing)
-                        max = (max as f32 as f64 * 0.6) as i32; // `:920`
                     }
+                    _ => {}
                 }
             }
         }
@@ -9993,57 +10012,69 @@ mod tests {
 
     #[test]
     fn the_town_block_census_replays_the_c_draw_order_across_seeds() {
-        // The CRITICAL census: every town arm × depth × graveyard/candle
-        // combination, 63 seeds each — the port's `SpawnRate` AND its whole
-        // stream tail must equal the C#-transcribed reference (the draw
-        // widths, order and short-circuits of `NPC.cs:799-923`).
-        let w = ground();
-        // The graveyard ladders are surface-only (`NPC.cs:855-921`); the
-        // underworld arms (`:803-853`) never read the graveyard/candles.
+        // The CRITICAL census: every town arm (incl. 0) × depth ×
+        // graveyard/candle × Skyblock.lowTiles × Main.expertMode, 63 seeds
+        // each — the port's `SpawnRate` AND its whole stream tail must equal
+        // the C#-transcribed reference (the draw widths, order and
+        // short-circuits of `NPC.cs:800-924`).
+        // The graveyard ladders are surface-only (`NPC.cs:856-923`); the
+        // underworld arms (`:804-854`) never read the graveyard/candles.
         const UNDERWORLD_COMBOS: &[(bool, bool)] = &[(false, false)];
         const SURFACE_COMBOS: &[(bool, bool)] =
             &[(false, false), (true, false), (true, true)];
         for underworld in [false, true] {
             let y = if underworld { 620.0 * 16.0 } else { 25.0 * 16.0 };
             let combos = if underworld { UNDERWORLD_COMBOS } else { SURFACE_COMBOS };
-            for town in [1, 2, 3] {
-                for &(graveyard, peace) in combos {
-                    for seed in 1..64u64 {
-                        let mut c = ctx(&w, y, true);
-                        c.town_npcs = town;
-                        c.flags.zone_graveyard = graveyard;
-                        c.flags.zone_peace_candle = peace;
-                        // The chain ahead of the block: the peace candle
-                        // alone rescales 600→780 / 5→3 (`:738-739`); the
-                        // underworld depth ladder doubles the cap 5→10
-                        // (`:485`).
-                        let base = if underworld {
-                            (600, 10)
-                        } else if peace {
-                            (780, 3)
-                        } else {
-                            (600, 5)
-                        };
-                        let mut reference = UnifiedRandom::new(seed as i32);
-                        let want = town_block_reference(
-                            &mut reference,
-                            underworld,
-                            town,
-                            graveyard,
-                            peace,
-                            base,
-                        );
-                        let mut rng = UnifiedRandom::new(seed as i32);
-                        let r = get_spawn_rate(&c, &mut rng);
-                        let got = (r.spawn_rate, r.max_spawns, r.no_worms, r.spawn_friendly);
-                        assert_eq!(
-                            got, want,
-                            "underworld {underworld} town {town} graveyard {graveyard} peace {peace} seed {seed}"
-                        );
-                        assert_eq!(
-                            rng, reference,
-                            "the draw census: underworld {underworld} town {town} graveyard {graveyard} peace {peace} seed {seed}"
-                        );
+            for low_tiles in [false, true] {
+                for expert in [false, true] {
+                    let mut w = ground();
+                    w.skyblock_low_tiles = low_tiles;
+                    if expert {
+                        w.game_mode = 1; // Expert → `Main.expertMode`
+                    }
+                    for town in [0, 1, 2, 3] {
+                        for &(graveyard, peace) in combos {
+                            for seed in 1..64u64 {
+                                let mut c = ctx(&w, y, true);
+                                c.town_npcs = town;
+                                c.flags.zone_graveyard = graveyard;
+                                c.flags.zone_peace_candle = peace;
+                                // The chain ahead of the block: the peace candle
+                                // alone rescales 600→780 / 5→3 (`:738-739`); the
+                                // underworld depth ladder doubles the cap 5→10
+                                // (`:485`); `lowTiles` halves the rate (`:793`).
+                                let base = if underworld {
+                                    (if low_tiles { 300 } else { 600 }, 10)
+                                } else if peace {
+                                    (if low_tiles { 390 } else { 780 }, 3)
+                                } else {
+                                    (if low_tiles { 300 } else { 600 }, 5)
+                                };
+                                let mut reference = UnifiedRandom::new(seed as i32);
+                                let want = town_block_reference(
+                                    &mut reference,
+                                    underworld,
+                                    town,
+                                    graveyard,
+                                    peace,
+                                    low_tiles,
+                                    expert,
+                                    base,
+                                );
+                                let mut rng = UnifiedRandom::new(seed as i32);
+                                let r = get_spawn_rate(&c, &mut rng);
+                                let got =
+                                    (r.spawn_rate, r.max_spawns, r.no_worms, r.spawn_friendly);
+                                assert_eq!(
+                                    got, want,
+                                    "underworld {underworld} low_tiles {low_tiles} expert {expert} town {town} graveyard {graveyard} peace {peace} seed {seed}"
+                                );
+                                assert_eq!(
+                                    rng, reference,
+                                    "the draw census: underworld {underworld} low_tiles {low_tiles} expert {expert} town {town} graveyard {graveyard} peace {peace} seed {seed}"
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -10384,7 +10415,7 @@ mod tests {
     #[test]
     fn the_night_ladder_produces_both_eyes_and_zombies() {
         // The 1/6 eye roll and the zombie fallthrough both hit across the
-        // seed sweep (NPC.cs:4561 vs :4764+).
+        // seed sweep (NPC.cs:4561 vs :4778+).
         let w = ground_tall();
         let c = night_ctx_flags(&w, false, false);
         let mut eyes = 0;

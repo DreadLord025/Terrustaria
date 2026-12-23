@@ -694,7 +694,7 @@ pub fn no_earlymode_loot_when_spawned_from_statue(kind: i32) -> bool {
 /// `Main.rand.NextFloat()` draw misses the rarity OR nobody interacted.
 /// The float draw happens ONLY inside the rarity arm (the `||` chain
 /// short-circuits: a non-statue kill and the early-mode refusal draw
-/// nothing). `any_interactions` is `NPC.AnyInteractions` (`:78722-78742`).
+/// nothing). `any_interactions` is `NPC.AnyInteractions` (`:79676-79696`).
 pub fn statue_loot_refused(
     rng: &mut dyn DropRng,
     spawned_from_statue: bool,
@@ -731,17 +731,17 @@ pub fn drop_money(
 ) {
     let mut num = 0f32;
     // The luck double-roll: `NextFloat() < |luck|` rolls twice; positive luck
-    // keeps the best roll, negative the worst (`NPC.cs:79622-79626`).
+    // keeps the best roll, negative the worst (`NPC.cs:80596-80599`).
     let rolls = if rng.next_float() < luck.abs() { 2 } else { 1 };
     for i in 0..rolls {
         let mut roll = value;
         if midas {
-            // `Midas`: `* (1 + Next(30, 51) * 0.01f)` (`:79634-79637`).
+            // `Midas`: `* (1 + Next(30, 51) * 0.01f)` (`NPC.cs:80603-80606`).
             roll *= 1.0 + rng.next_range(30, 51) as f32 * 0.01;
         }
         roll *= 1.0 + rng.next_range(-20, 76) as f32 * 0.01;
         // The bonus chains: 1/2:+5-10 %, 1/4:+10-20 %, 1/8:+15-30 %,
-        // 1/16:+20-40 %, 1/32:+25-50 %, 1/64:+50-100 % (`:79641-79664`).
+        // 1/16:+20-40 %, 1/32:+25-50 %, 1/64:+50-100 % (`NPC.cs:80608-80631`).
         if rng.next_range(0, 2) == 0 {
             roll *= 1.0 + rng.next_range(5, 11) as f32 * 0.01;
         }
@@ -764,7 +764,7 @@ pub fn drop_money(
             roll *= 1.0 + rng.next_range(0, 101) as f32 * 0.01;
         }
         // The first roll is the floor; later rolls win by best/worst luck
-        // (`:79666-79676`).
+        // (`NPC.cs:80636-80650`).
         if i == 0 {
             num = roll;
         } else if luck < 0.0 {
@@ -777,7 +777,7 @@ pub fn drop_money(
     }
     num += extra_value;
 
-    // The coin split (`:79680-80105`). Every tier shrink-rolls a >50 count
+    // The coin split (`NPC.cs:80653-80721`). Every tier shrink-rolls a >50 count
     // down (`Next(5) == 0` then `Next(3) + 1`, twice; copper's second roll is
     // `Next(4) + 1`) and the copper remainder clamps to >= 1. The loop guard
     // truncates (`while ((int)num > 0)`), so a sub-1 remainder exits instead
@@ -3264,15 +3264,31 @@ mod tests {
         );
         assert_eq!(ra.state, rb.state);
         assert_eq!(out_a, out_b);
-        // More rerolls: the stack stays in range when it drops.
-        let mut c = crate::tile_light::FastRandom::new(12);
+        // More rerolls: a valid stack range (1..=3) is drawn on the hit and
+        // missed gates drop nothing. The first gate hits (0 < 1), short-
+        // circuits the remaining rolls, then the stack roll asks Next(1, 4).
+        let mut rng = ScriptRng::new(&[], &[0, 2]);
         let mut out_c = Vec::new();
-        resolve_rule(
-            CommonDropWithRerolls::new(9, 5, 2, 3, 2).as_ref(),
-            &mut info(&mut c),
+        let rc = resolve_rule(
+            CommonDropWithRerolls::new(9, 5, 2, 1, 3).as_ref(),
+            &mut info_npc(&mut rng, LootNpc::default()),
             &mut out_c,
         );
-        assert!(out_c.is_empty() || (1..=3).contains(&out_c[0].stack));
+        assert_eq!(rc.state, DropResultState::Success);
+        assert_eq!(out_c.len(), 1);
+        assert_eq!(out_c[0].stack, 2);
+        assert_eq!(rng.ranges, [(0, 2), (1, 4)]);
+        // All six gate rolls miss (rerolls + 1): FailedRandomRoll, no stack draw.
+        let mut rng = ScriptRng::new(&[], &[1, 1, 1, 1, 1, 1]);
+        let mut out_c = Vec::new();
+        let rc = resolve_rule(
+            CommonDropWithRerolls::new(9, 5, 2, 1, 3).as_ref(),
+            &mut info_npc(&mut rng, LootNpc::default()),
+            &mut out_c,
+        );
+        assert_eq!(rc.state, DropResultState::FailedRandomRoll);
+        assert!(out_c.is_empty());
+        assert_eq!(rng.ranges, [(0, 2); 6]);
     }
 
     #[test]
@@ -3299,15 +3315,31 @@ mod tests {
             assert!(req.scattered, "DropOneByOne passes scattered: true");
             assert!((1..=2).contains(&req.stack));
         }
-        // The per-player bonus widens the chunk range with 4 active players.
-        let mut rng = crate::tile_light::FastRandom::new(13);
-        let mut i = info(&mut rng);
+        // The per-player bonus widens the chunk range with 4 active players
+        // (`DropOneByOne.cs:49-51`): min = 1 + 4*1 = 5, max = 2 + 4*2 = 10,
+        // so each chunk's stack asks Next(5, 11).
+        let bonus_rule = DropOneByOne::new(
+            502,
+            DropOneByOneParams {
+                chance_numerator: 1,
+                chance_denominator: 1,
+                min_drops_count: 2,
+                max_drops_count: 3,
+                min_stack_per_chunk_base: 1,
+                max_stack_per_chunk_base: 2,
+                bonus_min_per_player: 1,
+                bonus_max_per_player: 2,
+            },
+        );
+        let mut rng = ScriptRng::new(&[], &[0, 2, 5, 10]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
         i.active_players = 4;
         let mut out = Vec::new();
-        resolve_rule(rule.as_ref(), &mut i, &mut out);
-        for req in &out {
-            assert!((1..=2).contains(&req.stack) || (1..=5).contains(&req.stack));
-        }
+        resolve_rule(bonus_rule.as_ref(), &mut i, &mut out);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out.iter().map(|req| req.stack).collect::<Vec<_>>(), vec![5, 10]);
+        drop(i);
+        assert_eq!(rng.ranges, [(0, 1), (2, 4), (5, 11), (5, 11)]);
     }
 
     #[test]
@@ -3371,7 +3403,7 @@ mod tests {
     }
 
     /// W4-f35 doc-sweep: the master pet/mount rule
-    /// (`DropPerPlayerOnThePlayer.cs:22-29` → `CommonCode.cs:34-56`)
+    /// (`DropPerPlayerOnThePlayer.cs:22-29` → `CommonCode.cs:35-58`)
     /// draws the stack ONCE as a call argument BEFORE the per-player
     /// gate (the C# argument-evaluation order), the gate is the PLAIN
     /// `rng.Next(denominator)` (no RollLuck), and the CommonCode tail
@@ -3394,14 +3426,14 @@ mod tests {
         assert_eq!(r.state, DropResultState::Success);
         assert_eq!(out.len(), 1);
         assert_eq!((out[0].item, out[0].stack), (4797, 1));
-        assert!(out[0].resets_money, "CommonCode.cs:55 zeroes npc.value");
+        assert!(out[0].resets_money, "CommonCode.cs:57 zeroes npc.value");
         drop(i);
         // The STACK draw precedes the gate draw (the argument order).
         assert_eq!(rng.ranges, [(1, 2), (0, 4)]);
 
         // Gate MISS: the stack STILL draws (the argument is evaluated
         // before the call), the gate (0,4) = 3 misses, nothing drops —
-        // but the money reset still fires (`CommonCode.cs:55`, signalled as
+        // but the money reset still fires (`CommonCode.cs:57`, signalled as
         // the item-less `{ item: 0, resets_money: true }` request,
         // loot.rs:2191-2203).
         let mut rng = ScriptRng::new(&[], &[1, 3]);
@@ -3437,11 +3469,11 @@ mod tests {
     }
 
     /// W4-f35 LOOT FINAL: `SoulOfWhateverConditionCanDrop`
-    /// (`Conditions.cs:1579-1612`) is a FULL gate, not a depth flag — the
+    /// (`Conditions.cs:1574-1607`) is a FULL gate, not a depth flag — the
     /// boss / DontDropDungeonKeysOrSouls / six-type refusals, the hardmode
     /// + lifeMax + friendly + value terms, then the classic depth band;
     /// the remix world IGNORES the depth term. Both soul conditions AND
-    /// the gate (`SoulOfLight` `:856-865`, `SoulOfNight` `:830-843`).
+    /// the gate (`SoulOfLight` `:853-860`, `SoulOfNight` `:827-838`).
     /// The gate draws NOTHING (an empty script proves it).
     #[test]
     fn w4_f35_soul_gate_is_the_full_condition_not_a_depth_flag() {
@@ -3485,24 +3517,24 @@ mod tests {
         both_refuse(
             soul_flags,
             LootNpc { is_boss: true, ..soul_npc },
-            "boss (:1581)",
+            "boss (:1576-1578)",
         );
         both_refuse(
             soul_flags,
             LootNpc { dont_drop_keys: true, ..soul_npc },
-            "DontDropDungeonKeysOrSouls (:1585)",
+            "DontDropDungeonKeysOrSouls (:1580)",
         );
         for kind in [1, 13, 14, 15, 121, 535] {
             both_refuse(
                 soul_flags,
                 LootNpc { kind, ..soul_npc },
-                "the exempt type (:1589-1597)",
+                "the exempt type (:1584-1592)",
             );
         }
         both_refuse(
             LootFlags { hard_mode: false, ..soul_flags },
             soul_npc,
-            "pre-hardmode (:1601/:1606)",
+            "pre-hardmode (:1596/:1601)",
         );
         both_refuse(
             soul_flags,
@@ -3525,7 +3557,7 @@ mod tests {
             "above rockLayer (classic depth)",
         );
 
-        // The remix world drops the DEPTH term only (`:1599-1605`): the
+        // The remix world drops the DEPTH term only (`:1594-1600`): the
         // surface kill (depth false) passes; a pre-hardmode remix kill
         // still refuses.
         let mut rng = ScriptRng::new(&[], &[]);
@@ -3628,9 +3660,26 @@ mod tests {
 
         // The no-interaction refusal: the float STILL draws first (the
         // `NextFloat() >= rarity || !AnyInteractions()` order), then the
-        // interaction term refuses even on a passing float.
+        // interaction term refuses even on a passing float. Count the
+        // `next_float` calls with a probe: a reversed `!any_interactions || ...`
+        // short-circuit would skip the draw (0 calls) and fail here.
+        struct FloatCounter<'a> {
+            rng: &'a mut ScriptRng,
+            floats: usize,
+        }
+        impl DropRng for FloatCounter<'_> {
+            fn next_range(&mut self, min: i32, max: i32) -> i32 {
+                self.rng.next_range(min, max)
+            }
+            fn next_float(&mut self) -> f32 {
+                self.floats += 1;
+                self.rng.next_float()
+            }
+        }
         let mut rng = ScriptRng::new(&[0.0], &[]);
-        assert!(statue_loot_refused(&mut rng, true, 42, true, false));
+        let mut probe = FloatCounter { rng: &mut rng, floats: 0 };
+        assert!(statue_loot_refused(&mut probe, true, 42, true, false));
+        assert_eq!(probe.floats, 1, "the float draws before !AnyInteractions");
 
         // The 0.0 rarity (the Mimic 85): any float >= 0 refuses.
         let mut rng = ScriptRng::new(&[0.0], &[]);
@@ -3719,71 +3768,104 @@ mod tests {
 
     #[test]
     fn drop_money_splits_a_small_value_into_copper() {
-        // A 25-copper blue slime with no luck/midas/blood-moon: the ±20-75 %
-        // spread gives 20..=42 copper; the single stack is the coin id 71.
-        let mut rng = crate::tile_light::FastRandom::new(101);
+        // ScriptRng-pinned (NPC.cs:80596-80720): the luck gate float, the
+        // ±20-75 % spread draw = 0 -> 25.0, the six bonus-chain rolls all
+        // miss, the copper split keeps count 25 (no shrink, Next(5) = 1).
+        let mut rng = ScriptRng::new(&[0.0], &[0, 1, 1, 1, 1, 1, 1, 1]);
         let mut out = Vec::new();
         drop_money(&mut rng, 25.0, 0.0, false, false, 0.0, &mut out);
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].item, 71);
-        assert!((20..=42).contains(&out[0].stack), "stack {}", out[0].stack);
+        assert_eq!((out[0].item, out[0].stack), (71, 25));
+        assert_eq!(
+            rng.ranges,
+            [(-20, 76), (0, 2), (0, 4), (0, 8), (0, 16), (0, 32), (0, 64), (0, 5)]
+        );
+
+        // A hit on the first bonus chain: 25 x 1.05 = 26.25 -> 26 copper.
+        let mut rng = ScriptRng::new(&[0.0], &[0, 0, 5, 1, 1, 1, 1, 1, 1]);
+        let mut out = Vec::new();
+        drop_money(&mut rng, 25.0, 0.0, false, false, 0.0, &mut out);
+        assert_eq!((out[0].item, out[0].stack), (71, 26));
+
+        // The copper >50 shrink (80706-80713): 100 copper, Next(5) == 0 and
+        // Next(3) = 0 -> /1 stays 100, the second Next(5) = 1 misses.
+        let mut rng = ScriptRng::new(&[0.0], &[0, 1, 1, 1, 1, 1, 1, 0, 0, 1]);
+        let mut out = Vec::new();
+        drop_money(&mut rng, 100.0, 0.0, false, false, 0.0, &mut out);
+        assert_eq!((out[0].item, out[0].stack), (71, 100));
+        assert_eq!(rng.ranges[7..], [(0, 5), (0, 3), (0, 5)]);
     }
 
     #[test]
     fn drop_money_makes_a_gold_coin_from_10000_copper() {
-        // Pinky's 10000f: the split takes the gold tier (num > 10000 is false
-        // at exactly 10000, so 1 gold via the... the gold tier needs > 10000;
-        // at exactly 10000 the silver tier splits 100 silver — the shrink may
-        // halve it. Assert the coin ids stay in the vanilla set and the total
-        // copper value lands in the vanilla shrink envelope.
-        let mut rng = crate::tile_light::FastRandom::new(202);
+        // 10000 copper raised by the spread draw (-20..76 = 1) -> 10100 >
+        // 10000: the gold tier (`NPC.cs:80675`) mints 1 gold (73), the 100
+        // remainder becomes copper (71).
+        let mut rng = ScriptRng::new(&[0.0], &[1, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
         let mut out = Vec::new();
         drop_money(&mut rng, 10_000.0, 0.0, false, false, 0.0, &mut out);
-        assert!(!out.is_empty());
-        let total: i32 = out
-            .iter()
-            .map(|r| {
-                r.stack
-                    * match r.item {
-                        74 => 1_000_000,
-                        73 => 10_000,
-                        72 => 100,
-                        _ => 1,
-                    }
-            })
-            .sum();
-        // The VALUE roll happens before the split: 10000 x (0.8..1.75) x the
-        // bonus chains (up to ~x1.1 more) -> the total spans roughly
-        // 2500..20000; the shrink rolls only reduce the stack counts.
-        assert!((2_500..=20_000).contains(&total), "total {total}");
-        for r in &out {
-            assert!(matches!(r.item, 71 | 72 | 73 | 74));
-        }
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert!(rows.iter().any(|&(item, _)| item == 73), "gold tier: {rows:?}");
+        assert_eq!(rows, vec![(73, 1), (71, 100)]);
+
+        // Exactly 10000 (spread draw 0): `num > 10000f` is false -> silver (72).
+        let mut rng = ScriptRng::new(&[0.0], &[0, 1, 1, 1, 1, 1, 1, 1, 1]);
+        let mut out = Vec::new();
+        drop_money(&mut rng, 10_000.0, 0.0, false, false, 0.0, &mut out);
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert_eq!(rows, vec![(72, 100)]);
+
+        // > 1_000_000 -> the platinum tier (74): 2_000_000 mints 2 coins.
+        let mut rng = ScriptRng::new(&[0.0], &[0, 1, 1, 1, 1, 1, 1, 1]);
+        let mut out = Vec::new();
+        drop_money(&mut rng, 2_000_000.0, 0.0, false, false, 0.0, &mut out);
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert_eq!(rows, vec![(74, 2)]);
     }
 
     #[test]
     fn drop_money_two_luck_rolls_keep_the_best() {
-        // The luck gate passes on the seeded stream (next_float < |luck|):
-        // two rolls and the best (luck >= 0) wins — the total must be >= the
-        // single-roll floor of the same stream's first roll.
-        let mut rng = crate::tile_light::FastRandom::new(303);
+        // luck 1.0: the gate `NextFloat() < 1.0` always passes, so TWO rolls
+        // run (`NPC.cs:80596-80599`). Scripted spreads 20 (+20 % -> 30) and
+        // 40 (+40 % -> 35); positive luck keeps the larger (35, 80647-80650),
+        // negative the smaller (30, 80640-80645).
+        let script = [20, 1, 1, 1, 1, 1, 1, 40, 1, 1, 1, 1, 1, 1, 1];
+        let mut rng = ScriptRng::new(&[0.0], &script);
         let mut out = Vec::new();
         drop_money(&mut rng, 25.0, 1.0, false, false, 0.0, &mut out);
-        let total: i32 = out.iter().map(|r| r.stack).sum();
-        assert!(
-            (20..=42).contains(&total),
-            "best-of-two still 20..=42: {total}"
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert_eq!(rows, vec![(71, 35)]);
+        assert_eq!(
+            rng.ranges.iter().filter(|&&r| r == (-20, 76)).count(),
+            2,
+            "luck 1.0 takes two rolls"
         );
+
+        let mut rng = ScriptRng::new(&[0.0], &script);
+        let mut out = Vec::new();
+        drop_money(&mut rng, 25.0, -1.0, false, false, 0.0, &mut out);
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert_eq!(rows, vec![(71, 30)]);
     }
 
     #[test]
     fn drop_money_blood_moon_rolls_the_bump() {
-        // The blood moon multiplies by 1 + Next(101) * 0.01 — at most double.
-        let mut rng = crate::tile_light::FastRandom::new(404);
+        // The blood-moon bump `1 + Next(101) * 0.01` (`NPC.cs:80632-80635`)
+        // is drawn AFTER the six bonus chains: spread 0 -> 25 copper, chains
+        // miss, Next(101) = 100 -> x2 = 50. Control without blood moon (no
+        // Next(101) draw) stays 25.
+        let mut rng = ScriptRng::new(&[0.0], &[0, 1, 1, 1, 1, 1, 1, 100, 1]);
         let mut out = Vec::new();
         drop_money(&mut rng, 25.0, 0.0, false, true, 0.0, &mut out);
-        let total: i32 = out.iter().map(|r| r.stack).sum();
-        assert!((20..=85).contains(&total), "total {total}");
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert_eq!(rows, vec![(71, 50)]);
+        assert_eq!(rng.ranges[7], (0, 101), "the bump is drawn after the chains");
+
+        let mut rng = ScriptRng::new(&[0.0], &[0, 1, 1, 1, 1, 1, 1, 1]);
+        let mut out = Vec::new();
+        drop_money(&mut rng, 25.0, 0.0, false, false, 0.0, &mut out);
+        let rows: Vec<(i32, i32)> = out.iter().map(|r| (r.item, r.stack)).collect();
+        assert_eq!(rows, vec![(71, 25)]);
     }
 
     #[test]
@@ -4683,6 +4765,153 @@ mod s1_e_14_tests {
             drop(i);
             assert_eq!(rng.ranges, [(1, 2), (0, 4)], "players {players}");
         }
+    }
+
+    /// c28594: `OneFromRulesRule.TryDroppingItem`
+    /// (`OneFromRulesRule.cs:33-49`) — the `Next(chanceDenominator) == 0`
+    /// gate, then `Next(options.Length)` picks ONE option and resolves it as
+    /// a nested rule. A gate miss is `FailedRandomRoll` after one draw; the
+    /// rule returns `Success` even when the picked option fails its own gate.
+    #[test]
+    fn s1_e_14_one_from_rules_gate_pick_and_nested_resolve() {
+        let rule = OneFromRulesRule::new(3, vec![common(100, 1, 1, 1), common(200, 1, 1, 1)]);
+        // Gate miss: one draw Next(3), FailedRandomRoll, no option resolved.
+        let mut rng = ScriptRng::new(&[], &[1]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::FailedRandomRoll);
+        assert!(out.is_empty());
+        assert_eq!(rng.ranges, [(0, 3)]);
+
+        // Gate hit, pick 0: Next(3), then Next(2), then the chosen
+        // CommonDrop's own gate Next(1) and stack Next(1, 2).
+        let mut rng = ScriptRng::new(&[], &[0, 0, 0, 1]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].item, 100);
+        assert_eq!(rng.ranges, [(0, 3), (0, 2), (0, 1), (1, 2)]);
+
+        // Gate hit, pick 1: item 200, same four-draw shape.
+        let mut rng = ScriptRng::new(&[], &[0, 1, 0, 1]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].item, 200);
+        assert_eq!(rng.ranges, [(0, 3), (0, 2), (0, 1), (1, 2)]);
+
+        // A picked LeadingConditionRule that fails its condition draws
+        // nothing; the OneFromRulesRule still returns Success.
+        let nested = OneFromRulesRule::new(
+            1,
+            vec![leading_condition(Cond::RemixSeed), common(200, 1, 1, 1)],
+        );
+        let mut rng = ScriptRng::new(&[], &[0, 0]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(nested.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert!(out.is_empty());
+        assert_eq!(rng.ranges, [(0, 1), (0, 2)]);
+    }
+
+    /// c28594: `OneFromRulesRule`'s own `OnSuccess` chain fires on both a
+    /// gate hit and a picked option's failure (the rule returned Success),
+    /// but not on a gate miss (FailedRandomRoll).
+    #[test]
+    fn s1_e_14_one_from_rules_chains_and_report() {
+        let rule = chain_on_success(
+            OneFromRulesRule::new(3, vec![common(100, 1, 1, 1), common(200, 1, 1, 1)]),
+            common(999, 1, 1, 1),
+        );
+        // Gate miss: the OnSuccess chain must not fire.
+        let mut rng = ScriptRng::new(&[], &[2]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::FailedRandomRoll);
+        assert!(out.is_empty());
+        assert_eq!(rng.ranges, [(0, 3)]);
+
+        // Gate hit: option 100 resolves, then the OnSuccess chain drops 999.
+        let mut rng = ScriptRng::new(&[], &[0, 0, 0, 1, 0, 1]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(
+            out.iter().map(|d| d.item).collect::<Vec<_>>(),
+            vec![100, 999]
+        );
+        assert_eq!(
+            rng.ranges,
+            [(0, 3), (0, 2), (0, 1), (1, 2), (0, 1), (1, 2)]
+        );
+
+        // `OneFromRulesRule.ReportDroprates` (`OneFromRulesRule.cs:51-60`):
+        // each option reports at (1/options.Length) * (1/denominator), the
+        // chains at 1/denominator.
+        let report = chain_on_success(
+            OneFromRulesRule::new(4, vec![common(100, 1, 1, 1), common(200, 2, 1, 1)]),
+            common(999, 1, 1, 1),
+        );
+        let mut drops = Vec::new();
+        report.report_droprates(&mut drops, &DropRateInfoChainFeed::new(1.0));
+        assert_eq!(
+            drops.iter().map(|d| d.item_id).collect::<Vec<_>>(),
+            vec![100, 200, 999]
+        );
+        assert!((drops[0].drop_rate - 0.125).abs() < 1e-6, "{drops:?}");
+        assert!((drops[1].drop_rate - 0.0625).abs() < 1e-6, "{drops:?}");
+        assert!((drops[2].drop_rate - 0.25).abs() < 1e-6, "{drops:?}");
+    }
+
+    /// c28594: `LeadingConditionRule` (`LeadingConditionRule.cs:17-34`) —
+    /// `CanDrop` = the condition; a false gate is `DoesntFillConditions`
+    /// (TryDroppingItem and the OnSuccess chain never run), a true gate is a
+    /// no-draw `Success` with the chain firing; the report adds the condition
+    /// and scales the chain by 1.0 (`:22-26`).
+    #[test]
+    fn s1_e_14_leading_condition_gates_chains_and_report() {
+        let rule = chain_on_success(leading_condition(Cond::IsHardmode), common(1325, 1, 1, 1));
+        // False gate: DoesntFillConditions, chain does not fire, no draws.
+        let mut rng = ScriptRng::new(&[], &[]);
+        let mut i = info_npc(&mut rng, LootNpc::default());
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::DoesntFillConditions);
+        assert!(out.is_empty());
+        assert!(rng.ranges.is_empty());
+
+        // True gate: Success with no draws of its own, then the chain's
+        // CommonDrop gate + stack draws.
+        let mut rng = ScriptRng::new(&[], &[0, 1]);
+        let mut i = DropAttemptInfo {
+            flags: LootFlags {
+                hard_mode: true,
+                ..Default::default()
+            },
+            ..info_npc(&mut rng, LootNpc::default())
+        };
+        let mut out = Vec::new();
+        let r = resolve_rule(rule.as_ref(), &mut i, &mut out);
+        assert_eq!(r.state, DropResultState::Success);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].item, 1325);
+        assert_eq!(rng.ranges, [(0, 1), (1, 2)]);
+
+        // Report: condition added, chain at the parent's 0.25 * 1.0.
+        let mut drops = Vec::new();
+        rule.report_droprates(&mut drops, &DropRateInfoChainFeed::new(0.25));
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].item_id, 1325);
+        assert_eq!(drops[0].conditions, vec![Cond::IsHardmode]);
+        assert!((drops[0].drop_rate - 0.25).abs() < 1e-6, "{drops:?}");
     }
 
 }

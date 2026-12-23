@@ -286,12 +286,19 @@ pub(crate) struct WorldLoadState {
     /// clear either flag (`App::front_release_key` is a no-op, c2152/c2154).
     pub cursor_active: bool,
     /// `PlayerInput.Triggers.Current.UsedMovementKey` (`TriggersSet.cs:13`,
-    /// `KeyConfiguration.cs:41-44`): the STICKY latch. `TriggersSet.Reset`
-    /// (`:741-748`) clears only `KeyStatus`; the flag is cleared only by
-    /// mouse input (`PlayerInput.cs:1424-1464`), the revert-to-mouse mode
-    /// (`:124-133`) or the rebind lock (`:886-889`), never by a movement-key
-    /// release (c2625).
+    /// `KeyConfiguration.cs:41-44`): the STICKY latch, **true by default**
+    /// (`TriggersSet.UsedMovementKey = true`). `TriggersSet.Reset` (`:741-748`)
+    /// clears only `KeyStatus`; the flag is cleared only by mouse input
+    /// (`PlayerInput.cs:1424-1464`), the revert-to-mouse mode (`:124-133`) or
+    /// the rebind lock (`:886-889`), never by a movement-key release (c2625).
     pub used_movement_key: bool,
+    /// `PlayerInput.SettingsForUI.ShowGamepadCursor` (`PlayerInput.cs:72-86`)
+    /// — whether `Main.DrawCursor`'s gamepad branch (`Main.cs:49337-49380`)
+    /// runs. The port never reports a gamepad (c1135 keyboard stand-in), so
+    /// the loading screen starts in gamepad-cursor mode and falls back to the
+    /// mouse cursor on mouse input, matching C#'s
+    /// `CurrentInputMode = InputMode.Mouse` (`PlayerInput.cs:1462`).
+    pub show_gamepad_cursor: bool,
     /// `Main.UIScale` (`Main.cs:53686-53697`: `max(1, screenHeight / 900)`),
     /// fed from the physical screen height by [`Self::update_layout`]. The
     /// link point is stored physical (`SetPosition` multiplies by UIScale,
@@ -350,6 +357,11 @@ impl WorldLoadState {
             // `:52491`). Replaced with the live `App.cursor.scale()` when the
             // cursor is armed.
             cursor_scale: 0.98,
+            // `TriggersSet.UsedMovementKey = true` (`TriggersSet.cs:13`):
+            // the chase runs from the first tick until mouse input clears it.
+            used_movement_key: true,
+            // ShowGamepadCursor for the keyboard stand-in (c1135).
+            show_gamepad_cursor: true,
             // `Main.MouseBorderColor` default (`Main.cs:66514`).
             mouse_border_color: [64, 64, 64, 64],
             ..Self::default()
@@ -373,36 +385,41 @@ impl WorldLoadState {
     ///
     /// `PlayerInput.MouseX/Y` is physical (`MouseInput` stores
     /// `MouseInfo * RawMouseScale`, `PlayerInput.cs:1424-1427`), so the
-    /// logical `mouse` is multiplied by `ui_scale` here (c2626). Only the
-    /// first arming seeds: the `UsedMovementKey` latch is sticky
-    /// (`TriggersSet.cs:13`, `:741-748`), so a later press never teleports
-    /// the cursor back to the mouse.
+    /// logical `mouse` is multiplied by `ui_scale` here (c2626). The seed
+    /// only runs when coming back from mouse mode
+    /// (`!show_gamepad_cursor`, the port's `CurrentInputMode == Mouse`): the
+    /// `UsedMovementKey` latch is sticky (`TriggersSet.cs:13`, `:741-748`), so
+    /// a later press in gamepad-cursor mode never teleports back to the mouse.
     pub(crate) fn activate_cursor(
         &mut self,
         mouse: [f32; 2],
         scale: f32,
         mouse_border_color: [u8; 4],
     ) {
-        if !self.used_movement_key {
+        if !self.show_gamepad_cursor {
             let uis = self.ui_scale_or_one();
             self.cursor = [
                 (mouse[0] * uis) as i32 as f32,
                 (mouse[1] * uis) as i32 as f32,
             ];
-            self.used_movement_key = true;
         }
+        self.used_movement_key = true;
         self.cursor_active = true;
+        self.show_gamepad_cursor = true;
         self.cursor_scale = scale;
         self.mouse_border_color = mouse_border_color;
     }
 
     /// Clears the sticky `UsedMovementKey` latch — `PlayerInput.cs:1460-1464`
     /// (mouse input), `:124-133` (revert-to-mouse mode) and `:886-889` (the
-    /// rebind lock). Called from `App::clear_world_load_movement_latch` on
-    /// mouse motion / button press (c2152/c2154).
+    /// rebind lock) — and leaves gamepad-cursor mode (`InputMode.Mouse`,
+    /// `:1462`: `ShowGamepadCursor` is false, `PlayerInput.cs:72-86`). Called
+    /// from `App::clear_world_load_movement_latch` on mouse motion / button
+    /// press (c2152/c2154).
     pub(crate) fn clear_used_movement_key(&mut self) {
         self.used_movement_key = false;
         self.cursor_active = false;
+        self.show_gamepad_cursor = false;
     }
 
     /// The per-frame chase — `UILinkPointNavigator.Update`
@@ -665,6 +682,25 @@ pub(crate) fn draw(
     );
 }
 
+/// C#'s `(int)` truncation of the bar origin (`UIGenProgressBar.cs:81-82`,
+/// `:131`: `(int)topLeft.X/Y` and `GetDimensions().ToRectangle()`).
+fn bar_origin(rect: [f32; 4]) -> [f32; 2] {
+    [rect[0].trunc(), rect[1].trunc()]
+}
+
+/// The outer-frame pick (`UIGenProgressBar.cs:84-91`): random evil ? Random
+/// (index 2) : crimson ? Crimson (index 1) : Corrupt (index 0), keyed on the
+/// packed bar colour (`:74-77`).
+fn outer_frame_index(overall_color: u32) -> usize {
+    if overall_color == 4292696893 {
+        2 // Random
+    } else if overall_color == 4286836223 {
+        1 // Crimson
+    } else {
+        0 // Corrupt
+    }
+}
+
 /// `UIGenProgressBar.DrawSelf`'s sprite half (`UIGenProgressBar.cs:57-95`):
 /// the two `DrawFilling2` bars, then the outer frame + the lower strip.
 fn draw_bar(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4], frame: GenBarFrame) {
@@ -674,7 +710,7 @@ fn draw_bar(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4], f
     // screen width puts X at `(screenW - 612) / 2 = N.5`, which the source
     // snaps DOWN, so truncate once here (`.trunc()` == `(int)` for these
     // non-negative coords) and let the integer offsets stay integral.
-    let (x, y) = (rect[0].trunc(), rect[1].trunc());
+    let [x, y] = bar_origin(rect);
     // `:74-78` — the long bar: filled = the evil colour, separator =
     // Lerp(color, Black, 0.5), empty = (48,48,48). DrawFilling2 at
     // topLeft + (20,40), height 16, total 570.
@@ -715,13 +751,7 @@ fn draw_bar(r: &mut SpriteRenderer, lookups: &assets::Lookups, rect: [f32; 4], f
     // `:81-84` — the outer frame at (rect.X - 8, rect.Y), the lower strip
     // at + (44,60). The frame pick: random ? Random : crimson ? Crimson :
     // Corrupt (`:83`).
-    let outer_idx = if frame.overall_color == 4292696893 {
-        2 // Random
-    } else if frame.overall_color == 4286836223 {
-        1 // Crimson
-    } else {
-        0 // Corrupt
-    };
+    let outer_idx = outer_frame_index(frame.overall_color);
     if let Some(sheet) = lookups.worldgen_outer[outer_idx] {
         super::push_whole(
             r,
@@ -775,6 +805,36 @@ fn draw_filling2(
     r.push_ui_rect([x + completed_width as f32 - 2.0, y], [2.0, h], separator);
 }
 
+/// `UIHeader.DrawSelf`'s colour pass (`UIHeader.cs:54-61`): HotPink on the
+/// tenth-anniversary seed when not zenith, else White.
+fn header_colour(hot_pink: bool) -> [f32; 4] {
+    // `Color.HotPink` = (255, 105, 180, 255) (XNA's named colour).
+    if hot_pink {
+        color::tint([255, 105, 180, 255])
+    } else {
+        [1.0, 1.0, 1.0, 1.0]
+    }
+}
+
+/// `UIHeader.DrawSelf`'s five text passes (`UIHeader.cs:46-62`): the four
+/// ±1.2 px black corner passes (`:50-53`), then the colour pass (`:56`/`:60`)
+/// at the origin. An empty text pushes nothing (`DrawString("")` draws no
+/// glyphs).
+fn header_passes(text: &str, x: f32, y: f32, hot_pink: bool) -> Vec<([f32; 2], [f32; 4])> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let num = 1.2f32;
+    let black = [0.0, 0.0, 0.0, 1.0];
+    vec![
+        ([x - num, y - num], black),
+        ([x + num, y - num], black),
+        ([x - num, y + num], black),
+        ([x + num, y + num], black),
+        ([x, y], header_colour(hot_pink)),
+    ]
+}
+
 /// `UIHeader.DrawSelf` (`UIHeader.cs:46-62`): the four ±1.2 px black corner
 /// passes, then the colour on top — White, or HotPink on the
 /// tenth-anniversary seed when not zenith (`:54-57`). The Death font, or
@@ -786,37 +846,21 @@ fn draw_header(
     text: &str,
     hot_pink: bool,
 ) {
-    if text.is_empty() {
-        return;
+    for (pos, c) in header_passes(text, rect[0], rect[1], hot_pink) {
+        match &lookups.death_font {
+            Some(f) => push_font_text(r, f, pos[0], pos[1], 1.0, c, text),
+            None => r.push_text(pos[0], pos[1], 1.0, c, text),
+        }
     }
-    let (x, y) = (rect[0], rect[1]);
-    let num = 1.2f32;
-    let black = [0.0, 0.0, 0.0, 1.0];
-    // `Color.HotPink` = (255, 105, 180, 255) (XNA's named colour).
-    let top = if hot_pink {
-        color::tint([255, 105, 180, 255])
-    } else {
-        [1.0, 1.0, 1.0, 1.0]
-    };
-    let push = |r: &mut SpriteRenderer, px: f32, py: f32, c: [f32; 4]| match &lookups.death_font {
-        Some(f) => push_font_text(r, f, px, py, 1.0, c, text),
-        None => r.push_text(px, py, 1.0, c, text),
-    };
-    // `:50-53` — the four corners.
-    push(r, x - num, y - num, black);
-    push(r, x + num, y - num, black);
-    push(r, x - num, y + num, black);
-    push(r, x + num, y + num, black);
-    // `:56`/`:60` — the colour pass.
-    push(r, x, y, top);
 }
 
 /// `Main.DrawMenu`'s cursor tail (`Main.cs:53273`) for the loading screen: the
-/// gamepad cursor (`Main.DrawCursor`'s gamepad branch, `Main.cs:49320-49387`)
-/// at the position the lemniscate chase holds in the state. Drawn only after
-/// the sticky `UsedMovementKey` latch has armed it, matching
-/// `PlayerInput.MouseX/Y` staying at the mouse until then. The state cursor
-/// is physical (`PlayerInput.MouseX/Y`); `SetZoom_UI`'s
+/// gamepad cursor (`Main.DrawCursor`'s gamepad branch, `Main.cs:49337-49380`)
+/// at the position the lemniscate chase holds in the state. Gated on
+/// `ShowGamepadCursor` (`PlayerInput.cs:72-86`), not on `UsedMovementKey`:
+/// the cursor draws from the start for a gamepad user (keyboard stand-in,
+/// c1135) and yields to the standard mouse cursor on mouse input. The state
+/// cursor is physical (`PlayerInput.MouseX/Y`); `SetZoom_UI`'s
 /// `SetZoom_Scaled(1 / UIScale)` (`PlayerInput.cs:2537-2540`, `:2579-2587`)
 /// truncates it back onto the logical draw grid (c2626).
 pub(crate) fn draw_cursor(
@@ -824,7 +868,7 @@ pub(crate) fn draw_cursor(
     lookups: &assets::Lookups,
     state: &WorldLoadState,
 ) {
-    if !state.used_movement_key && !state.cursor_active {
+    if !state.show_gamepad_cursor {
         return;
     }
     let pos = cursor_logical(state.cursor, state.ui_scale_or_one());
@@ -1227,6 +1271,9 @@ mod tests {
     fn arming_the_cursor_seeds_at_the_mouse_without_moving_it() {
         let mut state = WorldLoadState::new();
         assert!(!state.cursor_active);
+        // Mouse input put the state in mouse mode (`PlayerInput.cs:1462`);
+        // the next movement key seeds `PlayerInput.MouseX/Y` at the mouse.
+        state.clear_used_movement_key();
         state.activate_cursor([400.0, 300.0], 1.0, [64, 64, 64, 64]);
         assert!(state.cursor_active);
         assert_eq!(state.cursor, [400.0, 300.0], "the key arm only seeds");
@@ -1245,7 +1292,8 @@ mod tests {
     #[test]
     fn consecutive_frames_keep_chasing_without_new_input() {
         let mut state = WorldLoadState::new();
-        // No arming -> no tick movement.
+        // Mouse input clears the latch (`PlayerInput.cs:1460-1464`) -> no tick.
+        state.clear_used_movement_key();
         state.tick_cursor(0.0, [800.0, 600.0]);
         assert_eq!(state.cursor, [0.0, 0.0]);
         state.activate_cursor([0.0, 0.0], 1.0, [64, 64, 64, 64]);
@@ -1285,6 +1333,10 @@ mod tests {
     #[test]
     fn c2625_the_cursor_latch_survives_the_movement_key_release_seam() {
         let mut state = WorldLoadState::new();
+        assert!(
+            state.used_movement_key,
+            "TriggersSet.UsedMovementKey defaults to true (TriggersSet.cs:13)"
+        );
         state.activate_cursor([0.0, 0.0], 1.0, [64, 64, 64, 64]);
         assert!(state.used_movement_key);
         state.tick_cursor(0.0, [800.0, 600.0]);
@@ -1344,10 +1396,11 @@ mod tests {
         // DrawCursor's logical grid: (int)(physical * (1 / UIScale)).
         assert_eq!(cursor_logical([860.0, 490.0], 2.0), [430.0, 245.0]);
         assert_eq!(cursor_logical([853.0, 483.0], 2.0), [426.0, 241.0]);
-        // First arming scales the logical mouse into physical px:
-        // [640, 450] -> [1280, 900].
+        // First arming after mouse mode scales the logical mouse into physical
+        // px: [640, 450] -> [1280, 900].
         let mut fresh = WorldLoadState::new();
         fresh.update_layout(1800.0);
+        fresh.clear_used_movement_key();
         fresh.activate_cursor([640.0, 450.0], 1.0, [64, 64, 64, 64]);
         assert_eq!(fresh.cursor, [1280.0, 900.0]);
     }
@@ -1373,8 +1426,9 @@ mod tests {
         let before = state.cursor;
         state.tick_cursor_chase();
         assert_eq!(state.cursor, chase_cursor(before, second));
-        // No movement-key latch: no chase.
+        // Mouse input cleared the latch: no chase.
         let mut idle = WorldLoadState::new();
+        idle.clear_used_movement_key();
         idle.update_gamepad_squiggle(0.5, [800.0, 600.0]);
         idle.tick_cursor_chase();
         assert_eq!(idle.cursor, [0.0, 0.0]);

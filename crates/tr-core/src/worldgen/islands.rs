@@ -2001,9 +2001,9 @@ mod tests {
         // sit over spawn — the classic control never does (below).
     }
 
-    /// The spawn exclusion (`:12969-12979`): the classic 150 half-width
+    /// The spawn exclusion (`:13028-13040`): the classic 150 half-width
     /// re-draw keeps every anchor out of the spawn band; the extra flag
-    /// narrows it to 100.
+    /// narrows it to 100 and the anchor spacing to 100.
     #[test]
     fn the_spawn_exclusion_keeps_the_anchors_out() {
         let mut w = sky_world(4200, 1200, 520);
@@ -2016,9 +2016,28 @@ mod tests {
                 "anchor {x} inside the classic spawn band"
             );
         }
+        // extraFloatingIslands: `num8 = 100` (`:13030-13033`) and
+        // `num9 = 100` (`:13042-13045`).
+        let mut we = sky_world(4200, 1200, 520);
+        we.micro_seeds |= MicroSeedFlags::EXTRA_FLOATING_ISLANDS;
+        let mut gve = gv_with_lakes(4200);
+        pass_floating_islands(&mut we, &mut gve, &mut Rng(42), 520.0, false);
+        assert!(!gve.island_house_x.is_empty());
+        for x in &gve.island_house_x {
+            assert!(
+                *x <= 2100 - 100 || *x >= 2100 + 100,
+                "anchor {x} inside the narrowed extra spawn band"
+            );
+        }
+        for a in 0..gve.island_house_x.len() {
+            for b in (a + 1)..gve.island_house_x.len() {
+                let d = (gve.island_house_x[a] - gve.island_house_x[b]).abs();
+                assert!(d >= 100, "extra anchors {a}/{b} only {d} apart");
+            }
+        }
     }
 
-    /// The spacing (`:12981-12993`): strict bounds — two anchors exactly
+    /// The spacing (`:13041-13053`): strict bounds — two anchors exactly
     /// 180 apart are legal, 179 are not. The classic run never places a
     /// pair closer than 180.
     #[test]
@@ -2077,9 +2096,9 @@ mod tests {
         assert!(gv3.island_house_x.len() <= 4, "3 + 1, unmultiplied");
     }
 
-    /// The pass gates (`:12929`): noSurface alone skips the whole pass
+    /// The pass gates (`:12989`): noSurface alone skips the whole pass
     /// without a draw; skyblock without extra denies it; noSurface WITH
-    /// extra runs (the deep y arm, `:12998-13001`).
+    /// extra runs (the deep y arm, `:13058-13062`).
     #[test]
     fn the_deny_gates_and_the_no_surface_arm() {
         let mut w = sky_world(4200, 1200, 520);
@@ -2106,14 +2125,14 @@ mod tests {
         assert!(!gv3.island_house_y.is_empty(), "noSurface+extra runs");
         // The deep roll `Next(200, UnderworldLayer - 200)` = [200, 800) is the
         // `num6` ANCHOR; the island row is `num11 = Next(90, num6 - 100)`
-        // and the ledger stores `num11` verbatim (the C# `:13109`), so the
-        // final y spans [90, 700) — not the anchor band itself.
+        // and the ledger stores `num11` verbatim (the C# `:13169`), so the
+        // final y spans [90, 699) — not the anchor band itself.
         for y in &gv3.island_house_y {
-            assert!((60..700).contains(y), "the noSurface y {y} is in the deep band");
+            assert!((90..699).contains(y), "the noSurface y {y} is in the deep band");
         }
     }
 
-    /// The houses pass (`:17859-17874`): a house on every non-lake island,
+    /// The houses pass (`:17985-17999`): a house on every non-lake island,
     /// the sunplate 202 frame + the disc wall 82 interior, the chest cycle
     /// walking 159/65/158/2219 with the `> 3 → Next(4)` re-roll, the
     /// counter advancing once per house.
@@ -2167,7 +2186,7 @@ mod tests {
         assert!(!lake_house, "the lake island carries no house");
     }
 
-    /// The getGood chest style (`:79369-79372`): style 2 under
+    /// The getGood chest style (`:80767-80773`): style 2 under
     /// FOR_THE_WORTHY, 13 otherwise.
     #[test]
     fn the_get_good_world_takes_chest_style_2() {
@@ -2236,7 +2255,7 @@ mod tests {
         }
     }
 
-    /// The drunk variant split (`:13075-13087`): a drunk (non-remix)
+    /// The drunk variant split (`:13135-13147`): a drunk (non-remix)
     /// world's dry islands carry style 3 (snow) or 1 (desert) — never 0
     /// — and the variant bodies write their surface kinds (snow 147 /
     /// sand 53) plus the variant blob kinds (snow cloud 460 / rain
@@ -2262,7 +2281,7 @@ mod tests {
         assert!(count_kind(&w, 147) > 0 || count_kind(&w, 53) > 0, "the variant surfaces");
         assert!(count_kind(&w, 460) > 0 || count_kind(&w, 196) > 0, "the variant blobs");
         // The drunk+remix world takes the CloudIsland style-table arm
-        // instead (the `!remix` gate, `:13075`).
+        // instead (the `!remix` gate, `:13135`).
         let mut wr = sky_world(4200, 1200, 520);
         wr.seeds |= SeedFlags::DRUNK | SeedFlags::REMIX;
         let mut gvr = gv_with_lakes(4200);
@@ -2275,7 +2294,7 @@ mod tests {
         }
     }
 
-    /// The num10 style table (`:13090-13103`): getGood alone → 4
+    /// The num10 style table (`:13150-13164`): getGood alone → 4
     /// (corruption) / 5 (crimson); anniversary alone → 6; notTheBees
     /// alone → 0; remix alone → 4/5; remix+anniversary (no getGood) →
     /// the anniversary 6 falls through the inner gates.
@@ -2307,7 +2326,7 @@ mod tests {
         }
         // remix + anniversary without getGood (no drunk): the inner
         // `getGood || (remix && !anniversary)` gate reads false, the
-        // `else if anniversary` arm fires → num10 = 6 (`:13100-13103`).
+        // `else if anniversary` arm fires → num10 = 6 (`:13160-13163`).
         let mut w = sky_world(4200, 1200, 520);
         w.seeds |= SeedFlags::REMIX | SeedFlags::TENTH_ANNIVERSARY;
         let mut gv = gv_with_lakes(4200);
@@ -2319,7 +2338,7 @@ mod tests {
         }
     }
 
-    /// The fountain arm (`:79377-79392`): a style-3 island house places
+    /// The fountain arm (`:80775-80791`): a style-3 island house places
     /// a fountain 207 (the 2×4 body, style 3 → frameX 108/126) and
     /// SwitchFountain flips its frameY +72 (the ON state).
     #[test]
@@ -2350,7 +2369,7 @@ mod tests {
         );
     }
 
-    /// The palm arm (`:79462-79483`): a style-1 (desert) island house
+    /// The palm arm (`:80862-80883`): a style-1 (desert) island house
     /// grows palms 323 over the sand surface — the Next(3,6) budget.
     #[test]
     fn the_desert_island_house_grows_palms() {
@@ -2359,13 +2378,13 @@ mod tests {
         build_island(&mut w, 1000, 200, false, &mut Rng(5));
         house_ground(&mut w, 1000, 205);
         // A sand strip around the house for the palm ground test
-        // (`GrowPalmTree` accepts 53/234/116/112, `:27148`).
+        // (`GrowPalmTree` accepts 53/234/116/112, `:27424`).
         for x in 940..=1060 {
             let i = w.index(x, 205);
             w.tiles[i].kind = 53;
         }
         // Clear the sky above the sand flanks (the trunk clearance box
-        // is ±1 × up to 20 rows, `:27157`) — the compact disc's body
+        // is ±1 × up to 20 rows, `:27433`) — the compact disc's body
         // would otherwise block every palm inside the house band.
         for x in 940..=1060 {
             for y in 160..205 {
@@ -2385,12 +2404,12 @@ mod tests {
         assert!(count_kind(&w, 207) == 8, "the style-1 fountain too");
     }
 
-    /// The remix furniture switch (`:79323-79332`, `:79421-79435`): a
+    /// The remix furniture switch (`:80721-80735`, `:80819-80839`): a
     /// remix world without anniversary takes the evil-flavour door
     /// (crimson 5 / corrupt 38), the crimson table 14 style 5 + chairs
     /// 15 style 8 or the corrupt table 469 style 2 + chairs 38, and
-    /// SKIPS the windows + banners (`:79395`/`:79444`). The drunk
-    /// half-split (`:79217-79220`) picks the side by anchor x.
+    /// SKIPS the windows + banners (`:80793`/`:80842`). The drunk
+    /// half-split (`:80615-80618`) picks the side by anchor x.
     #[test]
     fn the_remix_house_takes_the_evil_flavour_furniture() {
         // Corruption side (crimson=false): table 469 style 2, chairs 38.
@@ -2408,7 +2427,7 @@ mod tests {
         assert!(count_kind(&w, 469) == 6, "the corrupt table 469 (3×2)");
         assert!(count_kind(&w, 14) == 0, "no classic table");
         let chairs: Vec<_> = w.tiles.iter().filter(|t| t.active() && t.kind == 15).collect();
-        assert!(!chairs.is_empty(), "the chairs land");
+        assert_eq!(chairs.len(), 4, "the two chairs (two tiles each)");
         // Style 38 → frameY base 40*38 = 1520 (+18 bottom, +18 the flip
         // is frameX not frameY).
         assert!(chairs.iter().all(|t| t.frame_y == 1520 || t.frame_y == 1538));
@@ -2433,13 +2452,14 @@ mod tests {
         assert_eq!(tables.len(), 6, "the crimson table 14 (3×2)");
         assert!(tables.iter().all(|t| (270..=306).contains(&(t.frame_x as i32))));
         let chairs: Vec<_> = wc.tiles.iter().filter(|t| t.active() && t.kind == 15).collect();
+        assert_eq!(chairs.len(), 4, "the two crimson chairs (two tiles each)");
         assert!(chairs.iter().all(|t| t.frame_y == 320 || t.frame_y == 338));
     }
 
-    /// The drunk half-split (`:79217-79220`) + the anniversary override:
+    /// The drunk half-split (`:80615-80618`) + the anniversary override:
     /// a drunk+remix world picks the evil flavour by the crimsonLeft
     /// half; anniversary WITHOUT getGood restores the classic furniture
-    /// (`:79323`/`:79421` read `!anniversary || getGood` false).
+    /// (`:80721`/`:80819` read `!anniversary || getGood` false).
     #[test]
     fn the_drunk_half_split_and_the_anniversary_override() {
         // drunk+remix, crimsonLeft=true: the LEFT half is crimson.
@@ -2473,6 +2493,7 @@ mod tests {
         pass_floating_island_houses(&mut wa, &mut gva, &mut Rng(11), None, false);
         assert!(count_kind(&wa, 14) == 6, "the anniversary keeps table 14");
         let chairs: Vec<_> = wa.tiles.iter().filter(|t| t.active() && t.kind == 15).collect();
+        assert_eq!(chairs.len(), 4, "the two classic chairs (two tiles each)");
         assert!(chairs.iter().all(|t| t.frame_y == 400 || t.frame_y == 418), "style 10");
         assert!(wa.tiles.iter().any(|t| t.wall == WALL_GLASS), "the windows return");
         assert!(count_kind(&wa, 91) > 0, "the banners return");
@@ -2497,7 +2518,7 @@ mod tests {
 
     /// The full-core graft (research/87 §KEEP-3): the house chest runs
     /// `buried_chest::add_buried_chest` — the plain remix world's flag12
-    /// arm (`:36176-36196`) retypes the sky chest: crimson keeps the wood
+    /// arm (`:36594-36611`) retypes the sky chest: crimson keeps the wood
     /// 21 at style 43, corruption takes the mahogany 467 at style 3. The
     /// stocking event carries the RESOLVED style/kind (the compact
     /// stand-in always reported 13/21).
@@ -2591,7 +2612,7 @@ mod tests {
         assert!(w.tile(1000, 212).is_some_and(|t| t.active() && t.kind == 231));
     }
 
-    /// The errorWorld style shuffle (`:35986-36014`) draws on the house's
+    /// The errorWorld style shuffle (`:36402-36430`) draws on the house's
     /// stream: with ERROR_WORLD stamped, the resolved chest style leaves
     /// the fixed 13 on some seeds (the Next(2) gate + the 1/3 Next(52)
     /// re-roll) — the placement draw the compact stand-in never made.
@@ -2626,11 +2647,11 @@ mod tests {
             }
         }
         assert!(saw_13, "the Next(2) gate keeps 13 on some seeds");
-        assert!(saw_other, "the shuffle leaves 13 on others");
+        assert!(saw_other, "the shuffle changes the style on some seeds");
     }
 
-    /// The skyblock island-side arms (`:12960-12962`, `:13003-13006`,
-    /// `:13024-13040`): skyblock + extraFloatingIslands runs the pass
+    /// The skyblock island-side arms (`:13020-13023`, `:13063-13067`,
+    /// `:13084-13100`): skyblock + extraFloatingIslands runs the pass
     /// with the fixed y anchor `worldSurface/2 + 100` (no column scan),
     /// the `/42` attempt budget and the ±150/±75 clear window. The
     /// skyblock TERRAIN is f24's `GenerateSkyBlockWorld` lane — these
@@ -2647,7 +2668,7 @@ mod tests {
         // Next(90, 272), the surfaceLow clamp min(y, 470) is inert here.
         let anchor = (w.world_surface / 2.0 + 100.0) as i32;
         for (y, lake) in gv.island_house_y.iter().zip(&gv.sky_lake) {
-            // The ledger stores `num11` verbatim (the C# `:13109`): the
+            // The ledger stores `num11` verbatim (the C# `:13169`): the
             // island row `Next(90, 272)`; the lake tail included.
             let _ = lake;
             assert!(
@@ -2673,14 +2694,19 @@ mod tests {
         assert_eq!(gvb.num_island_houses, 0, "the clear window rejects every site");
     }
 
-    /// W4-g44 biome-closeout (sky-lake WATER physics, WRITTEN NOT RUN):
-    /// the verbatim `CloudLake` bowl's water survives the gen settle as a
-    /// contained pool. The settle (`WorldGen.cs:16156-16207`, g47's
-    /// `gen_settle_loop` + `water_check`/`quick_water`) never drains an
-    /// enclosed pool: `WaterCheck` (`:80415-80494`) zeroes liquid only
-    /// INSIDE a solid tile (`:80426-80432` — the bowl cells are inactive
+    /// W4-g44 biome-closeout (sky-lake WATER physics, LiquidSystem unit
+    /// witness): the verbatim `CloudLake` bowl's water survives a runtime
+    /// `LiquidSystem` drain as a contained pool. This witness replays the
+    /// bowl through a FRESH `LiquidSystem` with `Rng(0)` and manual
+    /// `update` ticks — it is a `LiquidSystem` containment unit test, not
+    /// a replay of the generation SettleLiquids path (`QuickWater(3)` +
+    /// `WaterCheck` + the `quickSettle` loop + `ClearPendingLiquid`,
+    /// `WorldGen.cs:16226-16305`). That settle (`WorldGen.cs:16226-16305`,
+    /// g47's `gen_settle_loop` + `water_check`/`quick_water`) never drains
+    /// an enclosed pool: `WaterCheck` (`:81924`) zeroes liquid only
+    /// INSIDE a solid tile (`:81935-81941` — the bowl cells are inactive
     /// water) and wakes a cell only when the cell below is open and not
-    /// full, or a side cell is open with a DIFFERENT level (`:80449-80470`)
+    /// full, or a side cell is open with a DIFFERENT level (`:81958-81979`)
     /// — the bowl's rain-cloud 196 floor/sides are `tileSolid` true
     /// (`Main.cs:7118`). The verbatim CloudLake walk does leave a handful of
     /// surface cells whose support a LATER ring deactivates (the rings
@@ -2778,16 +2804,16 @@ mod tests {
         assert_eq!(pool(&w), after_pool, "stable after the retirement tail");
     }
 
-    /// W4-g44 biome-closeout (island-house NPC housing census, WRITTEN
-    /// NOT RUN): the GENERATED IslandHouse is not yet a move-in-ready
+    /// W4-g44 biome-closeout (island-house NPC housing census): the
+    /// GENERATED IslandHouse is not yet a move-in-ready
     /// room — exactly as vanilla. Two C# facts the port keeps 1:1:
-    /// (1) the door carve (`:79317-79322`) clears 5 columns × 3 rows but
-    /// `PlaceTile(10)` (`:79336` → `:59843-59883` → `PlaceDoor`
-    /// `:31773-31803`) fills ONE column — the two flank columns stay
+    /// (1) the door carve (`:80715-80720`) clears 5 columns × 3 rows but
+    /// `PlaceTile(10)` (`:80725` → `:59939` → `PlaceDoor`
+    /// `:32083-32113`) fills ONE column — the two flank columns stay
     /// open, so the room flood escapes through them (`CheckRoom`'s fill
     /// runs past the wall-82 cells until the edge/size cut); (2) the
     /// house places table/chairs/door/banners but NO torch — `RoomNeeds`
-    /// (`:5679-5730`) stays incomplete until the player adds a light.
+    /// (`:5588-5639`) stays incomplete until the player adds a light.
     /// The housing VALIDITY fix is the wall table (housing.rs
     /// `is_house_wall` → the full `Main.wallHouse`, wall 82 included):
     /// once the player seals the flanks and adds a torch the sky room

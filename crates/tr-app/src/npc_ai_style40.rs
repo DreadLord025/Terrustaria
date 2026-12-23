@@ -252,20 +252,43 @@ fn can_stick_to_walls_at(world: &World, cx: f32, cy: f32) -> bool {
 /// ids exist in `ContentSamples.NpcsByNetId`, so only the collision
 /// half can refuse.
 fn adjusted_walk_hitbox(npc: &Npc, world: &World) -> Option<(f32, f32)> {
+    adjusted_hitbox_to(npc, world, WALK_SIZE)
+}
+
+/// `NPC.TryGetAdjustedHitboxFromTransformation(targetType)`
+/// (`NPC.cs:82040`) for an arbitrary target box: the bottom-centre resize
+/// probe (`Collision.TryChangingSizeFromBottomCenter`,
+/// `Collision.cs:2495-2545`) with the integer `Rectangle` truncation both
+/// ways (`Entity.Hitbox`, `Entity.cs:171-176`; `NPC.cs:82060`).
+fn adjusted_hitbox_to(npc: &Npc, world: &World, target: (f32, f32)) -> Option<(f32, f32)> {
     let (w, h) = npc.size();
-    // `Entity.Hitbox` (`Entity.cs:171-176`) is an integer `Rectangle`: the
-    // position is truncated before `TryChangingSizeFromBottomCenter`
-    // (`Collision.cs:2495`) and `TryMoveToTransformableSpaceInto` writes that
-    // integer `TopLeft()` back (`NPC.cs:82060`). Truncate the f32 probe and the
-    // result so this seam yields the same pixel-snapped top-left as the C#.
     let top_left = [(npc.x as i32) as f32, (npc.y as i32) as f32];
     crate::collision::try_changing_size_from_bottom_center(
         world,
         top_left,
         [w, h],
-        [WALK_SIZE.0, WALK_SIZE.1],
+        [target.0, target.1],
     )
     .map(|p| ((p[0] as i32) as f32, (p[1] as i32) as f32))
+}
+
+/// `NPC.NPCCanStickToWalls(transformID)` for the walk→wall direction
+/// (`NPC.cs:59581`, `:56427-56450`): the adjusted wall-form box's centre
+/// sticks, or the walk box's own centre does; the walk→wall call also
+/// needs `TryMoveToTransformableSpaceInto` to succeed, which requires
+/// the adjusted box to exist (`NPC.cs:82046-82062`).
+pub(crate) fn walk_can_stick_to_wall(
+    npc: &Npc,
+    world: &World,
+    target: crate::npc::NpcKind,
+) -> bool {
+    let (tw, th) = target.size();
+    let Some((ax, ay)) = adjusted_hitbox_to(npc, world, (tw, th)) else {
+        return false;
+    };
+    let (w, h) = npc.size();
+    can_stick_to_walls_at(world, ax + tw * 0.5, ay + th * 0.5)
+        || can_stick_to_walls_at(world, npc.x + w * 0.5, npc.y + h * 0.5)
 }
 
 /// `NPC.NPCCanStickToWalls(int transformID)` (`NPC.cs:56427-56450`):

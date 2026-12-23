@@ -119,7 +119,7 @@ pub(crate) mod underworld_bg;
 pub(crate) mod vines;
 pub(crate) mod wire_kite;
 pub(crate) mod wires;
-// W4-d127: `Main.DrawWoF` (`Main.cs:38377-38525`) — the wall's body sweep,
+// W4-d127: `Main.DrawWoF` (`Main.cs:39411-39565`) — the wall's body sweep,
 // the Hungry rope leashes and the tongue chains; the seam sits between the
 // wall pass and the behind-tiles NPC pass (`tiles.rs`).
 pub(crate) mod wof;

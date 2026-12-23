@@ -106,44 +106,44 @@
 //! * `player.wet` has no `TargetCandidate` field; the Env carries a
 //!   parallel per-slot slice fed live from `session_player.wet` by the
 //!   caller (`world_sim/npcs.rs`).
-//! * The num663/num664 latch (`:30930-30931`) is taken AFTER the 587
+//! * The num663/num664 latch (`:31190-31191`) is taken AFTER the 587
 //!   block and BEFORE the retarget; the `netUpdate` clear
-//!   (`:30942-30945`) fires when the flag is set but neither target
+//!   (`:31202-31205`) fires when the flag is set but neither target
 //!   nor facing changed this tick — kept verbatim, including the
-//!   587 burst's own `netUpdate = true` (`:30894`).
+//!   587 burst's own `netUpdate = true` (`:31148`).
 //! * num716 is the CENTRE-to-centre X distance with INTEGER halves
-//!   (`(float)(width / 2)`, `:30952`) — NOT `Entity.Center`'s float
+//!   (`(float)(width / 2)`, `:31212`) — NOT `Entity.Center`'s float
 //!   halves; the facing code's convention. num717's default is the
 //!   player's position.Y MINUS the NPC's integer half-height
-//!   (`:30953`); the 509/581 arms replace it with the player's FLOAT
-//!   centre Y minus the same half-height (`:30962`/`:30995`), and 587
-//!   with the player's raw position.Y (`:31028`).
-//! * The X approach (`:31049-31083`) keeps the C#'s asymmetric
+//!   (`:31213`); the 509/581 arms replace it with the player's FLOAT
+//!   centre Y minus the same half-height (`:31222`/`:31255`), and 587
+//!   with the player's raw position.Y (`:31288`).
+//! * The X approach (`:31309-31343`) keeps the C#'s asymmetric
 //!   double-add: the second `-= num710` fires only when the velocity
 //!   is still on the WRONG side of ±num712 after the first step
 //!   (still on the wrong side of zero adds num710/2; crossing zero
 //!   skips it), then the cap. The Y
-//!   approach (`:31088-31111`) double-adds while moving toward the
+//!   approach (`:31348-31371`) double-adds while moving toward the
 //!   anchor from the wrong side, then clamps ±num713. All f32, in
 //!   source order; `num712 *= 0.8f` and `num710 *= 0.7f` are f32
-//!   multiplies of the f32 literals (`:31037-31038`).
-//! * The separation loop (`:30964-30985` / `:30997-31018`) scans ALL
+//!   multiplies of the f32 literals (`:31297-31298`).
+//! * The separation loop (`:31224-31245` / `:31257-31278`) scans ALL
 //!   `Main.maxNPCs` slots in index order (0..200), skipping the NPC
 //!   itself by `whoAmI`, comparing `type` equality and the Manhattan
 //!   distance `< (float)base.width` — strict `<`, position (not
 //!   centre) deltas, ±0.05 per axis, `else` (ties push +).
 //! * The lost-sight anchor is `Center.Y + directionY * 1000`
-//!   (`:31039`, FLOAT centre) and the facing snaps to the velocity
-//!   sign with the `direction == 0` fallback to +1 (`:31040-31047`).
+//!   (`:31299`, FLOAT centre) and the facing snaps to the velocity
+//!   sign with the `direction == 0` fallback to +1 (`:31300-31307`).
 //! * The 150-px band subtracts `num715 / 2f` from the Y anchor
-//!   (`:31084-31087`) — AFTER the lost-sight override, so it applies
+//!   (`:31344-31347`) — AFTER the lost-sight override, so it applies
 //!   to the wander anchor too (250/2 = 125 for 587).
-//! * The wet tail (`:31112-31123`): ×0.95 only while sinking, then
+//! * The wet tail (`:31372-31383`): ×0.95 only while sinking, then
 //!   −0.5 always, then the −4 cap; 587 is exempt. The −4 cap is DEAD
-//!   by the clamp order — the ±num713 clamps (`:31104-31111`) run
+//!   by the clamp order — the ±num713 clamps (`:31364-31371`) run
 //!   first and num713 ≤ 3.5 < 4; kept verbatim.
 //! * The arm writes NO ai[1..3], NO rotation for 224 (the fish tilt
-//!   is FindFrame's, `:74768`/`:74773`), NO position integration —
+//!   is FindFrame's, `:75716`/`:75721`), NO position integration —
 //!   `UpdateNPC` integrates after `AI()`; the caller owns the step.
 //! * Cited skips OUTSIDE the arm: the 581/509 ambient sound rolls
 //!   (`NPC.cs:90123-90126`/`:90131-90134`, `Next(800)` then
@@ -172,7 +172,7 @@ pub const FLYING_ANTLION: u16 = 581;
 pub const EYEBALL_FLYING_FISH: u16 = 587;
 
 /// One `Main.npc[i]` slot as the separation loop sees it
-/// (`NPC.cs:30964-30985`): active, type, position. The slice is
+/// (`NPC.cs:31224-31245`): active, type, position. The slice is
 /// slot-ordered (index = whoAmI); `self_index` is this NPC's slot.
 #[derive(Clone, Copy, Debug)]
 pub struct Style44Sibling {
@@ -221,12 +221,12 @@ pub struct Style44Env<'a> {
     pub wants_no_gravity: bool,
 }
 
-/// `NPC.AI()`'s aiStyle-44 arm (`NPC.cs:30861-31124`), one tick.
+/// `NPC.AI()`'s aiStyle-44 arm (`NPC.cs:31115-31384`), one tick.
 pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
     let npc_type = env.npc_type;
-    // `:30863` — noGravity = true, every tick.
+    // `:31117` — noGravity = true, every tick.
     env.wants_no_gravity = true;
-    // `:30864-30875` — collideX: flip against oldVelocity.X, pin ±1.
+    // `:31118-31129` — collideX: flip against oldVelocity.X, pin ±1.
     if npc.collide_x {
         if npc.old_vx > 0.0 {
             npc.facing = -1;
@@ -235,7 +235,7 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
         }
         npc.vx = npc.facing as f32;
     }
-    // `:30876-30887` — collideY: flip against oldVelocity.Y, pin ±1.
+    // `:31130-31141` — collideY: flip against oldVelocity.Y, pin ±1.
     if npc.collide_y {
         if npc.old_vy > 0.0 {
             npc.direction_y = -1;
@@ -244,21 +244,21 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
         }
         npc.vy = npc.direction_y as f32;
     }
-    // `:30888-30929` — the 587 materialize: the netOffset round trip,
+    // `:31142-31189` — the 587 materialize: the netOffset round trip,
     // the alpha-255 launch burst, the −15 fade, the trail and the
     // 1-in-3 sparkle. The dust post-writes read the CURRENT velocity
     // (the −6 launch included), in the C#'s statement order.
     if npc_type == EYEBALL_FLYING_FISH {
-        // `:30890` — position += netOffset (zero in single-player;
+        // `:31144` — position += netOffset (zero in single-player;
         // the round trip is kept verbatim for the float restore).
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
         let (w, h) = npc.size();
         if npc.alpha == 255 {
-            // `:30893-30894` — the launch kick + the wire flag.
+            // `:31147-31148` — the launch kick + the wire flag.
             npc.vy = -6.0;
             npc.net_update = true;
-            // `:30895-30902` — 15 dusts, type 5.
+            // `:31149-31158` — 15 dusts, type 5.
             for _ in 0..15 {
                 let i = env.dust.new_dust_direct(
                     env.rng,
@@ -275,16 +275,16 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
                     1.0,
                 );
                 let d = env.dust.slot_mut(i);
-                d.velocity *= 0.5; // `:30898`
-                d.scale = 1.0 + env.rng.next_float() * 0.5; // `:30899`
-                d.fade_in = 1.5 + env.rng.next_float() * 0.5; // `:30900`
-                d.velocity += Vec2::new(npc.vx, npc.vy) * 0.5; // `:30901`
+                d.velocity *= 0.5; // `:31153`
+                d.scale = 1.0 + env.rng.next_float() * 0.5; // `:31154`
+                d.fade_in = 1.5 + env.rng.next_float() * 0.5; // `:31155`
+                d.velocity += Vec2::new(npc.vx, npc.vy) * 0.5; // `:31157`
             }
         }
-        // `:30904-30908` — alpha -= 15, floored at 0 (the C# int).
+        // `:31160-31164` — alpha -= 15, floored at 0 (the C# int).
         npc.alpha = npc.alpha.saturating_sub(15);
         if npc.alpha != 0 {
-            // `:30911-30918` — the 2-dust trail.
+            // `:31165-31176` — the 2-dust trail.
             for _ in 0..2 {
                 let i = env.dust.new_dust_direct(
                     env.rng,
@@ -301,13 +301,13 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
                     1.0,
                 );
                 let d = env.dust.slot_mut(i);
-                d.velocity *= 1.0; // `:30914` — the C#'s no-op, kept
-                d.scale = 1.0 + env.rng.next_float() * 0.5; // `:30915`
-                d.fade_in = 1.5 + env.rng.next_float() * 0.5; // `:30916`
-                d.velocity += Vec2::new(npc.vx, npc.vy) * 0.3; // `:30917`
+                d.velocity *= 1.0; // `:31171` — the C#'s no-op, kept
+                d.scale = 1.0 + env.rng.next_float() * 0.5; // `:31172`
+                d.fade_in = 1.5 + env.rng.next_float() * 0.5; // `:31173`
+                d.velocity += Vec2::new(npc.vx, npc.vy) * 0.3; // `:31175`
             }
         }
-        // `:30920-30927` — the 1-in-3 sparkle; the gate draw runs
+        // `:31178-31187` — the 1-in-3 sparkle; the gate draw runs
         // every tick of the block.
         if env.rng.next_max(3) == 0 {
             let i = env.dust.new_dust_direct(
@@ -325,16 +325,16 @@ pub fn style44_step(npc: &mut Npc, env: &mut Style44Env<'_>) {
                 1.0,
             );
             let d = env.dust.slot_mut(i);
-            d.velocity *= 0.0; // `:30923`
-            d.alpha = 120; // `:30924`
-            d.scale = 0.7 + env.rng.next_float() * 0.5; // `:30925`
-            d.velocity += Vec2::new(npc.vx, npc.vy) * 0.3; // `:30926`
+            d.velocity *= 0.0; // `:31182`
+            d.alpha = 120; // `:31183`
+            d.scale = 0.7 + env.rng.next_float() * 0.5; // `:31184`
+            d.velocity += Vec2::new(npc.vx, npc.vy) * 0.3; // `:31186`
         }
-        // `:30928` — position -= netOffset.
+        // `:31188` — position -= netOffset.
         npc.x -= npc.net_offset.x;
         npc.y -= npc.net_offset.y;
     }
-    // `:30930-30931` — the change latch, AFTER the 587 block.
+    // `:31190-31191` — the change latch, AFTER the 587 block.
     let num663 = npc.target;
     let num664 = npc.facing;
     // `:31192-31201` — the retarget gate. `Collision.CanHit(Center, 1,

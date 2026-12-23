@@ -63,9 +63,12 @@ pub(crate) fn xna_multiply_rgba(a: [u8; 4], b: [u8; 4]) -> [u8; 4] {
 }
 
 /// XNA `Color operator*(Color, float)` — `(int)(channel * scale)` per
-/// channel, truncation toward zero (the second truncation step).
+/// channel, truncation toward zero (the second truncation step), handed to
+/// the `Color(int, int, int, int)` constructor which clamps each channel to
+/// `0..=255` (`MathHelper.Clamp`), so a negative fade paints transparent
+/// black instead of wrapping the byte.
 pub(crate) fn xna_scale_color(c: [u8; 4], scale: f32) -> [u8; 4] {
-    let s = |x: u8| (x as f32 * scale) as i32 as u8;
+    let s = |x: u8| ((x as f32 * scale) as i32).clamp(0, 255) as u8;
     [s(c[0]), s(c[1]), s(c[2]), s(c[3])]
 }
 

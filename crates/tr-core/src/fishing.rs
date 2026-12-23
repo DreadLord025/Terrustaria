@@ -543,15 +543,16 @@ pub fn probe_quest_fish(inputs: &AttemptInputs) -> i32 {
     quest
 }
 
-/// `FishingCheck`'s hit roll (`:20589-20591`): `(level + 75) / 2` of 100.
+/// `FishingCheck`'s hit roll (`Projectile.cs:20614-20615`): `(level + 75) / 2`
+/// of 100.
 pub fn fishing_check_roll(level: i32, rng: &mut dyn DropRng) -> bool {
     let num = (level + 75) / 2;
     rng.next_range(0, 100) <= num
 }
 
-/// `Collision.SolidTiles(Vector2, int, int)` (`Collision.cs:3450-3488`): the
+/// `Collision.SolidTiles(Vector2, int, int)` (`Collision.cs:3463-3501`): the
 /// inclusive tile-rectangle scan `SpawnFakeFishInWater`'s jump-height probe
-/// reads (`Projectile.cs:20561`). Out-of-bounds edges read solid; a missing
+/// reads (`Projectile.cs:20579`). Out-of-bounds edges read solid; a missing
 /// tile inside reads non-solid; an active non-inactive full-solid tile
 /// (excluding `tileSolidTop`) wins.
 fn solid_tiles_rect(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool {
@@ -694,9 +695,10 @@ pub fn spawn_fake_fish_in_water(
     }
 }
 
-/// `AI_061`'s bite accumulator (`Projectile.cs:53827-53836`): one scan step;
-/// returns the new timer value (the caller resets and fires `FishingCheck`
-/// when it exceeds 660, `:53837-53841`).
+/// `AI_061_FishingBobber`'s bite accumulator (`Projectile.cs:54749-54766`,
+/// inside `AI_061_FishingBobber` `:54581`): one scan step; returns the new
+/// timer value (the caller resets and fires `FishingCheck` when it exceeds
+/// 660, `:54762-54766`).
 pub fn accumulate_bite(current: f32, level: i32, rng: &mut dyn DropRng) -> f32 {
     // `Main.rand.Next(1, 3)` = `Next(2) + 1`.
     let mut t = current;
@@ -711,10 +713,11 @@ pub fn accumulate_bite(current: f32, level: i32, rng: &mut dyn DropRng) -> f32 {
     t
 }
 
-/// The drop-level rolls (`FishingCheck_RollDropLevels`, `:21512-21574`):
+/// The drop-level rolls (`FishingCheck_RollDropLevels`, `Projectile.cs:21539-21601`):
 /// `150/level` (common), `300/level` (uncommon), `1050/level` (rare),
-/// `2250/level` (very rare), `4500/level` (legendary), `10 [+15 crate
-/// potion]` (crate), with the mins 2/3/4/5/6 (`:21524-21543`).
+/// `2250/level` (very rare), `4500/level` (legendary) (`:21541-21545`),
+/// `10 [+15 crate potion]` (crate, `:21546-21550`), with the mins 2/3/4/5/6
+/// (`:21551-21570`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DropLevels {
     pub common: bool,
@@ -726,15 +729,20 @@ pub struct DropLevels {
 }
 
 pub fn roll_drop_levels(level: i32, crate_potion: bool, rng: &mut dyn DropRng) -> DropLevels {
-    // `:21514-21518`: the five windows. The C# divides by the raw level and
-    // would throw `DivideByZeroException` at 0. The attempt builder's zero
-    // gate (`:20633`) only checks the PRE-scaling `FinalFishingLevel`; the
-    // quality scale (`:20664-20667`) and the negative-luck scale
-    // (`:20673-20678`) run afterwards and can still truncate it to 0, so the
-    // port clamps the divisor at 1 as a deliberate safety deviation.
-    let l = level.max(1);
-    let mut nums = [150 / l, 150 * 2 / l, 150 * 7 / l, 150 * 15 / l, 150 * 30 / l];
-    // `:21524-21543`: ALL five windows clamp (the old port clamped only
+    // `:21541-21545`: the five windows. The C# divides by the raw level: at
+    // 0 it throws `DivideByZeroException`, and the attempt builder's zero
+    // gate (`:20659`) only checks the PRE-scaling `FinalFishingLevel` — the
+    // quality scale (`:20691-20694`) and the negative-luck scale
+    // (`:20700-20706`) run afterwards and can still truncate it to 0. A
+    // negative level in C# yields negative windows that the mins clamp to
+    // 2/3/4/5/6; the port returns those same clamped mins for level <= 0
+    // (the zero case is a deliberate safety deviation, recorded in ANALYSIS).
+    let mut nums = if level <= 0 {
+        [2, 3, 4, 5, 6]
+    } else {
+        [150 / level, 150 * 2 / level, 150 * 7 / level, 150 * 15 / level, 150 * 30 / level]
+    };
+    // `:21551-21570`: ALL five windows clamp (the old port clamped only
     // common/uncommon — rare/very-rare/legendary could roll `Next(0)`).
     if nums[0] < 2 {
         nums[0] = 2;
@@ -761,7 +769,7 @@ pub fn roll_drop_levels(level: i32, crate_potion: bool, rng: &mut dyn DropRng) -
         rare: rng.next_range(0, nums[2]) == 0,
         very_rare: rng.next_range(0, nums[3]) == 0,
         legendary: rng.next_range(0, nums[4]) == 0,
-        // `:21570-21573`: `Next(100) < num6` — the percentage roll.
+        // `:21597-21600`: `Next(100) < num6` — the percentage roll.
         crate_hit: rng.next_range(0, 100) < crate_roll,
     }
 }
@@ -799,9 +807,33 @@ mod tests {
         FishingContext::default()
     }
 
+    /// Records every `next_range` window; replays `values` in order (0 when
+    /// exhausted) so both the windows and the roll outcomes can be pinned.
+    struct Spy {
+        values: Vec<i32>,
+        ranges: Vec<(i32, i32)>,
+        next: usize,
+    }
+    impl Spy {
+        fn new(values: Vec<i32>) -> Self {
+            Self { values, ranges: Vec::new(), next: 0 }
+        }
+    }
+    impl DropRng for Spy {
+        fn next_range(&mut self, min: i32, max: i32) -> i32 {
+            self.ranges.push((min, max));
+            let v = self.values.get(self.next).copied().unwrap_or(0);
+            self.next += 1;
+            v
+        }
+        fn next_float(&mut self) -> f32 {
+            0.0
+        }
+    }
+
     #[test]
     fn the_power_multiplier_windows_are_verbatim() {
-        // `Player.cs:42233-42263`.
+        // `Player.cs:42611-42655`.
         let base = power_multiplier(false, 0.0, true, 27000.0, 2, false);
         assert!((base - 0.8).abs() < 1e-6, "the midday window");
         let early = power_multiplier(false, 0.0, true, 3000.0, 2, false);
@@ -818,7 +850,7 @@ mod tests {
 
     #[test]
     fn the_final_level_sums_and_scales() {
-        // `:42189-42204`: bait 50 + pole 30 + skill 20 + the Tipsy buff 5
+        // `Player.cs:42579-42609`: bait 50 + pole 30 + skill 20 + the Tipsy buff 5
         // = 105; the midday ×0.8 → 84.
         assert_eq!(
             final_fishing_level(30, 2675, 50, 20, true, false, false, false, 0.0, true, 27000.0, 2, false),
@@ -828,7 +860,7 @@ mod tests {
         assert_eq!(final_fishing_level(0, 2675, 50, 20, false, false, false, false, 0.0, true, 0.0, 2, false), 0);
         assert_eq!(final_fishing_level(30, 2675, 0, 20, false, false, false, false, 0.0, true, 0.0, 2, false), 0);
         // The Truffle Worm (2673) returns 0 even with its 666 bait power
-        // (`:42181-42184` — the early return precedes the zero-check).
+        // (`Player.cs:42584-42587` — the early return precedes the zero-check).
         assert_eq!(
             final_fishing_level(30, 2673, 666, 20, true, false, false, false, 0.0, true, 27000.0, 2, false),
             0
@@ -879,7 +911,7 @@ mod tests {
     }
 
     /// W4-d17 doc-sweep — the pond scan sums the chum book per water cell
-    /// (`Projectile.cs:21597-21599`): only cells INSIDE the liquid span
+    /// (`Projectile.cs:21624-21626`): only cells INSIDE the liquid span
     /// count, and a cell's count is the map's value (two buckets in one
     /// tile count twice). The plain scan keeps 0.
     #[test]
@@ -900,7 +932,7 @@ mod tests {
         let pond = get_fishing_pond_state_chums(&w, 25, 40, &book);
         assert_eq!(pond.chums_in_water, 3, "2 + 1 inside, the outside cell never scans");
         assert_eq!(get_fishing_pond_state(&w, 25, 40).chums_in_water, 0);
-        // The +11/+6/+3 ladder reads the count (`:20638-20649`): 3 chums
+        // The +11/+6/+3 ladder reads the count (`:20664-20675`): 3 chums
         // add the full +20 to a 100 base on a big pond.
         let mut rng = FastRandom::new(3);
         let mut z = zones();
@@ -995,9 +1027,9 @@ mod tests {
 
     #[test]
     fn the_drop_levels_roll_with_the_mins() {
-        // `:21512-21545`: at level 50 the windows are 3/6/21/45/90 and the
-        // crate 10; a level-1 run clamps the common window to 2 and the
-        // uncommon to 3.
+        // `:21541-21570`: at level 50 the windows are 3/6/21/45/90 and the
+        // crate 10; level 1 is 150/300/1050/2250/4500 and only a high level
+        // (e.g. 1000) hits the 2/3/4/5/6 mins clamp.
         let mut rng = FastRandom::new(7);
         let mut hits = [0i32; 6];
         for _ in 0..3000 {
@@ -1009,8 +1041,8 @@ mod tests {
             hits[4] += l.legendary as i32;
             hits[5] += l.crate_hit as i32;
         }
-        // The expected frequencies over 3000 rolls: 1000/500/~143/~67/~33/
-        // 300 — the windows clamp at 2/3 so nothing exceeds the caps.
+        // The expected frequencies over 3000 rolls at the 3/6/21/45/90/100
+        // windows: 1000/500/~143/~67/~33/300.
         assert!(hits[0] > 700 && hits[0] < 1300, "common {}", hits[0]);
         assert!(hits[1] > 300 && hits[1] < 700, "uncommon {}", hits[1]);
         assert!(hits[5] > 150 && hits[5] < 450, "crate {}", hits[5]);
@@ -1032,12 +1064,33 @@ mod tests {
             hits[5]
         );
         assert!(hits[5] > 150, "the plain crate window ({})", hits[5]);
+        // Exact windows via a recording RNG: level 1 is 150/300/1050/2250/
+        // 4500; level 0 (C# throws DivideByZeroException) and a negative
+        // level fall back to the clamped 2/3/4/5/6 mins.
+        let mut spy = Spy::new(Vec::new());
+        let _ = roll_drop_levels(1, false, &mut spy);
+        assert_eq!(
+            spy.ranges,
+            vec![(0, 150), (0, 300), (0, 1050), (0, 2250), (0, 4500), (0, 100)]
+        );
+        let mut spy = Spy::new(Vec::new());
+        let _ = roll_drop_levels(0, false, &mut spy);
+        assert_eq!(
+            spy.ranges,
+            vec![(0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (0, 100)]
+        );
+        let mut spy = Spy::new(Vec::new());
+        let _ = roll_drop_levels(-50, false, &mut spy);
+        assert_eq!(
+            spy.ranges,
+            vec![(0, 2), (0, 3), (0, 4), (0, 5), (0, 6), (0, 100)]
+        );
     }
 
     #[test]
     fn the_bite_accumulator_matches_the_verbatim_chain() {
-        // `:53821-53847`: `Next(300) < level` adds `Next(1,3)`, then
-        // `level/30`, `Next(1,3)`, and `Next(60)==0` adds 60.
+        // `:54749-54766` (`AI_061_FishingBobber`): `Next(300) < level` adds
+        // `Next(1,3)`, then `level/30`, `Next(1,3)`, and `Next(60)==0` adds 60.
         let mut rng = FastRandom::new(11);
         let t = accumulate_bite(0.0, 300, &mut rng);
         // level 300: the 300-window always hits (+1..2), +10, +1..2, the
@@ -1046,12 +1099,12 @@ mod tests {
         // The low level never passes the 300 window.
         let mut rng = FastRandom::new(11);
         let t = accumulate_bite(0.0, 0, &mut rng);
-        assert!((1.0..=63.0).contains(&t), "t = {t}");
+        assert!((1.0..=62.0).contains(&t), "t = {t}");
     }
 
     #[test]
     fn the_fishing_check_rolls_half_the_level() {
-        // `:20587-20591`: `(level + 75) / 2` of 100 — level 125 always hits.
+        // `Projectile.cs:20614-20615`: `(level + 75) / 2` of 100 — level 125 hits.
         let mut rng = FastRandom::new(3);
         assert!(fishing_check_roll(125, &mut rng));
         assert!(fishing_check_roll(124, &mut rng));
@@ -1071,7 +1124,7 @@ mod tests {
 
     #[test]
     fn the_height_ladder_is_the_vanilla_ladder() {
-        // `Projectile.cs:20712-20731`: < surface*0.5 → 0, < surface → 1,
+        // `Projectile.cs:20739-20758`: < surface*0.5 → 0, < surface → 1,
         // < rockLayer → 2, < maxTilesY-300 → 3, else 4. The old port
         // inverted 2/3 and used the (height-42) underworld edge.
         let mut w = world();
@@ -1114,7 +1167,7 @@ mod tests {
 
     #[test]
     fn the_remix_ladder_swaps_two_and_three() {
-        // `:20685-20710`: the remix world's underground band is 3 and the
+        // `:20712-20737`: the remix world's underground band is 3 and the
         // cavern 2, with the 50 % cavern re-roll to 1.
         let mut w = World::new("t".into(), 1200, 1200);
         w.rock_layer = 400.0;
@@ -1135,6 +1188,7 @@ mod tests {
             saw[a.height_level as usize] = true;
         }
         assert!(saw[3], "the remix underground band is 3");
+        assert!(!saw[2], "no vanilla band 2 leak in the remix underground");
         // Row 500 (>= rock 400, < 900) is the remix cavern 2, re-rolled to 1.
         for x in 20..40 {
             for y in 500..510 {
@@ -1149,12 +1203,12 @@ mod tests {
             saw2[a.height_level as usize] = true;
         }
         assert!(saw2[1] && saw2[2], "the remix cavern re-rolls to 1");
-        assert!(!saw2[3], "no vanilla band 2 leak in the remix cavern");
+        assert!(!saw2[3], "no vanilla band 3 leak in the remix cavern");
     }
 
     #[test]
     fn the_luck_rolls_scale_the_level() {
-        // `:20673-20683`: one NextFloat gate, a second NextFloat scale on a
+        // `:20700-20710`: one NextFloat gate, a second NextFloat scale on a
         // hit; ZERO luck still draws the else-gate once (the scale draw is
         // the conditional one). The deep pond (200 tiles, need 300 at row
         // 110) quality-scales 100 → 66 BEFORE the luck rolls.
@@ -1200,7 +1254,7 @@ mod tests {
 
     #[test]
     fn the_bees_world_honey_coin_precedes_the_water_gate() {
-        // `:20610-20613`: the Next(2) honey nullification draws BEFORE the
+        // `:20635-20638`: the Next(2) honey nullification draws BEFORE the
         // 75-tile floor — a refused short pond still advances the stream.
         let mut w = world();
         // 7×7 = 49 honey tiles → ×1.5 = 73: still under the floor.
@@ -1226,7 +1280,7 @@ mod tests {
 
     #[test]
     fn the_truffle_worm_refuses_with_the_duke_arm() {
-        // `:20620-20631`: bait 2673 refuses; the duke arm needs the ocean
+        // `:20646-20657`: bait 2673 refuses; the duke arm needs the ocean
         // edge (<380 or >width-380), >1000 water tiles and no living duke.
         let mut w = World::new("t".into(), 1200, 400);
         w.rock_layer = 120.0;
@@ -1261,7 +1315,7 @@ mod tests {
 
     #[test]
     fn the_submerged_player_gate_refuses() {
-        // `:20599-20602`: wet player + bobber above the mounted line.
+        // `:20624-20626`: wet player + bobber above the mounted line.
         let mut w = world();
         deep_pond(&mut w);
         let mut ins = inputs(100);
@@ -1281,7 +1335,7 @@ mod tests {
 
     #[test]
     fn the_drop_level_mins_clamp_all_five_windows() {
-        // `:21524-21543`: at level 1000 every window clamps (2/3/4/5/6) —
+        // `:21551-21570`: at level 1000 every window clamps (2/3/4/5/6) —
         // the old port left rare/very-rare/legendary at Next(1)/Next(0).
         let mut rng = FastRandom::new(4);
         for _ in 0..100 {
@@ -1303,7 +1357,7 @@ mod tests {
 
     #[test]
     fn the_pond_width_stops_at_the_dry_cell() {
-        // `:21612-21619`: the CURRENT cell is tested before stepping — a
+        // `Projectile.cs:21635-21647`: the CURRENT cell is tested before stepping — a
         // dry bobber cell yields the empty span even beside a pond.
         let mut w = world();
         deep_pond(&mut w);
@@ -1317,7 +1371,7 @@ mod tests {
 
     #[test]
     fn the_quest_probe_gates() {
-        // `:21495-21510`.
+        // `:21522-21537`.
         let mut ins = inputs(100);
         ins.quest_item = 2450;
         ins.angler_alive = true;
@@ -1334,9 +1388,9 @@ mod tests {
 
     #[test]
     fn the_pull_decision_draws_only_in_the_item_arm() {
-        // `Player.cs:52401-52447`: the Next(7) draws only for a plain item
+        // `Player.cs:53062-53108`: the Next(7) draws only for a plain item
         // catch — the duke/enemy arms return before it. With the line
-        // accessory the draw STILL fires (`:52438`'s && order), it just
+        // accessory the draw STILL fires (`:53099`'s && order), it just
         // never snaps.
         let mut rng_a = FastRandom::new(3);
         let mut rng_b = FastRandom::new(3);
@@ -1396,17 +1450,38 @@ mod tests {
         assert_eq!(catch_stack(2300, 100, &mut rng), 1, "plain fish stack 1");
         // The bomb fish at level 100: min = (5+3)/2 = 4, base = (10+6)/2 =
         // 8, four bonuses (Next(50)<100 and Next(100)<100 always +1,
-        // Next(150)/Next(200) ~2/3+1/2) → 10..12, the final Next(4, num+1).
+        // Next(150)/Next(200) ~2/3+1/2) → num 10..12, the final Next(4, num+1)
+        // → 4..12 (Next's upper bound is exclusive, so 13 is unreachable).
         for _ in 0..100 {
             let s = catch_stack(3196, 100, &mut rng);
-            assert!((4..=13).contains(&s), "bomb stack {s}");
+            assert!((4..=12).contains(&s), "bomb stack {s}");
         }
         // The frost daggerfish at level 100: min = (25+15)/2 = 20, base =
-        // (50+40)/2 = 45 +6 per bonus → up to 69, Next(20, num+1).
+        // (50+40)/2 = 45 +6 per bonus → num up to 69, Next(20, num+1) → 20..69.
         for _ in 0..100 {
             let s = catch_stack(3197, 100, &mut rng);
-            assert!((20..=70).contains(&s), "frost stack {s}");
+            assert!((20..=69).contains(&s), "frost stack {s}");
         }
+        // Exact windows at level 100 (all four bonuses hit): Next(4, 13) /
+        // Next(20, 70); a level-1 bomb fish can miss all four → Next(1, 4).
+        let mut spy = Spy::new(vec![0, 0, 0, 0, 4]);
+        assert_eq!(catch_stack(3196, 100, &mut spy), 4);
+        assert_eq!(
+            spy.ranges,
+            vec![(0, 50), (0, 100), (0, 150), (0, 200), (4, 13)]
+        );
+        let mut spy = Spy::new(vec![0, 0, 0, 0, 20]);
+        assert_eq!(catch_stack(3197, 100, &mut spy), 20);
+        assert_eq!(
+            spy.ranges,
+            vec![(0, 50), (0, 100), (0, 150), (0, 200), (20, 70)]
+        );
+        let mut spy = Spy::new(vec![50, 100, 150, 200, 1]);
+        assert_eq!(catch_stack(3196, 1, &mut spy), 1);
+        assert_eq!(
+            spy.ranges,
+            vec![(0, 50), (0, 100), (0, 150), (0, 200), (1, 4)]
+        );
     }
 
     #[test]
@@ -1431,7 +1506,7 @@ mod tests {
 
     #[test]
     fn the_results_overwrite_the_item_arm_with_the_enemy_arm() {
-        // `:20744-20773`: both arms draw Next(-240,-90); the enemy arm's
+        // `:20766-20800`: both arms draw Next(-240,-90); the enemy arm's
         // writes overwrite the item arm's (the verbatim quirk).
         let attempt = FishingAttempt {
             x: 30,
@@ -1505,18 +1580,22 @@ mod tests {
         attempt_lava.in_lava = true;
         attempt_lava.can_fish_in_lava = true;
         let empty = FishDropRuleList { rules: vec![] };
-        let mut s = Script(vec![1], 0); // Next(6)!=0 → no enemy
+        // The in-lava early-out of RollEnemySpawns (`:20833-20836`) returns
+        // BEFORE Next(maxValue) — the empty script panics on any draw.
+        let mut s = Script(vec![], 0);
         let r = set_fishing_check_results(
             &attempt_lava, &z, &empty, 4849, 2422, true, false, false, false, true, true, &mut s,
         );
         assert_eq!(r.local_ai1, 480.0, "the 3-count lava fallback");
-        // W4-c36 — `:20798-20801`: the lava-fishing achievement condition
+        assert_eq!(s.1, 0, "the in-lava early-out draws nothing");
+        // W4-c36 — `:20825-20828`: the lava-fishing achievement condition
         // (`CanFishInLava && inLava`) rides the results.
         assert!(r.lava_fishing_achievement);
-        let mut s = Script(vec![1], 0);
+        let mut s = Script(vec![1], 0); // Next(6)!=0 → no enemy
         let r = set_fishing_check_results(
             &attempt, &z, &empty, 4849, 2422, true, false, false, false, true, true, &mut s,
         );
+        assert_eq!(s.1, 1, "the water pond enemy gate drew Next(6) once");
         assert!(!r.lava_fishing_achievement, "a water pond fires nothing");
     }
 }

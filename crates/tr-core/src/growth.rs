@@ -101,6 +101,10 @@ pub(crate) use grass::convert_wall_by_case;
 pub(crate) use grass::{conversion_hardened_sand_walls_contains, conversion_snow_walls_contains};
 // W4-f25 closeout: the Convert 16/18 wall-union seams (the dungeon-biome cells).
 pub(crate) use grass::{conversion_dirt_walls_contains, conversion_new_wall_set};
+pub(crate) use grass::{
+    conversion_ice_walls_contains, conversion_sandstone_walls_contains,
+    conversion_stone_walls_contains,
+};
 use grass::{grow_moss_arm, grow_moss_arm_underground, SPREAD_UNDERGROUND};
 // W4-d106 R1: the Grass Wall pass's `SpreadGrass` write kills an invalid
 // tree above the converted cell (`WorldGen.cs:75222` → `:54802-54902`) —
@@ -3627,10 +3631,11 @@ pub(super) mod tests {
         // `UpdateWorld_UndergroundTile`'s ported arms (`:74034-75098`): the
         // alch plant grows, the grass family converts (underground), the lily
         // becomes 74, the grass growth re-runs the spikes and the cattail runs
-        // its validity/growth pair. The still-parked arms (the dye/seaweed,
-        // the web/town-NPC) stay out; the 655 kill rides the `_ts`
-        // `life_fruit_alive` seam (the standalone wrapper keeps the live-NPC
-        // default); the 444/396 arms follow the spread chain
+        // its validity/growth pair. The dye/seaweed arms are in the `nactive`
+        // body, the web/town-NPC walk is the inactive/actuated else arm; the
+        // 655 kill rides the `_ts` `life_fruit_alive` seam (the standalone
+        // wrapper passes `false`, i.e. no Plantera alive); the 444/396 arms
+        // follow the spread chain
         // (`grow_jungle_vines_444` / `grow_sandstone_485_arm`).
         // The lily conversion: a lily (61) at Next(3)==0 over a non-226 tile
         // converts to 74.
@@ -4411,9 +4416,12 @@ pub(super) mod tests {
             let picks = update_world(&mut w2, 24, false, false, true, true, 0.0, 0.0, &mut rng);
             let area = w2.width as f64 * w2.height as f64;
             // The C# pick loops take `ceil` of a fractional bound
-            // (`WorldGen.cs:72336/72376/72388`, c0531 F1).
-            let expected = (area * 3e-5 * 24.0).ceil() as u32
-                + (area * 1.5e-5 * 24.0).ceil() as u32;
+            // (`WorldGen.cs:72336/72376/72388`, c0531 F1); the multipliers are
+            // float32 products (`3E-05f * (float)rate`, `:72309`) widened to
+            // double (`:72322`).
+            let m1 = (3e-5f32 * 24.0f32) as f64;
+            let m3 = (1.5e-5f32 * 24.0f32) as f64;
+            let expected = (area * m1).ceil() as u32 + (area * m3).ceil() as u32;
             assert_eq!(picks, expected, "the gate must not skip the pick (seed {seed})");
             assert!(
                 w2.tiles.iter().any(|t| t.active() && t.kind == 82),
@@ -4948,8 +4956,11 @@ pub(super) mod tests {
         let mut rng = UnifiedRandom::new(1);
         let picks = update_world(&mut w, 24, false, false, true, true, 0.0, 0.0, &mut rng);
         // The underground loop's C# bound is `(double)i < count`, i.e.
-        // `ceil(area * 1.5e-5 * 24)` picks (`WorldGen.cs:72388`, c0531 F1).
-        let expected = (w.width as f64 * w.height as f64 * 1.5e-5 * 24.0).ceil() as u32;
+        // `ceil(area * (1.5E-05f * (float)rate))` picks (`WorldGen.cs:72388`,
+        // c0531 F1); the multiplier is a float32 product (`:72311`) widened to
+        // double.
+        let expected =
+            ((w.width as f64 * w.height as f64) * ((1.5e-5f32 * 24.0f32) as f64)).ceil() as u32;
         assert_eq!(picks, expected, "only the underground loop ran");
         assert!(!w.grow_grass_underground, "the flag is cleared after the loop");
     }
@@ -5690,6 +5701,108 @@ pub(super) mod tests {
             "the 324 style roll precedes the gate; Next(3) follows it"
         );
     }
+
+    /// c28168/c28170/c28171 — the underground kind-70 mushroom-grass arm
+    /// (`WorldGen.cs:75334-75337`) must evaluate `PlayerLOS(i, j)` on the REAL
+    /// player roster and forward `TreeGrowFXCheck(i, j - 1)` into the
+    /// caller-owned growth sink (the old `GrowthFxCtx::default()` / throwaway
+    /// `Vec::new()` dropped every request).
+    #[test]
+    fn c28168_the_underground_mushroom_grass_tree_fx_reaches_the_sink() {
+        struct FxRecorder(Vec<(i32, i32)>);
+        impl GrowthSink for FxRecorder {
+            fn kill(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _kill: crate::edit::TileKill,
+            ) {
+            }
+            fn town_spawn(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                _x: i32,
+                _y: i32,
+            ) -> bool {
+                false
+            }
+            fn tree_grow_fx(
+                &mut self,
+                _world: &mut World,
+                _rng: &mut UnifiedRandom,
+                x: i32,
+                y: i32,
+            ) {
+                self.0.push((x, y));
+            }
+        }
+        let build = || {
+            let mut w = world();
+            w.world_surface = 100.0;
+            for dx in -2i32..=2 {
+                put(&mut w, 100 + dx, 200, 70, 0);
+            }
+            w
+        };
+        // A player standing on the mushroom grass: `player_los(100, 200)` holds.
+        let players = [(true, 1600.0f32, 3200.0f32, 32.0f32, 48.0f32)];
+        let mut hit: Option<i32> = None;
+        for seed in 1i32..3000 {
+            let mut w = build();
+            let mut rng = UnifiedRandom::new(seed);
+            let mut rec = FxRecorder(Vec::new());
+            update_world_underground_tile_ts(
+                &mut w,
+                100,
+                200,
+                3,
+                true,
+                true,
+                false,
+                true,
+                &mut rng,
+                None,
+                Some(&mut rec as &mut dyn GrowthSink),
+                &players,
+            );
+            let grew = w.tile(100, 199).is_some_and(|t| t.active() && t.kind == 5);
+            if grew {
+                assert_eq!(
+                    rec.0,
+                    vec![(100, 199)],
+                    "seed {seed}: the kind-70 tree grow queues TreeGrowFXCheck(i, j - 1)"
+                );
+                hit = Some(seed);
+                break;
+            }
+            assert!(rec.0.is_empty(), "seed {seed}: no FX without a grown tree");
+        }
+        let seed = hit.expect("some seed grows the underground mushroom-grass tree");
+        // The same seed with no player: the tree still grows, the FX is absent.
+        let mut w2 = build();
+        let mut rng2 = UnifiedRandom::new(seed);
+        let mut rec2 = FxRecorder(Vec::new());
+        update_world_underground_tile_ts(
+            &mut w2,
+            100,
+            200,
+            3,
+            true,
+            true,
+            false,
+            true,
+            &mut rng2,
+            None,
+            Some(&mut rec2 as &mut dyn GrowthSink),
+            &[],
+        );
+        assert!(
+            w2.tile(100, 199).is_some_and(|t| t.active() && t.kind == 5),
+            "the tree grows without a player in LOS"
+        );
+        assert!(rec2.0.is_empty(), "no FX without PlayerLOS");
+    }
 }
 
 /// `WorldGen.UpdateWorld_UndergroundTile` (`WorldGen.cs:74034-75100`): the
@@ -5698,17 +5811,17 @@ pub(super) mod tests {
 /// gate), the lily conversion, the five vine families and, behind
 /// `allowed_to_spread`, the wall arms.
 ///
-/// Parked (documented in ANALYSIS): `plantDye` (and its
-/// `Main.rand.Next(2500)`/`Next(10000)` head rolls), the net sides, and the
-/// C#'s dual `genRand`/`Main.rand` streams (the port's per-consumer stream
-/// carries every draw). The jungle-vine 444 arm (`:74323-74395`,
+/// Parked (documented in ANALYSIS): the net sides and the C#'s dual
+/// `genRand`/`Main.rand` streams (the port's per-consumer stream carries every
+/// draw). The jungle-vine 444 arm (`:74323-74395`,
 /// [`grow_jungle_vines_444`]) and the sandstone 396 arm (`:74396-74477`,
 /// [`grow_sandstone_485_arm`]) ARE ported behind the `genRand.Next(80)` draw
 /// and the `!PlayerLOS` gate (`players`; `&[]` = the historical no-LOS
 /// default). `TrySpawningTownNPC` rides the [`TownSpawnWalker`] seam (`_ts`
 /// variant, W4-d119 escalation 1). The 655 life-fruit kill (`:74060-74067`)
 /// rides the `life_fruit_alive` (`NPC.AnyNPCs(262)`) and `kills` seams of the
-/// `_ts` entry; the standalone wrapper keeps the historical live-NPC default.
+/// `_ts` entry; the standalone wrapper passes `life_fruit_alive = false` (no
+/// Plantera alive — tr-core owns no NPC store), matching `!NPC.AnyNPCs(262)`.
 pub fn update_world_underground_tile(
     world: &mut World,
     i: i32,
@@ -5720,7 +5833,7 @@ pub fn update_world_underground_tile(
     rng: &mut UnifiedRandom,
 ) {
     update_world_underground_tile_ts(
-        world, i, j, wall_dist, allowed_to_spread, day_time, raining, true, rng, None, None, &[],
+        world, i, j, wall_dist, allowed_to_spread, day_time, raining, false, rng, None, None, &[],
     )
 }
 
@@ -5747,7 +5860,7 @@ pub fn update_world_underground_tile_ts(
     mut kills: Option<&mut dyn GrowthSink>,
     players: &[(bool, f32, f32, f32, f32)],
 ) {
-    // The clamped box (`:73216-73231`).
+    // The clamped box (`WorldGen.cs:74036-74055`).
     let min_i = (i - 1).max(10);
     let max_i = (i + 2).min(world.width - 10);
     let min_j = (j - 1).max(10);
@@ -5771,7 +5884,7 @@ pub fn update_world_underground_tile_ts(
         return;
     };
     let (kind, active, actuated) = (tile.kind, tile.active(), tile.inactive());
-    // `:73248-73251`: the alch arm is the if-chain head; it does NOT consume
+    // `:74068-74071`: the alch arm is the if-chain head; it does NOT consume
     // the pick — the C# then runs the wall arms for every path (C2-6).
     if TILE_ALCH.contains(&kind) {
         // The drowned-herb `KillTile` record goes into the growth-kill sink
@@ -5786,7 +5899,8 @@ pub fn update_world_underground_tile_ts(
         // The C# runs ONLY these two here — it never calls `hardUpdateWorld` on
         // an inactive cell (that call belongs to the `nactive` branch), so the
         // old extra call consumed the hard mode draws on every air pick (F2).
-        // The dye/seaweed and 396 arms park (the 444 arm runs only on 60/62).
+        // The dye/seaweed/444/396 arms belong to the `nactive` branch below;
+        // this inactive/actuated `else` arm runs only the web and town-NPC walk.
         if world.tile(i, j).is_some_and(|t| t.wall == 62 && t.liquid == 0) {
             grow_web(world, i, j, rng);
         }
@@ -5850,7 +5964,7 @@ pub fn update_world_underground_tile_ts(
     crate::vine_growth::grow_underground_post_wall_vines(world, i, j, rng);
 }
 
-/// `UpdateWorld_UndergroundTile`'s `nactive()` body (`:74072-75080`): the
+/// `UpdateWorld_UndergroundTile`'s `nactive()` body (`:74072-74621`): the
 /// dye head, the cattail/seaweed arms, the grass family + spikes, the lily
 /// conversion, the vine families and the sapling arms. Split out of the
 /// dispatcher so the alch/inactive/actuated paths reach the wall arms
@@ -5869,7 +5983,7 @@ fn underground_nactive_arms(
     players: &[(bool, f32, f32, f32, f32)],
     mut kills: Option<&mut dyn GrowthSink>,
 ) {
-    // `:73254`: the hard-mode infection arm on every ACTIVE pick (the
+    // `:74072-74074`: the hard-mode infection arm on every ACTIVE pick (the
     // `hardModeWorldUpdates` gate inside reads the `:71501` derivation).
     crate::spread::hard_update_world_gated(
         world,
@@ -5880,7 +5994,7 @@ fn underground_nactive_arms(
         allowed_to_spread,
         rng,
     );
-    // `:73255-73262`: the dye-plant head — `Main.rand.Next(2500)` on every
+    // `:74075-74082`: the dye-plant head — `Main.rand.Next(2500)` on every
     // `nactive` pick, the exotic arm at `Next(10000)` in hardmode.
     if rng.next_max(2500) == 0 {
         plant_dye(world, i, j, false, rng);
@@ -5892,7 +6006,7 @@ fn underground_nactive_arms(
     // Convert the picked cell itself (c28156/c28158). The overground twin does
     // the same (c3037).
     let mut kind = world.tile(i, j).map(|t| t.kind).unwrap_or(kind);
-    // `:73263-73271`: the cattail arm — the validity sweep, then (on
+    // `:74083-74091`: the cattail arm — the validity sweep, then (on
     // `genRand.Next(2) == 0`, the cell still live) one growth step and a
     // second validity sweep. The sweep's `KillTile(x, i)` records ride the
     // caller's queue (`:59483`).
@@ -5928,7 +6042,7 @@ fn underground_nactive_arms(
     if crate::tiledata::TILE_MOSS.has(kind) || crate::tiledata::SET_TILE_MOSS_BRICK.has(kind) {
         grow_moss_arm_underground(world, i, j, min_i, max_i, min_j, max_j, rng);
     }
-    // The grass family + the spikes (`:74104-74114`). The C# `else if`
+    // The grass family + the spikes (`:74100-74115`). The C# `else if`
     // chain does NOT return — the walk continues to the sapling arms
     // (`:74577-74601`) and the wall arms (`:74630-74634`) below (W4-g42
     // dispatcher follow-up D4: the old `return` here skipped them).
@@ -5986,7 +6100,7 @@ fn underground_nactive_arms(
             }
         }
     } else if matches!(kind, 60 | 62 | 633 | 638 | 70 | 528 | 661 | 636 | 662 | 205) {
-        // The five vine families (`:74131-74623`) — the port's one-fn arm (an
+        // The five vine families (`:74131-74322`) — the port's one-fn arm (an
         // else-if arm; the 60/70/633/661/662 grasses never reach it, the
         // grass arm above took them). The jungle-thorn kind-69 arm (`:74480`)
         // runs after the chain (it is disjoint from every arm kind).
@@ -6015,10 +6129,10 @@ fn underground_nactive_arms(
         // player's line of sight runs the 485/751 placement body.
         grow_sandstone_485_arm(world, i, j, rng);
     }
-    // The five vine families (`:74131-74623`) — the port's one-fn arm. C2-2:
+    // The five vine families (`:74131-74322`) — the port's one-fn arm. C2-2:
     // the PRE-wall arm runs at most ONCE per pick (the duplicate
     // unconditional call the audit found is deleted; the post-wall second
-    // chain `:74651-74750` is its own pass in the dispatcher,
+    // chain `:74635-74768` is its own pass in the dispatcher,
     // `vine_growth::grow_underground_post_wall_vines`). The 396 arm
     // (`:74396-74477`) is the `else if` above.
     // W4-g83 (contract §3): the jungle-thorn arm (`:74478-74481`) — a 69

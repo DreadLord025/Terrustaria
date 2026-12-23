@@ -206,9 +206,12 @@ fn hue2rgb(mut c: f64, t1: f64, t2: f64) -> f64 {
 /// reproduced explicitly).
 pub fn hsl_to_rgb(hue: f32, saturation: f32, luminosity: f32) -> [f32; 3] {
     let round = |v: f64| -> f32 {
-        // .NET Math.Round(double) = banker's rounding.
-        let r = v.round_ties_even();
-        (r as u8) as f32 / 255.0
+        // .NET Math.Round(double) = banker's rounding, then the unchecked
+        // `(byte)` cast: truncate toward zero to i64, wrap mod 256 (`as u8`
+        // on an f64 would saturate a negative channel to 0 instead of
+        // wrapping, e.g. -128.0 -> 128 as in the C#).
+        let r = v.round_ties_even() as i64 as u8;
+        r as f32 / 255.0
     };
     if saturation == 0.0 {
         let v = round(luminosity as f64 * 255.0);
@@ -368,6 +371,19 @@ mod tests {
         close(hsl_to_rgb(2.0 / 3.0, 1.0, 0.5), [0.0, 0.0, 1.0]);
         // `Math.Round(127.5)` is banker's rounding -> 128.
         close(hsl_to_rgb(0.0, 0.0, 0.5), [128.0 / 255.0; 3]);
+    }
+
+    /// c15340 — `Main.cs:49250` casts `(byte)Math.Round(num3 * 255.0)` unchecked:
+    /// with the unnormalised negative hue (-1, -2/3) the blue term is negative
+    /// and wraps mod 256 (hue -0.75: `hue2rgb(c3)*255 = -127.49999999999989`,
+    /// `Math.Round` = -127, `(byte)(-127)` = 129), not the saturating `0` an
+    /// f64 `as u8` gives.
+    #[test]
+    fn hsl_to_rgb_wraps_the_negative_blue_channel_like_the_c_sharp() {
+        close(
+            hsl_to_rgb(-0.75, 1.0, 0.5),
+            [128.0 / 255.0, 1.0, 129.0 / 255.0],
+        );
     }
     #[test]
     fn fast_random_next_n_matches_the_next_zero_min_range() {

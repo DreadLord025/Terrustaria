@@ -4794,9 +4794,9 @@ fn draw_info_menu(
     for (k, id) in DIFFICULTY_IDS.iter().enumerate() {
         let rect = l.difficulty_buttons[k];
         // The colour table is keyed by the difficulty id, not the build index
-        // (`UICharacterCreation.cs:889-910` constructs each `UIDifficultyButton`
+        // (`UICharacterCreation.cs:891-919` constructs each `UIDifficultyButton`
         // with that difficulty's colour; the append order is 3,0,1,2 at
-        // `:929-932`). Indexing it with `k` paints every row with the next
+        // `:952-955`). Indexing it with `k` paints every row with the next
         // difficulty's colour (K4-1).
         let color = difficulty_row_color(k);
         let selected = state.draft.difficulty == *id;
@@ -4840,7 +4840,7 @@ fn draw_info_menu(
 
     // The description highlight (`:877-887`): the `CategoryPanelHighlight`
     // spliced 10s at `LightGray * 0.7`, with the live difficulty's description
-    // (`UpdateDifficultyDescription`, `:946-965`) inside the culture-dependent
+    // (`UpdateDifficultyDescription`, `:969-988`) inside the culture-dependent
     // padding (`:939`).
     draw_spliced_base(
         r,
@@ -5280,8 +5280,8 @@ fn draw_cloth_styles_menu(
     // W4-e10 — the voice play button (`:474-504`): a null-texture
     // `UIColoredImageButton` (the back panel still draws,
     // `UIColoredImageButton.cs:33-45`/`:72`) carrying the `Voice` icon tinted
-    // by `voiceIcon_OnUpdate` (`:725-728` — `PlayerVoiceID.Sets.Colors`), and
-    // the corner number `voiceNumber_OnUpdate` (`:710-723`) at scale 0.85,
+    // by `voiceIcon_OnUpdate` (`:727-730` — `PlayerVoiceID.Sets.Colors`), and
+    // the corner number `voiceNumber_OnUpdate` (`:712-725`) at scale 0.85,
     // `TextOrigin (0.5, 1)`, `Top -6, Left -12` of the button (`:491-500`).
     let voice_color = VOICE_ICON_COLORS
         .get(state.draft.voice_variant.clamp(0, 3) as usize)
@@ -5365,8 +5365,8 @@ fn draw_voice_arrow(
 }
 
 /// W4-e10 — the pitch `UIColoredSlider` (`:505-517`): the bar + 167 blips
-/// (`GetVoicePitchColorAt`, `:703-708`), the `ColorHighlight` while aimed, the
-/// knob at `GetPitchSlider` (`:698-701`). `pitch_knob` is that value read
+/// (`GetVoicePitchColorAt`, `:704-710`), the `ColorHighlight` while aimed, the
+/// knob at `GetPitchSlider` (`:699-702`). `pitch_knob` is that value read
 /// BEFORE the frame's drag write (`DrawValueBar` at `UIColoredSlider.cs:86`
 /// precedes `_slideKeyboardAction` at `:92`); the drag itself runs in
 /// [`voice_pitch_update`], this only renders it.
@@ -6247,7 +6247,7 @@ mod tests {
     #[test]
     fn randomize_player_follows_the_c_sharp_draw_order() {
         // Re-derive the expected draft from a second `UnifiedRandom` seeded
-        // identically, following `Click_RandomizePlayer` (`:1545-1657`) step
+        // identically, following `Click_RandomizePlayer` (`:1567-1679`) step
         // for step — this pins the draw order and the consumed count.
         let seed = 0x5EED_1234;
         let mut reference = UnifiedRandom::new(seed);
@@ -6271,7 +6271,7 @@ mod tests {
         let shoe = hsl_to_rgb_scaled(random_color_vector(&mut reference));
         let mut skin_variant =
             VALID_CLOTH_STYLES[reference.next_max(VALID_CLOTH_STYLES.len() as i32) as usize];
-        // W4-e10 — the voice draw lands the field (`:1571-1575`): the gender
+        // W4-e10 — the voice draw lands the field (`:1593-1597`): the gender
         // default from the PRE-hair-remap variant, then the Next(2) override.
         let mut voice_variant = if is_male(skin_variant) { 1 } else { 2 };
         if reference.next_max(2) == 0 {
@@ -6297,7 +6297,7 @@ mod tests {
         assert_eq!(draft.shoe_color, shoe);
         assert_eq!(draft.skin_variant, skin_variant);
         assert_eq!(draft.voice_variant, voice_variant);
-        // `_lastSelectedHairstyle = player.hair` (`:1551`).
+        // `_lastSelectedHairstyle = player.hair` (`:1573`).
         assert!(hair_picked);
         // The streams end on the same raw sample — same number/order of draws.
         assert_eq!(rng.peek(), reference.peek());
@@ -6309,8 +6309,8 @@ mod tests {
 
     #[test]
     fn player_template_round_trips_through_the_paste_path() {
-        // `GetPlayerTemplateValues` (`:1349-1406`) -> `Click_PastePlayerTemplate`
-        // (`:1414-1510`). The colour re-write is the documented
+        // `GetPlayerTemplateValues` (`:1377-1427`) -> `Click_PastePlayerTemplate`
+        // (`:1435-1532`). The colour re-write is the documented
         // `RgbToScaledHsl` -> `ScaledHslToRgb` composition (not an exact
         // identity for arbitrary bytes), so the expectation is that same
         // composition.
@@ -6507,12 +6507,13 @@ mod tests {
 
     #[test]
     fn trim_display_drops_characters_then_the_ellipsis() {
-        // `TrimLastCharacter` (`Utils.cs:2852-2855`) pops one UTF-16 unit
-        // without splitting a surrogate pair — a Rust char pop.
+        // `TrimLastCharacter` (`Utils.cs:3015-3018`, surrogate check
+        // `:3008-3011`) pops one UTF-16 unit without splitting a pair — a Rust char pop.
         assert_eq!(trim_last_character("abc"), "ab");
         assert_eq!(trim_last_character("a"), "");
         assert_eq!(trim_last_character("ab😀"), "ab"); // the pair goes whole
-        // `TrimDisplayIfOverElementDimensions` (`:106-131`) with a 10 px/char
+        // `TrimDisplayIfOverElementDimensions` (`UICharacterNameButton.cs:110-135`)
+        // with a 10 px/char
         // metric: element right 100, text left 0, padding 27 -> the text may
         // reach 73. "abcdefgh" (80) drops to "abcdefg" (70 <= 73), then one
         // more + "…" -> "abcdef…".
@@ -6757,8 +6758,8 @@ mod tests {
     fn difficulty_tables_map_the_rows() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
-        // `MakeInfoMenu` (`:889-910`) + `UpdateDifficultyDescription`
-        // (`:946-965`) — the build order is Journey, Classic, Mediumcore,
+        // `MakeInfoMenu` (`:848-967`; difficulty buttons `:891-919`) +
+        // `UpdateDifficultyDescription` (`:969-988`) — the build order is Journey, Classic, Mediumcore,
         // Hardcore; the description index is the difficulty byte.
         assert_eq!(DIFFICULTY_IDS, [3, 0, 1, 2]);
         assert_eq!(DIFFICULTY_COLORS[0], [0, 255, 255, 255]);
@@ -6798,7 +6799,7 @@ mod tests {
     #[test]
     fn w4_e10_voice_tables_match_the_id_sets() {
         // `_validVoiceStyles` (`:74`) = `PlayerVoiceID.VariantOrder`
-        // (`ID/PlayerVoiceID.cs:34`); the icon colours `Sets.Colors` (`:16`).
+        // (`ID/PlayerVoiceID.cs:14`); the icon colours `Sets.Colors` (`:11`).
         assert_eq!(VALID_VOICE_STYLES, [1, 2, 3]);
         assert_eq!(VOICE_ICON_COLORS[0], [255, 255, 255, 255]); // White default
         assert_eq!(VOICE_ICON_COLORS[1], [100, 149, 237, 255]); // CornflowerBlue
@@ -6808,7 +6809,7 @@ mod tests {
 
     #[test]
     fn w4_e10_cycle_voice_style_wraps_the_variant_order() {
-        // `Main.CycleVoiceStyle` (`Main.cs:52377-52395`): ±1 wraps modulo 3
+        // `Main.CycleVoiceStyle` (`Main.cs:53826-53844`): ±1 wraps modulo 3
         // with the negative fix; an absent variant starts at index 0.
         assert_eq!(cycle_voice_style(1, 1), 2);
         assert_eq!(cycle_voice_style(2, 1), 3);
@@ -6823,7 +6824,7 @@ mod tests {
 
     #[test]
     fn w4_e10_voice_number_is_the_one_based_variant_index() {
-        // `voiceNumber_OnUpdate` (`:710-723`).
+        // `voiceNumber_OnUpdate` (`:712-725`).
         assert_eq!(voice_number(1), 1);
         assert_eq!(voice_number(2), 2);
         assert_eq!(voice_number(3), 3);
@@ -6832,7 +6833,7 @@ mod tests {
 
     #[test]
     fn w4_e10_update_selected_gender_auto_switches_on_a_flip() {
-        // `UpdateSelectedGender` (`:1305-1329`): variant 1 -> 2 on male->female,
+        // `UpdateSelectedGender` (`:1332-1356`): variant 1 -> 2 on male->female,
         // 2 -> 1 on female->male, 3 neutral; no flip leaves the variant; the
         // preview request is always true.
         let mut d = NewPlayerDraft::new();
@@ -6860,7 +6861,7 @@ mod tests {
 
     #[test]
     fn w4_e10_pitch_knob_quantizes_bankers_to_twentieths() {
-        // `RemapPitchSliderKnob` (`:680-684`): `Math.Round(v*20)/20`, banker's.
+        // `RemapPitchSliderKnob` (`:681-685`): `Math.Round(v*20)/20`, banker's.
         assert_eq!(remap_pitch_slider_knob(0.0), 0.0);
         assert_eq!(remap_pitch_slider_knob(1.0), 1.0);
         assert_eq!(remap_pitch_slider_knob(0.5), 0.5);
@@ -6872,7 +6873,7 @@ mod tests {
 
     #[test]
     fn w4_e10_pitch_slider_remaps_and_arms_the_debounce() {
-        // `SetPitchSlider_Keyboard` (`:686-696`): 0..1 -> -1..1, the change
+        // `SetPitchSlider_Keyboard` (`:687-697`): 0..1 -> -1..1, the change
         // arms `_pitchChanged` + cooldown 3.
         let mut s = CreationState::new();
         assert!(set_pitch_slider(&mut s, 1.0)); // 0 -> 1.0
@@ -6883,7 +6884,7 @@ mod tests {
         s.pitch_changed = false;
         assert!(!set_pitch_slider(&mut s, 1.0));
         assert!(!s.pitch_changed);
-        // `GetPitchSlider` (`:698-701`) inverts: offset 1.0 -> knob 1.0.
+        // `GetPitchSlider` (`:699-702`) inverts: offset 1.0 -> knob 1.0.
         assert_eq!(get_pitch_slider(&s.draft), 1.0);
         assert!(set_pitch_slider(&mut s, 0.0)); // -> -1.0
         assert_eq!(s.draft.voice_pitch_offset, -1.0);
@@ -6892,7 +6893,7 @@ mod tests {
 
     #[test]
     fn w4_e10_voice_pitch_color_blips_match_the_remap() {
-        // `GetVoicePitchColorAt` (`:703-708`): at x=0, fromValue=0.5,
+        // `GetVoicePitchColorAt` (`:704-710`): at x=0, fromValue=0.5,
         // num = Remap(.5,0,.5,0,1)*Remap(.5,.5,1,1,0) = 1*1 = 1 -> White.
         assert_eq!(voice_pitch_color_at(0.0), [255, 255, 255, 255]);
         // At x=0.125, fromValue=(0.5+0.5)%1=0 -> num=0 -> (90,90,120).
@@ -6930,7 +6931,7 @@ mod tests {
 
     #[test]
     fn w4_e10_play_voice_preview_latches_once_per_frame() {
-        // `PlayVoicePreview` (`:1517-1527`): the first request plays, the rest
+        // `PlayVoicePreview` (`:1539-1549`): the first request plays, the rest
         // are swallowed until the per-frame clear (`:178`).
         let mut s = CreationState::new();
         assert!(play_voice_preview(&mut s));
@@ -6979,7 +6980,7 @@ mod tests {
 
     #[test]
     fn k4_back_create_latch_restores_point_eight() {
-        // `FadedMouseOut` (`UICharacterCreation.cs:1231-1235`): before the
+        // `FadedMouseOut` (`UICharacterCreation.cs:1258-1262`): before the
         // first hover-out the pair keeps the `UIPanel` ctor's `*0.7`; once
         // hovered, every idle frame restores `*0.8`.
         let mut ever = false;
@@ -7119,7 +7120,7 @@ mod tests {
 
     #[test]
     fn w4_e10_template_carries_the_live_voice_pair() {
-        // `GetPlayerTemplateValues` (`:1362-1369`) + the paste (`:1462-1475`).
+        // `GetPlayerTemplateValues` (`:1377-1427`) + the paste (`:1435-1532`).
         let mut d = NewPlayerDraft::new();
         d.voice_variant = 3;
         d.voice_pitch_offset = 0.5;

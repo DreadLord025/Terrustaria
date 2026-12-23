@@ -68,7 +68,9 @@ impl DustRng for DustDraw<'_> {
 /// consume it; batch 1's emitters are all box/point spawns.
 pub(crate) fn next_vector2_circular(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     let angle = rng.next_float() * std::f32::consts::TAU;
-    let unit = Vec2::new(angle.cos(), angle.sin());
+    // C# `Utils.cs:1288-1291`: `(float)Math.Cos(num)`, `(float)Math.Sin(num)` —
+    // the trig runs in double and is cast back to float.
+    let unit = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
     unit * Vec2::new(hw, hh) * rng.next_float()
 }
 

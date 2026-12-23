@@ -1,34 +1,35 @@
 //! The town NPC's shimmer emergence — the RNG-free decision core (W4-f30,
-//! progression 43 NEW_DIGS). NOT WIRED — a detached pure copy kept for the
-//! `f30_*` witnesses.
+//! progression 43 NEW_DIGS). RETIRED witness mirror: the live state-25
+//! driver is `npc_ai_town::town_shimmer_state25`, called through
+//! `npc_ai_town::town_shimmer_step` from `world_sim/npcs.rs:14387`, and
+//! `npc_ai_town.rs` carries the equivalent witnesses (`w4_f47_state25_*`,
+//! `f257_c1146_*`, `f257_c1147_*`). This module is no longer declared in
+//! `main.rs` (it is not compiled into the binary); it stays only as the
+//! f30_* witness record.
 //!
 //! `NPC.AI_007_TownEntities`' state 25 (`NPC.cs:53800-53890`): the shimmer-
-//! dunk transform. The live state-25 driver is
-//! `npc_ai_town::town_shimmer_state25`, reached from `world_sim/npcs.rs:10172`
-//! through `npc_ai_town::town_shimmer_step`. No production path calls this
-//! module — its only reference is the stale doc bullet at `npc_ai_town.rs:80`
-//! — and the live copy carries the full machine (the transparency ramp, the
-//! hue light / 309 dust / particle visuals with their in-arm RNG draws, the
-//! four-scan `TeleportToLandingSpot`). THIS module keeps a standalone pure fn
-//! for the RNG-free decisions (the ai[2] hold, the climb, the transparency
-//! decay, the completion variant flip + the 43 notify) so that semantics
-//! stays unit-tested without a world.
+//! dunk transform. The live copy carries the full machine (the transparency
+//! ramp, the hue light / 309 dust / particle visuals with their in-arm RNG
+//! draws, the four-scan `TeleportToLandingSpot`). THIS module keeps a
+//! standalone pure fn for the RNG-free decisions (the ai[2] hold, the climb,
+//! the transparency decay, the completion variant flip + the 43 notify) so
+//! that semantics stays unit-tested without a world.
 //!
 //! The split (docs/ANALYSIS.md "The town shimmer transform (W4-f30)"):
 //! f47 owns the live visual/teleport machine and its inline state-25 arm;
 //! f30 owns this detached decision core. If it is ever wired, the caller runs
 //! `town_shimmer_step` for the state writes + the 43 notify and f47's
-//! `shimmer_fx` seam for the visuals. Until the shimmer TRIGGER lands (the
-//! buff-353 transparency ramp crossing 0.9 → `GetShimmered`'s town-set arm
-//! sets state 25, `NPC.cs:91578-91591` — f47's `drain_shimmer_transforms`),
-//! the state never enters in play and the core is exercised by the witnesses.
+//! `shimmer_fx` seam for the visuals. The shimmer TRIGGER (the buff-353
+//! transparency ramp crossing 0.9 → `GetShimmered`'s town-set arm sets
+//! state 25, `NPC.cs:92838-92851`, `shimmerTransparency = 0.89f` at
+//! `:92845`) is f47's `drain_shimmer_transforms`.
 //!
 //! Deferred halves (cited): the `TargetClosest`/`GetTargetData` read
-//! (`:53249-53250` — the `Math.Sign` result at `:53257` is DISCARDED, no
-//! direction write), the `NetMessage.SendData(56)` variation relay (`:53265`),
-//! the `Teleport(position, 12)` effect (`:53266` — the position is UNCHANGED,
+//! (`:53862-53863` — the `Math.Sign` result at `:53870` is DISCARDED, no
+//! direction write), the `NetMessage.SendData(56)` variation relay (`:53878`),
+//! the `Teleport(position, 12)` effect (`:53879` — the position is UNCHANGED,
 //! the C# teleports to where it already stands; the teleportTime latch is the
-//! visual seam), and the `ShimmerTownNPC` particle broadcast (`:53267-53270`).
+//! visual seam), and the `ShimmerTownNPC` particle broadcast (`:53880-53883`).
 //!
 //! Dead by design: the module is kept only for its witnesses, so the unused
 //! item lints are silenced here rather than at the wiring.
@@ -38,14 +39,14 @@ use crate::npc::Npc;
 
 /// One state-25 tick's outcome: whether the completion fired this tick and
 /// whether the flipped variation is the shimmer variant (1) — the caller
-/// fires progression 43 (`NPC.cs:53271-53273`) on `completed && variation 1`.
+/// fires progression 43 (`NPC.cs:53884-53887`) on `completed && variation 1`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TownShimmerOutcome {
     /// The completion arm ran (`ai[1] >= 75 && shimmerTransparency <= 0`,
-    /// `NPC.cs:53251`): the ai/localAI zeroed, the (0,-4) kick, the variant
+    /// `NPC.cs:53864`): the ai/localAI zeroed, the (0,-4) kick, the variant
     /// flipped.
     pub completed: bool,
-    /// `townNpcVariationIndex` after the flip (`:53264`) — 1 the shimmer
+    /// `townNpcVariationIndex` after the flip (`:53877`) — 1 the shimmer
     /// variant, 0 the default. The 43 notify gates on `== 1`.
     pub variation_index: i32,
 }
@@ -59,21 +60,21 @@ pub struct TownShimmerOutcome {
 /// flip). The landing scan itself and the visuals (the hue light / dust /
 /// particles) are the caller's seam — this core writes only the NPC state.
 ///
-/// `wet` is the FRESH `Collision.WetCollision` probe (`:53218`) — the caller
+/// `wet` is the FRESH `Collision.WetCollision` probe (`:53831`) — the caller
 /// supplies it (the live port's `npc_ai_slime::wet_collision`); it is NOT the
 /// cached `Npc::wet` swimmer flag, which the state-25 arm clears below.
 /// `net_mode` gates the client entry return (`:53811-53814`: `ai[1] == 0 &&
 /// netMode == 1` stops before the landing seam) and the completion
-/// (`:53251`'s `Main.netMode != 1`); the client (1) never completes.
+/// (`:53864`'s `Main.netMode != 1`); the client (1) never completes.
 ///
 /// `landing_hop_far` is the caller's `TeleportToLandingSpot` result: true when
-/// the scan found a spot whose move is ≥ 560 px (`:55595-55596`), which arms
-/// the 30-tick `ai[2]` send hold (`:55598`). The scan (a world query) and the
-/// position move (`:55593`) stay the caller's seam.
+/// the scan found a spot whose move is ≥ 560 px (`:56208-56209`), which arms
+/// the 30-tick `ai[2]` send hold (`:56211`). The scan (a world query) and the
+/// position move (`:56200-56206`) stay the caller's seam.
 ///
 /// Returns the outcome; the caller fires 43 on `completed && variation_index
 /// == 1` and runs the visual seam. The C# RETURNS from the whole
-/// AI_007 arm after state 25 (`:53276`) — the caller must not fall through.
+/// AI_007 arm after state 25 (`:53889-53890`) — the caller must not fall through.
 pub fn town_shimmer_step(
     npc: &mut Npc,
     wet: bool,
@@ -81,13 +82,13 @@ pub fn town_shimmer_step(
     landing_hop_far: bool,
 ) -> TownShimmerOutcome {
     let mut out = TownShimmerOutcome::default();
-    // `:53189` — dontTakeDamage = true every state-25 tick.
+    // `:53802` — dontTakeDamage = true every state-25 tick.
     npc.dont_take_damage = true;
-    // `:53190-53193` — ai[1]==0 zeroes vx.
+    // `:53803-53806` — ai[1]==0 zeroes vx.
     if npc.ai[1] == 0.0 {
         npc.vx = 0.0;
     }
-    // `:53194-53197` — the four wet flags clear (C# order: shimmerWet, wet,
+    // `:53807-53810` — the four wet flags clear (C# order: shimmerWet, wet,
     // lavaWet, honeyWet). The `wet` argument is the fresh probe above, not
     // these cached flags.
     npc.shimmer_wet = false;
@@ -100,59 +101,59 @@ pub fn town_shimmer_step(
     if npc.ai[1] == 0.0 && net_mode == 1 {
         return out;
     }
-    // `:53202-53205` — the landing-spot seam: on the entry tick the caller's
+    // `:53815-53818` — the landing-spot seam: on the entry tick the caller's
     // `TeleportToLandingSpot` has moved `position` and armed ai[2] = 30 when
-    // the hop was ≥ 560 px (`:55593-55598`); apply that here so the hold
+    // the hop was ≥ 560 px (`:56200-56220`); apply that here so the hold
     // starts on the entry tick (C# runs it before the ai[2] arm).
     if npc.ai[1] == 0.0 && npc.ai[2] < 1.0 && landing_hop_far {
-        npc.ai[2] = 30.0; // `:55598` — the 30f send hold
+        npc.ai[2] = 30.0; // `:56211` — the 30f send hold
     }
-    // `:53206-53213` — the ai[2] teleport hold: the countdown decrements,
+    // `:53819-53827` — the ai[2] teleport hold: the countdown decrements,
     // at zero ai[1] arms 1, and the arm RETURNS (no climb, no visuals).
     if npc.ai[2] > 0.0 {
         npc.ai[2] -= 1.0;
         if npc.ai[2] <= 0.0 {
-            npc.ai[1] = 1.0; // `:53211`
+            npc.ai[1] = 1.0; // `:53824`
         }
-        return out; // `:53213`
+        return out; // `:53826`
     }
-    // `:53215` — the climb.
+    // `:53828` — the climb.
     npc.ai[1] += 1.0;
-    // `:53216-53227` — at ≥30 the transparency decays 1/60 per tick UNLESS
+    // `:53829-53840` — at ≥30 the transparency decays 1/60 per tick UNLESS
     // wet (the fresh probe pins the climb at 30); velocity (0, -4·t).
     if npc.ai[1] >= 30.0 {
         if !wet {
             npc.shimmer_transparency = (npc.shimmer_transparency - 1.0 / 60.0).clamp(0.0, 1.0);
         } else {
-            npc.ai[1] = 30.0; // `:53224`
+            npc.ai[1] = 30.0; // `:53837`
         }
         npc.vx = 0.0;
-        npc.vy = -4.0 * npc.shimmer_transparency; // `:53226`
+        npc.vy = -4.0 * npc.shimmer_transparency; // `:53839`
     }
-    // `:53228-53248` — the hue light + the 309 dust + the 1/15 particle
+    // `:53841-53861` — the hue light + the 309 dust + the 1/15 particle
     // triple: f47's `shimmer_fx` seam (the draws spend rng) — cited here.
-    // `:53249-53250` — TargetClosest + GetTargetData: the Math.Sign result
-    // at `:53257` is DISCARDED (no direction write) — cited, no state effect.
-    // `:53251-53275` — the completion: ai[1] ≥ 75 && t ≤ 0 (netMode != 1).
+    // `:53862-53863` — TargetClosest + GetTargetData: the Math.Sign result
+    // at `:53870` is DISCARDED (no direction write) — cited, no state effect.
+    // `:53864-53888` — the completion: ai[1] ≥ 75 && t ≤ 0 (netMode != 1).
     if npc.ai[1] >= 75.0 && npc.shimmer_transparency <= 0.0 && net_mode != 1 {
-        // `:53253-53256` — the ai zeroes.
+        // `:53866-53869` — the ai zeroes.
         npc.ai = [0.0; 4];
-        // `:53258` — the (0,-4) kick.
+        // `:53871` — the (0,-4) kick.
         npc.vx = 0.0;
         npc.vy = -4.0;
-        // `:53259-53262` — the localAI zeroes.
+        // `:53872-53875` — the localAI zeroes.
         npc.local_ai = [0.0; 4];
-        // `:53263` — netUpdate.
+        // `:53876` — netUpdate.
         npc.net_update = true;
-        // `:53264` — the variant flip: 0 → 1, 1 → 0.
+        // `:53877` — the variant flip: 0 → 1, 1 → 0.
         npc.variation_index = if npc.variation_index != 1 { 1 } else { 0 };
         out.completed = true;
         out.variation_index = npc.variation_index;
-        // `:53265` — SendData(56): the variation relay (the wiring's net seam).
-        // `:53266` — Teleport(position, 12): the position UNCHANGED (the C#
+        // `:53878` — SendData(56): the variation relay (the wiring's net seam).
+        // `:53879` — Teleport(position, 12): the position UNCHANGED (the C#
         // teleports to where it already stands); the effect is f47's seam.
-        // `:53267-53270` — the ShimmerTownNPC particle: f47's seam.
-        // `:53271-53273` — progression 43 when the flip lands on 1: the
+        // `:53880-53883` — the ShimmerTownNPC particle: f47's seam.
+        // `:53884-53887` — progression 43 when the flip lands on 1: the
         // caller fires it off `out` (the core cannot borrow the achievements).
     }
     out
@@ -164,7 +165,7 @@ mod tests {
     use crate::npc::NpcKind;
 
     /// A Dryad mid-emergence: state 25, the transparency at the 0.89 the
-    /// `GetShimmered` town-set arm sets (`NPC.cs:91585`).
+    /// `GetShimmered` town-set arm sets (`NPC.cs:92845`).
     fn emerging() -> Npc {
         let mut n = Npc::new(NpcKind::Dryad, 100.0, 100.0, 1, 0.0);
         n.hp = n.max_hp;
@@ -173,7 +174,7 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:53206-53213` — the ai[2] hold: the countdown decrements, at
+    /// `NPC.cs:53819-53827` — the ai[2] hold: the countdown decrements, at
     /// zero ai[1] arms 1, and the arm returns before the climb.
     #[test]
     fn f30_the_ai2_hold_returns_before_the_climb() {
@@ -184,7 +185,7 @@ mod tests {
         assert_eq!(n.ai[2], 1.0);
         assert_eq!(n.ai[1], 0.0, "the hold returns before the climb");
         assert!(!out.completed);
-        assert!(n.dont_take_damage, ":53189");
+        assert!(n.dont_take_damage, ":53802");
         // The hold's last tick arms ai[1] = 1.
         let out = town_shimmer_step(&mut n, false, 0, false);
         assert_eq!(n.ai[2], 0.0);
@@ -192,7 +193,7 @@ mod tests {
         assert!(!out.completed);
     }
 
-    /// `NPC.cs:53202-53205` + `:55593-55598` — the entry landing-spot seam:
+    /// `NPC.cs:53815-53818` + `:56200-56220` — the entry landing-spot seam:
     /// the C# runs `TeleportToLandingSpot` on the entry tick (ai[1]==0 &&
     /// ai[2]<1) and a hop ≥ 560 px arms ai[2] = 30, so the SAME tick already
     /// decrements the hold to 29 and returns; a near hop leaves ai[2] at 0 and
@@ -223,7 +224,7 @@ mod tests {
         assert!(!out.completed);
     }
 
-    /// `NPC.cs:53215-53227` — the climb + the ≥30 transparency decay (1/60
+    /// `NPC.cs:53828-53840` — the climb + the ≥30 transparency decay (1/60
     /// per tick) + the (0, -4·t) rise; the wet probe pins the climb at 30.
     #[test]
     fn f30_the_climb_decays_the_transparency_and_rises() {
@@ -246,7 +247,7 @@ mod tests {
         assert!(!out.completed);
     }
 
-    /// `NPC.cs:53251-53275` — the completion: ai[1] ≥ 75 && t ≤ 0 zeroes the
+    /// `NPC.cs:53864-53888` — the completion: ai[1] ≥ 75 && t ≤ 0 zeroes the
     /// ai/localAI, kicks (0,-4), flips the variation 0 → 1 and credits 43.
     #[test]
     fn f30_the_completion_flips_the_variant_and_credits_43() {
@@ -304,7 +305,7 @@ mod tests {
         assert_eq!(host.ai[1], 0.0);
     }
 
-    /// `NPC.cs:53251` — the client (netMode 1) never completes; the
+    /// `NPC.cs:53864` — the client (netMode 1) never completes; the
     /// transparency stays put and the climb keeps going.
     #[test]
     fn f30_the_client_never_completes() {
@@ -318,7 +319,7 @@ mod tests {
         assert_eq!(n.ai[0], 25.0, "the state holds");
     }
 
-    /// `NPC.cs:53251` — the completion needs BOTH ai[1] ≥ 75 AND t ≤ 0; a
+    /// `NPC.cs:53864` — the completion needs BOTH ai[1] ≥ 75 AND t ≤ 0; a
     /// high climb with transparency left does not complete.
     #[test]
     fn f30_the_completion_needs_both_gates() {

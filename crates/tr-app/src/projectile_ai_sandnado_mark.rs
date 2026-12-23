@@ -1,6 +1,6 @@
 //! W4-d13 — `AI()`'s `else if (this.aiStyle == 128)` arm
 //! (`Projectile.cs:36691-36802`): the hostile Sandnado's spawn mark (658,
-//! `ProjectileID.SandnadoHostileMark`, `ProjectileID.cs:1870`). The
+//! `ProjectileID.SandnadoHostileMark`, `ProjectileID.cs:1768`). The
 //! `SetDefaults` row is `:7113-7124` (14x14, penetrate 1 — the stock,
 //! timeLeft 900, tileCollide false, ignoreWater, alpha 255, hostile). The
 //! mark spins up, fades in, spawns the hostile sandnado (657) at tick 60,

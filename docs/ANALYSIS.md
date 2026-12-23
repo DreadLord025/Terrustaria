@@ -15241,7 +15241,14 @@ fish enemies (586/587/618/620/621) and the red town slime (682) have no
 skipped for the unported kinds (the 682 pull still raises
 `unlockedSlimeRedSpawn`); the Duke Fishron (370) IS ported and spawns. The
 catch fill uses the port's `slot_for_pickup` seam and the overflow drop
-rides the pinned velocity-triplet-then-prefix order (`spawn_item_drop_px`).
+rides the pinned velocity-triplet-then-prefix order (`spawn_item_drop_px`); the `FishingCheck_RollDropLevels` divisor
+(`:21541-21545`) is a deliberate safety clamp — C# divides by the raw level,
+throwing `DivideByZeroException` at 0 (reachable after the quality/luck
+truncation at `:20691-20694`/`:20700-20709`), and a negative level's negative
+windows clamp to the 2/3/4/5/6 mins; the port returns those clamped mins for
+level <= 0. The fish-drop rule walk draws on `rule_random()`
+(`Projectile._context.Random`, fixed seed 1) — never on the caller's
+`Main.rand` stream.
 
 ### The boulder family (W4-d3)
 
@@ -18169,8 +18176,7 @@ dungeon passes (M5-BIOME-2's and M5-DUNGEON's rows).
   placement loop with no draws); the temple height valve
   (`maxTilesY в€’ 600 <= 0` в†’ straight to the C# fallback); the two clamped
   hang/crash spots вЂ” the crimson surface fill's empty `CanEvilReplace`
-  failure body (`:75706-75713` вЂ” an unprotected tile spins the loop
-  forever in C#) breaks instead, and the sideways Demonite tail's
+  failure body (`WorldGen.cs:76610-76619`, `CrimStart`'s per-column tail, ported in `worldgen/evil.rs` at both `ledger_crim_start` and the legacy `crim_start`; an unprotected tile spins `num37`/`num38` forever in C#) вЂ” breaks instead, and the sideways Demonite tail's
   unbounded down-walk (`:75429`) clamps at the world floor.
 - **The engine-state toggles**: `Main.tileSolid[379] = true` (the Bubble
   toggle the trees pass performs, `TileID.cs:1387`) is skipped вЂ” the port
@@ -22376,8 +22382,8 @@ new arm were corrected against `Projectile.cs:24501-24635`:
    pre-fix port drew only the gate, dropping the taken branch's draw.
 
 **Volley witnesses (WRITTEN NOT RUN):** `s1_p_i20_the_aqua_scepter_fires_a_two_shot_volley_per_swing`
-(2 shots at swing ticks 16/8, one mana pay), `s1_p_i20_the_aqua_volley_rolls_crit_and_seed_per_shot`
-(per-shot crit `Next(1,101)` + LCG seed `Next(0,20000)`, draw-exact stream),
+(2 shots at swing ticks 16/8, one mana pay), `s1_p_i20_the_aqua_volley_rolls_seed_per_shot`
+(per-shot LCG seed `Next(0,20000)`, no spawn crit — crit is per-hit; draw-exact stream),
 `s1_p_i20_the_wet_flamelash_refuses_the_use` (water/honey/shimmer each: no shot,
 no mana, no swing), `s1_p_i20_the_lava_wet_flamelash_still_fires` (the `!lavaWet`
 exclusion), `s1_p_i20_the_dry_flamelash_fires_and_channels` (the control).
@@ -36998,21 +37004,17 @@ Three `tr-core` modules: `ball.rs` (the generic `Terraria.Physics` engine),
 (`GolfState` + `GolfBallTrackRecord`). All ported 1:1 with `file:line`
 citations; 28 tests.
 
-**The `Materials.json` gap.** `GolfHelper.ContactListener` and `HitGolfBall`
+**The `Materials.json` table.** `GolfHelper.ContactListener` and `HitGolfBall`
 read five per-tile floats (`TileGolfPhysics.{Direct,Side,Club,PassThrough}`
 `ImpactDampening` + `ImpactDampeningResistanceEfficiency`) through
-`TileMaterials.GetByTileId`. `TileMaterials.cs:22-24` deserialises them from
-`Terraria.GameContent.Metadata.MaterialData.Materials.json`, an **embedded
-resource of `Terraria.dll`** - not a file. This repo has neither the DLL nor the
-JSON (`assets/Content/` holds only `Fonts`, `Images`, `Sounds`), so the table is
-unrecoverable. The port therefore reaches it through a `GolfMaterials` trait
-whose default (`DefaultMaterials`) returns `GolfPhysics::default()`, i.e. **1.0
-for every factor**. That is the identity for all four uses (the side/direct
-blend, `velocity * 1.0`, `lerp(v * 1.0, v, e) == v`; the bumper push uses no
-material at all), so an unknown material leaves the ball's motion untouched
-rather than inventing a friction value. Consequence: on real terrain the ball
-does not yet slow on landing; wiring the retail JSON (or a hand-built table)
-into `impl GolfMaterials` is the only remaining work for exact contact feel.
+`TileMaterials.GetByTileId`. `TileMaterials.cs:15-30` deserialises them from
+`Terraria.GameContent.Metadata.MaterialData.Materials.json` (14 materials) and
+`...Tiles.json` (133 tile overrides). The port transcribes both tables verbatim
+into `golf.rs`: the 14 `MATERIAL_*` constants (`"Default"` is
+`0.95 / 0.98 / 1 / 1 / 0`, not the identity) and `DefaultMaterials`'s 133-id
+match (a test asserts exactly 133 tile ids differ from `Default`), reached
+through the `GolfMaterials` trait. Tiles without a `Tiles.json` row stay on
+the `"Default"` material.
 
 **`GolfBall` is a value snapshot, not a `Projectile`.** `GolfState` keeps a live
 `Projectile` reference and re-validates it on every `GetLastHitBall`
@@ -38880,11 +38882,20 @@ port `UIManageControls` (`UIManageControls.cs:20-1061`) and the
 `:230-238`). Code-only lane (research/18c): witnesses written, not run.
 Deliberate deviations:
 
-- **The `input profiles.json` persistence is not wired.** `PlayerInput.Save/Load`
-  (`PlayerInput.cs:769-818`) is a second config file beside `config.json`;
-  the registry lives in memory exactly as a fresh vanilla boot seeds it
-  (`Initialize` `:726-759` — five profiles, four originals, "Custom"
-  selected and Redigit-seeded).
+- **The `input profiles.json` persistence IS wired** (a stale "not wired"
+  claim was removed 2026-12-23). `PlayerInput.Save/Load`
+  (`PlayerInput.cs:769-818`) is a second config file beside `config.json`
+  (`input_profiles::path()`, `Main.cs:2003`): the registry hydrates in
+  `App::new` (`app/mod.rs` — the `Main.LoadSettings` `:4881` point →
+  `ProfileRegistry::load_from`) and is written from `IngameOptions::close`
+  (`ui/ingame_options.rs` — the `Main.SaveSettings` `:4475` point →
+  `ProfileRegistry::save_to`, `PrettyPrintProfiles` included). A missing or
+  malformed file keeps the `Initialize` `:726-759` seed (five profiles, four
+  originals, "Custom" selected and Redigit-seeded). Residual deviation: the
+  `KeyStatus` maps are `BTreeMap`s, but `write_preferences` emits them in
+  `KnownTriggers` order (the C# `Dictionary` insertion order); a trigger
+  outside `KNOWN_TRIGGERS` (not producible by the screen) sorts after the
+  known ones instead of keeping its insertion position.
 - **The `TriggersSet` runtime consumption stays with the input pass.**
   `KeyConfiguration.cs:31-56`'s `Processkey`/`CopyKeyState` feed the live
   input, which today reads the 14+6 bind strings in `input_map.rs`; the
@@ -41866,6 +41877,15 @@ Already ported in the region: `8 SpawnRequest` (`NetMessage.cs:414-418`),
   (`NetMessage.cs:537-542`, the C# writes `number4 == 1f`). Actions 0/1
   door open/close, 2/3 trapdoor, 4/5 tall gate; the reader normalises
   `dir != 0` to 1 else -1 and relays (`MessageBuffer.cs:1299-1334`).
+  Deliberate codec deviation (AUDIT 18/a18-213): C# reads the 4th
+  `direction` byte only inside `WorldGen.InWorld(x, y, 3)`
+  (`MessageBuffer.cs:1351-1358`), but the C# writer always emits it
+  (`NetMessage.cs:543-548`) and the codec carries no world, so
+  `net.rs`'s `C2s`/`S2c` decode always consumes the 4th byte and the
+  `InWorld` gate lives in the apply layer (`net_apply`'s
+  `host_door_toggle`/`client_door_toggle`). Only a truncated 3-byte frame
+  with an out-of-world tile (impossible from the C# writer) is rejected
+  where C# would skip the byte; pinned by `s1_i_1b_door_toggle_round_trips`.
 - `63/64 SyncTilePaintOrCoating / SyncWallPaintOrCoating` вЂ” shared writer
   case, `(short)x + (short)y + (byte)paint + (byte)coat`
   (`NetMessage.cs:1081-1087`); `coat == 0` paints, else illuminant-coats
@@ -68929,7 +68949,7 @@ frameY `GetTileData(Tile)` overload :5196-5261), W4-d113 (`try_get_tile_bounds`
 Ported into `crates/tr-core/src/tileobject.rs` (all 1:1 with citations):
 * `call_post_placement_player_hook` (+ the `_with_def` body, split like
   `place`/`place_with_def`) = `TileObjectData.CallPostPlacementPlayerHook`
-  (`TileObjectData.cs:5269-5283`): resolves `GetTileData(type, style,
+  (`TileObjectData.cs:5270-5284`): resolves `GetTileData(type, style,
   data.alternate)`, subtracts the resolved def's `Origin` under
   `processedCoordinates`, calls the hook and returns `result == badReturn`
   VERBATIM - the C# quirk answers `true` when the chest hook FAILED
@@ -68937,12 +68957,12 @@ Ported into `crates/tr-core/src/tileobject.rs` (all 1:1 with citations):
   both call sites `Player.cs:40144`/:45816 ignore the return). The standalone
   `alternate` parameter is never read (the body reads `data.alternate`);
   kept in the signature 1:1.
-* `origin_to_top_left` = `OriginToTopLeft` (:5285-5292), the
+* `origin_to_top_left` = `OriginToTopLeft` (:5286-5293), the
   `Chest.AfterPlacement_Hook` opener (`Chest.cs:562`); `ref Point16` becomes
   a returned value.
 * `check_water_death_for_style` / `check_lava_death_for_style` = the
   (type, style) `CheckWaterDeath`/`CheckLavaDeath` overloads
-  (:5073-5081/:5097-5105) - the style-indexed readers of
+  (:5074-5082/:5098-5106) - the style-indexed readers of
   `UsesGlobalLiquidChecks`, the flag `ApplyNaturalObjectRules` (:1847-1851)
   sets on all 25 Initialize call sites (24 kinds + 6 sub-tile defs; census
   pinned in the witness).
@@ -68956,15 +68976,17 @@ Documented deviations:
 * Every generated hook body stays a wave-A documented callback
   (`hook: None`, `PlacementHook::callback` carries the C# name) - the
   invocation seam is a no-op for all 389 registry defs until the chest/TE
-  tasks install bodies. The `badReturn` quirk and the origin math are
-  witnessed with injected hook bodies (`_with_def`).
-* A negative style throws in C# (`GetTileData` :5132-5135); the port degrades
-  to `false` / unchanged-point / the global death table (the
-  `check_liquid_placement` precedent).
+  tasks install bodies (tracked: ROADMAP `S1-F-7` wave B). The `badReturn`
+  quirk and the origin math are witnessed with injected hook bodies
+  (`_with_def`).
+* A negative style throws in C# (`GetTileData` :5133-5136); the port
+  deliberately degrades to `false` / unchanged-point / the global death
+  table (the `check_liquid_placement` precedent). The witness tests that pin
+  this contract are named `w4_d114_negative_style_port_degradation_*`.
 * The (type, style) death checks are UNCALLED by the C# runtime (the only
   consumers read the Tile overloads - e11's slice); they are ported as the
   public API twin, witnesses only.
-Witnesses: `crates/tr-core/tests/tileobject_hooks_witness_d114.rs` (11 tests,
+Witnesses: `crates/tr-core/tests/tileobject_hooks_witness_d114.rs` (14 tests,
 WRITTEN NOT RUN - no cargo in this lane): the registry callback-metadata
 pins (21/88/395/378), the badReturn quirk both ways, processed-coordinates
 origin subtraction vs raw, `data.alternate` precedence, `OriginToTopLeft`
@@ -74601,6 +74623,13 @@ assert). Behaviour change is dualDungeons-only; classic worlds untouched.
 - `a-caves-p1`: group 5 lands — `(int)(5*maxTilesX/4200)` `Caverer` calls
   (`:12251-12268`) on `[340, maxTilesX-340)` × `[rockLayer, maxTilesY-400)`,
   with `digTunnel` (`:79138-79201`) and both `Caverer` arms (`:79043-79136`).
+### The Tunnels open-bottom guard (caves.rs::tunnels)
+- Port-only deviation: C#'s Tunnels anchor scan (`WorldGen.cs:11794-11806`,
+  `for (num2 %= Main.maxTilesX; !Main.tile[num2, j].active(); j++)`) has no
+  height bound, so an open-to-the-floor column throws `IndexOutOfRangeException`
+  and aborts the pass. Rust skips that tunnel slot and keeps going (every slot
+  still spends its `Next(450, maxTilesX-450)` column draw; witness
+  `a_caves_p3_the_open_bottom_skips_one_slot_not_the_pass`).
 ### RNG-order contract (S1-A-10)
 Streams: the ore pass draws `streams.rng` (the shared contract stream),
 SurfaceCaves its own `pass_rng("Surface Caves")`. Draw order: unchanged for
@@ -96609,3 +96638,16 @@ passes 0). Three C# arms are deliberately NOT modelled:
   (`:55942-55952`); the only other `ai[0] = 11f` write (`:50205`) is a non-town
   AI. If a later pass threads a Dust/Gore sink into the humanoid pose tail, the
   burst should move next to `find_frame_cyborg`'s copy (`:69821-69838` order).
+
+## Audit 4 CrimStart tail anti-hang break (p03032: c30602)
+
+- **Deliberate deviation (c30602).** `WorldGen.CrimStart`'s per-column surface
+  fill (`WorldGen.cs:76610-76619`) has an empty failure body when
+  `CanEvilReplace(num36, num37)` is false: `num37`/`num38` never change, so the
+  C# `while` spins forever (state: an inactive tile on a non-crimstone wall
+  inside the crimson shell, unreachable in normal worlds because the band retry
+  keeps the shell 100+ tiles from the dungeon). `crates/tr-core/src/worldgen/evil.rs`
+  keeps the defensive `break` in the `else` arm of both copies
+  (`ledger_crim_start`'s `:76603-76620` tail and the legacy `crim_start` tail)
+  instead of porting the hang; no RNG draw is skipped (`Next(15, 20)` is still
+  taken per column before the loop).

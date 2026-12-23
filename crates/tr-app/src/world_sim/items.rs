@@ -208,7 +208,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         .net_reserved
                         .get(&slot_of(*i))
                         .is_some_and(|(who, _)| *who != app.local_id as u8 && *who != 255)
-                    // The grab-delay gate (`Player.cs:34911`, S1-P-i51): the
+                    // The grab-delay gate (`Player.cs:35243`, S1-P-i51): the
                     // host's `22 ItemOwner` carries the drop's live delay —
                     // a player drop locked for us (or everyone) is not
                     // grabbable until it expires.
@@ -342,7 +342,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             .is_some_and(|p| p.prevent_all_item_pickups);
         while i < items.len() {
             let kind = items[i].kind;
-            // The `:34911` gate row: shimmering drops wait, the grab delay
+            // The `:35243` gate row: shimmering drops wait, the grab delay
             // locks its player (255 = everyone), a foreign reservation is
             // not grabbable, and a shimmered drop must nearly rest first.
             // `CanAcceptItemIntoInventory` (`:35228-35235`) refuses the drop
@@ -408,21 +408,21 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 crate::item::SIZE,
                 crate::item::SIZE,
             ) {
-                // `:34917-34922` — the direct pickup, gated on the held
-                // slot being non-air OR the swing finished (`:34919`).
+                // `:35249-35254` — the direct pickup, gated on the held
+                // slot being non-air OR the swing finished (`:35251`).
                 if inventory[app.selected].kind == 0 && app.swing > 0.0 {
                     i += 1;
                     continue;
                 }
                 // W4-f49 lane 12 — `PickupItem`'s Nebula arm FIRST in the
-                // C# chain (`:35045-35058`, `ItemID.Sets.NebulaPickup` =
-                // 3453/3454/3455, `ItemID.cs:1324`): the POSITIONED
+                // C# chain (`:35378-35391`, `ItemID.Sets.NebulaPickup` =
+                // 3453/3454/3455, `ID/ItemID.cs:1114`): the POSITIONED
                 // `PlaySound(7, (int)position.X, (int)position.Y)` (the
                 // player's top-left — this one attenuates against the
                 // camera; the heart/star arms are unpositioned), then the
                 // `buffType` read + `TurnToAir`, then `NebulaLevelup(buffType)`
                 // (the netMode-1 SendData 102 arm is MP-only). The buffType
-                // rides the item row (`Item.cs:31008-31016`: 3453→179 Damage,
+                // rides the item row (`Item.cs:26200-26212`: 3453→179 Damage,
                 // 3454→173 Life, 3455→176 Mana). S1 keep-one: f49's
                 // registry-read arm survives (d79's hardcoded-map twin
                 // dropped), REWIRED onto d79's `play_grab_sound` — the
@@ -433,7 +433,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // draws nothing (the buff grant is RNG-free).
                 if matches!(kind, 3453 | 3454 | 3455) {
                     let buff_kind = crate::registry::get(kind).map_or(0, |d| d.buff_type);
-                    // `:35047` — `(int)position.X/(int)position.Y` truncates
+                    // `:35380` — `(int)position.X/(int)position.Y` truncates
                     // (the positioned façade's casts; `as i32 as f32` ≡ trunc).
                     audio.play_grab_sound(
                         px as i32 as f32,
@@ -448,20 +448,20 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
                 // S1-P-i52 — `Player.PickupItem`'s heart/star arms
-                // (`Player.cs:35059-35079`), BEFORE the coin/inventory walk
+                // (`Player.cs:35392-35414`), BEFORE the coin/inventory walk
                 // (the C#'s `else if` chain order). `ItemID.Sets.IsAPickup`
-                // (`ItemID.cs:493`) makes `ItemSpace` unconditionally true
-                // (`:39155-39158`) — the pickup fires even with a FULL
+                // (`ID/ItemID.cs:252`) makes `ItemSpace` unconditionally true
+                // (`:39544-39547`) — the pickup fires even with a FULL
                 // inventory, and a full-life/full-mana player still consumes
                 // the drop (the heal/restore caps at the max). The
-                // `SyncItem` tail (`:35109`) is the MP send seam.
+                // `SyncItem` tail (`:35446`) is the MP send seam.
                 if crate::item::HEART_KINDS.contains(&kind) {
-                    // `:35059-35064`: `PlaySound(7)` (unpositioned), `Heal(20)`,
+                    // `:35392-35397`: `PlaySound(7)` (unpositioned), `Heal(20)`,
                     // `TurnToAir`. The case-7 pitch draw rides `UpdatePlayers`
                     // (the `GrabItems` caller under the `Main.cs:17754` swap).
                     // The HealLife text spawns HERE, synchronously at the
-                    // pickup site (`Heal` → `HealEffect`, `:35112-35123` →
-                    // `:4522-4529`) — the text carries the RAW 20 even when
+                    // pickup site (`Heal` → `HealEffect`, `:35449-35460` →
+                    // `:4511-4518`) — the text carries the RAW 20 even when
                     // the cap eats part of the heal.
                     audio.play_pickup_sound(
                         false,
@@ -514,10 +514,10 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     continue;
                 }
                 if crate::item::STAR_KINDS.contains(&kind) {
-                    // `:35065-35079`: `PlaySound(7)`, `statMana += 100`, the
+                    // `:35398-35414`: `PlaySound(7)`, `statMana += 100`, the
                     // local-player `TryApplyManaHeat(0.2f, 2f)` +
                     // `ManaEffect(100)` (the RAW 100 — the cap comes AFTER
-                    // the text, `:35074-35077`), then `TurnToAir`.
+                    // the text, `:35409-35412`), then `TurnToAir`.
                     audio.play_pickup_sound(
                         false,
                         app.rngs.stream(crate::app::RngKey::UpdatePlayers),
@@ -570,9 +570,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // `statMana += 50`, the local-player `TryApplyManaHeat(0.2f,
                 // 2f)` + `ManaEffect(50)` (the RAW 50 before the cap, the
                 // `num2 != 0` gate always true), then `TurnToAir`. NOT in
-                // `STAR_KINDS` (`:34942`'s flag2 excludes it — the full-mana
+                // `STAR_KINDS` (`:35274`'s flag2 excludes it — the full-mana
                 // pull gate and the Mana Magnet row never apply; the +12
-                // grab margin is unconditional, `:35141-35144`). The star
+                // grab margin is unconditional, `:35478-35481`). The star
                 // SPAWN (the 723 projectile's Kill, `Projectile.cs:75174-
                 // 75177`) is the projectile-Kill lane's — the consume arm
                 // is complete for any 4143 drop.
@@ -624,12 +624,12 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 }
                 if registry::is_coin(kind) {
                     // S1-P-i50 — the coin routing: `Player.GetItem`'s isACoin
-                    // arm (`Player.cs:39330-39344`) fills the coin slots 50-53
+                    // arm (`Player.cs:39729-39733`) fills the coin slots 50-53
                     // first (occupied merges ascending, then empty fills
-                    // DESCENDING — the `num = 54` reverse scan `:39387-39394`),
-                    // then the grid 0..49 occupied merges (`:39353-39364`), then
+                    // DESCENDING — the `num = 54` reverse scan `:39776-39783`),
+                    // then the grid 0..49 occupied merges (`:39742-39753`), then
                     // the grid empty fills descending. Coins have `useStyle 1`
-                    // but the `!isACoin` gate (`:39365`) skips their
+                    // but the `!isACoin` gate (`:39754`) skips their
                     // hotbar-first empty pass. The stacks are the 1:1 storage;
                     // the `App.coins` purse stays a mirror for the
                     // shop/death/save lanes (the recorded deviation, ANALYSIS
@@ -653,7 +653,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         // are never touched — coins are `notAmmo`, so
                         // `FitsAmmoSlot` is false and both `GetItem` scans
                         // stop at 54). S1-P-i50 retry: `DoCoins` runs
-                        // IMMEDIATELY per fill (`Player.cs:39503`/`:39519`/
+                        // IMMEDIATELY per fill (`Player.cs:39893`/`:39909`/
                         // `:39569`), NOT as a post-sweep — a conversion can
                         // merge-and-air a coin row the later empty pass then
                         // refills, so the deferred sweep changed slot
@@ -665,7 +665,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             crate::item::carry_slots_mut(inventory, coin_rows, None);
                         let n = slots.len(); // INV + COINS = 54
                         // Occupied pass, C# `i = -4..50` (`num2 = -4`,
-                        // `:39353-39364`): coin rows 50-53 first, then the
+                        // `:39742-39753`): coin rows 50-53 first, then the
                         // grid 0-49, ascending.
                         for i in (crate::item::INV..n).chain(0..crate::item::INV) {
                             if remaining == 0 {
@@ -738,8 +738,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             }
                         }
                         // Empty pass, C# `i = 53..0` DESCENDING (the
-                        // non-favorited reverse scan `:39387-39394`; the
-                        // `!isACoin` gate `:39365` skips the coin hotbar-first
+                        // non-favorited reverse scan `:39776-39783`; the
+                        // `!isACoin` gate `:39754` skips the coin hotbar-first
                         // empty pass; world drops are never favorited).
                         for i in (0..n).rev() {
                             if remaining == 0 {
@@ -788,7 +788,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         *coins = (*coins)
                             .saturating_add(registry::coin_value(kind) * into_inventory as u64);
                     }
-                    // The vault last resort (`Player.cs:39395-39398`,
+                    // The vault last resort (`Player.cs:39784-39787`,
                     // `PickupItemFromWorld`'s `CanGoIntoVoidVault: true`,
                     // `GetItemSettings.cs:57`) — coins included; the fills
                     // chime per accepted slot INSIDE the helper (`:39444`/
@@ -853,7 +853,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // `CanGoIntoVoidVault`), the remainder `ReplaceWith`'d back
                 // into the world drop. The deposit walk is the C#'s order:
                 // ammo pre-pass → occupied forward → usable hotbar → empty
-                // REVERSE → the void vault LAST (`Player.cs:39330-39399`).
+                // REVERSE → the void vault LAST (`Player.cs:39719-39789`).
                 // S1-C-9: the inventory receives the `remaining` count
                 // exactly once — the walk never re-adds a merged stack.
                 let count = items[i].count;
@@ -903,7 +903,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         }
                     },
                 );
-                // `:39395-39398` — the vault is the LAST resort, after every
+                // `:39784-39787` — the vault is the LAST resort, after every
                 // inventory pass failed (the old port routed it FIRST).
                 // S1-P-i43 — the fills chime per accepted slot INSIDE the
                 // helper (`Player.cs:39444`/`:39534`), `IsACoin ? 38 : 7`,
@@ -984,7 +984,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 i += 1;
                 continue;
             }
-            // `ItemSpace` + `CanPullItem` (`:34930-34934`): no room, no pull.
+            // `ItemSpace` + `CanPullItem` (`:35262-35266`): no room, no pull.
             // The coin-aware scan feeds the four coin rows so an `IsACoin`
             // drop is pullable with a full grid (`:39163-39174`).
             let vault = player.as_ref().unwrap();
@@ -1004,9 +1004,9 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 i += 1;
                 continue;
             }
-            // `:34935-34972` — the pull arms. `flag2` = the star family; at
+            // `:35267-35305` — the pull arms. `flag2` = the star family; at
             // full mana without the Mana Magnet stars are not pulled at all
-            // (`:34947`). The C# arm order (`:34943-34971`): manaMagnet-star
+            // (`:35279`). The C# arm order (`:35274-35304`): manaMagnet-star
             // → lifeMagnet-heart → nebula → void-vault → goldRing-coin →
             // journey far-range → common. The treasure magnet's RANGE row
             // is live via GrabFlags; the nebula 12/5 pull below is the S1
@@ -1018,26 +1018,26 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             let held_magic = registry::get(inventory[app.selected].kind)
                 .is_some_and(|d| d.magic);
             if flags.mana_magnet && flag2 {
-                // `:34943-34946` — `PullItem_Pickup(worldItem, 12f, 5)`.
+                // `:35275-35278` — `PullItem_Pickup(worldItem, 12f, 5)`.
                 crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
             } else if !flag2 || held_magic || mana != mana_max {
                 if flags.life_magnet && matches!(kind, 58 | 1734 | 1867) {
-                    // `:34949-34952` — `PullItem_Pickup(worldItem, 15f, 5)`.
+                    // `:35281-35284` — `PullItem_Pickup(worldItem, 15f, 5)`.
                     crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 15.0, 5);
                 } else if matches!(kind, 3453 | 3454 | 3455) {
-                    // `:34953-34956` — `ItemID.Sets.NebulaPickup` →
+                    // `:35285-35288` — `ItemID.Sets.NebulaPickup` →
                     // `PullItem_Pickup(worldItem, 12f, 5)` (W4-f49 lane 12,
                     // the same 12/5 blend as the Mana Magnet star pull).
                     crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
                 } else if status.to_void_vault {
-                    // `PullItem_ToVoidVault` (`:34978-34981`).
+                    // `PullItem_ToVoidVault` (`:35289-35292`).
                     crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
                 } else if flags.gold_ring && registry::is_coin(kind) {
-                    // `:34961-34963` — the Gold Ring's coin pull, the
+                    // `:35293-35296` — the Gold Ring's coin pull, the
                     // 4:1 velocity blend `(v*4 + pull)/5`.
                     crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 12.0, 5);
                 } else if flags.journey_far_range {
-                    // `:34965-34967` — the Journey far-range pull,
+                    // `:35297-35300` — the Journey far-range pull,
                     // `PullItem_Pickup(7f, 1)` (no blend).
                     crate::item::pull_item_pickup(drop.center(), &mut drop.vel, pc, 7.0, 1);
                 } else {
@@ -2680,7 +2680,7 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
         .unwrap_or((0.0, 1));
     let velocity = Vec2::new(4.0 * facing as f32 + vx_player, -2.0);
     // `ItemID.Sets.DropWithGrabDelayForAllPlayers = CreateBoolSet(267)`
-    // (`ItemID.cs:430`): the doll delays EVERY player, everything else the
+    // (`ID/ItemID.cs:179`): the doll delays EVERY player, everything else the
     // local one only (`Player.cs:5199`).
     let grab_delay_player = if item.kind == 267 {
         crate::item::GRAB_DELAY_ALL
@@ -5160,6 +5160,10 @@ mod pickup_tests {
                 prefix: 0,
             };
         }
+        // The mirror starts at the pre-seeded stacks' value: 95 + 99*100 +
+        // 2*1_000_000 = 2,009,995 copper (the sibling test pins the same
+        // invariant for its 95-copper row; the pickup credits only the drop).
+        app.coins = 2_009_995;
         let pc = app.player.as_ref().unwrap().center();
         app.items.push(collectable_drop(71, 55, pc.0 - 4.0, pc.1 - 4.0));
         update_items(&mut app, 1.0 / 60.0);
@@ -5175,8 +5179,8 @@ mod pickup_tests {
             app.inventory.iter().all(|s| s.kind != 71),
             "the deferred sweep would have parked it in the grid"
         );
-        // The purse mirror: the full 55 copper value.
-        assert_eq!(app.coins, 55);
+        // The purse mirror: the pre-seeded 2,009,995 + the drop's 55.
+        assert_eq!(app.coins, 2_010_050);
     }
 
     /// The Gold Ring's grab range on the world pickup (`GetItemGrabRange`,
@@ -5299,10 +5303,9 @@ mod pickup_tests {
                 "kind {kind}: 2 s = 120 ticks"
             );
             let i = p.buffs.find_buff_index(396).expect("ManaHeat added");
-            assert!(
-                (p.buffs.buff_time[i] - 120).abs() <= 1,
-                "(int)(2f * 60f) truncates to 120 or 119 (the C# f32 product): {}",
-                p.buffs.buff_time[i]
+            assert_eq!(
+                p.buffs.buff_time[i], 120,
+                "kind {kind}: (int)(2f * 60f) = 120 (the exact C# f32 product)"
             );
             assert!(
                 app.inventory.iter().all(|s| s.count == 0),
@@ -5318,8 +5321,8 @@ mod pickup_tests {
         }
     }
 
-    /// The full-mana star touched directly is consumed (`:34917-34922`'s
-    /// intersects arm has no full-mana gate; only the PULL at `:34947`
+    /// The full-mana star touched directly is consumed (`:35249-35254`'s
+    /// intersects arm has no full-mana gate; only the PULL at `:35279`
     /// does): mana stays capped, buff 396 still refreshes.
     #[test]
     fn s1_p_i52_the_full_mana_star_is_consumed_on_touch() {
@@ -5338,11 +5341,11 @@ mod pickup_tests {
         assert!(p.buffs.find_buff_index(396).is_some());
     }
 
-    /// W4-d79 — the Mana Cloak star 4143 (`Player.cs:35080-35097`): the
+    /// W4-d79 — the Mana Cloak star 4143 (`Player.cs:35415-35435`): the
     /// star arm's 50-mana twin — +50 capped, the same ManaHeat (0.2, 2 s)
     /// pair + buff 396, the RAW-50 HealMana text, the drop airs out and
     /// never enters the inventory. The full-mana touch still consumes
-    /// (the `:34947` pull gate's flag2 list excludes 4143 entirely).
+    /// (the `:35279` pull gate's flag2 list excludes 4143 entirely).
     #[test]
     fn w4_d79_the_mana_cloak_star_restores_fifty_and_arms_mana_heat() {
         let mut app = pickup_world();
@@ -5391,7 +5394,7 @@ mod pickup_tests {
     }
 
     /// W4-d79 — the 4143 arm's RNG order: the case-7 pitch draw FIRST
-    /// (`:35082`), then the ManaEffect text's two placement draws — the
+    /// (`:35417`), then the ManaEffect text's two placement draws — the
     /// same three-draw contract as the heart/star witnesses above.
     #[test]
     fn w4_d79_the_mana_cloak_star_draws_ride_update_players_in_order() {
@@ -5451,7 +5454,7 @@ mod pickup_tests {
 
     /// The RNG order inside the heart pickup arm: the case-7 pitch draw
     /// (`LegacySoundPlayer.cs:725`, ONE `Next(-10, 11)`) comes FIRST (the
-    /// `PlaySound(7)` at `:35061` precedes `Heal`), then the HealLife
+    /// `PlaySound(7)` at `:35394` precedes `Heal`), then the HealLife
     /// text's TWO placement draws (`CombatText.cs:88-89`). All ride
     /// `UpdatePlayers` (the `GrabItems` caller, the `Main.cs:17754` swap).
     /// The peek-twin witness: a same-seeded stream consumes exactly those
@@ -5484,10 +5487,10 @@ mod pickup_tests {
         );
     }
 
-    /// W4-f49 lane 12 — `PickupItem`'s Nebula arm (`Player.cs:35045-35058`):
+    /// W4-f49 lane 12 — `PickupItem`'s Nebula arm (`Player.cs:35378-35391`):
     /// each of the trio consumes on touch, grants its family's tier-1 buff
     /// for 480 ticks via `NebulaLevelup` (the buffType rows
-    /// `Item.cs:31008-31016`: 3453→179, 3454→173, 3455→176) and NEVER enters
+    /// `Item.cs:26200-26212`: 3453→179, 3454→173, 3455→176) and NEVER enters
     /// the inventory. The tier climbs on a second pickup of the same
     /// family. The d79 twin's Player-field + family-independence assertions
     /// folded in at batch-L (the S1 keep-one set). WRITTEN NOT RUN (code-only).
@@ -5537,55 +5540,9 @@ mod pickup_tests {
         assert_eq!(p.nebula_level_mana, 1);
     }
 
-    /// W4-f49 lane 12 — the Mana Cloak star 4143 (`Player.cs:35080-35098`):
-    /// +50 mana capped at the max AFTER the text (the RAW 50 prints),
-    /// `TryApplyManaHeat(0.2f, 2f)` arms buff 396, and the drop is consumed
-    /// even at full mana (the intersects arm has no full-mana gate; only
-    /// the star-family PULL at `:34947` does — 4143 is not in that family).
-    /// WRITTEN NOT RUN.
-    #[test]
-    fn w4_f49_the_mana_cloak_star_restores_fifty_and_arms_mana_heat() {
-        let mut app = pickup_world();
-        {
-            let p = app.player.as_mut().unwrap();
-            p.mana_max = 200;
-            p.mana = 170; // the cap eats 20 of the 50
-        }
-        let pc = app.player.as_ref().unwrap().center();
-        app.items.push(collectable_drop(4143, 1, pc.0 - 4.0, pc.1 - 4.0));
-        update_items(&mut app, 1.0 / 60.0);
-        assert!(app.items.is_empty(), "the star aired out");
-        let p = app.player.as_ref().unwrap();
-        assert_eq!(p.mana, 200, "capped at statManaMax2");
-        assert_eq!(p.latest_mana_potion_damage_bonus, 0.2);
-        assert!(p.buffs.find_buff_index(396).is_some(), "ManaHeat added");
-        assert!(app.inventory.iter().all(|s| s.count == 0));
-        let t = app
-            .combat_texts
-            .iter()
-            .find(|t| t.active)
-            .expect("the mana text spawned");
-        assert_eq!(t.text, "50", "the RAW 50 prints before the cap");
-        assert_eq!(t.color, crate::combat_text::HEAL_MANA);
-        // Full mana: still consumed, the heat still refreshes.
-        let mut app = pickup_world();
-        {
-            let p = app.player.as_mut().unwrap();
-            p.mana_max = 200;
-            p.mana = 200;
-        }
-        let pc = app.player.as_ref().unwrap().center();
-        app.items.push(collectable_drop(4143, 1, pc.0 - 4.0, pc.1 - 4.0));
-        update_items(&mut app, 1.0 / 60.0);
-        assert!(app.items.is_empty(), "consumed at full mana");
-        let p = app.player.as_ref().unwrap();
-        assert_eq!(p.mana, 200);
-        assert!(p.buffs.find_buff_index(396).is_some());
-    }
-
-    /// W4-f49 lane 12 — the nebula PULL arm (`Player.cs:34953-34956`): a
+    /// W4-f49 lane 12 — the nebula PULL arm (`Player.cs:35285-35288`): a
     /// nebula drop inside the grab rectangle (the +100 range row,
-    /// `:35157-35160`) but outside the hitbox rides `PullItem_Pickup(12f,
+    /// `:35494-35497`) but outside the hitbox rides `PullItem_Pickup(12f,
     /// 5)` — the same 12/5 blend as the mana-magnet star, NOT the common
     /// 0.75 pull. A resting drop 100 px right blends `(0*4 + (-12))/5` =
     /// -2.4 on the first grabbed tick. WRITTEN NOT RUN.
@@ -5593,10 +5550,11 @@ mod pickup_tests {
     fn w4_f49_the_nebula_pull_rides_the_twelve_five_blend() {
         let mut app = pickup_world();
         let pc = app.player.as_ref().unwrap().center();
-        // 100 px right of the player centre — inside the 42+100 grab range,
-        // outside the touch box. pos = centre - 7 (the 14x14 drop box).
-        let x0 = pc.0 + 93.0;
-        app.items.push(collectable_drop(3455, 1, x0, pc.1 - 7.0));
+        // 100 px right of the player centre - inside the 42+100 grab range,
+        // outside the touch box. pos = centre - 8 (the 16x16 drop box,
+        // WorldItem.cs:138 / item.rs SIZE = 16.0).
+        let x0 = pc.0 + 92.0;
+        app.items.push(collectable_drop(3455, 1, x0, pc.1 - 8.0));
         update_items(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "pulled, not teleported");
         let d = &app.items[0];
@@ -5612,17 +5570,22 @@ mod pickup_tests {
             "the raw-velocity tick: {}",
             d.pos.x
         );
+        assert!(
+            d.vel.y.abs() < 1e-6,
+            "a horizontally aligned pull has no y velocity: {}",
+            d.vel.y
+        );
     }
 
-    /// W4-f49 residuals — the manaMagnet chain END TO END (the 2221
+    /// W4-f49 residuals - the manaMagnet chain END TO END (the 2221
     /// stale-note census): equipping the Celestial Cuffs 2221 arms
     /// `manaMagnet` through the real tick (`ApplyEquipFunctional`
-    /// `Player.cs:14949-14953`, `ResetEffects` clear `:18491`), the grab
+    /// `Player.cs:15019-15042`, `ResetEffects` clear `:18592`), the grab
     /// pass feeds it into `GrabFlags`, the +300 star range row
-    /// (`:35137-35140`) reaches a star 100 px out, and the 12/5 pull
-    /// (`:34943-34946`) blends -2.4 from rest — NOT the common 0.75 pull.
+    /// (`:35474-35477`) reaches a star 100 px out, and the 12/5 pull
+    /// (`:35275-35278`) blends -2.4 from rest - NOT the common 0.75 pull.
     /// At FULL mana without a magic held item the star is not pulled at
-    /// all (`:34947`); without the magnet the base 42 never reaches.
+    /// all (`:35279`); without the magnet the base 42 never reaches.
     /// WRITTEN NOT RUN (code-only).
     #[test]
     fn w4_f49_the_cuffs_arm_the_star_magnet_end_to_end() {
@@ -5637,16 +5600,16 @@ mod pickup_tests {
             assert!(p.mana_magnet, "the equip pass armed the flag");
             assert!(p.magic_cuffs, "the cuffs' other half rides along");
             // The bar AFTER the ticks (Update rebases mana_max to the base
-            // each tick); the magnet arm (:34943) wins over the :34947
+            // each tick); the magnet arm (:35275) wins over the :35279
             // full-mana gate regardless, so the exact bar does not gate
-            // this pull — set it short for the census shape.
+            // this pull - set it short for the census shape.
             p.mana_max = 200;
             p.mana = 150;
             app.player = Some(p);
         }
         let pc = app.player.as_ref().unwrap().center();
-        let x0 = pc.0 + 93.0; // centre +100 — inside 42+300, outside touch
-        app.items.push(collectable_drop(184, 1, x0, pc.1 - 7.0));
+        let x0 = pc.0 + 92.0; // centre +100 (16x16 box) - inside 42+300, outside touch
+        app.items.push(collectable_drop(184, 1, x0, pc.1 - 8.0));
         update_items(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "pulled, not teleported");
         assert!(
@@ -5654,7 +5617,7 @@ mod pickup_tests {
             "the 12/5 star blend: {}",
             app.items[0].vel.x
         );
-        // Full mana, empty hand: the :34947 gate refuses the star pull.
+        // Full mana, empty hand: the :35279 gate refuses the star pull.
         let mut app = pickup_world();
         {
             let p = app.player.as_mut().unwrap();
@@ -5662,15 +5625,15 @@ mod pickup_tests {
             p.mana = 200;
         }
         let pc = app.player.as_ref().unwrap().center();
-        let x0 = pc.0 + 93.0;
-        app.items.push(collectable_drop(184, 1, x0, pc.1 - 7.0));
+        let x0 = pc.0 + 92.0;
+        app.items.push(collectable_drop(184, 1, x0, pc.1 - 8.0));
         update_items(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1);
         assert_eq!(
             app.items[0].vel.x, 0.0,
             "no magnet: no reach at 100 (gravity owns y alone)"
         );
-        // With the magnet the full-mana gate does NOT apply (:34943 wins).
+        // With the magnet the full-mana gate does NOT apply (:35275 wins).
         {
             let p = app.player.as_mut().unwrap();
             p.mana_magnet = true;
@@ -5684,15 +5647,15 @@ mod pickup_tests {
     }
 
     /// W4-f49 residuals — the star pickup's mana-restock CUE census
-    /// (`Player.PickupItem` `Player.cs:35067`): `PlaySound(7)` — the Grab
+    /// (`Player.PickupItem` `Player.cs:35400`): `PlaySound(7)` — the Grab
     /// chime, legacy id 7 (`SoundID.Grab`, `SoundID.cs`), UNPOSITIONED
     /// (no attenuation), ONE `Next(-10, 11) * 0.01` pitch draw
     /// (`LegacySoundPlayer.cs:725`) on the `UpdatePlayers` stream (the
     /// `GrabItems` swap, `Main.cs:17754`). NOT legacy Item style 23/25 —
     /// those are `sound_id 2` use cues; the pickup is the id-7 family.
-    /// `ManaEffect` (`:4531-4538`) is TEXT-ONLY (no second cue). The heart
-    /// (`:35061`) and the Mana Cloak star 4143 (`:35082`) ride the same
-    /// unpositioned play; only the nebula trio is POSITIONED (`:35047`).
+    /// `ManaEffect` (`:4520-4527`) is TEXT-ONLY (no second cue). The heart
+    /// (`:35394`) and the Mana Cloak star 4143 (`:35417`) ride the same
+    /// unpositioned play; only the nebula trio is POSITIONED (`:35380`).
     /// The i52 arms call `audio.play_pickup_sound(false, UpdatePlayers)`
     /// verbatim — this witness pins the play fires (count +1) and the
     /// silent listener refuses it with NO draw spent. WRITTEN NOT RUN.
@@ -5721,7 +5684,7 @@ mod pickup_tests {
             "the case-7 pitch draw spent on UpdatePlayers"
         );
         // The silent listener (`soundVolume == 0`, the case-7 refusal at
-        // `LegacySoundPlayer.cs:381`): the star still restores, but NO cue
+        // `LegacySoundPlayer.cs:369`): the star still restores, but NO cue
         // and NO draw (the gate precedes the pitch roll).
         let mut app = pickup_world();
         app.audio.set_listener(crate::sound::Listener {
@@ -5750,7 +5713,7 @@ mod pickup_tests {
         // refused play spends NO pitch draw of its own.)
     }
 
-    /// `Item.NewItem`'s seasonal remap (`Item.cs:49668-49714`): the branch
+    /// `Item.NewItem`'s seasonal remap (`Item.cs:41860-41906`): the branch
     /// order and the draw counts. Classic flags: no draw, no remap.
     /// Halloween alone: 58→1734, 184→1735, draw-free. Christmas alone:
     /// 58→1867, 184→1868, draw-free. Both: ONE `Next(2)` per remap.
@@ -5837,8 +5800,8 @@ mod pickup_tests {
 mod drop_witness_tests {
     //! S1-P-i51 — the player drop/throw witnesses (`Player.dropItemCheck`
     //! `Player.cs:5107-5156`, `DropSelectedItem` `:5158-5217`, the
-    //! `Item.NewItem` spawn `Item.cs:49654-49771` and the grab-delay model
-    //! `WorldItem.cs:306-313`/`:441-443` + `Player.GrabItems` `:34911`).
+    //! `Item.NewItem` spawn `Item.cs:41846-41964` and the grab-delay model
+    //! `WorldItem.cs:306-313`/`:441-443` + `Player.GrabItems` `:35243`).
     //! Written, NOT run (code-only swarm).
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
@@ -5880,7 +5843,7 @@ mod drop_witness_tests {
     /// The throw key drops the WHOLE selected stack with the facing
     /// velocity `(4*direction + velocity.X, -2)` (`Player.cs:5199`), at
     /// `base.Center`, and the spawn is DRAW-FREE (the explicit velocity
-    /// skips `Item.NewItem`'s scatter, `Item.cs:49738-49741`; the carried
+    /// skips `Item.NewItem`'s scatter, `Item.cs:41930-41933`; the carried
     /// prefix rolls nothing, `:511-514`).
     #[test]
     fn the_throw_key_drops_the_stack_at_facing_velocity_draw_free() {
@@ -5916,7 +5879,7 @@ mod drop_witness_tests {
 
     /// W4-d11 DOC-SWEEP — the Nebula pickup drop spawn
     /// (`Projectile.cs:13829` → `Item.RequestNewItem` → `Item.NewItem`): the
-    /// proc's explicit velocity skips the scatter draws (`Item.cs:49738-49741`),
+    /// proc's explicit velocity skips the scatter draws (`Item.cs:41930-41933`),
     /// prefix 0 rolls nothing (`:511-514`), and ownership None arms NO grab
     /// delay in SP (`WorldItem.cs:293-313`) — the drop is immediately grabbable
     /// and the spawn is DRAW-FREE. The box top-left is the victim centre -
@@ -6035,7 +5998,7 @@ mod drop_witness_tests {
         }
         // `DropSelectedItem`'s `SetItemAnimation(10)` (`Player.cs:5212`)
         // arms the 10-tick drop animation — the direct-pickup gate
-        // (`:34919`, held-air + swing-live refuses) blocks the grab while
+        // (`:35251`, held-air + swing-live refuses) blocks the grab while
         // it runs. The fixture clears it (the animation ran out long
         // before the 100-tick delay expires; gate V4: the merged i47 grab
         // pass honours the gate the i51 stand-in magnet never had).
@@ -6054,7 +6017,7 @@ mod drop_witness_tests {
     }
 
     /// The Guide Voodoo Doll (267) delays EVERY player
-    /// (`ItemID.Sets.DropWithGrabDelayForAllPlayers`, `ItemID.cs:430`):
+    /// (`ItemID.Sets.DropWithGrabDelayForAllPlayers`, `ID/ItemID.cs:179`):
     /// `grabDelayPlayer = 255`.
     #[test]
     fn the_voodoo_doll_delays_all_players() {

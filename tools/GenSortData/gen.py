@@ -1,23 +1,24 @@
 #!/usr/bin/env python
 """Emit crates/tr-app/src/sortdata.rs from the decompiled Terraria sources.
 
-The chest Sort button (`ChestUI.cs:227`, id 4) drives `ItemSorting.SortChest`
-(`UI/ItemSorting.cs:1629-1653`), whose 52-layer engine reads a fixed set of
-static lookup tables. This generator extracts exactly those tables so the port
-can never drift from the 1.4.5.8 source:
+The chest Sort button (`ChestUI.cs:30`, id 4; `SortChest` call `:300`) drives
+`ItemSorting.SortChest` (`UI/ItemSorting.cs:1573-1597`), whose 52-layer engine
+reads a fixed set of static lookup tables. This generator extracts exactly
+those tables so the port can never drift from the 1.4.6.2 source:
 
   * the twenty `ItemID.Sets.SortingPriority*` int sets (`ID/ItemID.cs:1122-1160`),
   * `ItemID.Sets.IsFood` / `IsBasicFish` / `IsFishingCrate`
     (`ID/ItemID.cs:262`, `:1082-1084`),
   * `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:18`),
   * `MountID.Sets.Cart` (`ID/MountID.cs:23`),
-  * `Main.projHook` (`Main.cs:6612-6624`: projectile ids whose `SetDefaults`
-    sets `aiStyle = 7` — the grapple hook),
+  * `Main.projHook` (`Main.cs:782` decl, filled at `:6897-6909`: projectile
+    ids whose `SetDefaults` sets `aiStyle = 7` — the grapple hook),
   * `ItemID.Sets.DualEquipArmor` / `HasItemSwap` (`ID/ItemID.cs:54`, `:1217`
     — the equip machinery's dual-equip bypass and right-click variant cycle,
-    `UI/ItemSlot.cs:1453-1462` / `:1668-1675`, S1-P-i48),
-  * `Main.tileFrameImportant` (`Main.cs:66894` decl, `:7232-10352`: 403
-    `Main.tileFrameImportant[N] = true;` rows).
+    `UI/ItemSlot.cs:1399` / `:1879`, S1-P-i48),
+  * `Main.tileFrameImportant` (`Main.cs:1530` decl, `:7518-10638`: 403
+    `tileFrameImportant[N] = true;` rows plus the `AddEchoFurnitureTile` calls
+    and the `435..=439` loop).
 
 `CreateIntSet(default, k1, v1, ...)` (`SetFactory.cs:116-131`) and
 `CreateBoolSet([default,] ids...)` (`SetFactory.cs:97-109`) apply their inputs
@@ -58,9 +59,9 @@ def fail(src, line, msg):
 
 
 def parse_int_set(text, name):
-    """`Sets.NAME = Sets.Factory.CreateIntSet(default, k1, v1, ...);` → (default, pairs)."""
-    m = re.search(r"Sets\." + re.escape(name) +
-                  r" = Sets\.Factory\.CreateIntSet\(\s*(-?\d+)\s*(?:,\s*([0-9,\s]*))?\);", text)
+    """`Sets.NAME = Factory.CreateIntSet(default, k1, v1, ...);` → (default, pairs)."""
+    m = re.search(r"\b" + re.escape(name) +
+                  r" = Factory\.CreateIntSet\(\s*(-?\d+)\s*(?:,\s*([0-9,\s]*))?\);", text)
     if not m:
         fail("ItemID.cs", 1, "cannot find int set " + name)
     default = int(m.group(1))
@@ -82,14 +83,14 @@ def parse_int_set(text, name):
 
 
 def parse_bool_set(text, name, src):
-    """`Sets.NAME = Sets.Factory.CreateBoolSet([default,] ids...);` → (default, ids).
+    """`Sets.NAME = Factory.CreateBoolSet([default,] ids...);` → (default, ids).
 
     `CreateBoolSet(types)` implies `default = false` (`SetFactory.cs:92-95`);
     `CreateBoolSet(defaultState, types)` sets `buffer[id] = !defaultState`
-    (`:97-109`).
+    (`:97-109`). The returned ids are sorted ascending (keyset lookup).
     """
-    m = re.search(r"Sets\." + re.escape(name) +
-                  r" = Sets\.Factory\.CreateBoolSet\(([^;]*)\);", text)
+    m = re.search(r"\b" + re.escape(name) +
+                  r" = Factory\.CreateBoolSet\(([^;]*)\);", text)
     if not m:
         fail(src, 1, "cannot find bool set " + name)
     args = [a.strip() for a in m.group(1).split(",") if a.strip()]
@@ -104,38 +105,45 @@ def parse_bool_set(text, name, src):
         if i not in seen:
             seen.add(i)
             ids.append(i)
-    return default, ids
+    return default, sorted(ids)
 
 
 def parse_projhook():
     """Projectile ids whose `SetDefaults` assigns `aiStyle = 7` — the grapple
-    hooks `Main.projHook` marks (`Main.cs:6612-6624`)."""
+    hooks `Main.projHook` marks (`Main.cs:782`, filled at `:6897-6909`)."""
     lines = read_lines(PROJECTILE_CS)
     lo, hi = 0, len(lines)
     for i, line in enumerate(lines):
         if "public void SetDefaults(int Type)" in line:
             lo = i
             break
-    ids = []
-    cur = None
+    ids = set()
+    cur = []
+    sites = 0
     for i in range(lo, hi):
         s = lines[i].strip()
-        m = re.match(r"(?:else )?if \(this\.type == (\d+)\)", s)
-        if m:
-            cur = int(m.group(1))
-        if s == "this.aiStyle = 7;" and cur is not None:
-            ids.append(cur)
-    if len(ids) != 20:
-        fail("Projectile.cs", lo + 1, "expected 20 aiStyle = 7 sites, got %d" % len(ids))
-    return sorted(set(ids))
+        if re.match(r"^\t\telse if \(type (?:==|>=)", lines[i]):
+            cur = []
+            for a, b in re.findall(r"type >= (\d+) && type <= (\d+)", s):
+                cur.extend(range(int(a), int(b) + 1))
+            cur.extend(int(x) for x in re.findall(r"type == (\d+)", s))
+        if s == "aiStyle = 7;" and cur:
+            ids.update(cur)
+            sites += 1
+    if sites != 20:
+        fail("Projectile.cs", lo + 1, "expected 20 aiStyle = 7 sites, got %d" % sites)
+    if len(ids) != 32:
+        fail("Projectile.cs", lo + 1, "expected 32 projHook ids, got %d" % len(ids))
+    return sorted(ids)
 
 
 def parse_tile_frame_important():
-    """`Main.tileFrameImportant[N] = true;` rows (`Main.cs:7232-10352`)."""
+    """`tileFrameImportant[N] = true;` rows plus the echo/loop ids
+    (`Main.cs:1530` decl, `:7518-10638`)."""
     lines = read_lines(DEC / "Main.cs")
     ids = set()
     for i, line in enumerate(lines):
-        m = re.search(r"Main\.tileFrameImportant\[(\d+)\] = (true|false);", line)
+        m = re.search(r"(?<![.\w])tileFrameImportant\[(\d+)\] = (true|false);", line)
         if not m:
             continue
         if m.group(2) == "true":
@@ -145,6 +153,17 @@ def parse_tile_frame_important():
     # 403 `= true;` rows, 398 distinct ids (a handful are assigned twice).
     if len(ids) != 398:
         fail("Main.cs", 1, "expected 398 distinct tileFrameImportant ids, got %d" % len(ids))
+    text = "\n".join(lines)
+    # `AddEchoFurnitureTile(id)` calls (`Main.cs:8698-8706`, helper `:8712-8717`).
+    for m in re.finditer(r"AddEchoFurnitureTile\((\d+)\);", text):
+        ids.add(int(m.group(1)))
+    # `for (num2 = 435; num2 <= 439; num2++) tileFrameImportant[num2] = true;`
+    # (`Main.cs:10272-10274`).
+    for m in re.finditer(r"for \(int (\w+) = (\d+); \1 <= (\d+); \1\+\+\)\n\s*\{\n\s*"
+                         r"tileFrameImportant\[\1\] = true;", text):
+        ids.update(range(int(m.group(2)), int(m.group(3)) + 1))
+    if len(ids) != 412:
+        fail("Main.cs", 1, "expected 412 distinct tileFrameImportant ids, got %d" % len(ids))
     return sorted(ids)
 
 
@@ -187,8 +206,11 @@ def emit_int_set(parts, rust_name, cs_name, src, line, default, pairs):
     parts.append("")
 
 
-def emit_bool_set(parts, rust_name, cs_name, src, line, default, ids):
-    parts.append("/// `%s` (`%s:%d`)." % (cs_name, src, line))
+def emit_bool_set(parts, rust_name, cs_name, src, line, default, ids, doc=None):
+    if doc is None:
+        parts.append("/// `%s` (`%s:%d`)." % (cs_name, src, line))
+    else:
+        parts.extend(doc)
     parts.append("pub const %s: BoolSet = BoolSet {" % rust_name)
     parts.append("    default: %s," % ("true" if default else "false"))
     parts.append("    ids: &[")
@@ -202,7 +224,7 @@ def emit_bool_set(parts, rust_name, cs_name, src, line, default, ids):
 HEADER = '''// @generated by tools/GenSortData from the decompiled Terraria sources.
 // Do not edit by hand.
 
-//! Static lookup tables for `Terraria/UI/ItemSorting.cs` (1.4.5.8): the
+//! Static lookup tables for `Terraria/UI/ItemSorting.cs` (1.4.6.2): the
 //! `ItemID.Sets.SortingPriority*` int sets, the fishing/food bool sets, the
 //! food-buff and cart sets, `Main.projHook` and `Main.tileFrameImportant`,
 //! plus the equip machinery's `DualEquipArmor`/`HasItemSwap` sets (S1-P-i48).
@@ -244,15 +266,15 @@ BOOL_SET_DOC = '''/// One `SetFactory.CreateBoolSet` lookup (`SetFactory.cs:97-1
 pub struct BoolSet {
     /// The value every unlisted id takes.
     pub default: bool,
-    /// The listed ids (read as `!default`).
+    /// The listed ids in ascending order (read as `!default`).
     pub ids: &'static [u16],
 }
 
 impl BoolSet {
-    /// The set's value for `id`.
+    /// The set's value for `id` (binary search over the sorted `ids`).
     #[inline]
     pub fn get(&self, id: u16) -> bool {
-        if self.ids.iter().any(|&i| i == id) {
+        if self.ids.binary_search(&id).is_ok() {
             !self.default
         } else {
             self.default
@@ -310,7 +332,7 @@ def build():
     # sort reads (Potions - Food, ItemSorting.cs:820).
     d, pairs = food_buffs
     parts.append("/// `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:18`) — keyed")
-    parts.append("/// by buff id (`ItemSorting.cs:820`).")
+    parts.append("/// by buff id (`ItemSorting.cs:712`).")
     parts.append("pub const SORTING_PRIORITY_FOOD_BUFFS: IntSet = IntSet {")
     parts.append("    default: %d," % d)
     parts.append("    pairs: &[")
@@ -324,8 +346,13 @@ def build():
     emit_bool_set(parts, "IS_BASIC_FISH", "IsBasicFish", "ID/ItemID.cs", 1082, *is_basic_fish)
     emit_bool_set(parts, "IS_FISHING_CRATE", "IsFishingCrate", "ID/ItemID.cs", 1084, *is_fishing_crate)
     emit_bool_set(parts, "MOUNT_CART", "Sets.Cart", "ID/MountID.cs", 23, *mount_cart)
-    emit_bool_set(parts, "PROJ_HOOK", "Main.projHook", "Main.cs", 6622,
-                  False, proj_hook)
+    emit_bool_set(parts, "PROJ_HOOK", "Main.projHook", "Main.cs", 782,
+                  False, proj_hook, doc=[
+        "/// `Main.projHook` (`Main.cs:782`) — every projectile whose `SetDefaults`",
+        "/// assigns `aiStyle = 7` (`Main.cs:6905-6907`); the multi-type blocks are",
+        "/// `73`/`74` (`Projectile.cs:1566-1571`), `230..=235` (`:3198-3203`),",
+        "/// `486..=489` (`:5653-5681`) and `646..=649` (`:7008-7013`).",
+    ])
     # The equip machinery's two sets (S1-P-i48): the dual-equip armour bypass
     # (`ItemSlot.CanEquipInArmorSlot`, `UI/ItemSlot.cs:1453-1462`) and the
     # right-click variant cycle (`ItemSlot.TryItemSwap`, `:1668-1675`).
@@ -333,8 +360,12 @@ def build():
                   *parse_bool_set(itemid, "DualEquipArmor", "ItemID.cs"))
     emit_bool_set(parts, "HAS_ITEM_SWAP", "Sets.HasItemSwap", "ID/ItemID.cs", 1217,
                   *parse_bool_set(itemid, "HasItemSwap", "ItemID.cs"))
-    emit_bool_set(parts, "TILE_FRAME_IMPORTANT", "Main.tileFrameImportant", "Main.cs", 7232,
-                  False, tile_frame_important)
+    emit_bool_set(parts, "TILE_FRAME_IMPORTANT", "Main.tileFrameImportant", "Main.cs", 1530,
+                  False, tile_frame_important, doc=[
+        "/// `Main.tileFrameImportant` (`Main.cs:1530`), including the ids set by",
+        "/// `AddEchoFurnitureTile` (`Main.cs:8698-8717`) and the `435..=439` loop",
+        "/// (`Main.cs:10272-10274`).",
+    ])
 
     parts.append(emit_tests(is_food[1], proj_hook, tile_frame_important))
     parts.append("")
@@ -360,6 +391,15 @@ mod tests {
         const S: BoolSet = BoolSet { default: false, ids: &[2, 4] };
         assert!(S.get(2));
         assert!(!S.get(3));
+        assert!(S.get(4));
+    }
+
+    #[test]
+    fn bool_set_ids_are_sorted() {
+        for set in [&IS_FOOD, &IS_BASIC_FISH, &IS_FISHING_CRATE, &MOUNT_CART,
+                    &PROJ_HOOK, &DUAL_EQUIP_ARMOR, &HAS_ITEM_SWAP, &TILE_FRAME_IMPORTANT] {
+            assert!(set.ids.windows(2).all(|w| w[0] < w[1]));
+        }
     }
 
     #[test]
@@ -412,7 +452,7 @@ def main():
     for src, count, name in ((ITEMID_CS, ITEM_COUNT, "ItemID"), (BUFFID_CS, BUFF_COUNT, "BuffID"),
                              (MOUNTID_CS, MOUNT_COUNT, "MountID")):
         text = "\n".join(read_lines(src))
-        m = re.search(r"\b%s\.Count = (\d+);" % name, text)
+        m = re.search(r"\bCount = (\d+);", text)
         if not m or int(m.group(1)) != count:
             fail(str(src), 1, "%s.Count mismatch" % name)
     if "--check" in sys.argv[1:]:

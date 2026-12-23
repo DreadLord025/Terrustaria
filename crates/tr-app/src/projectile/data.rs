@@ -81,7 +81,7 @@ pub const QUEEN_SLIME_HOOK: u16 = 935;
 pub const TORCH_GOD: u16 = 949;
 pub const SHURIKEN: u16 = 3;
 /// `ProjectileID.VilethornBase` (7) — the Vilethorn's first segment
-/// (`Projectile.cs:874-884`).
+/// (`Projectile.cs:889-900`).
 pub const VILE_BASE: u16 = 7;
 /// `ProjectileID.VilethornTip` (8) — the Vilethorn's last segment, the type
 /// the base chains into once `ai[1] >= 6` (`Projectile.cs:23737-23741`).
@@ -97,13 +97,13 @@ pub const CRYSTAL_VILE_HEAD: u16 = 493;
 /// the head's row; the `:23746` chain arm is the shaft's alone).
 pub const CRYSTAL_VILE_SHAFT: u16 = 494;
 /// `ProjectileID.ThrowingKnife` (48) — the thrown aiStyle-2 kind
-/// (`Projectile.cs:1310-1316`).
+/// (`Projectile.cs:1340-1348`).
 pub const THROWING_KNIFE: u16 = 48;
 /// `ProjectileID.PoisonedKnife` (54) — the thrown aiStyle-2 kind with the
 /// 1/2 Poisoned-on-hit roll (`Projectile.cs:1366-1374`, `:11628-11634`).
 pub const POISONED_KNIFE: u16 = 54;
 /// `ProjectileID.HolyWater` (69) — the thrown aiStyle-2 bottle, the hallow
-/// splash on death (`Projectile.cs:1488-1495`, `:77629-77645`).
+/// splash on death (`Projectile.cs:1518-1525`, `:77629-77645`).
 pub const HOLY_WATER: u16 = 69;
 /// `ProjectileID.UnholyWater` (70) — the corruption twin of the holy water
 /// (`Projectile.cs:1496-1503`).
@@ -112,7 +112,7 @@ pub const UNHOLY_WATER: u16 = 70;
 /// (`Projectile.cs:1504-1511`).
 pub const BLOOD_WATER: u16 = 621;
 /// `ProjectileID.PurificationPowder` (10) — the aiStyle-6 purify cloud
-/// (`Projectile.cs:897-912`): the 64×64 box, the tile-scan `Convert(…, 11, 1)`
+/// (`Projectile.cs:912-927`): the 64×64 box, the tile-scan `Convert(…, 11, 1)`
 /// (`:24193`).
 pub const PURIFICATION_POWDER: u16 = 10;
 /// `ProjectileID.VilePowder` (11) — the corruption twin of the powder
@@ -184,10 +184,10 @@ pub const JAVELIN: u16 = 507;
 /// (`:5769-5779`). S1-E-21h d75 part 5 — the row that arms the gate.
 pub const MEOWMERE: u16 = 502;
 /// `ProjectileID.Glowstick` (50) — the thrown light, aiStyle 14
-/// (`Projectile.cs:1326-1336`). S1-P-i42.
+/// (`Projectile.cs:1356-1366`). S1-P-i42.
 pub const GLOWSTICK: u16 = 50;
 /// `ProjectileID.StickyGlowstick` (53) — aiStyle 14, `tileCollide = false`
-/// (`Projectile.cs:1354-1365`); the stick scan lives in the AI arm
+/// (`Projectile.cs:1384-1395`); the stick scan lives in the AI arm
 /// (`:24911-24962`). S1-P-i42.
 pub const STICKY_GLOWSTICK: u16 = 53;
 /// `ProjectileID.Flare` (163) — the flare gun's shot, aiStyle 33
@@ -314,7 +314,7 @@ pub const METEOR_WHIP_METEOR: u16 = 1037;
 /// hostile + friendly, scale 0.8, timeLeft 1200, extraUpdates 1, alpha 254,
 /// penetrate −1, tileCollide false, trap.
 pub const METEOR_STORM_METEOR: u16 = 1049;
-/// `ProjectileID.SnakeBandStarCloakTinkerStar` (1133, `ProjectileID.cs:2820`)
+/// `ProjectileID.SnakeBandStarCloakTinkerStar` (1133, `ProjectileID.cs:2718`)
 /// — the Snake Band + Star Cloak tinker's star (the shared `:7646-7658` row).
 pub const SNAKE_BAND_STAR: u16 = 1133;
 /// The aiStyle-5 cloak-star family — the five kinds that share the
@@ -331,56 +331,57 @@ pub use FALLING_STAR_NATURAL as NATURAL_FALLING_STAR;
 /// `AI_148_StarSpawner` (`:53094-53128`) calls `Star.StarFall` once and
 /// converts into the 12 after 180 ticks.
 pub const FALLING_STAR_SPAWNER: u16 = 720;
-/// `ProjectileID.CursedArrow` (`ProjectileID.cs:760`).
+/// `ProjectileID.CursedArrow` (`ProjectileID.cs:658`).
 pub const CURSED_ARROW: u16 = 103;
-/// `ProjectileID.BoneArrow` (`ProjectileID.cs:788`) — the Bone Bow's 117
+/// `ProjectileID.BoneArrow` (`ProjectileID.cs:686`) — the Bone Bow's 117
 /// (the merchant's 474 converts through `Player.cs:53511-53514`).
 pub const BONE_ARROW: u16 = 117;
-/// `ProjectileID.FrostArrow` (`ProjectileID.cs:794`) — the Ice Bow's shot.
+/// `ProjectileID.FrostArrow` (`ProjectileID.cs:692`) — the Ice Bow's shot.
 pub const FROST_ARROW: u16 = 120;
-/// `ProjectileID.FrostburnArrow` (`ProjectileID.cs:898`).
+/// `ProjectileID.FrostburnArrow` (`ProjectileID.cs:796`).
 pub const FROSTBURN_ARROW: u16 = 172;
-/// `ProjectileID.ChlorophyteArrow` (`ProjectileID.cs:1004`).
+/// `ProjectileID.ChlorophyteArrow` (`ProjectileID.cs:902`).
 pub const CHLOROPHYTE_ARROW: u16 = 225;
-/// `ProjectileID.IchorArrow` (`ProjectileID.cs:1110`).
+/// `ProjectileID.IchorArrow` (`ProjectileID.cs:1008`).
 pub const ICHOR_ARROW: u16 = 278;
-/// `ProjectileID.VenomArrow` (`ProjectileID.cs:1118`).
+/// `ProjectileID.VenomArrow` (`ProjectileID.cs:1016`).
 pub const VENOM_ARROW: u16 = 282;
-/// `ProjectileID.BeeArrow` (`ProjectileID.cs:1492`).
+/// `ProjectileID.BeeArrow` (`ProjectileID.cs:1390`).
 pub const BEE_ARROW: u16 = 469;
-/// `ProjectileID.BoneArrowFromMerchant` (`ProjectileID.cs:1502`).
+/// `ProjectileID.BoneArrowFromMerchant` (`ProjectileID.cs:1400`).
 pub const BONE_ARROW_MERCHANT: u16 = 474;
-/// `ProjectileID.ShadowFlameArrow` (`ProjectileID.cs:1544`).
+/// `ProjectileID.ShadowFlameArrow` (`ProjectileID.cs:1442`).
 pub const SHADOWFLAME_ARROW: u16 = 495;
-/// `ProjectileID.BloodArrow` (`ProjectileID.cs:2192`) — the Blood Rain
+/// `ProjectileID.BloodArrow` (`ProjectileID.cs:2090`) — the Blood Rain
 /// Bow's rain shot.
 pub const BLOOD_ARROW: u16 = 819;
-/// `ProjectileID.Stake` (`ProjectileID.cs:1200`) — the Stake Launcher's
+/// `ProjectileID.Stake` (`ProjectileID.cs:1098`) — the Stake Launcher's
 /// shot (W4-f20 slice D, `Projectile.cs:4160-4171`).
 pub const STAKE: u16 = 323;
-/// `ProjectileID.PulseBolt` (`ProjectileID.cs:1268`) — the Pulse Bow's
+/// `ProjectileID.PulseBolt` (`ProjectileID.cs:1166`) — the Pulse Bow's
 /// override shot (W4-f20 slice D, `Projectile.cs:4474-4486`).
 pub const PULSE_BOLT: u16 = 357;
-/// `ProjectileID.Hellwing` (`ProjectileID.cs:1524`) — the Hellwing Bow's
+/// `ProjectileID.Hellwing` (`ProjectileID.cs:1422`) — the Hellwing Bow's
 /// homing bat (W4-f20 slice D, `Projectile.cs:5604-5615`).
 pub const HELLWING: u16 = 485;
-/// `ProjectileID.DD2BetsyArrow` (`ProjectileID.cs:1974`) — the Betsy Bow's
+/// `ProjectileID.DD2BetsyArrow` (`ProjectileID.cs:1872`) — the Betsy Bow's
 /// shot (W4-f20 slice D, `Projectile.cs:7521-7535`).
 pub const BETSY_ARROW: u16 = 710;
-/// `ProjectileID.ShimmerArrow` (`ProjectileID.cs:2566`).
+/// `ProjectileID.ShimmerArrow` (`ProjectileID.cs:2464`).
 pub const SHIMMER_ARROW: u16 = 1006;
-/// `ProjectileID.DesertDjinnCurse` (596, `ProjectileID.cs:1746`) — the
+/// `ProjectileID.DesertDjinnCurse` (596, `ProjectileID.cs:1644`) — the
 /// Djinn's curse volley (`NPC.cs:21155`), aiStyle 107
 /// (`Projectile.cs:6450-6460`: 8×8, hostile, alpha 255, ignoreWater,
-/// timeLeft 180, tileCollide false).
-pub const DESERT_DJINN_CURSE: u16 = 596;
-/// `ProjectileID.SandBallFalling` (31, `ProjectileID.cs:616`) — the
+/// timeLeft 180, tileCollide false). Alias of [`DJINN_CURSE`] — one const per id.
+pub use DJINN_CURSE as DESERT_DJINN_CURSE;
+/// `ProjectileID.SandBallFalling` (31, `ProjectileID.cs:514`) — the
 /// Antlion's spit (`NPC.cs:24462`/`:24477`), aiStyle 10
-/// (`Projectile.cs:1131-1140`: 10×10, knockBack 6, friendly + hostile,
+/// (`Projectile.cs:1160-1169`: 10×10, knockBack 6, friendly + hostile,
 /// penetrate −1). The Antlion's call site overrides damage 10, ai0 = 2,
 /// timeLeft 300, friendly false.
 pub const SAND_BALL_FALLING: u16 = 31;
-/// The Destroyer's segment laser (`NPC.cs`'s `num11 = 100`, `:49886`).
+/// The Destroyer's segment laser (`ProjectileID.DeathLaser`, 100, `ProjectileID.cs:652`;
+/// `NPC.cs`'s `num11 = 100`, `:49886`).
 pub const DESTROYER_LASER: u16 = 100;
 /// `ProjectileID.SnowBallHostile` (109) — the Snow Balla's (net 145,
 /// the port's `MysterySnowman`) aimed throw (`aiStyle 10`,
@@ -395,11 +396,11 @@ pub const GOLEM_FIREBALL: u16 = 258;
 /// `ProjectileID.EyeBeam` (259) — the Golem's eye beams
 /// (`NPC.cs:31282`'s `num698`, `:31565`'s `num729`).
 pub const GOLEM_EYE_BEAM: u16 = 259;
-/// `ProjectileID.QueenBeeStinger` (719, `ProjectileID.cs:1992`) — the
+/// `ProjectileID.QueenBeeStinger` (719, `ProjectileID.cs:1890`) — the
 /// Queen Bee's state-3 barrage (`NPC.cs:30742`'s shot, dmg 11, the
 /// post-spawn `timeLeft = 300` `:30743`).
 pub const QUEEN_BEE_STINGER: u16 = 719;
-/// `ProjectileID.BirdDroppings` (1080, `ProjectileID.cs:2714`) — the
+/// `ProjectileID.BirdDroppings` (1080, `ProjectileID.cs:2612`) — the
 /// aiStyle-24/68 birds' poop (`NPC.cs:25322`/`:34632`, zero
 /// velocity/damage/knockback; `Projectile.cs:10078-10086`: 10x10,
 /// aiStyle 200, alpha 255, penetrate -1, ignoreWater). W4-c10.
@@ -410,7 +411,10 @@ pub const BIRD_DROPPINGS: u16 = 1080;
 /// aiStyle 1, penetrate −1, tileCollide; the `flag3 = false` flight list
 /// `:56908-57000` (case 55 at `:56917`) keeps the counter at rest —
 /// dead-straight, no gravity).
-pub const HORNET_STINGER: u16 = 55;
+pub const STINGER: u16 = 55;
+/// Back-compat alias of [`STINGER`] (the old port name; C#
+/// `ProjectileID.HornetStinger` is 374, a distinct kind not yet ported).
+pub use STINGER as HORNET_STINGER;
 /// `ProjectileID.SalamanderSpit` (572, `ProjectileID.cs`'s 572) — the
 /// salamanders' shooter-block shot (`NPC.cs:59454`'s `num170 = 572`,
 /// dmg 14 `:59455`, speed 7 `:59277`). W4-d41.
@@ -459,14 +463,16 @@ pub const SCUTLIX_LASER: u16 = 606;
 pub const SANTANK_MOUNT_ROCKET: u16 = 930;
 /// `ProjectileID.SaucerScrap` (450) — the shell's missiles.
 pub const SAUCER_SCRAP: u16 = 450;
-/// `ProjectileID.BrainScramblerBolt` (436) — the martian ground shooter's
-/// ray (`Projectile.cs:5100-5107`: 10x10, aiStyle 1, hostile,
-/// ignoreWater). c1853.
-pub const SCRAMBLER_SHOT: u16 = 436;
-/// `ProjectileID.RayGunnerLaser` (438) — the Scutlix rider's ray
-/// (`Projectile.cs:5117-5126`: 8x8, aiStyle 1, hostile, alpha 255,
-/// extraUpdates 3, ignoreWater). c1853.
-pub const MARTIAN_RAY: u16 = 438;
+/// `ProjectileID.BrainScramblerBolt` (436, `ProjectileID.cs:1324`) — the
+/// martian ground shooter's ray (`Projectile.cs:5100-5107`: 10x10, aiStyle 1,
+/// hostile, ignoreWater). c1853. Alias of [`BRAIN_SCRAMBLER`] — one const per id.
+pub use BRAIN_SCRAMBLER as SCRAMBLER_SHOT;
+/// `ProjectileID.RayGunnerLaser` (438, `ProjectileID.cs:1328`) — the Scutlix
+/// rider's ray (`Projectile.cs:5117-5126`: 8x8, aiStyle 1, hostile, alpha 255,
+/// extraUpdates 3, ignoreWater). c1853. Alias of [`RAY_GUNNER`] — one const per id.
+pub use RAY_GUNNER as MARTIAN_RAY;
+/// `ProjectileID.StardustTowerMark` (540, `ProjectileID.cs:1532`) — the
+/// Stardust Pillar's mark.
 pub const STARDUST_MARK: u16 = 540;
 pub const NEBULA_EYE: u16 = 574;
 /// `ProjectileID.MedusaHeadRay` (536) — the Medusa head's gaze ray,
@@ -520,15 +526,23 @@ pub const MECHANIC_WRENCH: u16 = 582;
 /// aiStyle 110 (`Projectile.cs:6340-6348`: 10x10, friendly, scale 0.8,
 /// penetrate 3). W4-d11.
 pub const NURSE_SYRINGE_HEAL: u16 = 584;
-pub const VORTEX_LIGHTNING: u16 = 578;
-pub const VORTEX_PORTAL: u16 = 579;
+/// `ProjectileID.VortexVortexLightning` (578, `ProjectileID.cs:1608`) — the
+/// Vortex pillar's lightning arm (`Projectile.cs:34243`, `:34264`).
+pub const VORTEX_VORTEX_LIGHTNING: u16 = 578;
+/// `ProjectileID.VortexVortexPortal` (579, `ProjectileID.cs:1610`) — the
+/// Vortex pillar's portal arm (`Projectile.cs:34243`).
+pub const VORTEX_VORTEX_PORTAL: u16 = 579;
 /// `ProjectileID.BloodNautilusTears` (813, `ProjectileID.cs:2078`) — the Blood Nautilus' tear
 /// ritual marker, aiStyle 108 (`Projectile.cs:6282-6293`: the shared
 /// 32x32 row with the 578/579, friendly + hostile, alpha 255,
 /// tileCollide false, ignoreWater, drawLayer 1). W4-g64 (the d11
 /// e0395afc row port — the four-phase machine's dust wiring).
 pub const BLOOD_NAUTILUS_TEARS: u16 = 813;
-pub const VORTEX_RITUAL_BOLT: u16 = 580;
+/// `ProjectileID.VortexLightning` (580, `ProjectileID.cs:1612`) — the Vortex
+/// ritual bolt machine (the port's historical `VORTEX_RITUAL_BOLT` name).
+pub const VORTEX_LIGHTNING: u16 = 580;
+/// Back-compat alias of [`VORTEX_LIGHTNING`] (580).
+pub use VORTEX_LIGHTNING as VORTEX_RITUAL_BOLT;
 /// `ProjectileID.CultistBossLightningOrbArc` (466) — the Lunatic Cultist's
 /// lightning-orb arc (`Projectile.cs:5392-5403`: 14x14, aiStyle 88, hostile,
 /// alpha 255, ignoreWater, extraUpdates 4, timeLeft 120*(4+1)=600). The
@@ -648,7 +662,7 @@ pub const DD2_SPEAR: u16 = 662;
 /// `ProjectileID.DD2JavelinHostile`'s tier-3 twin (685).
 pub const DD2_SPEAR_T3: u16 = 685;
 /// `ProjectileID.DD2GoblinBomb` (681) — the kobold bomber's bomb
-/// (`Projectile.cs:7263-7272`: 14x14, aiStyle 16, hostile, penetrate -1,
+/// (`Projectile.cs:7305-7314`: 14x14, aiStyle 16, hostile, penetrate -1,
 /// ranged).
 pub const DD2_BOMB: u16 = 681;
 /// `ProjectileID.DD2DarkMageRaise` (673) — the Dark Mage's raise/heal
@@ -681,13 +695,13 @@ pub const MONK_STAFF_T1: u16 = 697;
 /// `ProjectileID.DD2DarkMageBolt` (675, `ProjectileID.cs:1802`) — the Dark Mage's shadowflame
 /// (`Projectile.cs:7263-7272`: 10x10, aiStyle 1, alpha 255, penetrate -1).
 pub const DARK_MAGE_FLAME: u16 = 675;
-/// `ProjectileID.DD2BetsyBreath` (687) — Betsy's breath
-/// (`Projectile.cs:7315-7324`: 30x30, aiStyle 136, alpha 255, penetrate -1,
+/// `ProjectileID.DD2BetsyFlameBreath` (687, `ProjectileID.cs:1826`) — Betsy's breath
+/// (`Projectile.cs:7359-7368`: 30x30, aiStyle 136, alpha 255, penetrate -1,
 /// hostile; the spawn is `NPC.cs:62026`'s `NewProjectile(..., 687, num3,
 /// 0f, Main.myPlayer, 0f, base.whoAmI)` — ai1 names the breathing NPC).
 // --- the whip family (M4-PROJ-7): `ProjectileID.Sets.IsAWhip`
-// (`ProjectileID.cs:193`) — the 18 kinds, all `DefaultToWhip()`'s slice
-// (`Projectile.cs:10704-10718`: 18x18, aiStyle 165, penetrate -1,
+// (`ProjectileID.cs:35`) — the 18 kinds, all `DefaultToWhip()`'s slice
+// (`Projectile.cs:10760-10774`: 18x18, aiStyle 165, penetrate -1,
 // tileCollide false, usesLocalNPCImmunity, localNPCHitCooldown -1).
 /// `ProjectileID.BlandWhip` (841).
 pub const BLAND_WHIP: u16 = 841;
@@ -767,7 +781,7 @@ pub const DUTCHMAN_SHELL: u16 = 240;
 /// `ProjectileID.DeerclopsIceSpike` (961) — the ice-spike volley
 /// (`NPC.cs:44582`'s `TryMakingSpike`).
 pub const DEERCLOPS_ICE_SPIKE: u16 = 961;
-/// The Frost Moon projectile family (S1-D-4, `ProjectileID.cs:1244-1258`).
+/// The Frost Moon projectile family (S1-D-4, `ProjectileID.cs:1142-1156`).
 /// `ProjectileID.PineNeedleHostile` (345) — Everscream's needle spray
 /// (`NPC.cs:32838`, `ai0 = Main.rand.Next(0, 31)`).
 pub const PINE_NEEDLE_HOSTILE: u16 = 345;
@@ -803,7 +817,7 @@ pub const DEERCLOPS_ICE_CHUNK: u16 = 962;
 /// Retinazer's shot.
 pub const FLAMING_WOOD: u16 = 325;
 // ---- The Frost Moon bosses' hostile shots (S1-F-13c wiring,
-// `ProjectileID.cs:1244-1258`). The Everscream / IceQueen / SantaNK1
+// `ProjectileID.cs:1142-1156`). The Everscream / IceQueen / SantaNK1
 // machines (`npc_ai_frost_boss*.rs`) queue these; the rows below let the
 // drained `wants_hostile_shot(_ai)` requests spawn + fly. The 345/346/
 // 348/349 consts are the S1-D-4 family block above (deduped at merge —
@@ -838,13 +852,13 @@ pub const SKULL: u16 = 270;
 /// alpha 255, penetrate -1, extraUpdates 2, magic, ignoreWater,
 /// tileCollide false.
 pub const SHADOWFLAMES: u16 = 299;
-/// `ProjectileID.SeedPlantera` (275, `Projectile.cs:3614-3621`) —
+/// `ProjectileID.SeedPlantera` (275, `Projectile.cs:3648-3655`) —
 /// Plantera's phase-1 seed (the aiStyle-1 flight, hostile, alpha 255).
 pub const SEED_PLANTERA: u16 = 275;
-/// `ProjectileID.PoisonSeedPlantera` (276, `Projectile.cs:3622-3629`) —
+/// `ProjectileID.PoisonSeedPlantera` (276, `Projectile.cs:3656-3663`) —
 /// the poison seed (the same 14x14 aiStyle-1 row).
 pub const POISON_SEED_PLANTERA: u16 = 276;
-/// `ProjectileID.ThornBall` (277, `Projectile.cs:3630-3637`) — the thorn
+/// `ProjectileID.ThornBall` (277, `Projectile.cs:3664-3671`) — the thorn
 /// ball (38x38, the aiStyle-14 flight, hostile, alpha 255).
 pub const THORN_BALL: u16 = 277;
 /// `ProjectileID.InsanityShadowHostile` (965) — the shadow-hand burst
@@ -855,7 +869,7 @@ pub const SHADOW_HAND: u16 = 965;
 pub const BOMB_SKELETRON: u16 = 102;
 /// `ProjectileID.FireArrow` (2, `ProjectileID.cs:456`, `Projectile.cs:832-842`).
 pub const FLAME_ARROW: u16 = 2;
-/// `ProjectileID.Bullet` — the musket ball (`Projectile.cs:950-961`).
+/// `ProjectileID.Bullet` — the musket ball (`Projectile.cs:965-978`).
 pub const MUSKET_BALL: u16 = 14;
 /// `ProjectileID.BulletHighVelocity` (242, `Projectile.cs:3238-3254`) — the
 /// Sniper/Venus Magnum/Uzi conversion bullet (S1-P-i14's row; the constant is
@@ -869,55 +883,55 @@ pub const ONYX_BLACK_BOLT: u16 = 661;
 /// `ProjectileID.PewMaticHornShot` (968, `Projectile.cs:9160-9168`) — the
 /// Pew-matic Horn's projectile (S1-P-i14).
 pub const PEW_MATIC_SHOT: u16 = 968;
-/// `ProjectileID.MeteorShot` (36, `ProjectileID.cs:626`) — the Meteor Shot
+/// `ProjectileID.MeteorShot` (36, `ProjectileID.cs:524`) — the Meteor Shot
 /// bullet: the one-bounce aiStyle-1 shot (`Projectile.cs:1182-1197`, the
 /// bounce `HandleMovement` `:19278-19298`). S1-P-i18.
 pub const METEOR_SHOT: u16 = 36;
-/// `ProjectileID.CrystalBullet` (89, `ProjectileID.cs:732`) — the Crystal
+/// `ProjectileID.CrystalBullet` (89, `ProjectileID.cs:630`) — the Crystal
 /// Bullet: on death splits into two CrystalShard 90 (`Projectile.cs:1715-1728`,
 /// the split `Kill()` `:75250-75268`). S1-P-i18.
 pub const CRYSTAL_BULLET: u16 = 89;
-/// `ProjectileID.CrystalShard` (90, `ProjectileID.cs:734`) — the Crystal
+/// `ProjectileID.CrystalShard` (90, `ProjectileID.cs:632`) — the Crystal
 /// Bullet's death shard: aiStyle 24, `tileCollide = false`
 /// (`Projectile.cs:1729-1742`). S1-P-i18.
 pub const CRYSTAL_SHARD: u16 = 90;
-/// `ProjectileID.CursedBullet` (104, `ProjectileID.cs:762`) — the Cursed
+/// `ProjectileID.CursedBullet` (104, `ProjectileID.cs:660`) — the Cursed
 /// Bullet: inflicts CursedInferno 39 (`Projectile.cs:1915-1928`, `StatusNPC`
 /// `:11605-11608`). S1-P-i18.
 pub const CURSED_BULLET: u16 = 104;
-/// `ProjectileID.ChlorophyteBullet` (207, `ProjectileID.cs:968`) — the
+/// `ProjectileID.ChlorophyteBullet` (207, `ProjectileID.cs:866`) — the
 /// Chlorophyte Bullet: the homing aiStyle-1 shot (`Projectile.cs:2948-2961`,
 /// the homing `AI_001` `:56778-56887`). S1-P-i18.
 pub const CHLOROPHYTE_BULLET: u16 = 207;
-/// `ProjectileID.BulletHighVelocity` (242, `ProjectileID.cs:1038`) — the
+/// `ProjectileID.BulletHighVelocity` (242, `ProjectileID.cs:936`) — the
 /// High Velocity Bullet: the fast pierce-3 shot the Sniper Rifle / Venus
 /// Magnum / Uzi convert the musket ball into (`Projectile.cs:3238-3254`, the
 /// conversion `Player.cs:47107-47118`, the speed fade `AI_001`
 /// `:55660-55671`). S1-P-i18.
 pub const HIGH_VELOCITY_BULLET: u16 = 242;
-/// `ProjectileID.IchorBullet` (279, `ProjectileID.cs:1112`) — the Ichor
+/// `ProjectileID.IchorBullet` (279, `ProjectileID.cs:1010`) — the Ichor
 /// Bullet: inflicts Ichor 69 (`Projectile.cs:3650-3663`, `StatusNPC`
 /// `:11669-11672`). S1-P-i18.
 pub const ICHOR_BULLET: u16 = 279;
-/// `ProjectileID.VenomBullet` (283, `ProjectileID.cs:1120`) — the Venom
+/// `ProjectileID.VenomBullet` (283, `ProjectileID.cs:1018`) — the Venom
 /// Bullet: inflicts Venom 70 + PotentAcid 395 and bursts on death
 /// (`Projectile.cs:3699-3712`, `StatusNPC` `:11673-11677`, the burst `Kill()`
 /// `:75911-75974`). S1-P-i18.
 pub const VENOM_BULLET: u16 = 283;
-/// `ProjectileID.PartyBullet` (284, `ProjectileID.cs:1122`) — the Party
+/// `ProjectileID.PartyBullet` (284, `ProjectileID.cs:1020`) — the Party
 /// Bullet: the confetti death burst (`Projectile.cs:3713-3726`, `Kill()`
 /// `:75975-75999`). S1-P-i18.
 pub const PARTY_BULLET: u16 = 284;
-/// `ProjectileID.NanoBullet` (285, `ProjectileID.cs:1124`) — the Nano Bullet:
+/// `ProjectileID.NanoBullet` (285, `ProjectileID.cs:1022`) — the Nano Bullet:
 /// inflicts Confused 31, bounces once and re-targets (`Projectile.cs:3727-3740`,
 /// `StatusNPC` `:11541-11551`, the bounce `HandleMovement` `:18563-18591`, the
 /// `PickAmmo` ×1.25 `Player.cs:53556-53559`). S1-P-i18.
 pub const NANO_BULLET: u16 = 285;
-/// `ProjectileID.ExplosiveBullet` (286, `ProjectileID.cs:1126`; the ITEM is
+/// `ProjectileID.ExplosiveBullet` (286, `ProjectileID.cs:1024`; the ITEM is
 /// `ItemID.ExplodingBullet`) — the Exploding Bullet: the idStatic-60 AoE death
 /// burst (`Projectile.cs:3741-3757`, `Kill()` `:76000-76034`). S1-P-i18.
 pub const EXPLODING_BULLET: u16 = 286;
-/// `ProjectileID.GoldenBullet` (287, `ProjectileID.cs:1128`) — the Golden
+/// `ProjectileID.GoldenBullet` (287, `ProjectileID.cs:1026`) — the Golden
 /// Bullet: inflicts Midas 72 (`Projectile.cs:3758-3771`, `StatusNPC`
 /// `:11537-11540`). S1-P-i18.
 pub const GOLDEN_BULLET: u16 = 287;
@@ -952,7 +966,7 @@ pub const SPECIAL_BULLET_KINDS: [u16; 12] = [
     GOLDEN_BULLET,
     SILVER_BULLET,
 ];
-/// `ProjectileID.FlyingKnife` (491, `ProjectileID.cs:1536`) — the Flying
+/// `ProjectileID.FlyingKnife` (491, `ProjectileID.cs:1434`) — the Flying
 /// Knife: the aiStyle-9 LEGACY spell (`Projectile.cs:5404-5412` —
 /// 26×26, melee, penetrate −1). `AI_009_MagicMissiles`'s type-491 head
 /// (`:43197-43201`) delegates to `AI_009_MagicMissiles_Old`
@@ -967,28 +981,28 @@ pub const FLYING_KNIFE: u16 = 491;
 pub const TRAP_DART: u16 = 98;
 /// The Super Dart Trap's projectile (`Projectile.cs:2741-2750`).
 pub const TRAP_SUPERDART: u16 = 184;
-/// The Spiky Ball Trap's projectile (`Projectile.cs:2717-2727` — the C#
+/// The Spiky Ball Trap's projectile (`Projectile.cs:2751-2761` — the C#
 /// `SpikyBallTrap = 185`, aiStyle 14, 14×14, `timeLeft = 900`; the WIRE-1
 /// legacy named it TRAP_SPEAR; S1-D-4c fixed the row's aiStyle 1 → 14).
 pub const TRAP_SPIKY_BALL: u16 = 185;
 /// The Spear Trap's projectile (the C# `SpearTrap = 186`,
-/// `Projectile.cs:2728-2740`: **aiStyle 37**, 10×14, `tileCollide = false`,
+/// `Projectile.cs:2762-2774`: **aiStyle 37**, 10×14, `tileCollide = false`,
 /// `ignoreWater`, friendly AND hostile, `penetrate = -1`, `timeLeft = 300`,
 /// trap). W4-d4 landed the faithful row WITH the `ai_trap_spear` arm (the
 /// f19 F3 fix — the old 185 stand-in values are retired; correcting the row
 /// before the arm existed would have parked the spear in `_ => {}`).
 pub const TRAP_SPEAR: u16 = 186;
 /// The Flamethrower Trap's jet (`ProjectileID.FlamethrowerTrap = 187`,
-/// `Projectile.cs:2741-2751`: aiStyle 38, 6×6, `alpha = 255`,
+/// `Projectile.cs:2775-2785`: aiStyle 38, 6×6, `alpha = 255`,
 /// `tileCollide = false`, `ignoreWater`, `timeLeft = 60`, trap — NEITHER
 /// friendly nor hostile: the jet itself damages nothing, its 6-tick cycle
 /// spawns the 188 FlamesTrap children). W4-d4 landed the row with the
 /// `ai_flame_jet` arm.
 pub const FLAMETHROWER_TRAP: u16 = 187;
 /// The rope coils (aiStyle 35 — the `AI()` arm `Projectile.cs:27189-27291`):
-/// the Rope Coil 171 (`ProjectileID.cs:896`), the Vine Rope Coil 475
-/// (`:1504`), the Silk Rope Coil 505 (`:1564`) and the Web Rope Coil 506
-/// (`:1566`). Every row is 14×14, `penetrate = -1`, `tileCollide = false`,
+/// the Rope Coil 171 (`ProjectileID.cs:794`), the Vine Rope Coil 475
+/// (`:1402`), the Silk Rope Coil 505 (`:1462`) and the Web Rope Coil 506
+/// (`:1464`). Every row is 14×14, `penetrate = -1`, `tileCollide = false`,
 /// `timeLeft = 400` (`Projectile.cs:2570-2578` for 171/505/506,
 /// `:5496-5504` for 475); the AI's placement walk drops the per-kind rope
 /// tile (213/353/365/366). W4-d4.
@@ -1021,8 +1035,8 @@ pub const EXPLOSIVES_BLAST: u16 = 108;
 /// friendly + hostile, `penetrate = -1`, `tileCollide = false`, alpha 255,
 /// `timeLeft` 2.
 pub const LANDMINE_BLAST: u16 = 164;
-/// The flail family (aiStyle 15 — `AI_015_Flails` `Projectile.cs:43724-44169`).
-/// Every row rides `DefaultToFlail()` (`:10753-10762`: aiStyle 15, drawLayer 7,
+/// The flail family (aiStyle 15 — `AI_015_Flails` `Projectile.cs:44499-44989`).
+/// Every row rides `DefaultToFlail()` (`:10809-10818`: aiStyle 15, drawLayer 7,
 /// friendly, `penetrate = -1`, melee, `usesLocalNPCImmunity` with
 /// `localNPCHitCooldown = 10`); the per-kind `SetDefaults` rows set the boxes.
 pub const BALL_O_HURT: u16 = 25;
@@ -1793,14 +1807,14 @@ pub const PINE_NEEDLE_FRIENDLY: u16 = 336;
 /// `ProjectileID.Blizzard` (337) — the Blizzard Staff's icicle (aiStyle 1);
 /// it falls through tiles until it nears the owner or the surface.
 pub const BLIZZARD: u16 = 337;
-/// `ProjectileID.BlueDungeonDebris` (736, `ProjectileID.cs:2026`) — the
+/// `ProjectileID.BlueDungeonDebris` (736, `ProjectileID.cs:1924`) — the
 /// cracked blue dungeon brick's fall shard: aiStyle 10, 10x10
 /// (`Projectile.cs:7748-7755`).
 pub const BLUE_DUNGEON_DEBRIS: u16 = 736;
-/// `ProjectileID.GreenDungeonDebris` (737, `ProjectileID.cs:2028`) — the
+/// `ProjectileID.GreenDungeonDebris` (737, `ProjectileID.cs:1926`) — the
 /// green twin of the 736.
 pub const GREEN_DUNGEON_DEBRIS: u16 = 737;
-/// `ProjectileID.PinkDungeonDebris` (738, `ProjectileID.cs:2030`) — the
+/// `ProjectileID.PinkDungeonDebris` (738, `ProjectileID.cs:1928`) — the
 /// pink twin of the 736.
 pub const PINK_DUNGEON_DEBRIS: u16 = 738;
 /// The dungeon-debris trio the `AI_010` arm and the kill hook gate on — the
@@ -1816,8 +1830,8 @@ pub const DUNGEON_DEBRIS: [u16; 3] =
 // `friendly`/`hostile` flags the row shape carries no field for ride the
 // arm (`projectile_ai_falling`) and the damage-pass gates (ANALYSIS "The
 // projectile data-row deviations").
-/// `ProjectileID.DirtBall` (17, `ProjectileID.cs:588`) — the Dirt Rod's
-/// dirt ball (`Projectile.cs:985-992`): 10x10, aiStyle 10, friendly,
+/// `ProjectileID.DirtBall` (17, `ProjectileID.cs:486`) — the Dirt Rod's
+/// dirt ball (`Projectile.cs:1000-1007`): 10x10, aiStyle 10, friendly,
 /// ignoreWater, the stock penetrate 1.
 pub const DIRT_BALL: u16 = 17;
 /// `ProjectileID.SandBallFalling` (31, `ProjectileID.cs:514`) — the sand
@@ -1848,21 +1862,21 @@ pub const CRIMSAND_BALL_FALLING: u16 = 241;
 /// `ProjectileID.ShellPileFalling` (812, `ProjectileID.cs:2076`) — the
 /// shell-pile tile's fall (`Projectile.cs:8003-8012`), the 31's shape.
 pub const SHELL_PILE_FALLING: u16 = 812;
-/// `ProjectileID.CopperCoinsFalling` (411, `ProjectileID.cs:1376`) — the
+/// `ProjectileID.CopperCoinsFalling` (411, `ProjectileID.cs:1274`) — the
 /// copper coin pile's fall (`Projectile.cs:4933-4941`): 10x10, aiStyle 10
 /// ONLY — the stock friendly false / penetrate 1 stand (the arm holds the
 /// C# friendly state, the debris precedent).
 pub const COPPER_COINS_FALLING: u16 = 411;
-/// `ProjectileID.SilverCoinsFalling` (412, `ProjectileID.cs:1378`) — the
+/// `ProjectileID.SilverCoinsFalling` (412, `ProjectileID.cs:1276`) — the
 /// silver twin of the 411.
 pub const SILVER_COINS_FALLING: u16 = 412;
-/// `ProjectileID.GoldCoinsFalling` (413, `ProjectileID.cs:1380`) — the
+/// `ProjectileID.GoldCoinsFalling` (413, `ProjectileID.cs:1278`) — the
 /// gold twin of the 411.
 pub const GOLD_COINS_FALLING: u16 = 413;
-/// `ProjectileID.PlatinumCoinsFalling` (414, `ProjectileID.cs:1382`) — the
+/// `ProjectileID.PlatinumCoinsFalling` (414, `ProjectileID.cs:1280`) — the
 /// platinum twin of the 411.
 pub const PLATINUM_COINS_FALLING: u16 = 414;
-/// `ProjectileID.MudBallPlayer` (1081, `ProjectileID.cs:2716`) — the
+/// `ProjectileID.MudBallPlayer` (1081, `ProjectileID.cs:2614`) — the
 /// player Mud Ball (`Projectile.cs:10087-10094`): 12x12, aiStyle 10,
 /// friendly, penetrate −1; its own 20-tick gravity delay + side-slide.
 pub const MUD_BALL_PLAYER: u16 = 1081;
@@ -2446,9 +2460,7 @@ pub const GOLF_CLUB_HELPER: u16 = 722;
 /// Spawned by `NPC.HaveDryadDoStardewAnimation` (`NPC.cs:19226`, W4-g51
 /// id-144). The AI_192 frame machine + the Stardew draw are the animation
 /// lane's.
-pub const JUMINO_STARDROP_ANIMATION: u16 = 995;
-/// Back-compat alias for [`JUMINO_STARDROP_ANIMATION`] (pre-rename name).
-pub const STARDEW_JUMINO: u16 = JUMINO_STARDROP_ANIMATION;
+pub const STARDEW_JUMINO: u16 = 995;
 
 /// `ProjectileID.SuperStar` (728, `ProjectileID.cs`'s row) — the Super
 /// Star Cannon's star, aiStyle 151 (`Projectile.cs:7659-7671`). W4-d16.
@@ -4912,7 +4924,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // the d13 a2588cd2 residual CORRECTED the d11 row shape (the
             // stock pen 1 + alpha 255 — the d11 -1/RESET_STATE was stale);
             // this branch takes the corrected shape for all three kinds.
-            VORTEX_LIGHTNING | VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS => {
+            VORTEX_VORTEX_LIGHTNING | VORTEX_VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS => {
                 (32.0, 32.0, 108, 1, TIME_LEFT_DEFAULT, 0, false, false, false, (false, -2, false, -1, 255, 1.0))
             }
             // W4-g64 (the d11 e0395afc row port) — `Projectile.cs:6450-6460`
@@ -5847,7 +5859,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             VORTEX_DART => (10.0, 10.0, 1, -1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
             // S1-D-5: the Moon Lord / tower arms that sat here
             // (STARDUST_MARK, NEBULA_EYE, TOWER_DAMAGE_BOLT,
-            // VORTEX_LIGHTNING | VORTEX_PORTAL, VORTEX_RITUAL_BOLT,
+            // VORTEX_VORTEX_LIGHTNING | VORTEX_VORTEX_PORTAL, VORTEX_LIGHTNING,
             // PHANTASMAL_EYE/SPHERE/DEATHRAY, MOON_LEECH, PHANTASMAL_BOLT,
             // BLOWUP_SMOKE_MOONLORD) were byte-identical duplicates of the
             // live arms above — every one unreachable behind its earlier
@@ -7731,13 +7743,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // melee, scale 1.1, coldDamage (no port consumer),
             // `timeLeft = 120`; the tail `:10727-10728` gives
             // `(int)(10 * 1.1) = 11` → 11x11 stored (F456 c1870).
-            NORTH_POLE_SNOWFLAKE => (11.0, 11.0, 57, 3, 120, 0, true, false, false, (false, -2, false, -1, 255, 1.1)),
+            NORTH_POLE_SPEAR => (11.0, 11.0, 57, 3, 120, 0, true, false, false, (false, -2, false, -1, 255, 1.1)),
             // `Projectile.cs:4373-4386` — the North Pole's falling flake
             // (344): 26x26 pre-scale, aiStyle 1, `alpha = 255`, melee,
             // scale 0.9, coldDamage, `tileCollide = false`, `timeLeft = 240`;
             // the tail `:10727-10728` gives `(int)(26 * 0.9) = 23` → 23x23
             // stored (F456 c1870).
-            NORTH_POLE_FLAKE => (23.0, 23.0, 1, 1, 240, 0, false, false, false, (false, -2, false, -1, 255, 0.9)),
+            NORTH_POLE_SNOWFLAKE => (23.0, 23.0, 1, 1, 240, 0, false, false, false, (false, -2, false, -1, 255, 0.9)),
             // `:10316-10339` — the Obsidian Swordfish's bones (1107-1109):
             // aiStyle 14, `penetrate = 3`, melee, `timeLeft = 360` (the spawn
             // overrides to Next(30,150)). The boxes: 1107 14x16, 1108 12x14,
@@ -8666,7 +8678,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // W4-d13 residual — the aiStyle-108 ritual markers' shared block
             // sets `ignoreWater` (`Projectile.cs:6290`); the 578/579 rows
             // predated the flag list, the 813 joins them.
-            || matches!(kind, VORTEX_LIGHTNING | VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS)
+            || matches!(kind, VORTEX_VORTEX_LIGHTNING | VORTEX_VORTEX_PORTAL | BLOOD_NAUTILUS_TEARS)
             // AI_026 slice A: the Tiki Spirit (`Projectile.cs:2860`) and the
             // Wisp (`:3002`) set `ignoreWater`; the other flyers keep false.
             || matches!(kind, TIKI_SPIRIT | WISP)
@@ -9042,7 +9054,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 // `:4367`/`:4381`), the Laser Drill beam (445, `:5209`) and
                 // the Obsidian Swordfish bones (1107-1109, `:10392`).
                 STARFURY | 33 | LIGHT_DISC | MUSHROOM_SPORE | 263 | 272 | 274
-                    | ORNAMENT_STAR_SHARD | NORTH_POLE_SNOWFLAKE | NORTH_POLE_FLAKE
+                    | ORNAMENT_STAR_SHARD | NORTH_POLE_SPEAR | NORTH_POLE_SNOWFLAKE
                     | LASER_DRILL | ORNAMENT_STAR
                     | SWORDFISH_BONE_1 | SWORDFISH_BONE_2 | SWORDFISH_BONE_3
                     // The explicit melee rows: the boomerangs (6/52/113,
@@ -10159,7 +10171,7 @@ pub(crate) const fn proj_frames(kind: u16) -> u32 {
         CHLOROPHYTE_ORB => 4,
         BLOOD_CLOUD_MOVING => 4,
         BLOOD_CLOUD_RAINING => 6,
-        NORTH_POLE_FLAKE => 3,
+        NORTH_POLE_SNOWFLAKE => 3,
         // S1-P-i30 — the Butcher's Chainsaw (509): the 2-frame sheet
         // (`Main.cs:8481`), the aiStyle-20 machine's `frameCounter >= 2`
         // wrap (`Projectile.cs:25497-25509`).
@@ -11607,8 +11619,8 @@ mod tests {
             (CHLOROPHYTE_SPORE_CLOUD, 30.0, 30.0, 1.1, 33.0),
             // F456 c1870 — the North Pole pair 343 (`:4360-4372`, 1.1) and
             // 344 (`:4373-4386`, 0.9).
-            (NORTH_POLE_SNOWFLAKE, 10.0, 10.0, 1.1, 11.0),
-            (NORTH_POLE_FLAKE, 26.0, 26.0, 0.9, 23.0),
+            (NORTH_POLE_SPEAR, 10.0, 10.0, 1.1, 11.0),
+            (NORTH_POLE_SNOWFLAKE, 26.0, 26.0, 0.9, 23.0),
             // F456 c1871 — the drill family 59/60/62 (`:1437-1443`,
             // `:1444-1450`, `:1458-1464`, 0.9), 213/216/219
             // (`:3045-3051`/`:3065-3071`/`:3086-3092`,

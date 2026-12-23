@@ -1344,7 +1344,7 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 }
             }
         } else {
-            let (_, landed, shower) = tr_core::worldgen::meteor::resolve_outcome(
+            let (_, landed, shower, stamp) = tr_core::worldgen::meteor::resolve_outcome_landed(
                 &mut app.world,
                 meteor_time,
                 app.rngs.stream(crate::app::RngKey::UpdateTime),
@@ -1352,6 +1352,15 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
                 &players,
                 false,
             );
+            // The crater's `KillTile`/`SquareTileFrame` cascade records resolve
+            // into drops before the chat line (`WorldGen.cs:6487-6489`).
+            let mut tile_square = None;
+            if let Some(stamp) = stamp {
+                tile_square = Some((stamp.x, stamp.y));
+                if !stamp.kills.is_empty() {
+                    crate::world_sim::editing::resolve_weather_edit_kills(app, stamp.kills);
+                }
+            }
             // The two vanilla chat broadcasts: `Lang.gen[59]` at the end of
             // `WorldGen.meteor` (`WorldGen.cs:6489`) and `Lang.gen[92]` in
             // `StartMeteorShower` (`:6180`), both `ChatColors.World`
@@ -1361,6 +1370,13 @@ pub(crate) fn update_world_time(app: &mut App, dt: f32) {
             }
             if shower {
                 app.chat.new_text(crate::lang::world_gen(92), [50, 255, 130]);
+            }
+            // `WorldGen.cs:6490-6493` — `NetMessage.SendTileSquare(-1, i, j,
+            // centeredSquareSize)` (75): the centred form's origin is
+            // `(i - (75-1)/2, j - 37)` (`NetMessage.cs:2781-2784`), host-only
+            // broadcast (`send_tile_square_echo` is a no-op in SP/client).
+            if let Some((sx, sy)) = tile_square {
+                app.send_tile_square_echo(sx - 37, sy - 37, 75, 75);
             }
         }
     }

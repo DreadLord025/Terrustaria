@@ -755,22 +755,28 @@ fn air_out(app: &mut App, idx: u32) {
 /// `amount * entry.stack` units, the alchemy discount (1/3 of the units dropped,
 /// one `Next(3)` per unit), `maxStack` chunking and the final
 /// `stack -= amount * createItem.stack`.
-fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) {
+///
+/// Returns `true` when the source still sits at `idx` after the spawns (the
+/// caller runs `shimmer_tail(app, idx)` on it), `false` when a spawn took the
+/// source's own slot (full 400-slot pool) — the C# `this` object is then
+/// detached from `Main.item` and the tail's only world effect, the
+/// `ShimmerEffect(Center)` cue, is emitted here at the captured source centre.
+fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) -> bool {
     let center = {
         let drop = &app.items[idx as usize];
         drop.center()
     };
     let ingredients = decraft_ingredients(recipe_index);
     let alchemy = craft::RECIPES.get(recipe_index).is_some_and(|r| r.alchemy);
-    // The C# spawns at `base.Center` (`SpawnShimmeredItem` `:623-626` passes
-    // `base.Center` to the static `:628-637`), with the per-spawn index
+    // The C# spawns at `base.Center` (`SpawnShimmeredItem` `:633-636` passes
+    // `base.Center` to the static `:638-648`), with the per-spawn index
     // `num7` driving the velocity `(num7 * (num7 % 2 * 2 - 1), 0)` — an
     // alternating left/right fan, NOT the random scatter.
     let mut spawns: Vec<(u16, u32)> = Vec::new();
     for ing in ingredients {
         let mut units = ing.units * amount;
         if alchemy {
-            // `:1811-1820` — one `Main.rand.Next(3) == 0` per unit; the
+            // `:1843-1852` — one `Main.rand.Next(3) == 0` per unit; the
             // decraft runs in `WorldItem.GetShimmered` under the `UpdateItems`
             // swap (`Main.cs:17779`), so the draws ride `UpdateItems`.
             for _ in 0..ing.units * amount {
@@ -786,13 +792,53 @@ fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) {
             spawns.push((ing.item_type, chunk));
         }
     }
-    // `:1828-1833` — `stack -= amount * createItem.stack`; `stack <= 0` →
-    // `stack = 0; type = 0`. The C# runs this on the same object reference
-    // after the spawns; the port resolves it BEFORE the pushes so the `idx`
-    // always names the source (the old `push`+`remove(0)` cap shifted every
-    // Vec index, `a20-s34-1`). The C# does NOT set `shimmered` on a surviving
-    // decraft source (the old port did — a deviation: the source keeps
-    // ramping and can decraft again).
+    // `:1853-1858` — the spawn loop runs FIRST, while the source drop is still
+    // live (its `age_ticks` still participates in the 400-slot pool's
+    // replacement pick, exactly like the C# `this.timeSinceItemSpawned`).
+    let mut reused_source_slot = false;
+    for (n, (kind, count)) in spawns.into_iter().enumerate() {
+        // `SpawnShimmeredItem` (`:638-648`) → `Item.RequestNewItem(source,
+        // center, type, stack, prefix: 0, ownership: None, velocity:
+        // (n * (n % 2 * 2 - 1), 0), modifier)`. The modifier sets
+        // shimmerTime = 1, shimmered = true, shimmerWet = true, wet = true.
+        // `prefix: 0` draws NOTHING (`Item.Prefix` `:505-508` returns early);
+        // the explicit velocity skips the two scatter draws (`Item.cs:41930-
+        // 41933`) — so a shimmered spawn is RNG-FREE apart from the alchemy
+        // discount above. The old port ran the full random scatter + prefix
+        // roll (a stream deviation).
+        let vx = (n as i32 * (n as i32 % 2 * 2 - 1)) as f32;
+        let mut drop = ItemDrop::new(kind, count, 0, 0.0, 0.0, vx, 0.0, 0.0);
+        // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset[type]`.
+        drop.age_ticks = overflow_protection_offset(kind);
+        // `worldItem.Center = center` (`Item.cs:41928`) — the box centres on
+        // the source drop's centre.
+        drop.pos = center - Vec2::splat(SIZE_PX * 0.5);
+        drop.shimmer_time = 1.0;
+        drop.shimmered = true;
+        drop.shimmer_wet = true;
+        drop.wet = true; // `WorldItem.cs:646` — the modifier sets `wet` too.
+        // In-place 400-slot pool insert (the C# `Main.item` write,
+        // `Item.cs:41912`/`:41966`/`:41927`) — no index shift under the cap.
+        let slot = crate::world_sim::items::push_world_drop(&mut app.items, drop);
+        if slot == idx as usize {
+            // A full pool handed the source's own slot to this spawn: in C#
+            // `Main.item[idx]` now holds the new `WorldItem` while the old
+            // source object lives on for the tail only.
+            reused_source_slot = true;
+        }
+    }
+    if reused_source_slot {
+        // The source is detached (C# `this` no longer in `Main.item`): its
+        // tail (`:1867-1884`) only emits `ShimmerEffect(Center)` into the
+        // world (the velocity cut / wet flags / `TurnToAir` died with the
+        // detached object). The spawned drop keeps its explicit velocity.
+        shimmer_effect(app, center, crate::app::RngKey::UpdateItems);
+        return false;
+    }
+    // `:1860-1865` — `stack -= amount * createItem.stack`; `stack <= 0` →
+    // `stack = 0; type = 0`, AFTER the spawns (the C# order). The C# does NOT
+    // set `shimmered` on a surviving decraft source (the old port did — a
+    // deviation: the source keeps ramping and can decraft again).
     let create_stack = craft::RECIPES.get(recipe_index).map_or(1, |r| r.create.1);
     if let Some(drop) = app.items.get_mut(idx as usize) {
         drop.count = drop.count.saturating_sub(amount * create_stack);
@@ -800,33 +846,7 @@ fn apply_decraft(app: &mut App, idx: u32, recipe_index: usize, amount: u32) {
             air_out(app, idx);
         }
     }
-    for (n, (kind, count)) in spawns.into_iter().enumerate() {
-        // `SpawnShimmeredItem` (`:628-637`) → `Item.RequestNewItem(source,
-        // center, type, stack, prefix: 0, ownership: None, velocity:
-        // (n * (n % 2 * 2 - 1), 0), modifier)`. The modifier sets
-        // shimmerTime = 1, shimmered = true, shimmerWet = true, wet = true.
-        // `prefix: 0` draws NOTHING (`Item.Prefix` `:511-514` returns early);
-        // the explicit velocity skips the two scatter draws (`Item.cs:49738-
-        // 49741`) — so a shimmered spawn is RNG-FREE apart from the alchemy
-        // discount above. The old port ran the full random scatter + prefix
-        // roll (a stream deviation).
-        let vx = (n as i32 * (n as i32 % 2 * 2 - 1)) as f32;
-        let mut drop = ItemDrop::new(kind, count, 0, 0.0, 0.0, vx, 0.0, 0.0);
-        // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset[type]`.
-        drop.age_ticks = overflow_protection_offset(kind);
-        // `worldItem.Center = center` (`Item.cs:49736`) — the box centres on
-        // the source drop's centre.
-        drop.pos = center - Vec2::splat(SIZE_PX * 0.5);
-        drop.shimmer_time = 1.0;
-        drop.shimmered = true;
-        drop.shimmer_wet = true;
-        drop.wet = true; // `WorldItem.cs:635` — the modifier sets `wet` too.
-        // In-place 400-slot pool insert (the C# `Main.item` array swap,
-        // `Item.cs:41912`/`:41966`) — no index shift under the cap.
-        crate::world_sim::items::push_world_drop(&mut app.items, drop);
-    }
-    // (`a20-s34-1`: the decrement moved above the push loop — see the comment
-    // before `for (n, (kind, count))`.)
+    true
 }
 
 #[cfg(test)]
@@ -847,7 +867,7 @@ mod tests {
 
     #[test]
     fn coins_merge_by_tier() {
-        // `WorldItem.cs:1696-1712` — the tier table.
+        // `WorldItem.cs:1729-1751` — the tier table.
         assert_eq!(
             resolve_shimmer(&ctx(), 71, 5, 0),
             ShimmerOutcome::CoinMerge { multiplier: 1 }
@@ -861,7 +881,7 @@ mod tests {
             ShimmerOutcome::CoinMerge { multiplier: 10_000 }
         );
         // The platinum arm floors the stack to 1 in the C# before the multiply;
-        // the caller applies that (`WorldItem.cs:1710-1713`).
+        // the caller applies that (`WorldItem.cs:1739-1744`).
         assert_eq!(
             resolve_shimmer(&ctx(), 74, 5, 0),
             ShimmerOutcome::CoinMerge {
@@ -941,7 +961,7 @@ mod tests {
             }
         );
         // Below one result unit the C# `GetShimmered` STILL enters the decraft
-        // arm with `FindDecraftAmount() == 0` (`Item.cs:49473` — no guard);
+        // arm with `FindDecraftAmount() == 0` (`Item.cs:41664` — no guard);
         // the ingredient walk spawns nothing and `stack -= 0` keeps the drop.
         // (`CanShimmer` refuses such a drop earlier, so this only matters for
         // a direct `GetShimmered` call — the resolve mirrors the C# branch.)
@@ -1037,7 +1057,7 @@ mod tests {
     #[test]
     fn the_special_arms_precede_the_decraft_fall_through() {
         // 560 (Slime Crown) has a decraftable recipe AND the Slime Rain arm
-        // (`WorldItem.cs:1736-1746`); the arm runs before the decraft, so an
+        // (`WorldItem.cs:1781-1797`); the arm runs before the decraft, so an
         // already-raining world returns Refused, not `Decraft`.
         let idx = decrafting_recipe_index(false, 560);
         assert!(idx >= 0, "560 must stay decraftable for the order witness");
@@ -1110,7 +1130,7 @@ mod tests {
 
     #[test]
     fn w4_e19_the_transform_resolves_on_the_equivalent_type() {
-        // `WorldItem.cs:1695` resolves both `GetTransformToItem` and the
+        // `WorldItem.cs:1725-1727` resolves both `GetTransformToItem` and the
         // decraft index on the EQUIVALENT type, and `ShimmerTransforms.cs:95-108`
         // reads `ContentSamples.ItemsByType[type]` (the equivalent) for the
         // trophy/lunar arms. The port reads `registry::place_tile/
@@ -1163,7 +1183,7 @@ mod tests {
 
     #[test]
     fn w4_e19_the_decraft_arm_runs_at_zero_amount() {
-        // `WorldItem.cs:1788` — the branch is `decraftingRecipeIndex >= 0`,
+        // `WorldItem.cs:1821` — the branch is `decraftingRecipeIndex >= 0`,
         // NOT `amount > 0`. A 29-stack of Silk Rope (recipe 62, create 30)
         // resolves Decraft{amount: 0}: the walk spawns nothing, the source
         // keeps its 29. (`CanShimmer` refuses it earlier — this pins the
@@ -1339,12 +1359,45 @@ mod tests {
             .iter()
             .position(|r| r.create == (2119, 1) && r.required.iter().any(|q| q.item == 3))
             .expect("Stone Slab recipe");
-        apply_decraft(&mut app, 0, recipe, 1);
+        assert!(apply_decraft(&mut app, 0, recipe, 1));
         let spawned = app
             .items
             .iter()
             .find(|d| d.kind == 3)
             .expect("Stone Block refund spawned");
         assert_eq!(spawned.age_ticks, 150, "`Item.cs:41944` stone offset");
+    }
+
+    /// c21212/c21213: `WorldItem.cs:1853-1865` spawns every ingredient FIRST
+    /// while the source is still live and only then decrements / zeroes it. At
+    /// a full 400-slot pool the replacement pick (`Item.cs:41966-42027`) can
+    /// hand the source's own slot to a spawn: the C# source `WorldItem` is then
+    /// detached from `Main.item` and its tail (`:1867-1884`) no longer touches
+    /// the new drop (its explicit velocity survives and the tail is not run on
+    /// it a second time).
+    #[test]
+    fn decraft_at_full_pool_detaches_the_source_slot() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.items.clear();
+        let recipe = crate::craft::RECIPES
+            .iter()
+            .position(|r| r.create == (2119, 1) && r.required.iter().any(|q| q.item == 3))
+            .expect("Stone Slab recipe");
+        // The source is the oldest drop (age 1000), so the full pool picks it.
+        let mut src = ItemDrop::new(2119, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        src.shimmer_time = 1.0;
+        src.age_ticks = 1000;
+        app.items.push(src);
+        for i in 1..400 {
+            let mut d = ItemDrop::new(2, 1, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+            d.age_ticks = i; // below PICKUP_REPLACEMENT_TIME and below 1000
+            app.items.push(d);
+        }
+        let handled = apply_decraft(&mut app, 0, recipe, 1);
+        assert!(!handled, "the spawn took the source slot — no tail on the new drop");
+        assert_eq!(app.items.len(), 400);
+        assert_eq!(app.items[0].kind, 3, "the ingredient now owns slot 0");
+        assert_eq!(app.items[0].count, 1, "the ingredient's stack is untouched");
+        assert_eq!(app.items[0].age_ticks, 150, "its spawn age, not the source's");
     }
 }

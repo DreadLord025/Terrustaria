@@ -1146,33 +1146,33 @@ fn ground_movement(
 /// (the census above lists the types); kept as a doc fn so the map
 /// travels with the code it describes.
 ///
-/// * fly-out per-type frame/rotation arms (`:60617-61457`): the 111
-///   frame-7 pin, the Pal `flag8` mounted-center snap (`:60637-60651`),
+/// * fly-out per-type frame/rotation arms (`:61611-62461`): the 111
+///   frame-7 pin, the Pal `flag8` mounted-center snap (`:61631-61645`),
 ///   the 112/900/899/897/891/890/884 spin-frame chains, the 881/934
 ///   gore-drop frames, the 875/825/854/858/859/860/816/821 chains, the
 ///   958/960/959/1095/1096/994/998/1003/1004 clamped-rotation pets,
-///   the flag7 wall-crawl frames (`:61100-61136`), the 334/353/127/
+///   the flag7 wall-crawl frames (`:62104-62140`), the 334/353/127/
 ///   269/266/324/268/200/208/236/499/765/314/319/210/313/398 chains;
-/// * fly-out dusts (`:61458-61548`) - every draw there is another
-///   type's (the 266 is excluded at `:61541`);
-/// * the pygmy/Pal attack block (`:61552-61751`): the spear spawn's
+/// * fly-out dusts (`:62462-62554`) - every draw there is another
+///   type's (the 266 is excluded at `:62547`);
+/// * the pygmy/Pal attack block (`:62558-62759`): the spear spawn's
 ///   `Next(-20,21)`, `Next(0,100)`, `Next(-num144,num144+1)` draws
-///   (`:61698-61705`), the 1097 bolt + the 1113 triple-shot ladder;
-/// * the spider contact block (`:61839-61912`): the platform
+///   (`:62704-62712`), the 1097 bolt + the 1113 triple-shot ladder;
+/// * the spider contact block (`:62843-62921`): the platform
 ///   fall-through, the 14-px clamp, the sibling separation loop
-///   (`:61884-61910` - note the C#'s `velocity.Y +=` typo in the X
-///   else-branch at `:61907`, verbatim when ported);
-/// * the ground per-type frame chains (`:62319-65014`): the 956/958/
+///   (`:62892-62918` - note the C#'s `velocity.Y +=` typo in the X
+///   else-branch at `:62915`, verbatim when ported);
+/// * the ground per-type frame chains (`:63327-66035`): the 956/958/
 ///   959/998/1003/1004/1027/1095/1096/994/960 walk/idle machines (the
-///   958 idle `Next(100)` re-roll `:62389`, the 1027 materialize
-///   `NextFloat` + 25-dust ring `:62559-62566`), the 816/860/859/858/
+///   958 idle `Next(100)` re-roll `:63398`, the 1027 materialize
+///   `NextFloat` + 25-dust ring `:63569-63582`), the 816/860/859/858/
 ///   900/899/897/891/890/884/881/934/875/854/825/821 chains (the 860
 ///   gore burst's `Next(3)`/`Next(1,10)`/`Next(4)` draws `:63907-63913`,
-///   the 825 idle `Next(50)`+`Next(2)` `:63500-63502`), the flag6 pygmy
+///   the 825 idle `Next(50)`+`Next(2)` `:64521-64523`), the flag6 pygmy
 ///   frames, the flag8 Pal frames (the 36-41 shot cycle + the 45-52
 ///   petting cycle), the 268/269/313/flag7/314/319/236/499/765/334/
 ///   353/111/112/127/200/208/209/324/210/398 chains;
-/// * the 891 light plot (`:65016-65022`).
+/// * the 891 light plot (`:66037-66043`).
 #[allow(dead_code)]
 fn ground_machine_census() {}
 
@@ -1273,9 +1273,9 @@ mod tests {
     }
 
     /// The 266 row carries the C# `SetDefaults` slice
-    /// (`Projectile.cs:3516-3528`): 24x16, aiStyle 26, penetrate -1,
+    /// (`Projectile.cs:3550-3562`): 24x16, aiStyle 26, penetrate -1,
     /// timeLeft 18000, minion + 1 slot, ID-static immunity 12,
-    /// netImportant; the sheet is 12 frames (`Main.cs:8612`).
+    /// netImportant; the sheet is 12 frames (`Main.cs:8898`).
     #[test]
     fn the_row_carries_the_csharp_set_defaults() {
         let d = proj_data(SLIME_MINION).expect("row");
@@ -1312,7 +1312,7 @@ mod tests {
         }
     }
 
-    /// `:58104-58108` - an inactive owner kills the minion.
+    /// `:59079-59083` - an inactive owner kills the minion.
     #[test]
     fn an_absent_owner_kills_the_minion() {
         let mut w = world();
@@ -1323,7 +1323,7 @@ mod tests {
         assert!(rng.draws.is_empty());
     }
 
-    /// `:58449-58459` - a standing `player.slime` pins timeLeft = 2;
+    /// `:59424-59434` - a standing `player.slime` pins timeLeft = 2;
     /// death clears the flag FIRST, so the death tick does not pin.
     #[test]
     fn the_keep_alive_pins_and_the_death_clears_first() {
@@ -1331,7 +1331,7 @@ mod tests {
         let mut p = owner(&w);
         // At the formation slot (40 px BEHIND the owner - `num2 = 40 *
         // (minionPos + 1) * direction` puts the slot at `center - num2`,
-        // `:58951-58959`), same center height: the band is inside its
+        // `:59926-59934`), same center height: the band is inside its
         // +/-10 dead zone, so the idle machine neither walks nor hops.
         let (cx, cy) = p.center();
         let mut slot = slime(cx - 40.0 - 12.0, cy - 8.0);
@@ -1346,7 +1346,7 @@ mod tests {
         assert_eq!(slot.time_left, 18000, "the cleared flag does not pin");
     }
 
-    /// `:58944-58947` + `:59016-59026` - `ai[0] == -1` pins timeLeft
+    /// `:59919-59922` + `:59992-60002` - `ai[0] == -1` pins timeLeft
     /// and forces the walk right; `-2` pins and stands still. The
     /// fly-out decision is skipped (flag11), the ground arm runs.
     #[test]
@@ -1366,14 +1366,14 @@ mod tests {
                 assert_eq!(slot.vel.x, 0.0, "flag13 stands still");
             }
             // The empty test world has no floor: the stand tick's
-            // +0.4 gravity is unblocked, so no :17948 draw fires here
+            // +0.4 gravity is unblocked, so no :17964 draw fires here
             // (the grounded stand tick's draw is pinned by the
             // blocked-move witness on the floor world).
             assert!(rng.draws.is_empty(), "the airborne ground arm draws no rand");
         }
     }
 
-    /// `:62271-62274` - THE HOP: grounded (vel.y == 0 after the
+    /// `:63279-63282` - THE HOP: grounded (vel.y == 0 after the
     /// collision), walking, no wall ahead -> `velocity.Y -= 6`, then
     /// the arm's `+0.4` gravity -> -5.6 at the integrate. The fixture
     /// stands on the floor 100 px left of the owner (inside the
@@ -1399,7 +1399,7 @@ mod tests {
         assert!(rng.draws.is_empty(), "the hop draws no rand");
     }
 
-    /// `:61947-62002` - a chaseable NPC in line of sight within
+    /// `:62955-63006` - a chaseable NPC in line of sight within
     /// 800 + 40*minionPos px flips `friendly` true and pins the
     /// 60-tick attack cooldown; without one it stays false.
     #[test]
@@ -1414,7 +1414,7 @@ mod tests {
         assert!(ai026_c_tick(&mut slot, 0, &mut w, &[npc], Some(&mut p), &mut rng, 0));
         assert!(slot.friendly, "the attack window is friendly");
         assert_eq!(slot.local_ai[0], 60.0, "the attack cooldown");
-        // No NPC -> the else arm clears friendly (`:61999-62002`).
+        // No NPC -> the else arm clears friendly (`:63007-63010`).
         let mut idle = slime(400.0, 640.0 - 16.0);
         idle.friendly = true;
         assert!(ai026_c_tick(&mut idle, 0, &mut w, &[], Some(&mut p), &mut rng, 0));
@@ -1422,11 +1422,11 @@ mod tests {
         assert!(rng.draws.is_empty(), "the scan draws no rand");
     }
 
-    /// `:60315-60319` - beyond 2000 px the fly-out teleports the
+    /// `:61307-61311` - beyond 2000 px the fly-out teleports the
     /// center onto the owner with NO dust and NO rand (unlike the
     /// flyers' 24-draw teleports). The fixture is airborne (ai[1] == 0
     /// opens the decision) far right of the owner, high enough that
-    /// the out-of-world guard (`:16684`) does not fire first.
+    /// the out-of-world guard (`:16718`) does not fire first.
     #[test]
     fn the_far_teleport_snaps_without_draws() {
         let mut w = world();
@@ -1451,10 +1451,10 @@ mod tests {
         assert!(rng.draws.is_empty(), "the ground teleport has no dust");
     }
 
-    /// `:17948` - a blocked move consumes exactly ONE `Next(3)` (the
+    /// `:17964` - a blocked move consumes exactly ONE `Next(3)` (the
     /// first `&&` operand - even with damage 0). The 266's
     /// `correctSlopeCollision` true closes the default-kill gate
-    /// (`:18398`), so the minion SURVIVES the stop (the
+    /// (`:18414`), so the minion SURVIVES the stop (the
     /// `pirate_movement` precedent). The fixture stands on the floor
     /// right of the owner with a wall column flush against its left
     /// edge, walking left into it.
@@ -1485,7 +1485,7 @@ mod tests {
         assert_eq!(
             rng.draws,
             vec!["range(0,3)".to_string()],
-            "exactly the :17948 Next(3)"
+            "exactly the :17964 Next(3)"
         );
         assert!(slot.active, "the projPet gate keeps the minion alive");
         assert_eq!(slot.vel.x, 0.0, "the wall stopped the walk");
@@ -1569,7 +1569,7 @@ mod tests {
         assert_eq!(
             rng.draws,
             vec!["range(0,3)".to_string()],
-            "the blocked move still draws the :17948 Next(3)"
+            "the blocked move still draws the :17964 Next(3)"
         );
     }
 

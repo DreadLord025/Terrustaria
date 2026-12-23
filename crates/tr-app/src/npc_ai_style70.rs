@@ -68,14 +68,17 @@
 //! lights nothing and draws nothing there.
 //!
 //! The detonation's `HitEffect()` (`:35307`, defaults hitDirection 0,
-//! dmg 10.0) reaches the 371 arm (`NPC.cs:85340-85368`): a tracked
-//! sound (`PlaySound(4, x, y, 3)`, `:85342` — the tracked-sound seam,
-//! skipped) and, only when `life <= 0`, a 60-dust type-212 burst. The
-//! dust system is unported (S1-E-2/S1-E-3, other branches), so the arm
-//! is skipped WHOLESALE — the `npc_lights.rs`/spore precedent: the
-//! `Main.rand` stream stays untouched. [`bubble_hit_effect_plan`]
-//! ports the branch structure only (no RNG parameter, no draws). For
-//! the wiring wave, the arm's per-dust draw order is: `NextDouble()`
+//! dmg 10.0) reaches the 371 arm (`NPC.cs:85340-85368`): the
+//! unconditional sound cue `PlaySound(4, (int)position.X,
+//! (int)position.Y, 3)` (`:85342` — `SoundID.NPCDeath3`; queued by
+//! `Npc::capture_hit_dust` as `NpcSoundCue::NpcDeath(3)` on every
+//! landed strike, and played by the death pass's `death_cue` on the
+//! fuse detonation) and, only when `life <= 0`, a 60-dust type-212
+//! burst. [`bubble_hit_effect_plan`] is the branch/sound plan seam
+//! (no RNG parameter, no draws); the dust half is ported in
+//! `npc_hit_effect_c.rs::detonating_bubble_death`, so the plan itself
+//! leaves the `Main.rand` stream untouched. The arm's per-dust draw
+//! order is: `NextDouble()`
 //! then `Next(24, 41)` (`:85349` — the `vector18` pair is DEAD CODE,
 //! computed and never read, but the draws HAPPEN), the `Dust.NewDust`
 //! internals (`:85350`), `Next(45, 91)` only for dusts 30..59
@@ -377,13 +380,14 @@ pub fn bubble_check_dead(npc: &mut Npc) {
     npc.hp = 0;
 }
 
-/// The `HitEffect` 371 arm's branch structure (`NPC.cs:85340-85368`) —
-/// the documented visual skip (module docs): no sound is played, no
-/// dust is spawned and NO RNG is drawn (the whole arm is skipped, the
-/// spore precedent — the stream stays untouched).
+/// The `HitEffect` 371 arm's branch/sound plan (`NPC.cs:85340-85368`):
+/// the `PlaySound(4, x, y, 3)` cue (`:85342`) is UNCONDITIONAL — see
+/// [`BubbleHitEffect::sound`] — while the plan itself spawns no dust and
+/// draws NO RNG (the dust half lives in
+/// `npc_hit_effect_c.rs::detonating_bubble_death`).
 pub enum BubbleHitEffect {
     /// `life > 0`: the sound cue only (`PlaySound(4, x, y, 3)`,
-    /// `:85342` — the tracked-sound seam), no dust (`:85343` gate).
+    /// `:85342`, see [`BubbleHitEffect::sound`]), no dust (`:85343` gate).
     Hit,
     /// `life <= 0`: the sound cue + the 60-dust type-212 burst
     /// (`:85345-85366`): each dust re-seeded on the 25-px ring × scale,
@@ -405,6 +409,16 @@ pub fn bubble_hit_effect_plan(life: i32) -> BubbleHitEffect {
         BubbleHitEffect::Death { dust_count: 60 }
     } else {
         BubbleHitEffect::Hit
+    }
+}
+
+impl BubbleHitEffect {
+    /// `NPC.cs:85342` — `SoundEngine.PlaySound(4, (int)position.X,
+    /// (int)position.Y, 3)`: the unconditional `(SoundType, Style)` cue
+    /// (`4, 3` = `SoundID.NPCDeath3`) played on BOTH halves, ahead of the
+    /// `life <= 0` dust gate (`:85343`).
+    pub fn sound(&self) -> (i32, i32) {
+        (4, 3)
     }
 }
 
@@ -489,24 +503,33 @@ mod tests {
         let jx = twin.next_range(-100, 101);
         let jy = twin.next_range(-100, 101);
         // ... then the two per-tick wind draws (:35266-35267).
-        let _wx = twin.next_range(-10, 11);
-        let _wy = twin.next_range(-10, 11);
+        let wx = twin.next_range(-10, 11) as f32;
+        let wy = twin.next_range(-10, 11) as f32;
         assert_eq!(rng.next(), twin.next(), "stream lockstep after the init tick");
         assert!((n.ai[3] - scale_roll as f32 / 100.0).abs() < 1e-6);
         assert!((0.80..=1.20).contains(&n.ai[3]));
         let speed = speed_roll as f32 / 15.0;
         assert!((11.0..=17.6).contains(&speed));
-        // The launch vector: Normalize(delta + jitter) * speed.
-        let aim = Vec2::new(2000.0 + 10.0 - 1018.0, 1000.0 + 21.0 - 1018.0)
-            + Vec2::new(jx as f32, jy as f32);
-        let launch = aim.normalize_or_zero() * speed;
-        // (The tick's blends moved the velocity on; pin the scale and
-        // the netUpdate/target instead, the launch maths is pinned by
-        // the homing test below.)
+        // `:35254` — launch = Normalize(playerCenter - ownCenter + jitter)
+        // * speed, then `:35257-35258` the 40:20 homing blend, the
+        // `:35266-35267` wind blends (wind 0) and `:35268-35271` the fall
+        // damp. Bubble centre (1018, 1018); player centre (2010, 1021).
+        let own = Vec2::new(1018.0, 1018.0);
+        let pc = Vec2::new(2010.0, 1021.0);
+        let launch = normalize_xna(pc - own + Vec2::new(jx as f32, jy as f32)) * speed;
+        let aim = normalize_xna(pc - own);
+        let bx = (launch.x * 40.0 + aim.x * 20.0) / 41.0;
+        let by = (launch.y * 40.0 + aim.y * 20.0) / 41.0;
+        let ex = (bx * 50.0 + 0.0 * 2.0 + wx * 0.1) / 51.0;
+        let mut ey = (by * 50.0 + -0.25 + wy * 0.2) / 51.0;
+        if ey > 0.0 {
+            ey -= 0.04;
+        }
+        assert!((n.vx - ex).abs() < 1e-5, "post-init vx {ex} vs {}", n.vx);
+        assert!((n.vy - ey).abs() < 1e-5, "post-init vy {ey} vs {}", n.vy);
         assert!(n.net_update, ":35255");
         assert_eq!(n.target, 0, "TargetClosest picked the live slot");
         assert_eq!(n.target_set_frame, 7, "the ticker stamp");
-        let _ = launch;
     }
 
     /// `NPC.cs:35249` — the short-circuit gate: a preset target (the
@@ -768,16 +791,21 @@ mod tests {
         assert!(n.net_update);
     }
 
-    /// `NPC.cs:85340-85368` — the HitEffect plan: sound always, the
-    /// 60-dust burst only at life <= 0; NO draws (the wholesale skip).
+    /// `NPC.cs:85340-85368` — the HitEffect plan: the `(4, 3)` sound cue
+    /// on BOTH halves (`:85342` unconditionally), the 60-dust burst only
+    /// at life <= 0 (`:85343`); NO draws in the plan.
     #[test]
     fn the_hit_effect_plan_gates_the_dust_on_life() {
-        match bubble_hit_effect_plan(1) {
+        let hit = bubble_hit_effect_plan(1);
+        assert_eq!(hit.sound(), (4, 3), ":85342 life > 0 still plays");
+        match hit {
             BubbleHitEffect::Hit => {}
             _ => panic!("life > 0 is the sound-only arm"),
         }
         for life in [0, -5] {
-            match bubble_hit_effect_plan(life) {
+            let plan = bubble_hit_effect_plan(life);
+            assert_eq!(plan.sound(), (4, 3), ":85342 life {life} <= 0 plays");
+            match plan {
                 BubbleHitEffect::Death { dust_count } => assert_eq!(dust_count, 60),
                 _ => panic!("life {life} <= 0 is the death burst"),
             }

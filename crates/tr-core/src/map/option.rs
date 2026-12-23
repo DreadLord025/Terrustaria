@@ -1213,8 +1213,9 @@ mod tests {
         // are k = 4, 14, 24, 34, 44, 54, 64 and the row samples are
         // l = 564, 574, 584, 594, 604, 614, 624 (l = 594 is one of them; the
         // last is 624). The map stores the PACKED type
-        // (`MapHelper.snowTypes` = `tileLookup[147..200]`), not the raw tile
-        // id 147, so seed the packed snow code.
+        // (`MapHelper.snowTypes` = `tileLookup[147,161,162,163,164,200]`,
+        // MapHelper.cs:1782-1788), not the raw tile id 147, so seed the packed
+        // snow code.
         map[world.index(44, 594)] =
             MapTile::create(color_table().snow_types[0], 255, 0);
         let mut light = 0;

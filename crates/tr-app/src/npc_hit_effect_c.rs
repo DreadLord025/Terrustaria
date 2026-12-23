@@ -3304,7 +3304,7 @@ fn slime_family_death(
     }
 }
 
-/// The 305-314 Scarecrow death (`NPC.cs:84806-84814`, sites 490-494): the
+/// The 305-314 Scarecrow death (`NPC.cs:85910-85929`, sites 490-494): the
 /// 60-dust type-194 burst (SpeedX `2*hitDirection`, SpeedY -2, scale 1.1),
 /// then the 5 gores 441/442/443/444/445 at the +0/+20/+20/+34/+34 Y ladder.
 fn scarecrow_death(
@@ -3318,7 +3318,7 @@ fn scarecrow_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84806-84809` — the 60-dust type-194 burst (scale 1.1).
+    // `:85921-85923` — the 60-dust type-194 burst (scale 1.1).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 194, 2.0 * hit_direction, -2.0, 0,
@@ -3327,14 +3327,14 @@ fn scarecrow_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 441, s); // :84810
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 442, s); // :84811
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 443, s); // :84812
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 444, s); // :84813
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 445, s); // :84814
+    gore.new_gore(rng, world, pos, vel, 441, s); // :85925
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 442, s); // :85926
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 443, s); // :85927
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 444, s); // :85928
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 445, s); // :85929
 }
 
-/// The 327 Pumpking death (`NPC.cs:84828-84835`, sites 495-503): the
+/// The 327 Pumpking death (`NPC.cs:85932-85949`, sites 495-503): the
 /// 60-dust type-189 burst (SpeedX `2*hitDirection`, SpeedY -2, scale 1.1),
 /// then the 9-gore loop `num332 = 476..=484` at position with velocity ×0.
 fn pumpking_death(
@@ -3348,7 +3348,7 @@ fn pumpking_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84828-84831` — the 60-dust type-189 burst (scale 1.1).
+    // `:85943-85945` — the 60-dust type-189 burst (scale 1.1).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 189, 2.0 * hit_direction, -2.0, 0,
@@ -3356,7 +3356,7 @@ fn pumpking_death(
         );
     }
     let s = npc.scale;
-    // `:84832-84835` — the 476..=484 loop, velocity x0.
+    // `:85947-85949` — the 476..=484 loop, velocity x0.
     for num332 in 476..=484 {
         gore.new_gore(rng, world, pos, Vec2::ZERO, num332, s);
     }
@@ -3373,14 +3373,14 @@ fn ice_queen_death(
 ) {
     let pos = Vec2::new(npc.x, npc.y);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, Vec2::ZERO, 513, s); // :84861
-    gore.new_gore(rng, world, pos, Vec2::ZERO, 514, s); // :84862
-    gore.new_gore(rng, world, pos, Vec2::ZERO, 514, s); // :84863
-    gore.new_gore(rng, world, pos, Vec2::ZERO, 515, s); // :84864
-    gore.new_gore(rng, world, pos, Vec2::ZERO, 516, s); // :84865
+    gore.new_gore(rng, world, pos, Vec2::ZERO, 513, s); // :85976
+    gore.new_gore(rng, world, pos, Vec2::ZERO, 514, s); // :85977
+    gore.new_gore(rng, world, pos, Vec2::ZERO, 514, s); // :85978
+    gore.new_gore(rng, world, pos, Vec2::ZERO, 515, s); // :85979
+    gore.new_gore(rng, world, pos, Vec2::ZERO, 516, s); // :85980
 }
 
-/// The 325 MourningWood death (`NPC.cs:84849-84856`, sites 509-515): the
+/// The 325 MourningWood death (`NPC.cs:85953-85970`, sites 509-515): the
 /// 60-dust type-191 burst (SpeedX `2*hitDirection`, SpeedY -2, scale 1.1),
 /// then the 7-gore loop `num335 = 469..=475` at position with velocity ×0.
 fn mourning_wood_death(
@@ -3394,7 +3394,7 @@ fn mourning_wood_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84849-84852` — the 60-dust type-191 burst (scale 1.1).
+    // `:85964-85966` — the 60-dust type-191 burst (scale 1.1).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 191, 2.0 * hit_direction, -2.0, 0,
@@ -3402,13 +3402,13 @@ fn mourning_wood_death(
         );
     }
     let s = npc.scale;
-    // `:84853-84856` — the 469..=475 loop, velocity x0.
+    // `:85968-85970` — the 469..=475 loop, velocity x0.
     for num335 in 469..=475 {
         gore.new_gore(rng, world, pos, Vec2::ZERO, num335, s);
     }
 }
 
-/// The 344 Everscream death (`NPC.cs:84878-84889`, sites 516-524): the
+/// The 344 Everscream death (`NPC.cs:85982-86005`, sites 516-524): the
 /// 60-dust type-196 burst (SpeedX `2*hitDirection`, SpeedY -2), then TWO
 /// gore loops — `num338 = 508..=512` (5 gores) then `num339 = 509..=512`
 /// (4 gores), all at position with velocity ×0.
@@ -3423,7 +3423,7 @@ fn everscream_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84878-84881` — the 60-dust type-196 burst.
+    // `:85993-85995` — the 60-dust type-196 burst.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 60) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 196, 2.0 * hit_direction, -2.0, 0,
@@ -3431,17 +3431,17 @@ fn everscream_death(
         );
     }
     let s = npc.scale;
-    // `:84882-84885` — the 508..=512 loop, velocity x0.
+    // `:85997-86000` — the 508..=512 loop, velocity x0.
     for num338 in 508..=512 {
         gore.new_gore(rng, world, pos, Vec2::ZERO, num338, s);
     }
-    // `:84886-84889` — the 509..=512 loop, velocity x0.
+    // `:86001-86004` — the 509..=512 loop, velocity x0.
     for num339 in 509..=512 {
         gore.new_gore(rng, world, pos, Vec2::ZERO, num339, s);
     }
 }
 
-/// The 302 SlimeMasked death (`NPC.cs:84937-84941`, site 525): the 50-dust
+/// The 302 SlimeMasked death (`NPC.cs:86041-86057`, site 525): the 50-dust
 /// type-192 burst (SpeedX `2*hitDirection`, SpeedY -2, alpha 100, color
 /// `(100,100,100,100)`), then the single gore 440 at position.
 fn slime_masked_death(
@@ -3455,7 +3455,7 @@ fn slime_masked_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84937-84940` — the 50-dust type-192 burst (gray, alpha 100).
+    // `:86052-86055` — the 50-dust type-192 burst (gray, alpha 100).
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 192, 2.0 * hit_direction, -2.0, 100,
@@ -3465,7 +3465,7 @@ fn slime_masked_death(
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 440, npc.scale); // :86056
 }
 
-/// The 245 Golem body death's random-position gores (`NPC.cs:84968-84973`,
+/// The 245 Golem body death's random-position gores (`NPC.cs:86081-86095`,
 /// sites 526-531): 6 gores alternating 368/370, each at
 /// `position + (Next(width), Next(height))` — the two position draws fire
 /// per gore BEFORE its spawn (the C# argument evaluation). The 50-dust
@@ -3483,7 +3483,7 @@ fn golem_body_random_gores(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84962-84965` — the 50-dust type-148 burst.
+    // `:86077-86079` — the 50-dust type-148 burst.
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 148, 2.0 * hit_direction, -2.0, 0,
@@ -3494,21 +3494,21 @@ fn golem_body_random_gores(
     let s = npc.scale;
     let wi = w as i32;
     let hi = h as i32;
-    // `:84968-84973` — the 6 alternating 368/370 random-position gores.
+    // `:86083-86088` — the 6 alternating 368/370 random-position gores.
     for i in 0..6 {
         let px = pos.x + rng.next_max(wi) as f32;
         let py = pos.y + rng.next_max(hi) as f32;
         let ty = if i % 2 == 0 { 368 } else { 370 };
         gore.new_gore(rng, world, Vec2::new(px, py), vel, ty, s);
     }
-    // `:84974-84980` — the fixed tail at position (the 367 precedes the 366).
-    gore.new_gore(rng, world, pos, vel, 360, s); // :84974
-    gore.new_gore(rng, world, pos, vel, 361, s); // :84975
-    gore.new_gore(rng, world, pos, vel, 362, s); // :84976
-    gore.new_gore(rng, world, pos, vel, 363, s); // :84977
-    gore.new_gore(rng, world, pos, vel, 364, s); // :84978
-    gore.new_gore(rng, world, pos, vel, 367, s); // :84979
-    gore.new_gore(rng, world, pos, vel, 366, s); // :84980
+    // `:86089-86095` — the fixed tail at position (the 367 precedes the 366).
+    gore.new_gore(rng, world, pos, vel, 360, s); // :86089
+    gore.new_gore(rng, world, pos, vel, 361, s); // :86090
+    gore.new_gore(rng, world, pos, vel, 362, s); // :86091
+    gore.new_gore(rng, world, pos, vel, 363, s); // :86092
+    gore.new_gore(rng, world, pos, vel, 364, s); // :86093
+    gore.new_gore(rng, world, pos, vel, 367, s); // :86094
+    gore.new_gore(rng, world, pos, vel, 366, s); // :86095
 }
 
 /// The 249 GolemHeadFree death (`NPC.cs:86099-86105`, sites 539-545): the
@@ -3526,7 +3526,7 @@ fn golem_head_free_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84962-84965` — the shared 50-dust type-148 burst.
+    // `:86077-86079` — the shared 50-dust type-148 burst.
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 148, 2.0 * hit_direction, -2.0, 0,
@@ -3537,17 +3537,17 @@ fn golem_head_free_death(
     let s = npc.scale;
     let wi = w as i32;
     let hi = h as i32;
-    // `:84984-84987` — the 4 alternating 368/370 random-position gores.
+    // `:86099-86102` — the 4 alternating 368/370 random-position gores.
     for i in 0..4 {
         let px = pos.x + rng.next_max(wi) as f32;
         let py = pos.y + rng.next_max(hi) as f32;
         let ty = if i % 2 == 0 { 368 } else { 370 };
         gore.new_gore(rng, world, Vec2::new(px, py), vel, ty, s);
     }
-    // `:84988-84990` — the fixed tail at position.
-    gore.new_gore(rng, world, pos, vel, 365, s); // :84988
-    gore.new_gore(rng, world, pos, vel, 363, s); // :84989
-    gore.new_gore(rng, world, pos, vel, 362, s); // :84990
+    // `:86103-86105` — the fixed tail at position.
+    gore.new_gore(rng, world, pos, vel, 365, s); // :86103
+    gore.new_gore(rng, world, pos, vel, 363, s); // :86104
+    gore.new_gore(rng, world, pos, vel, 362, s); // :86105
 }
 
 /// The 247/248 Golem fist death (`NPC.cs:86109-86111`, sites 546-548): the
@@ -3573,12 +3573,12 @@ fn golem_fist_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 369, s); // :84994
-    gore.new_gore(rng, world, pos, vel, 371, s); // :84995
-    gore.new_gore(rng, world, pos, vel, 370, s); // :84996
+    gore.new_gore(rng, world, pos, vel, 369, s); // :86109
+    gore.new_gore(rng, world, pos, vel, 371, s); // :86110
+    gore.new_gore(rng, world, pos, vel, 370, s); // :86111
 }
 
-/// The 243 IceGolem death (`NPC.cs:85056-85060`, site 549): the 200-dust
+/// The 243 IceGolem death (`NPC.cs:86161-86178`, site 549): the 200-dust
 /// type-161 burst (SpeedX `2*hitDirection`, SpeedY -2), then the single
 /// gore 359 at position.
 fn ice_golem_death(
@@ -3592,7 +3592,7 @@ fn ice_golem_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:85056-85059` — the 200-dust type-161 burst.
+    // `:86172-86174` — the 200-dust type-161 burst.
     for _ in 0..200 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 161, 2.0 * hit_direction, -2.0, 0,
@@ -3602,7 +3602,7 @@ fn ice_golem_death(
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 359, npc.scale); // :86176
 }
 
-/// The 225 UmbrellaSlime death (`NPC.cs:85038-85042`, site 550): the
+/// The 225 UmbrellaSlime death (`NPC.cs:86143-86160`, site 550): the
 /// 50-dust type-4 burst (SpeedX `2*hitDirection`, SpeedY -2, alpha 100,
 /// color `(0,80,255,100)`), then the single gore 314 at position.
 /// The burst is KEEP-ONE: the g59 death-dust lane already pays the identical
@@ -3620,7 +3620,7 @@ fn umbrella_slime_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:85038-85041` — the 50-dust type-4 burst (blue, alpha 100); gated off
+    // `:86154-86156` — the 50-dust type-4 burst (blue, alpha 100); gated off
     // when the g59 death-dust lane owns the 225's burst (keep-one).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 50) {
         dust.new_dust(
@@ -3631,8 +3631,8 @@ fn umbrella_slime_death(
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 314, npc.scale); // :86158
 }
 
-/// The shared critter gated-dust burst (`NPC.cs:85118-85130` /
-/// `:85257-85269` et al.): 6 dusts of `dust_type` (SpeedX `2*hitDirection`,
+/// The shared critter gated-dust burst (`NPC.cs:86232-86255` /
+/// `:86256-86279` et al.): 6 dusts of `dust_type` (SpeedX `2*hitDirection`,
 /// SpeedY -2), each `Next(2) == 0` ? (noGravity, scale `hi*this.scale`) :
 /// (scale `lo*this.scale`). The gate draw fires per dust; both branches
 /// write the scale. The LadyBug/Stinkbug use (198, 1.5, 0.8); the snails
@@ -3665,7 +3665,7 @@ fn critter_gated_dust(
     }
 }
 
-/// The 604 LadyBug death (`NPC.cs:85118-85138`, sites 551-552): the shared
+/// The 604 LadyBug death (`NPC.cs:86232-86255`, sites 551-552): the shared
 /// critter gated-dust burst, then TWO independent `Next(2) == 0`-gated gores
 /// 1148/1149 at position (each gate draws before its conditional spawn).
 /// Scale defaults to 1.
@@ -3682,14 +3682,14 @@ fn ladybug_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, pos, vel, 1148, 1.0); // :85133
+        gore.new_gore(rng, world, pos, vel, 1148, 1.0); // :86249
     }
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, pos, vel, 1149, 1.0); // :85137
+        gore.new_gore(rng, world, pos, vel, 1149, 1.0); // :86253
     }
 }
 
-/// The 669 Stinkbug death (`NPC.cs:85142-85162`, sites 553-554): the shared
+/// The 669 Stinkbug death (`NPC.cs:86256-86279`, sites 553-554): the shared
 /// critter gated-dust burst, then TWO independent `Next(2) == 0`-gated gores
 /// 1275/1276 at position. Same shape as the LadyBug, different types.
 fn stinkbug_death(
@@ -3705,10 +3705,10 @@ fn stinkbug_death(
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, pos, vel, 1275, 1.0); // :85157
+        gore.new_gore(rng, world, pos, vel, 1275, 1.0); // :86273
     }
     if rng.next_max(2) == 0 {
-        gore.new_gore(rng, world, pos, vel, 1276, 1.0); // :85161
+        gore.new_gore(rng, world, pos, vel, 1276, 1.0); // :86277
     }
 }
 
@@ -3745,7 +3745,7 @@ fn snail_hit(
 /// `snail_hit` above runs from the death pass only; the g62 strike replay
 /// (`npc_hit_dust::replay_hit_dust`) owns the strike's dust but has no snail
 /// arm, so a living snail's every-strike gores never spawned. The C# draws
-/// nothing for them (`Gore.NewGore` at `:85271`/`:85292`/`:86430` has
+/// nothing for them (`Gore.NewGore` at `:86388`/`:86409`/`:86430` has
 /// constant arguments - only the pool's two kicks), so this seam reads the
 /// snapshot's position/velocity/scale and spawns in C# order.
 ///
@@ -3778,7 +3778,7 @@ pub(crate) fn hit_half_gore_bodies(
     }
 }
 
-/// The 154 IceTortoise death (`NPC.cs:85328-85334`, site 560): the 50-dust
+/// The 154 IceTortoise death (`NPC.cs:86432-86453`, site 560): the 50-dust
 /// type-67 burst (SpeedX/Y = `base.velocity`, alpha 90, scale 1.5, then
 /// noGravity + velocity ×0.2 post-writes), then the single gore 180 at
 /// position.
@@ -3792,7 +3792,7 @@ fn ice_tortoise_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:85328-85333` — the 50-dust type-67 burst (velocity-scaled).
+    // `:86446-86448` — the 50-dust type-67 burst (velocity-scaled).
     for _ in 0..50 {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 67, npc.vx, npc.vy, 90,
@@ -3805,7 +3805,7 @@ fn ice_tortoise_death(
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 180, npc.scale); // :86453
 }
 
-/// The 121 Slimer death (`NPC.cs:85438-85455`, site 561): the 50-dust
+/// The 121 Slimer death (`NPC.cs:86552-86583`, site 561): the 50-dust
 /// type-14 burst (SpeedX `hitDirection`, SpeedY 0, alpha/color from the NPC,
 /// velocity ×2 post-write), then the NPC-81 spawn seam (RETURNED) and the
 /// single gore 94 via `NewGoreDirect` with `alpha = this.alpha` post-write.
@@ -3828,7 +3828,7 @@ fn slimer_death(
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     let alpha = npc.alpha as i32;
-    // `:85438-85442` — the 50-dust type-14 burst (velocity x2).
+    // `:86563-86568` — the 50-dust type-14 burst (velocity x2).
     for _ in 0..50 {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 14, hit_direction, 0.0, alpha,
@@ -3836,7 +3836,7 @@ fn slimer_death(
         );
         dust.slot_mut(idx).velocity *= 2.0;
     }
-    // `:85447-85450` — the NPC-81 spawn seam (the anchor is the C#'s
+    // `:86571-86577` — the NPC-81 spawn seam (the anchor is the C#'s
     // `(int)(pos.X + width/2), (int)(pos.Y + height)`). The division is the
     // INTEGER `width / 2` and BOTH coordinates truncate (W7 lane12 F5).
     let anchor_x = (npc.x + (w as i32 / 2) as f32) as i32 as f32;
@@ -3888,11 +3888,11 @@ fn corrupt_slime_death(
     }
 }
 
-/// `NPC.HitEffect(hitDirection, dmg)` (`NPC.cs:81654+`) — wave C: the third
-/// batch of gore sites, `:82206-85559` (sites 1-561; the `:85560+` overrun
+/// `NPC.HitEffect(hitDirection, dmg)` (`NPC.cs:82647+`) — wave C: the third
+/// batch of gore sites, `:83196-86604` (sites 1-561; the `:86605+` overrun
 /// was deleted per f5 research/111 §8 — f5's `npc_hit_effect_d.rs` owns it).
 /// `npc.hp` is `this.life` AT THE CALL
-/// (the strike writes it before calling, `:81488`); the death (`life <= 0`)
+/// (the strike writes it before calling, `:82474`/`:82480`); the death (`life <= 0`)
 /// halves carry gore here, plus the 437 tablet's `dmg == 9999.0` burst (a
 /// dmg-gated arm, not life-gated). `hit_direction` is the C# `hitDirection`
 /// (a velocity offset for the dust, no extra draw); `dmg` rides the tablet
@@ -3913,12 +3913,13 @@ pub fn hit_effect_c(
     world: &World,
 ) -> HitEffectOutcomeC {
     let mut outcome = HitEffectOutcomeC::default();
-    // F191 c1189/c1190 — the port's `cs_id()` bestiary fallback folds
-    // Sharkron2 (373) onto DukeFishron (370) and the Golem parts onto the
-    // body 245; the C# `HitEffect` arms key on the true vanilla `NPC.type`
-    // (`NPC.cs:85317-85338` 372/373; `:86059-86113` 245-249). Restore the
-    // folded kinds' vanilla types for this dispatch (the `npc_lights_b::
-    // cs_type` shape).
+    // F191 c1189/c1190 — the port's `cs_id()` returns the true vanilla
+    // `NPC.type` for these kinds (Sharkron2 = 373 via WIRE_IDS; DukeFishron
+    // = 370; the Golem parts GolemHead/GolemFistLeft/GolemFistRight/
+    // GolemHeadFree = 246/247/248/249 — `npc/data.rs`). The C# `HitEffect`
+    // arms key on that same true vanilla `NPC.type` (`NPC.cs:85317-85338`
+    // 372/373; `:86059-86113` 245-249). The remap below is therefore a
+    // no-op guard that keeps the dispatch explicit.
     let npc_type = match npc.kind {
         NpcKind::Sharkron2 => 373,
         NpcKind::GolemHead => 246,
@@ -4206,8 +4207,9 @@ pub fn hit_effect_c(
     // F191 c1189 — OWNED by `world_sim/npcs.rs::style74_death_feed`
     // (a04-s121-4, the same C# arm: the 75 dust then the 4 gores). The
     // 388/418 precedent above: dispatching here too would double every
-    // gore. The `Sharkron2 => 373` normalization above keeps its folded
-    // cs_id 370 from falling into the 370 Duke Fishron arm below; the
+    // gore. The `Sharkron2 => 373` normalization above keeps the Sharkron2
+    // cs_id 373 (its own value; DukeFishron is 370) out of the 370 Duke
+    // Fishron arm below; the
     // `sharkron_death` helper stays for its direct-gore witness.
     // `:85340-85367` — the 371 Detonating Bubble arm: DEATH half only (the
     // 60-dust type-212 ring; the every-hit `PlaySound(4, …3)` is the
@@ -4412,6 +4414,18 @@ mod tests {
     /// precedent). Betsy's box is 232x156 (`NPC.cs` SetDefaults case 551).
     fn boss(x: f32, y: f32, w: f32, h: f32) -> Npc {
         let mut n = Npc::new(NpcKind::Zombie, x, y, 100, 0.0);
+        n.size_override = Some((w, h));
+        n.hp = 0;
+        n.scale = 1.0;
+        n.sprite_dir = -1;
+        n
+    }
+
+    /// c12438/c12439 — the gore-lane witness with its REAL kind (so
+    /// `death_dust_count` sees the true `cs_id` and the keep-one gate fires
+    /// for lane-owned kinds) and the C# box through `size_override`.
+    fn real_boss(kind: NpcKind, x: f32, y: f32, w: f32, h: f32) -> Npc {
+        let mut n = Npc::new(kind, x, y, 100, 0.0);
         n.size_override = Some((w, h));
         n.hp = 0;
         n.scale = 1.0;
@@ -4791,6 +4805,8 @@ mod tests {
         // set scale 1.7 on the live slots.
         let dust_active = dust.slots().iter().filter(|d| d.active).count();
         assert!(dust_active >= 100, "the burst spawned: {dust_active}");
+        let live = dust.slots().iter().find(|d| d.active).unwrap();
+        assert_eq!(live.scale, 1.7);
     }
 
     /// `NPC.cs:83552-83555` — the Blood Squid death: base 1179, the
@@ -4958,13 +4974,13 @@ mod tests {
         let w = air();
         for (ty, gore_ty) in [(510, 819), (511, 820), (512, 821)] {
             let mut n = boss(100.0, 100.0, 34.0, 34.0);
-            n.alpha = 0;
+            n.alpha = 120;
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(79);
             dune_splicer_death(&n, ty, &mut dust, &ctx(), &mut gore, &mut rng, &w, -1.0);
             assert_eq!(gore.slot(0).gore_type, gore_ty, "segment {ty}");
-            assert_eq!(gore.slot(0).alpha, 0);
+            assert_eq!(gore.slot(0).alpha, 120, "segment {ty} alpha copy");
         }
     }
 
@@ -5065,6 +5081,10 @@ mod tests {
             let d6 = dust.slots().iter().find(|d| d.active && d.dust_type == 6).unwrap();
             assert_eq!(d6.alpha, 100);
             assert_eq!(d6.color, Color::TRANSPARENT);
+            // The Scale=2f arg (`NPC.cs:83926`): NewDust rolls 1 + Next(-20,21)*0.01
+            // and the type-6 tweak multiplies by 0.7, so 2x lands in [1.12, 1.68];
+            // a dropped multiplier tops out at 0.84.
+            assert!(d6.scale > 0.84 && d6.scale <= 1.68 + 1e-3, "the 2x scale arg: {}", d6.scale);
         }
     }
 
@@ -5075,7 +5095,7 @@ mod tests {
     fn w4_f10_the_solar_flare_death_scales_the_velocity() {
         let w = air();
         let mut n = boss(100.0, 100.0, 40.0, 40.0);
-        n.vx = 4.0;
+        n.vx = 50.0;
         n.vy = 2.0;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
@@ -5087,10 +5107,11 @@ mod tests {
         for i in 0..4 {
             assert_eq!(gore.slot(i).position, Vec2::new(120.0, 120.0));
         }
-        // The velocity is x0.8 / x0.9 plus the NewGore kicks (the Y kick
-        // lifts, so check the X term: 4*0.8=3.2 +/- the 0.1-step kick).
-        assert!((gore.slot(0).velocity.x - 3.2).abs() <= 2.0);
-        assert!((gore.slot(2).velocity.x - 3.6).abs() <= 2.0);
+        // The velocity is x0.8 / x0.9 plus the NewGore X kick in [-2, 2]
+        // (`Gore.cs:1402`); vx = 50 puts the 40 / 45 / 50 scalings outside the
+        // kick window, so a dropped multiplier cannot pass.
+        assert!((gore.slot(0).velocity.x - 40.0).abs() <= 2.01);
+        assert!((gore.slot(2).velocity.x - 45.0).abs() <= 2.01);
     }
 
     /// `NPC.cs:84000-84007` — the Solar Sroller death: all 8 gores
@@ -5122,7 +5143,7 @@ mod tests {
     fn w4_f10_the_solar_corite_death_spawns_the_five_gores() {
         let w = air();
         let mut n = boss(100.0, 100.0, 36.0, 36.0);
-        n.vx = 3.0;
+        n.vx = 50.0;
         n.vy = -2.0;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
@@ -5134,9 +5155,11 @@ mod tests {
         for i in 0..5 {
             assert_eq!(gore.slot(i).position, Vec2::new(118.0, 118.0));
         }
-        // The velocity x0.8 / x0.9 plus the kicks.
-        assert!((gore.slot(0).velocity.x - 2.4).abs() <= 2.0);
-        assert!((gore.slot(3).velocity.x - 2.7).abs() <= 2.0);
+        // The velocity x0.8 / x0.9 plus the NewGore X kick in [-2, 2]
+        // (`Gore.cs:1402`); vx = 50 puts the 40 / 45 / 50 scalings outside the
+        // kick window, so a dropped multiplier cannot pass.
+        assert!((gore.slot(0).velocity.x - 40.0).abs() <= 2.01);
+        assert!((gore.slot(3).velocity.x - 45.0).abs() <= 2.01);
     }
 
     /// `NPC.cs:84133-84135` — the Nebula Floater death: the 3 gores
@@ -5372,6 +5395,40 @@ mod tests {
             for i in 0..3 {
                 assert_eq!(gore.slot(i).position, Vec2::new(120.0, 120.0));
             }
+        }
+    }
+
+    /// c12427 — the real lane-owned kinds (`cs_id()` 424 / 423, whose death
+    /// dust the dust lanes already pay, `npc_death_dust::dust_lane_owns`):
+    /// `vortex_death_dust` early-returns, so the gore lane emits the gores
+    /// with ZERO dust. The `NpcKind::Zombie` placeholder twins above stay
+    /// for the dust-census draw order.
+    #[test]
+    fn c12427_the_vortex_death_is_gore_only_for_real_lane_owned_kinds() {
+        let w = air();
+        for (kind, ty, gores) in [
+            (NpcKind::Predictor, 424, vec![793, 794, 794, 795, 795]),
+            (NpcKind::NebulaBeast, 423, vec![790, 791, 792]),
+        ] {
+            assert_eq!(kind.cs_id(), ty as u16);
+            let mut n = Npc::new(kind, 100.0, 100.0, 1, 0.0);
+            n.hp = 0;
+            n.scale = 1.0;
+            let mut gore = GorePool::new();
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(151);
+            if ty == 424 {
+                vortex_soldier_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+            } else {
+                vortex_hornet_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+            }
+            assert_eq!(
+                dust.slots().iter().filter(|d| d.active).count(),
+                0,
+                "the dust lane owns the {ty} burst"
+            );
+            let types: Vec<i32> = gore.slots()[..gores.len()].iter().map(|g| g.gore_type).collect();
+            assert_eq!(types, gores, "kind {ty}");
         }
     }
 
@@ -5616,7 +5673,7 @@ mod tests {
     /// `NPC.cs:84797-84816` — the Dutchman tail: the 120x2 type-6 dust
     /// burst (alpha 100, scales 2.5/1.5, velocity x5/x4, noGravity) then the
     /// projectile seam returned. The twin replay pins the 240 dust censuses
-    /// (type 6 hits the tweak draw, Dust.cs:216).
+    /// (type 6 hits the tweak draw, Dust.cs:221-226).
     #[test]
     fn w4_f10_the_dutchman_tail_runs_the_dust_burst_and_returns_the_seam() {
         let w = air();
@@ -6074,8 +6131,8 @@ mod tests {
     fn w4_f10_the_sharkron_death_spawns_the_four_gores() {
         let w = air();
         let mut n = boss(100.0, 100.0, 50.0, 50.0);
-        n.vx = 4.0;
-        n.vy = 2.0;
+        n.vx = 100.0;
+        n.vy = 100.0;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(313);
@@ -6086,10 +6143,27 @@ mod tests {
         for i in 0..4 {
             assert_eq!(gore.slot(i).position, Vec2::new(125.0, 125.0));
         }
-        // The velocity scales: 4*0.8=3.2, 4*0.9=3.6, 4*1=4 (+/- kicks).
-        assert!((gore.slot(0).velocity.x - 3.2).abs() <= 2.0);
-        assert!((gore.slot(2).velocity.x - 3.6).abs() <= 2.0);
-        assert!((gore.slot(3).velocity.x - 4.0).abs() <= 2.0);
+        // c12432 — the velocity scales: 583/577 x0.8, 578 x0.9, 579 x1.
+        // Gore.NewGore kicks X by Next(-20,21)*0.1 (±2.0) and Y by
+        // -Next(10,31)*0.1 (1.0..3.0), so the base 100 makes ±2.0
+        // discriminating (a dropped multiplier cannot pass).
+        let check = |slot: usize, f: f32| {
+            let v = gore.slot(slot).velocity;
+            assert!(
+                v.x >= 100.0 * f - 2.0 && v.x <= 100.0 * f + 2.0,
+                "slot {slot} vx {} not 100 x {f}",
+                v.x
+            );
+            assert!(
+                v.y >= 100.0 * f - 3.0 && v.y <= 100.0 * f - 1.0,
+                "slot {slot} vy {} not 100 x {f}",
+                v.y
+            );
+        };
+        check(0, 0.8);
+        check(1, 0.8);
+        check(2, 0.9);
+        check(3, 1.0);
     }
 
     /// `NPC.cs:85384-85389` — the Duke Fishron death: the 6 gores at the
@@ -6237,10 +6311,11 @@ mod tests {
     #[test]
     fn w4_f10_the_martian_drone_death_uses_the_rotation_velocity() {
         let w = air();
-        // Normal: velocity = base.velocity.
+        // Normal: velocity = base.velocity (+ the NewGore kicks: X ±2.0,
+        // Y -1.0..-3.0).
         let mut n = boss(100.0, 100.0, 40.0, 40.0);
-        n.vx = 2.0;
-        n.vy = 1.0;
+        n.vx = 20.0;
+        n.vy = 10.0;
         n.ai[0] = 0.0;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
@@ -6250,6 +6325,8 @@ mod tests {
         assert_eq!(gore.slot(1).gore_type, 606);
         // Center-(10,10) = (110,110).
         assert_eq!(gore.slot(0).position, Vec2::new(110.0, 110.0));
+        assert!(gore.slot(0).velocity.x >= 18.0 && gore.slot(0).velocity.x <= 22.0);
+        assert!(gore.slot(0).velocity.y >= 7.0 && gore.slot(0).velocity.y <= 9.0);
         // ai[0]==3: velocity = rotation vector *5 (rotation 0 -> (5,0)).
         let mut n2 = boss(100.0, 100.0, 40.0, 40.0);
         n2.ai[0] = 3.0;
@@ -6259,8 +6336,9 @@ mod tests {
         let mut dust2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(367);
         martian_drone_death(&n2, &mut dust2, &ctx(), &mut gore2, &mut rng2, &w, 1.0);
-        // The X term is 5 +/- the kick; the Y term is the kick only.
-        assert!((gore2.slot(0).velocity.x - 5.0).abs() <= 2.0);
+        // The X term is 5 +/- 2.0; the Y term is -1..-3 (the kick only).
+        assert!(gore2.slot(0).velocity.x >= 3.0 && gore2.slot(0).velocity.x <= 7.0);
+        assert!(gore2.slot(0).velocity.y >= -3.0 && gore2.slot(0).velocity.y <= -1.0);
         // spriteDirection==1 flips X.
         let mut n3 = boss(100.0, 100.0, 40.0, 40.0);
         n3.ai[0] = 3.0;
@@ -6270,7 +6348,8 @@ mod tests {
         let mut dust3 = DustPool::new();
         let mut rng3 = UnifiedRandom::new(367);
         martian_drone_death(&n3, &mut dust3, &ctx(), &mut gore3, &mut rng3, &w, 1.0);
-        assert!((gore3.slot(0).velocity.x + 5.0).abs() <= 2.0);
+        assert!(gore3.slot(0).velocity.x <= -3.0 && gore3.slot(0).velocity.x >= -7.0);
+        assert!(gore3.slot(0).velocity.y >= -3.0 && gore3.slot(0).velocity.y <= -1.0);
     }
 
     /// `NPC.cs:85641-85642` — the MartianProbe death: the 2 gores 898/899
@@ -6278,7 +6357,11 @@ mod tests {
     #[test]
     fn w4_f10_the_martian_probe_death_spawns_the_two_gores() {
         let w = air();
-        let mut n = boss(100.0, 100.0, 30.0, 30.0);
+        // c12439 — the real 399 kind: the dust lane owns the 10x226 burst.
+        let mut n = real_boss(NpcKind::MartianProbe, 100.0, 100.0, 30.0, 30.0);
+        assert_eq!(n.kind.cs_id(), 399);
+        n.vx = 20.0;
+        n.vy = 10.0;
         n.ai[0] = 0.0;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
@@ -6288,6 +6371,32 @@ mod tests {
         assert_eq!(gore.slot(1).gore_type, 899);
         // Center-(10,10) = (105,105).
         assert_eq!(gore.slot(0).position, Vec2::new(105.0, 105.0));
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
+        // Normal: velocity = base.velocity (+ kicks X ±2.0, Y -1..-3).
+        assert!(gore.slot(0).velocity.x >= 18.0 && gore.slot(0).velocity.x <= 22.0);
+        assert!(gore.slot(0).velocity.y >= 7.0 && gore.slot(0).velocity.y <= 9.0);
+        // ai[0]==3: velocity = rotation vector *5 (rotation 0 -> (5,0)).
+        let mut n2 = boss(100.0, 100.0, 30.0, 30.0);
+        n2.ai[0] = 3.0;
+        n2.rotation = 0.0;
+        n2.sprite_dir = -1;
+        let mut gore2 = GorePool::new();
+        let mut dust2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(373);
+        martian_probe_death(&n2, &mut dust2, &ctx(), &mut gore2, &mut rng2, &w, 1.0);
+        assert!(gore2.slot(0).velocity.x >= 3.0 && gore2.slot(0).velocity.x <= 7.0);
+        assert!(gore2.slot(0).velocity.y >= -3.0 && gore2.slot(0).velocity.y <= -1.0);
+        // spriteDirection==1 flips X.
+        let mut n3 = boss(100.0, 100.0, 30.0, 30.0);
+        n3.ai[0] = 3.0;
+        n3.rotation = 0.0;
+        n3.sprite_dir = 1;
+        let mut gore3 = GorePool::new();
+        let mut dust3 = DustPool::new();
+        let mut rng3 = UnifiedRandom::new(373);
+        martian_probe_death(&n3, &mut dust3, &ctx(), &mut gore3, &mut rng3, &w, 1.0);
+        assert!(gore3.slot(0).velocity.x <= -3.0 && gore3.slot(0).velocity.x >= -7.0);
+        assert!(gore3.slot(0).velocity.y >= -3.0 && gore3.slot(0).velocity.y <= -1.0);
     }
 
     /// `NPC.cs:85660-85662` — the Scutlix death: the 3 gores 607/608 at
@@ -6295,11 +6404,13 @@ mod tests {
     #[test]
     fn w4_f10_the_scutlix_death_offsets_by_half_width() {
         let w = air();
-        let n = boss(100.0, 100.0, 50.0, 40.0);
+        // c12439 — the real 391 kind: the dust lane owns the 30x227 burst.
+        let n = real_boss(NpcKind::Scutlix, 100.0, 100.0, 50.0, 40.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(379);
         scutlix_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let types: Vec<i32> = gore.slots()[..3].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![607, 608, 609]);
         // width/2 = 25 -> (125,100).
@@ -6314,12 +6425,14 @@ mod tests {
     #[test]
     fn w4_f10_the_martian_saucer_family_death_per_type() {
         let w = air();
-        // The 395 core: 6 gores.
-        let n = boss(100.0, 100.0, 100.0, 60.0);
+        // The 395 core: 6 gores. c12439 — the real 395 kind (the dust lane
+        // owns the 392-395 30x228 burst).
+        let n = real_boss(NpcKind::MartianSaucerCore, 100.0, 100.0, 100.0, 60.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(383);
         martian_saucer_death(&n, 395, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let types: Vec<i32> = gore.slots()[..6].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![610, 611, 612, 613, 614, 615]);
         // Center = (150,130); the 610 anchor is (130,120).
@@ -6475,11 +6588,13 @@ mod tests {
     #[test]
     fn w4_f10_the_scarecrow_death_spawns_the_five_gores() {
         let w = air();
-        let n = boss(100.0, 100.0, 44.0, 60.0);
+        // c12439 — the real 305 kind: the dust lane owns the 305-314 burst.
+        let n = real_boss(NpcKind::Scarecrow1, 100.0, 100.0, 44.0, 60.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(409);
         scarecrow_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![441, 442, 443, 444, 445]);
         assert_eq!(gore.slot(0).position, Vec2::new(100.0, 100.0));
@@ -6493,11 +6608,13 @@ mod tests {
     #[test]
     fn w4_f10_the_pumpking_death_spawns_the_nine_gore_loop() {
         let w = air();
-        let n = boss(100.0, 100.0, 60.0, 60.0);
+        // c12439 — the real 327 kind: the dust lane owns the 60x189 burst.
+        let n = real_boss(NpcKind::Pumpking, 100.0, 100.0, 60.0, 60.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(419);
         pumpking_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let types: Vec<i32> = gore.slots()[..9].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![476, 477, 478, 479, 480, 481, 482, 483, 484]);
         for i in 0..9 {
@@ -6527,11 +6644,13 @@ mod tests {
     #[test]
     fn w4_f10_the_mourning_wood_death_spawns_the_seven_gore_loop() {
         let w = air();
-        let n = boss(100.0, 100.0, 60.0, 80.0);
+        // c12439 — the real 325 kind: the dust lane owns the 60x191 burst.
+        let n = real_boss(NpcKind::MourningWood, 100.0, 100.0, 60.0, 80.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(431);
         mourning_wood_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let types: Vec<i32> = gore.slots()[..7].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![469, 470, 471, 472, 473, 474, 475]);
         for i in 0..7 {
@@ -6545,11 +6664,13 @@ mod tests {
     #[test]
     fn w4_f10_the_everscream_death_spawns_both_loops() {
         let w = air();
-        let n = boss(100.0, 100.0, 60.0, 80.0);
+        // c12439 — the real 344 kind: the dust lane owns the 60x196 burst.
+        let n = real_boss(NpcKind::Everscream, 100.0, 100.0, 60.0, 80.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(433);
         everscream_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let types: Vec<i32> = gore.slots()[..9].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![508, 509, 510, 511, 512, 509, 510, 511, 512]);
         for i in 0..9 {
@@ -6672,13 +6793,26 @@ mod tests {
     #[test]
     fn w4_f10_the_umbrella_slime_death_spawns_the_single_gore() {
         let w = air();
-        let n = boss(100.0, 100.0, 40.0, 30.0);
+        // c12438/c12439 — the real 225 kind: the dust lane owns the 50x4
+        // blue burst (`dust_lane_owns(225)`), so the gore lane emits only
+        // the gore 314.
+        let n = real_boss(NpcKind::UmbrellaSlime, 100.0, 100.0, 40.0, 30.0);
+        assert_eq!(n.kind.cs_id(), 225);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(463);
         umbrella_slime_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
         assert_eq!(gore.slot(0).gore_type, 314);
-        let d = dust.slots().iter().find(|d| d.active).unwrap();
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
+        // The analogous non-lane kind (Zombie, cs_id 3) still exercises the
+        // gated dust branch: blue alpha-100 type-4.
+        let n2 = boss(100.0, 100.0, 40.0, 30.0);
+        let mut gore2 = GorePool::new();
+        let mut dust2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(463);
+        umbrella_slime_death(&n2, &mut dust2, &ctx(), &mut gore2, &mut rng2, &w, 1.0);
+        assert_eq!(gore2.slot(0).gore_type, 314);
+        let d = dust2.slots().iter().find(|d| d.active).unwrap();
         assert_eq!(d.color, Color::new(0, 80, 255, 100));
     }
 
@@ -6799,7 +6933,7 @@ mod tests {
         assert_eq!(out.slimer_spawn, Some((120.0, 130.0)));
     }
 
-    /// `NPC.cs:86584-86601` — the 81 CorruptSlime death: the shared 50-dust
+    /// `NPC.cs:86552-86568` / `:86584-86601` — the 81 CorruptSlime death: the shared 50-dust
     /// type-14 velocity-x2 burst, then the scale-gated baby-slime seam. No
     /// gore at all (the 81's arm is an `else if (scale >= 1f)`).
     #[test]
@@ -6889,8 +7023,9 @@ mod tests {
     /// F191 c1189 — `NPC.cs:85317-85338` (372/373) vs `:85369-85390`
     /// (370): the Sharkron pair's death arm is owned by
     /// `world_sim/npcs.rs::style74_death_feed` (the 388/418 precedent);
-    /// `hit_effect_c` must not re-spawn the four gores, and Sharkron2's
-    /// folded cs_id 370 must not fall into the Duke Fishron six-gore arm.
+    /// `hit_effect_c` must not re-spawn the four gores. Sharkron2's cs_id is
+    /// 373 (WIRE_IDS; DukeFishron is 370), so the pair must not fall into
+    /// the Duke Fishron six-gore arm.
     #[test]
     fn f191_the_sharkron_pair_is_owned_by_the_style74_feed() {
         let w = air();
@@ -6917,8 +7052,10 @@ mod tests {
     }
 
     /// F191 c1190 — `NPC.cs:86059-86113`: the 245-249 Golem arm keys on
-    /// the true vanilla type (the port's `cs_id()` folds every part onto
-    /// 245). 246 spawns no dust/gore (the 249 spawn is the roster seam);
+    /// the true vanilla type; `cs_id()` returns each part's own id
+    /// (GolemHead 246, GolemFistLeft 247, GolemFistRight 248,
+    /// GolemHeadFree 249; only the bestiary credit folds onto the body 245).
+    /// 246 spawns no dust/gore (the 249 spawn is the roster seam);
     /// 249/247/248 keep their own arms; only 245 is the 13-gore body.
     #[test]
     fn f191_the_golem_parts_use_their_true_vanilla_types() {

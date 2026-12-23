@@ -206,16 +206,16 @@ pub struct Settings {
     /// value, 0..=100 — the bar stores `(int)(value * 100f)` (`Main.cs:51642`)
     /// and the backdrop scrolls by `caveParallax = 1 - bgScroll / 500`
     /// (`Main.cs:50383`, `:51643`). Vanilla persists it under "BackgroundParallax"
-    /// (`:4134`, read back at `:4407`). A fresh config still starts at 60, not 0:
+    /// (`:4406`, read back at `:4664`). A fresh config still starts at 60, not 0:
     /// `caveParallax = 0.88f` (`Main.cs:1212`), the
     /// `Get("Parallax", ref caveParallax)` finds no key so 0.88 survives, then
     /// `bgScroll = (int)((1f - 0.88f) * 500f)` = 60 and the trailing
-    /// `Get("BackgroundParallax", ref bgScroll)` keeps it (`Main.cs:4405-4408`)
+    /// `Get("BackgroundParallax", ref bgScroll)` keeps it (`Main.cs:4662-4665`)
     /// — the screen shows "Parallax: 60" with the 0.88 backdrop factor.
     ///
     /// The pre-1.3 `"Parallax"` (float `caveParallax`) arm is a fallback:
     /// `LoadSettings` always derives `bgScroll` from it first and then lets
-    /// `"BackgroundParallax"` overwrite (`Main.cs:4405-4408`). [`Settings::parse`]
+    /// `"BackgroundParallax"` overwrite (`Main.cs:4662-4665`). [`Settings::parse`]
     /// reproduces that order-independently by applying it only when the
     /// `"BackgroundParallax"` key did not parse.
     pub parallax_scroll: i32,
@@ -2859,7 +2859,7 @@ mod tests {
         // seeds to 60: `caveParallax = 0.88f` (`Main.cs:1212`) survives the
         // keyless `Get("Parallax", ...)`, then `(int)((1f - 0.88f) * 500f)` = 60
         // and the keyless `Get("BackgroundParallax", ...)` keeps it
-        // (`Main.cs:4405-4408`).
+        // (`Main.cs:4662-4665`).
         assert_eq!(s.parallax_scroll, 60);
         // `Main.FrameSkipMode = FrameSkipMode.Subtle` (`Main.cs:2271`), the
         // enum's 2 (`FrameSkipMode.cs:3-8`) — the port's 0 (Off) was wrong.

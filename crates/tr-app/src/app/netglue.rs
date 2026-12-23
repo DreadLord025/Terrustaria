@@ -13069,12 +13069,9 @@ impl App {
             info.flags3.set(4, p.used_gummy_worm);
             info.flags3.set(5, p.used_ambrosia);
             info.flags3.set(6, p.ate_artisan_bread);
-            // `NetMessage.cs:168-182` — `Player.difficulty` 1/2/3 → bits
+            // `NetMessage.cs:168-181` — `Player.difficulty` 1/2/3 → bits
             // 0/1/3; `extraAccessory` → bit 2.
-            info.flags1.set(0, p.difficulty == 1);
-            info.flags1.set(1, p.difficulty == 2);
-            info.flags1.set(3, p.difficulty == 3);
-            info.flags1.set(2, p.extra_accessory);
+            info.flags1 = net::player_info_difficulty_flags(p.difficulty, p.extra_accessory);
             // `NetMessage.cs:183-189` — the biome-torch / super-cart flags.
             // Bit 1 `happyFunTorchTime` reads the Torch God machine
             // (`Player.cs:3050` -> `torch_god.happy_fun_torch_time`).

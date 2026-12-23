@@ -59,8 +59,8 @@
 //!   down, style offset, frame offsets, visual style overrides — emitted by
 //!   `tools/GenTileObjectData/gen.py`), but the preview draw itself
 //!   (`tile_pass::PlacementPreviewGate`) is still an unwired stub (`S1-F-9`).
-//! - **Runtime hook bodies** (`Chest.FindEmptyChest` TileObjectData.cs:3464,
-//!   `Chest.AfterPlacement_Hook` :3465, the `TE*` tile-entity hooks): the
+//! - **Runtime hook bodies** (`Chest.FindEmptyChest` TileObjectData.cs:3465,
+//!   `Chest.AfterPlacement_Hook` :3466, the `TE*` tile-entity hooks): the
 //!   generated defs carry the C# method NAME in [`PlacementHook::callback`]
 //!   with `hook: None` — a documented callback seam. The bodies read runtime
 //!   state (chests, tile entities) outside this unit; the hook *branches* in
@@ -2784,7 +2784,8 @@ mod tests {
         assert!(cp(&w, 10, 19, &SOLID_SIDE, 0, 1, None).is_some());
         // The dedicated SolidSide branch (:651-658) only accepts blockType 3|5
         // (slopes 2/4): a sloped solid tile exercises that branch instead.
-        w.tiles[w.index(9, 19)].set_slope(2);
+        let idx_slope_9_19 = w.index(9, 19);
+        w.tiles[idx_slope_9_19].set_slope(2);
         assert_eq!(block_type(w.tile(9, 19).unwrap()), 3);
         assert!(cp(&w, 10, 19, &SOLID_SIDE, 0, 1, None).is_some());
         let idx_9_19 = w.index(9, 19);
@@ -4116,7 +4117,7 @@ mod tests {
             );
         }
         // The production randomCache stays None (the onlyCheck writeback is
-        // not ported — TileObject.cs:831-842), so every placement draws fresh.
+        // not ported — TileObject.cs:831-843), so every placement draws fresh.
         assert_eq!(a.tile_object_random_cache, None);
         // A non-random def (bench 18) spends no draw.
         let before = rng_a.clone();

@@ -36,7 +36,7 @@
 //!   (`Dust.cs:1820-1838`) plus the shared standalone tails (the `!= 304`
 //!   velocity drag `:2146-2149`, the rotation `:2154-2157`, the fadeIn ramp
 //!   `:2158-2205`); the draw is `Main.DrawDust`'s generic path
-//!   (`Main.cs:40005-40085`) with the 8×8 frame at `(4,4)` origin.
+//!   (`Main.cs:40035-40085`) with the 8×8 frame at `(4,4)` origin.
 
 use glam::Vec2;
 use tr_core::particles::{Color, DUST_SENTINEL, DustPool};
@@ -53,7 +53,7 @@ use tr_core::lighting::LightMap;
 /// `crate::rain`), the `maxDustToDraw` loop bound (`:39885`; 6000 scaled by
 /// gfx quality to 1000 at `:17341-17348`, passed by the callers as the live
 /// `gfx_quality.max_dust_to_draw` — c21310/c21311), the light
-/// sampled at `(pos + 4) / 16` (`:40005`), the `GetAlpha` default formula
+/// sampled at `(pos + 4) / 16` (`:40035`), the `GetAlpha` default formula
 /// (76 has no per-type arm — the light itself at alpha 0), the 8×8 frame at
 /// `(4,4)` origin with `GetVisualRotation`/`GetVisualScale` (`:40012`), and
 /// the full-dark byte test AFTER the draw (`:40082-40085`).
@@ -67,6 +67,7 @@ pub(crate) fn draw_capped(
     camera: Vec2,
     zoom: f32,
     screen: Vec2,
+    screen_pos: Vec2,
     max_dust_to_draw: i32,
 ) {
     let to_screen = |p: Vec2| {
@@ -78,18 +79,19 @@ pub(crate) fn draw_capped(
     // `Main.cs:39881`: the cull rect off `Main.screenPosition` — the UNSCALED
     // view top-left (`Camera.cs:8-10`, `Main.cs:64280`: `Center - UnscaledSize *
     // 0.5f`), so the box is the same world rect at every zoom (a20-s19-2).
-    let cull = cull_rect(camera, screen);
+    // `screen_pos` is that integer `Main.screenPosition` itself, NOT the
+    // zoom-adjusted `camera` (`draw_cam`): `trunc(draw_cam - screen/2)` carries
+    // the translation's rounding residual and lands 1 px low at some snapped
+    // zooms (c21314/c21315).
+    // `:39896` + `:40087-40090`: the outside-the-rect else-kill (a pre-pass;
+    // the kill is slot-local, so it is equivalent to the C# in-loop check).
+    cull_pool(pool, screen_pos, screen, max_dust_to_draw);
     for i in 0..loop_limit(max_dust_to_draw) {
-        if !pool.slot(i).active || pool.slot(i).dust_type != 76 {
-            continue;
-        }
         let d = *pool.slot(i);
-        // `:39896` + `:40087-40090`: outside the rect → deactivate, no draw.
-        if !crate::rain::dust_in_cull_rect(d.position, cull) {
-            pool.slot_mut(i).active = false;
+        if !d.active || d.dust_type != 76 {
             continue;
         }
-        // `:40005`: the light at `(int)(pos + 4.0) / 16` per axis.
+        // `:40035`: the light at `(int)(pos + 4.0) / 16` per axis.
         // `Lighting.GetColor` quantises each channel to a byte:
         // `(int)(color * (GlobalBrightness * 255))`, clamped to 255
         // (`Lighting.cs:224-240`); the tint is that colour after
@@ -125,7 +127,7 @@ pub(crate) fn draw_capped(
             ],
             rot,
         );
-        // `:39015-39018`: the black test runs AFTER the draw, so a
+        // `:40082-40085`: the black test runs AFTER the draw, so a
         // full-dark flake paints one frame and then dies. XNA's Black is
         // `(0, 0, 0, 255)` (packed 0xFF000000), i.e. every quantised
         // channel zero and alpha full.
@@ -141,14 +143,40 @@ fn loop_limit(max_dust_to_draw: i32) -> usize {
     (max_dust_to_draw.max(0) as usize).min(DUST_SENTINEL)
 }
 
+/// `Main.cs:39881` + `:39896` + `:40087-40090`: the DrawDust cull pass over
+/// the pool's active type-76 slots — every flake whose `(int)pos, (int)pos`
+/// 4×4 box misses the wide `screenPosition` rect is deactivated. `screen_pos`
+/// is the integer `Main.screenPosition = (camera_center - screen/2).trunc()`
+/// (`Main.cs:64357-64358`), so the box is the same world rect at every zoom
+/// (a20-s19-2) and never drifts with `draw_cam`'s zoom residual
+/// (c21314/c21315). Split out of the draw loop so the kill is testable
+/// without a GPU renderer (c21318).
+pub(crate) fn cull_pool(
+    pool: &mut DustPool,
+    screen_pos: Vec2,
+    screen: Vec2,
+    max_dust_to_draw: i32,
+) {
+    let cull = cull_rect(screen_pos, screen);
+    for i in 0..loop_limit(max_dust_to_draw) {
+        let d = *pool.slot(i);
+        if !d.active || d.dust_type != 76 {
+            continue;
+        }
+        if !crate::rain::dust_in_cull_rect(d.position, cull) {
+            pool.slot_mut(i).active = false;
+        }
+    }
+}
+
 /// The `Main.cs:39881` cull rect for this pass: the ±1000/±1050 box off the
-/// UNSCALED view top-left. `Camera.cs:8-10` / `Main.cs:64280`
-/// (`PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`) put that
-/// top-left at `camera - screen * 0.5` at every zoom, so the box is the same
-/// world rect whether the view is at zoom 1 or 2 — the earlier
+/// UNSCALED view top-left `screen_pos` (`Main.screenPosition`, the integer
+/// `camera_center - screen/2`; `Camera.cs:8-10` / `Main.cs:64280`
+/// `PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`). The box
+/// is the same world rect whether the view is at zoom 1 or 2 — the earlier
 /// `camera - screen * 0.5 / zoom` argument drifted with zoom (a20-s19-2).
-fn cull_rect(camera: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
-    crate::rain::splash_cull_rect(camera - screen * 0.5, screen)
+fn cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
+    crate::rain::splash_cull_rect(screen_pos, screen)
 }
 
 #[cfg(test)]
@@ -158,28 +186,72 @@ mod tests {
     const SCREEN: Vec2 = Vec2::new(1600.0, 900.0);
     const CAMERA: Vec2 = Vec2::new(100.0 * 16.0, 95.0 * 16.0);
 
-    /// a20-s19-2: the draw pass's cull rect starts at the UNSCALED view
-    /// top-left — `Camera.cs:8-10`/`Main.cs:64280`
-    /// (`PlayerFocusedScreenPosition = … - Camera.UnscaledSize * 0.5f`) — so
-    /// it is the same box at every zoom and lands on the point the spawn path
-    /// already uses (`screen_position = camera - screen * 0.5`). The old
-    /// `camera - screen * 0.5 / zoom` argument drifted with zoom and culled
-    /// live flakes away from the view edge.
+    /// c21318/c21314/c21315: drive the production cull pass (`cull_pool`,
+    /// the `draw_capped` cull) with a dust pool at 1280x720 / zoom 33/32 —
+    /// `SpriteViewMatrix` translation rounds 19.394 to 19, so the old
+    /// `trunc(draw_cam - screen/2)` derivation lands 1 px low on x. The
+    /// ±1000/±1050 rect (`Main.cs:39881`) is off the integer
+    /// `Main.screenPosition` (x 4360..6640, y 1590..4410), not the drifted
+    /// draw camera.
     #[test]
-    fn the_draw_cull_uses_the_unscaled_view_top_left() {
-        let cull = cull_rect(CAMERA, SCREEN);
-        assert_eq!(
-            cull,
-            crate::rain::splash_cull_rect(CAMERA - SCREEN * 0.5, SCREEN),
-            "the draw cull must start where the spawn cull does"
+    fn the_draw_cull_pass_uses_the_integer_screen_position() {
+        let screen = Vec2::new(1280.0, 720.0);
+        let half = screen * 0.5;
+        let camera_center = Vec2::new(5000.0, 3000.0);
+        let screen_pos = (camera_center - half).trunc();
+        assert_eq!(screen_pos, Vec2::new(4360.0, 2640.0));
+        let zoom = 33.0 / 32.0;
+        let translation = Vec2::new(
+            (half.x - half.x / zoom).round_ties_even(),
+            (half.y - half.y / zoom).round_ties_even(),
         );
-        // The old `camera - screen * 0.5 / zoom` argument at zoom 2 starts at
-        // `camera - screen/4` = 1200, while the true unscaled top-left is 800:
-        // the whole box sits 400 px RIGHT of the C# one, so its left edge is
-        // 400 px short. A dust 1500 px LEFT of the camera (x 100) is inside
-        // the unscaled rect and outside that one.
-        let zoom_two = crate::rain::splash_cull_rect(CAMERA - SCREEN * 0.5 / 2.0, SCREEN);
-        let probe = Vec2::new(CAMERA.x - 1500.0, CAMERA.y);
+        let draw_cam = screen_pos + translation + half / zoom;
+        let drifted = (draw_cam - half).trunc();
+        assert_eq!(
+            drifted.x,
+            screen_pos.x - 1.0,
+            "the zoom residual drops 1 px on x"
+        );
+        // `(int)pos` 4x4 box, strict `<` (`:39896`) on each edge of the box,
+        // plus a centre probe and a non-76 outside slot (not this pass's kill).
+        let probes = [
+            (Vec2::new(3357.0, 3000.0), true),
+            (Vec2::new(3356.0, 3000.0), false),
+            (Vec2::new(4360.0, 3000.0), true),
+            (Vec2::new(6639.0, 3000.0), true),
+            (Vec2::new(6640.0, 3000.0), false),
+            (Vec2::new(4360.0, 1586.0), false),
+            (Vec2::new(4360.0, 4410.0), false),
+        ];
+        let mut pool = DustPool::new();
+        for (i, (p, _)) in probes.iter().enumerate() {
+            let d = pool.slot_mut(i);
+            d.active = true;
+            d.dust_type = 76;
+            d.position = *p;
+        }
+        let other = pool.slot_mut(probes.len());
+        other.active = true;
+        other.dust_type = 1;
+        other.position = Vec2::new(0.0, 0.0);
+        cull_pool(&mut pool, screen_pos, screen, 1000);
+        for (i, (p, stays)) in probes.iter().enumerate() {
+            assert_eq!(pool.slot(i).active, *stays, "probe {i} at {p:?}");
+        }
+        assert!(
+            pool.slot(probes.len()).active,
+            "another pass owns non-76 dust"
+        );
+        // The old derivation's rect starts at x 3359 and would wrongly keep
+        // the x=3356 probe (`3359 < 3356 + 4`).
+        let old = crate::rain::splash_cull_rect(drifted, screen);
+        assert!(crate::rain::dust_in_cull_rect(Vec2::new(3356.0, 3000.0), old));
+        // The old `camera - screen * 0.5 / zoom` argument at zoom 2 started
+        // 400 px right of the unscaled top-left: a flake 1500 px left of the
+        // camera is inside the true rect and outside that one.
+        let cull = cull_rect(camera_center - half, screen);
+        let zoom_two = crate::rain::splash_cull_rect(camera_center - screen * 0.5 / 2.0, screen);
+        let probe = Vec2::new(camera_center.x - 1500.0, camera_center.y);
         assert!(crate::rain::dust_in_cull_rect(probe, cull));
         assert!(!crate::rain::dust_in_cull_rect(probe, zoom_two));
     }

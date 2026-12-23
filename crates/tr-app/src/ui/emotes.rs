@@ -432,17 +432,16 @@ pub fn draw(
                 continue;
             };
             let (world0, flip0) = bubble_anchor(ex, ey, ew, ef);
-            // `GetPosition(...).Floor()` (`:203`).
-            let world0 = [world0[0].floor(), world0[1].floor()];
-            let anchor = [
-                (world0[0] - camera.x) * zoom + screen.x * 0.5,
-                (world0[1] - camera.y) * zoom + screen.y * 0.5,
-            ];
+            // `GetPosition` already subtracts `Main.screenPosition`
+            // (`EmoteBubble.cs:188-205`, the entity arm `:192-194`), then
+            // `Draw` floors the SCREEN-space position before the ZoomMatrix:
+            // `position = position.Floor()` (`EmoteBubble.cs:165-166`).
+            let mut anchor = bubble_screen_anchor(world0, camera, zoom, screen);
             // The pop gate: the first/last 6 ticks draw the closed shell
-            // (`:204-205`, `EmoteBubble::popping`/`shell_column`). The shell
+            // (`:167`, `EmoteBubble::popping`/`shell_column`). The shell
             // draws FIRST with the original flip at the unshifted anchor
-            // (`:213`), and the pop frames early-return (`:214-217`) before
-            // the 87/89 adjustment.
+            // (`:176`), and the pop frames skip the second draw (`:177-185`)
+            // before the 87/89 adjustment.
             let popping = b.popping();
             draw_frame(b.shell_column(), 0, anchor, flip0);
             if popping {
@@ -456,21 +455,18 @@ pub fn draw(
             if b.emote < 0 {
                 continue;
             }
-            // The 87/89 un-flip (`:220-224`, `crate::emotes::bubble_unflips`):
+            // The 87/89 un-flip (`:179-183`, `crate::emotes::bubble_unflips`):
             // the confused/sleep emotes keep their orientation and shift
-            // 4 px right instead — applied AFTER the shell, to the emote
-            // sprite only (`:225`).
-            let (mut world, mut flip) = (world0, flip0);
+            // 4 px right instead — applied AFTER the shell and AFTER the
+            // Floor, on the pre-zoom position (`position.X += 4f`,
+            // `EmoteBubble.cs:182`), so 4*zoom in the port's post-zoom anchor.
+            let mut flip = flip0;
             if crate::emotes::bubble_unflips(b.emote, flip) {
                 flip = false;
-                world[0] += 4.0;
+                anchor[0] += 4.0 * zoom;
             }
-            let anchor = [
-                (world[0] - camera.x) * zoom + screen.x * 0.5,
-                (world[1] - camera.y) * zoom + screen.y * 0.5,
-            ];
             // The emote sprite: column `emote*2%8 + frame`, row `1 + emote/4`
-            // (`:225`, `EmoteBubble::emote_frame`).
+            // (`:184`, `EmoteBubble::emote_frame`).
             let (col, row) = b.emote_frame();
             draw_frame(col, row, anchor, flip);
         }
@@ -520,17 +516,15 @@ pub fn draw(
     // `SetView(listInnerHeight, innerListHeight)` (`UIList.cs:130-136`),
     // drawn at the live `_viewPosition`. `UIEmotesMenu.cs:70-76` builds
     // `new UIScrollbar()` — the default **Blue** theme (`Images/UI/Scrollbar`,
-    // `UIScrollbar.cs:56-66`), not the cyan `Scrollbar2`. The handle is
+    // `UIScrollbar.cs:103-124`), not the cyan `Scrollbar2`. The handle is
     // `White * ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`
-    // (`UIScrollbar.cs:114-123`): hover is derived from the pointer here; the
-    // drag latch (`emote_scroll_drag`) and the sound-12 enter edge need the
-    // App-side state in `loop.rs` (outside this file).
+    // (`UIScrollbar.cs:114-123`): both flags ride `EmoteSystem`, updated by
+    // the App's hover tick (`UIScrollbar.DrawSelf`'s `_isHoveringOverHandle`
+    // update + sound-12 enter edge, `:116-121`, and `emote_scroll_drag`).
     if attached {
         let sb = scrollbar_rect(&panel);
         let view = list[3];
         let max_view = list_content_height(groups);
-        let (hovering, _) =
-            panel::scrollbar_hover_tick(sb, view, max_view, emotes.scroll, mouse, false);
         panel::draw_scrollbar_themed(
             r,
             lookups,
@@ -540,7 +534,7 @@ pub fn draw(
             emotes.scroll,
             false,
             lookups.ui_scrollbar_blue,
-            panel::scrollbar_handle_tint(false, hovering)[0],
+            panel::scrollbar_handle_tint(emotes.scroll_dragging, emotes.scroll_handle_hover)[0],
         );
     }
     // The Back panel (`UIEmotesMenu.cs:78-87`): `UITextPanel<LocalizedText>(
@@ -553,7 +547,15 @@ pub fn draw(
     // `text::large_text_width` gives the bestiary's Back (`bestiary.rs:1431`);
     // `draw_text_panel` applies the 0.7 `text_scale` exactly once.
     let back = back_rect(&panel);
-    let style = super::cards::fat_button_style();
+    // `FadedMouseOut` (`UIEmotesMenu.cs:318-322`) stores
+    // `new Color(63, 82, 151) * 0.8f` on the panel, so after the first
+    // hover-out the Back panel keeps that restore (`fat_button_style_after_hover_out`)
+    // for the rest of the state's life; the ctor's `*0.7` draws only before it.
+    let style = if emotes.back_faded {
+        super::cards::fat_button_style_after_hover_out()
+    } else {
+        super::cards::fat_button_style()
+    };
     let label = crate::lang::text(BACK_KEY);
     let text_w = text::large_text_width(r, lookups, &label);
     super::uistate::draw_text_panel(
@@ -578,6 +580,31 @@ pub fn draw(
     }
 }
 
+/// `EmoteBubble.Draw`'s screen anchor: `GetPosition` returns
+/// `world - Main.screenPosition` (`EmoteBubble.cs:194`), `Draw` floors that
+/// screen-space position (`:165-166`) and the SpriteBatch's ZoomMatrix scales
+/// it around the screen centre — `floor(w - camera) * zoom + screen/2`.
+fn bubble_screen_anchor(world: [f32; 2], camera: Vec2, zoom: f32, screen: Vec2) -> [f32; 2] {
+    [
+        (world[0] - camera.x).floor() * zoom + screen.x * 0.5,
+        (world[1] - camera.y).floor() * zoom + screen.y * 0.5,
+    ]
+}
+
+/// `EmoteButton.DrawSelf`'s border destination (`EmoteButton.cs:60`, `:69`):
+/// the border texture draws at `vector - Vector2.One * 2f` with
+/// `origin = frame.Size() / 2f` (the 34x28 EMOTE frame → (17,14), not the
+/// 36x30 border's own half-size), so the top-left is
+/// `centre - 2 - frame/2 = centre - (19,16)` and the size is the border's.
+fn border_dst(centre: [f32; 2], frame: [f32; 2], size: [f32; 2]) -> [f32; 4] {
+    [
+        centre[0] - 2.0 - frame[0] * 0.5,
+        centre[1] - 2.0 - frame[1] * 0.5,
+        size[0],
+        size[1],
+    ]
+}
+
 /// One `EmotesGroupListItem`: the header separator + localized title, then
 /// the `EmoteButton` lattice (`EmotesGroupListItem.cs:37-84`).
 fn draw_group(
@@ -600,7 +627,7 @@ fn draw_group(
         header[2],
         color::tint(group_separator_color()),
     );
-    // The title (`:52-57`): `UIText(groupTitle)` — scale 1, small
+    // The title (`:53-58`): `UIText(groupTitle)` — scale 1, small
     // (`UIText.cs:82`), `VAlign 1`, `HAlign 0.5`, `Top -6`; `MinWidth =
     // textSize.X`, `MinHeight = textSize.Y = 16` (`UIText.cs:186-189`).
     // `DrawSelf` (`:126-159`): `position.Y -= 2*scale`, `TextOriginX 0.5`
@@ -672,12 +699,11 @@ fn draw_group(
                 r,
                 lookups,
                 &border,
-                [
-                    cx - 2.0 - sw * 0.5,
-                    cy - 2.0 - sh * 0.5,
-                    border.width as f32,
-                    border.height as f32,
-                ],
+                border_dst(
+                    [cx, cy],
+                    [sw, sh],
+                    [border.width as f32, border.height as f32],
+                ),
                 tint,
             );
         }
@@ -706,12 +732,12 @@ mod tests {
         // The header container (`:37-42`): Width (-20, 1), HAlign 0.5.
         let group = [100.0, 50.0, 590.0, 102.0];
         assert_eq!(group_header_rect(&group), [110.0, 50.0, 570.0, 30.0]);
-        // The buttons (`:58-81`): Top 30 + row*36 + 6, Left 36*col + 16 —
-        // `num6` is hard-overwritten to -16 (`:74`), the centring walk dead.
+        // The buttons (`:60-87`): Top 30 + row*36 + 6, Left 36*col + 16 —
+        // `num6` is hard-overwritten to -16 (`:77`), the centring walk dead.
         assert_eq!(group_button_top_left(0), [36.0, 16.0]);
         assert_eq!(group_button_top_left(13), [36.0, 13.0 * 36.0 + 16.0]);
         assert_eq!(group_button_top_left(14), [72.0, 16.0]);
-        // `CompareTo` (`:87-94`) sorts by group index.
+        // `CompareTo` (`:90-97`) sorts by group index.
         assert_eq!(compare_group_order(1, 2), std::cmp::Ordering::Less);
         assert_eq!(compare_group_order(2, 2), std::cmp::Ordering::Equal);
     }
@@ -727,7 +753,7 @@ mod tests {
 
     #[test]
     fn g54_the_in_game_container_is_the_c_sharp_split() {
-        // `UIEmotesMenu.cs:39-41`'s in-game arm: Top 120, Height -120, and
+        // `UIEmotesMenu.cs:38-42`'s in-game arm: Top 120, Height -120, and
         // `InitializePage`'s 590-wide box (`:49`) — centred at 1600: x = 505.
         let p = panel_rect(Vec2::new(1600.0, 900.0), true);
         assert_eq!(p, [505.0, 120.0, 590.0, 780.0]);
@@ -755,7 +781,7 @@ mod tests {
         assert_eq!(group_row_count(14), 1);
         assert_eq!(group_height(14), 66.0);
         assert_eq!(group_row_count(15), 2);
-        // The button offsets (`:58-81`): i=0 → (36, 16); i=14 wraps to
+        // The button offsets (`:60-87`): i=0 → (36, 16); i=14 wraps to
         // row 1 → (72, 16); i=17 → (72, 124). The dead num6 walk pins -16.
         assert_eq!(group_button_top_left(0), [36.0, 16.0]);
         assert_eq!(group_button_top_left(14), [72.0, 16.0]);
@@ -765,14 +791,14 @@ mod tests {
         assert_eq!(group_header_rect(&gr), [110.0, 200.0, 521.0, 30.0]);
         // The separator tint is the creation screens' Lerp*0.9 pair.
         assert_eq!(group_separator_color(), uistate::CREATION_SEPARATOR_COLOR);
-        // CompareTo sorts by group index (`:87-94`).
+        // CompareTo sorts by group index (`:90-97`).
         assert_eq!(compare_group_order(0, 1), std::cmp::Ordering::Less);
         assert_eq!(compare_group_order(2, 2), std::cmp::Ordering::Equal);
     }
 
     #[test]
     fn g54_the_list_stacks_with_padding_14_and_a_trailing_pad() {
-        // `UIList.RecalculateChildren` (`UIList.cs:119-127`): the fresh page
+        // `UIList.RecalculateChildren` (`UIList.cs:118-130`): the fresh page
         // is General 138 / RPS 66 / Items 102 / Biomes 102 / Town 138 /
         // Critters 66 — tops 0, 152, 232, 348, 464, 616; the running total
         // keeps the LAST item's 14 px pad: 696.
@@ -784,7 +810,7 @@ mod tests {
         assert_eq!(tops, vec![0.0, 152.0, 232.0, 348.0, 464.0, 616.0]);
         assert_eq!(list_content_height(&groups), 696.0);
         // A single group carries NO padding (`num2 = count == 1 ? 0`,
-        // `UIList.cs:122`).
+        // `UIList.cs:124`).
         let one = vec![groups[1].clone()];
         assert_eq!(list_content_height(&one), 66.0);
     }
@@ -873,7 +899,7 @@ mod tests {
 
     #[test]
     fn g54_the_scroll_clamps_in_pixels_and_resets_on_open() {
-        // `UIList.ScrollWheel` (`:107-114`): ViewPosition -= delta; the
+        // `UIList.ScrollWheel` (`:109-116`): ViewPosition -= delta; the
         // setter clamps to [0, maxView - view] (`UIScrollbar.cs:45`).
         let screen = Vec2::new(1280.0, 720.0);
         let panel = panel_rect(screen, true);
@@ -959,12 +985,40 @@ mod tests {
     fn the_border_origin_is_the_emote_frame_half_size() {
         // `EmoteButton.DrawSelf` (`:60`, `:69`): origin = frame.Size()/2
         // (34x28 → (17,14)), drawn at `vector - One*2` → centre − (19,16).
-        let (frame_w, frame_h) = (34.0f32, 28.0f32);
-        let origin = [frame_w * 0.5, frame_h * 0.5];
-        assert_eq!(origin, [17.0, 14.0]);
-        let centre = [100.0f32, 200.0f32];
-        let top_left = [centre[0] - 2.0 - origin[0], centre[1] - 2.0 - origin[1]];
-        assert_eq!(top_left, [81.0, 184.0], "centre − (19,16)");
+        // Exercises the production `border_dst` `draw_group` calls.
+        assert_eq!(
+            border_dst([100.0, 200.0], [34.0, 28.0], [36.0, 30.0]),
+            [81.0, 184.0, 36.0, 30.0],
+            "centre − (19,16), border 36x30"
+        );
+        // The origin is the FRAME's half-size, not the border's: a 36x30
+        // origin would put the top-left at (80,183).
+        assert_ne!(
+            border_dst([100.0, 200.0], [34.0, 28.0], [36.0, 30.0])[0],
+            100.0 - 2.0 - 18.0
+        );
+    }
+
+    #[test]
+    fn c22445_the_bubble_anchor_floors_after_the_camera_subtraction() {
+        // `GetPosition` subtracts `Main.screenPosition` (`EmoteBubble.cs:194`),
+        // `Draw` floors the SCREEN position (`:165-166`) BEFORE the ZoomMatrix:
+        // floor(world - camera), not floor(world) - camera.
+        let a = bubble_screen_anchor(
+            [1000.7, 2000.7],
+            Vec2::new(0.5, 0.5),
+            1.0,
+            Vec2::new(1280.0, 720.0),
+        );
+        assert_eq!(a, [1000.0 + 640.0, 2000.0 + 360.0]);
+        // The floor happens before the zoom: floor(w - c) * zoom + screen/2.
+        let b = bubble_screen_anchor(
+            [100.9, 50.2],
+            Vec2::new(0.4, 0.7),
+            1.5,
+            Vec2::new(800.0, 600.0),
+        );
+        assert_eq!(b, [100.0 * 1.5 + 400.0, 49.0 * 1.5 + 300.0]);
     }
 
     #[test]

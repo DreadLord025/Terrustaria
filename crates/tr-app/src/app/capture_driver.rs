@@ -83,6 +83,12 @@ impl App {
         let screen_position_x = self.camera.x - sw * 0.5;
         let screen_position_y = self.camera.y - sh * 0.5;
         let map_fullscreen = self.map.as_ref().is_some_and(|m| m.open);
+        // `Main.mapFullscreenPos/Scale` (`WorldMap::pos/scale`, tiles and
+        // px per tile) — the `GetMapCoords` inputs (`CaptureInterface.cs:1351-1377`).
+        let (map_pos, map_scale) = self
+            .map
+            .as_ref()
+            .map_or(([0.0, 0.0], 1.0), |m| (m.pos, m.scale));
         // `PlayerInput.SetZoom_UI` (`PlayerInput.cs:2537-2540` ->
         // `SetZoom_Scaled(1f / Main.UIScale)`, `:2579-2586`): the toolbar and
         // settings-panel hit tests run on `(int)(raw / Main.UIScale)`
@@ -116,6 +122,11 @@ impl App {
             mouse_y: ui_mouse.y,
             mouse_zoom_x: zoom_mouse.x,
             mouse_zoom_y: zoom_mouse.y,
+            // `PlayerInput.SetZoom_Unscaled` (`PlayerInput.cs:2553-2561`): the
+            // raw backbuffer pointer the fullscreen-map arms read (`:117`,
+            // `:398`, `:466`).
+            mouse_raw_x: self.mouse_pos.x,
+            mouse_raw_y: self.mouse_pos.y,
             // `Main.mouseLeft` is the raw left trigger (`PlayerInput.cs:906`),
             // not the controlUseItem-folded `mine_down`
             // (`world_sim/player.rs:1345`).
@@ -154,6 +165,8 @@ impl App {
             screen_height: sh as i32,
             screen_position_x,
             screen_position_y,
+            map_pos,
+            map_scale,
         };
         let context = if map_fullscreen {
             SelectionContext::Map
@@ -648,8 +661,14 @@ impl App {
             self.equip.armor.get(1).map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
             self.equip.armor.get(2).map_or(0, |s| if s.count > 0 { s.kind } else { 0 }),
         ];
+        // The WoF tongue chains cover every tongued player slot
+        // (`Main.cs:39417-39423`), so the capture's `DrawWoF` reads the
+        // remote-player snapshots too.
+        let remote_peers: Vec<crate::net::PlayerNet> =
+            self.remote_players.values().cloned().collect();
         let entities = crate::app::capture_entities::CaptureEntities {
             player: self.player.as_ref(),
+            remote: &remote_peers,
             held,
             armor,
             npcs: &self.npcs,
@@ -899,6 +918,7 @@ mod tests {
             screen_height: 720,
             screen_position_x: 0.0,
             screen_position_y: 0.0,
+            ..CaptureWorldInfo::default()
         };
         app.run_capture_toolbar(ToolbarAction::CaptureArea, &info);
         assert!(app.capture.interface.camera_lock);
@@ -926,6 +946,7 @@ mod tests {
             // The UNSCALED `Main.screenPosition` (`capture_driver.rs:78-79`).
             screen_position_x: 1600.0 - 1280.0 * 0.5,
             screen_position_y: 900.0 - 720.0 * 0.5,
+            ..CaptureWorldInfo::default()
         };
         app.run_capture_toolbar(ToolbarAction::QuickScreenshot, &info);
         let parked = app.capture.interface.camera_settings.as_ref().unwrap();
@@ -964,6 +985,7 @@ mod tests {
             screen_height: 1440,
             screen_position_x: 1280.0,
             screen_position_y: 720.0,
+            ..CaptureWorldInfo::default()
         };
         app.run_capture_toolbar(ToolbarAction::QuickScreenshot, &info);
         let parked = app.capture.interface.camera_settings.as_ref().unwrap();
@@ -1060,6 +1082,7 @@ mod tests {
             screen_height: 720,
             screen_position_x: 0.0,
             screen_position_y: 0.0,
+            ..CaptureWorldInfo::default()
         };
         app.run_capture_toolbar(ToolbarAction::ToggleMapFullscreen, &info);
         let m = app.map.as_ref().unwrap();
@@ -1093,6 +1116,7 @@ mod tests {
             screen_height: 720,
             screen_position_x: 0.0,
             screen_position_y: 0.0,
+            ..CaptureWorldInfo::default()
         };
         // Empty hand, no lens: DrawWires is false (WiresUI.cs:35-43).
         assert!(!app.wires_visible());
@@ -1152,6 +1176,7 @@ mod tests {
             screen_height: 720,
             screen_position_x: 0.0,
             screen_position_y: 0.0,
+            ..CaptureWorldInfo::default()
         };
         app.liquid_alpha[13] = 0.75;
         app.run_capture_toolbar(ToolbarAction::QuickScreenshot, &info);

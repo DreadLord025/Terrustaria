@@ -375,7 +375,7 @@ fn dd2_kobold_death(
 }
 
 /// The 551 DD2 crystal's `DD2Event.CheckProgress` gate
-/// (`NPC.cs:82174-82177`): the strike crossed a whole-life percent —
+/// (`NPC.cs:83198-83203`): the strike crossed a whole-life percent —
 /// `(int)Math.Floor((float)life/(float)lifeMax*100f)` !=
 /// `(int)Math.Floor(((float)life+(float)dmg)/(float)lifeMax*100f)` — AND
 /// `life > 0`; netMode != 1 (the single-player port runs it). Both sides are
@@ -437,7 +437,7 @@ fn dd2_crystal_death(
 }
 
 /// The wave-B dispatch tail — appended to wave A's `hit_effect` in source
-/// order (`NPC.cs:81942` onward). `npc.hp` is `this.life` at the call.
+/// order (`NPC.cs:82958` onward). `npc.hp` is `this.life` at the call.
 /// Scope: the 657/658-660/667 arms + the DD2 goblin/javeliner/kobold/
 /// crystal families (the 636 tail rides wave A's dispatch).
 pub(crate) fn hit_effect_b(
@@ -466,32 +466,33 @@ pub(crate) fn hit_effect_b(
     if npc_type == 667 && npc.hp <= 0 {
         skeleton_667_death(npc, hit_direction, gore, dust, dust_ctx, rng, world);
     }
-    // `:82079-82109` — the 552-554 DD2 goblin death (sites 52-56). The
+    // `:83103-83133` — the 552-554 DD2 goblin death (sites 52-56). The
     // 676 block (`:83080-83101`) is dust-only and is NOT emitted here: its
     // live 8 is npc_hit_dust's `s.life > 0` arm and its death 40-burst is
     // `npc_death_dust`'s 676 arm (`lane_covers` carries 676, so the outer
-    // `dust_lane_owns` keep-one gate routes it away from this wave).
+    // `dust_lane_owns` keep-one gate routes it away from this wave). The
+    // 20-dust preamble is likewise lane-owned (`death_dust_count` → 0).
     if matches!(npc_type, 552 | 553 | 554) && npc.hp <= 0 {
         dd2_goblin_death(npc, npc_type, hit_direction, gore, dust, dust_ctx, rng, world);
     }
-    // `:82110-82142` — the 561-563 DD2 javeliner death (sites 57-63).
+    // `:83134-83166` — the 561-563 DD2 javeliner death (sites 57-63).
     if matches!(npc_type, 561 | 562 | 563) && npc.hp <= 0 {
         dd2_javeliner_death(npc, npc_type, hit_direction, gore, dust, dust_ctx, rng, world);
     }
-    // `:82143-82171` — the 555-557 DD2 kobold death (sites 64-66).
+    // `:83167-83195` — the 555-557 DD2 kobold death (sites 64-66).
     if matches!(npc_type, 555 | 556 | 557) && npc.hp <= 0 {
         dd2_kobold_death(npc, npc_type, hit_direction, gore, dust, dust_ctx, rng, world);
     }
-    // `:82172-82218` — the 551 DD2 crystal: the CheckProgress gate (ported
+    // `:83196-83244` — the 551 DD2 crystal: the CheckProgress gate (ported
     // as the returned seam; only the live hit-dust drain can cross, since
     // this helper runs on the death batch), the death arm's 10-gore body
     // (sites 67-76, the `spriteDirection != -1` arm ONLY). KEEP-ONE
-    // (research/351): the `-1` flipped twin (`:82206-82215`) is f10's
+    // (research/351): the `-1` flipped twin (`:83230-83242`) is f10's
     // `betsy_flipped_death` — its gate (`npc_type == 551 && hp <= 0 &&
-    // sprite_dir == -1`) is the exact complement, so the shared 20-dust
-    // preamble runs exactly once.
+    // sprite_dir == -1`) is the exact complement, so the gore body runs
+    // exactly once; both preamble copies gate to 0 (551 is lane-owned).
     if npc_type == 551 {
-        // `:82174-82177` — the percent-crossing gate (netMode != 1 runs).
+        // `:83198-83203` — the percent-crossing gate (netMode != 1 runs).
         // On this death batch `hp <= 0` (and the caller passes `dmg = 0.0`),
         // so the C# `life > 0` term refuses — the seam stays false here.
         if dd2_crystal_crossed_percent(npc.hp, npc.max_hp, dmg) {
@@ -533,7 +534,17 @@ mod tests {
         n
     }
 
-    /// `NPC.cs:81942-81949` — the 8-gore tail: types + anchors in source
+    /// A real DD2-kind corpse (the production fixture): `cs_id` is the C#
+    /// type, so `death_dust_count` gates the 20-dust preamble to 0.
+    fn dd2(kind: NpcKind, x: f32, y: f32, w: f32, h: f32) -> Npc {
+        let mut n = Npc::new(kind, x, y, 100, 0.0);
+        n.size_override = Some((w, h));
+        n.hp = 0;
+        n.scale = 1.0;
+        n
+    }
+
+    /// `NPC.cs:82958-82965` — the 8-gore tail: types + anchors in source
     /// order, velocity ×0.6 + the NewGore kicks.
     #[test]
     fn w4_e5_the_empress_tail_spawns_the_eight_gores_in_order() {
@@ -562,7 +573,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the tail draws only the kicks");
     }
 
-    /// `NPC.cs:45121-45124` — the colour draws the INNER amount first,
+    /// `NPC.cs:45675-45680` — the colour draws the INNER amount first,
     /// then the outer; the lerp truncates per channel.
     #[test]
     fn w4_e5_the_queen_slime_colour_draws_inner_then_outer() {
@@ -583,7 +594,7 @@ mod tests {
         );
     }
 
-    /// `NPC.cs:81956-81972` — the 657 death: 3 gores FIRST, then the
+    /// `NPC.cs:82972-82991` — the 657 death: 3 gores FIRST, then the
     /// 150-dust burst; per dust 2 colour + 2 direction + 1 scale + the
     /// pool's 6 default-block rolls + the Next(5) gate = 12 draws.
     #[test]
@@ -625,7 +636,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the 657 arm mirrors the C# draws");
     }
 
-    /// `NPC.cs:82012-82022` — the 660 death: 2×1260 then the 40-dust loop
+    /// `NPC.cs:83034-83045` — the 660 death: 2×1260 then the 40-dust loop
     /// (type 4, colour (150,100,200,150), alpha 80, scale 1.5); per dust
     /// the pool's 6 rolls + the Next(3) gate.
     #[test]
@@ -663,7 +674,7 @@ mod tests {
         assert_eq!(dust2.slot(0).dust_type, 243); // the 659 type row
     }
 
-    /// `NPC.cs:82035-82055` — the 667 death: 8×1218 with the velocity
+    /// `NPC.cs:83057-83078` — the 667 death: 8×1218 with the velocity
     /// OVERWRITE (kicks drawn then discarded), then the 40-dust loop.
     #[test]
     fn w4_e5_the_667_death_overwrites_the_gore_velocities() {
@@ -696,14 +707,20 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the 667 arm mirrors the C# draws");
     }
 
-    /// `NPC.cs:82090-82107` — the 552-554 goblin death: the 20-dust type-5
-    /// preamble then the 5-gore base row (983/1067/1071), the +3/+2 at
-    /// Y+20 and the +1 twins at Y+34.
+    /// `NPC.cs:83114-83131` — the 552-554 goblin death: the 20-dust type-5
+    /// preamble is gated to 0 for the real DD2 kinds (`death_dust_feed`
+    /// pays it), so wave B draws the 5-gore base row only (983/1067/1071),
+    /// the +3/+2 at Y+20 and the +1 twins at Y+34.
     #[test]
     fn w4_e5_the_dd2_goblin_death_rows_match_the_csharp() {
         let w = air();
-        for (ty, base) in [(552, 983), (553, 1067), (554, 1071)] {
-            let n = boss(100.0, 100.0, 30.0, 40.0);
+        for (kind, ty, base) in [
+            (NpcKind::DD2GoblinT1, 552, 983),
+            (NpcKind::DD2GoblinT2, 553, 1067),
+            (NpcKind::DD2GoblinT3, 554, 1071),
+        ] {
+            assert_eq!(kind.cs_id(), ty as u16);
+            let n = dd2(kind, 100.0, 100.0, 30.0, 40.0);
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(29);
@@ -712,16 +729,10 @@ mod tests {
             assert_eq!(types, vec![base, base + 3, base + 2, base + 1, base + 1]);
             let ys: Vec<f32> = gore.slots()[..5].iter().map(|g| g.position.y).collect();
             assert_eq!(ys, vec![100.0, 120.0, 120.0, 134.0, 134.0]);
-            // The twin: 20×6 dust rolls then 5×2 kicks.
+            // Production path: the 20-dust preamble is gated to 0 here.
+            assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
+            // The twin: no dust rolls, just the 5×2 gores' kicks.
             let mut twin = UnifiedRandom::new(29);
-            for _ in 0..20 {
-                let _px = twin.next_max(26);
-                let _py = twin.next_max(36);
-                let _vx = twin.next_range(-20, 21);
-                let _vy = twin.next_range(-20, 21);
-                let _row = twin.next_max(3);
-                let _scale = twin.next_range(-20, 21);
-            }
             for _ in 0..5 {
                 let _ky = twin.next_range(10, 31);
                 let _kx = twin.next_range(-20, 21);
@@ -730,13 +741,19 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82121-82140` — the 561-563 javeliner death: the +3 LEADS
-    /// (the goblin order differs), base 987/1055/1061.
+    /// `NPC.cs:83145-83164` — the 561-563 javeliner death: the +3 LEADS
+    /// (the goblin order differs), base 987/1055/1061; the 20-dust
+    /// preamble is gated to 0 for the real DD2 kinds (gores-only here).
     #[test]
     fn w4_e5_the_dd2_javeliner_death_leads_with_plus_three() {
         let w = air();
-        for (ty, base) in [(561, 987), (562, 1055), (563, 1061)] {
-            let n = boss(100.0, 100.0, 30.0, 40.0);
+        for (kind, ty, base) in [
+            (NpcKind::DD2JavelinT1, 561, 987),
+            (NpcKind::DD2JavelinT2, 562, 1055),
+            (NpcKind::DD2JavelinT3, 563, 1061),
+        ] {
+            assert_eq!(kind.cs_id(), ty as u16);
+            let n = dd2(kind, 100.0, 100.0, 30.0, 40.0);
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(31);
@@ -748,15 +765,8 @@ mod tests {
             );
             let ys: Vec<f32> = gore.slots()[..7].iter().map(|g| g.position.y).collect();
             assert_eq!(ys, vec![100.0, 120.0, 120.0, 120.0, 120.0, 134.0, 134.0]);
+            assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
             let mut twin = UnifiedRandom::new(31);
-            for _ in 0..20 {
-                let _px = twin.next_max(26);
-                let _py = twin.next_max(36);
-                let _vx = twin.next_range(-20, 21);
-                let _vy = twin.next_range(-20, 21);
-                let _row = twin.next_max(3);
-                let _scale = twin.next_range(-20, 21);
-            }
             for _ in 0..7 {
                 let _ky = twin.next_range(10, 31);
                 let _kx = twin.next_range(-20, 21);
@@ -765,13 +775,19 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82154-82169` — the 555-557 kobold death: base 1031/1034/
-    /// 1037, the 3-gore staircase (X,Y)/(X+10,Y+20)/(X+10,Y+30).
+    /// `NPC.cs:83178-83193` — the 555-557 kobold death: base 1031/1034/
+    /// 1037, the 3-gore staircase (X,Y)/(X+10,Y+20)/(X+10,Y+30); the
+    /// 20-dust preamble is gated to 0 for the real DD2 kinds.
     #[test]
     fn w4_e5_the_dd2_kobold_death_rows_match_the_csharp() {
         let w = air();
-        for (ty, base) in [(555, 1031), (556, 1034), (557, 1037)] {
-            let n = boss(100.0, 100.0, 30.0, 40.0);
+        for (kind, ty, base) in [
+            (NpcKind::DD2GoblinBomberT1, 555, 1031),
+            (NpcKind::DD2GoblinBomberT2, 556, 1034),
+            (NpcKind::DD2GoblinBomberT3, 557, 1037),
+        ] {
+            assert_eq!(kind.cs_id(), ty as u16);
+            let n = dd2(kind, 100.0, 100.0, 30.0, 40.0);
             let mut gore = GorePool::new();
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(37);
@@ -787,15 +803,8 @@ mod tests {
                     Vec2::new(110.0, 130.0),
                 ]
             );
+            assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
             let mut twin = UnifiedRandom::new(37);
-            for _ in 0..20 {
-                let _px = twin.next_max(26);
-                let _py = twin.next_max(36);
-                let _vx = twin.next_range(-20, 21);
-                let _vy = twin.next_range(-20, 21);
-                let _row = twin.next_max(3);
-                let _scale = twin.next_range(-20, 21);
-            }
             for _ in 0..3 {
                 let _ky = twin.next_range(10, 31);
                 let _kx = twin.next_range(-20, 21);
@@ -804,7 +813,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:82174` — the percent-crossing gate: the all-float chain on
+    /// `NPC.cs:83198` — the percent-crossing gate: the all-float chain on
     /// both sides (`((float)life+(float)dmg)/(float)lifeMax*100f`), the
     /// life > 0 term.
     #[test]
@@ -819,12 +828,13 @@ mod tests {
         assert!(dd2_crystal_crossed_percent(1, 3, 1.0));
     }
 
-    /// `NPC.cs:82187-82202` — the 551 crystal death (!= -1 arm): the
-    /// 20-dust preamble then the 10-gore body at the cited offsets.
+    /// `NPC.cs:83213-83228` — the 551 crystal death (!= -1 arm): the
+    /// 20-dust preamble is gated to 0 for the real DD2 kind (`DD2Betsy`
+    /// is lane-owned), then the 10-gore body at the cited offsets.
     #[test]
     fn w4_e5_the_crystal_death_spawns_the_ten_gore_body() {
         let w = air();
-        let mut n = boss(100.0, 100.0, 200.0, 120.0);
+        let mut n = dd2(NpcKind::DD2Betsy, 100.0, 100.0, 200.0, 120.0);
         n.sprite_dir = 1;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
@@ -843,15 +853,8 @@ mod tests {
         for (g, (dx, dy)) in gore.slots()[..10].iter().zip(offsets) {
             assert_eq!(g.position, Vec2::new(100.0 + dx, 100.0 + dy));
         }
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         let mut twin = UnifiedRandom::new(41);
-        for _ in 0..20 {
-            let _px = twin.next_max(196);
-            let _py = twin.next_max(116);
-            let _vx = twin.next_range(-20, 21);
-            let _vy = twin.next_range(-20, 21);
-            let _row = twin.next_max(3);
-            let _scale = twin.next_range(-20, 21);
-        }
         for _ in 0..10 {
             let _ky = twin.next_range(10, 31);
             let _kx = twin.next_range(-20, 21);
@@ -859,14 +862,15 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek(), "the crystal mirrors the C# draws");
     }
 
-    /// KEEP-ONE (research/351): the 551 `-1` flipped death (`NPC.cs:82204-
-    /// 82216`) is f10's `betsy_flipped_death` — e5's dispatch spawns
-    /// NOTHING for it (no gores AND no dust: the shared 20-dust preamble
-    /// rides f10's copy for `== -1`, so the merge runs it exactly once).
+    /// KEEP-ONE (research/351): the 551 `-1` flipped death (`NPC.cs:83230-
+    /// 83242`) is f10's `betsy_flipped_death` — e5's dispatch spawns
+    /// NOTHING for it (no gores AND no dust). Both lanes' 20-dust preamble
+    /// is gated to 0 (`dust_lane_owns(551)`), paid once by
+    /// `npc_death_dust::death_dust_feed`.
     #[test]
     fn w4_e5_the_flipped_crystal_death_is_f10s_claim() {
         let w = air();
-        let mut n = boss(100.0, 100.0, 200.0, 120.0);
+        let mut n = dd2(NpcKind::DD2Betsy, 100.0, 100.0, 200.0, 120.0);
         n.sprite_dir = -1;
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
@@ -880,8 +884,9 @@ mod tests {
         assert!(!out.dd2_crystal_check_progress); // the death path
         let mut twin = UnifiedRandom::new(43);
         assert_eq!(rng.peek(), twin.peek(), "the -1 death draws nothing in e5");
-        // The != -1 twin still runs e5's full body (10 gores + 20 dusts).
-        let mut n2 = boss(100.0, 100.0, 200.0, 120.0);
+        // The != -1 twin runs e5's gore body only (10 gores, 0 dust: the
+        // 20-dust preamble is lane-owned and paid by death_dust_feed).
+        let mut n2 = dd2(NpcKind::DD2Betsy, 100.0, 100.0, 200.0, 120.0);
         n2.sprite_dir = 1;
         let mut gore2 = GorePool::new();
         let mut dust2 = DustPool::new();
@@ -891,15 +896,8 @@ mod tests {
             -1, 10.0, &mut gore2, &mut dust2, &ctx(), &mut rng2, &w,
         );
         assert_eq!(gore2.slots().iter().filter(|g| g.active).count(), 10);
+        assert_eq!(dust2.slots().iter().filter(|d| d.active).count(), 0);
         let mut twin2 = UnifiedRandom::new(43);
-        for _ in 0..20 {
-            let _px = twin2.next_max(196);
-            let _py = twin2.next_max(116);
-            let _vx = twin2.next_range(-20, 21);
-            let _vy = twin2.next_range(-20, 21);
-            let _row = twin2.next_max(3);
-            let _scale = twin2.next_range(-20, 21);
-        }
         for _ in 0..10 {
             let _ky = twin2.next_range(10, 31);
             let _kx = twin2.next_range(-20, 21);
@@ -908,12 +906,13 @@ mod tests {
     }
 
     /// The wave-B dispatch on a dead 553 goblin through wave A's
-    /// `hit_effect`: the wave-A arms stay off, the goblin row runs, and
-    /// the CheckProgress seam stays false (the death path).
+    /// `hit_effect`: the wave-A arms stay off, the goblin row runs gores-only
+    /// (the 20-dust preamble is gated to 0 for the real DD2 kind), and the
+    /// CheckProgress seam stays false (the death path).
     #[test]
     fn w4_e5_the_dispatch_routes_the_goblin_through_wave_a() {
         let w = air();
-        let mut n = boss(100.0, 100.0, 30.0, 40.0);
+        let mut n = dd2(NpcKind::DD2GoblinT2, 100.0, 100.0, 30.0, 40.0);
         let mut gore = GorePool::new();
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(47);
@@ -923,11 +922,12 @@ mod tests {
         );
         let types: Vec<i32> = gore.slots()[..5].iter().map(|g| g.gore_type).collect();
         assert_eq!(types, vec![1067, 1070, 1069, 1068, 1068]);
+        assert_eq!(dust.slots().iter().filter(|d| d.active).count(), 0);
         assert!(!out.dd2_crystal_check_progress);
         assert!(out.daybreak_add_buff.is_none());
         assert!(!out.unlock_slime_purple);
         // A living 551 crossing a percent returns the CheckProgress seam.
-        let mut crystal = boss(100.0, 100.0, 200.0, 120.0);
+        let mut crystal = dd2(NpcKind::DD2Betsy, 100.0, 100.0, 200.0, 120.0);
         crystal.hp = 100;
         crystal.max_hp = 200;
         let out2 = crate::npc_hit_effect_a::hit_effect(

@@ -1,5 +1,5 @@
 //! `Terraria.GameContent.Golf.GolfHelper` - the shot model, the club table and
-//! the contact listener (`decompiled/Terraria/GameContent/Golf/GolfHelper.cs:1-474`).
+//! the contact listener (`decompiled/Terraria/GameContent/Golf/GolfHelper.cs:1-485`).
 //!
 //! **What is here**: the parts that are pure arithmetic or a hard-coded table -
 //! `FindVectorOnOval`, `CalculateShotStrength`, `GetClubProperties`,
@@ -24,20 +24,20 @@ use crate::ball::{
 use crate::tile::Tile;
 use crate::world::World;
 
-/// `GolfHelper.cs:471` - `new PhysicsProperties(0.3f, 0.99f)`.
+/// `GolfHelper.cs:273` - `new PhysicsProperties(0.3f, 0.99f)`.
 pub const PHYSICS: PhysicsProperties = PhysicsProperties {
     gravity: 0.3,
     drag: 0.99,
 };
 
-/// `GolfHelper.PointsNeededForLevel1/2/3` (`:255-259`) - the Golfer shop tiers.
+/// `GolfHelper.PointsNeededForLevel1/2/3` (`:267-271`) - the Golfer shop tiers.
 pub const POINTS_NEEDED_FOR_LEVEL1: i32 = 500;
 pub const POINTS_NEEDED_FOR_LEVEL2: i32 = 1000;
 pub const POINTS_NEEDED_FOR_LEVEL3: i32 = 2000;
 
-/// `TileID.GolfHole` (`TileID.cs:1581-1613`).
+/// `TileID.GolfHole` (`TileID.cs:1389`).
 pub const TILE_GOLF_HOLE: u16 = 476;
-/// The two bumper tiles `GolfHelper.cs:41-42` pushes the ball away from.
+/// The two bumper tiles `GolfHelper.cs:43-44` pushes the ball away from.
 pub const TILE_BUMPER_A: u16 = 421;
 pub const TILE_BUMPER_B: u16 = 422;
 
@@ -269,7 +269,7 @@ pub struct ShotStrength {
     pub rough_land_resistance: f32,
 }
 
-/// `GolfHelper.FindVectorOnOval` (`:272-279`).
+/// `GolfHelper.FindVectorOnOval` (`:284-291`).
 pub fn find_vector_on_oval(vector: Vec2, radius: Vec2) -> Vec2 {
     if radius.x.abs() < 0.0001 || radius.y.abs() < 0.0001 {
         return Vec2::ZERO;
@@ -279,7 +279,7 @@ pub fn find_vector_on_oval(vector: Vec2, radius: Vec2) -> Vec2 {
     v / v.length() * radius
 }
 
-/// `GolfHelper.CalculateShotStrength` (`:281-289`).
+/// `GolfHelper.CalculateShotStrength` (`:293-302`).
 ///
 /// The C# opens with a discarded `Vector2.Normalize(shotVector)` - a no-op
 /// (`Vector2` is a struct, so the result is thrown away), kept as a comment
@@ -312,7 +312,7 @@ pub fn calculate_shot_strength(shot_vector: Vec2, club: ClubProperties) -> ShotS
     }
 }
 
-/// `GolfHelper.GetClubProperties` (`:331-354`) - the 12-entry club table.
+/// `GolfHelper.GetClubProperties` (`:348-371`) - the 16-entry club table.
 pub fn get_club_properties(item_id: i32) -> ClubProperties {
     let v = Vec2::new(0.25, 0.25);
     let (min, max, rough) = match item_id {
@@ -335,14 +335,14 @@ pub fn get_club_properties(item_id: i32) -> ClubProperties {
     }
 }
 
-/// `GolfHelper.IsPlayerHoldingClub` (`:291-303`).
+/// `GolfHelper.IsPlayerHoldingClub` (`:304-316`).
 pub fn is_player_holding_club(held_item_type: i32) -> bool {
     held_item_type == 4039
         || (4092..=4094).contains(&held_item_type)
         || (4587..=4598).contains(&held_item_type)
 }
 
-/// `GolfHelper.IsGolfShotValid` (`:392-404`).
+/// `GolfHelper.IsGolfShotValid` (`:409-421`).
 ///
 /// `player_bottom` is `Player.Bottom`; `direction` is `Player.direction`.
 pub fn is_golf_shot_valid(ball_center: Vec2, player_bottom: Vec2, direction: i32) -> bool {
@@ -353,7 +353,7 @@ pub fn is_golf_shot_valid(ball_center: Vec2, player_bottom: Vec2, direction: i32
     v.x >= -16.0 && v.x <= 32.0 && v.y <= 16.0 && v.y >= -16.0
 }
 
-/// `GolfHelper.ValidateShot` (`:406-432`) - the legality box plus the shot-angle
+/// `GolfHelper.ValidateShot` (`:423-449`) - the legality box plus the shot-angle
 /// clamp to `[-1.5207964181900024, 0]`. Returns `(valid, shot_vector)` because
 /// the C# writes `shotVector` through a `ref` before deciding.
 pub fn validate_shot(
@@ -367,12 +367,17 @@ pub fn validate_shot(
         v.x *= -1.0;
         shot_vector.x *= -1.0;
     }
-    let rot = shot_vector.y.atan2(shot_vector.x);
+    // XNA `Vector2.ToRotation` is `(float)Math.Atan2(Y, X)` and `Math.Cos/Sin`
+    // run in double before the float cast (`GolfHelper.cs:431-439`), so the
+    // angle and the clamp direction must not be evaluated in f32.
+    let rot = (shot_vector.y as f64).atan2(shot_vector.x as f64) as f32;
     if rot > 0.0 {
-        shot_vector = shot_vector.length() * Vec2::new(0.0f32.cos(), 0.0f32.sin());
+        const ZERO: f64 = 0.0;
+        shot_vector =
+            shot_vector.length() * Vec2::new(ZERO.cos() as f32, ZERO.sin() as f32);
     } else if rot < -1.5207964 {
-        const A: f32 = -1.5207964181900024;
-        shot_vector = shot_vector.length() * Vec2::new(A.cos(), A.sin());
+        const A: f64 = -1.5207964181900024;
+        shot_vector = shot_vector.length() * Vec2::new(A.cos() as f32, A.sin() as f32);
     }
     if direction == -1 {
         shot_vector.x *= -1.0;
@@ -381,7 +386,7 @@ pub fn validate_shot(
     (valid, shot_vector)
 }
 
-/// `GolfHelper.HitGolfBall` (`:434-457`) - the velocity half. The
+/// `GolfHelper.HitGolfBall` (`:451-474`) - the velocity half. The
 /// `timeLeft = 18000` / `ai[1]++` / `localAI[1] = 1` / `RecordSwing` writes are
 /// projectile-side and land with the 721/722 AIs.
 pub fn hit_golf_ball_velocity(
@@ -399,16 +404,19 @@ pub fn hit_golf_ball_velocity(
     let gp = materials.get(tile.kind);
     let dampened = velocity * gp.club_impact_dampening;
     let t = gp.impact_dampening_resistance_efficiency * rough_land_resistance;
-    dampened.lerp(velocity, t)
+    // XNA `Vector2.Lerp(a, b, t)` is `a + (b - a) * t` per component
+    // (`GolfHelper.cs:460`); glam's `Vec2::lerp` uses `a * (1 - t) + b * t`,
+    // which rounds differently in the last bit.
+    dampened + (velocity - dampened) * t
 }
 
 /// `GolfHelper.CalculateShotStrength(Projectile golfHelper, Entity golfBall)`
-/// (`:305-324`) — the club helper's aim read. The C# computes the screen-size
+/// (`:318-341`) — the club helper's aim read. The C# computes the screen-size
 /// term (`min(screenWidth, screenHeight)`, `(num - 150) / 2`, floor 200) and
-/// then OVERWRITES it with `num2 = 300f` (`:317-318`) — the screen inputs are
+/// then OVERWRITES it with `num2 = 300f` (`:332-333`) — the screen inputs are
 /// dead writes in the decompile, so this port takes neither. A swung helper
-/// (`ai[0] != 0`) returns `default(ShotStrength)` — all zero (`:319-322`).
-/// `club` is `GetClubPropertiesFromGolfHelper` (`:326-329`): the OWNER's held
+/// (`ai[0] != 0`) returns `default(ShotStrength)` — all zero (`:334-337`).
+/// `club` is `GetClubPropertiesFromGolfHelper` (`:343-346`): the OWNER's held
 /// item id through [`get_club_properties`] — the caller resolves the item.
 pub fn calculate_shot_strength_from_helper(
     helper_ai0: f32,
@@ -426,13 +434,13 @@ pub fn calculate_shot_strength_from_helper(
     calculate_shot_strength((helper_center - ball_center) / 300.0, club)
 }
 
-/// `GolfHelper.IsGolfBallResting` (`:383-390`): a never-hit ball
+/// `GolfHelper.IsGolfBallResting` (`:400-407`): a never-hit ball
 /// (`localAI[1] == 0`) rests by definition; a hit one rests when its position
 /// is within 1 px of the OLDEST `oldPos` ring entry. The port's history ring
 /// is fixed 10 (the recorded trail-density deviation, projectile.rs
 /// `shift_trailing_history`), so `oldest_old_pos` is `oldPos[9]` where the C#
 /// reads `oldPos[Length - 1]` of the ball's 20-entry cache
-/// (`ProjectileID.cs:522`).
+/// (`ProjectileID.cs:387` `TrailCacheLength`, 721=>20; `Projectile.cs:733-743`).
 pub fn is_golf_ball_resting(local_ai1: f32, position: Vec2, oldest_old_pos: Vec2) -> bool {
     if local_ai1 as i32 == 0 {
         return true;
@@ -440,11 +448,11 @@ pub fn is_golf_ball_resting(local_ai1: f32, position: Vec2, oldest_old_pos: Vec2
     (position - oldest_old_pos).length() < 1.0
 }
 
-/// `GolfHelper.StepGolfBall` (`:267-270`) - one physics step of a golf ball:
+/// `GolfHelper.StepGolfBall` (`:279-282`) - one physics step of a golf ball:
 /// `BallCollision.Step(PhysicsProperties, entity, ref angularVelocity, Listener)`.
 /// The generic engine ([`crate::ball::step`]) and the contact listener
 /// ([`GolfContactListener`]) are reused verbatim; this wrapper only pins the
-/// golf `PhysicsProperties` (0.3 gravity / 0.99 drag, `:471`). The caller owns
+/// golf `PhysicsProperties` (0.3 gravity / 0.99 drag, `:273`). The caller owns
 /// the listener instance (the C# shares one static `GolfHelper.Listener`) and
 /// drains its contacts afterwards.
 pub fn step_golf_ball<E: Copy>(
@@ -457,7 +465,7 @@ pub fn step_golf_ball<E: Copy>(
     crate::ball::step(&PHYSICS, body, angular_velocity, entity, world, listener)
 }
 
-/// `GolfHelper.ContactListener` (`:32-253`). The effect calls
+/// `GolfHelper.ContactListener` (`:32-265`). The effect calls
 /// (`PutBallInCup`'s scoring/net/wiring, the dust bursts, the sounds, the chat
 /// text) are the caller's - this struct only produces the physics decisions and
 /// reports a [`GolfContact`] for each one.
@@ -466,7 +474,7 @@ pub enum GolfContact {
     /// `:57-69` - the ball dropped into the cup at this tile. The impact
     /// point and normal ride along so the caller can compute
     /// `PutBallInCup`'s `hitLocation = (ImpactPoint - Normal * 0.5)
-    /// .ToTileCoordinates()` (`:88`) exactly.
+    /// .ToTileCoordinates()` (`:90`) exactly.
     InCup {
         tile_x: i32,
         tile_y: i32,
@@ -476,7 +484,7 @@ pub enum GolfContact {
     /// `:71-74` - `BreaksFromToyBreaker` + `TileID.Sets.BreaksToys`.
     BreaksToy,
     /// `:75-81` - the small upward bounce's dust: one
-    /// `Main.rand.NextVector2CircularEdge(0.5, 0.4)` draw (`:80` = one
+    /// `Main.rand.NextVector2CircularEdge(0.5, 0.4)` draw (`:82` = one
     /// `NextVector2Unit` float, `Utils.cs:1261-1274`). Reported in collision
     /// order so the caller's stream mirror stays exact across the engine's
     /// `ceil(speed/2)` sub-steps.
@@ -516,7 +524,7 @@ impl<'a> GolfContactListener<'a> {
 }
 
 impl<E: Copy> BallContactListener<E> for GolfContactListener<'_> {
-    /// `GolfHelper.cs:34-82`.
+    /// `GolfHelper.cs:34-84`.
     fn on_collision(
         &self,
         _properties: &PhysicsProperties,
@@ -586,7 +594,7 @@ impl<E: Copy> BallContactListener<E> for GolfContactListener<'_> {
         }
     }
 
-    /// `GolfHelper.cs:125-147`.
+    /// `GolfHelper.cs:137-159`.
     fn on_pass_through(
         &self,
         _properties: &PhysicsProperties,
@@ -613,7 +621,7 @@ impl<E: Copy> BallContactListener<E> for GolfContactListener<'_> {
                 *velocity *= d;
                 *angular_velocity *= d;
             }
-            // `:144-145` - lava is an explicit no-op.
+            // `:156-157` - lava is an explicit no-op.
             BallPassThroughType::Lava | BallPassThroughType::None => {}
         }
     }
@@ -628,8 +636,9 @@ mod tests {
     }
 
     #[test]
-    fn the_club_table_covers_all_twelve_clubs() {
-        // `:331-354` - four rows repeated across three id blocks. The iron
+    fn the_club_table_covers_all_sixteen_clubs() {
+        // `:348-371` - four rows repeated across four id blocks (16 ids: 4039,
+        // 4092-4094 and 4587-4598). The iron
         // (4039) is the 0.25/1.0 driver, the putter (4092) is 0/0.25, the
         // wedge (4093) is the only rough-land club, the driver (4094) is wide.
         assert_eq!(ball().maximum_strength, Vec2::ONE);
@@ -647,13 +656,42 @@ mod tests {
         );
 
         // Every id block repeats the same four rows.
-        for (a, b) in [(4039, 4587), (4092, 4588), (4093, 4589), (4094, 4590)] {
+        for (a, b) in [
+            (4039, 4587),
+            (4092, 4588),
+            (4093, 4589),
+            (4094, 4590),
+            (4039, 4591),
+            (4092, 4592),
+            (4093, 4593),
+            (4094, 4594),
+            (4039, 4595),
+            (4092, 4596),
+            (4093, 4597),
+            (4094, 4598),
+        ] {
             assert_eq!(get_club_properties(a), get_club_properties(b));
         }
         // An unknown id is `default`, i.e. all-zero.
         let none = get_club_properties(1);
         assert_eq!(none.maximum_strength, Vec2::ZERO);
         assert_eq!(none.minimum_strength, Vec2::ZERO);
+    }
+
+    /// `GolfHelper.cs:460` - XNA `Vector2.Lerp(a, b, t)` is `a + (b - a) * t`
+    /// per component, not glam's `a * (1 - t) + b * t`; the two differ by one
+    /// ULP when `t` is fractional. Sticky (229): club 0.2, efficiency 0.5.
+    #[test]
+    fn the_club_dampening_uses_the_xna_lerp_rounding() {
+        let tile = Tile {
+            kind: 229,
+            flags: crate::tile::FLAG_ACTIVE,
+            ..Default::default()
+        };
+        let out =
+            hit_golf_ball_velocity(Vec2::new(100.1, 0.0), 1.0, Some(tile), &DefaultMaterials);
+        assert_eq!(out.x.to_bits(), 0x4270_3D71, "x = {}", out.x);
+        assert_eq!(out.y, 0.0);
     }
 
     #[test]
@@ -667,13 +705,13 @@ mod tests {
 
     #[test]
     fn the_oval_projection_returns_a_point_on_the_oval() {
-        // `:272-279` - `normalize(v / r) * r`, so the result satisfies
+        // `:284-291` - `normalize(v / r) * r`, so the result satisfies
         // `(x/rx)^2 + (y/ry)^2 == 1`.
         let r = Vec2::new(1.5, 0.65);
         let p = find_vector_on_oval(Vec2::new(3.0, 1.0), r);
         let check = (p.x / r.x).powi(2) + (p.y / r.y).powi(2);
         assert!((check - 1.0).abs() < 1e-5, "on-oval check = {check}");
-        // A degenerate radius is zero, not NaN (`:274-277`).
+        // A degenerate radius is zero, not NaN (`:286-289`).
         assert_eq!(
             find_vector_on_oval(Vec2::new(1.0, 1.0), Vec2::ZERO),
             Vec2::ZERO
@@ -686,7 +724,7 @@ mod tests {
 
     #[test]
     fn shot_strength_is_clamped_between_the_club_ovals() {
-        // `:281-289`: `absolute = clamp(len, min, max) * 32`,
+        // `:293-302`: `absolute = clamp(len, min, max) * 32`,
         // `relative = max((abs/32 - min) / (max - min), 0.001)`.
         let club = ball();
         // A short aim (0.05) is below the min oval, so it clamps up to min.
@@ -711,7 +749,7 @@ mod tests {
 
     #[test]
     fn the_legality_box_is_the_csharp_rectangle() {
-        // `:392-404` - x in [-16, 32], y in [-16, 16], measured from
+        // `:409-421` - x in [-16, 32], y in [-16, 16], measured from
         // `Player.Bottom`, mirrored for a left-facing player.
         let bottom = Vec2::new(100.0, 100.0);
         assert!(is_golf_shot_valid(Vec2::new(100.0, 100.0), bottom, 1));
@@ -750,7 +788,7 @@ mod tests {
 
     #[test]
     fn the_shot_angle_clamps_to_the_csharp_bounds() {
-        // `:414-422` - an upward shot (rotation > 0) is flattened to 0 rad; a
+        // `:431-439` - an upward shot (rotation > 0) is flattened to 0 rad; a
         // shot steeper than -1.5208 rad is clamped to exactly that angle.
         let bottom = Vec2::new(0.0, 0.0);
         let (valid, v) = validate_shot(Vec2::new(0.0, 0.0), bottom, 1, Vec2::new(1.0, 1.0));
@@ -850,7 +888,7 @@ mod tests {
 
     #[test]
     fn liquids_dampen_by_the_csharp_factors_and_lava_does_not() {
-        // `:125-147` - water 0.91, honey 0.8, lava an explicit no-op.
+        // `:137-159` - water 0.91, honey 0.8, lava an explicit no-op.
         use crate::ball::BallPassThroughType;
         let mats = DefaultMaterials;
         let listener = GolfContactListener::new(&mats);

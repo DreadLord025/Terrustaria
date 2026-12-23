@@ -411,7 +411,21 @@ impl App {
             self.audio.play_menu("Menu_Open");
             self.front_backup = None;
             self.front = None;
-            self.enter_front(FrontScreen::WorldSelect);
+            if self.menu_server {
+                // `worldGenCallback`'s mode-6 tail → `Main.GoToWorldSelect`
+                // (`Main.cs:49515-49524`): with `menuMultiplayer` live it calls
+                // `OpenMPLobbyUI()` instead of the world select
+                // (`Page::Multiplayer` stand-in, DEVIATION c0753).
+                self.park_menu();
+                let mut m = crate::menu::Menu::new(
+                    self.settings.clone(),
+                    self.player_name.clone(),
+                );
+                m.page = crate::menu::Page::Multiplayer;
+                self.menu = Some(m);
+            } else {
+                self.enter_front(FrontScreen::WorldSelect);
+            }
             return;
         }
         // Still generating: latch the snapshot + the layout lerp. With no

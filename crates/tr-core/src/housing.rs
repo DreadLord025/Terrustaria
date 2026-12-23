@@ -738,8 +738,8 @@ mod tests {
 
     /// g44e dedupe (W4-d119): `is_house_wall` IS the full `Main.wallHouse`
     /// table — the walls the old room-check subset dropped (1/4..6/75..78/
-    /// 129..169/347..366, `Main.cs:10353-10422`/`:10471-10577`) now enclose
-    /// rooms, exactly like the C# `CheckRoom:6204`/`:6212` reads; the unsafe
+    /// 129..169/347..366, `Main.cs:10027-10118`/`:10639-10863`) now enclose
+    /// rooms, exactly like the C# `CheckRoom:6141`/`:6149` reads; the unsafe
     /// walls stay out and the count is the i33-verified 279.
     #[test]
     fn the_house_wall_gate_is_the_full_main_table() {
@@ -778,7 +778,7 @@ mod tests {
 
     #[test]
     fn the_room_score_picks_the_best_home_spot() {
-        // `WorldGen.ScoreRoom` (`WorldGen.cs:5858-5992`): the best spot
+        // `WorldGen.ScoreRoom` (`WorldGen.cs:5780-5925`): the best spot
         // inside the room — not the scan's centre.
         let mut w = ground();
         carve_room(&mut w, 50, 100, 12, 9, &[15, 14, 4, 10]);
@@ -787,7 +787,7 @@ mod tests {
         assert!(score > 0, "the score: {score}");
         assert!(bx >= scan.x1 && bx <= scan.x2, "the x is inside the room");
         assert!(by >= scan.y1 && by <= scan.y2, "the y is inside the room");
-        // The spot's three cells above are inside the room (`:5953-5972`).
+        // The spot's three cells above are inside the room (`:5894-5922`).
         for m in 1..=3 {
             assert!(
                 scan.room_tiles.contains(&(bx, by - m)),
@@ -798,8 +798,8 @@ mod tests {
 
     #[test]
     fn the_stinkbug_cages_flag_the_room() {
-        // `CheckRoom:6189-6198`: tile 630 sets `roomHasStinkbug`, 631 sets
-        // `roomHasEchoStinkbug`; `StartRoomCheck:6047-6048` clears both per
+        // `CheckRoom:6126-6135`: tile 630 sets `roomHasStinkbug`, 631 sets
+        // `roomHasEchoStinkbug`; `StartRoomCheck:5984-5985` clears both per
         // scan, so a cage-free room reads false again.
         let mut w = ground();
         carve_room(&mut w, 50, 100, 12, 9, &[15, 14, 4, 10]);
@@ -832,19 +832,19 @@ mod tests {
 
     #[test]
     fn the_failure_reasons_match_the_source() {
-        // Solid start (`:6069-6074`).
+        // Solid start (`:6004-6010`).
         let w = ground();
         assert!(matches!(
             check_room(&w, 50, 130),
             Err(RoomFailure::StartedInASolidTile)
         ));
-        // Too close to the world edge (`:6063-6068`).
+        // Too close to the world edge (`:5997-6003`).
         assert!(matches!(
             check_room(&w, 5, 100),
             Err(RoomFailure::TooCloseToWorldEdge)
         ));
         // A hole: no walls at all — the open field fails the ±2 scan
-        // (HoleInWallIsTooBig, the wall == 0 arm `:6236-6240`).
+        // (HoleInWallIsTooBig, the wall == 0 arm `:6165-6169`).
         assert!(matches!(
             check_room(&w, 30, 100),
             Err(RoomFailure::HoleInWallIsTooBig)
@@ -874,7 +874,7 @@ mod tests {
     fn a_breach_to_the_outside_fails_with_a_hole() {
         // A 5-tall wall-and-tile breach in the roof: the fill escapes into
         // the open sky, whose tiles carry no wall — HoleInWallIsTooBig
-        // (the wall == 0 arm, `:6236-6240`).
+        // (the wall == 0 arm, `:6165-6169`).
         let mut w = ground();
         carve_room(&mut w, 50, 100, 12, 9, &[15, 14, 4, 10]);
         for dy in 0..5i32 {
@@ -903,7 +903,7 @@ mod tests {
         assert!(!room_needs(&check_room(&bare, 55, 105).unwrap().house_tiles));
         // The failures the re-validation reacts to.
         assert!(!start_room_check(&w, 5, 105), "too close to the world edge");
-        assert!(!start_room_check(&w, 30, 130), "a hole in the wall");
+        assert!(!start_room_check(&w, 30, 130), "started in a solid tile");
     }
 
     #[test]
@@ -930,7 +930,7 @@ mod tests {
 
     #[test]
     fn the_score_report_flags_the_failure_reasons() {
-        // `ScoreRoom`'s globals (`WorldGen.cs:5864-5894`, `:5932-5935`):
+        // `ScoreRoom`'s globals (`WorldGen.cs:5786-5816`, `:5865-5868`):
         // a good room reports standing space and no failure flags; an
         // occupied room scores −1 with `roomOccupied`; an evil-flooded
         // room flags `roomEvil` and the ≤ −250 base rejects outright.
@@ -942,14 +942,14 @@ mod tests {
         assert!(good.best.is_some());
         assert!(good.room_has_standing_space);
         assert!(!good.room_occupied && !good.room_evil);
-        // The occupied arm returns before any tile is read (`:5868-5873`).
+        // The occupied arm returns before any tile is read (`:5790-5795`).
         let occupied = score_room_report(&w, &scan, true, None);
         assert_eq!(occupied.hi_score, -1);
         assert!(occupied.room_occupied);
         assert!(occupied.best.is_none());
         assert!(!occupied.room_has_standing_space);
         // Flood the tested area with corruption: evil ≥ 300 rejects the
-        // base outright (`:5890-5894`) and flags the room (`:5886-5889`).
+        // base outright (`:5812-5816`) and flags the room (`:5808-5811`).
         let (tx1, tx2, ty1, ty2) = tested_room_bounds(&w, &scan);
         let mut placed = 0;
         for x in (tx1 + 1)..tx2 {
@@ -974,8 +974,8 @@ mod tests {
 
     #[test]
     fn the_room_needs_flags_name_the_missing_pieces() {
-        // `RoomNeeds` (`WorldGen.cs:5679-5730`): each flag is its own set's
-        // verdict; `MoveTownNPC` (`:4732-4753`) lists the missing ones in
+        // `RoomNeeds` (`WorldGen.cs:5588-5639`): each flag is its own set's
+        // verdict; `MoveTownNPC` (`:4638-4657`) lists the missing ones in
         // the torch/door/table/chair order.
         let flags = room_needs_flags(&[15, 14, 4, 10]);
         assert!(flags.complete());
@@ -992,19 +992,21 @@ mod tests {
 
     #[test]
     fn the_special_conditions_gate_only_the_truffle() {
-        // `CheckSpecialTownNPCSpawningConditions` (`WorldGen.cs:4970-4998`):
+        // `CheckSpecialTownNPCSpawningConditions` (`WorldGen.cs:4877-4905`):
         // every non-160 type passes; the Truffle needs the mushroom count.
         let mut w = ground();
         w.world_surface = 60.0;
         carve_room(&mut w, 50, 40, 12, 9, &[15, 14, 4, 10]);
         let scan = check_room(&w, 55, 45).unwrap();
         assert!(check_special_town_npc_spawning_conditions(&w, &scan, 22, false));
-        // Above the surface, no unlock, no mushrooms: refused (`:4974`).
+        // Above the surface (roomY2 <= worldSurface): the surface gate is
+        // skipped; 0 mushroom tiles < MushroomTileThreshold refuses
+        // (`:4898-4902`).
         assert!(!check_special_town_npc_spawning_conditions(&w, &scan, 160, false));
         // The unlock lifts the surface gate but not the mushroom count.
         assert!(!check_special_town_npc_spawning_conditions(&w, &scan, 160, true));
         // 100 glowing mushrooms in the tested area open the gate
-        // (`SceneMetrics.MushroomTileThreshold`, `:4991-4995`).
+        // (`SceneMetrics.MushroomTileThreshold`, `:4898-4902`).
         let (tx1, tx2, ty1, ty2) = tested_room_bounds(&w, &scan);
         let mut placed = 0;
         'outer: for x in (tx1 + 1)..tx2 {
@@ -1055,7 +1057,7 @@ mod tests {
         assert!(!check_special_town_npc_spawning_conditions(&deep, &deep_scan, 160, false));
         assert!(check_special_town_npc_spawning_conditions(&deep, &deep_scan, 160, true));
         // A world with no functional surface (worldSurface <= 30,
-        // `Main.cs:2636`) skips the surface gate entirely: with the
+        // `Main.cs:2835`) skips the surface gate entirely: with the
         // mushrooms present the Truffle passes without the unlock.
         let mut tiny = ground();
         tiny.world_surface = 30.0;
@@ -1081,9 +1083,9 @@ mod tests {
 
     /// W4-g44 biome-closeout (island-house NPC housing, WRITTEN NOT RUN):
     /// the sky-island house's disc wall 82 (`WallID.DiscWall`) is a HOUSE
-    /// wall — `Main.wallHouse[82] = true` (`Main.cs:10384`), and
-    /// `CheckRoom`'s ±2 scan reads that FULL table (`WorldGen.cs:6204`/
-    /// `:6212`). The old narrow `is_house_wall` subset lacked 82, so a
+    /// wall — `Main.wallHouse[82] = true` (`Main.cs:10670`), and
+    /// `CheckRoom`'s ±2 scan reads that FULL table (`WorldGen.cs:6141`/
+    /// `:6149`). The old narrow `is_house_wall` subset lacked 82, so a
     /// disc-walled room failed `TooManyUnsafeWalls`; the full-table read
     /// admits it. A sealed disc-wall room (the player closes the 5-wide
     /// door carve's flanks — the generated house ships the carve open,
@@ -1099,7 +1101,7 @@ mod tests {
         // housing checker carries no surface/sky gate — CheckRoom reads
         // only the edge/solid/wall/furniture conditions, so altitude
         // never refuses a room (the Truffle special-condition is the
-        // only surface read, `:4974`, and it is per-NPC-type).
+        // only surface read, `:4881`, and it is per-NPC-type).
         let mut w = ground();
         w.world_surface = 150.0;
         // The room at rows 40-48 (above the surface line 150): the disc
@@ -1140,7 +1142,7 @@ mod tests {
         assert!(room_needs(&scan.house_tiles), "table/chairs/door/torch complete");
         let (bx, by, score) = score_room(&w, &scan, None).expect("the sky room scores");
         assert!(score > 0, "the sky-band room is a valid home: {score}");
-        // The home spot is the SOLID floor row (`:5901-5904`: the candidate
+        // The home spot is the SOLID floor row (`:5825`: the candidate
         // is an active solid tile with three clear cells above), so `by`
         // lands on row 48 — the interior spans rows 41..=47 and the floor is
         // 48. The band is the room's own columns.

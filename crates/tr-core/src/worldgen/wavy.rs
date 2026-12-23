@@ -187,7 +187,7 @@ pub(crate) fn wavy_caves(
     // .UnderworldLayer - 100)` (`:12330`, `:12339`) — `Main.worldSurface` is
     // published onto `World.world_surface` by the terrain fill step
     // (`pipeline.rs:2443-2445`); `UnderworldLayer` is `maxTilesY - 200`
-    // (`Main.cs:2790`).
+    // (`Main.cs:3000`).
     let (low, high) = ((world.world_surface as i32) + 100, world.height - 200 - 100);
     // `num3` / `num4` (`:12324-12325`): the previous caverer's y — zero, so
     // the first is only re-rolled when it lands within 80 of row 0 — and

@@ -2565,7 +2565,7 @@ pub fn draw_hud(
                 };
             }
         } else if reforge.is_none()
-            && !journey.is_some_and(|(menu, _, _, _)| menu.enabled)
+            && !journey.is_some_and(|(menu, _, _, _, _)| menu.enabled)
             && !tile_entity_anchor_in_use
         {
             // `Main.DrawInventory`'s `else` arm (`Main.cs:42804-42830`): with

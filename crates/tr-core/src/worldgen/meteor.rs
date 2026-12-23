@@ -492,12 +492,12 @@ fn drop_meteor_with(
     let max_attempts = world.width * 5;
     let band = world.width as f64 * 0.08;
     loop {
-        // `:6301-6305` — the X pick, redrawn while inside the spawn +-8%.
+        // `:6238-6243` — the X pick, redrawn while inside the spawn +-8%.
         let mut x = rng.next_range(150, world.width - 150);
         while (x as f64) > spawn_x as f64 - band && (x as f64) < spawn_x as f64 + band {
             x = rng.next_range(150, world.width - 150);
         }
-        // `:6306-6353` — the row scan: the first solid non-platform row,
+        // `:6244-6291` — the row scan: the first solid non-platform row,
         // then the 30x30 `SolidTile` count (clouds/202 subtract 100).
         for l in num5..world.height {
             if !in_world_margin_2(world, x, l) {

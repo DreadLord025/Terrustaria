@@ -3,22 +3,22 @@
 //! three entry arrays (the vanilla's statics; the port's single-player app is
 //! the one owner, S1-H-9).
 //!
-//! `ForceSlotState` runs after every transfer tail (`ItemSlot.cs:490/:774/
-//! :796/:810/:848/:1016/:1119`) so a merged coin slot's rank follows the moved
-//! coin; `UpdateDrawState` feeds each cell's draw (`ItemSlot.cs:2349`) and
-//! `UpdateSlotAnims` steps the clocks per frame (`Main.cs:44936`).
+//! `ForceSlotState` runs after every transfer tail (`ItemSlot.cs:462/:746/
+//! :768/:782/:820/:988/:1091/:1725`) so a merged coin slot's rank follows the moved
+//! coin; `UpdateDrawState` feeds each cell's draw (`ItemSlot.cs:2333`) and
+//! `UpdateSlotAnims` steps the clocks per frame (`Main.cs:46100`).
 
 use tr_render::SpriteRenderer;
 
 use crate::assets;
 
-/// `CoinSlot.DrawItemCoin` (`CoinSlot.cs:240-254`): one spin frame of the
+/// `CoinSlot.DrawItemCoin` (`CoinSlot.cs:254-272`): one spin frame of the
 /// coin strip centred on `center`, the longest side clamped to `size_limit`
-/// before the scale (`:247-250`), tinted by `GetAlpha(itemColor)` (coins
+/// before the scale (`:262-265`), tinted by `GetAlpha(itemColor)` (coins
 /// 71-74 hit the default arm with `alpha = 0` — the tint passes through,
-/// `Item.cs:49324-49340`) × `itemFade`. Shared by the savings draw
+/// `Item.cs:41515-41531`) × `itemFade`. Shared by the savings draw
 /// (`ui/savings.rs`) and the slot draw's coin arm (`ui/slot.rs`,
-/// `ItemSlot.cs:2515`).
+/// `ItemSlot.cs:2502`).
 pub(crate) fn draw_item_coin(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -45,9 +45,9 @@ pub(crate) fn draw_item_coin(
 }
 
 /// [`draw_item_coin`] with the live HUD pulse (K1-10): `CoinSlot.DrawItemCoin`
-/// (`CoinSlot.cs:240-254`) tints by `ContentSamples.ItemsByType[coinType].
+/// (`CoinSlot.cs:254-272`) tints by `ContentSamples.ItemsByType[coinType].
 /// GetAlpha(itemColor)`, i.e. the same `GetItemLight`/`GetAlpha` chain the item
-/// slots use (`ItemSlot.cs:2874/2881`). Coins (71-74) hit the default `GetAlpha`
+/// slots use (`ItemSlot.cs:2887/2976`). Coins (71-74) hit the default `GetAlpha`
 /// arm, so the result equals the old `tint * itemFade`, but the call is now
 /// faithful.
 #[allow(clippy::too_many_arguments)]
@@ -102,22 +102,22 @@ pub(crate) fn draw_item_coin_pulse(
     r.push_ui_sprite([center.0 - dw * 0.5, center.1 - dh * 0.5], [dw, dh], uv, c);
 }
 
-/// `ItemID.Sets.CommonCoin` (`ItemID.cs:1318`) — the copper..platinum coins.
+/// `ItemID.Sets.CommonCoin` (`ItemID.cs:1102`) — the copper..platinum coins.
 fn is_common_coin(kind: u16) -> bool {
     (71..=74).contains(&kind)
 }
 
-/// `CoinSlot.FadeAnimKeys` (`CoinSlot.cs:286-291`).
+/// `CoinSlot.FadeAnimKeys` (`CoinSlot.cs:195-200`).
 const FADE_ANIM_KEYS: [f32; 21] = [
     0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
     1.0, 1.0,
 ];
-/// `CoinSlot.TextAnimKeys` (`CoinSlot.cs:292-296`).
+/// `CoinSlot.TextAnimKeys` (`CoinSlot.cs:202-206`).
 const TEXT_ANIM_KEYS: [f32; 17] = [
     1.0, 1.0107, 1.0391, 1.0791, 1.125, 1.1709, 1.2109, 1.2393, 1.25, 1.2393, 1.2109, 1.1709,
     1.125, 1.0791, 1.0391, 1.0107, 1.0,
 ];
-/// `CoinSlot.JumpAnimKeys` (`CoinSlot.cs:297-301`).
+/// `CoinSlot.JumpAnimKeys` (`CoinSlot.cs:208-213`).
 const JUMP_ANIM_KEYS: [f32; 25] = [
     0.0, 0.23748, 0.43408, 0.59366, 0.72007, 0.81717, 0.88881, 0.93885, 0.97115, 0.98955, 0.99793,
     1.0, 1.0, 1.0, 0.99793, 0.98955, 0.97115, 0.93885, 0.88881, 0.81717, 0.72007, 0.59366, 0.43408,
@@ -132,7 +132,7 @@ const JUMP_ANIM_HOLD_TIME: i32 = 12;
 const SPIN_ANIM_RANGE_START: usize = 9;
 const SPIN_ANIM_RANGE_END: usize = 13;
 
-/// `CoinSlot.CoinDrawState` (`CoinSlot.cs:216-226`): the per-cell draw
+/// `CoinSlot.CoinDrawState` (`CoinSlot.cs:180-193`): the per-cell draw
 /// parameters the vanilla icon/text draws consume.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CoinDrawState {
@@ -144,7 +144,7 @@ pub struct CoinDrawState {
     pub fade_scale: f32,
 }
 
-/// `CoinSlot.CoinEntry` (`CoinSlot.cs:9-212`): one cell's animation state.
+/// `CoinSlot.CoinEntry` (`CoinSlot.cs:11-173`): one cell's animation state.
 #[derive(Clone, Copy, Debug, Default)]
 struct CoinEntry {
     item_type: u16,
@@ -169,7 +169,7 @@ impl CoinEntry {
         self.fade_item_type = 0;
     }
 
-    /// `CoinEntry.UpdateState` (`CoinSlot.cs:40-176`).
+    /// `CoinEntry.UpdateState` (`CoinSlot.cs:40-126`).
     fn update_state(&mut self, item_type: u16, item_stack: u32, jump_scale: f32) -> CoinDrawState {
         let mut draw_state = CoinDrawState {
             coin_anim_frame: 0,
@@ -253,7 +253,7 @@ impl CoinEntry {
         draw_state
     }
 
-    /// `CoinEntry.UpdateAnim` (`CoinSlot.cs:178-210`).
+    /// `CoinEntry.UpdateAnim` (`CoinSlot.cs:128-172`).
     fn update_anim(&mut self) {
         if self.draw_active > 0 {
             self.draw_active -= 1;
@@ -290,30 +290,26 @@ impl CoinEntry {
     }
 }
 
-/// The machine's state — the vanilla's static arrays (`CoinSlot.cs:340-344`)
-/// owned by the App. The `Savings` array lands with the shop savings pile
-/// (W4-g58 D5, `ItemSlot.DrawSavings` → `DrawMoney` → `UpdateSavings`);
-/// `UpdateCustom` has no port consumer (the custom-currency displays are
-/// unported), so the `Custom` array stays out.
+/// The machine's state — the vanilla's static arrays (`CoinSlot.cs:231-237`)
 /// owned by the App. W4-d122: the `Savings[4]` array lands with the shop
 /// savings draw (`ItemSlot.DrawMoney`'s `fromSavings` arm); the `Custom`
-/// dictionary (`:344`) lands with the medal-savings arm
+/// dictionary (`:237`) lands with the medal-savings arm
 /// (`CustomCurrencySingleCoin.DrawSavingsMoney` → `CoinSlot.UpdateCustom`,
-/// `CoinSlot.cs:230-238` — keyed by the currency's ITEM id, 3817).
+/// `CoinSlot.cs:244-252` — keyed by the currency's ITEM id, 3817).
 #[derive(Clone, Debug, Default)]
 pub struct CoinSlotState {
     chest_entries: Vec<CoinEntry>,
     inventory_entries: Vec<CoinEntry>,
-    /// `CoinSlot.Savings` (`CoinSlot.cs:341`, `new CoinEntry[4]`): the shop
+    /// `CoinSlot.Savings` (`CoinSlot.cs:231`, `new CoinEntry[4]`): the shop
     /// savings pile's four coin cells (copper..platinum).
     savings_entries: Vec<CoinEntry>,
-    /// `CoinSlot.Custom` (`CoinSlot.cs:344`, `Dictionary<int, CoinEntryRef>`):
+    /// `CoinSlot.Custom` (`CoinSlot.cs:237`, `Dictionary<int, CoinEntryRef>`):
     /// one entry per custom-currency item id, created on first draw.
     custom_entries: std::collections::HashMap<u16, CoinEntry>,
 }
 
 impl CoinSlotState {
-    /// The static constructor's array sizes (`CoinSlot.cs:341-343`).
+    /// The static constructor's array sizes (`CoinSlot.cs:231-235`).
     pub fn new() -> Self {
         Self {
             savings_entries: vec![CoinEntry::default(); 4],
@@ -323,10 +319,10 @@ impl CoinSlotState {
         }
     }
 
-    /// `CoinSlot.UpdateSlotAnims` (`CoinSlot.cs:256-274`) — the vanilla runs
-    /// it per frame after the interface layers draw (`Main.cs:44936`); the
-    /// savings array steps FIRST (`:258-261`), the Custom dictionary LAST
-    /// (`:270-273`).
+    /// `CoinSlot.UpdateSlotAnims` (`CoinSlot.cs:274-292`) — the vanilla runs
+    /// it per frame after the interface layers draw (`Main.cs:46100`); the
+    /// savings array steps FIRST (`:276-279`), the Custom dictionary LAST
+    /// (`:288-291`).
     pub fn update_slot_anims(&mut self) {
         for e in &mut self.savings_entries {
             e.update_anim();
@@ -342,12 +338,7 @@ impl CoinSlotState {
         }
     }
 
-    /// `CoinSlot.UpdateSavings` (`CoinSlot.cs:225-228`): the savings cell's
-    /// draw parameters — the entry's type is `71 + slot` (copper..platinum),
-    /// the jump scale is `SavingsCoinJumpScale` (10).
-    // [merge-P] duplicate fn update_savings removed (same-scope duplicate; longest implementation kept)
-
-    /// `CoinSlot.UpdateCustom` (`CoinSlot.cs:230-238`): the custom-currency
+    /// `CoinSlot.UpdateCustom` (`CoinSlot.cs:244-252`): the custom-currency
     /// cell's draw parameters — the dictionary is keyed by the currency's
     /// ITEM id (`DrawSavingsMoney` passes `_valuePerUnit.Keys.ElementAt(0)`
     /// = 3817), a missing key inserts a fresh `CoinEntryRef`, and the
@@ -360,10 +351,10 @@ impl CoinSlotState {
             .update_state(currency_item, count, SAVINGS_COIN_JUMP_SCALE)
     }
 
-    /// `CoinSlot.UpdateSavings` (`CoinSlot.cs:225-228`):
+    /// `CoinSlot.UpdateSavings` (`CoinSlot.cs:239-242`):
     /// `Savings[slot].UpdateState(71 + slot, count, SavingsCoinJumpScale)`
     /// — the savings cell's coin type is `71 + slot` (copper..platinum) and
-    /// the jump scale is the savings constant 10 (`:337`).
+    /// the jump scale is the savings constant 10 (`:223`).
     pub fn update_savings(&mut self, slot: usize, count: u32) -> CoinDrawState {
         match self.savings_entries.get_mut(slot) {
             Some(e) => e.update_state(71 + slot as u16, count, SAVINGS_COIN_JUMP_SCALE),
@@ -371,8 +362,8 @@ impl CoinSlotState {
         }
     }
 
-    /// `CoinSlot.ForceSlotState` (`CoinSlot.cs:374-390`): the rank reset the
-    /// transfer tails call (`ItemSlot.cs:490/:774/:796/:810/:848/:1016/:1119`).
+    /// `CoinSlot.ForceSlotState` (`CoinSlot.cs:294-308`): the rank reset the
+    /// transfer tails call (`ItemSlot.cs:462/:746/:768/:782/:820/:988/:1091/:1725`).
     /// Contexts 0/1/2 ride the inventory array (the grid's slot indices and
     /// the coin row's vanilla numbering share it), 3/4 the chest array.
     pub fn force_slot_state(&mut self, slot: i32, context: i32, kind: u16, count: u32) {
@@ -391,8 +382,8 @@ impl CoinSlotState {
         }
     }
 
-    /// `CoinSlot.UpdateDrawState` (`CoinSlot.cs:392-422`): the cell's draw
-    /// parameters; unmapped contexts get the neutral state (`:405-419`).
+    /// `CoinSlot.UpdateDrawState` (`CoinSlot.cs:310-330`): the cell's draw
+    /// parameters; unmapped contexts get the neutral state (`:324-329`).
     pub fn update_draw_state(
         &mut self,
         slot: i32,
@@ -437,7 +428,7 @@ impl CoinSlotState {
     }
 }
 
-/// The `UpdateDrawState` tail's neutral state (`CoinSlot.cs:405-419`).
+/// The `UpdateDrawState` tail's neutral state (`CoinSlot.cs:324-329`).
 fn neutral() -> CoinDrawState {
     CoinDrawState {
         fade_item: 0,

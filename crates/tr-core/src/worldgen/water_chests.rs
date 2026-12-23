@@ -22,7 +22,7 @@ use crate::world::World;
 /// `WorldGen.beachDistance` (380 — the `evil.rs` slice).
 const BEACH_DISTANCE: i32 = 380;
 
-/// `Main.UnderworldLayer` (`Main.cs:2790`: maxTilesY − 200).
+/// `Main.UnderworldLayer` (`Main.cs:3000`: maxTilesY − 200).
 fn underworld_layer(world: &World) -> i32 {
     world.height - 200
 }
@@ -50,6 +50,7 @@ pub(crate) fn pass_water_chests(
     extra_liquid: bool,
     rng: &mut Rng,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
+    mut progress: Option<&mut dyn super::pipeline::GenProgressHook>,
 ) {
     let uw = underworld_layer(world);
     // `:17362-17382` — the ocean-cave treasure anchors (unconditional; every
@@ -112,6 +113,10 @@ pub(crate) fn pass_water_chests(
     }
     let mut j = 0;
     while (j as f64) < 9.0 * num5 {
+        // `:17391-17392` — `progress.Set(j / (9.0 * num5))`.
+        if let Some(p) = progress.as_deref_mut() {
+            p.set_progress(j as f64 / (9.0 * num5));
+        }
         j += 1;
         // `:17400-17429` — the main-item cycle with the 1/10 override.
         let mut num6: u16;
@@ -242,7 +247,7 @@ mod tests {
         let mut gv = super::super::pipeline::GenVars::default();
         let mut rng = Rng(0x5EED);
         pass_water_chests(
-            &mut world, &mut gv, 20.0, 50.0, ChestSeedFlags::default(), false, &mut rng, None,
+            &mut world, &mut gv, 20.0, 50.0, ChestSeedFlags::default(), false, &mut rng, None, None,
         );
         assert_eq!(rng.0, Rng(0x5EED).0, "the size guard draws nothing");
     }
@@ -258,7 +263,7 @@ mod tests {
         // treasure arm only by zeroing the scatter via the width guard?
         // No — the full pass runs; the water column satisfies both arms.
         pass_water_chests(
-            &mut world, &mut gv, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None,
+            &mut world, &mut gv, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None, None,
         );
         let chests = world
             .tiles
@@ -279,8 +284,8 @@ mod tests {
         gvb.num_ocean_cave_treasure = 1;
         gva.ocean_cave_treasure[0] = (100, 62);
         gvb.ocean_cave_treasure[0] = (100, 62);
-        pass_water_chests(&mut a, &mut gva, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None);
-        pass_water_chests(&mut b, &mut gvb, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None);
+        pass_water_chests(&mut a, &mut gva, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None, None);
+        pass_water_chests(&mut b, &mut gvb, 20.0, 200.0, ChestSeedFlags::default(), false, &mut Rng(42), None, None);
         assert_eq!(a.tiles, b.tiles, "a == b");
     }
 }

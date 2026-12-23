@@ -3,14 +3,14 @@
 //! slice after d112 `resolve_tile_def` / d113 `try_get_tile_bounds` / e11
 //! tile-based death checks):
 //!
-//! * `CallPostPlacementPlayerHook` (`TileObjectData.cs:5269-5283`) →
+//! * `CallPostPlacementPlayerHook` (`TileObjectData.cs:5270-5284`) →
 //!   `tileobject::call_post_placement_player_hook` (+ the `_with_def` body),
 //!   wired at `Player.cs:40144` (`edit::place_item_tile`) and `:45816`
 //!   (`world_sim::editing::try_replanting_tree`).
-//! * `OriginToTopLeft` (`:5285-5292`, the `Chest.AfterPlacement_Hook` opener
+//! * `OriginToTopLeft` (`:5286-5293`, the `Chest.AfterPlacement_Hook` opener
 //!   `Chest.cs:562`) → `tileobject::origin_to_top_left`.
 //! * `CheckWaterDeath(int, int)` / `CheckLavaDeath(int, int)`
-//!   (`:5073-5081` / `:5097-5105`) → `check_water_death_for_style` /
+//!   (`:5074-5082` / `:5098-5106`) → `check_water_death_for_style` /
 //!   `check_lava_death_for_style` — the style-indexed readers of
 //!   `UsesGlobalLiquidChecks`, the flag `ApplyNaturalObjectRules`
 //!   (`:1847-1851`) sets on every natural object.
@@ -42,14 +42,15 @@ fn instance(kind: u16, style: i32, alternate: i32) -> TileObjectInstance {
     }
 }
 
-// ---- CallPostPlacementPlayerHook (TileObjectData.cs:5269-5283) ----
+// ---- CallPostPlacementPlayerHook (TileObjectData.cs:5270-5284) ----
 
 #[test]
-fn w4_d114_post_hook_registry_defs_are_documented_noops() {
-    // Wave A keeps every generated hook body as `hook: None` with the C#
-    // method name in `callback` — the invocation seam answers false without
-    // touching the world. Chest 21 (:3465), dresser 88 (:3202), item frame
-    // 395 (:3950), training dummy 378 (:2998).
+fn w4_d114_post_hook_registry_defs_are_s1_f_7_wave_b_noops() {
+    // Tracked staging — S1-F-7 wave B (docs/ROADMAP.md), docs/ANALYSIS.md
+    // W4-d114: wave A keeps every generated post-placement hook body as
+    // `hook: None` with the C# method name in `callback`, so the invocation
+    // seam answers false without touching the world. Chest 21 (:3466),
+    // dresser 88 (:3203), item frame 395 (:3951), training dummy 378 (:2999).
     let w = world();
     for (kind, callback, processed) in [
         (21u16, "Chest.AfterPlacement_Hook", false),
@@ -72,14 +73,21 @@ fn w4_d114_post_hook_registry_defs_are_documented_noops() {
 }
 
 #[test]
-fn w4_d114_post_hook_unregistered_kind_or_bad_style_is_false() {
+fn w4_d114_post_hook_unregistered_kind_is_false() {
     let w = world();
-    // :5271-5275 — `_data[type] == null` (dirt 1) resolves nothing.
+    // :5272-5276 — `_data[type] == null` (dirt 1) resolves nothing.
     let data = instance(1, 0, 0);
     assert!(!call_post_placement_player_hook(
         &w, 10, 12, 1, 0, 1, 0, &data
     ));
-    // A negative style throws in C# (:5132-5135); the port degrades to false.
+}
+
+#[test]
+fn w4_d114_negative_style_port_degradation_post_hook_is_false() {
+    // PORT DEGRADATION (documented deviation, docs/ANALYSIS.md W4-d114): C#
+    // `GetTileData` throws ArgumentOutOfRangeException for style < 0
+    // (:5133-5136); the port degrades to false.
+    let w = world();
     let data = instance(21, 0, 0);
     assert!(!call_post_placement_player_hook(
         &w, 10, 12, 21, -1, 1, 0, &data
@@ -96,7 +104,7 @@ fn ok_hook(_w: &World, _x: i32, _y: i32, _k: u16, _s: i32, _d: i32, _a: i32) -> 
 
 #[test]
 fn w4_d114_post_hook_bad_return_quirk() {
-    // :5282 — `return hook(...) == badReturn`: with the chest metadata
+    // :5283 — `return hook(...) == badReturn`: with the chest metadata
     // (badReturn -1, the FAILURE return of Chest.AfterPlacement_Hook,
     // Chest.cs:564-566) the C# answers TRUE when the hook FAILED. Verbatim.
     let w = world();
@@ -139,7 +147,7 @@ fn coord_hook(_w: &World, x: i32, y: i32, _k: u16, _s: i32, _d: i32, _a: i32) ->
 
 #[test]
 fn w4_d114_post_hook_processed_coordinates_subtract_origin() {
-    // :5277-5281 — processedCoordinates subtracts the RESOLVED def's Origin;
+    // :5278-5282 — processedCoordinates subtracts the RESOLVED def's Origin;
     // unprocessed hooks receive the raw target (the chest passes false and
     // re-derives the top-left itself via OriginToTopLeft, Chest.cs:562).
     let w = world();
@@ -176,7 +184,7 @@ fn alt_hook(_w: &World, _x: i32, _y: i32, _k: u16, _s: i32, _d: i32, alt: i32) -
 
 #[test]
 fn w4_d114_post_hook_reads_data_alternate_not_the_parameter() {
-    // :5271/:5282 — the body reads `data.alternate` everywhere; the standalone
+    // :5272/:5283 — the body reads `data.alternate` everywhere; the standalone
     // `alternate` parameter is never read (kept 1:1 in the port signature).
     let w = world();
     let def = TileObjectDef {
@@ -192,47 +200,64 @@ fn w4_d114_post_hook_reads_data_alternate_not_the_parameter() {
     let data = instance(21, 0, 3);
     call_post_placement_player_hook_with_def(&w, 10, 12, 21, 0, 1, &def, &data);
     assert_eq!(SEEN_ALT.load(Ordering::SeqCst), 3);
+    // The public wrapper is the only entry point carrying the standalone
+    // `alternate` argument: pass a value differing from `data.alternate` (7
+    // vs 3). The registry def's hook is still `None` (S1-F-7 wave B), so the
+    // observable result is `false`; the data.alternate payload itself is
+    // pinned through `_with_def` above.
+    let registry_def = def_for_tile(21).unwrap();
+    assert!(registry_def.hook_post_place_my_player.hook.is_none());
+    assert!(!call_post_placement_player_hook(
+        &w, 10, 12, 21, 0, 1, /* alternate */ 7, &data
+    ));
 }
 
-// ---- OriginToTopLeft (TileObjectData.cs:5285-5292) ----
+// ---- OriginToTopLeft (TileObjectData.cs:5286-5293) ----
 
 #[test]
 fn w4_d114_origin_to_top_left_shifts_by_resolved_origin() {
-    // Chest 21: Origin (0,1) (:3462) — the anchor row is the BOTTOM row.
+    // Chest 21: Origin (0,1) (:3463) — the anchor row is the BOTTOM row.
     assert_eq!(origin_to_top_left(21, 0, Point16::new(10, 12)), Point16::new(10, 11));
-    // Oasis plants 530: Origin (1,1) (Style3x2 :3171, chain :3266-3272).
+    // Oasis plants 530: Origin (1,1) (Style3x2 :3172, chain :3267-3273).
     assert_eq!(origin_to_top_left(530, 0, Point16::new(10, 12)), Point16::new(9, 11));
-    // Sub-tile resolution: piano 87 style 15 keeps Origin (1,1) (:3245 CopyFrom).
+    // Sub-tile resolution: piano 87 style 15 keeps Origin (1,1) (:3246 CopyFrom).
     assert_eq!(origin_to_top_left(87, 15, Point16::new(10, 12)), Point16::new(9, 11));
 }
 
 #[test]
 fn w4_d114_origin_to_top_left_leaves_unresolved_points_unchanged() {
-    // :5288 — `tileData != null` gates the shift: unregistered dirt 1 and a
-    // negative style (the C# throw, degraded) keep the point.
+    // :5288 — `tileData != null` gates the shift: unregistered dirt 1 keeps
+    // the point.
     assert_eq!(origin_to_top_left(1, 0, Point16::new(10, 12)), Point16::new(10, 12));
+}
+
+#[test]
+fn w4_d114_negative_style_port_degradation_origin_to_top_left_unchanged() {
+    // PORT DEGRADATION (documented deviation, docs/ANALYSIS.md W4-d114): C#
+    // `GetTileData` throws ArgumentOutOfRangeException for style < 0
+    // (:5133-5136); the port keeps the point unchanged.
     assert_eq!(origin_to_top_left(21, -1, Point16::new(10, 12)), Point16::new(10, 12));
 }
 
-// ---- CheckWaterDeath/CheckLavaDeath(type, style) (:5073-5105) ----
+// ---- CheckWaterDeath/CheckLavaDeath(type, style) (:5074-5106) ----
 
 #[test]
 fn w4_d114_water_death_style_def_wins_when_not_global() {
     // Torch 4: UsesGlobalLiquidChecks false, WaterDeath true (StyleTorch
-    // :4590, Main.tileWaterDeath[4] true, Main.cs:8062) → true; the style-8
-    // underwater sub-tile sets WaterDeath = false (:4609) → false despite
+    // :4591, Main.tileWaterDeath[4] true, Main.cs:8348) → true; the style-8
+    // underwater sub-tile sets WaterDeath = false (:4610) → false despite
     // the global table — the STYLE resolution matters on the water side too.
     assert!(check_water_death_for_style(4, 0));
     assert!(!check_water_death_for_style(4, 8));
     // Fireplace 405 / shadow candle 646 / peace candle 372: WaterDeath false
     // in the def (no WaterDeath assignment in their chains) but present in
-    // Main.tileWaterDeath (Main.cs:8309/:9504/:9508) → the DEF wins: false.
+    // Main.tileWaterDeath (Main.cs:8595/:9790/:9794) → the DEF wins: false.
     for kind in [405u16, 646, 372] {
         assert!(!def_for_tile(kind).unwrap().uses_global_liquid_checks);
         assert!(!def_for_tile(kind).unwrap().water_death);
         assert!(!check_water_death_for_style(kind, 0));
     }
-    // Campfire 215 (TileID.cs:616): WaterDeath true (global table too, :8061) → true.
+    // Campfire 215 (TileID.cs:616): WaterDeath true (global table too, Main.cs:8347) → true.
     assert!(check_water_death_for_style(215, 0));
 }
 
@@ -240,34 +265,41 @@ fn w4_d114_water_death_style_def_wins_when_not_global() {
 fn w4_d114_water_death_style_natural_objects_read_the_global_table() {
     // ApplyNaturalObjectRules (:1847-1851) sets UsesGlobalLiquidChecks — the
     // def's own flags stop mattering. Life fruit 236 sets WaterDeath = true
-    // (:4004) but is natural (:4002) and 236 is NOT in Main.tileWaterDeath
+    // (:4005) but is natural (:4003) and 236 is NOT in Main.tileWaterDeath
     // → false (the global table wins over the def flag).
     let def = def_for_tile(236).unwrap();
     assert!(def.uses_global_liquid_checks && def.water_death);
     assert!(!check_water_death_for_style(236, 0));
-    // Unregistered kinds answer the global table: vines 51 (Main.cs:8063)
-    // true, dirt 1 false; 697 (:8064) true.
+    // Unregistered kinds answer the global table: vines 51 (Main.cs:8349)
+    // true, dirt 1 false; 697 (:8350) true.
     assert!(check_water_death_for_style(51, 0));
     assert!(check_water_death_for_style(697, 0));
     assert!(!check_water_death_for_style(1, 0));
-    // Negative style: the C# throw degrades to the global table.
+}
+
+#[test]
+fn w4_d114_negative_style_port_degradation_water_death_reads_global_table() {
+    // PORT DEGRADATION (documented deviation, docs/ANALYSIS.md W4-d114): C#
+    // `GetTileData` throws ArgumentOutOfRangeException for style < 0
+    // (:5133-5136); the port falls back to the global table. Positive-style
+    // counterparts above pin the C#-defined path.
     assert!(check_water_death_for_style(215, -1));
     assert!(!check_water_death_for_style(1, -1));
 }
 
 #[test]
 fn w4_d114_lava_death_style_def_vs_global_and_subtile_resolution() {
-    // Piano 87 base: LavaDeath true (Style3x2 :3178) → true; style 15 sub-tile
-    // sets LavaDeath = false (:3246) → false — the STYLE resolution matters.
+    // Piano 87 base: LavaDeath true (Style3x2 :3179) → true; style 15 sub-tile
+    // sets LavaDeath = false (:3247) → false — the STYLE resolution matters.
     assert!(check_lava_death_for_style(87, 0));
     assert!(!check_lava_death_for_style(87, 15));
     assert!(!def_for_tile(87).unwrap().uses_global_liquid_checks);
     // Natural objects read Main.tileLavaDeath: oasis plants 530 def LavaDeath
-    // false (:3268) but natural (:3271) and Main.tileLavaDeath[530] = true
-    // (Main.cs:7387) → true. Ash plants 637 def LavaDeath true (inherited
-    // from Style1x1Plant_Height22 :4285) but natural (:4322) and
-    // Main.tileLavaDeath[637] = false (Main.cs:7383) → false. Grass 3:
-    // natural (:4298), table true (Main.cs:8068) → true.
+    // false (:3269) but natural (:3272) and Main.tileLavaDeath[530] = true
+    // (Main.cs:7673) → true. Ash plants 637 def LavaDeath true (inherited
+    // from Style1x1Plant_Height22 :4286) but natural (:4323) and
+    // Main.tileLavaDeath[637] = false (Main.cs:7669) → false. Grass 3:
+    // natural (:4299), table true (Main.cs:8354) → true.
     assert!(check_lava_death_for_style(530, 0));
     assert!(!check_lava_death_for_style(637, 0));
     assert!(check_lava_death_for_style(3, 0));
@@ -281,11 +313,11 @@ fn w4_d114_lava_death_style_def_vs_global_and_subtile_resolution() {
 fn w4_d114_apply_natural_object_rules_flag_census() {
     // Every `ApplyNaturalObjectRules()` call site in Initialize sets
     // UsesCustomCanPlace = false + UsesGlobalLiquidChecks = true (:1849-1850).
-    // Top-level kinds, by call-site line: 530 (:3271), 28 (:3549), 31 (:3995),
-    // 236 (:4002), 238 (:4019), the plant band 3/24/71/110/201/61/637
-    // (:4298-4323) and 73/74/113 (:4326-4335), 184 (:4687), the Style1x1Drip
-    // base (:4707, copied by 373/374/375 :4709-4714 and 461/709), 233
-    // (:4967), 185 (:4978), 165 (:4992).
+    // Top-level kinds, by call-site line: 530 (:3272), 28 (:3550), 31 (:3996),
+    // 236 (:4003), 238 (:4020), the plant band 3/24/71/110/201/61/637
+    // (:4299-4323) and 73/74/113 (:4327-4335), 184 (:4688), the Style1x1Drip
+    // base (:4708, copied by 373/374/375 :4710-4715 and 461/709), 233
+    // (:4968), 185 (:4979), 165 (:4993).
     for kind in [
         530u16, 28, 31, 236, 238, 3, 24, 71, 110, 201, 61, 637, 73, 74, 113, 184, 373, 374,
         375, 461, 709, 233, 185, 165,
@@ -295,21 +327,21 @@ fn w4_d114_apply_natural_object_rules_flag_census() {
         assert!(def.uses_global_liquid_checks, "kind {kind} natural (:1850)");
         assert!(!def.uses_custom_can_place, "kind {kind} natural (:1849)");
     }
-    // The sub-tile call sites: 233 sub0 (:4972), 185 sub0 (:4983), 165 sub0/1/2
-    // (:4995/:5001/:5008) — each carries the flags on the SUB-TILE def.
+    // The sub-tile call sites: 233 sub0 (:4973), 185 sub0 (:4984), 165 sub0/1/2
+    // (:4996/:5002/:5009) — each carries the flags on the SUB-TILE def.
     for (kind, style) in [(233u16, 0), (185, 0), (165, 0), (165, 1), (165, 2)] {
         let sub = get_tile_data(def_for_tile(kind).unwrap(), style, 0).unwrap();
         assert!(sub.uses_global_liquid_checks, "{kind} sub{style} (:1850)");
         assert!(!sub.uses_custom_can_place, "{kind} sub{style} (:1849)");
     }
-    // The 184 alternates (:4688-4699, addAlternate 33/66/99 at :4691/:4695/
-    // :4699) CopyFrom the natural newTile — the flags ride the copy
+    // The 184 alternates (:4689-4700, addAlternate 33/66/99 at :4692/:4696/
+    // :4700) CopyFrom the natural newTile — the flags ride the copy
     // (alternate indices 1..=3).
     let base = def_for_tile(184).unwrap();
     assert_eq!(base.alternates.len(), 3, "addAlternate 33/66/99");
     for alt in 1..=3 {
         let a = get_tile_data(base, 0, alt).unwrap();
-        assert!(a.uses_global_liquid_checks, "184 alt{alt} copies :4687");
+        assert!(a.uses_global_liquid_checks, "184 alt{alt} copies :4688");
         assert!(!a.uses_custom_can_place);
     }
 }

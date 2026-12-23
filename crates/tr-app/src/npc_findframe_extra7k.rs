@@ -30,8 +30,8 @@
 //!   10). The `frame.Width = 180` write (`:67726`) is DRAW-side —
 //!   the 668 Deerclops precedent (`npc.rs:19488`: "vestigial ... the
 //!   draw builds its own rect"); the frame machine carries rows
-//!   only. `Main.npcFrameCount[657]` = **16** (`Main.cs:67149`
-//!   entry 8) — the sheet is the 2x16 boss grid, rows are NOT
+//!   only. `Main.npcFrameCount[657]` = **16** (`Main.cs:2114`,
+//!   ids 650-659) — the sheet is the 2x16 boss grid, rows are NOT
 //!   wrapped by the count (the arm's own 4/7/10/13/20/24 bounds
 //!   rule).
 //! * 658/659 QueenSlimeMinionBlue/Pink — the slime strip group
@@ -46,7 +46,7 @@
 //!   stride walks the FULL sheet wrapping to 0 (`:71757-71760`).
 //!   The `type == 302 || type == 304` spriteDirection snap
 //!   (`:71739-71742`) is the town slimes' — 658/659 write no flip.
-//!   Counts **2** and **2** (`Main.cs:67149` entries 9-10).
+//!   Counts **2** and **2** (`Main.cs:2114`, ids 658-659).
 //! * 660 QueenSlimeMinionPurple — the eye group `case 2/23/121/
 //!   169/190-194/317/318/660` (`NPC.cs:74942-75007`, our label
 //!   `:74953`): the `localAI[0] == 0f` one-time init LATCH
@@ -60,7 +60,7 @@
 //!   override at `:74994-74997`, NOT the group's 8), the FULL-count
 //!   wrap to 0 (`:75003-75006`). The `type == 23` dust block
 //!   (`:74955-74961`) is the Cursed Eye's — NOT 660's. Count **4**
-//!   (`Main.cs:67150` entry 1).
+//!   (`Main.cs:2115`, ids 660-669).
 //! * 661 EmpressButterfly — the butterfly group `case 356/444/653/
 //!   661` (`NPC.cs:73685-73719`, our label `:73688`): the VERBATIM
 //!   7j HellButterfly machine copy (the 7j/7i ONE-group precedent;
@@ -71,7 +71,7 @@
 //!   at `7*4-1 = 27` (`:73709-73712`), and NO colour-bank offset —
 //!   the `:73714` gate (`type != 444 && type != 653 && type !=
 //!   661`) EXCLUDES 661 (356-only; aiStyle 65's prismatic dye is
-//!   draw-side). Count **3** (`Main.cs:67150` entry 2).
+//!   draw-side). Count **3** (`Main.cs:2115`, id 661).
 //! * 662 PirateGhost — the floater group `case 48/49/51/60/82/93/
 //!   137/182/210/211/253/316/634/662/664` (`NPC.cs:75772-75833`,
 //!   our label `:75785`): the extra-3 FloatyGross machine shape —
@@ -81,7 +81,7 @@
 //!   the type-48 `num291 = 5` override does NOT apply) and the
 //!   FULL-count wrap (`:75829-75832` — the `:75816` decrement gate
 //!   `type == 49 || 51 || 60 || 634` EXCLUDES 662: the ghost walks
-//!   all **4** rows, `Main.cs:67150` entry 3, unlike its 634
+//!   all **4** rows, `Main.cs:2115` id 662, unlike its 634
 //!   sibling's count−1 flap). ZERO RNG: the `:75793`
 //!   `Main.rand.Next(10)` draw short-circuits on `type == 634` —
 //!   662 draws NOTHING (the 7h-published SporeBat seam contract's
@@ -108,12 +108,12 @@
 //! `Collision.`/`WorldGen.`/`Framing.`).
 //!
 //! Row convention: frame ROW indices, not pixels (the C#'s `num`
-//! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:67082`'s
-//! 697-entry initializer, 10 entries per line from `:67084` = ids
-//! 0-9, so `:67149` = ids 650-659 and `:67150` = ids 660-669):
-//! 657 = **16** (`:67149` entry 8), 658 = **2** (entry 9), 659 =
-//! **2** (entry 10), 660 = **4** (`:67150` entry 1), 661 = **3**
-//! (entry 2), 662 = **4** (entry 3) — counted entry-by-entry in
+//! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:2047`'s
+//! 697-entry initializer, :2047-2119; ids 650-659 on `:2114`
+//! (`7, 7, 7, 3, 4, 6, 27, 16, 2, 2`) and ids 660-669 on `:2115`
+//! (`4, 3, 4, 23, 6, 1, 1, 2, 8, 8`)): 657 = **16**, 658 = **2**,
+//! 659 = **2**, 660 = **4**, 661 = **3**, 662 = **4** — counted
+//! entry-by-entry in
 //! [`FindFrameExtra7kKind::frame_count`] and cross-checked against
 //! `render/entities.rs::NPC_FRAME_COUNT` (all 697 slots re-diffed =
 //! ZERO mismatches, a mechanical text-parse diff). The boss arm
@@ -165,11 +165,9 @@ impl FindFrameExtra7kKind {
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry, 10 per line from `:67084`): 657 = 16
-    /// (`:67149` entry 8), 658 = 2 (entry 9), 659 = 2 (entry 10),
-    /// 660 = 4 (`:67150` entry 1), 661 = 3 (entry 2), 662 = 4
-    /// (entry 3).
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// `:2114-2115`): 657 = 16, 658 = 2, 659 = 2 (`:2114` ids
+    /// 650-659), 660 = 4, 661 = 3, 662 = 4 (`:2115` ids 660-669).
     pub fn frame_count(self) -> u32 {
         match self {
             Self::QueenSlimeBoss => 16,
@@ -209,10 +207,10 @@ pub fn find_frame_kind_extra7k(vanilla_type: i16) -> Option<FindFrameExtra7kKind
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// accumulator feeds are documented per witness).
-    pub counter: f32,
+    /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`);
+    /// accumulated in f64 with the f32 per-tick feeds widened after
+    /// the float arithmetic, matching the C# double accumulator.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — 660/662 write `vx * 0.1f` (`:74990`/
@@ -439,12 +437,14 @@ pub fn find_frame_extra7k(kind: FindFrameExtra7kKind, s: &mut FrameState, i: &Fr
         // precedent). NO colour bank: the `:73714` gate excludes
         // 444/653/661.
         FindFrameExtra7kKind::EmpressButterfly => {
-            let num143 = 7.0f32;
+            let num143 = 7.0f64;
             // `:73691-73692` — the tilt + the UNCONDITIONAL copy.
             s.rotation = i.vx * 0.3;
             s.sprite_dir = i.direction;
-            // `:73693` — the velocity-fed accumulator.
-            s.counter += 1.0 + (i.vx.abs() + i.vy.abs()) / 2.0;
+            // `:73693` — the velocity-fed accumulator: the quotient is
+            // f32 in C# and widened to the double frameCounter.
+            let half = ((i.vx.abs() + i.vy.abs()) / 2.0f32) as f64;
+            s.counter += 1.0 + half;
             // `:73694-73713` — rows 0/1/2/1, reset at 7*4-1 = 27.
             if s.counter < num143 {
                 s.row = 0;
@@ -519,9 +519,9 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:67082` initializer cross-check:
-    /// 657=16 :67149 entry 8, 658=2 entry 9, 659=2 entry 10,
-    /// 660=4 :67150 entry 1, 661=3 entry 2, 662=4 entry 3).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check;
+    /// entries 657-659 on `:2114`, 660-662 on `:2115`:
+    /// 657=16, 658=2, 659=2, 660=4, 661=3, 662=4).
     #[test]
     fn f26s7k_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
@@ -695,7 +695,7 @@ mod tests {
     }
 
     /// The minion strip: still (num2 = 0) feeds +1 — BOTH minions
-    /// are 2-row sheets (`Main.cs:67149` entries 9-10), cycling
+    /// are 2-row sheets (`Main.cs:2114` ids 658-659), cycling
     /// 0×8 / 1×8. Moving (vx ≠ 0, num2 = 1) feeds +2 (step every
     /// 4th), airborne rising (num2 = 2) also +2, falling (num2 = 3)
     /// +2, attacking (aiAction 1, num2 = 4) +3 — the 7f vectors
@@ -808,13 +808,24 @@ mod tests {
         assert_eq!(rows, vec![0, 0, 1, 1, 2, 2, 1, 1, 1]);
         assert_eq!(s.counter, 0.0);
         assert_eq!(s.rotation, 2.0f32 * 0.3);
+        // The f64 accumulator (C# `double`, `NPC.cs:73693`): vx 0,
+        // vy 0.8f reaches 14.00000006 on tick 10 (row 2), where the
+        // old f32 total stalled at 13.999998 (row 1).
+        let mut s = FrameState::default();
+        let i = input(0.0, 0.8);
+        for _ in 0..9 {
+            find_frame_extra7k(k, &mut s, &i);
+        }
+        assert_eq!(s.row, 1);
+        find_frame_extra7k(k, &mut s, &i);
+        assert_eq!(s.row, 2);
         // The delegation-equality with the 7j twin over a grid.
         for vx in [0.0f32, 1.0, -2.0] {
             for vy in [0.0f32, -2.0, 2.0] {
-                for counter in [0.0f32, 6.0, 13.0, 26.0] {
+                for counter in [0.0f64, 6.0, 13.0, 26.0] {
                     let mut a = FrameState { counter, ..Default::default() };
                     let mut b = crate::npc_findframe_extra7j::FrameState {
-                        counter: counter as f64,
+                        counter,
                         ..Default::default()
                     };
                     let ia = FrameInput { vx, vy, direction: -1, ..Default::default() };
@@ -826,8 +837,8 @@ mod tests {
                         &ib,
                     );
                     assert_eq!(
-                        (a.row, a.counter as f64, a.sprite_dir, a.rotation),
-                        (b.row, b.counter as f64, b.sprite_dir, b.rotation),
+                        (a.row, a.counter, a.sprite_dir, a.rotation),
+                        (b.row, b.counter, b.sprite_dir, b.rotation),
                         "vx {vx} vy {vy} c {counter}"
                     );
                 }

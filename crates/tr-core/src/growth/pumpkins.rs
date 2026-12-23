@@ -82,9 +82,11 @@ pub fn place_pumpkin(world: &mut World, x: i32, super_y: i32, rng: &mut UnifiedR
 /// (k - num3) * 18 + num4 * 36`) standing on solid grass (types 2/477/492/109),
 /// and a pumpkin already 4 patches wide returns.
 ///
-/// `destroyObject` (`:53031-53034`) gates the KillTile-driven call, which the
-/// port never routes here (the worldgen sweep is its only caller), so the port
-/// omits the flag.
+/// `destroyObject` (`:53031-53034`) is untouched here because the guard is
+/// dead at both real callers — the holiday sweep (`:20243`, here) and the
+/// `UpdateWorld` growth pass (`:73146`, `growth.rs`) both run with
+/// `destroyObject == false`; the flag is only true transiently inside the
+/// KillTile-scope functions. So the port omits it.
 pub fn grow_pumpkin(world: &mut World, i: i32, j: i32) {
     let Some(t) = world.tile(i, j) else {
         return;

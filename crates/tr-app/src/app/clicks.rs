@@ -4660,6 +4660,9 @@ impl App {
                     if crate::ui::in_rect(m, handle) {
                         // `_dragYOffset = mouseY - handle.Y` (`:131-135`).
                         self.emote_scroll_drag = Some(m.y - handle[1]);
+                        // `_isDragging = true` (`:135`): the handle draws at
+                        // 1.0 (`:123`) through the synced `EmoteSystem` flag.
+                        self.emotes.scroll_dragging = true;
                     } else {
                         let value = crate::ui::panel::scrollbar_jump_value(
                             sb,
@@ -5700,11 +5703,14 @@ impl App {
     /// the view follows the pointer with the latched grab offset — the
     /// in-world twin of the front screens' hold.
     pub(crate) fn emote_scrollbar_drag(&mut self) {
+        // `_isDragging` mirror for the handle tint (`UIScrollbar.cs:109`/`:123`).
+        self.emotes.scroll_dragging = self.emote_scroll_drag.is_some();
         let Some(offset) = self.emote_scroll_drag else {
             return;
         };
         if !self.emotes.menu_open {
             self.emote_scroll_drag = None;
+            self.emotes.scroll_dragging = false;
             return;
         }
         let (sw, sh) = self.hud_screen_size();
@@ -5722,6 +5728,7 @@ impl App {
     /// drag latch clears on release.
     pub(crate) fn emote_scrollbar_release(&mut self) {
         self.emote_scroll_drag = None;
+        self.emotes.scroll_dragging = false;
     }
 
     /// The achievements overlay's hover edge (`FadedMouseOver`,

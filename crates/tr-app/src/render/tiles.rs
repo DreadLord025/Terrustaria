@@ -1986,6 +1986,7 @@ pub(crate) fn draw_tiles(
             world,
             npcs,
             player,
+            remote,
             frame_index: scratch.wof_draw_frame_index,
         };
         let (drew, body_drew) = crate::render::wof::draw_wof(
@@ -7294,12 +7295,13 @@ mod tests {
         assert_eq!(tr_core::wind::leaf_frequency(0.0) / 4, 3500);
         // The 5-draw seed cycle: the port's schedule advances the seed 12
         // times per second (60 fps / 5), the flame pass's convention.
-        // c20993 accepted deviation: C# advances TileFrameSeed BEFORE the
-        // first non-splash DoDraw (_drawCycleCounter starts at 0, Main.cs:
-        // 63404-63408), so its first drawn seed is one LCG step ahead and the
-        // cadence follows rendered frames; the port keeps the unstepped
-        // initial seed at t=0 and a wall-clock 12 Hz step, recorded in
-        // docs/ANALYSIS.md ("The per-rebuild emission cadence").
+        // C# advances TileFrameSeed BEFORE the first non-splash DoDraw
+        // (_drawCycleCounter starts at 0, Main.cs:427, 63404-63408), so its
+        // first drawn seed is one LCG step past the initial value, and the
+        // cadence follows rendered frames. The port reproduces the
+        // pre-first-draw step (`1 + floor(t*12)`), while the cadence stays a
+        // wall-clock 12 Hz (recorded in docs/ANALYSIS.md, "The per-rebuild
+        // emission cadence").
         let s0 = tr_core::flame::tile_frame_seed_at(0.0);
         let s1 = tr_core::flame::tile_frame_seed_at(1.0 / 12.0);
         assert_eq!(s1, tr_core::flame::random_next_seed(s0));
@@ -10147,6 +10149,28 @@ mod f576_audit3_tests {
                 "181-tick period at t {t}"
             );
         }
+    }
+
+    /// c20962/c20963 — the wall phase reads the integer fixed-update counter
+    /// (`DrawScratch::wall_anim_ticks`, advanced once per
+    /// `App::animate_tiles_phase` = the `DoUpdate_AnimateWalls` slot after
+    /// the focus-pause return), not `(anim_time * 60.0) as i32`.
+    #[test]
+    fn c20962_wall_ticks_come_from_the_fixed_update_counter() {
+        let raw = include_str!("tiles.rs");
+        let src = raw.replace("\r\n", "\n");
+        let walls = &src[src.find("pub(crate) fn draw_wall_layer_with_sight(").unwrap()..];
+        let head = &walls[..walls.find("for ty in y0..y1").unwrap()];
+        assert!(head.contains("let ticks = wall_anim_ticks;"));
+        assert!(!head.contains("anim_time * 60.0"));
+        assert_eq!(DrawScratch::default().wall_anim_ticks, 0);
+        let wr = include_str!("../app/frame/world.rs").replace("\r\n", "\n");
+        assert!(
+            wr.contains(
+                "self.scratch.wall_anim_ticks = self.scratch.wall_anim_ticks.wrapping_add(1);"
+            ),
+            "the wall tick advances in the post-focus-pause update slot"
+        );
     }
 
     /// c2252 — the half-brick join arm draws `drawData.finalColor` on every

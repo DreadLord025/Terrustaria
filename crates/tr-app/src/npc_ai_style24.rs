@@ -80,7 +80,7 @@ pub const STYLE24_BIRDS: &[BirdDefaults] = &[
 /// `CreateBoolSet(74, 297, 298, 442, 363, 365, 603, 609, 671, 672, 673,
 /// 674, 675)` — note it includes the four non-style-24 waterfowl (Duck2 363,
 /// DuckWhite2 365, Seagull2 603, Grebe2 609 — the aiStyle-68 swimming forms,
-/// `NPCID.cs:11403`/`:11407`/`:11883`/`:11895`, the `npc_ai_style68.rs`
+/// `NPCID.cs:11797`/`:11801`/`:12277`/`:12289`, the `npc_ai_style68.rs`
 /// family) and EXCLUDES Owl 611 / OwlMimic 689 (the owls never poop).
 /// (W4-d127 census fix: the prior note mislabelled these "Cardinal 363 /
 /// BlueJay 365 / Seagull 603 / Cormorant 609" — Cardinal is 298 and BlueJay
@@ -213,7 +213,7 @@ pub struct Style24Outcome {
     /// carried (x, y).
     pub poop_shot: Option<(f32, f32)>,
     /// `this.Transform(317)` (`NPC.cs:25503`) — the OwlMimic's DemonEyeOwl
-    /// reveal (`NPCID.cs:11311`). The core reset is applied to the slot
+    /// reveal (`NPCID.cs:11705`). The core reset is applied to the slot
     /// in-place ([`transform_core`]); the full `SetDefaults` (sounds,
     /// knockBackResist, the visuals) rides the wiring.
     pub transform: Option<i32>,
@@ -416,8 +416,9 @@ pub fn ai_style_24(
                         }
                     }
                 } else if n.ty == ty && n.ai0 != 1.0 && (cx - ncx).abs() < 320.0 {
-                    // :25532-25536 — a perched same-type neighbour within
-                    // 320 px: stay perched-ready and STOP the scan.
+                    // :25532-25536 — a same-type neighbour with ai[0] != 1f
+                    // (not in flight) within 320 px: stay perched-ready and
+                    // STOP the scan.
                     npc.ai[0] = 1.0;
                     break;
                 }
@@ -967,8 +968,9 @@ mod tests {
     }
 
     /// `NPC.cs:25513-25538` — the owl's night scan: a hidden town NPC
-    /// 32..320 px below sets ai[0] = 2; a perched same-type neighbour
-    /// within 320 px keeps ai[0] = 1 and breaks; day/rain skip the scan.
+    /// 32..320 px below sets ai[0] = 2; a same-type neighbour with
+    /// ai[0] != 1f (not in flight) within 320 px keeps ai[0] = 1 and
+    /// breaks; day/rain skip the scan.
     #[test]
     fn the_owl_scans_for_a_roost_at_night() {
         let mut w = air();
@@ -1069,13 +1071,13 @@ mod tests {
 
     /// W4-d127 FINAL item 4 — the owl-mimic Transform TARGET-KIND census:
     /// the 689 reveal targets **317 DemonEyeOwl** (aiStyle 2, the eye
-    /// family), NOT 473 BigMimicCorruption. `NPCID.cs:11311` DemonEyeOwl
-    /// = 317, `:11619` BigMimicCorruption = 473 — distinct kinds. The
+    /// family), NOT 473 BigMimicCorruption. `NPCID.cs:11705` DemonEyeOwl
+    /// = 317, `:12013` BigMimicCorruption = 473 — distinct kinds. The
     /// C#'s ONLY 689 Transform is `Transform(317)` (`NPC.cs:25503`); 473
     /// appears solely as a corrupt-biome SPAWN (`:3738`, the big-mimic
     /// ladder), never a transform target of the owl. The 317 row is in
-    /// THIS tree's kind table (data.rs:672/:1805 cs_id both ways, ai_style
-    /// 2 :6472, 30×32 :7896, 75 HP :10092, bestiary net_id 317) and its
+    /// THIS tree's kind table (data.rs:755/:1871 cs_id both ways, ai_style
+    /// 2 :6458, 30×32 :7888, 75 HP :10013, bestiary net_id 317) and its
     /// `2 => self.ai_002_eye_family` axis arm is live (the faithful
     /// npc_ai_eye re-port). This lane's completion drain
     /// (`world_sim/npcs.rs`, the 317 COMPLETION-ONLY kind swap) closes
@@ -1083,8 +1085,8 @@ mod tests {
     #[test]
     fn the_mimic_transform_target_is_317_not_473() {
         // The target-kind constants (NPCID.cs).
-        let demon_eye_owl: i32 = 317; // :11311
-        let big_mimic_corruption: i32 = 473; // :11619
+        let demon_eye_owl: i32 = 317; // :11705
+        let big_mimic_corruption: i32 = 473; // :12013
         assert_ne!(demon_eye_owl, big_mimic_corruption, "distinct kinds");
         // The reveal's request is 317, the eye-family kind (aiStyle 2).
         let w = air();
@@ -1115,8 +1117,8 @@ mod tests {
     /// poop set's four extra members are the aiStyle-68 WATERFOWL, not birds
     /// of this arm. Pins the doc-fix: Cardinal is 298 and BlueJay 297 (both
     /// style-24 members HERE, `NPCID.cs:10751-10752`), while 363/365/603/609
-    /// are Duck2/DuckWhite2/Seagull2/Grebe2 (`NPCID.cs:11403`/`:11407`/
-    /// `:11883`/`:11895`) — the old note's "Cardinal 363 / BlueJay 365" was a
+    /// are Duck2/DuckWhite2/Seagull2/Grebe2 (`NPCID.cs:11797`/`:11801`/
+    /// `:12277`/`:12289`) — the old note's "Cardinal 363 / BlueJay 365" was a
     /// mislabel. The owls 611/689 are style-24 but outside `BirdThatCanPoop`.
     #[test]
     fn the_census_splits_the_eleven_birds_from_the_four_waterfowl() {
@@ -1255,10 +1257,10 @@ mod tests {
     }
 
     /// W4-d127 chain-verify — the 317 row census (`NPC.cs:13047-13059`):
-    /// DemonEyeOwl IS rowed in this tree — `npc/data.rs:672`
-    /// (`DemonEyeOwl => 317`, the cs_id), `:1805` (`317 => DemonEyeOwl`,
-    /// `kind_from_net_id`), `:6472` (ai_style 2), `:7896` (30×32) and
-    /// `:10092` (lifeMax 75) — and routes to the eye machine through the
+    /// DemonEyeOwl IS rowed in this tree — `npc/data.rs:755`
+    /// (`DemonEyeOwl => 317`, the cs_id), `:1871` (`317 => DemonEyeOwl`,
+    /// `kind_from_net_id`), `:6458` (ai_style 2), `:7888` (30×32) and
+    /// `:10013` (lifeMax 75) — and routes to the eye machine through the
     /// live `2 => self.ai_002_eye_family` axis arm. Pins the ROW the
     /// transform targets so a drift breaks THIS lane's witness too.
     #[test]
@@ -1276,7 +1278,7 @@ mod tests {
         assert_eq!(n.max_hp, life_max);
         // The mimic keeps NO catchItem (STYLE24_BIRDS row 689) — the
         // reveal is combat-only; 317 is not npcCatchable either
-        // (`Main.cs:9326-9418` has no 317), so the friendly refresh
+        // (`Main.cs:9612-9703` has no 317), so the friendly refresh
         // the c8 head added reads false on both sides.
         assert!(!crate::bug_net::npc_catchable(317));
         assert!(!crate::bug_net::npc_catchable(689));
@@ -1397,54 +1399,49 @@ mod tests {
         assert!(npc_src.contains("style24_neighbors: Vec::new(),"));
     }
 
-    /// W4-d127 chain item 2 — the perched-bird gravity tail on a carrier
-    /// slot: a perched carrier bird with the row's box, stamped
-    /// neighbours and a negative-luck player runs the WHOLE seam shape
-    /// the axis arm applies: the module call, the gravity tail (perched
-    /// → gravity ON, the depth-scaled term), the dead-band snap and the
-    /// ground landing. Drives the module + tail pieces directly (the
-    /// private fn's shape is pinned by the source witness above).
+    /// W4-d127 chain item 2 + Audit 4 c10763 — the perched-bird gravity
+    /// tail on a carrier slot, driven through the REAL axis-24 family step
+    /// (`Npc::update_rng` → `24 => self.ai_024_bird_family`: the module
+    /// call, the `!out.no_gravity` gravity gate, `apply_depth_gravity`
+    /// and `integrate_town_collision`), not a local copy of the gravity /
+    /// snap. A perched Bird 74 resting on the floor row stays anchored,
+    /// and a perched bird in open air sinks by the depth-scaled term.
     #[test]
     fn the_perched_bird_lands_under_the_depth_scaled_gravity() {
         let mut w = air();
-        // A floor at row 70 (top y 1120): the bird at y 1110 (feet
-        // 1124, INSIDE the floor row) snaps out on the first tail pass.
+        // A floor at row 70 (top y 1120).
         for c in 0..200 {
             let i = w.index(c, 70);
             w.tiles[i] = Tile { kind: 1, ..Default::default() };
             w.tiles[i].flags |= FLAG_ACTIVE;
         }
         w.world_surface = 60.0;
-        let players = [player(2000.0, 1000.0, 0.0, false)];
-        let c = ctx(&players, &[]);
-        let mut n = bird(74, 100.0, 1110.0);
+        let mut p = crate::player::Player::spawn(&w);
+        let mut rng = UnifiedRandom::new(1);
+        // Resting perched bird: y 1106 → feet (1106 + 14) sit exactly on
+        // the floor top (1120).
+        let mut n = Npc::new(NpcKind::Bird, 100.0, 1106.0, 1, 0.0);
         n.ai[0] = 0.0; // perched
         n.local_ai[0] = 1.0;
-        let out = ai_style_24(&mut n, 74, &w, &c, &mut UnifiedRandom::new(1));
-        assert!(!out.no_gravity, "the perch arm returns gravity (:25542)");
-        // The tail's gravity term: depth-scaled 0.3. y = 1110 → y/16 =
-        // 69.375; the floor is 60 + 10*(200/4200)² = 60.0227; worldSurface/6
-        // = 10 → num2 = (69.375 - 60.0227)/10 = 0.9352 (inside [0.25, 1], no
-        // clamp) → g = 0.3 * 0.9352 = 0.2806, capped 10.
-        let g = crate::npc_ai_golem::body_gravity(n.y, w.width as i32, w.world_surface);
-        assert!((g - 0.2806).abs() < 1e-3, "depth-scaled gravity {g}");
-        n.vy = (n.vy + g).min(10.0);
-        let vy0 = n.vy;
-        assert!(vy0 > 0.0, "the perched bird starts falling");
-        // The ground snap (the tail's shape): feet (y + 14) cross row
-        // 70's top (1120) → snap to 1120 - 14 and zero vy.
-        let ny = n.y + n.vy;
-        let feet_row = ((ny + 14.0) / 16.0).floor() as i32;
-        let blocked = w
-            .tile((n.x / 16.0) as i32, feet_row)
-            .map_or(false, |t| t.active() && !t.inactive() && TILE_SOLID.has(t.kind));
-        assert!(blocked, "the feet cross the floor row");
-        if blocked && n.vy > 0.0 {
-            n.y = feet_row as f32 * 16.0 - 14.0;
-            n.vy = 0.0;
-        }
-        // The snap landed the bird EXACTLY on the floor top.
-        assert_eq!(n.y + 14.0, 1120.0, "the ground snap anchors the feet");
-        assert_eq!(n.vy, 0.0, "the landing zeroes vy");
+        n.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        // The perched arm keeps gravity ON (`:25542`); the tail adds the
+        // depth-scaled term and the tile collision clips it on the floor:
+        // y stays on the tile top, vy is zeroed, on_ground is set.
+        assert_eq!(n.y, 1106.0, "the floor anchors the perched bird");
+        assert_eq!(n.y + 14.0, 1120.0, "the feet sit on the floor top");
+        assert_eq!(n.vy, 0.0, "the floor clips the gravity step");
+        assert!(n.on_ground, "the tail lands the bird");
+        assert_eq!(n.ai[0], 0.0, "the perched arm stays perched");
+        // The gravity term the tail adds is the C# depth ramp
+        // (`NPC.cs:92182-92193`): `0.3 * clamp((y/16 - (60 + 10*(width /
+        // 4200)²)) / (worldSurface/6), 0.25, 1)`. A perched bird in open
+        // air sinks by exactly that term: y 1000 → num2 = 0.2477, clamped
+        // to 0.25 → g = 0.075.
+        let mut n2 = Npc::new(NpcKind::Bird, 100.0, 1000.0, 1, 0.0);
+        n2.ai[0] = 0.0;
+        n2.local_ai[0] = 1.0;
+        n2.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
+        assert!((n2.vy - 0.075).abs() < 1e-6, "depth-scaled gravity vy {}", n2.vy);
+        assert!((n2.y - 1000.075).abs() < 1e-4, "the tail moved y {}", n2.y);
     }
 }

@@ -25,8 +25,18 @@ fn texture_dims(p: &str) -> Result<(i32, i32)> {
         bail!("not a Texture2D asset (reader '{reader}')");
     }
     let mut r = tr_content::xnb::ByteReader::new(&f.payload);
-    let _ = r.read_i32()?;
+    let _format = r.read_i32()?;
     let w = r.read_i32()?;
     let h = r.read_i32()?;
+    let mip_count = r.read_i32()?;
+    // Same header bounds as `texture.rs`'s loader so a corrupt header is an error,
+    // not a bogus dimension line.
+    if !(1..=4096).contains(&w) || !(1..=4096).contains(&h) {
+        bail!("bad texture size {w}x{h}");
+    }
+    let max_mips = 32 - w.max(h).leading_zeros() as i32;
+    if !(1..=max_mips).contains(&mip_count) {
+        bail!("bad mip count {mip_count}");
+    }
     Ok((w, h))
 }

@@ -1028,190 +1028,18 @@ fn tokenize_custom_section(section: &str) -> Vec<CustomToken> {
     tokens
 }
 
-/// Render one section of the .NET custom numeric grammar for a non-negative
-/// magnitude: integer `0`/`#` holes fill right-to-left (overflow before the
-/// leftmost hole), fractional holes fill left-to-right from the fraction
-/// rounded ties-to-even to the hole count (`(5).ToString("0.0")` = "5.0",
-/// `(12.345).ToString("0.0")` = "12.3", `(5).ToString("#.##")` = "5"), `,` is
-/// the group placeholder, `%`/`‰` scale by 100/1000. `sign` is the leading `-`
-/// for a single-section spec (a negative section carries its own).
-fn render_custom_section(
-    section: &str,
-    magnitude: CustomMagnitude,
-    sign: &str,
-    culture: FmtCulture,
-) -> String {
-    let tokens = tokenize_custom_section(section);
-    let decimal_at = tokens.iter().position(|t| matches!(t, CustomToken::Dot));
-    let (int_tokens, frac_tokens) = match decimal_at {
-        Some(d) => (&tokens[..d], &tokens[d + 1..]),
-        None => (&tokens[..], &tokens[0..0]),
-    };
-    let scale_exp: u32 = tokens
-        .iter()
-        .map(|t| match t {
-            CustomToken::Percent('%') => 2,
-            CustomToken::Percent(_) => 3,
-            _ => 0,
-        })
-        .sum();
-    let frac_len = frac_tokens
-        .iter()
-        .filter(|t| matches!(t, CustomToken::Hole(_)))
-        .count();
-    let (int_digits, frac_digits) = match magnitude {
-        CustomMagnitude::Int(value) => (
-            (u128::from(value) * 10u128.pow(scale_exp)).to_string(),
-            String::new(),
-        ),
-        CustomMagnitude::Float(value) => {
-            // Like `P` (`format_percent_magnitude`), a `%`/`‰` shift moves the
-            // exact decimal point in one rounding step (no binary multiply).
-            let scaled = format!("{:.*}", frac_len + scale_exp as usize, value);
-            let (whole, frac) = match scaled.split_once('.') {
-                Some((whole, frac)) => (whole, frac),
-                None => (scaled.as_str(), ""),
-            };
-            let mut combined = String::with_capacity(whole.len() + scale_exp as usize);
-            combined.push_str(whole);
-            combined.push_str(&frac[..scale_exp as usize]);
-            let trimmed = combined.trim_start_matches('0');
-            let whole = if trimmed.is_empty() { "0" } else { trimmed };
-            (
-                whole.to_string(),
-                frac[scale_exp as usize..].to_string(),
-            )
-        }
-    };
-    // .NET's custom formatter has no significant digits for zero, so no '#'
-    // hole is filled: `(0).ToString("##")` is "", not "0" (a '0' hole still
-    // pads below).
-    let int_digits = if int_digits == "0" {
-        ""
-    } else {
-        int_digits.as_str()
-    };
-    let int_holes: Vec<usize> = int_tokens
-        .iter()
-        .enumerate()
-        .filter(|(_, t)| matches!(t, CustomToken::Hole(_)))
-        .map(|(i, _)| i)
-        .collect();
-    // A ',' between integer digit holes is the group-separator placeholder,
-    // not a literal: `(1234).ToString("#,#")` is "1,234".
-    let is_group_marker = |i: usize| {
-        matches!(int_tokens[i], CustomToken::Comma) && int_holes.iter().any(|h| *h > i)
-    };
-    let grouping = (0..int_tokens.len()).any(is_group_marker);
-    let mut fill: Vec<Option<char>> = vec![None; int_holes.len()];
-    let mut di = int_digits.len();
-    for k in (0..int_holes.len()).rev() {
-        if di > 0 {
-            di -= 1;
-            fill[k] = Some(int_digits.as_bytes()[di] as char);
-        } else if matches!(int_tokens[int_holes[k]], CustomToken::Hole('0')) {
-            fill[k] = Some('0');
-        }
-    }
-    let overflow = &int_digits[..di];
-    let mut rendered = String::new();
-    // With grouping the integer digits are collected separately so the
-    // separators land inside the whole integer run (overflow plus holes).
-    let mut integer_digits = String::new();
-    let mut integer_at: Option<usize> = None;
-    let mut k = 0usize;
-    let mut overflow_done = false;
-    if int_holes.is_empty() {
-        if decimal_at.is_some() {
-            rendered.push_str(int_digits);
-        }
-    }
-    for (i, token) in int_tokens.iter().enumerate() {
-        match token {
-            CustomToken::Hole(_) => {
-                if !overflow_done && i == int_holes[0] {
-                    if grouping {
-                        integer_at.get_or_insert(rendered.len());
-                        integer_digits.push_str(overflow);
-                    } else {
-                        rendered.push_str(overflow);
-                    }
-                    overflow_done = true;
-                }
-                if let Some(d) = fill[k] {
-                    if grouping {
-                        integer_at.get_or_insert(rendered.len());
-                        integer_digits.push(d);
-                    } else {
-                        rendered.push(d);
-                    }
-                }
-                k += 1;
-            }
-            CustomToken::Comma if is_group_marker(i) => {}
-            CustomToken::Comma => rendered.push(','),
-            CustomToken::Dot => rendered.push(decimal_separator(culture)),
-            CustomToken::Literal(c) | CustomToken::Percent(c) => rendered.push(*c),
-        }
-    }
-    if let Some(at) = integer_at {
-        rendered.insert_str(at, &group_digits(&integer_digits, group_separator(culture)));
-    }
-    if decimal_at.is_some() {
-        let frac_holes: Vec<usize> = frac_tokens
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| matches!(t, CustomToken::Hole(_)))
-            .map(|(i, _)| i)
-            .collect();
-        let frac_fill: Vec<char> = (0..frac_holes.len())
-            .map(|j| {
-                if j < frac_digits.len() {
-                    frac_digits.as_bytes()[j] as char
-                } else {
-                    '0'
-                }
-            })
-            .collect();
-        // `#` is the optional-digit hole: trailing zeros are dropped
-        // (`(5).ToString("#.##")` = "5", `(5).ToString("0.0")` = "5.0").
-        let mut emit_holes = frac_holes.len();
-        while emit_holes > 0 {
-            let j = emit_holes - 1;
-            if matches!(frac_tokens[frac_holes[j]], CustomToken::Hole('#'))
-                && frac_fill[j] == '0'
-            {
-                emit_holes -= 1;
-            } else {
-                break;
-            }
-        }
-        let mut frac_out = String::new();
-        let mut j = 0usize;
-        for token in frac_tokens {
-            match token {
-                CustomToken::Hole(_) => {
-                    if j < emit_holes {
-                        frac_out.push(frac_fill[j]);
-                    }
-                    j += 1;
-                }
-                CustomToken::Comma => frac_out.push(','),
-                CustomToken::Dot => frac_out.push(decimal_separator(culture)),
-                CustomToken::Literal(c) | CustomToken::Percent(c) => frac_out.push(*c),
-            }
-        }
-        if frac_holes.is_empty() || emit_holes > 0 {
-            rendered.push(decimal_separator(culture));
-        }
-        rendered.push_str(&frac_out);
-    }
-    format!("{sign}{rendered}")
-}
-
 /// Render a one/multi-section `;`-separated custom format spec for a boxed
-/// value (`positive;negative;zero`; with a negative section the magnitude
-/// prints without the sign, the section's literals carry it).
+/// value (`positive;negative;zero`), porting .NET `Number.ToStringFormat`
+/// (`Number.Formatting.cs` `NumberToStringFormat`): each section is parsed
+/// into `0`/`#` digit placeholders, the `.` decimal position, `,` group
+/// separators and trailing `/1000` scaling commas (`(1234567).ToString("0,")`
+/// = "1235", `(1234.5).ToString("#,#")` = "1,235"), and `%`/`‰` scaling.
+/// The magnitude is rounded half away from zero to the section's precision
+/// (`(1.25).ToString("0.0")` = "1.3"; a double first carries its
+/// 15-significant-digit custom-format image, `DoublePrecisionCustomFormat`),
+/// and a result that rounds to zero re-runs the zero section. With a single
+/// section the `-` sign prints outside it; with a negative section the
+/// section's literals carry the sign.
 fn render_custom_format(
     spec: &str,
     is_negative: bool,
@@ -1219,30 +1047,262 @@ fn render_custom_format(
     magnitude: CustomMagnitude,
     culture: FmtCulture,
 ) -> String {
-    let sections: Vec<&str> = spec.split(';').collect();
-    let (section, sign) = if sections.len() >= 2 {
-        if is_negative {
-            (sections[1], "")
-        } else if is_zero {
-            // .NET: an empty third section behaves as if it were absent, so
-            // zero reuses the positive section (`(0).ToString("a;b;;")` = "a").
-            (
-                sections
-                    .get(2)
-                    .filter(|s| !s.is_empty())
-                    .copied()
-                    .unwrap_or(sections[0]),
-                "",
-            )
-        } else {
-            (sections[0], "")
+    let is_float = matches!(magnitude, CustomMagnitude::Float(_));
+    let mut negative = is_negative;
+    let mut digits: Vec<u8> = Vec::new();
+    let mut scale: i32 = 0;
+    if !is_zero {
+        match magnitude {
+            CustomMagnitude::Int(value) => {
+                digits = value.to_string().into_bytes();
+                scale = digits.len() as i32;
+            }
+            CustomMagnitude::Float(value) => {
+                // `DoubleToNumber(value, DoublePrecisionCustomFormat = 15)`:
+                // the custom formatter works from a 15-significant-digit
+                // decimal image of the double and then rounds that image
+                // (`(2.675).ToString("0.00")` = "2.68", "0.0" = "2.7").
+                let sci = format!("{:.14e}", value);
+                let (mantissa, exponent) = sci.split_once('e').unwrap_or((sci.as_str(), "0"));
+                let raw: Vec<u8> = mantissa.bytes().filter(|b| *b != b'.').collect();
+                let end = raw.iter().rposition(|b| *b != b'0').map_or(0, |i| i + 1);
+                digits = raw[..end].to_vec();
+                scale = exponent.parse::<i32>().unwrap_or(0) + 1;
+            }
         }
-    } else if is_negative {
-        (sections[0], "-")
-    } else {
-        (sections[0], "")
+    }
+    let sections: Vec<&str> = spec.split(';').collect();
+    let find_section = |wanted: usize| -> usize {
+        // .NET `FindSection`: an empty section behaves as if absent and falls
+        // back to the positive section (`(0).ToString("a;b;;")` = "a").
+        if wanted > 0 && wanted < sections.len() && !sections[wanted].is_empty() {
+            wanted
+        } else {
+            0
+        }
     };
-    render_custom_section(section, magnitude, sign, culture)
+    let mut section_index = if digits.is_empty() {
+        find_section(2)
+    } else if negative {
+        find_section(1)
+    } else {
+        0
+    };
+    loop {
+        let tokens = tokenize_custom_section(sections[section_index]);
+        let mut digit_count: i32 = 0;
+        let mut decimal_pos: i32 = -1;
+        let mut first_zero: i32 = i32::MAX;
+        let mut last_zero: i32 = 0;
+        let mut thousand_pos: i32 = -1;
+        let mut thousand_count: i32 = 0;
+        let mut thousand_seps = false;
+        let mut scale_adjust: i32 = 0;
+        for &token in &tokens {
+            match token {
+                CustomToken::Hole('#') => digit_count += 1,
+                CustomToken::Hole(_) => {
+                    if first_zero == i32::MAX {
+                        first_zero = digit_count;
+                    }
+                    digit_count += 1;
+                    last_zero = digit_count;
+                }
+                CustomToken::Dot => {
+                    if decimal_pos < 0 {
+                        decimal_pos = digit_count;
+                    }
+                }
+                CustomToken::Comma => {
+                    if digit_count > 0 && decimal_pos < 0 {
+                        if thousand_pos >= 0 {
+                            if thousand_pos == digit_count {
+                                thousand_count += 1;
+                                continue;
+                            }
+                            thousand_seps = true;
+                        }
+                        thousand_pos = digit_count;
+                        thousand_count = 1;
+                    }
+                }
+                CustomToken::Percent('%') => scale_adjust += 2,
+                CustomToken::Percent(_) => scale_adjust += 3,
+                CustomToken::Literal(_) => {}
+            }
+        }
+        if decimal_pos < 0 {
+            decimal_pos = digit_count;
+        }
+        if thousand_pos >= 0 {
+            if thousand_pos == decimal_pos {
+                // Trailing commas right before the decimal position are
+                // scaling operators: divide by 1000 per comma.
+                scale_adjust -= thousand_count * 3;
+            } else {
+                thousand_seps = true;
+            }
+        }
+        if !digits.is_empty() {
+            scale += scale_adjust;
+            let pos = scale + digit_count - decimal_pos;
+            if round_custom_digits(&mut digits, &mut scale, pos) {
+                if !is_float {
+                    negative = false;
+                }
+                let zero_section = find_section(2);
+                if zero_section != section_index {
+                    section_index = zero_section;
+                    continue;
+                }
+            }
+        } else {
+            if !is_float {
+                negative = false;
+            }
+            scale = 0;
+        }
+        let first_digit = if first_zero < decimal_pos {
+            decimal_pos - first_zero
+        } else {
+            0
+        };
+        let last_digit = if last_zero > decimal_pos {
+            decimal_pos - last_zero
+        } else {
+            0
+        };
+        let mut dig_pos = scale.max(decimal_pos);
+        let mut adjust = scale - decimal_pos;
+        let mut group_positions: Vec<i32> = Vec::new();
+        if thousand_seps {
+            let total_digits = dig_pos + adjust.min(0);
+            let num_digits = first_digit.max(total_digits);
+            let mut group_size = 3;
+            while num_digits > group_size {
+                group_positions.push(group_size);
+                group_size += 3;
+            }
+        }
+        let mut thousands_sep_ctr: i32 = group_positions.len() as i32 - 1;
+        let group_sep = group_separator(culture);
+        let mut cur: usize = 0;
+        let mut decimal_written = false;
+        let mut out = String::new();
+        // The automatic `-` applies only to the first section, and a zero
+        // fallback of a multi-section spec with a non-empty negative section
+        // prints without it (`(-0.0).ToString("0.0;x")` = "0.0").
+        let sign_allowed = negative
+            && section_index == 0
+            && (sections.len() < 2 || sections[1].is_empty());
+        if sign_allowed && scale != 0 {
+            out.push('-');
+        }
+        for &token in &tokens {
+            if adjust > 0 && matches!(token, CustomToken::Hole(_) | CustomToken::Dot) {
+                while adjust > 0 {
+                    let digit = if let Some(&d) = digits.get(cur) {
+                        cur += 1;
+                        d
+                    } else {
+                        b'0'
+                    };
+                    out.push(digit as char);
+                    if thousand_seps
+                        && dig_pos > 1
+                        && thousands_sep_ctr >= 0
+                        && dig_pos == group_positions[thousands_sep_ctr as usize] + 1
+                    {
+                        out.push(group_sep);
+                        thousands_sep_ctr -= 1;
+                    }
+                    dig_pos -= 1;
+                    adjust -= 1;
+                }
+            }
+            match token {
+                CustomToken::Hole(_) => {
+                    let digit = if adjust < 0 {
+                        adjust += 1;
+                        if dig_pos <= first_digit {
+                            Some(b'0')
+                        } else {
+                            None
+                        }
+                    } else if let Some(&d) = digits.get(cur) {
+                        cur += 1;
+                        Some(d)
+                    } else if dig_pos > last_digit {
+                        Some(b'0')
+                    } else {
+                        None
+                    };
+                    if let Some(d) = digit {
+                        out.push(d as char);
+                        if thousand_seps
+                            && dig_pos > 1
+                            && thousands_sep_ctr >= 0
+                            && dig_pos == group_positions[thousands_sep_ctr as usize] + 1
+                        {
+                            out.push(group_sep);
+                            thousands_sep_ctr -= 1;
+                        }
+                    }
+                    dig_pos -= 1;
+                }
+                CustomToken::Dot => {
+                    if dig_pos == 0
+                        && !decimal_written
+                        && (last_digit < 0
+                            || (decimal_pos < digit_count && cur < digits.len()))
+                    {
+                        out.push(decimal_separator(culture));
+                        decimal_written = true;
+                    }
+                }
+                CustomToken::Comma => {}
+                CustomToken::Percent(c) | CustomToken::Literal(c) => out.push(c),
+            }
+        }
+        if sign_allowed && scale == 0 && !out.is_empty() {
+            out.insert(0, '-');
+        }
+        return out;
+    }
+}
+
+/// .NET `RoundNumber(ref number, pos, isCorrectlyRounded: false)` for the
+/// custom numeric grammar: keep `pos` leading significant digits, round a next
+/// digit `>= '5'` up (half away from zero — the custom-format rule, unlike the
+/// ties-to-even standard specifiers), trim trailing zeros, and collapse an
+/// all-zero result to the empty zero state (digits cleared, scale 0). Returns
+/// true when the number became zero.
+fn round_custom_digits(digits: &mut Vec<u8>, scale: &mut i32, pos: i32) -> bool {
+    let mut i: usize = 0;
+    while (i as i32) < pos && i < digits.len() {
+        i += 1;
+    }
+    if i as i32 == pos && i < digits.len() && digits[i] >= b'5' {
+        while i > 0 && digits[i - 1] == b'9' {
+            i -= 1;
+        }
+        if i > 0 {
+            digits[i - 1] += 1;
+        } else {
+            *scale += 1;
+            digits[0] = b'1';
+            i = 1;
+        }
+    } else {
+        while i > 0 && digits[i - 1] == b'0' {
+            i -= 1;
+        }
+    }
+    if i == 0 {
+        *scale = 0;
+    }
+    digits.truncate(i);
+    i == 0
 }
 
 /// The `{0:spec}` formatter for a boxed `Int64` argument. A single-section
@@ -1302,7 +1362,7 @@ fn apply_float_format(value: f64, spec: &str, culture: FmtCulture) -> String {
     }
     render_custom_format(
         spec,
-        value < 0.0,
+        value.is_sign_negative(),
         value == 0.0,
         CustomMagnitude::Float(value.abs()),
         culture,
@@ -1450,7 +1510,7 @@ mod w4_f28_tests {
         assert_eq!(format_net_values("{0:0.0}", &[f(12.345)]), "12.3");
         assert_eq!(format_net_values("{0:0.0}", &[f(2.567)]), "2.6");
         assert_eq!(format_net_values("{0:0.0}", &[f(7.26)]), "7.3");
-        assert_eq!(format_net_values("{0:0.0}", &[f(1.25)]), "1.2");
+        assert_eq!(format_net_values("{0:0.0}", &[f(1.25)]), "1.3");
         assert_eq!(format_net_values("{0:0.00}", &[f(5.5)]), "5.50");
         assert_eq!(format_net_values("{0:#.##}", &[f(5.5)]), "5.5");
         assert_eq!(format_net_values("{0:0000}", &[f(1.25)]), "0001");
@@ -1460,6 +1520,52 @@ mod w4_f28_tests {
         assert_eq!(format_net_values("{0:\"x\"0}", &[i(5)]), "x5");
         assert_eq!(format_net_values("{0 ,5}", &[i(42)]), "   42");
         assert_eq!(format_net_values("{0, 5}", &[i(42)]), "   42");
+    }
+
+    /// The remaining .NET custom numeric rules (verified with `dotnet fsi`,
+    /// .NET 11.0.1 en-US): integer digits never land in fractional holes
+    /// (`(12).ToString("0.0")` = "12.0", `"000.00"` = "012.00"), custom
+    /// rounding is half away from zero on the 15-significant-digit double
+    /// image (`(1.25).ToString("0.0")` = "1.3", `(2.675).ToString("0.00")` =
+    /// "2.68"), trailing commas scale by 1000 each (`(1234567).ToString("0,")`
+    /// = "1235", `"0,,"` = "1", `"#,"` = "1235"), `,` is never a literal,
+    /// a decimal point with no emitted fraction is dropped (`(5).ToString("0.")`
+    /// = "5"), and a value that rounds to zero re-runs the zero section.
+    #[test]
+    fn custom_numeric_decimal_holes_scaling_commas_and_rounding_follow_dotnet() {
+        use super::{format_net_values, Substitution};
+        let i = |v: i64| Substitution::Int(v);
+        let f = |v: f64| Substitution::Float(v);
+        // c28509/c28510/c28511: integer holes left of '.', fractional right.
+        assert_eq!(format_net_values("{0:0.0}", &[i(12)]), "12.0");
+        assert_eq!(format_net_values("{0:000.00}", &[i(12)]), "012.00");
+        assert_eq!(format_net_values("{0:0.0}", &[i(1234)]), "1234.0");
+        assert_eq!(format_net_values("{0:0.##}", &[i(5)]), "5");
+        assert_eq!(format_net_values("{0:0.}", &[i(5)]), "5");
+        assert_eq!(format_net_values("{0:0.##x}", &[i(5)]), "5x");
+        assert_eq!(format_net_values("{0:#.##}", &[f(0.5)]), ".5");
+        // c28512/c28513: floats through the custom grammar and scaling commas.
+        assert_eq!(format_net_values("{0:0.000}", &[f(5.25)]), "5.250");
+        assert_eq!(format_net_values("{0:0.00}", &[f(2.675)]), "2.68");
+        assert_eq!(format_net_values("{0:0.0}", &[f(2.675)]), "2.7");
+        assert_eq!(format_net_values("{0:0.0}", &[f(5.55)]), "5.6");
+        assert_eq!(format_net_values("{0:0.00}", &[f(0.125)]), "0.13");
+        assert_eq!(format_net_values("{0:#,#}", &[f(1234.5)]), "1,235");
+        // c28514/c28515: trailing commas are /1000 scaling, never literals.
+        assert_eq!(format_net_values("{0:0,}", &[i(1234)]), "1");
+        assert_eq!(format_net_values("{0:0,}", &[i(1234567)]), "1235");
+        assert_eq!(format_net_values("{0:0,,}", &[i(1234567)]), "1");
+        assert_eq!(format_net_values("{0:#,}", &[i(1234567)]), "1235");
+        assert_eq!(format_net_values("{0:#,,}", &[i(1234567)]), "1");
+        assert_eq!(format_net_values("{0:0,,}", &[i(0)]), "0");
+        assert_eq!(format_net_values("{0:0,}", &[i(-1234)]), "-1");
+        assert_eq!(format_net_values("{0:#,##0,,}", &[f(1234567.89)]), "1");
+        assert_eq!(format_net_values("{0:#,##0,.##}", &[f(1234.5678)]), "1.23");
+        assert_eq!(format_net_values("{0:0,,0}", &[i(1234567)]), "1,234,567");
+        // Zero rounding re-runs the zero section; sign rules per section.
+        assert_eq!(format_net_values("{0:0.00;(0.00);zero}", &[f(-0.004)]), "zero");
+        assert_eq!(format_net_values("{0:0.00;(0.00)}", &[f(-0.004)]), "0.00");
+        assert_eq!(format_net_values("{0:0.0}", &[f(-0.0)]), "-0.0");
     }
 
     /// .NET Core 3.0+ (`VariableText.cs:109` -> `StringBuilder.AppendFormat`):
@@ -1546,6 +1652,13 @@ mod w4_f28_tests {
         assert!(VariableText::try_create("{A\u{00B2}}").is_none());
         assert!(VariableText::try_create("{A\u{2160}}").is_none());
         assert!(VariableText::try_create("{A\u{093E}}").is_none());
+        // Unicode 17 additions (U+11DB0 Tolong Siki, U+16EA0 Beria Erfe) are
+        // not in the .NET runtime `\w` table (Unicode 16.0 on .NET 11.0.1, the
+        // runtime used to verify), and a supplementary code point is a
+        // surrogate pair, which the UTF-16 .NET regex `\w` never matches.
+        assert!(VariableText::try_create("{A\u{11DB0}}").is_none());
+        assert!(VariableText::try_create("{A\u{16EA0}}").is_none());
+        assert!(VariableText::try_create("{A\u{1D400}}").is_none());
     }
 
     /// `{index[,alignment][:spec]}`: `alignment` is the total field width, so a

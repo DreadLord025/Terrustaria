@@ -1,6 +1,6 @@
 //! W4-f43 — the town-spawn census tail: the pet-license, town-pet, town-slime,
 //! Santa and Princess arms of `Main.UpdateTime_SpawnTownNPCs`
-//! (`Main.cs:65542-66116`) plus their unlock sources. The pure census fns
+//! (`Main.cs:67383-67957`) plus their unlock sources. The pure census fns
 //! stay id-keyed with the RNG draws injected; the W4-f43b SPLICE section at
 //! the bottom wires them to the live machine: [`tail_flags_from_world`] reads
 //! the World flags, [`spawn_town_tail_unique_data`] is
@@ -14,27 +14,27 @@
 //! only the [`TAIL_KINDS`] splice row is omitted (the pure fns keep him).
 //!
 //! Census correction: the directive's "town pet slimes (701-707)" does not
-//! match this decompile — `NPCID.Count = 697` (`ID/NPCID.cs:12581`) and the
-//! town slimes are 670/678-684 (`NPCID.cs:12017-12045`,
+//! match this decompile — `NPCID.Count = 697` (`ID/NPCID.cs:12465`) and the
+//! town slimes are 670/678-684 (`NPCID.cs:12411-12439`,
 //! `Sets.IsTownSlime` = {670, 678, 679, 680, 681, 682, 683, 684}
-//! `NPCID.cs:10119`). No NPC ids 701-707 exist.
+//! `NPCID.cs:4448`). No NPC ids 701-707 exist.
 //!
 //! RNG slots (the whole census):
 //! * The canSpawn table and the priority ladder draw NOTHING for these arms —
 //!   the only `Main.rand` draw inside `UpdateTime_SpawnTownNPCs` is the Party
-//!   Girl's `Next(40) == 0` (`Main.cs:65786`), already pinned in
+//!   Girl's `Next(40) == 0` (`Main.cs:67627`), already pinned in
 //!   `town_arrival.rs` on `RngKey::UpdateTime`.
 //! * The pet-license exchange rolls `Main.rand.Next(variants.Length)` —
 //!   `Profiles.VariantNPCProfile.RollVariation` (`GameContent/Profiles.cs:214-217`),
-//!   up to 100 draws while the index is unchanged (`NPC.cs:80941-80944`).
+//!   up to 100 draws while the index is unchanged (`NPC.cs:81920-81923`).
 //! * The pet/slime/princess NAME roll rides `WorldGen.genRand`, NOT `Main.rand`
-//!   (`NPC.cs:7311-7322` → `LanguageManager.cs:419`
+//!   (`NPC.cs:7315-7358` → `LanguageManager.cs:431`
 //!   `value[random.Next(value.Count)]`; the variant profile's
 //!   `GetNameForVariant` `Profiles.cs:219-222`).
 //!   Census correction (f43b re-read): `WorldGen.genRand` is an ALIAS for
 //!   `Main.rand` (`WorldGen.cs:4349` `public static UnifiedRandom genRand =>
 //!   Main.rand;`), not a separate generator — at the arrival site the active
-//!   swap is `UpdateTime` (`Main.cs:65153` inside the `UpdateTime` wrapper),
+//!   swap is `UpdateTime` (`Main.cs:66994` inside the `UpdateTime` wrapper),
 //!   at the exchange site `UpdatePlayers` (research/138 §10.2's precedent).
 //!   The wiring passes the caller's active stage stream to both slots; the
 //!   pure fns keep them as separate injected closures.
@@ -43,50 +43,57 @@
 // splice row stays out; the ladder-tail/canSpawn tables — the machine spells
 // the arms per-kind; the head-id map — the renderer's variant-texture lane)
 // stay verbatim + witness-pinned.
-#![allow(dead_code)]
+// Dead-code hygiene: the pure census helpers below carry per-item
+// `#[allow(dead_code)]` + splice TODO instead of a module-wide allow, so the
+// compiler still checks the wired adapters.
 
-/// `Player.ItemCheck_UsePetLicenses` (`Player.cs:45352-45366`): the three
+/// `Player.ItemCheck_UsePetLicenses` (`Player.cs:45824-45838`): the three
 /// license items, their town-pet type, the chat key and the net-message data
 /// (`-12`/`-13`/`-14`). Order is the C# if-chain order.
+// TODO(splice): the a6 license else-arm still dispatches directly; wire this
+// table into the live item-use dispatch and drop the allow.
+#[allow(dead_code)]
 pub(crate) const PET_LICENSE_ARMS: [(u16, i32, &str, i32); 3] = [
     (4829, 637, "Misc.LicenseCatUsed", -12),
     (4830, 638, "Misc.LicenseDogUsed", -13),
     (4910, 656, "Misc.LicenseBunnyUsed", -14),
 ];
 
-/// `Player.LicenseOrExchangePet`'s gate (`Player.cs:45440`):
+/// `Player.LicenseOrExchangePet`'s gate (`Player.cs:45912`):
 /// `ItemTimeIsZero && (!petBoughtFlag || NPC.AnyNPCs(npcType))` — a bought
 /// license is only re-usable (as an exchange) while the pet is resident.
-/// The caller applies `ApplyItemTime` on success (`:45442`).
+/// The caller applies `ApplyItemTime` on success (`:45914`).
+// TODO(splice): wire into the a6 license gate and drop the allow.
+#[allow(dead_code)]
 pub(crate) fn license_gate(item_time_is_zero: bool, pet_bought: bool, any_npcs: bool) -> bool {
     item_time_is_zero && (!pet_bought || any_npcs)
 }
 
-/// The outcome of `NPC.UnlockOrExchangePet` (`NPC.cs:80894-80918`). The chat
+/// The outcome of `NPC.UnlockOrExchangePet` (`NPC.cs:81873-81897`). The chat
 /// broadcast + `NetMessage.TrySendData(7)` ride the caller's seams; the
-/// client arm only requests (`SendData(61, …, netMessageData)` `:80901`).
+/// client arm only requests (`SendData(61, …, netMessageData)` `:81880`).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PetUseOutcome {
-    /// `Main.netMode == 1` and the gate holds (`:80897-80903`): the client
+    /// `Main.netMode == 1` and the gate holds (`:81876-81882`): the client
     /// sends the unlock request instead of mutating the flag.
     ClientRequest(i32),
-    /// First use (`:80904-80909`): the flag flips true, the license chat key
+    /// First use (`:81883-81888`): the flag flips true, the license chat key
     /// broadcasts, world flags sync (7).
     Unlocked(&'static str),
-    /// Bought + resident + the reroll changed the variation (`:80910-80913`,
+    /// Bought + resident + the reroll changed the variation (`:81889-81892`,
     /// `Misc.PetExchangeSuccess`).
     ExchangeSuccess,
-    /// Bought + resident + the reroll failed (`:80914-80917`,
+    /// Bought + resident + the reroll failed (`:81893-81896`,
     /// `Misc.PetExchangeFail`).
     ExchangeFail,
     /// The client gate failed — nothing happens.
     Nothing,
 }
 
-/// `NPC.UnlockOrExchangePet` (`NPC.cs:80894-80918`), single-player + client
+/// `NPC.UnlockOrExchangePet` (`NPC.cs:81873-81897`), single-player + client
 /// branches verbatim. `pet_bought` is the C# `ref bool`; `reroll` runs only
 /// on the bought-and-resident exchange arm (`RerollVariationForNPCType`,
-/// `:80910`). The server broadcast arm (`netMode == 2`) folds into the
+/// `:81889`). The server broadcast arm (`netMode == 2`) folds into the
 /// single-player flag write — the port is single-player.
 pub(crate) fn unlock_or_exchange_pet(
     net_mode: i32,
@@ -97,18 +104,18 @@ pub(crate) fn unlock_or_exchange_pet(
     reroll: impl FnOnce() -> bool,
 ) -> PetUseOutcome {
     if net_mode == 1 {
-        // `:80897-80903`.
+        // `:81876-81882`.
         if !*pet_bought || any_npcs {
             return PetUseOutcome::ClientRequest(net_message_data);
         }
         return PetUseOutcome::Nothing;
     }
     if !*pet_bought {
-        // `:80904-80909`.
+        // `:81883-81888`.
         *pet_bought = true;
         return PetUseOutcome::Unlocked(text_key);
     }
-    // `:80910-80917`.
+    // `:81889-81896`.
     if reroll() {
         PetUseOutcome::ExchangeSuccess
     } else {
@@ -116,13 +123,13 @@ pub(crate) fn unlock_or_exchange_pet(
     }
 }
 
-/// `NPC.RerollVariation`'s roll loop (`NPC.cs:80933-80961`): up to 100 draws
+/// `NPC.RerollVariation`'s roll loop (`NPC.cs:81912-81941`): up to 100 draws
 /// of `profile.RollVariation()` while the index is unchanged
-/// (`while (num2++ < 100 && townNpcVariationIndex == num)` `:80941`). Returns
+/// (`while (num2++ < 100 && townNpcVariationIndex == num)` `:81920`). Returns
 /// the new index, or `None` when every draw repeated the old one (the
 /// `PetExchangeFail` arm). On success the caller also writes
 /// `GivenName = profile.GetNameForVariant` (a `WorldGen.genRand` draw —
-/// [`name_category_for`]) and `life = lifeMax` (`:80949-80950`); the
+/// [`name_category_for`]) and `life = lifeMax` (`:81928-81929`); the
 /// PetExchange particle + `TrySendData(56)` are the caller's seams.
 ///
 /// `roll` is `Main.rand.Next(variant_count)`
@@ -179,7 +186,7 @@ pub(crate) fn reroll_variation_for_npc_type(
                 return false;
             };
             slot.variation_index = new_index;
-            // `:80950` — the exchange heals to full.
+            // `:81929` — the exchange heals to full.
             slot.life = slot.life_max;
             return true;
         }
@@ -302,7 +309,7 @@ pub(crate) fn has_town_profile(npc_type: i32) -> bool {
 }
 
 /// The name category `getNewNPCNameInner` / `GetNameForVariant` draw from
-/// (`NPC.cs:7311-7322`, `Profiles.cs:219-222`): the license pets key on the
+/// (`NPC.cs:7315-7358`, `Profiles.cs:219-222`): the license pets key on the
 /// CURRENT variation, the town slimes on their fixed colour, the Princess on
 /// the plain category. The draw itself is
 /// `WorldGen.genRand.Next(category_count)` (`LanguageManager.cs:419`) — the
@@ -672,7 +679,7 @@ fn draw_category_name(category: &str, rng: &mut UnifiedRandom) -> String {
 ///
 /// `rng` is the ACTIVE stage stream at the spawn site — the C#
 /// `UpdateTime_SpawnTownNPCs` → `SpawnTownNPC` → `NewNPC` chain runs under
-/// the `UpdateTime` swap (`Main.cs:65153`/`:17795`), and `WorldGen.genRand`
+/// the `UpdateTime` swap (`Main.cs:18075`/`:18075`/`:66658`), and `WorldGen.genRand`
 /// aliases that same `Main.rand` (`WorldGen.cs:4349`), so BOTH the
 /// variation roll and the name draws ride ONE stream here (the f43 census
 /// note's "different stream" reading corrected — same generator, same
@@ -725,8 +732,8 @@ pub(crate) fn spawn_town_tail_unique_data(
 /// snapshotted (`NPC.cs:80922-80928`'s slot-order walk), the pure
 /// [`reroll_variation_for_npc_type`] runs on the one-slot roster, and the
 /// result writes back. On success the C# also re-names
-/// (`GivenName = profile.GetNameForVariant`, `:80949` — a genRand draw on
-/// the NEW variant's category) and heals (`life = lifeMax`, `:80950` — the
+/// (`GivenName = profile.GetNameForVariant`, `:81928` — a genRand draw on
+/// the NEW variant's category) and heals (`life = lifeMax`, `:81929` — the
 /// pure fn already heals the slot). The SP PetExchange burst
 /// (`:80951-80958`, `netMode != 1`) is g10's kept half —
 /// `npc_pet_exchange.rs::spawn_pet_exchange_burst` (13 gores × 8 draws =
@@ -767,8 +774,8 @@ pub(crate) fn exchange_resident_pet(
     });
     if success {
         npc.variation_index = slot[0].variation_index;
-        npc.hp = slot[0].life; // `:80950` — the heal.
-        // `:80949` — GetNameForVariant on the NEW variation (the pets) or
+        npc.hp = slot[0].life; // `:81929` — the heal.
+        // `:81928` — GetNameForVariant on the NEW variation (the pets) or
         // the plain category (every other profile — the slimes' colour
         // categories included, `Profiles.cs:88-91` → `getNewNPCName`).
         let category = match variant_count_for(npc_type) {
@@ -813,7 +820,7 @@ mod tests {
         assert!(license_gate(true, true, true), "bought + resident = exchange");
     }
 
-    /// `NPC.cs:80894-80918`: first use flips the flag and broadcasts the
+    /// `NPC.cs:81873-81897`: first use flips the flag and broadcasts the
     /// license key; the exchange arms ride the reroll result; the client
     /// only requests.
     #[test]
@@ -832,7 +839,7 @@ mod tests {
             unlock_or_exchange_pet(0, &mut bought, true, "Misc.LicenseCatUsed", -12, || false),
             PetUseOutcome::ExchangeFail
         );
-        // The client arm never mutates the flag (`:80897-80903`).
+        // The client arm never mutates the flag (`:81876-81882`).
         let mut client_flag = false;
         assert_eq!(
             unlock_or_exchange_pet(1, &mut client_flag, false, "k", -13, || true),
@@ -902,7 +909,7 @@ mod tests {
         assert_eq!(variant_count_for(670), None, "LegacyNPCProfile rolls 0");
     }
 
-    /// `NPC.cs:7311-7322` + `Profiles.cs:219-222`: the name category keys on
+    /// `NPC.cs:7315-7358` + `Profiles.cs:219-222`: the name category keys on
     /// the variation for the pets, on the colour for the slimes.
     #[test]
     fn the_name_categories_key_on_the_variation() {

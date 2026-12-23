@@ -1,7 +1,7 @@
 //! W4-d112 witnesses for the `GetTileData(Tile)` frame-resolution consumer
-//! (`tileobject::resolve_tile_def`, `TileObjectData.cs:5196-5261`) and the
+//! (`tileobject::resolve_tile_def`, `TileObjectData.cs:5197-5262`) and the
 //! three `GetStyleOverride` bodies (`GetStyle_Detritus/SmallPiles/Stalactite`
-//! :5294-5327) — S1-F-7 wave B's remaining half, ported after the W4-d111
+//! :5295-5328) — S1-F-7 wave B's remaining half, ported after the W4-d111
 //! census proved the registry DATA already complete (389 tiles / 604 defs,
 //! `gen.py --check` green). No registry data is touched here.
 //!
@@ -11,7 +11,7 @@
 //! `style %= wrap`), then horizontal `frameX = CFW * style`,
 //! `frameY = CFH * num5` (vertical swaps the axes). Per-cell offsets ride
 //! `CoordinateWidth + CoordinatePadding` / `CoordinateHeights[l] + Padding`
-//! (:96-108). The decode under test is the exact inverse (:5212-5240).
+//! (:96-108). The decode under test is the exact inverse (:5213-5241).
 //!
 //! Expected values are hand-derived from the cited C# lines and the generated
 //! registry defs; these are ordinary `#[test]`s, executed by `cargo test`.
@@ -32,32 +32,32 @@ fn framed(kind: u16, frame_x: i16, frame_y: i16) -> Tile {
 
 #[test]
 fn w4_d112_inactive_or_unregistered_resolves_nothing() {
-    // :5198-5201 — the active() gate precedes everything.
+    // :5199-5202 — the active() gate precedes everything.
     let mut t = framed(15, 0, 0);
     t.flags &= !FLAG_ACTIVE;
     assert!(resolve_tile_def(&t).is_none());
-    // `Tile.active()` reads FLAG_ACTIVE only (:5198) — an actuated
+    // `Tile.active()` reads FLAG_ACTIVE only (:5199) — an actuated
     // (FLAG_INACTIVE) but active tile still resolves.
     let mut t = framed(15, 0, 0);
     t.flags |= FLAG_INACTIVE;
     assert!(resolve_tile_def(&t).is_some());
-    // :5207-5211 — `_data[type] == null` for unregistered kinds (dirt 1).
+    // :5208-5212 — `_data[type] == null` for unregistered kinds (dirt 1).
     assert!(resolve_tile_def(&framed(1, 0, 0)).is_none());
 }
 
 #[test]
 fn w4_d112_detritus_override_framey_36() {
-    // GetStyle_Detritus (:5294-5301) on kind 233 (addTile :4974, override
-    // assignment :4968, addSubTile(0) :4973 — the 2x2 Style2x2 sub-tile).
+    // GetStyle_Detritus (:5295-5302) on kind 233 (addTile :4975, override
+    // assignment :4969, addSubTile(0) :4974 — the 2x2 Style2x2 sub-tile).
     let base = def_for_tile(233).unwrap();
     assert_eq!(base.get_style_override, GetStyleOverride::Detritus);
     let sub = get_tile_data(base, 0, 0).unwrap();
     assert_eq!(
         (sub.width, sub.height),
         (2, 2),
-        "D_233_S0 = Style2x2 (:4969)"
+        "D_233_S0 = Style2x2 (:4970)"
     );
-    // frameY < 36 -> the base def (3x2), regardless of frameX (:5222-5226
+    // frameY < 36 -> the base def (3x2), regardless of frameX (:5223-5227
     // short-circuits the whole decode).
     for fy in [0, 18, 35] {
         let r = resolve_tile_def(&framed(233, 54, fy)).unwrap();
@@ -72,17 +72,17 @@ fn w4_d112_detritus_override_framey_36() {
 
 #[test]
 fn w4_d112_small_piles_override_framey_18() {
-    // GetStyle_SmallPiles (:5303-5310) on kind 185 (addTile :4985, override
-    // :4979, addSubTile(0) :4984 — the 2x1 Style2x1 sub-tile, wrap 53 :4982).
+    // GetStyle_SmallPiles (:5304-5311) on kind 185 (addTile :4986, override
+    // :4980, addSubTile(0) :4985 — the 2x1 Style2x1 sub-tile, wrap 53 :4983).
     let base = def_for_tile(185).unwrap();
     assert_eq!(base.get_style_override, GetStyleOverride::SmallPiles);
     let sub = get_tile_data(base, 0, 0).unwrap();
     assert_eq!(
         (sub.width, sub.height),
         (2, 1),
-        "D_185_S0 = Style2x1 (:4980)"
+        "D_185_S0 = Style2x1 (:4981)"
     );
-    assert_eq!(sub.style_wrap_limit, 53, ":4982");
+    assert_eq!(sub.style_wrap_limit, 53, ":4983");
     // frameY < 18 -> base 1x1; >= 18 -> SubTiles[0] 2x1.
     assert_eq!(resolve_tile_def(&framed(185, 0, 17)).unwrap().width, 1);
     for fy in [18, 35, 36] {
@@ -92,23 +92,23 @@ fn w4_d112_small_piles_override_framey_18() {
 
 #[test]
 fn w4_d112_stalactite_override_thresholds_36_72_90() {
-    // GetStyle_Stalactite (:5312-5327) on kind 165 (addTile :5012, override
-    // :4993, addSubTile(0/1/2) :4999/:5005/:5011). SubTiles[0] keeps height 2
-    // (CopyFrom(newTile) :4994, origin (0,1)); S1/S2 are 1x1 (:5000/:5006).
+    // GetStyle_Stalactite (:5313-5328) on kind 165 (addTile :5013, override
+    // :4994, addSubTile(0/1/2) :5000/:5006/:5012). SubTiles[0] keeps height 2
+    // (CopyFrom(newTile) :4995, origin (0,1)); S1/S2 are 1x1 (:5001/:5007).
     let base = def_for_tile(165).unwrap();
     assert_eq!(base.get_style_override, GetStyleOverride::Stalactite);
     assert_eq!(base.height, 2);
     let s0 = get_tile_data(base, 0, 0).unwrap();
     let s1 = get_tile_data(base, 1, 0).unwrap();
     let s2 = get_tile_data(base, 2, 0).unwrap();
-    assert_eq!(s0.height, 2, "S0 = 1x2 (:4994)");
+    assert_eq!(s0.height, 2, "S0 = 1x2 (:4995)");
     assert_eq!((s1.width, s1.height), (1, 1));
     assert_eq!((s2.width, s2.height), (1, 1));
     // S1 hangs (anchor_top), S2 stands (anchor_bottom) — distinguishes the
-    // two 1x1 sub-tiles (:4997-4998 vs :5003-5004 / :5009-5010).
+    // two 1x1 sub-tiles (:4997-4998 vs :5004-5005 / :5010-5011).
     assert!(s1.anchor_bottom.tile_count == 0 && s1.anchor_top.tile_count != 0);
     assert!(s2.anchor_top.tile_count == 0 && s2.anchor_bottom.tile_count != 0);
-    // The descending threshold ladder, boundaries included (:5314-5325).
+    // The descending threshold ladder, boundaries included (:5315-5326).
     let at = |fy: i16| resolve_tile_def(&framed(165, 0, fy)).unwrap();
     for fy in [0, 35] {
         let r = at(fy);
@@ -118,7 +118,7 @@ fn w4_d112_stalactite_override_thresholds_36_72_90() {
     for fy in [36, 71] {
         let r = at(fy);
         assert_eq!(r.height, 2, "SubTiles[0] at {fy}");
-        assert_eq!(r.origin.y, 1, "S0 origin (0,1) :4996");
+        assert_eq!(r.origin.y, 1, "S0 origin (0,1) :4997");
     }
     for fy in [72, 89] {
         let r = at(fy);
@@ -134,10 +134,10 @@ fn w4_d112_stalactite_override_thresholds_36_72_90() {
 
 #[test]
 fn w4_d112_chair_multiplier_and_alternate_window() {
-    // Kind 15: StyleMultiplier 2 (:4145), horizontal, wrap 2 (:4144),
-    // base alternate D_15_A1 style 1 range 0 (addAlternate(1) :4150,
+    // Kind 15: StyleMultiplier 2 (:4146), horizontal, wrap 2 (:4145),
+    // base alternate D_15_A1 style 1 range 0 (addAlternate(1) :4151,
     // PlaceRight). Place(style s, alt a): num4 = 2s + a.Style
-    // (CalculatePlacementStyle :1990-1998), then wrap: frameX =
+    // (CalculatePlacementStyle :1990-1999), then wrap: frameX =
     // 18 * (num4 % 2), frameY = 40 * (num4 / 2) (TileObject.cs:62-76), so the
     // right-facing alternate (Style 1) lands at frameX = 18 for every s.
     let base = def_for_tile(15).unwrap();
@@ -152,16 +152,18 @@ fn w4_d112_chair_multiplier_and_alternate_window() {
     let r = resolve_tile_def(&framed(15, 18, 138)).unwrap();
     assert_eq!(r.style, 1);
     assert_ne!(r.direction, base.direction, "alternate flips to PlaceRight");
-    // Sub-tile 16 (toilet, addSubTile(16, 47...) :4155): place style 16 ->
+    // Sub-tile 16 (toilet, addSubTile(16, 47...) :4156): place style 16 ->
     // num4 = 32 -> frameX = 18*(32%2) = 0, frameY = 40 * 16 = 640 -> decode
     // num4 = 32, num5 = 16, num6 = 0.
     let r = resolve_tile_def(&framed(15, 0, 640)).unwrap();
     assert_eq!(r.lava_death, false, "D_15_S16 LavaDeath=false");
     assert_eq!(r.direction, base.direction, "S16 keeps PlaceLeft");
-    // Its right-facing alternate's bottom cell (:4165-4170, Style 1):
-    // num4 = 16*2 + 1 = 33 -> frameX = 18, frameY = 640 + 18 = 658 ->
-    // num4 = 33, num6 = 1 -> S16's OWN alternate (:5249 reads the RESOLVED
-    // sub-tile's alternates).
+    // Its right-facing alternate's bottom cell (Style 1, inherited from the
+    // base alternate addAlternate(1) :4150-4151 via LinkedAlternates :4153
+    // + :564-570; the explicit alternate block :4166-4171 belongs to
+    // sub-tiles 51..67, addSubTile :4173): num4 = 16*2 + 1 = 33 ->
+    // frameX = 18, frameY = 640 + 18 = 658 -> num4 = 33, num6 = 1 ->
+    // the RESOLVED sub-tile's alternates (:5250 reads them).
     let r = resolve_tile_def(&framed(15, 18, 658)).unwrap();
     assert_eq!(r.style, 1);
     assert_ne!(r.direction, base.direction);
@@ -169,35 +171,35 @@ fn w4_d112_chair_multiplier_and_alternate_window() {
 
 #[test]
 fn w4_d112_door_line_skip_redecode_and_subtile_alternates() {
-    // Kind 10: vertical, wrap 36, line skip 3 (:2234-2235), mult 1.
+    // Kind 10: vertical, wrap 36, line skip 3 (:2234-2236), mult 1.
     // Place(style 0, alt 0): frameX = 0, frameY = 0; rows 18 apart
-    // (CoordinateHeights 16+2, :2230-2232). CFH = 54, so all three rows of
+    // (CoordinateHeights 16+2, :2231-2233). CFH = 54, so all three rows of
     // one door share num2 = frameY/54. num6 = num % 3 (the skip re-decode,
-    // :5238) — for the 1-wide door at frameX 0 it is 0 on every row.
+    // :5239) — for the 1-wide door at frameX 0 it is 0 on every row.
     let base = def_for_tile(10).unwrap();
     assert_eq!(base.style_line_skip, 3);
-    // Both base alternates carry Style 0 (addAlternate(0) twice, :2238/
-    // :2241) — the [0,0] window of the FIRST (A1, origin (0,1)) wins for
+    // Both base alternates carry Style 0 (addAlternate(0) twice, :2239/
+    // :2242) — the [0,0] window of the FIRST (A1, origin (0,1)) wins for
     // num6 = 0; A2 is only reachable through GetTileData(type, style, 2).
     for fy in [0, 18, 36] {
         let r = resolve_tile_def(&framed(10, 0, fy)).unwrap();
         assert_eq!(r.origin.y, 1, "A1 first-match at frameY {fy}");
-        assert!(r.lava_death, "door alternates keep LavaDeath (:2229)");
+        assert!(r.lava_death, "door alternates keep LavaDeath (:2230)");
     }
     // frameX 18 (num = 1): num6 = 1 % 3 = 1 -> no [0,0] window -> the base
-    // def itself (:5260), origin (0,0).
+    // def itself (:5261), origin (0,0).
     let r = resolve_tile_def(&framed(10, 18, 0)).unwrap();
     assert_eq!(r.origin.y, 0);
     assert!(r.lava_death);
-    // Style 19 (Lihzahrd door, addSubTile(19, 48) :2246): place style 19 ->
+    // Style 19 (Lihzahrd door, addSubTile(19, 48) :2247): place style 19 ->
     // num5 = 19/36*3 = 0, num4 = 19 -> frameX 0, frameY 54*19 = 1026.
     // Decode: num = 0, num2 = 19 -> skip path num5 = 0/3*36 + 19 = 19,
     // num6 = 0 -> SubTiles[19], then ITS alternates (both Style 0, linked
-    // :2243) -> S19_A1 first-match (origin (0,1)).
+    // :2244) -> S19_A1 first-match (origin (0,1)).
     for fy in [1026, 1044, 1062] {
         let r = resolve_tile_def(&framed(10, 0, fy)).unwrap();
         assert_eq!(r.origin.y, 1, "S19_A1 at frameY {fy}");
-        assert!(!r.lava_death, "S19 LavaDeath=false (:2244)");
+        assert!(!r.lava_death, "S19 LavaDeath=false (:2245)");
     }
     // frameX 18 (num = 1): num5 = 1/3*36 + 19 = 19 still, num6 = 1 -> no
     // window -> S19 itself (origin (0,0), lava-safe).
@@ -213,9 +215,9 @@ fn w4_d112_door_line_skip_redecode_and_subtile_alternates() {
 
 #[test]
 fn w4_d112_lamp_line_skip_with_zero_wrap() {
-    // Kind 93: vertical, wrap 0 (-> 1 in the DECODE, :5215-5218; Place does
+    // Kind 93: vertical, wrap 0 (-> 1 in the DECODE, :5215-5219; Place does
     // not wrap when StyleWrapLimit == 0, TileObject.cs:62), line skip 2
-    // (:2405), sub-tiles 23/42 (lava-safe :2411-2413) and 40 (water-safe
+    // (:2406), sub-tiles 23/42 (lava-safe :2411-2413) and 40 (water-safe
     // :2415-2417). CFH = 54. Place style s -> frameX 0, frameY 54*s.
     // Decode: num = 0, num2 = s; skip path num5 = 0/2 + s = s, num6 = 0.
     let base = def_for_tile(93).unwrap();
@@ -226,11 +228,11 @@ fn w4_d112_lamp_line_skip_with_zero_wrap() {
     assert!(r.lava_death);
     // Style 23 (frameY 1242): num5 = 23, num6 = 0 -> SubTiles[23].
     let r = resolve_tile_def(&framed(93, 0, 23 * 54)).unwrap();
-    assert!(!r.lava_death, "S23 LavaDeath=false (:2411)");
+    assert!(!r.lava_death, "S23 LavaDeath=false (:2412)");
     assert_eq!(
         r.lava_placement,
         tr_core::tileobject::LiquidPlacement::Allowed,
-        "S23 LavaPlacement=Allowed (:2412)"
+        "S23 LavaPlacement=Allowed (:2413)"
     );
     // The next sheet row down (frameY + 54 -> num2 = 24): num5 = 24 -> no
     // sub-tile -> base again (the line-skip pairs rows).
@@ -239,11 +241,11 @@ fn w4_d112_lamp_line_skip_with_zero_wrap() {
     // Style 40 (frameY 2160): num5 = 40 -> SubTiles[40] (water allowed,
     // lava still forbidden).
     let r = resolve_tile_def(&framed(93, 0, 40 * 54)).unwrap();
-    assert!(r.lava_death, "S40 keeps LavaDeath (:2414-2417)");
+    assert!(r.lava_death, "S40 keeps LavaDeath (:2415-2418)");
     assert_eq!(
         r.water_placement,
         tr_core::tileobject::LiquidPlacement::Allowed,
-        "S40 WaterPlacement=Allowed (:2416)"
+        "S40 WaterPlacement=Allowed (:2417)"
     );
     // The horizontal axis feeds num through the skip: frameX 36 (num = 2),
     // frameY 54 (num2 = 1) -> num5 = 2/2 + 1 = 2 -> base.
@@ -253,16 +255,16 @@ fn w4_d112_lamp_line_skip_with_zero_wrap() {
 
 #[test]
 fn w4_d112_sunflower_alternate_range_windows() {
-    // Kind 20: horizontal, wrap 0 (-> 1), mult 1 (:4878 sets only
+    // Kind 20: horizontal, wrap 0 (-> 1), mult 1 (:4879 sets only
     // RandomStyleRange; StyleMultiplier keeps the base 1, :1802), CFH =
     // 16+2 + 18+2 = 38. Ten alternates, styles 3/6/.../30, each
-    // RandomStyleRange 3 (:4879-4908, addAlternate(3k)).
-    // :5220-5221 splits the frame index into style = num4 / StyleMultiplier
+    // RandomStyleRange 3 (:4879-4909, addAlternate(3k)).
+    // :5220-5222 splits the frame index into style = num4 / StyleMultiplier
     // and remainder = num4 % StyleMultiplier. With StyleMultiplier 1 the
     // remainder is ALWAYS 0, so the [Style, Style + RandomStyleRange] bands —
     // every one of which starts at 3 — can never match a frame-decoded tile:
-    // all offsets answer the base def (:5260). The alternates are
-    // placement-addressed (GetTileData(type, style, alternate) :5126-5160),
+    // all offsets answer the base def (:5261). The alternates are
+    // placement-addressed (GetTileData(type, style, alternate) :5127-5162),
     // pinned at the end through the index-based overload.
     let base = def_for_tile(20).unwrap();
     assert_eq!(base.alternates.len(), 10);
@@ -289,17 +291,17 @@ fn w4_d112_sunflower_alternate_range_windows() {
 
 #[test]
 fn w4_d112_torch_subtile_then_its_alternates() {
-    // Kind 4: horizontal, wrap 6, mult 6 (:4585-4586 pattern), 22px grid
+    // Kind 4: horizontal, wrap 6, mult 6 (:4586-4587 pattern), 22px grid
     // (CoordinateWidth 20 + Padding 2). Place style 8 -> num4 = 48 ->
     // wrap num5 = 48/6 = 8, style 0 -> frameX 0, frameY 22*8 = 176.
     // Decode: num = 0, num2 = 8 -> num4 = 8*6 + 0 = 48 -> num5 = 8,
     // num6 = 0 -> SubTiles[8] (D_4_S8), whose alternates are styles 1/2/0
-    // (LinkedAlternates :4608) — num6 0 first-matches S8_A3 (style 0, the
+    // (LinkedAlternates :4609) — num6 0 first-matches S8_A3 (style 0, the
     // wall torch, anchor_wall true :4605-4606).
     let base = def_for_tile(4).unwrap();
     assert_eq!(base.style_multiplier, 6);
     let r = resolve_tile_def(&framed(4, 0, 176)).unwrap();
-    assert!(!r.lava_death, "S8 torch family is lava-safe (:4610)");
+    assert!(!r.lava_death, "S8 torch family is lava-safe (:4611)");
     assert!(r.anchor_wall, "S8_A3 is the wall variant");
     assert_eq!(r.style, 0);
     // num6 = 1 (frameX 22): S8_A1 style 1 (left-anchored).
@@ -316,13 +318,13 @@ fn w4_d112_torch_subtile_then_its_alternates() {
     assert!(!r.anchor_wall);
     // Base-level walk without a sub-tile: style 0 frames (0,0): num6 = 0 ->
     // windows [1,1],[2,2],[0,0]; offset 0 matches A3 (style 0, the WALL
-    // variant, addAlternate(0) :4606) LAST in list order — first-match scan
+    // variant, addAlternate(0) :4607) LAST in list order — first-match scan
     // reaches it.
     let r = resolve_tile_def(&framed(4, 0, 0)).unwrap();
     assert_eq!(r.style, 0);
-    assert!(r.lava_death, "D_4_A3 keeps the base lava death (:4591)");
-    assert!(r.anchor_wall, "A3 is the wall torch (:4605)");
-    // offset 1 -> A1 (style 1, anchor_left present :4597).
+    assert!(r.lava_death, "D_4_A3 keeps the base lava death (:4592)");
+    assert!(r.anchor_wall, "A3 is the wall torch (:4606)");
+    // offset 1 -> A1 (style 1, anchor_left present :4598).
     let r = resolve_tile_def(&framed(4, 22, 0)).unwrap();
     assert_eq!(r.style, 1);
     assert!(r.anchor_left.tile_count != 0);
@@ -331,7 +333,7 @@ fn w4_d112_torch_subtile_then_its_alternates() {
 #[test]
 fn w4_d112_override_tag_census_matches_initialize() {
     // Exactly three kinds carry a GetStyleOverride in Initialize
-    // (:4968 Detritus -> 233, :4979 SmallPiles -> 185, :4993 Stalactite ->
+    // (:4969 Detritus -> 233, :4980 SmallPiles -> 185, :4994 Stalactite ->
     // 165); every other generated def is None.
     let mut tagged: Vec<(u16, GetStyleOverride)> = Vec::new();
     for def in tr_core::tileobject::TABLE {

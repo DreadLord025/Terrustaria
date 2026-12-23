@@ -4198,7 +4198,7 @@ mod tests {
         assert_eq!(registry::by_wall(16), Some(30)); // the placed (safe) wall
         assert_eq!(registry::by_wall(2), Some(5546)); // DefaultToPlaceableWall(2), Item.cs case 5546
         assert_eq!(registry::projectile(42), Some(crate::projectile::SHURIKEN));
-        assert!(registry::is_weapon(42));
+        assert!(registry::has_projectile(42));
         assert_eq!(registry::by_tile(0), Some(2));
         assert_eq!(registry::coin_index(73), Some(2));
         assert_eq!(registry::coin_value(73), 10_000);

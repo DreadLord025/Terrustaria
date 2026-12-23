@@ -198,8 +198,8 @@ pub(crate) fn find_chest(chests: &[WorldChest], x: i32, y: i32) -> Option<usize>
 }
 
 /// W4-d58: the draw-side `_chestPositions` lookup
-/// (`TileDrawing.cs:4291-4303` + `:4309-4311`). The anchor key steps
-/// left/up off the 36 px grid (`tr_render::chest_anchor`, `:4292-4299`),
+/// (`TileDrawing.cs:4319-4335` + `:4342-4362`). The anchor key steps
+/// left/up off the 36 px grid (`tr_render::chest_anchor`, `:4324-4331`),
 /// the `FindChest` result is cached per draw in `positions` (the C# dict,
 /// cleared each draw by `ClearLegacyCachedDraws`, `:6613-6615` — the port
 /// hands a fresh map per `draw_tiles` call), and the answer is the chest's
@@ -906,10 +906,10 @@ fn drop_duplicate_positions(chests: &mut Vec<WorldChest>) {
     }
 }
 
-/// `Chest.FixLoadedData:3664-3671` over every chest's slots, in the C#'s
+/// `Chest.FixLoadedData:3698-3705` over every chest's slots, in the C#'s
 /// order: an out-of-range or banned item becomes air, an over-stack is clamped
 /// to `maxStack`, an unrollable prefix is reset — `Item.FixAgainstExploit`
-/// (`Item.cs:49489-49504`), one decision per item in that order.
+/// (`Item.cs:41680-41695`), one decision per item in that order.
 pub(crate) fn fix_loaded_data(chests: &mut [WorldChest]) {
     for chest in chests.iter_mut().filter(|c| !is_removed(c)) {
         for slot in &mut chest.slots {
@@ -918,7 +918,7 @@ pub(crate) fn fix_loaded_data(chests: &mut [WorldChest]) {
     }
 }
 
-/// `Item.FixAgainstExploit` (`Item.cs:49489-49504`) for one slot: the banned
+/// `Item.FixAgainstExploit` (`Item.cs:41680-41695`) for one slot: the banned
 /// check first (it returns — an air item skips the stack/prefix arms), then
 /// the stack clamp, then the prefix reset.
 fn fix_against_exploit(slot: &mut ItemSlot) {
@@ -1092,7 +1092,7 @@ pub(crate) fn fix_loaded_tile_entities(world: &mut World) {
     }
 }
 
-/// `FixDresserChests:3269-3282`, run by `LoadChests:2801-2804` when the file's
+/// `FixDresserChests:3305-3318`, run by `LoadChests:2837` when the file's
 /// version is below 115: every dresser anchor (tile 88 at a `frameX % 54 == 0`
 /// / `frameY % 36 == 0` corner) gets a chest through
 /// `Chest.CreateChest(i, j)` (`Chest.cs:590-604`) — which refuses a taken
@@ -1974,7 +1974,7 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         }
         // `:33200-33221` — the void-bag fallback: no inventory key unlocked
         // the chest (`!flag15`) and the player carries the Void Bag 4131
-        // (`useVoidBag`, `Player.cs:23171-23181` — the C# scans
+        // (`useVoidBag`, `Player.cs:23341-23351` — the C# scans
         // `inventory[0..58]`, the port's grid + coin/ammo rows; the trash
         // slot 58 is outside the scan). The bank4 walk mirrors the
         // inventory one: the key decrements unless it is the shadow key
@@ -2082,7 +2082,7 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
         let sound = toggle_open(app, ox, oy, new_chest as i32);
         play_menu_sound(app, sound);
         // `:33233`/`:33253-33258` — the rigged Dead Man's Chest
-        // (`WorldGen.IsChestRigged`, `WorldGen.cs:35746-35753`: tile 467,
+        // (`WorldGen.IsChestRigged`, `WorldGen.cs:36162-36169`: tile 467,
         // `frameX / 36 == 4`) trips `Wiring.HitSwitch` at the CLICKED cell
         // (`myX, myY`, not the origin) and announces `59` — after the
         // open/close branch, on every resolved container (S1-P-i43).
@@ -2128,11 +2128,11 @@ pub(crate) fn try_open_chest_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     true
 }
 
-/// The dresser (tile 88) TOP-row storage open (`Player.cs:32864-32925`): the
+/// The dresser (tile 88) TOP-row storage open (`Player.cs:33176-33252`): the
 /// right-click on a dresser's top row (`frameY == 0`) opens the chest at the
 /// 3×2 anchor (`num50 = myX - frameX / 18 % 3`, `num51 = myY - frameY / 18`,
-/// `:32867-32868`) through the SAME shared open block the world chests use
-/// (`:32908-32923` — `stackSplit = 600`, sounds 10/11/12), but with NO
+/// `:33179-33182`) through the SAME shared open block the world chests use
+/// (`:33220-33238` — `stackSplit = 600`, sounds 10/11/12), but with NO
 /// create-on-miss: `Chest.FindChest` (`:32905`) and the `num52 != -1` gate
 /// (`:32906`) mean a dresser without a store entry consumes the click without
 /// opening (the entry is created at placement, `Chest.AfterPlacement_Hook`).
@@ -2994,7 +2994,7 @@ pub(crate) fn retain_favorite_on_move_at(context: i32) -> bool {
     matches!(context, 0 | 1 | 2 | 32 | 5)
 }
 
-/// `Player.useVoidBag` (`Player.cs:23171-23181`): the player carries the
+/// `Player.useVoidBag` (`Player.cs:23341-23351`): the player carries the
 /// Void Bag 4131 anywhere in `inventory[0..58]` — the grid plus the coin
 /// (50-53) and ammo (54-57) rows; the trash slot 58 is outside the scan
 /// (`for i < 58`). The locked-chest key fallback's gate (`:33200`).
@@ -3628,7 +3628,7 @@ fn quick_transfer_into_player(app: &mut App, src: ItemSlot, favorited: bool) -> 
 // phase-3 fold retired the `App.chest_names` side map (the `.wld` round-trip
 // needs the name on the chest, `SaveChests:1653`).
 
-/// `Chest.MaxNameLength` (`Chest.cs:70`) — also the `UIVirtualKeyboard` ctor's
+/// `Chest.MaxNameLength` (`Chest.cs:64`) — also the `UIVirtualKeyboard` ctor's
 /// `maxLength` default the chest context opens with (`:159`).
 pub(crate) const CHEST_MAX_NAME_LENGTH: usize = 20;
 
@@ -3684,7 +3684,7 @@ pub(crate) fn rename_button_click(app: &mut App) {
 /// 12, the prefill (the stored name, else the tile default at the open
 /// chest's origin) and the ctx-2 keyboard (`UI.EnterNewName`, the ctor
 /// defaults `allowEmpty: false, maxLength: 20` — 20 is also
-/// [`CHEST_MAX_NAME_LENGTH`], `Chest.cs:70`). `chest < 0` no-ops (`false`):
+/// [`CHEST_MAX_NAME_LENGTH`], `Chest.cs:64`). `chest < 0` no-ops (`false`):
 /// the C# would index `Main.chest[-1]`, unreachable in vanilla because the
 /// rename button only draws with a chest open — the port answers calmly
 /// (DW-5.4). The unified `Player.chest` makes the guard exclude the banks
@@ -5394,7 +5394,7 @@ mod tests {
     }
 
     /// DW-2.1 (dirty) — `quick_transfer_from_slot`'s merge gate is CanStack
-    /// too (`CanItemSlotAcceptPickup`, `Player.cs:39487`): a prefixed chest
+    /// too (`CanItemSlotAcceptPickup`, `Player.cs:39609`): a prefixed chest
     /// stack never soaks into an unprefixed partial inventory stack; a
     /// same-prefix partial does.
     #[test]
@@ -6227,7 +6227,7 @@ mod tests {
         );
     }
 
-    /// S1-E-21f — the chest transfer's chimes (`Player.cs:39444`/`:39559`,
+    /// S1-E-21f — the chest transfer's chimes (`Player.cs:39834`/`:39881`/`:39924`/`:39949`,
     /// `IsACoin ? 38 : 7`) play through the case-7/38 maths on the
     /// bare-`Main.rand` stand-in (the click handler runs outside every
     /// SwapRandom block — the wave-C net-strike precedent); the stage
@@ -6267,47 +6267,47 @@ mod tests {
 
     // --- S1-P-i43: the chest-USE census fixes --------------------------------
 
-    /// S1-P-i43 — `Chest.UpdateChestFrames` (`Chest.cs:3603-3662`): the
+    /// S1-P-i43 — `Chest.UpdateChestFrames` (`Chest.cs:3617-3696`): the
     /// browsed chest's counter climbs to the 10 cap (frame 2), an idle
     /// chest's decays to 0 (frame 0), the 1..9 band reads frame 1, and a
-    /// removed slot is skipped (`:3618`'s null continue).
+    /// removed slot is skipped (`:3623`'s null continue).
     #[test]
     fn s1_p_i43_update_chest_frames_climbs_while_open_and_decays_when_closed() {
         let mut chests = vec![chest_at(10, 18, "A"), chest_at(30, 40, "B")];
         chests[1].frame_counter = 10;
         chests[1].frame = 2;
-        // Chest 0 open: 10 ticks reach the cap, frame 2 (`:3652-3654`).
+        // Chest 0 open: 10 ticks reach the cap, frame 2 (`:3686-3688`).
         for _ in 0..10 {
             update_chest_frames(&mut chests, &[0]);
         }
         assert_eq!(chests[0].frame_counter, 10);
         assert_eq!(chests[0].frame, 2, "the fully open lid");
-        // The idle chest 1 decayed to 0 in the same ticks (`:3626`).
+        // The idle chest 1 decayed to 0 in the same ticks (`:3660`).
         assert_eq!(chests[1].frame_counter, 0);
         assert_eq!(chests[1].frame, 0, "the closed lid");
-        // The cap holds (`:3644-3647`): another open tick stays at 10.
+        // The cap holds (`:3678-3680`): another open tick stays at 10.
         update_chest_frames(&mut chests, &[0]);
         assert_eq!(chests[0].frame_counter, 10);
-        // One close tick: 9 → frame 1 (`:3656-3658`).
+        // One close tick: 9 → frame 1 (`:3660`).
         update_chest_frames(&mut chests, &[]);
         assert_eq!(chests[0].frame_counter, 9);
         assert_eq!(chests[0].frame, 1, "the half-open band");
-        // The floor at 0 (`:3640-3643`): nine more idle ticks, never below.
+        // The floor at 0 (`:3674-3677`): nine more idle ticks, never below.
         for _ in 0..20 {
             update_chest_frames(&mut chests, &[]);
         }
         assert_eq!(chests[0].frame_counter, 0);
         assert_eq!(chests[0].frame, 0);
-        // A removed slot never animates (`:3618`).
+        // A removed slot never animates (`:3623`).
         remove_chest(&mut chests, 1);
         chests[1].frame_counter = 5;
         update_chest_frames(&mut chests, &[1]);
         assert_eq!(chests[1].frame_counter, 5, "the null slot is skipped");
     }
 
-    /// S1-P-i43 — the eat-animation arm (`Chest.cs:3628-3639`): the chime
+    /// S1-P-i43 — the eat-animation arm (`Chest.cs:3662-3673`): the chime
     /// fires at `eatingAnimationTime == 9 && frame == 1` BEFORE the timer
-    /// decrements, and the counter floors at the timer (`:3636-3639`).
+    /// decrements, and the counter floors at the timer (`:3670-3673`).
     #[test]
     fn s1_p_i43_the_eat_timer_floors_the_counter_and_reports_the_chime() {
         let mut chests = vec![chest_at(10, 18, "E")];
@@ -6323,7 +6323,7 @@ mod tests {
         // Tick 2: the check reads timer 9 + frame 1 — the cue fires, then
         // the timer decays to 8 and the counter floors at 8.
         let cues = update_chest_frames(&mut chests, &[]);
-        assert_eq!(cues, vec![0], "the :3628-3631 chime");
+        assert_eq!(cues, vec![0], "the :3662-3665 chime");
         assert_eq!(chests[0].eating_animation_time, 8);
         assert_eq!(chests[0].frame_counter, 8);
     }
@@ -6352,10 +6352,10 @@ mod tests {
 
     // --- W4-d58: the draw-side frame-state witnesses --------------------------
 
-    /// W4-d58 — `chest_draw_frame` (`TileDrawing.cs:4291-4311`): all four
+    /// W4-d58 — `chest_draw_frame` (`TileDrawing.cs:4319-4362`): all four
     /// sub-cells of the 2×2 chest resolve through the ONE anchor key, the
     /// `FindChest` miss answers `None`, and the per-draw cache holds one
-    /// entry per anchor (`_chestPositions`, `:4300-4303`). The lookup is
+    /// entry per anchor (`_chestPositions`, `:4332-4335`). The lookup is
     /// read-only — the store is untouched (no sim state, no RNG).
     #[test]
     fn w4_d58_chest_draw_frame_walks_the_anchor_grid_and_caches() {
@@ -6364,7 +6364,7 @@ mod tests {
         let before = format!("{chests:?}");
         let mut positions = std::collections::HashMap::new();
         // The four sub-cells: (fx, fy) in {0,18}² — the anchor steps back
-        // to (10, 18) for each (`chest_anchor`, :4292-4299).
+        // to (10, 18) for each (`chest_anchor`, :4324-4331).
         for (x, y, fx, fy) in [
             (10, 18, 0, 0),
             (11, 18, 18, 0),
@@ -6378,14 +6378,14 @@ mod tests {
             );
         }
         assert_eq!(positions.len(), 1, "one cache entry per anchor");
-        // A chest-less anchor: the -1 miss (:4309), cached too.
+        // A chest-less anchor: the -1 miss (:4334), cached too.
         assert_eq!(chest_draw_frame(&chests, &mut positions, 30, 40, 0, 0), None);
         assert_eq!(positions.len(), 2);
         assert_eq!(format!("{chests:?}"), before, "the draw lookup writes nothing");
     }
 
     /// W4-d58 frame-state witness: the i43 animator's whole open/close walk
-    /// (`Chest.cs:3603-3662`) reaches the draw selection — tick 0 closed
+    /// (`Chest.cs:3617-3696`) reaches the draw selection — tick 0 closed
     /// (+0), ticks 1..9 half-open (+38), tick 10 open (+76), and the close
     /// walk replays the bands in reverse. The selection is
     /// `tr_render::chest_frame_adjust` over the live `WorldChest.frame`.
@@ -6439,7 +6439,7 @@ mod tests {
         assert_ne!(k2, chest_frame_key(&chests));
     }
 
-    /// S1-P-i43 — `Chest.GetCurrentlyOpenChests` (`Chest.cs:283-294`): the
+    /// S1-P-i43 — `Chest.GetCurrentlyOpenChests` (`Chest.cs:279-290`): the
     /// `> -1` gate admits world chests only; the banks and -1 answer empty.
     #[test]
     fn s1_p_i43_currently_open_chests_excludes_the_banks() {
@@ -6451,7 +6451,7 @@ mod tests {
         assert_eq!(currently_open_chests(7), vec![7]);
     }
 
-    /// S1-P-i43 — `Main.stackSplit = 600` (`Player.cs:33232`): every resolved
+    /// S1-P-i43 — `Main.stackSplit = 600` (`Player.cs:33550`): every resolved
     /// container arms the transfer cooldown — the fresh open, the switch
     /// AND the same-index close (the C# sets it before the three-way
     /// branch).
@@ -6460,7 +6460,7 @@ mod tests {
         let mut app = interact_app(world());
         app.stack_split = 0;
         assert_eq!(toggle_open(&mut app, 10, 10, 0), 10);
-        assert_eq!(app.stack_split, 600, "the fresh open (:33232)");
+        assert_eq!(app.stack_split, 600, "the fresh open (:33550)");
         app.stack_split = 0;
         assert_eq!(toggle_open(&mut app, 10, 10, 0), 11);
         assert_eq!(app.stack_split, 600, "the close arms it too");
@@ -6472,7 +6472,7 @@ mod tests {
         assert_eq!(app.stack_split, 600, "the switch");
     }
 
-    /// S1-P-i43 — the open prologue (`Player.cs:33087-33090`): the chest
+    /// S1-P-i43 — the open prologue (`Player.cs:33402-33404`): the chest
     /// click clears the talk-NPC latch and the chat text (`SetTalkNPC(-1)`,
     /// `npcChatText = ""`), not just the shop.
     #[test]
@@ -6483,12 +6483,12 @@ mod tests {
         app.talk_npc = Some(0);
         app.npc_chat_text = "Hello, traveller!".into();
         assert!(open_chest_at(&mut app, 10, 18));
-        assert_eq!(app.talk_npc, None, "`SetTalkNPC(-1)` (:33088)");
-        assert!(app.npc_chat_text.is_empty(), "`npcChatText = \"\"` (:33090)");
+        assert_eq!(app.talk_npc, None, "`SetTalkNPC(-1)` (:33402)");
+        assert!(app.npc_chat_text.is_empty(), "`npcChatText = \"\"` (:33404)");
     }
 
     /// S1-P-i43 — the Plantera gate reads `World.downed_plant_boss`
-    /// (`Chest.cs:376-379`/:397-400): a biome key in the inventory does NOT
+    /// (`Chest.cs:372-375`/:393-396): a biome key in the inventory does NOT
     /// unlock a pre-Plantera biome chest, and is not consumed; post-Plantera
     /// it unlocks and decrements.
     #[test]
@@ -6508,10 +6508,10 @@ mod tests {
         assert_eq!(app.inventory[0].count, 0, "the key consumed");
     }
 
-    /// S1-P-i43 — the void-bag key fallback (`Player.cs:33200-33221`): with
+    /// S1-P-i43 — the void-bag key fallback (`Player.cs:33518-33539`): with
     /// no inventory key but the Void Bag 4131 carried, the bank4 walk
     /// unlocks and consumes the key; without the bag the fallback never
-    /// runs (`useVoidBag`, `:23171-23181`).
+    /// runs (`useVoidBag`, `:23341-23351`).
     #[test]
     fn s1_p_i43_the_void_bag_holds_the_fallback_key() {
         let mut w = world();
@@ -6531,12 +6531,12 @@ mod tests {
         assert!(!is_locked(&app.world, 20, 40), "the vault key unlocked it");
         assert_eq!(
             app.player.as_ref().unwrap().banks[3][0].count, 1,
-            "the vault key decrements (:33210)"
+            "the vault key decrements (:33528)"
         );
         assert_eq!(app.inventory[5].count, 1, "the bag itself is untouched");
     }
 
-    /// S1-P-i43 — `useVoidBag`'s scan (`Player.cs:23173`'s `i < 58`): the
+    /// S1-P-i43 — `useVoidBag`'s scan (`Player.cs:23343`'s `i < 58`): the
     /// grid and the coin/ammo rows count, the trash slot 58 does not.
     #[test]
     fn s1_p_i43_use_void_bag_scans_0_to_57_not_the_trash() {
@@ -6548,8 +6548,8 @@ mod tests {
         assert!(use_void_bag(&app), "slot 57 is inside");
     }
 
-    /// S1-P-i43 — the rigged Dead Man's Chest (`Player.cs:33233`/:33253-33258,
-    /// `WorldGen.IsChestRigged` `WorldGen.cs:35746-35753`): opening a 467
+    /// S1-P-i43 — the rigged Dead Man's Chest (`Player.cs:33551`/:33571-33576,
+    /// `WorldGen.IsChestRigged` `WorldGen.cs:36162-36169`): opening a 467
     /// style-4 chest trips `Wiring.HitSwitch` at the CLICKED cell — the
     /// 467-4 arm's 2×2 wire trip (`Wiring.cs:317-330`) reaches a wired lamp
     /// beside the chest and swaps it. A plain chest trips nothing.
@@ -6577,10 +6577,10 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().chest, 0, "the chest opened");
         assert_eq!(
             app.world.tile(12, 18).unwrap().kind, 422,
-            "the rigged trip lit the wired lamp (:33255)"
+            "the rigged trip lit the wired lamp (:33573)"
         );
         // The same click again closes it — and trips again (`flag17` is
-        // read before the branch, `:33233`): the lamp swaps back.
+        // read before the branch, `:33551`): the lamp swaps back.
         assert!(open_chest_at(&mut app, 11, 19));
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "the close");
         assert_eq!(app.world.tile(12, 18).unwrap().kind, 421, "the second trip");
@@ -6599,7 +6599,7 @@ mod tests {
     /// S1-P-i43 — the range close reads the LIVE `Player.tileRangeX/Y`
     /// statics (`TileReachCheckSettings.GetRanges`,
     /// `TileReachCheckSettings.cs:20-34`), not the frozen 5/3 defaults: the
-    /// Extendo Grip's +3/+2 (`Player.cs:13040-13044`) keeps a chest open
+    /// Extendo Grip's +3/+2 (`Player.cs:13128-13129`) keeps a chest open
     /// that the bare reach would close.
     #[test]
     fn s1_p_i43_the_range_close_honours_the_tile_range_accessories() {
@@ -6625,9 +6625,9 @@ mod tests {
         tick_open(&mut app);
         assert_eq!(
             app.player.as_ref().unwrap().chest, 0,
-            "the +3 X reach keeps it open (:13042)"
+            "the +3 X reach keeps it open (:13128)"
         );
-        // The equipped Toolbox's +1/+1 (`:14954-14958`) alone is not enough
+        // The equipped Toolbox's +1/+1 (`:15054-15058`) alone is not enough
         // here (hx 9 < 10) — the same probe closes with only the Toolbox.
         assert_eq!(toggle_open(&mut app, 10, 10, 0), 11);
         assert_eq!(toggle_open(&mut app, 10, 10, 0), 10);
@@ -6636,7 +6636,7 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().chest, -1, "the Toolbox alone");
     }
 
-    /// S1-P-i43 — the coin half of `ItemSpace` (`Player.cs:39163-39167`): a
+    /// S1-P-i43 — the coin half of `ItemSpace` (`Player.cs:39542-39556`): a
     /// coin's shift-out cursor lights when a COIN ROW has room, even with
     /// the grid full (`num = 54` covers pInv 50-53).
     #[test]
@@ -6659,7 +6659,7 @@ mod tests {
         assert!(!inventory_has_room_for(&app, 9));
     }
 
-    /// S1-P-i43 — the dresser TOP-row storage open (`Player.cs:32864-32925`):
+    /// S1-P-i43 — the dresser TOP-row storage open (`Player.cs:33176-33252`):
     /// a right-click on the top row (`frameY == 0`) opens the chest at the 3×2
     /// anchor through the shared block (sounds 10/11/12), with NO create-on-miss
     /// (`FindChest` + the `num52 != -1` gate). The bottom row is the clothes
@@ -6885,7 +6885,7 @@ mod tests {
         assert!(!app.inventory_open);
 
         // The live reach widens with the Extendo Grip (+3/+2,
-        // `Player.cs:13040-13044`): px 30 is outside the bare X reach (hx 8
+        // `Player.cs:13128-13129`): px 30 is outside the bare X reach (hx 8
         // < 10) and inside the gripped reach (hx 11).
         let mut w2 = world();
         place_chest(&mut w2, 10, 10, 21, 0);

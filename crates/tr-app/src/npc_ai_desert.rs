@@ -388,7 +388,7 @@ mod tests {
         let mut n = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
         n.hp = n.max_hp;
         n.ai[0] = 0.0;
-        let out = vulture_ai(&mut n, &w, &p);
+        let out = vulture_ai(&mut n, &w, &p, 0);
         assert_eq!(n.ai[0], 1.0, "the takeoff fired");
         assert!(n.vy < 0.0, "the −6 lift");
         assert!(!out.no_gravity, "the perch tick keeps gravity");
@@ -414,9 +414,10 @@ mod tests {
             screen_size: glam::Vec2::new(w.width as f32 * 16.0, w.height as f32 * 16.0),
             max_dust_to_draw: 6000,
         };
-        let out = antlion_ai(&mut n, &w, &p, &mut rng, &mut dust, &ctx);
+        let out = antlion_ai(&mut n, &w, &p, &mut rng, &mut dust, &ctx, 7);
         assert!(out.no_gravity && out.no_tile_collide, "the emergence flags");
         assert_eq!(n.vy, -0.2);
+        assert_eq!(n.target_set_frame, 7, "the ticker stamp (NPC.cs:78736)");
     }
 
     /// `NPC.cs:31256` — the FlyingAntlion's rotation follows vx * 0.1.
@@ -427,7 +428,7 @@ mod tests {
         let mut n = Npc::new(NpcKind::FlyingAntlion, 96.0 * 16.0, 100.0 * 16.0, 1, 0.0);
         n.hp = n.max_hp;
         n.vx = 2.0;
-        let out = flying_antlion_ai(&mut n, &w, &p);
+        let out = flying_antlion_ai(&mut n, &w, &p, 0);
         assert!((n.rotation - 0.2).abs() < 1e-6, "rotation = vx * 0.1");
         assert!(out.no_gravity);
     }
@@ -444,7 +445,7 @@ mod tests {
         let mut n = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
         n.hp = n.max_hp;
         n.ai[0] = 0.0;
-        vulture_ai(&mut n, &w, &p);
+        vulture_ai(&mut n, &w, &p, 0);
         assert_eq!(n.ai[0], 1.0, "the live box intersects the ±100 rect");
         assert!(n.vy < 0.0, "the −6 lift");
         // The stock 20-px box (right edge 1426) misses the 1436 left edge.
@@ -453,7 +454,7 @@ mod tests {
         let mut n2 = Npc::new(NpcKind::Vulture, 96.0 * 16.0, 120.0 * 16.0 - 36.0, 1, 0.0);
         n2.hp = n2.max_hp;
         n2.ai[0] = 0.0;
-        vulture_ai(&mut n2, &w, &narrow);
+        vulture_ai(&mut n2, &w, &narrow, 0);
         assert_eq!(n2.ai[0], 0.0, "the narrow box stays perched");
     }
 
@@ -469,7 +470,7 @@ mod tests {
         n.ai[0] = 0.0;
         n.facing = -1;
         n.sprite_dir = -1;
-        vulture_ai(&mut n, &w, &p);
+        vulture_ai(&mut n, &w, &p, 0);
         assert_eq!(n.facing, 1, "a normal player turns the vulture toward them");
         let mut calm = player_at(1000.0 * 16.0, 116.0 * 16.0);
         calm.npc_type_no_aggro[NpcKind::Vulture.cs_id() as usize] = true;
@@ -478,7 +479,7 @@ mod tests {
         n2.ai[0] = 0.0;
         n2.facing = -1;
         n2.sprite_dir = -1;
-        vulture_ai(&mut n2, &w, &calm);
+        vulture_ai(&mut n2, &w, &calm, 0);
         assert_eq!(n2.facing, -1, "npcTypeNoAggro leaves the direction alone");
     }
 }

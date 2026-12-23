@@ -923,6 +923,18 @@ pub(crate) fn conversion_dirt_walls_contains(wall: u16) -> bool {
 pub(crate) fn conversion_new_wall_set(wall: u16) -> Option<usize> {
     CONVERSION_NEW_WALLS.iter().position(|set| set.contains(&wall))
 }
+
+/// W4-f25 closeout seam — the Convert type-17 wall union's Stone/Ice/Sandstone
+/// thirds (`WorldGen.cs:56644`; NewWall1..4 rides `conversion_new_wall_set`).
+pub(crate) fn conversion_stone_walls_contains(wall: u16) -> bool {
+    CONVERSION_STONE_WALLS.contains(&wall)
+}
+pub(crate) fn conversion_ice_walls_contains(wall: u16) -> bool {
+    CONVERSION_ICE_WALLS.contains(&wall)
+}
+pub(crate) fn conversion_sandstone_walls_contains(wall: u16) -> bool {
+    CONVERSION_SANDSTONE_WALLS.contains(&wall)
+}
 /// `TileID.Sets.SpreadUnderground` (`ID/TileID.cs:419`) — the underground
 /// tiles the growth pass runs the grass arm over.
 pub(super) const SPREAD_UNDERGROUND: [u16; 9] = [23, 661, 109, 199, 662, 60, 70, 633, 226];

@@ -1,5 +1,5 @@
 //! W4-d54 — the `KillTile` / `ReplaceTile` dust-loop WRAPPER
-//! (`WorldGen.cs:63699-63703` / `:62570-62574`). The
+//! (`WorldGen.cs:64328-64332` / `:63179-63183`). The
 //! `KillTile_GetTileDustAmount` gate + the ~250-arm type ladder + the
 //! 14-arm spawn tail now live in their canonical homes (research/66
 //! union exec): the ladder + tail are
@@ -13,20 +13,22 @@
 //! through the tr-core body's slot/sentinel return).
 //!
 //! Callers (the C# order):
-//! - `KillTile` (`:63699-63703`): the amount-gated loop, AFTER
+//! - `KillTile` (`:64328-64332`): the amount-gated loop, AFTER
 //!   `KillTile_PlaySounds` and BEFORE the drops. Wired in
 //!   `editing.rs::break_tile` with the pre-kill tile snapshot (the C#
-//!   `tile` reference is still intact at `:63699` — the clear happens
+//!   `tile` reference is still intact at `:64328` — the clear happens
 //!   in the drop half).
-//! - `ReplaceTile` (`:62570-62574`): the same loop with `fail: false`
-//!   — no live port caller yet (the smart-cursor replacement lane).
+//! - `ReplaceTile` (`:63179-63183`): the same loop with `fail: false`.
+//!   Wired in `editing/block_swap.rs::try_replacing_tiles` (the
+//!   smart-cursor replacement lane) and `net_apply.rs::replace_tile_apply`
+//!   (the 17 kind-21 relay).
 
 use tr_core::particles::{DustPool, SpawnCtx};
 use tr_core::tile::Tile;
 use tr_core::{UnifiedRandom, World};
 
-/// The `KillTile` / `ReplaceTile` dust loop (`WorldGen.cs:63699-63703`
-/// / `:62570-62574`): `KillTile_GetTileDustAmount` calls of the body.
+/// The `KillTile` / `ReplaceTile` dust loop (`WorldGen.cs:64328-64332`
+/// / `:63179-63183`): `KillTile_GetTileDustAmount` calls of the body.
 /// `gen_rng` is the caller's `frame_rng` snapshot; `t` the pre-kill tile.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn tile_break_burst(
@@ -85,8 +87,8 @@ mod tests {
         Tile { kind, frame_x: fx, frame_y: fy, ..Default::default() }
     }
 
-    /// The default block + the per-type tweak family (`Dust.cs:214-
-    /// 252`): only the 228/279/269/135/6/242/75/169/29/59..65/158/
+    /// The default block + the per-type tweak family (`Dust.cs:160-
+    /// 259`): only the 228/279/269/135/6/242/75/169/29/59..65/158/
     /// 293..298/302/307/310 family adds the `Next(-10,6)`; the other
     /// tweak arms (127/187, 308, 33/52/266/98..105, 41, 80, 34/35/152)
     /// draw nothing.
@@ -132,7 +134,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:66597-66685` — the dust-amount table pinned to the
+    /// `WorldGen.cs:67235-67323` — the dust-amount table pinned to the
     /// C# literals, both fail arms + the 184 frame gate, on the KEPT
     /// `collision::tile_dust_amount` copy (kind first, then fail).
     #[test]
@@ -238,8 +240,8 @@ mod tests {
             (tile(101, 0, 0), -1),
             (tile(19, 0, 0), 7),
             (tile(19, 0, 18 * 50), 309),
-            // The 79 frame ladder (`:67424-67428`) is dead: the final
-            // `type == 79 || 90 || 101 -> num = -1` overwrite (`:69039-69042`)
+            // The 79 frame ladder (`:68085-68115`) is dead: the final
+            // `type == 79 || 90 || 101 -> num = -1` overwrite (`:69792-69795`)
             // runs after it for every 79 cell.
             (tile(79, 0, 0), -1),
             (tile(79, 0, 36 * 8), -1),
@@ -392,7 +394,7 @@ mod tests {
                 (tile(19, 0, 18 * 30), 21),
             ];
             for (t, arm) in cases {
-                // The 352 num==5 arm FORCES scale 1.5 (the :69105
+                // The 352 num==5 arm FORCES scale 1.5 (the :69857
                 // post-write) — the default block's scale roll still
                 // draws, so the peek census below is unaffected.
                 let got = body(&w, &ctx, &mut rng, &mut gen_rng, &mut dust, t);
@@ -448,7 +450,7 @@ mod tests {
                     19 => 189, // 35 fx>=36: the && short-circuit, no roll
                     20 => {
                         // 34: the roll fires, but the final 33|34|42|
-                        // 93|100 overwrite (`:69043`) resets to -1.
+                        // 93|100 overwrite (`:69796-69799`) resets to -1.
                         gen_p.next_max(2);
                         -1
                     }
@@ -472,7 +474,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:69085-69167` — the spawn arms' draw census: the
+    /// `WorldGen.cs:69838-69924` — the spawn arms' draw census: the
     /// disco tile (627), the fountain (518), the gem noLight arm (426),
     /// the blue arm (193), the torch-66 float arm (4 style 14), the
     /// 139 random-type arm (454), the 722 slowed arm, the default (1),
@@ -603,7 +605,7 @@ mod tests {
         assert_eq!(d.color, Color::new(ch(10), ch(20), ch(30), 255));
     }
 
-    /// `WorldGen.cs:63699-63703` — the break loop runs exactly
+    /// `WorldGen.cs:64328-64332` — the break loop runs exactly
     /// `tile_dust_amount` bodies; a zero-amount kind draws nothing.
     #[test]
     fn w4_d54_tile_break_burst_counts_the_amount() {

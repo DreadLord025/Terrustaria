@@ -2401,11 +2401,24 @@ pub(crate) fn draw_splashes(
 /// covers the whole family. World px, no zoom term. Returns `(x, y, w, h)`.
 pub(crate) fn splash_cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32, i32) {
     (
-        screen_pos.x as i32 - 1000,
-        screen_pos.y as i32 - 1050,
+        cull_i32(screen_pos.x).wrapping_sub(1000),
+        cull_i32(screen_pos.y).wrapping_sub(1050),
         screen.x as i32 + 2000,
         screen.y as i32 + 2100,
     )
+}
+
+/// The C# unchecked `(int)` cast for the DrawDust geometry (`Main.cs:39881`,
+/// `:39896`): NaN and any out-of-range value become `i32::MIN` like the x86
+/// `cvttss2si` the vanilla runs (`particles::csharp_int_cast` is the private
+/// tr-core twin; `dust_draw::cull_i32` delegates here). Rust's `as i32`
+/// saturates instead (a18-dd1-4).
+pub(crate) fn cull_i32(x: f32) -> i32 {
+    if (-2147483648.0..2147483648.0).contains(&x) {
+        x as i32
+    } else {
+        i32::MIN
+    }
 }
 
 /// `Main.cs:39896`: `new Rectangle((int)pos.X, (int)pos.Y, 4, 4).Intersects(rect)`
@@ -2413,8 +2426,8 @@ pub(crate) fn splash_cull_rect(screen_pos: Vec2, screen: Vec2) -> (i32, i32, i32
 /// convention). A miss means the `:40087-40090` else arm deactivates the dust.
 pub(crate) fn dust_in_cull_rect(position: Vec2, rect: (i32, i32, i32, i32)) -> bool {
     let (rx, ry, rw, rh) = rect;
-    let sx = position.x as i32;
-    let sy = position.y as i32;
+    let sx = cull_i32(position.x);
+    let sy = cull_i32(position.y);
     rx < sx + 4 && sx < rx + rw && ry < sy + 4 && sy < ry + rh
 }
 // W4-g11: the `rain_zone` surface approximation retired with `spawn_snow` —
@@ -4922,6 +4935,17 @@ mod tests {
         assert!(
             !dust_in_cull_rect(Vec2::new(800.0, 450.0), shifted),
             "the old view is now outside"
+        );
+        // c21312: the unchecked `(int)` cast — NaN and out-of-range positions
+        // become i32::MIN like the C# `cvttss2si`, so they never intersect.
+        assert_eq!(cull_i32(f32::NAN), i32::MIN);
+        assert_eq!(cull_i32(f32::INFINITY), i32::MIN);
+        assert_eq!(cull_i32(2147483648.0), i32::MIN);
+        assert!(!dust_in_cull_rect(Vec2::new(f32::NAN, 450.0), rect));
+        assert!(!dust_in_cull_rect(Vec2::new(800.0, f32::INFINITY), rect));
+        assert_eq!(
+            splash_cull_rect(Vec2::new(4360.0, 2640.0), Vec2::new(1280.0, 720.0)),
+            (3360, 1590, 3280, 2820)
         );
     }
 

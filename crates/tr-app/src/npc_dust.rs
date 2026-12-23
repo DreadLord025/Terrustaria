@@ -21,76 +21,88 @@
 //! `NewGore` body rolls are d55's — the same split d52's spin hand-off
 //! used), and the site comments cite it.
 //!
-//! Batch ledger (C# `Dust.NewDust*` line = site id):
-//! - 22285/22292 — Skeletron's outside-spin blood trail (`:22283-22297`).
-//! - 26462/26755/26760 — Retinazer gate/burst/tick (`npc_ai_style30`).
-//! - 27076/27369/27374 — Spazmatism gate/burst/tick (`npc_ai_style31`).
-//! - 31576/31579 — the free Golem head's two 228 emitters
-//!   (`:31572-31585`, `npc_ai_golem`).
-//! - 32416 — the Brain's retreat-entry 20-dust burst (`:32406-32418`).
-//! - 36741/36750 — the Moon Leech Clot's 6+3 ring (`:36738-36755`).
-//! - 38958 — the Flying Dutchman's 2-iteration 228 trail
-//!   (`:38953-38966`).
-//! - 39421 — the Stardust Cell's growth-ring emitter (`:39407-39428`).
+//! Batch ledger (C# 1.4.6.2 `Dust.NewDust*` line = site id):
+//! - 22396/22403 — Skeletron's outside-spin blood trail (`:22394-22409`).
+//! - 26643/26940/26945 — Retinazer gate/burst/tick (`npc_ai_style30`).
+//! - 27266/27563/27568 — Spazmatism gate/burst/tick (`npc_ai_style31`).
+//! - 31845/31849 — the free Golem head's two 228 emitters
+//!   (`:31840-31856`, aiStyle 48, `npc_ai_golem`).
+//! - 32701 — the Brain's retreat-entry 20-dust burst (`:32691-32704`).
+//! - 37139/37148 — the Moon Leech Clot's 6+3 ring (`:37136-37152`).
+//! - 39383 — the Flying Dutchman's 2-iteration 228 trail
+//!   (`:39376-39391`).
+//! - 39847 — the Stardust Cell's growth-ring emitter (`:39811-39855`).
 //!
-//! Batch 5 (the line-order continuation after batch 4's 39362 end, 20
-//! sites — d52's first-40 lane ends at 21562, f4's third batch starts
-//! at 44037):
-//! - 39524/39559/39571 — the Nebula Floater's three 20×242 teleport
-//!   bursts (`:39522-39528`/`:39557-39563`/`:39569-39575`, the
+//! Batch 5 (the line-order continuation after batch 4's end, 20
+//! sites — d52's first-40 lane ends at the Golem pair, f4's third batch
+//! starts after the King Slime's sites):
+//! - 39951/39987/40000 — the Nebula Floater's three 20×242 teleport
+//!   bursts (`:39949-39956`/`:39985-39992`/`:39998-40005`, the
 //!   `update_nebula_floater` stand-in — the machine's teleport structure
 //!   is the documented deviation, the dust bodies are verbatim at the
 //!   stand-in's teleport points).
-//! - 39963/39974 — the Solar Goop 519's 13-dust launch burst + the
-//!   3×(Next(3)<2) trail (`:39958-39989`, STAGED — no `NpcKind` yet).
-//! - 40024/40035 — the Ancient Light 522's 13×261 launch + the
-//!   2×(Next(10-min(7,|v|))<1) trail (`:40017-40049`, STAGED).
-//! - 40100/40110/40120 — the Ancient Doom 523's three Next(6) ring gates
-//!   (`:40097-40126`, aiStyle 101, STAGED). W4-e2 batch 6 attribution fix:
+//! - 40397/40409 — the Solar Goop 519's 13-dust launch burst + the
+//!   3×(Next(3)<2) trail (`:40392-40426`, aiStyle 99; `NpcKind::SolarGoop`
+//!   exists and the style-99 module owns the dust inline — this emitter
+//!   is the pinned reference body, uncalled).
+//! - 40461/40473 — the Ancient Light 522's 13×261 launch + the
+//!   2×(Next(10-min(7,|v|))<1) trail (`:40454-40489`, aiStyle 100;
+//!   `NpcKind::AncientLight` exists, style-100 owns the dust inline).
+//! - 40541/40551/40561 — the Ancient Doom 523's three Next(6) ring gates
+//!   (`:40538-40567`, aiStyle 101; `NpcKind::AncientDoom` exists,
+//!   style-101 owns the dust inline). W4-e2 batch 6 attribution fix:
 //!   batch 5 mislabeled these "Squidhead 521" — aiStyle 101's only user is
-//!   type 523 (`SetDefaults` `:15799`), the cultist's Ancient Doom; the
-//!   Squidhead 521 is aiStyle 86 (`:15772`) and its own sites are
-//!   37337/37464 below.
-//! - 40193/40302 — the Sand Elemental 541's bottom sand pair + the
-//!   CatmullRom tether (`:40189-40204`/`:40266-40309`, STAGED).
-//! - 40834/40851/40947 — the Eternia Crystal's win-ring / win-pulse /
-//!   loss-ring `NewDustPerfect` sites (`:40828-40858`/`:40941-40952`,
+//!   type 523 (`SetDefaults` `:15835-15839`), the cultist's Ancient Doom;
+//!   the Squidhead 521 is aiStyle 86 (`SetDefaults` `:15808-15812`) and
+//!   its own sites are 37747/37875 below.
+//! - 40634/40744 — the Sand Elemental 541's bottom sand pair + the
+//!   CatmullRom tether (`:40624-40646`/`:40709-40750`, aiStyle 102;
+//!   `NpcKind::SandElemental` exists, the style-102 machine owns the dust
+//!   inline).
+//! - 41283/41302/41400 — the Eternia Crystal's win-ring / win-pulse /
+//!   loss-ring `NewDustPerfect` sites (`:41275-41309`/`:41392-41406`,
 //!   `update_eternia_crystal` — the win/loss scene arms are faithful).
-//! - 41367/41396 — the Moon Lord core's crash-drama fan + the
-//!   per-iteration smoke (`:41362-41403`, `update_moon_lord_core`).
-//! - 42222 — the Moon Lord head's deathray socket fan (`:42212-42227`,
-//!   `update_moon_lord_head`).
-//! - 42675/42873 — the True Eye's orbit spoke pair + the deathray
-//!   socket fan (`:42673-42678`/`:42863-42878`, `update_true_eye`).
+//! - 41834/41863 — the Moon Lord core's crash-drama fan + the
+//!   per-iteration smoke (`:41803-41870`, `AI_077_MoonLordCore` /
+//!   `update_moon_lord_core`).
+//! - 42692 — the Moon Lord head's deathray socket fan (`:42674-42698`,
+//!   `AI_079_MoonLordHead` / `update_moon_lord_head`).
+//! - 43154 — the True Eye's orbit spoke pair (`:43145-43157`,
+//!   `AI_081_TrueEyeOfCthulhu` / `update_true_eye`; the deathray socket
+//!   fan is the head's 42692 above).
 //!
-//! Batch 6 (the :42873-44037 window's unclaimed tail — f4's third wave
-//! owns 44037+, the window holds ONLY the King Slime's three sites; the
-//! :21562-39039 gap census + the floater fade-entry follow in the next
-//! commits, see research/341, renumbered 64→285→341 per registry-150 §8.7):
-//! - 43251/43278/43365 — the King Slime's shrink 10×4 ring / grow-back
-//!   10×4 ring / every-tick body 4 (`:43249-43254`/`:43276-43281`/
-//!   `:43365-43367`, `update_king_slime` — WIRED, the live DustPool).
-//! - 39524 — the Nebula Floater's fade-entry 20×242 burst
-//!   (`:39522-39528`, the faithful aiStyle-97 machine's `localAI[3]`
+//! Batch 6 (the unclaimed tail before f4's third wave — the window holds
+//! ONLY the King Slime's three sites; the gap census + the floater
+//! fade-entry follow in the next commits, see research/341, renumbered
+//! 64→285→341 per registry-150 §8.7):
+//! - 43741/43769/43856 — the King Slime's shrink 10×4 ring / grow-back
+//!   10×4 ring / every-tick body 4 (`:43739-43745`/`:43767-43773`/
+//!   `:43856-43858`, `AI_015_KingSlime` / `update_king_slime` — WIRED,
+//!   the live DustPool).
+//! - 39951 — the Nebula Floater's fade-entry 20×242 burst
+//!   (`:39949-39956`, the faithful aiStyle-97 machine's `localAI[3]`
 //!   one-shot in the `ai[1]==1` fade-out — PARTLY WIRED (the
 //!   departure/arrival pair in `update_nebula_floater`; the fade-entry
 //!   one-shot is not split out of the stand-in yet); the stand-in's
 //!   invented `ai[1]--` countdown + scatter teleport pick are NOT yet
-//!   replaced by the C#'s `AI_AttemptToFindTeleportSpot` (range 20,
-//!   telefrag 12, centred, in-air) + the strike-hook latch `:81347`).
-//! - 24520 — the Antlion 69's aiStyle-19 fall-drip (`:24517-24529`,
-//!   STAGED — no `NpcKind` yet).
-//! - 24850/24866 — the Pixie 75's type-55 + the Ice Elemental 169's
-//!   type-92 aiStyle-22 ambient drips (`:24848-24852`/`:24864-24869`,
-//!   STAGED — no `NpcKind` yet).
-//! - 35157/35162 — the Martian Turret 387's materialize ring pair
-//!   (`:35133-35166`) RETIRED to `npc_ai_style73.rs` (W4-c11): the live
-//!   emitter + plan tests own the 8 placements; the e2 STAGED duplicate
-//!   copy was dropped here.
-//! - 37289/37307 — the Shadowflame Apparition 472's aiStyle-86 spawn-in
-//!   20×27 ring + the fade drip (`:37279-37297`/`:37302-37314`, STAGED).
-//! - 37337/37464 — the Squidhead 521's aiStyle-86 spawn-in 2×228 ring +
-//!   the every-tick 228 (`:37334-37341`/`:37462-37467`, STAGED).
+//!   replaced by the C#'s `AI_AttemptToFindTeleportSpot` (`NPC.cs:18985`,
+//!   called at `:40014` with range 20, telefrag 12, centred, in-air) +
+//!   the strike-hook latch).
+//! - 24670 — the Antlion 69's aiStyle-19 fall-drip (`:24667-24680`;
+//!   `NpcKind::Antlion` exists, the emitter is not called).
+//! - 25009/25026 — the Pixie 75's type-55 + the Ice Elemental 169's
+//!   type-92 aiStyle-22 ambient drips (`:25007-25012`/`:25024-25030`;
+//!   kinds exist, the emitters are not called).
+//! - the Martian Turret 387's materialize ring pair (`:35522`/`:35527`,
+//!   aiStyle 73) RETIRED to `npc_ai_style73.rs` (W4-c11): the live
+//!   emitter + plan tests own the 8 placements; the e2 duplicate copy was
+//!   dropped here.
+//! - 37692/37712 — the Shadowflame Apparition 472's aiStyle-86 spawn-in
+//!   20×27 ring + the fade drip (`:37682-37701`/`:37704-37721`;
+//!   `NpcKind::ShadowFlameApparition` exists, emitters not called).
+//! - 37747/37875 — the Squidhead 521's aiStyle-86 spawn-in 2×228 ring +
+//!   the every-tick 228 (`:37743-37751`/`:37869-37879`;
+//!   `NpcKind::AncientCultistSquidhead` exists, emitters not called).
 //! WRITTEN NOT RUN (code-only mode): the witnesses below are compiled
 //! by the merge-verify wave, not executed here.
 
@@ -98,12 +110,12 @@ use glam::Vec2;
 use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
-/// Sites 22285/22292 — Skeletron's blood trail (`NPC.cs:22283-22297`),
+/// Sites 22396/22403 — Skeletron's blood trail (`NPC.cs:22394-22409`),
 /// AFTER the state match and its velocity writes, BEFORE the facing
 /// latch: `ai[1] != 2 && ai[1] != 3 && type != 68 && (num168 != 0 ||
-/// !expertMode)` — `num168` is the hands-alive count (`:21965`'s scan;
-/// the port's `world.skeletron_hands_alive`), expert rides the caller's
-/// flag. The C# carries NO rand draws outside `NewDust` here (the
+/// !expertMode)` — `num168` is the hands-alive count (`:22071-22080`'s
+/// scan; the port's `world.skeletron_hands_alive`), expert rides the
+/// caller's flag. The C# carries NO rand draws outside `NewDust` here (the
 /// velocities are fixed expressions) — only the pool internals roll.
 pub fn skeletron_trail(
     x: f32,
@@ -117,7 +129,7 @@ pub fn skeletron_trail(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:22285` — the foot puff: box (30, 10) at
+    // `:22396` — the foot puff: box (30, 10) at
     // (x + width/2 - 15 - vx*5, y + height - 2), type 5, speeds
     // ((0 - vx)*0.2, 3), scale 2. `width / 2` is INTEGER division.
     let idx = dust.new_dust(
@@ -138,12 +150,12 @@ pub fn skeletron_trail(
     // never-scanned `Main.dust[6000]` spare (`Main.cs:1716`); a scratch
     // pool skips them (a04-s091-4, the twin_drip convention).
     if let Some(d) = dust.slots_mut().get_mut(idx) {
-        d.no_gravity = true; // `:22286`
-        d.velocity.x *= 1.3; // `:22287`
-        d.velocity.x += vx * 0.4; // `:22288`
-        d.velocity.y += 2.0 + vy; // `:22289`
+        d.no_gravity = true; // `:22397`
+        d.velocity.x *= 1.3; // `:22398`
+        d.velocity.x += vx * 0.4; // `:22399`
+        d.velocity.y += 2.0 + vy; // `:22400`
     }
-    // `:22290-22296` — two box dusts at (x, y + 120), (width, 60),
+    // `:22401-22408` — two box dusts at (x, y + 120), (width, 60),
     // speeds (vx, vy), scale 2; noGravity, velocity -= (vx, vy), then
     // velocity.Y += 5.
     for _ in 0..2 {
@@ -159,8 +171,8 @@ pub fn skeletron_trail(
     }
 }
 
-/// Sites 26462/27076 — the twins' ambient drip (`NPC.cs:26460-26465` /
-/// `:27074-27079`, identical bodies): the `Next(5) == 0` gate EVERY
+/// Sites 26643/27266 — the twins' ambient drip (`NPC.cs:26641-26646` /
+/// `:27264-27269`, identical bodies): the `Next(5) == 0` gate EVERY
 /// tick (the caller consumes it before the day gate), then one type-5
 /// `NewDust` at `(x, y + height*0.25)`, box `(width, (int)(height*0.5))`,
 /// speeds `(vx, 2f)`; post-spawn `velocity.X *= 0.5`, `velocity.Y *= 0.1`.
@@ -209,8 +221,8 @@ pub fn twin_drip(
     }
 }
 
-/// Sites 26755/27369 — the twins' spin hand-off burst
-/// (`NPC.cs:26746-26757` / `:27360-27371`): 2 × (3 gores × 2 draws
+/// Sites 26940/27563 — the twins' spin hand-off burst
+/// (`NPC.cs:26932-26941` / `:27555-27564`): 2 × (3 gores × 2 draws
 /// `Next(-30, 31) * 0.2`) then 20 type-5 dusts × the same pair. The
 /// machine keeps the six gore ARGUMENT pairs at its C# position (the
 /// `NewGore` bodies are d55's); this fn draws each dust's velocity pair
@@ -236,8 +248,8 @@ pub fn twin_spin_burst(
     }
 }
 
-/// Sites 26760/27374 — the twins' per-tick spin dust
-/// (`NPC.cs:26760` / `:27374`): ONE type-5 box dust every spin tick,
+/// Sites 26945/27568 — the twins' per-tick spin dust
+/// (`NPC.cs:26945` / `:27568`): ONE type-5 box dust every spin tick,
 /// also on the hand-off tick AFTER the burst, before the 0.98 damp.
 pub fn twin_spin_tick(
     x: f32,
@@ -257,8 +269,8 @@ pub fn twin_spin_tick(
     );
 }
 
-/// Site 32416 — the Brain of Cthulhu's retreat-entry burst
-/// (`NPC.cs:32406-32418`): inside the `localAI[2]` latch, AFTER the
+/// Site 32701 — the Brain of Cthulhu's retreat-entry burst
+/// (`NPC.cs:32691-32704`): inside the `localAI[2]` latch, AFTER the
 /// `PlaySound(3)` and the four gore calls (392/393/394/395 — each
 /// consumes its argument pair then `Gore.NewGore`'s own 2 kicks,
 /// `Gore.cs:1327-1328`, emitted into a scratch pool like the twins'
@@ -275,7 +287,7 @@ pub fn brain_retreat_burst(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // `:32410-32413` — `Gore.NewGore(position, velocity, 392..395)`:
+    // `:32695-32698` — `Gore.NewGore(position, velocity, 392..395)`:
     // each gore evaluates its argument pair first, then `NewGore` rolls
     // its two velocity kicks (`Gore.cs:1327-1328`) before the next gore;
     // scratch pool so the slots are dropped (the style-30 precedent).
@@ -292,7 +304,7 @@ pub fn brain_retreat_burst(
             1.0,
         );
     }
-    // `:32414-32417` — the 20-dust loop (site 32416).
+    // `:32699-32702` — the 20-dust loop (site 32701).
     for _ in 0..20 {
         let dx = rng.next_range(-30, 31) as f32 * 0.2;
         let dy = rng.next_range(-30, 31) as f32 * 0.2;
@@ -303,16 +315,16 @@ pub fn brain_retreat_burst(
     }
 }
 
-/// Site 38958 — the Flying Dutchman's smoke trail
-/// (`NPC.cs:38953-38966`): two iterations, each a `Next(2) != 0` gate;
+/// Site 39383 — the Flying Dutchman's smoke trail
+/// (`NPC.cs:39376-39391`): two iterations, each a `Next(2) != 0` gate;
 /// on a pass the offset draws `(NextFloat() - 0.5) * (width - 70)` and
 /// `(NextFloat() - 0.5) * 20 + height/2 + 10` (INTEGER `height / 2`)
 /// rotate by `rotation`, then ONE type-228 `NewDust(Center, 0, 0)`
 /// whose post-writes pin position = Center + offset, velocity zero,
 /// noGravity + noLight, fadeIn 1.5, scale 0.5. Runs AFTER the
-/// `rotation = velocity.X * 0.025` write (`:38951`), before the arm's
+/// `rotation = velocity.X * 0.025` write (`:39376`), before the arm's
 /// end. `RotatedBy` is the double-precision cos/sin form
-/// (`Utils.cs:1675-1684`, the pillar port's convention).
+/// (`Utils.cs:1744-1753`, the pillar port's convention).
 pub fn dutchman_trail(
     cx: f32,
     cy: f32,
@@ -349,8 +361,8 @@ pub fn dutchman_trail(
     }
 }
 
-/// Site 39421 — the Stardust Cell (402)'s growth ring
-/// (`NPC.cs:39407-39428`): `num1319 = (int)(ai[0] / (300/2f))` (the
+/// Site 39847 — the Stardust Cell (402)'s growth ring
+/// (`NPC.cs:39811-39855`): `num1319 = (int)(ai[0] / (300/2f))` (the
 /// style's `num1318 = 300`), then `num1319 + 1` iterations, each a
 /// `Next(2) != 0` gate; on a pass the type is 226 with scale 0.4
 /// (odd iterations 0.65 — the C# writes 226 in both arms), the ring
@@ -360,11 +372,12 @@ pub fn dutchman_trail(
 /// velocity = Normalize(Center - point) * 1.5 * (10 - num1319*2) / 10,
 /// noGravity, scale. `customData = this` drops with the field (the
 /// S1-E-1 record note). Runs at the arm's END — after the 300-tick
-/// Transform early-return (`:39394-39401`; 1.4.6.2 `NPC.cs:39820-39827`),
+/// Transform early-return (`NPC.cs:39820-39827`),
 /// so a transform tick draws nothing. The `ai[0] > 20f` gate
 /// (`NPC.cs:39829-39832`) returns before ANY draw: `ai[0] <= 20` rolls no
-/// `Next(2)` at all. `Vector2.Normalize` of a zero vector stays zero
-/// (XNA). The velocity follows the C# left-to-right f32 order
+/// `Next(2)` at all. `Vector2.Normalize` of a zero vector is NaN (XNA);
+/// the ring radius here (12 or 10) is never zero. The velocity follows
+/// the C# left-to-right f32 order
 /// (`NPC.cs:39850`: `((norm * 1.5f) * (10f - num*2f)) / 10f`).
 pub fn stardust_cell_ring(
     cx: f32,
@@ -393,8 +406,8 @@ pub fn stardust_cell_ring(
             continue;
         }
         let scale = if i % 2 == 1 { 0.65 } else { 0.4 };
-        // `:39420` — `(float)NextDouble() * ((float)π * 2f)`: the product is
-        // rounded to f32 before `ToRotationVector2` (`Utils.cs:1665-1668`).
+        // `:39846` — `(float)NextDouble() * ((float)π * 2f)`: the product is
+        // rounded to f32 before `ToRotationVector2` (`Utils.cs:1733-1736`).
         let ang = (rng.next_float() * (std::f32::consts::PI * 2.0)) as f64;
         let radius = 12.0 - (num1319 * 2) as f32;
         let px = cx + ang.cos() as f32 * radius;
@@ -422,14 +435,14 @@ pub fn stardust_cell_ring(
     }
 }
 
-/// Sites 36741/36750 — the Moon Leech Clot (401)'s attached rings
-/// (`NPC.cs:36738-36755`): six type-229 dusts on the
+/// Sites 37139/37148 — the Moon Leech Clot (401)'s attached rings
+/// (`NPC.cs:37136-37152`): six type-229 dusts on the
 /// `-UnitY * height/2` spinner at `i * 2π/6` (velocity = -UnitY,
 /// noGravity, scale 0.7), then three type-229 dusts on the
 /// `-UnitY * height/6` spinner at `i * 2π/6` (speeds (0, -2),
 /// noGravity, scale 1.5). Both spawn boxes are 0×0 at
 /// `Center - (4, 4) + spun`. `customData = this` drops with the field.
-/// The C#'s lerp-to-the-leech-anchor (`:36733-36737`) needs the
+/// The C#'s lerp-to-the-leech-anchor (`:37127-37131`) needs the
 /// sibling/proj pools — the port's stand-in keeps the blob at its own
 /// position (the `update_moon_leech_blob` deviation note); the rings
 /// read that Centre. NO rand draws outside the pool internals.
@@ -445,7 +458,7 @@ pub fn moon_leech_rings(
     let step = std::f32::consts::PI * 2.0;
     for i in 0..6 {
         // (0, -h/2).RotatedBy(i*2π/6) — the C# f32 multiply THEN divide
-        // (`NPC.cs:36741`), not `i * (2π/6)`.
+        // (`NPC.cs:37139`), not `i * (2π/6)`.
         let a = (i as f32 * step) / 6.0;
         let (cos, sin) = ((a as f64).cos() as f32, (a as f64).sin() as f32);
         let (sx, sy) = ((-height / 2.0) * -sin, (-height / 2.0) * cos);
@@ -453,7 +466,9 @@ pub fn moon_leech_rings(
             rng, ctx, world, Vec2::new(cx - 4.0 + sx, cy - 4.0 + sy), 0, 0, 229,
             0.0, 0.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
+        let Some(d) = dust.slots_mut().get_mut(idx) else {
+            continue;
+        };
         d.velocity = Vec2::new(0.0, -1.0);
         d.no_gravity = true;
         d.scale = 0.7;
@@ -466,23 +481,25 @@ pub fn moon_leech_rings(
             rng, ctx, world, Vec2::new(cx - 4.0 + sx, cy - 4.0 + sy), 0, 0, 229,
             0.0, -2.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
+        let Some(d) = dust.slots_mut().get_mut(idx) else {
+            continue;
+        };
         d.no_gravity = true;
         d.scale = 1.5;
     }
 }
 
 // =====================================================================
-// W4-e2 batch 5 — the line-order continuation (20 sites after 39362).
-// The STAGED emitters below carry the kinds the port has no `NpcKind`
-// for yet (SolarGoop 519, AncientLight 522, AncientDoom 523, SandElemental
-// 541); their machines arrive with the wiring wave, the dust bodies +
-// RNG order are pinned here (the `npc_ai_style9` solar-flare-helper
-// precedent). The faithful machines' sites are armed inline in npc.rs.
+// W4-e2 batch 5 — the line-order continuation (20 sites after batch 4).
+// The emitters below cover SolarGoop 519, AncientLight 522, AncientDoom
+// 523 and SandElemental 541: the `NpcKind` variants exist and the
+// npc_ai_style99/100/101/102 machines own the dust inline; the dust
+// bodies + RNG order are pinned here as the reference copies (the
+// `npc_ai_style9` solar-flare-helper precedent), currently uncalled.
 // =====================================================================
 
-/// `Vector2.UnitY.RotatedByRandom(max)` (`Utils.cs:1697-1700` +
-/// `:1675-1684`): TWO `NextDouble` draws (+max then −max), then the
+/// `Vector2.UnitY.RotatedByRandom(max)` (`Utils.cs:1777-1780` +
+/// `:1744-1753`): TWO `NextDouble` draws (+max then −max), then the
 /// double cos/sin rotation of (0, 1) → (−sin, cos). The pillar port's
 /// convention, lifted here for the batch-5 emitters.
 fn rotated_unit_y_random(rng: &mut UnifiedRandom, max_radians: f64) -> (f32, f32) {
@@ -490,7 +507,7 @@ fn rotated_unit_y_random(rng: &mut UnifiedRandom, max_radians: f64) -> (f32, f32
     (-(angle.sin() as f32), angle.cos() as f32)
 }
 
-/// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2431-2434`):
+/// `Utils.RandomVector2(random, min, max)` (`Utils.cs:2591-2594`):
 /// `(max - min) * (float)NextDouble() + min` per axis, X then Y.
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
@@ -498,20 +515,17 @@ fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     Vec2::new(x, y)
 }
 
-/// `Vector2.Normalize` (XNA): a zero vector stays zero; otherwise the
-/// f32 sqrt of the f32 squared-sum divides both axes (the port's
+/// `Vector2.Normalize` (XNA/FNA): `val = 1f / sqrt(x² + y²)` then both
+/// axes `*= val` — UNGUARDED, so a zero vector yields NaN exactly like the
+/// C# (0 * inf). The f32 sqrt of the f32 squared-sum (the port's
 /// `stardust_cell_ring` convention — NOT the double-sqrt `Distance`).
 fn normalize(v: Vec2) -> Vec2 {
-    let len = (v.x * v.x + v.y * v.y).sqrt();
-    if len > 0.0 {
-        v / len
-    } else {
-        Vec2::ZERO
-    }
+    let val = 1.0f32 / (v.x * v.x + v.y * v.y).sqrt();
+    Vec2::new(v.x * val, v.y * val)
 }
 
-/// Sites 39963/39974 — the Solar Goop (519)'s launch burst + trail
-/// (`NPC.cs:39958-39989`, aiStyle 99). The `localAI[0] == 0` one-shot
+/// Sites 40397/40409 — the Solar Goop (519)'s launch burst + trail
+/// (`NPC.cs:40392-40426`, aiStyle 99). The `localAI[0] == 0` one-shot
 /// fires 13 type-6 dusts at (position, width, height) with speeds
 /// (vx*0.5, vy*0.5), alpha 90, scale 2.5; post-writes noGravity, fadeIn
 /// 1, velocity *= 4, noLight. Then EVERY tick 3 iterations of a
@@ -519,7 +533,8 @@ fn normalize(v: Vec2) -> Vec2 {
 /// post-writes noGravity, velocity *= 0.2, fadeIn 1, then a `Next(6)`
 /// draw: on 0 velocity *= 30 + noGravity=false + noLight, else velocity
 /// = DirectionFrom(dust.position) * velocity.Length() (the NPC-centre
-/// outward normal × the speed). STAGED — no `NpcKind::SolarGoop` yet.
+/// outward normal × the speed). `NpcKind::SolarGoop` exists; the style-99
+/// machine owns the dust inline (this emitter is the uncalled reference).
 pub fn solar_goop_launch_burst(
     x: f32,
     y: f32,
@@ -537,7 +552,9 @@ pub fn solar_goop_launch_burst(
             rng, ctx, world, Vec2::new(x, y), width, height, 6,
             vx * 0.5, vy * 0.5, 90, Color::default(), 2.5,
         );
-        let d = dust.slot_mut(idx);
+        let Some(d) = dust.slots_mut().get_mut(idx) else {
+            continue;
+        };
         d.no_gravity = true;
         d.fade_in = 1.0;
         d.velocity *= 4.0;
@@ -545,8 +562,8 @@ pub fn solar_goop_launch_burst(
     }
 }
 
-/// Site 39974 — the Solar Goop's per-tick 3-iteration trail (the
-/// `for (num1366 = 0; num1366 < 3; ...)` loop, `:39970-39989`). The
+/// Site 40409 — the Solar Goop's per-tick 3-iteration trail (the
+/// `for (num1447 = 0; num1447 < 3; ...)` loop, `:40405-40426`). The
 /// caller runs this EVERY tick after the launch burst (the C# loop is
 /// outside the `localAI[0]` latch). `cx/cy` = the NPC centre for the
 /// `DirectionFrom` outward normal.
@@ -591,8 +608,8 @@ pub fn solar_goop_trail(
     }
 }
 
-/// Sites 40024/40035 — the Ancient Light (522)'s launch burst + trail
-/// (`NPC.cs:40017-40049`, aiStyle 100). The `localAI[0] == 0` one-shot
+/// Sites 40461/40473 — the Ancient Light (522)'s launch burst + trail
+/// (`NPC.cs:40454-40489`, aiStyle 100). The `localAI[0] == 0` one-shot
 /// writes velocity = (ai[2], ai[3]) THEN fires 13 type-261 dusts (same
 /// shape as the goop's: alpha 90, scale 2.5, noGravity/fadeIn 1/×4/
 /// noLight). Then EVERY tick 2 iterations of a
@@ -626,8 +643,8 @@ pub fn ancient_light_launch_burst(
     }
 }
 
-/// Site 40035 — the Ancient Light's per-tick 2-iteration trail
-/// (`:40031-40049`). The gate bound is `10 - (int)min(7, |velocity|)`
+/// Site 40473 — the Ancient Light's per-tick 2-iteration trail
+/// (`:40469-40489`). The gate bound is `10 - (int)min(7, |velocity|)`
 /// (the C# `Math.Min(7f, base.velocity.Length())` — the f32 length,
 /// truncated to int). `cx/cy` = the NPC centre.
 pub fn ancient_light_trail(
@@ -670,10 +687,10 @@ pub fn ancient_light_trail(
     }
 }
 
-/// Sites 40100/40110/40120 — the Ancient Doom (523)'s three ring gates
-/// (`NPC.cs:40097-40126`, aiStyle 101 — `SetDefaults` `:15799` gives 523
-/// the style; the Squidhead 521 is aiStyle 86, `:15772`, and owns
-/// 37337/37464 instead). Three SEQUENTIAL `Next(6) == 0`
+/// Sites 40541/40551/40561 — the Ancient Doom (523)'s three ring gates
+/// (`NPC.cs:40538-40567`, aiStyle 101 — `SetDefaults` `:15835` gives 523
+/// the style; the Squidhead 521 is aiStyle 86, `:15808`, and owns
+/// 37747/37875 instead). Three SEQUENTIAL `Next(6) == 0`
 /// gates (each draws even when the previous passed). On a pass:
 /// gate 1 — vector210 = UnitY.RotatedByRandom(2π), NewDust(Center -
 /// vector210*20, 0, 0, 27), post: noGravity, position = Center -
@@ -758,8 +775,8 @@ pub fn ancient_doom_rings(
     }
 }
 
-/// Site 40193 — the Sand Elemental (541)'s bottom sand pair
-/// (`NPC.cs:40189-40204`, aiStyle 102). Two iterations of a
+/// Site 40634 — the Sand Elemental (541)'s bottom sand pair
+/// (`NPC.cs:40624-40645`, aiStyle 102). Two iterations of a
 /// `Next(2) != 0` gate; on a pass one type-268 NewDust(Bottom, 0, 0),
 /// post: position = Lerp(BottomLeft+(0,-12), BottomRight, NextFloat per
 /// axis) + (-spriteDirection*10, -4); iteration 1 overrides position =
@@ -817,8 +834,8 @@ pub fn sand_elemental_bottom_sand(
     }
 }
 
-/// Site 40302 — the Sand Elemental's CatmullRom tether
-/// (`NPC.cs:40266-40309`, aiStyle 102). Runs while `0 < ai[0] < 114`
+/// Site 40744 — the Sand Elemental's CatmullRom tether
+/// (`NPC.cs:40709-40751`, aiStyle 102). Runs while `0 < ai[0] < 114`
 /// and `num1396 = (ai[0]-54)/30` is in `[0, 0.95)`. For each owned 658
 /// projectile centre `item3`: value3/value4 = CatmullRom(anchor+(0,1500),
 /// anchor, item3, item3+(0,1500), num1396 / num1396+0.05); the dust count
@@ -908,8 +925,8 @@ fn catmull_rom(p1: Vec2, p2: Vec2, p3: Vec2, p4: Vec2, t: f32) -> Vec2 {
     )
 }
 
-/// Sites 39524/39559/39571 — the Nebula Floater (420)'s three 20×242
-/// teleport bursts (`NPC.cs:39522-39528`/`:39557-39563`/`:39569-39575`,
+/// Sites 39951/39987/40000 — the Nebula Floater (420)'s three 20×242
+/// teleport bursts (`NPC.cs:39949-39956`/`:39985-39992`/`:39998-40005`,
 /// aiStyle 97). All three are the IDENTICAL body: 20 type-242
 /// NewDust(position, width, height) with default speeds/alpha/colour/
 /// scale; post-writes velocity *= 3, noGravity, scale 2.5. The C# fires
@@ -919,7 +936,7 @@ fn catmull_rom(p1: Vec2, p2: Vec2, p3: Vec2, p4: Vec2, t: f32) -> Vec2 {
 /// `update_nebula_floater`; the machine itself is still the port's
 /// stand-in for the movement/spot half (the `ai[1]--` countdown and the
 /// scatter pick are NOT the C# `AI_AttemptToFindTeleportSpot`), and the
-/// fade-entry 39524 burst has no separate site yet.
+/// fade-entry 39951 burst has no separate site yet.
 pub fn nebula_floater_teleport_burst(
     x: f32,
     y: f32,
@@ -950,8 +967,8 @@ pub fn nebula_floater_teleport_burst(
 // DustPool / UpdateNPCs stream.
 // =====================================================================
 
-/// Sites 43251/43278 — the King Slime's shrink / grow-back teleport rings
-/// (`NPC.cs:43249-43254` / `:43276-43281`, AI_015). IDENTICAL bodies: 10
+/// Sites 43741/43769 — the King Slime's shrink / grow-back teleport rings
+/// (`NPC.cs:43739-43744` / `:43767-43772`, AI_015). IDENTICAL bodies: 10
 /// type-4 `NewDust(position + UnitX*-20, width+40, height, 4, vx, vy,
 /// 150, Color(78,136,255,80), 2)`; post-writes noGravity then
 /// `velocity *= vel_mult` (0.5 shrink / 2 grow). The shrink loop is gated
@@ -983,8 +1000,8 @@ pub fn king_slime_teleport_ring(
     }
 }
 
-/// Site 43365 — the King Slime's every-tick body drip (`NPC.cs:43365-
-/// 43367`, AI_015): ONE type-4 `NewDust(position, width, height, 4, vx,
+/// Site 43856 — the King Slime's every-tick body drip (`NPC.cs:43856-
+/// 43858`, AI_015): ONE type-4 `NewDust(position, width, height, 4, vx,
 /// vy, 255, Color(0,80,255,80), scale*1.2)`; post noGravity, velocity *=
 /// 0.5. Runs AFTER the movement block, BEFORE the `life <= 0` return and
 /// the hp-scale write — so it reads the PRE-resize box and scale.
@@ -1022,8 +1039,8 @@ pub fn king_slime_body_drip(
 // arrive with the wiring wave (the npc_ai_style9 solar-flare precedent).
 // =====================================================================
 
-/// Site 24520 — the Antlion (69)'s aiStyle-19 fall-drip (`NPC.cs:24517-
-/// 24529`). The caller's machine runs the `Next(2) == 0` gate EVERY tick
+/// Site 24670 — the Antlion (69)'s aiStyle-19 fall-drip (`NPC.cs:24667-
+/// 24680`). The caller's machine runs the `Next(2) == 0` gate EVERY tick
 /// the body is airborne (the `flag29` ground check returned false); on a
 /// pass ONE type-32 `NewDust((x-4, y+height-8), width+8, 24, 32, 0,
 /// vy/2)`; post `velocity.X *= 0.4`, `velocity.Y *= -1`, then the SECOND
@@ -1061,8 +1078,8 @@ pub fn antlion_fall_drip(
     }
 }
 
-/// Site 24850 — the Pixie (75)'s aiStyle-22 ambient drip (`NPC.cs:24848-
-/// 24852`): the `Next(6) == 0` gate, then ONE type-55 `NewDust(position,
+/// Site 25009 — the Pixie (75)'s aiStyle-22 ambient drip (`NPC.cs:25007-
+/// 25012`): the `Next(6) == 0` gate, then ONE type-55 `NewDust(position,
 /// width, height, 55, 0, 0, 200, this.color)`; post `velocity *= 0.3`.
 /// `gate` is the already-drawn result; `color` is the NPC's tint (the
 /// Pixie's `SetDefaults` color). STAGED.
@@ -1090,10 +1107,10 @@ pub fn pixie_ambient_drip(
     }
 }
 
-/// Site 24866 — the Ice Elemental (169)'s aiStyle-22 ambient drip
-/// (`NPC.cs:24864-24869`): the `Next(3) == 0` gate, then ONE type-92
+/// Site 25026 — the Ice Elemental (169)'s aiStyle-22 ambient drip
+/// (`NPC.cs:25024-25030`): the `Next(3) == 0` gate, then ONE type-92
 /// `NewDust(position, width, height, 92, 0, 0, 200)`; post `velocity *=
-/// 0.3`, noGravity. The `:24862` centre AddLight + `alpha = 30` are the
+/// 0.3`, noGravity. The `:25022` centre AddLight + `alpha = 30` are the
 /// visual lane's (zero RNG). `gate` is the already-drawn result. STAGED.
 pub fn ice_elemental_ambient_drip(
     gate: bool,
@@ -1119,15 +1136,15 @@ pub fn ice_elemental_ambient_drip(
     }
 }
 
-/// Sites 37289/37307 — the Shadowflame Apparition (472)'s aiStyle-86
-/// spawn-in ring + fade drip (`NPC.cs:37279-37314`). The `localAI[0]==0`
+/// Sites 37692/37712 — the Shadowflame Apparition (472)'s aiStyle-86
+/// spawn-in ring + fade drip (`NPC.cs:37664-37723`). The `localAI[0]==0`
 /// one-shot fires the 20×27 ring: per dust the position is `Center -
 /// (0,18) + normalize(Next(-100,101), Next(-100,101)) * (Next(0,100)*0.1)`,
 /// the velocity is `-normalize(that offset) * (Next(50,90)*0.2) * 0.3`;
 /// `NewDust(center31, 1, 1, 27)`, post velocity = the computed value,
 /// alpha 100, then `Next(2)==0` adds noGravity + scale += 0.3. The fade
-/// drip (37307) runs while `localAI[0] < 120`: the count is the FLOAT
-/// `(1 - localAI[0]/120) * 20` (the C#'s `(float)num1205 < num1204`
+/// drip (37712) runs while `localAI[0] < 120`: the count is the FLOAT
+/// `(1 - localAI[0]/120) * 20` (the C#'s `(float)num1277 < num1276`
 /// loop), each gated `Next(5)==0`, ONE type-27 `NewDust(position, width,
 /// height, 27)`; post alpha 100, velocity *= 0.3, velocity += base.velocity
 /// * 0.75, noGravity. STAGED — no NpcKind yet.
@@ -1146,7 +1163,7 @@ pub fn shadowflame_apparition_spawn_ring(
         // `*= Next(0,100) * 0.1` — the position offset.
         let ox = rng.next_range(-100, 101) as f32;
         let oy = rng.next_range(-100, 101) as f32;
-        let mut v = normalize(Vec2::new(ox, oy));
+        let mut v = normalize_xna(Vec2::new(ox, oy));
         let r = rng.next_range(0, 100) as f32 * 0.1;
         v *= r;
         px += v.x;
@@ -1154,7 +1171,7 @@ pub fn shadowflame_apparition_spawn_ring(
         // Re-normalize the offset, then `*= Next(50,90) * 0.2` — the
         // velocity magnitude (the C# re-normalizes vector167 AFTER the
         // position add, so the direction is the unit offset again).
-        let mut vel = normalize(v);
+        let mut vel = normalize_xna(v);
         let speed = rng.next_range(50, 90) as f32 * 0.2;
         vel *= speed;
         let idx = dust.new_dust(
@@ -1174,8 +1191,8 @@ pub fn shadowflame_apparition_spawn_ring(
     }
 }
 
-/// Site 37307 — the Shadowflame Apparition's fade drip (the second half
-/// of the 37289/37307 pair). `count` is the FLOAT bound `(1 -
+/// Site 37712 — the Shadowflame Apparition's fade drip (the second half
+/// of the 37692/37712 pair). `count` is the FLOAT bound `(1 -
 /// localAI[0]/120) * 20` AFTER the increment; the loop runs while
 /// `(float)i < count`. Each iteration draws `Next(5)==0` (`NPC.cs:37709`)
 /// immediately before that iteration's NewDust, so iteration k+1's gate
@@ -1213,12 +1230,12 @@ pub fn shadowflame_apparition_fade_drip(
     }
 }
 
-/// Sites 37337/37464 — the Squidhead (521)'s aiStyle-86 spawn-in 2×228
-/// ring + the every-tick 228 (`NPC.cs:37334-37341`/`:37462-37467`). The
+/// Sites 37747/37875 — the Squidhead (521)'s aiStyle-86 spawn-in 2×228
+/// ring + the every-tick 228 (`NPC.cs:37724-37753`/`:37869-37880`). The
 /// spawn-in (localAI[0] < 120) fires 2 iterations of `NewDust(position -
 /// (10,10), width+20, height+20, 228, 0, 0, 100, default, 2)`; post
-/// noGravity + noLight. The every-tick site (37464) is the SAME body but
-/// ONE iteration (the C#'s `for num1224 < 1`). `iterations` is 2 for the
+/// noGravity + noLight. The every-tick site (37875) is the SAME body but
+/// ONE iteration (the C#'s `for num1297 < 1`). `iterations` is 2 for the
 /// spawn-in, 1 for the every-tick. STAGED — no NpcKind yet.
 pub fn squidhead_228_ring(
     iterations: i32,
@@ -1544,7 +1561,7 @@ mod tests {
         assert_eq!(pool.slot(act[0]).velocity, expected);
     }
 
-    /// W4-e2 — sites 36741/36750: nine dusts (6 + 3), all type 229,
+    /// W4-e2 — sites 37139/37148: nine dusts (6 + 3), all type 229,
     /// noGravity; the six-ring scales 0.7 with velocity (0, -1), the
     /// three-ring scales 1.5. Zero explicit draws — the stream advances
     /// by the pool internals only (mirrored).
@@ -1557,9 +1574,10 @@ mod tests {
         let mut mpool = DustPool::new();
         let mut mirror = UnifiedRandom::new(61);
         moon_leech_rings(900.0, 900.0, 34.0, &mut rng, &mut pool, &c, &w);
-        let step = std::f32::consts::PI * 2.0 / 6.0;
+        let step = std::f32::consts::PI * 2.0;
         for i in 0..6 {
-            let a = (i as f32 * step) as f64;
+            // The production / C# order: (i * 2π) then / 6, in f32.
+            let a = ((i as f32 * step) / 6.0) as f64;
             let (sx, sy) = (-17.0 * -(a.sin() as f32), -17.0 * a.cos() as f32);
             let idx = mpool.new_dust(
                 &mut mirror, &c, &w, Vec2::new(896.0 + sx, 896.0 + sy), 0, 0,
@@ -1571,7 +1589,7 @@ mod tests {
             d.scale = 0.7;
         }
         for i in 0..3 {
-            let a = (i as f32 * step) as f64;
+            let a = ((i as f32 * step) / 6.0) as f64;
             let (sx, sy) = (-(34.0 / 6.0) * -(a.sin() as f32), -(34.0 / 6.0) * a.cos() as f32);
             let idx = mpool.new_dust(
                 &mut mirror, &c, &w, Vec2::new(896.0 + sx, 896.0 + sy), 0, 0,
@@ -1594,7 +1612,7 @@ mod tests {
     // W4-e2 batch 5 witnesses — WRITTEN, NOT RUN (code-only mode).
     // =================================================================
 
-    /// Sites 39963/39974 — the goop launch burst is 13 type-6 dusts with
+    /// Sites 40397/40409 — the goop launch burst is 13 type-6 dusts with
     /// the ×4 velocity chain; the trail's 3 gates each draw Next(3) then
     /// (on a pass) the pool internals + Next(6). The mirror replays the
     /// burst + trail through the same pool calls.
@@ -1642,7 +1660,7 @@ mod tests {
                     d.no_light = true;
                 } else {
                     let speed = d.velocity.length();
-                    let n = normalize(Vec2::new(515.0 - d.position.x, 515.0 - d.position.y));
+                    let n = normalize_xna(Vec2::new(515.0 - d.position.x, 515.0 - d.position.y));
                     d.velocity = n * speed;
                 }
             }
@@ -1656,7 +1674,7 @@ mod tests {
         }
     }
 
-    /// Sites 40024/40035 — the Ancient Light burst is 13 type-261 dusts;
+    /// Sites 40461/40473 — the Ancient Light burst is 13 type-261 dusts;
     /// the trail's gate bound is 10 - (int)min(7, |v|). At |v| = 0 the
     /// bound is 10 (Next(10) < 1 → 1/10); at |v| >= 7 it is 3.
     #[test]
@@ -1692,7 +1710,7 @@ mod tests {
                         d.no_light = true;
                     } else {
                         let speed = d.velocity.length();
-                        d.velocity = normalize(Vec2::new(612.0 - d.position.x, 612.0 - d.position.y)) * speed;
+                        d.velocity = normalize_xna(Vec2::new(612.0 - d.position.x, 612.0 - d.position.y)) * speed;
                     }
                 }
             }
@@ -1700,7 +1718,7 @@ mod tests {
         }
     }
 
-    /// Sites 40100/40110/40120 — the Ancient Doom's three sequential Next(6)
+    /// Sites 40541/40551/40561 — the Ancient Doom's three sequential Next(6)
     /// gates; each passed gate draws the RotatedByRandom pair + the pool
     /// internals + the per-gate post draws (Next(10,21) for gate 1, a
     /// NextFloat scale for each). The mirror replays all three.
@@ -1766,7 +1784,7 @@ mod tests {
         }
     }
 
-    /// Site 40193 — the sand elemental's bottom pair: two Next(2) gates,
+    /// Site 40634 — the sand elemental's bottom pair: two Next(2) gates,
     /// each passed gate draws two NextFloats (the lerp) + the pool
     /// internals; iteration 1 adds a RandomVector2 (two NextDouble).
     #[test]
@@ -1815,7 +1833,7 @@ mod tests {
         }
     }
 
-    /// Site 40302 — the tether: at ai0 = 54, num1396 = 0 → in range; one
+    /// Site 40744 — the tether: at ai0 = 54, num1396 = 0 → in range; one
     /// 658 centre at the anchor gives value3 = anchor (t=0 Hermite) and
     /// value4 = anchor + (0,-35.625) (t=0.05: the -off·t + off·t² terms),
     /// dist 35.625 > 10 → count 4 type-269 dusts. At ai0 = 40,
@@ -1865,7 +1883,7 @@ mod tests {
         }
     }
 
-    /// Sites 39524/39559/39571 — the floater burst: 20 type-242 dusts,
+    /// Sites 39951/39987/40000 — the floater burst: 20 type-242 dusts,
     /// velocity ×3, noGravity, scale 2.5. Zero explicit draws — the
     /// stream advances by the pool internals only (mirrored).
     #[test]
@@ -1894,7 +1912,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e2 batch 6 — sites 43251/43278: the shrink ring (vel_mult 0.5)
+    /// W4-e2 batch 6 — sites 43741/43769: the shrink ring (vel_mult 0.5)
     /// and the grow ring (vel_mult 2) are the SAME 10×4 body at
     /// (x-20, y), box (width+40, height), alpha 150, Color(78,136,255,80),
     /// scale 2; post noGravity then velocity *= mult. Mirrored pool
@@ -1933,7 +1951,7 @@ mod tests {
         }
     }
 
-    /// W4-e2 batch 6 — site 43365: ONE type-4 body drip at (x, y), box
+    /// W4-e2 batch 6 — site 43856: ONE type-4 body drip at (x, y), box
     /// (width, height), alpha 255, Color(0,80,255,80), scale = scale*1.2;
     /// post noGravity, velocity *= 0.5. The scale argument is the
     /// PRE-resize `this.scale` (the C# runs the drip before the hp-scale
@@ -1968,7 +1986,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e2 batch 6 — site 24520: the Antlion fall-drip. A failed gate
+    /// W4-e2 batch 6 — site 24670: the Antlion fall-drip. A failed gate
     /// spawns nothing and draws nothing (the machine already drew the outer
     /// Next(2)); a passed gate spawns ONE type-32 at (x-4, y+height-8), box
     /// (width+8, 24), speedY vy/2; post velocity.X *= 0.4, velocity.Y *= -1,
@@ -2016,7 +2034,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e2 batch 6 — sites 24850/24866: the Pixie's type-55 (color tint,
+    /// W4-e2 batch 6 — sites 25009/25026: the Pixie's type-55 (color tint,
     /// velocity *= 0.3) and the Ice Elemental's type-92 (velocity *= 0.3,
     /// noGravity) ambient drips. Both gate on the caller's already-drawn
     /// result; the mirror pins the pool internals + the post chains.
@@ -2061,7 +2079,7 @@ mod tests {
         assert_eq!(rng2.next_range(0, 1000), mirror2.next_range(0, 1000));
     }
 
-    /// W4-e2 batch 6 — sites 37337/37464: the Squidhead's 228 ring. The
+    /// W4-e2 batch 6 — sites 37747/37875: the Squidhead's 228 ring. The
     /// spawn-in fires 2 iterations, the every-tick 1; both are the SAME
     /// body at (x-10, y-10), box (width+20, height+20), alpha 100, scale
     /// 2; post noGravity + noLight. The mirror pins the pool internals.
@@ -2095,7 +2113,7 @@ mod tests {
         }
     }
 
-    /// W4-e2 batch 6 — site 37289: the Shadowflame Apparition's spawn-in
+    /// W4-e2 batch 6 — site 37692: the Shadowflame Apparition's spawn-in
     /// 20×27 ring. Per dust the argument draws ride FIRST (the two
     /// Next(-100,101) position components, the Next(0,100) radius, the
     /// Next(50,90) speed), then the pool internals, then the post
@@ -2113,12 +2131,12 @@ mod tests {
             let (mut px, mut py) = (1000.0f32, 1000.0 - 18.0);
             let ox = mirror.next_range(-100, 101) as f32;
             let oy = mirror.next_range(-100, 101) as f32;
-            let mut v = normalize(Vec2::new(ox, oy));
+            let mut v = normalize_xna(Vec2::new(ox, oy));
             let r = mirror.next_range(0, 100) as f32 * 0.1;
             v *= r;
             px += v.x;
             py += v.y;
-            let mut vel = normalize(v);
+            let mut vel = normalize_xna(v);
             let speed = mirror.next_range(50, 90) as f32 * 0.2;
             vel *= speed;
             let idx = mpool.new_dust(
@@ -2143,7 +2161,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e2 batch 6 — site 37307: the Shadowflame Apparition's fade drip.
+    /// W4-e2 batch 6 — site 37712: the Shadowflame Apparition's fade drip.
     /// The FLOAT bound `(1 - localAI[0]/120) * 20` drives the loop; each
     /// iteration draws `Next(5)==0` IMMEDIATELY before that iteration's
     /// NewDust (`NPC.cs:37707-37721`), so the next gate follows the previous

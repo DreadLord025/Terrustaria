@@ -1093,12 +1093,12 @@ pub(crate) struct NpcAssets {
     pub(crate) eow_body: Option<BgTex>,
     pub(crate) eow_tail: Option<BgTex>,
     pub(crate) king_slime: Option<BgTex>,
-    /// `Ninja.xnb` — the King Slime's trapped ninja (`Main.cs:22940-22959`,
+    /// `Ninja.xnb` — the King Slime's trapped ninja (`Main.cs:23380-23400`,
     /// drawn at the boss's Centre with the velocity sway). I7-10.
     pub(crate) ninja: Option<BgTex>,
     /// `Extra_185.xnb` — the Queen Slime's four-row wing strip
-    /// (`DrawNPCDirect_QueenSlimeWings`, `Main.cs:22481-22510`; drawn at
-    /// ≤50 % life). I7-11.
+    /// (`DrawNPCDirect_QueenSlimeWings`, `Main.cs:22904-22934`, call
+    /// `:24114`; drawn at ≤50 % life). I7-11.
     pub(crate) queen_slime_wings: Option<BgTex>,
     /// `NPC_4.xnb` — the Eye of Cthulhu sheet (6 frames of 100×110).
     pub(crate) eye_of_cthulhu: Option<BgTex>,
@@ -2138,14 +2138,14 @@ fn tower_draw<'a>(
     )
 }
 
-/// `Main.NPCAddHeight` (`Main.cs:22002-22188`) ported 1:1. The C# keys
+/// `Main.NPCAddHeight` (`Main.cs:22421-22607`) ported 1:1. The C# keys
 /// the chain on the vanilla `NPC.type` (`NpcKind::cs_id()`), NEVER on the
 /// port-local `to_u16` protocol id — keying by the protocol id was the
 /// R-22 defect that sent rows to the wrong species (the goblin townsfolk
 /// took the jellyfish's 4, the DD2 bombers the Seeker's 13, GrayGrunt the
 /// Antlion's 4, until the re-key). A kind with no `NPCAddHeight` arm keeps
-/// the default 0 (`Main.cs:22004`). The `townNPC && ai[0] == 5` sitting
-/// row (`:22171-22182`) and the parrots' `+10` (`:22183-22186`) ride
+/// the default 0 (`Main.cs:22423`). The `townNPC && ai[0] == 5` sitting
+/// row (`:22590-22601`) and the parrots' `+10` (`:22602-22605`) ride
 /// after the chain.
 pub(crate) fn npc_add_height(n: &Npc) -> f32 {
     use NpcKind::*;
@@ -2158,99 +2158,99 @@ pub(crate) fn npc_add_height(n: &Npc) -> f32 {
     // missed the Pirate and wrongly added the two sleepers.
     let town = n.kind.is_town_npc_flag();
     let v = match n.kind {
-        // `:22005-22008` 125 (the Retinazer) and `:22025-22028` 126 (the
+        // `:22424-22427` 125 (the Retinazer) and `:22444-22447` 126 (the
         // Spazmatism) — both 30.
         Retinazer | Spazmatism => 30.0,
-        // `:22009-22012` 54 (the Clothier).
+        // `:22428-22431` 54 (the Clothier).
         Clothier => 2.0,
-        // `:22029-22032` 6 (the Eater of Souls) 26; 173 (the Crimera) takes
-        // the same row below. 23 (the Meteor Head) has NO arm (`:22004`).
+        // `:22448-22451` 6 (the Eater of Souls) 26; 173 (the Crimera) takes
+        // the same row below. 23 (the Meteor Head) has NO arm (`:22423`).
         EaterOfSouls => 26.0,
-        // `:22029-22032` 173 (the Crimera) 26.
+        // `:22448-22451` 173 (the Crimera) 26.
         Crimera => 26.0,
-        // `:22033-22036` 94 (the Corruptor) 14.
+        // `:22452-22455` 94 (the Corruptor) 14.
         Corruptor => 14.0,
-        // `:22013-22016` 205 (the Moth) 8. The Moss Hornet (176) has no row.
+        // `:22432-22435` 205 (the Moth) 8. The Moss Hornet (176) has no row.
         Moth => 8.0,
-        // `:22017-22020` 182 (the FloatyGross) 24.
+        // `:22436-22439` 182 (the FloatyGross) 24.
         FloatyGross => 24.0,
-        // `:22037-22040` 7/8/9 (the Devourer's segments) 13. Zombie (3) has
-        // NO arm — the default 0 (`Main.cs:22004`).
+        // `:22456-22459` 7/8/9 (the Devourer's segments) 13. Zombie (3) has
+        // NO arm — the default 0 (`Main.cs:22423`).
         DevourerHead | DevourerBody | DevourerTail => 13.0,
-        // `NPC.cs:22041-22048`: Digger/Seeker heads/bodies/tails (95-100) 13.
+        // `Main.cs:22460-22467`: Digger/Seeker heads/bodies/tails (95-100) 13.
         DiggerHead | DiggerBody | DiggerTail | SeekerHead | SeekerBody | SeekerTail => 13.0,
-        // `NPC.cs:22065-22068`: SolarCrawltipede head/body/tail 18.
+        // `Main.cs:22484-22487`: SolarCrawltipede head/body/tail 18.
         SolarCrawltipedeHead | SolarCrawltipedeBody | SolarCrawltipedeTail => 18.0,
-        // `NPC.cs:22121-22124`: DesertScorpionWall (531) and the wall
+        // `Main.cs:22540-22543`: DesertScorpionWall (531) and the wall
         // crawlers 165/237/238/240 all take the 10-px row.
         DesertScorpionWall | WallCreeperWall | JungleCreeperWall | BlackRecluseWall
         | BloodCrawlerWall => 10.0,
-        // `:22049-22052` 10/11/12 (the Giant Worm's segments) 8.
+        // `:22468-22471` 10/11/12 (the Giant Worm's segments) 8.
         GiantWormHead | GiantWormBody | GiantWormTail => 8.0,
-        // `:22053-22056` 13/14/15 (the Eater of Worlds' segments) 26.
+        // `:22472-22475` 13/14/15 (the Eater of Worlds' segments) 26.
         EaterOfWorldsHead | EaterOfWorldsBody | EaterOfWorldsTail => 26.0,
-        // `:22057-22060` 175 (the AngryTrapper) 4.
+        // `:22476-22479` 175 (the AngryTrapper) 4.
         AngryTrapper => 4.0,
-        // `:22061-22064` 520 (the Martian Walker) 2.
+        // `:22480-22483` 520 (the Martian Walker) 2.
         MartianWalker => 2.0,
-        // `:22069-22072` 48 (the Harpy) 32.
+        // `:22488-22491` 48 (the Harpy) 32.
         Harpy => 32.0,
-        // `:22073-22076` 49/51 (the cave/jungle bats) 4.
+        // `:22492-22495` 49/51 (the cave/jungle bats) 4.
         CaveBat | JungleBat => 4.0,
-        // `:22077-22080` 60 (the Hellbat) 10.
+        // `:22496-22499` 60 (the Hellbat) 10.
         Hellbat => 10.0,
-        // `:22081-22084` 62/66/156 (the Demon, the Voodoo Demon, the Red
+        // `:22500-22503` 62/66/156 (the Demon, the Voodoo Demon, the Red
         // Devil) 14. The Snatcher (56), CorruptGoldfish (57) and Vulture
-        // (61) have NO arm — the default 0 (`Main.cs:22004`).
+        // (61) have NO arm — the default 0 (`Main.cs:22423`).
         Demon | VoodooDemon | RedDevil => 14.0,
-        // `:22085-22088` 63/64/103 (the Blue/Pink/Green jellyfish) 4 — the
+        // `:22504-22507` 63/64/103 (the Blue/Pink/Green jellyfish) 4 — the
         // ONLY owners of this row. BoundGoblin (105) / GoblinTinkerer (107)
         // / DD2JavelinT3 (563) were keyed here by their port-local protocol
         // ids; none of the three has an NPCAddHeight arm.
         BlueJellyfish | PinkJellyfish | GreenJellyfish => 4.0,
-        // `:22125-22128` 39/40/41 (the Bone Serpent) 26.
+        // `:22544-22547` 39/40/41 (the Bone Serpent) 26.
         BoneSerpentHead | BoneSerpentBody | BoneSerpentTail => 26.0,
-        // `:22109-22112` 150/151/158 (the Ice/Lava/Vampire bats) 10.
+        // `:22528-22531` 150/151/158 (the Ice/Lava/Vampire bats) 10.
         IceBat | Lavabat | VampireBat => 10.0,
-        // `:22113-22116` 152 (the Giant Flying Fox) 6.
+        // `:22532-22535` 152 (the Giant Flying Fox) 6.
         GiantFlyingFox => 6.0,
-        // `:22117-22120` 153/154 (the Giant/Ice Tortoise) 2.
+        // `:22536-22539` 153/154 (the Giant/Ice Tortoise) 2.
         GiantTortoise | IceTortoise => 2.0,
-        // `:22089-22092` 65 (the Shark) 5.
+        // `:22508-22511` 65 (the Shark) 5.
         Shark => 5.0,
-        // `:22093-22096` 69 (the Antlion) 4.
+        // `:22512-22515` 69 (the Antlion) 4.
         Antlion => 4.0,
-        // `:22097-22100` 70 (the Spike Ball) -4.
+        // `:22516-22519` 70 (the Spike Ball) -4.
         SpikeBall => -4.0,
-        // `:22101-22104` 72 (the Blazing Wheel) -2.
+        // `:22520-22523` 72 (the Blazing Wheel) -2.
         BlazingWheel => -2.0,
-        // `:22105-22108` 83/84 (the Cursed Hammer / the Enchanted Sword) 20.
+        // `:22524-22527` 83/84 (the Cursed Hammer / the Enchanted Sword) 20.
         // SkeletronHead (35) / SkeletronHand (36) / WallOfFlesh (113) /
         // GrayGrunt (385) have NO row.
         CursedHammer | EnchantedSword => 20.0,
-        // `Main.cs:22129-22132` - the C#'s wyvern band 87-92 is `num = 56f`.
+        // `Main.cs:22548-22551` - the C#'s wyvern band 87-92 is `num = 56f`.
         // The Goldfish (55) and Piranha (58) have NO NPCAddHeight arm
-        // (`Main.cs:22004` default 0; neither id appears in the chain).
+        // (`Main.cs:22423` default 0; neither id appears in the chain).
         WyvernHead | WyvernLegs | WyvernBody | WyvernBody2 | WyvernBody3 | WyvernTail => {
             56.0
         }
-        // `:22133-22136` 134-136 (the Destroyer's segments).
+        // `:22552-22555` 134-136 (the Destroyer's segments).
         TheDestroyer | TheDestroyerBody | TheDestroyerTail => 30.0,
-        // `:22137-22140` 169 (the IceElemental) 8.
+        // `:22556-22559` 169 (the IceElemental) 8.
         IceElemental => 8.0,
-        // `:22141-22144` 174 (the Herpling) 6.
+        // `:22560-22563` 174 (the Herpling) 6.
         Herpling => 6.0,
-        // `:22145-22148` 369 (the Angler) 2.
+        // `:22564-22567` 369 (the Angler) 2.
         Angler => 2.0,
-        // `:22149-22152` 376 (the Sleeping Angler) 6.
+        // `:22568-22571` 376 (the Sleeping Angler) 6.
         SleepingAngler => 6.0,
-        // `:22153-22156` 579 (the bound Tavernkeep) -2.
+        // `:22572-22575` 579 (the bound Tavernkeep) -2.
         BartenderUnconscious => -2.0,
-        // `:22157-22160` 612/613 (the water striders) 2.
+        // `:22576-22579` 612/613 (the water striders) 2.
         WaterStrider | GoldWaterStrider => 2.0,
-        // `:22021-22024` 178 (the Steampunker) 2.
+        // `:22440-22443` 178 (the Steampunker) 2.
         Steampunker => 2.0,
-        // `:22161-22170` — the post-chain `switch` subtracts 2 from the
+        // `:22580-22589` — the post-chain `switch` subtracts 2 from the
         // five armored-bones kinds (269/270/271/274/277).
         RustyArmoredBonesAxe
         | RustyArmoredBonesFlail
@@ -2259,19 +2259,19 @@ pub(crate) fn npc_add_height(n: &Npc) -> f32 {
         | HellArmoredBones => -2.0,
         _ => 0.0,
     };
-    // `:22174`: the `townNPC && ai[0] == 5` sitting row — a `num -= 4`
+    // `:22593`: the `townNPC && ai[0] == 5` sitting row — a `num -= 4`
     // that the sitting ladder then deepens for the 124 (the Mechanic) and
     // the town slimes.
     let mut shift = v;
     if town && n.ai[0] == 5.0 {
         shift -= 4.0;
-        // `Main.cs:22174-22177`: the sitting row keys the extra -2 on the
+        // `Main.cs:22593-22596`: the sitting row keys the extra -2 on the
         // vanilla type 124 (the town Mechanic); the bound Mechanic (123) is
         // not a town NPC and never reaches this block.
         if n.kind == Mechanic {
             shift -= 2.0;
         }
-        // W4-g10 lane 3 — `Main.cs:22178-22181`: the cat (637), the bunny
+        // W4-g10 lane 3 — `Main.cs:22597-22600`: the cat (637), the bunny
         // (656) and the town slimes sit 10 px deeper (the dog 638 keeps
         // the plain -4). The pets' `townNPC` flag rides `is_town_npc`.
         if matches!(
@@ -2290,7 +2290,7 @@ pub(crate) fn npc_add_height(n: &Npc) -> f32 {
             shift -= 10.0;
         }
     }
-    // `:22183-22186` — the five parrot kinds (671-675) get `num += 10f`
+    // `:22602-22605` — the five parrot kinds (671-675) get `num += 10f`
     // after the town row, regardless of `townNPC`/`ai[0]`.
     if matches!(
         n.kind,
@@ -2301,12 +2301,17 @@ pub(crate) fn npc_add_height(n: &Npc) -> f32 {
     shift * n.scale
 }
 
-/// `Main.cs:23489-23539`'s `halfSize` overrides. The C# starts from
-/// `halfSize = (Width/2, Height/frameCount/2)` and only the Y is
-/// overridden here (the Eye/Twins arm additionally sets X=55, which equals
-/// this sheet's frame centre); the returned value is in SOURCE pixels (the
-/// draw's `origin`), or `None` when the C# keeps the frame-centre default.
-fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
+/// `Main.cs:23489-23560`'s `halfSize` overrides. The C# starts from
+/// `halfSize = (Width/2, Height/frameCount/2)` (INTEGER halves, `:23434`)
+/// and only the Y is overridden here (the Eye/Twins arm additionally sets
+/// X=55, which equals this sheet's frame centre); the returned value is in
+/// SOURCE pixels (the draw's `origin`), or `None` when the C# keeps the
+/// frame-centre default. `wet` feeds the 626/627 Seahorse arm
+/// (`:23500-23511`).
+fn boss_half_size(kind: NpcKind, frame_h: f32, wet: bool) -> Option<f32> {
+    // `Main.cs:23434`: `Height() / npcFrameCount[type] / 2` — the row half is
+    // INTEGER-floored before the `+= 4` / `+= 8` adds below (c19747).
+    let half_h = ((frame_h as i32) / 2) as f32;
     match kind {
         // `:23491-23499` - the Eye of the Cthulhu / the Twins halfSize = (55, 107).
         NpcKind::EyeOfCthulhu | NpcKind::Retinazer | NpcKind::Spazmatism => Some(107.0),
@@ -2316,13 +2321,17 @@ fn boss_half_size(kind: NpcKind, frame_h: f32) -> Option<f32> {
         // NB: 246/249 (GolemHead/GolemHeadFree) are NOT in the C# switch
         // (`Main.cs:23489-23560`), so they keep the frame centre.
         NpcKind::PlanterasTentacle => Some(21.0),
-        // `:23515-23519` - the 63/64/103 jellyfish's halfSize.Y += 4
+        // c19744 — `:23500-23511` 626/627 (the Seahorse pair): WET overrides
+        // `halfSize = frame.Size() * (0.5, 0.5) + (0, -4)` (float halves, not
+        // the integer default); dry keeps the frame centre.
+        NpcKind::Seahorse | NpcKind::GoldSeahorse if wet => Some(frame_h * 0.5 - 4.0),
+        // `:23515-23518` - the 63/64/103 jellyfish's halfSize.Y += 4
         // (`BlueJellyfish`/`PinkJellyfish`/`GreenJellyfish`).
         NpcKind::BlueJellyfish | NpcKind::PinkJellyfish | NpcKind::GreenJellyfish => {
-            Some(frame_h * 0.5 + 4.0)
+            Some(half_h + 4.0)
         }
-        // `:23520-23522` - type 69 (the Antlion)'s halfSize.Y += 8.
-        NpcKind::Antlion => Some(frame_h * 0.5 + 8.0),
+        // `:23520-23521` - type 69 (the Antlion)'s halfSize.Y += 8.
+        NpcKind::Antlion => Some(half_h + 8.0),
         // Every other kind keeps the sheet's frame centre.
         _ => None,
     }
@@ -2339,13 +2348,13 @@ fn goblin_shark_x_offset(n: &Npc) -> f32 {
 }
 
 /// The XNA `origin = halfSize` pivot for the rotated body draw, in the
-/// same (already scaled) units as `size`. X is the frame centre for every
-/// kind but the Eye/Twins, whose `halfSize = (55, 107)` is also the centre
-/// of their 110-px strip, so `size[0] * 0.5` matches; Y is the override
-/// from [`boss_half_size`] or the frame centre.
+/// same (already scaled) units as `size`. `halfSize` is the INTEGER
+/// `(Width / 2, Height / frameCount / 2)` (`Main.cs:23434`, c19747), so
+/// the frame half is floored in source pixels BEFORE `* scale`; Y is the
+/// override from [`boss_half_size`] or the frame centre.
 fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
     // The dedicated `DrawNPCDirect` arms pass their own XNA origin (the
-    // `halfSize` override only feeds the generic `:23489` path):
+    // `halfSize` override only feeds the generic `:23434`/`:23489` path):
     // MoonLordHead `:25416` origin (191,130), MoonLordHand `:25344-25348` origin
     // (120,180) mirrored to `(width-120,180)`, MoonLordFreeEye `:25523`
     // origin (40,40).
@@ -2361,7 +2370,7 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
         }
         NpcKind::MoonLordFreeEye => return [40.0, 40.0],
         // I7-11 — the Queen Slime's origin is `rect.Size() * (0.5, 1)`
-        // (`Main.cs:23635`, the inflated 180x118 cell), i.e. bottom-centre.
+        // (`Main.cs:24110`, the inflated 180x118 cell), i.e. bottom-centre.
         NpcKind::QueenSlimeBoss => return [size[0] * 0.5, size[1]],
         // `Main.cs:24346-24349` / `:24363` — the Windy Balloon pivots on its
         // TOP-CENTRE (`origin = frame.Size() * (0.5, 0)`), not the frame
@@ -2378,11 +2387,17 @@ fn npc_rotation_origin(n: &Npc, frame_h: f32, size: [f32; 2]) -> [f32; 2] {
         }
         _ => {}
     }
-    let half_y = match boss_half_size(n.kind, frame_h) {
-        Some(v) => v * n.scale,
-        None => size[1] * 0.5,
-    };
-    [size[0] * 0.5, half_y]
+    if n.scale > 0.0 {
+        let half_x =
+            (((size[0] / n.scale).round() as i32) / 2) as f32 * n.scale;
+        let half_y = match boss_half_size(n.kind, frame_h, n.wet) {
+            Some(v) => v * n.scale,
+            None => ((frame_h as i32) / 2) as f32 * n.scale,
+        };
+        [half_x, half_y]
+    } else {
+        [size[0] * 0.5, frame_h * 0.5]
+    }
 }
 
 /// `Main.cs:23431-23560`'s `num45` / `num46` / `num47` terms for the
@@ -2397,7 +2412,7 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
     use NpcKind::*;
     let mut num46 = 0.0;
     // `float num47 = Main.NPCAddHeight(rCurrentNPC);` — the function
-    // multiplies by `scale` ITSELF (`:22184`), and the `:23489` switch then
+    // multiplies by `scale` ITSELF (`:22606`), and the `:23489` switch then
     // adds its own `50 * scale` terms.
     let mut num47 = npc_add_height(n);
     let mut num45 = 0.0;
@@ -2410,17 +2425,16 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
         // W4-c10 roster tail — `:23439-23442`: the Worm 357's draw nudge
         // is its FindFrame `localAI[0]` marker (−2 flat, 0 on a slope —
         // `NPC.cs:72779`/`:72820`/`:72824`). ONLY 357 carries the arm;
-        // 448 keeps the 0 default. The EnchantedNightcrawler shares the
-        // vanilla id 484 with the DD2 Wither Beast T3 stand-in, so its
-        // `num46 = 2` (`:23459-23461`) rides the shared row below (the
-        // Mechanic/MoonLordCore reused-id precedent).
+        // 448 keeps the 0 default. The EnchantedNightcrawler is vanilla
+        // type 484 on its own row (`:23459-23462`); DD2WitherBeastT3 is
+        // 569, not 484.
         Worm => num46 = n.local_ai[0],
         // `:23447-23450` — 537 (the Sand Slime): `num46 = 2`.
         SandSlime => num46 = 2.0,
         // `:23455-23458` — 490 (the Drippler): `num46 = 4`.
         Drippler => num46 = 4.0,
-        // `:23460` — 484's `num46 = 2` (W4-c10: the EnchantedNightcrawler
-        // shares the vanilla id — the C# switch keys on `type`).
+        // `:23459-23462` — 484's `num46 = 2` (the C# switch keys on `type`;
+        // 484 is the EnchantedNightcrawler).
         EnchantedNightcrawler => num46 = 2.0,
         // W4-c4 — the `:23451-23454` row for the vanilla type 581
         // (`NPCID.FlyingAntlion`, the Antlion Swarmer): the C# keys the
@@ -2470,9 +2484,9 @@ pub(crate) fn npc_anchor_nudge(n: &Npc) -> f32 {
         // Orca kind exposes it).
         Orca => num46 = if n.wet { 6.0 } else { 10.0 },
         // `:23500-23511` — 626/627 (the Seahorse pair): dry `num46 = 2`,
-        // wet `num46 = -2` (the wet `halfSize` pivot override is
-        // pivot-only — see `boss_half_size`'s contract — and these kinds
-        // do not rotate, so it has no draw-side effect).
+        // wet `num46 = -2` (the wet `halfSize` pivot override is ported in
+        // `boss_half_size`; the Seahorse AI writes `rotation` — the dry
+        // accumulate and the wet `vx * 0.1` overwrite, `npc_ai_style118.rs`).
         Seahorse | GoldSeahorse => num46 = if n.wet { -2.0 } else { 2.0 },
         // `:23523-23539` — the `num47` adds of the same switch.
         Plantera => num47 += 26.0,
@@ -2907,7 +2921,7 @@ fn draw_empress(
     quads
 }
 
-/// The generic NPC anchor (`Main.cs:25453-25514`) for a sheet-only draw:
+/// The generic NPC anchor (`Main.cs:26088-26089`) for a sheet-only draw:
 /// the frame is `t.w x (t.h / count)` pixels and XNA draws it with
 /// `origin = halfSize` at
 /// `position + (width/2 - W/2 + halfSize.X, height - H/count + 4 +
@@ -3431,7 +3445,7 @@ fn plantera_chain_links(
         // final link (a non-positive `num9` / zero `num11` gives the NaN or
         // negative-height tail quad, which the caller drops when non-finite).
         let mut h = 16.0f32;
-        let mut dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
+        let dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         if dist < 32.0 {
             h = (dist as i32) as f32 - 32.0 + 16.0;
             more = false;
@@ -3446,7 +3460,6 @@ fn plantera_chain_links(
         // `netOffset` (the pre-loop `:22808-22809` deltas do not).
         dx = to.0 + net_offset.0 - x;
         dy = to.1 + net_offset.1 - y;
-        dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
     }
     out
 }
@@ -3842,8 +3855,8 @@ pub(crate) const FIREFLY_SHEETS: &[u32] = &[355, 358, 654, 677];
 /// W4-c8 final SHEETS census (the d35 lazy-load contract, research/113
 /// §10 at `e5558b0a9`): the C# registers ALL `TextureAssets.Npc`
 /// `DoNotLoad` (`AssetInitializer.cs:127-129`) and `Main.LoadNPC`
-/// (`Main.cs:59084-59090`) fires per DRAWN NPC from `NPC.SetFrameSize`
-/// (`NPC.cs:66661-66663` ← `DrawNPCDirect` `Main.cs:22516`) + the
+/// (`Main.cs:60726`) fires per DRAWN NPC from `NPC.SetFrameSize`
+/// (`NPC.cs:67525-67533` ← `DrawNPCDirect` `Main.cs:22936`, call `:22939`) + the
 /// bestiary hover (`UnlockableNPCEntryIcon.cs:185`) + the leashed-critter
 /// draws (`LeashedCritter.cs:199`) — NOT on spawn. The port's eager
 /// `STATIC_SHEET_NAMES` packing is the documented superset deviation
@@ -4233,7 +4246,7 @@ fn rotate_about(point: [f32; 2], pivot: [f32; 2], rot: f32) -> [f32; 2] {
     ]
 }
 
-/// `Utils.Vector2FromElipse` (`Utils.cs:965-979`): normalise the angle
+/// `Utils.Vector2FromElipse` (`Utils.cs:980-996`): normalise the angle
 /// vector, divide it by the normalised ellipse radii, re-normalise and
 /// scale by `elipseSizes / 2`.
 fn vector2_from_elipse(angle: [f32; 2], sizes: [f32; 2]) -> [f32; 2] {
@@ -4313,7 +4326,9 @@ fn ml_extra_quads(
                 let (hcx, hcy) = hand.center();
                 let v = [(hcx - start[0]) * 0.5, (hcy + 76.0 - start[1]) * 0.5];
                 let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
-                let num139 = (len / 340.0).clamp(-1.0, 1.0).acos() * -dir;
+                // `Main.cs:25304`: `(float)Math.Acos(vector32.Length() / 340f)`
+                // with NO clamp — |v| > 340 gives NaN rotation (XNA draws nothing).
+                let num139 = (len / 340.0).acos() * -dir;
                 let origin = if side == 1 {
                     [arm.w - 76.0, 66.0]
                 } else {
@@ -4345,7 +4360,9 @@ fn ml_extra_quads(
                     let pos = [hx, hy + 76.0];
                     let v = [(start[0] - pos[0]) * 0.5, (start[1] - pos[1]) * 0.5];
                     let len = (v[0] * v[0] + v[1] * v[1]).sqrt();
-                    let num142 = (len / 340.0).clamp(-1.0, 1.0).acos() * -dir;
+                    // `Main.cs:25370`: `Math.Acos(v.Length() / 340f)` unclamped (NaN
+                    // outside [-1, 1], matching C#).
+                    let num142 = (len / 340.0).acos() * -dir;
                     let origin = if flag0 {
                         [60.0, 30.0]
                     } else {
@@ -4444,7 +4461,8 @@ fn ml_hand_eye_quad(n: &Npc, eye: Option<&BgTex>) -> Option<ExtraQuad> {
 /// I7-12 — the Moon Lord head's rotating connectors (`Main.cs:25452-25453`):
 /// `Extra[29]` (4 rows at `localAI[3] / 5`) at `Center + (0, 4)` rotated by
 /// the head's rotation, then `Extra[25]` (3 rows at `localAI[2] / 7`) at
-/// `Center + (0, 214)`. Both positions are floored before the draw.
+/// `Center + (0, 214)`. Positions stay raw world here; the caller floors
+/// `Center - screenPos + offset` in pre-zoom screen space (C# `Floor()`).
 fn ml_head_connector_quads(
     n: &Npc,
     connector25: Option<&BgTex>,
@@ -4460,7 +4478,7 @@ fn ml_head_connector_quads(
         let h = t.h / 4.0;
         let off = rotate_about([cx, cy + 4.0], [cx, cy], n.rotation);
         out.push(ExtraQuad {
-            pos: [off[0].floor(), off[1].floor()],
+            pos: off,
             origin: [t.w * 0.5, h * 0.5],
             size: [t.w, h],
             uv: strip_row_uv(t, 4, row),
@@ -4473,7 +4491,7 @@ fn ml_head_connector_quads(
         let h = t.h / 3.0;
         let off = rotate_about([cx, cy + 214.0], [cx, cy], n.rotation);
         out.push(ExtraQuad {
-            pos: [off[0].floor(), off[1].floor()],
+            pos: off,
             origin: [t.w * 0.5, h * 0.5],
             size: [t.w, h],
             uv: strip_row_uv(t, 3, row),
@@ -4484,7 +4502,7 @@ fn ml_head_connector_quads(
     out
 }
 
-/// I7-10 — the King Slime's trapped ninja (`Main.cs:22940-22959`): the
+/// I7-10 — the King Slime's trapped ninja (`Main.cs:23380-23400`): the
 /// `Ninja` sheet at the boss's Centre with the velocity sway
 /// (`zero.Y -= vy`, `zero.X -= vx·2`, the per-frame Y nudges) and
 /// `rotation = vx·0.05`.
@@ -4508,7 +4526,7 @@ fn king_slime_ninja_quad(n: &Npc, tex: &BgTex) -> ExtraQuad {
 }
 
 /// I7-11 — the ≤50 %-life wing pass (`DrawNPCDirect_QueenSlimeWings`,
-/// `Main.cs:22481-22510`): two `Extra[185]` rows of the `localAI[3] / 6`
+/// `Main.cs:22904-22934`, call `:24114`): two `Extra[185]` rows of the `localAI[3] / 6`
 /// frame at `0.8` scale, mirrored, with the velocity pitch and the 2-px
 /// right-hand X nudge.
 fn queen_slime_wing_quads(n: &Npc, tex: &BgTex) -> Vec<ExtraQuad> {
@@ -4731,7 +4749,7 @@ fn uses_generic_anchor(kind: NpcKind) -> bool {
 }
 
 /// The Old One's Army support families whose C# draw is the shared
-/// `Main.cs:23166-23530` "afterglow" block: it centres the frame on the
+/// `Main.cs:23609-24002` "afterglow" block: it centres the frame on the
 /// NPC (`Center - frame * scale / 2` plus the `halfSize * scale` term, which
 /// cancels because `halfSize` is the frame centre) and adds only
 /// `num46 + num47 + gfxOffY`. It does NOT take the generic bottom anchor's
@@ -4767,7 +4785,7 @@ fn uses_dd2_centre(kind: NpcKind) -> bool {
             | NpcKind::DD2WitherBeastT3
             | NpcKind::DD2DrakinT2
             | NpcKind::DD2DrakinT3
-            // `Main.cs:23166-23530`'s shared centred block also owns the
+            // `Main.cs:23609-24002`'s shared centred block also owns the
             // Creeper (267, the `case 267` arm at `:25466-25474` draws at
             // `Center + nudge`) and the Prismatic Lacewing (661, inside the
             // afterglow group) — both take the same centre anchor, not the
@@ -4887,7 +4905,7 @@ fn held_item_quad(
     if let Some((uv, w, h)) = lookups.item_icon(kind) {
         return Some((uv, [w, h]));
     }
-    if registry::is_weapon(kind) {
+    if registry::has_projectile(kind) {
         return lookups.shuriken_uv().map(|uv| (uv, [16.0, 16.0]));
     }
     if let Some(wall) = registry::place_wall(kind) {
@@ -10542,7 +10560,7 @@ pub(crate) fn draw_npcs(
             NpcKind::MoonLordLeechBlob => generic_anchor(assets.npc_sheet(401), 1, n, w, h),
             // The javelin throwers: NPC_561/562/563 are 84x1064 with 14 rows
             // (`Main.npcFrameCount[561..563] = 14`). The C# draws
-            // `TextureAssets.Npc[type]` (`Main.cs:23166-23168`), and the three
+            // `TextureAssets.Npc[type]` (`Main.cs:23609`/`:23667`), and the three
             // tiers are distinct sheets, so each kind selects its own field.
             NpcKind::DD2JavelinT1 => {
                 generic_anchor(assets.dd2_javelins.as_ref(), 14, n, w, h)
@@ -12498,10 +12516,10 @@ pub(crate) fn draw_npcs(
         let Some(tex) = tex else {
             continue;
         };
-        // `Main.cs:23048`'s per-kind anchor nudge (`num47` + `num46`): a
+        // `Main.cs:23431-23433`'s per-kind anchor nudge (`num47` + `num46`): a
         // flat Y shift the C#'s generic draw (and the towers' dedicated
         // arm) add to the anchor. Applied once, here, for every kind.
-        // `Main.cs:23048`'s per-kind anchor overrides, applied once here
+        // `Main.cs:23434-23560`'s per-kind anchor overrides, applied once here
         // for every generic-anchored kind: the `halfSize` override shifts
         // the frame by `override − frame_h / 2` and the `num47`/`num46`
         // nudge adds its flat pixels. The kinds with dedicated
@@ -12512,7 +12530,7 @@ pub(crate) fn draw_npcs(
         // num47 + num46 + gfxOffY`, drawn from `halfSize` (the frame's
         // centre). Relative to the frame-centred `pos` the arm produced
         // (`bottom + 4 - frame_h/2`), the missing terms are `halfSize.Y -
-        // frame_h/2` (the `:23048` overrides) plus `num45/num46/num47`.
+        // frame_h/2` (the `:23489-23560` overrides) plus `num45/num46/num47`.
         let anchor_shift = if uses_dd2_centre(n.kind) {
             // The shared DD2 block anchors on `Center`: only the flat
             // `num46/num47` nudge and the step-up accumulator apply — no
@@ -12533,10 +12551,24 @@ pub(crate) fn draw_npcs(
         let scale = n.scale;
         let size_unscaled = size;
         let size = [size[0] * scale, size[1] * scale];
-        let pos = [
-            pos[0] - size_unscaled[0] * (scale - 1.0) * 0.5,
-            pos[1] - size_unscaled[1] * (scale - 1.0) * 0.5,
-        ];
+        // Seams that already return the SCALED C# top-left (their C# anchors
+        // are not the centre-size form): the saucer family (`Main.cs:25154-25161`,
+        // `(Center + gfxOffY).Floor() - origin * scale`), the Queen Slime
+        // (`Main.cs:24104-24110`, `Bottom + 2 - origin.Y * scale`) and the
+        // Foxparks (`Main.cs:24316-24319`, `Bottom - origin * scale`).
+        let pos = if saucer_is(n.kind)
+            || matches!(
+                n.kind,
+                NpcKind::QueenSlimeBoss | NpcKind::PalworldFoxsparksDistressed
+            )
+        {
+            pos
+        } else {
+            [
+                pos[0] - size_unscaled[0] * (scale - 1.0) * 0.5,
+                pos[1] - size_unscaled[1] * (scale - 1.0) * 0.5,
+            ]
+        };
         // `Main.cs:25387-25395`'s `case 518` (Solar Spearman) passes
         // `origin = halfSize + (-10, 0)`, so the drawn top-left sits 10 px
         // (scaled) to the right of the generic centre pivot.
@@ -13215,7 +13247,7 @@ pub(crate) fn draw_npcs(
                 }
             }
         }
-        // I7-10 — the King Slime's trapped ninja (`Main.cs:22940-22959`),
+        // I7-10 — the King Slime's trapped ninja (`Main.cs:23380-23400`),
         // drawn AHEAD of the body so the slime covers it. `Main.cs:23399`
         // draws the sheet with the raw `npcColor` (no `GetAlpha`, no fade).
         if n.kind == NpcKind::KingSlime {
@@ -13237,7 +13269,8 @@ pub(crate) fn draw_npcs(
             }
         }
         // I7-11 — the Queen Slime's wings at ≤50 % life
-        // (`Main.cs:23637-23640`, `:24114`), also ahead of the body; drawn
+        // (`Main.cs:24112-24115`, `:24114` — the body is `:24204`), also ahead
+        // of the body; drawn
         // with the raw `color19` (`Lerp(White, npcColor, 0.5)`, `:24111`).
         if n.kind == NpcKind::QueenSlimeBoss && n.hp <= n.max_hp / 2 {
             if let Some(t) = assets.queen_slime_wings.as_ref() {
@@ -13978,20 +14011,27 @@ pub(crate) fn draw_npcs(
             ];
             r.push_sprite_rot(top_left, size7, uv, tint, rot);
         } else if n.rotation != 0.0 {
-            // `Main.cs:25512` passes `origin = halfSize` (the sheet frame
-            // centre, overridden per kind by `Main.cs:23048-23090`) and
-            // `rotation = rCurrentNPC.rotation`. XNA rotates about that
-            // origin, so the pivot is the drawn top-left + halfSize: the
-            // default is the frame centre, but the boss trio (107 vs 83),
-            // the Golem head (21) and the jellyfish/Antlion (+4/+8) rotate
-            // about their overridden halfSize (J3-3).
-            let origin = if n.kind.is_martian() {
+            // c19737-c19739 — the saucers (392-395) pivot at the FLOORED
+            // `Center + (0, gfxOffY)` with the turret's `-8` in the origin
+            // (`saucer_origin`, scaled, `Main.cs:25154-25161`).
+            let origin = if saucer_is(n.kind) {
+                saucer_origin(n, size_unscaled[0], size_unscaled[1])
+            } else if n.kind.is_martian() {
                 [size[0] * 0.5, size[1] * 0.5]
             } else {
+                // `Main.cs:26089` passes `origin = halfSize` (the sheet frame
+                // centre, overridden per kind by `Main.cs:23489-23560`) and
+                // `rotation = rCurrentNPC.rotation`. XNA rotates about that
+                // origin, so the pivot is the drawn top-left + halfSize: the
+                // default is the frame centre, but the boss trio (107 vs 83),
+                // the Golem head (21) and the jellyfish/Antlion (+4/+8) rotate
+                // about their overridden halfSize (J3-3).
                 npc_rotation_origin(n, frame_h, size)
             };
             let pivot = snap_to_screen(
-                if n.kind.is_martian() {
+                if saucer_is(n.kind) {
+                    saucer_anchor(n)
+                } else if n.kind.is_martian() {
                     [n.x + w * 0.5, n.y + h * 0.5]
                 } else {
                     [pos[0] + origin[0], pos[1] + origin[1]]
@@ -14586,9 +14626,21 @@ pub(crate) fn draw_npcs(
             assets.ml_connector25.as_ref(),
             assets.ml_connector29.as_ref(),
         ) {
+            // `Main.cs:25452-25453`: `(Center - screenPos + offset).Floor()`
+            // in the UNZOOMED screen space (screenPos = camera - screen/2/zoom)
+            // before the zoom matrix. Floor there, then map back to world for
+            // push_centered (which rotates about the pivot before scaling).
+            let p = [
+                ((q.pos[0] - camera.x) * zoom + screen.x * 0.5) / zoom,
+                ((q.pos[1] - camera.y) * zoom + screen.y * 0.5) / zoom,
+            ];
+            let pos = [
+                camera.x + p[0].floor() - screen.x * 0.5 / zoom,
+                camera.y + p[1].floor() - screen.y * 0.5 / zoom,
+            ];
             push_centered(
                 r,
-                q.pos,
+                pos,
                 q.size,
                 q.origin,
                 flip_uv(q.uv, q.flip),
@@ -15493,7 +15545,7 @@ mod anchor_tests {
     /// real retail dims divide evenly by the `npcFrameCount` rows (the
     /// `SetFrameSize` integer-division contract — no leftover pixels).
     /// The d35 lazy-load contract (research/113 §10): the C# loads these
-    /// per DRAW (`LoadNPC` `Main.cs:59084` ← `SetFrameSize`
+    /// per DRAW (`LoadNPC` `Main.cs:60726` ← `SetFrameSize`
     /// `NPC.cs:66663`), never on spawn; the port's eager pack is the
     /// documented superset until the §10.6 per-world NPC page lands.
     /// WRITTEN, NOT RUN (code-only mode).
@@ -16814,7 +16866,7 @@ mod anchor_tests {
             (NpcKind::SkeletronHead, 0.0),     // 35 (was the 70 -4)
             (NpcKind::WallOfFlesh, 0.0),       // 113 (was the 72 -2)
             (NpcKind::SkeletronHand, 0.0),     // 36 (was the 83/84 20)
-            // The parrots' post-chain `num += 10` (`:22183-22186`).
+            // The parrots' post-chain `num += 10` (`:22602-22605`).
             (NpcKind::ScarletMacaw, 10.0),     // 671
             (NpcKind::BlueMacaw, 10.0),        // 672
             (NpcKind::Toucan, 10.0),           // 673
@@ -16901,22 +16953,32 @@ mod anchor_tests {
     #[test]
     fn the_half_size_override_sets_the_rotation_pivot() {
         let eoc = bare(NpcKind::EyeOfCthulhu);
-        assert_eq!(boss_half_size(NpcKind::EyeOfCthulhu, 166.0), Some(107.0));
+        assert_eq!(boss_half_size(NpcKind::EyeOfCthulhu, 166.0, false), Some(107.0));
         assert_eq!(npc_rotation_origin(&eoc, 166.0, [110.0, 166.0]), [55.0, 107.0]);
-        assert_eq!(boss_half_size(NpcKind::Retinazer, 200.0), Some(107.0));
-        assert_eq!(boss_half_size(NpcKind::Plantera, 154.0), Some(77.0));
+        assert_eq!(boss_half_size(NpcKind::Retinazer, 200.0, false), Some(107.0));
+        assert_eq!(boss_half_size(NpcKind::Plantera, 154.0, false), Some(77.0));
         // `case 264` is PlanterasTentacle; 246/249 (Golem heads) are absent
         // from `Main.cs:23435-23560`.
-        assert_eq!(boss_half_size(NpcKind::PlanterasTentacle, 34.0), Some(21.0));
-        assert_eq!(boss_half_size(NpcKind::GolemHead, 118.0), None);
-        assert_eq!(boss_half_size(NpcKind::GolemHeadFree, 138.0), None);
+        assert_eq!(boss_half_size(NpcKind::PlanterasTentacle, 34.0, false), Some(21.0));
+        assert_eq!(boss_half_size(NpcKind::GolemHead, 118.0, false), None);
+        assert_eq!(boss_half_size(NpcKind::GolemHeadFree, 138.0, false), None);
+        // c19744 — wet 626/627 (the Seahorse pair): `Main.cs:23500-23511`
+        // sets `halfSize = frame.Size() * 0.5 + (0, -4)`; dry keeps the centre.
+        assert_eq!(boss_half_size(NpcKind::Seahorse, 40.0, false), None);
+        assert_eq!(boss_half_size(NpcKind::Seahorse, 40.0, true), Some(16.0));
+        let mut sea = bare(NpcKind::Seahorse);
+        sea.wet = true;
+        assert_eq!(npc_rotation_origin(&sea, 40.0, [32.0, 40.0]), [16.0, 16.0]);
+        // c19747 — `Main.cs:23434` INTEGER halves: an odd 27-px row pivots at 13.
+        let odd = bare(NpcKind::Slime);
+        assert_eq!(npc_rotation_origin(&odd, 27.0, [32.0, 27.0]), [16.0, 13.0]);
         let tent = bare(NpcKind::PlanterasTentacle);
         assert_eq!(npc_rotation_origin(&tent, 34.0, [34.0, 34.0]), [17.0, 21.0]);
         let golem = bare(NpcKind::GolemHead);
         assert_eq!(npc_rotation_origin(&golem, 118.0, [112.0, 118.0]), [56.0, 59.0]);
-        assert_eq!(boss_half_size(NpcKind::BlueJellyfish, 42.0), Some(25.0));
-        assert_eq!(boss_half_size(NpcKind::Antlion, 24.0), Some(20.0));
-        assert_eq!(boss_half_size(NpcKind::Slime, 48.0), None);
+        assert_eq!(boss_half_size(NpcKind::BlueJellyfish, 42.0, false), Some(25.0));
+        assert_eq!(boss_half_size(NpcKind::Antlion, 24.0, false), Some(20.0));
+        assert_eq!(boss_half_size(NpcKind::Slime, 48.0, false), None);
         // The `case 264/268/288` `num47` rows.
         assert_eq!(npc_anchor_nudge(&tent), 2.0, "264 num47 += 2");
         assert_eq!(npc_anchor_nudge(&bare(NpcKind::IchorSticker)), 16.0, "268 num47 += 16");
@@ -17012,6 +17074,13 @@ mod anchor_tests {
         assert_eq!(size, [180.0, 118.0]);
         let (cx, _) = n.center();
         assert_eq!(pos, [cx - 90.0, n.y + 100.0 + 2.0 - 118.0]);
+        // c19732 — scale 2: the seam returns the SCALED C# top-left
+        // (`Main.cs:24104-24110`: Bottom + 2, origin (fw/2, fh) * scale).
+        let mut s2 = bare(NpcKind::QueenSlimeBoss);
+        s2.scale = 2.0;
+        let (_, _, _, p2) = queen_slime_draw(Some(&tex), &s2, 114.0, 100.0);
+        let (cx2, _) = s2.center();
+        assert_eq!(p2, [cx2 - 180.0, s2.y + 100.0 + 2.0 - 236.0]);
 
         // The inflated source rect: the cell's top +2 px and bottom -2 px.
         let uv = queen_slime_frame_uv(&tex, 0);
@@ -17030,6 +17099,57 @@ mod anchor_tests {
         assert_eq!(wq[1].pos[0], n.center().0 + 2.0);
         assert!((wq[0].size[0] - 288.0).abs() < 1e-3, "w·0.8");
         assert!((wq[0].size[1] - 390.4).abs() < 1e-3, "(h/4)·0.8");
+    }
+
+    /// c19735 — `Main.cs:24316-24319`: the Foxparks anchors at `Bottom` with
+    /// `origin = (fw/2, fh - 4)` scaled; the seam returns that top-left.
+    #[test]
+    fn c19735_foxparks_draw_returns_the_csharp_bottom_anchor() {
+        let tex = sheet(384.0, 1242.0);
+        let mut n = bare(NpcKind::PalworldFoxsparksDistressed);
+        n.scale = 2.0;
+        let (w, h) = n.size();
+        let (_, fh, size, pos) = foxparks_draw(Some(&tex), &n, w, h);
+        assert_eq!(fh, 46.0);
+        assert_eq!(size, [64.0, 46.0]);
+        let (cx, _) = n.center();
+        assert_eq!(pos, [cx - 64.0, n.y + h - (46.0 - 4.0) * 2.0]);
+    }
+
+    /// c19737-c19739 — `Main.cs:25154-25161`: the saucer anchor is
+    /// `(Center + (0, gfxOffY)).Floor()` and `origin = halfSize + (0, -8 if
+    /// type == 393)`, both scaled by `npc.scale`; the turret's -8 lives in
+    /// the ORIGIN (scaled), floored anchor, not on the position.
+    #[test]
+    fn c19737_saucer_anchor_floors_and_scales_the_turret_origin() {
+        let mut turret = bare(NpcKind::MartianSaucerTurret);
+        turret.scale = 2.0;
+        turret.x = 100.3;
+        turret.y = 100.0;
+        turret.gfx_off_y = 2.6;
+        let tex = sheet(64.0, 576.0); // 18 rows of 32
+        let (_, fh, size, pos) = saucer_draw(Some(&tex), 18, &turret, 40.0, 16.0);
+        assert_eq!(fh, 32.0);
+        assert_eq!(size, [64.0, 32.0]);
+        // Center = (120.3, 100 + 8 = 108); anchor = floor(120.3, 108 + 2.6) = (120, 110);
+        // origin = ((64/2)*2, (32/2 - 8)*2) = (64, 16).
+        assert_eq!(saucer_anchor(&turret), [120.0, 110.0]);
+        assert_eq!(saucer_origin(&turret, 64.0, 32.0), [64.0, 16.0]);
+        assert_eq!(pos, [56.0, 94.0]);
+
+        // The plain shell: origin = (fw/2, fh/2) * scale, no -8.
+        let mut shell = bare(NpcKind::MartianSaucer);
+        shell.scale = 2.0;
+        shell.x = 100.3;
+        shell.y = 100.0;
+        shell.gfx_off_y = 2.6;
+        let stex = sheet(150.0, 320.0); // 4 rows of 80
+        let (_, sfh, _, spos) = saucer_draw(Some(&stex), 4, &shell, 150.0, 80.0);
+        assert_eq!(sfh, 80.0);
+        // Center = (175.3, 100 + 40 = 140); anchor = (175, floor(142.6)) = (175, 142);
+        // origin = ((150/2)*2, (80/2)*2) = (150, 80).
+        assert_eq!(saucer_anchor(&shell), [175.0, 142.0]);
+        assert_eq!(spos, [25.0, 62.0]);
     }
 
     /// I7-12 — the Moon Lord arm chains: `Extra[14]` starts at
@@ -17678,7 +17798,7 @@ mod hide_layer_tests {
     }
 
     /// deep_render_npc §2/§5: the Old One's Army families use the shared
-    /// Centre-anchor block (`Main.cs:23166-23530`), so they must take only
+    /// Centre-anchor block (`Main.cs:23609-24002`), so they must take only
     /// the flat `num46/num47` nudge, never the generic bottom `+4`.
     #[test]
     fn dd2_support_kinds_ride_the_centre_anchor() {

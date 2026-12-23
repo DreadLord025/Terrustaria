@@ -329,7 +329,9 @@ pub(crate) enum FlowClick {
     /// `SetState(new UIWorldCreation())`.
     WorldNew(usize, u8),
     /// `Click_GoBack` -> `GoBack` -> `Main.OpenWorldSelectUI()`
-    /// (`UIWorldCreation.cs:669-678`) — straight back to world select.
+    /// (`UIWorldCreation.cs:669-678`) — straight back to world select (with
+    /// `menu_server`/`menuMultiplayer` live, `OpenWorldSelectUI` calls
+    /// `OpenMPLobbyUI()` instead, `Main.cs:53809-53818`).
     WorldCreateBack,
     /// `Click_NamingAndCreating` (`:714-728`) with a filled name ->
     /// `FinishCreatingWorld` (`UIWorldCreation.cs:981-1005`): the
@@ -466,10 +468,10 @@ pub(crate) fn next_flow_state(
         // `NewWorldClick` (`UIWorldSelect.cs:110-116`): the world creator
         // opens with the stand-in name and the Normal default, or Creative for
         // a difficulty-3 active player (`SetDefaultOptions`,
-        // `UIWorldCreation.cs:313-326`: it first installs a fresh
+        // `UIWorldCreation.cs:314-327`: it first installs a fresh
         // `WorldFileData`, whose plain-int `GameMode` is 0, so the
         // `Main.GameMode` getter reads Normal before the Creative write).
-        // `SetDefaultOptions` (`UIWorldCreation.cs:313-326`) → `AssignRandomWorldName`
+        // `SetDefaultOptions` (`UIWorldCreation.cs:314-327`) → `AssignRandomWorldName`
         // (`:1007-1028`): `NewWorldDraft::new` already draws the default name
         // (its `TR_SHOT` pin + the empty-pools `stand_in_name` fallback), so no
         // second re-roll here — the old pinned re-roll overwrote the fallback
@@ -2081,7 +2083,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         ui::world_creation::Click::SeedIcon => {
                             nav = Nav::Seed(draft.clone())
                         }
-                        // `Click_NamingAndCreating` (`:710-724`): an empty
+                        // `Click_NamingAndCreating` (`:714-728`): an empty
                         // name opens the naming keyboard (`allowEmpty: false`,
                         // 27), a filled one finishes (`:722`).
                         ui::world_creation::Click::Create => {
@@ -4868,6 +4870,16 @@ impl App {
         if let Some(FrontScreen::SecretSeedsList(state)) = self.front.as_mut() {
             ui::secret_seeds_list::toggle_row(&mut state.draft, &row);
         }
+        if !row.enabled {
+            // `ClickSecretSeed` → `SpawnParticles` (`UIWorldCreationAdvanced
+            // SecretSeedsList.cs:231-344`, c1170): the enable branch's
+            // `Main.rand` draws — `NextVector2Circular(10,2)` (2) +
+            // `Spawn_RainbowRodHit` (272) + 9 `Spawn_BestReforge` (67 each) =
+            // 877. The `ParticleRenderer`/`UIDust` visuals stay the documented
+            // deviation (docs/ANALYSIS.md W4-d85); the shared stream advances
+            // like the C#.
+            crate::prefix::secret_seeds_enable_particle_draws(self.rngs.global());
+        }
         // `WorldGen.SecretSeed.Enable` (`WorldGen.cs:510-525`)
         // → `SecretSeedsTracker.AddSeedToTrack` (`:47-55`):
         // the unlock text joins the persisted list and
@@ -5050,6 +5062,21 @@ impl App {
             // The hop lands on `FrontScreen::CharSelect`; park the pending join
             // callback so the next CharPlay opens the lobby Join page.
             self.pending_mp_join = true;
+        }
+        if matches!(click, FlowClick::WorldCreateBack) && self.menu_server {
+            // `UIWorldCreation.GoBack` (`UIWorldCreation.cs:669-678`) →
+            // `Main.OpenWorldSelectUI` (`Main.cs:53809-53818`): with
+            // `menuMultiplayer` live it calls `OpenMPLobbyUI()` (menuMode 888,
+            // `_multiplayerLobby`) instead of the world select. The port's
+            // `Page::Multiplayer` is the lobby stand-in (DEVIATION c0753).
+            self.save_front_scroll();
+            self.front_backup = None;
+            self.front = None;
+            self.park_menu();
+            let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
+            m.page = menu::Page::Multiplayer;
+            self.menu = Some(m);
+            return;
         }
         let delete_index = match click {
             FlowClick::CharDelete(i) | FlowClick::WorldDelete(i) => Some(i),
@@ -5765,6 +5792,42 @@ pub(crate) mod front_flow_tests {
             Some(menu::Page::Multiplayer),
             "OpenMPLobbyUI_SetJoinPage opens the lobby Join page (stand-in, DEVIATION c0753)"
         );
+    }
+
+    /// `UIWorldCreation.GoBack` (`UIWorldCreation.cs:669-678`) →
+    /// `Main.OpenWorldSelectUI` (`Main.cs:53809-53818`): with
+    /// `menuMultiplayer` live (`menu_server`, Host & Play) it calls
+    /// `OpenMPLobbyUI()` (`menuMode = 888`, `_multiplayerLobby`) instead of
+    /// the world select — the `Page::Multiplayer` stand-in here
+    /// (DEVIATION c0753). Single-player Back stays on the world select.
+    #[test]
+    fn world_create_back_under_host_and_play_opens_the_lobby_stand_in() {
+        let mut app = flow_app(None, Vec::new(), Vec::new());
+        app.front = Some(FrontScreen::WorldCreation(
+            ui::world_creation::NewWorldDraft::new(0, 0),
+        ));
+        app.menu_server = true;
+        app.apply_front_flow(
+            FrontScreen::WorldCreation(ui::world_creation::NewWorldDraft::new(0, 0)),
+            FlowClick::WorldCreateBack,
+        );
+        assert!(app.front.is_none(), "the creator closes onto the lobby");
+        assert_eq!(
+            app.menu.as_ref().map(|m| m.page),
+            Some(menu::Page::Multiplayer),
+            "OpenWorldSelectUI's menuMultiplayer branch opens the lobby (stand-in, DEVIATION c0753)"
+        );
+        // Single-player: the same Back reopens the world select.
+        let mut app = flow_app(None, Vec::new(), Vec::new());
+        app.front = Some(FrontScreen::WorldCreation(
+            ui::world_creation::NewWorldDraft::new(0, 0),
+        ));
+        app.apply_front_flow(
+            FrontScreen::WorldCreation(ui::world_creation::NewWorldDraft::new(0, 0)),
+            FlowClick::WorldCreateBack,
+        );
+        assert!(matches!(app.front, Some(FrontScreen::WorldSelect)));
+        assert!(app.menu.is_none());
     }
 
     /// Stale `host_pending` must not reopen HostPassword over an unrelated
@@ -8548,7 +8611,7 @@ pub(crate) mod front_flow_tests {
     #[test]
     fn world_new_click_opens_the_creator_with_the_composed_name() {
         // `NewWorldClick` (`UIWorldSelect.cs:110-116`) -> `SetDefaultOptions`
-        // (`UIWorldCreation.cs:313-326`): the draft's name is the vanilla
+        // (`UIWorldCreation.cs:314-327`): the draft's name is the vanilla
         // `AssignRandomWorldName` composition (`:1007-1028`), not the old
         // `World N` stand-in. `TR_SHOT` pins the composition seed to the
         // world-list count (`pinned_world_name_rng`), so seed 3 is fixed: the
@@ -8583,7 +8646,7 @@ pub(crate) mod front_flow_tests {
         );
         assert_eq!(draft.name, wiring.name, "wiring: the pinned seed reaches the seam");
         assert_ne!(draft.name, ui::world_creation::NewWorldDraft::stand_in_name(2));
-        // `SetDefaultOptions` (`UIWorldCreation.cs:313-326`): the Classic
+        // `SetDefaultOptions` (`UIWorldCreation.cs:314-327`): the Classic
         // session player seeds Normal/Medium/Random.
         assert_eq!(draft.size, 1);
         assert_eq!(draft.difficulty, 0);
@@ -9246,7 +9309,19 @@ pub(crate) mod front_flow_tests {
         let Some(FrontScreen::WorldLoad(state)) = app.front.as_ref() else {
             panic!("the loading screen is live");
         };
-        assert!(!state.cursor_active, "no cursor before a movement key");
+        assert!(
+            state.show_gamepad_cursor,
+            "ShowGamepadCursor is on before any movement key (PlayerInput.cs:72-86)"
+        );
+        assert!(
+            state.used_movement_key,
+            "TriggersSet.UsedMovementKey defaults to true (TriggersSet.cs:13)"
+        );
+        assert!(!state.cursor_active, "no movement key armed the cursor yet");
+        // Mouse input clears the latch and returns to mouse mode
+        // (`PlayerInput.cs:1460-1464`); the key arm then seeds
+        // `PlayerInput.MouseX/Y` at the mouse (`PlayerInput.cs:1426-1427`).
+        app.clear_world_load_movement_latch();
         // The key arm only arms + seeds (`KeyConfiguration.cs:41-44`); it does
         // not move the cursor itself.
         world_load_cursor_activate(&mut app);

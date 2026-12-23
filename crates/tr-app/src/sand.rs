@@ -86,7 +86,7 @@ impl Sand {
         world: &World,
         pool: &mut DustPool,
     ) {
-        // `:142-145`: a paused tick returns before computing anything (and
+        // `:143-146`: a paused tick returns before computing anything (and
         // before any draw).
         if ctx.game_paused {
             return;
@@ -94,27 +94,27 @@ impl Sand {
         if !show_visuals {
             return;
         }
-        // `:144-147`: the desert-sand gate.
+        // `:147-151`: the desert-sand gate.
         let desert_sand = metrics.desert_sand_tile_count;
         if desert_sand < 100 {
             return;
         }
-        // `:147`: the tail of the C# gate — `Main.rand.Next(1)` is always 0,
+        // `:152-156`: the tail of the C# gate — `Main.rand.Next(1)` is always 0,
         // so it never returns, but it still advances the generator
         // (`UnifiedRandom.cs:134-141`); keep the draw for stream fidelity.
         rng.next_max(1);
-        // `:148-153`: the wind carries the sand; dead calm returns.
+        // `:157-162`: the wind carries the sand; dead calm returns.
         let num = wind_speed_current.signum();
         let num2 = wind_speed_current.abs();
         if num2 < 0.01 {
             return;
         }
         let num3 = num * (0.9 + 0.1 * num2);
-        // `:154-158`: the denser the sand, the bigger the clusters.
+        // `:164-167`: the denser the sand, the bigger the clusters.
         let num4 = 2000.0 / desert_sand as f32;
         let num5 = (3.0 / num4).clamp(0.77, 1.0);
         let num6 = num4 as i32;
-        // `:168-171`: the budget — `num7 = (int)(1000 * screenWidth /
+        // `:168-175`: the budget — `num7 = (int)(1000 * screenWidth /
         // maxScreenW)` (the C# truncates to int, E3-6), `gfxQuality` live,
         // and the C# line subtracts `Dust.SandStormCount` (`:171`), the
         // shared tick's counter (`pool.sand_storm_count`).
@@ -156,7 +156,7 @@ impl Sand {
         ];
         let num12 = 0.2 + 0.15 * severity;
         let num13 = 0.5 + 0.2 * severity;
-        // `:192`: the cluster shuffle odds.
+        // `:185-186`: the cluster shuffle odds.
         let max_value = (1.0 + 9.0 * ((num5 - 0.77) / 0.23000002)) as u32;
         // `Main.screenPosition` — the world px of the screen's top-left; the
         // spawn positions are pre-offset UI px, scaled into the world view.
@@ -165,28 +165,28 @@ impl Sand {
         let mut attempts = 0;
         while (attempts as f32) < num8 {
             attempts += 1;
-            // `:196`: the per-attempt gate (`Next(0)` rolls 0 — XNA).
+            // `:189-192`: the per-attempt gate (`Next(0)` rolls 0 — XNA).
             if rng.next_max((num6 / 4).max(0)) != 0 {
                 continue;
             }
             let mut pos = Vec2::new(rng.next_float() * num10 - 500.0, rng.next_float() * -50.0);
-            // `:199-205`: the screen-edge cases push spawns behind the
+            // `:193-205`: the screen-edge cases push spawns behind the
             // windward edge (both rolls always evaluate, C# `&&` order).
             if rng.next_max(3) == 0 && num == 1.0 {
                 pos.x = rng.next_max(500) as f32 - 500.0;
             } else if rng.next_max(3) == 0 && num == -1.0 {
                 pos.x = rng.next_max(500) as f32 + screen.x;
             }
-            // `:207-210`: off-screen x spreads the y over the view.
+            // `:202-205`: off-screen x spreads the y over the view.
             if pos.x < 0.0 || pos.x > screen.x {
                 pos.y += rng.next_float() * num11 * 0.9;
             }
-            // `:214`: `position += Main.screenPosition` — verbatim: the UI-px
+            // `:206`: `position += Main.screenPosition` — verbatim: the UI-px
             // spawn offsets meet the world-px view top-left directly (at
             // zoom 1 the two spaces coincide; the stand-in's `/ zoom` scaling
             // retires with the pool migration).
             let mut pos = screen_pos + pos;
-            // `:211-215`: the wall gate — no sand behind walls; E3-11: the
+            // `:207-212`: the wall gate — no sand behind walls; E3-11: the
             // C# `(int)position.X / 16` truncates toward zero (Rust's i32
             // division does too; the old `floor` differed below x=0) and
             // `WorldGen.InWorld(..., fluff: 10)` rejects the 10-tile border.
@@ -201,10 +201,10 @@ impl Sand {
             if t.wall != 0 {
                 continue;
             }
-            // The cluster shuffler (`:216-256`): each iteration spawns one
+            // The cluster shuffler (`:213-243`): each iteration spawns one
             // dust, then either stops or nudges the position and repeats.
             loop {
-                // `:218`: `Dust.NewDust(position, 10, 10, 268)` — the pool's
+                // `:215`: `Dust.NewDust(position, 10, 10, 268)` — the pool's
                 // verbatim spawn; its rolls (and the band rolls) ride the sand
                 // stream. A refused slot still burns budget and feeds the
                 // shuffle its velocity — the recipe below sets the properties
@@ -225,16 +225,16 @@ impl Sand {
                     1.0,
                 );
                 let slot = pool.slot_mut(idx);
-                // `:222-225`: the y recipe — the rolled scale is consumed
+                // `:216-218`: the y recipe — the rolled scale is consumed
                 // (`dust.velocity.Y *= dust.scale`), then ×0.35.
                 slot.velocity.y = 2.0 + rng.next_float() * 0.2;
                 slot.velocity.y *= slot.scale;
                 slot.velocity.y *= 0.35;
-                // `:226-228`: the wind recipe and the spawn fadeIn (NewDust's
+                // `:219-221`: the wind recipe and the spawn fadeIn (NewDust's
                 // is 0, so this is `num13 * 0.2`).
                 slot.velocity.x = num3 * 5.0 + rng.next_float() + num3 * num13 * 20.0;
                 slot.fade_in += num13 * 0.2;
-                // `:229-234`: the severity scaling, the weighted colour (the
+                // `:222-226`: the severity scaling, the weighted colour (the
                 // sampler's `Get()` draws from its own generator, not this
                 // stream — `WeightedRandom.cs:62`), and `dust.scale = 0.9f`
                 // overwriting the pool's rolled scale.
@@ -247,7 +247,7 @@ impl Sand {
                 if num9 <= 0.0 {
                     return;
                 }
-                // `:245-253`: the shuffle — `RandomVector2(-10, 10)` plus the
+                // `:232-242`: the shuffle — `RandomVector2(-10, 10)` plus the
                 // velocity's mirror; the tile re-read discards.
                 if rng.next_max(max_value as i32) != 0 {
                     pos += Vec2::new(rng.next_float() * 20.0 - 10.0, rng.next_float() * 20.0 - 10.0)
@@ -285,10 +285,10 @@ impl Sand {
 
 // The former `type_268_arm` hand-dispatch RETIRED at the W4-d50 wiring
 // (research/69 §4-6+8): its body WAS the chain's 268 arm
-// (`tr_core::dust_physics::type_chain`, `Dust.cs:1789-1818` + the generic
+// (`tr_core::dust_physics::type_chain`, `Dust.cs:1864-1893` + the generic
 // tails) — the shared tick (`minecart::tick`) now dispatches the whole chain,
-// including the `SandStormCount++` (`:1791`) env delta, the `!noLight` push
-// gate (`:1804`) and the `Collision.SolidCollision` probe the stand-in
+// including the `SandStormCount++` (`:1866`) env delta, the `!noLight` push
+// gate (`:1879`) and the `Collision.SolidCollision` probe the stand-in
 // approximated. The `solid_at` box helper retired with it.
 
 /// `Main.DrawDust`'s generic path (`Main.cs:39877-40095`) over the pool's

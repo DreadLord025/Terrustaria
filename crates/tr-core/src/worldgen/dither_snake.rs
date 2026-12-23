@@ -270,7 +270,8 @@ impl std::ops::Sub for Vec2D {
 impl std::ops::Neg for Vec2D {
     type Output = Vec2D;
     fn neg(self) -> Vec2D {
-        Vec2D::new(-self.x, -self.y)
+        // `0.0 - x` matches C# `Vector2D.Negate`/`operator -` on signed zero.
+        Vec2D::new(0.0 - self.x, 0.0 - self.y)
     }
 }
 

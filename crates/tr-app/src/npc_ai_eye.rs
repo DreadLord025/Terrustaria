@@ -236,7 +236,7 @@ pub fn floating_eye_ai(
     npc_type: i32,
     env: &EyeEnv<'_>,
     rng: &mut UnifiedRandom,
-    mut dust: Option<(&mut DustPool, &SpawnCtx)>,
+    dust: Option<(&mut DustPool, &SpawnCtx)>,
 ) -> EyeOut {
     let mut out = EyeOut::default();
     let (w, h) = npc.size();

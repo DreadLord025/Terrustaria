@@ -2203,9 +2203,19 @@ impl App {
                         }
                         let (w, h) = n.size();
                         let pos = Vec2::new(n.x, n.y);
+                        // Audit 4 c12610/c12611 — the `npc_lights` sources
+                        // (`NPC.cs:21399`/`:21455`/`:21460`/`:35455`/`:49225`/
+                        // `:61832`) call `Lighting.AddLight` inside `AI()`,
+                        // BEFORE the post-AI integration (`NPC.cs:91729-91737`):
+                        // feed them the AI-entry position snapshot
+                        // (`pre_ai_x`/`pre_ai_y`, stamped in
+                        // `Npc::update_style_ai_gore_inner`), not the post-step
+                        // `n.x`/`n.y` (the `npc_lights_a` c12612/c12616
+                        // convention).
+                        let ai_pos = Vec2::new(n.pre_ai_x, n.pre_ai_y);
                         if let Some((x, y, rgb)) = crate::npc_lights::npc_light(
                             n.kind,
-                            pos,
+                            ai_pos,
                             w,
                             h,
                             n.ai[0],
@@ -2219,7 +2229,7 @@ impl App {
                         // slot-turn drain).
                         if let Some((x, y, rgb)) = crate::npc_lights::shimmer_slime_light(
                             n.kind,
-                            pos,
+                            ai_pos,
                             w,
                             h,
                             &params,
@@ -3617,7 +3627,7 @@ impl App {
                         // from the adaptive quality; a change must invalidate the cache.
                         gfx_quality: self.gfx_quality.quality.to_bits(),
                         // W4-d127 — the WoF draw inputs inside the cached
-                        // world range (`Main.DrawWoF`, `Main.cs:38377-38525`):
+                        // world range (`Main.DrawWoF`, `Main.cs:39411-39565`):
                         // the mouth clock, the band statics and the tongue
                         // gate. Non-zero only while a wall lives, so wall-free
                         // worlds keep the pre-wiring cache behaviour. The
@@ -3631,7 +3641,10 @@ impl App {
                         // and unpaused branches.
                         wof_key: if world.wof_present {
                             let frame_idx = scratch.wof_draw_frame_index;
-                            let tongue = player.as_ref().is_some_and(|p| p.tongued && !p.dead);
+                            let tongue = player.as_ref().is_some_and(|p| p.tongued && !p.dead)
+                                || remote_players
+                                    .values()
+                                    .any(|rp| rp.has_live_buff(38) && !rp.dead);
                             // W4-d127 re-verify (by inspection): the four fields
                             // occupy disjoint bit ranges — clock [0,8), band top
                             // [8,24), band bottom [24,40), tongue [40,41). The
@@ -4657,25 +4670,18 @@ impl App {
                     // over the fullscreen map / HUD.
                     let projectile_ui_start = renderer.ui.len();
                     let local_owner = self.local_id as u8;
+                    // c1651 — `Main.CacheProjDraws` (`Main.cs:39181-39216`) +
+                    // `DrawProjectiles` (`:22618`: active, type > 0, !hide,
+                    // drawLayer == 0): the live pass walks the layer buckets
+                    // in the C# call order (1, 2, then 6 FirstFractals / 3
+                    // BehindProjectiles / 0 DrawProjectiles / 4 OverPlayers),
+                    // each in ascending slot order; the 7/8 held-item kinds
+                    // stay in the effect range until the player layers own
+                    // them. Layer 5 (Wire Kite 651) is drawn by the over-wire
+                    // pass below; `hide` comes from `set_defaults_hide`.
+                    for layer in [1u8, 2, 6, 3, 0, 4, 7, 8] {
                     for (pi, p) in projectiles.slots().iter().enumerate().filter(|(_, p)| {
-                        // `Main.cs:22618` — `DrawProjectiles` skips
-                        // `type <= 0`, `hide` and `drawLayer != 0`. The
-                        // hidden kinds are the `SetDefaults` `hide = true`
-                        // rows (`Projectile.cs` 227/441/453/461/608/722/
-                        // 819/831/970/975/1007/1044/1121/1125/1131/1132);
-                        // the Wire Kite 651 (`drawLayer 5`) is drawn by the
-                        // over-wire cached pass below, never here. (The
-                        // remaining drawLayer != 0 kinds need the projectile
-                        // `drawLayer` field + the cached/player-layer slots —
-                        // cross-file follow-up.)
-                        p.active
-                            && p.kind != 0
-                            && p.kind != crate::projectile::WIRE_KITE
-                            && !matches!(
-                                p.kind,
-                                227 | 441 | 453 | 461 | 608 | 722 | 819 | 831 | 970 | 975
-                                    | 1007 | 1044 | 1121 | 1125 | 1131 | 1132
-                            )
+                        p.active && p.kind != 0 && !p.hide && p.draw_layer == layer
                     }) {
                         // W4-g56 — `Main.DrawProjDirect`'s type-734 arm
                         // (`Main.cs:27920-27931`): the Void Lens draws via
@@ -4805,7 +4811,11 @@ impl App {
                                 && render_player.as_ref().is_some_and(|pl| pl.slow_magic_use),
                             (p.owner == local_owner && render_player.is_some())
                                 .then_some(self.player_name.as_str()),
+                            // `Main.LocalPlayer.miscCounter` for the 1101/1102
+                            // phase glow (`Item.cs:41286-41296`, p00535 c15297-c15301).
+                            self.player.as_ref().map_or(0, |pl| pl.misc_counter),
                         );
+                    }
                     }
                     // The re-tag above: move this pass's UI-range quads into
                     // the world-effect range, preserving their push order (and

@@ -852,6 +852,12 @@ mod tests {
     /// (`TileLightScanner.cs:26-30/43-54`) seeds the 1-tile world border zero
     /// with the None mask — the modern path had dropped it (only the legacy
     /// engine kept it). The border torch must not glow; its interior twin does.
+    /// c28371: assert the SEED contract, not a zero blurred value — `ProcessScan`
+    /// inflates the scan area by 28 without clamping (`LightingEngine.cs:120`),
+    /// so world x=0 sits at map index 28 (60 with the D3 margin) and the reverse
+    /// horizontal sweep (`LightMap.cs:112`) carries the (1, 32) torch into it
+    /// (~0.91x its seed); in C# the post-blur value at (0, 32) is therefore NOT
+    /// zero. Row 0 still reads zero because the visible top is world y=28.
     #[test]
     fn world_border_seeds_zero_like_the_null_gate() {
         let mut w = World::new("t".into(), 64, 64);
@@ -860,7 +866,21 @@ mod tests {
         set(&mut w, 0, 32, 4);
         set(&mut w, 1, 32, 4);
         let lm = LightMap::compute(&w, 0, 28, 8, 36, &LightParams::default());
-        assert_eq!(lm.get(0, 32), [0.0; 3], "border tile must seed zero");
+        // Seed/mask witness: the same world WITHOUT the border torch must
+        // produce the identical blurred map — (0, 32) seeded zero (None mask)
+        // and contributed nothing.
+        let mut no_border = World::new("t".into(), 64, 64);
+        no_border.world_surface = 0.0;
+        set(&mut no_border, 1, 32, 4);
+        let reference = LightMap::compute(&no_border, 0, 28, 8, 36, &LightParams::default());
+        assert_eq!(lm.colors, reference.colors, "border torch must seed zero");
+        // The border cell is still lit by the (1, 32) torch through the blur
+        // sweep, exactly as in C# (~0.91 x the torch seed, non-zero).
+        let border = lm.get(0, 32);
+        assert!(
+            border[0] > 0.5 && border[1] > 0.5 && border[2] > 0.5,
+            "border tile is lit by the interior torch via the reverse sweep: {border:?}"
+        );
         // Row 0 is border too: even the sky above the interior torch is nil.
         assert_eq!(lm.get(3, 0), [0.0; 3], "border row must seed zero");
     }
@@ -915,13 +935,18 @@ mod tests {
     /// `for (j = 0; j < 4; j++) Lighting.LightTiles(area)`
     /// (`Main.cs:58332-58337`) walks the modern engine's four-state cycle
     /// exactly once — MinimapUpdate (map off → no-op) → ExportMetrics →
-    /// Scan → Blur+Present (`LightingEngine.cs:76-113,237-244`). The
-    /// visible light is ONE scan+blur; re-running the same rect is a D2
-    /// cache hit (no recompute, no colour change), so a hypothetical 4-call
-    /// shape would be three no-ops. "Equivalent" is structural only: the
-    /// port does one scan+blur of the same four-sweep shape with a wider
-    /// scan ring (AREA_PADDING + CACHE_MARGIN = 60 vs vanilla 28 —
-    /// a17-lm-01-1, ANALYSIS.md:769-773). ANALYSIS "The four LightTiles calls".
+    /// Scan → Blur+Present (`LightingEngine.cs:76-113,237-244`): the four
+    /// calls are four DIFFERENT engine states, so one 4-call cycle yields one
+    /// scan+blur. "Equivalent" is structural only: the port does one
+    /// scan+blur of the same four-sweep shape with a wider scan ring
+    /// (AREA_PADDING + CACHE_MARGIN = 60 vs vanilla 28 — a17-lm-01-1).
+    ///
+    /// c28372: the D2/D3 memo pinned here is a PORT-ONLY optimisation absent
+    /// from C# — every C# `Scan` re-runs `TileLightScanner.Update` + `ExportTo`
+    /// and every `Blur` re-runs both passes + `_random.NextSeed()`
+    /// (`LightingEngine.cs:118-136`, `LightMap.cs:86-91`; no memo exists).
+    /// Deliberate deviation recorded in `docs/ANALYSIS.md` "Lighting" item 1
+    /// (D2/D3 region) and the D2/D3 cache note after the deviation list.
     #[test]
     fn repeated_compute_into_the_same_rect_is_a_cache_hit() {
         let mut w = World::new("t".into(), 64, 400);
@@ -945,6 +970,42 @@ mod tests {
         }
         assert_eq!(lm.generation(), generation, "no recompute on a cache hit");
         assert_eq!(lm.colors, colors, "the light is unchanged — one scan+blur");
+    }
+
+    /// c28372: witness that the D2/D3 cache key is sensitive to the volatile
+    /// per-frame inputs — an identical key is the ONLY cache hit (first call
+    /// above); changing `mouse_text_color` or `rng_seed` must force a
+    /// recompute (C# has no memo and always rescans/blurs,
+    /// `LightingEngine.cs:118-136`). Documented deviation: `docs/ANALYSIS.md`
+    /// "Lighting" item 1 (D2/D3 region) and the D2/D3 cache note.
+    #[test]
+    fn changing_a_volatile_param_forces_a_recompute() {
+        let mut w = World::new("t".into(), 64, 400);
+        w.world_surface = 10.0;
+        set(&mut w, 32, 20, 4);
+        let base = LightParams::default();
+        let mut lm = LightMap::new();
+        lm.compute_into(&w, 20, 4, 40, 30, &base);
+        let gen0 = lm.generation();
+        lm.compute_into(&w, 20, 4, 40, 30, &base);
+        assert_eq!(lm.generation(), gen0, "identical key is the D2 cache hit");
+        let mut p = base;
+        p.mouse_text_color = p.mouse_text_color.wrapping_add(60);
+        lm.compute_into(&w, 20, 4, 40, 30, &p);
+        let gen1 = lm.generation();
+        assert_eq!(
+            gen1,
+            gen0.wrapping_add(1),
+            "mouse_text_color must force a recompute"
+        );
+        let mut p = base;
+        p.rng_seed = p.rng_seed.wrapping_add(1);
+        lm.compute_into(&w, 20, 4, 40, 30, &p);
+        assert_eq!(
+            lm.generation(),
+            gen1.wrapping_add(1),
+            "rng_seed must force a recompute"
+        );
     }
 
     /// The M1.5-LIGHT-3 wall: `LightIsBlocked` (`TileLightScanner.cs:154-165`)
@@ -1187,6 +1248,11 @@ mod tests {
         );
     }
 
+    /// D2/D3 (c28372): panning within `CACHE_MARGIN` reuses the previous map.
+    /// This memo is a PORT-ONLY optimisation absent from C# (`LightingEngine.cs:
+    /// 118-136` rescans and blurs on every frame, no cache; deliberate deviation
+    /// recorded in `docs/ANALYSIS.md` "Lighting" item 1, D2/D3 region). The
+    /// cached visible values must still equal a fresh computation.
     #[test]
     fn panning_within_the_margin_reuses_the_cache() {
         let mut w = World::new("t".into(), 256, 256);

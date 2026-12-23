@@ -187,15 +187,11 @@ fn push_trail(
 
 /// The C# unchecked `(int)` cast for the cull rectangle (`:39896`): NaN and
 /// any out-of-range value become `i32::MIN`, exactly like
-/// `particles::csharp_int_cast` (private to `tr-core`). The shared
-/// `rain::dust_in_cull_rect` uses a saturating `as i32`, so this pass carries
-/// the faithful cast locally (a18-dd1-4).
+/// `particles::csharp_int_cast` (private to `tr-core`). Delegates to the
+/// shared `rain::cull_i32` that the shared `rain::dust_in_cull_rect` /
+/// `rain::splash_cull_rect` use (a18-dd1-4, c21312).
 fn cull_i32(x: f32) -> i32 {
-    if (-2147483648.0..2147483648.0).contains(&x) {
-        x as i32
-    } else {
-        i32::MIN
-    }
+    crate::rain::cull_i32(x)
 }
 
 /// `new Rectangle((int)pos.X, (int)pos.Y, 4, 4).Intersects(rect)`

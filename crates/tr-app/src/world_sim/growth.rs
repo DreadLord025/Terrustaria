@@ -532,7 +532,8 @@ fn spawn_falling_objects(
     rng: &mut UnifiedRandom,
 ) -> bool {
     use tr_core::seeds::SeedFlags;
-    // `:71678-71681` — the surface gate (the whole SpawnFallingObjects).
+    // `:72449-72452` — the surface gate (the whole SpawnFallingObjects,
+    // `Main.cs:2998`'s `worldSurface > 50.0`).
     if world.world_surface <= 50.0 {
         return false;
     }
@@ -756,17 +757,17 @@ fn spawn_falling_objects(
 ///   player: a live player is index 0, no player reads the inactive
 ///   slot's default box (position (0,0), luck 0, `afkCounter` 0 — the
 ///   `ai_star_spawner` inactive-slot fold). A DEAD player keeps its
-///   position/luck (the first-active fallback) — the `:71842` gate has
+///   position/luck (the first-active fallback) — the `:72641` gate has
 ///   no dead term.
-/// - `afkCounter < AFKTimeNeededForNoLuckyStars` (`:71842`, 10800 —
+/// - `afkCounter < AFKTimeNeededForNoLuckyStars` (`:72641`, 10800 —
 ///   `Player.cs:57103`): LANDED (final phase) — `Player.afk_counter`
 ///   (the `:25497-25506` standing-still counter + the `Select` reset),
 ///   the inactive slot folds 0. The other readers (`NPC.cs:411`'s
-///   `noGroundWorms >= 300`, `WorldGen.cs:71905`'s storm-lightning
+///   `noGroundWorms >= 300`, `WorldGen.cs:72709`'s storm-lightning
 ///   gate) stay their lanes' folds; `afkCounterForKiting` + the
 ///   spectating clamp (`:17086`) are unported (no kite/spectate state).
-/// - `Main.isThereAWorldSurface` (`Main.cs:2788`: `worldSurface > 50`)
-///   gates the WHOLE `SpawnFallingObjects` (`:71678-71681`) — the
+/// - `Main.isThereAWorldSurface` (`Main.cs:2998`: `worldSurface > 50`)
+///   gates the WHOLE `SpawnFallingObjects` (`:72449-72452`) — the
 ///   skyblock/no-surface worlds skip the starfall too.
 fn spawn_natural_starfall(
     world: &World,
@@ -776,11 +777,11 @@ fn spawn_natural_starfall(
     day_rate: i32,
     rng: &mut UnifiedRandom,
 ) {
-    // `:71678-71681` — the surface gate (the whole SpawnFallingObjects).
+    // `:72449-72452` — the surface gate (the whole SpawnFallingObjects).
     if world.world_surface <= 50.0 {
         return;
     }
-    // `:71828-71831` — daylight kills the loop (the remix world keeps it).
+    // `:72621-72624` — daylight kills the loop (the remix world keeps it).
     let remix = world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
     if world.day_time && !remix {
         return;
@@ -789,8 +790,8 @@ fn spawn_natural_starfall(
     // player): position + luck + afkCounter. No player reads the
     // inactive slot (position (0,0), luck 0, afk 0). A DEAD player keeps
     // its position/luck — `FindClosest`'s first-active fallback
-    // (`Player.cs:4944-4952`) returns it and the `:71842` gate carries
-    // NO dead term (the meteor-shower arm's `!dead` at `:71755` is a
+    // (`Player.cs:4944-4952`) returns it and the `:72641` gate carries
+    // NO dead term (the meteor-shower arm's `!dead` at `:72542` is a
     // different branch).
     let (player_x, player_y, player_luck, player_afk) = player
         .map(|p| (p.x, p.y, p.luck(), p.afk_counter))
@@ -799,20 +800,20 @@ fn spawn_natural_starfall(
     // the caller threads through (the Journey time slider included, and 60
     // under the dial fast-forward, `Main.cs:6486`).
     for _ in 0..day_rate {
-        // `:71834-71835` — the boost-scaled gate roll. `starfallBoost`
+        // `:72627-72629` — the boost-scaled gate roll. `starfallBoost`
         // is the dusk-rolled `World.starfall_boost` (the NightSetup
         // chain — the fold above, LANDED).
         let num16 = world.width as f64 / 4200.0 * world.starfall_boost as f64;
         if !((rng.next_max(8000) as f64) < 10.0 * num16) {
             continue;
         }
-        // `:71838` — the sky point: X in `(Next(maxTilesX - 50) + 100) *
+        // `:72632-72635` — the sky point: X in `(Next(maxTilesX - 50) + 100) *
         // 16`, Y in `Next(maxTilesY * 0.05) * 16`.
         let mut pos = Vec2::new(
             (rng.next_max(world.width - 50) + 100) as f32 * 16.0,
             rng.next_max((world.height as f64 * 0.05) as i32) as f32 * 16.0,
         );
-        // `:71839-71847` — the luck roll for the player-targeted branch:
+        // `:72637-72646` — the luck roll for the player-targeted branch:
         // `RollLuck(15)` (the remix world `RollBadLuck(15)`), the surface
         // gate and the afk gate. `num18` stays −1 unless all three pass.
         let mut num18 = -1i32;
@@ -825,13 +826,13 @@ fn spawn_natural_starfall(
             && (player_y as f64) < world.world_surface * 16.0
             && player_afk < crate::player::AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS
         {
-            // `:71844-71846` — the lateral offset roll: `Next(1, 640)`
+            // `:72643-72645` — the lateral offset roll: `Next(1, 640)`
             // then `Next(-num20, num20 + 1)`.
             let num20 = rng.next_range(1, 640);
             pos.x = player_x + rng.next_range(-num20, num20 + 1) as f32;
             num18 = 0; // `Player.FindClosest` — the port's one player
         }
-        // `:71848-71854` — the solid-box refusal, then the velocity
+        // `:72647-72656` — the solid-box refusal, then the velocity
         // rolls (`Next(-100, 101)`, `Next(200) + 100`) normalized to the
         // FallingStar's speed 12, and the 720 spawn (damage 0, kb 0,
         // ai0 0, ai1 = num18).
@@ -841,7 +842,7 @@ fn spawn_natural_starfall(
         let num21 = rng.next_range(-100, 101) as f32;
         let num22 = (rng.next_max(200) + 100) as f32;
         let num23 = 12.0 / (num21 * num21 + num22 * num22).sqrt();
-        // `NewProjectile` centres the box (`Projectile.cs:10876-10877`);
+        // `NewProjectile` centres the box (`Projectile.cs:10943-10944`);
         // the pool seam takes the top-left — the 720 row is 16×16.
         let _ = projectiles.spawn_with_data_ai_owned(
             crate::projectile::FALLING_STAR_SPAWNER,
@@ -972,60 +973,73 @@ mod tests {
     }
 
     /// DW-1.4 (draw-count pin): one growth step consumes EXACTLY the group's
-    /// draws — `update_world`'s own picks (`hard_update_world` runs per cell
-    /// inside them, like the C#) plus the starfall's last-of-`UpdateWorld`
-    /// loop — from the `UpdateWorldGen` stream and nothing else. The twin
-    /// drives a fresh seed-seeded stream by hand, in the C# call order
-    /// (`:72320-72394` then `:72395`); equal `UnifiedRandom` state proves the
-    /// draw counts match (no more, no fewer) and equal tile grids prove the
-    /// same values landed.
+    /// draws — the pre-loop house check (`CheckForHousesNearAPlayer`,
+    /// `WorldGen.cs:72319` → `:72414-72445`), the `update_world_ts_split`
+    /// picks (`hard_update_world` runs per cell inside them, like the C#,
+    /// `:72320-72394`) plus the starfall's last-of-`UpdateWorld` loop
+    /// (`SpawnFallingObjects`, `:72447-72659`, called at `:72395`) — from the
+    /// `UpdateWorldGen` stream and nothing else. The twin drives a fresh
+    /// seed-seeded stream by hand, in the C# call order; equal `UnifiedRandom`
+    /// state proves the draw counts match (no more, no fewer) and equal tile
+    /// grids prove the same values landed.
     ///
-    /// The phase's other arms are zero-draw on this fixture: the storm tick
-    /// (`no storm` → 0 draws, and it draws on `app.rngs` rather than the hand
-    /// stream), the house check (`player_center?` → None, replayed inline
-    /// below) and the walker drain (Blocked in the all-air world, and its
-    /// naming rides `UpdateTime`). The starfall is
-    /// included because it shares the stream: `day_time` is on, so it returns
-    /// after the surface gate without drawing — a future draw there fails the
-    /// pin.
+    /// A live player is installed on purpose so the house check is
+    /// OBSERVABLE: on the all-wall-0 grid it draws its 300
+    /// `NextFromRectangle` pairs (`:72432-72434`), which pins it BEFORE the
+    /// pick loops (a swap of the two consumes a different prefix). The other
+    /// arms stay zero-draw on this fixture: the storm tick (`no storm` → 0
+    /// draws, and it draws on `app.rngs` rather than the hand stream) and the
+    /// walker drain (Blocked in the all-air world, and its naming rides
+    /// `UpdateTime`). The starfall is included because it shares the stream:
+    /// `day_time` is on, so it returns after the surface gate without
+    /// drawing — a future draw there fails the pin.
     #[test]
     fn test_dw_1_4_growth_consumes_exactly_its_stream_prefix() {
         let mut app = fresh_app();
+        app.player = Some(crate::player::Player::spawn(&app.world));
         update_growth(&mut app, 1.0 / 60.0);
 
         let mut twin = fresh_app();
+        twin.player = Some(crate::player::Player::spawn(&twin.world));
         let raining = twin.rain.is_raining();
+        let is_it_raining = twin.rain.is_it_raining();
         let day_time = twin.world.day_time;
         let allowed = twin.creative_powers.allowed_to_spread_infections();
+        let plantera_alive = twin
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::Plantera);
         let mut stream = UnifiedRandom::new(twin.world.seed as i32);
-        tr_core::growth::update_world(
-            &mut twin.world,
-            1,
-            raining,
-            false,
-            allowed,
-            day_time,
-            twin.rain.max_raining(),
-            twin.wind.speed_current,
-            &mut stream,
-        );
-        // The house check the phase runs before the loops' tail
-        // (`WorldGen.cs:71643-71674`): zero draws on this fixture because the
-        // `player_center?` gate (`town_rehome.rs:161`) is `None` — replayed so
-        // the "exactly the group's draws" claim covers the arm (AUDIT
-        // a03-A2-10). The storm tick and the walker drain are the other
-        // zero-draw arms (no storm; the all-air request is Blocked).
+        // The house check FIRST (`WorldGen.cs:72319`, before the
+        // `:72320-72394` loops; production runs it at the head of the phase):
+        // 300 house-wall picks (`:72432-72434`), 600 draws here.
+        let player_center = twin.player.as_ref().map(|p| p.center());
         let relocated = crate::town_rehome::check_for_houses_near_a_player(
             &twin.world,
             &mut twin.npcs,
             &mut twin.town_rooms,
             &mut twin.town_arrival,
             &mut twin.town_spawn,
-            None,
+            player_center,
             twin.world.unlocked_truffle_spawn,
             &mut stream,
         );
-        assert!(relocated.is_none(), "no player → the house check returns early");
+        assert!(relocated.is_none(), "all-wall-0 → no house pick relocates");
+        tr_core::growth::update_world_ts_split(
+            &mut twin.world,
+            1,
+            raining,
+            is_it_raining,
+            false,
+            allowed,
+            day_time,
+            twin.rain.max_raining(),
+            twin.wind.speed_current,
+            plantera_alive,
+            &mut stream,
+            None,
+            None,
+        );
         // The last call of `UpdateWorld` (`WorldGen.cs:72395`), on the same
         // stream — the folded day rate the phase passes is 1 here.
         super::spawn_natural_starfall(
@@ -1046,9 +1060,12 @@ mod tests {
     }
 
     /// W4-c24c — `GetWorldUpdateRate` (`WorldGen.cs:72824-72832`): FreezeTime
-    /// zeroes the rate, and `UpdateWorld`'s `:71536-71540` early return skips
-    /// EVERY loop — the growth phase draws nothing from the stream. The
-    /// unfrozen twin at the same seed draws the normal prefix.
+    /// zeroes the rate, and `UpdateWorld`'s `:72304-72308` early return skips
+    /// the town head and EVERY growth loop — the growth loops draw nothing
+    /// from the stream. `SpawnStormLightning()` runs BEFORE that gate
+    /// (`:72303`) and can still spend `Main.rand`; this fixture has no storm,
+    /// so the storm arm folds 0 draws. The unfrozen twin at the same seed
+    /// draws the normal prefix.
     #[test]
     fn w4_c24c_freeze_time_stops_the_growth_loops() {
         let mut frozen = fresh_app();
@@ -1061,12 +1078,32 @@ mod tests {
         assert_eq!(
             *frozen.rngs.stream(RngKey::UpdateWorldGen),
             pristine,
-            "rate 0 returns before every loop (:71537-71540)"
+            "rate 0 returns before the town/growth loops (:72305-72308); no storm → SpawnStormLightning (:72303) draws nothing"
         );
-        // The ModifyTimeRate slider scales the loops (`Main.cs:6502`'s
-        // `dayRate = targetTimeRate`): the x24 phase must out-draw the x1
-        // twin on the same seed (the pick counts scale), so a regression that
-        // dropped the `_ => target` fold and always ran 1 fails here.
+        // A storm + a player in the rain zone still draws BEFORE the gate
+        // (`:72709-72720`, `Main.rand.Next(num4)`): SpawnStormLightning runs
+        // ahead of the rate-0 return, while the growth loops stay frozen.
+        let mut storm = fresh_app();
+        storm.creative_powers.set(
+            crate::creative::PowerId::FreezeTime,
+            crate::creative::PowerState::Toggle(true),
+        );
+        storm.player = Some(crate::player::Player::spawn(&storm.world));
+        storm.scene_metrics.zone_rain = true;
+        storm.wind.storming = true;
+        let storm_pristine = UnifiedRandom::new(storm.world.seed as i32);
+        update_growth(&mut storm, 1.0 / 60.0);
+        assert_ne!(
+            *storm.rngs.stream(RngKey::UpdateWorldGen),
+            storm_pristine,
+            "SpawnStormLightning (:72303) draws before the rate-0 gate"
+        );
+        assert_worlds_equal(&storm.world, &fresh_app().world);
+        // The ModifyTimeRate slider scales the loops (`Main.cs:6491` sets
+        // `targetTimeRate`, `:6502` is `dayRate = num`): the x24 phase must
+        // out-draw the x1 twin on the same seed (the pick counts scale), so a
+        // regression that dropped the `_ => target` fold and always ran 1
+        // fails here.
         let mut fast = fresh_app();
         fast.creative_powers.set(
             crate::creative::PowerId::TimeRate,
@@ -1097,15 +1134,15 @@ mod tests {
 
     /// W4-d119 escalation 1 — the walker seam rides the phase's
     /// `UpdateWorldGen` stream: the phase re-arms `npcSpawnPeriod = 20 *
-    /// worldUpdateRate` at `:71549` itself, so the fixture only sets
+    /// worldUpdateRate` at `:72317` itself, so the fixture only sets
     /// `npcSpawnDelay = 16` — 4 short of the re-armed 20, and FreezeTime is
-    /// OFF (a frozen phase would return at the rate-0 gate at `:71537-71540`
+    /// OFF (a frozen phase would return at the rate-0 gate at `:72305-72308`
     /// before any pick and nothing would fire). The 4th overground pick then
     /// hits the `TrySpawningTownNPC` gate (`:75703-75705`; the wall-0 cells
     /// fire with no draw), resets the counter and queues one request; the
     /// drain runs the full `SpawnTownNPC` per request. The twin drives the
-    /// same prefix by hand through `update_world_ts` + the gate, proving the
-    /// draw counts match.
+    /// same prefix by hand through `update_world_ts_split` + the gate, proving
+    /// the draw counts match.
     ///
     /// Scope note (audit a03-A2-02): this all-air, wall-less fixture cannot
     /// reach the drain's `spawn_town_npc` naming seam — it returns Blocked at
@@ -1114,7 +1151,7 @@ mod tests {
     /// the counter, not an arrival.
     #[test]
     fn the_walker_seam_queues_and_drains_on_the_phase_stream() {
-        // The C# re-arms `npcSpawnPeriod = 20 * worldUpdateRate` at `:71549`,
+        // The C# re-arms `npcSpawnPeriod = 20 * worldUpdateRate` at `:72317`,
         // so a fixture-set period is overwritten by the 4 overground + 2
         // underground picks this 400x300 world produces. Start the delay 4
         // short of 20 so the 4th overground pick fires (`:75703-75705`),
@@ -1139,8 +1176,13 @@ mod tests {
         let mut twin = fresh_app();
         arm(&mut twin);
         let raining = twin.rain.is_raining();
+        let is_it_raining = twin.rain.is_it_raining();
         let day_time = twin.world.day_time;
         let allowed = twin.creative_powers.allowed_to_spread_infections();
+        let plantera_alive = twin
+            .npcs
+            .iter()
+            .any(|n| n.hp > 0 && n.kind == crate::npc::NpcKind::Plantera);
         let mut stream = UnifiedRandom::new(twin.world.seed as i32);
         let mut delay = 16;
         let mut requests: Vec<(i32, i32)> = Vec::new();
@@ -1152,15 +1194,17 @@ mod tests {
                 npc_spawn_period: 20,
                 requests: &mut requests,
             };
-            tr_core::growth::update_world_ts(
+            tr_core::growth::update_world_ts_split(
                 &mut twin.world,
                 1,
                 raining,
+                is_it_raining,
                 false,
                 allowed,
                 day_time,
                 twin.rain.max_raining(),
                 twin.wind.speed_current,
+                plantera_alive,
                 &mut stream,
                 Some(&mut walker),
                 None,
@@ -1176,9 +1220,9 @@ mod tests {
 
     /// W4-g69 retire sweep — the hardmode V's evil flavour reads the LIVE
     /// `World.crimson` (the C# `GERunner` reads the `WorldGen.crimson` static
-    /// at `WorldGen.cs:76304`), NOT the seed's high bit: a UI-picked crimson
+    /// at `WorldGen.cs:77308`), NOT the seed's high bit: a UI-picked crimson
     /// world on a corruption-rolled seed carves the crimson V, and the drunk
-    /// dawn flip (`Main.cs:65403-65406`) flips the NEXT hardmode init's
+    /// dawn flip (`Main.cs:67244-67247`) flips the NEXT hardmode init's
     /// flavour with it. The old `(seed >> 56) & 1` stand-in ignored both.
     #[test]
     fn w4_g69_the_hardmode_v_reads_the_live_world_evil() {
@@ -1231,7 +1275,7 @@ mod tests {
 }
 
 /// W4-d15 seam witnesses — the natural starfall's 720 spawn loop
-/// (`WorldGen.SpawnFallingObjects`, `WorldGen.cs:71828-71856`), the
+/// (`WorldGen.SpawnFallingObjects`, `WorldGen.cs:72447-72659`), the
 /// aiStyle-148 spawner's ONLY spawn site (no item shoots 720). WRITTEN
 /// NOT RUN (code-only round).
 #[cfg(test)]
@@ -1253,7 +1297,7 @@ mod w4_d15_starfall_tests {
         app
     }
 
-    /// The daylight gate (`:71828-71831`): a classic day draws NOTHING
+    /// The daylight gate (`:72621-72624`): a classic day draws NOTHING
     /// and spawns nothing — the loop returns before the first roll.
     #[test]
     fn the_daylight_gate_draws_nothing() {
@@ -1267,7 +1311,7 @@ mod w4_d15_starfall_tests {
         assert!(app.projectiles.slots().iter().all(|p| !p.active), "no spawn");
     }
 
-    /// The surface gate (`:71678-71681`, `Main.cs:2788`): a no-surface
+    /// The surface gate (`:72449-72452`, `Main.cs:2998`): a no-surface
     /// world (`worldSurface <= 50`) skips the whole SpawnFallingObjects.
     #[test]
     fn the_no_surface_world_skips_the_starfall() {
@@ -1280,58 +1324,90 @@ mod w4_d15_starfall_tests {
         assert_eq!(*app.rngs.stream(RngKey::UpdateWorldGen), pristine, "no draws");
     }
 
-    /// The night loop's draw census: the gate roll `Next(8000)` runs
-    /// once per dayRate iteration; a miss spends exactly that one draw.
-    /// The twin replays the same stream by hand — equal state proves the
-    /// loop's draw order (the gate first, then the point/luck/velocity
-    /// chain only on a hit).
+    /// The night loop's draw census (`WorldGen.cs:72625-72657`): the gate roll
+    /// `Next(8000)` runs once per dayRate iteration. Seed 0 misses (its roll
+    /// 5809 is not < 10 * 400/4200 ≈ 0.952), so it spends exactly that one
+    /// draw and spawns nothing. A gate-hit seed (the only integer roll under
+    /// that threshold is 0) runs the whole hit branch — sky point, luck roll,
+    /// optional player offset, solid-box refusal, velocity — checked against
+    /// INDEPENDENTLY recomputed expected values from the C# draw order, with
+    /// the player snapshot taken from the tested `app`.
     #[test]
     fn the_night_loop_consumes_the_gate_rolls_in_order() {
+        // Miss seed (0): one gate draw, nothing spawned.
+        let mut miss = starfall_app();
+        let player = miss.player.clone();
+        let rng = miss.rngs.stream(RngKey::UpdateWorldGen);
+        spawn_natural_starfall(&miss.world, &mut miss.projectiles, player.as_ref(), 0, 1, rng);
+        let mut miss_twin = UnifiedRandom::new(miss.world.seed as i32);
+        assert_ne!(miss_twin.next_max(8000), 0, "seed 0 misses the ≈0.95 threshold");
+        assert_eq!(
+            *miss.rngs.stream(RngKey::UpdateWorldGen),
+            miss_twin,
+            "a gate miss spends exactly one draw"
+        );
+        assert!(
+            miss.projectiles.slots().iter().all(|p| !p.active),
+            "a gate miss spawns nothing"
+        );
+
+        // Gate-hit seed: first Next(8000) == 0 → the hit branch runs.
+        let seed = (0..100_000i32)
+            .find(|&s| UnifiedRandom::new(s).next_max(8000) == 0)
+            .expect("a gate-hit seed exists");
         let mut app = starfall_app();
+        app.world.seed = seed as u64;
+        app.rngs.reset(seed);
         let player = app.player.clone();
         let rng = app.rngs.stream(RngKey::UpdateWorldGen);
         spawn_natural_starfall(&app.world, &mut app.projectiles, player.as_ref(), 0, 1, rng);
-        // The twin: replay the C# loop's draws on a fresh stream. The
-        // 400-wide world's threshold is 10 * 400/4200 ≈ 0.95, so a gate
-        // roll < 1 hits — the replay mirrors every branch the arm took.
-        let mut twin = UnifiedRandom::new(app.world.seed as i32);
-        let mut twin_app = starfall_app();
-        let world = &twin_app.world;
-        let (px, py, luck, afk) = twin_app
-            .player
-            .as_ref()
-            .map(|p| (p.x, p.y, p.luck(), p.afk_counter))
-            .unwrap_or((0.0, 0.0, 0.0, 0));
-        // The twin replays the same FOLDED day rate the caller passed (1 —
-        // `Main.dayRate`, not the pinned `World::day_rate` base).
-        let day_rate = 1;
-        for _ in 0..day_rate {
-            let num16 = world.width as f64 / 4200.0 * world.starfall_boost as f64;
-            if !((twin.next_max(8000) as f64) < 10.0 * num16) {
-                continue;
-            }
-            let mut pos = glam::Vec2::new(
-                (twin.next_max(world.width - 50) + 100) as f32 * 16.0,
-                twin.next_max((world.height as f64 * 0.05) as i32) as f32 * 16.0,
-            );
-            let roll = tr_core::loot::roll_luck(&mut twin, luck, 15);
-            if roll == 0
-                && (py as f64) < world.world_surface * 16.0
-                && afk < crate::player::AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS
-            {
-                let num20 = twin.next_range(1, 640);
-                pos.x = px + twin.next_range(-num20, num20 + 1) as f32;
-            }
-            if crate::projectile::solid_collision(world, pos, 16.0, 16.0) {
-                continue;
-            }
-            let _ = twin.next_range(-100, 101);
-            let _ = twin.next_max(200);
+
+        // Independent expected draws (`:72629-72654` order), player from `app`.
+        let p = app.player.as_ref().expect("the fixture has a player");
+        let (px, py, luck, afk) = (p.x, p.y, p.luck(), p.afk_counter);
+        let world = &app.world;
+        let mut exp = UnifiedRandom::new(seed);
+        assert_eq!(exp.next_max(8000), 0, "the scanned seed hits the gate");
+        let sky_x = (exp.next_max(world.width - 50) + 100) as f32 * 16.0;
+        let sky_y = exp.next_max((world.height as f64 * 0.05) as i32) as f32 * 16.0;
+        let roll = tr_core::loot::roll_luck(&mut exp, luck, 15);
+        let mut x = sky_x;
+        let mut ai1 = -1.0f32;
+        if roll == 0
+            && (py as f64) < world.world_surface * 16.0
+            && afk < crate::player::AFK_TIME_NEEDED_FOR_NO_LUCKY_STARS
+        {
+            let num20 = exp.next_range(1, 640);
+            x = px + exp.next_range(-num20, num20 + 1) as f32;
+            ai1 = 0.0;
         }
+        assert!(
+            !crate::projectile::solid_collision(world, glam::Vec2::new(x, sky_y), 16.0, 16.0),
+            "the all-air hit point passes the solid refusal"
+        );
+        let num21 = exp.next_range(-100, 101) as f32;
+        let num22 = (exp.next_max(200) + 100) as f32;
+        let scale = 12.0 / (num21 * num21 + num22 * num22).sqrt();
+        let (vx, vy) = (num21 * scale, num22 * scale);
+
+        let fired: Vec<_> = app.projectiles.slots().iter().filter(|p| p.active).collect();
+        assert_eq!(fired.len(), 1, "the gate hit spawns exactly one 720");
+        let star = fired[0];
+        assert_eq!(star.kind, 720, ":72655 — the FallingStarSpawner");
+        assert_eq!(
+            (star.pos.x + 8.0, star.pos.y + 8.0),
+            (x, sky_y),
+            ":72632-72635/:72644 — the spawn point"
+        );
+        assert!(
+            (star.vel.x - vx).abs() < 0.001 && (star.vel.y - vy).abs() < 0.001,
+            ":72649-72654 — the velocity (Next(200)+100 payload)"
+        );
+        assert_eq!(star.ai[1], ai1, ":72645 — ai1 = the targeted player index or -1");
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateWorldGen),
-            twin,
-            "the starfall loop consumed exactly this draw prefix"
+            exp,
+            "the hit branch consumed exactly the independently replayed prefix"
         );
     }
 

@@ -1307,7 +1307,7 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "NPC_35",
         "NPC_113",
         "NPC_134",
-        // W4-d127 — `Main.DrawWoF`'s sheets (`Main.cs:38402`/`:38494`):
+        // W4-d127 — `Main.DrawWoF`'s sheets (`Main.cs:39440`/`:39534`):
         // `TextureAssets.Wof` (the 190x420 body strip, three 140-px mouth
         // rows), `Chain12` (the 16x28 rope/tongue link) and `Chain4` (the
         // rope's source-rect width, also 16x28).
@@ -8141,9 +8141,11 @@ mod tests {
         require_retail_content!();
         let (atlas, lookups) = content_lookups();
         // `Atlas::build_ref` sizes the page through `effective_max_width`
-        // (`tr-render/src/atlas.rs:31-42`): the caller's 8192 floor is raised
-        // to the device's `max_texture_dimension_2d` / `TR_ATLAS_MAX_WIDTH`,
-        // capped at 16384 (`atlas.rs:21-26`). The strict-GPU bound is the PAGE
+        // (`tr-render/src/atlas.rs:35-51`): `TR_ATLAS_MAX_WIDTH` overrides
+        // everything (clamped 64..=16384, may lower the bound); otherwise the
+        // caller's 8192 floor is raised to the device's
+        // `max_texture_dimension_2d`, capped at 16384 (`atlas.rs:25-30`). The
+        // strict-GPU bound is the PAGE
         // layer (`page_width`/`page_height`), not the virtual page grid
         // (`width`/`height` = cols*page_width, rows*page_height; `atlas.rs:221-238`)
         // — the same check the gore test below makes.

@@ -131,9 +131,13 @@ pub(crate) fn ocean_sand(
 
     for i in 0..3 {
         // The centre draw, re-rolled while inside (0.4, 0.6)·maxTilesX
-        // (`:11588-11592`) — drawn but unused for i == 0 / 2.
+        // (`WorldGen.cs:11622-11626`) — drawn but unused for i == 0 / 2.
+        // The C# compares the int `num` against the double products, so the
+        // bounds must not be truncated to i32.
         let mut num = rng.range(0, max_x);
-        while num > (max_x as f64 * 0.4) as i32 && num < (max_x as f64 * 0.6) as i32 {
+        let lo = max_x as f64 * 0.4;
+        let hi = max_x as f64 * 0.6;
+        while (num as f64) > lo && (num as f64) < hi {
             num = rng.range(0, max_x);
         }
         let mut num2 = rng.range(35, 90);

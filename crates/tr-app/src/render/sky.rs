@@ -4723,7 +4723,8 @@ mod cloud_star_tests {
     #[test]
     fn live_pool_feeds_the_passes_after_reset() {
         // W4-g69: the draw consumes the live 200-slot pool — after the
-        // `DrawBG` reset latch (`Main.cs:63980-63984`) exactly `numClouds`
+        // `DrawBG` reset latch (`Main.cs:65704-65708`, `Cloud.resetClouds`
+        // `Cloud.cs:39-58`) exactly `numClouds`
         // slots are active with Alpha 1 (0x0 sheets: no overlap rejection,
         // the `cloud.rs` reset-witness convention), and the clamps hold.
         let mut field = crate::cloud::CloudField::new(7);
@@ -4828,8 +4829,9 @@ mod cloud_star_tests {
         // Early night t=1: the ramp is (35, 35, 35) — all above 25.
         let early = color_of_the_skies(0.0, false, 0, true);
         assert_eq!([b(early[0]), b(early[1]), b(early[2])], [35, 35, 35]);
-        // Daylight ignores the blood arm entirely (the C# gates on
-        // `!Main.dayTime`, `:65211`).
+        // Daylight stays white: only the red ramp is gated on `!Main.dayTime`
+        // (`:65211`); the 25 floor runs on `info.BloodMoonActive` at any time
+        // (`:65548-65562`), but day colours are already >= 35.
         let noon = color_of_the_skies(27000.0, true, 0, true);
         assert_eq!(noon, [1.0, 1.0, 1.0]);
         // Without the blood moon the forest ramps are untouched.
@@ -4920,27 +4922,23 @@ mod j5_sky_fix_tests {
             let end = rest.find("\n}\n").expect("function end");
             &rest[..end]
         }
-        // Structural: the S01 root cause was `draw_tiled` (`bg.rs`) passing
-        // the logical `top` and `[tex.w*scale, tex.h*scale]` to `push_screen`
-        // without the background matrix's `* bg_zoom` (`Main.cs:63703`,
-        // `:63738-63739`). Every surface layer (`draw_front_trees`,
-        // `draw_bg_layer*`) funnels through `draw_tiled`.
+        // The S01 root cause was `draw_tiled` (`bg.rs`) passing the logical
+        // `top` and `[tex.w*scale, tex.h*scale]` to `push_screen` without the
+        // background matrix's `* bg_zoom` (`Main.cs:63703`, `:63738-63739`).
+        // Every surface layer (`draw_front_trees`, `draw_bg_layer*`) funnels
+        // through `draw_tiled`, whose quad layout is the pure
+        // `tiled_device_quads` helper asserted behaviourally below.
         let bg_src = include_str!("bg.rs").replace("\r\n", "\n");
         let tiled = body(&bg_src, "fn draw_tiled(");
+        assert_eq!(
+            tiled.matches("tiled_device_quads(").count(),
+            1,
+            "draw_tiled lays out its bgLoops copies through tiled_device_quads"
+        );
         assert_eq!(
             tiled.matches("push_screen(").count(),
             1,
             "draw_tiled has one fixed-count bgLoops push_screen loop"
-        );
-        assert!(
-            tiled.matches("top * zoom").count() >= 1
-                && tiled.matches("sw * zoom").count() >= 1
-                && tiled.matches("sh * zoom").count() >= 1,
-            "a17-022: draw_tiled must lift top/width/height by bg_zoom"
-        );
-        assert!(
-            !tiled.contains("[x, top]") && !tiled.contains("[sw, sh]"),
-            "a17-022: the pre-fix 1:1 logical push_screen must not return"
         );
         assert!(
             body(&bg_src, "pub(crate) fn draw_front_trees(").contains("draw_tiled(")
@@ -4978,6 +4976,39 @@ mod j5_sky_fix_tests {
             screen.y
         );
         assert!((sheet_bottom - 1400.0 * bg_zoom).abs() < 1e-2);
+        // Behavioural: `tiled_device_quads` at 2560x1440 / bg_zoom 171/128
+        // maps a 48x300 logical sheet to device-space quads (position and
+        // size both `* bg_zoom`): start x = -48/2 = -24 logical, logical width
+        // 1916 -> 1916/48 + 2 = 41 copies covering the 2560 px framebuffer.
+        let camera = Vec2::new(1000.0, 0.0);
+        let quads = crate::render::bg::tiled_device_quads(
+            camera, bg_zoom, screen, 48.0, 300.0, 1.0, 0.0, 50.0, 0.0, 0, false, None,
+        );
+        assert_eq!(quads.len(), 41);
+        let (pos0, size) = quads[0];
+        assert!(
+            (pos0[0] - (-24.0 * bg_zoom)).abs() < 1e-3,
+            "first device x {}",
+            pos0[0]
+        );
+        assert!(
+            (pos0[1] - 50.0 * bg_zoom).abs() < 1e-3,
+            "top device y {}",
+            pos0[1]
+        );
+        assert!((size[0] - 48.0 * bg_zoom).abs() < 1e-3, "device w {}", size[0]);
+        assert!((size[1] - 300.0 * bg_zoom).abs() < 1e-3, "device h {}", size[1]);
+        let (last_pos, last_size) = quads[quads.len() - 1];
+        assert!(
+            (last_pos[0] - 1896.0 * bg_zoom).abs() < 1e-3,
+            "last device x {}",
+            last_pos[0]
+        );
+        assert!(
+            last_pos[0] + last_size[0] >= screen.x,
+            "tiled copies cover the framebuffer right edge: {}",
+            last_pos[0] + last_size[0]
+        );
     }
 
     /// J5-4: `DrawSurfaceBG_GetFogPower` = `max(cloudAlpha, graveyard*0.92)`.
@@ -5043,19 +5074,48 @@ mod j5_sky_fix_tests {
         let w = World::new("t".into(), 80, 80);
         let drawers = background_gradient_drawers(&w);
         assert_eq!(drawers.len(), 13);
-        // Every row has a distinct check list; the forest/desert rows carry
-        // their own sheet triple, the rest use the fixed vanilla ids.
-        assert_eq!(drawer_check_ids(0), &[176][..]);
-        assert_eq!(drawer_check_ids(1), &[179][..]);
-        assert_eq!(drawer_check_ids(9), &[263, 268, 269][..]);
-        assert_eq!(drawer_check_ids(12), &[283][..]);
+        // `SunGradients.cs:204-219`: the complete 13-row table — each drawer's
+        // `(colour, bgAlphaFrontLayer slot)` in order, and every row's
+        // check-id list (`BackgroundGradientDrawer.ShouldDrawForTextures`).
+        let want_color_slot: [([u8; 3], usize); 13] = [
+            ([116, 191, 255], 0),
+            ([157, 192, 255], 0),
+            ([116, 191, 255], 10),
+            ([157, 192, 255], 10),
+            ([116, 191, 255], 11),
+            ([157, 192, 255], 11),
+            ([116, 191, 255], 12),
+            ([157, 192, 255], 12),
+            ([184, 211, 245], 2),
+            ([169, 241, 255], 7),
+            ([220, 255, 109], 3),
+            ([141, 232, 131], 3),
+            ([157, 192, 255], 4),
+        ];
+        for (row, want) in want_color_slot.iter().enumerate() {
+            assert_eq!((drawers[row].0, drawers[row].1), *want, "row {row}");
+        }
+        let want_check_ids: [&[i32]; 13] = [
+            &[176],
+            &[179],
+            &[176],
+            &[179],
+            &[176],
+            &[179],
+            &[176],
+            &[179],
+            &[248],
+            &[263, 268, 269],
+            &[59],
+            &[284],
+            &[283],
+        ];
+        for (row, want) in want_check_ids.iter().enumerate() {
+            assert_eq!(drawer_check_ids(row), *want, "check ids row {row}");
+        }
         assert!(drawer_hits(&[176, 10, 11], &[176]));
         assert!(!drawer_hits(&[50, 51, 52], &[176]));
         assert!(drawer_hits(&[268, 1, 2], &[263, 268, 269]));
-        // Only layer 3 of `DrawSurfaceLayer` paints (`:143-146`).
-        assert_eq!(drawers[0].1, 0);
-        assert_eq!(drawers[7].1, 12);
-        assert_eq!(drawers[12].1, 4);
     }
 
     /// J5-10 P1: `Main.DrawSurfaceBG`'s cloud-bank `bgStartX` includes the
@@ -5191,12 +5251,40 @@ mod j5_sky_fix_tests {
     ///
     /// NOTE: this is a STRUCTURAL guard (source scan), not a behavioural one —
     /// `tr-app` has no headless `SpriteRenderer`, so a real frame cannot be
-    /// executed in a unit test. It is deliberately narrow: the false-positive
-    /// glyphs are only comments/renames inside these three files.
+    /// executed in a unit test. It strips comments and string literals before
+    /// counting real `draw_background(` call tokens in these three files.
     #[test]
     fn the_underground_backdrop_is_submitted_once_per_frame() {
+        // Strip `//` comments and string literals so a prose mention, a doc
+        // comment or a renamed local helper cannot be counted as a call.
+        fn code_only(src: &str) -> String {
+            let mut out = String::with_capacity(src.len());
+            let mut chars = src.chars().peekable();
+            while let Some(c) = chars.next() {
+                if c == '/' && chars.peek() == Some(&'/') {
+                    for n in chars.by_ref() {
+                        if n == '\n' {
+                            out.push('\n');
+                            break;
+                        }
+                    }
+                } else if c == '"' {
+                    out.push(' ');
+                    while let Some(n) = chars.next() {
+                        if n == '\\' {
+                            chars.next();
+                        } else if n == '"' {
+                            break;
+                        }
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            out
+        }
         // Normalise the checkout's CRLF so the function-end search is portable.
-        let src = include_str!("sky.rs").replace("\r\n", "\n");
+        let src = code_only(&include_str!("sky.rs").replace("\r\n", "\n"));
         let body_of = |name: &str| {
             let start = src.find(name).expect("function present");
             let rest = &src[start..];
@@ -5216,13 +5304,14 @@ mod j5_sky_fix_tests {
         );
         // The reverse check the review asked for: the two non-fused paths own
         // exactly one submit each (after the J5-1 tail removal).
-        let capture = include_str!("../app/capture_render.rs").replace("\r\n", "\n");
+        let capture = code_only(&include_str!("../app/capture_render.rs").replace("\r\n", "\n"));
         assert_eq!(
             capture.matches("draw_background(").count(),
             1,
             "J5-1: capture_render owns exactly one underground-backdrop submit"
         );
-        let layer_targets = include_str!("../app/layer_targets.rs").replace("\r\n", "\n");
+        let layer_targets =
+            code_only(&include_str!("../app/layer_targets.rs").replace("\r\n", "\n"));
         assert_eq!(
             layer_targets.matches("draw_background(").count(),
             1,
@@ -5292,13 +5381,18 @@ mod j5_sky_fix_tests {
     /// a17-083 witness — `DrawSunAndMoon` (`Main.cs:64571-64590`) uses the
     /// LOGICAL `sceneArea.totalWidth = screen / bg_zoom` (`Main.cs:63750-63754`)
     /// and maps the logical body position to device px by `bg_zoom`
-    /// (`BackgroundViewMatrix.Zoom`, `:63703`). At 2560x1440 (bg_zoom 4/3):
-    /// sunrise y = 430 logical -> 573.33 device (not 430), noon x = 960 logical
-    /// -> 1280 device (screen centre, not the 2560 physical span).
+    /// (`BackgroundViewMatrix.Zoom`, `:63703`). At 2560x1440 the live
+    /// `SpriteViewMatrix.Rebuild` (`SpriteViewMatrix.cs:149`) quantizes the 4/3
+    /// `ForcedMinimumZoom` to `bg_zoom = round(128 * 4/3) / 128 = 171/128 =
+    /// 1.3359375` (logical screen 1916x1077, `PlayerInput.cs:2542-2545`,
+    /// `:2579-2587`): sunrise y = 430 logical -> 574.45 device (not 430),
+    /// noon x = 958 logical -> 1279.83 device (screen centre, not the 2560
+    /// physical span).
     #[test]
     fn a17_celestial_body_uses_logical_total_width_and_scales_to_device() {
         let screen = Vec2::new(2560.0, 1440.0);
-        let zoom = 2560.0f32 / 1920.0;
+        // Live 2560x1440 bg_zoom: 4/3 quantized to 171/128 (`SpriteViewMatrix.cs:149`).
+        let zoom = 171.0f32 / 128.0;
         let sunrise =
             celestial_body_device(0.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom, 0.0);
         assert!(
@@ -5308,12 +5402,12 @@ mod j5_sky_fix_tests {
         );
         assert!(
             (sunrise.y - 430.0 * zoom).abs() < 1e-2,
-            "sunrise y {} (C# 430 logical -> 573.33 device)",
+            "sunrise y {} (C# 430 logical -> 574.45 device)",
             sunrise.y
         );
         let noon =
             celestial_body_device(27000.0, tr_core::sky::DAY_LENGTH, 0, 114.0, screen, zoom, 0.0);
-        assert!((noon.x - 1280.0).abs() < 1e-2, "noon x {}", noon.x);
+        assert!((noon.x - 1279.83).abs() < 1e-2, "noon x {}", noon.x);
         assert!((noon.y - 180.0 * zoom).abs() < 1e-2, "noon y {}", noon.y);
         // bg_zoom 1.5 truncates 2560/1.5 = 1706.667 to 1706 (`SetZoom_Scaled`,
         // `PlayerInput.cs:2585`): at 40505.4 (t = 0.7501) 1706 → 1450.69 →

@@ -113,8 +113,16 @@ mod tests {
     fn the_grid_slot_picks_context_and_hover_effects() {
         assert_eq!(slot_context(true), 29);
         assert_eq!(slot_context(false), 34);
-        assert_eq!(hover_effects(true), (true, true));
-        assert_eq!(hover_effects(false), (false, false));
+        assert_eq!(
+            hover_effects(true),
+            HoverEffects {
+                mouse_interface: true,
+                handle: true,
+                clear_newly: true,
+                should_highlight_as_selected: true,
+            }
+        );
+        assert_eq!(hover_effects(false), HoverEffects::default());
         assert!(shiny_override(true));
         assert!(!shiny_override(false));
     }

@@ -11,12 +11,12 @@
 //! ItemPersistentIdsByNetIds`, the generated `ItemName` table's key) —
 //! the port's `itemdata::NAMES` row, the same string the sacrifice caps
 //! table keys on once the `CreativeResearchItemPersistentIdOverride`
-//! alias remap (`ContentSamples.cs:904-916`) has run.
+//! alias remap (`ContentSamples.cs:904-915`) has run.
 
 use crate::creative_sacrifices::SACRIFICES;
 
 /// `ContentSamples.CreativeResearchItemPersistentIdOverride`
-/// (`ContentSamples.cs:904-916`, `FillResearchItemOverrides`; filled after
+/// (`ContentSamples.cs:904-915`, `FillResearchItemOverrides`; filled after
 /// the persistent-id maps, `:897`, so the table is live): the 16 alias
 /// sacrifice ids mapped to the item whose research they credit. Every
 /// research entry point remaps first — `GetSacrificeCount`

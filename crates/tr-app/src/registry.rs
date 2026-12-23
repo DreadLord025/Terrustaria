@@ -38,7 +38,7 @@ fn base_item(id: u16) -> Option<&'static ItemDef> {
 
 /// The 25 [`crate::variants::select`] registration ids, resolved once from
 /// [`crate::itemdata::VARIANT_OVERRIDES`] (the rows carrying a `Some`
-/// condition — `ItemVariants.cs:121-145`).
+/// condition — `GameContent/Items/ItemVariants.cs:122-146`).
 static VARIANT_IDS: OnceLock<&'static [u16]> = OnceLock::new();
 
 fn variant_ids() -> &'static [u16] {
@@ -57,7 +57,8 @@ fn variant_ids() -> &'static [u16] {
 }
 
 /// One leaked row table per possible [`crate::variants::SeedFlags`] combo
-/// (four independent flags = 16 slots), indexed by [`variant_mask`].
+/// (four independent flags = 16 slots), indexed by [`variant_mask`] —
+/// registration ids from `GameContent/Items/ItemVariants.cs:113-122+`.
 static VARIANT_TABLES: [OnceLock<&'static [ItemDef]>; 16] = [const { OnceLock::new() }; 16];
 
 /// The flags of the world currently installed, as a [`variant_mask`] bit set.
@@ -103,7 +104,7 @@ fn build_variant_rows(flags: crate::variants::SeedFlags) -> &'static [ItemDef] {
 /// follows the live world.
 ///
 /// The C# conditions are live reads of the world flags
-/// (`ItemVariants.cs:89-108,118-121`), and `Main.ClearWorldSeedFlags`
+/// (`GameContent/Items/ItemVariants.cs:89-108,118-121`), and `Main.ClearWorldSeedFlags`
 /// (`Main.cs:53655-53673`, called at `:53652` and `WorldGen.cs:6888`) drops
 /// them when the world is cleared. World exit/clear must therefore call this
 /// with `crate::variants::SeedFlags::none()` so the mask is not left sticky
@@ -1195,7 +1196,7 @@ mod tests {
         assert_eq!((critter.bait, critter.rare), (50, 3));
         let golf = get(4251).unwrap();
         assert_eq!((golf.projectile, golf.rare, golf.value), (Some(748), 2, 10000));
-        // SD4 range: Architect Gizmo Pack 3061 (Item.cs:27677-27683)
+        // SD4 range: Architect Gizmo Pack 3061 (Item.cs:23328-23333)
         let gizmo = get(3061).unwrap();
         assert_eq!((gizmo.rare, gizmo.value), (5, 200000));
         assert!(gizmo.accessory);
@@ -1212,13 +1213,17 @@ mod tests {
         // id outside the switch has no arm and falls back to 0. The non-negative
         // `else` arm (`:1358-1361`) is `SetDefaults(type)`: the id stays itself
         // (42 → 42), and past `ItemID.Count` it clamps to air 0 (`:40861-40864`).
-        // `Item.cs:48936-48942`: 5437 → 5358.
+        // `Item.cs:41126-41132`: 5437 → 5358.
         assert_eq!(net_default(-1), 3521);
         assert_eq!(net_default(-48), 3480);
         assert_eq!(net_default(0), 0);
         assert_eq!(net_default(-49), 0);
         assert_eq!(net_default(42), 42, "SetDefaults(42) keeps the id");
         assert_eq!(net_default(6196), 0, "type >= ItemID.Count clamps to air");
+        for id in DEPRECATED_IDS {
+            assert_eq!(net_default(*id as i16), 0, "deprecated {id} → air");
+        }
+        assert_eq!(net_default(2773), 0, "Vortex Chainsaw → air");
         assert_eq!(on_created(5437), Some(5358));
         assert_eq!(on_created(42), None);
     }
@@ -1228,7 +1233,7 @@ mod tests {
         // Ids beyond ItemID.Count (6196) clamp to air 0 in SetDefaults
         // (`Item.cs:40861-40864`), so their name is the id-0 row's "None".
         // Id 0 is a REAL row now (SetDefaults(0): name "None", stock, stack
-        // 0 — Item.cs:48685).
+        // 0 — Item.cs:40875-40878).
         assert_eq!(name(6196), "None");
         assert_eq!(max_stack(6196), 9999);
         assert_eq!(crate::item::hold_style(6196), 0);
@@ -1240,7 +1245,7 @@ mod tests {
         assert_eq!(damage(6196), -1);
         assert_eq!(damage(0), -1);
         // id 0 is the faithful row: SetDefaults(0) leaves stack 0
-        // (Item.cs:48685-48688)
+        // (Item.cs:40875-40878)
         assert_eq!(name(0), "None");
         assert_eq!(get(0).unwrap().stack, 0);
     }
@@ -1248,12 +1253,13 @@ mod tests {
     #[test]
     fn test_DW_3_2_tile_drop_wooden_set() {
         // The kill-cascade drop mapping — the style-0 slice of the vanilla
-        // drop tables: `GetDoorItem(0)` = 25 (`WorldGen.cs:69200-69204`),
-        // `GetItemDrop_Tables(0)` = 32 (:42194), `GetItemDrop_Chair(0)` = 34
-        // (:42635), `GetItemDrop_Workbenches(0)` = 36 (:42447),
-        // `GetItemDrop_Chests(0, false)` = 48 (:41677-41681). The open door
+        // drop tables: `GetDoorItem(0)` = 25 (`WorldGen.cs:69956-70163`),
+        // `GetItemDrop_Tables(0)` = 32 (`:42524-42714`), `GetItemDrop_Chair(0)`
+        // = 34 (`:43070-43207`), `GetItemDrop_Workbenches(0)` = 36
+        // (`:42882-43069`), `GetItemDrop_Chests(0, false)` = 48
+        // (`:41989-42275`). The open door
         // (11) has no placing item and needs the explicit row — it drops the
-        // closed-door item (`CheckDoorOpen` → `DropDoorItem` :86415).
+        // closed-door item (`CheckDoorOpen` `:87933` → `DropDoorItem` `:70165`).
         assert_eq!(tile_drop(10, 0), Some(25));
         assert_eq!(tile_drop(11, 0), Some(25));
         assert_eq!(tile_drop(14, 0), Some(32));
@@ -1268,21 +1274,29 @@ mod tests {
     // DW-3.1: the phase-3 tile_drop rows (`KillTile_GetItemDrops`).
     #[test]
     fn test_DW_3_1_tile_drop_map() {
-        // `case 78: dropItem = 222;` (`WorldGen.cs:64711-64713`).
+        // `case 78: dropItem = 222;` (`WorldGen.cs:65342-65344`).
         assert_eq!(tile_drop(78, 0), Some(222));
-        // `case 380: dropItem = 3215 + tileCache.frameY / 18;` (:65211-65213) —
+        // `case 380: dropItem = 3215 + tileCache.frameY / 18;` (:65842-65845) —
         // the style rows 0..7 of the planter boxes.
         for style in 0..8 {
             assert_eq!(tile_drop(380, (18 * style) as i16), Some((3215 + style) as u16), "style {style}");
         }
         // The sunflower's item is the cascade record's (CheckSunflower's
-        // `Item.NewItem(…, 63)`, :53787-53791).
+        // `Item.NewItem(…, 63)`, :54332).
         assert_eq!(tile_drop(27, 0), Some(63));
-        // The empty per-cell case group (:65759-65815): 28/82/185/186/187 and
-        // the herb stages (their rolls ride the RNG resolver) drop nothing —
-        // and the `by_tile` fallback no longer leaks the seed 307 for 82.
-        for tile in [28, 82, 83, 84, 185, 186, 187] {
+        // The empty per-cell case group (`WorldGen.cs:66384-66726`):
+        // 28/82/185/186/187 drop nothing — and the `by_tile` fallback no
+        // longer leaks the seed 307 for 82.
+        for tile in [28, 82, 185, 186, 187] {
             assert_eq!(tile_drop(tile, 0), None, "tile {tile}");
+        }
+        // The herbs 83/84 are frameX-dependent like tile 178, NOT in the
+        // empty group: `case 83/84` (`WorldGen.cs:66310-66334`) drops
+        // 313 + frameX/18 (2358 at style 6) plus the seed roll, so the
+        // frame_y-only accessor refuses them and the per-cell `cell_drops`
+        // arm (`editing.rs`, `herb_drops`) carries the real drops.
+        for tile in [83, 84] {
+            assert_eq!(tile_drop(tile, 0), None, "tile {tile} frameX-only");
         }
         assert_eq!(tile_drop(82, 0), None, "by_tile(82) must not yield 307");
         assert_eq!(by_tile(82), Some(307), "the fallback itself is intact");
@@ -1379,16 +1393,16 @@ mod tests {
     }
 
     // W4-c29 doc-sweep lane 40: the gem/moss per-cell break-drop slice
-    // (`KillTile_GetItemDrops`, `WorldGen.cs:63999-64024`/`:64945-64955`).
+    // (`KillTile_GetItemDrops`, `WorldGen.cs:64630-64655`/`:65576-65586`).
     #[test]
     fn test_w4_c29_tile_drop_gem_stone_blocks_drop_the_gem() {
         // `case 63-68: dropItem = tileCache.type - 63 + 177;`
-        // (`WorldGen.cs:64945-64952`) — the gem-stone blocks drop the GEM,
+        // (`WorldGen.cs:65576-65583`) — the gem-stone blocks drop the GEM,
         // not the placing stone-block item (4640-4645).
         for tile in 63..=68u16 {
             assert_eq!(tile_drop(tile, 0), Some(tile - 63 + 177), "gem-stone {tile}");
         }
-        // `case 566: dropItem = 999;` (:64953-64955) — the amber stone block.
+        // `case 566: dropItem = 999;` (:65584-65586) — the amber stone block.
         assert_eq!(tile_drop(566, 0), Some(999));
         // The `by_tile` fallback would leak the stone-block items.
         assert_eq!(by_tile(63), Some(4642), "the fallback itself is intact");
@@ -1398,7 +1412,7 @@ mod tests {
     #[test]
     fn test_w4_c29_tile_drop_moss_tiles_drop_stone() {
         // `case 179/180/181/182/183/381/534/536/539/625/627: dropItem = 3;`
-        // (`WorldGen.cs:63999-64011`) — the moss tiles drop the Stone Block 3.
+        // (`WorldGen.cs:64630-64642`) — the moss tiles drop the Stone Block 3.
         for tile in [179, 180, 181, 182, 183, 381, 534, 536, 539, 625, 627] {
             assert_eq!(tile_drop(tile, 0), Some(3), "moss {tile}");
         }
@@ -1410,7 +1424,7 @@ mod tests {
     #[test]
     fn test_w4_c29_tile_drop_moss_bricks_drop_gray_brick() {
         // `case 512/513/514/515/516/517/535/537/540/626/628: dropItem = 129;`
-        // (`WorldGen.cs:64012-64024`) — the moss bricks drop the Gray Brick 129.
+        // (`WorldGen.cs:64643-64655`) — the moss bricks drop the Gray Brick 129.
         for tile in [512, 513, 514, 515, 516, 517, 535, 537, 540, 626, 628] {
             assert_eq!(tile_drop(tile, 0), Some(129), "moss brick {tile}");
         }
@@ -1423,17 +1437,30 @@ mod tests {
     #[test]
     fn test_w4_c29_tile_drop_exposed_gems_refuses_the_frame_y_only_path() {
         // The exposed-gems tile 178 drops by `frameX / 18`
-        // (`WorldGen.cs:65493-65518`), which the frame_y-only `tile_drop`
+        // (`WorldGen.cs:66126-66151`), which the frame_y-only `tile_drop`
         // cannot read — it refuses (the per-cell `cell_drops` arm carries it).
         // The `by_tile` fallback would leak the Sapphire 177 for every style.
         assert_eq!(tile_drop(178, 0), None);
         assert_eq!(by_tile(178), Some(177), "the fallback itself is intact");
     }
 
+    /// c19600 — `has_projectile` is `Item.shoot != 0`, not a weapon class:
+    /// the melee Tragic Umbrella 4707 (no shoot) answers false while the
+    /// Copper Coin 71 (shoot 158 AND createTile 330) answers true.
+    #[test]
+    fn c19600_has_projectile_is_shoot_not_weapon_class() {
+        assert!(!has_projectile(4707), "melee, no Item.shoot");
+        assert!(get(4707).is_some_and(|d| d.melee));
+        assert!(has_projectile(71));
+        assert_eq!(projectile(71), Some(158));
+        assert_eq!(place_tile(71), Some(330));
+        assert!(!has_projectile(111), "no Item.shoot");
+    }
+
     // DW-2.3: the M4-PROJ-6 corrections of the GenItemData placeholder band.
     #[test]
     fn test_DW_2_3_the_corrected_staff_rows_answer_the_item_cs_values() {
-        // `registry::item` — the Amber Staff, `Item.cs:30858-30875`.
+        // `registry::item` — the Amber Staff, `Item.cs:26077-26093`.
         let amber = item(3377).unwrap();
         assert_eq!((amber.damage, amber.mana), (21, 9));
         assert_eq!(amber.class, DamageClass::Magic);
@@ -1450,12 +1477,12 @@ mod tests {
         assert_eq!(projectile(3377), Some(597));
         assert_eq!(damage(3377), 21);
         assert_eq!(rare(3377), 1);
-        assert!(is_weapon(3377));
+        assert!(has_projectile(3377));
         // `prefixed_stats` with prefix 0 (the short-circuit branch).
         let s = crate::prefix::prefixed_stats(3377, 0).unwrap();
         assert_eq!((s.damage, s.mana, s.use_time, s.use_animation), (21, 9, 28, 28));
         assert_eq!((s.shoot_speed, s.knock_back, s.rare, s.value), (9.0, 4.75, 1, 20000));
-        // The Spirit Flame, `Item.cs:33455-33472` (value = `sellPrice(0,1)`).
+        // The Spirit Flame, `Item.cs:28341-28358` (value = `sellPrice(0,1)`).
         let flame = item(3779).unwrap();
         assert_eq!((flame.damage, flame.mana), (85, 14));
         assert_eq!(flame.class, DamageClass::Magic);
@@ -1464,7 +1491,7 @@ mod tests {
         assert_eq!((flame.shoot_speed, flame.knock_back), (3.0, 5.0));
         assert!(flame.auto_reuse);
         assert_eq!((flame.rare, flame.value, flame.width, flame.height), (4, 50000, 26, 28));
-        // The Sky Fracture, `Item.cs:33531-33550`.
+        // The Sky Fracture, `Item.cs:28403-28421`.
         let sky = item(3787).unwrap();
         assert_eq!((sky.damage, sky.mana, sky.crit), (38, 17, 20));
         assert_eq!(sky.class, DamageClass::Magic);
@@ -1518,7 +1545,7 @@ mod tests {
         }
     }
 
-    /// c2060 — `ItemVariants.SelectVariant` (`ItemVariants.cs:89-108`) layers a
+    /// c2060 — `ItemVariants.SelectVariant` (`GameContent/Items/ItemVariants.cs:89-108`) layers a
     /// variant row when the world's seed flags meet its condition
     /// (`:118-121`); a reset install (`SeedFlags::none()`, mirroring
     /// `Main.ClearWorldSeedFlags` `Main.cs:53655-53673`) returns the base rows
@@ -1570,7 +1597,7 @@ mod tests {
     /// instead of the style-0 `tile_drop` slice.
     #[test]
     fn b3_10_object_drop_style_tables() {
-        // Doors: `GetDoorItem` (:69200) - style 1 = Ebonwood 650.
+        // Doors: `GetDoorItem` (:69956) - style 1 = Ebonwood 650.
         assert_eq!(object_drop(10, 0), Some(25));
         assert_eq!(object_drop(10, 1), Some(650));
         assert_eq!(object_drop(11, 1), Some(650));
@@ -1593,7 +1620,7 @@ mod tests {
         assert_eq!(object_drop(87, 0), Some(333));
         assert_eq!(object_drop(172, 0), Some(2827));
         assert_eq!(object_drop(100, 1), Some(2092));
-        // Statues: `StatueStyleToItem` (:37928) - 0 -> 360, 1 -> 52.
+        // Statues: `StatueStyleToItem` (:38353) - 0 -> 360, 1 -> 52.
         assert_eq!(object_drop(105, 0), Some(360));
         assert_eq!(object_drop(105, 1), Some(52));
         // Fountains 207: 0 -> 909, 1 -> 910, 2 -> 940.

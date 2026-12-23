@@ -1698,7 +1698,7 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed as i32);
             update_world_overground_tile(&mut w, 120, 149, true, false, 0.0, 0.0, &mut rng);
             flower = flower.or((110..130).find_map(|x| {
-                (140..160)
+                (139..159)
                     .find(|&y| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 624))
                     .map(|y| (x, y))
             }));
@@ -1707,9 +1707,11 @@ mod tests {
             }
         }
         let (fx, fy) = flower.expect("the grave grows a flower");
-        // The 20x20 draw box (`Math.Max(10, i - 10) .. Math.Min(maxX - 10, i + 10)`).
+        // The 20x20 draw box (`Math.Max(10, i - 10) .. Math.Min(maxX - 10, i + 10)`,
+        // `WorldGen.cs:73882-73883`); `genRand.Next(min, max)` is half-open, so
+        // for the grave at (120, 149) it is x [110, 130) and y [139, 159).
         assert!((110..130).contains(&fx), "x {fx} inside the draw box");
-        assert!((140..160).contains(&fy), "y {fy} inside the draw box");
+        assert!((139..159).contains(&fy), "y {fy} inside the draw box");
         // The flower sits ON the grass row, never inside it.
         assert_eq!(fy, 149, "the flower stands above the grass");
         assert!(
@@ -1721,7 +1723,7 @@ mod tests {
         assert_eq!((t.frame_x, t.frame_y), (0, 0), "the flower stays unframed");
         // One grave, one flower: the 120-tile box refuses a second.
         let before = (100..160)
-            .flat_map(|x| (140..160).map(move |y| (x, y)))
+            .flat_map(|x| (139..159).map(move |y| (x, y)))
             .filter(|&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 624))
             .count();
         assert_eq!(before, 1);
@@ -1731,7 +1733,7 @@ mod tests {
             update_world_overground_tile(&mut w, 120, 149, true, false, 0.0, 0.0, &mut rng);
         }
         let after = (100..160)
-            .flat_map(|x| (140..160).map(move |y| (x, y)))
+            .flat_map(|x| (139..159).map(move |y| (x, y)))
             .filter(|&(x, y)| w.tile(x, y).is_some_and(|t| t.active() && t.kind == 624))
             .count();
         assert_eq!(after, 1, "the nearby-flower rule blocks the second");
@@ -1799,7 +1801,7 @@ mod tests {
         }
         assert!(
             (100..160)
-                .flat_map(|x| (140..160).map(move |y| (x, y)))
+                .flat_map(|x| (139..159).map(move |y| (x, y)))
                 .filter(|&(x, y)| w2.tile(x, y).is_some_and(|t| t.active() && t.kind == 624))
                 .count()
                 <= 1

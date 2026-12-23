@@ -31,7 +31,7 @@ pub(crate) fn tunnels(
     rng: &mut Rng,
     layers: &Layers,
 ) -> (Vec<i32>, i32) {
-    // The pass gate (`:11720`): `!Skyblock.denyAllGeneration &&
+    // The pass gate (`:11756`): `!Skyblock.denyAllGeneration &&
     // !SecretSeed.noSurface.Enabled && !SecretSeed.surfaceIsDesert.Enabled`.
     // The skyblock half is the registry gate; the other two are micro seeds.
     if world
@@ -54,7 +54,7 @@ pub(crate) fn tunnels(
         return (Vec::new(), 0);
     }
     // `int num = (int)(maxTilesX * 0.0015); if (remix) num = (int)(num * 1.5);`
-    // (`:11724-11728`).
+    // (`:11760-11764`).
     let mut num = (width as f64 * 0.0015) as i32;
     let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     if remix {
@@ -71,14 +71,14 @@ pub(crate) fn tunnels(
         if placed >= MAX_TUNNELS as i32 - 1 {
             break;
         }
-        // The slot column (`:11738-11752`): `Next(450, width - 450)`, then the
+        // The slot column (`:11774-11788`): `Next(450, width - 450)`, then the
         // anniversary band or the spawn-middle rejection loop.
         let mut num2 = rng.range(450, width - 450);
         if !remix {
             if tenth {
                 num2 = rng.range((width as f64 * 0.2) as i32, (width as f64 * 0.8) as i32);
             } else {
-                // The C# rejection loop (`:11747-11750`). On a sub-vanilla
+                // The C# rejection loop (`:11783-11786`). On a sub-vanilla
                 // width the whole `[450, width-450)` draw band can sit inside
                 // the `(0.4w, 0.6w)` exclusion (vanilla is 4200 wide, where
                 // it cannot) — skip the rejection rather than spin forever.
@@ -100,7 +100,7 @@ pub(crate) fn tunnels(
         loop {
             flag = false;
             for k in 0..10 {
-                // `for (num2 %= maxTilesX; !active; j++);` (`:11760`) — `j`
+                // `for (num2 %= maxTilesX; !active; j++);` (`:11796`) — `j`
                 // persists across samples and across the rejection re-run.
                 num2 %= width;
                 while j < height && !world.tile(num2, j).is_some_and(|t| t.active()) {
@@ -130,7 +130,7 @@ pub(crate) fn tunnels(
         }
         tunnel_x.push(array[5]);
         placed += 1;
-        // The ten opposed dirt runners (`:11775-11779`): the pair per
+        // The ten opposed dirt runners (`:11811-11815`): the pair per
         // sample, each with its own `Next(5,8)`/`Next(6,9)` draws.
         for l in 0..10 {
             for speed_x in [-2.0, 2.0] {
@@ -167,7 +167,7 @@ pub(crate) fn rocks_in_dirt(world: &mut World, rng: &mut Rng, layers: &Layers) {
     let (width, height) = (world.width, world.height);
     let area = (width * height) as f64;
     let opts = TileRunnerOpts::for_world(world);
-    // `:11901-11905` — `Next(0, width)`, `Next(0, worldSurfaceLow + 1)`,
+    // `:11938-11941` — `Next(0, width)`, `Next(0, worldSurfaceLow + 1)`,
     // `Next(4, 15)`, `Next(5, 40)`.
     let num = area * 0.00015;
     let mut i = 0i32;
@@ -189,7 +189,7 @@ pub(crate) fn rocks_in_dirt(world: &mut World, rng: &mut Rng, layers: &Layers) {
         );
         i += 1;
     }
-    // `:11907-11917` — the mid band, with the extra y re-draw when the cell
+    // `:11944-11954` — the mid band, with the extra y re-draw when the cell
     // ten rows above the anchor is inactive.
     let num = area * 0.0002;
     let mut j = 0i32;
@@ -214,7 +214,7 @@ pub(crate) fn rocks_in_dirt(world: &mut World, rng: &mut Rng, layers: &Layers) {
         );
         j += 1;
     }
-    // `:11919-11923` — the rock band.
+    // `:11956-11960` — the rock band.
     let num = area * 0.0045;
     let mut k = 0i32;
     while (k as f64) < num {
@@ -244,7 +244,7 @@ pub(crate) fn dirt_in_rocks(world: &mut World, rng: &mut Rng, layers: &Layers) {
     let (width, height) = (world.width, world.height);
     let area = (width * height) as f64;
     let opts = TileRunnerOpts::for_world(world);
-    // `:11931-11936` — `Next(0, width)`, `Next(rockLayerLow, maxTilesY)`,
+    // `:11968-11973` — `Next(0, width)`, `Next(rockLayerLow, maxTilesY)`,
     // `Next(2, 6)`, `Next(2, 40)`.
     let num = area * 0.005;
     let mut i = 0i32;
@@ -266,7 +266,7 @@ pub(crate) fn dirt_in_rocks(world: &mut World, rng: &mut Rng, layers: &Layers) {
         );
         i += 1;
     }
-    // `:11937-11956` — the remix swap (one `Next(-1, 3)` per column).
+    // `:11974-11993` — the remix swap (one `Next(-1, 3)` per column).
     if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
         for j in 0..width {
             let start = layers.world_surface as i32 + rng.range(-1, 3);
@@ -286,7 +286,7 @@ pub(crate) fn dirt_in_rocks(world: &mut World, rng: &mut Rng, layers: &Layers) {
 }
 
 /// The tier coin-flips in the C# order copper → iron → silver → gold
-/// (`WorldGen.cs:11274-11297`). Vanilla rolls them once in `Reset`
+/// (`WorldGen.cs:11301-11324`). Vanilla rolls them once in `Reset`
 /// ([`super::ore_tier_draws`], replayed by `reset_genvars`); this wrapper is
 /// the unit-test seam over a `PassRng` (the `ResetDraws` trait is implemented
 /// for it, so the test and the world use the identical ledger).
@@ -295,12 +295,12 @@ fn roll_tiers(rng: &mut Rng, flags: crate::seeds::SeedFlags) -> SavedOreTiers {
     super::ore_tier_draws(rng, flags)
 }
 
-/// The band table (`WorldGen.cs:13460-13665`): (kind, density, y0, y1,
+/// The band table (`WorldGen.cs:13460-13666`): (kind, density, y0, y1,
 /// strength lo/hi, steps lo/hi) with the GenVars quartet truncated exactly as
 /// the C# `(int)` casts truncate. Bands 10-11 sit behind `!noSurface &&
 /// !surfaceIsInSpace` (`:13606`) — the gate is applied in `ores_and_shinies`.
 /// The drunk per-blob tier re-rolls that precede each band's `TileRunner`
-/// (`:13460` … `:13562`) ride [`DRUNK_TIER_PAIRS`] - see `ores_and_shinies`.
+/// (`:13464` … `:13625`) ride [`DRUNK_TIER_PAIRS`] - see `ores_and_shinies`.
 fn band_table(
     tiers: &SavedOreTiers,
     layers: &Layers,
@@ -347,13 +347,13 @@ fn band_table(
 /// The remix branch's band table (`WorldGen.cs:13252-13459`): the same nine
 /// underground bands as the normal branch with three y-window deltas — the
 /// shallow silver band runs `[Main.rockLayer - 100, Main.maxTilesY - 250)`
-/// (`:13301`), the silver deep band `[Main.worldSurface, Main.rockLayer)` at
-/// `0.00015` (`:13317`) and the gold deep band the same window (`:13333`),
+/// (`:13364`), the silver deep band `[Main.worldSurface, Main.rockLayer)` at
+/// `0.00015` (`:13380`) and the gold deep band the same window (`:13396`),
 /// where the normal branch runs the latter two from `rockLayerLow` to the
-/// bottom (`:13524`, `:13540`). The two sky bands keep the
-/// `!noSurface && !surfaceIsInSpace` gate (`:13336`) and the normal-branch
+/// bottom (`:13587`, `:13603`). The two sky bands keep the
+/// `!noSurface && !surfaceIsInSpace` gate (`:13399`) and the normal-branch
 /// rows. The closing evil band differs: `[worldSurface, rockLayer)` at
-/// `4.25E-05` (`:13384`/`:13391`) instead of the normal
+/// `4.25E-05` (`:13447`/`:13454`) instead of the normal
 /// `[rockLayer, maxTilesY)` at `2.25E-05`.
 fn remix_band_table(
     tiers: &SavedOreTiers,
@@ -365,28 +365,28 @@ fn remix_band_table(
     let mut table = band_table(tiers, layers, width, height, crimson);
     let world_surface = layers.world_surface as i32;
     let rock_layer = layers.rock_layer as i32;
-    // The shallow silver band (`:13288-13302`, the remix branch's band 6):
+    // The shallow silver band (`:13351-13365`, the remix branch's band 6):
     // `[rockLayer - 100, maxTilesY - 250)` — the normal branch runs the same
     // density over `[worldSurfaceHigh, rockLayerHigh)`.
     table[6].2 = rock_layer - 100;
     table[6].3 = height - 250;
-    // The silver deep band (`:13304-13318`): `[worldSurface, rockLayer)`.
+    // The silver deep band (`:13367-13381`): `[worldSurface, rockLayer)`.
     table[7].2 = world_surface;
     table[7].3 = rock_layer;
-    // The gold deep band (`:13320-13334`): the same window.
+    // The gold deep band (`:13383-13397`): the same window.
     table[8].2 = world_surface;
     table[8].3 = rock_layer;
-    // The closing evil band (`:13382-13395`): the shallower window, denser.
+    // The closing evil band (`:13445-13458`): the shallower window, denser.
     table[11].1 = 4.25e-5;
     table[11].2 = world_surface;
     table[11].3 = rock_layer;
     table
 }
 
-/// One band's blob count (`:13460-13665`): `(int)((double)(maxTilesX *
+/// One band's blob count (`:13460-13666`): `(int)((double)(maxTilesX *
 /// maxTilesY) * density)` — the C# multiplies the int area first. The remix
 /// branch's FIRST copper band alone is float arithmetic
-/// (`(int)((float)(maxTilesX * maxTilesY) * 6E-05f)`, `:13191`); for a large
+/// (`(int)((float)(maxTilesX * maxTilesY) * 6E-05f)`, `:13254`); for a large
 /// world (> 2^24 area) the f32 product rounds differently from the f64 one.
 fn band_blob_count(width: i32, height: i32, density: f64, remix: bool, band: usize) -> i32 {
     if remix && band == 0 {
@@ -396,8 +396,8 @@ fn band_blob_count(width: i32, height: i32, density: f64, remix: bool, band: usi
     }
 }
 
-/// The drunk per-blob tier re-roll pairs (`WorldGen.cs:13460-13665`, the
-/// normal branch; the remix branch's identical arms at `:13194-13366`): each
+/// The drunk per-blob tier re-roll pairs (`WorldGen.cs:13460-13666`, the
+/// normal branch; the remix branch's identical arms at `:13252-13459`): each
 /// of the eleven ore bands precedes its `TileRunner` call with
 /// `if (drunkWorldGen) { if (Next(2) == 0) GenVars.X = normal; else
 /// GenVars.X = alternate; }`. The pairs in band order — copper ×3, iron ×3,
@@ -405,10 +405,10 @@ fn band_blob_count(width: i32, height: i32, density: f64, remix: bool, band: usi
 /// `TileID.cs`: tin 166, lead 167, tungsten 168, platinum 169).
 ///
 /// The re-roll mutates the shared `GenVars.X` statics, NOT `SavedOreTiers`
-/// (set once by the Reset flips `:11274-11297` and saved,
-/// `WorldFile.cs:1388-1391`) — so `world.ore_tiers` keeps the Reset roll and
+/// (set once by the Reset flips `:11301-11324` and saved,
+/// `WorldFile.cs:1405-1408`) — so `world.ore_tiers` keeps the Reset roll and
 /// only the placed blob's kind re-rolls. The two drunk evil half-bands
-/// (`:13579-13586`) carry NO tier re-roll — their kinds are literal 204/22.
+/// (`:13640-13650`) carry NO tier re-roll — their kinds are literal 204/22.
 const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
     (TILE_COPPER as i32, TILE_TIN as i32),
     (TILE_COPPER as i32, TILE_TIN as i32),
@@ -425,12 +425,12 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
 /// The `OresAndShinies` generation pass (`WorldGen.cs:13244-13669`): twelve
 /// `TileRunner` band loops carrying the per-tile density table, closed by the
 /// evil band. The four tier coin-flips are **not** part of this pass — vanilla
-/// rolls them in `Reset` (`:11274-11297`) and the pass reads the saved
+/// rolls them in `Reset` (`:11301-11324`) and the pass reads the saved
 /// `GenVars.copper`-style statics; the port replays that Reset roll in
 /// `reset_genvars` and publishes it as `world.ore_tiers`, so this pass spends
 /// no draws on the tiers. The gem veins and the hellstone blobs are likewise
 /// not part of this pass — vanilla runs them in the `Gems`
-/// (`WorldGen.cs:15050`, `passes2::pass_gems`) and `Underworld` (`:13805`,
+/// (`WorldGen.cs:15120-15208`, `passes2::pass_gems`) and `Underworld` (`:13867-13870`,
 /// [`hellstone`]) passes.
 ///
 /// M5-SEED-1: the seed flags ride in on `world.seeds` (set once by
@@ -439,19 +439,19 @@ const DRUNK_TIER_PAIRS: [(i32, i32); 11] = [
 /// identity the rest of the pipeline does.
 ///
 /// W4-d107: the deferred seed branches land —
-/// * the drunk per-blob tier re-rolls (`:13460` … `:13665`, the remix twins
-///   `:13194` … `:13366`): one `Next(2)` BEFORE each of the eleven ore bands'
+/// * the drunk per-blob tier re-rolls (`:13460` … `:13666`, the remix twins
+///   `:13252` … `:13459`): one `Next(2)` BEFORE each of the eleven ore bands'
 ///   four placement draws picks the normal or alternate tier for that blob
 ///   ([`DRUNK_TIER_PAIRS`]). The re-roll mutates the placement kind only —
 ///   `world.ore_tiers` keeps the Reset roll, like the C#'s `SavedOreTiers`
 ///   (`WorldFile.cs:1388-1391` saves the Reset values, not the last blob's).
-/// * the drunk evil split (`:13577-13587`, remix `:13370-13380`): two extra
+/// * the drunk evil split (`:13640-13650`, remix `:13433-13443`): two extra
 ///   half-density loops (`area * 2.25E-05 / 2.0`), crimtane 204 FIRST then
 ///   demonite 22, `[rockLayer, maxTilesY)`, no tier re-roll — they run BEFORE
 ///   the closing evil band, which still runs in full.
-/// * the sky-band gate (`:13606`, remix `:13336`): bands 10-11 run only when
+/// * the sky-band gate (`:13606`, remix `:13399`): bands 10-11 run only when
 ///   `!SecretSeed.noSurface.Enabled && !SecretSeed.surfaceIsInSpace.Enabled`.
-/// * the remix branch (`:13189-13396`): [`remix_band_table`]'s two y-window
+/// * the remix branch (`:13252-13459`): [`remix_band_table`]'s two y-window
 ///   deltas plus the shallower, denser closing evil band; the band ORDER,
 ///   densities and strength/steps tables are otherwise the normal branch's.
 /// A classic world draws none of the extra seed rolls (the tier flips are the
@@ -475,7 +475,7 @@ pub(crate) fn ores_and_shinies(
     } else {
         band_table(&tiers, layers, width, height, crimson)
     };
-    // The sky-band gate (`:13606` normal / `:13336` remix): the two surface
+    // The sky-band gate (`:13606` normal / `:13399` remix): the two surface
     // silver/gold bands are skipped whole under noSurface / surfaceIsInSpace.
     let sky_bands = !world.micro_seeds.contains(crate::seeds::MicroSeedFlags::NO_SURFACE)
         && !world
@@ -486,7 +486,7 @@ pub(crate) fn ores_and_shinies(
         if (i == 9 || i == 10) && !sky_bands {
             continue;
         }
-        // The drunk evil split (`:13577-13587` / `:13370-13380`), before the
+        // The drunk evil split (`:13640-13650` / `:13433-13443`), before the
         // closing evil band in both branches: crimtane first, demonite
         // second, each at half the evil density, no tier re-roll.
         if i == 11 && drunk {
@@ -539,12 +539,12 @@ pub(crate) fn ores_and_shinies(
         }
     }
     // Gems and hellstone are NOT placed here: vanilla runs the `Gems` pass
-    // (`WorldGen.cs:15050-15137`, `passes2::pass_gems`) and the hellstone loop
-    // inside the `Underworld` pass (`:13803-13806`, [`hellstone`]). The old
+    // (`WorldGen.cs:15120-15208`, `passes2::pass_gems`) and the hellstone loop
+    // inside the `Underworld` pass (`:13867-13870`, [`hellstone`]). The old
     // shape-model tails were duplicates of the faithful passes.
 }
 
-/// The `Underworld` hellstone loop (`WorldGen.cs:13803-13806`):
+/// The `Underworld` hellstone loop (`WorldGen.cs:13867-13870`):
 /// `(int)(maxTilesX * maxTilesY * 0.0008)` blobs (4032 on 4200×1200), each a
 /// `TileRunner(Next(2,7), Next(3,7), 58)` inside
 /// `[maxTilesY - 140, maxTilesY)`.
@@ -578,13 +578,13 @@ pub(crate) fn hellstone(world: &mut World, rng: &mut Rng, world_surface: f64) {
 /// post-hellstone ash tail.
 ///
 /// The settle runs through the union `LiquidSystem`; any merge/kill RNG it
-/// spends draws on this pass stream (the C# `Main.rand`), so the post-settle
+/// spends draws on this pass stream (the C# `WorldGen.genRand`), so the post-settle
 /// third family and hellstone land at their vanilla seats.
 ///
-/// The `:13807-13927` tail is ported here: on remix the
-/// `GenerateUnderworldStartingMound` (`:23558-23645`); on a classic world the
+/// The `:13871-13927` tail is ported here: on remix the
+/// `GenerateUnderworldStartingMound` (`:23822-23909`); on a classic world the
 /// outer-third ash-grass 633 shells plus the 634 ash-tree growth
-/// (`:13813-13903`); on a drunk world the whole-map twins (`:13905-13927`).
+/// (`:13877-13902`); on a drunk world the whole-map twins (`:13905-13927`).
 /// The hell houses (`AddHellHouses`, `:13904`) are built by
 /// `structures::pass_hell_forts`, handed in as the `hell_forts` closure and
 /// invoked at the C# seat — between the classic/remix ash tail and the drunk
@@ -621,7 +621,7 @@ pub(crate) fn underworld(
     runner_opts.lava_line = lava_line as f64;
     runner_opts.rock_layer = world.rock_layer;
 
-    // `:13651-13701` — the first column walk: the undulating ash edge `num`
+    // `:13714-13764` — the first column walk: the undulating ash edge `num`
     // (clamped to `[maxY-190, maxY-160]`), the `num3 - 20 - Next(3)` shell
     // start, then per row: the FTW spider-wall arm, the air clear above the
     // ash line, or the ash body.
@@ -664,7 +664,7 @@ pub(crate) fn underworld(
         }
     }
 
-    // `:13702-13722` — the lava fill: the second undulating line `num2`, then
+    // `:13765-13785` — the lava fill: the second undulating line `num2`, then
     // lava in every open row below it.
     for k in 10..width - 10 {
         num2 += rng.range(-10, 11);
@@ -678,14 +678,14 @@ pub(crate) fn underworld(
             let idx = world.index(k, l);
             if !world.tiles[idx].active() {
                 world.tiles[idx].liquid = 255;
-                // `:13718-13719` `lava(lava: true)` REPLACES the liquid type;
+                // `:13781-13782` `lava(lava: true)` REPLACES the liquid type;
                 // `|=` would leave a stale honey/shimmer bit set.
                 world.tiles[idx].set_liquid_kind(LiquidKind::Lava);
             }
         }
     }
 
-    // `:13723-13735` — one ash shell runner per 50th column.
+    // `:13786-13798` — one ash shell runner per 50th column.
     for m in 0..width {
         if rng.range(0, 50) == 0 {
             let mut num4 = height - 65;
@@ -717,13 +717,13 @@ pub(crate) fn underworld(
         }
     }
 
-    // `:13736` `Liquid.QuickWater(-2)` — settle the just-filled lava before
+    // `:13799` `Liquid.QuickWater(-2)` — settle the just-filled lava before
     // the second blob family. The union core mirrors the C# body; its
-    // `Next(30)` draws on this pass stream (the C# `Main.rand`), so the
+    // `Next(30)` draws on this pass stream (the C# `WorldGen.genRand`), so the
     // post-settle draws land at their vanilla seats.
     settle_underworld_lava(world, rng, water_line, lava_line, remix);
 
-    // `:13737-13778` — the third family: one 1-in-13 column gets the ash
+    // `:13800-13842` — the third family: one 1-in-13 column gets the ash
     // runners, the air digs and the occasional extra blob.
     for n in 0..width {
         if rng.range(0, 13) != 0 {
@@ -894,7 +894,7 @@ pub(crate) fn underworld(
         }
     }
 
-    // `:13779-13789` — the whole-width air digs, and the drunk/remix doubled
+    // `:13843-13853` — the whole-width air digs, and the drunk/remix doubled
     // centre family.
     for _ in 0..width {
         let x = rng.range(20, width - 20);
@@ -913,26 +913,26 @@ pub(crate) fn underworld(
         }
     }
 
-    // `:13790-13802` — the two brimming lava rows.
+    // `:13854-13866` — the two brimming lava rows.
     for x in 0..width {
         for y in [height - 145, height - 144] {
             let idx = world.index(x, y);
             if !world.tiles[idx].active() {
                 world.tiles[idx].liquid = 255;
-                // `:13794-13800` `lava(lava: true)` REPLACES the liquid type.
+                // `:13859-13864` `lava(lava: true)` REPLACES the liquid type.
                 world.tiles[idx].set_liquid_kind(LiquidKind::Lava);
             }
         }
     }
 
-    // `:13803-13806` — the faithful hellstone loop, now at its true seat.
+    // `:13867-13870` — the faithful hellstone loop, now at its true seat.
     hellstone(world, rng, world_surface);
 
-    // `:13807-13863` — the post-hellstone ash tail.
+    // `:13871-13927` — the post-hellstone ash tail.
     if remix {
         generate_underworld_starting_mound(world, rng, water_line, lava_line);
     } else if !drunk {
-        // The classic outer-third sweep (`:13813-13838`): the C# re-rolls
+        // The classic outer-third sweep (`:13877-13889`): the C# re-rolls
         // `Next(-1, 2)` in its y bound on every iteration.
         for x in 25..width - 25 {
             if !((x as f64) < width as f64 * 0.17 || (x as f64) > width as f64 * 0.83) {
@@ -954,7 +954,7 @@ pub(crate) fn underworld(
                 y += 1;
             }
         }
-        // `:13826-13838` — the 634 ash-tree growth on the painted shells.
+        // `:13890-13902` — the 634 ash-tree growth on the painted shells.
         for x in 25..width - 25 {
             if !((x as f64) < width as f64 * 0.17 || (x as f64) > width as f64 * 0.83) {
                 continue;
@@ -978,7 +978,7 @@ pub(crate) fn underworld(
     // exactly like the C#.
     hell_forts(world, rng);
     if drunk {
-        // `:13841-13863` — the whole-map drunk twins (the first y bound
+        // `:13905-13927` — the whole-map drunk twins (the first y bound
         // re-rolls `Next(-1, 2)` per iteration; the second is fixed).
         for x in 25..width - 25 {
             let mut y = (height - 300).max(0);
@@ -1012,7 +1012,7 @@ pub(crate) fn underworld(
     }
 }
 
-/// `WorldGen.GenerateUnderworldStartingMound` (`WorldGen.cs:23822-23908`): the
+/// `WorldGen.GenerateUnderworldStartingMound` (`WorldGen.cs:23822-23909`): the
 /// remix underworld mound — the undulating ash cap over the 38-62 % columns,
 /// the two `QuickWater(-2)` settles, the 633 shell recolour and the 634 trees.
 fn generate_underworld_starting_mound(
@@ -1058,13 +1058,13 @@ fn generate_underworld_starting_mound(
                 num3 = num4;
             }
         }
-        // `:23612-23615` — clear the 20 liquids above the new body.
+        // `:23876-23879` — clear the 20 liquids above the new body.
         for y in num3 - 19..=num3 {
             if let Some(t) = world.tile_mut(i, y) {
                 t.liquid = 0;
             }
         }
-        // `:23616-23621` — `Main.tile[i, j] = new Tile()` with ash 57 and
+        // `:23880-23885` — `Main.tile[i, j] = new Tile()` with ash 57 and
         // the active bit set (a full reset: wall/liquid/frames cleared).
         for y in num3.max(0)..height {
             if let Some(t) = world.tile_mut(i, y) {
@@ -1076,7 +1076,7 @@ fn generate_underworld_starting_mound(
         i += 1;
     }
     settle_underworld_lava(world, rng, water_line, lava_line, true);
-    // `:23624-23634` — clear the mound band and recolour the exposed shells.
+    // `:23888-23898` — clear the mound band and recolour the exposed shells.
     for k in num..num2 + 15 {
         for l in (height - 300).max(0)..num4 + 20 {
             if !world.in_bounds(k, l) {
@@ -1092,7 +1092,7 @@ fn generate_underworld_starting_mound(
             }
         }
     }
-    // `:23635-23644` — the 634 ash trees.
+    // `:23899-23908` — the 634 ash trees.
     for m in num..num2 + 15 {
         for n in (height - 200).max(0)..num4 + 20 {
             if !world.in_bounds(m, n) {
@@ -1110,7 +1110,7 @@ fn generate_underworld_starting_mound(
     }
 }
 
-/// The eight-neighbour open test the ash tail uses (`WorldGen.cs:13819`):
+/// The eight-neighbour open test the ash tail uses (`WorldGen.cs:13883`):
 /// true when any of the 3×3 neighbours is inactive.
 fn ash_shell_open(world: &World, x: i32, y: i32) -> bool {
     !world.tile_active(x - 1, y - 1)
@@ -1130,9 +1130,9 @@ fn ash_shell_open(world: &World, x: i32, y: i32) -> bool {
 /// `tilesIgnoreWater` (via `quick_water`'s `ignore_solids`) and the
 /// `ShimmerRemoveWater` / dungeon re-type arms. It does NOT arm
 /// `worldGenTilesIgnoreWater` — that toggle belongs to the separate
-/// `LiquidPassCheck` settle loop (`WorldGen.cs:16156`/`:16207`), and every
+/// `LiquidPassCheck` settle loop (`WorldGen.cs:16250`/`:16302`), and every
 /// `QuickWater(-2)` call in the Underworld tail is the bare 1-arg form
-/// (`:13736`, `:23567`, `:23623`), so the doors/living-wood solidity swap is
+/// (`:13799`, `:23831`, `:23887`), so the doors/living-wood solidity swap is
 /// never raised at this seat.
 fn settle_underworld_lava(
     world: &mut World,
@@ -1157,13 +1157,13 @@ fn settle_underworld_lava(
 /// opens the ground — and walks `TileRunner(type = -1)`, the air dig, with
 /// the group's strength/steps/speed table. The draw order is the C#'s:
 /// column roll(s) → strength → steps → speed X, then the runner's own
-/// ledger. Group 5 (`:12251-12268`) runs `Caverer` on the rock band; see
+/// ledger. Group 5 (`:12291-12309`) runs `Caverer` on the rock band; see
 /// [`caverer`].
 ///
 /// W4-d107: the pass-level seed gates land — the whole pass is skipped under
-/// `SecretSeed.noSurface` (`:12164`), and the remix seed triples the first
-/// three group counts (`:12170-12175`: `num *= 3; num2 *= 3; num3 *= 3;` —
-/// group 4's `num7` at `:12232` is NOT tripled). A classic world draws the
+/// `SecretSeed.noSurface` (`:12204`), and the remix seed triples the first
+/// three group counts (`:12210-12215`: `num *= 3; num2 *= 3; num3 *= 3;` —
+/// group 4's `num7` at `:12272` is NOT tripled). A classic world draws the
 /// identical ledger.
 pub(crate) fn surface_caves(
     world: &mut World,
@@ -1172,7 +1172,7 @@ pub(crate) fn surface_caves(
     left_beach_end: i32,
     right_beach_start: i32,
 ) {
-    // The pass gate (`:12164`): `!Skyblock.denyAllGeneration &&
+    // The pass gate (`:12204`): `!Skyblock.denyAllGeneration &&
     // !SecretSeed.noSurface.Enabled` — the skyblock half stays with the
     // skyblock generator (unported); noSurface skips every draw.
     if world
@@ -1181,7 +1181,7 @@ pub(crate) fn surface_caves(
     {
         return;
     }
-    // The remix count triple (`:12170-12175`).
+    // The remix count triple (`:12210-12215`).
     let triple = if world.seeds.contains(crate::seeds::SeedFlags::REMIX) {
         3
     } else {
@@ -1190,7 +1190,7 @@ pub(crate) fn surface_caves(
     let width = world.width;
     let world_surface = layers.world_surface;
     let scan_to = layers.surface_high;
-    // Group 1 (`:12176-12192`): the small diggers, `maxTilesX * 0.002`.
+    // Group 1 (`:12216-12232`): the small diggers, `maxTilesX * 0.002`.
     for _ in 0..(((width as f64) * 0.002) as i32) * triple {
         let x = open_column(rng, width, 0.45, 0.55, left_beach_end, right_beach_start);
         if let Some(j) = first_active(world, x, scan_to) {
@@ -1200,7 +1200,7 @@ pub(crate) fn surface_caves(
             dig_shaft(world, rng, x, j, strength, steps, vx, 1.0, false, world_surface);
         }
     }
-    // Group 2 (`:12194-12210`): the mid diggers, `maxTilesX * 0.0007`.
+    // Group 2 (`:12234-12250`): the mid diggers, `maxTilesX * 0.0007`.
     // `:12238` — the upper middle-exclusion literal is
     // `0.5700000000000001` (one ULP above 0.57, equal to `1.0 - 0.43`).
     for _ in 0..(((width as f64) * 0.0007) as i32) * triple {
@@ -1219,7 +1219,7 @@ pub(crate) fn surface_caves(
             dig_shaft(world, rng, x, j, strength, steps, vx, 2.0, false, world_surface);
         }
     }
-    // Group 3 (`:12212-12230`): the large three-runner digs,
+    // Group 3 (`:12252-12270`): the large three-runner digs,
     // `maxTilesX * 0.0003` — the trio's draw order is the call order.
     for _ in 0..(((width as f64) * 0.0003) as i32) * triple {
         let x = open_column(rng, width, 0.4, 0.6, left_beach_end, right_beach_start);
@@ -1235,7 +1235,7 @@ pub(crate) fn surface_caves(
             dig_shaft(world, rng, x, j, s3, t3, vx3, 2.0, false, world_surface);
         }
     }
-    // Group 4 (`:12232-12249`): the horizontal digs, `maxTilesX * 0.0004` —
+    // Group 4 (`:12272-12289`): the horizontal digs, `maxTilesX * 0.0004` —
     // the C# passes literal `0.0` speed X and `noYChange: true`, so the
     // group's only draws are the column roll, the strength and the steps.
     for _ in 0..((width as f64) * 0.0004) as i32 {
@@ -1246,7 +1246,7 @@ pub(crate) fn surface_caves(
             dig_shaft(world, rng, x, j, strength, steps, 0.0, 1.0, true, world_surface);
         }
     }
-    // Group 5 (`:12251-12268`): `(int)(5.0 * maxTilesX / 4200.0)` Caverer
+    // Group 5 (`:12291-12309`): `(int)(5.0 * maxTilesX / 4200.0)` Caverer
     // pockets between the rock layer and `maxTilesY - 400`. The C#'s try/catch
     // only absorbs out-of-world `digTunnel` writes, which the port's bounds
     // checks fold away.
@@ -1264,7 +1264,7 @@ pub(crate) fn surface_caves(
     }
 }
 
-/// `GenVars.surfaceCavesBeachAvoidance2` (`WorldGen.cs:11206`): the fixed
+/// `GenVars.surfaceCavesBeachAvoidance2` (`WorldGen.cs:11232`): the fixed
 /// `beachSandRandomCenter + 20` = 275 + 5 + 40 + 20 = 340.
 const SURFACE_CAVES_BEACH_AVOIDANCE2: i32 = 340;
 
@@ -1512,7 +1512,8 @@ mod tests {
             (9, TILE_TUNGSTEN, tiers.silver),
             (8, TILE_PLATINUM, tiers.gold),
         ] {
-            // The C# picks the *alternate* on `Next(2) == 0` (`:11274-11279`) —
+            // The C# picks the *alternate* on `Next(2) == 0` (`:11301-11324` —
+            // copper `:11301`, iron `:11307`, silver `:11313`, gold `:11319`) —
             // the pre-M5-ORES-1 pools had the polarity inverted.
             let pick = if replay.range(0, 2) == 0 {
                 alt as i32
@@ -1531,7 +1532,7 @@ mod tests {
     }
 
     /// M5-SEED-1: The Constant pins iron to tile 6 and gold to tile 8 —
-    /// `(!dontStarve || drunk)` (`WorldGen.cs:11280`, `:11292`) gates both
+    /// `(!dontStarve || drunk)` (`WorldGen.cs:11307`, `:11319`) gates both
     /// flips, so no lead 167 / platinum 169 rolls. The sweep needs several
     /// streams because a classic world rolls lead/platinum roughly a quarter
     /// of the time each; with the pin on it must never roll either.
@@ -1734,10 +1735,12 @@ mod worldgen_caves {
     }
 
     /// t3 — the vein size inside the C# walker's bounds: `OreRunner`
-    /// (`WorldGen.cs:48831-48900`) lays shrinking Manhattan discs — per
-    /// step the radius is `strength · (left/steps) · 0.5 · (1 +
-    /// Next(-10, 11) · 0.015)`, so the copper/iron deep band's worst case
-    /// (strength 8, steps 8) sums to ≈ 217 placed tiles.
+    /// (`WorldGen.cs:49307-49414`) steps a shrinking scan box
+    /// `val ± strength · (left/steps) · 0.5` (`:49336-49341`), while the
+    /// per-tile Manhattan disc test uses the unshrunk radius
+    /// `strength · 0.5 · (1 + Next(-10, 11) · 0.015)` (`:49362`), so the
+    /// copper/iron deep band's worst case (strength 8, steps 8) sums to
+    /// ≈ 217 placed tiles.
     #[test]
     fn vein_size_bounds() {
         // The worst case: the deep band's upper corners.
@@ -1763,11 +1766,11 @@ mod worldgen_caves {
         assert!(small >= 1 && small <= 40, "the min-parameter vein: {small}");
     }
 
-    /// W4-d107 — the remix branch's band deltas (`WorldGen.cs:13304-13334`,
-    /// `:13382-13395`): the silver/gold deep bands move to
+    /// W4-d107 — the remix branch's band deltas (`WorldGen.cs:13351-13397`):
+    /// the silver/gold deep bands move to
     /// `[worldSurface, rockLayer)`, the closing evil band densifies to
     /// `4.25E-05` on the same shallow window; every other row keeps the
-    /// normal branch's values (`:13191-13301` vs `:13462-13508`).
+    /// normal branch's values (`:13252-13459` remix vs `:13460-13666` normal).
     #[test]
     fn w4_d107_the_remix_band_table_moves_the_deep_silver_gold_and_evil_windows() {
         let layers = layers_for(60, 240);
@@ -1780,16 +1783,16 @@ mod worldgen_caves {
         for i in [0, 1, 2, 3, 4, 5, 9, 10] {
             assert_eq!(remix[i], normal[i], "band {i} must match the normal branch");
         }
-        // The shallow silver band (`:13301`): [rockLayer - 100, height - 250).
+        // The shallow silver band (`:13351-13364`): [rockLayer - 100, height - 250).
         assert_eq!((remix[6].2, remix[6].3), (rl - 100, 240 - 250));
         assert_eq!(remix[6].1, 2.6e-5);
-        // The silver deep band (`:13317`): [worldSurface, rockLayer).
+        // The silver deep band (`:13367-13380`): [worldSurface, rockLayer).
         assert_eq!((remix[7].2, remix[7].3), (ws, rl));
         assert_eq!(remix[7].1, 1.5e-4);
-        // The gold deep band (`:13333`): the same window.
+        // The gold deep band (`:13383-13396`): the same window.
         assert_eq!((remix[8].2, remix[8].3), (ws, rl));
         assert_eq!(remix[8].1, 1.2e-4);
-        // The closing evil band (`:13391-13393`): denser, shallower.
+        // The closing evil band (`:13445-13458`): denser, shallower.
         assert_eq!(remix[11].1, 4.25e-5);
         assert_eq!((remix[11].2, remix[11].3), (ws, rl));
         assert_eq!(remix[11].0, 22);
@@ -1824,7 +1827,7 @@ mod worldgen_caves {
     /// W4-d107 — a drunk world places BOTH tiers of a pair inside one band's
     /// window (the re-roll is live), keeps `world.ore_tiers` at the Reset
     /// roll, and grows both evil ores from the half-density split
-    /// (`:13577-13587`). The classic control on the same seed and stream
+    /// (`:13433-13443` remix, `:13640-13650` normal). The classic control on the same seed and stream
     /// start places only the rolled tier per band.
     #[test]
     fn w4_d107_the_drunk_world_mixes_tiers_and_splits_the_evil_band() {
@@ -1947,7 +1950,7 @@ mod worldgen_caves {
 
     /// t4 — the SurfaceCaves passages open the surface: the C# scan starts
     /// every runner at the first active tile from the sky
-    /// (`WorldGen.cs:12184-12191`), so each passage's mouth is the surface
+    /// (`WorldGen.cs:12224-12231`), so each passage's mouth is the surface
     /// itself. The canvas is the vanilla small world's 4200-tile width —
     /// the group counts (`maxTilesX * 0.002` and friends) round to zero on
     /// anything narrower. Pinned for the fixed pass seed on the flat
@@ -1998,7 +2001,7 @@ mod worldgen_caves {
         );
     }
 
-    /// W4-d107 — the SurfaceCaves remix triple (`WorldGen.cs:12170-12175`):
+    /// W4-d107 — the SurfaceCaves remix triple (`WorldGen.cs:12210-12215`):
     /// groups 1-3 run `count * 3` runners; group 4 does not. Observable on
     /// the stream state — a remix world draws strictly more than the classic
     /// one on the same seed (the extra column rolls + runner ledgers), and
@@ -2052,7 +2055,7 @@ mod worldgen_caves {
         assert_eq!(n as usize, tx.len());
     }
 
-    /// `:12184`: the `(double)j < worldSurfaceHigh` scan includes the row
+    /// `:12224`: the `(double)j < worldSurfaceHigh` scan includes the row
     /// `floor(worldSurfaceHigh)` when the anchor is fractional; the old
     /// `0..(int)scan_to` dropped it on the deepest column.
     #[test]
@@ -2069,7 +2072,7 @@ mod worldgen_caves {
         assert_eq!(first_active(&world, 100, 259.9), None);
     }
 
-    /// `:13191`: the remix branch's band-0 count is the f32 product; every
+    /// `:13254`: the remix branch's band-0 count is the f32 product; every
     /// other band is the f64 one.
     #[test]
     fn a_caves_p3_the_remix_band_zero_count_is_float() {
@@ -2086,10 +2089,10 @@ mod worldgen_caves {
 
     /// `WorldGen.cs:12238`: the group-2 exclusion upper literal is
     /// `0.5700000000000001` (one ULP above `0.57`, equal to `1.0 - 0.43`).
-    /// The first column above `width * 0.57` is 2394 / 3648 / 4788 for the
-    /// three vanilla widths; the old `0.57` literal accepted it for
-    /// 4200/8400 (6400's rounded product already rejected it), while C#
-    /// re-rolls.
+    /// The first column at `width * 0.57` is 2394 / 3648 / 4788 for the
+    /// three vanilla widths; the old `0.57` literal accepted it on all three
+    /// (4200*0.57 = 2394.0, 6400*0.57 = 3647.9999999999995, 8400*0.57 =
+    /// 4788.0), while the C# literal re-rolls it on all three.
     #[test]
     fn surface_caves_group2_mid_hi_is_the_csharp_ulp_literal() {
         assert_eq!(SURFACE_CAVES_GROUP2_MID_HI.to_bits(), 0x3FE2_3D70_A3D7_0A3E);
@@ -2103,9 +2106,13 @@ mod worldgen_caves {
         }
     }
 
-    /// A synthetic open-to-the-floor column skips its tunnel SLOT but the
-    /// pass keeps going: every slot still spends its `Next(450, width-450)`
-    /// column draw (the old code returned from the whole pass on the first).
+    /// Port-only guard (NOT a C# contract): C# Tunnels (`WorldGen.cs:11794-11806`)
+    /// increments `j` with no height bound, so an all-air column throws
+    /// `IndexOutOfRangeException` on `Main.tile[num2, j]` and aborts the pass.
+    /// Rust deliberately skips the tunnel SLOT and keeps going (caves.rs:109-115):
+    /// every slot still spends its `Next(450, width-450)` column draw (the old
+    /// code returned from the whole pass on the first). Deliberate deviation,
+    /// recorded in docs/ANALYSIS.md.
     #[test]
     fn a_caves_p3_the_open_bottom_skips_one_slot_not_the_pass() {
         let (w, h) = (4200, 400);
@@ -2130,7 +2137,7 @@ mod worldgen_caves {
     }
 
     /// A2-1 gate: `noSurface` / `surfaceIsDesert` skip the Tunnels pass before
-    /// any draw (`WorldGen.cs:11720`).
+    /// any draw (`WorldGen.cs:11756`).
     #[test]
     fn a2_1_tunnels_seed_gates_draw_nothing() {
         use crate::seeds::MicroSeedFlags;
@@ -2165,7 +2172,7 @@ mod worldgen_caves {
     }
 
     /// A2-3: the hellstone count is `(int)(4200*1200*0.0008) = 4032` and the
-    /// blob window is `[maxTilesY-140, maxTilesY)` (`WorldGen.cs:13803-13805`).
+    /// blob window is `[maxTilesY-140, maxTilesY)` (`WorldGen.cs:13867-13870`).
     #[test]
     fn a2_3_hellstone_count_window_and_replay() {
         assert_eq!(((4200 * 1200) as f64 * 0.0008) as i32, 4032);
@@ -2224,7 +2231,7 @@ mod worldgen_caves {
         assert!(carved > 50, "the caverer opens a pocket ({carved})");
     }
 
-    /// W4-d107 — the SurfaceCaves noSurface gate (`WorldGen.cs:12164`): the
+    /// W4-d107 — the SurfaceCaves noSurface gate (`WorldGen.cs:12204`): the
     /// whole pass returns before any draw — the stream state is untouched
     /// and the canvas stays flat.
     #[test]

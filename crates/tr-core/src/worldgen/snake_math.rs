@@ -124,7 +124,9 @@ impl std::ops::Sub for Vec2 {
 impl std::ops::Neg for Vec2 {
     type Output = Vec2;
     fn neg(self) -> Vec2 {
-        Vec2::new(-self.x, -self.y)
+        // `0.0 - x`, not unary `-x`: C# `Vector2D.Negate`/`operator -`
+        // (`Vector2D.cs:285-289/:353-357`) keeps `+0.0` for a `+0.0` input.
+        Vec2::new(0.0 - self.x, 0.0 - self.y)
     }
 }
 
@@ -289,5 +291,19 @@ mod tests {
         assert_ne!(d.y, 7.0 / 3.0);
         // A power-of-two divisor is exact either way.
         assert_eq!(Vec2::new(5.0, 7.0) / 4.0, Vec2::new(1.25, 1.75));
+    }
+
+    /// `Vector2D.Negate`/`operator -` (`Vector2D.cs:285-289/:353-357`) is
+    /// `0.0 - x`, so negating `+0.0` stays `+0.0` (not IEEE unary `-x`'s `-0.0`).
+    #[test]
+    fn vec2_neg_matches_csharp_signed_zero() {
+        let p = Vec2::new(0.0, -0.0);
+        assert_eq!(p.x.to_bits(), 0.0f64.to_bits());
+        let n = -p;
+        assert_eq!(n.x.to_bits(), (0.0f64 - 0.0f64).to_bits());
+        assert_eq!(n.y.to_bits(), (0.0f64 - (-0.0f64)).to_bits());
+        assert_eq!(n.x.to_bits(), 0.0f64.to_bits());
+        assert_eq!((-Vec2::new(-0.0, 1.5)).x.to_bits(), 0.0f64.to_bits());
+        assert_eq!((-Vec2::new(-0.0, 1.5)).y, -1.5);
     }
 }

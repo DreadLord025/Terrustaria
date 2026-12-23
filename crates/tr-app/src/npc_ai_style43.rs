@@ -1,5 +1,5 @@
 //! S1-D-3 (aiStyle-43) — the Queen Bee's machine: `NPC.AI()`'s
-//! `else if (this.aiStyle == 43)` arm (`NPC.cs:30417-31113`), the ONLY
+//! `else if (this.aiStyle == 43)` arm (`NPC.cs:30417-31114`), the ONLY
 //! user of the style in the C# (`SetDefaults` case 222, `NPC.cs:11895`;
 //! `NPCID.QueenBee = 222`, `NPCID.cs:11515`). The boss cycles the hover
 //! state 0 (the even `ai[1]` half aims/charges at 12+7·enrage, the odd
@@ -226,7 +226,7 @@ fn normalize(x: f32, y: f32) -> (f32, f32) {
     (x * inv, y * inv)
 }
 
-/// One fixed step of the aiStyle-43 arm (`NPC.cs:30417-31113`).
+/// One fixed step of the aiStyle-43 arm (`NPC.cs:30417-31114`).
 /// `zone_jungle` is `Main.player[target].ZoneJungle` (the axis arm feeds
 /// `player.zones.jungle`, the Golem precedent); `expert` is
 /// `Main.expertMode` (the caller's flag — see the module doc and
@@ -500,7 +500,7 @@ pub fn queen_bee_ai_with_ticker(
             npc.sprite_dir = npc.facing;
             return out;
         }
-        // `:30663-30752` — the odd half: the turn-around. The facing
+        // `:30663-30753` — the odd half: the turn-around. The facing
         // follows the velocity sign; num630 is the turn distance
         // (600, the expert HP ladder 300/450/500/550, minus
         // `(int)(100f * num619)`).
@@ -1306,7 +1306,7 @@ mod tests {
         assert!((s5 - 24.0).abs() < 1e-3, "expert low HP speed {s5}");
     }
 
-    /// `NPC.cs:30365-30430` — the hover: the ±(12+3·enrage) Y cap, the
+    /// `NPC.cs:30596-30661` — the hover: the ±(12+3·enrage) Y cap, the
     /// 0.15+0.5·enrage accel, the X band (>600 / <300 / ×0.8) and the
     /// ±16 X cap.
     #[test]
@@ -1337,7 +1337,7 @@ mod tests {
         queen_bee_ai(&mut n3, &w, &p3, true, false, &mut rng);
         assert!((n3.vx - (10.0 - 0.15)).abs() < 1e-6, "vx {}", n3.vx);
         // The accel toward the player: the player is ABOVE (1000 <
-        // 2000) → vy -= 0.15 from 0 (`:30393-30400`).
+        // 2000) → vy -= 0.15 from 0 (`:30624-30631`).
         let mut n4 = bee(2000.0, 2000.0);
         queen_bee_ai(&mut n4, &w, &p, true, false, &mut rng);
         assert_eq!(n4.vy, -0.15);
@@ -1351,7 +1351,7 @@ mod tests {
         assert_eq!(n5.vy, -15.0);
     }
 
-    /// `NPC.cs:30432-30521` — the odd half: the turn triggers (facing
+    /// `NPC.cs:30663-30753` — the odd half: the turn triggers (facing
     /// away past num630, or |dy| > num630·1.5), the enrage ×0.5 brake
     /// ONLY on the trigger tick, the decel chain and the
     /// |vx|+|vy| < num632 hand-off.
@@ -1360,7 +1360,7 @@ mod tests {
         let w = air();
         // Player to the RIGHT (num631 = -1), NPC velocity NEGATIVE →
         // facing -1 == num631 (facing away), dx ≈ 690 > 600 → the turn
-        // triggers (`:30462-30472`).
+        // triggers (`:30699-30703`).
         let p = player_at(&w, 2700.0, 2000.0 + 12.0);
         let mut n = bee(2000.0, 2000.0);
         n.ai[1] = 1.0; // odd.
@@ -1462,7 +1462,7 @@ mod tests {
         assert_eq!(n6.ai[2], 0.0);
     }
 
-    /// `NPC.cs:30533-30543` — the climb's STRICT 200-px hand-off into
+    /// `NPC.cs:30754-30774` — the climb's STRICT 200-px hand-off into
     /// state 1 with ai[1]=0; the -200f offset rides BEFORE the sqrt.
     #[test]
     fn s1_d_3_s43_the_climb_hands_off_inside_200() {
@@ -1487,7 +1487,7 @@ mod tests {
         assert!(n2.net_update);
         // Far: the ±0.07 approach with the reversal double-add — the
         // first add must leave vx still negative (-0.1 + 0.07 = -0.03)
-        // for the second to fire (`:30548-30551`).
+        // for the second to fire (`:30776-30783`).
         let p3 = player_at(&w, 2600.0, 2600.0);
         let mut n3 = bee(2000.0, 2000.0);
         n3.ai[0] = 2.0;
@@ -1631,7 +1631,7 @@ mod tests {
         assert!(out4.stinger.is_some(), "num693 30-5 = 25 fires");
     }
 
-    /// `NPC.cs:30708-30745`, `:30829-30834` — the barrage: the
+    /// `NPC.cs:30960-30996`, `:31081-31088` — the barrage: the
     /// `ai[1] % 40 == 39` fire tick, the NPC-bottom < player-TOP gate,
     /// the 719/11/300 payload, the ±80/±40 jitter windows (enrage
     /// shrinks them to 41/21, floored at 1), and the
@@ -1692,7 +1692,7 @@ mod tests {
         assert!((sp6 - 10.0).abs() < 1e-3, "expert speed 8+2, got {sp6}");
     }
 
-    /// `NPC.cs:30746-30828` — the barrage movement: the blocked chase
+    /// `NPC.cs:30997-31080` — the barrage movement: the blocked chase
     /// adds num647 ONCE on reversal; the visible >100 branch adds
     /// ×2f; enrage OVERRIDES the blocked accel to 0.5.
     #[test]
@@ -1734,7 +1734,7 @@ mod tests {
         assert!((n3.vx - (-0.6 + 0.5 + 0.5)).abs() < 1e-6, "vx {}", n3.vx);
     }
 
-    /// `NPC.cs:30836-30859` — the return: the (v·14 + n̂·14)/15 steer,
+    /// `NPC.cs:31090-31113` — the return: the (v·14 + n̂·14)/15 steer,
     /// localAI[0]=1, and the STRICT 2000-px hand-off (num620 measured
     /// at the tick head).
     #[test]

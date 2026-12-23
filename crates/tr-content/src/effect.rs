@@ -13,7 +13,11 @@ use crate::xnb::{ByteReader, XnbFile};
 pub fn load_effect_pass_names(path: impl AsRef<Path>) -> Result<Vec<String>> {
     let raw = std::fs::read(path.as_ref())?;
     let xnb = XnbFile::read(&raw)?;
-    if !xnb.asset_reader()?.contains("EffectReader") {
+    // Match the reader type name, not a substring: `SoundEffectReader` contains
+    // `EffectReader` and would otherwise pass the gate.
+    let reader = xnb.asset_reader()?;
+    let reader_type = reader.split(',').next().unwrap_or(reader).trim();
+    if reader_type.rsplit('.').next() != Some("EffectReader") {
         bail!("{}: not an Effect asset", path.as_ref().display());
     }
     pass_names_from_payload(&xnb.payload)
@@ -251,5 +255,21 @@ mod tests {
         assert!(pass_names_from_payload(&payload).is_err());
         let payload = (-1i32).to_le_bytes().to_vec();
         assert!(pass_names_from_payload(&payload).is_err());
+    }
+
+    /// A SoundEffect XNB (`SoundEffectReader`) must not pass the Effect gate
+    /// even though its reader type name contains the substring `EffectReader`.
+    #[test]
+    fn test_load_effect_pass_names_rejects_sound_effect_xnb() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/Content/Sounds/Coin_0.xnb"
+        );
+        if !std::path::Path::new(path).exists() {
+            eprintln!("Coin_0.xnb not present; skipping");
+            return;
+        }
+        let err = load_effect_pass_names(path).expect_err("SoundEffect XNB must be rejected");
+        assert!(err.to_string().contains("not an Effect asset"), "{err}");
     }
 }

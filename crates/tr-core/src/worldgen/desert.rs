@@ -37,8 +37,8 @@
 //! pass state swapped into `world.frame_rng` for the call
 //! ([`frame_on_pass_rng`]); `PlaceSandColumn`'s per-cell `SquareWallFrame` does
 //! the same; the
-//! `Main.tileSolid[484] = false` poke is a load-order detail the port's tile
-//! data does not model.
+//! `Main.tileSolid[484] = false` prologue poke (`WorldGen.cs:12548`) rides
+//! the live `World::tile_solid_484` slot, cleared at `full_desert` entry.
 
 use crate::framing::{reframe_rect_cross, reframe_walls_area};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
@@ -1037,6 +1037,10 @@ pub(crate) fn full_desert(
     chance_of_entrance: f64,
     rng: &mut Rng,
 ) -> bool {
+    // `WorldGen.cs:12548` — the DesertBiome pass prologue clears
+    // RollingCactus 484's solidity (`Main.tileSolid[484] = false`, the live
+    // `World::tile_solid_484` slot mirror; boot value is solid, `Main.cs:7750`).
+    world.tile_solid_484 = false;
     let mut num = 0;
     let mut num2 = dungeon_side;
     let num3 = world.width / 2;
@@ -1362,6 +1366,20 @@ mod tests {
         // The anniversary world has no entrance carve: its hive bounds
         // still land (the hive runs unconditionally).
         assert!(gv_b.desert_hive.is_some());
+    }
+
+    /// `WorldGen.cs:12548` — the DesertBiome pass prologue clears
+    /// `Main.tileSolid[484]`; the live slot mirror is false after the pass
+    /// (and booted true, `Main.cs:7750`).
+    #[test]
+    fn full_desert_clears_rolling_cactus_solidity() {
+        let mut world = flat(4200, 1200);
+        world.world_surface = 400.0;
+        assert!(world.tile_solid_484, "boot tileSolid[484] is solid");
+        let mut gv = super::super::pipeline::GenVars::default();
+        let mut rng = Rng(0x5EED);
+        full_desert(&mut world, &mut gv, -1, 400.0, 0.5, &mut rng);
+        assert!(!world.tile_solid_484, "the pass prologue clears tileSolid[484]");
     }
 
     /// W4-g40 hive-smooth witness 1: the `PostPlacementEffect` map marks the

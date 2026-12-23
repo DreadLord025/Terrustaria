@@ -5082,6 +5082,23 @@ mod tests {
                 .any(|r| matches!(r.kind, 280 | 281 | 284 | 285 | 953 | 946 | 3068 | 3069 | 3084 | 4341 | 6165))
         });
         assert!(reset_rows, "the reset chest takes the surface weapon arm");
+        // c4897: the reset (`num9 = 0; num10 = 0; flag = true`, `:36552-36557`)
+        // runs AFTER the flag8 gate, and `:36531` reads the PRE-reset
+        // num10 = 832, so the same style-12 preset chest at hell depth (floor
+        // 502 > height - 205 = 395) is NOT flag8: no hell main, and the
+        // num10 == 0 deepest weapon (49/50/53/54, `:37609-37630`) stocks.
+        let mut wh = deep_rig();
+        put_chest(&mut wh, 100, 500);
+        for seed in 1u64..40 {
+            let mut stock = ChestStock::new(seed, false);
+            let mut rng = tr_core::UnifiedRandom::new(seed as i32);
+            let rows = stock_chest_at(&mut stock, &wh, 100, 500, true, 12, 21, 832, &mut rng);
+            assert!(
+                matches!(rows[0].kind, 49 | 50 | 53 | 54),
+                "the hell-depth style-12 preset chest resets to num10 = 0, not flag8 ({seed}: {})",
+                rows[0].kind
+            );
+        }
     }
 
     // --- W5-chest-order: the RNG-order / flag-placement witnesses ----------

@@ -540,7 +540,15 @@ impl App {
                 self.journey.scroll =
                     j::effective_scroll(items.len(), l.list, self.journey.scroll);
                 if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
-                    self.research.clear_newly_researched(items[i]);
+                    // `DrawSlot`'s hover arm (`UICreativeItemGrid.cs:22-29`) via
+                    // the shared helper: the base `slot_hovering` gate includes
+                    // `!PlayerInput.IgnoreMouseInterface` (`UIDynamicItemCollection.cs:52`).
+                    let fx = crate::ui::creative_items::hover_effects(
+                        !self.ignoring_mouse_interface(),
+                    );
+                    if fx.clear_newly {
+                        self.research.clear_newly_researched(items[i]);
+                    }
                 }
                 if let Some(offset) = self.journey.scroll_drag {
                     if self.mine_down {

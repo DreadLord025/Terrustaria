@@ -297,7 +297,7 @@ pub fn ai_style13_net(
         num215 *= num217;
         num216 *= num217;
     }
-    // `:22679-22694` — the X steering (the 1.5× sign-flip double-add).
+    // `:22805-22820` — the X steering (the 1.5× sign-flip double-add).
     if npc.x < anchor_x + num215 {
         npc.vx += num213;
         if npc.vx < 0.0 && num215 > 0.0 {
@@ -309,7 +309,7 @@ pub fn ai_style13_net(
             npc.vx -= num213 * 1.5;
         }
     }
-    // `:22695-22710` — the Y steering.
+    // `:22821-22836` — the Y steering.
     if npc.y < anchor_y + num216 {
         npc.vy += num213;
         if npc.vy < 0.0 && num216 > 0.0 {
@@ -321,7 +321,7 @@ pub fn ai_style13_net(
             npc.vy -= num213 * 1.5;
         }
     }
-    // `:22711-22733` — the per-type velocity clamps.
+    // `:22837-22859` — the per-type velocity clamps.
     let cap = if npc_type == 43 {
         if get_good_world { 3.5 } else { 3.0 }
     } else if npc_type == 175 {
@@ -331,7 +331,7 @@ pub fn ai_style13_net(
     };
     npc.vx = npc.vx.clamp(-cap, cap);
     npc.vy = npc.vy.clamp(-cap, cap);
-    // `:22734-22750` — the facing/rotation (`(float)Math.Atan2`, the
+    // `:22860-22876` — the facing/rotation (`(float)Math.Atan2`, the
     // double widening then the f32 cast).
     if npc_type == 259 || npc_type == 260 {
         npc.rotation = (num216 as f64).atan2(num215 as f64) as f32 + 1.57;
@@ -345,7 +345,7 @@ pub fn ai_style13_net(
             npc.rotation = (num216 as f64).atan2(num215 as f64) as f32 + 3.14;
         }
     }
-    // `:22751-22763` — the collideX bounce (the strict ±2 floors).
+    // `:22877-22889` — the collideX bounce (the strict ±2 floors).
     if npc.collide_x {
         npc.net_update = true;
         npc.vx = npc.old_vx * -0.7;
@@ -356,7 +356,7 @@ pub fn ai_style13_net(
             npc.vx = -2.0;
         }
     }
-    // `:22764-22776` — the collideY bounce.
+    // `:22890-22902` — the collideY bounce.
     if npc.collide_y {
         npc.net_update = true;
         npc.vy = npc.old_vy * -0.7;
@@ -367,23 +367,23 @@ pub fn ai_style13_net(
             npc.vy = -2.0;
         }
     }
-    // `:22777-22780` — the client return: a client never runs the
+    // `:22903-22906` — the client return: a client never runs the
     // firing-distance flag or the 101/260 shot/spawn arms.
     if net_mode == 1 {
         return out;
     }
-    // `:22781` — the firing-distance flag (targetPos = the player's
+    // `:22907-22908` — the firing-distance flag (targetPos = the player's
     // centre, shootPos = the NPC's centre — the C# named-arg order).
     let (cx, cy) = npc.center();
     let flag23 = crate::npc_ai_bat::global_firing_distance_check((cx, cy), (pcx, pcy));
-    // `:22782-22809` — the Clinger's cursed-flame shot.
+    // `:22909-22939` — the Clinger's cursed-flame shot.
     if npc_type == 101 && !p.dead {
         if npc.just_hit {
             npc.local_ai[0] = 0.0;
         }
         npc.local_ai[0] += 1.0;
         if npc.local_ai[0] >= 120.0 {
-            // `:22791` — `(!SolidCollision & flag23) && CanHit` (the &
+            // `:22918` — `(!SolidCollision & flag23) && CanHit` (the &
             // is non-short-circuit but flag23 is already computed).
             let solid = crate::player::Player::solid_collision(world, npc.x, npc.y, w, h);
             if (!solid & flag23)
@@ -391,7 +391,7 @@ pub fn ai_style13_net(
                     world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
                 )
             {
-                // `:22793-22799` — the 10-speed jittered aim; the X
+                // `:22920-22927` — the 10-speed jittered aim; the X
                 // jitter draws BEFORE the Y jitter. The aim reads the
                 // player's FLOAT half-width (`position + width * 0.5`).
                 let num218 = 10f32;
@@ -402,23 +402,23 @@ pub fn ai_style13_net(
                 let k = num218 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
                 ax *= k;
                 ay *= k;
-                // `:22800-22802` — CursedFlame 96, classic damage 22
+                // `:22928-22930` — CursedFlame 96, classic damage 22
                 // (`GetAttackDamage_ForProjectiles(22f, 17.6f)`, the
                 // single-difficulty fold); timeLeft 300 is the
                 // caller's write; the counter resets.
                 out.cursed_flame = Some(CursedFlameShot { x: sx, y: sy, vx: ax, vy: ay });
                 npc.local_ai[0] = 0.0;
             } else {
-                // `:22806` — the blocked gate parks at 100.
+                // `:22936` — the blocked gate parks at 100.
                 npc.local_ai[0] = 100.0;
             }
         }
     }
-    // `:22810-22813` — only the 260 with a live player continues.
+    // `:22940-22943` — only the 260 with a live player continues.
     if npc_type != 260 || p.dead {
         return out;
     }
-    // `:22814-22822` — the spore timer.
+    // `:22944-22952` — the spore timer.
     if npc.just_hit {
         npc.local_ai[0] = 0.0;
     }
@@ -426,14 +426,14 @@ pub fn ai_style13_net(
     if npc.local_ai[0] < 150.0 {
         return out;
     }
-    // `:22823-22846` — the spore spawn gate + aim.
+    // `:22953-22971` — the spore spawn gate + aim.
     let solid = crate::player::Player::solid_collision(world, npc.x, npc.y, w, h);
     if (!solid & flag23)
         && crate::projectile::can_hit(
             world, npc.x, npc.y, w, h, p.x, p.y, p.width as f32, p.height as f32,
         )
     {
-        // `:22825-22836` — the 14-speed aim. The X jitter draws first;
+        // `:22955-22966` — the 14-speed aim. The X jitter draws first;
         // the `num221` lift reads the STEERING num216 (the movement
         // block's leftover delta — the verbatim quirk), zeroed when it
         // is positive; the Y jitter draws after.
@@ -449,7 +449,7 @@ pub fn ai_style13_net(
         let k = num220 / ((ax * ax + ay * ay) as f64).sqrt() as f32;
         ax *= k;
         ay *= k;
-        // `:22837-22841` — NewNPC(261) at the INT centre; the velocity
+        // `:22968-22971` — NewNPC(261) at the INT centre; the velocity
         // + netUpdate writes ride the request; the counter resets.
         out.fungi_spore = Some(FungiSporeSpawn {
             x: cx as i32,
@@ -459,7 +459,7 @@ pub fn ai_style13_net(
         });
         npc.local_ai[0] = 0.0;
     } else {
-        // `:22845` — the blocked gate parks at 130.
+        // `:22976` — the blocked gate parks at 130.
         npc.local_ai[0] = 130.0;
     }
     out
@@ -548,7 +548,7 @@ mod tests {
         }
     }
 
-    /// `:22619-22622` — the 5-fluff InWorld guard returns untouched
+    /// `:22745-22748` — the 5-fluff InWorld guard returns untouched
     /// (no target pick, no timer, no draws).
     #[test]
     fn w4_d23_s13_the_out_of_world_anchor_returns_draw_free() {
@@ -587,7 +587,7 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(2));
     }
 
-    /// `:22636-22750` — the ManEater steering: the 0.035 accel toward
+    /// `:22762-22876` — the ManEater steering: the 0.035 accel toward
     /// the anchor+delta on both axes, the ±3 clamp, the right-face
     /// atan2 rotation, the ai[2] tick. Draw-free (no shot arm).
     #[test]
@@ -600,16 +600,16 @@ mod tests {
         let out = ai_style13(&mut n, &w, &[cand(&p)], 0, 43, false, &mut rng);
         assert_eq!(out, Style13Out::default());
         assert_eq!(n.target, 0);
-        assert_eq!(n.ai[2], 1.0, "the timer tick (:22660)");
+        assert_eq!(n.ai[2], 1.0, "the timer tick (:22786)");
         // num215 = 1710 - 15 - 1608 = 87; num216 = 1621 - 15 - 1608 = -2.
-        assert!((n.vx - 0.035).abs() < 1e-6, "the X accel (:22681)");
-        assert!((n.vy - 0.035).abs() < 1e-6, "the Y accel (:22697)");
-        assert_eq!(n.sprite_dir, 1, "the right face (:22742)");
-        assert!((n.rotation - (-2f32).atan2(87f32)).abs() < 1e-6, "the atan2 (:22743)");
+        assert!((n.vx - 0.035).abs() < 1e-6, "the X accel (:22807)");
+        assert!((n.vy - 0.035).abs() < 1e-6, "the Y accel (:22823)");
+        assert_eq!(n.sprite_dir, 1, "the right face (:22868)");
+        assert!((n.rotation - (-2f32).atan2(87f32)).abs() < 1e-6, "the atan2 (:22869)");
         assert_eq!(rng, UnifiedRandom::new(3));
     }
 
-    /// `:22682-22685` — the sign-flip double-add: a leftward velocity
+    /// `:22808-22811` — the sign-flip double-add: a leftward velocity
     /// steering right gets 0.035 + 0.035*1.5 in one tick.
     #[test]
     fn w4_d23_s13_the_sign_flip_double_add() {
@@ -624,7 +624,7 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(4));
     }
 
-    /// `:22660-22668` — the enrage ladder: 300 -> 301 keeps the counter
+    /// `:22786-22794` — the enrage ladder: 300 -> 301 keeps the counter
     /// (the range scales ×1.3 int-truncated); 450 -> 451 resets to 0.
     #[test]
     fn w4_d23_s13_the_enrage_ladder_ticks_and_resets() {
@@ -637,11 +637,11 @@ mod tests {
         assert_eq!(n.ai[2], 301.0, "past 300 the counter keeps climbing");
         n.ai[2] = 450.0;
         ai_style13(&mut n, &w, &[cand(&p)], 0, 56, false, &mut rng);
-        assert_eq!(n.ai[2], 0.0, "past 450 the reset (:22666)");
+        assert_eq!(n.ai[2], 0.0, "past 450 the reset (:22792)");
         assert_eq!(rng, UnifiedRandom::new(5));
     }
 
-    /// `:22751-22763` — the collideX bounce: oldVelocity × -0.7 with
+    /// `:22877-22889` — the collideX bounce: oldVelocity × -0.7 with
     /// the strict ±2 floor, netUpdate. Draw-free.
     #[test]
     fn w4_d23_s13_the_collide_bounce_floors_at_two() {
@@ -652,18 +652,18 @@ mod tests {
         n.old_vx = 1.0; // ×-0.7 = -0.7 -> the -2 floor
         let mut rng = UnifiedRandom::new(6);
         ai_style13(&mut n, &w, &[cand(&p)], 0, 56, false, &mut rng);
-        assert_eq!(n.vx, -2.0, "the strict floor (:22759-22762)");
-        assert!(n.net_update, "the bounce nets (:22753)");
+        assert_eq!(n.vx, -2.0, "the strict floor (:22885-22888)");
+        assert!(n.net_update, "the bounce nets (:22879)");
         // A strong bounce keeps the ×-0.7 value (no floor).
         n.collide_x = true;
         n.old_vx = 10.0;
         ai_style13(&mut n, &w, &[cand(&p)], 0, 56, false, &mut rng);
-        assert!((n.vx - (-7.0)).abs() < 1e-5, "the -0.7 bounce (:22754)");
+        assert!((n.vx - (-7.0)).abs() < 1e-5, "the -0.7 bounce (:22880)");
         assert_eq!(rng, UnifiedRandom::new(6));
     }
 
-    /// `:22734-22737` — the fungi bulbs rotate +1.57f and never write
-    /// spriteDirection; `:22745-22749` — the others face left +3.14f.
+    /// `:22860-22863` — the fungi bulbs rotate +1.57f and never write
+    /// spriteDirection; `:22871-22875` — the others face left +3.14f.
     #[test]
     fn w4_d23_s13_the_bulb_rotation_and_the_left_face() {
         let w = anchor_world();
@@ -682,14 +682,14 @@ mod tests {
         // The ManEater faces left with the +3.14 fold.
         let mut m = member(&STYLE13_ROWS[0], 1600.0, 1600.0);
         ai_style13(&mut m, &w, &[cand(&p)], 0, 43, false, &mut rng);
-        assert_eq!(m.sprite_dir, -1, "the left face (:22747)");
+        assert_eq!(m.sprite_dir, -1, "the left face (:22873)");
         // num215 = 1410 - 15 - 1608 = -213; num216 = 1621 - 15 - 1608 = -2.
         let expect = (-2f32).atan2(-213f32) + 3.14;
         assert!((m.rotation - expect).abs() < 1e-5, "the +3.14 left rotation");
         assert_eq!(rng, UnifiedRandom::new(7));
     }
 
-    /// `:22782-22809` — the Clinger shot RNG census: at localAI[0] 119
+    /// `:22909-22939` — the Clinger shot RNG census: at localAI[0] 119
     /// the ++ reaches 120, the open-air gate passes, and EXACTLY two
     /// `Next(-10, 11)` draws fire (X then Y). The manual replay on a
     /// cloned stream reproduces the 10-speed aim bit-for-bit; the
@@ -703,7 +703,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let out = ai_style13(&mut n, &w, &[cand(&p)], 0, 101, false, &mut rng);
         let shot = out.cursed_flame.expect("the shot fired");
-        assert_eq!(n.local_ai[0], 0.0, "the shot resets (:22802)");
+        assert_eq!(n.local_ai[0], 0.0, "the shot resets (:22932)");
         // The manual replay in the C#'s draw order.
         let mut replay = UnifiedRandom::new(42);
         let sx = 1650.0 + 30.0 * 0.5;
@@ -717,8 +717,8 @@ mod tests {
         assert_eq!(rng, replay, "exactly the two jitters, in C# order");
     }
 
-    /// `:22791`/`:22806` — a solid-body Clinger parks at 100 and draws
-    /// NOTHING; `:22784-22787` — justHit zeroes the counter first.
+    /// `:22918`/`:22936` — a solid-body Clinger parks at 100 and draws
+    /// NOTHING; `:22911-22915` — justHit zeroes the counter first.
     #[test]
     fn w4_d23_s13_the_blocked_clinger_parks_at_100_draw_free() {
         let mut w = anchor_world();
@@ -738,18 +738,18 @@ mod tests {
         let out = ai_style13(&mut n, &w, &[cand(&p)], 0, 101, false, &mut rng);
         assert_eq!(out.cursed_flame, None, "the solid gate blocks");
         // justHit zeroed, ++ -> 1 (< 120): the shot arm never runs.
-        assert_eq!(n.local_ai[0], 1.0, "the justHit reset (:22786)");
+        assert_eq!(n.local_ai[0], 1.0, "the justHit reset (:22913)");
         assert_eq!(rng, UnifiedRandom::new(8));
         // Without justHit the counter reaches 120 and parks at 100.
         n.local_ai[0] = 119.0;
         n.just_hit = false;
         let out = ai_style13(&mut n, &w, &[cand(&p)], 0, 101, false, &mut rng);
         assert_eq!(out.cursed_flame, None);
-        assert_eq!(n.local_ai[0], 100.0, "the blocked park (:22806)");
+        assert_eq!(n.local_ai[0], 100.0, "the blocked park (:22936)");
         assert_eq!(rng, UnifiedRandom::new(8), "the blocked gate draws nothing");
     }
 
-    /// `:22823-22841` — the 260 spore RNG census: at localAI[0] 149 the
+    /// `:22953-22972` — the 260 spore RNG census: at localAI[0] 149 the
     /// ++ reaches 150, the gate passes, the X jitter draws, the num221
     /// lift reads the STEERING delta (negative here -> the |aimX*0.1|
     /// lift stands), the Y jitter draws, the spore request carries the
@@ -763,13 +763,13 @@ mod tests {
         let mut rng = UnifiedRandom::new(43);
         let out = ai_style13(&mut n, &w, &[cand(&p)], 0, 260, false, &mut rng);
         let spore = out.fungi_spore.expect("the spore spawned");
-        assert_eq!(n.local_ai[0], 0.0, "the spawn resets (:22841)");
+        assert_eq!(n.local_ai[0], 0.0, "the spawn resets (:22972)");
         let mut replay = UnifiedRandom::new(43);
         let sx = 1650.0 + 36.0 * 0.5;
         let sy = 1600.0 + 36.0 * 0.5;
         let mut ax = 1700.0 + 20.0 * 0.5 - sx + replay.next_range(-10, 11) as f32;
         // The steering num216 = 1621 - 18 - 1608 = -5 (<= 0): the lift
-        // stands at |aimX * 0.1| (:22828-22832).
+        // stands at |aimX * 0.1| (:22958-22962).
         let lift = (ax * 0.1).abs();
         let mut ay = 1600.0 + 42.0 * 0.5 - sy + replay.next_range(-10, 11) as f32 - lift;
         let k = 14.0 / (ax * ax + ay * ay).sqrt();
@@ -779,9 +779,9 @@ mod tests {
         assert_eq!(rng, replay, "exactly the two jitters, in C# order");
     }
 
-    /// `:22829-22832` — the num221 quirk: a player BELOW the anchor
+    /// `:22959-22962` — the num221 quirk: a player BELOW the anchor
     /// makes the steering num216 positive, zeroing the lift; and
-    /// `:22845` — the blocked gate parks at 130 draw-free.
+    /// `:22976` — the blocked gate parks at 130 draw-free.
     #[test]
     fn w4_d23_s13_the_positive_steering_zeroes_the_lift() {
         let w = anchor_world();
@@ -803,7 +803,7 @@ mod tests {
         ay *= k;
         assert_eq!(spore, FungiSporeSpawn { x: sx as i32, y: sy as i32, vx: ax, vy: ay });
         assert_eq!(rng, replay);
-        // A dead player returns before the spore arm (:22810-22813).
+        // A dead player returns before the spore arm (:22940-22943).
         let mut dead = player_at(&w, 1700.0, 1700.0);
         dead.dead = true;
         n.local_ai[0] = 149.0;

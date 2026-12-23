@@ -4645,7 +4645,11 @@ mod tests {
         assert!(!m.open, "the gated helper did not open the map");
         assert_eq!(m.pylon_tile, (12, 18), "`Main.MapPylonTile` still written");
         assert_eq!(m.pos, [12.0, 18.0], "`mapFullscreenPos = rect.Center`");
-        assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_DEFAULT);
+        // `TryOpeningFullscreenMap` (the 2.5 scale reset) is skipped when
+        // `mapEnabled` is off, so a fresh session keeps the `Main.cs:928`
+        // initial `4f`; the pylon fit only clamps downward
+        // (`Player.cs:32504-32513`) and the 64x64 rect fits this screen.
+        assert_eq!(m.scale, crate::map::MAP_FULLSCREEN_SCALE_INITIAL);
         assert_eq!(app.npc_chat_text, "Keep me", "the dialog text survives");
     }
 

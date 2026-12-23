@@ -3059,12 +3059,13 @@ impl App {
         self.item_icon_cache_time = 10;
     }
 
-    /// `Main.ItemIconCacheVerification` (`Main.cs:47761-47779`) lives
-    /// INLINE in the draw pass (`app/frame/draw.rs`, after the layer-40
-    /// icon draw — the C#'s call site `Main.cs:46226`): the field
-    /// destructure there holds `renderer`, so a whole-`self` method
-    /// would conflict. Vanilla stores the zoomed `MouseScreen` during the
-    /// world update and compares it under `SetZoom_UI` (`:47765`); the port
+    /// `Main.ItemIconCacheVerification` (`Main.cs:47761-47779`) runs in the
+    /// draw pass (`app/frame/draw.rs`, after the layer-40 icon draw — the
+    /// C#'s call site `Main.cs:46226`) through the shared
+    /// [`item_icon_cache_verify`]: the field destructure there holds
+    /// `renderer`, so a whole-`self` method would conflict. Vanilla stores
+    /// the zoomed `MouseScreen` during the world update and compares it
+    /// under `SetZoom_UI` (`:47765`); the port
     /// converts the store through the same `SetZoom_MouseInWorld` transform
     /// (`PlayerInput.cs:2570-2575`) and compares against
     /// [`Self::hud_pointer`] (the `SetZoom_Scaled`/logical pointer) here and
@@ -4946,8 +4947,11 @@ impl App {
     ///
     /// - `InGameNotificationsTracker.AddCompleted`
     ///   (`UI/InGameNotificationsTracker.cs:75-81`): the unlock popup, behind
-    ///   the `Main.netMode != 2` gate — the port's `NetRole::Host` server
-    ///   role (the `audio.rs` S1-E-24 convention).
+    ///   the `Main.netMode != 2` gate. That gate belongs to the dedicated
+    ///   server process; the port never runs one (`Main.dedServ` is always
+    ///   false, the c0209 convention), and its `NetRole::Host` folds the
+    ///   Host & Play listen server with the local netMode 1 player, so the
+    ///   popup always appends here.
     /// - `AchievementInitializer.OnAchievementCompleted`
     ///   (`Initializers/AchievementInitializer.cs:728-735`): the
     ///   `Achievements.Completed` chat line with the `[a:NAME]` tag
@@ -4960,14 +4964,15 @@ impl App {
         if completed.is_empty() {
             return;
         }
-        // `Main.netMode != 2` (`InGameNotificationsTracker.cs:77`).
-        let not_server = !matches!(self.net, NetRole::Host(_));
+        // `Main.netMode != 2` (`InGameNotificationsTracker.cs:77`): in C# the
+        // gate suppresses the popup only in the dedicated server process; the
+        // Host & Play game process is a netMode 1 client (`Main.cs:53415`
+        // StartTcpClient -> `Netplay.cs:707`). The port never runs a dedicated
+        // server (c0209), so the popup always appends, listen host included.
         for name in completed {
-            if not_server {
-                let icon = achievements::AchievementManager::icon_index(name).unwrap_or(0);
-                let title = crate::lang::text(&ui::achievements::name_key(name));
-                self.notifications.add_completed(name, icon, title);
-            }
+            let icon = achievements::AchievementManager::icon_index(name).unwrap_or(0);
+            let title = crate::lang::text(&ui::achievements::name_key(name));
+            self.notifications.add_completed(name, icon, title);
             // `Main.NewText(Language.GetTextValue("Achievements.Completed",
             // AchievementTagHandler.GenerateTag(achievement)))` (`:730`).
             let tag = format!("[a:{name}]");

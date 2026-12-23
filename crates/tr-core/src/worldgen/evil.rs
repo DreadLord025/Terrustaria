@@ -1599,7 +1599,9 @@ fn crim_start(
     if k as f64 > num {
         k = num as i32;
     }
-    while !solid_tile(world, i, k) {
+    // The C# `SolidTile` returns false out of bounds, so the walk needs the
+    // explicit floor clamp (the C# loop would spin past the world edge).
+    while k < world.height && !solid_tile(world, i, k) {
         k += 1;
     }
     let num2 = k;
@@ -2142,11 +2144,14 @@ fn ocean_depths(world: &World, x: i32, y: i32, ocean_level: f64) -> bool {
     false
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — no RNG; an
-/// out-of-bounds tile reads as solid (`Main.tile[i, j] == null → true`).
+/// `WorldGen.SolidTile` (`WorldGen.cs:70872-70893`) — no RNG. The C# `null`
+/// check (`:70876`) returns true only for an in-bounds null element; an
+/// out-of-range index throws inside the `try` and the `catch` (`:70889-70892`)
+/// returns false. The port's grid is dense, so `world.tile` is `None` exactly
+/// out of bounds, which maps to the C# catch (`false`), matching `solid_tile2`.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
-        return true;
+        return false;
     };
     t.active()
         && TILE_SOLID.has(t.kind)
@@ -2418,11 +2423,10 @@ mod tests {
             for y in 50..59 {
                 let i = world.index(x, y);
                 let mut t = Tile::default();
-                t.kind = if y == 58 { kind } else { kind };
+                t.kind = kind;
                 t.wall = if wall > 0 { wall } else { 0 };
                 t.flags |= FLAG_ACTIVE;
                 world.tiles[i] = t;
-                let _ = i;
             }
         }
         // A sandstone-wall tile (the 187 → 220 arm): dirt with wall 187.
@@ -2432,7 +2436,6 @@ mod tests {
         t.wall = WALL_SANDSTONE;
         t.flags |= FLAG_ACTIVE;
         world.tiles[i] = t;
-        let _ = t;
         evil_shell(
             &mut world,
             &mut Rng(0x5111),
@@ -2886,15 +2889,18 @@ mod tests {
         assert!(ebonstone > 200, "the ebonstone shell ({ebonstone})");
         let walls = count_tiles(&world, &|t: &Tile| t.wall == WALL_EBONSTONE);
         assert!(walls > 100, "the wall-3 lining ({walls})");
-        // The mouth: the crust rows [58, 64) near the start column carry
-        // carved air (`:76931-76963`).
+        // The mouth: the crust rows at/below the surface [60, 64) near the
+        // start column carry carved air (`:76931-76963`); rows 58-59 are
+        // already inactive in `flat_world(60, ..)` and would be vacuous.
         let mouth = (90..110)
-            .flat_map(|x| (58..64).map(move |y| (x, y)))
+            .flat_map(|x| (60..64).map(move |y| (x, y)))
             .filter(|&(x, y)| world.tile(x, y).is_some_and(|t| !t.active()))
             .count();
         assert!(mouth > 0, "no carved mouth ({mouth})");
-        // The altar search (the flag3 quirk) places a demon altar strictly
-        // below the surface.
+        // The altar search (the flag3 quirk) places a demon altar with its
+        // anchor row (`num11`, the bottom row of the 3x2) below the surface:
+        // C# gates `num11 > num` (`:77000`), and `Place3x2` writes rows
+        // `num11 - 1` and `num11`, so a legal top row may equal the surface.
         let altars: Vec<(i32, i32)> = (0..world.width)
             .flat_map(|x| (0..world.height).map(move |y| (x, y)))
             .filter(|&(x, y)| {
@@ -2905,8 +2911,8 @@ mod tests {
             .collect();
         assert!(!altars.is_empty(), "no altar from the chasm search");
         assert!(
-            altars.iter().all(|&(_, y)| y as f64 > surface),
-            "the search only places below the surface"
+            altars.iter().all(|&(_, y)| (y + 1) as f64 > surface),
+            "the altar anchor row is below the surface"
         );
     }
 
@@ -4441,7 +4447,7 @@ mod tests {
         if k as f64 > num {
             k = num as i32;
         }
-        while !solid_tile(world, i, k) {
+        while k < world.height && !solid_tile(world, i, k) {
             k += 1;
         }
         let num2 = k;

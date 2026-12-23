@@ -852,7 +852,6 @@ mod soundid;
 mod main_sounds;
 mod sun_scorch;
 mod dryad_stardew;
-mod town_shimmer;
 mod test_world_helpers;
 mod orch_dust;
 mod orch_dust_boulder;

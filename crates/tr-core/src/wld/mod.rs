@@ -8228,12 +8228,14 @@ mod tests {
         let mut world = World::new("Rack".into(), 30, 30);
         for m in 0..3 {
             for n in 0..3 {
-                world.tiles[world.index(10 + m, 10 + n)] =
-                    tile(334, (m as i16) * 18, (n as i16) * 18);
+                let idx = world.index(10 + m, 10 + n);
+                world.tiles[idx] = tile(334, (m as i16) * 18, (n as i16) * 18);
             }
         }
-        world.tiles[world.index(10, 11)].frame_x = 5099; // % 5000 - 100 = -1
-        world.tiles[world.index(11, 11)].frame_x = 25043; // - 25000 = 43
+        let i_10_11 = world.index(10, 11);
+        world.tiles[i_10_11].frame_x = 5099; // % 5000 - 100 = -1
+        let i_11_11 = world.index(11, 11);
+        world.tiles[i_11_11].frame_x = 25043; // - 25000 = 43
         let mut old_rack_items = Vec::new();
         convert_old_tile_entities(&mut world, &mut old_rack_items);
         let rack = world.tile_entities.get_at(10, 10).expect("rack entity");

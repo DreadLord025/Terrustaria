@@ -121,7 +121,8 @@ pub struct DungeonStyleData {
     pub workbench_items: &'static [i32],
     pub candle_items: &'static [i32],
     /// `VaseOrStatueItemTypes` (`:67`) — null in the biome statics; the
-    /// current style carries an explicit empty slice (`new int[0]`, `:120`).
+    /// current style carries an explicit empty slice (`new int[0]`,
+    /// `DungeonGenerationStyles.cs:705`).
     pub vase_or_statue_items: Option<&'static [i32]>,
     pub bookcase_items: &'static [i32],
     pub chair_items: &'static [i32],
@@ -575,7 +576,7 @@ mod tests {
         assert_eq!((HALLOW.brick_tile, HALLOW.brick_cracked_tile, HALLOW.brick_wall), (117, 116, 28));
         assert_eq!((HALLOW.window_glass_wall, HALLOW.window_closed_glass_wall, HALLOW.window_edge_wall), (91, 43, 22));
         assert_eq!(HALLOW.pit_trap_tile, 116);
-        // The style ordinals + the progression tiers (:229/:271/:354/:435).
+        // The style ordinals + the progression tiers (:230/:272/:355/:436).
         assert_eq!((SNOW.style, DESERT.style, CRIMSON.style, HALLOW.style), (2, 3, 5, 6));
         assert_eq!(SNOW.unbreakable_wall_tier, wall_tiers::EARLY_GAME);
         assert_eq!(DESERT.unbreakable_wall_tier, wall_tiers::EARLY_GAME);
@@ -856,29 +857,30 @@ mod tests {
     /// W4-c32-convert SEAL-1 (research/315 §1/§6, chain 281→315 per registry
     /// 150 §9 UNIFIED FINAL, d54 b243c7086): the tables' style ordinals
     /// are exactly `BiomeRoom_FinishRoom`'s switch labels
-    /// (`BiomeDungeonRoom.cs:160-218` — case 2 snow / 3 desert / 5 crimson /
-    /// 6 hallow; case 4 corruption's static :311-350 is the cited skip), and
+    /// (`BiomeDungeonRoom.cs:147-230`, switch `:168-226` — case 2 snow /
+    /// 3 desert / 5 crimson / 6 hallow; case 4 corruption's static
+    /// `DungeonGenerationStyles.cs:311-350` is the cited skip), and
     /// the palettes' brick ids are the surface walkers' SOURCE kinds: the
-    /// room bodies call `DungeonUtils.ChangeTileType` (`DungeonUtils.cs:
-    /// 1577-1590`), NOT `WorldGen.Convert` — this witness pins the seam the
+    /// room bodies call `DungeonUtils.ChangeTileType` (`DungeonUtils.cs:1613`),
+    /// NOT `WorldGen.Convert` — this witness pins the seam the
     /// wiring round ports.
     #[test]
     fn w4_c32_convert_seal_the_room_styles_match_the_finish_room_switch() {
-        // The switch labels (:168 case 4 / :178 case 5 / :188 case 6 /
-        // :198 case 2 / :208 case 3).
+        // The switch labels (:168 case 4 / :176 case 5 / :186 case 6 /
+        // :196 case 2 / :206 case 3, switch end :226).
         assert_eq!((SNOW.style, DESERT.style, CRIMSON.style, HALLOW.style), (2, 3, 5, 6));
-        // SnowySurface (:292-310): the kind-161 gate (:294) is Snow's brick;
-        // the unconditional 147 write (:298/:307) is its extra tile.
+        // SnowySurface (:300-318): the kind-161 gate (:302) is Snow's brick;
+        // the unconditional 147 write (:306/:315) is its extra tile.
         assert_eq!(SNOW.brick_tile, 161);
         assert!(SNOW.extra_tiles.contains(&147));
-        // SandySurface (:258-290): the kind-396 gate (:260) is Desert's
-        // brick; the C2 hardening split writes 397 (:266/:282, an extra)
-        // or 53 (:270/:286, the cracked id).
+        // SandySurface (:266-298): the kind-396 gate (:268) is Desert's
+        // brick; the C2 hardening split writes 397 (:274/:290, an extra)
+        // or 53 (:278/:294, the cracked id).
         assert_eq!(DESERT.brick_tile, 396);
         assert_eq!(DESERT.brick_cracked_tile, 53);
         assert!(DESERT.extra_tiles.contains(&397));
-        // GrassySurface's tileTypeToReplace args (:181 crimson 203/199,
-        // :191 hallow 117/109): the bricks match; the grass targets are the
+        // GrassySurface's tileTypeToReplace args (:189 crimson 203/199,
+        // :199 hallow 117/109): the bricks match; the grass targets are the
         // Convert-family grass ids, not table fields.
         assert_eq!(CRIMSON.brick_tile, 203);
         assert_eq!(HALLOW.brick_tile, 117);
@@ -892,20 +894,23 @@ mod tests {
     /// STYLE ordinals; nothing passes them to Convert.
     #[test]
     fn w4_c32_convert_seal_style_ordinals_are_not_convert_types() {
-        // Convert type 15 outputs (WorldGen.cs:56008-56040): tiles 70/59,
-        // wall 80 — no Crystal palette id (385/116/186).
+        // Convert type 15 outputs (WorldGen.cs:56562-56594): tiles 70/59
+        // (:56587/:56591), wall 80 (:56565) — no Crystal palette id
+        // (385/116/186).
         assert_eq!(CRYSTAL.style, 15);
         for id in [70u16, 59, 80] {
             assert!(id != CRYSTAL.brick_tile && id != CRYSTAL.brick_cracked_tile && id != CRYSTAL.brick_wall);
         }
-        // Convert type 2 targets (:55176-55260): 117/109/28 — no Snow id.
+        // Convert type 2 targets (:55730-55814): 117/109/28 — no Snow id
+        // (stone->117 :55774-55776, grass->109 :55782-55784, wall->28
+        // :55737-55739).
         assert_eq!(SNOW.style, 2);
         for id in [117u16, 109, 28] {
             assert!(id != SNOW.brick_tile && id != SNOW.brick_cracked_tile && id != SNOW.brick_wall);
         }
-        // Convert 3 (mushroom :55337-55362) 70/80 vs Desert 396/53/187;
-        // Convert 5 (desertify :55363-55408) 53/397/396 vs Crimson 203/234/83;
-        // Convert 6 (snowify :55409-55445) 147/161 vs Hallow 117/116/28.
+        // Convert 3 (mushroom :55891-55916) 70/80 vs Desert 396/53/187;
+        // Convert 5 (desertify :55917-55962) 53/397/396 vs Crimson 203/234/83;
+        // Convert 6 (snowify :55963-55999) 147/161 vs Hallow 117/116/28.
         assert_eq!(DESERT.style, 3);
         for id in [70u16, 80] {
             assert!(id != DESERT.brick_tile && id != DESERT.brick_cracked_tile && id != DESERT.brick_wall);
@@ -929,9 +934,9 @@ mod tests {
     /// :479-482 / :602-606 — both statics are out-of-scope skips here).
     #[test]
     fn w4_c32_convert_seal_the_biome_cell_outputs_match_the_table_palettes() {
-        // Convert 16 (WorldGen.cs:56041-56086): tiles 396 (catch-all
-        // :56084), 53/397 (the C2 split :56063-56068), 397 (hardened
-        // :56072); walls 216/187 (:56044-56051). Desert's rows cover them.
+        // Convert 16 (WorldGen.cs:56595-56640): tiles 396 (catch-all
+        // :56636-56638), 53/397 (the C2 split :56615-56623), 397 (hardened
+        // :56624-56626); walls 216/187 (:56598-56605). Desert's rows cover them.
         let desert_tiles = [DESERT.brick_tile, DESERT.brick_cracked_tile];
         for id in [396u16, 53, 397] {
             assert!(desert_tiles.contains(&id) || DESERT.extra_tiles.contains(&id), "tile {id}");
@@ -939,13 +944,13 @@ mod tests {
         for id in [187u16, 216] {
             assert!(id == DESERT.brick_wall || DESERT.extra_walls.contains(&id), "wall {id}");
         }
-        // Convert 2 (:55176-55260): stone->117 (:55222), sand->116
-        // (:55238), the stone wall->28 (:55185) = Hallow's palette.
+        // Convert 2 (:55730-55814): stone->117 (:55774-55776), sand->116
+        // (:55790-55792), the stone wall->28 (:55737-55739) = Hallow's palette.
         assert_eq!((HALLOW.brick_tile, HALLOW.brick_cracked_tile, HALLOW.brick_wall), (117, 116, 28));
-        // Convert 15 (:56008-56040): the catch-all writes 70 (exposed) /
-        // 59 (sealed) (:56033/:56037), the wall arm 80 (:56011) — the
+        // Convert 15 (:56562-56594): the catch-all writes 70 (exposed) /
+        // 59 (sealed) (:56587/:56591), the wall arm 80 (:56565) — the
         // GlowingMushroom static's BrickGrass/Brick/BrickWall
-        // (:479-482: 70/59/80). That static is an out-of-scope skip; the
+        // (:480/:479/:482: 70/59/80). That static is an out-of-scope skip; the
         // agreement is pinned via the shared ids the OTHER tables carry:
         // Hallow's cracked 116 is NOT among them (the mushroom biome has
         // no hallow ids), and Desert's cracked 53 is the sealed-mud
@@ -953,9 +958,9 @@ mod tests {
         let mushroom_outputs = [70u16, 59, 80];
         assert!(!mushroom_outputs.contains(&HALLOW.brick_tile));
         assert!(!mushroom_outputs.contains(&DESERT.brick_cracked_tile));
-        // Convert 19 (:56190-56231): 60 (exposed) / 59 (sealed) tiles
-        // (:56224/:56228), the grass-family wall arm 64 (:56199) + the
-        // wall-15 no-op (:56204) — the Jungle static's BrickGrass/Brick/
+        // Convert 19 (:56744-56785): 60 (exposed) / 59 (sealed) tiles
+        // (:56778/:56782), the wall-family arm 64 (:56749-56753) + the
+        // wall-15 no-op (:56758-56759) — the Jungle static's BrickGrass/Brick/
         // BrickWall (:602-606: 60/59/64) + extra wall 15 (:606). Same
         // out-of-scope treatment: the jungle grass 60 is no in-scope
         // style's brick, and Snow's brick 161 is not a jungle output.
@@ -963,10 +968,10 @@ mod tests {
         for s in [&SNOW, &DESERT, &CRIMSON, &HALLOW, &CRYSTAL] {
             assert!(!jungle_outputs.contains(&s.brick_tile), "style {}", s.style);
         }
-        // Convert 18 (:56124-56189): the pure baseline — catch-all stone 1
-        // (:56187), grass 2 (:56166), dirt 0 (:56170), walls 2/212-215/349
-        // (:56129-56149). No in-scope style's brick is a pure-baseline id
-        // (the pure world is not a dungeon style).
+        // Convert 18 (:56678-56743): the pure baseline — catch-all stone 1
+        // (:56739-56741), grass 2 (:56718-56720), dirt 0 (:56722-56729),
+        // walls 2/212-215/349 (:56681-56704). No in-scope style's brick is
+        // a pure-baseline id (the pure world is not a dungeon style).
         let pure_outputs = [1u16, 2, 0];
         for s in [&SNOW, &DESERT, &CRIMSON, &HALLOW, &CRYSTAL] {
             assert!(!pure_outputs.contains(&s.brick_tile), "style {}", s.style);

@@ -1,6 +1,6 @@
 //! The town-NPC housing — `WorldGen.QuickFindHome`'s three-pass scan
-//! (`WorldGen.cs:5759-5805`) and the home assignment (`MoveTownNPC`'s tail,
-//! `:4848-4854`), consumed by the homeless town NPCs.
+//! (`WorldGen.cs:5641-5703`) and the home assignment (`QuickFindHome`'s tail,
+//! `:5685-5689`), consumed by the homeless town NPCs.
 //!
 //! Also the two world-file states that ride this module (M6-SAVE-1's section
 //! 6/9): `TownRooms` = `WorldGen.TownManager` (`TownRoomManager.cs`) with the
@@ -14,26 +14,26 @@ use tr_core::wld::sections::WldTownRoom;
 
 use crate::npc::Npc;
 
-/// `WorldGen.QuickFindHome` (`WorldGen.cs:5732-5794`): the three-pass room
+/// `WorldGen.QuickFindHome` (`WorldGen.cs:5641-5703`): the three-pass room
 /// search around the asking NPC's home tile — pass 1 the exact tile (the
-/// scan reads `homeTileY - 1`, `:5739`), pass 2 the ±1 ring (`:5742-5747`),
-/// pass 3 the ±10 ring with stride 2 (`:5751-5757`). The C# only keeps the
+/// scan reads `homeTileY - 1`, `:5648`), pass 2 the ±1 ring (`:5651-5656`),
+/// pass 3 the ±10 ring with stride 2 (`:5658-5667`). The C# only keeps the
 /// LAST successful `StartRoomCheck` state (`WorldGen.canSpawn`), then runs
-/// `CheckSpecialTownNPCSpawningConditions` (`:5759-5762`) → `RoomNeeds`
-/// (`:5765`) → `ScoreRoom(npc, type)` (`:5768`) → the `hiScore > 0` gate
-/// (`:5770`) → `IsRoomConsideredOccupiedForNPCIndex` (`:5772`) on that one
+/// `CheckSpecialTownNPCSpawningConditions` (`:5668-5671`) → `RoomNeeds`
+/// (`:5674`) → `ScoreRoom(npc, type)` (`:5677`) → the `hiScore > 0` gate
+/// (`:5679`) → `IsRoomConsideredOccupiedForNPCIndex` (`:5681`) on that one
 /// room — not "the first pass that furnishes". Returns the score-best
-/// `(bestX, bestY)` (`:5776-5777`).
+/// `(bestX, bestY)` (`:5685-5686`).
 ///
-/// The `Main.tileSolid[379] = true` window (`:5734-5735`, restored
-/// `:5793`) is the generated `TILE_SOLID` base state (379 set) — the
+/// The `Main.tileSolid[379] = true` window (`:5643-5644`, restored
+/// `:5702`) is the generated `TILE_SOLID` base state (379 set) — the
 /// housing tests' candelabra witness pins it, no toggle needed.
 ///
-/// The outer guard's Y arm is `homeTileY < Main.maxTilesY` (`:5736`) —
+/// The outer guard's Y arm is `homeTileY < Main.maxTilesY` (`:5645`) —
 /// NOT `maxTilesY - 10`; the −10 cut lives inside `StartRoomCheck` alone.
 ///
 /// `npcs` is the NPC list (the room's occupancy, `ScoreRoom`'s
-/// `ScoreRoom_IsThisRoomOccupiedBySomeone` `:5814-5829`); a just-killed
+/// `ScoreRoom_IsThisRoomOccupiedBySomeone` `:5723-5738`); a just-killed
 /// corpse is filtered out by the helpers (`hp <= 0`, the C# `!nPC.active`);
 /// `ignore` is the
 /// NPC asking for the home (the C#'s `ignoreNPC` — `QuickFindHome` passes
@@ -49,9 +49,9 @@ pub fn quick_find_home(
     unlocked_truffle_spawn: bool,
 ) -> Option<(i32, i32)> {
     if tile_x <= 10 || tile_y <= 10 || tile_x >= world.width - 10 || tile_y >= world.height {
-        return None; // `:5736`
+        return None; // `:5645`
     }
-    // Every `StartRoomCheck` call writes `WorldGen.canSpawn` (`:6059` true
+    // Every `StartRoomCheck` call writes `WorldGen.canSpawn` (`:5996` true
     // at entry, false on failure), so a later failing check in the same
     // pass RESETS the flag — the kept room state is the LAST successful
     // scan, and the passes gate on the flag, not on "any success".
@@ -64,7 +64,7 @@ pub fn quick_find_home(
         Err(_) => false,
     };
     if !can_spawn {
-        // The pass 2: the ±1 ring (`:5742-5747`) — the inner loop stops at
+        // The pass 2: the ±1 ring (`:5651-5656`) — the inner loop stops at
         // the first success, the outer keeps walking.
         for i in (tile_x - 1)..=(tile_x + 1) {
             for j in (tile_y - 1)..=(tile_y + 1) {
@@ -80,7 +80,7 @@ pub fn quick_find_home(
         }
     }
     if !can_spawn {
-        // The pass 3: the ±10 ring with stride 2 (`:5751-5757`).
+        // The pass 3: the ±10 ring with stride 2 (`:5658-5667`).
         let num = 10;
         for k in (tile_x - num..=(tile_x + num)).step_by(2) {
             for l in (tile_y - num..=(tile_y + num)).step_by(2) {
@@ -96,10 +96,10 @@ pub fn quick_find_home(
         }
     }
     if !can_spawn {
-        return None; // `:5788-5791`: `homeless = true`
+        return None; // `:5694`/`:5699`: `homeless = true`
     }
     let scan = last_ok.expect("can_spawn implies a successful scan");
-    // `:5759-5762`: the special conditions gate the kept scan (the Truffle).
+    // `:5668-5671`: the special conditions gate the kept scan (the Truffle).
     if !tr_core::housing::check_special_town_npc_spawning_conditions(
         world,
         &scan,
@@ -108,14 +108,14 @@ pub fn quick_find_home(
     ) {
         return None;
     }
-    // `:5765-5766`: the furniture needs.
+    // `:5674-5675`: the furniture needs.
     if !room_needs(&scan.house_tiles) {
         return None;
     }
-    // `:5768`: `ScoreRoom(npc, type)` — the occupancy half runs first.
+    // `:5677`: `ScoreRoom(npc, type)` — the occupancy half runs first.
     let (occupied, shared_room_x) = room_occupancy(&scan, npcs, ignore, asking_net_id);
     let report = tr_core::housing::score_room_report(world, &scan, occupied, shared_room_x);
-    // `:5770-5772`: the score gate, then the best-spot occupancy check.
+    // `:5679-5683`: the score gate, then the best-spot occupancy check.
     if report.hi_score <= 0 {
         return None;
     }
@@ -128,13 +128,13 @@ pub fn quick_find_home(
 
 /// One scan spot: the room check + the furniture needs + the stinkbug gate +
 /// the room score — the `SpawnTownNPC` chain's shape
-/// (`WorldGen.cs:5419-5438`): the room check at exactly `(x, y)`,
+/// (`WorldGen.cs:5327-5344`): the room check at exactly `(x, y)`,
 /// `RoomNeeds`, the `IsTownPet[num] && HasRoom(num)` stinkbug gate
-/// (`:5430-5434`), then `ScoreRoom(-1, type)` and the `hiScore > 0` gate.
+/// (`:5338-5342`), then `ScoreRoom(-1, type)` and the `hiScore > 0` gate.
 /// Returns the room's **best** home spot — `WorldGen.bestX/bestY` — not the
 /// scan's centre. (No `IsRoomConsideredOccupiedForNPCIndex` here:
 /// `SpawnTownNPC` runs the separate `IsRoomConsideredAlreadyOccupied` gate on
-/// the new-spawn arm alone, `:5486`.)
+/// the new-spawn arm alone, `:5395`.)
 fn scan_spot(
     world: &World,
     npcs: &[Npc],
@@ -148,10 +148,10 @@ fn scan_spot(
     if !room_needs(&scan.house_tiles) {
         return None;
     }
-    // `:5430-5434`: a stinkbug/echo-stinkbug room is refused unless the
+    // `:5338-5342`: a stinkbug/echo-stinkbug room is refused unless the
     // asking NPC is a town pet that already holds a registered room
     // (`flag = IsTownPet[num] && TownManager.HasRoom(num, out roomPosition)`).
-    // Stricter than `MoveTownNPC`'s own gate (`:4777`, any pet), which the
+    // Stricter than `MoveTownNPC`'s own gate (`:4683`, any pet), which the
     // relocation has already passed — this is the tail that keeps a
     // roomless pet out of an infested room.
     if (scan.has_stinkbug || scan.has_echo_stinkbug)
@@ -167,7 +167,7 @@ fn scan_spot(
     report.best
 }
 
-/// `WorldGen.ScoreRoom_IsThisRoomOccupiedBySomeone` (`WorldGen.cs:5814-5829`):
+/// `WorldGen.ScoreRoom_IsThisRoomOccupiedBySomeone` (`WorldGen.cs:5723-5738`):
 /// the room's occupancy and the C#'s `WorldGen.sharedRoomX` (the home of a
 /// NPC the room may be shared with).
 pub(crate) fn room_occupancy(
@@ -181,13 +181,13 @@ pub(crate) fn room_occupancy(
         if Some(i) == ignore {
             continue;
         }
-        // `nPC.active` (`:5818`): the port's `npcs` still holds a corpse until
+        // `nPC.active` (`:5728`): the port's `npcs` still holds a corpse until
         // the post-NPC-pass retain (`world_sim/npcs.rs`), so a dead town NPC
         // must not count as an occupant this tick.
         if npc.hp <= 0 {
             continue;
         }
-        // `:5818` reads the vanilla `townNPC` flag (I8-1); 453 is
+        // `:5728` reads the vanilla `townNPC` flag (I8-1); 453 is
         // `isLikeATownNPC` only (C# `townNPC == false`).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
@@ -198,7 +198,7 @@ pub(crate) fn room_occupancy(
         if !scan.room_tiles.contains(&(hx, hy)) || !scan.room_tiles.contains(&(hx, hy - 1)) {
             continue;
         }
-        // `:5821-5825`: a conflict refuses the room; otherwise the occupant's
+        // `:5730-5734`: a conflict refuses the room; otherwise the occupant's
         // home becomes `sharedRoomX` and the loop keeps looking.
         if !can_npcs_live_with_each_other(asking_net_id, npc.kind.net_id()) {
             return (true, None);
@@ -210,10 +210,10 @@ pub(crate) fn room_occupancy(
 
 /// `HousingCategoryID` (`ID/HousingCategoryID.cs:3-8`): `CommonNPCs = 0`,
 /// `PetNPCs = 1`. `NPC.SetDefaults` writes 0 for every town NPC
-/// (`NPC.cs:8518`) and 1 for the six pet ids — TownCat/TownDog 637/638
-/// (`:17224`), TownBunny 656 (`:17308`), TownSlimeBlue 670 (`:17494`) and
+/// (`NPC.cs:8558`) and 1 for the six pet ids — TownCat/TownDog 637/638
+/// (`:17268`), TownBunny 656 (`:17352`), TownSlimeBlue 670 (`:17538`) and
 /// the 678-684 green/old/purple/red/yellow/rainbow/copper slimes
-/// (`:17607`). Keyed by the vanilla net id, like the C#'s
+/// (`:17651`). Keyed by the vanilla net id, like the C#'s
 /// `ContentSamples.NpcsByNetId` lookup (`TownRoomManager.cs:146`).
 pub fn housing_category(net_id: i32) -> i32 {
     match net_id {
@@ -238,12 +238,12 @@ pub fn can_npcs_live_with_each_other(asking_net_id: i32, occupant_net_id: i32) -
     housing_category(asking_net_id) != housing_category(occupant_net_id)
 }
 
-/// `WorldGen.IsRoomConsideredOccupiedForNPCIndex` (`WorldGen.cs:5796-5812`):
-/// `QuickFindHome`'s best-spot gate (`:5772`) — true when NO other housed
+/// `WorldGen.IsRoomConsideredOccupiedForNPCIndex` (`WorldGen.cs:5705-5721`):
+/// `QuickFindHome`'s best-spot gate (`:5681`) — true when NO other housed
 /// town NPC sits exactly on `(bestX, bestY)` with a conflicting category.
-/// `asking` is the C#'s `npc` index (the `i != npc` skip, `:5801`); the
+/// `asking` is the C#'s `npc` index (the `i != npc` skip, `:5710`); the
 /// asking type resolves through the NPC-NPC overload
-/// (`CanNPCsLiveWithEachOther(Main.npc[npc], nPC)`, `:5804` — no
+/// (`CanNPCsLiveWithEachOther(Main.npc[npc], nPC)`, `:5713` — no
 /// content-table lookup on this path).
 pub fn is_room_considered_occupied_for_npc_index(
     npcs: &[Npc],
@@ -254,14 +254,14 @@ pub fn is_room_considered_occupied_for_npc_index(
 ) -> bool {
     for (i, npc) in npcs.iter().enumerate() {
         if Some(i) == asking {
-            continue; // `:5801`
+            continue; // `:5710`
         }
-        // `active && townNPC` (`:5804`) — the liveness half: a dead resident is
+        // `active && townNPC` (`:5713`) — the liveness half: a dead resident is
         // still in `npcs` for one tick, but `nPC.active` is already false.
         if npc.hp <= 0 {
             continue;
         }
-        // `active && townNPC` (`:5804`) — the full vanilla flag (I8-1), minus
+        // `active && townNPC` (`:5713`) — the full vanilla flag (I8-1), minus
         // 453 (`isLikeATownNPC` only, C# `townNPC == false`).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
@@ -273,14 +273,14 @@ pub fn is_room_considered_occupied_for_npc_index(
             && hy == best_y
             && housing_category(asking_net_id) == housing_category(npc.kind.net_id())
         {
-            return false; // `:5806`
+            return false; // `:5715`
         }
     }
     true
 }
 
-/// `WorldGen.IsRoomConsideredAlreadyOccupied` (`WorldGen.cs:5644-5657`):
-/// `SpawnTownNPC`'s new-spawn gate (`:5486`) — true when ANY housed town
+/// `WorldGen.IsRoomConsideredAlreadyOccupied` (`WorldGen.cs:5553-5566`):
+/// `SpawnTownNPC`'s new-spawn gate (`:5395`) — true when ANY housed town
 /// NPC sits exactly on `(spawnTileX, spawnTileY)` whose category conflicts
 /// with the type to spawn (the int-overload `CanNPCsLiveWithEachOther`, so
 /// an unmodelled asking type lives with anyone).
@@ -291,12 +291,12 @@ pub fn is_room_considered_already_occupied(
     npc_type_to_spawn: i32,
 ) -> bool {
     for npc in npcs {
-        // `active && townNPC` (`:5650`) — the liveness half: skip a corpse the
+        // `active && townNPC` (`:5559`) — the liveness half: skip a corpse the
         // post-pass retain has not removed yet.
         if npc.hp <= 0 {
             continue;
         }
-        // `active && townNPC` (`:5650`) — the full vanilla flag (I8-1), minus
+        // `active && townNPC` (`:5559`) — the full vanilla flag (I8-1), minus
         // 453 (`isLikeATownNPC` only).
         if !npc.kind.is_town_npc_like() || npc.kind.net_id() == 453 {
             continue;
@@ -308,13 +308,13 @@ pub fn is_room_considered_already_occupied(
             && hy == spawn_tile_y
             && !can_npcs_live_with_each_other(npc_type_to_spawn, npc.kind.net_id())
         {
-            return true; // `:5652`
+            return true; // `:5561`
         }
     }
     false
 }
 
-/// `WorldGen.FindNPCLookingForHomeThatCanMoveIn` (`WorldGen.cs:5617-5627`):
+/// `WorldGen.FindNPCLookingForHomeThatCanMoveIn` (`WorldGen.cs:5526-5536`):
 /// the first live homeless NPC of `npc_type` whose `lookForHomeTimeout`
 /// has expired AND whose special spawning conditions pass (the Truffle's
 /// mushroom room). Returns the `Main.npc[]` index or `None` (the C#'s −1).
@@ -328,7 +328,7 @@ pub fn find_npc_looking_for_home_that_can_move_in(
     unlocked_truffle_spawn: bool,
 ) -> Option<usize> {
     for (i, npc) in npcs.iter().enumerate() {
-        // `:5621`: active && homeless && type && timeout == 0 && conditions.
+        // `:5530`: active && homeless && type && timeout == 0 && conditions.
         // The liveness half (`active`) is explicit: a dead homeless NPC must
         // not be chosen as a relocation target for the tick.
         if npc.hp <= 0 {
@@ -350,15 +350,15 @@ pub fn find_npc_looking_for_home_that_can_move_in(
     None
 }
 
-/// `WorldGen.FindAnyHomelessTownNPC` (`WorldGen.cs:5629-5642`): the first
+/// `WorldGen.FindAnyHomelessTownNPC` (`WorldGen.cs:5538-5551`): the first
 /// live homeless town NPC, excluding the Old Man (37), the Skeleton
 /// Merchant (453), the Travelling Merchant (368) and the Truffle (160);
 /// the Guide (22) joins only when `include_guide` (`SpawnHomelessNPC`
-/// passes true, `:5051`). Returns the index or `None` (the C#'s −1).
+/// passes true, `:4958`). Returns the index or `None` (the C#'s −1).
 pub fn find_any_homeless_town_npc(npcs: &[Npc], include_guide: bool) -> Option<usize> {
     for (i, npc) in npcs.iter().enumerate() {
         let id = npc.kind.net_id();
-        // `:5635`: active && townNPC && homeless && the exclusion ids. The
+        // `:5544`: active && townNPC && homeless && the exclusion ids. The
         // liveness half is explicit — a dead homeless NPC is not a relocation
         // target for the one tick before the post-pass retain.
         if npc.hp <= 0 {
@@ -511,7 +511,7 @@ impl Default for TownRooms {
 
 /// `NPC.ShimmeredTownNPCs` (`NPC.cs:6085`): the
 /// `bool[NPCID.Count]` bitmap the section's first list persists as truth
-/// indices (`SaveNPCs:1705-1713`). `AI_007_TownEntities` writes it per tick
+/// indices (`SaveNPCs:1731-1739`). `AI_007_TownEntities` writes it per tick
 /// (`NPC.cs:53580`); the file only says which are set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShimmeredTownNpcs(Vec<bool>);
@@ -521,7 +521,7 @@ impl ShimmeredTownNpcs {
         Self(vec![false; NPCID_COUNT])
     }
 
-    /// `LoadNPCs:2888-2892`: the saved indices become the bitmap.
+    /// `LoadNPCs:2920-2927`: the saved indices become the bitmap.
     pub fn from_wld_indices(indices: &[i32]) -> Self {
         let mut state = Self::new();
         for &index in indices {
@@ -532,7 +532,7 @@ impl ShimmeredTownNpcs {
         state
     }
 
-    /// `SaveNPCs:1706-1713`: the truth indices, ascending (`array[i]` walks
+    /// `SaveNPCs:1731-1739`: the truth indices, ascending (`array[i]` walks
     /// the array from 0).
     pub fn to_wld_indices(&self) -> Vec<i32> {
         self.0
@@ -563,7 +563,7 @@ impl Default for ShimmeredTownNpcs {
     }
 }
 
-/// `WorldFile.FixAgainstExploits:1864-1896` — the town-NPC arm, run after both
+/// `WorldFile.FixAgainstExploits:1890-1926` — the town-NPC arm, run after both
 /// the NPC section and the town rooms are loaded (the C# runs it from
 /// `LoadWorld_LastMinuteFixes`, at the very end of the load). Reusable: the
 /// same re-validation is what a mid-game `moveRoom` needs.
@@ -574,7 +574,7 @@ impl Default for ShimmeredTownNpcs {
 pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms) {
     for npc in npcs.iter_mut() {
         // `!nPC.active || !nPC.townNPC || nPC.type == 368 || nPC.type == 37 ||
-        // nPC.homeless` (`:1880-1883`). The port's list can still hold a
+        // nPC.homeless` (`:1906-1909`). The port's list can still hold a
         // just-killed NPC until the post-pass retain, so the `active` half is
         // checked explicitly; `is_town_npc_like` is the C#-faithful `townNPC`
         // set (I8-1, the housing-subset `is_town_npc` missed every seller).
@@ -589,14 +589,14 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
         let (home_x, home_y) = npc.home.unwrap();
         let mut fits = start_room_check(world, home_x, home_y - 1);
         if !fits {
-            // `HasRoom(type, out var roomPosition)` (`:1885-1887`).
+            // `HasRoom(type, out var roomPosition)` (`:1913`).
             if let Some((room_x, room_y)) = rooms.has_room(npc.kind.net_id()) {
                 npc.home = Some((room_x, room_y));
                 npc.homeless = false;
                 fits = start_room_check(world, room_x, room_y - 1);
             }
             if !fits {
-                // `KickOut(nPC)` + `homeless = true` (`:1893-1894`) — the NPC
+                // `KickOut(nPC)` + `homeless = true` (`:1921-1922`) — the NPC
                 // overload drops the pair *and* clears the fast table.
                 rooms.kick_out_npc(npc.kind.net_id());
                 npc.home = None;
@@ -606,10 +606,10 @@ pub fn fix_town_npc_homes(world: &World, npcs: &mut [Npc], rooms: &mut TownRooms
     }
 }
 
-/// `WorldGen.kickOut` (`WorldGen.cs:4869-4879`): the NPC goes homeless and is
+/// `WorldGen.kickOut` (`WorldGen.cs:4776-4786`): the NPC goes homeless and is
 /// barred from looking for a room for `NPC.KickOutLookForHomeTimeout` ticks
 /// (3600 — `NPC.cs:6563`), and its registered room is dropped. The net-mode
-/// arm (`:4871-4875`) is the dedicated server's; the port runs single-player.
+/// arm (`:4778-4782`) is the dedicated server's; the port runs single-player.
 pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
     npc.home = None;
     npc.homeless = true;
@@ -622,7 +622,7 @@ pub fn kick_out(rooms: &mut TownRooms, npc: &mut Npc) {
 /// `NPC.KickOutLookForHomeTimeout` (`NPC.cs:6563`): one minute of 60 Hz ticks.
 pub const KICK_OUT_LOOK_FOR_HOME_TIMEOUT: i32 = 3600;
 
-/// `WorldGen.moveRoom` (`WorldGen.cs:4843-4855`): the NPC is marked homeless
+/// `WorldGen.moveRoom` (`WorldGen.cs:4749-4761`): the NPC is marked homeless
 /// and its timer cleared, then `SpawnTownNPC(x, y)` re-runs the room check for
 /// that kind and writes the new room. The port splits it: the caller supplies
 /// the re-checked spot (the `SpawnTownNPC` half lives in `world_sim/npcs.rs`),
@@ -632,21 +632,21 @@ pub fn move_room(rooms: &mut TownRooms, npc: &mut Npc, spot: (i32, i32)) {
     npc.home = Some(spot);
     npc.homeless = false;
     // `SpawnTownNPC`'s relocation arm clears the despawn path too
-    // (`WorldGen.cs:5459`: `homelessDespawn = false`).
+    // (`WorldGen.cs:5367`: `homelessDespawn = false`).
     npc.homeless_despawn = false;
     rooms.set_room(npc.kind.net_id(), spot.0, spot.1);
 }
 
 /// `NPCID.Sets.IsTownPet` (`ID/NPCID.cs:10118`): the eleven town pets. The
 /// set coincides with `housingCategory == 1` ([`housing_category`]), but the
-/// C# reads the two tables separately (`MoveTownNPC:4777` reads IsTownPet).
+/// C# reads the two tables separately (`MoveTownNPC:4683` reads IsTownPet).
 pub fn is_town_pet(net_id: i32) -> bool {
     matches!(net_id, 637 | 638 | 656 | 670 | 678..=684)
 }
 
 /// One scan spot through the public seam — `SpawnTownNPC`'s re-check
-/// (`WorldGen.cs:5419-5438`): the room check, the furniture gate, the
-/// `IsTownPet[num] && HasRoom(num)` stinkbug gate (`:5430-5434`), the
+/// (`WorldGen.cs:5327-5344`): the room check, the furniture gate, the
+/// `IsTownPet[num] && HasRoom(num)` stinkbug gate (`:5338-5342`), the
 /// occupancy and the score at exactly `(x, y)`, returning the scored spot.
 pub fn scored_home_at(
     world: &World,
@@ -661,8 +661,8 @@ pub fn scored_home_at(
 }
 
 /// `WorldGen.MoveTownNPC`'s verdict plus the two `builtHouseWith*` statics
-/// it sets (`WorldGen.cs:4757`/`:4761`, declared `:4204-4206`). The C# keeps
-/// them as globals reset at world gen (`:7030-7031`); no code reads them, so
+/// it sets (`WorldGen.cs:4663`/`:4667`, declared `:4108-4110`). The C# keeps
+/// them as globals reset at world gen (`:6978-6979`); no code reads them, so
 /// the port returns them per call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MoveTownNpcOutcome {
@@ -671,7 +671,7 @@ pub struct MoveTownNpcOutcome {
     pub built_house_with_no_light: bool,
 }
 
-/// `WorldGen.MoveTownNPC` (`WorldGen.cs:4685-4841`): the housing query /
+/// `WorldGen.MoveTownNPC` (`WorldGen.cs:4589-4747`): the housing query /
 /// relocation validation. Runs `StartRoomCheck` → `RoomNeeds` → the stinkbug
 /// gates → `ScoreRoom` → the special spawning conditions, printing each
 /// failure's reason through `Main.NewText(…, 255, 240, 20)` when
@@ -685,7 +685,7 @@ pub struct MoveTownNpcOutcome {
 ///
 /// Deviation (ANALYSIS "Town housing (S1-E-11d)"): the C#'s
 /// `RichRoomCheckFeedback` pass (`StopOnFail = false`, the particle
-/// visualisation, `Main.cs:45165`) is not ported — its verdict is discarded,
+/// visualisation, `Main.cs:46330`) is not ported — its verdict is discarded,
 /// its text is off and its only statics are the dead `builtHouseWith*`
 /// flags, so the observable behaviour is this one WithText-shaped call.
 pub fn move_town_npc(
@@ -702,15 +702,15 @@ pub fn move_town_npc(
     let mut out = MoveTownNpcOutcome::default();
     let mut say = |chat: &mut crate::chat::ChatMonitor, text: String| {
         if display_text {
-            // `Main.NewText(newText, byte.MaxValue, 240, 20)` (`:4722`).
+            // `Main.NewText(newText, byte.MaxValue, 240, 20)` (`:4626`).
             chat.new_text(text, crate::chat::COLOR_SERVER_MESSAGE);
         }
     };
-    // `:4694-4728`: the room check and its failure reason.
+    // `:4598-4632`: the room check and its failure reason.
     let scan = match check_room(world, x, y) {
         Ok(scan) => scan,
         Err(reason) => {
-            // `:4698-4719`: `Lang.inter[40]` is the default, the six
+            // `:4602-4623`: `Lang.inter[40]` is the default, the six
             // reasons override it with their `TownNPCHousingFailureReasons`
             // rows.
             let text = match reason {
@@ -734,10 +734,10 @@ pub fn move_town_npc(
                 }
             };
             say(chat, text);
-            return out; // stopOnFail (`:4724-4727`)
+            return out; // stopOnFail (`:4628-4631`)
         }
     };
-    // `:4729-4771`: the furniture gate names what the house is missing, in
+    // `:4633-4677`: the furniture gate names what the house is missing, in
     // the torch/door/table/chair order, through `Game.HouseMissing_{n}`.
     let furniture = tr_core::housing::room_needs_flags(&scan.house_tiles);
     if !furniture.complete() {
@@ -758,7 +758,7 @@ pub fn move_town_npc(
             &format!("Game.HouseMissing_{}", missing.len()),
             &missing,
         );
-        // `:4755-4762`: the two dead statics.
+        // `:4661-4668`: the two dead statics.
         if !furniture.table || !furniture.chair {
             out.built_house_with_no_furniture = true;
         }
@@ -766,15 +766,15 @@ pub fn move_town_npc(
             out.built_house_with_no_light = true;
         }
         say(chat, text);
-        return out; // stopOnFail (`:4767-4770`)
+        return out; // stopOnFail (`:4673-4676`)
     }
-    // `:4772-4776`: the type the room scores for — the moved NPC's own type
+    // `:4678-4682`: the type the room scores for — the moved NPC's own type
     // wins over the prioritized one.
     let net_id = match n {
         Some(i) => npcs[i].kind.net_id(),
         None => prioritized_net_id,
     };
-    // `:4777-4799`: the stinkbug gates; a town pet is exempt.
+    // `:4683-4705`: the stinkbug gates; a town pet is exempt.
     let pet = is_town_pet(net_id);
     if scan.has_stinkbug && !pet {
         say(
@@ -790,13 +790,13 @@ pub fn move_town_npc(
         );
         return out;
     }
-    // `:4800-4828`: the score. `ScoreRoom(-1, type)` — the ignoreNPC is −1
+    // `:4706-4734`: the score. `ScoreRoom(-1, type)` — the ignoreNPC is −1
     // even when moving an NPC, so its own housed home still occupies.
     let (occupied, shared_room_x) = room_occupancy(&scan, npcs, None, net_id);
     let report = tr_core::housing::score_room_report(world, &scan, occupied, shared_room_x);
     if report.hi_score <= 0 {
         if display_text {
-            // `:4805-4823`: occupied → inter[41], evil → inter[42], no
+            // `:4711-4728`: occupied → inter[41], evil → inter[42], no
             // standing space → its own row, else inter[40].
             let text = if report.room_occupied {
                 crate::lang::inter(41)
@@ -811,7 +811,7 @@ pub fn move_town_npc(
         }
         return out;
     }
-    // `:4829-4839`: the moved NPC's special spawning conditions — the
+    // `:4735-4745`: the moved NPC's special spawning conditions — the
     // Truffle's mushroom room (`CheckSpecialTownNPCSpawningConditions`).
     if let Some(i) = n {
         let npc = &npcs[i];
@@ -821,8 +821,8 @@ pub fn move_town_npc(
             npc.kind.net_id(),
             unlocked_truffle_spawn,
         ) {
-            // `:4833`: `Lang.inter[55] + " " + Main.npc[n].TypeName`
-            // (`NPC.TypeName` = `Lang.GetNPCNameValue(netID)`, `NPC.cs:6727`).
+            // `:4739`: `Lang.inter[55] + " " + Main.npc[n].TypeName`
+            // (`NPC.TypeName` = `Lang.GetNPCNameValue(netID)`, `NPC.cs:6758`).
             let text = format!(
                 "{} {}",
                 crate::lang::inter(55),
@@ -836,10 +836,10 @@ pub fn move_town_npc(
     out
 }
 
-/// `Main.PerformHousingCheck` (`Main.cs:45162-45170`): the housing query —
+/// `Main.PerformHousingCheck` (`Main.cs:46327-46335`): the housing query —
 /// `MoveTownNPC(x, y, -1, …)` with text, and on success `Lang.inter[39]`
 /// ("This housing is suitable.") in `ChatColors.ServerMessage`. The Rich
-/// particle pass (`:45165`) is the recorded deviation on [`move_town_npc`].
+/// particle pass (`:46330`) is the recorded deviation on [`move_town_npc`].
 pub fn perform_housing_check(
     world: &World,
     npcs: &[Npc],
@@ -865,7 +865,7 @@ pub fn perform_housing_check(
     }
 }
 
-/// `Main.TryMovingNPC` (`Main.cs:45172-45180`) + `WorldGen.moveRoom`
+/// `Main.TryMovingNPC` (`Main.cs:46337-46345`) + `WorldGen.moveRoom`
 /// (`WorldGen.cs:4749-4761`): validate the target room for the NPC, then
 /// mark it homeless (`:4757`), clear the timer (`:4758`) and re-run the
 /// room check at `(x, y)` — `SpawnTownNPC`'s relocation arm writes the
@@ -1402,7 +1402,7 @@ mod tests {
     #[test]
     fn test_DW_4_5_the_citations_are_present() {
         let src = include_str!("town.rs");
-        assert!(src.contains("WorldFile.FixAgainstExploits:1864"));
+        assert!(src.contains("WorldFile.FixAgainstExploits:1890"));
         assert!(src.contains("`TownRoomManager.cs:11-13`"));
         assert!(src.contains("`NPC.cs:6085`"));
         assert!(src.contains("// `SetRoom(npcID, X, Y)` (`TownRoomManager.cs:57-64`)"));
@@ -1462,24 +1462,24 @@ mod tests {
             let out = move_town_npc(&w, &[], 65, 105, None, GUIDE_ID, false, true, &mut chat);
             assert!(out.ok, "the furnished room is valid housing");
             assert!(chat.messages.is_empty());
-            // `PerformHousingCheck`'s success row (`Main.cs:45168`).
+            // `PerformHousingCheck`'s success row (`Main.cs:46333`).
             perform_housing_check(&w, &[], 65, 105, GUIDE_ID, false, &mut chat);
             assert_eq!(chat.messages[0].text, "This housing is suitable.");
             assert_eq!(chat.messages[0].color, crate::chat::COLOR_SERVER_MESSAGE);
 
-            // A solid start (`WorldGen.cs:4707-4708`).
+            // A solid start (`WorldGen.cs:4611-4612`).
             let mut chat = crate::chat::ChatMonitor::default();
             let out = move_town_npc(&w, &[], 65, 130, None, GUIDE_ID, false, true, &mut chat);
             assert!(!out.ok);
             assert_eq!(chat.messages[0].text, "This is a solid block!");
 
-            // The world edge (`:4716-4717`) — the vanilla's own placeholder.
+            // The world edge (`:4620-4621`) — the vanilla's own placeholder.
             let mut chat = crate::chat::ChatMonitor::default();
             let out = move_town_npc(&w, &[], 5, 105, None, GUIDE_ID, false, true, &mut chat);
             assert!(!out.ok);
             assert_eq!(chat.messages[0].text, "We need better text for this!!!");
 
-            // The furniture gate (`:4729-4762`): no furniture at all names
+            // The furniture gate (`:4633-4668`): no furniture at all names
             // all four pieces through `Game.HouseMissing_4` and arms both
             // `builtHouseWith*` statics.
             let mut bare = ground();
@@ -1505,7 +1505,7 @@ mod tests {
                 "This house is missing a light source and a door."
             );
 
-            // The occupancy arm (`:4807-4809`): a housed Guide occupies the
+            // The occupancy arm (`:4713-4716`): a housed Guide occupies the
             // room for another category-0 asker → `Lang.inter[41]`.
             let resident = town_npc(crate::npc::NpcKind::Guide, 65.0 * 16.0, 106.0 * 16.0, Some((65, 106)));
             let mut chat = crate::chat::ChatMonitor::default();
@@ -1530,17 +1530,17 @@ mod tests {
             let i = w.index(66, 107);
             w.tiles[i] = tr_core::Tile { kind: 630, frame_x: 0, frame_y: 0, ..Default::default() };
             w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-            // A common NPC is refused (`WorldGen.cs:4778-4788`).
+            // A common NPC is refused (`WorldGen.cs:4684-4694`).
             let mut chat = crate::chat::ChatMonitor::default();
             let out = move_town_npc(&w, &[], 65, 105, None, GUIDE_ID, false, true, &mut chat);
             assert!(!out.ok);
             assert_eq!(chat.messages[0].text, "This room is infested by a stinkbug!");
-            // A town pet is exempt (`:4777`'s `IsTownPet[type]`).
+            // A town pet is exempt (`:4683`'s `IsTownPet[type]`).
             let mut chat = crate::chat::ChatMonitor::default();
             let out = move_town_npc(&w, &[], 65, 105, None, TOWN_CAT_ID, false, true, &mut chat);
             assert!(out.ok, "the pet moves into the stinkbug room");
             assert!(chat.messages.is_empty());
-            // The echo cage refuses too (`:4789-4799`).
+            // The echo cage refuses too (`:4695-4705`).
             w.tiles[i].kind = 631;
             let mut chat = crate::chat::ChatMonitor::default();
             let out = move_town_npc(&w, &[], 65, 105, None, GUIDE_ID, false, true, &mut chat);
@@ -1579,7 +1579,7 @@ mod tests {
             // The old room is free again: another Guide may take it.
             assert!(quick_find_home(&w, &npcs, 65, 108, None, GUIDE_ID, false).is_some());
 
-            // A failed move changes nothing (`Main.cs:45174-45179` only
+            // A failed move changes nothing (`Main.cs:46339-46344` only
             // acts on `true`): solid stone refuses with the reason text.
             let before_home = npcs[0].home;
             let before_rooms = rooms.clone();
@@ -1631,9 +1631,9 @@ mod tests {
     fn the_housing_chain_is_rng_free_and_deterministic() {
         // Determinism proof (S1-E-11d): the C# `MoveTownNPC` → `StartRoomCheck`
         // → `RoomNeeds` → `ScoreRoom` → `CheckSpecialTownNPCSpawningConditions`
-        // chain draws ZERO `Main.rand` (grep of WorldGen.cs:4685-4841,
-        // :5679-5992, :6041-6237, :4970-4998 finds no `rand`/`Random` call —
-        // the only `genRand` in the range is `StartMeteorShower:6241`, outside
+        // chain draws ZERO `Main.rand` (grep of WorldGen.cs:4589-4747,
+        // :5588-5901, :5978-6172, :4877-4998 finds no `rand`/`Random` call —
+        // the only `genRand` nearby is `StartMeteorShower:6176`, outside
         // the room check). The port mirrors this by taking no RNG parameter:
         // every function is pure over (world, npcs, rooms), so it cannot
         // consume a draw. Running the whole chain twice on identical inputs
@@ -1667,10 +1667,9 @@ mod tests {
 
     #[test]
     fn the_look_for_home_timeout_decays_one_per_tick_and_gates_the_scan() {
-        // `NPC.UpdateNPC`'s tail (`NPC.cs:90324-90327`): the timer decays
+        // `NPC.UpdateNPC`'s tail (`NPC.cs:91589-91592`): the timer decays
         // one per tick (`world_sim/npcs.rs:2694-2696`); the 2-second home
-        // scan skips a non-zero timer (`:2799`, the C#'s `:5621`/`:71635`
-        // gates). Driven through `update_npcs` so the cadence is the real
+        // scan skips a non-zero timer (`:2799`, the C#'s `:5530` gate). Driven through `update_npcs` so the cadence is the real
         // sim's, not a re-implementation.
         let mut world = ground();
         build_furnished_room(&mut world, 60, 100, 12, 9);
@@ -1707,7 +1706,7 @@ mod tests {
     #[test]
     fn move_town_npc_scores_for_the_moved_npcs_type() {
         with_english(|| {
-            // `:4772-4776`: `n >= 0` overrides the prioritized type. The
+            // `:4678-4682`: `n >= 0` overrides the prioritized type. The
             // occupancy category comes from BOTH the resident and the asking
             // type (`TownRoomManager.cs:153-156`): same category is refused,
             // different category shares.
@@ -1736,7 +1735,7 @@ mod tests {
             assert!(!out.ok);
             assert_eq!(chat.messages[0].text, "This housing is already occupied.");
             // Moving the Guide himself: `n >= 0` scores for HIS type even
-            // though the prioritized id says pet (`:4773-4776`) — and his
+            // though the prioritized id says pet (`:4679-4682`) — and his
             // own housed home occupies (`ScoreRoom(-1, …)` passes no
             // ignoreNPC), so the move onto his own room is refused.
             let mut chat = crate::chat::ChatMonitor::default();
@@ -1748,8 +1747,8 @@ mod tests {
 
     /// W4-d119 — the home-LOSS half of mid-game relocation, driven through the
     /// real sim: `Main.UpdateTime_SpawnTownNPCs` runs `QuickFindHome(k)` on
-    /// every housed resident at the 7200-tick check (`Main.cs:65607-65614`).
-    /// A destroyed room unhouses the NPC (`WorldGen.cs:5785`/`:5790`); an
+    /// every housed resident at the 7200-tick check (`Main.cs:67448-67455`).
+    /// A destroyed room unhouses the NPC (`WorldGen.cs:5694`/`:5699`); an
     /// intact room keeps it housed.
     #[test]
     fn a_destroyed_house_unhouses_the_resident_at_the_check() {
@@ -1787,7 +1786,7 @@ mod tests {
     }
 
     /// An out-of-range home tile makes `QuickFindHome` a NO-OP
-    /// (`WorldGen.cs:5736`): the resident keeps its home, it does NOT go
+    /// (`WorldGen.cs:5645`): the resident keeps its home, it does NOT go
     /// homeless — only an in-range home whose scan fails unhouses.
     #[test]
     fn an_out_of_range_home_is_left_alone_by_the_check() {

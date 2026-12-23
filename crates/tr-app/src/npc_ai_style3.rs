@@ -391,6 +391,38 @@ fn integrate(npc: &mut Npc, world: &World, _w: f32, _h: f32) {
     }
 }
 
+/// The `AI_003_Fighters` per-type tail for the five spider walk forms
+/// (`NPC.cs:59560-59590`): grounded (`velocity.Y == 0`) and not confused,
+/// a walk form whose `localAI[1]` latch is 0 and whose wall-form hitbox
+/// passes `NPCCanStickToWalls(num136)` + `TryMoveToTransformableSpaceInto`
+/// queues `Transform(num136, 0, 0, 0, 0, withReposition: false)` and
+/// re-stamps `localAI[1] = 12`; otherwise the walk types' own latch
+/// decrements (`:59587-59590`). The move itself is the sim Transform
+/// drain's bottom-centre resize (audit 4 c26178).
+pub(crate) fn walk_crawler_tail(npc: &mut Npc, world: &World) {
+    let target = match npc.kind {
+        NpcKind::WallCreeper => NpcKind::WallCreeperWall,
+        NpcKind::JungleCreeper => NpcKind::JungleCreeperWall,
+        NpcKind::BlackRecluse => NpcKind::BlackRecluseWall,
+        NpcKind::BloodCrawler => NpcKind::BloodCrawlerWall,
+        NpcKind::DesertScorpionWalk => NpcKind::DesertScorpionWall,
+        _ => return,
+    };
+    let mut transformed = false;
+    if !npc.confused
+        && npc.vy == 0.0
+        && npc.local_ai[1] == 0.0
+        && crate::npc_ai_style40::walk_can_stick_to_wall(npc, world, target)
+    {
+        npc.wants_transform = Some(target.cs_id() as i32);
+        npc.local_ai[1] = 12.0;
+        transformed = true;
+    }
+    if !transformed {
+        npc.local_ai[1] = (npc.local_ai[1] - 1.0).max(0.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! W4-d22 — tests-as-code, WRITTEN NOT RUN (code-only mode). Each
