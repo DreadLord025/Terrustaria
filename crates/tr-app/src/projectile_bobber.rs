@@ -1,8 +1,8 @@
 //! The fishing bobber's flight and bite machine — `AI_061_FishingBobber`
-//! (`Projectile.cs:53658-53861`), its water line (`:53863-53891`), the splash
-//! (`:53893-53905`), the `FishingCheck` orchestration (`:20583-20595`) and the
-//! death-side catch hand-off (`Kill`'s bobber arm `:71986-71994` →
-//! `AI_061_FishingBobber_GiveItemToPlayer` `:53907-53958`). S1-P-i35.
+//! (`Projectile.cs:54581-54786`), its water line (`:54788-54819`), the splash
+//! (`:54821-54833`), the `FishingCheck` orchestration (`:20608-20620`) and the
+//! death-side catch hand-off (`Kill`'s bobber arm `:73258-73266` →
+//! `AI_061_FishingBobber_GiveItemToPlayer` `:54835-54888`). S1-P-i35.
 //!
 //! The pure roll/scan engine lives in `tr_core::fishing` (the attempt builder,
 //! the drop-level/enemy/item rolls, the bite accumulator, the pull decision,
@@ -20,7 +20,7 @@
 //!   world tiles; the C# `Update` sets them AFTER the AI (`:16790-17007`), so
 //!   the port reads a one-tick-lagged state (the standing projectile-liquid
 //!   deviation, `projectile.rs`'s slot doc).
-//! - `SpawnFakeFishInWater` (`:20477-20581`) and its `Next(5)`/`Next(10)`/
+//! - `SpawnFakeFishInWater` (`:20498-20606`) and its `Next(5)`/`Next(10)`/
 //!   `NextFromList` sparkle draws are SKIPPED (the dust/particle-skip
 //!   convention) — a recorded RNG-order deviation on the `UpdateProjectiles`
 //!   stream.
@@ -30,15 +30,10 @@
 //!   inside the bite arms (one per landed roll; a both-land tick's second cue
 //!   rides `wants_sound_extra`) and rides the pool's sound drain — the
 //!   `GetRandomPitch` NextFloat is audio-only, case 42 draws nothing.
-//! - The chum-bucket projectile book is unported, so `chumsInWater` is 0 and
-//!   `ReduceRemainingChumsInPool` (`:53712`) is a no-op.
-//! - The sonar popup (`PopupText.AssignAsSonarText`) and the `SoundID.
-//!   SonarPotion` trackable cue are draw/audio seams with no port consumer;
-//!   the `sonarPotion` flag rides but the popup/sound are skipped.
 //! - The chum-bucket book LANDED in the W4-d17 doc-sweep: the pool's
 //!   pending/last-frame maps (`ChumBucketProjectileHelper.cs`) feed
 //!   `chumsInWater` through the pond scan, and `ReduceRemainingChumsInPool`
-//!   (`:53712`) rides the `wants_chum_reduce` intent to the dispatcher.
+//!   (`:54635`) rides the `wants_chum_reduce` intent to the dispatcher.
 //! - The blood-moon fish enemies (586/587/618/620/621) and the red town slime
 //!   (682) have no `NpcKind` rows: the enemy ROLL runs verbatim (RNG order)
 //!   but the actual spawn is skipped for the unported kinds; the 682 pull
@@ -47,12 +42,10 @@
 //! - The shimmer arm's `AddBuff(353, 60)` grant (`Projectile.cs:54670-
 //!   54675`: `if (shimmerWet) { if (Main.myPlayer == owner) Main.player
 //!   [owner].AddBuff(353, 60); ... }` — every wet+shimmer tick before the
-//!   `localAI[2]` latch) is NOT wired (F458 c2004, blocked cross-file): the
-//!   arm has no player reference and `Projectile` carries no buff-grant
-//!   intent — the grant needs a `wants_shimmered_buff` field
-//!   (`projectile.rs`) + a world-sim drain into
+//!   `localAI[2]` latch) rides the `wants_shimmered_buff` intent: the arm
+//!   cannot reach the player, so the world-sim pass drains it into
 //!   `player.buffs.add_buff(353, 60)` gated on `p.owner == local_owner`.
-//!   Only the `localAI[2]` latch + sound 19/2 are ported.
+//!   The `localAI[2]` latch + sound 19/2 ride `wants_splash`.
 //!
 //! CODE-ONLY MODE (S1-P-i35): the witness tests at the bottom are WRITTEN NOT
 //! RUN (no compiler invoked); every expected value is hand-derived from the
@@ -69,7 +62,7 @@ use tr_core::World;
 use crate::projectile::{Projectile, BOBBER_KINDS};
 
 /// `ItemID.Count` (`ItemID.cs:14861`) — the kill hook's upper bound on the
-/// caught item id (`Projectile.cs:71989`).
+/// caught item id (`Projectile.cs:73261`).
 const ITEM_ID_COUNT: f32 = 6196.0;
 
 /// The per-tick player/world/zone snapshot `AI_061` + `FishingCheck` read out
@@ -77,7 +70,7 @@ const ITEM_ID_COUNT: f32 = 6196.0;
 /// it once per projectile pass and hands it to the pool.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BobberInputs {
-    // The kill gates (`Projectile.cs:53664-53679`).
+    // The kill gates (`Projectile.cs:54587-54602`).
     /// `player.inventory[selectedItem].fishingPole`.
     pub held_pole_power: i32,
     /// `player.inventory[selectedItem].shoot` (0 when the held item shoots
@@ -85,7 +78,7 @@ pub struct BobberInputs {
     pub held_shoot: u16,
     /// `player.CCed`.
     pub cced: bool,
-    /// `player.noItems` (`Projectile.cs:53664` — the Cursed debuff 23).
+    /// `player.noItems` (`Projectile.cs:54587` — the Cursed debuff 23).
     pub no_items: bool,
     /// `player.pulley`.
     pub pulley: bool,
@@ -99,18 +92,18 @@ pub struct BobberInputs {
     /// count a bite or be killed against that player (`a06-x106-1`).
     pub local_owner: u8,
     // `GetFishingConditions` (`Player.cs:42176-42206`).
-    /// `FinalFishingLevel` — the bite accumulator's level (`:53826`).
+    /// `FinalFishingLevel` — the bite accumulator's level (`:54751`).
     pub final_level: i32,
     /// `BaitItemType`.
     pub bait_type: u16,
     /// `PoleItemType`.
     pub pole_type: u16,
-    // The submerged-player gate (`:20599`).
+    // The submerged-player gate (`:20624`).
     /// `Main.player[owner].wet`.
     pub player_wet: bool,
     /// `RotatedRelativePoint(MountedCenter).Y`.
     pub player_mounted_y: f32,
-    // The attempt builder's scalars (`:20610-20683`).
+    // The attempt builder's scalars (`:20635-20708`).
     /// `Main.player[owner].luck`.
     pub luck: f32,
     /// `Main.player[owner].cratePotion`.
@@ -123,7 +116,7 @@ pub struct BobberInputs {
     pub not_the_bees: bool,
     /// `Main.remixWorld`.
     pub remix: bool,
-    // The enemy roll's world flags (`:20806-20833`).
+    // The enemy roll's world flags (`:20831-20858`).
     pub blood_moon: bool,
     pub day_time: bool,
     pub hard_mode: bool,
@@ -131,13 +124,13 @@ pub struct BobberInputs {
     pub unlocked_slime_red_spawn: bool,
     /// `NPC.AnyNPCs(370)` — a living Duke Fishron.
     pub duke_alive: bool,
-    // The quest probe (`:21495-21510`).
+    // The quest probe (`:21520-21535`).
     pub quest_item: i32,
     pub player_has_quest_item: bool,
     /// `NPC.AnyNPCs(369)` — a living Angler.
     pub angler_alive: bool,
     pub angler_quest_finished: bool,
-    // `PrepareFishingContext`'s zone lanes (`:20857-20908`).
+    // `PrepareFishingContext`'s zone lanes (`:20884-20935`).
     pub zone_corrupt: bool,
     pub zone_crimson: bool,
     pub zone_jungle: bool,
@@ -170,12 +163,12 @@ fn vanilla_rules() -> &'static FishDropRuleList {
     RULES.get_or_init(fishing::vanilla_drop_rules)
 }
 
-/// One tick of `AI_061_FishingBobber` (`Projectile.cs:53658-53861`). `owner`
+/// One tick of `AI_061_FishingBobber` (`Projectile.cs:54581-54786`). `owner`
 /// is the owner player's centre (`Main.player[owner].Center`); `None` = no
 /// player link (the orphan bobber kills). `rng` is the pool's
 /// `UpdateProjectiles` stream (`Main.cs:17775`). `chums_at` is the pool's
 /// last-frame chum book (`GetChumsInLocation`, the W4-d17 doc-sweep — the
-/// pond scan sums it into `chumsInWater`, `:21599`). Returns `true` when the
+/// pond scan sums it into `chums_in_water`, `:21603`). Returns `true` when the
 /// slot is still active (the caller integrates movement only for a live slot).
 pub(crate) fn bobber_step(
     p: &mut Projectile,
@@ -185,14 +178,21 @@ pub(crate) fn bobber_step(
     rng: &mut dyn DropRng,
     chums_at: &dyn Fn(i32, i32) -> i32,
 ) -> bool {
-    // `:53661` — the glow-bobber family ignores the shoot-mismatch gate.
+    // `:54584` — the glow-bobber family ignores the shoot-mismatch gate.
     let glow = (986..=993).contains(&p.kind);
-    // `:53662` — the life refresh (the bobber never times out while held).
+    // `:54585` — the life refresh (the bobber never times out while held).
     p.time_left = 60;
+    // A slot owned by another player reads `Main.player[owner]` in C#
+    // (`:54583`); this client snapshots only the local player, so the
+    // AI_061 kill gates/physics must not run against that snapshot
+    // (`a06-x106-1`). Leave the foreign slot alive for movement integration.
+    if p.owner != inputs.local_owner {
+        return true;
+    }
     // The wet-flag probe (the C# `Update` tail `:16790-17007`, read here at
     // the head — the one-tick-lag deviation, module doc).
     probe_wet(p, world);
-    // `:53664-53684` — the kill gates.
+    // `:54587-54607` — the kill gates.
     let kill = inputs.held_pole_power == 0
         || inputs.cced
         || inputs.no_items
@@ -209,18 +209,18 @@ pub(crate) fn bobber_step(
         p.time_left = 0;
         return false;
     };
-    // `:53686-53693` — a reeled catch clears localAI[1] + splashes.
+    // `:54609-54616` — a reeled catch clears localAI[1] + splashes.
     if p.ai[1] > 0.0 && p.local_ai[1] != 0.0 {
         p.local_ai[1] = 0.0;
         if !p.lava_wet && !p.honey_wet {
             do_a_splash(p);
         }
     }
-    // `:53694-53735` — the reel state (ai[0] >= 1).
+    // `:54617-54658` — the reel state (ai[0] >= 1).
     if p.ai[0] >= 1.0 {
         if p.ai[0] == 2.0 {
             p.ai[0] += 1.0;
-            // `SoundID.Item17` (`:53699`) — the reel cue.
+            // `SoundID.Item17` (`:54622`) — the reel cue.
             p.wants_sound = Some((2, 17, p.pos.x, p.pos.y, 0.0, 1.0));
             if !p.lava_wet && !p.honey_wet {
                 do_a_splash(p);
@@ -231,7 +231,7 @@ pub(crate) fn bobber_step(
         }
         if p.frame_counter == 0 {
             p.frame_counter = 1;
-            // `ReduceRemainingChumsInPool` (`:53712`) — the W4-d17
+            // `ReduceRemainingChumsInPool` (`:54635`) — the W4-d17
             // doc-sweep landed the book: the pool-side reduction rides
             // this intent (the arm cannot see the sibling chum slots).
             p.wants_chum_reduce = true;
@@ -246,7 +246,7 @@ pub(crate) fn bobber_step(
             p.time_left = 0;
             return false;
         }
-        // `:53724-53728` — the velocity lerp toward the owner at 15.9/dist.
+        // `:54647-54651` — the velocity lerp toward the owner at 15.9/dist.
         dist = 15.9 / dist;
         dx *= dist;
         dy *= dist;
@@ -279,7 +279,7 @@ pub(crate) fn bobber_step(
         }
         return true;
     }
-    // `:53736-53744` — the cast state: the rotation faces the owner, and a
+    // `:54659-54667` — the cast state: the rotation faces the owner, and a
     // >900 px line snaps to the reel.
     let (cx, cy) = p.center();
     let dx = pcx - cx;
@@ -288,19 +288,22 @@ pub(crate) fn bobber_step(
     if (dx * dx + dy * dy).sqrt() > 900.0 {
         p.ai[0] = 1.0;
     }
-    // `:53745-53811` — the wet/dry physics.
+    // `:54668-54736` — the wet/dry physics.
     let mut settled = false;
     if p.wet {
         // `:54668-54681` — the shimmer arm: `shimmerWet` grants the owner
         // buff 353 (Shimmered) for 60 ticks EVERY wet+shimmer tick while
-        // `Main.myPlayer == owner` (`:54670-54675`), then the `localAI[2]`
-        // latch + sound 19 style 2 (`:54676-54680`). The AddBuff grant is
-        // NOT wired (F458 c2004, blocked cross-file: the arm cannot reach
-        // the player; needs a pool intent + world-sim drain, module doc).
+        // `Main.myPlayer == owner` (`:54672-54675`), then the `localAI[2]`
+        // latch + sound 19 style 2 (`:54676-54680`). The arm cannot reach
+        // the player, so the grant rides the `wants_shimmered_buff` intent
+        // to the world-sim drain (`player.buffs.add_buff(353, 60)`).
         if p.shimmer_wet {
+            if p.owner == inputs.local_owner {
+                p.wants_shimmered_buff = true;
+            }
             if p.local_ai[2] == 0.0 {
                 p.local_ai[2] = 1.0;
-                // `SoundEngine.PlaySound(19, x, y, 2)` (`:53756`) — the
+                // `SoundEngine.PlaySound(19, x, y, 2)` (`:54679`) — the
                 // splash family, style 2 (the shimmer cut), at the PLAYER's
                 // `position` top-left (the C# reads `Main.player[owner].
                 // position`, int-truncated — not the owner's centre) (F5).

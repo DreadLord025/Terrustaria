@@ -598,9 +598,12 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
         if potion_use_blocked(p, def) {
             return false;
         }
-        // `:52806-52809`: the cursed gate (buff 23 arms `noItems`/`cursed`,
-        // `:11806-11810`).
-        if p.buffs.find_buff_index(23).is_some() {
+        // `:52806-52809`: the noItems gate (`ItemCheck_CheckCanUse_Inner`
+        // via `ItemCheck_TryStartUse`, `Player.cs:52801-52809`; the cursed
+        // buff 23 arms `noItems`/`cursed`, `:11806-11810`, and a
+        // dismounts-on-item-use mount that can dismount and is not cursed
+        // widens the bypass).
+        if !p.can_use_item_past_no_items(&app.world, false) {
             return false;
         }
     }
@@ -635,7 +638,11 @@ pub fn use_potion_item(app: &mut App, held: ItemSlot) -> bool {
     // sound). The reuse lock (`SetItemAnimation`'s tail, `:4485`) rides the
     // use start like the weapon arm's.
     app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-    app.swing = app.swing_max;
+    // `Player.cs:43194` (`ApplyItemAnimation`) arms `itemAnimation =
+    // itemAnimationMax`, then the same ItemCheck's `itemAnimation--`
+    // (`:43224`) leaves `max - 1` on the press tick (the head decay already
+    // ran this tick on the prior zero state — see `start_use_timers`).
+    app.swing = (app.swing_max - 1.0 / 60.0).max(0.0);
     crate::world_sim::editing::start_swing_extras(app, held.kind);
     app.attack_cd = app.swing_max;
     app.reuse_delay = crate::prefix::prefixed_stats(held.kind, held.prefix)
@@ -921,7 +928,8 @@ pub fn quick_heal(app: &mut App) -> bool {
             return false;
         };
         if app.mouse_item.count > 0
-            || p.buffs.find_buff_index(23).is_some()
+            || p.cursed
+            || !p.can_use_item_past_no_items(&app.world, false)
             || p.cced()
             || p.dead
             || p.hp == p.stat_life_max2
@@ -1047,7 +1055,8 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
             return false;
         };
         if app.mouse_item.count > 0
-            || p.buffs.find_buff_index(23).is_some()
+            || p.cursed
+            || !p.can_use_item_past_no_items(&app.world, false)
             || p.cced()
             || p.dead
             // `:5595`: `!ManaV2 && statMana == statManaMax2` — ManaV2 true,
@@ -1126,11 +1135,9 @@ pub fn quick_mana_on(app: &mut App, key: crate::app::RngKey) -> bool {
 /// gates on `slowMagicUse`, `:52606`), int-truncated and floored at 2
 /// ticks, then clears the flag. The `itemAnimation != 0 && itemTime != 0`
 /// gate keeps the press-tick drink (no action timer yet) a no-op. The
-/// port's `app.swing`/`app.swing_max`/`app.item_time` stand in for the
-/// C# `itemAnimation`/`itemAnimationMax`/`itemTime`; the fourth timer
-/// `itemTimeMax` (`:52622`) has no port field (the cadence re-arms off
-/// `useTime` at the next shot) — scaling it needs an `App::item_time_max`
-/// in `app/mod.rs` (cross-file, not part of this edit).
+/// port's `app.swing`/`app.swing_max`/`app.item_time`/`app.item_time_max`
+/// stand in for the C# `itemAnimation`/`itemAnimationMax`/`itemTime`/
+/// `itemTimeMax` (`:52620-52623`, all four timers scaled).
 pub fn undo_slow_magic_use(app: &mut App) {
     let Some(p) = app.player.as_mut() else {
         return;
@@ -1151,6 +1158,7 @@ pub fn undo_slow_magic_use(app: &mut App) {
         };
         app.swing_max = scaled(app.swing_max);
         app.swing = scaled(app.swing);
+        app.item_time_max = scaled(app.item_time_max);
         app.item_time = scaled(app.item_time);
         p.slow_magic_use = false;
     }
@@ -2516,6 +2524,7 @@ mod tests {
         app.swing = 25.0 / 60.0;
         app.swing_max = 25.0 / 60.0;
         app.item_time = 25.0 / 60.0;
+        app.item_time_max = 25.0 / 60.0;
         app.player.as_mut().unwrap().slow_magic_use = true;
         // healMana 0 -> no arm.
         undo_slow_magic_use_for_mana(&mut app, 0);
@@ -2526,6 +2535,7 @@ mod tests {
         let tick = 1.0 / 60.0;
         assert_eq!((app.swing / tick).round() as i32, 10);
         assert_eq!((app.swing_max / tick).round() as i32, 10);
+        assert_eq!((app.item_time_max / tick).round() as i32, 10);
         assert_eq!((app.item_time / tick).round() as i32, 10);
         assert!(!app.player.as_ref().unwrap().slow_magic_use);
     }
@@ -2903,7 +2913,13 @@ mod tests {
         app.inventory[0] = slot(188, 2);
         app.selected = 0;
         app.player.as_mut().unwrap().hp = 50;
-        app.player.as_mut().unwrap().buffs.add_buff(23, 600);
+        {
+            // Buff 23's effect arm sets `noItems` + `cursed` (`:11806-11810`).
+            let p = app.player.as_mut().unwrap();
+            p.buffs.add_buff(23, 600);
+            p.no_items = true;
+            p.cursed = true;
+        }
         let held = app.inventory[0];
         assert!(!use_potion_item(&mut app, held));
         assert_eq!(app.inventory[0].count, 2);
@@ -3010,13 +3026,23 @@ mod tests {
         p.hp = 50;
         p.dead = true;
         assert!(!quick_heal(&mut app3));
-        // Cursed (buff 23).
+        // Cursed (buff 23 arms `noItems` + `cursed`, `:11806-11810`).
         let mut app4 = drink_app();
         app4.inventory[0] = slot(188, 1);
         let p = app4.player.as_mut().unwrap();
         p.hp = 50;
         p.buffs.add_buff(23, 600);
+        p.no_items = true;
+        p.cursed = true;
         assert!(!quick_heal(&mut app4));
+        // `noItems` without Cursed (mounts 55/56/61 / Drill mount) blocks the
+        // QuickHeal `ItemCheck_TryStartUse` gate (`:52801-52809`).
+        let mut app6 = drink_app();
+        app6.inventory[0] = slot(188, 1);
+        let p = app6.player.as_mut().unwrap();
+        p.hp = 50;
+        p.no_items = true;
+        assert!(!quick_heal(&mut app6));
         // The cursor stack (LocalPlayerHasPendingInventoryActions stand-in).
         let mut app5 = drink_app();
         app5.inventory[0] = slot(188, 1);
@@ -3069,8 +3095,19 @@ mod tests {
         assert!(!quick_mana(&mut app));
         let mut app2 = drink_app();
         app2.inventory[0] = slot(110, 1);
-        app2.player.as_mut().unwrap().buffs.add_buff(23, 600);
+        {
+            let p = app2.player.as_mut().unwrap();
+            p.buffs.add_buff(23, 600);
+            p.no_items = true;
+            p.cursed = true;
+        }
         assert!(!quick_mana(&mut app2));
+        // `noItems` without Cursed blocks via `ItemCheck_TryStartUse`
+        // (`:52801-52809`).
+        let mut app4 = drink_app();
+        app4.inventory[0] = slot(110, 1);
+        app4.player.as_mut().unwrap().no_items = true;
+        assert!(!quick_mana(&mut app4));
         let mut app3 = drink_app();
         app3.inventory[0] = slot(110, 1);
         app3.player.as_mut().unwrap().mana_potion_delay = 1;
@@ -3805,11 +3842,13 @@ mod tests {
         app.swing_max = 25.0 / 60.0;
         app.swing = 25.0 / 60.0;
         app.item_time = 25.0 / 60.0;
+        app.item_time_max = 25.0 / 60.0;
         app.player.as_mut().unwrap().slow_magic_use = true;
         undo_slow_magic_use(&mut app);
         let tick = 1.0 / 60.0;
         assert_eq!((app.swing_max / tick).round() as i32, 10, "25 -> 10, not 24 -> 9");
         assert_eq!((app.swing / tick).round() as i32, 10);
+        assert_eq!((app.item_time_max / tick).round() as i32, 10);
         assert_eq!((app.item_time / tick).round() as i32, 10);
         assert!(!app.player.as_ref().unwrap().slow_magic_use, "flag cleared");
     }

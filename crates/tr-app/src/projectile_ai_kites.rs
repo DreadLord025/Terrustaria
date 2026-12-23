@@ -77,7 +77,7 @@ const IS_A_KITE_ITEMS: [u16; 24] = [
 /// the raw `player.itemAnimation > 0` state the mount-54
 /// `ApplyItemPositionOffsetFromMount` (`:52109-52278`) kite arm
 /// (`:52192-52195`) reads.
-fn get_arm_position(pl: &crate::player::Player, item_animation: i32) -> Vec2 {
+pub(crate) fn get_arm_position(pl: &crate::player::Player, item_animation: i32) -> Vec2 {
     let row = OFFSETS_PLAYER_ONHAND[(pl.body_frame as usize).min(19)];
     let mut vector = Vec2::new(row.0, row.1) * 2.0;
     // `:51301-51304` — the facing mirror to `bodyFrame.Width` (40).

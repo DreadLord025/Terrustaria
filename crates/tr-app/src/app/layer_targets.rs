@@ -67,6 +67,9 @@ pub(crate) struct LayerFrame<'a> {
     /// (`Main.cs:54282`).
     pub global_brightness: f32,
     pub tile_anim: &'a tr_core::drawdata_anim::TileAnimator,
+    /// `Animation._temporaryAnimations` (`App.temporary_animations`): the live
+    /// registry the 349/441/468/593/594 cases probe via `GetTemporaryFrame`.
+    pub temporary_animations: &'a crate::drawdata_cases_b::TemporaryAnimations,
     /// `LiquidRenderer._animationFrame` / `_waterfallAnimationFrame`
     /// (`LiquidRenderer.cs:844-845`) — the frame's liquid texture clock.
     pub liquid_frames: (i32, i32),
@@ -727,6 +730,7 @@ fn draw_tile_pass(
         None,
         None,
         192,
+        frame.temporary_animations,
     )
 }
 

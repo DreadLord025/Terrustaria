@@ -504,9 +504,9 @@ impl App {
     // [`audio::boss_music_track`] map (AUDIT-19 `a19-audio-music-ladder-11`).
     //
     // The unmodelled slot arms are the state-carrying ones — 438
-    // (`ai[1] == 1`) and 379 (`ai[3] >= 0`) are unported kinds — and the
-    // invasion-group re-slots (`Main.cs:12601-12618`) feed the unported
-    // event flags (35/39/41).
+    // (`ai[1] == 1`) and 379 (`ai[3] >= 0`) are unported kinds. The
+    // invasion-group re-slots (`Main.cs:12601-12618`) are scanned below
+    // into `invasion_music` (35/37/39/41/13; TOW all → 82).
     let (sw, sh) = self.screen_size();
     let screen_rect = [self.camera.x - sw * 0.5, self.camera.y - sh * 0.5, sw, sh];
     // `if (remixWorld && getGoodWorld && (type == 127 || 134 || 125 || 126))
@@ -517,18 +517,37 @@ impl App {
             .seeds
             .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     let mut boss_music: Option<u32> = None;
+    let mut invasion_music: Option<u32> = None;
     for n in &self.npcs {
         if n.hp <= 0 {
             continue;
         }
         let cs_id = n.kind.cs_id() as i32;
+        // `switch (NPC.GetNPCInvasionGroup(npc[j].type))` (`Main.cs:12601-12618`,
+        // TOW `:12039-12056`): the group re-slot OVERWRITES the type slot —
+        // 2→3→flag4→13, 1→11→flag12→39, 3→8→flag9→35, 4→9→flag10→37,
+        // -3→12→flag13→41 (the -1/-2 moon events have no case and keep the
+        // type slot, which is 0 for their non-boss NPCs).
+        let invasion = match crate::npc_scaling::get_npc_invasion_group(cs_id) {
+            2 => Some(13),
+            1 => Some(39),
+            3 => Some(35),
+            4 => Some(37),
+            -3 => Some(41),
+            _ => None,
+        };
         // `switch (npc[j].type)` -> slot -> flag -> track; an unnamed boss
         // kind takes slot 1 (`Main.cs:12619-12622`) -> `newMusic = 5`.
-        let mut track = audio::boss_music_track(cs_id)
-            .or_else(|| n.boss.then_some(audio::GENERIC_BOSS_MUSIC));
-        if remix_good && matches!(cs_id, 125 | 126 | 127 | 134) {
-            track = Some(25);
-        }
+        let track = if invasion.is_some() {
+            invasion
+        } else {
+            let mut track = audio::boss_music_track(cs_id)
+                .or_else(|| n.boss.then_some(audio::GENERIC_BOSS_MUSIC));
+            if remix_good && matches!(cs_id, 125 | 126 | 127 | 134) {
+                track = Some(25);
+            }
+            track
+        };
         // `if (num3 == 0) continue;` (`:12627-12630`) — before the rect test.
         let Some(track) = track else { continue };
         let (cx, cy) = n.center();
@@ -537,7 +556,11 @@ impl App {
             && cy + 5000.0 >= screen_rect[1]
             && cy - 5000.0 <= screen_rect[1] + screen_rect[3];
         if near {
-            boss_music = Some(track);
+            if invasion.is_some() {
+                invasion_music = Some(track);
+            } else {
+                boss_music = Some(track);
+            }
             break;
         }
     }
@@ -545,6 +568,11 @@ impl App {
     // `Main.rand` stand-in threaded into the music pick (the 1/18 and 4/31
     // alternates draw `Main.rand.Next(2)`, `Main.cs:13109`/`:13216`).
     let music_rand = self.rngs.global();
+    // `Main.ShouldPlayRainbowBoulderMusic` (`:3229`) and
+    // `_finishedRainbowBoulderStart` (`:2717`): the 102/103 state lives in the
+    // music system (the draw counter `:33516`/`:63530` and the 102 callback).
+    let rainbow_boulder_music = self.music.should_play_rainbow_boulder_music();
+    let rainbow_boulder_finished = self.music.rainbow_boulder_started();
     self.music.update(audio::MusicEnv {
         music_volume: self.settings.music_volume,
         day: self.world.day_time,
@@ -559,6 +587,9 @@ impl App {
         // keeps the rain track until the clouds clear.
         rain: self.rain.is_it_raining(),
         boss_music,
+        invasion_music,
+        rainbow_boulder_music,
+        rainbow_boulder_finished,
         clock: self.world.time,
         // AUDIT-19 `a19-audio-music-env-10`: emit the RAW `Main.eclipse`; the
         // two depth arms (`!remixWorld` surface / remix below rock) gate in
@@ -2432,5 +2463,86 @@ mod fix_f573_tests {
             "the 15 s expiry drops the marker on a drawn map"
         );
         crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+
+    /// c1853/c1854 — `Main.cs:66833`: the tax pump is `netMode != 2`, so the
+    /// live `time_phase` call must hand `update_taxes_for` the host flag
+    /// (`NetRole::Host(_)` = netMode 2), not the hardcoded `false` wrapper.
+    #[test]
+    fn p00060_time_phase_passes_the_host_flag_to_the_tax_pump() {
+        let src = include_str!("world.rs");
+        let host = src
+            .find("let is_host = matches!(self.net, crate::app::NetRole::Host(_));")
+            .expect("host role capture");
+        let call = src
+            .find("clock::update_taxes_for(")
+            .expect("update_taxes_for call");
+        assert!(host < call, "is_host captured ahead of the tax pump");
+        let tail = &src[call..call + 180];
+        assert!(
+            tail.contains("&mut self.world,")
+                && tail.contains("tax_day_rate,")
+                && tail.contains("is_host,")
+                && tail.contains("false,"),
+            "time_phase calls update_taxes_for(world, tax_day_rate, is_host, false): {tail}"
+        );
+    }
+
+    /// c1855/c1856 — `Main.UpdateTime` (`Main.cs:66797-66995`) has no
+    /// `dayRate == 0` early exit: under Creative FreezeTime the clock add is
+    /// +0, yet the day branch still clears `spawnHardBoss`/`spawnEye` and
+    /// `bloodMoon` and calls `stopMoonEvent()` every tick.
+    #[test]
+    fn p00060_freeze_time_still_runs_update_time_post_add() {
+        let mut app = in_world_app();
+        app.creative_powers
+            .set(crate::creative::PowerId::FreezeTime, crate::creative::PowerState::Toggle(true));
+        assert_eq!(app.creative_powers.time_rate(), 0.0);
+        app.world.day_time = true;
+        app.world.blood_moon = true;
+        app.world.spawn_hard_boss = 3;
+        app.world.spawn_eye = true;
+        let time_before = app.world.time;
+        app.time_phase(1.0 / 60.0);
+        assert_eq!(app.world.spawn_hard_boss, 0, "day branch clears spawnHardBoss");
+        assert!(!app.world.spawn_eye, "day branch clears spawnEye");
+        assert!(!app.world.blood_moon, "day branch clears bloodMoon");
+        assert_eq!(app.world.time, time_before, "dayRate 0 leaves the clock put");
+        crate::app::frame::phase_trace::take(); // keep the thread-local trace clean
+    }
+
+    /// c1861 — `Main.cs:17495-17506`: `Rain.MakeRain` runs BEFORE
+    /// `updateCloudLayer` and the `UpdateWeather` dayRate walk, so the rain
+    /// phase must precede the weather phase in `weather_cluster`.
+    #[test]
+    fn p00060_rain_make_rain_runs_before_weather() {
+        let src = include_str!("world.rs");
+        let rain_call = src
+            .find("weather::update_rain(self, dt, screen);")
+            .expect("update_rain call");
+        let weather_call = src
+            .find("weather::update_world_weather(self, dt);")
+            .expect("update_world_weather call");
+        let rain_phase = src.find("self.phase(\"rain\");").expect("rain phase");
+        let weather_phase = src.find("self.phase(\"weather\");").expect("weather phase");
+        assert!(
+            rain_phase < weather_phase && rain_call < weather_call,
+            "`Main.cs:17495`: MakeRain precedes updateCloudLayer/UpdateWeather"
+        );
+    }
+
+    /// c1860 — `animate_tiles_phase` feeds its 60 Hz stepper a fixed 1/60 step
+    /// (the c0164 contract of dust/time), not the raw frame `dt`.
+    #[test]
+    fn p00060_animate_tiles_feeds_a_fixed_60hz_step() {
+        let src = include_str!("world.rs");
+        let phase = src
+            .find(["pub(super) fn animate_tiles_phase", "(&mut self, _dt: f32)"].concat().as_str())
+            .expect("animate_tiles_phase");
+        let tail = &src[phase..phase + 1600];
+        assert!(
+            tail.contains("step.tick(1.0 / 60.0, |_| {"),
+            "animate_tiles_phase feeds its stepper 1/60, not dt"
+        );
     }
 }

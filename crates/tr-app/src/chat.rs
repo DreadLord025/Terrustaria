@@ -811,6 +811,13 @@ pub struct ChatLine {
     /// (`ChatHelper.cs:15-65`): false for a targeted command's output (the
     /// host relay must not fan it out) — F10.
     pub broadcast: bool,
+    /// The command output's `NetworkText` (`Localization/NetworkText.cs:6-90`)
+    /// when the C# sends a keyed/formattable one (`RollCommand.cs:14`,
+    /// `DeathCommand.cs:13-18`, `HelpCommand.cs:40-54`, ...). The host relay
+    /// serializes it via `NetTextModule.SerializeServerMessage` →
+    /// `NetworkText.Serialize` (`NetworkText.cs:65-82`); `None` means a
+    /// literal line (`original` is the text).
+    pub wire_text: Option<WireText>,
     /// `ChatMessageContainer._widthLimitInPixels` (`:17`): the width the
     /// rows were wrapped at; `i32::MIN` = still unprepared.
     wrap_width: i32,
@@ -979,6 +986,73 @@ fn layout_snippets(
     rows
 }
 
+/// A `NetworkText` (`Localization/NetworkText.cs:6-90`) carried on a
+/// [`ChatLine`] when a chat command produced one. `NetworkText.Serialize`
+/// writes the mode byte (0 Literal / 1 Formattable / 2 LocalizationKey), the
+/// text, and — for modes 1/2 — the substitution count byte and each
+/// substitution recursively (`NetworkText.cs:65-82`). The host relay emits
+/// this for the `NetTextModule` reply (`NetTextModule.cs:24-31`) instead of a
+/// literal, so each client resolves keys in its own culture.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireText {
+    /// `Mode.Literal` (0) — `NetworkText.FromLiteral` (`:52-55`).
+    Literal(String),
+    /// `Mode.Formattable` (1) — `NetworkText.FromFormattable` (`:44-50`).
+    Formattable { template: String, subs: Vec<WireText> },
+    /// `Mode.LocalizationKey` (2) — `NetworkText.FromKey` (`:57-63`).
+    Key { key: String, subs: Vec<WireText> },
+}
+
+impl WireText {
+    /// `NetworkText.FromLiteral` (`:52-55`).
+    pub fn literal(s: impl Into<String>) -> Self {
+        Self::Literal(s.into())
+    }
+    /// `NetworkText.FromKey(key, substitutions)` (`:57-63`); non-NetworkText
+    /// substitutions become literals via `ToString()` (`:29-42`).
+    pub fn key(key: &str, subs: Vec<WireText>) -> Self {
+        Self::Key {
+            key: key.to_string(),
+            subs,
+        }
+    }
+    /// `NetworkText.FromFormattable(text, substitutions)` (`:44-50`).
+    pub fn formattable(template: &str, subs: Vec<WireText>) -> Self {
+        Self::Formattable {
+            template: template.to_string(),
+            subs,
+        }
+    }
+    /// `NetworkText.ToString()` (`:132-177`): the resolved display text.
+    pub fn resolve(&self) -> String {
+        match self {
+            Self::Literal(s) => s.clone(),
+            Self::Formattable { template, subs } => tr_core::localization::format_net(
+                template,
+                &subs.iter().map(WireText::resolve).collect::<Vec<_>>(),
+            ),
+            Self::Key { key, subs } => crate::lang::text_args(
+                key,
+                &subs.iter().map(WireText::resolve).collect::<Vec<_>>(),
+            ),
+        }
+    }
+    /// `NetworkText.Serialize` (`NetworkText.cs:65-82`).
+    pub fn write_to(&self, w: crate::net::NetWriter) -> crate::net::NetWriter {
+        match self {
+            Self::Literal(s) => w.u8(0).str(s),
+            Self::Formattable { template, subs } => {
+                let w = w.u8(1).str(template).u8(subs.len() as u8);
+                subs.iter().fold(w, |w, s| s.write_to(w))
+            }
+            Self::Key { key, subs } => {
+                let w = w.u8(2).str(key).u8(subs.len() as u8);
+                subs.iter().fold(w, |w, s| s.write_to(w))
+            }
+        }
+    }
+}
+
 /// The chat state: the monitor log plus the open-input pair
 /// (`Main.drawingPlayerChat`/`Main.chatText`).
 #[derive(Default)]
@@ -1110,7 +1184,7 @@ impl ChatMonitor {
         width_limit: i32,
     ) {
         let raw = text.into();
-        self.push_text(raw.clone(), raw, color, width_limit, true);
+        self.push_text(raw.clone(), raw, color, width_limit, true, None);
     }
 
     /// `ChatHelper.SendChatMessageToClient` (`ChatHelper.cs:15-44`): the
@@ -1119,7 +1193,23 @@ impl ChatMonitor {
     /// lines (F10).
     pub fn new_text_local(&mut self, text: impl Into<String>, color: [u8; 3]) {
         let raw = text.into();
-        self.push_text(raw.clone(), raw, color, -1, false);
+        self.push_text(raw.clone(), raw, color, -1, false, None);
+    }
+
+    /// [`Self::new_text`] carrying the command's `NetworkText`
+    /// (`NetworkText.cs:44-63`): broadcast command outputs (`/roll`,
+    /// `/death`, `/alldeath`, ...) keep their Formattable/Key mode on the
+    /// wire (`NetTextModule.SerializeServerMessage`).
+    pub fn new_text_net(&mut self, wire: WireText, color: [u8; 3]) {
+        let text = wire.resolve();
+        self.push_text(text.clone(), text, color, -1, true, Some(wire));
+    }
+
+    /// [`Self::new_text_local`] carrying the command's `NetworkText`
+    /// (`/help`'s Formattable template): targeted, still `!broadcast`.
+    pub fn new_text_local_net(&mut self, wire: WireText, color: [u8; 3]) {
+        let text = wire.resolve();
+        self.push_text(text.clone(), text, color, -1, false, Some(wire));
     }
 
     /// `ChatMonitor::new_text` with a distinct wire form: `text` is parsed and
@@ -1133,7 +1223,7 @@ impl ChatMonitor {
         original: impl Into<String>,
         color: [u8; 3],
     ) {
-        self.push_text(text, original, color, -1, true);
+        self.push_text(text, original, color, -1, true, None);
     }
 
     fn push_text(
@@ -1143,6 +1233,7 @@ impl ChatMonitor {
         color: [u8; 3],
         width_limit: i32,
         broadcast: bool,
+        wire_text: Option<WireText>,
     ) {
         // `ChatMessageContainer.SetContents` stores the original text + base
         // colour; the `ChatManager.ParseMessage` walk happens in `Refresh`
@@ -1192,6 +1283,7 @@ impl ChatMonitor {
                 time_left: MESSAGE_SHOW_TIME,
                 spans,
                 broadcast,
+                wire_text,
                 lines,
                 span_lines,
                 wrap_width,

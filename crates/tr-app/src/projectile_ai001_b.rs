@@ -1152,10 +1152,12 @@ mod tests {
     }
 
     /// S1-E-21h d75 part 2 — the portal bolt's impact cue
-    /// (`HandleMovement` `:18084-18103`): on the blocked tick, `alpha > 0`
+    /// (`HandleMovement` `:18100-18119`): on the blocked tick, `alpha > 0`
     /// plays Item114 (`ai[1] != 0`, the blue portal) or Item115 (orange)
-    /// at the PRE-move position, then the bolt dies; a fully faded bolt
-    /// (`alpha == 0`) dies cue-less.
+    /// at the PRE-move position; the bolt then takes the collision-clipped
+    /// `position += velocity` step and parks `TryPlacingPortal(this,
+    /// lastVelocity, velocity)`; a fully faded bolt (`alpha == 0`) dies
+    /// cue-less.
     #[test]
     fn s1_e_21h_d75_p2_the_portal_bolt_impact_plays_its_pair() {
         let mut w = air();
@@ -1174,6 +1176,19 @@ mod tests {
                 p.wants_sound,
                 style.map(|s| (2, s, 1600.0, 800.0, 0.0, 1.0)),
                 "ai1 {ai1} alpha {alpha}"
+            );
+            // `:18113-18117` — the clipped last step: the 10-wide bolt at
+            // x 1600 stops flush at the wall face 1616 (`velocity` = +6),
+            // and `TryPlacingPortal(this, lastVelocity, velocity)` parks the
+            // PRE-move position + lastVelocity for the pool.
+            assert_eq!(
+                p.pos.x, 1606.0,
+                "the clipped last step `position += velocity` (`:18117`)"
+            );
+            assert_eq!(
+                p.wants_portal_place,
+                Some(([1600.0, 800.0], [10.0, 0.0])),
+                "the parked TryPlacingPortal intent (`:18115`)"
             );
         }
     }

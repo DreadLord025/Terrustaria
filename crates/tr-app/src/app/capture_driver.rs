@@ -503,6 +503,7 @@ impl App {
             wiring: &self.wiring,
             party_is_up: crate::world_events::party_is_up(&self.world_events),
             tile_anim: &self.tile_anim,
+            temporary_animations: &self.temporary_animations,
             player_assets: &self.player_assets,
             npc_assets: &self.npc_assets,
             // W4-g68: the leaf spawns land in the live gore pool, exactly
@@ -689,7 +690,7 @@ mod tests {
         // = (143, 170). Cell i = 0, j = 2 (index 2 = Corruption):
         // (143 + 48, 170, 20, 20).
         app.mouse_pos = Vec2::new(191.0 + 10.0, 170.0 + 10.0);
-        app.mine_down = true;
+        app.mouse_down = true;
         app.capture_left_release = true;
         app.update_capture(screen);
         assert_eq!(app.capture.interface.settings.biome_choice_index, 2);
@@ -707,7 +708,7 @@ mod tests {
             "the i == 1 && j == 6 cell is skipped"
         );
         // A plain hover (no press edge) does not change the choice.
-        app.mine_down = false;
+        app.mouse_down = false;
         app.capture_left_release = false;
         app.mouse_pos = Vec2::new(191.0 + 10.0, 170.0 + 10.0);
         app.update_capture(screen);

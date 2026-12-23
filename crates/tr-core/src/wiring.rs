@@ -339,11 +339,10 @@ pub struct Wiring {
     /// gate their `SkipWire` calls on it (`WorldGen.cs:50983`/`:51177`).
     running: bool,
     /// `PressurePlateHelper.PressurePlatesPressed`
-    /// (`PressurePlateHelper.cs:14`): the weighted pressure plates (428) the
-    /// player holds down. The C#'s map holds a 255-slot bool array per
-    /// plate (the players standing on it); the port has one player, so the
-    /// set of the held plates is the same state.
-    pressure_plates_pressed: HashSet<(i32, i32)>,
+    /// (`PressurePlateHelper.cs:14`): the weighted pressure plates (428) and
+    /// the `bool[255]` of who holds each one down (C# `value[player]`). The
+    /// key set is the serialized `World.pressure_plates` store.
+    pressure_plates_pressed: HashMap<(i32, i32), [bool; 255]>,
     /// `PressurePlateHelper.NeedsFirstUpdate` (`PressurePlateHelper.cs:13`):
     /// armed at world load so the first `PressurePlateHelper.Update`
     /// (`Main.cs:17763-17765`) pokes every plate the save recorded pressed
@@ -800,18 +799,20 @@ impl Wiring {
     }
 
     /// `PressurePlateHelper.MoveInto` (`PressurePlateHelper.cs:118-133`):
-    /// the player takes the weighted plate down — the switch fires once
-    /// (`PokeLocation`, `:157-165`). The C# keeps the pressed set in the one
-    /// `PressurePlatesPressed` dictionary the save serializes
-    /// (`WorldFile.cs:3363-3367`), so the port mirrors the point into
-    /// `World.pressure_plates` before the poke.
-    pub fn press_plate(&mut self, world: &mut World, i: i32, j: i32) {
-        if !self.pressure_plates_pressed.insert((i, j)) {
+    /// `player` takes the weighted plate down — the switch fires once, on
+    /// the FIRST presser (`PokeLocation`, `:157-165`). A second player on an
+    /// already-pressed plate only sets their own bit. The C# keeps the map
+    /// in `PressurePlatesPressed` (`WorldFile.cs:3363-3367`), so the port
+    /// mirrors the point into `World.pressure_plates` before the poke.
+    pub fn press_plate_for(&mut self, world: &mut World, i: i32, j: i32, player: u8) {
+        let slot = (player as usize).min(254);
+        if let Some(bits) = self.pressure_plates_pressed.get_mut(&(i, j)) {
+            bits[slot] = true;
             return;
         }
-        // `PressurePlatesPressed[location] = new bool[255]`
-        // (`PressurePlateHelper.cs:124-127`): one store for both the live set
-        // and the serialized section.
+        let mut bits = [false; 255];
+        bits[slot] = true;
+        self.pressure_plates_pressed.insert((i, j), bits);
         if !world.pressure_plates.iter().any(|p| p.x == i && p.y == j) {
             world
                 .pressure_plates
@@ -820,22 +821,48 @@ impl Wiring {
         self.poke_location(world, i, j);
     }
 
+    /// `MoveInto` for the single-player local slot (`whoAmI` 0).
+    pub fn press_plate(&mut self, world: &mut World, i: i32, j: i32) {
+        self.press_plate_for(world, i, j, 0);
+    }
+
     /// `PressurePlateHelper.MoveAwayFrom` (`PressurePlateHelper.cs:135-155`):
-    /// the player leaves the plate — the switch fires again, so the device
-    /// releases. The entry leaves the serialized store with the live set
-    /// (`:146-152`).
-    pub fn release_plate(&mut self, world: &mut World, i: i32, j: i32) {
-        if !self.pressure_plates_pressed.remove(&(i, j)) {
+    /// clears ONLY `player`'s bit; while any other player still holds the
+    /// plate it stays down and does not poke. When no bit remains the entry
+    /// leaves the serialized store with the live map and the switch fires.
+    pub fn release_plate_for(&mut self, world: &mut World, i: i32, j: i32, player: u8) {
+        let slot = (player as usize).min(254);
+        let Some(bits) = self.pressure_plates_pressed.get_mut(&(i, j)) else {
+            return;
+        };
+        bits[slot] = false;
+        if bits.iter().any(|&b| b) {
             return;
         }
+        self.pressure_plates_pressed.remove(&(i, j));
         world.pressure_plates.retain(|p| p.x != i || p.y != j);
         self.poke_location(world, i, j);
     }
 
-    /// Whether the player holds the weighted pressure plate down
+    /// `MoveAwayFrom` for the single-player local slot (`whoAmI` 0).
+    pub fn release_plate(&mut self, world: &mut World, i: i32, j: i32) {
+        self.release_plate_for(world, i, j, 0);
+    }
+
+    /// `PressurePlateHelper.ResetPlayer(player)` (`PressurePlateHelper.cs:
+    /// 42-49`): snapshot the pressed keys and `MoveAwayFrom` each for that
+    /// player only — plates held by someone else stay down without a poke.
+    pub fn release_player_plates(&mut self, world: &mut World, player: u8) {
+        let keys: Vec<(i32, i32)> = self.pressure_plates_pressed.keys().copied().collect();
+        for (i, j) in keys {
+            self.release_plate_for(world, i, j, player);
+        }
+    }
+
+    /// Whether any player holds the weighted pressure plate down
     /// (`PressurePlateHelper.PressurePlatesPressed`, `PressurePlateHelper.cs:14`).
     pub fn plate_is_pressed(&self, x: i32, y: i32) -> bool {
-        self.pressure_plates_pressed.contains(&(x, y))
+        self.pressure_plates_pressed.contains_key(&(x, y))
     }
 
     /// `PressurePlateHelper.DestroyPlate` (`PressurePlateHelper.cs:94-101`):

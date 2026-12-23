@@ -77,6 +77,43 @@ pub fn available_position(available: &[usize], recipe: usize) -> i32 {
         .map_or(-1, |p| p as i32)
 }
 
+/// `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): the persistent
+/// `_recipes` / `_filteredRecipes` lists. All entries reset to
+/// `availableIndex = -1`, then every raw `Main.availableRecipe[i]` creates its
+/// entry on first sight (appended in first-seen order), adds it to the shown
+/// list when `fits` says FitsFilter passed at creation, and stamps
+/// `availableIndex = i`. Entries whose ingredients lapse stay in the lists as
+/// unavailable (`available_index == -1`, grey DisabledSlotColor) until the
+/// caller clears both on ResetRecipes. `new_fits` gives the FitsFilter verdict
+/// for each recipe in `raw` not yet in `recipes`.
+pub fn update_contents(
+    recipes: &mut Vec<RecipeEntry>,
+    filtered: &mut Vec<usize>,
+    raw: &[usize],
+    new_fits: &[(usize, bool)],
+) {
+    for e in recipes.iter_mut() {
+        e.available_index = -1;
+    }
+    for (i, &r) in raw.iter().enumerate() {
+        let pos = match recipes.iter().position(|e| e.index == r) {
+            Some(p) => p,
+            None => {
+                recipes.push(RecipeEntry::new(r));
+                if new_fits
+                    .iter()
+                    .find(|(idx, _)| *idx == r)
+                    .is_some_and(|(_, fit)| *fit)
+                {
+                    filtered.push(r);
+                }
+                recipes.len() - 1
+            }
+        };
+        recipes[pos].available_index = i as i32;
+    }
+}
+
 /// `NewCraftingUI.IsGridPoint` (`:754-761`): the grid's gamepad link-point
 /// window is `[20100, 21000)` — `point >= 20100 && point < 21000`.
 pub fn is_grid_point(point: i32) -> bool {

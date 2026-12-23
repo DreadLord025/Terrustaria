@@ -523,10 +523,10 @@ pub fn draw_defense_counter(
 }
 
 // ---------------------------------------------------------------------------
-// PVP / team icons — `Main.DrawPVPIcons` (`Main.cs:42654-42708`)
+// PVP / team icons — `Main.DrawPVPIcons` (`Main.cs:43787-43918`)
 // ---------------------------------------------------------------------------
 
-/// `Main.cs:42665-42670`: `num = (int)(52 * 0.6) = 31`, the shared x anchor
+/// `Main.cs:43798-43804`: `num = (int)(52 * 0.6) = 31`, the shared x anchor
 /// `707 - num * 4 + screenWidth - 800`, plus `num + num / 2` on the misc-equip page.
 fn pvp_anchor_x(screen_w: f32, equip_page: i32) -> i32 {
     let num = (52.0 * 0.6) as i32; // 31
@@ -537,7 +537,7 @@ fn pvp_anchor_x(screen_w: f32, equip_page: i32) -> i32 {
     num2
 }
 
-/// `Main.cs:42667,42700`: the PVP toggle's top-left `(num2 - 10, num3)`.
+/// `Main.cs:43801,43833`: the PVP toggle's top-left `(num2 - 10, num3)`.
 pub fn pvp_icon_xy(screen_w: f32, equip_page: i32, m_h: f32) -> (f32, f32) {
     let num = (52.0 * 0.6) as i32;
     let num3 = 114 + m_h as i32 + num * 2 + num / 2 - 12;
@@ -547,45 +547,45 @@ pub fn pvp_icon_xy(screen_w: f32, equip_page: i32, m_h: f32) -> (f32, f32) {
     )
 }
 
-/// `Main.cs:42709-42719`: the six team icons, `num3 += 60; num2 -= 10`, then
+/// `Main.cs:43842-43852`: the six team icons, `num3 += 60; num2 -= 10`, then
 /// `(num2 + i % 2 * 20, num3 + i / 2 * 20)`.
 fn pvp_team_xy(screen_w: f32, equip_page: i32, m_h: f32, i: i32) -> (f32, f32) {
     let (x, y) = pvp_icon_xy(screen_w, equip_page, m_h);
     (x + (i % 2) as f32 * 20.0, y + 60.0 + (i / 2) as f32 * 20.0)
 }
 
-/// `Main.teamCooldownLen` (`Main.cs:66781`): 300 ticks = 5 s between PVP/team
-/// changes. `Main.teamCooldown` (`Main.cs:965`) counts down once per update
-/// (`Main.cs:17048-17051`).
+/// `Main.teamCooldownLen` (`Main.cs:1050`): 300 ticks = 5 s between PVP/team
+/// changes. `Main.teamCooldown` (`Main.cs:1048`) counts down once per update
+/// (`Main.cs:17325`, `teamCooldown--`).
 pub const TEAM_COOLDOWN_LEN: i32 = 300;
 
 /// `PlayerTeamID.Count` (`PlayerTeamID.cs`) — the six teams 0..=5, used as the
-/// `Frame(2, 7)` row count minus the hover row (`Main.cs:42721`'s
+/// `Frame(2, 7)` row count minus the hover row (`Main.cs:43837`'s
 /// `rectangle.Y = rectangle.Height * PlayerTeamID.Count` is the row-6 hover cell).
 pub const PLAYER_TEAM_COUNT: i32 = 6;
 
 /// The PVP/team icon state `Main.DrawPVPIcons` reads, passed by value so the
-/// geometry stays testable without an `App` (`Main.cs:42654-42786`).
+/// geometry stays testable without an `App` (`Main.cs:43787-43918`).
 pub struct PvpIconState {
     /// `Main.netMode == 1` (`Main.cs:2909` `ShouldPVPDraw`).
     pub pvp_draw: bool,
     /// `Main.ShouldTeamSelectDraw` (`Main.cs:2911-2919`): always with the PVP
     /// icon, else only on a team-based-spawns seed.
     pub team_select_draw: bool,
-    /// `Main.hidePVPAndTeamIcons` (`Main.cs:42656-42662`): the NPC-heads column
+    /// `Main.hidePVPAndTeamIcons` (`Main.cs:43789-43796`): the NPC-heads column
     /// overflow sets it; the draw returns early while set, and every
     /// non-`EquipPage == 1` call clears it.
     pub hide: bool,
-    /// `player[myPlayer].hostile` — the `Frame(2, 7)` column (`:42664`).
+    /// `player[myPlayer].hostile` — the `Frame(2, 7)` column (`:43808`).
     pub hostile: bool,
-    /// `player[myPlayer].team` — the `Frame(2, 7)` row (`:42688`).
+    /// `player[myPlayer].team` — the `Frame(2, 7)` row (`:43832`).
     pub team: i32,
-    /// `Main.teamCooldown` (`:42672`): dims both icon groups to 0.25 while
-    /// non-zero and gates every hover/click.
+    /// `Main.teamCooldown` (`:43805`): dims both icon groups to `White * 0.25`
+    /// while non-zero and gates every hover/click.
     pub team_cooldown: i32,
 }
 
-/// `Main.cs:42678-42679`: the PVP toggle's hover box, `num2 - 7 < x < num2 + 25`,
+/// `Main.cs:43810`: the PVP toggle's hover box, `num2 - 7 < x < num2 + 25`,
 /// `num3 - 2 < y < num3 + 37` — strict on all four edges. The source compares
 /// its **int** `Main.mouseX`/`mouseY`, so the continuous pointer is truncated
 /// first (F4: the sub-pixel band moved a pixel).
@@ -595,9 +595,9 @@ fn pvp_hover(x: f32, y: f32, num2: i32, num3: i32) -> bool {
 }
 
 /// The C#'s per-cell team hit `r.Contains(Main.MouseScreen.ToPoint())`
-/// (`Main.cs:42724`): the rect is `(num2 + i%2*20, num3 + i/2*20)` sized
+/// (`Main.cs:43855`): the rect is `(num2 + i%2*20, num3 + i/2*20)` sized
 /// `(width, height)` for `i == 0`; `rectangle2.Width - 2` is assigned to
-/// `r.Width` at the END of each iteration (`:42775`), so only the FOLLOWING
+/// `r.Width` at the END of each iteration (`:43908`), so only the FOLLOWING
 /// iterations read the narrowed width. `Rectangle.Contains` is half-open on
 /// the far edges (right/bottom exclusive). K10-23.
 fn team_hover(mouse: Vec2, num2: i32, num3: i32, i: i32, w: i32, h: i32) -> bool {
@@ -609,21 +609,21 @@ fn team_hover(mouse: Vec2, num2: i32, num3: i32, i: i32, w: i32, h: i32) -> bool
 
 /// The hit-tested ids for the click dispatch: `PvpToggle` when the PVP icon's
 /// hover box holds the pointer, and `Team(i)` for the six team cells. The
-/// callers re-check the cooldown gates (`Main.cs:42689`, `:42753`).
+/// callers re-check the cooldown gates (`Main.cs:43822`, `:43886`).
 pub enum PvpHit {
     PvpToggle,
     Team(i32),
 }
 
 /// `Main.DrawPVPIcons`'s hit test, split from the draw so `App::handle_inventory_clicks`
-/// can route a press through the same geometry (`Main.cs:42678-42682`,
-/// `:42724-42729`). Returns `None` while `hide` is set — the C# returns before
+/// can route a press through the same geometry (`Main.cs:43810-43828`,
+/// `:43855-43861`). Returns `None` while `hide` is set — the C# returns before
 /// either test. The PVP toggle's box exists only inside `if (Main.ShouldPVPDraw)`
-/// (`:42673-42697`), but the team grid below it is gated by
-/// `ShouldTeamSelectDraw` alone (`:42709-42717`), so the cells stay live when
+/// (`:43806-43829`), but the team grid below it is gated by
+/// `ShouldTeamSelectDraw` alone (`:43844-43848`), so the cells stay live when
 /// the PVP icon is off (B8). `team_cell` is one `PVP_1` frame's
 /// `(width, height)`; `None` falls back to the 20 px grid step the cell spacing
-/// is built from (`:42770`'s `i%2*20`/`i/2*20`).
+/// is built from (`:43852`'s `i%2*20`/`i/2*20`).
 pub fn pvp_hit(
     screen: Vec2,
     equip_page: i32,
@@ -636,7 +636,7 @@ pub fn pvp_hit(
         return None;
     }
     let (x, y) = pvp_icon_xy(screen.x, equip_page, m_h);
-    // `Main.cs:42678`: the toggle's hover box is built from `num2` itself
+    // `Main.cs:43810`: the toggle's hover box is built from `num2` itself
     // (`num2 - 7 .. num2 + 25`), i.e. 10 px right of the sprite at `num2 - 10`.
     let num2 = x as i32 + 10;
     let num3 = y as i32;
@@ -646,7 +646,7 @@ pub fn pvp_hit(
     if !state.team_select_draw {
         return None;
     }
-    // `Main.cs:42718`: `num2 -= 10` before the team grid, so the cells start at
+    // `Main.cs:43842-43843`: `num2 -= 10` before the team grid, so the cells start at
     // the sprite's own x.
     let team_num2 = num2 - 10;
     let team_num3 = num3 + 60;
@@ -668,18 +668,20 @@ pub fn pvp_team_cell(lookups: &assets::Lookups) -> Option<(i32, i32)> {
         .map(|rect| ((rect.width / 6) as i32, rect.height as i32))
 }
 
-/// `Main.DrawPVPIcons` (`Main.cs:42654-42786`): the PVP toggle
+/// `Main.DrawPVPIcons` (`Main.cs:43787-43918`): the PVP toggle
 /// `PVP_0.Frame(2, 7)` at `(hostile, team)` plus the row-6 hover cell, and the six
 /// team squares `PVP_1.Frame(6)` with the `PVP_2` hover ring.
 ///
 /// Both groups are drawn at scale 1 (`Vector2.One`); `inventoryScale = 0.6`
-/// (`:42664`) only feeds the `num` position maths, so no global is mutated here.
-/// `num4` (`:42672`) dims both to `White * 0.25` while `teamCooldown` runs, and a
+/// (`:43797`) only feeds the `num` position maths, so no global is mutated here.
+/// `num4` (`:43805`) dims both to `White * 0.25` while `teamCooldown` runs, and a
 /// hovered icon under a live cooldown draws no highlight (the flag needs
-/// `teamCooldown == 0`, `:42680-42686` / `:42725-42731`).
+/// `teamCooldown == 0`, `:43813-43821` / `:43858-43863`). The hover tests carry
+/// `!PlayerInput.IgnoreMouseInterface` (`:43810`, `:43855`).
 ///
 /// The hover tooltip (`MouseTextHackZoom`, `UI.PvpIcon_*` / `UI.TeamIcon*`) is
 /// drawn by `App`'s mouse-text pass from the same hit test, not from here.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_pvp_icons(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -688,6 +690,7 @@ pub fn draw_pvp_icons(
     m_h: f32,
     state: &PvpIconState,
     mouse: Vec2,
+    ignore_mouse_interface: bool,
 ) {
     if state.hide {
         return;
@@ -695,22 +698,26 @@ pub fn draw_pvp_icons(
     let (x, y) = pvp_icon_xy(screen.x, equip_page, m_h);
     let num2 = x as i32 + 10;
     let num3 = y as i32;
-    // `:42672`: `float num4 = ((Main.teamCooldown == 0) ? 1f : 0.25f)`.
+    // `:43805`: `float num4 = ((Main.teamCooldown == 0) ? 1f : 0.25f)`, then
+    // `Color.White * num4` (`:43834`, `:43915`) — XNA byte truncation:
+    // `255 * 0.25 = 63.75 -> 63` (63/255), not 0.25.
     let dim = if state.team_cooldown == 0 {
         1.0f32
     } else {
         0.25
     };
-    let tint = [dim; 4];
+    let tint = super::color::tint(super::color::mul([255; 4], dim));
     if state.pvp_draw {
-        let hovered = state.team_cooldown == 0 && pvp_hover(mouse.x, mouse.y, num2, num3);
+        let hovered = state.team_cooldown == 0
+            && !ignore_mouse_interface
+            && pvp_hover(mouse.x, mouse.y, num2, num3);
         if let Some(rect) = lookups.pvp[0].as_ref() {
             let fx = u32::from(state.hostile);
             let fy = state.team.clamp(0, PLAYER_TEAM_COUNT - 1) as u32;
             let f = frame(rect, lookups.atlas_size, 2, 7, fx, fy);
             r.push_ui_sprite([x, y], [f.w, f.h], f.uv, tint);
             if hovered {
-                // `:42696-42700`: the row-`PlayerTeamID.Count` cell, at full white.
+                // `:43835-43838`: the row-`PlayerTeamID.Count` cell, at full white.
                 let hf = frame(rect, lookups.atlas_size, 2, 7, fx, PLAYER_TEAM_COUNT as u32);
                 r.push_ui_sprite([x, y], [hf.w, hf.h], hf.uv, WHITE);
             }
@@ -722,33 +729,38 @@ pub fn draw_pvp_icons(
     if let Some(rect) = lookups.pvp[1].as_ref() {
         let cw = (rect.width / 6) as i32;
         let ch = rect.height as i32;
-        // `Main.cs:42718-42719`: `num2 -= 10; num3 += 60` before the grid.
+        // `Main.cs:43842-43843`: `num3 += 60; num2 -= 10` before the grid.
         let team_num2 = num2 - 10;
         let team_num3 = num3 + 60;
         for i in 0..PLAYER_TEAM_COUNT {
             let (tx, ty) = pvp_team_xy(screen.x, equip_page, m_h, i);
             let f = frame(rect, lookups.atlas_size, 6, 1, i as u32, 0);
-            // `:42770`: the hover flag needs the cooldown clear (`:42725-42729`).
-            let hovered =
-                state.team_cooldown == 0 && team_hover(mouse, team_num2, team_num3, i, cw, ch);
+            // `:43855`: the hover test carries `!PlayerInput.IgnoreMouseInterface`;
+            // the flag needs the cooldown clear (`:43858-43861`).
+            let hovered = state.team_cooldown == 0
+                && !ignore_mouse_interface
+                && team_hover(mouse, team_num2, team_num3, i, cw, ch);
             if hovered {
                 if let Some(ring) = lookups.pvp[2].as_ref() {
-                    // `:42771-42773`: the ring is the whole `PVP_2` sheet at
-                    // `Location + (-2, 0)` (full frame size, no narrowing); the
-                    // `- 2` below is the team cell's *source* rect only.
+                    // `:43909-43911`: the ring is the whole `PVP_2` sheet at
+                    // `r.Location.ToVector2() + new Vector2(-2f)` — XNA
+                    // `Vector2(float)` sets BOTH axes, so `Location + (-2, -2)`.
+                    // Full frame size, no narrowing; the `- 2` below is the
+                    // team cell's *source* rect.
                     let rf = frame(ring, lookups.atlas_size, 1, 1, 0, 0);
-                    r.push_ui_sprite([tx - 2.0, ty], [rf.w, rf.h], rf.uv, WHITE);
+                    r.push_ui_sprite([tx - 2.0, ty - 2.0], [rf.w, rf.h], rf.uv, WHITE);
                 }
             }
-            // `:42774-42776` + `:42780-42782`: `value = rectangle2; value.Width
-            // -= 2; Draw(..., value, ...)` narrows the **source** rect by 2, so
-            // the last 2 px of the cell are clipped (B6) — the frame is not
-            // squeezed into `cw - 2`.
+            // `:43908` + `:43913-43915`: `value = rectangle2; value.Width -= 2;
+            // Draw(..., value, ...)` narrows the **source** rect by 2, so the
+            // last 2 px of the cell are clipped (B6) — the frame is not
+            // squeezed into `cw - 2`. The source rect is in texture pixels, so
+            // the UV edge is in atlas units (`atlas_size.0`), not sheet units.
             let cell_w = (cw - 2) as f32;
             let uv = [
                 f.uv[0],
                 f.uv[1],
-                f.uv[0] + cell_w / rect.width as f32,
+                f.uv[0] + cell_w / lookups.atlas_size.0 as f32,
                 f.uv[3],
             ];
             r.push_ui_sprite([tx, ty], [cell_w, f.h], uv, tint);
@@ -756,7 +768,7 @@ pub fn draw_pvp_icons(
     }
 }
 
-/// `Main.cs:42734-42758`: the hover text key for a team cell — `UI.TeamIcon`
+/// `Main.cs:43864-43883`: the hover text key for a team cell — `UI.TeamIcon`
 /// plus the colour name, `_Active` when it is the player's own team else
 /// `_Inactive`. Team 0 is `None`; 1..=5 are Red/Green/Blue/Yellow/Pink.
 pub fn team_hover_key(i: i32, current_team: i32) -> String {
@@ -776,7 +788,7 @@ pub fn team_hover_key(i: i32, current_team: i32) -> String {
     format!("UI.TeamIcon{colour}{suffix}")
 }
 
-/// `Main.cs:42685`: the PVP toggle's hover key from `hostile`.
+/// `Main.cs:43817`: the PVP toggle's hover key from `hostile`.
 pub fn pvp_hover_key(hostile: bool) -> &'static str {
     if hostile {
         "UI.PvpIcon_Active"
@@ -786,11 +798,11 @@ pub fn pvp_hover_key(hostile: bool) -> &'static str {
 }
 
 /// What a PVP/team cell press does — the effect half of
-/// `Main.DrawPVPIcons`'s click arms (`Main.cs:42689-42694`, `:42753-42767`).
+/// `Main.DrawPVPIcons`'s click arms (`Main.cs:43822-43828`, `:43886-43905`).
 pub enum PvpClick {
-    /// `hostile = !hostile` (`:42693`).
+    /// `hostile = !hostile` (`:43826`).
     ToggleHostile,
-    /// `player.team = i` (`:42763`).
+    /// `player.team = i` (`:43896`).
     SetTeam(i32),
 }
 
@@ -798,11 +810,11 @@ pub enum PvpClick {
 /// live net client:
 ///
 /// * PVP toggle — `Main.mouseLeft && Main.mouseLeftRelease && Main.teamCooldown == 0`
-///   (`:42689`); the state gates are already applied by [`pvp_hit`].
+///   (`:43822`); the state gates are already applied by [`pvp_hit`].
 /// * team cell — the same mouse/cooldown pair plus
-///   `player.team != i` (`:42753`) and `Player.TeamChangeAllowed()`, which is a
-///   `return true` stub in 1.4.5.8 (`Player.cs:4517-4520`), so the
-///   `Lang.misc[84]` refusal (`:42757-42759`) is unreachable and absent here.
+///   `player.team != i` (`:43886`) and `Player.TeamChangeAllowed()`, which is a
+///   `return true` stub (`Player.cs:4506-4509`), so the
+///   `Lang.misc[84]` refusal (`:43888-43890`) is unreachable and absent here.
 pub fn pvp_click(state: &PvpIconState, hit: &PvpHit) -> Option<PvpClick> {
     if state.team_cooldown != 0 {
         return None;

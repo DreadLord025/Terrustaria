@@ -186,6 +186,49 @@ pub(crate) fn hover_pair(idle: [u8; 4], hovered: [u8; 4], on: bool) -> [u8; 4] {
     if on { hovered } else { idle }
 }
 
+/// `Main.player[Main.myPlayer]`'s live character colours (`Player.cs:2538-2548`:
+/// `hairColor`, `skinColor`, `shirtColor`, `pantsColor`) as XNA RGBA (the
+/// 3-arg `Color` ctor, A = 255). `Item.SetDefaults` copies them into
+/// `item.color` for 269 (shirt, `Item.cs:4008`), 270 (pants, `:4014`), 271
+/// (hair, `:4020`), 5104-5106 (hair, `:34619`), 5136/5305 (skin,
+/// `:34843`/`:35638`), so `ItemSlot.cs:2889`'s `item.color != Color.Transparent`
+/// second pass draws. Default = the stock `Player` colours (no local player).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlayerColors {
+    pub hair: [u8; 4],
+    pub skin: [u8; 4],
+    pub shirt: [u8; 4],
+    pub pants: [u8; 4],
+}
+
+impl Default for PlayerColors {
+    fn default() -> Self {
+        Self {
+            hair: [215, 90, 55, 255],
+            skin: [255, 125, 90, 255],
+            shirt: [175, 165, 140, 255],
+            pants: [255, 230, 175, 255],
+        }
+    }
+}
+
+impl PlayerColors {
+    /// Read the local player's live colours; `None` (no world/player) keeps the
+    /// stock `Player` defaults.
+    pub(crate) fn from_player(p: Option<&crate::player::Player>) -> Self {
+        let Some(p) = p else {
+            return Self::default();
+        };
+        let rgba = |c: [u8; 3]| [c[0], c[1], c[2], 255];
+        Self {
+            hair: rgba(p.hair_color),
+            skin: rgba(p.skin_color),
+            shirt: rgba(p.shirt_color),
+            pants: rgba(p.pants_color),
+        }
+    }
+}
+
 /// Per-frame animated UI values shared by the HUD passes: `Main.mouseTextColor`
 /// (which multiplies every interface label/colour) and `Main.cursorScale` (the
 /// heart/mana pulse, `Main.cs:52491`).
@@ -237,6 +280,10 @@ pub struct UiPulse {
     /// `Item.newAndShiny` (`Item.cs:316`) for the full `Player.inventory`
     /// (`crate::inv::INV_SLOTS` = 58: grid + coins + ammo), K1-6.
     pub new_and_shiny: [bool; crate::inv::INV_SLOTS],
+    /// `Main.player[Main.myPlayer]`'s live hair/skin/shirt/pants colours: the
+    /// `item.color` rows 269/270/271, 5104-5106, 5136, 5305 (`Item.cs:4008-
+    /// 4020`, `:34619`, `:34843`, `:35638`).
+    pub player_colors: PlayerColors,
 }
 
 impl Default for UiPulse {
@@ -260,6 +307,7 @@ impl Default for UiPulse {
             inventory_back: [1.0; 4],
             highlight_new_items: false,
             new_and_shiny: [false; crate::inv::INV_SLOTS],
+            player_colors: PlayerColors::default(),
         }
     }
 }
@@ -1178,6 +1226,13 @@ pub fn draw_hud(
     // Layer 35 death text: drawn after the chat/panels and BEFORE the final
     // (layer-36) cursor (`Main.cs:46048-46052`). K10-12.
     death: Option<DeathScreen<'_>>,
+    // c22256 — `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`):
+    // the inventory chrome hover tests carry `!IgnoreMouseInterface` —
+    // defence counter (`Main.cs:43285`), PVP toggle/team grid (`:43810`,
+    // `:43855`) — and the port's `App::ignore_mouse_interface` is the same
+    // predicate. Suppresses hover highlights/tooltips and icon presses while an
+    // item is in use.
+    ignore_mouse_interface: bool,
 ) {
     let zoom = zoom / ui_scale.max(1e-6);
     // `Main.LocalPlayer.hasRainbowCursor` (`Player.cs:2002`, cleared in
@@ -1614,7 +1669,16 @@ pub fn draw_hud(
         // `Main.DrawPVPIcons` (`Main.cs:41003`) is the FIRST call inside
         // `DrawInventory`: the icons and team grid paint UNDER the equipment
         // columns and item grid. K10-17.
-        chrome::draw_pvp_icons(r, lookups, screen, equip_page, m_h, pvp, mouse_pos);
+        chrome::draw_pvp_icons(
+            r,
+            lookups,
+            screen,
+            equip_page,
+            m_h,
+            pvp,
+            mouse_pos,
+            ignore_mouse_interface,
+        );
         let hit = inventory::draw(
             r,
             lookups,
@@ -1752,6 +1816,7 @@ pub fn draw_hud(
                 pulse.global_time,
                 0.85,
                 mouse_pos,
+                ignore_mouse_interface,
             );
         }
         // `Main.DrawGuideCraftText(73, 331 + num50)` (`Main.cs:41694`) is drawn
@@ -2390,7 +2455,7 @@ pub fn draw_hud(
     // pointer yet show no text (F1). The C# icon pass runs inside
     // `DrawInventory` (before `DrawPendingMouseText`), so its text is the one on
     // screen for those cells.
-    let pvp_cell = if inventory_open {
+    let pvp_cell = if inventory_open && !ignore_mouse_interface {
         chrome::pvp_hit(
             screen,
             equip_page,

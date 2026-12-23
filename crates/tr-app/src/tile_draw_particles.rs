@@ -853,7 +853,7 @@ pub fn draw_tiles_emit_particles(
 // Per-arm helpers (each cites its C# block).
 // ---------------------------------------------------------------------------
 
-/// `:6694-6750` — the 718 StarCloud's three luck-gated sparkles. The
+/// `:6819-6878` — the 718 StarCloud's three luck-gated sparkles. The
 /// `RollLuck` gates roll `Main.rand` (`Luck.cs:5-16`); the position /
 /// scale / velocity tweaks roll `_rand`; the pool internals roll
 /// `Main.rand`. The second gore of each pair is a fresh `NewGore`
@@ -956,7 +956,7 @@ fn star_cloud_sparkles(
     }
 }
 
-/// `:6754-6773` — the 244 pumpkin candle's five-tier gore chain
+/// `:6881-6900` — the 244 pumpkin candle's five-tier gore chain
 /// (415/414/413/412/411, the scale arguments on `_rand`).
 fn pumpkin_candle_gore(
     px: f32,
@@ -986,7 +986,7 @@ fn pumpkin_candle_gore(
     }
 }
 
-/// `:6782-6794` / `:6798-6810` — the shared 215/592 campfire smoke
+/// `:6914-6927` / `:6930-6943` — the shared 215/592 campfire smoke
 /// (the 592 twin is byte-identical bar the base Y the caller passes).
 #[allow(clippy::too_many_arguments)]
 fn campfire_smoke(
@@ -1016,7 +1016,7 @@ fn campfire_smoke(
     d.fade_in = 0.5 + rand.next_max(10) as f32 * 0.1;
 }
 
-/// `:6814-6832` — the 406 chimney smoke: the wind pushes left only,
+/// `:6944-6965` — the 406 chimney smoke: the wind pushes left only,
 /// the gore type is `Next(825, 828)` and the scale tier is 1/4, 1/2,
 /// else (each tier's `NextFloat` on `_rand`).
 fn chimney_smoke(
@@ -1046,9 +1046,9 @@ fn chimney_smoke(
     }
 }
 
-/// `:6836-6846` — the 452 balloon machine: the gore type is
-/// `907 + Main.tileFrame[452] / 5` (the animator row, 0 until ported),
-/// a 1/2 gate, scale `NextFloat() * 0.4 + 0.4`.
+/// `:6966-6980` — the 452 balloon machine: the gore type is
+/// `907 + Main.tileFrame[452] / 5` (the live `TileAnimator` row,
+/// `Main.cs:19357-19362`), a 1/2 gate, scale `NextFloat() * 0.4 + 0.4`.
 fn balloon_machine(
     px: f32,
     py: f32,
@@ -1070,7 +1070,7 @@ fn balloon_machine(
     }
 }
 
-/// `EmitLivingTreeLeaf` (`TileDrawing.cs:7549-7556`): the below-spawn
+/// `EmitLivingTreeLeaf` (`TileDrawing.cs:7696-7703`): the below-spawn
 /// first, then the 1/2 sideways roll (UNCONDITIONAL — the inline
 /// `render/tiles.rs` arm draws it the same way, with no wind-pick gate).
 #[allow(clippy::too_many_arguments)]
@@ -1090,7 +1090,7 @@ pub fn emit_living_tree_leaf(
     }
 }
 
-/// `EmitLivingTreeLeaf_Below` (`:7558-7569`): the tile below must be
+/// `EmitLivingTreeLeaf_Below` (`:7705-7716`): the tile below must be
 /// open (not strict-solid, no liquid); a strong wind needs TWO open
 /// cells downwind. The gore's paint column is the leaf tile's colour.
 fn emit_living_tree_leaf_below(
@@ -1123,7 +1123,7 @@ fn emit_living_tree_leaf_below(
     }
 }
 
-/// `EmitLivingTreeLeaf_Sideways` (`:7571-7592`): the downwind side
+/// `EmitLivingTreeLeaf_Sideways` (`:7718-7739`): the downwind side
 /// (|wind| > 0.2), the −10 px left-shift quirk, paint column again.
 fn emit_living_tree_leaf_sideways(
     world: &World,
@@ -1160,7 +1160,7 @@ fn emit_living_tree_leaf_sideways(
     }
 }
 
-/// `:6966-6979` — the 139 hanging-lantern petals (570/571/572): the
+/// `:7098-7114` — the 139 hanging-lantern petals (570/571/572): the
 /// wind-blown velocity with the ±50 % jitters, the per-type X shift.
 fn lantern_petals(
     px: f32,
@@ -1185,7 +1185,7 @@ fn lantern_petals(
     gore.new_gore(main_rand, world, position, velocity, t, 0.8);
 }
 
-/// `:6984-7014` — the 463 glowing moss: the (0,54) four-roll smoke
+/// `:7116-7149` — the 463 glowing moss: the (0,54) four-roll smoke
 /// burst and the (0|36,18) 1/13 sparkle (the 274 dust rides the
 /// `NextFloatDirection` Y).
 #[allow(clippy::too_many_arguments)]
@@ -1235,7 +1235,7 @@ fn glowing_moss_dust(
     }
 }
 
-/// `:7048-7102` — the 42 hanging lantern's odd-row arms: case 7
+/// `:7180-7238` — the 42 hanging lantern's odd-row arms: case 7
 /// (the 58 smoke + the 16/17 gore pair), 29 (59), 50 (57), 51 (242 —
 /// the lava-bubble tint).
 #[allow(clippy::too_many_arguments)]
@@ -1292,7 +1292,7 @@ fn lantern_dust_gore(
     }
 }
 
-/// The shared rising-smoke tail (`:7069-7075` passim): the 2-of-3
+/// The shared rising-smoke tail (`:7295-7301` passim): the 2-of-3
 /// `noGravity` roll on `_rand`, `velocity *= 0.3`, `Y -= 1.5`.
 #[allow(clippy::too_many_arguments)]
 fn rising_smoke_gate(
@@ -1319,7 +1319,7 @@ fn rising_smoke_gate(
     d.velocity.y -= 1.5;
 }
 
-/// `:7228-7239` / `:7243-7254` — the 49/372 lava bubbles: the 1/3
+/// `:7369-7383` / `:7384-7398` — the 49/372 lava bubbles: the 1/3
 /// small (scale 0.5) vs 2/3 large (0.9 + noGravity) split.
 #[allow(clippy::too_many_arguments)]
 fn lava_bubble(
@@ -1347,7 +1347,7 @@ fn lava_bubble(
     d.velocity.y -= 1.5;
 }
 
-/// `EmitAlchemyHerbParticles` (`TileDrawing.cs:9605-9655`): the
+/// `EmitAlchemyHerbParticles` (`TileDrawing.cs:9809-9859`): the
 /// per-style bloom sparkles — 0 daybloom (19), 1 moonglow (41),
 /// 3 deathweed (14 + 27, TWO independent gates), 4 waterleaf (16),
 /// 5 fireblossom (6), 6 shiverthorn (43, cyan).
@@ -1429,7 +1429,7 @@ pub fn emit_alchemy_herb_particles(
     }
 }
 
-/// `:7319-7546` — the long else-if tail. A FAILED gate falls through
+/// `:7462-7693` — the long else-if tail. A FAILED gate falls through
 /// to the next arm (the C# chain), so a type-22 tile whose `Next(400)`
 /// misses still rolls the shine `Next(1150)`. The final arm is the
 /// shimmer sparkle on lit solids (`Main.tileSolid[type]`).
@@ -1502,7 +1502,7 @@ fn ambient_dust_tail(
             }
         }
     } else if ty == 37 && rand.next_max(250) == 0 {
-        // The Scale argument is Next(3) — an INTEGER 0..2 (:7390).
+        // The Scale argument is Next(3) — an INTEGER 0..2 (:7533).
         let scale = rand.next_max(3) as f32;
         let n = dust.new_dust(main_rand, dust_ctx, world, pos, 16, 16, 6, 0.0, 0.0, 0, Color::default(), scale);
         if dust.slot(n).scale > 1.0 {
@@ -1527,7 +1527,7 @@ fn ambient_dust_tail(
         && ctx.shimmer_alpha > 0.0
         && (light.r > 20 || light.b > 20 || light.g > 20)
     {
-        // The C# reads runtime `Main.tileSolid[tileCache.type]` (`:7530`);
+        // The C# reads runtime `Main.tileSolid[tileCache.type]` (`:7674`);
         // `TILE_SOLID` is that runtime snapshot (192 included —
         // `WorldGen.cs:19609`).
         let num47 = light.r.max(light.g).max(light.b) as i32;
@@ -1539,7 +1539,7 @@ fn ambient_dust_tail(
     }
 }
 
-/// `:7413-7529` — the ore/gem shine arm: the light gate, the
+/// `:7556-7673` — the ore/gem shine arm: the light gate, the
 /// `Next(tileShine)` roll BEFORE the frame-window terms, the 617
 /// trophy and 178 gemspark specials, the per-type colour map.
 #[allow(clippy::too_many_arguments)]
@@ -1558,12 +1558,12 @@ fn shine_arm(
 ) {
     let ty = tile.kind;
     let pos = Vec2::new((i * 16) as f32, (j * 16) as f32);
-    // :7415-7418 — the dark-light early return.
+    // :7558-7561 — the dark-light early return.
     if light.r <= 20 && light.b <= 20 && light.g <= 20 {
         return;
     }
     let num42 = light.r.max(light.g).max(light.b) as i32 / 30;
-    // :7429 — the roll FIRST, then the frame windows.
+    // :7572 — the roll FIRST, then the frame windows.
     if rand.next_max(tile_shine(ty)) >= num42
         || ((ty == 21 || ty == 441)
             && (fx < 36 || fx >= 180)
@@ -1575,7 +1575,7 @@ fn shine_arm(
     let mut new_color = Color::WHITE;
     match ty {
         617 => {
-            // :7436-7452 — the master trophy: the 3x4 top-left snap,
+            // :7579-7596 — the master trophy: the 3x4 top-left snap,
             // the hidden-middle row pick, the j >= row gate.
             let (mut x, mut y) = (i, j);
             snap_top_left(world, &mut x, &mut y, 3, 4, 18, 18);
@@ -1594,7 +1594,7 @@ fn shine_arm(
             return;
         }
         178 => {
-            // :7453-7482 — the gemspark colour by style column.
+            // :7597-7626 — the gemspark colour by style column.
             new_color = match fx / 18 {
                 0 => Color::new(255, 0, 255, 255),
                 1 | 6 => Color::new(255, 255, 0, 255),
@@ -1611,7 +1611,7 @@ fn shine_arm(
         63 => new_color = Color::new(0, 0, 255, 255),
         _ => {}
     }
-    // :7487-7526 — the per-type colour overrides.
+    // :7631-7670 — the per-type colour overrides.
     match ty {
         64 | 12 | 665 | 204 => new_color = Color::new(255, 0, 0, 255),
         65 => new_color = Color::new(0, 255, 0, 255),
@@ -1764,7 +1764,7 @@ mod tests {
 
     // --- data tables -------------------------------------------------------
 
-    /// `Main.cs:7506-7549` passim — the shine denominators.
+    /// `Main.cs:7792-7835` passim — the shine denominators.
     #[test]
     fn the_tile_shine_table_matches_the_source_rows() {
         assert_eq!(tile_shine(6), 1150);
@@ -1782,7 +1782,7 @@ mod tests {
         assert_eq!(tile_shine(1), 0);
     }
 
-    /// `TorchID.cs:179-184` — the 24-entry smoke table.
+    /// `TorchID.cs:75-80` — the 24-entry smoke table.
     #[test]
     fn the_torch_dust_table_matches_the_source_rows() {
         assert_eq!(torch_dust(0), 6);
@@ -1792,7 +1792,7 @@ mod tests {
         assert_eq!(torch_dust(23), 310);
     }
 
-    /// `TileID.cs:538` / `:480` — the two sets.
+    /// `TileID.cs:251` / `:147` — the two sets.
     #[test]
     fn the_nature_fly_and_rubble_sets_match_the_source_rows() {
         for k in [3u16, 20, 24, 27, 73, 201, 80, 110, 529, 530, 595, 615, 637] {
@@ -1807,7 +1807,7 @@ mod tests {
         assert!(!makes_rubble_dust(21));
     }
 
-    /// `TileDrawing.cs:1411-1432` — the visibility arms. The Echo coating
+    /// `TileDrawing.cs:1431-1452` — the visibility arms. The Echo coating
     /// bit (`invisibleBlock`) hides an ordinary block unless sight is
     /// granted; the 19-row-48 / 541 / 631 arms force the flag on.
     #[test]
@@ -1835,8 +1835,8 @@ mod tests {
 
     // --- RNG census --------------------------------------------------------
 
-    /// `:7256-7259` — the 646 arm draws ONE discarded Next(2); the
-    /// rubble Next(1200) (`:6901`) runs FIRST (the 646 arm is past it).
+    /// `:7399-7402` — the 646 arm draws ONE discarded Next(2); the
+    /// rubble Next(1200) (`:7035`) runs FIRST (the 646 arm is past it).
     #[test]
     fn the_646_arm_draws_one_discarded_next2() {
         let mut w = world();
@@ -1850,7 +1850,7 @@ mod tests {
         assert!(!gore.slot(0).active);
     }
 
-    /// `:7105-7127` — the torch gate draws Next(40) BEFORE the
+    /// `:7239-7261` — the torch gate draws Next(40) BEFORE the
     /// frameX < 66 test: a frameX-66 torch still consumes the roll.
     #[test]
     fn the_torch_gate_draws_before_the_framex_test() {
@@ -1862,7 +1862,7 @@ mod tests {
         assert!(!dust.slot(0).active, "frameX 66 never spawns");
     }
 
-    /// `:7105-7127` — a passing torch spawn: the 2-of-3 noGravity roll
+    /// `:7239-7261` — a passing torch spawn: the 2-of-3 noGravity roll
     /// rides `_rand` AFTER the pool's own Main.rand draws; the disco
     /// torch (style 14, dust 66) forces the colour + noGravity.
     #[test]
@@ -1880,7 +1880,7 @@ mod tests {
         assert_eq!(d.alpha, 100);
     }
 
-    /// `:7226-7240` — the 49 lava bubble: the 1/3 small arm (scale
+    /// `:7369-7383` — the 49 lava bubble: the 1/3 small arm (scale
     /// 0.5, gravity kept) vs the 2/3 large arm (0.9 + noGravity).
     #[test]
     fn the_lava_bubble_splits_small_and_large() {
@@ -1902,7 +1902,7 @@ mod tests {
         assert!(d.no_gravity);
     }
 
-    /// `:6780-6795` — the 215 campfire draws Next(3) even when the
+    /// `:6912-6927` — the 215 campfire draws Next(3) even when the
     /// frameY == 0 re-test fails (the C# && order).
     #[test]
     fn the_campfire_gate_draws_before_the_framey_retest() {
@@ -1914,7 +1914,7 @@ mod tests {
         assert!(!dust.slot(0).active);
     }
 
-    /// `:6848-6855` + `:7549-7556` — the 192 leaf gate rolls
+    /// `:6981-6988` + `:7696-7703` — the 192 leaf gate rolls
     /// leafFrequency/4, then the below-spawn, then the UNCONDITIONAL
     /// Next(2) sideways roll (the inline tiles.rs arm gates it on the
     /// wind pick — the deviation the wiring reconciles).
@@ -1933,9 +1933,9 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(50.0 * 16.0, 50.0 * 16.0 + 16.0));
     }
 
-    /// `:6863-6880` — the 711 boulder: `Next(45)`/`Next(3)` AND the boulder-2
+    /// `:6996-7013` — the 711 boulder: `Next(45)`/`Next(3)` AND the boulder-2
     /// position/movement draws all ride `TileDrawing._rand` (the C# calls
-    /// `this._rand.NextVector2Circular` at `:6876-6877`); `Main.rand` is
+    /// `this._rand.NextVector2Circular` at `:7009-7010`); `Main.rand` is
     /// untouched. Two Circular pairs = four `_rand` float draws.
     #[test]
     fn the_rainbow_boulder_requests_ride_the_two_streams() {
@@ -1952,7 +1952,7 @@ mod tests {
         assert_eq!(out.particles[0].kind, 49);
         assert_eq!(out.particles[0].position, Vec2::new(50.0 * 16.0 + 16.0, 50.0 * 16.0 + 16.0));
         assert_eq!(out.particles[1].kind, 48);
-        // The four `_rand` draws: angle, radius, angle, radius (`:6876-6877`).
+        // The four `_rand` draws: angle, radius, angle, radius (`:7009-7010`).
         let a1 = 0.25f32 * std::f32::consts::TAU;
         let r1 = 0.5f32;
         let a2 = 0.75f32 * std::f32::consts::TAU;
@@ -1968,7 +1968,7 @@ mod tests {
         );
     }
 
-    /// `:6881-6900` — the nature-fly gate: NextFloat < lerp + 0.3,
+    /// `:7014-7034` — the nature-fly gate: NextFloat < lerp + 0.3,
     /// then Next(600); a miss consults the WindGrid window and draws
     /// Next(48) ONLY when the window is live.
     #[test]
@@ -1991,7 +1991,7 @@ mod tests {
     }
 
     /// The live-window half: a stamped gust cell makes the miss path
-    /// draw Next(48) (`:6890`), and a 0 answer requests the fly.
+    /// draw Next(48) (`:7024`), and a 0 answer requests the fly.
     #[test]
     fn the_nature_fly_gust_window_draws_next48() {
         let mut w = world();
@@ -2067,7 +2067,7 @@ mod tests {
         }
     }
 
-    /// `:7413-7432` — the shine arm: the dark-light return precedes
+    /// `:7556-7575` — the shine arm: the dark-light return precedes
     /// the roll; the roll rides `_rand` BEFORE the frame windows; a
     /// passing roll spawns the 43 sparkle with zero velocity.
     #[test]
@@ -2100,7 +2100,7 @@ mod tests {
         assert_eq!(d.alpha, 254);
     }
 
-    /// `:7530-7545` — the shimmer arm: a lit solid with shimmerAlpha
+    /// `:7674-7693` — the shimmer arm: a lit solid with shimmerAlpha
     /// rolls Next(500) against 2*alpha; the scale is (maxLight/255+1)/2.
     #[test]
     fn the_shimmer_sparkle_scales_with_the_light() {
@@ -2122,7 +2122,7 @@ mod tests {
         assert_eq!(d.color, Color::WHITE);
     }
 
-    /// `:9605-9655` — the herb styles: 3 deathweed draws TWO
+    /// `:9809-9859` — the herb styles: 3 deathweed draws TWO
     /// independent gates (200 then 75); 6 shiverthorn's 43 dust takes
     /// the cyan colour and zero velocity.
     #[test]
@@ -2158,7 +2158,7 @@ mod tests {
         assert_eq!(d.alpha, 254);
     }
 
-    /// `:6692-6751` — the 718 star cloud: the three RollLuck gates
+    /// `:6819-6878` — the 718 star cloud: the three RollLuck gates
     /// ride Main.rand (luck 0 = one Next(range) each); the position /
     /// scale / velocity tweaks ride `_rand`. The luck gates are
     /// probabilistic on Main.rand, so this witness scans seeds for one
@@ -2188,7 +2188,7 @@ mod tests {
         let got: Vec<&str> = rand.log.iter().map(|s| s.as_str()).collect();
         assert_eq!(&got[..prefix.len()], &prefix[..]);
         // The second gore of the pair is a fresh NewGore then a field
-        // copy of the first (`:6709-6712`).
+        // copy of the first (`:6836-6839`).
         assert!(gore.slot(1).active, "the second gore of the pair");
         assert_eq!(gore.slot(1).gore_type, 16);
         assert_eq!(gore.slot(1).position, gore.slot(0).position);
@@ -2196,7 +2196,7 @@ mod tests {
         assert_eq!(gore.slot(1).scale, gore.slot(0).scale);
     }
 
-    /// `:6752-6774` — the 244 pumpkin candle: the five-tier chain
+    /// `:6879-6901` — the 244 pumpkin candle: the five-tier chain
     /// draws N500/N250/N80/N10/N3 in order until a hit; the scale
     /// argument R51,101 rides `_rand` after the tier pick. The 244
     /// arm is BEFORE the rubble gate, so N1200 comes last.
@@ -2217,7 +2217,7 @@ mod tests {
         assert_eq!(gore.slot(0).position, Vec2::new(50.0 * 16.0 + 8.0, 50.0 * 16.0 + 8.0));
     }
 
-    /// `:6812-6832` — the 406 chimney: the type draw R825,828 precedes
+    /// `:6944-6965` — the 406 chimney: the type draw R825,828 precedes
     /// the tier gates; the left-only wind push. The 406 arm is BEFORE
     /// the rubble gate.
     #[test]

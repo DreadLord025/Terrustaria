@@ -2596,10 +2596,12 @@ mod tests {
         probe_step_with_env(&mut up, &w, &players, &env);
         assert_eq!(up.ai[3], 1.0, "mounted probe keeps ai[3]");
         assert!(up.dont_take_damage, "mounted probe is invulnerable");
-        // Centre (515, 515) + the Queen's velocity, integrated this tick.
-        assert!((up.x - 502.0).abs() < 1e-3, "the orbit x ({})", up.x);
+        // Centre (515, 515); far-chase (`flag3`, precomputed from the old
+        // centre > 600 px, aligned `num4 > 0`) boosts the copied 2.0 to 2.1,
+        // and the framework integrates the Queen's velocity this tick.
+        assert!((up.x - 502.1).abs() < 1e-3, "the orbit x ({})", up.x);
         assert!((up.y - 499.0).abs() < 1e-3, "the orbit y ({})", up.y);
-        assert!((up.vx - 2.0).abs() < 1e-3, "queen vx ({})", up.vx);
+        assert!((up.vx - 2.1).abs() < 1e-3, "queen vx ({})", up.vx);
         assert!((up.vy + 1.0).abs() < 1e-3, "queen vy ({})", up.vy);
         assert_eq!(up.local_ai[0], 3.0, "+1 +2 while still mounted");
         // Out-of-range ai[2]: the rescan writes ai[2] and flags netUpdate;

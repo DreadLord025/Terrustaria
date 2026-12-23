@@ -980,12 +980,10 @@ pub fn entry_for_npc(kind: NpcKind, variant: SlimeVariant) -> &'static BestiaryE
         | NpcKind::GreenDragonfly
         | NpcKind::OrangeDragonfly
         | NpcKind::YellowDragonfly => NpcKind::RedDragonfly,
-        // W4-c8 — the TruffleWormDigger rides the TruffleWorm's row — the
-        // vanilla's bestiary draw modifiers hide it (`NPCID.cs:3714-3718`'s
-        // `Hide = true`), so it folds onto the visible worm (the Force
-        // Bubble precedent; its own ENTRIES entry + cs_id 375 stand for
-        // the not-catchable friendly/immunity gate).
-        NpcKind::TruffleWormDigger => NpcKind::TruffleWorm,
+        // W4-c8 retire: TruffleWormDigger 375 is Hide=true
+        // (`NPCID.cs:8281-8287`) and `ContentSamples.ModifyNPCIds` never
+        // remaps it (`ContentSamples.cs:949-1067`), so its C# credit id is
+        // its own inert name and it has no `ENTRIES` row (no visible-twin fold).
         // W4-c6 style-59 wiring: the blade's Hide=true draw modifiers
         // (`NPCID.cs:3398-3403`) — no entry of its own; the credit folds
         // onto the Pumpking (the ForceBubble/fishron-hazard precedent).
@@ -1248,15 +1246,19 @@ pub(crate) fn credit_id_for_net(net_id: i32) -> &'static str {
 /// the data-driven `bestiary_data::gate` table is the C# populator's
 /// override walk (`BestiaryDatabaseNPCsPopulator.cs:649-730`).
 pub fn unlock_state_gate(entry: &BestiaryEntryDef, tracker: &WorldBestiary) -> UnlockState {
-    unlock_state_gate_inner(entry, tracker, None)
+    // The world's `NPC.cavernMonsterType` grid rides the tracker (synced at
+    // load + `136 SyncCavernMonsterType`), so every UI/filter/completion
+    // caller evaluates the 494/496/499 `SalamanderShellyDad` clamp like C#.
+    unlock_state_gate_inner(entry, tracker, Some(&tracker.cavern_monster_type))
 }
 
-/// [`unlock_state_gate`] with the world's 2×3 `NPC.cavernMonsterType` grid
-/// (`World::cavern_monster_type`, `NPC.cs:6585`/`:95268`) for the
+/// [`unlock_state_gate`] with an explicit 2×3 `NPC.cavernMonsterType` grid
+/// (`NPC.cs:6585`/`:95268`) for the
 /// `SalamanderShellyDadUICollectionInfoProvider` override
-/// (`BestiaryDatabaseNPCsPopulator.cs:561-564`). The current filter/completion
-/// callers do not thread the grid yet (cross-file wiring pending).
-#[allow(dead_code)] // the world-grid callers (bestiary_filter/completion) are cross-file
+/// (`BestiaryDatabaseNPCsPopulator.cs:561-564`). The production gate reads
+/// the grid mirrored on `WorldBestiary` (`tracker.cavern_monster_type`);
+/// this variant stays for tests / callers with an explicit grid.
+#[allow(dead_code)] // explicit-grid seam (tests); production uses tracker.cavern_monster_type
 pub fn unlock_state_gate_world(
     entry: &BestiaryEntryDef,
     tracker: &WorldBestiary,
@@ -2717,8 +2719,15 @@ mod tests {
         );
         assert_eq!(
             unlock_state_gate(crawdad, &t),
+            UnlockState::NotKnownAtAll,
+            "the default zero grid clamps like the C# static pre-roll array"
+        );
+        // The production 2-arg gate reads the grid mirrored on the tracker.
+        t.cavern_monster_type = grid_with_crawdad;
+        assert_eq!(
+            unlock_state_gate(crawdad, &t),
             UnlockState::CanShowStats,
-            "the 2-arg gate keeps its plain ladder"
+            "included in the tracker's world grid -> own ladder (10 = 50/5)"
         );
         // Grid B: only GiantShelly (496/497) + Salamander2 (498/500/501):
         // the Crawdad credit is absent → min over the six grid ladders.
@@ -2912,6 +2921,10 @@ mod w4_c7_seal_tests {
     fn bestiary_roster_completion_reaches_100_and_grants_book_worm() {
         assert_eq!(ENTRIES.len(), 546, "the vanilla database.Entries size");
         let mut bestiary = WorldBestiary::new();
+        // The world grid holds two bands (Crawdads + Salamanders here);
+        // absent GiantShelly clamps to the minimum of those ladders, which
+        // the loop below fills to tier 4.
+        bestiary.cavern_monster_type = [[494, 495, 494], [499, 502, 506]];
         for e in ENTRIES {
             let full = tr_core::bestiary::kills_needed_for(e.net_id).max(1);
             bestiary.kills.set_kill_count_directly(e.credit_id, full);

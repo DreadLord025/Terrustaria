@@ -42,7 +42,9 @@
 //! hostile arm.
 //!
 //! RNG by construction (every `Main.rand` draw cited, dust skips included):
-//! * **931/1039: 24 draws on the 238-tick, ZERO otherwise.** The burst
+//! * **931/1039: 24 draws on the 238-tick** (the burst below) **plus one
+//!   `Main.rand.Next(3)` per blocked `HandleMovement` move** (`:17964`,
+//!   [`fairy_weapon_bounce`]). The burst
 //!   (`:46297-46302`) is 3× `NewDustPerfect(Center, 267, …)`: each
 //!   `NextVector2CircularEdge(3,3)` = `NextVector2Unit`'s one `NextFloat`
 //!   (`Utils.cs:1288-1291`/`:1298-1301`) + the radius `NextFloat` (1) +
@@ -420,8 +422,9 @@ fn ai_171_rainbow_streak(p: &mut Projectile, who_am_i: usize, players: &[(f32, f
 /// Movement is the dispatch's bounce step ([`fairy_weapon_bounce`],
 /// `HandleMovement`'s generic `tileCollide` sweep + `:18609-18619`'s
 /// full-axis −1 reflection on the 4×4 collision box, `GetCollisionParams`
-/// `:20037-20041`), NOT the hostile arm's free integrate. RNG: 24 draws on
-/// the 238-tick, ZERO otherwise (the acquire/homing/ramp roll nothing).
+/// `:20037-20041`), NOT the hostile arm's free integrate. Tick RNG: 24
+/// draws on the 238-tick, ZERO otherwise (the acquire/homing/ramp roll
+/// nothing; the bounce's blocked-move `Next(3)` is separate).
 pub(crate) fn fairy_weapon_tick(
     p: &mut Projectile,
     who_am_i: usize,

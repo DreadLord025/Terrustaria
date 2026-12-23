@@ -103,9 +103,11 @@ fn try_plantera_bulb_on_mech_clear(app: &mut App) {
 }
 
 /// W4-d125 — the flyer integration tail for the 661 Prismatic Lacewing
-/// (`NPC.UpdateCollision`, `NPC.cs:93805-93850`: `ApplyTileCollision` then
-/// `Collision_MoveWhileWet`, `:94068-94088`). This is the stripped duplicate
-/// of `Npc::integrate_flyer_collision_box` (`npc.rs`).
+/// (`NPC.UpdateCollision`, `NPC.cs:93805-93863`: `ApplyTileCollision` then
+/// `Collision_MoveWhileWet`, `:94068-94088`). Audit-4 c25327: the old
+/// stripped copy slowed before the tile probe, zeroed Y on contact and had
+/// no 0.01 ceiling pin; it now delegates to the shared full UpdateCollision
+/// port (`Npc::integrate_town_collision`, npc.rs).
 fn integrate_flyer_collision_pub(npc: &mut Npc, world: &World) {
     // `NPC.UpdateNPC` `:91712-91715` — the ±0.005 X dead-band runs
     // unconditionally before the movement pass.
@@ -1289,6 +1291,7 @@ fn spawn_on_player_with_announcement(
                 nearby_active_npcs: 0.0,
                 town_npcs: 0,
                 active_players: 1,
+                screen_players: &[],
                 day_time: app.world.day_time,
                 player_life_max: 100,
                 luck: 0.0,
@@ -3051,6 +3054,12 @@ pub(crate) fn play_npc_sound_request(
             // the caller's stream (the S1-E-21e contract).
             audio.play_fighter_moan(29, style, req.x, req.y, rng);
         }
+        NpcSoundCue::CultistMoan { style, pitch } => {
+            // The Lunatic Cultist's case-29 moans: the gate + pitch draw ran
+            // inline in the AI step (`npc_ai_cultist.rs`), so play with the
+            // pre-drawn pitch (no second draw).
+            audio.play_cultist_moan(style, req.x, req.y, pitch);
+        }
         // W4-d80 — the tracked-sound entity loops (research/64): the queue
         // preserves the C#'s intra-tick play order; the drain applies each
         // intent against the tracked pool and writes the `SlotId` floats
@@ -3247,8 +3256,14 @@ fn death_hit_effect_dispatch(
     // the pass replays the body with 0). The tablet's ONLY HitEffect is that
     // synthetic 9999 call. The failed-floor death calls the argument-less
     // `HitEffect()` (`:36769`), which must NOT fire the `dmg == 9999.0`
-    // burst, so the dissolve's `ai[3] > 300` separates the two arms.
-    let dmg = if npc.kind == NpcKind::CultistTablet && npc.ai[3] > 300.0 {
+    // burst. c11400/c11401: the dissolve now keeps the C# `ai[3] == 301`
+    // (`:37248` ++ before the `> 300f` test), so the replay is suppressed by
+    // the dedicated inline-HitEffect latch `hit_effect_inline_done` set by
+    // `style83_step` (the 24 gore-argument draws were already burned there).
+    let dmg = if npc.kind == NpcKind::CultistTablet
+        && npc.ai[3] > 300.0
+        && !npc.hit_effect_inline_done
+    {
         9999.0
     } else {
         0.0
@@ -3873,6 +3888,66 @@ fn apply_hit_effect_outcome_c(
             app.npcs.push(child);
         }
     }
+    // `NPC.cs:84536-84558` - the 405 Stardust Cell Big's 406 split
+    // (`type == 405 && Main.netMode != 1`; single-player runs): the count
+    // `CountNPCS(406) + CountNPCS(405)` picks 4 / 3 / 2 / 1 spawns at the
+    // `>= 4 / >= 7 / >= 10` thresholds; per spawn the C# draws
+    // `UnitY.RotatedByRandom(2π)` (TWO NextDouble, left operand first) then
+    // `3f + NextFloat() * 4f` for the velocity BEFORE `NewNPC` (whose
+    // `getGoodWorld` roll pays one `Next(3)`), and writes that velocity on
+    // the fresh NPC-406 at `((int)Center.X, (int)Bottom.Y)`.
+    if let Some((sx, sy)) = out.stardust_cell_split {
+        // `CountNPCS` (`NPC.cs:91096-91107`) counts every ACTIVE slot
+        // regardless of `life`, and HitEffect runs while the dying 405 is
+        // still active (`StrikeNPC` calls HitEffect before `checkDead`), so
+        // the dead clone (retained out of `app.npcs`) counts itself.
+        let mut num172 = 0i32;
+        for n in app.npcs.iter() {
+            let id = n.kind.cs_id();
+            if id == 406 || id == 405 {
+                num172 += 1;
+            }
+        }
+        if npc.kind.cs_id() == 405 {
+            num172 += 1;
+        }
+        let mut num173 = 4;
+        if num172 >= 4 {
+            num173 = 3;
+        }
+        if num172 >= 7 {
+            num173 = 2;
+        }
+        if num172 >= 10 {
+            num173 = 1;
+        }
+        let rng = app.rngs.stream(RngKey::UpdateNpcs);
+        for _ in 0..num173 {
+            // `Utils.RotatedByRandom(TAU)` - TWO NextDouble draws, left
+            // operand first (`Utils.cs:1777-1780`).
+            let angle = rng.next_double() * std::f64::consts::TAU
+                - rng.next_double() * std::f64::consts::TAU;
+            let rot = crate::bow_launch::rotated_by(Vec2::new(0.0, 1.0), angle);
+            // `3f + Main.rand.NextFloat() * 4f` - the speed draw AFTER the
+            // rotation, BEFORE NewNPC.
+            let speed = 3.0 + rng.next_float() * 4.0;
+            let vel = rot * speed;
+            // `NewNPC(..., 406)` precedes the velocity write; its
+            // `getGoodWorld` roll (`NPC.cs:81731`) pays one `Next(3)`.
+            ftw_new_npc_draw(rng, get_good_world);
+            spawn_hit_effect_child(
+                &mut app.npcs,
+                NpcKind::StardustCellSmall,
+                sx,
+                sy,
+                vel.x,
+                vel.y,
+                0.0,
+                0.0,
+                Npc::NEW_NPC_TIME_LEFT,
+            );
+        }
+    }
 }
 
 /// W4-d80 — one drained tracked-sound intent (`NpcSoundCue`'s DD2 arms):
@@ -4229,6 +4304,78 @@ fn eow_expert_spit_roll(
     npcs.push(spit);
 }
 
+/// `NPC.cs:52132-52204` — the `AI_006_Worms` overlap scan shared by the
+/// heads and every follower/tail link: one `Main.rand.Next(100)` per
+/// OVERLAPPING tile (X outer, Y inner) with the effect-only crumble
+/// (`KillTile(fail: true, effectOnly: true)`). Returns C#'s `flag3`: true
+/// when the kind's always-fly preset skips the scan (`:52155-52179`:
+/// 87-92, 454-459, 621-623, 412-414, 402; the unported Skyblock 13-15
+/// arm aside) or when any tile overlaps.
+fn worm_tile_scan(npc: &Npc, world: &tr_core::World, rng: &mut UnifiedRandom) -> bool {
+    if matches!(
+        npc.kind,
+        NpcKind::SolarCrawltipedeHead
+            | NpcKind::SolarCrawltipedeBody
+            | NpcKind::SolarCrawltipedeTail
+            | NpcKind::StardustWormHead
+            | NpcKind::CultistDragonHead
+            | NpcKind::CultistDragonBody1
+            | NpcKind::CultistDragonBody2
+            | NpcKind::CultistDragonBody3
+            | NpcKind::CultistDragonBody4
+            | NpcKind::CultistDragonTail
+            | NpcKind::BloodEelHead
+            | NpcKind::BloodEelBody
+            | NpcKind::BloodEelTail
+    ) {
+        return true;
+    }
+    let (w, h) = npc.size();
+    let x0 = ((npc.x / TILE_PX) as i32 - 1).max(0);
+    let x1 = (((npc.x + w) / TILE_PX) as i32 + 2).min(world.width);
+    let y0 = ((npc.y / TILE_PX) as i32 - 1).max(0);
+    let y1 = (((npc.y + h) / TILE_PX) as i32 + 2).min(world.height);
+    let mut flag3 = false;
+    for tx in x0..x1 {
+        for ty in y0..y1 {
+            let Some(t) = world.tile(tx, ty) else { continue };
+            let solid = t.active()
+                && (tr_core::tiledata::TILE_SOLID.has(t.kind)
+                    || (tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
+            if !solid && t.liquid <= 64 {
+                continue; // `:52187`
+            }
+            let tlx = (tx * 16) as f32;
+            let tly = (ty * 16) as f32;
+            if npc.x + w > tlx
+                && npc.x < tlx + 16.0
+                && npc.y + h > tly
+                && npc.y < tly + 16.0
+            {
+                flag3 = true; // `flag4` too (`:52195`)
+                // The crumble draw (`:52197`): `Main.rand.Next(100)` runs for
+                // EVERY overlapping tile — BEFORE the type-117 / active /
+                // solid guards in the C# `&&` chain, so a Leech head and
+                // liquid-only tiles consume it too. On 0 the C# fires
+                // `KillTile(fail: true, effectOnly: true)` — dust only, the
+                // tile stays; the dust effect rides the dust seam (unwired
+                // here), the DRAW cannot be skipped.
+                let crumble = rng.next_max(100) == 0;
+                if crumble
+                    && npc.kind != NpcKind::LeechHead
+                    && t.active()
+                    && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                {
+                    // WorldGen.KillTile(tx, ty, fail: true, effectOnly: true)
+                    // — effect-only: no tile mutation (dust seam).
+                    let _ = (tx, ty);
+                }
+            }
+        }
+    }
+    flag3
+}
+
 fn update_worms_ctx(
     world: &tr_core::World,
     head_ctx: Option<WormHeadCtx>,
@@ -4485,11 +4632,10 @@ fn update_worms_ctx(
         i += 1;
     }
     // `NPC.cs:51585-51635` — the Phantasm Dragon (454-459) and Blood Eel
-    // (621-623) fade / `dontTakeDamage` / dust blocks at the top of
-    // `AI_006_Worms`. Runs per link in slot order (the heads precede their
-    // freshly spawned children, so a follower reads the leader's same-tick
-    // alpha, like the C# `Main.npc[]` walk).
-    dragon_eel_fade_tick(npcs, world, rng, dust.as_deref_mut(), dust_ctx);
+    // (621-623) fade / `dontTakeDamage` / dust blocks run at the top of
+    // EACH link's own `AI_006` (slot order) — invoked per link in the head
+    // and follower walks below, not as a whole-pool pre-pass (a batch here
+    // would spend every dragon/eel link's draws before earlier-slot heads).
     // The `realLife` pool pass (`NPC.cs:81374-81378`): the CARRIER owns the
     // life of a linked segment. The strikes that run without the NPC list
     // (the EoC shield-dash and the thorns reflect inside `Npc::contact`)
@@ -4528,16 +4674,19 @@ fn update_worms_ctx(
     // (`:52614-52660`).
     let mut despawn_chains: Vec<(u32, u32)> = Vec::new();
     for i in 0..npcs.len() {
-        // W4-c8 — the TruffleWormDigger (375) rides the head machine too:
-        // a LONE AI_006 worm (the StardustWormHead precedent — `is_worm`
-        // true, `is_worm_head` false so the init grows no chain, the
-        // follower trail skips seg_index 0). Its 6/0.15 tunables
-        // (`NPC.cs:52341-52345`), the 1000-px dig override (`:52205`) and
-        // the aim inversion (`:51861-51865`) ride `worm_head_step`.
-        if (!npcs[i].kind.is_worm_head() && npcs[i].kind != NpcKind::TruffleWormDigger)
-            || npcs[i].hp <= 0
-        {
+        // The TruffleWormDigger (375) is EXCLUDED here: its AI_006 runs once
+        // per slot through the per-NPC step (`npc::update_truffle_worm_digger`,
+        // `NPC.cs:20877-20881` — the style-axis fallthrough), so the worm
+        // pass owning it too double-stepped the kind every live tick.
+        if !npcs[i].kind.is_worm_head() || npcs[i].hp <= 0 {
             continue;
+        }
+        // `NPC.cs:51585-51635` — the dragon/eel fade block at THIS slot's
+        // position (top of its own AI_006), before its head step.
+        {
+            let mut scratch = tr_core::particles::DustPool::new();
+            let fdust = dust.as_deref_mut().unwrap_or(&mut scratch);
+            dragon_eel_fade_tick(npcs, i, world, rng, fdust, dust_ctx);
         }
         let Some(ctx) = head_ctx else { continue };
         // `NPC.cs:51680-51715` — the expert-mode Eater of Worlds head roll
@@ -4596,6 +4745,14 @@ fn update_worms_ctx(
         if !npcs[i].kind.is_worm() || npcs[i].hp <= 0 {
             continue;
         }
+        // `NPC.cs:51680-51715` — the expert-mode Eater of Worlds body roll
+        // (`type == 14`) runs at the top of THIS link's AI_006, ahead of the
+        // chain checks, tile scan and snap.
+        if eow_expert && npcs[i].kind == NpcKind::EaterOfWorldsBody {
+            if let Some(ctx) = head_ctx {
+                eow_expert_spit_roll(npcs, i, world, &ctx, rng, get_good_world);
+            }
+        }
         // The surface gate's dead-target arm runs for EVERY segment
         // (`:51141-51148` — the `flag` types are heads only, but the
         // `player.dead` term is family-wide): `EncourageDespawn(300)`.
@@ -4612,6 +4769,14 @@ fn update_worms_ctx(
             || (npcs[i].kind.is_worm_head() && npcs[i].kind.worm_next() != npcs[i].kind)
         {
             continue;
+        }
+        // `NPC.cs:51585-51635` — this follower/tail link's dragon/eel fade
+        // block at its slot position (top of its own AI_006), before the
+        // scan and the snap.
+        {
+            let mut scratch = tr_core::particles::DustPool::new();
+            let fdust = dust.as_deref_mut().unwrap_or(&mut scratch);
+            dragon_eel_fade_tick(npcs, i, world, rng, fdust, dust_ctx);
         }
         // W-A2-3's Destroyer-laser kind gate (NPC.cs:49856 `type == 135`)
         // had its target DELETED by R55 on main: the family's laser runs
@@ -4663,11 +4828,30 @@ fn update_worms_ctx(
                 // W4-f4: `SetDefaults`' alpha row (`NPC.cs:8921`) — the
                 // split head re-fades from 255 (the `:52862` head arm).
                 npcs[i].alpha = 255;
+                // `NPC.cs:52118-52126` -> `52132`/`52534`: the Transform keeps
+                // the same AI_006 invocation — the new head runs its tile scan
+                // and head branch (steering, rotation, latch) and the
+                // noTileCollide integration in THIS tick.
+                if let Some(ctx) = head_ctx {
+                    let mut scratch = tr_core::particles::DustPool::new();
+                    let step_dust = dust.as_deref_mut().unwrap_or(&mut scratch);
+                    if worm_head_step(&mut npcs[i], world, &ctx, rng, step_dust, dust_ctx, &[]) {
+                        let (wid_t, seg_t) = (npcs[i].worm_id, npcs[i].seg_index);
+                        for n in npcs.iter_mut() {
+                            if n.worm_id == wid_t && n.seg_index >= seg_t {
+                                n.encourage_despawn_post_tick(0);
+                            }
+                        }
+                    }
+                }
             } else {
                 npcs[i].hp = 0;
             }
             continue;
         };
+        // `NPC.cs:52132-52204` — the follower/tail tile scan runs before this
+        // link's snap (the flag3 preset kinds skip it inside the helper).
+        let _ = worm_tile_scan(&npcs[i], world, rng);
         let (lw, lh) = npcs[i].size();
         let dx = leader.x + leader.size().0 * 0.5 - (npcs[i].x + lw * 0.5);
         let dy = leader.y + leader.size().1 * 0.5 - (npcs[i].y + lh * 0.5);
@@ -4792,15 +4976,6 @@ fn update_worms_ctx(
     // draw nothing), and each link's displacement reads its own
     // pre-move stamp.
     for i in 0..npcs.len() {
-        // `NPC.cs:51680-51715` — the expert-mode Eater of Worlds body roll
-        // (`type == 14`), in slot order right before this link's fade tail
-        // (the C# runs the block at the top of each link's AI_006 and the
-        // fade at the bottom of the same call).
-        if eow_expert && npcs[i].kind == NpcKind::EaterOfWorldsBody && npcs[i].hp > 0 {
-            if let Some(ctx) = head_ctx {
-                eow_expert_spit_roll(npcs, i, world, &ctx, rng, get_good_world);
-            }
-        }
         // The `None` seam keeps the draws on a scratch pool (see above).
         let mut scratch = tr_core::particles::DustPool::new();
         let tail_dust = dust.as_deref_mut().unwrap_or(&mut scratch);
@@ -5016,16 +5191,16 @@ fn worm_head_step(
             npc.vy += if tomb_crawler { 0.1 } else { 0.2 };
         }
     }
-    // `flag3`: the dig-mode scan (`:52180-52252`). The always-fly presets
-    // (`:51548-51567`) set flag3 BEFORE the scan and skip it entirely
-    // (the `!flag3 | flag2` gate `:51573` is false) — of the ported kinds
-    // only the crawltipede 412-414 (`:51560-51563`); the wyvern/DD2/621/
-    // 402 presets ride their kind waves, skyblock is unported. The scan
-    // margins are `(int)(x/16) - 1 .. (int)((x+w)/16) + 2` (EXCLUSIVE
-    // high), clamped to the world; a tile counts when active && (solid
-    // || (solidTop && frameY == 0)) OR liquid > 64 (liquid counts on
-    // INACTIVE tiles too), and only when its 16-px box actually OVERLAPS
-    // the NPC rect (`:51586`).
+    // `flag3`: the dig-mode scan (`NPC.cs:52180-52203`). The always-fly
+    // presets (`:52155-52179`) set flag3 BEFORE the scan and skip it
+    // entirely (the `!flag3 | flag2` gate `:52180` is false) — of the
+    // ported kinds only the crawltipede 412-414 (`:52167-52170`); the
+    // wyvern/DD2/621/402 presets ride their kind waves, skyblock is
+    // unported. The scan margins are `(int)(x/16) - 1 .. (int)((x+w)/16) + 2`
+    // (EXCLUSIVE high), clamped to the world; a tile counts when
+    // `nactive() && (solid || (solidTop && frameY == 0))` OR liquid > 64
+    // (liquid counts on INACTIVE tiles too), and only when its 16-px box
+    // actually OVERLAPS the NPC rect (`NPC.cs:52187-52193`).
     let mut flag3 = matches!(
         npc.kind,
         NpcKind::SolarCrawltipedeHead | NpcKind::SolarCrawltipedeBody | NpcKind::SolarCrawltipedeTail
@@ -5039,10 +5214,11 @@ fn worm_head_step(
             for ty in y0..y1 {
                 let Some(t) = world.tile(tx, ty) else { continue };
                 let solid = t.active()
+                    && !t.inactive()
                     && (tr_core::tiledata::TILE_SOLID.has(t.kind)
                         || (tr_core::tiledata::TILE_SOLID_TOP.has(t.kind) && t.frame_y == 0));
                 if !solid && t.liquid <= 64 {
-                    continue; // `:51580`
+                    continue; // `:52187-52190`
                 }
                 let tlx = (tx * 16) as f32;
                 let tly = (ty * 16) as f32;
@@ -5051,30 +5227,45 @@ fn worm_head_step(
                     && npc.y + h > tly
                     && npc.y < tly + 16.0
                 {
-                    flag3 = true; // `flag4` too (`:51588`) — only flag3 is read below
-                    // The crumble draw (`:51590`): `Main.rand.Next(100)`
+                    flag3 = true; // `flag4` too (`:52195-52196`) — only flag3 is read below
+                    // The crumble draw (`NPC.cs:52197`): `Main.rand.Next(100)`
                     // runs for EVERY overlapping tile — BEFORE the
-                    // type-117 / active / solid guards in the C# `&&`
+                    // type-117 / nactive / solid guards in the C# `&&`
                     // chain, so a Leech head and liquid-only tiles
                     // consume it too. On 0 the C# fires `KillTile(fail:
                     // true, effectOnly: true)` — dust only, the tile
-                    // stays; the dust effect rides the dust seam
-                    // (unwired here), the DRAW cannot be skipped.
+                    // stays (`WorldGen.cs:64328-64336`).
                     let crumble = rng.next_max(100) == 0;
                     if crumble
                         && npc.kind != NpcKind::LeechHead
                         && t.active()
+                        && !t.inactive()
                         && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                        && !matches!(t.kind, 470 | 475)
+                        && tr_core::edit::check_tile_breakability(world, tx, ty) != 2
                     {
                         // WorldGen.KillTile(tx, ty, fail: true, effectOnly: true)
-                        // — effect-only: no tile mutation (dust seam).
-                        let _ = (tx, ty);
+                        // — the fail dust loop only (no sound under
+                        // `effectOnly`, `WorldGen.cs:64178`).
+                        let mut gen_rng = world.frame_rng.clone();
+                        crate::world_dust_tile::tile_break_burst(
+                            rng,
+                            &mut gen_rng,
+                            [255, 0, 0],
+                            dust,
+                            dust_ctx,
+                            world,
+                            tx,
+                            ty,
+                            t,
+                            true,
+                        );
                     }
                 }
             }
         }
     }
-    // The 1000-px dig override (`:52205-52222`): a listed head with no
+    // The 1000-px dig override (`:52205-52226`): a listed head with no
     // player inside the ±1000-px box around its rect burrows anyway.
     // The list (7/10/13/39/95/98/117/375/454/510/513/621) covers every
     // ported head on it — Devourer/GiantWorm/EoW/Digger/Seeker/BoneSerpent/
@@ -6227,6 +6418,7 @@ pub(crate) fn spawn_queen_bee_on_player(app: &mut App) -> bool {
         nearby_active_npcs: 0.0,
         town_npcs: 0,
         active_players: 1,
+        screen_players: &[],
         day_time: app.world.day_time,
         player_life_max: p.max_hp,
         underworld_for_bats: false,
@@ -8793,6 +8985,15 @@ fn ritual_link_prepass(app: &mut App) {
             let owner_uid = app.npcs[i].carrier_uid;
             let owner = slot_plus_one(&app.npcs, owner_uid);
             app.npcs[i].ai[3] = if owner > 0.0 { -owner } else { 0.0 };
+        } else if ty == 379 || ty == 380 {
+            // The ritual archers' owner link (`:37182` — the tablet writes
+            // `ai[3] = -(whoAmI + 1)` on each of the four spawns): the
+            // tablet's uid rides `carrier_uid`; the release (`:37199`)
+            // writes `ai[3] = 0` and drops `carrier_uid`, so a released
+            // archer stays at 0 (unbound, `:56881` `ai[0] >= 1000` reset).
+            let owner_uid = app.npcs[i].carrier_uid;
+            let owner = slot_plus_one(&app.npcs, owner_uid);
+            app.npcs[i].ai[3] = if owner > 0.0 { -owner } else { 0.0 };
         }
     }
 }
@@ -8804,12 +9005,11 @@ fn ritual_link_prepass(app: &mut App) {
 /// (`Bottom = (X, Y)`, `NPC.cs:81749`), hands out the stable uids, writes
 /// the tablet's `ritual_uids`/`carrier_uid` links and runs
 /// `CultistRitual.TabletDestroyed` (`:36844` → `world_events`, delay
-/// 43200). The 379 archer has NO ported kind yet (no bestiary row — the
-/// roster wave), so its spawn resolves to `None` and its link stays 0
-/// (the summon gate reads it gone — the recorded fold, ANALYSIS); the
-/// 438 devotee + 439 boss resolve through `kind_from_net_id` once W4-d40
-/// rows them. RNG-free (`NewNPC`'s one draw short-circuits on
-/// `Main.getGoodWorld`, false in the port).
+/// 43200). All four ritual kinds resolve (`kind_from_net_id`), so the
+/// archer `ai[3]` = `-(tablet slot + 1)` (`:37182`) is copied onto the
+/// spawn and re-derived each tick by `ritual_link_prepass`. RNG-free:
+/// `NewNPC`'s getGoodWorld roll (`Main.rand.Next(3)`, `:81731-81741`) is
+/// burned in-step by `style83_step` at the C# call position.
 fn resolve_ritual_requests(app: &mut App) {
     let mut spawns: Vec<Npc> = Vec::new();
     let mut next_uid = app.next_npc_uid;
@@ -8841,8 +9041,10 @@ fn resolve_ritual_requests(app: &mut App) {
                 m.sprite_dir = dir;
             }
             // The ritual four link back to the tablet (the C#'s
-            // `ai[3] = -(whoAmI + 1)`); the pre-pass re-derives the slot
-            // each tick. The boss is independent (no back-link).
+            // `ai[3] = -(whoAmI + 1)` at `:37182`/`:37187`); the pre-pass
+            // re-derives the slot each tick. The boss is independent (no
+            // back-link; `ai[3] = 0`, `:37239`).
+            m.ai[3] = s.ai3;
             if s.npc_type != 439 {
                 m.carrier_uid = tablet_uid;
             }
@@ -8872,20 +9074,9 @@ fn resolve_ritual_requests(app: &mut App) {
         }
     }
     app.next_npc_uid = next_uid;
-    // `NPC.NewNPC`'s getGoodWorld variant roll (`NPC.cs:81731-81741`) per
-    // resolved ritual spawn (tablet archers/devotees/boss), in spawn order.
-    let n_ritual_spawns = spawns.len();
-    if n_ritual_spawns > 0
-        && app
-            .world
-            .seeds
-            .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-    {
-        let rng = app.rngs.stream(RngKey::UpdateNpcs);
-        for _ in 0..n_ritual_spawns {
-            let _ = rng.next_max(3);
-        }
-    }
+    // `NPC.NewNPC`'s getGoodWorld roll (`NPC.cs:81731-81741`) is burned
+    // in-step by `style83_step` at each spawn request's C# call position
+    // (`:37178` ×4, `:37239`) — the same `UpdateNPCs` stream, not here.
     app.npcs.append(&mut spawns);
     if tablet_destroyed {
         crate::world_events::tablet_destroyed(&mut app.world_events);
@@ -9324,6 +9515,7 @@ fn drain_town_outputs(app: &mut App) {
                 false,
                 Some(255),
                 expert,
+                app.rngs.stream(crate::app::RngKey::UpdateNpcs),
             ) {
                 let player = (app.local_id as usize).min(255);
                 app.npcs[s.slot].immune[player] = s.immune_ticks;
@@ -9751,7 +9943,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     // achievement hook). The kill tracker's entries are untouched — the
     // critter bestiary unlocks ride the SIGHT providers (the c37 gate
     // table's Critter/GoldCritter arms).
-    crate::bestiary::scan_world_for_critter_sights(app);
+    // `Main.cs:18192-18195`: the scan runs only when `netMode != 1` — never
+    // on a client (the host broadcasts each newly seen sight).
+    if !app.is_client() {
+        crate::bestiary::scan_world_for_critter_sights(app);
+    }
     // W4-f45 — `Main.UpdateWorld_NPCs`'s doom-party arm (`Main.cs:18206-18223`):
     // once the getfixedboi anniversary party ends (`afterPartyOfDoom &&
     // !PartyIsUp`), every town NPC dies (the 9999 strike — the port's hp=0
@@ -10276,6 +10472,46 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         .npcs
         .iter()
         .any(|n| n.kind == NpcKind::Slime && n.hp > 0 && n.ai[1] == 29.0);
+    // Audit-4 c9847/c9853-55/c9844/c9851/c9852 — the aiStyle-84 Lunatic
+    // Cultist's per-tick environment stamps: the live 490 ritual centre
+    // (`NPC.cs:65357-65361`/`:65958-65984`), the `NPC.CountNPCS(523)` cap
+    // count (`:65571`) and the case-29 `PlaySound` reachability
+    // (`LegacySoundPlayer.cs:369-436`/`:1041-1048`). The adapter holds
+    // `&World` only, so the sim pre-pass reads the pools/audio here (the
+    // Plantera-centroid pre-pass convention).
+    {
+        let ancient_doom_count = app
+            .npcs
+            .iter()
+            .filter(|n| n.kind == NpcKind::AncientDoom && n.hp > 0)
+            .count() as i32;
+        let ritual_center = app
+            .projectiles
+            .slots()
+            .iter()
+            .find(|p| {
+                p.active
+                    && p.kind == crate::projectile::CULTIST_RITUAL
+                    && p.ai[1] != -1.0
+            })
+            .map(|p| (p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5));
+        let audio = &app.audio;
+        for n in app.npcs.iter_mut() {
+            if n.kind != NpcKind::AncientCultist && n.kind != NpcKind::CultistBossClone {
+                continue;
+            }
+            n.cultist_ritual_center = ritual_center;
+            n.cultist_ancient_doom_count = ancient_doom_count;
+            n.cultist_moan_prologue = audio.critter_moan_prologue_reachable(29, n.x, n.y);
+            let mut busy = 0u8;
+            for (bit, style) in [(1u8, 88usize), (2, 89), (4, 90), (8, 91), (16, 105)] {
+                if audio.zombie_playing(style) {
+                    busy |= bit;
+                }
+            }
+            n.cultist_moan_busy = busy;
+        }
+    }
     // The AI group's stream: `Main.SwapRandom("UpdateNPCs")` wraps
     // `NPC.UpdateNPC` (`Main.cs:18047-18049`) — the AI draws ride it in
     // slot order, one shared stream across the tick closure (the
@@ -10465,6 +10701,34 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     {
         for n in app.npcs.iter_mut() {
             n.target_zone_graveyard = zone_graveyard;
+        }
+    }
+    // c7593/c7594 — seed the Empress `IsDamageDodgeable` 636 arm
+    // (`!ShouldEmpressBeEnraged()`, `NPC.cs:79707` / `:46486-46512`)
+    // before the first AI step: non-remix reads `Main.dayTime`; remix
+    // reads the sticky `empressRageMode` or the surface scan
+    // (`Center.Y < worldSurface * 16`). The post-AI adapter stamp
+    // overwrites this on every Empress tick before the contact pass.
+    {
+        let remix = app.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+        let day_time = app.world.day_time;
+        let surface_y = app.world.world_surface * 16.0;
+        let rage = app.world.empress_rage_mode;
+        let any_empress = app
+            .npcs
+            .iter()
+            .any(|n| n.kind == NpcKind::EmpressOfLight && n.hp > 0);
+        if any_empress {
+            for n in app.npcs.iter_mut() {
+                if n.kind == NpcKind::EmpressOfLight && n.hp > 0 {
+                    let enraged = if remix {
+                        rage || (n.center().1 as f64) < surface_y
+                    } else {
+                        day_time
+                    };
+                    n.empress_dodgeable = Some(!enraged);
+                }
+            }
         }
     }
     // W4-d125 empress wiring — `Main.UpdateNPCs`' head
@@ -11993,7 +12257,11 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             &|n: &Npc| n.kind.cs_id() as i32,
                             just_hit,
                             0,
+                            npc_net_mode as i32,
                             npcs_rng,
+                            dust,
+                            &dust_ctx,
+                            gore,
                         );
                         // The 526 shots: the death volley (the tablet died
                         // this tick) rides the side channel — the death
@@ -12528,6 +12796,28 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     .collect();
                                 npcs[i].tumbler_siblings = sibs;
                             }
+                            // W4-d31 follow-up (c11373) — the 379/380 bound
+                            // cultist archer's owner view (`NPC.cs:56859`:
+                            // `Main.npc[(int)(0f - ai[3] - 1f)].Center.X`):
+                            // the AI step cannot see the pool, so the owner
+                            // tablet's Centre X is stamped at the archer's
+                            // own slot turn from the stable `carrier_uid`
+                            // link (the `pumpking_blade_carrier` precedent).
+                            // `None` = no living owner (the bound pose skips
+                            // the face-the-owner arm).
+                            if matches!(
+                                npcs[i].kind,
+                                NpcKind::CultistArcherBlue | NpcKind::CultistArcherWhite
+                            ) {
+                                let owner_uid = npcs[i].carrier_uid;
+                                npcs[i].ritual_owner_center_x = if owner_uid == 0 {
+                                    None
+                                } else {
+                                    npcs.iter()
+                                        .find(|m| m.uid == owner_uid && m.hp > 0)
+                                        .map(|m| m.center().0)
+                                };
+                            }
                             npcs[i].update_rng_dust_gore(
                                 world,
                                 &mut *session_player,
@@ -12539,6 +12829,24 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 ever_lasting_ticker,
                                 Some(&mut *audio),
                             );
+                            // c11373 — the bound archer's `justHit` release
+                            // request (`NPC.cs:56871-56874`): it sets the owner
+                            // tablet's `localAI[0] = 1` when still 0 (the same
+                            // write the strike hook lands, `:82258-82266`).
+                            if npcs[i].wants_ritual_owner_release {
+                                npcs[i].wants_ritual_owner_release = false;
+                                let owner_uid = npcs[i].carrier_uid;
+                                if owner_uid != 0 {
+                                    if let Some(o) = npcs
+                                        .iter_mut()
+                                        .find(|m| m.uid == owner_uid && m.hp > 0)
+                                    {
+                                        if o.local_ai[0] == 0.0 {
+                                            o.local_ai[0] = 1.0;
+                                        }
+                                    }
+                                }
+                            }
                             // a04-... — the Mech Queen phase-3 hand-off
                             // (`NPC.cs:28100-28118`): `style32_step` queued the
                             // sibling writes on `wants_queen_handoff`; apply
@@ -12833,6 +13141,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 let sx = npcs[i].x;
                                 let _ = Npc::strike_projectile(
                                     npcs, i, dmg, sx, 0.0, false, Some(255), false,
+                                    &mut *npcs_rng,
                                 );
                                 // `:91755` — the C# clears `justHit` at
                                 // the UpdateNPC tail AFTER UpdateCollision,
@@ -20969,11 +21278,12 @@ mod tests {
         assert_eq!(value, 400, "the happy 0.75 divides UP");
     }
 
-    /// W4-f37 doc-sweep — the payout dialog tail (`Main.cs:40217`/
-    /// `:40222`): the paid arm draws `Next(380, 384)` on the bare-
-    /// `Main.rand` stand-in AFTER the coin split, the empty purse draws
-    /// `Next(390, 401)`; the coin-spawn draws ride UpdatePlayers and never
-    /// touch the global stream.
+    /// W4-f37 doc-sweep + audit-4 c25332 — the payout dialog tail
+    /// (`Main.cs:40217`/`:40222`): the coin-spawn scatter (`Item.cs:41941-
+    /// 41942`: `Next(-30, 31)`, `Next(-40, -15)`) and the paid arm's
+    /// `Next(380, 384)` share ONE bare `Main.rand` (the global stream) — the
+    /// coins draw BEFORE the dialog roll; the empty purse draws only
+    /// `Next(390, 401)` with no coin spawns.
     #[test]
     fn the_tax_payout_answers_the_dialog_rolls() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
@@ -20983,13 +21293,17 @@ mod tests {
         t.hp = t.max_hp;
         let idx = app.npcs.len();
         app.npcs.push(t);
-        // The paid arm: one Next(380, 384) on the global stream.
+        // The paid arm: 200 copper → one silver stack (kind 72) — the coin
+        // scatter's two draws, then `Next(380, 384)`, all on the global
+        // stream.
         app.world.tax_money = 200;
         let mut twin = app.rngs.global().clone();
+        twin.next_range(-30, 31);
+        twin.next_range(-40, -15);
         let roll = twin.next_range(380, 384);
         assert!(tax_collector_payout(&mut app, idx));
         assert_eq!(app.npc_chat_text, crate::lang::dialog(roll));
-        assert_eq!(*app.rngs.global(), twin, "one global draw spent");
+        assert_eq!(*app.rngs.global(), twin, "coin scatter + dialog on global");
         assert_eq!(app.world.tax_money, 0);
         // The empty purse: one Next(390, 401), no coin spawns.
         let items = app.items.len();
@@ -21195,6 +21509,7 @@ mod tests {
                     nearby_active_npcs: 0.0,
                     town_npcs: 0,
                     active_players: 1,
+                    screen_players: &[],
                     moon_npc_counts: &[],
                     day_time: true,
                     player_life_max: 100,
@@ -38960,7 +39275,7 @@ mod empress_wiring_tests {
         let mut rng = UnifiedRandom::new(7);
         let mut boss = Npc::new(NpcKind::EmpressOfLight, 1600.0 - 50.0, 1500.0 - 50.0, 1, 0.0);
         boss.target = 0;
-        assert!(boss.is_damage_dodgeable(), "no stamp yet: the true default");
+        assert!(!boss.is_damage_dodgeable(), "daytime: !ShouldEmpressBeEnraged() (NPC.cs:46511)");
         boss.update_rng(&w, &mut p, 1.0 / 60.0, &mut rng);
         assert_eq!(boss.ai[3], 2.0, "the full-life enrage latch");
         assert_eq!(boss.damage_override, Some(9999), "the contact one-shot");
@@ -40345,10 +40660,12 @@ mod batch3_brain_prepass_tests {
         assert_eq!(creepers, 20, "the swarm spawned once");
     }
 
-    /// The brain-gone path (`NPC.crimsonBoss < 0`, `NPC.cs:32659-32664`):
-    /// the Creepers deactivate ONE tick after the Brain's slot is cleared
-    /// (the C# swarm keeps orbiting `Main.npc[crimsonBoss].Center` until the
-    /// 6000-Manhattan despawn ends the slot, not the Brain's death).
+    /// `NPC.crimsonBoss` (`NPC.cs:8433-8435`) is cleared only by
+    /// `ResetNPCSlotData` on slot reuse/ClearAll, not by the Brain's death:
+    /// `AI_054` keeps `crimsonBoss = whoAmI` on the dead slot, so the
+    /// Creepers keep orbiting the slot's last Center (`:32956-32957`) until
+    /// the anchor is cleared. The port's dense pool has no slot-reuse event,
+    /// so the stale anchor is dropped once the swarm is gone too.
     #[test]
     fn batch3_the_creepers_disappear_with_the_brain() {
         let mut app = app_arena();
@@ -40362,17 +40679,39 @@ mod batch3_brain_prepass_tests {
         }
         update_npcs(&mut app, 1.0 / 60.0);
         assert!(
-            app.npcs.iter().any(|n| n.kind == NpcKind::Creeper),
+            app.npcs
+                .iter()
+                .filter(|n| n.kind == NpcKind::Creeper)
+                .count()
+                == 20,
             "the Brain's death tick keeps the swarm (crimsonBoss is not cleared)"
         );
-        // The next tick the anchor reads `crimsonBoss < 0` and the Creepers
-        // deactivate themselves (`:32659-32664`).
+        // The anchor survives the dead Brain: the Creepers keep orbiting the
+        // retained last Center instead of deactivating.
         update_npcs(&mut app, 1.0 / 60.0);
         assert!(
-            !app.npcs.iter().any(|n| n.kind == NpcKind::Creeper),
-            "no brain -> the Creepers deactivate one tick later"
+            app.npcs
+                .iter()
+                .filter(|n| n.kind == NpcKind::Creeper)
+                .count()
+                == 20,
+            "the Creepers keep orbiting the last anchor after the Brain dies"
         );
-        assert!(!app.world.brain_present, "crimsonBoss cleared");
+        assert!(
+            app.world.brain_present,
+            "crimsonBoss keeps the dead slot's anchor"
+        );
+        // The stale anchor drops once the swarm is gone (no consumer left).
+        for n in app.npcs.iter_mut() {
+            if n.kind == NpcKind::Creeper {
+                n.hp = 0;
+            }
+        }
+        update_npcs(&mut app, 1.0 / 60.0);
+        assert!(
+            !app.world.brain_present,
+            "stale anchor dropped with the last Creeper"
+        );
     }
 
     /// The Brain's teleport (`ai[0] == 1`, `NPC.cs:32581-32591`) keeps the
@@ -41695,13 +42034,28 @@ mod f197_audit3_tests {
     #[test]
     fn c2803_brain_swarm_uses_integer_scatter_draws() {
         let mut app = flow_app(None, vec![], vec![]);
+        let mut p = Player::spawn(&app.world);
+        p.x = 5000.0;
+        p.y = 5000.0;
+        p.zones.crimson = true;
+        app.player = Some(p);
         let mut b = Npc::new(NpcKind::BrainOfCthulhu, 1000.0, 1000.0, 1, 0.0);
         b.hp = b.max_hp;
+        b.target = 0;
         let (bw, bh) = b.size();
         let (cx, cy) = b.center();
         app.npcs.push(b);
-        let mut twin = app.rngs.stream(RngKey::UpdateNpcs).clone();
-        brain_swarm_prepass(&mut app);
+        // The scatter rolls inside the Brain's own `AI_054` slot turn and the
+        // queued `NewNPC`s drain post-loop (`update_brain_state`, no draws),
+        // so drive the Brain's step on a cloned `UpdateNPCs` stream.
+        let mut rng = app.rngs.stream(RngKey::UpdateNpcs).clone();
+        let mut twin = rng.clone();
+        {
+            let world = &app.world;
+            let player = app.player.as_mut().unwrap();
+            app.npcs[0].update_rng(world, player, 1.0 / 60.0, &mut rng);
+        }
+        update_brain_state(&mut app);
         let creepers: Vec<&Npc> = app
             .npcs
             .iter()
@@ -41725,10 +42079,17 @@ mod f197_audit3_tests {
             assert_eq!(c.vx, svx, "Next(-30, 31) * 0.1 vx (:32667)");
             assert_eq!(c.vy, svy, "Next(-30, 31) * 0.1 vy (:32667)");
         }
-        assert_eq!(
-            *app.rngs.stream(RngKey::UpdateNpcs),
-            twin,
-            "4 draws per creeper"
+        // After the swarm the `ai[0] == 0` arm draws its `120 + Next(300)`
+        // blink period on the same stream (`NPC.cs:32860`).
+        let _ = twin.next_max(300);
+        assert_eq!(rng, twin, "4 draws per creeper + the blink-period draw");
+        // The spawn is a one-shot (`localAI[0]` 0 -> 1, `:32658`).
+        assert!(
+            app.npcs
+                .iter()
+                .filter(|n| n.kind == NpcKind::BrainOfCthulhu)
+                .all(|b| b.brain_local[0] == 1.0 && b.swarm_done),
+            "the init latch is set"
         );
     }
 

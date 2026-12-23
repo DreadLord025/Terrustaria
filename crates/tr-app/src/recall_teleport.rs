@@ -671,6 +671,7 @@ pub(crate) fn spawn_recall(app: &mut App) {
         let mut state = std::mem::take(&mut app.camera_state);
         let mut camera = app.camera;
         crate::world_sim::camera::start_camera_transition_for_player_teleport(
+            app,
             &mut state,
             &mut camera,
             old_pos,
@@ -684,8 +685,10 @@ pub(crate) fn spawn_recall(app: &mut App) {
         app.camera = camera;
         app.camera_state = state;
     }
-    // `:38025` UpdateBiomesIfMovedEnoughForBlackFade — the black fade is M6
-    // cinematics (dropped). The unported Spawn tails are cited in the module doc.
+    // `:38025` UpdateBiomesIfMovedEnoughForBlackFade — the black fade itself
+    // (`BlackFadeCameraTeleport`) is the far-teleport arm of
+    // `start_camera_transition_for_player_teleport`. The unported Spawn tails
+    // are cited in the module doc.
     // `:37917` Main.instantBGTransitionCounter = 10 (the local-player Spawn
     // arm) — the instant-BG window forces the waterfall rescan
     // (`Main.cs:63545`).

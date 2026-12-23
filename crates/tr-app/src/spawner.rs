@@ -240,6 +240,11 @@ pub struct SpawnFlags {
     pub zone_underground_desert: bool,
     pub zone_jungle: bool,
     pub zone_evil: bool,
+    /// `Player.ZoneCorrupt` (`NPC.cs:382`): the Devourer arm tests it
+    /// directly (`:3711`), independent of `zone_crimson` — `zone_evil` folds
+    /// the pair (`ZoneCorrupt || ZoneCrimson`); the explicit field keeps the
+    /// arm faithful when both zones are set.
+    pub zone_corrupt: bool,
     /// `Player.ZoneCrimson` — the town gate's explicit `!ZoneCrimson` term
     /// (`NPC.cs:799`), which survives `Main.infectedSeed`'s clear of the
     /// corrupt/crimson `flag` (`:794-798`). W4-c41: split out of `zone_evil`
@@ -345,6 +350,7 @@ impl Default for SpawnFlags {
             zone_underground_desert: false,
             zone_jungle: false,
             zone_evil: false,
+            zone_corrupt: false,
             zone_meteor: false,
             zone_temple: false,
             zone_hallow_deep: false,
@@ -2006,7 +2012,96 @@ fn set_spawn_spider_flag(ctx: &SpawnContext, x: i32, y_tile: i32, rng: &mut Unif
     }
 }
 
-/// `Spawner.CheckToSpawnSpider` (`NPC.cs:5777-5788`): the NTB+FTW
+/// `Spawner.SetSpawnFlagsForChosenTile`'s tail (`NPC.cs:1178-1281`), run
+/// right after the spider band and BEFORE `SpawnAnNPC`'s
+/// `GetZombieSettings` `Next(7)` (`NPC.cs:1286`): the underground-desert
+/// wall scan (`:1178-1201`), the remix flag overrides with their
+/// `Next(2)`/`Next(2)`/`Next(3)`/`Next(2)` draws (`:1207-1255`) and the
+/// dual-dungeon `Next(7)` switch (`:1256-1281`). The draws sit on the
+/// spawn stream, so skipping them shifted the style roll and every later
+/// pool draw. Returns the `spawnUndergroundDesert` latch (`:1191`/`:1199`);
+/// its consumer arm (`NPC.cs:1689-1772`) is not ported yet (the zone
+/// chain's underground-desert arm stays unmodelled).
+fn set_spawn_flags_chosen_tile_tail(
+    ctx: &SpawnContext,
+    x: i32,
+    y_tile: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    let world = ctx.world;
+    // `WallID.Sets.AllowsUndergroundDesertEnemiesToSpawn` (`WallID.cs:42`).
+    let desert_wall =
+        |wall: u16| matches!(wall, 187 | 220 | 222 | 221 | 216 | 217 | 219 | 218 | 223);
+    // `pX/pY` = `(int)player.Center.X / 16` (`NPC.cs:368-369`).
+    let px = (ctx.player_center.0 as i32) / 16;
+    let py = (ctx.player_center.1 as i32) / 16;
+    let mut spawn_underground_desert = false;
+    // `:1178-1201` — the underground-desert scan. `Next(3) == 0` scans the
+    // ±`Next(5,15)` box walls (x-bounds-guarded; a hit latches and the scan
+    // draws nothing, so the early break is stream-identical); otherwise the
+    // PLAYER tile wall.
+    if (y_tile as f64) < world.rock_layer
+        && y_tile > 200
+        && !ctx.flags.zone_dungeon
+        && !ctx.invaders
+    {
+        if rng.next_max(3) == 0 {
+            let r = rng.next_range(5, 15);
+            if x - r >= 0 && x + r < world.width {
+                'scan: for m in (x - r)..(x + r) {
+                    for n in (y_tile - r)..(y_tile + r) {
+                        if world.tile(m, n).is_some_and(|t| desert_wall(t.wall)) {
+                            spawn_underground_desert = true;
+                            break 'scan;
+                        }
+                    }
+                }
+            }
+        } else if world.tile(px, py).is_some_and(|t| desert_wall(t.wall)) {
+            spawn_underground_desert = true;
+        }
+    }
+    // `:1207-1255` — the remix flag block. The Spawner-field writes
+    // (`deeperThanRockLayer`/`raining`/`dayTime`/`isOcean`/`isBeach`/
+    // `surfaceSpawn`) stay unmodelled (the port's arms re-derive their
+    // depth gates inline), but the draws sit on the spawn stream and are
+    // consumed at the exact C# gates.
+    if world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
+        let max_x = world.width;
+        let max_y = world.height;
+        // `:1232-1242` — the x-edge arm, two independent `Next(2)` rolls:
+        // `:1234` sets `isOcean`, `:1238` sets `isBeach`.
+        if (x as f64) < (max_x as f64) * 0.43 || (x as f64) > (max_x as f64) * 0.57 {
+            if (y_tile as f64) > world.rock_layer - 200.0 && y_tile < max_y - 200 {
+                let _ = rng.next_max(2) == 0; // `:1234`
+                let _ = rng.next_max(2) == 0; // `:1238`
+            }
+        }
+        // `:1243-1254` — `:1245`'s `Next(3)` and, on a non-zero, `:1248`'s
+        // `Next(2)` (`dayTime = Next(2) == 0`); the `else if` arm draws
+        // nothing.
+        if (y_tile as f64) > world.rock_layer - 20.0
+            && y_tile <= max_y - 190
+            && rng.next_max(3) != 0
+        {
+            let _ = rng.next_max(2) == 0; // `:1248`
+        }
+    }
+    // `:1256-1281` — the dual-dungeon `Next(7)` switch
+    // (`dualDungeonsSpawnRules = Main.dualDungeonsSeed`, `:401`). The port
+    // has no dual-dungeon spawn overrides, so the switch body is not
+    // applied, but the `Next(7)` sits on the spawn stream and must be
+    // consumed here.
+    if world.seeds.contains(tr_core::seeds::SeedFlags::DUAL_DUNGEONS)
+        && (y_tile as f64) > world.world_surface
+        && y_tile < UNDERWORLD_LAYER(world.height)
+    {
+        let _ = rng.next_max(7);
+    }
+    spawn_underground_desert
+}
+
+/// `Spawner.CheckToSpawnSpider` (`NPC.cs:5797-5808`): the NTB+FTW
 /// (non-anniversary) underworld veto — at/below `UnderworldLayer` a
 /// `Next(5) == 0` gate, above it (and on every other seed) unconditional
 /// true. The draw rides the spawn stream exactly where the C# makes it.
@@ -2016,7 +2111,7 @@ fn check_to_spawn_spider(ctx: &SpawnContext, y_tile: i32, rng: &mut UnifiedRando
         && seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
         && !seeds.contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
     if combo && y_tile >= UNDERWORLD_LAYER(ctx.world.height) {
-        return rng.next_max(5) == 0; // `:5783`
+        return rng.next_max(5) == 0; // `:5803`
     }
     true
 }
@@ -2457,8 +2552,9 @@ fn try_spawn_devourer(
     y: i32,
     no_worms: bool,
 ) -> Option<Npc> {
-    let zone_corrupt = ctx.flags.zone_evil && !ctx.flags.zone_crimson;
-    if !zone_corrupt {
+    // `NPC.cs:3711` — the arm tests the player's `ZoneCorrupt` directly
+    // (not `ZoneEvil`, and independent of `ZoneCrimson`).
+    if !ctx.flags.zone_corrupt {
         return None;
     }
     let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
@@ -2614,6 +2710,62 @@ fn spawn_armed_zombies(ctx: &SpawnContext) -> bool {
     !(ctx.world.skyblock_low_tiles && !downed_any_pre_hardmode_boss(ctx))
 }
 
+/// `Spawner.SetSpawnFlagsForChosenTile`'s underground-desert band
+/// (`NPC.cs:1178-1201`): the per-chosen-tile `spawnUndergroundDesert` latch.
+/// Behind `spawnTileY < rockLayer && spawnTileY > 200 && !ZoneDungeon &&
+/// !invaders` a `Next(3)` picks the scan arm (hit → `Next(5,15)` radius + the
+/// ±radius wall-set box scan, x-bounds-guarded, NO break on a hit) vs the
+/// else arm (the PLAYER's own tile wall, `pX/pY` = the centre tile,
+/// `:367-368`). Wall set = `WallID.Sets.AllowsUndergroundDesertEnemiesToSpawn`
+/// (`WallID.cs:42`). The `:1689` arm that reads the latch is the port's
+/// separate sleeping-golfer pass (`world_sim/npcs.rs`); the scan still
+/// consumes the vanilla draws here so the spawn stream stays aligned.
+fn set_spawn_underground_desert_flag(
+    ctx: &SpawnContext,
+    x: i32,
+    y_tile: i32,
+    rng: &mut UnifiedRandom,
+) -> bool {
+    if !((y_tile as f64) < ctx.world.rock_layer
+        && y_tile > 200
+        && !ctx.flags.zone_dungeon
+        && !ctx.invaders)
+    {
+        return false; // `:1178` — the whole block (and its Next(3)) is gated
+    }
+    let desert_wall = |tx: i32, ty: i32| {
+        ctx.world.tile(tx, ty).is_some_and(|t| {
+            matches!(
+                t.wall,
+                187 | 220 | 222 | 221 | 216 | 217 | 219 | 218 | 223
+            )
+        })
+    };
+    if rng.next_max(3) == 0 {
+        // `:1180-1195` — the scan arm: the radius draw runs even when the
+        // x-bounds guard then skips the scan (the C# draws before checking).
+        let r = rng.next_range(5, 15);
+        if x - r >= 0 && x + r < ctx.world.width {
+            for m in (x - r)..(x + r) {
+                for n in (y_tile - r)..(y_tile + r) {
+                    if desert_wall(m, n) {
+                        return true; // a hit latches; the C# keeps scanning
+                        // but the flag is already true — same result, and
+                        // the scan draws NOTHING, so the early return is
+                        // stream-identical.
+                    }
+                }
+            }
+        }
+        false
+    } else {
+        // `:1196-1200` — the else arm reads the PLAYER's tile wall.
+        let px = (ctx.player_center.0 / 16.0) as i32;
+        let py = (ctx.player_center.1 / 16.0) as i32;
+        desert_wall(px, py)
+    }
+}
+
 /// `Spawner.SpawnAnNPC`'s selection ladders (`NPC.cs:4348-5249`) for the
 /// port's enemy set. The roll ORDER is vanilla — every conditional roll the
 /// source makes consumes the stream exactly where it does, including the
@@ -2646,17 +2798,15 @@ fn spawn_armed_zombies(ctx: &SpawnContext) -> bool {
 ///   constants-off with their unported kinds;
 /// - `GetZombieSettings`' skyblock style-forcing (`:5609-5612`) and the
 ///   armed cut (`:5622-5625`, [`spawn_armed_zombies`]) are live; the
-///   `torchZombieChance` `numberOfActivePlayers / 2` subtraction keeps the
-///   pre-existing single-player fold (`5 - 0/2`, `active_players` unread);
+///   `torchZombieChance` `numberOfActivePlayers / 2` subtraction reads
+///   `ctx.active_players` (`(5 - active_players / 2).max(2)`, `:5613-5620`);
 /// - the skyMob dispatch (`NPC.cs:1354-1412`): the Drone arm consumes the
 ///   dispatch position (the port's invasion path short-circuits the
 ///   ladder), the probe arm is verbatim (`:1399-1402`), the Wyvern arm
-///   (`:1407-1410`) carries its `!AnyNPCs(87) && !noWorms` short-circuit
-///   gates and consumes its `Next(10)` (the spawn rides d126's assembly),
-///   the town-slime arm (`:1415-1417`) consumes its `RollLuck(25)` draw,
-///   and the Harpy default (`:1419-1422`) is terminal — the kind lands
-///   with d34's npc-kinds lane, until then a sky candidate spawns nothing
-///   and NEVER falls through to the ground ladders (W4-g44).
+///   (`:1409-1416`) spawns 87 on its `Next(10)` hit, the town-slime arm
+///   (`:1417-1420`) spawns 686 on its `RollLuck(25)` hit, and the Harpy
+///   default (`:1421-1424`) is terminal — a sky candidate NEVER falls
+///   through to the ground ladders (W4-g44).
 fn spawn_npc_at_raw(
     ctx: &SpawnContext,
     rng: &mut UnifiedRandom,
@@ -2677,6 +2827,12 @@ fn spawn_npc_at_raw(
     // (`:5034`/`:5046`).
     let (near_marble, near_granite) = set_spawn_marble_granite_flags(ctx, x, y / 16, rng);
     let spawn_spider = set_spawn_spider_flag(ctx, x, y / 16, rng);
+    // `SetSpawnFlagsForChosenTile`'s tail (`NPC.cs:1178-1281`): the
+    // underground-desert scan, the remix draws and the dual-dungeon
+    // `Next(7)` — on the stream before `GetZombieSettings`' `Next(7)`.
+    // The `spawnUndergroundDesert` latch's consumer arm (`:1689-1772`) is
+    // not ported yet (the zone chain's underground-desert arm is unmodelled).
+    let _spawn_underground_desert = set_spawn_flags_chosen_tile_tail(ctx, x, y / 16, rng);
     // `GetZombieSettings` (`NPC.cs:5583-5612`) is `SpawnAnNPC`'s FIRST
     // statement (`NPC.cs:1284`) — the style roll happens for every spawn,
     // day or night, surface or underground. `:5609-5612`: a Skyblock
@@ -6094,6 +6250,7 @@ mod tests {
             nearby_active_npcs: 100.0,
             town_npcs: 0,
             active_players: 1,
+            screen_players: &[],
             day_time: day,
             player_life_max: 100,
             luck: 0.0,
@@ -6138,6 +6295,7 @@ mod tests {
     ) {
         let _ = set_spawn_marble_granite_flags(c, x, y_tile, rng);
         let _ = set_spawn_spider_flag(c, x, y_tile, rng);
+        let _ = set_spawn_flags_chosen_tile_tail(c, x, y_tile, rng);
     }
 
     fn ground() -> World {
@@ -8571,6 +8729,7 @@ mod tests {
             nearby_active_npcs: 0.0,
             town_npcs: 0,
             active_players: 1,
+            screen_players: &[],
             day_time: day,
             player_life_max: 100,
             luck: 0.0,
@@ -9054,6 +9213,7 @@ mod tests {
                     nearby_active_npcs: 0.0,
                     town_npcs: 0,
                     active_players: 1,
+                    screen_players: &[],
                     day_time: false,
                     player_life_max: 100,
                     luck: 0.0,
@@ -9447,6 +9607,7 @@ mod tests {
             nearby_active_npcs: 100.0,
             town_npcs: 0,
             active_players: 1,
+            screen_players: &[],
             day_time: true,
             player_life_max: 100,
             luck: 0.0,

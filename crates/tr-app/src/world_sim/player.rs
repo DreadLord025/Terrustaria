@@ -2380,6 +2380,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 Some(&app.inventory),
                 Some(&app.equip.misc_equips),
             );
+            // `Mount.CastSuperCartLaser` (`Mount.cs:4860` → `:5268-5300`):
+            // `update_mount_effects` queued the Super Cart's 591 volley; the
+            // pool + NPC roster + `UpdatePlayers` stream are here.
+            if p.take_super_cart_laser() {
+                app.projectiles.cast_super_cart_laser(
+                    &app.world,
+                    &mut app.npcs,
+                    p,
+                    app.local_id as u8,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
             // Which hurt lane queued the pending reactions this tick:
             // - General/immune armed during the tick (`Pre` vs the head
             //   decrement) = fall/petrify (`Player.cs:25403`/`:25533`/`:25551`),
@@ -3658,6 +3670,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 plate_last.1,
                 p.width,
                 p.height,
+                app.local_id.min(254) as u8,
             );
             // S1-E-21i — the weighted plates' clicks: `PressurePlateHelper.
             // Update` runs under its own `UpdatePressurePlates` swap

@@ -261,7 +261,7 @@ pub(crate) fn fighter_flag8(t: u16) -> bool {
 /// W4-d22 — the wide-body ahead-probe override list (`NPC.cs:59953`):
 /// these types probe `centre + (width/2 + 16) * direction` instead of the
 /// plain `centre + 15 * direction` (`:59951`).
-fn wide_probe_body(t: u16) -> bool {
+pub(crate) fn wide_probe_body(t: u16) -> bool {
     matches!(
         t,
         109 | 163 | 164 | 199 | 236 | 239 | 257 | 258 | 290 | 391 | 425 | 427 | 426 | 580 | 508

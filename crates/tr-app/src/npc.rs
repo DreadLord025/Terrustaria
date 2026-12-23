@@ -73,164 +73,6 @@ pub(crate) fn npc_master_mode(world: &World) -> bool {
     npc_difficulty(world) >= crate::npc_scaling::MASTER
 }
 
-/// `GameDifficultyData.TownNPCDamageMultiplier.Sample(Main.Difficulty)`
-/// (`GameDifficultyData.cs:73`; `NPC.GetAttackDamage_ForTownNPC`,
-/// `NPC.cs:7096-7099`): Journey 0.5→2, Classic 1→1, Expert 2→1.5,
-/// Master 3→1.75, Legendary 4→2, the For-the-Worthy +1 folded into
-/// [`npc_difficulty`].
-pub(crate) fn town_npc_damage_multiplier(world: &World) -> f32 {
-    let d = npc_difficulty(world);
-    const KEYS: [(f32, f32); 4] = [(0.5, 2.0), (1.0, 1.0), (2.0, 1.5), (4.0, 2.0)];
-    let mut key = KEYS[0];
-    let mut key2 = key;
-    for k in KEYS {
-        key2 = k;
-        if d <= key2.0 {
-            break;
-        }
-        key = key2;
-    }
-    let span = key2.0 - key.0;
-    if span == 0.0 {
-        return key.1;
-    }
-    (d - key.0) * (key2.1 - key.1) / span + key.1
-}
-
-/// The world-progression snapshot `NPC.GetDryadsBaneDamagePerSecond`
-/// (`NPC.cs:93038-93103`) reads for the live NPC buff tick: the thirteen
-/// downed-boss flags, `Main.hardMode`, `Main.infectedSeed` (the
-/// `worldIsInfected` micro-seed, `WorldGen.cs:544`) and the difficulty's
-/// `TownNPCDamageMultiplier`.
-pub(crate) fn dryad_bane_input(world: &World) -> crate::npc_buffs::DryadBaneInput {
-    crate::npc_buffs::DryadBaneInput {
-        downed_boss1: world.downed_eoc,
-        downed_boss2: world.downed_eow,
-        downed_boss3: world.downed_skeletron,
-        downed_queen_bee: world.downed_queen_bee,
-        hard_mode: world.hard_mode,
-        downed_queen_slime: world.downed_queen_slime,
-        downed_mech1: world.downed_mech_boss1,
-        downed_mech2: world.downed_mech_boss2,
-        downed_mech3: world.downed_mech_boss3,
-        downed_plant: world.downed_plant_boss,
-        downed_golem: world.downed_golem,
-        downed_cultist: world.downed_ancient_cultist,
-        downed_empress: world.downed_empress_of_light,
-        downed_fishron: world.downed_fishron,
-        infected_seed: world
-            .micro_seeds
-            .contains(tr_core::seeds::MicroSeedFlags::WORLD_IS_INFECTED),
-        town_damage_multiplier: town_npc_damage_multiplier(world),
-    }
-}
-
-impl Npc {
-    /// `NPC.realLife != -1` — the `UpdateNPC_BuffApplyDOTs` soul-drain gate
-    /// (`NPC.cs:92942`) and the `GetHurtByDebuff` target gate (`:93132-93136`).
-    /// The chain heads assign `realLife = whoAmI` when assembled
-    /// (`NPC.cs:51765-51766` for the Wyvern head, `:51914-51915` for the
-    /// style-6 worms) and every link gets the head's index (`:51790`), so the
-    /// head and each link answer true; Eater of Worlds parts are forced
-    /// `realLife = -1` (`:51736-51739`), the Wall of Flesh is not linked, and
-    /// the Wall of Flesh Eye's `realLife` is the wall (`:26235`). Distinct
-    /// from [`Npc::has_carrier`] (the `StrikeNPC` routing predicate, false for
-    /// the head).
-    pub fn has_real_life(&self) -> bool {
-        if self.kind == NpcKind::WallOfFleshEye {
-            return true;
-        }
-        self.kind.shares_carrier_life() && self.worm_id != 0
-    }
-
-    /// The [`crate::npc_buffs::NpcBuffContext`] snapshot (`NPC.cs:93273`,
-    /// `:93301`, `:92873`, `:92946-92960`, `:92942`, `:92991`,
-    /// `AddFlamable` `:108-111`) for the live buff tick.
-    pub fn buff_context(&self, world: &World) -> crate::npc_buffs::NpcBuffContext {
-        crate::npc_buffs::NpcBuffContext {
-            npc_type: self.kind.cs_id() as i32,
-            ai1: self.ai[1],
-            lava_wet: self.lava_wet,
-            has_carrier: self.has_real_life(),
-            get_good_world: world
-                .seeds
-                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
-            immortal: self.immortal,
-        }
-    }
-
-    /// `npcs[i]` plus, for a carrier-linked segment, its carrier NPC
-    /// (`NPC.realLife`, [`Npc::carrier_index`]) as a disjoint mutable borrow,
-    /// so the buff tick can drain the carrier's life pool (`NPC.cs:93132-93140`).
-    fn npc_and_carrier(npcs: &mut [Npc], i: usize) -> (&mut Npc, Option<&mut Npc>) {
-        let carrier = if npcs[i].has_carrier() {
-            Npc::carrier_index(npcs, i).filter(|&j| j != i)
-        } else {
-            None
-        };
-        match carrier {
-            Some(j) if j < i => {
-                let (left, right) = npcs.split_at_mut(i);
-                (&mut right[0], Some(&mut left[j]))
-            }
-            Some(j) if j > i => {
-                let (left, right) = npcs.split_at_mut(j);
-                (&mut left[i], Some(&mut right[0]))
-            }
-            _ => (&mut npcs[i], None),
-        }
-    }
-
-    /// Runs [`Npc::update_preamble_with_carrier`] for `npcs[i]` with the world
-    /// snapshot and the carrier's life pool (`NPC.realLife`) when linked.
-    pub fn update_preamble_in_pool(npcs: &mut [Npc], i: usize, dt: f32, world: &World) {
-        let (n, head) = Npc::npc_and_carrier(npcs, i);
-        let carrier = match head {
-            Some(h) => {
-                let immortal = h.immortal;
-                Some(crate::npc_buffs::NpcDotLife {
-                    hp: &mut h.hp,
-                    immortal,
-                })
-            }
-            None => None,
-        };
-        n.update_preamble_with_carrier(dt, world, carrier);
-    }
-
-    /// [`Npc::update_rng_dust_gore`] for `npcs[i]` with the carrier's life pool
-    /// threaded into the preamble (`NPC.realLife`, `NPC.cs:93132-93140`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_rng_dust_gore_in_pool(
-        npcs: &mut [Npc],
-        i: usize,
-        world: &World,
-        player: &mut Player,
-        dt: f32,
-        rng: &mut UnifiedRandom,
-        dust: &mut tr_core::particles::DustPool,
-        dust_ctx: &tr_core::particles::SpawnCtx,
-        gore: &mut tr_core::gore::GorePool,
-        ticker: u64,
-        audio: Option<&mut crate::audio::Audio>,
-    ) {
-        let (n, head) = Npc::npc_and_carrier(npcs, i);
-        let carrier = match head {
-            Some(h) => {
-                let immortal = h.immortal;
-                Some(crate::npc_buffs::NpcDotLife {
-                    hp: &mut h.hp,
-                    immortal,
-                })
-            }
-            None => None,
-        };
-        n.update_rng_dust_gore_with_carrier(
-            world, player, dt, rng, dust, dust_ctx, gore, ticker, audio, carrier,
-        );
-    }
-}
-
 /// The aiStyle-7 critters the focused `npc_ai_town_critter` machine claims
 /// (the axis guard's set, `NPC.AI()` `:20882-20886`). Every OTHER
 /// aiStyle-7 kind — including the other `NPCID.Sets.TownCritter` kinds
@@ -8762,29 +8604,7 @@ impl Npc {
         // (`world_sim/npcs.rs`) desynced the stream and hit the retired
         // `update_kind_ai` markers. ONE dispatch survives below
         // ([`Npc::update_style_axis`]); both entries are thin seams over it.
-        self.update_rng_dust_gore_with_carrier(world, player, dt, rng, dust, dust_ctx, gore, ticker, audio, None);
-    }
-
-    /// [`Npc::update_rng_dust_gore`] with the `NPC.realLife` carrier life pool
-    /// (`NPC.cs:93132-93149`) for a linked segment (`world_sim/npcs.rs`'s
-    /// [`Npc::update_rng_dust_gore_in_pool`]).
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_rng_dust_gore_with_carrier(
-        &mut self,
-        world: &World,
-        player: &mut Player,
-        dt: f32,
-        rng: &mut UnifiedRandom,
-        dust: &mut tr_core::particles::DustPool,
-        dust_ctx: &tr_core::particles::SpawnCtx,
-        gore: &mut tr_core::gore::GorePool,
-        ticker: u64,
-        audio: Option<&mut crate::audio::Audio>,
-        carrier: Option<crate::npc_buffs::NpcDotLife<'_>>,
-    ) {
-        self.update_style_axis(
-            world, player, dt, rng, dust, dust_ctx, Some(gore), ticker, audio, carrier,
-        );
+        self.update_style_axis(world, player, dt, rng, dust, dust_ctx, Some(gore), ticker, audio);
     }
 
     /// `NPC.UpdateNPC_CastLights` (`NPC.cs:93610`): the RNG-bearing flicker
@@ -9374,7 +9194,7 @@ impl Npc {
             // the ONE `Next(width-20)` draw per 9th qualifying tick rides
             // the caller's stream (`Main.rand`, `NPC.cs:31646`).
             49 => crate::npc_ai_style49::nimbus_step(self, world, player, rng),
-            // `else if (this.aiStyle == 56)` (`NPC.cs:32742-32760`) — the
+            // `else if (this.aiStyle == 56)` (`NPC.cs:33031-33052`) — the
             // DungeonSpirit (288). The arm itself (TargetClosest + the
             // 100:1 blend + the type-180 NewDust) runs in the world-sim
             // dust pre-pass (`world_sim/npcs.rs`, the shared `DustPool`
@@ -9387,7 +9207,7 @@ impl Npc {
                 // integration, `:90499-90502` the wet buff strip.
                 self.integrate_no_tile_collide(world);
             }
-            // `else if (this.aiStyle == 72)` (`NPC.cs:35080-35101`) — the
+            // `else if (this.aiStyle == 72)` (`NPC.cs:35443-35464`) — the
             // ForceBubble (384). The rider arm (the officer snap / the
             // pop) runs in the world-sim host pre-pass
             // (`world_sim/npcs.rs` — it reads the sibling NPC slots);
@@ -9457,19 +9277,19 @@ impl Npc {
             // head arm the kind match called claims the axis (the
             // R22/R23 audit machine); UNCHANGED verify-only.
             48 => self.update_golem_rng(world, player, rng, dust, dust_ctx),
-            // `else if (this.aiStyle == 95)` (`NPC.cs:39384-39429`) —
+            // `else if (this.aiStyle == 95)` (`NPC.cs:39809-39856`) —
             // the small Star Cell (406, `SetDefaults` `:15036-15048`),
             // the style's only user. The LIVE-INLINE damping/scale/
             // Transform(405) machine moves to the axis UNCHANGED (the
             // W4-d33 census's PORTED row; the 405 big cell rides the
             // W4-d32 lane's style-85 claim, not this one).
             95 => self.update_stardust_cell(world, player, rng, dust, dust_ctx),
-            // `else if (this.aiStyle == 96)` (`NPC.cs:39430-39472`) —
+            // `else if (this.aiStyle == 96)` (`NPC.cs:39857-39899`) —
             // the Star Jellyfish (407, `SetDefaults` `:15087-15100`),
             // the style's only user. The LIVE-INLINE band-steer + the
             // 70-tick 539 ring machine moves UNCHANGED.
             96 => self.update_stardust_jellyfish(world, player, rng),
-            // `else if (this.aiStyle == 97)` (`NPC.cs:39473-39619`) —
+            // `else if (this.aiStyle == 97)` (`NPC.cs:39900-40049`) —
             // the Nebula Floater (420, `SetDefaults` `:15157-15171`),
             // the style's only user. The LIVE-INLINE emission window +
             // teleport-cycle machine moves UNCHANGED.
@@ -9995,7 +9815,17 @@ impl Npc {
             // it over the whole `App::npcs` so the ritual slot links
             // resolve. RESTORED from `1f0bd6385` — the `dd56e879f` merge
             // dropped this arm with its `update_rng_style83_solo` wrapper.
-            83 => self.update_rng_style83_solo(world, player, rng),
+            83 => {
+                let mut scratch_gore;
+                let gore_ref: &mut tr_core::gore::GorePool = match gore {
+                    Some(g) => g,
+                    None => {
+                        scratch_gore = tr_core::gore::GorePool::new();
+                        &mut scratch_gore
+                    }
+                };
+                self.update_rng_style83_solo(world, player, rng, dust, dust_ctx, gore_ref)
+            }
             // ---- W3 arch-wiring: the 23 zero-reference aiStyle modules
             // (`main.rs`'s `npc_ai_style86..127` band) join the axis. Their
             // kinds are in the roster and `ai_style()` maps them here, but
@@ -10023,7 +9853,7 @@ impl Npc {
             119 => self.axis_style119(world, player, rng, dust, dust_ctx, gore),
             121 => self.axis_style121(world, player, rng, dust, dust_ctx, gore),
             122 => self.axis_style122(world, player, rng, dust, dust_ctx, gore),
-            // `else if (this.aiStyle == 123)` (`NPC.cs:44017-44407`) — the
+            // `else if (this.aiStyle == 123)` (`NPC.cs:41577-41580`) — the
             // Deerclops. F3: the machine was on the kind axis and lacked
             // the home/retreat/state-6..8 movement; it claims the style now
             // (the kind arm stays for the direct-call tests).
@@ -10430,6 +10260,9 @@ impl Npc {
         world: &World,
         player: &Player,
         rng: &mut UnifiedRandom,
+        dust: &mut tr_core::particles::DustPool,
+        dust_ctx: &tr_core::particles::SpawnCtx,
+        gore: &mut tr_core::gore::GorePool,
     ) {
         let cand = crate::npc_target::session_candidate(player);
         let npc_type = self.kind.cs_id() as i32;
@@ -10444,7 +10277,11 @@ impl Npc {
             &|n: &Npc| n.kind.cs_id() as i32,
             just_hit,
             0,
+            0,
             rng,
+            dust,
+            dust_ctx,
+            gore,
         );
         *self = pool[0].clone();
         self.drain_style83_out(out);
@@ -13813,12 +13650,18 @@ impl Npc {
                 self.last_interaction = owner as i32;
             }
         }
-        // A05/s005-11 — `NPC.strike`'s `takenDamageMultiplier` clamp
-        // (`NPC.cs:82227-82229`, `if (takenDamageMultiplier > 1f) num *= ...`)
-        // — the [`Self::strike_pooled`] twin already applies it; without it
-        // this path under-damages the crawltipede's 10x tail (414,
-        // `NPC.cs:15356`).
-        let amount = (amount as f32 * self.taken_damage_multiplier) as i32;
+        // `NPC.StrikeNPC_Inner` (`NPC.cs:82223-82232`): the Red Hat
+        // Skeletron 0.7x adjustment runs BEFORE the `takenDamageMultiplier > 1`
+        // fold, both floored at 1; the crawltipede's 10x tail (414) keeps its
+        // multiplier (`NPC.cs:15356`).
+        let mut amount = amount;
+        if self.red_hat_skeletron_adjustments_enabled() {
+            amount = ((amount as f32 * 0.7f32) as i32).max(1);
+        }
+        if self.taken_damage_multiplier > 1.0 {
+            amount = (amount as f32 * self.taken_damage_multiplier) as i32;
+        }
+        let amount = amount.max(1);
         // The `realLife` arm (`NPC.cs:81374-81378`): a linked segment owns
         // no life of its own — the strike belongs to the carrier's pool.
         // This path runs without the NPC list (the EoC shield-dash and the
@@ -13835,6 +13678,9 @@ impl Npc {
         // `StrikeNPC_Inner`'s one-tick flag (`NPC.cs:81274`) — the strike
         // tick the Hungry's recoil arm reads (S1-D-3 W-1/W-2).
         self.just_hit = true;
+        // `NPC.cs:82331-82351` — the aiStyle-97 teleport wake and the
+        // 184/535/185 `localAI[0]` hit latches.
+        self.strike_type_latches();
         let (w, _) = self.size();
         // `:81235`'s `hitDirection`: the caller's when it carries one, else
         // the hit source's side of the struck centre (`:81473`).
@@ -13908,9 +13754,17 @@ impl Npc {
         if npcs[idx].hp <= 0 {
             return false;
         }
-        // A05/s005-11 — the `takenDamageMultiplier` clamp (`NPC.cs:82227-82229`),
-        // the [`Self::strike_pooled`] twin's arm (the crawltipede's 10x).
-        let amount = (amount as f32 * npcs[idx].taken_damage_multiplier) as i32;
+        // `NPC.StrikeNPC_Inner` (`NPC.cs:82222-82232`): the Red Hat
+        // Skeletron 0.7x adjustment (`RedHatSkeletronAdjustmentsEnabled`)
+        // runs BEFORE the `takenDamageMultiplier > 1` fold, both floored at 1.
+        let mut amount = amount;
+        if npcs[idx].red_hat_skeletron_adjustments_enabled() {
+            amount = ((amount as f32 * 0.7f32) as i32).max(1);
+        }
+        if npcs[idx].taken_damage_multiplier > 1.0 {
+            amount = (amount as f32 * npcs[idx].taken_damage_multiplier) as i32;
+        }
+        let amount = amount.max(1);
         if !npcs[idx].immortal {
             if npcs[idx].has_carrier() {
                 npcs[idx].pending_pool_damage += amount;
@@ -13927,6 +13781,9 @@ impl Npc {
         // `NPC.cs:82267-82288` — the townNPC hit reaction (the `strike_pooled`
         // twin's block), after `justHit` like the C#.
         Self::town_npc_strike_reaction(npcs, idx, dir, rng);
+        // `NPC.cs:82259-82266` + `:82331-82351` — the 438/379 sibling
+        // `localAI[0]` latch and the per-type hit latches.
+        Self::strike_hit_latches(npcs, idx);
         let n = &mut npcs[idx];
         // W4-c12: the strike side for the death feed's HitEffect draws.
         n.last_hit_dir = dir;
@@ -13970,16 +13827,11 @@ impl Npc {
         expert: bool,
         rng: &mut UnifiedRandom,
     ) -> bool {
-        // A14/g03-7 - `MessageBuffer.cs:1864`: the server's case-28 arm
-        // calls `PlayerInteraction(whoAmI)` BEFORE `StrikeNPC`
-        // (`:1872`), so a refused strike still records the interaction.
-        if let Some(owner) = owner {
-            let target = Npc::carrier_index(npcs, idx).unwrap_or(idx);
-            npcs[target].player_interaction[owner as usize] = true;
-            if (owner as usize) < 255 {
-                npcs[target].last_interaction = owner as i32;
-            }
-        }
+        // The interaction is recorded inside `strike_pooled` AFTER the
+        // refusal gate (`NPC.cs:82250-82257`), matching `StrikeNPC_Inner`:
+        // a refused local hit records nothing. The server's case-28 path
+        // keeps its own pre-strike `PlayerInteraction`
+        // (`MessageBuffer.cs:1864`, `app/netglue.rs`).
         {
             let n = &npcs[idx];
             if n.hurt_cd > 0.0 || n.hp <= 0 || n.dont_take_damage {
@@ -14066,10 +13918,17 @@ impl Npc {
         dir_override: Option<i32>,
         rng: &mut UnifiedRandom,
     ) -> bool {
-        // `NPC.takenDamageMultiplier` (`NPC.cs:81244-81246`): the solar
-        // crawltipede's tail (414) takes ten times the damage
-        // (`NPC.cs:15316`); the live field carries the Selenian's 3x stances.
-        let amount = (amount as f32 * npcs[idx].taken_damage_multiplier) as i32;
+        // `NPC.StrikeNPC_Inner` (`NPC.cs:82222-82232`): the Red Hat
+        // Skeletron 0.7x adjustment (`RedHatSkeletronAdjustmentsEnabled`)
+        // runs BEFORE the `takenDamageMultiplier > 1` fold, both floored at 1.
+        let mut amount = amount;
+        if npcs[idx].red_hat_skeletron_adjustments_enabled() {
+            amount = ((amount as f32 * 0.7f32) as i32).max(1);
+        }
+        if npcs[idx].taken_damage_multiplier > 1.0 {
+            amount = (amount as f32 * npcs[idx].taken_damage_multiplier) as i32;
+        }
+        let amount = amount.max(1);
         // `NPC.cs:81368-81386` — the immortal gate (`StrikeNPC_Inner`):
         // an immortal target (the TargetDummy, `:14602`) never loses life,
         // and the `realLife` mirror is part of the same skipped block. The
@@ -14085,21 +13944,13 @@ impl Npc {
                 None => npcs[idx].hp -= amount,
             }
         }
-        // `NPC.StrikeNPC_Inner`'s interaction block (`NPC.cs:81266-81273`),
-        // ahead of the knockback like the C#: `owner == Main.myPlayer` sets
-        // the local flag; single-player applies the full interaction too
-        // (`Main.netMode == 0`). In multiplayer the host's full interaction
-        // arrives through `PlayerInteraction` (`MessageBuffer.cs:1789`), which
-        // the caller passes as `owner`.
+        // `NPC.StrikeNPC_Inner` (`NPC.cs:82250-82257`) -> `LocalPlayerInteraction`
+        // / `PlayerInteraction` -> `ApplyInteraction` (`NPC.cs:80920-81005`):
+        // `owner == 255` is `StrikeNPCNoInteraction` (no latch at all); any
+        // other owner fans the interaction out to the boss-family siblings
+        // and the linked part, then applies it to the struck NPC/carrier.
         if let Some(owner) = owner {
-            let target = Npc::carrier_index(npcs, idx).unwrap_or(idx);
-            // `ApplyInteraction_Inner` (`NPC.cs:80035-80068`).
-            npcs[target].player_interaction[owner as usize] = true;
-            // `:80057-80067` — the lastInteraction latch (only when
-            // `player < 255`; the sender slot indexes 0..254).
-            if (owner as usize) < 255 {
-                npcs[target].last_interaction = owner as i32;
-            }
+            Self::apply_interaction(npcs, idx, owner);
         }
         // The knockback half (`NPC.cs:81389-81458`).
         let (w, _) = npcs[idx].size();
@@ -14117,6 +13968,9 @@ impl Npc {
         // `NPC.cs:82267-82288` — the townNPC hit reaction, between
         // `justHit` (`:82258`) and the knockback half.
         Self::town_npc_strike_reaction(npcs, idx, dir, rng);
+        // `NPC.cs:82259-82266` + `:82331-82351` — the 438/379 sibling
+        // `localAI[0]` latch and the per-type hit latches.
+        Self::strike_hit_latches(npcs, idx);
         let n = &mut npcs[idx];
         n.hurt_cd = 0.18;
         // `StrikeNPC_Inner`'s one-tick flag (`NPC.cs:81274`).
@@ -14152,6 +14006,127 @@ impl Npc {
             crate::npc_ai_style70::bubble_check_dead(n);
         }
         true
+    }
+
+    /// `NPC.ApplyInteraction` (`NPC.cs:80920-81005`) + `ApplyInteraction_Inner`
+    /// (`NPC.cs:81007-81040`; the local-only `interactedWithPlayerLocally`
+    /// flag has no port field, `player.rs` deferral): the interaction fans
+    /// out to every active sibling of the struck type's boss family, the
+    /// `ai`-linked part (Moon Lord `ai[3]` -> core 398, saucer `ai[0]` -> 395,
+    /// Dutchman `ai[0]` -> 491), then to the struck NPC/carrier itself.
+    /// `owner == 255` is `StrikeNPCNoInteraction` (`NPC.cs:82167-82170`):
+    /// C# never runs either interaction method for it.
+    pub fn apply_interaction(npcs: &mut [Npc], idx: usize, owner: u8) {
+        if owner == 255 {
+            return;
+        }
+        let carrier = Npc::carrier_index(npcs, idx).unwrap_or(idx);
+        // `PlayerInteraction` (`NPC.cs:80911-80918`): skip when the carrier
+        // already recorded this player (`lastInteraction == player`).
+        if npcs[carrier].last_interaction == owner as i32 {
+            return;
+        }
+        let cs = npcs[idx].kind.cs_id();
+        let group = Self::interaction_group(cs);
+        let mut targets: Vec<usize> = Vec::new();
+        if group != 0 {
+            for (i, n) in npcs.iter().enumerate() {
+                if i != idx && n.hp > 0 && Self::interaction_group(n.kind.cs_id()) == group {
+                    targets.push(i);
+                }
+            }
+        }
+        let link = match cs {
+            396 | 397 => {
+                // `NPC.cs:80982-80984` — `ai[3]` is the core's uid in the port
+                // (`carrier_uid`, the list compacts).
+                let core_uid = npcs[idx].carrier_uid;
+                if core_uid == 0 {
+                    None
+                } else {
+                    npcs.iter()
+                        .position(|n| n.uid == core_uid && n.hp > 0 && n.kind.cs_id() == 398)
+                }
+            }
+            393 | 394 => {
+                // `NPC.cs:80986-80988` — `ai[0]` is the core slot (pre-pass).
+                let i = npcs[idx].ai[0] as i32;
+                (i >= 0
+                    && npcs
+                        .get(i as usize)
+                        .is_some_and(|n| n.hp > 0 && n.kind.cs_id() == 395))
+                .then_some(i as usize)
+            }
+            492 => {
+                // `NPC.cs:80990-80992` — `ai[0]` is the Dutchman slot.
+                let i = npcs[idx].ai[0] as i32;
+                (i >= 0
+                    && npcs
+                        .get(i as usize)
+                        .is_some_and(|n| n.hp > 0 && n.kind.cs_id() == 491))
+                .then_some(i as usize)
+            }
+            _ => None,
+        };
+        if let Some(l) = link {
+            targets.push(l);
+        }
+        targets.push(idx);
+        for target in targets {
+            let target = Npc::carrier_index(npcs, target).unwrap_or(target);
+            npcs[target].player_interaction[owner as usize] = true;
+            if (owner as usize) < 255 {
+                npcs[target].last_interaction = owner as i32;
+            }
+        }
+    }
+
+    /// The `ApplyInteraction` sibling-group ids (`NPC.cs:80922-81003`):
+    /// 13/14/15, 134/135/136, 35/36, 113/114, 127..131, 245..249, 125/126.
+    fn interaction_group(cs: u16) -> u8 {
+        match cs {
+            13..=15 => 1,
+            134..=136 => 2,
+            35..=36 => 3,
+            113..=114 => 4,
+            127..=131 => 5,
+            245..=249 => 6,
+            125..=126 => 7,
+            _ => 0,
+        }
+    }
+
+    /// The RNG-free `StrikeNPC_Inner` latches (`NPC.cs:82259-82351`): the
+    /// 438/379 sibling `localAI[0] = 1` latch (`ai[3]` slot link) and the
+    /// per-type latches below. The aiStyle-8/87 blocks ride their AI heads
+    /// (`caster_hit_rearm`, `npc_ai_style87`) and are not duplicated here.
+    fn strike_hit_latches(npcs: &mut [Npc], idx: usize) {
+        if matches!(npcs[idx].kind.cs_id(), 438 | 379) {
+            // `:82261` — `num2 = (int)(0f - ai[3] - 1f)` (truncation).
+            let num2 = (0.0f32 - npcs[idx].ai[3] - 1.0f32) as i32;
+            if num2 > -1 {
+                if let Some(target) = npcs.get_mut(num2 as usize) {
+                    if target.local_ai[0] == 0.0 {
+                        target.local_ai[0] = 1.0;
+                    }
+                }
+            }
+        }
+        npcs[idx].strike_type_latches();
+    }
+
+    /// The single-NPC tail of the `StrikeNPC_Inner` hit latches:
+    /// aiStyle 97 `localAI[1] = 1` (`:82331-82335`), 184/535 `localAI[0] = 60`
+    /// (`:82340-82347`) and 185 `localAI[0] = 1` (`:82348-82351`).
+    fn strike_type_latches(&mut self) {
+        if self.kind.ai_style() == 97 {
+            self.local_ai[1] = 1.0;
+        }
+        match self.kind.cs_id() {
+            184 | 535 => self.local_ai[0] = 60.0,
+            185 => self.local_ai[0] = 1.0,
+            _ => {}
+        }
     }
 
     /// `NPC.StrikeNPC_Inner`'s `townNPC` hit reaction (`NPC.cs:82267-82288`):
@@ -36926,7 +36901,11 @@ impl Npc {
                 (f32::NAN, f32::NAN)
             }
         });
-        crate::npc_ai_plantera::step(self, world, player, rng, anchor, gore);
+        // F6/B6 — `Main.netMode` mirror (`NpcBuffs::net_mode`, stamped by
+        // `world_sim::npcs::update_npcs`): the aiStyle-51 client gates
+        // (`NPC.cs:32008`/`:32152`/`:32258`/`:32310`) read it.
+        let net_mode = self.buffs.net_mode;
+        crate::npc_ai_plantera::step(self, world, player, rng, anchor, gore, net_mode);
     }
 
     // S1-D-3 W-1: `update_wof_eye` (the W48 f32-band approximation) is
@@ -39248,7 +39227,14 @@ impl Npc {
                 } else {
                     player.facing
                 };
-                self.hurt_with_hit_direction(dmg, kb, crit, player.buffs.expert_mode, dir);
+                // `hurt_cd` is the port's melee stand-in, not a C# gate on
+                // `ApplyDamageToNPC`/`StrikeNPC` (`Player.cs:21253` ->
+                // `:20592` -> `NPC.cs:82218-82370` has no NPC immunity
+                // gate): never let a previous hit swallow the dash strike.
+                self.hurt_cd = 0.0;
+                // `whoAmI == Main.myPlayer` (`Player.cs:21251`) — the
+                // single session player slot 0.
+                self.hurt_with_hit_direction(dmg, kb, crit, player.buffs.expert_mode, dir, Some(0));
                 player.eoc_dash = 10;
                 player.dash_delay = 30;
                 player.vx = -(dir as f32) * 9.0;
@@ -39397,6 +39383,7 @@ impl Npc {
                             false,
                             self.difficulty >= 2.0,
                             -num2,
+                            Some(0),
                         );
                     }
                     if player.cactus_thorns {
@@ -39423,6 +39410,7 @@ impl Npc {
                             false,
                             self.difficulty >= 2.0,
                             -num2,
+                            Some(0),
                         );
                     }
                 }
@@ -40436,21 +40424,17 @@ impl Npc {
             player_cy: pcy,
             player_vx: player.vx,
             player_vy: player.vy,
-            // The boss's `ai[2]` 490 key is never written back (a04-s011-9:
-            // the sim's job), so `TryGetActive(490)` has no key to resolve —
-            // the marker itself is spawned (`CULTIST_RITUAL`), the orientation
-            // read stays None until the key write-back lands.
-            ritual_center: None,
+            // Audit-4 c9847 — the live 490 marker's centre resolved by the
+            // sim pre-pass (`NPC.cs:65357-65361`/`:65958-65984`).
+            ritual_center: self.cultist_ritual_center,
             // The boss-only solo path: the clone-mirror env is ignored
             // (`flag2 = type == 439` is true).
             boss_present: false,
             boss_ai0: 0.0,
             boss_ai1: 0.0,
-            // `NPC.CountNPCS(523)` — the 523 has a port kind, but the count
-            // lives on the pool the adapter cannot see. F082 c0994 (BLOCKED,
-            // cross-file): no `world_sim/npcs.rs` pre-pass stamps it yet, so
-            // the `:65571` cap still reads 0 until that stamp lands.
-            ancient_doom_count: 0,
+            // Audit-4 c9853-55 — the sim pre-pass stamps the live
+            // `NPC.CountNPCS(523)` (`:65571`'s `< 10` cap).
+            ancient_doom_count: self.cultist_ancient_doom_count,
         };
         let mut s = CultistState {
             // `this.type` (`NPC.cs:65274` `flag2 = type == 439`) — the 84
@@ -40484,14 +40468,35 @@ impl Npc {
         let mut fx = CultistEffects::default();
         // The SOLO step: no live 440 clones (the module's empty-view
         // witnesses). The world-backed tile probe opens the state-8 523 scan;
-        // `sound_plays` stays the fold-open default (the case-29 pitch gate
-        // needs the audio reachability the adapter cannot see — a04-s013-2).
+        // the case-29 pitch gate reads the sim pre-pass's prologue
+        // reachability + busy-slot mask (Audit-4 c9844/c9851/c9852).
         let probe = CultistWorldProbe(world);
         let extra = CultistExtra {
-            sound_plays: true,
+            sound_plays: self.cultist_moan_prologue,
+            zombie_busy: self.cultist_moan_busy,
             tile_probe: Some(&probe),
         };
         let out = cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, rng, extra);
+        // Audit-4 c9844/c9851/c9852 — the reachable case-29 moans: the AI step
+        // already gated and drew their `Next(-10, 11)` pitch inline at the C#
+        // `PlaySound` sites (`NPC.cs:65228`/`:65399`/`:65428`); queue the
+        // emission with the drawn pitch (the slot-tail `wants_sound` drain).
+        for m in fx.moans.drain(..) {
+            self.wants_sound.push(NpcSoundRequest {
+                cue: NpcSoundCue::CultistMoan {
+                    style: m.style,
+                    pitch: m.pitch,
+                },
+                x: m.x,
+                y: m.y,
+            });
+        }
+        // Audit-4 c9847 — `proj.ai[1] = -1; proj.netUpdate = true` on the live
+        // 490 (`NPC.cs:65357-65361`): park the pending cancel for the sim's
+        // pass-tail drain (it owns the projectile pool).
+        if fx.ritual_cancel {
+            self.cultist_ritual_cancel = true;
+        }
         // The counted `TargetClosest(faceTarget: false)` calls
         // (`:64558` then `:64642`), replayed in C# order.
         for _ in 0..out.target_closest_calls {
@@ -40522,6 +40527,10 @@ impl Npc {
         if out.despawn {
             self.despawn_timer = 0;
             self.damage_override = Some(0);
+            // Audit-4 c9846 — the C# calls HitEffect() before `active = false`
+            // (`NPC.cs:65342`/`:65375`/`:65387`): park it for the sim's
+            // pass-tail drain (the 439/440 death dust + bone/gore draws).
+            self.cultist_pending_hit_effect = true;
         }
         self.hp = s.life;
         // The half-hp defense fold rides the override seam (the
@@ -40592,7 +40601,8 @@ impl Npc {
         }
         // `fx.clone_spawns` / `fx.killed_clones` / `fx.boss_interrupt`
         // are empty on the solo path (the 440 clone branch is unwired).
-        // `fx.ritual_cancel`: no live 490 handle to cancel yet.
+        // `fx.ritual_cancel` was parked on `self.cultist_ritual_cancel` above
+        // (Audit-4 c9847: the sim's pass-tail drain clears the live 490).
         // A04/s012-4 — `out.deferred_state`: `None` on every landed state
         // now that the world probe opens the state-8 523 scan; the latch
         // stays wired for the probe-less entry (`Some(8.0)`).
@@ -64240,10 +64250,17 @@ mod w4_d35_f_tests {
         assert_eq!(e.credit_id, "Slimer", "Slimer credit");
         assert_eq!(e.name, "Slimer", "Slimer name");
         assert_eq!(NpcKind::Slimer.cs_id(), 121, "Slimer cs_id");
-        // VileSpit is Hide=true: folds onto Corruptor (no own entry/cs_id hand row).
+        // VileSpit is Hide=true: entry_for_npc folds its UI row onto Corruptor
+        // (no own entry/cs_id hand row), but the death-credit resolver returns
+        // None (`ContentSamples.ModifyNPCIds` has no [112] remap, so the credit
+        // stays the inert "VileSpit"); `net_id()` falls back to its own 112.
         let e = crate::bestiary::entry_for_npc(NpcKind::VileSpit, SlimeVariant::Blue);
-        assert_eq!(e.kind, NpcKind::Corruptor, "VileSpit folds to Corruptor");
-        assert_eq!(NpcKind::VileSpit.net_id(), e.net_id, "VileSpit net reads the fold");
+        assert_eq!(e.kind, NpcKind::Corruptor, "VileSpit entry folds to Corruptor");
+        assert!(
+            crate::bestiary::try_entry_for_npc(NpcKind::VileSpit, SlimeVariant::Blue).is_none(),
+            "VileSpit has no kill-credit entry (inert own-name credit)"
+        );
+        assert_eq!(NpcKind::VileSpit.net_id(), 112, "VileSpit net id stays its own 112");
         assert_eq!(crate::render::entities::texture_net_id(NpcKind::VileSpit), 112, "VileSpit draw sheet stays own");
     }
 }

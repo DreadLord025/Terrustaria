@@ -6227,8 +6227,8 @@ impl Lookups {
 
     /// W4-g82 — UV of a whole coil-chain sheet plus its pixel size (the
     /// `DrawProjDirect` chain links draw the FULL sheet,
-    /// `Main.cs:28546`'s `Rectangle(0, 0, W, H)` — the `glow_frame_uv`
-    /// shape over [`Self::coil_chains`]).
+    /// `Main.cs:29271`/`:29326`/`:29330`/`:29391`'s `Rectangle(0, 0, W, H)` —
+    /// the `glow_frame_uv` shape over [`Self::coil_chains`]).
     pub fn coil_chain_uv(&self, name: &str) -> Option<([f32; 4], f32, f32)> {
         let rect = self.coil_chains.get(name)?;
         Some((

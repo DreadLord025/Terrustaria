@@ -1,34 +1,33 @@
 //! W4-g78 DOC-SWEEP lane 4 — `Terraria.GameContent.SpelunkerProjectileHelper`
 //! (`SpelunkerProjectileHelper.cs:6-67`), the Spelunker Glowstick (473) /
 //! Spelunker Flare family's ore-spot dust helper. The 473 aiStyle-14 head
-//! (`Projectile.cs:24836-24847`) keeps its 10-tick `localAI[0]` counter in
+//! (`Projectile.cs:25069-25081`) keeps its 10-tick `localAI[0]` counter in
 //! `projectile_ai_light_items.rs::glowstick_head` but documents the
 //! `AddSpotToCheck` call as a skip ("no ore-highlight layer"); this module
 //! ports the helper itself so the wiring lane has the real seam.
 //!
-//! **PORTED, ATTACH-CONTRACT PUBLISHED (code-only, W4-g78 wiring phase).**
-//! The live dispatch seams (`projectile.rs`'s aiStyle-14/33 arms, the
-//! `ProjectilePool` struct, `world_sim/projectiles.rs`'s pass head/tail) are
-//! contested by the d9/d13/d16/g4/f5/g11/g16/g63/g64/g65 lanes — the exact
-//! attach hunks (C# positions + the DropRng-stream verdict) are published in
-//! **research/77 §1** for the c42d/95-union merge. Intended call sites:
-//! * `Main.PreUpdateAllProjectiles` (`Main.cs:17535-17539`, called from
-//!   `UpdateWorld_Projectiles` `:18001` BEFORE the 1000-slot walk) →
+//! **WIRED (W4-g78):** the pool owns one shared helper
+//! (`ProjectilePool::spelunker`, ≈ `Main.instance.SpelunkerProjectileHelper`
+//! `Main.cs:2415`); `update_dust` calls `on_pre_update_all_projectiles` once
+//! per pass, passes `Some(SpelunkerSpot)` to the aiStyle-14/33 arms and
+//! drains the dust requests inline; `world_sim/player.rs` calls
+//! `held_spelunker_tick` from the ItemCheck port (the `UpdatePlayers`
+//! stream). Call sites:
+//! * `Main.PreUpdateAllProjectiles` (`Main.cs:17815-17819`, called from
+//!   `UpdateWorld_Projectiles` `:18281` BEFORE the 1000-slot walk) →
 //!   [`SpelunkerProjectileHelper::on_pre_update_all_projectiles`] once per
 //!   projectile-update pass (the 10-tick dedupe-clear cadence);
-//! * the 473 head's counter wrap (`Projectile.cs:24841-24845`) AND the 1008
-//!   Spelunker Flare's STUCK arm (`:27124-27127` — every stuck tick, NO
+//! * the 473 head's counter wrap (`Projectile.cs:25069-25081`) AND the 1008
+//!   Spelunker Flare's STUCK arm (`:27442-27449` — every stuck tick, NO
 //!   counter) → [`SpelunkerProjectileHelper::add_spot_to_check`] with
 //!   `base.Center`, gated on [`SpelunkerProjectileHelper::spot_in_range`] —
 //!   the distance gate stays with the caller (the C# keeps it outside the
 //!   helper);
-//! * the HELD Spelunker Glowstick 3002 (`Player.cs:50094-50099`, the
+//! * the HELD Spelunker Glowstick 3002 (`Player.cs:50748-50771`, the
 //!   `spelunkerTimer` 10-tick counter inside `ItemCheck_EmitHeldItemLight`,
 //!   NO distance gate, `!pulley`-gated) — the THIRD C# caller research/76
 //!   missed; the counter+scan half is [`SpelunkerProjectileHelper::held_3002_tick`]
-//!   (ATTACH-READY, this module — uncontested); the caller-side field +
-//!   dust-drain seam is contested, contract in research/77 §1.3 +
-//!   research/375 §3.
+//!   (called from `world_sim/player.rs`'s ItemCheck block).
 //! The helper's `Main.rand` is the caller's stage stream (the `DropRng`
 //! seam, the d60 particles convention): `UpdateProjectiles` for the two
 //! projectile callers, `UpdatePlayers` for the held 3002. The dust spawns
@@ -68,26 +67,38 @@ use tr_core::World;
 /// table and `tr_render::animated_tiles`'s copy) live outside this file.
 pub use crate::projectile_ai_style90::{is_tile_spelunkable, TILE_SPELUNKER};
 
-/// One `Dust.NewDustDirect` request the spot check emits
+/// One `Dust.NewDustDirect` spawn the spot check emits
 /// (`SpelunkerProjectileHelper.cs:58-61`): type 204, 16x16 at the tile's
 /// top-left, alpha 150, scale 0.3, then `fadeIn = 0.75f`,
 /// `velocity *= 0.1f`, `noLight = true`. `NewDustDirect` wraps `NewDust`
-/// (`Dust.cs:65-73`) — the SAME spawn rolls; the NaN-velocity zeroing is
-/// dust-layer business the caller owns.
+/// (`Dust.cs:65-73`) — the SAME spawn rolls; because the C# runs it INSIDE
+/// the tile loop, right after each successful `Next(4)`, its default-block
+/// draws are already consumed at `check_spot` time and the rolled result is
+/// carried here (drain with [`spawn_spelunker_dust`], no further RNG).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SpelunkerDust {
-    /// The tile's top-left in world pixels (`i * 16, j * 16`).
+    /// The dust's final world position: `i * 16 + Next(12) + 4` and
+    /// `j * 16 + Next(12) + 4` (`Dust.cs:160-169`, `:177-178`: a 16-size box
+    /// clamps to 5+ and rolls `Next(16 - 4)`).
     pub x: f32,
     pub y: f32,
     /// `Dust.NewDust` type — always 204 here.
     pub dust_type: i32,
     /// `Alpha` — 150.
     pub alpha: i32,
-    /// `Scale` — 0.3f.
+    /// `Scale` — `(1 + Next(-20, 21) * 0.01) * 0.3` (`Dust.cs:197-198`).
     pub scale: f32,
+    /// `velocity.X` from `NewDust`: `Next(-20, 21) * 0.1` (`Dust.cs:179`).
+    pub velocity_x: f32,
+    /// `velocity.Y` from `NewDust`: `Next(-20, 21) * 0.1` (`Dust.cs:180`).
+    pub velocity_y: f32,
+    /// `frame.X` — `10 * 204 - 2 * 1000 = 40` (`Dust.cs:181-193`).
+    pub frame_x: i32,
+    /// `frame.Y` — `10 * Next(3) + 2 * 30` (`Dust.cs:182-193`).
+    pub frame_y: i32,
     /// `fadeIn = 0.75f` (NOT the vision-floor arms' 1f).
     pub fade_in: f32,
-    /// `velocity *= 0.1f`.
+    /// `velocity *= 0.1f` (applied by [`spawn_spelunker_dust`]).
     pub velocity_scale: f32,
     /// `noLight = true`.
     pub no_light: bool,
@@ -98,14 +109,25 @@ pub struct SpelunkerDust {
 /// `_clampBox` is rebuilt every pre-update pass from the world size.
 #[derive(Default)]
 pub struct SpelunkerProjectileHelper {
-    /// `_positionsChecked` — `HashSet<Vector2>`: exact f32 bit equality
-    /// (the C# hashset keys on the Vector2's bits; the port keys on the
-    /// two `to_bits` words).
+    /// `_positionsChecked` — `HashSet<Vector2>`: `Vector2.Equals` is
+    /// `X == other.X && Y == other.Y` (float `==`: `-0.0` equals `+0.0`,
+    /// NaN never equals itself). The port mirrors that with a canonicalised
+    /// `to_bits` key (zero folded to `+0.0`; a NaN spot never dedupes).
     positions_checked: HashSet<(u32, u32)>,
     /// `_tilesChecked` — `HashSet<Point>`.
     tiles_checked: HashSet<(i32, i32)>,
     /// `_frameCounter` — the 10-tick clear cadence.
     frame_counter: i32,
+}
+
+/// `f32::to_bits` with `-0.0` folded to `+0.0`: C# `Vector2.Equals` compares
+/// components with float `==`, where the two zeroes are equal.
+fn canon_bits(v: f32) -> u32 {
+    if v == 0.0 {
+        0.0f32.to_bits()
+    } else {
+        v.to_bits()
+    }
 }
 
 impl SpelunkerProjectileHelper {
@@ -135,13 +157,17 @@ impl SpelunkerProjectileHelper {
         rng: &mut dyn tr_core::loot::DropRng,
         out: &mut Vec<SpelunkerDust>,
     ) {
-        if self.positions_checked.insert((spot.x.to_bits(), spot.y.to_bits())) {
+        // `HashSet<Vector2>.Add`: `-0.0` equals `+0.0` and NaN never equals
+        // itself, so a NaN spot is always "new" in C# (never dedupe it).
+        let nan = spot.x.is_nan() || spot.y.is_nan();
+        let key = (canon_bits(spot.x), canon_bits(spot.y));
+        if nan || self.positions_checked.insert(key) {
             self.check_spot(world, spot, rng, out);
         }
     }
 
     /// The CALLER-side distance gate the 473 glowstick head
-    /// (`Projectile.cs:24842`) and the 1008 flare's stuck arm (`:27124`)
+    /// (`Projectile.cs:25076`) and the 1008 flare's stuck arm (`:27445`)
     /// both apply BEFORE `AddSpotToCheck`:
     /// `(Center - Main.player[myPlayer].Center).Length() <
     /// (float)(screenWidth + 30 * 16)`. The C# keeps it OUTSIDE the helper
@@ -159,23 +185,22 @@ impl SpelunkerProjectileHelper {
     }
 
     /// The HELD Spelunker Glowstick 3002 tick — the third `AddSpotToCheck`
-    /// caller (`Player.cs:50094-50099`, `ItemCheck_EmitHeldItemLight` called
-    /// from `ItemCheck` `:42849` behind `!JustDroppedAnItem &&
-    /// IsAllowedToHoldItems` `:42847`). The whole 3002 block sits behind
-    /// `sItem.type == 3002 && !this.pulley` (`:50081`) — the caller gates
+    /// caller (`Player.cs:50765-50770`, `ItemCheck_EmitHeldItemLight` called
+    /// from `ItemCheck` `:43257-43259` behind `!JustDroppedAnItem &&
+    /// IsAllowedToHoldItems`). The whole 3002 block sits behind
+    /// `sItem.type == 3002 && !this.pulley` (`:50748`) — the caller gates
     /// kind + pulley + the `:42847` pair; this fn ticks ONLY the counter +
     /// scan half (the light half stays `player_lights.rs`'s pure 3002 arm).
-    /// `spelunker_timer` is the C# `byte spelunkerTimer` (`Player.cs:810`)
-    /// passed by the caller — its ONLY writer is this counter (`:50094-50097`),
+    /// `spelunker_timer` is the C# `byte spelunkerTimer` (`Player.cs:796`)
+    /// passed by the caller — its ONLY writer is this counter (`:50765-50768`),
     /// it never resets in `ResetEffects`; the byte wraps at 256 (the C#
     /// `byte++`), unreachable while held (the `>= 10` reset fires first).
     /// NO distance gate, NO netMode gate (research/77 §1 caller 3). `rng` is
     /// the **UpdatePlayers** stage stream — the player tick runs BEFORE the
     /// projectile pass (`Main.cs:17754` vs `:17775`), so the held scan's
     /// Next(4) draws land before the pass's UpdateProjectiles draws (§1.2).
-    /// ATTACH-READY, UNWIRED: the caller seam (`world_sim/player.rs`'s tick,
-    /// the `take_sticky_dust` dust-drain cluster :1366 + the `Player` field)
-    /// is contested — research/77 §1.3 + research/375 §3 carry the hunks.
+    /// WIRED: `world_sim/player.rs`'s ItemCheck block calls
+    /// `ProjectilePool::held_spelunker_tick` on the `UpdatePlayers` stream.
     pub fn held_3002_tick(
         &mut self,
         world: &World,

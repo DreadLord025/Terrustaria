@@ -89,7 +89,7 @@ fn tile_frame_single(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom)
 /// frame-important tiles, so the `Check*` dispatch runs here (c3046/c3048/
 /// c3049). The reset roll is drawn from the CALLER's `genRand` stream, like
 /// the C# `WorldGen.genRand` (W4-g83 contract §2).
-fn square_tile_frame_runtime(
+pub(super) fn square_tile_frame_runtime(
     world: &mut World,
     cx: i32,
     cy: i32,

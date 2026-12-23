@@ -551,6 +551,7 @@ mod tests {
                     crate::save::ChestItem { stack: 0, kind: 0, prefix: 0 },
                     crate::save::ChestItem { stack: 1, kind: 2, prefix: 0 },
                 ],
+                max_items: 40,
             });
         }
         /// Advance the stream (one `Next(15)` at a time) until the next draw

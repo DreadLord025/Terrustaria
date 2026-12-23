@@ -801,6 +801,12 @@ mod tests {
         };
         let out = style86_step(&mut npcs, 0, &[521], &mut env);
         assert!(out.sound_item8);
+        let mut pitch_probe = UnifiedRandom::new(86);
+        assert_eq!(
+            out.sound_item8_pitch,
+            Some(pitch_probe.next_range(-6, 7)),
+            "the Item8 pitch roll rides the outcome"
+        );
         assert_eq!(npcs[0].local_ai[0], 1.0);
         oracle.next_range(-6, 7); // the Item8 pitch draw (:37731)
         assert_eq!(rng.peek(), oracle.peek(), "only the Item8 pitch draw");

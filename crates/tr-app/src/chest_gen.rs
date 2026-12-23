@@ -1681,11 +1681,10 @@ pub(crate) struct ChestStock {
     /// `Main.getGoodWorld` (`getGoodWorldGen`) and `Main.tenthAnniversaryWorld`
     /// (`tenthAnniversaryWorldGen`) — the `AddBuriedChest` getGoodWorld gate
     /// (`:36460`/`:36500`; `num = 15`, tripled on the anniversary world,
-    /// `:36300-36304`; F369 c0551). `ChestSiteEvent` (tr-core `chest_stock.rs`)
-    /// carries neither yet, so `new` keeps both false and the production hook
-    /// takes no extra `Next(num)` draw until the cross-file wiring lands
-    /// (`buried_chest.rs`'s `ChestSeedFlags` already resolves them from
-    /// `SeedFlags::FOR_THE_WORTHY` / `TENTH_ANNIVERSARY`).
+    /// `:36300-36304`; F369 c0551). Production resolves both from the world's
+    /// seed flags (`SeedFlags::FOR_THE_WORTHY` / `TENTH_ANNIVERSARY`):
+    /// `ChestSiteEvent` carries them and [`stock`](Self::stock) ORs them with
+    /// these fields (the `with_world_flags` test seam sets them directly).
     get_good: bool,
     anniversary: bool,
 }
@@ -1704,8 +1703,9 @@ impl ChestStock {
     }
 
     /// F369 c0551 test seam: sets the getGoodWorld / tenth-anniversary world
-    /// flags a `ChestSiteEvent` field would carry (the production `new` keeps
-    /// them false — see the field doc).
+    /// flags (production reads them from the `ChestSiteEvent`, which carries
+    /// the world's `FOR_THE_WORTHY` / `TENTH_ANNIVERSARY` seed flags; see the
+    /// field doc).
     #[cfg(test)]
     fn with_world_flags(mut self, get_good: bool, anniversary: bool) -> Self {
         self.get_good = get_good;
@@ -1728,8 +1728,8 @@ impl ChestStock {
             &mut self.genned_shadow_key,
             &mut self.genned_ram_rune,
             self.remix,
-            self.get_good,
-            self.anniversary,
+            self.get_good || ev.get_good,
+            self.anniversary || ev.anniversary,
             rng,
         );
         rows.into_iter()
@@ -1755,6 +1755,40 @@ pub(crate) fn chest_stock_hook(
     move |ev: &tr_core::worldgen::chest_stock::ChestSiteEvent,
           rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand| {
         stock.stock(ev, rng)
+    }
+}
+
+/// The tenth-anniversary chest good-prefix sweep hook
+/// (`WorldGen.ImproveAllChestContents`, `WorldGen.cs:24987-25005` with
+/// `GiveItemGoodPrefixes` `:25007-25029` and `PrefixItemFromOptions`
+/// `:25031-25051`) — the `tr-app` side of the
+/// `ChestPrefixSweepHook` seam. `finish_tenth_anniversary_world` calls it at
+/// `WorldGen.cs:24547-24550` on the FinalCleanup `genRand` stream when
+/// `!getGoodWorldGen` (`!FOR_THE_WORTHY`): the C# `Main.chest[0..8000]` ×
+/// `0..chest.maxItems` walk over the live records, empty/air slots skipped
+/// (`:24999`). The item/prefix tables live here, so this is the hook the app
+/// hands to `generate_with_chest_sweep` / `generate_with_progress_and_sweep`.
+pub(crate) fn chest_prefix_sweep_hook() -> impl FnMut(
+    &mut [ChestRecord],
+    &mut dyn tr_core::worldgen::chest_stock::WorldGenRand,
+) {
+    move |records: &mut [ChestRecord],
+          rng: &mut dyn tr_core::worldgen::chest_stock::WorldGenRand| {
+        for rec in records.iter_mut().take(8000) {
+            for item in rec.slots.iter_mut() {
+                if item.kind == 0 || item.stack <= 0 {
+                    continue;
+                }
+                let mut slot = ItemSlot {
+                    kind: item.kind,
+                    name: crate::registry::name(item.kind),
+                    count: item.stack as u32,
+                    prefix: item.prefix as u16,
+                };
+                give_item_good_prefixes(&mut slot, rng);
+                item.prefix = slot.prefix as u8;
+            }
+        }
     }
 }
 
@@ -1804,6 +1838,8 @@ fn stock_chest_at(
         lava_line: w.lava_line,
         silver_is_tungsten: w.ore_tiers.silver == 168,
         ore_tiers: w.ore_tiers,
+        get_good: stock.get_good,
+        anniversary: stock.anniversary,
     };
     stock.stock(&ev, rng)
 }

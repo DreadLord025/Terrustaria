@@ -272,12 +272,37 @@ def test_dw_1_5_committed_table_is_current():
     print("ok DW-1.5 committed itemdata.rs is current (%d bytes)" % len(before))
 
 
+# ---------------------------------------------------------------------------
+# Audit 4 pins: IsAMaterial is requiredItem-only (Recipe.cs:15205-15239; a
+# crafted result never becomes a material); dye/hair_dye come from replaying
+# DyeInitializer.Load 1.4.6.2 (bare Load*() calls); projHook items 3020-3023
+# end 0/0/0 through the dispatcher epilogue (Item.cs:41083-41088;
+# Projectile.cs:5653-5677 aiStyle 7 -> Main.cs:6907 projHook).
+# ---------------------------------------------------------------------------
+def test_audit4_material_dye_hooks():
+    rows = build_once()
+    for i in (2432, 2433, 2691, 2696, 2698, 2744):
+        check(rows[i]["material"] is False,
+              "id %d is only a recipe result -> IsAMaterial false (Recipe.cs:15205-15239)" % i)
+    check(rows[2]["material"] is True, "id 2 is a requiredItem -> material true")
+    check(rows[2864]["dye"] == 86 and rows[2863]["hairDye"] == 11, "dye 2864/2863")
+    check(rows[3190]["dye"] == 84 and rows[3526]["dye"] == 116, "dye 3190/3526")
+    check(rows[3259]["hairDye"] == 12, "hairDye 3259")
+    check(rows[1969]["dye"] == 85 and rows[1007]["dye"] == 1, "dye 1969/1007")
+    for i in (3020, 3021, 3022, 3023):
+        check(rows[i]["useStyle"] == 0 and rows[i]["useTime"] == 0
+              and rows[i]["useAnimation"] == 0,
+              "hook %d zeroed by epilogue (Item.cs:41083-41088)" % i)
+    print("ok audit4 material/dye/hook pins")
+
+
 def main():
     test_dw_1_1_idempotent_regen()
     test_dw_1_2_spot_sample()
     test_dw_1_2_variants()
     test_dw_1_3_unknown_form_fails_loud()
     test_dw_1_4_form_coverage()
+    test_audit4_material_dye_hooks()
     test_dw_1_5_committed_table_is_current()
     shutil.rmtree(TMP, ignore_errors=True)
     print("ALL GEN TESTS PASSED")

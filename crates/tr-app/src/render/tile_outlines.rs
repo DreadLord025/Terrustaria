@@ -468,6 +468,7 @@ pub(crate) fn draw_tile_outlines(
     weather: &tr_core::growth::WeatherCtx,
     player_dead: bool,
     hide_ui: bool,
+    temporary_animations: &crate::drawdata_cases_b::TemporaryAnimations,
 ) -> u32 {
     draw_tile_outlines_with_chests(
         r,
@@ -489,6 +490,7 @@ pub(crate) fn draw_tile_outlines(
         player_dead,
         hide_ui,
         &[],
+        temporary_animations,
     )
 }
 
@@ -528,6 +530,7 @@ pub(crate) fn draw_tile_outlines_with_chests(
     hide_ui: bool,
     // `Main.chest[]` (`App.world_chests`) — the BasicChest lid-frame input.
     chests: &[crate::chest::WorldChest],
+    temporary_animations: &crate::drawdata_cases_b::TemporaryAnimations,
 ) -> u32 {
     // `Main.DrawSmartCursor` (`Main.cs:47848-47898`, layer 2
     // `DrawInterface_2_SmartCursorTargets` `:45904-45908`): the vanilla
@@ -660,17 +663,20 @@ pub(crate) fn draw_tile_outlines_with_chests(
             anim_row,
             weather,
         );
-        if let Some(cased) = crate::drawdata_cases_b::case_draw_data(
-            tile.kind,
-            x,
-            y,
-            tile.frame_x,
-            tile.frame_y,
-            anim_row,
-            anim_counter,
-            dd,
-            &case_env,
-        ) {
+        if let Some(cased) =
+            crate::drawdata_cases_b::case_draw_data_with_temporary_animations(
+                tile.kind,
+                x,
+                y,
+                tile.frame_x,
+                tile.frame_y,
+                anim_row,
+                anim_counter,
+                dd,
+                &case_env,
+                Some(temporary_animations),
+            )
+        {
             dd = cased;
         }
         // `Lighting.GetColor(x, y)` (`TileDrawing.cs:879`) as XNA bytes —

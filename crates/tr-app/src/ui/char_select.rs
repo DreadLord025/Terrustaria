@@ -481,11 +481,9 @@ pub struct CardLayout {
     pub play: [f32; 4],
     /// `ButtonFavorite*` 22x22, `Left 28` (`:80-88`).
     pub favorite: [f32; 4],
-    /// The cloud-save button 22x22, `Left 52` (`:90-100`) — the inactive sheet,
-    /// drawn inert (`a11-cs-01-1`).
-    pub cloud: [f32; 4],
-    /// `ButtonRename` 22x22, `Left 76` — the cloud slot's `+24` shifts it
-    /// (`:101-107`).
+    /// `ButtonRename` 22x22, `Left 52` — the no-cloud branch
+    /// (`UICharacterListItem.cs:90-101`: `SocialAPI.Cloud == null` in the port,
+    /// so the cloud slot is skipped and rename takes its position) (`a11-cs-01-1`).
     pub rename: [f32; 4],
     /// `ButtonDelete` 22x22, `HAlign 1` + `VAlign 1` (`:109-113`).
     pub delete: [f32; 4],
@@ -546,10 +544,11 @@ pub fn card_layout(row_rect: [f32; 4], index: usize) -> CardLayout {
     let preview = [ix + 4.0, iy, 59.0, 58.0];
     let preview_right = preview[0] + preview[2]; // DrawSelf's `num` (`:322`)
 
-    // The ctor's `num` walk (`:71-127`): 4 (play), +24 (favorite at 28), +24
-    // (cloud at 52, always present on retail: `SocialAPI.Cloud != null`),
-    // +24 (rename at 76), +24 (the delete slot), +4 -> the label at 104.
-    let num = 4.0 + 24.0 * 4.0 + 4.0;
+    // The ctor's `num` walk (`:71-127`) on the no-cloud branch
+    // (`SocialAPI.Cloud == null`): 4 (play), +24 (favorite at 28), the cloud
+    // `:90-101` block is skipped, +24 (rename at 52), +24 (the delete slot),
+    // +4 -> the label at 80.
+    let num = 4.0 + 24.0 * 3.0 + 4.0;
     // `UIText` is 16 tall at scale 1 and 0 wide while empty (`UIText.cs:186-189`).
     let label_h = 16.0;
     let label_y = bottom - label_h - 3.0; // `Top.Set(-3f)` + `VAlign 1`
@@ -568,8 +567,7 @@ pub fn card_layout(row_rect: [f32; 4], index: usize) -> CardLayout {
         // The 22x22 image buttons, `VAlign 1` (`:73/:81/:94/:102/:111`).
         play: [ix + 4.0, bottom - 22.0, 22.0, 22.0],
         favorite: [ix + 28.0, bottom - 22.0, 22.0, 22.0],
-        cloud: [ix + 52.0, bottom - 22.0, 22.0, 22.0],
-        rename: [ix + 76.0, bottom - 22.0, 22.0, 22.0],
+        rename: [ix + 52.0, bottom - 22.0, 22.0, 22.0],
         // `HAlign = 1f` + `VAlign = 1f` (`:110-112`).
         delete: [ix + iw - 22.0, bottom - 22.0, 22.0, 22.0],
         label: [ix + num, label_y, 0.0, label_h],
@@ -796,40 +794,23 @@ pub enum CardAction {
     DoubleClickPlay(usize),
 }
 
-/// The cloud button's hit id for `card`. The cloud ids follow every card's
-/// `PARTS` block and the extras block (`select_hit::card_extra(cards, cards, 0)`),
-/// so [`card_hit`] can tell a cloud press apart before the card decomposition.
-///
-/// NOTE c2448 (cross-file): `app/flow.rs::front_hit_sounds` currently rejects
-/// every id `>= extra_base`, so this trailing block is silent on hover while
-/// the C# cloud button is a `UIImageButton` whose `MouseOver` plays sound 12
-/// (`UIImageButton.cs:58-62`, subscribed at `UICharacterListItem.cs:96`). The
-/// flow arm must treat `[cloud_id(0, cards), cloud_id(0, cards) + cards]` as
-/// sounding.
-pub fn cloud_id(card: usize, cards: usize) -> u32 {
-    select_hit::card_extra(cards, cards, 0) + card as u32
-}
-
-// --- Snap points ---------------------------------------------------------------
-
-/// The card buttons' snap points (`UICharacterListItem.cs:135-138`; the cloud
-/// button's `:99`): every button calls
-/// `SetSnapPoint("Play"|"Favorite"|"Cloud"|"Rename"|"Delete", orderInList)`
-/// with the default centre anchor and zero offset (`UIElement.cs:128-139`,
-/// `SnapPoint.cs:19-25`). `orderInList` is the card's row index
-/// (`UICharacterSelect.cs:152-156`: `new UICharacterListItem(item, num++)`),
-/// not the element id; the returned table is keyed by the button's hit-table
-/// id ([`select_hit::card_part`] / [`cloud_id`]) and ordered per card in
-/// `UICharacterListItem` append order (`:67-121`: Play, Favorite, Cloud,
-/// Rename, Delete), so `ui::snap::get_snap_points_all` reproduces the C#
+/// The card buttons' snap points (`UICharacterListItem.cs:135-138`): every
+/// present button calls `SetSnapPoint("Play"|"Favorite"|"Rename"|"Delete",
+/// orderInList)` (the cloud `:99` exists only when `SocialAPI.Cloud != null`,
+/// absent in the port) with the default centre anchor and zero offset
+/// (`UIElement.cs:128-139`, `SnapPoint.cs:19-25`). `orderInList` is the card's
+/// row index (`UICharacterSelect.cs:152-156`: `new UICharacterListItem(item,
+/// num++)`), not the element id; the returned table is keyed by the button's
+/// hit-table id ([`select_hit::card_part`]) and ordered per card in
+/// `UICharacterListItem` append order (`:67-121`: Play, Favorite, Rename,
+/// Delete), so `ui::snap::get_snap_points_all` reproduces the C#
 /// `GetSnapPoints()` pre-order.
 ///
-/// The cloud slot exists on the retail `SocialAPI.Cloud != null` build
-/// (`UICharacterListItem.cs:90-100`), so it is included. The link lattice
-/// (`UICharacterSelect.SetupGamepadPoints`, `:219-310`) still waits on the
-/// unported `UILinkPointNavigator` (`ui/snap.rs` module note).
+/// The link lattice (`UICharacterSelect.SetupGamepadPoints`, `:219-310`)
+/// still waits on the unported `UILinkPointNavigator`
+/// (`ui/snap.rs` module note).
 pub fn card_snap_points(cards: usize) -> Vec<(u32, super::snap::SnapPoint)> {
-    let mut out = Vec::with_capacity(cards * 5);
+    let mut out = Vec::with_capacity(cards * 4);
     for i in 0..cards {
         let order = i as i32;
         out.push((
@@ -839,10 +820,6 @@ pub fn card_snap_points(cards: usize) -> Vec<(u32, super::snap::SnapPoint)> {
         out.push((
             select_hit::card_part(i, select_hit::PART_FAVORITE),
             super::snap::SnapPoint::set("Favorite", order, None, None),
-        ));
-        out.push((
-            cloud_id(i, cards),
-            super::snap::SnapPoint::set("Cloud", order, None, None),
         ));
         out.push((
             select_hit::card_part(i, select_hit::PART_RENAME),
@@ -903,17 +880,10 @@ pub fn card_hit(
     if id == select_hit::BACK {
         return (None, Some(CardAction::Back)); // `GoBackClick` (`:116-120`)
     }
-    // The cloud button (`UICharacterListItem.cs:90-100`) has no port action
-    // (no cloud saves), but it is still an appended child: a press is inert and
-    // must swallow the card body's play double-click, exactly like the C#'s
-    // `OnLeftClick`/`OnLeftDoubleClick` split (`a11-cs-01-1`).
-    let cloud_base = cloud_id(0, favorites.len());
-    if id >= cloud_base {
-        let card = (id - cloud_base) as usize;
-        if card < favorites.len() {
-            return (Some(card), None);
-        }
-    }
+    // The cloud button (`UICharacterListItem.cs:90-100`) is created only when
+    // `SocialAPI.Cloud != null`; the port has no cloud account, so the button
+    // is absent (`a11-cs-01-1`, `docs/ANALYSIS.md` "No cloud favourite
+    // buttons, Rename at card Left 52") and rename owns its position.
     // The card's extra children (`UICharacterListItem.cs:66-133`), appended
     // after the five-part block: the 59x58 `UICharacter` preview and its two
     // hover labels. A preview double-click is its own `PlayGame` subscription
@@ -993,14 +963,6 @@ fn elements(l: &Layout, favorites: &[bool]) -> Vec<super::framework::Element> {
         out.push(super::framework::Element::row_child(
             c.favorite,
             select_hit::card_part(i, select_hit::PART_FAVORITE),
-            body,
-            l.list,
-        ));
-        // The cloud button (`:90-100`), appended between the favourite and the
-        // rename; inert (no cloud saves in the port) but it owns the press.
-        out.push(super::framework::Element::row_child(
-            c.cloud,
-            cloud_id(i, favorites.len()),
             body,
             l.list,
         ));

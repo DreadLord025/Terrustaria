@@ -40,28 +40,33 @@
 //!
 //! Per tick, in the C#'s evaluation order, the ONLY `Main.rand` draws
 //! for these two types are the >2000 px teleport's 12 dusts
-//! (`:60137-60142`): each `Dust.NewDust(position, width, height, num82,
+//! (`:61127-61134`): each `Dust.NewDust(position, width, height, num82,
 //! speedX5, speedY5)` evaluates SpeedX's `NextFloat`, then SpeedY's
-//! `NextFloat`, THEN its six unconditional internals (`Dust.cs:177-180,
+//! `NextFloat`, THEN the shared `Dust.NewDust` port (`tr_core::particles::
+//! DustPool::new_dust`, `Dust.cs:75-256`): the off-screen cull
+//! (`Dust.cs:102-108`, margin `400*(1-dCount)`) returns 6000 BEFORE any
+//! internal draw, the pool-pressure bands (`:121-155`) may draw / refuse,
+//! and a placed body pays the six default-block internals (`Dust.cs:177-180,
 //! 182,197`: `Next(w-4)`, `Next(h-4)`, `Next(-20,21)` twice, `Next(3)`,
-//! `Next(-20,21)`) — 8 draws per dust, **96 per teleport**, replayed through
-//! [`dust_new_dust_draws`]. The dust BODIES are unported (no `Main.dust`
-//! layer threaded into `ai026_b_tick`), and the `NewDust` off-screen cull /
-//! pool-pressure gates (`Dust.cs:102-108`, `:114-152`) are not modelled —
-//! the `Projectile::dust_new_dust_draws` precedent (visible-dust stream).
+//! `Next(-20,21)`) plus — for the 889's dust type 60, in the 59..=65 list —
+//! the `Next(-10, 6)` redraw (`Dust.cs:221-223`). So a culled (normally
+//! off-screen, >2000 px) teleport costs 24 `NextFloat` draws and spawns
+//! nothing; an on-screen one costs 96 (885, type 234) or 108 (889, type 60)
+//! and spawns 12 bodies (`:61122-61133`: types 234/60, `noLightEmittance`,
+//! `noGravity`).
 //! No head rand fires for these types (the pygmy `Next(2, 10)`
-//! `:58919` is not this slice); the near/far/spin paths draw nothing.
+//! `:59894` is not this slice); the near/far/spin paths draw nothing.
 //!
 //! # Documented stand-ins
 //!
 //! * `Collision.SolidCollision` → [`crate::projectile::box_solid`] (the
 //!   5-point approximation, ANALYSIS-documented since M4-PROJ-8).
-//! * `Main.myPlayer == owner → netUpdate = true` (`:60145-60148`) →
+//! * `Main.myPlayer == owner → netUpdate = true` (`:61137-61140`) →
 //!   no-op (single-player port, the pool's standing convention).
-//! * The head's `num = 95` override (`:58154-58169`) and the
-//!   `flag2`/`flag3` direction band (`:59008-59026`) feed only the idle
+//! * The head's `num = 95` override (`:59129-59144`) and the
+//!   `flag2`/`flag3` direction band (`:59923-60002`) feed only the idle
 //!   machine these types never reach — not ported (slice A's precedent).
-//! * The petting flag (`flag9`, `:58118`) is read only by the Pal
+//! * The petting flag (`flag9`, `:59093`) is read only by the Pal
 //!   summons — not this slice.
 
 use glam::Vec2;
@@ -85,9 +90,9 @@ pub(crate) const AI_026_B_KINDS: [u16; 2] = [SKELETRON_PET, SKELETRON_PRIME_PET]
 struct OwnerView {
     center: Vec2,
     /// `position.Y + height` — the grounded-reset bottom comparison
-    /// (`:60106`).
+    /// (`:61096`).
     bottom: f32,
-    /// `velocity.Y` — the grounded test (`:60106`).
+    /// `velocity.Y` — the grounded test (`:61096`).
     vel_y: f32,
     /// `Player.direction` (the port's `facing`).
     dir: i32,
@@ -106,27 +111,30 @@ impl OwnerView {
 }
 
 /// The dispatch seam: `AI()`'s `else if (this.aiStyle == 26)
-/// this.AI_026();` (`Projectile.cs:26416-26419`), gated to the slice-B
+/// this.AI_026();` (`Projectile.cs:26703-26706`), gated to the slice-B
 /// kinds. Returns `false` for every other kind — the caller keeps its
 /// `_ => {}` fall-through, so non-slice routing is byte-identical.
 ///
 /// On a slice-B tick this runs the observable head (the owner-inactive
-/// kill `:58104-58108`, the keep-alive pin `:58669-58679`/`:58691-58701`,
-/// the `flag11` pin `:58944-58947`), the shared boss-head spin arm
-/// (`:60092-60253`), and `UpdatePosition`'s `position += velocity`
-/// (`:20433-20446` — the arm sets `tileCollide = false` at `:60096`, so
-/// `HandleMovement`'s collision half never runs; the `wet` branch folds
-/// to the dry one, the slot carries no liquid-wet flags).
+/// kill `:59079-59083`, the keep-alive pin `:59644-59654`/`:59666-59676`,
+/// the `flag11` pin `:59919-59922`), the shared boss-head spin arm
+/// (`:61080-61245`), and `UpdatePosition`'s `position += velocity`
+/// (`:20460-20466` — the arm sets `tileCollide = false` at `:61084`, so
+/// `HandleMovement`'s `:17490` collision half never runs; while wet the
+/// `:16775` pre-AI `wetVelocity` capture integrates, the `:17626` drag
+/// never rewrites it).
 pub(crate) fn ai026_b_tick(
     p: &mut Projectile,
     world: &World,
     player: Option<&mut Player>,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) -> bool {
     if !AI_026_B_KINDS.contains(&p.kind) {
         return false;
     }
-    // `:58104-58108` — `if (!Main.player[this.owner].active) { this.active
+    // `:59079-59083` — `if (!Main.player[this.owner].active) { this.active
     // = false; return; }`. The port's `None` player is the unresolved /
     // inactive owner (the `ai_hook` dead-owner precedent).
     let Some(player) = player else {
@@ -134,28 +142,41 @@ pub(crate) fn ai026_b_tick(
         return true;
     };
     keep_alive(p, player);
-    // `:58200-58202` + `:58944-58947` — `flag11 = ai[0] == -1 || -2` pins
+    // `:59175` + `:59919-59922` — `flag11 = ai[0] == -1 || -2` pins
     // `timeLeft = 2` (the despawn request the buff pass writes).
     if p.ai[0] == -1.0 || p.ai[0] == -2.0 {
         p.time_left = 2;
     }
+    // `:16775` — `Vector2 wetVelocity = velocity;` is captured BEFORE
+    // `AI()` (`:16785`), so a wet slot integrates the PRE-AI velocity;
+    // `UpdatePosition` reads it at `:20460-20462`. The arm below sets
+    // `tileCollide = false` (`:61084`), which closes `HandleMovement`'s
+    // `:17490` block — the `:17626-17667` drag never rewrites the capture.
+    let wet_capture = p.vel;
     let owner = OwnerView::capture(player);
-    boss_head_spin_arm(p, world, &owner, rng);
-    // `UpdatePosition` (`:19858` → `:20439-20446`): the `wet ? wetVelocity :
+    boss_head_spin_arm(p, world, &owner, rng, dust, dust_ctx);
+    // `UpdatePosition` (`:19878` → `:20454-20467`): the `wet ? wetVelocity :
     // velocity` integrate rides every tick — the arm's early returns leave
-    // `AI_026`, not `Update`, so the integration still runs. S1-P-i57: the
-    // mirror rides `wet_velocity` (dry byte-identical).
-    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
+    // `AI_026`, not `Update`, so the integration still runs. The wet branch
+    // integrates the `:16775` pre-AI capture (the pets keep `tileCollide =
+    // false`), the dry branch the post-AI velocity — `wet_velocity_mut`
+    // still owns the `tileCollide` wet drag / skip cases (the slice-A
+    // mirror).
+    let wet_disp = if p.wet && !p.tile_collide {
+        wet_capture
+    } else {
+        crate::projectile_wet::wet_velocity_mut(p, world)
+    };
     p.pos += wet_disp;
     true
 }
 
-/// The per-type pet keep-alive blocks — the 885 (`:58669-58679`) and the
-/// 889 (`:58691-58701`): death clears `petFlagSkeletronPet` /
+/// The per-type pet keep-alive blocks — the 885 (`:59644-59654`) and the
+/// 889 (`:59666-59676`): death clears `petFlagSkeletronPet` /
 /// `petFlagSkeletronPrimePet`, then a STANDING flag pins `timeLeft = 2`.
 /// The C# reads the flag AFTER the death write, so on the death tick the
 /// cleared flag does not pin (the port's `pet_flags` array is indexed by
-/// the pet projectile id, `player.rs:1284`).
+/// the pet projectile id, `player.rs:4459`).
 fn keep_alive(p: &mut Projectile, player: &mut Player) {
     let idx = usize::from(p.kind);
     if player.dead {
@@ -166,26 +187,12 @@ fn keep_alive(p: &mut Projectile, player: &mut Player) {
     }
 }
 
-/// `Dust.NewDust`'s six unconditional `Main.rand` internals
-/// (`Dust.cs:177-180,182,197`): two position, two velocity, `frame.Y` and the
-/// scale `Next` draws (width/height clamp to 5 first). The dust body and the
-/// off-screen cull / pool-pressure gates (`Dust.cs:102-108`, `:114-152`) are
-/// the unported layer (the `Projectile::dust_new_dust_draws` precedent).
-fn dust_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
-    let w = width.max(5);
-    let h = height.max(5);
-    let _ = rng.next_range(0, w - 4); // `:177` position.X
-    let _ = rng.next_range(0, h - 4); // `:178` position.Y
-    let _ = rng.next_range(-20, 21); // `:179` velocity.X
-    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
-    let _ = rng.next_range(0, 3); // `:182` frame.Y
-    let _ = rng.next_range(-20, 21); // `:197` scale
-}
-
-/// The shared 885/889 arm (`Projectile.cs:60092-60253`) — the hover
+/// The shared 885/889 arm (`Projectile.cs:61080-61245`) — the hover
 /// chase at the `(-30 * direction, -65)` offset (the `dx -= 30 * dir`
-/// at `:60101` puts the head BEHIND the owner), the >2000 px teleport
-/// with its 96 consumed draws (24 `NextFloat` + 72 `NewDust` internals), the ±accel steering with the
+/// at `:61090` puts the head BEHIND the owner), the >2000 px teleport
+/// with its 12 pooled dusts (2 `NextFloat` + the `Dust.NewDust` internals:
+/// 8 draws per 885 dust, 9 per 889 dust, 2 per dust when the off-screen
+/// cull refuses), the ±accel steering with the
 /// unconditional same-sign double boost, the far spin (frame 6,
 /// `rotation += 0.5` wrapped at 2π) and the near walk (the 40-tick
 /// `frameCounter` cycle, frames 0-5 at every 5th tick, the 885's
@@ -196,8 +203,10 @@ fn boss_head_spin_arm(
     world: &World,
     owner: &OwnerView,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
-    // `:60095-60105` — the parameter head.
+    // `:61082-61095` — the parameter head.
     let mut accel = 0.15f32;
     p.tile_collide = false;
     let range = 150.0f32;

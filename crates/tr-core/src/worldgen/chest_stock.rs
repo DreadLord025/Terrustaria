@@ -505,6 +505,7 @@ pub fn stock_placed_chest_plain(
         y,
         name: String::new(),
         slots: rows,
+        max_items: 40,
     });
 }
 

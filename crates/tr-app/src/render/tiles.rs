@@ -93,13 +93,13 @@ pub(crate) struct DrawScratch {
     /// stream per frame); the fused default leaves it false — every fused
     /// call re-seeds from `sparkle_seed` and never touches the slot.
     pub(crate) leaf_rng_shared: bool,
-    /// W4-d127 — `Main.wofDrawFrameIndex` (`Main.cs:761`): the WoF body's
-    /// 18-tick mouth clock (`DrawWOFBody`, `:38426-38430`). Advances once
+    /// W4-d127 — `Main.wofDrawFrameIndex` (`Main.cs:844`): the WoF body's
+    /// 18-tick mouth clock (`DrawWOFBody`, `:39464-39467`). Advances once
     /// per frame unless paused; feeds `WorldFrameKey.wof_key` so the
     /// cached world range rebuilds while a wall lives.
     pub(crate) wof_draw_frame_index: i32,
     /// `Main.gfxQuality` for the sliced-block tier thresholds
-    /// (`TileDrawing.cs:479-486`) and the wall blend thresholds
+    /// (`TileDrawing.cs:484-491`) and the wall blend thresholds
     /// (`WallDrawing.cs:62-73`). `Main.gfxQuality` defaults to `1f`
     /// (`Main.cs:1036`); the fused path overwrites this from the live adaptive
     /// value per frame, the split-layer/capture callers keep the C# default
@@ -155,7 +155,7 @@ pub(crate) fn wall_visible(wall: u16, invisible_wall: bool, show_invisible: bool
         && (!invisible_wall || show_invisible)
 }
 
-/// `WallID.Sets.Transparent` (`WallID.cs:90`:
+/// `WallID.Sets.Transparent` (`WallID.cs:44`:
 /// `CreateBoolSet(0, 88, 89, 90, 91, 92, 241, 93)`): these walls never block
 /// the backdrop, so the C# wall-black run (`Main.cs:58007` `flag4`, the
 /// `DrawOwnBlacks`/`WallDrawing` gate pair) never paints them black.
@@ -164,12 +164,18 @@ pub(crate) fn wall_transparent(wall: u16) -> bool {
     matches!(wall, 0 | 88 | 89 | 90 | 91 | 92 | 93 | 241)
 }
 
-/// Vanilla stores light as bytes; a channel below `1/255` is zero. Such a cell is
-/// guaranteed to rasterise to black whatever the texture colour, so it can be
-/// replaced by one opaque black quad without changing a single pixel.
+/// Vanilla stores light as `Lighting.GetColor` bytes: `(int)(raw * GlobalBrightness
+/// * 255)` (`Lighting.cs:230`, `GlobalBrightness` 1.2 — 1.0 while blind,
+/// `:111-114`). A cell is zero only when all three of those bytes are 0 —
+/// `WallDrawing.cs:106` tests `tileLight.R == 0 && G == 0 && B == 0` — and the
+/// tile `!flag` gate is `tileLight.R >= 1 || G >= 1 || B >= 1`
+/// (`TileDrawing.cs:984`). Such a cell is guaranteed to rasterise to black
+/// whatever the texture colour, so it can be replaced by one opaque black quad
+/// without changing a single pixel.
 #[inline]
-fn light_is_zero(l: [f32; 3]) -> bool {
-    l[0] * 255.0 < 1.0 && l[1] * 255.0 < 1.0 && l[2] * 255.0 < 1.0
+fn light_is_zero(l: [f32; 3], brightness: f32) -> bool {
+    let b = tr_render::quality_light::tile_light_bytes(l, brightness);
+    b[0] == 0 && b[1] == 0 && b[2] == 0
 }
 
 /// The pre-`GetFinalLight` `tileLight` bytes (`drawData.tileLight`) as the
@@ -238,13 +244,14 @@ fn emit_dark_run(
     stats.dark_rects += 1;
 }
 
-/// The `DrawGrass` one-row plant family (`TileDrawing.cs:8326-8375`): the
-/// kinds `TileID.Sets.SwaysInWindBasic` (`TileID.cs:549`) plus the still
-/// one-row herb 82. Every one of these is **frame-important** in C#
-/// (`Main.cs:7380/7633/7660/7675-7687/7710-7711`), so its stored `frameY`
-/// is always 0 on the single-row sheet — `GetTileDrawData` only raises the
-/// height (20 for 3/24/61/71/82-84/110/201/637/703; 32 for 73/74/113,
-/// `tileTop -12` — `TileDrawing.cs:5112-5116`).
+/// The height-raised one-row plant family of `GetTileDrawData` (NOT the 23-id
+/// `TileID.Sets.SwaysInWindBasic`, `TileID.cs:273`): the `tileHeight = 20`
+/// cases 3/24/61/71/110/201/637/703 (`TileDrawing.cs:4935-4943`), 82-84
+/// (h 20, `tileTop -2`, `:5063-5067`) and 73/74/113 (h 32, `tileTop -12`,
+/// `:5112-5116`) on the single-row plant sheet. Every one of these is
+/// **frame-important** in C# (`Main.cs:7380/7633/7660/7675-7687/7710-7711`),
+/// so its stored `frameY` is always 0 on the one-row sheet — the same family
+/// `DrawGrass` draws (`TileDrawing.cs:8507-8563`).
 #[inline]
 fn is_draw_grass_plant(kind: u16) -> bool {
     matches!(
@@ -288,7 +295,7 @@ fn fit_plant_frame(
 }
 
 /// The drawn frame of one world cell — `TileDrawing`'s source-rect resolution
-/// (`TileDrawing.cs:1007`): `GetTileDrawData`'s sizes/strides feed the sheet
+/// (`TileDrawing.cs:1016`): `GetTileDrawData`'s sizes/strides feed the sheet
 /// lookup, tree trunks ride the 20x20 trunk grid, and plain 16x16 cells hit the
 /// 18 px frame table. A cell whose frames were never written
 /// (`frameX/frameY = -1` — the state `WorldGen.PlaceTile` leaves between the
@@ -334,7 +341,7 @@ pub(crate) fn resolve_tile_frame(
         });
     }
     // Cases that rewrite C#'s `ref tileFrameX/Y` hand the final frame to us;
-    // the source rectangle is built from it (`TileDrawing.cs:1007`).
+    // the source rectangle is built from it (`TileDrawing.cs:1016`).
     let fx = dd.frame_x_override.unwrap_or(frame_x);
     let fy = dd.frame_y_override.unwrap_or(frame_y);
     let mut src_fx = fx + dd.add_fr_x;
@@ -380,7 +387,7 @@ pub(crate) fn resolve_tile_frame(
     frame.or_else(|| lookups.plain_tex(kind))
 }
 
-/// The shroom-cap frame column (`TileDrawing.cs:994-1005`): only a
+/// The shroom-cap frame column (`TileDrawing.cs:1003-1015`): only a
 /// type-72 trunk-top cell at `tileFrameX >= 36` carries a cap;
 /// `num4 = 0`, lifted to 1 at `tileFrameY == 18` and 2 at `== 36`
 /// (exact equality — every other row keeps 0). The source rect is
@@ -399,8 +406,8 @@ pub(crate) fn shroom_cap_frame(frame_x: i16, frame_y: i16) -> Option<i32> {
     })
 }
 
-/// `TileDrawing.cs:994-1006`: the glowing-mushroom cap quad, drawn BEFORE the
-/// `if (!flag) return` (`:1014`) — so it also runs for a fully-dark cell, and
+/// `TileDrawing.cs:1003-1015`: the glowing-mushroom cap quad, drawn BEFORE the
+/// `if (!flag) return` (`:1023`) — so it also runs for a fully-dark cell, and
 /// even when `IsVisible` is false (the C# `flag2` only affects `flag`). The
 /// tint is the raw `Lighting.GetColor(x, y)` and the cell's flip.
 fn push_shroom_cap(
@@ -433,20 +440,20 @@ fn push_shroom_cap(
 }
 
 /// One cell of the sunflower's special-pass sway
-/// (`TileDrawing.DrawMultiTileGrassInWind`, `TileDrawing.cs:8916-9041`).
+/// (`TileDrawing.DrawMultiTileGrassInWind`, `TileDrawing.cs:9107-9223`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SunflowerSway {
     /// `vector3.Y` — the draw position's vertical offset
-    /// `|windCycle| * 2 * num3` (`TileDrawing.cs:8985`); the horizontal offset
+    /// `|windCycle| * 2 * num3` (`TileDrawing.cs:9189`); the horizontal offset
     /// comes from the rotation about the flower's bottom-center anchor.
     dy: f32,
     /// `windCycle * num * num3` with the type-27 factor `num = 0.07`
-    /// (`TileDrawing.cs:8926`, `:9001`).
+    /// (`TileDrawing.cs:9111`, `:9215`).
     rot: f32,
-    /// `origin = vector - vector2` (`TileDrawing.cs:8990`) — the rotation pivot
+    /// `origin = vector - vector2` (`TileDrawing.cs:9190`) — the rotation pivot
     /// relative to the cell sprite's top-left, i.e. the flower's bottom-center
     /// anchor at `(topLeftX*16 + sizeX*8, topLeftY*16 + 16*sizeY)` with the
-    /// special pass's `sizeX = 2, sizeY = 5` (`TileDrawing.cs:8748-8752`).
+    /// special pass's `sizeX = 2, sizeY = 5` (`TileDrawing.cs:8943-8946`).
     pivot: [f32; 2],
 }
 
@@ -467,15 +474,15 @@ fn sunflower_sway(
     let row = (frame_y / 18) as i32;
     let top_left_x = tx - col;
     let top_left_y = ty - row;
-    // `GetWindCycle(topLeftX, topLeftY, _sunflowerWindCounter)` (`:8918`); the
+    // `GetWindCycle(topLeftX, topLeftY, _sunflowerWindCounter)` (`:9109`); the
     // surface-band and |wind| 0.08..0.18 gates live inside `Wind::cycle`.
     let cycle = wind.cycle(top_left_x, top_left_y, sunflower_wind_counter);
-    // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, sizeY)` (`:8923`)
+    // `flag = InAPlaceWithWind(topLeftX, topLeftY, sizeX, sizeY)` (`:9115`)
     // with the special pass's `sizeY = 5` — the probe reaches one row into the
     // flower's anchor ground.
     let in_wind = wind.in_a_place_with_wind(world, top_left_x, top_left_y, 2, 5);
-    // `num3 = 1 - (j - topLeftY + 1) / sizeY` per row (`:8952`), the 0-row
-    // guard `num3 == 0 -> 0.1` (`:8957`), and `!flag -> 0` (`:8961`).
+    // `num3 = 1 - (j - topLeftY + 1) / sizeY` per row (`:9155`), the 0-row
+    // guard `num3 == 0 -> 0.1` (`:9156-9158`), and `!flag -> 0` (`:9160-9162`).
     let mut num3 = 1.0 - (row + 1) as f32 / 5.0;
     if num3 == 0.0 {
         num3 = 0.1;
@@ -540,7 +547,7 @@ pub(crate) enum TileFilter {
     Screen,
 }
 
-/// `TileDrawing.IsTileDrawLayerSolid` (`TileDrawing.cs:4469-4475`): the
+/// `TileDrawing.IsTileDrawLayerSolid` (`TileDrawing.cs:4509-4516`): the
 /// `TileID.Sets.DrawTileInSolidLayer` override first (the generated
 /// `SET_DRAW_TILE_IN_SOLID_LAYER` table — 1 = forced solid, 0 = unset, the
 /// `bool?` null; `TileID.cs:516-528` sets 11/78/470/475/579 true), else the
@@ -670,7 +677,7 @@ fn draw_phase(name: &'static str) {
 /// (`LegacyPlayerRenderer.cs:433-475`); the ghost seed rides the frame's
 /// sparkle pin.
 #[allow(clippy::too_many_arguments)]
-fn draw_local_player(
+pub(crate) fn draw_local_player(
     r: &mut SpriteRenderer,
     player_assets: &PlayerAssets,
     lookups: &assets::Lookups,
@@ -739,6 +746,217 @@ fn liquid_draw_area(area: &crate::render::tile_pass::ScreenDrawArea) -> (i32, i3
         area.first_tile_y,
         area.last_tile_x - 1,
         area.last_tile_y - 1,
+    )
+}
+
+/// `Main.DrawPlayers_AfterProjectiles` (`Main.cs:63961`) followed by the
+/// cached over-player NPCs (`DrawCachedNPCs(DrawCacheNPCsOverPlayers, ...)`,
+/// `:63968`). The fused `frame/draw.rs` draw region calls this AFTER the
+/// projectile pass (`:63956`) so the projectiles composite under the players
+/// and the over-player NPCs, as in the C# `DoDraw`; the split tile filters
+/// (`Screen` / `ScreenExtras` / `ScreenBehindNonSolid`) still reach it from
+/// `draw_tiles`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_post_projectile_players_and_npcs(
+    r: &mut SpriteRenderer,
+    world: &World,
+    lookups: &assets::Lookups,
+    player_assets: &PlayerAssets,
+    player: Option<&Player>,
+    held: Option<(u16, f32, u16)>,
+    armor: ArmorKinds,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    sparkle_seed: u64,
+    remote: &[net::PlayerNet],
+    npc_assets: &NpcAssets,
+    npcs: &[Npc],
+    latest_filter_strength: f32,
+) -> u32 {
+    let mut quads = 0;
+    let local_player_locked = player.is_some_and(|p| p.sitting || p.sleeping);
+    if !local_player_locked {
+        if let Some(p) = player {
+            quads += draw_local_player(
+                r,
+                player_assets,
+                lookups,
+                p,
+                held,
+                armor,
+                light,
+                style,
+                anim_time,
+                camera,
+                zoom,
+                screen,
+                sparkle_seed,
+            );
+        }
+    }
+    for rp in remote {
+        // The `netOffset` accumulator (the C#'s `LegacyPlayerRenderer.cs:304`:
+        // `drawPlayer.position + drawPlayer.netOffset`): the snapshot position
+        // plus the decaying visual lag. In single-player/hosting the offsets
+        // are zero, so the drawn pixels are unchanged.
+        let mut p = Player::spawn(world);
+        let rx = rp.x + rp.off_x;
+        let ry = rp.y + rp.off_y;
+        p.x = rx;
+        p.y = ry;
+        p.prev_x = rx;
+        p.prev_y = ry;
+        p.vx = rp.vx;
+        p.vy = rp.vy;
+        p.facing = rp.facing;
+        p.on_ground = rp.on_ground;
+        p.leg_frame = rp.leg_frame;
+        p.body_frame = rp.body_frame;
+        p.gfx_off_y = 0.0;
+        // a14-g19-8: the `135 DeadPlayer` ghost alpha (`immuneAlpha`,
+        // `MessageBuffer.cs:4301-4309`) rides the peer snapshot; the local
+        // draw path's `GetImmuneAlpha` consumer reads it.
+        p.immune_alpha = rp.immune_alpha;
+        quads += draw_player(
+            r,
+            player_assets,
+            lookups,
+            &p,
+            None,
+            [0, 0, 0],
+            light,
+            style,
+            anim_time,
+            camera,
+            zoom,
+            screen,
+        );
+        let sx = (p.x + player::WIDTH * 0.5 - camera.x) * zoom + screen.x * 0.5;
+        let sy = (p.y - 14.0 - camera.y) * zoom + screen.y * 0.5;
+        let tw = hud_text_width(r, lookups, &rp.name, 0.8);
+        hud_text(
+            r,
+            lookups,
+            sx + 1.0 - tw * 0.5,
+            sy + 1.0,
+            0.8,
+            [0.0, 0.0, 0.0, 1.0],
+            &rp.name,
+        );
+        hud_text(
+            r,
+            lookups,
+            sx - tw * 0.5,
+            sy,
+            0.8,
+            [1.0, 1.0, 1.0, 1.0],
+            &rp.name,
+        );
+    }
+    // `Main.cs:62263` — `DrawCachedNPCs(this.DrawCacheNPCsOverPlayers,
+    // behindTiles: false)` draws the attached nebula brain suckler after
+    // the players (`DrawPlayers_AfterProjectiles`), before the items.
+    let empress_ctx = Some(crate::render::entities::EmpressDrawCtx {
+        day_time: world.day_time,
+        remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        empress_rage_mode: world.empress_rage_mode,
+        world_surface: world.world_surface,
+        expert: player.is_some_and(|p| p.buffs.expert_mode),
+    });
+    quads += draw_npcs(
+        r,
+        npc_assets,
+        npcs,
+        light,
+        style,
+        anim_time,
+        camera,
+        zoom,
+        screen,
+        crate::render::entities::NpcDrawPass::OverPlayers,
+        empress_ctx,
+        None,
+        latest_filter_strength,
+        Some(lookups),
+    );
+    quads
+}
+
+/// `Main.DrawWaters()`' foreground pass (`Main.cs:64005`): drawn after
+/// `DrawDust` (`:63998`) and before `DrawWires` (`:64008`). The fused draw
+/// region calls this from its per-frame range (`frame/draw.rs`); the world
+/// pass no longer emits it. The liquid draw list is rebuilt RNG-free (the
+/// bubble drain stays in the world pass's `InternalPrepareDraw`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_foreground_water(
+    r: &mut SpriteRenderer,
+    world: &World,
+    lookups: &assets::Lookups,
+    atlas: Option<&Atlas>,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    light: &LightMap,
+    style: &LightStyle,
+    anim_time: f32,
+    liquid_frames: (i32, i32),
+    liquid_alpha: &[f32; 15],
+    metrics: &tr_core::scene::SceneMetrics,
+    bg_style: i32,
+    player: Option<&Player>,
+) -> u32 {
+    if crate::env::no_liqfront() {
+        return 0;
+    }
+    let draw_to_screen = matches!(
+        style.mode,
+        tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
+    );
+    let area = crate::render::tile_pass::get_screen_draw_area(
+        !draw_to_screen,
+        crate::render::tile_pass::screen_draw_origin(
+            [camera.x, camera.y],
+            zoom,
+            [screen.x, screen.y],
+        ),
+        [screen.x / zoom, screen.y / zoom],
+        192,
+        world.width as i32,
+        world.height as i32,
+        false,
+        false,
+    );
+    let (liquid_x0, liquid_y0, liquid_x1, liquid_y1) = liquid_draw_area(&area);
+    let liquid_draws =
+        tr_core::liquid_draw::build(world, liquid_x0, liquid_y0, liquid_x1, liquid_y1);
+    let lava_opacity = player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0);
+    let mut water_style = crate::biome::calculate_water_style_with_fountain(
+        world,
+        metrics,
+        bg_style,
+        metrics.active_fountain_color,
+    );
+    if let Some(n) = crate::env::water_style() {
+        water_style = n.min(14);
+    }
+    draw_waters(
+        r,
+        world,
+        lookups,
+        atlas,
+        light,
+        style,
+        anim_time,
+        liquid_frames,
+        &liquid_draws,
+        LiquidPass::Foreground,
+        water_style,
+        liquid_alpha,
+        lava_opacity,
     )
 }
 
@@ -1706,7 +1924,7 @@ pub(crate) fn draw_tiles(
                         && (tr_core::flame::tile_flame(tile.kind)
                             || tr_core::flame::has_glow_branch(tile.kind));
                     let tile_black = active && !flame_tile && !wall_white;
-                    if light_is_zero(raw_l) && tile_black {
+                    if light_is_zero(raw_l, style.brightness) && tile_black {
                         if run_start < 0 {
                             run_start = tx;
                         }
@@ -3987,157 +4205,59 @@ pub(crate) fn draw_tiles(
         latest_filter_strength,
         Some(&*lookups),
     );
-    // `Main.DrawPlayers_AfterProjectiles` (`Main.cs:63961`; the cache twin
-    // `:58615`) — the players that are NOT locked to a tile.
-    draw_phase("player");
-    if !local_player_locked {
-        if let Some(p) = player {
-            stats.quads += draw_local_player(
-                r,
-                player_assets,
-                lookups,
-                p,
-                held,
-                armor,
-                light,
-                style,
-                anim_time,
-                camera,
-                zoom,
-                screen,
-                sparkle_seed,
-            );
-        }
-    }
-    for rp in remote {
-        // The `netOffset` accumulator (the C#'s `LegacyPlayerRenderer.cs:304`:
-        // `drawPlayer.position + drawPlayer.netOffset`): the snapshot position
-        // plus the decaying visual lag. In single-player/hosting the offsets
-        // are zero, so the drawn pixels are unchanged.
-        let mut p = Player::spawn(world);
-        let rx = rp.x + rp.off_x;
-        let ry = rp.y + rp.off_y;
-        p.x = rx;
-        p.y = ry;
-        p.prev_x = rx;
-        p.prev_y = ry;
-        p.vx = rp.vx;
-        p.vy = rp.vy;
-        p.facing = rp.facing;
-        p.on_ground = rp.on_ground;
-        p.leg_frame = rp.leg_frame;
-        p.body_frame = rp.body_frame;
-        p.gfx_off_y = 0.0;
-        // a14-g19-8: the `135 DeadPlayer` ghost alpha (`immuneAlpha`,
-        // `MessageBuffer.cs:4301-4309`) rides the peer snapshot; the local
-        // draw path's `GetImmuneAlpha` consumer reads it.
-        p.immune_alpha = rp.immune_alpha;
-        stats.quads += draw_player(
+    // The fused `All` walk stops its world pass at `npcs_projectiles`: the
+    // C# `DoDraw` draws the after-projectile tail — `DrawPlayers_AfterProjectiles`
+    // (`Main.cs:63961`), the cached over-player NPCs (`:63968`), the
+    // `essScale` drift (`:63969-63982`), `DrawItems` (`:63983`) and the
+    // foreground `DrawWaters` (`:64005`) — AFTER `DrawProjectiles` (`:63956`)
+    // and around `DrawRain`/`DrawGore`/`DrawDust` (`:63984-63998`). Those
+    // run from `frame/draw.rs`'s per-frame range now (c1443-c1447), before
+    // the rain and wires passes. The split tile filters (`Screen` /
+    // `ScreenExtras` / `ScreenBehindNonSolid`, the layer-targets
+    // direct-screen blocks) keep the entity tail here; the foreground water
+    // is drawn by those paths' own water composite.
+    if tile_filter != TileFilter::All {
+        stats.quads += draw_post_projectile_players_and_npcs(
             r,
-            player_assets,
+            world,
             lookups,
-            &p,
-            None,
-            [0, 0, 0],
+            player_assets,
+            player,
+            held,
+            armor,
             light,
             style,
             anim_time,
             camera,
             zoom,
             screen,
+            sparkle_seed,
+            remote,
+            npc_assets,
+            npcs,
+            latest_filter_strength,
         );
-        let sx = (p.x + player::WIDTH * 0.5 - camera.x) * zoom + screen.x * 0.5;
-        let sy = (p.y - 14.0 - camera.y) * zoom + screen.y * 0.5;
-        let tw = hud_text_width(r, lookups, &rp.name, 0.8);
-        hud_text(
-            r,
-            lookups,
-            sx + 1.0 - tw * 0.5,
-            sy + 1.0,
-            0.8,
-            [0.0, 0.0, 0.0, 1.0],
-            &rp.name,
-        );
-        hud_text(
-            r,
-            lookups,
-            sx - tw * 0.5,
-            sy,
-            0.8,
-            [1.0, 1.0, 1.0, 1.0],
-            &rp.name,
-        );
+        // `Main.DrawItems` (`Main.cs:62278`) — the dropped items are drawn
+        // AFTER the players and the NPCs.
+        for it in items {
+            // W4-g15 lane 5 — the mana-crystal pulse reads `Main.mouseTextColor`
+            // (`Main.cs:38724-38725`); it rides `params` (the same value the
+            // torch/lava light pulses read, already in the G6 `light_params`).
+            stats.items += it.draw(
+                r,
+                lookups,
+                light,
+                style,
+                anim_time,
+                params.mouse_text_color,
+                *ess_scale,
+                params.disco,
+            );
+        }
     }
-    // `Main.cs:62263` — `DrawCachedNPCs(this.DrawCacheNPCsOverPlayers,
-    // behindTiles: false)` draws the attached nebula brain suckler after
-    // the players (`DrawPlayers_AfterProjectiles`), before the items.
-    draw_phase("npcs_over_players");
-    stats.quads += draw_npcs(
-        r,
-        npc_assets,
-        npcs,
-        light,
-        style,
-        anim_time,
-        camera,
-        zoom,
-        screen,
-        crate::render::entities::NpcDrawPass::OverPlayers,
-        empress_ctx,
-        None,
-        latest_filter_strength,
-        Some(&*lookups),
-    );
-    // `Main.cs:63969-63982`: the `essScale` drift runs after
-    // `DrawCachedNPCs(DrawCacheNPCsOverPlayers, ...)` and BEFORE `DrawItems`
-    // (`:63983`), behind `!Main.gamePaused` — everything above (tiles, NPCs,
-    // players) read the previous draw's value, the items below the new one.
-    // Only the fused `All` walk (one per DoDraw) steps the shared field; the
-    // split layer callbacks and the capture passes carry local copies.
-    if !game_paused && matches!(tile_filter, TileFilter::All) {
-        crate::item_lights::update_ess_scale(ess_scale, ess_dir);
-    }
-    // `Main.DrawItems` (`Main.cs:62278`) — the dropped items are drawn
-    // AFTER the players and the NPCs (the C#'s entity section: the
-    // projectiles → the players → the NPCs over the players → the items).
-    draw_phase("items");
-    for it in items {
-        // W4-g15 lane 5 — the mana-crystal pulse reads `Main.mouseTextColor`
-        // (`Main.cs:38724-38725`); it rides `params` (the same value the
-        // torch/lava light pulses read, already in the G6 `light_params`).
-        stats.items += it.draw(
-            r,
-            lookups,
-            light,
-            style,
-            anim_time,
-            params.mouse_text_color,
-            *ess_scale,
-            params.disco,
-        );
-    }
-    // `Main.DrawLiquid(bg: false, ...)` runs after entities: the foreground water
-    // layer tints everything that stands in it. S1-G-13 consumers: the
-    // waterTarget callback owns this pass under the gated path
-    // (`Main.RenderWater` → `DrawWaters()`, `Main.cs:57371-57386`, composited
-    // at `:62308`); the direct-screen block skips it.
-    if tile_filter == TileFilter::All && !crate::env::no_liqfront() {
-        stats.liquids += draw_waters(
-            r,
-            world,
-            lookups,
-            atlas,
-            light,
-            style,
-            anim_time,
-            liquid_frames,
-            &liquid_draws,
-            LiquidPass::Foreground,
-            water_style,
-            liquid_alpha,
-            lava_opacity,
-        );
-    }
+    // `ess_dir` rides the fused tail's drift in `frame/draw.rs`
+    // (`Main.cs:63969-63982`); the split filters never stepped it.
+    let _ = &ess_dir;
     if let Some((tx, ty)) = edit_target {
         let white = r.white_uv();
         let pos = [tx as f32 * TILE_PX, ty as f32 * TILE_PX];
@@ -4348,7 +4468,7 @@ pub(crate) fn draw_wall_layer_with_sight(
             // 318 both repaint white BEFORE the black test (`:104-115`), so
             // they draw even in an unlit cell (J1-5).
             let wall_white = world.fullbright_wall(tx, ty) || tile.wall == WALL_ECHO;
-            if light_is_zero(light.get(tx, ty)) && !wall_white {
+            if light_is_zero(light.get(tx, ty), style.brightness) && !wall_white {
                 // B02 + a16-t06-3: `DrawOwnBlacks` paints EVERY zero-light
                 // wall black, independent of the tile's active flag AND of
                 // `WallID.Sets.Transparent` — `WallDrawing.cs:106-110` has no
@@ -4800,7 +4920,7 @@ pub(crate) fn bilerp_corners(c: [[f32; 3]; 4], u: f32, v: f32) -> [f32; 3] {
 #[allow(clippy::too_many_arguments)]
 #[inline]
 /// The plain flat arm's source rect: C#'s `normalTileRect`, the ONE rectangle
-/// `TileDrawing.DrawSingleTile`'s switch mutates (`TileDrawing.cs:1007`); the
+/// `TileDrawing.DrawSingleTile`'s switch mutates (`TileDrawing.cs:1016`); the
 /// plain arm (`:1523`) and the half-brick arm (`:1663`, a16-t07-2) are its two
 /// draw sites. That is why case 80's biome-cactus row shift (`src_y_shift`,
 /// `:1132-1147`) applies here and to no other arm — the slice, slope and edge
@@ -6465,7 +6585,7 @@ mod tests {
             "draw_wall_layer lifts the same flag (J1-5)"
         );
         assert!(
-            layer.contains("if light_is_zero(light.get(tx, ty)) && !wall_white {"),
+            layer.contains("if light_is_zero(light.get(tx, ty), style.brightness) && !wall_white {"),
             "draw_wall_layer's black test exempts them too (J1-5)"
         );
     }
@@ -6549,7 +6669,7 @@ mod tests {
         // dropped AIR+wall cells before the tile walk) and runs BEFORE the
         // atlas-sheet lookup (the C# `DrawOwnBlacks` arm precedes LoadWall).
         let dark = &wall_layer[wall_layer
-            .find("if light_is_zero(light.get(tx, ty)) && !wall_white {")
+            .find("if light_is_zero(light.get(tx, ty), style.brightness) && !wall_white {")
             .expect("the wall black arm")
             ..wall_layer
                 .find("// A lit/white wall ends the dark run.")
@@ -6560,7 +6680,7 @@ mod tests {
             "a16-t06-3: glass walls black like every other zero-light wall"
         );
         assert!(
-            wall_layer.find("if light_is_zero(light.get(tx, ty))").unwrap()
+            wall_layer.find("if light_is_zero(light.get(tx, ty), style.brightness)").unwrap()
                 < wall_layer.find(".missing_walls.insert").unwrap(),
             "B02: black is decided before the sheet lookup"
         );
@@ -6578,7 +6698,7 @@ mod tests {
             "R-2: the flame exclusion applies to the tile arm only"
         );
         assert!(
-            wall_half.contains("if light_is_zero(raw_l) && tile_black {"),
+            wall_half.contains("if light_is_zero(raw_l, style.brightness) && tile_black {"),
             "B02: the wall target's black arm is the tile black only"
         );
         assert!(

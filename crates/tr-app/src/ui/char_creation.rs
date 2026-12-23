@@ -820,7 +820,7 @@ fn preview_eyelid_layer(
 /// (`PlayerDrawSet.cs:2040-2042`).
 /// Kept here (rather than extending the shared helper) so
 /// `ui/char_select.rs`'s card path is untouched.
-fn draw_character_preview(
+pub(crate) fn draw_character_preview(
     r: &mut SpriteRenderer,
     assets: &PlayerAssets,
     variant: i32,
@@ -2062,8 +2062,6 @@ pub const UI_CHARACTER_SIZE: [f32; 2] = [59.0, 58.0];
 /// `PreparePetProjectiles` (`UICharacter.cs:55-66`): the preview shows one
 /// pet dummy when `!hideMisc[0]` and `miscEquips[0]` is not air — the item's
 /// `shoot` id becomes the dummy projectile. Returns the pet's projectile id.
-#[allow(dead_code)] // the card preview draws no pets yet (the .plr misc
-// equips are not read; the creation preview's player is always fresh)
 pub fn preview_pet_shoot(hide_misc0: bool, misc0_is_air: bool, misc0_shoot: i32) -> Option<i32> {
     if !hide_misc0 && !misc0_is_air {
         Some(misc0_shoot) // `:57-64`
@@ -2075,7 +2073,6 @@ pub fn preview_pet_shoot(hide_misc0: bool, misc0_is_air: bool, misc0_shoot: i32)
 /// `GetPlayerPosition`'s pet shift (`UICharacter.cs:122-130`): with a pet
 /// dummy the anchor moves 10 px left (`:125-128`). The base anchor is
 /// [`preview_anchor`].
-#[allow(dead_code)] // the card preview draws no pets yet
 pub fn preview_anchor_with_pet(preview: [f32; 4], has_pet: bool) -> [f32; 2] {
     let mut a = preview_anchor(preview);
     if has_pet {
@@ -2088,7 +2085,6 @@ pub fn preview_anchor_with_pet(preview: [f32; 4], has_pet: bool) -> [f32; 2] {
 /// `position = playerPosition + (0, player.height) + (20, 0) + (0,
 /// -projectile.height)`, `velocity = (0.1, 0)`, `direction = 1`. Returns the
 /// pet's top-left for a 42 px player hitbox height.
-#[allow(dead_code)] // the card preview draws no pets yet
 pub fn preview_pet_position(anchor: [f32; 2], pet_height: f32) -> [f32; 2] {
     [anchor[0] + 20.0, anchor[1] + 42.0 - pet_height]
 }

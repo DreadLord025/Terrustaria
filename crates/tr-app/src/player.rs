@@ -2974,6 +2974,14 @@ pub struct Player {
     /// W4-e1 — `Player.lastPortalColorIndex` (`Player.cs:37477-37480`,
     /// style 4): the portal colour pick (`PortalHelper.GetPortalColor`).
     pub last_portal_color_index: i32,
+    /// `Player.portalPhysicsFlag` (`Player.cs:2984`, set by `Teleport` style 4
+    /// `:37826`): landing or a jump clears it (`:25831-25833`); while it is set
+    /// (or the Portal Gun 3384 is held) `_portalPhysicsTime = 30` (`:25833-25836`).
+    pub portal_physics_flag: bool,
+    /// `Player._portalPhysicsTime` (`Player.cs:2982`): `PortalPhysicsEnabled`
+    /// (`:4019-4027`) is `> 0 && !mount.Active` -> `maxFallSpeed = 35`
+    /// (`:24557-24560`) and no airborne run friction (`:20187`).
+    pub portal_physics_time: i32,
     /// W4-e1 — `Player.setSolar`/`solarCounter`/`solarShields`
     /// (`Player.cs:16366-16402` `ApplySetBonus_Solar`, site 16389): the
     /// Solar Flare set's shield-charge machine. `set_solar` grants from the
@@ -3408,6 +3416,17 @@ pub struct Player {
     /// `Player.cs:3084-3096` etc.) — `luck.rs`, rebuilt every tick by
     /// `RecalculateLuck` (`Player.cs:29137-29164`).
     pub luck_state: LuckState,
+    /// `Main.Difficulty` (`Main.cs:2901-2923`) folded from the live app
+    /// (`App::world_difficulty`) each tick by `world_sim/player::update_player`;
+    /// the Classic 1.0 default covers the app-less test harnesses. Read by
+    /// `update_luck`'s Torch God ctx (`Player.cs:17988`).
+    pub world_difficulty: f32,
+    /// `Main.dayRate` (`Main.cs:6482-6508`) folded with the Journey powers
+    /// (`weather_day_rate`) each tick by `world_sim/player::update_player`;
+    /// `None` falls back to the base `World::day_rate()` (test harnesses).
+    /// Read by `update_luck`'s luck decays (`Player.cs:18208`, `:18941`,
+    /// `:29415`).
+    pub main_day_rate: Option<i32>,
     /// `Player.cs:10353` — buff 120 (Stinky) sets `talkNPC = -1`. The port's
     /// talk latch lives on the App, so the inline 120 arm raises this flag
     /// and the world-sim tick clears `app.talk_npc` after
@@ -4296,6 +4315,10 @@ pub struct Player {
     /// split around the floor drain so the stream order is C#'s
     /// run -> FloorVisuals -> trail.
     pending_basilisk_floor_split: bool,
+    /// `Mount.CastSuperCartLaser` (`Mount.cs:4860` → `:5268-5300`): set by
+    /// `update_mount_effects` when the Super Cart is live; drained on the
+    /// `UpdatePlayers` stream where the pool + NPC roster are available.
+    pending_super_cart_laser: bool,
     /// W4-f6 wiring — `Player.basiliskCharge` (`Player.cs:842`): the
     /// Basilisk's charge accumulator (`Mount.cs:4089-4093` folds it,
     /// `:4121-4133` reads it). PLAYER state — survives the dismount (the
@@ -6191,6 +6214,8 @@ impl Player {
             teleport_time: 0.0,
             teleport_style_id: 0,
             last_portal_color_index: 0,
+            portal_physics_flag: false,
+            portal_physics_time: 0,
             solar_counter: 0,
             solar_shields: 0,
             solar_dashing: false,
@@ -6272,6 +6297,8 @@ impl Player {
             death_reason: None,
             next_hurt_reason: None,
             luck_state: LuckState::default(),
+            world_difficulty: 1.0,
+            main_day_rate: None,
             talk_npc_reset: false,
             zones: tr_core::scene::Zones::default(),
             held_torch_style: None,
@@ -6480,6 +6507,7 @@ impl Player {
             pending_splash_dust: None,
             pending_mount_dust: Vec::new(),
             pending_basilisk_floor_split: false,
+            pending_super_cart_laser: false,
             time_for_visuals: 0.0,
             wind_for_visuals: 0.0,
             wind_in_place: false,
@@ -8226,6 +8254,7 @@ impl Player {
         self.pending_splash_dust = None;
         self.pending_mount_dust.clear();
         self.pending_basilisk_floor_split = false;
+        self.pending_super_cart_laser = false;
         self.pending_wing_air_dust = None;
         self.pending_rocket_flame_dust = None;
         self.hover_light = None;
@@ -8682,8 +8711,8 @@ impl Player {
     /// so the dead tick clears the flags itself.
     ///
     /// Unported in the port: `shimmerUnstuckHelper` / `timeShimmering`
-    /// (`:17027-17028`), `forcedGravity` (`:17029`, no field), `_portalPhysicsTime`
-    /// (`:17030`, no field), `gem` (`:17032`), `setForbiddenCooldownLocked`
+    /// (`:17027-17028`), `forcedGravity` (`:17029`, no field), `gem` (`:17032`),
+    /// `setForbiddenCooldownLocked`
     /// (`:17078`), `yoraiz0rDarkness` (`:17084`), `hasFloatingTube`..`leinforsHair`
     /// (`:17085-17089`), `musicBox` / `musicBoxSilence` (`:17090-17091`,
     /// audio-env derived) and `gravDir` (`:17093`, always 1 in the port).
@@ -8692,6 +8721,8 @@ impl Player {
     fn clear_dead_tick_flags(&mut self) {
         // `:17026`: `isPerformingJump_DownDash = false`.
         self.is_performing_jump_down_dash = false;
+        // `:17030`: `_portalPhysicsTime = 0` (death clears the portal window).
+        self.portal_physics_time = 0;
         // `:17031`: `MountFishronSpecialCounter = 0f`.
         self.mount_fishron_special_counter = 0.0;
         // `:17033`: `ownedLargeGems = (byte)0`.
@@ -12563,6 +12594,24 @@ impl Player {
             if let Some(voice) = Self::voice_slot_of(kind) {
                 self.voice_override = voice;
             }
+            // c13284 — `ApplyEquipFunctional` `:14479-14482`: the functional
+            // Glass Slipper (5077) runs `DoGlassSlipperSparkles` here, at the
+            // `UpdateEquips` read moment (`:25814`, before movement); one
+            // snapshot per worn slipper (the vanity 13..19 twin is queued by
+            // the vanity loop). The hide gate is this block's own
+            // `!hideVisibleAccessory[itemSlot]` (`:14471`).
+            if kind == 5077 {
+                let (cx, cy) = self.center();
+                self.pending_glass_slipper_dust.push(
+                    crate::player_dust2::GlassSlipperDust {
+                        cx,
+                        cy,
+                        facing: self.facing,
+                        // `CanSpawnWalkingEffects` (`:36088-36091`).
+                        walking: self.vx.abs() + self.vy.abs() > 1.0,
+                    },
+                );
+            }
             // The wolf-force pair (`:14294-14298`) is `ApplyEquipVanity`, not
             // the functional path — granted by the 13..19 loop below
             // (a08-p28-4).
@@ -14142,6 +14191,17 @@ impl Player {
         if self.time_since_last_immune_get >= 10000 {
             self.time_since_last_immune_get = 10000;
                 }
+        // `Player.cs:24783-24794`: a mounted player's down-dash cancels, and
+        // `downDashTime` counts the ticks spent in `isPerformingJump_DownDash`
+        // (the ground-pound crit gate `32 * downDashTime > 300`, `:29025`).
+        if self.is_performing_jump_down_dash && self.mount.is_active() {
+            self.is_performing_jump_down_dash = false;
+        }
+        if self.is_performing_jump_down_dash {
+            self.down_dash_time += 1;
+        } else {
+            self.down_dash_time = 0;
+        }
         // W4-c36 — `Player.cs:24795-24799`: the rigged-chest death window
         // decays one per tick, floored at 0 (`KillMe`'s `> 0` test reads it).
         self.deadmans_chest_death_frames -= 1;
@@ -14430,9 +14490,11 @@ impl Player {
                 // F1-3 review follow-up: `controlUp` is the PREVIOUS tick's
                 // value (`:24561` precedes the input CopyInto `:24948`);
                 // `isPerformingJump_DownDash` is the live predicate;
-                // `portal_physics` stays false until the portal lane lands.
+                // `portal_physics` is `PortalPhysicsEnabled` (`:4019-4027`:
+                // `_portalPhysicsTime > 0 && !mount.Active`).
                 control_up: prev_control_up,
                 down_dash: self.is_performing_down_dash(),
+                portal_physics: self.portal_physics_time > 0 && !self.mount.is_active(),
                 // `:24612-24615`: buff 164 (Moon Lord debuff) zeroes gravity —
                 // the buff arm sets `vortex_debuff`, `ResetEffects` clears it.
                 vortex_debuff: self.vortex_debuff,
@@ -14487,6 +14549,193 @@ impl Player {
         if !self.cart_mount_active() {
             self.on_wrong_ground = false;
         }
+        // `Player.cs:25398-25415`: the petrify edge (C# slot: BEFORE
+        // `ResetEffects` `:25672`, so `self.stoned` still holds the previous
+        // tick's `UpdateBuffs` scan result and clears on the next tick).
+        let stoned = self.stoned;
+        if stoned != self.last_stoned {
+            if stoned {
+                let cx = self.x + self.width * 0.5;
+                // `Player.cs:25402-25403`: `(int)(20.0 *
+                // EnemyDamageMultiplier.Sample(Main.Difficulty))` — the
+                // override-first Main.Difficulty (Journey slider).
+                let difficulty = self.main_difficulty(world);
+                let dmg = (20.0 * Self::enemy_damage_multiplier(difficulty)) as i32;
+                // `Player.cs:25403` — `Hurt(PlayerDeathReason.ByOther(5), ..)`.
+                self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(5));
+                self.hurt_inner(
+                    dmg,
+                    cx,
+                    false,
+                    rng,
+                    true,
+                    false,
+                    HurtSource::Other,
+                    crate::id_tables::IMMUNITY_GENERAL,
+                );
+            }
+            // `Player.cs:25405`: the transition's Dig-0 plays on BOTH edges;
+            // the 20-dust burst (`:25405-25413`) rides the same edge gate.
+            self.pending_stoned_transition = true;
+        }
+        self.last_stoned = stoned;
+
+        // `Player.cs:25473-25563`: the fall-damage block — at the C# slot
+        // before `ResetEffects`/`UpdateBuffs` and before the movement
+        // (`JumpMovement` `:26929`, `DashMovement`), reading the pre-movement
+        // position and flags. `resting_before_gravity` is the tick-head
+        // `velocity.Y == 0` snapshot (`:25479`).
+        if resting_before_gravity {
+            // `num10 = 25 + extraFall` (`Player.cs:25481-25482`); the mount addendum
+            // (`Player.cs:25481-25486`): `25 + extraFall` + the mount's own.
+            let threshold = 25 + self.extra_fall + self.mount.extra_fall();
+            // `num11` is int-truncated on both ends (`Player.cs:25487`).
+            let mut fell = (self.y / TILE_PX) as i32 - self.fall_start;
+            // `:25488-25499`: the zeroing — a flying mount and the bunny
+            // (type 1) nullify.
+            if self.mount.can_fly() || self.mount.kind() == 1 {
+                fell = 0;
+            }
+            // `Player.cs:25492-25495`: a track rider resting on rails takes no
+            // fall damage — `Minecart.OnTrack` reads the magnet tile. c1316:
+            // the C# gate is `mount.AnyTrackRider` (carts + roller skates).
+            if self.any_track_rider()
+                && minecart::on_track(
+                    world,
+                    Vec2::new(self.x, self.y),
+                    WIDTH as i32,
+                    self.body_height() as i32,
+                )
+            {
+                fell = 0;
+            }
+            // `Player.cs:25500-25504`: the Dead-Cells down-dash zeroes the
+            // fall distance and calls `DoDeadCellsGroundPoundEffect()`
+            // (`:29015-29051`: 128/176-px 30-dmg knockback 10/20 AoE + the
+            // DeadCellsDownDashExplosion particle). The request queues here
+            // and the world-sim drains it (`take_ground_pound`).
+            if self.is_performing_jump_down_dash {
+                fell = 0;
+                let crit = 32 * self.down_dash_time > 300;
+                let (radius, knockback) = if crit {
+                    (176.0f32, 20.0f32)
+                } else {
+                    (128.0f32, 10.0f32)
+                };
+                let (cx, cy) = self.center();
+                self.pending_ground_pound = Some(GroundPoundRequest {
+                    position: Vec2::new(cx, cy + ((self.height as i32) / 2 - 4) as f32),
+                    movement: Vec2::new(radius, 1.0),
+                    info: if crit { 1 } else { 0 },
+                    center: Vec2::new(cx, cy),
+                    radius,
+                    knockback,
+                    crit,
+                    critter_shield: self.dont_hurt_critters,
+                });
+            }
+            // The cloud/soft-tile scan (`Player.cs:25505-25527`): the tile row
+            // under the feet across the hitbox's x-extent.
+            let tx0 = (self.x / TILE_PX) as i32;
+            let tx1 = ((self.x + self.width) / TILE_PX) as i32;
+            // `Player.cs:25509` reads `base.height` — the live hitbox height
+            // (the mount framework's equip for its mounts; the cart's 52) scans
+            // the tile row, not the row above it.
+            let ty = ((self.y + self.body_height() + 1.0) / TILE_PX) as i32;
+            for tx in tx0..=tx1 {
+                if let Some(t) = world.tile(tx, ty) {
+                    if t.active()
+                        && (tr_core::tiledata::SET_CLOUDS.has(t.kind)
+                            || t.kind == 666
+                            || (t.kind == 19 && (t.frame_y / 18) == 49))
+                    {
+                        fell = 0;
+                        break;
+                    }
+                }
+            }
+            if stoned {
+                // `Player.cs:25528-25540`: petrified — a fixed 2-tile grace and
+                // 20 damage per tile; extraFall and the mount multiplier are
+                // ignored, and the immunity clears AFTER the hit.
+                let dmg = (fell - 2) * 20;
+                if dmg > 0 {
+                    let cx = self.x + self.width * 0.5;
+                    // `Player.cs:25533` — the default General counter.
+                    // `Hurt(PlayerDeathReason.ByOther(5), ..)`.
+                    self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(5));
+                    self.hurt_inner(
+                        dmg,
+                        cx,
+                        false,
+                        rng,
+                        true,
+                        false,
+                        HurtSource::Other,
+                        crate::id_tables::IMMUNITY_GENERAL,
+                    );
+                    // `Player.cs:25534` — `immune = false` after the stoned
+                    // Hurt (NOT `hurt_cd = 0`, which never clears the flag:
+                    // the General-lane gate reads `immune`). The countdown
+                    // would otherwise re-hold the just-armed window
+                    // (a08-p33-1).
+                    self.immune = false;
+                    self.immune_time = 0;
+                    self.hurt_cd = 0.0;
+                    // W4-c36 — `Player.cs:25535-25538`: `if (!dead &&
+                    // statLife <= statLifeMax2 / 10)` → LUCKY_BREAK ("Hit").
+                    // c1321: the threshold is the EFFECTIVE max `stat_life_max2`
+                    // (the base `max_hp` plus the Lifeforce/equip adds), not the
+                    // base `max_hp`; `hp > 0` is the `!dead` test (the port
+                    // latches `dead` in the later death seam).
+                    if self.hp > 0 && self.hp <= self.stat_life_max2 / 10 {
+                        self.pending_lucky_break = true;
+                    }
+                }
+            } else if (fell > threshold) && !self.no_fall_dmg && !self.has_wings {
+                // `Player.cs:25541-25557`: `(fell - threshold) * 10` damage with
+                // hitDirection 0 — no knockback — and `immune = false` forced
+                // BEFORE the Hurt so the hit lands through any iframes.
+                // `:25545-25548`: the mount's `FallDamage` scales the hit
+                // (only while a mount is active — the C# gates on
+                // `mount.Active`).
+                let dmg = if self.mount.is_active() {
+                    (((fell - threshold) * 10) as f32 * self.mount.fall_damage()) as i32
+                } else {
+                    (fell - threshold) * 10
+                };
+                // `:25543` — `immune = false` runs unconditionally; the Hurt
+                // and the event-8 test sit under `if (num17 > 0)` (`:25549`).
+                self.immune = false;
+                if dmg > 0 {
+                    self.hurt_fall(dmg, rng);
+                    // W4-c36 — `:25552-25555`: the LUCKY_BREAK test only on a real
+                    // hit (`hp > 0` = the `!dead` test) against the effective
+                    // `stat_life_max2` (c1321).
+                    if self.hp > 0 && self.hp <= self.stat_life_max2 / 10 {
+                        self.pending_lucky_break = true;
+                    }
+                }
+            }
+            self.fall_start = (self.y / TILE_PX) as i32;
+        }
+        // `Player.cs:25560-25563`: the continuous reset — jumping, liquid,
+        // slowFall keep the fall origin at the current row (the C#'s
+        // `base.wet` covers honey too — the port's water-only `in_water`
+        // stand-in stays, docs/ANALYSIS.md Phase 4).
+        if self.jump > 0
+            || self.rocket_delay > 0
+            || self.wet
+            || self.lava_wet
+            || self.honey_wet
+            || self.shimmer_wet
+            || self.slow_fall
+            || self.space_scale < 0.8
+            || self.tongued
+        {
+            self.fall_start = (self.y / TILE_PX) as i32;
+        }
+
         // `Player.ResetEffects` + `UpdateBuffs`' slot scan (`Player.cs:18376/
         // :9940`, the debuff rows `:10112-10132`, Weak `:11986-11992`, Webbed
         // `:11938-11956`, Darkness→blind `:11798-11801`): the flags derive per
@@ -16060,6 +16309,11 @@ impl Player {
                 }
             }
         }
+        // `Player.cs:25810-25813`: `if (_portalPhysicsTime > 0) _portalPhysicsTime--;`
+        // runs BEFORE UpdateEquips.
+        if self.portal_physics_time > 0 {
+            self.portal_physics_time -= 1;
+        }
         self.update_equips(world, rng, projectiles.as_deref_mut(), npcs);
         // a08-ad01-4 — `Player.cs:13029-13035`: the C# writes the
         // `BUFF_IMMUNITY_ROWS` rows inside `ApplyEquipFunctional`, whose only
@@ -16099,6 +16353,16 @@ impl Player {
         if self.equipped[0] == 5101 || self.equipped[10] == 5101 {
             self.do_eyebrella_rain_effect(world, allow_rain, rng);
             self.eyebrella_cloud = true;
+        }
+        // `:25831-25836` — the portal-physics tail: landing (`velocity.Y == 0`)
+        // or a jump clears `portalPhysicsFlag`; the flag (or holding the Portal
+        // Gun 3384 = `inventory[selectedItem].type`, the `held_item_kind`
+        // snapshot) re-arms the 30-tick `_portalPhysicsTime` window.
+        if self.vy == 0.0 || self.control_jump {
+            self.portal_physics_flag = false;
+        }
+        if self.held_item_kind == 3384 || self.portal_physics_flag {
+            self.portal_physics_time = 30;
         }
         // `Player.cs:25634` — `UpdateSunScorch` right after `UpdateEquips`.
         // The live sim runs the canonical `sun_scorch::update_sun_scorch`
@@ -16722,13 +16986,6 @@ impl Player {
         // movementAbilitiesCache.PasteInto(this);` (`PlayerMovementAccsCache.cs:
         // 31-72`). c1310.
         self.sync_movement_abilities_cache();
-        // c1320 — `Player.cs:25479`/`:25500-25504`: the fall block reads
-        // `isPerformingJump_DownDash` BEFORE the `:26241-26244` maintenance's
-        // `RefreshDoubleJumps()` (`:23040` clears the flag). The port's fall
-        // block runs post-movement, so latch the pre-maintenance value here
-        // (ahead of `clear_stale_jumps`, whose `vy == 0 || sliding` arm would
-        // otherwise clear a still-live down-dash on the landing tick).
-        let down_dash_at_fall_check = self.is_performing_jump_down_dash;
         // `Player.cs:26229-26283` — the per-tick extra-jump maintenance
         // (`mount.BlockExtraJumps` clears every can-flag; a rest/slide tick
         // runs `RefreshDoubleJumps`; an airborne tick clears the can-flag of
@@ -17577,6 +17834,11 @@ impl Player {
         // compares the pre-snap position (a08-p33-2).
         self.old_x = self.x;
         self.old_y = self.y;
+        // c13267/c13268 — `Player.cs:28267-28275`: `falling` is captured from
+        // the PRE-TrackCollision velocity (the C# computes it ahead of
+        // `Minecart.TrackCollision` `:28315`), not from the rewritten
+        // `self.vy` the track block writes back below.
+        let falling = self.vy > gravity || self.vy < -gravity;
         let was_on_track = self.on_track; // `:28287` `flag32` - the off-rail JumpingSound delegate (the fart carts' Item16, see below)
         self.on_track = false; // `:28288`
         let mut hit_switch_flag = false; // `flag33`
@@ -17784,20 +18046,10 @@ impl Player {
         // (The `oldPosition` capture moved above `Minecart.TrackCollision` —
         // `Player.cs:28265` precedes `:28315`; a08-p33-2.)
         // W4-f3 seal (KEEP-E1, e1 3245d624 / g66 248f0ff4d) — `Player.cs:28267-
-        // 28275`: the `falling` flag captures the PRE-integration velocity at the
-        // movement head (|vy| > gravity), so a landing tick arrives at FloorVisuals
-        // (`:28481`) with vy == 0 but falling == true and fires the 20-dust burst.
-        // The old rest-path capture read the POST-collision vy (always 0 at rest),
-        // so the landing burst never fired. e1 and g66 both already carry this
-        // head capture; f3 adopts it here (the e1b-141 merge dedupes to one).
-        // W4-e10 — `Player.cs:28267-28275`: the `falling` latch reads the
-        // post-gravity PRE-collision velocity (the gravity adds ran above,
-        // `:26990`/`:27218`); `FloorVisuals(falling)` (`:28481`) forwards
-        // it to `MakeFloorDust`'s hive-landing cue (`:23966`).
-        // W4-g66 — `Player.cs:28267-28275`: `falling` reads the PRE-integration
-        // velocity outside ±gravity; `FloorVisuals(falling)` below spends it
-        // on the landing burst's 20-puff arm.
-        let falling = self.vy > gravity || self.vy < -gravity;
+        // 28275`: the `falling` flag (captured pre-TrackCollision above) is the
+        // PRE-integration velocity (|vy| > gravity), so a landing tick arrives
+        // at FloorVisuals (`:28481`) with vy == 0 but falling == true and fires
+        // the 20-dust burst.
         self.move_vanilla(world, input.down, gravity);
         // `Player.cs:28058-28061`: leaving the liquid clamps a held jump boost
         // to `jumpHeight / 5` unless a slime mount's wet window is armed. The
@@ -17820,207 +18072,8 @@ impl Player {
             self.pending_switch_trip = Some(((m.x / 16.0) as i32, (m.y / 16.0) as i32));
         }
 
-        // `Player.cs:25398-25415`: the tick petrification lands, a flat hit —
-        // `Player.cs:25398-25403`: the tick petrification lands, a flat hit -
-        // the difficulty multiplier is 1 (classic) until M6-CREATIVE lands.
-        // The transition (either direction) queues the 20-puff type-1 burst
-        // (`:25405-25413`); the C#'s `PlaySound(0)` (`:25405`) is a cited seam
-        // (the port's stoned hurt rides `hurt_inner`'s own cue).
-        // `Player.cs:25398-25413`: the tick petrification lands, a flat hit —
-        // W4-e10: the transition EDGE (both directions) queues the case-0
-        // Dig play at the top-left + the 20-dust burst (`:25405-25412`)
-        // for the drain (the audio/dust/stream owner).
-        let stoned = self.buffs.find_buff_index(156).is_some();
-        if stoned != self.last_stoned {
-            if stoned {
-                let cx = self.x + self.width * 0.5;
-                // `Player.cs:25402-25403`: `(int)(20.0 *
-                // EnemyDamageMultiplier.Sample(Main.Difficulty))` — not a
-                // flat 20 (a08-p33-4). The port's difficulty source is the
-                // buff-engine mode pair (`buffs.rs:199`) plus the For-the-
-                // Worthy bump, the same formula `App::world_difficulty` uses.
-                let difficulty = (if self.buffs.master_mode {
-                    3.0
-                } else if self.buffs.expert_mode {
-                    2.0
-                } else {
-                    1.0
-                }) + if world
-                    .seeds
-                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
-                {
-                    1.0
-                } else {
-                    0.0
-                };
-                let dmg = (20.0 * Self::enemy_damage_multiplier(difficulty)) as i32;
-                // `Player.cs:25403` — `Hurt(PlayerDeathReason.ByOther(5), ..)`.
-                self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(5));
-                self.hurt_inner(
-                    dmg,
-                    cx,
-                    false,
-                    rng,
-                    true,
-                    false,
-                    HurtSource::Other,
-                    crate::id_tables::IMMUNITY_GENERAL,
-                );
-            }
-            // `Player.cs:25405`: the transition's Dig-0 plays on BOTH edges;
-            // the 20-dust burst (`:25405-25413`) rides the same edge gate and
-            // drains AFTER the Dig's case-0 draws (the transition drain owns
-            // the sound; the old duplicate per-edge sound queue was removed so
-            // the Dig is never replayed twice on one edge).
-            self.pending_stoned_transition = true;
-        }
-        self.last_stoned = stoned;
-
-        // `Player.cs:25473-25563`: the fall-damage block — the whole thing runs
-        // whenever the player was at rest at the pre-movement test
-        // (`resting_before_gravity`; C# `:25479` reads `velocity.Y == 0`
-        // BEFORE the integration adds gravity — a08-p33-5).
-        // `:26241-26244`: every rest tick re-arms the granted extra jumps.
-        if resting_before_gravity {
-            self.refresh_double_jumps();
-            // `num10 = 25 + extraFall` (`Player.cs:25481-25482`); the mount addendum
-            // (`Player.cs:25481-25486`): `25 + extraFall` + the mount's own.
-            let threshold = 25 + self.extra_fall + self.mount.extra_fall();
-            // `num11` is int-truncated on both ends (`Player.cs:25487`).
-            let mut fell = (self.y / TILE_PX) as i32 - self.fall_start;
-            // `:25488-25499`: the zeroing — a flying mount and the bunny
-            // (type 1) nullify.
-            if self.mount.can_fly() || self.mount.kind() == 1 {
-                fell = 0;
-            }
-            // `Player.cs:25492-25495`: a track rider resting on rails takes no
-            // fall damage — `Minecart.OnTrack` reads the magnet tile. c1316:
-            // the C# gate is `mount.AnyTrackRider` (carts + roller skates).
-            if self.any_track_rider()
-                && minecart::on_track(
-                    world,
-                    Vec2::new(self.x, self.y),
-                    WIDTH as i32,
-                    self.body_height() as i32,
-                )
-            {
-                fell = 0;
-            }
-            // `Player.cs:25500-25504` (c1320): the Dead-Cells down-dash zeroes
-            // the fall distance and calls `DoDeadCellsGroundPoundEffect()`.
-            // The latch is the pre-movement value (the C# fall block runs
-            // before `JumpMovement`). The ground-pound explosion + NPC sweep
-            // (`:29015-29051`: particle + 128/176-px 30-dmg knockback 10 AoE)
-            // needs the NPC roster/damage queue -> BLOCKED-CROSSFILE; the
-            // fall-damage zero lands here.
-            if down_dash_at_fall_check {
-                fell = 0;
-            }
-            // The cloud/soft-tile scan (`Player.cs:25505-25527`): the tile row
-            // under the feet across the hitbox's x-extent.
-            let tx0 = (self.x / TILE_PX) as i32;
-            let tx1 = ((self.x + self.width) / TILE_PX) as i32;
-            // `Player.cs:25509` reads `base.height` — the live hitbox height
-            // (the mount framework's equip for its mounts; the cart's 52) scans
-            // the tile row, not the row above it.
-            let ty = ((self.y + self.body_height() + 1.0) / TILE_PX) as i32;
-            for tx in tx0..=tx1 {
-                if let Some(t) = world.tile(tx, ty) {
-                    if t.active()
-                        && (tr_core::tiledata::SET_CLOUDS.has(t.kind)
-                            || t.kind == 666
-                            || (t.kind == 19 && (t.frame_y / 18) == 49))
-                    {
-                        fell = 0;
-                        break;
-                    }
-                }
-            }
-            if stoned {
-                // `Player.cs:25528-25540`: petrified — a fixed 2-tile grace and
-                // 20 damage per tile; extraFall and the mount multiplier are
-                // ignored, and the immunity clears AFTER the hit.
-                let dmg = (fell - 2) * 20;
-                if dmg > 0 {
-                    let cx = self.x + self.width * 0.5;
-                    // `Player.cs:25533` — the default General counter.
-                    // `Hurt(PlayerDeathReason.ByOther(5), ..)`.
-                    self.next_hurt_reason = Some(crate::net::PlayerDeathReason::by_other(5));
-                    self.hurt_inner(
-                        dmg,
-                        cx,
-                        false,
-                        rng,
-                        true,
-                        false,
-                        HurtSource::Other,
-                        crate::id_tables::IMMUNITY_GENERAL,
-                    );
-                    // `Player.cs:25534` — `immune = false` after the stoned
-                    // Hurt (NOT `hurt_cd = 0`, which never clears the flag:
-                    // the General-lane gate reads `immune`). The countdown
-                    // would otherwise re-hold the just-armed window
-                    // (a08-p33-1).
-                    self.immune = false;
-                    self.immune_time = 0;
-                    self.hurt_cd = 0.0;
-                    // W4-c36 — `Player.cs:25535-25538`: `if (!dead &&
-                    // statLife <= statLifeMax2 / 10)` → LUCKY_BREAK ("Hit").
-                    // c1321: the threshold is the EFFECTIVE max `stat_life_max2`
-                    // (the base `max_hp` plus the Lifeforce/equip adds), not the
-                    // base `max_hp`; `hp > 0` is the `!dead` test (the port
-                    // latches `dead` in the later death seam).
-                    if self.hp > 0 && self.hp <= self.stat_life_max2 / 10 {
-                        self.pending_lucky_break = true;
-                    }
-                }
-            } else if (fell > threshold) && !self.no_fall_dmg && !self.has_wings {
-                // `Player.cs:25541-25557`: `(fell - threshold) * 10` damage with
-                // hitDirection 0 — no knockback — and `immune = false` forced
-                // BEFORE the Hurt so the hit lands through any iframes.
-                // `:25545-25548`: the mount's `FallDamage` scales the hit
-                // (only while a mount is active — the C# gates on
-                // `mount.Active`).
-                let dmg = if self.mount.is_active() {
-                    (((fell - threshold) * 10) as f32 * self.mount.fall_damage()) as i32
-                } else {
-                    (fell - threshold) * 10
-                };
-                // `:25543` — `immune = false` runs unconditionally; the Hurt
-                // and the event-8 test sit under `if (num17 > 0)` (`:25549`).
-                self.immune = false;
-                if dmg > 0 {
-                    self.hurt_fall(dmg, rng);
-                    // W4-c36 — `:25552-25555`: the LUCKY_BREAK test only on a real
-                    // hit (`hp > 0` = the `!dead` test) against the effective
-                    // `stat_life_max2` (c1321).
-                    if self.hp > 0 && self.hp <= self.stat_life_max2 / 10 {
-                        self.pending_lucky_break = true;
-                    }
-                }
-            }
-            self.fall_start = (self.y / TILE_PX) as i32;
-        }
-        // `Player.cs:25560-25563`: the continuous reset — jumping, liquid,
-        // slowFall keep the fall origin at the current row (the C#'s
-        // `base.wet` covers honey too — the port's water-only `in_water`
-        // stand-in stays, docs/ANALYSIS.md Phase 4; the sky-gravity/tongued
-        // terms are unported).
-        // `Player.cs:25560-25563` — `wet` is the ANY-liquid union, and the
-        // Space-layer (`num6 < 0.8`) / Tongued terms also reset the origin
-        // (F1-24).
-        if self.jump > 0
-            || self.rocket_delay > 0
-            || self.wet
-            || self.lava_wet
-            || self.honey_wet
-            || self.shimmer_wet
-            || self.slow_fall
-            || self.space_scale < 0.8
-            || self.tongued
-        {
-            self.fall_start = (self.y / TILE_PX) as i32;
-        }
+        // `Player.cs:25398-25415` / `:25473-25563`: the petrify edge and the
+        // fall-damage block moved to the C# slot before `ResetEffects` above.
 
         // `Player.cs:28479-28482`: `FloorVisuals` after this tick's movement —
         // the movement block reads the flags next tick (one tick stale). The
@@ -18391,6 +18444,28 @@ impl Player {
         if social_legs >= 0 {
             legs = social_legs;
         }
+        // c13276/c13278 — `Player.cs:36233-36269`: the werewolf (38/21/20) and
+        // merman (39/22/21) looks overwrite the effective armor trio; `flag3`
+        // then clears the face layers (`:36303-36309`). `merman` is the port's
+        // derived transform (`:25758-25770`).
+        let mut transformed_look = false;
+        if (self.were_wolf || self.force_werewolf) && !self.hide_wolf {
+            head = 38;
+            body = 21;
+            legs = 20;
+            transformed_look = true;
+        }
+        if self.merman && !self.hide_merman {
+            head = 39;
+            body = 22;
+            legs = 21;
+            transformed_look = true;
+        }
+        if transformed_look {
+            self.face = -1;
+            self.face_head = -1;
+            self.face_mask = -1;
+        }
         self.legs_armor = legs;
         // `:36285-36287`: `PlayerFrame` re-derives the fast-run footstep cue
         // every frame — the default is the legacy Run (17, style -1, cooldown
@@ -18408,33 +18483,10 @@ impl Player {
                 self.swim_time = 0;
             }
         }
-        // W4-e1 — `PlayerFrame` → `UpdateVisibleAccessories` (`:36106-36109`,
-        // `:37092-37173`): the visible accessory slots 3..10 run
-        // `UpdateVisibleAccessory`, whose Glass Slipper (5077) arm calls
-        // `DoGlassSlipperSparkles` (`:14331`/`:14481`, def `:14375`).
-        // One snapshot per equipped slipper; the drain rolls both gates per
-        // snapshot on the `UpdatePlayers` stream. The `hideVisibleAccessory`
-        // gate (`:37129`) and the unlock gate (`:37096`) match the C#.
-        if !self.dead {
-            for slot in 3..10 {
-                if !self.is_item_slot_unlocked_and_usable(slot)
-                    || self.hide_visible_accessory[slot]
-                {
-                    continue;
-                }
-                if self.equipped[slot] == 5077 {
-                    let (cx, cy) = self.center();
-                    self.pending_glass_slipper_dust.push(
-                        crate::player_dust2::GlassSlipperDust {
-                            cx,
-                            cy,
-                            facing: self.facing,
-                            // `CanSpawnWalkingEffects` (`:36088-36091`).
-                            walking: self.vx.abs() + self.vy.abs() > 1.0,
-                        },
-                    );
-                }
-            }
+        // c13284 — the functional-slot Glass Slipper (5077) snapshot moved to
+        // `apply_equip_functional` (`Player.cs:14479-14482`, run from
+        // `UpdateEquips` `:25814` before movement), where `DoGlassSlipperSparkles`
+        // actually fires; no frame-side pass here.
         // W4-g66 — `:36271`: `socialShadowRocketBoots = false` clears before
         // the walking-effect grants (`:36368`/`:36377`/`:36381` re-arm it on
         // the full Shadow sets). The rocket-flame snapshot read it earlier
@@ -18879,7 +18931,6 @@ impl Player {
             self.drawing_football = true;
         }
     }
-}
 
     /// `UpdateVisibleAccessories`' shield rows (`Player.cs:37101-37116`,
     /// `:37129-37132` → `UpdateVisibleAccessory` `:37263-37266`,
@@ -19031,6 +19082,19 @@ impl Player {
             wings = 0;
         }
         wings
+    }
+
+    /// The mid-Update `wings` value (`Player.cs:26816-26820`): a mount without
+    /// `CanUseWings` zeroes `wings` for the flight section (`WingAirVisuals`,
+    /// `WingMovement` glide dust, `WingFrame` and the flap-sound edge) until
+    /// `PlayerFrame` (`:28499` → `UpdateVisibleAccessories` `:37127`) re-derives
+    /// the drawn slot (`visible_wings()`). Render keeps `visible_wings()`.
+    fn update_wings(&self) -> i32 {
+        if self.mount.is_active() && !self.mount.can_use_wings() {
+            0
+        } else {
+            self.visible_wings()
+        }
     }
 
     /// `ItemCheck_ApplyUseStyle`'s composite-arm assignments
@@ -20176,13 +20240,18 @@ impl Player {
                         0
                     };
                     if sign != self.facing || self.dash_type != 6 {
+                        // `:21508`: `num17 = (dashDelay = 30); velocity.X *= 0.3f;
+                        // dashTime = 0;` — no return: the shared `:21536-21560` tail
+                        // still runs (dash<=0 guard, vortex stealth clear, decay
+                        // gates, dashDelay = num17 and the run-band pin).
+                        cooldown = 30;
                         self.dash_delay = 30;
                         self.vx *= 0.3;
                         self.dash_time = 0;
-                        return;
+                    } else {
+                        // `:21514-21534`: the Chillet light + trail.
+                        self.queue_dash_dust(true);
                     }
-                    // `:21514-21534`: the Chillet light + trail.
-                    self.queue_dash_dust(true);
                 }
                 _ => {}
             }
@@ -21216,6 +21285,20 @@ impl Player {
         // read as air, not as the stale kind cache.
         let loaded_live = self.armor_items_live;
         let live = self.armor_items[slot];
+        // c13343 — `Player.cs:5689-5706` tests the LIVE `armor[slot]` first:
+        // when the snapshot was never filled, the reconstructed `equipped`
+        // row IS the live slot, so a non-air one wins BEFORE the loadout scan.
+        if !loaded_live && self.equipped[slot] != 0 {
+            return (
+                ItemSlot {
+                    kind: self.equipped[slot],
+                    name: "",
+                    count: 1,
+                    prefix: self.equipped_prefix[slot],
+                },
+                None,
+            );
+        }
         if live.count == 0 {
             for (i, loadout) in self.loadouts.iter().enumerate() {
                 let item = loadout.armor[slot];
@@ -21225,17 +21308,6 @@ impl Player {
                     }
                     return (item, Some(i));
                 }
-            }
-            if !loaded_live && self.equipped[slot] != 0 {
-                return (
-                    ItemSlot {
-                        kind: self.equipped[slot],
-                        name: "",
-                        count: 1,
-                        prefix: self.equipped_prefix[slot],
-                    },
-                    None,
-                );
             }
         }
         (live, None)
@@ -21409,6 +21481,12 @@ impl Player {
     /// floor burst, and the trail half in C# order (`Mount.cs:4111-4171`).
     pub(crate) fn take_basilisk_floor_split(&mut self) -> bool {
         std::mem::take(&mut self.pending_basilisk_floor_split)
+    }
+
+    /// `Mount.CastSuperCartLaser` (`Mount.cs:4860` → `:5268-5300`): takes the
+    /// tick's Super Cart laser-volley request (the drain owns the pool + NPCs).
+    pub(crate) fn take_super_cart_laser(&mut self) -> bool {
+        std::mem::take(&mut self.pending_super_cart_laser)
     }
 
     /// W4-f6 wiring — `Mount.UpdateEffects`' dust-bearing switch arms
@@ -22137,8 +22215,23 @@ impl Player {
             (self.height as i32 / 2) as f32 + headgear_y,
         ) + Vec2::new(mcx - cx, mcy - cy);
         pos += Vec2::new(self.seat_pos_offset.0, self.seat_pos_offset.1 + self.seat_y_offset as f32);
-        // `:12535-12542` — the face-19 / head-276 nudges. The port has no
-        // face/head slot fields (the vanity draw lane), so both fold away.
+        // `:12535-12542` — the face-19 / head-276 nudges (gravDir = 1). The
+        // port's `face` is the visible face accessory id (`:37271-37288`) and
+        // `head` is the effective head slot (vanity 10 else functional 0,
+        // `:36103`). c13353/c13354.
+        if self.face == 19 {
+            pos.y -= 5.0;
+        }
+        let eff_head = {
+            let pick = |slot: usize| -> i32 {
+                crate::registry::get(self.equipped[slot]).map_or(-1, |d| d.head_slot as i32)
+            };
+            let vanity_head = pick(10);
+            if vanity_head >= 0 { vanity_head } else { pick(0) }
+        };
+        if eff_head == 276 {
+            pos.x += 2.5 * self.facing as f32;
+        }
         // `:12543-12569` — the mount head offsets.
         if self.mount.is_active() {
             match self.mount.kind() {
@@ -22631,14 +22724,14 @@ impl Player {
         // pair (`Player.UsingSuperCart`, `Player.cs:3953-3967`).
         let super_cart = crate::mount::is_cart(self.mount.kind()) && self.using_super_cart();
         self.mount.set_should_super_cart(super_cart);
-        // `Mount.cs:4860-4865` — the Super Cart's stat half:
-        // `float num = 1f + Math.Abs(velocity.X) / RunSpeed * 2.5f;
-        // statDefense += (int)(2f * num);`. `RunSpeed` is the mount's own
-        // property (`Mount.cs:453-488`, `mount.run_speed()`). The
-        // `CastSuperCartLaser` half (the 591 minecart-laser spawn) needs the
-        // projectile pool + the NPC roster, which this pass does not hold —
-        // BLOCKED-CROSSFILE (`world_sim` spawn lane).
+        // `Mount.cs:4860-4865` — the Super Cart: `CastSuperCartLaser` then the
+        // stat half `float num = 1f + Math.Abs(velocity.X) / RunSpeed * 2.5f;
+        // statDefense += (int)(2f * num);` (`RunSpeed` = `mount.run_speed()`,
+        // `Mount.cs:453-488`). The laser volley needs the projectile pool + the
+        // NPC roster, so it queues here and the world-sim drains it through
+        // `ProjectilePool::cast_super_cart_laser` on the `UpdatePlayers` stream.
         if super_cart {
+            self.pending_super_cart_laser = true;
             let run_speed = self.mount.run_speed().max(0.01);
             let num = 1.0 + self.vx.abs() / run_speed * 2.5;
             self.stat_defense += (2.0 * num) as i32;
@@ -22677,6 +22770,14 @@ impl Player {
         // `mounted_blocks_hold`).
         if matches!(self.mount.kind(), 55 | 56 | 61) {
             self.no_items = true;
+        }
+        // `Mount.cs:5074-5079` (`UpdateEffects` case 8): the Drill drops its
+        // ability flag when no live 453 crosshair exists. It belongs to the
+        // unconditional `UpdateEffects` pass (not `update_mount`'s movement
+        // gate); the owned-count is this tick's recount (`:25746`).
+        if self.mount.kind() == 8 {
+            let crosshairs = self.owned_projectile_counts[crate::projectile::DRILL_MOUNT_CROSSHAIR as usize];
+            self.mount.drill_update_effects_gate(crosshairs);
         }
         // `Mount.cs:5144-5146` (`UpdateEffects` case 22): the Hell Minecart
         // adds 420 ticks to the lava budget every tick.
@@ -22825,14 +22926,6 @@ impl Player {
                 self.run_acceleration /= 2.0;
                 self.max_run_speed /= 2.0;
             }
-        }
-        // `Mount.UpdateEffects`'s Drill (8) case (`Mount.cs:5074-5079`,
-        // W4-d8 FINAL-PHASE (1)): no live 453 crosshair → the mining flag
-        // drops. The owned-count is this tick's recount (the
-        // `update_projectile_caches` seam ran ahead, `Player.cs:25746`).
-        if self.mount.kind() == 8 {
-            let crosshairs = self.owned_projectile_counts[crate::projectile::DRILL_MOUNT_CROSSHAIR as usize];
-            self.mount.drill_update_effects_gate(crosshairs);
         }
         // c1341 — `Player.cs:26845-26849`: the roller-skate mounts (57-60,
         // `MountID.Sets.IsRollerSkates`) run `RollerSkateMovement()` before
@@ -24828,15 +24921,18 @@ impl Player {
     }
 
     /// `Player.CanBePushedByWind` (`Player.cs:19863-19882`): the Strong Wind
-    /// push gate — a tile-locked player never drifts (`isLockedToATile` has
-    /// no port system, constant false — ANALYSIS W4-c40), the roller skates
-    /// grip the ground (`MountID.Sets.IsRollerSkates`), and a mounted player
-    /// pressing a direction key on the ground steers instead of drifting
-    /// (the C#'s non-short-circuit `&` is behaviourally the `&&` here — both
-    /// operands are side-effect-free). W4-c40.
+    /// push gate — a tile-locked player never drifts (`isLockedToATile` =
+    /// `sitting.isSitting || sleeping.isSleeping`, `Player.cs:4007-4017`), the
+    /// roller skates grip the ground (`MountID.Sets.IsRollerSkates`), and a
+    /// mounted player pressing a direction key on the ground steers instead of
+    /// drifting (the C#'s non-short-circuit `&` is behaviourally the `&&` here
+    /// — both operands are side-effect-free). W4-c40.
     fn can_be_pushed_by_wind(&self) -> bool {
         let flag = self.control_left || self.control_right;
-        // `:19866-19869`: isLockedToATile — unported (constant false).
+        // `:19866-19869`: isLockedToATile = sitting.isSitting || sleeping.isSleeping.
+        if self.sitting || self.sleeping {
+            return false;
+        }
         if self.mount.is_active() {
             // `:19872-19875`: the roller skates refuse the push.
             if crate::mount::is_roller_skates(self.mount.kind()) {
@@ -25000,7 +25096,7 @@ impl Player {
             {
                 let pos = Vec2::new(self.x, self.y);
                 let vel = Vec2::new(self.vx, self.vy);
-                let body_h = self.body_height() as i32;
+                let body_h = self.height as i32; // live `Player.height` (`:19990`/`:20048`)
                 let max_run = self.max_run_speed;
                 let rotation = self.full_rotation;
                 minecart::rolling_wheel_sparks(
@@ -25044,7 +25140,7 @@ impl Player {
             {
                 let pos = Vec2::new(self.x, self.y);
                 let vel = Vec2::new(self.vx, self.vy);
-                let body_h = self.body_height() as i32;
+                let body_h = self.height as i32; // live `Player.height` (`:19990`/`:20048`)
                 let max_run = self.max_run_speed;
                 let rotation = self.full_rotation;
                 minecart::rolling_wheel_sparks(
@@ -25214,8 +25310,9 @@ impl Player {
     fn floor_visuals(&mut self, world: &World, falling: bool) {
         let x = ((self.x + self.width * 0.5) / TILE_PX) as i32;
         // `Player.GetFloorTile` (`Player.cs:23931-23959`) reads `base.height` —
-        // the live hitbox height (the mount framework's equip; the cart's 52).
-        let y = ((self.y + self.body_height()) / TILE_PX) as i32;
+        // the live hitbox height (42 + mount heightBoost: 52 base cart, 54
+        // MinecartMech 11).
+        let y = ((self.y + self.height) / TILE_PX) as i32;
         let mut floor = None;
         for tx in [x, x - 1, x + 1] {
             if let Some(t) = world.tile(tx, y) {
@@ -25301,9 +25398,9 @@ impl Player {
         // plays `SoundID.Item177` at `((int)Center.X, (int)Bottom.Y)`.
         // The `!wet && !mount.Cart` gate is `FloorVisuals`' own
         // (`:23916`); the slope carve-out (`:23912-23915`) zeroes the
-        // type before the call — the port's floor scan has no slope
-        // read yet, so the carve-out folds out with the dust visuals
-        // (the particle task). The style façade's case-2 pitch draw
+        // type before the call, so the carved `-1` suppresses this cue
+        // too, as in C# (`MakeFloorDust` returns before `:24004-24007`).
+        // The style façade's case-2 pitch draw
         // rides `UpdatePlayers` in the drain.
         if falling
             && matches!(kind, 666 | 712)
@@ -25334,7 +25431,10 @@ impl Player {
     /// `:29425-29428` the broken-mirror diff) land here (a08-p49-1); the tail
     /// at `:29288-29292` clears the latch and arms the net packet.
     fn update_luck(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
-        let day_rate = world.day_rate();
+        // `Main.dayRate` (`Main.cs:6482-6508`): the world-sim stamps the
+        // Journey-folded value each tick; the app-less harnesses keep the
+        // base `World::day_rate()`.
+        let day_rate = self.main_day_rate.unwrap_or_else(|| world.day_rate());
         self.luck_state.update_lady_bug_decay(day_rate);
         self.luck_state.update_coin_decay(day_rate);
         // `TryRecalculatingTorchLuck` + the diff check (`Player.cs:29370-29375`
@@ -25354,9 +25454,10 @@ impl Player {
             unlocked_biome_torches: self.unlocked_biome_torches,
             pos_y: self.y,
             has_favor: self.has_torch_gods_favor,
-            // `Main.Difficulty` — the port's single-difficulty Classic 1.0
-            // fold (the `World::MOON_POINT_SCALAR` precedent).
-            difficulty: 1.0,
+            // `Main.Difficulty` (`Player.cs:17988`): the world-sim stamps
+            // `App::world_difficulty()` each tick; 1.0 (Classic) in the
+            // app-less harnesses.
+            difficulty: self.world_difficulty,
         };
         let pending = crate::luck::torch_scan_step_event(
             &mut self.luck_state,
@@ -47760,6 +47861,15 @@ mod w4_f3_wall_stealth_tests {
         assert!(p.can_be_pushed_by_wind(), "unmounted idle");
         p.control_right = true;
         assert!(p.can_be_pushed_by_wind(), "unmounted steering still drifts");
+        // `isLockedToATile` (`Player.cs:4007-4017`): sitting or sleeping
+        // refuses the push (`:19866-19869`).
+        p.sitting = true;
+        assert!(!p.can_be_pushed_by_wind(), "sitting locks the player");
+        p.sitting = false;
+        p.sleeping = true;
+        assert!(!p.can_be_pushed_by_wind(), "sleeping locks the player");
+        p.sleeping = false;
+        assert!(p.can_be_pushed_by_wind(), "awake + unsat drifts again");
         // The roller skates (57) grip.
         assert!(p.set_mount(57, false));
         p.control_right = false;

@@ -93,7 +93,8 @@ pub struct GrowthFxCtx<'a> {
 pub type TreeFxRequests = Vec<(i32, i32)>;
 
 pub use grass::{
-    spread_desert_walls, spread_grass, spread_grass_walls, update_world_grass_growth,
+    spread_desert_walls, spread_grass, spread_grass_bubble, spread_grass_walls,
+    update_world_grass_growth,
 };
 pub(crate) use grass::convert_wall_by_case;
 // W4-f25 C4: the type-7 spray cell's `:55465` union pre-gate seams.
@@ -155,6 +156,98 @@ pub struct TownSpawnWalker<'a> {
     pub npc_spawn_period: i32,
     /// The shared spawn-request queue the app drains (one `(x, y)` per fire).
     pub requests: &'a mut Vec<(i32, i32)>,
+}
+
+/// The growth pass's inline side-effect sink (audit c25114-c25118):
+/// `WorldGen.UpdateWorld` resolves every `KillTile` drop and every
+/// `TrySpawningTownNPC` → `SpawnTownNPC` INLINE inside the tile loops
+/// (`WorldGen.cs:72862`/`:73303`/`:74062`/`:74376`/`:74628`). The pure
+/// tr-core walker owns no item/NPC store, so each site hands the record to
+/// this sink together with the live world and `genRand` stream: the app
+/// resolves it at that point (inline on the `UpdateWorldGen` stream). The
+/// `Vec<TileKill>` impl keeps the old record-queue for the pure-world tests
+/// (`town_spawn` returns false there, leaving the request on
+/// [`TownSpawnWalker::requests`] for the caller's drain).
+pub trait GrowthSink {
+    fn kill(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        kill: crate::edit::TileKill,
+    );
+    /// Returns true when the `(x, y)` spawn request was consumed inline;
+    /// false leaves it queued on [`TownSpawnWalker::requests`].
+    fn town_spawn(
+        &mut self,
+        world: &mut World,
+        rng: &mut UnifiedRandom,
+        x: i32,
+        y: i32,
+    ) -> bool;
+}
+
+impl GrowthSink for Vec<crate::edit::TileKill> {
+    fn kill(
+        &mut self,
+        _world: &mut World,
+        _rng: &mut UnifiedRandom,
+        kill: crate::edit::TileKill,
+    ) {
+        self.push(kill);
+    }
+
+    fn town_spawn(
+        &mut self,
+        _world: &mut World,
+        _rng: &mut UnifiedRandom,
+        _x: i32,
+        _y: i32,
+    ) -> bool {
+        false
+    }
+}
+
+/// The `Option<&mut Vec<TileKill>>` record-queue as a [`GrowthSink`] (the
+/// tests' `Some(&mut kills)` coercion site).
+pub fn kill_queue_sink(queue: &mut Vec<crate::edit::TileKill>) -> &mut dyn GrowthSink {
+    queue
+}
+
+/// Reborrow an optional trait-object sink for a nested call (the
+/// `Option<&mut dyn GrowthSink>` analogue of `Option<&mut Vec<_>>::as_deref_mut`).
+fn reborrow_sink<'a>(sink: &'a mut Option<&mut dyn GrowthSink>) -> Option<&'a mut dyn GrowthSink> {
+    sink.as_mut().map(|s| &mut **s)
+}
+
+/// [`try_spawning_town_npc`] with the inline sink: when the gate fires, the
+/// accepted `(x, y)` goes to `sink.town_spawn` at the C# call point
+/// (`WorldGen.cs:73303`/`:74628`); a sink that declines leaves it on the
+/// walker's request queue for the caller's drain.
+fn try_spawning_town_npc_inline(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    ts: Option<&mut TownSpawnWalker<'_>>,
+    sink: Option<&mut dyn GrowthSink>,
+    rng: &mut UnifiedRandom,
+) {
+    let Some(ts) = ts else {
+        return;
+    };
+    let before = ts.requests.len();
+    try_spawning_town_npc(world, x, y, &mut *ts, rng);
+    if ts.requests.len() <= before {
+        return;
+    }
+    let Some(sink) = sink else {
+        return;
+    };
+    let Some(&(rx, ry)) = ts.requests.last() else {
+        return;
+    };
+    if sink.town_spawn(world, rng, rx, ry) {
+        ts.requests.pop();
+    }
 }
 
 /// `WorldGen.TrySpawningTownNPC` (`WorldGen.cs:75701-75714`), gate half.
@@ -1016,7 +1109,7 @@ fn grow_jungle_vines_444(
     i: i32,
     j: i32,
     rng: &mut UnifiedRandom,
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    mut kills: Option<&mut dyn GrowthSink>,
 ) {
     // `:74326-74330`: the anchor row — `j` for the 62 body, one lower for 60.
     let mut num15 = j;
@@ -1075,8 +1168,8 @@ fn grow_jungle_vines_444(
         for n in num15..num15 + 2 {
             if world.tile(m, n).is_some_and(|t| t.active()) {
                 if let Some(kill) = crate::edit::kill_tile(world, m, n, false, rng) {
-                    if let Some(q) = kills.as_deref_mut() {
-                        q.push(kill);
+                    if let Some(sink) = kills.as_mut() {
+                        sink.kill(world, rng, kill);
                     }
                 }
             }
@@ -1429,10 +1522,10 @@ pub fn update_world_overground_tile_ts(
     rng: &mut UnifiedRandom,
     mut ts: Option<&mut TownSpawnWalker<'_>>,
     // The growth-kill loot seam (C1-2's root): every growth-path `KillTile`
-    // returns a `TileKill`; the caller-owned queue lets the app resolve its
-    // drops on the `UpdateWorldGen` stream. `None` keeps the pure world walk
-    // (every tr-core test passes `None`).
-    mut kills: Option<&mut Vec<crate::edit::TileKill>>,
+    // returns a `TileKill`; the caller-owned sink resolves its drops inline
+    // at the C# kill point on the `UpdateWorldGen` stream (audit c25115).
+    // `None` keeps the pure world walk (every tr-core test passes `None`).
+    mut kills: Option<&mut dyn GrowthSink>,
 ) {
     // The clamped window (`:72032-72051`, fdedf9776:710-721): the C# clamps
     // the +/-1 box to the 10-tile margin BEFORE any arm.

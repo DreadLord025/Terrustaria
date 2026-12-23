@@ -139,6 +139,35 @@ pub fn spawn_amount(
     )
 }
 
+/// `CombatText.NewText(Rectangle, Color, int, bool, bool)` with the two
+/// placement jitter draws (`CombatText.cs:88-89`) ALREADY rolled by the
+/// caller on the same stream at the C# call point (the 584 catch,
+/// `Projectile.cs:34657`). The spawn itself consumes no RNG.
+pub fn spawn_amount_preplaced(
+    pool: &mut Vec<CombatText>,
+    location: Rect,
+    color: [u8; 4],
+    amount: i32,
+    dramatic: bool,
+    dot: bool,
+    text_size: [f32; 2],
+    grav_dir: f32,
+    jitter: (i32, i32),
+) -> Option<usize> {
+    spawn_core(
+        pool,
+        location,
+        color,
+        amount.to_string(),
+        dramatic,
+        dot,
+        text_size,
+        grav_dir,
+        Some(jitter),
+        None,
+    )
+}
+
 /// `CombatText.NewText(Rectangle, Color, string, bool, bool)`
 /// (`CombatText.cs:59-121`).
 pub fn spawn(
@@ -151,6 +180,32 @@ pub fn spawn(
     text_size: [f32; 2],
     grav_dir: f32,
     rng: &mut UnifiedRandom,
+) -> Option<usize> {
+    spawn_core(
+        pool,
+        location,
+        color,
+        text,
+        dramatic,
+        dot,
+        text_size,
+        grav_dir,
+        None,
+        Some(rng),
+    )
+}
+
+fn spawn_core(
+    pool: &mut Vec<CombatText>,
+    location: Rect,
+    color: [u8; 4],
+    text: String,
+    dramatic: bool,
+    dot: bool,
+    text_size: [f32; 2],
+    grav_dir: f32,
+    jitter: Option<(i32, i32)>,
+    mut rng: Option<&mut UnifiedRandom>,
 ) -> Option<usize> {
     // `for (int i = 0; i < 100; i++) { if (Main.combatText[i].active) continue;`
     // (`CombatText.cs:65-70`) — the first free slot, `100` when full
@@ -181,14 +236,24 @@ pub fn spawn(
     t.position[0] = location.x + location.width * 0.5 - vector[0] * 0.5; // `:86`
     t.position[1] = location.y + location.height * 0.25 - vector[1] * 0.5; // `:87`
     // `Main.rand.Next(-(int)(Width * 0.5), (int)(Width * 0.5) + 1)` (`:88-89`).
-    t.position[0] += rng.next_range(
-        -((location.width * 0.5) as i32),
-        (location.width * 0.5) as i32 + 1,
-    ) as f32;
-    t.position[1] += rng.next_range(
-        -((location.height * 0.5) as i32),
-        (location.height * 0.5) as i32 + 1,
-    ) as f32;
+    let (jx, jy) = match jitter {
+        Some(j) => j,
+        None => {
+            let r = rng.as_deref_mut()?;
+            (
+                r.next_range(
+                    -((location.width * 0.5) as i32),
+                    (location.width * 0.5) as i32 + 1,
+                ),
+                r.next_range(
+                    -((location.height * 0.5) as i32),
+                    (location.height * 0.5) as i32 + 1,
+                ),
+            )
+        }
+    };
+    t.position[0] += jx as f32;
+    t.position[1] += jy as f32;
     t.color = color; // `:90`
     t.text = text; // `:91`
     // `:92` assigns only the Y component: a recycled pool slot keeps the
@@ -206,7 +271,9 @@ pub fn spawn(
         // `:101-112`.
         t.lifetime *= 2;
         t.velocity[1] *= 2.0;
-        t.velocity[0] = rng.next_range(-25, 26) as f32 * 0.05;
+        if let Some(r) = rng.as_deref_mut() {
+            t.velocity[0] = r.next_range(-25, 26) as f32 * 0.05;
+        }
         t.rotation = (t.lifetime / 2) as f32 * 0.002;
         if t.velocity[0] < 0.0 {
             t.rotation *= -1.0;

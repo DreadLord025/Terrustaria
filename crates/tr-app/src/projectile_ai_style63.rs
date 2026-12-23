@@ -302,22 +302,50 @@ fn slope_apply(
     *velocity = Vec2::new(sc.vel[0], sc.vel[1]);
 }
 
-/// `HandleMovement`'s dry half for the BabySpider (379), verbatim: the
+/// `HandleMovement`'s movement pass for the BabySpider (379), verbatim: the
+/// wet arm (`:17626-17713`), or the dry half — the
 /// `TileCollision` pass with `flag6 = shouldFallThrough`
-/// (`decidesManualFallThrough` `:17583-17586`), the `min(colWidth,
-/// colHeight)` step cap (`:17709-17724`), the chunked sub-step loop with
+/// (`decidesManualFallThrough` `:17597-17600`), the `min(colWidth,
+/// colHeight)` step cap (`:17716-17724`), the chunked sub-step loop with
 /// per-chunk `SlopeCollision` for `|velocity| > num2` (`:17725-17845`),
-/// the single-pass `SlopeCollision` otherwise (`:17861-17907`), the
+/// the single-pass `SlopeCollision` otherwise (`:17863-17909`), the
 /// flagged-move `Main.rand.Next(3)` draw (`:17964`, see the module RNG
 /// contract), the type-379 bounce ([`spider_bounce`], `:18470-18480`), and
-/// `UpdatePosition`'s dry `position += velocity` (`:20445-20466`; 63 is
-/// not in the `:20456` skip list). `SwitchTiles` and the tile-cut loops
-/// are omitted (`CanCutTiles` excludes 379, `:15329`, so neither body
-/// runs; the `Next(3)` draw still does).
+/// `UpdatePosition`'s integrate (`:20460-20466`: `wetVelocity` while wet,
+/// `velocity` dry; 63 is not in the `:20456` skip list). `SwitchTiles` and
+/// the tile-cut loops are omitted (`CanCutTiles` excludes 379, `:15336-15342`,
+/// so neither body runs; the `Next(3)` draw still does).
 pub fn spider_movement_rng(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
     if !p.tile_collide {
-        // `:17476`'s gate — no tile pass, just the integrate.
-        p.pos += p.vel;
+        // `:17476`'s gate — no tile pass; `UpdatePosition` `:20460-20466`
+        // integrates `wetVelocity` (`:16775` pre-AI capture) while wet,
+        // `velocity` dry.
+        if p.wet {
+            p.pos += crate::projectile_wet::wet_velocity_mut(p, world);
+        } else {
+            p.pos += p.vel;
+        }
+        return;
+    }
+    if p.wet {
+        // `:17626-17713` — the in-liquid arm (`else if (wet)`): full-velocity
+        // `TileCollision` over the collision-param probe box, the drag
+        // (water ×0.5, honey ×0.25, shimmer ×0.375) with the per-axis
+        // blocked restore, then the `!correctSlopeCollision` slope pass —
+        // all inside [`crate::projectile_wet::wet_velocity_mut`], which also
+        // writes the post-collision/slope velocity back to `p.vel`
+        // (`:17631-17632`/`:17709-17710`; no hoik loop in this arm). The
+        // `:17912-17915` lastVelocity compare flags a changed velocity:
+        // `Next(3)` (`:17964`) then the type-379 bounce (`:18470-18480`) on
+        // `velocity`; `UpdatePosition` (`:20460-20463`) integrates the
+        // PRE-bounce `wetVelocity` (`disp`).
+        let last_velocity = p.vel;
+        let disp = crate::projectile_wet::wet_velocity_mut(p, world);
+        if p.vel != last_velocity {
+            let _ = rng.next_range(0, 3);
+            bounce_velocity(&mut p.vel, last_velocity);
+        }
+        p.pos += disp;
         return;
     }
     // `GetCollisionParams` (`:19887`): 379 keeps the row box (14×10,

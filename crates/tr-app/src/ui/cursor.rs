@@ -400,7 +400,7 @@ pub fn draw_thick_smart(
     // The origin `(2, 2)` shifts the top-left by `-2 * scale` per axis.
     let origin = [2.0 * scale, 2.0 * scale];
     for off in [[0.0, 1.0], [1.0, 0.0], [0.0, -1.0], [-1.0, 0.0]] {
-        // `vector += Vector2.One * 2f` (`:48107`).
+        // `vector += Vector2.One * 2f` (`:49446`).
         let pos = [
             mouse.x + off[0] + 2.0 - origin[0],
             mouse.y + off[1] + 2.0 - origin[1],
@@ -424,16 +424,16 @@ pub fn thick_cursor_bonus(border_color: [u8; 4]) -> Vec2 {
 
 /// `Main.ThickMouse` itself (`MouseBorderColor != Color.Transparent`,
 /// `Main.cs:2798`): the boolean `MouseTextInner`'s plain arm reads for its
-/// `+6/+6` offset (`:20203-20207`, K8-4).
+/// `+6/+6` offset (`:20489-20493`, K8-4).
 pub fn is_thick_mouse(border_color: [u8; 4]) -> bool {
     border_color != [0, 0, 0, 0]
 }
 
 /// `Main.DrawCursor`'s non-gamepad branch with the thick-cursor bonus
-/// (`Main.cs:49320-49387` + the `DrawThickCursor` call at `:56039`): the same
+/// (`Main.cs:49320-49387` + the `DrawThickCursor` call at `:57571`): the same
 /// shadow + sprite as [`draw`], both shifted by the bonus the border pass
 /// returned, with the same `hasRainbowCursor` recolour (`:49332-49335`). The
-/// fullscreen map draws through this (`Main.cs:56037-56040`).
+/// fullscreen map draws through this (`Main.cs:57569-57572`, `:63867`).
 pub fn draw_with_bonus(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -558,7 +558,7 @@ pub(crate) struct GamepadCursorGeometry {
 
 /// `Main.DrawCursor`'s gamepad branch (`Main.cs:49337-49381`) plus the
 /// gamepad `DrawThickCursor` ring (`Main.cs:49402-49473`): when `ThickMouse`
-/// (`MouseBorderColor != Color.Transparent`, `:2599`/`:49404`) four
+/// (`MouseBorderColor != Color.Transparent`, `:2798`/`:49404`) four
 /// `Cursors[15]` copies at `mouse + (1, 1)` tinted `Main.MouseBorderColor`
 /// (`:49450-49468`) and the main cursor at `mouse + (2, 2)`; with a
 /// transparent border the ring pass and its `(2, 2)` bonus are skipped

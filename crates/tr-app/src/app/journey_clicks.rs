@@ -2483,7 +2483,9 @@ mod tests {
     /// of the frame (`:71-74`); the first locked frame writes and sounds once
     /// (`:57-64`: `if (!_soundedUsage) SoundEngine.PlaySound(12); _soundedUsage
     /// = true;`), the held frames are silent; release clears both latches
-    /// (`:42-45`, `:66-69`).
+    /// (`:42-45`, `:66-69`). A bar already hovered re-arms the lock at frame
+    /// end (`flag`, `:71-74`), so the next press finds it locked and slides on
+    /// the press frame.
     #[test]
     fn the_slider_drag_start_ticks_once() {
         let mut app = journey_app();
@@ -2505,19 +2507,22 @@ mod tests {
         app.journey_tick();
         assert_eq!(app.audio.played_count() - before, 0, "the held drag is silent");
         // Release drops the lock + usage latch (`:42-45`, `:66-69`); the bar is
-        // still hovered, so the new press frame is silent and re-arms the lock,
-        // and the next frame sounds the usage tick again.
+        // still hovered, so the aim latch re-arms `CurrentLockedSlider` at the
+        // end of that hover frame (`:71-74`). The next press then already finds
+        // the slider locked (`:57`) and sounds the usage tick on the press
+        // frame; the following held frame is silent.
         app.mine_down = false;
         app.journey_tick();
-        assert!(!app.journey.slider_lock, "release clears the lock");
+        assert!(!app.journey.slider_sounded_usage, "release clears the usage latch");
+        assert!(app.journey.slider_lock, "a hovered bar re-arms the lock at frame end (:71-74)");
         app.mine_down = true;
         let before = app.audio.played_count();
         app.journey_tick();
-        assert!(app.journey.slider_lock, "the new press re-arms the lock");
-        assert_eq!(app.audio.played_count() - before, 0, "already-hovered bar: press frame silent");
+        assert!(app.journey.slider_lock, "the new press keeps the lock");
+        assert_eq!(app.audio.played_count() - before, 1, "already-hovered bar: usage tick on the press frame");
         let before = app.audio.played_count();
         app.journey_tick();
-        assert_eq!(app.audio.played_count() - before, 1, "a new drag re-arms the usage cue");
+        assert_eq!(app.audio.played_count() - before, 0, "held frame after the re-armed press is silent");
     }
 
     /// c0175 — `ItemSlot.LeftClick` returns on the press edge while

@@ -2424,25 +2424,39 @@ pub(crate) fn helmet_draw_offset_full(
         off[1] += add[1];
     }
     // `:4733-4820`: the mount addon (mount 54 only).
-    if mount_id == 54 {
-        let add = match head {
-            13 | 15 | 16 | 59 | 60 | 63 | 64 | 81 | 126 | 231 | 279 => [0.0, -2.0 * grav],
-            2 | 5 | 10 | 12 | 25 | 84 | 85 | 116 | 117 | 138 | 141 | 143 | 160 | 178 | 183 | 191
-            | 194 | 197 | 217 | 218 | 233 | 245 | 265 | 274 | 277 => [-2.0 * dir, 0.0],
-            163 | 228 | 229 | 235 => [-2.0 * dir, 2.0 * grav],
-            222 | 242 | 243 | 244 => [0.0, 2.0 * grav],
-            73 | 91 | 227 | 280 => [-2.0 * dir, -2.0 * grav],
-            195 => [-4.0 * dir, -2.0 * grav],
-            241 => [-4.0 * dir, -14.0 * grav],
-            272 => [-4.0 * dir, 4.0 * grav],
-            203 => [0.0, -4.0 * grav],
-            267 => [-2.0 * dir, -4.0 * grav],
-            _ => [0.0, 0.0],
-        };
-        off[0] += add[0];
-        off[1] += add[1];
-    }
+    let add = helmet_offset_addon_from_mount(head, mount_id, facing, grav_dir);
+    off[0] += add[0];
+    off[1] += add[1];
     off
+}
+
+/// `Player.GetHelmetOffsetAddonFromMount` (`Player.cs:4733-4820`): the mount
+/// 54 per-head addon multiplied by `Directions = (direction, gravDir)`.
+pub(crate) fn helmet_offset_addon_from_mount(
+    head: i16,
+    mount_id: i32,
+    facing: f32,
+    grav_dir: f32,
+) -> [f32; 2] {
+    if mount_id != 54 {
+        return [0.0, 0.0];
+    }
+    let dir = if facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if grav_dir < 0.0 { -1.0 } else { 1.0 };
+    match head {
+        13 | 15 | 16 | 59 | 60 | 63 | 64 | 81 | 126 | 231 | 279 => [0.0, -2.0 * grav],
+        2 | 5 | 10 | 12 | 25 | 84 | 85 | 116 | 117 | 138 | 141 | 143 | 160 | 178 | 183 | 191
+        | 194 | 197 | 217 | 218 | 233 | 245 | 265 | 274 | 277 => [-2.0 * dir, 0.0],
+        163 | 228 | 229 | 235 => [-2.0 * dir, 2.0 * grav],
+        222 | 242 | 243 | 244 => [0.0, 2.0 * grav],
+        73 | 91 | 227 | 280 => [-2.0 * dir, -2.0 * grav],
+        195 => [-4.0 * dir, -2.0 * grav],
+        241 => [-4.0 * dir, -14.0 * grav],
+        272 => [-4.0 * dir, 4.0 * grav],
+        203 => [0.0, -4.0 * grav],
+        267 => [-2.0 * dir, -4.0 * grav],
+        _ => [0.0, 0.0],
+    }
 }
 
 /// [`push_part`] for the two layers the C# crops: the hair (`Height -= 2`) and
@@ -3465,14 +3479,18 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `!invis || IsArmorDrawnWhenInvisible(body)`; bodies 21/22 disappear
     // with the invisible player.
     if s.body_armor > 0 && armor_drawn_when_invisible(s.body_armor, s.invis) {
-        push_part(
+        push_composite_armor_piece(
             &mut out,
+            s,
+            a,
             PlayerPart::ArmorTorso,
             a.armor_body.get(s.body_armor as usize).copied().flatten(),
-            |t| flip_uv(player_cell_uv(t, torso_cell.0, torso_cell.1), flip),
+            torso_cell,
             torso_pos,
             0.0,
-            tint(s.light, ARMOR_WHITE),
+            true,
+            s.body_armor,
+            flip,
         );
         // `PlayerDrawLayers.cs:2012-2019`: body 71 draws a second composite
         // torso piece from `TextureAssets.Extra[277]` with `shader = 0`.
@@ -3533,14 +3551,18 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         && (s.coat as i32) < crate::id_tables::ARMOR_BODY_COUNT
         && armor_drawn_when_invisible(s.coat, s.invis)
     {
-        push_part(
+        push_composite_armor_piece(
             &mut out,
+            s,
+            a,
             PlayerPart::TorsoCoat,
             a.armor_body.get(s.coat as usize).copied().flatten(),
-            |t| flip_uv(player_cell_uv(t, torso_cell.0, torso_cell.1), flip),
+            torso_cell,
             torso_pos,
             0.0,
-            tint(s.light, ARMOR_WHITE),
+            true,
+            s.coat,
+            flip,
         );
     }
     // `PlayerDrawLayers.cs:2037-2043`: after the coat torso piece,
@@ -3641,6 +3663,11 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         s.facing,
         s.grav_dir,
     );
+    // `PlayerDrawLayers.cs:2095-2097`: `pos = ApplyHeadOffsetFromMount(ref pos)`;
+    // `helmetOffset = drawinfo.helmetOffset + pos`. The mount head nudge rides
+    // the helmet, hair, face-head, masks, eyelid and the 22_FaceAcc layers; the
+    // skin head/eye chain (`:2617-2623`) does not add it.
+    let mount_pos = mount_head_offset(s);
     // `PlayerDrawLayers.cs:2579-2614`: on the Velociraptor (mount 54,
     // `mountHandlesHeadDraw`) `DrawPlayer_21_Head_TheFace` takes the FIRST
     // branch — eyelid + under-hair face only; the faceHead arm (`:2592`) and
@@ -3660,8 +3687,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         // `PlayerDrawLayers.cs:2594-2595`: `vector = GetFaceHeadOffsetFromHelmet() + pos`.
         let fh_off = face_head_offset_from_helmet(face_head, s.head_armor, s.facing, s.grav_dir);
         let mut fh_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
-        fh_pos[0] += fh_off[0];
-        fh_pos[1] += fh_off[1];
+        fh_pos[0] += fh_off[0] + mount_pos[0];
+        fh_pos[1] += fh_off[1] + mount_pos[1];
         push_part(
             &mut out,
             PlayerPart::FaceHead,
@@ -3676,6 +3703,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         // X nudge while a faceHead 10..=13 is worn (`:2602-2610`).
         if face_draws_under_hair(s.face) && s.face > 0 {
             let mut base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
+            base[0] += mount_pos[0];
+            base[1] += mount_pos[1];
             if matches!(face_head, 10..=13) {
                 base[0] += 2.0 * if s.facing < 0.0 { -1.0 } else { 1.0 };
             }
@@ -3740,12 +3769,13 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             !hides_face && !s.invis && !has_face_head
         };
     if under_hair_face {
+        let base = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
         push_part(
             &mut out,
             PlayerPart::FaceAcc,
             a.acc_face.get(s.face as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
-            part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation),
+            [base[0] + mount_pos[0], base[1] + mount_pos[1]],
             0.0,
             tint(s.light_head, ARMOR_WHITE),
         );
@@ -3773,8 +3803,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             a.acc_face.get(s.face_mask as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             [
-                base[0] + off[0] + helmet_off[0],
-                base[1] + off[1] + helmet_off[1],
+                base[0] + off[0] + helmet_off[0] + mount_pos[0],
+                base[1] + off[1] + helmet_off[1] + mount_pos[1],
             ],
             0.0,
             tint(s.light_head, ARMOR_WHITE),
@@ -3821,8 +3851,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // styles 163/164 step 2 px off the head anchor (`Player.cs:4538-4550`).
     let hair_off = hair_draw_offset(s.hair_style, hs.hat_hair, s.facing);
     let mut hair_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
-    hair_pos[0] += hair_off[0];
-    hair_pos[1] += hair_off[1];
+    hair_pos[0] += hair_off[0] + mount_pos[0];
+    hair_pos[1] += hair_off[1] + mount_pos[1];
     push_part_h(
         &mut hair_layers,
         PlayerPart::Hair,
@@ -3837,8 +3867,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     // `Player.cs:4643-4684`: heads 268/270/222/272/275 nudge the helmet
     // (`helmetOffset`, added at `PlayerDrawLayers.cs:2152`).
     let mut helmet_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
-    helmet_pos[0] += helmet_off[0];
-    helmet_pos[1] += helmet_off[1];
+    helmet_pos[0] += helmet_off[0] + mount_pos[0];
+    helmet_pos[1] += helmet_off[1] + mount_pos[1];
     push_part_h(
         &mut helmet_layers,
         PlayerPart::Helmet,
@@ -3890,6 +3920,45 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
     if let Some(mag) = magilum_layer(s, a) {
         out.push(mag);
     }
+    // `DrawPlayer_GetMountOffsetForFaceAcc` (`PlayerDrawLayers.cs:2775-2801`):
+    // mount 52 offsets by `(28, -2) * Directions`; mounts 54/55/56/61 add
+    // `ApplyHeadOffsetFromMount - GetHelmetOffsetAddonFromMount` (the addon is
+    // mount-54 only, so zero elsewhere). `isVelociraptor` is mount 54; with a
+    // Rock Golem head (241) the addon is added back on the Velociraptor
+    // (`:2812-2815`, `:2832-2835`, `:2852-2854`).
+    let dir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let grav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+    let face_is_velociraptor = s.mount.map_or(false, |m| m.id == 54);
+    let mount_addon = |head: i16| -> [f32; 2] {
+        match head {
+            13 | 15 | 16 | 59 | 60 | 63 | 64 | 81 | 126 | 231 | 279 => [0.0, -2.0 * grav],
+            2 | 5 | 10 | 12 | 25 | 84 | 85 | 116 | 117 | 138 | 141 | 143 | 160 | 178 | 183 | 191
+            | 194 | 197 | 217 | 218 | 233 | 245 | 265 | 274 | 277 => [-2.0 * dir, 0.0],
+            163 | 228 | 229 | 235 => [-2.0 * dir, 2.0 * grav],
+            222 | 242 | 243 | 244 => [0.0, 2.0 * grav],
+            73 | 91 | 227 | 280 => [-2.0 * dir, -2.0 * grav],
+            195 => [-4.0 * dir, -2.0 * grav],
+            241 => [-4.0 * dir, -14.0 * grav],
+            272 => [-4.0 * dir, 4.0 * grav],
+            203 => [0.0, -4.0 * grav],
+            267 => [-2.0 * dir, -4.0 * grav],
+            _ => [0.0, 0.0],
+        }
+    };
+    let face_mount_vec = match s.mount.map(|m| m.id) {
+        Some(52) => [28.0 * dir, -2.0 * grav],
+        Some(54) => {
+            let addon = mount_addon(s.head_armor);
+            [mount_pos[0] - addon[0], mount_pos[1] - addon[1]]
+        }
+        Some(55 | 56 | 61) => mount_pos,
+        _ => [0.0, 0.0],
+    };
+    let face_extra_addon = if face_is_velociraptor && s.head_armor == 241 {
+        mount_addon(s.head_armor)
+    } else {
+        [0.0, 0.0]
+    };
     // `DrawPlayer_22_FaceAcc` (`PlayerDrawLayers.cs:2803-2885`): the normal
     // face accessory over the head, tinted `colorArmorHead`, cFace. The
     // gate is `face > 0 && face < ArmorIDs.Face.Count`, and it skips the
@@ -3902,12 +3971,16 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         && (!mount_head || crate::id_tables::can_draw_face_on_velociraptor(s.face))
         && (s.face != 23 || s.head_armor != 287)
     {
+        let fp = face_pos(s, seat_drop);
         push_part(
             &mut out,
             PlayerPart::FaceAcc,
             a.acc_face.get(s.face as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
-            face_pos(s, seat_drop),
+            [
+                fp[0] + face_mount_vec[0] + face_extra_addon[0],
+                fp[1] + face_mount_vec[1] + face_extra_addon[1],
+            ],
             0.0,
             tint(s.light_head, ARMOR_WHITE),
         );
@@ -3929,8 +4002,8 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             a.acc_face.get(s.face_mask as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             [
-                base[0] + off[0] + helmet_off[0],
-                base[1] + off[1] + helmet_off[1],
+                base[0] + off[0] + helmet_off[0] + face_mount_vec[0] + face_extra_addon[0],
+                base[1] + off[1] + helmet_off[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
             0.0,
             tint(s.light_head, ARMOR_WHITE),
@@ -3954,12 +4027,20 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
             a.acc_face.get(s.face_flower as usize).copied().flatten(),
             |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
             [
-                base[0] + off[0] + helmet_off[0],
-                base[1] + off[1] + helmet_off[1],
+                base[0] + off[0] + helmet_off[0] + face_mount_vec[0] + face_extra_addon[0],
+                base[1] + off[1] + helmet_off[1] + face_mount_vec[1] + face_extra_addon[1],
             ],
             0.0,
             tint(s.light_head, ARMOR_WHITE),
         );
+    }
+    // `PlayerDrawSet.cs:1699-1736`: every player DrawData carries
+    // `playerEffect = FlipVertically` when `gravDir != 1` — mirror the body
+    // stack's source rects vertically (horizontal already applied per layer).
+    if grav_flip {
+        for l in &mut out {
+            l.uv = flip_uv_v(l.uv, true);
+        }
     }
     out
 }
@@ -3993,7 +4074,9 @@ fn arm_stack(
     pivot_offset: [f32; 2],
 ) -> Vec<LayerSprite> {
     let flip = s.facing < 0.0;
-    let shift = headgear_composite_shift(s.body_frame) + seat_drop(s);
+    let grav_flip = s.grav_dir < 0.0;
+    let shift =
+        headgear_composite_shift(s.body_frame) * if grav_flip { -1.0 } else { 1.0 } + seat_drop(s);
     let shoulder = base == PlayerPart::FrontShoulderSkin;
     // `PlayerDrawSet.cs:2037-2042`: a female player's shoulder cell is two
     // rows down; the arm cells keep their row.
@@ -4135,15 +4218,44 @@ fn arm_stack(
         ),
     ] {
         let Some(tex) = tex else { continue };
-        out.push(LayerSprite {
+        let pos = part_pos(s, shift, pivot_offset, rotation);
+        if matches!(
             part,
-            pos: part_pos(s, shift, pivot_offset, rotation),
-            size: [40.0, 56.0],
-            uv: flip_uv(player_cell_uv(&tex, cell.0, cell.1), flip),
-            color,
-            rotation,
-            dye: 0,
-        });
+            PlayerPart::FrontShoulderArmor
+                | PlayerPart::FrontArmArmor
+                | PlayerPart::FrontShoulderCoat
+                | PlayerPart::FrontArmCoat
+        ) {
+            let body_index =
+                if matches!(part, PlayerPart::FrontShoulderCoat | PlayerPart::FrontArmCoat) {
+                    s.coat
+                } else {
+                    s.body_armor
+                };
+            push_composite_armor_piece(
+                &mut out,
+                s,
+                a,
+                part,
+                Some(tex),
+                cell,
+                pos,
+                rotation,
+                false,
+                body_index,
+                flip,
+            );
+        } else {
+            out.push(LayerSprite {
+                part,
+                pos,
+                size: [40.0, 56.0],
+                uv: flip_uv_v(flip_uv(player_cell_uv(&tex, cell.0, cell.1), flip), grav_flip),
+                color,
+                rotation,
+                dye: 0,
+            });
+        }
         // `PlayerDrawLayers.cs:3747-3762` / `:3770-3777`: body 71 draws the
         // `Extra[277]` companion on the front shoulder and front arm (shader
         // 0); with legs 60 the front shoulder also draws `Extra[275]` with
@@ -4152,9 +4264,9 @@ fn arm_stack(
             if let Some(extra) = a.extra_277 {
                 out.push(LayerSprite {
                     part: PlayerPart::Body71Extra,
-                    pos: part_pos(s, shift, pivot_offset, rotation),
+                    pos,
                     size: [40.0, 56.0],
-                    uv: flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip),
+                    uv: flip_uv_v(flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip), grav_flip),
                     color: tint(s.light, ARMOR_WHITE),
                     rotation,
                     dye: 0,
@@ -4164,9 +4276,9 @@ fn arm_stack(
                 if let Some(extra) = a.extra_275 {
                     out.push(LayerSprite {
                         part: PlayerPart::Body71LegsExtra,
-                        pos: part_pos(s, shift, pivot_offset, rotation),
+                        pos,
                         size: [40.0, 56.0],
-                        uv: flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip),
+                        uv: flip_uv_v(flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip), grav_flip),
                         color: tint(s.light, ARMOR_WHITE),
                         rotation,
                         dye: 0,
@@ -4178,9 +4290,9 @@ fn arm_stack(
             if let Some(extra) = a.extra_277 {
                 out.push(LayerSprite {
                     part: PlayerPart::Body71Extra,
-                    pos: part_pos(s, shift, pivot_offset, rotation),
+                    pos,
                     size: [40.0, 56.0],
-                    uv: flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip),
+                    uv: flip_uv_v(flip_uv(player_cell_uv(&extra, cell.0, cell.1), flip), grav_flip),
                     color: tint(s.light, ARMOR_WHITE),
                     rotation,
                     dye: 0,
@@ -4203,7 +4315,7 @@ fn arm_stack(
                 part: PlayerPart::HandOnAcc,
                 pos: part_pos(s, shift, pivot_offset, rotation),
                 size: [40.0, 56.0],
-                uv: flip_uv(player_cell_uv(&tex, cell.0, cell.1), flip),
+                uv: flip_uv_v(flip_uv(player_cell_uv(&tex, cell.0, cell.1), flip), grav_flip),
                 color: tint(s.light, ARMOR_WHITE),
                 rotation,
                 dye: 0,
@@ -7896,6 +8008,10 @@ fn eyelid_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     let off = (headgear_offset(s.body_frame) - 2.0) * if grav_flip { -1.0 } else { 1.0 };
     let mut pos = part_pos(s, seat_drop(s), HEAD_PIVOT, s.head_rotation);
     pos[1] += off;
+    // `:2648`/`:2666`: `pos = ApplyHeadOffsetFromMount()` rides the eyelid.
+    let mount_pos = mount_head_offset(s);
+    pos[0] += mount_pos[0];
+    pos[1] += mount_pos[1];
     let flip = s.facing < 0.0;
     // `:2584-2588`: on the Velociraptor (mount 54, where
     // `mountHandlesHeadDraw` AND `mountDrawsEyelid` are set) the lid re-lights

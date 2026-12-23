@@ -260,6 +260,16 @@ pub struct HitEffectOutcomeC {
     /// draw, the per-child Next draws, the `SetDefaults(-1)` Slimeling
     /// spawns and the netUpdate. No gore (unlike the 121).
     pub corrupt_slime_spawn: Option<(f32, f32)>,
+    /// The 405 Stardust Cell Big's 406 split seam (`NPC.cs:84536-84558`): on
+    /// death (`life <= 0`), when `netMode != 1` (single-player runs), the
+    /// count `CountNPCS(406) + CountNPCS(405)` picks 4/3/2/1 spawns of NPC
+    /// 406 (Stardust Cell Small) at `((int)Center.X, (int)Bottom.Y)`, each
+    /// with velocity `UnitY.RotatedByRandom(2π) * (3f + NextFloat() * 4f)`
+    /// (TWO NextDouble then ONE NextFloat per spawn). `Some((x,y))` = the
+    /// truncated `(int)Center.X, (int)Bottom.Y` anchor; the count gate, the
+    /// per-spawn draws and the spawns are the consumer's
+    /// (`world_sim/npcs.rs`, `apply_hit_effect_outcome_c`).
+    pub stardust_cell_split: Option<(f32, f32)>,
 }
 
 /// `Utils.RotatedBy` (`Utils.cs:1675-1684`), centre default (0,0): the
@@ -1654,6 +1664,69 @@ fn stardust_cell_death(
     gore.new_gore(rng, world, c, vel * 0.9, 781, 1.0); // :83562
 }
 
+/// The 405/406 Stardust Cell DEATH half (`NPC.cs:84515-84559`): the
+/// 60-iteration type-229 ring. Each iteration draws the DEAD `vector16`
+/// (`NextDouble` then `Next(24, 41)` — computed, never read), spawns a
+/// type-229 dust in the `width / 4` CENTRE box (INTEGER division, doubled),
+/// re-anchors `position = Center + Normalize(pos - Center) * num170 * scale -
+/// (4, 4)`, sets the velocity (`vector17 * len * 2f` for i < 30, else
+/// `2f * vector17 * Next(45, 91) / 10f`), `noGravity = true` and
+/// `scale = 0.7f` (NO NextFloat draw here, unlike the live ring). Then the
+/// 405 split seam: `if (type == 405 && Main.netMode != 1)` returns the
+/// `(int)Center.X, (int)Bottom.Y` anchor for the consumer; the 406 small
+/// cell has no spawn. The live ring (`life > 0`) stays in `npc_hit_dust`.
+fn stardust_cell_death_ring(
+    npc: &Npc,
+    npc_type: i32,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+    outcome: &mut HitEffectOutcomeC,
+) {
+    let (w, h) = npc.size();
+    let c = center(npc);
+    let scale = npc.scale;
+    let num170 = w as i32 / 4; // `:84519` — INTEGER width / 4
+    for i in 0..60u32 {
+        // `:84520` — the dead vector16: NextDouble then Next(24, 41).
+        let _ = rng.next_double();
+        let _ = rng.next_range(24, 41);
+        let idx = dust.new_dust(
+            rng, dust_ctx, world,
+            Vec2::new(c.x - num170 as f32, c.y - num170 as f32),
+            num170 * 2, num170 * 2, 229, 0.0, 0.0, 0, Color::default(), 1.0,
+        ); // `:84521`
+        let d = dust.slot_mut(idx);
+        // `:84523-84524` — XNA `Vector2.Normalize(dust.position - Center)`
+        // (unguarded: a zero offset gives NaN, like the live ring), then
+        // `Center + vector17 * num170 * scale - new Vector2(4f)`.
+        let off = Vec2::new(d.position.x - c.x, d.position.y - c.y);
+        let sq = off.x * off.x + off.y * off.y;
+        let inv = 1.0f32 / ((sq as f64).sqrt() as f32);
+        let n = off * inv;
+        d.position = Vec2::new(
+            c.x + n.x * num170 as f32 * scale - 4.0,
+            c.y + n.y * num170 as f32 * scale - 4.0,
+        );
+        if i < 30 {
+            // `:84527` — vector17 * dust.velocity.Length() * 2f.
+            let vlen = d.velocity.length();
+            d.velocity = n * vlen * 2.0;
+        } else {
+            // `:84531` — 2f * vector17 * Next(45, 91) / 10f (C# order).
+            d.velocity = (n * 2.0) * rng.next_range(45, 91) as f32 / 10.0;
+        }
+        d.no_gravity = true; // `:84533`
+        d.scale = 0.7; // `:84534`
+    }
+    // `:84536-84558` — `type == 405 && Main.netMode != 1` (single-player
+    // runs): the count gate + the per-spawn draws are the consumer's.
+    if npc_type == 405 {
+        outcome.stardust_cell_split = Some((c.x as i32 as f32, (npc.y + h) as i32 as f32));
+    }
+}
+
 /// The 411 Stardust Dragon body death (`NPC.cs:83649-83661`, sites
 /// 259-263): the 20-iteration burst (type-17 dust + `Next(2) == 0`-gated
 /// type-229 dust, noGravity only — no velocity/scale write), then the 5
@@ -2533,6 +2606,73 @@ fn sharkron_death(
     gore.new_gore(rng, world, c, vel * 0.8, 577, 1.0); // :84224
     gore.new_gore(rng, world, c, vel * 0.9, 578, 1.0); // :84225
     gore.new_gore(rng, world, c, vel, 579, 1.0); // :84226
+}
+
+/// The 371 Detonating Bubble DEATH half (`NPC.cs:85340-85367`): the every-hit
+/// sound `PlaySound(4, (int)position.X, (int)position.Y, 3)` (`:85342`) is
+/// the NPCDeath3 row the death pass's `death_cue` already plays on this path
+/// (and `Npc::capture_hit_dust` queues the same cue for a landed hit — the
+/// C# HitEffect plays it on both halves); the `life <= 0` half is the
+/// 60-iteration type-212 ring: each iteration draws the DEAD `vector22`
+/// (`NextDouble` then `Next(24, 41)`), spawns a type-212 dust in the 50x50
+/// `Center - (25, 25)` box, re-anchors `position = Center + Normalize(pos -
+/// Center) * 25 * scale` (NO `-4` offset here), sets the velocity
+/// (`vector23 * len` for i < 30, else `vector23 * Next(45, 91) / 10f`), then
+/// the HSL hue draw (`0.4 + NextDouble * 0.2`, sat 0.9, lum 0.5), `Color.Lerp
+/// (color, White, 0.3f)`, `noGravity = true` and `scale = 0.7f`.
+fn detonating_bubble_death(
+    npc: &Npc,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    let c = center(npc);
+    let scale = npc.scale;
+    let num269 = 25;
+    for i in 0..60u32 {
+        // `:85349` — the dead vector22: NextDouble then Next(24, 41).
+        let _ = rng.next_double();
+        let _ = rng.next_range(24, 41);
+        let idx = dust.new_dust(
+            rng, dust_ctx, world,
+            Vec2::new(c.x - num269 as f32, c.y - num269 as f32),
+            num269 * 2, num269 * 2, 212, 0.0, 0.0, 0, Color::default(), 1.0,
+        ); // `:85350`
+        let d = dust.slot_mut(idx);
+        // `:85352-85353` — XNA `Vector2.Normalize(dust.position - Center)`
+        // (unguarded), then `Center + vector23 * 25f * scale`.
+        let off = Vec2::new(d.position.x - c.x, d.position.y - c.y);
+        let sq = off.x * off.x + off.y * off.y;
+        let inv = 1.0f32 / ((sq as f64).sqrt() as f32);
+        let n = off * inv;
+        d.position = Vec2::new(
+            c.x + n.x * 25.0 * scale,
+            c.y + n.y * 25.0 * scale,
+        );
+        if i < 30 {
+            // `:85356` — vector23 * dust.velocity.Length().
+            let vlen = d.velocity.length();
+            d.velocity = n * vlen;
+        } else {
+            // `:85360` — vector23 * Next(45, 91) / 10f (C# left-to-right).
+            d.velocity = n * rng.next_range(45, 91) as f32 / 10.0;
+        }
+        // `:85362` — hslToRgb((float)(0.4 + NextDouble * 0.2), 0.9f, 0.5f).
+        // The 0.4 / 0.2 literals are the float-widened doubles the C# writes.
+        let hue = (0.4000000059604645 + rng.next_double() * 0.20000000298023224) as f32;
+        let [r, g, b] = tr_core::tile_light::hsl_to_rgb(hue, 0.9, 0.5);
+        let hsl = Color::new(
+            (r * 255.0).round() as u8,
+            (g * 255.0).round() as u8,
+            (b * 255.0).round() as u8,
+            255,
+        );
+        // `:85363` — Color.Lerp(color, Color.White, 0.3f).
+        d.color = tr_core::dust_table::lerp_color(hsl, Color::WHITE, 0.3);
+        d.no_gravity = true; // `:85364`
+        d.scale = 0.7; // `:85365`
+    }
 }
 
 /// The 370 Duke Fishron death (`NPC.cs:84269-84278`, sites 429-434): the
@@ -3839,11 +3979,17 @@ pub fn hit_effect_c(
     if npc_type == 421 && npc.hp <= 0 {
         vortex_larva_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83378-83410` — the 420 Vortex Rider arm (sites 247-249).
+    // `:84456-84489` — the 420 Vortex Rider arm (sites 247-249).
     if npc_type == 420 && npc.hp <= 0 {
         vortex_rider_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:83481-83507` — the 409 Stardust Spider arm (sites 250-252).
+    // `:84491-84559` — the 405/406 Stardust Cell arm: DEATH half only here
+    // (hp <= 0) — the 60-dust type-229 ring plus the 405 -> 1-4 NPC-406
+    // split seam; the live (`life > 0`) ring rides `npc_hit_dust` (405 | 406).
+    if (npc_type == 405 || npc_type == 406) && npc.hp <= 0 {
+        stardust_cell_death_ring(npc, npc_type, dust, dust_ctx, rng, world, &mut outcome);
+    }
+    // `:84561-84588` — the 409 Stardust Spider arm (sites 250-252).
     if npc_type == 409 && npc.hp <= 0 {
         stardust_spider_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
@@ -3928,8 +4074,11 @@ pub fn hit_effect_c(
         fritz_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:84107-84126` — the 379/438 Cultist Archer / Devote arm (sites
-    // 409-411).
-    if (npc_type == 379 || npc_type == 438) && npc.hp <= 0 {
+    // 409-411). c11396: a 438 devotee orphan-killed in `style83_step`
+    // already burned the 30-dust + 3-gore HitEffect() lane inline at its
+    // own AI turn (`hit_effect_inline_done`), so the batched death pass
+    // must skip the replay (one C# statement, one draw set).
+    if (npc_type == 379 || npc_type == 438) && npc.hp <= 0 && !npc.hit_effect_inline_done {
         cultist_archer_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
     // `:84127-84161` — the 439 Cultist Boss arm (sites 412-418+, the bone
@@ -3945,14 +4094,21 @@ pub fn hit_effect_c(
     if (454..=459).contains(&npc_type) && npc.hp <= 0 {
         cultist_dragon_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }
-    // `:84207-84228` — the 372/373 Sharkron arm (sites 425-428).
+    // `:85317-85338` — the 372/373 Sharkron arm (sites 425-428).
     // F191 c1189 — OWNED by `world_sim/npcs.rs::style74_death_feed`
     // (a04-s121-4, the same C# arm: the 75 dust then the 4 gores). The
     // 388/418 precedent above: dispatching here too would double every
     // gore. The `Sharkron2 => 373` normalization above keeps its folded
     // cs_id 370 from falling into the 370 Duke Fishron arm below; the
     // `sharkron_death` helper stays for its direct-gore witness.
-    // `:84258-84280` — the 370 Duke Fishron arm (sites 429-434).
+    // `:85340-85367` — the 371 Detonating Bubble arm: DEATH half only (the
+    // 60-dust type-212 ring; the every-hit `PlaySound(4, …3)` is the
+    // NPCDeath3 cue the death pass already plays and `capture_hit_dust`
+    // queues for landed hits).
+    if npc_type == 371 && npc.hp <= 0 {
+        detonating_bubble_death(npc, dust, dust_ctx, rng, world);
+    }
+    // `:85369-85390` — the 370 Duke Fishron arm (sites 429-434).
     if npc_type == 370 && npc.hp <= 0 {
         duke_fishron_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
     }

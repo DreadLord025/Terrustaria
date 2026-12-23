@@ -600,6 +600,11 @@ pub struct HitDustSnapshot {
     /// after the capture (the C# write order, `:86531` — before the
     /// NewGore body the drain replays). Every other kind keeps false.
     pub eye_pop_latched: bool,
+    /// `NPC.cs:82336-82339` — the 346 Santa-NK1 half-hp gore 517: the
+    /// crossing `life >= lifeMax*0.5 && life - num < lifeMax*0.5` (double
+    /// compares) on the PRE-strike life; the drain spawns one gore 517 at
+    /// position/velocity before the dust arms.
+    pub santa_half_hp_gore: bool,
 }
 
 impl HitDustSnapshot {
@@ -637,6 +642,11 @@ impl HitDustSnapshot {
                 && n.hp > 0
                 && (n.hp as f32) < (n.max_hp as f32) * 0.5
                 && n.local_ai[0] == 0.0,
+            // Post-strike `n.hp` + `dmg` reconstructs the C# pre-strike
+            // `life` (`num` is the final damage, `NPC.cs:82336`).
+            santa_half_hp_gore: n.kind.cs_id() == 346
+                && ((n.hp as f64) + dmg as f64) >= (n.max_hp as f64) * 0.5
+                && (n.hp as f64) < (n.max_hp as f64) * 0.5,
         }
     }
 }
@@ -751,6 +761,12 @@ pub fn replay_hit_dust(
     world: &World,
 ) {
     let dir = s.hit_dir as f32;
+    // `NPC.cs:82336-82339` — 346 Santa-NK1: ONE gore 517 at position with
+    // the strike velocity on the half-hp crossing, before the HitEffect
+    // dust (`:81488`).
+    if s.santa_half_hp_gore {
+        gore.new_gore(rng, world, Vec2::new(s.x, s.y), Vec2::new(s.vx, s.vy), 517, 1.0);
+    }
     // `:89526-89548`/`:89690-89700` — the three spheres: EVERY strike
     // (live or dead — the arms carry NO life gate, so the killing blow's
     // HitEffect still bursts; they are strike arms, not death-event
@@ -2466,6 +2482,7 @@ mod tests {
             // The latch witnesses arm the flag explicitly (the strike
             // entries write localAI[0] — the npc.rs seam's job).
             eye_pop_latched: false,
+            santa_half_hp_gore: false,
         }
     }
 

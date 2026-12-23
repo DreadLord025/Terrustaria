@@ -1,6 +1,6 @@
 //! NPC gore wave E — the HitEffect REMAINDER census came back EMPTY (the
-//! HEAD gap `NPC.cs:81654-81659` is the signature + `!active` gate; every
-//! gore inside `:81660-89834` is claimed by d55/e5/f10/f5), so this module
+//! HEAD gap `NPC.cs:82647-82655` is the signature + `!active` gate; every
+//! gore inside `:82656-91095` is claimed by d55/e5/f10/f5), so this module
 //! takes the 17 UNCLAIMED `Gore.NewGore*` sites in OTHER NPC methods
 //! (research/211-npc-gore-wave-e-claims.md, W4-f4 wave E, code-only mode).
 //!
@@ -8,24 +8,24 @@
 //!
 //! | # | C# site | host | arm |
 //! | --- | --- | --- | --- |
-//! | E1-E3 | `:32028-32030` | `AI_Plantera` aiStyle 51 | the `localAI[2]==0` phase-2 trio 378/379/380 |
-//! | E4 | `:43233` | `AI_015_KingSlime` | the shrink tick-60 crown 734 |
-//! | E5 | `:45424` | `AI_121_QueenSlime` | the vanish tick-60 crown 1258 |
-//! | E6 | `:60934` | `AI_001_Slimes` | the confetti slime (`ai[1]==1345`) ambient `Next(60)` gore 276-282 |
-//! | E7 | `:62187` | `AI_110_Betsy` | the fire-breath tile-sweep per-cell `NewGoreDirect` 61-63 |
-//! | E8 | `:63247` | `AI_107_ImprovedWalkers` | the 572/573 kobold-bomber explosion quintet 61-63 |
-//! | E9 | `:63609` | `AI_107_ImprovedWalkers` | the 567 skeleton walk-drip 971/972 |
-//! | E10 | `:65774` | `AI_108_DivingFlyer` | the 574/575 kobold-glider explosion quintet (E8's twin body) |
+//! | E1-E3 | `:32305-32307` | `AI_Plantera` aiStyle 51 | the `localAI[2]==0` phase-2 trio 378/379/380 |
+//! | E4 | `:43723` | `AI_015_KingSlime` | the shrink tick-60 crown 734 |
+//! | E5 | `:45983` | `AI_121_QueenSlime` | the vanish tick-60 crown 1258 |
+//! | E6 | `:61632` | `AI_001_Slimes` | the confetti slime (`ai[1]==1345`) ambient `Next(60)` gore 276-282 |
+//! | E7 | `:62931` | `AI_110_Betsy` | the fire-breath tile-sweep per-cell `NewGoreDirect` 61-63 |
+//! | E8 | `:64038` | `AI_107_ImprovedWalkers` | the 572/573 kobold-bomber explosion quintet 61-63 |
+//! | E9 | `:64417` | `AI_107_ImprovedWalkers` | the 567 skeleton walk-drip 971/972 |
+//! | E10 | `:66628` | `AI_108_DivingFlyer` | the 574/575 kobold-glider explosion quintet (E8's twin body) |
 //!
-//! Batch 2 (E11-E17: the TownBunny ear-flick `:68953`, the MoonLordCore
-//! open quad `:71931-71934`, the SantaNK1 half-hp strike `:81354`, the
-//! loveStruck heart `:91340`) lands in the next commit.
+//! Batch 2 (E11-E17: the TownBunny ear-flick `:69833`, the MoonLordCore
+//! open quad `:72873-72876`, the SantaNK1 half-hp strike `:82338`, the
+//! loveStruck heart `:92600`).
 //!
 //! ## RNG contract (the d55/g61 convention)
 //!
 //! Every draw rides the caller's ONE stream in C# evaluation order:
 //! argument expressions BEFORE the `NewGore` internals they feed (the
-//! `Gore.cs:1327-1328` Y-then-X kicks roll pool-side inside
+//! `Gore.cs:1401-1402` Y-then-X kicks roll pool-side inside
 //! `GorePool::new_gore`), post-write draws AFTER the allocator returned —
 //! the 600 sentinel slot included (`Main.gore[600]` exists). The
 //! interleaved DUST loops of the bomber/glider/Betsy/confetti hosts are
@@ -36,26 +36,28 @@
 //!
 //! ## Host gates (the caller's)
 //!
-//! * E1-E3: `aiStyle == 51 && localAI[2] == 0` (Plantera, `:31717`/`:32026`);
-//!   the caller stamps `localAI[2] = 1` AFTER the trio (`:32031`).
-//! * E4/E5: the shrink/vanish state's `ai[0] == 60` tick (`:43231` /
-//!   `:45422`) — the crown fires ONCE per teleport, before the Bottom
-//!   snap. The 10-dust loops around them (`:43251`/`:43278`,
-//!   `:45408`/`:45444`) are the dust lane's.
-//! * E6: `ai[1] == 1345` (`:60923`); the `Next(30)` confetti-dust gate
-//!   (`:60926-60931`) runs BEFORE this arm's `Next(60)` gate.
+//! * E1-E3: `aiStyle == 51 && localAI[2] == 0` (Plantera, `:31989`/`:32303`);
+//!   the caller stamps `localAI[2] = 1` AFTER the trio (`:32308`).
+//! * E4/E5: the shrink/vanish state's `ai[0] == 60` tick (`:43721` /
+//!   `:45981`) - the crown fires ONCE per teleport, before the Bottom
+//!   snap. The 10-dust loops around them (`:43739`/`:43767`,
+//!   `:46001`) are the dust lane's.
+//! * E6: `ai[1] == 1345` (`:61619`); the `Next(30)` confetti-dust gate
+//!   (`:61622-61628`) runs BEFORE this arm's `Next(60)` gate.
 //! * E7: the sweep's per-cell `flag & flag2` exposed-solid test and
-//!   `num37 = KillTile_GetTileDustAmount` (`:62166-62170`) are the
-//!   caller's; the two tile-dust loops (`:62171-62183`) draw first.
-//! * E8/E10: `ai[1] == 2` explosion tick (`:63204` / `:65739`); the
-//!   4+20×2+6+12 dust loops (`:63216-63244` / `:65743-65771`) draw first.
+//!   `num43 = KillTile_GetTileDustAmount` (`:62914`, `num40 = 30` /
+//!   `num42 = 4` at `:62902-62904`) are the caller's; the two tile-dust
+//!   loops (`:62915-62927`) draw first.
+//! * E8: `ai[1] == 2` explosion tick (`:63995`); E10: `ai[0] == 3 &&
+//!   ai[1] == 0` explosion tick (`:66582` / `:66593`); the
+//!   4+20×2+6+12 dust loops (`:64005-64035` / `:66595-66625`) draw first.
 //! * E9: `num41 > 100 && (int)num41 % 4 == 0` where `num41 = localAI[3]`
-//!   AFTER the increment (`:63564-63565`); the walk-dust loop
-//!   (`:63579-63604`) draws first.
+//!   AFTER the increment (`:64370-64371`); the walk-dust loop
+//!   (`:64380-64414`) draws first.
 //!
 //! Witnesses: WRITTEN NOT RUN (code-only mode, no cargo per the lane
 //! directive). See docs/research/211-npc-gore-wave-e-claims.md.
-#![allow(dead_code)] // PARTIALLY WIRED (wave 3): E1-E5 + E8/E10 are live at their hosts; the rest await their host machines
+#![allow(dead_code)] // PARTIALLY WIRED (wave 3): E1-E5 + E8-E10 + E12-E15 are live at their hosts; E6/E7/E11/E16/E17 await their host machines
 
 use crate::npc::Npc;
 use glam::Vec2;
@@ -74,7 +76,7 @@ fn left(npc: &Npc) -> Vec2 {
     Vec2::new(npc.x, npc.y + h / 2.0)
 }
 
-/// `Utils.RotatedBy` (`Utils.cs:1675-1684`, centre = zero): cos/sin in
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`, centre = zero): cos/sin in
 /// DOUBLE cast to f32, then `x·c − y·s` / `x·s + y·c` in that order.
 fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     let c = radians.cos() as f32;
@@ -82,7 +84,7 @@ fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c)
 }
 
-/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1697-1700`): TWO
+/// `Utils.RotatedByRandom(maxRadians)` (`Utils.cs:1777-1780`): TWO
 /// `NextDouble` draws, left operand first, the double subtraction, then
 /// the float-cos/sin spin (the bow_launch helper, same maths).
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
@@ -90,12 +92,12 @@ fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2
     rotated_by(v, angle)
 }
 
-/// E1-E3 — the Plantera aiStyle-51 phase-2 trio (`NPC.cs:32026-32032`): the
+/// E1-E3 — the Plantera aiStyle-51 phase-2 trio (`NPC.cs:32303-32309`): the
 /// `localAI[2]==0` one-shot spawns gores 378/379/380 at
 /// `(position.X + Next(width), position.Y + Next(height))` — the X draw
 /// precedes the Y draw (argument order), the velocity is `base.velocity`,
 /// the scale `this.scale`. NO post-writes; the kicks roll pool-side.
-/// The caller stamps `localAI[2] = 1` after (`:32031`).
+/// The caller stamps `localAI[2] = 1` after (`:32308`).
 pub fn fungi_spore_birth_gores(
     npc: &Npc,
     gore: &mut GorePool,
@@ -105,7 +107,7 @@ pub fn fungi_spore_birth_gores(
     let (w, h) = npc.size();
     let vel = Vec2::new(npc.vx, npc.vy);
     for ty in [378, 379, 380] {
-        // `:32028-32030` — `Main.rand.Next(base.width)` then
+        // `:32305-32307` — `Main.rand.Next(base.width)` then
         // `Main.rand.Next(base.height)`, both cast to f32.
         let px = npc.x + rng.next_max(w as i32) as f32;
         let py = npc.y + rng.next_max(h as i32) as f32;
@@ -113,7 +115,7 @@ pub fn fungi_spore_birth_gores(
     }
 }
 
-/// E4 — the King Slime shrink tick-60 crown (`NPC.cs:43231-43234`):
+/// E4 — the King Slime shrink tick-60 crown (`NPC.cs:43721-43724`):
 /// ONE gore 734 at `Center + (-40, -height/2)`, velocity `base.velocity`,
 /// default scale 1f (the C# passes no Scale — NOT `this.scale`). The
 /// caller gates `ai[0] == 60` inside the `ai[1]==5` shrink state.
@@ -124,13 +126,13 @@ pub fn king_slime_shrink_crown(
     world: &World,
 ) {
     let (_, h) = npc.size();
-    // `:43233` — `-base.height / 2` is INTEGER division (int argument
+    // `:43723` — `-base.height / 2` is INTEGER division (int argument
     // widened to float), truncating toward zero on odd heights.
     let pos = center(npc) + Vec2::new(-40.0, (-(h as i32) / 2) as f32);
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 734, 1.0);
 }
 
-/// E5 — the Queen Slime vanish tick-60 crown (`NPC.cs:45422-45425`):
+/// E5 — the Queen Slime vanish tick-60 crown (`NPC.cs:45981-45984`):
 /// E4's shape at gore 1258 (`AI_121_QueenSlime`'s case-2, `ai[1]==60`).
 pub fn queen_slime_vanish_crown(
     npc: &Npc,
@@ -139,18 +141,18 @@ pub fn queen_slime_vanish_crown(
     world: &World,
 ) {
     let (_, h) = npc.size();
-    // `:45424` — the same INTEGER `-base.height / 2` as E4.
+    // `:45983` — the same INTEGER `-base.height / 2` as E4.
     let pos = center(npc) + Vec2::new(-40.0, (-(h as i32) / 2) as f32);
     gore.new_gore(rng, world, pos, Vec2::new(npc.vx, npc.vy), 1258, 1.0);
 }
 
-/// E6 — the confetti slime's ambient gore (`NPC.cs:60932-60937`,
+/// E6 — the confetti slime's ambient gore (`NPC.cs:61629-61635`,
 /// `AI_001_Slimes`' `ai[1]==1345` arm): the `Next(60)==0` gate, then ONE
 /// gore of type `Next(276,283)` at `base.position` with velocity (0,-10)
 /// — the type argument draws BEFORE the allocator's kicks. Post-writes:
 /// `scale *= 1 + Next(-20,21)*0.01` then
 /// `velocity.X += Next(-50,51)*0.05`. The `Next(30)` confetti-DUST gate
-/// (`:60926-60931`) runs FIRST on the same stream — the caller's.
+/// (`:61622-61628`) runs FIRST on the same stream - the caller's.
 /// Returns whether the gate fired (the witness pins the draw order).
 pub fn confetti_slime_ambient_gore(
     npc: &Npc,
@@ -158,11 +160,11 @@ pub fn confetti_slime_ambient_gore(
     rng: &mut UnifiedRandom,
     world: &World,
 ) -> bool {
-    // `:60932` — the gate draw runs every qualifying tick.
+    // `:61629` — the gate draw runs every qualifying tick.
     if rng.next_max(60) != 0 {
         return false;
     }
-    // `:60934` — the type argument, then the kicks (pool-side).
+    // `:61632` — the type argument, then the kicks (pool-side).
     let ty = rng.next_range(276, 283);
     let idx = gore.new_gore(
         rng,
@@ -172,7 +174,7 @@ pub fn confetti_slime_ambient_gore(
         ty,
         1.0,
     );
-    // `:60935-60936` — the post-writes, sentinel slot included.
+    // `:61633-61634` — the post-writes, sentinel slot included.
     let g = gore.slot_mut(idx);
     g.scale *= 1.0 + rng.next_range(-20, 21) as f32 * 0.01;
     g.velocity.x += rng.next_range(-50, 51) as f32 * 0.05;

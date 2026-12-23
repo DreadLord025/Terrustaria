@@ -1256,6 +1256,8 @@ impl App {
                     entry.body_frame = ps.body_frame;
                     entry.hp = ps.hp;
                     entry.max_hp = ps.max_hp;
+                    // c2744-c2746: the peer's effective `statLifeMax2`.
+                    entry.stat_life_max2 = ps.stat_life_max2;
                 }
                 // W4-g10 FINAL — `MessageBuffer.cs:1043-1044`.
                 entry.petting = ps.flags_c.get(4);
@@ -6597,9 +6599,42 @@ impl App {
             }),
         );
         // `MessageBuffer.cs:871` → `BestiaryUnlocksTracker.OnPlayerJoining`
-        // → `NPCKillsTracker.OnPlayerJoining` (`NPCKillsTracker.cs:98-107`):
-        // every recorded credit's current count goes to the joining slot as a
-        // `NetBestiaryModule.SerializeKillCount`.
+        // → `NPCWasNearPlayerTracker.OnPlayerJoining`
+        // (`NPCWasNearPlayerTracker.cs:134-143`): every sighted credit goes to
+        // the joining slot as `NetBestiaryModule.SerializeSight(net id)`, the
+        // net id looked up in `ContentSamples.NpcNetIdsByPersistentIds` (the
+        // NPC's own `NPCID.Search.GetName` key, built at `ContentSamples.cs:
+        // 849-858` before `ModifyNPCIds`). Then `NPCKillsTracker.OnPlayerJoining`
+        // (`NPCKillsTracker.cs:98-107`): every recorded credit's current count
+        // as `NetBestiaryModule.SerializeKillCount`.
+        let sight_snapshot: Vec<String> = self.bestiary.sights.iter().cloned().collect();
+        for credit in sight_snapshot {
+            let npc_net = crate::lang_tables::NPC_ID
+                .iter()
+                .find(|(_, name)| *name == credit.as_str())
+                .map(|(id, _)| *id)
+                .or_else(|| {
+                    crate::bestiary::ENTRIES
+                        .iter()
+                        .find(|e| e.credit_id == credit.as_str())
+                        .map(|e| e.net_id)
+                });
+            let Some(net_id) = npc_net else {
+                continue;
+            };
+            server.send(
+                id,
+                &S2c::NetModule {
+                    module: crate::app::netmodules::module_id::BESTIARY,
+                    body: crate::app::netmodules::BestiaryKill {
+                        kind: 1,
+                        npc_net_id: net_id as i16,
+                        kill_count: 0,
+                    }
+                    .encode(),
+                },
+            );
+        }
         let snapshot: Vec<(String, i32)> = self
             .bestiary
             .kills
@@ -8357,6 +8392,8 @@ impl App {
                     entry.max_hp = ps.max_hp;
                     entry.team = ps.team as i32;
                     entry.dead = ps.dead;
+                    // c2744-c2746: the peer's effective `statLifeMax2`.
+                    entry.stat_life_max2 = ps.stat_life_max2;
                 }
                 // W4-g10 FINAL — `MessageBuffer.cs:1043-1044`.
                 entry.petting = ps.flags_c.get(4);
@@ -10676,6 +10713,9 @@ impl App {
                 for i in 0..2 {
                     for j in 0..3 {
                         self.world.cavern_monster_type[i][j] = t.types[i][j] as i32;
+                        // Mirror onto the bestiary tracker so the
+                        // `SalamanderShellyDad` clamp reads the host's grid.
+                        self.bestiary.cavern_monster_type[i][j] = t.types[i][j] as i32;
                     }
                 }
             }
@@ -11841,6 +11881,7 @@ impl App {
         // net client reads the host's grid verbatim from the `136` join push
         // (`MessageBuffer.cs:870`), so it wins over the roll.
         self.world.cavern_monster_type = cavern_grid;
+        self.bestiary.cavern_monster_type = cavern_grid;
         log::info!(
             "world installed: {}x{}",
             self.world.width,

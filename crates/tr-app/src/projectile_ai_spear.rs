@@ -193,7 +193,7 @@ pub(crate) fn spear_offset(kind: u16, item_animation: i32, item_animation_max: i
     let num3 = item_animation_max / 3;
     let num4 = num2.min(num3) as f32;
     let num5 = (num2 as f32) - num4;
-    // `(num6, num7, num8)` — the `:46098-46182` switch. Unlisted kinds keep
+    // `(num6, num7, num8)` — the `:46921-47005` switch. Unlisted kinds keep
     // the 0/0/0 defaults (the C# switch has no default arm).
     let (num6, num7, num8) = match kind {
         46 => (3.0, 1.4, 1.6),
@@ -216,14 +216,14 @@ pub(crate) fn spear_offset(kind: u16, item_animation: i32, item_animation_max: i
     num6 + num7 * (((num - num3) as f32) - num5) - num8 * ((num3 as f32) - num4)
 }
 
-/// `AI_019_Spears_GetExtensionHitbox` (`Projectile.cs:46186-46220`): the
+/// `AI_019_Spears_GetExtensionHitbox` (`Projectile.cs:47011-47050`): the
 /// reach-ahead damage box during the extension phase. `None` when
-/// `itemAnimation < itemAnimationMax / 3` (the retract phase, `:46189-46192`)
-/// or for an unlisted kind (`:46200-46201` default → false). Otherwise the
+/// `itemAnimation < itemAnimationMax / 3` (the retract phase, `:47014-47017`)
+/// or for an unlisted kind (`:47028-47029` default → false). Otherwise the
 /// box is centred at `Center + aimUnit * reach` with side `width`, where
 /// `reach = 10 + reachScale * (1/meleeSpeed) * t`, `width = 10 + widthScale*t`
 /// and `t = Remap(itemAnimation, itemAnimationMax, itemAnimationMax/3, 0, 1)`
-/// (`:46193`). Only 46/105/153 override the defaults (10/30/10/10).
+/// (`:47021`, `:47043-47048`). Only 46/105/153 override the defaults (10/30/10/10).
 pub(crate) fn spear_extension_hitbox(
     p: &Projectile,
     owner: &SpearOwner,
@@ -236,7 +236,7 @@ pub(crate) fn spear_extension_hitbox(
         (owner.item_animation_max / 3) as f32,
         owner.item_animation as f32,
     );
-    // `(num3 reachScale, num5 widthScale)` — the `:46198-46214` switch; the
+    // `(num3 reachScale, num5 widthScale)` — the `:47026-47042` switch; the
     // base reach num2 = 10 and base width num4 = 10 are shared.
     let (reach_scale, width_scale) = match p.kind {
         105 => (50.0, 20.0),
@@ -259,13 +259,13 @@ pub(crate) fn spear_extension_hitbox(
     ))
 }
 
-/// `Colliding`'s aiStyle-19 arm (`Projectile.cs:15815-15843`): the extension
+/// `Colliding`'s aiStyle-19 arm (`Projectile.cs:15830-15858`): the extension
 /// box stepped from the projectile's centre toward the box centre. The C#
 /// walks `num30 = step; num30 < dist; num30 += step` (step = max(box side,
 /// 12)), testing a box-sized rect at each `Lerp(center, boxCenter, num30/dist)`
 /// point, then the extension box itself. Returns true on the first overlap.
 /// On a miss (or a `None` extension box — retract phase / unlisted kind) the
-/// C# does NOT return: it falls through to the base-rect test (`:15888`), so
+/// C# does NOT return: it falls through to the base-rect test (`:15902-15903`), so
 /// this returns false and the caller ORs the base-rect overlap.
 pub(crate) fn spear_colliding(
     p: &Projectile,
@@ -276,7 +276,7 @@ pub(crate) fn spear_colliding(
         return false;
     };
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    // `Rectangle.Center` (`:15820`) is the INTEGER `X + Width/2`, not a float
+    // `Rectangle.Center` (`:15835`) is the INTEGER `X + Width/2`, not a float
     // half — keep the integer division before widening.
     let box_center = Vec2::new(
         ext.x as f32 + (ext.w / 2) as f32,
@@ -307,7 +307,7 @@ pub(crate) fn spear_colliding(
 }
 
 /// `Projectile.CanHitWithMeleeWeapon` (`Projectile.cs:12346-12357`) for the
-/// spear's `ownerHitCheck` gate (`Damage_PVE_Inner` `:12637`). The reach cap
+/// spear's `ownerHitCheck` gate (`Damage_PVE_Inner` `:12588`). The reach cap
 /// (`ownerHitCheckDistance`, default 1000f `:307`) is measured from the
 /// SPEAR's centre (`Projectile.Distance` is `Vector2.Distance(this.Center,
 /// value)`, `:12348`), then the owner-box sight lines (`:12352-12354`). The
@@ -365,11 +365,11 @@ pub(crate) fn owner_can_hit(
 /// the scale `Next(-20, 21)`; plus the `:221-226` per-type tweak `Next(-10, 6)`
 /// for the listed types (135 is the only spear-trail type in it). ChildSafety
 /// (`:201-220`) never fires — none of the spear-trail dust types is dangerous
-/// (`ChildSafety.cs:22-33`). The pool's off-screen cull (`:102-108`) and the
-/// pressure bands (`:121-155`) need the frame's `SpawnCtx`/`DustPool`, which
-/// the `ai_spears` signature does not carry (cross-file); like the sibling
-/// `new_dust_draws` helpers (`projectile_ai_misc.rs:2885`) this assumes a
-/// non-culled, low-pressure `NewDust`.
+/// (`ChildSafety.cs:22-33`). The DRAW-ONLY fallback for callers without the
+/// pass's `SpawnCtx`/`DustPool` (the legacy `ai_spears`); the live
+/// `ai_spears_dust` spawns through `DustPool::new_dust`, which also ports the
+/// menu/paused/loading guards, the off-screen cull (`:102-108`) and the
+/// pressure bands (`:121-155`) ahead of these draws.
 fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
     let w = width.max(5);
     let h = height.max(5);
@@ -387,11 +387,60 @@ fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32
     }
 }
 
+/// One `Dust.NewDust` / `Dust.NewDustDirect` site (`Dust.cs:65-73`, `:76-263`):
+/// on the live pool (`Some`) `DustPool::new_dust` runs the guards, the
+/// off-screen cull (`:102-108`) and the pressure bands (`:121-155`) before
+/// the six default-block draws (`:177-197`) and the per-type tweak
+/// (`:221-226`); without a seam (`None`) the draw-only mirror keeps the six
+/// default draws.
+#[allow(clippy::too_many_arguments)]
+fn spear_dust(
+    seam: &mut Option<(&mut DustPool, &SpawnCtx)>,
+    world: &World,
+    rng: &mut dyn DropRng,
+    position: Vec2,
+    width: i32,
+    height: i32,
+    dust_type: i32,
+    speed_x: f32,
+    speed_y: f32,
+    alpha: i32,
+    scale: f32,
+) {
+    match seam.as_mut() {
+        Some((dust, ctx)) => {
+            let _ = dust.new_dust(
+                &mut crate::projectile_trail_dust::DustDraw(rng),
+                &**ctx,
+                world,
+                position,
+                width,
+                height,
+                dust_type,
+                speed_x,
+                speed_y,
+                alpha,
+                Color::default(),
+                scale,
+            );
+        }
+        None => new_dust_draws(rng, width, height, dust_type),
+    }
+}
+
 /// `AI_019_Spears`' trailing dust (`Projectile.cs:46772-46885`): the 878/879
 /// jousting-lance speed trail and the 46/730/105/153/342/1103 blocks. Every
-/// explicit `Main.rand` gate and the `Dust.NewDust` internals run in C# order
-/// on `rng`; the dust bodies stay the documented render skip (c1967).
-fn spear_trailing_dust(p: &Projectile, owner: &SpearOwner, rng: &mut dyn DropRng) {
+/// explicit `Main.rand` gate and every `Dust.NewDust` call runs in C# order
+/// on `rng`; with a live seam the dust bodies spawn on the pool through
+/// `DustPool::new_dust` (cull + pressure bands included), without it the
+/// draw-only mirror keeps the stream (c1967).
+fn spear_trailing_dust(
+    p: &Projectile,
+    owner: &SpearOwner,
+    rng: &mut dyn DropRng,
+    world: &World,
+    mut dust_seam: Option<(&mut DustPool, &SpawnCtx)>,
+) {
     let wi = p.w as i32;
     let hi = p.h as i32;
     // `:46772-46809` — types 878/879 only (877 is NOT in the gate).
@@ -420,14 +469,55 @@ fn spear_trailing_dust(p: &Projectile, owner: &SpearOwner, rng: &mut dyn DropRng
             // `:46789-46796` — default dust 14/27, type 879 swaps 43/57.
             let (num11, num12) = if p.kind == 879 { (43, 57) } else { (14, 27) };
             let num13 = 4;
-            // `:46797-46800` — `Next(num10 + 3) == 0` → one dust num11.
+            let half = Vec2::new(num13 as f32, num13 as f32);
+            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            // `:46797-46800` — `Next(num10 + 3) == 0` → one dust num11 at
+            // `Center - (num13, num13)`, box num13*2, 150, scale 1.4.
             if rng.next_range(0, num10 + 3) == 0 {
-                new_dust_draws(rng, num13 * 2, num13 * 2, num11);
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    center - half,
+                    num13 * 2,
+                    num13 * 2,
+                    num11,
+                    0.0,
+                    0.0,
+                    150,
+                    1.4,
+                );
             }
-            // `:46801-46808` — `Next(num10) == 0` → two dusts num12.
+            // `:46801-46808` — `Next(num10) == 0` → two dusts num12 (the first
+            // with velocity*0.2 + direction*3, 100, scale 1.2; the second
+            // 0/0, 150, scale 1.4).
             if rng.next_range(0, num10) == 0 {
-                new_dust_draws(rng, num13 * 2, num13 * 2, num12);
-                new_dust_draws(rng, num13 * 2, num13 * 2, num12);
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    center - half,
+                    num13 * 2,
+                    num13 * 2,
+                    num12,
+                    p.vel.x * 0.2 + (p.direction * 3) as f32,
+                    p.vel.y * 0.2,
+                    100,
+                    1.2,
+                );
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    center - half,
+                    num13 * 2,
+                    num13 * 2,
+                    num12,
+                    0.0,
+                    0.0,
+                    150,
+                    1.4,
+                );
             }
         }
     }
@@ -436,47 +526,123 @@ fn spear_trailing_dust(p: &Projectile, owner: &SpearOwner, rng: &mut dyn DropRng
         // unconditional dust 27 (at position, then at position - velocity*2f).
         46 => {
             if rng.next_range(0, 5) == 0 {
-                new_dust_draws(rng, wi, hi, 14);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 14, 0.0, 0.0, 150, 1.4);
             }
-            new_dust_draws(rng, wi, hi, 27);
-            new_dust_draws(rng, wi, hi, 27);
+            spear_dust(
+                &mut dust_seam,
+                world,
+                rng,
+                p.pos,
+                wi,
+                hi,
+                27,
+                p.vel.x * 0.2 + (p.direction * 3) as f32,
+                p.vel.y * 0.2,
+                100,
+                1.2,
+            );
+            spear_dust(
+                &mut dust_seam,
+                world,
+                rng,
+                p.pos - p.vel * 2.0,
+                wi,
+                hi,
+                27,
+                0.0,
+                0.0,
+                150,
+                1.4,
+            );
         }
         // `:46823-46835` — 730 ThunderSpear: two separate `Next(5)` gates,
-        // each spending a `NewDustDirect` dust 226.
+        // each spending a `NewDustDirect` dust 226 (scales 0.7 and 0.5).
         730 => {
             if rng.next_range(0, 5) == 0 {
-                new_dust_draws(rng, wi, hi, 226);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, 0.7);
             }
             if rng.next_range(0, 5) == 0 {
-                new_dust_draws(rng, wi, hi, 226);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 226, 0.0, 0.0, 150, 0.5);
             }
         }
         // `:46836-46850` — 105 Gungnir: `Next(3) == 0` → dust 57;
         // `Next(4) == 0` → dust 43.
         105 => {
             if rng.next_range(0, 3) == 0 {
-                new_dust_draws(rng, wi, hi, 57);
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    p.pos,
+                    wi,
+                    hi,
+                    57,
+                    p.vel.x * 0.2,
+                    p.vel.y * 0.2,
+                    200,
+                    1.2,
+                );
             }
             if rng.next_range(0, 4) == 0 {
-                new_dust_draws(rng, wi, hi, 43);
+                spear_dust(&mut dust_seam, world, rng, p.pos, wi, hi, 43, 0.0, 0.0, 254, 0.3);
             }
         }
-        // `:46851-46857` — 153 RottedFork: unconditional dust 115.
+        // `:46851-46857` — 153 RottedFork: unconditional dust 115 at
+        // position - velocity*3f, alpha 140, scale 1.
         153 => {
-            new_dust_draws(rng, wi, hi, 115);
+            spear_dust(
+                &mut dust_seam,
+                world,
+                rng,
+                p.pos - p.vel * 3.0,
+                wi,
+                hi,
+                115,
+                p.vel.x * 0.4,
+                p.vel.y * 0.4,
+                140,
+                1.0,
+            );
         }
         // `:46858-46868` — 342 NorthPole: `timeLeft % 2 == 0` → dust 135 at
-        // the box widened by 10 px on every side (+ its `Next(-10, 6)` tweak).
+        // the box widened by 10 px on every side and shifted by -velocity*3f
+        // (+ its `Next(-10, 6)` tweak).
         342 => {
             if p.time_left % 2 == 0 {
-                new_dust_draws(rng, wi + 20, hi + 20, 135);
+                let num19 = 10.0f32;
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    p.pos - p.vel * 3.0 - Vec2::new(num19, num19),
+                    wi + 20,
+                    hi + 20,
+                    135,
+                    p.vel.x * 0.4,
+                    p.vel.y * 0.4,
+                    50,
+                    1.2,
+                );
             }
         }
-        // `:46869-46885` — 1103 SlimeSpear: `Next(3) == 0` gate → dust 4
-        // (six internals), `scale = 1 + NextFloat() * 0.3f`, `Next(4)` branch.
+        // `:46869-46885` — 1103 SlimeSpear: `Next(3) == 0` gate → dust 4 at
+        // position - velocity*8f, alpha 84, then `scale = 1 + NextFloat() * 0.3f`,
+        // then `Next(4)` branch (its scale is a post-write, not a draw).
         1103 => {
             if rng.next_range(0, 3) == 0 {
-                new_dust_draws(rng, wi, hi, 4);
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    p.pos - p.vel * 8.0,
+                    wi,
+                    hi,
+                    4,
+                    p.vel.x,
+                    p.vel.y,
+                    84,
+                    1.0,
+                );
                 let _ = rng.next_float(); // `:46872` scale
                 let _ = rng.next_range(0, 4); // `:46874` velocity branch
             }
@@ -485,31 +651,57 @@ fn spear_trailing_dust(p: &Projectile, owner: &SpearOwner, rng: &mut dyn DropRng
     }
 }
 
-/// `AI_019_Spears` (`Projectile.cs:45857-46073`) for one slot. Returns the
+/// `AI_019_Spears` (`Projectile.cs:46679-46896`) for one slot. Returns the
 /// sub-shots the arm queued (the pool drains them after the AI). The
 /// `owner` snapshot carries the player state; `world` serves the NorthPole's
-/// `Collision.CanHit` gate. The light/sound/bodies riders are skipped; the
-/// trailing dust gates + `NewDust` internals and the behaviour-feeding RNG
-/// stay in order on `rng` (module doc).
+/// `Collision.CanHit` gate. The light/sound riders are skipped; the trailing
+/// dust gates + `NewDust` internals and the behaviour-feeding RNG stay in
+/// order on `rng` (module doc). This draw-only entry (no pass pool/ctx) keeps
+/// the six-draw mirror; the live sim calls [`ai_spears_dust`].
 pub(crate) fn ai_spears(
     p: &mut Projectile,
     world: &World,
     owner: &SpearOwner,
     rng: &mut dyn DropRng,
 ) -> Vec<SpearSubShot> {
+    ai_spears_inner(p, world, owner, rng, None)
+}
+
+/// The live-dust form of the spear arm: the trailing dust and the Trident
+/// wet bubble run through `DustPool::new_dust`, which ports the
+/// `Dust.NewDust` guards, the off-screen cull (`Dust.cs:102-108`) and the
+/// pressure bands (`:121-155`) ahead of the six default-block draws.
+pub(crate) fn ai_spears_dust(
+    p: &mut Projectile,
+    world: &World,
+    owner: &SpearOwner,
+    rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+) -> Vec<SpearSubShot> {
+    ai_spears_inner(p, world, owner, rng, Some((dust, ctx)))
+}
+
+fn ai_spears_inner(
+    p: &mut Projectile,
+    world: &World,
+    owner: &SpearOwner,
+    rng: &mut dyn DropRng,
+    mut dust_seam: Option<(&mut DustPool, &SpawnCtx)>,
+) -> Vec<SpearSubShot> {
     let mut shots = Vec::new();
     let center = owner.anchor;
-    // `:45861-45864` — direction, the heldProj/MatchItemTime writes (skipped,
+    // `:46683-46686` — direction, the heldProj/MatchItemTime writes (skipped,
     // no consumer), and the re-centre on the owner.
     p.direction = owner.direction;
     p.pos = center - Vec2::new(p.w * 0.5, p.h * 0.5);
-    // `:45865` — the retract-phase flag.
+    // `:46687` — the retract-phase flag.
     let retract = owner.item_animation < owner.item_animation_max / 3;
     let item_animation_max = owner.item_animation_max;
     let item_animation = owner.item_animation;
-    // `:45870` — spriteDirection = -direction.
+    // `:46692` — spriteDirection = -direction.
     p.sprite_direction = -p.direction;
-    // `:45871-45879` — the lances' alpha fade-in (877-879), the channel flag.
+    // `:46694-46702` — the lances' alpha fade-in (877-879), the channel flag.
     let mut lance = false;
     if (877..=879).contains(&p.kind) {
         p.alpha -= 40;
@@ -518,21 +710,35 @@ pub(crate) fn ai_spears(
         }
         lance = true;
     }
-    // `:45880` — the extension offset along the aim. S1-P-i57: this is an
+    // `:46703` — the extension offset along the aim. S1-P-i57: this is an
     // AI-internal step (`AI_019_Spears` runs inside `AI()`, BEFORE the wet
     // machine) — it keeps the full velocity × offset; only `UpdatePosition`'s
     // integrate reads `wetVelocity` (not a swap site, the wisp-snap precedent).
     let offset = spear_offset(p.kind, item_animation, item_animation_max);
     p.pos += p.vel * offset;
     let pc = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    // `:45881-45938` — the per-kind sub-shot switch.
+    // `:46704-46761` — the per-kind sub-shot switch.
     match p.kind {
         TRIDENT => {
-            // `:45884-45888` — the wet bubble dust. The bodies are skipped, but
-            // the `Main.rand.Next(2) == 0` gate is a live draw on the
-            // `UpdateProjectiles` stream when the owner is wet.
-            if owner.wet {
-                let _ = rng.next_range(0, 2);
+            // `:46706-46711` — the wet bubble dust: `Main.player[owner].wet &&
+            // Main.rand.Next(2) == 0` gates `Dust.NewDust(player.position,
+            // player.width, player.height, 15, 0f, 0f, 100, default, 0.8f)`.
+            // The `Next(2)` gate rides the stream every wet tick; when it
+            // passes the dust's six internals run too (type 15 has no tweak).
+            if owner.wet && rng.next_range(0, 2) == 0 {
+                spear_dust(
+                    &mut dust_seam,
+                    world,
+                    rng,
+                    owner.player_pos,
+                    owner.player_w as i32,
+                    owner.player_h as i32,
+                    15,
+                    0.0,
+                    0.0,
+                    100,
+                    0.8,
+                );
             }
         }
         MUSHROOM_SPEAR => {
@@ -658,23 +864,23 @@ pub(crate) fn ai_spears(
         }
         _ => {}
     }
-    // `:45939-45942` — the lances' channel hold: while channelling and in the
+    // `:46762-46765` — the lances' channel hold: while channelling and in the
     // retract phase, SetDummyItemTime(third) keeps the animation alive. The
     // port's `SetDummyItemTime` write rides back through the owner snapshot's
     // consumer (the dispatch re-arms app.swing); here we flag it via the
     // returned hold so the pool can apply it. (No player borrow in the arm.)
-    // `:45943-45947` — the rotation: atan2(vy, vx) + π/2 + π/4, minus π/2 when
+    // `:46766-46770` — the rotation: atan2(vy, vx) + π/2 + π/4, minus π/2 when
     // spriteDirection == -1.
     p.rot = p.vel.y.atan2(p.vel.x) + std::f32::consts::FRAC_PI_2 + std::f32::consts::FRAC_PI_4;
     if p.sprite_direction == -1 {
         p.rot -= std::f32::consts::FRAC_PI_2;
     }
-    // `:45948` — the extension hitbox call (the C# discards the out box here;
+    // `:46771` — the extension hitbox call (the C# discards the out box here;
     // the damage walk recomputes it). No state rides.
     // `:46772-46885` — the per-kind trailing dust (878/879 speed trail,
     // 46/730/105/153/342/1103 blocks): gate rolls + `NewDust` internals in
-    // C# order, bodies skipped (c1967).
-    spear_trailing_dust(p, owner, rng);
+    // C# order (bodies on the live pool seam, c1967).
+    spear_trailing_dust(p, owner, rng, world, dust_seam);
     // `:46886-46895` — the age counter and the kill.
     p.ai[0] += 1.0;
     let mut expired = p.ai[0] >= item_animation_max as f32;
@@ -687,7 +893,7 @@ pub(crate) fn ai_spears(
     shots
 }
 
-/// Whether the lances' channel-hold (`:45939-45942`) fires this tick: the
+/// Whether the lances' channel-hold (`:46762-46765`) fires this tick: the
 /// dispatch reads it to re-arm the owner's swing (`SetDummyItemTime(third)`).
 pub(crate) fn lance_channel_hold(p: &Projectile, owner: &SpearOwner) -> bool {
     (877..=879).contains(&p.kind)

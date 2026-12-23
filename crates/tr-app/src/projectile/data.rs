@@ -4413,7 +4413,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // neither flag (ANALYSIS "The projectile data-row deviations").
             // The C# AI_014 has NO 185-type branch (`:24830-25307`) — 185
             // rides the generic default arm (`:25142-25160`); its bounce
-            // lives in `HandleMovement`'s collision block (`:19703-19713`:
+            // lives in `HandleMovement`'s collision block (`:19723-19733`:
             // the changed axis flips to `lastVelocity * -0.9f`, the Y only
             // when `lastVelocity.Y > 1f`) — unported; the port's `ai_spear`
             // kills on the tile scan instead (same ANALYSIS section).
@@ -4757,7 +4757,8 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 false,
                 false,
                 (false, -2, false, -1, 255, 1.0),
-            ),            // The bombs (`:1106-1121`, `:1198-1205`, `:5862-5896`); the
+            ),
+            // The bombs (`:1106-1121`, `:1198-1205`, `:5862-5896`); the
             // fuse seeds ride `NewProjectileSetup` (`:10970-10993`): 180
             // ticks for the bombs, 300 for the dynamite. The sticky set
             // {37, 519} disables the plain tile collide — their hover scan
@@ -4878,7 +4879,6 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ),
             // `:6282-6293`'s ritual markers (the 578 lightning + the 579
             // portal + the 813 Blood Nautilus tears, W4-g64/d11/d13): 32x32,
-            // portal + the 813 Blood Nautilus tears, W4-d11/g64/d13): 32x32,
             // aiStyle 108, friendly AND hostile, alpha 255, tileCollide
             // false, ignoreWater, drawLayer 1 (a draw-side field, no pool
             // consumer). `penetrate` keeps the stock 1 (`:774` — the block
@@ -5052,10 +5052,11 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.2),
             ),
             // ---- The Frost Moon bosses' hostile shots (S1-F-13c wiring).
-            // `Projectile.cs:4353-4360` — the Everscream's pine needle (345):
-            // 4x4, aiStyle 1, hostile, `scale = 0.8f`; the stock penetrate 1
+            // `Projectile.cs:4387-4394` — the Everscream's pine needle (345):
+            // 4x4, aiStyle 1, hostile, `scale = 0.8f`; the post-scale tail
+            // (`:10727-10728`) stores (int)(4*0.8) = 3x3. The stock penetrate 1
             // (`:774`), tileCollide true (`:775`), timeLeft 3600 (`:787`).
-            PINE_NEEDLE_HOSTILE => (4.0, 4.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
+            PINE_NEEDLE_HOSTILE => (3.0, 3.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 0, 0.8)),
             // `Projectile.cs:4361-4369` — the ornament (346): 18x18,
             // aiStyle 14, hostile, `penetrate = -1`, `timeLeft = 300`.
             ORNAMENT_HOSTILE => (18.0, 18.0, 14, -1, 300, 0, true, false, false, RESET_STATE),
@@ -5294,22 +5295,22 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // order) --- the aiStyle declaration is what Phases 3-4 need; the
             // AI arms land beside the arrow/boomerang/bomb arms in those
             // phases.
-            // `:964-973` — the ball of fire: 16x16, aiStyle 8, alpha 100.
+            // `:979-988` — the ball of fire: 16x16, aiStyle 8, alpha 100.
             BALL_OF_FIRE => (16.0, 16.0, 8, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 1.0)),
-            // `:974-984` — the magic missile: 32x32, aiStyle 9, alpha 100,
+            // `:989-999` — the magic missile: 32x32, aiStyle 9, alpha 100,
             // ignoreWater (the local immunity stays at the reset — only
             // 34/79 carry the 12-tick cooldown).
             MAGIC_MISSILE => (32.0, 32.0, 9, 1, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 1.0)),
-            // `:1018-1029` — the green laser: 4x4, aiStyle 1 (the rider
+            // `:1033-1045` — the green laser: 4x4, aiStyle 1 (the rider
             // hook), `penetrate = 3`, `extraUpdates = 2`, `scale = 0.65f`,
             // `timeLeft = 600`.
             GREEN_LASER => (4.0, 4.0, 1, 3, 600, 2, true, false, false, (false, -2, false, -1, 0, 0.65)),
-            // `:1040-1056` — the Aqua Scepter's stream: 18x18, aiStyle 12,
+            // `:1055-1071` — the Aqua Scepter's stream: 18x18, aiStyle 12,
             // alpha 255, `penetrate = 5`, `extraUpdates = 2`, `ignoreWater`.
             // The remix-world local-immunity arm (`:1051-1055`) is unported
             // (no remix seed flag — ANALYSIS); the stock immunity reset holds.
             AQUA_SCEPTER => (18.0, 18.0, 12, 5, TIME_LEFT_DEFAULT, 2, true, false, false, (false, -2, false, -1, 255, 1.0)),
-            // `:1095-1105` — the water bolt: 16x16, aiStyle 8, alpha 255,
+            // `:1110-1120` — the water bolt: 16x16, aiStyle 8, alpha 255,
             // `penetrate = 10` and `timeLeft /= 2` off the 3600 reset
             // (`:787`) — 1800.
             WATER_BOLT => (16.0, 16.0, 8, 10, 1800, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
@@ -5321,7 +5322,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // dies on tile contact (the blocked-move default, the
             // `move_bullet` stand-in). The e3/d75-flagged unrowed sibling.
 
-            // `:1162-1173` — the flamelash: 32x32, aiStyle 9, `penetrate =
+            // `:1191-1202` — the flamelash: 32x32, aiStyle 9, `penetrate =
             // 2`, the local-NPC immunity with the 12-tick cooldown.
             FLAMELASH => (32.0, 32.0, 9, 2, TIME_LEFT_DEFAULT, 0, true, false, false, (true, 12, false, -1, 0, 1.0)),
             // `:1207-1216` — the harpy feather (the Harpy 48's hostile shot,
@@ -5368,6 +5369,10 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // `:1777-1790` — the crystal storm: 8x8, aiStyle 24, alpha 50,
             // `scale = 1.2f`, `penetrate = 1`, `timeLeft = 600`, ignoreWater.
             CRYSTAL_STORM => (8.0, 8.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
+            // `Projectile.cs:10445-10456` — the Daybloom Staff's shard (1114):
+            // 8x8, aiStyle 24, friendly, alpha 50, scale 1.2, timeLeft 600,
+            // magic, tileCollide (same shape as the crystal storm 94).
+            1114 => (8.0, 8.0, 24, 1, 600, 0, true, false, false, (false, -2, false, -1, 50, 1.2)),
             // `:1792-1804` — the friendly cursed flame: 16x16, aiStyle 8,
             // alpha 100, `penetrate = 2` (the hostile twin 96 rides above).
             CURSED_FLAME_FRIENDLY => (16.0, 16.0, 8, 2, TIME_LEFT_DEFAULT, 0, true, false, false, (false, -2, false, -1, 100, 1.0)),
@@ -8492,7 +8497,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             || kind == STARDEW_JUMINO
             // W4-c39 — `Projectile.cs:8175`/`:8199`: the released dove (851)
             // and lantern (855) set `netImportant = true`.
-            || matches!(kind, RELEASE_DOVES | RELEASE_LANTERN),
+            || matches!(kind, RELEASE_DOVES | RELEASE_LANTERN)
+            // c17378 — `Projectile.cs:10053`: the Flairon (1058) sets
+            // `netImportant = true`.
+            || kind == FLAIRON
+            // c17378 — `Projectile.cs:8849`: the Drippler's extra ball (928)
+            // sets `netImportant = true`.
+            || kind == DRIPPLER_EXTRA_BALL,
         ignore_water: ((minion || sentry)
             && !matches!(
                 kind,
@@ -11502,6 +11513,9 @@ mod tests {
             (DRILL_ORICHALCUM, 22.0, 22.0, 0.93, 20.0),
             (DRILL_TITANIUM, 22.0, 22.0, 0.95, 20.0),
             (DRAX, 22.0, 22.0, 1.1, 24.0),
+            // c17379/c17383/c17386 — the Everscream pine needle 345
+            // (`:4387-4394`, 4x4 at 0.8 -> 3x3).
+            (PINE_NEEDLE_HOSTILE, 4.0, 4.0, 0.8, 3.0),
         ];
         for &(kind, bw, bh, scale, side) in cases {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));

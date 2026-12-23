@@ -114,6 +114,7 @@ pub(crate) fn update_pressure_plates(
     last_y: f32,
     width: f32,
     height: f32,
+    player: u8,
 ) {
     // `Collision.GetTilesIn` over the two boxes, each inset by one pixel
     // (`PressurePlateHelper.cs:62-64`).
@@ -159,7 +160,7 @@ pub(crate) fn update_pressure_plates(
             continue;
         }
         if !intersects(hit, plate_rect(px, py)) && !new_tiles.contains(&(px, py)) {
-            wiring.release_plate(world, px, py);
+            wiring.release_plate_for(world, px, py, player);
         }
     }
     // The press pass (`:82-95`): the plate the player reached.
@@ -173,7 +174,7 @@ pub(crate) fn update_pressure_plates(
         if intersects(hit, plate_rect(px, py))
             && (!old_tiles.contains(&(px, py)) || !intersects(old_hit, plate_rect(px, py)))
         {
-            wiring.press_plate(world, px, py);
+            wiring.press_plate_for(world, px, py, player);
         }
     }
 }
@@ -1715,13 +1716,13 @@ mod tests {
         let px = 10.0 * 16.0 + 8.0;
         let py = 20.0 * 16.0 - 42.0;
         // The player arrives from above: the old position was off the plate.
-        update_pressure_plates(&mut wiring, &mut w, px, py, px, py - 64.0, 20.0, 42.0);
+        update_pressure_plates(&mut wiring, &mut w, px, py, px, py - 64.0, 20.0, 42.0, 0);
         assert!(wiring.plate_is_pressed(10, 19), "the plate is held");
         // Standing still changes nothing.
-        update_pressure_plates(&mut wiring, &mut w, px, py, px, py, 20.0, 42.0);
+        update_pressure_plates(&mut wiring, &mut w, px, py, px, py, 20.0, 42.0, 0);
         assert!(wiring.plate_is_pressed(10, 19), "still held");
         // The player walks away: the plate releases.
-        update_pressure_plates(&mut wiring, &mut w, px, py - 128.0, px, py, 20.0, 42.0);
+        update_pressure_plates(&mut wiring, &mut w, px, py - 128.0, px, py, 20.0, 42.0, 0);
         assert!(!wiring.plate_is_pressed(10, 19), "the plate released");
     }
 

@@ -541,6 +541,10 @@ pub(crate) struct DeathSnapshot {
     /// `base.wet` — the 1037/1049 death's `!wet` dust gate (`:73901`). The
     /// pool's centre-cell liquid probe stand-in (the S1-P-i35 field doc).
     pub wet: bool,
+    /// `owner == Main.myPlayer` — the 772 DropGeodeGems loot gate
+    /// (`Projectile.cs:76606`) and the 1097 ai[1]==1 child-burst gate
+    /// (`:75800`). Set by the death hook (`projectile.rs`).
+    pub owner_is_local: bool,
     /// `this.damage` — the 12's `< 100` extra-burst gate (`:77328`). The burst
     /// is UNPORTED: vanilla's only live type-12 spawn passes damage 1000
     /// (`:54042`), so the gate never fires. The field is read by the witnesses
@@ -585,6 +589,7 @@ impl DeathSnapshot {
             max_updates: (p.extra_updates + 1) as f32,
             ai2: p.ai[2],
             wet: p.wet,
+            owner_is_local: false,
             damage: p.damage,
             old_pos_ring: p.old_pos,
             trail_len: p.trail_len,
@@ -1884,7 +1889,7 @@ fn death_bursts(
         // of dust-278 NewDustPerfect at Center, vel = UnitY.RotatedBy(num×τ
         // + NextFloat×0.5)×(4+NextFloat×4), alpha 150 CornflowerBlue,
         // noGravity; then a ring (num += 0.25, 4 iters) vel×(2+NextFloat×3)
-        // Gold. (The gore stays the gore lane's.)
+        // Gold. The screen-gated 7-gore loop (`:76687-76694`) is the gore lane's\n        // `gore_death_arms` `SUPER_STAR` row (`star_kill_gores`).
         728 => {
             let tau = std::f32::consts::PI * 2.0;
             let center = Vec2::new(s.pos.x + s.w as f32 * 0.5, s.pos.y + s.h as f32 * 0.5);
@@ -2111,7 +2116,7 @@ fn death_bursts(
             let pos = center - Vec2::splat(25.0);
             let vel_rot = to_rotation(s.vel);
             for _ in 0..40 {
-                // `:72024-72028` — the 5-set roll, then the 635's 3-set
+                // `:73297-73301` — the 5-set roll, then the 635's 3-set
                 // re-roll (two draws per pair for the 635).
                 let mut dust_type = rng.next_from_slice(&[242, 73, 72, 71, 255]);
                 if is635 {
@@ -2290,7 +2295,7 @@ fn death_bursts(
         // speed vel×0.1 scale 0.5, the crystal-spark Next(3) gate (0 →
         // fadeIn 0.75+Next(-10,11)×0.01, scale 0.25+×0.005, type++; else
         // scale 1+×0.01), noGravity vel×1.25 −= oldVel/10. The 618's
-        // ai[0]=86 write happens BEFORE the dust (`:72396-72399`) — the
+        // ai[0]=86 write happens BEFORE the dust (`:73701-73704`) — the
         // snapshot's ai0 is pre-write, so the arm uses 86 for the 618.
         620 | 618 => {
             let dust_type = if s.kind == 618 { 86 } else { s.ai0 as i32 };
@@ -2298,7 +2303,7 @@ fn death_bursts(
         }
         // `:73725-73762` — the 619: 20× the 620 shape at fadeIn 1.1 / scale
         // 0.35+×0.01 / big 1.2 / vel×2.5. The owner-gated 620 spawn burst
-        // (`:72438-72452`) stays unported state (the spawn lane's draws).
+        // (`:73747-73761`) stays unported state (the spawn lane's draws).
         619 => {
             crystal_spark_burst(s, dust, rng, ctx, world, 20, s.ai0 as i32, 1.1, 0.35, 0.01, 1.2, 0.01, 2.5, true);
         }
@@ -2412,7 +2417,7 @@ fn death_bursts(
                 d.velocity *= 2.0;
                 d.no_gravity = true;
             }
-            let _ = rng.next_float(); // the shared gore scale (`:72628`)
+            let _ = rng.next_float(); // the shared gore scale (`:73951`)
             for _ in 0..3 {
                 let _ = rng.next_range(10, 31);
                 let _ = rng.next_range(-20, 21);
@@ -2798,7 +2803,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:73603-73631` — the 448: resize 112×112 centred; 4× dust-31
+        // `:75016-75047` — the 448: resize 112×112 centred; 4× dust-31
         // alpha 100 scale 1.5 (NO scatter, gravity ON); 40 PAIRS dust-228
         // (alpha 0 scale 2.5 noGravity vel×3, then alpha 100 scale 1.5
         // vel×2 noGravity); ONE gore census.
@@ -2822,7 +2827,7 @@ fn death_bursts(
             // kill448_616_424_gores - live body carries the draws; d78's
             // state/EVP half stays (s2a).
         }
-        // `:73646-73674` — the 616: resize 80×80 centred; 4× dust-31 alpha
+        // `:75062-75093` — the 616: resize 80×80 centred; 4× dust-31 alpha
         // 100 scale 1.5 (gravity ON); 40 PAIRS dust-229 BOTH alpha 200
         // (scale 2.5 noGravity vel×2, then scale 1.5 vel×1.2 noGravity);
         // ONE gore census.
@@ -2842,7 +2847,8 @@ fn death_bursts(
                 d.velocity *= 1.2;
                 d.no_gravity = true;
             }
-            gore_census(rng, 1, false, false);
+            // The ONE 61-63 gore (`:75084-75091`) is `gore_death_arms`'s 616
+            // arm (`kill448_616_424_gores` count 1) — live body carries it.
         }
         // `:73729-73737` — the 836: 3× dust-31 alpha 50 White scale 0.8,
         // vel×0.5 noGravity.
@@ -2863,7 +2869,7 @@ fn death_bursts(
                 dust.slot_mut(idx).no_light = true;
             }
         }
-        // `:73819-73861` — the 424-426: the box recentres on the old centre
+        // `:75247-75295` — the 424-426: the box recentres on the old centre
         // at (int)(128×scale); 8× dust-31 alpha 100 scale 1.5 (gravity ON);
         // 32 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×3, then scale
         // 1.5 vel×2 noGravity); 2 gores census; the owner-gated
@@ -2888,7 +2894,8 @@ fn death_bursts(
                 d.velocity *= 2.0;
                 d.no_gravity = true;
             }
-            gore_census(rng, 2, false, false);
+            // The TWO 61-63 gores (`:75271-75278`) are `gore_death_arms`'s
+            // 424-426 arm (`kill448_616_424_gores` count 2).
             for _ in 0..5 {
                 let dust_type = rng.next_from_slice(&[6, 259, 158]);
                 let idx = dust.new_dust(rng, ctx, world, pos, size, size, dust_type, 2.5 * s.direction as f32, -2.5, 0, Color::default(), 1.0);
@@ -2993,9 +3000,9 @@ fn death_bursts(
                 d.velocity += s.vel * 0.5;
             }
         }
-        // `:74311-74325` — the 1097: 6× dust-6 defaults. The owner-gated
-        // ai[1]==1 eight-child spawn burst (`:74318-74324`) stays the
-        // spawn lane's draws.
+        // `:75793-75807` — the 1097: 6× dust-6 defaults. The owner-gated
+        // ai[1]==1 eight-child spawn burst (`:75800-75806`) rides
+        // `child_spawn_kill`'s 1097 arm (projectile.rs).
         1097 => {
             for _ in 0..6 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 6, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -3033,28 +3040,29 @@ fn death_bursts(
                 d.scale = 1.5;
             }
         }
-        // `:74565-74589` — the 178: 85 confetti dust + 40 gore rows.
-        // MERGER DROP (346 §2c hunk 29): the 178's 40 gore rows are g16's
-        // confetti_gores - pass gores=0 (the dust half stays); the 289
-        // caller KEEPS 15 (kill289_confetti NOT wired in g16).
+        // `:76076-76104` — the 178: 85 confetti dust + 40 gore rows.
+        // The 40 gores are `gore_death_arms`'s CANNON_BOMB arm
+        // (`confetti_gores` ×40); the 289 twin (`:76105-76133`, ×15) is
+        // `gore_death_arms`'s 289 arm (`kill289_confetti`).
         178 => confetti_burst(s, dust, rng, ctx, world, 85, 0),
-        // `:74590-74614` — the 289: 30 confetti dust + 15 gore rows.
-        289 => confetti_burst(s, dust, rng, ctx, world, 30, 15),
-        // `:74615-74678` — the 475/505/506: the trail walk at dust 3 /
+        // `:76105-76133` — the 289: 30 confetti dust; the 15 gores
+        // (`:76120-76132`) are `gore_death_arms`'s 289 arm.
+        289 => confetti_burst(s, dust, rng, ctx, world, 30, 0),
+        // `:76134-76198` — the 475/505/506: the trail walk at dust 3 /
         // 239 / 30.
         475 => trail_walk_burst(s, dust, rng, ctx, world, 3),
         505 => trail_walk_burst(s, dust, rng, ctx, world, 239),
         506 => trail_walk_burst(s, dust, rng, ctx, world, 30),
-        // `:74679-74733` — the 171: the trail walk at dust 129.
+        // `:76199-76254` — the 171: the trail walk at dust 129.
         171 => trail_walk_burst(s, dust, rng, ctx, world, 129),
-        // `:74734-74751` — the 117: 10× dust-26 defaults. The owner-gated
-        // 2-shard spawn burst (`:74741-74750`) stays the spawn lane's.
+        // `:76255-76273` — the 117: 10× dust-26 defaults. The owner-gated
+        // 2-shard spawn burst (`:76262-76272`) stays the spawn lane's.
         117 => {
             for _ in 0..10 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 26, 0.0, 0.0, 0, Color::default(), 1.0);
             }
         }
-        // `:74760-74769` — the 166: 10× dust-76 defaults noGravity,
+        // `:76282-76292` — the 166: 10× dust-76 defaults noGravity,
         // vel −= oldVel×0.25.
         166 => {
             for _ in 0..10 {
@@ -3064,7 +3072,7 @@ fn death_bursts(
                 d.velocity -= s.old_vel * 0.25;
             }
         }
-        // `:74841-74949` — the 99-family default arm (99/1013/727/1014/
+        // `:76369-76504` — the 99-family default arm (99/1013/727/1014/
         // 1021/1048): the dust type is the kind switch (1013→243, 727→40,
         // 1014→12, 1021→323, 1048→322, else 1); 30× that dust, a Next(2)
         // gate → scale×1.4. The per-dust `base.velocity *= 1.9` is a dead-
@@ -3087,13 +3095,13 @@ fn death_bursts(
                 }
             }
         }
-        // `:74921-74927` — the 1054: 20× dust-30 speed (0,−1) defaults.
+        // `:76452-76458` — the 1054: 20× dust-30 speed (0,−1) defaults.
         1054 => {
             for _ in 0..20 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 30, 0.0, -1.0, 0, Color::default(), 1.0);
             }
         }
-        // `:74928-74937` — the 1055: 50× dust-192 at pos+(4,4) box (w−8)×
+        // `:76459-76470` — the 1055: 50× dust-192 at pos+(4,4) box (w−8)×
         // (h−8) speed vel×0.5 alpha 100 (100,100,100,100), scale×1.5
         // vel×2 noGravity.
         1055 => {
@@ -3105,7 +3113,7 @@ fn death_bursts(
                 d.no_gravity = true;
             }
         }
-        // `:74970-74982` — the 1005: 10× dust-1 defaults, a Next(2) gate →
+        // `:76505-76518` — the 1005: 10× dust-1 defaults, a Next(2) gate →
         // scale×1.1; the per-dust base.velocity×1.6 is a dead-corpse
         // mutation (recorded, the 99-family note).
         1005 => {
@@ -3116,13 +3124,14 @@ fn death_bursts(
                 }
             }
         }
-        // `:75037-75066` — the 772 geode: 6× dust-1 defaults (the dead
+        // `:76579-76610` — the 772 geode: 6× dust-1 defaults (the dead
         // base.velocity×1.9 mutation); then 20 + 7 dust-NextFromList(86,
         // 87,88,89,90) Direct alpha 0 scale 0.7 noGravity vel×2.9 Y×0.8
         // fadeIn 1.1 (the last 7 also noLight). The owner-gated
-        // DropGeodeGems loot (`:78561-78572`) draws FOUR (the two item
-        // picks Next(7)/Next(6) + the two stacks Next(3,7)) — consumed
-        // here as the loot census (the bodies are the loot lane's).
+        // DropGeodeGems loot (`:76606-76609`, helper `:80311-80322`) draws
+        // FOUR (the two item picks Next(7)/Next(6) + the two stacks
+        // Next(3,7)) ONLY when `owner == Main.myPlayer` — the census runs
+        // behind `s.owner_is_local` (the bodies are the loot lane's).
         772 => {
             for _ in 0..6 {
                 dust.new_dust(rng, ctx, world, s.pos, s.w, s.h, 1, 0.0, 0.0, 0, Color::default(), 1.0);
@@ -3139,12 +3148,14 @@ fn death_bursts(
                     d.no_light = true;
                 }
             }
-            let _ = rng.next_max(7); // the first gem pick
-            let _ = rng.next_range(3, 7); // the first stack
-            let _ = rng.next_max(6); // the second gem pick (one removed)
-            let _ = rng.next_range(3, 7); // the second stack
+            if s.owner_is_local {
+                let _ = rng.next_max(7); // the first gem pick
+                let _ = rng.next_range(3, 7); // the first stack
+                let _ = rng.next_max(6); // the second gem pick (one removed)
+                let _ = rng.next_range(3, 7); // the second stack
+            }
         }
-        // `:75067-75079` — the 763: 4× dust-40 defaults, a Next(2) gate →
+        // `:76611-76624` — the 763: 4× dust-40 defaults, a Next(2) gate →
         // scale×0.8, noGravity; the dead base.velocity×1.9 mutation.
         763 => {
             for _ in 0..4 {
@@ -3191,7 +3202,7 @@ fn death_bursts(
         // the d3 keep-one (`projectile_ai_boulder.rs` module doc :75-83).
         // The old arm here duplicated both and its 4-gore census double-fed
         // the live gore draws (c2018).
-        // `:70749-70757` — the 1098/1123: 50× dust-306 Direct alpha 0
+        // `:71901-71910` — the 1098/1123: 50× dust-306 Direct alpha 0
         // (100,210,255,127) defaults, vel×2 X×0.5.
         1098 | 1123 => {
             for _ in 0..50 {
@@ -5261,6 +5272,7 @@ mod tests {
             max_updates: 1.0,
             ai2: 0.0,
             wet: false,
+            owner_is_local: false,
             damage: 0,
             old_pos_ring: [Vec2::ZERO; TRAIL_RING_CAP],
             trail_len: crate::projectile::trail_cache_length(kind),

@@ -85,6 +85,22 @@ pub struct Appearance {
     pub skin_variant: i32,
     /// hair / skin / eye / shirt / undershirt / pants / shoe, the C# order.
     pub colors: [[u8; 3]; 7],
+    /// `Player.armor[0..20]` item ids (`Player.cs:1488`): `0..3` head/body/legs,
+    /// `3..10` accessories, `10..13` social vanity, `13..20` social accessories.
+    /// The card preview resolves `0..3` to armor sheets (`UICharacter.cs:104-119`,
+    /// `UICharacterListItem.cs:66-67`).
+    pub armor: [i32; 20],
+    /// `Player.dye[0..10]` item ids (`Player.cs:1490`).
+    pub dye: [i32; 10],
+    /// `Player.miscEquips[5]` + `miscDyes[5]` interleaved
+    /// `(equip type, equip prefix, dye type, dye prefix)` (`Player.cs:1494`);
+    /// slot 0 is the pet (`PreparePetProjectiles`, `UICharacter.cs:55-66`).
+    pub misc: [(i32, u8, i32, u8); 5],
+    /// `Player.hideMisc` (`Player.cs:1710`, BitsByte: bit 0 pet, bit 1 light pet;
+    /// `player_file.rs:357`).
+    pub hide_misc: u8,
+    /// `Player.hairDye` (`player_file.rs:198`), 0 = none.
+    pub hair_dye: u8,
 }
 
 impl Default for Appearance {
@@ -105,11 +121,36 @@ impl Default for Appearance {
                 [255, 230, 175],
                 [160, 105, 60],
             ],
+            armor: [0; 20],
+            dye: [0; 10],
+            misc: [(0, 0, 0, 0); 5],
+            hide_misc: 0,
+            hair_dye: 0,
         }
     }
 }
 
 impl Appearance {
+    /// `UICharacter.PreparePetProjectiles` (`UICharacter.cs:55-66`): the
+    /// equipped pet's projectile id when `!hideMisc[0]` and `miscEquips[0]` is
+    /// not air (`Item.shoot` is `ItemDef::projectile`).
+    pub fn pet_shoot(&self) -> Option<i32> {
+        let (kind, _, _, _) = self.misc[0];
+        let is_air = kind <= 0;
+        let shoot = u16::try_from(kind)
+            .ok()
+            .and_then(crate::registry::get)
+            .and_then(|d| d.projectile)
+            .map_or(0, i32::from);
+        super::char_creation::preview_pet_shoot(self.hide_misc & 1 != 0, is_air, shoot)
+    }
+
+    /// `Player.armor[0..3]`'s head/body/legs item ids as the preview's
+    /// [`crate::render::entities::ArmorKinds`] (`0` = empty).
+    pub fn armor_kinds(&self) -> [u16; 3] {
+        let k = |i: usize| u16::try_from(self.armor[i]).unwrap_or(0);
+        [k(0), k(1), k(2)]
+    }
     /// The preview's RGBA view of the seven triplets — the 255 alpha the
     /// draw's opaque sprites carry.
     pub fn preview_colors(&self) -> super::char_creation::PreviewColors {
@@ -650,6 +691,11 @@ pub fn list_players(
                             file.pants_color,
                             file.shoe_color,
                         ],
+                        armor: std::array::from_fn(|i| file.armor[i].0),
+                        dye: std::array::from_fn(|i| file.dye[i].0),
+                        misc: file.misc,
+                        hide_misc: file.hide_misc,
+                        hair_dye: file.hair_dye,
                     },
                     inv_favorites: file.inv_favorites,
                     // `Player.playTime` ticks and `LastPlayed`

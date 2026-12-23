@@ -270,6 +270,36 @@ pub fn spread_grass(world: &mut World, i: i32, j: i32, dirt: u16, grass: u16) {
         true,
         &mut grass_spread,
         &mut rng,
+        true,
+    );
+}
+
+/// [`spread_grass`] inside the `tileSolid[379] = false` window
+/// (`WorldGen.cs:25394`/`:26066`, `FinishNotTheBees`): an active bubble 379
+/// in the 3x3 enclosure scan is non-solid (`Main.tileSolid[379]` is false
+/// there, `SpreadGrass` `:76023` reads the table dynamically).
+pub fn spread_grass_bubble(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    dirt: u16,
+    grass: u16,
+    bubble_solid: bool,
+) {
+    let mut grass_spread = 0i32;
+    let mut rng = crate::UnifiedRandom::new(world.seed as i32);
+    spread_grass_impl(
+        world,
+        i,
+        j,
+        dirt,
+        grass,
+        Some(BlockColor::default()),
+        true,
+        true,
+        &mut grass_spread,
+        &mut rng,
+        bubble_solid,
     );
 }
 
@@ -298,6 +328,7 @@ pub(crate) fn spread_grass_colored(
         false,
         &mut grass_spread,
         rng,
+        true,
     );
 }
 
@@ -312,6 +343,7 @@ fn spread_grass_impl(
     repeat: bool,
     grass_spread: &mut i32,
     rng: &mut crate::UnifiedRandom,
+    bubble_solid: bool,
 ) {
     // `!InWorld(i, j, 10)` (`:75150`).
     if i < 10 || j < 10 || i >= world.width as i32 - 10 || j >= world.height as i32 - 10 {
@@ -383,7 +415,12 @@ fn spread_grass_impl(
             let Some(n) = world.tile(k, l) else {
                 continue;
             };
-            if !(n.active() && crate::tiledata::TILE_SOLID.has(n.kind)) {
+            // `Main.tileSolid[type]` (`:76023`) is dynamic: inside the
+            // `FinishNotTheBees` window bubble 379 is non-solid.
+            if !(n.active()
+                && crate::tiledata::TILE_SOLID.has(n.kind)
+                && (bubble_solid || n.kind != 379))
+            {
                 enclosed = false;
             }
             if n.liquid > 0 && n.liquid_kind() == crate::tile::LiquidKind::Lava {
@@ -457,13 +494,15 @@ fn spread_grass_impl(
         // `worldgen::seed_tails`). The write is gone.
         // `WorldGen.SquareTileFrame(i, j)` (`:76056`) — unconditional after
         // the plain write (only the `UseBlockColors` call below carries the
-        // colour/seed gate). `SquareTileFrame` is the TILE half only: the
-        // port's `framing::reframe_tiles_area` is exactly that (the doc there
-        // says to use it for "tile edits, growth arms"), so the converted
-        // cell's wall frame is left alone — the C# never calls
-        // `SquareWallFrame` from `SpreadGrass`, and the W4-g42 witness pins
-        // that the wall frame survives the plain write.
-        crate::framing::reframe_tiles_area(world, i, j, 1, true);
+        // colour/seed gate). `SquareTileFrame` is the TILE half only: the C#
+        // never calls `SquareWallFrame` from `SpreadGrass`, and the W4-g42
+        // witness pins that the wall frame survives the plain write. The C#
+        // call runs the 3x3 `TileFrame` walk with the `TileFrameImportant`
+        // `Check*` dispatch and draws the centre reset `genRand.Next(0, 3)`
+        // from the caller's stream (c28224/c28225/c28226), so the call goes
+        // through the decorations runtime helper (caller `rng`), not the
+        // cosmetic-only `reframe_tiles_area` (`world.frame_rng`).
+        super::decorations::square_tile_frame_runtime(world, i, j, true, rng);
     }
     // `Main.tile[i, j].UseBlockColors(color)` (`:76058-76061`) — runs for EVERY
     // conversion branch (the plain write and the flavour converts): the
@@ -507,6 +546,7 @@ fn spread_grass_impl(
                         true,
                         grass_spread,
                         &mut *rng,
+                        bubble_solid,
                     );
                     *grass_spread -= 1;
                 }
@@ -675,8 +715,9 @@ fn moss_arm_body(world: &mut World, i: i32, j: i32, min_i: i32, max_i: i32, min_
                 // `SquareTileFrame(num17, num18)` (`WorldGen.cs:73192-73196` /
                 // `:74533-74537` = nine `TileFrame`s, `:81694-81705`): the
                 // tile frames re-derive; `Framing.WallFrame` is NOT called, so
-                // the converted cell's wall frame/paint stays as-is.
-                crate::framing::reframe_tiles_area(world, m, n, 1, true);
+                // the converted cell's wall frame/paint stays as-is. Caller
+                // `genRand` stream with the `Check*` dispatch (c28224-26).
+                super::decorations::square_tile_frame_runtime(world, m, n, true, rng);
             }
         }
     }

@@ -369,11 +369,10 @@ pub(crate) fn item_draw_hitbox_size(lookups: &assets::Lookups, kind: u16) -> Opt
 /// `TicksPerFrame`, `frames` its `FrameCount`; `ping_pong`/`frozen` mirror the
 /// two flags. The `IsFood` arm is `DrawAnimationVertical(int.MaxValue, 3)`;
 /// 5644 is `DrawAnimationScryingOrb { TicksPerFrame = 7, FrameCount = 9 }`
-/// (`Main.cs:3888-3892`) whose `Main.rand` state machine is unported
-/// (`item.rs:1531`), and `ItemSlot.cs:2866-2869` forces
-/// `frameCounterOverride = 0` for it outside context 31 — both stay on frame
-/// 0 here, but the multi-row crop still applies (the whole strip must not be
-/// drawn).
+/// (`Main.cs:3888-3892`) — its frame is the stateful [`ScryingOrbAnim`] (not a
+/// vertical clock), so `frozen` keeps [`item_anim_frame`] at 0 and
+/// [`item_anim_frame_ctx`] feeds the live orb frame in context 31; the
+/// multi-row crop still applies (the whole strip must not be drawn).
 fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
     Some(match kind {
         // `Main.cs:3641-3655` — the (ticks, frames) rows.
@@ -385,11 +384,96 @@ fn item_animation(kind: u16) -> Option<(u32, u32, bool, bool)> {
         4068 | 4069 | 4070 => (6, 4, false, true),
         // `Main.cs:3881-3887` — the `IsFood` registration (int.MaxValue, 3);
         // `Main.cs:3888-3892` — the 5644 `DrawAnimationScryingOrb` (9 rows,
-        // unported `Main.rand` state machine): frame 0, cropped to one row.
+        // stateful [`ScryingOrbAnim`]): `item_anim_frame` stays 0, cropped to
+        // one row.
         5644 => (u32::MAX, 9, false, true),
         _ if crate::sortdata::IS_FOOD.get(kind) => (u32::MAX, 3, false, true),
         _ => return None,
     })
+}
+
+/// `DrawAnimationScryingOrb` (`DataStructures/DrawAnimationScryingOrb.cs:6-67`,
+/// `TicksPerFrame = 7`, `FrameCount = 9`): one animator per item TYPE
+/// (`Main.itemAnimations[5644]`), advanced by `Update()` once per game update
+/// from `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`, call `:17426`)
+/// on `Main.rand`. `State` is 0 `Moving`, 1 `Frozen`, 2 `FrozenCenter`; the
+/// C# field initialisers are `_dir = 1`, everything else 0.
+#[derive(Clone, Copy, Debug)]
+struct ScryingOrbAnim {
+    state: u8,
+    next_state_counter: i32,
+    dir: i32,
+    frame: i32,
+    frame_counter: i32,
+}
+
+impl ScryingOrbAnim {
+    const TICKS_PER_FRAME: i32 = 7;
+    const FRAME_COUNT: i32 = 9;
+
+    /// `DrawAnimationScryingOrb.Update` (`DrawAnimationScryingOrb.cs:21-57`).
+    fn update(&mut self, rng: &mut tr_core::UnifiedRandom) {
+        self.frame_counter += 1;
+        if self.frame_counter < Self::TICKS_PER_FRAME {
+            return;
+        }
+        self.frame_counter = 0;
+        self.next_state_counter -= 1;
+        if self.next_state_counter <= 0 {
+            if self.state != 0 {
+                self.state = 0;
+                self.next_state_counter = rng.next_range(3, 9);
+                if rng.next_max(4) == 0 {
+                    self.dir *= -1;
+                }
+            } else {
+                self.state = if rng.next_max(4) != 0 { 1 } else { 2 };
+                self.next_state_counter = rng.next_range(7, 10);
+            }
+        } else if self.state == 0 {
+            self.frame += self.dir;
+            if self.frame >= Self::FRAME_COUNT {
+                self.frame = 1;
+            } else if self.frame <= 0 {
+                self.frame = Self::FRAME_COUNT - 1;
+            }
+        }
+    }
+
+    /// `DrawAnimationScryingOrb.GetFrame`'s `frameY` with no override
+    /// (`DrawAnimationScryingOrb.cs:59-66`): `FrozenCenter` draws frame 0.
+    fn frame_y(&self) -> u32 {
+        if self.state == 2 { 0 } else { self.frame.max(0) as u32 }
+    }
+}
+
+/// The single `Main.itemAnimations[5644]` instance (`Main.InitializeItemAnimations`
+/// registers one animator per type, `Main.cs:3888-3892`).
+static SCRYING_ORB: std::sync::Mutex<ScryingOrbAnim> = std::sync::Mutex::new(ScryingOrbAnim {
+    state: 0,
+    next_state_counter: 0,
+    dir: 1,
+    frame: 0,
+    frame_counter: 0,
+});
+
+/// `Main.DoUpdate_AnimateItemIcons` (`Main.cs:17004-17014`): each registered
+/// `Main.itemAnimations` entry's `Update()` once per game update. Only the
+/// stateful 5644 `DrawAnimationScryingOrb` needs ticking here — the
+/// `DrawAnimationVertical` rows derive from the 60 Hz clock instead.
+pub(crate) fn update_item_animations(rng: &mut tr_core::UnifiedRandom) {
+    SCRYING_ORB
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .update(rng);
+}
+
+/// The live `DrawAnimationScryingOrb.Frame` (`_state != FrozenCenter ? Frame : 0`).
+fn scrying_orb_frame() -> u32 {
+    SCRYING_ORB
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .frame_y()
 }
 
 /// `Main.itemAnimations[*].Frame`'s clock: `DoUpdate_AnimateItemIcons`
@@ -415,12 +499,11 @@ fn item_anim_tick(pulse: super::UiPulse) -> u32 {
 /// (and while nobody is spectated — spectating is unported, so the local
 /// player always takes the `!AnyoneToSpectate()` arm); every other animated
 /// kind and 5644 in context 31 read the live `DrawAnimation` frame. The
-/// scrying orb's `Main.rand` state machine (`DrawAnimationScryingOrb.cs:21-57`)
-/// is unported (`item.rs:1531`), so 5644 still renders frame 0 in both arms
-/// until that state lands.
+/// scrying orb's `Main.rand` state machine is [`ScryingOrbAnim`], ticked once
+/// per game update by [`update_item_animations`].
 fn item_anim_frame_ctx(kind: u16, ticks: u32, context: i32) -> Option<u32> {
-    if kind == 5644 && context != 31 {
-        return Some(0);
+    if kind == 5644 {
+        return Some(if context == 31 { scrying_orb_frame() } else { 0 });
     }
     item_anim_frame(kind, ticks)
 }
@@ -587,7 +670,7 @@ fn draw_item_icon_pulse_ctx(
     // `Color.Transparent` / `Item.ResetStats`'s `color = default`
     // (`Item.cs:41195`) is `(0, 0, 0, 0)` — the `(255, 255, 255, 0)` rows are
     // NOT Transparent and draw an alpha-0 env-light copy ([`item_color`]).
-    let item_color = item_color(item.kind);
+    let item_color = item_color(item.kind, pulse.player_colors);
     if item_color != [0, 0, 0, 0] {
         let mut new_color = color_bytes(tint);
         if context == 13 {
@@ -768,21 +851,25 @@ fn color_bytes(c: [f32; 4]) -> [u8; 4] {
 ///     (`Item.cs:4164/4204/9438/23336/24285/33220`) — NOT `Color.Transparent`
 ///     (that is `(0,0,0,0)`, the `ResetStats` `color = default` at `:41195`):
 ///     `item.color != Color.Transparent` is true, so the second pass draws the
-///     alpha-0 env-light copy.
+///     alpha-0 env-light copy;
+///   * 269 (shirt, `Item.cs:4008`), 270 (pants, `:4014`), 271 (hair, `:4020`),
+///     5104-5106 (hair, `:34619`), 5136 (`:34843`) and 5305 (`:35638`): the
+///     `Main.player[Main.myPlayer]` live colours carried by
+///     [`super::PlayerColors`] (`Item.SetDefaults` copies them into
+///     `item.color`, alpha 255).
 ///
 /// `[0, 0, 0, 0]` is `Color.Transparent` (skip; do not use `Option::is_some`).
-/// The player-colour rows 269/270/271 (shirt/pants/hair, `Item.cs:4008-4020`),
-/// 5104-5106 (hair, `:34614-34621`), 5136 (`:34841-34846`) and 5305
-/// (`:35636-35641`) read `Main.player[Main.myPlayer]`'s live colours, which
-/// this pure `kind` table does not receive — threading the local player's
-/// colours into the slot draw path is a cross-file follow-up.
-fn item_color(kind: u16) -> [u8; 4] {
+fn item_color(kind: u16, pc: super::PlayerColors) -> [u8; 4] {
     match kind {
         22 => [160, 145, 130, 110],
         23 => [0, 80, 255, 100],
         65 => [150, 150, 150, 0],
         319 => [123, 167, 163, 255],
         282 | 286 | 823 | 3002 | 3112 | 4776 => [255, 255, 255, 0],
+        269 => pc.shirt,
+        270 => pc.pants,
+        271 | 5104..=5106 => pc.hair,
+        5136 | 5305 => pc.skin,
         _ => [0, 0, 0, 0],
     }
 }
@@ -880,28 +967,15 @@ fn draw_item_glow(
 /// `UIItemIcon.DrawSelf` (`UIItemIcon.cs:21-25`): `ItemSlot.DrawItemIcon(
 /// item, 31, sb, dimensions.Center(), item.scale, 32f, White)` — the debug
 /// loadout rows' and bestiary info lines' 32 px preview icons (W4-d85). The
-/// item's own `scale` is the `ItemDef.scale` the registry carries. This
-/// compatibility wrapper forwards `UiPulse::default()`; callers that hold the
-/// live HUD pulse should call [`draw_item_icon_32_pulse`].
-pub(crate) fn draw_item_icon_32(
-    r: &mut SpriteRenderer,
-    lookups: &assets::Lookups,
-    item: &ItemSlot,
-    center: (f32, f32),
-) {
-    draw_item_icon_32_pulse(r, lookups, item, center, super::UiPulse::default());
-}
-
-/// [`draw_item_icon_32`] with the live HUD pulse and the `UIItemIcon` context
-/// 31: `UIItemIcon.DrawSelf` (`UIItemIcon.cs:21-25`) sets `_blackedOut ? Black
-/// : White` (the port's callers draw only the white arm) and `ItemSlot.
-/// DrawItemIcon` then reads the live `Main.itemAnimations` frame, the
-/// `GetItemLight` `Main.essScale`/`Main.DiscoR/G/B` feeds, `Main.gFade` and
-/// `Main.GlobalTimeWrappedHourly` (`ItemSlot.cs:2862-2871`, `:2880-2939`).
-/// Context 31 is also the one arm where the 5644 scrying orb's
-/// `frameCounterOverride` stays `-1` (`:2866`). Cross-file seam: the
-/// `ui/bestiary.rs:4813` and `ui/debug_loadouts.rs:476` callers must thread
-/// the `draw_hud` pulse here to retire the default wrapper.
+/// item's own `scale` is the `ItemDef.scale` the registry carries.
+/// `UIItemIcon.DrawSelf` sets `_blackedOut ? Black : White` (the port's callers
+/// draw only the white arm) and `ItemSlot.DrawItemIcon` then reads the live
+/// `Main.itemAnimations` frame, the `GetItemLight` `Main.essScale`/`Main.
+/// DiscoR/G/B` feeds, `Main.gFade` and `Main.GlobalTimeWrappedHourly`
+/// (`ItemSlot.cs:2862-2871`, `:2880-2939`). Context 31 is also the one arm
+/// where the 5644 scrying orb's `frameCounterOverride` stays `-1` (`:2866`).
+/// Callers thread the `draw_hud` pulse (`ui/bestiary.rs` info rows and
+/// `ui/debug_loadouts.rs` rows).
 pub(crate) fn draw_item_icon_32_pulse(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

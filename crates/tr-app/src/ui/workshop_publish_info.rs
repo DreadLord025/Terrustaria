@@ -220,35 +220,35 @@ pub struct WorkshopPublishInfoState {
     /// button starts unselected).
     pub tags: Vec<WorkshopTagOption>,
     pub tag_selected: Vec<bool>,
-    /// Each tag button's `SetColor` latch (`ClickTagOption` `:477`): the
+    /// Each tag button's `SetColor` latch (`ClickTagOption` `:482`): the
     /// ctor leaves `_opacity = 0.7`, the first click sets it to 1.0 for that
     /// button only. K9-6.
     pub tag_touched: Vec<bool>,
     /// `_previewImagePath` (`:59`).
     pub preview_image_path: Option<String>,
     /// Whether the preview plate shows the DEFAULT image
-    /// (`UpdateImagePreview` `:740`, `:755`) vs a loaded transient texture.
+    /// (`UpdateImagePreview` `:739-749`, `:755-763`) vs a loaded transient texture.
     pub preview_is_default: bool,
     /// The description strip's current text key (`_descriptionText`,
-    /// `:568` default; `ShowOptionDescription`/`ClearOptionDescription`
-    /// `:491-523`).
+    /// `:573` default; `ShowOptionDescription`/`ClearOptionDescription`
+    /// `:496-528`).
     pub description_key: String,
     /// `_isScrollbarAttached` (`:37`) + the list rect's width style
-    /// (`UpdateScrollbar` `:284-300`).
+    /// (`UpdateScrollbar` `:287-304`).
     pub scrollbar_attached: bool,
     /// The live `UIList.ViewPosition` (`UIScrollbar._viewPosition`, `:45`)
     /// for the presentational half. K9-6.
     pub scroll: f32,
     /// The Back/Publish `UITextPanel`s' persistent `FadedMouseOut` latch:
     /// the ctor starts at the UIPanel 0.7 and the first mouse-out settles at
-    /// 0.8 (`:617-621`). K9-6.
+    /// 0.8 (`:622-626`). K9-6.
     pub back_faded: bool,
     pub publish_faded: bool,
 }
 
 impl WorkshopPublishInfoState {
     /// The ctor pair (`:69-73` + the subclasses' `:11-16`) +
-    /// `SetDefaultOptions` (`:101-111`): publicity Public, the found-entry
+    /// `SetDefaultOptions` (`:103-113`): publicity Public, the found-entry
     /// re-import, the preview refresh. `found_entry` is the
     /// `TryFindingTags` seam's result (None = the C# `false` return).
     pub fn new(
@@ -286,18 +286,18 @@ impl WorkshopPublishInfoState {
         self.data_object_name.as_deref().unwrap_or("null")
     }
 
-    /// `SetTagsFromFoundEntry` (`:179-199`): no entry → nothing; a null
+    /// `SetTagsFromFoundEntry` (`:181-202`): no entry → nothing; a null
     /// `tags` array leaves the selection alone but STILL imports the
-    /// publicity (`:193` runs outside the `:185` gate). The C# also re-runs
+    /// publicity (`:196` runs outside the `:187` gate). The C# also re-runs
     /// `SetColor(..., 1f)` for every tag in the `info.tags != null` branch
-    /// (`:189-190`), so every tag button's opacity rises from the ctor 0.7 to
+    /// (`:193`), so every tag button's opacity rises from the ctor 0.7 to
     /// 1.0.
     pub fn set_tags_from_found_entry(&mut self, info: Option<&FoundWorkshopEntryInfo>) {
         let Some(info) = info else { return };
         if let Some(tags) = &info.tags {
             for (i, tag) in self.tags.iter().enumerate() {
                 self.tag_selected[i] = tags.contains(&tag.internal_name_for_apis);
-                // `SetColor(..., 1f)` (`:190`) → `_opacity = 1f`
+                // `SetColor(..., 1f)` (`:193`) → `_opacity = 1f`
                 // (`GroupOptionButton.cs:271-275`).
                 self.tag_touched[i] = true;
             }
@@ -305,27 +305,27 @@ impl WorkshopPublishInfoState {
         self.option_publicity = info.publicity;
     }
 
-    /// `ClickPublicityOption` (`:480-489`): the clicked option becomes the
+    /// `ClickPublicityOption` (`:485-494`): the clicked option becomes the
     /// selection for the whole radio group.
     pub fn click_publicity(&mut self, option: WorkshopItemPublicSettingId) {
         self.option_publicity = option;
     }
 
-    /// `ClickTagOption` (`:473-478`): the toggle. Returns the button's new
-    /// colour (`SetColor` `:477`).
+    /// `ClickTagOption` (`:478-483`): the toggle. Returns the button's new
+    /// colour (`SetColor` `:482`).
     pub fn click_tag(&mut self, i: usize) -> [u8; 4] {
         self.tag_selected[i] = !self.tag_selected[i];
-        // `SetColor(..., 1f)` (`:477`) moves this button off the ctor 0.7.
+        // `SetColor(..., 1f)` (`:482`) moves this button off the ctor 0.7.
         self.tag_touched[i] = true;
         self.tag_color(i)
     }
 
-    /// The tag button's colour (`:477`, `:190`).
+    /// The tag button's colour (`:482`, `:193`).
     pub fn tag_color(&self, i: usize) -> [u8; 4] {
         if self.tag_selected[i] { TAG_SELECTED_COLOR } else { INVENTORY_DEFAULT_COLOR }
     }
 
-    /// `GetPublishSettings` (`:668-678`): the selected tags in grid order,
+    /// `GetPublishSettings` (`:673-683`): the selected tags in grid order,
     /// the publicity, the preview path.
     pub fn publish_settings(&self) -> WorkshopItemPublishSettings {
         WorkshopItemPublishSettings {
@@ -341,7 +341,7 @@ impl WorkshopPublishInfoState {
         }
     }
 
-    /// `HandleBackButtonUsage` (`:592-601`): no previous state → menuMode
+    /// `HandleBackButtonUsage` (`:597-606`): no previous state → menuMode
     /// 0; else 888 + `SetState(_previousUIState)`. Returns the menu mode.
     pub fn handle_back_button(&self) -> i32 {
         if self.has_previous_state { 888 } else { 0 }
@@ -361,11 +361,11 @@ impl WorkshopPublishInfoState {
         (settings, 888)
     }
 
-    /// `Click_SetPreviewImage` (`:203-207`) + `OpenFileDialogueToSelectPreviewImage`
-    /// (`:680-691`): sound 10 (the caller's side effect), then the dialog.
-    /// A null result changes NOTHING (`:686`); a path lands and refreshes
+    /// `Click_SetPreviewImage` (`:206-210`) + `OpenFileDialogueToSelectPreviewImage`
+    /// (`:685-697`): sound 10 (the caller's side effect), then the dialog.
+    /// A null result changes NOTHING (`:692`); a path lands and refreshes
     /// the preview. `decoded_size` is the `Texture2D.FromStream` seam's
-    /// result — None = the load failed (`:727-730`, the error printer is
+    /// result — None = the load failed (`:729-737`, the error printer is
     /// the excluded fancy-error half) or no path.
     pub fn set_preview_image(&mut self, dialog_result: Option<String>, decoded_size: Option<(u32, u32)>) {
         let Some(path) = dialog_result else { return };
@@ -373,12 +373,12 @@ impl WorkshopPublishInfoState {
         self.update_image_preview(decoded_size);
     }
 
-    /// `UpdateImagePreview` (`:715-757`) minus the file I/O: the plate
+    /// `UpdateImagePreview` (`:722-764`) minus the file I/O: the plate
     /// shows [`prettify_path`]; a decoded image larger than 512 px on
     /// either axis is REJECTED — the path clears, the plate clears, the
-    /// default image returns (`:732-742`; the `IssueReporter` call is the
+    /// default image returns (`:739-749`; the `IssueReporter` call is the
     /// excluded Steam half). A failed load keeps the path but shows the
-    /// default (`:753-756`).
+    /// default (`:755-763`).
     pub fn update_image_preview(&mut self, decoded_size: Option<(u32, u32)>) {
         if let Some((w, h)) = decoded_size {
             if w > 512 || h > 512 {
@@ -390,17 +390,17 @@ impl WorkshopPublishInfoState {
         self.preview_is_default = decoded_size.is_none();
     }
 
-    /// The preview plate's contents (`:718-719`, `:739`): the prettified
+    /// The preview plate's contents (`:725-726`, `:739`): the prettified
     /// path, or None when no path is set.
     pub fn preview_plate_contents(&self) -> Option<String> {
         self.preview_image_path.as_deref().map(prettify_path)
     }
 
-    /// `ShowOptionDescription` (`:491-518`): the hovered element's
+    /// `ShowOptionDescription` (`:496-523`): the hovered element's
     /// description key lands in the strip. Publicity buttons carry their
-    /// `Description` key; tag buttons `NameKey + "Description"` (`:414`);
-    /// The preview plate `Workshop.PreviewImagePathDescription` (`:165`).
-    /// `Main.cs:515-522`'s disclaimer branch is UNREACHABLE in the source:
+    /// `Description` key; tag buttons `NameKey + "Description"` (`:419`);
+    /// The preview plate `Workshop.PreviewImagePathDescription` (`:167`).
+    /// `AWorkshopPublishInfoState.cs:515-522`'s disclaimer branch is UNREACHABLE in the source:
     /// the hover target is the description-less `GroupOptionButton<bool>`
     /// (`AWorkshopPublishInfoState.cs:216`), so `localizedText` stays null
     /// and the strip keeps its text. The port writes the default key the
@@ -414,12 +414,12 @@ impl WorkshopPublishInfoState {
         };
     }
 
-    /// `ClearOptionDescription` (`:520-523`).
+    /// `ClearOptionDescription` (`:525-528`).
     pub fn clear_option_description(&mut self) {
         self.description_key = "Workshop.InfoDescriptionDefault".to_string();
     }
 
-    /// `UpdateScrollbar` (`:284-300`): attach when scrollable, detach when
+    /// `UpdateScrollbar` (`:287-304`): attach when scrollable, detach when
     /// not; the list rect widens to 100% with the bar gone, narrows to
     /// -25 px with it present. Returns the list rect's width style.
     pub fn update_scrollbar(&mut self, can_scroll: bool) -> Style {
@@ -432,7 +432,7 @@ impl WorkshopPublishInfoState {
     }
 }
 
-/// The hover sources `ShowOptionDescription` dispatches on (`:494-513`).
+/// The hover sources `ShowOptionDescription` dispatches on (`:499-514`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HoveredOption {
     Publicity(usize),
@@ -441,7 +441,7 @@ pub enum HoveredOption {
     SteamDisclaimer,
 }
 
-/// `PrettifyPath` (`:693-713`): strip everything through the last host
+/// `PrettifyPath` (`:699-720`): strip everything through the last host
 /// separator, then truncate to 30 UTF-16 code units (`path.Length > 30`,
 /// `Substring(0, 30)`; .NET counts UTF-16, not scalars). The separator set
 /// is `Path.DirectorySeparatorChar` + `Path.AltDirectorySeparatorChar`
@@ -468,15 +468,15 @@ pub fn prettify_path(path: &str) -> String {
     }
 }
 
-/// The Steam disclaimer's text colour pair (`:237`, `:254-265`): Cyan at
+/// The Steam disclaimer's text colour pair (`:240`, `:257-268`): Cyan at
 /// rest, LightCyan on hover (sound 12 on over is the caller's side effect;
-/// the click's `OpenURL` `:267-276` is the excluded Steam half).
+/// the click's `OpenURL` `:270-279` is the excluded Steam half).
 pub fn disclaimer_text_color(hover: bool) -> [u8; 4] {
     if hover { [224, 255, 255, 255] } else { [0, 255, 255, 255] }
 }
 
 /// The Back/Publish buttons' faded pair (`FadedMouseOver`/`FadedMouseOut`,
-/// `:610-621`): over → `(73, 94, 171)` + `Colors.FancyUIFatButtonMouseOver`;
+/// `:615-626`): over → `(73, 94, 171)` + `Colors.FancyUIFatButtonMouseOver`;
 /// out → `(63, 82, 151) * 0.8f` + black. NOTE the 0.8 — the manage-controls
 /// screen's pair uses 0.7 (`UIManageControls.cs:933`).
 pub fn faded_button_colors(hover: bool) -> ([u8; 4], [u8; 4]) {
@@ -487,7 +487,7 @@ pub fn faded_button_colors(hover: bool) -> ([u8; 4], [u8; 4]) {
     }
 }
 
-/// `OnInitialize`'s layout constants (`:78-98`): the outer container is
+/// `OnInitialize`'s layout constants (`:78-101`): the outer container is
 /// 600 px wide, top 200, height -200; the panel's anti-height is
 /// `50 + 40 + 10 = 100`; the list's anti-height `6 + 70 = 76`; the
 /// description strip `70 - 6 = 64` px; the back/publish buttons lift 40.
@@ -549,7 +549,7 @@ pub fn supported_tags(kind: PublishedObjectKind) -> Vec<WorkshopTagOption> {
 
 /// `OnInitialize`'s element rects (`AWorkshopPublishInfoState.cs:75-98`).
 /// `list_items` are the five `UIList` children in UNSCROLLED list coordinates
-/// (`FillUIList`, `:113-126`: the 0x0 spacer, the 60+4 disclaimer, the 80 px
+/// (`FillUIList`, `:115-128`: the 0x0 spacer, the 60+4 disclaimer, the 80 px
 /// preview, the 44+44+4 publicity plate and the 44*rows+44+4 tag plate).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FormLayout {
@@ -566,8 +566,8 @@ pub struct FormLayout {
     pub content_height: f32,
 }
 
-/// `OnInitialize` (`:75-98`) + `AddUIList` (`:303-350`) +
-/// `FillUIList` (`:113-126`). `screen` is the logical front grid
+/// `OnInitialize` (`:75-101`) + `AddUIList` (`:306-353`) +
+/// `FillUIList` (`:115-128`). `screen` is the logical front grid
 /// (`uistate::front_grid`), `tag_count` = `GetTagsToShow().Count`.
 pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
     let screen_rect = [0.0, 0.0, screen.x, screen.y];
@@ -603,7 +603,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
     // (`UIPanel.cs:10,22-33`): every child resolves against the panel's
     // INNER rect (`UIElement.cs:287` — `Parent.GetInnerDimensions()`).
     let panel_inner = uistate::inner(panel, [12.0; 4]);
-    // `_uiListRect`: Width 100%, Height -2-76 (`:307-315`).
+    // `_uiListRect`: Width 100%, Height -2-76 (`:310-318`).
     let list_container = uistate::resolve(
         panel_inner,
         Style::px(0.0),
@@ -617,7 +617,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         panel_inner[2],
         [0.0; 4],
     );
-    // `UIList`: Width -10, Height -4, HAlign/VAlign .5 (`:325-332`).
+    // `UIList`: Width -10, Height -4, HAlign/VAlign .5 (`:330-335`).
     let list = uistate::resolve(
         list_container,
         Style::px(0.0),
@@ -632,7 +632,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         [0.0; 4],
     );
     // `UIScrollbar`: HAlign 1, Width 0/1 (capped by MaxWidth 20), Height
-    // -14-76, Top 6 (`:336-344`).
+    // -14-76, Top 6 (`:339-347`).
     let scrollbar = uistate::resolve_with_max_h(
         panel_inner,
         Style::px(0.0),
@@ -656,7 +656,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         panel_inner[2],
         sep_h,
     ];
-    // `AddDescriptionPanel(uIPanel, 64)` VAlign 1, Top 2 (`:553-581`).
+    // `AddDescriptionPanel(uIPanel, 64)` VAlign 1, Top 2 (`:558-586`).
     let description = [
         panel_inner[0],
         panel_inner[1] + panel_inner[3] - DESCRIPTION_HEIGHT + 2.0,
@@ -664,7 +664,7 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         DESCRIPTION_HEIGHT,
     ];
     // `AddBackButton`/`AddPublishButton`: Width -10/0.5, Height 50, VAlign 1,
-    // Top -40, HAlign 0/1 (`:623-653`).
+    // Top -40, HAlign 0/1 (`:628-658`).
     let back = uistate::resolve(
         outer,
         Style::px(0.0),
@@ -691,11 +691,11 @@ pub fn form_layout(screen: Vec2, tag_count: usize) -> FormLayout {
         outer[2],
         [0.0; 4],
     );
-    // `FillUIList`'s five children (`:113-126`) at the UIList's 5 px pitch
-    // (`ListPadding = 5`, `:334`). The heights: the 0x0 spacer, the
-    // disclaimer `60+4` (`:211-219`), the preview 80 (`:132-134`), the
-    // publicity plate `44+44+4` (`:356-358` + `:436-443`), the tag plate
-    // `44*rows+44+4` (`:404-408`).
+    // `FillUIList`'s five children (`:115-128`) at the UIList's 5 px pitch
+    // (`ListPadding = 5`, `:337`). The heights: the 0x0 spacer, the
+    // disclaimer `60+4` (`:214-221`), the preview 80 (`:132-135`), the
+    // publicity plate `44+44+4` (`:359-361` + `:441-448`), the tag plate
+    // `44*rows+44+4` (`:409-413`).
     let heights = [
         0.0,
         64.0,
@@ -732,12 +732,12 @@ pub fn clamp_scroll(scroll: f32, view_h: f32, content_h: f32) -> f32 {
 }
 
 /// The inner box of a stylized category panel (`CreateStylizedCategoryPanel`,
-/// `:434-471`): the bottom `height` px of the plate.
+/// `:439-476`): the bottom `height` px of the plate.
 fn category_inner(panel: [f32; 4], height: f32) -> [f32; 4] {
     [panel[0], panel[1] + panel[3] - height, panel[2], height]
 }
 
-/// One publicity radio button (`:385-399`): width -8 + 98%/3, HAlign i/2,
+/// One publicity radio button (`:389-403`): width -8 + 98%/3, HAlign i/2,
 /// Left `(1-0.98)*(1-HAlign*2)` percent, Top 0, the ctor 34 px height.
 pub fn publicity_rect(panel: [f32; 4], i: usize) -> [f32; 4] {
     let inner = category_inner(panel, 44.0);
@@ -758,7 +758,7 @@ pub fn publicity_rect(panel: [f32; 4], i: usize) -> [f32; 4] {
     )
 }
 
-/// One tag button (`:417-424`): width -8 + 98%/3, HAlign col/2,
+/// One tag button (`:422-429`): width -8 + 98%/3, HAlign col/2,
 /// Top row*44, the ctor 34 px height.
 pub fn tag_rect(panel: [f32; 4], tag_count: usize, i: usize) -> [f32; 4] {
     let inner = category_inner(panel, tag_panel_height(tag_count));
@@ -783,7 +783,7 @@ pub fn tag_rect(panel: [f32; 4], tag_count: usize, i: usize) -> [f32; 4] {
     )
 }
 
-/// `CreatePreviewImageSelectionPanel` (`:128-177`): the 72x72 frame at
+/// `CreatePreviewImageSelectionPanel` (`:130-179`): the 72x72 frame at
 /// HAlign 1/VAlign .5/Left -6 and the `UICharacterNameButton` plate
 /// `Width -86 / Height 100%`.
 pub fn preview_parts(item: [f32; 4]) -> ([f32; 4], [f32; 4]) {
@@ -821,9 +821,9 @@ fn scrolled(rect: [f32; 4], scroll: f32) -> [f32; 4] {
     [rect[0], rect[1] - scroll, rect[2], rect[3]]
 }
 
-/// The list's children after `UpdateScrollbar` (`:284-300`). The C# narrows
-/// **`_uiListRect`** (the list's parent, `:307-315`) by 25 px; the `UIList`
-/// keeps `HAlign 0.5` inside it (`:325-332`); inside the UIPanel's 12-px
+/// The list's children after `UpdateScrollbar` (`:287-304`). The C# narrows
+/// **`_uiListRect`** (the list's parent, `:310-318`) by 25 px; the `UIList`
+/// keeps `HAlign 0.5` inside it (`:330-335`); inside the UIPanel's 12-px
 /// `_cornerSize` padding the list runs 512+(576−566)/2 = 517 detached and
 /// 512+(551−541)/2 = 517 attached — the **same** x, only the width shrinks
 /// 576 → 551 (`UIElement.cs:319`).
@@ -838,7 +838,7 @@ fn effective_items(l: &FormLayout, can_scroll: bool) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The effective list box after `UpdateScrollbar` (`:284-300`): the same
+/// The effective list box after `UpdateScrollbar` (`:287-304`): the same
 /// x/height, width `−25` while the bar is attached. Used for the clip, the
 /// `ListBackground` and the click gate so the bar's 20 px column is not
 /// claimed by the rows. K9-6 review.

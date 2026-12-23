@@ -805,7 +805,7 @@ fn fairy_glowstick_hover(p: &mut Projectile, world: &World) {
 /// path; [`flare_step_dust`] carries the live DustPool seam), the
 /// flight/stick state machine, the rotation, then the movement
 /// ([`flare_movement`]).
-pub(crate) fn flare_step(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+pub(crate) fn flare_step(p: &mut Projectile, world: &mut World, rng: &mut dyn tr_core::loot::DropRng) {
     flare_step_inner(p, world, rng, None, None);
 }
 
@@ -819,7 +819,7 @@ pub(crate) fn flare_step(p: &mut Projectile, world: &World, rng: &mut dyn tr_cor
 #[allow(dead_code)] // STAGED: call-site swap in projectile.rs's aiStyle-33 arm (cross-file)
 pub(crate) fn flare_step_dust(
     p: &mut Projectile,
-    world: &World,
+    world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
@@ -834,7 +834,7 @@ pub(crate) fn flare_step_dust(
 /// same `screenWidth + 480` distance gate as the 473 head.
 pub(crate) fn flare_step_with_spot(
     p: &mut Projectile,
-    world: &World,
+    world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
     spot: Option<SpelunkerSpot<'_>>,
 ) {
@@ -843,7 +843,7 @@ pub(crate) fn flare_step_with_spot(
 
 fn flare_step_inner(
     p: &mut Projectile,
-    world: &World,
+    world: &mut World,
     rng: &mut dyn tr_core::loot::DropRng,
     mut spot: Option<SpelunkerSpot<'_>>,
     dust_seam: Option<(
@@ -1018,110 +1018,245 @@ fn flare_solid_collision(world: &World, x: f32, y: f32, w: f32, h: f32) -> bool 
     false
 }
 
-/// `HandleMovement`'s flare half: the `TileCollision`, then the aiStyle-33
-/// stick block (`Projectile.cs:18636-18651`) on a blocked move —
-/// `position += lastVelocity` (`/2` when wet), `velocity *= 0`,
-/// `localAI[0] = 1`, then `UpdatePosition`'s `wetVelocity` add on a wet
-/// stick (`:20460-20467`). The `Next(3)` cut roll fires first (`:17964`,
-/// the flare is friendly + damage>0 + CanCutTiles).
-fn flare_movement(p: &mut Projectile, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
+/// `HandleMovement`'s flare half: the `TileCollision` + slope pass (wet:
+/// the single `:17626-17712` arm; dry: the `:17725-17862` hoik loop or the
+/// `:17863-17909` single pass), then the blocked-move chain on the aiStyle-33
+/// stick (`Projectile.cs:18636-18651`) — the `:17926-17963` 484 cut, the
+/// `:17964-18001` `Next(3)`-gated cracked-brick cut, `position +=
+/// lastVelocity` (`/2` when wet), `velocity *= 0`, `localAI[0] = 1`, then
+/// `UpdatePosition`'s `wetVelocity` add on a wet stick (`:20460-20467`).
+fn flare_movement(
+    p: &mut Projectile,
+    world: &mut World,
+    rng: &mut dyn tr_core::loot::DropRng,
+) {
     if !p.tile_collide {
         p.pos += p.vel;
         return;
     }
+    // `:19887-20042` — `GetCollisionParams`: every flare row is the default
+    // (`colW = width`, `colH = height`, anchor 0.5), so the box `vector =
+    // Center - (colW,colH) * anchor` is `p.pos`. No flare kind is `projPet`
+    // (or 1098/1105/1123), so `correctSlopeCollision` is false: every
+    // `TileCollision` takes the `SlopeCollision` pass (`:17761`, `:17821`,
+    // `:17868`, `:17672`).
+    let col_w = p.w;
+    let col_h = p.h;
+    let mut vector = p.pos;
+    let mut blocked = false;
     let last_velocity = p.vel;
-    let num2 = (p.w.min(p.h) as i32).clamp(3, 16) as f32;
-    if p.vel.length() > num2 {
+    // `:16775` — the pre-AI `wetVelocity` capture; the wet arm overwrites it.
+    let mut wet_vel = p.vel;
+    if p.wet {
+        // `:17626-17712` — the wet arm: ONE `TileCollision` on the box (no
+        // hoik sub-stepping), the scaled `wetVelocity` with the blocked-axis
+        // restore, then the slope post-pass.
+        let before = p.vel;
         let tc = crate::collision::tile_collision(
             world,
-            [p.pos.x, p.pos.y],
+            [vector.x, vector.y],
             [p.vel.x, p.vel.y],
-            p.w,
-            p.h,
-            true,
-            true,
-        );
-        let mut num3 = p.vel.length();
-        let mut vector8 = safe_normalize(p.vel);
-        if tc.vel[1] == 0.0 {
-            vector8.y = 0.0;
-        }
-        let mut zero = Vec2::ZERO;
-        let mut num5 = 0;
-        while num3 > 0.0 {
-            num5 += 1;
-            if num5 > 300 {
-                break;
-            }
-            let num6 = num3.min(num2);
-            num3 -= num6;
-            let step_vel = vector8 * num6;
-            let tc = crate::collision::tile_collision(
-                world,
-                [p.pos.x, p.pos.y],
-                [step_vel.x, step_vel.y],
-                p.w,
-                p.h,
-                true,
-                true,
-            );
-            let v10 = Vec2::new(tc.vel[0], tc.vel[1]);
-            p.pos += v10;
-            p.vel = v10;
-            zero += p.vel;
-        }
-        p.vel = zero;
-        if (p.vel.x - last_velocity.x).abs() < 0.0001 {
-            p.vel.x = last_velocity.x;
-        }
-        if (p.vel.y - last_velocity.y).abs() < 0.0001 {
-            p.vel.y = last_velocity.y;
-        }
-    } else {
-        let tc = crate::collision::tile_collision(
-            world,
-            [p.pos.x, p.pos.y],
-            [p.vel.x, p.vel.y],
-            p.w,
-            p.h,
+            col_w,
+            col_h,
             true,
             true,
         );
         p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+        // `:17628-17668` — 0.375 shimmer / 0.25 honey / 0.5 else; a blocked
+        // axis keeps the resolved velocity.
+        let f = if p.shimmer_wet {
+            0.375
+        } else if p.honey_wet {
+            0.25
+        } else {
+            0.5
+        };
+        wet_vel = p.vel * f;
+        if p.vel.x != before.x {
+            wet_vel.x = p.vel.x;
+        }
+        if p.vel.y != before.y {
+            wet_vel.y = p.vel.y;
+        }
+        let sc = crate::collision::slope_collision(
+            world,
+            [vector.x, vector.y],
+            [p.vel.x, p.vel.y],
+            col_w,
+            col_h,
+            true,
+        );
+        if vector.x != sc.pos[0]
+            || vector.y != sc.pos[1]
+            || p.vel.x != sc.vel[0]
+            || p.vel.y != sc.vel[1]
+        {
+            blocked = true;
+        }
+        let delta = p.pos - vector;
+        vector = Vec2::new(sc.pos[0], sc.pos[1]);
+        p.pos = vector + delta;
+        p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+    } else {
+        // `:17716-17724` — the step size clamp (min(w,h) clamped 3..16).
+        let num2 = (col_w.min(col_h) as i32).clamp(3, 16) as f32;
+        if p.vel.length() > num2 {
+            // `:17725-17862` — the hoik step loop. C# moves only the local
+            // probe `vector`; `position` stays put (the `position = vector +
+            // (position - vector)` cancellation), so `p.pos` is NOT advanced
+            // per chunk — `UpdatePosition` integrates `velocity` once.
+            let probe = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+                true,
+            );
+            let mut num3 = p.vel.length();
+            let mut vector8 = safe_normalize(p.vel);
+            if probe.vel[1] == 0.0 {
+                vector8.y = 0.0;
+            }
+            let mut zero = Vec2::ZERO;
+            let mut num5 = 0;
+            while num3 > 0.0 {
+                num5 += 1;
+                if num5 > 300 {
+                    break;
+                }
+                let num6 = num3.min(num2);
+                num3 -= num6;
+                let step_vel = vector8 * num6;
+                let tc = crate::collision::tile_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [step_vel.x, step_vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                    true,
+                );
+                vector += Vec2::new(tc.vel[0], tc.vel[1]);
+                p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+                // `:17759-17801` — the per-step slope pass.
+                let sc = crate::collision::slope_collision(
+                    world,
+                    [vector.x, vector.y],
+                    [p.vel.x, p.vel.y],
+                    col_w,
+                    col_h,
+                    true,
+                );
+                if vector.x != sc.pos[0]
+                    || vector.y != sc.pos[1]
+                    || p.vel.x != sc.vel[0]
+                    || p.vel.y != sc.vel[1]
+                {
+                    blocked = true;
+                }
+                let delta = p.pos - vector;
+                vector = Vec2::new(sc.pos[0], sc.pos[1]);
+                p.pos = vector + delta;
+                p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+                zero += p.vel;
+            }
+            p.vel = zero;
+            // `:17811-17818` — the last-velocity snap.
+            if (p.vel.x - last_velocity.x).abs() < 0.0001 {
+                p.vel.x = last_velocity.x;
+            }
+            if (p.vel.y - last_velocity.y).abs() < 0.0001 {
+                p.vel.y = last_velocity.y;
+            }
+            // `:17819-17861` — the post-loop slope pass.
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+            );
+            if vector.x != sc.pos[0]
+                || vector.y != sc.pos[1]
+                || p.vel.x != sc.vel[0]
+                || p.vel.y != sc.vel[1]
+            {
+                blocked = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        } else {
+            // `:17863-17909` — the single collision + slope pass.
+            let tc = crate::collision::tile_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+                true,
+            );
+            p.vel = Vec2::new(tc.vel[0], tc.vel[1]);
+            let sc = crate::collision::slope_collision(
+                world,
+                [vector.x, vector.y],
+                [p.vel.x, p.vel.y],
+                col_w,
+                col_h,
+                true,
+            );
+            if vector.x != sc.pos[0]
+                || vector.y != sc.pos[1]
+                || p.vel.x != sc.vel[0]
+                || p.vel.y != sc.vel[1]
+            {
+                blocked = true;
+            }
+            let delta = p.pos - vector;
+            vector = Vec2::new(sc.pos[0], sc.pos[1]);
+            p.pos = vector + delta;
+            p.vel = Vec2::new(sc.vel[0], sc.vel[1]);
+        }
     }
+    // `:17912-17915` — a changed velocity marks the move blocked.
     if p.vel != last_velocity {
-        // `:17948` — the consumed Next(3).
-        let _ = rng.next_range(0, 3);
-        // `:18619-18634` — the aiStyle-33 stick: only while still in flight
+        blocked = true;
+    }
+    if blocked {
+        // `:17926-17963` — the 484 cut runs on EVERY blocked move first
+        // (`owner == Main.myPlayer` folds to 0, the light-movement/hoik
+        // convention; the shared walk gates on owner == 0, friendly and
+        // damage > 0 — flares are friendly, `CanCutTiles()` passes).
+        crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, false);
+        // `:17964-18001` — `Main.rand.Next(3) == 0` is the FIRST operand of
+        // the `&&` (drawn on every blocked move); the `== 0` roll runs the
+        // `TileID.Sets.CrackedBricks` (481-483) box.
+        let cut_roll = rng.next_range(0, 3);
+        if cut_roll == 0 {
+            crate::projectile_ai_falling::cut_tiles_in_flight_box(p, world, 0, true);
+        }
+        // `:18636-18651` — the aiStyle-33 stick: only while still in flight
         // (`localAI[0] == 0`). S1-P-i57 — the wet half ports VERBATIM:
-        // `base.wet ? lastVelocity / 2f : lastVelocity` (`:18623-18630`,
-        // the stick's own halving — NOT the `wet_velocity` factor pick).
+        // `base.wet ? lastVelocity / 2f : lastVelocity` (`:18640-18647`,
+        // the stick's own halving — NOT the `wetVelocity` factor pick).
         if p.local_ai[0] == 0.0 {
-            // The C# still falls through to `UpdatePosition(wetVelocity)`
-            // (`:19858`): on a wet slot that adds the `:17612-17655` drag
-            // vector, which was computed before this block from the
-            // post-collision velocity. Take it before `velocity *= 0`
-            // zeroes the input (the dry arm adds the zeroed velocity, a
-            // no-op).
-            let wet_step = if p.wet {
-                crate::projectile_wet::wet_velocity_mut(p, world)
-            } else {
-                Vec2::ZERO
-            };
             p.pos += if p.wet { last_velocity / 2.0 } else { last_velocity };
             p.vel = Vec2::ZERO;
             p.local_ai[0] = 1.0;
-            // `:20439-20445` — the wet stuck tick still advances by the
-            // drag step (`wetVelocity`), then returns.
-            p.pos += wet_step;
+            // `:20460-20467` — `UpdatePosition`: the wet stuck tick still
+            // adds `wetVelocity`; the dry one adds the zeroed velocity.
+            p.pos += if p.wet { wet_vel } else { p.vel };
             return;
         }
     }
-    // `UpdatePosition` (`:20439-20446`) — `wet ? wetVelocity : velocity`.
-    // S1-P-i57: the wet arm rides `wet_velocity` (the `:17612-17655` factor
-    // on the POST-collision velocity; dry byte-identical).
-    let wet_disp = crate::projectile_wet::wet_velocity_mut(p, world);
-    p.pos += wet_disp;
+    // `:20460-20467` — `UpdatePosition`: `wet ? wetVelocity : velocity`,
+    // integrated EXACTLY ONCE here.
+    p.pos += if p.wet { wet_vel } else { p.vel };
 }
 
 #[cfg(test)]
@@ -1411,13 +1546,13 @@ mod tests {
 
     #[test]
     fn the_flare_fades_alpha_by_50_and_snapshots_its_velocity() {
-        // `:27051-27058` + `:27106-27115`.
+        // `:27366-27373` + `:27424-27434`.
         let mut p = glow(FLARE);
         p.alpha = 255;
         p.vel = Vec2::new(6.0, 0.0);
-        let w = air();
+        let mut w = air();
         let mut rng = Recorder { draws: vec![] };
-        flare_step(&mut p, &w, &mut rng);
+        flare_step(&mut p, &mut w, &mut rng);
         assert_eq!(p.alpha, 205);
         // In flight: ai[0]/ai[1] snapshot the velocity, localAI[1] counts.
         assert_eq!(p.ai[0], 6.0);
@@ -1429,7 +1564,7 @@ mod tests {
 
     #[test]
     fn the_flare_sticks_on_a_blocked_move_and_zeroes_damage() {
-        // `:18619-18634` (the stick) + `:27128` (damage = 0 once stuck).
+        // `:18636-18651` (the stick) + `:27450` (damage = 0 once stuck).
         let mut w = air();
         for y in 0..64 {
             let i = w.index(21, y);
@@ -1444,22 +1579,106 @@ mod tests {
         p.vel = Vec2::new(6.0, 0.0);
         p.damage = 5;
         let mut rng = Recorder { draws: vec![] };
-        flare_movement(&mut p, &w, &mut rng);
+        flare_movement(&mut p, &mut w, &mut rng);
         // Stuck: localAI[0] = 1, velocity zero, position advanced by the
         // last velocity (the dry stick branch).
         assert_eq!(p.local_ai[0], 1.0);
         assert_eq!(p.vel, Vec2::ZERO);
         assert_eq!(rng.draws, vec![(0, 3)]);
         // The next AI tick sees the stuck state and zeroes the damage.
-        flare_step(&mut p, &w, &mut rng);
+        flare_step(&mut p, &mut w, &mut rng);
         assert_eq!(p.damage, 0);
+    }
+
+    /// c18279 — the blocked flare cuts tile 484 unconditionally and the
+    /// `TileID.Sets.CrackedBricks` (481-483) cells on the `Next(3) == 0`
+    /// roll (`Projectile.cs:17926-18001`); both cuts sit ahead of the
+    /// aiStyle-33 stick.
+    #[test]
+    fn the_blocked_flare_cuts_tile_484_and_cracked_bricks() {
+        let mut w = air();
+        for y in 0..64 {
+            let i = w.index(21, y);
+            w.tiles[i] = tr_core::tile::Tile {
+                kind: 1,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        // (21, 19) is inside the cut box ((pos + vel ± 1) box) but outside the
+        // 6x6 collision box at (330, 320): 484 there, a cracked brick at
+        // (20, 19); both rows 19..21 of the box.
+        for (tx, ty, kind) in [(21, 19, 484u16), (20, 19, 481u16)] {
+            let i = w.index(tx, ty);
+            w.tiles[i] = tr_core::tile::Tile {
+                kind,
+                ..Default::default()
+            };
+            w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+        }
+        let mut p = glow(FLARE);
+        p.pos = Vec2::new(330.0, 320.0);
+        p.vel = Vec2::new(6.0, 0.0);
+        p.damage = 5;
+        let mut rng = Recorder { draws: vec![] };
+        flare_movement(&mut p, &mut w, &mut rng);
+        assert_eq!(rng.draws, vec![(0, 3)], "the :17964 Next(3) roll");
+        assert!(
+            !w.tile(21, 19).unwrap().active(),
+            "the 484 sword cut (`:17926-17963`)"
+        );
+        assert!(
+            !w.tile(20, 19).unwrap().active(),
+            "the cracked brick cut on the 0 roll (`:17964-18001`)"
+        );
+        assert_eq!(p.local_ai[0], 1.0, "the flare still sticks");
+    }
+
+    /// c18277/c18278 — C# keeps the moving collision probe in the local
+    /// `vector`: `position` is untouched in the `> num2` hoik loop and
+    /// UpdatePosition integrates `velocity` once (`Projectile.cs:17725-17862`,
+    /// `:20460-20467`). A 6x6 flare at 10 px/tick in open air ends at 330+10.
+    #[test]
+    fn the_fast_dry_flare_integrates_its_position_once() {
+        let mut w = air();
+        let mut p = glow(FLARE);
+        p.pos = Vec2::new(330.0, 320.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        let mut rng = Recorder { draws: vec![] };
+        flare_movement(&mut p, &mut w, &mut rng);
+        assert!((p.pos.x - 340.0).abs() < 1e-4, "moved once, got {}", p.pos.x);
+        assert_eq!(p.pos.y, 320.0);
+        assert!((p.vel.x - 10.0).abs() < 1e-6);
+        assert!(rng.draws.is_empty(), "open air draws nothing");
+    }
+
+    /// c18274 — a fast WET flare takes the single wet `TileCollision` arm
+    /// (`Projectile.cs:17626-17713`), never the dry `> num2` hoik loop: the
+    /// box collides once and `UpdatePosition` adds `wetVelocity` (velocity x
+    /// 0.5) once.
+    #[test]
+    fn the_fast_wet_flare_takes_the_single_wet_collision() {
+        let mut w = air();
+        let mut p = glow(FLARE);
+        p.pos = Vec2::new(330.0, 320.0);
+        p.vel = Vec2::new(10.0, 0.0);
+        p.wet = true;
+        let mut rng = Recorder { draws: vec![] };
+        flare_movement(&mut p, &mut w, &mut rng);
+        assert!(
+            (p.pos.x - 335.0).abs() < 1e-4,
+            "one wet half-step (10 x 0.5), got {}",
+            p.pos.x
+        );
+        assert!((p.vel.x - 10.0).abs() < 1e-6, "the post-collision velocity");
+        assert!(rng.draws.is_empty(), "open air draws nothing");
     }
 
     #[test]
     fn the_light_item_arms_draw_no_rand_in_open_air() {
         // The AI arms are RNG-free (the dust skips); only a blocked move
         // rolls. A full flight tick in open air consumes nothing.
-        let w = air();
+        let mut w = air();
         for k in GLOWSTICK_KINDS {
             let mut p = glow(k);
             let mut rng = Recorder { draws: vec![] };
@@ -1469,7 +1688,7 @@ mod tests {
         for k in FLARE_KINDS {
             let mut p = glow(k);
             let mut rng = Recorder { draws: vec![] };
-            flare_step(&mut p, &w, &mut rng);
+            flare_step(&mut p, &mut w, &mut rng);
             assert!(rng.draws.is_empty(), "kind {k} drew in open air");
         }
     }

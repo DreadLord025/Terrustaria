@@ -561,10 +561,10 @@ pub(crate) fn style21_note_puff(p: &Projectile, world: &World, d: &mut ProjDust3
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 22 — the Ice Rod block (`Projectile.cs:25607-25860`).
+// aiStyle 22 — the Ice Rod block (`Projectile.cs:25871-26129`).
 // ---------------------------------------------------------------------------
 
-/// `:25665-25667` — the standing phase's dust-67 (noGravity, ×0.3 velocity).
+/// `:25930-25933` — the standing phase's dust-67 (noGravity, ×0.3 velocity).
 /// The caller owns the probe kill scan ahead of this; the C# `Kill()` does
 /// NOT return, so the dust still spawns on the dying tick.
 pub(crate) fn style22_standing(p: &Projectile, world: &World, d: &mut ProjDust3) {
@@ -646,10 +646,10 @@ pub(crate) fn style22_flying(p: &Projectile, world: &World, d: &mut ProjDust3) {
 }
 
 // ---------------------------------------------------------------------------
-// aiStyle 23 — the Eye Fire / Flames Trap (`Projectile.cs:25861-25935`).
+// aiStyle 23 — the Eye Fire / Flames Trap (`Projectile.cs:26130-26211`).
 // ---------------------------------------------------------------------------
 
-/// `:25896-25928` — the 101/188's launch dust: the `num192 == 6 || Next(2) == 0`
+/// `:26165-26205` — the 101/188's launch dust: the `num192 == 6 || Next(2) == 0`
 /// gate (the 188's 6 always fires, the 101's 75 is 1-in-2), then one dust at
 /// `velocity·0.2` speed, alpha 100; the `Next(3) != 0 || (75 && Next(3) == 0)`
 /// post-gate scales ×3 + velocity ×2 + noGravity, the 188 ×1.25 / else ×1.5

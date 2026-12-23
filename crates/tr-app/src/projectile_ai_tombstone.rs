@@ -933,6 +933,8 @@ mod tests {
         put(&mut w, 21, 19, 484);
         let mut p = tomb(43);
         p.damage = 70;
+        p.friendly = false;
+        p.hostile = false;
         p.pos = Vec2::new(326.0, 320.0);
         p.vel = Vec2::new(8.0, 0.5);
         let mut rng = Recorder { draws: Vec::new(), next: 1 };

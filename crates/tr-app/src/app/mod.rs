@@ -1212,6 +1212,12 @@ pub(crate) struct App {
     /// from THIS list before the rebuild (`TryRefocusingRecipe` `:477-495`,
     /// wired in `frame/draw.rs`). Empty until the panel first draws.
     pub(crate) craft_last_available: Vec<usize>,
+    /// `NewCraftingUI._recipes` + `_filteredRecipes` (`NewCraftingUI.cs:589-617`):
+    /// persistent per-open grid entries (first-seen order, `available_index`
+    /// updated each `UpdateContents`, `-1` when unavailable) and the shown
+    /// recipe indices (`FitsFilter` at creation). Cleared only on `ResetRecipes`.
+    pub(crate) craft_grid_entries: Vec<crate::ui::crafting_grid::RecipeEntry>,
+    pub(crate) craft_grid_shown: Vec<usize>,
     /// The craft grid's `UIScrollbar.ViewPosition` (`UIScrollbar.cs:37-47`):
     /// the wheel (`UIList.ScrollWheel` `:107-114`) and the bar's press/drag
     /// (`:126-143`, `:109-112`) write it; `SetView` clamps it to
@@ -1890,6 +1896,11 @@ pub(crate) struct App {
     /// `Player.itemTime` in seconds: the action accumulator inside a swing
     /// (`Player.cs:4416-4418`); placement re-fires whenever it hits zero.
     pub(crate) item_time: f32,
+    /// `Player.itemTimeMax` in seconds (`Player.cs:3004`): the armed action
+    /// timer (`SetItemTime` writes `itemTime = itemTimeMax = frames`,
+    /// `:4400-4401`), scaled alongside `item_time` by `UndoSlowMagicUse`
+    /// (`:52622`).
+    pub(crate) item_time_max: f32,
     /// `Player.toolTime` in seconds (`Player.cs:3022`): the mining-action
     /// cadence. `ItemCheck_StartActualUse` arms 1 tick for the tools
     /// (`Player.cs:51660-51663`); the per-tick block mirrors `itemTime`
@@ -4952,6 +4963,10 @@ impl App {
         // client's `136` join push overwrites the grid verbatim right
         // after — the roll is harmless and keeps SP/host 1:1).
         self.world.set_world_specific_monsters();
+        // `SalamanderShellyDadUICollectionInfoProvider` reads the C# static
+        // `NPC.cavernMonsterType` live; mirror the world grid onto the bestiary
+        // tracker so every tracker-only unlock caller sees this world's grid.
+        self.bestiary.cavern_monster_type = self.world.cavern_monster_type;
         if let Some(m) = self.map.as_mut() {
             m.reset_map_delay();
         }
@@ -7295,6 +7310,9 @@ impl App {
                 };
                 tracker.kills.load_pairs(kills.into_iter());
             }
+            // `NPC.cavernMonsterType` (`NPC.cs:6599`): the provider clamp reads
+            // the world's 2x3 grid; mirror it before any completion check.
+            tracker.cavern_monster_type = world.cavern_monster_type;
             tracker
         };
         let mut creative_powers = crate::creative::CreativePowers::new();
@@ -7994,6 +8012,8 @@ impl App {
             focus_recipe: 0,
             selected_recipe: None,
             craft_last_available: Vec::new(),
+            craft_grid_entries: Vec::new(),
+            craft_grid_shown: Vec::new(),
             craft_scroll: 0.0,
             craft_scroll_drag: None,
             craft_scroll_hover: false,
@@ -8242,6 +8262,7 @@ impl App {
             mine_prev_down: false,
             mine_released: false,
             item_time: 0.0,
+            item_time_max: 0.0,
             tool_time: 0.0,
             hit_tile: tr_core::hit_tile::HitTile::new(),
             hit_replace: tr_core::hit_tile::HitTile::new(),

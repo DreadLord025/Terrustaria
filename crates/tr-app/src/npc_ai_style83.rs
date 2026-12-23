@@ -540,6 +540,12 @@ pub fn style83_step(
 ) -> Style83Out {
     let mut out = Style83Out::default();
     let (cx, cy) = npcs[me].center();
+    // `NPC.cs:81731-81741` — `NewNPC`'s `Main.getGoodWorld && Main.rand.Next(3) != 0`
+    // roll (the `FOR_THE_WORTHY` seed): ONE `Next(3)` per spawn request at the
+    // C# call site, whether or not the port resolves the kind.
+    let good_world = world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
     if npc_type == 437 {
         // The latch tick's summon-scan fold: the C#'s NewNPC is
         // synchronous, so the `:37204` scan on the SAME tick reads the
@@ -548,8 +554,8 @@ pub fn style83_step(
         // on the spawn tick (behaviour-identical: the ritual four are
         // alive; the style75 carrier-spawn one-tick fold precedent).
         let mut spawned_this_tick = false;
-        // `:37159-37191` — the first-tick latch (netMode != 1 folds true).
-        if npcs[me].local_ai[3] == 0.0 {
+        // `:37159-37191` — the first-tick latch (`:37159` `Main.netMode != 1`).
+        if npcs[me].local_ai[3] == 0.0 && net_mode != 1 {
             npcs[me].local_ai[3] = 1.0;
             npcs[me].net_update = true;
             let Some(spots) = check_floor(world, (cx, cy)) else {
@@ -573,6 +579,10 @@ pub fn style83_step(
                 };
                 let idx = out.spawns.len();
                 out.spawns.push(spawn);
+                // `:37178` — the synchronous `NewNPC` call's getGoodWorld roll.
+                if good_world {
+                    let _ = rng.next_max(3);
+                }
                 if flag93 {
                     out.links.devotees[local_idx - 1] = Some(idx);
                     local_idx += 1;
@@ -613,6 +623,11 @@ pub fn style83_step(
                     let a = a - 1;
                     if let Some(n) = npcs.get_mut(a) {
                         n.ai[3] = 0.0;
+                        // The owner link drops too: `ritual_link_prepass`
+                        // re-derives a 379 archer's `ai[3]` from `carrier_uid`
+                        // (`:37182`), so the release must clear it or the
+                        // link would be re-armed next tick.
+                        n.carrier_uid = 0;
                         // `:37200` — TargetClosest() (faceTarget default true).
                         target_closest(n, world, players, true, 3, ticker);
                         n.net_update = true;
@@ -682,6 +697,10 @@ pub fn style83_step(
                     ai3: 0.0,
                     facing: Some(sign(cx - (col * 16) as f32 - 10.0)),
                 });
+                // `:37239` — the boss `NewNPC`'s getGoodWorld roll.
+                if good_world {
+                    let _ = rng.next_max(3);
+                }
                 out.links.boss = Some(out.spawns.len() - 1);
                 npcs[me].net_update = true;
                 out.tablet_destroyed = true;

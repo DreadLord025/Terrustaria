@@ -130,7 +130,7 @@ pub fn walker_step(
     walker_integrate(npc, world, params, gravity, max_fall);
 }
 
-/// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70196-70218`): an active,
+/// `WorldGen.SolidTileNoPlatforms` (`WorldGen.cs:70957-70979`): an active,
 /// non-platform, solid-or-solidTop, non-actuated tile, out-of-world/null
 /// counting as SOLID (the vanilla `InWorld`/null quirk). Local twin of the
 /// `npc_ai_fighter_scan.rs` helper (that module keeps its copy private —
@@ -180,27 +180,40 @@ fn solid_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
         && !t.half_brick()
 }
 
-/// `AI_003_Fighters`' probe jump ladder (`NPC.cs:60785-60834`) — the
-/// facing column `num200 = (position.X + width/2 + 15 * direction) / 16`
-/// (`:60645`) and the feet row `num201 = (position.Y + height - 15) / 16`
-/// (`:60646`), the `velocity points with spriteDirection` gate
-/// (`:60790`), then the -8/-7 (height >= 32), -6 (one-tile wall), -5
-/// (sunken floor) and -8 + `velocity.X *= 1.5` (gap leap, `directionY <
-/// 0`) tiers. Returns the takeoff velocity, `None` when nothing blocks
-/// the facing side. The type-425 sprite flip (`:60786-60788`), the
-/// type-624 ceiling turn (`:60807-60817`) and the flag8/flag6/expert
-/// re-hop arms name kinds this shard does not carry (the
-/// `npc_ai_fighter_scan.rs` census) and are skipped.
+/// `AI_003_Fighters`' probe jump ladder (`NPC.cs:60645-60834`, `:60785-60898`) —
+/// the facing column `num200 = (position.X + width/2 + reach * direction) / 16`
+/// (`:60645-60650`; `reach` is 15, or `width/2 + 16` for the 19 wide-body
+/// ids) and the feet row `num201 = (position.Y + height - 15) / 16`
+/// (`:60646`), the `velocity points with num203` gate (`:60785-60790`;
+/// `num203 = spriteDirection`, negated for type 425), then the -8/-7
+/// (height >= 32), -6 (one-tile wall), -5 (sunken floor) and -8 +
+/// `velocity.X *= 1.5` (gap leap, `directionY < 0`) tiers, each arming
+/// `netUpdate` (`:60797`/`:60802`/`:60822`/`:60827`/`:60833`), and finally
+/// the expert / type-586 upward re-hop (`:60844-60898`; the player box
+/// rides `npc.target_rect`). Returns the takeoff velocity, `None` when
+/// nothing fires. The type-624 ceiling turn (`:60807-60817`) and the
+/// flag8/flag6 arms (`:60835-60843`) are not ported here.
 fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
-    let dir = npc.sprite_dir;
+    let cs = npc.kind.cs_id();
+    // `:60785-60790` — num203 = spriteDirection, negated for type 425.
+    let num203 = if cs == 425 { -npc.sprite_dir } else { npc.sprite_dir };
     // `:60790` — only a walk INTO the blocked side hops.
-    if !((npc.vx < 0.0 && dir == -1) || (npc.vx > 0.0 && dir == 1)) {
+    if !((npc.vx < 0.0 && num203 == -1) || (npc.vx > 0.0 && num203 == 1)) {
         return None;
     }
-    let col = ((npc.x + w * 0.5 + 15.0 * dir as f32) / TILE_PX) as i32;
+    // `:60645-60650` — num200 from `direction`; the 19 wide-body ids probe
+    // `centre + (width/2 + 16) * direction` (integer width/2 as in C#).
+    let half_w = (w as i32 / 2) as f32;
+    let reach = if crate::npc_ai_fighter_scan::wide_probe_body(cs) {
+        (w as i32 / 2 + 16) as f32
+    } else {
+        15.0
+    };
+    let col = ((npc.x + half_w + reach * npc.facing as f32) / TILE_PX) as i32;
     let row = ((npc.y + h - 15.0) / TILE_PX) as i32;
     // `:60792-60803` — the 2/3-tile wall (tall bodies only).
     if h >= 32.0 && solid_no_platforms(world, col, row - 2) {
+        npc.net_update = true;
         return Some(if solid_no_platforms(world, col, row - 3) {
             -8.0
         } else {
@@ -209,6 +222,7 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
     }
     // `:60805-60823` — the one-tile wall: -6f (the 624 arm is unported).
     if solid_no_platforms(world, col, row - 1) {
+        npc.net_update = true;
         return Some(-6.0);
     }
     // `:60824-60828` — the sunken floor: -5f (non-sloped, > 20 px drop).
@@ -217,16 +231,65 @@ fn fighter_hop(npc: &mut Npc, world: &World, w: f32, h: f32) -> Option<f32> {
         && !sloped
         && solid_no_platforms(world, col, row)
     {
+        npc.net_update = true;
         return Some(-5.0);
     }
     // `:60829-60834` — the gap leap: -8f and velocity.X ×1.5.
     if npc.direction_y < 0
-        && npc.kind.cs_id() != 67
+        && cs != 67
         && !solid_allow_bottom_slope(world, col, row + 1)
-        && !solid_allow_bottom_slope(world, col + dir, row + 1)
+        && !solid_allow_bottom_slope(world, col + npc.facing, row + 1)
     {
         npc.vx *= 1.5;
+        npc.net_update = true;
         return Some(-8.0);
+    }
+    // `:60844-60898` — expert / type-586 upward re-hop (velocity.Y == 0f in
+    // the C# = grounded here; the player box is the tracked target_rect).
+    let expert = matches!(world.game_mode, 1 | 2)
+        || world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    if npc.on_ground && (expert || cs == 586) {
+        let (rx, ry, rw, rh) = npc.target_rect;
+        let (px, py, pw, ph) = (rx as f32, ry as f32, rw as f32, rh as f32);
+        let player_bottom = py + ph;
+        let (npc_top, npc_bottom) = (npc.y, npc.y + h);
+        if player_bottom < npc_top
+            && (npc.x + half_w - (px + pw * 0.5)).abs() < pw * 3.0
+            && crate::projectile::can_hit(world, npc.x, npc.y, w, h, px, py, pw, ph)
+        {
+            if cs == 586 {
+                // `:60848-60875` — the num205 ladder (-8.8 .. -11).
+                let num205 = ((npc_bottom - 16.0 - player_bottom) / TILE_PX) as i32;
+                if num205 < 14
+                    && crate::projectile::can_hit(world, npc.x, npc.y, w, h, px, py, pw, ph)
+                {
+                    return Some(match num205 {
+                        n if n < 7 => -8.8,
+                        n if n < 8 => -9.2,
+                        n if n < 9 => -9.7,
+                        n if n < 10 => -10.3,
+                        n if n < 11 => -10.6,
+                        _ => -11.0,
+                    });
+                }
+            }
+            // `:60877-60897` — the -7.9 arm: within 6 tiles of the top, or a
+            // platform in the column within 6 rows above the feet.
+            if player_bottom > npc_top - 6.0 * TILE_PX {
+                return Some(-7.9);
+            }
+            let num207 = ((npc.x + half_w) / TILE_PX) as i32;
+            let num208 = (npc_bottom / TILE_PX) as i32 - 1;
+            for num209 in (num208 - 5..=num208).rev() {
+                if world.tile(num207, num209).is_some_and(|t| {
+                    t.active()
+                        && !t.inactive()
+                        && tr_core::tiledata::SET_PLATFORMS.has(t.kind)
+                }) {
+                    return Some(-7.9);
+                }
+            }
+        }
     }
     None
 }
@@ -851,6 +914,10 @@ pub enum HoverDrift {
     /// unconditionally true); no near pass (the `:51072` type list holds
     /// only 6/94/173/619).
     Flag4,
+    /// `flag4` WITH the near pass — the Corruptor (94): in `flag4`
+    /// (`NPC.cs:51044`), so the arm runs every tick, AND in the `:51072`
+    /// `{6, 94, 173, 619}` list, so the `num7 < 150` ×0.007 blend runs too.
+    Flag4Near,
 }
 
 /// W4-d22: the wet tail rows (`NPC.cs:51316-51355`).
@@ -1013,6 +1080,36 @@ impl HoverParams {
             alpha: 75,
         }),
         // 173 IS on the `:51512` dawn-flee exemption list.
+        dawn_exempt: true,
+    };
+    /// The Corruptor (type 94; `NPC.cs:50915-50919`: num 4.2, num2 0.022;
+    /// `SetDefaults` case 94 `:10101-10115` sets `noGravity` ONLY — no
+    /// `noTileCollide` row — so it collides and takes the ×0.7 family
+    /// bounce `:51258-51264`). `flag5` false (`:51045` lists 94), the aim
+    /// rotation (`:51245`: 6/94/173/619), the `flag4` drift every tick
+    /// (`:51044`) WITH the <150px near blend (`:51072`), the `:51316`
+    /// wet row (6/94/173/619), the `:51297` Next(20) type-18 dust gate
+    /// (94 is not on the exclusion list and `num17` stays 18 — only 173
+    /// overrides to 5), and the `:51512` dawn-flee exemption.
+    pub const CORRUPTOR: Self = Self {
+        max_speed: 4.2,
+        accel: 0.022,
+        surface_damped: false,
+        double_add: false,
+        no_tile_collide: false,
+        bounce: 0.7,
+        rotation: HoverRotation::Aim,
+        bob_drift: false,
+        close_boost: false,
+        hover_rise: false,
+        drift: HoverDrift::Flag4Near,
+        wet: HoverWet::EaterOfSouls,
+        dust: Some(HoverDust {
+            gate: 20,
+            dust_type: 18,
+            use_npc_scale: true,
+            alpha: 75,
+        }),
         dawn_exempt: true,
     };
     /// W4-d36 — the Moss Hornet (176, `NPC.cs:50966-50969`: num 4 / num2
@@ -1204,15 +1301,24 @@ impl HoverParams {
 /// comparison, taken before the 8-px grid floor at `:51019-51024`).
 #[derive(Clone, Copy, Debug)]
 pub struct HoverTarget {
-    /// The target's centre X (`targetData.Position.X + Width/2`).
+    /// The target's centre X (`targetData.Position.X + Width/2`); 0 when
+    /// `targetData.Type == None` (the default struct).
     pub center_x: f32,
-    /// The target's centre Y (`targetData.Position.Y + Height/2`).
+    /// The target's centre Y (`targetData.Position.Y + Height/2`); 0 when
+    /// `targetData.Type == None`.
     pub center_y: f32,
-    /// The target's top edge Y (`targetData.Position.Y`) — the damping gate.
+    /// `Main.player[target].position.Y` — the type-42/231-235 damping gate
+    /// reads the player position directly (`NPC.cs:50951`/`:50955`), so it
+    /// stays the live player's top edge even when the target is invalid.
     pub top_y: f32,
-    /// The target is dead (`NPC.cs:50896` — `flag = player.dead`): the fly
-    /// core flips to the flee vector (`:51078-51082`).
-    pub dead: bool,
+    /// `targetData.Type != NPCTargetType.None` (`NPC.GetTargetData`,
+    /// `NPC.cs:6932-6943` + `HasValidTarget` `:6688-6702`: an in-range
+    /// active, non-dead, non-ghost player). `false` feeds the default
+    /// `NPCAimedTarget` (centre 0,0, zero box): the C# `flag` at
+    /// `:50891-50898` is then unreachable-false, the aim snaps to world
+    /// origin, and the Parrot's `:50927` `Type != None` gate takes the
+    /// idle 2 / 0.01 pair before `Collision.CanHit` is tested.
+    pub valid: bool,
 }
 
 /// The 8-px grid floor of the aim (`NPC.cs:51019-51024`):
@@ -1250,11 +1356,19 @@ fn hover_in_bounce_list(kind: NpcKind) -> bool {
 }
 
 /// The Parrot (252) `Collision.CanHit` pair (`NPC.cs:50925-50936`): 6 / 0.1
-/// while the tracked player box is hittable, else the 2 / 0.01 idle drift.
-/// `Collision.CanHit(this, targetData)` tests the NPC box against the
-/// tracked player rectangle, which `TargetClosest` stores in
-/// `npc.target_rect` (`NPC.SetTargetTrackingValues`, `:78689`).
-fn parrot_pair(npc: &Npc, world: &World, w: f32, h: f32) -> (f32, f32) {
+/// while `targetData.Type != NPCTargetType.None` (`valid`) AND the tracked
+/// player box is hittable, else the 2 / 0.01 idle drift. `Collision.CanHit(this,
+/// targetData)` tests the NPC box against the player rectangle, which
+/// `TargetClosest` stores in `npc.target_rect` (`NPC.SetTargetTrackingValues`,
+/// `:78689`; the solo port's candidate has no tank pet, so this is always the
+/// player box, matching `GetTargetData(ignorePlayerTankPets: true)`).
+fn parrot_pair(npc: &Npc, world: &World, w: f32, h: f32, valid: bool) -> (f32, f32) {
+    // `:50927` — the `targetData.Type != None` gate short-circuits CanHit:
+    // an invalid target (dead/ghost/stale) takes the idle arm even when the
+    // stored rect is hittable.
+    if !valid {
+        return (2.0, 0.01);
+    }
     let (rx, ry, rw, rh) = npc.target_rect;
     if crate::projectile::can_hit(
         world, npc.x, npc.y, w, h, rx as f32, ry as f32, rw as f32, rh as f32,
@@ -1350,7 +1464,7 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // (252) instead swaps its whole pair on `Collision.CanHit`
     // (`:50925-50936`): the chase 6 / 0.1, or the 2 / 0.01 idle pair.
     let (max_speed, accel) = if npc.kind.cs_id() == 252 {
-        parrot_pair(npc, world, w, h)
+        parrot_pair(npc, world, w, h, target.valid)
     } else if params.surface_damped {
         let f = 2.0 - npc.scale;
         (params.max_speed * f, params.accel * f)
@@ -1425,28 +1539,30 @@ pub fn hover_step(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
         HoverDrift::None => false,
         HoverDrift::EaterOfSouls => num7 > 100.0,
         HoverDrift::Num8 => num7 > 100.0,
-        HoverDrift::Flag4 => true,
+        HoverDrift::Flag4 | HoverDrift::Flag4Near => true,
     };
     if params.drift != HoverDrift::None {
         if drift_runs {
             // The same `:51050-51070` counter the `bob_drift` arm runs.
             hover_drift(npc);
         }
-        // `:51072-51076` — the near blend (the num8 type list 6/94/173/619).
-        if params.drift == HoverDrift::EaterOfSouls && num7 < 150.0 {
+        // `:51072-51076` — the near blend (the num8/flag4 type list
+        // 6/94/173/619, the only `:51072` members that reach this arm).
+        if matches!(params.drift, HoverDrift::EaterOfSouls | HoverDrift::Flag4Near)
+            && num7 < 150.0
+        {
             npc.vx += aim_x * 0.007;
             npc.vy += aim_y * 0.007;
         }
     }
-    // `:51078-51082` — a dead target: the NPC flies off along the facing
-    // direction (`num`/`2` sideways, `-num`/`2` up).
-    if target.dead {
-        aim_x = npc.facing as f32 * max_speed / 2.0;
-        aim_y = -max_speed / 2.0;
-    } else if params.hover_rise && cy > target.center_y - 200.0 {
-        // `:51083-51086` — the BloodSquid's ELSE-if rise: while its centre
-        // is below `targetData.Center.Y - 200f` it sheds 0.3 of upward
-        // velocity per tick, BEFORE the approach (the flee's else branch).
+    // `:51078-51082` — the dead-target flee (`if (flag)`): unreachable in
+    // C# because `GetTargetData()` returns default (`Type None`) for a dead
+    // player, so the `:50893` guard is skipped and `flag` stays false. No
+    // dead branch; only the BloodSquid's ELSE-if rise runs below.
+    if params.hover_rise && cy > target.center_y - 200.0 {
+        // `:51083-51086` — the BloodSquid's rise: while its centre
+        // is above `targetData.Center.Y - 200f` (0 for an invalid target)
+        // it sheds 0.3 of upward velocity per tick, BEFORE the approach.
         npc.vy -= 0.3;
     }
     // `:51147-51178` — the approach (`num2`) with the `flag5` double-add
@@ -1632,15 +1748,17 @@ pub fn hover_dust_wet(
 /// second half of the post-bounce tail, after the dust/wet half
 /// ([`hover_dust_wet`]) and (for the Hornet) the stinger ladder.
 pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: HoverParams) {
-    // `:51512-51516` — the day/dead flee: `(IsItDay() && !exempt) | dead`
-    // → `velocity.Y -= num2 * 2` + `EncourageDespawn(10)`. The exemption
-    // list holds 6/23/42/94/173/176/205/210/211/231-235/252/619 (every
-    // ported kind but the servant — the servant climbs away at dawn,
-    // `num2 * 2 = 0.06`).
+    // `:51512-51516` — the day flee: `(IsItDay() && !exempt) | flag` →
+    // `velocity.Y -= num2 * 2` + `EncourageDespawn(10)`. The `| flag` term
+    // is unreachable-false (`flag = player.dead` only runs when
+    // `targetData.Type == Player`, and a dead player reports `Type None`),
+    // so only the day term remains. The exemption list holds
+    // 6/23/42/94/173/176/205/210/211/231-235/252/619 (every ported kind but
+    // the servant — the servant climbs away at dawn, `num2 * 2 = 0.06`).
     let accel = if npc.kind.cs_id() == 252 {
         // The Parrot's `num2` is the per-tick `Collision.CanHit` pair
         // (`NPC.cs:50925-50936`), not the chase constant.
-        parrot_pair(npc, world, npc_size_w(npc), npc_size_h(npc)).1
+        parrot_pair(npc, world, npc_size_w(npc), npc_size_h(npc), target.valid).1
     } else if params.surface_damped {
         params.accel * (2.0 - npc.scale)
     } else {
@@ -1654,7 +1772,7 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
     // so a Remix world is never "day" for the flee even at `day_time`
     // (F119 c1048).
     let is_day = world.day_time && !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
-    if (is_day && !params.dawn_exempt) || target.dead {
+    if is_day && !params.dawn_exempt {
         npc.vy -= accel * 2.0;
         npc.encourage_despawn(10);
     }
@@ -1693,12 +1811,12 @@ pub fn hover_flee(npc: &mut Npc, world: &World, target: HoverTarget, params: Hov
 
 // S1-D-3 reconcile: the aiStyle-16 swimmer framework (`SwimParams`/
 // `swim_step`) is RETIRED — the faithful whole-arm port lives in
-// `npc_ai_style16.rs` (`ai_016_step`/`ai_016_arm`, `NPC.cs:23492-24021`),
+// `npc_ai_style16.rs` (`ai_016_step`/`ai_016_arm`, `NPC.cs:23636-24165`),
 // wired through `npc.rs::update_swimmer`. The stand-in lacked the head
-// `TargetClosest` (`:23494-23497`), the integer feet-slope division
-// (`:23709-23736`), the collide-latch bounces (`:23737-23761`), the
+// `TargetClosest` (`:23638-23641`), the integer feet-slope division
+// (`:23853-23880`), the collide-latch bounces (`:23881-23905`), the
 // Arapaima/Orca/Dolphin/Pufferfish arms and the beach-avoid `ai[0]` writes
-// (`:23932-23956`), and integrated inside the AI (the C# integrates in
+// (`:24076-24100`), and integrated inside the AI (the C# integrates in
 // `UpdateCollision` AFTER the arm).
 
 fn npc_size_w(npc: &Npc) -> f32 {
@@ -1760,7 +1878,7 @@ mod tests {
 
     #[test]
     fn r22_g4_the_walker_deadband_zeroes_the_tiny_tail() {
-        // R22 G4 (`NPC.cs:90473-90476`): the generic UpdateNPC tail
+        // R22 G4 (`NPC.cs:91712-91715`): the generic UpdateNPC tail
         // zeroes velocity.X inside the ±0.005 DOUBLE deadband. a04-s001-1
         // dropped `walker_step`'s invented `vx *= 0.9` decay arm, so this
         // witness drives `walker_integrate` directly. WRITTEN NOT RUN

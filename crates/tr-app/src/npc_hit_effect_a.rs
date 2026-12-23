@@ -891,6 +891,30 @@ mod tests {
         assert_eq!((n.x, n.y), (120.0, 188.0));
     }
 
+    /// The 686 arm is skipped after an aiStyle-125 pop (the inline
+    /// `style125_step` HitEffect already paid the burst + transform, and
+    /// `balloon_pop_rewind` is the pop marker) — single execution; a
+    /// strike-kill (no pop mark) still pays it here.
+    #[test]
+    fn w4_d55_the_686_arm_skips_the_burst_after_an_ai_pop() {
+        let w = air();
+        let mut n = boss(100.0, 100.0, 40.0, 40.0);
+        n.balloon_pop_rewind = Some(9.0);
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(5);
+        let twin = UnifiedRandom::new(5);
+        let out = hit_effect(
+            &mut n, 686, &HitEffectInputs::default(), 1, 10.0,
+            &mut gore, &mut dust, &ctx(), &mut rng, &w,
+        );
+        assert_eq!(rng.peek(), twin.peek(), "the pop already drew the burst");
+        assert!(gore.slots().iter().all(|g| !g.active), "no double gores");
+        assert_eq!(out.transform_to, None, "the pop already transformed");
+        assert!(!out.unlock_slime_purple, "the pop already raised the latch");
+        assert_eq!((n.x, n.y), (100.0, 100.0), "no second re-anchor");
+    }
+
     /// S12 c1188 — the 594 Windy Balloon burst runs ONCE: after an
     /// aiStyle-113 pop (the `balloon_pop_rewind` marker) the inline
     /// `balloon_hit_effect` already paid it (`NPC.cs:48527` / `:48638`),

@@ -3155,8 +3155,10 @@ mod tests {
         m.map_delay = 0;
         m.update(&world, Some(&p), &light, true, 1.0);
         // cy = ((1600 + 38) as i32) >> 4 = 102; cy - 124/2 = 40 (the fixed
-        // 42-px centre gave 101 -> 39).
-        assert_eq!(m.update_map, Some([100, 40, 120, 28]));
+        // 42-px centre gave 101 -> 39). cx = 100 -> the 169-wide scene box
+        // ends at 16 + 169 = 185, the 124-tall box starts at 40 and the
+        // 68-tall visible rect ends at 68.
+        assert_eq!(m.update_map, Some([100, 40, 85, 28]));
     }
 
     /// W4-e18 witness (written, not run — code-only): the `Main.mapEnabled`

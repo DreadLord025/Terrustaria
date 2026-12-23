@@ -542,6 +542,7 @@ pub(crate) fn finish_tenth_anniversary_world(
     world: &mut World,
     rng: &mut Rng,
     opts: &GenOptions,
+    sweep: Option<&mut super::chest_stock::ChestPrefixSweepHook<'_>>,
 ) {
     let (width, height) = (world.width, world.height);
 
@@ -605,22 +606,18 @@ pub(crate) fn finish_tenth_anniversary_world(
     }
     // `ImproveAllChestContents` (`:24547-24550`, body `:24987-25005` —
     // `GiveItemGoodPrefixes` `:25007-25029`, `PrefixItemFromOptions`
-    // `:25031-25051`) is still deferred (a02-FS1-2), but NOT for the old
-    // "no chest inventories to prefix" reason — the slots are real
-    // (`save::ChestRecord.slots` / `ChestItem.prefix`). Its draws are
-    // DATA-DEPENDENT: one `genRand.Next(list.Count)` per arm that fires
-    // (`:25041`), and the arm gate reads the item's category
-    // (`item.accessory` / `item.melee` / `PrefixLegacy.ItemSets.GunsBows`,
-    // `Magic`, `Summon`, `:25009-25028`) plus `CanHavePrefixes` and
-    // `TryGetPrefixStatMultipliersForItem` (`Item.cs:509-558`). That
-    // metadata exists only in `tr-app` (`itemdata.rs`, `prefix.rs`), which
-    // `tr-core` worldgen cannot reach (dependency runs tr-app → tr-core),
-    // so the per-slot draw count cannot be reproduced here. The faithful
-    // sweep already exists (`tr-app/src/chest_gen.rs:1650-1713`) and needs a
-    // call seam into this pass — a cross-crate change, not a local re-port.
-    // (Tail-position note: nothing draws after this pass on the anniversary
-    // seed, so the port's discarded end-of-worldgen `fc_rng` state is not
-    // observably shifted today; the draws still belong at this position.)
+    // `:25031-25051`): on the anniversary world and `!getGoodWorldGen` the
+    // sweep takes the class "good" prefixes. Its draws are DATA-DEPENDENT and
+    // its metadata (`item.accessory`/`item.melee`/`PrefixLegacy.ItemSets`,
+    // `CanHavePrefixes`, `TryGetPrefixStatMultipiers`) lives in tr-app, so
+    // the app hands the faithful sweep in as `sweep`
+    // (`chest_gen::chest_prefix_sweep_hook`); it runs here, after the boulder
+    // loop, on the same FinalCleanup `genRand` stream (`rng`).
+    if !opts.flags.contains(SeedFlags::FOR_THE_WORTHY) {
+        if let Some(sweep) = sweep {
+            sweep(&mut world.chests, rng);
+        }
+    }
 }
 
 /// `WorldGen.ConvertSkyIslands` (`WorldGen.cs:24945-24985`): the
@@ -1208,7 +1205,7 @@ mod tests {
         put(&mut world, 150, 62, TILE_VINES);
         let flags = opts(SeedFlags::TENTH_ANNIVERSARY, false);
         let streams = &mut streams(13);
-        finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags);
+        finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags, None);
 
         assert_eq!(world.tiles[world.index(100, 60)].paint(), 24);
         assert_eq!(world.wall_paint(100, 60), 24);
@@ -1247,7 +1244,7 @@ mod tests {
         }
         let flags = opts(SeedFlags::TENTH_ANNIVERSARY, false);
         let streams = &mut streams(17);
-        finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags);
+        finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags, None);
 
         let mut converted = 0usize;
         for bx in (60..340).step_by(4) {
@@ -1369,7 +1366,7 @@ mod tests {
             put(&mut world, 60, 40, TILE_GRASS);
             let flags = opts(SeedFlags::TENTH_ANNIVERSARY | extra, false);
             let streams = &mut streams(23);
-            finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags);
+            finish_tenth_anniversary_world(&mut world, &mut streams.pass_rng(), &flags, None);
             let kind = world.tiles[world.index(60, 40)].kind;
             if converts {
                 assert_eq!(kind, 109, "the plain anniversary world converts");
@@ -1390,6 +1387,7 @@ mod tests {
             y,
             name: String::new(),
             slots: Vec::new(),
+            max_items: 40,
         }
     }
 
@@ -1472,6 +1470,7 @@ mod tests {
                 y: 60,
                 name: String::new(),
                 slots,
+                max_items: 40,
             });
             let flags = opts(SeedFlags::DRUNK, false);
             let mut rng = streams(seed).pass_rng();
@@ -1560,6 +1559,7 @@ mod tests {
                 y: 60,
                 name: String::new(),
                 slots,
+                max_items: 40,
             });
             let flags = opts(SeedFlags::FOR_THE_WORTHY, false);
             let mut rng = streams(seed).pass_rng();

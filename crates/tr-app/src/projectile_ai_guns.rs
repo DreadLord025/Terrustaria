@@ -529,9 +529,12 @@ pub(crate) fn gun_stream_dust(
     // whose burst was emitted inline (`p.gun_splash_emitted`); a scripted
     // (test) stream still uses the hook: `base = if p.scale <= 0 { p.vel }
     // else { old_velocity }; p.vel = base * 0.2`. On the scale death it
-    // expects the ×5-kicked latch, so restore it here.
+    // expects the ×5-kicked latch, so restore it only on that hook path
+    // (the live path keeps the C# `Kill_Inner` velocity `(5·v)·0.2`).
     if let Some(kicked) = scale_kick {
-        p.vel = kicked;
+        if !p.gun_splash_emitted {
+            p.vel = kicked;
+        }
     }
     drops
 }

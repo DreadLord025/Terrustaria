@@ -465,6 +465,97 @@ pub fn chillet_mount_swing_dust(
     d.color = lerp_color(base, Color::WHITE, t);
 }
 
+/// `ItemCheck_ApplyUseStyle`'s useStyle-12 Sparkle Guitar tail
+/// (`Player.cs:52037-52068`): item 4715 (the Stellar Tune) at the
+/// `CompositeArmStretchAmount.ThreeQuarters` stretch (`num35` in
+/// `(0.25, 0.5]` or `(1.5, 1.75]`, `:52009-52028`) spawns one type-228
+/// `NewDustPerfect` with a `NextVector2CircularEdge(1, 1)` velocity, then two
+/// 2-step loops each gated on `Main.rand.Next(3) == 0` spawning type 278
+/// (alpha 150, scale 0.45) — the first HotPink, the second Gold.
+#[allow(clippy::too_many_arguments)]
+pub fn stellar_tune_use_dust(
+    kind: u16,
+    use_style: u8,
+    anim: i32,
+    anim_max: i32,
+    direction: i32,
+    item_location: [f32; 2],
+    frame_w: f32,
+    frame_h: f32,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    // `:52037` — the live player only: `!isDisplayDollOrInanimate &&
+    // sItem.type == 4715 && compositeArmStretchAmount3 == ThreeQuarters`.
+    if kind != 4715 || use_style != 12 || anim_max <= 0 {
+        return;
+    }
+    let num35 = (1.0 - anim as f32 / anim_max as f32) * 2.0;
+    let three_quarters = (num35 > 0.25 && num35 <= 0.5) || (num35 > 1.5 && num35 <= 1.75);
+    if !three_quarters {
+        return;
+    }
+    // `:52041` — `itemLocation + new Vector2(heldItemFrame.Width,
+    // -heldItemFrame.Height) * new Vector2(direction, gravDir) * 0.3f`.
+    let vector10 = Vec2::new(item_location[0], item_location[1])
+        + Vec2::new(frame_w, -frame_h) * Vec2::new(direction as f32, 1.0) * 0.3;
+    // `:52042-52045` — `Dust.NewDustPerfect(vector10, 228,
+    // Main.rand.NextVector2CircularEdge(1f, 1f))`; the velocity argument draws
+    // BEFORE the NewDust internals (C# argument evaluation order).
+    let angle = std::f32::consts::PI * 2.0 * rng.next_float();
+    let edge = Vec2::new((angle as f64).cos() as f32, (angle as f64).sin() as f32);
+    let idx = dust.new_dust_perfect(rng, ctx, world, vector10, 228, Some(edge), 0, Color::default(), 1.0);
+    let d = dust.slot_mut(idx);
+    d.no_gravity = true;
+    d.no_light = true;
+    d.velocity *= 2.0;
+    let num37 = 0.5f32;
+    let half_pi = std::f32::consts::FRAC_PI_2;
+    let full = std::f32::consts::PI * 2.0;
+    // `:52047-52057` — the HotPink ring (`num38` = 0, 0.5).
+    for step in 0..2 {
+        if rng.next_max(3) != 0 {
+            continue;
+        }
+        let num38 = step as f32 * 0.5;
+        let ang = num38 * full + rng.next_float() * num37 - num37 * 0.5 + half_pi;
+        let speed = 2.0 + rng.next_float() * 1.0;
+        let vel = rotate(Vec2::new(0.0, 1.0), ang) * speed;
+        let color = lerp_color(
+            Color::WHITE,
+            Color::new(255, 105, 180, 255),
+            rng.next_float() * 0.5 + 0.5,
+        );
+        let idx = dust.new_dust_perfect(rng, ctx, world, vector10, 278, Some(vel), 150, color, 0.45);
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity *= 0.5;
+        d.position += d.velocity * 6.0;
+    }
+    // `:52058-52068` — the Gold ring (`num39` = 0, 0.5).
+    for step in 0..2 {
+        if rng.next_max(3) != 0 {
+            continue;
+        }
+        let num39 = step as f32 * 0.5;
+        let ang = num39 * full + rng.next_float() * num37 - num37 * 0.5 + half_pi;
+        let speed = 0.5 + rng.next_float() * 1.0;
+        let vel = rotate(Vec2::new(0.0, 1.0), ang) * speed;
+        let color = lerp_color(
+            Color::WHITE,
+            Color::new(255, 215, 0, 255),
+            rng.next_float() * 0.5 + 0.5,
+        );
+        let idx = dust.new_dust_perfect(rng, ctx, world, vector10, 278, Some(vel), 150, color, 0.45);
+        let d = dust.slot_mut(idx);
+        d.no_gravity = true;
+        d.velocity *= 0.5;
+        d.position += d.velocity * 6.0;
+    }
+}
+
 /// The meleeEnchant ladder's dust-only rows (`Player.cs:45396-45486`),
 /// excluding 7 (the gore lane's `enchant7_use_gore`). Each row's gate
 /// ALWAYS draws when the enchant value matches.

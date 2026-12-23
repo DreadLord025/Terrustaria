@@ -985,7 +985,8 @@ impl App {
     /// reuseDelay > 0 || channel || pendingItemReuse` (`Player.cs:4055-4065`);
     /// the port never reports a gamepad. Same composite as
     /// `journey_clicks.rs:77-83` and the minimap gate (`clicks.rs:1939-1943`).
-    fn ignore_mouse_interface(&self) -> bool {
+    /// `ignore_mouse_interface` is `PlayerInput.IgnoreMouseInterface`.
+    pub(crate) fn ignore_mouse_interface(&self) -> bool {
         let using_or_reusing = self.swing > 0.0
             || self.reuse_delay > 0.0
             || self.pending_item_reuse
@@ -1587,6 +1588,11 @@ impl App {
         if k >= crate::inv::COINS {
             return;
         }
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions refuse the slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`): the
         // chat share eats the press before the favorite/movement arms.
         if left && self.cursor_override == CURSOR_CHAT {
@@ -1799,6 +1805,11 @@ impl App {
     /// `RightClick` ladder's vanity swap (`:1678-1684`) or the shared paced
     /// pickup split.
     fn equip_slot_click(&mut self, context: i32, idx: usize, left: bool, right_edge: bool) {
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions refuse the slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`) — the
         // chat share — consumes the press before the loadout-share arm.
         if left && self.cursor_override == CURSOR_CHAT {
@@ -1874,6 +1885,10 @@ impl App {
                 .player
                 .as_ref()
                 .map(|p| (p, &self.equip.armor));
+            // `favorited`: the port's `ItemSlot` carries no `Item.favorited`
+            // bit (the favorites live positionally in `App.favorite_slots`), so
+            // the ctx 4/32 blocked-transfer gate reads false; the open
+            // container rides `equip_ctx`'s `Player.chest`.
             match pick_item_movement_action(context, &held, idx, &target, equip_ctx, false) {
                 1 => {
                     if equip_left_click(&mut held, &mut target) {
@@ -2578,6 +2593,10 @@ impl App {
             self.craft_filter = None;
             // `OnDeactivate` (`:917-924`) clears `_selectedRecipeIndex`.
             self.selected_recipe = None;
+            // `NewCraftingUI.OnActivate`'s `ResetRecipes` (`:911`) clears the
+            // grid cache on the next open; drop it now too.
+            self.craft_grid_entries.clear();
+            self.craft_grid_shown.clear();
             CRAFT_RESET_PENDING.with(|c| c.set(false));
             // `OnDeactivate` (`:911-918`) stops the bar's input (`UISearchBar
             // .OnDeactivate:190-196`).
@@ -2978,19 +2997,20 @@ impl App {
             None,
             &gates,
         );
-        // `NewCraftingUI.UpdateContents`'s `_filteredRecipes` (`:604-607`):
-        // `FitsFilter` (`:636-647`) applies the active tab, the search query
-        // (`ItemFilters.BySearch`, `ItemFilters.cs:399-415`) AND the station
-        // filter (`_filter.Accepts(recipe)`, `:640-643`).
-        let tabbed = self.craft_filters.shown(raw_available.clone());
-        let available: Vec<usize> =
-            ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player))
-                .into_iter()
-                .filter(|&r| {
-                    self.craft_filter
-                        .is_none_or(|f| f.accepts(&craft::RECIPES[r]))
-                })
-                .collect();
+        // `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): the
+        // persistent `_recipes` / `_filteredRecipes` cache. `ResetRecipes`
+        // (OnActivate / tab / search / station filter / RefreshGrid) clears it;
+        // update_contents stamps `availableIndex` for the raw list and appends
+        // newly craftable recipes that pass `FitsFilter` (tab + search +
+        // station `_filter.Accepts`, `:636-647`) in first-seen order. Lapsed
+        // recipes stay in the grid as unavailable (grey) until the next reset.
+        let reset_pending = CRAFT_RESET_PENDING.with(|c| c.replace(false));
+        if just_opened || reset_pending {
+            self.craft_grid_entries.clear();
+            self.craft_grid_shown.clear();
+        }
+        self.craft_grid_sync(&raw_available);
+        let available: Vec<usize> = self.craft_grid_shown.clone();
         if just_opened {
             // `NewCraftingUI.OnActivate` (`NewCraftingUI.cs:910`):
             // `_selectedRecipeIndex = Main.numAvailableRecipes < 0 ? null :
@@ -3002,7 +3022,6 @@ impl App {
                 .ok()
                 .map(|p| self.craft_last_available.get(p).copied().unwrap_or(0));
         }
-        let reset_pending = CRAFT_RESET_PENDING.with(|c| c.replace(false));
         // `UpdateContents` (`NewCraftingUI.cs:596-629`): `_recipeListLookup` is
         // refilled for EVERY raw available recipe; `FitsFilter` (tab + search +
         // station filter) only decides `_filteredRecipes`, i.e. what is shown.
@@ -3053,8 +3072,8 @@ impl App {
             };
             let focus_pos = ui::crafting_grid::available_position(&raw_available, idx);
             // `HandleCraftSlot` (`:507-521`): an unavailable selected entry
-            // takes its select arm without crafting.
-            if focus_pos < 0 || !available.contains(&idx) {
+            // takes its select arm without crafting (Available = raw index >= 0).
+            if focus_pos < 0 {
                 return true;
             }
             (idx, focus_pos)
@@ -3106,7 +3125,7 @@ impl App {
         // `focusRecipe` position). A null selection compares unequal (`int?`
         // null != int is true), so it takes the select arm like any other
         // unfocused cell — no `availableRecipe[focusRecipe]` fallback (c0083).
-        let available_now = available.contains(&idx);
+        let available_now = ui::crafting_grid::available_position(&raw_available, idx) >= 0;
         let focused = self.selected_recipe == Some(idx);
         // `if (!entry.Available | flag)` (`:508`): an unavailable or
         // unfocused entry takes the select arm — the press selects it only
@@ -3231,64 +3250,99 @@ impl App {
         true
     }
 
-    /// The craft grid's live shown list — the same inputs
-    /// `handle_crafting_clicks` and the draw path feed
-    /// (`Recipe.UpdateRecipeList` + `NewCraftingUI.UpdateContents`).
-    fn craft_shown_list(&self) -> Vec<usize> {
-        let Some(player) = self.player.as_ref() else {
-            return Vec::new();
-        };
-        // The same reach inputs the click path feeds
-        // (`ApplyEquipFunctional`'s equipped Toolbox/5126 arms,
-        // `Player.cs:15054-15058`/`:15387-15392`; the draw path's
-        // `app/frame/draw.rs:6304-6313`).
-        let range_acc = player.equipped[3..10]
-            .iter()
-            .any(|&k| matches!(k, 2215 | 3061 | 5126));
-        let toolbox = player.equipped[3..10].contains(&1923);
-        let reach = craft::tile_reach(
-            range_acc,
-            toolbox,
-            self.creative_powers.far_placement_range(),
-            player.ate_artisan_bread,
-        );
-        let adj = craft::scan_adjacent(&self.world, player, reach);
-        let zones = craft::Zones {
-            snow: self.scene_metrics.zone_snow,
-            graveyard: self.scene_metrics.zone_graveyard,
-        };
-        let gates = craft::Gates {
-            unlocked_biome_torches: player.unlocked_biome_torches,
+    /// The full live `TooltipContext` matching `ui::mod.rs`'s `base_tooltip_ctx`
+    /// (`ui/mod.rs:1531-1553`) for the crafting search filter
+    /// (`ItemFilters.BySearch`, `ItemFilters.cs:34-39`): one context for the
+    /// click/wheel shown list and the draw path (c0565).
+    pub(crate) fn craft_search_ctx(&self) -> ui::tooltip::TooltipContext<'_> {
+        let selected = self.selected.min(self.inventory.len().saturating_sub(1));
+        let held_crit = crate::registry::get(self.inventory[selected].kind).map_or(0, |d| {
+            crate::prefix::prefixed_stats_of(d, self.inventory[selected].prefix).crit
+        });
+        let carries = |s: &crate::item::ItemSlot| s.count > 0 && s.kind == 905;
+        let has_coin_gun = self.inventory.iter().any(carries)
+            || self.equip.coins.iter().any(carries)
+            || self.equip.ammo.iter().any(carries);
+        let world = ui::tooltip_lines2::TooltipWorld {
+            expert_mode: self
+                .player
+                .as_ref()
+                .map_or(false, |p| p.buffs.expert_mode),
+            downed_plant_boss: self.world.downed_plant_boss,
+            downed_dd2_any: self.world.downed_dd2_any(),
+            tenth_anniversary: self
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+            get_good_world: self
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
             mechdusa: self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
                 && self
                     .world
                     .seeds
                     .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            npc_shop: self.shop_npc.is_some(),
+            master_color: self.master_color,
+            disco: self.disco,
         };
-        let in_range = craft::chests_in_range_with_projectiles(
-            &self.world,
-            player,
-            &self.world_chests,
-            self.projectiles.slots(),
-            self.settings.craft_from_nearby_chests,
-            crate::chest::use_void_bag(self),
+        ui::tooltip::TooltipContext {
+            player: self.player.as_ref(),
+            held_crit,
+            world,
+            difficulty: self.active_player_difficulty(),
+            research: Some(&self.research),
+            inventory: Some(&self.inventory[..]),
+            has_coin_gun,
+            held_kind: self.inventory[selected].kind,
+            open_chest: self.player.as_ref().map_or(-1, |p| p.chest),
+            show_loadout_share_hint: self.settings.show_loadout_share_hint,
+            ..Default::default()
+        }
+    }
+
+    /// `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): advance
+    /// the persistent `_recipes` / `_filteredRecipes` cache against the raw
+    /// `availableRecipe` list. Newly seen recipes are appended (first-seen
+    /// order) only when FitsFilter (tab + search + station filter) passes at
+    /// creation; lapsed recipes stay in the shown list as unavailable.
+    pub(crate) fn craft_grid_sync(&mut self, raw: &[usize]) {
+        let unseen: Vec<usize> = raw
+            .iter()
+            .copied()
+            .filter(|r| !self.craft_grid_entries.iter().any(|e| e.index == *r))
+            .collect();
+        let verdicts: Vec<(usize, bool)> = if unseen.is_empty() {
+            Vec::new()
+        } else {
+            let query = ui::crafting::search_text();
+            let ctx = self.craft_search_ctx();
+            unseen
+                .iter()
+                .map(|&r| {
+                    let fits = self.craft_filters.fits(craft::RECIPES[r].create.0)
+                        && self
+                            .craft_filter
+                            .is_none_or(|f| f.accepts(&craft::RECIPES[r]))
+                        && (query.trim().is_empty()
+                            || !ui::crafting::search_shown_with(&[r], &query, &ctx).is_empty());
+                    (r, fits)
+                })
+                .collect()
+        };
+        ui::crafting_grid::update_contents(
+            &mut self.craft_grid_entries,
+            &mut self.craft_grid_shown,
+            raw,
+            &verdicts,
         );
-        let raw = craft::available_with_gates(
-            &self.inventory,
-            &self.equip,
-            &self.world_chests,
-            &player.banks,
-            &in_range,
-            &adj,
-            &zones,
-            self.craft_filter.as_ref(),
-            None,
-            &gates,
-        );
-        // `UpdateContents` `:604-607`: the shown list is the tab narrowing THEN
-        // the search query (`ItemFilters.BySearch`).
-        let tabbed = self.craft_filters.shown(raw);
-        ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player))
+    }
+
+    /// The craft grid's persistent shown list (`_filteredRecipes`), kept by
+    /// [`Self::craft_grid_sync`] for the click, wheel and draw paths.
+    fn craft_shown_list(&self) -> Vec<usize> {
+        self.craft_grid_shown.clone()
     }
 
     /// `UIList.ScrollWheel` (`UIList.cs:107-114`) for the craft grid:
@@ -5120,6 +5174,25 @@ impl App {
         *self.rngs.global() = rng;
     }
 
+    /// `DrawInterface_38_MouseCarriedObject`'s click tail (`Main.cs:46347-
+    /// 46414`), run AFTER the `DrawInventory` arms: layer 27 (Inventory,
+    /// `Main.cs:46003-46007`) precedes layer 38 (Mouse Item / NPC Head,
+    /// `:46063-46067`). A non-air carried item drops the housing head silently
+    /// (`:46349-46352`); otherwise the head's right-drop / left world click
+    /// runs (`:46383-46412`).
+    fn finish_carried_housing_head_click(&mut self, left: bool, right_edge: bool) {
+        if self.mouse_npc_type <= -1 {
+            return;
+        }
+        if self.mouse_item.count > 0 {
+            // `SetMouseNPC(-1, -1)` (`Main.cs:46352`).
+            self.mouse_npc_index = -1;
+            self.mouse_npc_type = -1;
+            return;
+        }
+        self.handle_carried_housing_head(left, right_edge);
+    }
+
     pub(crate) fn handle_inventory_clicks(&mut self) {
         let left = self.ui_left_press;
         let right_edge = self.ui_right_press;
@@ -5131,6 +5204,22 @@ impl App {
         let right = right_edge || self.place_down;
         self.ui_left_press = false;
         self.ui_right_press = false;
+        // `ItemSlot.LeftClick`/`RightClick` refuse every slot interaction while
+        // `Main.LocalPlayerHasPendingInventoryActions()` (`ItemSlot.cs:888-891`,
+        // `:1616-1619`; `Main.cs:43731-43738` — an armed banner-claim
+        // `FakeCursorItem`).
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
+        // `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`): every
+        // `DrawInventory` slot/widget hit test is gated on it (`Main.cs:42104`,
+        // `:42116`, `:42173`, ...) — while the local player is using/reusing/
+        // channelling an item and the game is not paused the interface ignores
+        // the pointer (and `ItemSlot.Handle` is never reached, so the
+        // `newAndShiny` clear below is skipped too).
+        if self.ignore_mouse_interface() {
+            return;
+        }
         // `ItemSlot.LeftClick`/`RightClick` clear `newAndShiny` on every
         // handled slot (`ItemSlot.cs:893`/`:1621`), which only runs while the
         // inventory is open (`ItemSlot.Handle` at `Main.cs:42123` for the
@@ -5144,7 +5233,12 @@ impl App {
                 }
             }
         }
-        if !left && !right {
+        // `ItemSlot.Handle(shop.item, 15, slot)` runs every frame for the
+        // hovered shop cell (`Main.cs:42911`): a held LMB survives the
+        // press-edge refusal (`ItemSlot.cs:900`) and reaches the ctx-15
+        // `HandleShopSlot` repeat-buy (`:928-931`, `:2020`), so the shop
+        // probe below must stay reachable while `mine_down` is held.
+        if !left && !right && !(self.mine_down && self.shop_slot_at_mouse().is_some()) {
             return;
         }
         // `DrawNPCHousesInUI`'s cell click (`Main.cs:42058-42070`): the
@@ -5186,22 +5280,11 @@ impl App {
                 return;
             }
         }
-        // `DrawInterface_38_MouseCarriedObject` (`Main.cs:45182-45247`): the
-        // carried housing head. A carried item drops it (`:45185-45187`);
-        // otherwise the head rides the cursor and the world click runs the
-        // housing query / relocation. Checked before every inventory arm —
-        // the C# runs it after `DrawInventory`, so a carried head consumes
-        // the click instead of the slots (`Player.mouseInterface`, `:45221`).
-        if self.mouse_npc_type > -1 {
-            if self.mouse_item.count > 0 {
-                // `SetMouseNPC(-1, -1)` (`:45187`).
-                self.mouse_npc_index = -1;
-                self.mouse_npc_type = -1;
-            } else {
-                self.handle_carried_housing_head(left, right_edge);
-                return;
-            }
-        }
+        // `DrawInterface_38_MouseCarriedObject` (`Main.cs:46347-46414`) runs
+        // AFTER `DrawInventory` (layer 27 `Main.cs:46003-46007` precedes layer
+        // 38 `:46063-46067`): the inventory arms below consume the press
+        // first, and the carried housing head is resolved by
+        // `finish_carried_housing_head_click` at the unconsumed tails.
         // `Main.DrawPVPIcons`'s click handling (`Main.cs:42678-42694`, `:42724-42767`):
         // the PVP toggle and the six team cells. Both sit inside the open
         // inventory (`DrawInventory`'s tail, `:41003`) and consume the press
@@ -5255,14 +5338,22 @@ impl App {
                 }
             }
             let state = self.pvp_icon_state();
-            if let Some(hit) = ui::chrome::pvp_hit(
-                screen,
-                self.equip_page,
-                m_h,
-                &state,
-                self.hud_pointer(),
-                ui::chrome::pvp_team_cell(&self.lookups),
-            ) {
+            // `Main.cs:43810,43855`: both PVP/team hover tests carry
+            // `!PlayerInput.IgnoreMouseInterface`, so an item in use suppresses
+            // the icon presses.
+            let pvp_hit = if self.ignore_mouse_interface() {
+                None
+            } else {
+                ui::chrome::pvp_hit(
+                    screen,
+                    self.equip_page,
+                    m_h,
+                    &state,
+                    self.hud_pointer(),
+                    ui::chrome::pvp_team_cell(&self.lookups),
+                )
+            };
+            if let Some(hit) = pvp_hit {
                 // The gate chain (`:42689-42694`, `:42753-42767`) is
                 // `ui::chrome::pvp_click`'s job — this arm is the effect.
                 match ui::chrome::pvp_click(&state, &hit) {
@@ -5415,7 +5506,10 @@ impl App {
                 .unwrap_or(52.0);
             let (mx, my) = (self.hud_pointer().x, self.hud_pointer().y);
             let mouse = Vec2::new(mx, my);
-            if left && ui::inventory::reforge_slot_hit(mouse, cell) {
+            if left
+                && !local_player_has_pending_inventory_actions(self)
+                && ui::inventory::reforge_slot_hit(mouse, cell)
+            {
                 if self.cursor_override == CURSOR_UNEQUIP {
                     // `OverrideLeftClick`'s cursor-7 arm (`ItemSlot.cs:749-771`)
                     // over the ctx-5 reforge slot (`Main.cs:42771`, F499 c0075):
@@ -5586,7 +5680,27 @@ impl App {
                                     p.magic_damage,
                                     p.minion_damage,
                                 ];
-                                sort_glow = crate::item_sorting::sort_chest(&mut p.banks[bi], mult);
+                                // The void vault (bi == 3, chest -5) can hold
+                                // favorited stacks (`canFavoriteAt[32]`);
+                                // C# `ItemSorting.Sort` excludes
+                                // `!item.favorited` slots from items_to_sort
+                                // and the write-back slots
+                                // (`ItemSorting.cs:1449`), leaving the stars
+                                // on their slots. The other banks' slots are
+                                // never favorited.
+                                if bi == 3 {
+                                    let vault_fav = p.vault_favorites;
+                                    sort_glow = crate::item_sorting::sort_fav(
+                                        &mut p.banks[bi],
+                                        &[],
+                                        true,
+                                        mult,
+                                        &|i| vault_fav[i],
+                                    );
+                                } else {
+                                    sort_glow =
+                                        crate::item_sorting::sort_chest(&mut p.banks[bi], mult);
+                                }
                             }
                             _ => {
                                 let _ = crate::bank::restock(
@@ -5614,8 +5728,13 @@ impl App {
         // The bank panel's slots (M3-STORE-1, `ChestUI.Draw`'s context-4
         // grid): the same held/target merge as the grid rows below —
         // `ItemSlot.Handle`'s swap/stack/split semantics. `ChestUI.cs:81`
-        // hides the grid while `NewCraftingUI.Visible` (a10-s03-1).
-        if self.inventory_open && !self.crafting_open {
+        // hides the grid while `NewCraftingUI.Visible` (a10-s03-1). The
+        // `ItemSlot.LeftClick`/`RightClick` head gate (`ItemSlot.cs:888-891`,
+        // `:1616-1619`) refuses the clicks while pending actions are armed.
+        if self.inventory_open
+            && !self.crafting_open
+            && !local_player_has_pending_inventory_actions(self)
+        {
             let chest_open = self
                 .player
                 .as_ref()
@@ -5625,6 +5744,13 @@ impl App {
                 ui::inventory::bank_slot_at(self.hud_pointer())
             }) {
                 let bi = crate::bank::bank_for_chest(chest_open).unwrap();
+                // `ItemSlot.LeftClick`/`RightClick` return on
+                // `Main.LocalPlayerHasPendingInventoryActions()` (an armed
+                // banner-claim `FakeCursorItem`, `ItemSlot.cs:888-891`/
+                // `:1616-1619`): every bank/vault arm stands down while pending.
+                if local_player_has_pending_inventory_actions(self) {
+                    return;
+                }
                 // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`).
                 // The `canShareAt` gate already ran in `evaluate_cursor_override`
                 // (`chest.rs:2230` lists context 4 too), so a ctx-4 bank cell
@@ -5785,8 +5911,15 @@ impl App {
                                 if let Some(p) = self.player.as_mut() {
                                     p.banks[bi][bank_idx] = target;
                                 }
-                                self.audio
-                                    .play(crate::app::equip_swap::after_item_swap_cue(new_kind));
+                                match crate::app::equip_swap::after_item_swap_cue(new_kind) {
+                                    "Unlock" => {
+                                        self.audio.play_single_voice("Unlock", -1.0, -1.0);
+                                    }
+                                    _ => {
+                                        self.audio
+                                            .play_grab_sound(-1.0, -1.0, self.rngs.global());
+                                    }
+                                }
                                 self.stack_split = 30; // `:2007`
                                 self.ui_right_press = false; // `:2008`
                             }
@@ -5968,6 +6101,7 @@ impl App {
         );
         if left
             && self.inventory_open
+            && !local_player_has_pending_inventory_actions(self)
             && self.cursor_override == CURSOR_UNEQUIP
             && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         {
@@ -5983,6 +6117,7 @@ impl App {
         }
         if left
             && self.inventory_open
+            && !local_player_has_pending_inventory_actions(self)
             && ui::inventory::trash_slot_at(self.hud_pointer(), trash_shifted)
         {
             // `:909-917`: the pre-clear (checks `Item.type`, not the stack).
@@ -6158,6 +6293,10 @@ impl App {
             }
         }
         let Some(slot) = self.slot_at_mouse() else {
+            // No inventory slot under the pointer: the press is unconsumed by
+            // layer 27, so `DrawInterface_38`'s carried-head tail runs
+            // (`Main.cs:46383-46412`).
+            self.finish_carried_housing_head_click(left, right_edge);
             return;
         };
         if !self.inventory_open {
@@ -6197,6 +6336,12 @@ impl App {
         // `:915-918`). `cursor_override == 3` is the Alt+hover gate
         // `evaluate_cursor_override` set this frame, so Alt held never falls
         // through to the pickup arm.
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions (an armed banner-claim
+        // `FakeCursorItem`) refuse the slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
         // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:737-743`): the
         // chat-share consumes the left click before the favorite/movement
         // arms.
@@ -6380,6 +6525,10 @@ impl App {
                 self.inventory[slot].count,
             );
         }
+        // The slot arm fell through: layer 38 still runs after `DrawInventory`
+        // (`Main.cs:46063-46067`) — a non-air cursor drops the carried housing
+        // head (`:46349-46352`).
+        self.finish_carried_housing_head_click(left, right_edge);
     }
 
     /// `ItemSlot.HandleShopSlot` (`ItemSlot.cs:2013-2074`) — one shop-cell
@@ -6393,6 +6542,11 @@ impl App {
     /// whole handler down (`:2015-2018`) and the left press appends the row's
     /// tag (`OverrideLeftClick`'s cursor-2 arm, `:709-715`).
     fn shop_slot_click(&mut self, slot: usize, left: bool, left_held: bool, right: bool) {
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions refuse the slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
         // The shop chest carries 40 slots (`Chest.DefaultMaxItems`,
         // `Chest.cs:64`); the port's dense Vec ends at the last stocked
         // row, so a cell past the end reads as an AIR row (the sell arm
@@ -6593,7 +6747,9 @@ impl App {
         // `OverrideHover` → `GetAlternateClickAction` (`ItemSlot.cs:599-627`,
         // `:629-728`): the favorite and shift arms evaluate for the hovered
         // slot with or without a click.
-        self.evaluate_cursor_override();
+        if !self.ignore_mouse_interface() {
+            self.evaluate_cursor_override();
+        }
         let left = self.ui_left_press;
         let right_held = self.place_down; // `Main.mouseRight` (`ItemSlot.cs:1654`)
         let right_edge = self.ui_right_press;
@@ -6603,8 +6759,14 @@ impl App {
         // The cursor-9 shift-click — `OverrideLeftClick` (`ItemSlot.cs:785-822`)
         // → `ChestUI.TryPlacingInChest(justCheck: false)` (`:818`). Every arm
         // ends with `CoinSlot.ForceSlotState(slot, context, inv[slot])`
-        // (`:820`, F499 c0073).
-        if left && self.cursor_override == CURSOR_TO_CHEST {
+        // (`:820`, F499 c0073). `ItemSlot.LeftClick`'s head gate
+        // (`ItemSlot.cs:888-891`) refuses it while pending inventory actions
+        // are armed (the chest buttons and world-open below are not ItemSlot
+        // clicks and stay ungated).
+        if !local_player_has_pending_inventory_actions(self)
+            && left
+            && self.cursor_override == CURSOR_TO_CHEST
+        {
             // The Journey research arm (`ItemSlot.cs:787-792`): swap into
             // the sacrifice slot, sound 7, sacrifice what fits.
             if self.journey_research_shift_active() {
@@ -6763,10 +6925,11 @@ impl App {
             // The world tile is `PlayerInput.SetZoom_World`'s RAW pointer (the
             // interface pass above ran in the scaled space).
             let (sw, sh) = self.screen_size();
-            let world_pos = Vec2::new(
-                self.camera.x + (self.mouse_pos.x - sw * 0.5) / self.zoom,
-                self.camera.y + (self.mouse_pos.y - sh * 0.5) / self.zoom,
-            );
+            // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2577`):
+            // the shared `App::mouse_world` divides by `RenderZoom` =
+            // `ForcedMinimumZoom * zoom` and applies the C# `(int)`
+            // truncations (B04).
+            let world_pos = self.mouse_world(Vec2::new(sw, sh));
             if chest::try_open_chest_at_cursor(self, world_pos) {
                 self.ui_right_press = false;
                 return true;
@@ -7831,7 +7994,22 @@ impl App {
     /// cursor-8 shift transfer or the action-0 movement, the held right
     /// button runs the stack-split.
     fn chest_slot_click(&mut self, abs: usize, left: bool, right_held: bool) {
+        // `ItemSlot.LeftClick`/`RightClick` head (`ItemSlot.cs:888-891`,
+        // `:1616-1619`): pending inventory actions (an armed banner-claim
+        // `FakeCursorItem`) refuse the slot click.
+        if local_player_has_pending_inventory_actions(self) {
+            return;
+        }
         let chest_idx = self.open_container() as usize;
+        // `OverrideLeftClick`'s cursor-2 arm (`ItemSlot.cs:709-715`): the
+        // Alt+chat share appends the cell's tag and consumes the press
+        // before the cursor-8/6/10 arms and the movement (`LeftClick`
+        // returns on `OverrideLeftClick`'s `true`, `:895-898`).
+        if left && self.cursor_override == CURSOR_CHAT {
+            let item = chest::chest_slot(&self.world_chests, chest_idx, abs).unwrap_or(EMPTY_SLOT);
+            self.share_item_to_chat(&item);
+            return;
+        }
         if left && self.cursor_override == CURSOR_FROM_CHEST {
             // `OverrideLeftClick`'s cursor-8 arm (`ItemSlot.cs:772-784`):
             // `inv[slot] = player.GetItem(inv[slot], QuickTransferFromSlot)`
@@ -8116,6 +8294,24 @@ impl App {
         let _ = self.right_click_split(s, 3, abs as i32);
     }
 
+    /// `menuMode = 12` (`Main.cs:50268-50273`, `:52047-52054`), also the
+    /// `UIMultiplayerLobby` Back (`UIMultiplayerLobby.cs:1543-1551`):
+    /// `LoadPlayers(); menuMultiplayer = true;
+    /// ClearPendingPlayerSelectCallbacks();
+    /// _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1`.
+    /// `enter_front(CharSelect)` re-lists `Players/` (`Main.LoadPlayers`,
+    /// `:4001-4032`) and parks the legacy menu; `pending_mp_join` parks the
+    /// pending join-page callback so `CharPlay` opens the multiplayer lobby
+    /// stand-in (`Page::Multiplayer`) instead of the world select
+    /// (`SelectPlayer`, `:68058-68063`).
+    pub(crate) fn begin_multiplayer(&mut self) {
+        self.menu_server = false;
+        self.host_pending = false;
+        self.host_world = None;
+        self.pending_mp_join = true;
+        self.enter_front(FrontScreen::CharSelect);
+    }
+
     /// menuMode 12 row 2's Host & Play entry (`Main.cs:50719-50725`):
     /// `Main.LoadPlayers()` + `menuMultiplayer = true` + `menuServer = true`
     /// + `menuMode = 1`. `enter_front(CharSelect)` re-lists `Players/`
@@ -8130,6 +8326,8 @@ impl App {
         self.menu_server = true;
         self.host_pending = false;
         self.host_world = None;
+        // The Host & Play row is not a pending join-page callback.
+        self.pending_mp_join = false;
         self.enter_front(FrontScreen::CharSelect);
     }
 
@@ -8141,6 +8339,8 @@ impl App {
         self.menu_server = false;
         self.host_pending = false;
         self.host_world = None;
+        // `ClearPendingPlayerSelectCallbacks()` (`Main.cs:50264`).
+        self.pending_mp_join = false;
         self.enter_front(FrontScreen::CharSelect);
     }
 
@@ -8340,6 +8540,12 @@ impl App {
             // flags, then Single Player opens the character select
             // (`menuMode = 1`, `OpenCharacterSelectUI` at 888).
             Action::Singleplayer => self.begin_singleplayer(),
+            // menuMode 0 row 1 (`Main.cs:50268-50273`) → menuMode 12
+            // (`:52047-52054`): set menuMultiplayer and park the pending
+            // `OpenMPLobbyUI_SetJoinPage` callback, then open the character
+            // select. The lobby Back (`UIMultiplayerLobby.cs:1543-1551`) runs
+            // the same transition.
+            Action::Multiplayer => self.begin_multiplayer(),
             // menuMode 12 row 2 (`Main.cs:50719-50725`): set `menuServer` and
             // open the character select for the Host & Play chain.
             Action::HostAndPlay => self.begin_host_and_play(),
@@ -11776,19 +11982,32 @@ mod tests {
         app.place_down = true;
         app.handle_inventory_clicks();
         assert_eq!(app.mouse_item, slot(9, 1), "the right pickup still splits one");
-        // `OverrideLeftClick`'s cursor-3 arm runs before the busy gate.
+        // `PlayerInput.IgnoreMouseInterface` (swinging, not paused) skips the
+        // chest cell's `ItemSlot.Handle` (`ChestUI.cs:378`): OverrideHover
+        // never runs, `cursorOverride` stays -1 and no favourite toggle fires.
         let mut app = vault_app();
         app.player.as_mut().unwrap().banks[3][0] = slot(9, 6);
         app.keys.insert(KeyCode::AltLeft);
         app.swing = 0.5;
         app.mouse_pos = Vec2::new(83.0, 278.0);
         app.handle_chest_clicks();
-        assert_eq!(app.cursor_override, CURSOR_FAVORITE);
+        assert_eq!(app.cursor_override, -1, "no override while swinging");
         app.ui_left_press = true;
         app.handle_inventory_clicks();
         assert!(
+            !app.player.as_ref().unwrap().vault_favorites[0],
+            "no favorite toggle while swinging"
+        );
+        // With the game paused `IgnoreMouseInterface` is false, so the
+        // override-before-busy-gate order (`ItemSlot.cs:895`) is reachable.
+        app.game_paused = true;
+        app.ui_left_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_FAVORITE);
+        app.handle_inventory_clicks();
+        assert!(
             app.player.as_ref().unwrap().vault_favorites[0],
-            "the favorite toggle fires while swinging"
+            "the favorite toggle fires while swinging with the game paused"
         );
     }
 
@@ -11952,6 +12171,50 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.banks[3][0].kind, 24, "the sword sorts before the dirt");
         assert_eq!(p.banks[3][1].kind, 2);
+    }
+
+    /// c0707/c0709 — the void vault's `Sort` (id 4) keeps favorited slots
+    /// fixed (`ItemSorting.cs:1449`'s `!item.favorited` exclusion): the
+    /// starred stack is neither merged nor moved, and its
+    /// `Player.vault_favorites` bit stays on the same slot.
+    #[test]
+    fn w4_g56_the_vault_sort_keeps_favorited_slots_fixed() {
+        let mut app = vault_app();
+        {
+            let p = app.player.as_mut().unwrap();
+            p.banks[3][0] = slot(2, 10); // dirt, starred
+            p.banks[3][1] = slot(2, 5); // plain dirt (must not merge into slot 0)
+            p.banks[3][2] = slot(24, 1); // the melee sword
+            p.vault_favorites[0] = true;
+        }
+        ready_buttons(&mut app);
+        app.mouse_pos = Vec2::new(510.0, 410.0); // the Sort button (506, 402)
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        let p = app.player.as_ref().unwrap();
+        assert_eq!(p.banks[3][0], slot(2, 10), "the favorited dirt stayed put");
+        assert_eq!(p.banks[3][1].kind, 24, "the sword sorts into slot 1");
+        assert_eq!(p.banks[3][2], slot(2, 5), "the plain dirt moved to slot 2");
+        assert!(p.vault_favorites[0], "the star stays with its slot");
+        assert!(!p.vault_favorites[1] && !p.vault_favorites[2]);
+    }
+
+    /// c0710-c0713 — a bank/vault cell click is a no-op while a banner-claim
+    /// `FakeCursorItem` is armed (`ItemSlot.LeftClick`/`RightClick` return on
+    /// `Main.LocalPlayerHasPendingInventoryActions()`, `ItemSlot.cs:888-891`/
+    /// `:1616-1619`).
+    #[test]
+    fn the_bank_slot_click_stands_down_while_pending_inventory_actions() {
+        let mut app = bank_app();
+        app.player.as_mut().unwrap().banks[0][0] = slot(9, 5);
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = Vec2::new(83.0, 278.0);
+        app.fake_cursor.add(99, 1, 0);
+        app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "the pending gate blocks the bank cell");
+        assert_eq!(app.player.as_ref().unwrap().banks[0][0], slot(9, 5));
+        assert!(app.player.as_ref().unwrap().vault_favorites.iter().all(|&f| !f));
     }
 
     /// W4-g56 — `RightClick`'s ctx-32 `HasItemSwap` cycle
@@ -15392,8 +15655,23 @@ mod s1_p_i44_shop_click_tests {
         app.keys.insert(KeyCode::AltLeft);
         app.handle_chest_clicks();
         assert_eq!(app.cursor_override, CURSOR_CHAT, "ctx 15 lights chat share");
-        app.swing = 0.5; // OverrideLeftClick runs before the busy gate (:895)
+        // While swinging (unpaused) `PlayerInput.IgnoreMouseInterface` skips
+        // `ItemSlot.Handle` (`Main.cs:42908-42912`): no OverrideHover, no
+        // cursor override, no chat share and no buy.
+        app.swing = 0.5;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, -1, "no override while swinging");
         app.ui_left_press = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.coins, 1_000_000, "no purchase while swinging");
+        assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
+        assert!(app.chat.text.is_empty(), "no tag share while swinging");
+        // Paused: `IgnoreMouseInterface` is false, so OverrideLeftClick's
+        // cursor-2 arm runs before the busy gate (`ItemSlot.cs:895`).
+        app.game_paused = true;
+        app.ui_left_press = true;
+        app.handle_chest_clicks();
+        assert_eq!(app.cursor_override, CURSOR_CHAT, "paused: ctx 15 lights chat share");
         app.handle_inventory_clicks();
         assert_eq!(app.coins, 1_000_000, "no purchase on the share click");
         assert_eq!(app.mouse_item.count, 0, "nothing bought onto the cursor");
@@ -15402,6 +15680,7 @@ mod s1_p_i44_shop_click_tests {
             "the row's tag was appended: {:?}",
             app.chat.text
         );
+        app.game_paused = false;
         // The right-click buy is refused by `HandleShopSlot`'s cursor-2 guard
         // (`:2015-2018`), with no swing active.
         app.swing = 0.0;

@@ -485,7 +485,16 @@ pub(crate) fn plant_living_trees_ctx(
                     }
                     patch_y -= 1;
                 }
-                grow_living_tree(world, rng, px, patch_y, true, stock.as_deref_mut());
+                grow_living_tree_ctx(
+                    world,
+                    rng,
+                    px,
+                    patch_y,
+                    true,
+                    stock.as_deref_mut(),
+                    shimmer_position,
+                    dual_dungeons,
+                );
             }
         }
     }
@@ -879,10 +888,9 @@ fn grow_living_tree_ctx(
                         n += 1;
                     }
                     if n >= 6 {
-                        // `WorldGen.PlaceTile(m, row, 19, ..., 23)` — the
-                        // platform frame needs `TileObjectData`, so only the
-                        // tile kind lands (documented omission).
-                        put_kind(world, m, row, 19);
+                        // `WorldGen.cs:28507-28508`: `PlaceTile(m, row, 19, ...,
+                        // 23)` — frameY = 18 * 23 = 414.
+                        place_platform(world, m, row, 23);
                     }
                 }
             } else if !wall_dungeon_at(world, m, row) {

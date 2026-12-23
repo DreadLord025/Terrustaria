@@ -1373,11 +1373,10 @@ pub(crate) fn update_taxes_for(
 }
 
 /// The pre-gate call shape (`world.tax_collector` only) kept for the existing
-/// callers (`app/frame/world.rs:905`, `world_sim/npcs.rs` tests): c2662
-/// PARTIAL — the live site must switch to [`update_taxes_for`] with
-/// `is_host = matches!(self.net, NetRole::Host(_))` and `game_menu = false`
-/// (the time phase only runs in-game). Until then the host arm still runs the
-/// pump unconditionally.
+/// callers (`world_sim/npcs.rs` tests): `is_host = false`, `game_menu = false`.
+/// The live site (`app/frame/world.rs::time_phase`) calls
+/// [`update_taxes_for`] with `is_host = matches!(self.net, NetRole::Host(_))`
+/// (c1853/c1854).
 pub(crate) fn update_taxes(world: &mut tr_core::World, day_rate: i32) {
     update_taxes_for(world, day_rate, false, false);
 }

@@ -2409,6 +2409,9 @@ pub(crate) fn draw_surface_bg(
     // the pushes map `local` to `origin + scale * local` (the logical layout
     // stays in `view_top` / `screen_logical`), so the push triple is derived
     // from the override; the live frame keeps the passed camera/zoom/screen.
+    let screen_logical = logical_screen(screen, zoom);
+    let view_top = camera.y - screen.y * 0.5 / zoom;
+    let origin = camera - screen * 0.5 / zoom;
     let (camera, zoom, screen, view_top, origin, screen_logical, vpo, sc_adj_ov) =
         match capture {
             Some(ov) => {
@@ -2424,16 +2427,7 @@ pub(crate) fn draw_surface_bg(
                     ov.sc_adj,
                 )
             }
-            None => (
-                camera,
-                zoom,
-                screen,
-                camera.y - screen.y * 0.5 / zoom,
-                camera - screen * 0.5 / zoom,
-                logical_screen(screen, zoom),
-                None,
-                None,
-            ),
+            None => (camera, zoom, screen, view_top, origin, screen_logical, None, None),
         };
     let world_surface_px = (world.world_surface as f32 * TILE_PX).max(1.0);
     // `PlayerInput.SetZoom_Background`'s logical `screenWidth/screenHeight`

@@ -46,7 +46,8 @@ pub(crate) struct DyeEntry {
     pub(crate) core: DyeCore,
     /// `UseColor(r, g, b)` (linear floats straight from the C# call).
     pub(crate) color: [f32; 3],
-    /// `UseSecondaryColor(r, g, b)`.
+    /// `UseSecondaryColor(r, g, b)` — `[1, 1, 1]` when the C# binding omits
+    /// it (`ArmorShaderData.cs:12` `Vector3.One`).
     pub(crate) secondary: [f32; 3],
     /// `UseSaturation(s)` — the C# setter stores it in
     /// `ArmorShaderData._uSaturation` (`ArmorShaderData.cs:14`, `:172-176`) and
@@ -71,7 +72,7 @@ macro_rules! bind_basic {
             csharp_id: $id,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
         $v.push(DyeEntry {
@@ -80,7 +81,7 @@ macro_rules! bind_basic {
             csharp_id: $id + 1,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
         $v.push(DyeEntry {
@@ -89,7 +90,7 @@ macro_rules! bind_basic {
             csharp_id: $id + 2,
             core: DyeCore::Colored,
             color: [$r * 0.5 + 0.5, $g * 0.5 + 0.5, $b * 0.5 + 0.5],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
         $v.push(DyeEntry {
@@ -98,7 +99,7 @@ macro_rules! bind_basic {
             csharp_id: $id + 3,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
     };
@@ -115,7 +116,7 @@ macro_rules! bind_basic4 {
             csharp_id: $id,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
         $v.push(DyeEntry {
@@ -124,7 +125,7 @@ macro_rules! bind_basic4 {
             csharp_id: $id + 1,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
         $v.push(DyeEntry {
@@ -133,7 +134,7 @@ macro_rules! bind_basic4 {
             csharp_id: $id + 2,
             core: DyeCore::Colored,
             color: [$r * 0.5 + 0.5, $g * 0.5 + 0.5, $b * 0.5 + 0.5],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
         $v.push(DyeEntry {
@@ -142,7 +143,7 @@ macro_rules! bind_basic4 {
             csharp_id: $id + 3,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
     };
@@ -156,7 +157,7 @@ macro_rules! bind_colored {
             csharp_id: $id,
             core: DyeCore::Colored,
             color: [$r, $g, $b],
-            secondary: [0.0, 0.0, 0.0],
+            secondary: [1.0, 1.0, 1.0],
             saturation: $sat,
         });
     };
@@ -1003,13 +1004,13 @@ fn dye_unset(v: [f32; 3]) -> bool {
 /// table. Every binding keeps its own pass `mode` (`dye_mode`), so the
 /// table's rows are 1:1 with the C# `_shaderData` entries (no dedupe collapse
 /// of distinct passes; `shader_id_for` then equals the C# 1-based shader id).
-/// `DyeCore::Unimplemented` entries restore C#'s `Vector3.One` defaults for an
-/// omitted `UseColor`/`UseSecondaryColor` (`ArmorShaderData.cs:10-12`; the
-/// `bind_raw!` calls at `DyeInitializer.cs:80-140` record `[0,0,0]` there).
+/// `DyeCore::Unimplemented` entries restore C#'s `Vector3.One` defaults for a
+/// zero `UseColor`/`UseSecondaryColor` (`ArmorShaderData.cs:10-12`; the
+/// `bind_raw!` calls at `DyeInitializer.cs:80-140` record `[1,1,1]` there).
 fn entry_row(e: &DyeEntry) -> (u32, [f32; 4], [f32; 4]) {
     let mode = dye_mode(e);
     match e.core {
-        DyeCore::Colored => (mode, dye_color(e), [0.0; 4]),
+        DyeCore::Colored => (mode, dye_color(e), dye_secondary(e)),
         DyeCore::Gradient => (mode, dye_color(e), dye_secondary(e)),
         DyeCore::Unimplemented => {
             let color = if dye_unset(e.color) {

@@ -149,6 +149,7 @@ impl App {
                         [d.pants_color[0], d.pants_color[1], d.pants_color[2]],
                         [d.shoe_color[0], d.shoe_color[1], d.shoe_color[2]],
                     ],
+                    ..ui::save_list::Appearance::default()
                 },
                 None => ui::save_list::Appearance::default(),
             },

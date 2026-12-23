@@ -197,7 +197,7 @@ fn get_player_controlled_camera_pan(
     let screen = Vec2::new(sw, sh);
     // c23806: `RenderZoom` is the LAST draw's `GameViewMatrix.Zoom`
     // (`Main.cs:63704`), not this tick's `GameZoomTarget` after
-    // `UpdateViewZoomKeys` (`:18376`).
+    // `UpdateViewZoomKeys` (`:18656`).
     let raw_zoom = app.render_zoom_last_draw(screen);
     let render_zoom = quantized_zoom(raw_zoom);
     // `PlayerInput.SetZoom_MouseInWorld` (`PlayerInput.cs:2563-2576`), called
@@ -325,6 +325,8 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
     let black_fade_dist = black_fade_dist(app);
     if state.current_pan.distance(target_pan) >= black_fade_dist {
         state.current_pan = target_pan;
+        // `:64421-64422` — `CurrentPan = targetPan; BlackFadeCameraTeleport();`.
+        black_fade_camera_teleport(app);
     } else {
         let dist = state.current_pan.distance(target_pan);
         if dist <= max_pan_speed {
@@ -333,6 +335,73 @@ pub(crate) fn update_camera_pan(app: &mut App, state: &mut CameraState) {
             state.current_pan += (target_pan - state.current_pan).normalize() * max_pan_speed;
         }
     }
+}
+
+/// `Main.BlackFadeCameraTeleport` (`Main.cs:64258-64276`): the scene reset both
+/// `BlackFadeDist` snap arms run — the pan snap (`:64422`) and the long
+/// teleport (`:64297`). The port's fade overlay itself (`BlackFadeIn = 255`,
+/// `renderNow`'s forced lighting redraw) is M6 cinematics and stays unported;
+/// every live port state the helper resets is here.
+pub(crate) fn black_fade_camera_teleport(app: &mut App) {
+    // `:64261-64262` — `NPC.ResetNetOffsets()` / `Player.ResetNetOffsets()`:
+    // the port's players carry no net offset; the NPC pool does.
+    for npc in app.npcs.iter_mut() {
+        npc.net_offset = Vec2::ZERO;
+    }
+    // `:64264-64267` — `if (mapTime < 5) mapTime = 5;`.
+    if let Some(m) = app.map.as_mut() {
+        m.raise_map_time(5);
+    }
+    // `:64268` — `maxQ = true`.
+    app.gfx_quality.arm_max_q();
+    // `:64269` — `Lighting.Clear()`: the active light map, the legacy engine
+    // and the per-frame `AddLight` pair.
+    app.light.clear();
+    if let Some(engine) = app.legacy_light.as_mut() {
+        engine.clear();
+    }
+    app.entity_lights.clear();
+    // `:64270` — `instantBGTransitionCounter = 10`.
+    app.bg_instant = 10;
+    // `:64271` — `UpdateSceneMetrics()` (`:64227-64256`): rescan at the local
+    // player's centre, skipped while capturing (`:64229-64232`).
+    if !app.capture.is_capturing() {
+        let center = app
+            .player
+            .as_ref()
+            .map(|p| [p.x + crate::player::WIDTH * 0.5, p.y + crate::player::HEIGHT * 0.5])
+            .unwrap_or([app.camera.x, app.camera.y]);
+        let shimmering = app.player.as_ref().is_some_and(|p| p.shimmering);
+        let (sw, sh) = screen_size(app);
+        let screen = Vec2::new(sw, sh);
+        let (scaled_position, scaled_size) =
+            crate::world_sim::scene_scan::camera_scaled_rect(app.camera, screen, app.zoom);
+        let view_min = scaled_position;
+        let view_max = scaled_position + scaled_size;
+        let visual_area = (
+            (view_min.x / 16.0).floor() as i32 - 1 - 28,
+            (view_min.y / 16.0).floor() as i32 - 1 - 28,
+            (view_max.x / 16.0).floor() as i32 + 2 + 28,
+            (view_max.y / 16.0).floor() as i32 + 2 + 28,
+        );
+        app.scene_metrics = crate::world_sim::scene_scan::scan_scene_full(
+            &app.world,
+            center,
+            app.rain.is_raining(),
+            app.sandstorm.happening,
+            shimmering,
+            Some(visual_area),
+            &app.npcs,
+        );
+    }
+    // `:64272` — `SceneState.skipTransitions = true`.
+    app.scene_state.skip_transitions = true;
+    // `:64273` — `bgDelay = 0`.
+    app.bg_delay = 0;
+    // `:64274` — `bgStyle = GetPreferredBGStyleForPlayer()`.
+    app.bg_style = app.preferred_bg_style();
+    // `:64275` — `Cloud.lastCameraCenter = null`.
+    app.cloud_field.reset_camera_center();
 }
 
 /// `Main.UpdateCameraLerp` (`Main.cs:18143-18156`, the update tail
@@ -375,18 +444,19 @@ fn truncate_top_left(center: Vec2, screen: Vec2) -> Vec2 {
     (center - half).trunc() + half
 }
 
-/// `Main.DoDraw_UpdateCameraPosition` (`Main.cs:62590-62649`) — the camera
-/// update moved to DRAW time (S1-B-4): the vestigial `cameraX`/`cameraY`
-/// decay arms, the snap to the player-focused centre, the teleport
-/// transition's lerp arm (`:62638-62646`), the `(int)` truncation
-/// (`:62647-62648`) and the world clamp (`ClampScreenPositionToWorld`,
-/// `:63941-63950` — `WorldUtils.GetWorldPlayArea`'s 640 px margins,
-/// `WorldUtils.cs:16-22`, in the centre form). The C#'s
-/// `CameraModifiers.ApplyTo` (`:62647`) has no ported modifier set.
+/// `Main.DoDraw_UpdateCameraPosition` (`Main.cs:64301-64360`): the vestigial
+/// `cameraX`/`cameraY` decay arms, the snap to the player-focused centre, the
+/// teleport transition's lerp arm, `CameraModifiers.ApplyTo` (`:64356`), the
+/// `(int)` truncation (`:64357-64358`) and the world clamp
+/// (`ClampScreenPositionToWorld`, `:65661-65672` — `WorldUtils.GetWorldPlayArea`'s
+/// 640 px margins, `WorldUtils.cs:16-22`, in the centre form).
 pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
-    // `gameMenu`'s gate (`:62592-62595`); `netMode == 2` is out (no server
-    // head draws). The port's front-end screens are the gameMenu analogue.
-    if app.menu.is_some() || app.front.is_some() {
+    // `gameMenu`'s gate (`:64303-64306`); `netMode == 2` is out (no server
+    // head draws). The port's front-end screens are the gameMenu analogue,
+    // except the in-world chest-rename / sign-edit keyboards (`IngameFancyUI`,
+    // `Main.editChest`/`editSign` keep `gameMenu == false`) — the same
+    // exception `liquids::draw_scan_allowed` carries.
+    if app.menu.is_some() || (app.front.is_some() && !app.chest_editing() && !app.sign_editing()) {
         return;
     }
     // The free-fly debug pan keeps the rig's own camera (the `follow_player`
@@ -434,19 +504,24 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
             screen = value.lerp(focused, state.camera_lerp);
         }
     }
+    // `Main.cs:64356` — `instance.CameraModifiers.ApplyTo(ref screenPosition)`
+    // runs BEFORE the `(int)` truncation and the world clamp: the punch /
+    // fixed-move offsets land on the centre this draw.
+    let (sw, sh) = screen_size(app);
+    let screen_vec = Vec2::new(sw, sh);
+    app.camera_modifiers.apply_to(&mut screen, screen_vec);
     // `:62647-62648` — the `(int)` truncation applies to `Main.screenPosition`,
     // the view's TOP-LEFT (`PlayerFocusedScreenPosition` = focused −
     // `UnscaledSize*0.5`, `:62567`), not the centre. Truncate the top-left and
     // add the half back, so an odd width / zoom > 1 does not drift a pixel.
-    let (sw, sh) = screen_size(app);
-    let half_unscaled = Vec2::new(sw, sh) * 0.5;
-    screen = truncate_top_left(screen, Vec2::new(sw, sh));
+    let half_unscaled = screen_vec * 0.5;
+    screen = truncate_top_left(screen, screen_vec);
     // `ClampScreenPositionToWorld` (`:63941-63950`): the play area's
     // 640 px margins. `GameViewMatrix.Zoom = ForcedMinimumZoom * Clamp(
     // GameZoomTarget, 1, 2)` (`:61999`), so the half-view and the translation
     // use the full render-zoom product — the old bare `app.zoom` let the camera
     // be pushed `(ForcedMinimumZoom−1)·screen/2` px outside the play area.
-    let zoom = App::forced_minimum_zoom((sw, sh)) * app.zoom;
+    let zoom = App::forced_minimum_zoom((sw, sh)) * app.last_draw_zoom;
     let right_world = app.world.width as f32 * TILE_PX;
     let bottom_world = app.world.height as f32 * TILE_PX;
     // `SpriteViewMatrix.Rebuild` (`:149-154`): `translation = round(V/2 −
@@ -462,19 +537,24 @@ pub(crate) fn update_camera_at_draw(app: &mut App, state: &mut CameraState) {
         + half_unscaled;
     let max_center = Vec2::new(max_tl.x.round_ties_even(), max_tl.y.round_ties_even())
         + half_unscaled;
-    screen.x = screen.x.clamp(min_center.x.min(max_center.x), min_center.x.max(max_center.x));
-    screen.y = screen.y.clamp(min_center.y.min(max_center.y), min_center.y.max(max_center.y));
+    // `Vector2.Clamp` (XNA `MathHelper.Clamp`) applies the upper bound first
+    // and the lower bound second, so when the view is wider than the play area
+    // (`min_center > max_center`) the result is the lower bound, not an
+    // in-between value, unlike a bound-swapped `f32::clamp`.
+    screen.x = screen.x.min(max_center.x).max(min_center.x);
+    screen.y = screen.y.min(max_center.y).max(min_center.y);
     app.camera = screen;
 }
 
-/// `Main.StartCameraTransitionForPlayerTeleport` (`Main.cs:62572-62588`,
+/// `Main.StartCameraTransitionForPlayerTeleport` (`Main.cs:64283-64299`,
 /// the C# call site `Player.cs:37463` — `Player.Teleport`, the potion-recall
 /// `lerpSpeedupDelay = 10`): the tracking-arm's pan compensation has no
 /// ported tracking consumers, so the live pan is folded into the old position
-/// and cleared. Under `BlackFadeDist` the lerp is armed; beyond it the
-/// vanilla runs `BlackFadeCameraTeleport` (M6 cinematics, unported) and
-/// snaps to `PlayerFocusedScreenPosition`, which is the fallback here.
+/// and cleared. Under `BlackFadeDist` the lerp is armed; beyond it the vanilla
+/// runs `BlackFadeCameraTeleport` (`:64297`) and snaps to
+/// `PlayerFocusedScreenPosition` (`:64298`).
 pub(crate) fn start_camera_transition_for_player_teleport(
+    app: &mut App,
     state: &mut CameraState,
     camera: &mut Vec2,
     old_position: Vec2,
@@ -492,13 +572,270 @@ pub(crate) fn start_camera_transition_for_player_teleport(
         state.set_camera_lerp(lerp, lerp_speedup_delay);
         return;
     }
-    // The black fade is M6 cinematics; the C# ends this arm with
-    // `screenPosition = PlayerFocusedScreenPosition()` — snap the centre to
-    // the player-focused position (the same expression `update_camera_at_draw`
-    // uses, with `CurrentPan` just cleared).
+    // `:64297` — `BlackFadeCameraTeleport()`.
+    black_fade_camera_teleport(app);
+    // `:64298` — `screenPosition = PlayerFocusedScreenPosition()` — snap the
+    // centre to the player-focused position (the same expression
+    // `update_camera_at_draw` uses, with `CurrentPan` just cleared).
     *camera = player_bottom
         + Vec2::new(0.0, gfx_off_y - 21.0)
         + Vec2::new(state.camera_x, state.camera_y);
+}
+
+/// `Terraria.Graphics.CameraModifiers.CameraModifierStack`
+/// (`CameraModifierStack.cs:6-56`): the draw-time camera modifier list
+/// (`Main.instance.CameraModifiers`), applied to `screenPosition` before the
+/// `(int)` truncation and the world clamp (`Main.cs:64356-64359`).
+#[derive(Default)]
+pub(crate) struct CameraModifierStack {
+    modifiers: Vec<CameraModifier>,
+}
+
+pub(crate) enum CameraModifier {
+    Punch(PunchCameraModifier),
+    FixedMove(FixedMovePerFrameCameraModifier),
+}
+
+impl CameraModifier {
+    fn unique_identity(&self) -> Option<&str> {
+        match self {
+            CameraModifier::Punch(m) => m.unique_identity.as_deref(),
+            CameraModifier::FixedMove(m) => m.unique_identity.as_deref(),
+        }
+    }
+
+    fn is_a_screen_shake(&self) -> bool {
+        match self {
+            CameraModifier::Punch(m) => m.is_a_screen_shake,
+            CameraModifier::FixedMove(m) => m.is_a_screen_shake,
+        }
+    }
+
+    fn finished(&self) -> bool {
+        match self {
+            CameraModifier::Punch(m) => m.finished,
+            CameraModifier::FixedMove(m) => m.finished,
+        }
+    }
+
+    fn update(&mut self, camera: &mut CameraInfo) {
+        match self {
+            CameraModifier::Punch(m) => m.update(camera),
+            CameraModifier::FixedMove(m) => m.update(camera),
+        }
+    }
+}
+
+/// `CameraInfo` (`CameraInfo.cs:5-19`) in the port's centre form: the C#
+/// carries `Main.screenPosition`'s top-left; `app.camera` is the centre, so
+/// the constructor converts through `screen / 2` (`Main.ScreenSize`).
+struct CameraInfo {
+    camera_position: Vec2,
+    original_camera_center: Vec2,
+    #[allow(dead_code)]
+    original_camera_position: Vec2,
+}
+
+impl CameraInfo {
+    fn new(center: Vec2, screen: Vec2) -> Self {
+        let half = screen * 0.5;
+        let position = center - half;
+        Self {
+            camera_position: position,
+            original_camera_center: position + half,
+            original_camera_position: position,
+        }
+    }
+}
+
+impl CameraModifierStack {
+    /// `CameraModifierStack.Add` (`CameraModifierStack.cs:10-17`): drop the
+    /// same-identity modifiers, then append unless it is a screen shake and
+    /// `Main.UseScreenShake` is off.
+    pub(crate) fn add_punch(&mut self, modifier: PunchCameraModifier, use_screen_shake: bool) {
+        self.add(CameraModifier::Punch(modifier), use_screen_shake);
+    }
+
+    /// [`Self::add_punch`] for the fixed per-frame move modifier.
+    pub(crate) fn add_fixed_move(
+        &mut self,
+        modifier: FixedMovePerFrameCameraModifier,
+        use_screen_shake: bool,
+    ) {
+        self.add(CameraModifier::FixedMove(modifier), use_screen_shake);
+    }
+
+    fn add(&mut self, modifier: CameraModifier, use_screen_shake: bool) {
+        self.remove_identical(&modifier);
+        if use_screen_shake || !modifier.is_a_screen_shake() {
+            self.modifiers.push(modifier);
+        }
+    }
+
+    /// `CameraModifierStack.RemoveIdenticalModifiers` (`:19-33`).
+    fn remove_identical(&mut self, modifier: &CameraModifier) {
+        if let Some(identity) = modifier.unique_identity() {
+            self.modifiers.retain(|m| m.unique_identity() != Some(identity));
+        }
+    }
+
+    /// `CameraModifierStack.ApplyTo` (`:35-44`): drop the finished modifiers,
+    /// then tick every remaining one on the camera position.
+    pub(crate) fn apply_to(&mut self, center: &mut Vec2, screen: Vec2) {
+        let mut info = CameraInfo::new(*center, screen);
+        self.modifiers.retain(|m| !m.finished());
+        for m in self.modifiers.iter_mut() {
+            m.update(&mut info);
+        }
+        *center = info.camera_position + screen * 0.5;
+    }
+}
+
+/// `PunchCameraModifier` (`PunchCameraModifier.cs:6-56`).
+#[derive(Clone, Debug)]
+pub(crate) struct PunchCameraModifier {
+    frames_to_last: i32,
+    start_position: Vec2,
+    direction: Vec2,
+    distance_falloff: f32,
+    strength: f32,
+    vibration_cycles_per_second: f32,
+    frames_lasted: i32,
+    unique_identity: Option<String>,
+    finished: bool,
+    is_a_screen_shake: bool,
+}
+
+impl PunchCameraModifier {
+    /// `new PunchCameraModifier(...)` (`PunchCameraModifier.cs:28-38`).
+    pub(crate) fn new(
+        start_position: Vec2,
+        direction: Vec2,
+        strength: f32,
+        vibration_cycles_per_second: f32,
+        frames: i32,
+        distance_falloff: f32,
+        unique_identity: Option<&str>,
+    ) -> Self {
+        Self {
+            frames_to_last: frames,
+            start_position,
+            direction,
+            distance_falloff,
+            strength,
+            vibration_cycles_per_second,
+            frames_lasted: 0,
+            unique_identity: unique_identity.map(str::to_owned),
+            finished: false,
+            is_a_screen_shake: true,
+        }
+    }
+
+    /// `IsAScreenShake` setter (`PunchCameraModifier.cs:26`).
+    pub(crate) fn set_screen_shake(&mut self, value: bool) {
+        self.is_a_screen_shake = value;
+    }
+
+    /// `PunchCameraModifier.Update` (`PunchCameraModifier.cs:40-55`).
+    fn update(&mut self, camera_info: &mut CameraInfo) {
+        let num = ((self.frames_lasted as f32) / 60.0
+            * self.vibration_cycles_per_second
+            * (std::f32::consts::PI * 2.0))
+            .cos();
+        let num2 = remap(self.frames_lasted as f32, 0.0, self.frames_to_last as f32, 1.0, 0.0);
+        let num3 = if self.distance_falloff == -1.0 {
+            1.0
+        } else {
+            remap(
+                self.start_position.distance(camera_info.original_camera_center),
+                0.0,
+                self.distance_falloff,
+                1.0,
+                0.0,
+            )
+        };
+        camera_info.camera_position += self.direction * num * self.strength * num2 * num3;
+        self.frames_lasted += 1;
+        if self.frames_lasted >= self.frames_to_last {
+            self.finished = true;
+        }
+    }
+}
+
+/// `FixedMovePerFrameCameraModifier` (`FixedMovePerFrameCameraModifier.cs:6-56`).
+#[derive(Clone, Debug)]
+pub(crate) struct FixedMovePerFrameCameraModifier {
+    offset: Vec2,
+    move_per_frame_x: f32,
+    move_per_frame_y: f32,
+    unique_identity: Option<String>,
+    finished: bool,
+    is_a_screen_shake: bool,
+}
+
+impl FixedMovePerFrameCameraModifier {
+    /// `new FixedMovePerFrameCameraModifier(...)` (`:22-30`); `_startPosition`
+    /// is unused by `Update` (`:32-55`), so it is not stored.
+    pub(crate) fn new(
+        offset: Vec2,
+        move_per_frame_x: f32,
+        move_per_frame_y: f32,
+        unique_identity: Option<&str>,
+    ) -> Self {
+        Self {
+            offset,
+            move_per_frame_x,
+            move_per_frame_y,
+            unique_identity: unique_identity.map(str::to_owned),
+            finished: false,
+            is_a_screen_shake: true,
+        }
+    }
+
+    /// `FixedMovePerFrameCameraModifier.Update` (`:32-55`).
+    fn update(&mut self, camera_info: &mut CameraInfo) {
+        camera_info.camera_position += self.offset;
+        if self.offset.x > 0.0 {
+            self.offset.x = 0.0f32.max(self.offset.x - self.move_per_frame_x);
+        }
+        if self.offset.x < 0.0 {
+            self.offset.x = 0.0f32.min(self.offset.x + self.move_per_frame_x);
+        }
+        if self.offset.y > 0.0 {
+            self.offset.y = 0.0f32.max(self.offset.y - self.move_per_frame_y);
+        }
+        if self.offset.y < 0.0 {
+            self.offset.y = 0.0f32.min(self.offset.y + self.move_per_frame_y);
+        }
+        if self.offset == Vec2::ZERO {
+            self.finished = true;
+        }
+    }
+}
+
+/// `Utils.GetLerpValue(..., clamped: true)` (`Utils.cs:315-342`).
+fn get_lerp_value_clamped(from: f32, to: f32, t: f32) -> f32 {
+    if from < to {
+        if t < from {
+            return 0.0;
+        }
+        if t > to {
+            return 1.0;
+        }
+    } else {
+        if t < to {
+            return 1.0;
+        }
+        if t > from {
+            return 0.0;
+        }
+    }
+    (t - from) / (to - from)
+}
+
+/// `Utils.Remap` (`Utils.cs:345-348`): `Lerp(toMin, toMax, GetLerpValue(..., clamped))`.
+fn remap(from_value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
+    to_min + (to_max - to_min) * get_lerp_value_clamped(from_min, from_max, from_value)
 }
 
 #[cfg(test)]
@@ -566,6 +903,7 @@ mod tests {
         );
         // Zoom 2: `ScaledSize = screen/2`, so the bound tightens to `640 + screen/4`.
         app.zoom = 2.0;
+        app.last_draw_zoom = 2.0;
         let mut state = CameraState::default();
         state.current_pan = Vec2::new(-5000.0, -5000.0);
         update_camera_at_draw(&mut app, &mut state);
@@ -600,8 +938,8 @@ mod tests {
         let src = include_str!("camera.rs");
         let body = &src[src.find("let zoom = App::forced_minimum_zoom").expect("the clamp zoom")..];
         assert!(
-            body.contains("* app.zoom"),
-            "the clamp must use ForcedMinimumZoom * GameZoomTarget"
+            body.contains("* app.last_draw_zoom"),
+            "the clamp must use ForcedMinimumZoom * the last draw's GameZoomTarget"
         );
         assert!(
             body.contains("min_tl.x.round_ties_even()")
@@ -747,6 +1085,7 @@ mod tests {
         app.player = Some(player);
         app.place_down = true;
         app.zoom = 2.0;
+        app.last_draw_zoom = 2.0;
         let (sw, sh) = screen_size(&app);
         let screen = Vec2::new(sw, sh);
         let raw = Vec2::new(sw, sh * 0.5);
@@ -755,7 +1094,7 @@ mod tests {
         let mut target_pan = Vec2::ZERO;
         let mut max_pan_speed = 0.0f32;
         assert!(get_player_controlled_camera_pan(
-            &app,
+            &mut app,
             &mut state,
             &mut target_pan,
             &mut max_pan_speed
@@ -786,7 +1125,7 @@ mod tests {
         let mut target_pan2 = Vec2::ZERO;
         let mut max_pan_speed2 = 0.0f32;
         assert!(get_player_controlled_camera_pan(
-            &app,
+            &mut app,
             &mut state,
             &mut target_pan2,
             &mut max_pan_speed2

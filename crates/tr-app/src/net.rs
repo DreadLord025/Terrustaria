@@ -9407,7 +9407,7 @@ pub struct NpcStrike {
     /// The NPC's slot index.
     pub npc: u8,
     /// The generation the sender struck — the host drops a mismatch
-    /// (`MessageBuffer.cs:1781-1784`).
+    /// (`MessageBuffer.cs:1856-1859`).
     pub generation: u8,
     pub damage: i16,
     pub knock_back: f32,

@@ -1857,6 +1857,7 @@ mod tests {
                     y: 100,
                     name: String::new(),
                     slots: vec![ChestItem { stack: 1, kind, prefix: 0 }],
+                    max_items: 40,
                 });
             }
             w

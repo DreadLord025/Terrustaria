@@ -376,6 +376,18 @@ pub fn generate_with_progress<'a>(
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
     progress: &'a mut dyn pipeline::GenProgressHook,
 ) -> (World, pipeline::GenOutcome) {
+    generate_with_progress_and_sweep(opts, chest_stock, None, progress)
+}
+
+/// [`generate_with_progress`] with the tenth-anniversary chest good-prefix
+/// sweep hook attached (`chest_stock::ChestPrefixSweepHook`; `None` leaves
+/// the anniversary sweep to run without the tr-app prefix tables).
+pub fn generate_with_progress_and_sweep<'a>(
+    opts: &GenOptions,
+    chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
+    tenth_chest_sweep: Option<&'a mut chest_stock::ChestPrefixSweepHook<'a>>,
+    progress: &'a mut dyn pipeline::GenProgressHook,
+) -> (World, pipeline::GenOutcome) {
     let width = opts.width;
     let height = opts.height;
     let mut world = World::new(opts.name.clone(), width, height);
@@ -403,6 +415,7 @@ pub fn generate_with_progress<'a>(
     let config = config::WorldGenConfig::parse();
     let mut streams = pipeline::Streams::new(opts.seed);
     streams.chest_stock = chest_stock;
+    streams.tenth_chest_sweep = tenth_chest_sweep;
     streams.progress = Some(progress);
     let outcome = pipeline::run(&mut world, &mut streams, opts, &noise, &config);
     // The skyblock low-tiles census at generation completion (the load twin is
@@ -420,6 +433,19 @@ pub fn generate_with_progress<'a>(
 pub fn generate_with_chest_stock<'a>(
     opts: &GenOptions,
     chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
+) -> World {
+    generate_with_chest_sweep(opts, chest_stock, None)
+}
+
+/// [`generate_with_chest_stock`] with the tenth-anniversary chest good-prefix
+/// sweep hook attached (`chest_stock::ChestPrefixSweepHook`, the
+/// `WorldGen.ImproveAllChestContents` seam: `finish_tenth_anniversary_world`
+/// calls it at `WorldGen.cs:24547-24550` on the FinalCleanup `genRand` stream
+/// when `!getGoodWorldGen`).
+pub fn generate_with_chest_sweep<'a>(
+    opts: &GenOptions,
+    chest_stock: Option<&'a mut chest_stock::ChestStockHook<'a>>,
+    tenth_chest_sweep: Option<&'a mut chest_stock::ChestPrefixSweepHook<'a>>,
 ) -> World {
     let width = opts.width;
     let height = opts.height;
@@ -452,6 +478,7 @@ pub fn generate_with_chest_stock<'a>(
     let config = config::WorldGenConfig::parse();
     let mut streams = pipeline::Streams::new(opts.seed);
     streams.chest_stock = chest_stock;
+    streams.tenth_chest_sweep = tenth_chest_sweep;
     pipeline::run(&mut world, &mut streams, opts, &noise, &config);
     // The skyblock low-tiles census at generation completion (W4-g67
     // `f8c4b659` fold — the load twin is `WorldFile.cs:766`).
@@ -1171,9 +1198,10 @@ mod tests {
     /// loot-table determinism rides the tr-app driver's tests). A record
     /// whose anchor a LATER pass destroyed (the port's temple writes brick
     /// over the tiles the C#'s `PlaceTile` would refuse) reads as the C#'s
-    /// stale record: `store_from_records`'s `FixAgainstExploits` cull drops
-    /// it at the App conversion, so only the SURVIVING records must sit on
-    /// chest anchors.
+    /// stale record: `LoadChests` reads no tile, so `store_from_records`
+    /// keeps the record (the save-side `SaveChests` pre-pass is what
+    /// removes a dead anchor), and the chest-anchor probe below counts only
+    /// the SURVIVING records on chest tiles.
     #[test]
     fn the_chests_stock_at_generation_time_s1_a_4() {
         let hook = |_ev: &chest_stock::ChestSiteEvent,

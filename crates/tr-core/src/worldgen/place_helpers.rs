@@ -557,6 +557,7 @@ fn create_chest(world: &mut World, x: i32, y: i32) -> bool {
         y,
         name: String::new(),
         slots: Vec::new(),
+        max_items: 40,
     });
     true
 }
@@ -1926,6 +1927,7 @@ mod tests {
             y: 18,
             name: String::new(),
             slots: Vec::new(),
+            max_items: 40,
         });
         place_3x2(&mut w2, 20, 19, 88, 5);
         assert_eq!(w2.chests.len(), 1, "no duplicate chest record");

@@ -63,7 +63,8 @@
 //!   burst, the emote bubbles and the `16/17` partner emote loop) stay
 //!   skipped (the `npc_findframe_extra3`/`extra11` precedent; audit
 //!   c12210/c12211); the `Main.netMode` client arms and the
-//!   `ai[0] == 11` `Next(20)` roll arrive through [`FrameEnv`].
+//!   `ai[0] == 11` `Next(20)` roll arrive through the resolved
+//!   `FrameEnv`.
 
 // The dead-code gate covers the slice-table variants the inline-owned
 // cases keep (a05-S05-053-1).

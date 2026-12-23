@@ -1730,12 +1730,12 @@ pub(crate) fn star_spawner_convert(p: &mut Projectile, target_center_x: f32) {
 //   fountains 419-422's tile-338 anchor kill + the four per-kind dust
 //   choreographies). `SetDefaults` `:4951-4959`; the `NewProjectile`
 //   timeLeft-600 seed `:11033-11048`; the spawn `Player.cs:32374`.
-// - aiStyle 74: the inline `AI()` arm `:30605-30616` (the Scutlix laser
-//   434's charge-decay kill), the Update-tail charge latch `:17079-17086`,
+// - aiStyle 74: the inline `AI()` arm `:31067-31078` (the Scutlix laser
+//   434's charge-decay kill), the Update-tail charge latch `:17090-17097`,
 //   the on-hit `numUpdates = 0` `:13975-13978`, the blocked-move
 //   `numUpdates = 0` `:17991-17995`, the `Damage_CanDealDamage` refusal
 //   `:12448` (`type == 434 && localAI[0] != 0`). `SetDefaults` `:5047-5055`.
-// - aiStyle 76: the inline `AI()` arm `:30621-30670` (the mount crosshairs
+// - aiStyle 76: the inline `AI()` arm `:31083-31132` (the mount crosshairs
 //   441/453's owner pin, the mount-type kill, the mouse aim + the channel
 //   release). `SetDefaults` `:5117-5125`/`:5250-5258`.
 //
@@ -2519,18 +2519,18 @@ pub(crate) fn fountain_jet(jet_speed: f32, half_turn: f64, rng: &mut dyn DropRng
     crate::bow_launch::rotated_by(Vec2::new(0.0, 0.0 - jet_speed) * scale, angle)
 }
 
-/// `AI()`'s aiStyle-74 arm (`Projectile.cs:30605-30616`) — the Scutlix
+/// `AI()`'s aiStyle-74 arm (`Projectile.cs:31067-31078`) — the Scutlix
 /// mount's laser (434). Once the charge latch flips `extraUpdates` to 1
 /// (the Update-tail `:17079-17086`), the decay arm runs: `localAI[0] *=
 /// localAI[1]`, `localAI[1] -= 0.001f`, and the kill below 0.01. The
 /// charge latch itself reads the slot's `num_updates` field at the
 /// dispatch (the Update tail, not this AI arm).
 pub(crate) fn ai_scutlix_laser(p: &mut Projectile) {
-    // `:30607-30615` — the decay arm, gated on the latched extraUpdates 1.
+    // `:31069-31077` — the decay arm, gated on the latched extraUpdates 1.
     if p.extra_updates == 1 {
         p.local_ai[0] *= p.local_ai[1];
         p.local_ai[1] -= 0.001;
-        // `:30611-30614` — the `(double)localAI[0] < 0.01` kill.
+        // `:31073-31076` — the `(double)localAI[0] < 0.01` kill.
         if (p.local_ai[0] as f64) < 0.01 {
             p.kill_time_left = p.time_left;
             p.active = false;
@@ -2539,11 +2539,11 @@ pub(crate) fn ai_scutlix_laser(p: &mut Projectile) {
     }
 }
 
-/// The Update-tail charge latch (`Projectile.cs:17079-17086`) — the Scutlix
+/// The Update-tail charge latch (`Projectile.cs:17090-17097`) — the Scutlix
 /// laser's first sub-step (`localAI[0] == 0 && numUpdates == 0`) flips
 /// `extraUpdates` to 1, zeroes the velocity, seeds `localAI[0] = 1` /
 /// `localAI[1] = 0.9999f` and dirties `netUpdate`. Runs at the dispatch
-/// AFTER the AI + movement + damage (the C# `:17078` `Damage()` precedes
+/// AFTER the AI + movement + damage (the C# `:17089` `Damage()` precedes
 /// it), so the wire's last sub-step is the one that latches.
 pub(crate) fn scutlix_laser_charge_latch(p: &mut Projectile) {
     if p.kind == SCUTLIX_LASER_FRIENDLY && p.local_ai[0] == 0.0 && p.num_updates == 0 {
@@ -2555,7 +2555,7 @@ pub(crate) fn scutlix_laser_charge_latch(p: &mut Projectile) {
     }
 }
 
-/// `AI()`'s aiStyle-76 arm (`Projectile.cs:30621-30670`) — the mount
+/// `AI()`'s aiStyle-76 arm (`Projectile.cs:31083-31132`) — the mount
 /// crosshairs (441 Scutlix / 453 Drill). The owner pin (`heldProj`), the
 /// mount-type kill, the local-owner mouse aim + the channel release, and
 /// the remote-owner position follow. The crosshair is stock `friendly =
@@ -2719,7 +2719,7 @@ pub(crate) fn ai_mount_crosshair(
     }
 }
 
-/// `AI_159_PaperAirplanes` (`Projectile.cs:48695-48755`) тАФ the thrown
+/// `AI_159_PaperAirplanes` (`Projectile.cs:49563-49624`) тАФ the thrown
 /// paper gliders (761/762): the one-shot launch latch (the velocity-sign
 /// direction, the velocity rotation, `ai[0] = -Next(30,80)`), the wet
 /// kill (the owner-gated `base.wet && owner == myPlayer` тАФ the port's
@@ -3270,7 +3270,7 @@ pub(crate) fn ai_petal(
 /// pre-collision velocity (no speed gate, unlike the 1020 drone's >1f),
 /// after the flagged move's `Main.rand.Next(3)` cut-gate roll (`:17964`,
 /// first operand so always drawn); then `UpdatePosition` integrates the result.
-/// then `UpdatePosition` integrates the result. The port's per-axis
+/// The port's per-axis
 /// destination-box probe stands in for the swept `TileCollision` (the
 /// `ai_music_note` precedent, the recorded death-pixel deviation).
 pub(crate) fn petal_storm_move(p: &mut Projectile, world: &World, rng: &mut dyn DropRng) {
@@ -4711,7 +4711,12 @@ mod tests {
             ai_flamethrower(&mut p, &mut rng, 0);
         }
         assert_eq!(rng.floats, 49 * 3, "the flame gate + its circular pair");
-        assert_eq!(rng.ranges, vec![(0, 4); 49], "the noGravity picks");
+        assert_eq!(rng.ranges.len(), 49 * 8, "7 NewDust internals + the noGravity pick");
+        assert_eq!(
+            rng.ranges.iter().filter(|r| **r == (0, 4)).count(),
+            49,
+            "the noGravity picks"
+        );
         assert_eq!(p.vel.x, 8.0, "no decay before 60");
         // Ticks 50..59: BOTH gates (the smoke window opens at 50, the
         // flame window closes at 50 тАФ `localAI[0] < 50` fails at 50).
@@ -4719,7 +4724,7 @@ mod tests {
         // the smoke gate rolls: 1 + 6 floats, no ranges.
         ai_flamethrower(&mut p, &mut rng, 0);
         assert_eq!(rng.floats, 49 * 3 + 7, "tick 50: smoke only");
-        assert_eq!(rng.ranges.len(), 49);
+        assert_eq!(rng.ranges.len(), 49 * 8 + 6, "tick 50 adds the smoke NewDust internals");
         // Ticks 51..60: the smoke gate alone (7 floats each). The decay
         // (`localAI[0] >= 60`) lands on tick 60 тАФ one 0.95 step.
         for _ in 0..10 {
@@ -4752,9 +4757,9 @@ mod tests {
         for _ in 0..72 {
             ai_flamethrower(&mut p, &mut rng, 0);
         }
-        // Ticks 1..59: gate + 2 floats + Next(4); ticks 60..72: no gate.
+        // Ticks 1..59: gate + 2 floats + 7 internals + Next(4); ticks 60..72: no gate.
         assert_eq!(rng.floats, 59 * 3, "one window, 59 taken ticks");
-        assert_eq!(rng.ranges.len(), 59, "no smoke window");
+        assert_eq!(rng.ranges.len(), 59 * 8, "no smoke window");
     }
 
     /// S1-E-21h d75 part 4 — the 1106 Foxparks sound gate
@@ -4813,13 +4818,20 @@ mod tests {
         // (int)(255 + (0 - 255) * 0.1) = (int)229.5 = 229.
         assert_eq!(p.alpha, 229, "the truncated lerp (`:43181`)");
         assert_eq!(p.rot, -std::f32::consts::FRAC_PI_2, "ToRotation");
-        assert_eq!(rng.ranges, vec![(0, 6)], "the gate (`:43183`)");
-        assert_eq!(rng.floats, 1, "the colour argument (`:43189`)");
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 6),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)
+            ],
+            "the gate (`:43954`) + NewDustPerfect(267) internals"
+        );
+        assert_eq!(rng.floats, 1, "the colour argument (`:43960`)");
         for _ in 0..9 {
             ai_fairy_queen_shot(&mut p, &mut rng);
         }
         assert_eq!(p.alpha, 0, "fully visible at tick 10");
-        assert_eq!(rng.ranges.len(), 10);
+        assert_eq!(rng.ranges.len(), 70);
         assert_eq!(rng.floats, 10);
     }
 
@@ -4841,13 +4853,19 @@ mod tests {
         for _ in 0..20 {
             ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
         }
-        // Tick 40: the first burst тАФ the case-0 gore row.
+        // Tick 40: the first burst — 4 dust-31 + 20×2 dust-130 internals
+        // then the case-0 gore row.
         assert_eq!(
-            rng.ranges,
-            vec![
+            rng.ranges.len(),
+            4 * 6 + 20 * 2 * 6 + 7,
+            "the dust internals + gore row (`:54052-54071`)"
+        );
+        assert_eq!(
+            &rng.ranges[rng.ranges.len() - 7..],
+            &[
                 (0, 100), (0, 100), (61, 64), (10, 31), (-20, 21), (-10, 11), (-10, 11)
             ],
-            "the gore row (`:53151-53154` + Gore.cs:1327-1328)"
+            "the gore row (`:54067-54070` + Gore.cs:1327-1328)"
         );
         // 21 fall steps (ticks 20..40) тАФ the C#'s own f32 accumulation.
         let mut vy = 0.0f32;
@@ -4881,7 +4899,8 @@ mod tests {
             n += 1;
             t += 0.12;
         }
-        assert_eq!(rng.floats, n, "one colour float per ring particle");
+        assert_eq!(rng.floats, 2 * n, "colour + velocity float per ring particle");
+        assert_eq!(rng.ranges.len(), 6 * n, "NewDustPerfect(278) internals per particle");
         // The scale caps at 2.5 (`:52927-52930`).
         for _ in 0..200 {
             ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
@@ -4981,13 +5000,13 @@ mod tests {
         let mut rng = census();
         celeb2_explosion(&p, &w, &mut rng);
         assert_eq!(rng.floats, 41);
-        assert_eq!(rng.ranges.len(), 7);
-        // State 5: 20 floats, no gore.
+        assert_eq!(rng.ranges.len(), 4 * 6 + 40 * 6 + 7);
+        // State 5: 20 floats, 20×2 NewDust internals.
         p.ai[0] = 5.0;
         let mut rng = census();
         celeb2_explosion(&p, &w, &mut rng);
         assert_eq!(rng.floats, 20);
-        assert_eq!(rng.ranges.len(), 0);
+        assert_eq!(rng.ranges.len(), 20 * 12);
         // State 6: the three wobble rings + one gore.
         p.ai[0] = 6.0;
         let mut rng = census();
@@ -5002,20 +5021,27 @@ mod tests {
             n
         };
         assert_eq!(rng.floats, count(0.015) + count(0.025) + count(0.07));
-        assert_eq!(rng.ranges.len(), 7);
-        // State 2: Next(4) + NextFloatDirection + one gore (both branches).
+        assert_eq!(
+            rng.ranges.len(),
+            4 * 6 + 6 * (count(0.015) + count(0.025) + count(0.07)) + 7
+        );
+        // State 2: Next(4) + NextFloatDirection + the 5-spoke web + branch + one gore.
         p.ai[0] = 2.0;
         let mut rng = census();
         celeb2_explosion(&p, &w, &mut rng);
         assert_eq!(rng.floats, 1);
         assert_eq!(rng.ranges[0], (0, 4));
-        assert_eq!(rng.ranges.len(), 8);
+        // CensusRng Next(4) returns 0 -> the big branch (0.1 step, 60 pairs).
+        assert_eq!(
+            rng.ranges.len(),
+            1 + 6 * 5 * 2 * count(0.1) + 4 * 6 + 60 * 2 * 7 + 7
+        );
         // State 4: the discarded float + the 0.025 ring + three gores.
         p.ai[0] = 4.0;
         let mut rng = census();
         celeb2_explosion(&p, &w, &mut rng);
         assert_eq!(rng.floats, 1 + count(0.025));
-        assert_eq!(rng.ranges.len(), 21);
+        assert_eq!(rng.ranges.len(), 6 * count(0.025) + 21);
         // State 1: the pop-death burst — the discarded float, the 0.0125
         // ring's 2 floats per particle, three gore rows (21 ranges) and the
         // ground explosion over one exposed dirt tile at the centre
@@ -5031,7 +5057,10 @@ mod tests {
         let mut rng = census();
         celeb2_explosion(&p1, &w1, &mut rng);
         assert_eq!(rng.floats, 1 + 2 * count(0.0125) + 4 * 5);
-        assert_eq!(rng.ranges.len(), 3 * 7 + 4);
+        assert_eq!(
+            rng.ranges.len(),
+            3 * 7 + 6 * count(0.0125) + 4 * 5 * 6 + 4
+        );
     }
 
     /// The state-1 ground explosion (`:53401-53464`): one exposed solid
@@ -5054,9 +5083,10 @@ mod tests {
         create_ground_explosion(&p, &w, &mut rng, 40.0, 20, 100, 2, 10, 2);
         // Radius = 128/2 + 100 = 164: the centre tile is inside; the
         // fluffed box spans ┬▒(4 + 20) tiles but only (100, 50) is solid.
-        // 4 layers ├Ч (3 + 2) floats + 4 Next(3) gates (all refuse at min).
+        // 4 layers × ((3 + 2) floats + 5 × 6 NewDust internals) + 4 Next(3) gates.
         assert_eq!(rng.floats, 4 * 5);
-        assert_eq!(rng.ranges, vec![(0, 3); 4]);
+        assert_eq!(rng.ranges.len(), 4 * (5 * 6 + 1));
+        assert_eq!(rng.ranges.iter().filter(|r| **r == (0, 3)).count(), 4);
     }
 
     /// The Kill resize (`:73632-73645`): the centre snap, the 128/240 box
@@ -5162,10 +5192,11 @@ mod tests {
         let p = &pool.slots()[slot];
         assert!(!p.active, "the tile contact killed it");
         assert_eq!((p.w, p.h), (128.0, 128.0), "the Kill resize (`:73636`)");
-        // The state-0 gore row rode the stream (the AI's own draws: none).
+        // The state-0 burst internals + gore row rode the stream.
+        assert_eq!(rng.ranges.len(), 4 * 6 + 20 * 2 * 6 + 7);
         assert_eq!(
-            rng.ranges,
-            vec![
+            &rng.ranges[rng.ranges.len() - 7..],
+            &[
                 (0, 100), (0, 100), (61, 64), (10, 31), (-20, 21), (-10, 11), (-10, 11)
             ],
             "the explosion census at death"
@@ -6938,6 +6969,20 @@ mod w4_d16_152_tests {
         CensusRng { ranges: Vec::new(), floats: 0 }
     }
 
+    /// The wired aiStyle-152 entry: a scratch dust pool + permissive ctx.
+    fn slash_run(p: &mut Projectile, w: &World, rng: &mut dyn DropRng) {
+        let mut pool = tr_core::particles::DustPool::new();
+        let ctx = tr_core::particles::SpawnCtx {
+            game_menu: false,
+            game_paused: false,
+            generating: false,
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(4800.0, 3200.0),
+            max_dust_to_draw: 6000,
+        };
+        ai_super_star_slash(p, w, rng, &mut pool, &ctx);
+    }
+
     fn slash(kind: u16) -> Projectile {
         let d = proj_data(kind).expect("the rowed slash");
         let mut p = Projectile::default();
@@ -6990,7 +7035,7 @@ mod w4_d16_152_tests {
         p.ai[0] = 30.0; // one full divisor turn: 30/(10*3) = 1 rad
         let mut rng = census();
         let w = World::new("t".into(), 300, 200);
-        ai_super_star_slash(&mut p, &w, &mut rng);
+        slash_run(&mut p, &w, &mut rng);
         assert_eq!(p.alpha, 245);
         assert_eq!(p.sound_delay, 20, "20 + Next(40)=0");
         assert_eq!(p.wants_sound, Some((2, 9, 1600.0, 800.0, 0.0, 1.0)));
@@ -7004,7 +7049,7 @@ mod w4_d16_152_tests {
         // The alpha floor.
         p.alpha = 105;
         p.sound_delay = -1;
-        ai_super_star_slash(&mut p, &w, &mut census());
+        slash_run(&mut p, &w, &mut census());
         assert_eq!(p.alpha, 100);
     }
 
@@ -7016,16 +7061,29 @@ mod w4_d16_152_tests {
         p.vel = Vec2::new(10.0, 0.0);
         let mut rng = census();
         let w = World::new("t".into(), 300, 200);
-        ai_super_star_slash(&mut p, &w, &mut rng);
+        slash_run(&mut p, &w, &mut rng);
         assert_eq!(p.sound_delay, -1, "the one-cue latch");
         assert_eq!(p.wants_sound, Some((2, 1, 1600.0, 800.0, 0.0, 1.0)), "Item1");
-        assert!((p.vel.x - 9.6).abs() < 1e-5, "the тФЬ╨з0.96 drag");
-        assert_eq!(rng.ranges, vec![(0, 8)]);
-        assert_eq!(rng.floats, 2, "NextVector2Circular(1,1) ╤В╨Р╨д the rewritten velocity");
+        assert!((p.vel.x - 9.6).abs() < 1e-5, "the ×0.96 drag");
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 8),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)
+            ],
+            "gate + NewDustDirect(Center, 0, 0, 172) internals"
+        );
+        assert_eq!(rng.floats, 2, "NextVector2Circular(1,1) — the rewritten velocity");
         // The latch holds: no second cue, the gate still rolls.
         let mut rng2 = census();
-        ai_super_star_slash(&mut p, &w, &mut rng2);
-        assert_eq!(rng2.ranges, vec![(0, 8)]);
+        slash_run(&mut p, &w, &mut rng2);
+        assert_eq!(
+            rng2.ranges,
+            vec![
+                (0, 8),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)
+            ]
+        );
         assert_eq!(rng2.floats, 2);
     }
 
@@ -7038,10 +7096,17 @@ mod w4_d16_152_tests {
         p.ai[0] = 48.0; // 48/48 = 1 rad
         let mut rng = census();
         let w = World::new("t".into(), 300, 200);
-        ai_super_star_slash(&mut p, &w, &mut rng);
-        assert_eq!(p.alpha, 205, "255 ╤В╨Ш╨в 50");
+        slash_run(&mut p, &w, &mut rng);
+        assert_eq!(p.alpha, 205, "255 − 50");
         assert_eq!(p.sound_delay, -1);
-        assert_eq!(rng.ranges, vec![(0, 8)], "no Next(40) ╤В╨Р╨д the Item1 arm");
+        assert_eq!(
+            rng.ranges,
+            vec![
+                (0, 8),
+                (0, 1), (0, 1), (-20, 21), (-20, 21), (0, 3), (-20, 21)
+            ],
+            "gate + NewDustDirect(Center, 0, 0, 229) internals (no Next(40))"
+        );
         assert_eq!(rng.floats, 2);
         let c = 1.0f64.cos() as f32;
         // The drag runs AFTER the spin: 10тФмтХЦcos(1)тФмтХЦ0.96.
@@ -7557,8 +7622,16 @@ mod w4_d16_155_tests {
         ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
         assert_eq!(p.local_ai[1], 60.0);
         assert_eq!(p.vel.y, -32.0, "╤В╨Ш╨в3тФмтХЦ0 + ╤В╨Ш╨в32тФмтХЦ1");
-        assert_eq!(rng.floats, 30 * 3, "30 x 3 (the Y scale is conditional, `:51977`)");
-        assert_eq!(rng.ranges, vec![(0, 6)], "the Next(6) is the ||'s left operand ╤В╨Р╨д always rolled");
+        assert_eq!(rng.floats, 30 * 3, "30 x 3 (the Y scale is conditional, `:52876`)");
+        // 30 x NewDustDirect(24,16) internals + the trail gate's Next(6) +
+        // the taken trail body's NewDustDirect(24,16) internals.
+        assert_eq!(rng.ranges.len(), 30 * 6 + 1 + 6, "the burst dusts + the trail gate + the trail dust");
+        assert_eq!(rng.ranges[30 * 6], (0, 6), "the Next(6) is the ||'s left operand ╤В╨Р╨д always rolled");
+        assert_eq!(
+            rng.ranges[30 * 6 + 1..],
+            [(0, 20), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
+            "the trail dust internals"
+        );
     }
 
     /// The rope placement (`:52002-52046`): the coil has risen to row 43
@@ -7767,7 +7840,7 @@ mod w4_d16_155_tests {
 #[cfg(test)]
 mod w4_d16_159_tests {
     //! W4-d16 ╤В╨Р╨д aiStyle 159 (`AI_159_PaperAirplanes`,
-    //! `Projectile.cs:48695-48755`, the dispatch `:36599-36602`, the row
+    //! `Projectile.cs:49563-49624`, the dispatch `:36599-36602`, the row
     //! `:7846-7854`, the Kill arm `:76083-76095`). WRITTEN NOT RUN
     //! (code-only mode). The row, the launch latch + the glide census,
     //! the 70 re-arm, the loop bank, the float bob + the X-flip re-arm,
@@ -8082,7 +8155,7 @@ mod w4_d16_159_tests {
 #[cfg(test)]
 mod w4_d18_172_tests {
     //! W4-d18 ╤В╨Р╨д aiStyle 172 (`AI_172_HallowBossRainbowPelletStorm`,
-    //! `Projectile.cs:45569-45604`, the dispatch `:36651-36654`). WRITTEN
+    //! `Projectile.cs:46385-46420`, the dispatch `:36651-36654`). WRITTEN
     //! NOT RUN (code-only mode). The row, the 91-tick grow-in ladder, the
     //! storm-phase pins, the 210-tick kill and the fan maths.
     use super::*;
@@ -8208,7 +8281,7 @@ mod w4_d18_172_tests {
         assert_eq!(p2.local_ai[0], 209.0);
     }
 
-    /// The fan maths (`:45611-45625` + `:213-231`): storm 0's start angle
+    /// The fan maths (`:46427-46441` + `:213-231`): storm 0's start angle
     /// ╤В╨Ш╨втХз╨Р/2, the 2тХз╨Р/3 spread, the progress ramp and the 500-px ray.
     #[test]
     fn w4_d18_172_the_fan_geometry() {

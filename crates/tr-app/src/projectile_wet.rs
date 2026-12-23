@@ -295,8 +295,8 @@ fn get_collision_params(p: &Projectile) -> (f32, f32, f32, f32) {
 /// `:17659`. The player-dependent arms (`:17494-17517`: the owned pets'
 /// `playerBottom - 12` rule and the 500/653/1018 `+4` rule) read the
 /// slot's `should_fall_through`, the value the pet AIs latch from
-/// `Main.player[owner]` (`pet_fall_through`, `projectile_ai067_b.rs:98`;
-/// the port's carrier, `projectile.rs:43315-43317`) — this helper has no
+/// `Main.player[owner]` (`pet_fall_through`, `projectile_ai067_b.rs:102`;
+/// the port's carrier, `projectile.rs:20431`) — this helper has no
 /// player argument. Every other arm is the verbatim C# order.
 fn handle_movement_flag6(p: &Projectile, style: u8) -> bool {
     let mut flag6 = true;
@@ -766,6 +766,28 @@ mod tests {
         p.w = 10.0;
         p.h = 10.0;
         p.pos = Vec2::new(25.0 * 16.0, 101.0 * 16.0);
+        p
+    }
+
+    /// A SetDefaults-shaped slot: `proj_data` supplies the stock box and
+    /// `ignoreWater` (kind 3 is the 22×22 Shuriken, aiStyle 2, `:843-851`;
+    /// 242/302/638/466/449/606/580/640 set `ignoreWater = true`). Kind 111
+    /// (18×18 aiStyle-26 pet, `:2023-2032`) has no `ProjData` row yet, so
+    /// its stock box is listed here; other kinds keep the `shot` box.
+    fn defaulted(kind: u16) -> Projectile {
+        let mut p = shot(kind);
+        match crate::projectile::proj_data(kind) {
+            Some(d) => {
+                p.w = d.w;
+                p.h = d.h;
+                p.ignore_water = d.ignore_water;
+            }
+            None if kind == 111 => {
+                p.w = 18.0;
+                p.h = 18.0;
+            }
+            None => {}
+        }
         p
     }
 
@@ -1332,10 +1354,12 @@ mod tests {
 
     /// F470 c2035 - the write-back is scoped to the wet tileCollide arm: dry
     /// slots (`wet_factor` None), free moves (`tileCollide = false`, the
-    /// `:17476` gate), skip-listed kinds (`:20456`) and the open-water case
-    /// with no blocked axis keep the C#-correct result; in open water
-    /// TileCollision leaves the velocity unchanged (post == before), so the
-    /// slot keeps (8, 4) while the displacement still halves to (4, 2).
+    /// `:17476` gate) and latch/aiStyle-10 exempt slots leave `p.vel` alone;
+    /// skip-listed kinds (`:20456`) skip only the `UpdatePosition` integrate
+    /// (no wetVelocity displacement) while the wet `HandleMovement` arm still
+    /// runs TileCollision and writes the post-collision velocity back; in
+    /// open water TileCollision leaves the velocity unchanged (post == before),
+    /// so the slot keeps (8, 4) while the displacement still halves to (4, 2).
     #[test]
     fn f470_c2035_wet_velocity_mut_honours_the_gates() {
         let w = pond(LiquidKind::Water);

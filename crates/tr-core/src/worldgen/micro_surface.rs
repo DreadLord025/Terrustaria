@@ -1336,18 +1336,21 @@ mod tests {
             y: 1,
             name: "hit".into(),
             slots: vec![item(1), item(2)],
+            max_items: 40,
         });
         w.chests.push(crate::save::ChestRecord {
             x: 2,
             y: 1,
             name: "empty-slot-1".into(),
             slots: vec![item(3), empty],
+            max_items: 40,
         });
         w.chests.push(crate::save::ChestRecord {
             x: 3,
             y: 1,
             name: "hit-gap".into(),
             slots: vec![item(4), item(5), empty, item(6)],
+            max_items: 40,
         });
         let mut rng = super::super::Rng(1);
         world_is_frozen_finish(&mut w, &mut rng);

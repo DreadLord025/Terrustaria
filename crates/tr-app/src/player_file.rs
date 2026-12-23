@@ -772,25 +772,20 @@ fn read_player_bytes(plain: &[u8]) -> Result<PlayerFile, PlayerFileError> {
     if version < 135 {
         // `LoadPlayer:55804-55811`: a pre-135 file has NO FileMetadata (the
         // C# synthesises `FromCurrentSettings`). Releases 38..134 use the
-        // numeric item layout `read_player_fields` now walks with its own
-        // gates (D3-5); below 38 the body is the legacy string-item layout
-        // (`:56230-56293`) which the port still does not model (a08-f01-2):
-        // the walk needs `ItemID.FromLegacyName` (`ID/ItemID.cs:14654-14718`)
-        // over the 651-row `GenerateLegacyItemDictionary` table
-        // (`:13940-14652`) plus its release<=44 name aliases (`:14660-14712`)
-        // — generated data that belongs to `itemdata.rs`, not a codec-local
-        // table. A file whose WHOLE pre-38 `Deserialize` walk is structurally
-        // readable ([`looks_like_legacy_player`]) is a VALID vanilla shape,
-        // so it claims `Unsupported` (no `.bak` promotion) rather than
-        // `Truncated`; a short/corrupt one is damage (c1464).
+        // numeric item layout `read_player_fields` walks with its own gates
+        // (D3-5); below 38 it walks the legacy string-item layout
+        // (`:56230-56293`, c13959) and loads the character like the C#
+        // `Deserialize` does (`StatusID.Ok`, no `.bak` promotion). The
+        // structural validator ([`looks_like_legacy_player`]) still gates the
+        // walk: a short/corrupt pre-38 buffer is damage (`Truncated`, c1464)
+        // and the restore arm runs.
         if version >= 38 {
             return read_player_fields(&mut r, version, 0, false, 3);
         }
-        return Err(if looks_like_legacy_player(plain) {
-            PlayerFileError::Unsupported("pre-38 legacy string items")
-        } else {
-            PlayerFileError::Truncated("pre-135")
-        });
+        if !looks_like_legacy_player(plain) {
+            return Err(PlayerFileError::Truncated("pre-135"));
+        }
+        return read_player_fields(&mut r, version, 0, false, 3);
     }
     // `FileMetadata.Read` (`FileMetadata.cs:45-71`): the magic u64, the
     // revision u32, the favorites u64.
@@ -915,18 +910,19 @@ fn envelope_ends_at(plain: &[u8], pos: usize, version: i32) -> bool {
 /// `Player.Deserialize`'s pre-38 body validator (`Player.cs:55858-56503` with
 /// the `release < 38` legacy string-item branch `:56230-56293`): the C# has no
 /// lower version bound (`LoadPlayer:55803-55819` only compares `>= 135` and
-/// `> 329`), and the port does not model the legacy string-item lookup
-/// (`ItemID.FromLegacyName`, `ID/ItemID.cs:14654-14718` — a generated
-/// `itemdata.rs` table), but the C# read sequence is independent of the item
-/// id resolution (`FromLegacyName` returns 0 for an unknown name, never
-/// throws). So a pre-38 file is the port's valid-but-unmodelled shape ONLY
-/// when the WHOLE per-release `Deserialize` walk is structurally readable.
+/// `> 329`), so the port walks the legacy string-item branch too (c13959;
+/// `ItemID.FromLegacyName`, `ID/ItemID.cs:14654-14718`, is a generated table
+/// the port does not carry - the name is consumed and the slot airs, the same
+/// policy as the pre-38 world chests). The C# read sequence is independent of
+/// the item id resolution (`FromLegacyName` returns 0 for an unknown name,
+/// never throws), so the structural walk decides whether a pre-38 buffer is a
+/// genuine character and the WHOLE per-release `Deserialize` walk is readable.
 ///
 /// A truncated/shorter buffer makes the C# `BinaryReader` throw `EndOfStream`
 /// inside `LoadPlayer`'s try (`:55795-55832`) -> `StatusID.UnknownError` ->
 /// `Player.GetFileData` promotes `<path>.bak` (`:56598-56604`). Only a fully
-/// parsed body may claim [`PlayerFileError::Unsupported`] and block the
-/// restore (c1464). The C# reads the name with ZERO validation
+/// parsed body is accepted as a legacy character (c13959); a short one stays
+/// damage (`Truncated("pre-135")`, c1464). The C# reads the name with ZERO validation
 /// (`:55861-55862`); the 20-char `nameLen` is consulted only on the ERROR
 /// path (`:55835`), it never rejects a file, so an empty, overlong or
 /// control-character name is still a genuine pre-38 character (a15-plr03-2).
@@ -1078,6 +1074,31 @@ fn read_bank_item(r: &mut Reader, what: &'static str) -> Result<(i32, i32, u8), 
     Ok(air_checked_triple(id, stack, prefix))
 }
 
+/// The `release < 38` legacy string-item read (`Player.cs:56251-56292`):
+/// `SetDefaults(ItemID.FromLegacyName(fileIO.ReadString(), release))`, then
+/// `stack = fileIO.ReadInt32()`, then `Prefix(fileIO.ReadByte())` at
+/// `release >= 36` (ARMOUR is the same without the stack, `:56232-56249`). The
+/// port carries no generated `ItemID.FromLegacyName` table
+/// (`ID/ItemID.cs:13940-14718`) - the same policy as the pre-38 world chests
+/// (`tr-core/src/wld/mod.rs`), so the name is consumed and the slot loads as
+/// air (`FromLegacyName`'s unknown-name 0 -> `SetDefaults(0)`), the stack
+/// riding and the prefix airing (c13959).
+fn read_legacy_stack_item(
+    r: &mut Reader,
+    version: i32,
+) -> Result<(i32, i32, u8), PlayerFileError> {
+    r.cs_string_lossy()
+        .ok_or(PlayerFileError::Truncated("legacyItemName"))?;
+    let stack = r
+        .i32()
+        .ok_or(PlayerFileError::Truncated("legacyItemStack"))?;
+    if version >= 36 {
+        r.u8()
+            .ok_or(PlayerFileError::Truncated("legacyItemPrefix"))?;
+    }
+    Ok((0, stack, 0))
+}
+
 /// The shared `netDefaults`/`stack`/`Prefix` air policy for the triple reads
 /// (banks, bank4, loadouts, temp slots, refunds тАФ the verify-sweep audit,
 /// `docs/research/99-plr-complete-audit.md`). C# `netDefaults(id)`
@@ -1146,10 +1167,9 @@ fn air_checked_pair(id: i32, prefix: u8) -> (i32, u8) {
 }
 
 /// The full `Player.Deserialize` walk (`Player.cs:55858-56489`) for a file at
-/// `version` in `[38, 329]`. The C# `release >= 38` wrapper around the
-/// armour/dye/inventory/misc/banks block lives at the caller
-/// (`read_player_bytes`, `if version >= 38`); sub-135 files carry no
-/// FileMetadata. Every field the port does not model is consumed and dropped
+/// `version` in `[..=329]`: the numeric item layout at `release >= 38` and the
+/// legacy string-item arm below it (`:56230-56293`, c13959). Sub-135 files
+/// carry no FileMetadata. Every field the port does not model is consumed and dropped
 /// so the cursor stays aligned through the tail; gates that can vary inside the
 /// range are kept.
 /// `depth` is the port-only truncation-retry selector for the port's own
@@ -1329,7 +1349,23 @@ fn read_player_fields(
     // a 38..123 file reads 11 slots (16 from 81) into the C#'s offset map
     // with no favourited byte (`:55288-55304`, D3-5).
     let mut armor = [(0i32, 0u8, false); 20];
-    if version >= 124 {
+    if version < 38 {
+        // c13959: `Deserialize`'s `release < 38` legacy string-item arm
+        // (`Player.cs:56232-56250`): armor[0..8], then armor[10..13] at
+        // release >= 6 - each a legacy item NAME (+ a prefix byte at
+        // release >= 36), no stack, loaded as air (`read_legacy_stack_item`).
+        let slots = [0usize, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+        let count = if version >= 6 { slots.len() } else { 8 };
+        for &i in &slots[..count] {
+            r.cs_string_lossy()
+                .ok_or(PlayerFileError::Truncated("legacyArmor"))?;
+            if version >= 36 {
+                r.u8()
+                    .ok_or(PlayerFileError::Truncated("legacyArmorPrefix"))?;
+            }
+            armor[i] = (0, 0, false);
+        }
+    } else if version >= 124 {
         for slot in armor.iter_mut() {
             let id = r.i32().ok_or(PlayerFileError::Truncated("armor"))?;
             let prefix = r.u8().ok_or(PlayerFileError::Truncated("armorPrefix"))?;
@@ -1376,23 +1412,34 @@ fn read_player_fields(
     // (`:55368-55385`), then moves 40..48 to 50..58 (`:55570-55577`, D3-5).
     let mut inventory = [(0i32, 0i32, 0u8); 58];
     let mut inv_favorites: u64 = 0;
-    let inv_count = if version >= 58 { 58 } else { 48 };
-    for i in 0..inv_count {
-        let id = r.i32().ok_or(PlayerFileError::Truncated("invId"))?;
-        let stack = r.i32().ok_or(PlayerFileError::Truncated("invStack"))?;
-        let prefix = r.u8().ok_or(PlayerFileError::Truncated("invPrefix"))?;
-        if version >= 114 {
-            let fav = r.boolean().ok_or(PlayerFileError::Truncated("invFav"))?;
-            if id < ITEM_ID_COUNT && fav {
-                inv_favorites |= 1 << i;
+    if version < 38 {
+        // c13959: the legacy string-item arm (`Player.cs:56251-56271`):
+        // inventory[0..44], then inventory[44..48] at release >= 15 - each a
+        // legacy item NAME + stack (+ prefix at release >= 36), loaded as air
+        // with the stack riding (`read_legacy_stack_item`).
+        let inv_count = if version >= 15 { 48 } else { 44 };
+        for slot in inventory[..inv_count].iter_mut() {
+            *slot = read_legacy_stack_item(r, version)?;
+        }
+    } else {
+        let inv_count = if version >= 58 { 58 } else { 48 };
+        for i in 0..inv_count {
+            let id = r.i32().ok_or(PlayerFileError::Truncated("invId"))?;
+            let stack = r.i32().ok_or(PlayerFileError::Truncated("invStack"))?;
+            let prefix = r.u8().ok_or(PlayerFileError::Truncated("invPrefix"))?;
+            if version >= 114 {
+                let fav = r.boolean().ok_or(PlayerFileError::Truncated("invFav"))?;
+                if id < ITEM_ID_COUNT && fav {
+                    inv_favorites |= 1 << i;
+                }
             }
+            if id >= ITEM_ID_COUNT {
+                // `netDefaults(0)` airs the item; the file's stack/prefix are
+                // consumed but never land (`:55346-55354`).
+                continue;
+            }
+            inventory[i] = air_checked_triple(id, stack, prefix);
         }
-        if id >= ITEM_ID_COUNT {
-            // `netDefaults(0)` airs the item; the file's stack/prefix are
-            // consumed but never land (`:55346-55354`).
-            continue;
-        }
-        inventory[i] = air_checked_triple(id, stack, prefix);
     }
     if version < 58 {
         // `:55570-55577`: the old armour loop put slots 40..48 in the

@@ -61,7 +61,9 @@ use super::pipeline::{GenVars, Streams};
 use super::spider_gem_moss::spider_wall_remover;
 use super::GenOptions;
 use crate::edit::{kill_tile, kill_tile_legacy};
-use crate::growth::{grow_tree, place_flower_tile, spread_grass, try_growing_tree_by_type};
+use crate::growth::{
+    grow_tree, place_flower_tile, spread_grass_bubble, try_growing_tree_by_type,
+};
 use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{FLAG_ACTIVE, FLAG_HALF_BRICK, FLAG_LIQUID_HONEY, FLAG_LIQUID_LAVA};
 use crate::tiledata as td;
@@ -305,6 +307,19 @@ fn place_single(world: &mut World, x: i32, y: i32, kind: u16) -> bool {
     if WET_REFUSED.contains(&kind) && world.tile(x, y).is_some_and(|t| t.liquid > 0) {
         return false;
     }
+    // `PlaceTile`'s pre-dispatch `Clear(Tile | TilePaint | Slope)`
+    // (`WorldGen.cs:60070-60073`, `Tile.cs:744-790`): the inactive target's
+    // kind/frames/paint/Glow/Echo/slope/halfBrick reset; wall, liquid, wiring
+    // and the actuator bits survive.
+    if let Some(t) = world.tile_mut(x, y) {
+        t.kind = 0;
+        t.frame_x = 0;
+        t.frame_y = 0;
+        t.set_paint(0);
+        t.set_slope(0);
+        t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+    }
+    world.set_invisible_block(x, y, false);
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = kind;
         t.flags |= FLAG_ACTIVE;
@@ -326,17 +341,34 @@ fn deactivate(world: &mut World, x: i32, y: i32) {
     }
 }
 
-/// `Tile.honey(false)` / `lava(false)` (`Tile.cs:350-377`) — clear the kind
-/// bits, keep the amount.
+/// `Tile.honey(false)` (`Tile.cs:367-377`) — `bTileHeader &= 0xBF` on the C#
+/// packed 0x60 liquid-kind mask (lava `0x20`, honey `0x40`, shimmer `0x60`):
+/// Shimmer becomes Lava (`0x60 & !0x40 = 0x20`), Honey becomes Water; Lava
+/// and Water are unchanged. The amount is kept.
 fn clear_honey(world: &mut World, x: i32, y: i32) {
     if let Some(t) = world.tile_mut(x, y) {
-        t.flags &= !FLAG_LIQUID_HONEY;
+        match t.liquid_kind() {
+            crate::tile::LiquidKind::Shimmer => {
+                t.set_liquid_kind(crate::tile::LiquidKind::Lava)
+            }
+            crate::tile::LiquidKind::Honey => t.flags &= !FLAG_LIQUID_HONEY,
+            _ => {}
+        }
     }
 }
 
+/// `Tile.lava(false)` (`Tile.cs:350-360`) — `bTileHeader &= 0xDF`: Shimmer
+/// becomes Honey (`0x60 & !0x20 = 0x40`), Lava becomes Water; Honey and Water
+/// are unchanged. The amount is kept.
 fn clear_lava(world: &mut World, x: i32, y: i32) {
     if let Some(t) = world.tile_mut(x, y) {
-        t.flags &= !FLAG_LIQUID_LAVA;
+        match t.liquid_kind() {
+            crate::tile::LiquidKind::Shimmer => {
+                t.set_liquid_kind(crate::tile::LiquidKind::Honey)
+            }
+            crate::tile::LiquidKind::Lava => t.flags &= !FLAG_LIQUID_LAVA,
+            _ => {}
+        }
     }
 }
 
@@ -624,8 +656,10 @@ pub(crate) fn not_the_bees(world: &mut World, gv: &GenVars, rng: &mut Rng, opts:
     // `:25113-25122` — the side band + the deep-hive line.
     let num = width / 7;
     let num2 = if remix { height - 180 } else { (lava_line + height - 180) / 2 };
-    // The port's dungeon side is fixed Right (M5-BIOME): `<= Left` false,
-    // `>= Right` true.
+    // The dungeon side is `gv.dungeon_side_left` (`GenVars.CurrentDungeonGenVars
+    // .dungeonSide`, M5-BIOME): the `<= Left` arm reads `i < width/2`,
+    // `>= Right` reads `i > width/2`; a dual-dungeon world's effective side is
+    // the second dungeon's (see `not_the_bees_cell`).
     for i in 5..width - 5 {
         for j in 5..height - 180 {
             not_the_bees_cell(
@@ -672,8 +706,14 @@ fn not_the_bees_cell(
         return;
     }
     // `:25132-25149` — the ocean/dungeon-side arm (the C# `&` is
-    // non-short-circuit, but `flag` is already computed).
-    if ((tenth || dst || i > width / 2) && !remix) && flag {
+    // non-short-circuit, but `flag` is already computed). The side is
+    // `GenVars.CurrentDungeonGenVars.dungeonSide` (`:25406`):
+    // `gv.dungeon_side_left` for a classic world; on a dual-dungeon world the
+    // Reset block flips it to the second dungeon's side (`:11486`), so the
+    // effective side is the opposite of `gv.dungeon_side_left`.
+    let side_left = if dual { !gv.dungeon_side_left } else { gv.dungeon_side_left };
+    let side_hit = if side_left { i < width / 2 } else { i > width / 2 };
+    if ((tenth || dst || side_hit) && !remix) && flag {
         ocean_side_arm(world, i, j);
         return;
     }
@@ -862,10 +902,10 @@ fn finish_cell(
     // draw runs for EVERY cell — the C# evaluates the `if` condition first).
     if n > lava_line + rng.range(-2, 3) + 2 {
         if !remix {
-            spread_grass(world, m, n, TILE_MUD, 70);
+            spread_grass_bubble(world, m, n, TILE_MUD, 70, false);
         }
     } else {
-        spread_grass(world, m, n, TILE_MUD, TILE_JUNGLE_GRASS);
+        spread_grass_bubble(world, m, n, TILE_MUD, TILE_JUNGLE_GRASS, false);
     }
     // `:25535-25537` — the three band lines (the Next(5)/Next(-2,3) draws
     // run for EVERY cell — the C# computes them before the gate).
@@ -952,6 +992,21 @@ fn finish_ore_demotion(world: &mut World, rng: &mut Rng, m: i32, n: i32, num8: u
 /// rows above it clear, and a solid floor at `y+1`. Draw-free. The frames
 /// ride the framer (the single-tile idiom).
 fn place_larva(world: &mut World, x: i32, y: i32) {
+    // `PlaceTile(m, n, 231)` (`WorldGen.cs:60070-60073`): the pre-dispatch
+    // `Clear(Tile | TilePaint | Slope)` runs on the inactive target before the
+    // 231 `Place3x3` dispatch (`:60564-60567`), and stays even when Place3x3
+    // then refuses (`:54081-54107`).
+    if world.tile(x, y).is_some_and(|t| !t.active()) {
+        if let Some(t) = world.tile_mut(x, y) {
+            t.kind = 0;
+            t.frame_x = 0;
+            t.frame_y = 0;
+            t.set_paint(0);
+            t.set_slope(0);
+            t.flags &= !(FLAG_HALF_BRICK | crate::tile::FLAG_FULLBRIGHT);
+        }
+        world.set_invisible_block(x, y, false);
+    }
     let mut ok = true;
     for i in x - 1..x + 2 {
         for j in y - 2..y + 1 {
@@ -1114,9 +1169,10 @@ fn dst_surface_seeds(world: &mut World, rng: &mut Rng, flags: SeedFlags) {
 }
 
 /// The DST spider-web arm's cobweb placement (`WorldGen.cs:25716-25752`):
-/// the wall-62 cells above the rock layer clear their liquid, and 1-in-10
-/// (the `Next(10)` veto) place a cobweb if a solid sits in the `Next(2,5)`
-/// box. The `TileFrame` rides the framer.
+/// the wall-62 cells above the rock layer clear their liquid (`lava(false)`),
+/// then the `Next(10) == 0` veto skips about one eligible cell in ten; the
+/// other nine roll the `Next(2,5)` box and place a cobweb when a solid sits
+/// in it. The `TileFrame` rides the framer.
 fn dst_cobwebs(world: &mut World, rng: &mut Rng) {
     let width = world.width;
     for x in 200..width - 200 {
@@ -1124,8 +1180,8 @@ fn dst_cobwebs(world: &mut World, rng: &mut Rng) {
             if wall_at(world, x, y) == WALL_SPIDER {
                 if let Some(t) = world.tile_mut(x, y) {
                     t.liquid = 0;
-                    t.flags &= !FLAG_LIQUID_LAVA;
                 }
+                clear_lava(world, x, y);
             }
             if wall_at(world, x, y) != WALL_SPIDER || active_at(world, x, y) || rng.range(0, 10) == 0 {
                 continue;
@@ -2006,5 +2062,42 @@ mod tests {
         put(&mut w, d0.0, d0.1, 667);
         assert!(!skip_on_dual_dungeons(&w, &g, d0.0, d0.1, false, sets), "classic world");
         assert!(!skip_on_dual_dungeons(&w, &g, d0.0, d0.1, true, None), "missing sets");
+    }
+
+    /// Clusters c31038/c31040: `Tile.honey(false)` / `lava(false)` act on the
+    /// packed 0x60 kind mask: `honey(false)` Shimmer → Lava, Honey → Water;
+    /// `lava(false)` Shimmer → Honey, Lava → Water; the honey+lava pair → Water.
+    #[test]
+    fn liquid_bit_clears_model_the_packed_kind_mask() {
+        let mut w = air(40, 40, 20.0, 30.0);
+        for (x, kind) in [
+            (5, LiquidKind::Shimmer),
+            (6, LiquidKind::Honey),
+            (7, LiquidKind::Lava),
+        ] {
+            let i = w.index(x, 10);
+            w.tiles[i].liquid = 50;
+            w.tiles[i].set_liquid_kind(kind);
+            clear_honey(&mut w, x, 10);
+            assert_eq!(w.tiles[i].liquid, 50, "the amount is kept");
+        }
+        assert_eq!(w.tiles[w.index(5, 10)].liquid_kind(), LiquidKind::Lava);
+        assert_eq!(w.tiles[w.index(6, 10)].liquid_kind(), LiquidKind::Water);
+        assert_eq!(w.tiles[w.index(7, 10)].liquid_kind(), LiquidKind::Lava);
+
+        let mut w = air(40, 40, 20.0, 30.0);
+        let i = w.index(5, 10);
+        w.tiles[i].liquid = 50;
+        w.tiles[i].set_liquid_kind(LiquidKind::Shimmer);
+        clear_honey(&mut w, 5, 10);
+        clear_lava(&mut w, 5, 10);
+        assert_eq!(w.tiles[i].liquid_kind(), LiquidKind::Water, "pair = water");
+
+        let mut w = air(40, 40, 20.0, 30.0);
+        let j = w.index(6, 10);
+        w.tiles[j].liquid = 50;
+        w.tiles[j].set_liquid_kind(LiquidKind::Shimmer);
+        clear_lava(&mut w, 6, 10);
+        assert_eq!(w.tiles[j].liquid_kind(), LiquidKind::Honey, "shimmer -> honey");
     }
 }

@@ -6170,6 +6170,14 @@ fn fire_non_ammo_shot(
     // folded value — the gem arm's RepeatsGem `+1` (`:49303`) rides it, and
     // the whip (`summon = true`, `Item.cs`'s DefaultToWhip items) takes the
     // `minionKB` add too.
+    // `Player.cs:47577-47597` (`ProjectileID.Sets.IsAPhaseblade`,
+    // `ProjectileID.cs:33`; item 671 excluded): the phaseblade shoot family
+    // scales `KnockBack *= 1.25f` BEFORE `GetWeaponKnockback` (`:47646`), and
+    // `Damage` by x1.25 (x1.5 for 1065-1070/1072/1076/1102) — the damage
+    // multiplier rides the `raw` pre-pass below.
+    let phaseblade_shot = held.kind != 671
+        && matches!(proj, 1059..=1072 | 1074 | 1075 | 1076 | 1101 | 1102);
+    let fx_kb = if phaseblade_shot { fx_kb * 1.25 } else { fx_kb };
     let fx_kb = p.weapon_knockback(def, fx_kb);
     // `if (sItem.melee && !ProjectileID.Sets
     // .NoMeleeSpeedVelocityScaling[projToShoot]) speed /=
@@ -6197,11 +6205,7 @@ fn fire_non_ammo_shot(
     // The release pair's exact-centre points ride their own arms (the
     // d17-kept volley arm + the generic tail's `release_spawn` override,
     // W4-f40 RETIRE) — the shared `spawn` keeps d17's generic shape.
-    let mut spawn = if boomerang_use {
-        anchor
-    } else {
-        point_position + dir * 10.0
-    };
+    let mut spawn = point_position;
     // `Player.ItemCheck_Shoot`'s grappling-hook arm spawns at
     // `RotatedRelativePoint(MountedCenter)` — the exact centre, with NO +10
     // aim shift (`Player.cs:47196`/`:47229+`). The port's generic `+ dir*10`
@@ -6216,10 +6220,9 @@ fn fire_non_ammo_shot(
     // of the hitbox, not the centre. The integer `height / 3` truncates.
     if held.kind == 3094 || held.kind == 3378 || held.kind == 3543 {
         // `NewProjectile` centres the box on the passed point
-        // (`Projectile.cs:10876-10877`); the port's spawn seam takes the
-        // top-left, so subtract half the projectile height.
-        let half_h = crate::projectile::proj_data(proj).map_or(0.0, |d| d.h * 0.5);
-        spawn.y = point_position.y - half_h;
+        // (`Projectile.cs:10876-10877`); the generic tail's common
+        // `spawn_center` subtracts the half box, so only the y drop is local.
+        spawn.y = point_position.y;
     }
     // W4-d17 DOC-SWEEP — `Player.cs:47143-47146`: the Chlorophyte Saber
     // 1227's `Damage = (int)((double)Damage * 0.7)` pre-pass runs BEFORE
@@ -6230,6 +6233,17 @@ fn fire_non_ammo_shot(
     let raw = if held.kind == 1227 {
         let gwd = (fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6) as i32;
         ((gwd as f64) * 0.7) as i32 as f32
+    } else if phaseblade_shot {
+        // `Damage = (int)((double)Damage * 1.25)` / `1.5`
+        // (`Player.cs:47580-47596`): the truncated GetWeaponDamage int is
+        // scaled in f64, then cast back to int (truncation toward zero).
+        let gwd = (fx_dmg as f32 * p.weapon_damage_multiplier(class) + 5e-6) as i32;
+        let mult = if matches!(proj, 1065..=1070 | 1072 | 1076 | 1102) {
+            1.5
+        } else {
+            1.25
+        };
+        ((gwd as f64) * mult) as i32 as f32
     } else if fx_dmg <= 0 {
         // `Player.cs:53424-53427`: `GetWeaponDamage`'s `damage <= 0` early
         // return passes the raw (negative) damage through — the Beach Ball's
@@ -6596,7 +6610,7 @@ fn fire_non_ammo_shot(
         // swords read it so the slash follows the aim even when the live
         // facing has not turned yet (the pulley/solid refusal guard is the
         // same edge case the boomerang arm folds out).
-        let dir_f = boomerang_facing as f32;
+        let dir_f = p.facing as f32;
         // (slash kind, beam kind, beam damage, beam ai0 factor, beam
         // ai1, beam velocity scale) — the per-arm table:
         // 273 `:48873-48874`: 972 slash + 972 beam, ai0 ×0.1, ai1 30;
@@ -6701,7 +6715,7 @@ fn fire_non_ammo_shot(
         // port), `ai1 = itemAnimationMax`, `ai2 = GetAdjustedItemScale`
         // (`:42566-42574` - the plain prefixed scale, the meleeScaleGlove
         // skip is recorded). The C# `return`s each arm.
-        let facing = boomerang_facing as f32;
+        let facing = p.facing as f32;
         // `ai1 = this.itemAnimationMax`: the melee branch of
         // `ApplyItemAnimation` (`:4463-4497`) scales the prefixed
         // useAnimation by the held-kind meleeSpeed (`SetItemAnimation`,
@@ -7681,7 +7695,9 @@ fn fire_non_ammo_shot(
         // lateral offset, 600 px above the mounted centre; the
         // damage ×1.5, knockback 0; ai1 is the SolidTile-walked
         // cursor Y the star falls to.
-        let (_pcx, pcy) = p.center();
+        // c24090 — `Player.cs:47761` takes `MountedCenter.Y - 600f` (not the
+        // hitbox centre; they differ while mounted).
+        let (_pcx, pcy) = p.mounted_center();
         let mouse_x = world_pos.x;
         let left = p.x;
         let right = p.x + crate::player::WIDTH;
@@ -7947,7 +7963,10 @@ fn fire_non_ammo_shot(
         // the velocity takes `Next(-40, 41) * 0.02` per axis and
         // `ai1 = Next(5)` (the icicle row). Draw order: Next(201),
         // Next(-200, 201), spread X, spread Y, ai1.
-        let (cx, cy) = p.center();
+        // c24090 — `Player.cs:48182` takes `MountedCenter.Y - 600f` (not the
+        // hitbox centre; they differ while mounted). `gravDir == -1` is folded
+        // (the port keeps gravDir 1, no gravity flip).
+        let (cx, cy) = p.mounted_center();
         for n in 0..2 {
             let sky_x = p.x + crate::player::WIDTH * 0.5
                 + loot_rng.next_range(0, 201) as f32 * -(p.facing as f32)
@@ -7985,7 +8004,8 @@ fn fire_non_ammo_shot(
         // Crimson Rod (1256) cloud: the generic shot at the aim normalized to
         // shootSpeed, then `ai[0..1]` overwritten with the cursor world point
         // (the cloud flies to it and settles). The C# gate covers both kinds.
-        let (npx, npy) = spawn_center(proj, spawn.x, spawn.y);
+        // c24092 — C# passes the unled `pointPosition` (`Player.cs:48835`).
+        let (npx, npy) = spawn_center(proj, point_position.x, point_position.y);
         let slot = app.projectiles.spawn_with_data_ai(
             proj, npx, npy, shot.x, shot.y, raw as i32, fx_kb,
             world_pos.x, world_pos.y,
@@ -8003,7 +8023,8 @@ fn fire_non_ammo_shot(
         for _ in 0..count {
             let vx = shot.x + loot_rng.next_range(-35, 36) as f32 * 0.05;
             let vy = shot.y + loot_rng.next_range(-35, 36) as f32 * 0.05;
-            let (bx, by) = spawn_center(proj, spawn.x, spawn.y);
+            // c24092 — C# passes the unled `pointPosition` (`Player.cs:48919`).
+            let (bx, by) = spawn_center(proj, point_position.x, point_position.y);
             let slot = app.projectiles.spawn_with_data_ai(
                 proj, bx, by, vx, vy, raw as i32, fx_kb, 0.0, 0.0,
             );
@@ -8016,7 +8037,7 @@ fn fire_non_ammo_shot(
             }
         }
     } else if held.kind == 1156 {
-        // W4-d4 sweep — `Player.cs:48365-48381` — the Piranha Gun's trio:
+        // W4-d4 sweep — `Player.cs:48935-48954` — the Piranha Gun's trio:
         // recount the owner's active `HeldItem.shoot` (190) projectiles over
         // the 1000-slot array, then spawn `3 - num` piranhas, each at the aim
         // plus `Next(-40, 41) * 0.05` per axis (no renormalize). Draw order
@@ -8033,7 +8054,8 @@ fn fire_non_ammo_shot(
         for _ in 0..(3 - num) {
             let vx = shot.x + loot_rng.next_range(-40, 41) as f32 * 0.05;
             let vy = shot.y + loot_rng.next_range(-40, 41) as f32 * 0.05;
-            let (px, py) = spawn_center(proj, spawn.x, spawn.y);
+            // c24094 — C# passes the unled `pointPosition` (`Player.cs:48951`).
+            let (px, py) = spawn_center(proj, point_position.x, point_position.y);
             let slot = app.projectiles.spawn_with_data_ai(
                 proj, px, py, vx, vy, raw as i32, fx_kb, 0.0, 0.0,
             );
@@ -8043,7 +8065,7 @@ fn fire_non_ammo_shot(
             }
         }
     } else if held.kind == 2623 {
-        // W4-d8 DOC-SWEEP (2) — `Player.cs:48393-48401` — the Bubble Gun's
+        // W4-d8 DOC-SWEEP (2) — `Player.cs:48967-48978` — the Bubble Gun's
         // three-bubble volley: each bubble at the shared launch point with
         // the aim plus `Next(-40, 41) * 0.1` per axis (no renormalize).
         // Draw order per bubble: spread X, spread Y. The C# `return`s here
@@ -8055,7 +8077,8 @@ fn fire_non_ammo_shot(
         for _ in 0..3 {
             let vx = shot.x + loot_rng.next_range(-40, 41) as f32 * 0.1;
             let vy = shot.y + loot_rng.next_range(-40, 41) as f32 * 0.1;
-            let (px, py) = spawn_center(proj, spawn.x, spawn.y);
+            // c24094 — C# passes the unled `pointPosition` (`Player.cs:48975`).
+            let (px, py) = spawn_center(proj, point_position.x, point_position.y);
             let slot = app.projectiles.spawn_with_data_ai(
                 proj, px, py, vx, vy, raw as i32, fx_kb, 0.0, 0.0,
             );
@@ -8066,23 +8089,23 @@ fn fire_non_ammo_shot(
         }
     } else if held.kind == 5461 {
         // W4-d12 DOC-SWEEP item 5 — `Player.ItemCheck_Shoot`'s Dead Cells
-        // Killing Deck arm (`Player.cs:49190-49261`): the four-mode card-draw
+        // Killing Deck arm (`Player.cs:49796-49868`): the four-mode card-draw
         // cycle (`killingCardFireType` 0..3). The C# `return`s here, so the
         // generic tail never runs for the deck. The spawn point/aim are the
-        // shared `pointPosition`/`num4,num5` (the port's `spawn`/`shot`); the
+        // shared `pointPosition`/`num4,num5` (the port's `point_position`/`shot`); the
         // damage is the class-multiplied `Damage` (`raw as i32`, the generic
         // tail's form), the knockback the folded `fx_kb`. Every card spawns
         // ai0=ai1=0 and seats its spin in ai2 (the `FinalizeProjectile`
         // aiStyle-113 rotation latch cancels the +π/2 for the card).
         //
-        // The state-3 pre-check (`:49192-49208`): if NO active 1024 of this
+        // The state-3 pre-check (`:49798-49814`): if NO active 1024 of this
         // owner is still outbound/stuck (ai[0] != 2), the cycle resets to 0
         // BEFORE the switch — so a recall with nothing out fires a single
         // card instead. The scan draws nothing.
         let owner = app.local_id as u8;
         let mut fire_type = app.player.as_ref().map_or(0, |pl| pl.killing_card_fire_type);
         if fire_type == 3 {
-            // `:49195-49203` — the pre-check scans type + owner + ai0 != 2
+            // `:49801-49809` — the pre-check scans type + owner + ai0 != 2
             // with NO active gate either (FINAL item 3: a dead stuck card
             // still reads ai0=1, so it keeps the cycle at 3 until the
             // recall seats ai0=2 on it too).
@@ -8102,8 +8125,8 @@ fn fire_non_ammo_shot(
         let card_damage = raw as i32;
         let (card_x, card_y) = spawn_center(
             crate::projectile::DEAD_CELLS_KILLING_DECK_CARD,
-            spawn.x,
-            spawn.y,
+            point_position.x,
+            point_position.y,
         );
         let spawn_card = |projectiles: &mut crate::projectile::ProjectilePool,
                           vx: f32,
@@ -8125,7 +8148,7 @@ fn fire_non_ammo_shot(
         };
         match fire_type {
             1 => {
-                // `:49215-49219` — forward + back, each a ±0.4 spin
+                // `:49822-49826` — forward + back, each a ±0.4 spin
                 // (`Next(2) * 2 - 1`), two draws in spawn order.
                 let spin_a = (loot_rng.next_range(0, 2) * 2 - 1) as f32 * 0.4;
                 spawn_card(&mut app.projectiles, shot.x, shot.y, spin_a);
@@ -8133,7 +8156,7 @@ fn fire_non_ammo_shot(
                 spawn_card(&mut app.projectiles, -shot.x, -shot.y, spin_b);
             }
             2 => {
-                // `:49220-49237` — the six-card fan: the aim rotated by
+                // `:49827-49844` — the six-card fan: the aim rotated by
                 // `(π/4 / 5) * (-2.5 + i)` for i in 0..6, the spin alternating
                 // sign on `Next(2) == 0` (one draw per card, AFTER its spawn).
                 let step = std::f32::consts::FRAC_PI_4 / 5.0;
@@ -8538,6 +8561,7 @@ fn fire_non_ammo_shot(
         // (the drawLayer flag). The scan walks inventory slots 0..50 for the
         // first non-air item whose shoot is the other flail, and runs BEFORE
         // the primary spawn (`:49437`).
+        let mut primary_ai2 = 0.0f32;
         if proj == crate::projectile::BLUE_MOON || proj == crate::projectile::SUNFURY {
             for sib in app.inventory.iter().take(50) {
                 if sib.count == 0 {
@@ -8567,6 +8591,9 @@ fn fire_non_ammo_shot(
                 // The i25 `&ItemDef` knockback form (the resync keep-one —
                 // main's DamageClass-arg call re-armed).
                 let sib_kb = p.weapon_knockback(sib_def.unwrap(), sib_kb_base);
+                // `Player.cs:50030` — `ai13 = 1f` is the function-scope local
+                // the primary `:50047` NewProjectile reuses (never reset).
+                primary_ai2 = 1.0;
                 if let Some(sib_slot) = app.projectiles.spawn_with_data_ai(
                     sib_proj,
                     leaf_spawn.x,
@@ -8583,6 +8610,19 @@ fn fire_non_ammo_shot(
                 }
                 break;
             }
+        }
+        // `Player.cs:50040-50046` — the Daybloom Staff's 1114 launch:
+        // `pointPosition += Main.rand.NextVector2Circular(4f, 4f)` (angle,
+        // radial), then `new Vector2(num4, num5).RotatedByRandom(0.1570796…)`
+        // = `RotatedBy(NextDouble() * max - NextDouble() * max)`
+        // (`Utils.cs:1777-1780`) — two draws, in that order.
+        if proj == 1114 {
+            leaf_spawn += next_vector2_circular(loot_rng, 4.0, 4.0);
+            let angle = (loot_rng.next_double() * 0.15707963705062866
+                - loot_rng.next_double() * 0.15707963705062866) as f32;
+            let rotated = Vec2::new(vx, vy).rotate(Vec2::from_angle(angle));
+            vx = rotated.x;
+            vy = rotated.y;
         }
         // W4-d17 SEAL (f40 correction 1 for the lantern): the 4702 rides
         // THIS generic tail (`Player.cs:49437`), which passes
@@ -8601,21 +8641,15 @@ fn fire_non_ammo_shot(
         // d17's tail shape (the i08 boomerang precedent — the generic
         // arm's lead is the M4-PROJ-3 recorded deviation for OTHER kinds).
         let release_spawn = if held.kind == 4702 {
-            let (bw, bh) = crate::projectile::proj_data(proj)
-                .map_or((0.0, 0.0), |d| (d.w, d.h));
-            Vec2::new(anchor.x - bw * 0.5, anchor.y - bh * 0.5)
+            // `Player.cs:50047` passes `pointPosition` itself; the common
+            // `spawn_center` below subtracts the half box.
+            Vec2::new(anchor.x, anchor.y)
         } else {
             leaf_spawn
         };
         // `Projectile.cs:10943-10944`: `NewProjectile` subtracts the spawned
-        // kind's half box — applied to the Leaf Blower (206, 14x14) here; the
-        // other generic kinds keep the recorded M4-PROJ-3 top-left convention
-        // (the 4702 override above already centred its own box).
-        let (spawn_x, spawn_y) = if proj == crate::projectile::LEAF {
-            spawn_center(proj, release_spawn.x, release_spawn.y)
-        } else {
-            (release_spawn.x, release_spawn.y)
-        };
+        // kind's half box for EVERY kind (not only the Leaf Blower 206).
+        let (spawn_x, spawn_y) = spawn_center(proj, release_spawn.x, release_spawn.y);
         let slot = app.projectiles.spawn_with_data_ai(
             proj, spawn_x, spawn_y, vx, vy, raw as i32, fx_kb, ai0, ai1,
         );
@@ -8624,6 +8658,11 @@ fn fire_non_ammo_shot(
             app.projectiles.set_bonus_crit_chance(slot, revolver_bonus);
             if let Some(seed) = aqua_seed {
                 app.projectiles.set_ai2(slot, seed);
+            }
+            // `Player.cs:50047` — `ai13` (set to 1f by the dual-flail sibling
+            // scan above) rides the primary spawn too.
+            if primary_ai2 != 0.0 {
+                app.projectiles.set_ai2(slot, primary_ai2);
             }
             // S1-P-i25 round 2 — `Player.cs:49442-49444`: the
             // Clay Pot (6161) rides THIS generic tail (no
@@ -11262,9 +11301,39 @@ pub(crate) fn item_use_visuals_tick(app: &mut App) {
                 i32::from(held.kind),
             )
         }
+        // `Player.cs:51995-51999` — useStyle 12 (Guitar): the instrument hangs
+        // at the hip (`MountedCenter.X - 8*direction`, `position.Y + 40 +
+        // mountOffset` + `OffsetsPlayerHeadgear[bodyFrame.Y / 56]`). Read by
+        // the Stellar Tune (4715) dust tail (`:52041`).
+        12 => {
+            let headgear = crate::player::offsets_player_headgear_y((p.body_frame / 56) as usize);
+            item_location = [
+                p.x + crate::player::WIDTH * 0.5 - 8.0 * p.facing as f32,
+                p.y + 40.0 + p.height_offset_hitbox_center() + headgear,
+            ];
+            None
+        }
         _ => None,
     };
     let spawn_ctx = app.spawn_ctx();
+    // `:52037-52068` — the useStyle-12 Stellar Tune (4715) sparkle dust: one
+    // type-228 perfect dust + the two 2-step type-278 pink/gold rings, gated
+    // on the ThreeQuarters composite-arm stretch (the design-doll/inanimate
+    // arm never reaches this live-player tick).
+    crate::player_dust_use::stellar_tune_use_dust(
+        held.kind,
+        def.use_style,
+        anim,
+        anim_max,
+        p.facing,
+        item_location,
+        frame_w,
+        frame_h,
+        &mut app.dust,
+        &spawn_ctx,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        &app.world,
+    );
     // `:43644-43646` — `ItemCheck_GetMeleeHitboxParticles`: the 1450
     // sparkle ladder (the outer Next(3) gate ALWAYS draws).
     if held.kind == 1450 {
@@ -32339,7 +32408,16 @@ mod loot_summon_tests {
             prefix: 0,
         };
         assert!(use_boss_summon_item(&mut app));
-        crate::world_sim::npcs::update_brain_state(&mut app);
+        // The swarm rolls at the Brain's own `AI_054` slot turn and drains
+        // post-loop (`update_brain_state`), so drive a full sim tick
+        // (`NPC.cs:32656-32670`); keep the player out of contact reach in
+        // the Crimson zone so the Brain stays in the orbit phase.
+        {
+            let p = app.player.as_mut().unwrap();
+            p.zones.crimson = true;
+            p.x += 500.0;
+        }
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         let creepers = app
             .npcs
             .iter()
@@ -32372,7 +32450,11 @@ mod loot_summon_tests {
                 n.hp = 0;
             }
         }
-        crate::world_sim::npcs::update_brain_state(&mut app);
+        // Tick 1: the Brain's count block latches the retreat (`ai[0] = -1`,
+        // `NPC.cs:32852-32858`); tick 2: the retreat branch clears the
+        // shield (`:32705`).
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
         let mut brain_mut = app
             .npcs
             .iter_mut()

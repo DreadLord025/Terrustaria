@@ -1417,6 +1417,7 @@ pub(crate) fn make_npc_assets(atlas: &Atlas) -> NpcAssets {
             .chain(TOWN_PET_SHEETS)
             .chain(W4_D43_SHEETS)
             .chain(D36_SHEETS)
+            .chain(AUDIT4_NPC_SHEETS)
             .filter_map(|&id| {
                 npc_tex(atlas, &format!("NPC_{id}")).map(|t| (id as u16, t))
             })
@@ -3793,6 +3794,17 @@ pub(crate) const W4_D43_SHEETS: &[u32] = &[
 /// E4 batch 3: 168/170/171/180/181; E4 batch 4: 185/197/198/199;
 /// E4 batch 5 (the SEAL): 201/202/203/204/206.
 pub(crate) const D36_SHEETS: &[u32] = &[141, 148, 149, 153, 154, 155, 162, 173, 176, 205, 163, 166, 167, 168, 170, 171, 180, 181, 185, 197, 198, 199, 201, 202, 203, 204, 206];
+/// AUDIT 4 c3807 — the retail `Images/NPC_<id>` sheets that were still
+/// unpacked: 440 CultistBossClone, 449-452 BoneThrowingSkeleton..4, 476
+/// BigMimicJungle, 88-92 the Wyvern segments, 579/591/593/622/623 the folded
+/// draw sheets, plus the vanilla placeholder slots 76/146/547 (NPCID
+/// None2/None3/DD2AttackerTest). The multi-page atlas packs them all
+/// (`assets.rs`'s STATIC_SHEET_NAMES); the C# loads every Images/NPC_<id>
+/// (`AssetInitializer.cs:430-433`).
+pub(crate) const AUDIT4_NPC_SHEETS: &[u32] = &[
+    76, 87, 88, 89, 90, 91, 92, 146, 440, 449, 450, 451, 452, 476, 547, 579, 591,
+    593, 622, 623,
+];
 /// The Pumpkin Moon family's draw (`S1-F-13b`): the sheet's real row
 /// (`NPC.SetFrameSize`'s integer-division height over `Main.npcFrameCount[type]`
 /// — the kind's own count) at the generic anchor (`Main.cs:25511-25516`) — the
@@ -8625,16 +8637,10 @@ pub(crate) fn draw_npcs(
             }
             // The wyvern family (`S1-D-3` wyvern): single-frame segments
             // (`Main.npcFrameCount` 87..92 = 1, `Main.cs:2047-2119`),
-            // rotated along the chain like the worms above. **Sheet
-            // deferral**: NPC_87..92 are NOT packed — the skyline atlas
-            // (S1-G-12b) holds the full gore+mount+font set at 8119 px
-            // against the 8192 strict-GPU bound, only 73 px of headroom
-            // (N16 re-measure, `tools/atlas_sim.js`), and the six sheets
-            // do not fit; `npc_sheet` returns None and the draw skips
-            // (the `let Some(tex)` guard below). The packing + the
-            // bestiary portraits ride the atlas-repack wave
-            // (docs/ANALYSIS.md "The Wyvern family" + "The wyvern
-            // wiring (N16)"). The AI is LIVE (N16: `update_wyverns`).
+            // rotated along the chain like the worms above. NPC_87..92 are
+            // packed by the multi-page atlas (`STATIC_SHEET_NAMES` +
+            // `AUDIT4_NPC_SHEETS`, AUDIT 4 c3807), so `npc_sheet` resolves
+            // them; the AI is LIVE (`update_wyverns`).
             NpcKind::WyvernHead => generic_anchor(assets.npc_sheet(87), 1, n, w, h),
             NpcKind::WyvernLegs => generic_anchor(assets.npc_sheet(88), 1, n, w, h),
             NpcKind::WyvernBody => generic_anchor(assets.npc_sheet(89), 1, n, w, h),

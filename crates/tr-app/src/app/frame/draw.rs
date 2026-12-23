@@ -788,6 +788,20 @@ impl App {
         screen: Vec2,
         m_h: f32,
     ) -> Option<(tr_render::sprite::RenderStats, TileDrawStats)> {
+            // `Main.DoDraw`'s `_rainbowBoulderMusicFramesCounter` tick
+            // (`Main.cs:63530-63534` decrement at the draw head, `:33516`
+            // reset to 6 while a 1047 RainbowBoulder passes the
+            // `DrawProjectiles` filter — `:22615-22621` active && !hide &&
+            // drawLayer == 0): one call per draw frame, so
+            // `ShouldPlayRainbowBoulderMusic` (`:3229`) gates the 102/103
+            // music arm in the next `UpdateAudio`.
+            let drew_rainbow_boulder = self.projectiles.slots().iter().any(|p| {
+                p.active
+                    && p.kind == crate::projectile::RAINBOW_BOULDER
+                    && !p.hide
+                    && p.draw_layer == 0
+            });
+            self.music.count_rainbow_boulder_draw(drew_rainbow_boulder);
             // l8-assets L8-3 — the previous frame's draw recorded any tile/wall
             // type that was placed after the atlas build. Repack the world half
             // now, before the renderer is borrowed (the C# loads the image
@@ -2456,19 +2470,14 @@ impl App {
                         scratch.all_lights.clear();
                         scratch.all_lights.extend_from_slice(&scratch.waterfall_lights);
                         scratch.all_lights.extend_from_slice(self.entity_lights.visible());
-                        let mut legacy_water_style =
-                            crate::biome::calculate_water_style_with_fountain(
-                                world,
-                                &self.scene_metrics,
-                                self.bg_style,
-                                self.scene_metrics.active_fountain_color,
-                            );
-                        if let Some(n) = crate::env::water_style() {
-                            legacy_water_style = n.min(14);
-                        }
+                        // `LegacyInputs.water_style` is the stored
+                        // `Main.waterStyle`: `DrawWaters` (`Main.cs:57475`)
+                        // has not written the current style yet (`LightTiles`
+                        // runs first, `:63850`), so the legacy pass reads the
+                        // previous-frame value snapshotted above.
                         let legacy_inputs = tr_core::lighting::legacy::LegacyInputs {
                             render_phases: self.gfx_quality.render_phases,
-                            water_style: legacy_water_style as u8,
+                            water_style: prev_water_style as u8,
                             // NightOwl (buff 12) arms `nightVision` per tick
                             // (`Player.cs:9999`, S1-E-7 wave A); `blackout` is
                             // buff 80 and `headcovered` buff 163, both live in
@@ -3684,6 +3693,7 @@ impl App {
                             None,
                             None,
                             192,
+                            &self.temporary_animations,
                         );
                         world.frame_rng = orb_rand;
                         *world_key = Some(key);
@@ -3937,6 +3947,7 @@ impl App {
                         // `Main.hideUI` (`Main.cs:4161`): the outline is
                         // suppressed while the UI is hidden (F11).
                         self.hide_ui,
+                        &self.temporary_animations,
                     );
                     // W4-g68 wiring: `TileDrawing.EmitLiquidDrops`
                     // (`TileDrawing.cs:7594-7674`, the `Draw` switch arm
@@ -4137,14 +4148,26 @@ impl App {
                         // `:28752`/`:28039` take the owner's stringColor.
                         let owner_data = if p.owner == local_owner {
                             render_player.as_ref().map(|pl| {
-                                let (mut hx, mut hy) = pl.mounted_center();
-                                if !crate::projectile_ai_kites::KITE_KINDS.contains(&p.kind)
-                                    && pl.mount.is_active()
-                                    && pl.mount.kind() == 52
+                                let (hx, hy) = if crate::projectile_ai_kites::KITE_KINDS
+                                    .contains(&p.kind)
                                 {
-                                    hx += pl.facing as f32 * 14.0;
-                                    hy -= 10.0;
-                                }
+                                    // c1653 — `Main.cs:28769`: DrawKite anchors
+                                    // the string on `player.GetArmPosition()`
+                                    // (+ netOffset, zero for the local draw),
+                                    // not on MountedCenter.
+                                    let arm = crate::projectile_ai_kites::get_arm_position(
+                                        pl,
+                                        pl.item_animation_active as i32,
+                                    );
+                                    (arm.x, arm.y)
+                                } else {
+                                    let (mut x, mut y) = pl.mounted_center();
+                                    if pl.mount.is_active() && pl.mount.kind() == 52 {
+                                        x += pl.facing as f32 * 14.0;
+                                        y -= 10.0;
+                                    }
+                                    (x, y)
+                                };
                                 (
                                     Some((hx, hy)),
                                     pl.gfx_off_y,
@@ -5399,7 +5422,7 @@ impl App {
                     // (`:63934`) and BEFORE `DrawProjectiles` (`:63956`) and the
                     // rest of the fx passes — NOT interface pass 16. The gate
                     // is only `!mapFullscreen && mapStyle == 2` plus `DrawMap`'s
-                    // own `mapEnabled && mapReady` head (`:55283`). The port's
+                    // own `mapEnabled && mapReady` head (`:56783`). The port's
                     // map batches sit under the UI batch, so the overlay
                     // draws under the HUD/bestiary like the source; the
                     // menu/front/no_hud gates mirror the minimap branch
@@ -6831,6 +6854,8 @@ impl App {
                             ui_scale,
                             self.minimap_hover.is_some(),
                             death,
+                            // c22256 — `PlayerInput.IgnoreMouseInterface`.
+                            self.ignore_mouse_interface(),
                         );
                         // `CoinSlot.UpdateSlotAnims()` (`Main.cs:46100`, S1-H-9):
                         // the coin cells' animation clocks step per frame after
@@ -7688,6 +7713,7 @@ impl App {
                                 game_paused: game_paused_for_specials,
                                 latest_filter_strength: filter_driver.latest_filter_strength,
                                 tile_anim: &self.tile_anim,
+                                temporary_animations: &self.temporary_animations,
                                 camera: draw_cam,
                                 zoom: world_zoom,
                                 screen,

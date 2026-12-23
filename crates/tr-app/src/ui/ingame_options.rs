@@ -1145,11 +1145,14 @@ fn screen_cap(adapter_supports_hidef: bool, monitor: (u32, u32)) -> (u32, u32) {
     }
 }
 
-/// The live `Main.maxScreenW/H` for the window ([`screen_cap`] over the current
-/// monitor and the adapter; without a monitor the Reach default stands).
-fn max_screen_size(app: &crate::app::App, window: &winit::window::Window) -> (u32, u32) {
+/// The live `Main.maxScreenW/H` for the window ([`screen_cap`] over the default
+/// adapter's current display mode — the primary monitor as the DefaultAdapter
+/// proxy (`Main.cs:11118`), falling back to the current monitor — and the
+/// adapter; without a monitor the Reach default stands).
+pub(crate) fn max_screen_size(app: &crate::app::App, window: &winit::window::Window) -> (u32, u32) {
     let monitor = window
-        .current_monitor()
+        .primary_monitor()
+        .or_else(|| window.current_monitor())
         .map(|m| {
             let s = m.size();
             (s.width, s.height)
@@ -1227,7 +1230,10 @@ fn collect_display_modes(
 /// adapter's `SupportedDisplayModes` (`DefaultAdapter`, then the rest); winit
 /// exposes one monitor's modes per call, so the port's adapter list is the
 /// monitor list.
-fn display_modes(window: &winit::window::Window, max_screen: (u32, u32)) -> Vec<(u32, u32)> {
+pub(crate) fn display_modes(
+    window: &winit::window::Window,
+    max_screen: (u32, u32),
+) -> Vec<(u32, u32)> {
     let mut monitors: Vec<winit::monitor::MonitorHandle> = Vec::new();
     if let Some(primary) = window.primary_monitor() {
         monitors.push(primary);
@@ -1451,6 +1457,62 @@ pub fn toggle_fullscreen(app: &mut crate::app::App) {
     app.ingame_options.display.fullscreen = want_fullscreen;
     let snapshot = app.ingame_options.display;
     snapshot.write_to(&mut app.settings);
+}
+
+/// `Main.ToggleFullScreen` (`Main.cs:68102-68105`) -> `SetFullScreen`
+/// (`:68107-68110`) -> `SetDisplayMode(PendingResolutionWidth,
+/// PendingResolutionHeight, !graphics.IsFullScreen)`: menuMode 111's Fullscreen
+/// row (`:51575-51579`) applies the menu's PENDING pair, not the live window
+/// size. The fullscreen arm (`:68139-68186`, taken because the old
+/// `graphics.IsFullScreen` is true or the target is fullscreen) clamps the
+/// pair proportionally, masks even and floors at 800x600 (`:68219-68222`), then
+/// writes the result back into `PendingResolutionWidth/Height = screenWidth/Height`
+/// (`:68248-68249`). The pending borderless flag is NOT committed here (that
+/// is the Apply row, `:51589`); the windowed form style follows the applied
+/// `screenBorderless`, like [`set_display_mode`].
+pub(crate) fn toggle_fullscreen_pending(app: &mut crate::app::App, width: u32, height: u32) {
+    let exclusive_now = match app.window.as_ref() {
+        Some(w) => w.fullscreen().is_some() && app.settings.fullscreen,
+        None => app.ingame_options.display.fullscreen,
+    };
+    let want_fullscreen = !exclusive_now;
+    let window = app.window.clone();
+    let max_screen = match window.as_ref() {
+        Some(w) => max_screen_size(app, w),
+        None => (REACH_MAX_SCREEN_W, REACH_MAX_SCREEN_H),
+    };
+    // `:68160-68171`: proportional over-cap clamp (`SetDisplayModeAsBorderless`
+    // at `:68155` needs the 6-deep Apply counter, never armed by this row).
+    let (w, h) = clamp_proportional(
+        width.min(i32::MAX as u32) as i32,
+        height.min(i32::MAX as u32) as i32,
+        max_screen,
+    );
+    // `:68219-68222`: even mask, then the min-screen floor.
+    let new_width = (w & !1).max(MODE_MIN_W as i32) as u32;
+    let new_height = (h & !1).max(MODE_MIN_H as i32) as u32;
+    let d = &mut app.ingame_options.display;
+    d.fullscreen = want_fullscreen;
+    d.width = new_width;
+    d.height = new_height;
+    let snapshot = *d;
+    snapshot.write_to(&mut app.settings);
+    if let Some(win) = window.as_ref() {
+        if want_fullscreen {
+            if win.fullscreen().is_none() {
+                win.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+            }
+        } else {
+            if win.fullscreen().is_some() {
+                win.set_fullscreen(None);
+            }
+            // `:68251-68264`: `FormBorderStyle.Sizable` / `None` per applied
+            // `screenBorderless`, then the clamped size.
+            win.set_decorations(!app.ingame_options.display.borderless);
+            let _ = win.request_inner_size(winit::dpi::PhysicalSize::new(new_width, new_height));
+        }
+    }
+    app.sync_surface_size();
 }
 
 /// The resolution row's click (`IngameOptions.cs:890-907`): find the current

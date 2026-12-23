@@ -73,6 +73,9 @@ pub(crate) struct CaptureWorld<'a> {
     pub wiring: &'a tr_core::wiring::Wiring,
     pub party_is_up: bool,
     pub tile_anim: &'a tr_core::drawdata_anim::TileAnimator,
+    /// `Animation._temporaryAnimations` (`App.temporary_animations`): the live
+    /// registry the 349/441/468/593/594 cases probe via `GetTemporaryFrame`.
+    pub temporary_animations: &'a crate::drawdata_cases_b::TemporaryAnimations,
     pub player_assets: &'a crate::render::entities::PlayerAssets,
     pub npc_assets: &'a crate::render::entities::NpcAssets,
     /// W4-g68: the `EmitTreeLeaves` spawns go straight into the gore pool
@@ -1386,14 +1389,12 @@ fn render_capture_layer(
 /// their C# composite sites (`Main.cs:56876-57017`), not through the tile
 /// pass (the C# `DrawCapture` calls `DrawTiles` without entities too).
 ///
-/// PARTIAL/BLOCKED (c0039): the C# capture passes
-/// `waterStyleOverride = bloodMoon ? 9 : biome.WaterStyle` to both
-/// `DrawTiles` calls (`Main.cs:58567`, `:58574`, `:58599`), which
-/// `DrawTile_LiquidBehindTile` applies before drawing (`TileDrawing.cs:4048-
-/// 4055`). `render::tiles::draw_tiles` has no override parameter (it derives
-/// the style from `world`/`metrics`/`bg_style` + the `TR_WATER_STYLE` pin at
-/// `tiles.rs:924-934`), so the capture cannot thread it from this file — the
-/// fix needs the `tiles.rs` signature plus its other call sites.
+/// `Main.cs:58567`/`:58574`/`:58599`: the capture passes
+/// `waterStyleOverride = (bloodMoon ? 9 : biome.WaterStyle)` to both
+/// `DrawTiles` calls (`DrawTile_LiquidBehindTile` applies it before drawing,
+/// `TileDrawing.cs:4048-4051`), the live player's `lavaOpacity`
+/// (`TileDrawing.cs:4118-4120`) and `offScreenRange = 0` with the chunk
+/// screen size (`Main.cs:58291-58292`, `:58303-58305`).
 #[allow(clippy::too_many_arguments)]
 fn draw_capture_tiles(
     renderer: &mut SpriteRenderer,
@@ -1402,12 +1403,15 @@ fn draw_capture_tiles(
     camera: Vec2,
     screen: Vec2,
     liquid_alpha: &[f32; 15],
+    ws: usize,
 ) -> TileDrawStats {
     // `Main.essScale` is only read by the world-drop draw; the capture passes
     // no items (`&[]`), so a local copy is enough and the shared field stays
     // with the frame path.
     let mut cap_ess_scale = cw.ess_scale;
     let mut cap_ess_dir = 0;
+    // `Main.cs:58567` — `int waterStyleOverride = (bloodMoon ? 9 : biome.WaterStyle);`
+    let water_style_override = Some(if cw.world.blood_moon { 9 } else { ws });
     draw_tiles(
         renderer,
         cw.world,
@@ -1474,6 +1478,10 @@ fn draw_capture_tiles(
         // `draw_3204`: the capture path runs split filters only and draws the
         // drama at its own `capture_entities` seam (`Main.cs:56944-56945`).
         None,
+        water_style_override,
+        Some(cw.lava_opacity),
+        0,
+        cw.temporary_animations,
     )
 }
 

@@ -7777,6 +7777,7 @@ mod tests {
                 crate::save::ChestItem { stack: 3, kind: 757, prefix: 0 },
                 crate::save::ChestItem { stack: 1, kind: 29, prefix: 0 },
             ],
+            max_items: 40,
         });
         w.world_surface = 130.0;
         w.rock_layer = 400.0;

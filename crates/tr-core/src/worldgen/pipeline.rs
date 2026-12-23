@@ -106,6 +106,13 @@ pub(crate) struct Streams<'a> {
     /// placement site hands its event to it — the C#'s `AddBuriedChest`
     /// inline roll.
     pub(crate) chest_stock: Option<&'a mut super::chest_stock::ChestStockHook<'a>>,
+    /// The tenth-anniversary chest good-prefix sweep hook
+    /// ([`chest_stock::ChestPrefixSweepHook`](super::chest_stock::ChestPrefixSweepHook))
+    /// — `None` unless the app hands it in with the chest-stock hook;
+    /// `finish_seeds::finish_tenth_anniversary_world` calls it at
+    /// `WorldGen.cs:24547-24550` when `!getGoodWorldGen`.
+    pub(crate) tenth_chest_sweep:
+        Option<&'a mut super::chest_stock::ChestPrefixSweepHook<'a>>,
     /// The worldgen progress/controller hook (S1-E-17) — `None` on the plain
     /// `generate` path (the tr-core tests and every pre-S1-E-17 caller),
     /// `Some` when the app drives the generation through the loading screen
@@ -173,6 +180,7 @@ impl<'a> Streams<'a> {
         Streams {
             seed,
             chest_stock: None,
+            tenth_chest_sweep: None,
             progress: None,
         }
     }
@@ -182,11 +190,13 @@ impl<'a> Streams<'a> {
     pub(crate) fn from_core(
         core: StreamCore,
         chest_stock: Option<&'a mut super::chest_stock::ChestStockHook<'a>>,
+        tenth_chest_sweep: Option<&'a mut super::chest_stock::ChestPrefixSweepHook<'a>>,
         progress: Option<&'a mut dyn GenProgressHook>,
     ) -> Streams<'a> {
         Streams {
             seed: core.seed,
             chest_stock,
+            tenth_chest_sweep,
             progress,
         }
     }
@@ -2750,7 +2760,12 @@ fn step_seed_finish(
     // The vanilla tenth-anniversary tail (`WorldGen.cs:22427-22430`): second,
     // between FinishNoTraps and FinishDrunkGen.
     if opts.flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
-        finish_seeds::finish_tenth_anniversary_world(world, &mut fc_rng, opts);
+        finish_seeds::finish_tenth_anniversary_world(
+            world,
+            &mut fc_rng,
+            opts,
+            streams.tenth_chest_sweep.as_deref_mut(),
+        );
     }
     if opts.flags.contains(crate::seeds::SeedFlags::DRUNK) {
         finish_seeds::finish_drunk_gen(world, &mut fc_rng, opts);
@@ -9496,11 +9511,24 @@ impl GenerationRunner {
         progress: Option<&'h mut dyn GenProgressHook>,
         chest_stock: Option<&'h mut super::chest_stock::ChestStockHook<'h>>,
     ) -> GenStep {
+        self.advance_with_sweep(progress, chest_stock, None)
+    }
+
+    /// [`GenerationRunner::advance`] with the tenth-anniversary chest
+    /// good-prefix sweep hook attached (the one-shot
+    /// `generate_with_progress_and_sweep` twin).
+    pub fn advance_with_sweep<'h>(
+        &mut self,
+        progress: Option<&'h mut dyn GenProgressHook>,
+        chest_stock: Option<&'h mut super::chest_stock::ChestStockHook<'h>>,
+        tenth_chest_sweep: Option<&'h mut super::chest_stock::ChestPrefixSweepHook<'h>>,
+    ) -> GenStep {
         if let Some(done) = self.finished {
             return done;
         }
         // Attach the borrowed hooks to the owned RNG core for this call only.
-        let mut streams = Streams::from_core(self.core.clone(), chest_stock, progress);
+        let mut streams =
+            Streams::from_core(self.core.clone(), chest_stock, tenth_chest_sweep, progress);
         // `GenerateWorld`'s TotalWeight setup, once (`WorldGenerator.cs:426`).
         if !self.started {
             if let Some(h) = streams.progress.as_mut() {
@@ -12329,9 +12357,16 @@ mod tests {
             name: "a".into(),
             // slot 1 stocked; slot 2 is the first empty slot.
             slots: vec![item(1, 10), item(1, 5), item(0, 0), item(3, 20)],
+            max_items: 40,
         });
         // A chest without slot 1 is skipped (still draws Next(7)).
-        world.chests.push(ChestRecord { x: 12, y: 10, name: "b".into(), slots: vec![item(1, 10)] });
+        world.chests.push(ChestRecord {
+            x: 12,
+            y: 10,
+            name: "b".into(),
+            slots: vec![item(1, 10)],
+            max_items: 40,
+        });
         do_portal_gun_in_chests(&mut world, &mut Rng::from_seed(seed));
         assert_eq!(world.chests[0].slots[2], item(1, 3384));
         assert_eq!(world.chests[0].slots[3], item(3, 20));
@@ -12565,6 +12600,7 @@ mod tests {
             let mut streams = Streams {
                 seed: sky.seed,
                 chest_stock: None,
+                tenth_chest_sweep: None,
                 progress: Some(&mut hook),
             };
             apply_step(step, &mut world, &mut gv, &mut streams, &sky, &noise, &config)

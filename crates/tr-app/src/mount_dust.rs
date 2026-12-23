@@ -2698,6 +2698,24 @@ pub(crate) struct MountFrameSnap {
     pub basilisk_charge: f32,
 }
 
+/// The affine snapshot of `Player.RotatedRelativePoint(p, 0)` at the
+/// `Mount.UpdateEffects` moment (`Player.cs:25839`): `T(p) = R(angle)·p +
+/// offset`. C# folds the dust anchors inside `Mount.UpdateEffects`, before the
+/// tick's movement/rotation/gfxOffY updates; the port queues the request at
+/// that slot and the drain applies this snapshot instead of the post-tick
+/// player (c13344).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RotatedRelativeSnap {
+    pub angle: f32,
+    pub offset: Vec2,
+}
+
+impl RotatedRelativeSnap {
+    pub(crate) fn fold(&self, p: Vec2) -> Vec2 {
+        Vec2::from_angle(self.angle).rotate(p) + self.offset
+    }
+}
+
 /// One queued mount dust event. `Spawn` carries the resolved `DoSpawnDust`
 /// box (`Mount.cs:6516-6536` — the caller computes it BEFORE the mount
 /// state clears); `FailedDismount` the inflated hitbox (`:6409-6410`); the

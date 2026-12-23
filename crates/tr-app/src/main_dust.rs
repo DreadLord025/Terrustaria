@@ -2872,6 +2872,7 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         plate_prev_y,
         plate_w,
         plate_h,
+        app.local_id.min(254) as u8,
     );
     // `:37446`/`:37455`/`:37488` — the move (no re-queue).
     if let Some(p) = app.player.as_mut() {
@@ -2907,6 +2908,7 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         let mut state = std::mem::take(&mut app.camera_state);
         let mut camera = app.camera;
         crate::world_sim::camera::start_camera_transition_for_player_teleport(
+            app,
             &mut state,
             &mut camera,
             old_position,
@@ -2953,6 +2955,7 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         req.old_y,
         plate_w,
         plate_h,
+        app.local_id.min(254) as u8,
     );
     let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width: w, height: h };
     // `:37489` — the Exit effect AFTER the move; style 10's
