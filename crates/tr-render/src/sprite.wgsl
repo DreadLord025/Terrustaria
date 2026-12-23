@@ -99,15 +99,19 @@ struct VsOut {
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32, inst: Instance) -> VsOut {
     // 0---1
-    // | \ |
-    // 2---3   (two triangles, y grows downwards in world space)
+    // |  /|
+    // 3---2   (two triangles, y grows downwards in world space)
+    // c32249: the triangle split matches `TileBatch`'s index list
+    // (`TileBatch.cs:411-416` over the `CORNER_OFFSET` order TL, TR, BR, BL
+    // at `:95-97`): `(TL, TR, BR) + (TL, BR, BL)`, diagonal TL-BR, so
+    // per-corner vertex colours interpolate across the same diagonal as XNA.
     var corners = array<vec2<f32>, 6>(
         vec2<f32>(0.0, 0.0),
         vec2<f32>(1.0, 0.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(0.0, 1.0),
-        vec2<f32>(1.0, 0.0),
         vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 1.0),
     );
     let c = corners[vi];
     // Optional per-sprite rotation around the top-left corner (zero for everything

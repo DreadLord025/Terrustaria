@@ -373,7 +373,7 @@ fn quick_spawn_item(app: &mut App, kind: u16, stack: u32) {
     // integer velocity draws and the `centre − SIZE/2` box with the 400-slot
     // `push_world_drop` pool (a08-pw01-2/-3).
     if remaining > 0 {
-        crate::world_sim::items::spawn_item_drop_centre_prefix(
+        crate::world_sim::items::spawn_inventory_overflow_drop(
             &mut app.items,
             rngs.stream(crate::app::RngKey::UpdatePlayers),
             kind,

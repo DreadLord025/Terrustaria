@@ -221,7 +221,7 @@ fn solid_or_sloped(world: &World, x: i32, y: i32, obsidian_non_solid: bool) -> b
 /// tile/wall), so the full row is recovered by the brick tile id; the rolled
 /// style-0 row is rebuilt from its brick tile and effective brick wall
 /// (`GetCurrentDungeonStyle`, `DungeonGenerationStyles.cs:680-720`).
-fn dual_dungeon_tile_sets(gv: &GenVars) -> Option<DungeonTileSets> {
+pub(crate) fn dual_dungeon_tile_sets(gv: &GenVars) -> Option<DungeonTileSets> {
     let setup = gv.dual_dungeons.as_ref()?;
     let mut styles: Vec<room::RoomStyle> = Vec::new();
     for style in setup.styles.iter().flatten() {

@@ -338,10 +338,22 @@ pub fn vision_changer_light(
 }
 
 /// XNA `Color operator*(Color, float)` — `(int)(channel * scale)` per
-/// channel, truncation toward zero (the `special_tiles.rs` convention).
+/// channel (truncation toward zero), then the `Color(int, int, int, int)`
+/// ctor CLAMPS every channel to `0..=255` (FNA `Color.cs`; c21015). It does
+/// NOT wrap — only an explicit C# `(byte)` cast wraps (the 61/703 arm).
 fn xna_scale_color(c: [u8; 4], scale: f32) -> [u8; 4] {
-    let s = |x: u8| (x as f32 * scale) as i32 as u8;
+    let s = |x: u8| ((x as f32 * scale) as i32).clamp(0, 255) as u8;
     [s(c[0]), s(c[1]), s(c[2]), s(c[3])]
+}
+
+/// `DrawTiles_GetLightOverride`'s 481-483 cracked-brick breathe factor
+/// (`TileDrawing.cs:6804`): `1 + sin(GlobalTimeWrappedHourly / 1.5 * 2π) * 0.15`.
+/// The C# widens the f32 product to `double` for `Math.Sin` and narrows the
+/// correctly-rounded double sine back to `float`; `f32::sin` is not
+/// guaranteed correctly rounded, so evaluate in f64 and truncate to match.
+pub fn cracked_brick_breathe(global_time: f32) -> f32 {
+    let arg = (global_time / 1.5 * std::f32::consts::TAU) as f64;
+    1.0 + arg.sin() as f32 * 0.15
 }
 
 /// `DrawTiles_GetLightOverride` (`TileDrawing.cs:6747-6812`): the per-type
@@ -418,14 +430,9 @@ pub fn light_override(
         }
         // `:6800-6809` — the cracked dungeon bricks 481/482/483 breathe:
         // `1 + sin(GlobalTimeWrappedHourly / 1.5 * 2π) * 0.15`, RGB scaled
-        // with the per-channel truncation, alpha restored.
+        // with the per-channel truncation + ctor clamp, alpha restored.
         481 | 482 | 483 => {
-            // The C# widens this f32 product to `double` for `Math.Sin` and
-            // narrows the correctly-rounded double sine back to `float`
-            // (`TileDrawing.cs:6804`); `f32::sin` is not guaranteed correctly
-            // rounded, so evaluate in f64 and truncate to match C# exactly.
-            let arg = (global_time / 1.5 * std::f32::consts::TAU) as f64;
-            let num = 1.0 + arg.sin() as f32 * 0.15;
+            let num = cracked_brick_breathe(global_time);
             let a = l[3];
             l = xna_scale_color(l, num);
             l[3] = a;
@@ -973,9 +980,10 @@ mod tests {
     fn light_override_cracked_bricks_breathe_and_restore_alpha() {
         for k in [481u16, 482, 483] {
             // t = 0.375 → sin(π/2) = 1 → factor ≈1.15: the f32 products
-            // round to 115.0 / 230.0 / 287.5; xna_scale_color casts through
-            // i32 then u8, so 287 wraps to 31 (100→115, 200→230, 250→31).
-            assert_eq!(light_override(k, 0, 0, false, [100, 200, 250, 77], 225, 0.375, false), [115, 230, 31, 77]);
+            // round to 115.0 / 230.0 / 287.5; the `Color * float` ctor CLAMPS
+            // 287 to 255 (100→115, 200→230, 250→255; c21015 — it does not
+            // wrap to 31).
+            assert_eq!(light_override(k, 0, 0, false, [100, 200, 250, 77], 225, 0.375, false), [115, 230, 255, 77]);
             // t = 1.125 → sin(3π/2) = -1 → factor 0.85: 100→85, 200→170, 250→212.
             assert_eq!(light_override(k, 0, 0, false, [100, 200, 250, 9], 225, 1.125, false), [85, 170, 212, 9]);
             // t = 0 → factor 1 → identity.

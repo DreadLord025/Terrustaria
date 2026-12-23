@@ -861,12 +861,66 @@ pub struct SpawnRate {
     pub spawn_friendly: bool,
 }
 
-/// `Spawner.GetSpawnArea` (NPC.cs:931-967): the tile rect candidates are drawn
+/// `NPC.GetSpawnArea` (NPC.cs:931-967): the tile rect candidates are drawn
 /// from and the rect that must stay free of spawns. The scope/biome-gun
 /// extension of the range (selected-item 1254/1299, `player.scope`) is not
 /// ported — the app has no scopes yet.
 pub fn get_spawn_area(ctx: &SpawnContext) -> (SpawnArea, SpawnArea) {
     spawn_area_rects(ctx.world, ctx.player_pos)
+}
+
+/// `NPC.safeRangeX/Y` (`NPC.cs:6179-6181`, rewritten inside `GetSpawnArea`
+/// `NPC.cs:936-937`/`:959-960`): the C# statics `WorldGen.UnspawnTravelNPC`
+/// (`WorldGen.cs:4925`) and `WorldGen.SpawnTravelNPC` (`:5278`) read — the
+/// LAST pair `GetSpawnArea` computed, not a live recompute from the hotbar.
+static SAFE_RANGE_X: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new((S_WIDTH / 16 * 52) / 100);
+static SAFE_RANGE_Y: std::sync::atomic::AtomicI32 =
+    std::sync::atomic::AtomicI32::new((S_HEIGHT / 16 * 52) / 100);
+
+/// The `NPC.safeRangeX/Y` pair `GetSpawnArea(player)` computes
+/// (`NPC.cs:934-961`): the base `(int)((sWidth/16)*0.52)` / `(int)((sHeight/16)*0.52)`
+/// (62 × 39), inflated by `(int)((sWidth/16) * 0.5 / num3)` per axis while a
+/// Sniper Rifle (1254) or Binoculars (1299) is held OR `player.scope`:
+/// `num3` is 1.25 (1254 + scope), 1.5 (1254 or 1299), 2.0 (scope alone).
+pub fn safe_range_for(player: Option<&crate::player::Player>) -> (i32, i32) {
+    let mut safe_x = (S_WIDTH / 16 * 52) / 100;
+    let mut safe_y = (S_HEIGHT / 16 * 52) / 100;
+    if let Some(p) = player {
+        let held = p.held_item_kind;
+        // `NPC.cs:938`: `held == 1254 || held == 1299 || player.scope`.
+        if held == 1254 || held == 1299 || p.scope {
+            // `NPC.cs:940-956`: 1.25 (1254 + scope), 1.5 (1254 or 1299),
+            // 2.0 (scope alone).
+            let num3 = if held == 1254 && p.scope {
+                1.25f64
+            } else if held == 1254 || held == 1299 {
+                1.5f64
+            } else {
+                2.0f64
+            };
+            // `NPC.cs:959-960`: `safeRangeX/Y += (int)((sWidth/16) * 0.5 / (double)num3)`.
+            safe_x += ((S_WIDTH / 16) as f64 * 0.5 / num3) as i32;
+            safe_y += ((S_HEIGHT / 16) as f64 * 0.5 / num3) as i32;
+        }
+    }
+    (safe_x, safe_y)
+}
+
+/// Record the pair `GetSpawnArea` last computed (the C# static writes,
+/// `NPC.cs:936-937`/`:959-960`).
+pub fn note_safe_range(pair: (i32, i32)) {
+    SAFE_RANGE_X.store(pair.0, std::sync::atomic::Ordering::Relaxed);
+    SAFE_RANGE_Y.store(pair.1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The last `GetSpawnArea` pair (the C# `NPC.safeRangeX/Y` statics,
+/// `WorldGen.cs:4925`/`:5278`).
+pub fn last_safe_range() -> (i32, i32) {
+    (
+        SAFE_RANGE_X.load(std::sync::atomic::Ordering::Relaxed),
+        SAFE_RANGE_Y.load(std::sync::atomic::Ordering::Relaxed),
+    )
 }
 
 /// The rect half of [`get_spawn_area`], free of the full context — the
@@ -2224,11 +2278,25 @@ pub fn spawn_npc_call(
     rng: &mut UnifiedRandom,
     no_cycle: bool,
 ) -> (Option<Npc>, bool) {
+    let mut extras = Vec::new();
+    spawn_npc_call_extras(ctx, rng, no_cycle, &mut extras)
+}
+
+/// [`spawn_npc_call`] that also collects the C# multi-spawn extras a selecting
+/// arm emits before its returned NPC (the `SpawnLavaBaitCritters` night
+/// Lavafly extras, `NPC.cs:5857-5884`): every `SpawnNPC` call that is not the
+/// arm's `return` lands in `extras`, in C# spawn order, ahead of the primary.
+pub fn spawn_npc_call_extras(
+    ctx: Option<SpawnContext<'_>>,
+    rng: &mut UnifiedRandom,
+    no_cycle: bool,
+    extras: &mut Vec<Npc>,
+) -> (Option<Npc>, bool) {
     if no_cycle {
         return (None, true);
     }
     match ctx {
-        Some(ctx) => (try_spawn_an_npc(&ctx, rng), false),
+        Some(ctx) => (try_spawn_an_npc_extras(&ctx, rng, extras), false),
         None => (None, false),
     }
 }
@@ -2563,6 +2631,17 @@ pub fn stamp_boss_spawn(n: &mut Npc, chat: &mut crate::chat::ChatMonitor, npc_ty
 }
 
 pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<Npc> {
+    let mut extras = Vec::new();
+    try_spawn_an_npc_extras(ctx, rng, &mut extras)
+}
+
+/// [`try_spawn_an_npc`] that collects the C# multi-spawn extras (see
+/// [`spawn_npc_call_extras`]) into `extras`.
+pub fn try_spawn_an_npc_extras(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    extras: &mut Vec<Npc>,
+) -> Option<Npc> {
     let (spawn_area, safe_area) = get_spawn_area(ctx);
 
     // `GetSpawnRate` + the two hard gates in `TrySpawnAnNPC`.
@@ -2663,7 +2742,7 @@ pub fn try_spawn_an_npc(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<N
         // converts to pixels at the boundary (`spawn_npc_at`'s `y` is
         // pixels — the `Main.worldSurface` comparisons run on the tile
         // coordinate through `y / 16`).
-        return spawn_npc_at(ctx, rng, num, j * 16, sky_mob, no_worms, spawn_friendly);
+        return spawn_npc_at_extras(ctx, rng, num, j * 16, sky_mob, no_worms, spawn_friendly, extras);
     }
     None
 }
@@ -2695,7 +2774,21 @@ fn spawn_npc_at(
     no_worms: bool,
     spawn_friendly: bool,
 ) -> Option<Npc> {
-    spawn_npc_at_raw(ctx, rng, x, y, sky_mob, no_worms, spawn_friendly).map(|mut n| {
+    let mut extras = Vec::new();
+    spawn_npc_at_extras(ctx, rng, x, y, sky_mob, no_worms, spawn_friendly, &mut extras)
+}
+
+fn spawn_npc_at_extras(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y: i32,
+    sky_mob: bool,
+    no_worms: bool,
+    spawn_friendly: bool,
+    extras: &mut Vec<Npc>,
+) -> Option<Npc> {
+    spawn_npc_at_raw(ctx, rng, x, y, sky_mob, no_worms, spawn_friendly, extras).map(|mut n| {
         // `NPC.NewNPC`'s For-the-Worthy block (`NPC.cs:81731-81741`):
         // `if (Main.getGoodWorld && Main.rand.Next(3) != 0) { if (Type == 46)
         // Type = 614; if (Type == 62) Type = 66; }` — the draw runs for every
@@ -3302,6 +3395,10 @@ fn spawn_npc_at_raw(
     // arms (`:1929`) read them.
     no_worms: bool,
     spawn_friendly: bool,
+    // The C# multi-spawn extras a selecting arm emits before its returned
+    // NPC (`SpawnLavaBaitCritters` night Lavafly, `NPC.cs:5857-5884`): each
+    // non-return `SpawnNPC` call lands here in C# spawn order.
+    extras: &mut Vec<Npc>,
 ) -> Option<Npc> {
     // `SetSpawnFlagsForChosenTile` runs BEFORE `SpawnAnNPC` (the caller
     // order): the marble/granite scan (`NPC.cs:1058-1142`) first, then the
@@ -4275,6 +4372,12 @@ fn spawn_npc_at_raw(
     if ctx.flags.zone_dungeon {
         return spawn_dungeon_band(ctx, rng, x, y / 16);
     }
+    // `NPC.cs:2810-2813` — the head of SpawnAnNPC's final `else`: while
+    // the Old One's Army event is ongoing inside its zone no ambient
+    // ladder (moon, eclipse, sandstorm, mummies, day/night) may run.
+    if ctx.flags.dd2_ongoing && ctx.flags.zone_old_one_army {
+        return None;
+    }
     if surface {
         // ---- the moon-event roster ladders (`NPC.cs:2804-3548`) ---- the
         // C#'s `!Main.dayTime && (snowMoon || pumpkinMoon)` arms sit in the
@@ -4327,133 +4430,25 @@ fn spawn_npc_at_raw(
             }
             return None;
         }
+        // `NPC.cs:3559-3710` — the eclipse / underground-fairy / gnome /
+        // tile-70 mushroom arms between the moon ladders and the Devourer.
+        if let Some(out) = pre_devourer_arms(ctx, rng, x, y / 16, tile_kind, water_tile_probe())
+        {
+            return out;
+        }
         // `NPC.cs:3711-3721` — the outer corrupt Devourer arm sits after
         // the moon arms and ahead of the sandstorm/surface ladders.
         if let Some(n) = try_spawn_devourer(ctx, rng, x, y, no_worms) {
             return Some(n);
         }
-        // ---- the sandstorm desert override (`NPC.cs:3949-4019`, W4-c40) ----
-        // `Sandstorm.Happening && this.ZoneSandstorm &&
-        // TileID.Sets.Conversion.Sand[tileType] && Spawning_SandstoneCheck`.
-        // The arm sits in the SAME else-if chain as the moon/eclipse arms —
-        // after them, ahead of the hardmode mummy rows (`:4020-4035`, the
-        // port's day/night ladders below map those outcomes) and the
-        // surfaceSpawn probe (`:4165`). Matching it is terminal: the whole
-        // ladder draws its rolls in the C# order and returns.
-        if let Some((pick, spawn_y)) =
-            sandstorm_desert_pick(ctx, rng, tile_kind, no_worms, x, y)
-        {
-            // The kinds 546/61/69/541/510/542-545/78/79/630/80/580/581 have
-            // no `NpcKind` rows yet (the d41/d42 roster lanes own them) —
-            // every outcome consumes its draws exactly where the C# does
-            // and spawns nothing until the roster wave (the Wyvern arm's
-            // consume-and-return shape, `:989-994`). The kind map lands
-            // through `kind_from_net_id` — when the rows arrive the spawn
-            // goes live without touching the roll order.
-            if let Some((kind, _)) = crate::npc::kind_from_net_id(pick as i32) {
-                let (nw, nh) = kind.size();
-                let mut n = Npc::new(
-                    kind,
-                    x as f32 * TILE_PX + 8.0 - nw * 0.5,
-                    spawn_y as f32 - nh,
-                    if ctx.player_center.0 >= x as f32 * TILE_PX + 8.0 { 1 } else { -1 },
-                    0.0,
-                );
-                n.hp = n.max_hp;
-                return Some(n);
-            }
-            return None;
-        }
-        // W4-f42 — the sandstorm spawn arm (`NPC.cs:3949-4018`): the
-        // zone chain's `else if (Sandstorm.Happening && ZoneSandstorm &&
-        // TileID.Sets.Conversion.Sand[tileType] && Spawning_SandstoneCheck)`
-        // — after the moon-event arms, before the post-sandstorm mummy
-        // arms (`:4020-4035`) and the surface probe. The pre-hardmode
-        // ladder (546/61/69), the hardmode ladder (541/510/542-545/78/79/
-        // 630/80), and the 546/580/581 fallthrough. The 541 SandElemental
-        // / 510 DuneSplicer / 542-545 SandSharks are unported kinds —
-        // their rolls consume and spawn nothing (the Wyvern arm's
-        // consume-and-return-None shape). d33's unwired npc_ai_style102/
-        // 103 modules are keyed on the vanilla npc_type; wiring these
-        // arms waits on the roster kinds (research/108-input-f42 §5).
-        if ctx.sandstorm_happening
-            && ctx.flags.zone_sandstorm
-            && matches!(tile_kind, 53 | 112 | 116 | 234)
-            && spawning_sandstone_check(ctx.world, x, y / 16)
-        {
-            let hard = ctx.flags.hard_mode;
-            if !ctx.downed_boss1 && !hard {
-                // `:3953-3964` — the 1/2 tumbleweed, else the 1/2 vulture,
-                // else the antlion.
-                if rng.next_max(2) == 0 {
-                    return spawn_desert_ground(ctx, x, y, NpcKind::Tumbleweed);
-                } else if rng.next_max(2) == 0 {
-                    return spawn_desert_flyer(ctx, x, y, NpcKind::Vulture);
-                } else {
-                    return spawn_desert_ground(ctx, x, y, NpcKind::Antlion);
-                }
-            } else if hard && rng.next_max(20) == 0 && !ctx.moon_npc_counts.contains(&541) {
-                // `:3966-3969` — the SandElemental (541, unported): consume.
-                // (The roster scan rides `to_u16`'s protocol ids, but the
-                // unported 541/510's vanilla ids are free protocol slots —
-                // no ported kind encodes them, so `AnyNPCs(541)` is false
-                // and `CountNPCS(510)` is 0: the gates never close. The
-                // documented unported-kind fold, the Wyvern arm's shape.)
-                return None;
-            } else if hard && !no_worms && rng.next_max(3) == 0
-                && ctx.moon_npc_counts.iter().filter(|&&t| t == 510).count() < 4
-            {
-                // `:3970-3973` — the DuneSplicer (510, unported): consume.
-                return None;
-            } else if hard && !no_worms && rng.next_max(2) == 0 {
-                // `:3974-3990` — the SandShark family (542-545, unported):
-                // the corrupt/crimson/hallow tile picks the type; consume.
-                return None;
-            } else if hard && tile_kind == 53 && rng.next_max(3) == 0 {
-                // `:3991-3994` — the Mummy (78).
-                return spawn_desert_ground(ctx, x, y, NpcKind::Mummy);
-            } else if hard && tile_kind == 112 && rng.next_max(3) == 0 {
-                // `:3995-3998` — the DarkMummy (79).
-                return spawn_desert_ground(ctx, x, y, NpcKind::DarkMummy);
-            } else if hard && tile_kind == 234 && rng.next_max(3) == 0 {
-                // `:3999-4002` — the BloodMummy (630).
-                return spawn_desert_ground(ctx, x, y, NpcKind::BloodMummy);
-            } else if hard && tile_kind == 116 && rng.next_max(3) == 0 {
-                // `:4003-4006` — the LightMummy (80).
-                return spawn_desert_ground(ctx, x, y, NpcKind::LightMummy);
-            } else if rng.next_max(2) == 0 {
-                // `:4007-4010` — the Tumbleweed (546).
-                return spawn_desert_ground(ctx, x, y, NpcKind::Tumbleweed);
-            } else if rng.next_max(2) == 0 {
-                // `:4011-4014` — the WalkingAntlion (580).
-                return spawn_desert_ground(ctx, x, y, NpcKind::WalkingAntlion);
-            } else {
-                // `:4015-4018` — the FlyingAntlion (581).
-                return spawn_desert_flyer(ctx, x, y, NpcKind::FlyingAntlion);
-            }
-        }
-        // W4-f42 — the post-sandstorm mummy arms (`NPC.cs:4020-4035`): the
-        // zone chain's next four `else if`s AFTER the sandstorm arm, so
-        // they fire on the SAME conversion-sand rows with NO event gate —
-        // the everyday hardmode desert spawns. The 53 row keeps its
-        // `Next(3)` (1/3); the 112/234/116 rows tighten to `Next(2)` (1/2)
-        // outside the event (`:4024`/`:4028`/`:4032`). Each arm is
-        // terminal: a hit spawns, a miss falls through to the next arm's
-        // own roll — exactly the else-if chain's order. The `:4036`
-        // underground-hallow arm that follows needs `underGround`/remix
-        // and never fires inside this surface block (unmodelled).
-        if ctx.flags.hard_mode && tile_kind == 53 && rng.next_max(3) == 0 {
-            // `:4020-4023` — the Mummy (78).
-            return spawn_desert_ground(ctx, x, y, NpcKind::Mummy);
-        } else if ctx.flags.hard_mode && tile_kind == 112 && rng.next_max(2) == 0 {
-            // `:4024-4027` — the DarkMummy (79).
-            return spawn_desert_ground(ctx, x, y, NpcKind::DarkMummy);
-        } else if ctx.flags.hard_mode && tile_kind == 234 && rng.next_max(2) == 0 {
-            // `:4028-4031` — the BloodMummy (630).
-            return spawn_desert_ground(ctx, x, y, NpcKind::BloodMummy);
-        } else if ctx.flags.hard_mode && tile_kind == 116 && rng.next_max(2) == 0 {
-            // `:4032-4035` — the LightMummy (80).
-            return spawn_desert_ground(ctx, x, y, NpcKind::LightMummy);
+        // `NPC.cs:3722-3958` — the remix/skyblock rolls, the tile-60 jungle
+        // rows, the deep critters, the 225/226/198/wall-86 arms and the
+        // Sandstorm override (`:3959-4029`) + post-sandstorm mummy rows
+        // (`:4030-4045`). The C# chain evaluates these for every spawn tile
+        // ahead of the surfaceSpawn/underGround split, so the deep path
+        // calls the same helper below the `if surface` block.
+        if let Some(out) = post_devourer_arms(ctx, rng, x, y / 16, tile_kind, no_worms) {
+            return out;
         }
         // The surface probe arm (`NPC.cs:4164-4199`, the `surfaceSpawn`
         // branch): the graveyard/snow-rain/rain specials ahead of it sit
@@ -4482,42 +4477,409 @@ fn spawn_npc_at_raw(
         }
         if day_time && !ctx.flags.zone_graveyard {
             // `NPC.cs:4209-4515` — the `!ZoneGraveyard && Main.dayTime`
-            // critter block: its arms (stinkbug/butterfly/wind critters,
-            // `:4202-4497`) are unmodelled, but the two OUTER gate rolls
-            // ride the vanilla stream BEFORE the slime fallthrough
-            // (`:4498-4501`, `GetBasicSlimeToSpawn(surface: true,
-            // tileType, num45)`). The old `:4511-4513` citation was the
-            // firefly type pick AFTER the day block's `return`, and the
-            // pre-fix comment wrongly asserted the rolls sit behind
-            // tile/weather gates: both gates test only the water/edge
-            // state — the tile-type test FOLLOWS the draw in the C# `&&`
-            // chain (spawner_2657). The arms' spawn outcomes stay
-            // unmodelled; the port consumes their gate draws and keeps the
-            // slime tail.
+            // critter chain, ported in source order. Every arm is terminal
+            // (the chain's shared `return;` at `:4514`), and the basic-slime
+            // tail (`:4509-4513`) fires only when the whole chain falls
+            // through with `!waterTile`. Multi-spawn extras consume their
+            // `RollLuck`/`Next` draws and only the primary is returned (the
+            // documented port convention).
             let water_tile = water_tile_probe();
+            let spawn_ty = y / 16;
             let num45 = (x - ctx.world.spawn_x).abs();
-            // `:4202`: `!waterTile && num45 < maxTilesX/2 && Next(15) == 0
+            let world_w = ctx.world.width;
+            let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+            let wall_type = get_spawn_wall_type(ctx.world, x, spawn_ty);
+            let (_, safe_area) = get_spawn_area(ctx);
+            let x_range = x >= safe_area.left && x < safe_area.right;
+            let too_windy = too_windy_for_butterflies(ctx.world);
+            let surface_spawn = (spawn_ty as f64) <= ctx.world.world_surface;
+            let gold_chance = 400; // `goldCritterChance` (`NPC.cs:6061`)
+            let count_npcs =
+                |id: u16| ctx.moon_npc_counts.iter().filter(|&&t| t == id).count() as i32;
+            let any_npcs = |id: u16| ctx.moon_npc_counts.contains(&id);
+            // `Main.IsItAHappyWindyDay` (`Main.cs:3115` ← `_shouldUseWindyDayMusic`,
+            // `UpdateWindyDayState` `:13257-13295`): the port has no `cloudAlpha`
+            // in `World`, so the cloudless arm is approximated by `!raining`
+            // and the `_maxWind = 0.4f` threshold (documented deviation).
+            let happy_windy_day = !raining
+                && ctx.day_time
+                && ctx.world.time >= 10800.0
+                && ctx.world.time <= 43200.0
+                && ctx.world.wind_speed_target.abs() >= 0.4;
+            // `isSpawningInWindDirection` (`NPC.cs:1202`): `pX` is
+            // `(int)player.Center.X / 16` (`:368`).
+            let px_tile = (ctx.player_center.0 as i32) / 16;
+            let spawn_in_wind = ((px_tile - x) as f32) * ctx.world.wind_speed_target > 0.0;
+            // `:4212`: `!waterTile && num45 < maxTilesX/2 && Next(15) == 0
             // && tileType ∈ {2,477,109,492,147,161}` — the tile test is
             // LAST, so the draw fires on any dry inland tile.
-            let first_arm = !ctx.flags.zone_graveyard
-                && !water_tile
-                && num45 < ctx.world.width / 2
+            if !water_tile
+                && num45 < world_w / 2
                 && rng.next_max(15) == 0
-                && matches!(tile_kind, 2 | 477 | 109 | 492 | 147 | 161);
-            // `:4302`: the beach-critter `else if` — `!waterTile &&
-            // 380 < spawnTileX < maxTilesX - 380 && Next(12) == 0 &&
-            // tileType == 53`; reached only when the first arm above does
-            // not take its body. `WorldGen.beachDistance` = 380
-            // (`WorldGen.cs:86914`).
-            if !first_arm
-                && !ctx.flags.zone_graveyard
-                && !water_tile
-                && x > 380
-                && x < ctx.world.width - 380
+                && matches!(tile_kind, 2 | 477 | 109 | 492 | 147 | 161)
             {
-                let _ = rng.next_max(12);
+                // `:4214-4310`: the body of the first arm.
+                if matches!(tile_kind, 147 | 161) {
+                    // `:4216-4223`: `Next(2) == 0` → Penguin 148, else 149.
+                    let kind = if rng.next_max(2) == 0 {
+                        NpcKind::Penguin // 148
+                    } else {
+                        NpcKind::PenguinBlack // 149
+                    };
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+                }
+                if !too_windy
+                    && !raining
+                    && ctx.day_time
+                    && rng.next_max(ctx.world.stink_bug_chance) == 0
+                    && surface
+                {
+                    // `:4225-4236`: Stinkbug 669 + two `Next(4)` neighbours.
+                    if rng.next_max(4) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x - 1, spawn_ty, NpcKind::Stinkbug);
+                    }
+                    if rng.next_max(4) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x + 1, spawn_ty, NpcKind::Stinkbug);
+                    }
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Stinkbug); // 669
+                }
+                if !too_windy
+                    && !raining
+                    && ctx.day_time
+                    && rng.next_max(ctx.world.butterfly_chance) == 0
+                    && surface
+                {
+                    // `:4237-4255`: RollLuck(400) → GoldButterfly 444, else
+                    // Butterfly 356 + two `Next(4)` neighbours (356).
+                    let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                        NpcKind::GoldButterfly // 444
+                    } else {
+                        NpcKind::Butterfly // 356
+                    };
+                    if rng.next_max(4) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x - 1, spawn_ty, NpcKind::Butterfly);
+                    }
+                    if rng.next_max(4) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x + 1, spawn_ty, NpcKind::Butterfly);
+                    }
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, first);
+                }
+                if too_windy
+                    && !raining
+                    && ctx.day_time
+                    && rng.next_max(ctx.world.butterfly_chance / 2) == 0
+                    && surface
+                {
+                    // `:4256-4282`: windy-day ladybugs — RollLuck(400) →
+                    // GoldLadyBug 605, else LadyBug 604, then the four
+                    // `Next(3)!=0` / `Next(2)==0` / `Next(3)==0` / `Next(4)==0`
+                    // flavour extras (all 604).
+                    let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                        NpcKind::GoldLadyBug // 605
+                    } else {
+                        NpcKind::LadyBug // 604
+                    };
+                    if rng.next_max(3) != 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
+                    }
+                    if rng.next_max(2) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
+                    }
+                    if rng.next_max(3) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
+                    }
+                    if rng.next_max(4) == 0 {
+                        let _ = Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::LadyBug);
+                    }
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, first);
+                }
+                // `:4283-4310`: the critter fallback ladder.
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldBunny); // 443
+                }
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 && surface {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::SquirrelGold); // 539
+                }
+                if ctx.flags.halloween && rng.next_max(3) != 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::BunnySlimed); // 303
+                }
+                if ctx.flags.xmas && rng.next_max(3) != 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::BunnyXmas); // 337
+                }
+                if (ctx.world.party_genuine || ctx.world.party_manual)
+                    && rng.next_max(3) != 0
+                {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::PartyBunny); // 540
+                }
+                if rng.next_max(3) == 0 && surface {
+                    // `:4305`: `Utils.SelectRandom(Main.rand, new short[2]
+                    // { 299, 538 })` — `Next(2)`.
+                    let kind = if rng.next_max(2) == 0 {
+                        NpcKind::Squirrel // 299
+                    } else {
+                        NpcKind::SquirrelRed // 538
+                    };
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+                }
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Bunny); // 46
             }
-            return spawn_basic_slime_tile(ctx, rng, x, y / 16, true, tile_kind);
+            // `:4312-4314`: the beach-scorpion arm — `!waterTile &&
+            // 380 < spawnTileX < maxTilesX - 380 && Next(12) == 0 &&
+            // tileType == 53` → `Next(366, 368)` (366/367).
+            if !water_tile
+                && x > 380
+                && x < world_w - 380
+                && rng.next_max(12) == 0
+                && tile_kind == 53
+            {
+                let kind = if rng.next_max(2) == 0 {
+                    NpcKind::ScorpionBlack // 366
+                } else {
+                    NpcKind::Scorpion // 367
+                };
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+            }
+            // `:4316-4333`: the cattail / dragonfly arm.
+            if matches!(tile_kind, 2 | 477 | 53)
+                && !too_windy
+                && !raining
+                && ctx.day_time
+                && rng.next_max(3) != 0
+                && (surface_spawn || remix)
+            {
+                if let Some((cattail_x, cattail_y)) =
+                    find_cattail_top(ctx.world, rng, x, spawn_ty)
+                {
+                    let first = if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                        NpcKind::GoldDragonfly // 601
+                    } else {
+                        roll_dragonfly_type(rng, tile_kind)
+                    };
+                    if rng.next_max(3) == 0 {
+                        let _ = Npc::spawn_caster(
+                            ctx.world,
+                            cattail_x - 1,
+                            cattail_y,
+                            roll_dragonfly_type(rng, tile_kind),
+                        );
+                    }
+                    if rng.next_max(3) == 0 {
+                        let _ = Npc::spawn_caster(
+                            ctx.world,
+                            cattail_x + 1,
+                            cattail_y,
+                            roll_dragonfly_type(rng, tile_kind),
+                        );
+                    }
+                    return Npc::spawn_caster(ctx.world, cattail_x, cattail_y, first);
+                }
+            }
+            // `:4335-4355`: the daytime bird arm (near-half).
+            if !water_tile
+                && num45 < world_w / 3
+                && ctx.day_time
+                && ctx.world.time < 18000.0
+                && matches!(tile_kind, 2 | 477 | 109 | 492)
+                && rng.next_max(4) == 0
+                && surface_spawn
+                && count_npcs(74) + count_npcs(297) + count_npcs(298) < 6
+            {
+                let num46 = rng.next_max(4);
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldBird); // 442
+                }
+                let kind = match num46 {
+                    0 => NpcKind::BirdBlue, // 297
+                    1 => NpcKind::BirdRed,  // 298
+                    _ => NpcKind::Bird,     // 74
+                };
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+            }
+            // `:4356-4376`: the second bird arm (`Next(15) == 0`).
+            if !water_tile
+                && num45 < world_w / 3
+                && rng.next_max(15) == 0
+                && matches!(tile_kind, 2 | 477 | 109 | 492 | 147)
+            {
+                let num47 = rng.next_max(4);
+                if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldBird); // 442
+                }
+                let kind = match num47 {
+                    0 => NpcKind::BirdBlue, // 297
+                    1 => NpcKind::BirdRed,  // 298
+                    _ => NpcKind::Bird,     // 74
+                };
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+            }
+            // `:4377-4380`: `Next(300) == 0 && !AnyNPCs(50)` → King Slime via
+            // `SpawnOnPlayer(target, 50)` (the generic spawn-on-player scan).
+            if !water_tile
+                && num45 > world_w / 3
+                && tile_kind == 2
+                && rng.next_max(300) == 0
+                && !any_npcs(50)
+            {
+                if let Some((sx, sy)) = spawn_on_player_tile(ctx, rng, 50) {
+                    let (kw, kh) = NpcKind::KingSlime.size();
+                    let mut n = Npc::new(
+                        NpcKind::KingSlime,
+                        sx as f32 * TILE_PX + 8.0 - kw * 0.5,
+                        sy as f32 * TILE_PX - kh,
+                        0,
+                        0.0,
+                    );
+                    n.hp = n.max_hp;
+                    return Some(n);
+                }
+                return None;
+            }
+            // `:4381-4396`: `Next(160) == 0 && !AnyNPCs(696) && !AnyNPCs(695)`
+            // → `RollLuck(100) < 40 ? 696 : 695`. Deviation: the
+            // `player.HasItem(5663/5664)` overrides read false (the inventory
+            // is not in `SpawnContext`); they draw nothing.
+            if !water_tile
+                && num45 > world_w / 8
+                && matches!(tile_kind, 2 | 147 | 60 | 161)
+                && rng.next_max(160) == 0
+                && !any_npcs(696)
+                && !any_npcs(695)
+            {
+                let flag20 = tr_core::loot::roll_luck(rng, ctx.luck, 100) < 40;
+                let kind = if flag20 {
+                    NpcKind::PalworldFoxsparksDistressed // 696
+                } else {
+                    NpcKind::PalworldCattivaDistressed // 695
+                };
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, kind);
+            }
+            // `:4397-4479`: the beach sand-critter arm (`!xRange &&
+            // tileType == 53 && beach edge`).
+            if !x_range && tile_kind == 53 && (x < 380 || x > world_w - 380) {
+                if !water_tile && rng.next_max(10) == 0 {
+                    return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Seagull); // 602
+                }
+                if !water_tile {
+                    return None;
+                }
+                let mut num48 = -1;
+                let mut num49 = -1;
+                if (spawn_ty as f64) < ctx.world.world_surface && spawn_ty > 50 {
+                    let solid = |ty: i32| {
+                        ctx.world.tile(x, ty).is_some_and(|t| {
+                            t.active()
+                                && !t.inactive()
+                                && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                        })
+                    };
+                    let mut num50 = spawn_ty - 1;
+                    while num50 > spawn_ty - 50 {
+                        let no_liquid = ctx.world.tile(x, num50).is_some_and(|t| t.liquid == 0);
+                        if no_liquid && !solid(num50) && !solid(num50 + 1) && !solid(num50 + 2) {
+                            num48 = num50 + 2;
+                            if !solid(num48 + 1) && !solid(num48 + 2) {
+                                num49 = num48 + 2;
+                            }
+                            break;
+                        }
+                        num50 -= 1;
+                    }
+                    if num48 > spawn_ty {
+                        num48 = spawn_ty;
+                    }
+                    if num49 > spawn_ty {
+                        num49 = spawn_ty;
+                    }
+                }
+                if rng.next_max(10) != 0 {
+                    return None;
+                }
+                let num51 = rng.next_max(4);
+                if num51 == 0 && num48 > 0 {
+                    return Npc::spawn_caster(ctx.world, x, num48, NpcKind::SeaTurtle); // 625
+                }
+                if num51 == 1 && num49 > 0 {
+                    return Npc::spawn_caster(ctx.world, x, num49, NpcKind::Dolphin); // 615
+                }
+                match num51 {
+                    2 => {
+                        let num53 = if num49 > 0 { num49 } else { spawn_ty };
+                        let kind =
+                            if tr_core::loot::roll_luck(rng, ctx.luck, gold_chance) == 0 {
+                                NpcKind::GoldSeahorse // 627
+                            } else {
+                                NpcKind::Seahorse // 626
+                            };
+                        return Npc::spawn_caster(ctx.world, x, num53, kind);
+                    }
+                    3 => {
+                        let num52 = if num49 > 0 { num49 } else { spawn_ty };
+                        return Npc::spawn_caster(ctx.world, x, num52, NpcKind::Pufferfish); // 688
+                    }
+                    _ => return None,
+                }
+            }
+            // `:4481-4484`: `tileType == 53 && Next(5) == 0 &&
+            // Spawning_SandstoneCheck` → Antlion 69.
+            if !water_tile
+                && tile_kind == 53
+                && rng.next_max(5) == 0
+                && spawning_sandstone_check(ctx.world, x, spawn_ty)
+            {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Antlion); // 69
+            }
+            // `:4485-4488`: `tileType == 53 && !waterTile` → Vulture 61.
+            if tile_kind == 53 && !water_tile {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Vulture); // 61
+            }
+            // `:4489-4492`: `(num45 > maxTilesX/3 || remixWorld) &&
+            // (Next(15) == 0 || (!downedGoblins && shadowOrbSmashed &&
+            // Next(7) == 0))` → Goblin Scout 73.
+            if !water_tile
+                && (num45 > world_w / 3 || remix)
+                && (rng.next_max(15) == 0
+                    || (!ctx.world.downed_goblins
+                        && ctx.world.shadow_orb_smashed
+                        && rng.next_max(7) == 0))
+            {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoblinScout); // 73
+            }
+            // `:4493-4496`: the rain arm has NO `!waterTile` gate →
+            // Flying Fish 224.
+            if raining && rng.next_max(4) == 0 {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::FlyingFish); // 224
+            }
+            // `:4497-4500`: `!waterTile && raining && Next(2) == 0` →
+            // Umbrella Slime 225.
+            if !water_tile && raining && rng.next_max(2) == 0 {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::UmbrellaSlime); // 225
+            }
+            // `:4501-4504`: the windy-day balloon arm.
+            if !water_tile
+                && wall_type == 0
+                && happy_windy_day
+                && spawn_in_wind
+                && rng.next_max(3) != 0
+            {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::WindyBalloon); // 594
+            }
+            // `:4505-4508`: the windy-day dandelion arm; the last test is the
+            // spawn tile's OWN type equal to the ground `tileType`.
+            if !water_tile
+                && wall_type == 0
+                && matches!(tile_kind, 2 | 477)
+                && happy_windy_day
+                && spawn_in_wind
+                && rng.next_max(10) != 0
+                && ctx.world.tile(x, spawn_ty).is_some_and(|t| t.kind == tile_kind)
+            {
+                return Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Dandelion); // 628
+            }
+            // `:4509-4513`: the terminal `else if (!waterTile)` slime tail.
+            if !water_tile {
+                return spawn_basic_slime_tile(ctx, rng, x, spawn_ty, true, tile_kind);
+            }
+            return None;
         }
         // ---- the night ladder (`NPC.cs:4516-4823`) ----
         // `:4516-4519`: the graveyard `defaultTarget = target` retarget
@@ -4824,12 +5186,23 @@ fn spawn_npc_at_raw(
         }
         return Npc::spawn_caster(ctx.world, x, y / 16, base);
     }
+    // `NPC.cs:3559-3710` — the eclipse / underground-fairy / gnome / tile-70
+    // arms run ahead of the Devourer for the below-surface tiles too (the
+    // C# else-if chain precedes the surfaceSpawn/underGround split).
+    if let Some(out) = pre_devourer_arms(ctx, rng, x, y / 16, tile_kind, water_tile_probe()) {
+        return out;
+    }
     // ---- `NPC.cs:3711-3721` — the outer corrupt Devourer arm, ahead of
     // the underGround/underworld/cavern depth ladders. `maxValue` is 65
     // (25 on remix above the surface) and `CanSpawnDevourer` gates the arm;
     // `&&` is left-to-right, so the draw fires BEFORE `!noWorms`.
     if let Some(n) = try_spawn_devourer(ctx, rng, x, y, no_worms) {
         return Some(n);
+    }
+    // `NPC.cs:3722-4045` — the remix/skyblock/tile-60/critter/225/226/198/
+    // wall-86 arms, the Sandstorm override and the post-sandstorm mummies.
+    if let Some(out) = post_devourer_arms(ctx, rng, x, y / 16, tile_kind, no_worms) {
+        return out;
     }
     // `NPC.cs:1144-1148` — the shallow-underground band:
     // `underGround = spawnTileY <= Main.rockLayer`, with the remix override
@@ -4949,19 +5322,36 @@ fn spawn_npc_at_raw(
         // else the night Lavafly (654) after four `Next(fireFlyMultiple)`
         // extras; `Next(3) == 0` → MagmaSnail (655).
         if rng.next_max(8) == 0 {
-            let kind = if rng.next_max(3) != 0 {
+            if rng.next_max(3) != 0 {
                 if day_time {
-                    NpcKind::HellButterfly
-                } else {
-                    for _ in 0..4 {
-                        let _ = rng.next_max(ctx.world.firefly_multiple);
-                    }
-                    NpcKind::Lavafly
+                    return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::HellButterfly);
                 }
-            } else {
-                NpcKind::MagmaSnail
-            };
-            return Npc::spawn_caster(ctx.world, x, y / 16, kind);
+                // `NPC.cs:5865-5881`: each `Next(fireFlyMultiple) == 0` spawns
+                // an extra Lavafly (654) at `spawnTileX*16+8 ± 16` /
+                // `spawnTileY*16 ± 16` (the four pixel offsets, in roll order)
+                // before the centre one; `NewNPC`'s For-the-Worthy draw
+                // (`:81731-81741`) runs on every extra `SpawnNPC` call (Lavafly
+                // has no remap arm, only the `Next(3)` draw).
+                let ty = y / 16;
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                    if rng.next_max(ctx.world.firefly_multiple) == 0 {
+                        if let Some(extra) =
+                            Npc::spawn_caster(ctx.world, x + dx, ty + dy, NpcKind::Lavafly)
+                        {
+                            if ctx
+                                .world
+                                .seeds
+                                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+                            {
+                                let _ = rng.next_max(3);
+                            }
+                            extras.push(extra);
+                        }
+                    }
+                }
+                return Npc::spawn_caster(ctx.world, x, ty, NpcKind::Lavafly);
+            }
+            return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::MagmaSnail);
         }
         // `:4892-4895`: `Next(40) == 0 && !AnyNPCs(39)` → Bone Serpent head
         // (39); the draw precedes the roster gate.
@@ -5021,16 +5411,12 @@ fn spawn_npc_at_raw(
             && !ctx.flags.zone_snow
         {
             if rng.next_max(50) == 0 {
-                let solid_at = |tx: i32, ty: i32| {
-                    ctx.world.tile(tx, ty).is_some_and(|t| {
-                        t.active()
-                            && !t.inactive()
-                            && tr_core::tiledata::TILE_SOLID.has(t.kind)
-                    })
-                };
-                if !solid_at(x - 1, spawn_tile_y - 4)
-                    && !solid_at(x, spawn_tile_y - 4)
-                    && !solid_at(x + 1, spawn_tile_y - 4)
+                // `WorldGen.SolidTile` (`WorldGen.cs:70872-70881`) via the
+                // shared `tr_core::edit::solid_tile`: active, non-actuated,
+                // TILE_SOLID, non-solidTop, non-halfBrick, slope == 0.
+                if !tr_core::edit::solid_tile(ctx.world, x - 1, spawn_tile_y - 4)
+                    && !tr_core::edit::solid_tile(ctx.world, x, spawn_tile_y - 4)
+                    && !tr_core::edit::solid_tile(ctx.world, x + 1, spawn_tile_y - 4)
                 {
                     return Npc::spawn_caster(ctx.world, x, y / 16, NpcKind::RockGolem);
                 }
@@ -5926,6 +6312,584 @@ fn pumpkin_moon_ladder(ctx: &SpawnContext, rng: &mut UnifiedRandom) -> Option<u1
     }
 }
 
+/// `NPC.Spawner.GetGnomeChance` (`NPC.cs:5388-5411`): the gnome roll
+/// denominator the two gnome arms (`:3632`/`:3636`) read.
+fn gnome_chance(ctx: &SpawnContext) -> i32 {
+    let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let mut num = 10;
+    if ctx.world.skyblock_low_tiles {
+        if remix {
+            num = 20;
+        } else {
+            num *= 20;
+            if ctx.moon_npc_counts.contains(&624) {
+                num *= 20;
+            }
+        }
+    }
+    if remix {
+        num /= 2;
+    }
+    num
+}
+
+/// `NPC.Spawner.SpawnHornet` (`NPC.cs:5296-5361`): the `Next(8)` family
+/// pick then two `Next(4)` variant rolls. Case 0..4 resolve through
+/// `NPCID.FromNetId` to 231..235 (`NetIdMap`, `NPCID.cs:10451-10460`),
+/// the default to 42 Hornet. Only 42 has an `NpcKind` row — the caller
+/// spawns 42 and treats 231-235 as the unported consume.
+fn spawn_hornet_pick(rng: &mut UnifiedRandom) -> u16 {
+    let pick = rng.next_max(8);
+    let _ = rng.next_max(4);
+    let _ = rng.next_max(4);
+    match pick {
+        0 => 231,
+        1 => 232,
+        2 => 233,
+        3 => 234,
+        4 => 235,
+        _ => 42,
+    }
+}
+
+/// The `SpawnHornet(spawnTileX, spawnTileY)` call: spawn the Hornet (42)
+/// when the pick lands there, else consume-and-stop.
+fn spawn_hornet_arm(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y_tile: i32,
+) -> Option<Npc> {
+    if spawn_hornet_pick(rng) == 42 {
+        Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::Hornet)
+    } else {
+        None
+    }
+}
+
+/// `NPC.Spawner.SpawnFrog` (`NPC.cs:5628-5642`): the bound-yellow-slime /
+/// gold frog / frog ladder.
+fn spawn_frog(ctx: &SpawnContext, rng: &mut UnifiedRandom, x: i32, y_tile: i32) -> Option<Npc> {
+    if !ctx.world.unlocked_slime_yellow_spawn
+        && tr_core::loot::roll_luck(rng, ctx.luck, 30) == 0
+        && !ctx.moon_npc_counts.contains(&687)
+    {
+        return Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::BoundTownSlimeYellow); // 687
+    }
+    if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+        return Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::GoldFrog); // 445
+    }
+    Npc::spawn_caster(ctx.world, x, y_tile, NpcKind::Frog) // 361
+}
+
+/// The else-if arms between the moon-event ladders and the corrupt
+/// Devourer arm (`NPC.cs:3559-3710`): the eclipse ladder (`:3559-3622`),
+/// `CheckToSpawnUndergroundFairy` (`:3623-3631`), the two gnome arms
+/// (`:3632-3639`) and the `tileType == 70` mushroom ladders (`:3640-3710`).
+///
+/// `None` = no arm matched (the C# `else if` chain falls through to the
+/// next arm); `Some(outcome)` = an arm matched and its body ran (the body's
+/// spawned NPC, or the unported-kind consume `None`).
+fn pre_devourer_arms(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y_tile: i32,
+    tile_kind: u16,
+    water_tile: bool,
+) -> Option<Option<Npc>> {
+    let spawn_ty = y_tile;
+    let surface = (spawn_ty as f64) <= ctx.world.world_surface;
+    let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let tenth = ctx
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let good_world = ctx
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+    let tile_wall = ctx.world.tile(x, spawn_ty).map(|t| t.wall).unwrap_or(0);
+    let count = |id: u16| ctx.moon_npc_counts.iter().filter(|&&t| t == id).count() as i32;
+
+    // `:3559-3622` — the solar-eclipse ladder (`tile.type == tileType` is
+    // the spawn tile's own type, always true here).
+    if (surface || (remix && (spawn_ty as f64) > ctx.world.rock_layer))
+        && ctx.day_time
+        && ctx.flags.eclipse
+    {
+        let flag14 = ctx.world.downed_mech_boss1
+            && ctx.world.downed_mech_boss2
+            && ctx.world.downed_mech_boss3;
+        if ctx.world.downed_plant_boss
+            && rng.next_max(80) == 0
+            && !ctx.moon_npc_counts.contains(&477)
+        {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Mothron)); // 477
+        }
+        if rng.next_max(50) == 0 && !ctx.moon_npc_counts.contains(&251) {
+            return Some(None); // 251 Eyezor (unported)
+        }
+        if ctx.world.downed_plant_boss
+            && rng.next_max(5) == 0
+            && !ctx.moon_npc_counts.contains(&466)
+        {
+            return Some(None); // 466 Psycho (unported)
+        }
+        if ctx.world.downed_plant_boss
+            && rng.next_max(20) == 0
+            && !ctx.moon_npc_counts.contains(&463)
+        {
+            return Some(None); // 463 Nailhead (unported)
+        }
+        if ctx.world.downed_plant_boss && rng.next_max(20) == 0 && count(467) < 2 {
+            return Some(None); // 467 DeadlySphere (unported)
+        }
+        if rng.next_max(15) == 0 {
+            return Some(None); // 159 Vampire (unported)
+        }
+        if flag14 && rng.next_max(13) == 0 {
+            return Some(None); // 253 Reaper (unported)
+        }
+        if rng.next_max(8) == 0 {
+            return Some(None); // 469 ThePossessed (unported)
+        }
+        if ctx.world.downed_plant_boss && rng.next_max(7) == 0 {
+            return Some(None); // 468 DrManFly (unported)
+        }
+        if ctx.world.downed_plant_boss && rng.next_max(5) == 0 {
+            return Some(None); // 460 Butcher (unported)
+        }
+        if rng.next_max(4) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Frankenstein)); // 162
+        }
+        if rng.next_max(3) == 0 {
+            return Some(None); // 461 CreatureFromTheDeep (unported)
+        }
+        if rng.next_max(2) == 0 {
+            return Some(None); // 462 Fritz (unported)
+        }
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::SwampThing)); // 166
+    }
+
+    // `:3623-3631` — `CheckToSpawnUndergroundFairy` (`NPC.cs:5827-5855`).
+    {
+        let mut fairy_ok = ctx.flags.fairy_log;
+        if fairy_ok {
+            let mut num: i32 = if tenth && !good_world { 250 } else { 500 };
+            if ctx.flags.hard_mode {
+                num = (num as f32 * 1.66f32) as i32;
+            }
+            if tr_core::loot::roll_luck(rng, ctx.luck, num) != 0 {
+                fairy_ok = false;
+            }
+        }
+        if fairy_ok
+            && ((spawn_ty as f64) < (ctx.world.world_surface + ctx.world.rock_layer) / 2.0
+                || spawn_ty >= ctx.world.height - 300)
+        {
+            fairy_ok = false;
+        }
+        // `AnyHelpfulFairies` (`NPC.cs:91109-91119`): the 583-585 fairies on
+        // the roster (the C# `ai[2] > 1f` term has no roster counterpart —
+        // roster presence is the stand-in).
+        if fairy_ok && ctx.moon_npc_counts.iter().any(|&t| matches!(t, 583..=585)) {
+            fairy_ok = false;
+        }
+        if fairy_ok {
+            // `:3625-3630`: `Next(583, 586)` always draws first, then the
+            // anniversary `Next(4) != 0` override pins 583.
+            let base = 583 + rng.next_max(3) as u16;
+            let type3 = if tenth && !good_world && rng.next_max(4) != 0 {
+                583
+            } else {
+                base
+            };
+            let kind = match type3 {
+                583 => NpcKind::FairyCritterPink,
+                584 => NpcKind::FairyCritterGreen,
+                _ => NpcKind::FairyCritterBlue,
+            };
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, kind));
+        }
+    }
+
+    // `:3632-3635` — the living-tree gnome (`livingTree` = wall 244,
+    // `NPC.cs:414`).
+    let gnome = gnome_chance(ctx);
+    if !remix
+        && !water_tile
+        && (!ctx.day_time || tile_wall > 0)
+        && tile_wall == 244
+        && !ctx.flags.eclipse
+        && !ctx.flags.blood_moon
+        && tr_core::loot::roll_luck(rng, ctx.luck, gnome * 3) == 0
+        && count(624) <= rng.next_max(3)
+    {
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Gnome)); // 624
+    }
+
+    // `:3636-3639` — `CheckToSpawnUndergroundGnomes` (`NPC.cs:5754-5795`).
+    {
+        let is_valid = !ctx.flags.zone_corrupt && !ctx.flags.zone_crimson && !water_tile;
+        let mut gnome_ok = is_valid;
+        if gnome_ok && (ctx.flags.eclipse || ctx.flags.blood_moon) {
+            gnome_ok = false;
+        }
+        if gnome_ok && tr_core::loot::roll_luck(rng, ctx.luck, gnome) != 0 {
+            gnome_ok = false;
+        }
+        if gnome_ok {
+            let (mut num, mut num2) = (
+                ctx.world.world_surface * 0.800000011920929,
+                ctx.world.world_surface * 1.100000023841858,
+            );
+            if remix {
+                num = (ctx.world.height as f32 * 0.6f32) as f64 * 0.949999988079071;
+                num2 = ctx.world.height as f64 - 350.0;
+            }
+            if (spawn_ty as f64) < num || (spawn_ty as f64) > num2 {
+                gnome_ok = false;
+            }
+        }
+        if gnome_ok && count(624) > rng.next_max(3) {
+            gnome_ok = false;
+        }
+        let wall = tile_wall;
+        if gnome_ok && ctx.day_time && wall == 0 {
+            gnome_ok = false;
+        }
+        if gnome_ok && wall != 2 && wall != 63 && wall.wrapping_sub(196) > 3 {
+            gnome_ok = false;
+        }
+        if gnome_ok {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Gnome)); // 624
+        }
+    }
+
+    // `:3640-3643` — hardmode mushroom water row: 256 FungoFish (unported).
+    if ctx.flags.hard_mode && tile_kind == 70 && water_tile {
+        return Some(None);
+    }
+    // `:3644-3680` — the surface mushroom row (`Next(3) != 0`).
+    if tile_kind == 70 && surface && rng.next_max(3) != 0 {
+        let first = if !ctx.flags.hard_mode && rng.next_max(6) == 0 {
+            true
+        } else {
+            rng.next_max(12) == 0
+        };
+        if first {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GlowingSnail)); // 360
+        }
+        if rng.next_max(3) == 0 {
+            if rng.next_max(4) == 0 {
+                // 260 GiantFungiBulb (hardmode `Next(3) != 0`) / 259
+                // FungiBulb — both unported, only the `Next(3)` is drawn.
+                if ctx.flags.hard_mode {
+                    let _ = rng.next_max(3);
+                }
+            } else {
+                let _ = rng.next_max(2); // 257 AnomuraFungus / 258 MushiLadybug
+            }
+        } else {
+            let _ = rng.next_max(2); // 254 ZombieMushroom / 255 ZombieMushroomHat
+        }
+        return Some(None);
+    }
+    // `:3681-3710` — the hardmode deep mushroom row.
+    if tile_kind == 70
+        && ctx.flags.hard_mode
+        && (spawn_ty as f64) >= ctx.world.world_surface
+        && rng.next_max(3) != 0
+        && (!remix || good_world || spawn_ty < ctx.world.height - 360)
+    {
+        if tr_core::loot::roll_luck(rng, ctx.luck, 5) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::TruffleWorm)); // 374
+        }
+        let second = if !ctx.flags.hard_mode && rng.next_max(4) == 0 {
+            true
+        } else {
+            rng.next_max(8) == 0
+        };
+        if second {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GlowingSnail)); // 360
+        }
+        if rng.next_max(4) == 0 {
+            // 260 / 259 — unported; `Next(3)` only under hardmode.
+            if ctx.flags.hard_mode {
+                let _ = rng.next_max(3);
+            }
+        } else {
+            let _ = rng.next_max(2); // 257 / 258
+        }
+        return Some(None);
+    }
+
+    None
+}
+
+/// The else-if arms between the corrupt Devourer arm and the
+/// surfaceSpawn/underGround split (`NPC.cs:3722-4045`): the remix/
+/// Skyblock/hardmode-depth rolls (`:3722-3774`), the night 82 arm
+/// (`:3775-3778`), the tile-60 night/mid rows (`:3779-3786`), the deep
+/// critters (`:3787-3812`), the surface jungle critters (`:3813-3840`),
+/// the tile-225 hornets (`:3841-3870`), the hardmode tile-60 row
+/// (`:3871-3920`), the Lihzahrd temple (`:3921-3931`), the wall-86
+/// hornets (`:3932-3935`), the mid-depth tile-60 row (`:3936-3950`), the
+/// JungleBat/Snatcher rows (`:3951-3958`), the sandstorm desert override
+/// (`:3959-4029`) and the post-sandstorm mummy rows (`:4030-4045`).
+///
+/// `None` = no arm matched; `Some(outcome)` = an arm matched and ran.
+fn post_devourer_arms(
+    ctx: &SpawnContext,
+    rng: &mut UnifiedRandom,
+    x: i32,
+    y_tile: i32,
+    tile_kind: u16,
+    no_worms: bool,
+) -> Option<Option<Npc>> {
+    let spawn_ty = y_tile;
+    let y_px = y_tile * 16;
+    let surface = (spawn_ty as f64) <= ctx.world.world_surface;
+    let below = (spawn_ty as f64) > ctx.world.world_surface;
+    let deep_band = below && spawn_ty < ctx.world.height - 210;
+    let calm_biome = !ctx.flags.zone_snow
+        && !ctx.flags.zone_crimson
+        && !ctx.flags.zone_corrupt
+        && !ctx.flags.zone_jungle
+        && !ctx.flags.zone_hallow_deep;
+    let remix = ctx.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    let tenth = ctx
+        .world
+        .seeds
+        .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY);
+    let tile_wall = ctx.world.tile(x, spawn_ty).map(|t| t.wall).unwrap_or(0);
+    let wall_type = get_spawn_wall_type(ctx.world, x, spawn_ty);
+
+    // `:3722-3732` — remix below-surface 629 / 85.
+    if remix
+        && !ctx.flags.hard_mode
+        && below
+        && tr_core::loot::roll_luck(rng, ctx.luck, 100) == 0
+    {
+        if ctx.flags.zone_snow {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::IceMimic)); // 629
+        }
+        return Some(None); // 85 Mimic (unported)
+    }
+    // `:3733-3743` — Skyblock deep 629 / 85.
+    if ctx.world.skyblock_low_tiles
+        && !remix
+        && !ctx.flags.hard_mode
+        && (spawn_ty as f64) > ctx.world.rock_layer
+        && tr_core::loot::roll_luck(rng, ctx.luck, 100) == 0
+        && !ctx.moon_npc_counts.contains(&85)
+        && !ctx.moon_npc_counts.contains(&629)
+    {
+        if ctx.flags.zone_snow {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::IceMimic)); // 629
+        }
+        return Some(None); // 85 Mimic (unported)
+    }
+    // `:3744-3770` — the hardmode below-surface big-mimic roll.
+    if ctx.flags.hard_mode
+        && below
+        && tr_core::loot::roll_luck(rng, ctx.luck, if tenth { 50 } else { 75 }) == 0
+    {
+        if rng.next_max(2) == 0 && ctx.flags.zone_corrupt && !ctx.moon_npc_counts.contains(&473) {
+            return Some(None); // 473 BigMimicCorruption (unported)
+        }
+        if rng.next_max(2) == 0 && ctx.flags.zone_crimson && !ctx.moon_npc_counts.contains(&474) {
+            return Some(None); // 474 BigMimicCrimson (unported)
+        }
+        if rng.next_max(2) == 0
+            && ctx.flags.zone_hallow_deep
+            && !ctx.moon_npc_counts.contains(&475)
+        {
+            return Some(None); // 475 BigMimicHallow (unported)
+        }
+        if tenth
+            && rng.next_max(2) == 0
+            && ctx.flags.zone_jungle
+            && !ctx.moon_npc_counts.contains(&476)
+        {
+            return Some(None); // 476 BigMimicJungle (unported)
+        }
+        if ctx.flags.zone_snow {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::IceMimic)); // 629
+        }
+        return Some(None); // 85 Mimic (unported)
+    }
+    // `:3771-3774` — hardmode wall-2 Mimic: 85 (unported).
+    if ctx.flags.hard_mode && tile_wall == 2 && rng.next_max(20) == 0 {
+        return Some(None);
+    }
+    // `:3775-3778` — hardmode surface night Wraith: 82 (unported).
+    if ctx.flags.hard_mode && surface && !ctx.day_time {
+        let hit = rng.next_max(20) == 0
+            || (rng.next_max(5) == 0 && ctx.world.moon_phase == 4);
+        if hit {
+            return Some(None);
+        }
+    }
+    // `:3779-3782` — tile-60 jungle night DoctorBones: 52 (unported).
+    if tile_kind == 60 && tr_core::loot::roll_luck(rng, ctx.luck, 500) == 0 && !ctx.day_time {
+        return Some(None);
+    }
+    // `:3783-3786` — tile-60 below-surface LacBeetle: 219 (unported).
+    if tile_kind == 60 && below && rng.next_max(60) == 0 {
+        return Some(None);
+    }
+    // `:3787-3797` — the deep plain-biome critter: 448 GoldWorm / 357 Worm.
+    if deep_band && calm_biome && rng.next_max(8) == 0 {
+        if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldWorm)); // 448
+        }
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Worm)); // 357
+    }
+    // `:3798-3808` — the second deep critter: 447 GoldMouse / 300 Mouse.
+    if deep_band && calm_biome && rng.next_max(13) == 0 {
+        if tr_core::loot::roll_luck(rng, ctx.luck, 400) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GoldMouse)); // 447
+        }
+        return Some(None); // 300 Mouse (unported)
+    }
+    // `:3809-3812` — the shallow cave Snail: 359.
+    if below
+        && (spawn_ty as f64) < (ctx.world.rock_layer + ctx.world.height as f64) / 2.0
+        && !ctx.flags.zone_snow
+        && !ctx.flags.zone_crimson
+        && !ctx.flags.zone_corrupt
+        && !ctx.flags.zone_hallow_deep
+        && rng.next_max(13) == 0
+    {
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Snail)); // 359
+    }
+    // `:3813-3840` — the surface jungle critter: 671-675 or SpawnFrog.
+    if surface
+        && ctx.flags.zone_jungle
+        && !ctx.flags.zone_crimson
+        && !ctx.flags.zone_corrupt
+        && rng.next_max(7) == 0
+    {
+        if ctx.day_time && ctx.world.time < 43200.00064373016 && rng.next_max(3) != 0 {
+            let kind = match rng.next_max(5) {
+                0 => NpcKind::ScarletMacaw,  // 671
+                1 => NpcKind::BlueMacaw,     // 672
+                2 => NpcKind::Toucan,        // 673
+                3 => NpcKind::YellowCockatiel, // 674
+                _ => NpcKind::GrayCockatiel, // 675
+            };
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, kind));
+        }
+        return Some(spawn_frog(ctx, rng, x, spawn_ty));
+    }
+    // `:3841-3870` — the tile-225 hive: 176 MossHornet or SpawnHornet.
+    if tile_kind == 225 && rng.next_max(2) == 0 {
+        if ctx.flags.hard_mode && rng.next_max(4) != 0 {
+            // -21..-18 all resolve (FromNetId) to 176 MossHornet; the
+            // ladder stops on the first `Next(10) == 0`.
+            for _ in 0..4 {
+                if rng.next_max(10) == 0 {
+                    break;
+                }
+            }
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::MossHornet)); // 176
+        }
+        return Some(spawn_hornet_arm(ctx, rng, x, spawn_ty));
+    }
+    // `:3871-3920` — the hardmode tile-60 row.
+    if tile_kind == 60 && ctx.flags.hard_mode && rng.next_max(3) != 0 {
+        if surface && !ctx.day_time && rng.next_max(3) == 0 {
+            return Some(None); // 152 GiantFlyingFox (unported)
+        }
+        if surface && ctx.day_time && rng.next_max(4) != 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Derpling)); // 177
+        }
+        if below && rng.next_max(100) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Moth)); // 205
+        }
+        if !ctx.world.micro_seeds.no_spiders() && below && rng.next_max(5) == 0 {
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::JungleCreeper)); // 236
+        }
+        if below && rng.next_max(4) != 0 {
+            // -21..-18 → 176 MossHornet (the first `Next(10) == 0` stops).
+            for _ in 0..4 {
+                if rng.next_max(10) == 0 {
+                    break;
+                }
+            }
+            return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::MossHornet)); // 176
+        }
+        if rng.next_max(3) == 0 {
+            return Some(None); // 175 AngryTrapper (unported)
+        }
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::GiantTortoise)); // 153
+    }
+    // `:3921-3931` — the Lihzahrd temple: 226 FlyingSnake / 198 Lihzahrd.
+    if ((tile_kind == 226 || tile_kind == 232) && ctx.flags.zone_temple)
+        || (remix && ctx.flags.zone_temple)
+    {
+        if rng.next_max(3) == 0 {
+            return Some(None); // 226 FlyingSnake (unported)
+        }
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Lihzahrd)); // 198
+    }
+    // `:3932-3935` — the wall-86 hornet row.
+    if wall_type == 86 && rng.next_max(8) != 0 {
+        return Some(spawn_hornet_arm(ctx, rng, x, spawn_ty));
+    }
+    // `:3936-3950` — the mid-depth tile-60 row: 204 / 43 / SpawnHornet.
+    if tile_kind == 60 {
+        let hit = if !remix {
+            (spawn_ty as f64) > (ctx.world.world_surface + ctx.world.rock_layer) / 2.0
+        } else {
+            (spawn_ty as f64) < ctx.world.rock_layer || rng.next_max(2) == 0
+        };
+        if hit {
+            if rng.next_max(4) == 0 {
+                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::SpikedJungleSlime)); // 204
+            }
+            if rng.next_max(4) == 0 {
+                return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::ManEater)); // 43
+            }
+            return Some(spawn_hornet_arm(ctx, rng, x, spawn_ty));
+        }
+    }
+    // `:3951-3954` — tile-60 JungleBat: 51.
+    if tile_kind == 60 && rng.next_max(4) == 0 {
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::JungleBat)); // 51
+    }
+    // `:3955-3958` — tile-60 Snatcher: 56.
+    if tile_kind == 60 && rng.next_max(8) == 0 {
+        return Some(Npc::spawn_caster(ctx.world, x, spawn_ty, NpcKind::Snatcher)); // 56
+    }
+    // `:3959-4029` — the sandstorm desert override.
+    if let Some((pick, spawn_y)) =
+        sandstorm_desert_pick(ctx, rng, tile_kind, no_worms, x, y_px)
+    {
+        if let Some((kind, _)) = crate::npc::kind_from_net_id(pick as i32) {
+            return Some(spawn_desert_ground(ctx, x, spawn_y, kind));
+        }
+        return Some(None);
+    }
+    // `:4030-4045` — the post-sandstorm mummy rows.
+    if ctx.flags.hard_mode && tile_kind == 53 && rng.next_max(3) == 0 {
+        return Some(spawn_desert_ground(ctx, x, y_px, NpcKind::Mummy)); // 78
+    }
+    if ctx.flags.hard_mode && tile_kind == 112 && rng.next_max(2) == 0 {
+        return Some(spawn_desert_ground(ctx, x, y_px, NpcKind::DarkMummy)); // 79
+    }
+    if ctx.flags.hard_mode && tile_kind == 234 && rng.next_max(2) == 0 {
+        return Some(spawn_desert_ground(ctx, x, y_px, NpcKind::BloodMummy)); // 630
+    }
+    if ctx.flags.hard_mode && tile_kind == 116 && rng.next_max(2) == 0 {
+        return Some(spawn_desert_ground(ctx, x, y_px, NpcKind::LightMummy)); // 80
+    }
+
+    None
+}
+
 /// The sandstorm desert override's pick ladder (`NPC.cs:3949-4019`,
 /// W4-c40). Returns `Some((vanilla_type, spawn_y_px))` when the arm's
 /// gates pass — the gate itself (`Happening && ZoneSandstorm &&
@@ -5955,7 +6919,7 @@ fn sandstorm_desert_pick(
     x: i32,
     y: i32,
 ) -> Option<(u16, i32)> {
-    if !(ctx.flags.sandstorm_happening
+    if !(ctx.sandstorm_happening
         && ctx.flags.zone_sandstorm
         && tr_core::tiledata::SET_CONVERSION_SAND.has(tile_kind)
         && spawning_sandstone_check(ctx.world, x, y / 16))
@@ -6405,15 +7369,17 @@ fn spawn_basic_slime_tile(
 
 /// W4-f42 — the sandstorm arm's ground spawn (`SpawnNPC(spawnTileX * 16 + 8,
 /// spawnTileY * 16, kind)` → `NewNPC`'s `Bottom = (X, Y)`, `NPC.cs:80772`):
-/// feet on the found tile's top edge, X centred 8 px into the tile, facing
-/// toward the player (the invaders arm's placement).
-fn spawn_desert_ground(ctx: &SpawnContext, x: i32, y: i32, kind: NpcKind) -> Option<Npc> {
+/// feet on the found tile's top edge, X centred 8 px into the tile.
+/// `direction` arrives 0 — `SpawnNPC` → `NewNPC` never writes `direction`
+/// (`NPC.cs:81729-81771`) and the ctor/set-defaults leave it 0 (the moon
+/// and martian arms pass the same 0).
+fn spawn_desert_ground(_ctx: &SpawnContext, x: i32, y: i32, kind: NpcKind) -> Option<Npc> {
     let (nw, nh) = kind.size();
     let mut n = Npc::new(
         kind,
         x as f32 * TILE_PX + 8.0 - nw * 0.5,
         y as f32 - nh,
-        if ctx.player_center.0 >= x as f32 * TILE_PX + 8.0 { 1 } else { -1 },
+        0,
         0.0,
     );
     n.hp = n.max_hp;

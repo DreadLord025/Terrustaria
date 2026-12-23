@@ -4258,13 +4258,7 @@ mod tests {
         let ctx = spark_ctx();
         let mut pool = tr_core::particles::DustPool::new();
         for s in &queue {
-            spawn_spark(
-                &mut pool,
-                &mut crate::app::SplitmixRand(&mut rng),
-                &ctx,
-                &world,
-                *s,
-            );
+            spawn_spark(&mut pool, &mut rng, &ctx, &world, *s);
         }
         for i in 0..10 {
             let d = pool.slot(i);
@@ -5330,42 +5324,36 @@ mod tests {
     /// takes the Fart (211) arm; otherwise the green (107) arm.
     #[test]
     fn w4_f6_terra_fart_branch_rolls_before_the_side_and_speeds() {
-        // Find a seed whose first splitmix Next(2) == 0 (the Fart branch).
-        let fart_seed = (1u64..)
-            .find(|&s| {
-                let mut st = s;
-                (crate::app::next_rand(&mut st) % 2) == 0
-            })
+        // Find a seed whose first `Next(2)` == 0 (the Fart branch).
+        let fart_seed = (1i32..)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_max(2) == 0)
             .unwrap();
         let mut queue = Vec::new();
-        let mut rng = fart_seed;
+        let mut rng = tr_core::UnifiedRandom::new(fart_seed);
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.0, SparkVariant::TerraFart);
         assert_eq!(queue.len(), 1);
         assert_eq!(queue[0].body, SparkBody::Dust211, "first Next(2)==0 → Fart");
-        // The stream moved 4 request rolls + the inline 12-roll Dust211 body:
+        // The stream moved 4 request draws + the inline 12-draw Dust211 body:
         // branch + side + 2 speeds + 6 NewDust + 6 SparksFart arms.
-        let mut twin = fart_seed;
+        let mut twin = tr_core::UnifiedRandom::new(fart_seed);
         for _ in 0..16 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
-        assert_eq!(rng, twin, "4 request rolls + 12 inline body rolls = 16");
+        assert_eq!(rng, twin, "4 request draws + 12 inline body draws = 16");
         // A seed whose first Next(2) == 1 takes the green arm.
-        let green_seed = (1u64..)
-            .find(|&s| {
-                let mut st = s;
-                (crate::app::next_rand(&mut st) % 2) == 1
-            })
+        let green_seed = (1i32..)
+            .find(|&s| tr_core::UnifiedRandom::new(s).next_max(2) == 1)
             .unwrap();
         let mut queue = Vec::new();
-        let mut rng = green_seed;
+        let mut rng = tr_core::UnifiedRandom::new(green_seed);
         wheel_sparks(&mut queue, &mut rng, SPARK_POS, 20, 52, 1, 0.0, SparkVariant::TerraFart);
         assert_eq!(queue[0].body, SparkBody::Dust107, "first Next(2)==1 → green");
         // Green arm: 4 request + NextFloat colour + 6 NewDust + 6 delegate = 17.
-        let mut twin = green_seed;
+        let mut twin = tr_core::UnifiedRandom::new(green_seed);
         for _ in 0..17 {
-            crate::app::next_rand(&mut twin);
+            twin.next();
         }
-        assert_eq!(rng, twin, "4 request rolls + 13 inline green-arm rolls = 17");
+        assert_eq!(rng, twin, "4 request draws + 13 inline green-arm draws = 17");
     }
 
     /// The variant tick arms (`Dust.cs`): 260 shares the 213 fall/drag/rotation/

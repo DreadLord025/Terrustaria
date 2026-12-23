@@ -153,6 +153,9 @@ pub(crate) struct AccessorySlots {
     /// (`ArmorIDs.Face.Sets.DrawInFaceFlowerLayer`, slots 1/6/9/8), drawn by
     /// `22_FaceAcc` (`render/player_layers.rs`, `PlayerDrawLayers.cs:2840-2859`).
     pub face_flower: i16,
+    /// `Player.beard` (`ArmorIDs.Beard` slot, 0 = none): the visible beard
+    /// accessory (`Player.cs:36916-37304`).
+    pub beard: i16,
     /// `Player.faceMask` (`Player.cs:1692`): the face slot in the mask layer.
     pub face_mask: i16,
     /// `Player.coat` (`Player.cs:1670`): 251 when item 5587 is visible.
@@ -182,6 +185,8 @@ pub(crate) struct AccessorySlots {
     pub c_face_head: u32,
     /// `Player.cFaceFlower` (`Player.cs:9693`) — the face-flower dye cache.
     pub c_face_flower: u32,
+    /// `Player.cBeard` (`Player.cs:9777`) — the beard dye cache.
+    pub c_beard: u32,
     pub c_face_mask: u32,
     pub c_coat: u32,
     pub c_shield: u32,
@@ -210,6 +215,7 @@ impl Default for AccessorySlots {
             face: -1,
             face_head: -1,
             face_flower: -1,
+            beard: -1,
             face_mask: -1,
             coat: -1,
             shield: -1,
@@ -231,6 +237,7 @@ impl Default for AccessorySlots {
             c_face: 0,
             c_face_head: 0,
             c_face_flower: 0,
+            c_beard: 0,
             c_face_mask: 0,
             c_coat: 0,
             c_shield: 0,
@@ -293,6 +300,11 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
                 crate::id_tables::FaceSlotLayer::Face => out.c_face = c,
                 crate::id_tables::FaceSlotLayer::FaceFlower => out.c_face_flower = c,
             }
+        }
+        // `Player.cs:9775-9778`: `beardSlot > 0 && < ArmorIDs.Beard.Count` folds
+        // `cBeard`.
+        if item.beard_slot > 0 && (item.beard_slot as i32) < crate::id_tables::ARMOR_BEARD_COUNT {
+            out.c_beard = c;
         }
         // `:9822-9825`: item 5587 folds the carried coat 251's dye cache.
         if kind == 5587 {
@@ -407,6 +419,10 @@ pub(crate) fn visible_accessory_slots(player: &crate::player::Player) -> Accesso
                 // Flower) is its own slot, drawn by `22_FaceAcc` (`:2849-2859`).
                 crate::id_tables::FaceSlotLayer::FaceFlower => out.face_flower = item.face_slot,
             }
+        }
+        // `Player.cs:37280-37283`: `beard = item.beardSlot` when > 0.
+        if item.beard_slot > 0 {
+            out.beard = item.beard_slot;
         }
         // `:37337-37340`: item 5587 arms the carried coat 251.
         if kind == 5587 {
@@ -1133,6 +1149,13 @@ pub(crate) struct PlayerCompositeState {
     /// `ArmorIDs.Face` slot (−1 = none), drawn by `22_FaceAcc`
     /// (`PlayerDrawLayers.cs:2840-2859`).
     pub(crate) face_flower: i16,
+    /// `Player.beard` (`ArmorIDs.Beard` slot, 0 = none): the visible beard
+    /// accessory (`Player.UpdateVisibleAccessories`, `Player.cs:36916-37304`),
+    /// drawn by `DrawPlayer_21_Head`'s beard block (`PlayerDrawLayers.cs:
+    /// 2428-2444`).
+    pub(crate) beard: i16,
+    /// `Player.cBeard` — the beard layer's dye shader (0 = plain).
+    pub(crate) c_beard: u32,
     /// `Player.cNeck` — the neck layer's dye shader (0 = plain).
     pub(crate) c_neck: u32,
     /// `Player.Male` (`Player.cs:2536`): `GetHairSettings`/`CreateCompositeData`
@@ -4110,93 +4133,490 @@ pub(crate) fn body_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<Lay
         .copied()
         .flatten()
         .or(a.hair_alt);
-    // The front hair is drawn only when no normal hat covers it: the C# arms
-    // are `fullHair` (`:2085-2102`), `hatHair` (`:2104-2109`) and the
-    // no-headgear `head <= 0` else-branch (`:2357-2362`); a set helmet has no
-    // front hair. The 26-px fringe does not change that rule — the back strip
-    // is its own `01_BackHair` layer.
-    // `PlayerDrawLayers.cs:2102-2117`: `flag4` gates every hair arm (`:2143`,
-    // `:2162`, `:2422`) and the helmet branches (`:2143`, `:2259`).
     let flag4 = head_layers_visible(s);
-    let hair_visible = flag4
-        && !s.invis
-        && !hs.hide_hair
-        && (s.head_armor <= 0 || hs.full_hair || hs.hat_hair);
+    let head = s.head_armor;
+    let flag = matches!(head, 14 | 56 | 114 | 158 | 69 | 180);
+    let flag2 = head == 28;
+    let flag3 = matches!(head, 38 | 39);
     let hair_height = if hs.back_hair_draw { 26.0 } else { 54.0 };
-    let hair_src = if hs.hat_hair && !hs.full_hair {
-        hair_alt_tex
-    } else {
-        hair_tex
-    };
-    let mut hair_layers = Vec::new();
     // `PlayerDrawLayers.cs:2125` (`position += drawinfo.hairOffset`): hair
     // styles 163/164 step 2 px off the head anchor (`Player.cs:4538-4550`).
     let hair_off = hair_draw_offset(s.hair_style, hs.hat_hair, s.facing);
     let mut hair_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
     hair_pos[0] += hair_off[0] + mount_pos[0];
     hair_pos[1] += hair_off[1] + mount_pos[1];
-    push_part_h(
-        &mut hair_layers,
-        PlayerPart::Hair,
-        if hair_visible { hair_src } else { None },
-        |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
-        hair_pos,
-        s.head_rotation,
-        tint(s.light_head_bright, s.hair_color),
-        hair_height,
-    );
-    let mut helmet_layers = Vec::new();
-    // `Player.cs:4643-4684`: heads 268/270/222/272/275 nudge the helmet
-    // (`helmetOffset`, added at `PlayerDrawLayers.cs:2152`).
-    let mut helmet_pos = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
-    helmet_pos[0] += helmet_off[0] + mount_pos[0];
-    helmet_pos[1] += helmet_off[1] + mount_pos[1];
-    push_part_h(
-        &mut helmet_layers,
-        PlayerPart::Helmet,
-        // W4-d6 residual 6 — the Spectre head vanity pair resolves beyond
-        // the packed 1..4 array: slot 101 (the Hood, item 1503) and 156
-        // (the Mask, item 2189) — `TextureAssets.ArmorHead[head]`
-        // (`PlayerDrawLayers.cs:2267`), the same normal-hat branch (both
-        // ids sit in NEITHER `GetHairSettings` list, `Player.cs:16791-
-        // 16904`, so the hair stays suppressed exactly as the 1..4 hats).
-        if !flag4 {
-            None
-        } else {
-            match s.head_armor {
-                101 => a.armor_head_spectre_hood,
-                156 => a.armor_head_spectre_mask,
-                // W4-f41 - the Party Hat vanity (`ArmorHead[195]`,
-                // `AssetInitializer.cs:164-166`; hatHair -> the ALT hair under
-                // it, `Player.cs:16880/16902`, `PlayerDrawLayers.cs:2104-2281`).
-                195 => a.armor_head_party_hat,
-                // `PlayerDrawLayers.cs:2259-2262`: the generic helmet branch is
-                // wrapped in `!(invis & flag3)` — heads 38/39 are skipped while
-                // invisible (`flag3`, `:2101`).
-                _ if s.invis && matches!(s.head_armor, 38 | 39) => None,
-                _ => a.armor_head.get(s.head_armor as usize).copied().flatten(),
-            }
-        },
-        |t| flip_uv(helmet_uv(t, s.body_frame), flip),
-        helmet_pos,
-        s.head_rotation,
-        // `:2089-2093`/`:2266-2274`: `UseSkinColor` heads tint with
-        // `colorHead`/`skinDyePacked` instead of `colorArmorHead`/`cHead`.
-        if s.head_armor > 0 && crate::id_tables::head_uses_skin_color(s.head_armor) {
-            tint(s.light_head, s.skin_color)
-        } else {
-            tint(s.light_head, ARMOR_WHITE)
-        },
-        52.0,
-    );
-    // `fullHair` draws the helmet BEFORE the hair (`:2094-2102`); every other
-    // head draws the hair first (`:2104-2109` alt hair, `:2357-2362` normal).
-    if hs.full_hair {
-        out.extend(helmet_layers);
-        out.extend(hair_layers);
+    // `DrawPlayer_21_Head` (`PlayerDrawLayers.cs:2093-2514`): the helmet
+    // branch ladder — fullHair (full 56-px frame), hatHair alt hair, the
+    // 270/282 specials, the flag heads (48-px frame + Y/origin nudge), the
+    // 259 rabbit-order stack, the 13/265 stack loops, the generic 52-px
+    // frame, and the 205/214/137 overlays.
+    let hdir = if s.facing < 0.0 { -1.0 } else { 1.0 };
+    let hgrav = if s.grav_dir < 0.0 { -1.0 } else { 1.0 };
+    let head_anchor = part_pos(s, seat_drop, HEAD_PIVOT, s.head_rotation);
+    let helmet_offset = [helmet_off[0] + mount_pos[0], helmet_off[1] + mount_pos[1]];
+    let helmet_head = |dx: f32, dy: f32| -> [f32; 2] {
+        [
+            head_anchor[0] + helmet_offset[0] + dx,
+            head_anchor[1] + helmet_offset[1] + dy,
+        ]
+    };
+    let armor_head_tex = |h: i16| -> Option<BgTex> {
+        match h {
+            101 => a.armor_head_spectre_hood,
+            156 => a.armor_head_spectre_mask,
+            195 => a.armor_head_party_hat,
+            _ => a.armor_head.get(h.max(0) as usize).copied().flatten(),
+        }
+    };
+    let armor_head_color = tint(s.light_head, ARMOR_WHITE);
+    let skin_head_color = tint(s.light_head, s.skin_color);
+    let head_color = if head > 0 && crate::id_tables::head_uses_skin_color(head) {
+        skin_head_color
     } else {
-        out.extend(hair_layers);
-        out.extend(helmet_layers);
+        armor_head_color
+    };
+    // `DrawPlayer_21_Head_GetSpecialHatDrawPosition` (`:2561-2572`): the
+    // floored hat anchor (`Position + anchor + helmetOffset + hatOffset *
+    // Directions + headgear vector + headVect`, +12 when gravDir is −1).
+    let special_hat_pos = |hat: [f32; 2]| -> [f32; 2] {
+        let row = (s.body_frame as usize).min(19);
+        let vec_y = crate::player::offsets_player_headgear_y(row) * hgrav;
+        let mut x = (head_anchor[0] + helmet_offset[0] + hat[0] * hdir).floor();
+        let mut y = (head_anchor[1] + helmet_offset[1] + hat[1] * hgrav + vec_y).floor();
+        x += 20.0;
+        y += 22.4;
+        if s.grav_dir == -1.0 {
+            y += 12.0;
+        }
+        [x.floor(), y.floor()]
+    };
+    if flag4 && hs.full_hair {
+        // `:2143-2160`: full 56-px ArmorHead frame, then the normal hair.
+        push_head_sprite(
+            &mut out,
+            PlayerPart::Helmet,
+            armor_head_tex(head),
+            |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+            helmet_head(0.0, 0.0),
+            s.head_rotation,
+            head_color,
+            [40.0, 56.0],
+        );
+        if !s.invis {
+            push_part_h(
+                &mut out,
+                PlayerPart::Hair,
+                hair_tex,
+                |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
+                hair_pos,
+                s.head_rotation,
+                tint(s.light_head_bright, s.hair_color),
+                hair_height,
+            );
+        }
+    }
+    if flag4 && hs.hat_hair && !s.invis {
+        // `:2162-2167`: the ALT hair strip under a hatHair head.
+        push_part_h(
+            &mut out,
+            PlayerPart::Hair,
+            hair_alt_tex,
+            |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
+            hair_pos,
+            s.head_rotation,
+            tint(s.light_head_bright, s.hair_color),
+            hair_height,
+        );
+    }
+    if flag4 && head == 270 {
+        // `:2168-2178`: source width +2 (`Width += 2`) plus the 305 glow.
+        let uv270 = |t: &BgTex| {
+            let u = player_frame_uv(t, s.body_frame);
+            let du = (u[2] - u[0]) / 40.0;
+            flip_uv([u[0], u[1], u[2] + du * 2.0, u[3]], flip)
+        };
+        push_head_sprite(
+            &mut out,
+            PlayerPart::Helmet,
+            armor_head_tex(head),
+            uv270,
+            helmet_head(0.0, 0.0),
+            s.head_rotation,
+            armor_head_color,
+            [42.0, 56.0],
+        );
+        push_head_sprite(
+            &mut out,
+            PlayerPart::HelmetGlow,
+            player_glow_tex(a, 305),
+            uv270,
+            helmet_head(0.0, 0.0),
+            s.head_rotation,
+            [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 150.0 / 255.0],
+            [42.0, 56.0],
+        );
+    } else if flag4 && head == 282 {
+        // `:2179-2203`: the 4-rows-per-frame glow sprite animation + 357 glow.
+        let num4 = (s.misc_counter % 36 / 4) as u32;
+        let row = (s.body_frame as usize).min(19);
+        let mut vy = crate::player::offsets_player_headgear_y(row) - 2.0;
+        if s.grav_dir < 0.0 {
+            vy = -vy;
+        }
+        push_head_sprite(
+            &mut out,
+            PlayerPart::Helmet,
+            armor_head_tex(head),
+            |t| flip_uv(player_frame_uv(t, num4), flip),
+            helmet_head(0.0, vy),
+            s.head_rotation,
+            armor_head_color,
+            [40.0, 56.0],
+        );
+        push_head_sprite(
+            &mut out,
+            PlayerPart::HelmetGlow,
+            player_glow_tex(a, 357),
+            |t| flip_uv(head_frame_uv(t, 0, 0.0, 56.0), flip),
+            helmet_head(0.0, vy),
+            s.head_rotation,
+            [1.0, 1.0, 1.0, 0.0],
+            [40.0, 56.0],
+        );
+    } else if flag4 && flag {
+        // `:2204-2233`: the six flag heads crop 8 px (48-px frame) and nudge
+        // the frame Y / headVect origin.
+        let (dy_px, origin_y, crop) = if s.grav_dir == 1.0 {
+            if s.body_frame != 0 { (2.0, -2.0, 48.0) } else { (0.0, 0.0, 48.0) }
+        } else if s.body_frame != 0 {
+            (2.0, 10.0, 48.0)
+        } else {
+            (0.0, 0.0, 56.0)
+        };
+        let pivot = [0.0, HEAD_PIVOT[1] - origin_y];
+        let pos = part_pos(s, seat_drop, pivot, s.head_rotation);
+        push_head_sprite(
+            &mut out,
+            PlayerPart::Helmet,
+            armor_head_tex(head),
+            |t| flip_uv(head_frame_uv(t, s.body_frame, -dy_px, crop), flip),
+            [pos[0] + helmet_offset[0], pos[1] + helmet_offset[1] + origin_y],
+            s.head_rotation,
+            head_color,
+            [40.0, crop],
+        );
+    } else if flag4 && head == 259 {
+        // `:2234-2258`: the 27-frame rabbit-order head stack (item 4955).
+        if let Some(tex) = armor_head_tex(head) {
+            let fh = tex.h / 27.0;
+            let origin = [tex.w / 2.0, fh / 2.0];
+            let frame = s.rabbit_order_frame.rem_euclid(27);
+            let num6 = if s.baby_bird { 1.0 } else { 0.0 };
+            let base = special_hat_pos([1.0 + num6 * 2.0, -26.0 - 6.0 * num6]);
+            let hat_stacks = s.hat_stacks_4955.clamp(0, 2);
+            let num7 = std::f32::consts::PI / 60.0;
+            let raw_x = s.origin[0] + 10.0;
+            let num8 = (num7 * raw_x) % (std::f32::consts::PI * 2.0);
+            for num9 in (0..hat_stacks).rev() {
+                let ang = num8 + num7 * num9 as f32;
+                let x = -ang.sin() * (num9 as f32 / 30.0) * 2.0
+                    - num9 as f32 * 2.0 * hdir;
+                let p = [
+                    base[0] + x - origin[0],
+                    base[1] + (num9 as f32 * -14.0) * hgrav - origin[1],
+                ];
+                push_head_sprite(
+                    &mut out,
+                    PlayerPart::Helmet,
+                    Some(tex),
+                    |t| flip_uv(strip_uv(t, frame, 27), flip),
+                    p,
+                    s.head_rotation,
+                    armor_head_color,
+                    [tex.w, fh],
+                );
+            }
+        }
+        if !s.invis {
+            push_part_h(
+                &mut out,
+                PlayerPart::Hair,
+                hair_tex,
+                |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
+                hair_pos,
+                s.head_rotation,
+                tint(s.light_head_bright, s.hair_color),
+                hair_height,
+            );
+        }
+    } else if flag4 && head > 0 && (head as i32) < crate::id_tables::ARMOR_HEAD_COUNT && !flag2 {
+        // `:2259-2421`: `!(invis & flag3)` gates the whole normal arm.
+        if !(s.invis && flag3) {
+            if head == 13 {
+                // `:2263-2275`: the stacked hat (item 205) copies.
+                let hat_stacks = s.hat_stacks_205.clamp(0, 2);
+                let num10 = std::f32::consts::PI / 60.0;
+                let raw_x = s.origin[0] + 10.0;
+                let num11 = (num10 * raw_x) % (std::f32::consts::PI * 2.0);
+                for i in 0..hat_stacks {
+                    let ang = num11 + num10 * i as f32;
+                    let x = -ang.sin() * (i as f32 / 30.0) * 2.0;
+                    push_head_sprite(
+                        &mut out,
+                        PlayerPart::Helmet,
+                        armor_head_tex(head),
+                        |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+                        helmet_head(x, -(4 * i) as f32),
+                        s.head_rotation,
+                        armor_head_color,
+                        [40.0, 56.0],
+                    );
+                }
+            } else if head == 265 {
+                // `:2276-2313`: the 6-frame rabbit-order hat stack (item 5004).
+                if let Some(tex) = armor_head_tex(head) {
+                    let fh = tex.h / 6.0;
+                    let origin = [tex.w / 2.0, fh / 2.0];
+                    let base = special_hat_pos([0.0, -9.0]);
+                    let hat_stacks = s.hat_stacks_5004.clamp(0, 2);
+                    let num13 = std::f32::consts::PI / 60.0;
+                    let raw_x = s.origin[0] + 10.0;
+                    let num14 = (num13 * raw_x) % (std::f32::consts::PI * 2.0);
+                    let num15 = hat_stacks * 4 + 2;
+                    let mut num16 = 0;
+                    let flag6 = (s.global_time + 180.0) % 600.0 < 60.0;
+                    for num17 in (0..num15).rev() {
+                        let (frame, num18) = if num17 == num15 - 1 {
+                            (0, 2)
+                        } else if num17 == 0 {
+                            (5, 0)
+                        } else {
+                            let f = 1 + (num16 % 4);
+                            num16 += 1;
+                            (f, 0)
+                        };
+                        if frame == 3 && flag6 {
+                            continue;
+                        }
+                        let ang = num14 + num13 * num17 as f32;
+                        let x2 = -ang.sin() * (num17 as f32 / 10.0) * 4.0
+                            - num17 as f32 * 0.1 * hdir;
+                        let p = [
+                            base[0] + x2 - origin[0],
+                            base[1] + (num17 as f32 * -4.0 + num18 as f32) * hgrav
+                                - origin[1],
+                        ];
+                        push_head_sprite(
+                            &mut out,
+                            PlayerPart::Helmet,
+                            Some(tex),
+                            |t| flip_uv(strip_uv(t, frame, 6), flip),
+                            p,
+                            s.head_rotation,
+                            armor_head_color,
+                            [tex.w, fh],
+                        );
+                    }
+                }
+            } else {
+                // `:2314-2419`: the generic head — 52-px crop, UseSkinColor,
+                // 288 Extra[284], 292 Extra[300], 109 Extra[276], glow masks
+                // and the 211 glow copies.
+                let hv_shift = if s.grav_dir == 1.0 { 0.0 } else { 4.0 };
+                let pivot = [0.0, HEAD_PIVOT[1] + if s.grav_dir == 1.0 { 0.0 } else { -4.0 }];
+                let pos = part_pos(s, seat_drop, pivot, s.head_rotation);
+                let pos = [
+                    pos[0] + helmet_offset[0],
+                    pos[1] + helmet_offset[1] + hv_shift,
+                ];
+                let local_origin = if s.grav_dir == 1.0 { 0.0 } else { -4.0 };
+                let _ = local_origin;
+                let color3 = if crate::id_tables::head_uses_skin_color(head) {
+                    skin_head_color
+                } else {
+                    armor_head_color
+                };
+                let mut value3 = armor_head_tex(head);
+                if s.mount.map_or(false, |m| m.id == 54) && head == 288 {
+                    value3 = a.extra_284;
+                }
+                push_head_sprite(
+                    &mut out,
+                    PlayerPart::Helmet,
+                    value3,
+                    |t| flip_uv(head_frame_uv(t, s.body_frame, 0.0, 52.0), flip),
+                    pos,
+                    s.head_rotation,
+                    color3,
+                    [40.0, 52.0],
+                );
+                if head == 292 {
+                    push_head_sprite(
+                        &mut out,
+                        PlayerPart::HelmetOverlay,
+                        a.extra_300,
+                        |t| flip_uv(head_frame_uv(t, s.body_frame, 0.0, 52.0), flip),
+                        pos,
+                        s.head_rotation,
+                        skin_head_color,
+                        [40.0, 52.0],
+                    );
+                }
+                if head == 109 {
+                    push_head_sprite(
+                        &mut out,
+                        PlayerPart::HelmetOverlay,
+                        a.extra_276,
+                        |t| flip_uv(head_frame_uv(t, s.body_frame, 0.0, 52.0), flip),
+                        pos,
+                        s.head_rotation,
+                        color3,
+                        [40.0, 52.0],
+                    );
+                }
+                let (glow_id, glow_color) = head_glow_info(s);
+                if glow_id != -1 && glow_id != 309 {
+                    let copies = if glow_id == 273 { 2 } else { 1 };
+                    for _ in 0..copies {
+                        push_head_sprite(
+                            &mut out,
+                            PlayerPart::HelmetGlow,
+                            player_glow_tex(a, glow_id as u16),
+                            |t| flip_uv(head_frame_uv(t, s.body_frame, 0.0, 52.0), flip),
+                            pos,
+                            s.head_rotation,
+                            glow_color,
+                            [40.0, 52.0],
+                        );
+                    }
+                }
+                if head == 211 {
+                    let glow_color = [100.0 / 255.0, 100.0 / 255.0, 100.0 / 255.0, 0.0];
+                    for _ in 0..4 {
+                        push_head_sprite(
+                            &mut out,
+                            PlayerPart::HelmetGlow,
+                            player_glow_tex(a, 241),
+                            |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+                            helmet_head(0.0, 0.0),
+                            s.head_rotation,
+                            glow_color,
+                            [40.0, 56.0],
+                        );
+                    }
+                }
+            }
+        }
+    } else if flag4
+        && !s.invis
+        && (s.face < 0
+            || !crate::id_tables::FACE_PREVENT_HAIR_DRAW.contains(&(s.face as i32)))
+    {
+        // `:2422-2427`: the normal hair arm (head 28 or no headgear).
+        push_part_h(
+            &mut out,
+            PlayerPart::Hair,
+            hair_tex,
+            |t| flip_uv(hair_uv_height(t, s.body_frame, hair_height), flip),
+            hair_pos,
+            s.head_rotation,
+            tint(s.light_head_bright, s.hair_color),
+            hair_height,
+        );
+    }
+    if flag4 && head == 205 {
+        // `:2445-2451`: the 205 robe hood Extra[77], `colorHead`/skin dye.
+        push_head_sprite(
+            &mut out,
+            PlayerPart::HelmetOverlay,
+            a.extra_77,
+            |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+            helmet_head(0.0, 0.0),
+            s.head_rotation,
+            skin_head_color,
+            [40.0, 56.0],
+        );
+    }
+    if flag4 && head == 214 && !s.invis {
+        // `:2452-2471`: the helmet fade Extra[90], frame row 0.
+        let num22 = s.misc_counter as f32 / 300.0;
+        let c200 = [200.0 / 255.0, 200.0 / 255.0, 200.0 / 255.0, 0.0];
+        let transparent = [0.0, 0.0, 0.0, 0.0];
+        let mut color = [0.0, 0.0, 0.0, 0.0];
+        if num22 >= 0.8 {
+            let t = ((num22 - 0.8) / (0.9 - 0.8)).clamp(0.0, 1.0);
+            color = lerp4(transparent, c200, t);
+        }
+        if num22 >= 0.9 {
+            let t = ((num22 - 1.0) / (0.9 - 1.0)).clamp(0.0, 1.0);
+            color = lerp4(transparent, c200, t);
+        }
+        for ch in &mut color {
+            *ch *= s.stealth;
+        }
+        let row = (s.body_frame as usize).min(19);
+        let og_y = crate::player::offsets_player_headgear_y(row);
+        push_head_sprite(
+            &mut out,
+            PlayerPart::HelmetOverlay,
+            a.extra_90,
+            |t| flip_uv(head_frame_uv(t, 0, 0.0, 56.0), flip),
+            helmet_head(0.0, -og_y),
+            s.head_rotation,
+            color,
+            [40.0, 56.0],
+        );
+    }
+    if flag4 && head == 137 {
+        // `:2472-2486`: the JackHat plus its 7 flame copies (the port has no
+        // itemFlamePos table, so the offsets are zero).
+        push_head_sprite(
+            &mut out,
+            PlayerPart::HelmetOverlay,
+            a.jack_hat,
+            |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+            helmet_head(0.0, 0.0),
+            s.head_rotation,
+            [1.0, 1.0, 1.0, 1.0],
+            [40.0, 56.0],
+        );
+        for l in 0..7i32 {
+            let v = (110 - l * 10) as f32 / 255.0;
+            push_head_sprite(
+                &mut out,
+                PlayerPart::HelmetOverlay,
+                a.jack_hat,
+                |t| flip_uv(player_frame_uv(t, s.body_frame), flip),
+                helmet_head(0.0, 0.0),
+                s.head_rotation,
+                [v, v, v, v],
+                [40.0, 56.0],
+            );
+        }
+    }
+    if s.baby_bird {
+        // `:2487-2513`: the baby-bird Extra[100] overlay.
+        let mut pos2 = [0.0f32, 0.0];
+        match s.mount.map_or(-1, |m| m.id) {
+            52 => pos2 = [0.0, 6.0 * hgrav],
+            54 => {
+                let m = mount_head_offset(s);
+                pos2 = [m[0] - 2.0 * hdir, m[1] + 2.0 * hgrav];
+            }
+            _ => {}
+        }
+        let row = (s.body_frame as usize).min(19);
+        let og_y = crate::player::offsets_player_headgear_y(row) * hgrav;
+        push_head_sprite(
+            &mut out,
+            PlayerPart::HelmetOverlay,
+            a.extra_100,
+            |t| flip_uv(head_frame_uv(t, 0, 0.0, 56.0), flip),
+            [head_anchor[0] + pos2[0], head_anchor[1] + pos2[1] + og_y],
+            s.head_rotation,
+            armor_head_color,
+            [40.0, 56.0],
+        );
     }
     // `:216` 21_1_Magiluminescence — after the head, before 22_FaceAcc.
     if let Some(mag) = magilum_layer(s, a) {
@@ -6421,6 +6841,10 @@ fn held_item_layers_inner(
     // origin4/origin7 only (`:3381-3491`), so the per-item `vector2`
     // (`Player.cs:51385-51541`, e.g. the 3349 (2,−2) nudge) never moves it.
     if s.use_style != 5 {
+        // `:3175`: `vector = new Vector2((int)(ItemLocation.X - screenPosition.X),
+        // (int)(ItemLocation.Y - screenPosition.Y))` — the screen anchor
+        // truncates to whole pixels before the rotated top-left is computed.
+        anchor = [(anchor[0] as i32) as f32, (anchor[1] as i32) as f32];
         origin[0] += item_off[0];
         origin[1] += item_off[1];
     }
@@ -6429,15 +6853,15 @@ fn held_item_layers_inner(
     // (Dead Cells Swarm Grenade) always overrides the grip origin with
     // `vector3 = ((direction == -1) ? W - 6 : 6, H - 6)`, applied after
     // `origin += vector2` (`:3303-3306`).
-    if s.item_type == 5466
-        || (s.is_display_doll_or_inanimate && matches!(s.item_type, 1827 | 3352))
+    if drawn_kind == 5466
+        || (s.is_display_doll_or_inanimate && matches!(drawn_kind, 1827 | 3352))
     {
         origin = [if dir < 0.0 { w - 6.0 } else { 6.0 }, h - 6.0];
     }
     // `:3195-3216`: the 425/507 vanity swords flip vertically (the default
     // `itemEffect` is `FlipHorizontally`, set by `BoringSetup` `:439`).
     let mut flip_h = dir < 0.0;
-    let mut flip_v = matches!(s.item_type, 425 | 507);
+    let mut flip_v = matches!(drawn_kind, 425 | 507);
     // `PlayerDrawSet.cs:1737-1755`: the per-item `itemEffect` XOR — 4343/4344
     // toggle the horizontal flip, 3182/3184/3185/3782 both.
     if matches!(s.item_type, 4343 | 4344) {
@@ -6448,7 +6872,7 @@ fn held_item_layers_inner(
     }
     // `:3217-3221`: the umbrella pair drops 22 px and takes the −1.57*dir
     // rotation once its item rotation is non-zero.
-    if matches!(s.item_type, 946 | 4707) && rotation != 0.0 {
+    if matches!(drawn_kind, 946 | 4707) && rotation != 0.0 {
         anchor[1] -= 22.0;
         rotation = 1.57 * dir;
     }
@@ -6457,7 +6881,7 @@ fn held_item_layers_inner(
     // `:3338-3361`: the Nebula Arcanum (3476) and Lawn Mower (4049) special
     // draws — the `Extra[64]` / `Extra[92]` frame strips replace the ordinary
     // item sprite (the C# `return`s without drawing it).
-    if matches!(s.item_type, 3476 | 4049) {
+    if matches!(drawn_kind, 3476 | 4049) {
         let mut out = Vec::new();
         let (sin_r, cos_r) = s.item_rotation.sin_cos();
         let color_f32 = |c: [u8; 4]| -> [f32; 4] {
@@ -6468,7 +6892,7 @@ fn held_item_layers_inner(
                 c[3] as f32 / 255.0,
             ]
         };
-        if s.item_type == 3476 {
+        if drawn_kind == 3476 {
             if let Some(extra) = a.and_then(|a| a.extra_64) {
                 let fw = extra.w;
                 let fh = (extra.h / 9.0).floor();
@@ -6569,8 +6993,8 @@ fn held_item_layers_inner(
     }];
     // `:3437-3441`: the Apprentice Staff T3 (3870) glow overlay; the C#
     // staff arm returns right after it (`:3442`).
-    if s.use_style == 5 && is_staff(s.item_type) {
-        if s.item_type == 3870 {
+    if s.use_style == 5 && is_staff(drawn_kind) {
+        if drawn_kind == 3870 {
             if let Some(glow) = a.and_then(|a| player_glow_tex(a, 238)) {
                 out.push(LayerSprite {
                     part: PlayerPart::HeldItem,
@@ -6589,7 +7013,7 @@ fn held_item_layers_inner(
         return out;
     }
     // `:3444-3453`: the charged blaster (5118) draws its single base pass.
-    if s.use_style == 5 && s.item_type == 5118 {
+    if s.use_style == 5 && drawn_kind == 5118 {
         return out;
     }
     // `:3467-3471` (useStyle-5 generic) / `:3494-3498` (default): the
@@ -6644,7 +7068,7 @@ fn held_item_layers_inner(
         // `GlowMask[220]` around the grip, tinted
         // `new Color(80,40,252,0) * (num10/2*0.3 + 0.85) * 0.5` through
         // `ApplyStealthToColor` (`:3483`).
-        if s.item_type == 3788 {
+        if drawn_kind == 3788 {
             if let Some(glow) = a.and_then(|a| player_glow_tex(a, 220)) {
                 let angle = (s.misc_counter as f32 / 75.0) * std::f32::consts::TAU;
                 let num10 = angle.cos();
@@ -6695,7 +7119,7 @@ fn held_item_layers_inner(
                 flip_v,
             );
             let mut colors = vec![glow_color];
-            if matches!(s.item_type, 5670 | 5671) {
+            if matches!(drawn_kind, 5670 | 5671) {
                 let shoot = def.and_then(|d| d.projectile).unwrap_or(0);
                 let c = crate::ui::slot::phase_color(shoot, s.misc_counter, true);
                 let c = [
@@ -8367,7 +8791,7 @@ fn magilum_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSpri
     })
 }
 
-/// `DrawPlayer_24_Pulley` (`:2936-2952`): the rope-climb pulley sprite while
+/// `DrawPlayer_24_Pulley` (`:3034-3055`): the rope-climb pulley sprite while
 /// `pulley && itemAnimation == 0`.
 fn pulley_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
     if !s.pulley || s.swing != 0.0 {
@@ -8398,7 +8822,7 @@ fn pulley_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprit
     })
 }
 
-/// `DrawPlayer_26_SolarShield` (`:3026-3041`): the Solar Flare shield's
+/// `DrawPlayer_26_SolarShield` (`:3130-3146`): the Solar Flare shield's
 /// `Extra[61..63]` sprite at the orb position.
 fn solar_shield_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<LayerSprite> {
     if s.solar_shields <= 0 || s.shadow != 0.0 || s.dead {
@@ -8485,7 +8909,7 @@ fn ice_barrier_layer(s: &PlayerCompositeState, a: &PlayerAssets) -> Option<Layer
     })
 }
 
-/// `DrawPlayer_36_CTG` (`:3928-4005`): the orbiting large-gem ring above the
+/// `DrawPlayer_36_CTG` (`:4051-4127`): the orbiting large-gem ring above the
 /// player. `mouseTextColor` is 255 in the port (no HUD pulse source).
 fn ctg_layers(s: &PlayerCompositeState, a: &PlayerAssets) -> Vec<LayerSprite> {
     if s.shadow != 0.0 || s.owned_large_gems == 0 {
@@ -10021,6 +10445,8 @@ mod tests {
             wing_glow: Vec::new(),
             player_glow: Vec::new(),
             extra_73: None,
+            extra_64: None,
+            extra_92: None,
             extra_143: None,
             extra_77: None,
             extra_90: None,
@@ -10160,6 +10586,9 @@ mod tests {
             stealth: 1.0,
             shroomite_stealth: false,
             set_vortex: false,
+            local_misc_counter: 0,
+            using_biome_torches: false,
+            drawn_kind: 0,
             is_display_doll_or_inanimate: false,
             selected_drawn_projectile: None,
             head_armor: -1,
@@ -12196,6 +12625,8 @@ mod player_draw_tests {
             wing_glow: Vec::new(),
             player_glow: Vec::new(),
             extra_73: None,
+            extra_64: None,
+            extra_92: None,
             extra_143: None,
             extra_77: None,
             extra_90: None,
@@ -12331,6 +12762,9 @@ mod player_draw_tests {
             stealth: 1.0,
             shroomite_stealth: false,
             set_vortex: false,
+            local_misc_counter: 0,
+            using_biome_torches: false,
+            drawn_kind: 0,
             is_display_doll_or_inanimate: false,
             selected_drawn_projectile: None,
             mount: None,
@@ -13460,9 +13894,11 @@ mod player_draw_tests {
             extra < *held.last().unwrap(),
             "30_BladedGlove (:241) draws OVER the 54 strip (:239)"
         );
+        // The composite `AccHandsOnComposite` piece on mount 54 is blanked by
+        // the hide pass; the visible one is the legacy `29_OnhandAcc` sheet.
         let onhand = out
             .iter()
-            .position(|l| l.part == PlayerPart::HandOnAcc)
+            .rposition(|l| l.part == PlayerPart::HandOnAcc)
             .expect("29_OnhandAcc");
         let front = out
             .iter()
@@ -13682,6 +14118,9 @@ mod w5_player_visual_tests {
             stealth: 1.0,
             shroomite_stealth: false,
             set_vortex: false,
+            local_misc_counter: 0,
+            using_biome_torches: false,
+            drawn_kind: 0,
             is_display_doll_or_inanimate: false,
             selected_drawn_projectile: None,
             head_armor: -1,

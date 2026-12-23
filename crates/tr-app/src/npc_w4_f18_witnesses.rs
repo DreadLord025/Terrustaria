@@ -78,6 +78,7 @@ fn pin(
     );
     assert_eq!(crate::bestiary_data::rarity(kind.cs_id() as i32), rarity, "{kind:?} rarity");
     assert_eq!(kind.lava_immune(), lava_immune, "{kind:?} lavaImmune");
+    assert_eq!(shell.live_lava_immune, lava_immune, "{kind:?} spawn lavaImmune");
     assert_eq!(kind.no_tile_collide(), no_tile_collide, "{kind:?} noTileCollide");
     assert_eq!(
         shell.dont_take_damage_from_hostiles, dont_hostiles,
@@ -290,19 +291,15 @@ fn w4_f18_cultist_archer_blue_379_full_row() {
     assert_eq!(NpcKind::CultistArcherBlue.cs_id(), 379);
     let shell = Npc::new(NpcKind::CultistArcherBlue, 0.0, 0.0, 1, 0.0);
     assert!(!shell.chaseable, "the chaseable = false row");
+    assert!(crate::app::App::npc_net_always(379), "the :13893 netAlways = true row");
     // `NPC.cs:59759` puts 379/380 in the AI_003 shooter block, whose
-    // movement tail defaults `num181 = 1f` (`:60409-60411`; no 379/380
-    // override in the `:60412-60448` ladder) and clamps `velocity.X` to
-    // `±num181` (`:60460-60482`) — the pair DOES have a 1f AI_003 walk
-    // cap. The port's `ai3_walk_speed` table omits 379/380 (they are not
-    // in the `num107` walker), and `update_cultist_archer` supplies the
-    // 1f cap through `ai3_walk_speed().unwrap_or(1.0)` — pin the
-    // EFFECTIVE cap through a live walk tick.
-    assert_eq!(
-        NpcKind::CultistArcherBlue.ai3_walk_speed().unwrap_or(1.0),
-        1.0,
-        "the AI_003 shooter default walk cap (num181 = 1f)"
-    );
+    // movement tail defaults `num181 = 1f`, `num182 = 0.07f`,
+    // `num183 = 0.8f` (`:60409-60411`; no 379/380 override in the
+    // `:60412-60448` ladder): `velocity.X += 0.07` toward the facing up
+    // to `±1f` (`:60467-60482`), and a grounded over-cap tick brakes
+    // `velocity *= 0.8` (`:60460-60466`). `update_cultist_archer` carries
+    // the tail directly — drive live walk ticks to pin the ramp, the cap
+    // and the brake.
     let w = tr_core::World::new("w".into(), 100, 100);
     let mut player = crate::player::Player::spawn(&w);
     player.x = 400.0;
@@ -316,6 +313,24 @@ fn w4_f18_cultist_archer_blue_379_full_row() {
     // `NPC.cs:60467-60474` — the first walk tick from rest accelerates by
     // num182 = 0.07 toward ±num181 = 1f (not an instant snap to 1.0).
     assert!((archer.vx - 0.07).abs() < 1e-6, "the first walk tick accelerates by 0.07: {}", archer.vx);
+    // The ramp keeps adding num182 and clamps at ±1f (tick 15: 14 x 0.07
+    // = 0.98 -> +0.07 = 1.05 -> clamped to 1.0).
+    for tick in 2..=15 {
+        archer.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+        let want = (0.07 * tick as f32).min(1.0);
+        assert!(
+            (archer.vx - want).abs() < 1e-5,
+            "walk tick {tick}: vx {} != {want}",
+            archer.vx
+        );
+    }
+    assert_eq!(archer.vx, 1.0, "the ±1f cap holds at tick 15");
+    // `NPC.cs:60460-60465` — an over-cap grounded tick brakes velocity by
+    // num183 = 0.8 (both components).
+    archer.vx = 2.0;
+    archer.vy = 0.0;
+    archer.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
+    assert!((archer.vx - 1.6).abs() < 1e-5, "the over-cap brake is x0.8: {}", archer.vx);
 }
 
 #[test]
@@ -330,6 +345,7 @@ fn w4_f18_cultist_archer_white_380_full_row() {
     assert_eq!(crate::render::entities::texture_net_id(NpcKind::CultistArcherWhite), 380);
     let shell = Npc::new(NpcKind::CultistArcherWhite, 0.0, 0.0, 1, 0.0);
     assert!(!shell.chaseable);
+    assert!(crate::app::App::npc_net_always(380), "the :13893 netAlways = true row");
 }
 
 #[test]

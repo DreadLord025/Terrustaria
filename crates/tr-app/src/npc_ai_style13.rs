@@ -518,11 +518,10 @@ mod tests {
             (NpcKind::ManEater, 43u16, 30.0f32, 30.0f32, 34, 10, 110, Some(0.0f32), Some(350.0f32), false),
             (NpcKind::Snatcher, 56, 30.0, 30.0, 25, 10, 60, Some(0.0), Some(90.0), false),
             (NpcKind::Clinger, 101, 30.0, 30.0, 70, 30, 320, Some(0.2), Some(600.0), true),
-            // `AngryTrapper`'s `knockBackResist = 0.25f` (`:11259`) and
-            // `value = 650f` (`:11261`) rows are still missing from
-            // `npc.rs`'s `knock_back_resist()`/`value()` tables
-            // (BLOCKED-CROSSFILE) — those two cells stay unpinned.
-            (NpcKind::AngryTrapper, 175, 30.0, 30.0, 100, 30, 300, None, None, false),
+            // `knockBackResist = 0.25f` (`NPC.cs:11259`) and `value = 650f`
+            // (`:11261`): the live `npc.rs` rows carry both, so the census
+            // pins them here.
+            (NpcKind::AngryTrapper, 175, 30.0, 30.0, 100, 30, 300, Some(0.25), Some(650.0), false),
             (NpcKind::FungiBulb, 259, 20.0, 20.0, 24, 4, 90, Some(0.0), Some(350.0), false),
             (NpcKind::GiantFungiBulb, 260, 36.0, 36.0, 70, 20, 300, Some(0.0), Some(1250.0), false),
         ];
@@ -830,5 +829,37 @@ mod tests {
             }
         }
         assert_eq!(rng, UnifiedRandom::new(123), "400 ticks, zero draws");
+    }
+
+    /// `NPC.cs:22760` — `FixExploitManEaters.ProtectSpot(num217, num218)`:
+    /// a live anchor registers its tile in the tick's protected-spot set
+    /// (`WorldGen.cs:64180`'s `KillTile` guard consults it; `Main.cs:18191`
+    /// clears it per tick); the inactive-anchor arm returns before it.
+    #[test]
+    fn w4_d23_s13_the_active_anchor_protects_its_tile() {
+        let w = anchor_world();
+        let p = player_at(&w, 1700.0, 1600.0);
+        tr_core::edit::clear_protected_spots();
+        assert!(!tr_core::edit::spot_protected(100, 100), "fresh tick: unprotected");
+        let mut n = member(&STYLE13_ROWS[0], 1600.0, 1600.0);
+        let mut rng = UnifiedRandom::new(9);
+        let _ = ai_style13(&mut n, &w, &[cand(&p)], 0, 43, false, &mut rng);
+        assert!(
+            tr_core::edit::spot_protected(100, 100),
+            "the active anchor protects its tile (:22760)"
+        );
+        assert!(!tr_core::edit::spot_protected(101, 100), "only the anchor tile");
+        // An inactive anchor returns before ProtectSpot (`:22753-22759`).
+        tr_core::edit::clear_protected_spots();
+        let mut w2 = anchor_world();
+        let i = w2.index(100, 100);
+        w2.tiles[i].flags &= !FLAG_ACTIVE;
+        let mut dead = member(&STYLE13_ROWS[0], 1600.0, 1600.0);
+        let _ = ai_style13(&mut dead, &w2, &[cand(&p)], 0, 43, false, &mut rng);
+        assert!(
+            !tr_core::edit::spot_protected(100, 100),
+            "the inactive anchor registers nothing"
+        );
+        tr_core::edit::clear_protected_spots();
     }
 }

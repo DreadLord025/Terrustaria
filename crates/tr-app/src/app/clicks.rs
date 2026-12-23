@@ -1829,7 +1829,7 @@ impl App {
         }
         // `OverrideLeftClick`'s cursor-3 arm (`ItemSlot.cs:745-756`): the
         // equip contexts are `canLoadoutShareAt`, so Alt+click toggles the
-        // loadout share (`ToggleLoadoutShare`, `:879-889`) and consumes the
+        // loadout share (`ToggleLoadoutShare`, `ItemSlot.cs:851-861`) and consumes the
         // press before the movement arms (`LeftClick:922-926` returns on it).
         if left && self.cursor_override == CURSOR_FAVORITE {
             self.toggle_loadout_share(context, idx);
@@ -2586,15 +2586,25 @@ impl App {
                 }
             }
         }
+        // `Main.DrawInterface_26_InterfaceLogic3` (`Main.cs:46902-46909`):
+        // whenever `Main.playerInventory` is false (the fullscreen map sets it
+        // via `Player.TryOpeningFullscreenMap`, `Player.cs:29350`; death does
+        // likewise) the modern panel is closed quietly — `NewCraftingUI.Close(
+        // quiet: true)` → `_ui.SetState(null)` → `OnDeactivate`
+        // (`NewCraftingUI.cs:866-881`, `:917-924`), no sound. The next `Open`
+        // → `OnActivate` (`:907-915`) clears the search bar and active tabs.
+        if self.crafting_open && !self.inventory_open {
+            self.crafting_open = false;
+        }
         // The modern panel only draws inside `Main.DrawInventory`
-        // (`Main.cs:41706-41709`), so visibility is `crafting_open &&
+        // (`Main.cs:42800-42804`), so visibility is `crafting_open &&
         // inventory_open`.
         let panel_visible = self.crafting_open && self.inventory_open;
-        // `NewCraftingUI.OnActivate` (`:901-909`): every UI-state re-entry
+        // `NewCraftingUI.OnActivate` (`:907-915`): every UI-state re-entry
         // starts with an empty search bar and no active tabs. The latch rides
-        // `crafting_open` (the port's `NewCraftingUI.Visible`), NOT the
-        // inventory: a fullscreen map hides the inventory without deactivating
-        // the panel, so it must not clear the query (K2-13 review).
+        // `crafting_open` (the port's `NewCraftingUI.Visible`); a hidden
+        // inventory has already closed the panel quietly above, so the next
+        // open is a real OnActivate edge.
         // `OnDeactivate` (`:911-918`) drops the station filter (`_filter =
         // null`), so the close edge clears it too — otherwise a close/reopen
         // through the pips toggle would keep the old station's recipe list.
@@ -2650,7 +2660,7 @@ impl App {
         }
         let (sw, sh) = self.hud_screen_size();
         let screen = Vec2::new(sw, sh);
-        // `Main.cs:41711`: the closed toggles only draw (and therefore only
+        // `Main.cs:42804`: the closed toggles only draw (and therefore only
         // hit-test/tick) outside the reforge menu, an in-use tile-entity
         // anchor and the enabled Journey powers menu.
         let closed_toggles = self.closed_craft_toggles_visible();
@@ -2663,7 +2673,7 @@ impl App {
         // `Main.DoStatefulTickSound(ref Main.GridToggleMouseOverCrafting, flag)`
         // (`CraftingUI.cs:333`) — the grid toggle's own enter cue. The C# runs it
         // in BOTH states: `NewCraftingUI.DrawChildren` while the panel is open
-        // and `Main.DrawInventory` (`Main.cs:41722-41727`) while it is closed,
+        // and `Main.DrawInventory` (`Main.cs:42819-42821`) while it is closed,
         // so the latch follows the correct centre (K2-8 review).
         if self.inventory_open
             && (panel_visible || closed_toggles)
@@ -2678,7 +2688,7 @@ impl App {
             if !closed_toggles {
                 return false;
             }
-            // `Main.DrawInventory`'s closed-state pips toggle (`Main.cs:41722-41727`):
+            // `Main.DrawInventory`'s closed-state pips toggle (`Main.cs:42819-42821`):
             // its left press runs `CraftingUI.DrawGridToggle` → `NewCraftingUI.
             // ToggleInInventory` (`CraftingUI.cs:299-317`, `NewCraftingUI.cs:918-928`),
             // i.e. `Open` when the panel is closed. `Open` plays sound 10 (10 →
@@ -2697,16 +2707,16 @@ impl App {
                 return true;
             }
             // The closed nearby-chests toggle is drawn 40 px below the grid
-            // toggle (`Main.cs:41729-41732`) and is left-only, on the press
-            // edge (`CraftingUI.cs:346` reads `mouseLeft && mouseLeftRelease`).
+            // toggle (`Main.cs:42821-42824`) and is left-only, on the press
+            // edge (`CraftingUI.cs:347` reads `mouseLeft && mouseLeftRelease`).
             if self.ui_left_press
                 && self.inventory_open
                 && ui::crafting::inventory_nearby_toggle_hit(screen, self.hud_pointer())
             {
                 self.settings.craft_from_nearby_chests =
                     !self.settings.craft_from_nearby_chests;
-                self.audio.play_menu("Menu_Tick"); // `:350`
-                let _ = self.settings.save(); // `Main.SaveSettings()` (`:351`)
+                self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:351`)
+                let _ = self.settings.save(); // `Main.SaveSettings()` (`:352`)
                 self.ui_left_press = false;
                 return true;
             }
@@ -2920,10 +2930,10 @@ impl App {
             self.ui_left_press = false;
             return true;
         }
-        // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-355`): the
+        // `DrawCraftFromNearbyChestsToggle` (`CraftingUI.cs:336-356`): the
         // nearby-chests toggle flips the setting, and a consumed press does not
         // reach the recipe cells. It reads `Main.mouseLeft && Main.mouseLeftRelease`
-        // (`:346`) — LEFT only, on the press edge, unlike the recipe cells'
+        // (`:347`) — LEFT only, on the press edge, unlike the recipe cells'
         // either-button arms (a held click must not re-flip every frame).
         if self.ui_left_press && ui::crafting::nearby_toggle_hit(screen, self.hud_pointer(), shift) {
             self.settings.craft_from_nearby_chests = !self.settings.craft_from_nearby_chests;
@@ -2932,8 +2942,8 @@ impl App {
             // rebuilt lookup can drop a selection the toggle made unavailable.
             // The shown list itself still re-derives every frame in the port.
             CRAFT_RESET_PENDING.with(|c| c.set(true));
-            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:350`)
-            let _ = self.settings.save(); // `Main.SaveSettings()` (`:351`)
+            self.audio.play_menu("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:351`)
+            let _ = self.settings.save(); // `Main.SaveSettings()` (`:352`)
             self.ui_left_press = false;
             return true;
         }
@@ -3221,8 +3231,8 @@ impl App {
         // draw + the single Grab voice, `LegacySoundPlayer.cs:717-727`) is the
         // faithful form; `CraftingEffects.OnCraft` runs once per
         // `CraftingRequests.CraftItem` call (`CraftingRequests.cs:119`), so
-        // this is the ONLY Grab here.
-        self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global()); // `SoundEngine.PlaySound(7)` (`CraftingEffects.cs:51`)
+        // this is the ONLY Grab here; it runs AFTER the grant block to mirror
+        // `CraftItem`'s loop-then-`OnCraft` order (`CraftingRequests.cs:102-119`).
         if !crafted.is_empty() {
             // The C# hands the result to the cursor (`Main.CraftItem_GrantItem`,
             // `Main.cs:42607-42612`); the port grants it into the inventory
@@ -3234,9 +3244,9 @@ impl App {
                 // grant's behavior (the cursor path's drop is unported here).
                 let _ = self.fill_pickup(made.kind, made.prefix, made.count);
             }
-            // `SoundEngine.PlaySound(7)` already played above (the OnCraft
-            // cue); `SpawnEffects_AfterGrantingItem` is empty
-            // (`CraftingEffects.cs:55-57`) - no second Grab.
+            // `SpawnEffects_AfterGrantingItem` is empty
+            // (`CraftingEffects.cs:55-57`) - no second Grab; the OnCraft cue
+            // plays once after the gate below.
             // `AchievementsHelper.NotifyItemCraft(Recipe)` (`:73-79`) — the
             // crafted item's id rides the event, so `BENCHED`'s workbench set
             // matches the crafted item and not any craft.
@@ -3252,6 +3262,10 @@ impl App {
                 self.stack_delay
             };
         }
+        // `CraftingEffects.OnCraft` → `SoundEngine.PlaySound(7)`
+        // (`CraftingEffects.cs:16-24`, `:51`) — unconditional, AFTER the grant
+        // loop (`CraftingRequests.cs:119`).
+        self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global()); // `SoundEngine.PlaySound(7)` (`CraftingEffects.cs:51`)
         self.ui_left_press = false;
         // The right press edge is consumed by the craft the same way
         // (`:42254`'s `flag` feeds both arms); the HELD right button keeps
@@ -8925,6 +8939,11 @@ impl App {
                 if let Some(m) = self.menu.as_mut() {
                     m.server_password.clear();
                 }
+                // `ExitServerPasswordMenu` has no hidden pending host flag:
+                // drop the Host-&-Play park so the password screen cannot
+                // reopen over a later front screen.
+                self.host_pending = false;
+                self.host_world = None;
                 self.enter_front(FrontScreen::WorldSelect);
             }
             // menuMode 889 Back (`Main.cs:50149-50152`): 11 (already queued) +
@@ -11416,8 +11435,9 @@ mod tests {
     // M3-CHEST-INT phase 4 — STORE-3: the favorite toggle + the trash swap.
     // ------------------------------------------------------------------
 
-    /// Inside the trash slot's cell — `Main.cs:42352-42353`'s (448, 258) at
-    /// scale 0.85 (`ui::inventory::trash_slot_at`).
+    /// Inside the trash slot's cell — `Main.cs:43482-43486`
+    /// (`DrawTrashItemSlot`'s `448 + 0, 258 + 0`) at scale 0.85
+    /// (`ui::inventory::trash_slot_at`).
     const TRASH_CELL: Vec2 = Vec2::new(470.0, 280.0);
 
     /// A plain open-inventory app with no container open (the favorite/trash
@@ -11481,7 +11501,9 @@ mod tests {
 
     /// Confirm P1 witness: the Settings button's per-frame layout (the same
     /// `refresh_button` the draw/hit read) must use the logical interface
-    /// screen. `Main.cs:45513-45527` runs under `SetZoom_UI`; at S>1 the
+    /// screen. `Main.cs:46717-46748` (`RefreshSettingsButtonStatus`) and
+    /// `:46750-46765` (`DrawInterface_29_SettingsButton`) run under
+    /// `SetZoom_UI`; at S>1 the
     /// physical layout sits a different place and misses the logical pointer.
     #[test]
     fn the_settings_button_layout_and_hit_use_the_logical_screen() {
@@ -11715,6 +11737,26 @@ mod tests {
             p.buffs.buff_type[0] = 1;
             p.buffs.buff_time[0] = 600;
         }
+        // An active owned minion with its item-use spawn source (the Optic
+        // Staff 2535's Retanimini 387: `TrackMinionSpawnSource`,
+        // `Projectile.cs:11077-11083`).
+        let minion_slot = app
+            .projectiles
+            .spawn_with_data_ai_owned(
+                387,
+                app.local_id as u8,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                200,
+                0.0,
+                0.0,
+                1.0,
+            )
+            .expect("the Retanimini row");
+        app.projectiles
+            .track_minion_spawn_source(minion_slot, 2535, 0);
         let loadout = prepare_loadout(&app);
         assert!(loadout.day_time);
         assert_eq!(loadout.time_of_day, 1234);
@@ -11752,7 +11794,35 @@ mod tests {
         assert_eq!(loadout.buffs.len(), 1);
         assert_eq!(loadout.buffs[0].kind_name, "ObsidianSkin");
         assert_eq!(loadout.buffs[0].time, 600);
+        assert_eq!(
+            loadout.minions,
+            vec![crate::loadout::MinionRecord {
+                item_type: 2535,
+                item_prefix: 0,
+            }],
+            "Fill(Minions) (`ScenarioTestLoadout.cs:114-128`) captured the active owned minion"
+        );
         let text = serde_json::to_string(&loadout_to_json(&loadout)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for key in [
+            "Minions",
+            "Items_Inventory",
+            "Items_Ammo",
+            "Items_Armor",
+            "Items_Equipment",
+            "Buffs",
+        ] {
+            assert!(
+                json.get(key).is_some_and(|v| v.is_array()),
+                "{key} is always a JSON array (Newtonsoft keeps the non-null Lists)"
+            );
+        }
+        assert_eq!(json["Minions"], serde_json::json!([{ "ItemType": 2535 }]));
+        // An empty loadout still writes `Minions: []` / `Items_Ammo: []`
+        // (`DefaultValueHandling.Ignore` omits only null, `ScenarioTestLoadout.cs:56-66`).
+        let empty_json = loadout_to_json(&prepare_loadout(&inv_app()));
+        assert_eq!(empty_json["Minions"], serde_json::json!([]));
+        assert_eq!(empty_json["Items_Ammo"], serde_json::json!([]));
         let round = crate::loadout::deserialize(&text).expect("round-trips");
         assert_eq!(round, loadout);
         let dir = std::env::temp_dir().join(format!("tr_f030_loadout_{}", std::process::id()));
@@ -11768,7 +11838,8 @@ mod tests {
     }
 
     /// W4-g55 — a left press-edge on a loadout button switches the set
-    /// (`Main.DrawLoadoutButtons:41975-41977` → `Player.TrySwitchingLoadout`).
+    /// (`Main.cs:43033` `DrawLoadoutButtons`; the click `:43073-43076` →
+    /// `Player.TrySwitchingLoadout`, `Player.cs:5658-5660`).
     /// At the headless 1280x720 the buttons sit at x 1236, y 174/210/246.
     #[test]
     fn w4_g55_a_loadout_button_click_switches_the_set() {
@@ -11825,7 +11896,7 @@ mod tests {
         app.equip.armor[0] = slot(90, 1);
         // Loadout 1 already shares the head slot.
         app.player.as_mut().unwrap().loadouts[1].set_shared(0, true);
-        // The hint starts on (the static-ctor default, `Player.cs:412`).
+        // The hint starts on (the static-ctor default, `Player.cs:368`).
         assert!(app.settings.show_loadout_share_hint);
         // Toggle ON: the live flag sets, the stored share clears, the hint
         // disables (`ItemSlot.cs:858`).
@@ -11846,9 +11917,10 @@ mod tests {
         assert!(!app.toggle_loadout_share(0, 0));
     }
 
-    /// W4-g55 — `UsingOrReusingItem`'s `pendingItemReuse` half (`Player.cs:4074`,
-    /// the `:5663` gate): a set latch refuses the loadout swap even with the
-    /// swing/reuse/channel timers clear; clearing it lets the swap run.
+    /// W4-g55 — `UsingOrReusingItem`'s `pendingItemReuse` half
+    /// (`Player.cs:4055-4065`, the `:5660` gate): a set latch refuses the
+    /// loadout swap even with the swing/reuse/channel timers clear; clearing
+    /// it lets the swap run.
     #[test]
     fn w4_g55_pending_item_reuse_blocks_the_loadout_swap() {
         let mut app = inv_app();
@@ -11867,7 +11939,8 @@ mod tests {
     }
 
     /// M7-UI-2b — the coin (ctx 1) and ammo (ctx 2) rows became click
-    /// surfaces. `Main.cs:41752-41782` draws them through `ItemSlot.Handle`,
+    /// surfaces. `Main.cs:42842-42877` draws them through `ItemSlot.Handle`
+    /// (`:42856` / `:42874`),
     /// so a left click runs the shared action-0 move behind
     /// `PickItemMovementAction`'s gate (`:1468-1473` coins, `:1474-1479` via
     /// `FitsAmmoSlot`) and a right click the `:1682-1691` / `:1695-1750`
@@ -11922,8 +11995,8 @@ mod tests {
     }
 
     /// S1-C-10 — the coin/ammo rows' right click is the `RightClick` pickup
-    /// block (`ItemSlot.cs:1700-1713`): one item per paced transfer
-    /// (`PickupItemIntoMouse`, `:1717-1747`), not the old half-stack split.
+    /// block (`ItemSlot.cs:1678-1691`): one item per paced transfer
+    /// (`PickupItemIntoMouse`, `:1695-1750`), not the old half-stack split.
     #[test]
     fn ui_2b_the_rows_take_one_on_right_click() {
         let mut app = inv_app();
@@ -11979,7 +12052,7 @@ mod tests {
     }
 
     /// S1-C-10 — the inventory grid's right click takes one item, arms the
-    /// `RefreshStackSplitCooldown` pacing (`ItemSlot.cs:1774-1784`) and then
+    /// `RefreshStackSplitCooldown` pacing (`ItemSlot.cs:1752-1762`) and then
     /// repeats only after the cooldown drains (the held `Main.mouseRight`
     /// dispatch, `:1654`). This is the reported "moves half the stack" bug.
     #[test]
@@ -12008,7 +12081,7 @@ mod tests {
         assert_eq!(app.inventory[5].count, 4);
     }
 
-    /// S1-C-10 — the accelerator half of `RightClick` (`ItemSlot.cs:1704`):
+    /// S1-C-10 — the accelerator half of `RightClick` (`ItemSlot.cs:1682-1689`):
     /// one gated call runs `superFastStack + 1` one-item transfers.
     #[test]
     fn s1_c_10_inventory_right_click_honours_the_accelerator() {
@@ -12026,7 +12099,7 @@ mod tests {
     }
 
     /// F452/c0070 — `RightClick` has no place/merge arm (`ItemSlot.cs:
-    /// 1636-1691`): a cursor item that cannot stack does nothing (no drop
+    /// 1614-1693`): a cursor item that cannot stack does nothing (no drop
     /// into air, no merge across kinds/prefixes), and a same-kind/prefix
     /// cursor picks ONE item UP into itself.
     #[test]
@@ -12066,7 +12139,7 @@ mod tests {
         assert_eq!(app.mouse_item, prefixed(9, 5, 0));
 
         // Same kind + prefix below the cursor's max: pickup, not place
-        // (`PickupItemIntoMouse`, `ItemSlot.cs:1725-1742`).
+        // (`PickupItemIntoMouse`, `ItemSlot.cs:1695-1750`).
         let mut app = inv_app();
         app.inventory[5] = slot(9, 2);
         app.mouse_item = slot(9, 5);
@@ -12110,6 +12183,46 @@ mod tests {
         assert_eq!(app.mouse_item, slot(71, 1));
         assert_eq!(app.inventory[5], slot(71, 4));
         assert_eq!(app.coin_slot.entry_rank(5, 0), (71, 4));
+
+        // The coin row (ctx 1): `RightClick` returns at `ItemSlot.cs:1678-1681`
+        // BEFORE `PickupItemIntoMouse`'s `ForceSlotState` (`:1725`), so a
+        // refused split leaves the row's coin-slot rank untouched.
+        let mut app = inv_app();
+        app.equip.coins[0] = slot(71, 5);
+        app.mouse_item = EMPTY_SLOT;
+        app.mouse_pos = COIN_SLOT_0;
+        let vs = crate::inv::coin_slot_index(0) as i32;
+        app.coin_slot.force_slot_state(vs, 1, 72, 99);
+        app.stack_split = 30;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.coins[0], slot(71, 5), "the gate refuses the row pickup");
+        assert_eq!(app.mouse_item, EMPTY_SLOT, "nothing moved");
+        assert_eq!(
+            app.coin_slot.entry_rank(vs, 1),
+            (72, 99),
+            "the refused row pickup never ForceSlotState'd the coin row"
+        );
+        app.stack_split = 1;
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.mouse_item, slot(71, 1));
+        assert_eq!(app.equip.coins[0], slot(71, 4));
+        assert_eq!(app.coin_slot.entry_rank(vs, 1), (71, 4));
+        // An alien cursor over an occupied coin row cell: `can_take` is false
+        // and the row does nothing (no ForceSlotState either, `ItemSlot.cs:1685`).
+        let mut app = inv_app();
+        app.equip.coins[0] = slot(71, 5);
+        app.mouse_item = slot(9, 5);
+        app.mouse_pos = COIN_SLOT_0;
+        app.coin_slot.force_slot_state(vs, 1, 72, 99);
+        app.ui_right_press = true;
+        app.place_down = true;
+        app.handle_inventory_clicks();
+        assert_eq!(app.equip.coins[0], slot(71, 5));
+        assert_eq!(app.coin_slot.entry_rank(vs, 1), (72, 99));
     }
 
     /// F452/c0047 — `MinimapFrame.Update` (`MinimapFrame.cs:154-161`):
@@ -12204,7 +12317,7 @@ mod tests {
     }
 
     /// S1-C-10 — the bank panel's right click takes one item (the same
-    /// `RightClick` pickup block, `ItemSlot.cs:1700-1713`) and is paced.
+    /// `RightClick` pickup block, `ItemSlot.cs:1678-1691`) and is paced.
     #[test]
     fn s1_c_10_bank_right_click_takes_one_item() {
         let mut app = bank_app();
@@ -14741,16 +14854,19 @@ mod s1_h_7_tests {
             count: 3,
             prefix: 0,
         };
-        // The engine's own roll, replayed from the same stream state: the
-        // grant must carry exactly what `Item.Prefix(-1)` rolled. The craft
-        // interaction is menu-contexted in the C# (`Main.cs` ~17180, outside
-        // every swap), so the roll rides the bare-`Main.rand` stand-in
-        // `global()` — the S1-A-11 re-point of the former `App::prefix_rng`.
+        // Independent expectation (not recomputed through the port's own
+        // `roll_prefix`, c0985): the C# `Item.Prefix(-1)` / `UnifiedRandom`
+        // stream (a replica cross-checked against the `dotnet` oracle vectors
+        // in `prefix::tests::natural_roll_matches_the_csharp_stream`) gives the
+        // first natural roll of the Iron Pickaxe (kind 1) from
+        // `UnifiedRandom(11)` as prefix 2. The craft interaction is
+        // menu-contexted in the C# (`Main.cs` ~17180, outside every swap), so
+        // the roll rides the bare-`Main.rand` stand-in `global()` — the
+        // S1-A-11 re-point of the former `App::prefix_rng`.
         // The registry is seeded 11 so the roll is a non-zero prefix (the
         // world seed 0 lands `Prefix`'s 25% no-prefix arm for the pickaxe).
         app.rngs = crate::app::rng::NamedRngs::new(11);
-        let mut expect_rng = app.rngs.global().clone();
-        let expected = crate::prefix::roll_prefix(1, -1, &mut expect_rng);
+        let expected: u16 = 2;
         let mouse = recipe_mouse(&app, 1);
         app.mouse_pos = mouse;
         app.focus_recipe = 1;
@@ -14778,10 +14894,11 @@ mod s1_h_7_tests {
 
     /// W4-f23 closeout item 4 — the nearby-chests toggle's full click
     /// semantics (`CraftingUI.DrawCraftFromNearbyChestsToggle`,
-    /// `CraftingUI.cs:346-352`): the LEFT press flips
-    /// `Player.Settings.CraftFromNearbyChests`, plays sound 12 (`:350`) and
-    /// persists (`Main.SaveSettings`, `:351`). The toggle is LEFT-only
-    /// (`:346` reads `mouseLeft && mouseLeftRelease`), unlike the recipe
+    /// `CraftingUI.cs:336-356`, press arm `:347-353`): the LEFT press flips
+    /// `Player.Settings.CraftFromNearbyChests` (`:349`), refreshes the grid
+    /// (`NewCraftingUI.RefreshGrid()`, `:350`), plays sound 12 (`:351`) and
+    /// persists (`Main.SaveSettings`, `:352`). The toggle is LEFT-only
+    /// (`:347` reads `mouseLeft && mouseLeftRelease`), unlike the recipe
     /// cells' either-button arms.
     #[test]
     fn the_nearby_toggle_flips_the_setting_and_plays_the_tick() {
@@ -14796,7 +14913,7 @@ mod s1_h_7_tests {
         assert!(app.handle_crafting_clicks(), "the toggle click is consumed");
         assert!(!app.settings.craft_from_nearby_chests, "the setting flipped");
         assert!(!app.ui_left_press, "the press was consumed");
-        assert_eq!(app.audio.played_count(), before + 1, "sound 12 (`:350`)");
+        assert_eq!(app.audio.played_count(), before + 1, "sound 12 (`:351`)");
         // A second click flips it back.
         app.mine_down = false;
         app.handle_crafting_clicks();
@@ -14807,10 +14924,10 @@ mod s1_h_7_tests {
     }
 
     /// K2 review P2: both nearby-chests paths read the press EDGE
-    /// (`CraftingUI.cs:346` — `mouseLeft && mouseLeftRelease`), not the held
+    /// (`CraftingUI.cs:347` — `mouseLeft && mouseLeftRelease`), not the held
     /// `mine_down`; a held click must not re-flip + `SaveSettings` every
     /// frame. The closed toggle is the `Main.DrawInventory` position
-    /// (`Main.cs:41729-41732`).
+    /// (`Main.cs:42821-42824`).
     #[test]
     fn a_held_left_does_not_repeat_the_closed_nearby_toggle() {
         let mut app = craft_app();
@@ -14838,7 +14955,7 @@ mod s1_h_7_tests {
     }
 
     /// The toggle is LEFT-only: a held RIGHT button over the toggle does
-    /// NOT flip the setting (`CraftingUI.cs:346` reads `mouseLeft` only —
+    /// NOT flip the setting (`CraftingUI.cs:347` reads `mouseLeft` only —
     /// the W4-f23 doc-sweep 4b parity must not let a held right flip it).
     #[test]
     fn a_held_right_does_not_flip_the_nearby_toggle() {

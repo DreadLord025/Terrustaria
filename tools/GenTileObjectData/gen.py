@@ -119,6 +119,11 @@ HOOK_BODIES = {
         "super::hooks::can_place_projectile_pressure_pad",
     "TETeleportationPylon.PlacementPreviewHook_CheckIfCanPlace":
         "super::hooks::pylon_check_if_can_place",
+    # c29325 / c29361: the plant host check (WorldGen.cs:82024-82052) reads
+    # only the tile below — a pure World-state read, so it is installed on
+    # every PlantCheck def (3/24/61/71/73/74/110/113/201/637/703).
+    "WorldGen.PlantCheck_CanPlaceHook":
+        "super::hooks::plant_check_can_place_hook",
 }
 
 # Module field tables: module key -> (hasOwn flag suffix, fields).

@@ -25,8 +25,8 @@
 //! `direction = oldDirection`; the client RETURNS. The
 //! `localAI[1] == 0` statue-style latch — `ai[1] =
 //! GetRandomStatueStyleForStatueMimics()` (the `genRand.Next(83)`
-//! re-roll while 43..=49, the SEPARATE worldgen stream — the env
-//! seam). `localAI[0]++`; the alive player within 96 px AND sighted
+//! re-roll while 43..=49 on `Main.rand` — `WorldGen.genRand => Main.rand`,
+//! `WorldGen.cs:4349`). `localAI[0]++`; the alive player within 96 px AND sighted
 //! reveals to state 1. Else the `localAI[0] >= 10` teleport cadence:
 //! the `CanAnyPlayerSeeThisTile` guard (the centre/Bottom tile), the
 //! player-vs-NPC screen-box column/row ranges (`NPC.sWidth/2 = 960`,
@@ -51,9 +51,10 @@
 //!
 //! ## RNG order (by construction)
 //!
-//! The statue-style latch: the genRand stream's Next(83) re-roll
-//! (SEPARATE from Main.rand — the env seam). The teleport: per attempt
-//! Next(num2, num3) + Next(num4, num5) on Main.rand. The hop, the
+//! The statue-style latch: `WorldGen.GetRandomStatueStyleForStatueMimics`
+//! draws on `WorldGen.genRand`, which is `Main.rand` (`WorldGen.cs:4349`)
+//! — the same `Main.rand` stream the teleport rolls use. The teleport:
+//! per attempt Next(num2, num3) + Next(num4, num5) on Main.rand. The hop, the
 //! damps, the cues draw NOTHING (the sounds ride the audio seam).
 //!
 //! ## FindFrame
@@ -114,12 +115,10 @@ pub const S_HEIGHT: i32 = 1200;
 /// The per-tick environment.
 pub struct Style126Env<'a> {
     pub world: &'a World,
-    /// The `Main.rand` stream (the teleport rolls).
+    /// The `Main.rand` stream — `WorldGen.genRand => Main.rand`
+    /// (`WorldGen.cs:4349`), so it carries both the statue-style latch
+    /// and the teleport rolls.
     pub rng: &'a mut UnifiedRandom,
-    /// The `WorldGen.genRand` stream (the statue-style latch) — the
-    /// SEPARATE worldgen stream (the editing.rs FastRandom stand-in
-    /// convention; the wiring seeds it).
-    pub gen_rand: &'a mut UnifiedRandom,
     /// The `Main.player[]` slots as `TargetClosest` sees them.
     pub players: &'a [TargetCandidate],
     /// `Main.netMode`.
@@ -231,8 +230,8 @@ fn is_good_place_for_statue_mimic(world: &World, x: i32, y: i32) -> bool {
 }
 
 /// `WorldGen.GetRandomStatueStyleForStatueMimics`
-/// (`WorldGen.cs:38343-38351`): the genRand Next(83) re-roll while
-/// 43..=49.
+/// (`WorldGen.cs:38343-38351`): the `WorldGen.genRand` Next(83) re-roll
+/// while 43..=49 (`genRand => Main.rand`, `WorldGen.cs:4349`).
 fn get_random_statue_style(gen_rand: &mut UnifiedRandom) -> i32 {
     let mut num = gen_rand.next_max(83);
     while (43..=49).contains(&num) {
@@ -266,7 +265,7 @@ pub fn style126_step(npc: &mut Npc, env: &mut Style126Env<'_>) -> Style126Outcom
         }
         if npc.local_ai[1] == 0.0 {
             npc.local_ai[1] = 1.0;
-            npc.ai[1] = get_random_statue_style(env.gen_rand) as f32;
+            npc.ai[1] = get_random_statue_style(env.rng) as f32;
             npc.net_update = true;
         }
         npc.local_ai[0] += 1.0;
@@ -536,20 +535,18 @@ mod tests {
         assert_eq!((S_WIDTH, S_HEIGHT), (1920, 1200));
     }
 
-    /// `:43948-43953` — the statue-style latch: the genRand Next(83)
-    /// re-roll while 43..=49 (the SEPARATE stream).
+    /// `:43948-43953` — the statue-style latch: the `WorldGen.genRand`
+    /// (= `Main.rand`, `WorldGen.cs:4349`) Next(83) re-roll while 43..=49.
     #[test]
     fn w4_d33_s126_the_statue_style_latch() {
         let w = air();
         let players = [cand(100000.0, 100000.0)];
         let mut rng = UnifiedRandom::new(126);
-        let mut gen_rng = UnifiedRandom::new(999);
-        let mut gen_oracle = UnifiedRandom::new(999);
+        let mut oracle = UnifiedRandom::new(126);
         let mut n = mimic(100.0, 100.0);
         let mut env = Style126Env {
             world: &w,
             rng: &mut rng,
-            gen_rand: &mut gen_rng,
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
@@ -557,17 +554,14 @@ mod tests {
             ticker: 7,
         };
         let _ = style126_step(&mut n, &mut env);
-        let mut style = gen_oracle.next_max(83);
+        let mut style = oracle.next_max(83);
         while (43..=49).contains(&style) {
-            style = gen_oracle.next_max(83);
+            style = oracle.next_max(83);
         }
-        assert_eq!(gen_rng.peek(), gen_oracle.peek(), "the genRand re-roll");
+        assert_eq!(rng.peek(), oracle.peek(), "the Main.rand style re-roll");
         assert_eq!(n.ai[1], style as f32);
         assert_eq!(n.local_ai[1], 1.0);
         assert!(!(43..=49).contains(&(n.ai[1] as i32)));
-        // Main.rand untouched by the latch (the far player, no teleport
-        // yet — localAI[0] is 1).
-        assert_eq!(rng.peek(), UnifiedRandom::new(126).peek());
     }
 
     /// `:43955-43963` — the near-player reveal: within 96 px AND
@@ -577,13 +571,11 @@ mod tests {
         let w = air();
         let players = [cand(150.0, 100.0)]; // ~50 px from the mimic centre
         let mut rng = UnifiedRandom::new(126);
-        let mut gen_rng = UnifiedRandom::new(999);
         let mut n = mimic(100.0, 100.0);
         n.local_ai[1] = 1.0; // skip the latch
         let mut env = Style126Env {
             world: &w,
             rng: &mut rng,
-            gen_rand: &mut gen_rng,
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
@@ -602,7 +594,6 @@ mod tests {
         let w = air();
         let players = [cand(100000.0, 100000.0)];
         let mut rng = UnifiedRandom::new(126);
-        let mut gen_rng = UnifiedRandom::new(999);
         let mut n = mimic(100.0, 100.0);
         n.ai[0] = 1.0;
         n.immortal = true;
@@ -610,7 +601,6 @@ mod tests {
         let mut env = Style126Env {
             world: &w,
             rng: &mut rng,
-            gen_rand: &mut gen_rng,
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
@@ -631,7 +621,6 @@ mod tests {
         let w = air();
         let players = [cand(300.0, 100.0)]; // level, to the right
         let mut rng = UnifiedRandom::new(126);
-        let mut gen_rng = UnifiedRandom::new(999);
         let mut n = mimic(100.0, 100.0);
         n.ai[0] = 1.0;
         n.local_ai[2] = 1.0; // skip the scare
@@ -640,7 +629,6 @@ mod tests {
         let mut env = Style126Env {
             world: &w,
             rng: &mut rng,
-            gen_rand: &mut gen_rng,
             players: &players,
             net_mode: 0,
             no_tile_collide: false,
@@ -701,13 +689,10 @@ mod tests {
         let mut b = a.clone();
         let mut rng_a = UnifiedRandom::new(690);
         let mut rng_b = UnifiedRandom::new(690);
-        let mut gen_a = UnifiedRandom::new(42);
-        let mut gen_b = UnifiedRandom::new(42);
         for tick in 0..60 {
             let mut env_a = Style126Env {
                 world: &w,
                 rng: &mut rng_a,
-                gen_rand: &mut gen_a,
                 players: &players,
                 net_mode: 0,
                 no_tile_collide: false,
@@ -718,7 +703,6 @@ mod tests {
             let mut env_b = Style126Env {
                 world: &w,
                 rng: &mut rng_b,
-                gen_rand: &mut gen_b,
                 players: &players,
                 net_mode: 0,
                 no_tile_collide: false,

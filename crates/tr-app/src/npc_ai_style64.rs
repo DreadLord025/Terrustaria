@@ -33,7 +33,7 @@
 //! view; both feed the glow request to the shared `EntityLights` pair
 //! (the sim at the slot turn, the solo wrapper via `wants_ai_light`).
 //! The integration tail is `Npc::ai_064_integrate` (the dead-band snap +
-//! the noTileCollide/`UpdateCollision` split, `NPC.cs:90473-90503`).
+//! the noTileCollide/`UpdateCollision` split, `NPC.cs:91712-91742`).
 //! All four kinds are WIRED through the kind-less `else if style == 64`
 //! pool branch above — W4-c7's kind wave landed the 355/358/654 trio on
 //! the same pass as the Shimmerfly 677. The sim pre-pass stamps the
@@ -51,61 +51,61 @@
 //! `ai[0]`/`ai[1]`/`ai[3]`, `localAI[0..3]`, `scale`, `rotation` (677),
 //! `direction` (`Npc::facing`) and `netUpdate`. It does NOT integrate
 //! position: the arm ends before `UpdateCollision`. `TargetClosest()`
-//! (`:34032`) rides `npc_target::target_closest` UNMODIFIED (style 64 —
-//! the `:77761` fighter arm is style-3-only, so no `directionY` rewrite).
+//! (`:34390`) rides `npc_target::target_closest` UNMODIFIED (style 64 —
+//! the `:78717` fighter arm is style-3-only, so no `directionY` rewrite).
 //!
 //! Documented folds (all cited):
 //! * `Main.netMode != 1` → true (the port is single-player) — the rearm
-//!   block (`:34023-34068`) always runs.
-//! * `Lighting.AddLight(i2, j2, r, g, b)` (`:34162`/`:34166`/`:34170`) →
+//!   block (`:34381-34426`) always runs.
+//! * `Lighting.AddLight(i2, j2, r, g, b)` (`:34520`/`:34524`/`:34528`) →
 //!   an [`Ai64Effects::light`] request; the wiring feeds the shared
 //!   `EntityLights` pair (`npc_lights.rs`'s seam, S1-E-5). The tile
 //!   coordinates are computed HERE because the C# truncates `(int)Center`
-//!   BEFORE the `/16` (`:34156-34157`) — NOT the `>>4` floor of
+//!   BEFORE the `/16` (`:34514-34515`) — NOT the `>>4` floor of
 //!   `ToTileCoordinates` (see below).
-//! * `Vector2 vector121 = base.Center + zero * 10f` (`:34148`) is a DEAD
+//! * `Vector2 vector121 = base.Center + zero * 10f` (`:34506`) is a DEAD
 //!   read in the C# (never used afterwards) — skipped, no observable
 //!   effect, no RNG.
-//! * The threat scan loops `Main.npc[0..maxNPCs]` (`:34120-34128`) in slot
+//! * The threat scan loops `Main.npc[0..maxNPCs]` (`:34478-34486`) in slot
 //!   order; the port's NPC list is a compacted `Vec`, so the caller hands
 //!   the arm slot-ordered [`Ai64NpcView`]s (the f32 sum order is part of
 //!   the behaviour). The firefly itself is in the C# loop but its
-//!   `damage == 0` excludes it (`:34123`); the caller may include or drop
+//!   `damage == 0` excludes it (`:34481`); the caller may include or drop
 //!   its own view — both are byte-identical.
 //! * `Main.tileSolid[type]` is the RUNTIME table: `SmoothWorld` clears
 //!   `[192]` (living-tree leaves, `WorldGen.cs:16708`) but the later
 //!   `Piles` pass restores it (`:19609`), so 192 IS solid at runtime —
 //!   the scan includes it (the `collision.rs::solid_kind` precedent,
 //!   `TILE_SOLID` verbatim). Platforms are `tileSolidTop`, NOT
-//!   `tileSolid` — they do not bounce a firefly; liquid does (`:34197`'s
+//!   `tileSolid` — they do not bounce a firefly; liquid does (`:34555`'s
 //!   `|| liquid > 0`, the down-scan only).
 //!
 //! ## Faithfulness traps kept (each witnessed below)
 //!
-//! * The 677 TOP-margin clamp writes `base.velocity.Y = 3f` (`:34098`),
+//! * The 677 TOP-margin clamp writes `base.velocity.Y = 3f` (`:34456`),
 //!   NOT `num959 = 3f` — a vanilla quirk: the aim keeps its unclamped
 //!   value while the velocity is pinned. The other three margins clamp
 //!   the aim (`num958`/`num959`).
-//! * `Center.ToTileCoordinates()` (`:34073`) is `(int)X >> 4`
-//!   (`Utils.cs:1807-1810`) — an ARITHMETIC shift (floor for negatives);
-//!   the glow tail's `(int)Center.X / 16` (`:34156-34157`) truncates
+//! * `Center.ToTileCoordinates()` (`:34431`) is `(int)X >> 4`
+//!   (`Utils.cs:1891-1894`) — an ARITHMETIC shift (floor for negatives);
+//!   the glow tail's `(int)Center.X / 16` (`:34514-34515`) truncates
 //!   toward zero. The two differ below coordinate 0.
 //! * The down-scan's `velocity.Y *= 0.9f` sits INSIDE the 4-tile loop
-//!   (`:34200-34203`) — up to four damps in one tick, one per blocking
-//!   tile; the up-scan's single damp (`:34223-34226`) fires once, after
+//!   (`:34558-34561`) — up to four damps in one tick, one per blocking
+//!   tile; the up-scan's single damp (`:34581-34584`) fires once, after
 //!   the 30-tile scan found no solid.
-//! * `num963 -= Main.rand.Next(100, 251)` (`:34050`) is a CONDITIONAL
+//! * `num963 -= Main.rand.Next(100, 251)` (`:34408`) is a CONDITIONAL
 //!   draw — only when the firefly is below `player.Y - 100`. The stream
 //!   order shifts with the geometry.
 //! * The normalize divides are f64 `Math.Sqrt` over an INT sum, cast to
-//!   f32 BEFORE the divide (`:34052`/`:34062`); NO zero guard — two zero
+//!   f32 BEFORE the divide (`:34410`/`:34420`); NO zero guard — two zero
 //!   draws give Infinity/NaN and the C# passes them through into
 //!   `ai[0]`/`ai[1]` and the velocity blend. Kept.
 //! * `Entity.DirectionFrom` (`Entity.cs:210-213`) is XNA
 //!   `Vector2.Normalize(Center - Source)`: the f32 sum, the f64 sqrt cast
 //!   to f32, the reciprocal, the multiply — a zero vector yields NaN
 //!   (0 × ∞), which the threat sum then carries. Kept.
-//! * `Hitbox.Distance(Center)` is `Utils.cs:1507-1542`'s rect-to-point
+//! * `Hitbox.Distance(Center)` is `Utils.cs:1548-1583`'s rect-to-point
 //!   distance: the `FloatIntersect` zero-size-point overlap (touching
 //!   edges count), the axis bands, then the corner `Vector2.Distance`
 //!   (f32). The Hitbox itself is `(int)position` (`Entity.cs:171-183`).
@@ -113,19 +113,19 @@
 //! ## RNG by construction
 //!
 //! The arm's ONLY `Main.rand` draws, in C# order:
-//! 1. the scale latch `Next(75, 111)` (`:34028`) — once, when
+//! 1. the scale latch `Next(75, 111)` (`:34386`) — once, when
 //!    `ai[3] == 0`, drawn EVERY tick until latched, BEFORE the rearm
-//!    check; `scale = ai[3]` then rides it (`:34069`).
-//! 2. on rearm (`localAI[0]` counts to `<= 0`, `:34030`): `Next(60, 180)`
-//!    (the timer, `:34033`) — AFTER `TargetClosest()` (`:34032`, which
+//!    check; `scale = ai[3]` then rides it (`:34427`).
+//! 2. on rearm (`localAI[0]` counts to `<= 0`, `:34388`): `Next(60, 180)`
+//!    (the timer, `:34391`) — AFTER `TargetClosest()` (`:34390`, which
 //!    draws nothing) — then the FAR branch (`> 700` px and
 //!    `localAI[3] == 0`): the speed `Next(50, 151)` / `Next(150, 201)`
-//!    (`> 1000`) / `Next(100, 151)` (`> 850`) (`:34037-34045`), then
-//!    `Next(100, 251)` (the direction-scaled X, `:34046`), then
-//!    `Next(-50, 51)` (`:34047`), then the CONDITIONAL `Next(100, 251)`
-//!    Y-bias (`:34050`); or the NEAR branch: `Next(5, 151)` (`:34059`),
-//!    `Next(-100, 101)` ×2 (`:34060-34061`).
-//! 3. the non-677 idle else (`:34179-34186`): `Next(30, 180)` (the glow
+//!    (`> 1000`) / `Next(100, 151)` (`> 850`) (`:34395-34403`), then
+//!    `Next(100, 251)` (the direction-scaled X, `:34404`), then
+//!    `Next(-50, 51)` (`:34405`), then the CONDITIONAL `Next(100, 251)`
+//!    Y-bias (`:34408`); or the NEAR branch: `Next(5, 151)` (`:34417`),
+//!    `Next(-100, 101)` ×2 (`:34418-34419`).
+//! 3. the non-677 idle else (`:34537-34544`): `Next(30, 180)` (the glow
 //!    pause), then the CONDITIONAL `Next(10, 30)` (the glow length) when
 //!    `!Main.dayTime || position.Y / 16f > worldSurface + 10.0` (the
 //!    compare is f64: `(double)(Y / 16f) > worldSurface + 10.0`).
@@ -143,16 +143,16 @@ use tr_core::tiledata::TILE_SOLID;
 use tr_core::unified_random::UnifiedRandom;
 use tr_core::World;
 
-/// `NPCID.Firefly` (`ID/NPCID.cs:11387`; `SetDefaults` `NPC.cs:13517-13530`).
+/// `NPCID.Firefly` (`ID/NPCID.cs:11781`; `SetDefaults` `NPC.cs:13557-13570`).
 pub const FIREFLY: i32 = 355;
-/// `NPCID.LightningBug` (`ID/NPCID.cs:11393`; `NPC.cs:13559-13572`).
+/// `NPCID.LightningBug` (`ID/NPCID.cs:11787`; `NPC.cs:13599-13612`).
 pub const LIGHTNING_BUG: i32 = 358;
-/// `NPCID.Lavafly` (`ID/NPCID.cs:11985`; `NPC.cs:17265-17279`).
+/// `NPCID.Lavafly` (`ID/NPCID.cs:12379`; `NPC.cs:17309-17323`).
 pub const LAVAFLY: i32 = 654;
-/// `NPCID.Shimmerfly` (`ID/NPCID.cs:12031`; `NPC.cs:17579-17593`).
+/// `NPCID.Shimmerfly` (`ID/NPCID.cs:12425`; `NPC.cs:17623-17637`).
 pub const SHIMMERFLY: i32 = 677;
 
-/// One `Main.npc[slot]` as the 677 threat scan reads it (`:34120-34128`):
+/// One `Main.npc[slot]` as the 677 threat scan reads it (`:34478-34486`):
 /// `active`, `damage > 0`, `!friendly`, the `Hitbox` (int-truncated
 /// position, `Entity.cs:171-183`) and the `Center` (float halves,
 /// `Entity.cs:50-60`). Slot order — the f32 sum accumulates in it.
@@ -180,8 +180,8 @@ impl Ai64NpcView {
 /// The per-tick context the arm reads besides the NPC and the world.
 pub struct Ai64Ctx<'a> {
     /// The `Main.player` slots, indexed by player slot — the same slice
-    /// feeds `TargetClosest` (`:34032`, the `npc_target.rs` seam) and the
-    /// 677 threat scan (`:34129-34137`, which checks ONLY `active` — a
+    /// feeds `TargetClosest` (`:34390`, the `npc_target.rs` seam) and the
+    /// 677 threat scan (`:34487-34495`, which checks ONLY `active` — a
     /// dead or ghost player still scares a Shimmerfly). The C# arrays
     /// always hold 255 slots, so slot 0 exists even when inactive (the
     /// `SetTargetTrackingValues` no-target fallback reads it).
@@ -190,7 +190,7 @@ pub struct Ai64Ctx<'a> {
     /// on a non-677 tick — the scan never runs for the other three.
     pub npcs: &'a [Ai64NpcView],
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (the S1-D-3p
+    /// (`NPC.cs:78736`) — 0 until the ticker is plumbed (the S1-D-3p
     /// precedent).
     pub ticker: u64,
 }
@@ -199,13 +199,13 @@ pub struct Ai64Ctx<'a> {
 #[derive(Default, Debug, PartialEq)]
 pub struct Ai64Effects {
     /// The glow tail's `Lighting.AddLight(i2, j2, r, g, b)`
-    /// (`:34162`/`:34166`/`:34170`) — `(tile_x, tile_y, [r, g, b])`, the
+    /// (`:34520`/`:34524`/`:34528`) — `(tile_x, tile_y, [r, g, b])`, the
     /// colours already scaled by `this.scale`. `None` on every other
     /// tick. The wiring feeds the shared `EntityLights` pair.
     pub light: Option<(i32, i32, [f32; 3])>,
 }
 
-/// `WorldGen.InWorld(x, y, 2)` (`WorldGen.cs:9688-9695`, fluff 2).
+/// `WorldGen.InWorld(x, y, 2)` (`WorldGen.cs:9640-9647`, fluff 2).
 fn in_world2(world: &World, x: i32, y: i32) -> bool {
     x >= 2 && x < world.width - 2 && y >= 2 && y < world.height - 2
 }
@@ -243,19 +243,19 @@ fn vector_distance(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     ((dx * dx + dy * dy) as f64).sqrt() as f32
 }
 
-/// `Utils.FloatIntersect(r, point-as-zero-rect)` (`Utils.cs:982-989`) —
+/// `Utils.FloatIntersect(r, point-as-zero-rect)` (`Utils.cs:998-1005`) —
 /// the strict compares make a touching edge an overlap.
 fn point_in_rect(rx: f32, ry: f32, rw: f32, rh: f32, px: f32, py: f32) -> bool {
     !(rx > px || ry > py || rx + rw < px || ry + rh < py)
 }
 
 /// `Rectangle.Distance(this Rectangle r, Vector2 point)`
-/// (`Utils.cs:1507-1542`): 0 inside (touching counts), the axis-band
+/// (`Utils.cs:1548-1583`): 0 inside (touching counts), the axis-band
 /// distances, then the four corner `Vector2.Distance`s.
 ///
 /// `pub(crate)`: the minion target-command path shares it — the right-click
-/// aim (`Player.MinionNPCTargetAim`, `Player.cs:56920`) and the per-tick
-/// invalidation (`Player.UpdateMinionTarget`, `:57009`) both measure
+/// aim (`Player.MinionNPCTargetAim`, `Player.cs:57668`) and the per-tick
+/// invalidation (`Player.UpdateMinionTarget`, `:57753`) both measure
 /// `NPC.Hitbox.Distance(point)`, NOT a centre-to-centre distance (S1-P-i27).
 pub(crate) fn rect_distance(rx: i32, ry: i32, rw: i32, rh: i32, px: f32, py: f32) -> f32 {
     let (l, t) = (rx as f32, ry as f32);
@@ -288,7 +288,7 @@ pub(crate) fn rect_distance(rx: i32, ry: i32, rw: i32, rh: i32, px: f32, py: f32
 }
 
 /// The family entry — `NPC.AI`'s `else if (this.aiStyle == 64)`
-/// (`NPC.cs:34019-34248`). `ty` is the vanilla `NPC.type`; `npc` must
+/// (`NPC.cs:34377-34606`). `ty` is the vanilla `NPC.type`; `npc` must
 /// carry the kind's `SetDefaults` box (10×10, or the Lightning Bug's
 /// 12×12) — a caller that drives a spare kind pins it via
 /// `size_override` (the tentacle precedent).
@@ -305,56 +305,56 @@ pub fn ai_064_step(
     );
     let mut fx = Ai64Effects::default();
 
-    // `:34021-34022` — the aim locals ride ai[0]/ai[1].
+    // `:34379-34380` — the aim locals ride ai[0]/ai[1].
     let mut num958 = npc.ai[0];
     let mut num959 = npc.ai[1];
 
-    // `:34023-34068` — the rearm block (`Main.netMode != 1` folds true).
+    // `:34381-34426` — the rearm block (`Main.netMode != 1` folds true).
     // The decrement runs EVERY tick, BEFORE the scale latch draw.
     npc.local_ai[0] -= 1.0;
-    // `:34026-34029` — the one-time scale latch: Next(75, 111) * 0.01f.
+    // `:34384-34387` — the one-time scale latch: Next(75, 111) * 0.01f.
     if npc.ai[3] == 0.0 {
         npc.ai[3] = rng.next_range(75, 111) as f32 * 0.01;
     }
     if npc.local_ai[0] <= 0.0 {
-        // `:34032` — TargetClosest BEFORE the timer draw (it draws
+        // `:34390` — TargetClosest BEFORE the timer draw (it draws
         // nothing; the tracking writes ride npc_target.rs unmodified).
         target_closest(npc, world, ctx.players, true, 64, ctx.ticker);
-        // `:34033`.
+        // `:34391`.
         npc.local_ai[0] = rng.next_range(60, 180) as f32;
-        // `:34034` — the horizontal gap to the (possibly new) target's
+        // `:34392` — the horizontal gap to the (possibly new) target's
         // Center.X (float halves). A sentinel/stale `target` (255) or an
         // empty player slice reads the C# inactive dummy slot instead of
-        // panicking (`Main.player` is a fixed 256 slots, `Main.cs:67021`).
+        // panicking (`Main.player` is a fixed 256 slots, `Main.cs:1834`).
         let p = ctx.players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let (cx, _cy) = npc.center();
         let num960 = (cx - (p.x + p.width as f32 / 2.0)).abs();
-        // `:34035-34055` — the FAR wander: > 700 px and the near-latch
+        // `:34393-34413` — the FAR wander: > 700 px and the near-latch
         // (localAI[3]) never set.
         if num960 > 700.0 && npc.local_ai[3] == 0.0 {
-            // `:34037-34045` — the speed ladder, one draw per tick.
+            // `:34395-34403` — the speed ladder, one draw per tick.
             let mut num961 = rng.next_range(50, 151) as f32 * 0.01;
             if num960 > 1000.0 {
                 num961 = rng.next_range(150, 201) as f32 * 0.01;
             } else if num960 > 850.0 {
                 num961 = rng.next_range(100, 151) as f32 * 0.01;
             }
-            // `:34046-34047` — the direction-scaled X, the Y spread.
+            // `:34404-34405` — the direction-scaled X, the Y spread.
             let num962 = npc.facing * rng.next_range(100, 251);
             let mut num963 = rng.next_range(-50, 51);
-            // `:34048-34051` — the CONDITIONAL downward-bias draw: only
+            // `:34406-34409` — the CONDITIONAL downward-bias draw: only
             // when the firefly sits below player.Y - 100.
             if npc.y > p.y - 100.0 {
                 num963 -= rng.next_range(100, 251);
             }
-            // `:34052-34054` — the int-sum f64 sqrt, cast to f32 BEFORE
+            // `:34410-34412` — the int-sum f64 sqrt, cast to f32 BEFORE
             // the divide; NO zero guard (the C# NaN/Inf pass-through).
             let num964 =
                 num961 / ((num962 * num962 + num963 * num963) as f64).sqrt() as f32;
             num958 = num962 as f32 * num964;
             num959 = num963 as f32 * num964;
         } else {
-            // `:34056-34065` — the NEAR wander: the latch sticks at 1
+            // `:34414-34423` — the NEAR wander: the latch sticks at 1
             // for the NPC's whole life (nothing in the arm clears it).
             npc.local_ai[3] = 1.0;
             let num965 = rng.next_range(5, 151) as f32 * 0.01;
@@ -365,22 +365,22 @@ pub fn ai_064_step(
             num958 = num966 as f32 * num968;
             num959 = num967 as f32 * num968;
         }
-        // `:34066`.
+        // `:34424`.
         npc.net_update = true;
     }
 
-    // `:34069` — scale rides the latched ai[3] every tick.
+    // `:34427` — scale rides the latched ai[3] every tick.
     npc.scale = npc.ai[3];
 
     if ty == SHIMMERFLY {
-        // `:34070-34153` — the Shimmerfly's world-margin keep-in and
+        // `:34428-34511` — the Shimmerfly's world-margin keep-in and
         // threat flee. `ToTileCoordinates` is `(int)X >> 4`
-        // (Utils.cs:1807-1810) — the arithmetic shift floors negatives.
+        // (Utils.cs:1891-1894) — the arithmetic shift floors negatives.
         let mut flag67 = true;
         let (cx, cy) = npc.center();
         let point4 = ((cx as i32) >> 4, (cy as i32) >> 4);
         let num969 = 40;
-        // `:34075-34092` — the X margins clamp the aim at ±3.
+        // `:34433-34450` — the X margins clamp the aim at ±3.
         if point4.0 < num969 {
             num958 += 0.5;
             if num958 > 3.0 {
@@ -394,8 +394,8 @@ pub fn ai_064_step(
             }
             flag67 = false;
         }
-        // `:34093-34110` — the Y margins. THE TOP QUIRK: the clamp
-        // writes `base.velocity.Y = 3f` (`:34098`), NOT num959 — the
+        // `:34451-34468` — the Y margins. THE TOP QUIRK: the clamp
+        // writes `base.velocity.Y = 3f` (`:34456`), NOT num959 — the
         // aim keeps its unclamped value. The bottom clamps the aim.
         if point4.1 < num969 {
             num959 += 0.5;
@@ -410,7 +410,7 @@ pub fn ai_064_step(
             }
             flag67 = false;
         }
-        // `:34111-34152` — the flee: on cooldown just decrement; else,
+        // `:34469-34510` — the flee: on cooldown just decrement; else,
         // only when no margin fired (flag67), scan and push away.
         if npc.local_ai[1] > 0.0 {
             npc.local_ai[1] -= 1.0;
@@ -418,7 +418,7 @@ pub fn ai_064_step(
             npc.local_ai[1] = 15.0;
             let mut num970 = 0.0f32;
             let mut zero = (0.0f32, 0.0f32);
-            // `:34120-34128` — the NPC scan, slot order: active,
+            // `:34478-34486` — the NPC scan, slot order: active,
             // damage > 0, not friendly, Hitbox.Distance(Center) <= 100.
             for view in ctx.npcs {
                 if view.active && view.damage > 0 && !view.friendly {
@@ -441,7 +441,7 @@ pub fn ai_064_step(
                     }
                 }
             }
-            // `:34129-34137` — the player scan: ONLY `active` (a dead
+            // `:34487-34495` — the player scan: ONLY `active` (a dead
             // or ghost player still counts), distance <= 150.
             for p in ctx.players {
                 if p.active {
@@ -457,8 +457,8 @@ pub fn ai_064_step(
                     }
                 }
             }
-            // `:34138-34151` — the push: average, ×2, add to velocity,
-            // the 8-cap via SafeNormalize(Zero) (Utils.cs:1837-1844 —
+            // `:34496-34509` — the push: average, ×2, add to velocity,
+            // the 8-cap via SafeNormalize(Zero) (Utils.cs:1928-1935 —
             // zero/NaN falls back to (0,0), so a NaN velocity zeroes).
             if num970 > 0.0 {
                 let num973 = 2.0f32;

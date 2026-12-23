@@ -2417,6 +2417,19 @@ impl Audio {
         sound::play_sound(legacy_id, x, y, self.listener, 1.0).is_some()
     }
 
+    /// AUDIT-4 c0148 — draw-free `LegacySoundPlayer.PlaySound` prologue probe
+    /// for the critter table's legacy ids (30/31/32/33/44/46/67/68/69,
+    /// `NPC.UpdateNPC_CritterSounds`: `NPC.cs:93505-93608`). The C# runs the
+    /// `:369-436` gates (soundVolume/ambientVolume, the 2500-px attenuation,
+    /// worldgen/loading, `netMode == 2`, gameMenu) BEFORE the case switch and
+    /// its `Main.rand` slot/pitch/swap draws, so an inaudible critter voice
+    /// consumes no RNG. The critter caller asks this before
+    /// [`crate::ambient_sound::critter_legacy_voice`] draws on the NPC
+    /// stream; `x`/`y` truncate like the C# `(int)position.X/Y` call sites.
+    pub fn critter_audible(&self, legacy_id: u32, x: f32, y: f32) -> bool {
+        sound::play_sound(legacy_id, x.trunc(), y.trunc(), self.listener, 1.0).is_some()
+    }
+
     /// The case-29 moan with a PRE-DRAWN pitch: the cultist AI drew
     /// `Main.rand.Next(-10, 11)` inline at the C# `PlaySound` site
     /// (`LegacySoundPlayer.cs:1041-1048`) after checking reachability, so
@@ -12496,6 +12509,53 @@ mod tests_module_scope {
             None
         );
         assert_eq!(rng.peek(), peek);
+    }
+
+    /// AUDIT-4 c3881/c3885/c3888 — `net_sound_cue` resolves the absolute
+    /// `TrackableSounds[Style]` slot and the style-indexed banks, and
+    /// `npc_death_int_cue` resolves every banked `NPC_Killed_<n>` row.
+    #[test]
+    fn audit4_net_sound_cue_wire_style_and_banks() {
+        use crate::soundid::SoundStyleDef;
+        let def = |sound_id: u8, style: i32| SoundStyleDef {
+            name: "test",
+            sound_id,
+            style,
+            variations: 1,
+            volume: 1.0,
+            pitch_variance: 0.0,
+            sound_type: 0,
+            trackable: None,
+            max_instances: 0,
+        };
+        // c3881 — a wire override is the ABSOLUTE `TrackableSounds` index:
+        // MenuAccept (style 275, one variation) with wire style 0 ->
+        // TrackableSounds[0] = achievement_complete; DD2_BetsyDeath (26..28)
+        // with 29 -> dd2_betsy_fireball_shot_0.
+        let accept = crate::soundid::SOUND_STYLES
+            .iter()
+            .find(|s| s.name == "MenuAccept")
+            .expect("MenuAccept row");
+        assert_eq!(net_sound_cue(accept, 0), Some("achievement_complete"));
+        let bets = crate::soundid::SOUND_STYLES
+            .iter()
+            .find(|s| s.name == "DD2_BetsyDeath")
+            .expect("DD2_BetsyDeath row");
+        assert_eq!(net_sound_cue(bets, 29), Some("dd2_betsy_fireball_shot_0"));
+        // c3885 — the style-indexed banks (15/19/29/39) resolve the style's
+        // own slot; case 15 remaps 4 -> 1.
+        assert_eq!(net_sound_cue(&def(15, 1), 0), Some("Roar_0"));
+        assert_eq!(net_sound_cue(&def(15, 1), 2), Some("Roar_2"));
+        assert_eq!(net_sound_cue(&def(15, 1), 4), Some("Roar_1"));
+        assert_eq!(net_sound_cue(&def(15, 1), 7), None);
+        assert_eq!(net_sound_cue(&def(19, 1), 4), Some("Splash_4"));
+        assert_eq!(net_sound_cue(&def(39, 0), 2), Some("Drip_2"));
+        assert_eq!(net_sound_cue(&def(29, 0), 124), Some("Zombie_124"));
+        // c3888 — any banked `NPC_Killed_<n>` style resolves, not a whitelist.
+        assert_eq!(npc_death_int_cue(2), Some("NPC_Killed_2"));
+        assert_eq!(npc_death_int_cue(34), Some("NPC_Killed_34"));
+        assert_eq!(npc_death_int_cue(0), None);
+        assert_eq!(npc_death_int_cue(99), None);
     }
 
     /// AUDIT-3 c0450 — `play_roar_scaled` / `play_dash_roar_scaled` apply the

@@ -47,14 +47,14 @@
 //! `Utils.cs:1807-1810` — unreachable under the fluff-1 gate, but the
 //! shared copy is structurally verbatim).
 //!
-//! KEEP-ONE STATUS (a07-clouds-01): the two copies still exist side by side.
-//! The LIVE aiStyle-92 call site is `projectile.rs`'s dispatch (`92 =>`),
-//! which now routes to `cloud_family_step` below; the d10
-//! `projectile_ai_91_100::ai_clouds` twin is production-dead (only that
-//! module's witnesses call it). Shipping one implementation needs one
-//! out-of-module edit: the deletion of the d10 twin and its witnesses plus
-//! the d10 `anchors.txt` row (`:2618`); the canonical row (`:2925`) already
-//! names `cloud_family_step`.
+//! KEEP-ONE STATUS (a07-clouds-01 + c17853/c17854): the keep-one is
+//! EXECUTED — the d10 `projectile_ai_91_100::ai_clouds` twin and its
+//! private `world_point_solid`/`set_opacity` helpers were DELETED, the eight
+//! `w4_d10_s92_*` witnesses now drive `cloud_family_step` below, and the
+//! d10 `anchors.txt` row (`:2618`) was re-anchored to the surviving
+//! `w4_d10_s92_the_five_rows_are_verbatim` witness. The LIVE aiStyle-92
+//! call site is `projectile.rs`'s dispatch (`92 =>`), which routes here;
+//! the canonical row (`:2925`) already names `cloud_family_step`.
 //!
 //! Documented deviations (also `docs/ANALYSIS.md` "W4-d19 spore children"):
 //! * the 1007 `hide = true` (`:9568`) has no port field (the draw seam);

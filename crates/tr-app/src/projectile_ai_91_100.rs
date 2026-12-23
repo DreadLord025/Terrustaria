@@ -404,8 +404,9 @@ pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: 
 /// NextDouble + one NextFloat, the drop request rides `wants_coin_drop`),
 /// 211+ the fade-out (scale
 /// −1/30, alpha +15, the 240 kill). The tail dust gate (`Next(3)` +
-/// the taken branch's `RotatedByRandom(2π)` pair) runs every tick; the
-/// `Lighting.AddLight` (`:32962`) is the light-layer skip.
+/// the taken branch's `RotatedByRandom(2π)` pair + `Dust.NewDust`'s six
+/// internal draws) runs every tick; the
+/// `Lighting.AddLight` (`:33509-33512`) is the light-layer skip.
 pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
     // `:32885-32892` — the frame machine.
     p.frame_counter += 1;
@@ -1893,7 +1894,7 @@ mod tests {
         assert!(d.tile_collide, "the stock true (`:775`)");
     }
 
-    /// The shrink keeps the center (`:32517-32522`): tick 1 scale 1 → box
+    /// The shrink keeps the center (`:33041-33046`): tick 1 scale 1 → box
     /// 20, the ramp 0.01; the box is int-truncated and re-anchored.
     #[test]
     fn w4_d10_s91_the_shrink_keeps_the_center_and_ramps() {
@@ -1904,7 +1905,7 @@ mod tests {
         assert_eq!((p.w, p.h), (20.0, 20.0));
         assert_eq!(Vec2::from(p.center()), c0, "the center latch");
         assert_eq!(p.local_ai[0], 0.01);
-        // The ramp switches at 0.1 (`:32523` — strict <).
+        // The ramp switches at 0.1 (`:33047` — strict <).
         p.local_ai[0] = 0.1;
         ai_shadowflame(&mut p);
         assert_eq!(p.local_ai[0], 0.125, "0.1 is NOT < 0.1 — the 0.025 arm");
@@ -1912,8 +1913,8 @@ mod tests {
         assert_eq!(p.w, 18.0, "(int)(20 * 0.9)");
     }
 
-    /// The 0.95 kill (`:32531-32534`) and the ai accel/cap/growth
-    /// (`:32535-32543`). ZERO rand draws.
+    /// The 0.95 kill (`:33055-33058`) and the ai accel/cap/growth
+    /// (`:33059-33067`). ZERO rand draws.
     #[test]
     fn w4_d10_s91_the_fade_kills_at_095_and_the_ai_grows() {
         let mut p = proj(496);
@@ -1932,7 +1933,7 @@ mod tests {
         assert!((q.vel.length() - 16.0).abs() < 1e-4);
     }
 
-    /// The blocked-move arm (`:18710-18735`): a soft block reverses, a
+    /// The blocked-move arm (`:18727-18751`): a soft block reverses, a
     /// hard block kills. Open air keeps the velocity.
     #[test]
     fn w4_d10_s91_the_bounce_reverses_soft_and_kills_hard() {
@@ -1956,7 +1957,7 @@ mod tests {
         q.pos = p.pos;
         q.vel = Vec2::new(4.0, 0.0);
         shadowflame_move(&mut q, &w2);
-        assert!(!q.active, "the hard block kills (`:18720`)");
+        assert!(!q.active, "the hard block kills (`:18737`)");
     }
 
     /// The style-92 rows (`Projectile.cs:5805-5840`, `:9558-9569`,
@@ -1992,9 +1993,11 @@ mod tests {
         assert_eq!(crate::projectile::proj_frames(1128), 5, "Main.cs:8726");
     }
 
-    /// The toxic cloud's age/opacity/decay (`:32580-32637`): tick 1 age 1,
+    /// The toxic cloud's age/opacity/decay (`:33107-33164`): tick 1 age 1,
     /// the opacity ramp, the 0.96 decay, the whoAmI-seeded rotation. The
-    /// hit counter doubles the aging. ZERO draws.
+    /// hit counter doubles the aging. ZERO draws. (c17853/c17854: the
+    /// witnesses now drive the LIVE `projectile_ai_clouds::cloud_family_step`
+    /// instead of the deleted `ai_clouds` twin.)
     #[test]
     fn w4_d10_s92_the_cloud_ages_and_fades() {
         let w = World::new("t".into(), 300, 200);
@@ -2005,23 +2008,23 @@ mod tests {
         crate::projectile_ai_clouds::cloud_family_step(&mut slots, 2, &w, None, &mut [], &mut rng);
         let p = &slots[2];
         assert_eq!(p.ai[0], 1.0);
-        assert!(!p.tile_collide, ":32567");
+        assert!(!p.tile_collide, ":33094");
         assert!((p.vel.x - 2.0 * 0.96).abs() < 1e-6, "the 0.96 decay");
         // Opacity = remap(1/260, 0, .3, 0, 1) * remap(1/260, .3, 1, 1, 0)
         // * 0.7 ≈ 0.00897 → alpha = (int)((1-o)*255) = 252.
         assert_eq!(p.alpha, 252);
         assert!((p.rot - (2.0 * 0.4002029 + 1.0 * std::f32::consts::PI * 2.0 / 480.0)).abs() < 1e-5);
         assert!(rng.ranges.is_empty() && rng.floats == 0, "the clouds draw nothing");
-        // The hit-armed cloud ages 3 per tick (`:32581-32584`).
+        // The hit-armed cloud ages 3 per tick (`:33108-33111`).
         slots[2].ai[1] = 1.0;
         crate::projectile_ai_clouds::cloud_family_step(&mut slots, 2, &w, None, &mut [], &mut rng);
         assert_eq!(slots[2].ai[0], 4.0);
     }
 
-    /// The gas trap (`:32585-32609`, `:32788-32819`): the 80-tick life, the
+    /// The gas trap (`:33112-33136`, `:33330-33365`): the 80-tick life, the
     /// 1→6 scale ramp with the center latch, the zero velocity, the Item16
     /// cue on the first tick, the 15-tick Poisoned cloud. The kill pins
-    /// ai[0] AFTER the death (`:32596-32597`).
+    /// ai[0] AFTER the death (`:33123-33124`).
     #[test]
     fn w4_d10_s92_the_gas_trap_grows_and_poisons() {
         let w = World::new("t".into(), 300, 200);
@@ -2031,7 +2034,7 @@ mod tests {
         let mut rng = CensusRng::default();
         let mut npcs = [crate::npc::Npc::new(crate::npc::NpcKind::Zombie, c0.x, c0.y, 1, 0.0)];
         // `NPC.Center` is `position + size/2`, so pin the CENTRE onto c0: the
-        // 1/80-tick Poisoned radius is only 11.25 px (`:32790-32795`), and a
+        // 1/80-tick Poisoned radius is only 11.25 px (`:33336`), and a
         // corner-anchored zombie would sit outside it.
         let (nw, nh) = npcs[0].size();
         npcs[0].x = c0.x - nw * 0.5;
@@ -2053,7 +2056,7 @@ mod tests {
         assert_eq!(slots[0].ai[0], 80.0);
     }
 
-    /// The spore cloud's first-tick frame roll (`:32563-32566`) draws ONE
+    /// The spore cloud's first-tick frame roll (`:33090-33093`) draws ONE
     /// Next(5); later ticks draw nothing. The 220/ai[1] lifetime split.
     #[test]
     fn w4_d10_s92_the_spore_cloud_rolls_its_frame_once() {
@@ -2066,11 +2069,11 @@ mod tests {
         assert_eq!(slots[0].frame, 0, "CensusRng returns min");
         // tick 1: fromValue 1/220 = 0.004545 < 0.1 → the linear ramp maps it
         // to 0.25 + (0.004545/0.1)*(1.1 - 0.25) = 0.2886364 (no clamp at the
-        // low end — `Utils.Remap` is linear, `:32612-32621`), so the box is
+        // low end — `Utils.Remap` is linear, `:33139-33144`), so the box is
         // (int)(30*0.2886364/1.1) = 7.
         assert!((slots[0].scale - 0.2886364).abs() < 1e-5, "the ramp's start");
         assert_eq!(slots[0].w, 7.0);
-        // The hit-armed lifetime reads ai[1] (`:32592`).
+        // The hit-armed lifetime reads ai[1] (`:33119`).
         slots[0].ai[1] = 100.0;
         slots[0].ai[0] = 99.0;
         crate::projectile_ai_clouds::cloud_family_step(&mut slots, 0, &w, None, &mut [], &mut rng);
@@ -2080,7 +2083,7 @@ mod tests {
         assert_eq!(rng.ranges.len(), 1, "no second frame roll");
     }
 
-    /// The separation scans (`:32638-32705`): two overlapping toxic clouds
+    /// The separation scans (`:33165-33243`): two overlapping toxic clouds
     /// push apart symmetrically (the 0.6 Lerp on both); the zero-delta
     /// tie-break reads the index order.
     #[test]
@@ -2094,7 +2097,7 @@ mod tests {
         crate::projectile_ai_clouds::cloud_family_step(&mut slots, 0, &w, None, &mut [], &mut rng);
         assert!(slots[0].vel.x < 0.0, "the left cloud pushes left");
         assert!(slots[1].vel.x > 0.0, "the sibling got the opposite push");
-        // Exact overlap: the index tie-break (`:32653-32666`) sets the delta
+        // Exact overlap: the index tie-break (`:33184-33197`) sets the delta
         // to (1,-1) for j>i, and the BASE subtracts the 0.6-Lerped push, so
         // the scanning slot ends at (-,+) — the mirror of the sibling.
         slots[1].pos = slots[0].pos;
@@ -2118,7 +2121,7 @@ mod tests {
         assert_eq!(d.time_left, 3600);
     }
 
-    /// The free flight (`:32823-32845`): the alpha fade floors at 0, the
+    /// The free flight (`:33369-33390`): the alpha fade floors at 0, the
     /// 20-tick hover holds the velocity, tick 21 adds the 0.1 gravity +
     /// 0.992 X decay, the tilt is atan2+1.57. ZERO draws.
     #[test]
@@ -2143,7 +2146,7 @@ mod tests {
         assert!(p.vel.y <= 18.1, "the cap precedes the gravity add");
     }
 
-    /// The NPC anchor + release (`:32852-32873`): the stuck nail rides the
+    /// The NPC anchor + release (`:33398-33419`): the stuck nail rides the
     /// victim's center; the victim's death releases with TWO Next(-100,101)
     /// draws and the 6-speed normalize; the 90-tick fuse kills.
     #[test]
@@ -2180,16 +2183,16 @@ mod tests {
         assert!(!q.active, "the wall-stuck fuse kills at 91");
     }
 
-    /// The wall-stuck movement (`:18819-18832`): a blocked move re-arms
+    /// The wall-stuck movement (`:18836-18849`): a blocked move re-arms
     /// ai[0]=1 with the 3-speed restore; the stuck nail's UpdatePosition
-    /// skip (`:20435`) holds the position.
+    /// skip (`:20456`) holds the position.
     #[test]
     fn w4_d10_s93_the_wall_block_sticks_the_nail() {
         let mut w = World::new("t".into(), 300, 200);
         let mut p = proj(514);
         p.pos = Vec2::new(1588.0, 800.0);
         p.vel = Vec2::new(8.0, 0.0);
-        // A wall one step ahead of the 4×4 probe box (`:19962`): the box is
+        // A wall one step ahead of the 4×4 probe box (`:19982`): the box is
         // (pos.x+3, pos.y+3, 4, 4) → 1591..1595, the 8-px step lands it in
         // the solid tile at 1600 (`MovePosition`, `Collision.cs`).
         let tx = ((p.pos.x + p.w * 0.5 - 2.0 + 4.0 + 8.0) / 16.0) as i32;
@@ -2208,18 +2211,40 @@ mod tests {
         q.vel = Vec2::new(4.0, 0.0);
         let before = q.pos;
         nail_move(&mut q, &w);
-        assert_eq!(q.pos, before, ":20435 — the stuck nail holds");
+        assert_eq!(q.pos, before, ":20456 — the stuck nail holds");
     }
 
-    /// The kill blast (`:76343-76375`): the Item14 cue, the SIX Next(2)
-    /// draws, the 112×112 resize + ai[0]=2 + penetrate −1 (local owner).
+    /// The kill blast (`:77998-78035`): the Item14 cue, the 10× dust-31
+    /// NewDust internals, the 6×(two dust-6 + `Next(2)` + taken third
+    /// dust-6) stream (c17860), the 112×112 resize + ai[0]=2 + penetrate −1
+    /// (local owner).
     #[test]
     fn w4_d10_s93_the_nail_blast_resizes_and_draws_six() {
         let mut p = proj(514);
         let mut rng = CensusRng::default();
         assert!(nail_kill(&mut p, &mut rng, 0));
         assert_eq!(p.wants_sound, Some((2, 14, 1600.0, 800.0, 0.0, 1.0)));
-        assert_eq!(rng.ranges, vec![(0, 2); 6], "the six dust gates");
+        // `:78001-78006` — 10× `Dust.NewDust(..., 31, ...)`: 6 internals each
+        // (`Dust.cs:177-182`, `:197`; type 31 has no `:221` tweak).
+        let dust31: Vec<(i32, i32)> =
+            vec![(0, 6), (0, 6), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
+        // `:78007-78022` — a type-6 dust adds the `Dust.cs:221-226`
+        // `Next(-10, 6)` tweak: 7 draws.
+        let mut dust6 = dust31.clone();
+        dust6.push((-10, 6));
+        let mut expected: Vec<(i32, i32)> = Vec::new();
+        for _ in 0..10 {
+            expected.extend(dust31.iter().copied());
+        }
+        for _ in 0..6 {
+            expected.extend(dust6.iter().copied());
+            expected.extend(dust6.iter().copied());
+            expected.push((0, 2)); // `Main.rand.Next(2)` (`:78016`)
+            // CensusRng returns the min → the `== 0` branch is always taken.
+            expected.extend(dust6.iter().copied());
+        }
+        assert_eq!(expected.len(), 192, "60 + 6 × (7 + 7 + 1 + 7)");
+        assert_eq!(rng.ranges, expected, "the type-514 kill burst draw stream");
         assert_eq!((p.w, p.h), (112.0, 112.0));
         assert_eq!(p.ai[0], 2.0);
         assert_eq!(p.penetrate, -1);
@@ -2269,7 +2294,7 @@ mod tests {
         // (`:33500-33508`) draws Next(3) on each — CensusRng's min makes it
         // taken, adding the 2-float RotatedByRandom pair and the 6 internal
         // `Dust.NewDust(..., 0, 0, 246)` draws — plus the ONE tick-40
-        // cadence pick (`:33472`? see ai_coin_portal): 50 ranges / 14 floats.
+        // cadence pick (`:33452`): 50 ranges / 14 floats.
         assert_eq!(
             rng.ranges.len(),
             50,

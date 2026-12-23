@@ -5,17 +5,23 @@
 //! # The seam (the W4-c12 `style74_death_feed` precedent)
 //!
 //! The C# runs `HitEffect(hitDirection, num)` inside `StrikeNPC_Inner`
-//! (`NPC.cs:81488`) on the striking stage's stream, BEFORE `checkDead`'s
-//! DeathSound (`:81559` → `:78186`). The port batches deaths into the
+//! (`NPC.cs:82480`, the `:82474` segment twin; def `:82647`) on the
+//! striking stage's stream, BEFORE `checkDead`'s DeathSound (`:79142`).
+//! The port batches deaths into the
 //! NPC pass (`world_sim/npcs.rs`'s death retain), so every draw below
 //! rides the `UpdateNPCs` stream — the S1-E-21c recorded deviation (the
 //! death-cue precedent). The feed runs BEFORE the death cue, after the
 //! moon-event kill reports (neither draws the RNG), under the same
-//! carrier guard as the death events (`NPC.cs:78040-78042`'s checkDead
+//! carrier guard as the death events (`NPC.cs:78998`'s checkDead
 //! guard; the C# HitEffect itself runs per struck segment — the batch
 //! model folds the segment draws onto the carrier's death, documented
 //! in ANALYSIS). The `life <= 0` halves only: the `life > 0` hit halves
 //! stay with the unported strike-side HitEffect (the g62 lane).
+//!
+//! NOTE (audit 4 c11815-c11826): the arm comments below are re-anchored
+//! to the 1.4.6.2 decompiled tree (`HitEffect` definition `NPC.cs:82647`,
+//! call `:82480`); the historical batch 1-16 `## Scope` tables further
+//! down keep their 1.4.5.8-era `:NNNNN` offsets (shifted ≈ +1000 lines).
 //!
 //! # Eligibility (the g59 census convention)
 //!
@@ -25,13 +31,13 @@
 //! `AddBuff`/`NewProjectile`/`netMode`/...) sit in the death half. 121
 //! ported kinds qualify in 231-697; 388/418 are W4-c12's in-flight death
 //! feed (kept out — the merge reconciles), and the 663 Princess's second
-//! arm (`NPC.cs:88411`) is DEAD CODE: the else-if chain's town arm
-//! (`:88046`) matches 663 first, so only the 25-dust smoke burst fires.
-//! The 402 Stardust Worm Head's `oldPos` trail loop (`:83611-83631`)
-//! reads the LIVE trail ring (`Npc.old_pos`, `NPC.cs:6119`; TRAILCACHE
-//! WIDENING — 36 logical slots for 402, `NPCID.cs:10450`, g62's contract):
+//! arm (`NPC.cs:89559`) is DEAD CODE: the else-if chain's town arm
+//! (`:89192`) matches 663 first, so only the 25-dust smoke burst fires.
+//! The 402 Stardust Worm Head's `oldPos` trail loop (`:84700-84721`)
+//! reads the LIVE trail ring (`Npc.old_pos`, `NPC.cs:6133`; TRAILCACHE
+//! WIDENING — 36 logical slots for 402, `NPCID.cs:4809`, g62's contract):
 //! `Npc::update_trails` ports `UpdateNPC_UpdateTrails`'s mode-7 shift
-//! (`NPC.cs:90863-90872`, called at `:90512` after `FindFrame`) — the
+//! (`NPC.cs:92120-92129`, called at `:91751` after `FindFrame`) — the
 //! W4-g60 wiring wave retired the all-zero stand-in. Only a
 //! never-updated corpse still reads an all-zero ring (the gates draw
 //! until the first `== 0` breaks, exactly the C#'s fresh-NPC shape).
@@ -51,7 +57,7 @@
 //! picks (the e2 lane's split) and this feed pays the DUST only, so one
 //! C# statement keeps one draw. Constant-argument gore calls draw nothing
 //! outside the pool. The `SoundEngine...Stop()` calls
-//! (572-575, `:82230-82231`/`:82255`) draw nothing.
+//! (572-575, `:83256-83257`/`:83281`) draw nothing.
 //!
 //! # Keep-one census vs the d55/e5/f10/f5 gore dispatchers (wiring EXECUTED)
 //!
@@ -484,7 +490,9 @@
 //!
 //! * `hitDirection` rides [`Npc::last_hit_dir`] (recorded at the three
 //!   strike seams; 0 for an argument-less `HitEffect()` — the C# default,
-//!   `NPC.cs:81654`). KEEP-ONE (c12/g60/g59): the SAME field is staged
+//!   `NPC.cs:82647`, which the no-arg death seams reset: the AI_107 kobold
+//!   explosion `:64049`, the AI_108 crash `:66640`, and the GetHurtByDebuff
+//!   `StrikeNPCNoInteraction(9999, 0f, 0)` `:93147`). KEEP-ONE (c12/g60/g59): the SAME field is staged
 //!   independently on all three branches (`task/W4-c12-style74-martian-
 //!   drone`, `task/W4-g60-npc-death-effects-2`, this lane) — one
 //!   `pub last_hit_dir: i32` at `npc.rs` with the same three recording
@@ -525,7 +533,7 @@ use crate::npc::{Npc, NpcKind};
 /// The per-death inputs the C# reads off `this` — snapshotted by the
 /// death retain before the pool borrows. `hit_dir` is the recorded
 /// strike side (`Npc::last_hit_dir`, the W4-c12 field; 0 = no strike /
-/// the argument-less `HitEffect()` fuses, `NPC.cs:81654`'s default).
+/// the argument-less `HitEffect()` fuses, `NPC.cs:82647`'s default).
 pub(crate) struct DeathFx<'a> {
     /// The vanilla `NPC.type` (the Sharkron2 fold rides the wrapper's
     /// explicit 373 — `cs_id` folds it onto the bestiary's 372 row).
@@ -535,17 +543,17 @@ pub(crate) struct DeathFx<'a> {
     pub h: i32,
     pub vel: Vec2,
     pub hit_dir: i32,
-    /// `NPC.oldPos` (`NPC.cs:6119`) — the LIVE trail ring the 402 death
-    /// arm's loop reads (`:83611-83631`); `Npc::update_trails` shifts it
+    /// `NPC.oldPos` (`NPC.cs:6133`) — the LIVE trail ring the 402 death
+    /// arm's loop reads (`:84700-84721`); `Npc::update_trails` shifts it
     /// per NPC update (the W4-g60 wiring wave — the all-zero stand-in is
     /// retired, only a never-updated corpse still reads all-zero).
     /// TRAILCACHE WIDENING (g62's contract, the g60e half): the max-size
     /// `[Vec2; 60]` storage — the loop bounds on `trail_len` (the C#'s
     /// `this.oldPos.Length` AFTER the `SetDefaults` resize,
-    /// `NPC.cs:8453-8468`; 402 → 36, `NPCID.cs:10450`).
+    /// `NPC.cs:8493-8502`; 402 → 36, `NPCID.cs:4809`).
     pub old_pos: [Vec2; 60],
     /// The resized `oldPos.Length` captured at strike — the death loop's
-    /// bound (`:83611`'s `num179 < this.oldPos.Length`, NO min). Same
+    /// bound (`:84700`'s `num185 < this.oldPos.Length`, NO min). Same
     /// widening as `Npc.trail_len` (pure function of kind).
     pub trail_len: usize,
     pub rng: &'a mut UnifiedRandom,
@@ -647,8 +655,8 @@ impl DeathFx<'_> {
     }
 }
 
-/// `Utils.NextVector2Circular` (`Utils.cs:1266-1269`): the unit draw
-/// (`NextVector2Unit`, `:1261-1264` — ONE NextFloat, float angle, double
+/// `Utils.NextVector2Circular` (`Utils.cs:1293-1296`): the unit draw
+/// (`NextVector2Unit`, `:1288-1290` — ONE NextFloat, float angle, double
 /// cos/sin) THEN a second `NextFloat` radius scale. The
 /// `npc_ai_empress.rs` helper's shape, kept local (that one is private).
 fn circular(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
@@ -662,8 +670,8 @@ fn circular(rng: &mut UnifiedRandom, hw: f32, hh: f32) -> Vec2 {
 /// owned by another death feed, so g60's `death_dust_feed` must stay
 /// silent. The Sharkron pair (372/373): `NPC.cs:85317-85338` (75× dust-5
 /// from `Center - (25,25)` + the four gores 583/577/578/579) is emitted
-/// end-to-end by `world_sim/npcs.rs::style74_death_feed`
-/// (`world_sim/npcs.rs:12447-12452`); running the g60 `372 | 373` arm as
+/// end-to-end by `world_sim/npcs.rs::style74_death_feed`; running the g60
+/// `372 | 373` arm as
 /// well would double both the dust and the UpdateNPCs RNG stream.
 fn death_dust_feed_skips_kind(kind: NpcKind) -> bool {
     matches!(kind, NpcKind::Sharkron | NpcKind::Sharkron2)
@@ -689,7 +697,7 @@ pub(crate) fn death_dust_feed(app: &mut crate::app::App, npc: &Npc) {
     if !lane_covers(ty) {
         return;
     }
-    // `NPC.cs:87222-87225` — the Spore's gate is `life >= 0` (NOT the
+    // `NPC.cs:88359-88364` — the Spore's gate is `life >= 0` (NOT the
     // usual `life > 0`): at exactly life == 0 the arm returns with NO
     // dust. The death retain picks hp <= 0, so the hp == 0 edge skips.
     if ty == 265 && npc.hp == 0 {

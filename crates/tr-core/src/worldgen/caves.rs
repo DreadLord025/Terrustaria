@@ -24,8 +24,8 @@ pub(crate) const MAX_TUNNELS: usize = 50;
 /// cave field: vanilla draws here, so the RNG ledger is part of the port.
 ///
 /// The `GenVars.numTunnels`/`tunnelX` ledger is returned (the C# statics;
-/// `tunnelX` is read by the Lakes pass's 100-tile veto at `:14607-14614` —
-/// C-2, `pipeline::step_liquids` → `liquids::place_liquids`).
+/// `tunnelX` is read by the Lakes pass's 100-tile veto at `:14676-14683` —
+/// C-2, `pipeline::step_liquids` → `liquids::pass_lakes`).
 pub(crate) fn tunnels(
     world: &mut World,
     rng: &mut Rng,

@@ -17,7 +17,7 @@ use crate::unified_random::UnifiedRandom;
 use crate::world::World;
 
 /// One object destruction the kill cascade performed — the world-state effect
-/// of a `WorldGen.Check*` routine (`WorldGen.cs:58511/:86339/:86432/:43770/
+/// of a `WorldGen.Check*` routine (`WorldGen.cs:58511/:87933/:88027/:43770/
 /// :47433/:49678`): the whole object was removed and vanilla would spawn
 /// `Item.NewItem` with the rect TOP-LEFT at `(x, y)` (tile coordinates).
 /// `tile_kind` is the object's tile id; `item` carries the id only when the
@@ -103,7 +103,7 @@ impl ObjectDrop {
     pub fn spawn_center_px(&self) -> (f32, f32) {
         let (hw, hh) = match self.tile_kind {
             // `DropDoorItem` (:69414) + the on-table 1x1 per-cell drop
-            // (:63955): 16x16 → centre +8. The torch `CheckTorch` kill
+            // (:64584): 16x16 → centre +8. The torch `CheckTorch` kill
             // (`:87772` → `KillTile_DropItems` `:64584`, 16x16) rides the same
             // rect: the actuation cascade records it as tile_kind 4.
             4 | 10 | 11 | 13 | 33 | 49 | 50 | 78 | 174 | 372 | 646 | 707 => (8.0, 8.0),
@@ -197,6 +197,12 @@ pub struct PotEvent {
     pub style: i32,
     pub x: i32,
     pub y: i32,
+    /// The 2x2 pot origin `(x2, y2)` (`CheckPot`'s `num`/`num2`,
+    /// `WorldGen.cs:57361-57373`): `SpawnThingsFromPot(i, j, x2, y2, style)`
+    /// anchors the remix-pot slimes on it (`x2 * 16 + 16, y2 * 16 + 32`,
+    /// `WorldGen.cs:57767`).
+    pub x2: i32,
+    pub y2: i32,
 }
 
 /// One cascade-killed herb cell — `CheckAlch`'s kill loop (`WorldGen.cs:46088-46091`)
@@ -505,9 +511,51 @@ const SQUARE_FRAME_ORDER: [(i32, i32); 9] = [
 /// `:55115-55121`).
 const SINGLE_FRAME_ORDER: [(i32, i32); 1] = [(0, 0)];
 
+// `FixExploitManEaters` (`GameContent/FixExploitManEaters.cs:5-28`): the
+// per-tick man-eater anchor-tile protection registry. C# keeps a static
+// `List<int> IndexesProtected` of `((x & 0xFFFF) << 16) | (y & 0xFFFF)`
+// packed cells; `Main.Update` clears it (`Main.cs:18191`), every active
+// aiStyle-13 anchor re-registers each tick (`NPC.cs:22760`), and
+// `WorldGen.KillTile` (`:64180`) refuses a protected hit cell before the
+// sounds, the arms and the drop. The sim is single-threaded, so the
+// process-wide C# static maps to a thread-local set here.
+thread_local! {
+    static PROTECTED_SPOTS: std::cell::RefCell<Vec<i32>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn protected_spot_key(x: i32, y: i32) -> i32 {
+    ((x & 0xFFFF) << 16) | (y & 0xFFFF)
+}
+
+/// `FixExploitManEaters.ProtectSpot` (`FixExploitManEaters.cs:14-21`) —
+/// called from the aiStyle-13 arm (`NPC.cs:22760`) for the live anchor.
+pub fn protect_spot(x: i32, y: i32) {
+    let item = protected_spot_key(x, y);
+    PROTECTED_SPOTS.with(|s| {
+        let mut s = s.borrow_mut();
+        if !s.contains(&item) {
+            s.push(item);
+        }
+    });
+}
+
+/// `FixExploitManEaters.SpotProtected` (`FixExploitManEaters.cs:23-27`).
+pub fn spot_protected(x: i32, y: i32) -> bool {
+    let item = protected_spot_key(x, y);
+    PROTECTED_SPOTS.with(|s| s.borrow().contains(&item))
+}
+
+/// `FixExploitManEaters.Update` (`FixExploitManEaters.cs:9-12`, called from
+/// `Main.Update` at `Main.cs:18191`): the per-tick clear before the NPC AI
+/// pass re-registers the live anchor tiles.
+pub fn clear_protected_spots() {
+    PROTECTED_SPOTS.with(|s| s.borrow_mut().clear());
+}
+
 /// `WorldGen.KillTile` (`WorldGen.cs:64145`): kills the active tile at
 /// `(x, y)`, keeping its background wall, then runs the destruction cascade —
-/// `SquareTileFrame(i, j)` (:63919 → :81694) frames the 3x3 neighbourhood in
+/// `SquareTileFrame(i, j)` (:64548 → :81694) frames the 3x3 neighbourhood in
 /// fixed order and the per-object `Check*` routines destroy any object that
 /// lost a cell or its support, dropping its item. `no_item` mirrors the C#
 /// `noItem` flag (worldgen/replication suppress the drop reporting; the
@@ -842,6 +890,15 @@ fn kill_tile_cascading(
     if breakability == 2 {
         return None;
     }
+    // `:64178-64183` — the `FixExploitManEaters.SpotProtected(i, j)` guard:
+    // an aiStyle-13 anchor tile the current tick registered (`NPC.cs:22760`)
+    // returns here, before the mannequin/TE arms, the fail arm, the dust
+    // loop, the sounds and the drops. `!effectOnly && !stopDrops` folds
+    // (this entry is the full kill; `kill_tile_effect_only` stays
+    // unguarded), and `!noItem &&` is kept.
+    if !no_item && spot_protected(x, y) {
+        return None;
+    }
     // `:64190-64233` - the armour mannequin/womannequin stored piece. The
     // C# arm runs before the TE arms and does NOT return (the tile still
     // breaks); the item id is resolved app-side from the armour slot.
@@ -866,7 +923,7 @@ fn kill_tile_cascading(
             ..Default::default()
         });
     }
-    // `:63695-63698` / `:63852` — a stocked chest (21/467), a stocked dresser
+    // `:64324-64327` / `:64481` — a stocked chest (21/467), a stocked dresser
     // (88), a display doll (470) or a hat rack (475) survive a DIRECT break:
     // `CheckTileBreakability2_ShouldTileSurvive` (`:63096-63137`) refuses a
     // stocked container (Chest.DestroyChest false) and the two TEs
@@ -1126,7 +1183,7 @@ fn kill_tile_cascading(
     if kind == 419 {
         kill.poke_gates.push((x, y + 1));
     } else if td::SET_TRUNCATES_WALLS.has(kind) {
-        // `:63913-63916` — `else if (TileID.Sets.TruncatesWalls[tile.type])
+        // `:64542-64545` — `else if (TileID.Sets.TruncatesWalls[tile.type])
         // SquareWallFrame(i, j);` on Glass 54 / Confetti 328 / SnowFallBlock
         // 459 / WaterBlock 748. `SquareWallFrame` (`:80198-80209`) is nine
         // `Framing.WallFrame` calls, i.e. the radius-1 wall pass with the
@@ -1401,6 +1458,21 @@ pub fn tile_470_475_survives(world: &World, x: i32, y: i32) -> bool {
     should_tile_survive(world, head, x, y, head.kind, &|_, _| false)
 }
 
+/// `KillTile`'s 128/269 armour mannequin arm (`WorldGen.cs:64189-64232`):
+/// consume the stored armour piece's record before the dust/cascade so the app
+/// can spawn its `Item.NewItem` at the C# position (right after the sound).
+pub fn take_mannequin_drop(
+    world: &mut World,
+    x: i32,
+    y: i32,
+) -> Option<MannequinDropEvent> {
+    let head = *world.tile(x, y)?;
+    if !head.active() {
+        return None;
+    }
+    mannequin_drop_event(world, &head, x, y)
+}
+
 /// `KillTile`'s armour mannequin arm (`WorldGen.cs:64190-64233`): decode the
 /// stored armour piece from the mannequin's frames. `frameX >= 100` carries
 /// the armour slot in its hundreds digit (`num5`); the column `frameX % 36`
@@ -1471,8 +1543,8 @@ fn mannequin_drop_event(
 /// drop fires exactly once per object.
 fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) -> Option<ObjectDrop> {
     match kind {
-        // The C# arms gate on the PRE-clear `tile.type` (`:63691`/`:63873`/
-        // `:63877`) — the removed kind carries it.
+        // The C# arms gate on the PRE-clear `tile.type` (`:64324`/`:64502`/
+        // `:64506`) — the removed kind carries it.
         723 | 724 => {
             // `TileEntity.Kill`'s type match (`TileEntity.cs:112`): a 723 cell
             // kills only the KiteAnchor entity, a 724 only the CritterAnchor —
@@ -1554,7 +1626,7 @@ fn anchor_teardown(world: &mut World, x: i32, y: i32, kind: u16, head: &Tile) ->
             }
             None
         }
-        // `WorldGen.cs:63869-63872` — `if (tile.type == 423) TELogicSensor.Kill(i, j)`.
+        // `WorldGen.cs:64498-64501` — `if (tile.type == 423) TELogicSensor.Kill(i, j)`.
         // The sensor is a 1x1 entity at the broken cell; the C# `Kill` also pulses
         // `Wiring.HitSwitch` when a liquid/player-above check is lit, but the core
         // cascade has no wiring handle, so only the entity teardown is ported.
@@ -1847,7 +1919,7 @@ fn square_tile_frame_ordered(
     // parameter: the nested `Check*` kills run with the C# default
     // `noItem: false` (`CheckTree` :54645, `PlantCheck` :80574/:80580,
     // `CheckAlch` :46090), while `noItem` gates only the hit cell's own
-    // `KillTile_DropItems` (:63860 — that hit-cell gate stays in
+    // `KillTile_DropItems` (:64489-64493 — that hit-cell gate stays in
     // `kill_tile_cascading`). Threading the hit cell's flag into this framing
     // walk suppressed the nested tree/herb loot the C# spawns, so the walk is
     // always no-item-free.
@@ -2526,6 +2598,11 @@ pub fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
         return false;
     }
+    // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
+    // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
+    if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
     t.active()
         && !t.inactive()
         && td::TILE_SOLID.has(t.kind)
@@ -2546,6 +2623,11 @@ pub(crate) fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bo
     // The `Liquid.tilesIgnoreWater` window strips the grate/boulders from
     // `Main.tileSolid` (`Liquid.cs:69-73`), so this overload sees them too.
     if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
+        return false;
+    }
+    // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
+    // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
+    if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
     t.active()
@@ -2572,6 +2654,11 @@ pub(crate) fn solid_tile_allow_top_slope(world: &World, x: i32, y: i32) -> bool 
     if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
         return false;
     }
+    // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
+    // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
+    if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
     t.active()
         && (td::TILE_SOLID.has(t.kind) || t.kind == 380)
         && ((!td::SET_PLATFORMS.has(t.kind) && !t.bottom_slope())
@@ -2593,6 +2680,11 @@ pub(crate) fn solid_tile_allow_left_slope(world: &World, x: i32, y: i32) -> bool
     if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
         return false;
     }
+    // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
+    // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
+    if t.kind == 484 && !world.tile_solid_484 {
+        return false;
+    }
     t.active()
         && td::TILE_SOLID.has(t.kind)
         && !t.half_brick()
@@ -2612,6 +2704,11 @@ pub(crate) fn solid_tile_allow_right_slope(world: &World, x: i32, y: i32) -> boo
     // (`Liquid.cs:69-73`); the C# reads `Main.tileSolid[tile.type]`
     // (`WorldGen.cs:71130`).
     if world.ignore_solids && (t.kind == 546 || BOULDER_SOLIDS.contains(&t.kind)) {
+        return false;
+    }
+    // `Main.tileSolid[484]` live slot (`World::tile_solid_484`): the gen
+    // settle tails clear the RollingCactus 484 (`WorldGen.cs:16303`/`:21484`).
+    if t.kind == 484 && !world.tile_solid_484 {
         return false;
     }
     t.active()
@@ -8147,23 +8244,23 @@ fn check_door_open(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
 /// `WorldGen.Check3x2` (`WorldGen.cs:49678`) for the table family —
 /// 14 tables, 87 pianos, 88 dressers — and the large piles (186/187 —
 /// dispatch `WorldGen.cs:85980-85989`): origin from `frameY % 36 / 18` and
-/// `frameX / 18` mod 3 (:49199-49209 — the hardcoded 36 is the `Style3x2`
+/// `frameX / 18` mod 3 (:49691-49701 — the hardcoded 36 is the `Style3x2`
 /// full height; the family's styles are horizontal with `StyleWrapLimit = 0`,
 /// so `frameY` only ever encodes the row), every cell must be active of
-/// `kind` with the expected frames (:49219-49226), and the per-column support
-/// judge branches on the kind (:49280-49373): 186/187 refuse
+/// `kind` with the expected frames (:49713-49725), and the per-column support
+/// judge branches on the kind (:49726-49869): 186/187 refuse
 /// `SolidTileAllowBottomSlope` failures, Boulders
 /// (`InvalidTileForPilesOrSpeleothems` :39414, set `TileID.cs:504`) and
 /// each style's ground family; the table keeps the default
-/// `SolidTileAllowBottomSlope` arm (the trailing `else if`, :49396-49399).
-/// Table style 25 spans a single row (`flag2`, :49223-49229).
-/// The 187→186 conversion (:49379-49393) runs before the early return: an
+/// `SolidTileAllowBottomSlope` arm (the trailing `else if`, :49866-49869).
+/// Table style 25 spans a single row (`flag2`, :49704-49707).
+/// The 187→186 conversion (:49871-49885) runs before the early return: an
 /// intact snowy 187 over non-dirt ground becomes a 186 (`frameX -= 378` on
 /// all six cells) and survives — the kill loop below then matches zero cells
 /// of `kind`. Drop: only the table family carries one —
-/// `GetItemDrop_Tables(style)` for 14 (:49434, 32x32 at the trigger cell;
-/// style 0 → 32 :42194), `GetItemDrop_Pianos/Dressers(style)` for 87/88
-/// (:49693-49696); the piles' case group is empty (:65759+).
+/// `GetItemDrop_Tables(style)` for 14 (:49924-49928, 32x32 at the trigger cell;
+/// style 0 → 32, :42524+), `GetItemDrop_Pianos/Dressers(style)` for 87/88
+/// (:50209-50218); the piles' case group is empty (:65759+).
 fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> {
     let t = world.tile(x, y)?;
     let frame_x = t.frame_x as i32;
@@ -8177,7 +8274,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
         style += 1;
     }
     let ox = x - dx;
-    // `flag2` (:49223-49229): table style 25 is a single-row 3x1.
+    // `flag2` (:49704-49707): table style 25 is a single-row 3x1.
     let rows = if kind == 14 && style == 25 { 1 } else { 2 };
     let mut broken = false;
     let mut region = Vec::with_capacity(6);
@@ -8195,7 +8292,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
                 broken = true;
             }
         }
-        // The per-column support judge (:49234-49377). The small cages and
+        // The per-column support judge (:49726-49869). The small cages and
         // the platform-friendly furniture (:49234's group) accept a platform
         // below in addition to `SolidTileAllowBottomSlope`/solid-top-frameY0;
         // the 186/187 piles re-judge the ground family from `TileID.Sets`
@@ -8213,7 +8310,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
                     broken = true;
                 }
             }
-            // :49270-49279 — the altar (26) and its replica (695):
+            // :49762-49771 — the altar (26) and its replica (695):
             // SolidTileAllowBottomSlope below, but a Boulder under the column
             // refuses (the altar must not sit on a trap boulder).
             26 | 695 => {
@@ -8224,7 +8321,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
                     broken = true;
                 }
             }
-            // :49252-49269 — the fallen log (488) stands only on a grass
+            // :49744-49761 — the fallen log (488) stands only on a grass
             // family: dirt 2 / ash-grass 477 / hallowed-grass 109 / shimmer-
             // grass 492 / snow 147 / sand 53 / jungle-grass 60 / mushroom-
             // grass 70; the infected seed adds corrupt 23 / crimson 199.
@@ -8299,7 +8396,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
             }
         }
     }
-    // The 187→186 conversion (:49379-49393): the origin's `frameX` in
+    // The 187→186 conversion (:49871-49885): the origin's `frameX` in
     // 756..=900 (the snowy LargePiles2 styles) and none of the six ground
     // cells is dirt/grass — every cell becomes a 186 with `frameX -= 378`.
     // Runs even when `flag` is set; the kill loop's kind filter then spares
@@ -8378,7 +8475,7 @@ fn check_3x2(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
             y,
         })
     } else if kind == 186 {
-        // B3-9: `case 186` (:49686-49788) spawns 71/72/73 seed stacks on
+        // B3-9: `case 186` (:50232-50343) spawns 71/72/73 seed stacks on
         // `genRand` for the frameX bands 864-954 / 955-1062 / 1063-1170.
         // The C# spawns every stack at the HIT cell (`i * 16, j * 16`,
         // :50239), not the decoded origin.
@@ -9904,7 +10001,7 @@ fn check_pot(world: &mut World, x: i32, y: i32, kind: u16) -> Option<CheckPlan> 
             None,
         )
     } else {
-        (None, Some(PotEvent { style, x, y }))
+        (None, Some(PotEvent { style, x, y, x2: ox, y2: oy }))
     };
     Some(CheckPlan {
         drop,
@@ -10750,7 +10847,7 @@ mod tests {
     /// conversion (`Item.cs:49649-49652`): the 32×32 furniture rect at
     /// `(10*16, 18*16)` centres at `(176, 304)`; the door's 16×16
     /// (`DropDoorItem` `WorldGen.cs:69413`) at `(168, 296)`; the on-table
-    /// 1×1 group's per-cell `KillTile` 16×16 (`:63955`) the same. The OLD
+    /// 1×1 group's per-cell `KillTile` 16×16 (`:64584`) the same. The OLD
     /// top-left feed landed `(161, 288)` — 15 px left / 16 px up.
     #[test]
     fn w4_g78_the_object_drop_centre_conversion() {
@@ -10840,7 +10937,7 @@ mod tests {
     }
 
     /// W4-c31: the larva 231 rides `Check3x3`'s bottom-support arm
-    /// (`WorldGen.cs:53114-53127` — the group lists 231; the dispatch
+    /// (`WorldGen.cs:53654-53668` — the group lists 231; the dispatch
     /// `:86000-86013`). Breaking a floor cell under the larva destroys
     /// the whole 3×3 and records the object drop with `item: None` —
     /// the `:53230-53257` case spawns gore + the Queen Bee app-side,
@@ -11076,7 +11173,7 @@ mod tests {
     /// cell records a `Gem` drop with the kind's gem/seed pair
     /// (`KillTile_GetItemDrops` `case 583`, `WorldGen.cs:65713-65719`:
     /// `SetGemTreeDrops(180, 4851, …)`). The ground test is
-    /// `GemTreeGroundTest` (`:30304-30315`, stone/moss).
+    /// `GemTreeGroundTest` (`:30606-30617`, stone/moss).
     #[test]
     fn S1_P_i30_the_gem_tree_collapses_and_records_the_gem_pair() {
         // Stone 1 is in `SET_CONVERSION_STONE` — the gem ground.
@@ -11173,7 +11270,7 @@ mod tests {
 
     /// S1-P-i30: a surviving mushroom-tree top cell (frameX 0, nothing above)
     /// re-rolls its canopy frame when a neighbour is framed
-    /// (`WorldGen.cs:87449-87467`: `genRand.Next(3)` inline writes
+    /// (`WorldGen.cs:87431-87469`: `genRand.Next(3)` inline writes
     /// `frameX = 18`, `frameY = 0/18/36`) — drawn from the cascade's active
     /// stream, no app deferral (c2995).
     #[test]
@@ -11214,7 +11311,7 @@ mod tests {
 
     /// S1-P-i30: the cactus (80) collapses whole when its sand dies and every
     /// segment records a flat Cactus 276 drop (`WorldGen.CheckCactus`,
-    /// `:54116-54158`; the drop `case 80`, `:64717-64719`).
+    /// `:54658-54700`; the drop `case 80`, `:64717-64719`).
     #[test]
     fn S1_P_i30_the_cactus_collapses_whole_and_drops_per_cell() {
         let mut w = ground_world();
@@ -11624,7 +11721,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_1_closed_door_cascades_from_every_cell() {
-        // `CheckDoorClosed` (`WorldGen.cs:86432`): `SolidTile` above and
+        // `CheckDoorClosed` (`WorldGen.cs:88027`): `SolidTile` above and
         // below the column (:86475-86479) and all three cells type-10. Drop
         // = `DropDoorItem` at the check's trigger cell (:86508).
         let cells = [(10i32, 17i32), (10, 18), (10, 19)];
@@ -11649,7 +11746,7 @@ mod tests {
 
     #[test]
     fn test_DW_3_3_open_door_cascade_right_leaf_from_every_cell() {
-        // `CheckDoorOpen` (`WorldGen.cs:86339`): the right-opening leaf
+        // `CheckDoorOpen` (`WorldGen.cs:87933`): the right-opening leaf
         // (`frameX % 72` 0/18 → hinge = leftmost column) dies from any of
         // its six cells; the drop is at the check's trigger cell (:86415).
         let cells = [
@@ -12026,7 +12123,7 @@ mod tests {
 
     #[test]
     fn test_store_1_piggy_survives_on_a_table_and_dies_off_it() {
-        // `Check2x1`'s case-29 arm (`WorldGen.cs:47003-47013`): both bottom
+        // `Check2x1`'s case-29 arm (`WorldGen.cs:47486-47496`): both bottom
         // cells must hold an active table tile. A stone kill ABOVE the piggy
         // frames its cells (the cascade's 3x3 walk) without touching them.
         let piggy_world = |table: bool| -> World {
@@ -12464,7 +12561,9 @@ mod tests {
                 vec![PotEvent {
                     style: 0,
                     x: tx,
-                    y: ty
+                    y: ty,
+                    x2: 10,
+                    y2: 18,
                 }],
                 "hit {hit:?}"
             );
@@ -12486,7 +12585,9 @@ mod tests {
                 vec![PotEvent {
                     style,
                     x: 10,
-                    y: 19
+                    y: 19,
+                    x2: 10,
+                    y2: 18,
                 }],
                 "style {style}"
             );
@@ -12668,7 +12769,7 @@ mod tests {
             assert!(kill.object_drops.is_empty(), "style {style}");
             assert_eq!(
                 kill.events,
-                vec![PotEvent { style, x: 10, y: 19 }],
+                vec![PotEvent { style, x: 10, y: 19, x2: 10, y2: 18 }],
                 "style {style}: the pot event carries the framed cell"
             );
         }
@@ -14920,7 +15021,7 @@ mod tests {
         assert_eq!(plan.drop.unwrap().item, None, "a sapling drops no item");
     }
 
-    /// B3-11 - `WorldGen.Check3x3`'s bottom-support arm (`:53114-53127`):
+    /// B3-11 - `WorldGen.Check3x3`'s bottom-support arm (`:53654-53668`):
     /// every member of the literal group must pop when its floor dies, and
     /// the support judge is `SolidTileAllowBottomSlope` — solid-top and a
     /// proper platform top count, actuation does not.
@@ -15011,7 +15112,7 @@ mod tests {
         }
     }
 
-    /// Bug 21 — `PlantCheck` (`WorldGen.cs:80541-80607`): breaking the dirt
+    /// Bug 21 — `PlantCheck` (`WorldGen.cs:82050-82116`): breaking the dirt
     /// under a surface plant takes the plant with it instead of leaving it
     /// floating. The dirt cell dies first, then `SquareTileFrame`'s plant arm
     /// sees the missing support and kills the tuft.
@@ -16770,6 +16871,44 @@ mod tests {
             plan.drop.is_none(),
             "boulders spawn projectiles and no item drop"
         );
+    }
+
+    /// c27658/c27660: `Check2x2`'s boulder-family break tail
+    /// (`WorldGen.cs:49228-49266`) — the 11 kinds spawn the rolling-boulder
+    /// projectile instead of an item: 654 at the 2x2 centre (+8,+8), the other
+    /// ten at (ox*16+15.5, oy*16+16), damage per the switch.
+    #[test]
+    fn check2x2_boulder_trap_spawns_projectile() {
+        for (kind, ptype, damage) in [
+            (138u16, 99u16, 70i32),
+            (484, 727, 35),
+            (654, 1002, 400),
+            (664, 1013, 70),
+            (665, 1014, 70),
+            (711, 1047, 100),
+            (712, 1048, 50),
+            (713, 1053, 70),
+            (714, 1054, 50),
+            (715, 1055, 70),
+            (716, 1057, 70),
+        ] {
+            let mut w = object_world();
+            for k in 0..2 {
+                for l in 0..2 {
+                    set_object_cell(&mut w, 10 + k, 18 + l, kind, (k * 18) as i16, (l * 18) as i16);
+                }
+            }
+            clear_cell(&mut w, 10, 20);
+            clear_cell(&mut w, 11, 20);
+            let rec = square_tile_frame_record(&mut w, 10, 18, &mut rng());
+            let expect = if kind == 654 {
+                (ptype, 10.0 * 16.0 + 8.0, 18.0 * 16.0 + 8.0, damage)
+            } else {
+                (ptype, 10.0 * 16.0 + 15.5, 18.0 * 16.0 + 16.0, damage)
+            };
+            assert_eq!(rec.boulder_projectiles, vec![expect], "kind {kind}");
+            assert!(rec.object_drops.iter().all(|d| d.tile_kind != kind));
+        }
     }
 
     /// c2994 / a15-024: the full Check2xX group: 320 floor break drops 2496;

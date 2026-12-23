@@ -327,11 +327,9 @@ pub enum Cycle {
     SmartCursorPriority,
     /// `UI.SmartDoors{Disabled,Gamepad,Enabled}` — `DoorOpeningHelper`'s
     /// `PreferenceSettings` (`IngameOptions.cs:656-668`,
-    /// `DoorOpeningHelper.cs:262-276`). DISABLED (c22495): persisted
-    /// (`DoorAutoOpeningMode`) and labelled as vanilla, but the runtime
-    /// consumer `DoorOpeningHelper.Update` / `ShouldTryOpeningDoors`
-    /// (`DoorOpeningHelper.cs:239-260`, `:252-260`) is unported, so the row is
-    /// drawn inert (`row_inert`) until it is — no click, no hover.
+    /// `DoorOpeningHelper.cs:262-276`) → `settings.smart_doors`, consumed
+    /// every local player tick by `world_sim/door_helper.rs`
+    /// (`DoorOpeningHelper.cs:239-260`, `Player.cs:24881`).
     SmartDoors,
     /// `UI.HoverControlSettingIs{Hold,Click}` — `Player.Settings.HoverControl`
     /// (`:659-675`, `Player.cs:379-383`).
@@ -352,13 +350,12 @@ pub enum Cycle {
     LockOnPriority,
 }
 
-/// c22495 — a row whose runtime consumer is not ported: the Smart Doors
-/// preference is persisted and labelled as vanilla, but nothing reads
-/// `settings.smart_doors` in play (`DoorOpeningHelper.Update`,
-/// `DoorOpeningHelper.cs:239-260`, is unported), so the row stays inert
-/// instead of pretending to toggle. Drop this gate once the helper is ported.
+/// No row is inert: the Smart Doors preference now has its runtime consumer
+/// (`world_sim/door_helper.rs`, `DoorOpeningHelper.cs:239-260`), so the row is
+/// live like every other cycle. Kept as a seam for any future parked row.
 fn row_inert(row: &Row) -> bool {
-    matches!(row.act, RowAct::Cycle(Cycle::SmartDoors))
+    let _ = row;
+    false
 }
 
 /// The page table for a category (`:411-1466`). Rows are in the vanilla order and
@@ -445,9 +442,7 @@ static GENERAL: &[Row] = &[
         act: RowAct::Toggle(Toggle::ReversedArmorBonuses),
     },
     // 14 the door-opening preference (`IngameOptions.cs:656-668`) — a cycle
-    // over `DoorAutoOpeningMode`. DISABLED (c22495): stored and labelled as
-    // vanilla, but the row is inert (`row_inert`) until `DoorOpeningHelper`
-    // is ported — nothing reads `settings.smart_doors` in play yet.
+    // over `DoorAutoOpeningMode`; consumed by `world_sim/door_helper.rs`.
     Row {
         label: Label::Blank,
         act: RowAct::Cycle(Cycle::SmartDoors),
@@ -2458,8 +2453,8 @@ pub fn cycle_label(settings: &Settings, c: Cycle) -> String {
         // `IngameOptions.cs:656-668`'s `PreferenceSettings` switch →
         // `UI.SmartDoorsDisabled` for `_`, `UI.SmartDoorsGamepad` for
         // `EnabledForGamepadOnly` and `UI.SmartDoorsEnabled` for
-        // `EnabledForEverything`. DISABLED (c22495): label only — the row is
-        // inert (`row_inert`), no runtime consumer reads `settings.smart_doors` yet.
+        // `EnabledForEverything`; `settings.smart_doors` is consumed by
+        // `world_sim/door_helper.rs`.
         Cycle::SmartDoors => crate::lang::text(match settings.smart_doors {
             2 => "UI.SmartDoorsEnabled",
             1 => "UI.SmartDoorsGamepad",
@@ -4983,9 +4978,8 @@ mod tests {
     /// autofire preferences carry the vanilla keys (`IngameOptions.cs:656-696`)
     /// instead of a raw `UI.DoorOpeningPreference`, which the language files
     /// do not have and which therefore drew as the key itself. Smart Doors is
-    /// DISABLED (c22495): the port has no `DoorOpeningHelper.Update` consumer
-    /// yet, so the row is inert (`row_inert`) — its press neither cycles
-    /// `settings.smart_doors` nor plays the tick.
+    /// live again: the runtime consumer (`world_sim/door_helper.rs`) is
+    /// ported, so the press cycles `settings.smart_doors` as vanilla does.
     #[test]
     fn the_general_preferences_are_localised_and_clickable() {
         // The active culture is global state the sibling tests flip mid-run;
@@ -4999,15 +4993,14 @@ mod tests {
         let rows = page(0);
         // `DoorOpeningHelper.cs:216`: the preference's default is
         // `EnabledForEverything` (`Main.cs:4802` keeps it when the key is
-        // absent); `IngameOptions.cs:656-668`. c22495: no runtime consumer
-        // reads `settings.smart_doors` yet, so the row is drawn with its label
-        // but is inert — clicking it must not toggle the stored preference.
+        // absent); `IngameOptions.cs:656-668`. The row cycles as vanilla and
+        // `world_sim/door_helper.rs` consumes `settings.smart_doors`.
         assert_eq!(
             row_label(&rows[14], &s, DisplayState::default(), &Lookups::default()),
             crate::lang::text("UI.SmartDoorsEnabled")
         );
         assert_eq!(s.smart_doors, 2, "a fresh config is EnabledForEverything");
-        assert!(row_inert(&rows[14]), "Smart Doors row is inert until ported");
+        assert!(!row_inert(&rows[14]), "Smart Doors row is live");
         {
             let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
             app.ingame_options.open = true;
@@ -5024,11 +5017,10 @@ mod tests {
                 1.0,
             );
             let mouse = Vec2::new(r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
-            let before = app.settings.smart_doors;
-            assert!(click(&mut app, screen, mouse), "the inert row consumes the press");
+            assert!(click(&mut app, screen, mouse), "the row consumes the press");
             assert_eq!(
-                app.settings.smart_doors, before,
-                "c22495: clicking Smart Doors changes nothing"
+                app.settings.smart_doors, 1,
+                "EnabledForEverything -> EnabledForGamepadOnly (DoorOpeningHelper.cs:269-271)"
             );
         }
         // `IngameOptions.cs:670-687`: Hold <-> Click.

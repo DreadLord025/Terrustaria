@@ -973,6 +973,7 @@ pub(crate) fn pass_spreading_grass(
 #[allow(dead_code)]
 pub(crate) fn pass_spreading_grass_remix(
     world: &mut World,
+    gv: &super::pipeline::GenVars,
     world_surface: f64,
     remix_layer_low: i32,
     remix_layer_high: i32,
@@ -1074,7 +1075,7 @@ pub(crate) fn pass_spreading_grass_remix(
         let mut sys = crate::liquid::LiquidSystem::new(world);
         sys.set_gen_settle_context(water_line, world.lava_line, true);
         sys.set_gen_shimmer_position(shimmer_position);
-        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
+        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
         // `Liquid.QuickWater(-2)` (`Liquid.cs:104-148`) on the pass stream.
         sys.quick_water(world, &mut rng.0, -1, -1);
     }
@@ -4843,7 +4844,7 @@ mod f489_tests {
         let before = w.tiles.clone();
         let seed = 7u64;
         let mut rng = Rng(seed);
-        pass_spreading_grass_remix(&mut w, 1000.0, 10, 25, 100, None, &mut rng);
+        pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 1000.0, 10, 25, 100, None, &mut rng);
         assert_eq!(w.tiles, before, "an empty world keeps its tiles");
         let expected = 2 * (60 - 10) + (60 - 20) * (40 - 20);
         let mut replay = Rng(seed);
@@ -4898,7 +4899,7 @@ mod f489_tests {
         for seed in 1u64..=30 {
             let mut w = build();
             let mut rng = Rng(seed);
-            pass_spreading_grass_remix(&mut w, 100.0, 20, 40, 100, None, &mut rng);
+            pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 100.0, 20, 40, 100, None, &mut rng);
             assert_eq!(w.tile(6, 25).unwrap().kind, 2, "exposed dirt takes grass");
             assert_eq!(w.tile(8, 25).unwrap().kind, 0, "buried dirt stays dirt");
             let painted = w.tile(15, 15).unwrap();
@@ -4915,7 +4916,7 @@ mod f489_tests {
         let mut w = build();
         w.crimson = true;
         let mut rng = Rng(1);
-        pass_spreading_grass_remix(&mut w, 100.0, 20, 40, 100, None, &mut rng);
+        pass_spreading_grass_remix(&mut w, &crate::worldgen::pipeline::GenVars::default(), 100.0, 20, 40, 100, None, &mut rng);
         assert_eq!(w.tile(15, 15).unwrap().kind, 199, "crimson converts to 199");
     }
 

@@ -650,7 +650,7 @@ fn silently_shoot_summon(
                         ai1: f32|
      -> Option<usize> {
         let row = crate::projectile::proj_data(kind)?;
-        projectiles.spawn_with_data_ai_owned(
+        let slot = projectiles.spawn_with_data_ai_owned(
             kind,
             my_player,
             cursor.x - row.w * 0.5,
@@ -661,7 +661,12 @@ fn silently_shoot_summon(
             fx_kb,
             ai0,
             ai1,
-        )
+        )?;
+        // `NewProjectile`'s `TrackMinionSpawnSource` (`Projectile.cs:10961`,
+        // `:11077-11083`): the silent shot's `EntitySource_ItemUse` latches
+        // the respawned minion's source item type + prefix.
+        projectiles.track_minion_spawn_source(slot, item.kind, item.prefix);
+        Some(slot)
     };
     if item.kind == 3531 {
         // The chain scan (`Player.cs:49081-49100`): the FIRST owned 625 head and the
@@ -779,6 +784,8 @@ fn silently_shoot_summon(
             ) else {
                 return;
             };
+            projectiles.track_minion_spawn_source(body1, item.kind, item.prefix);
+            projectiles.track_minion_spawn_source(body2, item.kind, item.prefix);
             // `Player.cs:49128-49131` — the `localAI[1]` relinks: the surviving
             // parent `proj` (resolved from the tail's `ai[0]` key) → new body1,
             // body1 → new body2, body2 → tail; the tail's `ai[0]` re-keys to
@@ -830,6 +837,7 @@ fn silently_shoot_summon(
                 return;
             };
             slots[k] = slot;
+            projectiles.track_minion_spawn_source(slot, item.kind, item.prefix);
             // `ai0` carries the PARENT's key (`:49107-49110` — the head's
             // ai0 stays 0).
             if k > 0 {
@@ -913,6 +921,7 @@ fn silently_shoot_summon(
             0.0,
         ) {
             projectiles.set_original_damage(slot, unscaled);
+            projectiles.track_minion_spawn_source(slot, item.kind, item.prefix);
         }
     } else {
         // The plain `SpawnMinionOnCursor` staves (`:49587-49596`): ai1 = 1
@@ -944,7 +953,7 @@ pub struct EquipmentLoadout {
     /// The per-slot `Item.favorited` bits over `armor[0..20]` then
     /// `dye[0..10]` (bit `i` = armor slot `i`, bit `20 + j` = dye slot `j`).
     /// In the equip contexts the flag is the loadout-share toggle
-    /// (`ItemSlot.ToggleLoadoutShare`, `ItemSlot.cs:879-889`), read by
+    /// (`ItemSlot.ToggleLoadoutShare`, `ItemSlot.cs:851-861`), read by
     /// `GetEffectiveArmor`/`GetEffectiveDye` (`Player.cs:5690-5764`).
     pub favorited: u32,
 }

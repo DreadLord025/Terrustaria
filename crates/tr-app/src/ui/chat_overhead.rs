@@ -194,6 +194,280 @@ pub(crate) fn arm_remote_overhead(rp: &mut crate::net::PlayerNet, text: &str, co
     rp.chat_overhead.color = color;
 }
 
+/// `NewMultiplayerClosePlayersOverlay.Draw` (`NewMultiplayerClosePlayersOverlay.cs:96-185`):
+/// layer-20 `DrawInterface_20_MultiplayerPlayerNames` (`Main.cs:46960-46963`).
+/// Gates: `teamNamePlateDistance > 0` (`:98-102`), `netMode != 0` (`:114`),
+/// `active && !dead && team == myTeam` (`:127`) and the `team == 0` bail
+/// (`:131-134`). Colour = `teamColor[team] * mouseTextColor/255`
+/// (`:137`); on-screen names: four ±2 px black copies then colour, scale 1.0
+/// (`:23-27`); off-screen: clamped position (`:196-210`), distance label at
+/// scale 0.85 (`:81-89`), the `DrawHealthBar` slices at 1.25 scale (`:72-79`)
+/// and the map head icon at 0.8 (`:54-70`).
+/// Coordinates are the logical UI grid (`camera`/`screen` are the caller's
+/// UIScale-divided values, like `chat_overhead::draw`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_close_players_overlay(
+    r: &mut SpriteRenderer,
+    lookups: &Lookups,
+    player_assets: &crate::render::entities::PlayerAssets,
+    world: &tr_core::World,
+    remote_players: &std::collections::HashMap<u32, crate::net::PlayerNet>,
+    local_player: Option<&Player>,
+    net_mode: i32,
+    team_nameplate_distance: i32,
+    mouse_text_color: u8,
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+) {
+    if team_nameplate_distance <= 0 || net_mode == 0 {
+        return;
+    }
+    let max_dist = (team_nameplate_distance * 8) as f32;
+    let local_team = local_player.map_or(0, |p| p.team);
+    let local_center = local_player.map(|p| {
+        Vec2::new(
+            p.x + crate::player::WIDTH * 0.5,
+            p.y + p.gfx_off_y + crate::player::HEIGHT * 0.5,
+        )
+    });
+    let num2 = mouse_text_color as f32 / 255.0;
+    let half = screen * 0.5;
+    let inner = Vec2::new(
+        (screen.x * 0.5 - 80.0).max(100.0),
+        (screen.y * 0.5 - 50.0).max(100.0),
+    );
+    let mut peers: Vec<&crate::net::PlayerNet> = remote_players.values().collect();
+    peers.sort_by_key(|rp| rp.id);
+    let mut on_screen: Vec<(&crate::net::PlayerNet, Vec2, [f32; 4])> = Vec::new();
+    let mut off_screen: Vec<(&crate::net::PlayerNet, Vec2, Vec2, String, [f32; 4], Vec2)> =
+        Vec::new();
+    for rp in peers {
+        if rp.dead || rp.team != local_team {
+            continue;
+        }
+        if rp.team == 0 {
+            return;
+        }
+        let name = rp.name.as_str();
+        let (mw, mh) = super::text_wrap::measure_string(lookups.ui_font.as_ref(), name);
+        let measurement = Vec2::new(mw, mh);
+        let mut pos = remote_chat_draw_position(rp, camera, zoom, screen);
+        pos.y -= measurement.y / 2.0;
+        if rp.chat_overhead.time_left > 0 || rp.emote_time > 0 {
+            pos.y -= measurement.y;
+        }
+        let rel = pos - half;
+        let norm = (rel / inner).length();
+        let off = norm > 1.0;
+        if off {
+            pos = half + rel / norm;
+        }
+        pos -= measurement / 2.0;
+        let tc = crate::chat::team_color(rp.team.clamp(0, 5) as u8);
+        let color = [
+            (tc[0] as f32 * num2) as u8 as f32 / 255.0,
+            (tc[1] as f32 * num2) as u8 as f32 / 255.0,
+            (tc[2] as f32 * num2) as u8 as f32 / 255.0,
+            mouse_text_color as f32 / 255.0,
+        ];
+        if off {
+            let Some(lc) = local_center else { continue };
+            let center = Vec2::new(
+                rp.x + crate::player::WIDTH * 0.5,
+                rp.y + crate::player::HEIGHT * 0.5,
+            );
+            let dist = center.distance(lc);
+            if dist <= max_dist {
+                pos.y += 40.0;
+                let num5 = -27.0 - (measurement.x - 85.0) / 2.0;
+                let feet = (dist / 16.0 * 2.0) as i32;
+                let text_value =
+                    crate::lang::text_args("GameUI.PlayerDistance", &[feet.to_string()]);
+                let (dw, dh) =
+                    super::text_wrap::measure_string(lookups.ui_font.as_ref(), &text_value);
+                let dist_pos = Vec2::new(
+                    pos.x - num5,
+                    pos.y + measurement.y / 2.0 - dh / 2.0 - 20.0,
+                );
+                off_screen.push((rp, pos, dist_pos, text_value, color, measurement));
+            }
+        } else {
+            on_screen.push((rp, pos, color));
+        }
+    }
+    const RING: [[f32; 2]; 4] = [[-2.0, 0.0], [2.0, 0.0], [0.0, -2.0], [0.0, 2.0]];
+    // `PlayerOnScreenCache.DrawPlayerName_WhenPlayerIsOnScreen` (`:20-28`).
+    for (rp, pos, color) in &on_screen {
+        let p = [pos.x.floor(), pos.y.floor()];
+        for [dx, dy] in RING {
+            text::hud_text(
+                r,
+                lookups,
+                p[0] + dx,
+                p[1] + dy,
+                1.0,
+                [0.0, 0.0, 0.0, 1.0],
+                &rp.name,
+            );
+        }
+        text::hud_text(r, lookups, p[0], p[1], 1.0, *color, &rp.name);
+    }
+    // `PlayerOffScreenCache.DrawPlayerName` (`:49-52`).
+    for (rp, pos, _, _, color, _) in &off_screen {
+        let p = [pos.x.floor(), pos.y.floor()];
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            p[0],
+            p[1] - 40.0,
+            1.0,
+            &RING,
+            *color,
+            &rp.name,
+        );
+    }
+    // `PlayerOffScreenCache.DrawPlayerDistance` (`:81-89`).
+    for (_, _, dist_pos, dist_text, color, _) in &off_screen {
+        let p = [dist_pos.x.floor(), dist_pos.y.floor()];
+        text::draw_border_string(
+            r,
+            lookups,
+            text::BorderFont::Ui,
+            p[0],
+            p[1],
+            0.85,
+            &RING,
+            *color,
+            dist_text,
+        );
+    }
+    // `PlayerOffScreenCache.DrawLifeBar` (`:72-79`): `DrawHealthBar(vector.X,
+    // vector.Y, statLife, statLifeMax2, 1f, 1.25f, noFlip: true)` with
+    // `vector = screenPosition + distanceDrawPosition + (26, 20)` (the
+    // DrawHealthBar `-screenPosition` cancels the add).
+    if let (Some(hb1), Some(hb2)) = (
+        lookups.ui_health_bar1.as_ref(),
+        lookups.ui_health_bar2.as_ref(),
+    ) {
+        const BAR_SCALE: f32 = 1.25;
+        for (rp, _, dist_pos, _, _, _) in &off_screen {
+            let life_max = if rp.stat_life_max2 > 0 {
+                rp.stat_life_max2
+            } else {
+                rp.max_hp
+            };
+            let bar = match crate::combat_text::health_bar_rect(
+                crate::combat_text::Rect {
+                    x: dist_pos.x + 26.0,
+                    y: dist_pos.y + 20.0,
+                    width: 0.0,
+                    height: 0.0,
+                },
+                rp.hp,
+                life_max,
+            ) {
+                Some(b) => b,
+                None => continue,
+            };
+            let ratio = (rp.hp as f32 / life_max.max(1) as f32).clamp(0.0, 1.0);
+            let rgb = crate::combat_text::bar_color(ratio);
+            let color = [
+                rgb[0] as f32 / 255.0,
+                rgb[1] as f32 / 255.0,
+                rgb[2] as f32 / 255.0,
+                1.0,
+            ];
+            let left = dist_pos.x + 26.0 - 18.0 * BAR_SCALE;
+            let top = dist_pos.y + 20.0;
+            for (is_hb1, src_x, dst_x, width) in
+                crate::combat_text::bar_slices(bar.width as i32)
+            {
+                let sheet = if is_hb1 { hb1 } else { hb2 };
+                let uv = lookups.health_bar_uv(
+                    sheet,
+                    src_x,
+                    0,
+                    width,
+                    crate::combat_text::BAR_HEIGHT as u32,
+                );
+                r.push_ui_sprite(
+                    [left + dst_x as f32 * BAR_SCALE, top],
+                    [
+                        width as f32 * BAR_SCALE,
+                        crate::combat_text::BAR_HEIGHT * BAR_SCALE,
+                    ],
+                    uv,
+                    color,
+                );
+            }
+        }
+    }
+    // `PlayerOffScreenCache.DrawPlayerHead` (`:54-70`).
+    for (rp, pos, _, _, _, measurement) in &off_screen {
+        let num2 = -27.0 - (measurement.x - 85.0) / 2.0;
+        let mut vec = [pos.x - 22.0 - num2, pos.y - 20.0];
+        vec[1] += 8.0;
+        let vec = [vec[0].floor(), vec[1].floor()];
+        let peer = overlay_peer_player(world, rp);
+        let border = crate::map_player_icons::player_head_borders_color(
+            rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
+        );
+        crate::render::entities::draw_player_map_icon(
+            r,
+            player_assets,
+            &peer,
+            vec,
+            0.8,
+            border,
+            1.0,
+        );
+    }
+}
+
+/// The peer's appearance/armor snapshot for the overlay's map head — the same
+/// `4 PlayerInfo` + `5 PlayerInventory` fields the world draw applies
+/// (`PlayerItemSlotID`: Armor0 = 59, Dye0 = 79).
+fn overlay_peer_player(world: &tr_core::World, rp: &crate::net::PlayerNet) -> Player {
+    let mut p = Player::spawn(world);
+    p.facing = rp.facing;
+    p.team = rp.team;
+    p.dead = rp.dead;
+    p.skin_variant = rp.skin_variant;
+    p.hair = rp.hair as i32;
+    p.hair_dye = rp.hair_dye;
+    p.hair_color = [rp.hair_color.0, rp.hair_color.1, rp.hair_color.2];
+    p.skin_color = [rp.skin_color.0, rp.skin_color.1, rp.skin_color.2];
+    p.eye_color = [rp.eye_color.0, rp.eye_color.1, rp.eye_color.2, 255];
+    p.shirt_color = [rp.shirt_color.0, rp.shirt_color.1, rp.shirt_color.2];
+    p.under_shirt_color = [
+        rp.under_shirt_color.0,
+        rp.under_shirt_color.1,
+        rp.under_shirt_color.2,
+        255,
+    ];
+    p.pants_color = [rp.pants_color.0, rp.pants_color.1, rp.pants_color.2];
+    p.shoe_color = [rp.shoe_color.0, rp.shoe_color.1, rp.shoe_color.2];
+    for (i, hide) in p.hide_visible_accessory.iter_mut().enumerate() {
+        *hide = (rp.hide_visible_accessory >> i) & 1 != 0;
+    }
+    let slot_kind = |slot: i16| -> u16 {
+        rp.inventory
+            .get(&slot)
+            .filter(|it| it.kind != 0 && it.stack != 0)
+            .map_or(0, |it| it.kind as u16)
+    };
+    for i in 0..20usize {
+        p.equipped[i] = slot_kind(59 + i as i16);
+    }
+    for i in 0..10usize {
+        p.dye_slots[i] = slot_kind(79 + i as i16);
+    }
+    p.hide_misc = [rp.hide_misc & 1 != 0, rp.hide_misc & 2 != 0];
+    p
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

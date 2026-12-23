@@ -30,7 +30,7 @@ use tr_core::loot::DropRng;
 use tr_core::World;
 
 use crate::projectile::{
-    remap, rotation_vector, wrap_angle, ProjTrackedCue, Projectile, JIMS_DRONE,
+    remap, rotate, rotation_vector, wrap_angle, ProjTrackedCue, Projectile, JIMS_DRONE,
     REMOTE_CONTROL_CAR,
 };
 
@@ -72,7 +72,13 @@ pub(crate) fn ai_remote_control_car(
     world: &World,
     player: Option<&crate::player::Player>,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    // c18503 — the dust seam (the `projectile_dust::ProjDust` bundle): the
+    // C# `Dust.NewDustDirect`/`NewDustPerfect` bodies below spawn on the
+    // pool instead of only consuming their internal draws.
+    let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
     // `:38078-38083` — the dead-owner kill flag.
     let mut kill = player.is_some_and(|pl| pl.dead);
     // `:38084-38126` — the owner-gated input pack.
@@ -122,23 +128,19 @@ pub(crate) fn ai_remote_control_car(
         if cj {
             out |= 1 << 4;
         }
-        // `:38106-38117` — the jump press toggles fly (the sound skip). The
-        // C# then spawns 2 type-226 `Dust.NewDustDirect` bodies; the bodies
-        // stay skipped, but each `NewDust` spends its six internals on this
-        // stream (B479-2, `Dust.cs:170-190`): position `Next(w-4)`/
-        // `Next(h-4)`, velocity `Next(-20,21)`×2, frame `Next(3)`, scale
-        // `Next(-20,21)`.
+        // `:38753-38763` — the jump press toggles fly (the sound skip). The
+        // C# then spawns 2 type-226 `Dust.NewDustDirect(position, width,
+        // height, 226)` bodies and writes `noLightEmittance = true`,
+        // `scale = 0.6f`, `noGravity = true` on each (c18503).
         if !flag2 && cj && p.vel.y != 0.0 {
             flag3 = !flag3;
-            let w = (p.w as i32).max(5);
-            let h = (p.h as i32).max(5);
             for _ in 0..2 {
-                let _ = rng.next_range(0, w - 4); // position X
-                let _ = rng.next_range(0, h - 4); // position Y
-                let _ = rng.next_range(-20, 21); // velocity X
-                let _ = rng.next_range(-20, 21); // velocity Y
-                let _ = rng.next_range(0, 3); // frame Y
-                let _ = rng.next_range(-20, 21); // scale
+                let idx = dust_direct(&mut d, world, p.pos, p.w as i32, p.h as i32, 226);
+                if let Some(slot) = d.pool.slots_mut().get_mut(idx) {
+                    slot.no_light_emittance = true;
+                    slot.scale = 0.6;
+                    slot.no_gravity = true;
+                }
             }
         }
         if flag3 {
@@ -231,21 +233,25 @@ pub(crate) fn ai_remote_control_car(
             0
         };
         if num6 != 0 {
-            // `:38230-38247` — the two exhaust puffs: the `Next(num6)` gate,
-            // the `NextVector2Circular(0.3, 0.3)` velocity kick, then the
-            // type-31 `Dust.NewDustPerfect` body. The body stays skipped but
-            // its six `NewDust(0,0)` internals ride this stream (B479-2):
-            // position `Next(1)`×2, velocity `Next(-20,21)`×2, frame
-            // `Next(3)`, scale `Next(-20,21)` (`Dust.cs:170-190`).
-            for _ in 0..2 {
-                if rng.next_range(0, num6) == 0 {
-                    let _ = next_vector2_circular(rng, 0.3, 0.3);
-                    let _ = rng.next_range(0, 1); // position X
-                    let _ = rng.next_range(0, 1); // position Y
-                    let _ = rng.next_range(-20, 21); // velocity X
-                    let _ = rng.next_range(-20, 21); // velocity Y
-                    let _ = rng.next_range(0, 3); // frame Y
-                    let _ = rng.next_range(-20, 21); // scale
+            // `:38878-38895` — the two exhaust puffs: `vector = velocity`
+            // (or the -4 rotation vector when slower than 0.2), then two
+            // `Next(num6)` gates each followed by `Dust.NewDustPerfect(
+            // Center + new Vector2(-15, ∓10).RotatedBy(rotation) * scale,
+            // 31, vector * 0.2 + NextVector2Circular(0.3, 0.3), 127)`.
+            // The `NextVector2Circular` argument draws BEFORE the NewDust
+            // internals (c18503).
+            let exhaust = if num5 < 0.2 {
+                rotation_vector(p.rot) * -4.0
+            } else {
+                p.vel
+            };
+            let (cx, cy) = p.center();
+            for i in 0..2 {
+                if d.rng.next_range(0, num6) == 0 {
+                    let kick = next_vector2_circular(d.rng, 0.3, 0.3);
+                    let off = Vec2::new(-15.0, if i == 0 { -10.0 } else { 10.0 });
+                    let pos = Vec2::new(cx, cy) + rotate(off, p.rot) * p.scale;
+                    let _ = dust_perfect(&mut d, world, pos, 31, exhaust * 0.2 + kick, 127);
                 }
             }
         }
@@ -391,23 +397,25 @@ pub(crate) fn ai_remote_control_car(
                 }
             }
             if num21 != num23 {
-                // `:38436-38450` — the type-31 landing puffs stay skipped as
-                // bodies, but each taken branch spends the
-                // `NextVector2CircularEdge(2.5, 1)` kick and the six
-                // `NewDust(0,0)` internals on this stream (B479-2):
-                // position `Next(1)`×2, velocity `Next(-20,21)`×2, frame
-                // `Next(3)`, scale `Next(-20,21)` (`Dust.cs:170-190`).
+                // `:39091-39103` — the type-31 landing puffs: each taken
+                // branch computes `value4 = NextVector2CircularEdge(2.5, 1)
+                // * 0.5` (Y flipped up) then `Dust.NewDustPerfect(vector7,
+                // 31, value4, 127)` with `vector7 = position + (0, num22) +
+                // (width/2, height) + (-11 * spriteDirection * scale, 0)`
+                // (c18503).
                 for _ in 0..2 {
-                    if rng.next_float() < 0.66 {
+                    if d.rng.next_float() < 0.66 {
                         continue;
                     }
-                    let _ = next_vector2_circular_edge(rng, 2.5, 1.0);
-                    let _ = rng.next_range(0, 1); // position X
-                    let _ = rng.next_range(0, 1); // position Y
-                    let _ = rng.next_range(-20, 21); // velocity X
-                    let _ = rng.next_range(-20, 21); // velocity Y
-                    let _ = rng.next_range(0, 3); // frame Y
-                    let _ = rng.next_range(-20, 21); // scale
+                    let mut value4 = next_vector2_circular_edge(d.rng, 2.5, 1.0) * 0.5;
+                    if value4.y > 0.0 {
+                        value4.y *= -1.0;
+                    }
+                    let pos = p.pos
+                        + Vec2::new(0.0, num21)
+                        + Vec2::new(p.w * 0.5, p.h)
+                        + Vec2::new((-11 * p.sprite_direction) as f32 * p.scale, 0.0);
+                    let _ = dust_perfect(&mut d, world, pos, 31, value4, 127);
                 }
             }
         }
@@ -466,7 +474,12 @@ pub(crate) fn ai_jims_drone(
     player: Option<&crate::player::Player>,
     local_owner: u8,
     rng: &mut dyn DropRng,
+    dust: &mut tr_core::particles::DustPool,
+    dust_ctx: &tr_core::particles::SpawnCtx,
 ) {
+    // c18503 — the dust seam: the ground-probe `NewDustPerfect` bodies spawn
+    // on the pool.
+    let mut d = crate::projectile_dust::ProjDust { pool: dust, ctx: dust_ctx, rng };
     // `:40925-40930` — the dead-owner kill flag.
     let mut flag = player.map(|pl| pl.dead).unwrap_or(false);
     // `:40931-40956` — the owner-only block: the altitude kill, the held-item
@@ -617,22 +630,20 @@ pub(crate) fn ai_jims_drone(
             }
         }
         if num7 != num9 as f32 {
-            // `:41050-41063` — the type-31/16 ground puffs stay skipped as
-            // bodies, but each taken branch spends the
-            // `NextVector2CircularEdge(2.5, 1)` kick, the `Next(2)` type
-            // pick and the six `NewDust(0,0)` internals on this stream
-            // (B479-2): position `Next(1)`×2, velocity `Next(-20,21)`×2,
-            // frame `Next(3)`, scale `Next(-20,21)` (`Dust.cs:170-190`).
+            // `:41737-41749` — the type-31/16 ground puffs: each taken
+            // branch computes `value = NextVector2CircularEdge(2.5, 1) *
+            // 0.5` (Y flipped up), picks `Next(2) == 0 ? 31 : 16`, then
+            // `Dust.NewDustPerfect(vector6, type, value, 127)` with
+            // `vector6 = position + (0, num8) + (width/2, height)` (c18503).
             for _ in 0..2 {
-                if !(rng.next_float() < 0.66) {
-                    let _ = next_vector2_circular_edge(rng, 2.5, 1.0);
-                    let _ = rng.next_range(0, 2); // the dust-type pick (31 / 16)
-                    let _ = rng.next_range(0, 1); // position X
-                    let _ = rng.next_range(0, 1); // position Y
-                    let _ = rng.next_range(-20, 21); // velocity X
-                    let _ = rng.next_range(-20, 21); // velocity Y
-                    let _ = rng.next_range(0, 3); // frame Y
-                    let _ = rng.next_range(-20, 21); // scale
+                if !(d.rng.next_float() < 0.66) {
+                    let mut value = next_vector2_circular_edge(d.rng, 2.5, 1.0) * 0.5;
+                    if value.y > 0.0 {
+                        value.y *= -1.0;
+                    }
+                    let ty = if d.rng.next_range(0, 2) == 0 { 31 } else { 16 };
+                    let pos = vector2 + Vec2::new(0.0, num7) + Vec2::new(p.w * 0.5, p.h);
+                    let _ = dust_perfect(&mut d, world, pos, ty, value, 127);
                 }
             }
         }
@@ -851,22 +862,15 @@ pub(crate) fn drone_move_rng(p: &mut Projectile, world: &World, rng: &mut dyn Dr
             velocity.y = -last_velocity.y * 0.25;
         }
     }
-    // `UpdatePosition` (`:20466`) — `position += velocity`.
-    position += velocity;
-    p.pos = position;
+    // `:17037-17040` — `if (!active) return;` runs before `UpdatePosition`
+    // (`:20466`), so a toy-breaker death tick leaves `position` at its
+    // pre-step value; the type-1020 arm's reflected `velocity`
+    // (`:18073-18083`) is still stored on the projectile.
+    if p.active {
+        position += velocity;
+        p.pos = position;
+    }
     p.vel = velocity;
-}
-
-/// The two-argument entry used by `projectile.rs`'s aiStyle-195 arm
-/// (`projectile.rs:46741`): the caller does not thread the pass rng yet (a
-/// cross-file edit outside F457's files), so the blocked-move `Next(3)` draw
-/// lands on a throwaway stream (the `spider_movement` precedent,
-/// `projectile_ai_style63.rs:457-467`). The collision, slope, toy-breaker and
-/// bounce behaviour is the full [`drone_move_rng`] body; the pass stream slot
-/// is restored once the caller switches to `drone_move_rng` with `rng`.
-pub(crate) fn drone_move(p: &mut Projectile, world: &World) {
-    let mut scratch = tr_core::UnifiedRandom::new(0);
-    drone_move_rng(p, world, &mut scratch);
 }
 
 /// `Utils.NextVector2Circular(hw, hh)` (`Utils.cs:1266-1269`):
@@ -1334,6 +1338,11 @@ mod tests {
         assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
         assert_eq!(rng.draws, vec![(0, 3)], "Kill() does not return — Next(3) drawn");
         assert_eq!(p.vel, Vec2::new(-1.5, 0.0), "the 1020 arm: -6 × 0.25");
+        assert_eq!(
+            p.pos,
+            Vec2::new(320.0, 324.0),
+            "!active returns before UpdatePosition (`:17037-17040`)"
+        );
     }
 
     /// c1964 — `Projectile.cs:38818` / `:39015`: the below-0.02 frame-delay

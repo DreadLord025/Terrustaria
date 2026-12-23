@@ -333,10 +333,16 @@ const DESC_HIGHLIGHT: [u8; 4] = [147, 147, 147, 178];
 /// ((_isDragging || _isHoveringOverHandle) ? 1f : 0.85f)`). The hover-edge
 /// sound 12 (`:118-121`) is the shared front hover tick: `front_hit` reports
 /// `SCROLLBAR` over the handle and `front_hit_sounds` ticks it.
-fn scrollbar_handle_alpha(inner: &[f32; 4], content: f32, scroll: f32, mouse: Vec2) -> f32 {
+fn scrollbar_handle_alpha(
+    inner: &[f32; 4],
+    content: f32,
+    scroll: f32,
+    mouse: Vec2,
+    dragging: bool,
+) -> f32 {
     let bar = scrollbar_rect(inner);
     let (hovering, _) = panel::scrollbar_hover_tick(bar, inner[3], content, scroll, mouse, false);
-    panel::scrollbar_handle_tint(false, hovering)[0]
+    panel::scrollbar_handle_tint(dragging, hovering)[0]
 }
 
 /// The Apply panel's `FadedMouseOut` latch (`:376-377`, `:396-409`): the
@@ -370,6 +376,7 @@ pub fn draw_screen_with_faded(
     scroll: f32,
     apply_hovered_ever: &mut bool,
     mouse: Vec2,
+    scroll_drag: bool,
 ) {
     let root = root_rect(screen);
     let panel = panel_rect(&root);
@@ -406,7 +413,7 @@ pub fn draw_screen_with_faded(
 
     if attached {
         let bar = scrollbar_rect(&inner);
-        let handle_alpha = scrollbar_handle_alpha(&inner, content, scroll, mouse);
+        let handle_alpha = scrollbar_handle_alpha(&inner, content, scroll, mouse, scroll_drag);
         // `new UIScrollbar()` defaults to the Blue theme
         // (`UIScrollbar.cs:56-67`): `Images/UI/Scrollbar` = `ui_scrollbar_blue`.
         panel::draw_scrollbar_themed(
@@ -729,12 +736,12 @@ mod tests {
         let lit = panel::scrollbar_handle_tint(false, true)[0];
         assert_ne!(idle, lit);
         assert_eq!(
-            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(1030.0, 250.0)),
+            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(1030.0, 250.0), false),
             lit,
             "hovering the handle brightens it"
         );
         assert_eq!(
-            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(700.0, 250.0)),
+            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(700.0, 250.0), false),
             idle,
             "a point over the list leaves the handle at rest"
         );
@@ -743,10 +750,16 @@ mod tests {
         let bar = scrollbar_rect(&inner);
         let handle = panel::scrollbar_handle_at(bar, inner[3], content, 52.0);
         let mid = Vec2::new(bar[0] + 5.0, handle[1] + handle[3] * 0.5);
-        assert_eq!(scrollbar_handle_alpha(&inner, content, 52.0, mid), lit);
+        assert_eq!(scrollbar_handle_alpha(&inner, content, 52.0, mid, false), lit);
         assert_eq!(
-            scrollbar_handle_alpha(&inner, content, 52.0, Vec2::new(1030.0, 250.0)),
+            scrollbar_handle_alpha(&inner, content, 52.0, Vec2::new(1030.0, 250.0), false),
             idle
+        );
+        // `_isDragging` (`UIScrollbar.cs:122`): full white with the pointer off
+        // the handle while the bar is being dragged.
+        assert_eq!(
+            scrollbar_handle_alpha(&inner, content, 0.0, Vec2::new(700.0, 250.0), true),
+            lit
         );
     }
 

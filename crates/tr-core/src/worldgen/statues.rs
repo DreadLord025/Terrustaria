@@ -4,8 +4,11 @@
 //! the statue cycle over the cave band, the wired pressure-plate traps for
 //! the four trap statues.
 //!
-//! Deviations: the `Main.starGame` count multiplier (`:16977-16980`) is an
-//! unported mode; the `dualDungeons` arm of the ocean re-draw loop
+//! Deviations: the `Main.starGame` count multiplier (`:16977-16980`) is
+//! evaluated with `starsHit = 0` (the port-wide starGame deferral: `starsHit`
+//! is bumped only by an interactive star hit, so `Main.starGameMath(0.2)`
+//! (`Main.cs:64548-64560`) is `1.0` and the branch is the identity); the
+//! `dualDungeons` arm of the ocean re-draw loop
 //! (`:17008`, `DungeonUtils.InAnyPotentialDungeonBounds`) reads both
 //! dungeons' outer potential bounds from the published world anchors (a
 //! dual world's `GenVars.dungeonGenVars` has one left and one right dungeon,
@@ -57,21 +60,32 @@ fn statue_list() -> Vec<(u16, i32)> {
 /// (`:70899-70902`). Unlike the coordinates overload below there is no
 /// `Platforms && (halfBrick || topSlope)` arm.
 ///
-/// Both `SolidTile2` overloads read `Main.tileSolid`, whose `[225]` (Hive)
-/// entry is false for the whole Statues pass: the LifeCrystals pass tail sets
-/// `Main.tileSolid[225] = false` (`:16958`) under the same
-/// `!Skyblock.denySomeGeneration` gate, and UndergroundHouses restores it at
-/// `:17092` after Statues (`:16961-17079`) has finished. The port's boot
-/// table keeps 225 solid, so both helpers below subtract it here (the
-/// Statues module is the only consumer inside that window; no pipeline flag
-/// is needed — F550 c3241).
+/// Both `SolidTile2` overloads read `Main.tileSolid`, whose Statues-window
+/// state differs from the port's boot table: earlier passes cleared entries
+/// that are restored only after Statues (`:16961-17079`) — 190/192
+/// (`:16707-16708`), 481-483 (`:16709` `SetCrackedBrickSolidity(false)`),
+/// 226/162 (`:16796-16797`), 225 (`:16958`), 484 (`:15842`/`:16303`), 659
+/// (`:11511`), plus 56 under `getGoodWorldGen` (`:16871`). Restores: 226/162/
+/// 225/190 at `:17090-17093` (UndergroundHouses), 56 at `:21074`
+/// (MicroBiomes). The port's boot table keeps them all solid, so both
+/// helpers below subtract them here (the Statues module is the only consumer
+/// inside that window; no pipeline flag is needed — F550 c3241, c31629,
+/// c31630).
+fn statues_solid(kind: u16, ftw: bool) -> bool {
+    TILE_SOLID.has(kind)
+        && !matches!(kind, 162 | 190 | 192 | 225 | 226 | 481 | 482 | 483 | 484 | 659)
+        && !(ftw && kind == 56)
+}
+
 fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
+    let ftw = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
     t.active()
-        && TILE_SOLID.has(t.kind)
-        && t.kind != 225
+        && statues_solid(t.kind, ftw)
         && t.slope() == 0
         && !t.half_brick()
         && (t.flags & FLAG_INACTIVE) == 0
@@ -88,9 +102,11 @@ fn solid_tile2_floor(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
         return true;
     };
+    let ftw = world
+        .seeds
+        .contains(crate::seeds::SeedFlags::FOR_THE_WORTHY);
     t.active()
-        && TILE_SOLID.has(t.kind)
-        && t.kind != 225
+        && statues_solid(t.kind, ftw)
         && ((SET_PLATFORMS.has(t.kind) && (t.half_brick() || t.top_slope())) || t.slope() == 0)
         && !t.half_brick()
         && (t.flags & FLAG_INACTIVE) == 0
@@ -276,10 +292,10 @@ fn place_statue_trap(world: &mut World, x: i32, y: i32, actually_no_traps: bool)
     for i in -10..=10 {
         for j in -10..=10 {
             // `:4406` — `SolidTile2(Tile)` (`:70895-70912`, no platform
-            // arm), not the coordinates overload.
-            let below_solid = world
-                .tile(x + i, y + j + 1)
-                .is_some_and(|t| solid_tile2(world, x + i, y + j + 1) && t.kind != 162);
+            // arm), not the coordinates overload. The `tile.type != 162`
+            // guard is already implied by `statues_solid` (162 is false in
+            // the Statues `tileSolid` window, `:16797`).
+            let below_solid = solid_tile2(world, x + i, y + j + 1);
             let here_air = !world.tile(x + i, y + j).is_some_and(|t| t.active());
             if here_air && below_solid {
                 // `:4408` — `PlaceTile(x+i, y+j, 135, mute)` (not forced;
@@ -337,6 +353,16 @@ pub(crate) fn pass_statues(
         if anniversary_or_bees {
             num3 /= 5;
         }
+    }
+    // `:16977-16980` — `Main.starGame` is true on everythingWorldGen
+    // (`:11238-11240`, `SeedFlags::ZENITH`); `Main.starGameMath(0.2)`
+    // (`Main.cs:64548-64560`) is `1 + min(starsHit, 200)/200 * 0.2`, and
+    // `starsHit` is 0 throughout worldgen (`Main.cs:64874-64876` bumps it
+    // only on an interactive star hit), so the factor is 1.0 here.
+    if world.seeds.contains(crate::seeds::SeedFlags::ZENITH) {
+        let stars_hit: f64 = 0.0;
+        let factor = 1.0 + (stars_hit / 200.0).min(1.0) * 0.2;
+        num3 = (num3 as f64 * factor) as i32;
     }
     // `:16981-16986` — the retry budget: 10000, or 10 with the halved
     // statue count on a skyblock world.
@@ -816,5 +842,52 @@ mod tests {
             !world.tile(50, 63).unwrap().active(),
             "a Hive floor refuses the plate"
         );
+    }
+
+    /// c31629 / c31630: the Statues pass reads the live `Main.tileSolid`,
+    /// where 162/190/192/225/226/481-484/659 are false (restored only after
+    /// Statues) and 56 is false under For the Worthy — none of those cells
+    /// ground a statue or a trap plate.
+    #[test]
+    fn c31629_c31630_statues_window_tile_solid_overrides() {
+        for kind in [162u16, 190, 192, 225, 226, 481, 482, 483, 484, 659] {
+            let mut world = pocket_world();
+            for x in [50, 51] {
+                world.tile_mut(x, 64).unwrap().kind = kind;
+            }
+            assert!(TILE_SOLID.has(kind), "boot table keeps {kind} solid");
+            assert!(!solid_tile2_floor(&world, 50, 64), "{kind}: coords overload non-solid");
+            assert!(!solid_tile2(&world, 50, 64), "{kind}: Tile overload non-solid");
+            place_2xx_statue(&mut world, 50, 63, 105, 3);
+            assert!(!world.tile(50, 63).unwrap().active(), "{kind} floor refuses the statue");
+            place_1x1_plate(&mut world, 50, 63);
+            assert!(!world.tile(50, 63).unwrap().active(), "{kind} floor refuses the plate");
+        }
+        // Obsidian (56): solid in vanilla, non-solid under For the Worthy.
+        for (ftw, expect_solid) in [(false, true), (true, false)] {
+            let mut world = pocket_world();
+            if ftw {
+                world.seeds =
+                    crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::FOR_THE_WORTHY);
+            }
+            for x in [50, 51] {
+                world.tile_mut(x, 64).unwrap().kind = 56;
+            }
+            assert_eq!(solid_tile2_floor(&world, 50, 64), expect_solid, "ftw={ftw}: coords");
+            assert_eq!(solid_tile2(&world, 50, 64), expect_solid, "ftw={ftw}: tile");
+        }
+    }
+
+    /// c31633: `Main.starGameMath(0.2)` is `1.0` with `starsHit = 0`
+    /// (`Main.cs:64548-64560`), so the Everything/ZENITH count multiplier is
+    /// the identity during worldgen.
+    #[test]
+    fn c31633_zenith_star_game_multiplier_is_identity() {
+        let mut base = pocket_world();
+        let mut zenith = pocket_world();
+        zenith.seeds = crate::seeds::SeedFlags::from(crate::seeds::SeedFlags::ZENITH);
+        pass_statues(&mut base, 20.0, 100.0, false, false, false, false, &mut Rng(42));
+        pass_statues(&mut zenith, 20.0, 100.0, false, false, false, false, &mut Rng(42));
+        assert_eq!(base.tiles, zenith.tiles);
     }
 }

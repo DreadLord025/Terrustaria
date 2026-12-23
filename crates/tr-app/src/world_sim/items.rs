@@ -1190,27 +1190,79 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                             let picked = registry::coin_value(kind) * share as u64;
                             // `nPC2.extraValue += num7` (`:1203`): the C# `int`
                             // field wraps like `wrapping_add`.
-                            app.npcs[target].extra_value = app.npcs[target]
-                                .extra_value
-                                .wrapping_add(picked as i32);
+                            let total = app.npcs[target].extra_value.wrapping_add(picked as i32);
+                            app.npcs[target].extra_value = total;
                             drop.count -= share;
-                            // S1-E-21f — `NPC.moneyPing` (`NPC.cs:90052-90054`,
-                            // `WorldItem.cs:1206`): `PlaySound(38,
-                            // base.position)` at the DROP's top-left, right
-                            // after the share draws on the same `UpdateItems`
-                            // stream.
-                            audio.play_coin_ping(
-                                drop.pos.x,
-                                drop.pos.y,
-                                app.rngs.stream(crate::app::RngKey::UpdateItems),
-                            );
+                            // `:1204-1211` — `Main.netMode == 0` runs
+                            // `moneyPing(position)` locally; otherwise the host
+                            // sends `92` with the carrier slot (`number`), the
+                            // picked copper value and the drop's top-left
+                            // position (`position.X/Y`). The port's S2c leg
+                            // carries the running TOTAL (netglue case 92
+                            // assigns it and pings on the client).
+                            if let NetRole::Host(server) = &app.net {
+                                server.broadcast(&crate::net::S2c::NpcExtraValue(
+                                    crate::net::NpcExtraValue {
+                                        npc: target as i16,
+                                        value: total,
+                                        x: drop.pos.x,
+                                        y: drop.pos.y,
+                                    },
+                                ));
+                            } else {
+                                // `NPC.moneyPing` (`NPC.cs:91316-91337`): the
+                                // positioned case-38 cue, then the 20-dust burst
+                                // (type ladder on the UPDATED `extraValue`,
+                                // `pos - (1, 2)`, 10x14 box, alpha 254, scale
+                                // 0.25, `velocity *= 0.2`) on the `UpdateItems`
+                                // stream (each `Dust.NewDust` draws 6 values).
+                                audio.play_coin_ping(
+                                    drop.pos.x,
+                                    drop.pos.y,
+                                    app.rngs.stream(crate::app::RngKey::UpdateItems),
+                                );
+                                let dust_type = if total >= 1_000_000 {
+                                    247
+                                } else if total >= 10_000 {
+                                    246
+                                } else if total >= 100 {
+                                    245
+                                } else {
+                                    244
+                                };
+                                let dust_pos = Vec2::new(drop.pos.x - 1.0, drop.pos.y - 2.0);
+                                for _ in 0..20 {
+                                    let idx = {
+                                        let rng =
+                                            app.rngs.stream(crate::app::RngKey::UpdateItems);
+                                        app.dust.new_dust(
+                                            rng,
+                                            &dust_ctx,
+                                            world,
+                                            dust_pos,
+                                            10,
+                                            14,
+                                            dust_type,
+                                            0.0,
+                                            0.0,
+                                            254,
+                                            tr_core::particles::Color::default(),
+                                            0.25,
+                                        )
+                                    };
+                                    if idx != tr_core::particles::DUST_SENTINEL {
+                                        app.dust.slot_mut(idx).velocity *= 0.2;
+                                    }
+                                }
+                            }
                         }
                     }
                     n_idx += 1;
                 }
                 if drop.count == 0 {
                     // `:1212-1215` — `TurnToAir` (then `SyncItem`).
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
             }
@@ -1304,10 +1356,48 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                 // The check itself gates on the reservation and air (`:694-697`).
                 if drop.lava_wet && !reserved_elsewhere {
                     if drop.kind == 267 {
-                        // `:698-702` — `VoodooDollLavaDeath` (the resolve rides
-                        // the post-tick pass — the closure holds the items borrow).
-                        voodoo = Some((drop.center(), drop.count));
-                        items.swap_remove(i);
+                        // `:698-702`, `:710-765` — `VoodooDollLavaDeath` runs
+                        // inline per slot: `TurnToAir`, the type-22 (Guide)
+                        // sweep with `SpawnWOF(position)` at the TOP-LEFT
+                        // `position` (`:732`), then the stack's remainder
+                        // across `isLikeATownNPC` with `Main.rand.Next(list.Count)`
+                        // on the `UpdateItems` stream. `SpawnWOF` is RNG-free
+                        // and takes `app` wholesale, so it resolves after the
+                        // items borrow drops; the kills + draws stay inline so
+                        // later slots keep the C# RNG order.
+                        let mut num = drop.count.max(1) as i32;
+                        let mut flag = false;
+                        for n_idx in 0..app.npcs.len() {
+                            if app.npcs[n_idx].kind == crate::npc::NpcKind::Guide
+                                && app.npcs[n_idx].hp > 0
+                            {
+                                app.npcs[n_idx].hp = 0;
+                                num -= 1;
+                                flag = true;
+                                voodoo_wof.push(drop.pos);
+                            }
+                        }
+                        if flag {
+                            let mut list: Vec<usize> = app
+                                .npcs
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, n)| n.hp > 0 && n.kind.is_town_npc_like())
+                                .map(|(idx, _)| idx)
+                                .collect();
+                            while num > 0 && !list.is_empty() {
+                                let pick = app
+                                    .rngs
+                                    .stream(crate::app::RngKey::UpdateItems)
+                                    .next_max(list.len() as i32)
+                                    as usize;
+                                let j = list.remove(pick);
+                                app.npcs[j].hp = 0;
+                                num -= 1;
+                            }
+                        }
+                        items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        i += 1;
                         continue;
                     }
                     // `:703-707`: `inner.rare` (the PREFIX-shifted rarity,
@@ -1318,7 +1408,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         .map_or(0, |s| s.rare);
                     if (rare == 0 || rare == -1) && !lava_immune {
                         // `TurnToAirAndSync` — the drop vanishes.
-                        items.swap_remove(i);
+                        items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        i += 1;
                         continue;
                     }
                 }
@@ -1359,7 +1450,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                         drop.vel = Vec2::ZERO;
                     } else {
                         // `:594` — `TurnToAir`.
-                        items.swap_remove(i);
+                        items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                        i += 1;
                         continue;
                     }
                 }
@@ -1383,7 +1475,8 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
                     a || b || c
                 };
                 if burned {
-                    items.swap_remove(i);
+                    items[i] = ItemDrop::new(0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+                    i += 1;
                     continue;
                 }
             }
@@ -1464,12 +1557,30 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             // differ by one tick of motion — ANALYSIS S1-P-i47). The
             // drained sources are later indices, removed highest-first.
             if !was_grabbed {
-                let drained = crate::item::ItemDrop::combine_nearby(items, i, reserved_elsewhere);
-                for j in drained.into_iter().rev() {
-                    items.swap_remove(j);
-                }
+                // Drained sources have `count == 0` (`TurnToAir`) and keep
+                // their slot until the post-loop stable compaction.
+                let _ = crate::item::ItemDrop::combine_nearby(items, i, reserved_elsewhere);
             }
             i += 1;
+        }
+        // `Main.item` visits fixed slots in ascending order and `TurnToAir`
+        // only clears the slot; compact the tombstoned/air drops once here
+        // preserving order (a mid-loop `swap_remove` moved the last drop into
+        // the freed slot and re-processed it ahead of later drops).
+        if items.iter().any(|d| d.kind == 0 || d.count == 0) {
+            if !shimmer_due.is_empty() {
+                let removed: Vec<bool> = items
+                    .iter()
+                    .map(|d| d.kind == 0 || d.count == 0)
+                    .collect();
+                for idx in shimmer_due.iter_mut() {
+                    let old = *idx as usize;
+                    if old < removed.len() {
+                        *idx -= removed[..old].iter().filter(|&&r| r).count() as u32;
+                    }
+                }
+            }
+            items.retain(|d| d.kind != 0 && d.count != 0);
         }
     });
     app.item_step.cap_backlog();
@@ -1487,10 +1598,11 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             app.net_world_repush();
         }
     }
-    // The voodoo sacrifice resolves after the items borrow drops (the
-    // spawn/kill pass takes `app` wholesale).
-    if let Some((pos, stack)) = voodoo {
-        crate::world_sim::npcs::voodoo_doll_lava_death(app, pos, stack);
+    // `NPC.SpawnWOF(position)` for each type-22 NPC struck by a burning doll
+    // (the kill half + its `UpdateItems` draws ran inline at the slot; the WOF
+    // spawn is RNG-free and takes `app` wholesale).
+    for pos in voodoo_wof {
+        crate::world_sim::npcs::spawn_wof_at(app, pos);
     }
     // The shimmer transforms apply in the list order (the C#'s single-item
     // `GetShimmered` per tick; a step fires at most one per drop). They run
@@ -1613,18 +1725,18 @@ fn try_granting_make_a_wish_set(app: &mut App) {
     }
 }
 
-/// `WorldItem.TryFillBucket` (`WorldItem.cs:548-571`, W4-g15 lane 5): an
+/// `WorldItem.TryFillBucket` (`WorldItem.cs:557-580`, W4-g15 lane 5): an
 /// empty bucket (205) resting in the rain on a wind-allowing wall at the
 /// surface fills into a water bucket (206), keeping its stack. The gate
-/// (`:550`): the reservation (the caller passes it), `Main.raining`,
+/// (`:559`): the reservation (the caller passes it), `Main.raining`,
 /// `Main.isThereAWorldSurface || Main.remixWorld`, and
 /// `WorldGen.IsSurfaceForAtmospherics(position.ToTileCoordinates())`. The
-/// cell (`:554-556`) is the drop's CENTRE tile, and its wall must ride
-/// `WallID.Sets.AllowsWind`. The fill chance (`:558-563`): `num3 = 600`,
+/// cell (`:563-565`) is the drop's CENTRE tile, and its wall must ride
+/// `WallID.Sets.AllowsWind`. The fill chance (`:567-572`): `num3 = 600`,
 /// divided by `dayRate` when `0 < dayRate < 600`; then `Next(num3) == 0 &&
 /// NextFloat() < maxRaining`. Both draws ride the `UpdateItems` stream (the
 /// C# runs TryFillBucket inside UpdateItem under the `Main.cs:18024` swap).
-/// The fill is `SetDefaults(206)` + the stack kept (`:565-567`) — the port
+/// The fill is `SetDefaults(206)` + the stack kept (`:574-576`) — the port
 /// swaps the kind in place (the bucket's other stats are not modelled on a
 /// drop, the kind is the whole observable identity).
 #[allow(clippy::too_many_arguments)]
@@ -1638,7 +1750,7 @@ fn try_fill_bucket(
     remix_world: bool,
     day_rate: i32,
 ) {
-    // `:550` — the gate row (the reservation is the caller's).
+    // `:559` — the gate row (the reservation is the caller's).
     if !raining || (!has_world_surface && !remix_world) {
         return;
     }
@@ -1655,7 +1767,7 @@ fn try_fill_bucket(
     if !surface {
         return;
     }
-    // `:554-556` — the CENTRE tile's wall must allow wind.
+    // `:563-565` — the CENTRE tile's wall must allow wind.
     let cx = (drop.center().x as i32) / 16;
     let cy = (drop.center().y as i32) / 16;
     let Some(tile) = world.tile(cx, cy) else {
@@ -1664,13 +1776,13 @@ fn try_fill_bucket(
     if !tr_core::wind::wall_allows_wind(tile.wall) {
         return;
     }
-    // `:558-563` — the two draws, in order, on the UpdateItems stream.
+    // `:567-572` — the two draws, in order, on the UpdateItems stream.
     let mut num3 = 600;
     if day_rate > 0 && day_rate < num3 {
         num3 /= day_rate;
     }
     if rng.next_max(num3) == 0 && rng.next_float() < max_raining {
-        // `:565-567` — SetDefaults(206), the stack kept.
+        // `:574-576` — SetDefaults(206), the stack kept.
         drop.kind = 206;
     }
 }
@@ -1680,9 +1792,10 @@ fn try_fill_bucket(
 /// argument; the pot/pile/herb loot rolls spawn several items at once).
 ///
 /// `rng` is the CALLER's stage stream (`Item.NewItem` draws `Main.rand` = the
-/// active swap's stream, `Item.cs:49654-49727`) — shared by every pass, so
+/// active swap's stream, `Item.cs:41846-41963`) — shared by every pass, so
 /// each caller feeds its own; no field lookups here (the drop list comes in
 /// too, so the caller's stream borrow and the list stay disjoint).
+/// `(tx, ty)` is the tile-cell spawn point (top-left + the 1 px tile bias).
 pub(crate) fn spawn_item_drop(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -1691,23 +1804,26 @@ pub(crate) fn spawn_item_drop(
     tx: i32,
     ty: i32,
 ) {
-    spawn_item_drop_px(
+    spawn_item_drop_at(
         items,
         rng,
         kind,
         count,
         Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX),
+        1.0,
     );
 }
 
 /// The pixel-position variant of [`spawn_item_drop`] — the spawn points that
 /// name a world position instead of a tile cell (`Item.RequestNewItem`'s
 /// `center`, e.g. the extractinator's cursor drop,
-/// `Player.DropItemFromExtractinator` `Player.cs:42081-42089`). The draws keep
-/// the port's pinned `Item.NewItem` order (the velocity/phase triplet, then
-/// the prefix; the C# runs event remaps → `Prefix` → velocity, the recorded
-/// order deviation) — all on `rng`, the site's stage stream (`Item.Prefix`
-/// reads `Main.rand` = the active swap, `Item.cs:527`).
+/// `Player.DropItemFromExtractinator` `Player.cs:42081-42089`). `pos` is the
+/// `WorldItem` CENTER (`Item.cs:41928 worldItem.Center = center`), so the
+/// 14×14 box is placed at `pos - SIZE/2` exactly like
+/// [`spawn_item_drop_centre`]. The draws keep the C# `Item.NewItem` order
+/// (`Item.cs:41922` `item.Prefix(prefix)` → `:41934-41943` the two integer
+/// velocity draws) — all on `rng`, the site's stage stream (`Item.Prefix`
+/// reads `Main.rand` = the active swap, `Item.cs:522`).
 pub(crate) fn spawn_item_drop_px(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -1715,12 +1831,12 @@ pub(crate) fn spawn_item_drop_px(
     count: u32,
     pos: Vec2,
 ) {
-    spawn_item_drop_at(items, rng, kind, count, pos, 1.0);
+    spawn_item_drop_centre(items, rng, kind, count, pos);
 }
 
 /// `ItemID.Sets.OverflowProtectionTimeOffset` (`ItemID.cs:357`) — the
 /// `timeSinceItemSpawned` seed `Item.NewItem` writes at spawn
-/// (`Item.cs:49752`). Kinds outside the set keep 0.
+/// (`Item.cs:41944`). Kinds outside the set keep 0.
 fn overflow_protection_offset(kind: u16) -> i32 {
     match kind {
         2 | 172 | 593 => 200,
@@ -1731,13 +1847,13 @@ fn overflow_protection_offset(kind: u16) -> i32 {
     }
 }
 
-/// `Item.PickupReplacementTime` (`Item.cs:49978`) — the `IsAPickup` arm of
+/// `Item.PickupReplacementTime` (`Item.cs:327`) — the `IsAPickup` arm of
 /// `PickAnItemSlotToSpawnItemOn` only reuses a pickup slot once its
-/// `timeSinceItemSpawned` exceeds this (`Item.cs:49788`).
+/// `timeSinceItemSpawned` exceeds this (`Item.cs:41979`).
 const PICKUP_REPLACEMENT_TIME: i32 = 1200;
 
-/// The C# `Main.item` fixed-array length (`Item.cs:49779`/`:49814`); slot
-/// `400` is the emergency overflow slot (`Item.cs:49662`'s `return 400`).
+/// The C# `Main.item` fixed-array length (`Item.cs:41971`/`:42006`); slot
+/// `400` is the emergency overflow slot (`Item.cs:41854`'s `return 400`).
 const MAX_WORLD_DROPS: usize = 400;
 
 /// `Item.SlotsRemainingBeforeEmergencyStackingInMultiplayer` (`Item.cs:329`):
@@ -1836,7 +1952,7 @@ fn spawn_item_drop_at(
     pos: Vec2,
     x_bias: f32,
 ) {
-    // `Item.cs:49660-49663` — `if (stack <= 0) return 400;` runs BEFORE the
+    // `Item.cs:41852-41855` — `if (stack <= 0) return 400;` runs BEFORE the
     // seasonal remap/`Prefix`/scatter, so a zero or negative stack spawns
     // nothing and draws nothing. (`spawn_player_drop` already mirrors this.)
     if count == 0 {
@@ -1845,7 +1961,7 @@ fn spawn_item_drop_at(
     // `Item.NewItem`'s `prefix: -1` on the tile/pot loot calls
     // (`WorldGen.cs:54248+`): the natural roll. Non-prefixable kinds draw
     // nothing (`Prefix(-1)`'s `CanHavePrefixes` gate). `Item.Prefix` runs
-    // BEFORE the velocity scatter (`Item.cs:49730` vs `:49749-49750`).
+    // BEFORE the velocity scatter (`Item.cs:41922` vs `:41941-41942`).
     let prefix = crate::prefix::roll_prefix(kind, -1, rng);
     spawn_item_drop_at_with_prefix(items, rng, kind, count, pos, x_bias, prefix);
 }
@@ -1869,8 +1985,8 @@ fn spawn_item_drop_at_with_prefix(
 }
 
 /// `Item.NewItem`'s `WorldItem` construction after `Item.Prefix`: `None` when
-/// `stack <= 0` (no draw), else the scatter (`Item.cs:49749-49750`) and
-/// `timeSinceItemSpawned = OverflowProtectionTimeOffset` (`:49752`).
+/// `stack <= 0` (no draw), else the scatter (`Item.cs:41941-41942`) and
+/// `timeSinceItemSpawned = OverflowProtectionTimeOffset` (`:41944`).
 fn build_item_drop(
     rng: &mut UnifiedRandom,
     kind: u16,
@@ -1882,11 +1998,10 @@ fn build_item_drop(
     if count == 0 {
         return None;
     }
-    // `Item.cs:49749-49750`: the default scatter is TWO integer `Main.rand`
-    // draws on the 0.1 lattice (X ∈ [-3.0, 3.0], Y ∈ [-4.0, -1.6]) — the same
-    // model the heart scatter uses (`npcs.rs:14005-14009`). The old 3-float
-    // triplet (r1/r2/r3 + a phantom `phase`) is superseded.
-    // `Item.cs:49743-49749` — `ItemNoGravity` items take the same X draw but
+    // `Item.cs:41941-41942`: the default scatter is TWO integer `Main.rand`
+    // draws on the 0.1 lattice (X ∈ [-3.0, 3.0], Y ∈ [-4.0, -1.6]). The old
+    // 3-float triplet (r1/r2/r3 + a phantom `phase`) is superseded.
+    // `Item.cs:41934-41943` — `ItemNoGravity` items take the same X draw but
     // Y ∈ [-3.0, 3.0]; each arm performs exactly ONE Y draw.
     let vel_x = rng.next_range(-30, 31) as f32 * 0.1;
     let vel_y = if crate::item::item_no_gravity(kind) {
@@ -1904,8 +2019,8 @@ fn build_item_drop(
         vel_y,
         0.0,
     );
-    // `Item.cs:49752` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
-    // The `:49737` `wet` seed needs the world (not available in this spawn
+    // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset`.
+    // The `:41929` `wet` seed needs the world (not available in this spawn
     // seam); the first update's `wet_probe` re-derives it.
     drop.age_ticks = overflow_protection_offset(kind);
     Some(drop)
@@ -2033,16 +2148,16 @@ pub(crate) fn spawn_inventory_overflow_drop(
 
 /// The CENTRE-position variant — W4-g78's FIX-ONCE for the object-drop
 /// centre gap (research/375 §2). The C# `Check*` routines spawn through the
-/// obsolete rect overload (`Item.cs:49649-49652`: `center = (X + Width/2,
+/// obsolete rect overload (`Item.cs:41841-41844`: `center = (X + Width/2,
 /// Y + Height/2)`), so `Item.NewItem(…, x*16, y*16, 32, 32, …)` centres the
 /// 16×16 `WorldItem` box (`WorldItem.cs:138`) at `(x*16+16, y*16+16)`; the
 /// tile variant above fed the tile TOP-LEFT (+1 px), landing every object
 /// drop ~15 px left/up of the C# centre. This entry takes the CENTRE (the
 /// `ObjectDrop::spawn_center_px` conversion) and places the port's 14×14
 /// box at `centre − SIZE/2` — the same box-centre convention, no +1. The
-/// draws are byte-identical to [`spawn_item_drop_px`] (only the position
-/// differs). The per-cell / pot / tree / wall drops keep the tile variant
-/// (their own gap is the separate 16×16-family residual, research/375 §2).
+/// draws are identical to [`spawn_item_drop_px`] (the same body). The per-cell
+/// / pot / tree / wall drops keep the tile variant (their own gap is the
+/// separate 16×16-family residual, research/375 §2).
 pub(crate) fn spawn_item_drop_centre(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -2077,7 +2192,7 @@ pub(crate) fn spawn_item_drop_px_fields(
 }
 
 /// The field-wise tile variant of [`spawn_item_drop`] — same borrow reason;
-/// the tile cell becomes the pixel spawn point here.
+/// the tile cell is the top-left spawn point with the 1 px tile bias.
 pub(crate) fn spawn_item_drop_fields(
     items: &mut Vec<ItemDrop>,
     rng: &mut UnifiedRandom,
@@ -2086,12 +2201,13 @@ pub(crate) fn spawn_item_drop_fields(
     tx: i32,
     ty: i32,
 ) {
-    spawn_item_drop_px(
+    spawn_item_drop_at(
         items,
         rng,
         kind,
         count,
         Vec2::new(tx as f32 * TILE_PX, ty as f32 * TILE_PX),
+        1.0,
     );
 }
 
@@ -2140,9 +2256,9 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // validates it (a valid positive prefix is kept without a draw, a rejected
     // one re-rolls on `Main.rand`, `Item.cs:498-613`), and no `velocity`
     // argument means only `Item.NewItem`'s velocity pair is drawn
-    // (`:49749-49750`). SP arms no
-    // reservation (`WorldItem.cs:300`'s `netMode != 0` gate), so the overflow
-    // keeps the port's `PICKUP_DELAY` stand-in like every other loot spawn.
+    // (`:49749-49750`). `ReserveForLocalPlayer` also sets
+    // `enemyGrabDelayTime = WorldItem.DefaultGrabDelay` (`Item.cs:41949-41952`)
+    // in single-player, which `spawn_inventory_overflow_drop` applies.
     // The fill plays the `IsACoin ? 38 : 7` chime (`GetItem_FillIntoOccupiedSlot`
     // `Player.cs:39491` — `ReturnItemFromSlot` is NOT NoSound,
     // `GetItemSettings.cs:59`), once per pickup event (the port's
@@ -2158,7 +2274,7 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
         }
         if pending > 0 {
             let (cx, cy) = app.player.as_ref().unwrap().center();
-            spawn_item_drop_centre_prefix(
+            spawn_inventory_overflow_drop(
                 &mut app.items,
                 app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 it.kind,
@@ -2178,7 +2294,6 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     let throw_arm = throw_edge
         && !app.is_favorite(app.selected)
         && held.kind > 0
-        && held.count > 0
         && !app.chat.open; // `!Main.drawingPlayerChat`
     let cursor_arm = (right_click_drop || !app.inventory_open)
         && app.mouse_item.kind > 0
@@ -2187,6 +2302,16 @@ pub(crate) fn drop_item_check(app: &mut App, right_click_drop: bool) {
     // throw key bypasses the NPC-hover noThrow window, the cursor arm waits.
     if (throw_arm || cursor_arm) && (app.no_throw <= 0 || throw_edge) {
         drop_selected_item(app, right_click_drop);
+        // `Player.cs:5145-5149`: after the drop, a fresh right-click with the
+        // inventory open consumes the click (`releaseUseTile = false;
+        // Main.mouseRightRelease = false`), so the same press cannot also
+        // open a chest/use a tile later in the tick (`update_editing`).
+        if right_click_drop && app.inventory_open {
+            app.ui_right_release_latch = false;
+            app.place_released = false;
+            app.drop_right_edge = false;
+            app.place_prev_down = app.place_down;
+        }
     }
 }
 
@@ -2228,9 +2353,11 @@ fn drop_selected_item_slot(app: &mut App, cursor: bool, right_click_drop: bool) 
     {
         swapped_in = item;
         item = app.mouse_item;
-        // `delayUseItem = true; controlUseItem = false` (`:5192-5193`): the
-        // port's use gate is the swing/itemTime pair — the drop's own
-        // `SetItemAnimation(10)` below covers the window.
+        // `delayUseItem = true; controlUseItem = false` (`:5192-5193`,
+        // `Player.cs:5187-5188`): the latch gates item use until the button is
+        // released (`TriggersSet.cs:853-860`, applied in `update_editing`);
+        // `SetItemAnimation(10)` only runs in the non-swap `else` at `:5207`.
+        app.delay_use_item = true;
     }
     // `:5195-5198` — Lucy the Axe's ThrownAway message: no port chat-bubble
     // system (ANALYSIS fold).
@@ -3136,17 +3263,14 @@ mod spawn_rng_tests {
         spawn_item_drop_centre(&mut items, &mut rng, 48, 1, centre);
         assert_eq!(items[0].center(), centre, "the box centres on the rect");
         assert_eq!(items[0].pos, centre - Vec2::splat(crate::item::SIZE * 0.5));
-        // The draw-stream twin: the px entry at the derived top-left draws
-        // the SAME stream state (velocity/prefix identical).
+        // The draw-stream twin: the px entry takes the CENTRE and lands the
+        // same box position, drawing the SAME stream state (velocity/prefix
+        // identical).
         let mut twin_items = Vec::new();
-        spawn_item_drop_px(
-            &mut twin_items,
-            &mut twin,
-            48,
-            1,
-            centre - Vec2::splat(crate::item::SIZE * 0.5),
-        );
+        spawn_item_drop_px(&mut twin_items, &mut twin, 48, 1, centre);
         assert_eq!(rng, twin);
+        assert_eq!(twin_items[0].center(), centre, "the px entry is centre-based");
+        assert_eq!(items[0].pos, twin_items[0].pos);
         assert_eq!(items[0].vel, twin_items[0].vel);
         assert_eq!(items[0].prefix, twin_items[0].prefix);
     }
@@ -3201,20 +3325,37 @@ mod spawn_rng_tests {
         assert!(sucked > 0, "the revenge share ran");
         assert!(sucked <= 10 * registry::coin_value(71), "at most the stack");
         // The twin: the share draws (Next(50,76), then copper's Next(51)),
-        // then S1-E-21f's moneyPing case-38 pair (Next(5) slot, Next(-40,41)
-        // pitch — `NPC.cs:90054`, the same UpdateItems stream) when the
-        // revenge arm ran.
+        // then `NPC.moneyPing`'s case-38 pair (Next(5) slot, Next(-40,41)
+        // pitch — `NPC.cs:91318`, the same UpdateItems stream), then the
+        // 20 `Dust.NewDust` bursts (`NPC.cs:91332-91336`): 6 draws each
+        // (Next(6), Next(10), Next(-20,21) x2, Next(3), Next(-20,21)) when
+        // the revenge arm ran.
         let mut expect = UnifiedRandom::new(4242);
         if sucked > 0 {
             expect.next_range(50, 76);
             expect.next_max(51);
             expect.next_range(0, 5);
             expect.next_range(-40, 41);
+            for _ in 0..20 {
+                expect.next_max(6);
+                expect.next_max(10);
+                expect.next_range(-20, 21);
+                expect.next_range(-20, 21);
+                expect.next_max(3);
+                expect.next_range(-20, 21);
+            }
         }
+        assert!(
+            app.dust
+                .slots()
+                .iter()
+                .any(|d| d.active && matches!(d.dust_type, 244..=247)),
+            "moneyPing's 20-dust burst spawned (`NPC.cs:91332-91336`)"
+        );
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateItems),
             expect,
-            "the share pair + the ping pair when sucked, else draw-free"
+            "the share pair + the ping pair + the 20-dust burst when sucked, else draw-free"
         );
         // The classic-mode twin: the arm never runs (`:417`'s expert gate),
         // zero revenge draws.
@@ -3556,7 +3697,7 @@ mod make_a_wish_tests {
             assert!(p.shimmered && p.shimmer_wet && p.wet, "the modifier flags");
             assert_eq!(p.shimmer_time, 1.0);
             let vx = num as f32 * ((num % 2 * 2) as f32 - 1.0);
-            assert_eq!(p.vel.x, vx, "the ±itemNumber spread (0,-1,2,-3,4)");
+            assert_eq!(p.vel.x, vx, "the ±itemNumber spread (0,+1,-2,+3,-4)");
             assert_eq!(p.vel.y, 0.0);
         }
         assert!(app.audio.played_count() > before, "the RainbowBoulder cue");

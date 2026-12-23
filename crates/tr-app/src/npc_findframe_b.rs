@@ -25,7 +25,8 @@
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
 //! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer, entries on
+//! `Main.cs:2049-2118`), counted
 //! entry-by-entry in [`FindFrameKind::frame_count`].
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "S1-D-3 FindFrame wave
@@ -135,50 +136,50 @@ impl FindFrameKind {
     }
 
     /// `Main.npcFrameCount[type]` — the row counts counted entry-by-entry
-    /// out of the 697-entry initializer (`Main.cs:67082-67153`; entry
-    /// `type` sits on line `67084 + type / 10`, slot `type % 10`).
+    /// out of the 697-entry initializer (`Main.cs:2047-2119`; entry
+    /// `type` sits on line `2049 + type / 10`, slot `type % 10`).
     pub fn frame_count(self) -> u32 {
         match self {
-            // Main.cs:67087 (entries 30-39): 31 = 15, 34 = 3.
+            // Main.cs:2052 (entries 30-39): 31 = 15, 34 = 3.
             Self::AngryBones => 15,
             Self::CursedSkull => 3,
-            // Main.cs:67091 (entries 70-79): 75 = 4, 77 = 15, 78/79 = 16.
+            // Main.cs:2056 (entries 70-79): 75 = 4, 77 = 15, 78/79 = 16.
             Self::Pixie => 4,
             Self::ArmoredSkeleton => 15,
             Self::Mummy => 16,
             Self::DarkMummy => 16,
-            // Main.cs:67092 (entries 80-89): 80 = 16, 82 = 4, 85 = 18,
+            // Main.cs:2057 (entries 80-89): 80 = 16, 82 = 4, 85 = 18,
             // 86 = 16.
             Self::LightMummy => 16,
             Self::Wraith => 4,
             Self::Mimic => 18,
             Self::Unicorn => 16,
-            // Main.cs:67094 (entries 100-109): 104 = 16, 109 = 12.
+            // Main.cs:2059 (entries 100-109): 104 = 16, 109 = 12.
             Self::Werewolf => 16,
             Self::Clown => 12,
-            // Main.cs:67095 (entry 110): 20.
+            // Main.cs:2060 (entry 110): 20.
             Self::SkeletonArcher => 20,
-            // Main.cs:67096 (entry 122): 11.
+            // Main.cs:2061 (entry 122): 11.
             Self::Gastropod => 11,
-            // Main.cs:67098 (entry 140): 15.
+            // Main.cs:2063 (entry 140): 15.
             Self::PossessedArmor => 15,
-            // Main.cs:67099 (entry 155): 13.
+            // Main.cs:2064 (entry 155): 13.
             Self::Wolf => 13,
-            // Main.cs:67100 (entry 167): 15.
+            // Main.cs:2065 (entry 167): 15.
             Self::UndeadViking => 15,
-            // Main.cs:67101 (entries 170-179): 174 = 5, 177 = 3.
+            // Main.cs:2066 (entries 170-179): 174 = 5, 177 = 3.
             Self::Herpling => 5,
             Self::Derpling => 3,
-            // Main.cs:67103 (entry 197): 15.
+            // Main.cs:2068 (entry 197): 15.
             Self::ArmoredViking => 15,
-            // Main.cs:67104 (entry 206): 20.
+            // Main.cs:2069 (entry 206): 20.
             Self::IcyMerman => 20,
-            // Main.cs:67112 (entry 289): 6.
+            // Main.cs:2077 (entry 289): 6.
             Self::GiantCursedSkull => 6,
-            // Main.cs:67113 (entries 290-299): 294 = 16, 296 = 15.
+            // Main.cs:2078 (entries 290-299): 294 = 16, 296 = 15.
             Self::AngryBonesBig => 16,
             Self::AngryBonesBigHelmet => 15,
-            // Main.cs:67147 (entry 630): 16.
+            // Main.cs:2112 (entry 630): 16.
             Self::BloodMummy => 16,
         }
     }
@@ -191,8 +192,8 @@ impl FindFrameKind {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (`NPC.cs:6499` — a C# `double`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the arms that write it (75/82/122) touch it.
@@ -324,7 +325,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.counter = 0.0;
                 s.row = 0;
             } else {
-                let num189 = 3.0f32;
+                let num189 = 3.0f64;
                 if i.vy == 0.0 {
                     s.counter -= 1.0;
                 } else {
@@ -385,7 +386,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.counter = 0.0;
                 s.row = 0;
             } else if i.vx.abs() < 3.0 {
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 if s.counter >= 6.0 {
                     s.counter = 0.0;
                     s.row += 1;
@@ -397,7 +398,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                     }
                 }
             } else {
-                s.counter += i.vx.abs();
+                s.counter += i.vx.abs() as f64;
                 if s.counter >= 10.0 {
                     s.counter = 0.0;
                     s.row += 1;
@@ -420,7 +421,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
             {
                 s.sprite_dir = i.direction;
             }
-            s.counter += i.vx.abs();
+            s.counter += i.vx.abs() as f64;
             if s.counter >= 7.0 {
                 s.counter -= 7.0;
                 s.row += 1;
@@ -450,7 +451,7 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                     if s.row < 6 {
                         s.row = 6;
                     }
-                    s.counter += i.vx.abs() * 3.0;
+                    s.counter += (i.vx.abs() * 3.0f32) as f64;
                     if s.counter > 6.0 {
                         s.row += 1;
                         s.counter = 0.0;
@@ -524,23 +525,21 @@ pub fn find_frame_b(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                 s.sprite_dir = if i.vx < 0.0 { -1 } else { 1 };
                 // `NPC.cs:75304-75313`: C# `frameCounter` is a `double`
                 // (`:6499`) and `Math.Abs(velocity.X) * 0.4f` is the f32
-                // product widened to double before the add. Keep the add,
-                // the `> 8.0` threshold and the `-= 8.0` remainder in f64 so
-                // the rounding matches C# (AUDIT-3 c1171); the model field is
-                // still f32, so the stored tick boundary can round (full f64
-                // state needs `Npc.frame_counter` in npc.rs).
-                let next = s.counter as f64 + (i.vx.abs() * 0.4f32) as f64;
+                // product widened to double before the add. The field is f64
+                // end-to-end so the add, the `> 8.0` threshold and the
+                // `-= 8.0` remainder all stay double (AUDIT-3 c1171).
+                let next = s.counter + (i.vx.abs() * 0.4f32) as f64;
                 if row == 10 || row == 11 {
                     row = 12;
                     s.counter = 0.0;
                 } else if next > 8.0 {
-                    s.counter = (next - 8.0) as f32;
+                    s.counter = next - 8.0;
                     row += 1;
                     if row > 9 {
                         row = 3;
                     }
                 } else {
-                    s.counter = next as f32;
+                    s.counter = next;
                 }
             }
             s.row = row;
@@ -664,7 +663,7 @@ pub(crate) fn humanoid_fighter_frame(
             if s.row < 2 {
                 s.row = 2;
             }
-            s.counter += i.vx.abs() * 2.0;
+            s.counter += (i.vx.abs() * 2.0f32) as f64;
             s.counter += 1.0;
             if s.counter > 6.0 {
                 s.row += 1;
@@ -1057,7 +1056,7 @@ mod tests {
         // `1.600000023841858` widened to double (`:75304`). After five ticks
         // the double counter is 8.00000011920929 > 8.0, so row 4 lands on
         // tick 5 and the `-= 8.0` remainder (`:75310-75313`) is 2^-23; after
-        // six ticks the counter is 1.6000001430511475 (the exact f32 stored).
+        // six ticks the counter is 1.6000001430511475 (exact in the f64 state).
         let run = input(4.0, 0.0);
         let mut s = FrameState { row: 3, ..Default::default() };
         let mut rows = Vec::new();

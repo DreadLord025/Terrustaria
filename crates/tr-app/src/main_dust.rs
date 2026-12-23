@@ -132,16 +132,18 @@
 //! swap) — the caller passes its pass's stream key.
 //!
 //! Wiring status (W4-g11 wiring round — BOTH seams WIRED): the snow site —
-//! `world_sim::scene_scan::update_scene` calls `snowing` at the `:17238`
-//! slot (before `Sandstorm.EmitDust` `:17247`, on `NamedRngs::global()`),
-//! and the `rain.rs` `Snowflake` vector stand-in is retired (keep-one).
+//! `world_sim::scene_scan::emit_weather_dust` calls `snowing` at the C#
+//! `:17513` slot (before `Sandstorm.EmitDust` `:17522`, on
+//! `NamedRngs::global()`, above the stepper gate — audit 4 c21304), and the
+//! `rain.rs` `Snowflake` vector stand-in is retired (keep-one).
 //! **KEEP-ONE RESOLUTION (2026-12-14): THIS module's copy is the LIVE one**
-//! (`world_sim::scene_scan::update_scene` calls `main_dust::snowing`, and the
-//! type-76 arm runs through `tr_core::dust_physics::type_chain`). The
-//! `snow.rs` copy (`snow::snowing` + `type_76_arm` + `type_76_tails`) is the
-//! DEAD duplicate, kept only for its witnesses (a20-s24-1). This note was
+//! (`world_sim::scene_scan::emit_weather_dust` calls `main_dust::snowing`,
+//! and the type-76 arm runs through `tr_core::dust_physics::type_chain`).
+//! The `snow.rs` dead duplicate (`snow::snowing` + `type_76_arm` +
+//! `type_76_tails`) and its witnesses were DELETED (audit 4
+//! c21305-c21309); `snow.rs` keeps only the live draw pass. This note was
 //! previously inverted (it named `snow.rs` the keeper while the wiring was
-//! never switched); deleting the `snow.rs` bodies remains a follow-up.
+//! never switched).
 //! The type-76 physics arm (`snowDust++`, the scale lerp — `Dust.cs:1745-1763`)
 //! is d50's `dust_physics.rs` lane; until it lands the flakes ride the
 //! generic `UpdateDust` move/kills, and the pool's generic draw pass is the
@@ -2529,8 +2531,9 @@ pub(crate) struct SnowingEnv {
 /// `NamedRngs::global()` — `:17238` sits before every `SwapRandom`).
 ///
 /// **LIVE (keep-one resolution, 2026-12-14): this is the body the game
-/// runs** (`world_sim::scene_scan::update_scene` calls it). `snow.rs::snowing`
-/// is the dead duplicate (a20-s24-1) — see the module-doc KEEP-ONE note.
+/// runs** (`world_sim::scene_scan::emit_weather_dust` calls it at the C#
+/// `Main.cs:17513` slot, c21304). `snow.rs::snowing` was the dead duplicate
+/// (a20-s24-1) and has been deleted — see the module-doc KEEP-ONE note.
 ///
 /// `Main.snowDust` (`Main.cs:621`) is the type-76 processed counter: the
 /// `Dust.UpdateDust` head zeroes it (`Dust.cs:428`) and the 76 arm increments
@@ -2724,6 +2727,7 @@ pub(crate) fn teleport_effect(
     // Gap 4 (research/116): the STORED `Main.waterStyle` static
     // (`Main.cs:1105`, `DrawWaters` `:57475`) — not an inline recompute.
     let water_style = app.water_style;
+    let net_mode = crate::bug_net::app_net_mode(app) as i32;
     // The sequential-borrow split (the `recall_teleport` precedent): the
     // sound closure and the env both need the pass stream while `audio`
     // and `dust` are borrowed — the stream is taken OUT by value (the
@@ -2755,6 +2759,7 @@ pub(crate) fn teleport_effect(
         dust_ctx: &ctx,
         rng: &mut cell_rng,
         play_sound: &mut play_sound,
+        net_mode,
     };
     crate::teleport_dust::teleport_effect(
         &mut env,
@@ -4437,8 +4442,8 @@ mod tests_union_b {
         // The saturation-0 grey arm.
         assert_eq!(hsl(0.3, 0.0, 0.5, 255), [128, 128, 128, 255]);
         // Portal 0 (orange-ish) vs portal 1 (cyan-ish), alpha 66.
-        let p0 = crate::teleport_dust::portal_color(0);
-        let p1 = crate::teleport_dust::portal_color(1);
+        let p0 = crate::teleport_dust::portal_color(0, 0);
+        let p1 = crate::teleport_dust::portal_color(1, 0);
         assert_eq!(p0.a, 66);
         assert_eq!(p1.a, 66);
         // C#-derived literals (`Main.hslToRgb`, `Main.cs:49226-49253`): the
@@ -4447,8 +4452,13 @@ mod tests_union_b {
         assert_eq!((p0.r, p0.g, p0.b), (255, 184, 0));
         assert_eq!((p1.r, p1.g, p1.b), (51, 231, 255));
         // The player index does not change the single-player colour.
-        assert_eq!(crate::teleport_dust::portal_color(2), p0);
-        assert_eq!(crate::teleport_dust::portal_color(3), p1);
+        assert_eq!(crate::teleport_dust::portal_color(2, 0), p0);
+        assert_eq!(crate::teleport_dust::portal_color(3, 0), p1);
+        // Multiplayer (`netMode != 0`, `PortalHelper.cs:389-390`): the
+        // player/portal hue formula instead of the parity colours.
+        let mp = crate::teleport_dust::portal_color(2, 1);
+        let want = crate::ui::color::hsl_to_rgb(0.58, 1.0, 0.5, 66);
+        assert_eq!((mp.r, mp.g, mp.b, mp.a), (want[0], want[1], want[2], 66));
     }
 }
 

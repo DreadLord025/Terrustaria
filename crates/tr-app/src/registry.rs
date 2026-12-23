@@ -210,7 +210,7 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
     match tile {
         2 => Some(2),
         11 => Some(25),
-        // `WorldGen.cs:65056-65114` (`case 4`): the torch drops by its STYLE
+        // `WorldGen.cs:65687-65746` (`case 4`): the torch drops by its STYLE
         // column (`num = frameY / 22`): style 0 → plain Torch 8, 8 → Cursed
         // 523, 9 → Ichor 974, 10 → 1245, 11 → 1333, 12 → 2274, 13 → Coral
         // 3004, 14 → 3045, 15 → 3114, 16-21 → Bone 4383 … Hallowed 4388,
@@ -223,41 +223,41 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // placing item (the Flower Packet Blue 4041 / 2134); their only drop
         // is the `frameX == 144` Mushroom 5 (case 3) or the
         // `KillTile_ShouldDropSeeds` 1/2 roll for the Grass Seeds 283
-        // (`WorldGen.cs:64991-65000` / `:65031-65036`), which needs RNG and
+        // (`WorldGen.cs:65622-65628` / `:65662-65667`), which needs RNG and
         // the player's 281/986 inventory — resolved by the app's
         // `cell_drops`. Refuse here so record/cascade paths passing frame 0
         // never leak the packet.
         3 | 73 => None,
-        // ED-03: the Living Wood 191 drops Wood 9 (`WorldGen.cs:64534-64536`)
+        // ED-03: the Living Wood 191 drops Wood 9 (`WorldGen.cs:65165-65167`)
         // and the Living Mahogany 383 drops Rich Mahogany 620
-        // (`:64138-64140`) — the items that PLACE them are the Living Wood
+        // (`:64769-64771`) — the items that PLACE them are the Living Wood
         // Wand 832 / Living Mahogany Wand 3360, which the `by_tile` fallback
         // leaked (a free wand / infinite material exploit).
         191 => Some(9),
         383 => Some(620),
         // ED-04: the grass-block family drops Dirt 2 — 23 Corrupt Grass
-        // (`:64618-64620`), 109 Hallowed Grass, 199 Crimson Grass, and the
-        // two Golf grasses 477/492 (`:64027-64031`); the Ash Grass 633 drops
-        // Ash Block 172 (`:64033-64035`). The `by_tile` fallback would leak
+        // (`:64656-64663`), 109 Hallowed Grass, 199 Crimson Grass, and the
+        // two Golf grasses 477/492 (`:64660-64662`); the Ash Grass 633 drops
+        // Ash Block 172 (`:64664-64666`). The `by_tile` fallback would leak
         // the seeds (59/369/2171/…) or, for the unregistered golf kinds,
         // drop nothing.
         23 | 109 | 199 | 477 | 492 => Some(2),
         633 => Some(172),
         // The world cactus 80 drops the Cactus item even though the item
         // places the CactusBlock 188, not 80 (`KillTile_GetItemDrops`,
-        // `WorldGen.cs:64717-64720`: `case 80`/`case 188` both → 276) — the
+        // `WorldGen.cs:65348-65353`: `case 80`/`case 188` both → 276) — the
         // generated item table only carries the 276→188 placement, so the
         // reverse `by_tile` lookup misses 80.
         80 => Some(276),
-        // `case 78: dropItem = 222;` (`WorldGen.cs:64711-64713`).
+        // `case 78: dropItem = 222;` (`WorldGen.cs:65342-65344`).
         78 => Some(222),
         // The gem-stone blocks 63-68 drop the GEM item, not the stone block
-        // (`KillTile_GetItemDrops`, `WorldGen.cs:64945-64952`:
+        // (`KillTile_GetItemDrops`, `WorldGen.cs:65576-65583`:
         // `dropItem = tileCache.type - 63 + 177`). The `by_tile` fallback
         // would leak the placing stone-block item (4640-4645).
         63..=68 => Some(tile - 63 + 177),
         // The amber stone block 566 drops the Amber 999
-        // (`WorldGen.cs:64953-64955`: `dropItem = 999`), not the block 4646.
+        // (`WorldGen.cs:65584-65586`: `dropItem = 999`), not the block 4646.
         566 => Some(999),
         // The moss tiles drop the Stone Block 3 (`WorldGen.cs:63999-64011`:
         // 179/180/181/182/183/381/534/536/539/625/627 → `dropItem = 3`). The
@@ -269,9 +269,9 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // No item places a moss brick (conversion-only), so the `by_tile`
         // fallback drops NOTHING — the brick's gray-brick drop was lost.
         512 | 513 | 514 | 515 | 516 | 517 | 535 | 537 | 540 | 626 | 628 => Some(129),
-        // `case 380: dropItem = 3215 + tileCache.frameY / 18;` (:65211-65213).
+        // `case 380: dropItem = 3215 + tileCache.frameY / 18;` (:65842-65845).
         380 => Some((3215 + i32::from(frame_y) / 18) as u16),
-        // `case 135` (`WorldGen.cs:65569-65599`): the standard pressure plate
+        // `case 135` (`WorldGen.cs:66205-66235`): the standard pressure plate
         // drops the item of its frame row (`frameY / 18`): 0 red 529, 1 green
         // 541, 2 gray 542, 3 brown 543, 4 blue 852, 5 yellow 853, 6 Lihzahrd
         // 1151. Row 7 (the orange plate 4261 places it) has no C# drop arm —
@@ -286,10 +286,10 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
             6 => Some(1151),
             _ => None,
         },
-        // `case 428` (`WorldGen.cs:65311-65328`): the weighted pressure plate
+        // `case 428` (`WorldGen.cs:65943-65960`): the weighted pressure plate
         // drops by frame row: 0 orange 3630, 1 cyan 3632, 2 purple 3631,
         // 3 pink 3626. The `PressurePlateHelper.DestroyPlate` side effect
-        // (:65327) is app-side — `break_tile` releases the pressed plate.
+        // (:65959) is app-side — `break_tile` releases the pressed plate.
         428 => match i32::from(frame_y) / 18 {
             0 => Some(3630),
             1 => Some(3632),
@@ -321,7 +321,7 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // `by_tile` fallback (S1-P-i30).
         72 | 583..=589 => None,
         // The exposed-gems tile 178 drops by `frameX / 18`
-        // (`WorldGen.cs:65493-65518`), which this frame_y-only accessor cannot
+        // (`WorldGen.cs:66126-66151`), which this frame_y-only accessor cannot
         // read — the per-cell `cell_drops` arm carries it (the hit cell's
         // `frame_x`). The `by_tile` fallback would leak the Sapphire 177 for
         // every style; this row refuses so the cascade/record paths (which
@@ -331,7 +331,7 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // `WorldGen.cs:65756`); the Acorn 27 places 20, so the `by_tile`
         // fallback would wrongly return it.
         20 => None,
-        // C3-O2: `case 225` (`WorldGen.cs:65469-65492`) is CONDITIONAL — a
+        // C3-O2: `case 225` (`WorldGen.cs:66101-66125`) is CONDITIONAL — a
         // 1/3 `Main.rand.Next(3)` arm leaves the cell full of honey and drops
         // NOTHING, otherwise it drops the Hive item 1124 (plus the 210/211
         // bee spawns). This frame-only, RNG-free accessor cannot answer it,
@@ -435,19 +435,28 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         },
         // `WorldGen.cs:64994-64996`: `case 546: case 557: dropItem = 4422;`.
         546 | 557 => Some(4422),
-        // `case 571: dropItem = 4564;` (`:65019-65021`) — the C# also rolls
-        // `dropItemStack = genRand.Next(1, 3)`; this id-only accessor does not
-        // carry the stack count.
+        // `case 571: dropItem = 4564; dropItemStack = genRand.Next(1, 3);`
+        // (`:65019-65022`): the 1-2 stack roll rides the per-cell `cell_drops`
+        // arm (which owns the break RNG stream); this id-only accessor keeps
+        // the id for the touch/record lanes.
         571 => Some(4564),
         // `case 624: dropItem = 5114;` / `case 700: dropItem = 5114; noPrefix = true;`
-        // (`:65077-65082`).
+        // (`:65077-65083`).
         624 | 700 => Some(5114),
         // `case 656: dropItem = 5333;` / `case 701: dropItem = 5333;`
-        // (`:65083-65088`).
+        // (`:65084-65089`).
         656 | 701 => Some(5333),
         // `case 194: dropItem = 154;` (`:65231-65232`): the `by_tile` fallback
         // returned 766 (Bone Block) instead of the C# 154.
         194 => Some(154),
+        // `case 13` (`WorldGen.cs:66166-66169`) drops by `frameX / 18` via
+        // `GetItemDrop_Bottles` and `case 144` (`:66236-66257`) by `frameX`
+        // (583/584/585/4484/4485). This frame_y-only accessor cannot read the
+        // style, so it refuses: the per-cell `cell_drops` arm and the style
+        // `object_drop` arm carry the real table. Without this the `by_tile`
+        // fallback dropped Bottle 31 for every bottle style and Timer1Second
+        // 583 for every timer style.
+        13 | 144 => None,
         _ => by_tile(tile),
     }
 }
@@ -525,7 +534,7 @@ fn platform_style_item(style: i32) -> u16 {
     }
 }
 
-/// `Check2xX`'s fountain drop (`WorldGen.cs:38195-38225`): style 0 -> 909,
+/// `Check2xX`'s fountain drop (`WorldGen.cs:38608-38639`): style 0 -> 909,
 /// 1 -> 910, 2-7 -> `938 + style`, 8 -> 4922, 9 -> 4417, otherwise the style
 /// id itself (the C# default keeps `num9 = frameX / 36`).
 fn fountain_item(style: i32) -> u16 {
@@ -539,6 +548,23 @@ fn fountain_item(style: i32) -> u16 {
     }
 }
 
+/// `WorldGen.GetItemDrop_Bottles` (`WorldGen.cs:41658-41689`), verbatim:
+/// default 31 (Bottle); 1 -> 28, 2 -> 110, 3 -> 350, 4 -> 351, 5 -> 2234,
+/// 6 -> 2244, 7 -> 2257, 8 -> 2258.
+pub(crate) fn bottle_item(style: i32) -> u16 {
+    match style {
+        1 => 28,
+        2 => 110,
+        3 => 350,
+        4 => 351,
+        5 => 2234,
+        6 => 2244,
+        7 => 2257,
+        8 => 2258,
+        _ => 31,
+    }
+}
+
 /// Item dropped by breaking a multi-tile object whose `ObjectDrop.item` is
 /// `None`, keyed on the object's STYLE - the C# `GetItemDrop_*`/`GetDoorItem`
 /// tables (B3-10). `ObjectDrop.style` carries `frameX / 36` (doors/chests/
@@ -548,30 +574,30 @@ fn fountain_item(style: i32) -> u16 {
 pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
     use crate::world_sim::cursor_item_icon as st;
     let item: u16 = match tile {
-        // `GetDoorItem` (`WorldGen.cs:69200-69407`).
+        // `GetDoorItem` (`WorldGen.cs:69956-70164`).
         10 | 11 => st::door_item(style),
-        // `GetItemDrop_Tables(style, false)` (`:42089-42279`).
+        // `GetItemDrop_Tables(style, false)` (`:42524-42714`).
         14 => st::get_item_drop_tables(style, false),
-        // `GetItemDrop_Chests(style, secondType)` (`:41554-41839`).
+        // `GetItemDrop_Chests(style, secondType)` (`:41989-42275`).
         21 => crate::chest::get_item_drop_chests(style, false),
         467 => crate::chest::get_item_drop_chests(style, true),
-        // `GetItemDrop_Workbenches` (`:42447-42634`).
+        // `GetItemDrop_Workbenches` (`:42882-43069`).
         18 => st::get_item_drop_workbenches(style),
-        // `GetItemDrop_Chair` (`:42635-42772`).
+        // `GetItemDrop_Chair` (`:43070-43207`).
         15 => st::get_item_drop_chairs(style),
-        // `GetItemDrop_Chandeliers` (`:40634-40830`).
+        // `GetItemDrop_Chandeliers` (`:41069-41265`).
         34 => st::get_item_drop_chandeliers(style),
-        // `GetItemDrop_Lanterns` (`:40831-41044`).
+        // `GetItemDrop_Lanterns` (`:41266-41479`).
         42 => st::get_item_drop_lanterns(style),
-        // `GetItemDrop_Lamps` (`:41045-41222`).
+        // `GetItemDrop_Lamps` (`:41480-41657`).
         93 => st::get_item_drop_lamps(style),
-        // `GetItemDrop_Bookcases` (`:40434-40633`).
+        // `GetItemDrop_Bookcases` (`:40869-41068`).
         101 => st::get_item_drop_bookcases(style),
-        // `GetItemDrop_Pianos` (`:41256-41426`).
+        // `GetItemDrop_Pianos` (`:41691-41861`).
         87 => st::get_item_drop_pianos(style),
-        // `GetItemDrop_Dressers` (`:49855-50037`).
+        // `GetItemDrop_Dressers` (`:50376-50596`).
         88 => crate::chest::get_item_drop_dressers(style),
-        // `GetCampfireItemDrop(style)` (`WorldGen.cs:50039-50074`) — the
+        // `GetCampfireItemDrop(style)` (`WorldGen.cs:50560-50596`) — the
         // `KillTile_GetItemDrops` large-object arm for the campfire 215
         // (`:64613-64616`).
         215 => match style {
@@ -584,27 +610,40 @@ pub fn object_drop(tile: u16, style: i32) -> Option<u16> {
             15 => 5357,
             _ => 966,
         },
-        // `GetItemDrop_Candelabras` (`:40254-40433`).
+        // `GetItemDrop_Candelabras` (`:40689-40868`).
         100 => st::get_item_drop_candelabras(style),
-        // `GetItemDrop_Clocks` (`:40089-40167`).
+        // `GetItemDrop_Clocks` (`:40524-40603`).
         104 => st::item_drop_clocks(style),
-        // `StatueStyleToItem` (`:37928-37984`).
+        // `StatueStyleToItem` (`:38353-38417`).
         105 => st::statue_style_to_item(style),
-        // `GetItemDrop_MusicBoxes` (`:43096-43200`).
+        // `GetItemDrop_MusicBoxes` (`:43531-43769`).
         139 => st::get_item_drop_music_boxes(style),
-        // `Check2xX`'s fountain table (`WorldGen.cs:38195-38225`).
+        // `Check2xX`'s fountain table (`WorldGen.cs:38608-38639`).
         207 => fountain_item(style),
-        // `GetItemDrop_Sinks` (`:41427-41553`).
+        // `GetItemDrop_Sinks` (`:41862-41988`).
         172 => st::get_item_drop_sinks(style),
-        // `GetItemDrop_Beds(style)` (`WorldGen.cs:39905`).
+        // `GetItemDrop_Beds(style)` (`WorldGen.cs:40340-40523`).
         79 => st::item_drop_beds(style),
         // `GetItemDrop_Benches(style)` (`WorldGen.cs:40604-40678`, `Check3x2`
-        // `case 89`, `:50219-50221`).
+        // `case 89`, `:50218-50221`).
         89 => item_drop_benches(style),
-        // `GetItemDrop_Bathtubs(style)` (`WorldGen.cs:42280-42444`).
+        // `GetItemDrop_Bathtubs(style)` (`WorldGen.cs:42715-42881`).
         90 => item_drop_bathtubs(style),
-        // `GetItemDrop_Toilet` (`:42773-42884`).
+        // `GetItemDrop_Toilet` (`:43208-43319`).
         497 => st::get_item_drop_toilets(style),
+        // `case 13` (`:66166-66169`): `num = frameX / 18; dropItem =
+        // GetItemDrop_Bottles(num);` - `style` carries `frame_x / 18`.
+        13 => bottle_item(style),
+        // `case 144` (`:66236-66257`): `frameX == 0/18/36/54/72` →
+        // 583/584/585/4484/4485 - `style` carries `frame_x / 18`.
+        144 => match style {
+            0 => 583,
+            1 => 584,
+            2 => 585,
+            3 => 4484,
+            4 => 4485,
+            _ => 0,
+        },
         // Torches (kind 4) resolve by their style row (`frame_y / 22`, the
         // `tile_drop` case-4 table) - the `ObjectDrop` an actuation/reframe
         // cleanup emits carries `style = frame_y / 22` (a18-e4-1).
@@ -672,7 +711,7 @@ fn item_drop_benches(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.GetItemDrop_Bathtubs` (`WorldGen.cs:42280-42444`), verbatim:
+/// `WorldGen.GetItemDrop_Bathtubs` (`WorldGen.cs:42715-42881`), verbatim:
 /// default 336; 1-10 → `2072 + style - 1`, 11-15 → `2124 + style - 11`,
 /// then the per-style tail (16..64). Out-of-range keeps 336.
 fn item_drop_bathtubs(style: i32) -> u16 {
@@ -943,8 +982,8 @@ mod tests {
     }
 
     /// S1-P-i34 — the pressure plates drop the item of their frame row
-    /// (`KillTile_GetItemDrops`, `WorldGen.cs:65569-65599` for 135,
-    /// `:65311-65328` for 428). The v1 `by_tile` fallback returned the first
+    /// (`KillTile_GetItemDrops`, `WorldGen.cs:66205-66235` for 135,
+    /// `:65943-65960` for 428). The v1 `by_tile` fallback returned the first
     /// placing item regardless of style.
     #[test]
     fn the_pressure_plates_drop_by_frame_row() {

@@ -131,8 +131,8 @@ impl FindFrameKind {
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
-    /// `NPC.frameCounter`.
-    pub counter: f32,
+    /// `NPC.frameCounter` (`double`, `NPC.cs:6499`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — the butterfly/duck-swimmer/worm arms write it.
@@ -203,7 +203,10 @@ pub fn scorpion_scuttle(s: &mut FrameState, vx: f32, vy: f32, direction: i32, co
         s.row = 0;
         s.counter = 0.0;
     } else {
-        s.counter += vx.abs();
+        // C# `frameCounter += Math.Abs(velocity.X) * 1f; frameCounter++;`
+        // (`NPC.cs:77791-77792`): the f32 delta widens into the double
+        // accumulator.
+        s.counter += vx.abs() as f64;
         s.counter += 1.0;
         if s.counter > 6.0 {
             s.row += 1;
@@ -262,10 +265,14 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         // The port's row is unsigned, so an out-of-vanilla `ai[2] < 1`
         // wraps instead of going negative (the C# `frame.Y` would).
         FindFrameKind::Butterfly => {
-            let num143 = 7.0f32;
+            let num143 = 7.0f64;
             s.rotation = i.vx * 0.3;
             s.sprite_dir = i.direction;
-            s.counter += 1.0 + (i.vx.abs() + i.vy.abs()) / 2.0;
+            // `NPC.cs:73693`: `frameCounter = frameCounter + 1.0 +
+            // (double)((Math.Abs(velocity.X) + Math.Abs(velocity.Y)) / 2f)`
+            // — f32 sum/divide, widened, left-assoc double add.
+            s.counter =
+                s.counter + 1.0 + (((i.vx.abs() + i.vy.abs()) / 2.0f32) as f64);
             if s.counter < num143 {
                 s.row = 0;
             } else if s.counter < num143 * 2.0 {
@@ -326,10 +333,14 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
         // copy (the house shared-helper rule). DEAD in the dispatch
         // path — `npc.rs` matches 359/360 inline first.
         FindFrameKind::Snail | FindFrameKind::GlowingSnail => {
-            let (row, counter) =
-                crate::npc_ai_style67::snail_find_frame(i.vx, i.vy, s.row, s.counter);
+            let (row, counter) = crate::npc_ai_style67::snail_find_frame(
+                i.vx,
+                i.vy,
+                s.row,
+                s.counter as f32,
+            );
             s.row = row;
-            s.counter = counter;
+            s.counter = counter as f64;
         }
         // `case 361` (`NPC.cs:77570-77637`, shared with 445/687): the
         // frog's three gaits. Wet: the counter zeroes and the |vx|
@@ -361,7 +372,7 @@ pub fn find_frame_c(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput) {
                     }
                 } else {
                     s.counter += 1.0;
-                    let num196 = 6.0f32;
+                    let num196 = 6.0f64;
                     if s.counter < num196 {
                         s.row = 0;
                     } else if s.counter < num196 * 2.0 {
@@ -652,7 +663,7 @@ mod tests {
             (row, counter) =
                 crate::npc_ai_style67::snail_find_frame(vx, vy, row, counter);
             find_frame_c(FindFrameKind::Snail, &mut s, &input(vx, vy));
-            assert_eq!((s.row, s.counter), (row, counter), "tick {t}");
+            assert_eq!((s.row, s.counter), (row, counter as f64), "tick {t}");
         }
     }
 
@@ -767,5 +778,23 @@ mod tests {
         let mut s = FrameState { row: 3, counter: 5.0, ..Default::default() };
         find_frame_c(FindFrameKind::ScorpionBlack, &mut s, &input(0.0, 0.0));
         assert_eq!((s.row, s.counter), (0, 0.0));
+    }
+
+    /// Audit 4 c11961-c11964 witnesses: C# `frameCounter` is a `double`
+    /// (`NPC.cs:6499`), the fractional velocity delta widens into it.
+    /// Butterfly vx = 0.79999995f (`NPC.cs:73693`): 5 ticks give
+    /// 6.99999988 < 7 in double (row 0), while f32 rounding hits 7.0.
+    /// Scorpion vx = 0.2f (`NPC.cs:77791-77793`): 5 ticks give
+    /// 6.0000000149 > 6.0 (step on tick 5), f32 stalls at 6.0 until 6.
+    #[test]
+    fn the_butterfly_and_scorpion_counters_accumulate_in_double() {
+        assert_eq!(
+            rows_over(FindFrameKind::Butterfly, input(0.79999995, 0.0), 6),
+            [0, 0, 0, 0, 0, 1]
+        );
+        assert_eq!(
+            rows_over(FindFrameKind::ScorpionBlack, input(0.2, 0.0), 5),
+            [0, 0, 0, 0, 1]
+        );
     }
 }

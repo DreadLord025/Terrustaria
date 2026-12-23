@@ -448,6 +448,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
                 map_fullscreen: app.map.as_ref().is_some_and(|m| m.open),
                 player_dead: p.dead,
                 player_cced: p.cced(),
+                player_no_items: p.no_items,
                 mounted_center: Some((mx, my)),
                 center: Some((cx, cy)),
                 player_vel: (p.vx, p.vy),
@@ -686,6 +687,11 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
     // `UnifiedRandom`: the pool drains each dying slot's `Kill()` death-dust
     // INLINE at the death hook in slot order (C# `Main.rand` order).
     app.projectiles.set_inline_death_dust(true);
+    // c18874 — `Main.netMode` for the 601 portal death-dust colour's
+    // `PortalHelper.GetPortalColor(owner, portal)` multiplayer branch
+    // (`PortalHelper.cs:383-391`).
+    app.projectiles
+        .set_death_net_mode(crate::bug_net::app_net_mode(app));
     // c18908/c18909 — the 931/932 fairy-queen death colour's dev-name switch
     // reads `Main.player[owner].name` (`app.player_name`).
     app.projectiles.set_player_name(&app.player_name);
@@ -2279,7 +2285,7 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         if pending > 0 {
             if let Some(p) = app.player.as_ref() {
                 let (cx, cy) = p.center();
-                crate::world_sim::items::spawn_item_drop_centre_prefix(
+                crate::world_sim::items::spawn_inventory_overflow_drop(
                     &mut app.items,
                     app.rngs.stream(crate::app::RngKey::UpdateItems),
                     item,

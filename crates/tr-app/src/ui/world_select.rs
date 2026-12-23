@@ -1752,6 +1752,9 @@ pub fn draw(
     scroll: f32,
     mouse: Vec2,
     anim_time: f32,
+    /// `UIScrollbar._isDragging` (`App.front_scroll_drag.is_some()`,
+    /// `UIScrollbar.cs:122`): the handle is full white while dragging too.
+    scroll_drag: bool,
 ) {
     let l = resolved_layout(screen, header_w, worlds.len()).with_scroll(scroll, worlds.len());
     // `!GameCulture.FromCultureName(GameCulture.CultureName.English).IsActive`
@@ -1792,11 +1795,10 @@ pub fn draw(
         // `ColorTheme` (`Images/UI/Scrollbar`, `UIScrollbar.cs:56-66`), not
         // Scrollbar2. The handle tint is `Color.White * ((_isDragging ||
         // _isHoveringOverHandle) ? 1f : 0.85f)` (`:122`); the hover half rides
-        // the attached handle's own hit test, while the drag latch lives on the
-        // App side (`App.front_scroll_drag`) and is not an argument of this
-        // draw yet (`a11-wsel-01-3`).
+        // the attached handle's own hit test and the drag half rides the
+        // App's `front_scroll_drag` latch passed in as `scroll_drag`.
         let handle_hover = super::char_select::scrollbar_hit(&l, worlds.len(), mouse).is_some();
-        let handle_alpha = if handle_hover { 1.0 } else { 0.85 };
+        let handle_alpha = if scroll_drag || handle_hover { 1.0 } else { 0.85 };
         panel::draw_scrollbar_themed(
             r,
             lookups,

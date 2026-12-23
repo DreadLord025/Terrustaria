@@ -232,7 +232,7 @@ pub(crate) fn finish_remix_world(world: &mut World, gv: &GenVars, rng: &mut Rng,
     let mut liquid_sys = LiquidSystem::new(world);
     liquid_sys.set_gen_settle_context(gv.water_line, gv.lava_line, true);
     liquid_sys.set_gen_shimmer_position(gv.shimmer_position);
-    liquid_sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
+    liquid_sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
 
     // `:26352-26432` — the cloud/sunplate sweep (records the deepest row).
     let mut num = 0i32;

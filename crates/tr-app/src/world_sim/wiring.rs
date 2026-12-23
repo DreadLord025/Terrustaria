@@ -202,6 +202,11 @@ pub(crate) fn update_pressure_plate_wakeup(app: &mut App) {
             app.rngs.stream(crate::app::RngKey::UpdatePressurePlates),
         );
     }
+    // `PokeLocation`'s `SendData(59, -1, -1, null, x, y)`
+    // (`PressurePlateHelper.cs:162`): host broadcast / client send.
+    for (x, y) in app.wiring.take_hit_switch_echoes() {
+        app.send_hit_switch(x, y);
+    }
 }
 
 /// One deferred teleport replay entry (`c2929`). The C# `Wiring.Teleport`
@@ -220,6 +225,11 @@ enum TeleportReplay {
 /// The engine half (`Wiring::update` + the pad pairs) lives in
 /// `tr-core/src/wiring.rs`.
 pub(crate) fn update_wiring(app: &mut App, dt: f32) {
+    // Keep the `Wiring::net_mode` mirror (`Main.netMode`: 0 SP, 1 client,
+    // 2 host) live for the `CheckMech`/`TripWire` client gates and the
+    // `SetCurrentUser` tick reset.
+    app.wiring
+        .set_net_mode(crate::bug_net::app_net_mode(app) as i32);
     // The actuation cascade's object drops (`SquareTileFrame(resetFrame:
     // false)` inside `DeActive`/`ReActive`), resolved through
     // `registry::tile_drop` exactly like the break path's object drops.
@@ -242,6 +252,10 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     // `&mut App`, which the wiring closure holds across its body.
     // The §8.2 door echoes defer past the step (the send-half needs `&mut App`).
     let mut door_echoes: Vec<(u8, i32, i32, i32)> = Vec::new();
+    // The `SendTileSquare(-1, x, y, w, h)` (`UpdateMech` 144/411, PixelBoxPass)
+    // and `SendData(59)` (`PokeLocation`) echoes; drained after the step.
+    let mut tile_square_echoes: Vec<(i32, i32, i32, i32)> = Vec::new();
+    let mut hit_switch_echoes: Vec<(i32, i32)> = Vec::new();
     let mut party_credits = 0;
     // W4-g11 — the pad teleports' effect replays (`Wiring.cs:3154`/`:3170`):
     // the movement cores ran inline (the C# order — the player first, then
@@ -705,6 +719,8 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         for (n, x, y, d) in app.wiring.take_door_echoes() {
             door_echoes.push((n as u8, x, y, d));
         }
+        tile_square_echoes.extend(app.wiring.take_tile_square_echoes());
+        hit_switch_echoes.extend(app.wiring.take_hit_switch_echoes());
     });
     // `Animation.NewTemporaryAnimation` (`Animation.cs:102-118`): the local
     // queue plus the host-only msg-77 relay; 593/594 carry the site's extra
@@ -729,6 +745,12 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     }
     for (n, x, y, d) in door_echoes {
         app.send_door_toggle(n, x, y, d);
+    }
+    for (x, y) in hit_switch_echoes {
+        app.send_hit_switch(x, y);
+    }
+    for (x, y, w, h) in tile_square_echoes {
+        app.send_tile_square_echo(x, y, w, h);
     }
     for _ in 0..party_credits {
         let _ = app.notify_progression_net(25);
@@ -2320,6 +2342,7 @@ mod tests {
                 wet_count: 0,
                 splash_due: None,
                 repulsion_brake: false,
+                repulsion_pre_vel: None,
                 prefix: 0,
                 pos: Vec2::new(160.0, 320.0),
                 vel: Vec2::ZERO,

@@ -12,15 +12,18 @@
 //! * **Critter sounds** (`NPC.cs:93505-93608`, `UpdateNPC_CritterSounds`) —
 //!   the one-shot bird/frog/ambient cues with the type gates and the
 //!   per-type variation. The table lives here and the caller rides the NPC
-//!   update loop (`world_sim/npcs.rs`). The C# calls the emitter at
-//!   `NPC.cs:91588`, BEFORE `AI()` (`:91657`); the port defers it to the sim
-//!   tail after the machine's draws — a latent RNG-order inversion once a
-//!   critter kind lands (none matches the table today). The legacy
+//!   update loop (`world_sim/npcs.rs`) at the NPC slot head, BEFORE the
+//!   `hp <= 0` gate and BEFORE `IdleSounds`/`AI()` — the C# call position
+//!   (`NPC.cs:91588`, ahead of the `life <= 0` return `:91619` and `AI()`
+//!   `:91657`). The table's kinds are already in the roster (Bird 74, Duck
+//!   362-365, Seagull 602/603, Rat 610, Owl 611, GoldBird/GoldFrog/GoldMouse
+//!   442/445/447, Macaw/Cockatiel/Toucan 671-675, OwlMimic 689). The legacy
 //!   zombie-family voice resolution ([`critter_legacy_voice`]) consumes the
-//!   same stream in the C#'s order.
+//!   same stream in the C#'s order, behind the draw-free play prologue probe.
 //! * **Liquid-change sounds** (`WorldGen.cs:4535-4558`,
 //!   `PlayLiquidChangeSound`) — the water/lava/honey merge cues fired from
-//!   `Liquid.CreateLiquidMergeTile` (`Liquid.cs:1345-1347`). The cue table
+//!   `Liquid.CreateLiquidMergeTile` (`Liquid.cs:1336`, the
+//!   `PlayLiquidChangeSound` call `:1368`). The cue table
 //!   lives here; the tr-core liquid engine queues its merge events
 //!   (`LiquidSystem::drain_merge_events`) and the liquid tick plays them.
 //! * **Thunder** (`Main.cs:60342-60411`) — the strike position (`:60381-60396`)
@@ -39,7 +42,7 @@
 //! the emitters touch the world RNG; the rolls they make (the critter rolls,
 //! the thunder slot/pitch) come from the owning system's own stream.
 
-/// `SoundID.BlizzardStrongLoop` (`SoundID.cs:1599`): the outside blizzard
+/// `SoundID.BlizzardStrongLoop` (`SoundID.cs:846`): the outside blizzard
 /// loop's tracked style — `CreateTrackable("blizzard_strong_loop",
 /// SoundType.Ambient).WithVolume(0.5f)`, one variation, uncapped (S1-E-23).
 pub fn blizzard_strong_loop_style() -> crate::tracked_sound::TrackedStyle {
@@ -53,7 +56,7 @@ pub fn blizzard_strong_loop_style() -> crate::tracked_sound::TrackedStyle {
     }
 }
 
-/// `SoundID.BlizzardInsideBuildingLoop` (`SoundID.cs:1598`): the
+/// `SoundID.BlizzardInsideBuildingLoop` (`SoundID.cs:844`): the
 /// inside-building loop's tracked style (`CreateTrackable("blizzard_
 /// inside_building_loop", SoundType.Ambient)` — style volume 1).
 pub fn blizzard_inside_loop_style() -> crate::tracked_sound::TrackedStyle {
@@ -118,16 +121,16 @@ pub fn blizzard_loop_volumes(
     (num11 * volume, (1.0 - num11) * volume, volume)
 }
 
-/// The `WorldGen.TileChangeType` (`WorldGen.cs:4656-4684`'s enum) merge
+/// The `TileChangeType` (`ID/TileChangeType.cs:3`'s enum) merge
 /// kinds — tr-core's liquid engine owns it (its merge events report the
-/// kind, `Liquid.cs:1345`), this module maps it to the cue table.
+/// kind, `Liquid.cs:1336`), this module maps it to the cue table.
 pub use tr_core::liquid::TileChangeType;
 
 /// One `PlayLiquidChangeSound` row (`WorldGen.cs:4535-4558`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LiquidChangeCue {
     /// The asset name: the `Sounds/Custom/<cue>.xnb` trackable name for the
-    /// `Liquids*` rows (`SoundID.cs:1600-1602`, the trackable path
+    /// `Liquids*` rows (`SoundID.cs:848-852`, the trackable path
     /// `LegacySoundPlayer.cs:257`) or `Splash_4`'s `Sounds/Splash_4.xnb`
     /// (`:233`) for the shimmer arms.
     pub cue: &'static str,
@@ -135,7 +138,7 @@ pub struct LiquidChangeCue {
     /// (`LegacySoundPlayer.cs:1382`), 19 = the splash case.
     pub sound_type: u32,
     /// `LegacySoundStyle.Variations` (`LegacySoundStyle.cs:14`): 1 for the
-    /// shimmer arm, 3 for the `Liquids*` tracks (`SoundID.cs:1600-1602`).
+    /// shimmer arm, 3 for the `Liquids*` tracks (`SoundID.cs:848-852`).
     pub variations: u32,
     /// The per-case `num2` multiplier the `LegacySoundPlayer` applies:
     /// 1.0 for the `Liquids*` tracks, 0.75 for the shimmer arm — case 19's
@@ -150,7 +153,7 @@ pub struct LiquidChangeCue {
 }
 
 /// `WorldGen.PlayLiquidChangeSound`'s merge table: the honey/lava pairs use
-/// `SoundID.Liquids*` (three variations each, `SoundID.cs:1600-1602`'s
+/// `SoundID.Liquids*` (three variations each, `SoundID.cs:848-852`'s
 /// `CreateTrackable(name, 3, SoundType.Ambient)`), the three shimmer arms
 /// share the legacy `PlaySound(19, x, y, Style 4)` (`WorldGen.cs:4548-4556`)
 /// — case 19's `SoundSplash[4]`.
@@ -239,7 +242,7 @@ pub fn thunder_plays_when_focused(background_thunder: bool, skip_sound: bool) ->
 /// `UpdateNPC_CritterSounds`) — the only emitter that plays ambience from NPC
 /// AI. Returns `(sound_id, style)` — the legacy sound id and the `Style`
 /// argument (`PlaySound`'s fourth parameter; it doubles as the per-type
-/// variation for type 32, `LegacySoundPlayer.cs:1133-1143`).
+/// variation for type 32, `LegacySoundPlayer.cs:1140-1150`).
 ///
 /// Gates, in the C#'s if/else-if order (a matching arm consumes its roll even
 /// when the inner condition fails — the RNG order is part of the contract):
@@ -317,10 +320,10 @@ pub fn critter_sound_cue(
 // (The merge fold, research/94 §4.1: e9's duplicate idle_sound_cue ladder
 // + roll_range DROPPED — f2's idle_sounds below is the ONE ladder keeper.)
 
-/// The per-thunder-strike cue family (`LegacySoundPlayer.cs:454-476`'s case
+/// The per-thunder-strike cue family (`LegacySoundPlayer.cs:454-479`'s case
 /// 43): the slot pick re-rolls while the picked instance is still playing —
 /// one initial `Next(6)` draw plus up to six re-rolls inside the loop — then
-/// the pitch jitter `Next(-10, 11) * 0.01f` (`:471`), all resolved inside
+/// the pitch jitter `Next(-10, 11) * 0.01f` (`:476`), all resolved inside
 /// the port's per-consumer stream like the vanilla's `Main.rand` draws.
 ///
 /// `roll` stands in for `Main.rand.Next(min, max)` (the max exclusive), and
@@ -340,8 +343,8 @@ pub fn thunder_cue_pick(
         "Thunder_5",
     ];
     let mut slot = roll(0, 6).max(0) as u32;
-    // `:456-464`: the re-roll loop — one pass per family entry, so at most
-    // six re-rolls before the pick gives up and steals the slot (`:466-467`'s
+    // `:457-468`: the re-roll loop — one pass per family entry, so at most
+    // six re-rolls before the pick gives up and steals the slot (`:469-472`'s
     // Stop() — the engine's sink replacement).
     for _ in 0..6 {
         if !is_playing(slot) {
@@ -422,7 +425,7 @@ pub fn critter_legacy_voice(
             }
             Some(voice(slot, 0.9, roll(-10, 11)))
         }
-        // `:1099-1124`: `Next(10, 12)`, the rare `Next(300) == 0` arm
+        // `:1109-1131`: `Next(10, 12)`, the rare `Next(300) == 0` arm
         // re-targets 12 behind the playing guard; ×0.75, and the pitch range
         // splits on the re-target (`Next(-70, 1)` vs `Next(-40, 21)`).
         30 => {
@@ -436,19 +439,25 @@ pub fn critter_legacy_voice(
             let pitch = if slot != 12 { roll(-70, 1) } else { roll(-40, 21) };
             Some(voice(slot, 0.75, pitch))
         }
-        // `:1125-1132`: the owl's slot 13, no guard, ×0.35, `Next(-40, 21)`.
+        // `:1132-1139`: the owl's slot 13, no guard, ×0.35, `Next(-40, 21)`.
         31 => Some(voice(13, 0.35, roll(-40, 21))),
-        // `:1133-1143`: the Style argument is the slot (the per-type
+        // `:1140-1150`: the Style argument is the slot (the per-type
         // variation), the playing guard blocks a busy slot; ×0.15,
         // `Next(-70, 26)`.
         32 => {
             let slot = style as usize;
+            // C# indexes `SoundInstanceZombie[num]` (`:1141`): a style outside
+            // the 131-entry bank throws into the outer catch -> null, before
+            // the `:1148` pitch draw (AUDIT-4 c0154).
+            if slot >= 131 {
+                return None;
+            }
             if is_playing(slot) {
                 return None;
             }
             Some(voice(slot, 0.15, roll(-70, 26)))
         }
-        // `:1144-1155`: `Next(118, 121)` behind the guard; ×0.3,
+        // `:1151-1162`: `Next(118, 121)` behind the guard; ×0.3,
         // `Next(-5, 6)`.
         67 => {
             let slot = roll(118, 121).max(0) as usize;
@@ -457,7 +466,7 @@ pub fn critter_legacy_voice(
             }
             Some(voice(slot, 0.3, roll(-5, 6)))
         }
-        // `:1156-1167`: `Next(126, 129)` behind the guard; ×0.22,
+        // `:1163-1174`: `Next(126, 129)` behind the guard; ×0.22,
         // `Next(-5, 6)`.
         68 => {
             let slot = roll(126, 129).max(0) as usize;
@@ -466,7 +475,7 @@ pub fn critter_legacy_voice(
             }
             Some(voice(slot, 0.22, roll(-5, 6)))
         }
-        // `:1168-1179`: `Next(129, 131)` behind the guard; ×0.2,
+        // `:1175-1186`: `Next(129, 131)` behind the guard; ×0.2,
         // `Next(-5, 6)`.
         69 => {
             let slot = roll(129, 131).max(0) as usize;
@@ -475,7 +484,7 @@ pub fn critter_legacy_voice(
             }
             Some(voice(slot, 0.2, roll(-5, 6)))
         }
-        // `:1200-1213`: the slot-15 frog arm behind the guard; ×0.2,
+        // `:1207-1218`: the slot-15 frog arm behind the guard; ×0.2,
         // `Next(-10, 31)`.
         33 => {
             if is_playing(15) {
@@ -544,6 +553,12 @@ pub fn critter_legacy_voice(
         // pitch draw (`:1038-1041`), one `Next(-10, 11)` pitch (`:1045`).
         29 => {
             let slot = style as usize;
+            // C# indexes `SoundInstanceZombie[num]` (`:1041`): style >= 131
+            // throws into the outer catch -> null, before the `:1048` pitch
+            // draw (AUDIT-4 c0154).
+            if slot >= 131 {
+                return None;
+            }
             if is_playing(slot) {
                 return None;
             }
@@ -756,7 +771,13 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
         123 => "Zombie_123",
         124 => "Zombie_124",
         125 => "Zombie_125",
-        _ => "Zombie_0",
+        // Every in-range slot 0..=130 is named above; the critter_legacy_voice
+        // cases 29/32 reject style >= 131 before drawing, so this arm is only
+        // a defensive fallback (C#'s out-of-range index throws -> null).
+        _ => {
+            debug_assert!(slot < 131, "zombie_asset: slot {slot} is outside SoundZombie[131]");
+            "Zombie_0"
+        }
     }
 }
 

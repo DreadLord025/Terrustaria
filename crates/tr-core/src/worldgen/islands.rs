@@ -535,10 +535,10 @@ fn satellites(
     }
 }
 
-/// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:78530-78537`):
+/// `WorldGen.WillWaterPlacedHereStayPut` (`WorldGen.cs:79829-79836`):
 /// the cell below AND both side cells are `active && tileSolid &&
 /// !tileSolidTop`, or already hold full liquid. The C# inlines this
-/// looser test (`:78532`) — it does NOT call `WorldGen.SolidTile`, so a
+/// looser test (`:79831`) — it does NOT call `WorldGen.SolidTile`, so a
 /// sloped / half-brick / actuated solid still holds the water.
 fn will_water_placed_here_stay_put(world: &World, x: i32, y: i32) -> bool {
     let held = |px: i32, py: i32| {
@@ -2175,7 +2175,7 @@ mod tests {
         assert_eq!(styles, vec![2]);
     }
 
-    /// The dungeon-wall abort (`:79207-79216`): a dungeon wall within ±30
+    /// The dungeon-wall abort (`WorldGen.cs:80604-80614`): a dungeon wall within ±30
     /// of the anchor refuses the whole house.
     #[test]
     fn the_dungeon_wall_aborts_the_house() {

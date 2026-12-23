@@ -1282,12 +1282,11 @@ pub(crate) fn draw_buff_icon(
 /// hover block (`:44474-44495`, including the right-click cancel and the
 /// `:44489` `player.mouseInterface = true`) is skipped.
 ///
-/// Not wired: `ui/mod.rs` / `app/clicks.rs::mouse_interface_now` are outside
-/// this file's ownership (F229 c2573 cross-file). `App::mouse_interface_now`
-/// should call this in the `!inventory_open` arm (claiming the mouse so world
-/// use/mine cannot leak through the icon) with the same pointer the draw pass
-/// feeds `draw_buffs`; `ui/mod.rs` should pass the gate into the HUD draw.
-#[allow(dead_code)]
+/// Wired: `App::mouse_interface_now`'s `!inventory_open` arm calls this to
+/// claim the mouse (`player.mouseInterface = true`, `:44489`) so world
+/// use/mine cannot leak through the icon; the HUD draw passes the same gate
+/// into `draw_buffs`. The port is mouse-only, so the `UsingGamepad` arm of
+/// `:44479-44485` is not modelled.
 pub(crate) fn buff_hud_slot_at(
     mouse: Vec2,
     player: &Player,

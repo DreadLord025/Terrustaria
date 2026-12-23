@@ -1628,9 +1628,8 @@ fn neon_moss_scale(world: &World) -> f64 {
 ///   draft truncated it before the loop;
 /// - the paint loops are EXCLUSIVE on the high edges (`k < num5`, `l < num7`,
 ///   `:9860-9862`), the draft painted the inclusive rim row/column.
-/// The remix arm (`Main.remixWorld`, `:9832-9842`) clamps to the surface
-/// instead of the rock line — not ported (the seed-fidelity rows own the
-/// alternative draw schedules); a classic world never reads it.
+/// - the top-edge clamp (`:9805-9823`) rides the world surface on a remix
+///   world and the rock line otherwise.
 #[allow(clippy::too_many_arguments)]
 fn neon_moss_biome(
     world: &mut World,
@@ -1657,6 +1656,16 @@ fn neon_moss_biome(
     radius *= scale;
     steps *= scale;
     let rock_layer = world.rock_layer;
+    // `:9805-9815` — the top-edge clamp rides the world surface on remix and
+    // the rock line otherwise.
+    let top_clamp = if world
+        .seeds
+        .contains(crate::seeds::SeedFlags::REMIX)
+    {
+        world.world_surface
+    } else {
+        rock_layer
+    };
     while steps > 0.0 {
         radius *= 0.98;
         steps -= 1.0;
@@ -1666,10 +1675,10 @@ fn neon_moss_biome(
         let xmax = (x1 as i32).min(world.width - 1);
         let mut ymin = (y0 as i32).max(1);
         let ymax = (y1 as i32).min(world.height - 1);
-        // `else if ((double)num6 < Main.rockLayer)` (`:9816-9823`) - the TOP
-        // edge is forced under the rock line and the drift is SET to 5.0.
-        if (ymin as f64) < rock_layer {
-            ymin = rock_layer as i32;
+        // `:9816-9823` / `:9805-9815` - the TOP edge is forced under the clamp
+        // line (surface on remix, rock line otherwise) and the drift SET to 5.0.
+        if (ymin as f64) < top_clamp {
+            ymin = top_clamp as i32;
             if vel.1 < 5.0 {
                 vel.1 = 5.0;
             }
@@ -1749,7 +1758,8 @@ fn spider_chain(world: &World) -> (i32, i32, i32, i32) {
 
 /// The neon-moss anchor `num4` (`WorldGen.cs:17491-17516`): the C# chain is
 /// `remix → tenthAnniversary → getGoodWorldGen → else if !drunkWorldGen`.
-/// - remix: `Next(0.3w, 0.7w)` (`:17494`) — parked with the remix schedules;
+/// - remix: `Next(100, w-100)` then overwritten with `Next(0.3w, 0.7w)`
+///   (`:17612-17616`, two draws);
 /// - tenthAnniversary: `if (Next(2) == 0) randMoss(justNeon: true)`
 ///   (`:17496-17502`) — one `Next(2)` and, half the time, the `Next(4)`
 ///   neon-list draw; that draw overwrites the live `neonMossType` (`:9766`),
@@ -1772,7 +1782,12 @@ fn neon_moss_anchor(
     let mut x = rng.range(100, width - 100);
     let mut drawn_neon = None;
     if flags.contains(crate::seeds::SeedFlags::REMIX) {
-        // `:17492-17495` — the remix re-draw is parked with its schedules.
+        // `:17612-17616` — the classic draw above, then the remix overwrite
+        // in the central 0.3w..0.7w band (two draws, like the C#).
+        x = rng.range(
+            (width as f64 * 0.3) as i32,
+            (width as f64 * 0.7) as i32,
+        );
     } else if flags.contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY) {
         // `:17496-17502` — `Next(2)`; on 0 an extra `randMoss(justNeon)`.
         if rng.range(0, 2) == 0 {
@@ -1942,21 +1957,39 @@ pub(crate) fn pass_gem_caves(
     placed
 }
 
-/// The arm A exclusion scan (`WorldGen.cs:17518-17553`) — the classic arm's set
-/// (`:17545`): 70/60/367/368/161/147/396/397 plus `Main.tileDungeon` (the
-/// dungeon bricks, `Main.cs:7992-7997`). Factored out of [`pass_moss`] so the
-/// pass and its witness drive the same scan instead of two copies.
+/// The arm A exclusion scan (`WorldGen.cs:17640-17674`) — three flavour sets:
+/// remix `60/161/147/25/203` + dungeon (`:17648-17655`), not-the-bees +
+/// don't-starve `70/367/368/161/147/396/397` + dungeon (`:17657-17665`), and
+/// otherwise the classic `70/60/367/368/161/147/396/397` + dungeon (`:17666`).
+/// Factored out of [`pass_moss`] so the pass and its witness drive the same
+/// scan instead of two copies.
 fn neon_anchor_rejected(world: &World, x: i32, y: i32) -> bool {
+    use crate::seeds::SeedFlags;
+    let remix = world.seeds.contains(SeedFlags::REMIX);
+    let bees_ds = world.seeds.contains(SeedFlags::NOT_THE_BEES)
+        && world.seeds.contains(SeedFlags::DONT_STARVE);
     for i in (x - 50)..=(x + 50) {
         for j in (y - 50)..=(y + 50) {
             if let Some(t) = world.tile(i, j) {
-                if t.active()
-                    && (matches!(
-                        t.kind,
-                        70 | 60 | TILE_MARBLE | TILE_GRANITE | TILE_ICE | TILE_SNOW | 396 | 397
-                    ) || TILE_DUNGEON.contains(&t.kind))
-                {
-                    return true;
+                if t.active() {
+                    let kind = t.kind;
+                    let rejected = if remix {
+                        matches!(kind, 60 | TILE_ICE | TILE_SNOW | TILE_EBONSTONE | TILE_CRIMSTONE)
+                            || TILE_DUNGEON.contains(&kind)
+                    } else if bees_ds {
+                        matches!(
+                            kind,
+                            70 | TILE_MARBLE | TILE_GRANITE | TILE_ICE | TILE_SNOW | 396 | 397
+                        ) || TILE_DUNGEON.contains(&kind)
+                    } else {
+                        matches!(
+                            kind,
+                            70 | 60 | TILE_MARBLE | TILE_GRANITE | TILE_ICE | TILE_SNOW | 396 | 397
+                        ) || TILE_DUNGEON.contains(&kind)
+                    };
+                    if rejected {
+                        return true;
+                    }
                 }
             }
         }
@@ -1974,6 +2007,7 @@ pub(crate) fn pass_moss(
     lava_line: f64,
     hell_top: i32,
 ) -> u32 {
+    let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
     // Sub-vanilla valve: every band below uses `Next(lo, hi)` pairs that
     // collapse on a short world (the C# throws; the port's 512-wide tests
     // would). Skip the whole pass before any draw. On a vanilla-height
@@ -1984,11 +2018,22 @@ pub(crate) fn pass_moss(
         let rock = rock_layer as i32;
         let lava = lava_line as i32;
         let water = water_line as i32;
+        let surface = world.world_surface as i32;
         if deep_hi <= rock + 30
             || lava - 40 <= rock + 40
             || water <= mid
             || lava <= mid
             || hell_top <= water
+        {
+            return 0;
+        }
+        // The remix arms draw from other bands (`:17638`, `:17705`, `:17727`,
+        // `:17754`) — same collapse guard before any draw.
+        if remix
+            && (rock - 50 <= surface + 50
+                || rock <= surface
+                || world.height - 300 <= surface
+                || rock + 50 <= lava)
         {
             return 0;
         }
@@ -2002,15 +2047,16 @@ pub(crate) fn pass_moss(
     // passes `maxTilesX`; an accepted anchor RESETS `num2` and advances `num3`
     // at once. The draft advanced the placed count on every attempt, so a
     // reject-heavy world silently placed fewer biomes than the C#.
-    // `:17478-17486`: `num = maxTilesX / 2100`, ×1.5 on remix (parked with
-    // the remix schedules) and ×2 on the tenth anniversary.
+    // `:17599-17607`: `num = maxTilesX / 2100`, ×1.5 on remix (truncated) and
+    // ×2 on the tenth anniversary (remix wins).
     let wanted = {
         let base = (world.width / 2100) as i32;
-        let remix = world.seeds.contains(crate::seeds::SeedFlags::REMIX);
         let tenth = world
             .seeds
             .contains(crate::seeds::SeedFlags::TENTH_ANNIVERSARY);
-        if !remix && tenth {
+        if remix {
+            (base as f64 * 1.5) as i32
+        } else if tenth {
             base * 2
         } else {
             base
@@ -2023,7 +2069,13 @@ pub(crate) fn pass_moss(
         if let Some(k) = drawn_neon {
             neon_moss_type = NEON_MOSS[k];
         }
-        let y = rng.range(rock_layer as i32 + 40, lava_line as i32 - 40);
+        // `:17638` — the y band is a single draw: classic `rock+40..lava-40`,
+        // remix `surface+50..rock-50`.
+        let y = if remix {
+            rng.range(world.world_surface as i32 + 50, rock_layer as i32 - 50)
+        } else {
+            rng.range(rock_layer as i32 + 40, lava_line as i32 - 40)
+        };
         let rejected = neon_anchor_rejected(world, x, y);
         if rejected {
             reject_streak += 1;
@@ -2033,7 +2085,13 @@ pub(crate) fn pass_moss(
         } else {
             reject_streak = 0;
             placed_count += 1;
-            neon_moss_biome(world, rng, x, y, lava_line as i32, neon_moss_type);
+            // `:17687-17692` — `maxY = lavaLine`, or `rockLayer + 50` on remix.
+            let max_y = if remix {
+                rock_layer as i32 + 50
+            } else {
+                lava_line as i32
+            };
+            neon_moss_biome(world, rng, x, y, max_y, neon_moss_type);
         }
     }
     // Arm B — the moss caves.
@@ -2045,6 +2103,11 @@ pub(crate) fn pass_moss(
             ((world.world_surface + rock_layer) / 2.0) as i32,
             water_line as i32,
         );
+        // `:17703-17706` — remix overwrites y in the surface..rock band (the
+        // classic draw above still happens: two draws on the initial row).
+        if remix {
+            y = rng.range(world.world_surface as i32, rock_layer as i32);
+        }
         let mut c = count_tiles(world, x, y, false, 2500, false);
         while (c.tiles >= 2500
             || c.tiles < 10
@@ -2068,10 +2131,15 @@ pub(crate) fn pass_moss(
     // Arm C — the random dirt-to-moss scatter.
     for _ in 0..world.width {
         let x = rng.range(50, world.width - 50);
-        let y = rng.range(
-            ((world.world_surface + rock_layer) / 2.0) as i32,
-            lava_line as i32,
-        );
+        // `:17727` — classic mid..lavaLine, remix surface..height-300.
+        let y = if remix {
+            rng.range(world.world_surface as i32, world.height - 300)
+        } else {
+            rng.range(
+                ((world.world_surface + rock_layer) / 2.0) as i32,
+                lava_line as i32,
+            )
+        };
         if world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STONE) {
             let (_, moss_tile) = set_moss(world, x, &moss_type);
             if let Some(t) = world.tile_mut(x, y) {
@@ -2094,10 +2162,15 @@ pub(crate) fn pass_moss(
         }
         arm_d_attempts += 1;
         let x = rng.range(50, world.width - 50);
-        let y = rng.range(
-            ((world.world_surface + rock_layer) / 2.0) as i32,
-            lava_line as i32,
-        );
+        // `:17738` — classic mid..lavaLine, remix surface..height-300.
+        let y = if remix {
+            rng.range(world.world_surface as i32, world.height - 300)
+        } else {
+            rng.range(
+                ((world.world_surface + rock_layer) / 2.0) as i32,
+                lava_line as i32,
+            )
+        };
         let exposed = world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STONE)
             && (world.tile(x - 1, y).is_none_or(|t| !t.active())
                 || world.tile(x + 1, y).is_none_or(|t| !t.active())
@@ -2113,9 +2186,18 @@ pub(crate) fn pass_moss(
     }
     // Arm E — the lava moss (`:17624-17658`).
     let mut budget = world.width as f64 * 0.065;
+    // `:17746-17750` — the remix lava-moss budget doubles.
+    if remix {
+        budget *= 2.0;
+    }
     while budget > 0.0 {
         let x = rng.range(50, world.width - 50);
-        let y = rng.range(water_line as i32, hell_top as i32);
+        // `:17754` — classic waterLine..hell_top, remix lavaLine..rock+50.
+        let y = if remix {
+            rng.range(lava_line as i32, rock_layer as i32 + 50)
+        } else {
+            rng.range(water_line as i32, hell_top as i32)
+        };
         if world.tile(x, y).is_some_and(|t| t.active() && t.kind == TILE_STONE)
             && (world.tile(x - 1, y).is_none_or(|t| !t.active())
                 || world.tile(x + 1, y).is_none_or(|t| !t.active())
@@ -3639,6 +3721,37 @@ mod tests {
         assert!(
             !web_chest_at(&near, cx, cy),
             "Chest.NearOtherChests vetoes the web chest"
+        );
+    }
+
+    /// Remix moss-pass arms (`WorldGen.cs:17612-17616`, `:17648-17655`):
+    /// the anchor draws the classic x first and then overwrites it inside the
+    /// central 0.3w..0.7w band (two draws), and the arm A rejection set is
+    /// the remix flavour (`60/161/147/25/203` + dungeon, not 70).
+    #[test]
+    fn remix_moss_anchor_redraws_and_uses_the_remix_reject_set() {
+        use crate::seeds::SeedFlags;
+        let remix = SeedFlags::from(SeedFlags::REMIX);
+        let mut r = Rng(0x4E0A);
+        let _classic = r.range(100, 1900);
+        let expected = r.range(600, 1400);
+        let mut got = Rng(0x4E0A);
+        assert_eq!(neon_moss_x(&mut got, 2000, remix), expected);
+        assert_eq!(got.0, r.0, "remix consumes the classic + redraw pair");
+        let mut w = flat_world(600, 300, 40);
+        let idx = w.index(300, 150);
+        w.tiles[idx].kind = 25;
+        w.tiles[idx].flags |= FLAG_ACTIVE;
+        w.seeds = remix;
+        assert!(neon_anchor_rejected(&w, 300, 150), "ebonstone rejects on remix");
+        let mut w2 = flat_world(600, 300, 40);
+        let idx2 = w2.index(300, 150);
+        w2.tiles[idx2].kind = 70;
+        w2.tiles[idx2].flags |= FLAG_ACTIVE;
+        w2.seeds = remix;
+        assert!(
+            !neon_anchor_rejected(&w2, 300, 150),
+            "mushroom grass is not a remix reject"
         );
     }
 }

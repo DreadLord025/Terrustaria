@@ -149,10 +149,10 @@ pub struct TownSpawnWalker<'a> {
     pub invasion_type: i32,
     /// `Main.eclipse` (`:75703`).
     pub eclipse: bool,
-    /// `WorldGen.npcSpawnDelay` (`:4238`) — the `++` counter, reset on fire.
+    /// `WorldGen.npcSpawnDelay` (`:4142`) — the `++` counter, reset on fire.
     pub npc_spawn_delay: &'a mut i32,
-    /// `WorldGen.npcSpawnPeriod` (`:4240`) — `20 * GetWorldUpdateRate()`,
-    /// re-armed every `UpdateWorld` head (`:71549`).
+    /// `WorldGen.npcSpawnPeriod` (`:4144`) — `20 * GetWorldUpdateRate()`,
+    /// re-armed every `UpdateWorld` head (`:72317`).
     pub npc_spawn_period: i32,
     /// The shared spawn-request queue the app drains (one `(x, y)` per fire).
     pub requests: &'a mut Vec<(i32, i32)>,
@@ -564,7 +564,7 @@ pub fn grow_cactus(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRandom) {
     }
 }
 
-/// `WorldGen.SolidTile` (`:70111-70131`) — the growth module's own copy of the
+/// `WorldGen.SolidTile` (`:70872-70893`) — the growth module's own copy of the
 /// tile-only solidity test (the shared `worldgen` module is crate-private).
 fn growth_solid(world: &World, x: i32, y: i32) -> bool {
     match world.tile(x, y) {
@@ -577,7 +577,7 @@ fn growth_solid(world: &World, x: i32, y: i32) -> bool {
                 && t.slope() == 0
                 && !t.inactive()
         }
-        // C# `SolidTile(i, j)` (`WorldGen.cs:70111-70131`): an in-world NULL
+        // C# `SolidTile(i, j)` (`WorldGen.cs:70872-70893`): an in-world NULL
         // Tile returns true, an OUT-OF-RANGE index throws into the `catch` and
         // returns FALSE. The port's dense array has no in-world null, so
         // `None` (the out-of-world cell only) maps to false — the indexed
@@ -586,7 +586,7 @@ fn growth_solid(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `WorldGen.GetWaterDepth` (`:58355-58373`): the liquid column above the
+/// `WorldGen.GetWaterDepth` (`:58945-58963`): the liquid column above the
 /// floor under `(x, y)` — the solid walk down, then the liquid count back up.
 fn water_depth(world: &World, x: i32, y: i32) -> i32 {
     let mut num = y;
@@ -606,7 +606,7 @@ fn water_depth(world: &World, x: i32, y: i32) -> i32 {
     num - num2
 }
 
-/// `WorldGen.CountGrowingPlantTiles` (`:58375-58390`): the tiles of `kind` in
+/// `WorldGen.CountGrowingPlantTiles` (`:58965-58979`): the tiles of `kind` in
 /// the `[x-range, x+range] × [y-range*3, y+range*3]` box.
 fn count_growing_plant_tiles(world: &World, x: i32, y: i32, range: i32, kind: u16) -> i32 {
     let mut num = 0;
@@ -649,7 +649,7 @@ fn copy_paint_and_coating(world: &mut World, dst: usize, src: usize) {
     );
 }
 
-/// `WorldGen.PlaceBamboo` (`:58391-58445`): one bamboo stalk on the jungle
+/// `WorldGen.PlaceBamboo` (`:58981-59037`): one bamboo stalk on the jungle
 /// grass / bamboo under `(x, y)` — the wall/surface guard, the water-depth
 /// window (2..5), the density gates and the write. Returns whether a stalk
 /// landed.
@@ -705,7 +705,7 @@ fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> b
         let color = grass::block_color_at(world, x, y + 1);
         if let Some(t) = world.tile_mut(x, y) {
             t.kind = 571;
-            // `active(active: true)` MERGES the active bit (`:58435`) — the old
+            // `active(active: true)` MERGES the active bit (`:59026`) — the old
             // whole-byte assignment wiped the actuator / inactive / wire /
             // liquid bits on the target (B16).
             t.flags |= FLAG_ACTIVE;
@@ -725,7 +725,7 @@ fn place_bamboo(world: &mut World, x: i32, y: i32, rng: &mut UnifiedRandom) -> b
 /// reads.
 const IS_VINE: &[u16] = &[52, 382, 62, 115, 205, 528, 636, 638];
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`) — the six dungeon bricks the
+/// `Main.tileDungeon` (`Main.cs:8278-8283`) — the six dungeon bricks the
 /// runtime dungeon-origin recovery probes look for.
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 
@@ -759,8 +759,8 @@ fn try_discover_dungeon_origin(world: &mut World, i: i32, j: i32) {
     }
 }
 
-/// `Collision.CanHitLine`'s blocking test for one cell (`Collision.cs:694`,
-/// `:738`, `:766`): `!inActive() && active() && tileSolid[type] &&
+/// `Collision.CanHitLine`'s blocking test for one cell (`Collision.cs:696`,
+/// `:740`, `:768`): `!inActive() && active() && tileSolid[type] &&
 /// !tileSolidTop[type]`. Out-of-world (`None`) counts as blocking because the
 /// C# null arm returns `false` from the whole walk.
 fn can_hit_cell_blocks(world: &World, x: i32, y: i32) -> bool {
@@ -777,13 +777,13 @@ fn can_hit_cell_blocks(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `Collision.CanHitLine` (`Collision.cs:588-778`) for the two 1×1 boxes the
+/// `Collision.CanHitLine` (`Collision.cs:590-780`) for the two 1×1 boxes the
 /// vine walker passes (`:46024-46058`): the box centres are the tile coords
-/// (`:590-593`). This is the C# DDA — a 3-cell perpendicular band per step
-/// (`:691-694` vertical moves, `:735-738` horizontal) — not a single-cell
+/// (`:592-595`). This is the C# DDA — a 3-cell perpendicular band per step
+/// (`:674-717` vertical moves, `:718-761` horizontal) — not a single-cell
 /// walk, and it ignores actuated tiles (B12).
 fn can_hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
-    // `:594-625` — clamp the two box centres into `Main.tile`'s bounds. Mirror
+    // `:596-627` — clamp the two box centres into `Main.tile`'s bounds. Mirror
     // the C# `<= 1` / `>= max` order (not `i32::clamp`, which would panic when a
     // tiny test world has `height - 40 < 1`).
     let mut num = x1;
@@ -819,7 +819,7 @@ fn can_hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
     if num5 == 0.0 && num6 == 0.0 {
         return true;
     }
-    // `:626-652` — the per-axis step ratios.
+    // `:628-654` — the per-axis step ratios.
     let (num7, num8) = if num5 == 0.0 || num6 == 0.0 {
         (
             if num5 == 0.0 { 0.0 } else { 1.0 },
@@ -892,7 +892,7 @@ fn can_hit_line(world: &World, x1: i32, y1: i32, x2: i32, y2: i32) -> bool {
                 }
             }
         }
-        // `:761-769` — the cell the walk is on.
+        // `:763-771` — the cell the walk is on.
         if can_hit_cell_blocks(world, num, num2) {
             return false;
         }
@@ -918,7 +918,7 @@ pub(crate) fn grow_more_vines(world: &World, x: i32, y: i32) -> bool {
     let mut num5 = 0;
     for i in (x - lo_x)..=(x + lo_x) {
         for j in (y - lo_y)..=(y + hi_y) {
-            // C# `TileID.Sets.IsVine[Main.tile[i, j].type]` (`:45605`) — the
+            // C# `TileID.Sets.IsVine[Main.tile[i, j].type]` (`:46043`) — the
             // TYPE membership only; the active bit is not read (inactive
             // vine-type cells still count toward the density budget).
             if world.tile(i, j).is_some_and(|t| IS_VINE.contains(&t.kind)) {
@@ -1314,7 +1314,7 @@ fn grow_sandstone_485_arm(world: &mut World, i: i32, j: i32, rng: &mut UnifiedRa
     }
 }
 
-/// `WorldGen.GrowSpike` (:45481-45570): the thorn bushes on the evil/jungle
+/// `WorldGen.GrowSpike` (:45919-46023): the thorn bushes on the evil/jungle
 /// grass. The 4-neighbour density gate, the Next(4) directional walk, the
 /// landing cell empty with <=2 spike neighbours and a spike within the
 /// diamond radius 7 standing on the land type, then the plant.
@@ -1326,7 +1326,7 @@ pub fn grow_spike(
     land_type: u16,
     rng: &mut UnifiedRandom,
 ) {
-    // The "converted grass" map (`:45484-45491`): 23 ↔ 661 and 199 ↔ 662;
+    // The "converted grass" map (`:45922-45929`): 23 ↔ 661 and 199 ↔ 662;
     // any other `landType` leaves the C# `-1` — no second id matches. The
     // port carries `u16::MAX` as that sentinel (0 would collide with dirt).
     let converted: u16 = match land_type {
@@ -1383,7 +1383,7 @@ pub fn grow_spike(
     if !flag {
         return;
     }
-    // `Main.tile[..].type = spikeType; active(active: true)` (`:45476-45480`)
+    // `Main.tile[..].type = spikeType; active(active: true)` (`:46013-46014`)
     // — the C# writes the kind and the active bit on the EXISTING tile, so
     // the frame/liquid survive; the port's whole-Tile replacement zeroed
     // them (M5-SPREAD-2c).
@@ -1391,14 +1391,14 @@ pub fn grow_spike(
         t.kind = spike_type;
         t.flags |= FLAG_ACTIVE;
     }
-    // `CopyPaintAndCoating(Main.tile[i, j])` (`:45481`) — the block
+    // `CopyPaintAndCoating(Main.tile[i, j])` (`:46015`) — the block
     // paint/Glow/Echo rides from the seed tile; the destination's slope and
     // wall fields are kept (the old whole-`meta` copy also cloned the source
     // slope — B13).
     let si = world.index(i, j);
     let di = world.index(num2, num3);
     copy_paint_and_coating(world, di, si);
-    // `WorldGen.SquareTileFrame` (`:45482`) — on the caller's ACTIVE genRand
+    // `WorldGen.SquareTileFrame` (`:46016`) — on the caller's ACTIVE genRand
     // stream (W4-g83 contract §2: the growth tick's UpdateWorldGen stream;
     // the framing dispatch's seaweed tip re-rolls draw it).
     crate::edit::square_tile_frame_gen(world, num2, num3, rng);
@@ -1422,18 +1422,18 @@ fn overworld_mushroom_growth(
     if !overworld::in_world_10(world, i, j) {
         return;
     }
-    // `if (!Main.tile[i, j].inActive())` (`:74706`).
+    // `if (!Main.tile[i, j].inActive())` (`:75536`).
     if !world.tile(i, j).is_some_and(|t| t.inactive()) {
-        // The plant-71 roll (`:74708-74719`): the free cell above, Next(10).
+        // The plant-71 roll (`:75540-75551`): the free cell above, Next(10).
         if !world.tile(i, min_j).is_some_and(|t| t.active()) && rng.next_max(10) == 0 {
             // `PlaceTile(i, minJ, 71, mute: true)` — the below-gate (active,
-            // flat, type 70) then `frameX = Next(5) * 18` (`:59652-59676`).
+            // flat, type 70) then `frameX = Next(5) * 18` (`:60248-60276`).
             let below_ok = min_j + 1 < world.height
                 && world.tile(i, min_j + 1).is_some_and(|t| {
                     t.active() && t.slope() == 0 && !t.half_brick() && t.kind == 70
                 });
             if below_ok {
-                // `:59656-59658` — `if (j > Main.worldSurface) point =
+                // `:60253-60256` — `if (j > Main.worldSurface) point =
                 // PlaceCatTail(i, j);`: below the surface the cattail climb is
                 // tried FIRST (no draw); only an out-of-world point falls
                 // through to the `Next(5)*18` mushroom write (G/G3-3).
@@ -1449,10 +1449,10 @@ fn overworld_mushroom_growth(
                     let fx = (rng.next_max(5) * 18) as i16;
                     let si = world.index(i, j);
                     let di = world.index(i, min_j);
-                    // `PlaceTile(i, minJ, 71)` (`:74710`): the inactive target is
-                    // `Clear(Tile | TilePaint | Slope)` first (`:59473-59476`), so
+                    // `PlaceTile(i, minJ, 71)` (`:75542`): the inactive target is
+                    // `Clear(Tile | TilePaint | Slope)` first (`:60070-60073`), so
                     // the stale frameY/slope/halfBrick are reset and the type +
-                    // frameX then written (`:59672-59676`).
+                    // frameX then written (`:60271-60273`).
                     {
                         let t = &mut world.tiles[di];
                         t.flags |= FLAG_ACTIVE;
@@ -1462,7 +1462,7 @@ fn overworld_mushroom_growth(
                         t.frame_y = 0;
                         t.set_slope(0);
                     }
-                    // `CopyPaintAndCoating(Main.tile[i, j])` (`:74713`).
+                    // `CopyPaintAndCoating(Main.tile[i, j])` (`:75545`).
                     copy_paint_and_coating(world, di, si);
                 }
                 // `Main.tileFrameImportant[71]` is a boot static (`Main.cs:7380`)
@@ -1470,16 +1470,16 @@ fn overworld_mushroom_growth(
                 // `boot_statics` already marks 71.
             }
         }
-        // The tree roll (`:74720-74727`): Next(300), then TryGrowingTreeByType(5).
+        // The tree roll (`:75552-75559`): Next(300), then TryGrowingTreeByType(5).
         // The `& flag10` (PlayerLOS) evaluates the grow regardless — the FX
         // gate only suppresses the cosmetic shake (unported).
         if rng.next_max(300) == 0 {
             let _ = crate::growth::try_growing_tree_by_type(world, 5, i, j, rng);
         }
     }
-    // The 3×3 mud→mushroom-grass scan (`:74729-74745`). `color5` is the
-    // growth cell's colour cache (`:74730`); the converted cell takes it and
-    // re-frames (`:74740`).
+    // The 3×3 mud→mushroom-grass scan (`:75561-75582`). `color5` is the
+    // growth cell's colour cache (`:75562`); the converted cell takes it and
+    // re-frames (`:75572`).
     let color = grass::block_color_at(world, i, j);
     for num23 in min_i..max_i {
         for num24 in min_j..max_j {
@@ -1542,7 +1542,7 @@ pub fn update_world_overground_tile_ts(
     // `None` keeps the pure world walk (every tr-core test passes `None`).
     mut kills: Option<&mut dyn GrowthSink>,
 ) {
-    // The clamped window (`:72032-72051`, fdedf9776:710-721): the C# clamps
+    // The clamped window (`:72836-72855`, fdedf9776:710-721): the C# clamps
     // the +/-1 box to the 10-tile margin BEFORE any arm.
     let min_i = (x - 1).max(10);
     let max_i = (x + 2).min(world.width - 10);
@@ -1704,7 +1704,7 @@ pub fn update_world_overground_tile_ts(
             let _ = crate::worldgen::place_lily_pad(world, x, y, rng);
         } else if rng.next_max(600) == 0 {
             // `:72207-72213`: `PlaceTile(i, j, 519)` → `PlaceCatTail`
-            // (`:58629-58742`): the column/depth/wall validation and the
+            // (`:59221-59336`): the column/depth/wall validation and the
             // stalk on the ground cell.
             let _ = underground_tail::place_cat_tail_with_rng(world, x, y, rng);
         }

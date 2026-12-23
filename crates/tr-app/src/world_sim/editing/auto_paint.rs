@@ -264,7 +264,13 @@ pub(super) fn try_painting(app: &mut App, x: i32, y: i32, painting_a_wall: bool)
         let applied = if painting_a_wall {
             edit::paint_coat_wall(&mut app.world, x, y, src.coating)
         } else {
-            edit::paint_coat_tile(&mut app.world, x, y, src.coating)
+            edit::paint_coat_tile(
+                &mut app.world,
+                x,
+                y,
+                src.coating,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            )
         };
         if applied {
             // `WorldGen.paintCoatTile`/`paintCoatWall` send `63`/`64` with

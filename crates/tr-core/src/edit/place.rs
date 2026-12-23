@@ -789,7 +789,17 @@ fn place_item_tile_impl(
                 touch(world, x, y);
             }
         }
-        return place_alch(world, x, y, style);
+        // `WorldGen.cs:60774-60777` ignores PlaceAlch's return and falls to the
+        // common tail (`:60852-60859`): an active cell (a fresh herb OR a
+        // surviving active occupant that PlaceAlch refused at `:45830`) is
+        // re-framed and the call answers `true`.
+        let placed_by_alch = place_alch(world, x, y, style);
+        let placed = world.tile(x, y).is_some_and(|t| t.active());
+        if placed && !placed_by_alch {
+            touch(world, x, y);
+            after_edit(world, x, y);
+        }
+        return placed;
     }
     if kind == 380 {
         return place_planter_box(world, x, y, style);
@@ -901,6 +911,8 @@ fn check_and_adjust_multi_directional_tile(world: &World, x: i32, y: i32) -> Opt
 /// survive. The caller commits the prepared copy even when its arm refuses —
 /// the C# Clear mutated the live cell before the arm ran.
 fn clear_place_tile_cell(world: &mut World, x: i32, y: i32, tile: &mut Tile) {
+    // `Tile.Clear(TileDataType.Tile)` resets `type = 0` (`Tile.cs:744-790`).
+    tile.kind = 0;
     tile.frame_x = 0;
     tile.frame_y = 0;
     tile.set_paint(0);
@@ -915,11 +927,12 @@ fn clear_place_tile_cell(world: &mut World, x: i32, y: i32, tile: &mut Tile) {
 /// placed kind (the C# reads `TileID.Sets.ResetsHalfBrickPlacementAttempt[num]`).
 fn reset_active_place_tile_cell(world: &World, prev: &Tile, num: u16, tile: &mut Tile) {
     if crate::tiledata::SET_RESETS_HALF_BRICK_PLACEMENT_ATTEMPT.has(num)
-        && !world
-            .frame_important
-            .get(prev.kind as usize)
-            .copied()
-            .unwrap_or(false)
+        && !(crate::tileobject::frame_important(prev.kind)
+            || world
+                .frame_important
+                .get(prev.kind as usize)
+                .copied()
+                .unwrap_or(false))
     {
         tile.flags &= !crate::tile::FLAG_HALF_BRICK;
         tile.frame_x = 0;
@@ -1034,9 +1047,10 @@ fn place_crystal_shard(world: &mut World, x: i32, y: i32, style: i32) -> bool {
 /// (`objectData.random = random`, `:51964`) + `TileObject.Place`; a placed
 /// object re-frames its square (`SquareTileFrame(x, y)`, `:51967`). The
 /// `mute: false` Dig cue (`:51970`) is app-scope — the caller plays it.
-/// `true` = the object landed (the C# returns true even when `Place`
-/// itself refused after `CanPlace` passed — `:51974` returns unconditionally
-/// once `CanPlace` succeeded; the port keeps that shape). W4-g49.
+/// Returns the C# result: `false` only when the gates/`CanPlace` refused,
+/// `true` unconditionally once `CanPlace` passed (`:51973`). Use
+/// [`place_object_with_landed`] when the `TileObject.Place` success is needed
+/// for the Dig cue. W4-g49.
 pub fn place_object(
     world: &mut World,
     x: i32,
@@ -1046,13 +1060,27 @@ pub fn place_object(
     random: i32,
     dir: i32,
 ) -> bool {
+    place_object_with_landed(world, x, y, kind, style, random, dir).is_some()
+}
+
+/// [`place_object`] exposing the `TileObject.Place` return (`:51967`): `None`
+/// = the C# `false` (the count/`CanPlace` refusal), `Some(placed)` = the C#
+/// `true` with the `Place` flag the `if (TileObject.Place(...))` body uses
+/// (the `mute: false` Dig cue). W4-g49.
+pub fn place_object_with_landed(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    style: i32,
+    random: i32,
+    dir: i32,
+) -> Option<bool> {
     // `:51956-51959` - `type >= TileID.Count` refuses.
     if kind as usize >= crate::tiledata::TILE_COUNT {
-        return false;
+        return None;
     }
-    let Some(def) = crate::tileobject::def_for_tile(kind) else {
-        return false; // `CanPlace`'s null-data refusal (`TileObject.cs:178-181`)
-    };
+    let def = crate::tileobject::def_for_tile(kind)?;
     // The `Main.rand` / randomCache seam — the `place_item_tile` precedent:
     // the stream is taken out for the read-only `can_place` and restored.
     let mut rand = std::mem::take(&mut world.place_rng);
@@ -1068,9 +1096,7 @@ pub fn place_object(
         world.tile_object_random_cache,
     );
     world.place_rng = rand;
-    let Some(mut instance) = instance else {
-        return false; // `:51959-51962`
-    };
+    let mut instance = instance?; // `:51959-51962` (`CanPlace`'s null-data refusal)
     instance.random = random; // `:51964` - the forced roll overrides CanPlace's
     let landed = crate::tileobject::place(world, &instance);
     if landed {
@@ -1080,11 +1106,7 @@ pub fn place_object(
         // tiles intact (DW-1.6).
         square_tile_frame(world, x, y);
     }
-    // The C# returns `true` unconditionally once `CanPlace` passed (`:51974`);
-    // the port returns the `Place`-success flag instead — the sole caller (the
-    // net `79` arm) ignores the C# return and needs the flag for the
-    // `mute: false` Dig cue (`:51968-51971`). Behaviour-identical for it.
-    landed
+    Some(landed)
 }
 
 /// `WorldGen.PlaceTile`'s torch arm (`WorldGen.cs:60395-60438`) plus the

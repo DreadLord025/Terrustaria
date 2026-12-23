@@ -1106,6 +1106,11 @@ pub(crate) struct App {
     pub(crate) autosave: f32,
     /// Stack carried on the cursor while the inventory is open (`Main.mouseItem`).
     pub(crate) mouse_item: ItemSlot,
+    /// `Player.delayUseItem` (`Player.cs:1828`): the swap-drop sets it
+    /// (`Player.cs:5187-5188`) so item use stays suppressed until the use
+    /// button is released (`TriggersSet.cs:853-860`, applied at the
+    /// `update_editing` head).
+    pub(crate) delay_use_item: bool,
     /// `Player.releaseQuickMana` (`Player.cs:1752`): the quick-mana press
     /// latch (S1-P-i37). `Player.Update` (`:25012-25023`) fires `QuickMana`
     /// only while the latch stands (`if (releaseQuickMana) { QuickMana(); }
@@ -4965,6 +4970,10 @@ impl App {
         // pump queues empty on every world load — no armed timer or device
         // cooldown crosses worlds (W4-f11 lifecycle census, fold-133).
         self.wiring.clear_all();
+        // Mirror `Main.netMode` into `Wiring` for its client gates and the
+        // `SetCurrentUser` tick reset (`Wiring.cs:77-88`, `:159`).
+        let wiring_net_mode = crate::bug_net::app_net_mode(self) as i32;
+        self.wiring.set_net_mode(wiring_net_mode);
         // F5-R — the forced research-achievement recount is the
         // `crate::research::check_research_achievement` call below (the ONE
         // implementation + App.last_research_version latch). The duplicate
@@ -8034,6 +8043,7 @@ impl App {
                 .as_ref()
                 .and_then(|f| f.temp_slots[0])
                 .map_or(EMPTY_SLOT, |(k, c, p)| plr_inventory_slot(k, c, p)),
+            delay_use_item: false,
             quick_mana_prev: false,
             quick_buff_prev: false,
             mouse_npc_index: -1,

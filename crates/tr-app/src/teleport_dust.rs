@@ -70,6 +70,10 @@ pub(crate) struct TeleportDustEnv<'a, R: DustRng> {
     /// the Audio façade + its pitch draws here (the cue draws ride the
     /// SAME stream mid-switch — a deferred sounds vec would re-order).
     pub play_sound: &'a mut dyn FnMut(i32, i32, f32, f32),
+    /// `Main.netMode` (0 single-player, 1 client, 2 server/host): the
+    /// `PortalHelper.GetPortalColor` multiplayer colour branch
+    /// (`PortalHelper.cs:383-391`) reads it.
+    pub net_mode: i32,
 }
 
 /// `Main.TeleportEffect` (`Main.cs:13502-13737`) — the teleport-in /
@@ -218,7 +222,7 @@ pub(crate) fn teleport_effect<R: DustRng>(
                 (rect.1 + rect.3 / 2) as f32,
             );
             let count = ((rect.2 * rect.3 / 5) as f32 * dust_count_mult) as i32;
-            let mut color = portal_color(extra_info);
+            let mut color = portal_color(extra_info, env.net_mode);
             color.a = 255; // `:13602`
             for _ in 0..count {
                 let idx = env.dust.new_dust(
@@ -448,15 +452,25 @@ pub(crate) fn teleport_effect<R: DustRng>(
 }
 
 /// `PortalHelper.GetPortalColor(int colorIndex)`
-/// (`PortalHelper.cs:375-394`), the `netMode == 0` single-player arm:
-/// `colorIndex / 2` is the player (unread here), `colorIndex % 2` the
-/// portal — 0 → hsl(0.12, 1, 0.5), else hsl(0.52, 1, 0.6); alpha 66.
+/// (`PortalHelper.cs:375-394`): `colorIndex / 2` is the player, `colorIndex
+/// % 2` the portal. `netMode == 0`: portal 0 → hsl(0.12, 1, 0.5), else
+/// hsl(0.52, 1, 0.6); `netMode != 0`: hue = (0.5 + player*0.16 +
+/// portal*0.08) % 1 at hsl(hue, 1, 0.5). Alpha 66.
 /// The canonical `ui::color::hsl_to_rgb` (research/116 §1 style-4 row).
-pub(crate) fn portal_color(color_index: i32) -> Color {
-    let rgb = if color_index % 2 != 0 {
-        crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66)
+pub(crate) fn portal_color(color_index: i32, net_mode: i32) -> Color {
+    let rgb = if net_mode == 0 {
+        if color_index % 2 != 0 {
+            crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66)
+        } else {
+            crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66)
+        }
     } else {
-        crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66)
+        // `PortalHelper.cs:389-390`: `num = 0.08f; (0.5f + player*(num*2f)
+        // + portal*num) % 1f` evaluated in f32, then widened to f64.
+        let player = (color_index / 2) as f32;
+        let portal = (color_index % 2) as f32;
+        let hue = ((0.5_f32 + player * (0.08_f32 * 2.0) + portal * 0.08_f32) % 1.0_f32) as f64;
+        crate::ui::color::hsl_to_rgb(hue, 1.0, 0.5, 66)
     };
     Color::new(rgb[0], rgb[1], rgb[2], 66)
 }
@@ -594,7 +608,7 @@ pub(crate) fn update_npc_teleport_visuals<R: DustRng>(
                     1.0,
                 );
                 let d = env.dust.slot_mut(idx);
-                d.color = portal_color(npc.last_portal_color_index);
+                d.color = portal_color(npc.last_portal_color_index, env.net_mode);
                 d.no_light = true;
                 d.no_gravity = true;
                 d.scale = 1.2;
@@ -738,6 +752,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |a, b, x, y| sounds.push((a, b, x, y)),
+            net_mode: 0,
         };
         // 20×40 → 800/5 = 160 dust; mult 1.
         teleport_effect(&mut env, (100, 100, 20, 40), 0, 0, 1.0, Vec2::ZERO, 0);
@@ -789,6 +804,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |_, _, _, _| {},
+            net_mode: 0,
         };
         // mult 0.1 → 5 dust (keeps the witness log readable).
         teleport_effect(&mut env, (100, 100, 20, 40), 3, 0, 0.1, Vec2::ZERO, 0);
@@ -857,6 +873,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |_, _, _, _| {},
+            net_mode: 0,
         };
         // 10×10 → 20 dust; extraInfo 3 → portal 1 (the 0.52 hue).
         teleport_effect(&mut env, (100, 100, 10, 10), 4, 3, 1.0, Vec2::ZERO, 0);
@@ -876,9 +893,13 @@ mod tests {
             assert_eq!(d.fade_in, 0.4);
         }
         // Parity: index 2 → portal 0 (the 0.12 hue).
-        let p0 = portal_color(2);
+        let p0 = portal_color(2, 0);
         let w0 = crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66);
         assert_eq!((p0.r, p0.g, p0.b, p0.a), (w0[0], w0[1], w0[2], 66));
+        // Multiplayer (`netMode != 0`): hue = (0.5 + player*0.16 + portal*0.08) % 1.
+        let mp0 = portal_color(0, 1);
+        let want_mp = crate::ui::color::hsl_to_rgb(0.5, 1.0, 0.5, 66);
+        assert_eq!((mp0.r, mp0.g, mp0.b, mp0.a), (want_mp[0], want_mp[1], want_mp[2], 66));
     }
 
     /// g61 `w4_g61_teleport_style9_inflate_and_pylon_colour`
@@ -900,6 +921,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |a, b, x, y| sounds.push((a, b, x, y)),
+            net_mode: 0,
         };
         // mult 0.05 → 5 dust; style 6 (Snow) — the 1.2 blue clamps.
         teleport_effect(&mut env, (100, 100, 20, 40), 9, 6, 0.05, Vec2::ZERO, 0);
@@ -935,6 +957,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |_, _, _, _| {},
+            net_mode: 0,
         };
         pylon_spawn_in_world_dust(&mut env, 256, (100, 100, 20, 40));
         pylon_spawn_in_world_dust(&mut env, 255, (100, 100, 20, 40));
@@ -963,6 +986,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |_, _, _, _| {},
+            net_mode: 0,
         };
         // mult 0.05 → 3 dust (all n < 2.4 → the lerp gate opens).
         teleport_effect(&mut env, (100, 100, 20, 40), 10, 0, 0.05, Vec2::new(500.0, 300.0), 0);
@@ -1010,6 +1034,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |a, b, x, y| sounds.push((a, b, x, y)),
+            net_mode: 0,
         };
         teleport_effect(&mut env, (100, 100, 20, 40), 11, 0, 1.0, Vec2::ZERO, 0);
         let mut expected = Vec::new();
@@ -1075,6 +1100,7 @@ mod tests {
                 dust_ctx: &c,
                 rng: &mut rng,
                 play_sound: &mut |_, _, _, _| {},
+                net_mode: 0,
             };
             update_npc_teleport_visuals(&mut env, &mut npc, 0.0);
             let gate = UnifiedRandom::new(59).next_max(100);
@@ -1126,6 +1152,7 @@ mod tests {
                 dust_ctx: &c,
                 rng: &mut rng,
                 play_sound: &mut |_, _, _, _| {},
+                net_mode: 0,
             };
             update_npc_teleport_visuals(&mut env, &mut npc, 0.0);
             // `:93474-93475` — the roll against `100 * (time - 0.02)`.
@@ -1160,6 +1187,7 @@ mod tests {
                 dust_ctx: &c,
                 rng: &mut rng,
                 play_sound: &mut |_, _, _, _| {},
+                net_mode: 0,
             };
             update_npc_teleport_visuals(&mut env, &mut npc, 0.0);
             assert!(rng.log.is_empty());
@@ -1180,6 +1208,7 @@ mod tests {
                 dust_ctx: &c,
                 rng: &mut rng,
                 play_sound: &mut |_, _, _, _| {},
+                net_mode: 0,
             };
             update_npc_teleport_visuals(&mut env, &mut npc, 0.0);
             assert!(rng.log.is_empty());
@@ -1209,6 +1238,7 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
             play_sound: &mut |_, _, _, _| {},
+            net_mode: 0,
         };
         // clock 90 → 90/60 = 1.5 → %1 = 0.5.
         update_npc_teleport_visuals(&mut env, &mut npc, 90.0);

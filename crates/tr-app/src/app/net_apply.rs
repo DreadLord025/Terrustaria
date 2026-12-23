@@ -1753,7 +1753,15 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
                 let (player, peers, npcs) = (&app.player, &app.remote_players, &app.npcs);
                 let blocked =
                     |x: i32, y: i32| entity_cell_blocked(player.as_ref(), peers, npcs, x, y);
-                edit::shift_trapdoor(&mut app.world, x, y, dir == 1, only, &blocked)
+                edit::shift_trapdoor(
+                    &mut app.world,
+                    x,
+                    y,
+                    dir == 1,
+                    only,
+                    &blocked,
+                    app.rngs.global(),
+                )
             };
             // The in-body cues (`PlaySound(8/9)` at the adjusted anchor) play
             // on the bare global stream — the message handler runs outside
@@ -1779,7 +1787,15 @@ fn apply_door_action(app: &mut App, action: u8, x: i32, y: i32, dir: i32, host: 
                 let (player, peers, npcs) = (&app.player, &app.remote_players, &app.npcs);
                 let blocked =
                     |x: i32, y: i32| entity_cell_blocked(player.as_ref(), peers, npcs, x, y);
-                edit::shift_tall_gate(&mut app.world, x, y, action == 5, true, &blocked)
+                edit::shift_tall_gate(
+                    &mut app.world,
+                    x,
+                    y,
+                    action == 5,
+                    true,
+                    &blocked,
+                    app.rngs.global(),
+                )
             };
             if let Some((cx, cy)) = cue {
                 app.audio

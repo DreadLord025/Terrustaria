@@ -247,6 +247,7 @@ pub(crate) fn draw(
     state: &mut PackInfoState,
     screen: Vec2,
     mouse: Vec2,
+    scroll_drag: bool,
 ) {
     let Some(pack) = &state.pack else { return };
     let l = resolved_layout(lookups, screen, pack);
@@ -351,8 +352,7 @@ pub(crate) fn draw(
         // and the handle tint is `Color.White * ((_isDragging ||
         // _isHoveringOverHandle) ? 1f : 0.85f)`. Hovering is derived here from
         // the live handle rect; the drag latch (`App.front_scroll_drag`) is
-        // owned by `app/flow.rs` and is not passed to `draw` yet (c2562
-        // PARTIAL — cross-file seam).
+        // passed in as `scroll_drag` (c2562/c1141).
         let hovering = handle_hovered(&l, desc_h, state.scroll, mouse);
         panel::draw_scrollbar_themed(
             r,
@@ -363,7 +363,7 @@ pub(crate) fn draw(
             state.scroll,
             false,
             lookups.ui_scrollbar_blue,
-            panel::scrollbar_handle_tint(false, hovering)[0],
+            panel::scrollbar_handle_tint(scroll_drag, hovering)[0],
         );
     }
 

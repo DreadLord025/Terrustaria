@@ -1703,6 +1703,10 @@ impl Sandstorm {
     /// gate (`:34`): on a client (`is_client` = `Main.netMode == 1`) the whole
     /// state machine and the shared `Main.rand` draws (`Next(num)` `:64`,
     /// `Next(18000)` `:71`) are skipped — only `UpdateSeverity()` (`:76`) runs.
+    /// Returns `true` when `ChangeSeverityIntentions` ran (`Sandstorm.cs:93-96`
+    /// then sends `NetMessage.SendData(7)` off a client: the 1/18000 roll, a
+    /// `StartSandstorm` `:122` or a `StopSandstorm` `:129`); the caller turns
+    /// it into the host re-push. Always `false` on a client.
     pub fn update_time_for_net(
         &mut self,
         day_rate: i32,
@@ -1710,7 +1714,8 @@ impl Sandstorm {
         wind_speed_current: f32,
         hard_mode: bool,
         is_client: bool,
-    ) {
+    ) -> bool {
+        let mut repush = false;
         if !is_client {
             if self.happening {
                 // `Sandstorm.cs:38-41`:
@@ -1729,6 +1734,7 @@ impl Sandstorm {
                 // `Sandstorm.cs:51-54`:
                 if self.time_left <= 0 {
                     self.stop_sandstorm(rng);
+                    repush = true;
                 }
             } else {
                 // `Sandstorm.cs:58-59`: start-delay denominator —
@@ -1741,6 +1747,7 @@ impl Sandstorm {
                     for _ in 0..day_rate {
                         if rng.next_range(0, num) == 0 {
                             self.start_sandstorm(rng);
+                            repush = true;
                         }
                     }
                 }
@@ -1748,10 +1755,12 @@ impl Sandstorm {
             // `Sandstorm.cs:71-74`:
             if rng.next_range(0, 18000) == 0 {
                 self.change_severity_intentions(rng);
+                repush = true;
             }
         }
         // `Sandstorm.cs:76`:
         self.update_severity();
+        repush
     }
 
     /// `Sandstorm.StartSandstorm` (`Sandstorm.cs:117-122`).
@@ -1777,8 +1786,9 @@ impl Sandstorm {
         self.happening = false;
     }
 
-    /// `Sandstorm.ChangeSeverityIntentions` (`Sandstorm.cs:79-97`); the
-    /// `NetMessage.SendData(7)` tail (`:93-96`) is multiplayer-only.
+    /// `Sandstorm.ChangeSeverityIntentions` (`Sandstorm.cs:79-97`); its
+    /// `NetMessage.SendData(7)` tail (`:93-96`) is emitted by the caller
+    /// (`update_time_for_net`'s return value, which every call site here sets).
     fn change_severity_intentions(&mut self, rng: &mut crate::UnifiedRandom) {
         if self.happening {
             // `Sandstorm.cs:83`: 0.4..1.0 while a storm runs.

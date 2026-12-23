@@ -1,5 +1,5 @@
 //! W4-d5 (aiStyle-42) — the CrystalLeaf (226), `Projectile.AI`'s
-//! `else if (this.aiStyle == 42)` block (`Projectile.cs:27793-27859`),
+//! `else if (this.aiStyle == 42)` block (`Projectile.cs:28126-28190`),
 //! ported 1:1 as a PURE machine (code-only mode: no compiler/tests were
 //! run on this branch; the witness tests below are written, not executed).
 //!
@@ -41,7 +41,7 @@
 //!
 //! ## RNG by construction
 //!
-//! The arm draws NO `Main.rand` (`:27793-27859` contains no Next/NextFloat;
+//! The arm draws NO `Main.rand` (`:28126-28190` contains no Next/NextFloat;
 //! neither does `CanBeChasedBy`/`CanHit`). The fn takes no
 //! RNG parameter; `w4_d5_s42_the_arm_draws_no_rng` pins a `UnifiedRandom`
 //! state across the idle, scan and fire ticks (written, not run).
@@ -106,7 +106,7 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `AI()`'s aiStyle-42 arm (`Projectile.cs:27793-27859`), verbatim.
+/// `AI()`'s aiStyle-42 arm (`Projectile.cs:28126-28190`), verbatim.
 /// `local_owner` is `Main.myPlayer` (the port's slot-owner comparison).
 pub fn crystal_leaf_step(
     p: &mut Projectile,

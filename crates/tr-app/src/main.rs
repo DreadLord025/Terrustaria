@@ -564,7 +564,7 @@ mod projectile_ai_geyser;
 mod projectile_ai_sandnado;
 // W4-d13 — the aiStyle-128 sandnado mark (658): the spin/fade/scale machine,
 // the tick-60 hostile-sandnado spawn and the dust census + Kill burst
-// (`Projectile.cs:36086-36197`, `:72374-72393`). Code-only — witnesses
+// (`Projectile.cs:36691-36802`, `:7113-7124`, `:73678-73698`). Code-only — witnesses
 // written not run.
 mod projectile_ai_sandnado_mark;
 mod projectile_ai026_a;

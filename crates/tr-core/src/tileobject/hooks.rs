@@ -219,6 +219,84 @@ pub(crate) fn pylon_check_if_can_place(
     }
 }
 
+/// `WorldGen.PlantCheck_IsBadTypeMatch` (`WorldGen.cs:82190-82207`): true when
+/// `down` is not an allowed host for the plant `kind`.
+fn plant_check_is_bad_type_match(down: i32, ty: i32) -> bool {
+    let ok = (ty != 3 || matches!(down, 2 | 477 | 78 | 380 | 579))
+        && (ty != 73 || matches!(down, 2 | 477 | 78 | 380 | 579))
+        && (ty != 24 || matches!(down, 23 | 661))
+        && (ty != 61 || matches!(down, 60 | 226))
+        && (ty != 74 || matches!(down, 60 | 226))
+        && (ty != 71 || down == 70)
+        && (ty != 110 || matches!(down, 109 | 492))
+        && (ty != 113 || matches!(down, 109 | 492))
+        && (ty != 201 || matches!(down, 199 | 662));
+    if ok {
+        if ty == 637 {
+            return down != 633;
+        }
+        return false;
+    }
+    true
+}
+
+/// `WorldGen.SolidTileAllowBottomSlope` (`WorldGen.cs:70928-70950`): an
+/// in-world cell that is `nactive`, solid or solid-top, not half-brick, and
+/// either flat or a platform with a proper top frame.
+fn solid_tile_allow_bottom_slope(world: &World, x: i32, y: i32) -> bool {
+    if !world.in_bounds(x, y) {
+        return true;
+    }
+    let Some(t) = world.tile(x, y) else {
+        return true;
+    };
+    super::nactive(t)
+        && (td::TILE_SOLID.has(t.kind) || td::TILE_SOLID_TOP.has(t.kind))
+        && (!t.top_slope()
+            || (td::SET_PLATFORMS.has(t.kind)
+                && crate::torch::platform_proper_top_frame(t.frame_x)))
+        && !t.half_brick()
+}
+
+/// `WorldGen.PlantCheck_CanPlaceHook` (`WorldGen.cs:82024-82052`): the
+/// natural-object plant host check installed on tiles 3/24/61/71/73/74/110/
+/// 113/201/637 (and 703's planter-box override). Reads the cell below and
+/// answers `0` (`badReturn`) unless it is an allowed host (`1` otherwise).
+pub(crate) fn plant_check_can_place_hook(
+    world: &World,
+    x: i32,
+    y: i32,
+    kind: u16,
+    _style: i32,
+    _direction: i32,
+    _alternate: i32,
+) -> i32 {
+    let ty = kind as i32;
+    let mut down = -1i32;
+    if y + 1 >= world.height {
+        down = ty;
+    }
+    if y + 1 < world.height {
+        if let Some(t) = world.tile(x, y + 1) {
+            if super::nactive(t) && !t.half_brick() && t.slope() == 0 {
+                down = t.kind as i32;
+            }
+        }
+    }
+    if ty == 703 {
+        return if solid_tile_allow_bottom_slope(world, x, y + 1) {
+            1
+        } else {
+            0
+        };
+    }
+    if plant_check_is_bad_type_match(down, ty) {
+        0
+    } else {
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +430,30 @@ mod tests {
             1,
             "style 0 matches its own pylon"
         );
+    }
+
+    /// c29325 / c29361: `WorldGen.PlantCheck_CanPlaceHook`
+    /// (`WorldGen.cs:82024-82052`) — tile 201 only accepts hosts 199/662,
+    /// tile 637 only accepts AshGrass 633, and 703 uses
+    /// `SolidTileAllowBottomSlope`.
+    #[test]
+    fn plant_check_hook_enforces_host_tables() {
+        let mut w = World::new("t".into(), 16, 16);
+        put(&mut w, 5, 6, 1, false); // stone below
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 201, 0, 1, 0), 0);
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 637, 0, 1, 0), 0);
+        put(&mut w, 5, 6, 199, false); // Corrupt grass
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 201, 0, 1, 0), 1);
+        put(&mut w, 5, 6, 662, false); // Hallowed grass
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 201, 0, 1, 0), 1);
+        put(&mut w, 5, 6, 633, false); // Ash grass
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 637, 0, 1, 0), 1);
+        put(&mut w, 5, 6, 2, false); // dirt: 3/73 host
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 3, 0, 1, 0), 1);
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 24, 0, 1, 0), 0);
+        // 703 planter box: needs SolidTileAllowBottomSlope below.
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 703, 0, 1, 0), 1);
+        put(&mut w, 5, 6, 4, false); // torch: not solid
+        assert_eq!(plant_check_can_place_hook(&w, 5, 5, 703, 0, 1, 0), 0);
     }
 }

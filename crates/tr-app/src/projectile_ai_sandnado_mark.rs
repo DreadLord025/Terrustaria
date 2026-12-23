@@ -287,7 +287,7 @@ mod w4_d13_style128_tests {
         assert!(tick(&mut r, &mut rng, false).is_none());
     }
 
-    /// `:36193-36196` — the 120-tick life kill.
+    /// `:36798-36801` — the 120-tick life kill.
     #[test]
     fn w4_d13_the_mark_dies_at_120() {
         let mut p = mark(Vec2::new(97.0, 97.0));

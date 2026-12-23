@@ -1871,6 +1871,15 @@ impl App {
                 &self.projectiles,
                 self.local_id as i32,
             );
+            // c21304 — `Main.snowing()` (`Main.cs:17513`) and
+            // `Sandstorm.EmitDust()` (`:17522`): every UNPAUSED update, ABOVE
+            // the stepper gate (`:17553`) and BEFORE `DoUpdateInWorld`
+            // (`:17555` -> `UpdateWorld_Dust` `:18063-18066` ->
+            // `Dust.UpdateDust` `:18335`). They used to ride the step-gated
+            // `camera_scene_tail` after `dust_phase` — one sim pass late and
+            // missing every stepper-blocked frame.
+            self.phase("weather_dust");
+            crate::world_sim::scene_scan::emit_weather_dust(self, screen);
         }
         if step_allowed {
             self.world_step_head();
@@ -2312,6 +2321,41 @@ mod fix_f207_tests {
         assert!(
             chest < wind,
             "`Main.cs:18090` Chest.UpdateChestFrames() must run before `:18091` _ambientWindSys.Update()"
+        );
+    }
+
+    /// c21304 — `Main.cs:17513`/`:17522`: `snowing()` + `Sandstorm.EmitDust()`
+    /// run every unpaused update ABOVE the stepper gate (`:17553`), before
+    /// `DoUpdateInWorld` (`:17555` -> `UpdateWorld_Dust` `:18063-18066` ->
+    /// `Dust.UpdateDust` `:18335`). The port calls `emit_weather_dust` in the
+    /// `!paused` cluster after the stepper gate is computed and before
+    /// `if step_allowed`; the step-gated `camera_scene_tail` ->
+    /// `scene_scan::update_scene` no longer emits.
+    #[test]
+    fn c21304_weather_dust_emits_before_the_step_gate_and_dust_phase() {
+        let src = include_str!("world.rs");
+        let emit_needle = ["emit_weather_dust", "(self, screen);"].concat();
+        let emit = src.find(emit_needle.as_str()).expect("emit_weather_dust call");
+        let gate_needle = ["in_world_step_gate", "(paused);"].concat();
+        let gate = src.find(gate_needle.as_str()).expect("step gate");
+        let dust_needle = ["self.dust_phase", "(dt);"].concat();
+        let dust = src.find(dust_needle.as_str()).expect("dust_phase call");
+        assert!(
+            gate < emit && emit < dust,
+            "`Main.cs:17513`: snowing runs after the stepper gate is computed and before `dust_phase`"
+        );
+        assert_eq!(
+            src.matches(emit_needle.as_str()).count(),
+            1,
+            "the emitter has exactly one call site (not in camera_scene_tail)"
+        );
+        let scan = include_str!("../../world_sim/scene_scan.rs");
+        let update = scan
+            .find("pub(crate) fn update_scene(")
+            .expect("update_scene");
+        assert!(
+            !scan[update..].contains("main_dust::snowing"),
+            "update_scene (step-gated tail) no longer emits the snow dust"
         );
     }
 }

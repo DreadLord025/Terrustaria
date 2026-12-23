@@ -88,6 +88,18 @@ pub(crate) enum PlayerSend {
     /// (`net.rs`'s `PlayerBuffPvp`); this intent carries the send DECISION
     /// until that wire merges (the drain parks it, the c27 body lands it).
     BuffPvp { player_id: u8, buff_type: u16, time: i32 },
+    /// `117 PlayerHurtV2` (`NetMessage.cs:2746-2754`, `Player.cs:38731`): the
+    /// local `Hurt` tail's `SendPlayerHurt(whoAmI, damageSource, Damage,
+    /// hitDirection, Crit, pvp, cooldownCounter, dodgeable)` — after the 13/16.
+    HurtV2 {
+        reason: net::PlayerDeathReason,
+        damage: i16,
+        hit_direction: i16,
+        crit: bool,
+        pvp: bool,
+        dodgeable: bool,
+        cooldown_counter: i8,
+    },
     /// `138 ClientSyncedInventory` (`Main.cs:17978-17981`) — a bodyless ping.
     InventorySynced,
 }
@@ -357,8 +369,8 @@ pub(crate) fn add_buff_pre_apply(
 /// not quiet — the knockback-gated `13` FIRST (`!noKnockback &&
 /// hitDirection != 0 && (!mount.Active || !mount.Cart)`), then `16`. The
 /// caller (`player_sync_cadence`) collapses the three-clause gate into the
-/// `no_knockback`/`hit_direction` pair from the `pending_hurt_net` queue.
-/// (`SendPlayerHurt`'s `102` is unported — M6-NET-5.)
+/// `no_knockback`/`hit_direction` pair from the `pending_hurt_net` queue and
+/// pushes the `117` `SendPlayerHurt` (`:38731`) right after these two.
 pub(crate) fn hurt_sends(
     net_mode: u8,
     quiet: bool,

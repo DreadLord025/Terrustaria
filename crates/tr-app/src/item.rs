@@ -1443,6 +1443,12 @@ pub struct ItemDrop {
     /// result here; the movement half spends it on the extra
     /// `velocity.X *= 0.8f` and clears it. Transient.
     pub repulsion_brake: bool,
+    /// The velocity captured BEFORE the items pass's
+    /// [`Self::repel_shimmered`] scan (`WorldItem.cs:388-394` captures
+    /// `wetVelocity` before `MoveInWorld`'s repulsion, which only writes
+    /// `velocity.X`). [`Self::update`] scales THIS for `wet_vel` when set.
+    /// Transient.
+    pub repulsion_pre_vel: Option<Vec2>,
     /// The natural roll's prefix (`Item.NewItem`'s `prefix` argument,
     /// `Item.cs:49730`); 0 = none.
     pub prefix: u16,
@@ -1721,6 +1727,7 @@ impl ItemDrop {
             wet_count: 0,
             splash_due: None,
             repulsion_brake: false,
+            repulsion_pre_vel: None,
             prefix,
             pos: Vec2::new(x, y),
             vel: Vec2::new(vx, vy),
@@ -2105,7 +2112,16 @@ impl ItemDrop {
         // them runs inside MoveInWorld, `:865-877`, AFTER UpdateShimmer).
         let (mut gravity, max_fall, wet_scale) =
             item_gravity_ladder(self.wet, self.shimmer_wet, self.honey_wet);
-        let mut wet_vel = self.vel * wet_scale;
+        // `WorldItem.cs:388-394` captures `wetVelocity` BEFORE
+        // `MoveInWorld`'s repulsion scan; the scan only writes `velocity.X`,
+        // so the pre-repulsion velocity parked by the items pass feeds the
+        // wet integration.
+        let wet_vel_src = if self.repulsion_brake {
+            self.repulsion_pre_vel.unwrap_or(self.vel)
+        } else {
+            self.vel
+        };
+        let mut wet_vel = wet_vel_src * wet_scale;
         if self.being_grabbed {
             // `UpdateItem`'s grabbed arm (`WorldItem.cs:425-435`): the wet
             // flags + wetCount clear, the flag resets, ApplyMovement runs
@@ -2179,6 +2195,7 @@ impl ItemDrop {
             }
         }
         self.repulsion_brake = false;
+        self.repulsion_pre_vel = None;
         // `:864` — the belt contacts bend the velocity before the collision.
         let mut bp = [self.pos.x, self.pos.y];
         let mut bv = [self.vel.x, self.vel.y];

@@ -1,33 +1,33 @@
 //! W4-d9 aiStyle 89 — the CultistRitual 490 marker (`AI()`'s inline arm
-//! `Projectile.cs:32262-32386`). Census: aiStyles 82/83/84/85/88 were armed
+//! `Projectile.cs:32783-32909`). Census: aiStyles 82/83/84/85/88 were armed
 //! on main; 89 was a gap (the row + id landed with the W4-d9 census commit).
 //!
 //! The marker machine:
-//! * `:32264-32286` — the alpha ramp (`ai[1]==-1` the cancel fade +12, else
+//! * `:32785-32807` — the alpha ramp (`ai[1]==-1` the cancel fade +12, else
 //!   −5 to 300 then +12), the scale `(1 - alpha/255) * 0.6`, the `PI/210`
 //!   rotation step.
-//! * `:32287-32291` — the first-tick sound latch (Item123).
-//! * `:32292-32319` — the alpha-0 burst (two dusts, the `Next(2,4)` speed,
+//! * `:32808-32812` — the first-tick sound latch (Item123).
+//! * `:32813-32841` — the alpha-0 burst (two dusts, the `Next(2,4)` speed,
 //!   the `Next(-10,11)`×2 direction, each `Dust.NewDust` body's six draws
 //!   plus the type-228 family draw, the `Next(8)` variant gate).
-//! * `:32320-32345` — the `ai[0]++` and the per-tick `ai[0] >= 60` dust
+//! * `:32842-32868` — the `ai[0]++` and the per-tick `ai[0] >= 60` dust
 //!   (the `Next(1,3)` speed, the `Next(-10,11)`×2 direction, the
 //!   `Dust.NewDust` body's six draws plus the family draw, the `Next(2)`
 //!   variant gate) — it runs every tick from 60 to the 320 kill, not once at 60.
 //!   Both dust bodies are emitted by the dispatch arm
 //!   (`projectile.rs`'s `89 =>`, `projectile_dust::style89_ritual_ring_490`
 //!   / `_puff_490`) right after this call; this machine draws nothing.
-//! * `:32346-32356` — the 300-tick spawn: `NPC.NewNPC` at the int-truncated
+//! * `:32869-32879` — the 300-tick spawn: `NPC.NewNPC` at the int-truncated
 //!   centre, the dragon head (454) if `!NPC.AnyNPCs(454)` else the squidhead
 //!   (521).
-//! * `:32357-32361` — the 320-tick kill.
-//! * `:32362-32381` — the host-validity kill: `ai[1]==-1` dies at alpha 255;
+//! * `:32880-32884` — the 320-tick kill.
+//! * `:32885-32908` — the host-validity kill: `ai[1]==-1` dies at alpha 255;
 //!   else the host NPC must be active (`hp > 0`, the port's liveness) and
 //!   type 439/454/521.
 //!
 //! The dragon/squid spawn rides `p.wants_ritual_npc_spawn` (the pool's
 //! NPC-vec drain, the `AI_103` precedent), carrying the VANILLA id 454/521
-//! verbatim (`:32350`/`:32354`). The C# stores the returned NPC index into
+//! verbatim (`:32873`/`:32877`). The C# stores the returned NPC index into
 //! `ai[1]`; the port's drain resolves the spawn after this pass and stores
 //! the host's stable `uid` (the vec index shifts on the per-tick retain), so
 //! the spawn tick skips the same-tick validity check and the next tick reads
@@ -48,9 +48,9 @@
 //! per-dust `Next(2,4)`/`Next(-10,11)`×2 + `Dust.NewDust`'s six draws
 //! (`Dust.cs:170-190`: `Next(width-4)`, `Next(height-4)`, `Next(-20,21)`×2,
 //! `Next(3)`, `Next(-20,21)`) + the type-228 family draw (`:216`,
-//! `Next(-10,6)`) + `Next(8)` (`:32296-32317`), and the `ai[0] >= 60`
+//! `Next(-10,6)`) + `Next(8)` (`:32830-32835`), and the `ai[0] >= 60`
 //! per-tick dust's `Next(1,3)`/`Next(-10,11)`×2 + the same six `NewDust`
-//! draws + the same family draw + `Next(2)` (`:32327-32343`). Dust-only,
+//! draws + the same family draw + `Next(2)` (`:32856-32866`). Dust-only,
 //! consumed in order by the dispatch emitters (this module draws nothing).
 //! The spawn itself draws nothing.
 //!
@@ -77,7 +77,7 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5)
 }
 
-/// `AI()`'s aiStyle-89 arm (`Projectile.cs:32262-32386`). `npcs` is the live
+/// `AI()`'s aiStyle-89 arm (`Projectile.cs:32783-32909`). `npcs` is the live
 /// NPC list (the host-validity read), `any_dragon` is `NPC.AnyNPCs(454)`;
 /// the dust draws ride the dispatch emitters, so this arm consumes no RNG.
 /// The dragon/squid spawn rides `p.wants_ritual_npc_spawn`.
@@ -87,7 +87,7 @@ pub(crate) fn ai_cultist_ritual(
     any_dragon: bool,
     _rng: &mut dyn DropRng,
 ) {
-    // `:32264-32286` — the alpha/scale/rotation ramp.
+    // `:32785-32807` — the alpha/scale/rotation ramp.
     if p.ai[1] == -1.0 {
         p.alpha += 12;
     } else if p.ai[0] < 300.0 {
@@ -99,21 +99,21 @@ pub(crate) fn ai_cultist_ritual(
     p.scale = 1.0 - p.alpha as f32 / 255.0;
     p.scale *= 0.6;
     p.rot += PI / 210.0;
-    // `:32287-32291` — the first-tick sound latch (Item123, style 2).
+    // `:32808-32812` — the first-tick sound latch (Item123, style 2).
     if p.local_ai[1] == 0.0 {
         p.local_ai[1] = 1.0;
         p.wants_sound = Some((2, 123, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:32292-32319` — the alpha-0 burst and `:32321-32345` — the per-tick
+    // `:32813-32841` — the alpha-0 burst and `:32842-32868` — the per-tick
     // `ai[0] >= 60` puff: the type-228 bodies (and their draws) are emitted by
     // the dispatch arm (`projectile.rs`'s `89 =>`, `style89_ritual_ring_490`
     // / `style89_ritual_puff_490`), between this call and the `kill_step`, in
     // the C# order (ring first, then puff). Nothing is drawn here.
     p.ai[0] += 1.0;
-    // `:32346-32356` — the 300-tick dragon/squid spawn.
+    // `:32869-32879` — the 300-tick dragon/squid spawn.
     if p.ai[0] == 300.0 && p.ai[1] != -1.0 {
         let c = center(p);
-        // NPC.NewNPC receives `(int)base.Center.X/Y` (`:32350`/`:32354`) —
+        // NPC.NewNPC receives `(int)base.Center.X/Y` (`:32873`/`:32877`) —
         // the C# integer cast truncates before the Bottom placement.
         let spawn_x = c.x as i32 as f32;
         let spawn_y = c.y as i32 as f32;
@@ -123,18 +123,18 @@ pub(crate) fn ai_cultist_ritual(
         let npc_type = if !any_dragon { 454u16 } else { 521u16 };
         p.wants_ritual_npc_spawn = Some((npc_type, spawn_x, spawn_y));
         // The C# writes the returned NPC index into `ai[1]` synchronously
-        // (`:32350`) and the host-validity check below then reads that NEW
+        // (`:32873`) and the host-validity check below then reads that NEW
         // index. The port cannot know it until the drain runs (after this
         // pass), so skip the same-tick check: NewNPC returned a live,
         // in-range host and the next tick reads the drained index. This
         // avoids the stale old `ai[1]` killing the marker on the spawn tick.
         return;
     } else if p.ai[0] == 320.0 {
-        // `:32357-32361` — the 320-tick kill.
+        // `:32880-32884` — the 320-tick kill.
         kill(p);
         return;
     }
-    // `:32362-32381` — the host-validity kill.
+    // `:32885-32908` — the host-validity kill.
     let flag43 = if p.ai[1] == -1.0 {
         p.alpha == 255
     } else {
@@ -147,7 +147,7 @@ pub(crate) fn ai_cultist_ritual(
         let host = npcs
             .iter()
             .find(|n| n.uid as f32 == p.ai[1] && matches!(n.kind.net_id(), 439 | 454 | 521));
-        // `Main.npc[ai[1]].active` (`:32372`): the port has no `active`
+        // `Main.npc[ai[1]].active` (`:32895`): the port has no `active`
         // field — `App::npcs` is compacted to `hp > 0` by `update_npcs`'
         // tail retain before this pass (`world_sim/npcs.rs`), so `hp > 0`
         // is the port's liveness binding for a present slot.
@@ -161,7 +161,7 @@ pub(crate) fn ai_cultist_ritual(
     if flag43 {
         kill(p);
     }
-    // `:32384` — the light (skipped: the ProjLight seam owns lights).
+    // `:32907` — the light (skipped: the ProjLight seam owns lights).
 }
 
 #[cfg(test)]

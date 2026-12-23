@@ -28,11 +28,11 @@
 //!   but the arm's `ai[0] >= 0f` gate passes at 0, so it increments ONCE
 //!   per tick here; from 20 the +0.2 fall / ×0.98 drag / 12 cap fire.
 //!
-//! RNG: the dust BODIES stay skipped pool-wide (the ai001_a/b/c
-//! convention), but every `Main.rand` draw in these kinds' C# blocks rides
-//! the `UpdateProjectiles` stage stream (`Main.cs:18055-18057`), so the
-//! draws are REPLAYED in C# order through the `consume_new_dust_draws`
-//! seam (`projectile_ai001_b.rs:145`): the 357 trail `:57718-57731`
+//! RNG: every `Main.rand` draw in these kinds' C# blocks rides the
+//! `UpdateProjectiles` stage stream (`Main.cs:18055-18057`). The dust
+//! sites spawn on the LIVE `DustPool` through the verbatim `NewDust`
+//! (`Dust.cs:77-256`: guards → off-screen cull → slot scan + pressure
+//! bands → six default rolls → type tweak), in C# order: the 357 trail `:57718-57731`
 //! (10 × NewDust once `alpha < 170`), the 661 rings `:56689-56718`
 //! (3 when `alpha <= 0`, 16 at the fade crossing), the 710
 //! `Next(4)`/`Next(2)` dust `:56338-56362`, the 719 `Next(2)` trail plus
@@ -57,6 +57,7 @@
 
 use glam::Vec2;
 use tr_core::loot::DropRng;
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::World;
 
 use crate::npc::Npc;
@@ -81,49 +82,6 @@ pub(crate) const SLICE_D_KINDS: [u16; 7] = [
 /// Whether this module owns the kind's aiStyle-1 arm.
 pub(crate) fn covers(kind: u16) -> bool {
     SLICE_D_KINDS.contains(&kind)
-}
-
-/// Consume the `Main.rand` draws `Dust.NewDust`'s default block spends
-/// after a successful allocation (`Dust.cs:160-198`) plus the type-specific
-/// overwrite at `Dust.cs:221-226`, the seam `projectile_ai001_b.rs:162`
-/// established: the two `Next(max(width, 5) - 4)` box offsets (`Width`/`Height`
-/// clamped up to 5, `Dust.cs:160-169`, `:177-178` — NOT a hard-coded
-/// `Next(1)`), the two `Next(-20, 21)` velocity rolls (`:179-180`), the
-/// `Next(3)` frame-Y pick (`:182`) and the `Next(-20, 21)` scale roll
-/// (`:197`). Types on the `Dust.cs:221` list (`6`, `62`, `242`, …) then
-/// spend one more `Next(-10, 6)` (`:223`), the seventh draw. The
-/// pressure-band draw (`Dust.cs:121-159`) depends on the live pool slot the
-/// arms do not model; only these are replayed (B483-3/4/5). The dust bodies
-/// stay skipped — only the stream step is reproduced. `width`/`height` are
-/// the C# `Dust.NewDust(..., Width, Height, ...)` box: slice-D callers pass
-/// the projectile box (10×10 for 710/661/719/819, 24×24 for 485, 1×1 for the
-/// 357 trail) or 0×0 for the `Center`/`NewDustPerfect` calls (audit a06-425).
-fn consume_new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32, dust_type: i32) {
-    let _ = rng.next_max(width.max(5) - 4); // position.X (`num2 - 4`, `:177`)
-    let _ = rng.next_max(height.max(5) - 4); // position.Y (`num3 - 4`, `:178`)
-    let _ = rng.next_range(-20, 21); // velocity.X (`:179`)
-    let _ = rng.next_range(-20, 21); // velocity.Y (`:180`)
-    let _ = rng.next_max(3); // frame.Y (`:182`)
-    let _ = rng.next_range(-20, 21); // scale (`:197`)
-    // `Dust.cs:221-226` — the special list's velocity.Y overwrite.
-    if dust_type == 228
-        || dust_type == 279
-        || dust_type == 269
-        || dust_type == 135
-        || dust_type == 6
-        || dust_type == 242
-        || dust_type == 75
-        || dust_type == 169
-        || dust_type == 29
-        || (59..=65).contains(&dust_type)
-        || dust_type == 158
-        || (293..=298).contains(&dust_type)
-        || dust_type == 302
-        || dust_type == 307
-        || dust_type == 310
-    {
-        let _ = rng.next_range(-10, 6); // velocity.Y (`:223`)
-    }
 }
 
 /// The per-kind gravity arm of the `:57716-58545` else-if chain.
@@ -154,7 +112,38 @@ pub(crate) fn step(
     npcs: &[Npc],
     immune: &[i32],
     rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
+    // `Projectile.cs:54944-54951` — the `AI_001` head every aiStyle-1
+    // projectile runs: once the 6181 Harpy Charm sets PhoenixQuivered in
+    // `ai[2]`, each tick draws `Next(3)`; the taken branch is the dust-6
+    // sparkle at `Center` (`NextVector2Circular(3, 3)` = two NextFloat, the
+    // `NewDustPerfect` body, then `1.3 + NextFloat() * 0.4`). Mirrors
+    // `special_arrows::step_dust` (`special_arrows.rs:198-223`).
+    if crate::projectile_harpy_charm::bits(p) & crate::projectile_harpy_charm::PHOENIX_QUIVERED != 0
+        && rng.next_range(0, 3) == 0
+    {
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        let vel = crate::projectile_trail_dust::next_vector2_circular(rng, 3.0, 3.0);
+        let idx = dust.new_dust_perfect(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            center,
+            6,
+            Some(vel),
+            0,
+            Color::default(),
+            1.0,
+        );
+        let scale = 1.3 + rng.next_float() * 0.4;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.scale = scale;
+            d.velocity += p.vel * 0.1;
+        }
+    }
     match p.kind {
         STAKE => {
             // `:55082-55089` — `alpha -= 50`, clamp 0 (the row seeds
@@ -162,16 +151,37 @@ pub(crate) fn step(
             fade_alpha(p, 50);
             // `flag3 = false` (`:56946`): the counter rests, the generic
             // gravity never fires — a straight stake.
-            finish(p, world, false, Gravity::None, npcs, immune, rng);
+            finish(p, world, false, Gravity::None, npcs, immune, rng, dust, dust_ctx);
         }
         PULSE_BOLT => {
             // `:57718-57731` — the `< 170` trail: ten `Dust.NewDust`
-            // (dust 206) drawn BEFORE the fade (bodies skipped, six
-            // internals replayed each). The C# box is 1×1 (`:57724`) →
-            // `Next(max(1, 5) - 4) = Next(1)`.
+            // (dust 206) drawn BEFORE the fade on the live pool (1×1 box,
+            // `:57724`), then the alpha/position/velocity/noGravity writes.
             if p.alpha < 170 {
-                for _ in 0..10 {
-                    consume_new_dust_draws(rng, 1, 1, 206);
+                for num182 in 0..10 {
+                    let x = p.pos.x - p.vel.x / 10.0 * num182 as f32;
+                    let y = p.pos.y - p.vel.y / 10.0 * num182 as f32;
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        Vec2::new(x, y),
+                        1,
+                        1,
+                        206,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.0,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.alpha = p.alpha;
+                        d.position.x = x;
+                        d.position.y = y;
+                        d.velocity *= 0.0;
+                        d.no_gravity = true;
+                    }
                 }
             }
             // `:57732-57739` — the chain-head fade: `alpha > 0` →
@@ -186,25 +196,42 @@ pub(crate) fn step(
             // 357 is NOT on the flag3 skip list — the counter counts, but
             // the fade head consumed the gravity chain (census F7): NO
             // gravity, the bolt flies straight until its 600-tick life.
-            finish(p, world, true, Gravity::None, npcs, immune, rng);
+            finish(p, world, true, Gravity::None, npcs, immune, rng, dust, dust_ctx);
         }
         HELLWING => {
             // No head hook: the only per-type block is the rotation tail
             // (`:58673-58701`), ported in `finish`'s Hellwing arm (its
             // `:58677` NewDust rides there).
             // `flag3 = false` (`:56969`): the counter rests.
-            finish(p, world, false, Gravity::None, npcs, immune, rng);
+            finish(p, world, false, Gravity::None, npcs, immune, rng, dust, dust_ctx);
         }
         ONYX_BLACK_BOLT => {
             // `:56687-56721` — the `alpha <= 0` dust-240 trio
-            // (`:56689-56698`, bodies skipped, six internals replayed
-            // each); then `alpha > 0` → `alpha -= 55` AND `scale = 1.3f`;
-            // the `< 0` clamp sets alpha 0 and fires the 16-dust-62 ring
-            // (`:56706-56718`, same replay). The row seeds alpha 255
-            // (`:7156`; width/height 10, `:7152-7153`).
+            // (`:56689-56698`, live pool, 10×10 box); then `alpha > 0` →
+            // `alpha -= 55` AND `scale = 1.3f`; the `< 0` clamp sets alpha 0
+            // and fires the 16-dust-62 ring (`:56706-56718`, `Center` 0×0).
+            // The row seeds alpha 255 (`:7156`; width/height 10, `:7152-7153`).
             if p.alpha <= 0 {
                 for _ in 0..3 {
-                    consume_new_dust_draws(rng, 10, 10, 240); // `Dust.NewDust(position, width, height, 240)` `:56693`
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        p.pos,
+                        p.w as i32,
+                        p.h as i32,
+                        240,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.0,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.no_gravity = true;
+                        d.velocity *= 0.3;
+                        d.no_light = true;
+                    }
                 }
             }
             if p.alpha > 0 {
@@ -212,84 +239,267 @@ pub(crate) fn step(
                 p.scale = 1.3;
                 if p.alpha < 0 {
                     p.alpha = 0;
-                    for _ in 0..16 {
-                        consume_new_dust_draws(rng, 0, 0, 62); // `Dust.NewDust(Center, 0, 0, 62)` `:56712`
+                    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                    let num120 = 16.0f32;
+                    for num121 in 0..16 {
+                        let angle = num121 as f32 * (std::f32::consts::PI * 2.0 / num120);
+                        let (sa, ca) = (angle.sin(), angle.cos());
+                        // `-Vector2.UnitY.RotatedBy(angle) * new Vector2(1f, 4f)`
+                        let sx = sa;
+                        let sy = -4.0 * ca;
+                        let theta = p.vel.y.atan2(p.vel.x);
+                        let spinningpoint7 = Vec2::new(
+                            sx * theta.cos() - sy * theta.sin(),
+                            sx * theta.sin() + sy * theta.cos(),
+                        );
+                        let idx = dust.new_dust(
+                            &mut crate::projectile_trail_dust::DustDraw(rng),
+                            dust_ctx,
+                            world,
+                            center,
+                            0,
+                            0,
+                            62,
+                            0.0,
+                            0.0,
+                            0,
+                            Color::default(),
+                            1.0,
+                        );
+                        if let Some(d) = dust.slots_mut().get_mut(idx) {
+                            d.scale = 1.5;
+                            d.no_light = true;
+                            d.no_gravity = true;
+                            d.position = center + spinningpoint7;
+                            d.velocity = d.velocity * 4.0 + p.vel * 0.3;
+                        }
                     }
                 }
             }
             // `flag3 = false` (`:56984`): the counter rests, straight.
-            finish(p, world, false, Gravity::None, npcs, immune, rng);
+            finish(p, world, false, Gravity::None, npcs, immune, rng, dust, dust_ctx);
         }
         BETSY_ARROW => {
             // `:56331-56363` — `alpha -= 25`, clamp 0 (the row seeds 255,
             // `:7577`); then the Next(4) dust block (`:56338-56362`):
             // `Next(4) == 0` → optional `Next(2)` dust 31, then the dust 6
-            // copy (bodies skipped, six internals each; both pass
-            // `width`/`height` = 10, `:56343`/`:56346`). The nested wet
+            // copy, both on the live pool with `width`/`height` = 10
+            // (`:56343`/`:56346`) and their C# post-writes. The nested wet
             // Kill (`:56358-56361`) is unreachable (ignoreWater, module
             // doc).
             fade_alpha(p, 25);
             if rng.next_max(4) == 0 {
                 if rng.next_max(2) == 0 {
-                    consume_new_dust_draws(rng, 10, 10, 31);
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        p.pos,
+                        p.w as i32,
+                        p.h as i32,
+                        31,
+                        0.0,
+                        0.0,
+                        100,
+                        Color::default(),
+                        1.6,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.no_gravity = true;
+                    }
                 }
-                consume_new_dust_draws(rng, 10, 10, 6);
+                let idx = dust.new_dust(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    6,
+                    0.0,
+                    0.0,
+                    100,
+                    Color::default(),
+                    1.2,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.no_gravity = true;
+                    d.velocity *= 2.0;
+                    d.velocity += p.vel;
+                    if p.ai[1] == -1.0 {
+                        d.fade_in = 1.5;
+                    } else {
+                        d.fade_in = 1.22;
+                    }
+                }
             }
             // `flag3 = false` (`:56989`): the flag3 counter rests; the
             // 710 gravity arm (`:58514`) does its own increment.
-            finish(p, world, false, Gravity::Betsy, npcs, immune, rng);
+            finish(p, world, false, Gravity::Betsy, npcs, immune, rng, dust, dust_ctx);
         }
         QUEEN_BEE_STINGER => {
             // `:56444-56466` — the `Next(2)` trail draw (`:56446-56449`)
             // comes BEFORE the latch; the localAI[0] one-shot's 20+10
-            // dust bursts (`:56450-56465`) replay six internals each. The
-            // bodies stay skipped; the latch state rides. All three
-            // `Dust.NewDustDirect` calls pass `width`/`height` = 10
-            // (`:56448`/`:56455`/`:56461`).
+            // dust bursts (`:56450-56465`) spawn on the live pool. All three
+            // `Dust.NewDustDirect` calls pass `position - velocity` and
+            // `width`/`height` = 10 (`:56448`/`:56455`/`:56461`).
             if rng.next_max(2) == 0 {
-                consume_new_dust_draws(rng, 10, 10, 147);
+                let pos = p.pos - p.vel;
+                let idx = dust.new_dust_direct(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    pos,
+                    p.w as i32,
+                    p.h as i32,
+                    147,
+                    0.0,
+                    0.0,
+                    0,
+                    Color::default(),
+                    0.9,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.no_gravity = true;
+                }
             }
             if p.local_ai[0] == 0.0 {
                 p.local_ai[0] = 1.0;
+                let pos = p.pos - p.vel;
                 for _ in 0..20 {
-                    consume_new_dust_draws(rng, 10, 10, 147);
+                    let idx = dust.new_dust_direct(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        pos,
+                        p.w as i32,
+                        p.h as i32,
+                        147,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.3,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.no_gravity = true;
+                        d.velocity += p.vel * 0.75;
+                    }
                 }
                 for _ in 0..10 {
-                    consume_new_dust_draws(rng, 10, 10, 147);
+                    let idx = dust.new_dust_direct(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        pos,
+                        p.w as i32,
+                        p.h as i32,
+                        147,
+                        0.0,
+                        0.0,
+                        0,
+                        Color::default(),
+                        1.3,
+                    );
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        d.no_gravity = true;
+                        d.velocity *= 2.0;
+                    }
                 }
             }
             // 719 is NOT on the flag3 skip list — it counts into the
             // generic 15-tick gravity.
-            finish(p, world, true, Gravity::Generic, npcs, immune, rng);
+            finish(p, world, true, Gravity::Generic, npcs, immune, rng, dust, dust_ctx);
         }
         BLOOD_ARROW => {
             // `:57351-57385` — the localAI[0] one-shot's 8-dust burst
-            // (`:57356-57364`): each body's six internals, then its
+            // (`:57356-57364`) on the live pool, each followed by its
             // `NextFloatDirection` roll. Then `alpha -= 20` clamp 0 (the
             // row seeds 255, `:8049`), then the 5-dust trail
             // (`:57370-57377`) and the `Next(2)` red dust
             // (`:57378-57383`: `NextFloat` for the colour, then the
-            // NewDustPerfect 267 internals, which pass 0×0 → `Next(1)`) +
-            // the light (`:57384`) SKIPPED. The latch state rides.
+            // NewDustPerfect 267 body, 0×0) + the light (`:57384`) SKIPPED.
             // `width`/`height` = 10 (`:57358`/`:57372`).
             if p.local_ai[0] == 0.0 {
                 p.local_ai[0] = 1.0;
                 for _ in 0..8 {
-                    consume_new_dust_draws(rng, 10, 10, 5);
-                    let _ = rng.next_float_direction();
+                    let idx = dust.new_dust(
+                        &mut crate::projectile_trail_dust::DustDraw(rng),
+                        dust_ctx,
+                        world,
+                        p.pos,
+                        p.w as i32,
+                        p.h as i32,
+                        5,
+                        p.vel.x,
+                        p.vel.y,
+                        100,
+                        Color::default(),
+                        1.0,
+                    );
+                    let dir = rng.next_float_direction();
+                    if let Some(d) = dust.slots_mut().get_mut(idx) {
+                        let ang = dir * std::f32::consts::PI;
+                        d.velocity = Vec2::new(ang.cos(), ang.sin()) * 2.0
+                            + p.vel.normalize_or_zero() * 2.0;
+                        d.scale = 0.9;
+                        d.fade_in = 1.3;
+                        d.position =
+                            Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+                    }
                 }
             }
             fade_alpha(p, 20);
-            for _ in 1..6 {
-                consume_new_dust_draws(rng, 10, 10, 5);
+            let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+            for num163 in 1..6 {
+                let idx = dust.new_dust(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    p.pos,
+                    p.w as i32,
+                    p.h as i32,
+                    5,
+                    0.0,
+                    0.0,
+                    100,
+                    Color::default(),
+                    1.0,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.velocity = d.velocity * 0.5 + p.vel * 0.5;
+                    d.velocity *= 0.25;
+                    d.scale = 0.9;
+                    d.position = center - p.vel * num163 as f32 / 5.0;
+                }
             }
             if rng.next_max(2) == 0 {
-                let _ = rng.next_float();
-                consume_new_dust_draws(rng, 0, 0, 267);
+                let col_scale = rng.next_float() * 0.3 + 0.1;
+                let color = Color {
+                    r: (255.0 * col_scale) as u8,
+                    g: 0,
+                    b: 0,
+                    a: (255.0 * col_scale) as u8,
+                };
+                let idx = dust.new_dust_perfect(
+                    &mut crate::projectile_trail_dust::DustDraw(rng),
+                    dust_ctx,
+                    world,
+                    center - p.vel * 3.0,
+                    267,
+                    Some(p.vel * 0.5),
+                    0,
+                    color,
+                    1.0,
+                );
+                if let Some(d) = dust.slots_mut().get_mut(idx) {
+                    d.no_gravity = true;
+                    d.scale = 0.7;
+                }
             }
             // 819 is NOT on the flag3 skip list — it counts into the
             // generic 15-tick gravity (the S1-P-i17 deferral closed).
-            finish(p, world, true, Gravity::Generic, npcs, immune, rng);
+            finish(p, world, true, Gravity::Generic, npcs, immune, rng, dust, dust_ctx);
         }
         _ => unreachable!("the dispatch gates on SLICE_D_KINDS"),
     }
@@ -317,6 +527,8 @@ fn finish(
     npcs: &[Npc],
     immune: &[i32],
     rng: &mut dyn DropRng,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
 ) {
     // `Projectile.cs:57001-57004` — `if (flag3) ai[0]++`.
     if count_flight {
@@ -356,11 +568,28 @@ fn finish(
         let launch = Vec2::new(p.ai[0], p.ai[1]);
         p.vel = (p.vel * 39.0 + launch) / 40.0;
         // `:58677-58680` — one `Dust.NewDust(position, width, height, 6)`
-        // after the blend (the 485 row is 24×24, `:5645-5646` → `Next(20)`
-        // for the two position rolls); the body stays skipped, its six
-        // default internals plus the type-6 `Next(-10, 6)` (`Dust.cs:221-223`)
-        // replayed.
-        consume_new_dust_draws(rng, 24, 24, 6);
+        // after the blend (the 485 row is 24×24, `:5645-5646`), on the live
+        // pool, then noGravity, velocity ×0.2 and the midpoint reposition.
+        let idx = dust.new_dust(
+            &mut crate::projectile_trail_dust::DustDraw(rng),
+            dust_ctx,
+            world,
+            p.pos,
+            p.w as i32,
+            p.h as i32,
+            6,
+            0.0,
+            0.0,
+            0,
+            Color::default(),
+            1.0,
+        );
+        let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.velocity *= 0.2;
+            d.position = (d.position + center) / 2.0;
+        }
         // `:58681-58690` — the 2-tick frame machine, wrap at 5
         // (`Main.projFrames[485] = 5`, `Main.cs:8768`, data.rs).
         p.frame_counter += 1;

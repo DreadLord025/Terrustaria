@@ -940,6 +940,8 @@ pub fn handle_scroll(app: &mut App, delta: f32) -> bool {
 
 /// The drag move: updates the panel's position while dragging (clamped to the
 /// HUD screen inside `Panel::drag`, so the panel cannot leave the surface).
+/// `mouse` is the logical HUD pointer (`App::hud_pointer` space), the same
+/// space as the `drag_offset` stored by `handle_click` (c32136).
 pub fn handle_drag(app: &mut App, mouse: Vec2) -> bool {
     let (sw, sh) = app.hud_screen_size();
     app.debug_panel.drag(mouse, Vec2::new(sw, sh))

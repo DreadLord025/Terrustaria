@@ -27,7 +27,8 @@
 //!   the **num108 = 12** override (`:70443-70446`) — the wave-B
 //!   `humanoid_fighter_frame` helper hard-codes >6, so this is a
 //!   distinct machine (the e8 Fritz num108 = 9 precedent). aiStyle 3
-//!   (`:15817`, no townNPC) → num57 = 0, the FULL-8 wrap.
+//!   (`NPC.cs:15853-15868`, aiStyle at 15857, no townNPC) → num57 = 0,
+//!   the FULL-8 wrap.
 //! * **535 SlimeSpiked / 537 SandSlime** — the num2-fed slime strip
 //!   (`:71733`/`:71734` in the `:71725-71761` group): +1 always, +1
 //!   more while moving/airborne (num2 > 0), +1 more on the attack
@@ -44,7 +45,8 @@
 //!   the grounded ±1 flip, the |vx|*0.5+1 >6 walk over the FULL sheet
 //!   wrapping at count-1 back to row **1** (`:77449-77452`), the air
 //!   row 2 rising / row 4 falling. The aiStyle-3 backpedal branch
-//!   (`:77430-77435`) is DEAD for these (style 7, `:15877`/`:15889`)
+//!   (`:77430-77435`) is DEAD for these (style 7,
+//!   `NPC.cs:15913-15937`, aiStyle at 15917/15929)
 //!   — not carried, the documented dead branch.
 //! * **540 PartyBunny** — the bunny hop group (`:77809` in the
 //!   46/47/303/337/443/464 case list, `:77803-77856`): the grounded
@@ -92,7 +94,7 @@
 //! extra wave 10"):
 //! * the humanoid group's town `ai[0]` sit/talk/attack pose zones
 //!   (`NPC.cs:69541-70403`) — 534 is an aiStyle-3 fighter
-//!   (`NPC.cs:15817`, no townNPC), the wave-B
+//!   (`NPC.cs:15853-15868`, aiStyle at 15857, no townNPC), the wave-B
 //!   `humanoid_fighter_frame` keep-one precedent;
 //! * the squirrel group's aiStyle-3 backpedal branch
 //!   (`NPC.cs:77430-77435`) — 538/539 are style 7, the branch never
@@ -237,10 +239,11 @@ pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
     /// `NPC.frameCounter` — the C# field is a `double` (`NPC.cs:6499`);
-    /// the port stores the repo-wide f32 `Npc.frame_counter` (the
-    /// existing `npc.rs` convention), so a fractional accumulator can
-    /// cross a band one tick either side of the C# double sum.
-    pub counter: f32,
+    /// the accumulator is kept in f64 here and each arm promotes its
+    /// C# float increment into the double sum (`f64::from(...)`), so
+    /// the band thresholds cross on the same tick as the C# sum. The
+    /// bridge writes the f32 mirror `Npc.frame_counter` back.
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — only the lane-portal arm (549) writes it (the
@@ -285,8 +288,9 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
         // (`:74088-74091` writes no frame). No sprite/rotation write,
         // no air split — the walls crawl in every direction.
         FindFrameExtra10Kind::DesertScorpionWall => {
-            // `:74066-74071` — num194 = 0.4 for 531.
-            s.counter += (i.vx.abs() + i.vy.abs()) * 0.4;
+            // `:74066-74071` — num194 = 0.4 for 531 (the float
+            // product is promoted into the double counter).
+            s.counter += f64::from((i.vx.abs() + i.vy.abs()) * 0.4);
             // `:74072-74091`.
             if s.counter < 6.0 {
                 s.row = 0;
@@ -332,7 +336,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                 s.row = 2;
             }
             // `:71008-71013`.
-            s.counter += 1.0 + i.vx.abs() / 2.0;
+            s.counter += f64::from(1.0 + i.vx.abs() / 2.0);
             if s.counter > 6.0 {
                 s.row += 1;
                 s.counter = 0.0;
@@ -351,7 +355,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
         // lift-to-2 (`:70487-70490`), the `|vx| * 2 + 1` accumulator
         // (`:70467-70468` — NOT the 489 |vx|+0.5 branch), the >12
         // step (`:70491-70495`), the FULL-8 wrap back to 2
-        // (`:70496-70499` — num57 = 0, aiStyle 3 `:15817` no
+        // (`:70496-70499` — num57 = 0, aiStyle 3 `NPC.cs:15857` no
         // townNPC); the air row 1 + counter zero (`:70557-70561` —
         // NOT in the `:70562` pin list). The town pose zones are the
         // documented skip.
@@ -374,7 +378,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                         s.row = 2;
                     }
                     // `:70467-70468`.
-                    s.counter += i.vx.abs() * 2.0;
+                    s.counter += f64::from(i.vx.abs() * 2.0);
                     s.counter += 1.0;
                     // `:70491-70495` — num108 = 12 (the 534 override).
                     if s.counter > 12.0 {
@@ -470,7 +474,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             // `:77322-77342`.
-            s.counter += i.vx.abs();
+            s.counter += f64::from(i.vx.abs());
             if s.counter < 8.0 {
                 s.row = 0;
             } else if s.counter < 16.0 {
@@ -496,7 +500,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
         // pose); the air row 2 rising (`:77454-77458`) / row 4
         // falling (`:77459-77463`), both counter-zeroed. The
         // aiStyle-3 backpedal branch (`:77430-77435`) is DEAD for
-        // these (style 7, `:15877`/`:15889`) — not carried, the
+        // these (style 7, `NPC.cs:15917`/`:15929`) — not carried, the
         // documented dead branch.
         FindFrameExtra10Kind::SquirrelRed | FindFrameExtra10Kind::SquirrelGold => {
             if i.vy == 0.0 {
@@ -514,7 +518,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                     return;
                 }
                 // `:77442-77448`.
-                s.counter += i.vx.abs() * 0.5;
+                s.counter += f64::from(i.vx.abs() * 0.5);
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
@@ -559,7 +563,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                     return;
                 }
                 // `:77834-77840`.
-                s.counter += i.vx.abs() * 1.0;
+                s.counter += f64::from(i.vx.abs() * 1.0);
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
@@ -586,14 +590,14 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
         // `(int)((ai[0]-99-15)/7 + 10)` 10-12 climb, else row 1;
         // the counter is NEVER touched in the attack. WALK (else,
         // `:70674-70686`): the `frameCounter + (double)(|velocity|
-        // * 0.1f) + 1.0` accumulator (`:70676`). `velocity.Length()`
+        // * 0.1f) + 1.0` accumulator (`:70676`). The counter is the
+        // f64 `FrameState.counter`, mirroring the C# double
+        // `frameCounter` (`NPC.cs:6499`): `velocity.Length()`
         // is XNA's `(float)Math.Sqrt(X*X + Y*Y)` — the dot product in
         // float, the sqrt in double, the f32 cast — then the C# adds
-        // the f32 product to its `double` counter (`NPC.cs:6499`).
-        // The port keeps the repo-wide f32 `Npc` counter (the wave-B
-        // `npc.rs` convention), so a boundary tick can differ from
-        // the C# double sum by one tick; the sqrt itself is the exact
-        // XNA form, not `hypot`.
+        // the f32 product to its `double` counter left-to-right
+        // (`(frameCounter + (double)(length * 0.1f)) + 1.0`). The sqrt
+        // itself is the exact XNA form, not `hypot`.
         // Then the >= 8 step over rows 0..3 with the >= 4 wrap
         // (`:70677-70685`). No sprite/rotation write.
         FindFrameExtra10Kind::SandElemental => {
@@ -617,7 +621,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
                 // `(float)Math.Sqrt(X*X + Y*Y)` (the float dot, the
                 // double sqrt, the f32 cast), then `* 0.1f`.
                 let length = f64::from(i.vx * i.vx + i.vy * i.vy).sqrt() as f32;
-                s.counter += length * 0.1 + 1.0;
+                s.counter = s.counter + f64::from(length * 0.1) + 1.0;
                 if s.counter >= 8.0 {
                     s.row += 1;
                     s.counter = 0.0;
@@ -633,7 +637,7 @@ pub fn find_frame_extra10(kind: FindFrameExtra10Kind, s: &mut FrameState, i: &Fr
         // (`:75634`) with the >= 16 reset (`:75635-75638`), the row
         // `(int)(counter / 4)` (`:75639`) over the 4-row sheet. No
         // velocity read, no air split — the sharks swim behind the
-        // tiles (`behindTiles`, `:15925`) at a fixed cadence.
+        // tiles (`behindTiles`, `:15965`) at a fixed cadence.
         FindFrameExtra10Kind::SandShark
         | FindFrameExtra10Kind::SandsharkCorrupt
         | FindFrameExtra10Kind::SandsharkCrimson
@@ -691,31 +695,42 @@ mod tests {
     }
 
     /// The frame-count table agrees with the port's verbatim
-    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check).
+    /// `NPC_FRAME_COUNT` (`Main.cs:2047` initializer cross-check) AND
+    /// with the literal `Main.npcFrameCount` row transcribed from
+    /// `Main.cs:2102-2103` (so a shared drift in both Rust tables
+    /// cannot stay green).
     #[test]
     fn f27s10_frame_counts_match_the_port_table() {
         let table = crate::render::entities::NPC_FRAME_COUNT;
-        for k in [
-            FindFrameExtra10Kind::DesertScorpionWall,
-            FindFrameExtra10Kind::DesertBeast,
-            FindFrameExtra10Kind::DemonTaxCollector,
-            FindFrameExtra10Kind::SlimeSpiked,
-            FindFrameExtra10Kind::TheBride,
-            FindFrameExtra10Kind::SandSlime,
-            FindFrameExtra10Kind::SquirrelRed,
-            FindFrameExtra10Kind::SquirrelGold,
-            FindFrameExtra10Kind::PartyBunny,
-            FindFrameExtra10Kind::SandElemental,
-            FindFrameExtra10Kind::SandShark,
-            FindFrameExtra10Kind::SandsharkCorrupt,
-            FindFrameExtra10Kind::SandsharkCrimson,
-            FindFrameExtra10Kind::SandsharkHallow,
-            FindFrameExtra10Kind::DD2LanePortal,
-        ] {
+        // `Main.cs:2102` (530-539) / `:2103` (540-549) literals.
+        let csharp: [(FindFrameExtra10Kind, u32); 15] = [
+            (FindFrameExtra10Kind::DesertScorpionWall, 4),
+            (FindFrameExtra10Kind::DesertBeast, 8),
+            (FindFrameExtra10Kind::DemonTaxCollector, 8),
+            (FindFrameExtra10Kind::SlimeSpiked, 2),
+            (FindFrameExtra10Kind::TheBride, 3),
+            (FindFrameExtra10Kind::SandSlime, 3),
+            (FindFrameExtra10Kind::SquirrelRed, 6),
+            (FindFrameExtra10Kind::SquirrelGold, 6),
+            (FindFrameExtra10Kind::PartyBunny, 7),
+            (FindFrameExtra10Kind::SandElemental, 13),
+            (FindFrameExtra10Kind::SandShark, 4),
+            (FindFrameExtra10Kind::SandsharkCorrupt, 4),
+            (FindFrameExtra10Kind::SandsharkCrimson, 4),
+            (FindFrameExtra10Kind::SandsharkHallow, 4),
+            (FindFrameExtra10Kind::DD2LanePortal, 8),
+        ];
+        for (k, expected) in csharp {
             assert_eq!(
                 k.frame_count(),
+                expected,
+                "type {} vs Main.npcFrameCount (Main.cs:2102-2103)",
+                k.vanilla_type()
+            );
+            assert_eq!(
                 table[k.vanilla_type() as usize],
-                "type {}",
+                expected,
+                "NPC_FRAME_COUNT type {}",
                 k.vanilla_type()
             );
         }

@@ -75,13 +75,13 @@ use crate::world::World;
 use super::noise::Rng;
 use super::pipeline::GenVars;
 
-/// `WorldGen.oceanDepths` (`WorldGen.cs:10963-10974`): above `oceanLevel`
+/// `WorldGen.oceanDepths` (`WorldGen.cs:10989-11000`): above `oceanLevel`
 /// and within `beachDistance` of either edge.
 fn ocean_depths(x: i32, y: i32, width: i32, ocean_level: f64) -> bool {
     if y as f64 > ocean_level {
         return false;
     }
-    // `WorldGen.beachDistance` = 380 (`WorldGen.cs:86914`).
+    // `WorldGen.beachDistance` = 380 (`WorldGen.cs:4058`).
     x < 380 || x > width - 380
 }
 
@@ -153,7 +153,7 @@ pub(crate) fn settle_liquids(world: &mut World, gv: &GenVars, remix: bool) {
     sys.set_gen_shimmer_position(gv.shimmer_position);
     // `GenVars.dungeonGenVars` on a classic world has one entry — the
     // potential outer bounds the local copy used to test inline.
-    sys.set_gen_dungeon_context(Some(dungeon_context(world)));
+    sys.set_gen_dungeon_context(Some(dungeon_context(world, gv)));
 
     // `Liquid.worldGenTilesIgnoreWater(ignoreSolids: true)` (`:16250`).
     sys.world_gen_tiles_ignore_water(true);
@@ -207,7 +207,7 @@ pub(crate) fn do_extra_liquid_add_liquid(
         return;
     }
     let dual = world.micro_seeds.contains(MicroSeedFlags::DUAL_DUNGEONS);
-    let underworld_layer = world.height - 200; // Main.UnderworldLayer (`Main.cs:2790`)
+    let underworld_layer = world.height - 200; // Main.UnderworldLayer (`Main.cs:3000`)
     let world_surface = world.world_surface;
     let (width, height) = (world.width, world.height);
     for i in 40..width - 40 {
@@ -259,11 +259,11 @@ fn is_considered_any_dungeon_wall(wall: u16, gv: &GenVars) -> bool {
     })
 }
 
-/// `WorldGen.LiquidInteractionsCleanup` (`WorldGen.cs:23672-23799`): every
+/// `WorldGen.LiquidInteractionsCleanup` (`WorldGen.cs:23936-24063`): every
 /// obsidian 56 / shimmer-block 659 cell is cleared and refilled to 255 with
 /// the single liquid kind its open neighbours hold (a mixed neighbourhood
 /// keeps the block; an empty one defaults by block type — 56 → lava,
-/// 659 → shimmer). The `:23753-23756` up-neighbour shimmer arm increments
+/// 659 → shimmer). The `:24017-24020` up-neighbour shimmer arm increments
 /// the WATER counter (`num5++`) — a C# quirk kept verbatim.
 pub(crate) fn liquid_interactions_cleanup(world: &mut World) {
     for i in 1..world.width - 2 {
@@ -276,7 +276,7 @@ pub(crate) fn liquid_interactions_cleanup(world: &mut World) {
             world.tiles[idx].liquid = 0;
             world.tiles[idx].clear_liquid_kind();
             // The four neighbours' kinds — only an INACTIVE liquid cell
-            // contributes (`:23689-23692`).
+            // contributes (`:23953-23956`).
             let kind_of = |t: Tile| -> i32 {
                 if !t.active() && t.liquid > 0 {
                     kind_code(t.liquid_kind()) as i32
@@ -288,9 +288,9 @@ pub(crate) fn liquid_interactions_cleanup(world: &mut World) {
             let num2 = kind_of(at(world, i + 1, j));
             let num3 = kind_of(at(world, i, j - 1));
             let num4 = kind_of(at(world, i, j + 1));
-            // The per-kind neighbour counters (`:23697-23760`), verbatim:
+            // The per-kind neighbour counters (`:23957-24024`), verbatim:
             // water → num5, lava → num6, honey → num7, shimmer → num8 —
-            // EXCEPT the UP neighbour's shimmer arm (`:23753-23756`) which
+            // EXCEPT the UP neighbour's shimmer arm (`:24017-24020`) which
             // the C# writes as `num5++` (a water increment), a quirk kept 1:1.
             let (mut num5, mut num6, mut num7, mut num8) = (0, 0, 0, 0);
             if num == 0 { num5 += 1; }
@@ -307,7 +307,7 @@ pub(crate) fn liquid_interactions_cleanup(world: &mut World) {
             if num4 == 2 { num7 += 1; }
             if num == 3 { num8 += 1; }
             if num2 == 3 { num8 += 1; }
-            if num3 == 3 { num5 += 1; } // the :23755 quirk (water, not shimmer)
+            if num3 == 3 { num5 += 1; } // the :24019 quirk (water, not shimmer)
             if num4 == 3 { num8 += 1; }
             let mixed = (num5 > 0 && (num6 > 0 || num7 > 0 || num8 > 0))
                 || (num6 > 0 && (num5 > 0 || num7 > 0 || num8 > 0))
@@ -333,49 +333,59 @@ pub(crate) fn liquid_interactions_cleanup(world: &mut World) {
             } else if num8 > 0 {
                 liquid_type = 3;
             }
-            // `tile.ClearEverything()` (`Tile.cs:110-121`) then the refill.
+            // `tile.ClearEverything()` (`Tile.cs:110-121`) then the refill:
+            // the headers that live in the port's `World` side tables (paint/
+            // coating `extras`, the four wire channels) clear with it.
             world.tiles[idx] = Tile::default();
+            world.set_extras_at(idx, 0);
+            for color in [
+                crate::wiring::WireColor::Red,
+                crate::wiring::WireColor::Blue,
+                crate::wiring::WireColor::Green,
+                crate::wiring::WireColor::Yellow,
+            ] {
+                world.wires.set(i, j, color, false);
+            }
             world.tiles[idx].liquid = u8::MAX;
             set_kind_code(&mut world.tiles[idx], liquid_type);
         }
     }
 }
 
-/// `DungeonUtils.CreatePotentialDungeonBounds` (`DungeonUtils.cs:2067-2087`,
-/// the `DungeonCrawler.cs:109` call) over the port's single-dungeon world:
-/// 0.1 middle / 0.05 edge widths, the surface+10 / underworld−10 rows, the
-/// dungeon side fixed Right (M5-BIOME). The `DungeonBounds` setters clamp to
-/// `10..max−10` (`DungeonBounds.cs:53-98`) and `CalculateHitbox` bumps a
-/// degenerate extent (`:310-322`). Returns the half-open
-/// `(left, top, right, bottom)` the union `GenDungeonContext` consumes.
-fn potential_dungeon_bounds(world: &World) -> (i32, i32, i32, i32) {
-    let (w, h) = (world.width, world.height);
-    let percent_on_top = (world.world_surface + 10.0) / h as f64;
-    // `Main.UnderworldLayer` = maxTilesY − 200 (`Main.cs:2790`).
-    let percent_on_bottom = (h - 200 - 10) as f64 / h as f64;
-    let num = 0.1 / 2.0;
-    // The `DungeonBounds` setter clamp (`:53-98`): `Clamp(value, 10, max-10)`
-    // with the axis maximum (x uses maxTilesX, y uses maxTilesY).
-    let clamp_x = |v: i32| v.clamp(10, w - 10);
-    let clamp_y = |v: i32| v.clamp(10, h - 10);
-    // leftDungeon = false (the port's dungeon sits Right).
-    let left = clamp_x((w as f64 * (0.5 + num)) as i32);
-    let right = clamp_x(w - (w as f64 * 0.05) as i32);
-    let top = clamp_y((h as f64 * percent_on_top) as i32);
-    let bottom = clamp_y((h as f64 * percent_on_bottom) as i32);
-    // CalculateHitbox's degenerate-extent bump.
-    let right = if right <= left { left + 1 } else { right };
-    let bottom = if bottom <= top { top + 1 } else { bottom };
-    (left, top, right, bottom)
-}
-
 /// The `GenVars.dungeonGenVars` carry: one outer potential-bounds entry per
-/// dungeon (a classic world has exactly one). No style-wall extensions on a
-/// classic world (`extra_dungeon_walls` empty).
-pub(crate) fn dungeon_context(world: &World) -> GenDungeonContext {
-    let (left, top, right, bottom) = potential_dungeon_bounds(world);
+/// dungeon (`DungeonUtils.InAnyPotentialDungeonBounds` walks every entry,
+/// `DungeonUtils.cs:2141-2153`). On a dual-dungeon world the two
+/// `gv.dual_dungeons.dungeons[i].outer` hitboxes are the two entries and
+/// `extra_dungeon_walls` is the union of each style's `BrickWallType` +
+/// `ExtraWallTypes` (`DungeonCrawler.cs:164,175-181`, `DungeonTileSets::build`)
+/// that `IsConsideredDungeonWall(allDungeons: true)` (`:1944-1951`) reads; a
+/// classic world keeps one rect (`dungeonSide` via `gv.dungeon_side_left`,
+/// `DungeonCrawler.cs:109`) and no style extensions.
+pub(crate) fn dungeon_context(world: &World, gv: &GenVars) -> GenDungeonContext {
+    if let Some(setup) = gv.dual_dungeons.as_ref() {
+        let outer_bounds = setup
+            .dungeons
+            .iter()
+            .map(|d| (d.outer.left(), d.outer.top(), d.outer.right(), d.outer.bottom()))
+            .collect();
+        let extra_dungeon_walls = super::not_the_bees::dual_dungeon_tile_sets(gv)
+            .map(|sets| sets.is_dungeon_wall)
+            .unwrap_or_default();
+        return GenDungeonContext { outer_bounds, extra_dungeon_walls };
+    }
+    let entrance_underground = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
+    let (_inner, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+        world.width,
+        world.height,
+        world.world_surface,
+        world.surface_high,
+        world.height - 200,
+        gv.dungeon_side_left,
+        entrance_underground,
+    );
     GenDungeonContext {
-        outer_bounds: vec![(left, top, right, bottom)],
+        outer_bounds: vec![(outer.left(), outer.top(), outer.right(), outer.bottom())],
         extra_dungeon_walls: Vec::new(),
     }
 }
@@ -416,7 +426,7 @@ mod tests {
     /// A 40×240 basin: stone floor at y=25, walls at x=0/39, open air above.
     fn basin() -> World {
         // The world is 240 tall so the fixture content sits ABOVE the C#
-        // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:2790`, the
+        // `Main.UnderworldLayer = maxTilesY - 200` (`Main.cs:3000`, the
         // evaporation band of `Liquid.cs:466`): a 30-tall world puts every
         // row below its own underworld line and the settle loop evaporates
         // the water it is meant to level. The real gen world is 1200 tall.
@@ -515,7 +525,7 @@ mod tests {
 
     #[test]
     fn the_cleanup_refills_a_lone_obsidian_block() {
-        // LiquidInteractionsCleanup (:23672-23799): an obsidian 56 with only
+        // LiquidInteractionsCleanup (:23936-24063): an obsidian 56 with only
         // water neighbours is cleared and refilled to 255 water.
         let mut w = basin();
         let i = w.index(20, 24);

@@ -276,7 +276,9 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
                     if s.row < 7 {
                         s.row = 7;
                     }
-                    s.counter += i.vx.abs() * 2.0;
+                    // `NPC.cs:72524`: `frameCounter += Math.Abs(velocity.X) * 2f`
+                    // (f32 product widened into the double accumulator).
+                    s.counter += (i.vx.abs() * 2.0f32) as f64;
                     if s.counter > 6.0 {
                         s.row += 1;
                         s.counter = 0.0;
@@ -337,7 +339,7 @@ pub fn find_frame_high2(kind: FindFrameKind, s: &mut FrameState, i: &FrameInput)
                 s.row = 0;
                 return;
             }
-            s.counter += i.vx.abs();
+            s.counter += i.vx.abs() as f64;
             if s.counter < 8.0 {
                 s.row = 0;
             } else if s.counter < 16.0 {

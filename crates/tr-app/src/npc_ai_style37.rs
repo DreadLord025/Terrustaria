@@ -1131,6 +1131,17 @@ pub fn probe_step_with_env(
     players: &[TargetCandidate],
     env: &ProbeEnv,
 ) -> Option<ProbeShot> {
+    // `getGoodAdjustments` (`NPC.cs:18121-18135`): in a For-the-Worthy world
+    // type 139 does `scale *= 1.6f` then `width = height = (int)(30 * 1.6)
+    // = 48` inside `SetDefaults`. One-shot (size_override latches the box).
+    if world.seeds.contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY)
+        && n.size_override.is_none()
+    {
+        let scale = n.scale * 1.6;
+        n.scale = scale;
+        let side = (n.size().0 * scale) as i32 as f32;
+        n.size_override = Some((side, side));
+    }
     // `:50847-50849` — `target < 0 || target <= 255 || dead`: the middle
     // term is ALWAYS true (the 255-slot array), so AI_005 re-picks the
     // target EVERY tick — unlike AI_037's `== 255` sentinel gate.
@@ -1391,8 +1402,9 @@ pub fn probe_step_with_env(
     // `:51512-51515` — the day/dead despawn sink. `flag` (`player.dead`) is
     // unreachable (see `GetTargetData`), and 139 is not in the C#
     // exclusion list, so a daytime Probe sinks and starts its 10-tick
-    // despawn window.
-    if world.day_time {
+    // despawn window. `Main.IsItDay()` (`Main.cs:64539-64546`) is hard
+    // false on a Remix world before it reads `dayTime` (the style31/32 fold).
+    if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) && world.day_time {
         n.vy -= num2 * 2.0;
         n.encourage_despawn_post_tick(10);
     }
@@ -1410,13 +1422,11 @@ pub fn probe_step_with_env(
         n.net_update = true;
     }
     // `:91729-91741` — the `noTileCollide` framework integration, AFTER the
-    // AI's velocity writes (the C# `UpdateNPC` position += velocity).
+    // AI's velocity writes (the C# `UpdateNPC` position += velocity). No
+    // off-world kill here: `UpdateNPC`/`AI_005` have no such rule for 139
+    // (`NPC.cs:91733-91742`), and C# only moves position + checks water.
     n.x += n.vx;
     n.y += n.vy;
-    // The off-world guard (the framework shape, `worm_head_step`).
-    if n.y > world.height as f32 * 16.0 + 200.0 {
-        n.hp = 0;
-    }
     shot
 }
 
@@ -1534,6 +1544,16 @@ pub fn destroyer_family_step_with_net_mode(
         // index + 1, never the compacting index (`npcs[0]` would give 0).
         let who = (head + 1) as f32;
         npcs[head].ai[3] = who;
+        // `NPC.cs:81747` + `:18109-18112` — in getGoodWorld the head's
+        // `SetDefaults` already applied `getGoodAdjustments` (scale 1.625,
+        // (int)(47 * 1.625) = 76 box), so the chain anchor (`:50435`) uses
+        // the scaled box. One-shot (size_override latches the box).
+        if get_good_world && npcs[head].size_override.is_none() {
+            let scale = npcs[head].scale * 1.3;
+            npcs[head].scale = scale;
+            let side = (npcs[head].size().0 * scale) as i32 as f32;
+            npcs[head].size_override = Some((side, side));
+        }
         let (hw, hh) = npcs[head].size();
         // `:50435` — the bottom-centre anchor (the integer casts;
         // `base.width / 2` is INTEGER division).
@@ -1548,10 +1568,25 @@ pub fn destroyer_family_step_with_net_mode(
             } else {
                 NpcKind::TheDestroyerBody
             };
-            let (cw, ch) = kind.size();
+            let (bw, bh) = kind.size();
+            // `NPC.cs:81747` + `:18113-18119`, `:18134-18135` — in
+            // getGoodWorld `SetDefaults` scales 135/136 by 1.3 (1.25 ->
+            // 1.625) with the (int)(47 * 1.625) = 76 box, so NewNPC's
+            // bottom-centre anchor (`:81749`) uses the scaled box.
+            let (cw, ch, gscale) = if get_good_world {
+                let cap = 1.25f32 * 1.3;
+                let side = (bw * cap) as i32 as f32;
+                (side, side, Some(cap))
+            } else {
+                (bw, bh, None)
+            };
             // `NewNPC`'s `Bottom = (X, Y)` (`NPC.cs:81749`): the box's
             // bottom-centre lands on the anchor.
             let mut link = Npc::new(kind, spawn_x - cw * 0.5, spawn_y - ch, 1, 0.0);
+            if let Some(scale) = gscale {
+                link.scale = scale;
+                link.size_override = Some((cw, ch));
+            }
             link.hp = link.max_hp;
             link.worm_id = wid;
             link.seg_index = (j + 1) as u32;
@@ -2837,5 +2872,62 @@ mod tests {
         }
         assert!(anchor.is_some(), "a 0 rolls within 1000 tries");
         assert_eq!(body.ai[2], 1.0);
+    }
+
+    /// `NPC.cs:51512-51515` + `Main.cs:64539-64546` — the Probe day sink
+    /// reads `Main.IsItDay()` (false on a Remix world), and `:91729-91742`
+    /// has no off-world kill; FTW `getGoodAdjustments` (`:18121-18135`)
+    /// gives Probe scale 1.6 / 48 box and the 135/136 chain 1.625 / 76.
+    #[test]
+    fn s1_d_3_s37_probe_remix_day_and_ftw_sizes() {
+        let players = [cand(5000.0, 5000.0)];
+        // Remix daytime: no sink, no EncourageDespawn(10).
+        let mut remix = air();
+        remix.day_time = true;
+        remix.seeds.insert(tr_core::seeds::SeedFlags::REMIX);
+        let mut a = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        a.hp = a.max_hp;
+        probe_step_with_env(&mut a, &remix, &players, &ProbeEnv::default());
+        // Non-remix daytime: sink (-0.1) + EncourageDespawn(10).
+        let mut day = air();
+        day.day_time = true;
+        let mut b = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        b.hp = b.max_hp;
+        probe_step_with_env(&mut b, &day, &players, &ProbeEnv::default());
+        assert!(
+            (a.vy - b.vy - 0.1).abs() < 1e-4,
+            "remix day does not sink: {} vs {}",
+            a.vy,
+            b.vy
+        );
+        assert!(a.despawn_timer != 9, "remix: no EncourageDespawn(10)");
+        assert_eq!(b.despawn_timer, 9, "EncourageDespawn(10) post-tick -> 9");
+        // Off-world: no port-only kill below the world.
+        let w = air();
+        let mut low = Npc::new(NpcKind::Probe, 500.0, w.height as f32 * 16.0 + 500.0, 1, 0.0);
+        low.hp = low.max_hp;
+        probe_step_with_env(&mut low, &w, &players, &ProbeEnv::default());
+        assert!(low.hp > 0, "no off-world kill (NPC.cs:91729-91742)");
+        // FTW: Probe scale 1.6 / 48 box; head + chain links 1.625 / 76 box.
+        let mut ftw = air();
+        ftw.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut p = Npc::new(NpcKind::Probe, 500.0, 500.0, 1, 0.0);
+        p.hp = p.max_hp;
+        probe_step_with_env(&mut p, &ftw, &players, &ProbeEnv::default());
+        assert_eq!(p.size(), (48.0, 48.0));
+        assert!((p.scale - 1.6).abs() < 1e-4);
+        let h = head(500.0, 500.0);
+        let mut npcs = vec![h];
+        let mut rng = UnifiedRandom::new(5);
+        let mut next_id = 1u32;
+        let mut dust = DustPool::new();
+        let dctx = crate::npc::permissive_dust_ctx(&ftw);
+        destroyer_family_step(
+            &mut npcs, &ftw, &players, &mut rng, &mut next_id, 0, &mut dust, &dctx,
+        );
+        assert_eq!(npcs[0].size(), (76.0, 76.0), "FTW head 76 box");
+        assert_eq!(npcs[1].size(), (76.0, 76.0), "FTW body 76 box");
+        assert!((npcs[1].scale - 1.625).abs() < 1e-4);
+        assert_eq!(npcs[101].size(), (76.0, 76.0), "FTW tail 76 box");
     }
 }

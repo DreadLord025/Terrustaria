@@ -350,7 +350,10 @@ pub fn hover_description(
 /// (`advanced_hover`, `world_creation.rs`): [`HoverLatch::apply_bg`] feeds
 /// `draw_screen`'s Apply background and [`HoverLatch::description_title`]
 /// the description fallback; the draft rides the tab hops, so the C#
-/// state-object lifetime is preserved.
+/// state-object lifetime is preserved — `enter_front` clears the latch on a
+/// fresh open (C# `ClickAdvancedSeedMenu` constructs a new
+/// `UIWorldCreationAdvanced`, `UIWorldCreation.cs:509-515`) and keeps it on
+/// the SecretSeeds/keyboard Back hops (c23532).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HoverLatch {
     /// The Apply panel has been hovered at least once (`apply_hovered_ever`).

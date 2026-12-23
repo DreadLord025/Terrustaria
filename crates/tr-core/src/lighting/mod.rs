@@ -6,7 +6,7 @@
 //! and blurs it in two passes of four line sweeps. We do the same on demand for the
 //! rect the renderer is about to draw, so panning never shows unlit tiles. The
 //! compute/blur rect here is 60 tiles per side — that 28 plus the D3 `CACHE_MARGIN`
-//! (32), a deliberate deviation recorded in `docs/ANALYSIS.md:769-773`; vanilla stops
+//! (32), a deliberate deviation recorded in `docs/ANALYSIS.md:801-807`; vanilla stops
 //! at 28 (`LightingEngine.cs:120`).
 //!
 //! [`LightEngine`] is the seam the renderer and simulation code talk through,
@@ -38,7 +38,7 @@ pub const AREA_PADDING: i32 = 28;
 /// always keeps at least `AREA_PADDING` of computed context around it. The seeded and
 /// blurred rect is therefore `AREA_PADDING + CACHE_MARGIN` = 60 tiles per side, not
 /// vanilla's 28 (`LightingEngine.cs:120`, `area.Inflate(28, 28)`) — a deliberate D3
-/// deviation documented in `docs/ANALYSIS.md:769-773`, not a defect.
+/// deviation documented in `docs/ANALYSIS.md:801-807`, not a defect.
 pub const CACHE_MARGIN: i32 = 32;
 
 /// Rects with at least this many cells seed and sweep rows on Rayon's persistent
@@ -91,12 +91,12 @@ pub struct LightMap {
     pub h: i32,
     /// The caller's visible rect (the pre-padding `compute` args), as the
     /// INCLUSIVE tile bounds `[x0, x0 + w - 1]` the C# `Rectangle` carries
-    /// (`LightingEngine.cs:252-269`); `visible_x0 + visible_w` is the
+    /// (`LightingEngine.cs:249-276`); `visible_x0 + visible_w` is the
     /// exclusive end the map export loops to. `x0/y0/w/h` above are the
     /// padded computation rect; consumers that mirror the engine's `area`
     /// (the map export) read this pair AS-IS. `ExportToMiniMap`'s `+28 / -56`
     /// is applied to `_activeProcessedArea` (the already 28-inflated scan
-    /// rect from `ProcessScan`, `:117`), so it collapses to this rect — the
+    /// rect from `ProcessScan`, `:118`), so it collapses to this rect — the
     /// map consumer must NOT inset it a second time. Zeroed (`Rectangle.Empty`)
     /// while the map holds a legacy presentation (`present_legacy`): the legacy
     /// engine has no `_activeProcessedArea` and exports to the map from
@@ -136,7 +136,7 @@ pub struct LightMap {
     /// active/working maps on `Present` (`LightingEngine.cs:140`), so the
     /// value a blur reads is the one that map held as *active* two blurs ago.
     /// `UpdateLightDecay` only assigns it for the styles its switch lists
-    /// (`LightingEngine.cs:147-182`, no `default`), so an unlisted style keeps
+    /// (`LightingEngine.cs:150-185`, no `default`), so an unlisted style keeps
     /// the slot's old vector instead of resetting to [`DEFAULT_WATER_DECAY`].
     pub(super) water_decay: [[f32; 3]; 2],
     /// Which `water_decay` slot the next blur reads/writes; flipped on
@@ -281,8 +281,9 @@ impl LightMap {
     /// first), exactly like the original's `slices` array, which the draw pass
     /// maps onto the 4/8/4 px quad grid of a solid block. The vanilla tile
     /// consumer performs the single `(slice + own) * 0.5`
-    /// (`TileDrawing.cs:3578-3580`); [`Self::slice9`] folds the centre in for
-    /// the cave-background consumer, which averages inline (`Main.cs:53238-53240`).
+    /// (`GameContent/Drawing/TileDrawing.cs:3552` call, `:3603-3605` average);
+    /// [`Self::slice9`] folds the centre in for the cave-background consumer,
+    /// which averages inline (`Main.cs:54377` call, `:54458-54460` average).
     pub fn slice9_raw(&self, x: i32, y: i32) -> [[f32; 3]; 9] {
         let mut out = [[0.0f32; 3]; 9];
         for dy in -1i32..=1 {
@@ -295,9 +296,9 @@ impl LightMap {
 
     /// `Lighting.GetColor9Slice` folded with the centre tile: nine 3x3 light
     /// samples averaged with the centre (`(neighbour + own) * 0.5`). This is
-    /// the cave-background consumer's `(color + slice) / 2` (`Main.cs:53238`);
+    /// the cave-background consumer's `(color + slice) / 2` (`Main.cs:54458-54460`);
     /// the tile consumer must use [`Self::slice9_raw`] so its own
-    /// `(slice + own) * 0.5` (`TileDrawing.cs:3578-3580`) averages exactly once.
+    /// `(slice + own) * 0.5` (`GameContent/Drawing/TileDrawing.cs:3603-3605`) averages exactly once.
     pub fn slice9(&self, x: i32, y: i32) -> [[f32; 3]; 9] {
         let own = self.get(x, y);
         let mut out = self.slice9_raw(x, y);
@@ -346,7 +347,8 @@ impl LightMap {
     /// samples. Each quadrant takes the **darker** of its two axis neighbours
     /// with no centre blend. [`Self::quad4`] folds the centre in for the
     /// cave-background consumer; the tile consumer averages once itself
-    /// (`(slice + own) * 0.5`, `TileDrawing.cs:3618-3620`).
+    /// (`(slice + own) * 0.5`, `GameContent/Drawing/TileDrawing.cs:3635` call,
+    /// `:3661-3663` average).
     pub fn quad4_raw(&self, x: i32, y: i32) -> [[f32; 3]; 4] {
         let up = self.get(x, y - 1);
         let down = self.get(x, y + 1);
@@ -367,7 +369,7 @@ impl LightMap {
     /// samples, each the **darker** axis neighbour averaged with this tile
     /// (`(slice + own) * 0.5`) — the cave-background consumer's form. The tile
     /// consumer must use [`Self::quad4_raw`] so it averages exactly once
-    /// (`TileDrawing.cs:3618-3620`).
+    /// (`GameContent/Drawing/TileDrawing.cs:3635` call, `:3661-3663` average).
     pub fn quad4(&self, x: i32, y: i32) -> [[f32; 3]; 4] {
         let own = self.get(x, y);
         self.quad4_raw(x, y).map(|n| {

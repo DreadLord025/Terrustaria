@@ -46,16 +46,19 @@
 //! | `CoordinateFullWidth/Height` :1605/:1621 (`Calculate` :1805) | [`TileObjectDef::coordinate_full_width`] / [`TileObjectDef::coordinate_full_height`] |
 //! | `Style` :976 / `StyleHorizontal` :943 | `style` / `style_horizontal` |
 //! | `StyleWrapLimit` :1009 / `StyleLineSkip` :1108 / `StyleMultiplier` :1141 | `style_wrap_limit` / `style_line_skip` / `style_multiplier` |
+//! | `StyleWrapLimitVisualOverride` / `styleLineSkipVisualOverride` (`TileObjectStyleModule`) | `style_wrap_limit_visual_override` / `style_line_skip_visual_override` (`Option<i32>`) |
+//! | `DrawXOffset` / `DrawYOffset` / `DrawFlipHorizontal/Vertical` / `DrawStepDown` (`TileObjectDrawModule`) | `draw_x_offset` / `draw_y_offset` / `draw_flip_horizontal` / `draw_flip_vertical` / `draw_step_down` |
+//! | `DrawStyleOffset` / `DrawFrameOffsets` (`TileObjectCoordsModule`) | `draw_style_offset` / `draw_frame_offsets` |
 //! | `Alternates` (`addAlternate` :2097) | `alternates` |
 //! | `SubTiles` (`addSubTile` :2015) | `subtiles` |
 //! | `TryGetTileBounds` :5163-5194 | [`try_get_tile_bounds`] (W4-d113 coordinate walk; its `GetTileData(Tile)` seam :5167 is [`get_tile_data_for_tile`], wired by the production entry) |
 //!
 //! Not ported (follow-ups, by design):
-//! - **Draw fields** (`DrawYOffset`, `DrawStyleOffset`, `DrawStepDown`,
-//!   `DrawFlipHorizontal/Vertical`, `DrawFrameOffsets`,
-//!   `StyleWrapLimitVisualOverride`): render-only (S1-F-9 DrawData scope); the
-//!   generator parses them (they ride the same copy-on-write machinery) but
-//!   does not emit them.
+//! - **Placement-preview draw** (`TileObject.DrawPreview`, `TileObject.cs:855-953`):
+//!   the draw data IS carried on [`TileObjectDef`] (draw offsets, flips, step
+//!   down, style offset, frame offsets, visual style overrides — emitted by
+//!   `tools/GenTileObjectData/gen.py`), but the preview draw itself
+//!   (`tile_pass::PlacementPreviewGate`) is still an unwired stub (`S1-F-9`).
 //! - **Runtime hook bodies** (`Chest.FindEmptyChest` TileObjectData.cs:3464,
 //!   `Chest.AfterPlacement_Hook` :3465, `WorldGen.PlantCheck_CanPlaceHook`,
 //!   the `TE*` tile-entity hooks): the generated defs carry the C# method NAME
@@ -340,6 +343,28 @@ pub struct TileObjectDef {
     pub style_wrap_limit: i32,
     pub style_multiplier: i32,
     pub style_line_skip: i32,
+    /// `DrawXOffset` / `DrawYOffset` (`TileObjectDrawModule`); audit 4
+    /// c29316/c29318/c29321. Consumed by `TileObject.DrawPreview`
+    /// (`TileObject.cs:869-911`) — the preview draw seam is still unported.
+    pub draw_x_offset: i32,
+    pub draw_y_offset: i32,
+    /// `DrawFlipHorizontal` / `DrawFlipVertical` (`TileObjectDrawModule`).
+    pub draw_flip_horizontal: bool,
+    pub draw_flip_vertical: bool,
+    /// `DrawStepDown` (`TileObjectDrawModule`).
+    pub draw_step_down: i32,
+    /// `DrawStyleOffset` (`TileObjectCoordsModule`).
+    pub draw_style_offset: i32,
+    /// `DrawFrameOffsets` (`Rectangle[width, height]`, row-major per X column
+    /// as `(X, Y, Width, Height)`; `TileObject.cs:951-957`).
+    pub draw_frame_offsets: &'static [&'static [(i32, i32, i32, i32)]],
+    /// `StyleWrapLimitVisualOverride` (`int?`, `TileObjectStyleModule:15`);
+    /// audit 4 c29314/c29322 — 37 on 87/88, 56 on 18/42/100/104/139, 53 on
+    /// 172, 2 on 617.
+    pub style_wrap_limit_visual_override: Option<i32>,
+    /// `styleLineSkipVisualOverride` (`int?`, `TileObjectStyleModule:17`);
+    /// audit 4 c29322 — 2 on 42/139, 0 on 617.
+    pub style_line_skip_visual_override: Option<i32>,
     pub alternates: &'static [TileObjectDef],
     pub subtiles: &'static [(u16, &'static TileObjectDef)],
     /// `Main.tileFrameImportant[type]` (`Main.cs:7637-7656` for the wooden set);
@@ -462,6 +487,15 @@ const fn base_def() -> TileObjectDef {
         style_wrap_limit: 0,
         style_multiplier: 1,
         style_line_skip: 1,
+        draw_x_offset: 0,
+        draw_y_offset: 0,
+        draw_flip_horizontal: false,
+        draw_flip_vertical: false,
+        draw_step_down: 0,
+        draw_style_offset: 0,
+        draw_frame_offsets: &[],
+        style_wrap_limit_visual_override: None,
+        style_line_skip_visual_override: None,
         alternates: &[],
         subtiles: &[],
         frame_important: false,
@@ -4702,6 +4736,62 @@ mod tests {
         assert!(chest.hook_check_if_can_place.processed_coordinates);
         assert_eq!(chest.hook_post_place_my_player.callback, "Chest.AfterPlacement_Hook");
         assert!(chest.hook_check_if_can_place.hook.is_none(), "the body is a wave-B callback");
+    }
+
+    /// Audit 4 c29314/c29316/c29318/c29321/c29322: the generated draw poses
+    /// (`DrawX/YOffset`, flips, `DrawStyleOffset`, `DrawFrameOffsets`) and
+    /// visual style overrides match `Initialize` (`TileObject.cs:869-953` is
+    /// the sole consumer — the still-unported `DrawPreview`).
+    #[test]
+    fn audit4_draw_offsets_and_visual_style_overrides() {
+        let d = |k: u16| def_for_tile(k).unwrap();
+        // StyleWrapLimitVisualOverride = 37 on 87/88 (+ their sub-tiles).
+        assert_eq!(d(87).style_wrap_limit_visual_override, Some(37)); // :3245
+        assert_eq!(d(88).style_wrap_limit_visual_override, Some(37)); // :3201
+        assert_eq!(
+            get_tile_data(d(87), 15, 0).unwrap().style_wrap_limit_visual_override,
+            Some(37)
+        );
+        assert_eq!(
+            get_tile_data(d(88), 9, 0).unwrap().style_wrap_limit_visual_override,
+            Some(37)
+        );
+        // DrawYOffset: -2 on 95/126, +2 on 104/105/132..136, -4 on 174.
+        assert_eq!(d(95).draw_y_offset, -2); // :3560
+        assert_eq!(d(126).draw_y_offset, -2); // :3566
+        assert_eq!(d(104).draw_y_offset, 2); // :3026
+        assert_eq!(d(105).draw_y_offset, 2); // :3009
+        for k in [132u16, 133, 134, 135, 136] {
+            assert_eq!(d(k).draw_y_offset, 2, "kind {k}");
+        }
+        // D_136 alternates carry DrawXOffset ±2 (:4566/:4571).
+        assert_eq!(get_tile_data(d(136), 0, 1).unwrap().draw_x_offset, 2);
+        assert_eq!(get_tile_data(d(136), 0, 2).unwrap().draw_x_offset, -2);
+        // D_104 sub-tiles 17/43 inherit the 56 override (:3028).
+        assert_eq!(
+            get_tile_data(d(104), 17, 0).unwrap().style_wrap_limit_visual_override,
+            Some(56)
+        );
+        // D_139: DrawYOffset 2 + wrap override 56 + line-skip override 2.
+        assert_eq!(d(139).draw_y_offset, 2); // :3531
+        assert_eq!(d(139).style_wrap_limit_visual_override, Some(56)); // :3532
+        assert_eq!(d(139).style_line_skip_visual_override, Some(2)); // :3533
+        // D_142/143 DrawYOffset 2 (:3666/:3670); D_171 2 (:2171); D_174 -4 (:2392).
+        assert_eq!(d(142).draw_y_offset, 2);
+        assert_eq!(d(143).draw_y_offset, 2);
+        assert_eq!(d(171).draw_y_offset, 2);
+        assert_eq!(d(174).draw_y_offset, -4);
+        // D_172 StyleWrapLimitVisualOverride 53 (:3579), sub-tile 13/43 inherits.
+        assert_eq!(d(172).style_wrap_limit_visual_override, Some(53));
+        assert_eq!(
+            get_tile_data(d(172), 13, 0).unwrap().style_wrap_limit_visual_override,
+            Some(53)
+        );
+        // DrawFlipHorizontal on 20 (:4876) and DrawFrameOffsets (:4005/:3640).
+        assert!(d(20).draw_flip_horizontal);
+        assert_eq!(d(698).draw_x_offset, 10);
+        assert_eq!(d(698).draw_frame_offsets, &[&[(0, 0, 20, 0), (0, -2, 20, 28)]]);
+        assert_eq!(d(711).draw_frame_offsets.len(), 2);
     }
 
     // ---- B2-4: the generated placement-hook bodies ------------------------

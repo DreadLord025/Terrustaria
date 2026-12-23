@@ -247,6 +247,12 @@ pub(crate) fn push_platform_side_fill(
 ) -> u32 {
     let [sx, sy, sw, sh] = fill.src;
     if let Some(uv) = sheet_uv(sx as f32, sy as f32, sw as f32, sh as f32) {
+        // C# arms `Main.tileBatch.SetLayer(Layer_BehindTiles, 0)` right
+        // before the side-fill draw (`TileDrawing.cs:1546`/`:1556`,
+        // stack 1 on the glow twins `:1402`/`:1416`).
+        if let Some((layer, stack)) = platform_side_fill_layer(fill, 0) {
+            r.set_tile_layer(layer, stack);
+        }
         r.push_sprite_paint(
             [pos[0], pos[1] + 16.0],
             [sw as f32, sh as f32],

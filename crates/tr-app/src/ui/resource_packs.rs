@@ -951,6 +951,8 @@ pub(crate) fn draw(
     state: &mut PackSelectionState,
     screen: Vec2,
     mouse: Vec2,
+    scroll_drag: bool,
+    scroll_drag_enabled: bool,
 ) -> Option<&'static str> {
     let header_text = crate::lang::text("UI.ResourcePacks");
     let header_w = death_width(r, lookups, &header_text);
@@ -988,9 +990,31 @@ pub(crate) fn draw(
     let sep = trunc_rect(l.separator);
     r.push_ui_sprite([sep[0], sep[1]], [sep[2], sep[3]], white, sep_color);
 
-    // The two lists.
-    draw_list(r, lookups, state, &l, &available, false, divider_h, mouse);
-    draw_list(r, lookups, state, &l, &enabled, true, divider_h, mouse);
+    // The two lists. `scroll_drag_enabled` says which bar the App's drag
+    // latch (`front_scroll_drag`) belongs to: false = available, true =
+    // enabled (`UIScrollbar._isDragging`, `UIScrollbar.cs:122`).
+    draw_list(
+        r,
+        lookups,
+        state,
+        &l,
+        &available,
+        false,
+        divider_h,
+        mouse,
+        scroll_drag && !scroll_drag_enabled,
+    );
+    draw_list(
+        r,
+        lookups,
+        state,
+        &l,
+        &enabled,
+        true,
+        divider_h,
+        mouse,
+        scroll_drag && scroll_drag_enabled,
+    );
 
     // The titles (`:354-369`, `UpdateTitles`): UIText scale 1, both centred
     // in their half-column boxes (the ctor TextOriginX 0.5, `UIText.cs:84`).
@@ -1099,6 +1123,7 @@ fn draw_list(
     enabled_list: bool,
     divider_h: f32,
     mouse: Vec2,
+    dragging: bool,
 ) {
     let (list, scroll, bar) = if enabled_list {
         (l.enabled_list, state.enabled_scroll, l.enabled_bar)
@@ -1137,11 +1162,11 @@ fn draw_list(
     // `Images/UI/Scrollbar` (`UIScrollbar.cs:56-66`), not `draw_scrollbar`'s
     // Cyan `Scrollbar2` default (`panel.rs:345-360`).
     // The handle alpha is live per frame (`UIScrollbar.cs:114-123`): 1.0
-    // while the truncated pointer is inside `GetHandleRectangle()`, else
-    // 0.85. The `_isDragging` half of the C# condition lives on the App
-    // (`front_scroll_drag`/`front_scroll_drag_enabled`) and is not an
-    // argument of this draw yet — cross-file seam, see the report.
-    let handle_alpha = scrollbar_handle_alpha(bar, list[3], content_h, scroll, mouse, false);
+    // while the truncated pointer is inside `GetHandleRectangle()` OR while
+    // this bar is the one being dragged (`_isDragging`, passed as
+    // `dragging` from `front_scroll_drag`/`front_scroll_drag_enabled`), else
+    // 0.85 (c1141).
+    let handle_alpha = scrollbar_handle_alpha(bar, list[3], content_h, scroll, mouse, dragging);
     panel::draw_scrollbar_themed(
         r,
         lookups,

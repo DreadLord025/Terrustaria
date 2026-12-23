@@ -1,10 +1,11 @@
-//! `WorldGen.ShakeTree`'s loot ladder (`WorldGen.cs:63163-63403`), W4-g17
+//! `WorldGen.ShakeTree`'s loot ladder (`WorldGen.cs:63789-64031`), W4-g17
 //! wiring wave 2 — the genRand item/NPC/projectile arms that run BETWEEN
-//! the shake dedupe/walk (`tree::shake_tree_resolve`, `:63133-63162`) and
-//! the FX tail (`tree::shake_tree_fx_at`, `:63404-63417`).
+//! the shake dedupe/walk (`tree::shake_tree_resolve`, `:63757-63788`) and
+//! the FX tail (`tree::shake_tree_fx_at`, `:64032-64046`) out of the
+//! `ShakeTree` body (`WorldGen.cs:63757-64047`).
 //!
-//! The axe fail tick (`axe_tile_hit`, `Player.cs:45758` → `KillTile(fail:
-//! true)` → `WorldGen.cs:63710-63714`) resolves the shake site ONCE, runs
+//! The axe fail tick (`axe_tile_hit`, `Player.cs:46166` → `KillTile(fail:
+//! true)` → `WorldGen.cs:64338-64343`) resolves the shake site ONCE, runs
 //! this ladder, then the FX tail — the C# order. The i30 axe-chop lane owns
 //! the chop/damage book and the per-cell BREAK drops (`KillTile_GetItemDrops`
 //! via `break_tile`); this is the per-shake loot, a different system.
@@ -19,35 +20,37 @@
 //!   the fairy/owl/macaw `NextFromList` picks, the tenth `Next(4)`, the
 //!   bird-burst point/velocity rolls, the gold-critter `RollLuck`, and the
 //!   `Item.NewItem`/`NPC.NewNPC` internals) ride the `UpdatePlayers` stream
-//!   (the ItemCheck swap, `Main.cs:17754`).
-//! * `Player.GetClosestRollLuck` (`Player.cs:18236-18239` → `RollLuck` →
-//!   `Luck.RollLuck`, `Luck.cs:5-14`) draws on `Main.rand` via
+//!   (the ItemCheck lane, `Player.cs:43000`).
+//! * `Player.GetClosestRollLuck` (`Player.cs:18337-18340` → `RollLuck` →
+//!   `Luck.RollLuck`, `GameContent/Luck.cs:5-16`) draws on `Main.rand` via
 //!   `tr_core::loot::roll_luck`; `NPC.goldCritterChance` = 400
-//!   (`NPC.cs:95159`).
+//!   (`NPC.cs:6061`).
 //!
 //! ## Documented stand-ins / drops
 //!
-//! * `Item.NewItem`'s `prefix: 0` (every arm but `:63225`) draws NO prefix
-//!   (`Item.cs:511-514` returns before `CanHavePrefixes`); the port's
+//! * `Item.NewItem`'s `prefix: 0` (every arm but `:63851`) draws NO prefix
+//!   (`Item.cs:504-512` returns before `CanHavePrefixes`); the port's
 //!   `spawn_item_drop` rolls the natural `Prefix(-1)` — the house-wide
-//!   recorded deviation (`items.rs:767-770`). The `:63225` arm's
+//!   recorded deviation (`docs/ANALYSIS.md`, "The gore wiring wave 2" — the
+//!   ShakeTree loot-ladder entry). The `:63851` arm's
 //!   `noPrefix ? -4 : 0` maps to `roll_prefix(kind, -4, rng)` (clears to
-//!   none, `Item.cs` `prefixWeWant == -4`) vs the natural roll.
-//! * `Main.halloween`/`Main.xMas` have no port state (false) — the `:63215`
-//!   halloween pumpkin arm draws its `Next(35)` gate but never spawns.
-//! * Unported NPC kinds (the bird/squirrel/fairy/owl/macaw/butterfly/seagull/
-//!   hell-butterfly critters, the Crimera 173) consume their rolls then
-//!   spawn nothing — the `kind_from_net_id` convention (`npc/data.rs:3996`).
+//!   none, `Item.cs` `prefixWeWant == -4`, `:554`) vs the natural roll.
+//! * `Main.halloween` is the world's seasonal flag (`World.halloween`,
+//!   the `tr_core::season::check_halloween` gates): the `:63841` pumpkin
+//!   arm and the `:63923` raven arm fire in season.
+//! * Shake NPC kinds resolve through `kind_from_net_id` (`npc/data.rs:12618`;
+//!   the critters are rowed in `bestiary_roster`, the negative ids through
+//!   `NPCID.NetIdMap`), so every arm spawns its kind.
 //! * `NPC.NewNPC`'s `Bottom` anchor (`NPC.cs` `nPC.Bottom = new Vector2(X,
 //!   Y)`) maps to top-left `(X - w/2, Y - h)`; `timeLeft = activeTime*1.25`
-//!   = 937 (`NPC.cs:95186` activeTime 750) maps to `despawn_timer`. The
-//!   `CanBeReplacedByOtherNPCs` flag (the jungle bee `:63319`) is unported.
-//! * `Projectile.NewProjectile` for the getGood bomb (1136 `TrapBomb`/75) and
-//!   the jungle hive (655) rides `spawn_with_data_ai`; the `npcProj = true`
-//!   flag (`:63177`) is unported (no projectile field). Unrowed kinds
-//!   (75/655 and 1136 until the `TrapBomb` row lands in
-//!   `projectile/data.rs` — a cross-file follow-up) consume their rolls then
-//!   spawn nothing (`proj_data` returns None).
+//!   = 937 (`NPC.cs:6195` activeTime 750 → `:81751`) maps to
+//!   `despawn_timer`. The `CanBeReplacedByOtherNPCs` flag (the jungle bee
+//!   `:63945`) is unported.
+//! * `Projectile.NewProjectile` for the getGood bomb (1136 `TrapBomb`/75
+//!   `HappyBomb`) and the jungle hive (655 `BeeHive`) rides
+//!   `spawn_with_data_ai`; all three have ported `proj_data` rows
+//!   (`projectile/data.rs`). The `npcProj = true` flag (`:63803`) is
+//!   unported (no projectile field).
 
 use glam::Vec2;
 use tr_core::tree::{ShakeTreeSite, TreeType, is_palm_oasis_tree};
@@ -57,21 +60,16 @@ use crate::app::App;
 use crate::npc::Npc;
 use crate::world_sim::items::spawn_item_drop;
 
-/// `NPC.goldCritterChance` (`NPC.cs:95159`).
+/// `NPC.goldCritterChance` (`NPC.cs:6061`).
 const GOLD_CRITTER_CHANCE: i32 = 400;
 
-/// `Main.maxNPCs` (`InitData.cs:9`): `NPC.NewNPC`'s `GetAvailableNPCSlot`
-/// (`NPC.cs:80799-80819`) returns `Main.maxNPCs` and spawns nothing when no
+/// `Main.maxNPCs` (`InitData.cs:5`): `NPC.NewNPC`'s `GetAvailableNPCSlot`
+/// (`NPC.cs:81776-81807`) returns `Main.maxNPCs` and spawns nothing when no
 /// slot is free.
 const MAX_NPCS: usize = 200;
 
-/// `Main.halloween` — no port state (the seasonal flags are constants-off,
-/// the `shop.rs` halloween-row convention). The `:63215`/`:63297` gates
-/// still DRAW their genRand rolls, then fall through.
-const HALLOWEEN: bool = false;
-
 /// The world/player flags the ladder reads, snapshotted from `App` before
-/// the mutable stream borrows. `Main.halloween`/`xMas` are unported (false).
+/// the mutable stream borrows.
 struct ShakeFlags {
     tenth: bool,
     remix: bool,
@@ -80,14 +78,16 @@ struct ShakeFlags {
     get_good: bool,
     day_time: bool,
     raining: bool,
-    /// `NPC.TooWindyForButterflies` (`NPC.cs:6885`): `|windSpeedTarget| >= 0.4`.
+    /// `Main.halloween` (`World.halloween`, the season/force gates).
+    halloween: bool,
+    /// `NPC.TooWindyForButterflies` (`NPC.cs:6916`): `|windSpeedTarget| >= 0.4`.
     too_windy: bool,
     max_tiles_y: i32,
     max_tiles_x: i32,
     /// The closest player's luck (`Player.GetClosestRollLuck` — the local one).
     luck: f32,
     /// The closest player's held axe power (`KillTile_GetTreeDrops`,
-    /// `WorldGen.cs:66255-66256`).
+    /// `WorldGen.cs:66892-66893`).
     axe: i32,
 }
 
@@ -111,6 +111,7 @@ impl ShakeFlags {
             get_good: seeds.contains(S::FOR_THE_WORTHY),
             day_time: app.world.day_time,
             raining: app.rain.is_raining(),
+            halloween: app.world.halloween,
             too_windy: app.wind.speed_target.abs() >= 0.4,
             max_tiles_y: app.world.height,
             max_tiles_x: app.world.width,
@@ -134,7 +135,7 @@ fn get_good_bomb(flags: &ShakeFlags) -> (i32, u16) {
     (num2, bomb_type)
 }
 
-/// `WorldGen.ShakeTree`'s loot ladder (`WorldGen.cs:63163-63403`): the full
+/// `WorldGen.ShakeTree`'s loot ladder (`WorldGen.cs:63789-64031`): the full
 /// genRand else-if chain. `gen_rand` is the per-shake genRand stand-in, `rng` the
 /// `UpdatePlayers` stream (`Main.rand`). Runs after `shake_tree_resolve`
 /// records the shake, before the FX tail.
@@ -149,7 +150,7 @@ pub(super) fn shake_tree_loot(
     let flags = ShakeFlags::from_app(app);
     let tt = site.tree_type;
     let (bx, by) = (site.bottom_x, site.bottom_y);
-    // `:63163-63169` (1.4.6.2 `:63789-63795`) — the getGood bomb's gate range
+    // `:63789-63795` — the getGood bomb's gate range
     // + type: 1136 `TrapBomb`, or 75 on the tenth-anniversary non-remix world.
     let (num2, bomb_type) = get_good_bomb(&flags);
     // The forest/snow/hallowed/ash band the acorn + fruit arms read.
@@ -158,13 +159,13 @@ pub(super) fn shake_tree_loot(
     let palm = matches!(tt, TreeType::Palm | TreeType::PalmCorrupt | TreeType::PalmCrimson | TreeType::PalmHallowed);
     let oasis = is_palm_oasis_tree(bx, flags.max_tiles_x);
 
-    // `:63170-63173` — the tenth + notTheBees + !drunk honey grenade (1130).
+    // `:63796-63800` — the tenth + notTheBees + !drunk honey grenade (1130).
     if flags.tenth && flags.not_the_bees && !flags.drunk && gen_rand.next(50) == 0 {
         let stack = rng.next_range(12, 21) as u32;
         spawn_item_drop(&mut app.items, rng, 1130, stack, i, j);
         return;
     }
-    // `:63174-63178` — the getGood bomb projectile (npcProj).
+    // `:63801-63804` — the getGood bomb projectile (npcProj).
     if flags.get_good && gen_rand.next(num2) == 0 {
         let vx = rng.next_range(-100, 101) as f32 * 0.002;
         // `Projectile.NewProjectile(..., bottomX*16, bottomY*16, vx, 0, type,
@@ -174,7 +175,7 @@ pub(super) fn shake_tree_loot(
         );
         return;
     }
-    // `:63179-63202` — the forest/jungle rare items (832/933/3360/3361/5517/4366).
+    // `:63805-63828` — the forest/jungle rare items (832/933/3360/3361/5517/4366).
     if gen_rand.next(300) == 0 && tt == TreeType::Forest {
         spawn_item_drop(&mut app.items, rng, 832, 1, bx, by);
         return;
@@ -199,7 +200,7 @@ pub(super) fn shake_tree_loot(
         spawn_item_drop(&mut app.items, rng, 4366, 1, bx, by);
         return;
     }
-    // `:63203-63210` — the 5629 rare + the acorn (27).
+    // `:63829-63836` — the 5629 rare + the acorn (27).
     if gen_rand.next(100) == 0 && fsha {
         spawn_item_drop(&mut app.items, rng, 5629, 1, bx, by);
         return;
@@ -209,26 +210,26 @@ pub(super) fn shake_tree_loot(
         spawn_item_drop(&mut app.items, rng, 27, stack, bx, by);
         return;
     }
-    // `:63211-63214` — the mushroom (194).
+    // `:63837-63840` — the mushroom (194).
     if gen_rand.next(8) == 0 && tt == TreeType::Mushroom {
         let stack = gen_rand.next_range(1, 2) as u32;
         spawn_item_drop(&mut app.items, rng, 194, stack, bx, by);
         return;
     }
-    // `:63215-63218` — the halloween pumpkin (1809). `Next(35) == 0 &&
-    // Main.halloween` — the gate draws FIRST; halloween is unported (false),
-    // so a hit falls THROUGH to the next else-if (the C# `&&` short-circuit).
-    if gen_rand.next(35) == 0 && HALLOWEEN {
+    // `:63841-63844` — the halloween pumpkin (1809). `Next(35) == 0 &&
+    // Main.halloween` — the gate draws FIRST; a miss or off-season `&&`
+    // falls THROUGH to the next else-if (the C# short-circuit).
+    if gen_rand.next(35) == 0 && flags.halloween {
         let stack = gen_rand.next_range(1, 3) as u32;
         spawn_item_drop(&mut app.items, rng, 1809, stack, bx, by);
         return;
     }
-    // `:63219-63227` — the per-cell wood drop (KillTile_GetItemDrops).
+    // `:63845-63853` — the per-cell wood drop (KillTile_GetItemDrops).
     if gen_rand.next(12) == 0 {
         shake_cell_drop(app, site, i, j, gen_rand, rng, &flags);
         return;
     }
-    // `:63228-63259` — the coin arm (71 copper / 73 gold / 72 silver).
+    // `:63854-63885` — the coin arm (71 copper / 73 gold / 72 silver).
     if gen_rand.next(20) == 0 {
         let mut coin: u16 = 71;
         let mut stack = gen_rand.next_range(50, 100);
@@ -254,7 +255,7 @@ pub(super) fn shake_tree_loot(
         spawn_item_drop(&mut app.items, rng, coin, stack as u32, bx, by);
         return;
     }
-    // `:63260-63275` — the bird/squirrel critter (forest/hallowed).
+    // `:63886-63901` — the bird/squirrel critter (forest/hallowed).
     if gen_rand.next(15) == 0 && fh {
         let mut ty: i32 = match gen_rand.next(5) {
             0 => 74,
@@ -269,7 +270,7 @@ pub(super) fn shake_tree_loot(
         spawn_shake_npc(app, rng, ty, bx as f32 * TILE_PX, by as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63276-63284` — the hallowed night fairy (583/584/585).
+    // `:63902-63910` — the hallowed night fairy (583/584/585).
     if gen_rand.next(50) == 0 && tt == TreeType::Hallowed && !flags.day_time {
         let mut ty = [583i32, 584, 585][rng.next_max(3) as usize];
         if flags.tenth && rng.next_max(4) != 0 {
@@ -278,25 +279,25 @@ pub(super) fn shake_tree_loot(
         spawn_shake_npc(app, rng, ty, bx as f32 * TILE_PX, by as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63285-63290` — the forest night owl (611), velocity.Y = 1.
+    // `:63911-63916` — the forest night owl (611), velocity.Y = 1.
     if gen_rand.next(50) == 0 && tt == TreeType::Forest && !flags.day_time {
         spawn_shake_npc(app, rng, 611, bx as f32 * TILE_PX, by as f32 * TILE_PX, Some(Vec2::new(0.0, 1.0)), flags.get_good);
         return;
     }
-    // `:63291-63296` — the jungle day macaw (671-675), velocity.Y = 1.
+    // `:63917-63922` — the jungle day macaw (671-675), velocity.Y = 1.
     if gen_rand.next(50) == 0 && tt == TreeType::Jungle && flags.day_time {
         let ty = [671i32, 672, 673, 674, 675][rng.next_max(5) as usize];
         spawn_shake_npc(app, rng, ty, bx as f32 * TILE_PX, by as f32 * TILE_PX, Some(Vec2::new(0.0, 1.0)), flags.get_good);
         return;
     }
-    // `:63297-63300` — the forest night halloween raven (301). The gate
-    // draws `Next(40)` + the family/night terms; halloween is unported, so
-    // a hit falls THROUGH (the C# `&&` short-circuit).
-    if gen_rand.next(40) == 0 && tt == TreeType::Forest && !flags.day_time && HALLOWEEN {
+    // `:63923-63926` — the forest night halloween raven (301). The gate
+    // draws `Next(40)` + the family/night terms; an off-season `&&` falls
+    // THROUGH (the C# short-circuit).
+    if gen_rand.next(40) == 0 && tt == TreeType::Forest && !flags.day_time && flags.halloween {
         spawn_shake_npc(app, rng, 301, bx as f32 * TILE_PX, by as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63301-63311` — the 5-bird burst (forest/hallowed).
+    // `:63927-63937` — the 5-bird burst (forest/hallowed).
     if gen_rand.next(50) == 0 && fh {
         for _ in 0..5 {
             let px = bx + rng.next_range(-2, 2);
@@ -308,7 +309,7 @@ pub(super) fn shake_tree_loot(
             };
             // `NPC obj3 = Main.npc[NPC.NewNPC(...)]; obj3.velocity =
             // Main.rand.NextVector2CircularEdge(3f, 3f)` (`WorldGen.cs:
-            // 63307-63308`): the spawn draws first (its getGood `Next(3)`),
+            // 63933-63934`): the spawn draws first (its getGood `Next(3)`),
             // then the velocity — and the velocity draw is unconditional,
             // even when an unported kind spawned nothing.
             let spawned = spawn_shake_npc(app, rng, ty, px as f32 * TILE_PX, py as f32 * TILE_PX, None, flags.get_good);
@@ -322,7 +323,7 @@ pub(super) fn shake_tree_loot(
         }
         return;
     }
-    // `:63312-63322` — the 5-bee burst (jungle), ai[1] = 65.
+    // `:63938-63948` — the 5-bee burst (jungle), ai[1] = 65.
     if gen_rand.next(40) == 0 && tt == TreeType::Jungle {
         for _ in 0..5 {
             let px = bx + rng.next_range(-2, 2);
@@ -339,27 +340,27 @@ pub(super) fn shake_tree_loot(
         }
         return;
     }
-    // `:63323-63326` — the palm seagull (603), not an oasis tree.
+    // `:63949-63952` — the palm seagull (603), not an oasis tree.
     if gen_rand.next(20) == 0 && palm && !oasis {
         spawn_shake_npc(app, rng, 603, bx as f32 * TILE_PX, by as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63327-63330` — the crimson Crimera (-22 → 173).
+    // `:63953-63956` — the crimson Crimera (-22 → 173).
     if gen_rand.next(30) == 0 && matches!(tt, TreeType::Crimson | TreeType::PalmCrimson) {
         spawn_shake_npc(app, rng, -22, bx as f32 * TILE_PX + 8.0, (by - 1) as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63331-63334` — the corrupt Eater of Souls (-11 → 6).
+    // `:63957-63960` — the corrupt Eater of Souls (-11 → 6).
     if gen_rand.next(30) == 0 && matches!(tt, TreeType::Corrupt | TreeType::PalmCorrupt) {
         spawn_shake_npc(app, rng, -11, bx as f32 * TILE_PX + 8.0, (by - 1) as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63335-63338` — the jungle night bat (51).
+    // `:63961-63964` — the jungle night bat (51).
     if gen_rand.next(30) == 0 && tt == TreeType::Jungle && !flags.day_time {
         spawn_shake_npc(app, rng, 51, bx as f32 * TILE_PX, by as f32 * TILE_PX, None, flags.get_good);
         return;
     }
-    // `:63339-63342` — the jungle hive projectile (655).
+    // `:63965-63968` — the jungle hive projectile (655).
     if gen_rand.next(40) == 0 && tt == TreeType::Jungle {
         let _ = app.projectiles.spawn_with_data_ai(
             655, bx as f32 * TILE_PX + 8.0, (by - 1) as f32 * TILE_PX, 0.0, 0.0, 0, 0.0, 0.0, 0.0,

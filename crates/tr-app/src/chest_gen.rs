@@ -1441,20 +1441,35 @@ fn stock_chest(
             || (((chest_kind == 21 && chest_style == 15)
                 || (chest_kind == 467 && chest_style == 2))
                 && main_item == 0));
-    // The dungeon cycle's `num10` is a `num10 > 0` main too: folding it in
-    // keeps `stock_band_rows` off the weapon ELSE branch.
-    let has_main = preset_main || family_main || dungeon_item.is_some();
+    // `:36542-36574`: flag5 (water style 17), flag6 (living-tree style 12,
+    // already `flag6`), flag7 (mushroom style 32) — the RESOLVED kind/style
+    // after the earlier arms (an ice `num9 = 11` or hell `num9 = 4` arm
+    // rewrote it in the C#, so they do not also light).
+    let flag5_good = chest_kind == 21 && chest_style == 17 && !flag2 && !flag8;
+    let flag6_good = flag6 && !flag2 && !flag8;
+    let flag7_good = chest_kind == 21 && chest_style == 32 && !flag2 && !flag8;
+    // `:36531-36541`: the hell arm's `num10 = GenVars.hellChestItem[GenVars.hellChest]`
+    // overwrites any preset main (`:36534`). The core resolves the exact pick
+    // into `main_item` (`is_hell_main`); a synthetic mainless or non-hell
+    // preset event takes the table head 274 (index 0 of both the classic and
+    // remix tables) rather than the 939 water override (`:36613` requires
+    // `num10 == 0`).
+    let hell_pick = if is_hell_main(main_item) { main_item } else { HELL_CHEST[0] };
+    let flag8_overwrites_preset = flag8 && main_item != 0 && !is_hell_main(main_item);
     // The main ITEM (`num10`) is resolved BEFORE the retry loop (the C#
     // family arms assign `num10` before `PlaceChest`, `:36439-36541`); its
     // `Prefix(-1)` is rolled inside the loop at the top of the band arm
     // (`:36648`/`:36929`/`:37224`/`:37583`) and repeats with it (F024 c0552).
-    let main_pick: Option<u16> = if let Some(item) = dungeon_item {
+    let mut main_pick: Option<u16> = if let Some(item) = dungeon_item {
         // `flag9` (`:36163-36166`): kind 21 && num9 != 0 && IsDungeon —
         // the dungeon-family chests cycle the fixed loot item
         // (`DungeonUtils.cs:342-355`); the style-0 natural chests keep the
         // plain `num10 == 0` weapon branch. A caller-preset main (the locked
         // biome chest's unique weapon) takes the `main_item != 0` arm.
         Some(item)
+    } else if flag8_overwrites_preset {
+        // `:36533-36534`: the style-4 hell arm replaces a preset main.
+        Some(hell_pick)
     } else if main_item != 0 {
         // The remaining mains — the jungle family's `GetNextJungleChestItem`
         // pick (`:17219-17220`), the Pyramid's Pharaoh double-roll
@@ -1484,12 +1499,36 @@ fn stock_chest(
         if flag2 {
             picked = Some(ice_chest_main(rng, remix, get_good, anniversary));
         }
-        // The hell main rides the event's `main_item` (above); the synthetic
-        // mainless hell event keeps the 939 fallback.
+        // `:36533-36534`: the hell arm assigns the shuffled table's pick —
+        // the core-resolved main rides the event (above); a synthetic
+        // mainless hell event takes the table head 274 instead of the 939
+        // water override (`:36613` requires `num10 == 0`).
+        if flag8 {
+            picked = Some(hell_pick);
+        }
         Some(picked.unwrap_or(UNDERWATER_ITEM))
     } else {
         None
     };
+    // `:36526`/`:36537`/`:36545`/`:36561`/`:36570`: the remaining getGoodWorld
+    // overrides — each true arm consumes `Next(num)` (`num = 15`, tripled on a
+    // tenth-anniversary world, `:36300-36304`) and replaces `num10` with 52 on
+    // 0, in C# source order (flag4, flag8, flag5, flag6, flag7). The
+    // desert/ice arms (`:36460`/`:36500`) already ran theirs inside
+    // `desert_chest_main`/`ice_chest_main`; the core-applied desert/ice picks
+    // had their draw in `buried_chest.rs`.
+    for arm in [flag4, flag8, flag5_good, flag6_good, flag7_good] {
+        if arm && get_good {
+            let num = GET_GOOD_DENOMINATOR * if anniversary { 3 } else { 1 };
+            if next(rng, num) == 0 {
+                main_pick = Some(GET_GOOD_ITEM);
+            }
+        }
+    }
+    // The dungeon cycle's `num10` is a `num10 > 0` main too: folding it in
+    // keeps `stock_band_rows` off the weapon ELSE branch (the getGood
+    // override above can also turn a mainless arm into the 52 main).
+    let has_main = preset_main || family_main || dungeon_item.is_some() || main_pick.is_some();
     // F024 c0552: the C# wraps the whole stocking body in
     // `while (itemIndex == 0)` (`:36636-37967`): a pass that writes zero
     // items repeats and re-draws (main Prefix(-1), the `num10 > 0` extras,

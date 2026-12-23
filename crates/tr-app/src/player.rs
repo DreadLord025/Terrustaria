@@ -3724,6 +3724,11 @@ pub struct Player {
     /// initializer — the default is `false`; the first refresh arms it on an
     /// unheld key (the `release_up` sibling's `:1740` mismatch, W4-f3 retire).
     release_down: bool,
+    /// Pre-refresh copy of `release_down` captured before the tick's `:27830`
+    /// refresh (`Player.cs:27830`): the cardinal double-tap loop (`:25215`,
+    /// `update_minion_rest_command`) reads this pre-refresh latch because the
+    /// C# loop runs before `:27830` in the same `Player.Update`.
+    release_down_prev: bool,
     /// `Player.releaseUp` (`Player.cs:1740`) — the up-key release latch (true
     /// while the key is up), recomputed by `UpdateControlHolds`
     /// (`:29336-29343`). The C# field has NO initializer — the default is
@@ -4314,10 +4319,11 @@ pub struct Player {
     /// `main_dust::player_teleport`).
     #[allow(clippy::type_complexity)]
     pending_teleport_effect: Option<(f32, f32, f32, f32, i32, i32, i32, f32)>,
-    /// The wheel-spark rolls' named stream (the per-consumer convention — C#
-    /// rolls the shared `Main.rand` at `Player.cs:19873-19901` and inside
-    /// `DelegateMethods.Minecart.Sparks`). Seeded from the world seed.
-    pub spark_rng: u64,
+    /// The wheel-spark draws' `UnifiedRandom` stream (the C# generator,
+    /// `Terraria.Utilities.UnifiedRandom`; C# rolls the shared `Main.rand` at
+    /// `Player.cs:19873-19901` and inside `DelegateMethods.Minecart.Sparks`).
+    /// Seeded from the world seed.
+    pub spark_rng: tr_core::UnifiedRandom,
     /// The tick's queued spark spawn requests, drained by `world_sim` into
     /// the App's `Main.dust` pool (S1-E-1 phase 2).
     pending_sparks: Vec<crate::minecart::SparkSpawn>,
@@ -4499,6 +4505,10 @@ pub struct Player {
     /// `Player.cs:22956` `WorldGen.KillTile(num3, num4)` — the caller owns
     /// `&mut World`, so the tick hands the web tile over (`tr_core::edit::kill_tile`).
     pending_sticky_kill: Option<(i32, i32)>,
+    /// `Player.CheckIceBreak` / `CheckCrackedBrickBreak` (`Player.cs:28231-28238`)
+    /// `WorldGen.KillTile` sites — `(x, y)` cells queued inside `move_vanilla`
+    /// and drained by the world-sim (`pending_sticky_kill` convention).
+    pending_tile_kills: Vec<(i32, i32)>,
     /// W4-e4 — the Flame Waker Boots' / Hellfire Treads' walking-flame
     /// requests (`Player.DoBootsEffect_PlaceFlamesOnTile`,
     /// `Player.cs:14176-14188`, reached from `ApplyEquipFunctional`
@@ -4945,13 +4955,6 @@ pub struct Player {
     /// is present, else `None`. The exposure gate (`:28682-28685`) refuses
     /// above 0.5. Fed from the scan's `closest_npc_position[398]`.
     pub moon_lord_sky_intensity: Option<f32>,
-    /// W4-f30 order seam: `buffImmune[24]` captured BEFORE the Molten set
-    /// fold (`armor_sets::apply_armor_set_bonuses`). The C# grants Molten's
-    /// fire immunity AFTER `UpdateSunScorch` (`Player.cs:25634` < `:25685`),
-    /// gated on `!vampireBurningInSunlight`; the port's fold runs first, so
-    /// the sun-scorch call site restores this value on a warm-up burn tick
-    /// (flag set, counter < 120 — the `:28653` `Array.Clear` has not run).
-    pub(crate) fire_immune_pre_molten: bool,
     /// `Player.hasMoltenQuiver` (`Player.cs:1974`): 4002/6181 (`:14467`,
     /// `:14596`) — converts the wooden arrow to the FireArrow and adds 2 ammo
     /// damage (`:53537-53541`).
@@ -5218,7 +5221,7 @@ pub struct Player {
 
 
     // main/J net + nebula + g87 accessory state (kept through the F union)
-    pending_hurt_net: Option<(bool, i32, i32)>,
+    pending_hurt_net: Option<PendingHurtNet>,
     /// The stealth `84` edge (`Player.cs:25932-25936` / `:25979-25983` /
     /// `:26023-26026` / `:26049-26052`): `update_stealth` queues
     /// `(before, after)` when the value REACHES its 0 / 1 clamp; the netglue
@@ -5226,6 +5229,24 @@ pub struct Player {
     /// `pending_hurt_net` convention — the send itself is netMode 1 only).
     pending_stealth_edge: Option<(f32, f32)>,
     pub emote_time: i32,
+}
+
+/// The `Hurt` client tail's queued sends (`Player.cs:38724-38732`): the
+/// knockback-gated `13`, the `16` with the PRE-subtraction life, and the
+/// `117 SendPlayerHurt` fields (`:38731`: raw `Damage`, reason, hit
+/// direction, crit/pvp/dodgeable, cooldownCounter).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PendingHurtNet {
+    pub knockback_13: bool,
+    pub hp: i32,
+    pub max_hp: i32,
+    pub reason: crate::net::PlayerDeathReason,
+    pub damage: i32,
+    pub hit_direction: i32,
+    pub crit: bool,
+    pub pvp: bool,
+    pub dodgeable: bool,
+    pub cooldown_counter: i8,
 }
 
 /// One summon keep-alive arm of `Player.UpdateBuffs`' chain
@@ -6499,6 +6520,7 @@ impl Player {
             // i27 lane's `true` seed was the same mismatch e011d3da fixed on
             // `release_up`; one-line keep-one fix, W4-f3 retire).
             release_down: false,
+            release_down_prev: false,
             // `:1756` — no C# initializer, the bool default is false.
             release_up: false,
             release_armor_set_ability: false,
@@ -6625,7 +6647,9 @@ impl Player {
             pending_force_clear,
             last_teleport_pylon_style_used: 0,
             pending_teleport_effect: None,
-            spark_rng: world.seed ^ 0x0CA4_75B1_A5E5_DD1D,
+            spark_rng: tr_core::UnifiedRandom::new(
+                (world.seed ^ 0x0CA4_75B1_A5E5_DD1D) as i32,
+            ),
             pending_sparks: Vec::new(),
             pending_cart_sounds: Vec::new(),
             pending_fart_clouds: Vec::new(),
@@ -6666,6 +6690,7 @@ impl Player {
             pending_rudolph_trail: None,
             pending_wing_frame_dust: None,
             pending_sticky_kill: None,
+            pending_tile_kills: Vec::new(),
             pending_flame_waders: Vec::new(),
             pending_eyebrella_rain: None,
             // `Player.channel` is off until a `channel` item is held
@@ -6811,7 +6836,6 @@ impl Player {
             zone_desert: false,
             zone_snow: false,
             moon_lord_sky_intensity: None,
-            fire_immune_pre_molten: false,
             has_molten_quiver: false,
             acc_sharp_barb: false,
             // W4-e7 lane 23 — the Snapping Stone trio's spawn defaults
@@ -7935,6 +7959,13 @@ impl Player {
         self.pending_sticky_kill.take()
     }
 
+    /// Takes the ice / cracked-brick cells `move_vanilla` queued
+    /// (`Player.cs:28231-28238` → `WorldGen.KillTile`) — the caller owns
+    /// `&mut World`.
+    pub(crate) fn take_pending_tile_kills(&mut self) -> Vec<(i32, i32)> {
+        std::mem::take(&mut self.pending_tile_kills)
+    }
+
     /// Takes the tick's queued web puffs (`Player.cs:23036-23080`) — the caller
     /// owns `Main.dust`.
     pub(crate) fn take_sticky_dust(&mut self) -> Vec<StickyDust> {
@@ -8441,6 +8472,7 @@ impl Player {
         self.pending_wing_frame_dust = None;
         self.pending_rocket_sound.clear();
         self.pending_sticky_kill = None;
+        self.pending_tile_kills.clear();
         self.pending_mana_effect = None;
         self.pending_heal_effect = None;
         self.pending_retaliate = None;
@@ -11019,12 +11051,25 @@ impl Player {
         let hurt_knockback_13 = knock_back
             && !self.no_knockback
             && (!self.mount.is_active() || !crate::mount::is_cart(self.mount.kind()));
-        // `Player.cs:38724-38732`: the whole 13/16 block is gated on `!quiet`
-        // (the replayed `117` apply passes `quiet: true`).
+        // `Player.cs:38724-38732`: the whole 13/16/117 block is gated on
+        // `!quiet` (the replayed `117` apply passes `quiet: true`).
         self.pending_hurt_net = if quiet {
             None
         } else {
-            Some((hurt_knockback_13, self.hp, self.max_hp))
+            Some(PendingHurtNet {
+                knockback_13: hurt_knockback_13,
+                hp: self.hp,
+                max_hp: self.max_hp,
+                reason: hurt_reason.clone(),
+                // `SendPlayerHurt(..., Damage, ...)`: the ORIGINAL parameter
+                // (not crit-doubled `raw`, not the defense-reduced `num2`).
+                damage: amount,
+                hit_direction: hit_dir,
+                crit,
+                pvp: false,
+                dodgeable,
+                cooldown_counter: cooldown_counter as i8,
+            })
         };
         // `Player.cs:38733-38736`: `if (num2 < 1.0) num2 = 1.0;` — then the
         // int `(int)num2` drives the hp, combat text, retaliate and dust.
@@ -14216,6 +14261,11 @@ impl Player {
     /// no-pool wrapper keeps its historical post-movement call.
     pub fn update(&mut self, world: &World, input: PlayerInput) {
         let mut scratch = tr_core::UnifiedRandom::default();
+        // `Player.cs:24742` (`Update_SnappingStone`, inside the myPlayer block
+        // of `Player.Update`, before ResetEffects): the cooldown counts down
+        // once per tick. Production ticks the same call at its world-sim
+        // `:24742` slot; the recharge cue is the caller's.
+        self.update_snapping_stone();
         self.update_with_grapple(world, input, &[], false, false, false, None, &mut scratch, &[], None, true);
         self.update_survival(world, &mut scratch);
     }
@@ -16762,12 +16812,42 @@ impl Player {
         // grants, the mount dismount, the wings/rocket strip) are the
         // vampire seed's damage half — deferred with the seed's combat wave.
         //
-        // ONE `UpdateSunScorch` per tick (`:25815`): the live fixed step runs
-        // the canonical `sun_scorch::update_sun_scorch` seam (exposure +
-        // counter + notify + immune purge) at the `UpdateEquips` tail, so this
-        // pair must NOT run there too — it doubled the counter every frame.
-        // The pair stays for the no-pool harness only (`projectiles.is_none()`),
-        // which has no world-sim seam to run it.
+        // c26648 — `Player.cs:25814-25815`: `UpdateEquips(i); UpdateSunScorch();`
+        // — the canonical `sun_scorch::update_sun_scorch` seam now runs HERE,
+        // right after `update_equips` and before `UpdateLuck` (`:25826`), the
+        // mount effects (`:25837-25840`), `UpdateArmorSets` (`:25866`), the
+        // regen half (`:26161`/`:26179`) and the movement block — the C# slot.
+        // The armor-set Molten gate (`:25866`) now reads the fresh flag, so the
+        // burn's `Array.Clear` (`:28884`) wipes the equip immunities in the C#
+        // order and both Molten edges follow the source with no restore hack
+        // (c26650/c26651). The >=120 burn (immune wipe, OnFire/Cursed/Slow,
+        // the dismount and the wings/rocket strip) lands before movement now;
+        // the 33 progression event queues on `pending_progression_events` for
+        // the world-sim tail. `p.zones` is the `scene_metrics.zones()` copy
+        // stamped at the tick head (`world_sim/player.rs:1533`).
+        if projectiles.is_some() {
+            let vampire_seed = world
+                .micro_seeds
+                .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
+            if crate::sun_scorch::update_sun_scorch(
+                self,
+                world,
+                npcs,
+                vampire_seed,
+                world.day_time,
+                raining,
+                world.eclipse,
+                self.zones.graveyard,
+                self.zones.glowshroom,
+                crate::env::show_invisible(),
+            ) {
+                self.pending_progression_events.push(33);
+            }
+        }
+        // ONE `UpdateSunScorch` per tick: the no-pool harness
+        // (`projectiles.is_none()`) has no live tick seam and keeps the
+        // exposure + counter pair; the pooled path above owns the canonical
+        // seam (running both would double the counter every frame).
         if projectiles.is_none() {
             self.vampire_seed_sunlight_exposure(world, raining);
             self.tick_sun_scorch();
@@ -16801,13 +16881,11 @@ impl Player {
                 }
             }
         }
-        // W4-f30 — the Molten `buffImmune[24]` gate reads the sun-scorch
-        // flag, which the port's `UpdateSunScorch` seam arms AFTER this
-        // fold (the world_sim call site, `Player.cs:25815` precedes
-        // `:25866` in the C# but the port's equipment phase is one call).
-        // Capture the pre-Molten immunity so the seam can restore it on a
-        // warm-up burn tick (flag set, counter < 120 — no `Array.Clear`).
-        self.fire_immune_pre_molten = self.buffs.buff_immune[24];
+        // c26650/c26651 — the Molten `buffImmune[24]` gate (`ArmorSetBonuses.cs:
+        // 283-291`) reads the sun-scorch flag; `UpdateSunScorch` now runs right
+        // after `UpdateEquips` above (`:25814-25815`) and before this fold
+        // (`UpdateArmorSets` `:25866`), so the fold sees the fresh flag for
+        // both transitions (no pre-Molten capture / restore hack).
         crate::armor_sets::apply_armor_set_bonuses(self);
         // `Player.UpdateArmorSets` (`Player.cs:16405-16414`, called at
         // `:25866` after `UpdateBuffs` `:25747` and `UpdateEquips` `:25814`):
@@ -18425,6 +18503,10 @@ impl Player {
         } else if self.control_left {
             self.left_timer = 7;
         }
+        // `Player.cs:27830`: `releaseDown = !controlDown` (the cardinal loop
+        // `:25215` reads the tick's pre-refresh latch via `release_down_prev`).
+        self.release_down_prev = self.release_down;
+        self.release_down = !self.control_down;
         // `Player.cs:28513-28516`: the grapple clear + the advanced-shadow
         // trail's per-tick push, at the update's tail (the port's grapple
         // registration rebuilds on the projectile pass — the clear's own
@@ -26755,8 +26837,10 @@ impl Player {
         if self.double_tap_down_timer < 0 {
             self.double_tap_down_timer = 0;
         }
-        // `:25215` — flag5 = controlDown && releaseDown (the press edge).
-        let flag5 = control_down && self.release_down;
+        // `:25215` — flag5 = controlDown && releaseDown (the press edge). The
+        // C# loop runs before the `:27830` refresh, so read the pre-refresh
+        // latch (`release_down_prev`), which `Player::update`'s tail captures.
+        let flag5 = control_down && self.release_down_prev;
         if flag5 {
             if self.double_tap_down_timer > 0 {
                 self.key_double_tap_down(world, mouse_world, reversed, 0);
@@ -26793,8 +26877,12 @@ impl Player {
         } else {
             self.hold_up_timer = 0;
         }
-        // `Player.releaseDown = !controlDown` (`:27830`, post-Confused field).
-        self.release_down = !control_down;
+        // `Player.releaseDown = !controlDown` (`:27830`, post-CCed field).
+        // `Player::update`'s tail already runs this refresh in production; the
+        // write here keeps the direct-helper harness ticking the latch and
+        // arms `release_down_prev` for the next tick's `:25215` press edge.
+        self.release_down = !self.control_down;
+        self.release_down_prev = self.release_down;
     }
 
     /// `Player.UpdateControlHolds` (`Player.cs:29323-29344`): the up-key
@@ -27995,11 +28083,138 @@ impl Player {
         }
     }
 
+    /// `Player.CheckIceBreak` (`Player.cs:23563-23587`): a fast fall
+    /// (`velocity.Y > 7f`) through an ice tile (162) with a non-solid cell
+    /// above breaks it. The `WorldGen.KillTile` cells are queued for the
+    /// world-sim drain (`pending_sticky_kill` convention).
+    fn check_ice_break(&mut self, world: &World) {
+        if !(self.vy > 7.0) {
+            return;
+        }
+        let vx = self.x + self.vx;
+        let num = (vx / TILE_PX) as i32;
+        let num2 = ((vx + self.width) / TILE_PX) as i32;
+        let num3 = ((self.y + self.body_height() + 1.0) / TILE_PX) as i32;
+        for i in num..=num2 {
+            for j in num3..=num3 + 1 {
+                let Some(t) = world.tile(i, j) else { continue };
+                if t.active()
+                    && !t.inactive()
+                    && t.kind == 162
+                    && !crate::drawdata_cases_a::solid_tile(world, i, j - 1)
+                {
+                    self.pending_tile_kills.push((i, j));
+                }
+            }
+        }
+    }
+
+    /// `Player.CheckCrackedBrickBreak` (`Player.cs:23490-23561`): two
+    /// `Main.rand.Next(2, 12)` draws per in-world non-shimmering tick; a
+    /// fast-enough horizontal / falling impact lands on a cracked-brick cell
+    /// (481-483), caps `velocity.Y` at 1 and queues the `WorldGen.KillTile`
+    /// band for the world-sim drain.
+    fn check_cracked_brick_break(
+        &mut self,
+        world: &World,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) {
+        if self.shimmering {
+            return;
+        }
+        let wx = ((self.x + self.width * 0.5) / TILE_PX) as i32;
+        let wy = ((self.y + self.body_height() * 0.5) / TILE_PX) as i32;
+        if wx < 10 || wx >= world.width - 10 || wy < 10 || wy >= world.height - 10 {
+            return;
+        }
+        let mut flag = false;
+        if (rng.next_range(2, 12) as f32) < self.vx.abs() {
+            flag = true;
+        }
+        if (rng.next_range(2, 12) as f32) < self.vy {
+            flag = true;
+        }
+        if flag && self.vy < 1.0 {
+            let row = ((self.y + self.body_height() + 1.0) / TILE_PX) as i32;
+            let p = (
+                ((self.x + self.width * 0.5) / TILE_PX) as i32,
+                row,
+            );
+            let p2 = ((self.x / TILE_PX) as i32, row);
+            let p3 = (((self.x + self.width) / TILE_PX) as i32, row);
+            for (px, py) in [p, p2, p3] {
+                if crate::projectile_ai026_c::solid_tile_allow_bottom_slope(world, px, py)
+                    && !world
+                        .tile(px, py)
+                        .is_some_and(|t| td::SET_CRACKED_BRICKS.has(t.kind))
+                {
+                    flag = false;
+                    break;
+                }
+            }
+        }
+        if !flag {
+            return;
+        }
+        let vector = (self.x + self.vx, self.y + self.vy);
+        flag = false;
+        let num = (vector.0 / TILE_PX) as i32;
+        let num2 = ((vector.0 + self.width) / TILE_PX) as i32;
+        let num3 = ((self.y + self.body_height() + 1.0) / TILE_PX) as i32;
+        // `getRect()` (`Player.cs:42518-42521`) inflated by 1.
+        let rx = self.x as i32 - 1;
+        let ry = self.y as i32 - 1;
+        let rw = self.width as i32 + 2;
+        let rh = self.body_height() as i32 + 2;
+        for i in num..=num2 {
+            for j in num3..=num3 + 1 {
+                let Some(t) = world.tile(i, j) else { continue };
+                if t.active()
+                    && !t.inactive()
+                    && !crate::drawdata_cases_a::solid_tile(world, i, j - 1)
+                    && td::SET_CRACKED_BRICKS.has(t.kind)
+                    && i * 16 < rx + rw
+                    && i * 16 + 16 > rx
+                    && j * 16 < ry + rh
+                    && j * 16 + 16 > ry
+                {
+                    flag = true;
+                    if self.vy > 1.0 {
+                        self.vy = 1.0;
+                    }
+                }
+            }
+        }
+        if !flag {
+            return;
+        }
+        let num = ((vector.0 - 16.0 - 8.0) / TILE_PX) as i32;
+        let num2 = ((vector.0 + self.width + 16.0 + 8.0) / TILE_PX) as i32;
+        for k in num..=num2 {
+            for l in num3..=num3 + 2 {
+                let Some(t) = world.tile(k, l) else { continue };
+                if t.active()
+                    && !t.inactive()
+                    && !crate::drawdata_cases_a::solid_tile(world, k, l - 1)
+                    && td::SET_CRACKED_BRICKS.has(t.kind)
+                {
+                    self.pending_tile_kills.push((k, l));
+                }
+            }
+        }
+    }
+
     /// The original's movement pipeline (`Player.cs`): `TileCollision` resolves the
     /// AABB against solid tiles and slope triangles, `StepDown`/`StepUp` lift the
     /// hitbox over one-tile ledges while `gfxOffY` hides the pop, and
     /// `SlopeCollision` slides the feet along ramps.
-    fn move_vanilla(&mut self, world: &World, down: bool, gravity: f32) {
+    fn move_vanilla(
+        &mut self,
+        world: &World,
+        down: bool,
+        gravity: f32,
+        rng: &mut dyn tr_core::loot::DropRng,
+    ) -> (bool, bool) {
         // `Player.cs`: the visual offset eases back to zero at walk speed.
         let decay = (1.0 + self.vx.abs() / 3.0) * self.step_speed;
         if self.gfx_off_y > 0.0 {
@@ -28009,8 +28224,6 @@ impl Player {
         }
         self.gfx_off_y = self.gfx_off_y.clamp(-32.0, 32.0);
 
-        // `Player.cs:28267-28275` — the pre-integration fall flag.
-        let falling = self.vy > gravity || self.vy < -gravity;
         // `Player.cs:28224-28230` — the Lava Shark (mount 49) launch: leaving
         // the liquid while jump is held and rising fast doubles the velocity,
         // clamped to ±16 (F1-21). `was_wet` is the previous tick's union.
@@ -28026,14 +28239,14 @@ impl Player {
             self.vx = self.vx.clamp(-16.0, 16.0);
             self.vy = self.vy.clamp(-16.0, 16.0);
         }
+        // `Player.cs:28231-28238` — the local player's ice / cracked-brick
+        // breaks run after the Lava Shark launch and before the slope/step.
+        if !self.ice_skate {
+            self.check_ice_break(world);
+        }
+        self.check_cracked_brick_break(world, rng);
         let mut pos = [self.x, self.y];
         let mut vel = [self.vx, self.vy];
-        // `Player.cs:28277-28278`: the `slideDir` reset — the post-SlopingCollision
-        // compare (`:28452`) re-arms the Rat mount's wall-slide direction.
-        // The velocity snapshot (`:28276`) is taken AFTER the slope/step
-        // block, so it lives below that `if !shimmering` arm.
-        let pre_slide_dir = self.slide_dir;
-        self.slide_dir = 0;
         // The live hitbox width (`Player.width`): the transformation mounts
         // shrink it (Rat 14, Pixie 8 — `Mount.cs:6317-6330`), so the collision
         // body reads it, not the 20 constant.
@@ -28112,13 +28325,15 @@ impl Player {
                 );
             }
         }
-        // `Player.cs:28276` — `Vector2 vector4 = velocity;` AFTER the
-        // slope/step block; the slideDir compare at `:28452` reads it.
-        let pre_move_vx = self.vx;
-        // `Player.TileCollision` (`Player.cs:23768-23777`): the collision body
-        // rides `height − 10` while on tracks — the cart sprite owns the bottom
-        // 10 px (pitfall §10.9).
-        let col_h = if self.on_track { body_h - 10.0 } else { body_h };
+        // `Player.cs:28265-28278`: `oldPosition = position` after the
+        // slope/step block, then `falling` from the POST-step velocity,
+        // `vector4 = velocity` and the `slideDir` capture/reset.
+        self.old_x = pos[0];
+        self.old_y = pos[1];
+        let falling = vel[1] > gravity || vel[1] < -gravity;
+        let pre_move_vx = vel[0];
+        let pre_slide_dir = self.slide_dir;
+        self.slide_dir = 0;
         // Player.cs:28279-28286:
         // allThrough = controlDown, then
         // 
@@ -28154,6 +28369,183 @@ impl Player {
                     mount_active_f && mount_kind_f == 55 && pre_slide_dir != 0,
                 )
             };
+        // `Player.cs:28287-28371` — the `Minecart.TrackCollision` slot at its
+        // source position: after slope/step and `falling`, before integration.
+        let cart_settings = crate::minecart::MinecartSettings::for_mount(self.mount.kind());
+        let was_on_track = self.on_track; // `:28287` `flag32`
+        self.on_track = false; // `:28288`
+        let mut hit_switch_flag = false; // `flag33`
+        if self.any_track_rider() {
+            // `Player.cs:28292`: `fartKartCloudDelay = Math.Max(0, delay - 1)`.
+            self.fart_kart_cloud_delay = (self.fart_kart_cloud_delay - 1).max(0);
+            // `:28294-28308`.
+            let scale = if self.ignore_water || self.merman {
+                1.0
+            } else if self.shimmer_wet {
+                0.25
+            } else if self.honey_wet {
+                0.25
+            } else if !self.wet {
+                1.0
+            } else {
+                0.5
+            };
+            // `Player.cs:28315` passes the LIVE `height` (the mounted box).
+            let body_h_i = self.height as i32;
+            let pre_pos = Vec2::new(pos[0], pos[1]);
+            let pre_rotation = self.full_rotation;
+            let pre_vel = Vec2::new(vel[0], vel[1]);
+            let mut tpos = pre_pos;
+            let mut tvel = pre_vel;
+            tvel *= scale;
+            let flags = minecart::track_collision_with(
+                world,
+                &mut tpos,
+                &mut tvel,
+                &mut self.last_boost,
+                WIDTH as i32,
+                body_h_i,
+                self.control_down,
+                self.control_up,
+                self.fall_start2,
+                false,
+                cart_settings,
+            );
+            tvel /= scale;
+            if !crate::mount::is_cart(self.mount.kind())
+                && !flags.used_ramp()
+                && !flags.on_track()
+                && !flags.boost_left()
+                && !flags.boost_right()
+            {
+                tpos = pre_pos;
+                tvel = pre_vel;
+            }
+            if flags.on_track() {
+                self.on_track = true; // `:28324`
+                let (gfx, rot) = minecart::track_rotation_with(
+                    world,
+                    tpos + tvel,
+                    WIDTH as i32,
+                    body_h_i,
+                    self.control_down,
+                    self.control_up,
+                    cart_settings,
+                );
+                self.gfx_off_y = gfx;
+                self.full_rotation = rot;
+                self.full_rotation_origin = ((WIDTH / 2.0), body_h_i as f32);
+            }
+            if was_on_track && !self.on_track && matches!(self.mount.kind(), 51 | 53) {
+                minecart::minecart_jumping_sound_fart(
+                    &mut self.pending_cart_sounds,
+                    &mut self.pending_fart_clouds,
+                    tpos,
+                    WIDTH as i32,
+                    body_h_i,
+                    tvel,
+                    self.mount.kind(),
+                );
+            }
+            if flags.landing {
+                if matches!(self.mount.kind(), 51 | 53) {
+                    minecart::minecart_landing_sound_fart(
+                        &mut self.pending_cart_sounds,
+                        &mut self.pending_fart_clouds,
+                        pre_pos,
+                        WIDTH as i32,
+                        body_h_i,
+                        pre_vel * scale,
+                        self.mount.kind(),
+                    );
+                } else if self.mount.kind() == 33 {
+                    minecart::meowcart_landing_sound(
+                        &mut self.pending_cart_sounds,
+                        pre_pos,
+                        WIDTH as i32,
+                        body_h_i,
+                    );
+                } else {
+                    minecart::minecart_landing_sound(
+                        &mut self.pending_cart_sounds,
+                        pre_pos,
+                        WIDTH as i32,
+                        body_h_i,
+                    );
+                }
+                minecart::wheel_sparks_with(
+                    &mut self.pending_sparks,
+                    &mut self.spark_rng,
+                    pre_pos,
+                    WIDTH as i32,
+                    body_h_i,
+                    10,
+                    pre_rotation,
+                    minecart::spark_variant_of(self.mount.kind()),
+                    cart_settings,
+                );
+            }
+            if flags.bouncy_bumper() {
+                if self.control_left || self.control_right {
+                    self.cart_flip = !self.cart_flip;
+                }
+                if tvel.x > 0.0 {
+                    self.facing = 1;
+                } else if tvel.x < 0.0 {
+                    self.facing = -1;
+                }
+                if self.mount.kind() == 33 {
+                    minecart::meowcart_bumper_sound(
+                        &mut self.pending_cart_sounds,
+                        tpos,
+                        WIDTH as i32,
+                        body_h_i,
+                    );
+                } else if matches!(self.mount.kind(), 51 | 53) {
+                    minecart::minecart_bumper_sound_fart(
+                        &mut self.pending_cart_sounds,
+                        &mut self.pending_fart_clouds,
+                        tpos,
+                        WIDTH as i32,
+                        body_h_i,
+                        tvel,
+                        self.mount.kind(),
+                    );
+                } else {
+                    minecart::minecart_bumper_sound(
+                        &mut self.pending_cart_sounds,
+                        tpos,
+                        WIDTH as i32,
+                        body_h_i,
+                    );
+                }
+            }
+            if flags.hit_switch() {
+                hit_switch_flag = true; // `:28355-28358`
+            }
+            if flags.used_ramp() {
+                self.cart_ramp_time = cart_ramp_time_ticks(tvel.x, self.mount.run_speed());
+            }
+            if flags.boost_left() {
+                self.track_boost -= minecart::BOOSTER_SPEED; // `:28363-28366`
+            }
+            if flags.boost_right() {
+                self.track_boost += minecart::BOOSTER_SPEED; // `:28367-28370`
+            }
+            pos = [tpos.x, tpos.y];
+            vel = [tvel.x, tvel.y];
+        }
+        // `Player.cs:28374-28377` — the vortex debuff's per-tick vertical
+        // damping / sinusoidal push (`Center.X` from the live position).
+        if self.vortex_debuff {
+            let cx = pos[0] + self.width * 0.5;
+            vel[1] = vel[1] * 0.8
+                + ((cx % 120.0) / 120.0 * std::f32::consts::TAU).cos() * 5.0 * 0.2;
+        }
+        // `Player.TileCollision` (`Player.cs:23768-23777`): the collision body
+        // rides `height - 10` while on tracks — the cart sprite owns the
+        // bottom 10 px; `onTrack` is this tick's value (TrackCollision above).
+        let col_h = if self.on_track { body_h - 10.0 } else { body_h };
         // `Player.cs:28383-28391` — the two collision-free integration states:
         // a WoF-tongued body moves by the raw velocity, the absorbed
         // `shimmering` body by `velocity * 0.375` (`num108`). Both skip every
@@ -28379,7 +28771,6 @@ impl Player {
                     fall2,
                     down,
                     gravity,
-                    falling,
                 );
                 vel[0] = saved_vx;
             }
@@ -28397,7 +28788,6 @@ impl Player {
                     fall2,
                     down,
                     gravity,
-                    falling,
                 );
                 vel[0] = saved_vx;
             }
@@ -28876,10 +29266,10 @@ impl Player {
 
 
     /// W4-c28: takes the queued `Hurt` client-send tail
-    /// (`Player.cs:38724-38732`) — `(knockback_13, hp, max_hp)`, the hp pair
-    /// PRE-subtraction. The netglue drain maps it through
-    /// `net_player_sync::hurt_sends` into the client outbox.
-    pub(crate) fn take_hurt_net(&mut self) -> Option<(bool, i32, i32)> {
+    /// (`Player.cs:38724-38732`) — the knockback flag, the PRE-subtraction hp
+    /// pair and the `117` fields. The netglue drain maps it through
+    /// `net_player_sync::hurt_sends` + `PlayerSend::HurtV2` into the client outbox.
+    pub(crate) fn take_hurt_net(&mut self) -> Option<PendingHurtNet> {
         self.pending_hurt_net.take()
     }
 
@@ -37058,7 +37448,8 @@ mod tests {
     #[test]
     fn w4_f48_parry_the_shield_raise_countdowns_tick_the_two_windows() {
         // `ItemCheck_ManageRightClickFeatures_ShieldRaise` (`Player.cs:
-        // 31719-31737`): the cooldown decrements to 0 (cue + dust queued
+        // 32000-32034`; countdown/burst/window block `:32014-32032`): the
+        // cooldown decrements to 0 (cue + dust queued
         // on the zero tick), the window pre-increments and clears past 20.
         let w = ground_world();
         let mut p = Player::spawn(&w);
@@ -37108,8 +37499,10 @@ mod tests {
         p.give_immune_time_for_collision_attack(60);
         assert_eq!(p.immune_time, 60);
         assert_eq!(p.immune_strikes, 2);
-        // Third: refused outright (the anti-cheese cap).
-        p.give_immune_time_for_collision_attack(60);
+        // Third: refused outright (the anti-cheese cap). A LONGER window
+        // (90 > the live 60) would land if the cap were missing — the
+        // refusal must leave the live 60 untouched.
+        p.give_immune_time_for_collision_attack(90);
         assert_eq!(p.immune_strikes, 3);
         assert_eq!(p.immune_time, 60, "the third grant lands nothing");
         // A shorter window never shrinks a live one.
@@ -37308,7 +37701,7 @@ mod tests {
     }
 
     #[test]
-    fn the_godmode_power_swallows_hits_death_and_refills() {
+    fn the_godmode_power_swallows_hits_and_death() {
         // `GodmodePower` -> `Player.creativeGodMode` (`Player.cs:25674-25677`);
         // `Hurt` returns 0 before the iframes (`:38555-38558`) and `KillMe`
         // refuses outright (`:39188-39191`).
@@ -37948,7 +38341,7 @@ mod tests {
     #[test]
     fn the_use_style_carries_from_the_held_item() {
         // `item::use_style` reads the ItemDef's `useStyle`.
-        assert_eq!(crate::item::use_style(36), 1, "the wooden sword swings");
+        assert_eq!(crate::item::use_style(36), 1, "the work bench places (Item.cs:1739-1747)");
         assert_eq!(crate::item::use_style(31), 1, "the bottle places");
         assert_eq!(crate::item::use_style(0), 0, "the empty hand");
     }
@@ -38041,7 +38434,8 @@ mod tests {
         assert!(p.vy < 0.0, "ascending");
         assert!(p.sand_storm, "the visual set the flag (:22084)");
         // The live `DoubleJumpVisuals` queue (`player_dust::drain_double_jump_dust`)
-        // snapshots the box/velocity at `:26767` (before `:28175` integrates).
+        // snapshots the box/velocity at the `:26952` call (`DoubleJumpVisuals`
+        // `Player.cs:22057-22091`; before `:28175` integrates).
         let v = p.take_double_jump_dust().expect("the visual queued");
         assert_eq!(v.kind, ExtraJump::Sandstorm);
         // num4 = (jump/75 + 1)/2 — jump 45 → (0.6 + 1)/2 = 0.8.
@@ -40075,10 +40469,11 @@ mod tests {
     /// exactly `want` sparks — the gate rolls interleave with the 14-roll
     /// sparks (the rain.rs seed-search idiom, run against the same emitter
     /// constants the tick passes).
-    fn seed_with_spark_count(vel_x: f32, want: usize) -> u64 {
+    fn seed_with_spark_count(vel_x: f32, want: usize) -> tr_core::UnifiedRandom {
         for s in 1u64.. {
+            let seed = tr_core::UnifiedRandom::new(s as i32);
+            let mut rng = seed.clone();
             let mut sparks = Vec::new();
-            let mut rng = s;
             crate::minecart::rolling_wheel_sparks(
                 &mut Vec::new(),
                 &mut sparks,
@@ -40092,7 +40487,7 @@ mod tests {
                 crate::minecart::SparkVariant::Sparks,
             );
             if sparks.len() == want {
-                return s;
+                return seed;
             }
         }
         unreachable!()
@@ -41071,10 +41466,11 @@ mod tests {
     /// exactly `want` sparks — the gate rolls interleave with the 14-roll
     /// sparks (the rain.rs seed-search idiom, run against the same emitter
     /// constants the tick passes).
-    fn seed_with_spark_count_union_b(vel_x: f32, want: usize) -> u64 {
+    fn seed_with_spark_count_union_b(vel_x: f32, want: usize) -> tr_core::UnifiedRandom {
         for s in 1u64.. {
+            let seed = tr_core::UnifiedRandom::new(s as i32);
+            let mut rng = seed.clone();
             let mut sparks = Vec::new();
-            let mut rng = s;
             crate::minecart::rolling_wheel_sparks(
                 &mut Vec::new(),
                 &mut sparks,
@@ -41088,7 +41484,7 @@ mod tests {
                 crate::minecart::SparkVariant::Sparks,
             );
             if sparks.len() == want {
-                return s;
+                return seed;
             }
         }
         unreachable!()
@@ -41500,7 +41896,7 @@ mod tests {
         let mut a = cart_on_rail(&w, 40, 35.0 * 16.0 + 8.0, 12.0);
         let mut b = cart_on_rail(&w, 40, 35.0 * 16.0 + 8.0, 12.0);
         let seed = seed_with_spark_count(10.4, 3);
-        a.spark_rng = seed;
+        a.spark_rng = seed.clone();
         b.spark_rng = seed;
         for _ in 0..10 {
             let input = PlayerInput {
@@ -47785,6 +48181,7 @@ mod s1_p_i27_tests {
         let mouse = Vec2::new(20.0 * 16.0 + 8.0, 56.0 * 16.0 + 4.0);
         let tick = |p: &mut Player, down: bool| {
             p.control_down = down;
+            p.pre_cced_control_down = down;
             p.update_minion_rest_command(&w, mouse, down, false, false);
         };
         // `:1764` — releaseDown spawns FALSE (no C# initializer): the very
@@ -48914,21 +49311,27 @@ mod w4_f3_wall_stealth_tests {
         p.control_right = false;
         let normal = (p.acc_run_speed + p.max_run_speed) / 2.0; // 4.5
         let num2 = (0.06f32 * 1.37f32 * 0.8f32).clamp(-0.072, 0.072); // steering
-        let lowered = normal - num2.abs() * 40.0; // 4.5 - 2.88 = 1.62
+        let lowered = normal - num2.abs() * 40.0; // 4.5 - 2.6304 = 1.8696
         assert!(lowered < normal, "the penalty is real when opposed");
         // vx in the band (lowered, normal), running left (negative): the
         // arm reads `vx < -threshold`. Facing +1 vs push +1: no penalty,
         // no step request. Facing -1 vs push +1: penalty, request fires.
-        // (The C# reads `direction`, not the keys.) The input arm decays
-        // vx by runSlowdown+accel*0.2 first — start mid-band so the
-        // post-decay value still straddles the two thresholds.
-        let mid = -(lowered + normal) / 2.0; // -3.06
+        // (The C# reads `direction`, not the keys.) The over-max left arm
+        // (`:20076-20089`) runs only `runAcceleration * 0.2` for negative
+        // vx (`velocity.X > runSlowdown` is false), so vx moves from mid
+        // to mid - 0.02 (more negative): start mid-band so the post-step
+        // value still straddles the two thresholds.
+        let mid = -(lowered + normal) / 2.0; // -3.1848
         p.vx = mid;
         p.facing = 1;
         p.run_sound_delay = 0;
         p.pending_step_sound = None;
         p.horizontal_movement(&w, PlayerInput { left: true, ..Default::default() }, 0.7);
         let same_dir = p.pending_step_sound.is_some();
+        assert!(
+            (p.vx - (mid - p.run_acceleration * 0.2)).abs() < 1e-5,
+            "negative vx gets the accel*0.2 step (:20084), not a runSlowdown decay"
+        );
         p.vx = mid;
         p.facing = -1;
         p.run_sound_delay = 0;
@@ -49188,7 +49591,10 @@ mod w4_f3_pulley_tests {
 
     /// `:26515-26565` — the climb: holding UP on a column accelerates the
     /// rise (-0.2 per tick past -3, capped at -8). `:26486` — the fall origin
-    /// refreshes (no fall damage accrues while roped).
+    /// refreshes (no fall damage accrues while roped). Direct-helper seam:
+    /// `pulley_ride` does not integrate Y, so the rope-top head-row gate is
+    /// pinned separately by
+    /// `w4_f3_the_pulley_ride_head_row_gate_zeroes_vy_at_the_rope_top`.
     #[test]
     fn w4_f3_the_pulley_climb_accelerates_up() {
         let w = rope_world();
@@ -49205,6 +49611,28 @@ mod w4_f3_pulley_tests {
         }
         assert_eq!(p.vy, -8.0, "the climb cap (:26561-26564)");
         assert_eq!(p.fall_start, p.y as i32 / 16, "(:26486)");
+    }
+
+    /// `:26505-26512` — the head-row gate: once the `(y - 16)/16` probe row
+    /// leaves the rope column, `flag15` clears and a rising vy is zeroed (in
+    /// a faithful Update Y integrates, so the rope top stops the climb before
+    /// the -8 cap on a finite column). The rope column here is rows 40..60.
+    #[test]
+    fn w4_f3_the_pulley_ride_head_row_gate_zeroes_vy_at_the_rope_top() {
+        let w = rope_world();
+        let mut p = on_rope(&w);
+        p.pulley = true;
+        p.control_up = true;
+        // Head row 39 (above the top rope row 40): no rope at the head row.
+        p.y = 39.0 * 16.0 + 16.0; // (y - 16) / 16 == 39
+        p.vy = -4.0;
+        p.pulley_ride(&w, MAX_FALL);
+        assert_eq!(p.vy, 0.0, "the rope top zeroes the rise (:26505-26512)");
+        // Head row 40 (the top rope row): still on rope, the climb goes on.
+        p.y = 40.0 * 16.0 + 16.0; // (y - 16) / 16 == 40
+        p.vy = -4.0;
+        p.pulley_ride(&w, MAX_FALL);
+        assert!(p.vy < -4.0, "on the top rope row the climb still accelerates");
     }
 
     /// `:26652-26665` — the 2-frame climb cadence: the counter accumulates
@@ -49224,15 +49652,35 @@ mod w4_f3_pulley_tests {
         assert_eq!(p.pulley_frame_counter, 0.0, "(:26660)");
     }
 
-    /// `:24424-24443` — the lateral rope-step gate: the next column cell is
-    /// a rope kind and the hang box there is not solid.
+    /// `:24424-24443` — the lateral rope-step gate: the next column cell
+    /// (`x + dir`, callers pass only ±1) is a rope kind and the hang box
+    /// there (`x*16+8 - width/2`, `y*16+22`) is not solid.
     #[test]
     fn w4_f3_can_move_forward_on_rope_probes_the_next_column() {
         let w = rope_world();
         let p = on_rope(&w);
-        // The column at x20 has rope at row 49 (the hang row for y=50*16).
-        assert!(p.can_move_forward_on_rope(&w, 0, 20, 49), "the rope cell itself");
-        assert!(!p.can_move_forward_on_rope(&w, 5, 20, 49), "no rope at x25");
+        // The column at x20 has rope at rows 40..60; both neighbours are air.
+        assert!(!p.can_move_forward_on_rope(&w, 1, 20, 49), "no rope at x21");
+        assert!(!p.can_move_forward_on_rope(&w, -1, 20, 49), "no rope at x19");
+        // Put rope in the neighbour columns too: the ±1 probes pass when the
+        // hang box there is clear.
+        let mut w = w;
+        for y in 40..60 {
+            for x in [19, 21] {
+                let i = w.index(x, y);
+                w.tiles[i] = Tile { kind: 213, ..Default::default() };
+                w.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        assert!(p.can_move_forward_on_rope(&w, 1, 20, 49), "rope at x21, clear box");
+        assert!(p.can_move_forward_on_rope(&w, -1, 20, 49), "rope at x19, clear box");
+        // A solid tile inside the x21 hang box (row 51 spans y 816..832,
+        // the hang box starts at y 49*16+22 = 806): the solid gate refuses.
+        let i = w.index(21, 51);
+        w.tiles[i] = Tile { kind: 1, ..Default::default() };
+        w.tiles[i].flags |= FLAG_ACTIVE;
+        assert!(!p.can_move_forward_on_rope(&w, 1, 20, 49), "x21 hang box is solid");
+        assert!(p.can_move_forward_on_rope(&w, -1, 20, 49), "x19 box still clear");
     }
 
     /// The rope-coil interplay (W4-g82/d4 + the g83 census): the pulley
@@ -49528,6 +49976,31 @@ mod w4_f3_carpet_tests {
         assert_eq!(p.carpet_time, 0, "(:26292)");
         assert_eq!(p.carpet_frame, -1, "(:26293)");
         assert_eq!(p.carpet_frame_counter, 0.0, "(:26294)");
+        // Sliding (vy != 0, sliding = true) re-arms the same way (`:26289`).
+        let mut s = Player::spawn(&w);
+        s.equipped[3] = 934;
+        s.y = 20.0 * TILE_PX;
+        s.can_carpet = false;
+        s.carpet_time = 100;
+        s.carpet_frame = 3;
+        s.carpet_frame_counter = 5.0;
+        s.vy = 1.0; // airborne: only the `|| sliding` arm can re-arm
+        s.sliding = true;
+        s.update(&w, PlayerInput::default());
+        assert!(s.can_carpet, "sliding re-arms (:26289)");
+        assert_eq!(s.carpet_time, 0, "(:26292)");
+        assert_eq!(s.carpet_frame, -1, "(:26293)");
+        assert_eq!(s.carpet_frame_counter, 0.0, "(:26294)");
+        // Control: airborne, vy != 0 and not sliding keeps the gate spent.
+        let mut c = Player::spawn(&w);
+        c.equipped[3] = 934;
+        c.y = 20.0 * TILE_PX;
+        c.can_carpet = false;
+        c.carpet_time = 100;
+        c.vy = 1.0;
+        c.sliding = false;
+        c.update(&w, PlayerInput::default());
+        assert!(!c.can_carpet, "airborne non-sliding does not re-arm");
         // Without the accessory the reset clears the gate + pose (:26284-26287).
         let mut q = carpet_ready(&w);
         q.equipped[3] = 0; // ResetEffects clears `carpet` this tick (:18758)
@@ -49593,7 +50066,8 @@ mod w4_f3_carpet_tests {
     /// W4-f3 retire — the `releaseDown` sibling (`Player.cs:1764`, refreshed
     /// `:27830`): NO C# initializer, the spawn default is false (the i27
     /// lane's `true` seed was the same mismatch the `release_up` fix pinned).
-    /// The first down press of a fresh player reads an un-armed latch.
+    /// The first down press of a fresh player reads an un-armed latch; the
+    /// refresh now runs at the `:27830` slot of `Player::update`'s tail.
     #[test]
     fn w4_f3_the_down_release_latch_spawns_false() {
         let w = ground_world();
@@ -49601,12 +50075,11 @@ mod w4_f3_carpet_tests {
         assert!(!p.release_down, "the spawn default is false (:1764, no initializer)");
         // The first press is swallowed: flag5 = controlDown && releaseDown.
         assert!(!(true && p.release_down), "the fresh press edge is false (:25215)");
-        // One unheld refresh arms the latch (`:27830` releaseDown = !controlDown).
-        p.control_down = false;
-        p.update_minion_rest_command(&w, Vec2::ZERO, false, false, false);
+        // One unheld Player::update tick refreshes the latch at `:27830`
+        // (`releaseDown = !controlDown`).
+        p.update(&w, PlayerInput::default());
         assert!(p.release_down, "an unheld key arms the latch (:27830)");
-        p.control_down = true;
-        p.update_minion_rest_command(&w, Vec2::ZERO, true, false, false);
+        p.update(&w, PlayerInput { down: true, ..Default::default() });
         assert!(!p.release_down, "holding down clears it (:27830)");
     }
 
@@ -49670,9 +50143,9 @@ mod w4_f3_carpet_tests {
         assert!(!p.acc_pyroclast, "the old flag clears (:18578)");
     }
     /// `ResetEffects` clears all three flags (`:18577-18579`) — taking the
-    /// accessory off drops them; the cooldown is NOT cleared (a countdown,
-    /// the `accSentryBackpackGrabCooldown` shape — `Player::update` never
-    /// touches it; the world-sim pass ticks it via `update_snapping_stone`).
+    /// accessory off drops them; the cooldown is NOT cleared by ResetEffects
+    /// (it is a `Player::update` countdown, `Update_SnappingStone` called at
+    /// `:24742`, the same call the world-sim `:24742` slot runs).
     #[test]
     fn w4_e7_the_snapping_stone_flags_clear_but_the_cooldown_persists() {
         let w = ground_world();
@@ -49684,9 +50157,9 @@ mod w4_f3_carpet_tests {
         p.equipped[3] = 0;
         p.update(&w, PlayerInput::default());
         assert!(!p.acc_snapping_stone, "the flag clears (:18577)");
-        // The cooldown is NOT reset by ResetEffects nor ticked by
-        // `Player::update` (the countdown rides the world-sim pass).
-        assert_eq!(p.acc_snapping_stone_cooldown, 200, "the countdown persists");
+        // The cooldown is NOT reset by ResetEffects; the one `:24742` tick of
+        // this `Player::update` decrements it (200 -> 199).
+        assert_eq!(p.acc_snapping_stone_cooldown, 199, "the :24742 tick decrements once");
     }
     /// `Update_SnappingStone` (`:28600-28625`): the cooldown decrements one
     /// per tick and stops at 0 (the `<= 0` early return); the light-up getter

@@ -368,7 +368,9 @@ pub(crate) fn condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
         NpcKind::TownBunny => ctx.tail.bought_bunny,
         NpcKind::TownSlimeBlue => ctx.tail.unlocked_slime_blue,
         // flag8 = GenuineParty || unlockedSlimeGreenSpawn (`:67636-67640`).
-        NpcKind::TownSlimeGreen => ctx.tail.genuine_party || ctx.tail.unlocked_slime_green,
+        // One source: `ctx.genuine_party` (the same field `slime_green_can_spawn`
+        // and the C# flag8 use).
+        NpcKind::TownSlimeGreen => ctx.genuine_party || ctx.tail.unlocked_slime_green,
         NpcKind::TownSlimeOld => ctx.tail.unlocked_slime_old,
         NpcKind::TownSlimePurple => ctx.tail.unlocked_slime_purple,
         NpcKind::TownSlimeRainbow => ctx.tail.unlocked_slime_rainbow,
@@ -399,15 +401,12 @@ fn ladder_condition_holds(kind: NpcKind, ctx: &ArrivalContext<'_>) -> bool {
 /// non-short-circuit `&`; both sides are pure so the shape is behaviourally
 /// identical to `&&`). ZERO draws.
 ///
-/// f43 owns the verbatim twin inside its UNWIRED
-/// `town_arrival_pets::tail_can_spawn`/`pet_slime_princess_ladder_tail`
-/// (`TailFlags.genuine_party || TailFlags.unlocked_slime_green`, research/64
-/// census) — at the tail splice this local folds into f43's copy, ONE gate.
-/// The 678 resident count (`num32`) has no ported kind yet (the town-slime
-/// kinds are the d43 lane's), so the production gate cannot fire until that
-/// splice; the predicate is the f41 census's claimed remaining tail, landed
-/// here with its witnesses (the f41e party census × f43 arrival compose).
-#[allow(dead_code)] // fires in production at the d43-kind + f43-tail splice
+/// The `town_arrival_pets::tail_can_spawn`/`pet_slime_princess_ladder_tail`
+/// rows carry the same `flag8` (`TailFlags.genuine_party ||
+/// TailFlags.unlocked_slime_green`); the live arrival gate is
+/// `condition_holds(TownSlimeGreen)` (TownSlimeGreen is in `LADDER` and reads
+/// `ctx.genuine_party`), and this pair stays the witness helper for `flag8`.
+#[allow(dead_code)]
 pub(crate) fn slime_green_flag8(genuine_party: bool, unlocked_slime_green: bool) -> bool {
     genuine_party || unlocked_slime_green
 }
@@ -415,11 +414,10 @@ pub(crate) fn slime_green_flag8(genuine_party: bool, unlocked_slime_green: bool)
 /// The 678 canSpawn/ladder gate: `flag8 && num32 < 1`
 /// (`Main.cs:67757-67760`/`:67919-67922`). `count_678` is the live
 /// TownSlimeGreen resident count and `unlocked_slime_green` the
-/// `NPC.unlockedSlimeGreenSpawn` flag — the port's world carries neither yet
-/// (only the rainbow/red slime flags, `world.rs:303-307`; the f43 census's
-/// save-widening note), so the splice's production call passes `false, 0`
-/// until the save widens; `ctx.genuine_party` is already fed live.
-#[allow(dead_code)] // fires in production at the d43-kind + f43-tail splice
+/// `NPC.unlockedSlimeGreenSpawn` flag. Reads the same `ctx.genuine_party` as
+/// `condition_holds(TownSlimeGreen)`; the live resident term is the caller's
+/// `count(TownSlimeGreen) < 1` in `update_time_spawn_town_npcs`.
+#[allow(dead_code)]
 pub(crate) fn slime_green_can_spawn(
     ctx: &ArrivalContext<'_>,
     unlocked_slime_green: bool,
@@ -438,16 +436,14 @@ pub(crate) fn slime_green_can_spawn(
 /// The caller owns the placement: the vanilla feeds the result to
 /// `WorldGen.IsThereASpawnablePrioritizedTownNPC`/`SpawnTownNPC`, which needs a
 /// finished, furnished room (`town::quick_find_home` in the port).
-#[allow(clippy::too_many_arguments)]
+/// The C# ladder has no room term (`Main.cs:67798-67954`): it parks the
+/// first open `townNPCCanSpawn` entry in `prioritizedTownNPCType` and the
+/// room is judged later by the consumer (`HasRoomQuick`,
+/// `WorldGen.cs:4812`).
 pub(crate) fn update_time_spawn_town_npcs(
     state: &mut ArrivalState,
     ctx: &ArrivalContext<'_>,
     npcs: &[Npc],
-    // The C# ladder has no room term (`Main.cs:67798-67954`): it parks the
-    // first open `townNPCCanSpawn` entry in `prioritizedTownNPCType` and the
-    // room is judged later by the consumer (`HasRoomQuick`,
-    // `WorldGen.cs:4812`). Kept as the caller's placement seam; unused here.
-    _rooms_ready: &dyn Fn(NpcKind) -> bool,
 ) -> Option<NpcKind> {
     // `:67389-67396` — the client early return (the caller gates it), the
     // rate-0 skip and the tick gate: `checkForSpawns < 7200 /
@@ -481,14 +477,14 @@ pub(crate) fn update_time_spawn_town_npcs(
     // The two gates that also require another resident (`:67649`, `:67661`).
     state.can_spawn[LADDER_POS_NURSE] &= count(NpcKind::Merchant) > 0;
     state.can_spawn[LADDER_POS_DEMOLITIONIST] &= count(NpcKind::Merchant) > 0;
-    // `:67785-67797` — the Princess at one of every other town type; the
-    // full flag9 roster is the f43 lane's pushed claim
-    // (`town_arrival_pets::princess_flag9`, UNWIRED); the unlock-only stub
-    // stays until that splice. The Zoologist's bestiary term is wired above.
-    // `:67757-67760` — the TownSlimeGreen 678 flag8 arm has NO LADDER entry
-    // (no ported kind — d43's kinds lane); its gate lands as the pure
-    // `slime_green_can_spawn` above, fed `ctx.genuine_party`, folding into
-    // f43's `tail_can_spawn` row at the splice (ONE gate, research/333).
+    // `:67785-67797` — the Princess flag9 roster is live through
+    // `ctx.princess_flag9` (`town_arrival_pets::princess_flag9`, wired in
+    // `condition_holds`; Princess is in `LADDER`). The Zoologist's bestiary
+    // term is wired above.
+    // `:67757-67760` — the TownSlimeGreen 678 flag8 arm is live too:
+    // `NpcKind::TownSlimeGreen` sits in `LADDER` and `condition_holds` reads
+    // `ctx.genuine_party || ctx.tail.unlocked_slime_green` — the same flag8
+    // as `slime_green_can_spawn` above (ONE gate).
 
     // `:67798-67802` — the pre-ladder seat: `num42 == 0 && infectedSeed &&
     // num4 < 1` parks the Dryad (20) BEFORE every ladder arm, ahead of the
@@ -583,15 +579,28 @@ mod tests {
         let inv = [slot(71, 5000)];
         let npcs = Vec::new();
         let mut state = ArrivalState::new();
+        // A prior check's parked winner must survive into the snapshot
+        // (`priority_before_check`) before the new check overwrites it.
+        state.prioritized = Some(NpcKind::TravellingMerchant);
         let mut checks = 0;
         for _ in 0..7200 {
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs, &|_| false);
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs);
             if state.check_ran {
                 checks += 1;
             }
         }
         assert_eq!(checks, 1, "one check per 7200 ticks");
         assert_eq!(state.check_for_spawns, 0, "the counter resets on the check");
+        assert_eq!(
+            state.priority_before_check,
+            Some(NpcKind::TravellingMerchant),
+            "the pre-check prioritized value is snapshotted"
+        );
+        assert_eq!(
+            state.prioritized,
+            Some(NpcKind::Guide),
+            "the check overwrites prioritized with the new winner"
+        );
     }
 
     /// `NPC.cs:7215-7240`: the Merchant's 5000-copper gate (through the
@@ -757,10 +766,9 @@ mod tests {
         let mut state = ArrivalState::new();
         state.check_for_spawns = 7199;
         let npcs = Vec::new();
-        let all = |_: NpcKind| true;
         // The Guide is eligible (no resident) and leads the ladder.
         assert_eq!(
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs, &all),
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &npcs),
             Some(NpcKind::Guide)
         );
         // With the Guide resident the Merchant's money opens his arm — he is
@@ -771,7 +779,7 @@ mod tests {
         let roster = vec![guide];
         state.check_for_spawns = 7199;
         assert_eq!(
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &roster, &all),
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &roster),
             Some(NpcKind::Merchant)
         );
         // The canSpawn table carries both open arms at that check.
@@ -804,7 +812,7 @@ mod tests {
             princess_flag9: world.unlocked_princess,
         };
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &npcs, &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &npcs);
         assert!(
             !state.can_spawn(NpcKind::Nurse),
             "no Merchant, no Nurse — even with the life gate open"
@@ -815,7 +823,7 @@ mod tests {
         merchant.hp = merchant.max_hp;
         let roster = vec![merchant];
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &roster, &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &roster);
         assert!(state.can_spawn(NpcKind::Nurse));
         assert!(state.can_spawn(NpcKind::Demolitionist));
     }
@@ -830,7 +838,7 @@ mod tests {
         merchant.hp = merchant.max_hp;
         let roster = vec![merchant];
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &roster, &|_| false);
+        update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &roster);
         assert!(!state.can_spawn(NpcKind::Merchant));
     }
 
@@ -847,7 +855,7 @@ mod tests {
         c.world_update_rate = 5;
         let mut checks = 0;
         for _ in 0..1440 {
-            update_time_spawn_town_npcs(&mut state, &c, &npcs, &|_| false);
+            update_time_spawn_town_npcs(&mut state, &c, &npcs);
             if state.check_for_spawns == 0 {
                 checks += 1;
             }
@@ -857,7 +865,7 @@ mod tests {
         let mut state = ArrivalState::new();
         c.world_update_rate = 0;
         for _ in 0..7200 {
-            assert!(update_time_spawn_town_npcs(&mut state, &c, &npcs, &|_| false).is_none());
+            assert!(update_time_spawn_town_npcs(&mut state, &c, &npcs).is_none());
         }
         assert_eq!(state.check_for_spawns, 0, "the frozen clock never counts");
     }
@@ -873,11 +881,11 @@ mod tests {
         let mut c = ctx(&world, &inv);
         c.residents = 3;
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &[]);
         assert!(!state.can_spawn(NpcKind::DyeTrader), "three residents wait");
         c.residents = 4;
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &[]);
         assert!(state.can_spawn(NpcKind::DyeTrader), "the fourth opens it");
         // c2371 — `Main.cs:67701` `if (flag4 && num16 < 1 && num40 >= 4)` and
         // the ladder `:67871` `((num42 == 0 && num40 >= 4) & flag4)`: the
@@ -887,14 +895,14 @@ mod tests {
         let mut c = ctx(&unlocked_world, &[]);
         c.residents = 3;
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &[]);
         assert!(
             !state.can_spawn(NpcKind::DyeTrader),
             "unlocked still waits for four residents"
         );
         c.residents = 4;
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &[]);
         assert!(
             state.can_spawn(NpcKind::DyeTrader),
             "unlocked opens at the fourth resident"
@@ -903,7 +911,7 @@ mod tests {
         assert!(!state.can_spawn(NpcKind::Zoologist));
         c.bestiary_completion = 0.1;
         state.check_for_spawns = 7199;
-        update_time_spawn_town_npcs(&mut state, &c, &[], &|_| false);
+        update_time_spawn_town_npcs(&mut state, &c, &[]);
         assert!(state.can_spawn(NpcKind::Zoologist), "10% bestiary opens her");
     }
 
@@ -933,9 +941,10 @@ mod tests {
 
     /// The flag8 gate rides the SAME rate-aware check boundary as the party
     /// Next(40) roll and draws NOTHING itself: the ctx field is a read, not a
-    /// roll — a check with genuine_party true leaves every LADDER arm exactly
-    /// as the party-less check did (678 has no LADDER entry until the d43
-    /// kinds + f43 tail splice; the PartyGirl flag7 gate is untouched).
+    /// roll — a check with genuine_party true only flips the TownSlimeGreen
+    /// 678 canSpawn seat (the kind is in LADDER and `condition_holds` reads
+    /// `ctx.genuine_party`), leaving the ladder winner (the Guide) and the
+    /// PartyGirl flag7 gate untouched.
     #[test]
     fn the_flag8_feed_changes_no_landed_ladder_arm() {
         let world = World::new("t".into(), 50, 50);
@@ -949,10 +958,20 @@ mod tests {
         cb.genuine_party = true;
         a.check_for_spawns = 7199;
         b.check_for_spawns = 7199;
-        let ra = update_time_spawn_town_npcs(&mut a, &ca, &npcs, &|_| true);
-        let rb = update_time_spawn_town_npcs(&mut b, &cb, &npcs, &|_| true);
+        let ra = update_time_spawn_town_npcs(&mut a, &ca, &npcs);
+        let rb = update_time_spawn_town_npcs(&mut b, &cb, &npcs);
         assert_eq!(ra, rb, "the same ladder winner");
-        assert_eq!(a.can_spawn, b.can_spawn, "the same canSpawn table");
+        assert!(!a.can_spawn(NpcKind::TownSlimeGreen));
+        assert!(b.can_spawn(NpcKind::TownSlimeGreen), "flag8 opens 678");
+        assert_eq!(
+            a.can_spawn
+                .iter()
+                .zip(b.can_spawn.iter())
+                .filter(|(x, y)| x != y)
+                .count(),
+            1,
+            "only the 678 canSpawn seat flips on the genuine_party feed"
+        );
         assert!(!a.can_spawn(NpcKind::PartyGirl), "flag7 stays its own gate");
         // But the 678 predicate itself flips on the feed.
         assert!(!slime_green_can_spawn(&ca, false, 0));
@@ -974,7 +993,7 @@ mod tests {
         let mut state = ArrivalState::new();
         state.check_for_spawns = 7199;
         assert_eq!(
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[], &|_| false),
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[]),
             Some(NpcKind::Dryad),
             "the infected seat outranks the Guide's arm"
         );
@@ -983,7 +1002,7 @@ mod tests {
         dryad.hp = dryad.max_hp;
         state.check_for_spawns = 7199;
         assert_eq!(
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[dryad], &|_| false),
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[dryad]),
             Some(NpcKind::Guide)
         );
         // Without the seed (and no boss) the Dryad stays closed.
@@ -1010,7 +1029,7 @@ mod tests {
         let mut state = ArrivalState::new();
         state.check_for_spawns = 7199;
         assert_eq!(
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[], &|_| false),
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[]),
             Some(NpcKind::Zoologist),
             "the vampire seat outranks the Guide's arm"
         );
@@ -1019,7 +1038,7 @@ mod tests {
         zoo.hp = zoo.max_hp;
         state.check_for_spawns = 7199;
         assert_eq!(
-            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[zoo], &|_| false),
+            update_time_spawn_town_npcs(&mut state, &ctx(&world, &inv), &[zoo]),
             Some(NpcKind::Guide)
         );
         // `!infectedSeed` cancels the vampire term...

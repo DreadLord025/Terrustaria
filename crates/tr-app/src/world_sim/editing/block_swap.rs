@@ -452,14 +452,22 @@ fn campfire_drop_item(style: i32) -> u16 {
     }
 }
 
-/// `WorldGen.AttemptFossilShattering` (`WorldGen.cs:63484-63515`): the
+/// `WorldGen.AttemptFossilShattering` (`WorldGen.cs:64112-64143`): the
 /// desert fossil 404's 3×3 shatter — each neighbour fossil dies on a
-/// `genRand.Next(maxValue) == 0` roll (15, or 4 when unsupported / the
-/// above-centre cell on a real break). The kills are `noItem: true`.
-/// ED-05 wires it into `break_tile_inner`; the C# `fossilBreak` static guard
-/// becomes a thread-local so the nested `KillTile` cannot re-enter.
-pub(crate) fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_core::tile::Tile) {
-    // `WorldGen.cs:63486` — `if (tileCache.type != 404 || Main.netMode == 1 ||
+/// `genRand.Next(maxValue) == 0` roll (15, or 4 when unsupported; the
+/// above-centre cell only on a real break, `&& !fail` at `:64128`). The kills
+/// are `noItem: true`. ED-05 wires it into `break_tile_inner`; the fail tick
+/// (`KillTile(fail: true)`, `:64337`) passes `fail: true`.
+/// The C# `fossilBreak` static guard becomes a thread-local so the nested
+/// `KillTile` cannot re-enter.
+pub(crate) fn attempt_fossil_shattering(
+    app: &mut App,
+    x: i32,
+    y: i32,
+    old: &tr_core::tile::Tile,
+    fail: bool,
+) {
+    // `WorldGen.cs:64114` — `if (tileCache.type != 404 || Main.netMode == 1 ||
     // fossilBreak) return;`: a client leaves the shatter to the server.
     if old.kind != 404 || app.is_client() || FOSSIL_BREAK.with(|f| f.get()) {
         return;
@@ -470,7 +478,7 @@ pub(crate) fn attempt_fossil_shattering(app: &mut App, x: i32, y: i32, old: &tr_
             let mut max_value = 15;
             if !solid_tile_probe(&app.world, k, l + 1) {
                 max_value = 4;
-            } else if k == x && l == y - 1 {
+            } else if k == x && l == y - 1 && !fail {
                 max_value = 4;
             }
             let is_fossil = app
@@ -790,8 +798,9 @@ pub(super) fn try_replacing_tiles(app: &mut App, tx: i32, ty: i32, can_use: bool
         let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
         super::spawn_item_drop(&mut app.items, rng, id, count, dx, dy);
     }
-    // `:62577` — the fossil shatter.
-    attempt_fossil_shattering(app, ax, ay, &old);
+    // `:62577` — the fossil shatter (`WorldGen.ReplaceTile` calls it with
+    // `fail: false`).
+    attempt_fossil_shattering(app, ax, ay, &old, false);
     // The rigged-chest trip (`WorldGen.cs:62586-62590`) — the
     // DoActualReplacement HEAD, AFTER the kill-effects and BEFORE the
     // write; the C# trips on the OLD tile at the anchor and only when

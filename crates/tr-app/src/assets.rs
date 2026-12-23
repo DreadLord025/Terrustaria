@@ -1307,6 +1307,24 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         // — 24x16 and 16x16 link strips.
         "Chain26",
         "Chain27",
+        // c19924 — the aiStyle-13 vine-chain links (`Main.cs:23065-23082`):
+        // `TextureAssets.Chain5` (56 Snatcher), `Chain14` (175 Angry Trapper),
+        // `Chain24` (259 Fungi Bulb), `Chain25` (260 Giant Fungi Bulb); the
+        // default `Chain4` is packed above.
+        "Chain5",
+        "Chain14",
+        "Chain24",
+        "Chain25",
+        // c19932 — `TextureAssets.AntLion` (`Images/AntlionBody`,
+        // `AssetInitializer.cs:809`): the Antlion's (69) jaw layer
+        // (`Main.cs:23423-23426`).
+        "AntlionBody",
+        // c19926/c19931 — the afterglow block's sheets (`Main.cs:23609-24001`):
+        // `Extra[59]` (Blood Nautilus ai[0]==3 ring), `Extra[76]` (Tumbleweed
+        // overlay), `Extra[129]` (Blood Nautilus body overlay).
+        "Extra_59",
+        "Extra_76",
+        "Extra_129",
         // The Destroyer's segments + the Probe (S1-D-3-wire-destroyer).
         "NPC_135",
         "NPC_136",

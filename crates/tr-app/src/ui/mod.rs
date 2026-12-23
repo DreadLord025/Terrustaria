@@ -1101,6 +1101,11 @@ pub fn draw_hud(
     // bubble's hover pick reads the NPC list + player already passed above.
     talk_npc: Option<usize>,
     npc_chat_text: &str,
+    // c22830 — `NPCChatPanel.Close`'s `ClearNPCChatText` (`NPCChatPanel.cs:54-57`,
+    // `:267-276`) runs inside the draw (`GUIChatDraw` → `NPCChatPanel.Draw`):
+    // the caller passes a flag and clears `App.npc_chat_text` on it after the
+    // HUD pass (the text argument itself is immutable here).
+    close_chat_text: &mut bool,
     // `Main.cursorOverride` (`Main.cs:45269-45310`): the shift/alt hover
     // cursor id (-1 = none) — the SELL (10) / TRASH (6) / transfer (8/9) /
     // favourite (3) icons replace the normal cursor. W4-e19.
@@ -1351,52 +1356,67 @@ pub fn draw_hud(
     // `SetupDrawInterfaceLayers` (`Main.cs:45983-45997`), so the resources /
     // buffs paint OVER the dialogue panel; the panel gate is after the
     // layer-11 options stop, so the window skips it.
-    if !options_window_open && (talk_npc.is_some() || sign_open) && !chest_editing {
-        // `GUIChatDraw` → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
-        // dialogue panel while `talkNPC >= 0` OR a sign is open
-        // (`CanHoldConversation`, `:276-283`). The union spliced three
-        // per-feature copies of this call (dryad-status / sign / happiness);
-        // the g58/JFL/f22/p49 union's single `draw_panel` takes ALL of their
-        // gates, so one call carries every mechanic.
-        npc_chat::draw_panel(
-            r,
-            lookups,
-            screen,
-            npc_chat_text,
-            happiness_button,
-            pulse,
-            mouse_pos,
-            sign_open,
-            edit_sign,
-            sign_blinker,
-            stardew_button,
-            // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
-            // `NPCID.Sets.IsTownPet[TalkNPCType]`.
-            npc_chat::is_town_pet_interaction(npcs, talk_npc),
-        );
-        // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
-        // rectangle.TopLeft())` right after the text, before the buttons
-        // (the port draws the buttons inside `draw_panel`; the portrait
-        // overlays the panel's top-left corner either way — it sits
-        // OUTSIDE the 500-wide box at x−62). The Detailed arm ports;
-        // CloseUp/FullBodyRetro/Disabled gate inside (`chat_portrait`).
-        if let Some(n) = talk_npc.and_then(|i| npcs.get(i)) {
-            // The live interaction count: CloseChat + the Happiness button.
-            let panel = npc_chat::panel_rect(
+    // c22830-c22833 — `GUIChatDraw` (`Main.cs:47949-47956`): the OUTER gate is
+    // `(npcChatText != "" || sign != -1) && !editChest` — NOT `talkNPC >= 0`.
+    // The `CanHoldConversation` check (`talkNPC >= 0 || sign != -1`,
+    // `NPCChatPanel.cs:276-283`) sits INSIDE `NPCChatPanel.Draw`: a false arm is
+    // `Close()` (`:54-57`, `:267-276`) which clears `Main.npcChatText` (and
+    // resets `_lastHovered`) without painting the panel or the portrait. This
+    // keeps the empty panel/portrait off the screen when the text was cleared
+    // while `talkNPC` stayed set (shop open, reforge, guide crafting, options).
+    if !options_window_open && (!npc_chat_text.is_empty() || sign_open) && !chest_editing {
+        if talk_npc.is_none() && !sign_open {
+            // `CanHoldConversation` false → `Close()` (`NPCChatPanel.cs:54-57`,
+            // `:267-276`): `Main.npcChatText = ""` (applied by the caller after
+            // this pass, with `npc_chat_last_hovered = -1`).
+            *close_chat_text = true;
+        } else {
+            // `GUIChatDraw` → `NPCChatPanel.Draw` (`NPCChatPanel.cs:52-86`): the
+            // dialogue panel while `talkNPC >= 0` OR a sign is open
+            // (`CanHoldConversation`, `:276-283`). The union spliced three
+            // per-feature copies of this call (dryad-status / sign / happiness);
+            // the g58/JFL/f22/p49 union's single `draw_panel` takes ALL of their
+            // gates, so one call carries every mechanic.
+            npc_chat::draw_panel(
+                r,
                 lookups,
                 screen,
                 npc_chat_text,
-                1 + usize::from(happiness_button),
+                happiness_button,
+                pulse,
+                mouse_pos,
+                sign_open,
+                edit_sign,
+                sign_blinker,
+                stardew_button,
+                // `PetAnimal.Condition` (`NPCInteractions.cs:155-158`):
+                // `NPCID.Sets.IsTownPet[TalkNPCType]`.
+                npc_chat::is_town_pet_interaction(npcs, talk_npc),
             );
-            chat_portrait::draw_portrait(
-                r,
-                lookups,
-                n,
-                Vec2::new(panel[0], panel[1]),
-                portrait_frame_counter,
-                portrait_preference,
-                portrait_lycanthrope,
-            );
+            // `NPCChatPanel.cs:79` — `Main.DrawNPCPortrait(color,
+            // rectangle.TopLeft())` right after the text, before the buttons
+            // (the port draws the buttons inside `draw_panel`; the portrait
+            // overlays the panel's top-left corner either way — it sits
+            // OUTSIDE the 500-wide box at x−62). The Detailed arm ports;
+            // CloseUp/FullBodyRetro/Disabled gate inside (`chat_portrait`).
+            if let Some(n) = talk_npc.and_then(|i| npcs.get(i)) {
+                // The live interaction count: CloseChat + the Happiness button.
+                let panel = npc_chat::panel_rect(
+                    lookups,
+                    screen,
+                    npc_chat_text,
+                    1 + usize::from(happiness_button),
+                );
+                chat_portrait::draw_portrait(
+                    r,
+                    lookups,
+                    n,
+                    Vec2::new(panel[0], panel[1]),
+                    portrait_frame_counter,
+                    portrait_preference,
+                    portrait_lycanthrope,
+                );
+            }
         }
     }
     // `DrawInterface_25_...` (`Main.cs:43181`): the classic life / mana / breath
@@ -1408,6 +1428,13 @@ pub fn draw_hud(
     // `!ingameOptionsWindow && !playerInventory && !inFancyUI`; with the bestiary
     // open the bars are drawn AFTER the fancy state instead (`:43184-43190`
     // vs `IngameFancyUI.cs:204-223`). K10-9/K10-15.
+    // c22835 — `Main.inFancyUI` (`Main.cs:44325`): in this branch the port's
+    // fancy-UI states are the emote wheel (`UIEmotesMenu` opened through
+    // `IngameFancyUI.OpenUIState(new UIEmotesMenu())`, `Main.cs:43530-43537`)
+    // and, in the separate branch below, the bestiary. `GUIBarsDrawInner`
+    // draws the bars/breath for every fancy state but gates the buff row on
+    // `!inFancyUI`.
+    let in_fancy_ui = bestiary_open || emotes_state.menu_open;
     if !options_window_open && !bestiary_open {
         resources::draw(
             r,
@@ -1420,13 +1447,14 @@ pub fn draw_hud(
             inventory_open,
             // `Main.ingameOptionsWindow` — the options panel's open flag.
             options_window_open,
-            // `Main.InGameUI.IsVisible` — the port's only fancy-UI state is the
-            // bestiary (`IngameFancyUI.OpenUIState(Main.BestiaryUI)`).
-            bestiary_open,
+            // `Main.inFancyUI` — the emote wheel re-anchors the breath meter
+            // to `screenHeight - 64` (`Main.cs:43422-43438`).
+            in_fancy_ui,
         );
-        // `Main.cs:43186` also gates the buff row on `!playerInventory`
-        // (and `!CaptureManager.Active`, unmodelled). K10-9.
-        if let Some(p) = player.filter(|_| !inventory_open) {
+        // `Main.cs:44325` gates the buff row on `!ingameOptionsWindow &&
+        // !playerInventory && !inFancyUI` (and `!CaptureManager.Active`,
+        // unmodelled). K10-9; c22835.
+        if let Some(p) = player.filter(|_| !inventory_open && !in_fancy_ui) {
             let hovered = resources::draw_buffs(
                 r,
                 lookups,
@@ -1659,7 +1687,7 @@ pub fn draw_hud(
                 from.map(|f| (item, f))
             })
         });
-        // `Main.DrawInventory` (`Main.cs:41001`): the bounded 10x5 grid, the coin and
+        // `Main.DrawInventory` (`Main.cs:42087`): the bounded 10x5 grid, the coin and
         // ammo columns, the equipment/vanity/dye columns (or the misc-equip page),
         // the trash slot and the "Inventory"/"Coins"/"Ammo" labels.
         // `Main.DoStatefulTickSound(ref Main.loadoutMouseOver, state)`
@@ -1687,7 +1715,7 @@ pub fn draw_hud(
                 chest_panel.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)`
             }
         }
-        // `Main.DrawPVPIcons` (`Main.cs:41003`) is the FIRST call inside
+        // `Main.DrawPVPIcons` (`Main.cs:42089`) is the FIRST call inside
         // `DrawInventory`: the icons and team grid paint UNDER the equipment
         // columns and item grid. K10-17.
         chrome::draw_pvp_icons(
@@ -4331,6 +4359,25 @@ mod tests {
             "earlier_text + mouse_text_drawn + mouse_interface"
         );
         assert!(hud.contains("if let Some(text) = hotbar_lock_text"));
+    }
+
+    /// c22839-c22846 — `draw_hud`'s `TooltipContext` feeds the Journey
+    /// research rows and `ItemSlot.ShiftInUse` from the live player/session
+    /// state, never from the `CreativeUI.Blocked`-gated `journey` Option or
+    /// the open-shop `shop_tooltip` alone (`Main.cs:21736`,
+    /// `ItemSlot.cs:300-310`).
+    #[test]
+    fn c22839_tooltip_ctx_reads_live_difficulty_research_and_shift() {
+        let src = include_str!("mod.rs");
+        let start = src.find("pub fn draw_hud(").expect("draw_hud");
+        let end = src[start..].find("fn hover_context(").expect("hover_context") + start;
+        let hud = &src[start..end];
+        assert!(!hud.contains("journey.map_or(0, |_| 3)"));
+        assert!(!hud.contains("journey.map(|(_, t, _, _)| t)"));
+        assert!(hud.contains("difficulty: player_difficulty"));
+        assert!(hud.contains("research: Some(research_tracker)"));
+        assert!(hud.contains("shift_in_use: shift_pressed"));
+        assert!(!hud.contains("shift_in_use: shop_tooltip.as_ref().is_some_and"));
     }
 }
 

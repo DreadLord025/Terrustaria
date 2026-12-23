@@ -1452,23 +1452,23 @@ pub const INSANITY_SHADOW_FRIENDLY: u16 = 964;
 pub const FOXSPARKS_FLAMES: u16 = 1106;
 
 // ===== W4-d18: the aiStyle-174 multisegment pets =====
-// `AI_174_MultisegmentPet` (`Projectile.cs:45345-45427`) — the three
+// `AI_174_MultisegmentPet` (`Projectile.cs:46154-46238`) — the three
 // worm-segment pets share one arm; the per-type keep-alive flags ride the
 // port's `pet_flags` array (the `projectile_ai026_b` precedent).
 /// `ProjectileID.EaterOfWorldsPet` (883, `ProjectileID.cs:2320`) —
-/// aiStyle 174 (`Projectile.cs:8474-8485`).
+/// aiStyle 174 (`Projectile.cs:8525-8536`).
 pub const EATER_OF_WORLDS_PET: u16 = 883;
 /// `ProjectileID.DestroyerPet` (887, `ProjectileID.cs:2328`) —
-/// aiStyle 174 (`Projectile.cs:8496-8507`).
+/// aiStyle 174 (`Projectile.cs:8547-8558`).
 pub const DESTROYER_PET: u16 = 887;
 /// `ProjectileID.LunaticCultistPet` (893, `ProjectileID.cs:2340`) —
-/// aiStyle 174 (`Projectile.cs:8531-8542`).
+/// aiStyle 174 (`Projectile.cs:8582-8593`).
 pub const LUNATIC_CULTIST_PET: u16 = 893;
 
 // ===== W4-d18: the aiStyle-175 titanium storm shard =====
 /// `ProjectileID.TitaniumStormShard` (908, `ProjectileID.cs:2370`) —
-/// the orbiting defensive shard, aiStyle 175 (`Projectile.cs:8626-8637`,
-/// `AI_175_TitaniumStormShards` `:45319-45343`).
+/// the orbiting defensive shard, aiStyle 175 (`Projectile.cs:8678-8689`,
+/// `AI_175_TitaniumStormShards` `:46127-46152`).
 pub const TITANIUM_STORM_SHARD: u16 = 908;
 
 // ===== W4-d18: the aiStyle-176 edgy lightning =====
@@ -1506,6 +1506,14 @@ pub const YOYO_KINDS: [u16; 21] = [
 ];
 /// `ProjectileID.Bomb` (`Projectile.cs:1106-1112`).
 pub const BOMB: u16 = 28;
+/// `ProjectileID.HappyBomb` (75) — `Projectile.cs:1578-1586`: 22x22, aiStyle 16,
+/// hostile, `penetrate = -1`, `timeLeft = 180`; the tenth-anniversary non-remix
+/// getGood shake bomb (`WorldGen.cs:63794`).
+pub const HAPPY_BOMB: u16 = 75;
+/// `ProjectileID.TrapBomb` (1136) — `Projectile.cs:1130-1140`: 22x22, aiStyle 16,
+/// friendly + hostile + trap, `penetrate = -1`, `timeLeft = 180`; the getGood
+/// shake bomb (`WorldGen.cs:63790`).
+pub const TRAP_BOMB: u16 = 1136;
 /// `ProjectileID.Dynamite` (`Projectile.cs:1113-1121`).
 pub const DYNAMITE: u16 = 29;
 /// `ProjectileID.StickyBomb` (`Projectile.cs:1198-1205`).
@@ -2312,7 +2320,7 @@ pub const SCYTHE_WHIP_PROJ: u16 = 916;
 /// `ProjectileID.CoolWhipProj` (917) — the Cool Whip snowflake minion.
 pub const COOL_WHIP_PROJ: u16 = 917;
 /// `ProjectileID.WeatherPainShot` (969, `ProjectileID.cs:2492`) — the
-/// Weather Pain's twister, aiStyle 177 (`Projectile.cs:9169-9181`).
+/// Weather Pain's twister, aiStyle 177 (`Projectile.cs:9223-9235`).
 pub const WEATHER_PAIN_SHOT: u16 = 969;
 /// `ProjectileID.FireWhipProj` (918) — the Firecracker proc explosion.
 pub const FIRE_WHIP_PROJ: u16 = 918;
@@ -4794,6 +4802,16 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // {37, 519} disables the plain tile collide — their hover scan
             // stops them.
             BOMB | BOUNCY_BOMB => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE),
+            // `Projectile.cs:1578-1586` — the HappyBomb (75): 22x22, aiStyle 16,
+            // hostile (`set_defaults_hostile`), `penetrate = -1`, `timeLeft =
+            // 180`, not a trap; stock tileCollide. The tenth non-remix getGood
+            // shake bomb (`WorldGen.cs:63794`).
+            HAPPY_BOMB => (22.0, 22.0, 16, -1, 180, 0, true, false, false, RESET_STATE),
+            // `Projectile.cs:1130-1140` — the 1.4.6.2 TrapBomb (1136): 22x22,
+            // aiStyle 16, friendly AND hostile AND `trap = true`, `penetrate =
+            // -1`, `timeLeft = 180`; stock tileCollide. The getGood shake bomb
+            // (`WorldGen.cs:63790`).
+            TRAP_BOMB => (22.0, 22.0, 16, -1, 180, 0, true, false, true, RESET_STATE),
             STICKY_BOMB => (22.0, 22.0, 16, -1, 180, 0, false, false, false, RESET_STATE),
             BOMB_FISH => (24.0, 24.0, 16, -1, 180, 0, false, false, false, RESET_STATE),
             DYNAMITE => (10.0, 10.0, 16, -1, 300, 0, true, false, false, RESET_STATE),
@@ -7285,7 +7303,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, false, -1, 255, 1.0),
             ),
             // ===== W4-d18: the aiStyle-174 multisegment pets =====
-            // `Projectile.cs:8474-8485` — the Eater of Worlds Pet (883):
+            // `Projectile.cs:8525-8536` — the Eater of Worlds Pet (883):
             // 20x20, aiStyle 174, `penetrate = -1`, `timeLeft *= 5`
             // (the stock 3600 → 18000), friendly, `ignoreWater = true`,
             // `tileCollide = false`, `netImportant = true` (the overlays
@@ -7293,18 +7311,18 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             EATER_OF_WORLDS_PET => (
                 20.0, 20.0, 174, -1, 18000, 0, false, false, false, RESET_STATE,
             ),
-            // `Projectile.cs:8496-8507` — the Destroyer Pet (887): the
+            // `Projectile.cs:8547-8558` — the Destroyer Pet (887): the
             // identical block (20x20, 174, -1, ×5 life, the three flags).
             DESTROYER_PET => (
                 20.0, 20.0, 174, -1, 18000, 0, false, false, false, RESET_STATE,
             ),
-            // `Projectile.cs:8531-8542` — the Lunatic Cultist Pet (893):
+            // `Projectile.cs:8582-8593` — the Lunatic Cultist Pet (893):
             // the identical block again.
             LUNATIC_CULTIST_PET => (
                 20.0, 20.0, 174, -1, 18000, 0, false, false, false, RESET_STATE,
             ),
             // ===== W4-d18: the aiStyle-175 titanium storm shard =====
-            // `Projectile.cs:8626-8637` — the Titanium Storm Shard (908):
+            // `Projectile.cs:8678-8689` — the Titanium Storm Shard (908):
             // 14x14, aiStyle 175, `tileCollide = false`, `ignoreWater =
             // true` (the overlay below), friendly, `penetrate = 1`,
             // `timeLeft = 3600`, `drawLayer = 3` (draw-only, no port field).
@@ -7312,7 +7330,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 14.0, 14.0, 175, 1, TIME_LEFT_DEFAULT, 0, false, false, false, RESET_STATE,
             ),
             // ===== W4-d18: the aiStyle-176 edgy lightning =====
-            // `Projectile.cs:8676-8688` — the Scythe Whip Proj (916):
+            // `Projectile.cs:8730-8742` — the Scythe Whip Proj (916):
             // 18x18, aiStyle 176, friendly, `tileCollide = false`,
             // `penetrate = 3`, the local-immunity pair (true, −1),
             // `extraUpdates = 2`. `armorPenetration = 50` is damage-side
@@ -7322,7 +7340,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (true, -1, false, -1, 0, 1.0),
             ),
             // ===== W4-d18: the aiStyle-177 ice-whip slicers =====
-            // `Projectile.cs:8701-8713` — the Cool Whip Proj (917):
+            // `Projectile.cs:8755-8767` — the Cool Whip Proj (917):
             // 30x30, aiStyle 177, friendly, `tileCollide = false`,
             // `penetrate = -1`, local-immunity (true, 20), `coldDamage`
             // + `armorPenetration = 30` are damage-side (no port fields).
@@ -7330,7 +7348,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 30.0, 30.0, 177, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (true, 20, false, -1, 0, 1.0),
             ),
-            // `Projectile.cs:9169-9181` — the Weather Pain Shot (969):
+            // `Projectile.cs:9223-9235` — the Weather Pain Shot (969):
             // 56x64, aiStyle 177, friendly, magic (the overlay below),
             // `tileCollide = true`, `penetrate = 15`, the id-static pair
             // (true, 25), `armorPenetration = 10` damage-side.
@@ -7339,7 +7357,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 (false, -2, true, 25, 0, 1.0),
             ),
             // ===== W4-d18: the aiStyle-178 fire explosion =====
-            // `Projectile.cs:8689-8700` — the Fire Whip Proj (918):
+            // `Projectile.cs:8743-8754` — the Fire Whip Proj (918):
             // 96x96, aiStyle 178, friendly, `tileCollide = false`,
             // `penetrate = -1`, the local-immunity pair (true, −1),
             // `alpha = 255`. The stock 3600 life (the AI kills at 10).
@@ -8091,7 +8109,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // (the type arm writes neither); drawLayer 3 is a draw-order
             // flag with no port field (the projectile pass draws it).
 
-            // H6-5 — `Projectile.cs:3066-3078` FlowerPetal (221): 20×20,
+            // H6-5 — `Projectile.cs:3100-3112` FlowerPetal (221): 20×20,
             // aiStyle 41, friendly, `tileCollide = false`, `ignoreWater`,
             // `timeLeft = 120`, `penetrate = -1`, `extraUpdates = 2`. The
             // spawn-time `scale = 1 + Next(30) * 0.01` roll is drawn by the
@@ -8101,20 +8119,20 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             221 => (
                 20.0, 20.0, 41, -1, 120, 2, false, false, false, RESET_STATE,
             ),
-            // H2-7 — `Projectile.cs:3111-3123` CrystalLeaf (226): 22×42,
+            // H2-7 — `Projectile.cs:3145-3157` CrystalLeaf (226): 22×42,
             // aiStyle 42, friendly, `tileCollide = false`, `penetrate = -1`,
             // `timeLeft *= 5` (3600 → 18000), `light = 0.4`, `ignoreWater`.
             // The stock alpha 0 / scale 1 stand.
             226 => (
                 22.0, 42.0, 42, -1, 18000, 0, false, false, false, RESET_STATE,
             ),
-            // H2-7 — `Projectile.cs:3124-3136` CrystalLeafShot (227): 14×14,
+            // H2-7 — `Projectile.cs:3158-3170` CrystalLeafShot (227): 14×14,
             // aiStyle 43, `tileCollide = false`, `penetrate = 1`,
             // `timeLeft = 180`, `extraUpdates = 180`.
             227 => (
                 14.0, 14.0, 43, 1, 180, 180, false, false, false, RESET_STATE,
             ),
-            // H2-8 — `Projectile.cs:3322-3334` RainbowFront (250): 12×12,
+            // H2-8 — `Projectile.cs:3356-3368` RainbowFront (250): 12×12,
             // aiStyle 46, `penetrate = -1`, `magic`, `alpha = 255`,
             // `scale = 1.25`, idStatic-10. The stock `tileCollide` true.
             // c17446 — stored box is the post-scale tail `(int)(12*1.25)=15`.
@@ -8122,7 +8140,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 15.0, 15.0, 46, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, true, 10, 255, 1.25),
             ),
-            // H2-8 — `Projectile.cs:3335-3350` RainbowBack (251): 14×14,
+            // H2-8 — `Projectile.cs:3369-3384` RainbowBack (251): 14×14,
             // aiStyle 46, `penetrate = -1`, `magic`, `alpha = 255`,
             // `light = 0.3`, `tileCollide = false`, `scale = 1.25`,
             // idStatic-10. c17446 — stored box `(int)(14*1.25)=17`.
@@ -8130,7 +8148,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 17.0, 17.0, 46, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, true, 10, 255, 1.25),
             ),
-            // H2-9 — `Projectile.cs:3676-3687` ExplosiveBunny (281): 28×28,
+            // H2-9 — `Projectile.cs:3710-3721` ExplosiveBunny (281): 28×28,
             // aiStyle 49, friendly, `alpha = 255`, `timeLeft = 600`,
             // idStatic-10, `penetrate = -1`. The stock `tileCollide` true.
             281 => (
@@ -8139,43 +8157,43 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             ),
             // data_3074 — the missing `SetDefaults` rows. The stock reset
             // stands wherever the C# arm writes nothing (`:774-788`).
-            // `Projectile.cs:1069-1078` — the SpikyBall (24): 14x14, aiStyle
+            // `Projectile.cs:1084-1093` — the SpikyBall (24): 14x14, aiStyle
             // 14, `penetrate = 7`, `timeLeft = 4800`, ranged.
             24 => (14.0, 14.0, 14, 7, 4800, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:1152-1161` — the ThornChakram (33): 38x38,
+            // `Projectile.cs:1181-1190` — the ThornChakram (33): 38x38,
             // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`. c17446 —
             // stored box is the post-scale tail `(int)(38*0.9)=34`.
             33 => (
                 34.0, 34.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 0, 0.9),
             ),
-            // `Projectile.cs:1337-1344` — the Seed (51): 8x8, aiStyle 1,
+            // `Projectile.cs:1367-1374` — the Seed (51): 8x8, aiStyle 1,
             // ranged; the stock penetrate 1 / tileCollide / life stand.
             51 => (8.0, 8.0, 1, 1, TIME_LEFT_DEFAULT, 0, true, false, false, RESET_STATE),
-            // `Projectile.cs:1765-1776` — the MagicDagger (93): 12x12,
+            // `Projectile.cs:1796-1807` — the MagicDagger (93): 12x12,
             // aiStyle 2, `penetrate = 3`, magic, local immunity 20,
             // `light = 0.15`.
             93 => (
                 12.0, 12.0, 2, 3, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (true, 20, false, -1, 0, 1.0),
             ),
-            // `Projectile.cs:2458-2505` — the coin shots 158-161: 4x4,
+            // `Projectile.cs:2492-2539` — the coin shots 158-161: 4x4,
             // aiStyle 1, `penetrate = 1`, `alpha = 255`, `timeLeft = 600`,
             // `extraUpdates = 1`, ranged.
             158..=161 => (
                 4.0, 4.0, 1, 1, 600, 1, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:2506-2514` — the CannonballFriendly (162):
+            // `Projectile.cs:2540-2548` — the CannonballFriendly (162):
             // 16x16, aiStyle 2, `penetrate = 4`, `alpha = 255`.
             162 => (
                 16.0, 16.0, 2, 4, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:2814-2822` — the PygmySpear (195): 10x10,
+            // `Projectile.cs:2848-2856` — the PygmySpear (195): 10x10,
             // aiStyle 1, `tileCollide = false`, `extraUpdates = 1`.
             195 => (10.0, 10.0, 1, 1, TIME_LEFT_DEFAULT, 1, false, false, false, RESET_STATE),
-            // `Projectile.cs:3351-3357` — the ChlorophyteJackhammer (252):
+            // `Projectile.cs:3385-3391` — the ChlorophyteJackhammer (252):
             // 18x18, `DefaultToDrillOrChainsaw` (aiStyle 20, `penetrate =
             // -1`, `tileCollide = false`, melee), `scale = 1.1`. c17445 —
             // stored box is the post-scale tail `(int)(18*1.1)=19`.
@@ -8183,21 +8201,21 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 19.0, 19.0, 20, -1, TIME_LEFT_DEFAULT, 0, false, false, false,
                 (false, -2, false, -1, 0, 1.1),
             ),
-            // `Projectile.cs:3474-3490` — the IceSickle (263): 34x34,
+            // `Projectile.cs:3508-3524` — the IceSickle (263): 34x34,
             // aiStyle 18, `alpha = 100`, `penetrate = 4`, `scale = 1`,
             // `timeLeft = 180`, idStatic-8, `light = 0.5`.
             263 => (
                 34.0, 34.0, 18, 4, 180, 0, true, false, false,
                 (false, -2, true, 8, 100, 1.0),
             ),
-            // `Projectile.cs:3578-3587` — the Bananarang (272): 32x32,
+            // `Projectile.cs:3612-3621` — the Bananarang (272): 32x32,
             // aiStyle 3, `penetrate = -1`, melee, `scale = 0.9`. c17446 —
             // stored box is the post-scale tail `(int)(32*0.9)=28`.
             272 => (
                 28.0, 28.0, 3, -1, TIME_LEFT_DEFAULT, 0, true, false, false,
                 (false, -2, false, -1, 0, 0.9),
             ),
-            // `Projectile.cs:3598-3613` — the DeathSickle (274): 42x42,
+            // `Projectile.cs:3632-3647` — the DeathSickle (274): 42x42,
             // aiStyle 18, `alpha = 100`, `penetrate = 5`, `tileCollide =
             // false`, `scale = 1.1`, `timeLeft = 180`, idStatic-10,
             // `light = 0.5`. c17446 — stored box `(int)(42*1.1)=46`.
@@ -8205,7 +8223,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 46.0, 46.0, 18, 5, 180, 0, false, false, false,
                 (false, -2, true, 10, 100, 1.1),
             ),
-            // `Projectile.cs:3928-3942` — the SniperBullet (302): 4x4,
+            // `Projectile.cs:3962-3976` — the SniperBullet (302): 4x4,
             // aiStyle 1, hostile, `penetrate = -1`, `alpha = 255`,
             // `extraUpdates = 7`, `scale = 1.18`, `timeLeft = 300`,
             // `light = 0.3`, ignoreWater.
@@ -8213,13 +8231,13 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                 4.0, 4.0, 1, -1, 300, 7, true, false, false,
                 (false, -2, false, -1, 255, 1.18),
             ),
-            // `Projectile.cs:4046-4056` — the JackOLantern (312): 32x32,
+            // `Projectile.cs:4080-4090` — the JackOLantern (312): 32x32,
             // aiStyle 1, `alpha = 255`, `timeLeft = 300`, glowMask 257.
             312 => (
                 32.0, 32.0, 1, 1, 300, 0, true, false, false,
                 (false, -2, false, -1, 255, 1.0),
             ),
-            // `Projectile.cs:4057-4066` — the Spider (313): 30x30, aiStyle
+            // `Projectile.cs:4091-4100` — the Spider (313): 30x30, aiStyle
             // 26, `penetrate = -1`, `timeLeft *= 5` (3600 → 18000),
             // netImportant.
             313 => (
@@ -8262,7 +8280,7 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
         133 | 136 | 139 | 142 | 777 | 781 | 785 | 788 | 791 | 794 | 797 | 800 => (true, -1),
         85 => (true, -1),
         932 => (true, 60),
-        // `Projectile.cs:4019-4020` — the Frost Hydra's Frost Blast (309).
+        // `Projectile.cs:4053-4054` — the Frost Hydra's Frost Blast (309).
         FROST_BLAST_FRIENDLY => (true, 10),
         // `DefaultToFlail`'s pair (`:10753-10762`) — the ten flail kinds.
         BALL_O_HURT | BLUE_MOON | SUNFURY | DAO_OF_POW | THE_MEATBALL | FLOWER_POW
@@ -8570,6 +8588,14 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
                     | LUNAR_HOOK_VORTEX | LUNAR_HOOK_NEBULA | LUNAR_HOOK_STARDUST
                     | STATIC_HOOK | AMBER_HOOK | SQUIRREL_HOOK | QUEEN_SLIME_HOOK
                     | JOUSTING_LANCE | SHADOW_JOUSTING_LANCE | HALLOW_JOUSTING_LANCE
+            )
+            // c17468/c17469/c17470 — the nine flail `SetDefaults` arms also
+            // set `netImportant = true` (`Projectile.cs:1096`/`:1104`/`:1205`/
+            // `:1467`/`:2454`/`:3335`/`:7853`/`:8997`).
+            || matches!(
+                kind,
+                BALL_O_HURT | BLUE_MOON | SUNFURY | DAO_OF_POW | THE_MEATBALL
+                    | FLOWER_POW | DRIPPLER_FLAIL | MACE | FLAMING_MACE
             ),
         ignore_water: ((minion || sentry)
             && !matches!(
@@ -11635,6 +11661,24 @@ mod tests {
                 "kind {kind} height = (int)({bh} * {scale})"
             );
         }
+        // c17452 — the aiStyle-152 slash family (729/976/977/1045) keeps the
+        // arm's 20x20 pre-scale base + scale 1.0: `SetDefaults` rolls
+        // `scale = 1 + Next(30)*0.01` at spawn (`:7682`/`:9221`/`:9282`/`:9955`)
+        // and the tail `:10727-10728` folds it into the box there (the shoot
+        // seam / the whip-proc spawn), so the stored row stays the un-rolled base.
+        for kind in [
+            SUPER_STAR_SLASH,
+            ZENITH_GRASS_SLASH,
+            ZENITH_MURAMASA_SLASH,
+            MOON_LORD_WHIP_PROC,
+        ] {
+            let d = proj_data(kind).unwrap();
+            assert_eq!(
+                (d.w, d.h, d.scale),
+                (20.0, 20.0, 1.0),
+                "kind {kind} slash base box"
+            );
+        }
         // c1862 — the Snowman Cannon's four rockets (338-341, `:4342-4351`):
         // 14x14 pre-scale, scale 0.9 carried, (int)(14*0.9) = 12x12.
         for kind in 338..=341u16 {
@@ -11683,6 +11727,20 @@ mod tests {
         ];
         assert_eq!(HOOKS.len(), 35, "32 hooks + the 3 jousting lances");
         for &kind in HOOKS {
+            let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
+            assert!(d.net_important, "kind {kind} net_important");
+        }
+    }
+
+    /// c17468/c17469/c17470 — the nine flail `SetDefaults` arms set
+    /// `netImportant = true` (`Projectile.cs:1096`/`:1104`/`:1205`/`:1467`/
+    /// `:2454`/`:3335`/`:7853`/`:8997`).
+    #[test]
+    fn c17468_c17469_c17470_flails_are_net_important() {
+        for kind in [
+            BALL_O_HURT, BLUE_MOON, SUNFURY, DAO_OF_POW, THE_MEATBALL,
+            FLOWER_POW, DRIPPLER_FLAIL, MACE, FLAMING_MACE,
+        ] {
             let d = proj_data(kind).unwrap_or_else(|| panic!("kind {kind} rowed"));
             assert!(d.net_important, "kind {kind} net_important");
         }

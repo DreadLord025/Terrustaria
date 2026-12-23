@@ -80,7 +80,7 @@ fn top_slope(t: &Tile) -> bool {
     s == 1 || s == 2
 }
 
-/// A missing tile reads as the C#'s `new Tile()` (`NPC.cs:62756-62775`):
+/// A missing tile reads as the C#'s `new Tile()` (`NPC.cs:63505-63524`):
 /// inactive, type 0 — every `nactive()` probe on it is false.
 fn tile_or_blank(world: &World, x: i32, y: i32) -> Tile {
     world.tile(x, y).copied().unwrap_or_default()
@@ -307,7 +307,7 @@ pub(crate) fn unicorn_step_with_dust(
     // `:63189-63197` — the stuck counter: a frozen x (or the 30-window,
     // or the turn flag) increments and arms flag3; otherwise it decays.
     // The C#'s `oldPosition.X` is latched AFTER the AI
-    // (`Collision_MoveWhileDry`, `:92605`) — "did not move LAST tick". The
+    // (`Collision_MoveWhileDry`, `:93888-93890`) — "did not move LAST tick". The
     // port's `update_rng` latches `old_x` before the AI, so the machine
     // carries its own end-of-tick latch (`unicorn_stuck_x`, the
     // `frost_stuck_x` precedent, npc.rs:6623-6627).
@@ -320,7 +320,7 @@ pub(crate) fn unicorn_step_with_dust(
     }
     // `:63198-63209` — the 300 cap, the justHit reset (the ONE-TICK
     // `Npc::just_hit` strike flag — armed by every accepted hit, cleared
-    // once per NPC update, `NPC.cs:6453`/`:90516`; NOT the ~11-tick
+    // once per NPC update, `NPC.cs:6467`/`:91624`; NOT the ~11-tick
     // `hurt_cd` cooldown), the netUpdate at exactly 30.
     if npc.ai[3] > num * num2 {
         npc.ai[3] = 0.0;
@@ -616,7 +616,7 @@ pub(crate) fn unicorn_step_with_dust(
             if (npc.vx < 0.0 && num23 == -1) || (npc.vx > 0.0 && num23 == 1) {
                 // `flag7` (the 410/423 platform exemption, `:63620`) is
                 // false for 315/329 — the below-1 conjunct `(!flag7 || …)`
-                // (`:63645`) folds to true; num24 = 3 (`:62872`).
+                // (`:63645`) folds to true; num24 = 3 (`:63621`).
                 let num24 = 3.0f32;
                 if nactive(&j2) && solid_kind(j2.kind) {
                     if nactive(&j3) && solid_kind(j3.kind) {
@@ -646,8 +646,8 @@ pub(crate) fn unicorn_step_with_dust(
             }
         }
     }
-    // `:62904-62918` — the 423 dust tail is an unported kind (423 rides
-    // its own machine). `:62919-62923` — the 546 rotation tail: the roll
+    // `:63653-63667` — the 423 dust tail is an unported kind (423 rides
+    // its own machine). `:63668-63672` — the 546 rotation tail: the roll
     // accumulates `velocity.X * 0.05` and the display direction inverts
     // (W4-d41).
     if tumbler {
@@ -724,7 +724,7 @@ mod tests {
         n
     }
 
-    /// The stuck-counter core (`NPC.cs:62373-62469`): the frozen-x
+    /// The stuck-counter core (`NPC.cs:63189-63217`): the frozen-x
     /// increment, the >300 wrap, the justHit reset, the netUpdate at
     /// exactly 30, and the <200-px clear.
     #[test]
@@ -737,7 +737,7 @@ mod tests {
         let p = player_at(&w, 150.0, 98.0);
         let mut n = grounded(NpcKind::Hellhound, &w, 60.0, 1);
         // The targeting change-flag inputs pre-latched so the in-window
-        // `TargetClosest` calls do not arm netUpdate (`NPC.cs:77776-77779`
+        // `TargetClosest` calls do not arm netUpdate (`NPC.cs:78732-78735`
         // compares against the previous tick's values).
         n.old_target = 0;
         n.old_direction = 1;
@@ -745,7 +745,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         // Frozen x: the machine's own end-of-tick latch
         // (`unicorn_stuck_x`, the C#'s post-AI `oldPosition`,
-        // `NPC.cs:92605`) equals the anchor each tick — the wall-stall
+        // `NPC.cs:93888-93890`) equals the anchor each tick — the wall-stall
         // shape. Pin vx back to 0 and x to the anchor after every step.
         let anchor = n.x;
         let mut saw_net = false;
@@ -763,7 +763,7 @@ mod tests {
         }
         assert!(saw_net, "the 30-tick window armed netUpdate");
         assert!(n.ai[3] >= 30.0, "the counter passed the window");
-        // The >300 wrap (`:62450-62453`): from 300 the frozen-x tick
+        // The >300 wrap (`:63198-63201`): from 300 the frozen-x tick
         // increments to 301 → wrapped to 0.
         n.ai[3] = 300.0;
         n.vx = 0.0;
@@ -771,13 +771,13 @@ mod tests {
         n.unicorn_stuck_x = anchor;
         unicorn_step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[3], 0.0, "301 wraps to 0");
-        // The justHit reset (`:62454-62457`, the ONE-TICK `just_hit` flag).
+        // The justHit reset (`:63202-63205`, the ONE-TICK `just_hit` flag).
         n.ai[3] = 120.0;
         n.just_hit = true;
         n.unicorn_stuck_x = n.x - 5.0; // moving: no frozen-x increment
         unicorn_step(&mut n, &w, &p, &mut rng);
         assert_eq!(n.ai[3], 0.0, "justHit zeroes the counter");
-        // The <200-px clear (`:62466-62469`): a moving NPC near the
+        // The <200-px clear (`:63214-63217`): a moving NPC near the
         // player clears the counter.
         let near = player_at(&w, 62.0, 99.0);
         n.ai[3] = 10.0;
@@ -788,7 +788,7 @@ mod tests {
         assert_eq!(n.ai[3], 0.0, "the 200-px proximity clears the counter");
     }
 
-    /// The turn flag (`:62373-62377`): grounded and rolling against the
+    /// The turn flag (`:63119-63123`): grounded and rolling against the
     /// facing increments ai[3] before the stuck block runs.
     #[test]
     fn s1_f_13b2_the_turn_flag_arms_the_counter() {
@@ -800,11 +800,11 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         let before = n.ai[3];
         unicorn_step(&mut n, &w, &p, &mut rng);
-        // flag2's +1 and flag3's +1 both land (`:62376` + `:62443`).
+        // flag2's +1 and flag3's +1 both land (`:63122` + `:63191`).
         assert!(n.ai[3] >= before + 2.0, "the turn arms both increments");
     }
 
-    /// The walk core's per-type rows (`:62632-62684` + `:62717-62739`):
+    /// The walk core's per-type rows (`:63381-63433` + `:63466-63488`):
     /// the Horseman accelerates 0.07/tick to the 6 cap with the 0.95
     /// turnaround damping; the Hellhound nudges 0.1 inside ±3 then rides
     /// the shared 0.07 to 6 with the 0.9 damping.
@@ -853,8 +853,8 @@ mod tests {
         // grounded, INSIDE the wander window (`ai[3] >= 30` — the C#'s
         // TargetClosest would flip the facing back to the player's side
         // while the window is open). The 315 arm damps 0.95 then runs its
-        // OWN -0.07 approach arm (`:62676-62683`), and the shared block
-        // (`:62732-62739`) runs its -0.07 AGAIN — both run, verbatim.
+        // OWN -0.07 approach arm (`:63417-63432`), and the shared block
+        // (`:63481-63488`) runs its -0.07 AGAIN — both run, verbatim.
         hh.facing = -1;
         hh.sprite_dir = -1;
         hh.vx = 6.0;
@@ -869,7 +869,7 @@ mod tests {
             hh.vx
         );
         // The 329 arm: the 0.9 damping, then the -0.1 band nudge
-        // (`:62646-62649`, 5.4 > -3) AND the shared -0.07.
+        // (`:63391-63399`, 5.4 > -3) AND the shared -0.07.
         hd.facing = -1;
         hd.sprite_dir = -1;
         hd.vx = 6.0;
@@ -885,7 +885,7 @@ mod tests {
         );
     }
 
-    /// The wander tail (`:62592-62616`): past the 30-window a grounded
+    /// The wander tail (`:63341-63365`): past the 30-window a grounded
     /// standstill flips the facing every 2 ticks and arms directionY -1.
     #[test]
     fn s1_f_13b2_the_wander_tail_flips_every_two_ticks() {
@@ -982,9 +982,17 @@ mod tests {
             n.vx = 6.0;
             n.sprite_dir = 1;
             n.direction_y = -1;
+            // Pre-latch the `TargetClosest` change inputs (`NPC.cs:78732-
+            // 78735`) so the retarget does not arm `net_update` itself —
+            // the jump probe's own `net_update = true` is what the assert
+            // below must observe.
+            n.old_target = 0;
+            n.old_direction = 1;
+            n.old_direction_y = -1;
+            n.net_update = false;
             unicorn_step(&mut n, &w, &p, &mut rng);
             // The probe fires before the gravity tail: vy = want + GRAVITY
-            // (0.3, `NPC.cs:92136-92137`).
+            // (0.3, `NPC.cs:91704-91711`).
             assert!(
                 (n.vy - (want + GRAVITY)).abs() < 1e-4,
                 "a {wall_h}-tall wall jumps {want}, got vy {}",
@@ -1008,7 +1016,7 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
         let p = player_at(&w, 150.0, 95.0);
         // The probe column is `(x + vx + width/2 + (width/2 + 1))/16`
-        // (`:62754`): x = 67.25 tiles (1076) + vx 6 + 23 + 24 = 1129 →
+        // (`:63503`): x = 67.25 tiles (1076) + vx 6 + 23 + 24 = 1129 →
         // tile 70. Inside the wander window so the facing holds.
         let mut n = grounded(NpcKind::Hellhound, &w, 67.25, 1);
         n.vx = 6.0;
@@ -1027,7 +1035,7 @@ mod tests {
         assert!(n.vy >= 0.0, "no jump on the step-up tick (vy {})", n.vy);
     }
 
-    /// The Horseman's 480-tick lob (`:62411-62418`): the post-increment
+    /// The Horseman's 480-tick lob (`:63155-63167`): the post-increment
     /// fires on the 481st tick, the shot carries the classic 40 damage,
     /// vx = the body's vx, ai0 = the target slot, and the FOUR RNG draws
     /// ride the caller's stream in the C#'s order (angle, radius,
@@ -1040,7 +1048,7 @@ mod tests {
         let mut n = grounded(NpcKind::HeadlessHorseman, &w, 60.0, 1);
         n.target = 0;
         // W-10: `frame = 0` keeps the gallop-dust gate shut (rows 4..7
-        // only, `:62421-62428`) so the lob's four draws are isolated;
+        // only, `:63175-63182`) so the lob's four draws are isolated;
         // the machine never writes `frame` itself (FindFrame does).
         n.frame = 0;
         let mut rng = UnifiedRandom::new(42);
@@ -1062,7 +1070,7 @@ mod tests {
         let (cx, cy) = (n.x + n.size().0 * 0.5, n.y + n.size().1 * 0.5);
         // The witness stream: the same seed, the same four draws in the
         // C#'s order — NextVector2Unit's angle float, the radial float,
-        // then NextFloatDirection (`Utils.cs:1261-1269`, `NPC.cs:62417`),
+        // then NextFloatDirection (`Utils.cs:1230-1233`, `NPC.cs:63165`),
         // then the scale's Next(51) (`Projectile.cs:9573`).
         let mut witness = UnifiedRandom::new(42);
         // The 480 prior ticks drew nothing (row 0 keeps the dust gate
@@ -1092,7 +1100,7 @@ mod tests {
             "the lob consumed exactly four draws from the caller's stream"
         );
         // A 255 target suppresses the shot (and its scale roll) but still
-        // resets the counter (`:62414-62415`'s `num3 != 255` gate).
+        // resets the counter (`:63161-63162`'s `num3 != 255` gate).
         n.target = 255;
         n.local_ai[0] = 480.0;
         n.frame = 0;
@@ -1224,7 +1232,7 @@ mod tests {
         }
     }
 
-    /// W4-d41 — the 546 head (`NPC.cs:62378-62408`): the num2 = 4 stuck
+    /// W4-d41 — the 546 head (`NPC.cs:63124-63154`): the num2 = 4 stuck
     /// cap (the >120 wrap instead of the >300), the sibling-spread ±0.05
     /// nudges inside one width of Manhattan distance, and the grounded
     /// vy = 0 snap.
@@ -1263,10 +1271,10 @@ mod tests {
         assert_eq!(n.ai[3], 0.0, "121 > 30*4 wraps to 0");
     }
 
-    /// W4-d41 — the 546 walk cap (`NPC.cs:62703-62716`): the 0.92
+    /// W4-d41 — the 546 walk cap (`NPC.cs:63452-63465`): the 0.92
     /// turnaround damping, the wind-driven `4 + lerp(0.6,1,|wind|) *
     /// sign(wind) * direction * 3` cap (zero outside the sandstorm), the
-    /// 0.05 accel, and the rotation tail (`:62919-62923`).
+    /// 0.05 accel, and the rotation tail (`:63668-63672`).
     #[test]
     fn w4_d41_the_tumbler_walk_cap_rides_the_wind() {
         let w = ground();

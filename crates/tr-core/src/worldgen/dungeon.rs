@@ -2560,7 +2560,7 @@ pub fn generate_dungeon(
     // The 4-argument compatibility entry has no stocking hook — the live
     // pipeline caller (`pipeline.rs:3328`) must hand `Streams.chest_stock`
     // through, see `generate_dungeon_with_setup`.
-    generate_dungeon_with_setup(world, x0, surface_y, r, &setup, None)
+    generate_dungeon_with_setup(world, x0, surface_y, 0, r, &setup, None)
 }
 
 /// The full `MakeDungeon` + the pregen setup pass over the port's world: the
@@ -2596,10 +2596,15 @@ pub fn generate_dungeon(
 /// The `SetupDungeonGenVarVariables` values (`DungeonCrawler.cs:54-213`) arrive
 /// pre-rolled as `setup`: the Dunes pass runs those draws on its own stream
 /// (`WorldGen.cs:11519`, dungeon_2413), so this pass must not re-draw them.
+///
+/// `current_dungeon` is `GenVars.CurrentDungeon` (0-based; dungeon 1 on a
+/// `dualDungeons` world): the style list (`DungeonCrawler.cs:111-127`) chooses
+/// its quad by `current_dungeon % 2`.
 pub fn generate_dungeon_with_setup(
     world: &mut World,
     x0: i32,
     surface_y: i32,
+    current_dungeon: i32,
     r: &mut HallSeed,
     setup: &DungeonGenVarSetup,
     mut stock: Option<&mut super::chest_stock::ChestStockHook<'_>>,
@@ -3116,21 +3121,35 @@ pub fn generate_dungeon_with_setup(
         );
         // `DungeonCrawler.cs:111-128` — the dungeon's
         // `dungeonGenerationStyles`: the single style-0 wrapper on a classic
-        // world; the dungeon-0 quad [Cavern, evil, Jungle, current] under
+        // world; the quad [Cavern, evil, Jungle, current] for even
+        // `CurrentDungeon` and [Snow, Desert, Hallow, Temple] for odd under
         // `dualDungeons`. The quad is what makes the wall-keyed furniture
         // substitution (`GetStyleForWall`) live on a dual world.
         let style_quad: Vec<super::dungeon_room_content::RoomStyle> = if dual {
-            let evil = if world.crimson {
-                super::dungeon_room_content::CRIMSON
+            // `DungeonCrawler.cs:111-127` — `GenVars.CurrentDungeon % 2`: even
+            // dungeons walk Cavern, evil, Jungle, the rolled style; odd
+            // dungeons (the second dual dungeon) walk Snow, Desert, Hallow,
+            // Temple.
+            if current_dungeon % 2 == 0 {
+                let evil = if world.crimson {
+                    super::dungeon_room_content::CRIMSON
+                } else {
+                    super::dungeon_room_content::CORRUPTION
+                };
+                vec![
+                    super::dungeon_room_content::CAVERN,
+                    evil,
+                    super::dungeon_room_content::JUNGLE,
+                    style0,
+                ]
             } else {
-                super::dungeon_room_content::CORRUPTION
-            };
-            vec![
-                super::dungeon_room_content::CAVERN,
-                evil,
-                super::dungeon_room_content::JUNGLE,
-                style0,
-            ]
+                vec![
+                    super::dungeon_room_content::SNOW,
+                    super::dungeon_room_content::DESERT,
+                    super::dungeon_room_content::HALLOW,
+                    super::dungeon_room_content::TEMPLE,
+                ]
+            }
         } else {
             vec![style0]
         };
@@ -3188,13 +3207,16 @@ pub fn generate_dungeon_with_setup(
         );
         // `:497` — Traps. The dual arm reads `IsConsideredDungeonWall` over
         // the per-dungeon style sets plus `CanGenerateFeatureAt` and the
-        // Temple wall guard, so it gets the `style_list` and `trap_bounds`
-        // like the lights pass above.
+        // Temple wall guard, and ends with the mayan-trap pass over the
+        // style-10 halls/rooms/outer progression bounds, so it gets the
+        // `style_list`, `trap_bounds` and the crawler's `halls`/`rooms`.
         super::dungeon_features::place_traps_scoped(
             world,
             &fp_light,
             style_list,
             &trap_bounds,
+            &halls,
+            &rooms,
             world.world_surface,
             1.0,
             r,
@@ -4773,7 +4795,7 @@ mod tests {
                 .contains(crate::seeds::MicroSeedFlags::SURFACE_IS_IN_SPACE),
         );
         r.restore_inner(pass.0);
-        generate_dungeon_with_setup(world, x0, surface_y, r, &setup, None)
+        generate_dungeon_with_setup(world, x0, surface_y, 0, r, &setup, None)
     }
 
     /// `MakeDungeon`'s `:0.94` step: the crawl and the spikes leave the rooms

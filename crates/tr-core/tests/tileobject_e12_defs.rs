@@ -17,12 +17,12 @@
 //! base style + the per-kind overrides), NOT copied from the generated table —
 //! the witnesses re-derive the C# and check the port against it.
 //!
-//! The genuinely missing TileObjectData DATA (the draw-field class:
-//! `DrawXOffset/DrawYOffset/DrawFlip*/DrawStepDown/DrawStyleOffset/
-//! DrawFrameOffsets` + the two visual overrides) is parsed by gen.py but not
-//! emitted (S1-F-9 remainder, `tileobject.rs:50-55`; sole C# consumer
-//! `TileObject.DrawPreview`, `TileObject.cs:855-953`). Its per-kind values for
-//! this range are recorded in `docs/research/08-tile-framing.md` ("W4-e12").
+//! The draw-field class (`DrawXOffset/DrawYOffset/DrawFlip*/DrawStepDown/
+//! DrawStyleOffset/DrawFrameOffsets` + the two visual overrides) is parsed by
+//! gen.py and emitted since audit 4 (c29314/c29316/c29318/c29321/c29322); its
+//! sole C# consumer `TileObject.DrawPreview` (`TileObject.cs:855-953`) is
+//! still the unported preview seam. The per-kind values for this range are
+//! recorded in `docs/research/08-tile-framing.md` ("W4-e12").
 //!
 //! Data-only; no production behaviour touched; RNG untouched (pure data).
 //! Witnesses WRITTEN NOT RUN (code-only mode).
@@ -120,8 +120,8 @@ fn check(kind: u16, want: &Want) {
     assert_eq!(d.alternates.len(), want.nalts, "kind {kind}: alternate count");
     assert_eq!(d.subtiles.len(), want.nsubs, "kind {kind}: sub-tile count");
     // The range's per-TYPE overlays: every kind is frame-important
-    // (Main.tileFrameImportant), 642 carries the Extractinator tag and the
-    // candle family (33/49/174/372/646, `Player.cs:32378-32390`) the Candle
+    // (Main.tileFrameImportant), 642 carries the Extractinator tag (`Player.cs:42090`)
+    // and the candle family (33/49/174/372/646, `Player.cs:32679-32691`) the Candle
     // tag.
     assert!(d.frame_important, "kind {kind}: frame important");
     let inter = if kind == 642 {
@@ -132,7 +132,7 @@ fn check(kind: u16, want: &Want) {
         Interaction::None
     };
     assert_eq!(d.interaction, inter, "kind {kind}: interaction overlay");
-    // GetTileData(kind, 0, 0) resolves to the base def itself (:5126-5160).
+    // GetTileData(kind, 0, 0) resolves to the base def itself (:5127-5162).
     let base = get_tile_data(d, 0, 0).expect("base resolves");
     assert_eq!(base.kind, kind, "kind {kind}: GetTileData base");
 }
@@ -141,7 +141,7 @@ fn check(kind: u16, want: &Want) {
 // Batch 1 — kinds 605..629 (emission indices 501..520, 20 defs).
 // ---------------------------------------------------------------------------
 
-/// The `Style6x3` base (`TileObjectData.cs:2696-2706`): 6x3, origin (3,2),
+/// The `Style6x3` base (`TileObjectData.cs:2697-2707`): 6x3, origin (3,2),
 /// bottom SolidTile|Table|SolidSide (=13) width 6, custom, heights 16x3,
 /// cw 16 pad 2, LavaDeath=true (Calculate folds LavaPlacement=NotAllowed).
 /// StyleHorizontal stays the base false (the base block never sets it).
@@ -159,7 +159,7 @@ fn style6x3(kind: u16) -> Want {
 
 #[test]
 fn e12_w1_big_cages_copy_style6x3() {
-    // 605..612 the gem squirrel/amber bunny cages (:2767-2782): bare
+    // 605..612 the gem squirrel/amber bunny cages (:2768-2783): bare
     // CopyFrom(Style6x3). (632/640/643/644/645/710 ride the same base in w2/w4.)
     for kind in [605u16, 606, 607, 608, 609, 610, 611, 612] {
         check(kind, &style6x3(kind));
@@ -168,13 +168,13 @@ fn e12_w1_big_cages_copy_style6x3() {
 
 #[test]
 fn e12_w1_kind_613_614_potted_lava_plants() {
-    // 613 PottedLavaPlants (:3123-3132): CopyFrom(Style3x3 :3097-3105, bottom 15) then Height 5,
+    // 613 PottedLavaPlants (:3124-3133): CopyFrom(Style3x3 :3098-3106, bottom 15) then Height 5,
     // origin (1,4), bottom SolidTile|SolidWithTop|SolidSide (=11) width 3,
     // heights 16x5, LavaDeath=false + LavaPlacement=Allowed, StyleHorizontal.
     let mut w = style3x3_tall(613, 5, 4);
     w.heights = &[16, 16, 16, 16, 16];
     check(613, &w);
-    // 614 PottedLavaPlantTendrils (:3133-3142): the same with Height 6, origin (1,5), heights 16x6.
+    // 614 PottedLavaPlantTendrils (:3134-3143): the same with Height 6, origin (1,5), heights 16x6.
     let mut w = style3x3_tall(614, 6, 5);
     w.heights = &[16, 16, 16, 16, 16, 16];
     check(614, &w);
@@ -196,7 +196,7 @@ fn style3x3_tall(kind: u16, h: i32, oy: i32) -> Want {
 
 #[test]
 fn e12_w1_kind_615_willow_saplings() {
-    // 615 VanityTreeWillowSaplings (:4948-4964): 1x2 origin (0,1), bottom SolidTile (=1) width 1, custom,
+    // 615 VanityTreeWillowSaplings (:4949-4965): 1x2 origin (0,1), bottom SolidTile (=1) width 1, custom,
     // heights {16,18}, cw16 pad2, valid {2,477,492,60,109,199,23}, horizontal,
     // WaterPlacement NotAllowed, LavaDeath=false, RandomStyleRange 3, mult 3.
     let w = Want {
@@ -213,10 +213,10 @@ fn e12_w1_kind_615_willow_saplings() {
 
 #[test]
 fn e12_w1_kind_617_master_trophy_base() {
-    // 617 MasterTrophyBase (:3424-3436): CopyFrom(Style3x4 :3383-3393) then LavaDeath=false,
+    // 617 MasterTrophyBase (:3425-3437): CopyFrom(Style3x4 :3384-3394) then LavaDeath=false,
     // Direction PlaceLeft, StyleHorizontal=false, StyleMultiplier 2,
     // StyleWrapLimit 2; one PlaceRight alternate style 1. (The visual overrides
-    // WVO=2/LSVO=0 :3429/:3432 are the un-emitted draw class — research/08.)
+    // WVO=2/LSVO=0 :3430/:3433 are the un-emitted draw class — research/08.)
     let w = Want {
         kind: 617, w: 3, h: 4, ox: 1, oy: 3, dir: Dir::PlaceLeft,
         heights: &[16, 16, 16, 16], cw: 16, pad: 2, fx: 0, fy: 0,
@@ -229,11 +229,11 @@ fn e12_w1_kind_617_master_trophy_base() {
     check(617, &w);
     let d = def_for_tile(617).unwrap();
     let alt = get_tile_data(d, 0, 1).expect("617 alternate 1");
-    assert_eq!(alt.direction, Dir::PlaceRight, "617 A1 PlaceRight (:3434)");
-    assert_eq!(alt.style, 1, "617 A1 style 1 (addAlternate(1) :3435)");
+    assert_eq!(alt.direction, Dir::PlaceRight, "617 A1 PlaceRight (:3435)");
+    assert_eq!(alt.style, 1, "617 A1 style 1 (addAlternate(1) :3436)");
 }
 
-/// The `StyleSmallCage` base (`TileObjectData.cs:2657-2667`): 3x2 origin (1,1),
+/// The `StyleSmallCage` base (`TileObjectData.cs:2658-2668`): 3x2 origin (1,1),
 /// bottom SolidTile|Table|SolidSide (=13) width 3, custom, heights 16x2,
 /// cw16 pad2, LavaDeath=true. Horizontal stays base false.
 fn style_small_cage(kind: u16) -> Want {
@@ -250,13 +250,13 @@ fn style_small_cage(kind: u16) -> Want {
 
 #[test]
 fn e12_w1_kind_619_629_small_cages() {
-    // 619 TruffleWormCage (:2674-2675) and 629 StinkbugCage (:2694-2695):
+    // 619 TruffleWormCage (:2675-2676) and 629 StinkbugCage (:2695-2696):
     // bare CopyFrom(StyleSmallCage).
     check(619, &style_small_cage(619));
     check(629, &style_small_cage(629));
 }
 
-/// The `Style2x2` base (`TileObjectData.cs:3451-3460`): 2x2 origin (0,1),
+/// The `Style2x2` base (`TileObjectData.cs:3452-3461`): 2x2 origin (0,1),
 /// bottom SolidTile|SolidWithTop|Table|SolidSide (=15) width 2, custom,
 /// heights 16x2, cw16 pad2, LavaDeath=true. Horizontal stays base false.
 fn style2x2(kind: u16) -> Want {
@@ -273,8 +273,8 @@ fn style2x2(kind: u16) -> Want {
 
 #[test]
 fn e12_w1_kind_620_621_622_jar_cake_kettle() {
-    // 620 EmpressButterflyJar (:3728-3730), 621 SliceOfCake (:3609-3611),
-    // 622 TeaKettle (:3612-3614): CopyFrom(Style2x2)
+    // 620 EmpressButterflyJar (:3729-3731), 621 SliceOfCake (:3610-3612),
+    // 622 TeaKettle (:3613-3615): CopyFrom(Style2x2)
     // + DrawYOffset 2 (draw class, not emitted). Placement identity = Style2x2.
     for kind in [620u16, 621, 622] {
         check(kind, &style2x2(kind));
@@ -283,7 +283,7 @@ fn e12_w1_kind_620_621_622_jar_cake_kettle() {
 
 #[test]
 fn e12_w1_kind_623_potted_crystal_plants() {
-    // 623 PottedCrystalPlants (:2877-2883): CopyFrom(Style2xX :2860-2869, 2x3 horizontal bottom 11)
+    // 623 PottedCrystalPlants (:2878-2884): CopyFrom(Style2xX :2861-2870, 2x3 horizontal bottom 11)
     // then Height 5, origin (1,4), heights 16x5, LavaDeath=true (already).
     let w = Want {
         kind: 623, w: 2, h: 5, ox: 1, oy: 4, dir: Dir::None,
@@ -297,7 +297,7 @@ fn e12_w1_kind_623_potted_crystal_plants() {
     check(623, &w);
 }
 
-/// The `Style1x1` base (`TileObjectData.cs:4240-4250`): 1x1 origin (0,0),
+/// The `Style1x1` base (`TileObjectData.cs:4241-4251`): 1x1 origin (0,0),
 /// bottom SolidTile|SolidWithTop|SolidSide (=11) width 1, invalid = the
 /// 11-kind local, custom, heights {16}, cw16 pad2, LavaDeath=true.
 fn style1x1(kind: u16) -> Want {
@@ -314,7 +314,7 @@ fn style1x1(kind: u16) -> Want {
 
 #[test]
 fn e12_w1_kind_624_abigails_flower() {
-    // 624 AbigailsFlower (:4256-4257): bare CopyFrom(Style1x1).
+    // 624 AbigailsFlower (:4257-4258): bare CopyFrom(Style1x1).
     check(624, &style1x1(624));
 }
 
@@ -322,7 +322,7 @@ fn e12_w1_kind_624_abigails_flower() {
 // Batch 2 — kinds 630..654 (emission indices 521..547, 27 defs).
 // ---------------------------------------------------------------------------
 
-/// The stinkbug housing blockers 630/631 (`TileObjectData.cs:4446-4487`):
+/// The stinkbug housing blockers 630/631 (`TileObjectData.cs:4447-4488`):
 /// CopyFrom(Style1x1) + bottom SolidTile|SolidWithTop|SolidSide|AlternateTile
 /// (=43), alternate tiles {124,561,574,575,576,577,578}, horizontal, then FOUR
 /// alternates: 1 ceiling (top 169), 2 right (right 57), 3 left (left 57),
@@ -341,16 +341,16 @@ fn e12_w2_kind_630_631_stinkbug_blockers() {
     for kind in [630u16, 631] {
         check(kind, &stinkbug_blocker(kind));
         let d = def_for_tile(kind).unwrap();
-        // A1 (:4450-4453 / :4471-4474): bottom empty, top 169, style 1.
+        // A1 (:4451-4454 / :4472-4475): bottom empty, top 169, style 1.
         let a1 = get_tile_data(d, 0, 1).unwrap();
         assert_eq!((a1.style, a1.anchor_bottom, a1.anchor_top), (1, E, a(169, 1)));
-        // A2 (:4454-4457): bottom empty, right 57, style 2.
+        // A2 (:4455-4458): bottom empty, right 57, style 2.
         let a2 = get_tile_data(d, 0, 2).unwrap();
         assert_eq!((a2.style, a2.anchor_bottom, a2.anchor_right), (2, E, a(57, 1)));
-        // A3 (:4458-4461): bottom empty, left 57, style 3.
+        // A3 (:4459-4462): bottom empty, left 57, style 3.
         let a3 = get_tile_data(d, 0, 3).unwrap();
         assert_eq!((a3.style, a3.anchor_bottom, a3.anchor_left), (3, E, a(57, 1)));
-        // A4 (:4462-4465): bottom empty, AnchorWall, style 4.
+        // A4 (:4463-4466): bottom empty, AnchorWall, style 4.
         let a4 = get_tile_data(d, 0, 4).unwrap();
         assert_eq!((a4.style, a4.anchor_bottom, a4.anchor_wall), (4, E, true));
         // The alternates inherit the invalid list + alternate tiles (CopyFrom).
@@ -361,8 +361,8 @@ fn e12_w2_kind_630_631_stinkbug_blockers() {
 
 #[test]
 fn e12_w2_kind_632_640_643_644_645_cages() {
-    // 632 ScarletMacaw (:2725), 640 BlueMacaw (:2727), 643 Toucan (:2729),
-    // 644 YellowCockatiel (:2731), 645 GrayCockatiel (:2733): bare Style6x3.
+    // 632 ScarletMacaw (:2726), 640 BlueMacaw (:2728), 643 Toucan (:2730),
+    // 644 YellowCockatiel (:2732), 645 GrayCockatiel (:2734): bare Style6x3.
     for kind in [632u16, 640, 643, 644, 645] {
         check(kind, &style6x3(kind));
     }
@@ -370,7 +370,7 @@ fn e12_w2_kind_632_640_643_644_645_cages() {
 
 #[test]
 fn e12_w2_kind_637_ash_plants() {
-    // 637 (:4321-4324): CopyFrom(Style1x1Plant_Height22 :4281-4287 — Style1x1
+    // 637 (:4322-4325): CopyFrom(Style1x1Plant_Height22 :4282-4288 — Style1x1
     // + horizontal + WaterPlacement NotAllowed + LavaDeath true) then
     // ApplyNaturalObjectRules (custom=false, global=true :1847-1851) + the
     // PlantCheck_CanPlaceHook (badReturn 0). WaterDeath stays false.
@@ -388,10 +388,10 @@ fn e12_w2_kind_637_ash_plants() {
 
 #[test]
 fn e12_w2_kind_639_642_style2x2_and_3x3() {
-    // 639 ManaCrystal (:3986-3987): bare CopyFrom(Style2x2).
+    // 639 ManaCrystal (:3987-3988): bare CopyFrom(Style2x2).
     check(639, &style2x2(639));
-    // 642 ChlorophyteExtractinator (:4043-4045): CopyFrom(Style3x3 — the SECOND
-    // definition :4021-4030, bottom 11 no Table) + DrawYOffset 2 (draw class).
+    // 642 ChlorophyteExtractinator (:4044-4046): CopyFrom(Style3x3 — the SECOND
+    // definition :4022-4031, bottom 11 no Table) + DrawYOffset 2 (draw class).
     let w = Want {
         kind: 642, w: 3, h: 3, ox: 1, oy: 2, dir: Dir::None,
         heights: &[16, 16, 16], cw: 16, pad: 2, fx: 0, fy: 0,
@@ -404,7 +404,7 @@ fn e12_w2_kind_639_642_style2x2_and_3x3() {
     check(642, &w);
 }
 
-/// The `StyleOnTable1x1` base (`TileObjectData.cs:2325-2334`): 1x1 origin
+/// The `StyleOnTable1x1` base (`TileObjectData.cs:2326-2335`): 1x1 origin
 /// (0,0), bottom Table (=4) width 1, custom, heights {16}, cw16 pad2,
 /// LavaDeath=true. Horizontal stays base false.
 fn style_on_table(kind: u16) -> Want {
@@ -421,14 +421,14 @@ fn style_on_table(kind: u16) -> Want {
 
 #[test]
 fn e12_w2_kind_646_shadow_candle() {
-    // 646 (:2370-2373): CopyFrom(StyleOnTable1x1) + heights {20} + DrawYOffset
+    // 646 (:2371-2374): CopyFrom(StyleOnTable1x1) + heights {20} + DrawYOffset
     // -4 (draw class). Placement identity: the 20-px row.
     let mut w = style_on_table(646);
     w.heights = &[20];
     check(646, &w);
 }
 
-/// The `Style3x2` base (`TileObjectData.cs:3169-3179`): 3x2 origin (1,1),
+/// The `Style3x2` base (`TileObjectData.cs:3170-3180`): 3x2 origin (1,1),
 /// bottom 11 width 3, custom, heights 16x2, cw16 pad2, horizontal,
 /// LavaDeath=true.
 fn style3x2(kind: u16) -> Want {
@@ -445,17 +445,17 @@ fn style3x2(kind: u16) -> Want {
 
 #[test]
 fn e12_w2_kind_647_648_651_echo_piles() {
-    // 647 LargePilesEcho (:3217-3219): Style3x2 + DrawYOffset 2 (draw class).
+    // 647 LargePilesEcho (:3218-3220): Style3x2 + DrawYOffset 2 (draw class).
     check(647, &style3x2(647));
-    // 648 LargePiles2Echo (:3220-3223): Style3x2 + StyleWrapLimit 35.
+    // 648 LargePiles2Echo (:3221-3224): Style3x2 + StyleWrapLimit 35.
     let mut w = style3x2(648);
     w.wrap = 35;
     check(648, &w);
-    // 651 PlantDetritus3x2Echo (:3227-3229): bare Style3x2 + DrawYOffset 2.
+    // 651 PlantDetritus3x2Echo (:3228-3230): bare Style3x2 + DrawYOffset 2.
     check(651, &style3x2(651));
 }
 
-/// The `Style2x1` base (`TileObjectData.cs:2798-2808`): 2x1 origin (0,0),
+/// The `Style2x1` base (`TileObjectData.cs:2799-2809`): 2x1 origin (0,0),
 /// bottom 11 width 2, custom, heights {16}, cw16 pad2, horizontal,
 /// LavaDeath=true.
 fn style2x1(kind: u16) -> Want {
@@ -472,7 +472,7 @@ fn style2x1(kind: u16) -> Want {
 
 #[test]
 fn e12_w2_kind_649_small_piles_echo() {
-    // 649 SmallPiles2x1Echo (:2838-2841): Style2x1 + StyleWrapLimit 53.
+    // 649 SmallPiles2x1Echo (:2839-2842): Style2x1 + StyleWrapLimit 53.
     let mut w = style2x1(649);
     w.wrap = 53;
     check(649, &w);
@@ -480,7 +480,7 @@ fn e12_w2_kind_649_small_piles_echo() {
 
 #[test]
 fn e12_w2_kind_650_small_piles_1x1_echo() {
-    // 650 (:4411-4414): Style1x1 + DrawYOffset 2 (draw class) + horizontal.
+    // 650 (:4412-4415): Style1x1 + DrawYOffset 2 (draw class) + horizontal.
     let mut w = style1x1(650);
     w.horiz = true;
     check(650, &w);
@@ -488,18 +488,18 @@ fn e12_w2_kind_650_small_piles_1x1_echo() {
 
 #[test]
 fn e12_w2_kind_652_653_654_style2x2_variants() {
-    // 652 PlantDetritus2x2Echo (:3537-3540): Style2x2 + horizontal.
+    // 652 PlantDetritus2x2Echo (:3538-3541): Style2x2 + horizontal.
     let mut w = style2x2(652);
     w.horiz = true;
     check(652, &w);
-    // 653 PotsEcho (:3541-3547): Style2x2 + bottom 11 (no Table) + horizontal
-    // + StyleWrapLimit 3 (the styleWrapLimit local :3541).
+    // 653 PotsEcho (:3542-3548): Style2x2 + bottom 11 (no Table) + horizontal
+    // + StyleWrapLimit 3 (the styleWrapLimit local :3542).
     let mut w = style2x2(653);
     w.bot = a(11, 2);
     w.horiz = true;
     w.wrap = 3;
     check(653, &w);
-    // 654 TNTBarrel (:3654-3658): Style2x2 + heights {16,18} + LavaDeath true.
+    // 654 TNTBarrel (:3655-3659): Style2x2 + heights {16,18} + LavaDeath true.
     let mut w = style2x2(654);
     w.heights = &[16, 18];
     check(654, &w);
@@ -511,11 +511,11 @@ fn e12_w2_kind_652_653_654_style2x2_variants() {
 
 #[test]
 fn e12_w3_kind_656_glow_tulip() {
-    // 656 (:4269-4270): bare CopyFrom(Style1x1).
+    // 656 (:4270-4271): bare CopyFrom(Style1x1).
     check(656, &style1x1(656));
 }
 
-/// The `Style2xX` base (`TileObjectData.cs:2860-2869`): 2x3 origin (1,2),
+/// The `Style2xX` base (`TileObjectData.cs:2861-2870`): 2x3 origin (1,2),
 /// bottom 11 width 2, custom, heights 16x3, cw16 pad2, horizontal. The base
 /// block does NOT set LavaDeath (the newTile cursor was reset to _baseObject
 /// by the preceding addTile), so LavaDeath stays false and LavaPlacement
@@ -534,16 +534,16 @@ fn style2xX(kind: u16) -> Want {
 
 #[test]
 fn e12_w3_kind_657_658_663_monoliths() {
-    // 657 EchoMonolith (:2907-2912) and 658 ShimmerMonolith (:2913-2918):
+    // 657 EchoMonolith (:2908-2913) and 658 ShimmerMonolith (:2914-2919):
     // CopyFrom(Style2xX) + Height 3/origin (1,2)/heights 16x3 (the base values
-    // re-written) + DrawYOffset 2 (draw class). 663 Moondial (:3803-3804):
+    // re-written) + DrawYOffset 2 (draw class). 663 Moondial (:3804-3805):
     // bare CopyFrom(Style2xX).
     check(657, &style2xX(657));
     check(658, &style2xX(658));
     check(663, &style2xX(663));
 }
 
-/// The `Style1x2Top` base (`TileObjectData.cs:2432-2441`): 1x2 origin (0,0),
+/// The `Style1x2Top` base (`TileObjectData.cs:2433-2442`): 1x2 origin (0,0),
 /// TOP SolidTile|SolidSide|PlanterBox (=521) width 1, custom, heights 16x2,
 /// cw16 pad2, LavaDeath=true. Horizontal stays base false.
 fn style1x2top(kind: u16) -> Want {
@@ -560,7 +560,7 @@ fn style1x2top(kind: u16) -> Want {
 
 #[test]
 fn e12_w3_kind_660_shimmerfly_bottle() {
-    // 660 (:2463-2469): CopyFrom(Style1x2Top) + DrawYOffset -2 (draw class) +
+    // 660 (:2464-2470): CopyFrom(Style1x2Top) + DrawYOffset -2 (draw class) +
     // ONE platform alternate (top Platform=256, DrawYOffset -10, style 0 —
     // addAlternate(0) keeps Style 0).
     let mut w = style1x2top(660);
@@ -568,29 +568,29 @@ fn e12_w3_kind_660_shimmerfly_bottle() {
     check(660, &w);
     let d = def_for_tile(660).unwrap();
     let alt = get_tile_data(d, 0, 1).unwrap();
-    assert_eq!(alt.anchor_top, a(256, 1), "660 A1 platform anchor (:2466)");
-    assert_eq!(alt.style, 0, "660 A1 style 0 (addAlternate(0) :2468)");
+    assert_eq!(alt.anchor_top, a(256, 1), "660 A1 platform anchor (:2467)");
+    assert_eq!(alt.style, 0, "660 A1 style 0 (addAlternate(0) :2469)");
 }
 
 #[test]
 fn e12_w3_kind_664_665_boulders() {
-    // 664 BouncyBoulder (:3631-3634): Style2x2 + heights {16,18} +
+    // 664 BouncyBoulder (:3632-3635): Style2x2 + heights {16,18} +
     // LavaDeath=false (the lava placement stays NotAllowed — no own-liquid
     // fold clears it; Calculate only folds death->NotAllowed).
     let mut w = style2x2(664);
     w.heights = &[16, 18];
     w.ldeath = false;
     check(664, &w);
-    // 665 LifeCrystalBoulder (:3975-3976): bare CopyFrom(Style2x2).
+    // 665 LifeCrystalBoulder (:3976-3977): bare CopyFrom(Style2x2).
     check(665, &style2x2(665));
 }
 
 #[test]
 fn e12_w3_kind_693_stalactite_1x1_echo() {
-    // 693 (:4415-4425): CopyFrom(Style1x1) + horizontal + bottom empty + top
-    // 169 + StyleWrapLimit 39 (the num2 local :4415); ONE sub-tile object
-    // registered under styles 39..77 (addSubTileRange(39,39) :4424 — the SAME
-    // object under every style, :2043-2070): top empty, bottom 11.
+    // 693 (:4416-4426): CopyFrom(Style1x1) + horizontal + bottom empty + top
+    // 169 + StyleWrapLimit 39 (the num2 local :4416); ONE sub-tile object
+    // registered under styles 39..77 (addSubTileRange(39,39) :4425 — the SAME
+    // object under every style, :2044-2071): top empty, bottom 11.
     let mut w = style1x1(693);
     w.horiz = true;
     w.bot = E;
@@ -614,7 +614,7 @@ fn e12_w3_kind_693_stalactite_1x1_echo() {
 
 #[test]
 fn e12_w3_kind_694_stalactite_1x2_echo() {
-    // 694 (:4227-4239): CopyFrom(Style1x2 :4131-4140 — 1x2 origin (0,1)
+    // 694 (:4228-4240): CopyFrom(Style1x2 :4132-4141 — 1x2 origin (0,1)
     // bottom 11) + horizontal + bottom empty + top 169 + wrap 39 + origin
     // (0,0); ONE sub-tile under styles 39..77: origin (0,1), top empty,
     // bottom 11.
@@ -630,20 +630,20 @@ fn e12_w3_kind_694_stalactite_1x2_echo() {
     check(694, &w);
     let d = def_for_tile(694).unwrap();
     let sub = get_tile_data(d, 39, 0).unwrap();
-    assert_eq!((sub.origin.x, sub.origin.y), (0, 1), "694 sub origin (:4235)");
+    assert_eq!((sub.origin.x, sub.origin.y), (0, 1), "694 sub origin (:4236)");
     assert_eq!(sub.anchor_top, E);
     assert_eq!(sub.anchor_bottom, a(11, 1));
 }
 
 #[test]
 fn e12_w3_kind_695_696_replicas() {
-    // 695 DemonAltarReplica (:3234-3237): Style3x2 + LavaDeath=false +
+    // 695 DemonAltarReplica (:3235-3238): Style3x2 + LavaDeath=false +
     // heights {16,18}.
     let mut w = style3x2(695);
     w.ldeath = false;
     w.heights = &[16, 18];
     check(695, &w);
-    // 696 ShadowOrbsReplica (:3988-3991): Style2x2 + horizontal + bottom empty.
+    // 696 ShadowOrbsReplica (:3989-3992): Style2x2 + horizontal + bottom empty.
     let mut w = style2x2(696);
     w.horiz = true;
     w.bot = E;
@@ -652,7 +652,7 @@ fn e12_w3_kind_695_696_replicas() {
 
 #[test]
 fn e12_w3_kind_698_display_jar() {
-    // 698 DeadCellsDisplayJar (:2470-2502): CopyFrom(Style1x2Top) +
+    // 698 DeadCellsDisplayJar (:2471-2503): CopyFrom(Style1x2Top) +
     // DrawYOffset -2 + horizontal + DrawXOffset 10 + DrawFrameOffsets (draw
     // class) + top 681 (SolidTile|SolidSide|AlternateTile|SolidBottom|
     // PlanterBox) + alternate tiles {213,366,365,353,214,449,450,451} + the
@@ -673,14 +673,14 @@ fn e12_w3_kind_698_display_jar() {
     );
     assert_eq!(d.hook_post_place_my_player.bad_return, -1);
     assert!(d.hook_post_place_my_player.processed_coordinates);
-    // The base alternate (:2482-2485): platform top, style 0.
+    // The base alternate (:2483-2486): platform top, style 0.
     let alt = get_tile_data(d, 0, 1).unwrap();
     assert_eq!(alt.anchor_top, a(256, 1));
-    // Sub-tile 1 (:2486-2493): keeps the base top 681 + its OWN alternate.
+    // Sub-tile 1 (:2487-2494): keeps the base top 681 + its OWN alternate.
     let sub1 = get_tile_data(d, 1, 0).unwrap();
     assert_eq!(sub1.anchor_top, a(681, 1));
     assert_eq!(sub1.alternates.len(), 1, "698 sub1 linked alternate");
-    // GetTileData indexes the RESOLVED sub-tile's alternates (:5148-5157).
+    // GetTileData indexes the RESOLVED sub-tile's alternates (:5149-5158).
     let sub1_alt = get_tile_data(d, 1, 1).unwrap();
     assert_eq!(sub1_alt.anchor_top, a(256, 1), "698 sub1 platform alternate");
     let sub2 = get_tile_data(d, 2, 0).unwrap();
@@ -690,12 +690,12 @@ fn e12_w3_kind_698_display_jar() {
 }
 
 // ---------------------------------------------------------------------------
-// Batch 4 — kinds 699..716 (emission indices 568..585, 18 defs).
+// Batch 4 — kinds 699..716 (emission indices 568..584, 17 defs).
 // ---------------------------------------------------------------------------
 
 #[test]
 fn e12_w4_kind_699_potion_station() {
-    // 699 DeadCellsPotionStation (:3448-3450): CopyFrom(Style4x4 :3437-3447 —
+    // 699 DeadCellsPotionStation (:3449-3451): CopyFrom(Style4x4 :3438-3448 —
     // 4x4 origin (1,3) bottom 11 horizontal LavaDeath true) + DrawYOffset 2.
     let w = Want {
         kind: 699, w: 4, h: 4, ox: 1, oy: 3, dir: Dir::None,
@@ -711,7 +711,7 @@ fn e12_w4_kind_699_potion_station() {
 
 #[test]
 fn e12_w4_kind_700_701_replica_plants() {
-    // 700 AbigailsFlowerReplica (:4258-4268): Style1x1 + bottom SolidTile|
+    // 700 AbigailsFlowerReplica (:4259-4269): Style1x1 + bottom SolidTile|
     // SolidSide (=9) + WaterPlacement NotAllowed + cw 20 + DrawYOffset 2 +
     // DrawFlipHorizontal (draw class).
     let mut w = style1x1(700);
@@ -719,7 +719,7 @@ fn e12_w4_kind_700_701_replica_plants() {
     w.water = LP::NotAllowed;
     w.cw = 20;
     check(700, &w);
-    // 701 GlowTulipReplica (:4271-4280): Style1x1 + WaterPlacement NotAllowed
+    // 701 GlowTulipReplica (:4272-4281): Style1x1 + WaterPlacement NotAllowed
     // + heights {34} + cw 24 + DrawYOffset -16 + DrawFlipHorizontal.
     let mut w = style1x1(701);
     w.water = LP::NotAllowed;
@@ -730,12 +730,12 @@ fn e12_w4_kind_700_701_replica_plants() {
 
 #[test]
 fn e12_w4_kind_702_703_replicas() {
-    // 702 LifeFruitReplica (:3997-4000): Style2x2 + horizontal + LavaDeath true.
+    // 702 LifeFruitReplica (:3998-4001): Style2x2 + horizontal + LavaDeath true.
     let mut w = style2x2(702);
     w.horiz = true;
     check(702, &w);
-    // 703 JunglePlantsEcho (:4295-4296): bare CopyFrom(Style1x1Plant_Height22
-    // :4281-4287 — Style1x1 + horizontal + WaterPlacement NotAllowed +
+    // 703 JunglePlantsEcho (:4296-4297): bare CopyFrom(Style1x1Plant_Height22
+    // :4282-4288 — Style1x1 + horizontal + WaterPlacement NotAllowed +
     // LavaDeath true; DrawFlipHorizontal is the draw class).
     let mut w = style1x1(703);
     w.horiz = true;
@@ -745,23 +745,23 @@ fn e12_w4_kind_702_703_replicas() {
 
 #[test]
 fn e12_w4_kind_704_705_706_echo_plants() {
-    // 704 FallenLogEcho (:3257-3259): Style3x2 + LavaDeath=false.
+    // 704 FallenLogEcho (:3258-3260): Style3x2 + LavaDeath=false.
     let mut w = style3x2(704);
     w.ldeath = false;
     check(704, &w);
-    // 705 OasisPlantsEcho (:3260-3265): Style3x2 + LavaDeath=false +
+    // 705 OasisPlantsEcho (:3261-3266): Style3x2 + LavaDeath=false +
     // StyleWrapLimit 9 (horizontal already in the base).
     let mut w = style3x2(705);
     w.ldeath = false;
     w.wrap = 9;
     check(705, &w);
-    // 706 TerragrimShrineEcho (:3224-3226): bare Style3x2 + DrawYOffset 2.
+    // 706 TerragrimShrineEcho (:3225-3227): bare Style3x2 + DrawYOffset 2.
     check(706, &style3x2(706));
 }
 
 #[test]
 fn e12_w4_kind_707_books_echo() {
-    // 707 (:2377-2379): StyleOnTable1x1 + horizontal.
+    // 707 (:2378-2380): StyleOnTable1x1 + horizontal.
     let mut w = style_on_table(707);
     w.horiz = true;
     check(707, &w);
@@ -769,7 +769,7 @@ fn e12_w4_kind_707_books_echo() {
 
 #[test]
 fn e12_w4_kind_709_shimmer_drip() {
-    // 709 (:4715-4716): CopyFrom(Style1x1Drip :4702-4708 — Style1x1 + bottom
+    // 709 (:4716-4717): CopyFrom(Style1x1Drip :4703-4709 — Style1x1 + bottom
     // empty + top SolidTile (=1) + WaterDeath=false + LavaDeath=false +
     // ApplyNaturalObjectRules). LavaPlacement stays NotAllowed (the base
     // default; clearing LavaDeath does not re-allow it).

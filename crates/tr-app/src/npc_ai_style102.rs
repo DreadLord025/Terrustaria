@@ -728,7 +728,7 @@ pub fn elemental_find_frame(
 ) -> (u32, f32) {
     let mut state = FrameState {
         row: frame_row,
-        counter: frame_counter,
+        counter: f64::from(frame_counter),
         ..FrameState::default()
     };
     // `speed_len` is a non-negative `Length()`; the live arm reads
@@ -740,7 +740,7 @@ pub fn elemental_find_frame(
         ..FrameInput::default()
     };
     find_frame_extra10(FindFrameExtra10Kind::SandElemental, &mut state, &input);
-    (state.row, state.counter)
+    (state.row, state.counter as f32)
 }
 
 #[cfg(test)]

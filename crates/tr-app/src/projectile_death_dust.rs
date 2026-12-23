@@ -72,7 +72,8 @@
 //! shared arms gated per-kind (the DD2 census dropped whole — g16's
 //! PHANTOM_PHOENIX arm owns the 664/666/668/706 rows; 459|709 the 709 only,
 //! 9|503 the 503 only — the unconditional Next(16,18) kept),
-//! the 178 confetti caller passes gores=0 (the 289 keeps 15); the 12's two
+//! the 178/289 confetti drain arms pass gores=0 (their gore rows run inline
+//! in `gore_death_arms` after the dust loops, `:76076-76133`); the 12's two
 //! loops and the KEEP set stay. §2b hunks 15-17 EXECUTED: the 358/406/1042
 //! gun arms + smoke_puff + its witness dropped (d6's gun_splash survives,
 //! research/298 §3.3). §2a hunks 1-14 target d77/g3/g1 lanes NOT in this
@@ -5365,19 +5366,40 @@ mod tests {
     }
 
     /// The 24/38 bursts carry the velocity×0.1 SPEED argument (not a post
-    /// write) and the 24's 0.75 scale; the 21-family is 10 dust-26 scale 0.8.
+    /// write) and the 24's 0.75 scale; the 38 is scale 1.0 and the 21-family
+    /// is 10 dust-26 scale 0.8.
     #[test]
     fn w4_g65_the_24_38_21_bursts_carry_their_arguments() {
         let w = world();
-        let mut dust = DustPool::new();
-        let mut rng = UnifiedRandom::new(7);
-        drain(&[snap(24)], &mut dust, &mut rng, &ctx(), &w);
-        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert_eq!(active.len(), 10);
-        assert!(active.iter().all(|d| d.dust_type == 1));
-        // scale 0.75 rides the default block's `1 + Next(-20,21)*0.01` then
-        // `*= 0.75`; every slot's scale is < 1.0 (the 0.75 cap).
-        assert!(active.iter().all(|d| d.scale < 1.0));
+        let vel = Vec2::new(4.0, -2.0);
+        for (kind, dust_type, scale, has_speed) in [
+            (24u16, 1, 0.75f32, true),
+            (38, 42, 1.0, true),
+            (21, 26, 0.8, false),
+        ] {
+            let mut dust = DustPool::new();
+            let mut rng = UnifiedRandom::new(7);
+            drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), 10, "kind {kind} count");
+            assert!(active.iter().all(|d| d.dust_type == dust_type), "kind {kind} type");
+            // The scale argument rides the default block's
+            // `1 + Next(-20,21)*0.01` then `*= scale`.
+            assert!(
+                active.iter().all(|d| scale_from(d.scale, scale)),
+                "kind {kind} scale quantum {scale}"
+            );
+            // The witness: the same spawn WITHOUT the speed argument; the
+            // 24/38 velocity must be the jitter plus vel×0.1.
+            let mut witness = DustPool::new();
+            let mut wrng = UnifiedRandom::new(7);
+            plain_burst(&snap(kind), &mut witness, &mut wrng, &ctx(), &w, 10, dust_type, 0.0, 0.0, 0, Color::default(), scale, None, false);
+            for (a, b) in active.iter().zip(witness.slots().iter().filter(|d| d.active)) {
+                let want = if has_speed { b.velocity + vel * 0.1 } else { b.velocity };
+                assert_eq!(a.velocity, want, "kind {kind} speed = vel×0.1 argument");
+            }
+            assert_eq!(rng, wrng, "kind {kind} stream-neutral");
+        }
     }
 
     /// An unclaimed kind spawns nothing and draws nothing.
@@ -5452,30 +5474,49 @@ mod tests {
     #[test]
     fn w4_g65_the_93_burst_kicks_y_after_the_double() {
         let w = world();
+        let s = snap(93);
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(7);
-        drain(&[snap(93)], &mut dust, &mut rng, &ctx(), &w);
+        drain(&[s], &mut dust, &mut rng, &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 10);
         assert!(active.iter().all(|d| d.dust_type == 57 && d.no_gravity && d.fade_in == 1.0));
+        // Witness: the same spawns on a twin stream, applying the C# writes
+        // in order (velocity ×2, then Y −= NextFloat()×1.5).
+        let mut witness = DustPool::new();
+        let mut wrng = UnifiedRandom::new(7);
+        for (i, a) in active.iter().enumerate() {
+            let idx = witness.new_dust(&mut wrng, &ctx(), &w, s.pos, s.w, s.h, 57, 0.0, 0.0, 100, Color::default(), 1.0);
+            let b = witness.slot(idx).velocity;
+            let kick = wrng.next_float() * 1.5;
+            let want = Vec2::new(b.x * 2.0, b.y * 2.0 - kick);
+            assert_eq!(a.velocity, want, "93 dust {i} velocity ×2 + NextFloat×1.5 Y kick");
+        }
+        assert_eq!(rng, wrng, "93 stream = internals + 10 NextFloat");
     }
 
     /// The 346/335 ai[1]-driven type picks and the 76/55 noGravity bursts.
     #[test]
     fn w4_g65_the_ai1_picks_and_no_gravity_bursts() {
         let w = world();
-        // 346 with ai1 == 1 → dust-4; else dust-10.
-        let mut s = snap(346);
-        s.ai1 = 1.0;
-        let mut dust = DustPool::new();
-        drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
-        assert!(dust.slots().iter().filter(|d| d.active).all(|d| d.dust_type == 4 && d.no_gravity));
-        // 335 with ai1 == 2 → dust-88, noLight + scale 0.8.
+        // 346 with ai1 == 1 → 20 dust-4; else 20 dust-10; all noGravity.
+        for (ai1, dust_type) in [(1.0f32, 4), (0.0, 10)] {
+            let mut s = snap(346);
+            s.ai1 = ai1;
+            let mut dust = DustPool::new();
+            drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), 20, "346 ai1={ai1} count");
+            assert!(active.iter().all(|d| d.dust_type == dust_type && d.no_gravity), "346 ai1={ai1}");
+        }
+        // 335 with ai1 == 2 → 20 dust-88, noLight + scale 0.8.
         let mut s = snap(335);
         s.ai1 = 2.0;
         let mut dust = DustPool::new();
         drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
-        assert!(dust.slots().iter().filter(|d| d.active).all(|d| d.dust_type == 88 && d.no_light && d.scale == 0.8));
+        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(active.len(), 20, "335 count");
+        assert!(active.iter().all(|d| d.dust_type == 88 && d.no_light && d.scale == 0.8), "335");
         // 76 → 5 dust-27 noGravity; 55 → 5 dust-18 noGravity.
         for (kind, dust_type) in [(76u16, 27), (55, 18)] {
             let mut dust = DustPool::new();
@@ -5517,20 +5558,37 @@ mod tests {
     #[test]
     fn w4_g65_the_batch3_plain_bursts() {
         let w = world();
-        for (kind, count, dust_type) in [
-            (2u16, 10, 6), (82, 10, 6), (51, 5, 0), (267, 5, 0),
-            (3, 10, 1), (48, 10, 1), (330, 10, 0), (4, 10, 14), (1124, 5, 26),
+        for (kind, count, dust_type, speed, alpha, scale) in [
+            (2u16, 10, 6, 0.0f32, 100, 1.0f32),
+            (82, 10, 6, 0.0, 100, 1.0),
+            (51, 5, 0, 0.0, 0, 0.7),
+            (267, 5, 0, 0.0, 0, 0.7),
+            (3, 10, 1, 0.1, 0, 0.75),
+            (48, 10, 1, 0.1, 0, 0.75),
+            (330, 10, 0, 0.4, 0, 0.75),
+            (4, 10, 14, 0.0, 150, 1.1),
+            (1124, 5, 26, 0.0, 0, 1.0),
         ] {
+            let s = snap(kind);
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
             let before = rng.clone();
-            drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
+            drain(&[s], &mut dust, &mut rng, &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
             assert_eq!(active.len(), count, "kind {kind} count");
             assert!(active.iter().all(|d| d.dust_type == dust_type), "kind {kind} type");
             // The plain bursts take no explicit draw beyond the internals; the
-            // stream advanced (the internals ran) but the body arguments are
-            // the C#'s. The 330's speed is vel×0.4 (vs the 3-family's ×0.1).
+            // body carries the C# speed/alpha/scale arguments: compare
+            // against a witness that spells them out.
+            let mut witness = DustPool::new();
+            let mut wrng = UnifiedRandom::new(7);
+            plain_burst(
+                &s, &mut witness, &mut wrng, &ctx(), &w, count, dust_type,
+                s.vel.x * speed, s.vel.y * speed, alpha, Color::default(), scale,
+                None, false,
+            );
+            assert_eq!(dust.slots(), witness.slots(), "kind {kind} speed/alpha/scale arguments");
+            assert_eq!(rng, wrng, "kind {kind} stream-neutral (no explicit draws)");
             assert_ne!(rng, before, "kind {kind} internals ran");
         }
     }
@@ -5560,6 +5618,7 @@ mod tests {
     #[test]
     fn w4_g65_the_495_497_center_bursts() {
         let w = world();
+        let center = Vec2::new(105.0, 105.0);
         // 495: 15 dust-27 at the centre, noGravity, no explicit draw.
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(7);
@@ -5567,14 +5626,29 @@ mod tests {
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 15);
         assert!(active.iter().all(|d| d.dust_type == 27 && d.no_gravity));
+        let mut witness = DustPool::new();
+        let mut wrng = UnifiedRandom::new(7);
+        for _ in 0..15 {
+            witness.new_dust(&mut wrng, &ctx(), &w, center, 10, 10, 27, 0.0, 0.0, 0, Color::default(), 1.0);
+        }
+        assert_eq!(rng, wrng, "495 stream-neutral (internals only)");
         // 497: 15 dust-27, each a Next(150) scale draw → the stream advances
-        // beyond a no-draw witness by exactly 15 Next(150) steps.
+        // beyond the no-draw witness by exactly 15 Next(150) steps.
         let mut dust = DustPool::new();
         let mut rng = UnifiedRandom::new(7);
         drain(&[snap(497)], &mut dust, &mut rng, &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 15);
         assert!(active.iter().all(|d| d.dust_type == 27 && d.no_gravity));
+        let mut witness = DustPool::new();
+        let mut wrng = UnifiedRandom::new(7);
+        for _ in 0..15 {
+            witness.new_dust(&mut wrng, &ctx(), &w, center, 10, 10, 27, 0.0, 0.0, 0, Color::default(), 1.0);
+        }
+        for _ in 0..15 {
+            let _ = wrng.next_max(150);
+        }
+        assert_eq!(rng, wrng, "497 stream = internals + 15 Next(150)");
     }
 
     /// The 731 Next(3) gate (≠0 → noGravity/scale×1.5/vel×0.5) and the 729
@@ -5582,16 +5656,47 @@ mod tests {
     #[test]
     fn w4_g65_the_729_731_337_bursts() {
         let w = world();
+        let s729 = snap(729);
         let mut dust = DustPool::new();
-        drain(&[snap(729)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        let mut rng = UnifiedRandom::new(7);
+        drain(&[s729], &mut dust, &mut rng, &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 10);
         assert!(active.iter().all(|d| d.dust_type == 279 && d.no_gravity));
+        // Witness: the same 10 NewDustDirect rolls WITHOUT the velocity.X×2
+        // write (the type-279 per-type velocity/scale tweak stays in both).
+        let mut witness = DustPool::new();
+        let mut wrng = UnifiedRandom::new(7);
+        for (i, a) in active.iter().enumerate() {
+            let idx = witness.new_dust_direct(&mut wrng, &ctx(), &w, s729.pos, s729.w, s729.h, 279, s729.vel.x * 0.1, s729.vel.y * 0.1, 150, Color::default(), 1.2);
+            let b = witness.slot(idx).velocity;
+            assert_eq!(a.velocity, Vec2::new(b.x * 2.0, b.y), "729 dust {i} velocity.X ×2");
+        }
+        assert_eq!(rng, wrng, "729 stream-neutral");
+        let s731 = snap(731);
         let mut dust = DustPool::new();
-        drain(&[snap(731)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+        let mut rng = UnifiedRandom::new(7);
+        drain(&[s731], &mut dust, &mut rng, &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
         assert_eq!(active.len(), 15);
         assert!(active.iter().all(|d| d.dust_type == 226));
+        // Witness: the same 15 NewDustDirect rolls + the per-dust Next(3)
+        // gate (≠0 → noGravity, scale ×1.5, velocity ×0.5).
+        let mut witness = DustPool::new();
+        let mut wrng = UnifiedRandom::new(7);
+        for (i, a) in active.iter().enumerate() {
+            let idx = witness.new_dust_direct(&mut wrng, &ctx(), &w, s731.pos, s731.w, s731.h, 226, s731.old_vel.x * 0.5, s731.old_vel.y * 0.5, 50, Color::default(), 0.5);
+            let mut b = *witness.slot(idx);
+            if wrng.next_max(3) != 0 {
+                b.no_gravity = true;
+                b.scale *= 1.5;
+                b.velocity *= 0.5;
+            }
+            assert_eq!(a.no_gravity, b.no_gravity, "731 dust {i} gate noGravity");
+            assert_eq!(a.scale, b.scale, "731 dust {i} scale ×1.5");
+            assert_eq!(a.velocity, b.velocity, "731 dust {i} velocity ×0.5");
+        }
+        assert_eq!(rng, wrng, "731 stream = internals + 15 Next(3) gates");
         let mut dust = DustPool::new();
         drain(&[snap(337)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
@@ -5791,20 +5896,30 @@ mod tests {
     fn w4_g65_the_center_lerp_bursts() {
         let w = world();
         for (kind, dust_type) in [(435u16, 226), (436, 220), (462, 229), (631, 229), (444, 171), (732, 226)] {
+            // The count is Next(5,9) for 444, Next(5,10) for the rest.
+            let mut probe = UnifiedRandom::new(7);
+            let count = if kind == 444 {
+                probe.next_range(5, 9)
+            } else {
+                probe.next_range(5, 10)
+            };
             let mut dust = DustPool::new();
             let mut rng = UnifiedRandom::new(7);
             drain(&[snap(kind)], &mut dust, &mut rng, &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-            // The count is Next(5,9) for 444, Next(5,10) for the rest — in [5,9].
-            assert!((5..=9).contains(&active.len()), "kind {kind} count in range");
+            assert_eq!(active.len(), count as usize, "kind {kind} exact count");
             assert!(active.iter().all(|d| d.dust_type == dust_type && d.no_gravity), "kind {kind} type/noGravity");
         }
         // 684: Next(15,25) dust-60, noLight + noGravity.
-        let mut dust = DustPool::new();
-        drain(&[snap(684)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
-        let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        assert!((15..=24).contains(&active.len()));
-        assert!(active.iter().all(|d| d.dust_type == 60 && d.no_light && d.no_gravity));
+        {
+            let mut probe = UnifiedRandom::new(7);
+            let count = probe.next_range(15, 25);
+            let mut dust = DustPool::new();
+            drain(&[snap(684)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), count as usize, "684 exact count");
+            assert!(active.iter().all(|d| d.dust_type == 60 && d.no_light && d.no_gravity));
+        }
     }
 
     /// The 625-628 noGravity/noLight burst, the 472 vel-kick burst, and the
@@ -5825,10 +5940,12 @@ mod tests {
         assert_eq!(active.len(), 20);
         assert!(active.iter().all(|d| d.dust_type == 30 && d.no_gravity));
         for (kind, dust_type) in [(440u16, 135), (606, 182)] {
+            let mut probe = UnifiedRandom::new(7);
+            let count = probe.next_range(3, 7);
             let mut dust = DustPool::new();
             drain(&[snap(kind)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-            assert!((3..=6).contains(&active.len()), "kind {kind} count");
+            assert_eq!(active.len(), count as usize, "kind {kind} exact count");
             assert!(active.iter().all(|d| d.dust_type == dust_type && d.no_gravity));
         }
     }
@@ -6520,7 +6637,7 @@ mod tests {
         let mut dust = DustPool::new();
         drain(&[s], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
         let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
-        // `:72655-72667` — TEN pairs (20 dust), not 20 pairs.
+        // `Projectile.cs:73982-73995` — TEN pairs (20 dust), not 20 pairs.
         assert_eq!(active.len(), 20);
         assert!(active.iter().all(|d| d.dust_type == 76 && d.no_gravity && d.color.a == 200));
         assert_eq!(active.iter().filter(|d| d.scale == 0.9).count(), 10);
@@ -6735,7 +6852,7 @@ mod tests {
     /// The 459/709 arms run the same dust ring and nothing else: the 0-or-2
     /// gores (`Projectile.cs:74755-74762`) are `gore_death_arms`'s
     /// `kill_row_gores` and the 709's `30 * Next(2, 6)` (`:74777`) is
-    /// `sky_dragons_fury_kill`'s (`projectile.rs:39840`), so both kinds must
+    /// `sky_dragons_fury_kill`'s (`projectile.rs:47150`), so both kinds must
     /// leave the same stream and dust (a08-046).
     #[test]
     fn w4_g65_the_459_709_gores_and_timeleft_belong_to_the_gore_lane() {
@@ -7842,7 +7959,17 @@ mod tests {
             drain(&[snap(kind)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
             assert!(dust.slots().iter().all(|d| !d.active), "kind {kind} empty");
         }
-        for (kind, dust_type, count) in [(1047u16, 66, 14), (79, 66, 14), (16, 15, 40), (34, 6, 40)] {
+        // 1047/79: the two inline RainbowRodHit bodies (12 dust-267 + clones
+        // each = 48) precede the 14 dust-66 tail (`:72513-72527`).
+        for kind in [1047u16, 79] {
+            let mut dust = DustPool::new();
+            drain(&[snap(kind)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
+            let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+            assert_eq!(active.len(), 62, "kind {kind} empty: RRH x2 (48) + 14 dust-66");
+            assert!(active[..48].iter().all(|d| d.dust_type == 267), "kind {kind} RRH bodies first");
+            assert!(active[48..].iter().all(|d| d.dust_type == 66), "kind {kind} dust-66 tail");
+        }
+        for (kind, dust_type, count) in [(16u16, 15, 40), (34, 6, 40)] {
             let mut dust = DustPool::new();
             drain(&[snap(kind)], &mut dust, &mut UnifiedRandom::new(7), &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
@@ -7856,6 +7983,12 @@ mod tests {
             drain(&[trail_snap(kind)], &mut dust, &mut rng, &ctx(), &w);
             let active: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
             assert!(!active.is_empty(), "kind {kind} filled");
+            if kind == 1047 || kind == 79 {
+                assert!(
+                    active[active.len() - 14..].iter().all(|d| d.dust_type == 66),
+                    "kind {kind}: RRH bodies precede the 14 dust-66 tail"
+                );
+            }
             let mut dust2 = DustPool::new();
             let mut rng2 = UnifiedRandom::new(7);
             drain(&[trail_snap(kind)], &mut dust2, &mut rng2, &ctx(), &w);

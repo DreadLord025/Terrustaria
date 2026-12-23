@@ -4561,6 +4561,8 @@ impl App {
                             &self.scene_metrics,
                             self.bg_style,
                             render_player.as_ref(),
+                            self.time_for_visuals,
+                            &*waterfall,
                         );
                         retag_world_range_to_fx(
                             renderer, water_start, draw_cam, world_zoom, screen,
@@ -6733,6 +6735,28 @@ impl App {
                         // the smart-select cursor and its `Cursors[12]` ring.
                         let smart_cursor =
                             crate::world_sim::smart_cursor::enabled(self);
+                        // `DrawInterface_20_MultiplayerPlayerNames`
+                        // (`Main.cs:46960-46963`): `ActiveClosePlayersTeamOverlay.Draw()`
+                        // — the multiplayer team name plates (c20959/c20960),
+                        // layer 20 before the HUD chrome.
+                        crate::ui::chat_overhead::draw_close_players_overlay(
+                            renderer,
+                            lookups,
+                            player_assets,
+                            world,
+                            remote_players,
+                            player.as_ref(),
+                            match self.net {
+                                crate::app::NetRole::Off => 0,
+                                crate::app::NetRole::Client(_) => 1,
+                                crate::app::NetRole::Host(_) => 2,
+                            },
+                            settings.team_nameplate_distance,
+                            self.mouse_text_color,
+                            *camera,
+                            *zoom / ui_scale.max(1e-6),
+                            ui_screen,
+                        );
                         ui::draw_hud(
                             renderer,
                             *camera,

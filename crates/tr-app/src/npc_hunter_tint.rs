@@ -1,26 +1,27 @@
 //! W4-g78 DOC-SWEEP lane 4 — `NPC.GetNPCColorTintedByBuffs`
-//! (`NPC.cs:91024-91141`) + `NPC.buffColor` (`:90986-90993`): the per-NPC
+//! (`NPC.cs:92282-92401`) + `NPC.buffColor` (`:92244-92251`): the per-NPC
 //! draw-colour buff chain, whose LAST arm is the Hunter-potion highlight
-//! (`:91110-91139`). `Main.DrawNPC` calls it once per NPC
-//! (`Main.cs:22939`, `npcColor = rCurrentNPC.GetNPCColorTintedByBuffs(npcColor)`),
-//! AFTER the behind-tiles black-out scan (`:22922-22938`) — so a hunter-lit
+//! (`:92370-92399`). `Main.DrawNPC` calls it once per NPC
+//! (`Main.cs:23379`, `npcColor = rCurrentNPC.GetNPCColorTintedByBuffs(npcColor)`),
+//! AFTER the behind-tiles black-out scan (`:23362-23377`) — so a hunter-lit
 //! NPC stays visible inside solid tiles (the `DoDraw_WallsTilesNPCs`
-//! draw-order swap `Main.cs:63290-63299` moves the behind-tiles NPC pass
+//! draw-order swap `Main.cs:65008-65017` moves the behind-tiles NPC pass
 //! AFTER the solid tiles while `detectCreature` is armed).
 //!
-//! **PORTED-UNWIRED (code-only, W4-g78).** The consumer
-//! (`render/entities.rs::draw_npcs`, the `style.shade` colour) is contested
-//! by the npc-kind/style lanes (c10/c4/c6/c7/c9/d126/d127/d34/d35/d38); the
-//! wiring lands with their merge. The chain is a PURE colour function —
-//! every NPC input rides [`NpcTintFlags`], the caller folds the live
-//! `UpdateNPC_BuffSetFlags` flags (`npc_buffs.rs`) onto it.
+//! **W4-g78 wiring.** The consumer (`render/entities.rs::draw_npcs`, the
+//! `style.shade` colour) applies the chain on the live draw. The chain is a
+//! PURE colour function — every NPC input rides [`NpcTintFlags`], the caller
+//! folds the live `UpdateNPC_BuffSetFlags` flags (`npc_buffs.rs`) onto it.
 //!
 //! Keep-one: the friendly predicate `NPC.AppearsFriendlyToHunterPotion`
-//! (`:91008-91017`, the 689 override `NPCID.cs:10128-10132`) is f47's lane
-//! (`tr_core::shimmer::appears_friendly_to_hunter_potion`, UNWIRED there) —
-//! this module takes its RESULT as `hunter_friendly` and never re-ports it.
-//! `CanApplyHunterPotionEffects` (`:91019-91022`) is just the perspective
-//! player's `detectCreature` — the caller passes `hunter_active`.
+//! (`NPC.cs:92266-92275`, the 689 override
+//! `ID/NPCID.Sets.HunterPotionFriendlyOverride` `ID/NPCID.cs:4462-4466`) is
+//! f47's lane (`tr_core::shimmer::appears_friendly_to_hunter_potion`) — this
+//! module takes its RESULT as `hunter_friendly` through the thin
+//! [`appears_friendly_to_hunter_potion`] adapter and never re-ports the
+//! predicates themselves (keep-one). `CanApplyHunterPotionEffects`
+//! (`:92277-92280`) is just `Main.SceneMetrics.PerspectivePlayer.detectCreature`
+//! — the caller passes `hunter_active`.
 //!
 //! RNG census: ZERO draws — the whole chain is byte/f32 colour maths.
 //! `buffColor` truncates each channel toward zero (`(byte)((float)(int)c * m)`,
@@ -31,47 +32,81 @@
 //! **WIRING (W4-g78 wiring phase).** The 14 debuff arms are LIVE at the
 //! uncontested NPC colour site (`render/entities.rs::draw_npcs`, the
 //! `style.shade` result — `Main.DrawNPC`'s `npcColor` before the per-kind
-//! draw, `Main.cs:22939`): [`tint_flags_from_buffs`] folds the live
+//! draw, `Main.cs:23379`): [`tint_flags_from_buffs_with`] folds the live
 //! `Npc.buffs` bar onto [`NpcTintFlags`] and the chain runs per NPC. The
 //! Hunter floor's `hunter_active` input (`CanApplyHunterPotionEffects` =
-//! the perspective player's `detectCreature`) needs the `draw_npcs`
-//! signature threaded with the player flag — that tail is contested by
-//! c39/d70, so the plain [`tint_flags_from_buffs`] still passes `false`/
-//! `false`; the parameterised [`tint_flags_from_buffs_with`] is the exact
-//! seam the call site needs (a04-S05-086-3 exposes it, the wiring itself
-//! stays blocked on `render/entities.rs`). The behind-tiles black-out scan
-//! (`Main.cs:22922-22938`)
+//! `Main.SceneMetrics.PerspectivePlayer.detectCreature`) rides
+//! `EmpressDrawCtx::hunter_active` from the world-draw constructors
+//! (`render/tiles.rs`), and `hunter_friendly` is
+//! [`appears_friendly_to_hunter_potion`] over the drawn NPC; the non-identity
+//! gate also runs the byte round-trip when only the Hunter floor applies
+//! (`hunter_active && life_max_gt_1`). The behind-tiles black-out scan
+//! (`Main.cs:23362-23377`)
 //! that PRECEDES the chain in C# is WIRED at the same site (the ±8 px box
 //! vs zero-brightness cells, the 113/114 WoF exemption). The G6 `npc_key`
-//! is widened to hash the tint-relevant buff state (`npc.rs::render_key`,
-//! the uncontested free fn) so a buff gain/loss invalidates the cached
-//! world range (the d70-tint precedent).
+//! hashes the tint-relevant buff state (`npc.rs::render_key` →
+//! [`tint_key`]) and, while the potion is armed, each eligible NPC's
+//! [`hunter_key`] (the `hunter_active` flag is threaded into
+//! `npc::render_key` from `app/frame/draw.rs`), so a buff gain/loss, a
+//! potion gain/loss or a friendly flip invalidates the cached world range.
 
 use crate::npc::Npc;
 
 /// Fold the live `Npc.buffs` bar onto the tint flags — the
-/// `UpdateNPC_BuffSetFlags` debuff ids (`NPC.cs:91965-92149`) the chain
+/// `UpdateNPC_BuffSetFlags` debuff ids (`NPC.cs:93227-93411`) the chain
 /// reads, via `NpcBuffs::has_buff` (the `FindBuffIndex` immune-table gate).
 /// `can_display_buffs` is false for the Golem body/head/fists (the C#
-/// `canDisplayBuffs = false` arms `NPC.cs:18008-18021`, types 245-248; the
-/// free head 249 keeps it true).
+/// `canDisplayBuffs = false` arms `NPC.cs:18052-18066`, types 245-248; the
+/// free head 249 keeps it true `:18067-18070`).
 ///
 /// `hunter_active`/`hunter_friendly` are the two perspective-player inputs
 /// of the chain's LAST arm (`NPC.cs:92370-92399`, the `CanApplyHunterPotion
 /// Effects() && lifeMax > 1` floor): `CanApplyHunterPotionEffects`
-/// (`:92277-92280`) is the local player's `detectCreature`, and the
-/// friendly half is `NPC.AppearsFriendlyToHunterPotion` (`:92378`, ported as
-/// `tr_core::shimmer::appears_friendly_to_hunter_potion`). This form keeps
-/// both `false` (the draw site still calls it — a04-S05-086-3).
+/// (`:92277-92280`) is `Main.SceneMetrics.PerspectivePlayer.detectCreature`,
+/// and the friendly half is `NPC.AppearsFriendlyToHunterPotion` (`:92375`,
+/// ported as `tr_core::shimmer::appears_friendly_to_hunter_potion` and
+/// adapted to `Npc` by [`appears_friendly_to_hunter_potion`]). This form
+/// keeps both `false`; the live draw site (`render/entities.rs::draw_npcs`)
+/// calls [`tint_flags_from_buffs_with`].
 pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
     tint_flags_from_buffs_with(n, false, false)
 }
 
+/// `NPC.canDisplayBuffs` — the Golem body/head/fists (245-248) clear it
+/// (`NPC.cs:18052-18066`); every other kind keeps the `SetDefaults` reset
+/// (`NPC.cs:8531`, the stock `true` at `:6213`).
+fn can_display_buffs(kind: crate::npc::NpcKind) -> bool {
+    !matches!(
+        kind,
+        crate::npc::NpcKind::Golem
+            | crate::npc::NpcKind::GolemHead
+            | crate::npc::NpcKind::GolemFistLeft
+            | crate::npc::NpcKind::GolemFistRight
+    )
+}
+
+/// `NPC.AppearsFriendlyToHunterPotion` (`NPC.cs:92266-92275`) over the port's
+/// `Npc`: `friendly || catchItem > 0 || (damage == 0 && lifeMax == 5)` then
+/// the `HunterPotionFriendlyOverride` row (`ID/NPCID.cs:4462-4466`). The
+/// predicate itself is `tr_core::shimmer::appears_friendly_to_hunter_potion`
+/// (keep-one); this is only the field adapter (`NPC.catchItem` is the
+/// `SetDefaults` table `bug_net::catch_item`, the butterfly reading `ai[2]`;
+/// `NPC.damage` is the `damage_override`/contact pair).
+pub fn appears_friendly_to_hunter_potion(n: &Npc) -> bool {
+    let cs_id = n.kind.cs_id();
+    let catch_item = crate::bug_net::catch_item(cs_id as i32, n.ai[2]);
+    let damage = n.damage_override.unwrap_or_else(|| n.kind.contact_damage());
+    tr_core::shimmer::appears_friendly_to_hunter_potion(
+        cs_id, n.friendly, catch_item, damage, n.max_hp,
+    )
+}
+
 /// [`tint_flags_from_buffs`] with the Hunter-potion inputs supplied — the
-/// exact seams the C# reads off `Main.player[Main.myPlayer]`
-/// (`NPC.cs:92370`): `hunter_active` = `detectCreature` (the caller's
+/// exact seams the C# reads off `Main.SceneMetrics.PerspectivePlayer`
+/// (`CanApplyHunterPotionEffects`, `NPC.cs:92277-92280`) and the drawn NPC
+/// (`NPC.cs:92370-92399`): `hunter_active` = `detectCreature` (the caller's
 /// `player.detect_creature`) and `hunter_friendly` =
-/// `AppearsFriendlyToHunterPotion` (`:92378`). Zero RNG either way.
+/// `AppearsFriendlyToHunterPotion` (`:92375`). Zero RNG either way.
 ///
 /// RESIDUAL (c1203 — needs `npc_buffs.rs`/`npc.rs`, outside this file):
 /// the C# chain reads the persistent `NPC.*` fields written by the LAST
@@ -82,7 +117,7 @@ pub fn tint_flags_from_buffs(n: &Npc) -> NpcTintFlags {
 /// the last point (`1 -> 0`) still sets its flag (`:93243-93246`) and the
 /// render keeps the tint for that frame. This fold reads the LIVE bar
 /// instead, after `clear_expired_buffs` has already evicted the expired
-/// slot (`npc_buffs.rs:1600-1609`), so the last tick loses the tint one
+/// slot (`npc_buffs.rs:1644-1654`), so the last tick loses the tint one
 /// frame early (and a fresh gain tints before the next `UpdateNPC`).
 /// Exact parity requires retaining the last-tick `NpcBuffFlags` snapshot
 /// on `Npc`/`NpcBuffs` and folding that snapshot here.
@@ -93,28 +128,22 @@ pub fn tint_flags_from_buffs_with(
 ) -> NpcTintFlags {
     let b = &n.buffs;
     NpcTintFlags {
-        // `NPC.cs:18008-18021` — 245/246/247/248 clear canDisplayBuffs.
-        can_display_buffs: !matches!(
-            n.kind,
-            crate::npc::NpcKind::Golem
-                | crate::npc::NpcKind::GolemHead
-                | crate::npc::NpcKind::GolemFistLeft
-                | crate::npc::NpcKind::GolemFistRight
-        ),
-        broken_armor: b.has_buff(36),          // `:92025-92028`
-        poisoned: b.has_buff(20),              // `:91981-91984`
-        venom: b.has_buff(70),                 // `:91997-92000`
-        chlorophyte_spore: b.has_buff(397),    // `:92001-92004`
-        potent_acid: b.has_buff(395),          // `:92005-92008`
-        bleeding: b.has_buff(30),              // `:91989-91992`
-        hemorrhage: b.has_buff(375),           // `:91993-91996`
-        midas: b.has_buff(72),                 // `:92017-92020`
-        betsys_curse: b.has_buff(203),         // `:92101-92104`
-        oiled: b.has_buff(204),                // `:92105-92108`
-        stinky: b.has_buff(120),               // `:92061-92064`
-        dripping_slime: b.has_buff(137),       // `:92049-92052`
-        dripping_sparkle_slime: b.has_buff(320), // `:92053-92056`
-        ichor: b.has_buff(69),                 // `:92021-92024`
+        // `NPC.cs:18052-18070` — 245/246/247/248 clear canDisplayBuffs.
+        can_display_buffs: can_display_buffs(n.kind),
+        broken_armor: b.has_buff(36),          // `:93287-93290`
+        poisoned: b.has_buff(20),              // `:93243-93246`
+        venom: b.has_buff(70),                 // `:93259-93262`
+        chlorophyte_spore: b.has_buff(397),    // `:93263-93266`
+        potent_acid: b.has_buff(395),          // `:93267-93270`
+        bleeding: b.has_buff(30),              // `:93251-93254`
+        hemorrhage: b.has_buff(375),           // `:93255-93258`
+        midas: b.has_buff(72),                 // `:93279-93282`
+        betsys_curse: b.has_buff(203),         // `:93363-93366`
+        oiled: b.has_buff(204),                // `:93367-93370`
+        stinky: b.has_buff(120),               // `:93323-93326`
+        dripping_slime: b.has_buff(137),       // `:93311-93314`
+        dripping_sparkle_slime: b.has_buff(320), // `:93315-93318`
+        ichor: b.has_buff(69),                 // `:93283-93286`
         // The Hunter-potion inputs (`NPC.cs:92370-92399`): the perspective
         // player's `detectCreature` and the friendly predicate's result.
         hunter_active,

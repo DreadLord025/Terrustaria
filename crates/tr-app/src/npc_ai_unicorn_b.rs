@@ -14,19 +14,19 @@
 //!
 //! # Union points (merge wiring, in C# order)
 //!
-//! 1. **`gfx_off_y_decay`** — `NPC.UpdateNPC` (`NPC.cs:90395-90420`),
+//! 1. **`gfx_off_y_decay`** — `NPC.UpdateNPC` (`NPC.cs:91630-91654`),
 //!    AFTER the `oldTarget`/`oldDirection`/`oldDirectionY` latches
-//!    (`:90393-90395`) and BEFORE `this.AI()` (`:90422`). In the port:
+//!    (`:91627-91629`) and BEFORE `this.AI()` (`:91657`). In the port:
 //!    `Npc::update_rng` (`npc.rs`), ahead of the aiStyle dispatch, on
 //!    slice A's `gfx_off_y`/`step_speed` fields (`NPC.cs:6095`/`:6097`;
-//!    `AI_026` sets `stepSpeed` 1f/2f at `:62796`/`:62800`). The decay
+//!    `AI_026` sets `stepSpeed` 1f/2f at `:63545`/`:63549`). The decay
 //!    reads the CURRENT `velocity.X` — the pre-AI value, verbatim.
 //!    Render adds `gfxOffY` to the draw Y (`Main.cs:25414` etc.); the
 //!    port's `render/entities.rs` NPC draw adds `n.gfx_off_y` at union.
 //! 2. **`horseman_gallop_dust`** — the C# block sits inside slice A's
-//!    `if horseman` block (`npc_ai_unicorn.rs`) at `NPC.cs:62421-62439`:
+//!    `if horseman` block (`npc_ai_unicorn.rs`) at `NPC.cs:63169-63187`:
 //!    AFTER the 480-tick lob (and its draws) and the `AddLight`, BEFORE
-//!    the stuck-counter block (`:62441`). The landed W-10 seam SPLITS it:
+//!    the stuck-counter block (`:63189`). The landed W-10 seam SPLITS it:
 //!    the `Next(3)` gate, the taken branch's two jitter `NextFloat`s and the
 //!    `NewDustPerfect` spawn with its seven pool-internal draws are ALL
 //!    consumed in-step on the caller's `UpdateNPCs` stream when the caller
@@ -37,7 +37,7 @@
 //!    `frame_row` is `npc.frame` (LAST tick's FindFrame row, the
 //!    same value the C# reads mid-AI), `bottom` is `(x + w/2, y + h)`
 //!    (`Entity.cs:122-125`), `velocity` is `(vx, vy)`.
-//! 3. **`horseman_light`** — the C# `AddLight` (`NPC.cs:62420`) is
+//! 3. **`horseman_light`** — the C# `AddLight` (`NPC.cs:63168`) is
 //!    unconditional every Horseman AI tick; the port's light feed is
 //!    render-side (`app/frame/draw.rs:373-388`, the `npc_lights`
 //!    S1-E-5 precedent — no RNG, so the placement moves no stream).
@@ -45,17 +45,17 @@
 //!    `entity_lights.add` the result.
 //! 4. **`horseman_find_frame` / `hellhound_find_frame`** —
 //!    `Npc::find_frame` (`npc.rs`), the 315/329 arms of the C# switch
-//!    (`NPC.cs:74465-74497` / `:74375-74403`). The caller is inside
+//!    (`NPC.cs:75413-75445` / `:74375-74403`). The caller is inside
 //!    `impl Npc`, so slice A's private `frame_counter` needs no new
 //!    accessor: pass `self.frame_counter`/`self.frame`/`self.sprite_dir`
 //!    in and write the returned triple back. `frame` counts: 315 = 11
 //!    rows, 329 = 10 (`Main.cs:67082`'s array — the port's
 //!    `NPC_FRAME_COUNT` already carries both).
 //! 5. **`horseman_pumpkin_scale`** — `Projectile.SetDefaults`'s 1001 arm
-//!    (`Projectile.cs:9518`): `scale = 1f + Main.rand.Next(51) * 0.01f`,
+//!    (`Projectile.cs:9573`): `scale = 1f + Main.rand.Next(51) * 0.01f`,
 //!    a draw at `NewProjectile` time INSIDE the AI — i.e. on the
 //!    `UpdateNPCs` stream immediately after the lob's
-//!    `NextFloatDirection()` draw (`NPC.cs:62417`), before any later AI
+//!    `NextFloatDirection()` draw (`NPC.cs:63165`), before any later AI
 //!    draw. The port's spawn drains post-tick
 //!    (`world_sim/npcs.rs:3546-3556`), so the roll must happen at the
 //!    QUEUE site: union adds this call as the lob's fourth draw in
@@ -67,7 +67,7 @@
 //!    carries the stock 1f base; the aiStyle-194 flight
 //!    (`AI_194_HorsemanPumpkin`, `Projectile.cs:41293`) is a follow-up.
 //!
-//! # RNG argument (the gallop dust, `NPC.cs:62421-62439`)
+//! # RNG argument (the gallop dust, `NPC.cs:63169-63187`)
 //!
 //! `num4 = frame.Height` (clamped ≥ 1), `num5 = frame.Y / num4` — the
 //! row index; the port's `frame: u32` IS `num5`, so `num` cancels. The
@@ -115,7 +115,7 @@ use tr_core::{UnifiedRandom, World};
 use crate::entity_lights::{tile_x, tile_y, XAnchor};
 use crate::npc::NpcKind;
 
-/// `FindFrame`'s case 315 (`NPC.cs:74465-74497`) — the Headless
+/// `FindFrame`'s case 315 (`NPC.cs:75413-75445`) — the Headless
 /// Horseman's sprite arm. Row-index convention: the C# `frame.Y` is
 /// `num * row` (`num = frame.Height`, the sheet row height), so `num`
 /// cancels out of every comparison; `frame_row` is the port's
@@ -140,7 +140,7 @@ pub(crate) fn horseman_find_frame(
     // it is widened — only the in-arm maths is exact here.
     let mut counter = f64::from(frame_counter);
     let mut row = frame_row;
-    // `:74466-74479` — grounded or wet: the ±1 velocity dead-band, else
+    // `:75414-75428` — grounded or wet: the ±1 velocity dead-band, else
     // the facing (`base.direction`).
     if vy == 0.0 || wet {
         if vx < -1.0 {
@@ -151,11 +151,11 @@ pub(crate) fn horseman_find_frame(
             sprite_dir = facing;
         }
     }
-    // `:74480-74485` — airborne: row 0, counter 0, done.
+    // `:75429-75434` — airborne: row 0, counter 0, done.
     if vy != 0.0 {
         return (sprite_dir, 0.0, 0);
     }
-    // `:74486-74496` — the gallop: |vx| per tick, advance at >= 8,
+    // `:75435-75445` — the gallop: |vx| per tick, advance at >= 8,
     // wrap past row 10 back to row 1 (row 0 is the jump frame).
     counter += f64::from(vx.abs());
     if counter >= 8.0 {
@@ -168,10 +168,10 @@ pub(crate) fn horseman_find_frame(
     (sprite_dir, counter as f32, row)
 }
 
-/// `FindFrame`'s case 329 (`NPC.cs:74375-74403`) — the Hellhound's
+/// `FindFrame`'s case 329 (`NPC.cs:75323-75351`) — the Hellhound's
 /// sprite arm. Same row-index convention and return triple as
 /// [`horseman_find_frame`]. The vertical arms break BEFORE the
-/// `spriteDirection` assignment (`:74376-74387`) — an airborne hound
+/// `spriteDirection` assignment (`:75324-75335`) — an airborne hound
 /// keeps its last sprite direction, verbatim.
 pub(crate) fn hellhound_find_frame(
     vx: f32,
@@ -181,15 +181,15 @@ pub(crate) fn hellhound_find_frame(
     frame_counter: f32,
     frame_row: u32,
 ) -> (i32, f32, u32) {
-    // `:74376-74381` — falling: row 3, counter 0.
+    // `:75324-75329` — falling: row 3, counter 0.
     if vy > 0.0 {
         return (sprite_dir, 0.0, 3);
     }
-    // `:74382-74387` — rising: row 2, counter 0.
+    // `:75330-75335` — rising: row 2, counter 0.
     if vy < 0.0 {
         return (sprite_dir, 0.0, 2);
     }
-    // `:74388-74402` — grounded: the sprite rides the facing, the
+    // `:75336-75350` — grounded: the sprite rides the facing, the
     // counter accrues |vx| * 0.4, advance at > 4 (strict), clamp the
     // walk cycle to rows 2..=9 (both ends wrap to 2). The product is the
     // C# float (`Math.Abs(velocity.X) * 0.4f`, `:75337`), the accumulator
@@ -209,13 +209,13 @@ pub(crate) fn hellhound_find_frame(
     (facing, counter as f32, row)
 }
 
-/// The Horseman's gallop dust (`NPC.cs:62421-62439`) — the pool-side
+/// The Horseman's gallop dust (`NPC.cs:63169-63187`) — the pool-side
 /// half of one AI tick's arm, in the exact C# draw order: the `Next(3)`
 /// gate, the two `NextFloat` jitters, then `NewDustPerfect(pos, 6,
 /// velocity)` with its seven pool-internal draws and the post-writes.
 ///
 /// **Wired in-step** (a04-s148-1): `npc_ai_unicorn::unicorn_step_with_dust`
-/// calls this at the C# position (`NPC.cs:62421-62439`) whenever the sim
+/// calls this at the C# position (`NPC.cs:63169-63187`) whenever the sim
 /// passes the dust pool (`npc.rs::update_style_axis`, the 315/329 arm and the
 /// 546 Tumbleweed caller), so the seven pool-internal draws land on the
 /// `UpdateNPCs` stream inline. The `GallopDustAi` queue in `npc.rs` survives
@@ -225,7 +225,7 @@ pub(crate) fn hellhound_find_frame(
 /// `frame_row` is `Npc::frame` (= the C# `frame.Y / frame.Height`, the
 /// `num4 < 1` clamp included — a loaded sheet row is never 0). `bottom`
 /// is `base.Bottom` (`Entity.cs:122-125`), `velocity` the NPC's
-/// `base.velocity` (the dust inherits it, `:62433`).
+/// `base.velocity` (the dust inherits it, `:63181`).
 pub(crate) fn horseman_gallop_dust(
     rng: &mut UnifiedRandom,
     pool: &mut DustPool,
@@ -235,17 +235,17 @@ pub(crate) fn horseman_gallop_dust(
     bottom: Vec2,
     velocity: Vec2,
 ) {
-    // `:62421-62428`'s gate: `num5 >= 4 && num5 <= 7` — the four gallop
+    // `:63175-63182`'s gate: `num5 >= 4 && num5 <= 7` — the four gallop
     // rows only. Outside it, NO draws (the stream stays untouched).
     if !(4..=7).contains(&frame_row) {
         return;
     }
-    // `:62429-62430` — `base.Bottom + (-30, -8)`, the 60×8 jitter box.
+    // `:63177-63178` — `base.Bottom + (-30, -8)`, the 60×8 jitter box.
     let base = bottom + Vec2::new(-30.0, -8.0);
     let jitter_box = Vec2::new(60.0, 8.0);
-    // `:62431` — the gate draw ALWAYS fires when the row gate passes.
+    // `:63179` — the gate draw ALWAYS fires when the row gate passes.
     if rng.next_max(3) != 0 {
-        // `:62433` — the two jitters, x then y (the Vector2 ctor's
+        // `:63181` — the two jitters, x then y (the Vector2 ctor's
         // argument order), ONLY on the spawn branch.
         let jx = rng.next_float() * jitter_box.x;
         let jy = rng.next_float() * jitter_box.y;
@@ -262,7 +262,7 @@ pub(crate) fn horseman_gallop_dust(
             Color::default(),
             1.0,
         );
-        // `:62434-62437` — the post-spawn writes, sentinel included
+        // `:63182-63185` — the post-spawn writes, sentinel included
         // (the C# writes into `Main.dust[6000]` on a refusal too).
         let d = pool.slot_mut(idx);
         d.scale = 0.6;
@@ -273,7 +273,7 @@ pub(crate) fn horseman_gallop_dust(
 }
 
 /// `Lighting.AddLight(base.Center, 0.4f, 0.36f, 0.2f)`
-/// (`NPC.cs:62420`) — unconditional every Horseman AI tick. The port's
+/// (`NPC.cs:63168`) — unconditional every Horseman AI tick. The port's
 /// feed is the render-side `EntityLights` pair (the `npc_lights.rs`
 /// S1-E-5 precedent): `pos` is the NPC top-left (netOffset included at
 /// the C# site; the port's single-player netOffset is zero), `w`/`h`
@@ -295,18 +295,18 @@ pub(crate) fn horseman_light(
     ))
 }
 
-/// `NPC.UpdateNPC`'s `gfxOffY` decay (`NPC.cs:90395-90420`) — runs
+/// `NPC.UpdateNPC`'s `gfxOffY` decay (`NPC.cs:91630-91654`) — runs
 /// BEFORE the AI, after the old-target/direction latches: drift toward
 /// 0 at `(1 + |velocity.X| / 3) * stepSpeed` per tick, snap at the
 /// zero crossing, then clamp ±16. Pure: the caller owns the field
 /// (slice A's `gfx_off_y`; `stepSpeed` is the AI's 1f/2f,
-/// `:62796`/`:62800`). The render adds the result to the draw Y
+/// `:63545`/`:63549`). The render adds the result to the draw Y
 /// (`Main.cs:25414` etc.).
 pub(crate) fn gfx_off_y_decay(gfx_off_y: f32, vx: f32, step_speed: f32) -> f32 {
-    // `:90396` — num6, off the PRE-AI velocity.
+    // `:91630` — num6, off the PRE-AI velocity.
     let num6 = 1.0 + vx.abs() / 3.0;
     let mut g = gfx_off_y;
-    // `:90397-90412` — the two signed drift arms, each snapping at 0.
+    // `:91631-91646` — the two signed drift arms, each snapping at 0.
     if g > 0.0 {
         g -= num6 * step_speed;
         if g < 0.0 {
@@ -318,7 +318,7 @@ pub(crate) fn gfx_off_y_decay(gfx_off_y: f32, vx: f32, step_speed: f32) -> f32 {
             g = 0.0;
         }
     }
-    // `:90413-90420` — the ±16 clamp.
+    // `:91647-91654` — the ±16 clamp.
     if g > 16.0 {
         g = 16.0;
     }
@@ -328,10 +328,10 @@ pub(crate) fn gfx_off_y_decay(gfx_off_y: f32, vx: f32, step_speed: f32) -> f32 {
     g
 }
 
-/// `Projectile.SetDefaults`'s 1001 scale (`Projectile.cs:9518`):
+/// `Projectile.SetDefaults`'s 1001 scale (`Projectile.cs:9573`):
 /// `1f + (float)Main.rand.Next(51) * 0.01f` — ONE `Next(51)` draw at
 /// `NewProjectile` time, i.e. on the `UpdateNPCs` stream right after
-/// the lob's `NextFloatDirection()` (`NPC.cs:62417`). Union point 5 in
+/// the lob's `NextFloatDirection()` (`NPC.cs:63165`). Union point 5 in
 /// the module docs: roll at the lob's queue site, carry the value to
 /// the spawned slot — never at the post-tick drain.
 pub(crate) fn horseman_pumpkin_scale(rng: &mut UnifiedRandom) -> f32 {
@@ -356,7 +356,7 @@ mod tests {
         World::new("test".into(), 64, 64)
     }
 
-    /// Case 315's airborne reset (`:74480-74485`): row 0, counter 0 —
+    /// Case 315's airborne reset (`:75429-75434`): row 0, counter 0 —
     /// and the wet+airborne tick STILL turns the sprite first.
     #[test]
     fn s1_f_13b2b_horseman_airborne_resets_the_row() {
@@ -368,7 +368,7 @@ mod tests {
         assert_eq!((sd, c, r), (1, 0.0, 0));
     }
 
-    /// Case 315's turn dead-band (`:74466-74479`): |vx| <= 1 rides the
+    /// Case 315's turn dead-band (`:75414-75428`): |vx| <= 1 rides the
     /// facing; beyond ±1 the velocity wins.
     #[test]
     fn s1_f_13b2b_horseman_turn_dead_band() {
@@ -382,7 +382,7 @@ mod tests {
         assert_eq!(sd, 1);
     }
 
-    /// Case 315's gallop cadence (`:74486-74496`): |vx| per tick,
+    /// Case 315's gallop cadence (`:75435-75445`): |vx| per tick,
     /// advance at >= 8, wrap past row 10 to row 1. At vx 3 the advance
     /// lands every 3 ticks (3, 6, 9 >= 8); 11 advances wrap.
     #[test]
@@ -401,7 +401,7 @@ mod tests {
         assert_eq!((c, r), (0.0, 6), "8.0 >= 8.0 advances");
     }
 
-    /// Case 329's vertical arms (`:74376-74387`): rows 3/2, counter 0,
+    /// Case 329's vertical arms (`:75324-75335`): rows 3/2, counter 0,
     /// and the sprite direction is NOT touched (the breaks come first).
     #[test]
     fn s1_f_13b2b_hellhound_vertical_rows_keep_the_sprite() {
@@ -411,7 +411,7 @@ mod tests {
         assert_eq!((sd, c, r), (1, 0.0, 2), "rising: row 2, sprite kept");
     }
 
-    /// Case 329's walk cycle (`:74388-74402`): |vx| * 0.4 per tick,
+    /// Case 329's walk cycle (`:75336-75350`): |vx| * 0.4 per tick,
     /// advance at > 4 (strict), clamp rows 2..=9. At vx 5 the counter
     /// steps 2.0: ticks 2, 4, then 6 > 4 advances.
     #[test]
@@ -515,7 +515,7 @@ mod tests {
         assert_eq!(rng, replay, "only the gate + jitters drew");
     }
 
-    /// The 1001 scale roll (`Projectile.cs:9518`): exactly one
+    /// The 1001 scale roll (`Projectile.cs:9573`): exactly one
     /// `Next(51)` draw, `1 + roll * 0.01` in [1.0, 1.5].
     #[test]
     fn s1_f_13b2b_pumpkin_scale_is_one_next_51_draw() {
@@ -530,7 +530,7 @@ mod tests {
         }
     }
 
-    /// The gfxOffY decay (`NPC.cs:90395-90420`): the (1 + |vx|/3)
+    /// The gfxOffY decay (`NPC.cs:91630-91654`): the (1 + |vx|/3)
     /// rate, the zero-crossing snap, the ±16 clamp, zero stays zero.
     #[test]
     fn s1_f_13b2b_gfx_off_y_decays_and_clamps() {
@@ -549,7 +549,7 @@ mod tests {
         assert_eq!(gfx_off_y_decay(-17.0, 0.0, 0.0), -16.0);
     }
 
-    /// The Horseman light (`NPC.cs:62420`): Center anchor, quotient
+    /// The Horseman light (`NPC.cs:63168`): Center anchor, quotient
     /// truncation, (0.4, 0.36, 0.2); the Hellhound emits nothing.
     #[test]
     fn s1_f_13b2b_horseman_light_at_the_center_tile() {
@@ -563,7 +563,7 @@ mod tests {
         assert!(horseman_light(NpcKind::Hellhound, Vec2::new(160.0, 176.0), 60.0, 46.0).is_none());
     }
 
-    /// The proj_data 1001 row (`Projectile.cs:9511-9522` + the
+    /// The proj_data 1001 row (`Projectile.cs:9565-9576` + the
     /// SetDefaults reset): the box, style 194, the flags, the stock
     /// penetrate 1 / scale 1f base (the scale ROLL is the union's).
     #[test]

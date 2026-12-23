@@ -50,10 +50,9 @@ pub fn ui_scale_globals(screen: [f32; 2], scale: f32, time: f32, texel: [f32; 2]
 /// the anchor math is test-pinned without a GPU. (The WORLD-range helper
 /// `push_sprite_origin_rot` implements the other form, `pos + origin − R·origin`
 /// — correct for callers passing the pre-rotation top-left. Callers that pass
-/// the C# `position` anchor must therefore pass `position − origin`; the known
-/// anchor call sites (WoF rope, Moon Lord pieces/blasts, rope coils, kite
-/// strings, `Utils.DrawLine` rects) are tracked as audit B1 and are **not**
-/// migrated here, because their files are outside this cluster's file lock.)
+/// the C# `position` anchor therefore pass `position − origin`; the remaining
+/// anchor call sites from audit B1 (kite strings/tails/body, yoyo sprite) were
+/// migrated in c32250/c32251.)
 pub fn fx_origin_top_left(pos: [f32; 2], origin: [f32; 2], rot: f32) -> [f32; 2] {
     let (s, c) = rot.sin_cos();
     [
@@ -1273,11 +1272,39 @@ impl SpriteRenderer {
         })
     }
 
-    /// `MapRenderer.CheckMapTargets` (`MapRenderer.cs:357-378`): (re)creates the
-    /// world-sized map texture (one texel = one map tile) and its bind group.
+    /// Whether the port's single world-sized map texture fits the device
+    /// limit. The vanilla `checkMap` tiles the map into 5x2 targets of at
+    /// most 2000x1800 (`MapRenderer.cs:62-65`, `:93-102`), so no vanilla
+    /// target ever exceeds `max_texture_dimension_2d`; the port's one
+    /// texture is bounded by it (a Large world is 8400 px wide, above an
+    /// 8192-limit adapter).
+    pub(crate) fn map_texture_fits(width: u32, height: u32, max_dim: u32) -> bool {
+        width <= max_dim && height <= max_dim
+    }
+
+    /// `MapRenderer.checkMap` (`MapRenderer.cs:81-126`): (re)creates the
+    /// map texture (one texel = one map tile) and its bind groups.
     /// Only recreates when width/height differ from the current size.
+    /// `CheckMapTargets` (`MapRenderer.cs:370-391`) only maps
+    /// `IsContentLost` to `refreshMap`/`clearMap` and sizes nothing.
+    ///
+    /// On a device-limit overflow the map is disabled — no texture / bind
+    /// group is created, so `write_map_region` is a no-op and the `map`
+    /// ranges are not drawn (the `checkMap` catch's `Main.mapEnabled =
+    /// false`, `MapRenderer.cs:107-124`).
     pub fn ensure_map_texture(&mut self, gpu: &Gpu, width: u32, height: u32) {
-        if self.map_size == (width, height) && self.map_tex.is_some() {
+        if self.map_size == (width, height) {
+            return;
+        }
+        let max_dim = gpu.device.limits().max_texture_dimension_2d;
+        if !Self::map_texture_fits(width, height, max_dim) {
+            log::warn!(
+                "map texture {width}x{height} exceeds max_texture_dimension_2d {max_dim}; map disabled"
+            );
+            self.map_tex = None;
+            self.bind_map = None;
+            self.bind_map_scaled = None;
+            self.map_size = (width, height);
             return;
         }
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
@@ -1336,9 +1363,14 @@ impl SpriteRenderer {
         h: u32,
         rgba: &[[u8; 4]],
     ) {
+        let Some(tex) = self.map_tex.as_ref() else {
+            // Map disabled (creation refused over the device limit) or
+            // `ensure_map_texture` has not run: nothing to write.
+            return;
+        };
         gpu.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: self.map_tex.as_ref().expect("map texture"),
+                texture: tex,
                 mip_level: 0,
                 origin: wgpu::Origin3d { x, y, z: 0 },
                 aspect: wgpu::TextureAspect::All,
@@ -1436,6 +1468,26 @@ impl SpriteRenderer {
         self.tile_batch.end_batch();
     }
 
+    /// Start of a fused world-range tile pass (`TileDrawing.Draw`): the
+    /// cursor is disarmed (the prior pass ended with [`Self::end_tile_batch`])
+    /// and the C# "Sprites have already been added before setting the first
+    /// layer" guard (`TileBatch.cs:246-250`) counts only the pushes of this
+    /// tile pass — world sprites queued before it (sky/background/NPC ranges
+    /// in the fused port) are not `TileBatch` draws and keep their earlier
+    /// sort key.
+    pub fn begin_tile_batch(&mut self) {
+        self.tile_batch.queued = 0;
+    }
+
+    /// The uv origin for the reverse sheet lookup: the rect's low corner,
+    /// so a flipped quad (which swaps `uv[0]`↔`uv[2]` and `uv[1]`↔`uv[3]`)
+    /// resolves to the same sheet as its unflipped twin (`TileBatch.cs:428-436`
+    /// keys batches on the texture reference, which `SpriteEffects` never
+    /// changes).
+    fn uv_lookup_origin(uv: [f32; 4]) -> [f32; 2] {
+        [uv[0].min(uv[2]), uv[1].min(uv[3])]
+    }
+
     /// The sort key a world push lands on (`GetNextSpriteIndex`,
     /// `TileBatch.cs:421-439`): unlayered ranges stay 0 in pass 0;
     /// otherwise the cursor resolves the armed layer / texture-change
@@ -1443,7 +1495,7 @@ impl SpriteRenderer {
     /// the pass epoch.
     fn world_sort(&mut self, uv: [f32; 4]) -> [u32; 2] {
         let tex = if self.tile_batch.cursor.is_some() {
-            self.sheet_id_at([uv[0], uv[1]])
+            self.sheet_id_at(Self::uv_lookup_origin(uv))
         } else {
             0
         };
@@ -1604,7 +1656,8 @@ impl SpriteRenderer {
     /// is the UNROTATED top-left (`anchor − origin` for a C#
     /// `Draw(position, …, origin, …)` call); the instance pipeline rotates
     /// about the top-left, so the top-left is shifted by `origin −
-    /// R(rot)·origin` (the [`Self::push_ui_sprite_blend`] convention).
+    /// R(rot)·origin` (the [`Self::push_ui_sprite_blend`] /
+    /// [`Self::push_sprite_origin_rot`] TOP-LEFT convention, c32252).
     #[allow(clippy::too_many_arguments)]
     pub fn push_back_sprite_origin_rot_blend(
         &mut self,
@@ -1791,13 +1844,20 @@ impl SpriteRenderer {
         });
     }
 
-    /// Rotated screen-space sprite, top-left convention. `pos` is the
-    /// unrotated top-left and `origin` the sprite-local anchor the rotation
-    /// keeps in place; the instance pipeline rotates about the top-left, so
-    /// the top-left is shifted by `origin − R(rot)·origin` (the function name
-    /// predates this clarified contract). Callers must pass `position − origin`
-    /// (the pre-rotation top-left), NOT the XNA `position` anchor; callers
-    /// still passing the anchor are displaced by `+origin` (audit B1).
+    /// Rotated screen-space sprite, TOP-LEFT convention. `pos` is the
+    /// UNROTATED top-left (for a C# `Draw(position, …, origin, …)` call:
+    /// `pos = position − origin`), and `origin` is the sprite-local pivot the
+    /// rotation keeps in place; the instance pipeline rotates about the
+    /// top-left, so the top-left is shifted by `origin − R(rot)·origin`.
+    ///
+    /// c32252: the sibling origin-taking helpers split into two shapes —
+    /// this one (and [`Self::push_sprite_origin_rot_paint`],
+    /// [`Self::push_ui_sprite_blend`], [`Self::push_back_sprite_origin_rot_blend`])
+    /// takes the pre-rotation TOP-LEFT (`tl = pos + origin − R·origin`),
+    /// while [`Self::push_fx_sprite_origin_rot`] takes the XNA `position`
+    /// anchor (`tl = pos − R·origin`, [`fx_origin_top_left`]). Both contracts
+    /// are documented at each helper; pass `position − origin` here, never
+    /// the anchor (the world call sites were migrated in c32250/c32251).
     pub fn push_sprite_origin_rot(
         &mut self,
         pos: [f32; 2],
@@ -1819,6 +1879,8 @@ impl SpriteRenderer {
     /// (`TileDrawing.DrawVineStrip`'s `DrawNature`, `TileDrawing.cs:9124`)
     /// draw through the paint system's recolored texture AND rotate about
     /// the segment origin; the port folds both into one instance.
+    /// TOP-LEFT convention: `pos = position − origin` (see
+    /// [`Self::push_sprite_origin_rot`], c32252).
     #[allow(clippy::too_many_arguments)]
     pub fn push_sprite_origin_rot_paint(
         &mut self,
@@ -3387,19 +3449,27 @@ mod tests {
         assert_eq!(select_corner(corners, [1.0, 0.0]), tr);
         assert_eq!(select_corner(corners, [0.0, 1.0]), bl);
         assert_eq!(select_corner(corners, [1.0, 1.0]), br);
-        // The six vertices `vs_main` indexes: 0 -> TL, 1/4 -> TR, 2/3 -> BL,
-        // 5 -> BR.
+        // The six vertices `vs_main` indexes (c32249: `TileBatch`'s
+        // TL,TR,BR + TL,BR,BL order, diagonal TL-BR): 0/3 -> TL, 1 -> TR,
+        // 2/4 -> BR, 5 -> BL.
         let verts = [
             ([0.0, 0.0], tl),
             ([1.0, 0.0], tr),
-            ([0.0, 1.0], bl),
-            ([0.0, 1.0], bl),
-            ([1.0, 0.0], tr),
             ([1.0, 1.0], br),
+            ([0.0, 0.0], tl),
+            ([1.0, 1.0], br),
+            ([0.0, 1.0], bl),
         ];
         for (c, expected) in verts {
             assert_eq!(select_corner(corners, c), expected, "corner {c:?}");
         }
+        // The shared diagonal is TL-BR (`TileBatch.cs:411-416`), so the quad
+        // centre is the TL/BR average — not the TR/BL average of the old
+        // TR-BL split.
+        let mid = [(tl[0] + br[0]) * 0.5, (tl[1] + br[1]) * 0.5];
+        let old_mid = [(tr[0] + bl[0]) * 0.5, (tr[1] + bl[1]) * 0.5];
+        assert_eq!(mid, [(0.1 + 1.0) * 0.5, (0.2 + 0.5) * 0.5]);
+        assert_ne!(mid, old_mid);
         // Flat: every corner carries the same tint, so all six vertices agree.
         let flat = [0.25, 0.5, 0.75, 1.0];
         for c in [[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]] {
@@ -3871,6 +3941,34 @@ mod tests {
         tb.end_batch();
         tb.set_layer(0, 0);
         assert_eq!(tb.next_key(0), 1u64 << 48);
+    }
+
+    /// c32246 — the reverse sheet lookup normalises a flipped uv to the
+    /// rect's low corner: a horizontally flipped full-sheet quad swaps
+    /// `uv[0]`↔`uv[2]`, so the old `[uv[0], uv[1]]` landed on the exclusive
+    /// high edge (`rect[2]`) and missed to id 0.
+    #[test]
+    fn w4_c32246_flipped_uv_lookup_keeps_the_sheet_id() {
+        let rect = [0.25f32, 0.5, 0.5, 0.75];
+        let atlas = (8192u32, 8192u32);
+        let flipped = [rect[2], rect[1], rect[0], rect[3]];
+        let origin = SpriteRenderer::uv_lookup_origin(flipped);
+        assert_eq!(origin, [rect[0], rect[1]]);
+        assert_eq!(
+            crate::batch::sheet_at([(7u32, &rect)], origin, atlas).map(|(id, _)| id),
+            Some(7)
+        );
+        // The unflipped quad is unchanged.
+        assert_eq!(SpriteRenderer::uv_lookup_origin(rect), [rect[0], rect[1]]);
+    }
+
+    /// c32240-c32244 — the map texture guard: a Large world (8400x2400)
+    /// fits a 16384-limit adapter but not an 8192-limit one.
+    #[test]
+    fn w4_c32240_map_texture_fits_respects_device_limit() {
+        assert!(SpriteRenderer::map_texture_fits(8400, 2400, 16384));
+        assert!(!SpriteRenderer::map_texture_fits(8400, 2400, 8192));
+        assert!(SpriteRenderer::map_texture_fits(4200, 1200, 8192));
     }
 
     // ---- F148 c3444: C# sampler exceptions (drawToScreen / mounted) ----

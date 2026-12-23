@@ -163,7 +163,7 @@ fn lit_byte(v: f32, brightness: f32) -> i32 {
 }
 
 /// Pick the rock/magma cell's light mode exactly as the C# thresholds do
-/// (`Main.cs:54569-54619` / `:54319-54373`).
+/// (`Main.cs:54615-54619` / `:54369-54373`).
 ///
 /// The gate is `Lighting.NotRetro`, every `Lighting.GetColor` byte `< 230`,
 /// no `ugBackTransition` (rock only) and no `localShimmerAlpha` (rock only).
@@ -588,7 +588,8 @@ fn cave_cell_vertex_colors(corners: [[f32; 3]; 4], bg_brightness: f32) -> [[f32;
     ]
 }
 
-/// `Main.GetRockTransitionPoint`: first rock-backdrop row, in **world** pixels.
+/// `Main.GetRockTransitionPoint` (`Main.cs:54550-54560`): first rock-backdrop
+/// row, in **world** pixels.
 ///
 /// ```text
 /// num  = ((int)rockLayer - (int)worldSurface) * 16   (each row truncated first)
@@ -597,7 +598,7 @@ fn cave_cell_vertex_colors(corners: [[f32; 3]; 4], bg_brightness: f32) -> [[f32;
 /// ```
 fn get_rock_transition_point(world: &World, block: f32) -> f32 {
     let block = (block as f64).max(1.0);
-    // `Main.cs:53090`: the two rows are cast to int BEFORE the difference, so a
+    // `Main.cs:54552`: the two rows are cast to int BEFORE the difference, so a
     // fractional layer line is dropped per-row, not from the difference.
     let num = (world.rock_layer as i32 - world.world_surface as i32) as f64 * 16.0;
     let mut blocks = (num / block) as i32;
@@ -740,7 +741,7 @@ fn old_dirt_fade_prologue(
 /// table in the world half (`assets::underground_bg_sheet_ids`) and
 /// `back_texture` resolves each id to its own page
 /// (`SkyAssets::underground_pages`). `hellBackStyle` (a per-world roll,
-/// `WorldGen.cs:8247`) selects the animated magma sheets
+/// `WorldGen.cs:8194`) selects the animated magma sheets
 /// (`Main.cs:54000-54008`) — those three ride the static half.
 fn draw_background_update_background_styles(
     style: i32,
@@ -775,7 +776,7 @@ fn back_texture(sky: &SkyAssets, id: usize) -> Option<&BgTex> {
     }
 }
 
-/// `Main.WallLightAt(i, j, showInvisibleWalls)` (`Main.cs:55169-55181`): a wall
+/// `Main.WallLightAt(i, j, showInvisibleWalls)` (`Main.cs:56669-56681`): a wall
 /// transmits sky light when `Main.wallLight[tile.wall]` holds; otherwise the cell
 /// still counts while it carries the Echo coating (`tile.invisibleWall()`) and the
 /// invisible walls are NOT being shown. The coating IS set in the original —
@@ -783,7 +784,7 @@ fn back_texture(sky: &SkyAssets, id: usize) -> Option<&BgTex> {
 /// (`IO/WorldFile.cs:2672`) — so the old "never set, table alone decides" shortcut
 /// dropped the arm; an Echo-coated wall must keep lighting the parallax backdrop
 /// exactly like a lit wall does. `show_invisible_walls` is
-/// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:58023-58030`): the port has no
+/// `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650-59657`): the port has no
 /// Echo Monolith / see-invisible accessory yet, so it rides the `TR_SHOW_INVISIBLE`
 /// A/B pin (`env::show_invisible`), false in normal play.
 fn wall_light_at(world: &World, x: i32, y: i32, show_invisible_walls: bool) -> bool {
@@ -792,18 +793,18 @@ fn wall_light_at(world: &World, x: i32, y: i32, show_invisible_walls: bool) -> b
         return false;
     };
     if (t.wall as usize) < WALL_COUNT && WALL_LIGHT[t.wall as usize] {
-        return true; // Main.cs:55172-55180: wallLight[wall] -> true
+        return true; // Main.cs:56672-56680: wallLight[wall] -> true
     }
     if !show_invisible_walls {
-        return world.invisible_wall(x, y); // Main.cs:55176: tile.invisibleWall()
+        return world.invisible_wall(x, y); // Main.cs:56676: tile.invisibleWall()
     }
-    false // Main.cs:55178
+    false // Main.cs:56678
 }
 
-/// `Main.ShouldDrawBackgroundTileAt` (`Main.cs:55136-55162`): with a non-zero
-/// parallax the wall light of the horizontal neighbours counts too (`:55152`);
-/// at zero parallax only the cell itself (`:55157`). Both arms read the same
-/// `WallLightAt(i, j, ShouldShowInvisibleBlocksAndWalls())` (`:55164-55167`).
+/// `Main.ShouldDrawBackgroundTileAt` (`Main.cs:56636-56662`): with a non-zero
+/// parallax the wall light of the horizontal neighbours counts too (`:56652`);
+/// at zero parallax only the cell itself (`:56657`). Both arms read the same
+/// `WallLightAt(i, j, ShouldShowInvisibleBlocksAndWalls())` (`:56664-56667`).
 fn should_draw_background_tile_at(
     world: &World,
     x: i32,
@@ -950,7 +951,7 @@ fn background_brightness(screen_top: f32, world_surface: f64, global_brightness:
     global_brightness * (1.0 - num3) + num3
 }
 
-/// `Main.cs:52812-52813`: `magmaLayer` — the span below the surface, truncated to
+/// `Main.cs:54274-54276`: `magmaLayer` — the span below the surface, truncated to
 /// whole 6-row blocks, minus 5 rows.
 fn magma_layer_of(world: &World) -> f64 {
     let num2 = (((world.height - 330) as f64 - world.world_surface) / 6.0) as i32;
@@ -993,9 +994,9 @@ pub(crate) fn draw_background(
     // snow/jungle counts + zone flags (`Main.cs:54038-54093`). W4-g72 final.
     metrics: &tr_core::scene::SceneMetrics,
     // `Main.undergroundBackground`/`oldUndergroundBackground`/`ugBackTransition`
-    // (`Main.cs:52823-52841`) — carried across frames like `hellBlackBoxBottom`.
+    // (`Main.cs:54286-54303`) — carried across frames like `hellBlackBoxBottom`.
     ug_back: &mut super::bg_styles::UgBackState,
-    // `Main.shimmerAlpha` (`Main.cs:52800`): 1 skips the whole pass, >0 kills
+    // `Main.shimmerAlpha` (`Main.cs:54260-54265`): 1 skips the whole pass, >0 kills
     // the cross-fade and dims every FLAT cave arm by `1 - alpha`.
     shimmer_alpha: f32,
     // `Main.BackgroundEnabled` (`Main.cs:52806-52810`): the settings' "Backgrounds"
@@ -1067,10 +1068,9 @@ pub(crate) fn draw_background(
     // runs `ug_back_step`. W4-g72 closeout: the cross-fade OVERLAY draws
     // (`_drawBackground_oldBackTexture`) are WIRED too — the old-style table
     // resolves below and every pass draws its overlay while `transition > 0`.
-    // The per-biome sheets are atlas-blocked (d35 research/113 §8.4), so a
-    // non-classic pick resolves to its classic ROLE analogue
-    // (`interim_background_role`) — the pass draws the classic sheet instead of
-    // skipping the whole backdrop; the classic↔classic fades draw today.
+    // Per-biome ids resolve to their own `Background_<id>` page
+    // (`SkyAssets::underground_pages`, `Main.cs:55471-55477`); an unpacked
+    // page skips that pass rather than drawing a classic stand-in.
     let picked = super::bg_styles::pick_underground_background_style(
         &super::bg_styles::bg_style_pick_input(
             world,
@@ -3640,7 +3640,7 @@ mod underground_bg_tests {
 
     #[test]
     fn rock_cells_skip_covered_lit_and_dark_tiles() {
-        // `Main.cs:53152-53159`.
+        // `Main.cs:54615` (`DrawBackground_DrawRockLayer`).
         let lit = [0.5, 0.4, 0.3];
         let dark = [0.0, 0.0, 0.0];
         // Covered by an active tile yet lit -> skipped (the tile hides the backdrop).
@@ -3651,7 +3651,7 @@ mod underground_bg_tests {
         assert!(rock_cell_skipped(true, true, 0.88, dark, 1.2));
         // No light wall and zero parallax -> skipped even when lit, with
         // `should_draw` true so ONLY the third term can make it true
-        // (`Main.cs:53152-53159`): the first term's `!should_draw` short-circuit
+        // (`Main.cs:54615`): the first term's `!should_draw` short-circuit
         // must not mask the zero-parallax arm.
         assert!(rock_cell_skipped(true, false, 0.0, lit, 1.2));
         // The same cell WITH wall light is kept: the third term closes.
@@ -3666,7 +3666,7 @@ mod underground_bg_tests {
 
     #[test]
     fn magma_cells_draw_even_when_dark_below_maxtilesy_minus_300() {
-        // `Main.cs:52907`: the fully-dark skip stops at `maxTilesY - 300`.
+        // `Main.cs:54369` (`DrawBackground_DrawMagmaLayer`): the fully-dark skip stops at `maxTilesY - 300`.
         let dark = [0.0, 0.0, 0.0];
         assert!(magma_cell_skipped(true, true, 0.88, dark, 1.2, 900, 1200));
         assert!(!magma_cell_skipped(true, true, 0.88, dark, 1.2, 901, 1200));
@@ -3744,11 +3744,11 @@ mod underground_bg_tests {
 
     #[test]
     fn worldgen_rolls_hell_back_style() {
-        // `WorldGen.cs:8247`: one `Next(3)` draw. W4-g71 FINAL keep-one: it is
+        // `WorldGen.cs:8193-8195`: the fixed tail order ice=Next(4),
+        // hell=Next(3), jungle=Next(2). W4-g71 FINAL keep-one: it is
         // folded into `cave_bg::randomize_cave_backgrounds` on the SHARED
         // `streams.rng` (g72's landed seat, ahead of the moon draw — the former
         // standalone tail draw AND the g71 pass_rng duplicate are both gone).
-        // The value moves by design; the per-seed determinism + the `<3` bound hold.
         let opts = tr_core::worldgen::GenOptions {
             width: 512,
             height: 512,
@@ -3771,6 +3771,19 @@ mod underground_bg_tests {
                 assert_ne!(a.cave_back_style[i], a.cave_back_style[j]);
             }
         }
+        // Golden order witness: the C# tail draws ice -> hell -> jungle on the
+        // one Knuth stream (`WorldGen.cs:8193-8195`). The seed-42 / width-512
+        // reference values (the independent Python reference in bg_rolls' tests)
+        // fail if the draw order or the stream position shifts.
+        let mut rng = tr_core::unified_random::UnifiedRandom::new(42);
+        let roll =
+            tr_core::worldgen::cave_bg::randomize_cave_backgrounds(&mut rng, 512, [0; 4]);
+        assert_eq!(roll.cave_back_x, [153, 200, 326, 0]);
+        assert_eq!(roll.cave_back_style, [4, 1, 2, 5]);
+        assert_eq!(
+            (roll.ice_back_style, roll.hell_back_style, roll.jungle_back_style),
+            (2, 0, 1)
+        );
     }
 }
 

@@ -2173,18 +2173,20 @@ pub fn place_dart_trap(world: &mut World, x2: i32, y2: i32, r: &mut HallSeed) ->
     true
 }
 
-/// `DungeonGlobalTraps.Traps` (`DungeonGlobalTraps.cs:29-56`): the dungeon's
+/// `DungeonGlobalTraps.Traps` (`DungeonGlobalTraps.cs:24-155`): the dungeon's
 /// dart traps, `8.4 * maxTilesX / 4200 * globalFeatureScalar` of them, each
 /// rolled from a point on a dungeon wall between the surface and the dungeon's
-/// floor. The dual-dungeon arm (`:57-...`, mayan traps) is out of scope until
-/// the crawler materialises halls/rooms as objects.
+/// floor. On a `DungeonType.DualDungeon` world the gate also requires
+/// `data.CanGenerateFeatureAt` and excludes Temple walls, and the pass ends
+/// with the mayan-trap loop (`:56-152`: `30/50/70 + Next(11/16/21)` traps in
+/// the style-10 halls, rooms and outer progression bounds).
 ///
 /// Returns the number of traps placed (the C#'s `num4`).
 ///
 /// Classic-world wrapper: the empty style list builds the base `Main.*`
 /// dungeon tables and no generated feature bounds. The live call uses
-/// [`place_traps_scoped`] with the real `style_list` and `trap_bounds`
-/// (`dungeon.rs:3189`).
+/// [`place_traps_scoped`] with the real `style_list`, `trap_bounds` and the
+/// crawler's hall/room records (`dungeon.rs`).
 pub fn place_traps(
     world: &mut World,
     fp: &DungeonFootprint,
@@ -2192,18 +2194,31 @@ pub fn place_traps(
     global_feature_scalar: f64,
     r: &mut HallSeed,
 ) -> usize {
-    place_traps_scoped(world, fp, &[], &[], world_surface, global_feature_scalar, r)
+    place_traps_scoped(
+        world,
+        fp,
+        &[],
+        &[],
+        &[],
+        &[],
+        world_surface,
+        global_feature_scalar,
+        r,
+    )
 }
 
 /// [`place_traps`] with the per-dungeon `genVars.isDungeonWall` set
-/// (`DungeonCrawler.cs:133-183`) and `data.CanGenerateFeatureAt`'s generated
-/// feature bounds (`DungeonData.cs:145-156`).
+/// (`DungeonCrawler.cs:133-183`), `data.CanGenerateFeatureAt`'s generated
+/// feature bounds (`DungeonData.cs:145-156`) and the crawler's hall/room
+/// records for the dual mayan-trap pass (`DungeonGlobalTraps.cs:78-150`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn place_traps_scoped(
     world: &mut World,
     fp: &DungeonFootprint,
     generation_styles: &[RoomStyle],
     feature_bounds: &[(i32, i32, i32, i32)],
+    halls: &[super::dungeon::DungeonHallRecord],
+    rooms: &[super::dungeon::DungeonRoomRecord],
     world_surface: f64,
     global_feature_scalar: f64,
     r: &mut HallSeed,
@@ -2223,11 +2238,18 @@ pub(crate) fn place_traps_scoped(
     let mut placed = 0usize;
     let max_attempts = 1000;
     // `DungeonGlobalTraps.cs:38`: the lower bound is the surface only — no
-    // clamp to the dungeon top.
+    // clamp to the dungeon top. `UnifiedRandom.Next(lo, hi)` throws only for
+    // `lo > hi`; `lo == fp.bottom` still burns both draws (`:37-38`) and
+    // attempts the trap.
     let lo = world_surface as i32;
-    if lo >= fp.bottom {
+    if lo > fp.bottom {
         return 0;
     }
+    // `:32-33/:153-154`: the pass runs with `Main.tileSolid[379] = false`
+    // (folded into the `GEYSER_TRAP` predicates) and
+    // `GenVars.DualDungeon_AllowTrapGenerationInDungeon = true` (the RAII
+    // window `trap_can_continue` reads; `WorldGen.cs:8863`).
+    let _allow = DualTrapAllowGuard::enter();
     while placed < budget.max(0) as usize {
         attempts += 1;
         let x = r.range(fp.left as u32, fp.right as u32) as i32;
@@ -2257,6 +2279,216 @@ pub(crate) fn place_traps_scoped(
             placed += 1;
         }
     }
+    if dual {
+        placed_mayan_traps(world, generation_styles, halls, rooms, r);
+    }
+    placed
+}
+
+/// `DungeonGlobalTraps.cs:56-152` — the `DungeonType.DualDungeon` mayan-trap
+/// pass: `30/50/70 + Next(11/16/21)` traps by `GetWorldSize()`, zeroed by
+/// `actuallyNoTrapsForRealIMeanIt`, sampled from the generated style-10
+/// (`Temple`) halls (`Bounds`), rooms (`InnerBounds`) and the style-10
+/// `outerProgressionBounds` entry (`DualDungeonLayoutProvider.cs:577-603`).
+fn placed_mayan_traps(
+    world: &mut World,
+    generation_styles: &[RoomStyle],
+    halls: &[super::dungeon::DungeonHallRecord],
+    rooms: &[super::dungeon::DungeonRoomRecord],
+    r: &mut HallSeed,
+) {
+    // `:58-70`: `GetWorldSize()` picks the band; the `Next` draw always fires.
+    let world_size = if world.width <= 4200 {
+        0
+    } else if world.width <= 6400 {
+        1
+    } else {
+        2
+    };
+    let mut num8 = match world_size {
+        0 => 30 + r.next(11) as i32,
+        1 => 50 + r.next(16) as i32,
+        _ => 70 + r.next(21) as i32,
+    };
+    // `:71-74`: `actuallyNoTrapsForRealIMeanIt` zeroes the count AFTER the draw.
+    if super::pipeline::actually_no_traps_for_real(world.micro_seeds) {
+        num8 = 0;
+    }
+    if num8 <= 0 {
+        return;
+    }
+    let mut num9 = num8;
+    let mut gen_rng = crate::UnifiedRandom::new(world.seed as i32);
+    let floor_abort = world.height - 300;
+    // `:78-97` — generated style-10 halls (`Bounds`).
+    for hall in halls {
+        if hall.style != 10 {
+            continue;
+        }
+        let (left, top, right, bottom) = hall.bounds;
+        let x = left + r.next((right - left).max(0) as u32) as i32;
+        let y = top + r.next((bottom - top).max(0) as u32) as i32;
+        if !active(world, x, y)
+            && super::dungeon_room_content::wall_is_in_style(
+                &super::dungeon_room_content::TEMPLE,
+                wall_at(world, x, y),
+                false,
+                false,
+            )
+            && mayan_trap_inpass(world, x, y, floor_abort, r, &mut gen_rng)
+        {
+            num9 -= 1;
+            if num9 <= 0 {
+                return;
+            }
+        }
+    }
+    // `:98-120` — generated style-10 rooms (`InnerBounds`).
+    for room in rooms {
+        if room.style != 10 {
+            continue;
+        }
+        let (left, top, right, bottom) = room.inner;
+        let x = left + r.next((right - left).max(0) as u32) as i32;
+        let y = top + r.next((bottom - top).max(0) as u32) as i32;
+        if !active(world, x, y)
+            && super::dungeon_room_content::wall_is_in_style(
+                &super::dungeon_room_content::TEMPLE,
+                wall_at(world, x, y),
+                false,
+                false,
+            )
+            && mayan_trap_inpass(world, x, y, floor_abort, r, &mut gen_rng)
+        {
+            num9 -= 1;
+            if num9 <= 0 {
+                return;
+            }
+        }
+    }
+    // `:121-150` — the first style-10 (Temple) entry's outer progression
+    // bounds. `break` runs after the first style-10 row in C#.
+    for style in generation_styles {
+        if style.style != 10 {
+            continue;
+        }
+        let (left, top, right, bottom) = outer_progression_bounds(world, halls, rooms);
+        let mut tries = 1000;
+        while num9 > 0 {
+            tries -= 1;
+            if tries <= 0 {
+                break;
+            }
+            let x = left + r.next((right - left).max(0) as u32) as i32;
+            let y = top + r.next((bottom - top).max(0) as u32) as i32;
+            if !active(world, x, y)
+                && super::dungeon_room_content::wall_is_in_style(
+                    style,
+                    wall_at(world, x, y),
+                    false,
+                    false,
+                )
+                && mayan_trap_inpass(world, x, y, floor_abort, r, &mut gen_rng)
+            {
+                num9 -= 1;
+            }
+        }
+        break;
+    }
+}
+
+/// `data.outerProgressionBounds[k]` (`DualDungeonLayoutProvider.cs:577-603`):
+/// the union of every generated room's outer hitbox and hall bounds, top and
+/// bottom clamped to the outer potential dungeon bounds; returns the
+/// half-open `(left, top, right, bottom)` hitbox (`DungeonBounds.CalculateHitbox`).
+fn outer_progression_bounds(
+    world: &World,
+    halls: &[super::dungeon::DungeonHallRecord],
+    rooms: &[super::dungeon::DungeonRoomRecord],
+) -> (i32, i32, i32, i32) {
+    let mut b = super::dungeon_bounds::DungeonBounds::new(world.width, world.height);
+    let update = |b: &mut super::dungeon_bounds::DungeonBounds,
+                  l: i32,
+                  t: i32,
+                  r: i32,
+                  btm: i32| {
+        if b.width() == 0 || b.height() == 0 {
+            b.set_bounds(l, t, r, btm);
+        } else {
+            if l < b.left() {
+                b.set_left(l);
+            }
+            if r > b.right() {
+                b.set_right(r);
+            }
+            if t < b.top() {
+                b.set_top(t);
+            }
+            if btm > b.bottom() {
+                b.set_bottom(btm);
+            }
+        }
+    };
+    for room in rooms {
+        let (l, t, r, btm) = room.outer;
+        update(&mut b, l, t, r, btm);
+    }
+    for hall in halls {
+        let (l, t, r, btm) = hall.bounds;
+        update(&mut b, l, t, r, btm);
+    }
+    // Only Top/Bottom are clamped, and both are side-independent.
+    let underground = world.seeds.contains(crate::seeds::SeedFlags::DRUNK)
+        || world
+            .micro_seeds
+            .contains(crate::seeds::MicroSeedFlags::NO_SURFACE);
+    let (_, outer) = super::dungeon_genvars::create_potential_dungeon_bounds(
+        world.width,
+        world.height,
+        world.world_surface,
+        world.surface_high,
+        world.height - 200,
+        true,
+        underground,
+    );
+    if b.top() < outer.top() {
+        b.set_top(outer.top());
+    }
+    if b.bottom() > outer.bottom() {
+        b.set_bottom(outer.bottom());
+    }
+    let h = b.calculate_hitbox();
+    (h.x, h.y, h.x + h.width, h.y + h.height)
+}
+
+/// `WorldGen.mayanTrap(x, y)` inside the traps pass. The temple port's
+/// [`super::temple::mayan_trap`] (`WorldGen.cs:8296-8680`) draws on the
+/// `genRand` stream, so the pass's `HallSeed` is handed over as the
+/// `PassRng` and restored after; `gen_rng` is the framing dispatch's
+/// `world.seed` stand-in (`temple::pass_temple_part2` contract). The
+/// `spike_solid` window is `true` (tile 232 is solid before the temple pass
+/// flips it); tile 379 is absent inside the dungeon.
+fn mayan_trap_inpass(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    floor_abort: i32,
+    r: &mut HallSeed,
+    gen_rng: &mut crate::UnifiedRandom,
+) -> bool {
+    let world_surface = world.world_surface;
+    let mut pass = super::noise::PassRng(r.take_inner());
+    let placed = super::temple::mayan_trap(
+        world,
+        x,
+        y,
+        floor_abort,
+        world_surface,
+        true,
+        &mut pass,
+        gen_rng,
+    );
+    r.restore_inner(pass.0);
     placed
 }
 
@@ -2287,6 +2519,14 @@ pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
     if !hangs || active(world, x, y) || active(world, x, y + 1) || active(world, x, y + 2) {
         return;
     }
+    // `DungeonGlobalBanners.cs:103` places through `WorldGen.PlaceTile(...,
+    // 91, ...)`, which first runs `tile.Clear(TileDataType.Tile |
+    // TileDataType.TilePaint | TileDataType.Slope)` on the inactive target
+    // cell (`WorldGen.cs:60070-60073`) before the case-91 arm calls
+    // `PlaceBanner` (`:60713-60716`). Clear the anchor cell's stale
+    // type/paint/coating/fullbright/invisible/slope/half-brick state; rows
+    // `y+1..=y+2` are written untouched, as in the C#.
+    place_tile_clear_inactive(world, x, y);
     for row in 0..3 {
         let i = world.index(x, y + row);
         world.tiles[i].kind = kind;
@@ -2305,14 +2545,15 @@ pub fn place_banner(world: &mut World, x: i32, y: i32, kind: u16, style: i32) {
 /// The style comes from `bannerStyles` (`DungeonCrawler.cs:280-286`: 10..15)
 /// picked by the wall variant: `variant * 2 + Next(2)`.
 ///
-/// CROSS-FILE: `dungeon.rs:3186` still calls this 6-argument wrapper (empty
-/// [`BannerGate`]); it must switch to [`place_banners_scoped`] with
-/// `styles: style_list`, `feature_bounds: &trap_bounds` and the
-/// `BiomeRugged` rooms' outer bounds once the crawler records the room kind
-/// (fixes c3259/c3260 live wiring). The empty gate is the `styleForWall ==
-/// null` fallback arm, which equals the C# result for the classic world's
-/// single style-0 wrapper (its `BannerItemTypes` is `new int[0]`,
-/// `DungeonGenerationStyles.cs:716`, so it takes the same fallback).
+/// The live caller (`dungeon::generate_dungeon_with_setup`'s feature tail)
+/// already calls [`place_banners_scoped`] with `styles: style_list` and
+/// `feature_bounds: &trap_bounds`; this 6-argument wrapper is the classic/test
+/// entry (empty [`BannerGate`]). The empty gate is the `styleForWall == null`
+/// fallback arm, which equals the C# result for the classic world's single
+/// style-0 wrapper (its `BannerItemTypes` is `new int[0]`,
+/// `DungeonGenerationStyles.cs:716`, so it takes the same fallback). Residual:
+/// `rugged_room_bounds` still stays `&[]` because `DungeonRoomRecord` does not
+/// record the `BiomeRugged` room kind yet.
 ///
 /// Returns the number of banners placed.
 #[allow(clippy::too_many_arguments)]
@@ -2344,10 +2585,11 @@ pub fn place_banners(
 /// (`DungeonGlobalBanners.cs:77-102`) for the banners pass.
 pub(crate) struct BannerGate<'a> {
     /// `genVars.dungeonGenerationStyles` (`DungeonCrawler.cs:110-132`): the
-    /// single style-0 wrapper on a classic world, the quad `[Cavern, evil,
-    /// Jungle, current]` under `dualDungeons`. Empty means no style row
-    /// resolves (`styleForWall == null`), which takes the `bannerStyles`
-    /// fallback (`DungeonGlobalBanners.cs:82-96`).
+    /// single style-0 wrapper on a classic world; under `dualDungeons` the
+    /// quad `[Cavern, evil, Jungle, current]` when `CurrentDungeon % 2 == 0`
+    /// and `[Snow, Desert, Hallow, Temple]` when it is odd. Empty means no
+    /// style row resolves (`styleForWall == null`), which takes the
+    /// `bannerStyles` fallback (`DungeonGlobalBanners.cs:82-96`).
     pub styles: &'a [RoomStyle],
     /// Generated `DungeonFeature.Bounds` that refuse `DungeonGlobalBanners`
     /// (`DungeonData.cs:145-156`): `DungeonPitTrap` returns true only for
@@ -2951,7 +3193,7 @@ mod tests {
         let pink = DungeonLightStyles::roll(9, 29, &mut r);
         assert_eq!(pink.wall_variants, [9, 96, 97]);
         assert_eq!(pink.chandelier_style, 29);
-        // The draw ledger (`DungeonCrawler.cs:571-579`): shelf styles FIRST
+        // The draw ledger (`DungeonCrawler.cs:260-291`): shelf styles FIRST
         // (`roll_shelf_styles`, 3+ `Next(9, 13)` with dedupe), then the three
         // `Next(7)` lantern styles with their dedupe loops, then the single
         // `Next(4)` skewed-entrance roll. Mirror that order on a fresh stream

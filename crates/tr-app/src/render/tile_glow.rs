@@ -184,7 +184,9 @@ pub(crate) fn draw_tile_glow(
     // 637's `GetTileDrawTexture` (`:6187`) is the painted sheet; the shader
     // recolors the texel, so no separate texture swap is needed here.
     let paint = glow_sheet_paint(world, kind, tx, ty);
-    // `SetLayer(Layer_Tiles, 1)` (`:1365`) — layer targets unported.
+    // `SetLayer(Layer_Tiles, 1)` (`:1383`): the glow overlay rides one stack
+    // above the cell's tile layer.
+    r.set_tile_layer(tr_render::batch::LAYER_TILES, 1);
     r.push_sprite_paint(pos, size, uv, tint, 0.0, paint);
     quads += 1;
     // `:1367-1400` — the sloped-platform glow side-fill, one cell below.
@@ -215,7 +217,8 @@ pub(crate) fn draw_tile_glow(
                 )
             };
             if let Some(fill_uv) = fill_uv {
-                // `SetLayer(Layer_BehindTiles, 1)` (`:1384`/`:1398`).
+                // `SetLayer(Layer_BehindTiles, 1)` (`:1402`/`:1416`).
+                r.set_tile_layer(tr_render::batch::LAYER_BEHIND_TILES, 1);
                 r.push_sprite_paint(
                     [pos[0], pos[1] + 16.0],
                     size,

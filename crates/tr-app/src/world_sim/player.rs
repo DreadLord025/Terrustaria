@@ -1003,6 +1003,192 @@ macro_rules! drain_hurt_tail {
     }};
 }
 
+/// `Player.CommandForbiddenStorm` (`Player.cs:57554-57646`): the Forbidden
+/// armor set's double-tap storm command, queued by `key_double_tap_down`
+/// (`:57533-57536`, gated on `!setForbiddenCooldownLocked`). Runs on the same
+/// tick after the player borrow releases the App (the projectile pool scan,
+/// the two type-269 dust loops, the 20-mana `CheckMana` pay and the 656
+/// Sandnado spawn all need live App fields).
+fn drain_forbidden_storm(app: &mut App) {
+    let request = app
+        .player
+        .as_mut()
+        .is_some_and(|p| std::mem::take(&mut p.forbidden_storm_request));
+    if !request {
+        return;
+    }
+    let Some(p) = app.player.as_ref() else {
+        return;
+    };
+    let rest = p.minion_rest_target_point;
+    let (cx, cy) = p.center();
+    let center = Vec2::new(cx, cy);
+    let magic_damage = p.magic_damage;
+    let minion_damage = p.minion_damage;
+    // `:57556-57564` — every active 656 Sandnado owned by the local player.
+    let list: Vec<usize> = app
+        .projectiles
+        .slots()
+        .iter()
+        .enumerate()
+        .filter(|(_, q)| q.active && q.kind == 656 && q.owner == 0)
+        .map(|(i, _)| i)
+        .collect();
+    // `:57565-57566` — the friendly sandstorm gate + the zero-rest fallback.
+    let mut flag =
+        tr_core::stray::can_spawn_sandstorm_friendly(&app.world, (rest.x, rest.y), 30, 30);
+    let end_point = if rest == Vec2::ZERO { center } else { rest };
+    // `:57567-57593` — `Collision.AimingLaserScan(center, endPoint, 60f, 10)`:
+    // ten parallel `Collision.HitLine` probes across the 60-px width.
+    let vector_towards_target = end_point - center;
+    let dir = crate::bow_launch::safe_normalize(vector_towards_target, Vec2::ZERO);
+    let target_len = vector_towards_target.length();
+    let max_distance = target_len;
+    let mut samples = [0.0f32; 10];
+    let half_pi = 1.5707963705062866f64;
+    for (i, sample) in samples.iter_mut().enumerate() {
+        let num = i as f32 / 9.0;
+        let point =
+            center + crate::bow_launch::rotated_by(dir, half_pi) * (num - 0.5) * 60.0;
+        let sx = (point.x as i32) / 16;
+        let sy = (point.y as i32) / 16;
+        let end = point + dir * max_distance;
+        let ex = (end.x as i32) / 16;
+        let ey = (end.y as i32) / 16;
+        let (hit, col_x, col_y) = crate::projectile::hit_line(&app.world, sx, sy, ex, ey);
+        let dist = ((sx - col_x).abs() as f32).hypot((sy - col_y).abs() as f32) * 16.0;
+        *sample = if hit {
+            if col_x != ex || col_y != ey {
+                dist
+            } else {
+                max_distance
+            }
+        } else {
+            dist
+        };
+    }
+    let mut flag3 = false;
+    for &s in &samples {
+        if (s - target_len).abs() < 10.0 {
+            flag3 = true;
+            break;
+        }
+    }
+    let mut num = 0.0f32;
+    for &s in &samples {
+        if s > num {
+            num = s;
+        }
+    }
+    // `:57594-57619` — the line dust (every 15 px) + the 30-dust ring, only
+    // while at most one Sandnado is alive. Each type-269 `NewDust` rolls the
+    // six default draws plus its `Next(-10, 6)` extra (`Dust.cs:221-224`).
+    if list.len() <= 1 {
+        let vector = center + dir * num;
+        let vector2 = vector - center;
+        if vector2.length() > 0.0 {
+            let mut d = 0.0f32;
+            while d < vector2.length() {
+                let vector3 = center + vector2 * (d / vector2.length());
+                let idx = crate::player_dust::nd(
+                    app,
+                    vector3,
+                    0,
+                    0,
+                    269,
+                    0.0,
+                    0.0,
+                    0,
+                    tr_core::particles::Color::default(),
+                    1.0,
+                );
+                let slot = app.dust.slot_mut(idx);
+                slot.position = vector3;
+                slot.fade_in = 0.5;
+                slot.scale = 0.7;
+                slot.velocity *= 0.4;
+                slot.no_light = true;
+                d += 15.0;
+            }
+        }
+        let tau = std::f32::consts::PI * 2.0;
+        let step = std::f32::consts::PI / 15.0;
+        let mut angle = 0.0f32;
+        while angle < tau {
+            let idx = crate::player_dust::nd(
+                app,
+                vector,
+                0,
+                0,
+                269,
+                0.0,
+                0.0,
+                0,
+                tr_core::particles::Color::default(),
+                1.0,
+            );
+            let slot = app.dust.slot_mut(idx);
+            slot.position = vector;
+            slot.fade_in = 1.0;
+            slot.scale = 0.3;
+            slot.no_light = true;
+            angle += step;
+        }
+    }
+    // `:57620-57633` — the gate: one-or-fewer Sandnado AND a clear line, then
+    // `CheckMana(20, pay: true)` and the `ApplyManaRegenerationDelay` follow-up.
+    flag &= list.len() <= 1;
+    flag &= flag3;
+    if flag {
+        flag = crate::potions::check_mana_with_flower_on(
+            app,
+            crate::potions::FORBIDDEN_STORM_MANA,
+            true,
+            false,
+            crate::app::RngKey::UpdatePlayers,
+        );
+        if flag {
+            if let Some(p) = app.player.as_mut() {
+                let max_mana = p.mana_max;
+                let mana = p.mana;
+                let buff = p.mana_regen_buff;
+                crate::regen::apply_mana_regen_delay(&mut p.regen, max_mana, mana, buff);
+            }
+        }
+    }
+    if !flag {
+        return;
+    }
+    // `:57634-57642` — reload the existing Sandnado(s).
+    for &i in &list {
+        if let Some(q) = app.projectiles.slots_mut().get_mut(i) {
+            if q.active && q.kind == 656 && q.owner == 0 && !(q.ai[0] >= 780.0) {
+                q.ai[0] = 780.0 + q.ai[0] % 60.0;
+                q.net_update = true;
+            }
+        }
+    }
+    // `:57643-57645` — damage `(int)(20f * (1f + magicDamage + minionDamage -
+    // 2f))`; `NewProjectile(656)` at `MinionRestTargetPoint` (zero velocity).
+    // The pool spawn takes the top-left, so subtract the 10×10 half box
+    // (`Projectile.cs:10943-10944`).
+    let damage = (20.0f32 * (1.0 + magic_damage + minion_damage - 2.0)) as i32;
+    let (hw, hh) = crate::projectile::proj_data(656)
+        .map_or((0.0, 0.0), |d| (d.w * 0.5, d.h * 0.5));
+    app.projectiles.spawn_with_data_ai_owned(
+        656,
+        0,
+        rest.x - hw,
+        rest.y - hh,
+        0.0,
+        0.0,
+        damage,
+        0.0,
+        0.0,
+        0.0,
+    );
+}
+
 pub(crate) fn update_player(app: &mut App, dt: f32) {
     // a04-s112-1 / F330 c0655 — `Main.expertMode` (`Main.cs:2899`) and
     // `Main.masterMode` (`Main.cs:2897`) are live getters of the world's
@@ -1070,6 +1256,13 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
     let power_god_mode = app.creative_powers.god_mode();
     let power_far_placement = app.creative_powers.far_placement_range();
     let input = player_input(app, &binds, map_open, text_input, hold_right, hold_jump);
+    // c26608 / c26613 — the ghost arm (`Ghost()` `Player.cs:6719-6724`) and the
+    // death-screen respawn-skip edge (`Main.cs:46513`) read the RAW
+    // `PlayerInput.Triggers.Current` triggers: the fullscreen-map control
+    // zeroing (`:24950-24986`) sits in the live block AFTER both early
+    // returns, so the map does not gate them; only the WritingText pressed
+    // list clear (`PlayerInput.cs:1516-1519`, `text_input`) does.
+    let raw_input = player_input(app, &binds, false, text_input, hold_right, hold_jump);
     // c2855 — `Player.cs:24946-25023`: the quick-use block runs in the live
     // player's control copy — `TriggersSet.CopyInto` (`:24948`, the
     // `TriggersSet.cs:801-804` QuickBuff call), then `QuickHeal`
@@ -1692,10 +1885,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &mut app.audio,
                 );
                 p.ammo_cycling.tick();
+                p.update_snake_band();
                 if p.acc_sentry_backpack_grab_cooldown > 0 {
                     p.acc_sentry_backpack_grab_cooldown -= 1;
                 }
-                p.update_snake_band();
                 let using_or_reusing = app.swing > 0.0
                     || app.reuse_delay > 0.0
                     || p.channel
@@ -1710,7 +1903,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     using_or_reusing,
                 );
                 p.update_minion_target(&app.npcs);
-                p.ghost_tick(&app.world, input);
+                p.ghost_tick(&app.world, raw_input);
             });
             app.player_step = player_step;
             return;
@@ -1793,10 +1986,10 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &mut app.audio,
                 );
                 p.ammo_cycling.tick();
+                p.update_snake_band();
                 if p.acc_sentry_backpack_grab_cooldown > 0 {
                     p.acc_sentry_backpack_grab_cooldown -= 1;
                 }
-                p.update_snake_band();
                 // `Player.cs:24738-24747` - the snowball lock + `Update_TimerCrit`
                 // (the dead player runs this block too: it is above the dead
                 // early return, `:24927-24929`). `UsingOrReusingItem`
@@ -1822,7 +2015,7 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                 // rest/attack target.
                 p.update_minion_target(&app.npcs);
                 respawn_now = p.update_dead_seeded(
-                    input.jump,
+                    raw_input.jump,
                     boss_near,
                     danger_near,
                     moon_event_live,
@@ -2969,49 +3162,17 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // The `UpdateEquips` summon-cap rows (`Player.cs:13189-14038`,
             // `:15421-15431`) — the armor/held half beside the ammo flags.
             grant_summon_caps(p, &app.equip.armor, &app.world);
-            // W4-f30 — `Player.UpdateSunScorch` (`Player.cs:25815`): the
-            // vampire seed's sun-exposure scan + the 120-crossing burn, in
-            // the C#'s `UpdateEquips` → `UpdateSunScorch` → `UpdateArmorSets`
-            // slot (the armor-set fold above already ran inside
-            // `update_equips`; the Molten `buffImmune[24]` gate reads the
-            // flag this scan arms — the burn's `Array.Clear` at `:28884`
-            // strips it again on the burning ticks, matching the C# order
-            // where the clear follows the set grant). The 33 notify fires
-            // on the crossing tick with the vampire vanity set worn.
-            {
-                let zones = app.scene_metrics.zones();
-                // `Main.ShouldShowInvisibleBlocksAndWalls` (`Main.cs:59650`):
-                // the EchoMonolith / Spectre-Goggles `CanSeeInvisibleBlocks`
-                // granters are unported (the draw seam's precedent,
-                // `frame/draw.rs:393`); the `TR_SHOW_INVISIBLE` pin stands in.
-                let show_invisible = crate::env::show_invisible();
-                let vampire_seed = app
-                    .world
-                    .micro_seeds
-                    .contains(tr_core::seeds::MicroSeedFlags::VAMPIRISM);
-            if crate::sun_scorch::update_sun_scorch(
-                    p,
-                    &app.world,
-                    &app.npcs,
-                    vampire_seed,
-                    app.world.day_time,
-                    app.rain.is_raining(),
-                    app.world.eclipse,
-                    app.scene_metrics.zone_graveyard,
-                    zones.glowshroom,
-                    show_invisible,
-                ) {
-                    progression_events.push(33);
-                }
-                // Order seam: on a warm-up burn tick (flag set, counter
-                // < 120) the C#'s Molten grant (`:25866`, AFTER the scorch)
-                // still applies — restore the pre-fold immunity the port's
-                // early fold withheld. At >= 120 the `:28884` Array.Clear
-                // stripped everything, so nothing is restored.
-                if p.vampire_burning_in_sunlight && p.sun_scorch_counter < 120 {
-                    p.buffs.buff_immune[24] = p.fire_immune_pre_molten;
-                }
-            }
+            // c26648 — `Player.UpdateSunScorch` (`Player.cs:25815`) now runs
+            // INSIDE `update_with_grapple_pooled`, right after `update_equips`
+            // and before `UpdateLuck`/`UpdateArmorSets`/regen/movement (the C#
+            // slot `:25814` → `:25815` → `:25866`). The >=120 burn (immune
+            // wipe, OnFire/Cursed/Slow, dismount, wings/rocket strip) therefore
+            // lands before the movement and frame passes, the Molten
+            // `buffImmune[24]` fold at `apply_armor_set_bonuses` reads the
+            // fresh flag (c26650/c26651 — the old restore hack below is gone),
+            // and the 33 progression event is queued on
+            // `p.pending_progression_events` (drained at the tail below).
+            // No post-tick `sun_scorch` call remains here.
             // `Player.cs:25890-25893` — a `maxTurrets` change drives the
             // `UpdateMaxTurrets` sweep (the lowest-`timeLeft` wipable sentry
             // dies while the budget holds); Phase 5's pool method runs it.
@@ -3083,14 +3244,14 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
             // particles (`Minecart.WheelSparks` → `DelegateMethods.Minecart.Sparks`)
             // and the C# sound sites' cues; each request becomes the pool's
             // type-213 slot (`Main.UpdateWorld_Dust`, `Main.cs:18063`) and the
-            // pool's rolls ride the client's stream (`SplitmixRand` — S1-E-1
-            // phase 2).
+            // pool's rolls ride the client's `UnifiedRandom` stream (the C#
+            // `DustRng` seam — SplitmixRand retired).
             let sparks = p.take_cart_sparks();
             if !sparks.is_empty() {
                 for s in sparks {
                     crate::minecart::spawn_spark(
                         &mut app.dust,
-                        &mut crate::app::SplitmixRand(&mut p.spark_rng),
+                        &mut p.spark_rng,
                         &spawn_ctx,
                         &app.world,
                         s,
@@ -3194,6 +3355,18 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
                     &mut app.world,
                     wx,
                     wy,
+                    false,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                );
+            }
+            // `Player.CheckIceBreak` / `CheckCrackedBrickBreak`
+            // (`Player.cs:28231-28238`) `WorldGen.KillTile` cells — same
+            // `UpdatePlayers` stream / `pending_sticky_kill` convention.
+            for (kx, ky) in p.take_pending_tile_kills() {
+                tr_core::edit::kill_tile(
+                    &mut app.world,
+                    kx,
+                    ky,
                     false,
                     app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                 );
@@ -4318,6 +4491,21 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         player_step.cap_backlog();
         app.player_step = player_step;
         app.player = Some(player_owned);
+        // `Player.UpdateMinionTarget`'s Stardust Guardian rest-spot dust ring
+        // (`Player.cs:57767-57781`): the tick queued the rest point +
+        // miscCounter; replay the three type-135 dusts on the UpdatePlayers
+        // stream now that the player borrow is free.
+        let stardust_guardian_dust = app
+            .player
+            .as_mut()
+            .and_then(|p| p.take_stardust_guardian_dust());
+        if let Some(burst) = stardust_guardian_dust {
+            crate::player_dust::drain_stardust_guardian_dust(app, burst);
+        }
+        // `Player.CommandForbiddenStorm` (`Player.cs:57554-57646`): the
+        // `KeyDoubleTap` arm queued the storm request; run the command now
+        // that the full App borrow is free.
+        drain_forbidden_storm(app);
         let p = app.player.as_mut().expect("the player was just restored");
         // F5-R — `Player.cs:25884`'s single `CheckResearchAchievement()` per
         // tick is the `crate::research::check_research_achievement` call in
@@ -6539,7 +6727,7 @@ mod tests {
         p.prev_x = p.x;
         p.prev_y = p.y;
         p.vx = 12.0;
-        p.spark_rng = seed;
+        p.spark_rng = tr_core::UnifiedRandom::new(seed as i32);
         // The camera rides the player: the pool's C# cull spans the view
         // (`Dust.cs:102-108`), so every drain's spawn passes it.
         app.camera = Vec2::new(p.x + 10.0, p.y + 26.0);
@@ -6653,10 +6841,11 @@ mod tests {
     /// exactly `want` sparks — the gate rolls interleave with the per-spark
     /// request rolls (the rain.rs seed-search idiom, run against the same
     /// emitter constants the tick passes).
-    fn seed_with_spark_count(vel_x: f32, want: usize) -> u64 {
+    fn seed_with_spark_count(vel_x: f32, want: usize) -> tr_core::UnifiedRandom {
         for s in 1u64.. {
+            let seed = tr_core::UnifiedRandom::new(s as i32);
+            let mut rng = seed.clone();
             let mut sparks = Vec::new();
-            let mut rng = s;
             crate::minecart::rolling_wheel_sparks(
                 &mut Vec::new(),
                 &mut sparks,
@@ -6670,7 +6859,7 @@ mod tests {
                 crate::minecart::SparkVariant::Sparks,
             );
             if sparks.len() == want {
-                return s;
+                return seed;
             }
         }
         unreachable!()

@@ -718,7 +718,17 @@ fn altar_needs_reroll(
 /// bounds, 10 for the inner bounds).
 fn potential_dungeon_bounds_with_buffer(world: &World, buffer: i32) -> (i32, i32, i32, i32) {
     let (w, h) = (world.width, world.height);
-    let percent_on_top = (world.world_surface + 10.0) / h as f64;
+    // `DungeonUtils.cs:2117`: `DungeonEntranceIsUnderground` (`drunkWorld` or
+    // `SecretSeed.noSurface`, `SpecialSeedFeatures.cs:65-75`) switches the top
+    // band from `worldSurface` to `GenVars.worldSurfaceHigh`.
+    let top_surface = if world.seeds.contains(SeedFlags::DRUNK)
+        || world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE)
+    {
+        world.surface_high
+    } else {
+        world.world_surface
+    };
+    let percent_on_top = (top_surface + 10.0) / h as f64;
     let percent_on_bottom = (h - 200 - 10) as f64 / h as f64;
     let num = 0.1 / 2.0;
     let clamp_x = |v: i32| v.clamp(10, w - 10);

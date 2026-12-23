@@ -2,7 +2,7 @@
 //! progression 43 NEW_DIGS). NOT WIRED — a detached pure copy kept for the
 //! `f30_*` witnesses.
 //!
-//! `NPC.AI_007_TownEntities`' state 25 (`NPC.cs:53187-53277`): the shimmer-
+//! `NPC.AI_007_TownEntities`' state 25 (`NPC.cs:53800-53890`): the shimmer-
 //! dunk transform. The live state-25 driver is
 //! `npc_ai_town::town_shimmer_state25`, reached from `world_sim/npcs.rs:10172`
 //! through `npc_ai_town::town_shimmer_step`. No production path calls this
@@ -50,7 +50,7 @@ pub struct TownShimmerOutcome {
     pub variation_index: i32,
 }
 
-/// `NPC.AI_007_TownEntities`' state-25 decision core (`NPC.cs:53187-53277`),
+/// `NPC.AI_007_TownEntities`' state-25 decision core (`NPC.cs:53800-53890`),
 /// RNG-free: the `dontTakeDamage` latch, the `ai[1]==0` vx zero + wet-flag
 /// clear, the entry landing-spot seam (the caller reports whether the hop was
 /// far), the `ai[2]` teleport hold, the `ai[1]` climb, the ≥30 transparency

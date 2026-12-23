@@ -1788,6 +1788,11 @@ pub struct PlayerNet {
     /// The peer's dodge immunity window in ticks (`Player.immuneTime`), armed
     /// by the 62 kind (120/80 shadow, 90 brain).
     pub immune_time: i32,
+    /// `Player.brainOfConfusionDodgeAnimationCounter` for the peer
+    /// (`Player.cs:38401`, set 300 by a kind-4 `BrainOfConfusionDodge` and
+    /// decremented per tick like `Player.cs:18895-18898`). Drives the remote
+    /// copy's dodge afterimage draw; 0 = inactive.
+    pub brain_of_confusion_dodge_animation_counter: i32,
     /// `Player.teleportTime` / `Player.teleportStyle` for the peer's `96`
     /// portal teleport: `Player.Teleport` latches `teleportTime = 1f`,
     /// `teleportStyle = Style` at its tail (`Player.cs:37837-37838`) for ANY
@@ -1941,6 +1946,7 @@ impl Default for PlayerNet {
             immune_alpha: 0,
             dodge_kind: 0,
             immune_time: 0,
+            brain_of_confusion_dodge_animation_counter: 0,
             teleport_time: 0.0,
             teleport_style_id: 0,
             teleport_tick: 0,

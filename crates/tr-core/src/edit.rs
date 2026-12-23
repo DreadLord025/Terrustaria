@@ -11,7 +11,8 @@ use crate::world::World;
 mod place;
 pub use place::{
     place_alch, place_chest, place_item_tile, place_item_tile_kills,
-    place_item_tile_kills_with_rng, place_object, place_tile, place_tile_forced, place_torch,
+    place_item_tile_kills_with_rng, place_object, place_object_with_landed, place_tile,
+    place_tile_forced, place_torch,
 };
 mod wall;
 // S1-P-i33 — the wall-edit table (drop conversions, the FULL Main.wallHouse,
@@ -55,6 +56,7 @@ pub use kill::{
     solid_tile,
     drop_precedes_cells,
     square_tile_frame_default, square_tile_frame_default_legacy, square_tile_frame_record,
+    clear_protected_spots, protect_spot, spot_protected,
     BulbSummonEvent, CellKillEvent, HerbEvent, KillSounds, ObjectDrop, PileLootEvent, PotEvent,
     SoundCue, TileKill, TreeDropEvent,
 };

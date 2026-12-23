@@ -1871,6 +1871,13 @@ mod tests {
     // current tree: `a == b` held in the same run, only the pin assert moved.
     // Old -> new: 3427507758 -> 4055068289.
     const DEFAULT_WORLD: u32 = 3426488749;
+    // Audit-4 p01105 (code-only): the deterministically flattened near-spawn
+    // lake shelf is gone from `terrain.rs::surface_height_map_impl` (69
+    // columns at spawn+150 written to one level; C# `TerrainPass.cs` has no
+    // such shelf and the Lakes pass `pass_lakes`/`SonOfLakinater` rolls its
+    // own sites). BOTH classic pins move BY DESIGN; the re-pin is DEFERRED to
+    // the merge gate (no compiler on this branch). The `a == b` determinism
+    // halves stay untouched — the terrain height map draws no RNG.
     // W4-d107 (2026-11-20, code-only): the special-seed branches land in
     // `caves.rs` (the drunk ore tier re-rolls + evil split + sky-band gate +
     // remix band table, `WorldGen.cs:13189-13602`; the SurfaceCaves noSurface

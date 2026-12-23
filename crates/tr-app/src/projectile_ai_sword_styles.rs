@@ -8,7 +8,8 @@
 //! - aiStyle 182: `AI_182_FinalFractal` `Projectile.cs:43878-43947` — the
 //!   Zenith's orbiting sword illusions (933 FinalFractal / 1100
 //!   TrueCopperShortsword, rows `:8911-8927`/`:10320-10336`), plus
-//!   `Graphics/FinalFractalHelper.cs` (the profile table `:128-215` and the
+//!   `Graphics/FinalFractalHelper.cs` (the profile table `:74-160`,
+//!   `_defaultProfile` `:162`, `GetFinalFractalProfile` `:194-201` and the
 //!   `StripDust` draw body `:39-53`).
 //! - aiStyle 183: `AI_183_ZoologistStrike` `:43862-43876` — the Zoologist
 //!   whip-slash frames (880 ZoologistStrikeGreen / 929 ZoologistStrikeRed,
@@ -35,20 +36,24 @@
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`, the
 //! `projectile_ai_misc` precedent): every EXPLICIT `Main.rand` draw at the
 //! call sites stays, in the C#'s order, INCLUDING the draws inside gates
-//! that feed only skipped visuals; the dust/gore/light/particle BODIES and,
-//! for the arms implemented here, the `Dust.NewDust*` internal rolls go
-//! with the dust layer (ANALYSIS "Dust & gore"). The live aiStyle-184
-//! machine dispatched to `projectile_ai_torch_god` is the exception that
-//! DOES replay those rolls (next bullet). The other exception is the 1126
-//! spore cloud's `KillTile_MakeTileDust` internals — pool-occupancy-dependent
-//! dust-index rolls the port cannot replay (the `ai_stardust_guardian`
-//! documented skip); the surrounding EXPLICIT draws (the fadeIn/scale floats
-//! and the spawn gate) stay. Per style:
+//! that feed only skipped visuals, AND the `Dust.NewDust*` internal rolls
+//! (the six-draw `Dust.NewDust` body, `Dust.cs:177-197`, plus the per-type
+//! tweak) are replayed at the C# call position via
+//! `projectile_ai_201_210::new_dust_direct_draws`; the dust/gore/light/
+//! particle BODIES go with the dust layer (ANALYSIS "Dust & gore"). The
+//! 1126 spore cloud's `KillTile_MakeTileDust` draws replay the tile type
+//! picks (`projectile_ai_misc::kill_tile_make_tile_dust_replay`) + the
+//! `Dust.NewDust` six-draw body; the pool-occupancy pressure bands and the
+//! unmodelled rare-tile type branches stay the documented skip. The
+//! surrounding EXPLICIT draws (the fadeIn/velocity floats and the spawn
+//! gate) stay. Per style:
 //! - 182: while `localAI[0] < 60` the dust loop draws one `NextFloat` per
 //!   particle for the position lerp (`:43939`), then the profile's
 //!   `StripDust` gate `Next(9)` (`FinalFractalHelper.cs:41`); on a 0 the
-//!   count `Next(1, 4)` and THREE floats per dust (colour lerp, fadeIn,
-//!   velocity length, `:46`/`:48`/`:50`). ZERO draws past tick 60 or on the
+//!   count `Next(1, 4)` and per dust the colour float, the six
+//!   `Dust.NewDustPerfect(..., 278, ...)` internal draws
+//!   (`FinalFractalHelper.cs:46`, `Dust.cs:177-197`) and the fadeIn /
+//!   velocity floats (`:48`/`:50`). ZERO draws past tick 60 or on the
 //!   kill tick.
 //! - 183: ZERO draws (pure velocity/frame maths).
 //! - 184: the LIVE machine is `projectile_ai_torch_god::ai_184_bad_torch_luck`
@@ -60,10 +65,12 @@
 //!   `ai_bad_torch_luck`) and keeps only the explicit `Next(3)`.
 //! - 185: ZERO draws — the arm is a hitbox scan + one `CheckMana` pay.
 //! - 186: while `ai[0]/60 < 0.9` two 3-iteration dust loops, each iteration
-//!   one `Next(2)` gate, on a hit one `NextFloat` (the ring angle) + one
-//!   `NextFloat` (fadeIn) (`:43431-43442`/`:43461-43472`); while `< 0.95`
-//!   one `Next(4)` particle gate (`:43490`); at `ai[0] == 50` the four
-//!   deterministic particle pairs draw nothing.
+//!   one `Next(2)` gate, on a hit one `NextFloat` (the ring angle), the six
+//!   `Dust.NewDust(..., 267, ...)` internal draws, one `NextFloat` (fadeIn)
+//!   and the six `Dust.CloneDust` -> `NewDust` draws
+//!   (`:43431-43452`/`:43461-43482`); while `< 0.95` one `Next(4)` particle
+//!   gate (`:43490`); at `ai[0] == 50` the four deterministic particle pairs
+//!   draw nothing.
 //! - 190: per-kind dust gates — 972: `Next(2)`, on a hit one
 //!   `NextFloatDirection` + a `Next(5)` gate + a `Next(2)` gate
 //!   (`:42741-42754`); 982/983: one `NextFloatDirection` + the two opacity
@@ -218,11 +225,12 @@ fn hitbox_intersects(ax: f32, ay: f32, aw: f32, ah: f32, bx: f32, by: f32, bw: f
 // aiStyle 182 — AI_182_FinalFractal (Projectile.cs:43878-43947)
 // ---------------------------------------------------------------------------
 
-/// `FinalFractalHelper.GetFinalFractalProfile` (`FinalFractalHelper.cs:104-
-/// 111` + the static table `:128-215`): the per-sword trail width
-/// (`fullBladeLength / 2`) and colour. Only the width feeds the ported
-/// dust-position maths; the colour feeds the skipped light/dust tints.
-/// Unlisted ids return the default profile (50f blade → 25f width).
+/// `FinalFractalHelper.GetFinalFractalProfile` (`FinalFractalHelper.cs:194-
+/// 201`, the static table `:74-160`, `_defaultProfile` `:162`): the
+/// per-sword trail width (`fullBladeLength / 2`) and colour. Only the width
+/// feeds the ported dust-position maths; the colour feeds the skipped
+/// light/dust tints. Unlisted ids return the default profile (50f blade →
+/// 25f width).
 fn final_fractal_trail_width(sword_id: i32) -> f32 {
     let full = match sword_id {
         65 => 60.0,
@@ -236,7 +244,7 @@ fn final_fractal_trail_width(sword_id: i32) -> f32 {
         795 => 72.0,
         4144 | 3507 => 45.0,
         4956 => 86.0,
-        _ => 50.0, // `_defaultProfile` (`:215`)
+        _ => 50.0, // `_defaultProfile` (`:162`)
     };
     full / 2.0
 }
@@ -354,12 +362,16 @@ fn fractal_dust_trail(p: &Projectile, lerp_value2: f32, rng: &mut dyn DropRng) {
         let t = rng.next_float();
         let _pos = center + vector3 * trail_width * lerp(0.5, 1.0, t);
         // `StripDust`: the Next(9) gate ALWAYS draws; on a 0 the count
-        // Next(1,4) and three floats per dust (colour lerp :46, fadeIn
-        // :48, velocity length :50). The dust bodies are the layer's skip.
+        // Next(1,4) and per dust the colour lerp float (:46), the
+        // `Dust.NewDustPerfect(..., 278, ...)` -> `NewDust(..., 0, 0, 278)`
+        // six-draw body (`Dust.cs:177-197`; type 278 has no tweak), then the
+        // fadeIn (:48) and velocity length (:50) floats. The dust bodies are
+        // the layer's skip.
         if rng.next_range(0, 9) == 0 {
             let count = rng.next_range(1, 4);
             for _ in 0..count {
                 let _ = rng.next_float(); // the colour lerpToWhite
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 278, 0, 0);
                 let _ = rng.next_float(); // fadeIn
                 let _ = rng.next_float(); // the velocity length
             }
@@ -609,8 +621,10 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
     let num11 = 2.0f32;
     // `:43427-43456` — the first dust ring (the +π/4 tangent, the −2
     // velocity). Each iteration: the Next(2) gate, on a hit the angle
-    // NextFloat + the fadeIn NextFloat. The CloneDust white twin is a
-    // dust-body copy (no further explicit draws).
+    // NextFloat, the `Dust.NewDust(..., 0, 0, 267, ...)` six-draw body
+    // (`:43438`, `Dust.cs:177-197`; type 267 has no tweak), the fadeIn
+    // NextFloat (`:43442`) and the `Dust.CloneDust` -> `NewDust(..., 0, 0,
+    // 267)` six-draw body (`:43449`, `Dust.cs:276`).
     if num2 < 0.9 {
         for _ in 0..3 {
             if rng.next_range(0, 2) == 0 {
@@ -618,7 +632,9 @@ pub(crate) fn ai_princess_weapon(p: &mut Projectile, rng: &mut dyn DropRng) {
                 let vector = rotated_by(Vec2::new(1.0, 0.0), angle as f64);
                 let _vector2 = vector * (num9 as f32 * p.scale);
                 let _vector4 = rotated_by(vector, 0.7853981852531433);
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 267, 0, 0);
                 let _ = rng.next_float(); // fadeIn (`:43442`)
+                crate::projectile_ai_201_210::new_dust_direct_draws(rng, 267, 0, 0);
                 let _ = num10;
                 let _ = num11;
             }
@@ -780,8 +796,8 @@ fn spawn_spore_cloud(
     }
     // `:42658-42679` — the blade slam: the offset point ahead of the
     // swing (the 0.8-progress angle), lifted 48 and shifted by the
-    // facing; the 1129 spawn carries ai0 = 128 / ai1 = 96 and the FULL
-    // damage. The Item167 cue rides the sound seam.
+    // facing; the 1129 spawn carries ai0 = 0, ai1 = 128, ai2 = 96 and the
+    // FULL damage. The Item167 cue rides the sound seam.
     let mut slam = None;
     if flag {
         let num9 = (170.0 * 0.5 - 4.0) * p.scale - 16.0;

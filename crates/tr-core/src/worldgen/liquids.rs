@@ -792,7 +792,7 @@ pub(crate) fn settle_liquids_again(
     // dungeon wall-retype bounds).
     sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
     sys.set_gen_shimmer_position(gv.shimmer_position);
-    sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
+    sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
     sys.world_gen_tiles_ignore_water(true);
     // `Liquid.QuickWater(3)` (`:21264`) - the shared f25 sweep, continuing
     // the pass stream the conversion advanced.

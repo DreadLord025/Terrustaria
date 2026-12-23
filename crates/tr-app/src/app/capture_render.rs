@@ -1396,10 +1396,24 @@ fn render_capture_layer(
             } else {
                 (ws, liquid_alpha)
             };
+            let area = crate::render::tile_pass::get_screen_draw_area(
+                true,
+                crate::render::tile_pass::screen_draw_origin(
+                    [layer_cam.x, layer_cam.y],
+                    cam.zoom,
+                    [layer_screen.x, layer_screen.y],
+                ),
+                [layer_screen.x / cam.zoom, layer_screen.y / cam.zoom],
+                192,
+                cw.world.width as i32,
+                cw.world.height as i32,
+                false,
+                false,
+            );
             crate::render::liquids::draw_waters(
                 renderer, cw.world, cw.lookups, cw.atlas, cw.light, cw.style,
                 cw.anim_time, cw.liquid_frames, &draws, pass, liquid_style, alpha,
-                cw.lava_opacity,
+                cw.lava_opacity, cw.time_for_visuals, &*cw.waterfall, Some(&area),
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }

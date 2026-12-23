@@ -296,8 +296,9 @@ pub(crate) enum FlowClick {
     /// (`Main.cs:52047-52054`) is a one-frame switch into the multiplayer
     /// character select (`LoadPlayers`, `menuMultiplayer = true`,
     /// `_pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage`, `menuMode = 1`),
-    /// never a drawn page, so `apply_front_flow` has no override to a
-    /// multiplayer page.
+    /// never a drawn page: `apply_front_flow` lands on `FrontScreen::CharSelect`
+    /// and parks `pending_mp_join` when `menu_server` so the next CharPlay
+    /// opens the lobby Join page.
     WorldBack,
     /// `PlayGame` (`UIWorldListItem.cs:361-377`): the launch. `WorldGen.
     /// playWorld` + `UIWorldLoad` are the out-of-scope loading flow (spec
@@ -1071,8 +1072,8 @@ fn world_play_click(app: &mut App, i: usize) -> Option<FlowClick> {
     }
 }
 
-/// W4-e10 — `PlayVoicePreview`'s audio drain (`UICharacterCreation.cs:1517-
-/// 1527`): resolve the draft's voice through the SAME `PlayHurtSound` tail
+/// W4-e10 — `PlayVoicePreview`'s audio drain (`UICharacterCreation.cs:1539-
+/// 1549`): resolve the draft's voice through the SAME `PlayHurtSound` tail
 /// the world drain uses ([`ui::char_creation::preview_voice`]) and play it
 /// unpositioned (`(-1,-1)`, the C#'s position swap). The gameplay draws ride
 /// the bare-`Main.rand` stand-in (the creation screen runs outside every
@@ -1113,6 +1114,51 @@ impl FrontScreenBehaviours for FrontScreen {
     }
 
     fn draw(&mut self, d: &mut FrontDraw<'_>) {
+        // `UIList.DrawSelf` -> `Recalculate` -> `SetView` re-clamps
+        // `ViewPosition` to `[0, content - view]` every frame
+        // (`UIList.cs:179-186`, `UIScrollbar.cs:72-78`, c1203): write the
+        // clamped offset back so the hit/press/drag reads agree with the
+        // painted list when the window grows.
+        match self {
+            FrontScreen::WorkshopPublishPacks(state) => {
+                let rows = state.rows().len();
+                let l = ui::workshop_publish::list_layout(d.screen, rows, 82.0);
+                let content = ui::workshop_publish::content_height(rows, 82.0);
+                state.scroll = state.scroll.clamp(0.0, (content - l.list[3]).max(0.0));
+            }
+            FrontScreen::WorkshopPublishWorlds(state) => {
+                let rows = state.worlds.len();
+                let l = ui::workshop_publish::list_layout(d.screen, rows, 82.0);
+                let content = ui::workshop_publish::content_height(rows, 82.0);
+                state.scroll = state.scroll.clamp(0.0, (content - l.list[3]).max(0.0));
+            }
+            FrontScreen::WorkshopImportWorlds(state) => {
+                let rows = state.worlds.len();
+                let l = ui::workshop_publish::list_layout(d.screen, rows, 96.0);
+                let content = ui::workshop_publish::content_height(rows, 96.0);
+                state.scroll = state.scroll.clamp(0.0, (content - l.list[3]).max(0.0));
+            }
+            FrontScreen::Reports(state) => {
+                let container = ui::reports::container_rect(d.screen);
+                let panel = ui::reports::panel_rect(&container);
+                let log = ui::reports::log_rect(&panel);
+                let rows: Vec<&ui::reports::Report> = state.reports.iter().collect();
+                let (_, content) = ui::reports::log_content(&log, &rows, d.lookups);
+                state.scroll = state.scroll.clamp(0.0, (content - log[3]).max(0.0));
+            }
+            FrontScreen::SecretSeedsList(state) => {
+                let rows = ui::secret_seeds_list::interface_rows_with_tracker(
+                    &state.draft,
+                    &state.tracked,
+                );
+                let root = ui::secret_seeds_list::root_rect(d.screen);
+                let panel = ui::secret_seeds_list::panel_rect(&root);
+                let inner = ui::secret_seeds_list::list_container_inner(&panel);
+                let content = ui::secret_seeds_list::content_height(rows.len());
+                state.scroll = state.scroll.clamp(0.0, (content - inner[3]).max(0.0));
+            }
+            _ => {}
+        }
         match self {
             FrontScreen::CharSelect => {
                 let header_w = self.header_w(d);
@@ -1173,7 +1219,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     d.front_mouse_down,
                 );
                 // W4-e10 — the voice-picker cues: the pitch bar's Menu_Tick
-                // (12) and the `PlayVoicePreview` hurt cue (`:1517-1527`),
+                // (12) and the `PlayVoicePreview` hurt cue (`:1539-1549`),
                 // both on the bare-`Main.rand` stand-in (the front end runs
                 // outside every world swap).
                 if cues.menu_tick {
@@ -1197,7 +1243,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 }
             }
             FrontScreen::WorldCreation(draft) => {
-                // `Main.MenuUI.Draw`'s `UIWorldCreation` state (`:1024-1033`,
+                // `Main.MenuUI.Draw`'s `UIWorldCreation` state (`:1030-1037`,
                 // minus the `SetupGamepadPoints` snap points and the
                 // `DrawSeedSystems` special-seed ring — both out of scope):
                 // the panel, the plates + preview, the three option rows, the
@@ -1206,13 +1252,13 @@ impl FrontScreenBehaviours for FrontScreen {
             }
             FrontScreen::Keyboard(session) => {
                 // `Main.MenuUI.Draw`'s keyboard state
-                // (`UIVirtualKeyboard.DrawSelf`, `:680-746`): the desktop
+                // (`UIVirtualKeyboard.DrawSelf`, `:757-879`): the desktop
                 // layer by default (`ShowGamepadHints` is false without a
                 // gamepad), the 50-key grid under `TR_VK_GRID=1` (Review
                 // Focus 6). `frame_count` is the caret's
                 // `UITextBox._frameCount`. The sign context parks the
-                // textbox/label off-screen (`:176`) and its bottom row
-                // follows the cancel cache (`CanRestore`, `:504-515`).
+                // textbox/label off-screen (`:203`) and its bottom row
+                // follows the cancel cache (`CanRestore`, `:581-592`).
                 let can_restore = session.request.context.editing_sign()
                     && !d.sign_cancel_cache.is_empty();
                 let l = ui::keyboard::layout_with_widths(
@@ -1281,7 +1327,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     // `UIWorldLoad.DrawSelf`'s tail (`UIWorldLoad.cs:119-127`):
                     // `UpdateGamepadSquiggle` sets the link point 3000 for the
                     // current `GlobalTimeWrappedHourly`; the 0.3 chase runs in
-                    // the Update phase (`update_world_load` -> `tick_cursor`,
+                    // the Update phase (`update_world_load` -> `tick_cursor_chase`,
                     // `Main.cs:18658` `UILinkPointNavigator.Update`
                     // `:394-417`) toward the point THIS draw set last frame
                     // (c1146/c1147). F5 swaps to `UIWorldGenDebug` in the C#
@@ -1360,12 +1406,12 @@ impl FrontScreenBehaviours for FrontScreen {
                 );
             }
             FrontScreen::WorkshopHub(state) => {
-                // `UIWorkshopHub.Draw` (`:341-345`): the grid, the hover
+                // `UIWorkshopHub.Draw` (`:346-350`): the grid, the hover
                 // description, the title, Back/Logs.
                 ui::workshop_hub::draw(d.renderer, d.lookups, state, d.screen, d.mouse);
             }
             FrontScreen::WorkshopPublishInfo { state, .. } => {
-                // `AWorkshopPublishInfoState.Draw` (`:759-763`, minus the
+                // `AWorkshopPublishInfoState.Draw` (`:766-770`, minus the
                 // gamepad snap points): the form's element tree.
                 ui::workshop_publish_info::draw_form(
                     d.renderer,
@@ -1438,7 +1484,21 @@ impl FrontScreenBehaviours for FrontScreen {
             FrontScreen::CharSelect => {
                 let l = app.select_layout(screen, &self.header(), app.players.len());
                 let favorites: Vec<bool> = app.players.iter().map(|p| p.is_favorite).collect();
-                match ui::char_select::card_hit(&l, &favorites, mouse, double_click).1 {
+                let action = ui::char_select::card_hit(&l, &favorites, mouse, double_click).1;
+                // A `DoubleClick` press raises only `OnLeftDoubleClick`
+                // (`UICharacterListItem.cs:68-69`) — the card body/preview's
+                // `PlayGame`, never a button's `OnLeftClick` action, so a
+                // double-click on a button activates it twice, not three
+                // times (c1151).
+                if double_click
+                    && !matches!(
+                        action,
+                        Some(ui::char_select::CardAction::DoubleClickPlay(_))
+                    )
+                {
+                    return None;
+                }
+                match action {
                     Some(ui::char_select::CardAction::Back) => Some(FlowClick::CharBack),
                     // `NewCharacterClick` (`:108-114`): a fresh `PendingPlayer`
                     // and the creation screen (`FlowClick::CharNew`).
@@ -2035,7 +2095,20 @@ impl FrontScreenBehaviours for FrontScreen {
                 // played-before / newly-generated status icons, so a double
                 // click on either bubbles to the card without launching
                 // (`UIWorldListItem.cs:183-200`, `PlayGame :363`).
-                match ui::world_select::card_hit_worlds(&l, &app.worlds, mouse, double_click).1 {
+                let action =
+                    ui::world_select::card_hit_worlds(&l, &app.worlds, mouse, double_click).1;
+                // A `DoubleClick` press raises only `OnLeftDoubleClick`
+                // (`UIWorldListItem.cs:68-69`) — the card body/preview's
+                // `PlayGame`, never a button's `OnLeftClick` action (c1151).
+                if double_click
+                    && !matches!(
+                        action,
+                        Some(ui::world_select::CardAction::DoubleClickPlay(_))
+                    )
+                {
+                    return None;
+                }
+                match action {
                     Some(ui::world_select::CardAction::Back) => Some(FlowClick::WorldBack),
                     // `NewWorldClick` (`:110-116`): the stand-in name reads
                     // `Main.WorldList.Count + 1` and the Journey default reads
@@ -2694,8 +2767,8 @@ impl FrontScreenBehaviours for FrontScreen {
             }
             FrontScreen::WorkshopHub(_) => {
                 // The hub's handlers (`UIWorkshopHub.cs:128-174`,
-                // `:289-300`). The grid openers play 10 themselves; Back
-                // plays 11 (`:292` + `:338` — the vanilla plays it twice,
+                // `:294-305`). The grid openers play 10 themselves; Back
+                // plays 11 (`:297` + `:343` — the vanilla plays it twice,
                 // the port once through the cue arm); Logs plays 10 and
                 // opens the reports page (d85 row 10 — the notice).
                 let title = crate::lang::text("UI.WorkshopHub");
@@ -2705,7 +2778,7 @@ impl FrontScreenBehaviours for FrontScreen {
                 match ui::workshop_hub::click_at(&l, mouse) {
                     ui::workshop_hub::Click::Back => Some(FlowClick::WorkshopHubBack),
                     ui::workshop_hub::Click::Logs => {
-                        // `GoLogsClick` (`UIWorkshopHub.cs:295-300`):
+                        // `GoLogsClick` (`UIWorkshopHub.cs:300-305`):
                         // `Main.IssueReporterIndicator.Hide()` then
                         // `Main.OpenReportsMenu()`, sound 10. The reports page
                         // is live (`reports.rs`); `open_reports` parks the hub
@@ -2740,12 +2813,15 @@ impl FrontScreenBehaviours for FrontScreen {
                 else {
                     return None;
                 };
-                // `AWorkshopPublishInfoState`'s handlers (`:473-489`,
-                // `:203-207`, `:587-633`). `GroupOptionButton.LeftMouseDown`
-                // (`GroupOptionButton.cs:253-256`) plays sound 12; the preview
-                // plate's `Click_SetPreviewImage` plays 10 (`:205`); Back and
-                // Publish are silent in the source (the generic cue arm below
-                // lists both as silent). K9-6.
+                // `AWorkshopPublishInfoState`'s release-click handlers:
+                // Back (`Click_GoBack`, `:592-595`) and Publish
+                // (`Click_Publish`, `:608-633`) are silent in the source (the
+                // generic cue arm below lists both as silent). K9-6.
+                // Preview (`Click_SetPreviewImage`, `:206-210`), Publicity
+                // (`ClickPublicityOption`, `:485-494`), Tag (`ClickTagOption`,
+                // `:478-483`) and Disclaimer (`:216`) are `OnLeftMouseDown`
+                // controls (`:172`/`:396`/`:428`) and already fired on the
+                // press through `App::front_press_click` (c1173).
                 let tag_count = state.tags.len();
                 let l = ui::workshop_publish_info::form_layout(screen, tag_count);
                 match ui::workshop_publish_info::click_at(&l, tag_count, state.scroll, mouse) {
@@ -2755,71 +2831,48 @@ impl FrontScreenBehaviours for FrontScreen {
                     Some(ui::workshop_publish_info::FormClick::Publish) => {
                         Some(FlowClick::WorkshopPublishInfoPublish)
                     }
-                    Some(ui::workshop_publish_info::FormClick::Preview) => {
-                        app.audio.play_menu("Menu_Open");
-                        // `OpenFileDialogueToSelectPreviewImage` (`:680-691`)
-                        // is the excluded native picker: a null result changes
-                        // nothing (`:686`), so the data machine keeps its
-                        // current path/plate.
-                        state.set_preview_image(None, None);
-                        None
-                    }
-                    Some(ui::workshop_publish_info::FormClick::Publicity(i)) => {
-                        app.audio.play_menu("Menu_Tick");
-                        state.click_publicity(
-                            ui::workshop_publish_info::PUBLICITY_OPTIONS[i].0,
-                        );
-                        None
-                    }
-                    Some(ui::workshop_publish_info::FormClick::Tag(i)) => {
-                        app.audio.play_menu("Menu_Tick");
-                        state.click_tag(i);
-                        None
-                    }
-                    // The Steam terms page (`OpenURL`, `:267-276`) is the
-                    // excluded Steam half; the group button's own
-                    // `LeftMouseDown` 12 (`GroupOptionButton.cs:253-256`)
-                    // still plays on the click.
-                    Some(ui::workshop_publish_info::FormClick::Disclaimer) => {
-                        app.audio.play_menu("Menu_Tick");
-                        None
-                    }
-                    None => None,
+                    // The `OnLeftMouseDown` controls already fired on the
+                    // press (`App::front_press_click`); the release click is
+                    // a no-op for them.
+                    _ => None,
                 }
             }
         }
     }
 
     fn key(&self, app: &mut App, event: &KeyEvent) {
-        // `UILinksInitializer.FancyExit` (`UILinksInitializer.cs:2217-2252`)
+        // `UILinksInitializer.FancyExit` (`UILinksInitializer.cs:2312-2347`)
         // is driven by `PlayerInput.Triggers.JustPressed.Inventory` (default
         // Escape, `input_profiles.rs`). Every front screen routes its Back
-        // through this one predicate (F1).
+        // through this one predicate (F1). `PlayerInput.cs:1506-1510` selects
+        // `InputMode.KeyboardUI` (its own `Inventory` row) while
+        // `Main.gameMenu && !WritingText`; the virtual keyboard (`!WritingText`
+        // false) keeps the gameplay Keyboard table.
+        let ui_profile = !matches!(self, FrontScreen::Keyboard(_));
         let back = matches!(
             event.physical_key,
-            PhysicalKey::Code(code) if app.is_bound(crate::input_map::Action::Inventory, code)
+            PhysicalKey::Code(code) if if ui_profile {
+                app.is_bound_ui(crate::input_map::Action::Inventory, code)
+            } else {
+                app.is_bound(crate::input_map::Action::Inventory, code)
+            }
         );
         match self {
             // The keyboard is the one front screen with text input:
             // `Main.GetInputText` edits its text every frame
-            // (`UIVirtualKeyboard.cs:750-788`), Enter submits through
-            // `CanSubmit` (`:763-766`) and Escape runs the cancel
-            // (`:771-774`'s `TryEscapingMenu`). The SIGN context's Enter
-            // appends a newline instead (`:751-754` — `text += "\n"`, the
+            // (`UIVirtualKeyboard.DrawSelf`, `:757-879`), Enter submits
+            // through `CanSubmit` (`:840-842`) and Escape runs the cancel
+            // (`:848`'s `TryEscapingMenu`). The SIGN context's Enter
+            // appends a newline instead (`:828-830` — `text += "\n"`, the
             // multi-line sign edit); the submit rides the Save button or
             // the dialog's Save interaction.
             FrontScreen::Keyboard(_) => {
                 // L2-5 — `Main.GetInputText`'s clipboard/edit accelerators
-                // (`Main.cs:20309-20328`): Ctrl+Z clear, Ctrl+X copy+clear,
-                // Ctrl+C/Insert copy, Ctrl+V / Shift+Insert paste,
-                // Shift+Delete copy+clear. The window's `Keys` state is
-                // `App.physical_keys` (the event carries only the edge).
-                if let PhysicalKey::Code(code) = event.physical_key {
-                    if front_keyboard_shortcut(app, code) {
-                        return;
-                    }
-                }
-                // `FancyExit` case 6 (`UILinksInitializer.cs:2241-2244`): the
+                // (`Main.cs:20290-20342`) live ONLY in `front_keyboard_input`
+                // (`loop.rs`, which runs first on every pressed key through
+                // `KeyboardState::get_input_text`); the old duplicate here was
+                // unreachable and is deleted (c1183).
+                // `FancyExit` case 6 (`UILinksInitializer.cs:2336-2339`): the
                 // keyboard cancels on the rebindable Inventory trigger as well
                 // as the literal `Main.inputTextEscape` Escape (F3/B7).
                 if back {
@@ -2830,12 +2883,22 @@ impl FrontScreenBehaviours for FrontScreen {
                 // `front_keyboard_input` (`Main.GetInputText`'s
                 // `!(Ctrl && !Alt)` gate, `loop.rs`); the old copy here was
                 // unreachable for printable input and lacked that gate (F4).
+                // The Ctrl && !Alt branch (`Main.cs:20309-20328`) skips the
+                // key loop that sets `inputTextEnter`/`inputTextEscape`
+                // (`:20347-20358`), so Enter/Escape do nothing while Ctrl is
+                // held without Alt; Backspace is handled after the if/else
+                // (`:20369-20392`) and stays live (c1178-c1182).
+                let held = |c: KeyCode| app.physical_keys.contains(&c);
+                let ctrl_only = (held(KeyCode::ControlLeft) || held(KeyCode::ControlRight))
+                    && !(held(KeyCode::AltLeft) || held(KeyCode::AltRight));
                 match event.physical_key {
                     PhysicalKey::Code(KeyCode::Backspace) => app.keyboard_backspace(),
-                    PhysicalKey::Code(KeyCode::Escape) => front_keyboard_cancel(app),
-                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) => {
+                    PhysicalKey::Code(KeyCode::Escape) if !ctrl_only => {
+                        front_keyboard_cancel(app)
+                    }
+                    PhysicalKey::Code(KeyCode::Enter | KeyCode::NumpadEnter) if !ctrl_only => {
                         if app.sign_editing() {
-                            app.keyboard_character('\n'); // `:751-754`
+                            app.keyboard_character('\n'); // `:828-830`
                         } else {
                             app.keyboard_enter();
                         }
@@ -2867,7 +2930,7 @@ impl FrontScreenBehaviours for FrontScreen {
                         // closes here (the state swap stops `UIWorldLoad`).
                         app.worldgen_debug_toggle();
                     }
-                    if app.is_bound(crate::input_map::Action::Inventory, code) {
+                    if app.is_bound_ui(crate::input_map::Action::Inventory, code) {
                         app.world_load_queue_abort();
                     } else if world_load_movement_key(app, code) {
                         // `UILinkPointNavigator.Update` (`:423-446`) runs while
@@ -2888,7 +2951,7 @@ impl FrontScreenBehaviours for FrontScreen {
             // `TryEscapingMenu` pattern). `UIReportsPage` is a plain
             // `UIState` with NO `IHaveBackButtonCommand` (`UIReportsPage.cs:
             // 16`), but its Draw still installs
-            // `BackButtonCommand = 1` (`:234`), so `FancyExit` case 1 plays 11
+            // `BackButtonCommand = 1` (`:238`), so `FancyExit` case 1 plays 11
             // and sets `Main.menuMode = 0` (F2).
             FrontScreen::Reports(_) => {
                 if back {
@@ -2912,7 +2975,7 @@ impl FrontScreenBehaviours for FrontScreen {
                     }
                 }
             }
-            // `UILinksInitializer.FancyExit` (`:2217-2252`): every front
+            // `UILinksInitializer.FancyExit` (`:2312-2347`): every front
             // screen's Back route (F1). The screens without an
             // `IHaveBackButtonCommand` use their own click handler's cue.
             FrontScreen::CharSelect => {
@@ -2940,10 +3003,10 @@ impl FrontScreenBehaviours for FrontScreen {
             }
             FrontScreen::CharCreation(_) => {
                 if back {
-                    // `HandleBackButtonUsage` (`UICharacterCreation.cs:2366-
-                    // 2382`): a non-CharInfo category plays 12 and re-selects
+                    // `HandleBackButtonUsage` (`UICharacterCreation.cs:2391-
+                    // 2405`): a non-CharInfo category plays 12 and re-selects
                     // CharInfo; on CharInfo it falls through to `GoBack`
-                    // (`:1210-1222` — dirty parks the mode-40 confirm, clean
+                    // (`:1237-1249` — dirty parks the mode-40 confirm, clean
                     // reopens the char select).
                     let mut reset = false;
                     let mut go_back = false;
@@ -2956,9 +3019,9 @@ impl FrontScreenBehaviours for FrontScreen {
                         }
                     }
                     if reset {
-                        app.audio.play_menu("Menu_Tick"); // `:2370` sound 12
+                        app.audio.play_menu("Menu_Tick"); // `:2395` sound 12
                     } else if go_back {
-                        app.audio.play_menu("Menu_Close"); // `GoBack`, `:1212`
+                        app.audio.play_menu("Menu_Close"); // `GoBack`, `:1239`
                         let state = match app.front.as_ref() {
                             Some(FrontScreen::CharCreation(s)) => Some(s.clone()),
                             _ => None,
@@ -3056,81 +3119,6 @@ fn commit_resource_pack_selection(app: &mut App) {
     if let Err(e) = app.settings.save() {
         log::warn!("resource pack config save failed: {e}");
     }
-}
-
-/// L2-5 — `Main.GetInputText`'s Ctrl/Shift edit accelerators
-/// (`Main.cs:20309-20328`) over the live virtual-keyboard session. Returns
-/// `true` when the key was consumed (the caller must not also append the
-/// event text). The C# reads held `Keyboard.GetState()`; the port's held set
-/// is `App.physical_keys`. Copy/cut write the sanitized text to the same
-/// `IClipboard` bridge the creator's Copy/Paste buttons use
-/// (`ui::clipboard`).
-fn front_keyboard_shortcut(app: &mut App, code: KeyCode) -> bool {
-    let held = |c: KeyCode| app.physical_keys.contains(&c);
-    let ctrl = held(KeyCode::ControlLeft) || held(KeyCode::ControlRight);
-    let alt = held(KeyCode::AltLeft) || held(KeyCode::AltRight);
-    let shift = held(KeyCode::ShiftLeft) || held(KeyCode::ShiftRight);
-    // `Main.cs:20309`: the Ctrl arm is `PressingControl && !PressingAlt`.
-    if ctrl && !alt {
-        match code {
-            KeyCode::KeyZ => {
-                if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
-                    s.state.text.clear();
-                }
-                return true;
-            }
-            KeyCode::KeyX => {
-                if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
-                    ui::clipboard::set_text(&s.state.text);
-                    s.state.text.clear();
-                }
-                return true;
-            }
-            KeyCode::KeyC | KeyCode::Insert => {
-                if let Some(FrontScreen::Keyboard(s)) = app.front.as_ref() {
-                    ui::clipboard::set_text(&s.state.text);
-                }
-                return true;
-            }
-            KeyCode::KeyV => {
-                if let Some(text) = ui::clipboard::get_text() {
-                    let allow_newline = app.sign_editing();
-                    let text =
-                        ui::keyboard::sanitize_clipboard_text(&text, allow_newline);
-                    if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
-                        ui::keyboard::write_str(&mut s.state, &text);
-                    }
-                }
-                return true;
-            }
-            _ => return false,
-        }
-    }
-    // `Main.cs:20051-20061`: the Shift arm's two independent ifs.
-    if shift {
-        match code {
-            KeyCode::Delete => {
-                if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
-                    ui::clipboard::set_text(&s.state.text);
-                    s.state.text.clear();
-                }
-                return true;
-            }
-            KeyCode::Insert => {
-                if let Some(text) = ui::clipboard::get_text() {
-                    let allow_newline = app.sign_editing();
-                    let text =
-                        ui::keyboard::sanitize_clipboard_text(&text, allow_newline);
-                    if let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() {
-                        ui::keyboard::write_str(&mut s.state, &text);
-                    }
-                }
-                return true;
-            }
-            _ => {}
-        }
-    }
-    false
 }
 
 /// The virtual keyboard's cancel (`UIVirtualKeyboard.Cancel`,
@@ -3402,8 +3390,16 @@ impl App {
             if let Some(feed) = self.worldgen_debug_feed() {
                 let (sw, sh) = self.front_screen_size();
                 let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
-                let content_h = ui::worldgen_debug::content_height(feed.steps.len());
-                if ui::in_rect(self.front_pointer(), l.list) {
+                // c1192/c1193/c1194: the drawn list is `pass_rows(feed)` (one
+                // row per `Controller.Passes` entry, `UIWorldGenDebug.cs:1055-
+                // 1065`), not the executed steps (port-only + split steps).
+                let content_h = ui::worldgen_debug::content_height(
+                    ui::worldgen_debug::pass_rows(&feed).len(),
+                );
+                let mouse = self.front_pointer();
+                // The scrollbar is a later sibling of `GenPassList`
+                // (`:1074-1075`), so a notch over it never reaches the list.
+                if ui::in_rect(mouse, l.list) && !ui::in_rect(mouse, l.scrollbar) {
                     self.front_scroll = ui::char_select::scroll_wheel(
                         self.front_scroll,
                         delta,
@@ -3531,15 +3527,7 @@ impl App {
         pack: &crate::resource_pack::ResourcePack,
         list_w: f32,
     ) -> f32 {
-        let lines = ui::workshop_kit::wrap_text_with(
-            &pack.description,
-            list_w - 20.0,
-            |s| match &self.lookups.ui_font {
-                Some(f) => ui::text::font_width(f, s, 1.0),
-                None => s.chars().count() as f32 * 8.0,
-            },
-        );
-        ui::workshop_kit::wrapped_height(&self.lookups, lines.len(), 1.0, false, 0.0)
+        ui::resource_pack_info::description_height(&self.lookups, pack, list_w)
     }
 
     /// `UIScrollbar.LeftMouseDown` (`UIScrollbar.cs:126-143`): a press on the
@@ -3548,6 +3536,33 @@ impl App {
     /// the press — the same press must not also reach a card button, exactly as
     /// the C#'s `evt.Target == this` keeps it on the bar.
     pub(crate) fn front_scrollbar_press(&mut self) -> bool {
+        // `UIWorldGenDebug`'s attached bar (`UIWorldGenDebug.cs:1066-1075`,
+        // `UIScrollbar.LeftMouseDown` `:126-143`): grab the handle or jump the
+        // track over the pass list's own layout.
+        if self.worldgen_debug_open {
+            if let Some(feed) = self.worldgen_debug_feed() {
+                let (sw, sh) = self.front_screen_size();
+                let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
+                let mouse = self.front_pointer();
+                let content = ui::worldgen_debug::content_height(
+                    ui::worldgen_debug::pass_rows(&feed).len(),
+                );
+                if crate::ui::in_rect(mouse, l.scrollbar) {
+                    let handle = ui::panel::scrollbar_handle_at(
+                        l.scrollbar, l.list[3], content, self.front_scroll,
+                    );
+                    if crate::ui::in_rect(mouse, handle) {
+                        self.front_scroll_drag = Some(mouse.y - handle[1]);
+                    } else {
+                        self.front_scroll = ui::panel::scrollbar_jump_value(
+                            l.scrollbar, l.list[3], content, handle[3], mouse.y,
+                        );
+                        self.front_scroll_drag = None;
+                    }
+                    return true;
+                }
+            }
+        }
         if self.front_workshop_scrollbar_press() {
             return true;
         }
@@ -3658,6 +3673,23 @@ impl App {
         let Some(offset) = self.front_scroll_drag else {
             return;
         };
+        if self.worldgen_debug_open {
+            if let Some(feed) = self.worldgen_debug_feed() {
+                let (sw, sh) = self.front_screen_size();
+                let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
+                let content = ui::worldgen_debug::content_height(
+                    ui::worldgen_debug::pass_rows(&feed).len(),
+                );
+                self.front_scroll = ui::panel::scrollbar_drag_value(
+                    l.scrollbar,
+                    l.list[3],
+                    content,
+                    offset,
+                    self.front_pointer().y,
+                );
+                return;
+            }
+        }
         if self.front_workshop_scrollbar_drag(offset) {
             return;
         }
@@ -4690,6 +4722,15 @@ impl App {
             // select drops the parked join callback.
             self.pending_mp_join = false;
         }
+        if matches!(click, FlowClick::WorldBack) && self.menu_server {
+            // `UIWorldSelect.GoBackClick`'s mode-12 arm (`Main.cs:52047-52054`):
+            // `LoadPlayers(); menuMultiplayer = true;
+            // ClearPendingPlayerSelectCallbacks();
+            // _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1`.
+            // The hop lands on `FrontScreen::CharSelect`; park the pending join
+            // callback so the next CharPlay opens the lobby Join page.
+            self.pending_mp_join = true;
+        }
         let delete_index = match click {
             FlowClick::CharDelete(i) | FlowClick::WorldDelete(i) => Some(i),
             _ => None,
@@ -4795,7 +4836,8 @@ impl App {
         // mode-12 arm (`Main.cs:52047-52054`) is a one-frame switch into the
         // multiplayer character select (`menuMultiplayer = true`, a pending
         // Join page, `menuMode = 1`), never a drawn page, so both cases fall
-        // through to the character select.
+        // through to the character select (mode 12 parks `pending_mp_join`
+        // above).
         let (front, backup, page) =
             next_flow_state(Some(front), self.front_backup.clone(), None, click);
         self.front_backup = backup;
@@ -4877,8 +4919,16 @@ impl App {
         // `Page::HostPassword` (`menuMode = 30`) HERE, over the selection
         // screen's backdrops (accepted deviation a13-042). The selected world
         // waits on `App::host_world`; `Main.HostAndPlay` (`Main.cs:53359-53417`)
-        // is the load/enter after the password submit.
-        if self.host_pending && self.host_world.is_some() && self.menu.is_none() {
+        // is the load/enter after the password submit. Guarded on
+        // `self.front.is_none()`: only the `WorldPlay` hop (which closes the
+        // front) opens the password page — `ExitServerPasswordMenu`
+        // (`Main.cs:53419-53430`) is a plain menuMode change with no hidden
+        // pending flag that could reopen mode 30 over an unrelated screen.
+        if self.host_pending
+            && self.host_world.is_some()
+            && self.menu.is_none()
+            && self.front.is_none()
+        {
             let mut m = menu::Menu::new(self.settings.clone(), self.player_name.clone());
             m.page = menu::Page::HostPassword;
             self.menu = Some(m);
@@ -5258,14 +5308,22 @@ pub(crate) mod front_flow_tests {
             },
             FrontScreen::WorldSelect,
         );
-        app.physical_keys.insert(KeyCode::ControlLeft);
+        // c1183: the dead `front_keyboard_shortcut` duplicate is deleted; the
+        // live path is `front_keyboard_input` -> `KeyboardState::get_input_text`
+        // (`Main.GetInputText`, `Main.cs:20309-20314`).
         let before = app.audio.played_count();
-        assert!(front_keyboard_shortcut(&mut app, KeyCode::KeyZ));
-        let Some(FrontScreen::Keyboard(s)) = app.front.as_ref() else {
+        let keys = ui::keyboard::InputKeys {
+            control: true,
+            z_pressed: true,
+            ..Default::default()
+        };
+        let Some(FrontScreen::Keyboard(s)) = app.front.as_mut() else {
             panic!("the keyboard is live");
         };
+        let (_, copy) = s.state.get_input_text(&keys, "", false);
+        assert!(copy.is_none());
         assert!(s.state.text.is_empty(), "Ctrl+Z clears the box");
-        // The shortcut consumed the key, so no text change cue plays here.
+        // The edit pass runs without a per-key cue.
         assert_eq!(app.audio.played_count(), before);
     }
 
@@ -5320,6 +5378,37 @@ pub(crate) mod front_flow_tests {
         );
         assert!(app.menu.is_none(), "no drawn multiplayer page");
         assert!(app.menu_server, "menuMultiplayer stays true");
+        assert!(
+            app.pending_mp_join,
+            "mode 12 sets `_pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage`"
+        );
+        // The next Play runs the pending callback: sound 10 + lobby Join page
+        // (`SelectPlayer`, `Main.cs:68058-68063`), not the world select.
+        app.apply_front_flow(FrontScreen::CharSelect, FlowClick::CharPlay(0));
+        assert!(!app.pending_mp_join, "`SelectPlayer` clears the pending callback");
+        assert!(app.front.is_none(), "the character select closes onto the lobby");
+        assert_eq!(
+            app.menu.as_ref().map(|m| m.page),
+            Some(menu::Page::Multiplayer),
+            "OpenMPLobbyUI_SetJoinPage opens the lobby Join page (stand-in, DEVIATION c0753)"
+        );
+    }
+
+    /// Stale `host_pending` must not reopen HostPassword over an unrelated
+    /// front screen: `ExitServerPasswordMenu` (`Main.cs:53419-53430`) only
+    /// changes `menuMode` (no hidden pending flag).
+    #[test]
+    fn stale_host_pending_does_not_reopen_host_password() {
+        let mut app = flow_app(None, Vec::new(), Vec::new());
+        app.host_pending = true;
+        app.host_world = Some(std::path::PathBuf::from("host-world.trwld"));
+        app.front = Some(FrontScreen::WorldSelect);
+        app.apply_front_flow(FrontScreen::WorldSelect, FlowClick::WorldBack);
+        assert!(matches!(app.front, Some(FrontScreen::CharSelect)));
+        assert!(
+            !matches!(app.menu.as_ref().map(|m| m.page), Some(menu::Page::HostPassword)),
+            "the stale park must not reopen HostPassword over CharSelect"
+        );
     }
 
     /// L2-6 — the reports page's Back panel is a `FadedMouseOver` target
@@ -6592,10 +6681,12 @@ pub(crate) mod front_flow_tests {
 
     #[test]
     fn world_select_play_gates_validity_and_the_journey_mismatch() {
-        // `UIWorldListItem.PlayGame` (`:360-385`): `base._data.IsValid` then
-        // `TryMovingToRejectionMenuIfNeeded`. The port surfaces `Main.statusText`
-        // through `App::front_hint` (no `menuMode == 1000000` page) and must not
-        // park a world.
+        // `UIWorldListItem.PlayGame` (`:361-377`): `base._data.IsValid` then
+        // `TryMovingToRejectionMenuIfNeeded` (`:379-405`). Vanilla sets
+        // `Main.statusText` + `menuMode = 1000000` (the modal status page,
+        // `Main.cs:52388-52403`); the port's accepted stand-in (ANALYSIS
+        // "World select (S1-H-10)") surfaces the same wording through
+        // `App::front_hint` over the live select and must not park a world.
         let reject = crate::lang::text("UI.PlayerIsCreativeAndWorldIsNotCreative");
 
         // A Journey player on a Classic world: refused, notice set, cue played.
@@ -7191,6 +7282,7 @@ pub(crate) mod front_flow_tests {
             music: audio::MusicSystem::new(None),
             autosave: 0.0,
             mouse_item: EMPTY_SLOT,
+            delay_use_item: false,
             quick_mana_prev: false,
             quick_buff_prev: false,
             mouse_npc_index: -1,
@@ -8258,10 +8350,16 @@ pub(crate) mod front_flow_tests {
         let (sw, sh) = app.screen_size();
         let l = ui::worldgen_debug::layout(Vec2::new(sw, sh));
         app.mouse_pos = Vec2::new(l.list[0] + 10.0, l.list[1] + 10.0);
-        let ch = ui::worldgen_debug::content_height(feed.steps.len());
+        let ch = ui::worldgen_debug::content_height(
+            ui::worldgen_debug::pass_rows(&feed).len(),
+        );
         if ch > l.list[3] {
             assert!(app.front_wheel(-1), "the overlay consumes the notch");
             assert!(app.front_scroll > 0.0, "the list scrolled down");
+            assert!(
+                app.front_scroll <= ch - l.list[3],
+                "the wheel clamps to the drawn pass rows, not the executed steps"
+            );
         }
         // Toggle closed again (`UIWorldGenDebug.Close`).
         app.worldgen_debug_toggle();
@@ -10097,6 +10195,61 @@ pub(crate) mod front_flow_tests {
         }
         // The real card buttons still sound.
         assert!(app.front_hit_sounds(ui::select_hit::card_part(0, ui::select_hit::PART_PLAY)));
+    }
+
+    /// c1213-c1219 — the seed button is a `UIImageButton`
+    /// (`UIWorldListItem.cs:126-136`) whose `MouseOver` always plays sound 12
+    /// (`UIImageButton.cs:58-62`); its id block sits after the status icons and
+    /// must not fall into the card-part `% PARTS` rule.
+    #[test]
+    fn world_select_seed_button_hover_ids_sound() {
+        for cards in [3usize, 5, 6] {
+            let worlds: Vec<_> = (0..cards).map(|_| world_entry("W")).collect();
+            let mut app = flow_app(Some(FrontScreen::WorldSelect), vec![], worlds);
+            for i in 0..cards {
+                let id = ui::world_select::seed_button_id(i, cards);
+                assert_eq!(id, 3 + 8 * cards as u32 + i as u32);
+                assert!(
+                    app.front_hit_sounds(id),
+                    "seed id {id} (cards={cards}, card={i}) sounds on hover"
+                );
+            }
+            // Control: the silently excluded blocks stay silent.
+            let cards_u = cards as u32;
+            assert!(!app.front_hit_sounds(
+                ui::select_hit::mixed_overlay(0, cards)
+            ));
+            assert!(!app.front_hit_sounds(
+                ui::world_select::played_icon_id(0, cards)
+            ));
+            assert!(app.front_hit_sounds(ui::world_select::seed_button_id(0, cards) + cards_u - 1));
+        }
+    }
+
+    /// c1221 — the `DoubleClick` press raises only `OnLeftDoubleClick`
+    /// (`UIElement.cs:456-466`): the `OnLeftClick`-wired favourite star must not
+    /// toggle on the press (it fires on the release `ClickEvent` only).
+    #[test]
+    fn double_click_press_does_not_fire_on_left_click_buttons() {
+        let players = vec![entry("Alpha", true)];
+        let mut app = flow_app(Some(FrontScreen::CharSelect), players, Vec::new());
+        app.pointer.tick(300.0);
+        let (sw, sh) = app.screen_size();
+        let l = ui::char_select::resolved_layout(
+            Vec2::new(sw, sh),
+            app.front_header_w("Select Player"),
+            1,
+        );
+        let c0 = ui::char_select::card_layout(l.list, 0);
+        app.mouse_pos = centre(c0.favorite);
+        let before = app.players[0].is_favorite;
+        app.pointer_event = Some(ui::pointer::PointerEvent::DoubleClick);
+        app.handle_front_click();
+        assert_eq!(
+            app.players[0].is_favorite, before,
+            "a double-click press does not toggle favourite (OnLeftClick only)"
+        );
+        assert!(matches!(app.front, Some(FrontScreen::CharSelect)));
     }
 
     /// a13-131 - `UIReportsPage`'s attached bar handles `UIScrollbar.LeftMouseDown`

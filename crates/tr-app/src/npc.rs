@@ -4888,7 +4888,7 @@ pub struct Npc {
     /// resolves it after the tick).
     pub wants_scutlix: bool,
     /// The Martian Officer's bubble spawn request (`AI_003_Fighters`'s
-    /// type-383 block, `NPC.cs:56222-56230` — the small-kinds wiring
+    /// type-383 block, `NPC.cs:56867-56875` — the small-kinds wiring
     /// wave): the sim drains it after the tick, spawns the ForceBubble
     /// at the officer's centre and links the pair through `carrier_uid`
     /// (the C#'s `ai[2] = slot + 1` / the bubble's `ai[0] = whoAmI`).
@@ -7546,6 +7546,10 @@ impl Npc {
             // (`NPC.cs:9015`).
             color: match kind {
                 NpcKind::MotherSlime => [0, 0, 0, 50],
+                // Audit 4 c19935 — SandSlime's `SetDefaults` row
+                // `color = new Color(255, 250, 0, 0) * 0.2f` (`NPC.cs:15909`:
+                // the byte-truncated (51, 50, 0, 0)).
+                NpcKind::SandSlime => [51, 50, 0, 0],
                 _ => [0, 0, 0, 0],
             },
             x,
@@ -9277,10 +9281,10 @@ impl Npc {
             // lives on the App); this arm owns the tail the C# runs after
             // `AI()`: the spirit is noGravity/noTileCollide
             // (`NPC.cs:12750-12751`), so `UpdateNPC` takes the raw
-            // integration branch (`:90494-90498`).
+            // integration branch (`:91733-91737`).
             56 => {
-                // `:90473-90476` dead-band, `:90496-90498` stamps + raw
-                // integration, `:90499-90502` the wet buff strip.
+                // `:91712-91715` dead-band, `:91735-91737` stamps + raw
+                // integration, `:91738-91741` the wet strip.
                 self.integrate_no_tile_collide(world);
             }
             // `else if (this.aiStyle == 72)` (`NPC.cs:35443-35464`) — the
@@ -14258,7 +14262,7 @@ impl Npc {
     /// per-type latches below. The aiStyle-8/87 blocks ride their AI heads
     /// (`caster_hit_rearm`, `npc_ai_style87`) and are not duplicated here.
     fn strike_hit_latches(npcs: &mut [Npc], idx: usize) {
-        if matches!(npcs[idx].kind.cs_id(), 438 | 379) {
+        if matches!(npcs[idx].kind.cs_id(), 438 | 379) && npcs[idx].buffs.net_mode != 1 {
             // `:82261` — `num2 = (int)(0f - ai[3] - 1f)` (truncation).
             let num2 = (0.0f32 - npcs[idx].ai[3] - 1.0f32) as i32;
             if num2 > -1 {
@@ -14470,15 +14474,15 @@ impl Npc {
     /// index; the port's list compacts, so the stable uid carries the
     /// link — the Moon Lord parts' convention).
     fn martian_officer_bubble(&mut self) {
-        // `:56222-56230` — the spawn gate: `ai[2] == 0 && localAI[0] == 0
+        // `:56867-56875` — the spawn gate: `ai[2] == 0 && localAI[0] == 0
         // && Main.netMode != 1` (the host path folds true).
         if self.carrier_uid == 0 && self.local_ai[0] == 0.0 {
             self.wants_force_bubble = true;
-            // `:56226` — the `localAI[0] = -1` latch at request time.
+            // `:56871` — the `localAI[0] = -1` latch at request time.
             self.local_ai[0] = -1.0;
             self.net_update = true;
         }
-        // `:56231-56251` — the shield: a living linked bubble — or the one
+        // `:56876-56896` — the shield: a living linked bubble — or the one
         // this tick's drain is about to spawn from the request above (the
         // C# creates it synchronously, so it is active in the same pass)
         // — makes the officer untouchable; else the 180-tick re-spawn
@@ -16378,7 +16382,7 @@ impl Npc {
                     self.wants_fishron_bubbles.push((x as f32, y as f32));
                 }
                 FishronRequest::TrailBubble { x, y, vx, vy, target } => {
-                    // `NPC.cs:49481` — `Main.npc[num35].ai[3] =
+                    // `NPC.cs:50066` — `Main.npc[num36].ai[3] =
                     // (float)Main.rand.Next(80, 121) / 100f`, drawn
                     // inside this tick, after the NewNPC + the preset
                     // writes (the RNG order cite).
@@ -16400,11 +16404,11 @@ impl Npc {
     /// faithful arm (`npc_ai_style70::ai_style70`, `NPC.cs:35247-35320`).
     /// RNG census (the module's, preserved): the `target == 255` init draws
     /// FOUR (`Next(80,121)`, `Next(165,265)`, two `Next(-100,101)` —
-    /// `:34889-34891`) and EVERY tick draws TWO wind jitters
-    /// (`Next(-10,11)` X then Y, `:34903-34904`, the detonation tick
+    /// `:35252-35254`) and EVERY tick draws TWO wind jitters
+    /// (`Next(-10,11)` X then Y, `:35266-35267`, the detonation tick
     /// included — the draws precede the fuse's early return). All on the
     /// caller's UpdateNPCs stream. The phase-7 trail presets short-circuit
-    /// the init (the spawn site seeds target/velocity/ai[3], `:49477-49481`).
+    /// the init (the spawn site seeds target/velocity/ai[3], `:50062-50066`).
     fn ai_070_bubble(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         let cand = crate::npc_target::session_candidate(player);
         // `Main.windSpeedCurrent` — the sim pre-stamps it onto the bubble
@@ -16419,7 +16423,7 @@ impl Npc {
         let just_hit = self.just_hit;
         let out = crate::npc_ai_style70::ai_style70(self, world, &[cand], wind, just_hit, 0, rng);
         if out.detonated {
-            // `:34943-34946` — life = 0 (the arm wrote it), HitEffect()
+            // `:35301-35310` — life = 0 (the arm wrote it), HitEffect()
             // (the documented dust skip; its sound 4 style 3 IS the
             // NPCDeath3 cue the death pass plays), active = false +
             // return: NO checkDead, NO loot (value 0). The port's death
@@ -16442,7 +16446,7 @@ impl Npc {
     }
 
     /// S1-D-3 W-9 wiring — the aiStyle-71 adapter: the Sharkron pair's
-    /// faithful arm (`npc_ai_style71::ai_style71`, `NPC.cs:34958-35079`).
+    /// faithful arm (`npc_ai_style71::ai_style71`, `NPC.cs:35321-35442`).
     /// RNG census (the module's, preserved): ZERO draws — the arm has no
     /// `Next`/`NextFloat` and `TargetClosest` is RNG-free, so no stream
     /// parameter. The noGravity/noTileCollide writes ride the outcome; the
@@ -16462,7 +16466,7 @@ impl Npc {
         };
         let out = crate::npc_ai_style71::ai_style71(self, world, &[cand], npc_type, 0);
         if out.died_in_tiles {
-            // `:35057-35066` — DeathSound + life = 0 + HitEffect +
+            // `:35420-35430` — DeathSound + life = 0 + HitEffect +
             // active = false, return (no checkDead, no loot — value 0).
             // The death retain drops the slot and plays the NPCDeath1
             // cue (the same sound the C# plays here); the dust/gore arm
@@ -16499,7 +16503,7 @@ impl Npc {
             self.apply_depth_gravity(world);
         }
         // The noTileCollide integration (`NPC.cs:91733-91742`): the arm
-        // sets noTileCollide = true every tick (`:34960`), so the tail's
+        // sets noTileCollide = true every tick (`:35323`), so the tail's
         // `oldPosition` stamp + position add run — the shared helper also
         // carries the ±0.005 X dead-band (`:91712`) and the wet strip.
         self.integrate_no_tile_collide(world);
@@ -16507,9 +16511,9 @@ impl Npc {
 
     /// W4-c9 wiring — the aiStyle-67 adapter: the snail wall-crawler
     /// family's faithful arm (`npc_ai_style67::snail_ai_step`,
-    /// `NPC.cs:34348-34622`). RNG census (the module's, preserved): the
-    /// 359-only scale `Next(80,111)` once (`:34381`) and the `Next(7200)`
-    /// fall roll while `ai[2] == 0` (`:34411`, gate-fail draw consumed) —
+    /// `NPC.cs:34707-34981`). RNG census (the module's, preserved): the
+    /// 359-only scale `Next(80,111)` once (`:34740`) and the `Next(7200)`
+    /// fall roll while `ai[2] == 0` (`:34770`, gate-fail draw consumed) —
     /// both on the caller's UpdateNPCs stream. The adapter owns:
     /// * the shimmer seam — `GetShimmered`'s statue despawn
     ///   (`:91550-91560`: noSpawnCycle + active=false; the port despawns
@@ -16553,7 +16557,7 @@ impl Npc {
         let ctx = crate::npc_ai_style67::SnailCtx::stock(npc_type);
         let ev = crate::npc_ai_style67::snail_ai_step(self, &ctx, world, &[cand], rng, 0);
         // The lights ride the draw-side `EntityLights` feed. a04-s118-4: the
-        // machine's PRE-move request (`NPC.cs:34387`/`:34391`, cast inside
+        // machine's PRE-move request (`NPC.cs:34746`/`:34750`, cast inside
         // `AI()` before `UpdateCollision`) is kept on the Npc and preferred by
         // the feed over a post-step re-derive.
         self.snail_light = ev.light;
@@ -16639,16 +16643,16 @@ impl Npc {
     // the truncated union body dropped).
 
     /// W4-c10 — the aiStyle-68 adapter: the waterfowl swimmers' faithful
-    /// arm (`npc_ai_style68::ai_style_68`, `NPC.cs:34623-34879`). The
+    /// arm (`npc_ai_style68::ai_style_68`, `NPC.cs:34982-35242`). The
     /// seams: this tick's `Entity.wet` (the `is_wet` pass, the
     /// `update_swimmer` convention), the session player as the slot-0
     /// `Style24Player` (the live `luck()` + the sim-stamped
-    /// `player_is_cenx` — the poop gate's two reads, `NPC.cs:34629`),
+    /// `player_is_cenx` — the poop gate's two reads, `NPC.cs:34988`),
     /// `Main.netMode` 0 (the port is single-player) and the ticker 0
     /// stand-in (the `npc_ai_bat` convention). The out-requests:
     /// * `poop_shot` → the 1080 BirdDroppings through `wants_hostile_shot`
     ///   (the C# `NewProjectile(..., player.Center.X, base.Center.Y, 0f,
-    ///   0f, 1080, 0, 0f)`, `:34632` — the drain's `spawn_hostile` applies
+    ///   0f, 1080, 0, 0f)`, `:34991` — the drain's `spawn_hostile` applies
     ///   `SetDefaults`; the position rides the module's carried pair, the
     ///   stinger drain's convention);
     /// * `transform` → the dry landing's walker reveal: the module's
@@ -16690,7 +16694,7 @@ impl Npc {
         let ty = self.kind.cs_id() as i32;
         let out = crate::npc_ai_style68::ai_style_68(self, ty, world, &ctx, rng);
         if let Some((sx, sy)) = out.poop_shot {
-            // `:34632` — the BirdDroppings 1080, zero velocity/damage/kb.
+            // `:34991` — the BirdDroppings 1080, zero velocity/damage/kb.
             self.wants_hostile_shot
                 .push((crate::projectile::BIRD_DROPPINGS, sx, sy, 0.0, 0.0, 0));
         }
@@ -18318,7 +18322,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-117 arm (`NPC.cs:47127-47472`), the Blood Nautilus.
+    /// The `AI()` aiStyle-117 arm (`NPC.cs:47703-48096`), the Blood Nautilus.
     fn axis_style117(
         &mut self,
         world: &World,
@@ -18373,7 +18377,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-118 arm (`NPC.cs:47071-47125`), the Seahorses.
+    /// The `AI()` aiStyle-118 arm (`NPC.cs:47647-47702`), the Seahorses.
     fn axis_style118(
         &mut self,
         world: &World,
@@ -18388,7 +18392,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), out.no_gravity);
     }
 
-    /// The `AI()` aiStyle-119 arm (`NPC.cs:46984-47069`), the Dandelion.
+    /// The `AI()` aiStyle-119 arm (`NPC.cs:47559-47645`), the Dandelion.
     fn axis_style119(
         &mut self,
         world: &World,
@@ -18427,7 +18431,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-121 arm (`NPC.cs:45202-45812`), the Queen Slime.
+    /// The `AI()` aiStyle-121 arm (`NPC.cs:45758-46391`), the Queen Slime.
     fn axis_style121(
         &mut self,
         world: &World,
@@ -18498,17 +18502,14 @@ impl Npc {
                 backref_slot: None,
             });
         }
-        if let Some((_, _, rgb)) = out.light {
-            // `:45217` — `AddLight(base.Center, ...)` takes PIXEL centre
-            // coordinates, but `wants_ai_light` carries TILE coords; the
-            // `queen_slime_light` twin does the Centre truncation.
-            let (w, h) = self.size();
-            let (lx, ly, _) = crate::npc_lights_a::queen_slime_light(
-                Vec2::new(self.x, self.y),
-                w,
-                h,
-            );
-            self.wants_ai_light.push((lx, ly, rgb));
+        if let Some((cx, cy, rgb)) = out.light {
+            // `:45773` — `AddLight(base.Center, ...)` runs at the TOP of
+            // AI_121, BEFORE the state-2 teleport / the tail scale re-box;
+            // the module returns that pre-AI pixel Centre (`style121_step`).
+            // `wants_ai_light` carries TILE coords with the Vector2
+            // overload's quotient truncation (`Lighting.cs:146`).
+            self.wants_ai_light
+                .push(((cx / TILE_PX) as i32, (cy / TILE_PX) as i32, rgb));
         }
         // The tracked cues: Item167 (the slam) and PlaySound(65) (the roar).
         for (kind, style, x, y) in out.sounds {
@@ -18532,7 +18533,7 @@ impl Npc {
         self.axis_band_integrate(world, out.no_tile_collide, out.no_gravity);
     }
 
-    /// The `AI()` aiStyle-122 arm (`NPC.cs:44843-44882`), the Pirate Ghost.
+    /// The `AI()` aiStyle-122 arm (`NPC.cs:45362-45402`), the Pirate Ghost.
     fn axis_style122(
         &mut self,
         world: &World,
@@ -18649,7 +18650,7 @@ impl Npc {
         self.axis_band_integrate(world, self.kind.no_tile_collide(), self.kind.no_gravity());
     }
 
-    /// The `AI()` aiStyle-126 arm (`NPC.cs:43439-43681`), the Statue Mimic.
+    /// The `AI()` aiStyle-126 arm (`NPC.cs:43933-44175`), the Statue Mimic.
     fn axis_style126(
         &mut self,
         world: &World,
@@ -18660,17 +18661,13 @@ impl Npc {
         _gore: Option<&mut tr_core::gore::GorePool>,
     ) {
         let cand = crate::npc_target::session_candidate(&*player);
-        // F9 — `WorldGen.genRand` is a live world-gen stream the NPC tick
-        // cannot reach; keep ONE persistent per-NPC stream (seeded from the
-        // uid) instead of reseeding `UnifiedRandom::new(uid)` every tick.
-        let mut gen_rand = self
-            .gen_rand
-            .take()
-            .unwrap_or_else(|| UnifiedRandom::new(self.uid as i32));
+        // `NPC.cs:43951` — `WorldGen.GetRandomStatueStyleForStatueMimics()`
+        // draws on `WorldGen.genRand`, which is `Main.rand`
+        // (`WorldGen.cs:4349`): the style rolls ride the same `rng`
+        // (Main.rand) stream as the teleport rolls (audit 4 c7774/c7775).
         let mut env = crate::npc_ai_style126::Style126Env {
             world,
             rng,
-            gen_rand: &mut gen_rand,
             players: &[cand],
             net_mode: 0,
             no_tile_collide: self.live_no_tile_collide,
@@ -18678,7 +18675,6 @@ impl Npc {
             ticker: 0,
         };
         let out = crate::npc_ai_style126::style126_step(self, &mut env);
-        self.gen_rand = Some(gen_rand);
         // `NPC.cs:43935-43938` reads the LIVE `noTileCollide` field the arm
         // itself sets (`:44117`/`:44164-44172`): latch the arm's write back
         // so next tick's env (and the wet-clear) sees it.
@@ -19068,7 +19064,7 @@ impl Npc {
             }
             // W4-g4 P3 (the W4-d22 reconcile fold) — the engineer (386)
             // and the zapper (389) carry their `AI_003_Fighters` confused
-            // resets (`NPC.cs:58986-58989` / `:59048-59051`) ahead of the
+            // resets (`NPC.cs:59676-59678` / `:59738-59740`) ahead of the
             // walker: the Confused debuff (31) parks the work timer at
             // −60. The engineer's turret-spawn cycle and the zapper's zap
             // shot are unported (the deferred per-type head machines) —
@@ -39193,7 +39189,13 @@ impl Npc {
                 // fist kinds SWAPPED; the S1-D-3 audit FIXED the pushes
                 // below — the old "preserved swap" comment described the
                 // v1, not this code.
-                if self.caster_counter == 0 && self.cast_windup == 0 {
+                // `NPC.cs:19571` — `if (Main.netMode != 1)`: a client never
+                // spawns the parts locally (audit 4 c25689). The
+                // `localAI[0] = 1f` latch sits inside the same gate in C#.
+                if self.buffs.net_mode != 1
+                    && self.caster_counter == 0
+                    && self.cast_windup == 0
+                {
                     self.caster_counter = 1;
                     self.wants_sphere
                         .push((NpcKind::GolemFistLeft, cx - 84.0, cy - 9.0, 0.0));
@@ -39821,7 +39823,10 @@ impl Npc {
         // port rolls the same draws at this slot turn and queues each
         // `NewNPC` on `wants_npc_spawn` for the sim's post-loop drain
         // (`world_sim/npcs.rs::update_brain_state`, NO further draws there).
-        if self.brain_local[0] == 0.0 {
+        // `NPC.cs:32656` — `if (Main.netMode != 1 && localAI[0] == 0f)`: a
+        // client never spawns the swarm locally nor draws the jitter/velocity
+        // rolls (audit 4 c25692).
+        if self.buffs.net_mode != 1 && self.brain_local[0] == 0.0 {
             self.brain_local[0] = 1.0;
             self.swarm_done = true;
             let ftw = world
@@ -42269,9 +42274,16 @@ impl Npc {
     /// worm's resolved tile probe (0 on the world-free lane); the worm's
     /// `localAI[0]` pin copies back.
     fn find_frame_wave_c(&mut self, kind: crate::npc_findframe_c::FindFrameKind, slope: i32) {
+        // Audit 4 c11961/c11962: the C# `frameCounter` is a `double`
+        // (`NPC.cs:6499`); the counter rides `frame_counter_f64` (the
+        // case-520 / extra-11 convention), re-seeded when the f32 mirror
+        // was written elsewhere, and mirrored back to f32.
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_c::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
             local_ai0: self.local_ai[0],
@@ -42287,7 +42299,8 @@ impl Npc {
         };
         crate::npc_findframe_c::find_frame_c(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter_f64 = s.counter;
+        self.frame_counter = s.counter as f32;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
         self.local_ai[0] = s.local_ai0;
@@ -42834,9 +42847,12 @@ impl Npc {
     }
 
     /// The write-back half of both `ScaleStats` entries: the scaled life /
-    /// damage / knockback / defense land on the live seams. `value` and
-    /// `scale` are left alone (the port's `value()` reads the kind row; the
-    /// C# value curve is the documented money skip).
+    /// damage / knockback / defense / scale land on the live seams. `value`
+    /// is left alone (the port's `value()` reads the kind row; the
+    /// C# value curve is the documented money skip). `NPC.cs:18296`/`:18307`/
+    /// `:18409`/`:18418` mutate `scale` for the Expert/Master bosses (the
+    /// `scale_stats_by_difficulty_tweaks` arms), so the scaled value must land
+    /// back on the NPC (audit 4 c25718).
     fn write_scaled_stats(
         &mut self,
         s: crate::npc_scaling::ScalingStats,
@@ -42846,6 +42862,7 @@ impl Npc {
         self.max_hp = s.life_max;
         self.hp = s.life;
         self.difficulty = s.difficulty;
+        self.scale = s.scale;
         // `NPC.cs:18200-18202` — the count the scale sampled is retained so
         // the `23` codec can report it (`NetMessage.cs:713`).
         self.stats_scaled_for_players = s.stats_scaled_for_players.clamp(1, 255) as u8;
@@ -43410,9 +43427,14 @@ impl Npc {
     /// `NPC.cs:71590-71596`/`:70887-70905`); `local_ai[0]` the truffle
     /// worm's `-2f` pin (`:71122`).
     fn find_frame_wave_high2(&mut self, kind: crate::npc_findframe_high2::FindFrameKind) {
+        // Shares wave C's `FrameState`; the C# `frameCounter` is a `double`
+        // (`NPC.cs:6499`), so the counter rides `frame_counter_f64`.
+        if self.frame_counter_f64 as f32 != self.frame_counter {
+            self.frame_counter_f64 = self.frame_counter as f64;
+        }
         let mut s = crate::npc_findframe_high2::FrameState {
             row: self.frame,
-            counter: self.frame_counter,
+            counter: self.frame_counter_f64,
             sprite_dir: self.sprite_dir,
             rotation: self.rotation,
             local_ai0: self.local_ai[0],
@@ -43425,7 +43447,8 @@ impl Npc {
         };
         crate::npc_findframe_high2::find_frame_high2(kind, &mut s, &i);
         self.frame = s.row;
-        self.frame_counter = s.counter;
+        self.frame_counter_f64 = s.counter;
+        self.frame_counter = s.counter as f32;
         self.sprite_dir = s.sprite_dir;
         self.rotation = s.rotation;
         self.local_ai[0] = s.local_ai0;
@@ -67807,9 +67830,15 @@ impl Npc {
                 self.frame = s.row;
             }
             NpcKind::DD2LanePortal => {
+                // C# `frameCounter` is a double: the accumulator rides
+                // `frame_counter_f64` (re-seeded when the f32 mirror was
+                // written elsewhere) and the f32 mirror is written back.
+                if self.frame_counter_f64 as f32 != self.frame_counter {
+                    self.frame_counter_f64 = self.frame_counter as f64;
+                }
                 let mut s = crate::npc_findframe_extra10::FrameState {
                     row: self.frame,
-                    counter: self.frame_counter,
+                    counter: self.frame_counter_f64,
                     sprite_dir: self.sprite_dir,
                     rotation: self.rotation,
                 };
@@ -67826,7 +67855,8 @@ impl Npc {
                     &i,
                 );
                 self.frame = s.row;
-                self.frame_counter = s.counter;
+                self.frame_counter_f64 = s.counter;
+                self.frame_counter = s.counter as f32;
                 self.sprite_dir = s.sprite_dir;
                 self.rotation = s.rotation;
             }
@@ -67838,9 +67868,12 @@ impl Npc {
             | NpcKind::SandsharkCorrupt
             | NpcKind::SandsharkCrimson
             | NpcKind::SandsharkHallow => {
+                if self.frame_counter_f64 as f32 != self.frame_counter {
+                    self.frame_counter_f64 = self.frame_counter as f64;
+                }
                 let mut s = crate::npc_findframe_extra10::FrameState {
                     row: self.frame,
-                    counter: self.frame_counter,
+                    counter: self.frame_counter_f64,
                     sprite_dir: self.sprite_dir,
                     rotation: self.rotation,
                 };
@@ -67857,7 +67890,8 @@ impl Npc {
                     crate::npc_findframe_extra10::find_frame_extra10(k, &mut s, &i);
                 }
                 self.frame = s.row;
-                self.frame_counter = s.counter;
+                self.frame_counter_f64 = s.counter;
+                self.frame_counter = s.counter as f32;
                 self.sprite_dir = s.sprite_dir;
             }
             _ => {}

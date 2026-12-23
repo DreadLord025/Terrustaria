@@ -696,7 +696,7 @@ impl App {
                         }
                         _ => {
                             // `DifficultySliderPower.UpdateInfoFromSliderValueCache`
-                            // (`:1018-1028`).
+                            // (`:1023-1035`).
                             if v != self.journey.difficulty_cache {
                                 self.journey.difficulty_cache = v;
                                 self.creative_powers.set(
@@ -1036,11 +1036,12 @@ impl App {
             }
             return true;
         }
-        if right && crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)) {
-            // `SearchBox_OnRightClick` (`:230-237`): clear + start writing.
-            if self.ui_right_press {
-                self.ui_right_press = false;
-            }
+        // `SearchBox_OnRightClick` (`UIWrappedSearchBar.cs:231-238`), an
+        // `OnRightClick` UI event: one shot per press edge (`self.ui_right_press`),
+        // never re-fired while RMB is held (`place_down` stays for the slots).
+        if self.ui_right_press && crate::ui::in_rect(self.hud_pointer(), j::search_box_rect(l)) {
+            // `SearchBox_OnRightClick`: clear + start writing.
+            self.ui_right_press = false;
             self.journey.search.clear();
             self.journey.search_writing = true;
             crate::ui::crafting::set_search_focused(false);
@@ -1160,24 +1161,24 @@ impl App {
                 if self.swing > 0.0 {
                     return true;
                 }
-                // The `superFastStack + 1` pickup loop (`ItemSlot.cs:1704`),
-                // context 29 does NOT drain the cell (`:1739-1742`).
+                // The `superFastStack + 1` pickup loop (`ItemSlot.cs:1683-1691`),
+                // context 29 does NOT drain the cell (`:1717-1720`).
                 if self.ui_right_press {
                     self.ui_right_press = false;
                 }
                 if self.stack_split <= 1 {
-                    let transfers = self.super_fast_stack + 1; // `:1704`
+                    let transfers = self.super_fast_stack + 1; // `:1682`
                     for _ in 0..transfers {
                         let can = self.mouse_item.count == 0
                             || (self.mouse_item.kind == kind
                                 && self.mouse_item.prefix == 0
                                 && self.mouse_item.count < crate::registry::max_stack(kind));
                         if !can {
-                            break; // `:1707`
+                            break; // `:1685`
                         }
                         if self.mouse_item.count == 0 {
                             // `PickupItemIntoMouse` context 29 (`ItemSlot.cs:
-                            // 1700-1704`): `SetDefaults` + `OnCreated` swaps a
+                            // 1695-1716`): `SetDefaults` + `OnCreated` swaps a
                             // ShellphoneDummy (5437) to 5358, so the next
                             // iteration's `CanStack` against the grid's 5437
                             // stops the `superFastStack + 1` loop after one.
@@ -1359,8 +1360,8 @@ impl App {
     }
 
     /// The weather sliders' shared set arm — the wind target write
-    /// (`CreativePowers.cs:1188-1191`) or the rain power's Start/Stop ladder
-    /// (`:1320-1330`).
+    /// (`CreativePowers.cs:1207-1210`) or the rain power's Start/Stop ladder
+    /// (`:1339-1349`).
     fn journey_set_weather_slider(&mut self, wind: bool, v: f32) {
         if wind {
             let target = crate::creative::wind_target_from_cache(v);
@@ -1411,7 +1412,7 @@ impl App {
             return true;
         }
         // The spawn-rate slider's labels (`topText/middleText/bottomText_
-        // OnClick`, `CreativePowers.cs:1672-1688`): x10/x1/x0 → 1/0.5/0.
+        // OnClick`, `CreativePowers.cs:1695-1711`): x10/x1/x0 → 1/0.5/0.
         if self.journey.personal_sub == 1 {
             let panel = j::spawn_slider_panel(l);
             let sizes: [[f32; 2]; 3] = std::array::from_fn(|k| {
@@ -1446,7 +1447,7 @@ impl App {
     }
 
     /// The difficulty slider's clicks (`DifficultySliderPower.ProvideSlider`'s
-    /// indication icons, `CreativePowers.cs:1049-1071`, + the bar's
+    /// indication icons, `CreativePowers.cs:1049-1051,1055-1077`, + the bar's
     /// press-to-set): the four icons set the caches 1/0.66/0.33/0, the bar
     /// sets the drag value; both derive the strength.
     fn journey_difficulty_clicks(&mut self, l: &j::Layout, left: bool) -> bool {
@@ -1482,7 +1483,7 @@ impl App {
     }
 
     /// The difficulty cache + derived strength write
-    /// (`UpdateInfoFromSliderValueCache`, `CreativePowers.cs:1018-1028`).
+    /// (`UpdateInfoFromSliderValueCache`, `CreativePowers.cs:1023-1035`).
     fn journey_set_difficulty(&mut self, v: f32) {
         self.journey.difficulty_cache = v;
         self.creative_powers.set(
@@ -1561,14 +1562,14 @@ impl App {
             && self.journey.category == j::CATEGORY_RESEARCH
     }
 
-    /// `OverrideLeftClick`'s cursor-9 research arm (`ItemSlot.cs:815-820`):
+    /// `OverrideLeftClick`'s cursor-9 research arm (`ItemSlot.cs:785-792`):
     /// `SwapItem` into the sacrifice slot, sound 7, then
     /// `SacrificeItemInSacrificeSlot` — the whole stack sacrifices at once
     /// (the excess returns via `GetItem`, staying in the slot when it does
     /// not fit).
     pub(crate) fn journey_shift_sacrifice(&mut self, slot: usize) {
         std::mem::swap(&mut self.inventory[slot], &mut self.journey.sacrifice);
-        // `SoundEngine.PlaySound(7)` (`:818`).
+        // `SoundEngine.PlaySound(7)` (`:790`).
         self.audio.play_grab_sound(-1.0, -1.0, self.rngs.global());
         let excess = j::sacrifice_confirm(&mut self.journey, &mut self.research);
         if excess {

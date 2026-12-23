@@ -583,8 +583,8 @@ pub(crate) struct GenVars {
     pub(crate) m_cave_y: [i32; 30],
     /// `GenVars.numTunnels`/`tunnelX` (`GenVars.cs:234-238`, the 50-slot
     /// array `:459`): the Tunnels pass's anchor ledger (`WorldGen.cs:11773`).
-    /// Read by the Lakes pass's 100-tile veto (`:14607-14614`) — C-2,
-    /// `step_liquids` → [`liquids::place_liquids`].
+    /// Read by the Lakes pass's 100-tile veto (`:14676-14683`) — C-2,
+    /// `step_liquids` → [`liquids::pass_lakes`].
     pub(crate) tunnel_x: Vec<i32>,
     pub(crate) num_tunnels: i32,
     /// `WorldGen.SavedOreTiers` (`WorldGen.cs:3283-3297`, rolled once in
@@ -2731,14 +2731,28 @@ fn reset_to_type(world: &mut World, x: i32, y: i32, kind: u16) {
         t.flags = crate::tile::FLAG_ACTIVE;
         t.set_slope(0);
         t.set_paint(0);
+        t.wall_frame = 0;
         t.kind = kind;
         t.frame_x = 0;
         t.frame_y = 0;
     }
     // `bTileHeader = bTileHeader2 = bTileHeader3 = 0` (`Tile.cs:253-255`):
     // the wall paint and the Echo/Glow coating bits live in `World::extras`
-    // in the port, so clear them with the headers (c3338).
+    // in the port, so clear them with the headers (c3338). The wall frame,
+    // the frame-number pair (`bTileHeader2/3`) and the four wire colours
+    // (`sTileHeader` bits 0x80-0x200 + `bTileHeader` 0x80) clear too
+    // (audit 4 c31208).
     world.set_extras_at(idx, 0);
+    world.set_frame_number(idx, 0);
+    world.set_wall_frame_number(idx, 0);
+    for color in [
+        crate::wiring::WireColor::Red,
+        crate::wiring::WireColor::Blue,
+        crate::wiring::WireColor::Green,
+        crate::wiring::WireColor::Yellow,
+    ] {
+        world.wires.set(x, y, color, false);
+    }
 }
 
 /// The vanilla `GenerateWorld` tail (`WorldGen.cs:22621-22645`): the seed
@@ -2915,7 +2929,7 @@ fn do_extra_liquid_finish(
         let mut sys = crate::liquid::LiquidSystem::new(world);
         sys.set_gen_settle_context(gv.water_line, gv.lava_line, remix);
         sys.set_gen_shimmer_position(gv.shimmer_position);
-        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world)));
+        sys.set_gen_dungeon_context(Some(super::settle_liquids::dungeon_context(world, gv)));
         sys.quick_water(world, &mut rng.0, -1, -1);
     }
     // `Liquid.cs:144-147`: `LiquidInteractionsCleanup` is
@@ -2964,18 +2978,16 @@ fn do_extra_liquid_finish(
 
 /// `SecretSeed.DoNoSurface` (`WorldGen.cs:1025-1041`).
 ///
-/// PARTIAL (c3339): the dispatch and the `4 * W/4200`
-/// `dropMeteor(spawnUnderGround: true)` loop are wired, but two cross-file
-/// gaps keep the arm from matching the C#:
-/// - the port's `meteor::drop_meteor` (`meteor.rs:335`) early-returns on
-///   `world.world_surface <= 50.0`, and a `noSurface` world publishes
-///   `world_surface = 25.0` — while C# takes its `isGeneratingOrLoadingWorld`
-///   branch (`WorldGen.cs:6186-6228`, no `isThereAWorldSurface` / ore-cap
-///   checks). The loop is inert until `meteor.rs` grows a generation entry;
-/// - the `RandomizeWorldSpawn()` tail (`:1035-1039`) needs
-///   `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`, the
-///   collision-backed 5000-attempt search whose `Collision.*` helpers are not
-///   in tr-core), so it stays a documented gap (see the F162 report).
+/// The `4 * W/4200` `dropMeteor(spawnUnderGround: true)` loop rides the
+/// generation entry (`meteor::drop_meteor_generating`): C# takes its
+/// `isGeneratingOrLoadingWorld` branch (`WorldGen.cs:6186-6228`, no
+/// `isThereAWorldSurface` / active-player / ore-cap checks), so the buried
+/// picks run even though a `noSurface` world publishes `world_surface = 25.0`.
+///
+/// PARTIAL (c3339): the `RandomizeWorldSpawn()` tail (`:1035-1039`) needs
+/// `Utils.CheckForGoodTeleportationSpot` (`Utils.cs:518-649`, the
+/// collision-backed 5000-attempt search whose `Collision.*` helpers are not
+/// in tr-core), so it stays a documented gap (see the F162 report).
 fn do_no_surface(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     use crate::seeds::SeedFlags;
     if opts.flags.contains(SeedFlags::SKYBLOCK) {
@@ -2985,14 +2997,14 @@ fn do_no_surface(world: &mut World, rng: &mut Rng, opts: &GenOptions) {
     // `dropMeteor(spawnUnderGround: true)` per iteration.
     let count = (4.0 * (world.width as f64 / 4200.0)) as i32;
     // During generation the C# `dropMeteor` takes the
-    // `isGeneratingOrLoadingWorld` branch (no player scan, no ore cap —
-    // `WorldGen.cs:6186-6228`); the port's entry still requires a player rect
-    // (`meteor.rs:340`), so hand it a 1px rect far outside any impact box
-    // with `ignore_players = true` (the `meteor.rs` FAR_PLAYER convention).
+    // `isGeneratingOrLoadingWorld` branch (`WorldGen.cs:6186-6228`): flag is
+    // forced false, the surface/player/ore-cap guards are skipped. The entry
+    // still takes the entity rects for `meteor`'s impact box; a 1px rect far
+    // outside any world with `ignore_players = true` keeps the veto off.
     const FAR_PLAYER: [[f32; 4]; 1] = [[-100_000.0, -100_000.0, 1.0, 1.0]];
     let spawn_x = world.spawn_x;
     for _ in 0..count {
-        super::meteor::drop_meteor(
+        super::meteor::drop_meteor_generating(
             world,
             spawn_x,
             &mut rng.0,
@@ -4594,9 +4606,8 @@ fn step_liquids(
     _pass_config: &ConfigSection,
 ) {
     let width = world.width;
-    // A local copy of the layer anchors — the liquid pass needs the map
-    // mutable (`heights` lowers to the carved floor) and the layers
-    // immutable at the same time.
+    // A local copy of the layer anchors — the Lakes pass needs the world
+    // mutable and the layers immutable at the same time.
     let layers = {
         let l = gv.layers();
         Layers {
@@ -4611,7 +4622,8 @@ fn step_liquids(
         }
     };
     // C-2: the Tunnels anchor ledger feeds the Lakes veto
-    // (`WorldGen.cs:14607-14614`). Copy it out so `map_mut` can borrow `gv`.
+    // (`WorldGen.cs:14676-14683`). Copy it out so `pass_lakes` can borrow the
+    // world and the anchors without borrowing `gv`.
     let tunnel_x = gv.tunnel_x.clone();
     let num_tunnels = gv.num_tunnels;
     // f001/c3277 follow-up: the faithful `Lakes` pass + `SonOfLakinater`
@@ -4758,6 +4770,7 @@ fn step_dungeon(
             world,
             dungeon_x,
             entrance_surface_row,
+            0,
             &mut hall,
             &setup,
             streams.chest_stock.as_deref_mut(),
@@ -4788,6 +4801,7 @@ fn step_dungeon(
                 world,
                 loc,
                 surface_row,
+                i as i32,
                 &mut hall,
                 &dual.setups[i],
                 streams.chest_stock.as_deref_mut(),
@@ -8383,6 +8397,25 @@ fn step_world_tail(
     world.set_surface_bg_style(7, styles.ocean);
     world.set_surface_bg_style(8, styles.mushroom);
     world.set_surface_bg_style(9, styles.underworld);
+    // `TreeTops.CopyExistingWorldInfoForWorldGeneration()` (`WorldGen.cs:11369`,
+    // `TreeTopsInfo.cs:212-232`): seed the 13 `_variations` once from the rolled
+    // `treeStyle` / `setBG` styles; `SyncSend` (`TreeTopsInfo.cs:65-71`) then
+    // writes `world.tree_tops` verbatim with no send-time fallback.
+    world.tree_tops = [
+        world.tree_style[0] as u8,
+        world.tree_style[1] as u8,
+        world.tree_style[2] as u8,
+        world.tree_style[3] as u8,
+        world.corrupt_bg_style,
+        world.jungle_bg_style,
+        world.snow_bg_style,
+        world.hallow_bg_style,
+        world.crimson_bg_style,
+        world.desert_bg_style,
+        world.ocean_bg_style,
+        world.mushroom_bg_style,
+        world.underworld_bg_style,
+    ];
     // `Main.moonType = Main.rand.Next(9)` (`Main.cs:10873` boot / the worldgen
     // `RandomizeMoonState` `WorldGen.cs:7787`), drawn from the same generator
     // here so it is fixed for the seed; the phase starts at 0. The cave block
@@ -10513,7 +10546,8 @@ mod tests {
     /// Flowers `:20447`), `mushrooms` (vanilla Mushrooms `:20599`),
     /// `random gems` (vanilla Random Gems `:20729`) and `moss grass`
     /// (vanilla Moss Grass `:20769`) between `vines` and `muds walls in
-    /// jungle`, so the adjacency is +5 now — the relative pair itself
+    /// jungle`, plus audit 4 c31184's `exposed gems` (Gems In Ice Biome
+    /// `:20859`), so the adjacency is +6 now — the relative pair itself
     /// still holds.
     #[test]
     fn test_DW_5_3_new_steps_sit_in_their_vanilla_positions() {
@@ -10545,16 +10579,11 @@ mod tests {
         assert!(cpos("Muds Walls In Jungle") > cpos("Vines"));
     }
 
-    /// DW-5.6: the four M5-STRUCT-5 cave-decor steps sit in their vanilla
-    /// positions тАФ `spider caves` + `gem caves` + `moss` between the chest
-    /// family and `altars` (vanilla Underwater Chests `:17245` тЖТ Spider
-    /// Caves `:17469` тЖТ Gem Caves `:17542` тЖТ Moss `:17587` тЖТ Jungle Temple
-    /// `:17701`, with the port's `lihzahrd temple` standing in for the
-    /// temple; the d103 `water chests` slot sits late over the buried-chest
-    /// core тАФ W4-c33's between-chests registration dropped, matrix-88
-    /// ┬з2.9), and `webs and honey` immediately
-    /// before `mushroom and jungle plants` (vanilla Webs And Honey
-    /// `:19995` тЖТ Glowing Mushrooms and Jungle Plants `:20122`).
+    /// DW-5.6 / audit 4 c31184-c31189: the cave-decor steps sit in their
+    /// AddPasses slots — `spider caves` + `gem caves` + `moss` after Water
+    /// Chests (`:17357`) and before Temple Part 2 (`:17823`) / Cave Walls
+    /// (`:17833`); `webs and honey` after Dye Plants (`:20143`) and before
+    /// Weeds (`:20226`).
     #[test]
     fn test_DW_5_6_cave_decor_steps_sit_in_their_vanilla_positions() {
         let names = executed_pass_names();
@@ -10995,6 +11024,27 @@ mod tests {
         assert_eq!(direct.snow_bg_style, via_pipeline.snow_bg_style);
         assert_eq!(direct.desert_bg_style, via_pipeline.desert_bg_style);
         assert_eq!(direct.ocean_bg_style, via_pipeline.ocean_bg_style);
+        // `WorldGen.cs:11369`: the worldgen tail seeds the 13 `_variations` from
+        // the rolled treeStyle / setBG styles (`TreeTopsInfo.cs:212-232`).
+        assert_eq!(
+            via_pipeline.tree_tops,
+            [
+                via_pipeline.tree_style[0] as u8,
+                via_pipeline.tree_style[1] as u8,
+                via_pipeline.tree_style[2] as u8,
+                via_pipeline.tree_style[3] as u8,
+                via_pipeline.corrupt_bg_style,
+                via_pipeline.jungle_bg_style,
+                via_pipeline.snow_bg_style,
+                via_pipeline.hallow_bg_style,
+                via_pipeline.crimson_bg_style,
+                via_pipeline.desert_bg_style,
+                via_pipeline.ocean_bg_style,
+                via_pipeline.mushroom_bg_style,
+                via_pipeline.underworld_bg_style,
+            ],
+            "worldgen seeds tree_tops from tree_style/setBG"
+        );
         assert_eq!(direct.frame_important, via_pipeline.frame_important);
     }
 

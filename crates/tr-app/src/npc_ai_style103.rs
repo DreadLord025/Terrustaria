@@ -469,7 +469,7 @@ pub fn style103_step(npc: &mut Npc, env: &Style103Env<'_>) -> Style103Outcome {
 pub fn shark_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
     let mut state = FrameState {
         row: frame_row,
-        counter: frame_counter,
+        counter: f64::from(frame_counter),
         ..FrameState::default()
     };
     find_frame_extra10(
@@ -477,7 +477,7 @@ pub fn shark_find_frame(frame_row: u32, frame_counter: f32) -> (u32, f32) {
         &mut state,
         &FrameInput::default(),
     );
-    (state.row, state.counter)
+    (state.row, state.counter as f32)
 }
 
 #[cfg(test)]

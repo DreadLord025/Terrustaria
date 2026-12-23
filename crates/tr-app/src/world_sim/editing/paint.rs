@@ -322,7 +322,13 @@ fn paint_wall_broadcast(app: &mut App, tx: i32, ty: i32, color: u8) -> bool {
 /// = tile coating (the `apply_edit` arm reads the id out of `tile`).
 fn paint_coat_tile_broadcast(app: &mut App, tx: i32, ty: i32, coat_id: u8) -> bool {
     let old_colors = coating_colors(app, tx, ty, true);
-    if !edit::paint_coat_tile(&mut app.world, tx, ty, coat_id) {
+    if !edit::paint_coat_tile(
+        &mut app.world,
+        tx,
+        ty,
+        coat_id,
+        app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+    ) {
         return false;
     }
     app.request_edit(tx, ty, 6, coat_id as u16);
@@ -809,7 +815,13 @@ mod tests {
     #[test]
     fn w4_g79_the_scraper_clears_the_coating_and_refuses_the_bare_cell() {
         let mut app = paint_app(1100);
-        assert!(edit::paint_coat_tile(&mut app.world, 10, 20, 1));
+        assert!(edit::paint_coat_tile(
+            &mut app.world,
+            10,
+            20,
+            1,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers)
+        ));
         assert!(use_paint_tool(&mut app, 10, 20, true, false));
         assert!(!app.world.tile(10, 20).unwrap().fullbright_block());
         // The id-0 dust colour is the OLD Glow colour, not Transparent.
@@ -960,13 +972,14 @@ mod tests {
         let mut w = object_world();
         let i = w.index(10, 20);
         w.tiles[i].wall = 1;
-        super::super::apply_edit(&mut w, 10, 20, 4, 1);
+        let mut rng = tr_core::UnifiedRandom::new(0);
+        super::super::apply_edit(&mut w, 10, 20, 4, 1, &mut rng);
         assert_eq!(w.tile(10, 20).unwrap().paint(), 1, "kind 4 tile paint");
-        super::super::apply_edit(&mut w, 10, 20, 5, 2);
+        super::super::apply_edit(&mut w, 10, 20, 5, 2, &mut rng);
         assert_eq!(w.wall_paint(10, 20), 2, "kind 5 wall paint");
-        super::super::apply_edit(&mut w, 10, 20, 6, 1);
+        super::super::apply_edit(&mut w, 10, 20, 6, 1, &mut rng);
         assert!(w.tile(10, 20).unwrap().fullbright_block(), "kind 6 Glow");
-        super::super::apply_edit(&mut w, 10, 20, 7, 2);
+        super::super::apply_edit(&mut w, 10, 20, 7, 2, &mut rng);
         assert!(w.invisible_wall(10, 20), "kind 7 Echo wall");
     }
 

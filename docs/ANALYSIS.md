@@ -5546,13 +5546,19 @@ geometry; the screens, coordinates and flow are in `docs/UI.md` в†’
   (the BUG-05 lobby shortcut); vanilla always starts on the world-less
   title screen.
 * **Host & Play's page chain (BUG-07).** Vanilla is character select ->
-  world select -> host password (`Main.cs:50719-50725` ->
-  `:66234-66238` -> `UIWorldListItem.cs:368-375` -> `menuMode 30`).
-  `App.menu_server` carries the intent; `WorldPlay` parks
-  `App.host_pending` and `swap_world` re-opens the `HostPassword` page over
-  the selected live world, so Accept's `Action::Host` hosts that world.
+  world select -> `UIWorldListItem.PlayGame` (`UIWorldListItem.cs:361-377`)
+  -> `Main.OpenMPHost()` (`Main.cs:53767-53773`: `menuMode = 888`,
+  `MenuUI.SetState(_multiplayerHost)` = `UIMultiplayerHostOptions`, whose
+  HostClick calls `Main.HostAndPlay`, `Main.cs:53359-53417`). `menuMode 30`
+  is not the Host-&-Play entry: it is the server-password prompt
+  (`Main.cs:50005-50070`, entered from server settings `:50146`) whose
+  Accept calls `HostAndPlay`. **Accepted deviation (a13-042):**
+  `UIMultiplayerHostOptions` is unported; `App.menu_server` carries the
+  intent, `WorldPlay` parks `App.host_pending` and opens the legacy
+  `Page::HostPassword` (`menuMode 30`) as the host-options stand-in over the
+  selected live world, so Accept's `Action::Host` hosts that world.
   Deviation: the port loads before asking for the password (its loader is
-  synchronous), not after `HostAndPlay` (`Main.cs:52018-52028`). The
+  synchronous), not after `HostAndPlay`. The
   menuMode-12 "Host & Play" ROW currently still opens page 30 directly —
   the root is `menu/pages.rs` (`Act::Nav(Page::HostPassword)`), which this
   task's ownership excluded; wiring the row to set `App.menu_server` and
@@ -6098,10 +6104,16 @@ then `TryMovingToRejectionMenuIfNeeded` (`:387-413`). The port now reproduces bo
 non-Journey world, or a non-Journey player on a Journey world. Both the Play
 button and `OnLeftDoubleClick`'s `PlayGame` route through it.
 
-* **Rejection surface.** C# sets `Main.statusText` and `menuMode = 1000000`
-  (the "cannot load" page). The port has no such page, so the wording is carried
-  by `App::front_hint` (already drawn under the front panel) and the launch is
-  refused вЂ” the deviation is the *page*, not the gate. The `SoundEngine.PlaySound(10)`
+* **Rejection surface (accepted deviation).** C# sets `Main.statusText` and
+  `menuMode = 1000000` (`UIWorldListItem.cs:379-405`) — a modal status page
+  whose only entry is Back (`Main.cs:52388-52403`: Back plays sound 11 and
+  returns to `menuMode = 6`), with the world-select controls no longer live.
+  The port has no such page: the wording is carried by `App::front_hint`
+  (drawn over the still-live `FrontScreen::WorldSelect`), the launch is
+  refused, and any *flow* click clears the hint while performing that click's
+  action (an idle click on empty space does not dismiss it). There is no Back
+  row and no sound 11 on dismissal. Deviation is the *modal page*, not the
+  gate; the `SoundEngine.PlaySound(10)`
   cue is kept (`Audio::play("Menu_Open")`).
 
 ## UI list clipping and the в€ћ-height parent (S1-H-2, 2026-11-13)
@@ -68947,10 +68959,11 @@ witnesses, the union keeps g22's test names):
   **g22b owns** (see below). The legacy 10 must NOT be invented onto the
   888 row.
 * `:51020` (mode-1000000 Back 11): the port has no rejection PAGE — the
-  notice rides `front_hint` (`app/flow.rs:379-384`, the entry plays 10 per
-  `UIWorldListItem.cs:391/400/407`, landed) and any click clears it
-  (`app/flow.rs:1250`). No Back row exists to carry the 11; recorded, not
-  invented.
+  notice rides `front_hint` (`app/flow.rs::world_play_click`, the entry
+  plays 10 per `UIWorldListItem.cs:383/392/399`, landed) and any *flow*
+  click clears it while performing that click's action (an idle click
+  keeps it; ANALYSIS "World select (S1-H-10)"). No Back row exists to carry
+  the 11; recorded, not invented.
 * `:51052` (mode-1000001 Back 11, no ExitAction): the only vanilla setter
   is the Workshop publish flow (`UIWorkshopPublishResourcePackListItem.cs:
   143`), which ALWAYS sets an ExitAction (its own 11 at `:151`) — the

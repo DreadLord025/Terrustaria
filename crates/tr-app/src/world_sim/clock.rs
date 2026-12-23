@@ -633,21 +633,20 @@ pub(crate) fn advance_time_with_events(
         // (`:67261-67307`), so roll it after this tail when the dawn prelude
         // ran. `stopEvents` keeps it draw-free.
         apply_start_day(app, blood_moon_was_up, false, force_seasons_before, is_client);
+        // `Main.cs:67229-67230`: the moon-score row, then the season-flip rows,
+        // ride BEFORE the eclipse/invasion cluster. `CheckForMoonEventsScoreDisplay`
+        // (`Main.cs:11242-11254`) and `CheckForMoonEventsStartingTemporarySeasons`
+        // (`Main.cs:11204-11240`) are both `netMode != 1` — a client emits neither.
+        if !is_client {
+            moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
+            apply_force_season_rows(app, force_seasons_before);
+        }
         if dawn_prelude_done && !stop_events && !is_client {
             let rng = app.rngs.stream(crate::app::RngKey::UpdateTime);
             eclipse_started = app.world.roll_dawn_events(rng, can_start_invasion);
             if eclipse_started {
                 let _ = app.notify_progression_net(2);
             }
-        }
-        // `Main.cs:67229-67230`: the moon-score row, then the season-flip rows,
-        // ride AFTER the party row and the achievement fan-out (the C# order).
-        // `CheckForMoonEventsScoreDisplay` (`Main.cs:11242-11254`) and
-        // `CheckForMoonEventsStartingTemporarySeasons` (`Main.cs:11204-11240`)
-        // are both `netMode != 1` — a client emits neither.
-        if !is_client {
-            moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
-            apply_force_season_rows(app, force_seasons_before);
         }
     }
     // W4-g52 audit — the boundary `SendData(7)` re-pushes
@@ -791,8 +790,9 @@ fn start_day_angler_swap(app: &mut App) {
 /// are one stream, interleaved in C# source order (c2658): the `Next(9)` gate
 /// → 3 picks, or 0 when the `Next(3)` gate hits, or 3 picks; then the
 /// `Next(3)` butterfly gate → the pick and the `Next(5)` gate.
-/// `fireFly*`/`stinkBugChance` have no `World` slot yet (the spawner bands are
-/// unported); `butterfly_chance` is written because the Ambience gate reads it.
+/// `fireFlyChance`/`fireFlyMultiple` persist on `World::firefly_chance` /
+/// `World::firefly_multiple` (the night firefly arm and the Lavafly extras
+/// read them); `fireFlyFriendly` has no reader yet (its draw still consumes).
 pub(crate) fn set_firefly_chances(world: &mut World, rng: &mut UnifiedRandom) {
     if rng.next_max(9) == 0 {
         world.firefly_chance = rng.next_range(5, 10);
@@ -1067,6 +1067,11 @@ pub(crate) fn broadcast_eclipse_start(app: &mut App) {
 /// that clears the flags (`:66986-66988`) runs on the *next* tick, after this
 /// spawn block — it is not the boundary reset.
 pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
+    // `Main.cs:66908`/`:66920`: both armed night spawns carry `netMode != 1` —
+    // a client never spawns the pending bosses locally.
+    if app.is_client() {
+        return;
+    }
     if app.world.day_time || app.world.time <= 4860.0 {
         return;
     }
@@ -1077,19 +1082,11 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
     if app.world.is_fast_forwarding() || should_normal_events_be_able_to_start(app) {
         return;
     }
-    // `Main.cs:65073`/`:65095`: the spawn candidate must be active, alive, on
-    // the right side of the surface AND pass `NPC.Spawner.CanSpawnEnemiesNear`
-    // (the Journey spawn-rate disable + the Moon-Lord proximity check) (F5).
-    let player_ok = match app.player.as_ref() {
-        Some(p) => {
-            p.hp > 0
-                && (p.y < app.world.world_surface as f32 * 16.0
-                    || app.world.spawn_y as f64 > app.world.world_surface)
-                && crate::world_sim::npcs::can_spawn_enemies_near(app, p)
-        }
-        None => false,
-    };
-    if !player_ok {
+    // `Main.cs:66910-66918`/`:66932-66955`: the C# walks all 255 player
+    // slots in order and spawns on the first active, alive, surface candidate
+    // that passes `NPC.Spawner.CanSpawnEnemiesNear` — slot 0 is the local
+    // `app.player`, the connected peers ride `remote_players` (F5).
+    let Some(slot) = night_boss_spawn_slot(app) else {
         // `Main.cs:66920-66957`: the armed spawn is discarded even when no
         // player qualifies — the C# `WorldGen.spawnHardBoss = 0` sits outside
         // the candidate loops (the early return skipped it).
@@ -1097,11 +1094,11 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
             app.world.spawn_hard_boss = 0;
         }
         return;
-    }
+    };
     if app.world.spawn_eye {
         // `:65075-65076`: `NPC.SpawnOnPlayer(k, 4); WorldGen.spawnEye =
         // false;` (the HasAwoken broadcast rides `spawn_on_player`).
-        crate::world_sim::npcs::spawn_on_player(app, 0, 4);
+        crate::world_sim::npcs::spawn_on_player(app, slot, 4);
         app.world.spawn_eye = false;
     }
     if app.world.spawn_hard_boss > 0 {
@@ -1109,20 +1106,65 @@ pub(crate) fn spawn_pending_night_bosses(app: &mut App) {
         if !any_boss {
             if app.world.seeds.mechdusa() {
                 // `:65097-65100`: `NPC.SpawnMechQueen(m)`.
-                crate::world_sim::npcs::spawn_mech_queen(app, 0);
+                crate::world_sim::npcs::spawn_mech_queen(app, slot);
             } else {
                 match app.world.spawn_hard_boss {
-                    1 => crate::world_sim::npcs::spawn_on_player(app, 0, 134),
+                    1 => crate::world_sim::npcs::spawn_on_player(app, slot, 134),
                     2 => {
-                        crate::world_sim::npcs::spawn_on_player(app, 0, 125);
-                        crate::world_sim::npcs::spawn_on_player(app, 0, 126);
+                        crate::world_sim::npcs::spawn_on_player(app, slot, 125);
+                        crate::world_sim::npcs::spawn_on_player(app, slot, 126);
                     }
-                    _ => crate::world_sim::npcs::spawn_on_player(app, 0, 127),
+                    _ => crate::world_sim::npcs::spawn_on_player(app, slot, 127),
                 }
             }
         }
         app.world.spawn_hard_boss = 0;
     }
+}
+
+/// The first player slot that qualifies for the pending night-boss spawn
+/// (`Main.cs:66910-66918`/`:66932-66955`): active, not dead, on the right
+/// side of the surface and passing `NPC.Spawner.CanSpawnEnemiesNear`. Slot 0
+/// is the local `app.player`; the peers ride `remote_players` keyed by slot
+/// id (presence = active, like the other UpdateTime censuses).
+fn night_boss_spawn_slot(app: &App) -> Option<u8> {
+    let surface_ok = |y: f32| {
+        y < app.world.world_surface as f32 * 16.0
+            || app.world.spawn_y as f64 > app.world.world_surface
+    };
+    if let Some(p) = app.player.as_ref() {
+        if p.hp > 0
+            && surface_ok(p.y)
+            && crate::world_sim::npcs::can_spawn_enemies_near(app, p)
+        {
+            return Some(0);
+        }
+    }
+    let mut slots: Vec<u32> = app
+        .remote_players
+        .keys()
+        .copied()
+        .filter(|&id| id > 0 && id < 255)
+        .collect();
+    slots.sort_unstable();
+    for id in slots {
+        let Some(p) = app.remote_players.get(&id) else {
+            continue;
+        };
+        if p.hp > 0
+            && !p.dead
+            && surface_ok(p.y)
+            && crate::world_sim::npcs::can_spawn_enemies_near_point(
+                app,
+                p.x + crate::player::WIDTH * 0.5,
+                p.y + crate::player::HEIGHT * 0.5,
+                p.dead,
+            )
+        {
+            return Some(id as u8);
+        }
+    }
+    None
 }
 
 /// `Main.ReportInvasionProgress` (`Main.cs:47687-47694`): the five HUD
@@ -1147,6 +1189,20 @@ pub(crate) fn report_invasion_progress(
 /// host/single-player only — the point/wave reset and the wave-1 broadcast in
 /// `ChatColors.BossOrEvent` (`:11293-11296`).
 pub(crate) fn begin_pumpkin_moon(app: &mut App) {
+    // `Player.cs:44407-44415`: a `netMode == 1` client only sends the `61`
+    // request (`whoAmI, -4`) — no local `NewText(misc[31])`, no local
+    // `startPumpkinMoon`; the host (`MessageBuffer.cs:2837-2846`) broadcasts
+    // and starts the moon.
+    if app.is_client() {
+        let player = app.local_id as i16;
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
+                player,
+                event: -4,
+            }));
+        }
+        return;
+    }
     crate::chat::broadcast_death_text(
         &mut app.chat,
         &crate::lang::misc(31),
@@ -1159,6 +1215,17 @@ pub(crate) fn begin_pumpkin_moon(app: &mut App) {
 /// `Main.startSnowMoon` (`Main.cs:11301-11318`) — the snow twin: `misc[34]`
 /// then the wave-1 line over ids 338/342.
 pub(crate) fn begin_snow_moon(app: &mut App) {
+    // `Player.cs:44474-44482`: the client twin sends `61` (`whoAmI, -5`).
+    if app.is_client() {
+        let player = app.local_id as i16;
+        if let crate::app::NetRole::Client(client) = &app.net {
+            client.send(&crate::net::C2s::SpawnBossEvent(crate::net::SpawnBossEvent {
+                player,
+                event: -5,
+            }));
+        }
+        return;
+    }
     crate::chat::broadcast_death_text(
         &mut app.chat,
         &crate::lang::misc(34),
@@ -1307,6 +1374,13 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
             // `Main.cs:67215-67256`: the party draw and the fan-out run before
             // the eclipse/invasion cluster.
             apply_start_day(app, blood_moon_was_up, false, force_seasons_before, is_client);
+            // `Main.cs:67229-67230`: the score row and the season flips run
+            // BEFORE the eclipse/invasion cluster; both are `netMode != 1` in
+            // the C# (`:11244`, `:11206`) (c2655).
+            if !is_client {
+                moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
+                apply_force_season_rows(app, force_seasons_before);
+            }
             // `Main.cs:67261-67307`: the eclipse/invasion cluster is the LAST
             // statement in StartDay; `stopEvents` keeps it draw-free and a
             // client (`netMode == 1`, `:67252-67255`) never reaches it (c2655).
@@ -1320,12 +1394,6 @@ pub(crate) fn skip_to_time(app: &mut App, day: bool, time: f64) {
                 }
                 eclipse
             };
-            // `Main.cs:67229-67232`: the score row and the season flips are
-            // `netMode != 1` in the C# (`:11244`, `:11206`) (c2655).
-            if !is_client {
-                moon_event_score(app, moon_score.0, moon_score.1, moon_score.2);
-                apply_force_season_rows(app, force_seasons_before);
-            }
             // `UpdateTime_StartDay`'s eclipse broadcast
             // (`Main.cs:65428-65436`).
             if eclipse_started {
@@ -2881,6 +2949,39 @@ mod tests {
         );
     }
 
+    /// c23848 — `Main.cs:66910-66918`: the pending candidate scan walks all
+    /// player slots, so a qualifying remote peer is spawned on when the
+    /// host's own slot is underground.
+    #[test]
+    fn c23848_the_pending_eye_spawns_on_a_qualifying_remote_slot() {
+        let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
+        app.world = tr_core::World::new("t".into(), 200, 200);
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 500.0;
+        p.y = 4000.0;
+        app.player = Some(p);
+        app.world.day_time = false;
+        app.world.time = 5000.0;
+        app.world.world_surface = 200.0;
+        app.world.spawn_eye = true;
+        app.remote_players.insert(
+            1,
+            crate::net::PlayerNet {
+                x: 500.0,
+                y: 100.0,
+                hp: 100,
+                max_hp: 100,
+                ..Default::default()
+            },
+        );
+        spawn_pending_night_bosses(&mut app);
+        assert!(!app.world.spawn_eye, "the flag clears on the remote slot");
+        assert!(
+            app.npcs.iter().any(|n| n.kind == crate::npc::NpcKind::EyeOfCthulhu),
+            "the Eye spawned on the qualifying peer"
+        );
+    }
+
     /// `Main.cs:65081-65119`: `spawnHardBoss == 1` spawns the Destroyer.
     #[test]
     fn i9_16_the_pending_mech_spawns_after_4860() {
@@ -3088,17 +3189,20 @@ mod tests {
     /// `UpdateTime` stream state diverged from this mirror.
     #[test]
     fn c2658_the_firefly_gates_and_picks_share_the_update_time_stream() {
-        fn csharp_twin(r: &mut UnifiedRandom) -> i32 {
+        fn csharp_twin(r: &mut UnifiedRandom) -> (i32, i32, i32) {
+            let (fch, fmult);
             if r.next_max(9) == 0 {
-                let _ = r.next_range(5, 10);
+                fch = r.next_range(5, 10);
                 let _ = r.next_range(1, 4);
-                let _ = r.next_range(3, 8);
+                fmult = r.next_range(3, 8);
             } else if r.next_max(3) == 0 {
                 // fireFly* = 999999: no further draws in this arm.
+                fch = 999999;
+                fmult = 999999;
             } else {
-                let _ = r.next_range(10, 60);
+                fch = r.next_range(10, 60);
                 let _ = r.next_range(2, 15);
-                let _ = r.next_range(6, 30);
+                fmult = r.next_range(6, 30);
             }
             let mut butterfly;
             if r.next_max(3) == 0 {
@@ -3113,15 +3217,17 @@ mod tests {
                     butterfly = 999999;
                 }
             }
-            butterfly
+            (butterfly, fch, fmult)
         }
         for seed in 0..2000 {
             let mut w = World::new("t".into(), 8, 8);
             let mut got = UnifiedRandom::new(seed);
             set_firefly_chances(&mut w, &mut got);
             let mut twin = UnifiedRandom::new(seed);
-            let butterfly = csharp_twin(&mut twin);
+            let (butterfly, fch, fmult) = csharp_twin(&mut twin);
             assert_eq!(w.butterfly_chance, butterfly, "seed {seed}");
+            assert_eq!(w.firefly_chance, fch, "seed {seed}: fireFlyChance");
+            assert_eq!(w.firefly_multiple, fmult, "seed {seed}: fireFlyMultiple");
             assert_eq!(
                 got, twin,
                 "seed {seed}: the gate and pick draws stay on the one UpdateTime stream"

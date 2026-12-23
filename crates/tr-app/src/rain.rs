@@ -109,6 +109,11 @@ pub struct Rain {
     intensity: f32,
     /// `Main.maxRaining`: intensity the event ramps toward.
     target: f32,
+    /// `Main.oldMaxRaining` (`Main.cs:1300`, static initial 0): the previous
+    /// `UpdateTime`'s `maxRaining` sample, kept across ticks so an outside
+    /// change (creative rain power, debug) is detected on the next
+    /// `Main.UpdateTime` (`Main.cs:66789-66796`).
+    old_max_raining: f32,
     raining: bool,
     /// `Main.rainTime`: ticks left in the current event (`Main.cs:66710` drains it
     /// by `dayRate` per world tick); 0 outside an event.
@@ -349,6 +354,7 @@ impl Rain {
         Self {
             intensity: 0.0,
             target: 0.0,
+            old_max_raining: 0.0,
             raining: false,
             rain_time: 0,
             freeze_rain: false,
@@ -373,6 +379,27 @@ impl Rain {
     /// WaterDistortion rain term reads it, `SceneState.cs:129`).
     pub fn max_raining(&self) -> f32 {
         self.target
+    }
+
+    /// `Main.oldMaxRaining` (`Main.cs:1300`), the persistent previous-tick
+    /// sample the `Main.cs:66789-66796` change check compares against.
+    pub(crate) fn old_max_raining(&self) -> f32 {
+        self.old_max_raining
+    }
+
+    pub(crate) fn set_old_max_raining(&mut self, value: f32) {
+        self.old_max_raining = value;
+    }
+
+    /// `Main.cs:66669-66672`: the `ladyBugRainBoost` head drain — runs for
+    /// every role, BEFORE the `:66682` net/menu gate, so a `netMode == 1`
+    /// client drains too. `Rain::update_time_inner`'s legacy `update_time`
+    /// entry keeps its own drain; the weather tick calls this once per
+    /// `UpdateTime` ahead of `update_time_named` (which skips it).
+    pub(crate) fn drain_lady_bug_boost(&mut self, day_rate: i32) {
+        if self.lady_bug_rain_boost > 0 {
+            self.lady_bug_rain_boost -= day_rate;
+        }
     }
 
     /// `Main.cloudAlpha` clamped to the range the sky tint uses.
@@ -1017,6 +1044,7 @@ impl Rain {
             next_night_lanterns,
             cloud_bg_active,
             num_clouds,
+            true,
         );
     }
 
@@ -1049,6 +1077,9 @@ impl Rain {
             next_night_lanterns,
             cloud_bg_active,
             num_clouds,
+            // The weather tick drains `lady_bug_rain_boost` itself, for every
+            // role, before the `if not_client` gate (`weather.rs`).
+            false,
         );
     }
 
@@ -1066,6 +1097,7 @@ impl Rain {
         next_night_lanterns: bool,
         cloud_bg_active: f32,
         num_clouds: i32,
+        drain_boost: bool,
     ) {
         // TR_RAIN pin / TR_NO_WEATHER: port-only scheduler switches — the pin
         // overrides the state machine exactly as the retired session schedule was
@@ -1089,8 +1121,8 @@ impl Rain {
             (cloud_bg_active, num_clouds)
         };
         // `Main.cs:66669-66672`.
-        if self.lady_bug_rain_boost > 0 {
-            self.lady_bug_rain_boost -= day_rate;
+        if drain_boost {
+            self.drain_lady_bug_boost(day_rate);
         }
         // `Main.cs:2998`: `isThereAWorldSurface => worldSurface > 50.0`; the
         // `remixWorld` half reads Wind's stand-in field.
@@ -2735,13 +2767,14 @@ mod tests {
         let t = rain_tint([0.5, 0.5, 0.5], 1.0, 0.25);
         assert_eq!(t[0], 80.0 / 255.0);
         assert_eq!(t[3], 162.0 / 255.0);
-        // Overbright light clamps at 255 before the scale (`Lighting.cs:228`).
+        // Overbright light clamps at 255 after the GlobalBrightness multiply,
+        // before the scale (`Lighting.cs:234-243`: the >255 clamps).
         let t = rain_tint([1.4, 1.4, 1.4], 1.0, 0.0);
         assert_eq!(t, [216.0 / 255.0; 4]);
         // Zero shimmer alpha skips the second multiply entirely (`> 0f`).
         assert_eq!(rain_tint(white, 1.0, 0.0), rain_tint(white, 1.0, -0.1));
         // PP2: GlobalBrightness 1.2 scales the raw sample before the byte
-        // truncation (`Lighting.cs:224`): (int)(0.5 * 1.2 * 255) = 153.
+        // truncation (`Lighting.cs:230-233`): (int)(0.5 * 1.2 * 255) = 153.
         let t = rain_tint([0.5, 0.5, 0.5], 1.2, 0.0);
         assert_eq!(t[0], 130.0 / 255.0, "153 * 0.85 = 130.05 → 130");
     }
@@ -2991,6 +3024,13 @@ mod tests {
     /// raining arm chases `maxRaining` in BOTH directions with the
     /// overshoot snap; the NOT-raining arm decays toward 0 ignoring
     /// `maxRaining` entirely.
+    ///
+    /// KNOWN DEVIATION a17-rain-02-5: the C# runs this ramp per DRAW in
+    /// `DoDraw` (`Main.cs:63605-63641`, `num4 = max(1, dayRate)`, x20 in
+    /// `gameMenu`); the port steps it on `Rain::update`'s 60 Hz tick (paused
+    /// frames catch up at the draw head via `cloud_alpha_paused_step`). This
+    /// test therefore drives one 1/60 `update` and pins the documented
+    /// per-tick cadence — re-pin it per draw when the deviation closes.
     #[test]
     fn the_ramp_arms_chase_while_raining_and_decay_to_zero_when_dry() {
         let w = ground();
@@ -3096,7 +3136,13 @@ mod tests {
         app.rain.lightning_decay = 0.05;
         app.rain.flash = 1.0;
         crate::world_sim::weather::update_world_tick(&mut app, 1.0 / 60.0);
-        assert!(app.rain.flash < 1.0, "the decay ran exactly once per tick");
+        // 1.0 - 0.05 = 0.95 exactly once: a per-dayRate 60x decay would drive
+        // the flash far past zero and still satisfy a bare `< 1.0`.
+        assert!(
+            (app.rain.flash - 0.95).abs() < 1e-6,
+            "the decay ran exactly once per tick: flash {}",
+            app.rain.flash
+        );
     }
 
     /// The exact `Rain` stream replay for pinned-seed tests: `with_forced`'s
@@ -3108,9 +3154,9 @@ mod tests {
         fn new(seed: u64) -> Self {
             Self(tr_core::UnifiedRandom::new(seed as i32))
         }
-        /// One `Next()` draw (`InternalSample`).
-        fn next_u64(&mut self) -> u64 {
-            self.0.next() as u64
+        /// `Utils.NextFloat` (`Utils.cs:1225-1228`): `(float)NextDouble()`.
+        fn next_float(&mut self) -> f32 {
+            self.0.next_float()
         }
         fn next(&mut self, lo: u64, hi: u64) -> u64 {
             self.0.next_range(lo as i32, hi as i32) as u64
@@ -3143,7 +3189,7 @@ mod tests {
     /// hit either way.
     fn replay_start_rain_head(r: &mut StreamReplay, player_luck: f32) {
         if player_luck > 0.0 {
-            let _gate = r.next_u64(); // `NextFloat() < luck` — always true at 1.0
+            let _gate = r.next_float(); // `NextFloat() < luck` — always true at 1.0
             let inner = r.next(12, 25); // `Next(range / 2, range)`
             // `Luck.cs:9`: `Main.rand.Next(Main.rand.Next(range / 2, range))`
             // — the OUTER draw is `Next(inner)` = 0..inner, not inner..25.
@@ -3456,11 +3502,18 @@ mod tests {
     }
 
     /// c2045 — `WaterfallManager.TrySparkling` (`WaterfallManager.cs:1063`)
-    /// spawns `Dust.NewDust(..., 43, ...)` into the shared 6000-slot
-    /// `Main.dust` pool (`Main.cs:1106` `maxDust = 6000`) with no 256 cap;
-    /// `spawn_sparkles` now fills up to the pool capacity.
+    /// spawns `Dust.NewDust(..., 43, ...)` into the shared `Main.dust` pool
+    /// with no 256 cap. KNOWN DEVIATION: the port keeps its type-43 sparkles
+    /// in a Rain-local lane (`Rain::sparkles`, cap `DUST_SENTINEL` = 6000)
+    /// instead of the shared `DustPool`, so they do not compete for the
+    /// shared 6000-slot budget and skip `Dust.NewDust`'s screen-rect cull and
+    /// 0.5/0.6/0.7/0.8/0.9 `maxDustToDraw` rejection draws (`Dust.cs:102-155`,
+    /// which consume `Main.rand` and return the 6000 sentinel). This test pins
+    /// only that private lane's capacity (the old 256 cap is gone); it is NOT
+    /// a `Main.maxDust` pool-capacity witness — re-route through
+    /// `DustPool::new_dust` (type 43) to drop the deviation.
     #[test]
-    fn c2045_sparkle_spawns_fill_the_dust_pool_capacity_not_256() {
+    fn c2045_sparkle_spawns_fill_the_rain_lane_capacity_not_256() {
         let mut rain = Rain::with_forced(7, None, false);
         let spawn = tr_core::waterfall::SparkleSpawn {
             x: 10.0,
@@ -3469,8 +3522,11 @@ mod tests {
             scale: 0.5,
         };
         rain.spawn_sparkles((0..tr_core::particles::DUST_SENTINEL + 1).map(|_| spawn));
-        assert_eq!(rain.sparkles.len(), 6000, "capped at Main.maxDust = 6000");
-        assert_eq!(rain.sparkles.len(), tr_core::particles::DUST_SENTINEL);
+        assert_eq!(
+            rain.sparkles.len(),
+            tr_core::particles::DUST_SENTINEL,
+            "the rain-local lane caps at the DUST_SENTINEL slot count (not the shared pool)"
+        );
         assert!(rain.sparkles.len() > 256, "the old 256 cap is gone");
     }
 

@@ -651,7 +651,7 @@ impl Projectile {
                 _ => {}
             }
         }
-        // `:35566-35570` — the 650 point timer: the pre-increment only runs
+        // `:36157-36161` — the 650 point timer: the pre-increment only runs
         // while `ai[0] > 0`; the 60-wrap clears both ai slots.
         if flag65 && self.ai[0] > 0.0 {
             self.ai[0] += 1.0;
@@ -660,7 +660,7 @@ impl Projectile {
                 self.ai[1] = 0.0;
             }
         }
-        // `:35571-35609` — the 650 ore-highlight scan.
+        // `:36162-36201` — the 650 ore-highlight scan.
         if flag65 && rng.next_range(0, 15) == 0 {
             let mut num906 = -1i32;
             let mut num907 = -1i32;
@@ -674,7 +674,7 @@ impl Projectile {
                     (center.y as i32 / 16).clamp(num909 + 1, world.height - num909 - 1);
                 for num912 in num910 - num909..=num910 + num909 {
                     for num913 in num911 - num909..=num911 + num909 {
-                        // `:35587` — the draw is UNCONDITIONAL per tile.
+                        // `:36178` — the draw is UNCONDITIONAL per tile.
                         let num914 = rng.next_range(0, 8);
                         let in_radius = Vec2::new(
                             (num910 - num912) as f32,
@@ -690,17 +690,19 @@ impl Projectile {
                                 num912 as f32 * 16.0 + 8.0,
                                 num913 as f32 * 16.0 + 8.0,
                             );
-                            // `:35590` — `base.Distance` reads the Centre.
+                            // `:36181` — `base.Distance` reads the Centre.
                             let num915 = center.distance(tile_center);
                             if num915 < num908 || num908 == -1.0 {
                                 num908 = num915;
                                 num906 = num912;
                                 num907 = num913;
                                 self.ai[0] = 1.0;
-                                self.ai[1] = (tile_center.y - center.y)
-                                    .atan2(tile_center.x - center.x);
+                                // `AngleTo` (`:36188`) = `(float)Math.Atan2(dy, dx)` (f64).
+                                self.ai[1] = ((tile_center.y - center.y) as f64)
+                                    .atan2((tile_center.x - center.x) as f64)
+                                    as f32;
                             }
-                            // `:35599-35604` — W4-g64: the <2 sparkle dust
+                            // `:36190-36196` — W4-g64: the <2 sparkle dust
                             // RE-ARMED (the d13 body-skip replaced).
                             if num914 < 2 {
                                 crate::proj_trail_dust::trail_650_scan_sparkle(
@@ -711,8 +713,6 @@ impl Projectile {
                                     world,
                                 );
                             }
-                            // `:35599-35604` — the <2 sparkle dust: no
-                            // explicit draw, the body is skipped.
                         }
                     }
                 }
@@ -720,11 +720,11 @@ impl Projectile {
             // The C# writes num906/num907 but never reads them back.
             let _ = (num906, num907);
         }
-        // `:35610-35613` — the steering tail is the 650's alone.
+        // `:36202-36205` — the steering tail is the 650's alone.
         if !flag65 {
             return;
         }
-        // `:35614-35629` — the angle/extension decode of the two localAI
+        // `:36206-36221` — the angle/extension decode of the two localAI
         // stores. `Math.IEEERemainder(x, 1)` is the round-TIES-EVEN
         // fractional part (f64, the C# double overload).
         let f = self.local_ai[0] % TAU - PI;
@@ -864,8 +864,8 @@ mod w4_g64_style124_tests {
         crate::projectile::scratch_dust(w)
     }
 
-    /// The three rowed kinds' `SetDefaults` slice (`Projectile.cs:8553-8565`,
-    /// `:8576-8588`, `:9034-9046`) + the frame sheets (`Main.cs:8683/8686/
+    /// The three rowed kinds' `SetDefaults` slice (`Projectile.cs:8604-8616`,
+    /// `:8627-8639`, `:9088-9100`) + the frame sheets (`Main.cs:8683/8686/
     /// 8697`). The other four rows stay d13's (the merge keep-one).
     #[test]
     fn w4_g64_the_rowed_124_pets_carry_the_csharp_set_defaults() {
@@ -887,7 +887,7 @@ mod w4_g64_style124_tests {
         assert_eq!(STYLE124_PETS.len(), 7);
     }
 
-    /// `:34974-35006` — the dead-owner kill and the buff-flag keep-alive pin.
+    /// `:35562-35596` — the dead-owner kill and the buff-flag keep-alive pin.
     #[test]
     fn w4_g64_the_keep_alive_pins_ride_pet_flags() {
         let w = world();
@@ -908,7 +908,7 @@ mod w4_g64_style124_tests {
         }
     }
 
-    /// `:35477-35550` — the 957 ground probe (the d13 witness, ported):
+    /// `:36066-36142` — the 957 ground probe (the d13 witness, ported):
     /// four air cells above a solid floor ground the pet (the rest
     /// countdown decrements, ZERO draws before the cycle end); a solid
     /// cell inside the span keeps it airborne (the 300 pin).
@@ -945,7 +945,7 @@ mod w4_g64_style124_tests {
         assert!(rng.ranges.is_empty(), "still no draws off the cycle end");
     }
 
-    /// `:35498-35527` — the grounded bounce cycle's END: the frame walks
+    /// `:36089-36128` — the grounded bounce cycle's END: the frame walks
     /// `projFrames*2 → *3` (the 2-tick cadence while frame <= 30), the
     /// wrap rolls `200 + Next(150)` and resets frame 0. Stream-order
     /// witness: the ONE Next(150) lands exactly at the wrap tick, after
@@ -985,7 +985,7 @@ mod w4_g64_style124_tests {
         assert!(p.local_ai[0] >= 200.0 && p.local_ai[0] < 350.0, "the 200+ rest pin");
     }
 
-    /// `:35204-35234`/`:35268-35298` — the 895/898 flight sparkles fire on
+    /// `:35795-35825`/`:35859-35889` — the 895/898 flight sparkles fire on
     /// the frame-reset tick (frameCounter hits 3 → 0) and NOWHERE else.
     /// The pet flies (100 px off the spot → the 0.1 pull = speed 10 > 6).
     /// Stream-order: two identical runs land identical pools + tails (the
@@ -1036,7 +1036,7 @@ mod w4_g64_style124_tests {
         }
     }
 
-    /// `:35571-35609` + `:35679-35684` — the 650 ore scan with the dust
+    /// `:36162-36201` + `:36271-36277` — the 650 ore scan with the dust
     /// bodies LIVE: a copper ore two tiles right of the pet's centre arms
     /// the point state AND spawns the <2 scan sparkle (the CensusRng's
     /// min-returning Next(8) = 0 < 2); the steering tail's Next(10) = 0
@@ -1052,7 +1052,7 @@ mod w4_g64_style124_tests {
         let ore_x = (pcx as i32 / 16) + 2;
         let ore_y = pcy as i32 / 16;
         let t = w.tile_mut(ore_x, ore_y).unwrap();
-        t.kind = 7; // copper, `Main.cs:9421`
+        t.kind = 7; // copper, `Main.cs:9707`
         t.flags |= FLAG_ACTIVE;
         let mk = || pet(SUSPICIOUS_TENTACLE, Vec2::new(pcx - 10.0, pcy - 10.0));
         let (mut sd, sc) = scratch(&w);
@@ -1153,8 +1153,8 @@ mod w4_d13_style124_tests {
         crate::projectile::scratch_dust(w)
     }
 
-    /// The seven rows' `SetDefaults` slice (`Projectile.cs:6977-6989`,
-    /// `:8461-8473`, `:8508-8520`, `:8553-8565`, `:8576-8588`, `:9034-9046`)
+    /// The seven rows' `SetDefaults` slice (`Projectile.cs:7019-7031`,
+    /// `:8512-8524`, `:8559-8571`, `:8604-8616`, `:8627-8639`, `:9088-9100`)
     /// + the frame sheets (`Main.cs:8500/8670/8676/8683-8684/8686/8697`).
     #[test]
     fn w4_d13_the_seven_rows_carry_the_csharp_set_defaults() {
@@ -1182,7 +1182,7 @@ mod w4_d13_style124_tests {
         }
     }
 
-    /// `:34974-35006` — the dead-owner kill and the buff-flag keep-alive pin.
+    /// `:35562-35596` — the dead-owner kill and the buff-flag keep-alive pin.
     #[test]
     fn w4_d13_the_keep_alive_pins_ride_pet_flags() {
         let w = world();
@@ -1203,7 +1203,7 @@ mod w4_d13_style124_tests {
         }
     }
 
-    /// `:35092-35115` — the >1000 px teleport snaps to `player.Center +
+    /// `:35683-35706` — the >1000 px teleport snaps to `player.Center +
     /// offset`; a near pet takes the 0.1 pull toward the spot.
     #[test]
     fn w4_d13_the_far_pet_teleports_home_then_pulls() {
@@ -1236,7 +1236,7 @@ mod w4_d13_style124_tests {
         assert_eq!(q.vel, Vec2::new(-10.0, 0.0), "the 0.1 pull toward the spot");
     }
 
-    /// `:35571-35609` — the ore scan's RNG census: the Next(15) gate, then
+    /// `:36162-36201` — the ore scan's RNG census: the Next(15) gate, then
     /// ONE Next(8) per tile of the 35×35 window; a spelunkable ore inside
     /// the radius arms `ai[0] = 1` and the point angle.
     #[test]
@@ -1250,7 +1250,7 @@ mod w4_d13_style124_tests {
         let (pcx, pcy) = pl.center();
         // The pet sits on the owner (the scan's distance gate passes).
         let mut p = pet(SUSPICIOUS_TENTACLE, Vec2::new(pcx - 10.0, pcy - 10.0));
-        // A copper ore (kind 7, `Main.cs:9421`) two tiles right of centre.
+        // A copper ore (kind 7, `Main.cs:9707`) two tiles right of centre.
         let ore_x = (pcx as i32 / 16) + 2;
         let ore_y = pcy as i32 / 16;
         let t = w.tile_mut(ore_x, ore_y).unwrap();
@@ -1260,7 +1260,7 @@ mod w4_d13_style124_tests {
         p.ai_pets_style124(&w, &[], Some(&pl), &mut rng, 1280.0, &mut sd, &sc);
         assert_eq!(rng.ranges[0], (0, 15), "the gate draw");
         // The window's 35×35 per-tile draws, then the point-state tail's
-        // Next(10) (`:35679` — ai[0] > 0 won the ladder).
+        // Next(10) (`:36271` — ai[0] > 0 won the ladder).
         assert_eq!(
             rng.ranges.len(),
             1 + 35 * 35 + 6 + 1 + 6,
@@ -1302,7 +1302,7 @@ mod w4_d13_style124_tests {
         assert!((p.ai[1] - want).abs() < 1e-6, "the point angle");
     }
 
-    /// `:35614-35695` — the idle steering tail: no NPCs, no ore, facing 1 →
+    /// `:36206-36289` — the idle steering tail: no NPCs, no ore, facing 1 →
     /// the 0-angle target, the 0.05 extension step, the 0.12 lerp amount
     /// and the `π`-offset re-encode.
     #[test]
@@ -1325,7 +1325,7 @@ mod w4_d13_style124_tests {
         assert!((p.local_ai[1] - 0.05).abs() < 1e-6, "the 0.05 extension step");
     }
 
-    /// `:35477-35550` — the 957 ground probe: four air cells above a solid
+    /// `:36066-36142` — the 957 ground probe: four air cells above a solid
     /// floor ground the pet (the rest countdown decrements); a solid cell
     /// inside the span keeps it airborne (the 300 pin).
     #[test]
@@ -1360,10 +1360,10 @@ mod w4_d13_style124_tests {
         assert_eq!(p.local_ai[0], 300.0, "airborne: the 300 pin");
     }
 
-    /// `Main.cs:34007-34027` — the 650 pointer pose decode: the state tag
+    /// `Main.cs:34860-34880` — the 650 pointer pose decode: the state tag
     /// picks the reach (state 1 → 7 px, else 5), the fractional angle and
     /// the IEEERemainder extension place the sprite, the floor scales it.
-    /// The decode is the AI tail's re-encode inverse (`:35694-35695`).
+    /// The decode is the AI tail's re-encode inverse (`:36288-36289`).
     #[test]
     fn w4_d13_the_pointer_pose_decodes_the_steering_stores() {
         use std::f32::consts::{PI, TAU};
@@ -1388,7 +1388,7 @@ mod w4_d13_style124_tests {
         assert!((off.x - 0.75 * 5.0).abs() < 1e-5, "the negative wrap");
     }
 
-    /// The full-circle round trip: the AI tail's encode (`:35694-35695`)
+    /// The full-circle round trip: the AI tail's encode (`:36288-36289`)
     /// feeds the draw decode — the pointer lands on the steered angle.
     #[test]
     fn w4_d13_the_steering_encode_round_trips_through_the_pose() {
@@ -1442,64 +1442,33 @@ mod w4_d13_style124_tests {
         assert!(!out2.is_empty(), "a real line still lights its band");
     }
 
-    /// F377 c1961 — the 895/896 light base colours (`Projectile.cs:35609`
-    /// `new Vector3(1f, 0.6f, 1f) * 1.5f` / `:35623` `new Vector3(1f, 0.7f,
-    /// 0.05f) * 1.5f`): the C# f32 product, not the decimal literal
-    /// (`0.6f * 1.5f = 0x3F666667`, one ULP above `0.9f = 0x3F666666`), and
-    /// the at-rest (`velocity == 0`) walks emit no tile (0, 0) light.
+    /// c18478 — the 650/895/896 `PlotTileLine` light walks are delivered
+    /// ONCE, draw-side (`draw.rs::pet_light_casts`, which owns the Retro/Trippy
+    /// `*0.8` dim); the sim arm must leave `wants_ai_lights` empty so
+    /// `EntityLights` receives 4 series per tick, not 8. (The zero-length
+    /// walk guard stays pinned by `c1961_the_zero_length_plot_tile_line_lights_nothing`.)
     #[test]
-    fn c1961_the_895_896_light_colours_and_zero_velocity_walks() {
+    fn c18478_the_style124_light_casts_are_not_duplicated_in_the_sim() {
         let w = world();
-        for kind in [FAIRY_QUEEN_PET, PUMPKING_PET] {
+        for kind in [SUSPICIOUS_TENTACLE, FAIRY_QUEEN_PET, PUMPKING_PET] {
             let (mut sd, sc) = scratch(&w);
             let mut pl = player(&w);
             pl.x = 512.0;
             pl.y = 512.0;
             let (mcx, mcy) = pl.mounted_center();
-            // The home spot's offsets (`Projectile.cs:35044-35091`):
-            // 895 → (-36, -50), 896 → (+30, -60) (no Twins owned).
-            let home = Vec2::new(mcx, mcy)
-                + if kind == FAIRY_QUEEN_PET {
-                    Vec2::new(-36.0, -50.0)
-                } else {
-                    Vec2::new(30.0, -60.0)
-                };
-            let mut p = pet(kind, home - Vec2::new(10.0, 10.0));
+            // The home spot's offsets (`Projectile.cs:35635-35682`).
+            let off = match kind {
+                SUSPICIOUS_TENTACLE => Vec2::new(30.0, -20.0),
+                FAIRY_QUEEN_PET => Vec2::new(-36.0, -50.0),
+                _ => Vec2::new(30.0, -60.0),
+            };
+            let mut p = pet(kind, Vec2::new(mcx, mcy) + off - Vec2::new(10.0, 10.0));
             let mut rng = CensusRng { ranges: Vec::new(), floats: 0 };
             p.ai_pets_style124(&w, &[], Some(&pl), &mut rng, 1280.0, &mut sd, &sc);
-            assert_eq!(p.vel, Vec2::ZERO, "kind {kind}: parked at rest");
-            assert!(!p.wants_ai_lights.is_empty(), "kind {kind}: Left/Right walks light");
             assert!(
-                p.wants_ai_lights.iter().all(|&(x, y, _)| (x, y) != (0, 0)),
-                "kind {kind}: no zero-length (0, 0) light"
+                p.wants_ai_lights.is_empty(),
+                "kind {kind}: the sim arm queues no CastLightOpen walks (draw-side only)"
             );
-            let g_base = if kind == FAIRY_QUEEN_PET {
-                0.6f32 * 1.5
-            } else {
-                0.7f32 * 1.5
-            };
-            let b_base = if kind == FAIRY_QUEEN_PET {
-                1.5f32
-            } else {
-                0.05f32 * 1.5
-            };
-            let pet_rgb = [1.5f32 * 1.5, g_base * 1.5, b_base * 1.5];
-            let owner_rgb = [1.5f32 * 0.75, g_base * 0.75, b_base * 0.75];
-            assert!(
-                p.wants_ai_lights.iter().any(|&(_, _, c)| c == pet_rgb),
-                "kind {kind}: the pet walk colour {pet_rgb:?}"
-            );
-            assert!(
-                p.wants_ai_lights.iter().any(|&(_, _, c)| c == owner_rgb),
-                "kind {kind}: the owner walk colour {owner_rgb:?}"
-            );
-            if kind == FAIRY_QUEEN_PET {
-                assert_eq!(
-                    pet_rgb[1].to_bits(),
-                    0x3FAC_CCCD,
-                    "G = (0.6f * 1.5f) * 1.5f, not 0.9f * 1.5f (0x3FACCCCC)"
-                );
-            }
         }
     }
 }

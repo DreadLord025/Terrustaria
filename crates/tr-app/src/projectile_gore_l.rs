@@ -1,6 +1,6 @@
 //! `Projectile.cs`'s `Gore.NewGore*` spawn sites — wave L: sites 120-131 in
-//! source order (`:76919`-`:76931`, `:76960`, `:77003`, `:77172`,
-//! `:77189`). The 312 eight-gore block (two passes × four corners) is kept
+//! source order (`:78596`-`:78655`, `:78657`-`:78680`, `:78708`-`:78731`,
+//! `:78900`-`:78914`, `:78915`-`:78931`). The 312 eight-gore block (two passes × four corners) is kept
 //! intact (the wave-E precedent).
 //!
 //! The pool + the wave-A contract live in `projectile_gore_a.rs` (W4-g16,
@@ -12,11 +12,11 @@
 //!
 //! | # | C# site | arm |
 //! | --- | --- | --- |
-//! | 120-127 | `:76919`-`:76931` | `Kill()` 312 two-pass corners (×0.4/×0.8) |
-//! | 128 | `:76960` | `Kill()` 246 gore (the wave-G 483 row) |
-//! | 129 | `:77003` | `Kill()` 249 gore (×0.2 + integer kicks) |
-//! | 130 | `:77172` | `Kill()` 370 gores ×30 (331, sticky off) |
-//! | 131 | `:77189` | `Kill()` 371 gores ×30 (435-437, ×0.4 vector) |
+//! | 120-127 | `:78628`-`:78647` | `Kill()` 312 two-pass corners (×0.4/×0.8) |
+//! | 128 | `:78676`-`:78680` | `Kill()` 246 gore (the wave-G 483 row) |
+//! | 129 | `:78727`-`:78731` | `Kill()` 249 gore (×0.2 + integer kicks) |
+//! | 130 | `:78900`-`:78914` | `Kill()` 370 gores ×30 (331, sticky off) |
+//! | 131 | `:78915`-`:78931` | `Kill()` 371 gores ×30 (435-437, ×0.4 vector) |
 //!
 //! ## Wiring status (`projectile.rs`)
 //!
@@ -28,9 +28,8 @@
 //! `gore_death_arms` has the `312` arm: `resize 22`, the eight gores, then the
 //! 128 resizes + `damage_pve_boxed` (`:78621-78655`).
 //!
-//! STILL OPEN: the 370/371 duck gores ([`duck_gores`]) have no host arm yet —
-//! those two kinds remain in `gore_death_arms`'s "cited deferrals" list
-//! (`:77172`/`:77189`).
+//! `gore_death_arms`'s `370 | 371` arm calls [`duck_gores`] at its C# body
+//! position (`:78900`-`:78931`, after the dust lane's 5× dust-13).
 //!
 //! ## RNG notes specific to this wave
 //!
@@ -43,11 +42,10 @@
 //!   direction vector, normalized — no draw), `Next(4,9)` (the speed),
 //!   `Next(40,141)`/`Next(20,100)` (the scale), then the kicks; post
 //!   `sticky = false`. The 371 vector is ×0.4 BEFORE both the position and
-//!   velocity uses (`:77188`); the 370 type is the literal 331, the 371
+//!   velocity uses (`:78927`); the 370 type is the literal 331, the 371
 //!   type draws `Next(435,438)` AFTER the speed (argument order).
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // the 370/371 `duck_gores` host arm is still open — see "Wiring status"
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_g::kill483_gore;
@@ -63,8 +61,8 @@ fn center(p: &Projectile) -> Vec2 {
     Vec2::new(p.pos.x + p.w / 2.0, p.pos.y + p.h / 2.0)
 }
 
-/// Sites 120-127 — `Kill()`'s 312 two-pass corners (`Projectile.cs:76912-
-/// 76935`): two passes at scale 0.4 then 0.8, each four `Next(61, 64)`
+/// Sites 120-127 — `Kill()`'s 312 two-pass corners (`Projectile.cs:78596-
+/// 78655`, gores at `:78628-78647`): two passes at scale 0.4 then 0.8, each four `Next(61, 64)`
 /// gores at the position; post `velocity *= num917` FIRST then the ±1
 /// sign pairs (+,+ / -, + / +, - / -, -). The caller resized to 22×22.
 pub fn kill312_gores(
@@ -87,7 +85,7 @@ pub fn kill312_gores(
     }
 }
 
-/// Site 128 — `Kill()`'s 246 gore (`Projectile.cs:76960-76963`): the
+/// Site 128 — `Kill()`'s 246 gore (`Projectile.cs:78676-78680`): the
 /// wave-G 483 row verbatim (×0.3 + integer `Next(-1,2)` kicks), keep-one.
 pub fn kill246_gore(
     p: &Projectile,
@@ -98,7 +96,7 @@ pub fn kill246_gore(
     kill483_gore(p, gore, rng, world);
 }
 
-/// Site 129 — `Kill()`'s 249 gore (`Projectile.cs:77003-77006`): ONE gore
+/// Site 129 — `Kill()`'s 249 gore (`Projectile.cs:78727-78731`): ONE gore
 /// at the position, type `Next(61, 64)`; post `velocity *= 0.2` then the
 /// integer `Next(-1, 2)` kicks.
 pub fn kill249_gore(
@@ -115,7 +113,7 @@ pub fn kill249_gore(
     g.velocity.y += rng.next_range(-1, 2) as f32;
 }
 
-/// Sites 130/131 — `Kill()`'s 370 (`:77168-77174`) / 371 (`:77184-77191`)
+/// Sites 130/131 — `Kill()`'s 370 (`:78900-78914`) / 371 (`:78915-78931`)
 /// gores: 30 each. Per gore: the direction `(Next(-10,11), Next(-10,11))`
 /// normalized (the 371 scales it ×0.4), position `Center + dir*10`,
 /// velocity `dir * Next(4,9) * 0.66 + UnitY*1.5`, the 370 type 331 with
@@ -135,7 +133,7 @@ pub fn duck_gores(
             rng.next_range(-10, 11) as f32,
             rng.next_range(-10, 11) as f32,
         );
-        // `Vector2.Normalize` (`:77170-77171`) is `v / sqrt(v·v)`: the exact
+        // `Vector2.Normalize` (`:78910`/`:78926`) is `v / sqrt(v·v)`: the exact
         // (0,0) draw yields NaN/NaN (the invisible gore the C# adds), NOT the
         // glam zero vector.
         let len = dir.length();
@@ -178,7 +176,7 @@ mod tests {
         p
     }
 
-    /// `Projectile.cs:76912-76935` — the 312 block: 8 gores, the scale
+    /// `Projectile.cs:78628-78647` — the 312 block: 8 gores, the scale
     /// (0.4 pass 1, 0.8 pass 2) BEFORE the ±1 signs.
     #[test]
     fn w4_g16_the_312_two_passes_scale_before_signs() {
@@ -203,7 +201,7 @@ mod tests {
         assert_eq!(rng.peek(), twin.peek());
     }
 
-    /// `Projectile.cs:77003-77006` — the 249 gore: ×0.2 then integer kicks.
+    /// `Projectile.cs:78727-78731` — the 249 gore: ×0.2 then integer kicks.
     #[test]
     fn w4_g16_the_249_gore_scales_by_fifth() {
         let w = air();
@@ -222,7 +220,7 @@ mod tests {
         assert_eq!(gore.slot(0).velocity, kicked + Vec2::new(ix as f32, iy as f32));
     }
 
-    /// `Projectile.cs:77168-77174` / `:77184-77191` — the duck gores: per
+    /// `Projectile.cs:78900-78914` / `:78915-78931` — the duck gores: per
     /// gore two Next(-10,11) + Next(4,9) + the scale roll (+ the 371 type
     /// roll) + kicks; sticky off.
     #[test]

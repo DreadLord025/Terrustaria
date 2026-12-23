@@ -354,21 +354,73 @@ pub fn drop_meteor(
     ignore_players: bool,
     spawn_under_ground: bool,
 ) -> bool {
+    drop_meteor_with(
+        world,
+        spawn_x,
+        rng,
+        occupied,
+        players,
+        ignore_players,
+        spawn_under_ground,
+        false,
+    )
+}
+
+/// `WorldGen.dropMeteor`'s `isGeneratingOrLoadingWorld` arm (`WorldGen.cs:6186-6208`):
+/// during generation the `netMode`/`isThereAWorldSurface` guard, the
+/// active-player scan (`flag` is forced false) and the surface-ore cap
+/// (`:6209-6228`) are all skipped, so the pick loop runs even on a
+/// `world_surface <= 50` noSurface world (25.0). `DoNoSurface` uses this.
+pub fn drop_meteor_generating(
+    world: &mut World,
+    spawn_x: i32,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+    spawn_under_ground: bool,
+) -> bool {
+    drop_meteor_with(
+        world,
+        spawn_x,
+        rng,
+        occupied,
+        players,
+        ignore_players,
+        spawn_under_ground,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drop_meteor_with(
+    world: &mut World,
+    spawn_x: i32,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+    spawn_under_ground: bool,
+    generating: bool,
+) -> bool {
     // `isThereAWorldSurface` (`Main.cs:2788`) and the degenerate small-world
     // guard: below 358 columns a centred spawn's +-8% band covers every
     // candidate, so the C# `while` re-pick could never terminate (the splitmix
-    // fixture worlds stay at 60/400; vanilla's floor is 4200).
-    if world.world_surface <= 50.0 || world.width < 358 {
-        return false;
-    }
-    // `:6259-6266` — no active player: the C# `flag` stays true, the pick loop
-    // never runs, and the function falls through to `return false` (`:6364`).
-    if players.is_empty() {
-        return false;
-    }
-    // `:6274-6289` — the 400 x maxTilesX/4200 surface-ore cap.
-    if surface_ore_exceeds_cap(world) {
-        return false;
+    // fixture worlds stay at 60/400; vanilla's floor is 4200). Skipped while
+    // generating (`:6186-6228`).
+    if !generating {
+        if world.world_surface <= 50.0 || world.width < 358 {
+            return false;
+        }
+        // `:6259-6266` — no active player: the C# `flag` stays true, the pick loop
+        // never runs, and the function falls through to `return false` (`:6364`).
+        if players.is_empty() {
+            return false;
+        }
+        // `:6274-6289` — the 400 x maxTilesX/4200 surface-ore cap.
+        if surface_ore_exceeds_cap(world) {
+            return false;
+        }
     }
     // `:6232-6235` — the buried-meteorite arm of the noSurface seed.
     let num5 = if spawn_under_ground {
@@ -692,6 +744,40 @@ mod tests {
             meteor(&mut w, 200, 130, &mut rng, &[], &FAR_PLAYER, false),
             "a clear rect lets the stamp through"
         );
+    }
+
+    /// c31226-c31233 — `WorldGen.dropMeteor`'s `isGeneratingOrLoadingWorld`
+    /// arm (`WorldGen.cs:6186-6228`): a noSurface world publishes
+    /// `world_surface = 25.0` and `DoNoSurface` passes no players, so the
+    /// runtime entry refuses before any draw; the generation entry skips the
+    /// surface/player/ore-cap guards and stamps the buried meteorite
+    /// (`spawnUnderGround: true`, `:6234`).
+    #[test]
+    fn the_generation_entry_stamps_on_a_no_surface_world() {
+        let mut w = World::new("t".into(), 400, 400);
+        ground(&mut w, 120);
+        w.world_surface = 25.0;
+        let mut rng = UnifiedRandom::new(9);
+        assert!(
+            !drop_meteor(&mut w, w.spawn_x, &mut rng, &[], &[], true, true),
+            "the runtime entry refuses a world_surface <= 50 world"
+        );
+        let mut gen_rng = UnifiedRandom::new(9);
+        assert!(drop_meteor_generating(
+            &mut w,
+            w.spawn_x,
+            &mut gen_rng,
+            &[],
+            &[],
+            true,
+            true
+        ));
+        let ore = w
+            .tiles
+            .iter()
+            .filter(|t| t.active() && t.kind == METEORITE)
+            .count();
+        assert!(ore > 100, "the buried ore body stamped ({ore})");
     }
 
     /// c3285 (`WorldGen.cs:4349`, `:6434-6435`, `:83217`, `Framing.cs:390`):

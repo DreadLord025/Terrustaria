@@ -997,6 +997,12 @@ pub struct World {
     /// index 19 (`Chest.cs:2791-2810`) reads it back. A `0` slot is
     /// an empty one.
     pub travel_shop: [u16; 40],
+    /// `NetMessage.SendTravelShop(-1)` (`WorldGen.cs:5173` →
+    /// `NetMessage.cs:2645-2651`): raised by `spawn_travel_npc` when the
+    /// visit's stock is rolled (the host `72 TravelShop` broadcast, drained in
+    /// `net_tick`'s `NetRole::Host` arm). Port-only bookkeeping — no C# field,
+    /// no save byte.
+    pub travel_shop_sync_pending: bool,
 
     /// `WorldGen.tGood/tEvil/tBlood` (`WorldGen.cs:4180-4184`): the dryad's
     /// world-status percentages, recomputed by `CountTiles` (`:71156-71169`,
@@ -1523,6 +1529,7 @@ impl World {
             angler_who_finished_today: Vec::new(),
             angler_swap_pending: false,
             travel_shop: [0; 40],
+            travel_shop_sync_pending: false,
             t_good: 0,
             t_evil: 0,
             t_blood: 0,

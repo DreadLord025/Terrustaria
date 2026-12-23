@@ -481,6 +481,46 @@ fn front_release_should_click(
     event == Some(PointerEvent::Click) && (!double_press || hit == pressed_id)
 }
 
+/// The front screens whose C# controls subscribe `OnLeftMouseDown`, i.e. the
+/// activation is the **press** edge (`MouseDownEvent`, `UserInterface.cs:236-
+/// 239`), never the release `ClickEvent` (`:247-254`): `UICharacterCreation`
+/// (all 29 handlers, e.g. `:1214` `Click_GoBack`, `:1227`
+/// `Click_NamingAndCreating`), `UIWorldCreation` (all 9),
+/// `UIWorldCreationAdvanced` (the option grid / randomize / seed plate /
+/// Apply) and `UIWorldCreationAdvancedSecretSeedsList` (`Click_GoBack` `:378`
+/// + the row toggles). c1153.
+fn front_activates_on_press(front: Option<&crate::app::flow::FrontScreen>) -> bool {
+    use crate::app::flow::FrontScreen;
+    matches!(
+        front,
+        Some(
+            FrontScreen::CharCreation(_)
+                | FrontScreen::WorldCreation(_)
+                | FrontScreen::WorldCreationAdvanced(_)
+                | FrontScreen::SecretSeedsList(_)
+        )
+    )
+}
+
+/// The front screens whose cards subscribe `OnLeftDoubleClick` — the only
+/// elements for which a `DoubleClick` press is an action
+/// (`UICharacterListItem.cs:68-69`, `UIWorldListItem.cs:68-69`/`:97-99`, the
+/// workshop list items). On every other screen the `DoubleClick` press raises
+/// no subscribed handler and must not re-run the click table (c1151).
+fn front_has_double_click_cards(front: Option<&crate::app::flow::FrontScreen>) -> bool {
+    use crate::app::flow::FrontScreen;
+    matches!(
+        front,
+        Some(
+            FrontScreen::CharSelect
+                | FrontScreen::WorldSelect
+                | FrontScreen::WorkshopPublishPacks(_)
+                | FrontScreen::WorkshopPublishWorlds(_)
+                | FrontScreen::WorkshopImportWorlds(_)
+        )
+    )
+}
+
 /// `Main.GetInputText`'s Ctrl/Shift shortcut gate (`Main.cs:20309-20342`):
 /// `Ctrl && !Alt` accepts Z/X/C/V and — in the same else-if chain — `Insert`
 /// as the copy alias of `C` (`:20320`); otherwise `Shift` accepts
@@ -1560,10 +1600,20 @@ impl ApplicationHandler for App {
                     }
                 }
                 // The debug panel's drag (the title-bar drag moves the
-                // panel).
+                // panel). The grab offset and the origin clamp are in the
+                // logical HUD space (`hud_pointer` / `hud_screen_size`), so
+                // the drag gets that same scaled pointer from this move —
+                // `self.mouse_pos` is only updated below (c32136).
                 #[cfg(feature = "debug")]
-                if crate::debug_panel::handle_drag(self, p) {
-                    // The drag consumed the move.
+                {
+                    let hp = if crate::env::mouse_pin().is_some() {
+                        self.mouse_pos
+                    } else {
+                        super::hud_scaled_pointer(p, self.hud_ui_scale())
+                    };
+                    if crate::debug_panel::handle_drag(self, hp) {
+                        // The drag consumed the move.
+                    }
                 }
                 // A `TR_SHOT` capture without `TR_MOUSE` parks the pointer
                 // offscreen and ignores real motion (`deterministic_pointer_park`).
@@ -2163,10 +2213,25 @@ impl App {
                 }
                 // The C# raises `MouseDown` **and**
                 // `DoubleClick` on the second press
-                // (`:234-240`): only the latter is a card
-                // action, so dispatch it now.
-                if self.pointer_event == Some(crate::ui::pointer::PointerEvent::DoubleClick) {
-                    self.handle_front_click();
+                // (`:234-240`). Only cards subscribe
+                // `OnLeftDoubleClick` (`UICharacterListItem.cs:68-69`,
+                // `UIWorldListItem.cs:68-69`), so only the card screens turn
+                // the `DoubleClick` press into a click-table action; on every
+                // other screen it is a plain `MouseDownEvent` (c1151).
+                // Press-driven screens (`OnLeftMouseDown`) run their click
+                // table on every press edge (c1153).
+                let press_activated = front_activates_on_press(self.front.as_ref());
+                match self.pointer_event {
+                    Some(crate::ui::pointer::PointerEvent::DoubleClick)
+                        if press_activated
+                            || front_has_double_click_cards(self.front.as_ref()) =>
+                    {
+                        self.handle_front_click();
+                    }
+                    Some(crate::ui::pointer::PointerEvent::Down) if press_activated => {
+                        self.handle_front_click();
+                    }
+                    _ => {}
                 }
             } else {
                 // `lastDown.ContainsPoint(this.MousePosition)`
@@ -2198,7 +2263,17 @@ impl App {
                     hit,
                     live_rect,
                 );
-                if front_release_should_click(self.pointer_event, double_press, hit, pressed_id) {
+                // Press-driven screens have no `ClickEvent` subscriber in
+                // C# (`OnLeftMouseDown` only): the release never activates
+                // them a second time (c1153).
+                if !front_activates_on_press(self.front.as_ref())
+                    && front_release_should_click(
+                        self.pointer_event,
+                        double_press,
+                        hit,
+                        pressed_id,
+                    )
+                {
                     self.handle_front_click();
                 }
             }
@@ -5396,6 +5471,24 @@ mod tests {
         );
         assert!(!front_release_should_click(Some(Up), false, Some(4), Some(4)));
         assert!(!front_release_should_click(Some(Down), false, Some(4), Some(4)));
+    }
+
+    /// c1151/c1153 — the press/release screen classification: the
+    /// `OnLeftMouseDown` screens activate on the press edge; only the card
+    /// screens consume the `DoubleClick` press.
+    #[test]
+    fn c1151_c1153_front_press_and_double_click_screens() {
+        use crate::app::flow::FrontScreen;
+        let creation = FrontScreen::CharCreation(crate::ui::char_creation::CreationState::new());
+        assert!(front_activates_on_press(Some(&creation)));
+        let world = FrontScreen::WorldCreation(crate::ui::world_creation::NewWorldDraft::new(0, 0));
+        assert!(front_activates_on_press(Some(&world)));
+        assert!(!front_activates_on_press(Some(&FrontScreen::CharSelect)));
+        assert!(!front_activates_on_press(Some(&FrontScreen::WorldSelect)));
+        assert!(front_has_double_click_cards(Some(&FrontScreen::CharSelect)));
+        assert!(front_has_double_click_cards(Some(&FrontScreen::WorldSelect)));
+        assert!(!front_has_double_click_cards(Some(&creation)));
+        assert!(!front_has_double_click_cards(Some(&world)));
     }
 
     /// c0195 — `Main.GetInputText`'s `Ctrl && !Alt` arm includes `Insert` as

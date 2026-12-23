@@ -142,13 +142,13 @@ pub struct LiquidSystem {
     /// (`Liquid.cs:1066-1069`). Default false = stock behaviour.
     reduced_max_liquids: bool,
     /// `WorldGen.remixWorldGen` — the desert-strip arm's gate
-    /// (`Liquid.cs:1447`) and `SettleWaterAt`'s remix band (`Liquid.cs:182`).
+    /// (`Liquid.cs:1458`) and `SettleWaterAt`'s remix band (`Liquid.cs:182`).
     /// `false` at runtime; the gen settle pass sets it from the seed flags
     /// (W4-f25) and `WorldGen.GenerateWorld`'s `finally` clears it
     /// (`WorldGen.cs:11129`), so [`Self::settle_loaded_world`] resets it too.
     remix_world_gen: bool,
     /// `WorldGen.isGeneratingOrLoadingWorld` — the merge-tile branch selector
-    /// (`Liquid.cs:1333`/`:1447`) and the `SettleWaterAt` re-type gate
+    /// (`Liquid.cs:1340`/`:1458`) and the `SettleWaterAt` re-type gate
     /// (`:178`). The port's settlement pass never runs during generation
     /// yet (R-12-5 plumbs it), so it stays `false`.
     generating: bool,
@@ -206,7 +206,7 @@ pub struct LiquidSystem {
     /// `Liquid.panicY` (`Liquid.cs:43`): the next row the panic settle
     /// walks (five rows per update, bottom-up).
     panic_y: i32,
-    /// The `WorldGen.PlayLiquidChangeSound` events (`Liquid.cs:1345-1347`,
+    /// The `WorldGen.PlayLiquidChangeSound` events (`Liquid.cs:1368`,
     /// S1-E-25): one row per live-game merge tile — `(kind, x, y)` in tile
     /// coordinates, drained by the audio caller after the pass. The C# plays
     /// the cue inline (`!Main.gameMenu && !isGeneratingOrLoadingWorld`);
@@ -365,7 +365,7 @@ impl LiquidSystem {
         self.panic_y = 0;
     }
 
-    /// `Liquid.StartPanic` (`Liquid.cs:966-981`) — the overflow buffer
+    /// `Liquid.StartPanic` (`Liquid.cs:975-990`) — the overflow buffer
     /// stayed ≥ 90% full for 3600 updates: drop the cellular lists, raise
     /// `panicMode` and start the force-settle at the bottom row. The C#
     /// also pins `GenVars.waterLine = maxTilesY` (the gen-only settle
@@ -401,12 +401,12 @@ impl LiquidSystem {
     ///
     /// The C# runs the whole settle under `isGeneratingOrLoadingWorld = true`
     /// (`:733`/`:764`). The port's `generating` field stands in for that flag
-    /// in the merge selector (`create_liquid_merge_tile`, `Liquid.cs:1329`),
+    /// in the merge selector (`create_liquid_merge_tile`, `Liquid.cs:1340`),
     /// so it is armed for the drain: a load-time merge takes the
     /// `LiquidOverwriteStrip` arm and stays silent, exactly as vanilla — not
     /// the runtime tile-placement + sound arm. The STRICT `generatingWorld`
     /// flag stays down (load is not generation), keeping the lava
-    /// underground-desert strip (`Liquid.cs:1447`) and the dungeon re-type
+    /// underground-desert strip (`Liquid.cs:1458`) and the dungeon re-type
     /// (`:188`) inert. The gen-only context (strict flag / dungeon / shimmer
     /// position) is reset explicitly here (`re_init` leaves the C# statics
     /// alone), so a re-used instance cannot leak a generation pass into load.
@@ -599,7 +599,7 @@ impl LiquidSystem {
         self.bubble_solid = v;
     }
 
-    /// The `PlayLiquidChangeSound` rows this pass queued (`Liquid.cs:1345-1347`),
+    /// The `PlayLiquidChangeSound` rows this pass queued (`Liquid.cs:1368`),
     /// drained by the audio caller — the C# plays them inline during the
     /// merge (`!Main.gameMenu && !isGeneratingOrLoadingWorld`).
     pub fn drain_merge_events(&mut self) -> Vec<LiquidMergeEvent> {
@@ -1722,11 +1722,11 @@ impl LiquidSystem {
     /// generation branch strips the row's liquid TYPE; the runtime branch
     /// lands the merge tile: an active cell takes `WorldGen.ReplaceTile`
     /// (`:1372`) through the ported `edit::replace_tile_prepare`/`commit`,
-    /// with the `KillTile_DropItems(includeLargeObjectDrops: true)` drops
-    /// record queued on `edit_kills` (`WorldGen.cs:63185`). The dust /
-    /// `KillTile_PlaySounds` / `AttemptFossilShattering` tails
-    /// (`WorldGen.cs:63179-63186`) still have no liquid-tail consumer (the
-    /// app-side remainder, audit-4 c28394), and `!active || !ReplaceTile`
+    /// with the C# pre-write tails (`WorldGen.cs:63179-63186`):
+    /// `KillTile_DropItems(includeLargeObjectDrops: true)` queued on
+    /// `edit_kills`, `KillTile_PlaySounds` on the record's `check_sounds`,
+    /// and `AttemptFossilShattering` run inline (dust stays the port-wide
+    /// visual seam). `!active || !ReplaceTile`
     /// falls back to the
     /// C#'s own `KillTile` + `PlaceTile(mute: true, forced: true)`
     /// (`:1374-1375`). The `PlayLiquidChangeSound` (`:1368`, R-32-8's
@@ -1796,12 +1796,18 @@ impl LiquidSystem {
                         // fail: false, tileSafely)` runs BEFORE the drops: the
                         // Main.rand draws ride the pass stream, the cues ride
                         // the record's `check_sounds`.
-                        let sounds = crate::edit::kill_tile_sound_with_rng(
-                            plan.old.kind,
-                            plan.old.frame_x,
-                            false,
-                            rng,
-                        );
+                        let sounds = if self.generating {
+                            // `WorldGen.cs:67066-67069` — `isGeneratingOrLoadingWorld`
+                            // returns before the cue table and its `genRand` draw.
+                            crate::edit::KillSounds::default()
+                        } else {
+                            crate::edit::kill_tile_sound_with_rng(
+                                plan.old.kind,
+                                plan.old.frame_x,
+                                false,
+                                rng,
+                            )
+                        };
                         // `WorldGen.cs:63185` — `KillTile_DropItems(x, y,
                         // tileSafely, includeLargeObjectDrops: true)` runs
                         // BEFORE the write: the replaced cell drops its items

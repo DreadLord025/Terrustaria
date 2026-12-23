@@ -465,9 +465,10 @@ fn scrollbar_handle_alpha(
     max_view: f32,
     scroll: f32,
     mouse: Vec2,
+    dragging: bool,
 ) -> f32 {
     let (hovering, _) = panel::scrollbar_hover_tick(bar, view, max_view, scroll, mouse, false);
-    if hovering {
+    if dragging || hovering {
         1.0
     } else {
         0.85
@@ -484,6 +485,7 @@ pub fn draw_screen(
     scroll: f32,
     back_faded: &mut bool,
     mouse: Vec2,
+    scroll_drag: bool,
 ) {
     let container = container_rect(screen);
     let panel = panel_rect(&container);
@@ -631,7 +633,7 @@ pub fn draw_screen(
             scroll,
             false,
             lookups.ui_scrollbar_blue,
-            scrollbar_handle_alpha(bar, log[3], content, scroll, mouse),
+            scrollbar_handle_alpha(bar, log[3], content, scroll, mouse, scroll_drag),
         );
     }
 
@@ -955,16 +957,22 @@ mod tests {
         let handle = panel::scrollbar_handle_at(bar, log[3], 1000.0, 0.0);
         assert_eq!(handle, [1018.0, 282.0, 20.0, 248.0]);
         assert_eq!(
-            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(1030.0, 300.0)),
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(1030.0, 300.0), false),
             1.0
         );
         assert_eq!(
-            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(1030.0, 600.0)),
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(1030.0, 600.0), false),
             0.85
         );
         assert_eq!(
-            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(700.0, 300.0)),
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(700.0, 300.0), false),
             0.85
+        );
+        // `_isDragging` (`UIScrollbar.cs:122`): the handle is full white even
+        // with the pointer off it.
+        assert_eq!(
+            scrollbar_handle_alpha(bar, log[3], 1000.0, 0.0, Vec2::new(700.0, 300.0), true),
+            1.0
         );
     }
 }

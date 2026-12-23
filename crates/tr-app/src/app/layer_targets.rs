@@ -596,6 +596,7 @@ fn render_one_layer(
                 frame.style, frame.anim_time, frame.liquid_frames, &draws, pass,
                 water_style, frame.liquid_alpha,
                 frame.player.map(|p| p.frame_state.lava_opacity).unwrap_or(1.0),
+                frame.params.time_for_visuals, &*frame.waterfall, Some(&area),
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,

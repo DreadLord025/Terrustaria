@@ -456,6 +456,7 @@ pub fn is_thick_mouse(border_color: [u8; 4]) -> bool {
 /// shadow + sprite as [`draw`], both shifted by the bonus the border pass
 /// returned, with the same `hasRainbowCursor` recolour (`:49332-49335`). The
 /// fullscreen map draws through this (`Main.cs:57569-57572`, `:63867`).
+#[allow(clippy::too_many_arguments)]
 pub fn draw_with_bonus(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,

@@ -749,6 +749,14 @@ impl App {
             self.net = role;
         }
         self.net_dropped = false;
+        // Keep the `Wiring::net_mode` mirror in step with the live role
+        // (`Main.netMode`, `Wiring.cs:77-88`).
+        let wiring_net_mode = match &self.net {
+            NetRole::Host(_) => 2,
+            NetRole::Client(_) => 1,
+            NetRole::Off => 0,
+        };
+        self.wiring.set_net_mode(wiring_net_mode);
     }
 
     /// The `GetData` accept gate (`MessageBuffer.cs:148-172`): a slot may only
@@ -1313,7 +1321,7 @@ impl App {
                     // ids (`net.rs` `msg_id`); world-only replay when injected
                     // directly (there is no C# `17` kind 4-7 paint arm).
                     self.queue_map_tile(x, y);
-                    let _ = apply_edit(&mut self.world, x, y, kind, tile);
+                    let _ = apply_edit(&mut self.world, x, y, kind, tile, self.rngs.global());
                     self.world_key = None;
                 } else {
                     let e = net::TileEdit {
@@ -2718,8 +2726,9 @@ impl App {
                         // the C#, `Player.cs:18489`).
                         p.hp = (p.hp + h.heal as i32).min(p.stat_life_max2.max(p.max_hp));
                     }
-                    // `HealEffect(num71, broadcast: false)` (`:3048`).
-                    spawn_player_amount_text(self, slot, crate::combat_text::HEAL_LIFE, h.heal as i32);
+                    // `HealEffect(num71, broadcast: false)` (`:3048`): on the
+                    // host `CombatText.NewText` returns early on `netMode == 2`
+                    // (`CombatText.cs:61-64`), so no text spawns and no RNG draws.
                     server.broadcast_except(&S2c::HealPlayer(h), id); // `:3051`
                 }
             }
@@ -3209,9 +3218,7 @@ impl App {
                         p.apply_net_dodge(d.kind);
                     }
                 } else {
-                    let p = self.remote_players.entry(id).or_default();
-                    p.id = id;
-                    apply_remote_dodge(p, d.kind);
+                    apply_remote_dodge(self, id, d.kind);
                 }
                 server.broadcast_except(&S2c::SyncDodge(d), id); // `:2987`
             }
@@ -5350,7 +5357,7 @@ impl App {
                 }
             }
         }
-        // `player12.NebulaLevelup(num106)` (`:3704` -> `:3800` in 1.4.6.2) тАФ the local player only
+        // `player12.NebulaLevelup(num106)` (`:3800` in 1.4.6.2) тАФ the local player only
         // (the method's `whoAmI != Main.myPlayer` guard, `Player.cs:57032`).
         // `player14.NebulaLevelup(num136)` runs INSIDE the qualifying-player
         // loop (`MessageBuffer.cs:3800`), after the team/700px `continue`s, so
@@ -8563,7 +8570,7 @@ impl App {
                 // for the port's stand-in wire, which never sets `fail`);
                 // a14-g14-9.
                 self.queue_map_tile(x, y);
-                let broken_wall = apply_edit(&mut self.world, x, y, kind, tile);
+                let broken_wall = apply_edit(&mut self.world, x, y, kind, tile, self.rngs.global());
                 if kind == 0 {
                     let world = &self.world;
                     self.hit_tile.clear_this_tile(
@@ -10552,17 +10559,15 @@ impl App {
                     if let Some(p) = self.player.as_mut() {
                         p.apply_net_dodge(d.kind);
                     }
-                } else if let Some(p) = self.remote_players.get_mut(&(d.player_id as u32)) {
+                } else if self.remote_players.contains_key(&(d.player_id as u32)) {
                     // `MessageBuffer.cs:2969-2984`: the `62` kinds 1/2/4/5 run
                     // `NinjaDodge` / `ShadowDodge` / `BrainOfConfusionDodge` /
                     // `DoMysticSashDodge`; ALL FOUR call
                     // `SetImmuneTimeForAllTypes(longInvince ? 120 : 80)`
-                    // (`Player.cs:38377,38400,38411,38473`). The peer's
-                    // `longInvince` folds from the functional accessory slots
-                    // 3..10 (`Player.cs:12946-12952`): Cross Necklace 554,
-                    // Star Veil 862, Seraph Necklace 6180, Crossed Heart
-                    // Necklace 6187 (`:14683,14720,15248,15690`).
-                    apply_remote_dodge(p, d.kind);
+                    // (`Player.cs:38377,38400,38411,38473`) and run the dust/gore
+                    // bursts + brain counter on the peer copy (the `whoAmI ==
+                    // Main.myPlayer` gates only wrap SendData/AddBuff).
+                    apply_remote_dodge(self, d.player_id as u32, d.kind);
                 }
             }
             // `case 84` тАФ a peer's stealth value (W4-g50,
@@ -10748,13 +10753,11 @@ impl App {
             S2c::PlayerHeal(h) => {
                 crate::app::net_apply::client_player_heal(self, h.player_id, h.amount);
             }
-            // `case 18` тАФ the host's clock (`MessageBuffer.cs:1290-1298`,
+            // `case 18` тАФ the host's clock (`MessageBuffer.cs:1342-1350`,
             // client-only). `Main.time` is the wire `int`; the port's clock is
-            // f64 ticks. `sunModY`/`moonModY` (`Main.cs:1185`/`:1187`) are the
-            // TITLE-SCREEN sun/moon drag offsets (the only writers are
-            // `DrawSunAndMoon`'s `gameMenu && netMode != 1` block,
-            // `Main.cs:62983-63007`) тАФ no port field yet, parked (W4-c27;
-            // research/332 s4: the wire keeps them, the apply drops them).
+            // f64 ticks. `sunModY`/`moonModY` (`Main.cs:1185`/`:1187`) feed
+            // `DrawSunAndMoon` (`Main.cs:64659`/`:64678`, decay `:64698-64699`);
+            // `gameMenu && netMode != 1` (`:64700`) gates only the title drag.
             S2c::SetTime(t) => {
                 self.world.day_time = t.day_time;
                 self.world.time = t.time as f64;
@@ -12566,29 +12569,11 @@ impl App {
             // (`:145-206`, the 868 tree-style projectile `Projectile.cs:75136`)
             // afterwards re-rolls areas and the wld persists them
             // (`WorldFile.cs:1402/2357`; port `wld/sections/flags.rs:726-742`
-            // loads `tree_tops[i]`). F100 c0402: send `w.tree_tops` as-is;
-            // only the all-zero unset table (a fresh port world whose worldgen
-            // has not copied the existing info yet) falls back to the
-            // `CopyExistingWorldInfo` derivation.
-            tree_tops: if w.tree_tops == [0; 13] {
-                [
-                    w.tree_style[0] as u8,
-                    w.tree_style[1] as u8,
-                    w.tree_style[2] as u8,
-                    w.tree_style[3] as u8,
-                    w.corrupt_bg_style,
-                    w.jungle_bg_style,
-                    w.snow_bg_style,
-                    w.hallow_bg_style,
-                    w.crimson_bg_style,
-                    w.desert_bg_style,
-                    w.ocean_bg_style,
-                    w.mushroom_bg_style,
-                    w.underworld_bg_style,
-                ]
-            } else {
-                w.tree_tops
-            },
+            // loads `tree_tops[i]`). F100 c0402: `SyncSend` writes `w.tree_tops`
+            // verbatim; the table is seeded once at worldgen
+            // (`TreeTops.CopyExistingWorldInfoForWorldGeneration`,
+            // `WorldGen.cs:11369`; port `worldgen/pipeline.rs`), exactly like C#.
+            tree_tops: w.tree_tops,
             // `NetMessage.cs:281-284`: `!raining` forces the wire 0.
             max_raining: if self.rain.is_raining() {
                 self.rain.max_raining()
@@ -12663,6 +12648,7 @@ impl App {
         self.clear_player_temp_info();
         self.audio.stop_tracked_sounds();
         self.net_dropped = true;
+        self.wiring.set_net_mode(0);
         self.net_state = net::client_state::NOT_CONNECTED;
         self.remote_players.clear();
         self.local_id = 0;
@@ -12930,7 +12916,7 @@ impl App {
     /// priority test (`NetMessage.cs:1827`: `boss || netAlways || townNPC
     /// || ...`). The dynamic AI set (`NPC.cs:65140`, the bounce
     /// `netAlways = true`) has no per-kind home in the port.
-    fn npc_net_always(cs_id: u16) -> bool {
+    pub(crate) fn npc_net_always(cs_id: u16) -> bool {
         matches!(
             cs_id,
             7..=15
@@ -12942,6 +12928,8 @@ impl App {
                 | 134..=136
                 | 370
                 | 378
+                // `NPC.cs:13879-13893` — the Cultist Archers 379/380 row.
+                | 379..=380
                 | 392..=400
                 | 402
                 | 412..=414
@@ -13865,6 +13853,9 @@ impl App {
         // The NPC outbox + despawns leave the store before the role borrow.
         let npc_outbox = std::mem::take(&mut self.net_npc_outbox);
         let npc_despawns = std::mem::take(&mut self.net_npc_despawns);
+        // `NetMessage.SendTravelShop(-1)` (`WorldGen.cs:5173`): the stock
+        // `spawn_travel_npc` just rolled, broadcast to every client.
+        let travel_shop_sync = std::mem::take(&mut self.world.travel_shop_sync_pending);
         match &self.net {
             NetRole::Host(server) => {
                 // The host's own snapshot, as `13 PlayerState`
@@ -13875,6 +13866,12 @@ impl App {
                     &self.control_state_of(),
                 );
                 server.broadcast(&S2c::PlayerState(Box::new(host_ps)));
+                if travel_shop_sync {
+                    // `SendTravelShop` (`NetMessage.cs:2645-2651`): the 40 shorts.
+                    server.broadcast(&S2c::TravelShop(net::TravelShop {
+                        items: self.world.travel_shop.iter().map(|&t| t as i16).collect(),
+                    }));
+                }
                 for (ty, seed) in ambience_spawns {
                     let body = crate::app::netmodules::AmbienceSpawn {
                         player: 0,
@@ -14332,7 +14329,7 @@ impl App {
                 }
             }
         }
-        // W4-c28: the `Hurt` client tail (`Player.cs:38369-38377`) тАФ the
+        // W4-c28: the `Hurt` client tail (`Player.cs:38724-38739`) тАФ the
         // damage path queued the send at the hit moment (the PRE-subtraction
         // hp); drain it BEFORE the clone-compare so the 13/16 ride this
         // tick's outbox in the C#'s order (the hurt happens inside
@@ -14362,15 +14359,34 @@ impl App {
                 }
             }
         }
-        if let Some((knockback_13, hp, max_hp)) =
-            self.player.as_mut().and_then(|p| p.take_hurt_net())
-        {
+        if let Some(hurt) = self.player.as_mut().and_then(|p| p.take_hurt_net()) {
             let mut hurt_out = Vec::new();
             // `hurt_sends(net_mode, quiet, no_knockback, hit_direction, ...)`:
             // the queue already collapsed the C#'s three-clause 13 gate into
             // `knockback_13`; ride it through the no_knockback/hit_direction
             // pair (false/1 when armed, true/0 when not).
-            nps::hurt_sends(1, false, !knockback_13, i32::from(knockback_13), hp, max_hp, &mut hurt_out);
+            nps::hurt_sends(
+                1,
+                false,
+                !hurt.knockback_13,
+                if hurt.knockback_13 { 1 } else { 0 },
+                hurt.hp,
+                hurt.max_hp,
+                &mut hurt_out,
+            );
+            // `Player.cs:38731`: `SendPlayerHurt(whoAmI, damageSource, Damage,
+            // hitDirection, Crit, pvp, cooldownCounter, dodgeable)` — the 117
+            // rides right after the 16 (the raw `Damage`, PRE-subtraction hp
+            // done by the 16 above).
+            hurt_out.push(PlayerSend::HurtV2 {
+                reason: hurt.reason,
+                damage: hurt.damage as i16,
+                hit_direction: hurt.hit_direction as i16,
+                crit: hurt.crit,
+                pvp: hurt.pvp,
+                dodgeable: hurt.dodgeable,
+                cooldown_counter: hurt.cooldown_counter,
+            });
             self.net_player_outbox.extend(hurt_out);
         }
         // a14-g24-3 — the stealth `84` (`Player.cs:25932-25936`/`:25979-25983`
@@ -14535,9 +14551,9 @@ impl App {
         let buffs = p.buffs.clone();
         let (live_chest, edited) = (p.chest, p.edited_chest_name);
         let clone_chest_before = self.net_client_clone.chest;
-        // `Main.cs:17581` тАФ the named arm reads `Main.chest[player.chest]`,
+        // `Main.cs:17858-17868` тАФ the named arm reads `Main.chest[player.chest]`,
         // the CLONE's chest (the one the rename landed on before the close);
-        // a null array slot (`:17585-17587`) sends the nameless 33 instead.
+        // a null array slot (`:17864-17866`) sends the nameless 33 instead.
         let close_name = (clone_chest_before >= 0
             && self
                 .world_chests
@@ -14586,7 +14602,7 @@ impl App {
             out.push(PlayerSend::Controls);
         }
         if edited && live_chest < 0 && clone_chest_before >= 0 {
-            // The flush consumed the flag (`Main.cs:17583`/`:17591`).
+            // The flush consumed the flag (`Main.cs:17868`).
             if let Some(p) = self.player.as_mut() {
                 p.edited_chest_name = false;
             }
@@ -14787,6 +14803,29 @@ impl App {
                         player_id,
                         buff_type,
                         time,
+                    }));
+                }
+                PlayerSend::HurtV2 {
+                    reason,
+                    damage,
+                    hit_direction,
+                    crit,
+                    pvp,
+                    dodgeable,
+                    cooldown_counter,
+                } => {
+                    // `NetMessage.cs:2746-2753` (`117 SendPlayerHurt`): the
+                    // local player's id, the reason block + raw damage + dir +
+                    // bits{crit,pvp,dodgeable} + the cooldown sbyte.
+                    client.send(&C2s::PlayerHurtV2(net::PlayerHurtV2 {
+                        player_id: me,
+                        reason,
+                        damage,
+                        hit_direction,
+                        crit,
+                        pvp,
+                        dodgeable,
+                        cooldown_counter,
                     }));
                 }
                 PlayerSend::InventorySynced => {}
@@ -15188,6 +15227,25 @@ impl App {
             NetRole::Client(client) => client.send(&C2s::HitSwitch(msg)),
             NetRole::Off => {}
         }
+    }
+
+    /// The wiring-side `NetMessage.SendTileSquare(-1, x, y, w, h)` echo
+    /// (`Wiring.cs:217`/`:244`/`:676`): the host broadcasts the `20`
+    /// `SectionRange` to every section-holding slot (`NetMessage.cs:1813-1822`,
+    /// `relay_tile_square_raw`); SP/client are no-ops here (SP's `SendData`
+    /// returns at netMode 0).
+    pub(crate) fn send_tile_square_echo(&self, x: i32, y: i32, w: i32, h: i32) {
+        let NetRole::Host(server) = &self.net else {
+            return;
+        };
+        let range = crate::app::net_apply::tile_square(self, x, y, w, h);
+        server.relay_tile_square_raw(
+            &S2c::SectionRange(Box::new(range)),
+            None,
+            w.max(h),
+            x,
+            y,
+        );
     }
 
     /// `NetMessage.SendTemporaryAnimation` (`NetMessage.cs:2590-2596`): only
@@ -16831,7 +16889,7 @@ fn paint_tile(app: &mut App, x: i32, y: i32, color: u8) {
 /// PRE-write `coatingColors` list (`:44582`). W4-g49.
 fn paint_coat_tile(app: &mut App, x: i32, y: i32, coat: u8) {
     let old_colors = net_coating_colors(app, x, y, true);
-    if !tr_core::edit::paint_coat_tile(&mut app.world, x, y, coat) {
+    if !tr_core::edit::paint_coat_tile(&mut app.world, x, y, coat, app.rngs.global()) {
         return; // `:44574-44611` refusals / unknown id
     }
     net_paint_coat_effect(app, x, y, coat, &old_colors);
@@ -16934,7 +16992,7 @@ fn unlock_door_effects(app: &mut App, x: i32, top: i32) {
 }
 
 /// `CombatText.NewText(playerRect, color, amount)` for the `66`/`43` readers
-/// (`Player.HealEffect`/`ManaEffect`, `Player.cs:4522-4538`): the floating
+/// (`Player.HealEffect`/`ManaEffect`, `Player.cs:4511-4518` / `:4520-4527`): the floating
 /// amount at the player's rect. The local player (slot 0) rides the host's
 /// player, a peer its `remote_players` record (the `PlayerNet` snapshot's
 /// position + the stock player box). The placement draws ride the bare
@@ -17068,7 +17126,7 @@ fn npc_from_net(
         npc.shimmer_transparency = 1.0;
     }
     npc.release_owner = n.release_owner;
-    // `hurt_cd` rides `28 NPCStrike` in the C# (`MessageBuffer.cs:1766`);
+    // `hurt_cd` rides `28 NPCStrike` in the C# (`MessageBuffer.cs:1841-1873`);
     // until that message lands the client shows no hit flash on networked
     // NPCs тАФ deviation in `docs/ANALYSIS.md`.
     npc.hurt_cd = 0.0;
@@ -17092,6 +17150,7 @@ fn teleport_effect_global(
 ) {
     let ctx = app.spawn_ctx();
     let water_style = app.water_style;
+    let net_mode = app.net_mode() as i32;
     let rng_cell = std::cell::RefCell::new(app.rngs.global().clone());
     let audio = &mut app.audio;
     let mut play_sound = |id: i32, sound_style: i32, x: f32, y: f32| {
@@ -17113,6 +17172,7 @@ fn teleport_effect_global(
         dust_ctx: &ctx,
         rng: &mut cell_rng,
         play_sound: &mut play_sound,
+        net_mode,
     };
     crate::teleport_dust::teleport_effect(
         &mut env,
@@ -17162,9 +17222,10 @@ fn peer_shellphone_target(app: &mut App) -> (f32, f32) {
     )
 }
 
-/// `Player.longInvince` fold for a remote peer (`Player.cs:12946-12952`):
-/// the functional accessory slots 3..10 (Cross Necklace 554, Star Veil 862,
-/// Seraph Necklace 6180, Crossed Heart Necklace 6187).
+/// `Player.longInvince` fold for a remote peer (`Player.cs:14681-14685` 6180,
+/// `:14718-14721` 6187, `:15245-15250` 862, `:15688-15691` 554, slot loop
+/// `:13029-13035`): the functional accessory slots 3..10 (Cross Necklace 554,
+/// Star Veil 862, Seraph Necklace 6180, Crossed Heart Necklace 6187).
 fn peer_long_invince(p: &net::PlayerNet) -> bool {
     (3i16..10).any(|s| {
         p.inventory
@@ -17174,14 +17235,54 @@ fn peer_long_invince(p: &net::PlayerNet) -> bool {
 }
 
 /// The remote-copy half of `62 SyncDodge` (`MessageBuffer.cs:2961-2990`,
-/// `Player.cs:38377,38400,38411,38473`): kinds 1/2/4/5 all arm
-/// `SetImmuneTimeForAllTypes(longInvince ? 120 : 80)`; the host runs it on
-/// the sender's `Main.player[whoAmI]` copy (`:2969-2984`) and a client on its
-/// peer snapshot (`:2969-2984`'s netMode 1 path).
-fn apply_remote_dodge(p: &mut net::PlayerNet, kind: u8) {
+/// `Player.cs:38377-38517`): kinds 1/2/4/5 arm
+/// `SetImmuneTimeForAllTypes(longInvince ? 120 : 80)`; kind 1 runs the
+/// `NinjaDodge` 100-dust + 5-gore burst, kind 5 the `DoMysticSashDodge`
+/// 50-dust+clone + 5-gore burst (both on the message-time global stream,
+/// the `whoAmI` gate only wraps SendData), kind 4 sets the 300-tick
+/// `brainOfConfusionDodgeAnimationCounter` (rendered on the remote copy),
+/// kind 2 is immunity-only. The host runs it on the sender's
+/// `Main.player[whoAmI]` copy (`:2969-2984`) and a client on its peer
+/// snapshot (`:2969-2984`'s netMode 1 path).
+fn apply_remote_dodge(app: &mut App, slot: u32, kind: u8) {
+    if !matches!(kind, 1 | 2 | 4 | 5) {
+        return; // `MessageBuffer.cs:2969-2984`: only these four arms exist
+    }
+    let Some(p) = app.remote_players.get_mut(&slot) else {
+        return;
+    };
     p.dodge_kind = kind;
-    if matches!(kind, 1 | 2 | 4 | 5) {
-        p.immune_time = if peer_long_invince(p) { 120 } else { 80 };
+    p.immune_time = if peer_long_invince(p) { 120 } else { 80 };
+    if kind == 4 {
+        p.brain_of_confusion_dodge_animation_counter = 300; // `Player.cs:38401`
+    }
+    if matches!(kind, 1 | 5) {
+        let state = crate::player_gore_c::DodgeGoreState {
+            x: p.x,
+            y: p.y,
+            width: crate::player::WIDTH as i32,
+            height: crate::player::HEIGHT as i32,
+        };
+        let ctx = app.spawn_ctx();
+        if kind == 1 {
+            crate::player_gore_c::ninja_dodge_gores(
+                &state,
+                &mut app.gore,
+                &mut app.dust,
+                &ctx,
+                app.rngs.global(),
+                &app.world,
+            );
+        } else {
+            crate::player_gore_c::mystic_sash_dodge_gores(
+                &state,
+                &mut app.gore,
+                &mut app.dust,
+                &ctx,
+                app.rngs.global(),
+                &app.world,
+            );
+        }
     }
 }
 
@@ -19278,7 +19379,7 @@ mod handshake_tests {
         // The host edits the tile (the real flow: `editing.rs` mutates the
         // world, then asks for the replication) and the client receives the
         // `20` body.
-        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 50, 60, 0, 5);
+        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 50, 60, 0, 5, host_app.rngs.global());
         host_app.request_edit(50, 60, 0, 5);
         pump(&mut host_app, &mut client_app, 15);
         // `MessageBuffer.cs:1424` sets `active(false)` from the flag byte and
@@ -26765,8 +26866,8 @@ mod message_family_tests {
     }
 
     /// W4-c27 `18 SetTime` тАФ the client applies the host's clock verbatim
-    /// (`MessageBuffer.cs:1290-1298`): the `int` time lands as f64 ticks, the
-    /// `== 1` day flag, the mod offsets parked (no port field).
+    /// (`MessageBuffer.cs:1342-1350`): the `int` time lands as f64 ticks, the
+    /// `== 1` day flag, and the sun/moon offsets land in the world fields.
     #[test]
     fn w4_c27_set_time_applies_the_hosts_clock() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -26790,9 +26891,10 @@ mod message_family_tests {
 
     /// W4-c27 SEAL (research/332), corrected by a14-g19-7: the apply arm stores
     /// the clock AND the two celestial offsets — the C# client writes both
-    /// (`MessageBuffer.cs:1347-1348`). The offsets feed only the title-screen
-    /// celestial drag (`Main.cs:62983-63007`, `gameMenu && netMode != 1`), so a
-    /// client stores but never reads them; the world fields carry parity.
+    /// (`MessageBuffer.cs:1347-1348`). `DrawSunAndMoon` adds them to the
+    /// sun/moon Y every frame (`Main.cs:64659`/`:64678`, hit rect `:64696`)
+    /// and decays both by *0.999 (`:64698-64699`); `gameMenu && netMode != 1`
+    /// (`:64700`) gates only the mouse drag.
     #[test]
     fn w4_c27_set_time_apply_stores_the_celestial_offsets() {
         let (mut host_app, mut client_app) = in_world_pair();
@@ -26823,14 +26925,14 @@ mod message_family_tests {
         );
         // The dial cooldowns ride the WorldInfo join fields (and the host's
         // 51 kind-3/6 dial triggers) тАФ an 18 frame leaves them alone (the
-        // C# reader `MessageBuffer.cs:1290-1298` has no cooldown arm).
+        // C# reader `MessageBuffer.cs:1342-1350` has no cooldown arm).
         assert_eq!(client_app.world.sundial_cooldown, 0, "no cooldown write from 18");
         assert_eq!(client_app.world.moondial_cooldown, 0, "no cooldown write from 18");
     }
 
     /// W4-c27 SEAL (research/332), the clock-family composition: the wire
-    /// `int` (`NetMessage.cs:533` `(int)Main.time` truncates toward zero) and
-    /// the STRICT boundary tests (`Main.cs:65137`/`:65148`, ported in
+    /// `int` (`NetMessage.cs:539` `(int)Main.time` truncates toward zero) and
+    /// the STRICT boundary tests (`Main.cs:20253`/`:20269`, ported in
     /// `world_sim/clock.rs::advance_time`) compose тАФ a clock applied exactly
     /// ON a boundary stays the old half on the client too. The host's
     /// fractional overshoot below the boundary truncates to the boundary
@@ -26865,7 +26967,7 @@ mod message_family_tests {
     }
 
     /// W4-c27 `62 SyncDodge` тАФ the host forces the subject to the sender
-    /// (`MessageBuffer.cs:2883-2886`) and relays to the others (`:2905`);
+    /// (`MessageBuffer.cs:2961-2990`) and relays to the others (`:2987`);
     /// the sender's own echo is excluded, so its local player is untouched
     /// (the send site applies its own dodge, S1-I-4).
     #[test]
@@ -26924,8 +27026,8 @@ mod message_family_tests {
     }
 
     /// W4-c27 `62 SyncDodge` тАФ the client's own-id arm runs the ported
-    /// handler (`MessageBuffer.cs:2891-2894` тЖТ `Player.ShadowDodge`,
-    /// `Player.cs:38023-38042`): the 80-tick immunity (longInvince false),
+    /// handler (`MessageBuffer.cs:2961-2990` тЖТ `Player.ShadowDodge`,
+    /// `Player.cs:38375-38391`): the 80-tick immunity (longInvince false),
     /// buff 59 stripped, the 1800-tick Hallowed cooldown armed.
     #[test]
     fn w4_c27_sync_dodge_shadow_applies_on_the_client() {
@@ -26964,10 +27066,11 @@ mod message_family_tests {
         client_app
     }
 
-    /// The `Hurt` client tail (`Player.cs:38369-38377`): an accepted hurt
+    /// The `Hurt` client tail (`Player.cs:38724-38739`): an accepted hurt
     /// queues the knockback-gated `13` + the `16` with the PRE-subtraction
-    /// hp; the cadence drains them into the outbox. A dodged/immune hit
-    /// queues nothing.
+    /// hp, then the `117 PlayerHurtV2` (`:38731` SendPlayerHurt, raw
+    /// `Damage`); the cadence drains them into the outbox. A dodged/immune
+    /// hit queues nothing.
     #[test]
     fn an_accepted_hurt_queues_the_13_then_the_16_with_pre_hit_hp() {
         let mut app = cadence_client();
@@ -26978,8 +27081,8 @@ mod message_family_tests {
         let mut rng = tr_core::UnifiedRandom::default();
         let landed = app.player.as_mut().unwrap().hurt(10, 0.0, &mut rng, false);
         assert!(landed, "the hit lands");
-        // The queue carries the PRE-subtraction hp (the C# sends at :38375,
-        // before `statLife -= num2` at :38383).
+        // The queue carries the PRE-subtraction hp (the C# sends at :38730,
+        // before `statLife -= num2` at :38739).
         let queued = app.player.as_mut().unwrap().take_hurt_net();
         assert_eq!(queued, Some((true, hp_before, max_hp)));
         // Re-queue through a second hurt for the cadence drain (the first
@@ -27106,8 +27209,8 @@ mod message_family_tests {
         assert!(host_app.npcs[0].buffs.net_sends.is_empty());
     }
 
-    /// W4-c28: the expiry-sweep `54` (`NPC.cs:91890-91909`) тАФ the sweep's
-    /// quiet `DelBuff`s latch `expired_send` (`:91902`), the host drain
+    /// W4-c28: the expiry-sweep `54` (`NPC.cs:93152-93171`) тАФ the sweep's
+    /// quiet `DelBuff`s latch `expired_send` (`:93163`/`:93167`), the host drain
     /// turns the latch into ONE `54` full list, and the client's bar loses
     /// the expired buff. The decision-layer gate itself is pinned by
     /// `npc_buffs::tests::the_expired_sweep_queues_one_54_on_the_host_only_when_something_expired`.
@@ -27124,7 +27227,7 @@ mod message_family_tests {
         pump(&mut host_app, &mut client_app, 15);
         assert!(client_app.npcs[0].buffs.find_buff_index(31).is_some());
         // The sweep tick: the timer decrements to 0, the quiet DelBuff
-        // clears the slot and latches the flag (`:91899-91902`).
+        // clears the slot and latches the flag (`:93161-93165`).
         let mut hp = host_app.npcs[0].hp;
         let max_hp = host_app.npcs[0].max_hp;
         host_app.npcs[0].buffs.update_buffs_tick(&mut hp, max_hp);
@@ -27204,12 +27307,12 @@ mod message_family_tests {
     }
 
     #[test]
-    fn the_stat_report_throttles_to_one_per_60_ticks_under_continuous_change() {
+    fn the_stat_report_throttles_to_one_per_61_ticks_under_continuous_change() {
         let mut app = cadence_client();
         // Normalise the clone baseline: the join pump's diff already reported
-        // the fresh mana and armed its 60-tick window (`Main.cs:17930-17943`),
+        // the fresh mana and armed its 60-tick countdown (`Main.cs:17930-17943`),
         // so park the clone at the live value with an idle throttle to watch
-        // the 120-tick window from tick 1.
+        // the countdown from tick 1.
         {
             let (mana, max_mana) = {
                 let p = app.player.as_ref().unwrap();
@@ -27239,7 +27342,7 @@ mod message_family_tests {
         assert_eq!(
             report_ticks,
             vec![1, 62],
-            "two reports at the 60-tick boundary under continuous change, not per tick"
+            "two reports after the 60-tick countdown (ticks 1 and 62), not per tick"
         );
         // The second window still runs (2 ticks left of its 60); drain it
         // (`Main.cs:17934-17936`), then a fresh change reports at once and
@@ -27284,7 +27387,7 @@ mod message_family_tests {
         ));
         app.net_player_outbox.clear();
         // Park one tick before 900: the trio is 36, 16, 40 in that order
-        // (`Main.cs:64531-64536`); 900 % 420 != 0, so no 13 rides it.
+        // (`Main.cs:66350-66355`); 900 % 420 != 0, so no 13 rides it.
         app.net_client_counter = 899;
         app.player_sync_cadence();
         assert_eq!(app.net_player_outbox.len(), 3);
@@ -27364,7 +27467,7 @@ mod message_family_tests {
         assert_eq!(close.1.as_deref(), Some("Loot"), "the name reads the clone's chest");
         assert!(
             !app.player.as_ref().unwrap().edited_chest_name,
-            "the flush consumed the flag (Main.cs:17583)"
+            "the flush consumed the flag (Main.cs:17868)"
         );
         // The next pass: no second 33 (the clone absorbed the close).
         app.net_player_outbox.clear();
@@ -27695,7 +27798,7 @@ mod message_family_tests {
         mark(&mut client_app.world, 60, 60, 6);
         // The client breaks the tile locally, then asks for the replication
         // (the editing.rs shape: mutate, then request_edit). NO net_tick.
-        let _ = crate::world_sim::editing::apply_edit(&mut client_app.world, 60, 60, 0, 6);
+        let _ = crate::world_sim::editing::apply_edit(&mut client_app.world, 60, 60, 0, 6, client_app.rngs.global());
         client_app.request_edit(60, 60, 0, 6);
         // Only poll тАФ the edit was already queued by request_edit, so the
         // host applies it without any 10 Hz cadence step on the client.
@@ -28549,7 +28652,7 @@ mod g48_apply_tests {
         );
         for app in [&host_app, &client_app, &second] {
             // The fail-tile tail (`flag4` true, mute false) did NOT kill
-            // the track (`WorldGen.cs:63709-63737` - no removal).
+            // the track (`Minecart.cs:1178-1181` - no removal).
             let t = app.world.tile(10, 10).unwrap();
             assert!(t.active() && t.kind == 314, "the track survives the fail tick");
             assert_eq!((t.frame_x, t.frame_y), (1, 4), "the mask-22 cycle");
@@ -28672,7 +28775,7 @@ mod g48_apply_tests {
             .get(&sender)
             .expect("the host stored the peer");
         assert!(peer.hostile, "the 30 arm stored hostile");
-        // The chat line is the team-1 red (`Main.cs:6658`); the join
+        // The chat line is the team-1 red (`Main.cs:6943`); the join
         // announcement from `join_client` may sit earlier in the host's log.
         let line = host_app
             .chat
@@ -28690,10 +28793,11 @@ mod g48_apply_tests {
         assert!(relayed.hostile, "the second client's 30 receive arm stored hostile");
     }
 
-    /// `case 34` action 0 (`MessageBuffer.cs:2001-2017`): a client's chest
+    /// `case 34` action 0 (`MessageBuffer.cs:2059-2093`; action 0 at
+    /// `:2076-2091`, PlaceChest `:2078`, relay `:2090`): a client's chest
     /// placement runs the host's `PlaceChest` (the store slot + the 2x2
     /// tiles) and relays the index; the receiving client writes the same
-    /// tiles + store slot via `PlaceChestDirect`.
+    /// tiles + store slot via `PlaceChestDirect` (`:2185-2209`).
     #[test]
     fn g48_34_chest_place_replicates_the_store_and_tiles() {
         // The 64x64 fixture: its dirt floor is y 20 (the 8-tile flow world
@@ -28706,7 +28810,7 @@ mod g48_apply_tests {
                 x: 8,
                 y: 19,
                 style: 0,
-                chest: 0, // the client writes 0; the host zeroes it (`:1993`)
+                chest: 0, // the client writes 0; the host zeroes it (`:2066-2069`)
             }));
         }
         let mut placed = false;
@@ -28793,7 +28897,7 @@ mod g48_apply_tests {
         });
         let z = net::PlayerZone {
             player_id: 255, // the host forces the sender (`:2256-2259`)
-            zone1: net::BitsByte(0b0000_0010), // jungle
+            zone1: net::BitsByte(0b0000_0010), // corruption (zone1[1]; ZoneJungle is zone1[4])
             zone2: net::BitsByte(0),
             zone3: net::BitsByte(0),
             zone4: net::BitsByte(0),
@@ -28821,17 +28925,19 @@ mod g48_apply_tests {
         assert_eq!(relayed.zone.town_npcs, 3, "the relayed townNPCs landed");
     }
 
-    /// `case 36` faeling edge (`MessageBuffer.cs:2195-2198`,
-    /// `NPC.cs:5957-5995`): the zone5[0] rising edge runs
+    /// `case 36` faeling edge (`MessageBuffer.cs:2253-2277`, edge at
+    /// `:2270-2272`; `NPC.cs:5978-6016`): the zone5[0] rising edge runs
     /// `spawner::spawn_faelings` on the host тАФ the scan draws consume the
-    /// bare global stream verbatim (the RNG census) while the Shimmerfly
-    /// 677 spawn stays roster-gated (`kind_from_net_id(677)` тЖТ None until
-    /// the M4-NPC row lands). The witness pins: the edge stores + the scan
-    /// leaves no NPC (the roster gap), and a SECOND zone message with the
-    /// bit still set applies without re-firing the edge (the was_faeling
-    /// latch). WRITTEN NOT RUN (code-only).
+    /// bare global stream verbatim (1 `Next(2,6)` + the candidate draws)
+    /// and the Shimmerfly 677 spawn arm is live (`kind_from_net_id(677)`
+    /// resolves; the 8x8 fixture has no shimmer liquid so the liquid probe
+    /// `NPC.cs:5993` rejects every candidate and no NPC spawns тАФ C# would
+    /// spawn none there either). The witness pins the OBSERVABLE: the edge
+    /// stores, the rising edge advances the global stream (the scan ran),
+    /// the was_faeling latch keeps a SECOND zone message with the bit still
+    /// set from redrawing (stream unchanged) while the store still applies.
     #[test]
-    fn g48_36_faeling_edge_fires_once_and_roster_gates() {
+    fn g48_36_faeling_edge_fires_once_and_latches() {
         let (mut host_app, mut client_app) = in_world_pair();
         // Park the peer far from any shimmer (the 8x8 flow world has none)
         // so every candidate fails the liquid probe тАФ the draws still run.
@@ -28844,6 +28950,7 @@ mod g48_apply_tests {
             zone5: net::BitsByte(1), // the faeling edge bit
             town_npcs: 0,
         };
+        let rng_before = host_app.rngs.global().peek();
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::PlayerZone(z));
         }
@@ -28863,15 +28970,17 @@ mod g48_apply_tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(landed, "the edge bit stored");
-        // The roster gap: the scan ran (its draws consumed) but no
-        // Shimmerfly spawned тАФ kind_from_net_id(677) is None.
-        assert!(
-            host_app.npcs.iter().all(|n| n.kind.cs_id() != 677),
-            "the Shimmerfly spawn stays roster-gated"
+        // The rising edge ran spawn_faelings on the bare global stream
+        // (`NPC.cs:5984` Next(2,6) + the candidate draws): the stream moved.
+        let rng_after_edge = host_app.rngs.global().peek();
+        assert_ne!(
+            rng_after_edge, rng_before,
+            "the rising edge ran the spawn_faelings scan on the global stream"
         );
         // The second message keeps the bit set: no rising edge, the store
-        // still applies (town_npcs changes) and no NPC appears.
+        // still applies (town_npcs changes) and no stream draw runs.
         let again = net::PlayerZone { town_npcs: 2, ..z };
+        let rng_before_again = host_app.rngs.global().peek();
         if let NetRole::Client(client) = &client_app.net {
             client.send(&C2s::PlayerZone(again));
         }
@@ -28891,15 +29000,16 @@ mod g48_apply_tests {
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         assert!(relanded, "the second zone message applied");
-        assert!(
-            host_app.npcs.iter().all(|n| n.kind.cs_id() != 677),
-            "no re-fire: the bit was already set (no rising edge)"
+        assert_eq!(
+            host_app.rngs.global().peek(),
+            rng_before_again,
+            "no re-fire: the bit was already set, so no edge draw ran"
         );
     }
 
     /// `case 40` (`MessageBuffer.cs:2329-2343`, 1.4.6.2): a client's talk-NPC
     /// index stores on the host's peer copy, registers the bestiary chat start
-    /// (`Player.cs:4379-4382`) and relays (`:2340`, `ignoreClient` = sender);
+    /// (`Player.cs:4367-4370`) and relays (`:2340`, `ignoreClient` = sender);
     /// the receiving client stores it (`client_talk_npc`). A second client
     /// observes the receive arm.
     #[test]
@@ -28929,7 +29039,7 @@ mod g48_apply_tests {
         assert_eq!(peer.talk_npc, Some(0), "the host stored the talk index");
         assert!(
             host_app.bestiary.was_chat_with("Guide"),
-            "the bestiary chat start registered (Player.cs:4381)"
+            "the bestiary chat start registered (Player.cs:4367-4370)"
         );
         // The relay receive arm on the OTHER client (`MessageBuffer.cs:2340`).
         let relayed = second
@@ -29013,7 +29123,7 @@ mod g48_apply_tests {
     /// normalised direction to the other clients (`:1380-1383`, `ignoreClient`
     /// = whoAmI); the receiving client shifts its own copy. The closed 2x2
     /// (386, styleX 0) opens DOWNWARD: the top row clears, the bottom row
-    /// becomes 387 (`WorldGen.cs:51471-51485`). The close action is
+    /// becomes 387 (`WorldGen.cs:51999-52022`, ShiftTrapdoor `:51976-52127`). The close action is
     /// direction-sensitive: `dir == 1` (playerAbove) closes DOWNWARD into rows
     /// y..y+1 with `frameX` 36/54 (`:52108-52111`), so the observer's frames
     /// pin the normalised relay byte.
@@ -29021,8 +29131,10 @@ mod g48_apply_tests {
     fn g48_19_trapdoor_open_toggle_replicates() {
         let (mut host_app, mut client_app) = roomy_pair();
         let mut second = join_client(&mut host_app, "second");
-        // The closed trapdoor 2x2 at (10,10)..(11,11), in the air above the
-        // dirt row 20 тАФ the c42 closed_trapdoor fixture shape.
+        // The closed trapdoor 2x2 at (10,10)..(11,11), above the dirt row 20.
+        // The CheckTrapDoor side anchors (`WorldGen.cs:52144`, SolidTile at
+        // (9,11)/(12,11)) keep the trailing TileFrame of ShiftTrapdoor
+        // (`:52015-52021`) from tearing the opened 387 down.
         for app in [&mut host_app, &mut client_app, &mut second] {
             for col in 0..2i32 {
                 for row in 0..2i32 {
@@ -29035,6 +29147,14 @@ mod g48_apply_tests {
                     };
                     app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
                 }
+            }
+            for ax in [9i32, 12] {
+                let i = app.world.index(ax, 11);
+                app.world.tiles[i] = tr_core::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
             }
         }
         // The client shifts its own trapdoor first; the relay skips the
@@ -29055,10 +29175,10 @@ mod g48_apply_tests {
             ("sender", &client_app),
             ("observer", &second),
         ] {
-            // The top row cleared (`Tile.ClearTile`, :51471-51478).
+            // The top row cleared (`Tile.ClearTile`, :52000-52006).
             assert!(!app.world.tile_active(10, 10), "{name}: top-left cleared");
             assert!(!app.world.tile_active(11, 10), "{name}: top-right cleared");
-            // The bottom row is the open trapdoor (:51479-51485).
+            // The bottom row is the open trapdoor (:52008-52014).
             for col in 0..2i32 {
                 let t = app.world.tile(10 + col, 11).unwrap();
                 assert_eq!(t.kind, 387, "{name}: bottom row is the open trapdoor");
@@ -29115,7 +29235,8 @@ mod g48_apply_tests {
     /// def decode of kind 388, the padding-free row walk) on the host and
     /// relays the normalised direction to the other clients (`:1380-1383`,
     /// `ignoreClient` = whoAmI); the receiving client shifts its own copy. The
-    /// 5-tall column 388 тЖТ 389, the frames survive (`WorldGen.cs:51763-51766`);
+    /// 5-tall column 388 тЖТ 389, the frames survive (`WorldGen.cs:52294-52298`,
+    /// ShiftTallGate `:52254-52307`);
     /// the hit cell is mid-column so the row walk's anchor adjustment is
     /// exercised. The gate rows sit at y 10..14 in the roomy 64x64 world тАФ
     /// inside the handler's fluff-3 box AND past the kill cascade's 5-tile edge
@@ -29127,7 +29248,10 @@ mod g48_apply_tests {
         let mut second = join_client(&mut host_app, "second");
         // The closed gate column x=10, rows 10..14 тАФ the real placement grid
         // (D_388 coordinate_heights [18,16,16,16,18] + 2px padding тЖТ frameY
-        // 0/20/38/56/74, the c42 23411fa7 fixture derivation).
+        // 0/20/38/56/74, the c42 23411fa7 fixture derivation). The
+        // CheckTallGate top/bottom SolidTile anchors (`WorldGen.cs:52221` at
+        // (10,9) and (10,15)) keep the trailing TileFrame (`:52299-52305`)
+        // from tearing the opened 389 down.
         for app in [&mut host_app, &mut client_app, &mut second] {
             for (row, fy) in [(0i32, 0i16), (1, 20), (2, 38), (3, 56), (4, 74)] {
                 let i = app.world.index(10, 10 + row);
@@ -29135,6 +29259,14 @@ mod g48_apply_tests {
                     kind: 388,
                     frame_x: 0,
                     frame_y: fy,
+                    ..Default::default()
+                };
+                app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+            }
+            for ay in [9i32, 15] {
+                let i = app.world.index(10, ay);
+                app.world.tiles[i] = tr_core::Tile {
+                    kind: 1,
                     ..Default::default()
                 };
                 app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
@@ -29754,7 +29886,7 @@ mod w4_g52_relay_tests {
             };
             app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
-        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 700, 500, 0, 5);
+        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 700, 500, 0, 5, host_app.rngs.global());
         host_app.request_edit(700, 500, 0, 5);
         pump(&mut host_app, &mut client_app, 15);
         assert_eq!(
@@ -29776,7 +29908,7 @@ mod w4_g52_relay_tests {
             };
             app.world.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
         }
-        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 50, 60, 0, 5);
+        let _ = crate::world_sim::editing::apply_edit(&mut host_app.world, 50, 60, 0, 5, host_app.rngs.global());
         host_app.request_edit(50, 60, 0, 5);
         pump(&mut host_app, &mut client_app, 15);
         // The `20` reader clears the active bit but never the type on an
@@ -30706,15 +30838,14 @@ mod r_l7_net_flags_tests {
         }
     }
 
-    /// R-L7-2 — the 13-byte tree-tops body derives from `tree_style` + the
-    /// biome `setBG` styles (`TreeTopsInfo.CopyExistingWorldInfo`) and lands
-    /// back on the client.
-    /// R-L7-2 / F100 c0402 -- the 13-byte tree-tops body carries the live
-    /// `World.tree_tops` (`TreeTops._variations`, `TreeTopsInfo.SyncSend`
-    /// `:65-71`) as-is, NOT a re-derivation from `tree_style`/`setBG`; the
-    /// table diverges once `RandomizeTreeStyle` (`:145-206`) re-rolls an area
-    /// and is persisted/reloaded (`wld/sections/flags.rs:726-742`). Only the
-    /// all-zero unset table falls back to `CopyExistingWorldInfo` (`:217-232`).
+    /// R-L7-2 — the 13-byte tree-tops body is the live `World.tree_tops`
+    /// (`TreeTops._variations`, `TreeTopsInfo.SyncSend` `:65-71`) written as-is,
+    /// NOT a re-derivation from `tree_style`/`setBG`; the table diverges once
+    /// `RandomizeTreeStyle` (`:145-206`) re-rolls an area and is
+    /// persisted/reloaded (`wld/sections/flags.rs:726-742`). The table is
+    /// seeded once at worldgen (`WorldGen.cs:11369` ->
+    /// `CopyExistingWorldInfoForWorldGeneration`, `TreeTopsInfo.cs:212-232`),
+    /// never on send, so even an all-zero table goes out verbatim.
     #[test]
     fn r_l7_2_tree_tops_derive_and_install() {
         let mut app = new_app();
@@ -30744,8 +30875,9 @@ mod r_l7_net_flags_tests {
         let mut client = new_app();
         client.apply_world_info_repush(&info);
         assert_eq!(client.world.tree_tops, info.tree_tops);
-        // A fresh world (unset table) falls back to the CopyExistingWorldInfo
-        // derivation (`TreeTopsInfo.cs:217-232`).
+        // A fresh world whose table is all-zero sends those zeros verbatim:
+        // `SyncSend` never re-derives on send (`TreeTopsInfo.cs:65-71`); the
+        // seed happens once at worldgen (`WorldGen.cs:11369`).
         let mut fresh = new_app();
         fresh.world.tree_style = [1, 2, 3, 4];
         fresh.world.corrupt_bg_style = 5;
@@ -30759,8 +30891,8 @@ mod r_l7_net_flags_tests {
         fresh.world.underworld_bg_style = 13;
         assert_eq!(
             fresh.world_info().tree_tops,
-            [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13],
-            "the all-zero unset table derives from tree_style/setBG"
+            [0; 13],
+            "SyncSend writes the table verbatim; no send-time re-derivation"
         );
     }
 
@@ -30977,29 +31109,71 @@ mod f154_fix_tests {
         );
         pump(&mut host_app, &mut client_app, 20);
         assert!(chat_has(&host_app, "Misc.PetExchangeFail"), "no resident -> Fail");
-        // Resident TownCat: the variation rerolls and the outcome is chatted.
+        // Resident TownCat: the variation rerolls (100-roll retry) and the
+        // outcome is always Success (`NPC.cs:81889-81941`).
         let mut cat = crate::npc::Npc::new(crate::npc::NpcKind::TownCat, 100.0, 100.0, 1, 0.0);
         cat.hp = cat.max_hp;
         cat.variation_index = 0;
         host_app.npcs.clear();
         host_app.npcs.push(cat);
+        host_app.net_npc_gen.insert(0, (637, 1));
+        pump(&mut host_app, &mut client_app, 20);
+        assert!(
+            client_app.net_npcs.contains_key(&0),
+            "the 23 push delivered the TownCat to the client"
+        );
         send_from_client(
             &client_app,
             C2s::SpawnBossEvent(net::SpawnBossEvent { player: 0, event: -12 }),
         );
         pump(&mut host_app, &mut client_app, 20);
-        let ok = host_app.npcs[0].variation_index != 0;
-        let key = if ok {
-            "Misc.PetExchangeSuccess"
-        } else {
-            "Misc.PetExchangeFail"
-        };
+        let variation = host_app.npcs[0].variation_index;
+        assert_ne!(
+            variation, 0,
+            "the resident TownCat's variation rerolled from 0 (NPC.cs:81920-81927)"
+        );
         assert!(
-            chat_has(&host_app, key),
-            "the exchange chats Success/Fail; variation {}",
-            host_app.npcs[0].variation_index
+            chat_has(&host_app, "Misc.PetExchangeSuccess"),
+            "a successful reroll chats PetExchangeSuccess; variation {variation}"
+        );
+        let pushed = client_app
+            .net_npcs
+            .get(&0)
+            .expect("the client's TownCat slot");
+        assert_eq!(
+            pushed.variation_index, variation,
+            "the 56 push carried the new variation to the client (NPC.cs:81939)"
+        );
+        assert_eq!(
+            pushed.given_name, host_app.npcs[0].given_name,
+            "the 56 push carried the variant's name to the client (NPC.cs:81928)"
         );
         assert!(host_app.world.bought_cat, "the used license flag stays raised");
+        // -13 dog, -14 bunny, -15 slime: first use raises the flag, prints the
+        // license world line and re-pushes the 7 WorldInfo.
+        for (ev, key) in [
+            (-13, "Misc.LicenseDogUsed"),
+            (-14, "Misc.LicenseBunnyUsed"),
+            (-15, "Misc.LicenseSlimeUsed"),
+        ] {
+            send_from_client(
+                &client_app,
+                C2s::SpawnBossEvent(net::SpawnBossEvent { player: 0, event: ev }),
+            );
+            pump(&mut host_app, &mut client_app, 20);
+            assert!(chat_has(&host_app, key), "license world line {key}");
+        }
+        assert!(
+            host_app.world.bought_dog && host_app.world.bought_bunny,
+            "the dog/bunny license flags raised"
+        );
+        assert!(host_app.world.unlocked_slime_blue_spawn, "the slime unlock raised");
+        assert!(
+            client_app.world.bought_dog
+                && client_app.world.bought_bunny
+                && client_app.world.unlocked_slime_blue_spawn,
+            "the 7 re-push carried the dog/bunny/slime flags"
+        );
         // -17 Combat Book Volume Two.
         send_from_client(
             &client_app,

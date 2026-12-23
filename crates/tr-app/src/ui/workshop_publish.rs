@@ -389,6 +389,7 @@ pub(crate) fn draw_publish_packs(
     state: &PublishPacksState,
     screen: Vec2,
     mouse: Vec2,
+    scroll_drag: bool,
 ) {
     let rows = state.rows();
     let l = list_layout(screen, rows.len(), 82.0);
@@ -449,7 +450,7 @@ pub(crate) fn draw_publish_packs(
         kit::draw_publish_button(r, lookups, row.publish, hover && crate::ui::in_rect(mouse, row.publish));
     }
     r.pop_clip();
-    draw_list_scrollbar(r, lookups, &l, rows.len(), 82.0, state.scroll, mouse);
+    draw_list_scrollbar(r, lookups, &l, rows.len(), 82.0, state.scroll, mouse, scroll_drag);
     draw_chrome_title_back(
         r,
         lookups,
@@ -528,8 +529,8 @@ fn draw_chrome_title_back(
 /// `Scrollbar2` is the `ColorTheme.Cyan` arm only (`:62-65`). The handle
 /// tint is `White * ((_isDragging || _isHoveringOverHandle) ? 1 : 0.85)`
 /// (`:116-122`). `_isDragging` rides the App's `front_scroll_drag` latch
-/// (`app/flow.rs`, `front_workshop_scrollbar_press`/`_drag`), which this
-/// draw cannot see, so only the per-frame hover arm is live here.
+/// (`app/flow.rs`, `front_workshop_scrollbar_press`/`_drag`) passed in as
+/// `dragging`, or'd with the per-frame hover arm (c1141).
 fn draw_list_scrollbar(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
@@ -538,13 +539,14 @@ fn draw_list_scrollbar(
     row_h: f32,
     scroll: f32,
     mouse: Vec2,
+    dragging: bool,
 ) {
     if l.attached {
         let view = l.list[3];
         let max_view = content_height(rows, row_h);
         let (hovering, _) =
             panel::scrollbar_hover_tick(l.scrollbar, view, max_view, scroll, mouse, false);
-        let alpha = if hovering { 1.0 } else { 0.85 };
+        let alpha = if dragging || hovering { 1.0 } else { 0.85 };
         panel::draw_scrollbar_themed(
             r,
             lookups,
@@ -675,6 +677,7 @@ pub(crate) fn draw_publish_worlds(
     screen: Vec2,
     mouse: Vec2,
     anim_time: f32,
+    scroll_drag: bool,
 ) {
     let l = list_layout(screen, state.worlds.len(), 82.0);
     draw_chrome_panel(r, lookups, &l);
@@ -735,7 +738,7 @@ pub(crate) fn draw_publish_worlds(
         kit::draw_publish_button(r, lookups, row.publish, hover && crate::ui::in_rect(mouse, row.publish));
     }
     r.pop_clip();
-    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 82.0, state.scroll, mouse);
+    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 82.0, state.scroll, mouse, scroll_drag);
     draw_chrome_title_back(
         r,
         lookups,
@@ -934,6 +937,7 @@ pub(crate) fn draw_import_worlds(
     screen: Vec2,
     mouse: Vec2,
     anim_time: f32,
+    scroll_drag: bool,
 ) {
     let l = list_layout(screen, state.worlds.len(), 96.0);
     draw_chrome_panel(r, lookups, &l);
@@ -1047,7 +1051,7 @@ pub(crate) fn draw_import_worlds(
         draw_import_plate_text(r, lookups, row.plate3, &created_text, [1.0; 4], false);
     }
     r.pop_clip();
-    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 96.0, state.scroll, mouse);
+    draw_list_scrollbar(r, lookups, &l, state.worlds.len(), 96.0, state.scroll, mouse, scroll_drag);
     draw_chrome_title_back(r, lookups, &l, "UI.WorkshopImportWorld", mouse);
 }
 

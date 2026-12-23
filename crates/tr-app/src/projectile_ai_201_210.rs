@@ -43,7 +43,7 @@
 //! the `Dust.NewDust*` internal rolls go with the dust pool (ANALYSIS
 //! "Dust & gore", the `ai_style2`/`projectile_ai_misc` precedent). The
 //! `Gore.NewGore` internal kicks DO stay — `Next(10, 31)` on Y first, then
-//! `Next(-20, 21)` on X (`Gore.cs:1327-1328`, the G3 standard). Per style:
+//! `Next(-20, 21)` on X (`Gore.cs:1401-1402`, the G3 standard). Per style:
 //! - 201: ONE `NextFloat` on the first tick (`:39958`, the random spin).
 //! - 202: the 4-dust loop's per-dust `Next(3)` noGravity pick (`:39938`).
 //! - 203: the acquire scans draw nothing; the windup/dust gates draw per
@@ -809,7 +809,9 @@ pub(crate) fn ai_storm_lightning(
         // `:40437` — `Dust.CloneDust(dust)` -> NewDust(rf.position,0,0,306).
         new_dust_direct_draws(rng, 306, 0, 0);
     }
-    // `:39774-39779` — the MoveTowards + the age kill.
+    // `:39774-39779` (`:40441-40446`) — the MoveTowards + the age kill. The
+    // C# `Kill()` at `:40445` runs `Kill_Inner` synchronously, so the dispatch
+    // runs the kill hook on `Age` BEFORE the tail's draws (c17786).
     let new_center = move_towards(center, target_center, 32.0);
     p.pos = new_center - Vec2::new(p.w * 0.5, p.h * 0.5);
     p.ai[1] += 1.0;
@@ -817,7 +819,33 @@ pub(crate) fn ai_storm_lightning(
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
+        return StormLightningKill::Age;
     }
+    StormLightningKill::None
+}
+
+/// What [`ai_storm_lightning`] left for the dispatch before the post-kill
+/// tail (`c17786`): the C# `Kill()` runs `Kill_Inner` synchronously, so the
+/// bolt-path work (`:71971-72007`: re-centre, liquid electrification draws,
+/// `Damage()`, leafy-top spawns) lands BEFORE the AI tail's `:40466-40523`
+/// draws.
+pub(crate) enum StormLightningKill {
+    /// Alive: run the tail, no synchronous kill.
+    None,
+    /// Age kill (`:40445`): run the kill hook, then the AI tail.
+    Age,
+    /// Lost target (`:40341` `Kill(); return;`): run the kill hook, no tail.
+    TargetLost,
+}
+
+/// The post-kill half of `AI_203_StormLightning` (`Projectile.cs:40447-40525`):
+/// the light ramp's `num7`/`num8`, the 15% NPCHit34 cue, the per-tick windup
+/// NextFloat gate and the three dust loops' explicit `Main.rand` draws. The
+/// dispatch calls it AFTER the synchronous kill hook (c17786) and skips it on
+/// the `:40341` lost-target return.
+pub(crate) fn ai_storm_lightning_tail(p: &mut Projectile, rng: &mut dyn DropRng) {
+    let num = if p.kind == 1117 { 30.0f32 } else { 240.0f32 };
+    let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     // `:39780-39783` — the light ramp (the skip). num7/num8 feed the gates.
     let num7 = p.ai[1] / num;
     let num8 = remap(num7, 0.0, 0.5, 0.0, 1.0);
@@ -826,9 +854,9 @@ pub(crate) fn ai_storm_lightning(
     // body is the skip; no explicit rand draws). The C# volumeScale is
     // `Lerp(0.4, 1, outsideWeatherEffectIntensity)` for the non-1117 kinds (1
     // for 1117); the pool AI has no SceneState, so the clear-weather value 1.0
-    // rides the queue.
+    // rides the queue (`Center` is read after the kill re-centre).
     if p.ai[1] == (num * 0.15) as i32 as f32 {
-        p.wants_sound = Some((3, 34, new_center.x, new_center.y, 0.0, 1.0));
+        p.wants_sound = Some((3, 34, center.x, center.y, 0.0, 1.0));
     }
     // `:39797-39805` — the per-tick windup particle gate: ONE NextFloat.
     if rng.next_float() <= num7 * 0.2 {
@@ -885,7 +913,7 @@ pub(crate) fn ai_storm_lightning(
     }
 }
 
-/// `Projectile.IsInteractable` (`Projectile.cs:78828-78846`, W4-d21 fold 2)
+/// `Projectile.IsInteractable` (`Projectile.cs:80583-80601`, W4-d21 fold 2)
 /// — the right-click-interactable projectile set. The three non-pet rows
 /// (525 the Money Trough, 734 the Void Lens, 960 Chester) ride their own
 /// interaction machines (`TryInteractingWithMoneyTrough` `Main.cs:37770+`,
@@ -1596,14 +1624,14 @@ pub(crate) fn ai_digtoise(
         p.time_left = 0;
         return digs;
     }
-    // `:38470-38475` — the state flags.
+    // `:39124-39129` — the state flags.
     let mut flag = p.ai[0] == 0.0; // idle
     let flag2 = p.ai[0] == 1.0; // dig down
     let flag3 = p.ai[0] == 2.0; // dig right
     let flag4 = p.ai[0] == 3.0; // dig left
     let flag5 = p.ai[0] == 4.0; // walk
     let mut flag6 = p.ai[0] == 5.0; // joy
-    // `:38477-38481` — the gravity + clamp.
+    // `:39131-39135` — the gravity + clamp.
     p.vel.y += 2.0 / 15.0;
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
@@ -2097,8 +2125,8 @@ pub(crate) fn storm_lightning_kill(
     (MultiPointHitbox::new((16, 16), bolt.positions), spawns)
 }
 
-/// `SpawnLightningLiquidElectrificationParticles` (`Projectile.cs:80284-
-/// 78559`): 39 radial `Utils.PlotLine` walks (i = 1..39, the endpoint at
+/// `SpawnLightningLiquidElectrificationParticles` (`Projectile.cs:80284-80309`):
+/// 39 radial `Utils.PlotLine` walks (i = 1..39, the endpoint at
 /// `centre + UnitX.RotatedBy(PI * i / 20) * 500`); each plotted cell that
 /// is in-world AND carries liquid rolls `Next(4)` (the particle request +
 /// `Lighting.AddLight` bodies are the skip — no ported layers; the
@@ -2113,9 +2141,9 @@ fn spawn_lightning_liquid_electrification_draws(p: &Projectile, world: &World, r
         let angle = std::f32::consts::PI * i as f32 / 20.0;
         let end = center + crate::bow_launch::rotated_by(Vec2::X, angle as f64) * 500.0;
         let (x1, y1) = ((end.x as i32) >> 4, (end.y as i32) >> 4);
-        // `Utils.PlotLine(p0, p1, plot)` — jump defaults true (`:2233`).
+        // `Utils.PlotLine(p0, p1, plot)` — jump defaults true (`Utils.cs:2351`).
         plot_line(x0, y0, x1, y1, true, &mut |x, y| {
-            // `:78545-78548` — the in-world + liquid gate.
+            // `:80295-80297` — the in-world + liquid gate.
             if !world.in_bounds(x, y) {
                 return false;
             }
@@ -2125,14 +2153,14 @@ fn spawn_lightning_liquid_electrification_draws(p: &Projectile, world: &World, r
             if t.liquid == 0 {
                 return false;
             }
-            // `:78549` — the Next(4) gate (the bodies are the skip).
+            // `:80299` — the Next(4) gate (the bodies are the skip).
             let _ = rng.next_range(0, 4);
             true
         });
     }
 }
 
-/// `Utils.PlotLine` (`Utils.cs:2238-2292`) — the Bresenham walk with the
+/// `Utils.PlotLine` (`Utils.cs:2351-2405`) — the Bresenham walk with the
 /// `jump: false` double-plot on the minor-axis step; `plot` returns false
 /// to abort (the `TileActionAttempt` convention). The `npc_ai_town` twin
 /// is private; this copy serves the lightning walks (the third-copy
@@ -2191,7 +2219,7 @@ pub(crate) fn plot_line(
     true
 }
 
-/// `WorldGen.IsTileALeafyTreeTop` (`WorldGen.cs:29679-29693`): an active
+/// `WorldGen.IsTileALeafyTreeTop` (`WorldGen.cs:29981-29995`): an active
 /// `GetsCheckedForLeaves` tile whose frame marks a leafy top (323 frameX>=88,
 /// or frameX 22 + frameY 198..242).
 fn is_tile_a_leafy_tree_top(t: &tr_core::tile::Tile) -> bool {
@@ -2206,77 +2234,19 @@ fn is_tile_a_leafy_tree_top(t: &tr_core::tile::Tile) -> bool {
     false
 }
 
-/// `Kill()`'s digtoise dust arm (`Projectile.cs:70749-70757`): the 1098/1123
-/// death spawns 50 dust (the bodies are the skip; no explicit rand draws —
-/// `NewDustDirect`). Draw-free; the census keeps the arm for the seam.
-pub(crate) fn digtoise_kill_draws(_p: &Projectile, _rng: &mut dyn DropRng) {
-    // `:70751-70756` — 50× NewDustDirect (no explicit Main.rand draws).
-}
-
-/// `Kill()`'s Torch God helper dust arm (`Projectile.cs:70956-70979`): the
-/// 40-dust ring, each rolling one `Next(3)` noGravity pick. No other explicit
-/// draws; the dust bodies skip. W5-PROJ-DEEP death-draws.
-pub(crate) fn torch_god_helper_kill_draws(rng: &mut dyn DropRng) {
+/// `Kill()`'s Torch God helper dust arm (`Projectile.cs:72115-72136`, the
+/// `type == 1084` arm): `num17 = TorchID.Dust[(int)ai[0]]`, 40 dust, each
+/// `Dust.NewDust(..., 4, 4, num17, 0, 0, 100)` spending its six `NewDust`
+/// internals + the per-type `Next(-10, 6)` tweak (`Dust.cs:177-197`,
+/// `:221-226`) before the `Next(3)` noGravity pick (`:72124`). The dust
+/// bodies stay the skip (c17827/c17831/c17832). The 1098/1123 (`:71901-71910`)
+/// and 1020/1105 (`:72009-72062`) and 1115 (`:77084-77098`) bursts are owned
+/// by the death-dust lane, so no inline helper exists for them here.
+pub(crate) fn torch_god_helper_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
+    let dust_type = TORCH_DUST[(p.ai[0] as usize).min(TORCH_DUST.len() - 1)];
     for _ in 0..40 {
+        new_dust_direct_draws(rng, dust_type, 4, 4);
         let _ = rng.next_range(0, 3);
-    }
-}
-
-/// `Kill()`'s Glacier Fang dust arm (`Projectile.cs:75500-75514`): the
-/// `10 + (int)(20*Remap(ai0,0,60,0,1))` dust ring, each rolling one
-/// `NextFloat` velocity blend. W5-PROJ-DEEP death-draws.
-pub(crate) fn glacier_fang_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
-    if p.kind != 1115 {
-        return;
-    }
-    let num = remap(p.ai[0], 0.0, 60.0, 0.0, 1.0);
-    let count = 10 + (20.0 * num) as i32;
-    for _ in 0..count {
-        let _ = rng.next_float();
-    }
-}
-
-/// `Kill()`'s RC-car explosion arm (`Projectile.cs:72009-72062`) — the 1105
-/// and the 1020 Jim's Drone (both rows are served: `type == 1020 ||
-/// type == 1105`). The Item62 cue is the audio skip; the dust bursts'
-/// `Dust.NewDustDirect` bodies stay skipped but every call spends its six
-/// `NewDust` internals (plus the type-228 `Next(-10,6)` tweak,
-/// `Dust.cs:177-197`, `:221-226`): 15× type 31, 5× two type 228, 3× type 226
-/// (`:72021-72045`, c1905). The 4-corner gore loop's explicit draws follow:
-/// each corner rolls `Next(5)`; the taken branch rolls `Next(61,64)` (the
-/// gore type) + the `NewGore` kicks `Next(10,31)`/`Next(-20,21)`
-/// (`Gore.cs:1327-1328`).
-pub(crate) fn remote_control_car_kill_draws(p: &Projectile, rng: &mut dyn DropRng) {
-    // `Projectile.cs:72009` — the arm serves BOTH kinds (`type == 1020 ||
-    // type == 1105`); the 4-corner gore loop at `:72046-72061` is shared.
-    if !matches!(p.kind, 1020 | 1105) {
-        return;
-    }
-    let width = p.w as i32;
-    let height = p.h as i32;
-    // `:72021-72027` — 15× `Dust.NewDustDirect(position, width, height, 31,
-    // 0f, 0f, 100, transparent, 0.8f)`.
-    for _ in 0..15 {
-        new_dust_direct_draws(rng, 31, width, height);
-    }
-    // `:72028-72038` — 5× two `Dust.NewDustDirect(..., 228, ...)` calls.
-    for _ in 0..5 {
-        new_dust_direct_draws(rng, 228, width, height);
-        new_dust_direct_draws(rng, 228, width, height);
-    }
-    // `:72039-72045` — 3× `Dust.NewDustDirect(..., 226, ...)`.
-    for _ in 0..3 {
-        new_dust_direct_draws(rng, 226, width, height);
-    }
-    // `:72046-72061` — the 4-corner gore loop.
-    for _n in [-1i32, 1] {
-        for _num10 in [-1i32, 1] {
-            if rng.next_range(0, 5) == 0 {
-                let _ = rng.next_range(61, 64); // the gore type
-                let _ = rng.next_range(10, 31); // NewGore's Y kick
-                let _ = rng.next_range(-20, 21); // NewGore's X kick
-            }
-        }
     }
 }
 
@@ -2287,7 +2257,7 @@ pub(crate) fn remote_control_car_kill_draws(p: &Projectile, rng: &mut dyn DropRn
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projectile::{proj_data, ANTLION_CLAW, STYLIST_SCISSORS, TORCH_GOD_HELPER, STORM_LIGHTNING, LIGHTNING_STRIKE_SHOT, ARC_SURGE, DIGTOISE, TRUSTY_DIGTOISE, REMOTE_CONTROL_CAR, JIMS_DRONE, GLACIER_FANG_SHOT, CHLOROPHYTE_CLAYMORE_BLADE_SLAM};
+    use crate::projectile::{proj_data, ANTLION_CLAW, STYLIST_SCISSORS, TORCH_GOD_HELPER, STORM_LIGHTNING, LIGHTNING_STRIKE_SHOT, ARC_SURGE, DIGTOISE, TRUSTY_DIGTOISE, REMOTE_CONTROL_CAR, GLACIER_FANG_SHOT, CHLOROPHYTE_CLAYMORE_BLADE_SLAM};
     use tr_core::tile_light::FastRandom;
     use tr_core::World;
 
@@ -2363,8 +2333,8 @@ mod tests {
         p.ai[1] = 40.0;
         p.ai[2] = 24.0;
         ai_claymore_blade_slam(&mut p);
-        assert_eq!((p.w, p.h), (40.0, 24.0), ":69624-69625");
-        assert_eq!(p.ai[0], 1.0, ":69626");
+        assert_eq!((p.w, p.h), (40.0, 24.0), ":70696-70697");
+        assert_eq!(p.ai[0], 1.0, ":70698");
         assert!(p.active);
         // 20 more ticks: ai[0] reaches 21 → the kill.
         for _ in 0..20 {
@@ -2443,10 +2413,10 @@ mod tests {
         n.x = 160.0;
         n.y = 160.0;
         let mut rng = FastRandom::new(7);
-        ai_storm_lightning(&mut p, &air(), &[n], None, &mut rng);
+        let _ = ai_storm_lightning(&mut p, &air(), &[n], None, None, &mut rng);
         // The acquire locked the NPC (ai[0] = its index 0).
-        assert_eq!(p.ai[0], 0.0, ":39723");
-        assert_eq!(p.ai[1], 1.0, ":39775");
+        assert_eq!(p.ai[0], 0.0, ":40390");
+        assert_eq!(p.ai[1], 1.0, ":40442");
         assert!(p.active);
     }
 
@@ -2454,7 +2424,7 @@ mod tests {
     #[test]
     fn w4_d21_the_storm_lightning_dies_at_the_age_cap() {
         let mut p = slot(LIGHTNING_STRIKE_SHOT);
-        // The no-lock sentinel: `UnpackTargetIndex` (`:39898-39910`) reads
+        // The no-lock sentinel: `UnpackTargetIndex` (`:40567-40579`) reads
         // ai[0] = -1 as "no target yet"; the row's spawn default carries it
         // (the `Projectile.NewProjectile` ai0 default), so the acquire scan
         // (empty here) falls through to the age tick instead of the
@@ -2462,9 +2432,76 @@ mod tests {
         p.ai[0] = -1.0;
         p.ai[1] = 29.0; // one tick from the 30 cap
         let mut rng = FastRandom::new(7);
-        ai_storm_lightning(&mut p, &air(), &[], None, &mut rng);
+        let kill = ai_storm_lightning(&mut p, &air(), &[], None, None, &mut rng);
+        assert!(matches!(kill, StormLightningKill::Age), "c17786: synchronous kill hook");
         assert_eq!(p.ai[1], 30.0);
-        assert!(!p.active, ":39776-39779");
+        assert!(!p.active, ":40443-40446");
+    }
+
+    /// c17782 — AI_203's acquire radius/localAI[2] skip counter read
+    /// `Main.Difficulty < Legendary` (`:40313-40314`): 14 / 5 below, 32 / 0
+    /// on Master (game_mode 2) + For the Worthy.
+    #[test]
+    fn c17782_the_storm_lightning_uses_the_legendary_row() {
+        // The player's hitbox left edge sits 20 px right of the bolt centre
+        // (between the 14 and 32 radii).
+        let mut pl = crate::player::Player::spawn(&air());
+        pl.x = 188.0;
+        pl.y = 168.0 - pl.height * 0.5;
+        pl.dead = false;
+        let mut classic = slot(STORM_LIGHTNING);
+        classic.ai[0] = -1.0;
+        let mut rng = FastRandom::new(7);
+        let _ = ai_storm_lightning(&mut classic, &air(), &[], Some(&pl), None, &mut rng);
+        assert_eq!(classic.ai[0], -1.0, "14 px radius: not acquired");
+        assert_eq!(classic.local_ai[2], 0.0, "outside 14 px: no skip-counter tick");
+        let mut w = air();
+        w.game_mode = 2;
+        w.seeds.insert(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+        let mut legendary = slot(STORM_LIGHTNING);
+        legendary.ai[0] = -1.0;
+        let mut rng = FastRandom::new(7);
+        let _ = ai_storm_lightning(&mut legendary, &w, &[], Some(&pl), None, &mut rng);
+        assert_eq!(legendary.ai[0], -2.0, "32 px radius + num4 0: player 0 locked");
+        assert!(legendary.net_update);
+    }
+
+    /// c17784 — the 1117 no-target steer aims at the live `Main.MouseWorld`
+    /// (`:40411`), not `Player.channel_target` (ZERO for the Lightning Strike).
+    #[test]
+    fn c17784_the_lightning_strike_steers_to_mouse_world() {
+        let mut p = slot(LIGHTNING_STRIKE_SHOT);
+        p.ai[0] = -1.0;
+        // centre (168, 168); cursor 100 px right -> clamped to 16 px/tick.
+        let mut rng = FastRandom::new(7);
+        let kill = ai_storm_lightning(
+            &mut p,
+            &air(),
+            &[],
+            None,
+            Some(Vec2::new(268.0, 168.0)),
+            &mut rng,
+        );
+        assert!(matches!(kill, StormLightningKill::None));
+        assert!((p.vel.x - 16.0).abs() < 1e-4 && p.vel.y.abs() < 1e-4, "{:?}", p.vel);
+        assert!(p.net_update);
+    }
+
+    /// c17783 — the acquire scan uses the int-truncated `Entity.Hitbox`
+    /// origin (`Entity.cs:171-176`): left edge 182.4 truncates to 182 -> the
+    /// closest point is exactly 14 px from the bolt centre (the float origin
+    /// would read 14.4 and miss the `<= 14` gate).
+    #[test]
+    fn c17783_the_acquire_scan_truncates_the_hitbox_origin() {
+        let mut pl = crate::player::Player::spawn(&air());
+        pl.x = 182.4;
+        pl.y = 150.0;
+        pl.dead = false;
+        let mut p = slot(STORM_LIGHTNING);
+        p.ai[0] = -1.0;
+        let mut rng = FastRandom::new(7);
+        let _ = ai_storm_lightning(&mut p, &air(), &[], Some(&pl), None, &mut rng);
+        assert_eq!(p.local_ai[2], 1.0, "truncated origin hits the <= 14 gate");
     }
 
     /// c17789/c17790/c17793/c17796 — AI_203 dust internals: the 1117
@@ -2510,7 +2547,9 @@ mod tests {
         p.ai[0] = -1.0;
         p.ai[1] = 0.0;
         let mut rng = ScriptRng { calls: Vec::new() };
-        ai_storm_lightning(&mut p, &air(), &[], None, &mut rng);
+        let kill = ai_storm_lightning(&mut p, &air(), &[], None, None, &mut rng);
+        assert!(matches!(kill, StormLightningKill::None));
+        ai_storm_lightning_tail(&mut p, &mut rng);
         assert_eq!(&rng.calls[..6], &dust0, ":40423 NewDustPerfect(306)");
         assert_eq!(&rng.calls[6..12], &dust0, ":40437 CloneDust");
         assert_eq!(rng.calls[12], ("float", 0, 0), ":40466 particle gate");
@@ -2547,7 +2586,7 @@ mod tests {
         // The right bit (1<<1) packed into ai[0].
         assert_eq!(p.ai[0], 2.0, ":38102");
         assert!(p.active);
-        assert_eq!(p.time_left, 2, ":38459");
+        assert_eq!(p.time_left, 2, ":39113");
         // a07-rc-01-1 — the ground arm queues the tracked `SoundID.RCCar`
         // engine loop (`PlayTrackedLoopedSound`, `:38942`); the pool's
         // tracked layer owns the ensure/follow.
@@ -2620,14 +2659,14 @@ mod tests {
         p.pos = Vec2::new(160.0, 100.0); // above 640
         let mut rng = FastRandom::new(7);
         ai_remote_control_car(&mut p, &air(), None, &mut rng);
-        assert!(!p.active, ":38086-38090");
+        assert!(!p.active, ":38733-38737");
         // The wrong-item kill.
         let mut p2 = slot(REMOTE_CONTROL_CAR);
         p2.pos = Vec2::new(160.0, 800.0);
         let mut pl = crate::player::Player::spawn(&air());
         pl.held_item_kind = 1; // not the RC Car item
         ai_remote_control_car(&mut p2, &air(), Some(&pl), &mut rng);
-        assert!(!p2.active, ":38091-38094 + :38127-38131");
+        assert!(!p2.active, ":38738-38740 + :38774-38777");
     }
 
     /// c1899 — `Projectile.cs:38753-38764`: on `!flag2 && controlJump &&
@@ -2712,7 +2751,7 @@ mod tests {
     #[test]
     fn w4_d21_the_digtoise_appears_then_digs() {
         let mut p = slot(DIGTOISE);
-        // `WorldGen.InWorld(center, fluff: 20)` (`:38464`): the arm kills a
+        // `WorldGen.InWorld(center, fluff: 20)` (`:39119`): the arm kills a
         // slot inside the 20-tile border, so the witness sits clear of it
         // (tile 21 of the 200x200 test world).
         p.pos = Vec2::new(320.0, 320.0);
@@ -2732,8 +2771,8 @@ mod tests {
         assert_eq!(p.ai[0], 1.0, ":38560-38565");
     }
 
-    /// W4-d21 fold 2 — `Projectile.IsInteractable` (`Projectile.cs:78828-
-    /// 78846`): the ten right-click-interactable rows. The seven pet rows
+    /// W4-d21 fold 2 — `Projectile.IsInteractable` (`Projectile.cs:80583-
+    /// 80601`): the ten right-click-interactable rows. The seven pet rows
     /// feed `try_petting`; the Money Trough/Void Lens/Chester ride their own
     /// machines. WRITTEN NOT RUN.
     #[test]
@@ -2787,7 +2826,7 @@ mod tests {
     #[test]
     fn w4_d21_the_digtoise_joy_enters_state_five_and_resets() {
         let mut p = slot(DIGTOISE);
-        // Clear of the `InWorld(..., 20)` kill border (`:38464`); the pet
+        // Clear of the `InWorld(..., 20)` kill border (`:39119`); the pet
         // centre (tile 21) sits right of the player at x=100.
         p.pos = Vec2::new(320.0, 320.0); // centre right of the player
         p.alpha = 0;
@@ -2900,7 +2939,7 @@ mod tests {
     }
 
     /// Folds 3+4 — the 1091 kill in AIR: the storm bolt reaches the
-    /// centre untruncated (flag6 true → localAI[0] = 1, `:70825`), the
+    /// centre untruncated (flag6 true → localAI[0] = 1, `:71978`), the
     /// penetration opens, and the hitbox's points close on the centre.
     /// The slot does NOT resize (the C# never resizes in this arm).
     #[test]
@@ -2911,11 +2950,11 @@ mod tests {
         p.ai[2] = 42.0; // the bolt seed
         let mut rng = FastRandom::new(7);
         let (hb, spawns) = storm_lightning_kill(&mut p, &w, None, &mut rng);
-        assert_eq!(p.local_ai[0], 1.0, ":70825 — no tile hit, no liquid");
-        assert_eq!((p.max_penetrate, p.penetrate), (-1, -1), ":70831-70832");
+        assert_eq!(p.local_ai[0], 1.0, ":71978 — no tile hit, no liquid");
+        assert_eq!((p.max_penetrate, p.penetrate), (-1, -1), ":71984-71985");
         assert_eq!((p.w, p.h), (16.0, 16.0), "no resize in the C# arm");
         assert!(spawns.is_empty(), "no leafy tree top under the centre");
-        assert_eq!(hb.point_size, (16, 16), ":70834");
+        assert_eq!(hb.point_size, (16, 16), ":71987");
         assert!(!hb.points.is_empty());
         let last = *hb.points.last().unwrap();
         assert!(last.distance(Vec2::new(168.0, 168.0)) < 16.0);
@@ -2929,7 +2968,7 @@ mod tests {
 
     /// Folds 3+4 — the 1091 kill through a SOLID row: the bolt truncates
     /// (flag6 false), the slot RE-CENTERS on the bolt's last position
-    /// (`:70822`), localAI[0] = 2 (`:70825`). The 1117's generator phases
+    /// (`:71975`), localAI[0] = 2 (`:71978`). The 1117's generator phases
     /// through the same row (SolidTileCollision false) — localAI[0] = 1.
     #[test]
     fn w4_d21_the_storm_kill_recenters_on_the_truncated_bolt() {
@@ -2944,10 +2983,10 @@ mod tests {
         p.ai[2] = 42.0;
         let mut rng = FastRandom::new(7);
         let (hb, _) = storm_lightning_kill(&mut p, &w, None, &mut rng);
-        assert_eq!(p.local_ai[0], 2.0, ":70825 — the tile hit");
+        assert_eq!(p.local_ai[0], 2.0, ":71978 — the tile hit");
         let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
         let last = *hb.points.last().unwrap();
-        assert_eq!(center, last, ":70822 — base.Center = the last position");
+        assert_eq!(center, last, ":71975 — base.Center = the last position");
         assert!((64.0..112.0).contains(&center.y), "the re-centre sits at/above the row");
         // The 1117 phases through (its generator has no tile collision).
         let mut q = slot(LIGHTNING_STRIKE_SHOT);
@@ -2968,9 +3007,9 @@ mod tests {
         );
     }
 
-    /// Folds 3+4 — the liquid centre: localAI[0] = 3 (`:70826-70830`)
+    /// Folds 3+4 — the liquid centre: localAI[0] = 3 (`:71981-71982`)
     /// and the electrification walks consume their Next(4) draws on the
-    /// stream (one per liquid cell plotted, `:78549`). The witness
+    /// stream (one per liquid cell plotted, `:80299`). The witness
     /// mirrors the 39 radial walks over the same single-liquid-cell
     /// world and replays one Next(4) per plotted liquid cell.
     #[test]
@@ -2984,8 +3023,8 @@ mod tests {
         let mut rng = FastRandom::new(7);
         let mut witness = FastRandom::new(7);
         let (_, _) = storm_lightning_kill(&mut p, &w, None, &mut rng);
-        assert_eq!(p.local_ai[0], 3.0, ":70828");
-        // Mirror the walks (`:78537-78540`): the centre is (168, 168),
+        assert_eq!(p.local_ai[0], 3.0, ":71981");
+        // Mirror the walks (`:80286-80289`): the centre is (168, 168),
         // each endpoint at centre + UnitX.RotatedBy(PI*i/20)*500.
         let center = Vec2::new(168.0, 168.0);
         let (x0, y0) = (10, 10);
@@ -3034,7 +3073,7 @@ mod tests {
         let i = w.index(10, 10); // centre (168, 168) -> tile (10, 10)
         w.tiles[i] = tr_core::tile::Tile { kind: 323, ..Default::default() };
         w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
-        w.tiles[i].frame_x = 88; // WorldGen.IsTileALeafyTreeTop (`:29679-29693`)
+        w.tiles[i].frame_x = 88; // WorldGen.IsTileALeafyTreeTop (`:29981-29995`)
         let mut p = slot(STORM_LIGHTNING);
         p.pos = Vec2::new(160.0, 160.0);
         p.ai[2] = 42.0;
@@ -3077,57 +3116,36 @@ mod tests {
         assert!(last.distance(Vec2::new(168.0, 168.0)) < 16.0);
     }
 
-    /// c1905 — `Kill()`'s 1020/1105 arm (`Projectile.cs:72009-72062`): the
-    /// 15× type-31 + 5× two type-228 + 3× type-226 `Dust.NewDustDirect`
-    /// bursts spend their `NewDust` internals before the 4-corner gore loop
-    /// (15×6 + 10×7 + 3×6 = 178 draws; the type-228 arm adds the
-    /// `Next(-10,6)` vy tweak, `Dust.cs:221-226`).
+    /// c17827/c17831/c17832 — `Kill()`'s 1084 arm (`Projectile.cs:72115-72136`):
+    /// 40× `Dust.NewDust(..., 4, 4, TorchID.Dust[ai[0]], ...)` (6 internals +
+    /// the per-type `Next(-10, 6)` tweak, `Dust.cs:221-226`) then the `Next(3)`
+    /// noGravity gate (`:72124`). The 1020/1105 and 1115 bursts are owned by
+    /// the death-dust lane (`projectile_death_dust.rs`), not inline here.
     #[test]
-    fn w4_d21_the_rc_car_and_drone_kill_draws_spend_the_dust_internals() {
-        for kind in [REMOTE_CONTROL_CAR, JIMS_DRONE] {
-            let p = slot(kind);
-            let (w, h) = (p.w as i32, p.h as i32);
+    fn w4_d21_the_torch_god_kill_draws_spend_the_dust_internals() {
+        for (ai0, tweak) in [(0usize, true), (14, false)] {
+            let mut p = slot(TORCH_GOD_HELPER);
+            p.ai[0] = ai0 as f32;
             let mut rng = FastRandom::new(7);
-            remote_control_car_kill_draws(&p, &mut rng);
+            torch_god_helper_kill_draws(&p, &mut rng);
             let mut exp = FastRandom::new(7);
-            let nd = |exp: &mut FastRandom, dust_type: i32| {
-                exp.next_range(0, w.max(5) - 4);
-                exp.next_range(0, h.max(5) - 4);
-                exp.next_range(-20, 21);
-                exp.next_range(-20, 21);
-                exp.next_range(0, 3);
-                exp.next_range(-20, 21);
-                if dust_type == 228 {
-                    exp.next_range(-10, 6);
+            for _ in 0..40 {
+                exp.next_range(0, 5 - 4); // position X: max(4, 5)
+                exp.next_range(0, 5 - 4); // position Y
+                exp.next_range(-20, 21); // velocity X
+                exp.next_range(-20, 21); // velocity Y
+                exp.next_range(0, 3); // frame Y
+                exp.next_range(-20, 21); // scale
+                if tweak {
+                    exp.next_range(-10, 6); // Dust.cs:221-226
                 }
-            };
-            for _ in 0..15 {
-                nd(&mut exp, 31);
+                exp.next_range(0, 3); // :72124 noGravity gate
             }
-            for _ in 0..5 {
-                nd(&mut exp, 228);
-                nd(&mut exp, 228);
-            }
-            for _ in 0..3 {
-                nd(&mut exp, 226);
-            }
-            for _ in [-1i32, 1] {
-                for _ in [-1i32, 1] {
-                    if exp.next_range(0, 5) == 0 {
-                        exp.next_range(61, 64);
-                        exp.next_range(10, 31);
-                        exp.next_range(-20, 21);
-                    }
-                }
-            }
-            assert_eq!(rng.seed, exp.seed, "kind {kind}: dust internals then gore");
+            assert_eq!(
+                rng.seed, exp.seed,
+                "ai0 {ai0} (dust {}, tweak {tweak})", TORCH_DUST[ai0]
+            );
         }
-        // A kind outside the 1020/1105 arm draws nothing.
-        let p = slot(ANTLION_CLAW);
-        let mut rng = FastRandom::new(7);
-        let seed0 = rng.seed;
-        remote_control_car_kill_draws(&p, &mut rng);
-        assert_eq!(rng.seed, seed0, "the arm is kind-gated");
     }
 
     /// The dispatch census: every new rowed style has exactly one live arm.

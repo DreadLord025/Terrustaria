@@ -544,76 +544,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // The world tick earlier this frame gates its sandstorm arm on
     // `forced_severity` too, so the pin holds from the first tick.
     apply_scene_forces_from_env(scene_state, sandstorm);
-    // `Sandstorm.EmitDust` (`Main.cs:17247`): the flying sand spawns off the
-    // stored `SceneMetrics` (vanilla's last-scan persistence) and ticks the
-    // `Dust` 268 AI, ahead of this frame's rescan.
-    let show = sandstorm.show_sandstorm_visuals(
-        app.scene_metrics.zone_sandstorm,
-        tr_core::scene::is_desert_bg_style(*bg_style),
-        *bg_delay,
-    );
-    let player_vy = player.as_ref().map(|p| p.vy).unwrap_or(0.0);
-    // The spawn ctx rides the disjoint field borrows (the whole-App
-    // `spawn_ctx` would clash with the destructure's `&mut` fields).
-    let ctx = crate::app::spawn_ctx_from(
-        app.menu.is_some() || app.front.is_some(),
-        app.game_paused,
-        *camera,
-        screen,
-        *zoom,
-        app.gfx_quality.max_dust_to_draw,
-    );
-    // W4-g11 — `Main.snowing()` (`Main.cs:17238`, the bare `Main.rand` slot
-    // BEFORE the `DoUpdateInWorld` swap at `:17732`; `:17247`'s
-    // `Sandstorm.EmitDust` follows it). The port's per-frame scene update is
-    // the `:17238`/`:17247` pair's home (the `update_scene` doc): the flakes
-    // spawn into the shared pool on `NamedRngs::global()`, the retired
-    // `rain.rs` `Snowflake` stand-in is gone. The env reads the STORED
-    // metrics (vanilla's last-scan persistence — the rescan below overwrites
-    // them after both emitters, exactly the `EmitDust` convention).
-    // The stored-metrics `Main.snowing()` view rect: `Camera.ScaledPosition`
-    // / `ScaledSize` (`Graphics/Camera.cs:12-14`) at the render zoom
-    // `ForcedMinimumZoom * zoom` (`Main.cs:63704`), with the C#
-    // `SpriteViewMatrix` translation rounding — `camera_scaled_rect` below.
+    // The stored-metrics `Main.snowing()` view rect (`Camera.ScaledPosition` /
+    // `ScaledSize`): the scan's `visual_area` below reads the same fold.
     let (scaled_position, scaled_size) = camera_scaled_rect(*camera, screen, *zoom);
-    let snow_env = crate::main_dust::SnowingEnv {
-        remix_world: world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
-        game_paused: app.game_paused,
-        snow_tile_count: app.scene_metrics.snow_tile_count,
-        surface_atmospherics: app.scene_metrics.surface_atmospherics,
-        cloud_alpha: rain.intensity_value(),
-        // `Main.Camera.ScaledPosition`/`ScaledSize` — the world-space view
-        // rect (`Main.cs:13303-13304`, `Graphics/Camera.cs:12-14`).
-        scaled_size,
-        scaled_position,
-        gfx_quality: app.gfx_quality.quality,
-        // `NPC.IsADeerclopsNearScreen()` (`NPC.cs:44534-44537`):
-        // `npcsFoundForCheckActive[668]` — any ACTIVE Deerclops in the list
-        // (`UpdateFoundActiveNPCs`, `NPC.cs:7229-7239`; the port's `hp > 0`
-        // is the active flag).
-        deerclops_near: npcs.iter().any(|n| n.hp > 0 && n.kind == NpcKind::Deerclops),
-        player_vy,
-        raining: rain.is_raining(),
-        wind_speed_current: wind.speed_current,
-    };
-    crate::main_dust::snowing(
-        &snow_env,
-        app.rngs.global(),
-        &ctx,
-        world,
-        &mut app.dust,
-    );
-    app.sand.emit_dust(
-        app.rngs.global(),
-        &app.scene_metrics,
-        sandstorm.severity,
-        show,
-        wind.speed_current,
-        app.gfx_quality.quality,
-        &ctx,
-        world,
-        &mut app.dust,
-    );
     // `Main.UpdateSceneMetrics` (`Main.cs:62560`): the scan center is the
     // local player's center; headless shots (TR_NOPLAYER) stand in the camera.
     let center = player

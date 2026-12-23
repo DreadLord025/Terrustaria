@@ -1,7 +1,7 @@
 //! The surface height map and the terrain fill.
 //!
 //! [`surface_height_map`] shapes the per-column surface row (hills, the spawn
-//! plateau, desert dunes, the flattened lake span and the ocean beach ramps);
+//! plateau, desert dunes and the ocean beach ramps);
 //! [`fill_terrain`] paints the dirt/sand/stone/ash columns under it and derives
 //! the `world_surface` / `rock_layer` anchors from `TerrainPass.ApplyPass`.
 //!
@@ -17,7 +17,7 @@ use super::{
     TILE_ASH, TILE_DIRT, TILE_HARDENED_SAND, TILE_SAND, TILE_SANDSTONE, TILE_STONE, WALL_DIRT,
     WALL_SANDSTONE, WALL_STONE,
 };
-use crate::seeds::MicroSeedFlags;
+use crate::seeds::{MicroSeedFlags, SeedFlags};
 use crate::tile::{Tile, FLAG_ACTIVE};
 use crate::world::World;
 
@@ -33,18 +33,25 @@ const NO_SURFACE_TOP: i32 = 25;
 /// Everything the surface-height pass computes that the later passes consume.
 #[derive(Clone)]
 pub(crate) struct SurfaceMap {
-    /// Per-column surface row; the lake pass lowers its columns to the carved floor.
+    /// Per-column surface row (`TerrainPass.cs` height map).
     pub(crate) heights: Vec<i32>,
     /// The centre column (`width / 2`). W4-g38 C4: the faithful Spawn Point
     /// pass computes its own centre, so no step reads this field anymore —
-    /// kept for the height-map's own layout maths (the desert/lake anchors).
+    /// kept for the height-map's own layout maths (the desert anchors).
     #[allow(dead_code)]
     pub(crate) spawn_center: i32,
     pub(crate) desert_enabled: bool,
     pub(crate) desert_start: i32,
     pub(crate) desert_end: i32,
+    /// Legacy compact-lake fixture fields: read only by the test-only
+    /// `liquids::place_liquids` carve (the live `Lakes` pass `pass_lakes`
+    /// anchors on `GenVars`, not the `SurfaceMap`; `terrain.rs` no longer
+    /// flattens a deterministic lake span).
+    #[allow(dead_code)]
     pub(crate) lake_center: i32,
+    #[allow(dead_code)]
     pub(crate) lake_half: i32,
+    #[allow(dead_code)]
     pub(crate) lake_level: i32,
     /// The vanilla beach GenVars (`GenVars.cs:90-92`): the inland end of the
     /// left beach and the inland start of the right one, drawn in `Reset`
@@ -110,13 +117,14 @@ pub(crate) fn surface_height_map(
         flat_beach_padding,
         false,
         false,
+        false,
     )
 }
 
 /// [`surface_height_map`] with the world's `MicroSeedFlags::NO_SURFACE`
 /// (`SecretSeed.noSurface`, `TerrainPass.cs:79-84, 113-148, 190-195`): a flat
-/// `heights[x] = 25` for every column — no fbm hills, desert dunes, lake
-/// flattening or beach ramps. The C# `num3 = 25.0` holds for the whole walk
+/// `heights[x] = 25` for every column — no fbm hills, desert dunes or beach
+/// ramps. The C# `num3 = 25.0` holds for the whole walk
 /// (`:113-116` skips `GenerateWorldSurfaceOffset`, `:132-148` skips the band
 /// clamp) and `FillColumn(i, 25, num4)` (`:195`) fills from row 25;
 /// `Main.worldSurface = 25.0` (`:207-210`).
@@ -144,6 +152,30 @@ pub(crate) fn surface_height_map_for_world(
         flat_beach_padding,
         world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE),
         world.micro_seeds.contains(MicroSeedFlags::SURFACE_IS_IN_SPACE),
+        world.seeds.contains(SeedFlags::DRUNK),
+    )
+}
+
+/// `TerrainPass.cs:117-131, 136-147`: the classic `[num10 H, num11 H]` clamp
+/// band in the C# `double` arithmetic (f64), truncated like `FillColumn`'s
+/// `(int)worldSurface`. `surfaceIsInSpace` takes the ceiling precedence over
+/// `drunkWorldGen` (`:119-127`); `GetWorldSize() == 0` (`maxTilesX <= 4200`,
+/// `WorldGen.cs:6507-6510`) raises the floor by `0.02` (`:128-131`).
+fn surface_band(width: i32, height: i32, drunk: bool, surface_is_in_space: bool) -> (i32, i32) {
+    let mut band_floor: f64 = if drunk { 0.15 } else { 0.17 };
+    let band_ceiling: f64 = if surface_is_in_space {
+        0.2199999988079071
+    } else if drunk {
+        0.28
+    } else {
+        0.26
+    };
+    if width <= 4200 {
+        band_floor += 0.02;
+    }
+    (
+        (height as f64 * band_floor) as i32,
+        (height as f64 * band_ceiling) as i32,
     )
 }
 
@@ -156,6 +188,7 @@ fn surface_height_map_impl(
     flat_beach_padding: i32,
     no_surface: bool,
     surface_is_in_space: bool,
+    drunk: bool,
 ) -> SurfaceMap {
     let spawn_center = width / 2;
     let sea_level = height * 21 / 100;
@@ -164,7 +197,7 @@ fn surface_height_map_impl(
         // 0.4 * Next(90,110) * 0.01` (clamped per column into [num3 + 0.35 H,
         // num3 + 0.45 H] at `:153-163`); the fill reads that rock line in
         // `fill_terrain`'s `no_surface` arm. Skips the fbm features, the
-        // desert dunes, the lake flattening and the beach ramps.
+        // desert dunes and the beach ramps.
         return SurfaceMap {
             heights: vec![NO_SURFACE_TOP; width as usize],
             spawn_center,
@@ -186,27 +219,18 @@ fn surface_height_map_impl(
     // small world: `GetWorldSize() == 0` ⇒ `maxTilesX <= 4200`,
     // `WorldGen.cs:6507-6510`). The seeded value is dead under that clamp, so
     // the base row is the band floor directly and no RNG draw is added (the
-    // classic stream stays byte-identical). The band is `[num10 H, num11 H]`;
-    // `num11 = 0.26` (`TerrainPass.cs:118`) or `0.2199999988079071` under
-    // `surfaceIsInSpace` (`:119-122`), applied by the clamp at `:143-147`
-    // (c3417). The old flat 0.30 H base sat *below* every row the C# can
-    // produce (audit a01-s01-1). The drunk-world arm (`num10 = 0.15`,
-    // `num11 = 0.28`, `:123-127`) is not read here — this function sees no
-    // seed flags — so a drunk world keeps the classic band (pre-existing
-    // compact-model scope).
-    let band_floor = if width <= 4200 { 0.19 } else { 0.17 };
-    // `(int)`-style truncation, as the C# casts `num3` in `FillColumn`; the
-    // space ceiling uses the C# f64 double (`num3 = (double)H * num11`) so
-    // `H = 800` truncates to 175 like the C# (not the f32-rounded 176).
-    let band_low = (height as f32 * band_floor) as i32;
-    let band_high = if surface_is_in_space {
-        (height as f64 * 0.2199999988079071_f64) as i32
-    } else {
-        (height as f32 * 0.26_f32) as i32
-    };
+    // classic stream stays byte-identical). The band is `[num10 H, num11 H]`:
+    // `num10 = 0.17`, `num11 = 0.26` (`TerrainPass.cs:117-118`); under
+    // `surfaceIsInSpace` `num11 = 0.2199999988079071` (`:119-122`), else under
+    // `drunkWorldGen` `num10 = 0.15`, `num11 = 0.28` (`:123-127`); a small
+    // world (`GetWorldSize() == 0` ⇒ `maxTilesX <= 4200`, `:128-131`) adds
+    // `0.02` to `num10`. Applied by the clamp at `:143-147` (c3417). The old
+    // flat 0.30 H base sat *below* every row the C# can produce (audit
+    // a01-s01-1).
+    let (band_low, band_high) = surface_band(width, height, drunk, surface_is_in_space);
     let avg = band_low as f32;
     // An inland desert west of spawn (small worlds skip it). The band is kept clear
-    // of the spawn plateau and the lake.
+    // of the spawn plateau.
     let desert_half = 170;
     let desert_center = spawn_center - 380;
     let desert_enabled = width >= 2000;
@@ -267,27 +291,6 @@ fn surface_height_map_impl(
         }
     }
 
-    // A small forest lake near spawn, one tile below the local ground (like
-    // `WorldGen.SonOfLakinater`): the span is flattened to the water line here and the
-    // bowl itself is carved into the finished terrain by the `--- liquids ---` pass, so
-    // caves/ore passes cannot punch through the floor.
-    let lake_center = (spawn_center + 150).min(width - 80);
-    let lake_half = 32;
-    // Sub-vanilla height guard: the upper bound `height - 300` drops below
-    // the 90 floor on worlds shorter than 390 rows, and `i32::clamp` panics
-    // when `min > max` (the band target is the 1200-row vanilla world).
-    let lake_hi = (height - 300).max(90);
-    let lake_level = (surface[lake_center as usize] + 1).clamp(90, lake_hi);
-    // The two rim columns are flattened too, so the shore grass sits exactly at the
-    // water line and no backdrop shows through a step.
-    for dx in -(lake_half + 2)..=(lake_half + 2) {
-        let x = lake_center + dx;
-        if x < 2 || x >= width - 2 {
-            continue;
-        }
-        surface[x as usize] = lake_level;
-    }
-
     // Ocean beaches at both edges: the vanilla flat shelf. `TerrainPass`
     // clamps the near-beach surface band (`TerrainPass.cs:134-137`) to
     // `[num10 * H, num9]` with `num9 = 0.23 * H` (`:85`) and suppresses the
@@ -332,9 +335,9 @@ fn surface_height_map_impl(
         desert_enabled,
         desert_start,
         desert_end,
-        lake_center,
-        lake_half,
-        lake_level,
+        lake_center: 0,
+        lake_half: 0,
+        lake_level: 0,
         left_beach_end,
         right_beach_start,
         sea_level,
@@ -363,6 +366,10 @@ pub(crate) fn fill_terrain(
     // (`:207-210`). `fill_terrain` reads the flag off the world (the pipeline
     // half is `surface_height_map_for_world`).
     let no_surface = world.micro_seeds.contains(MicroSeedFlags::NO_SURFACE);
+    // `TerrainPass.cs:66-74, 164-177`: the `remixWorldGen` rock-line branch
+    // (seeded at `H * 0.5`, or `H * 0.6` when `maxTilesX > 2500`, times
+    // `Next(95,106) * 0.01`, clamped only from above at `0.6 H` / `0.7 H`).
+    let remix = world.seeds.contains(SeedFlags::REMIX);
     // Mean surface height, used as the anchor for cave/ore placement below.
     let avg_surface = if no_surface {
         NO_SURFACE_TOP as f64
@@ -421,6 +428,11 @@ pub(crate) fn fill_terrain(
     // modelled.
     let rock_raw = if no_surface {
         (NO_SURFACE_TOP + no_surface_dirt_depth(noise, height, width - 1)) as f64
+    } else if remix {
+        // `TerrainPass.cs:66-74, 164-177`: the remix rock line `num4` is
+        // absolute — 0.5 H (0.6 H when `maxTilesX > 2500`) × the
+        // `Next(95,106) * 0.01` spread, capped at 0.6 H / 0.7 H.
+        remix_rock_line(noise, height, width, width - 1) as f64
     } else {
         (height as f64 * 0.43).max(world_surface + 65.0)
     };
@@ -488,6 +500,8 @@ pub(crate) fn fill_terrain(
         // the band is `[25 + 0.35 H, 25 + 0.45 H]` (`:153-163`).
         let dirt_depth = if no_surface {
             no_surface_dirt_depth(noise, height, x)
+        } else if remix {
+            remix_rock_line(noise, height, width, x) - recorded
         } else {
             let rock_depth = height as f32 * 0.2 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1);
             rock_depth.clamp(height as f32 * 0.06, height as f32 * 0.35) as i32
@@ -609,6 +623,19 @@ pub(crate) fn fill_terrain(
 fn no_surface_dirt_depth(noise: &Noise, height: i32, x: i32) -> i32 {
     let raw = height as f32 * 0.4 * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.1);
     raw.clamp(height as f32 * 0.35, height as f32 * 0.45) as i32
+}
+
+/// `TerrainPass.cs:66-74, 164-177`: the `remixWorldGen` rock line `num4` —
+/// absolute row `H * 0.5` (`0.6` when `maxTilesX > 2500`) ×
+/// `Next(95,106) * 0.01` (0.95..1.05), clamped only from above at `0.6 H` /
+/// `0.7 H`. The compact model keeps the same band with a per-column noise
+/// walk (±5 %) and no RNG draw (the head re-roll is replayed by
+/// `pipeline.rs::replay_terrain_walk`).
+fn remix_rock_line(noise: &Noise, height: i32, width: i32, x: i32) -> i32 {
+    let base = if width > 2500 { 0.6 } else { 0.5 };
+    let ceiling = if width > 2500 { 0.7 } else { 0.6 };
+    let raw = height as f32 * base * (1.0 + noise.value(x as f32 * 0.05, 3.0) * 0.05);
+    raw.min(height as f32 * ceiling) as i32
 }
 
 #[cfg(test)]
@@ -798,6 +825,76 @@ mod tests {
         assert_eq!(a.tiles, b.tiles);
         assert_eq!(la.world_surface, lb.world_surface);
         assert_eq!(la.rock_layer, lb.rock_layer);
+    }
+
+    /// c31889/c31890/c31894/c31897/c31898 (+ c31899): the surface clamp band
+    /// is the C# `(double)Main.maxTilesY * num10/num11` band
+    /// (`TerrainPass.cs:117-147`) in f64 — classic medium H=1800 ceiling is
+    /// 468 (the f32 product truncated to 467), small-world floor 0.19 H,
+    /// space ceiling 0.2199999988079071, drunk [0.15, 0.28] (+0.02 floor on a
+    /// small world) with the space ceiling keeping precedence.
+    #[test]
+    fn surface_band_matches_the_csharp_double_clamp() {
+        assert_eq!(surface_band(6400, 1800, false, false), (306, 468));
+        assert_eq!(surface_band(4200, 1200, false, false), (228, 312));
+        assert_eq!(surface_band(8400, 2400, false, false), (408, 624));
+        assert_eq!(surface_band(4200, 800, false, true), (152, 175));
+        assert_eq!(surface_band(6400, 1800, true, false), (270, 504));
+        assert_eq!(surface_band(4200, 800, true, false), (136, 224));
+        assert_eq!(surface_band(6400, 1800, true, true), (270, 395));
+    }
+
+    /// c31887/c31888/c31892/c31893/c31896: `surface_height_map_for_world`
+    /// reads `world.seeds` — `drunkWorldGen` widens the band to `[0.15 H,
+    /// 0.28 H]` (`TerrainPass.cs:123-127`) — and `fill_terrain` reads the
+    /// remix flag for the absolute `num4` rock line (`:66-74, 164-177`:
+    /// 0.5 H / 0.6 H × [0.95, 1.05], cap 0.6 H / 0.7 H).
+    #[test]
+    fn drunk_and_remix_seed_flags_reach_the_terrain() {
+        let (width, height) = (6400, 1800);
+        let noise = Noise { seed: 42 };
+        let mut classic = World::new("t".into(), width, height);
+        classic.seeds = SeedFlags::none();
+        let classic_map =
+            surface_height_map_for_world(&classic, width, height, &noise, 140, width - 140, 0);
+        let mut drunk = World::new("t".into(), width, height);
+        drunk.seeds = SeedFlags::from(SeedFlags::DRUNK);
+        let drunk_map =
+            surface_height_map_for_world(&drunk, width, height, &noise, 140, width - 140, 0);
+        assert!(drunk_map.heights.iter().all(|&h| (270..=504).contains(&h)));
+        assert!(
+            drunk_map.heights.iter().any(|&h| h < 306),
+            "the drunk floor 0.15 H (270) sits below the classic 0.17 H (306)"
+        );
+
+        let mut remix = World::new("t".into(), width, height);
+        remix.seeds = SeedFlags::from(SeedFlags::REMIX);
+        let layers = fill_terrain(&mut remix, width, height, &noise, &classic_map);
+        assert!(
+            (1025.0..=1135.0).contains(&layers.rock_low)
+                && (1025.0..=1135.0).contains(&layers.rock_high),
+            "wide remix rock line 0.6 H * 0.95..1.05: {}..{}",
+            layers.rock_low,
+            layers.rock_high
+        );
+        assert_eq!(
+            remix.rock_raw,
+            remix_rock_line(&noise, height, width, width - 1) as f64
+        );
+
+        let (w2, h2) = (400, 800);
+        let noise2 = Noise { seed: 42 };
+        let base_map = surface_height_map(w2, h2, &noise2, 140, w2 - 140, 0);
+        let mut remix2 = World::new("t".into(), w2, h2);
+        remix2.seeds = SeedFlags::from(SeedFlags::REMIX);
+        let layers2 = fill_terrain(&mut remix2, w2, h2, &noise2, &base_map);
+        assert!(
+            (379.0..=421.0).contains(&layers2.rock_low)
+                && (379.0..=421.0).contains(&layers2.rock_high),
+            "small remix rock line 0.5 H * 0.95..1.05: {}..{}",
+            layers2.rock_low,
+            layers2.rock_high
+        );
     }
 
     /// c3418 — `TerrainPass.cs:79-84, 153-163, 190-210`: `SecretSeed.noSurface`

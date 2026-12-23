@@ -823,6 +823,11 @@ fn read_player_state_recovered(file: &Path) -> Option<SavedPlayer> {
 /// ends before them is truncated and must fail the load (and fall back to
 /// the `.bak`) rather than load with `unwrap_or` defaults.
 fn sidecar_has_mandatory_lines(file: &Path) -> bool {
+    // c12869: bound the read like `read_player_state` (a corrupted/huge
+    // sidecar must not allocate unbounded).
+    if !std::fs::metadata(file).ok().is_some_and(|m| m.len() <= 1 << 20) {
+        return false;
+    }
     let Ok(s) = std::fs::read_to_string(file) else {
         return false;
     };
@@ -844,6 +849,24 @@ fn sidecar_has_mandatory_lines(file: &Path) -> bool {
     1 + lines.count() >= required
 }
 
+/// `Player.FixLoadedData_EliminiateDuplicateAccessories` (`Player.cs:56524-56542`,
+/// called for the active armor array at `:56517`): a duplicate accessory kind
+/// in the seven accessory rows `3..10` turns to air; the social rows
+/// `10..20` are NOT deduplicated.
+fn dedupe_accessories<T: Clone>(slots: &mut [T], kind: impl Fn(&T) -> u16, empty: T) {
+    let end = slots.len().min(10);
+    for i in 3..end {
+        if kind(&slots[i]) == 0 {
+            continue;
+        }
+        for j in i + 1..end {
+            if kind(&slots[j]) == kind(&slots[i]) {
+                slots[j] = empty.clone();
+            }
+        }
+    }
+}
+
 pub fn load(world: &Path) -> Option<SavedPlayer> {
     read_player_state_recovered(&player_path(world))
 }
@@ -854,6 +877,13 @@ pub fn load_for_player(world: &Path, player_path: &Path) -> Option<SavedPlayer> 
 }
 
 fn read_player_state(file: &Path) -> Option<SavedPlayer> {
+    // c12869: cap the read before slurping the whole sidecar (like
+    // `parse_vault_favorites`): the writer's text format is a few KiB at
+    // most (50 inventory slots + 3 loadout sets), so a huge/corrupt file is
+    // rejected instead of allocated unbounded.
+    if std::fs::metadata(file).ok()?.len() > 1 << 20 {
+        return None;
+    }
     let s = std::fs::read_to_string(file).ok()?;
     let mut lines = s.lines();
     let header = lines.next()?.trim();
@@ -981,6 +1011,11 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         for i in 0..3 {
             armor[i] = armor_slots[i].kind;
         }
+        // `FixLoadedData_EliminiateDuplicateAccessories(armor)`
+        // (`Player.cs:56517`, `:56524-56542`): the ACTIVE armor array is
+        // deduplicated too, not only the stored loadout sets (c12873/
+        // c12875/c12876).
+        dedupe_accessories(&mut armor_slots, |s| s.kind, EquipSlotSave::default());
     }
     // Version 5 adds the bestiary kill pairs.
     let mut kills = Vec::new();
@@ -1121,8 +1156,10 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
             .map(|l| l.split_whitespace().collect::<Vec<_>>())
             .collect();
         // v8/v9/v10/v11: consume the unlock line positionally WHEN IT HAS
-        // THE UNLOCK SHAPE — at least one token, every token 0/1, at most
-        // 7 tokens (the six flags + the reserved DD2 token) (c1228/a13-222). The C# reads the six flags positionally
+        // THE UNLOCK SHAPE — at least two tokens, every token 0/1, at most
+        // 7 tokens (the six flags + the reserved DD2 token) (c1228/a13-222;
+        // c12877: every v8+ writer emits 2/3/6 tokens, so a lone 1-token
+        // 0/1 line is the bread flag, never the unlock line). The C# reads the six flags positionally
         // (`Player.cs:55979-55984`) and a missing field throws the whole
         // load to `UnknownError` (`:55830-55845`); a v8-v11 sidecar without
         // the unlock line (its first post-dye line is the `statLifeMax`
@@ -1135,7 +1172,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                 post.remove(0);
             }
             if let Some(unlock) = post.first().filter(|t| {
-                !t.is_empty() && t.len() <= 7 && t.iter().all(|tok| *tok == "0" || *tok == "1")
+                (2..=7).contains(&t.len()) && t.iter().all(|tok| *tok == "0" || *tok == "1")
             }) {
                 used_aegis_fruit = unlock.first().is_some_and(|t| *t == "1");
                 used_gummy_worm = unlock.get(1).is_some_and(|t| *t == "1");
@@ -1189,8 +1226,22 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                 || t.len() == SET_TOKENS_WITH_PREFIX
                 || t.len() == SET_TOKENS_WITH_PREFIX + crate::inv::ARMOR + crate::inv::DYE
         });
+        // c12878: a truncated v11/v12 block with no 41/71/101-token set line
+        // still carries the writer's `… bread | index/share pair | torch
+        // pair` tail (`Player.cs:56444-56451` reads `CurrentLoadoutIndex`
+        // from its own positional field). Recognise the first two-token line
+        // after the 1-token bread flag as the index/share pair so the maxima
+        // walk below never binds it as a life/mana maximum.
+        let post_bread_idx = post.iter().position(|t| t.len() == 1).and_then(|bread| {
+            post.iter()
+                .enumerate()
+                .skip(bread + 1)
+                .find(|(_, t)| t.len() == 2)
+                .map(|(n, _)| n)
+        });
         let idx_line = match set_start {
             Some(i) if i > 0 && post[i - 1].len() == 2 => Some(i - 1),
+            None if version == "11" || version == "12" => post_bread_idx,
             _ => None,
         };
         // v11: the superset writer appends the f33 torch pair as the LAST
@@ -1223,13 +1274,7 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                 // pair can itself be all-0/1 (`0 0`), so only a pair AFTER
                 // the first two-token line following the bread flag is the
                 // torch line.
-                let idx = post.iter().position(|t| t.len() == 1).and_then(|bread| {
-                    post.iter()
-                        .enumerate()
-                        .skip(bread + 1)
-                        .find(|(_, t)| t.len() == 2)
-                        .map(|(n, _)| n)
-                });
+                let idx = post_bread_idx;
                 match (candidate, idx) {
                     (Some(last), Some(idx)) => (last > idx).then_some(last),
                     // No bread flag at all (a hand-truncated v11): an
@@ -1250,11 +1295,8 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
         // line must not silently grant the aegis fruit: neither unlock is
         // applied (both stay false).
         let v7_lone_flag = v7_flags
-            && post
-                .iter()
-                .filter(|t| t.len() == 1 && (t[0] == "0" || t[0] == "1"))
-                .count()
-                == 1;
+            && post.iter().filter(|t| !t.is_empty()).count() == 1
+            && post.iter().any(|t| t.len() == 1);
         let mut flag_seen = false;
         let mut set_no = 0usize;
         for (n, toks) in post.iter().enumerate() {
@@ -1365,16 +1407,11 @@ fn read_player_state(file: &Path) -> Option<SavedPlayer> {
                         // `for (int j = i + 1; j < 10; j++)`
                         // (`Player.cs:56526`, `:56533`), so the social rows
                         // armor[10..20] are NOT deduplicated.
-                        for i in 3..10 {
-                            if l.armor[i].kind == 0 {
-                                continue;
-                            }
-                            for j in i + 1..10 {
-                                if l.armor[j].kind == l.armor[i].kind {
-                                    l.armor[j] = crate::item::EMPTY_SLOT;
-                                }
-                            }
-                        }
+                        dedupe_accessories(
+                            &mut l.armor,
+                            |s| s.kind,
+                            crate::item::EMPTY_SLOT,
+                        );
                         for (k, hide) in l.hide.iter_mut().enumerate() {
                             *hide = toks[crate::inv::ARMOR + crate::inv::DYE + k]
                                 .parse::<u8>()
@@ -2230,11 +2267,11 @@ mod tests {
     }
 
     /// The fold witness: the three-line g88⨉g89 superset (`717e0640`'s
-    /// writer — flag, life pair, mana pair, NO bread line) still loads; the
-    /// lone one-token flag line is ambiguous (c1229/a13-224 — C# saves
-    /// `ateArtisanBread` `Player.cs:55502` and `usedAegisFruit` `:55505`
-    /// and loads them from separate fields `:55969`/`:55980`), so neither
-    /// unlock is granted and the bread half keeps its ctor default.
+    /// writer — flag, life pair, mana pair, NO bread line) still loads; with
+    /// the maxima pairs present the single one-token line is positionally the
+    /// aegis flag (c12879/c12880: C# saves `usedAegisFruit` `Player.cs:55505`
+    /// and `ateArtisanBread` `:55502` and loads them from separate fields
+    /// `:55980`/`:55969`), so the fruit is restored and the bread stays false.
     #[test]
     fn the_three_line_superset_still_loads_without_bread() {
         let dir = crate::test_world_helpers::test_scratch("persist-v7-3line");
@@ -2250,7 +2287,10 @@ mod tests {
         line.push_str("\n1\n420 420\n60 80\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("the three-line superset sidecar");
-        assert!(!s.used_aegis_fruit, "a lone v7 flag line is ambiguous");
+        assert!(
+            s.used_aegis_fruit,
+            "the 1+2+2 block's one-token line is the aegis flag"
+        );
         assert_eq!(s.life_max, Some((420, 420)));
         assert_eq!(s.mana_max, Some((60, 80)));
         assert!(!s.ate_artisan_bread, "the pre-fold writer had no bread line");
@@ -2348,11 +2388,12 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// The g89b fold witness: a v7 ONE-token unlock line under version 8
-    /// (g89b's own back-read shape) still reads the fruit half; the worm
-    /// keeps false.
+    /// c12877: every v8+ writer emits at least TWO unlock tokens (v8 2, v9
+    /// 3, v10+ 6); a lone 1-token 0/1 post-dye line under version 8 is the
+    /// bread flag (`Player.cs:55969` is a separate positional boolean from
+    /// the fruit `:55980`), never the unlock line.
     #[test]
-    fn a_one_token_unlock_line_reads_under_v8() {
+    fn a_one_token_v8_line_reads_as_bread_not_the_unlock_line() {
         let dir = crate::test_world_helpers::test_scratch("persist-v8-1tok");
         let path = dir.join("tr-persist-v8-1tok.trwld");
         let mut line = String::from("8\n1.0 2.0 100\n");
@@ -2366,7 +2407,11 @@ mod tests {
         line.push_str("\n1\n");
         std::fs::write(player_path(&path), line).unwrap();
         let s = load(&path).expect("v8 sidecar");
-        assert!(s.used_aegis_fruit, "the first token reads");
+        assert!(
+            !s.used_aegis_fruit,
+            "a 1-token line is not the unlock line under v8+"
+        );
+        assert!(s.ate_artisan_bread, "the 1-token 0/1 line is the bread flag");
         assert!(!s.used_gummy_worm, "no second token — the worm absent");
         crate::test_world_helpers::remove_scratch(&dir);
     }
@@ -3181,6 +3226,37 @@ mod tests {
         assert!(!s.ate_artisan_bread);
         assert!(!s.unlocked_biome_torches);
         assert!(!s.using_biome_torches);
+        crate::test_world_helpers::remove_scratch(&dir);
+    }
+
+    /// c12878: a truncated v11/v12 sidecar with no set lines keeps its
+    /// `… bread | index/share pair | torch pair` tail: the first two-token
+    /// line after the bread flag is the loadout index/share pair
+    /// (`Player.cs:56444-56451`), never a stray maxima pair for the missing
+    /// mana slot.
+    #[test]
+    fn c12878_a_truncated_v11_index_pair_never_binds_as_maxima() {
+        let dir = crate::test_world_helpers::test_scratch("persist-v11-truncated");
+        let path = dir.join("tr-persist-v11-truncated.trwld");
+        let mut line = String::from("11\n1.0 2.0 405\n");
+        for _ in 0..50 {
+            line.push_str("0 0 ");
+        }
+        line.push_str("\n0\n0 0 0\n0 \n");
+        for _ in 0..10 {
+            line.push_str("0 ");
+        }
+        // No unlock line, no set lines: life pair, bread, index/share pair.
+        line.push_str("\n405 405\n0\n1 32\n");
+        std::fs::write(player_path(&path), line).unwrap();
+        let s = load(&path).expect("the truncated v11 sidecar still loads");
+        assert_eq!(s.life_max, Some((405, 405)));
+        assert_eq!(
+            s.mana_max, None,
+            "the index/share pair is not a mana maximum"
+        );
+        assert_eq!(s.current_loadout_index, 1);
+        assert_eq!(s.equip_share_flags, 32);
         crate::test_world_helpers::remove_scratch(&dir);
     }
 

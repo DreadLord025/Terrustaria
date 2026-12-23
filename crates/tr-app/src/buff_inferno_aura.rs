@@ -1,5 +1,5 @@
 //! W4-f12 gap 2 — the Inferno (116) aura's NPC damage ring
-//! (`Player.cs:10212-10264`, the `ApplyDamageToNPC` core `:20432-20461`):
+//! (`Player.cs:10287-10339`, the `ApplyDamageToNPC` core `:20582-20606`):
 //! while the buff rides, every hostile NPC within 200 px of the player's
 //! centre gets Hellfire (323) for 120 ticks; on the 60-tick cadence
 //! (`infernoCounter % 60 == 0`) the ring also strikes for 20 damage.
@@ -7,19 +7,19 @@
 //! The flag / light / cadence halves ride `buff_effects.rs` (wave B) and
 //! `player_lights.rs`; this module is the roster scan the wiring deferred.
 //!
-//! The PvP twin (`:10239-10263`) is single-player dead code (`hostile`
+//! The PvP twin (`:10318-10339`) is single-player dead code (`hostile`
 //! defaults false, no second player) — the `!hostile` early-out is kept.
 //!
 //! RNG census: the scan draws only on the damage tick — the Stardust Cell
 //! `OnHit` branch (`Player.cs:6936-6953`) rolls `Next(2)` / `Next(4)` on the
 //! caller's `UpdatePlayers` stream after titanium/dodge/regen and BEFORE the
-//! strike's combat-text placement (`CombatText.NewText`, `NPC.cs:81250-81264`,
+//! strike's combat-text placement (`CombatText.NewText`, `NPC.cs:82233-82249`,
 //! two draws); the `HitEffect` probe roll (`NPC.cs:82480`) then the `HitSound`
-//! pitch (`NPC.cs:82543-82546`) draw after — the caller drains the returned
-//! strike requests onto the probe / audio seams in that order. KNOWN GAP
-//! (F130 c0518): the `Vec` drain runs after the whole scan, so with 2+
-//! struck NPCs all texts precede all probes/sounds; per-NPC interleaving
-//! needs the cross-file event drain in `world_sim/player.rs`.
+//! pitch (`NPC.cs:82543-82546`) draw after. The per-strike `sink` runs the
+//! probe / audio seam draws right after each landed strike, inside the NPC
+//! iteration (`ApplyDamageToNPC` is called per NPC at `Player.cs:10310`), so
+//! with 2+ struck NPCs every NPC's text / probe / sound draws complete before
+//! the next NPC.
 //!
 //! Code-only worker: witnesses WRITTEN, NOT RUN (no cargo/tests/graphify).
 
@@ -35,14 +35,14 @@ pub struct InfernoStrike {
     pub idx: usize,
 }
 
-/// `Player.CanNPCBeHitByPlayerOrPlayerProjectile` (`Player.cs:20513-20529`)
+/// `Player.CanNPCBeHitByPlayerOrPlayerProjectile` (`Player.cs:20658-20674`)
 /// with `projectile = null`: the critter refusal. `dontHurtCritters` (the
 /// Guide to Critter Companions 4767/5323) blocks `CountsAsCritter` kinds
 /// UNLESS the critter has turned hostile (`IsCritterThatIsHostileToPlayers`,
-/// `NPC.cs:19810-19817`: `CritterThatCanTurnOnPlayers` && aiStyle 3).
+/// `NPC.cs:19861-19868`: `CritterThatCanTurnOnPlayers` && aiStyle 3).
 ///
 /// The 99-id `CountsAsCritter` set is the shared `projectile::
-/// COUNTS_AS_CRITTER` (`NPCID.cs:10460`) — the same set the FlamingJack's
+/// COUNTS_AS_CRITTER` (`NPCID.cs:4829`) — the same set the FlamingJack's
 /// target gates read, not a Goldfish-only stand-in. The port does not model
 /// the critter turn-on transform (`npc_ai_critter.rs` header: the AI style is
 /// kind-static), so the hostile-turn exemption is currently always false for
@@ -57,7 +57,7 @@ fn can_npc_be_hit(n: &Npc, dont_hurt_critters: bool) -> bool {
     !counts_as_critter(n)
 }
 
-/// `NPCID.Sets.CountsAsCritter[npc.type]` (`NPCID.cs:10460`) — indexed by
+/// `NPCID.Sets.CountsAsCritter[npc.type]` (`NPCID.cs:4829`) — indexed by
 /// the vanilla `NPC.type` (`cs_id`), NOT the port-local protocol id
 /// (`to_u16`: WallOfFlesh 46 / BrainOfCthulhu 55 / GolemHead 74 collide
 /// with critter ids, while Goldfish 22 / Bunny 270 miss theirs). The shared
@@ -68,21 +68,21 @@ fn counts_as_critter(n: &Npc) -> bool {
 
 /// `NPC.IsCritterThatIsHostileToPlayers` (`NPC.cs:19861-19868`):
 /// `CritterThatCanTurnOnPlayers[type] && aiStyle == 3`. The set is the ten-id
-/// `TURN_CRITTERS` (`NPCID.cs:10436`) indexed by the vanilla `type`
+/// `TURN_CRITTERS` (`NPCID.cs:4781`) indexed by the vanilla `type`
 /// (`cs_id`); the port's `aiStyle` is kind-static, so a built critter is
 /// never `3`.
 fn is_critter_that_is_hostile_to_players(n: &Npc) -> bool {
     crate::npc_ai3_speeds::TURN_CRITTERS.contains(&n.kind.cs_id()) && n.kind.ai_style() == 3
 }
 
-/// The Inferno aura ring (`Player.cs:10224-10238`): one pass over the NPC
+/// The Inferno aura ring (`Player.cs:10287-10313`): one pass over the NPC
 /// roster, in slot order. Returns the landed-strike requests the caller
 /// drains (probe launch + hit sound). `damage_tick` is the
 /// `infernoCounter % 60 == 0` gate the wave-B arm already computed.
 ///
-/// The `whoAmI != Main.myPlayer` early `continue` (`:10220-10223`) folds to
+/// The `whoAmI != Main.myPlayer` early `continue` (`:10295-10298`) folds to
 /// false in the single-player port — the scan always runs for the local
-/// player. The `!this.hostile` PvP gate (`:10239-10242`) returns before the
+/// player. The `!this.hostile` PvP gate (`:10314-10317`) returns before the
 /// player ring; the port has one player, so the twin is unreachable.
 pub fn inferno_aura_scan(
     p: &mut Player,
@@ -93,6 +93,36 @@ pub fn inferno_aura_scan(
     rng: &mut tr_core::UnifiedRandom,
     texts: &mut Vec<crate::combat_text::CombatText>,
     font: Option<&crate::assets::UiFont>,
+) -> Vec<InfernoStrike> {
+    inferno_aura_scan_with_sink(
+        p,
+        projectiles,
+        npcs,
+        damage_tick,
+        metrics,
+        rng,
+        texts,
+        font,
+        &mut |_npcs: &mut [Npc], _idx: usize, _rng: &mut tr_core::UnifiedRandom| {},
+    )
+}
+
+/// The [`inferno_aura_scan`] body with a per-strike `sink`: invoked with the
+/// struck NPC slot and the caller's stream immediately after that NPC's
+/// strike, inside the roster scan. `ApplyDamageToNPC` runs per NPC inside the
+/// `k` loop (`Player.cs:10308-10311`), so `StrikeNPC_Inner`'s `HitEffect`
+/// probe roll (`NPC.cs:82480`) and `HitSound` pitch (`NPC.cs:82543-82546`)
+/// must draw before the next NPC's `OnHit` / combat text.
+pub fn inferno_aura_scan_with_sink(
+    p: &mut Player,
+    projectiles: &mut crate::projectile::ProjectilePool,
+    npcs: &mut [Npc],
+    damage_tick: bool,
+    metrics: &tr_core::scene::SceneMetrics,
+    rng: &mut tr_core::UnifiedRandom,
+    texts: &mut Vec<crate::combat_text::CombatText>,
+    font: Option<&crate::assets::UiFont>,
+    sink: &mut dyn FnMut(&mut [Npc], usize, &mut tr_core::UnifiedRandom),
 ) -> Vec<InfernoStrike> {
     let mut strikes = Vec::new();
     if !p.inferno {
@@ -106,7 +136,7 @@ pub fn inferno_aura_scan(
     for idx in 0..npcs.len() {
         // `nPC.active && !nPC.friendly && nPC.damage > 0 && !nPC.dontTakeDamage
         // && !nPC.buffImmune[num3] && CanNPCBeHit... && Distance <= num4`
-        // (`:10227`). The port's `active` is `hp > 0`; `damage` is the
+        // (`:10302`). The port's `active` is `hp > 0`; `damage` is the
         // contact-damage seam (`damage_override` wins, `npc.rs:5532`).
         let n = &npcs[idx];
         let damage = n.damage_override.unwrap_or_else(|| n.kind.contact_damage());
@@ -136,7 +166,7 @@ pub fn inferno_aura_scan(
             continue;
         }
         // `if (nPC.FindBuffIndex(num3) == -1) nPC.AddBuff(num3, 120)`
-        // (`:10229-10232`).
+        // (`:10304-10307`).
         if npcs[idx].buffs.find_buff_index(debuff).is_none() {
             npcs[idx].buffs.add_buff(debuff, debuff_time);
         }
@@ -144,26 +174,26 @@ pub fn inferno_aura_scan(
             continue;
         }
         // `this.ApplyDamageToNPC(nPC, damage, 0f, 0, crit: false, null, 2348)`
-        // (`:10235`) — the `:20437-20461` core, RNG-exact:
-        //   1. the banner buff scales the damage (`:20439-20442`),
-        //   2. `OnHit` (`:20443`) — the ported families run below, before the
+        // (`:10310`) — the `:20582-20606` core, RNG-exact:
+        //   1. the banner buff scales the damage (`:20584-20587`),
+        //   2. `OnHit` (`:20588`) — the ported families run below, before the
         //      armour-pen add, in `Player.OnHit`'s exact order
         //      (`Player.cs:6918-6976`): the Titanium Storm arm, the dodge +
         //      regen grants, the Stardust Cell shot and the petal/crystal-leaf
         //      pair. The pool + `&mut Player` are the scan's own
         //      arguments (a08-bia01-1),
         //   3. `checkArmorPenetration(GetArmorPenetration(melee: false), 0f)`
-        //      (`:20444`) — the ichor/broken-armor/Betsy bonuses join the
+        //      (`:20589`) — the ichor/broken-armor/Betsy bonuses join the
         //      player's flat pen,
-        //   4. `StrikeNPC` (`:20447`) — the combat text BEFORE the life
-        //      write (`NPC.cs:81250-81264`), then the defence line + pool.
+        //   4. `StrikeNPC` (`:20592`) — the combat text BEFORE the life
+        //      write (`NPC.cs:82233-82249`), then the defence line + pool.
         let me = 0u8; // `Main.myPlayer` folds to 0 in the single-player port
         let expert = p.buffs.expert_mode;
         let mut dmg = base_damage;
-        // `GetBannerBuffEffect(npc, out effect)` (`Player.cs:20483-20492`,
-        // `:20623-20637`) + `effect.DamageDealt.Sample(Main.Difficulty)`
-        // (`:20584-20587`): the per-banner `NPCBannerBuff` snapshot gates
-        // the buff, then the strength pair samples the difficulty curve —
+        // `GetBannerBuffEffect(npc, out effect)` (`Player.cs:20623-20637`) +
+        // `effect.DamageDealt.Sample(Main.Difficulty)` (`:20584-20587`): the
+        // per-banner `NPCBannerBuff` snapshot gates the buff, then the
+        // strength pair samples the difficulty curve —
         // Classic `1.5/0.75` (DD2 `1.1/0.9167`), Expert/Master `2.0/0.5`
         // (DD2 `1.2/0.8333`) via `tr_core::bestiary::banner_effect`.
         let banner = tr_core::bestiary::npc_to_banner(net_id);
@@ -177,7 +207,7 @@ pub fn inferno_aura_scan(
             let (dealt, _) = tr_core::bestiary::banner_effect(banner, expert);
             dmg = (dmg as f32 * dealt) as i32;
         }
-        // `Player.cs:20443` — `OnHit(npc.Center.X, npc.Center.Y, npc)` between
+        // `Player.cs:20588` — `OnHit(npc.Center.X, npc.Center.Y, npc)` between
         // the banner scale and `checkArmorPenetration`, called
         // UNCONDITIONALLY by `ApplyDamageToNPC` (`:20588`; the `life > 5`
         // guard belongs to the melee `PlayerAttack` copy at `:44843`, not
@@ -196,8 +226,16 @@ pub fn inferno_aura_scan(
             let cooldown_blocked = p.titanium_storm_cooldown > 0;
             if p.titanium_storm_on_hit(victim_blocked || cooldown_blocked) {
                 let (cx, cy) = p.center();
+                // `NewProjectile(..., Center, Vector2.Zero, 908, ...)`
+                // (`Player.cs:6925`) centres the box (`Projectile.cs:10943-
+                // 10944`: `position = X - width/2, Y - height/2`) — 908 is
+                // 14x14, so spawn the top-left at Center - (7, 7).
+                let (hw, hh) = crate::projectile::proj_data(
+                    crate::projectile::TITANIUM_STORM_SHARD,
+                )
+                .map_or((7.0, 7.0), |d| (d.w * 0.5, d.h * 0.5));
                 projectiles.spawn_with_data_ai_owned(
-                    908, 0, cx, cy, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
+                    908, 0, cx - hw, cy - hh, 0.0, 0.0, 50, 15.0, 0.0, 0.0,
                 );
             }
             // `:6928-6935` — Hallowed dodge (59) then Palladium regen (58).

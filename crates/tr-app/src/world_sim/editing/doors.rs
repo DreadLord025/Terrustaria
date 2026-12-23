@@ -836,16 +836,30 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             Some(cy) if tile_top < cy => -1,
             _ => 0,
         };
-        let (res1, cue1) =
-            edit::shift_trapdoor(&mut app.world, tx, ty, above, -1, &blocked);
+        let (res1, cue1) = edit::shift_trapdoor(
+            &mut app.world,
+            tx,
+            ty,
+            above,
+            -1,
+            &blocked,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         let (res, cue, attempt) = if res1.shifted {
             (res1, cue1, 1i32)
         } else {
             // `:32295-32298` — the mirror attempt with the flipped side.
             // The C# passes `myX, myY` (the ORIGINAL click) to both calls;
             // each `GetTopLeftAndStyles` re-snaps from there.
-            let (res2, cue2) =
-                edit::shift_trapdoor(&mut app.world, tx, ty, !above, -1, &blocked);
+            let (res2, cue2) = edit::shift_trapdoor(
+                &mut app.world,
+                tx,
+                ty,
+                !above,
+                -1,
+                &blocked,
+                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+            );
             if res2.shifted {
                 // The first call refused (its fall-through 9 already played
                 // below); the second shifted — its 8 plays instead.
@@ -904,8 +918,15 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
         let closing = door_kind == Some(389); // `:32307` — flag4
         let (player, npcs) = (&app.player, &app.npcs);
         let blocked = |x: i32, y: i32| cell_blocked_by_entity(player.as_ref(), npcs, x, y);
-        let (res, cue) =
-            edit::shift_tall_gate(&mut app.world, tx, ty, closing, false, &blocked);
+        let (res, cue) = edit::shift_tall_gate(
+            &mut app.world,
+            tx,
+            ty,
+            closing,
+            false,
+            &blocked,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
         if let Some((cx, cy)) = cue {
             // `:51762` — the pitched 8 (both directions play the OPEN cue,
             // the C# has one play site).
@@ -1796,7 +1817,7 @@ pub(crate) fn apply_town_door_ops(
             }
             TownDoorAttempt::Shift { x, y, closing } => {
                 let (res, cue) =
-                    edit::shift_tall_gate(world, x, y, closing, false, cell_blocked);
+                    edit::shift_tall_gate(world, x, y, closing, false, cell_blocked, rng);
                 drops.extend(res.object_drops);
                 if let Some((cx, cy)) = cue {
                     // `:51762` — both directions play the OPEN cue.
@@ -1879,8 +1900,15 @@ impl crate::npc_ai_town::TownDoorOps for AppTownDoors<'_> {
     fn shift_tall_gate(&mut self, x: i32, y: i32, closing: bool) -> bool {
         let (player, npcs) = (&self.app.player, &self.app.npcs);
         let blocked = |bx: i32, by: i32| cell_blocked_by_entity(player.as_ref(), npcs, bx, by);
-        let (res, cue) =
-            edit::shift_tall_gate(&mut self.app.world, x, y, closing, false, &blocked);
+        let (res, cue) = edit::shift_tall_gate(
+            &mut self.app.world,
+            x,
+            y,
+            closing,
+            false,
+            &blocked,
+            self.app.rngs.stream(crate::app::RngKey::UpdateNpcs),
+        );
         if let Some((cx, cy)) = cue {
             self.app.audio.play_door_sound(
                 true,
