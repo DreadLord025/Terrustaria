@@ -214,11 +214,15 @@ pub fn play_sound(
         return None;
     }
 
+    // `LegacySoundPlayer.cs:1266-1272`/`:1298-1304`: the case-34/35 stop arm
+    // (`num2 <= 0 || x == -1 || y == -1`) never creates an instance, so
+    // `PlaySound` returns null. The positioned strength/0.2/0.65 volume math
+    // lives in [`liquid_ambience`].
+    if (34..=35).contains(&sound_type) && (x == -1.0 || y == -1.0 || volume <= 0.0) {
+        return None;
+    }
     // `soundEffectInstance.Volume *= volumeScale` (`LegacySoundPlayer.cs:1422`).
     volume *= volume_scale;
-    if volume > 1.0 {
-        volume = 1.0;
-    }
     Some(Playback {
         volume,
         pan,
@@ -256,9 +260,11 @@ pub fn get_random_pitch(variance: f32, next_float: f32) -> f32 {
     next_float * variance - variance * 0.5
 }
 
-/// `LegacySoundPlayer.PlaySound`'s per-family pitch rolls (`:450`, `:613-626`
-/// — the dig arm's `Next(-10, 11) * 0.01` and the item switch's per-cue
-/// scales; S1-E-22). `rng` mirrors `Main.rand`'s `Next(min, max)` draw.
+/// `LegacySoundPlayer.PlaySound`'s per-family pitch rolls (`:450` — the dig
+/// arm's `Next(-10, 11) * 0.01`; S1-E-22). `rng` mirrors `Main.rand`'s
+/// `Next(min, max)` draw. The case-2 item pitch switch (`:610-643`) lives
+/// only in [`item_use_case2`] (192 draws nothing, 26/35/47 use
+/// `Main.musicPitch`, 169 drops 0.8).
 pub fn legacy_family_pitch(family: Family, rng: &mut dyn FnMut(i32, i32) -> i32) -> f32 {
     match family {
         Family::Dig => rng(-10, 11) as f32 * 0.01,
@@ -277,29 +283,16 @@ pub fn legacy_family_pitch(family: Family, rng: &mut dyn FnMut(i32, i32) -> i32)
         // Cases 8/9 (`:736`/`:747`): the door open/close rolls share the
         // ±0.20 window (S1-E-21i, WorldGen.OpenDoor/CloseDoor).
         Family::Door => rng(-20, 21) as f32 * 0.01,
-        Family::Item(cue) => match cue {
-            53 => rng(-20, -11) as f32 * 0.02,
-            55 => -(rng(-20, -11) as f32) * 0.02,
-            132 => rng(-20, 21) as f32 * 0.001,
-            153 => rng(-50, 51) as f32 * 0.003,
-            // `:624-627` — style 156 keeps the same ±0.50 window but at the
-            // halved 0.002 scale; its extra `Volume *= 0.6` has no return
-            // channel in this pitch-only helper, so it is caller-side (the
-            // case-2 path applies it inside [`item_use_case2`]).
-            156 => rng(-50, 51) as f32 * 0.002,
-            _ => rng(-6, 7) as f32 * 0.01,
-        },
     }
 }
 
 /// The pitch-roll families the legacy player switches over
-/// (`LegacySoundPlayer.cs:440-462` the dig case, `:611-630` the item switch).
+/// (`LegacySoundPlayer.cs:440-462` the dig case; the case-2 item switch is
+/// [`item_use_case2`]'s alone).
 #[derive(Clone, Copy, Debug)]
 pub enum Family {
     /// `type == 0` — the dig/sound-style case (`:440`).
     Dig,
-    /// `type == 2` — the item family, keyed by the style id (`:611`).
-    Item(i32),
     /// `type == 17` — the run/footstep case (`:854-864`, the `:862` roll).
     Run,
     /// `type == 6` — the grass case (`:706-716`, the `:714` roll).
@@ -713,16 +706,21 @@ mod tests {
         l.sound_volume = 0.0;
         // Type 0 (Dig) is not in the 30..=35 exception, so it is dropped outright.
         assert_eq!(play_sound(0, -1.0, -1.0, l, 1.0), None);
-        // Type 34 (Waterfall) is exempt from the early-out; it follows the ambient
+        // Type 30 (Rain) is exempt from the early-out; it follows the ambient
         // slider (still 1.0 here) rather than the muted `soundVolume`.
         assert_eq!(
-            play_sound(34, -1.0, -1.0, l, 1.0),
+            play_sound(30, -1.0, -1.0, l, 1.0),
             Some(Playback {
             volume: 1.0,
             pan: 0.0,
             pitch: 0.0,
         })
         );
+        // Types 34/35 are exempt too, but their case takes the stop arm on the
+        // `-1` sentinel (`LegacySoundPlayer.cs:1266`/`:1298`) and returns null;
+        // the strength/0.2/0.65 volume math is `liquid_ambience`'s.
+        assert_eq!(play_sound(34, -1.0, -1.0, l, 1.0), None);
+        assert_eq!(play_sound(35, -1.0, -1.0, l, 1.0), None);
     }
 
     #[test]
@@ -782,12 +780,15 @@ mod tests {
     }
 
     #[test]
-    fn volume_scale_is_applied_last_and_clamped() {
+    fn volume_scale_is_applied_last_without_reclamp() {
         let l = listener();
         let p = play_sound(3, -1.0, -1.0, l, 0.5).unwrap();
         assert!((p.volume - 0.5).abs() < 1e-6);
+        // `LegacySoundPlayer.cs:1422`: `Volume *= volumeScale` — the only
+        // clamp is the `:429-432` one before the switch, so the scaled value
+        // is not clamped again (production callers pass <= 1.0).
         let p = play_sound(3, -1.0, -1.0, l, 4.0).unwrap();
-        assert_eq!(p.volume, 1.0);
+        assert_eq!(p.volume, 4.0);
     }
 
     #[test]
@@ -891,8 +892,9 @@ fn liquid_ambience_pan_rides_the_fixed_1920_view() {
     assert_eq!(p, -0.5);
 }
 
-/// `Main.cs:13480-13486`: a zero-strength tick plays the STOP arm at the
-/// camera centre with strength 0 — volume 0 regardless of the stale triple.
+/// `Main.cs:13753-13759` (stop call `:13757`) / `Main.cs:13775-13781`
+/// (`:13779`): a zero-strength tick plays the STOP arm at the camera centre
+/// with strength 0 — volume 0 regardless of the stale triple.
 #[test]
 fn liquid_ambience_zero_strength_stops_at_the_camera() {
     // The stale triple points far away; the stop arm re-centres, so the
@@ -940,9 +942,9 @@ fn s1_e_22_the_legacy_family_pitch_rolls_follow_the_switches() {
         5
     };
     assert!((legacy_family_pitch(Family::Dig, &mut draw) - 0.05).abs() < 1e-6, "5 * 0.01 in f32");
-    // The item switch's per-cue windows (`:612-626`): 53 (down 0.02),
-    // 55 (mirrored up), 132 (0.001), 153 (0.003), 156 (0.002, ×0.6 volume
-    // on the case-2 path), the default 0.01.
+    // The case-2 item switch's per-cue windows (`:612-626`) live in
+    // `item_use_case2`: 53 (down 0.02), 55 (mirrored up), 132 (0.001),
+    // 153 (0.003), 156 (0.002, ×0.6 volume), the default 0.01.
     let seq: [(i32, i32); 6] = [
         (-20, -11),
         (-20, -11),
@@ -958,21 +960,33 @@ fn s1_e_22_the_legacy_family_pitch_rolls_follow_the_switches() {
         i += 1;
         r
     };
-    let p53 = legacy_family_pitch(Family::Item(53), &mut draw2);
+    let (_, _, p53) = item_use_case2(53, 0.0, &mut draw2);
     assert!((p53 - (-19 as f32 * 0.02)).abs() < 1e-6);
-    let p55 = legacy_family_pitch(Family::Item(55), &mut draw2);
+    let (_, _, p55) = item_use_case2(55, 0.0, &mut draw2);
     assert!((p55 - 19.0 * 0.02).abs() < 1e-6, "the mirrored 55 arm negates the draw");
-    let p132 = legacy_family_pitch(Family::Item(132), &mut draw2);
+    let (_, _, p132) = item_use_case2(132, 0.0, &mut draw2);
     assert!((p132 - (-19 as f32 * 0.001)).abs() < 1e-6);
-    let p153 = legacy_family_pitch(Family::Item(153), &mut draw2);
+    let (_, _, p153) = item_use_case2(153, 0.0, &mut draw2);
     assert!((p153 - (-49 as f32 * 0.003)).abs() < 1e-6);
-    let p156 = legacy_family_pitch(Family::Item(156), &mut draw2);
+    let (_, _, p156) = item_use_case2(156, 0.0, &mut draw2);
     assert!(
         (p156 - (-49 as f32 * 0.002)).abs() < 1e-6,
         "156 keeps 153's window at the halved 0.002 scale"
     );
-    let pd = legacy_family_pitch(Family::Item(999), &mut draw2);
+    let (_, _, pd) = item_use_case2(999, 0.0, &mut draw2);
     assert!((pd - (-5 as f32 * 0.01)).abs() < 1e-6, "the default -6..7 window");
+    // 192 (`:628-630`): `Pitch = Projectile.kiteSoundPitch` — NO draw.
+    let mut nodraw = |lo: i32, hi: i32| panic!("192 draws nothing: ({lo}, {hi})");
+    let (_, tweak192, p192) = item_use_case2(192, 0.0, &mut nodraw);
+    assert_eq!(p192, 0.0, "the kite pitch rides the caller's pitchOffset");
+    assert_eq!(tweak192, 1.0);
+    // 169 (`:640-643`): the default roll, then `Pitch -= 0.8`.
+    let mut roll = |lo: i32, hi: i32| {
+        assert_eq!((lo, hi), (-6, 7), "169 takes the default pitch window");
+        5
+    };
+    let (_, _, p169) = item_use_case2(169, 0.0, &mut roll);
+    assert!((p169 - (0.05 - 0.8)).abs() < 1e-6, "169 drops 0.8 from the roll");
 }
 
 #[test]

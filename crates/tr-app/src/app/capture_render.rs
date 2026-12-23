@@ -1476,6 +1476,7 @@ fn render_capture_layer(
                 // `Main.shimmerAlpha == 1f` bails out of `DrawBlack`
                 // (`Main.cs:59569`), so the wall black is skipped too.
                 cw.shimmer_alpha == 1.0,
+                cw.scratch.wall_anim_ticks,
             );
             renderer.render_world_only(gpu, view, layer_cam.to_array(), cam.zoom, cw.anim_time, None);
         }
@@ -1883,11 +1884,13 @@ fn capture_sky_back(
     // as in `frame/draw.rs`).
     *cw.eclipse_light = back.eclipse_light;
     let mut sky_bytes = back.bg;
-    if !cw
-        .world
-        .seeds
-        .contains(tr_core::seeds::SeedFlags::REMIX)
-    {
+    let background_enabled =
+        crate::render::sky::should_draw_surface_background(
+            cw.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+            false,
+            false,
+        );
+    if background_enabled {
         crate::render::sky::modify_horizon_light(
             &mut sky_bytes,
             cw.world.moon_phase,
@@ -1897,6 +1900,9 @@ fn capture_sky_back(
             cw.rain_cloud_alpha,
             cw.mushroom_influence,
             cw.world.eclipse,
+            background_enabled,
+            false,
+            false,
         );
     }
     // `Main.cs:58325`: `ApplyColorOfTheSkiesToTiles` uses the undimmed sky.

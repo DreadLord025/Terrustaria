@@ -1,6 +1,6 @@
 //! The aiStyle-34/35/36 arms — the Skeletron Prime Vice, Cannon and Laser
 //! (`NPC.AI()`'s inline `else if (this.aiStyle == 34/35/36)` blocks,
-//! `NPC.cs:28447-28726` / `:28727-28961` / `:28963-29197`).
+//! `NPC.cs:28447-28726` / `:28727-28962` / `:28963-29197`).
 //!
 //! S1-D-3 (prime-limbs round, code-only mode): this module is the faithful
 //! 1:1 port of the three arms as pure step functions over `Npc` + a shared
@@ -11,7 +11,7 @@
 //! ai_prime_limb_family`), which fills `PrimeLimbContext` from the sim's
 //! head write-through (`world_sim/npcs.rs`'s `prime_head_*` fields) and
 //! integrates `position += velocity` after the arm (`UpdateNPC`,
-//! `NPC.cs:90498` — the pure fns leave it to the caller). The v1
+//! `NPC.cs:91737` — the pure fns leave it to the caller). The v1
 //! `npc.rs::update_prime_limb` stand-in now serves ONLY the saw (129,
 //! aiStyle 33) until its own wiring round; the head (127, `update_prime`)
 //! and the saw's share are byte-identical. The module's landing round
@@ -541,16 +541,16 @@ pub fn style34_step(npc: &mut Npc, world: &World, ctx: &PrimeLimbContext, player
         }
     }
     // No `position += velocity` here: the vice is noTileCollide, so
-    // `UpdateNPC` integrates after `AI()` (`NPC.cs:90498`).
+    // `UpdateNPC` integrates after `AI()` (`NPC.cs:91737`).
 }
 
-/// `NPC.AI()`'s aiStyle-35 arm - the Prime Cannon (`NPC.cs:28727-28961`),
+/// `NPC.AI()`'s aiStyle-35 arm - the Prime Cannon (`NPC.cs:28727-28962`),
 /// one tick. The bombard limb: dock hover with a 140-tick bomb lobbed
 /// BACK along the dock vector, then the 1100-tick jump into the
 /// player-tracking bombard state (40-tick bombs). NO desync hysteresis,
-/// NO state 99 — any state other than 0/1 returns (`:28679-28682`).
+/// NO state 99 — any state other than 0/1 returns (`:28884-28887`).
 /// `rng` is `Main.rand`: two `Next(-40, 41)` draws (X then Y) per fired
-/// bomb (`:28669-28670` / `:28748-28749`), zero otherwise.
+/// bomb (`:28874-28875` / `:28954-28955`), zero otherwise.
 pub fn style35_step(
     npc: &mut Npc,
     world: &World,
@@ -558,9 +558,9 @@ pub fn style35_step(
     players: &[TargetCandidate],
     rng: &mut UnifiedRandom,
 ) {
-    // `:28524` — the truncated seat flip, BEFORE the despawn gate.
+    // `:28729` — the truncated seat flip, BEFORE the despawn gate.
     npc.sprite_dir = -(npc.ai[0] as i32);
-    // `:28525-28534` — the head-gone despawn: `active = false` → the
+    // `:28730-28739` — the head-gone despawn: `active = false` → the
     // hp-0 convention plus `moon_despawn_kill`, so the death pass skips
     // the `DeathSound` cue/draw (the HitEffect gore still runs). Early
     // return = the C#'s fall-through: ai[2] is 10 or ≥ 60, and the else
@@ -577,16 +577,16 @@ pub fn style35_step(
     let half_w = (w as i32 / 2) as f32;
     let head_cx = ctx.head_x + (ctx.head_width / 2) as f32;
     if npc.ai[2] == 0.0 {
-        // `:28535-28676` — the dock hover + the reversed-dock bomb.
+        // `:28740-28881` — the dock hover + the reversed-dock bomb.
         if ctx.head_ai1 == 3.0 {
-            // `:28537-28540`.
+            // `:28742-28745`.
             npc.encourage_despawn(10);
         }
         if ctx.head_ai1 != 0.0 {
-            // `:28541-28592` — the head attacks: tighten onto the
+            // `:28746-28797` — the head attacks: tighten onto the
             // −100/−120·side anchor, and pre-load the shot cadence.
             npc.local_ai[0] += 2.0;
-            // `:28544-28567` — the Y point head.Y − 100 (TOP edges,
+            // `:28749-28772` — the Y point head.Y − 100 (TOP edges,
             // STRICT both ways — equality holds), ±0.07 steps, ±6 caps.
             if npc.y > ctx.head_y - 100.0 {
                 if npc.vy > 0.0 {
@@ -605,7 +605,7 @@ pub fn style35_step(
                     npc.vy = -6.0;
                 }
             }
-            // `:28568-28591` — the X point headCentre − 120·ai[0]
+            // `:28773-28796` — the X point headCentre − 120·ai[0]
             // (CENTRES, integer halves), ±0.1 steps, ±8 caps.
             if npc.x + half_w > head_cx - 120.0 * npc.ai[0] {
                 if npc.vx > 0.0 {
@@ -626,9 +626,9 @@ pub fn style35_step(
                 }
             }
         } else {
-            // `:28593-28651` — the head hovers: the loose +200/+160
+            // `:28798-28856` — the head hovers: the loose +200/+160
             // band and the 1100-tick jump into the bombard state.
-            // `:28595-28602` — the jump FIRST (it zeroes localAI[0]
+            // `:28800-28807` — the jump FIRST (it zeroes localAI[0]
             // BEFORE the shot block below ticks it).
             npc.ai[3] += 1.0;
             if npc.ai[3] >= 1100.0 {
@@ -637,7 +637,7 @@ pub fn style35_step(
                 npc.ai[3] = 0.0;
                 npc.net_update = true;
             }
-            // `:28603-28626` — the Y point head.Y − 150, ±0.04, ±3.
+            // `:28808-28831` — the Y point head.Y − 150, ±0.04, ±3.
             if npc.y > ctx.head_y - 150.0 {
                 if npc.vy > 0.0 {
                     npc.vy *= 0.96;
@@ -655,7 +655,7 @@ pub fn style35_step(
                     npc.vy = -3.0;
                 }
             }
-            // `:28627-28650` — the X band headCentre + 200 / + 160
+            // `:28832-28855` — the X band headCentre + 200 / + 160
             // (BOTH on the right of the head, regardless of the seat),
             // ±0.2 steps, ±8 caps.
             if npc.x + half_w > head_cx + 200.0 {
@@ -677,32 +677,32 @@ pub fn style35_step(
                 }
             }
         }
-        // `:28652-28656` — the dock rotation. `num525`'s sqrt is NOT
+        // `:28857-28861` — the dock rotation. `num525`'s sqrt is NOT
         // dead here: the shot below reuses it as the normaliser
-        // denominator (`:28666`).
+        // denominator (`:28871`).
         let (mut num523, mut num524) = dock_vector(npc, ctx, 200.0);
         let mut num525 = cs_sqrt(num523, num524);
         npc.rotation = cs_atan2(num524, num523) + 1.57;
-        // `:28657-28675` — the bomb: server/SP only, STRICT > 140 on
+        // `:28862-28880` — the bomb: server/SP only, STRICT > 140 on
         // the cadence (the attack gate pre-loads it +2 per tick).
         if ctx.net_mode != 1 {
             npc.local_ai[0] += 1.0;
             if npc.local_ai[0] > 140.0 {
                 npc.local_ai[0] = 0.0;
-                // `:28663-28665` — speed 12, damage 0, type 102
+                // `:28868-28870` — speed 12, damage 0, type 102
                 // (`ProjectileID.BombSkeletronPrime`).
                 let num526 = 12.0f32;
                 let num527 = 0i32;
                 let num528 = crate::projectile::BOMB_SKELETRON;
-                // `:28666-28668` — the REVERSED dock vector:
+                // `:28871-28873` — the REVERSED dock vector:
                 // `(0f - num) * scale`, verbatim.
                 num525 = num526 / num525;
                 num523 = (0.0 - num523) * num525;
                 num524 = (0.0 - num524) * num525;
-                // `:28669-28670` — the two draws, X then Y.
+                // `:28874-28875` — the two draws, X then Y.
                 num523 += rng.next_range(-40, 41) as f32 * 0.01;
                 num524 += rng.next_range(-40, 41) as f32 * 0.01;
-                // `:28671-28673` — the spawn point steps FOUR velocity
+                // `:28876-28878` — the spawn point steps FOUR velocity
                 // units ahead of the limb's centre.
                 let (cw, ch) = npc.size();
                 let spawn_x = npc.x + cw * 0.5 + num523 * 4.0;
@@ -712,11 +712,11 @@ pub fn style35_step(
             }
         }
     } else {
-        // `:28677-28755` — everything but state 1 returns.
+        // `:28882-28961` — everything but state 1 returns.
         if npc.ai[2] != 1.0 {
             return;
         }
-        // `:28683-28690` — the 300-tick bombard window.
+        // `:28888-28895` — the 300-tick bombard window.
         npc.ai[3] += 1.0;
         if npc.ai[3] >= 300.0 {
             npc.local_ai[0] = 0.0;
@@ -724,20 +724,20 @@ pub fn style35_step(
             npc.ai[3] = 0.0;
             npc.net_update = true;
         }
-        // `:28691-28697` — the 6-speed aim: X at the HEAD's centre, Y
-        // at the PLAYER's centre − 80. `:28693`'s head-Y read is a
-        // DEAD STORE — `:28694` overwrites num531 before any use; both
+        // `:28896-28903` — the 6-speed aim: X at the HEAD's centre, Y
+        // at the PLAYER's centre − 80. `:28898`'s head-Y read is a
+        // DEAD STORE — `:28899` overwrites num531 before any use; both
         // reads kept in order.
         let (cw, ch) = npc.size();
         let vector60 = (npc.x + cw * 0.5, npc.y + ch * 0.5);
         let mut num530 = head_cx - vector60.0;
-        let _dead_num531 = ctx.head_y - vector60.1; // `:28693` — dead store, kept.
+        let _dead_num531 = ctx.head_y - vector60.1; // `:28898` — dead store, kept.
         let p = players.get(npc.target as usize).unwrap_or(&NO_TARGET);
         let mut num531 = p.y + (p.height / 2) as f32 - 80.0 - vector60.1;
         let num532 = 6.0 / cs_sqrt(num530, num531);
         num530 *= num532;
         num531 *= num532;
-        // `:28698-28729` — the four independent comparisons: X damps
+        // `:28904-28935` — the four independent comparisons: X damps
         // 0.9 / steps 0.04, Y damps 0.9 / steps 0.08 (no caps).
         if npc.vx > num530 {
             if npc.vx > 0.0 {
@@ -763,7 +763,7 @@ pub fn style35_step(
             }
             npc.vy += 0.08;
         }
-        // `:28730-28735` — the re-target AFTER the steer, then the
+        // `:28936-28941` — the re-target AFTER the steer, then the
         // player aim rotation (− 1.57). `num532`'s reused sqrt IS read
         // (the shot normaliser below).
         target_closest(npc, world, players, true, 35, ctx.ticker);
@@ -773,22 +773,22 @@ pub fn style35_step(
         let mut num531 = p.y + (p.height / 2) as f32 - vector60.1;
         let mut num532 = cs_sqrt(num530, num531);
         npc.rotation = cs_atan2(num531, num530) - 1.57;
-        // `:28736-28754` — the 40-tick player bomb (STRICT > 40).
+        // `:28942-28960` — the 40-tick player bomb (STRICT > 40).
         if ctx.net_mode != 1 {
             npc.local_ai[0] += 1.0;
             if npc.local_ai[0] > 40.0 {
                 npc.local_ai[0] = 0.0;
-                // `:28742-28744` — speed 10, damage 0, type 102.
+                // `:28948-28950` — speed 10, damage 0, type 102.
                 let num533 = 10.0f32;
                 let num534 = 0i32;
                 let num535 = crate::projectile::BOMB_SKELETRON;
                 num532 = num533 / num532;
                 num530 *= num532;
                 num531 *= num532;
-                // `:28748-28749` — the two draws, X then Y.
+                // `:28954-28955` — the two draws, X then Y.
                 num530 += rng.next_range(-40, 41) as f32 * 0.01;
                 num531 += rng.next_range(-40, 41) as f32 * 0.01;
-                // `:28750-28752` — FOUR velocity units ahead.
+                // `:28956-28958` — FOUR velocity units ahead.
                 let spawn_x = vector60.0 + num530 * 4.0;
                 let spawn_y = vector60.1 + num531 * 4.0;
                 npc.wants_hostile_shot

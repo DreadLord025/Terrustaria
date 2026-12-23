@@ -733,7 +733,7 @@ fn wyvern_link_alive(npcs: &[Npc], wid: u32, seg: u32) -> bool {
 /// pass in ascending slot order (= ascending `seg_index` within a chain,
 /// the spawn pushes head→tail — each follower reads its leader's
 /// already-updated SAME-TICK position):
-/// - the head (seg 0): the prologue (`:51736-51763`), the orphan-follower
+/// - the head (seg 0): the prologue (`:51736-51760`), the orphan-follower
 ///   death (`:52051`/`:52075-52083`), the type-87 fly tail
 ///   (`:52227-52812`), the noGravity/noTileCollide integration tail
 ///   (`NPC.cs:91712-91715` dead-band X snap + `:91735-91737` stamps + raw
@@ -836,9 +836,10 @@ pub fn wyvern_family_step(
             continue;
         }
         if npcs[i].seg_index == 0 {
-            // `NPC.cs:51736-51763` — the AI prologue (realLife mirror,
+            // `NPC.cs:51736-51760` — the AI prologue (realLife mirror,
             // invalid/dead-target re-pick, dead-target
-            // `EncourageDespawn(300)`, chain request) runs BEFORE the
+            // `EncourageDespawn(300)`) plus the chain gate
+            // (`:51761-51763`; assembly `:51765-51796`) runs BEFORE the
             // `netMode != 1` orphan switches (`:52000-52085`), so the
             // head's orphan-FOLLOWER switch (`:52051` + `:52075-52083`,
             // 87 checks `ai[0]`) lands after it, exactly like the C#.
@@ -905,14 +906,17 @@ pub fn wyvern_family_step(
             // The orphan-LEADER death — the FIRST switch (`:52000-52042`,
             // case 88-92): 88-92 check `ai[1]` (the leader). `:52478` —
             // the C# DISPATCH gate is the stored `ai[1] > 0f && ai[1] <
-            // (float)Main.npc.Length`, not the stable segment identity:
-            // a link whose head assembled at pool slot 0 carries
-            // `ai[1] == 0` and runs the head fly machine (type-88/89-92
-            // tunables 8/0.07) in the C#. The port keys the dispatch on
-            // `seg_index` and always snaps a resolved leader; reproducing
-            // the quirk needs a stable `whoAmI` analogue (the compacting
-            // pool's `slot` is the live index, not the spawn slot).
-            // Deliberate deviation — see the module's pool-index note.
+            // (float)Main.npc.Length`, a stored leader slot, not the stable
+            // segment identity. For a genuine wyvern chain that gate is
+            // always true: 87-92 are in `NPCID.Sets.CannotSpawnInSlot0`
+            // (`NPCID.cs:4813`) and `GetAvailableNPCSlot` forces the start
+            // slot to 1 (`NPC.cs:81780-81783`), so the head never occupies
+            // slot 0 and the first link's `ai[1]` is never 0 (the old
+            // ai[1] == 0 quirk note is refuted). The port keys the dispatch
+            // on `seg_index`/`worm_id` (the compacting pool has no stable
+            // spawn slot); the one remaining, client-only deviation — a
+            // dead leader's last Center (`:52483-52484`) — is declared in
+            // the client branch below and docs/ANALYSIS.md.
             let (wid, seg) = (npcs[i].worm_id, npcs[i].seg_index);
             let li = npcs.iter().position(|n| {
                 n.worm_id == wid && n.seg_index == seg - 1 && n.hp > 0 && n.kind.ai_style() == 6
@@ -943,14 +947,16 @@ pub fn wyvern_family_step(
                         // integration tail below still runs this tick.
                         npcs[i].hp = 0;
                     } else if let Some(li) = li.filter(|&l| l < i) {
-                        // The client keeps flying with no leader (the orphan
-                        // switches never ran). `NPC.cs:52478-52533` reads
+                        // The client keeps flying (the orphan switches
+                        // never ran). `NPC.cs:52478-52533` reads
                         // `Main.npc[(int)ai[1]].Center` without an `active`
-                        // test (an inactive slot keeps its last Center); the
-                        // compacting pool keeps only live links, so a missing
-                        // link runs the `else` head-flight branch (`:52534-
-                        // 52812`) instead of freezing (no C# path keeps the
-                        // pre-branch state).
+                        // test (`:52483-52484`), so an inactive/dead leader
+                        // slot still snaps to its last Center. The compacting
+                        // pool resolves only live links (`li` requires
+                        // `hp > 0`), so a dead/removed leader takes the
+                        // `else` head-flight branch (`:52534-52812`) instead
+                        // of snapping — documented deviation (needs a
+                        // last-Center tombstone for exact parity).
                         let (front, rest) = npcs.split_at_mut(i);
                         wyvern_follower_step(&mut rest[0], Some(&front[li]), world, players, ctx);
                     } else {
@@ -965,9 +971,10 @@ pub fn wyvern_family_step(
         // re-runs the same X snap and stamps `oldPosition`/`oldDirection`
         // (`NPC.cs:91735-91737`), so the stamps live only there (the C#
         // keeps them INSIDE the noTileCollide integration, after the snap).
-        // The WetCollision water-perishable tail (`:91738-91741`) serves
-        // no wyvern buff (the [31] On Fire! immunity is the family's
-        // only row) — cited, elided.
+        // The WetCollision water-perishable tail (`:91738-91741`) runs
+        // inside `integrate_no_tile_collide` (`npc.rs`: `remove_buff`
+        // 24/323/120); the family's only immunity row is [31] (Confused,
+        // `BuffID.cs:215`).
         if (npcs[i].vx as f64) < 0.005 && (npcs[i].vx as f64) > -0.005 {
             npcs[i].vx = 0.0;
         }
@@ -1011,7 +1018,7 @@ mod tests {
         WyvernCtx { net_mode: 0, world_surface: 50.0, zone_corrupt: false }
     }
 
-    /// `NPC.cs:9939-10046` — the six SetDefaults rows, field by field,
+    /// `NPC.cs:9979-10086` — the six SetDefaults rows, field by field,
     /// through the port's kind tables.
     #[test]
     fn the_wyvern_defaults_match_the_csharp_rows() {
@@ -1037,11 +1044,11 @@ mod tests {
             assert_eq!(Npc::new(*k, 0.0, 0.0, 1, 0.0).defense(), 20, "{k:?} def");
         }
         // The value rows: 10000 everywhere except the plain body's 2000
-        // (`NPC.cs:9989`).
+        // (`NPC.cs:10029`).
         assert_eq!(Npc::new(NpcKind::WyvernHead, 0.0, 0.0, 1, 0.0).value(), 10000.0);
         assert_eq!(Npc::new(NpcKind::WyvernBody, 0.0, 0.0, 1, 0.0).value(), 2000.0);
         assert_eq!(Npc::new(NpcKind::WyvernTail, 0.0, 0.0, 1, 0.0).value(), 10000.0);
-        // The hit/death cues (`NPC.cs:9950-9951`).
+        // The hit/death cues (`NPC.cs:9990-9991`).
         assert_eq!(NpcKind::WyvernHead.hit_sound(), Some("NPC_Hit_7"));
         assert_eq!(NpcKind::WyvernTail.death_sound(), Some("NPC_Killed_8"));
         // The tunables + spacing (`:52331-52335`, `:52492-52495`).
@@ -1127,9 +1134,10 @@ mod tests {
         assert_eq!(neg[1].y, -468.0 - 32.0);
     }
 
-    /// `NPC.cs:52055-52062` — the reversal turn-boost: an opposing aim
-    /// inside 300 px with Manhattan speed over num46/2 and under num45
-    /// scales BOTH velocity axes ×1.1 and skips the steer (flag8).
+    /// `NPC.cs:52664-52673` (+ the type-87 tunables `:52331-52335`) — the
+    /// reversal turn-boost: an opposing aim inside 300 px with Manhattan
+    /// speed over `num47 / 2f` (0.125) and under `num46` (11) scales BOTH
+    /// velocity axes ×1.1 and skips the steer (flag8).
     #[test]
     fn the_reversal_gate_boosts_the_velocity_inside_300px() {
         let w = air();
@@ -1149,7 +1157,7 @@ mod tests {
         assert_eq!(n.vy, 1.0 * 1.1, "the y boost");
     }
 
-    /// `NPC.cs:52063-52078` — the climb rule: the head below the
+    /// `NPC.cs:52674-52689` — the climb rule: the head below the
     /// player's centre keeps |vx| under 5.5 via the ×1.1 ramp (the
     /// vx == 0 kick is `-direction`), else vy -= 0.25 while vy > -11.
     #[test]
@@ -1180,7 +1188,7 @@ mod tests {
         assert_eq!(n3.vx, -1.0 * 1.1, "the zero kick rides -direction");
     }
 
-    /// `NPC.cs:52063` — the player-below-surface term: the head ABOVE
+    /// `NPC.cs:52674` — the player-below-surface term: the head ABOVE
     /// the player still climbs when the player's centre is below
     /// `worldSurface` (the f64 tile compare).
     #[test]
@@ -1197,7 +1205,7 @@ mod tests {
         assert_eq!(n.vy, 3.0 - 0.25, "the below-surface climb");
     }
 
-    /// `NPC.cs:52112-52198` — with neither gate firing the shared
+    /// `NPC.cs:52723-52810` — with neither gate firing the shared
     /// three-arm steer runs: the same-sign arm approaches the aim at
     /// ±num46 per axis (NOT a velocity snap — the audit T1b defect).
     #[test]
@@ -1217,7 +1225,7 @@ mod tests {
         // vy 0 == num49 0: no Y write; the cross-brakes need an opposing
         // sign — none fires.
         assert_eq!(n.vy, 0.0);
-        // The head rotation (`:52201`): atan2(0, 1.25) + PI/2.
+        // The head rotation (`:52812`): atan2(0, 1.25) + PI/2.
         assert_eq!(n.rotation, std::f32::consts::FRAC_PI_2);
     }
 
@@ -1455,11 +1463,11 @@ mod tests {
         // 1700 (the Wyvern Banner, `BannerSystem.cs:638-644`/`:611-612`).
         assert_eq!(tr_core::bestiary::npc_to_banner(87), 86);
         assert_eq!(tr_core::bestiary::banner_to_item(86), 1700);
-        // The debuff immunity: On Fire! (31) for all six
-        // (`NPCID.cs:6600-6641`).
+        // The debuff immunity: Confused (31) for all six
+        // (`NPCID.cs:920-961`, `BuffID.cs:215`).
         for (k, _) in pairs {
             let b = crate::npc_buffs::NpcBuffs::for_kind(k);
-            assert!(b.buff_immune[31], "{k:?} On Fire! immunity");
+            assert!(b.buff_immune[31], "{k:?} Confused immunity");
         }
     }
 
@@ -1489,8 +1497,9 @@ mod tests {
         assert_eq!(id, 2);
     }
 
-    /// N16 — the realLife pool (`NPC.cs:81374-81378`): parked damage on
-    /// a segment pays the HEAD's life, then every link mirrors it.
+    /// N16 — the realLife pool (`NPC.cs:82358-82363`): parked damage on
+    /// a segment pays the HEAD's life, then every link mirrors it (the
+    /// port's per-tick mirror is a port convention, not a literal C# block).
     #[test]
     fn the_family_driver_pays_parked_damage_to_the_carrier() {
         let w = air();

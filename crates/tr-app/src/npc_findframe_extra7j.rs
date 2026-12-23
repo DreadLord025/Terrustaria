@@ -1,150 +1,85 @@
-//! W4-f26 slice 7j — FindFrame extra wave 7j: the NEXT 6 TRULY
-//! unclaimed case ids of `NPC.FindFrame` (`NPC.cs:66684-77370`) after
-//! the 7i slice — **650/651/652** (the gem-bunny tail deferred by 7i:
-//! Ruby/Diamond/Amber, `ID/NPCID.cs:11977/:11979/:11981`) plus
-//! **653/654/655** (HellButterfly/Lavafly/MagmaSnail,
-//! `NPCID.cs:11983/:11985/:11987`). SMALL batch by design (the
-//! 400-storm brief: the 650-655 window, 6 kinds).
+//! W4-f26 slice 7j — FindFrame extra wave 7j: the gem-bunny tail
+//! **650/651/652** (Ruby/Diamond/Amber, `ID/NPCID.cs:12371/:12373/
+//! :12375`) plus **653** (HellButterfly, `NPCID.cs:12377`).
 //!
-//! The brief's "same hop-group-arm extension" premise holds ONLY for
-//! 650-652 (`NPC.cs:76863-76865`); the hell-critter tail is three
-//! DIFFERENT arms: 653 the butterfly group (`:72741`), 654 its own
-//! firefly-blink case (`:72690`), 655 the snail body (`:72240`).
-//! **655's machine is ALREADY PORTED on this branch** —
-//! `npc_ai_style67.rs::snail_find_frame` (`:414`, its case-359/360/655
-//! doc at `:404`) is the verbatim twin; this module's MagmaSnail arm
-//! DELEGATES to it (the d44 wave-C Snail/GlowingSnail precedent:
-//! "one machine, no second copy", the house shared-helper rule). The
-//! claim here is the id-keyed SEAM entry, not a second machine.
+//! Audit 4 (c12193/c12194): the 654 Lavafly, 655 MagmaSnail and 661
+//! EmpressButterfly claims were REMOVED from this module. 661 is
+//! owned by `npc_findframe_extra7k` (dispatched from
+//! `npc.rs::find_frame` via `NpcKind::EmpressButterfly`), and 654/655
+//! are served by the inline arms in `npc.rs` (`case 355/358/654` at
+//! `NPC.cs:73634-73655` and `case 359/360/655` at
+//! `NPC.cs:73184-73241`, the latter through
+//! `npc_ai_style67::snail_find_frame`). The four kinds left (650-653)
+//! are wired in `npc.rs::find_frame` through
+//! `find_frame_wave_extra7j` (GemBunnyRuby/GemBunnyDiamond/
+//! GemBunnyAmber/HellButterfly).
 //!
-//! Census re-probe at THIS slice's time (`git fetch origin --prune`,
-//! per-tip `git rev-parse` + mechanical grep over `npc.rs` / `npc/` /
-//! `npc_findframe*.rs`):
-//!
-//! * f27 ADVANCED `1a24a133` → `77ebe4e93` (slice 11: 435/436 — a
-//!   keep-one dup vs OUR pushed 7g claims, no new independent id —
-//!   plus the 550/552-563 v1-arm FIXES, outside our window);
-//! * d42 ADVANCED `33b3cfe07` → `bac408be0` (doc-only finals: the
-//!   keep-one drop-hunks + the 578-630 band declaration, no new ids);
-//! * d41 `727578f2d` / d44 `ce2c3a24a` / c4 `0df6964b` / c8
-//!   `7c2de9c06` / e26 `048cca6c` / g10 `5dee2865` UNCHANGED;
-//! * all EIGHT tips grep ZERO for `GemBunnyRuby|GemBunnyDiamond|
-//!   GemBunnyAmber|HellButterfly|Lavafly|MagmaSnail` + `65[0-5] =>`
-//!   arms — the ONLY d44 hits are wave-C's header cut-list comments
-//!   naming 654/653/655 as deliberately OUT of its 350-550 band;
-//!   the advanced f27/d42 tips grep ZERO `=>` arms for the remaining
-//!   worklist ids too.
-//!
-//! Census: the 7i post-state **32 unclaimed** − 6 = **26 unclaimed**
-//! after this slice. The 26-id worklist: 634 (the RNG SporeBat — its
-//! seam contract is published in the extra7h header), 657-662 (6),
-//! 664, 667, 669, 671-677 (7), 687-689 (3), 691-696 (6).
-//!
-//! The four arms, ported verbatim:
+//! The two arms, ported verbatim:
 //!
 //! * 650-652 — the hop group `case 46/47/303/337/443/464/540/614/
-//!   646-652` (`NPC.cs:76851-76904`, our labels `:76863-76865`): the
+//!   646-652` (`NPC.cs:77803-77856`, our labels `:77815-77817`): the
 //!   VERBATIM 7i machine copy (the f27-540 ONE-group precedent; the
 //!   wiring merge keeps one) — the grounded ±1 flip
-//!   (`:76868-76875`), the idle row-0 zero + break (`:76876-76881`),
-//!   the `|vx| * 1f` THEN `++` STRICT >6.0 step (`:76882-76888`),
-//!   the `>= count` wrap to row **0** (`:76889-76892` — the FULL 7
+//!   (`:77820-77827`), the idle row-0 zero + break (`:77828-77832`),
+//!   the `|vx| * 1f` THEN `++` STRICT >6.0 step (`:77834-77840`),
+//!   the `>= count` wrap to row **0** (`:77841-77844` — the FULL 7
 //!   rows walk, NO count−1 decrement, NO lift), the air row 4 rising
-//!   (`:76894-76898`) / row 6 falling (`:76899-76903`) counter-zeroed
+//!   (`:77846-77850`) / row 6 falling (`:77851-77855`) counter-zeroed
 //!   sprite-UNTOUCHED (the `else if (Y > 0)` redundant behind the
-//!   vy != 0 gate). All three bunnies aiStyle 7 (`:17238-17248`,
-//!   aiStyle at `:17242`) — the arm reads no aiStyle, no dead branch.
+//!   vy != 0 gate). All three bunnies aiStyle 7 (`:17282-17293`,
+//!   aiStyle at `:17286`) — the arm reads no aiStyle, no dead branch.
 //! * 653 HellButterfly — the butterfly group `case 356/444/653/661`
-//!   (`NPC.cs:72739-72773`, our label `:72741`): `rotation =
-//!   vx * 0.3f` (`:72745`), the UNCONDITIONAL sprite copy (`:72746`
+//!   (`NPC.cs:73685-73719`, our label `:73687`): `rotation =
+//!   vx * 0.3f` (`:73691`), the UNCONDITIONAL sprite copy (`:73692`
 //!   — no ±1 gate, unlike the hop arm), the velocity-fed accumulator
-//!   `counter + 1.0 + (|vx| + |vy|) / 2f` (`:72747`), the 7-tick
-//!   bands rows 0/1/2/1 (`:72748-72762`) with the reset at
-//!   `7*4-1 = 27` (`:72763-72766`), and NO colour-bank offset —
-//!   the `:72768` gate EXCLUDES 653 (356-only, the d44 wave-C
-//!   Butterfly arm keeps it; aiStyle 65 `:17254`).
-//! * 661 EmpressButterfly (`NPCID.cs:11999`) — the SAME butterfly
-//!   group, its own case label `:72742`: ONE machine, the claim is
-//!   the id-keyed seam row (the 655 delegation precedent). The
-//!   `:72768` gate EXCLUDES 661 EXACTLY like 653
-//!   (`this.type != 444 && this.type != 653 && this.type != 661`),
-//!   so no colour bank either.
-//! * 654 Lavafly — its own `case 654` (`NPC.cs:72690-72709`): the
-//!   UNCONDITIONAL sprite copy (`:72691`), the bare `++` (`:72692`),
-//!   the <4 row-0 / else row-1 blink with the `>= 7` reset
-//!   (`:72693-72704`), then the `localAI[2] <= 0f` glow-off shift
-//!   `+= 2` rows (`:72705-72708` — the 4-row sheet is two 2-row
-//!   banks: lit on top, unlit below; the d44 wave-C Firefly arm is
-//!   the 355/358 twin). The `localAI[2]` glow timer is AI-side —
-//!   the style-64 machine ALREADY on this branch
-//!   (`npc_ai_style64.rs`, the roll `NPC.cs:34184`
-//!   `Main.rand.Next(10, 30)` behind the night/depth gate, the
-//!   per-tick decrement `:34173`) — so it rides [`FrameInput`] as
-//!   the RESOLVED `local_ai2` value (the 7d resolved-draw seam
-//!   precedent): the frame machine itself draws NOTHING.
-//! * 655 MagmaSnail — the snail body (`NPC.cs:72240-72295`, its own
-//!   `case 655` at `:72240`, shared with 359/360): DELEGATED to
-//!   `npc_ai_style67::snail_find_frame` (the d44 wave-C precedent) —
-//!   the `vy > 1f` fall (`:72241-72255`: the 6-tick row-4 phase,
-//!   row 5 after, reset at `6*2-1 = 11`), the zero-velocity freeze
-//!   (`:72258-72261`'s `!(velocity != Vector2.Zero)` break — frame
-//!   AND counter untouched), the 10-tick six-phase walk rows
-//!   0/1/2/3/2/1 (`:72262-72293`, reset at `10*6-1 = 59`). aiStyle
-//!   67 (`:17284`); the arm reads no ai/local slots.
+//!   `counter + 1.0 + (|vx| + |vy|) / 2f` (`:73693`), the 7-tick
+//!   bands rows 0/1/2/1 (`:73694-73708`) with the reset at
+//!   `7*4-1 = 27` (`:73709-73712`), and NO colour-bank offset —
+//!   the `:73714` gate EXCLUDES 653 (356-only, the d44 wave-C
+//!   Butterfly arm keeps it; aiStyle 65 `:17298`).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the roster wave owns
-//! them) — the `npc_findframe_extra7i.rs` precedent: pure machines
-//! over [`FrameState`]/[`FrameInput`], the wiring seam
-//! [`find_frame_kind_extra7j`] hooked later at `npc.rs::find_frame`
-//! by `cs_id`.
+//! Shape: pure machines over [`FrameState`]/[`FrameInput`];
+//! [`find_frame_kind_extra7j`] is the id→kind seam (the
+//! `npc_findframe_extra7i.rs` precedent). The runtime dispatches the
+//! four ids at the `npc.rs::find_frame` head by `NpcKind`.
 //!
-//! RNG: NONE — the mechanical grep over the four cited ranges
-//! (`:76851-76904`, `:72739-72773`, `:72690-72709`, `:72240-72295`)
-//! = ZERO `Main.rand`/`.Next(`/`NextFloat`/`NextDouble` (the same
-//! grep also covered `Main.player`/`Main.npc[`/`Collision.`/
-//! `WorldGen.`/`Framing.`/`Dust.` = ZERO world reads).
+//! RNG: NONE — the mechanical grep over the two cited ranges
+//! (`:77803-77856`, `:73685-73719`) = ZERO `Main.rand`/`.Next(`/
+//! `NextFloat`/`NextDouble` (the same grep also covered `Main.player`/
+//! `Main.npc[`/`Collision.`/`WorldGen.`/`Framing.`/`Dust.` = ZERO
+//! world reads).
 //!
 //! Row convention: frame ROW indices, not pixels (the C#'s `num`
-//! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:67082`'s
-//! 697-entry initializer): 650-652 = **7** (`:67149` entries 1-3),
-//! 653 = **3** (entry 4), 654 = **4** (entry 5), 655 = **6** (entry
-//! 6) — counted entry-by-entry in
+//! cancels). Frame counts `Main.npcFrameCount` (`Main.cs:2047`'s
+//! 697-entry initializer, 10 entries per line from `:2049` = ids 0-9,
+//! so `:2114` = ids 650-659): 650-652 = **7** (`:2114` entries 1-3),
+//! 653 = **3** (entry 4) — counted entry-by-entry in
 //! [`FindFrameExtra7jKind::frame_count`] and cross-checked against
 //! `render/entities.rs::NPC_FRAME_COUNT` (all 697 slots re-diffed =
-//! ZERO mismatches, a mechanical text-parse diff). 661's add-on:
-//! **3** (`Main.cs:67150` entry 2, the same 3-row sheet as 653).
+//! ZERO mismatches, a mechanical text-parse diff).
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_extra7i.rs` precedent.
+// The 650-653 kinds are `NpcKind` variants dispatched by
+// `npc.rs::find_frame_wave_extra7j`; the allow covers the id→kind
+// seam (`find_frame_kind_extra7j`), which the runtime dispatch does
+// not route through.
 #![allow(dead_code)]
 
 /// The extra-wave-7j kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameExtra7jKind {
-    /// `NPCID.GemBunnyRuby` = 650 (`NPCID.cs:11977`) — the hop group
-    /// (`NPC.cs:76863`).
+    /// `NPCID.GemBunnyRuby` = 650 (`NPCID.cs:12371`) — the hop group
+    /// (`NPC.cs:77815`).
     GemBunnyRuby,
-    /// `NPCID.GemBunnyDiamond` = 651 (`NPCID.cs:11979`) — the same
-    /// group (`NPC.cs:76864`).
+    /// `NPCID.GemBunnyDiamond` = 651 (`NPCID.cs:12373`) — the same
+    /// group (`NPC.cs:77816`).
     GemBunnyDiamond,
-    /// `NPCID.GemBunnyAmber` = 652 (`NPCID.cs:11981`) — the same
-    /// group (`NPC.cs:76865`).
+    /// `NPCID.GemBunnyAmber` = 652 (`NPCID.cs:12375`) — the same
+    /// group (`NPC.cs:77817`).
     GemBunnyAmber,
-    /// `NPCID.HellButterfly` = 653 (`NPCID.cs:11983`) — the butterfly
-    /// group (`NPC.cs:72741`), no colour bank.
+    /// `NPCID.HellButterfly` = 653 (`NPCID.cs:12377`) — the butterfly
+    /// group (`NPC.cs:73687`), no colour bank.
     HellButterfly,
-    /// `NPCID.Lavafly` = 654 (`NPCID.cs:11985`) — its own firefly
-    /// blink case (`NPC.cs:72690`).
-    Lavafly,
-    /// `NPCID.MagmaSnail` = 655 (`NPCID.cs:11987`) — the snail body
-    /// (`NPC.cs:72240`), DELEGATED to
-    /// `npc_ai_style67::snail_find_frame` (no second copy).
-    MagmaSnail,
-    /// `NPCID.EmpressButterfly` = 661 (`NPCID.cs:11999`) — the SAME
-    /// butterfly group as 653 (`NPC.cs:72742`), no colour bank (the
-    /// `:72768` gate excludes 661 exactly like 653).
-    EmpressButterfly,
 }
 
 impl FindFrameExtra7jKind {
@@ -155,50 +90,39 @@ impl FindFrameExtra7jKind {
             Self::GemBunnyDiamond => 651,
             Self::GemBunnyAmber => 652,
             Self::HellButterfly => 653,
-            Self::Lavafly => 654,
-            Self::MagmaSnail => 655,
-            Self::EmpressButterfly => 661,
         }
     }
 
-    /// `Main.npcFrameCount[type]` (`Main.cs:67082`'s initializer,
-    /// counted entry-by-entry): 650-652 = 7 (`:67149` entries 1-3),
-    /// 653 = 3 (entry 4), 654 = 4 (entry 5), 655 = 6 (entry 6);
-    /// 661 = 3 (`:67150` entry 2).
+    /// `Main.npcFrameCount[type]` (`Main.cs:2047`'s initializer,
+    /// counted entry-by-entry): 650-652 = 7 (`:2114` entries 1-3),
+    /// 653 = 3 (entry 4).
     pub fn frame_count(self) -> u32 {
         match self {
             Self::GemBunnyRuby | Self::GemBunnyDiamond | Self::GemBunnyAmber => 7,
-            Self::HellButterfly | Self::EmpressButterfly => 3,
-            Self::Lavafly => 4,
-            Self::MagmaSnail => 6,
+            Self::HellButterfly => 3,
         }
     }
 }
 
 /// The vanilla-id wiring seam: `Some(kind)` for exactly this wave's
-/// ids (the `find_frame_kind_extra7i` precedent). The wiring round
-/// hooks it at the `npc.rs::find_frame` head by `cs_id`. The 655
-/// entry routes to the ALREADY-PORTED
-/// `npc_ai_style67::snail_find_frame` — the seam claim, not a second
-/// machine.
+/// ids (the `find_frame_kind_extra7i` precedent). The runtime
+/// dispatches the same four ids at the `npc.rs::find_frame` head by
+/// `NpcKind` through `find_frame_wave_extra7j`.
 pub fn find_frame_kind_extra7j(vanilla_type: i16) -> Option<FindFrameExtra7jKind> {
     Some(match vanilla_type {
         650 => FindFrameExtra7jKind::GemBunnyRuby,
         651 => FindFrameExtra7jKind::GemBunnyDiamond,
         652 => FindFrameExtra7jKind::GemBunnyAmber,
         653 => FindFrameExtra7jKind::HellButterfly,
-        654 => FindFrameExtra7jKind::Lavafly,
-        655 => FindFrameExtra7jKind::MagmaSnail,
-        661 => FindFrameExtra7jKind::EmpressButterfly,
         _ => return None,
     })
 }
 
 /// The `NPC` fields `FindFrame` reads/writes for these arms:
 /// `frame.Y / num` (the row), `frameCounter`, `spriteDirection` and
-/// (653/654 only) `rotation`. The wiring step copies them to/from
+/// (653 only) `rotation`. The wiring step copies them to/from
 /// `Npc`. `local_ai` is carried for the uniform wiring copy, never
-/// read/written here (654's glow timer rides [`FrameInput`]).
+/// read/written here.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameState {
     /// `frame.Y / num` — the sheet row.

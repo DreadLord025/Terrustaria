@@ -1285,32 +1285,49 @@ pub fn grid_items_world(
     journey_difficulty: u8,
     world: &super::tooltip_lines2::TooltipWorld,
 ) -> Vec<u16> {
-    let mut items: Vec<u16> = tracker
-        .items_with_progress()
-        .filter(|&id| {
-            search_fits_world(id, search, player, journey_difficulty, tracker, world)
-                && filters.fits(id)
-        })
-        .collect();
-    items.sort_by(|&a, &b| {
-        let rank = |id: u16| {
-            (
-                !tracker.is_newly_researched(id),
-                !tracker.is_fully_researched(id),
-            )
-        };
-        rank(a)
-            .cmp(&rank(b))
-            .then_with(|| creative_group_order(a).cmp(&creative_group_order(b)))
-            // `Alphabetical.Compare` (`SortingSteps.cs:143-146`) is
-            // `x.Name.CompareTo(y.Name)` — culture-sensitive collation
-            // (`CompareOptions.None`). std carries no locale collation and the
-            // crate has no ICU dependency, so [`compare_culture`] approximates
-            // it; full NLS/ICU parity remains out of scope (see the note in
-            // `docs/ANALYSIS.md`).
-            .then_with(|| compare_culture(&crate::lang::item_name(a), &crate::lang::item_name(b)))
-    });
-    items
+    // C# `UICreativeInfiniteItemsDisplay` keeps the sorted `_itemList`
+    // (`:73`) and rebuilds it ONLY in `UpdateContents` (`:564-577`): on a
+    // tracker `LastEditId` change (`:542-547`), a filter click (`:559-562`) or
+    // a search edit (`:579-583`). The hover `ClearNewlyResearchedStatus`
+    // (`ItemsSacrificedUnlocksTracker.cs:106-109`) removes the newly flag
+    // WITHOUT bumping `LastEditId`, so the hovered cell loses its shimmer but
+    // keeps its grid slot until the next rebuild (c22653). Cache the sorted
+    // snapshot on the tracker under that exact rebuild key — the live player /
+    // world gates are read at rebuild time only, like the C# `FitsFilter` call
+    // in `UpdateContents`.
+    tracker.grid_cache_get_or_build(
+        (tracker.last_edit_id(), filters.active, search.to_string()),
+        || {
+            let mut items: Vec<u16> = tracker
+                .items_with_progress()
+                .filter(|&id| {
+                    search_fits_world(id, search, player, journey_difficulty, tracker, world)
+                        && filters.fits(id)
+                })
+                .collect();
+            items.sort_by(|&a, &b| {
+                let rank = |id: u16| {
+                    (
+                        !tracker.is_newly_researched(id),
+                        !tracker.is_fully_researched(id),
+                    )
+                };
+                rank(a)
+                    .cmp(&rank(b))
+                    .then_with(|| creative_group_order(a).cmp(&creative_group_order(b)))
+                    // `Alphabetical.Compare` (`SortingSteps.cs:145-150`) is
+                    // `x.Name.CompareTo(y.Name)` — culture-sensitive collation
+                    // (`CompareOptions.None`). std carries no locale collation
+                    // and the crate has no ICU dependency, so [`compare_culture`]
+                    // approximates it; full NLS/ICU parity remains out of scope
+                    // (see the note in `docs/ANALYSIS.md`).
+                    .then_with(|| {
+                        compare_culture(&crate::lang::item_name(a), &crate::lang::item_name(b))
+                    })
+            });
+            items
+        },
+    )
 }
 
 /// `string.CompareTo`'s culture-sensitive collation (`CompareOptions.None`),
@@ -1383,10 +1400,15 @@ pub fn search_fits_world(
     // port's `Player` carries the per-tick `held_item_kind` and
     // `carried_kinds` snapshots (`world_sim/player.rs:1444-1452`, `:2054`);
     // `has_coin_gun` scans the same 58 kind rows (`HasItem`, `Player.cs:56621-56631`).
-    // The selected slot's prefix is not mirrored on `Player`, so `held_crit`
-    // uses the base row (exact for unprefixed held items).
+    // The held crit is the selected slot's LIVE `Item.crit`
+    // (`LocalPlayer.inventory[LocalPlayer.selectedItem].crit`), whose prefix
+    // `crt` addend `Item.Prefix` already folded in (`Item.cs:581`): apply the
+    // mirrored `held_item_prefix` snapshot with `prefixed_stats_of`, the same
+    // seam as the hover context (`ui/mod.rs:1861-1863`).
     let held_kind = player.map_or(0, |p| p.held_item_kind);
-    let held_crit = crate::registry::get(held_kind).map_or(0, |d| d.crit);
+    let held_prefix = player.map_or(0, |p| p.held_item_prefix);
+    let held_crit = crate::registry::get(held_kind)
+        .map_or(0, |d| crate::prefix::prefixed_stats_of(d, held_prefix).crit);
     let has_coin_gun = player.is_some_and(|p| p.carried_kinds.contains(&905));
     let lines = super::tooltip::item_tooltip_lines(
         kind,
@@ -1599,10 +1621,10 @@ fn ui_text_shadow(
 
 /// The creative-power icon's tint. The C# appends the icon as a
 /// `UIImageFramed` **child** (`CreativePowersHelper.GetIconImage`,
-/// `CreativePowersHelper.cs:101-112`) whose `Color` stays `Color.White`
+/// `CreativePowersHelper.cs:74-85`) whose `Color` stays `Color.White`
 /// (`UIImageFramed.cs:14-22`) and whose `DrawSelf` draws exactly that colour
 /// (`:45-48`). The button ctor is passed `iconTexturePath: null`
-/// (`CreativePowersHelper.cs:116,128,139`), so `GroupOptionButton._iconTexture`
+/// (`CreativePowersHelper.cs:89,101,112`), so `GroupOptionButton._iconTexture`
 /// is null and the `Lerp(color, White, 0.7) * opacity` tint arm
 /// (`GroupOptionButton.cs:242-250`) never runs. K7-1: the icon is always white,
 /// independent of hover/selected.
@@ -1613,9 +1635,9 @@ pub fn power_icon_tint(_hovered: bool, _selected: bool) -> [f32; 4] {
 /// `GroupOptionButton.DrawSelf` (`GroupOptionButton.cs:210-251`) for the
 /// creative buttons: the spliced `PanelGrayscale` base
 /// (`Lerp(Black, color, FadeFromBlack=1) * opacity`), no selected highlight
-/// (`ShowHighlightWhenSelected = false`, `CreativePowersHelper.cs:119,131,142`),
+/// (`ShowHighlightWhenSelected = false`, `CreativePowersHelper.cs:92,104,115`),
 /// the `CategoryPanelBorder` hover frame, then the icon child
-/// (`GetIconImage`, `CreativePowersHelper.cs:101-112`: MarginLeft/Top 4,
+/// (`GetIconImage`, `CreativePowersHelper.cs:74-85`: MarginLeft/Top 4,
 /// HAlign 1, VAlign 0.5; always `Color.White` — [`power_icon_tint`], K7-1).
 #[allow(clippy::too_many_arguments)]
 fn draw_power_button(
@@ -1691,12 +1713,12 @@ fn draw_power_button(
 }
 
 /// The category buttons' colours (`CreateCategoryButton`,
-/// `CreativePowersHelper.cs:137-146`): picked (152,175,235) at 1.0, unpicked
+/// `CreativePowersHelper.cs:110-119`): picked (152,175,235) at 1.0, unpicked
 /// `Colors.InventoryDefaultColor` (63,65,151) at 0.7 (`Colors.cs:158`).
 const CATEGORY_PICKED: [u8; 4] = [152, 175, 235, 255];
 const INVENTORY_DEFAULT: [u8; 4] = [63, 65, 151, 255];
 /// `Main.OurFavoriteColor` (`Main.cs:66748`) — the toggle powers' picked
-/// colour (`ASharedTogglePower.ProvidePowerButtons`, `CreativePowers.cs:504`).
+/// colour (`ASharedTogglePower.ProvidePowerButtons`, `CreativePowers.cs:503-511`).
 const FAVORITE: [u8; 4] = [255, 231, 69, 255];
 
 /// `PowerStripUIElement`'s panel (`PowerStripUIElement.cs:22-33`): border
@@ -1929,6 +1951,7 @@ fn draw_duplication_page(
     tracker: &ResearchTracker,
     mouse: Vec2,
     player: Option<&crate::player::Player>,
+    world: &super::tooltip_lines2::TooltipWorld,
     pulse: super::UiPulse,
 ) -> f32 {
     let bg = color::tint(color::mul(color::mul([63, 82, 151, 255], 0.7), 0.8));
@@ -2029,7 +2052,7 @@ fn draw_duplication_page(
     // GRID_SCALE on the 44 px lattice, clipped to the list. The draw gate is
     // difficulty 3 (`CreativeUI.cs:98-101`) — the search scan's tooltip rows
     // read the same session difficulty.
-    let items = grid_items(tracker, &m.filters, &m.search, player, 3);
+    let items = grid_items_world(tracker, &m.filters, &m.search, player, 3, world);
     let cols = grid_cols(l.list);
     let view = l.list[3];
     let max_view = grid_height(items.len(), cols).max(view);
@@ -2178,7 +2201,7 @@ pub struct Hover {
 /// only while the inventory is open, the C# close rule
 /// `Main.cs:45664` keeps them in step). `wind_target`/`cloud_alpha` are the
 /// live weather values the wind/rain sliders' `GetSliderValueInner` read
-/// (`CreativePowers.cs:1193-1196`/`:1332-1335`); `player` feeds the search
+/// (`CreativePowers.cs:1212-1215`/`:1351-1354`); `player` feeds the search
 /// filter's tooltip scan (`ItemFilters.BySearch`, the local player's
 /// damage/crit layers).
 #[allow(clippy::too_many_arguments)]
@@ -2199,6 +2222,9 @@ pub fn draw(
     player: Option<&crate::player::Player>,
     net_mode: u8,
     counts_as_host: bool,
+    // c22664: the live world/session gates (`Main.expertMode`, the downed
+    // latches, the seed flags) the duplication search's tooltip scan reads.
+    tooltip_world: &super::tooltip_lines2::TooltipWorld,
 ) -> Hover {
     let (toggle_size, plate_size, piston_size) = sheet_sizes(lookups);
     let l = layout(screen, m.enabled, toggle_size, plate_size, piston_size);
@@ -2227,18 +2253,34 @@ pub fn draw(
         let selected = option != 0 && m.category == option;
         // StopBiomeSpread (i == 5) is a toggle: its selected state is the
         // power's (`ASharedTogglePower.button_OnUpdate`,
-        // `CreativePowers.cs:511-515`), picked colour OurFavoriteColor.
+        // `CreativePowers.cs:513-527`), picked colour OurFavoriteColor.
+        // i == 6 is the difficulty slider's subcategory button
+        // (`CreateSubcategoryButton`, `UICreativePowersMenu.cs:376-387`).
+        // Both go through `CreativePowersHelper.UpdateUnlockStateByPower`
+        // (`CreativePowersHelper.cs:199-216`), so a server-restricted power
+        // greys out and its hover text carries the no-permission line.
         let (selected, picked) = if i == 5 {
             (powers.stop_biome_spread(), FAVORITE)
         } else {
             (selected, CATEGORY_PICKED)
         };
+        let power_id = match i {
+            5 => Some(PowerId::StopBiomeSpread),
+            6 => Some(PowerId::Difficulty),
+            _ => None,
+        };
+        let available = power_id.map_or(true, |id| power_available(powers, id, net_mode, counts_as_host));
         draw_power_button(
             r, lookups, rect, MAIN_ICONS[i], selected, hovered,
-            picked, INVENTORY_DEFAULT, 1.0, 0.7, true,
+            picked, INVENTORY_DEFAULT, 1.0, 0.7, available,
         );
         if hovered {
             if let Some(key) = main_button_tooltip(i, m, powers) {
+                let key = if power_id.is_some() {
+                    add_permission_text(key, available)
+                } else {
+                    key
+                };
                 super::tooltip::draw_mouse_text(r, lookups, mouse, &key, screen, pulse);
                 hover.text_drawn = true;
             }
@@ -2259,8 +2301,10 @@ pub fn draw(
             }
         }
         CATEGORY_DUPLICATION => {
-            let scroll = draw_duplication_page(r, lookups, &l, m, tracker, mouse, player, pulse);
-            let items = grid_items(tracker, &m.filters, &m.search, player, 3);
+            let scroll = draw_duplication_page(
+                r, lookups, &l, m, tracker, mouse, player, tooltip_world, pulse,
+            );
+            let items = grid_items_world(tracker, &m.filters, &m.search, player, 3, tooltip_world);
             if let Some(i) = grid_hit(l.list, scroll, items.len(), mouse) {
                 let kind = items[i];
                 hover.item = Some(ItemSlot {
@@ -2288,7 +2332,7 @@ pub fn draw(
         ),
         CATEGORY_PERSONAL => draw_personal_strip(r, lookups, &l, m, powers, net_mode, counts_as_host, mouse, screen, pulse, &mut hover),
         _ => {
-            // `RefreshElementsOrder` (`UICreativePowersMenu.cs:432-435`):
+            // `RefreshElementsOrder` (`UICreativePowersMenu.cs:433-481`):
             // the difficulty slider (option 5) appends its slider element.
             if m.category == CATEGORY_DIFFICULTY {
                 draw_difficulty_slider(
@@ -2297,20 +2341,25 @@ pub fn draw(
                     &l,
                     m.difficulty_cache,
                     powers.difficulty_strength(),
+                    tooltip_world.get_good_world,
                     mouse,
                 );
                 // The slider's hover text (`UpdateSliderColorAndShowMultiplier
-                // MouseOver`, `CreativePowers.cs:1142-1149`): "x" + strength F2.
+                // MouseOver`, `CreativePowers.cs:1148-1174`): "x" + strength F2,
+                // then `AddPermissionTextIfNeeded` (`:1153`).
                 // `affectedElement.IsMouseHovering` is the 12 px slider
                 // element's own rect, not the drag rect (`:107`).
                 let bar = slider_bar(difficulty_slider_panel(&l));
                 if in_rect(mouse, bar) {
-                    let text = format!("x{}", format_f2(powers.difficulty_strength()));
+                    let text = add_permission_text(
+                        format!("x{}", format_f2(powers.difficulty_strength())),
+                        power_available(powers, PowerId::Difficulty, net_mode, counts_as_host),
+                    );
                     super::tooltip::draw_mouse_text(r, lookups, mouse, &text, screen, pulse);
                     hover.text_drawn = true;
                 }
                 // The indication icons' hover texts (`MouseOver_Master/Expert/
-                // Normal/Journey`, `:1106-1140`): the difficulty names.
+                // Normal/Journey`, `:1112-1146`): the difficulty names.
                 let rects = difficulty_icon_rects(
                     difficulty_slider_panel(&l),
                     difficulty_icon_size(lookups),
@@ -2330,7 +2379,7 @@ pub fn draw(
 }
 
 /// The main strip's hover keys (`CategoryButton_OnUpdate_DisplayTooltips`,
-/// `UICreativePowersMenu.cs:211-245`): `<key>Opened/Closed` by selection.
+/// `UICreativePowersMenu.cs:215-224`): `<key>Opened/Closed` by selection.
 /// `AddDescriptionIfNeeded` is inert (`ShouldPowersBeElaborated` defaults
 /// false and nothing sets it — `CreativePowerSettings.cs:5`).
 fn main_button_tooltip(i: usize, m: &JourneyMenu, powers: &CreativePowers) -> Option<String> {
@@ -2342,7 +2391,7 @@ fn main_button_tooltip(i: usize, m: &JourneyMenu, powers: &CreativePowers) -> Op
         4 => "CreativePowers.PersonalCategory",
         5 => {
             // `StopBiomeSpreadPower.GetButtonTextKey`
-            // (`CreativePowers.cs:1540-1571`).
+            // (`CreativePowers.cs:1569-1572`).
             return Some(crate::lang::text(if powers.stop_biome_spread() {
                 "CreativePowers.StopBiomeSpread_Enabled"
             } else {
@@ -2409,22 +2458,22 @@ pub(crate) fn duplication_search_trim_width(box_width: f32) -> f32 {
 // ---- the sub-strips (Phase 3) ---------------------------------------------------
 
 /// The time strip's button count (`CreateTimePowerStrip`,
-/// `UICreativePowersMenu.cs:314-332`): FreezeTime, Dawn, Noon, Dusk, Midnight,
+/// `UICreativePowersMenu.cs:319-337`): FreezeTime, Dawn, Noon, Dusk, Midnight,
 /// the rate-slider subcategory button.
 pub const TIME_BUTTONS: usize = 6;
-/// The time strip's icons (`CreativePowersHelper.cs:76-85`): FreezeTime 10,
+/// The time strip's icons (`CreativePowersHelper.cs:40-58`): FreezeTime 10,
 /// TimeDawn 11, TimeNoon 12, TimeDusk 13, TimeMidnight 14, ModifyTime 19.
 pub const TIME_ICONS: [usize; TIME_BUTTONS] = [10, 11, 12, 13, 14, 19];
-/// The weather strip (`CreateWeatherPowerStrip`, `:351-369`): wind slider,
+/// The weather strip (`CreateWeatherPowerStrip`, `:356-374`): wind slider,
 /// wind freeze, rain slider, rain freeze — icons 15, 16, 17, 18.
 pub const WEATHER_BUTTONS: usize = 4;
 pub const WEATHER_ICONS: [usize; WEATHER_BUTTONS] = [15, 16, 17, 18];
-/// The personal strip (`CreatePersonalPowerStrip`, `:334-349`): Godmode,
+/// The personal strip (`CreatePersonalPowerStrip`, `:339-354`): Godmode,
 /// FarPlacementRange, the spawn-rate slider — icons 6, 7, 9.
 pub const PERSONAL_BUTTONS: usize = 3;
 pub const PERSONAL_ICONS: [usize; PERSONAL_BUTTONS] = [6, 7, 9];
 
-/// The time strip's rect: Left 80 (`UICreativePowersMenu.cs:124-128`).
+/// The time strip's rect: Left 80 (`UICreativePowersMenu.cs:125-131`).
 pub fn time_strip(l: &Layout) -> [f32; 4] {
     strip_rect(l.container, 80.0, TIME_BUTTONS)
 }
@@ -2435,9 +2484,9 @@ pub fn personal_strip(l: &Layout) -> [f32; 4] {
     strip_rect(l.container, 80.0, PERSONAL_BUTTONS)
 }
 
-/// `ModifyTimeRate.ProvideSlider` (`CreativePowers.cs:882-924`): the 87x180
+/// `ModifyTimeRate.ProvideSlider` (`CreativePowers.cs:887-929`): the 87x180
 /// panel at Left 20 + 2*60 = 140 (`CreateSubcategoryButton`,
-/// `UICreativePowersMenu.cs:375`), VAlign 0.5.
+/// `UICreativePowersMenu.cs:376-387`), VAlign 0.5.
 pub fn time_slider_panel(l: &Layout) -> [f32; 4] {
     [
         l.container[0] + 140.0,
@@ -2448,7 +2497,7 @@ pub fn time_slider_panel(l: &Layout) -> [f32; 4] {
 }
 
 /// The vertical slider's bar (`CreativePowersHelper.CreateSlider`,
-/// `CreativePowersHelper.cs:172-184`): W 12, H (-10,1), Left 6, VAlign 0.5
+/// `CreativePowersHelper.cs:148-160`): W 12, H (-10,1), Left 6, VAlign 0.5
 /// inside the panel's inner rect (padding 12).
 pub fn time_slider_bar(panel: [f32; 4]) -> [f32; 4] {
     [panel[0] + 12.0 + 6.0, panel[1] + 12.0 + 5.0, 12.0, 156.0 - 10.0]
@@ -2460,14 +2509,14 @@ pub fn slider_fill_rect(bar: [f32; 4]) -> [f32; 4] {
     [bar[0] + 5.0, bar[1] + 4.0, bar[2] - 9.0, bar[3] - 8.0]
 }
 
-/// `UIVerticalSlider`'s hover/drag rect (`:105-107`): the fill rect inflated
+/// `UIVerticalSlider`'s hover/drag rect (`:107-109`): the fill rect inflated
 /// 4 px horizontally.
 pub fn slider_hit_rect(bar: [f32; 4]) -> [f32; 4] {
     let f = slider_fill_rect(bar);
     [f[0] - 4.0, f[1], f[2] + 8.0, f[3]]
 }
 
-/// The drag value (`UIVerticalSlider.cs:135`):
+/// The drag value (`UIVerticalSlider.cs:137`):
 /// `GetLerpValue(bottom, top, mouseY, clamped)`.
 pub fn slider_value_at(bar: [f32; 4], mouse_y: f32) -> f32 {
     let f = slider_fill_rect(bar);
@@ -2683,7 +2732,11 @@ fn draw_slider_chrome(
     draw_spliced_panel(r, lookups, lookups.ui_color_bar, bar, 5.0, 4.0, 4.0, 4.0, [1.0; 4]);
     let fill = slider_fill_rect(bar);
     r.push_ui_rect([fill[0], fill[1]], [fill[2], fill[3]], color::tint(empty));
-    let fh = (fill[3] * fill_percent) as i32 as f32;
+    // c22672: C# `(int)` truncates toward zero and keeps a NEGATIVE height
+    // (`UIVerticalSlider.cs:97`), while Rust `as i32` saturates a negative
+    // float to 0; `.trunc()` keeps the sign (a negative `FillPercent` is
+    // reachable via an out-of-range wind target).
+    let fh = (fill[3] * fill_percent).trunc();
     let fy = fill[1] + fill[3] - fh;
     r.push_ui_rect([fill[0], fy], [fill[2], fh], color::tint(filled));
     // The knob (`:100-104`): a (w+16)x4 white bar centred on the fill top
@@ -2807,12 +2860,15 @@ fn draw_spawn_slider(
 /// `Main.creativeModeColor`, else `Color.White`. In Journey
 /// `Main.UpdateCreativeGameModeOverride` (`Main.cs:17569-17580`) feeds
 /// `_gameModeDifficultyOverride` from `StrengthMultiplierToGiveNPCs`, so
-/// `Main.Difficulty` (`Main.cs:2901-2927`) is the slider's strength:
-/// masterMode = `Difficulty >= 3` (`:2897`), expertMode = `>= 2` (`:2899`).
-fn difficulty_fill_color(strength: f32) -> [u8; 4] {
-    if strength >= 3.0 {
+/// `Main.Difficulty` (`Main.cs:2901-2927`) is the slider's strength PLUS the
+/// For-the-Worthy `getGoodWorld` `+1` (`:2920-2923`): masterMode =
+/// `Difficulty >= 3` (`:2897`), expertMode = `>= 2` (`:2899`). The `< 1`
+/// creative check reads the raw `StrengthMultiplierToGiveNPCs` (`:1170`).
+fn difficulty_fill_color(strength: f32, get_good_world: bool) -> [u8; 4] {
+    let difficulty = strength + if get_good_world { 1.0 } else { 0.0 };
+    if difficulty >= 3.0 {
         super::uistate::HC_COLOR
-    } else if strength >= 2.0 {
+    } else if difficulty >= 2.0 {
         super::uistate::MC_COLOR
     } else if strength < 1.0 {
         super::uistate::CREATIVE_MODE_COLOR
@@ -2822,37 +2878,35 @@ fn difficulty_fill_color(strength: f32) -> [u8; 4] {
 }
 
 /// The difficulty slider (`DifficultySliderPower.ProvideSlider`,
-/// `:1031-1047`): the four indication icons (Master/Expert/Normal/Journey,
-/// top to bottom) and the cache fill. The fill colour is the difficulty
-/// colour (`UpdateSliderColorAndShowMultiplierMouseOver`, `:1159-1172`,
-/// [`difficulty_fill_color`]); the EmptyColor is Black (`:1152`). `cache` is
-/// the tracked raw `_sliderCurrentValueCache`; the -1 sentinel means "not
-/// dragged yet" and falls back to the inverse of the loaded strength (I10-5).
+/// `CreativePowers.cs:1037-1053`): the four indication icons (Master/Expert/
+/// Normal/Journey, top to bottom) and the cache fill. The fill colour is the
+/// difficulty colour (`UpdateSliderColorAndShowMultiplierMouseOver`,
+/// `:1159-1172`, [`difficulty_fill_color`]); the EmptyColor is Black
+/// (`:1158`). `cache` is the tracked raw `_sliderCurrentValueCache`; the -1
+/// sentinel means "not dragged yet" and falls back to the inverse of the
+/// loaded strength (I10-5).
 fn draw_difficulty_slider(
     r: &mut SpriteRenderer,
     lookups: &assets::Lookups,
     l: &Layout,
     cache: f32,
     strength: f32,
+    get_good_world: bool,
     mouse: Vec2,
 ) {
     let panel = difficulty_slider_panel(l);
-    let filled = difficulty_fill_color(strength);
+    let filled = difficulty_fill_color(strength, get_good_world);
     let fill_cache = if cache < 0.0 {
         difficulty_cache_from_strength(strength)
     } else {
         cache
     };
     draw_slider_chrome(r, lookups, panel, fill_cache, [0, 0, 0, 255], filled);
-    // The indication icons (`AddIndication`, `:1073-1094`): the world-
-    // creation difficulty sheets, top to bottom Master/Expert/Normal/
-    // Journey — the `wc_difficulty_icons` table is Creative/Normal/Expert/
-    // Master, so the indices reverse.
-    let icon_size = lookups
-        .wc_difficulty_icons
-        .iter()
-        .find_map(|s| s.map(|s| [s.width as f32, s.height as f32]))
-        .unwrap_or([32.0, 32.0]);
+    // The indication icons (`AddIndication`, `CreativePowers.cs:1079-1100`):
+    // the world-creation difficulty sheets, top to bottom Master/Expert/
+    // Normal/Journey — the `wc_difficulty_icons` table is Creative/Normal/
+    // Expert/Master, so the indices reverse.
+    let icon_size = difficulty_icon_size(lookups); // c22676: shared helper
     let rects = difficulty_icon_rects(panel, icon_size);
     for (i, sheet) in [3usize, 2, 1, 0].iter().enumerate() {
         if let Some(s) = lookups.wc_difficulty_icons[*sheet] {
@@ -2891,6 +2945,13 @@ fn add_permission_text(mut text: String, available: bool) -> String {
         ));
     }
     text
+}
+
+/// `.NET Framework` `Single.ToString("P0")` (`Main.maxRaining.ToString("P0")`,
+/// `CreativePowers.cs:1453`): multiplies by 100 and rounds midpoint ties away
+/// from zero (`0.125` -> `"13%"`; `round_ties_even` would answer 12).
+fn rain_percent_p0(max_raining: f32) -> i32 {
+    (((max_raining as f64) * 100.0) + 0.5).floor() as i32
 }
 
 /// The time strip (`CreateTimePowerStrip`): the freeze toggle, the four
@@ -3069,7 +3130,7 @@ fn draw_weather_strip(
             if in_rect(mouse, bar) {
                 // .NET Framework `ToString("P0")` rounds midpoint ties away
                 // from zero (0.125 -> "13%"), not banker's rounding.
-                let pct = (((max_raining as f64) * 100.0) + 0.5).floor() as i32;
+                let pct = rain_percent_p0(max_raining);
                 // `NumberFormatInfo.PercentPositivePattern` of the ACTIVE
                 // culture (Terraria sets `Thread.CurrentCulture`,
                 // `LanguageManager.cs:95`): 0 = "n %", 1 = "n%". On the
@@ -3396,7 +3457,8 @@ mod tests {
         }
         assert!(cues.borrow().iter().any(|c| c == "Research_0"));
         assert!(!m.research_complete);
-        // Off the research page the timer still decrements, no cues.
+        // With `research_page=false` while the display stays mounted (the menu
+        // still sits on CATEGORY_RESEARCH) the timer still decrements, no cues.
         m.anim_left = 56;
         let n = cues.borrow().len();
         tick_animation(&mut m, false, &mut rng, &mut play);
@@ -3452,7 +3514,7 @@ mod tests {
             let word = torch_tip.split_whitespace().next().unwrap();
             assert!(search_fits(8, word, None, 3, &t), "the tooltip row scans: {word}");
         }
-        // W4-c24c: the search entry's context stays -1 (`Item.cs:117`) — the
+        // W4-c24c: the search entry's context stays -1 (`Item.cs:114`) — the
         // Journey sacrifice row is outside the whitelist, so its text never
         // matches even for a partial kind in a Journey session.
         let mut partial = ResearchTracker::default();
@@ -3542,6 +3604,34 @@ mod tests {
     }
 
     #[test]
+    fn rain_percent_rounds_like_dotnet_p0_and_permission_gates_the_ui() {
+        // .NET Framework `ToString("P0")` rounds midpoint ties away from zero.
+        assert_eq!(rain_percent_p0(0.125), 13);
+        assert_eq!(rain_percent_p0(0.625), 63);
+        assert_eq!(rain_percent_p0(0.0), 0);
+        assert_eq!(rain_percent_p0(1.0), 100);
+        // `CreativePowersHelper.IsAvailableForPlayer` (`CreativePowersHelper.cs:182-197`).
+        let mut p = CreativePowers::new();
+        p.set_permission_level(
+            PowerId::RainStrength,
+            crate::creative::PowerPermissionLevel::CanBeChangedByHostAlone,
+        );
+        assert!(power_available(&p, PowerId::RainStrength, 0, false));
+        assert!(power_available(&p, PowerId::RainStrength, 1, true));
+        assert!(!power_available(&p, PowerId::RainStrength, 1, false));
+        // `AddPermissionTextIfNeeded` (`CreativePowersHelper.cs:121-128`).
+        let blocked = add_permission_text("x1".to_string(), false);
+        assert_eq!(
+            blocked,
+            format!(
+                "x1\n{}",
+                crate::lang::text("CreativePowers.CantUsePowerBecauseOfNoPermissionFromServer")
+            )
+        );
+        assert_eq!(add_permission_text("x1".to_string(), true), "x1");
+    }
+
+    #[test]
     fn the_slider_value_inverts_the_fill() {
         let panel = time_slider_panel(&lay());
         let bar = time_slider_bar(panel);
@@ -3580,7 +3670,7 @@ mod tests {
     }
 
     /// c2508 (`ItemFilters.cs:38` → `Main.cs:21072`, `:21105`/`:21111`/`:21117`,
-    /// `:20762`): the BySearch tooltip scan reads the real `LocalPlayer` held
+    /// `:21166-21169`, the `<=7` word `tip[19]` at `:21190-21192`): the BySearch tooltip scan reads the real `LocalPlayer` held
     /// context — the held slot's crit, `HasItem(905)` and `selectedItem.type`
     /// — instead of zeroes.
     #[test]
@@ -3628,7 +3718,7 @@ mod tests {
         knife.held_item_kind = 3106;
         assert!(
             search_fits(3106, &crate::lang::tip(19), Some(&knife), 3, &t),
-            "the Psycho Knife self-hold arm (Main.cs:20762)"
+            "the Psycho Knife self-hold arm (Main.cs:21166-21169)"
         );
         let mut unheld = knife.clone();
         unheld.held_item_kind = 0;
@@ -3671,18 +3761,141 @@ mod tests {
     /// when `Main.masterMode` (Difficulty >= 3), `Main.mcColor` when
     /// `Main.expertMode` (>= 2), else white at strength >= 1, else
     /// `Main.creativeModeColor`. Journey's `Main.Difficulty` is the slider
-    /// strength (`Main.cs:17569-17580`).
+    /// strength (`Main.cs:17569-17580`) plus the `getGoodWorld` +1
+    /// (`Main.cs:2920-2923`, c22674).
     #[test]
     fn c2512_difficulty_fill_color_follows_the_expert_and_master_branches() {
         use crate::ui::uistate::{CREATIVE_MODE_COLOR, HC_COLOR, MC_COLOR};
-        assert_eq!(difficulty_fill_color(0.5), CREATIVE_MODE_COLOR);
-        assert_eq!(difficulty_fill_color(0.95), CREATIVE_MODE_COLOR);
-        assert_eq!(difficulty_fill_color(1.0), [255, 255, 255, 255]);
-        assert_eq!(difficulty_fill_color(1.95), [255, 255, 255, 255]);
-        assert_eq!(difficulty_fill_color(2.0), MC_COLOR);
-        assert_eq!(difficulty_fill_color(2.0), [255, 153, 0, 255]);
-        assert_eq!(difficulty_fill_color(2.95), MC_COLOR);
-        assert_eq!(difficulty_fill_color(3.0), HC_COLOR);
-        assert_eq!(difficulty_fill_color(3.0), [255, 38, 25, 255]);
+        assert_eq!(difficulty_fill_color(0.5, false), CREATIVE_MODE_COLOR);
+        assert_eq!(difficulty_fill_color(0.95, false), CREATIVE_MODE_COLOR);
+        assert_eq!(difficulty_fill_color(1.0, false), [255, 255, 255, 255]);
+        assert_eq!(difficulty_fill_color(1.95, false), [255, 255, 255, 255]);
+        assert_eq!(difficulty_fill_color(2.0, false), MC_COLOR);
+        assert_eq!(difficulty_fill_color(2.0, false), [255, 153, 0, 255]);
+        assert_eq!(difficulty_fill_color(2.95, false), MC_COLOR);
+        assert_eq!(difficulty_fill_color(3.0, false), HC_COLOR);
+        assert_eq!(difficulty_fill_color(3.0, false), [255, 38, 25, 255]);
+        // c22674: For-the-Worthy Journey world (`getGoodWorld`) adds +1 to
+        // `Main.Difficulty` for the master/expert branches; the creative
+        // check stays on the raw strength.
+        assert_eq!(difficulty_fill_color(1.0, true), MC_COLOR);
+        assert_eq!(difficulty_fill_color(2.0, true), HC_COLOR);
+        assert_eq!(difficulty_fill_color(0.5, true), CREATIVE_MODE_COLOR);
+    }
+
+    /// c22653 (`UICreativeInfiniteItemsDisplay.cs:73,542-547,564-577`,
+    /// `ItemsSacrificedUnlocksTracker.cs:106-109`): the sorted `_itemList`
+    /// snapshot is rebuilt only by `UpdateContents` (a LastEditId change, a
+    /// filter click or a search edit); the hover
+    /// `ClearNewlyResearchedStatus` removes the newly flag without marking the
+    /// tracker dirty, so the grid must NOT re-sort under the cursor.
+    #[test]
+    fn c22653_grid_keeps_its_sorted_snapshot_until_an_update_contents_trigger() {
+        let mut t = ResearchTracker::default();
+        t.register_sacrifice(8, 9999); // Torch: fully researched, not newly
+        t.clear_newly_researched(8);
+        t.register_sacrifice(2, 9999); // Dirt Block: fully + newly
+        assert_eq!(
+            grid_items(&t, &FilterBoard::default(), "", None, 3),
+            vec![2, 8],
+            "the newly-researched Dirt Block leads"
+        );
+        let edits = t.last_edit_id();
+        t.clear_newly_researched(2); // the hover clear (UICreativeItemGrid.cs:28)
+        assert_eq!(
+            t.last_edit_id(),
+            edits,
+            "ClearNewlyResearchedStatus does not bump LastEditId"
+        );
+        assert_eq!(
+            grid_items(&t, &FilterBoard::default(), "", None, 3),
+            vec![2, 8],
+            "hover keeps the sorted _itemList order"
+        );
+        // A search edit triggers UpdateContents: both are now fully
+        // non-newly, so ByCreativeSortingId puts Torch (group 20) ahead of
+        // the Dirt Block (group 120) — the rebuild picks the cleared flag up.
+        assert_eq!(
+            grid_items(&t, &FilterBoard::default(), "t", None, 3),
+            vec![8, 2]
+        );
+    }
+
+    /// c22654-c22658 (`SortingSteps.cs:145-150`): the Alphabetical step is
+    /// `string.CompareTo` (`CurrentCulture`, `CompareOptions.None`); the
+    /// port's [`compare_culture`] approximates it (no ICU dependency):
+    /// primary key = case-folded name with apostrophe/hyphen stripped,
+    /// secondary key = the raw string, accented letters by code point. Pins
+    /// the accepted ASCII order and the documented deviation.
+    #[test]
+    fn c22654_compare_culture_pins_the_accepted_ascii_collation() {
+        use std::cmp::Ordering;
+        assert_eq!(compare_culture("Iron Broadsword", "Iron Pickaxe"), Ordering::Less);
+        // The raw tie-break orders a case pair by code point.
+        assert_eq!(compare_culture("Torch", "torch"), Ordering::Less);
+        // Apostrophe/hyphen are dropped from the primary key: "of" vs "S".
+        assert_eq!(compare_culture("Brain of Cthulhu", "Brain Scrambler"), Ordering::Less);
+        // Documented deviation: accented letters fall back to code point.
+        assert_eq!(compare_culture("Épée", "Zzz"), Ordering::Greater);
+    }
+
+    /// c22659-c22663 (`Main.cs:21105`/`:21111`/`:21117`, `Item.cs:581`): the
+    /// BySearch crit row subtracts the selected slot's LIVE `Item.crit`,
+    /// which includes the prefix's `crt` addend; the held prefix snapshot
+    /// feeds `prefixed_stats_of`.
+    #[test]
+    fn c22659_search_uses_the_prefixed_held_crit() {
+        let world = tr_core::World::new("t".into(), 10, 10);
+        let player = crate::player::Player::spawn(&world);
+        let t = ResearchTracker::default();
+        let crit_suffix = crate::lang::tip(5);
+        // Godly (59): crt +5 (`Item.Prefix`, `Item.cs:581`).
+        let def = crate::registry::get(95).expect("Flintlock Pistol");
+        let base = def.crit;
+        let prefixed = crate::prefix::prefixed_stats_of(def, 59).crit;
+        assert_eq!(prefixed, base + 5, "Godly adds +5 crit");
+        // Sunfury (220, crit 7) hovered, melee crit 30:
+        // 30 - (base + 5) + 7.
+        let shown = 30 - prefixed + 7;
+        let mut held = player.clone();
+        held.melee_crit = 30;
+        held.held_item_kind = 95;
+        held.held_item_prefix = 59;
+        assert!(
+            search_fits(220, &format!("{shown}{crit_suffix}"), Some(&held), 3, &t),
+            "the prefixed held crit is subtracted (Main.cs:21105)"
+        );
+        let base_shown = 30 - base + 7;
+        assert!(
+            !search_fits(220, &format!("{base_shown}{crit_suffix}"), Some(&held), 3, &t),
+            "the unprefixed crit arm is gone"
+        );
+    }
+
+    /// c22664: the duplication search's tooltip scan reads the LIVE world
+    /// flags (`ItemFilters.BySearch.FitsFilter` → `GetLinesInfo`), not
+    /// `TooltipWorld::STOCK`: the Jungle Key's Plantera-cursed line 0 and
+    /// the FTW Hellstone-block row match only under the true world flags.
+    #[test]
+    fn c22664_duplication_search_reads_the_live_world_flags() {
+        let t = ResearchTracker::default();
+        let cursed = crate::lang::tip(59);
+        let stock = super::super::tooltip_lines2::TooltipWorld::STOCK;
+        assert!(search_fits(1533, &cursed, None, 3, &t));
+        let plain = "Unlocks a Jungle Chest in the dungeon";
+        assert!(!search_fits(1533, plain, None, 3, &t));
+        let plantera_fallen = super::super::tooltip_lines2::TooltipWorld {
+            downed_plant_boss: true,
+            ..stock
+        };
+        assert!(!search_fits_world(1533, &cursed, None, 3, &t, &plantera_fallen));
+        assert!(search_fits_world(1533, plain, None, 3, &t, &plantera_fallen));
+        let burning = crate::lang::common_item_tooltip("BurningBlock");
+        assert!(!search_fits(1127, &burning, None, 3, &t));
+        let ftw = super::super::tooltip_lines2::TooltipWorld {
+            get_good_world: true,
+            ..stock
+        };
+        assert!(search_fits_world(1127, &burning, None, 3, &t, &ftw));
     }
 }

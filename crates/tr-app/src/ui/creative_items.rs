@@ -21,13 +21,37 @@ pub fn slot_context(fully_researched: bool) -> i32 {
     }
 }
 
-/// `DrawSlot`'s hover arm (`:22-29`): while hovering, the slot's item is
+/// `DrawSlot`'s hover arm (`:22-29`) + the highlight flag (`:30`) as the
+/// side effects the caller routes. While hovering, the slot's item is
 /// re-`SetDefaults`ed (a fresh copy — the grid's entries are the shared
-/// `ContentSamples` items), `ItemSlot.Handle` runs, and the item's
+/// `ContentSamples` items; the port builds a fresh `ItemSlot` per cell),
+/// `Main.LocalPlayer.mouseInterface` is set (`:26` — the Journey panel's
+/// `mouse_over_chrome` claim), `ItemSlot.Handle` runs (`:27`) and the item's
 /// newly-researched status clears (`ClearNewlyResearchedStatus`, `:28`).
-/// Returns `(handle, clear_newly)` — the two side effects the caller routes.
-pub fn hover_effects(hovering: bool) -> (bool, bool) {
-    (hovering, hovering)
+/// Every draw also assigns `ItemSlotShouldHighlightAsSelected = hovering`
+/// (`:30` — gamepad-only, kept as data) and routes the shiny override
+/// (see [`shiny_override`], `:31-33`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HoverEffects {
+    /// `Main.LocalPlayer.mouseInterface = true` (`:26`).
+    pub mouse_interface: bool,
+    /// `ItemSlot.Handle(ref item, context)` (`:27`).
+    pub handle: bool,
+    /// `ClearNewlyResearchedStatus(item.type)` (`:28`).
+    pub clear_newly: bool,
+    /// `UILinkPointNavigator.Shortcuts.ItemSlotShouldHighlightAsSelected =
+    /// hovering` (`:30`).
+    pub should_highlight_as_selected: bool,
+}
+
+/// [`HoverEffects`] for a slot whose `hovering` flag is `hovering`.
+pub fn hover_effects(hovering: bool) -> HoverEffects {
+    HoverEffects {
+        mouse_interface: hovering,
+        handle: hovering,
+        clear_newly: hovering,
+        should_highlight_as_selected: hovering,
+    }
 }
 
 /// `DrawSlot`'s highlight override (`:31-33`): `DrawNewAndShinyHighlightOverride

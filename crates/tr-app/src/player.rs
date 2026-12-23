@@ -2051,6 +2051,12 @@ pub struct Player {
     /// `CanUseStressBall` gate reads (`Player.cs:14435`); the world-sim
     /// fills it each tick before the grant pass.
     pub held_item_kind: u16,
+    /// `inventory[selectedItem].Prefix` — the selected slot's prefix snapshot
+    /// beside `held_item_kind`, so `LocalPlayer.inventory[selectedItem].crit`
+    /// (`Main.cs:21105`/`:21111`/`:21117`, the Creative BySearch crit row)
+    /// carries the prefix's `crt` addend as the live `Item.Prefix`
+    /// (`Item.cs:581`) does (c22659-c22663).
+    pub held_item_prefix: u16,
     /// `Player.releaseUseItem` (`Player.cs:43239`): `!controlUseItem` latched
     /// at the tail of the previous tick's `ItemCheck` (the port's
     /// `app.mine_released`), the `CanUseStressBall` food-arm gate (`:14446`).
@@ -2123,6 +2129,13 @@ pub struct Player {
     /// `ApplyEquipVanity` case `:14301-14303`), `ResetEffects` clears it
     /// (`:18813`). The drone camera consumer is unported — flag only.
     pub remote_vision_for_drone: bool,
+    /// `Player.bloodMoonMonolithShader` (`Player.cs:2018`): the Blood Moon
+    /// Monolith (4054) worn in a functional or vanity slot arms it through
+    /// `ApplyShader` (`:14354-14356`, called from `ApplyEquipVanity` `:14308`
+    /// and `ApplyEquipFunctional` `:14879`); `ResetEffects` clears it
+    /// (`:18568`). Feeds `InfoToSetBackColor.BloodMoonActive` (`Main.cs:63683`)
+    /// and `SceneState.cs:116`.
+    pub blood_moon_monolith_shader: bool,
     /// `Player.shimmerMonolithShader` (`Player.cs:2020`): the worn Shimmer
     /// Monolith (5347) arms it in `Player.ApplyShader` (`:14357-14359`,
     /// called from `ApplyEquipFunctional` `:14879` and `ApplyEquipVanity`
@@ -6439,6 +6452,7 @@ impl Player {
             stress_ball_previous: false,
             stress_ball_use_clear: false,
             held_item_kind: 0,
+            held_item_prefix: 0,
             release_use_item: false,
             selected_slot: 0,
             slow: false,
@@ -7307,6 +7321,7 @@ impl Player {
             scene_echo_monolith: false,
             remote_vision_for_drone: false,
             shimmer_monolith_shader: false,
+            blood_moon_monolith_shader: false,
             enemy_spawns: false,
             water_walk: false,
             water_walk2: false,
@@ -13649,6 +13664,12 @@ impl Player {
             if kind == 5345 {
                 self.can_see_invisible_blocks = true;
             }
+            // `ApplyEquipVanity` `:14308` -> `ApplyShader(4054)`
+            // (`:14354-14356`): a vanity-worn Blood Moon Monolith arms
+            // `bloodMoonMonolithShader`.
+            if kind == 4054 {
+                self.blood_moon_monolith_shader = true;
+            }
             // a08-p28-4 — `ApplyEquipVanity` `:14294-14298` (the ONLY writer
             // of forceWerewolf): Moon Charm 861 / Celestial Shell 3110 /
             // Wolf Shell 485 force the werewolf look.
@@ -13880,6 +13901,11 @@ impl Player {
         // !Main.expertMode) return;` (`Main.expertMode` is `buffs.expert_mode`).
         if crate::registry::get(kind).is_some_and(|d| d.expert_only) && !self.buffs.expert_mode {
             return;
+        }
+        // `Player.cs:14879` -> `ApplyShader(4054)` (`:14354-14356`):
+        // `bloodMoonMonolithShader` — a functional-slot Blood Moon Monolith.
+        if kind == 4054 {
+            self.blood_moon_monolith_shader = true;
         }
         // `Player.cs:14467-14470` — the four DD2 sentry accessories arm
         // `dd2Accessory` (consumed by the `UpdateEquips` post-loop row,
@@ -16533,6 +16559,9 @@ impl Player {
         self.remote_vision_for_drone = false;
         // `ResetEffects` `:18569`: `shimmerMonolithShader = false`.
         self.shimmer_monolith_shader = false;
+        // `Player.cs:18568`: `bloodMoonMonolithShader = false` — the 4054
+        // functional/vanity rows in `update_equips` re-arm it per tick.
+        self.blood_moon_monolith_shader = false;
         self.enemy_spawns = false;
         self.water_walk = false;
         self.water_walk2 = false;
@@ -48362,6 +48391,33 @@ mod tests {
     /// Jim's Drone Visor 5452 (functional + vanity), the Portable Stool 4341
     /// / Hand of Creation 5126 `portableStoolInfo.SetStats(26,26,26)` and the
     /// vanity-slot Yoraiz0r's Spell 3580 eye rank.
+    /// `Player.cs:2018` / `:14308` / `:14354-14356` / `:14879` / `:18568`:
+    /// the Blood Moon Monolith (4054) worn functional or vanity arms
+    /// `bloodMoonMonolithShader`; taking it off clears it in ResetEffects
+    /// (`Main.cs:63683`, `SceneState.cs:116`).
+    #[test]
+    fn blood_moon_monolith_shader_follows_the_worn_4054() {
+        let functional = player_with_accessory(4054);
+        assert!(
+            functional.blood_moon_monolith_shader,
+            "functional 4054 arms bloodMoonMonolithShader"
+        );
+        let w = ground_world();
+        let mut vanity = Player::spawn(&w);
+        vanity.equipped[13] = 4054;
+        vanity.update(&w, PlayerInput::default());
+        assert!(
+            vanity.blood_moon_monolith_shader,
+            "vanity 4054 arms bloodMoonMonolithShader"
+        );
+        vanity.equipped[13] = 0;
+        vanity.update(&w, PlayerInput::default());
+        assert!(
+            !vanity.blood_moon_monolith_shader,
+            "ResetEffects clears bloodMoonMonolithShader"
+        );
+    }
+
     #[test]
     fn audit3_c1277_equip_rows_and_vanity_grant_the_missing_flags() {
         let w = ground_world();

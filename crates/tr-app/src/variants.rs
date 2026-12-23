@@ -3,15 +3,15 @@
 //! selected per item id when its world condition is met, and the in-case
 //! stat deltas ride the generated [`crate::itemdata::VARIANT_OVERRIDES`]
 //! table (22 `==` deltas + 3 `!=` restores = the 25 `this.Variant` checks,
-//! e.g. type 112 Stronger at `Item.cs:2716-2723`, type 544
-//! DisabledBossSummon at `Item.cs:7873-7880`).
+//! e.g. type 112 Stronger at `Item.cs:2495-2502`, type 544
+//! DisabledBossSummon at `Item.cs:6796-6803`).
 //!
 //! Neither `select` nor `apply` consumes anything world-mutating — the
-//! conditions are pure functions of the seed flags (`ItemVariants.cs:112-117`).
+//! conditions are pure functions of the seed flags (`ItemVariants.cs:118-121`).
 
 use crate::itemdata::{ItemDef, ItemVariant, SeedCondition, VARIANT_OVERRIDES};
 
-/// The four world flags the C# conditions read (`ItemVariants.cs:112-117`):
+/// The four world flags the C# conditions read (`ItemVariants.cs:118-121`):
 /// `Main.remixWorld`, `Main.getGoodWorld`, `SpecialSeedFeatures.Mechdusa`,
 /// `Main.skyblockWorld`. Everything defaults to false until worldgen seed
 /// parsing lands.
@@ -72,7 +72,7 @@ impl SeedCondition {
     }
 }
 
-/// `ItemVariants.SelectVariant` (`ItemVariants.cs:88-102`): the first
+/// `ItemVariants.SelectVariant` (`ItemVariants.cs:89-108`): the first
 /// registration for `id` whose condition is met, else `None`.
 pub fn select(id: u16, flags: &SeedFlags) -> Option<ItemVariant> {
     VARIANT_OVERRIDES
@@ -81,7 +81,7 @@ pub fn select(id: u16, flags: &SeedFlags) -> Option<ItemVariant> {
         .map(|o| o.variant)
 }
 
-/// `ItemVariants.HasVariant` (`ItemVariants.cs:85-90`): the id is registered
+/// `ItemVariants.HasVariant` (`ItemVariants.cs:84-87`): the id is registered
 /// for `variant` — the C# checks registration existence only, with NO
 /// condition evaluation; `flags` is unused but kept for seam symmetry.
 pub fn has_variant(id: u16, variant: ItemVariant, _flags: &SeedFlags) -> bool {
@@ -93,7 +93,7 @@ pub fn has_variant(id: u16, variant: ItemVariant, _flags: &SeedFlags) -> bool {
 /// Applies the in-case stat deltas for `selected` to `row` — the generated
 /// rows hold absolute values, so `apply` after `registry::get` reproduces the
 /// C# `if (this.Variant == X) { … }` / `if (this.Variant != X) { … }` branches
-/// exactly (`Item.cs:2716-2723` style). Rows with a `Some` condition are pure
+/// exactly (`Item.cs:2495-2502` style). Rows with a `Some` condition are pure
 /// registrations (empty `set`) and apply nothing.
 pub fn apply(row: &mut ItemDef, id: u16, selected: Option<ItemVariant>) {
     let Some(selected) = selected else { return };
@@ -183,7 +183,7 @@ mod tests {
     use crate::registry;
 
     /// DW-3.1 — all 25 registrations with the right variant + condition
-    /// (`ItemVariants.cs:103-147`), and `has_variant` answers per registration.
+    /// (`ItemVariants.cs:122-146`), and `has_variant` answers per registration.
     #[test]
     fn test_dw_3_1_registrations_match_itemvariants_cs() {
         let expected: &[(u16, ItemVariant, SeedCondition)] = &[
@@ -246,7 +246,7 @@ mod tests {
     }
 
     /// DW-3.3 — `apply` reproduces the C# branches: 112 Stronger
-    /// (`Item.cs:2716-2723`) and the 544 restore (`Item.cs:7873-7880`).
+    /// (`Item.cs:2495-2502`) and the 544 restore (`Item.cs:6796-6803`).
     #[test]
     fn test_dw_3_3_apply_matches_item_cs_examples() {
         // 112 Stronger: rare 6, value 500000, damage 85, anim/time 12.
@@ -257,7 +257,7 @@ mod tests {
 
         // 544 (Mechdusa boss summon): the `!=` branch's use block is present
         // in the base row and removed when the variant is selected
-        // (`Item.cs:7873-7880` — useStyle 4/consumable until the restore).
+        // (`Item.cs:6796-6803` — useStyle 4/consumable until the restore).
         let base = *registry::get(544).unwrap();
         let mut with_variant = base;
         apply(&mut with_variant, 544, Some(ItemVariant::DisabledBossSummon));
@@ -305,8 +305,10 @@ mod tests {
         for needle in ["::rand", "thread_rng", "rand::", "SmallRng", "StdRng"] {
             assert!(!impl_half.contains(needle), "variants.rs must not use RNG: {needle}");
         }
-        let flags = SeedFlags::none();
-        // pure + deterministic: same input, same output
-        assert_eq!(select(112, &flags), select(112, &flags));
+        // pinned expectations: no flag selects nothing, remix selects Stronger
+        let none = SeedFlags::none();
+        assert_eq!(select(112, &none), None);
+        let remix = SeedFlags { remix_world: true, ..none };
+        assert_eq!(select(112, &remix), Some(ItemVariant::Stronger));
     }
 }

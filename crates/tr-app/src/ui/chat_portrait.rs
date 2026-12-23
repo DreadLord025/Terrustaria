@@ -352,7 +352,7 @@ fn sheet_uv(lookups: &Lookups, x: f32, y: f32, w: f32, h: f32) -> [f32; 4] {
 }
 
 /// The name label (`Main.cs:41522-41526`): `GivenOrTypeName`
-/// (`NPC.cs:6743-6753` — given name if any, else type name) in
+/// (`NPC.cs:6774-6784` — given name if any, else type name) in
 /// `FontAssets.ItemStack`, White, origin = MeasureString/2 at
 /// `anchor + (0, 57)`. Bitmap fallback: 8 px/char, 16 px line height.
 fn draw_name_label(r: &mut SpriteRenderer, lookups: &Lookups, npc: &Npc, anchor: Vec2) {

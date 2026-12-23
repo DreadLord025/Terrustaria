@@ -431,8 +431,8 @@ pub(crate) fn hover_icon_simple(
             if icon != 0 {
                 Some((icon, true))
             } else {
-                // `:33706`/`:33727` — icon 0: noThrow = 2 fired at
-                // `:33693`/`:33714`, but enabled/ID stay untouched.
+                // `:34028`/`:34049` — icon 0: noThrow = 2 fired at
+                // `:34013`/`:34034`, but enabled/ID stay untouched.
                 Some((0, true))
             }
         }
@@ -446,7 +446,7 @@ pub(crate) fn hover_icon_simple(
 /// `-1` sentinel unless the style-name collapse finds an icon; `text` is
 /// the chest's name (or the style default); `found` is the port's
 /// `find_chest` STORE SLICE POSITION, not the C# `Chest.index` — the
-/// `Player.hoveredChestIndex` write at `:34812` is neither ported nor read
+/// `Player.hoveredChestIndex` write at `:35141` is neither ported nor read
 /// (`WorldChest` has no `Chest.index` field), so the value is informational
 /// only.
 ///
@@ -456,16 +456,16 @@ pub(crate) fn hover_icon_simple(
 /// `text = array[style]`, enabled. The collapse: when the text EQUALS
 /// the style default, `GetChestIcon(style, kind == 467)` replaces it
 /// (`text = ""`); `noThrow = 2`; icon > 0 → the 3988→306 remap
-/// (`:34805-34807`, the Dead Man's Chest draws the plain Chest icon) +
+/// (`:35134-35136`, the Dead Man's Chest draws the plain Chest icon) +
 /// `ID = icon`, enabled.
 ///
-/// `array` = `Lang.chestType` (54 entries, 52.. aliases 0, `Lang.cs:499-506`)
+/// `array` = `Lang.chestType` (54 entries, 52.. aliases 0, `Lang.cs:532-540`)
 /// for 21, `Lang.chestType2` (38) for 467. The port reads the live
 /// localization through `chest::default_chest_name`'s chain (the
 /// resource-less fallback names the style's placing item — the same
 /// string the C# table carries), except 467 style 4, where the hover
 /// chain carries `{$ItemName.GoldChest}` rather than the panel's
-/// `GetItemNameValue(3988)` (`Player.cs:34778` vs `ChestUI.cs:129-131`).
+/// `GetItemNameValue(3988)` (`Player.cs:35107` vs `ChestUI.cs:129-131`).
 pub(crate) fn container_hover(
     kind: u16,
     frame_x: i16,
@@ -476,18 +476,18 @@ pub(crate) fn container_hover(
 ) -> (i32, String, bool, Option<usize>) {
     let fx = frame_x as i32;
     let fy = frame_y as i32;
-    // `:34763-34772` — the 2x2 origin.
+    // `:35092-35101` — the 2x2 origin.
     let ox = if fx % 36 != 0 { x - 1 } else { x };
     let oy = if fy % 36 != 0 { y - 1 } else { y };
     let found = crate::chest::find_chest(chests, ox, oy);
     let style = fx / 36;
-    // `:34775-34778` — the style-name range gate (the array lengths).
+    // `:35104-35107` — the style-name range gate (the array lengths).
     let len = if kind == 467 { 38 } else { 54 };
     let in_range = (0..len).contains(&style);
     // The style default name (`Lang.chestType[style]` / `chestType2`):
     // the port's `default_chest_name` reads the live table + the
     // resource-less fallback; tile 21's 52.. alias folds to style 0
-    // inside it (`Lang.cs:503-506`). `Player.cs:34757-34762` selects
+    // inside it (`Lang.cs:534-536`). `Player.cs:35086-35091` selects
     // `Lang.chestType2` for tile 467, whose style 4 is
     // `{$ItemName.GoldChest}` ("Gold Chest") — NOT `ChestUI.DrawName`'s
     // item-3988 special case ("Dead Man's Chest", `ChestUI.cs:129-131`).
@@ -504,27 +504,27 @@ pub(crate) fn container_hover(
     } else {
         crate::chest::default_chest_name(kind, frame_x)
     };
-    let mut id: i32 = -1; // `:34774`
+    let mut id: i32 = -1; // `:35103`
     let mut text = String::new();
     let mut enabled = false;
     match found {
         None => {
-            // `:34779-34783` — array[0].
+            // `:35108-35112` — array[0].
             text = crate::chest::default_chest_name(kind, 0);
             enabled = true;
         }
         Some(ci) => {
             let name = &chests[ci].name;
             if !name.is_empty() {
-                // `:34786-34790` — the stored name.
+                // `:35115-35119` — the stored name.
                 text = name.clone();
                 enabled = true;
             } else if in_range {
-                // `:34791-34795` — the style default.
+                // `:35120-35124` — the style default.
                 text = style_name.clone();
                 enabled = true;
             }
-            // `:34796-34800` — the collapse: text == the style default →
+            // `:35125-35129` — the collapse: text == the style default →
             // num5 = GetChestIcon + text = "" (EVEN when the icon is 0 —
             // the C# clears the text before the `num5 > 0` gate).
             let mut num5: i32 = 0;
@@ -532,7 +532,7 @@ pub(crate) fn container_hover(
                 num5 = i32::from(chest_icon(style, kind == 467));
                 text.clear();
             }
-            // `:34803-34811` — the 3988→306 remap + the ID write; the
+            // `:35132-35140` — the 3988→306 remap + the ID write; the
             // icon-0 case keeps the -1 sentinel + the enabled the name
             // arms set (the C# `if (num5 > 0)` skips both writes).
             if num5 > 0 {
@@ -541,7 +541,7 @@ pub(crate) fn container_hover(
             }
         }
     }
-    // `:34802` — noThrow = 2 (the caller writes it).
+    // `:35131` — noThrow = 2 (the caller writes it).
     (id, text, enabled, found)
 }
 
@@ -608,7 +608,7 @@ pub(crate) fn item_drop_clocks(style: i32) -> u16 {
 /// 10 → 912, 12-15 → 1137..1140, 16/17/18 → 1411/1412/1413, 19 → 1458,
 /// 20-23 → `1709 + style - 20`, then the per-style tail (24..68). Style
 /// 11 has NO arm here (the hover arm overrides it to the Temple Key 1141,
-/// `Player.cs:33792-33795`).
+/// `Player.cs:34113-34117`).
 pub(crate) fn door_item(style: i32) -> u16 {
     match style {
         0 => 25,
@@ -677,23 +677,23 @@ pub(crate) fn door_item(style: i32) -> u16 {
 }
 
 /// `WorldGen.GetItemDrop_Dressers` (`WorldGen.cs:50376`) = the
-/// `Chest.dresserTypeToIcon` table (`Chest.cs:252-256` fills it from this
+/// `Chest.dresserTypeToIcon` table (`Chest.cs:248-252` fills it from this
 /// fn): default 334; styles 1-3 → `646 + style`, 4 → 918, 5-15 →
 /// `2386 + style - 5`, then the per-style tail (16..64). Delegates to the
 /// ONE port, [`crate::chest::get_item_drop_dressers`].
 pub(crate) fn item_drop_dressers(style: i32) -> u16 {
-    // The ONE port: `chest::get_item_drop_dressers` (`WorldGen.cs:49855-
-    // 50036`) — the chest table's `tr_core::edit::item_drop_chests` shape,
+    // The ONE port: `chest::get_item_drop_dressers` (`WorldGen.cs:50376-
+    // 50558`) — the chest table's `tr_core::edit::item_drop_chests` shape,
     // so the two consumers cannot drift.
     crate::chest::get_item_drop_dressers(style)
 }
 
-/// The dresser hover TEXT arm (§5 row 11, `Player.cs:33733-33771`): the
+/// The dresser hover TEXT arm (§5 row 11, `Player.cs:34055-34093`): the
 /// 3x2 origin decode (`frameX%54/18`, `frameY%36`), `FindChest`, the -1
 /// sentinel; no chest → `Lang.dresserType[0]`; named → the name; else →
 /// `dresserType[frameX/54]`; the collapse (text == the style default) →
 /// `dresserTypeToIcon[style]` + text ""; `noThrow = 2` + enabled; then
-/// `frameY > 0` → the icon 269 + text "" (`:33766-33770`, the lower half
+/// `frameY > 0` → the icon 269 + text "" (`:34088-34092`, the lower half
 /// draws the generic Dresser icon). Returns `(id, text)` — enabled is
 /// always true (the caller writes it), noThrow always 2.
 pub(crate) fn dresser_hover(
@@ -705,36 +705,36 @@ pub(crate) fn dresser_hover(
 ) -> (i32, String) {
     let fx = frame_x as i32;
     let fy = frame_y as i32;
-    // `:33736-33741` — the 3x2 origin.
+    // `:34057-34064` — the 3x2 origin.
     let ox = x - fx % 54 / 18;
     let oy = if fy % 36 != 0 { y - 1 } else { y };
     let found = crate::chest::find_chest(chests, ox, oy);
     let style = fx / 54;
     let style_name = crate::chest::default_chest_name(88, frame_x);
-    let mut id: i32 = -1; // `:33743`
+    let mut id: i32 = -1; // `:34065`
     let mut text;
     match found {
         None => {
-            // `:33744-33747` — dresserType[0].
+            // `:34066-34069` — dresserType[0].
             text = crate::chest::default_chest_name(88, 0);
         }
         Some(ci) => {
             let name = &chests[ci].name;
             if !name.is_empty() {
-                // `:33750-33753` — the stored name.
+                // `:34072-34075` — the stored name.
                 text = name.clone();
             } else {
-                // `:33754-33757` — the style default.
+                // `:34076-34079` — the style default.
                 text = style_name.clone();
             }
-            // `:33758-33762` — the collapse.
+            // `:34080-34084` — the collapse.
             if text == style_name {
                 id = i32::from(item_drop_dressers(style));
                 text.clear();
             }
         }
     }
-    // `:33766-33770` — the lower half draws the generic Dresser 269.
+    // `:34088-34092` — the lower half draws the generic Dresser 269.
     if fy > 0 {
         id = 269;
         text.clear();
@@ -742,11 +742,11 @@ pub(crate) fn dresser_hover(
     (id, text)
 }
 
-/// The door hover arm (§5 row 12, `Player.cs:33772-33801`): the style
+/// The door hover arm (§5 row 12, `Player.cs:34094-34123`): the style
 /// decode (`frameY/54` via the subtract-54 loop + `36 * (frameX/54)` for
 /// tile 10 / `36 * (frameX/72)` for tile 11), `GetDoorItem(style)`, the
-/// style-11 Temple Key 1141 override (`:33792-33795`), the `num9 != 0`
-/// gate (`:33796` — icon 0 leaves enabled/ID, noThrow still 2). Returns
+/// style-11 Temple Key 1141 override (`:34113-34117`), the `num9 != 0`
+/// gate (`:34118` — icon 0 leaves enabled/ID, noThrow still 2). Returns
 /// the icon id (0 = the refusal).
 pub(crate) fn door_hover_icon(kind: u16, frame_x: i16, frame_y: i16) -> u16 {
     let fx = frame_x as i32;
@@ -764,13 +764,13 @@ pub(crate) fn door_hover_icon(kind: u16, frame_x: i16, frame_y: i16) -> u16 {
     }
     let mut id = door_item(style);
     if style == 11 {
-        id = 1141; // `:33794` — the Temple Key
+        id = 1141; // `:34116` — the Temple Key
     }
     id
 }
 
 /// The tile-hover arms 13-20 (§5 rows 13-20,
-/// `Player.cs:33802-33886`): the clocks 104 + the constant arms
+/// `Player.cs:34124-34215`): the clocks 104 + the constant arms
 /// 356/663/377/216/387-386/389-388/335. Returns the icon id; `None` = no
 /// arm. The 209 Cannon arm (row 17) writes Reversed too — it rides
 /// [`cannon_hover`] separately.
@@ -783,7 +783,7 @@ pub(crate) fn hover_icon_constants(kind: u16, frame_x: i16, frame_y: i16) -> Opt
         663 => Some(5381),
         377 => Some(3198),
         216 => {
-            // `:33863-33870` — the subtract-40 loop counts the style row.
+            // `:34186-34193` — the subtract-40 loop counts the style row.
             let mut n = fy;
             let mut row = 0;
             while n >= 40 {
@@ -792,9 +792,9 @@ pub(crate) fn hover_icon_constants(kind: u16, frame_x: i16, frame_y: i16) -> Opt
             }
             Some((970 + row) as u16)
         }
-        387 | 386 => Some(3239), // `:33879` (the GetTopLeftAndStyles call is dead)
-        389 | 388 => Some(3240), // `:33885`
-        335 => Some(2700),       // `:33891`
+        387 | 386 => Some(3239), // `:34201-34202` (the GetTopLeftAndStyles call is dead)
+        389 | 388 => Some(3240), // `:34208`
+        335 => Some(2700),       // `:34214`
         _ => None,
     }
 }

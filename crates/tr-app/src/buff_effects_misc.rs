@@ -272,86 +272,86 @@ pub const PET_ARMS: &[(i32, u16, PetFlag)] = &[
 /// stats ADD per slot exactly like the C# chain; the `Option` setters are
 /// assignments (`buffTime[j] = …`, `meleeEnchant = …`).
 ///
-/// Only `buff_time_set`, the DoT flags (`:11707-11783`) and `delete_buff`
+/// Only `buff_time_set`, the DoT flags (`:11782-11858`) and `delete_buff`
 /// have a live reader (`apply_misc_slot`); every other field below is a
 /// witness-only record of the C# arm (module header, "LIVE SURFACE").
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MiscEffects {
-    /// `DelBuff(j)` (`:11744`, `:11797`, `:11823`, `:11907`).
+    /// `DelBuff(j)` (`:11819`, `:11872`, `:11898`, `:11982`).
     pub delete_buff: bool,
-    /// The `j--` rescan after the delete — only Werewolf does it (`:11908`).
+    /// The `j--` rescan after the delete — only Werewolf does it (`:11983`).
     pub rescan_slot: bool,
     /// `buffTime[j] = …` — 18000 (pets), 10 (mounts), 60/6 (Shimmering).
     pub buff_time_set: Option<i32>,
-    /// `AddBuff` requests (Rabid's random debuff, `:11331-11346`).
+    /// `AddBuff` requests (Rabid's random debuff, `:11406-11421`).
     pub buff_grants: Vec<(i32, i32)>,
-    /// The pet flags the arms set (`petBool = true`, `:12235`).
+    /// The pet flags the arms set (`petBool = true`, `:12311`).
     pub pet_flags: Vec<PetFlag>,
     /// `Projectile.NewProjectile(source, center.X + dx, center.Y, 0, 0,
-    /// kind, 0, 0f, whoAmI)` requests (`:12256`) — only when the owned
-    /// count is 0. `dx` is the buff-341 ±10·direction offset (`:12244-12252`).
+    /// kind, 0, 0f, whoAmI)` requests (`:12332`) — only when the owned
+    /// count is 0. `dx` is the buff-341 ±10·direction offset (`:12318-12328`).
     pub pet_spawns: Vec<(u16, f32)>,
     /// Crystal Leaf (60): kill every owned 226 beyond the first
-    /// (`:11663-11673`); the pool walk itself rides the wiring step.
+    /// (`:11738-11748`); the pool walk itself rides the wiring step.
     pub crystal_leaf_dedupe: bool,
-    /// `mount.SetMount(type, this)` (`:9883`) — the mount type to re-affirm.
+    /// `mount.SetMount(type, this)` (`:9958`) — the mount type to re-affirm.
     pub mount_type: Option<i32>,
-    // Mount sub-arm flags (`:9885-9912`).
+    // Mount sub-arm flags (`:9960-9987`).
     pub ignore_water: bool,
     pub acc_flipper: bool,
     pub can_float_in_water: bool,
     pub lava_immune: bool,
     pub lava_vision: bool,
     pub fire_walk: bool,
-    // DoT / status flags (`:11707-11885`).
-    pub venom: bool,                  // 70, `:11709`
-    pub chlorophyte_spore: bool,      // 397, `:11713`
-    pub poisoned: bool,               // 20, `:11717`
-    pub potion_delay: Option<i32>,    // 21, `:11721` `potionDelay = buffTime[j]`
-    pub blind: bool,                  // 22, `:11725`
-    pub blackout: bool,               // 80, `:11729`
-    pub no_items: bool,               // 23, `:11733`
-    pub cursed: bool,                 // 23, `:11734`
-    pub on_fire: bool,                // 24, `:11738`
-    pub dripping: bool,               // 103, `:11747`
-    pub dripping_slime: bool,         // 137, `:11754`
-    pub dripping_sparkle_slime: bool, // 320, `:11758`
-    pub burned: bool,                 // 67, `:11762`
-    pub suffocating: bool,            // 68, `:11766`
-    pub on_fire2: bool,               // 39, `:11770`
-    pub on_fire3: bool,               // 323, `:11774`
-    pub on_frost_burn: bool,          // 44, `:11778`
-    pub on_frost_burn2: bool,         // 324, `:11782`
-    pub shimmering: bool,             // 353, `:11786`
-    pub frozen: bool,                 // 353, `:11787`
-    pub headcovered: bool,            // 163, `:11828`
-    pub bleed: bool,                  // 163, `:11829`
-    pub vortex_debuff: bool,          // 164, `:11833`
-    pub wind_pushed: bool,            // 194, `:11837`
-    pub withered_armor: bool,         // 195, `:11841`
-    pub ballista_panic: bool,         // 205, `:11845`
-    pub withered_weapon: bool,        // 196, `:11849`
-    pub slow_ogre_spit: bool,         // 197, `:11853`
-    pub parry_damage_buff: bool,      // 198, `:11857`
-    pub moon_leech: bool,             // 145, `:11861`
-    pub webbed: bool,                 // 149, `:11865`
-    pub defended_by_paladin: bool,    // 43, `:11884`
-    pub were_wolf: bool,              // 28, `:11898`
-    pub tipsy: bool,                  // 25, `:11920`
-    pub well_fed: bool,               // 26/206/207, `:11933`/`:11949`/`:11965`
-    pub hungry: bool,                 // 333, `:11981`
-    pub starving: bool,               // 334, `:11996`
-    pub hearty_meal: bool,            // 336, `:12011`
-    pub rabid: bool,                  // 148, `:11323`
-    pub melee_enchant: Option<i32>,   // 71/73-79, `:12013-12044`
+    // DoT / status flags (`:11782-11960`).
+    pub venom: bool,                  // 70, `:11784`
+    pub chlorophyte_spore: bool,      // 397, `:11788`
+    pub poisoned: bool,               // 20, `:11792`
+    pub potion_delay: Option<i32>,    // 21, `:11796` `potionDelay = buffTime[j]`
+    pub blind: bool,                  // 22, `:11800`
+    pub blackout: bool,               // 80, `:11804`
+    pub no_items: bool,               // 23, `:11808`
+    pub cursed: bool,                 // 23, `:11809`
+    pub on_fire: bool,                // 24, `:11813`
+    pub dripping: bool,               // 103, `:11822`
+    pub dripping_slime: bool,         // 137, `:11829`
+    pub dripping_sparkle_slime: bool, // 320, `:11833`
+    pub burned: bool,                 // 67, `:11837`
+    pub suffocating: bool,            // 68, `:11841`
+    pub on_fire2: bool,               // 39, `:11845`
+    pub on_fire3: bool,               // 323, `:11849`
+    pub on_frost_burn: bool,          // 44, `:11853`
+    pub on_frost_burn2: bool,         // 324, `:11857`
+    pub shimmering: bool,             // 353, `:11861`
+    pub frozen: bool,                 // 353, `:11862`
+    pub headcovered: bool,            // 163, `:11903`
+    pub bleed: bool,                  // 163, `:11904`
+    pub vortex_debuff: bool,          // 164, `:11908`
+    pub wind_pushed: bool,            // 194, `:11912`
+    pub withered_armor: bool,         // 195, `:11916`
+    pub ballista_panic: bool,         // 205, `:11920`
+    pub withered_weapon: bool,        // 196, `:11924`
+    pub slow_ogre_spit: bool,         // 197, `:11928`
+    pub parry_damage_buff: bool,      // 198, `:11932`
+    pub moon_leech: bool,             // 145, `:11936`
+    pub webbed: bool,                 // 149, `:11940`
+    pub defended_by_paladin: bool,    // 43, `:11959`
+    pub were_wolf: bool,              // 28, `:11973`
+    pub tipsy: bool,                  // 25, `:11995`
+    pub well_fed: bool,               // 26/206/207, `:12008`/`:12024`/`:12040`
+    pub hungry: bool,                 // 333, `:12056`
+    pub starving: bool,               // 334, `:12071`
+    pub hearty_meal: bool,            // 336, `:12086`
+    pub rabid: bool,                  // 148, `:11398`
+    pub melee_enchant: Option<i32>,   // 71/73-79, `:12088-12119`
     /// Wet's per-frame immunities (`buffImmune[24/323/67] = true`,
-    /// `:11748-11750`).
+    /// `:11823-11825`).
     pub immune_on_fire: bool,
     pub immune_hellfire: bool,
     pub immune_burned: bool,
-    /// Shimmering's `fallStart = (int)(position.Y / 16f)` (`:11788`).
+    /// Shimmering's `fallStart = (int)(position.Y / 16f)` (`:11863`).
     pub fall_start_set: Option<i32>,
-    /// Webbed's movement lockdown (`:11866-11880`): velocity zero (the
+    /// Webbed's movement lockdown (`:11941-11955`): velocity zero (the
     /// airborne epsilon rides `webbed_vy`), `Player.jumpHeight = 0`,
     /// `gravity = 0`, `moveSpeed = 0`, `dash = 0`, `dashType = 0`,
     /// `noKnockback = true`, `RemoveAllGrapplingHooks()`.
@@ -378,9 +378,9 @@ pub struct MiscEffects {
 }
 
 /// `Player.BuffHandle_SpawnPetIfNeededAndSetTime` + `…SpawnPetIfNeeded`
-/// (`Player.cs:12227-12258`): pin the time, set the flag, spawn at the
+/// (`Player.cs:12303-12334`): pin the time, set the flag, spawn at the
 /// entity centre when the owned count is 0. The buff-341 centre offset
-/// (`:12242-12253`): the Queen Slime pet (934) rides +10·direction, the
+/// (`:12318-12329`): the Queen Slime pet (934) rides +10·direction, the
 /// King Slime pet −10·direction.
 fn spawn_pet_if_needed_and_set_time(
     e: &mut MiscEffects,
@@ -390,11 +390,11 @@ fn spawn_pet_if_needed_and_set_time(
     pet_proj_id: u16,
     buff_time_to_give: i32,
 ) {
-    e.buff_time_set = Some(buff_time_to_give); // `:12229`
-    e.pet_flags.push(flag); // `:12235`
+    e.buff_time_set = Some(buff_time_to_give); // `:12305`
+    e.pet_flags.push(flag); // `:12311`
     let mut dx = 0.0;
     if buff_type == 341 {
-        // `:12244-12252`
+        // `:12318-12328`
         let num = 10.0;
         if pet_proj_id == 934 {
             dx = num * ctx.direction as f32;
@@ -402,7 +402,7 @@ fn spawn_pet_if_needed_and_set_time(
             dx = -(num * ctx.direction as f32);
         }
     }
-    // `:12237-12240` + `:12254` — `whoAmI == Main.myPlayer` folds to true.
+    // `:12313-12316` + `:12330` — `whoAmI == Main.myPlayer` folds to true.
     if ctx
         .owned_projectile_counts
         .get(usize::from(pet_proj_id))
@@ -410,11 +410,11 @@ fn spawn_pet_if_needed_and_set_time(
         .unwrap_or(0)
         == 0
     {
-        e.pet_spawns.push((pet_proj_id, dx)); // `:12256`
+        e.pet_spawns.push((pet_proj_id, dx)); // `:12332`
     }
 }
 
-/// The mount arm (`Player.cs:9881-9913`): `BuffID.Sets.MountType[b] != -1`
+/// The mount arm (`Player.cs:9956-9988`): `BuffID.Sets.MountType[b] != -1`
 /// re-affirms the mount and pins `buffTime[j] = 10`; the five water-mount
 /// sub-arms add their swim/lava flags. Membership rides the ported
 /// `mount_type_of_buff` table (`mount.rs`, the `BuffID.Sets.MountType` port).
@@ -422,22 +422,22 @@ fn apply_mount_arm(e: &mut MiscEffects, buff_type: i32) -> bool {
     let Some(m) = crate::mount::mount_type_of_buff(buff_type) else {
         return false;
     };
-    e.mount_type = Some(m); // `:9883`
-    e.buff_time_set = Some(10); // `:9884`
+    e.mount_type = Some(m); // `:9958`
+    e.buff_time_set = Some(10); // `:9959`
     match buff_type {
-        // 131 (Cute Fishron) `:9885-9889`, 168 `:9890-9894` and 279
-        // `:9900-9904` share the ignoreWater + accFlipper pair.
+        // 131 (Cute Fishron) `:9960-9964`, 168 `:9965-9969` and 279
+        // `:9975-9979` share the ignoreWater + accFlipper pair.
         131 | 168 | 279 => {
             e.ignore_water = true;
             e.acc_flipper = true;
         }
         265 => {
-            // `:9895-9899`
+            // `:9970-9974`
             e.can_float_in_water = true;
             e.acc_flipper = true;
         }
         305 => {
-            // `:9905-9912` — the Lava Shark mount's full lava suite.
+            // `:9980-9987` — the Lava Shark mount's full lava suite.
             e.ignore_water = true;
             e.acc_flipper = true;
             e.lava_immune = true;
@@ -449,24 +449,24 @@ fn apply_mount_arm(e: &mut MiscEffects, buff_type: i32) -> bool {
     true
 }
 
-/// The fairy arm (`Player.cs:11268-11306`): 27/101/102 pick the colour
+/// The fairy arm (`Player.cs:11343-11381`): 27/101/102 pick the colour
 /// (72 blue / 86 red / 87 green); the `head == 45 && body == 26 && legs == 25`
-/// set override forces blue (`:11282-11285`).
+/// set override forces blue (`:11357-11360`).
 fn apply_fairy_arm(e: &mut MiscEffects, ctx: &MiscEffectContext, buff_type: i32) {
-    e.buff_time_set = Some(18000); // `:11270`
-    let mut num16: u16 = 72; // `:11272`
+    e.buff_time_set = Some(18000); // `:11345`
+    let mut num16: u16 = 72; // `:11347`
     match buff_type {
-        101 => num16 = 86, // `:11275-11277`
-        102 => num16 = 87, // `:11278-11280`
+        101 => num16 = 86, // `:11350-11352`
+        102 => num16 = 87, // `:11353-11355`
         _ => {}
     }
     if ctx.armor_head == 45 && ctx.armor_body == 26 && ctx.armor_legs == 25 {
-        num16 = 72; // `:11282-11285`
+        num16 = 72; // `:11357-11360`
     }
     let flag = match num16 {
-        86 => PetFlag::RedFairy,   // `:11291-11293`
-        87 => PetFlag::GreenFairy, // `:11294-11296`
-        _ => PetFlag::BlueFairy,   // `:11288-11290`
+        86 => PetFlag::RedFairy,   // `:11366-11368`
+        87 => PetFlag::GreenFairy, // `:11369-11371`
+        _ => PetFlag::BlueFairy,   // `:11363-11365`
     };
     e.pet_flags.push(flag);
     if ctx
@@ -476,101 +476,101 @@ fn apply_fairy_arm(e: &mut MiscEffects, ctx: &MiscEffectContext, buff_type: i32)
         .unwrap_or(0)
         == 0
     {
-        e.pet_spawns.push((num16, 0.0)); // `:11298-11305`
+        e.pet_spawns.push((num16, 0.0)); // `:11373-11380`
     }
 }
 
-/// The Crystal Leaf arm (`Player.cs:11658-11678`): unlike the other pets it
-/// walks the pool and kills every owned 226 beyond the first (`:11663-11673`);
+/// The Crystal Leaf arm (`Player.cs:11733-11753`): unlike the other pets it
+/// walks the pool and kills every owned 226 beyond the first (`:11738-11748`);
 /// it spawns only when NONE is owned. The kill walk rides the wiring step
 /// (`crystal_leaf_dedupe`); the count gate is exact from the recount.
 fn apply_crystal_leaf_arm(e: &mut MiscEffects, ctx: &MiscEffectContext) {
-    e.buff_time_set = Some(18000); // `:11660`
-    e.pet_flags.push(PetFlag::CrystalLeaf); // `:11661`
+    e.buff_time_set = Some(18000); // `:11735`
+    e.pet_flags.push(PetFlag::CrystalLeaf); // `:11736`
     let owned = ctx.owned_projectile_counts.get(226).copied().unwrap_or(0);
     if owned > 1 {
-        e.crystal_leaf_dedupe = true; // `:11667-11670`
+        e.crystal_leaf_dedupe = true; // `:11742-11746`
     }
     if owned == 0 {
-        e.pet_spawns.push((226, 0.0)); // `:11674-11677`
+        e.pet_spawns.push((226, 0.0)); // `:11749-11752`
     }
 }
 
-/// The Rabid arm (`Player.cs:11321-11354`): the 1/1200 random-debuff roll —
+/// The Rabid arm (`Player.cs:11396-11429`): the 1/1200 random-debuff roll —
 /// `Next(1200) == 0` then `Next(6)` picks the debuff and `Next(60,100)*0.01`
 /// the seconds scale; the four damage adds always run. RNG order is the C#
 /// order verbatim (the two inner draws happen ONLY on the 1/1200 hit).
 fn apply_rabid_arm(e: &mut MiscEffects, rng: &mut UnifiedRandom) {
-    e.rabid = true; // `:11323`
+    e.rabid = true; // `:11398`
     if rng.next_max(1200) == 0 {
-        // `:11324`
-        let num17 = rng.next_max(6); // `:11326`
-        let num18 = rng.next_range(60, 100) as f32 * 0.01; // `:11327`
+        // `:11399`
+        let num17 = rng.next_max(6); // `:11401`
+        let num18 = rng.next_range(60, 100) as f32 * 0.01; // `:11402`
         let (id, mult) = match num17 {
-            0 => (22, 3.0),  // `:11330-11332` Darkness
-            1 => (23, 0.75), // `:11333-11335` Cursed
-            2 => (31, 1.5),  // `:11336-11338` Confused
-            3 => (32, 3.5),  // `:11339-11341` Slow
-            4 => (33, 5.0),  // `:11342-11344` Weak
-            _ => (35, 1.0),  // `:11345-11347` Bleeding
+            0 => (22, 3.0),  // `:11405-11407` Darkness
+            1 => (23, 0.75), // `:11408-11410` Cursed
+            2 => (31, 1.5),  // `:11411-11413` Confused
+            3 => (32, 3.5),  // `:11414-11416` Slow
+            4 => (33, 5.0),  // `:11417-11419` Weak
+            _ => (35, 1.0),  // `:11420-11422` Silenced (BuffID 35, not Bleeding 30)
         };
         e.buff_grants.push((id, (60.0 * num18 * mult) as i32));
     }
-    e.melee_damage += 0.2; // `:11350`
-    e.magic_damage += 0.2; // `:11351`
-    e.ranged_damage += 0.2; // `:11352`
-    e.minion_damage += 0.2; // `:11353`
+    e.melee_damage += 0.2; // `:11425`
+    e.magic_damage += 0.2; // `:11426`
+    e.ranged_damage += 0.2; // `:11427`
+    e.minion_damage += 0.2; // `:11428`
 }
 
-/// The Shimmering arm (`Player.cs:11784-11825`): the absorbed state —
+/// The Shimmering arm (`Player.cs:11859-11900`): the absorbed state —
 /// `shimmering + frozen`, `fallStart` reset; below the underworld layer the
 /// buff dies, in shimmer it holds 60 ticks, overlapping a solid tile holds
-/// 6, otherwise it dies. The `SolidTile3` box scan (`:11807-11816`) is
+/// 6, otherwise it dies. The `SolidTile3` box scan (`:11882-11891`) is
 /// ported verbatim against the caller's tile predicate.
 fn apply_shimmering_arm(e: &mut MiscEffects, ctx: &MiscEffectContext) {
-    e.shimmering = true; // `:11786`
-    e.frozen = true; // `:11787`
-    e.fall_start_set = Some((ctx.y / 16.0) as i32); // `:11788`
+    e.shimmering = true; // `:11861`
+    e.frozen = true; // `:11862`
+    e.fall_start_set = Some((ctx.y / 16.0) as i32); // `:11863`
     if ctx.y / 16.0 > ctx.underworld_layer {
-        // `:11793-11800`
+        // `:11868-11875`
         e.delete_buff = true;
         return;
     }
     if ctx.shimmer_wet {
-        // `:11801-11805`
+        // `:11876-11880`
         e.buff_time_set = Some(60);
         return;
     }
-    let mut flag32 = false; // `:11806`
+    let mut flag32 = false; // `:11881`
     let mut num20 = (ctx.x / 16.0) as i32;
     while num20 as f32 <= (ctx.x + ctx.width as f32) / 16.0 {
         let mut num21 = (ctx.y / 16.0) as i32;
         while num21 as f32 <= (ctx.y + ctx.height as f32) / 16.0 {
             if (ctx.solid3)(num20, num21) {
-                flag32 = true; // `:11811-11815`
+                flag32 = true; // `:11886-11890`
             }
             num21 += 1;
         }
         num20 += 1;
     }
     if flag32 {
-        e.buff_time_set = Some(6); // `:11817-11820`
+        e.buff_time_set = Some(6); // `:11892-11895`
     } else {
-        e.delete_buff = true; // `:11821-11824`
+        e.delete_buff = true; // `:11896-11900`
     }
 }
 
-/// The WellFed tiers (`Player.cs:11931-11978`) — one row per tier, the full
+/// The WellFed tiers (`Player.cs:12006-12053`) — one row per tier, the full
 /// stat block including the minion halves and the negative `pickSpeed`
 /// (a LOWER pickSpeed mines faster; the delta is kept signed like the C#).
 fn apply_well_fed_arm(e: &mut MiscEffects, tier: i32) {
     e.well_fed = true;
     let (def, crit, dmg, kb, speed, pick) = match tier {
-        // 26 `:11931-11946`
+        // 26 `:12006-12021`
         26 => (2, 2, 0.05, 0.5, 0.2, -0.05),
-        // 206 `:11947-11962`
+        // 206 `:12022-12037`
         206 => (3, 3, 0.075, 0.75, 0.3, -0.1),
-        // 207 `:11963-11978`
+        // 207 `:12038-12053`
         _ => (4, 4, 0.1, 1.0, 0.4, -0.15),
     };
     e.stat_defense += def;
@@ -587,15 +587,15 @@ fn apply_well_fed_arm(e: &mut MiscEffects, tier: i32) {
     e.pick_speed += pick;
 }
 
-/// The hunger tiers (`Player.cs:11979-12008`): Hungry (333) and Starving
+/// The hunger tiers (`Player.cs:12054-12083`): Hungry (333) and Starving
 /// (334) — the WellFed block negated (no `moveSpeed` line in the C#).
 fn apply_hunger_arm(e: &mut MiscEffects, starving: bool) {
     let (def, crit, dmg, kb, pick) = if starving {
-        e.starving = true; // `:11996`
-        (4, 4, 0.1, 1.0, 0.15) // `:11997-12007`
+        e.starving = true; // `:12071`
+        (4, 4, 0.1, 1.0, 0.15) // `:12072-12082`
     } else {
-        e.hungry = true; // `:11981`
-        (2, 2, 0.05, 0.5, 0.05) // `:11982-11992`
+        e.hungry = true; // `:12056`
+        (2, 2, 0.05, 0.5, 0.05) // `:12057-12067`
     };
     e.stat_defense -= def;
     e.melee_crit -= crit;
@@ -612,13 +612,13 @@ fn apply_hunger_arm(e: &mut MiscEffects, starving: bool) {
 
 /// One arm of the `UpdateBuffs` mount/pet/misc block. Returns `true` when
 /// the id is handled (the caller's `else if` chain stops), `false` for ids
-/// outside this wave's range. Its ONLY caller is `buff_frame_wiring.rs:320`
+/// outside this wave's range. Its ONLY caller is `buff_frame_wiring.rs:413`
 /// and it runs for the `MISC_DISPATCH` ids only — so in production the arms
 /// below the DoT tail (mount/pet/fairy/341/Rabid/Shimmering/Webbed/Werewolf/
 /// fed/flask) never fire; they are kept as C#-faithful witnesses and their
 /// live twins are named in the module header. `buff_time` is the slot's
-/// CURRENT time (after the timer head's decrement, `:9871-9874`); the
-/// Werewolf delete sets `rescan_slot` for the C# `j--` (`:11908`).
+/// CURRENT time (after the timer head's decrement, `:9946-9949`); the
+/// Werewolf delete sets `rescan_slot` for the C# `j--` (`:11983`).
 pub fn apply_misc_effect_arm(
     e: &mut MiscEffects,
     ctx: &MiscEffectContext,
@@ -626,7 +626,7 @@ pub fn apply_misc_effect_arm(
     buff_type: i32,
     buff_time: i32,
 ) -> bool {
-    // The mount arm sits FIRST in the C# chain after buff 1 (`:9881`).
+    // The mount arm sits FIRST in the C# chain after buff 1 (`:9956`).
     if apply_mount_arm(e, buff_type) {
         return true;
     }
@@ -635,11 +635,11 @@ pub fn apply_misc_effect_arm(
         return true;
     }
     match buff_type {
-        // The fairy trio (`:11268-11306`).
+        // The fairy trio (`:11343-11381`).
         27 | 101 | 102 => apply_fairy_arm(e, ctx, buff_type),
-        // Crystal Leaf (`:11658-11678`).
+        // Crystal Leaf (`:11733-11753`).
         60 => apply_crystal_leaf_arm(e, ctx),
-        // The Royal Gel pair pet buff (`:11197-11201`): BOTH pets, the
+        // The Royal Gel pair pet buff (`:11272-11276`): BOTH pets, the
         // helper runs twice — the second call re-pins 18000.
         341 => {
             spawn_pet_if_needed_and_set_time(e, ctx, 341, PetFlag::PetFlagKingSlimePet, 881, 18000);
@@ -652,23 +652,23 @@ pub fn apply_misc_effect_arm(
                 18000,
             );
         }
-        // Rabid (`:11321-11354`).
+        // Rabid (`:11396-11429`).
         148 => apply_rabid_arm(e, rng),
-        // The DoT/status flag arms (`:11707-11885`).
-        70 => e.venom = true,                   // `:11707-11710`
-        397 => e.chlorophyte_spore = true,      // `:11711-11714`
-        20 => e.poisoned = true,                // `:11715-11718`
-        21 => e.potion_delay = Some(buff_time), // `:11719-11722`
-        22 => e.blind = true,                   // `:11723-11726`
-        80 => e.blackout = true,                // `:11727-11730`
+        // The DoT/status flag arms (`:11782-12119`).
+        70 => e.venom = true,                   // `:11782-11785`
+        397 => e.chlorophyte_spore = true,      // `:11786-11789`
+        20 => e.poisoned = true,                // `:11790-11793`
+        21 => e.potion_delay = Some(buff_time), // `:11794-11797`
+        22 => e.blind = true,                   // `:11798-11801`
+        80 => e.blackout = true,                // `:11802-11805`
         23 => {
-            // `:11731-11735`
+            // `:11806-11810`
             e.no_items = true;
             e.cursed = true;
         }
-        24 => e.on_fire = true, // `:11736-11739`
+        24 => e.on_fire = true, // `:11811-11814`
         103 => {
-            // Wet (`:11740-11751`): lava deletes it (the C# `continue`
+            // Wet (`:11815-11826`): lava deletes it (the C# `continue`
             // skips the flag writes), else dripping + the fire immunities.
             if ctx.lava_wet {
                 e.delete_buff = true;
@@ -679,47 +679,47 @@ pub fn apply_misc_effect_arm(
                 e.immune_burned = true;
             }
         }
-        137 => e.dripping_slime = true,         // `:11752-11755`
-        320 => e.dripping_sparkle_slime = true, // `:11756-11759`
-        67 => e.burned = true,                  // `:11760-11763`
-        68 => e.suffocating = true,             // `:11764-11767`
-        39 => e.on_fire2 = true,                // `:11768-11771`
-        323 => e.on_fire3 = true,               // `:11772-11775`
-        44 => e.on_frost_burn = true,           // `:11776-11779`
-        324 => e.on_frost_burn2 = true,         // `:11780-11783`
-        353 => apply_shimmering_arm(e, ctx),    // `:11784-11825`
+        137 => e.dripping_slime = true,         // `:11827-11830`
+        320 => e.dripping_sparkle_slime = true, // `:11831-11834`
+        67 => e.burned = true,                  // `:11835-11838`
+        68 => e.suffocating = true,             // `:11839-11842`
+        39 => e.on_fire2 = true,                // `:11843-11846`
+        323 => e.on_fire3 = true,               // `:11847-11850`
+        44 => e.on_frost_burn = true,           // `:11851-11854`
+        324 => e.on_frost_burn2 = true,         // `:11855-11858`
+        353 => apply_shimmering_arm(e, ctx),    // `:11859-11900`
         163 => {
-            // Obstructed (`:11826-11830`) — the C# sets BOTH fields.
+            // Obstructed (`:11901-11905`) — the C# sets BOTH fields.
             e.headcovered = true;
             e.bleed = true;
         }
-        164 => e.vortex_debuff = true,     // `:11831-11834`
-        194 => e.wind_pushed = true,       // `:11835-11838`
-        195 => e.withered_armor = true,    // `:11839-11842`
-        205 => e.ballista_panic = true,    // `:11843-11846`
-        196 => e.withered_weapon = true,   // `:11847-11850`
-        197 => e.slow_ogre_spit = true,    // `:11851-11854`
-        198 => e.parry_damage_buff = true, // `:11855-11858`
-        145 => e.moon_leech = true,        // `:11859-11862`
+        164 => e.vortex_debuff = true,     // `:11906-11909`
+        194 => e.wind_pushed = true,       // `:11910-11913`
+        195 => e.withered_armor = true,    // `:11914-11917`
+        205 => e.ballista_panic = true,    // `:11918-11921`
+        196 => e.withered_weapon = true,   // `:11922-11925`
+        197 => e.slow_ogre_spit = true,    // `:11926-11929`
+        198 => e.parry_damage_buff = true, // `:11930-11933`
+        145 => e.moon_leech = true,        // `:11934-11937`
         149 => {
-            // Webbed (`:11863-11881`): the full movement lockdown.
+            // Webbed (`:11938-11956`): the full movement lockdown.
             e.webbed = true;
             e.webbed_lockdown = true;
-            e.webbed_vy = if ctx.vy != 0.0 { 1e-6 } else { 0.0 }; // `:11866-11873`
-            e.no_knockback = true; // `:11879`
-            e.remove_grappling_hooks = true; // `:11880`
+            e.webbed_vy = if ctx.vy != 0.0 { 1e-6 } else { 0.0 }; // `:11941-11948`
+            e.no_knockback = true; // `:11954`
+            e.remove_grappling_hooks = true; // `:11955`
         }
-        43 => e.defended_by_paladin = true, // `:11882-11885`
+        43 => e.defended_by_paladin = true, // `:11957-11960`
         29 => {
-            // Magic Power (`:11886-11892`).
+            // Magic Power (`:11961-11967`).
             e.magic_crit += 2;
             e.magic_damage += 0.05;
             e.stat_mana_max2 += 20;
             e.mana_cost -= 0.02;
         }
         28 => {
-            // Werewolf (`:11893-11910`): night + Moon Charm + not merman,
-            // else the buff dies AND the slot rescans (`j--`, `:11908`).
+            // Werewolf (`:11968-11985`): night + Moon Charm + not merman,
+            // else the buff dies AND the slot rescans (`j--`, `:11983`).
             if !ctx.day_time && ctx.wolf_acc && !ctx.merman {
                 e.life_regen += 1;
                 e.were_wolf = true;
@@ -734,14 +734,14 @@ pub fn apply_misc_effect_arm(
             }
         }
         33 => {
-            // Weak (`:11911-11917`).
+            // Weak (`:11986-11992`).
             e.melee_damage -= 0.051;
             e.melee_speed -= 0.051;
             e.stat_defense -= 4;
             e.move_speed -= 0.1;
         }
         25 => {
-            // Tipsy (`:11918-11930`): the Ale (3821) held adds the ranged
+            // Tipsy (`:11993-12005`): the Ale (3821) held adds the ranged
             // pair on top of the melee block.
             e.tipsy = true;
             e.stat_defense -= 4;
@@ -753,21 +753,21 @@ pub fn apply_misc_effect_arm(
                 e.ranged_crit += 5;
             }
         }
-        26 | 206 | 207 => apply_well_fed_arm(e, buff_type), // `:11931-11978`
-        333 => apply_hunger_arm(e, false),                  // `:11979-11993`
-        334 => apply_hunger_arm(e, true),                   // `:11994-12008`
-        336 => e.hearty_meal = true,                        // `:12009-12012`
-        // The flasks (`:12013-12044`): meleeEnchant 1..8. NOTE: 72 (Midas)
+        26 | 206 | 207 => apply_well_fed_arm(e, buff_type), // `:12006-12053`
+        333 => apply_hunger_arm(e, false),                  // `:12054-12068`
+        334 => apply_hunger_arm(e, true),                   // `:12069-12083`
+        336 => e.hearty_meal = true,                        // `:12084-12087`
+        // The flasks (`:12088-12119`): meleeEnchant 1..8. NOTE: 72 (Midas)
         // has NO arm here — it is an NPC-side debuff (the flask set's
-        // odd member, `BuffID.cs:49`).
-        71 => e.melee_enchant = Some(1), // `:12013-12016`
-        73 => e.melee_enchant = Some(2), // `:12017-12020`
-        74 => e.melee_enchant = Some(3), // `:12021-12024`
-        75 => e.melee_enchant = Some(4), // `:12025-12028`
-        76 => e.melee_enchant = Some(5), // `:12029-12032`
-        77 => e.melee_enchant = Some(6), // `:12033-12036`
-        78 => e.melee_enchant = Some(7), // `:12037-12040`
-        79 => e.melee_enchant = Some(8), // `:12041-12044`
+        // odd member, `BuffID.cs:26`).
+        71 => e.melee_enchant = Some(1), // `:12088-12091`
+        73 => e.melee_enchant = Some(2), // `:12092-12095`
+        74 => e.melee_enchant = Some(3), // `:12096-12099`
+        75 => e.melee_enchant = Some(4), // `:12100-12103`
+        76 => e.melee_enchant = Some(5), // `:12104-12107`
+        77 => e.melee_enchant = Some(6), // `:12108-12111`
+        78 => e.melee_enchant = Some(7), // `:12112-12115`
+        79 => e.melee_enchant = Some(8), // `:12116-12119`
         _ => return false,
     }
     true
@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn every_pet_row_pins_18000_sets_its_flag_and_spawns_once() {
-        // `Player.cs:12227-12258` via each row's arm — the flag is set even
+        // `Player.cs:12303-12334` via each row's arm — the flag is set even
         // when the pet already lives; the spawn only when the count is 0.
         let mut c0 = counts();
         for &(buff, proj, flag) in PET_ARMS {
@@ -822,7 +822,7 @@ mod tests {
             assert_eq!(e.buff_time_set, Some(18000), "buff {buff} time pin");
             assert_eq!(e.pet_flags, vec![flag], "buff {buff} flag");
             assert_eq!(e.pet_spawns, vec![(proj, 0.0)], "buff {buff} spawn");
-            // Owned already: flag stays, no second spawn (`:12237-12240`).
+            // Owned already: flag stays, no second spawn (`:12311-12316`).
             c0[usize::from(proj)] = 1;
             let e = run(buff, 5, &ctx(&c0));
             assert_eq!(e.pet_flags, vec![flag]);
@@ -833,7 +833,7 @@ mod tests {
 
     #[test]
     fn the_fairy_trio_picks_its_colour_and_the_set_override_forces_blue() {
-        // `Player.cs:11268-11306`.
+        // `Player.cs:11343-11381`.
         let c = counts();
         let e = run(27, 5, &ctx(&c));
         assert_eq!(e.pet_flags, vec![PetFlag::BlueFairy]);
@@ -844,7 +844,7 @@ mod tests {
         let e = run(102, 5, &ctx(&c));
         assert_eq!(e.pet_flags, vec![PetFlag::GreenFairy]);
         assert_eq!(e.pet_spawns, vec![(87, 0.0)]);
-        // The head 45 / body 26 / legs 25 override (`:11282-11285`).
+        // The head 45 / body 26 / legs 25 override (`:11357-11360`).
         let mut cc = ctx(&c);
         cc.armor_head = 45;
         cc.armor_body = 26;
@@ -856,7 +856,7 @@ mod tests {
 
     #[test]
     fn the_royal_gel_buff_spawns_both_slime_pets_with_the_341_offsets() {
-        // `Player.cs:11197-11201` + the centre offset `:12242-12253`.
+        // `Player.cs:11272-11276` + the centre offset `:12318-12329`.
         let c = counts();
         let mut cc = ctx(&c);
         cc.direction = -1;
@@ -872,7 +872,7 @@ mod tests {
 
     #[test]
     fn crystal_leaf_dedupes_the_extra_leaves_and_spawns_only_at_zero() {
-        // `Player.cs:11658-11678`.
+        // `Player.cs:11733-11753`.
         let mut c = counts();
         let e = run(60, 5, &ctx(&c));
         assert_eq!(e.pet_spawns, vec![(226, 0.0)]);
@@ -889,74 +889,66 @@ mod tests {
     }
 
     #[test]
-    fn rabid_adds_the_four_damage_rows_and_mirrors_the_rng_order() {
-        // `Player.cs:11321-11354`: the adds always run; the debuff roll is
+    fn rabid_adds_the_four_damage_rows_and_follows_the_csharp_rng_order() {
+        // `Player.cs:11396-11429`: the adds always run; the debuff roll is
         // Next(1200) → (on 0) Next(6) → Next(60,100), in that order.
         let c = counts();
+        // Seed 42 misses the 1/1200 roll: exactly one draw is consumed (the
+        // next raw sample is `GOLDEN_42[1]` = 302596119), no grant.
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(42);
-        let mut mirror = UnifiedRandom::new(42);
         apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 148, 5);
         assert!(e.rabid);
         assert_eq!(e.melee_damage, 0.2);
         assert_eq!(e.magic_damage, 0.2);
         assert_eq!(e.ranged_damage, 0.2);
         assert_eq!(e.minion_damage, 0.2);
-        // The mirror consumes the identical stream — the grant (if any)
-        // matches the C# formula and the streams stay aligned.
-        let hit = mirror.next_max(1200) == 0;
-        if hit {
-            let which = mirror.next_max(6);
-            let scale = mirror.next_range(60, 100) as f32 * 0.01;
-            let (id, mult) = match which {
-                0 => (22, 3.0),
-                1 => (23, 0.75),
-                2 => (31, 1.5),
-                3 => (32, 3.5),
-                4 => (33, 5.0),
-                _ => (35, 1.0),
-            };
-            assert_eq!(e.buff_grants, vec![(id, (60.0 * scale * mult) as i32)]);
-        } else {
-            assert!(e.buff_grants.is_empty());
-        }
-        assert_eq!(rng.peek(), mirror.peek(), "RNG streams stay aligned");
+        assert!(e.buff_grants.is_empty());
+        assert_eq!(rng.next(), 302596119, "miss consumes only Next(1200)");
+
+        // Seed 2554 hits: Next(1200)=0, Next(6)=1 → Cursed 23,
+        // Next(60,100)=99 → `(int)(60f * 0.99f * 0.75f)` = 44; the fourth
+        // sample (after the three draws) is 1484782878.
+        let mut e = MiscEffects::default();
+        let mut rng = UnifiedRandom::new(2554);
+        apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 148, 5);
+        assert!(e.rabid);
+        assert_eq!(e.buff_grants, vec![(23, 44)]);
+        assert_eq!(rng.next(), 1484782878, "hit consumes exactly three draws");
     }
 
     #[test]
     fn rabid_grant_durations_use_the_truncating_cast() {
-        // `(int)(60f * num18 * mult)` (`:11331` etc.) — find a seed whose
-        // first roll hits and check the exact duration against the mirror.
+        // `(int)(60f * num18 * mult)` (`Player.cs:11406-11421`): fixed seeds
+        // whose first `Next(1200)` is 0, with the raw `Next(6)` /
+        // `Next(60,100)` draws and the hand-computed grant from the C#
+        // literals 3f / 0.75f / 1.5f / 3.5f / 5f / 1f. The last column is
+        // the sample that follows the three draws.
+        let rows: [(i32, i32, i32, (i32, i32), i32); 6] = [
+            (6166, 0, 89, (22, 160), 1390004277), // 60 * 0.89 * 3 = 160.2 → 160
+            (2554, 1, 99, (23, 44), 1484782878),  // 60 * 0.99 * 0.75 = 44.55 → 44
+            (3758, 2, 82, (31, 73), 1453190011),  // 60 * 0.82 * 1.5 = 73.8 → 73
+            (146, 3, 92, (32, 193), 1547968612),  // 60 * 0.92 * 3.5 = 193.2 → 193
+            (4962, 4, 65, (33, 195), 1421597144), // 60 * 0.65 * 5 = 195
+            (1350, 5, 76, (35, 45), 1516375745),  // 60 * 0.76 * 1 = 45.6 → 45
+        ];
         let c = counts();
-        for seed in 0..200_000 {
+        for (seed, which, raw, grant, next_sample) in rows {
             let mut probe = UnifiedRandom::new(seed);
-            if probe.next_max(1200) != 0 {
-                continue;
-            }
-            let which = probe.next_max(6);
-            let raw = probe.next_range(60, 100);
-            let scale = raw as f32 * 0.01;
-            let (id, mult) = match which {
-                0 => (22, 3.0),
-                1 => (23, 0.75),
-                2 => (31, 1.5),
-                3 => (32, 3.5),
-                4 => (33, 5.0),
-                _ => (35, 1.0),
-            };
+            assert_eq!(probe.next_max(1200), 0, "seed {seed} roll");
+            assert_eq!(probe.next_max(6), which, "seed {seed} pick");
+            assert_eq!(probe.next_range(60, 100), raw, "seed {seed} scale");
             let mut e = MiscEffects::default();
             let mut rng = UnifiedRandom::new(seed);
             apply_misc_effect_arm(&mut e, &ctx(&c), &mut rng, 148, 5);
-            assert_eq!(e.buff_grants, vec![(id, (60.0 * scale * mult) as i32)]);
-            assert_eq!(rng.peek(), probe.peek());
-            return;
+            assert_eq!(e.buff_grants, vec![grant], "seed {seed}");
+            assert_eq!(rng.next(), next_sample, "seed {seed} stream");
         }
-        panic!("no 1/1200 hit in 200k seeds — the roll is broken");
     }
 
     #[test]
     fn wet_drips_and_arms_the_fire_immunities_but_lava_deletes_it() {
-        // `Player.cs:11740-11751`.
+        // `Player.cs:11815-11826`.
         let c = counts();
         let e = run(103, 5, &ctx(&c));
         assert!(e.dripping);
@@ -972,7 +964,7 @@ mod tests {
 
     #[test]
     fn shimmering_holds_60_in_shimmer_6_on_solid_and_dies_otherwise() {
-        // `Player.cs:11784-11825`.
+        // `Player.cs:11859-11900`.
         let c = counts();
         let mut cc = ctx(&c);
         cc.shimmer_wet = true;
@@ -981,18 +973,18 @@ mod tests {
         assert_eq!(e.fall_start_set, Some(20)); // 320/16
         assert_eq!(e.buff_time_set, Some(60));
         assert!(!e.delete_buff);
-        // Out of shimmer, no solid under the box → DelBuff (`:11823`).
+        // Out of shimmer, no solid under the box → DelBuff (`:11898`).
         let e = run(353, 5, &ctx(&c));
         assert!(e.delete_buff);
         assert_eq!(e.buff_time_set, None);
-        // A solid tile in the box → 6 ticks (`:11817-11820`).
+        // A solid tile in the box → 6 ticks (`:11892-11895`).
         let solid = |_: i32, _: i32| true;
         let mut cc = ctx(&c);
         cc.solid3 = &solid;
         let e = run(353, 5, &cc);
         assert_eq!(e.buff_time_set, Some(6));
         assert!(!e.delete_buff);
-        // Below the underworld layer → dies before any time pin (`:11793`).
+        // Below the underworld layer → dies before any time pin (`:11868`).
         let mut cc = ctx(&c);
         cc.underworld_layer = 10.0;
         let e = run(353, 5, &cc);
@@ -1002,7 +994,7 @@ mod tests {
 
     #[test]
     fn webbed_locks_the_movement_down_with_the_airborne_epsilon() {
-        // `Player.cs:11863-11881`.
+        // `Player.cs:11938-11956`.
         let c = counts();
         let e = run(149, 5, &ctx(&c));
         assert!(e.webbed && e.webbed_lockdown);
@@ -1016,7 +1008,7 @@ mod tests {
 
     #[test]
     fn werewolf_grants_at_night_with_the_charm_and_dies_otherwise() {
-        // `Player.cs:11893-11910`.
+        // `Player.cs:11968-11985`.
         let c = counts();
         let mut cc = ctx(&c);
         cc.day_time = false;
@@ -1030,11 +1022,11 @@ mod tests {
         assert_eq!(e.stat_defense, 3);
         assert_eq!(e.move_speed, 0.05);
         assert!(!e.delete_buff);
-        // Daytime → DelBuff + the j-- rescan (`:11907-11908`).
+        // Daytime → DelBuff + the j-- rescan (`:11982-11983`).
         let e = run(28, 5, &ctx(&c));
         assert!(e.delete_buff && e.rescan_slot);
         assert!(!e.were_wolf);
-        // Merman suppresses it too (`:11895`).
+        // Merman suppresses it too (`:11970`).
         let mut cc = ctx(&c);
         cc.day_time = false;
         cc.wolf_acc = true;
@@ -1045,7 +1037,7 @@ mod tests {
 
     #[test]
     fn magic_power_adds_the_crit_damage_mana_and_cost_rows() {
-        // `Player.cs:11886-11892`.
+        // `Player.cs:11961-11967`.
         let c = counts();
         let e = run(29, 5, &ctx(&c));
         assert_eq!(e.magic_crit, 2);
@@ -1056,7 +1048,7 @@ mod tests {
 
     #[test]
     fn weak_subtracts_per_slot() {
-        // `Player.cs:11911-11917` — two slots stack like the C# chain.
+        // `Player.cs:11986-11992` — two slots stack like the C# chain.
         let c = counts();
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(1);
@@ -1071,7 +1063,7 @@ mod tests {
 
     #[test]
     fn tipsy_adds_the_ranged_pair_only_with_the_ale_held() {
-        // `Player.cs:11918-11930` — item 3821.
+        // `Player.cs:11993-12005` — item 3821.
         let c = counts();
         let e = run(25, 5, &ctx(&c));
         assert!(e.tipsy);
@@ -1090,7 +1082,7 @@ mod tests {
 
     #[test]
     fn the_well_fed_tiers_carry_the_full_stat_block() {
-        // `Player.cs:11931-11978`.
+        // `Player.cs:12006-12053`.
         let c = counts();
         let e = run(26, 5, &ctx(&c));
         assert!(e.well_fed);
@@ -1119,7 +1111,7 @@ mod tests {
 
     #[test]
     fn hungry_and_starving_negate_the_fed_block_without_move_speed() {
-        // `Player.cs:11979-12008` — no moveSpeed line in either arm.
+        // `Player.cs:12054-12083` — no moveSpeed line in either arm.
         let c = counts();
         let e = run(333, 5, &ctx(&c));
         assert!(e.hungry && !e.starving);
@@ -1135,14 +1127,14 @@ mod tests {
         assert_eq!(e.melee_damage, -0.1);
         assert_eq!(e.minion_kb, -1.0);
         assert_eq!(e.pick_speed, 0.15);
-        // Hearty Meal is a bare flag (`:12009-12012`).
+        // Hearty Meal is a bare flag (`:12084-12087`).
         let e = run(336, 5, &ctx(&c));
         assert!(e.hearty_meal);
     }
 
     #[test]
     fn the_flasks_map_to_melee_enchant_1_through_8() {
-        // `Player.cs:12013-12044` — 72 (Midas) has no arm.
+        // `Player.cs:12088-12119` — 72 (Midas) has no arm.
         let c = counts();
         for (buff, enchant) in [
             (71, 1),
@@ -1164,7 +1156,7 @@ mod tests {
 
     #[test]
     fn the_dot_and_event_flag_arms_set_their_flags() {
-        // `Player.cs:11707-11885` — one assertion per bare-flag arm.
+        // `Player.cs:11782-11960` — one assertion per bare-flag arm.
         let c = counts();
         let rows: &[(i32, fn(&MiscEffects) -> bool)] = &[
             (70, |e| e.venom),
@@ -1197,14 +1189,14 @@ mod tests {
             let e = run(buff, 5, &ctx(&c));
             assert!(check(&e), "buff {buff} flag");
         }
-        // Potion Sickness copies the slot's remaining time (`:11721`).
+        // Potion Sickness copies the slot's remaining time (`:11796`).
         let e = run(21, 1234, &ctx(&c));
         assert_eq!(e.potion_delay, Some(1234));
     }
 
     #[test]
     fn the_mount_arm_pins_10_and_the_water_mounts_add_their_flags() {
-        // `Player.cs:9881-9913`.
+        // `Player.cs:9956-9988`.
         let c = counts();
         // A plain land mount (Rudolph, buff 90) — pin only.
         let e = run(90, 5, &ctx(&c));
@@ -1232,7 +1224,7 @@ mod tests {
         let c = counts();
         let mut e = MiscEffects::default();
         let mut rng = UnifiedRandom::new(1);
-        // 152 (Magic Lantern) is owned by `buff_effects_accessory.rs:356-`
+        // 152 (Magic Lantern) is owned by `buff_effects_accessory.rs:516-`
         // (`magicLantern` bool + proj 492, `Player.cs:11447`), so this table
         // must fall through for it.
         for buff in [0, 1, 2, 14, 46, 59, 110, 152, 156, 216, 999] {

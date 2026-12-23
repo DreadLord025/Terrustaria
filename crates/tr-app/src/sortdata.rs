@@ -60,7 +60,7 @@ impl BoolSet {
 }
 
 
-/// `ItemID.Sets.SortingPriorityMiscAcorns` (`ID/ItemID.cs:1328`).
+/// `ItemID.Sets.SortingPriorityMiscAcorns` (`ID/ItemID.cs:1122`).
 pub const SORTING_PRIORITY_MISC_ACORNS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -69,7 +69,7 @@ pub const SORTING_PRIORITY_MISC_ACORNS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityMiscGems` (`ID/ItemID.cs:1329`).
+/// `ItemID.Sets.SortingPriorityMiscGems` (`ID/ItemID.cs:1124`).
 pub const SORTING_PRIORITY_MISC_GEMS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -77,7 +77,7 @@ pub const SORTING_PRIORITY_MISC_GEMS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityMiscHerbsAndSeeds` (`ID/ItemID.cs:1330`).
+/// `ItemID.Sets.SortingPriorityMiscHerbsAndSeeds` (`ID/ItemID.cs:1126`).
 pub const SORTING_PRIORITY_MISC_HERBS_AND_SEEDS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -86,7 +86,7 @@ pub const SORTING_PRIORITY_MISC_HERBS_AND_SEEDS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityMiscBossBags` (`ID/ItemID.cs:1331`).
+/// `ItemID.Sets.SortingPriorityMiscBossBags` (`ID/ItemID.cs:1128`).
 pub const SORTING_PRIORITY_MISC_BOSS_BAGS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -96,7 +96,7 @@ pub const SORTING_PRIORITY_MISC_BOSS_BAGS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityToolsInstruments` (`ID/ItemID.cs:1332`).
+/// `ItemID.Sets.SortingPriorityToolsInstruments` (`ID/ItemID.cs:1130`).
 pub const SORTING_PRIORITY_TOOLS_INSTRUMENTS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -104,7 +104,7 @@ pub const SORTING_PRIORITY_TOOLS_INSTRUMENTS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityToolsFishing` (`ID/ItemID.cs:1333`).
+/// `ItemID.Sets.SortingPriorityToolsFishing` (`ID/ItemID.cs:1132`).
 pub const SORTING_PRIORITY_TOOLS_FISHING: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -112,7 +112,7 @@ pub const SORTING_PRIORITY_TOOLS_FISHING: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityToolsGolf` (`ID/ItemID.cs:1334`).
+/// `ItemID.Sets.SortingPriorityToolsGolf` (`ID/ItemID.cs:1134`).
 pub const SORTING_PRIORITY_TOOLS_GOLF: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -121,7 +121,7 @@ pub const SORTING_PRIORITY_TOOLS_GOLF: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityToolsKites` (`ID/ItemID.cs:1335`).
+/// `ItemID.Sets.SortingPriorityToolsKites` (`ID/ItemID.cs:1136`).
 pub const SORTING_PRIORITY_TOOLS_KITES: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -131,7 +131,7 @@ pub const SORTING_PRIORITY_TOOLS_KITES: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityToolsKeys` (`ID/ItemID.cs:1336`).
+/// `ItemID.Sets.SortingPriorityToolsKeys` (`ID/ItemID.cs:1138`).
 pub const SORTING_PRIORITY_TOOLS_KEYS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -140,7 +140,7 @@ pub const SORTING_PRIORITY_TOOLS_KEYS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityToolsMisc` (`ID/ItemID.cs:1337`).
+/// `ItemID.Sets.SortingPriorityToolsMisc` (`ID/ItemID.cs:1140`).
 pub const SORTING_PRIORITY_TOOLS_MISC: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -151,7 +151,7 @@ pub const SORTING_PRIORITY_TOOLS_MISC: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityWeaponsRanged` (`ID/ItemID.cs:1338`).
+/// `ItemID.Sets.SortingPriorityWeaponsRanged` (`ID/ItemID.cs:1142`).
 pub const SORTING_PRIORITY_WEAPONS_RANGED: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -159,7 +159,7 @@ pub const SORTING_PRIORITY_WEAPONS_RANGED: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityPotionsBuffs` (`ID/ItemID.cs:1339`).
+/// `ItemID.Sets.SortingPriorityPotionsBuffs` (`ID/ItemID.cs:1144`).
 pub const SORTING_PRIORITY_POTIONS_BUFFS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -167,7 +167,7 @@ pub const SORTING_PRIORITY_POTIONS_BUFFS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityPotionsDyeMaterial` (`ID/ItemID.cs:1340`).
+/// `ItemID.Sets.SortingPriorityPotionsDyeMaterial` (`ID/ItemID.cs:1146`).
 pub const SORTING_PRIORITY_POTIONS_DYE_MATERIAL: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -176,7 +176,7 @@ pub const SORTING_PRIORITY_POTIONS_DYE_MATERIAL: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityMiscImportants` (`ID/ItemID.cs:1341`).
+/// `ItemID.Sets.SortingPriorityMiscImportants` (`ID/ItemID.cs:1148`).
 pub const SORTING_PRIORITY_MISC_IMPORTANTS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -188,7 +188,7 @@ pub const SORTING_PRIORITY_MISC_IMPORTANTS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityWiring` (`ID/ItemID.cs:1342`).
+/// `ItemID.Sets.SortingPriorityWiring` (`ID/ItemID.cs:1150`).
 pub const SORTING_PRIORITY_WIRING: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -198,7 +198,7 @@ pub const SORTING_PRIORITY_WIRING: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityMaterials` (`ID/ItemID.cs:1343`).
+/// `ItemID.Sets.SortingPriorityMaterials` (`ID/ItemID.cs:1152`).
 pub const SORTING_PRIORITY_MATERIALS: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -211,7 +211,7 @@ pub const SORTING_PRIORITY_MATERIALS: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityExtractibles` (`ID/ItemID.cs:1344`).
+/// `ItemID.Sets.SortingPriorityExtractibles` (`ID/ItemID.cs:1154`).
 pub const SORTING_PRIORITY_EXTRACTIBLES: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -219,7 +219,7 @@ pub const SORTING_PRIORITY_EXTRACTIBLES: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityRopes` (`ID/ItemID.cs:1345`).
+/// `ItemID.Sets.SortingPriorityRopes` (`ID/ItemID.cs:1156`).
 pub const SORTING_PRIORITY_ROPES: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -227,7 +227,7 @@ pub const SORTING_PRIORITY_ROPES: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityPainting` (`ID/ItemID.cs:1346`).
+/// `ItemID.Sets.SortingPriorityPainting` (`ID/ItemID.cs:1158`).
 pub const SORTING_PRIORITY_PAINTING: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -235,7 +235,7 @@ pub const SORTING_PRIORITY_PAINTING: IntSet = IntSet {
     ],
 };
 
-/// `ItemID.Sets.SortingPriorityTerraforming` (`ID/ItemID.cs:1347`).
+/// `ItemID.Sets.SortingPriorityTerraforming` (`ID/ItemID.cs:1160`).
 pub const SORTING_PRIORITY_TERRAFORMING: IntSet = IntSet {
     default: -1,
     pairs: &[
@@ -247,7 +247,7 @@ pub const SORTING_PRIORITY_TERRAFORMING: IntSet = IntSet {
     ],
 };
 
-/// `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:45`) — keyed
+/// `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:18`) — keyed
 /// by buff id (`ItemSorting.cs:820`).
 pub const SORTING_PRIORITY_FOOD_BUFFS: IntSet = IntSet {
     default: -1,
@@ -256,7 +256,7 @@ pub const SORTING_PRIORITY_FOOD_BUFFS: IntSet = IntSet {
     ],
 };
 
-/// `IsFood` (`ID/ItemID.cs:498`).
+/// `IsFood` (`ID/ItemID.cs:262`).
 pub const IS_FOOD: BoolSet = BoolSet {
     default: false,
     ids: &[
@@ -269,7 +269,7 @@ pub const IS_FOOD: BoolSet = BoolSet {
     ],
 };
 
-/// `IsBasicFish` (`ID/ItemID.cs:1308`).
+/// `IsBasicFish` (`ID/ItemID.cs:1082`).
 pub const IS_BASIC_FISH: BoolSet = BoolSet {
     default: false,
     ids: &[
@@ -278,7 +278,7 @@ pub const IS_BASIC_FISH: BoolSet = BoolSet {
     ],
 };
 
-/// `IsFishingCrate` (`ID/ItemID.cs:1309`).
+/// `IsFishingCrate` (`ID/ItemID.cs:1084`).
 pub const IS_FISHING_CRATE: BoolSet = BoolSet {
     default: false,
     ids: &[
@@ -287,7 +287,7 @@ pub const IS_FISHING_CRATE: BoolSet = BoolSet {
     ],
 };
 
-/// `Sets.Cart` (`ID/MountID.cs:43`).
+/// `Sets.Cart` (`ID/MountID.cs:23`).
 pub const MOUNT_CART: BoolSet = BoolSet {
     default: false,
     ids: &[
@@ -308,7 +308,7 @@ pub const PROJ_HOOK: BoolSet = BoolSet {
     ],
 };
 
-/// `Sets.DualEquipArmor` (`ID/ItemID.cs:336`).
+/// `Sets.DualEquipArmor` (`ID/ItemID.cs:54`).
 pub const DUAL_EQUIP_ARMOR: BoolSet = BoolSet {
     default: false,
     ids: &[
@@ -316,7 +316,7 @@ pub const DUAL_EQUIP_ARMOR: BoolSet = BoolSet {
     ],
 };
 
-/// `Sets.HasItemSwap` (`ID/ItemID.cs:1385`).
+/// `Sets.HasItemSwap` (`ID/ItemID.cs:1217`).
 pub const HAS_ITEM_SWAP: BoolSet = BoolSet {
     default: false,
     ids: &[
@@ -385,8 +385,8 @@ mod tests {
         assert_eq!(IS_FOOD.ids.len(), 86);
         assert_eq!(PROJ_HOOK.ids.len(), 32);
         assert_eq!(TILE_FRAME_IMPORTANT.ids.len(), 412);
-        assert_eq!(DUAL_EQUIP_ARMOR.ids.len(), 3); // ItemID.cs:336
-        assert_eq!(HAS_ITEM_SWAP.ids.len(), 28);   // ItemID.cs:1385
+        assert_eq!(DUAL_EQUIP_ARMOR.ids.len(), 3); // ItemID.cs:54
+        assert_eq!(HAS_ITEM_SWAP.ids.len(), 28);   // ItemID.cs:1217
         assert!(SORTING_PRIORITY_MISC_ACORNS.get(5518) == 1);
     }
 }

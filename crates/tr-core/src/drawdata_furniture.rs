@@ -7,24 +7,24 @@
 //! two stay disjoint (waves A/B own `drawdata.rs`/`tree.rs`/`drawdata_anim.rs`).
 //!
 //! Sources (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs`):
-//! - big-animal cages   `case 275..` group :5629-5755
-//! - small-animal cages `case 285..` group :5756-5832
+//! - big-animal cages   `case 275..` group :5737-5863
+//! - small-animal cages `case 285..` group :5864-5940
 //! - water-animal cages (fish bowls / fairy jars / butterfly jars /
-//!   dragonfly jars)    :5833-5897
-//! - jellyfish cages    :5898-5907
-//! - the cage index probes `GetWaterAnimalCageFrame` :6528-6533,
-//!   `GetSmallAnimalCageFrame` :6535-6540, `GetBigAnimalCageFrame` :6542-6547
-//! - the chest rewrite `CacheSpecialDraws_Part2` :4287-4330 is NOT ported
+//!   dragonfly jars)    :5941-6006
+//! - jellyfish cages    :6007-6017
+//! - the cage index probes `GetWaterAnimalCageFrame` :6651-6656,
+//!   `GetSmallAnimalCageFrame` :6658-6663, `GetBigAnimalCageFrame` :6665-6670
+//! - the chest rewrite `CacheSpecialDraws_Part2` :4319-4392 is NOT ported
 //!   here — keep-one (W4-f16): the sole rewrite lives in
 //!   `tr-render/src/chest_frames.rs::chest_frame_adjust` (the W4-d58 move
 //!   of the S1-G-1e slice, wired by `render/tiles.rs::draw_tiles` at the
-//!   `DrawSingleTile` `:993` position, before the source rect `:1007`).
+//!   `DrawSingleTile` `:1002` position, before the source rect `:1016`).
 //!   Only the `TileID.Sets.BasicChest = CreateBoolSet(21, 467)` set probe
-//!   ([`is_basic_chest`], TileID.cs:570) stays here for the wiring's gate.
+//!   ([`is_basic_chest`], ID/TileID.cs:315) stays here for the wiring's gate.
 //!
 //! The `Main.*CageFrame` tables are animator state (`Main.cageFrames = 25`,
-//! Main.cs:66901; the tables are advanced by `Main.AnimateTiles_CritterCages`,
-//! Main.cs:13511+, on `Main.rand` — NOT ported here, it is the animator's
+//! Main.cs:1544; the tables are advanced by `Main.AnimateTiles_CritterCages`,
+//! Main.cs:13784+, on `Main.rand` — NOT ported here, it is the animator's
 //! scope). Like `tile_frame` in `draw_data`, the tables ride in as a lookup
 //! parameter: all-zero tables are the exact vanilla t=0 state and reproduce
 //! the static arms' output byte-for-byte. No RNG is drawn in this module —
@@ -32,11 +32,11 @@
 
 use crate::drawdata::TileDrawData;
 
-/// `Main.cageFrames` (Main.cs:66901) — the cage animation slot count.
+/// `Main.cageFrames` (Main.cs:1544) — the cage animation slot count.
 pub const CAGE_FRAMES: i32 = 25;
 
 /// One `Main.*CageFrame` table (the names follow the C# fields, Main.cs:
-/// 66902-66972). 1-D tables use `row == 0`; the 2-D tables (`Scorpion`,
+/// 1548-1688). 1-D tables use `row == 0`; the 2-D tables (`Scorpion`,
 /// `Slug`, `Butterfly`, `Dragonfly`, `Jellyfish`) carry the C# first index.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CageAnim {
@@ -53,7 +53,7 @@ pub enum CageAnim {
     RedBird,
     Macaw,
     /// `Main.scorpionCageFrame[0, i]` — both scorpion cages read row 0
-    /// (TileDrawing.cs:5735-5738).
+    /// (TileDrawing.cs:5843-5846).
     Scorpion,
     Penguin,
     Seahorse,
@@ -64,7 +64,7 @@ pub enum CageAnim {
     Grasshopper,
     Mouse,
     Worm,
-    /// `Main.slugCageFrame[typeCache - 392, i]` (TileDrawing.cs:5810-5814).
+    /// `Main.slugCageFrame[typeCache - 392, i]` (TileDrawing.cs:5918-5922).
     Slug,
     Maggot,
     Rat,
@@ -73,15 +73,15 @@ pub enum CageAnim {
     FishBowl,
     LavaFishBowl,
     FairyJar,
-    /// `Main.butterflyCageFrame[num8, i]` (TileDrawing.cs:5876-5881).
+    /// `Main.butterflyCageFrame[num8, i]` (TileDrawing.cs:5969-5991).
     Butterfly,
-    /// `Main.dragonflyJarFrame[typeCache - 521, i]` (TileDrawing.cs:5895).
+    /// `Main.dragonflyJarFrame[typeCache - 521, i]` (TileDrawing.cs:6003-6004).
     Dragonfly,
-    /// `Main.jellyfishCageFrame[typeCache - 316, i]` (TileDrawing.cs:5905).
+    /// `Main.jellyfishCageFrame[typeCache - 316, i]` (TileDrawing.cs:6014-6015).
     Jellyfish,
 }
 
-/// `TileDrawing.GetWaterAnimalCageFrame` (TileDrawing.cs:6528-6533):
+/// `TileDrawing.GetWaterAnimalCageFrame` (TileDrawing.cs:6651-6656):
 /// `(x - fx/18) / 2 * ((y - fy/18) / 3) % Main.cageFrames`. C# integer
 /// division truncates toward zero and `%` keeps the sign — Rust matches.
 pub fn water_animal_cage_frame(x: i32, y: i32, fx: i32, fy: i32, cage_frames: i32) -> i32 {
@@ -90,7 +90,7 @@ pub fn water_animal_cage_frame(x: i32, y: i32, fx: i32, fy: i32, cage_frames: i3
     num / 2 * (num2 / 3) % cage_frames
 }
 
-/// `TileDrawing.GetSmallAnimalCageFrame` (TileDrawing.cs:6535-6540):
+/// `TileDrawing.GetSmallAnimalCageFrame` (TileDrawing.cs:6658-6663):
 /// `(x - fx/18) / 3 * ((y - fy/18) / 3) % Main.cageFrames`.
 pub fn small_animal_cage_frame(x: i32, y: i32, fx: i32, fy: i32, cage_frames: i32) -> i32 {
     let num = x - fx / 18;
@@ -98,7 +98,7 @@ pub fn small_animal_cage_frame(x: i32, y: i32, fx: i32, fy: i32, cage_frames: i3
     num / 3 * (num2 / 3) % cage_frames
 }
 
-/// `TileDrawing.GetBigAnimalCageFrame` (TileDrawing.cs:6542-6547):
+/// `TileDrawing.GetBigAnimalCageFrame` (TileDrawing.cs:6665-6670):
 /// `(x - fx/18) / 6 * ((y - fy/18) / 4) % Main.cageFrames`.
 pub fn big_animal_cage_frame(x: i32, y: i32, fx: i32, fy: i32, cage_frames: i32) -> i32 {
     let num = x - fx / 18;
@@ -110,14 +110,14 @@ pub fn big_animal_cage_frame(x: i32, y: i32, fx: i32, fy: i32, cage_frames: i32)
 /// `(table, row, stride, big_index)` — `stride` is the C# `* 54` (big) or
 /// `* 36` (small/water/jellyfish) multiplier, `big_index` selects the
 /// `Get*AnimalCageFrame` probe. `None` for non-cage kinds.
-/// (TileDrawing.cs:5674-5753 big, :5783-5830 small, :5833-5897 water,
-/// :5898-5907 jellyfish.)
+/// (TileDrawing.cs:5782-5862 big, :5891-5939 small, :5941-6006 water,
+/// :6007-6017 jellyfish.)
 fn cage_table(kind: u16) -> Option<(CageAnim, i32, i32, u8)> {
     const BIG: u8 = 0;
     const SMALL: u8 = 1;
     const WATER: u8 = 2;
     Some(match kind {
-        // Big-animal group (TileDrawing.cs:5674-5753), stride 54.
+        // Big-animal group (TileDrawing.cs:5782-5862), stride 54.
         275 | 359 | 599..=605 => (CageAnim::Bunny, 0, 54, BIG),
         550 | 551 => (CageAnim::Turtle, 0, 54, BIG),
         542 => (CageAnim::Owl, 0, 54, BIG),
@@ -134,7 +134,7 @@ fn cage_table(kind: u16) -> Option<(CageAnim, i32, i32, u8)> {
         309 => (CageAnim::Penguin, 0, 54, BIG),
         558 | 559 => (CageAnim::Seahorse, 0, 54, BIG),
         710 => (CageAnim::Pufferfish, 0, 54, BIG),
-        // Small-animal group (TileDrawing.cs:5783-5830), stride 36.
+        // Small-animal group (TileDrawing.cs:5891-5939), stride 36.
         285 => (CageAnim::Snail, 0, 36, SMALL),
         286 | 582 => (CageAnim::Snail2, 0, 36, SMALL),
         298 | 361 => (CageAnim::Frog, 0, 36, SMALL),
@@ -146,29 +146,29 @@ fn cage_table(kind: u16) -> Option<(CageAnim, i32, i32, u8)> {
         533 => (CageAnim::Rat, 0, 36, SMALL),
         538 | 544 | 629 => (CageAnim::Ladybug, 0, 36, SMALL),
         555 | 556 => (CageAnim::WaterStrider, 0, 36, SMALL),
-        // Water-animal group (TileDrawing.cs:5833-5897), stride 36.
+        // Water-animal group (TileDrawing.cs:5941-6006), stride 36.
         282 | 505 | 543 => (CageAnim::FishBowl, 0, 36, WATER),
         598 => (CageAnim::LavaFishBowl, 0, 36, WATER),
         568..=570 => (CageAnim::FairyJar, 0, 36, WATER),
-        // num8 = typeCache - 288, except 360/580/620 -> 8 (:5876-5880).
+        // num8 = typeCache - 288, except 360/580/620 -> 8 (:5984-5988).
         288..=295 => (CageAnim::Butterfly, kind as i32 - 288, 36, WATER),
         360 | 580 | 620 => (CageAnim::Butterfly, 8, 36, WATER),
         521..=527 => (CageAnim::Dragonfly, kind as i32 - 521, 36, WATER),
-        // Jellyfish cages read the SMALL index (TileDrawing.cs:5898-5907).
+        // Jellyfish cages read the SMALL index (TileDrawing.cs:6007-6017).
         316..=318 => (CageAnim::Jellyfish, kind as i32 - 316, 36, SMALL),
         _ => return None,
     })
 }
 
-/// The four cage `case` groups' full draw metrics (TileDrawing.cs:5629-5907):
+/// The four cage `case` groups' full draw metrics (TileDrawing.cs:5737-6017):
 /// `tileTop = 2` plus the per-animal `addFrY = Main.<table>[row, idx] * stride`
-/// rewrite (the pufferfish also rewrites `addFrX`, :5746-5752). Returns `None`
+/// rewrite (the pufferfish also rewrites `addFrX`, :5854-5860). Returns `None`
 /// for non-cage kinds — the caller keeps the `draw_data` table's result.
 ///
 /// `frame_of(table, row, idx)` reads the animator's `Main.*CageFrame` tables;
 /// an all-zero lookup is the vanilla t=0 state (the tables start zeroed,
-/// Main.cs:66902-66972, and only `AnimateTiles_CritterCages` moves them).
-/// The `Main.critterCage = true` side effect (:5672 etc.) gates that animator
+/// Main.cs:1548-1688, and only `AnimateTiles_CritterCages` moves them).
+/// The `Main.critterCage = true` side effect (:5780 etc.) gates that animator
 /// and is not draw state — it stays with the animator port.
 pub fn cage_draw_data(
     kind: u16,
@@ -193,7 +193,7 @@ pub fn cage_draw_data(
     };
     let frame = frame_of(table, row, idx);
     if table == CageAnim::Pufferfish {
-        // `case 710` (TileDrawing.cs:5746-5752): the frame value splits into
+        // `case 710` (TileDrawing.cs:5854-5860): the frame value splits into
         // a 108-wide column block and a 54-tall row within it.
         let num9 = frame / 33;
         data.add_fr_x = (108 * num9) as i16;
@@ -204,30 +204,30 @@ pub fn cage_draw_data(
     Some(data)
 }
 
-/// `TileID.Sets.BasicChest = CreateBoolSet(21, 467)` (TileID.cs:570) — the
+/// `TileID.Sets.BasicChest = CreateBoolSet(21, 467)` (ID/TileID.cs:315) — the
 /// gate the chest rewrite's wiring reads (`CacheSpecialDraws_Part2`,
-/// `TileDrawing.cs:4289`). The rewrite itself is keep-one in
+/// `TileDrawing.cs:4319-4392`). The rewrite itself is keep-one in
 /// `tr-render/src/chest_frames.rs::chest_frame_adjust` (W4-d58 / W4-f16).
 pub fn is_basic_chest(kind: u16) -> bool {
     kind == 21 || kind == 467
 }
 
 /// Whether `kind` is one of the 92 critter-cage kinds (any of the four
-/// `case` groups, `TileDrawing.cs:5629-5907`). The tile draw raises
-/// `Main.critterCage = true` for every cage cell (`:5672`/`:5781`/`:5838`
+/// `case` groups, `TileDrawing.cs:5737-6017`). The tile draw raises
+/// `Main.critterCage = true` for every cage cell (`:5780`/`:5889`/`:5946`
 /// etc.), gating `AnimateTiles_CritterCages`; the port's draw seam uses
 /// this to set the flag for ANY cage kind (the animator is whole, W4-g34).
 /// Whether a kind rides one of the four cage `case` groups — the G6 key's
 /// in-view gate for the cage animator (the `TileAnimator::is_animated_kind`
 /// convention) and the draw's `Main.critterCage` set probe
-/// (TileDrawing.cs:5672 etc.).
+/// (TileDrawing.cs:5780 etc.).
 pub fn is_cage_kind(kind: u16) -> bool {
     cage_table(kind).is_some()
 }
 
 /// The W4-g34 lane-2 census boundary: the small-animal cage tail (d64
-/// batch 2, `TileDrawing.cs:5783-5830`) plus the water-animal + jellyfish
-/// cages (d64 batch 3, `:5833-5907`). The big-cage ids + snail 285 (the d63
+/// batch 2, `TileDrawing.cs:5891-5939`) plus the water-animal + jellyfish
+/// cages (d64 batch 3, `:5941-6017`). The big-cage ids + snail 285 (the d63
 /// quarter list) are g33's half. The 50 ids here are exactly the second
 /// half of the census's PORTED-UNWIRED list. Since the union wiring
 /// (research/197) the LIVE draw + G6 gates use [`is_cage_kind`] (all 92);
@@ -268,14 +268,14 @@ pub fn is_lane2_cage_kind(kind: u16) -> bool {
 /// animator lands).
 ///
 /// W4-f16 keep-one: the chest half is GONE — the `CacheSpecialDraws_Part2`
-/// rewrite (`TileDrawing.cs:4289-4330`) lives once in
+/// rewrite (`TileDrawing.cs:4319-4392`) lives once in
 /// `tr-render::chest_frame_adjust` (the W4-d58 move + wiring), applied by
 /// `render/tiles.rs::draw_tiles` after the whole `GetTileDrawData` dispatch
-/// (`DrawSingleTile` :993) and before the source rect (:1007). The former
+/// (`DrawSingleTile` :1002) and before the source rect (:1016). The former
 /// `chest_draw_rewrite` here was a second port of the same block with zero
 /// live callers (the d62 finding); its behaviour pins ride the survivor's
 /// witnesses. Wiring note for the cage half (S1-F-9 merge / W4-f14): it
-/// REPLACES the static cage arms of `drawdata.rs` (the `:5629-5907`
+/// REPLACES the static cage arms of `drawdata.rs` (the `:5737-6017`
 /// deviation arms) inside the table.
 pub fn furniture_post_pass(
     kind: u16,
@@ -298,12 +298,12 @@ mod tests {
     use crate::drawdata::draw_data;
 
     /// The vanilla t=0 cage tables: every `Main.*CageFrame` starts zeroed
-    /// (Main.cs:66902-66972).
+    /// (Main.cs:1548-1688).
     fn zero_tables(_: CageAnim, _: i32, _: i32) -> i32 {
         0
     }
 
-    // ---- the index probes (TileDrawing.cs:6528-6547) ----
+    // ---- the index probes (TileDrawing.cs:6651-6670) ----
 
     #[test]
     fn cage_index_probes_match_the_csharp_arithmetic() {
@@ -342,7 +342,7 @@ mod tests {
         assert_eq!(d.top, 2);
         assert_eq!(d.add_fr_y, (fake_tables(CageAnim::Bunny, 0, 6) * 54) as i16);
         assert_eq!(d.add_fr_x, 0);
-        // Every big-group id picks its C# table (TileDrawing.cs:5674-5745).
+        // Every big-group id picks its C# table (TileDrawing.cs:5782-5862).
         let picks: &[(u16, CageAnim)] = &[
             (275, CageAnim::Bunny),
             (359, CageAnim::Bunny),
@@ -387,7 +387,7 @@ mod tests {
 
     #[test]
     fn pufferfish_splits_the_frame_into_column_and_row() {
-        // case 710 (TileDrawing.cs:5746-5752): num9 = frame / 33.
+        // case 710 (TileDrawing.cs:5854-5860): num9 = frame / 33.
         let d = cage(710, 12, 12, 0, 0);
         let f = fake_tables(CageAnim::Pufferfish, 0, 6);
         let n9 = f / 33;
@@ -469,7 +469,7 @@ mod tests {
 
     #[test]
     fn jellyfish_cages_use_the_small_probe() {
-        // case 316-318 (TileDrawing.cs:5898-5907): SMALL index, row kind-316.
+        // case 316-318 (TileDrawing.cs:6007-6017): SMALL index, row kind-316.
         for kind in 316..=318u16 {
             let d = cage(kind, 12, 12, 0, 0);
             assert_eq!(
@@ -512,7 +512,7 @@ mod tests {
 
     #[test]
     fn basic_chest_set_probe_and_post_pass_leaves_chests_to_the_survivor() {
-        // TileID.Sets.BasicChest (TileID.cs:570) — the wiring's gate.
+        // TileID.Sets.BasicChest (ID/TileID.cs:315) — the wiring's gate.
         assert!(is_basic_chest(21) && is_basic_chest(467));
         assert!(!is_basic_chest(441)); // BasicChestFake is a different set
         // A cage cell goes through the cage rewrite.
@@ -534,10 +534,10 @@ mod tests {
     }
 
     /// W4-f16 keep-one witness (the d62 finding): the chest half of
-    /// `CacheSpecialDraws_Part2` (TileDrawing.cs:4289-4330) must exist ONCE
+    /// `CacheSpecialDraws_Part2` (TileDrawing.cs:4319-4392) must exist ONCE
     /// — in `tr-render/src/chest_frames.rs::chest_frame_adjust` (the W4-d58
     /// keep-one move of the S1-G-1e slice, wired by `draw_tiles` at the
-    /// `DrawSingleTile` :993 position). The former `chest_draw_rewrite`
+    /// `DrawSingleTile` :1002 position). The former `chest_draw_rewrite`
     /// here was a dead second port of the same block; this pins that no
     /// rewrite maths creeps back into the cage module.
     #[test]
@@ -603,7 +603,7 @@ mod tests {
 
     #[test]
     fn tables_chests_containers_are_18_on_the_seam_row() {
-        // case 14/21/411/467/469 (TileDrawing.cs:4943-4952).
+        // case 14/21/411/467/469 (TileDrawing.cs:5028-5037).
         for kind in [14, 21, 411, 467, 469] {
             assert_eq!(
                 draw_data(kind, 0, 0, 0, 18, 0, false).height,
@@ -621,7 +621,7 @@ mod tests {
 
     #[test]
     fn chairs_and_toilets_are_18_on_the_40_stride_seam() {
-        // case 15/497 (TileDrawing.cs:4953-4959): fy % 40 == 18.
+        // case 15/497 (TileDrawing.cs:5038-5044): fy % 40 == 18.
         for kind in [15, 497] {
             assert_eq!(draw_data(kind, 0, 0, 0, 18, 0, false).height, 18);
             assert_eq!(draw_data(kind, 0, 0, 0, 58, 0, false).height, 18);
@@ -632,7 +632,7 @@ mod tests {
 
     #[test]
     fn beds_unwind_the_2016_style_stride() {
-        // case 79 (TileDrawing.cs:4909-4916): height 18 always; style block
+        // case 79 (TileDrawing.cs:4994-5001): height 18 always; style block
         // n23 = fy / 2016 moves addFrX by 144 and unwinds addFrY.
         let d = draw_data(79, 0, 0, 0, 0, 0, false);
         assert_eq!((d.height, d.add_fr_x, d.add_fr_y), (18, 0, 0));
@@ -640,14 +640,14 @@ mod tests {
         assert_eq!((d.height, d.add_fr_x, d.add_fr_y), (18, 144, -2016));
         let d = draw_data(79, 0, 0, 0, 2016, 1, false);
         assert_eq!(d.add_fr_y, 38 - 2016);
-        // Bathtubs (90) share the stride without the height (:4917-4923).
+        // Bathtubs (90) share the stride without the height (:5002-5008).
         let d = draw_data(90, 0, 0, 0, 2016, 0, false);
         assert_eq!((d.height, d.add_fr_x, d.add_fr_y), (16, 144, -2016));
     }
 
     #[test]
     fn workbenches_unwind_the_stride_from_frame_x() {
-        // case 18 (TileDrawing.cs:4924-4930): n21 = fx / 2016.
+        // case 18 (TileDrawing.cs:5009-5015): n21 = fx / 2016.
         let d = draw_data(18, 0, 0, 2016, 0, 0, false);
         assert_eq!((d.add_fr_x, d.add_fr_y), (-2016, 20));
         let d = draw_data(18, 0, 0, 2016, 0, 2, false);
@@ -658,7 +658,7 @@ mod tests {
 
     #[test]
     fn sinks_and_crates_are_18_on_the_38_stride_seam() {
-        // case 172/376 (TileDrawing.cs:4960-4966): fy % 38 == 18.
+        // case 172/376 (TileDrawing.cs:5045-5051): fy % 38 == 18.
         for kind in [172, 376] {
             assert_eq!(draw_data(kind, 0, 0, 0, 18, 0, false).height, 18);
             assert_eq!(draw_data(kind, 0, 0, 0, 56, 0, false).height, 18);
@@ -668,7 +668,7 @@ mod tests {
 
     #[test]
     fn anvil_furnace_beam_group_is_18_tall() {
-        // case 16-group (TileDrawing.cs:4880-4908).
+        // case 16-group (TileDrawing.cs:4965-4993).
         for kind in [
             16, 17, 26, 32, 69, 72, 77, 124, 137, 138, 352, 462, 487, 488, 574, 575, 576, 577, 578,
             664, 695, 704, 712, 713, 714, 715, 716,
@@ -680,7 +680,7 @@ mod tests {
 
     #[test]
     fn pot_statue_dresser_group_sits_2_low() {
-        // case 28-group (TileDrawing.cs:5258-5275): tileTop = 2.
+        // case 28-group (TileDrawing.cs:5349-5366): tileTop = 2.
         for kind in [
             28, 105, 470, 475, 506, 547, 548, 552, 560, 597, 613, 621, 622, 623, 653, 699,
         ] {

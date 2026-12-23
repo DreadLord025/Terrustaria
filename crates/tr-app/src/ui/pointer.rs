@@ -5,7 +5,7 @@
 //!
 //! Screen-model ruling (plan §"Chosen Approach"): this is a **pure** port — no
 //! `UserInterface` object, no gamepad. History/`GoBack` lives in
-//! `ui/state_stack.rs` (`UserInterface.cs:276-322`); its `GoBack` is verified
+//! `ui/state_stack.rs` (`UserInterface.cs:280-326`); its `GoBack` is verified
 //! dead code in 1.4.5.8 (2026-11-20 grep: all 8 `GoBack()` hits are screens'
 //! own private helpers, e.g. `UIWorldCreation.cs:670-674` →
 //! `Main.OpenWorldSelectUI()`, never `UserInterface.GoBack`). The machine holds
@@ -17,7 +17,7 @@
 //! (`UICharacterCreation.cs:1207/:2378`, `UIWorldCreation.cs:667/:1375`,
 //! `UIWorldCreationAdvanced.cs:472/:530`,
 //! `UIWorldCreationAdvancedSecretSeedsList.cs:383/:410`) — zero callers of
-//! `UserInterface.GoBack` (`UserInterface.cs:305-313`), so the `_history`
+//! `UserInterface.GoBack` (`UserInterface.cs:309-317`), so the `_history`
 //! list (`:51`, appended by `SetState` `:317-321`) is write-only in
 //! 1.4.5.8. The machine holds the *timing* half of the C# and is fed
 //! element ids by its callers, so the screens keep drawing and hit-testing

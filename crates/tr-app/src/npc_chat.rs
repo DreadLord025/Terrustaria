@@ -1,4 +1,4 @@
-//! `NPC.GetChat` (`NPC.cs:93766-94821`): the town NPCs' chatter — the
+//! `NPC.GetChat` (`NPC.cs:95052-96408`): the town NPCs' chatter — the
 //! dialog the C#'s `NPCInteractions` shows when the player talks to a town
 //! NPC.
 //!
@@ -15,7 +15,7 @@ use crate::npc::{Npc, NpcKind};
 /// The C# reads them off `Main`/`Main.player[Main.myPlayer]`/`NPC` statics;
 /// the port passes them in so the chain stays a pure function of the state.
 pub struct ChatContext<'a> {
-    /// The live NPC list — the seventeen presence flags (`NPC.cs:93788-93864`).
+    /// The live NPC list — the seventeen presence flags (`NPC.cs:95077-95150`).
     pub npcs: &'a [Npc],
     /// `Main.rand.Next(n)` — the caller's stream.
     pub rng: &'a mut dyn FnMut(i32) -> i32,
@@ -52,7 +52,7 @@ pub struct ChatContext<'a> {
     /// `DD2Event.DownedInvasionT2`.
     pub dd2_downed_t2: bool,
     /// `DD2Event.DownedInvasionT3` — the Bartender's tier line
-    /// (`Lang.cs:335`).
+    /// (`Lang.cs:348-368`).
     pub dd2_downed_t3: bool,
     /// `DD2Event.Ongoing`.
     pub dd2_ongoing: bool,
@@ -94,10 +94,10 @@ impl ChatContext<'_> {
     }
 }
 
-/// `Player.NormalizedLuck` (`Player.cs:4107-4122`): the raw `Player.luck`
+/// `Player.NormalizedLuck` (`Player.cs:4094-4109`): the raw `Player.luck`
 /// divided by its sign's cap (`luckMaximumCap = 1f`, `luckMinimumCap =
-/// -0.7f`, `:3088-3090`), clamped to [-1, 1]. The wizard's luck-band gate
-/// (`NPC.cs:94848`) reads THIS value, not the raw unclamped luck.
+/// -0.7f`, `:3072-3074`), clamped to [-1, 1]. The wizard's luck-band gate
+/// (`NPC.cs:96435`) reads THIS value, not the raw unclamped luck.
 pub(crate) fn normalized_luck(luck: f32) -> f32 {
     let value = if luck > 0.0 {
         luck / 1.0
@@ -109,14 +109,12 @@ pub(crate) fn normalized_luck(luck: f32) -> f32 {
     value.clamp(-1.0, 1.0)
 }
 
-/// The seventeen presence flags (`NPC.cs:93788-93864`): which town NPCs
+/// The seventeen presence flags (`NPC.cs:95077-95150`): which town NPCs
 /// exist. The C# sets them by the NPC **type** — 17/18/19/20/37/38/124/
 /// 107/54/160/178/229/209/208/353/22/441 for `flag`..`flag17`.
 ///
-/// W4-d120: the Truffle (160), Steampunker (178) and Cyborg (209) kinds
-/// are ported (the claim doc); the Old Man (37) and Pirate (229) ride the
-/// d34/d37 lanes — their flags light up when those kinds merge (the scan
-/// keys on `cs_id`, the vanilla type every lane keeps).
+/// The scanned kinds are all ported (OldMan 37, Pirate 229, ...); the scan
+/// keys on `cs_id`, the vanilla type every lane keeps.
 #[derive(Clone, Copy, Default)]
 struct Flags {
     /// 17 — the Merchant (`flag`).
@@ -189,14 +187,14 @@ impl Flags {
     }
 }
 
-/// `NPC.GetChat` (`NPC.cs:93766-94820`): the NPC's line. The pending
-/// conditional dialogue (`nextDialogue`, `:93768-93771`) is consumed by
+/// `NPC.GetChat` (`NPC.cs:95052-96408`): the NPC's line. The pending
+/// conditional dialogue (`nextDialogue`, `:95054-95057`) is consumed by
 /// the caller (`talk_to_npc` — the cake gift needs the App); this ladder
 /// is the `nextDialogue == null` body.
-/// `NPC.CheckDialogue` (`NPC.cs:90519-90532`, called at `:90510` inside
+/// `NPC.CheckDialogue` (`NPC.cs:91758-91771`, called at `:91749` inside
 /// `UpdateNPC`): every 10th tick (`(GameUpdateCount + whoAmI) % 10 == 0`)
 /// re-probe the registry (`ConditionalDialogue.TryGetPendingDialogue`,
-/// `ConditionalDialogue.cs:85-102` — the probe REPLACES the pending row,
+/// `ConditionalDialogue.cs:76-93` — the probe REPLACES the pending row,
 /// clearing it when no condition holds); on the other nine ticks a pending
 /// row whose condition failed clears immediately. The `netMode != 2` gate
 /// lives at the caller (`world_sim/npcs.rs::update_npcs`, `NPC.cs:91760`:
@@ -219,9 +217,9 @@ pub fn check_dialogue(npc: &mut Npc, update_count: u32, who: u32, free_cake: boo
 }
 
 /// `ConditionalDialogue.TryGetPendingDialogue`'s registry scan: `Init`
-/// (`ConditionalDialogue.cs:122-125`) registers exactly one row —
+/// (`ConditionalDialogue.cs:113-116`) registers exactly one row —
 /// `FreeCakeDialogue` on type 208 (the Party Girl), condition `NPC.freeCake`
-/// (`:51-56`). Every other type answers `false` (a null registry list).
+/// (`:44-47`). Every other type answers `false` (a null registry list).
 fn pending_dialogue(kind: NpcKind, free_cake: bool) -> bool {
     kind == NpcKind::PartyGirl && free_cake
 }
@@ -232,28 +230,29 @@ fn conditions_met(kind: NpcKind, free_cake: bool) -> bool {
 }
 
 /// `FreeCakeDialogue.GetChatAndClearCondition`
-/// (`ConditionalDialogue.cs:58-66`): the text half —
+/// (`ConditionalDialogue.cs:49-57`): the text half —
 /// `PartyGirlSpecialText.Cake{Main.rand.Next(1, 4)}` (the draw rides the
 /// caller's `Main.rand` stream, the `GetChat` contract; it fires after the
 /// gift). The side effects (`NPC.freeCake = false`, the `SendData(51)` net
 /// sync, the `QuickSpawnItem(3750, GiftRecieved)` cake gift) ride the
-/// caller's `kind == PartyGirl && free_cake` arm in
-/// `world_sim::npcs::talk_to_npc`, which gifts BEFORE this text is drawn.
+/// caller's latched `next_dialogue` PartyGirl arm in
+/// `world_sim::npcs::talk_to_npc` (matching `NPC.cs:95054-95057`,
+/// `ConditionalDialogue.cs:49-57`), which gifts BEFORE this text is drawn.
 fn cake_chat(ctx: &mut ChatContext) -> String {
     let n = ctx.next_range(1, 4);
     crate::lang::text(&format!("PartyGirlSpecialText.Cake{n}"))
 }
 
-/// `NPC.GetChat` (`NPC.cs:93766-94800`): the NPC's line.
+/// `NPC.GetChat` (`NPC.cs:95052-96408`): the NPC's line.
 pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
-    // `:93768-93771`: the pending conditional dialogue wins BEFORE the
+    // `:95054-95057`: the pending conditional dialogue wins BEFORE the
     // Joja-cola/Dryad re-roll resets and the per-kind ladder.
     if npc.next_dialogue {
         return cake_chat(ctx);
     }
     let flags = Flags::scan(ctx.npcs);
     // `NPC.homeless` — the port's `Npc` keeps the home as `Option`, so
-    // "homeless" is "no home assigned" (`NPC.cs:6551-6553`).
+    // "homeless" is "no home assigned" (`NPC.cs:6557`).
     let homeless = npc.homeless || npc.home.is_none();
     let ty = npc.kind.cs_id();
     match npc.kind {
@@ -261,13 +260,13 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
         NpcKind::Nurse => nurse(ctx, &flags),
         NpcKind::ArmsDealer => arms_dealer(ctx, &flags),
         NpcKind::Dryad => dryad(ctx, &flags),
-        NpcKind::BoundGoblin => crate::lang::dialog(120), // `:94072-94075` (105)
+        NpcKind::BoundGoblin => crate::lang::dialog(120), // `:95530-95533` (105)
         NpcKind::Demolitionist => demolitionist(ctx, &flags),
         NpcKind::Clothier => clothier(ctx, &flags),
         NpcKind::GoblinTinkerer => goblin_tinkerer(ctx, &flags, homeless),
         NpcKind::BoundWizard => crate::lang::dialog(137),
         NpcKind::Wizard => wizard(ctx, &flags, homeless),
-        NpcKind::BoundMechanic => crate::lang::dialog(156), // `:94215-94218` (123)
+        NpcKind::BoundMechanic => crate::lang::dialog(156), // `:95680-95683` (123)
         NpcKind::Mechanic => mechanic(ctx, &flags, homeless),
         NpcKind::Guide => guide(ctx, &flags),
         NpcKind::PartyGirl => party_girl(ctx, &flags),
@@ -275,7 +274,7 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
         NpcKind::Painter => painter(ctx, &flags),
         NpcKind::WitchDoctor => witch_doctor(ctx, &flags),
         NpcKind::WebbedStylist => {
-            // `:94610-94613` (354) — `Lang.dialog(Main.rand.Next(315, 319))`.
+            // `:96113-96116` (354) — `Lang.dialog(Main.rand.Next(315, 319))`.
             let n = ctx.next_range(315, 319);
             crate::lang::dialog(n)
         }
@@ -289,7 +288,7 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
         NpcKind::TaxCollector => tax_collector(ctx, &flags),
         NpcKind::DD2Bartender => bartender(ctx, ty),
         NpcKind::SleepingGolfer => {
-            // `:94788-94791` (589) — the first-meeting pair.
+            // `:96351-96354` (589) — the first-meeting pair.
             if ctx.next(2) != 0 {
                 crate::lang::text("GolferSpecialText.FirstMeeting2")
             } else {
@@ -306,35 +305,34 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
         NpcKind::Steampunker => steampunker(ctx, &flags),
         NpcKind::Cyborg => cyborg(ctx, &flags),
         NpcKind::BartenderUnconscious => {
-            // `:94780-94783` (579) — the fixed first-meeting line, no draw.
+            // `:96343-96346` (579) — the fixed first-meeting line, no draw.
             crate::lang::text("BartenderSpecialText.FirstMeeting")
         }
-        // W4-d120 — the sibling lanes' kinds (OldMan 37 = d34, Pirate 229
-        // = d37, SkeletonMerchant 453 = d40): the arms key on the VANILLA
-        // type so they compile before the kinds merge and go live the
-        // moment they do (`cs_id` keeps the vanilla ids on every lane).
+        // OldMan 37, Pirate 229 and SkeletonMerchant 453 are landed kinds;
+        // this arm still dispatches on the vanilla type through `cs_id`
+        // (every kind keeps its vanilla id).
         _ => match ty {
             37 => old_man(ctx),
             229 => pirate(ctx),
             453 => skeleton_merchant(ctx),
-            // W4-d120 final census: the LAST unported GetChat arms — the
-            // town pets (d43 kinds) and the town slimes (the f43 spawn
-            // lane), keyed on the vanilla type like the three above.
-            // `:94804-94815` — the event text, else the dot-less
-            // `<Pet>Chatter.Chatter` category (`Lang.cs:360-373`).
+            // The town pets (TownCat/TownDog/TownBunny, 637/638/656) and
+            // the town slimes (TownSlimeBlue..TownSlimeCopper) are landed
+            // kinds and reach this arm through `cs_id`.
+            // `:96391-96402` — the event text, else the dot-less
+            // `<Pet>Chatter.Chatter` category (`Lang.cs:390-403`).
             637 => pet_chat(ctx, "Cat"),
             638 => pet_chat(ctx, "Dog"),
             656 => pet_chat(ctx, "Bunny"),
-            // `:94816-94819` — `NPCID.Sets.IsTownSlime` (`NPCID.cs:10119`).
+            // `:96403-96406` — `NPCID.Sets.IsTownSlime` (`NPCID.cs:4448`).
             ty if crate::npc_ai_town::is_town_slime(ty as i32) => {
                 match special_event_text(ctx, "Slime", ty) {
                     Some(text) => text,
                     None => {
-                        // `Lang.SlimeChat` (`Lang.cs:408-411`): the
-                        // colour-named category. The kinds ride d43's
-                        // `SlimeVariant` plan — no port kind reaches this
-                        // arm yet, so the colour is the recorded Blue
-                        // default (`Lang.GetSlimeType`'s own default).
+                        // `Lang.SlimeChat` (`Lang.cs:438-442`): the
+                        // colour-named category; the colour comes from
+                        // `Lang.GetSlimeType` (`Lang.cs:405-436`, Blue
+                        // for 670/default, Green/Old/Purple/Rainbow/Red/
+                        // Yellow/Copper for 678-684).
                         let prefix = format!("Slime{}Chatter.Chatter", slime_chat_colour(ty));
                         let count = crate::lang::dialog_count(&prefix);
                         let index = ctx.next(count as i32);
@@ -347,8 +345,8 @@ pub fn get_chat(npc: &Npc, ctx: &mut ChatContext) -> String {
     }
 }
 
-/// `Lang.CatChat`/`DogChat`/`BunnyChat` (`Lang.cs:360-373`) behind the
-/// pet arms (`NPC.cs:94804-94815`): the event text first, else ONE
+/// `Lang.CatChat`/`DogChat`/`BunnyChat` (`Lang.cs:390-403`) behind the
+/// pet arms (`NPC.cs:96391-96402`): the event text first, else ONE
 /// `SelectRandom` draw over the DOT-LESS `<Pet>Chatter.Chatter` filter
 /// (the rows are `Chatter_1/2/...` — the same no-trailing-dot shape the
 /// Angler's `BloodMoonFishing` filter uses).
@@ -367,7 +365,7 @@ fn pet_chat(ctx: &mut ChatContext, pet: &str) -> String {
     crate::lang::select_dialog(&prefix, index)
 }
 
-/// `Lang.GetSlimeType` (`Lang.cs:375-406`): the town-slime type → the
+/// `Lang.GetSlimeType` (`Lang.cs:405-436`): the town-slime type → the
 /// chatter category's colour word. The default (and 670) is "Blue".
 pub(crate) fn slime_chat_colour(ty: u16) -> &'static str {
     match ty {
@@ -382,10 +380,10 @@ pub(crate) fn slime_chat_colour(ty: u16) -> &'static str {
     }
 }
 
-/// `NPC.HasSpecialEventText` (`NPC.cs:94860-94884`): the event texts — the
+/// `NPC.HasSpecialEventText` (`NPC.cs:96475-96499`): the event texts — the
 /// graveyard, the party, the rain, the windy day and the storm each roll
 /// 1/3 and pick a random line from `<Category>SpecialText.<Event>` via
-/// `GetSpecialEventTextIfNotEmpty` (`:94886-94895`) — a
+/// `GetSpecialEventTextIfNotEmpty` (`:96501-96510`) — a
 /// `Language.SelectRandom` whose EMPTY answer declines the event.
 ///
 /// The draw census (W4-d120): the 1/3 roll only fires while the event is
@@ -393,12 +391,12 @@ pub(crate) fn slime_chat_colour(ty: u16) -> &'static str {
 /// `Next(count)` category draw — even for an empty category
 /// (`UnifiedRandom.Next(0)` still advances the stream, `:140`). The
 /// party arm rolls `Next(3)` FIRST, then gates on
-/// `NPCID.Sets.HasNoPartyText` (`:94867` — the Tax Collector 441 and the
-/// Skeleton Merchant 453, `NPCID.cs:10461`): a no-party NPC still pays
+/// `NPCID.Sets.HasNoPartyText` (`:96482` — the Tax Collector 441 and the
+/// Skeleton Merchant 453, `NPCID.cs:4831`): a no-party NPC still pays
 /// the roll, but never the category draw.
 fn special_event_text(ctx: &mut ChatContext, category: &str, npc_type: u16) -> Option<String> {
     let no_party_text = matches!(npc_type, 441 | 453);
-    // The C#'s five sequential `if`s (`:94863-94882`): a returning event
+    // The C#'s five sequential `if`s (`:96478-96494`): a returning event
     // skips every later roll, so the gates evaluate one event at a time.
     let events: [(bool, &str); 5] = [
         (ctx.zone_graveyard, "Graveyard"),
@@ -414,7 +412,7 @@ fn special_event_text(ctx: &mut ChatContext, category: &str, npc_type: u16) -> O
         if ctx.next(3) != 0 {
             continue;
         }
-        // `:94867` — the party's HasNoPartyText gate sits AFTER the roll.
+        // `:96482` — the party's HasNoPartyText gate sits AFTER the roll.
         if event == "Party" && no_party_text {
             continue;
         }
@@ -430,9 +428,9 @@ fn special_event_text(ctx: &mut ChatContext, category: &str, npc_type: u16) -> O
 }
 
 /// A random line from a chatter category (`Language.SelectRandom` over
-/// `Lang.CreateDialogFilter(prefix + ".")`, `Lang.cs:422-425`): the count
+/// `Lang.CreateDialogFilter(prefix + ".")`, `Lang.cs:453-456`): the count
 /// draw always fires (even at 0), the pick is the REVERSE index
-/// (`LanguageManager.cs:403-409`).
+/// (`LanguageManager.cs:404-423`).
 fn chatter(ctx: &mut ChatContext, category: &str) -> String {
     let prefix = format!("{category}.");
     let count = crate::lang::dialog_count(&prefix);
@@ -441,7 +439,7 @@ fn chatter(ctx: &mut ChatContext, category: &str) -> String {
 }
 
 /// The mixed `FindAll` arm the Nurse/Tinkerer/Mechanic/Stylist ladders
-/// share (`NPC.cs:93976-93984`): `Next(fixed + array.Length)` — indices
+/// share (`NPC.cs:95303-95311`): `Next(fixed + array.Length)` — indices
 /// `>= fixed` answer `array[index - fixed]` (the FORWARD FindAll row),
 /// the low indices the caller's fixed lines. The count draw always fires.
 fn mixed_chatter(ctx: &mut ChatContext, category: &str, fixed: i32) -> (i32, Option<String>) {
@@ -456,7 +454,7 @@ fn mixed_chatter(ctx: &mut ChatContext, category: &str, fixed: i32) -> (i32, Opt
     }
 }
 
-/// 17 — the Merchant (`NPC.cs:93867-93896`).
+/// 17 — the Merchant (`NPC.cs:95153-95223`).
 fn merchant(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "Merchant", 17) {
         return text;
@@ -507,7 +505,7 @@ fn merchant(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(22 + n)
 }
 
-/// 18 — the Nurse (`NPC.cs:93897-93986`).
+/// 18 — the Nurse (`NPC.cs:95224-95313`).
 fn nurse(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "Nurse", 18) {
         return text;
@@ -521,7 +519,7 @@ fn nurse(ctx: &mut ChatContext, f: &Flags) -> String {
         return crate::lang::dialog(28 + n);
     }
     if ctx.next(5) == 0 && ctx.player_deaths_pve > 1 {
-        // `:93913-93927` — the death-count band.
+        // `:95245-95259` — the death-count band.
         let band = if ctx.player_deaths_pve >= 100 {
             "High"
         } else if ctx.player_deaths_pve >= 25 {
@@ -551,7 +549,7 @@ fn nurse(ctx: &mut ChatContext, f: &Flags) -> String {
         let n = ctx.next(7);
         return crate::lang::dialog(41 + n);
     }
-    // `:93974-93985` — the four fixed lines or a random chatter line
+    // `:95301-95312` — the four fixed lines or a random chatter line
     // (`FindAll` FORWARD row, `Next(4 + array.Length)`).
     let (n, row) = mixed_chatter(ctx, "NurseChatter", 4);
     if let Some(text) = row {
@@ -560,7 +558,7 @@ fn nurse(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(48 + n)
 }
 
-/// 19 — the Arms Dealer (`NPC.cs:93987-93995`).
+/// 19 — the Arms Dealer (`NPC.cs:95314-95357`).
 fn arms_dealer(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "ArmsDealer", 19) {
         return text;
@@ -594,7 +592,7 @@ fn arms_dealer(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(66 + n)
 }
 
-/// 20 — the Dryad (`NPC.cs:93996-94016`).
+/// 20 — the Dryad (`NPC.cs:95358-95409`).
 fn dryad(ctx: &mut ChatContext, f: &Flags) -> String {
     let mut result = if let Some(text) = special_event_text(ctx, "Dryad", 20) {
         text
@@ -629,14 +627,14 @@ fn dryad(ctx: &mut ChatContext, f: &Flags) -> String {
             crate::lang::dialog(77 + n)
         }
     };
-    // `:94076-94079` — the cola line overrides the whole ladder.
+    // `:95405-95408` — the cola line overrides the whole ladder.
     if ctx.player_has_cola {
         result = crate::lang::text("StardewTalk.PlayerHasColaButIsNotHoldingIt");
     }
     result
 }
 
-/// 38 — the Demolitionist (`NPC.cs:94038-94059`).
+/// 38 — the Demolitionist (`NPC.cs:95438-95494`).
 fn demolitionist(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "Demolitionist", 38) {
         return text;
@@ -671,7 +669,7 @@ fn demolitionist(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(105 + n)
 }
 
-/// 54 — the Clothier (`NPC.cs:94060-94071`).
+/// 54 — the Clothier (`NPC.cs:95495-95529`).
 fn clothier(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "Clothier", 54) {
         return text;
@@ -695,7 +693,7 @@ fn clothier(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(114 + n)
 }
 
-/// 107 — the Goblin Tinkerer (`NPC.cs:94076-94121`).
+/// 107 — the Goblin Tinkerer (`NPC.cs:95534-95586`).
 fn goblin_tinkerer(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     if homeless {
         let n = ctx.next(5);
@@ -710,7 +708,7 @@ fn goblin_tinkerer(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     if f.stylist && ctx.next(5) == 0 {
         return crate::lang::dialog(309);
     }
-    // `:94101-94120` — five fixed lines (day/night split) or a chatter row.
+    // `:95559-95585` — five fixed lines (day/night split) or a chatter row.
     let (n, row) = mixed_chatter(ctx, "GoblinTinkererChatter", 5);
     if let Some(text) = row {
         return text;
@@ -722,7 +720,7 @@ fn goblin_tinkerer(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     }
 }
 
-/// 108 — the Wizard (`NPC.cs:94126-94214`).
+/// 108 — the Wizard (`NPC.cs:95591-95679`).
 fn wizard(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     if homeless {
         let n = ctx.next(3);
@@ -769,7 +767,7 @@ fn wizard(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     crate::lang::dialog(148 + n)
 }
 
-/// `NPC.HasLuckTextForWizard` (`NPC.cs:94843-94858`): the luck band line.
+/// `NPC.HasLuckTextForWizard` (`NPC.cs:96430-96473`): the luck band line.
 fn wizard_luck_text(ctx: &mut ChatContext) -> Option<String> {
     if ctx.next(3) != 0 {
         return None;
@@ -795,7 +793,7 @@ fn wizard_luck_text(ctx: &mut ChatContext) -> Option<String> {
     } else {
         "WizardSpecialText.LuckIsGodly"
     };
-    // `:94854` — the filter has NO trailing dot: the rows are
+    // `:96469` — the filter has NO trailing dot: the rows are
     // `LuckIsCursed1/2` etc. `Language.SelectRandom(...).Value`: the count
     // draw fires even for an empty category; an empty pick answers ""
     // (the C#'s `LocalizedText.Empty.Value`), which the wizard returns.
@@ -804,7 +802,7 @@ fn wizard_luck_text(ctx: &mut ChatContext) -> Option<String> {
     Some(crate::lang::select_dialog(category, index))
 }
 
-/// 124 — the Mechanic (`NPC.cs:94219-94264`).
+/// 124 — the Mechanic (`NPC.cs:95684-95729`).
 fn mechanic(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     if homeless {
         let n = ctx.next(4);
@@ -823,7 +821,7 @@ fn mechanic(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     if f.arms_dealer && ctx.next(6) == 0 {
         return crate::lang::dialog(166);
     }
-    // `:94253-94263` — three fixed lines or a chatter row.
+    // `:95719-95728` — three fixed lines or a chatter row.
     let (n, row) = mixed_chatter(ctx, "MechanicChatter", 3);
     if let Some(text) = row {
         return text;
@@ -831,7 +829,7 @@ fn mechanic(ctx: &mut ChatContext, f: &Flags, homeless: bool) -> String {
     crate::lang::dialog(167 + n)
 }
 
-/// 22 — the Guide (`NPC.cs:94265-94278`).
+/// 22 — the Guide (`NPC.cs:95730-95781`).
 fn guide(ctx: &mut ChatContext, f: &Flags) -> String {
     if let Some(text) = special_event_text(ctx, "Guide", 22) {
         return text;
@@ -865,12 +863,12 @@ fn guide(ctx: &mut ChatContext, f: &Flags) -> String {
     crate::lang::dialog(174 + n)
 }
 
-/// 208 — the Party Girl (`NPC.cs:94410-94456`). W4-d120 re-pin: the old
-/// port carried the TRUFFLE (160, `:94302-94341`) ladder here — the real
+/// 208 — the Party Girl (`NPC.cs:95913-95959`). W4-d120 re-pin: the old
+/// port carried the TRUFFLE (160, `:95805-95844`) ladder here — the real
 /// 208 arm rolls `Next(7)` UP FRONT (before the event text), then the
 /// DD2/male/Stylist gates, then the seven fixed lines.
 fn party_girl(ctx: &mut ChatContext, f: &Flags) -> String {
-    let num11 = ctx.next(7); // `:94412` — the draw precedes every gate
+    let num11 = ctx.next(7); // `:95915` — the draw precedes every gate
     if let Some(text) = special_event_text(ctx, "PartyGirl", 208) {
         return text;
     }

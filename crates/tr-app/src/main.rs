@@ -1574,12 +1574,20 @@ fn crash_log_now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
+/// `StreamWriter.WriteLine` terminates each line with `Environment.NewLine`
+/// (`Program.cs:265-267`): CRLF on Windows, LF elsewhere.
+const CRASH_LOG_NEWLINE: &str = if cfg!(windows) { "\r\n" } else { "\n" };
+
 /// `streamWriter.WriteLine(DateTime.Now); WriteLine(text); WriteLine("");`
-/// (`Program.cs:265-267`): the timestamp line, the message, then a blank line.
-/// The port owns no time-zone database (`tr_core::clock`'s module doc), so the
-/// stamp is the host's UTC now — the documented `DateTime.Now` deviation.
+/// (`Program.cs:265-267`): the timestamp line, the message, then a blank line,
+/// each terminated by `CRASH_LOG_NEWLINE`. Documented deviation (c6273-c6279):
+/// the stamp is the host's UTC now in the fixed `YYYY-MM-DD HH:MM:SS UTC`
+/// form, not local `DateTime.Now` in the active culture's general pattern —
+/// the port owns no culture date formatter or time-zone database
+/// (`tr_core::clock`'s module doc; docs/ANALYSIS.md "Crash-log write failure").
 fn crash_log_entry(unix_secs: u64, msg: &str) -> String {
-    format!("{}\n{msg}\n\n", crash_log_timestamp(unix_secs))
+    let nl = CRASH_LOG_NEWLINE;
+    format!("{}{msg}{nl}{nl}", crash_log_timestamp(unix_secs))
 }
 
 /// `DateTime.Now` rendered `YYYY-MM-DD HH:MM:SS UTC` (Hinnant's
@@ -1604,7 +1612,9 @@ fn crash_log_timestamp(unix_secs: u64) -> String {
 /// `MessageBox.Show(text, "Terraria: Error", MessageBoxButtons.OK,
 /// MessageBoxIcon.Error)` (`Program.cs:273`) via a raw `user32` link — no new
 /// crate. Only the console-less release build needs it; dev builds keep their
-/// console (line 4) and must not block on a modal dialog.
+/// console (line 4) and must not block on a modal dialog. Documented deviation
+/// (c6275): Windows `--features debug` and non-Windows builds skip the modal box
+/// where C# always shows it (docs/ANALYSIS.md "Crash-log write failure").
 #[cfg(all(windows, not(feature = "debug")))]
 #[allow(dead_code)]
 fn show_crash_dialog(msg: &str) {
@@ -1702,6 +1712,8 @@ mod crash_log_tests {
     #[test]
     fn c0718_the_crash_timestamp_is_the_utc_civil_stamp() {
         // 2026-11-18T00:00:00Z = Unix 1_794_960_000 (clock.rs fixture).
+        // Documented deviation (c6274/c6279): UTC civil stamp instead of local
+        // culture DateTime.Now (see crash_log_entry / docs/ANALYSIS.md).
         assert_eq!(crash_log_timestamp(1_794_960_000), "2026-11-18 00:00:00 UTC");
         assert_eq!(crash_log_timestamp(0), "1970-01-01 00:00:00 UTC");
     }
@@ -1709,8 +1721,13 @@ mod crash_log_tests {
     #[test]
     fn c0718_the_crash_entry_is_timestamp_text_and_a_blank_line() {
         // Program.cs:265-267: WriteLine(DateTime.Now); WriteLine(text); WriteLine("");
+        // WriteLine's terminator is Environment.NewLine (CRLF on Windows).
+        let nl = CRASH_LOG_NEWLINE;
         let entry = crash_log_entry(1_794_960_000, "panic: boom\nbacktrace");
-        assert_eq!(entry, "2026-11-18 00:00:00 UTC\npanic: boom\nbacktrace\n\n");
+        assert_eq!(
+            entry,
+            format!("2026-11-18 00:00:00 UTC{nl}panic: boom\nbacktrace{nl}{nl}")
+        );
     }
 
     #[test]
@@ -1724,8 +1741,9 @@ mod crash_log_tests {
         append_crash_log(&path, &crash_log_entry(1, "first")).unwrap();
         append_crash_log(&path, &crash_log_entry(2, "second")).unwrap();
         let got = std::fs::read_to_string(&path).unwrap();
-        assert!(got.starts_with("1970-01-01 00:00:01 UTC\nfirst\n\n"));
-        assert!(got.ends_with("1970-01-01 00:00:02 UTC\nsecond\n\n"));
+        let nl = CRASH_LOG_NEWLINE;
+        assert!(got.starts_with(&format!("1970-01-01 00:00:01 UTC{nl}first{nl}{nl}")));
+        assert!(got.ends_with(&format!("1970-01-01 00:00:02 UTC{nl}second{nl}{nl}")));
         assert_eq!(got.matches("first").count(), 1, "the first entry survives");
         let _ = std::fs::remove_file(&path);
     }

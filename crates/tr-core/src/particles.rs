@@ -2439,7 +2439,10 @@ pub(crate) mod tests {
     /// DW-1.4 — the gravity tail as the second chain's final `else if`
     /// (`Dust.cs:2412-2419`): no-gravity dust damps (`velocity *= 0.92`) and
     /// loses scale only while `fadeIn == 0`; type 304 is exempt; gravity dust
-    /// is untouched.
+    /// is untouched. Type 60 is a valid tail fixture: its first-chain arm
+    /// (`:895`, `59..=65`) does not suppress the second chain `:2207-2419`,
+    /// whose final `else if` runs for every type outside `130..=134`/`278`/
+    /// `219..=223`/`226`/`331`/`272`/`304` (the no-op hook isolates the tail).
     #[test]
     fn s1_e_3_the_gravity_tail_damps_the_fade_in_gate_and_the_304_exemption() {
         let mut pool = new_pool();

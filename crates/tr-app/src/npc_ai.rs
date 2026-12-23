@@ -997,7 +997,30 @@ pub fn fighter_ai3_tail_rng(
         player.dead,
     );
     if chasing && ladder.is_none() {
-        npc.vx = npc.facing as f32 * params.speed;
+        if npc.kind.cs_id() == 424 {
+            // `NPC.cs:60407-60483` — the 424 shooter-walker row uses the
+            // defaults `num181 = 1`, `num182 = 0.07`, `num183 = 0.8`: over-cap
+            // grounded `velocity *= 0.8`, else accelerate ±0.07 toward
+            // `direction` clamped at ±1 (audit 4 c8439-c8443).
+            let cap = 1.0f32;
+            if npc.vx < -cap || npc.vx > cap {
+                if npc.vy == 0.0 {
+                    npc.vx *= 0.8;
+                }
+            } else if npc.vx < cap && npc.facing == 1 {
+                npc.vx += 0.07;
+                if npc.vx > cap {
+                    npc.vx = cap;
+                }
+            } else if npc.vx > -cap && npc.facing == -1 {
+                npc.vx -= 0.07;
+                if npc.vx < -cap {
+                    npc.vx = -cap;
+                }
+            }
+        } else {
+            npc.vx = npc.facing as f32 * params.speed;
+        }
     }
     // `:60525-60990` — the shared obstacle scan tail at the C# position:
     // after the ladder, BEFORE the integration (the ground probe, the
@@ -3199,9 +3222,13 @@ mod tests {
         assert!((n.vy - (-0.377)).abs() < 1e-6, "invalid target aim Y: {}", n.vy);
     }
 
-    /// W4-d42 FINAL — the bob/boost/rise gates are BloodSquid-ONLY: every
-    /// other hover preset keeps them false so every pre-existing hover
-    /// kind's behaviour is frozen (the ANALYSIS gap-closure scope).
+    /// W4-d42 FINAL — the three 619-only legacy bool flags (bob_drift /
+    /// close_boost / hover_rise) are BloodSquid-ONLY: every other hover
+    /// preset keeps them false. The shared C# drift (`NPC.cs:51043-51044`:
+    /// num8 = 6/139/173/205, flag4 = 42/94/176/210/211/231-235/619) and the
+    /// num7 < 150 ×0.007 near blend (`:51072`, {6, 94, 173, 619}) are
+    /// modelled by the `drift: HoverDrift` field instead, pinned below and
+    /// witnessed on the Eater of Souls.
     /// a04-s003-6: the loop now covers all eleven presets, not just the
     /// five the pre-audit witness checked.
     /// WRITTEN NOT RUN (code-only mode).
@@ -3220,12 +3247,50 @@ mod tests {
             HoverParams::SERVANT_OF_CTHULHU,
             HoverParams::METEOR_HEAD,
         ] {
-            assert!(!p.bob_drift, "the legacy preset bobs (frozen behaviour)");
-            assert!(!p.close_boost, "the legacy preset boosts (frozen behaviour)");
-            assert!(!p.hover_rise, "the legacy preset rises (frozen behaviour)");
+            assert!(!p.bob_drift, "the 619-only flag is off");
+            assert!(!p.close_boost, "the 619-only flag is off");
+            assert!(!p.hover_rise, "the 619-only flag is off");
         }
         let p = HoverParams::BLOOD_SQUID;
         assert!(p.bob_drift && p.close_boost && p.hover_rise);
+        // The shared C# drift / near-blend rows (`:51043-51044`, `:51072`):
+        assert_eq!(HoverParams::EATER_OF_SOULS.drift, HoverDrift::EaterOfSouls);
+        assert_eq!(HoverParams::CRIMERA.drift, HoverDrift::EaterOfSouls);
+        assert_eq!(HoverParams::MOTH.drift, HoverDrift::Num8);
+        assert_eq!(HoverParams::HORNET.drift, HoverDrift::Flag4);
+        assert_eq!(HoverParams::MOSS_HORNET.drift, HoverDrift::Flag4);
+        assert_eq!(HoverParams::HORNET_FATTY.drift, HoverDrift::Flag4);
+        assert_eq!(HoverParams::HORNET_VARIANT.drift, HoverDrift::Flag4);
+        assert_eq!(HoverParams::CORRUPTOR.drift, HoverDrift::Flag4Near);
+        assert_eq!(HoverParams::PARROT.drift, HoverDrift::None);
+        // Behavioural witness of the `:51072` num7 < 150 blend on type 6.
+        let w = ground();
+        let mut n = Npc::new(NpcKind::EaterOfSouls, 160.0, 160.0, 1, 0.0);
+        let (nw, nh) = n.size();
+        let scx = snap8(160.0 + nw * 0.5);
+        let scy = snap8(160.0 + nh * 0.5);
+        let near = HoverTarget {
+            center_x: scx + 120.0,
+            center_y: scy,
+            top_y: scy - 22.0,
+            valid: true,
+        };
+        hover_step(&mut n, &w, near, HoverParams::EATER_OF_SOULS);
+        // aim = (4, 0), num7 = 120 (> 100 so the drift runs, < 150 so the
+        // blend runs): drift (-0.023, +0.023) + blend (+4 × 0.007 = +0.028)
+        // then approach 0.02 → vx 0.025, vy 0.003.
+        assert!((n.vx - 0.025).abs() < 1e-5, "6 gets the <150 blend: {}", n.vx);
+        assert!((n.vy - 0.003).abs() < 1e-5, "drift + approach: {}", n.vy);
+        let mut far = Npc::new(NpcKind::EaterOfSouls, 160.0, 160.0, 1, 0.0);
+        let far_t = HoverTarget {
+            center_x: scx + 160.0,
+            center_y: scy,
+            top_y: scy - 22.0,
+            valid: true,
+        };
+        hover_step(&mut far, &w, far_t, HoverParams::EATER_OF_SOULS);
+        // num7 = 160 (> 150): drift only, approach 0.02 → vx -0.003.
+        assert!((far.vx - (-0.003)).abs() < 1e-5, "no blend at 160: {}", far.vx);
     }
 
     /// a04-s003-11 — the Parrot's (252) `Collision.CanHit` pair
@@ -3529,9 +3594,12 @@ mod tests {
     /// W4-f4 — the `:51297` exclusion census, on the LIVE path
     /// ([`hover_dust_wet`]): the Hornet (42) is in the bounce list but
     /// EXCLUDED — its `params.dust` is `None`, so the gate draws NOTHING
-    /// (the `&&` short-circuits before `Main.rand`). The Probe (139) and
-    /// the volley bees (210/211) never reach the hover body at all. The
-    /// non-excluded Eater of Souls is the positive control.
+    /// (the `&&` short-circuits before `Main.rand`). The Probe (139) never
+    /// reaches the hover body here. The volley bees (210/211) run the C#
+    /// AI_005 hover body (`NPC.cs:50981-51010`, flag4 `:51044`, the `:51297`
+    /// exclusion) but Rust handles them kind-locally in `update_bee_hover`
+    /// (`npc.rs`, `dust: None`), so this dust-gate census does not drive
+    /// them. The non-excluded Eater of Souls is the positive control.
     #[test]
     fn w4_f4_the_excluded_hover_kinds_draw_nothing() {
         let w = ground();
@@ -3840,7 +3908,10 @@ mod tests {
 /// lives in `town_attack_melee` (`npc_ai_town.rs`).
 #[derive(Clone, Copy, Debug)]
 pub struct TownWeaponParams {
-    /// `num80` — the swing damage before the difficulty multiplier.
+    /// `num80` — the swing damage before the town-NPC damage bonus `num2`
+    /// (combat books / boss-progression / hardMode additions,
+    /// `NPC.cs:53612-53767`) applied via `GetAttackDamage_ForTownNPC` at
+    /// `NPC.cs:55688`.
     pub damage: i32,
     /// `num81` — the swing knockback.
     pub knockback: f32,

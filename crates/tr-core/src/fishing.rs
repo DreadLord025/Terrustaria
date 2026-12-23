@@ -1369,7 +1369,7 @@ mod tests {
 
     #[test]
     fn the_bait_roll_gates() {
-        // `Player.cs:52476-52524`.
+        // `Player.cs:53110-53187`.
         let mut rng = FastRandom::new(3);
         // The Truffle Worm always consumes (the NextFloat still draws).
         assert!(bait_consumed(2673, 666, false, 100.0, 1, &mut rng));
@@ -1391,7 +1391,7 @@ mod tests {
 
     #[test]
     fn the_catch_stacks_roll_the_bomb_and_frost_windows() {
-        // `Projectile.cs:53907-53958`.
+        // `Projectile.cs:54835-54888`.
         let mut rng = FastRandom::new(3);
         assert_eq!(catch_stack(2300, 100, &mut rng), 1, "plain fish stack 1");
         // The bomb fish at level 100: min = (5+3)/2 = 4, base = (10+6)/2 =
@@ -1411,7 +1411,7 @@ mod tests {
 
     #[test]
     fn the_bite_kick_counts_down_and_resets() {
-        // `Projectile.cs:53843-53860`.
+        // `Projectile.cs:54768-54785`.
         let mut rng = FastRandom::new(3);
         // A settled bobber gets a kick; the countdown advances 1..4.
         let (ai1, la1, kick, net) = bite_kick(-10.0, 2300.0, 0.0, false, &mut rng);
@@ -2412,26 +2412,26 @@ pub fn bobber_water_line(world: &World, x: i32, y: i32, position_y: f32, height:
 }
 
 /// `ItemCheck_CheckFishingBobber_PullBobber`'s decision
-/// (`Player.cs:52401-52447`): what the reel-in does with a biting bobber.
+/// (`Player.cs:53062-53108`): what the reel-in does with a biting bobber.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PullOutcome {
-    /// `:52403-52414` — the Truffle Worm: spawn Duke Fishron (370),
+    /// `:53064-53075` — the Truffle Worm: spawn Duke Fishron (370),
     /// `ai[0] = 2`.
     SpawnDuke,
-    /// `:52415-52437` — the enemy: spawn it at the bobber (the Blood
-    /// Nautilus 618 drops 64 px lower, `:52419-52422`); the red town slime
-    /// 682 raises `unlockedSlimeRedSpawn` (`:52429-52432`). `ai[0] = 2`.
+    /// `:53076-53098` — the enemy: spawn it at the bobber (the Blood
+    /// Nautilus 618 drops 64 px lower, `:53080-53083`); the red town slime
+    /// 682 raises `unlockedSlimeRedSpawn` (`:53090-53093`). `ai[0] = 2`.
     SpawnEnemy { npc: i32, y_offset: i32 },
-    /// `:52438-52441` — the 1-in-7 line snap (no High Test Fishing Line):
+    /// `:53099-53102` — the 1-in-7 line snap (no High Test Fishing Line):
     /// `ai[0] = 2`, the catch is lost.
     LineSnap,
-    /// `:52442-52445` — the catch rides home: `ai[1] = localAI[1]`.
+    /// `:53103-53106` — the catch rides home: `ai[1] = localAI[1]`.
     ReelIn,
 }
 
-/// The pull decision (`Player.cs:52401-52447`). The `Next(7)` draw fires
+/// The pull decision (`Player.cs:53062-53108`). The `Next(7)` draw fires
 /// ONLY in the item branch (the duke/enemy arms return before it) — and it
-/// draws BEFORE the `!accFishingLine` check (`:52438`'s `&&` order: the
+/// draws BEFORE the `!accFishingLine` check (`:53099`'s `&&` order: the
 /// accessory blocks the snap, not the draw).
 pub fn pull_bobber_decision(
     bait_type_used: i32,
@@ -2454,12 +2454,12 @@ pub fn pull_bobber_decision(
 }
 
 /// `ItemCheck_CheckFishingBobber_ConsumeBait`'s consumption roll
-/// (`Player.cs:52476-52524`): whether the bait stack decrements. Draw
-/// order: the `NextFloat` conservation roll (`:52487`, ALWAYS drawn once a
-/// bait slot was found) → the gold worm's `Next(20)` (`:52507`, only for
-/// 2895). The `localAI[1] == -1` forced consume (`:52491-52494`), the
-/// gray-rarity exemption (`:52495-52503`, `item.rare < 0`) and the Truffle
-/// Worm's forced consume (`:52509-52512`) are pure gates. `bait_power` is
+/// (`Player.cs:53110-53187`): whether the bait stack decrements. Draw
+/// order: the `NextFloat` conservation roll (`:53148`, ALWAYS drawn once a
+/// bait slot was found) → the gold worm's `Next(20)` (`:53168`, only for
+/// 2895). The `localAI[1] == -1` forced consume (`:53152-53155`), the
+/// gray-rarity exemption (`:53156-53164`, `item.rare < 0`) and the Truffle
+/// Worm's forced consume (`:53170-53173`) are pure gates. `bait_power` is
 /// the bait item's `Item.bait`; `caught_rare` the caught item's `Item.rare`
 /// (only read when `local_ai1 > 0`).
 pub fn bait_consumed(
@@ -2470,7 +2470,7 @@ pub fn bait_consumed(
     caught_rare: i32,
     rng: &mut dyn DropRng,
 ) -> bool {
-    // `:52478-52486` — the conservation factor `1 + bait/6` (min 1), +1
+    // `:53139-53147` — the conservation factor `1 + bait/6` (min 1), +1
     // with the Tackle Box.
     let mut num2 = 1.0 + bait_power as f32 / 6.0;
     if num2 < 1.0 {
@@ -2479,21 +2479,21 @@ pub fn bait_consumed(
     if acc_tackle_box {
         num2 += 1.0;
     }
-    // `:52487-52490` — the roll (always drawn).
+    // `:53148-53151` — the roll (always drawn).
     let mut flag = rng.next_float() * num2 < 1.0;
-    // `:52491-52494` — the -1 sentinel forces the consume.
+    // `:53152-53155` — the -1 sentinel forces the consume.
     if local_ai1 == -1.0 {
         flag = true;
     }
-    // `:52495-52503` — a gray-rarity catch never consumes.
+    // `:53156-53164` — a gray-rarity catch never consumes.
     if local_ai1 > 0.0 && caught_rare < 0 {
         flag = false;
     }
-    // `:52505-52508` — the gold worm's 1-in-20.
+    // `:53166-53169` — the gold worm's 1-in-20.
     if bait_type == 2895 {
         flag = rng.next_range(0, 20) == 0;
     }
-    // `:52509-52512` — the Truffle Worm always consumes.
+    // `:53170-53173` — the Truffle Worm always consumes.
     if bait_type == 2673 {
         flag = true;
     }
@@ -2501,13 +2501,13 @@ pub fn bait_consumed(
 }
 
 /// `AI_061_FishingBobber_GiveItemToPlayer`'s stack roll
-/// (`Projectile.cs:53907-53958`): the caught item's stack. The bomb fish
+/// (`Projectile.cs:54835-54888`): the caught item's stack. The bomb fish
 /// (3196) and the frost daggerfish (3197) roll a level-scaled stack — four
 /// `Next(50/100/150/200) < level` bonus draws then `Next(min, max+1)`; every
 /// other item stacks 1. Returns the stack (the caller spawns the item).
 pub fn catch_stack(item_type: u16, level: i32, rng: &mut dyn DropRng) -> i32 {
     if item_type == 3196 {
-        // `:53911-53933` — the bomb fish.
+        // `:54839-54862` — the bomb fish.
         let min_value = (level / 20 + 3) / 2;
         let mut num = (level / 10 + 6) / 2;
         if rng.next_range(0, 50) < level {
@@ -2525,7 +2525,7 @@ pub fn catch_stack(item_type: u16, level: i32, rng: &mut dyn DropRng) -> i32 {
         return rng.next_range(min_value, num + 1);
     }
     if item_type == 3197 {
-        // `:53934-53956` — the frost daggerfish (+6 per bonus).
+        // `:54863-54886` — the frost daggerfish (+6 per bonus).
         let min_value = (level / 4 + 15) / 2;
         let mut num = (level / 2 + 40) / 2;
         if rng.next_range(0, 50) < level {

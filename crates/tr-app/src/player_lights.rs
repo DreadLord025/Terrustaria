@@ -1632,7 +1632,8 @@ mod tests {
         // Slot 7 is always usable.
         p.equipped[7] = 1303;
         assert_eq!(player_accessory_lights(&p).len(), 1);
-        // Slot 8 needs the Demon Heart + expert mode (`player.rs:10806`).
+        // Slot 8 needs the Demon Heart + expert mode
+        // (`player.rs::is_item_slot_unlocked_and_usable`).
         p.equipped[8] = 1303;
         assert_eq!(player_accessory_lights(&p).len(), 1);
         p.extra_accessory = true;

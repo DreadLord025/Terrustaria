@@ -929,11 +929,25 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     if (299..313).contains(&version) {
         r.skip(4)?;
     }
-    // WorldFile.cs:2544 — `WorldGen.Manifest` as a .NET string (D5-6: keep the
-    // retail JSON so an import/re-save does not blank it).
+    // WorldFile.cs:2544 — `WorldGen.Manifest = WorldManifest.Deserialize(
+    // (version < 299) ? "" : reader.ReadString())`: `Deserialize("")` and the
+    // catch fallback both return a fresh `WorldManifest` (`WorldManifest.cs:
+    // 34-48`), whose `Serialize()` (`:50-53`) is the canonical empty object the
+    // writer emits for an empty `manifest_json` (a20-109). A valid retail
+    // manifest object survives verbatim (D5-6); a pre-299 file, an empty
+    // string or a non-object/corrupt JSON lands the canonical empty manifest.
+    const EMPTY_MANIFEST_JSON: &str =
+        "{\"GenPassResults\":[],\"Version\":null,\"GitSHA\":null,\"FinalHash\":null}";
     if version >= 299 {
         // `.NET` string; the reader's `string()` already bails on a bad prefix.
         world.manifest_json = r.string()?;
+    }
+    let manifest_ok = match serde_json::from_str::<serde_json::Value>(&world.manifest_json) {
+        Ok(value) => value.is_object(),
+        Err(_) => false,
+    };
+    if !manifest_ok {
+        world.manifest_json = EMPTY_MANIFEST_JSON.to_string();
     }
     Ok(())
 }

@@ -59,7 +59,7 @@ pub(crate) fn pass_ice_biome(world: &mut World, gv: &mut GenVars, rng: &mut Rng,
     let mut num3 = gv.snow_origin_left;
     let mut num4 = gv.snow_origin_right;
     let mut num5 = 10;
-    // The dungeon-side bias (`:12375-12392`): one `Next(4)` per row; on a
+    // The dungeon-side bias (`:12380-12392`): one `Next(4)` per row; on a
     // hit the rolled side nudges both bounds (Right `++`, Left/None `--`).
     // The port's dungeon rides `gv.dungeon_location`; the C# compare is
     // `dungeonSide >= DungeonSide.Right` (Right = 1, `DungeonSide.cs:5-9`).

@@ -436,6 +436,20 @@ pub struct World {
     /// 12 (life crystal) in the interior. Read by the slime item-content
     /// init (`NPC.cs:60452`).
     pub skyblock_no_life_crystals: bool,
+    /// `WorldGen.Skyblock.noDungeon` (`WorldGen.cs:3105` / `:3115-3118` /
+    /// `:3153-3156`): no active `Main.tileDungeon` brick and no
+    /// `Main.wallDungeon` wall in the 40-margin interior. Gates the dungeon
+    /// loot drop (`NPC.cs:79836-79839`) and resets the dungeon anchor
+    /// (`WorldGen.cs:3180-3184`).
+    pub skyblock_no_dungeon: bool,
+    /// `WorldGen.Skyblock.noTemple` (`:3106` / `:3123-3126` / `:3157-3160`):
+    /// no active tile 226 and no wall 87 in the interior. Gates the Lihzahrd
+    /// loot drop (`NPC.cs:79844-79847`).
+    pub skyblock_no_temple: bool,
+    /// `WorldGen.Skyblock.noHellforge` (`:3110` / `:3139-3146`): no active
+    /// tile 77 or 133 in the interior. Gates the hellforge drop
+    /// (`NPC.cs:79840-79843`).
+    pub skyblock_no_hellforge: bool,
     /// `NPC.AnyLifeCrystalSlimes()` (`NPC.cs:89861-89871`) — the per-tick
     /// snapshot of the C# `Main.npc` scan (an active type-1 slime already
     /// carrying `ai[1] == 29`). `world_sim::npcs::update_npcs` stamps it
@@ -1552,9 +1566,12 @@ impl World {
             micro_seeds: crate::seeds::MicroSeedFlags::default(),
             skyblock_low_tiles: false,
             skyblock_no_altars: false,
+            skyblock_no_dungeon: false,
+            skyblock_no_temple: false,
             skyblock_no_hellstone: false,
             skyblock_no_fossils: false,
             skyblock_no_life_crystals: false,
+            skyblock_no_hellforge: false,
             any_life_crystal_slimes: false,
             count_npcs_658: 0,
             revision: 0,
@@ -2083,7 +2100,7 @@ impl World {
         }
     }
 
-    /// `CheckProgressFrostMoon`'s per-type table (`NPC.cs:78518-78549`) —
+    /// `CheckProgressFrostMoon`'s per-type table (`NPC.cs:79469-79510`) —
     /// the Snow/Frost Moon family's kill points, 0 for every other type.
     fn frost_moon_points(npc_type: u16) -> f32 {
         match npc_type {
@@ -2103,7 +2120,7 @@ impl World {
         }
     }
 
-    /// `CheckProgressPumpkinMoon`'s per-type table (`NPC.cs:78658-78682`) —
+    /// `CheckProgressPumpkinMoon`'s per-type table (`NPC.cs:79612-79644`) —
     /// the Pumpkin Moon family's kill points, 0 for every other type.
     fn pumpkin_moon_points(npc_type: u16) -> f32 {
         match npc_type {
@@ -2119,7 +2136,7 @@ impl World {
     }
 
     /// The shared walk body — `CheckProgressFrostMoon`/`CheckProgressPumpkinMoon`
-    /// (`NPC.cs:78472-78586`, `:78600-78719`): the requirement read at the
+    /// (`NPC.cs:79407-79540`, `:79550-79674`): the requirement read at the
     /// kill's wave, the points added, the advance when the requirement is met
     /// and non-zero, then the wave text (`Lang.GetInvasionWaveText` of the
     /// PRE-advance wave) and the per-kill `ReportInvasionProgress` payload.
@@ -2163,7 +2180,7 @@ impl World {
         out
     }
 
-    /// `NPC.CheckProgressFrostMoon` (`NPC.cs:78445-78586`) on the kill of
+    /// `NPC.CheckProgressFrostMoon` (`NPC.cs:79399-79540`) on the kill of
     /// `npc_type` — self-gates on `Main.snowMoon`, so a kill under any other
     /// state (or another event's family) scores nothing. Returns true when
     /// the walk advanced onto wave 15 (the progression-14 hook).
@@ -2180,7 +2197,7 @@ impl World {
         self.moon_event_kill_walk(npc_type, Self::frost_moon_points, &Self::FROST_WAVE_TEXT, 1)
     }
 
-    /// `NPC.CheckProgressPumpkinMoon` (`NPC.cs:78588-78719`) on the kill of
+    /// `NPC.CheckProgressPumpkinMoon` (`NPC.cs:79542-79674`) on the kill of
     /// `npc_type` — self-gates on `Main.pumpkinMoon`. Returns true when the
     /// walk advanced onto wave 15 (the progression-15 hook).
     pub fn report_pumpkin_moon_kill(&mut self, npc_type: u16) -> bool {
@@ -2200,15 +2217,15 @@ impl World {
         )
     }
 
-    /// `UpdateTime_StartDay`'s invasion cluster (`Main.cs:65442-65466`), the
+    /// `UpdateTime_StartDay`'s invasion cluster (`Main.cs:67283-67307`), the
     /// C# `else` arm of the solar-eclipse branch. A running moon event or an
-    /// ongoing DD2 event refuses the whole block (`:65444-65447`) **before
+    /// ongoing DD2 event refuses the whole block (`:67285-67288`) **before
     /// any draw**. The smashed orb arms the goblin roll — `Next(3)` before
     /// the first defeat, `Next(60)` (hardmode) / `Next(30)` (classic) after.
-    /// The pirate roll (`StartInvasion(3)`, `:65462`) then draws its
+    /// The pirate roll (`StartInvasion(3)`, `:67303-67305`) then draws its
     /// `Next(60)`/`Next(30)` while `Main.invasionType == 0`: the C# goblin
     /// `StartInvasion` runs inline but only sets the type when
-    /// `can_start_invasion` (a living 200-life player, `:64445-64453`), so
+    /// `can_start_invasion` (a living 200-life player, `:66244-66251`), so
     /// the roll DRAWS even when no invasion can start and the type stays 0.
     /// `can_start_invasion` therefore gates the ARM only, never the draw.
     pub fn roll_morning_invasion(
@@ -2216,12 +2233,12 @@ impl World {
         rng: &mut crate::UnifiedRandom,
         can_start_invasion: bool,
     ) {
-        // `:65444-65447`: `snowMoon || pumpkinMoon || DD2Event.Ongoing` ->
+        // `:67285-67288`: `snowMoon || pumpkinMoon || DD2Event.Ongoing` ->
         // return (0 draws).
         if self.snow_moon || self.pumpkin_moon || self.dd2_event_ongoing {
             return;
         }
-        // `:65448-65461`: the goblin roll. `StartInvasion` arms the march
+        // `:67289-67302`: the goblin roll. `StartInvasion` arms the march
         // only on a successful life census; the `Next(3/60/30)` draws either
         // way (the port defers the arm to the next NPC pass).
         if self.shadow_orb_smashed {
@@ -2236,7 +2253,7 @@ impl World {
                 }
             }
         }
-        // `:65462-65465`: the pirate roll — `invasionType == 0 &&
+        // `:67303-67306`: the pirate roll — `invasionType == 0 &&
         // hardMode && (altarCount > 0 || Skyblock.lowTiles)`. The draw is
         // unconditional on the life census; only the arm is gated (a hit
         // with no qualifying player leaves `invasionType` at 0, exactly the
@@ -2253,11 +2270,11 @@ impl World {
         }
     }
 
-    /// The `StartInvasion(type)` request (`Main.cs:64435-64486`): the app
+    /// The `StartInvasion(type)` request (`Main.cs:66254-66305`): the app
     /// resolves it at the next NPC pass (the players' 200-life gate + the
     /// size/position assign). `StartInvasion` never writes `invasionDelay`
-    /// (`:64435-64486`); only the dawn decrement (`:65376-65378`) and the
-    /// invasion-end clear (`:64356`) do, so a loaded delay survives the arm.
+    /// (`:66254-66305`); only the dawn decrement (`:67217-67220`) and the
+    /// invasion-end clear (`:66118-66119`) do, so a loaded delay survives the arm.
     fn arm_morning_invasion(&mut self, invasion_type: i32) {
         self.invasion_arm_pending = true;
         self.invasion_arm_pending_type = invasion_type;
@@ -2288,11 +2305,11 @@ impl World {
     }
 
     /// `UpdateTime_StartNight`'s blood-moon roll
-    /// (`Main.cs:65333-65352`): 1-in-9 (1-in-6 on the tenth-anniversary
+    /// (`Main.cs:67174-67196`): 1-in-9 (1-in-6 on the tenth-anniversary
     /// world) at every dusk, gated on no eye spawn and a moon phase other
     /// than the new moon, and only when a player with more than 120 max
     /// life exists. On a hit the flag raises and both dial cooldowns
-    /// force-reset (`:65344-65346`).
+    /// force-reset (`:67191-67192`).
     pub fn roll_blood_moon(
         &mut self,
         rng01: f64,
@@ -2300,14 +2317,14 @@ impl World {
         any_player_life_over_120: bool,
         spawn_eye: bool,
     ) -> bool {
-        // `:65335-65341` — the roll gate.
+        // `:67174-67179` — the roll gate.
         if spawn_eye || self.moon_phase == 4 {
             return false;
         }
         if rng01 >= 1.0 / f64::from(if tenth_anniversary { 6 } else { 9 }) {
             return false;
         }
-        // `:65342-65349` — the 120-HP player gate.
+        // `:67181-67190` — the 120-HP player gate.
         if !any_player_life_over_120 {
             return false;
         }
@@ -2315,7 +2332,7 @@ impl World {
         true
     }
 
-    /// The blood-moon hit body (`Main.cs:65344-65346`), the roll factored out:
+    /// The blood-moon hit body (`Main.cs:67189-67192`), the roll factored out:
     /// the flag up and both dial cooldowns force-reset ("instantly reusable
     /// after certain celestial events"). `roll_blood_moon`'s success path and
     /// the F3 panel's start row share it (S1-E-37).
@@ -2325,17 +2342,17 @@ impl World {
         self.moondial_cooldown = 0;
     }
 
-    /// `UpdateTime_StartDay`'s solar-eclipse roll (`Main.cs:65421-65430`):
+    /// `UpdateTime_StartDay`'s solar-eclipse roll (`Main.cs:67261-67282`):
     /// the caller passes `Main.rand.Next(20)`; a zero raises the eclipse,
     /// hardmode with any mech boss down, and force-resets both dial
-    /// cooldowns (`:65423-65426`).
+    /// cooldowns (`:67263-67265`).
     pub fn roll_eclipse(
         &mut self,
         roll: i32,
         hard_mode: bool,
         downed_mech_boss_any: bool,
     ) -> bool {
-        // `:65421-65422` — the roll gate.
+        // `:67261` — the roll gate.
         if !(hard_mode && downed_mech_boss_any) {
             return false;
         }
@@ -2348,13 +2365,13 @@ impl World {
         true
     }
 
-    /// `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:65420-65466`):
+    /// `UpdateTime_StartDay`'s dawn event cluster (`Main.cs:67261-67307`):
     /// an `if/else`. On a hardmode dawn with any mech boss down the eclipse
     /// roll (`Next(20)`, one draw) runs first; a hit ends the block, a miss
     /// falls through to the invasion rolls. Elsewhere (classic / no mech)
     /// the eclipse roll draws nothing and only the invasion cluster runs.
     /// Returns whether an eclipse started. `can_start_invasion` is
-    /// `Main.CanStartInvasion`'s 200-life census (`:64425-64432`); it gates
+    /// `Main.CanStartInvasion`'s 200-life census (`:66244-66251`); it gates
     /// only the `StartInvasion` arm, never the `UpdateTime` draws.
     pub fn roll_dawn_events(
         &mut self,
@@ -2362,12 +2379,12 @@ impl World {
         can_start_invasion: bool,
     ) -> bool {
         if self.hard_mode && self.downed_mech_boss_any() {
-            // `:65420`: `Next(20) == 0`.
+            // `:67261`: `Next(20) == 0`.
             if self.roll_eclipse(rng.next_max(20), true, true) {
                 return true;
             }
         }
-        // `:65442-65466` — the `else` arm.
+        // `:67283-67307` — the `else` arm.
         self.roll_morning_invasion(rng, can_start_invasion);
         false
     }
@@ -2394,24 +2411,24 @@ impl World {
         self.dd2_downed_t1 || self.dd2_downed_t2 || self.dd2_downed_t3
     }
 
-    /// `Main.Sundialing` (`Main.cs:6169-6181`), single-player branch: arm the
+    /// `Main.Sundialing` (`Main.cs:6452-6465`), single-player branch: arm the
     /// fast-forward to dawn and start the 8-day cooldown. The `netMode == 1`
     /// message branch is not ported.
     pub fn sundialing(&mut self) {
         if self.sundial_cooldown == 0 {
-            // `Main.cs:6177-6179`: `fastForwardTimeToDawn = true;
+            // `Main.cs:6461-6462`: `fastForwardTimeToDawn = true;
             // sundialCooldown = 8;` (the SP arm; `SendData(7)` is net-only).
             self.fast_forward_to_dawn = true;
             self.sundial_cooldown = 8;
         }
     }
 
-    /// `Main.Moondialing` (`Main.cs:6184-6196`), single-player branch: arm the
+    /// `Main.Moondialing` (`Main.cs:6467-6480`), single-player branch: arm the
     /// fast-forward to dusk and start the 8-day cooldown. The `netMode == 1`
     /// message branch is not ported.
     pub fn moondialing(&mut self) {
         if self.moondial_cooldown == 0 {
-            // `Main.cs:6192-6194`: `fastForwardTimeToDusk = true;
+            // `Main.cs:6476-6477`: `fastForwardTimeToDusk = true;
             // moondialCooldown = 8;` (the SP arm).
             self.fast_forward_to_dusk = true;
             self.moondial_cooldown = 8;
@@ -3170,7 +3187,7 @@ mod tests {
     }
 
     /// W4-g51 id-136: `NPC.SetWorldSpecificMonstersByWorldID`
-    /// (`NPC.cs:18102-18134`) — the two rows carry DISTINCT bands, every
+    /// (`NPC.cs:18146-18178`) — the two rows carry DISTINCT bands, every
     /// cell lands in its band's range, and the roll is a pure function of
     /// the world id (the same id replays the same grid).
     #[test]
@@ -3208,7 +3225,8 @@ mod tests {
     }
 
     /// W4-g67 (folded `f8c4b659`) — `Skyblock.ScanTiles`/`Calculate`'s lowTiles
-    /// arm (`WorldGen.cs:3210-3218`/`:3238-3265`): the 40-margin interior active
+    /// arm (`WorldGen.cs:3163-3171`; ScanTiles `:3191-3218`, Calculate
+    /// `:3102-3189`): the 40-margin interior active
     /// count over `maxTilesX*maxTilesY`, `< 0.1` AND the skyblock seed.
     /// WRITTEN NOT RUN (code-only).
     #[test]
@@ -3261,15 +3279,17 @@ mod tests {
         edge.scan_skyblock_low_tiles();
         assert!(edge.skyblock_low_tiles, "just under the cut is low-tiles");
         // A NON-skyblock world with an empty interior stays false (the
-        // `&& Main.skyblockWorld` term, `:3215`).
+        // `&& Main.skyblockWorld` term, `:3168`).
         let mut classic = super::World::new("classic".into(), 100, 100);
         classic.scan_skyblock_low_tiles();
         assert!(!classic.skyblock_low_tiles, "classic worlds never low-tiles");
     }
 
-    /// I6-2 — `Skyblock.Calculate`'s three no* ledgers (`WorldGen.cs:3151-3194`)
-    /// now land on the runtime `World`: an active tile 58/404/12 in the
-    /// 40-margin interior clears `noHellstone`/`noFossils`/`noLifeCrystals`.
+    /// I6-2 — `Skyblock.Calculate`'s no* ledgers (`WorldGen.cs:3102-3189`
+    /// — the 58/404/12 checks at `:3127-3138`) now land on the runtime
+    /// `World`: an active tile 26/226/58/404/12/77/133, a `Main.tileDungeon`
+    /// brick (`:3115-3118`) or a `Main.wallDungeon` wall (`:3153-3156`) in the
+    /// 40-margin interior clears its ledger.
     #[test]
     fn i6_2_the_skyblock_no_ledgers_track_their_tiles() {
         let mut w = super::World::new("sky".into(), 100, 100);
@@ -3280,8 +3300,20 @@ mod tests {
         assert!(w.skyblock_no_hellstone, "no hellstone (58)");
         assert!(w.skyblock_no_fossils, "no fossils (404)");
         assert!(w.skyblock_no_life_crystals, "no life crystals (12)");
+        assert!(w.skyblock_no_dungeon, "no dungeon tiles/walls");
+        assert!(w.skyblock_no_temple, "no temple tiles/wall 87");
+        assert!(w.skyblock_no_hellforge, "no hellforge (77/133)");
         // Place one of each inside the interior and re-scan.
-        for (x, kind) in [(50, 58u16), (51, 404), (52, 12), (53, 26)] {
+        for (x, kind) in [
+            (50, 58u16),
+            (51, 404),
+            (52, 12),
+            (53, 26),
+            (54, 41),
+            (55, 226),
+            (56, 77),
+            (57, 133),
+        ] {
             let i = w.index(x, 50);
             w.tiles[i].kind = kind;
             w.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
@@ -3291,6 +3323,9 @@ mod tests {
         assert!(!w.skyblock_no_hellstone, "the 58 tile clears it");
         assert!(!w.skyblock_no_fossils, "the 404 tile clears it");
         assert!(!w.skyblock_no_life_crystals, "the 12 tile clears it");
+        assert!(!w.skyblock_no_dungeon, "the 41 dungeon brick clears it");
+        assert!(!w.skyblock_no_temple, "the 226 tile clears it");
+        assert!(!w.skyblock_no_hellforge, "the 77/133 tile clears it");
         // The 40-margin band is excluded: a hellstone tile at x=39 does not
         // clear the ledger.
         let mut margin = super::World::new("sky".into(), 100, 100);
@@ -3300,6 +3335,43 @@ mod tests {
         margin.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
         margin.scan_skyblock_low_tiles();
         assert!(margin.skyblock_no_hellstone, "the margin is not scanned");
+    }
+
+    /// Audit c29913/c29914 — the `hasWall` census (`WorldGen.cs:3214`) and
+    /// the `noDungeon` anchor reset (`WorldGen.cs:3180-3184`): a dungeon wall
+    /// or temple wall 87 in the interior clears its ledger (the wall arm runs
+    /// for every cell, active or not), and only a dungeon-free rescan resets
+    /// `dungeon_x`/`dungeon_y` to the C# `-1` sentinel.
+    #[test]
+    fn c29913_skyblock_has_wall_census_and_no_dungeon_anchor_reset() {
+        let mut w = super::World::new("sky".into(), 100, 100);
+        w.seeds |= crate::seeds::SeedFlags::SKYBLOCK;
+        w.dungeon_x = 50;
+        w.dungeon_y = 60;
+        // An inactive cell carrying dungeon wall 7 keeps noDungeon false.
+        let wi = w.index(45, 45);
+        w.tiles[wi].wall = 7;
+        w.scan_skyblock_low_tiles();
+        assert!(!w.skyblock_no_dungeon, "wall 7 is a Main.wallDungeon wall");
+        assert_eq!((w.dungeon_x, w.dungeon_y), (50, 60), "dungeon present keeps the anchor");
+        // Inactive cells: temple wall 87 and a second dungeon wall 99.
+        let ti = w.index(46, 45);
+        w.tiles[ti].wall = 87;
+        let di = w.index(46, 46);
+        w.tiles[di].wall = 99;
+        w.scan_skyblock_low_tiles();
+        assert!(!w.skyblock_no_temple, "wall 87 clears noTemple");
+        assert!(!w.skyblock_no_dungeon, "wall 99 is a dungeon wall");
+        // Clear every dungeon wall: noDungeon re-arms and resets the anchor.
+        w.tiles[wi].wall = 0;
+        w.tiles[di].wall = 0;
+        w.scan_skyblock_low_tiles();
+        assert!(w.skyblock_no_dungeon);
+        assert_eq!(
+            (w.dungeon_x, w.dungeon_y),
+            (-1, -1),
+            "noDungeon clears dungeonX/dungeonY (`WorldGen.cs:3180-3184`)"
+        );
     }
     use super::*;
 
@@ -3550,7 +3622,7 @@ mod tests {
 
     #[test]
     fn the_blood_moon_roll_matches_the_dusk_gate() {
-        // `Main.cs:65333-65352`: 1-in-9 (1-in-6 on the tenth-anniversary
+        // `Main.cs:67174-67196`: 1-in-9 (1-in-6 on the tenth-anniversary
         // world), the new moon and the eye spawn skip it, the 120-HP player
         // gate, both dial cooldowns force-reset.
         let mut w = World::new("t".into(), 40, 40);
@@ -3581,7 +3653,7 @@ mod tests {
         let mut w = World::new("t".into(), 40, 40);
         assert!(w.roll_blood_moon(0.11, false, true, false));
         // The 1-in-9 gate is exact: a hair below hits, the boundary misses
-        // (`:65335-65341`).
+        // (`:67179`).
         let mut w = World::new("t".into(), 40, 40);
         assert!(w.roll_blood_moon(1.0 / 9.0 - 1e-12, false, true, false));
         let mut w = World::new("t".into(), 40, 40);
@@ -3595,7 +3667,7 @@ mod tests {
 
     #[test]
     fn the_eclipse_roll_needs_hardmode_and_a_mech_boss() {
-        // `Main.cs:65421-65430`: 1-in-20, hardmode with a mech down, the same
+        // `Main.cs:67261-67282`: 1-in-20, hardmode with a mech down, the same
         // dial-cooldown force-reset.
         let mut w = World::new("t".into(), 40, 40);
         w.sundial_cooldown = 8;
@@ -3621,7 +3693,8 @@ mod tests {
     // --- S1-F-13 Phase 1: the moon-event state, the start/stop, the walks ---
 
     /// DW-1.3 (dirty): the wave-advance thresholds, transcribed from the C#
-    /// tables (`NPC.cs:95289-95300`): wave 1 requires 25, wave 2 requires 40,
+    /// `MoonEventRequiredPointsPerWaveLookup` table (`NPC.cs:6635-6640`):
+    /// wave 1 requires 25, wave 2 requires 40,
     /// wave 3 requires 50. A 1-point Snow-Frost kill (338) leaves 24 and
     /// holds wave 1; the next 2-point kill (342) reaches 26 >= 25 and the wave
     /// advances to 2 with `waveKills` back at 0. The Pumpkin Moon's 315 is
@@ -3677,7 +3750,7 @@ mod tests {
     }
 
     /// DW-1.3: the per-kind points tables — the Frost Moon's
-    /// `NPC.cs:78518-78549` switch and the Pumpkin Moon's `:78658-78682`
+    /// `NPC.cs:79469-79510` switch and the Pumpkin Moon's `:79612-79644`
     /// switch, times the single-mode 1x scalar.
     #[test]
     fn the_wave_kind_tables_match_the_c_sharp_points() {
@@ -3788,7 +3861,7 @@ mod tests {
         );
     }
 
-    /// W4-c36 — the wave-15 hook (`NPC.cs:78569-78572`/`:78703-78706`): the
+    /// W4-c36 — the wave-15 hook (`NPC.cs:79523-79526`/`:79657-79660`): the
     /// walk returns true exactly when the advance lands ON wave 15 — the
     /// caller fires progression 14 (frost) / 15 (pumpkin).
     #[test]
@@ -3849,7 +3922,7 @@ mod tests {
     }
 
     /// DW-1.1 (state half): `Main.startPumpkinMoon`/`startSnowMoon`
-    /// (`Main.cs:10979-11017`) — the flags, the mutual clear, the blood
+    /// (`Main.cs:11282-11318`) — the flags, the mutual clear, the blood
     /// moon's clear and the single-player resets with `waveNumber = 1`.
     #[test]
     fn the_start_functions_raise_one_flag_and_reset_the_waves() {
@@ -3881,7 +3954,7 @@ mod tests {
         );
     }
 
-    /// DW-1.2 (state half): `Main.stopMoonEvent` (`Main.cs:10953-10976`) — the
+    /// DW-1.2 (state half): `Main.stopMoonEvent` (`Main.cs:11256-11280`) — the
     /// flag clears are unconditional, the point/wave resets ride the
     /// single-player arm (only when a flag was up), and the blood moon is
     /// NOT the stop's target.
@@ -3921,18 +3994,18 @@ mod tests {
 
     #[test]
     fn dialing_arms_ff_and_starts_cooldown_when_ready() {
-        // `Main.Sundialing`'s SP arm (`Main.cs:6169-6181`): cooldown 0 arms the
+        // `Main.Sundialing`'s SP arm (`Main.cs:6452-6465`): cooldown 0 arms the
         // fast-forward and starts the 8-day cooldown.
         let mut w = World::new("t".into(), 8, 8);
         w.sundialing();
         assert!(w.fast_forward_to_dawn);
         assert_eq!(w.sundial_cooldown, 8);
-        // A running cooldown gates the re-arm (`Main.cs:6170`).
+        // A running cooldown gates the re-arm (`Main.cs:6454`).
         w.fast_forward_to_dawn = false;
         w.sundialing();
         assert!(!w.fast_forward_to_dawn, "cooldown 8 blocks the re-arm");
         assert_eq!(w.sundial_cooldown, 8);
-        // `Main.Moondialing` mirrors it (`Main.cs:6184-6196`).
+        // `Main.Moondialing` mirrors it (`Main.cs:6467-6480`).
         let mut w = World::new("t".into(), 8, 8);
         w.moondialing();
         assert!(w.fast_forward_to_dusk);
@@ -4112,7 +4185,7 @@ mod w4_d15_starfall_boost_tests {
         assert_eq!(rng, twin);
     }
 
-    /// I9-13 — the natural pirate invasion roll (`Main.cs:65462-65465`):
+    /// I9-13 — the natural pirate invasion roll (`Main.cs:67303-67306`):
     /// hardmode + a smashed altar + `invasionType == 0` draws `Next(30)`
     /// (no pirates down yet) and arms type 3.
     #[test]
@@ -4171,7 +4244,7 @@ mod w4_d15_starfall_boost_tests {
     }
 
     /// I9-19b — the Pumpkin Moon walk carries its own wave text and icon 2
-    /// (`NPC.cs:79554-79608`, `ReportInvasionProgress(..., 2, wave)`,
+    /// (`NPC.cs:79551-79610`, `ReportInvasionProgress(..., 2, wave)`,
     /// `NPC.cs:79667`).
     #[test]
     fn i9_19b_the_pumpkin_walk_broadcasts_icon_two() {
@@ -4194,7 +4267,7 @@ mod w4_d15_starfall_boost_tests {
 
     /// I9-19c — both wave-text tables are wired in pre-advance order (the
     /// switch runs on `waveNumber` BEFORE the increment, `NPC.cs:79408-79467`
-    /// / `:79551-79609`), zero-index rows are unreachable, and spot rows
+    /// / `:79551-79610`), zero-index rows are unreachable, and spot rows
     /// (including the terminal `-1` row) match the C# argument lists.
     #[test]
     fn i9_19c_the_wave_text_tables_are_wired_in_order() {

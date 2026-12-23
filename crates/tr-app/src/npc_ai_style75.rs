@@ -907,7 +907,7 @@ pub fn style75_step(
                 vx: 0.0,
                 vy: 0.0,
                 damage: dmg_ray,
-                ai0: me as f32 + 1.0, // base.whoAmI + 1 (:36299)
+                ai0: npcs[me].uid as f32 + 1.0, // stable uid + 1 (:36299)
                 ai1: 0.0,
                 scale: None,
             });

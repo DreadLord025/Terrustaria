@@ -644,7 +644,7 @@ mod tests {
         assert!((q.rot - (-0.14)).abs() < 1e-6, "(3+4)*-1*0.02");
     }
 
-    // F7-6 — `Projectile.cs:16765`/`:20439-20446`: `wetVelocity` captures
+    // F7-6 — `Projectile.cs:16775`/`:20454-20467`: `wetVelocity` captures
     // the PRE-AI velocity; a wet free-move tick integrates that capture, not
     // the just-accelerated `base.velocity`. Dry ticks keep the post-AI move.
     #[test]
@@ -968,6 +968,16 @@ mod tests {
         // landing cell (a platform) is not free/cut → target unchanged.
         let (_, y) = check_rope_usability(&w, 213, true, 20, 20);
         assert_eq!(y, 20, "the capped walk never retargets onto a platform");
+        // Exactly 5 platforms then a free cell at 26: under the cap, the
+        // landing cell is free → the walk retargets to 26, so the cap is
+        // the only variable (an early break at the first platform fails).
+        let mut w5 = world();
+        put(&mut w5, 20, 20, 213);
+        for y in 21..=25 {
+            put(&mut w5, 20, y, 19); // five platforms
+        }
+        let (_, y) = check_rope_usability(&w5, 213, true, 20, 20);
+        assert_eq!(y, 26, "five platforms are under the cap and land at 26");
         // Lava below the next cell stops a rope walk…
         let mut w = world();
         put(&mut w, 20, 20, 213);

@@ -1107,7 +1107,7 @@ fn world_size(max_x: i32) -> i32 {
 /// cell: the shelf's headroom is air and its floor is a non-platform brick,
 /// so `HandleRopeEndFraming_Inner`'s platform/rope-neighbour test
 /// (`:82815-82820`) is false and no recursive `TileFrame` fires.
-fn tile_frame_platform(world: &mut World, x: i32, y: i32) {
+pub(crate) fn tile_frame_platform(world: &mut World, x: i32, y: i32) {
     use crate::tiledata::{SET_PLATFORMS, TILE_STONE};
     // `TileFrame`'s edge guard (`:82839`) — no framing within 5 tiles of the
     // world edge.
@@ -4108,7 +4108,7 @@ mod tests {
     }
 
     /// The IsConsidered* family's Main-static arms and allDungeons walks
-    /// (`DungeonUtils.cs:1809-1957`).
+    /// (`DungeonUtils.cs:1851-1999`).
     #[test]
     fn w4_f24_is_considered_family_matches_the_statics() {
         let quad1 = vec![SNOW, DESERT, HALLOW, TEMPLE];
@@ -4139,8 +4139,10 @@ mod tests {
         assert!(is_considered_cracked_dungeon_tile(&sets, 0, 481, false));
         assert!(is_considered_cracked_dungeon_tile(&sets, 0, 224, true)); // Snow
         assert!(!is_considered_cracked_dungeon_tile(&sets, 0, 224, false));
-        // Wall glass: Hallow's Crystal sub-style adds 88/43.
-        assert!(is_considered_dungeon_wall_glass(&sets, 1, 88, false));
+        // Wall glass: Cavern's Shimmer sub-style adds 93/149; 149 is NOT in
+        // the static WallID.Sets.Glass (`WallID.cs:46`), so it is reachable
+        // only through the sub-style clone (`DungeonCrawler.cs:166-167`).
+        assert!(is_considered_dungeon_wall_glass(&sets, 0, 149, false));
         // Any-wall union: edge 31 (Snow) is not isDungeonWall but IS any.
         assert!(!is_considered_dungeon_wall(&sets, 1, 31, false));
         assert!(is_considered_any_dungeon_wall(&sets, 1, 31, false));
@@ -4198,7 +4200,7 @@ mod tests {
     }
 
     /// The solidity override flips only the cracked triple
-    /// (`WorldGen.cs:11022-11027`).
+    /// (`WorldGen.cs:11048-11053`).
     #[test]
     fn w4_f24_cracked_solidity_flips_only_the_triple() {
         let off = CrackedSolidity(false);
@@ -4384,7 +4386,7 @@ mod tests {
     }
 
     /// The waterbolt book's `Main.tile[placeY, placeY]` quirk is kept 1:1
-    /// (`DungeonUtils.cs:409`): the frameX write needs the (y,y) cell to
+    /// (`DungeonUtils.cs:420-428`, quirk `:424-427`): the frameX write needs the (y,y) cell to
     /// hold type 50, not the (x,y) cell. The placement itself is
     /// `PlaceOnTable1x1` (`WorldGen.cs:45811-45814`), whose type-50 tail
     /// spends ONE pass-stream `Next(5)` and writes `frameX = 18 * draw` —
@@ -4450,7 +4452,7 @@ mod tests {
     }
 
     /// The potion bottle's frameX pick is 18/36 on a Next(2)
-    /// (`DungeonUtils.cs:378-392`); a == b replay.
+    /// (`DungeonUtils.cs:392-406`); a == b replay.
     #[test]
     fn w4_f24_potion_bottle_frame_pick() {
         let run = || {
@@ -4486,7 +4488,7 @@ mod tests {
     }
 
     /// PlacePot keeps the remix centre veto and the halfBrick clear
-    /// (`WorldGen.cs:54069/:54108`) — the two arms the spider_gem_moss
+    /// (`WorldGen.cs:54608-54656`; veto `:54611-54614`, clear `:54650`) — the two arms the spider_gem_moss
     /// twin misses.
     #[test]
     fn w4_f24_place_pot_remix_veto_and_halfbrick_clear() {
@@ -4510,7 +4512,7 @@ mod tests {
         assert_eq!(t.frame_y, (18 + 10 * 36) as i16); // bottom row, style 10
         // Outside the centre band the remix flag does not veto.
         assert!(place_pot(&mut w, &mut r, 20, 299, 28, 11, true));
-        // PlacePot's Next(3) variant draw (`WorldGen.cs:54097`) reaches
+        // PlacePot's Next(3) variant draw (`WorldGen.cs:54639`) reaches
         // frameX; a twin that spends the same draw sees the same stream.
         let mut pa = Rng::from_seed(31);
         let mut pb = Rng::from_seed(31);
@@ -4585,7 +4587,10 @@ mod tests {
                 for x in 90..150 {
                     let t = w.tile(x, y).copied().unwrap();
                     if t.active() && t.kind == 19 {
-                        shelves.push((x, y, t.frame_y, t.frame_x));
+                        let plat = |nx: i32| {
+                            w.tile(nx, y).is_some_and(|n| n.active() && n.kind == 19)
+                        };
+                        shelves.push((x, y, t.frame_y, t.frame_x, plat(x - 1), plat(x + 1)));
                     }
                 }
             }
@@ -4605,17 +4610,42 @@ mod tests {
         // (`DungeonCrawler.cs:260-271`), not merely somewhere in 9..13.
         let mut style_seed = HallSeed::new(23);
         let expected_styles = roll_shelf_styles(&mut style_seed);
-        for (_, _, fy, fx) in &shelves_a {
+        for (x, y, fy, fx, lplat, rplat) in &shelves_a {
             assert!(
                 expected_styles.iter().any(|s| (*s * 18) as i16 == *fy),
                 "frameY {fy} is not a rolled shelf style {expected_styles:?}"
             );
-            // `DungeonGlobalBookshelves.cs:130` -> `WorldGen.TileFrame` ->
-            // `TileFrameImportant`'s platform arm (`WorldGen.cs:86888-87065`)
-            // writes a multiple-of-18 `frameX`; the old no-op left it at 0.
-            assert_ne!(*fx, 0, "shelf frameX was never framed");
+            // `DungeonGlobalBookshelves.cs:130-134` -> `WorldGen.TileFrame` /
+            // `PlaceTile(50)`'s `SquareTileFrame` -> `TileFrameImportant`'s
+            // platform arm (`WorldGen.cs:86888-87065`) writes a multiple-of-18
+            // `frameX`; a flat shelf with platform neighbours on both sides
+            // legitimately reframes to 0 (`:87035`), while an isolated/edge
+            // shelf (air or brick neighbour) stays non-zero.
             assert_eq!(*fx % 18, 0, "platform frameX stays on the 18 grid");
+            if !(*lplat && *rplat) {
+                assert_ne!(*fx, 0, "non-enclosed shelf ({x}, {y}) was never framed");
+            }
         }
+    }
+
+    /// c30528 — `WorldGen.PlaceTile(50)`'s `SquareTileFrame`
+    /// (`WorldGen.cs:60573-60582`) walks the 3x3 through `TileFrame` ->
+    /// `TileFrameImportant`'s platform arm (`WorldGen.cs:86888-87065`): a
+    /// book over a 3-long flat shelf run reframes the middle shelf to
+    /// `frameX = 0` (`:87035`), the edges to 36/18.
+    #[test]
+    fn c30528_book_placement_reframes_neighbouring_shelves() {
+        let mut w = World::new("book-shelves".into(), 60, 60);
+        for x in [20, 21, 22] {
+            let t = w.tile_mut(x, 20).unwrap();
+            t.kind = 19;
+            t.flags |= FLAG_ACTIVE;
+        }
+        // `PlaceTile(50)` at the book cell above the middle shelf.
+        crate::edit::square_tile_frame_gen_legacy(&mut w, 21, 19);
+        assert_eq!(w.tile(20, 20).unwrap().frame_x, 36);
+        assert_eq!(w.tile(21, 20).unwrap().frame_x, 0);
+        assert_eq!(w.tile(22, 20).unwrap().frame_x, 18);
     }
 
     /// The wall-keyed default furniture rows + the 94..105 override

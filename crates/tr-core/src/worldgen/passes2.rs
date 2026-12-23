@@ -822,57 +822,10 @@ fn dirty_rock_runner(world: &mut World, rng: &mut Rng, i: i32, j: i32) {
         vy = vy.clamp(-1.0, 1.0);
     }
 }
-
-/// The Wood Tree Walls pass (`LivingTreeWalls`, `WorldGen.cs:15803-15835`):
-/// the living-tree interior wall sweep — `i` in `25..width-25`, `j` from
-/// 25 while `(double)j < worldSurface`. The trigger reads `tile.type`
-/// WITHOUT an active gate on the five cross cells (centre, up, left,
-/// right, down — the Slush precedent: the C# reads `type` on inactive
-/// cells too, and the port's tiles keep their kind regardless of the
-/// active flag, so the read is identical). The flag survives only when every
-/// DIAGONAL corner (`k != i && l != j` — the four corners of the 3×3, the
-/// C# has no break) is an active 191 or already carries wall 244; then the
-/// centre wall becomes 244 (no active gate on the write either). Draws
-/// nothing; the progress message is the Living Trees key (`:15807`).
-pub(crate) fn pass_wood_tree_walls(world: &mut World, world_surface: f64) {
-    // `:15805` — the skyblock outer gate (module doc).
-    if world.seeds.contains(SeedFlags::SKYBLOCK) {
-        return;
-    }
-    for i in 25..world.width - 25 {
-        let mut j = 25;
-        while (j as f64) < world_surface {
-            let cross_191 = [(i, j), (i, j - 1), (i - 1, j), (i + 1, j), (i, j + 1)]
-                .iter()
-                .any(|&(x, y)| world.tile(x, y).is_some_and(|t| t.kind == 191));
-            if cross_191 {
-                let mut flag = true;
-                for k in (i - 1)..=(i + 1) {
-                    for l in (j - 1)..=(j + 1) {
-                        if k != i && l != j {
-                            let corner_ok = world.tile(k, l).is_some_and(|t| {
-                                (t.active() && t.kind == 191) || t.wall == 244
-                            });
-                            if !corner_ok {
-                                flag = false;
-                            }
-                        }
-                    }
-                }
-                if flag {
-                    if let Some(t) = world.tile_mut(i, j) {
-                        t.wall = 244;
-                    }
-                }
-            }
-            j += 1;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::worldgen::living_trees::wood_tree_walls;
 
     /// A stone world below row 100, walls 0 — the Silt band's canvas.
     fn stone_world(width: i32, height: i32) -> World {
@@ -1410,8 +1363,8 @@ mod tests {
     fn the_wood_tree_wall_fills_the_trunk_interior_and_replays() {
         let mut a = living_wood_world();
         let mut b = living_wood_world();
-        pass_wood_tree_walls(&mut a, 80.0);
-        pass_wood_tree_walls(&mut b, 80.0);
+        wood_tree_walls(&mut a, 80.0);
+        wood_tree_walls(&mut b, 80.0);
         assert_eq!(a.tiles, b.tiles, "a == b");
         // Only the centre cell has all four diagonal corners active 191.
         assert_eq!(a.tile(50, 50).unwrap().wall, 244);
@@ -1427,7 +1380,7 @@ mod tests {
         // still reads 191 (the trigger has no active gate).
         let i = w.index(49, 49);
         w.tiles[i].flags &= !FLAG_ACTIVE;
-        pass_wood_tree_walls(&mut w, 80.0);
+        wood_tree_walls(&mut w, 80.0);
         assert_eq!(w.tile(50, 50).unwrap().wall, 0);
     }
 
@@ -1440,7 +1393,7 @@ mod tests {
         w.tiles[i].flags &= !FLAG_ACTIVE;
         w.tiles[i].kind = 0;
         w.tiles[i].wall = 244;
-        pass_wood_tree_walls(&mut w, 80.0);
+        wood_tree_walls(&mut w, 80.0);
         assert_eq!(w.tile(50, 50).unwrap().wall, 244);
     }
 
@@ -1458,7 +1411,7 @@ mod tests {
                 }
             }
         }
-        pass_wood_tree_walls(&mut w, 80.0);
+        wood_tree_walls(&mut w, 80.0);
         assert_eq!(w.tile(10, 50).unwrap().wall, 0, "the x margin");
         assert_eq!(w.tile(50, 85).unwrap().wall, 0, "the surface line");
     }

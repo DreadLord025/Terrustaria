@@ -64,23 +64,23 @@ pub struct Ai55Ctx<'a> {
     /// The `Main.player` slots as `TargetClosest` sees them (the port has
     /// one session player; `npc_target.rs`'s seam).
     pub players: &'a [TargetCandidate],
-    /// `Main.npc[NPC.crimsonBoss].Center` (`:32669-32670`, `:32716-32717`)
-    /// — `None` is `NPC.crimsonBoss < 0` (`:32659`). The sim's
+    /// `Main.npc[NPC.crimsonBoss].Center` (`:32956-32957`, `:33004-33005`)
+    /// — `None` is `NPC.crimsonBoss < 0` (`:32946`). The sim's
     /// `update_brain_state` pass writes the Brain's centre anchor
     /// (`world_sim/npcs.rs:2407-2409`); [`brain_anchor`] reads it.
     pub crimson_boss_center: Option<(f32, f32)>,
-    /// `Main.expertMode` (`:32686`, `:32700`).
+    /// `Main.expertMode` (`:32973`, `:32988`).
     pub expert_mode: bool,
-    /// `Main.getGoodWorld` (`:32704`) — the ftw expert steer row.
+    /// `Main.getGoodWorld` (`:32992`) — the ftw expert steer row.
     pub get_good_world: bool,
-    /// `NPC.justHit` (`:32724`) — the ONE-TICK strike flag, not a cooldown.
+    /// `NPC.justHit` (`:33013`) — the ONE-TICK strike flag, not a cooldown.
     /// The port's `Npc` has no `justHit` field (the stand-in reads the
     /// `hurt_cd` cooldown, which stays positive for ~11 ticks); the caller
     /// supplies the flag at the wiring step (the `Ai16Ctx::just_hit`
     /// precedent).
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:77780`) — 0 until the ticker is plumbed (the S1-D-3p
+    /// (`NPC.cs:78736`) — 0 until the ticker is plumbed (the S1-D-3p
     /// precedent).
     pub ticker: u64,
 }
@@ -88,8 +88,8 @@ pub struct Ai55Ctx<'a> {
 /// The side effects the pure arm cannot apply itself.
 #[derive(Default, Debug, PartialEq)]
 pub struct Ai55Effects {
-    /// `this.active = false` (`:32661`) — the brainless despawn. The C#
-    /// also sets `netUpdate = true` (`:32662`); that write lands on the
+    /// `this.active = false` (`:32948`) — the brainless despawn. The C#
+    /// also sets `netUpdate = true` (`:32949`); that write lands on the
     /// NPC directly, only the deactivation needs the pool.
     pub deactivate: bool,
 }
@@ -106,10 +106,10 @@ pub fn brain_anchor(world: &World) -> Option<(f32, f32)> {
 }
 
 /// The family entry — `NPC.AI`'s `else if (this.aiStyle == 55)`
-/// (`NPC.cs:32657-32741`). The only style-55 kind is the Creeper
-/// (`NPC.cs:12460`), so there is no per-type dispatch inside the arm; the
-/// `knockBackResist` the recoil branch reads (`:32728`) is the Creeper's
-/// `SetDefaults` 0.8f (`NPC.cs:12468`, the port's
+/// (`NPC.cs:32944-33030`). The only style-55 kind is the Creeper
+/// (`NPC.cs:12500`), so there is no per-type dispatch inside the arm; the
+/// `knockBackResist` the recoil branch reads (`:33017`) is the Creeper's
+/// `SetDefaults` 0.8f (`NPC.cs:12508`, the port's
 /// `Npc::knock_back_resist()` row).
 pub fn ai_055_step(
     npc: &mut Npc,
@@ -122,7 +122,7 @@ pub fn ai_055_step(
 }
 
 /// The target slot's candidate. The C# indexes `Main.player[this.target]`
-/// — a fixed 255-slot array that always resolves (`NPC.cs:77731-77734`
+/// — a fixed 255-slot array that always resolves (`NPC.cs:78685-78688`
 /// clamps a stale/sentinel `<0`/`>=255` target to slot 0). The port's slice
 /// holds the session players, so a slot the slice does not cover (including
 /// an empty slice) falls back to the C# inactive-stock dummy ([`NO_TARGET`]),
@@ -146,7 +146,7 @@ fn candidate_center(p: &TargetCandidate) -> (f32, f32) {
 
 /// `(float)Math.Sqrt(x * x + y * y)` — the C# multiplies and adds in f32,
 /// widens to f64 for `Math.Sqrt`, then casts the root back to f32
-/// (`:32671`, `:32692`, `:32718`). (For sqrt the f64→f32 double rounding
+/// (`:32958`, `:32979`, `:33006`). (For sqrt the f64→f32 double rounding
 /// is provably identical to a direct f32 sqrt — 53 ≥ 2·24+2 mantissa bits
 /// — but the transcription keeps the C#'s literal shape.)
 fn sqrt_f32(x: f32, y: f32) -> f32 {
@@ -155,7 +155,7 @@ fn sqrt_f32(x: f32, y: f32) -> f32 {
 
 /// XNA/FNA `Vector2.Normalize()` — `num = 1f / (float)Math.Sqrt(X*X +
 /// Y*Y); X *= num; Y *= num`. UNGUARDED: a zero vector gives `1/0 = +inf`
-/// and `0 * inf = NaN`, exactly like the C# at `:32703` (the expert steer
+/// and `0 * inf = NaN`, exactly like the C# at `:32991` (the expert steer
 /// on a Creeper centred on its target). No `SafeNormalize` substitution.
 fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
     let num = 1.0f32 / ((x * x + y * y) as f64).sqrt() as f32;
@@ -163,8 +163,8 @@ fn normalize_xna(x: f32, y: f32) -> (f32, f32) {
 }
 
 /// The whole aiStyle-55 arm. `knock_back_resist` is `this.knockBackResist`
-/// (`:32728`) — passed explicitly so the `== 0f` recoil-counter branch
-/// stays reachable (the Creeper's own row is 0.8f, `NPC.cs:12468`; the
+/// (`:33017`) — passed explicitly so the `== 0f` recoil-counter branch
+/// stays reachable (the Creeper's own row is 0.8f, `NPC.cs:12508`; the
 /// branch is dead for vanilla Creepers but is part of the arm, verbatim).
 pub fn ai_055_arm(
     npc: &mut Npc,
@@ -175,7 +175,7 @@ pub fn ai_055_arm(
 ) -> Ai55Effects {
     let mut fx = Ai55Effects::default();
 
-    // `:32659-32664` — `if (NPC.crimsonBoss < 0) { active = false;
+    // `:32946-32951` — `if (NPC.crimsonBoss < 0) { active = false;
     // netUpdate = true; return; }`.
     let (boss_cx, boss_cy) = match ctx.crimson_boss_center {
         Some(c) => c,
@@ -186,17 +186,17 @@ pub fn ai_055_arm(
         }
     };
 
-    // `:32665-32699` — the orbit state.
+    // `:32952-32986` — the orbit state.
     if npc.ai[0] == 0.0 {
-        // `:32667` — the recoil counter resets every orbit tick.
+        // `:32954` — the recoil counter resets every orbit tick.
         npc.ai[1] = 0.0;
-        // `:32668-32671` — vector98 = Center; the Brain delta and its
+        // `:32955-32958` — vector98 = Center; the Brain delta and its
         // length.
         let (cx, cy) = npc.center();
         let mut num827 = boss_cx - cx;
         let mut num828 = boss_cy - cy;
         let mut num829 = sqrt_f32(num827, num828);
-        // `:32672-32680` — beyond the 90-px ring: the 8-px homeward drift
+        // `:32959-32967` — beyond the 90-px ring: the 8-px homeward drift
         // through the 15/16 blend, then RETURN (before the lunge roll —
         // this branch draws no RNG).
         if num829 > 90.0 {
@@ -207,13 +207,13 @@ pub fn ai_055_arm(
             npc.vy = (npc.vy * 15.0 + num828) / 16.0;
             return fx;
         }
-        // `:32681-32685` — inside the ring: the drift amplifies while the
+        // `:32968-32972` — inside the ring: the drift amplifies while the
         // Manhattan speed is under 8 (strict `<`; Y first, then X).
         if npc.vx.abs() + npc.vy.abs() < 8.0 {
             npc.vy *= 1.05;
             npc.vx *= 1.05;
         }
-        // `:32686-32697` — the lunge roll. `Main.netMode != 1` folds to
+        // `:32973-32985` — the lunge roll. `Main.netMode != 1` folds to
         // true; the expert `Next(100)` half short-circuits on classic (no
         // draw), and the `||` skips `Next(200)` when the expert roll hits
         // 0. `Next(200)` is drawn even when it fails.
@@ -224,10 +224,10 @@ pub fn ai_055_arm(
             rng.next_max(200) == 0
         };
         if lunge {
-            // `:32688` — TargetClosest() re-picks and re-faces (the
+            // `:32975` — TargetClosest() re-picks and re-faces (the
             // stand-in skipped this: no target/rect/facing update).
             target_closest(npc, world, ctx.players, true, 55, ctx.ticker);
-            // `:32689-32694` — the aim at the picked player's centre:
+            // `:32976-32982` — the aim at the picked player's centre:
             // reciprocal FIRST (`num829 = 8f / sqrt`), then the
             // component multiplies — NOT `(dx / d) * 8`. UNGUARDED: a
             // zero delta gives `8/0 = inf` and `0 * inf = NaN` (the
@@ -240,15 +240,15 @@ pub fn ai_055_arm(
             num829 = 8.0 / sqrt_f32(num827, num828);
             npc.vx = num827 * num829;
             npc.vy = num828 * num829;
-            // `:32695-32696`.
+            // `:32983-32984`.
             npc.ai[0] = 1.0;
             npc.net_update = true;
         }
-        // `:32698` — the orbit state returns whether or not the roll hit.
+        // `:32986` — the orbit state returns whether or not the roll hit.
         return fx;
     }
 
-    // `:32700-32714` — the expert homing steer during the lunge: the
+    // `:32988-33002` — the expert homing steer during the lunge: the
     // unguarded Normalize, then the ftw 12-px/49-50 blend or the expert
     // 9-px/99-100 blend. Classic draws and writes nothing here.
     if ctx.expert_mode {
@@ -269,7 +269,7 @@ pub fn ai_055_arm(
         }
     }
 
-    // `:32715-32721` — the 700-px leash: past it the lunge drops back to
+    // `:33003-33010` — the 700-px leash: past it the lunge drops back to
     // the orbit WITHOUT needing a hit (strict `>`; the stand-in has no
     // leash at all, so its Creepers lunge forever).
     let (cx, cy) = npc.center();
@@ -278,11 +278,11 @@ pub fn ai_055_arm(
     if sqrt_f32(num830, num831) > 700.0 {
         npc.ai[0] = 0.0;
     } else {
-        // `:32724-32727` — no hit this tick: the lunge holds.
+        // `:33013-33016` — no hit this tick: the lunge holds.
         if !ctx.just_hit {
             return fx;
         }
-        // `:32728-32739` — the recoil: a knockback-immune body counts up
+        // `:33017-33029` — the recoil: a knockback-immune body counts up
         // to 6 hits (`ai[1] > 5f`, strict), anything else drops on the
         // first hit.
         if knock_back_resist == 0.0 {
@@ -323,7 +323,7 @@ mod tests {
     }
 
     /// A Creeper whose CENTRE is `(cx, cy)` (the 30×30 box,
-    /// `NPC.cs:12458-12459`).
+    /// `NPC.cs:12498-12499`).
     fn creeper_at_center(cx: f32, cy: f32) -> Npc {
         let mut n = Npc::new(NpcKind::Creeper, cx - 15.0, cy - 15.0, 1, 0.0);
         n.hp = n.max_hp;
@@ -343,7 +343,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:32659-32664` — no Brain: deactivate + netUpdate, nothing
+    /// `NPC.cs:32946-32951` — no Brain: deactivate + netUpdate, nothing
     /// else touched, and ZERO RNG draws (the return precedes the roll).
     #[test]
     fn s1_d_3_s55_no_brain_deactivates_without_draws() {
@@ -359,14 +359,14 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let mirror = rng.clone();
         let fx = ai_055_step(&mut n, &w, &ctx, &mut rng);
-        assert!(fx.deactivate, "active = false (:32661)");
-        assert!(n.net_update, "netUpdate = true (:32662)");
+        assert!(fx.deactivate, "active = false (:32948)");
+        assert!(n.net_update, "netUpdate = true (:32949)");
         assert_eq!(n.ai, [1.0, 3.0, 0.0, 0.0], "no state write");
         assert_eq!((n.vx, n.vy), (2.0, -1.0), "no velocity write");
         assert_eq!(rng, mirror, "the despawn arm draws nothing");
     }
 
-    /// `NPC.cs:32667-32680` — the far orbit: ai[1] resets, the 8-px
+    /// `NPC.cs:32954-32967` — the far orbit: ai[1] resets, the 8-px
     /// homeward drift rides the 15/16 blend in the C#'s multiply-then-
     /// blend order, and the early return precedes the roll (zero draws).
     /// The fixture's numbers are exact binary fractions, so the blend is
@@ -385,7 +385,7 @@ mod tests {
         let mirror = rng.clone();
         let fx = ai_055_step(&mut n, &w, &ctx, &mut rng);
         assert_eq!(fx, Ai55Effects::default());
-        assert_eq!(n.ai[1], 0.0, "the counter resets (:32667)");
+        assert_eq!(n.ai[1], 0.0, "the counter resets (:32954)");
         // s = 8/160 = 0.05; dx*s = -8; (2*15 - 8)/16 = 22/16 = 1.375.
         assert_eq!(n.vx, (2.0f32 * 15.0 + (-160.0f32) * (8.0 / 160.0)) / 16.0);
         assert_eq!(n.vx, 1.375);
@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(rng, mirror, "the >90 return precedes the roll");
     }
 
-    /// `NPC.cs:32672` — the ring bound is STRICT `>`: a Creeper exactly
+    /// `NPC.cs:32959` — the ring bound is STRICT `>`: a Creeper exactly
     /// 90 px out stays in the ring (it amplifies and rolls), one hair
     /// past 90 orbits home.
     #[test]
@@ -419,7 +419,7 @@ mod tests {
         assert!(n2.vx < 0.0, "the blend pulls toward the Brain");
     }
 
-    /// `NPC.cs:32681-32685` — the amplify gate is the Manhattan speed
+    /// `NPC.cs:32968-32972` — the amplify gate is the Manhattan speed
     /// strictly under 8: 3+4 = 7 amplifies both axes by 1.05, 4+4 = 8
     /// does not.
     #[test]
@@ -442,7 +442,7 @@ mod tests {
         assert_eq!((n2.vx, n2.vy), (4.0, 4.0), "sum == 8 does not amplify");
     }
 
-    /// `NPC.cs:32686` (classic) — exactly ONE `Next(200)` per in-ring
+    /// `NPC.cs:32973` (classic) — exactly ONE `Next(200)` per in-ring
     /// state-0 tick, drawn even when the roll fails; the lunge fires iff
     /// the draw is 0. The mirrored stream pins the draw count and order
     /// by full-state comparison.
@@ -466,7 +466,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:32686` (expert) — `Next(100)` first, every in-ring tick;
+    /// `NPC.cs:32973` (expert) — `Next(100)` first, every in-ring tick;
     /// `Next(200)` only when the first roll is non-zero (the `||`
     /// short-circuit). The mirrored stream pins both the two-draw and the
     /// one-draw shapes.
@@ -505,7 +505,7 @@ mod tests {
         assert!(saw_two_draws, "a Next(100)!=0 seed exists (two draws)");
     }
 
-    /// `NPC.cs:32689-32694` — the lunge velocity is reciprocal-FIRST:
+    /// `NPC.cs:32976-32982` — the lunge velocity is reciprocal-FIRST:
     /// `num829 = 8f / d` then `dx * num829`. The (15, 20) fixture (d = 25
     /// exactly) discriminates the orderings in f32: `8/25` rounds DOWN
     /// (0.31999999284…), so `15 * (8/25)` rounds to 4.7999997 while
@@ -542,7 +542,7 @@ mod tests {
         assert!(fired, "a lunge seed exists");
     }
 
-    /// `NPC.cs:32688`, `:32695-32696` — the lunge runs TargetClosest (the
+    /// `NPC.cs:32975`, `:32983-32984` — the lunge runs TargetClosest (the
     /// shared selection: the rect tracks the picked player, the facing
     /// aims, the ticker stamps) and sets ai[0] = 1 + netUpdate.
     #[test]
@@ -562,11 +562,11 @@ mod tests {
             let mut rng = UnifiedRandom::new(seed);
             ai_055_step(&mut n, &w, &ctx, &mut rng);
             assert_eq!(n.ai[0], 1.0);
-            assert!(n.net_update, "netUpdate = true (:32696)");
+            assert!(n.net_update, "netUpdate = true (:32984)");
             assert_eq!(n.target, 0);
             assert_eq!(n.target_rect, (900, 979, 20, 42), "the rect tracks");
             assert_eq!(n.facing, -1, "the player is to the left");
-            assert_eq!(n.target_set_frame, 7, "the ticker stamp (:77780)");
+            assert_eq!(n.target_set_frame, 7, "the ticker stamp (:78736)");
             assert!(n.vx < 0.0, "the lunge aims at the player");
             fired = true;
             break;
@@ -574,7 +574,7 @@ mod tests {
         assert!(fired, "a lunge seed exists");
     }
 
-    /// `NPC.cs:32692` — the lunge division is UNGUARDED: a target centred
+    /// `NPC.cs:32979` — the lunge division is UNGUARDED: a target centred
     /// on the Creeper gives `8/0 = inf` and `0 * inf = NaN`. The
     /// stand-in's `.max(1.0)` floor is invented; the faithful arm keeps
     /// the C#'s NaN.
@@ -601,7 +601,7 @@ mod tests {
         assert!(fired, "a lunge seed exists");
     }
 
-    /// `NPC.cs:32715-32727` — the state-1 tail: the 700-px leash is
+    /// `NPC.cs:33003-33016` — the state-1 tail: the 700-px leash is
     /// strict `>` (exactly 700 holds the lunge), it resets WITHOUT a hit,
     /// and inside it a quiet tick returns with no state write and no
     /// draws. Classic expert-off: the whole tail draws nothing.
@@ -628,7 +628,7 @@ mod tests {
         assert_eq!(rng2, mirror2);
     }
 
-    /// `NPC.cs:32724-32739` — the recoil: a knockback-RESISTING body
+    /// `NPC.cs:33013-33029` — the recoil: a knockback-RESISTING body
     /// (the Creeper's 0.8) drops to the orbit on the first hit; a
     /// knockback-immune body (kb == 0) counts hits and drops only past 5
     /// (the 6th hit — strict `>`).
@@ -657,7 +657,7 @@ mod tests {
         assert_eq!(n2.ai[0], 0.0, "the sixth hit drops (ai[1] > 5)");
     }
 
-    /// `NPC.cs:32700-32713` — the expert steer: the unguarded Normalize,
+    /// `NPC.cs:32988-33002` — the expert steer: the unguarded Normalize,
     /// the 9-px aim through the 99/100 blend (classic writes nothing).
     /// The (30, 40) fixture normalizes through 1/50 exactly.
     #[test]
@@ -692,7 +692,7 @@ mod tests {
         assert_eq!((n2.vx, n2.vy), (5.0, -2.0), "classic keeps the flight");
     }
 
-    /// `NPC.cs:32704-32708` — the ftw row: 12-px aim, the 49/50 blend.
+    /// `NPC.cs:32992-32996` — the ftw row: 12-px aim, the 49/50 blend.
     #[test]
     fn s1_d_3_s55_the_ftw_steer_uses_12_and_the_49_50_blend() {
         let w = air();

@@ -1171,7 +1171,7 @@ impl WorldMap {
     /// `WorldMap.ClearEdges` (`WorldMap.cs:261-291`) — the map load's edge
     /// clear (`WorldMap.cs:211`).
     pub fn clear_edges(&mut self, world: &World) {
-        crate::map::clear_edges(&mut self.tiles, world.width, world.height);
+        let _ = crate::map::clear_edges(&mut self.tiles, world.width, world.height);
     }
 
     /// `WorldMap.UnlockMapSection` (`WorldMap.cs:109-138`) — the 200x150
@@ -1569,8 +1569,31 @@ impl WorldMap {
             return false;
         }
         // `WorldMap.Load`'s edge clear (`WorldMap.cs:211`): the 40-tile
-        // world border bands come back unrevealed.
-        self.clear_edges(world);
+        // world border bands come back unrevealed. C# `ClearEdges` indexes the
+        // literal 0..40 / MaxHeight-40..MaxHeight bands, so a world smaller
+        // than the border throws `IndexOutOfRangeException` inside the
+        // `WorldMap.Load` try (`:192-231`); the catch arm logs, copies the
+        // map to `<path>.bad` (`:228`, `overwrite: true`) and calls `Clear()`
+        // (`:230`), leaving the `clearMap/loadMap` flags unset.
+        if crate::map::clear_edges(&mut self.tiles, world.width, world.height).is_err() {
+            let msg = format!(
+                "WorldMap.Load: ClearEdges out of range for {}x{} map {}",
+                world.width,
+                world.height,
+                path.display()
+            );
+            let entry = crate::crash_log_entry(crate::crash_log_now_unix_secs(), &msg);
+            let _ = crate::append_crash_log(
+                std::path::Path::new("client-crashlog.txt"),
+                &entry,
+            );
+            if path.exists() {
+                let bad = path.with_extension("map.bad");
+                let _ = std::fs::copy(path, &bad); // `:228` (overwrite: true)
+            }
+            self.clear(); // `:230` — `this.Clear()`
+            return false;
+        }
         // Drop any pending single-tile writes; the full upload replaces them.
         self.dirty.clear();
         self.needs_full_upload = true;
@@ -2394,7 +2417,7 @@ mod tests {
         // `WorldMap.cs:211`: the load clears the 40-tile edge bands after
         // the file body — the interior compares, the bands are wiped.
         let mut expected = saved.clone();
-        crate::map::clear_edges(&mut expected, world.width, world.height);
+        crate::map::clear_edges(&mut expected, world.width, world.height).unwrap();
         assert_eq!(wm.tiles, expected);
         assert!(wm.needs_full_upload);
 
@@ -3111,7 +3134,7 @@ mod tests {
 
     #[test]
     fn the_edit_queue_round_trips_into_the_map() {
-        // `MapUpdateQueue.cs:43-71`: the per-tile add queues once (the
+        // `MapUpdateQueue.cs:41-70`: the per-tile add queues once (the
         // dedupe) and the drain reports the changed tiles once.
         let mut world = ground_world();
         let mut m = WorldMap::new(&world);
@@ -3126,7 +3149,7 @@ mod tests {
         assert_ne!(m.tiles[i].ty, 1);
     }
 
-    /// W4-c35 — `MapUpdateQueue.Update` (`MapUpdateQueue.cs:62-71`): the
+    /// W4-c35 - `MapUpdateQueue.Update` (`MapUpdateQueue.cs:61-70`): the
     /// drain order is deterministic — `UpdateTiles` first (`:66`, FIFO
     /// enqueue order), then `UpdateAreas` (`:67`, area enqueue order, each
     /// area walked column-major `i` outer / `j` inner, `:76-79`). A tile
@@ -4366,7 +4389,7 @@ mod tests {
         // scan's zone flag (`Player.ZoneGlowshroom`), not the raw mushroom
         // counter (`Main.cs:57969-57980`); the dual-dungeon override can clear it.
         let mut m = no_zone();
-        m.mushroom_tile_count = 100; // `MushroomTileThreshold` (`SceneMetrics.cs:935`)
+        m.mushroom_tile_count = 100; // `MushroomTileThreshold` (`SceneMetrics.cs:52`)
         m.zone_glowshroom = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 20);
         // c6389: the raw count alone (zone flag cleared by the override) is
@@ -4437,13 +4460,13 @@ mod tests {
         assert_eq!(bg.index, 11);
         assert!(bg.sky_tint);
 
-        // `ZoneJungle` -> 8 (`Main.cs:56421-56423`).
+        // `ZoneJungle` -> 8 (`Main.cs:58016-58019`).
         let mut m = no_zone();
         m.zone_jungle = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 8);
 
         // Beach: sp.x = 4800 - 800 = 4000, num2 = (4000 + 800) / 16 = 300 < 380.
-        // This is the C# `screenPosition`/`num2` test (`Main.cs:56413`), not
+        // This is the C# `screenPosition`/`num2` test (`Main.cs:58008`), not
         // `ZoneBeach` (a player-centred `oceanDepths` probe).
         let bg = map_bg_index(&w, &no_zone(), Vec2::new(4800.0, 4850.0), screen, (2100, 355))
             .unwrap();
@@ -4454,7 +4477,7 @@ mod tests {
             .unwrap();
         assert_eq!(bg.index, 10);
 
-        // `ZoneSkyHeight` -> 32 (`Main.cs:56397-56399`).
+        // `ZoneSkyHeight` -> 32 (`Main.cs:57992-57995`).
         let mut m = no_zone();
         m.zone_sky_height = true;
         let bg = map_bg_index(&w, &m, cam, screen, (2100, 50)).unwrap();
@@ -4482,7 +4505,7 @@ mod tests {
             );
         }
 
-        // `ZoneGlowshroom` before the surface chain -> 19 (`Main.cs:56389-56391`).
+        // `ZoneGlowshroom` before the surface chain -> 19 (`Main.cs:57984-57986`).
         let mut m = no_zone();
         m.zone_glowshroom = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 19);
@@ -4491,7 +4514,7 @@ mod tests {
         m.mushroom_tile_count = 100;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 0);
 
-        // `Main.bloodMoon` -> 25 with `color *= 2f` (`Main.cs:56429-56432`).
+        // `Main.bloodMoon` -> 25 with `color *= 2f` (`Main.cs:58024-58028`).
         let mut bm = map_world();
         bm.blood_moon = true;
         let bg = map_bg_index(&bm, &no_zone(), cam, screen, (2100, 355)).unwrap();
@@ -4499,7 +4522,7 @@ mod tests {
         assert!(bg.sky_tint);
         assert_eq!(bg.color_scale, 2.0);
 
-        // `ZoneGraveyard` is the last surface arm -> 26 (`Main.cs:56434-56436`).
+        // `ZoneGraveyard` is the last surface arm -> 26 (`Main.cs:58029-58032`).
         let mut m = no_zone();
         m.zone_graveyard = true;
         assert_eq!(map_bg_index(&w, &m, cam, screen, (2100, 355)).unwrap().index, 26);
@@ -4508,10 +4531,10 @@ mod tests {
     /// E6-4/E6-5 numeric: the `SceneMetrics` scan counts — not a camera
     /// probe — decide the snow/desert bands. Snow needs
     /// `SnowTileCount >= 1500` (300 on skyblock); the C# set is
-    /// `147+148+161+162+164+163+200` (`SceneMetrics.cs:597`), so tile 148
+    /// `147+148+161+162+164+163+200` (`SceneMetrics.cs:604`), so tile 148
     /// (Snow Brick) MUST count (the old `is_snow_biome` list omitted it).
     /// Desert needs `max(0, SandTileCount - OceanSandTileCount) >= 1500`
-    /// (`SceneMetrics.cs:658`/`:675-676`, `:930-934`).
+    /// (`SceneMetrics.cs:620`/`:665`, thresholds `:154`/`:166`).
     #[test]
     fn bg_snow_and_desert_bands_read_the_scan_counts() {
         let w = map_world(); // worldSurface 300, rockLayer 540.
@@ -4999,7 +5022,7 @@ impl MapUpdateQueue {
         }
     }
 
-    /// `MapUpdateQueue.Update` (`MapUpdateQueue.cs:62-71`): both queues drain
+    /// `MapUpdateQueue.Update` (`MapUpdateQueue.cs:61-70`): both queues drain
     /// through `WorldMap.UpdateType`; the changed tiles return (the C#'s
     /// `MapRenderer.QueueChange`). The drain order is deterministic and the
     /// C#'s: `UpdateTiles` first (`:66`, FIFO enqueue order), then

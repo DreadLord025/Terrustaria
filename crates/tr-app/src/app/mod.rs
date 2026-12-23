@@ -2991,6 +2991,32 @@ fn rgba_from_rgb(rgb: [u8; 3]) -> [u8; 4] {
     [rgb[0], rgb[1], rgb[2], 255]
 }
 
+/// `Main.ItemIconCacheVerification`'s decay predicate (`Main.cs:47761-47779`):
+/// any non-zero pointer move decrements the linger, a >4 px move (the float
+/// `Vector2.Distance`, `:47765`) or a selected-item switch zeroes it. One
+/// shared copy for the live draw pass (`frame/draw.rs`) and
+/// [`App::item_icon_cache_verification`] so the tests exercise the same code.
+pub(crate) fn item_icon_cache_verify(
+    time: &mut i32,
+    pos: Vec2,
+    kind: u16,
+    pointer: Vec2,
+    selected_kind: u16,
+) {
+    if *time > 0 {
+        let d = (pos - pointer).length();
+        if d != 0.0 {
+            *time -= 1;
+        }
+        if d > 4.0 {
+            *time = 0;
+        }
+        if kind != selected_kind {
+            *time = 0;
+        }
+    }
+}
+
 impl App {
     /// The swapchain size in pixels (the deterministic fallback mirrors the
     /// `TR_SHOT`/headless default of 1280x720).
@@ -3047,20 +3073,18 @@ impl App {
     /// While the linger runs, a non-zero mouse move decrements it, a >4 px
     /// move zeroes it, and a selected-item switch zeroes it. S1-W4-g81.
     pub(crate) fn item_icon_cache_verification(&mut self) {
-        if self.item_icon_cache_time > 0 {
-            // `Main.cs:47765` reads `MouseScreen` under `SetZoom_UI` — the
-            // logical pointer, not the raw winit position.
-            let d = (self.item_icon_cache_pos - self.hud_pointer()).length();
-            if d != 0.0 {
-                self.item_icon_cache_time -= 1;
-            }
-            if d > 4.0 {
-                self.item_icon_cache_time = 0;
-            }
-            if self.item_icon_cache_kind != self.inventory[self.selected].kind {
-                self.item_icon_cache_time = 0;
-            }
-        }
+        // The same shared `item_icon_cache_verify` the draw pass calls, with
+        // the logical pointer (`Main.cs:47765` reads `MouseScreen` under
+        // `SetZoom_UI`, not the raw winit position).
+        let mut time = self.item_icon_cache_time;
+        item_icon_cache_verify(
+            &mut time,
+            self.item_icon_cache_pos,
+            self.item_icon_cache_kind,
+            self.hud_pointer(),
+            self.inventory[self.selected].kind,
+        );
+        self.item_icon_cache_time = time;
     }
 
     /// `Main.mH` (`Main.cs:46998-47026`): 256 while the minimap HUD is live,
@@ -9533,6 +9557,19 @@ pub(crate) fn load_world(world_path: &Path) -> Result<(World, WorldSections)> {
         // banned-kind arm).
         crate::chest::fix_loaded_tile_entities(&mut loaded.world);
         crate::chest::on_world_loaded_anchors(&mut loaded.world);
+        // `WorldFile.cs:747`'s `ConvertOldTileEntities` ran in the parser; its
+        // old weapons-rack arm (`:1137-1164`) hands the raw `int` type/prefix
+        // to `TEWeaponsRack.TryPlacing` (`TEWeaponsRack.cs:136-153`) ->
+        // `Item.SetDefaults` + `Item.Prefix`, which need the item tables and
+        // the load-time `Main.rand` (`NamedRngs::global`, `Item.cs:522`: the
+        // load runs outside `isGeneratingOrLoadingWorld`). Complete the item
+        // here from the parser's placeholder.
+        let mut rngs = NamedRngs::new(loaded.world.seed as i32);
+        crate::chest::apply_old_rack_items(
+            &mut loaded.world,
+            &loaded.old_rack_items,
+            rngs.global(),
+        );
         tr_core::wld::sections::pressure_plates::apply_loaded(
             &mut loaded.world,
             &loaded.sections.pressure_plates,
@@ -12165,8 +12202,8 @@ mod w4_g86_icon_cache_tests {
         app.mouse_pos = Vec2::new(104.0, 100.0);
         app.item_icon_cache_verification();
         assert_eq!(app.item_icon_cache_time, 9);
-        // 5 px from the CACHE position (the `SetZoom_Scaled` int cast rounds
-        // 104.99 down): the >4 arm zeroes.
+        // 5 px from the CACHE position: the float `Vector2.Distance` (`:47765`,
+        // `> 4f` at `:47770`) zeroes the linger.
         app.mouse_pos = Vec2::new(105.0, 100.0);
         app.item_icon_cache_verification();
         assert_eq!(app.item_icon_cache_time, 0);
@@ -12410,9 +12447,9 @@ mod s1_p_i44_tests {
     }
 
     /// W4-g58 final — the buy/sell transactions read the TALK-OPEN LATCH
-    /// (`Player.GetItemExpectedPrice`, `Player.cs:35382-35388`:
+    /// (`Player.GetItemExpectedPrice`, `Player.cs:35696-35735`:
     /// `currentShoppingSettings.PriceAdjustment`, the ONLY write site
-    /// `Player.SetTalkNPC` `:4389`), NOT the shop-open `shop_mood` capture.
+    /// `Player.SetTalkNPC` `Player.cs:4377`), NOT the shop-open `shop_mood` capture.
     /// The vanilla shop button's Condition requires `TalkNPCType ==
     /// npc.type` (`NPCInteractions.cs:59-62`), so the latch is always live
     /// at the transaction; a stale shop capture and a post-latch housing
@@ -12423,7 +12460,7 @@ mod s1_p_i44_tests {
         crate::lang::init(tr_core::localization::GameCulture::English);
         let mut app = shop_app();
         // A HOMELESS Merchant: the NoHome sentinel rides the 1.5 ceiling
-        // (`ShopHelper.cs:107-110` → the `:178` clamp).
+        // (`ShopHelper.cs:332-339` → the `:182` clamp).
         let mut merchant = crate::npc::Npc::new(crate::npc::NpcKind::Merchant, 32.0, 100.0, 1, 0.0);
         merchant.hp = merchant.max_hp;
         merchant.home = None;
@@ -12433,13 +12470,13 @@ mod s1_p_i44_tests {
         assert_eq!(app.shopping_settings.price_adjustment, 1.5);
         // The stale shop capture says 1.0 — the C# charge ignores it:
         // the Mining Helmet 88 (40000) buys at 40000 × 1.5 = 60000
-        // (`:35387`, the f32 multiply is exact here), NOT 40000.
+        // (`:35724`, the f32 multiply is exact here), NOT 40000.
         app.shop_mood = 1.0;
         assert!(app.buy_shop_item(0));
         assert_eq!(app.coins, 1_000_000 - 60000, "the latched 1.5 prices the buy");
-        // The sell DIVIDES (`:35388`): 40000 / 1.5f = 26666.666 → banker's
+        // The sell DIVIDES (`:35725`): 40000 / 1.5f = 26666.666 → banker's
         // 26667, /5 = 5333 per unit; the sellback memo refunds the bought
-        // unit at its 60000 buy price (`Player.cs:35191-35195`), so the
+        // unit at its 60000 buy price (`Player.cs:35528-35532`), so the
         // one-unit round trip pays 5333 + (60000 − 5333) = 60000.
         let item = app.mouse_item;
         assert_eq!((item.kind, item.count), (88, 1));
@@ -12463,7 +12500,7 @@ mod s1_p_i44_tests {
             "the post-latch housing change is inert (the latched 1.5 prices)"
         );
         // A re-latch picks the new mood up: the housed Merchant alone is
-        // LoveSpace ×0.95 (`ShopHelper.cs:147-151`). His biome rows are
+        // LoveSpace ×0.95 (`ShopHelper.cs:151-155`). His biome rows are
         // Like Forest / Dislike Desert (`PersonalityDatabasePopulator.cs:
         // 32-36`) — neither matches the flow world's player centre (tile
         // 4,3): the beach band holds (x=4 < 380, y=3 ≤ the ocean level
@@ -12480,12 +12517,12 @@ mod s1_p_i44_tests {
 
     #[test]
     fn the_inventory_close_closes_the_shop() {
-        // `Main.cs:41784-41787`: `npcShop > 0 && (!playerInventory ||
+        // `Main.cs:42878`: `npcShop > 0 && (!playerInventory ||
         // talkNPC == -1)` → `SetNPCShopIndex(0)`.
         let mut app = shop_app();
         // A live talk: the close rule fires on either half, and the fixture
         // opens a shop while the inventory is already up (`talkNPC == -1`
-        // alone closes — `:41786`).
+        // alone closes — `Main.cs:42878`).
         app.talk_npc = Some(0);
         app.update_shop_close();
         assert!(app.shop_npc.is_some(), "the open inventory keeps the shop");
@@ -12510,7 +12547,7 @@ mod s1_p_i44_tests {
     }
 
     /// A Tavernkeep medal row: the 15-medal tier-2 Flameburst Rod 3819
-    /// (`Chest.cs:3008-3010`), currency 0, raw price 15.
+    /// (`Chest.cs:3004-3006`), currency 0, raw price 15.
     fn medal_stock_app() -> App {
         let mut app = shop_app();
         app.player = Some(Player::spawn(&app.world));
@@ -12532,7 +12569,7 @@ mod s1_p_i44_tests {
     fn the_medal_buy_spends_the_wallet_not_the_purse() {
         // `CustomCurrencyManager.BuyItem` (`:72-77`/`:114`): the inventory
         // medal stack pays; `App.coins` never moves; the sellback memo
-        // stays empty (`ItemSlot.cs:2084`'s `shopSpecialCurrency == -1`
+        // stays empty (`ItemSlot.cs:2062`'s `shopSpecialCurrency == -1`
         // half); the unit lands on the cursor like every shop buy.
         let mut app = medal_stock_app();
         app.inventory[0] = medals(30);
@@ -12542,7 +12579,7 @@ mod s1_p_i44_tests {
         assert_eq!((app.mouse_item.kind, app.mouse_item.count), (3819, 1));
         assert_eq!(app.shop_sellback.get_amount(3819, 0), 0, "no medal memo");
         // The raw price ignores the mood AND the Discount Card
-        // (`Player.cs:35361-35365`'s early return): the second buy still
+        // (`Player.cs:35698-35702`'s early return): the second buy still
         // costs the raw 15 (a discounted/mooded 9 would leave 6 behind).
         app.shop_mood = 0.75;
         app.discount_available = true;
@@ -12633,7 +12670,7 @@ mod w4_e18_map_drag_capture_tests {
 
     /// W4-f46 shared-gap close (written, not run - code-only): each held
     /// movement row cancels an armed pylon pan target
-    /// (`Player.cs:24776`/`:24781`/`:24786`/`:24791` — every arm sets
+    /// (`Player.cs:24954`/`:24959`/`:24964`/`:24969` — every arm sets
     /// `PanTargetMapFullscreen = false` before its pan step); the gap both
     /// overlay siblings (f29/e17) missed. Without a movement key held the
     /// armed target survives the input pass (the lerp step is the overlay

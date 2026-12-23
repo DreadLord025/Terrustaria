@@ -2483,58 +2483,20 @@ pub(crate) fn minecart_landing_sound_fart(
         use_delay: false,
     });
 }
-/// `Minecart._trackSwitchOptions` (`Minecart.cs:449-518`): for each of the 64
-/// nearby-track bitmasks, the ascending list of frame ids whose side-connection
-/// mask fits the neighbourhood. A frame's mask is `left` (0→1, 1→2, 2→4) |
-/// `right` (0→8, 1→0x10, 2→0x20); a dead-end side (−1) contributes 0. With
-/// fewer than 2 neighbour tracks the mask must match exactly; otherwise it
-/// must be a non-zero subset. `None` when no frame fits (the C# null array).
-/// `_trackSwitchOptions[0]` is `{0, 20}`: the isolated rail (frame 0,
-/// `Minecart.cs:125-129`) and the pressure lone piece (frame 20, `:295-300`)
-/// both have left/right −1, so both fit mask 0 (`:489-499`, `:507-517`).
-/// Built ONCE for all 64 masks (the C# `Initialize` loop; the W4-f11 OnceLock
-/// shape merged per research-71 §3b.2 — output identical, no per-hit Vec).
+/// `Minecart._trackSwitchOptions` (`Minecart.cs:449-518`): the per-mask
+/// ascending frame-id list whose side-connection mask fits the neighbourhood
+/// — the shared single-table lookup in `tr_core::minecart`
+/// (`track_switch_options_for_mask`; `_trackSwitchOptions[0]` is `{0, 20}`,
+/// the isolated rail + the pressure lone piece).
 fn track_switch_options(mask: u32) -> Option<&'static [i32]> {
-    static OPTIONS: std::sync::OnceLock<Vec<Option<Vec<i32>>>> = std::sync::OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        (0..64u32)
-            .map(|mask| {
-                let neighbour_count = mask.count_ones();
-                let mut options = Vec::new();
-                for (frame, data) in TRACK_FRAMES.iter().enumerate() {
-                    let mut frame_mask = 0u32;
-                    match data.left_connection {
-                        0 => frame_mask |= 1,
-                        1 => frame_mask |= 2,
-                        2 => frame_mask |= 4,
-                        _ => {}
-                    }
-                    match data.right_connection {
-                        0 => frame_mask |= 8,
-                        1 => frame_mask |= 0x10,
-                        2 => frame_mask |= 0x20,
-                        _ => {}
-                    }
-                    let fits = if neighbour_count < 2 {
-                        mask == frame_mask
-                    } else {
-                        frame_mask != 0 && (mask & frame_mask) == frame_mask
-                    };
-                    if fits {
-                        options.push(frame as i32);
-                    }
-                }
-                if options.is_empty() { None } else { Some(options) }
-            })
-            .collect()
-    })[mask as usize]
-        .as_deref()
+    tr_core::minecart::track_switch_options_for_mask(mask)
 }
 
 /// `Minecart.GetNearbyTilesSetLookupIndex` (`Minecart.cs:1185-1213`): the
 /// 6-bit mask of the surrounding 314 tracks — left column (x−1) rows y−1/y/y+1
 /// are bits 1/2/4, right column (x+1) are bits 8/16/32. The C# tests
 /// `type == 314` without an activity check.
+#[cfg(test)]
 fn nearby_track_mask(world: &World, i: i32, j: i32) -> u32 {
     let is_track = |x: i32, y: i32| world.tile(x, y).is_some_and(|t| t.kind == 314);
     let mut mask = 0u32;
@@ -2547,220 +2509,23 @@ fn nearby_track_mask(world: &World, i: i32, j: i32) -> u32 {
     mask
 }
 
-/// `Minecart._firstPressureFrame` (`Minecart.cs:519-531`): the first frame whose
-/// `_trackType` is 1 (pressure) — frame 20 in the table.
-fn first_pressure_frame() -> i32 {
-    TRACK_FRAMES
-        .iter()
-        .position(|d| d.track_type == 1)
-        .map_or(-1, |f| f as i32)
-}
-
 /// `Minecart.FrameTrack(i, j, pound, mute)` (`Minecart.cs:958-1183`) — the
-/// FULL body (research-71 §3b.4 follow-up): the pound switch-cycle branch
-/// (`:1055-1123`), the non-pound placement-refit branch (`:991-1053`), the
-/// no-options reset (`:981-990`) and the `flag4` change census (`:1125-1157`)
-/// + write tail (`:1158-1177`). Returns `(reframed, fail_kill)`: `reframed`
-/// is the C# `bool`; `fail_kill` is the `(pound & flag4) && !mute` condition
-/// of `:1178-1181` — the C# calls `WorldGen.KillTile(i, j, fail: true)` there,
-/// whose 314 slice is the Item52 cue (`WorldGen.cs:67168-67170`) + the
-/// `SquareTileFrame` wake (`:64364`); the port hands the condition to the app
-/// caller (the sound/cascade seam lives app-side, the `edit::hammer`
+/// app-layer wrapper over the shared tr-core evaluation
+/// (`tr_core::minecart::frame_track_eval`, the single implementation of the
+/// pound switch-cycle branch `:1055-1123`, the placement-refit branch
+/// `:991-1053`, the no-options reset `:981-990` and the `flag4` change census
+/// `:1125-1157` + write tail `:1158-1177`). Returns `(reframed, fail_kill)`:
+/// `reframed` is the C# `bool`; `fail_kill` is the `(pound & flag4) && !mute`
+/// condition of `:1178-1181` — the C# calls `WorldGen.KillTile(i, j, fail:
+/// true)` there, whose 314 slice is the Item52 cue (`WorldGen.cs:67168-67170`)
+/// + the `SquareTileFrame` wake (`:64364`); the port hands the condition to
+/// the app caller (the sound/cascade seam lives app-side, the `edit::hammer`
 /// precedent). Callers: the wiring flip (`pound: true, mute: true`,
 /// `Minecart.cs:1332`), the hammer pound (`pound: true`, mute FALSE —
 /// `Player.cs:46535`) and the placement refit (`pound: false`,
 /// `WorldGen.cs:86803`, `TileFrameImportant` case 314).
-///
-/// The null-options arm (`:981-990`) is C#-defensive: every one of the 64
-/// masks has a fitting frame (each single-bit mask matches a dead-end ramp),
-/// so `_trackSwitchOptions[mask]` is never null — kept verbatim, pinned total
-/// by the table witness.
 fn frame_track(world: &mut World, i: i32, j: i32, pound: bool, mute: bool) -> (bool, bool) {
-    // `:970-973`: `mute && tile.type != 314` → false. (The C# null-tile arm
-    // `:964-969` allocates a fresh tile; the port's out-of-world read refuses.)
-    let Some(tile) = world.tile(i, j).copied() else {
-        return (false, false);
-    };
-    if mute && tile.kind != 314 {
-        return (false, false);
-    }
-    let options = match track_switch_options(nearby_track_mask(world, i, j)) {
-        Some(o) => o,
-        None => {
-            // `:981-990`: a null option list — pound refuses; the placement
-            // path resets the front/back to the lone-piece frames (0, −1).
-            if pound {
-                return (false, false);
-            }
-            if let Some(t) = world.tile_mut(i, j) {
-                t.frame_x = 0;
-                t.frame_y = -1;
-            }
-            return (false, false);
-        }
-    };
-    let front = i32::from(tile.frame_x); // `tile.FrontTrack()` (`:1650-1653`)
-    let back = i32::from(tile.frame_y); // `tile.BackTrack()` (`:1660-1663`)
-    let front_type = if front >= 0 && (front as usize) < TRACK_FRAMES.len() {
-        i32::from(TRACK_FRAMES[front as usize].track_type)
-    } else {
-        0
-    };
-    let is_dead_end = |f: i32| {
-        let d = &TRACK_FRAMES[f as usize];
-        d.left_connection == -1 || d.right_connection == -1
-    };
-    // `:978-979`: the chosen front/back indices in the option list (−1 = absent).
-    let mut num4: i32 = -1;
-    let mut num5: i32 = -1;
-    if !pound {
-        // `:991-1053` — the placement refit: find the current front's index
-        // (`num4`, `flag` = it is a dead end) and the first same-type dead-end
-        // (`num6`) / through (`num7`) options; a through option WINS over a
-        // dead-end front (`:1032-1038`), else the front keeps or falls back to
-        // the first dead end — pressure/booster fronts without a same-type
-        // option refuse (`:1043-1049`).
-        let mut num6: i32 = -1;
-        let mut num7: i32 = -1;
-        let mut flag = false;
-        for (k, &opt) in options.iter().enumerate() {
-            if back == opt {
-                num5 = k as i32;
-            }
-            if i32::from(TRACK_FRAMES[opt as usize].track_type) != front_type {
-                continue;
-            }
-            if is_dead_end(opt) {
-                if front == opt {
-                    num4 = k as i32;
-                    flag = true;
-                }
-                if num6 == -1 {
-                    num6 = k as i32;
-                }
-            } else {
-                if front == opt {
-                    num4 = k as i32;
-                    flag = false;
-                }
-                if num7 == -1 {
-                    num7 = k as i32;
-                }
-            }
-        }
-        if num7 != -1 {
-            // `:1034` — the C# bitwise `|` on bools (both sides effect-free).
-            if (num4 == -1) | flag {
-                num4 = num7;
-            }
-        } else {
-            if num4 == -1 {
-                match front_type {
-                    1 | 2 => return (false, false),
-                    _ => {}
-                }
-                num4 = num6;
-            }
-            num5 = -1;
-        }
-    } else {
-        // `:1057-1067`: the front/back indices in the option list.
-        for (l, &opt) in options.iter().enumerate() {
-            if front == opt { num4 = l as i32; }
-            if back == opt { num5 = l as i32; }
-        }
-        // `:1068-1083`: count the same-type options — through (both sides
-        // connected) vs dead-end (either side −1).
-        let mut through = 0;
-        let mut dead_end = 0;
-        for &opt in options {
-            if i32::from(TRACK_FRAMES[opt as usize].track_type) == front_type {
-                if is_dead_end(opt) { dead_end += 1; } else { through += 1; }
-            }
-        }
-        // `:1084-1087`: fewer than two of either kind → no flip.
-        if through < 2 && dead_end < 2 {
-            return (false, false);
-        }
-        let flag2 = through == 0; // `:1088`: only dead-ends remain.
-        let mut flag3 = false;
-        // `:1090-1105`: with through options, advance the BACK index past the
-        // current front to the next through option with a different connection.
-        // The C# reads `array[num4]` only in the comparison at `:1100`; a front
-        // frame absent from the option list leaves `num4 == -1` and throws
-        // `IndexOutOfRangeException` there, but an immediately exhausted back
-        // scan (`num5` was the last index) breaks at `:1095-1099` first and
-        // reaches the front shift (`:1106-1123`) with `num4 == -1`, which
-        // succeeds in C#. The guard therefore sits INSIDE the loop after the
-        // break (c0773). (NOT f11's `.max(0)` clamp, research-71 §3b.4.)
-        if !flag2 {
-            while !flag3 {
-                num5 += 1;
-                if num5 >= options.len() as i32 {
-                    num5 = -1;
-                    break;
-                }
-                assert!(num4 >= 0, "FrameTrack: front frame absent from the switch options (C# IndexOutOfRange)");
-                let cand = options[num5 as usize];
-                let cur = options[num4 as usize];
-                let cd = &TRACK_FRAMES[cand as usize];
-                let ud = &TRACK_FRAMES[cur as usize];
-                if (cd.left_connection != ud.left_connection
-                    || cd.right_connection != ud.right_connection)
-                    && i32::from(cd.track_type) == front_type
-                    && cd.left_connection != -1
-                    && cd.right_connection != -1
-                {
-                    flag3 = true;
-                }
-            }
-        }
-        // `:1106-1123`: otherwise advance the FRONT index to the next same-type
-        // option whose dead-end-ness matches `flag2` (wrapping once).
-        if !flag3 {
-            loop {
-                num4 += 1;
-                if num4 >= options.len() as i32 {
-                    num4 = -1;
-                    loop {
-                        num4 += 1;
-                        let opt = options[num4 as usize];
-                        if i32::from(TRACK_FRAMES[opt as usize].track_type) == front_type
-                            && is_dead_end(opt) == flag2
-                        {
-                            break;
-                        }
-                    }
-                    break;
-                }
-                let opt = options[num4 as usize];
-                if i32::from(TRACK_FRAMES[opt as usize].track_type) == front_type
-                    && is_dead_end(opt) == flag2
-                {
-                    break;
-                }
-            }
-        }
-    }
-    // `:1125-1157` — `flag4`: did the front/back CHANGE? (the fail-tile gate).
-    let new_front = if num4 == -2 {
-        first_pressure_frame()
-    } else if num4 == -1 {
-        0
-    } else {
-        options[num4 as usize]
-    };
-    let new_back = if num5 == -1 { -1 } else { options[num5 as usize] };
-    let flag4 = front != new_front || back != new_back;
-    // `:1158-1177`: write the new front/back frames.
-    if let Some(t) = world.tile_mut(i, j) {
-        t.frame_x = new_front as i16;
-        t.frame_y = new_back as i16;
-    }
-    // `:1178-1181`: `(pound & flag4) && !mute` → KillTile(fail: true) — the
-    // app caller runs the 314 fail slice (the Item52 cue + the SquareTileFrame
-    // wake + the case-314 non-pound refit, `WorldGen.cs:86801-86805`).
-    (true, pound && flag4 && !mute)
+    tr_core::minecart::frame_track_eval(world, i, j, pound, mute)
 }
 
 /// The wiring caller's slice — `FrameTrack(pound: true, mute: true)`

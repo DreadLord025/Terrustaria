@@ -165,14 +165,14 @@ pub(crate) fn wavy_caves(
     streams: &mut Streams,
     opts: &GenOptions,
 ) {
-    // The body's own guard (`:12314`): the pass is registered for every
-    // world and the Constant (`WorldGen.dontStarveWorldGen`) is the only
-    // seed that runs it — the pipeline seam gates the call the same way
-    // (`pipeline.rs`'s `step_wavy_caves`), so a classic world draws nothing
-    // either way. The `!Skyblock.denyAllGeneration` half has no port state
-    // (no skyblock worldgen) and reads false, as with the other unmodelled
-    // vanilla guards (`finish_seeds.rs`'s module doc).
-    if !opts.flags.contains(SeedFlags::DONT_STARVE) {
+    // The body's own guard (`:12314`): `!Skyblock.denyAllGeneration &&
+    // dontStarveWorldGen` — the Constant (`WorldGen.dontStarveWorldGen`) on a
+    // non-skyblock world (`SeedFlags::SKYBLOCK` models
+    // `Skyblock.denyAllGeneration`, as in `lava_layer_caverer_at` below). The
+    // pipeline seam gates the call the same way (`pipeline.rs`'s
+    // `step_wavy_caves`), so a classic or skyblock world draws nothing either
+    // way.
+    if !opts.flags.contains(SeedFlags::DONT_STARVE) || opts.flags.contains(SeedFlags::SKYBLOCK) {
         return;
     }
     let mut rng = streams.pass_rng();
@@ -555,6 +555,17 @@ mod tests {
             &opts(0),
         );
         assert_eq!(carved(&classic), 0, "a classic world draws no wavy caves");
+
+        // A skyblock Constant: `!Skyblock.denyAllGeneration` is false
+        // (`:12314`), so the pass draws nothing.
+        let mut skyblock = stone(w, h);
+        wavy_caves(
+            &mut skyblock,
+            &mut GenVars::default(),
+            &mut Streams::new(seed),
+            &opts(CONSTANT | SeedFlags::SKYBLOCK),
+        );
+        assert_eq!(carved(&skyblock), 0, "a skyblock world draws no wavy caves");
     }
 
     /// The Constant's LavaLayerCaverer cuts the two-row band around the

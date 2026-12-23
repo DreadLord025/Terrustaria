@@ -2,8 +2,8 @@
 //! / `InterfaceScaleType` (`Terraria/UI/GameInterfaceLayer.cs`,
 //! `LegacyGameInterfaceLayer.cs`, `InterfaceScaleType.cs`) and the vanilla
 //! 43-layer table `Main.SetupDrawInterfaceLayers` builds
-//! (`Main.cs:45876-46084`), plus `DrawInterface`'s stop-on-false walk
-//! (`Main.cs:46087-46098`).
+//! (`Main.cs:45876-46085`), plus `DrawInterface`'s stop-on-false walk
+//! (`Main.cs:46087-46099`, loop at `:46096`).
 //!
 //! Screen-model ruling: `app/frame.rs` still draws the HUD in its fixed code
 //! order (research 18 deviation 6 / the "Layer stack" seed); this ports the
@@ -59,12 +59,12 @@ pub struct GameInterfaceLayer {
     pub scale: InterfaceScaleType,
 }
 
-/// `Main.SetupDrawInterfaceLayers` (`Main.cs:44718-44918`) — the 43 vanilla
+/// `Main.SetupDrawInterfaceLayers` (`Main.cs:45882-46083`) — the 43 vanilla
 /// layers in draw order. Scale types are `Game` unless the ctor's third
 /// argument says `InterfaceScaleType.UI` (the `LegacyGameInterfaceLayer` default
 /// is `Game`, `LegacyGameInterfaceLayer.cs:9`); no vanilla layer uses `None`.
 pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
-    // `Main.cs:44720-44769` — the world-space head of the stack.
+    // `Main.cs:45884-45933` — the world-space head of the stack.
     GameInterfaceLayer {
         name: "Vanilla: Interface Logic 1",
         scale: InterfaceScaleType::Game,
@@ -105,7 +105,7 @@ pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
         name: "Vanilla: Town NPC House Banners",
         scale: InterfaceScaleType::Game,
     },
-    // `Main.cs:44770-44783`.
+    // `Main.cs:45934-45947`.
     GameInterfaceLayer {
         name: "Vanilla: Hide UI Toggle",
         scale: InterfaceScaleType::Ui,
@@ -130,7 +130,7 @@ pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
         name: "Vanilla: Achievement Complete Popups",
         scale: InterfaceScaleType::Ui,
     },
-    // `Main.cs:44784-44808`.
+    // `Main.cs:45948-45972`.
     GameInterfaceLayer {
         name: "Vanilla: Entity Health Bars",
         scale: InterfaceScaleType::Game,
@@ -151,7 +151,7 @@ pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
         name: "Vanilla: Sign Tile Bubble",
         scale: InterfaceScaleType::Game,
     },
-    // `Main.cs:44809-44833`.
+    // `Main.cs:45973-45987`.
     GameInterfaceLayer {
         name: "Vanilla: Hair Window",
         scale: InterfaceScaleType::Ui,
@@ -172,7 +172,7 @@ pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
         name: "Vanilla: Resource Bars",
         scale: InterfaceScaleType::Ui,
     },
-    // `Main.cs:44834-44873`.
+    // `Main.cs:45988-46007`.
     GameInterfaceLayer {
         name: "Vanilla: Interface Logic 3",
         scale: InterfaceScaleType::Game,
@@ -205,7 +205,7 @@ pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
         name: "Vanilla: Radial Hotbars",
         scale: InterfaceScaleType::Ui,
     },
-    // `Main.cs:44874-44918`.
+    // `Main.cs:46008-46082`.
     GameInterfaceLayer {
         name: "Vanilla: Mouse Text",
         scale: InterfaceScaleType::Ui,
@@ -244,7 +244,7 @@ pub const VANILLA_LAYERS: [GameInterfaceLayer; 43] = [
     },
 ];
 
-/// `Main.DrawInterface`'s layer walk (`Main.cs:44930-44935`):
+/// `Main.DrawInterface`'s layer walk (`Main.cs:46094-46099`):
 /// `while (enumerator.MoveNext() && enumerator.Current.Draw())` — a layer whose
 /// `DrawSelf` returns **false** stops the whole stack (the hide-UI / capture
 /// gates use this). `draw_self(index)` is the layer's body
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn the_vanilla_table_is_43_layers_in_main_order() {
-        // `Main.cs:44718` — `new GameInterfaceLayer[43]`; spot-pin head, tail
+        // `Main.cs:45882` — `new GameInterfaceLayer[43]`; spot-pin head, tail
         // and the seams against the ctor list.
         assert_eq!(VANILLA_LAYERS.len(), 43);
         assert_eq!(VANILLA_LAYERS[0].name, "Vanilla: Interface Logic 1");
@@ -285,8 +285,8 @@ mod tests {
     #[test]
     fn the_scale_spaces_match_the_ctor_third_arguments() {
         // Default `Game` (`LegacyGameInterfaceLayer.cs:9`); explicit `UI` at
-        // `Main.cs:44770,44775,44777-44778,...`; `Mouse Over` is world-space
-        // (`:44904-44908`, no third argument) while its neighbours are UI.
+        // `Main.cs:45934,45939,45941-45942,...`; `Mouse Over` is world-space
+        // (`:46068-46072`, no third argument) while its neighbours are UI.
         assert_eq!(VANILLA_LAYERS[0].scale, InterfaceScaleType::Game);
         assert_eq!(VANILLA_LAYERS[10].scale, InterfaceScaleType::Ui);
         assert_eq!(VANILLA_LAYERS[12].scale, InterfaceScaleType::Game); // Capture Manager Check
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn the_walk_stops_on_the_first_false_and_counts_the_stopping_layer() {
-        // `Main.cs:44932` — `Current.Draw()` false ends the while; the layer
+        // `Main.cs:46096` — `Current.Draw()` false ends the while; the layer
         // that returned false DID run (its Draw executed).
         let mut visited = Vec::new();
         let drawn = draw_interface(&VANILLA_LAYERS, |i| {

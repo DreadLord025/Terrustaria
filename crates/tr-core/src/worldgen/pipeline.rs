@@ -1554,7 +1554,7 @@ pub(crate) const VANILLA_CHAIN: &[PassDecl] = &[
 // --- special-seed pass pruning ----------------------------------------------
 pub(crate) const DUAL_DUNGEON_DISABLED_PASSES: [&str; 12] = [
     // W4-d101 pass 8: `GenPassNameID.IceBiome` IS "Generate Ice Biome"
-    // (`GenPassNameID.cs:37`) — the `:12312` biome generator this lane
+    // (`GenPassNameID.cs:37`) — the `:12354` biome generator this lane
     // ports. The pre-pass-8 table said "Ice", which is
     // `FragileIceOverIceBiomeWater` (`:119`, the `:16667` pass the C# does
     // NOT prune) — corrected to the C# string now that the real step
@@ -4916,7 +4916,7 @@ fn step_rock_layer_caves(
     passes1::pass_rock_layer_caves(world, &mut streams.pass_rng(), &layers, gv);
 }
 
-/// The vanilla Generate Ice Biome slot (`WorldGen.cs:12354-12463`): the
+/// The vanilla Generate Ice Biome slot (`WorldGen.cs:12354-12464`): the
 /// snow column walk (W4-d101 pass 8). The late `"Ice"` step (`:16667`,
 /// FragileIce) is a DIFFERENT pass — this one generates the biome itself.
 fn step_generate_ice_biome(

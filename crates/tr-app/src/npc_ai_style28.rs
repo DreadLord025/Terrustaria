@@ -101,9 +101,8 @@ pub struct Style28Context {
     /// `Main.netMode == 1` (`:26297`) — the client skips the volley.
     pub net_client: bool,
     /// `Main.EverLastingTicker` for the `targetSetFrame` stamp
-    /// (`NPC.cs:78736`). The live caller passes a literal 0
-    /// (`npc.rs::ai_028_wof_eye_family` — the port-wide ticker-plumb
-    /// residual), so `target_set_frame` is stamped 0 on every tick.
+    /// (`NPC.cs:78736`), threaded from the `Npc::update` axis ticker by
+    /// `npc.rs::ai_028_wof_eye_family`.
     pub ticker: u64,
 }
 
@@ -331,7 +330,7 @@ mod tests {
 
     /// The wall context: band 1000..1600, full hp 8000, at x 1000,
     /// facing right. `ai[0] = 1` (the upper eye) puts the band target at
-    /// ((1000+1600)/2 + 1000)/2 - 100/2 = 1100.
+    /// ((1000+1600)/2 + 1000)/2 - 120/2 = 1150 - 60 = 1090.
     fn ctx() -> Style28Context {
         Style28Context {
             wof_present: true,
@@ -653,5 +652,17 @@ mod tests {
         assert_eq!(a.rotation, b.rotation);
         assert_eq!(a.local_ai, b.local_ai);
         assert_eq!(a.wants_hostile_shot, b.wants_hostile_shot);
+    }
+
+    /// `NPC.cs:78736` — `TargetClosest` stamps `targetSetFrame` with the
+    /// live `Main.EverLastingTicker` (`ctx.ticker`), not a literal 0.
+    #[test]
+    fn the_target_closest_stamps_the_everlasting_ticker() {
+        let w = air();
+        let mut c = ctx();
+        c.ticker = 4242;
+        let mut n = eye(1100.0);
+        style28_step(&mut n, &w, &c, &[cand(1340.0, 729.0)]);
+        assert_eq!(n.target_set_frame, 4242, "targetSetFrame = EverLastingTicker");
     }
 }

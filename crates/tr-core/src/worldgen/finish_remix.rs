@@ -936,6 +936,41 @@ mod tests {
         assert_eq!(kind_at(&w, 451, 51), TILE_DIRT, "the 7x7 mud kill fires");
     }
 
+    /// The `PlaceTile(110)` flower arm (`:60104-60178`): over a 109/492 floor
+    /// and walls in `AllowsPlantsToGrow` the just-converted cell is overwritten
+    /// by the flower 110 with one of the three frame schedules; the stream
+    /// consumes exactly `Next(50)` (1 draw) or `Next(50)`+`Next(35)`+a third
+    /// draw (3 draws), as the C# `genRand` does.
+    #[test]
+    fn place_hallow_plant_places_the_110_flower_on_a_hallowed_floor() {
+        for (floor_kind, cell_wall) in [(TILE_HALLOWED_GRASS, 0u16), (492u16, 63u16)] {
+            let mut w = air(900, 500, 200.0, 300.0);
+            put(&mut w, 450, 51, floor_kind);
+            wall(&mut w, 450, 50, cell_wall);
+            wall(&mut w, 450, 51, cell_wall);
+            let mut rng = Streams::new(7).pass_rng();
+            let mut expected = rng.clone();
+            let first = expected.range(0, 50) == 0;
+            if !first {
+                let _ = expected.range(0, 35);
+                let _ = expected.range(0, 14);
+            }
+            place_hallow_plant(&mut w, &mut rng, 450, 50);
+            let t = w.tile(450, 50).unwrap();
+            assert!(t.active(), "the flower cell is active");
+            assert_eq!(t.kind, TILE_HALLOWED_PLANTS);
+            let fx = t.frame_x;
+            let plain = (0..=5).any(|i| fx == (18 * i) as i16);
+            let listed = PLANT_FRAMES.iter().any(|&f| fx == (18 * f) as i16);
+            assert!(fx == 144 || plain || listed, "unexpected frame_x {fx}");
+            if first {
+                assert_eq!(fx, 144, "Next(50) == 0 picks the 144 frame");
+            }
+            assert_eq!(rng, expected, "the flower schedule's genRand draws");
+            assert_eq!(kind_at(&w, 450, 51), floor_kind, "the floor is untouched");
+        }
+    }
+
     /// The marble/granite wall clear (`:26846-26849`): above the
     /// `worldSurface - Next(19,22)` band the unsafe walls clear.
     #[test]

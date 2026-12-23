@@ -665,11 +665,13 @@ mod tests {
     }
 
     /// `NPC.cs:7101-7124` over the `ItemsThatCountAsBombsForDemolitionistToSpawn`
-    /// set (`ItemID.cs:66`).
+    /// set (`ItemID.cs:66`): 166 = Bomb (`ItemID.cs:1876`), 167 = Dynamite
+    /// (`:1878`), 4824 = WetBomb (`:11192`).
     #[test]
     fn the_demolitionist_gate_wants_a_bomb() {
         assert!(spawn_allowed_demolitionist(&[slot(166, 1)]), "a bomb");
-        assert!(spawn_allowed_demolitionist(&[slot(4824, 1)]), "a dynamite");
+        assert!(spawn_allowed_demolitionist(&[slot(167, 1)]), "a dynamite");
+        assert!(spawn_allowed_demolitionist(&[slot(4824, 1)]), "a wet bomb");
         assert!(!spawn_allowed_demolitionist(&[slot(71, 999)]), "coins are not");
     }
 

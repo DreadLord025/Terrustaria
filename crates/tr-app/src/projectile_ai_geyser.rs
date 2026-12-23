@@ -10,17 +10,17 @@
 //! **RNG census (by construction).** Every `Main.rand` draw in the arm stays
 //! on the stream in the C#'s order. The dust bodies themselves are skipped
 //! (no dust layer), but each `Dust.NewDust`'s six default-block draws ARE
-//! consumed (`Dust.cs:170-175`, `:190`; the `projectile_ai_style81`
+//! consumed (`Dust.cs:177-182`, `:197`; the `projectile_ai_style81`
 //! precedent): the box `Next(w-4)`/`Next(h-4)`, the velocity `Next(-20, 21)`
 //! pair, the frame `Next(3)`, the scale `Next(-20, 21)`. The types 6 and 158
-//! take ONE further `Next(-10, 6)` (`Dust.cs:214-219`). The slot-scan
-//! pressure bands (`Dust.cs:114-152`) and the `ChildSafety` re-type
-//! (`:194-213`) stay with the dust layer (`ChildSafety.Disabled == true`,
-//! `GameContent/ChildSafety.cs:33`). Per tick:
+//! take ONE further `Next(-10, 6)` (`Dust.cs:221-226`). The slot-scan
+//! pressure bands (`Dust.cs:121-155`) and the `ChildSafety` re-type
+//! (`:201-220`) stay with the dust layer (`ChildSafety.Disabled == true`,
+//! `GameContent/ChildSafety.cs:15`). Per tick:
 //! * state 0 (`ai[0] == 0`, `:36446-36453`): 3 dust, each the six-draw block
 //!   (type 31, no redraw) then TWO `Next(5)` (scale `:36449`, fadeIn `:36450`).
 //! * the first-solid burst (`localAI[0] == 0`, `:36506-36523`): 60 dust,
-//!   each `SelectRandom(6,259,158)` = ONE `Next(3)` (`Utils.cs:2459-2462`),
+//!   each `SelectRandom(6,259,158)` = ONE `Next(3)` (`Utils.cs:2620-2623`),
 //!   the six-draw block, the type-6/158 redraw, ONE `NextFloat` (scale
 //!   `:36515`), and — only when `num938 == -1` — ONE `Next(4)` (`:36518`).
 //! * the `num938 == 1` plume (`:36527-36542`): 9 dust, same per-dust shape.
@@ -47,7 +47,7 @@ use tr_core::loot::DropRng;
 
 use crate::projectile::{OGRE_STOMP, Projectile, csign};
 
-/// `Kill()` (`Projectile.cs:71767-71780`) — the sibling-module deactivation
+/// `Kill()` (`Projectile.cs:71767-71785`) — the sibling-module deactivation
 /// (the `projectile_ai_spear` precedent; `Projectile::kill` is private).
 fn kill(p: &mut Projectile) {
     p.kill_time_left = p.time_left;
@@ -55,34 +55,34 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `Dust.NewDust`'s six default-block draws (`Dust.cs:170-175`, `:190`):
+/// `Dust.NewDust`'s six default-block draws (`Dust.cs:177-182`, `:197`):
 /// the two box `Next(w-4)`/`Next(h-4)` (dimensions clamped to 5,
-/// `:155-162`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
+/// `:162-169`), the velocity `Next(-20, 21)` pair, the frame `Next(3)`,
 /// then the scale `Next(-20, 21)`. The dust body is a skipped visual; the
-/// slot-scan pressure bands (`:114-152`) and the ChildSafety re-type
-/// (`:194-213`) depend on unmodelled `Main.dust` occupancy / the child-safe
+/// slot-scan pressure bands (`:121-155`) and the ChildSafety re-type
+/// (`:201-220`) depend on unmodelled `Main.dust` occupancy / the child-safe
 /// flag and stay with the dust layer (`ChildSafety.Disabled == true`).
 fn new_dust_draws(rng: &mut dyn DropRng, width: i32, height: i32) {
     let w = width.max(5);
     let h = height.max(5);
-    let _ = rng.next_max(w - 4); // `:170` position.X
-    let _ = rng.next_max(h - 4); // `:171` position.Y
-    let _ = rng.next_range(-20, 21); // `:172` velocity.X
-    let _ = rng.next_range(-20, 21); // `:173` velocity.Y
-    let _ = rng.next_max(3); // `:175` frame.Y
-    let _ = rng.next_range(-20, 21); // `:190` scale
+    let _ = rng.next_max(w - 4); // `:177` position.X
+    let _ = rng.next_max(h - 4); // `:178` position.Y
+    let _ = rng.next_range(-20, 21); // `:179` velocity.X
+    let _ = rng.next_range(-20, 21); // `:180` velocity.Y
+    let _ = rng.next_max(3); // `:182` frame.Y
+    let _ = rng.next_range(-20, 21); // `:197` scale
 }
 
-/// `Dust.NewDust`'s type-set velocity redraw (`Dust.cs:214-219`): the
+/// `Dust.NewDust`'s type-set velocity redraw (`Dust.cs:221-226`): the
 /// geyser's dust types 6 and 158 each take ONE `Next(-10, 6)` after the
 /// default block. Type 259 (and the state-0 type 31) take none.
 fn new_dust_type_redraw(rng: &mut dyn DropRng, dust_type: i32) {
     if dust_type == 6 || dust_type == 158 {
-        let _ = rng.next_range(-10, 6); // `:216`
+        let _ = rng.next_range(-10, 6); // `:223`
     }
 }
 
-/// `Utils.SelectRandom<int>(Main.rand, 6, 259, 158)` (`Utils.cs:2459-2462`):
+/// `Utils.SelectRandom<int>(Main.rand, 6, 259, 158)` (`Utils.cs:2620-2623`):
 /// `choices[Next(3)]` — one `Next(3)` draw. Returns the chosen dust type; the
 /// body is a skipped visual, the draw is consumed in order.
 fn geyser_dust_type(rng: &mut dyn DropRng) -> i32 {

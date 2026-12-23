@@ -20,7 +20,7 @@ use crate::assets;
 /// `StyleDimension` (`UIElement.cs` `StyleDimension`): `pixels + percent * parent`.
 ///
 /// `GetValue(containerSize)` = `Pixels + Precent * containerSize`
-/// (`StyleDimension.cs:17-20`) — the percent is a **fraction** (0.5 = 50%),
+/// (`StyleDimension.cs:19-22`) — the percent is a **fraction** (0.5 = 50%),
 /// exactly like the C# field.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
@@ -29,7 +29,7 @@ pub struct Style {
 }
 
 impl Style {
-    /// `StyleDimension.FromPixelsAndPercent(px, pct)` (`StyleDimension.cs:44-46`).
+    /// `StyleDimension.FromPixelsAndPercent(px, pct)` (`StyleDimension.cs:34-37`).
     pub const fn new(px: f32, pct: f32) -> Self {
         Self { px, pct }
     }
@@ -62,31 +62,31 @@ fn xna_clamp(value: f32, min: f32, max: f32) -> f32 {
     v
 }
 
-/// `Main.PreDrawMenu`'s `num` (`Main.cs:52283-52294`): the menu's UI scale is
+/// `Main.PreDrawMenu`'s `num` (`Main.cs:53683-53700`): the menu's UI scale is
 /// `screenHeight / 900f`, floored at 1 (`SettingDontScaleMainMenuUp` is a
 /// setting the port does not expose; vanilla's default is false). The C# then
 /// writes `Main.UIScale = num` and runs `PlayerInput.SetZoom_UI()`, which sets
 /// `Main.screenWidth/Height` to the *logical* size
-/// (`PlayerInput.cs:2502-2505`, `:2544-2552`). The menu's y anchors (`num2`,
+/// (`PlayerInput.cs:2537-2540`, `:2579-2587`). The menu's y anchors (`num2`,
 /// the logo's 100 px, `array4` rows) are logical pixels, exactly like the
 /// source.
 pub fn menu_ui_scale(screen_h: f32) -> f32 {
     (screen_h / 900.0).max(1.0)
 }
 
-/// `PlayerInput.SetZoom_UI`'s pointer half (`PlayerInput.cs:2544-2552`):
+/// `PlayerInput.SetZoom_UI`'s pointer half (`PlayerInput.cs:2579-2587`):
 /// `Main.mouseX/Y = (int)(original * (1 / UIScale))`. The legacy menu hit
 /// tests run against its logical boxes, so the physical winit pointer is
 /// scaled by the reciprocal of [`menu_ui_scale`] and truncated toward zero
 /// (the C# `(int)` cast) before [`crate::menu::Menu::update_hover`].
 pub fn menu_pointer(pos: glam::Vec2, screen_h: f32) -> glam::Vec2 {
     let inv = 1.0 / menu_ui_scale(screen_h);
-    // `Main.mouseX/Y = (int)(_originalMouse * scale)` (`PlayerInput.cs:2548-2549`).
+    // `Main.mouseX/Y = (int)(_originalMouse * scale)` (`PlayerInput.cs:2583-2584`).
     glam::Vec2::new((pos.x * inv).trunc(), (pos.y * inv).trunc())
 }
 
 /// The front-end grid (`Main.screenWidth/Height` after
-/// `PlayerInput.SetZoom_UI`, `PlayerInput.cs:2550-2551`): the real backbuffer
+/// `PlayerInput.SetZoom_UI`, `PlayerInput.cs:2585-2586`): the real backbuffer
 /// scaled by `1 / menu_ui_scale` and truncated to whole logical pixels (the C#
 /// `(int)` cast). Returns `(logical_w, logical_h, scale)`; `scale` stays
 /// fractional — it is `Main.UIScale`, not a pixel size.
@@ -98,41 +98,41 @@ pub fn front_grid(real_w: f32, real_h: f32) -> (f32, f32, f32) {
     // tall window (800x1200) stays at scale 1 rather than 1.333.
     let scale = menu_ui_scale(real_h).min(crate::settings::ui_scale_max(real_w, real_h));
     let inv = 1.0 / scale;
-    // `Main.screenWidth/Height = (int)(_originalScreen * scale)` (`:2550-2551`).
+    // `Main.screenWidth/Height = (int)(_originalScreen * scale)` (`:2585-2586`).
     ((real_w * inv).trunc(), (real_h * inv).trunc(), scale)
 }
 
 /// The resolved box of one element — `UIElement.GetDimensionsBasedOnParentDimensions`
-/// (`UIElement.cs:306-323`) at **zero margins** (every P6 element leaves them 0).
-/// The full margin maths (`:317-318` inflate before the align shift, `Recalculate`
-/// :293-297 shrink after) lives in [`resolve_with_margins`]; this delegates to it
+/// (`UI/UIElement.cs:312-328`) at **zero margins** (every P6 element leaves them 0).
+/// The full margin maths (`:323-324` inflate before the align shift, `Recalculate`
+/// `:299-302` shrink after) lives in [`resolve_with_margins`]; this delegates to it
 /// with `margin = [0; 4]`, so the two agree exactly at 0:
 ///
 /// ```text
-/// X = Left.GetValue(parentW) + parentX          (`UIElement.cs:308`)
-/// Y = Top.GetValue(parentH) + parentY           (`UIElement.cs:309`)
-/// W = Clamp(Width.GetValue(parentW), MinWidth, MaxWidth)   (`UIElement.cs:315`)
-/// H = Clamp(Height.GetValue(parentH), MinHeight, MaxHeight) (`UIElement.cs:316`)
-/// X += parentW*HAlign - W*HAlign                (`UIElement.cs:319`)
-/// Y += parentH*VAlign - H*VAlign                (`UIElement.cs:320`)
+/// X = Left.GetValue(parentW) + parentX          (`UIElement.cs:315`)
+/// Y = Top.GetValue(parentH) + parentY           (`UIElement.cs:316`)
+/// W = Clamp(Width.GetValue(parentW), MinWidth, MaxWidth)   (`UIElement.cs:321`)
+/// H = Clamp(Height.GetValue(parentH), MinHeight, MaxHeight) (`UIElement.cs:322`)
+/// X += parentW*HAlign - W*HAlign                (`UIElement.cs:325`)
+/// Y += parentH*VAlign - H*VAlign                (`UIElement.cs:326`)
 /// ```
 ///
-/// `parent` is the parent's INNER rect (`Recalculate`, `UIElement.cs:287-288`);
+/// `parent` is the parent's INNER rect (`Recalculate`, `UI/UIElement.cs:293`);
 /// `min_w/min_h/max_w` are the **resolved** pixel values — `MinWidth`/`MinHeight`
 /// are `StyleDimension.Empty` (0) and `MaxWidth`/`MaxHeight` are
-/// `StyleDimension.Fill` (`= parent width/height`, `UIElement.cs:33-39`) by
+/// `StyleDimension.Fill` (`= parent width/height`, `UI/UIElement.cs:33-39`) by
 /// default, so this wrapper passes `parent[2]`/`parent[3]` for the default
-/// `Fill` clamps (`:313-316`).
+/// `Fill` clamps (`:317-322`).
 ///
-/// The `UIList` parent special case (`UIElement.cs:288-291`) lives in
+/// The `UIList` parent special case (`UI/UIElement.cs:294-297`) lives in
 /// [`resolve_in_list`]: an element whose `Parent` is a `UIList` resolves its
 /// vertical styles against `float.MaxValue`, not the list's own height.
 ///
 /// `padding` is this element's `(left, top, right, bottom)`. It does **not**
 /// affect the outer rect — padding only shrinks what the element's own children
-/// resolve against (`UIElement.cs:298-303`), which `inner` below applies.
+/// resolve against (`UI/UIElement.cs:304-308`), which `inner` below applies.
 /// The returned rect is the element's OUTER rect (== `GetDimensions()` at 0
-/// margins, `UIElement.cs:385-388`).
+/// margins, `UI/UIElement.cs:391-394`).
 #[allow(clippy::too_many_arguments)]
 pub fn resolve(
     parent: [f32; 4],
@@ -148,7 +148,7 @@ pub fn resolve(
     padding: [f32; 4],
 ) -> [f32; 4] {
     // `MaxHeight = StyleDimension.Fill` (`UIElement.cs:35`): the default height
-    // clamp is the PARENT height, not infinity (`:314-316`). K10-33.
+    // clamp is the PARENT height, not infinity (`:317-322`). K10-33.
     resolve_with_max_h(parent, left, top, width, height, h_align, v_align, min_w, min_h, max_w, parent[3], padding)
 }
 
@@ -174,20 +174,20 @@ pub fn resolve_with_max_h(
 }
 
 /// [`resolve`] with the element's margins — the faithful `Recalculate` head
-/// (`UIElement.cs:285-304`):
+/// (`UI/UIElement.cs:291-310`):
 ///
 /// ```text
-/// outer = GetDimensionsBasedOnParentDimensions(parent)   // :292
-/// // inside :306-322 the clamp uses Min/MaxWidth.GetValue(parentW) (:311-314),
+/// outer = GetDimensionsBasedOnParentDimensions(parent)   // :298
+/// // inside :312-327 the clamp uses Min/MaxWidth.GetValue(parentW) (:317-320),
 /// // then the size INFLATES by the margins BEFORE the align shift:
-/// W += MarginLeft + MarginRight                          // :317
-/// H += MarginTop + MarginBottom                          // :318
-/// X += parentW*HAlign - W*HAlign                         // :319 (W already inflated)
-/// Y += parentH*VAlign - H*VAlign                         // :320
+/// W += MarginLeft + MarginRight                          // :323
+/// H += MarginTop + MarginBottom                          // :324
+/// X += parentW*HAlign - W*HAlign                         // :325 (W already inflated)
+/// Y += parentH*VAlign - H*VAlign                         // :326
 /// // back in Recalculate the margins SHRINK the box to `_dimensions`:
-/// X += MarginLeft;  Y += MarginTop                       // :293-294
-/// W -= MarginLeft + MarginRight                          // :295
-/// H -= MarginTop + MarginBottom                          // :296
+/// X += MarginLeft;  Y += MarginTop                       // :299-300
+/// W -= MarginLeft + MarginRight                          // :301
+/// H -= MarginTop + MarginBottom                          // :302
 /// ```
 ///
 /// `margin` is `(left, top, right, bottom)`. The inflate/subtract pair is NOT a
@@ -196,7 +196,7 @@ pub fn resolve_with_max_h(
 /// in that order, never folded away. At `margin == [0; 4]` this is bit-identical
 /// to the old margin-free `resolve` (the `+ 0.0`/`- 0.0` steps are exact for
 /// every finite float). The returned rect is `_dimensions` (== `GetDimensions()`),
-/// the outer-minus-margins box the C# hit-tests (`ContainsPoint` :354-357).
+/// the outer-minus-margins box the C# hit-tests (`ContainsPoint` :360-363).
 #[allow(clippy::too_many_arguments)]
 pub fn resolve_with_margins(
     parent: [f32; 4],
@@ -213,31 +213,31 @@ pub fn resolve_with_margins(
     margin: [f32; 4],
     padding: [f32; 4],
 ) -> [f32; 4] {
-    // `UIElement.cs:308-309`.
+    // `UIElement.cs:315-316`.
     let mut x = left.px + left.pct * parent[2] + parent[0];
     let mut y = top.px + top.pct * parent[3] + parent[1];
-    // `UIElement.cs:310-316`: the min/max clamp happens BEFORE the margin inflate
+    // `UIElement.cs:317-322`: the min/max clamp happens BEFORE the margin inflate
     // and BEFORE the alignment — the clamp bounds the *content* size, not the
     // margin box.
     let mut w = xna_clamp(width.px + width.pct * parent[2], min_w, max_w);
     let mut h = xna_clamp(height.px + height.pct * parent[3], min_h, max_h);
-    // `UIElement.cs:317-318` — inflate to the margin box.
+    // `UIElement.cs:323-324` — inflate to the margin box.
     w += margin[0] + margin[2];
     h += margin[1] + margin[3];
-    // `UIElement.cs:319-320` — align the INFLATED box.
+    // `UIElement.cs:325-326` — align the INFLATED box.
     x += parent[2] * h_align - w * h_align;
     y += parent[3] * v_align - h * v_align;
-    // `UIElement.cs:293-296` — shrink back to `_dimensions`.
+    // `UIElement.cs:299-302` — shrink back to `_dimensions`.
     x += margin[0];
     y += margin[1];
     w -= margin[0] + margin[2];
     h -= margin[1] + margin[3];
-    let _ = padding; // padding affects only `inner` (`UIElement.cs:298-303`), not the outer rect.
+    let _ = padding; // padding affects only `inner` (`UIElement.cs:304-308`), not the outer rect.
     [x, y, w, h]
 }
 
 /// An element whose `Parent` is a `UIList` — the ∞-height parent
-/// (`UIElement.cs:288-291`):
+/// (`UI/UIElement.cs:294-297`):
 ///
 /// ```text
 /// CalculatedStyle parentDimensions = Parent.GetInnerDimensions();
@@ -262,7 +262,7 @@ pub fn resolve_in_list(
     max_w: f32,
     padding: [f32; 4],
 ) -> [f32; 4] {
-    // `parentDimensions.Height = float.MaxValue` (`:290`).
+    // `parentDimensions.Height = float.MaxValue` (`:296`).
     let infinite = [parent[0], parent[1], parent[2], f32::MAX];
     // `MaxHeight` defaults to `StyleDimension.Fill` = the parent height
     // (`UIElement.cs:33-39`) — with the ∞ parent that is `float.MaxValue`, which
@@ -270,14 +270,14 @@ pub fn resolve_in_list(
     resolve(infinite, left, top, width, height, h_align, v_align, min_w, min_h, max_w, padding)
 }
 
-/// `UIList.RecalculateChildren`'s inner-height total (`UIList.cs:116-128`):
+/// `UIList.RecalculateChildren`'s inner-height total (`UIList.cs:118-130`):
 /// every item's outer height plus one `ListPadding` **per item** — including
-/// the last (`:125`'s `num += GetOuterDimensions().Height + num2` runs for
+/// the last (`:127`'s `num += GetOuterDimensions().Height + num2` runs for
 /// every row, so the trailing padding is part of `_innerListHeight` and is
-/// scrollable). The single-item list drops the padding (`:122`'s
+/// scrollable). The single-item list drops the padding (`:124`'s
 /// `num2 = (Count == 1) ? 0 : ListPadding`); an empty list totals 0.
 /// `UIScrollbar.SetView` receives this as `maxViewSize`
-/// (`UIList.UpdateScrollbar`, `:130-137`).
+/// (`UIList.UpdateScrollbar`, `:132-137`).
 pub fn list_total_height(row_heights: &[f32], list_padding: f32) -> f32 {
     let mut num = 0.0f32;
     for &h in row_heights {
@@ -288,7 +288,7 @@ pub fn list_total_height(row_heights: &[f32], list_padding: f32) -> f32 {
 }
 
 /// The element's inner rect = outer − padding (`UIElement.GetInnerDimensions`,
-/// the `Recalculate` tail `UIElement.cs:298-303`).
+/// the `Recalculate` tail `UI/UIElement.cs:304-308`).
 pub fn inner(rect: [f32; 4], padding: [f32; 4]) -> [f32; 4] {
     [
         rect[0] + padding[0],
@@ -300,54 +300,54 @@ pub fn inner(rect: [f32; 4], padding: [f32; 4]) -> [f32; 4] {
 
 // --- The vanilla UI colours the P6 screens share (bytes, pre-`tint`) ---------
 
-/// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:66748`).
+/// `Main.OurFavoriteColor = new Color(255, 231, 69)` (`Main.cs:892`).
 pub const OUR_FAVORITE_COLOR: [u8; 4] = [255, 231, 69, 255];
 
-/// `Colors.FancyUIFatButtonMouseOver = Main.OurFavoriteColor` (`ID/Colors.cs:157`).
+/// `Colors.FancyUIFatButtonMouseOver = Main.OurFavoriteColor` (`ID/Colors.cs:91`).
 pub const FANCY_UI_FAT_BUTTON_MOUSE_OVER: [u8; 4] = OUR_FAVORITE_COLOR;
 
-/// `Colors.InventoryDefaultColor = new Color(63, 65, 151, 255)` (`ID/Colors.cs:158`).
+/// `Colors.InventoryDefaultColor = new Color(63, 65, 151, 255)` (`ID/Colors.cs:93`).
 pub const INVENTORY_DEFAULT_COLOR: [u8; 4] = [63, 65, 151, 255];
 
-/// `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:66765`) — the mediumcore
+/// `Main.mcColor = new Color(1f, 0.6f, 0f)` (`Main.cs:984`) — the mediumcore
 /// card colour; `(byte)(0.6f * 255) = 153`.
 pub const MC_COLOR: [u8; 4] = [255, 153, 0, 255];
 
-/// `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`Main.cs:66766`) — the hardcore
+/// `Main.hcColor = new Color(1f, 0.15f, 0.1f)` (`Main.cs:986`) — the hardcore
 /// card colour; XNA `(byte)` truncation: `(byte)(0.15f*255) = 38`, `(byte)(0.1f*255) = 25`.
 pub const HC_COLOR: [u8; 4] = [255, 38, 25, 255];
 
 /// `Main.creativeModeColor = Color.Lerp(Color.HotPink, Color.White, 0.1f)`
-/// (`Main.cs:66767`) — the Journey card colour; `Lerp` truncates per channel:
+/// (`Main.cs:988`) — the Journey card colour; `Lerp` truncates per channel:
 /// `(105 + (255-105)*0.1f) = 120`, `(180 + (255-180)*0.1f) = 187.5 -> 187`.
 pub const CREATIVE_MODE_COLOR: [u8; 4] = [255, 120, 187, 255];
 
-/// `Main.legendaryModeColor = Color.LimeGreen` (`Main.cs:66768`).
+/// `Main.legendaryModeColor = Color.LimeGreen` (`Main.cs:990`).
 #[allow(dead_code)] // Parked: the legendary-difficulty UI (its consumer) is not ported yet.
 pub const LEGENDARY_MODE_COLOR: [u8; 4] = [50, 205, 50, 255];
 
 /// `Color.Lerp(White, (63,65,151), 0.85) * 0.9` — the creation-screen
-/// separators (`UICharacterCreation.cs:448,777`, `UIWorldCreation.cs:309`).
+/// separators (`UICharacterCreation.cs:448,779`, `UIWorldCreation.cs:309`).
 /// XNA truncates to bytes after each step: `Lerp -> (91, 93, 166, 255)`,
 /// `*0.9 -> (81, 83, 149, 229)`.
 pub const CREATION_SEPARATOR_COLOR: [u8; 4] = [81, 83, 149, 229];
 
 // --- Utils.DrawSplicedPanel --------------------------------------------------
 
-/// `Utils.DrawSplicedPanel` (`Utils.cs:2581-2600`): the 9-piece table for a
+/// `Utils.DrawSplicedPanel` (`Utils.cs:2743-2762`): the 9-piece table for a
 /// `(x, y, w, h)` box and `(left, right, top, bottom)` slice depths. Returns
 /// `(dest, src)` — the source rects are on a `sheet_w x sheet_h` sheet, exactly
-/// the `texture.Width`/`texture.Height` the original reads (`Utils.cs:2592-2600`).
+/// the `texture.Width`/`texture.Height` the original reads (`Utils.cs:2754-2761`).
 ///
-/// Ported **including** the `:2593` quirk (Review Focus 5): the third draw (the
+/// Ported **including** the `:2755` quirk (Review Focus 5): the third draw (the
 /// top-right corner) takes its destination size as `(topEnd, rightEnd)` — width
 /// `topEnd`, height `rightEnd` — while every other corner uses its own ends.
 /// Shape-neutral at the 10/10/10/10 calls P6 makes, reproduced literally so an
 /// asymmetric call stays faithful (don't "fix" the source, P4 Uncertainty-9
 /// precedent). The box is clamped to at least `left+right` x `top+bottom`
-/// first (`Utils.cs:2582-2587`).
+/// first (`Utils.cs:2745-2752`).
 ///
-/// `DrawSplicedPanel` takes `int x, y, w, h` (`Utils.cs:2581`), so the
+/// `DrawSplicedPanel` takes `int x, y, w, h` (`Utils.cs:2743`), so the
 /// caller's float box is truncated toward zero (the C# `(int)` cast) before
 /// the nine pieces are computed.
 pub fn spliced_rects(
@@ -360,50 +360,50 @@ pub fn spliced_rects(
     sheet_h: f32,
 ) -> ([[f32; 4]; 9], [[f32; 4]; 9]) {
     let [x, y, w0, h0] = rect;
-    // `int x, y, w, h` (`Utils.cs:2581`): truncate the caller's float box.
+    // `int x, y, w, h` (`Utils.cs:2743`): truncate the caller's float box.
     let x = x.trunc();
     let y = y.trunc();
     let w0 = w0.trunc();
     let h0 = h0.trunc();
-    // `if (w < leftEnd + rightEnd) w = leftEnd + rightEnd;` (`Utils.cs:2582-2584`).
+    // `if (w < leftEnd + rightEnd) w = leftEnd + rightEnd;` (`Utils.cs:2745-2748`).
     let w = w0.max(left + right);
-    // `if (h < topEnd + bottomEnd) h = topEnd + bottomEnd;` (`Utils.cs:2585-2587`).
+    // `if (h < topEnd + bottomEnd) h = topEnd + bottomEnd;` (`Utils.cs:2749-2752`).
     let h = h0.max(top + bottom);
     let mid_w = w - left - right;
     let mid_h = h - top - bottom;
     let smid_w = sheet_w - left - right;
     let smid_h = sheet_h - top - bottom;
     let dst = [
-        // `new Rectangle(x, y, leftEnd, topEnd)` (`:2591`).
+        // `new Rectangle(x, y, leftEnd, topEnd)` (`:2753`).
         [x, y, left, top],
-        // `new Rectangle(x + leftEnd, y, w - leftEnd - rightEnd, topEnd)` (`:2592`).
+        // `new Rectangle(x + leftEnd, y, w - leftEnd - rightEnd, topEnd)` (`:2754`).
         [x + left, y, mid_w, top],
-        // `Utils.cs:2593` — the quirk: destination `(x + w - rightEnd, y, topEnd,
+        // `Utils.cs:2755` — the quirk: destination `(x + w - rightEnd, y, topEnd,
         // rightEnd)` — `topEnd` WIDE, not `rightEnd`.
         [x + w - right, y, top, right],
-        // `new Rectangle(x, y + topEnd, leftEnd, h - topEnd - bottomEnd)` (`:2594`).
+        // `new Rectangle(x, y + topEnd, leftEnd, h - topEnd - bottomEnd)` (`:2756`).
         [x, y + top, left, mid_h],
-        // `new Rectangle(x + leftEnd, y + topEnd, w - ..., h - ...)` (`:2595`).
+        // `new Rectangle(x + leftEnd, y + topEnd, w - ..., h - ...)` (`:2757`).
         [x + left, y + top, mid_w, mid_h],
-        // `new Rectangle(x + w - rightEnd, y + topEnd, rightEnd, h - ...)` (`:2596`).
+        // `new Rectangle(x + w - rightEnd, y + topEnd, rightEnd, h - ...)` (`:2758`).
         [x + w - right, y + top, right, mid_h],
-        // `new Rectangle(x, y + h - bottomEnd, leftEnd, bottomEnd)` (`:2597`).
+        // `new Rectangle(x, y + h - bottomEnd, leftEnd, bottomEnd)` (`:2759`).
         [x, y + h - bottom, left, bottom],
-        // `new Rectangle(x + leftEnd, y + h - bottomEnd, w - ..., bottomEnd)` (`:2598`).
+        // `new Rectangle(x + leftEnd, y + h - bottomEnd, w - ..., bottomEnd)` (`:2760`).
         [x + left, y + h - bottom, mid_w, bottom],
-        // `new Rectangle(x + w - rightEnd, y + h - bottomEnd, rightEnd, bottomEnd)` (`:2599`).
+        // `new Rectangle(x + w - rightEnd, y + h - bottomEnd, rightEnd, bottomEnd)` (`:2761`).
         [x + w - right, y + h - bottom, right, bottom],
     ];
     let src = [
-        [0.0, 0.0, left, top],                          // (`:2591`)
-        [left, 0.0, smid_w, top],                       // (`:2592`)
-        [sheet_w - right, 0.0, right, top],             // (`:2593` — source is the normal top-right slice)
-        [0.0, top, left, smid_h],                       // (`:2594`)
-        [left, top, smid_w, smid_h],                    // (`:2595`)
-        [sheet_w - right, top, right, smid_h],          // (`:2596`)
-        [0.0, sheet_h - bottom, left, bottom],          // (`:2597`)
-        [left, sheet_h - bottom, smid_w, bottom],       // (`:2598`)
-        [sheet_w - right, sheet_h - bottom, right, bottom], // (`:2599`)
+        [0.0, 0.0, left, top],                          // (`:2753`)
+        [left, 0.0, smid_w, top],                       // (`:2754`)
+        [sheet_w - right, 0.0, right, top],             // (`:2755` — source is the normal top-right slice)
+        [0.0, top, left, smid_h],                       // (`:2756`)
+        [left, top, smid_w, smid_h],                    // (`:2757`)
+        [sheet_w - right, top, right, smid_h],          // (`:2758`)
+        [0.0, sheet_h - bottom, left, bottom],          // (`:2759`)
+        [left, sheet_h - bottom, smid_w, bottom],       // (`:2760`)
+        [sheet_w - right, sheet_h - bottom, right, bottom], // (`:2761`)
     ];
     (dst, src)
 }
@@ -429,7 +429,7 @@ fn push_sheet(
     r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, color);
 }
 
-/// `Utils.DrawSplicedPanel` (`Utils.cs:2581-2600`, the draw). `sheet == None`
+/// `Utils.DrawSplicedPanel` (`Utils.cs:2743-2762`, the draw). `sheet == None`
 /// draws nothing, so `Lookups::default()` is safe (Review Focus 7).
 #[allow(clippy::too_many_arguments)]
 pub fn draw_spliced_panel(
@@ -472,15 +472,15 @@ pub const TEXT_PANEL_BG: [u8; 4] = [44, 57, 105, 178];
 pub const FADED_MOUSE_OVER_BG: [u8; 4] = [73, 94, 171, 255];
 
 /// `FadedMouseOut`'s restore on the character-creation panels,
-/// `new Color(63, 82, 151) * 0.8f` (`UICharacterCreation.cs:1233`), XNA byte
+/// `new Color(63, 82, 151) * 0.8f` (`UICharacterCreation.cs:1260`), XNA byte
 /// truncation: `(50, 65, 120, 204)`. The character select's twin restores
 /// `*0.7` (`UICharacterSelect.cs:131`), so the shared fat style cannot serve
 /// both screens.
 pub const TEXT_PANEL_BG_AFTER_HOVER_OUT: [u8; 4] = [50, 65, 120, 204];
 
 /// The `FadedMouseOut` background of the four K9 panels, `new Color(63, 82,
-/// 151) * 0.8f` (`UIReportsPage.cs:220-223`, `UIResourcePackSelectionMenu.cs:
-/// 497-500`, `UIResourcePackInfoMenu.cs:182-185`, `UIWorkshopHub.cs:309-313`).
+/// 151) * 0.8f` (`UIReportsPage.cs:226`, `UIResourcePackSelectionMenu.cs:503`,
+/// `UIResourcePackInfoMenu.cs:184`, `UIWorkshopHub.cs:316`).
 /// XNA byte truncation: `(50, 65, 120, 204)`. Note `UICharacterSelect.cs:
 /// 129-133` restores `* 0.7f` (the ctor colour) - that screen does NOT use
 /// this constant. Same byte value as `TEXT_PANEL_BG_AFTER_HOVER_OUT`.
@@ -490,13 +490,13 @@ pub const FADED_MOUSE_OUT_BG: [u8; 4] = [50, 65, 120, 204];
 /// `BackgroundColor = (63,82,151)*0.7`, `BorderColor = Black`, `UIPanel.cs:18,20`)
 /// plus the large-font label. `text_w` is the caller-measured **unscaled**
 /// string width — `Font.MeasureString(text).X` on the **Death** font when
-/// `large`, the Mouse font otherwise (`UITextPanel.cs:126-131`); every use of
+/// `large`, the Mouse font otherwise (`UITextPanel.cs:80-90`); every use of
 /// it applies `_textScale` exactly once, like `_textSize` does (`:132`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextPanelStyle {
     /// `_textScale` (`UITextPanel.cs:12`).
     pub text_scale: f32,
-    /// `_isLarge` — Death font when true, Mouse font otherwise (`:126-131`).
+    /// `_isLarge` — Death font when true, Mouse font otherwise (`:80-90`).
     pub large: bool,
     /// `SetPadding` (`UIPanel.cs:30-33`; the panel default is the 12 px corner,
     /// the P6 text panels set 15).
@@ -514,7 +514,7 @@ pub struct TextPanelStyle {
 /// the *width* through the layout pass; here the hint box already carries the
 /// width the caller wants, so only the `SetText` minimums can grow it. A zero
 /// width hint therefore yields exactly `MinWidth` — the `UI.Keybindings` title
-/// plate (`ui/manage_controls.rs`) sets no `Width` (`UIManageControls.cs:248-254`)
+/// plate (`ui/manage_controls.rs`) sets no `Width` (`UIManageControls.cs:253-258`)
 /// and relies on this.
 pub fn text_panel_rect(style: &TextPanelStyle, text_w: f32, box_hint: [f32; 4]) -> [f32; 4] {
     // `this._textSize = new Vector2(MeasureString(text).X, large ? 32f : 16f) * textScale;` (`:132`).
@@ -530,7 +530,7 @@ pub fn text_panel_rect(style: &TextPanelStyle, text_w: f32, box_hint: [f32; 4]) 
     ]
 }
 
-/// `DynamicSpriteFont.DrawString` through the panel's font slot (`UITextPanel.cs:126-131`):
+/// `DynamicSpriteFont.DrawString` through the panel's font slot (`UITextPanel.cs:80-90`):
 /// Death font for `large`, Mouse font otherwise; the built-in bitmap font when
 /// the retail fonts are absent (`Lookups::default()`, Review Focus 7).
 fn panel_text(
@@ -568,7 +568,7 @@ fn text_panel_colors(style: &TextPanelStyle, hover: bool) -> ([u8; 4], [u8; 4]) 
     }
 }
 
-/// `UITextPanel.DrawSelf` (`UITextPanel.cs:139-146`) + `DrawText` (`:161-169`):
+/// `UITextPanel.DrawSelf` (`UITextPanel.cs:137-144`) + `DrawText` (`:162-169`):
 /// the `UIPanel` 9-slice (background then border, `UIPanel.cs:68-76`), then the
 /// label. `hover` swaps the colours to `FadedMouseOver` (bg `(73, 94, 171)`,
 /// border `Colors.FancyUIFatButtonMouseOver` — the same pair on
@@ -605,10 +605,10 @@ pub fn draw_text_panel(
         } else {
             2.0 * style.text_scale
         };
-    // `DrawText` (`:161-169`): `TextColor` defaults to White (`:18`).
+    // `DrawText` (`:162-169`): `TextColor` defaults to White (`:18`).
     let white = [1.0, 1.0, 1.0, 1.0];
     if style.large {
-        // `Utils.DrawBorderStringBig` (`Utils.cs:2527-2534`): nine black passes
+        // `Utils.DrawBorderStringBig` (`Utils.cs:2682-2698`): nine black passes
         // at `i, j ∈ {-1, 0, 1}` (the centre (0,0) included), then the colour
         // on top.
         for dy in -1i32..=1 {
@@ -627,9 +627,9 @@ pub fn draw_text_panel(
         }
         panel_text(r, lookups, true, tx, ty, style.text_scale, white, text);
     } else {
-        // `Utils.DrawBorderString` (`Utils.cs:2510-2518`) at its
+        // `Utils.DrawBorderString` (`Utils.cs:2671-2680`) at its
         // `ChatManager.DrawColorCodedStringWithShadow` spread of 1.5
-        // (`ChatManager.cs:333-344`, directions `:376-382`): four black
+        // (`ChatManager.cs:335-345`, directions `:30-36`): four black
         // passes at ±1.5, then the colour (K8-15).
         for [dx, dy] in super::text::BORDER_STRING_SHADOW {
             panel_text(
@@ -648,9 +648,9 @@ pub fn draw_text_panel(
 }
 
 /// The stateful `UITextPanel` draw for the screens whose C# `FadedMouseOut`
-/// restores a different colour than the ctor default (`UIReportsPage.cs:
-/// 220-223`, `UIResourcePackSelectionMenu.cs:497-500`, `UIResourcePackInfoMenu.
-/// cs:182-185`, `UIWorkshopHub.cs:309-313`). The C# panel's `BackgroundColor`
+/// restores a different colour than the ctor default (`UIReportsPage.cs:226`,
+/// `UIResourcePackSelectionMenu.cs:503`, `UIResourcePackInfoMenu.cs:184`,
+/// `UIWorkshopHub.cs:316`). The C# panel's `BackgroundColor`
 /// is a field: it starts at `UIPanel.cs:20`'s `(63,82,151)*0.7`, becomes
 /// `(73,94,171)` while hovered, and settles at `(63,82,151)*0.8` after the
 /// first `FadedMouseOut`. `faded` is that persisted "has left the mouse"
@@ -658,7 +658,7 @@ pub fn draw_text_panel(
 /// are both reproduced.
 /// The `FadedMouseOut` latch's next value: a hover latches the panel as
 /// faded, and once faded it stays faded — the C# `BackgroundColor` is a
-/// field, not a per-frame expression (`UIReportsPage.cs:220-223`).
+/// field, not a per-frame expression (`UIReportsPage.cs:226`).
 pub fn faded_after(faded: bool, hover: bool) -> bool {
     faded || hover
 }
@@ -714,11 +714,15 @@ fn image_button_tint(tint: [f32; 4], hover: bool) -> [f32; 4] {
 }
 
 /// `UIImageButton.DrawSelf` (`UIImageButton.cs:48-56`): the `_texture`'s
-/// `_frame` sub-rect (`None` = whole sheet) at `rect` (the rect is the
-/// caller's — the element is sized from `_frame` at `:31-32`) tinted by
-/// `image_button_tint`; on hover the `_borderTexture`'s `_borderFrame`
-/// sub-rect drawn *over* the base in `BorderColor` (`:25`, `:52-55`, default
-/// `Color.White`). `None` sheets draw nothing.
+/// `_frame` sub-rect (`None` = whole sheet) at `rect`'s position, drawn at the
+/// frame's own pixel size — `spriteBatch.Draw(tex, dimensions.Position(),
+/// _frame, color)` has no destination rectangle, so XNA never stretches the
+/// frame to the element's resolved width/height ([`image_button_dst`]; the
+/// element is sized from `_frame` at `:31-32`, so the common case rect ==
+/// frame is unchanged) — tinted by `image_button_tint`; on hover the
+/// `_borderTexture`'s `_borderFrame` sub-rect drawn *over* the base in
+/// `BorderColor` (`:25`, `:52-55`, default `Color.White`), likewise at its
+/// frame's native size. `None` sheets draw nothing.
 ///
 /// Parked (no caller yet — the card buttons use the text-button path), but its
 /// colour decision lives in [`image_button_tint`], which `mod tests` pins.
@@ -741,14 +745,16 @@ pub fn draw_image_button(
     let base = image_button_tint(tint, hover);
     if let Some(sheet) = sheet {
         let uv = image_button_uv(lookups, &sheet, frame);
-        r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, base);
+        let dst = image_button_dst(rect, &sheet, frame);
+        r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, base);
     }
     // `if (this._borderTexture != null && base.IsMouseHovering)` (`:52-55`):
     // `spriteBatch.Draw(_borderTexture.Value, dimensions.Position(), _borderFrame, BorderColor)`.
     if hover {
         if let Some(border) = hover_sheet {
             let uv = image_button_uv(lookups, &border, border_frame);
-            r.push_ui_sprite([rect[0], rect[1]], [rect[2], rect[3]], uv, border_color);
+            let dst = image_button_dst(rect, &border, border_frame);
+            r.push_ui_sprite([dst[0], dst[1]], [dst[2], dst[3]], uv, border_color);
         }
     }
 }
@@ -770,6 +776,21 @@ fn image_button_uv(
         }
         None => lookups.hud_uv(Some(sheet)).unwrap_or([0.0; 4]),
     }
+}
+
+/// The destination `[x, y, w, h]` of `spriteBatch.Draw(tex, position, frame |
+/// null, color)` (`UIImageButton.cs:51,54`): the overload without a
+/// destination rectangle draws the source frame (or the whole sheet when the
+/// frame is `null`) at its **native pixel size** at `dimensions.Position()` —
+/// XNA never stretches it to the element's resolved width/height. Split out of
+/// the draw so `mod tests` can pin it without a renderer.
+#[allow(dead_code)]
+fn image_button_dst(rect: [f32; 4], sheet: &SheetRect, frame: Option<[u32; 4]>) -> [f32; 4] {
+    let (w, h) = match frame {
+        Some([_, _, fw, fh]) => (fw as f32, fh as f32),
+        None => (sheet.width as f32, sheet.height as f32),
+    };
+    [rect[0], rect[1], w, h]
 }
 
 // --- UIColoredImageButton ----------------------------------------------------
@@ -818,7 +839,7 @@ fn colored_button_scale(rect: [f32; 4], back: Option<SheetRect>, rescale_to_size
     }
 }
 
-/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:68-97`) with the
+/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:70-97`) with the
 /// default `RescaleToSize = false` (`:31`): the wrapper for the callers whose
 /// button keeps scale 1. The full form with the `RescaleToSize` flag is
 /// [`draw_colored_image_button_scaled`].
@@ -839,7 +860,7 @@ pub fn draw_colored_image_button(
     );
 }
 
-/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:68-97`): the back
+/// `UIColoredImageButton.DrawSelf` (`UIColoredImageButton.cs:70-97`): the back
 /// panel (`:79`), then the border sheet when **hovered** (`:81-84`), then the
 /// highlight sheet when **selected** (`:85-88`), then the middle texture
 /// (`:89-92`), then the tinted icon (`:93-96`) — all centre-origin at
@@ -849,7 +870,8 @@ pub fn draw_colored_image_button(
 /// `tex.Size() / 2f`, so the dst is `size * scale`. The back panel dims to
 /// `Color.White * 0.4` when not hovered (`:79`, `:25`); the
 /// border/highlight/middle/icon draw at full strength. Missing sheets draw
-/// nothing (Review Focus 7).
+/// nothing (Review Focus 7). The five draws' order and tints are the pure
+/// [`colored_button_sprites`] list, which `mod tests` asserts.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_colored_image_button_scaled(
     r: &mut SpriteRenderer,
@@ -867,39 +889,72 @@ pub fn draw_colored_image_button_scaled(
     // dimensions.Height) / 2f;` (`:73`).
     let cx = rect[0] + rect[2] * 0.5;
     let cy = rect[1] + rect[3] * 0.5;
+    for (sheet, scale, color) in colored_button_sprites(
+        lookups,
+        small,
+        rect,
+        middle.as_ref(),
+        icon.as_ref(),
+        icon_color,
+        selected,
+        hovered,
+        rescale_to_size,
+    ) {
+        if let Some(sheet) = sheet {
+            push_centred(r, lookups, sheet, cx, cy, scale, color);
+        }
+    }
+}
+
+/// The five `spriteBatch.Draw` calls of `UIColoredImageButton.DrawSelf`
+/// (`UIColoredImageButton.cs:79-96`) in draw order, as `(sheet, scale, color)`
+/// — a `None` sheet is a call the C# does not make this frame (missing
+/// texture, not hovered, not selected). Pure so `mod tests` can pin the order
+/// and tints without a renderer:
+/// 1. back panel (`:79`), `Color.White * (IsMouseHovering ? _visibilityActive :
+///    _visibilityInactive)` (`:25`, `:79`);
+/// 2. border (`:81-84`) only when `_hovered`, `Color.White`;
+/// 3. highlight (`:85-88`) only when `_selected`, `Color.White`;
+/// 4. middle texture (`:89-92`), `Color.White`;
+/// 5. icon (`:93-96`), `_color` (the caller's tint).
+/// Every sprite takes the same `scale` (`:74-78`, [`colored_button_scale`]).
+fn colored_button_sprites<'a>(
+    lookups: &'a assets::Lookups,
+    small: bool,
+    rect: [f32; 4],
+    middle: Option<&'a SheetRect>,
+    icon: Option<&'a SheetRect>,
+    icon_color: [u8; 4],
+    selected: bool,
+    hovered: bool,
+    rescale_to_size: bool,
+) -> [(Option<&'a SheetRect>, f32, [f32; 4]); 5] {
     // The back panel: SmallPanel 32x32 vs CategoryPanel 44x44 (`:37-44`).
-    let back = if small { lookups.cc_small_panel } else { lookups.cc_panel };
+    let back = if small {
+        lookups.cc_small_panel.as_ref()
+    } else {
+        lookups.cc_panel.as_ref()
+    };
     // `float scale = 1f; if (RescaleToSize) scale = dimensions.Width /
     // _backPanelTexture.Size().X;` (`:74-78`).
-    let scale = colored_button_scale(rect, back, rescale_to_size);
-    if let Some(back) = back {
-        // `Color.White * (IsMouseHovering ? 1f : 0.4f)` (`:79`).
-        let a = if hovered { 1.0 } else { 0.4 };
-        push_centred(r, lookups, &back, cx, cy, scale, [a, a, a, a]);
-    }
-    if hovered {
-        // `:81-84` — SmallPanelBorder vs CategoryPanelBorder (`:48-55`).
-        let border = if small {
-            lookups.cc_small_panel_border
-        } else {
-            lookups.cc_panel_border
-        };
-        if let Some(border) = border {
-            push_centred(r, lookups, &border, cx, cy, scale, [1.0; 4]);
-        }
-    }
-    if selected {
+    let scale = colored_button_scale(rect, back.copied(), rescale_to_size);
+    // `Color.White * (IsMouseHovering ? _visibilityActive : _visibilityInactive)`
+    // (`:79`; `_visibilityActive = 1f`, `_visibilityInactive = 0.4f`, `:23-25`).
+    let a = if hovered { 1.0 } else { 0.4 };
+    // `:81-84` — SmallPanelBorder vs CategoryPanelBorder (`:48-55`).
+    let border = if small {
+        lookups.cc_small_panel_border.as_ref()
+    } else {
+        lookups.cc_panel_border.as_ref()
+    };
+    [
+        (back, scale, [a, a, a, a]),
+        (if hovered { border } else { None }, scale, [1.0; 4]),
         // `:85-88` — CategoryPanelHighlight (both sizes, `:47`).
-        if let Some(highlight) = lookups.cc_panel_highlight {
-            push_centred(r, lookups, &highlight, cx, cy, scale, [1.0; 4]);
-        }
-    }
-    if let Some(middle) = middle {
-        push_centred(r, lookups, &middle, cx, cy, scale, [1.0; 4]);
-    }
-    if let Some(icon) = icon {
-        push_centred(r, lookups, &icon, cx, cy, scale, super::color::tint(icon_color));
-    }
+        (if selected { lookups.cc_panel_highlight.as_ref() } else { None }, scale, [1.0; 4]),
+        (middle, scale, [1.0; 4]),
+        (icon, scale, super::color::tint(icon_color)),
+    ]
 }
 
 #[cfg(test)]

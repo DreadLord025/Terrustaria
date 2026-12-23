@@ -7,7 +7,9 @@
 //! `netOffset` folds to zero (no net smoothing on the local player);
 //! `gravDir` is the vanilla `1f`; the `shader` writes are dropped fields
 //! (`particles.rs`'s note). The tier-4 `cShoe` dye pin reads the port's
-//! `c_shoe` (no `shoeSlot` producer yet — the dye deviation family).
+//! `c_shoe`, produced each tick by `Player::update_dye_cache` (the `shoeSlot`
+//! arm, `Player.cs:9728-9743`) and snapshotted into `RocketFlameDust`
+//! (`player.rs:23094`; `:29639-29642` the `cShoe > 0` pin).
 
 use crate::app::App;
 use crate::player::{RocketFlameDust, WalkEffectDust};

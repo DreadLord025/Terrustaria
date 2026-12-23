@@ -1,5 +1,6 @@
-// W4-d129 census — `SceneMetrics.AggregateTileCounts` (`SceneMetrics.cs:579-659`)
-// and the `EnoughTilesFor*` threshold gates (`:252-272`, statics `:921-941`).
+// W4-d129 census — `SceneMetrics.AggregateTileCounts` (`SceneMetrics.cs:586-666`)
+// and the `EnoughTilesFor*` threshold gates (`:252-272`, thresholds `:24-64`,
+// scan window `:12-16`).
 // Written-not-run (code-only lane): pins the ported seam's constants, the
 // count arms and the cross-subtraction order against the C#. RNG-free by
 // construction — the aggregate is pure tile-count arithmetic.
@@ -8,30 +9,30 @@ use super::*;
 
 #[test]
 fn w4_d129_the_threshold_statics_match_the_scene_metrics_ctor() {
-    // `SceneMetrics`'s static ctor (`SceneMetrics.cs:921-941`): the zone
+    // `SceneMetrics`'s threshold statics (`SceneMetrics.cs:24-64`): the zone
     // thresholds the `EnoughTilesFor*` getters compare against.
-    assert_eq!(thresholds::SHIMMER_TILE, 300); // `:921`
-    assert_eq!(thresholds::CORRUPTION_TILE, 300); // `:922`
-    assert_eq!(thresholds::CRIMSON_TILE, 300); // `:924`
-    assert_eq!(thresholds::HALLOW_TILE, 125); // `:926`
-    assert_eq!(thresholds::JUNGLE_TILE, 140); // `:928`
-    assert_eq!(thresholds::SNOW_TILE_NORMAL, 1500); // `:930`
-    assert_eq!(thresholds::DESERT_TILE_NORMAL, 1500); // `:933`
-    assert_eq!(thresholds::MUSHROOM_TILE, 100); // `:935`
-    assert_eq!(thresholds::METEOR_TILE, 75); // `:937`
-    assert_eq!(thresholds::DUNGEON_TILE, 250); // `:938`
-    assert_eq!(thresholds::GRAVEYARD_TILE_MAX, 36); // `:939`
-    assert_eq!(thresholds::GRAVEYARD_TILE_MIN, 16); // `:940`
-    assert_eq!(thresholds::GRAVEYARD_TILE, 28); // `:941`
-    // The scan window statics (`:917-919`): 1920/16 + 25*2 - 1 = 169,
+    assert_eq!(thresholds::SHIMMER_TILE, 300); // `:24`
+    assert_eq!(thresholds::CORRUPTION_TILE, 300); // `:26`
+    assert_eq!(thresholds::CRIMSON_TILE, 300); // `:30`
+    assert_eq!(thresholds::HALLOW_TILE, 125); // `:34`
+    assert_eq!(thresholds::JUNGLE_TILE, 140); // `:38`
+    assert_eq!(thresholds::SNOW_TILE_NORMAL, 1500); // `:42`
+    assert_eq!(thresholds::DESERT_TILE_NORMAL, 1500); // `:48`
+    assert_eq!(thresholds::MUSHROOM_TILE, 100); // `:52`
+    assert_eq!(thresholds::METEOR_TILE, 75); // `:56`
+    assert_eq!(thresholds::DUNGEON_TILE, 250); // `:58`
+    assert_eq!(thresholds::GRAVEYARD_TILE_MAX, 36); // `:60`
+    assert_eq!(thresholds::GRAVEYARD_TILE_MIN, 16); // `:62`
+    assert_eq!(thresholds::GRAVEYARD_TILE, 28); // `:64`
+    // The scan window statics (`:12-16`): 1920/16 + 25*2 - 1 = 169,
     // 1200/16 + 25*2 - 1 = 124.
     assert_eq!(ZONE_SCAN_SIZE, (169, 124));
 }
 
 #[test]
 fn w4_d129_the_holy_and_snow_tile_id_sets_match_the_csharp_sums() {
-    // `SceneMetrics.cs:596`: HolyTileCount = 109+492+110+113+117+116+164+403+402.
-    // `:597`: SnowTileCount = 147+148+161+162+164+163+200.
+    // `SceneMetrics.cs:603`: HolyTileCount = 109+492+110+113+117+116+164+403+402.
+    // `:604`: SnowTileCount = 147+148+161+162+164+163+200.
     let mut m = SceneMetrics::new();
     for id in [109u16, 492, 110, 113, 117, 116, 164, 403, 402] {
         m.tile_counts[id as usize] = 1;
@@ -49,7 +50,7 @@ fn w4_d129_the_holy_and_snow_tile_id_sets_match_the_csharp_sums() {
 
 #[test]
 fn w4_d129_the_jungle_evil_blood_id_sets_match_the_non_remix_branch() {
-    // `SceneMetrics.cs:606-608` (the non-remix branch; the remix arms `:600-602`
+    // `SceneMetrics.cs:613-615` (the non-remix branch; the remix arms `:607-609`
     // add 474/195 and drop 226 — a seed the port does not generate).
     let mut m = SceneMetrics::new();
     for id in [60u16, 61, 62, 74, 226, 225] {
@@ -73,21 +74,21 @@ fn w4_d129_the_jungle_evil_blood_id_sets_match_the_non_remix_branch() {
 
 #[test]
 fn w4_d129_the_sand_mushroom_meteor_dungeon_honey_sets_match() {
-    // `SceneMetrics.cs:613`: the 12-id sand family.
+    // `SceneMetrics.cs:620`: the 12-id sand family.
     let mut m = SceneMetrics::new();
     for id in [53u16, 112, 116, 234, 397, 398, 402, 399, 396, 400, 403, 401] {
         m.tile_counts[id as usize] = 1;
     }
     m.aggregate_tile_counts();
     assert_eq!(m.sand_tile_count, 12);
-    // `:610`: the glowing-mushroom blocks 70/71/72/528.
+    // `:617`: the glowing-mushroom blocks 70/71/72/528.
     let mut m = SceneMetrics::new();
     for id in [70u16, 71, 72, 528] {
         m.tile_counts[id as usize] = 1;
     }
     m.aggregate_tile_counts();
     assert_eq!(m.mushroom_tile_count, 4);
-    // `:611-612`: meteor = 37; dungeon = 41/43/44/481/482/483.
+    // `:618-619`: meteor = 37; dungeon = 41/43/44/481/482/483.
     let mut m = SceneMetrics::new();
     m.tile_counts[37] = 75;
     for id in [41u16, 43, 44, 481, 482, 483] {
@@ -96,7 +97,7 @@ fn w4_d129_the_sand_mushroom_meteor_dungeon_honey_sets_match() {
     m.aggregate_tile_counts();
     assert_eq!(m.meteor_tile_count, 75);
     assert_eq!(m.dungeon_tile_count, 252);
-    // `:595`: HoneyBlockCount = _tileCounts[229].
+    // `:602`: HoneyBlockCount = _tileCounts[229].
     let mut m = SceneMetrics::new();
     m.tile_counts[229] = 5;
     m.aggregate_tile_counts();
@@ -105,9 +106,9 @@ fn w4_d129_the_sand_mushroom_meteor_dungeon_honey_sets_match() {
 
 #[test]
 fn w4_d129_the_sunflower_suppression_is_minus_ten_per_flower() {
-    // `SceneMetrics.cs:581`: `num = -10` (the infectedSeed ×3 arm `:582-584`
+    // `SceneMetrics.cs:588`: `num = -10` (the infectedSeed ×3 arm `:589-592`
     // is a seed the port does not generate). Each sunflower subtracts 10 from
-    // BOTH the evil and the blood sums (`:607-608`).
+    // BOTH the evil and the blood sums (`:614-615`).
     let mut m = SceneMetrics::new();
     m.tile_counts[23] = 320; // 320 corruption tiles
     m.tile_counts[27] = 3; // 3 sunflowers = -30
@@ -124,7 +125,7 @@ fn w4_d129_the_sunflower_suppression_is_minus_ten_per_flower() {
 
 #[test]
 fn w4_d129_the_cross_subtraction_uses_the_pre_subtraction_holy_count() {
-    // `SceneMetrics.cs:641-657`: holyBefore is snapshotted BEFORE the holy
+    // `SceneMetrics.cs:648-664`: holyBefore is snapshotted BEFORE the holy
     // count loses evil+blood; evil and blood each lose the ORIGINAL holy.
     let mut m = SceneMetrics::new();
     m.tile_counts[109] = 200; // holy 200
@@ -149,7 +150,7 @@ fn w4_d129_the_cross_subtraction_uses_the_pre_subtraction_holy_count() {
 
 #[test]
 fn w4_d129_the_graveyard_cancel_and_the_desert_floor_match() {
-    // `SceneMetrics.cs:615-628`: tombstones minus half the sunflowers
+    // `SceneMetrics.cs:622-635`: tombstones minus half the sunflowers
     // (integer division), the >16 cancel of HasSunflower, the zero floor.
     let mut m = SceneMetrics::new();
     m.tile_counts[85] = 30;
@@ -158,7 +159,7 @@ fn w4_d129_the_graveyard_cancel_and_the_desert_floor_match() {
     assert_eq!(m.graveyard_tile_count, 29);
     assert!(!m.has_sunflower);
     assert!(m.enough_tiles_for_graveyard(), "29 >= 28");
-    // `:658`: DesertSandTileCount = max(0, Sand - OceanSand).
+    // `:665`: DesertSandTileCount = max(0, Sand - OceanSand).
     let mut m = SceneMetrics::new();
     m.tile_counts[53] = 100;
     m.ocean_sand_tile_count = 150;

@@ -6114,7 +6114,7 @@ mod pile_tests {
         let i2 = w2.index(60, 40);
         w2.tiles[i2].kind = 190;
         assert!(
-            !place_small_pile_window_trapped(&mut w2, 60, 39, 12, 0, false),
+            !place_small_pile_seat(&mut w2, 60, 39, 12, 0, false, true),
             "the Piles window refuses the 190 seat"
         );
     }
@@ -7096,12 +7096,12 @@ pub(crate) const TILE_HELLFORGE: u16 = 77;
 ///   (`Tile.cs:744-790` — type/active/frames zeroed, paint + coatings +
 ///   slope + halfBrick cleared; wall, liquid, wiring, actuator survive);
 /// - `:60074-60079` the `ResetsHalfBrickPlacementAttempt[77]` arm (the
-///   set is default-true, `TileID.cs:497` — 77 is NOT in the false
+///   set is default-true, `TileID.cs:181` — 77 is NOT in the false
 ///   list): an active non-frame-important cell loses halfBrick + frames
 ///   even when the placement then fails;
 /// - `:60677-60681` the 77 dispatch → `Place3x2` + `SquareTileFrame`;
 /// - `:60852-60891` the tail: `TruncatesWalls[77]` is false
-///   (`TileID.cs:595`), the second `SquareTileFrame` runs, `result` =
+///   (`TileID.cs:365`), the second `SquareTileFrame` runs, `result` =
 ///   the centre cell ended active. The sound/dust block is gen-inert.
 /// Returns the C# `result`; the pass itself checks `type == 77`.
 fn place_tile_hellforge(world: &mut World, x: i32, y: i32) -> bool {
@@ -7218,26 +7218,6 @@ pub(crate) fn pass_hellforge(world: &mut World, rng: &mut super::Rng) -> u32 {
 
 // --- Piles (W4-d104 pass 35) -------------------------------------------------
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`).
-fn pile_tile_dungeon(kind: u16) -> bool {
-    matches!(kind, 41 | 43 | 44 | 677 | 678 | 679)
-}
-
-/// `Main.wallDungeon` (`Main.cs:10596-10607`).
-fn pile_wall_dungeon(wall: u16) -> bool {
-    matches!(wall, 7 | 8 | 9 | 94..=99)
-}
-
-/// `WorldGen.GetPileGenerationAttempts` (`WorldGen.cs:23911-23919`):
-/// `maxTilesX / 2`, the skyblock /10.
-fn pile_attempts(world: &World) -> i32 {
-    let mut num = world.width / 2;
-    if world.seeds.contains(crate::seeds::SeedFlags::SKYBLOCK) {
-        num /= 10;
-    }
-    num
-}
-
 /// The Piles window's `SolidTile2(int, int)` floor predicate
 /// (`WorldGen.cs:71253-71270`): the pass flips the cloud/sunplate/geyser/
 /// boulder/leaf/hive kinds non-solid (`:18923-18933` + 192/225), so those
@@ -7286,8 +7266,8 @@ fn pile_floor(world: &World, x: i32, y: i32, no_traps: bool, piles_window: bool)
 /// refuses a boulder floor. The Piles pass's `tileSolid` window is NOT
 /// applied here: its caller (`:28865`, inside the LivingTrees pass
 /// `:15562-15802`) runs before the Piles head and before 192 is cleared
-/// (`:15800`); [`place_small_pile_window_trapped`] carries the Piles pass's
-/// window + no-traps boulder toggle.
+/// (`:15800`); the Piles pass reads [`pile_floor`] with the window +
+/// no-traps boulder toggle.
 pub(crate) fn place_small_pile_window(
     world: &mut World,
     x: i32,
@@ -7296,19 +7276,6 @@ pub(crate) fn place_small_pile_window(
     pile_size: i32,
 ) -> bool {
     place_small_pile_seat(world, x, y, pile_style, pile_size, false, false)
-}
-
-/// [`place_small_pile_window`] with the Piles pass's window + no-traps
-/// boulder toggle.
-fn place_small_pile_window_trapped(
-    world: &mut World,
-    x: i32,
-    y: i32,
-    pile_style: i32,
-    pile_size: i32,
-    no_traps: bool,
-) -> bool {
-    place_small_pile_seat(world, x, y, pile_style, pile_size, no_traps, true)
 }
 
 /// The shared seat body: `no_traps` toggles the boulder solidity and
@@ -7687,275 +7654,6 @@ pub(crate) fn pass_piles_surface_bands(
             }
         }
     }
-    // --- scatter 5: the small-pile underground (`:19126-19287`) ---------
-    let num2 = ladder(0.6);
-    for _ in 0..num2 {
-        let mut num34 = attempts;
-        let mut flag5 = false;
-        while !flag5 && num34 > 0 {
-            num34 -= 1;
-            let mut num35 = rng.range(25, world.width - 25);
-            let mut num36 = rng.range(world_surface as i32, world.height - 20);
-            if world.tile(num35, num36).is_some_and(|t| t.wall == 87) && rng.range(0, 2) == 0 {
-                num35 = rng.range(25, world.width - 25);
-                num36 = rng.range(world_surface as i32, world.height - 20);
-            }
-            while super::traps::ocean_depths_trap(world, num35, num36, ocean_level) {
-                num35 = rng.range(25, world.width - 25);
-                num36 = rng.range(world_surface as i32, world.height - 20);
-            }
-            if !world.tile(num35, num36).is_some_and(|t| t.active()) {
-                while !world.tile(num35, num36 + 1).is_some_and(|t| t.active()) && num36 < world.height - 5 {
-                    num36 += 1;
-                }
-                let (wall, liquid, shimmer) = world
-                    .tile(num35, num36)
-                    .map(|t| {
-                        (
-                            t.wall,
-                            t.liquid,
-                            t.liquid > 0 && t.liquid_kind() == crate::tile::LiquidKind::Shimmer,
-                        )
-                    })
-                    .unwrap_or((0, 0, false));
-                let Some(below) = world.tile(num35, num36 + 1).copied() else {
-                    continue;
-                };
-                if below.active() {
-                    let num37 = rng.range(0, 2);
-                    let mut num38 = rng.range(0, 36);
-                    if (28..=35).contains(&num38) {
-                        num38 = rng.range(0, 36);
-                    }
-                    if num37 == 1 {
-                        num38 = rng.range(0, 25);
-                        if (16..=24).contains(&num38) {
-                            num38 = rng.range(0, 25);
-                        }
-                    }
-                    if num36 > world.height - 300 {
-                        if num37 == 0 {
-                            num38 = rng.range(12, 28);
-                        }
-                        if num37 == 1 {
-                            num38 = rng.range(6, 16);
-                        }
-                    }
-                    if pile_wall_dungeon(wall)
-                        || wall == 87
-                        || matches!(below.kind, 30 | 19 | 25 | 203)
-                    {
-                        if num37 == 0 && num38 < 12 {
-                            num38 += 12;
-                        }
-                        if num37 == 1 && num38 < 6 {
-                            num38 += 6;
-                        }
-                        if num37 == 1 && num38 >= 17 {
-                            num38 -= 10;
-                        }
-                    }
-                    if matches!(below.kind, 147 | 161 | 162) {
-                        if num37 == 0 && num38 < 12 {
-                            num38 += 36;
-                        }
-                        if num37 == 1 && num38 >= 20 {
-                            num38 += 6;
-                        }
-                        if num37 == 1 && num38 < 6 {
-                            num38 += 25;
-                        }
-                    }
-                    if liquid == 0 && matches!(below.kind, 53 | 397 | 396) {
-                        if num37 == 0 {
-                            num38 = rng.range(73, 78);
-                        }
-                        if num37 == 1 {
-                            num38 = rng.range(62, 65);
-                        }
-                    }
-                    if matches!(below.kind, 151 | 274) {
-                        if num37 == 0 {
-                            num38 = rng.range(12, 28);
-                        }
-                        if num37 == 1 {
-                            num38 = rng.range(12, 19);
-                        }
-                    }
-                    if below.kind == 368 {
-                        if num37 == 0 {
-                            num38 = rng.range(60, 66);
-                        }
-                        if num37 == 1 {
-                            num38 = rng.range(47, 53);
-                        }
-                    }
-                    if below.kind == 367 {
-                        if num37 == 0 {
-                            num38 = rng.range(66, 72);
-                        }
-                        if num37 == 1 {
-                            num38 = rng.range(53, 59);
-                        }
-                    }
-                    if pile_tile_dungeon(below.kind) {
-                        flag5 = false;
-                    } else if pile_wall_dungeon(wall) && rng.range(0, 3) != 0 {
-                        flag5 = true;
-                    } else if !shimmer {
-                        // `:19269`: the `anyShimmer` veto.
-                        flag5 = place_small_pile_window_trapped(
-                            world, num35, num36, num38, num37, no_traps,
-                        );
-                    }
-                    if flag5 && num37 == 1 && (6..=15).contains(&num38) {
-                        pile_cluster(world, num35, num36, rng, no_traps);
-                    }
-                }
-            }
-        }
-    }
-    // --- scatter 6: the small-pile surface (`:19288-19366`) -------------
-    let num2 = ladder(0.02);
-    for _ in 0..num2 {
-        let mut num44 = attempts;
-        let mut flag6 = false;
-        while !flag6 && num44 > 0 {
-            num44 -= 1;
-            let mut num45 = rng.range(25, world.width - 25);
-            let mut num46 = rng.range(15, world_surface as i32);
-            while super::traps::ocean_depths_trap(world, num45, num46, ocean_level) {
-                num45 = rng.range(25, world.width - 25);
-                num46 = rng.range(15, world_surface as i32);
-            }
-            if !world.tile(num45, num46).is_some_and(|t| t.active()) {
-                while !world.tile(num45, num46 + 1).is_some_and(|t| t.active()) && num46 < world.height - 5 {
-                    num46 += 1;
-                }
-                let (wall, liquid) = world
-                    .tile(num45, num46)
-                    .map(|t| (t.wall, t.liquid))
-                    .unwrap_or((0, 0));
-                let Some(below) = world.tile(num45, num46 + 1).copied() else {
-                    continue;
-                };
-                if below.active() {
-                    let num47 = rng.range(0, 2);
-                    let mut num48 = rng.range(0, 11);
-                    if num47 == 1 {
-                        num48 = rng.range(0, 5);
-                    }
-                    if matches!(below.kind, 147 | 161 | 162) {
-                        if num47 == 0 && num48 < 12 {
-                            num48 += 36;
-                        }
-                        if num47 == 1 && num48 >= 20 {
-                            num48 += 6;
-                        }
-                        if num47 == 1 && num48 < 6 {
-                            num48 += 25;
-                        }
-                    }
-                    if liquid == 0 && matches!(below.kind, 53 | 397 | 396) {
-                        if num47 == 0 {
-                            num48 = rng.range(73, 77);
-                        }
-                        if num47 == 1 {
-                            num48 = rng.range(62, 65);
-                        }
-                    }
-                    if below.kind == 2 && num47 == 1 {
-                        num48 = rng.range(38, 41);
-                    }
-                    if matches!(below.kind, 151 | 274) {
-                        if num47 == 0 {
-                            num48 = rng.range(12, 28);
-                        }
-                        if num47 == 1 {
-                            num48 = rng.range(12, 19);
-                        }
-                    }
-                    if !pile_wall_dungeon(wall)
-                        && !matches!(below.kind, 30 | 19 | 41 | 43 | 44 | 481 | 482 | 483 | 45 | 46 | 47 | 175 | 176 | 177 | 25 | 203)
-                        && !pile_tile_dungeon(below.kind)
-                    {
-                        flag6 = place_small_pile_window_trapped(
-                            world, num45, num46, num48, num47, no_traps,
-                        );
-                    }
-                }
-            }
-        }
-    }
-    // --- scatter 7: the small-pile dirt/snow-wall surface (`:19367-19440`)
-    let num2 = ladder(0.15);
-    for _ in 0..num2 {
-        let mut num50 = attempts;
-        let mut flag7 = false;
-        while !flag7 && num50 > 0 {
-            num50 -= 1;
-            let mut num51 = rng.range(25, world.width - 25);
-            let mut num52 = rng.range(15, world_surface as i32);
-            if world.tile(num51, num52).is_some_and(|t| !t.active() && (t.wall == 2 || t.wall == 40)) {
-                while !world.tile(num51, num52 + 1).is_some_and(|t| t.active()) && num52 < world.height - 5 {
-                    num52 += 1;
-                }
-                let (wall, liquid) = world
-                    .tile(num51, num52)
-                    .map(|t| (t.wall, t.liquid))
-                    .unwrap_or((0, 0));
-                let Some(below) = world.tile(num51, num52 + 1).copied() else {
-                    continue;
-                };
-                if below.active() {
-                    let num53 = rng.range(0, 2);
-                    let mut num54 = rng.range(0, 11);
-                    if num53 == 1 {
-                        num54 = rng.range(0, 5);
-                    }
-                    if matches!(below.kind, 147 | 161 | 162) {
-                        if num53 == 0 && num54 < 12 {
-                            num54 += 36;
-                        }
-                        if num53 == 1 && num54 >= 20 {
-                            num54 += 6;
-                        }
-                        if num53 == 1 && num54 < 6 {
-                            num54 += 25;
-                        }
-                    }
-                    if liquid == 0 && matches!(below.kind, 53 | 397 | 396) {
-                        if num53 == 0 {
-                            num54 = rng.range(73, 77);
-                        }
-                        if num53 == 1 {
-                            num54 = rng.range(62, 65);
-                        }
-                    }
-                    if below.kind == 2 && num53 == 1 {
-                        num54 = rng.range(38, 41);
-                    }
-                    if matches!(below.kind, 151 | 274) {
-                        if num53 == 0 {
-                            num54 = rng.range(12, 28);
-                        }
-                        if num53 == 1 {
-                            num54 = rng.range(12, 19);
-                        }
-                    }
-                    if (liquid != u8::MAX || below.kind != 53 || wall != 0)
-                        && !pile_wall_dungeon(wall)
-                        && !matches!(below.kind, 30 | 19 | 41 | 43 | 44 | 481 | 482 | 483 | 45 | 46 | 47 | 175 | 176 | 177 | 25 | 203)
-                        && !pile_tile_dungeon(below.kind)
-                    {
-                        flag7 = place_small_pile_window_trapped(
-                            world, num51, num52, num54, num53, no_traps,
-                        );
-                    }
-                }
-            }
-        }
-    }
     /// W4-d104 pass 30: the forge lands on a hell-house wall column's
     /// floor, and two same-stream runs replay byte-equal (a == b).
     #[test]
@@ -8072,7 +7770,7 @@ pub(crate) fn pass_piles_surface_bands(
     }
 
     /// W4-d104 pass 30 graft: the `ResetsHalfBrickPlacementAttempt[77]`
-    /// arm (`:60074-60079`, the set is default-true — `TileID.cs:497`) —
+    /// arm (`:60074-60079`, the set is default-true — `TileID.cs:181`) —
     /// an ACTIVE non-frame-important seat loses halfBrick + frames even
     /// though the Place3x2 body scan then refuses the placement. The
     /// entry gate itself always admits (`tileSolid[77]` is false). The
@@ -8144,8 +7842,6 @@ pub(crate) fn pass_piles_surface_bands(
 
     /// W4-d104 pass 35: the wired Piles pass (`pass_piles`) lands decor on
     /// the cave floors and two same-stream runs replay byte-equal (a == b).
-    /// The old witness drove the dead `pass_piles_surface_bands` duplicate
-    /// (a02-S10-2); the pipeline step is `pass_piles`.
     #[test]
     fn w4_d104_35_the_piles_place_and_replay() {
         let build = || {
@@ -8254,9 +7950,12 @@ pub(crate) fn pass_piles_surface_bands(
     }
 
     /// The WIRED hive pass publishes the larva anchors into the ledger:
-    /// `HiveBiome.CreateStandForLarva` is UNCONDITIONAL (`HiveBiome.cs:109`),
-    /// so every placed hive adds exactly one anchor — no 1/2 roll (that
-    /// invented draw lived in the retired `structures::pass_beehives`).
+    /// `HiveBiome.CreateStandForLarva` at `:109` is UNCONDITIONAL, so every
+    /// placed hive adds exactly one anchor (no 1/2 roll — that invented
+    /// draw lived in the retired `structures::pass_beehives`); on a drunk
+    /// seed `HiveBiome.cs:110-123` adds a SECOND stand (1000 tries, >10
+    /// away, inactive with the hive wall 86), so a placed hive publishes
+    /// one anchor plus at most one more.
     #[test]
     fn the_hive_pass_publishes_the_larva_ledger() {
         let mut any = false;
@@ -8276,10 +7975,10 @@ pub(crate) fn pass_piles_surface_bands(
             let placed = crate::worldgen::hive::pass_beehives(
                 &mut w, 100.0, 180.0, &mut anchors, &mut rng,
             );
-            // One anchor per placed hive (the C# is unconditional).
+            // One unconditional `:109` anchor per placed classic hive.
             assert_eq!(
                 anchors.num, placed as usize,
-                "seed {seed}: every hive publishes exactly one larva anchor"
+                "seed {seed}: every classic hive publishes exactly one larva anchor"
             );
             // Every anchor is inside the 5-border.
             for i in 0..anchors.num {
@@ -8294,6 +7993,34 @@ pub(crate) fn pass_piles_surface_bands(
             any |= placed > 0;
         }
         assert!(any, "at least one seed places a hive");
+
+        // Drunk seeds: `:109` plus the `:110-123` extra stand (at most one
+        // per placed hive), so the ledger holds `placed..=2*placed`.
+        let mut any_drunk = false;
+        for seed in 1..16u64 {
+            let mut w = hive_world(400, 600);
+            w.seeds |= SeedFlags::DRUNK;
+            for x in 40..360 {
+                for y in 100..400 {
+                    let i = w.index(x, y);
+                    w.tiles[i].kind = 60;
+                }
+            }
+            w.world_surface = 100.0;
+            w.rock_layer = 180.0;
+            let mut anchors = crate::worldgen::hive::LarvaAnchors::default();
+            let mut rng = crate::worldgen::noise::Rng::from_seed(seed);
+            let placed = crate::worldgen::hive::pass_beehives(
+                &mut w, 100.0, 180.0, &mut anchors, &mut rng,
+            );
+            assert!(
+                anchors.num >= placed as usize && anchors.num <= placed as usize * 2,
+                "seed {seed}: drunk hive publishes its :109 anchor plus at most one :110-123 stand (placed {placed}, anchors {})",
+                anchors.num
+            );
+            any_drunk |= placed > 0;
+        }
+        assert!(any_drunk, "at least one drunk seed places a hive");
     }
 }
 
@@ -8316,10 +8043,12 @@ mod hell_fort_tests {
     /// arm (`:36531-36540`) — `num10 = GenVars.hellChestItem[...]`
     /// overwrites the main, `num9 = 4` sets the hell style, `flag14`
     /// advances the counter (`:36626-36632`). A caller's living-tree
-    /// 832/4281 roll never reaches it (`num10 != 0` at `:36398`), and the
+    /// 832/4281 roll never reaches it (`num10 != 0` at `:36398`), so the
     /// style-12 arm (`:36550-36565`) only survives on a wall-244 living
-    /// tree, so a `chestStyle == 12` chest buried in hell resets to plain
-    /// wood instead of borrowing the hell family.
+    /// tree: a `chestStyle == 12` chest buried in hell resets to plain
+    /// wood only when `num10 != 0`; with `num10 == 0` the earlier flag8
+    /// arm (`:36531-36536`) already set `num9 = 4` (hell family), so
+    /// `num9 == 12` at `:36550` is false.
     #[test]
     fn w5_chest_order_the_hell_house_chest_resolves_to_the_hell_family() {
         // Half 1: `HellFort` places no chest — the pass hands the stock
@@ -8437,11 +8166,11 @@ mod hell_fort_tests {
         );
         assert_eq!(
             hell_counter, 1,
-            "flag14 advances GenVars.hellChest (`:36210-36217`)"
+            "flag14 advances GenVars.hellChest (`:36626-36632`)"
         );
 
         // The pass's stock seam reports the hell family off the placed
-        // chest: main 0 (the flag8 override) and style 4.
+        // chest: main 274 (hellChestItem[0], `:36534`) and style 4.
         let mut events: Vec<(u16, i32)> = Vec::new();
         let mut rng = super::super::Rng(0x1234);
         {
@@ -8761,8 +8490,11 @@ mod hell_fort_tests {
 
     /// c3382 / `WorldGen.cs:64514-64519` + `:64546-64547`: the
     /// `ChestsInJungleShrines` fallback `KillTile(j, k)` over the pocket
-    /// resets `type = 0`, `inActive(false)`, frames -1, half-brick/slope,
-    /// paint/coating and `frameNumber`, keeping wall + liquid.
+    /// resets `type = 0`, `inActive(false)`, frames -1, half-brick,
+    /// paint/coating and `frameNumber`, keeping wall + liquid. `KillTile`
+    /// never calls `slope(0)` itself; the slope clear is the pass sweep
+    /// `:17347-17348` (and the `SquareTileFrame` -> `TileFrame` inactive
+    /// branch `:82847-82852`).
     #[test]
     fn c3382_pass_chests_fallback_kill_tile_strips_the_pocket() {
         let mut world = World::new("jc".into(), 64, 80);

@@ -316,14 +316,18 @@ pub(crate) struct LegacyCaches {
 
 impl LegacyCaches {
     /// `AddSpecialLegacyPoint` (`TileDrawing.cs:6724-6734`): append, no
-    /// dedup (the per-kind dictionaries dedup upstream). The C# indexes a
-    /// fixed `int[1000]` with no guard and would throw
-    /// `IndexOutOfRangeException` past the cap (`:6731-6733`); the port
-    /// drops the excess (the g30 convention — documented deviation).
+    /// dedup (the per-kind dictionaries dedup upstream). C# indexes a
+    /// fixed `int[1000]` (`:100-102`) with no guard and throws
+    /// `IndexOutOfRangeException` on the 1001st write (`:6731-6733`); the
+    /// port panics at the same cap (`MAX_SPECIALS_LEGACY` `:70`) instead
+    /// of silently dropping the excess.
     pub fn add_special_legacy_point(&mut self, x: i32, y: i32) {
-        if self.legacy_points.len() >= MAX_SPECIALS_LEGACY {
-            return;
-        }
+        assert!(
+            self.legacy_points.len() < MAX_SPECIALS_LEGACY,
+            "AddSpecialLegacyPoint: index {} out of bounds for int[{}] (TileDrawing.cs:6731-6733)",
+            self.legacy_points.len(),
+            MAX_SPECIALS_LEGACY
+        );
         self.legacy_points.push((x, y));
     }
 
@@ -867,22 +871,26 @@ mod tests {
     /// (`TileDrawing.cs:6724-6734`) appends without dedup. The C# body
     /// indexes the fixed `_specialTileX/Y = new int[1000]` arrays with NO
     /// bounds guard (`:6731-6733`), so index 1000 throws
-    /// `IndexOutOfRangeException`; the Rust port's drop-past-cap is a
-    /// documented DEVIATION (`MAX_SPECIALS_LEGACY` `:70`), not C#
-    /// behaviour.
+    /// `IndexOutOfRangeException`; the port panics at the same call
+    /// (`MAX_SPECIALS_LEGACY` `:70`) — no silent drop.
     #[test]
     fn w4_g32_the_legacy_points_append_and_cap_at_1000() {
         let mut c = LegacyCaches::default();
         c.add_special_legacy_point(1, 2);
         c.add_special_legacy_point(1, 2);
         assert_eq!(c.legacy_points, vec![(1, 2), (1, 2)]);
-        for i in 0..(MAX_SPECIALS_LEGACY + 5) {
+        for i in 0..(MAX_SPECIALS_LEGACY - 2) {
             c.add_special_legacy_point(i as i32, 0);
         }
-        // Deviation: C# writes past `int[1000]` and throws; the port keeps
-        // the first `MAX_SPECIALS_LEGACY` points and drops the excess.
         assert_eq!(c.legacy_points.len(), MAX_SPECIALS_LEGACY);
         assert_eq!(c.legacy_points[2], (0, 0));
+        // The 1001st write is out of bounds in C# (`:6731-6733` on
+        // `int[1000]`): the port panics instead of dropping the excess.
+        let over = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            c.add_special_legacy_point(0, 0);
+        }));
+        assert!(over.is_err(), "1001st AddSpecialLegacyPoint must panic like C#");
+        assert_eq!(c.legacy_points.len(), MAX_SPECIALS_LEGACY);
     }
 
     /// Witness: `ClearLegacyCachedDraws` (`TileDrawing.cs:6736-6745`)

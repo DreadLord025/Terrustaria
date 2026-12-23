@@ -1,6 +1,6 @@
 //! The town-NPC housing checker — `WorldGen.StartRoomCheck`/`CheckRoom`
-//! (`WorldGen.cs:6041-6243`) plus `WorldGen.RoomNeeds` (`:5717-5756`) and
-//! the `TileID.Sets.RoomNeeds.*` furniture sets (`TileID.cs:148-169`).
+//! (`WorldGen.cs:5978-6174`) plus `WorldGen.RoomNeeds` (`:5588-5639`) and
+//! the `TileID.Sets.RoomNeeds.*` furniture sets (`TileID.cs:100-126`).
 //!
 //! The move-in evaluation (`Main.UpdateTime_SpawnTownNPCs`) lands with the
 //! town-NPC kinds; this module is the pure room validator they consume.
@@ -15,10 +15,10 @@ pub const MAX_ROOM_SIZE: i32 = 100;
 /// `StartRoomCheck`'s small-room floor (`WorldGen.cs:6037`).
 pub const MIN_ROOM_TILES: i32 = 60;
 
-/// `Main.wallHouse` — the FULL table (`Main.cs:9741-9789`, `:10353-10577`,
-/// incl. the `for (num4 = 153; num4 < 167; num4++)` loop `:10367-10370`):
+/// `Main.wallHouse` — the FULL table (`Main.cs:10027-10118`, `:10639-10863`,
+/// incl. the `for (num4 = 153; num4 < 167; num4++)` loop `:10653-10656`):
 /// the walls a house may be enclosed by. g44e dedupe (W4-d119): the room
-/// check's ±2 scan (`WorldGen.cs:6204`/`:6212`) and `SpawnTownNPC`'s
+/// check's ±2 scan (`WorldGen.cs:6141`/`:6149`) and `SpawnTownNPC`'s
 /// canSpawn-arming pick (`:5411`) both read `Main.wallHouse` — the SAME
 /// 279-wall table the hammer/replacement gates read, so this delegates to
 /// the one landed copy [`crate::edit::wall_house`] (S1-P-i33) instead of
@@ -28,22 +28,22 @@ pub fn is_house_wall(wall: u16) -> bool {
     crate::edit::wall_house(wall)
 }
 
-/// `TileID.Sets.HousingWalls` (`TileID.cs:603`): the tile kinds that count
+/// `TileID.Sets.HousingWalls` (`TileID.cs:381`): the tile kinds that count
 /// as walls for the ±2 scan (the gates).
 fn is_housing_tile(kind: u16) -> bool {
     matches!(kind, 11 | 386 | 389)
 }
 
-/// `TileID.Sets.RoomNeeds.CountsAsChairTypes` (`TileID.cs:150`).
+/// `TileID.Sets.RoomNeeds.CountsAsChairTypes` (`TileID.cs:100`).
 pub const CHAIR_TYPES: &[u16] = &[15, 79, 89, 102, 487, 497];
-/// `CountsAsTableTypes` (`:152-157`).
+/// `CountsAsTableTypes` (`:104-109`).
 pub const TABLE_TYPES: &[u16] = &[14, 18, 87, 88, 90, 101, 354, 355, 464, 469, 487, 699];
-/// `CountsAsTorchTypes` (`:158-164`).
+/// `CountsAsTorchTypes` (`:112-118`).
 pub const TORCH_TYPES: &[u16] = &[
     4, 33, 34, 35, 42, 49, 93, 95, 98, 100, 149, 173, 174, 270, 271, 316, 317, 318, 92, 372, 646,
     405, 592, 572, 581, 660,
 ];
-/// `CountsAsDoorTypes` (`:165-168`).
+/// `CountsAsDoorTypes` (`:121-126`).
 pub const DOOR_TYPES: &[u16] = &[10, 11, 19, 386, 387, 388, 389, 427, 435, 436, 437, 438, 439];
 
 /// `TownNPCRoomCheckFailureReason` — the failure taxonomy the C# records.
@@ -71,14 +71,14 @@ pub struct RoomScan {
     /// reads it through `Housing_CheckIfInRoom` (`WorldGen.cs:5968-5976`).
     pub room_tiles: std::collections::HashSet<(i32, i32)>,
     /// `WorldGen.roomHasStinkbug` (`WorldGen.cs:4210`): the room holds a
-    /// stinkbug cage (tile 630, `CheckRoom:6189-6193`).
+    /// stinkbug cage (tile 630, `CheckRoom:6126-6130`).
     pub has_stinkbug: bool,
     /// `WorldGen.roomHasEchoStinkbug` (`WorldGen.cs:4212`): the room holds an
-    /// echo stinkbug cage (tile 631, `CheckRoom:6194-6198`).
+    /// echo stinkbug cage (tile 631, `CheckRoom:6131-6135`).
     pub has_echo_stinkbug: bool,
 }
 
-/// `WorldGen.IsOpenDoorAnchorFrame` (`WorldGen.cs:69171-69184`): an active
+/// `WorldGen.IsOpenDoorAnchorFrame` (`WorldGen.cs:69927-69940`): an active
 /// door (11) whose frame marks an open anchor — `frameX % 72` below 18 or at
 /// least 54.
 fn is_open_door_anchor_frame(tile: &crate::tile::Tile) -> bool {
@@ -93,15 +93,15 @@ fn is_open_door_anchor_frame(tile: &crate::tile::Tile) -> bool {
     }
 }
 
-/// `TileID.Sets.IgnoredInHouseScore` (`TileID.cs:620`): the tile kinds the
+/// `TileID.Sets.IgnoredInHouseScore` (`TileID.cs:415`): the tile kinds the
 /// house score ignores.
 const IGNORED_IN_HOUSE_SCORE: &[u16] = &[4, 3, 73, 82, 83, 84, 386];
 
-/// `TileID.Sets.BasicChest` (`TileID.cs:570`): the chest kinds the score
+/// `TileID.Sets.BasicChest` (`TileID.cs:315`): the chest kinds the score
 /// counts separately (the −30 penalty each).
 const BASIC_CHEST: &[u16] = &[21, 467];
 
-/// `WorldGen.ScoreRoom_CanBeHomeSpot` (`WorldGen.cs:6021-6029`): the tile 379
+/// `WorldGen.ScoreRoom_CanBeHomeSpot` (`WorldGen.cs:5954-5966`): the tile 379
 /// (the "candelabra") is never a home spot.
 fn can_be_home_spot(tile: &crate::tile::Tile) -> bool {
     !(tile.active() && tile.kind == 379)
@@ -113,19 +113,19 @@ fn housing_check_if_in_room(scan: &RoomScan, x: i32, y: i32) -> bool {
 }
 
 /// `Collision.SolidTiles(int startX, int endX, int startY, int endY)`
-/// (`Collision.cs:3455-3488`): the box's blocking test — the four edge
+/// (`Collision.cs:3468-3501`): the box's blocking test — the four edge
 /// guards return true (an off-world box blocks), a null cell returns false,
 /// and a cell blocks only when `active && !inActive && tileSolid &&
-/// !tileSolidTop` (`:3481` — platforms and actuated tiles do not block).
+/// !tileSolidTop` (`:3494-3497` — platforms and actuated tiles do not block).
 fn solid_tiles_in_box(world: &World, x1: i32, x2: i32, y1: i32, y2: i32) -> bool {
-    // `:3457-3472`.
+    // `:3470-3485`.
     if x1 < 0 || x2 >= world.width as i32 || y1 < 0 || y2 >= world.height as i32 - 40 {
         return true;
     }
     for x in x1..=x2 {
         for y in y1..=y2 {
             let Some(t) = world.tile(x, y) else {
-                return false; // `:3477-3480`: the null-cell arm
+                return false; // `:3490-3493`: the null-cell arm
             };
             if t.active()
                 && !t.inactive()
@@ -139,7 +139,7 @@ fn solid_tiles_in_box(world: &World, x1: i32, x2: i32, y1: i32, y2: i32) -> bool
     false
 }
 
-/// `WorldGen.Housing_GetTestedRoomBounds` (`WorldGen.cs:5994-6020`): the
+/// `WorldGen.Housing_GetTestedRoomBounds` (`WorldGen.cs:5927-5952`): the
 /// room's bounds grown by 5/3 + 40 and clipped to the world.
 fn tested_room_bounds(world: &World, scan: &RoomScan) -> (i32, i32, i32, i32) {
     let mut start_x = scan.x1 - 5 - 1 - 40;
@@ -161,7 +161,7 @@ fn tested_room_bounds(world: &World, scan: &RoomScan) -> (i32, i32, i32, i32) {
     (start_x, end_x, start_y, end_y)
 }
 
-/// `WorldGen.CountTileTypesInArea` (`WorldGen.cs:5831-5843`): the active
+/// `WorldGen.CountTileTypesInArea` (`WorldGen.cs:5740-5752`): the active
 /// tiles' counts per kind.
 fn count_tile_types_in_area(
     world: &World,
@@ -184,7 +184,7 @@ fn count_tile_types_in_area(
 }
 
 /// The tile scan groups `WorldGen.GetTileTypeCountByCategory` reads
-/// (`WorldGen.cs:5845-5856`).
+/// (`WorldGen.cs:5754-5778`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TileScanGroup {
     None,
@@ -194,7 +194,7 @@ pub enum TileScanGroup {
     TotalGoodEvil,
 }
 
-/// `WorldGen.GetTileTypeCountByCategory` (`WorldGen.cs:5845-5856`): the
+/// `WorldGen.GetTileTypeCountByCategory` (`WorldGen.cs:5754-5778`): the
 /// category sums over the tile counts. The port carries the three groups the
 /// house score needs (the `TotalGoodEvil` roll).
 fn tile_type_count_by_category(
@@ -227,9 +227,9 @@ fn tile_type_count_by_category(
     }
 }
 
-/// `WorldGen.ScoreRoom`'s globals (`WorldGen.cs:5858-5992`): the score, the
+/// `WorldGen.ScoreRoom`'s globals (`WorldGen.cs:5780-5925`): the score, the
 /// best home spot and the three failure flags `MoveTownNPC`'s feedback text
-/// reads (`:4803-4823`).
+/// reads (`:4600-4631`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RoomScoreReport {
     /// `WorldGen.hiScore`: −1 occupied, ≤ −250 evil-rejected, 0 no
@@ -237,22 +237,22 @@ pub struct RoomScoreReport {
     pub hi_score: i32,
     /// `WorldGen.bestX/bestY` — the last spot that beat the high score.
     pub best: Option<(i32, i32)>,
-    /// `WorldGen.roomOccupied` (`:4300`, set at `:5870`).
+    /// `WorldGen.roomOccupied` (`:4204`, set at `:5792`).
     pub room_occupied: bool,
-    /// `WorldGen.roomEvil` (`:4302`, set at `:5888`).
+    /// `WorldGen.roomEvil` (`:4206`, set at `:5810`).
     pub room_evil: bool,
-    /// `WorldGen.roomHasStandingSpace` (`:4304`, set at `:5934`).
+    /// `WorldGen.roomHasStandingSpace` (`:4208`, set at `:5867`).
     pub room_has_standing_space: bool,
 }
 
-/// `WorldGen.ScoreRoom` (`WorldGen.cs:5858-5992`): the room's score, its
+/// `WorldGen.ScoreRoom` (`WorldGen.cs:5780-5925`): the room's score, its
 /// best home spot and the failure flags, as one report.
 ///
-/// The occupancy half (`ScoreRoom_IsThisRoomOccupiedBySomeone` `:5814-5829`)
+/// The occupancy half (`ScoreRoom_IsThisRoomOccupiedBySomeone` `:5723-5738`)
 /// needs the NPC list and lives with the caller (`town.rs`); its verdict
 /// arrives as `occupied`, and `shared_room_x` is the C#'s
 /// `WorldGen.sharedRoomX` — the home of a NPC the room may be shared with —
-/// which drives the `:5936-5939` adjustment.
+/// which drives the `:5869-5872` adjustment.
 pub fn score_room_report(
     world: &World,
     scan: &RoomScan,
@@ -266,13 +266,13 @@ pub fn score_room_report(
         room_evil: false,
         room_has_standing_space: false,
     };
-    // `:5868-5873`: an occupied room scores −1 and returns at once.
+    // `:5790-5795`: an occupied room scores −1 and returns at once.
     if occupied {
         report.room_occupied = true;
         report.hi_score = -1;
         return report;
     }
-    // `:5877-5883`: the evil count over the tested area lowers the base.
+    // `:5800-5807`: the evil count over the tested area lowers the base.
     let (tx1, tx2, ty1, ty2) = tested_room_bounds(world, scan);
     let counts = count_tile_types_in_area(world, tx1 + 1, tx2 - 1, ty1 + 2, ty2 + 1);
     let mut evil = -tile_type_count_by_category(&counts, TileScanGroup::TotalGoodEvil);
@@ -280,21 +280,21 @@ pub fn score_room_report(
         evil = 0;
     }
     let base = 50 - evil;
-    // `:5886-5889`: the clamped evil count flags the room even when the
+    // `:5808-5811`: the clamped evil count flags the room even when the
     // base rejects it outright below.
     if evil > 0 {
         report.room_evil = true;
     }
     if base <= -250 {
-        // `:5890-5894`: the room is rejected outright, hiScore = the base.
+        // `:5812-5816`: the room is rejected outright, hiScore = the base.
         report.hi_score = base;
         return report;
     }
     let mut hi_score = 0;
-    // `:5897-5899`: the room's own area.
+    // `:5817-5820`: the room's own area.
     for i in (scan.x1 + 1)..scan.x2 {
         for j in (scan.y1 + 2)..(scan.y2 + 2) {
-            // `:5901-5904`: the candidate must be an nactive (active, not
+            // `:5821-5825`: the candidate must be an nactive (active, not
             // actuated), solid, framed tile with nactive solid neighbours.
             let Some(tile) = world.tile(i, j) else {
                 continue;
@@ -317,7 +317,7 @@ pub fn score_room_report(
             let mut num = base;
             let mut on_column = 0;
             let mut chests = 0;
-            // `:5910-5930`: the furniture around the spot scores the room.
+            // `:5832-5864`: the furniture around the spot scores the room.
             for k in (i - 2)..(i + 3) {
                 for l in (j - 4)..j {
                     let Some(t) = world.tile(k, l) else {
@@ -346,18 +346,18 @@ pub fn score_room_report(
                     }
                 }
             }
-            // `:5932-5935`: a positive raw score means the spot can be
+            // `:5865-5868`: a positive raw score means the spot can be
             // stood on — before the shared-room/chest/column adjustments.
             if num > 0 {
                 report.room_has_standing_space = true;
             }
-            // `:5936-5939`: a spot next to the shared room scores 1.
+            // `:5869-5872`: a spot next to the shared room scores 1.
             if let Some(shared) = shared_room_x {
                 if num >= 1 && (shared - i).abs() < 3 {
                     num = 1;
                 }
             }
-            // `:5940-5951`: the chest and column penalties.
+            // `:5873-5888`: the chest and column penalties.
             if num > 0 && chests > 0 {
                 num = (num - 30 * chests).max(1);
             }
@@ -367,7 +367,7 @@ pub fn score_room_report(
             if num <= hi_score {
                 continue;
             }
-            // `:5961-5982`: the three cells above the spot must be non-solid,
+            // `:5894-5922`: the three cells above the spot must be non-solid,
             // in the room, and the room must hold the spot itself. The C#
             // reads `Main.tile[i, j - m].active()` + `tileSolid` only — no
             // `!tileSolidTop` exclusion here (that one lives in
@@ -399,7 +399,7 @@ pub fn score_room_report(
     report
 }
 
-/// `WorldGen.ScoreRoom` (`WorldGen.cs:5858-5992`) through the
+/// `WorldGen.ScoreRoom` (`WorldGen.cs:5780-5925`) through the
 /// [`score_room_report`] seam: the best home spot and its score when one
 /// beat the high score, `None` otherwise. The `QuickFindHome` chain's
 /// shape (`hiScore > 0` is the caller's gate).
@@ -412,9 +412,9 @@ pub fn score_room(
     report.best.map(|(x, y)| (x, y, report.hi_score))
 }
 
-/// `WorldGen.RoomNeeds`' four furniture flags (`WorldGen.cs:4292-4298`:
+/// `WorldGen.RoomNeeds`' four furniture flags (`WorldGen.cs:4196-4202`:
 /// `roomTorch`/`roomDoor`/`roomChair`/`roomTable`), which `MoveTownNPC`
-/// reads to name what the house is missing (`:4729-4762`).
+/// reads to name what the house is missing (`:4633-4677`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RoomFurniture {
     pub chair: bool,
@@ -424,15 +424,15 @@ pub struct RoomFurniture {
 }
 
 impl RoomFurniture {
-    /// The `RoomNeeds` verdict (`:5721-5729`): all four present.
+    /// The `RoomNeeds` verdict (`:5630-5638`): all four present.
     pub fn complete(&self) -> bool {
         self.chair && self.table && self.torch && self.door
     }
 }
 
-/// `WorldGen.RoomNeeds` (`:5679-5730`): the house-tile table against the
+/// `WorldGen.RoomNeeds` (`:5588-5639`): the house-tile table against the
 /// four furniture sets, in the C#'s order — chair, table, torch, door —
-/// each flag set by the first matching kind (`:5685-5720`).
+/// each flag set by the first matching kind (`:5594-5629`).
 pub fn room_needs_flags(house_tiles: &[u16]) -> RoomFurniture {
     let has = |types: &[u16]| house_tiles.iter().any(|k| types.contains(k));
     RoomFurniture {
@@ -443,19 +443,19 @@ pub fn room_needs_flags(house_tiles: &[u16]) -> RoomFurniture {
     }
 }
 
-/// `WorldGen.RoomNeeds` (`:5679-5730`): the house-tile table against the
+/// `WorldGen.RoomNeeds` (`:5588-5639`): the house-tile table against the
 /// four furniture sets — all present means a valid home.
 pub fn room_needs(house_tiles: &[u16]) -> bool {
     room_needs_flags(house_tiles).complete()
 }
 
-/// `SceneMetrics.MushroomTileThreshold` (`SceneMetrics.cs:935`).
+/// `SceneMetrics.MushroomTileThreshold` (`SceneMetrics.cs:52`).
 pub const MUSHROOM_TILE_THRESHOLD: i32 = 100;
 
-/// `WorldGen.CheckSpecialTownNPCSpawningConditions` (`WorldGen.cs:4970-4998`):
+/// `WorldGen.CheckSpecialTownNPCSpawningConditions` (`WorldGen.cs:4877-4905`):
 /// every type but the Truffle (160) passes. The Truffle needs either its
 /// unlock or a room above the surface of a world that has one
-/// (`Main.NoFunctionalSurface` is `worldSurface <= 30.0`, `Main.cs:2636`),
+/// (`Main.NoFunctionalSurface` is `worldSurface <= 30.0`, `Main.cs:2835`),
 /// and at least [`MUSHROOM_TILE_THRESHOLD`] mushroom tiles (70/71/72/528)
 /// over the tested bounds.
 pub fn check_special_town_npc_spawning_conditions(
@@ -467,7 +467,7 @@ pub fn check_special_town_npc_spawning_conditions(
     if net_id != 160 {
         return true;
     }
-    // `:4974`: `!unlockedTruffleSpawn && roomY2 > worldSurface &&
+    // `:4881-4884`: `!unlockedTruffleSpawn && roomY2 > worldSurface &&
     // !NoFunctionalSurface` refuses.
     let no_functional_surface = world.world_surface <= 30.0;
     if !unlocked_truffle_spawn
@@ -476,7 +476,7 @@ pub fn check_special_town_npc_spawning_conditions(
     {
         return false;
     }
-    // `:4978-4990`: the mushroom count over the tested bounds, the same
+    // `:4885-4897`: the mushroom count over the tested bounds, the same
     // window the score's evil count reads.
     let (start_x, end_x, start_y, end_y) = tested_room_bounds(world, scan);
     let mut num = 0;
@@ -492,9 +492,9 @@ pub fn check_special_town_npc_spawning_conditions(
     num >= MUSHROOM_TILE_THRESHOLD
 }
 
-/// `StartRoomCheck` (`WorldGen.cs:6041-6117`): the 8-neighborhood flood
+/// `StartRoomCheck` (`WorldGen.cs:5978-6048`): the 8-neighborhood flood
 /// fill from `(x, y)` classifying every tile; the wall ±2 scan of
-/// `CheckRoom` (`:6215-6241`) closes the room against holes.
+/// `CheckRoom` (`:6139-6157`) closes the room against holes.
 pub fn check_room(world: &World, x: i32, y: i32) -> Result<RoomScan, RoomFailure> {
     if x < 10 || y < 10 || x >= world.width - 10 || y >= world.height - 10 {
         return Err(RoomFailure::TooCloseToWorldEdge);
@@ -513,7 +513,7 @@ pub fn check_room(world: &World, x: i32, y: i32) -> Result<RoomScan, RoomFailure
         num_tiles: 0,
         house_tiles: Vec::new(),
         room_tiles: std::collections::HashSet::new(),
-        // `StartRoomCheck:6047-6048` clears both stinkbug flags per scan.
+        // `StartRoomCheck:5984-5985` clears both stinkbug flags per scan.
         has_stinkbug: false,
         has_echo_stinkbug: false,
     };
@@ -535,12 +535,12 @@ pub fn check_room(world: &World, x: i32, y: i32) -> Result<RoomScan, RoomFailure
         return Err(RoomFailure::RoomIsTooSmall);
     }
     // `WorldGen.roomTiles` — the flood's reached tiles (`StartRoomCheck`
-    // `:6041-6117` marks every tile it scans).
+    // `:5978-6048` marks every tile it scans).
     scan.room_tiles = visited;
     Ok(scan)
 }
 
-/// `CheckRoom` (`WorldGen.cs:6113-6243`) for one tile: `false` = the tile is
+/// `CheckRoom` (`WorldGen.cs:6050-6174`) for one tile: `false` = the tile is
 /// settled (the fill does not branch from it), `Err` = the room fails.
 #[allow(clippy::too_many_arguments)]
 fn check_tile(
@@ -555,16 +555,20 @@ fn check_tile(
     if x < 10 || y < 10 || x >= world.width - 10 || y >= world.height - 10 {
         return Err(RoomFailure::TooCloseToWorldEdge);
     }
-    // `roomTiles.InBounds` — the RoomTilesIndexedSet window spans
-    // maxRoomSize around the start point (the span check below dominates
-    // for the oversized rooms; the window is the C#'s hard cut).
-    if (x - sx).abs() >= MAX_ROOM_SIZE || (y - sy).abs() >= MAX_ROOM_SIZE {
+    // `roomTiles.InBounds` (`BitSet2D.cs:28-31,46-55`) — the window is
+    // 2*maxRoomSize+1 wide (201), centred on the start point, so
+    // |d| <= MAX_ROOM_SIZE is inclusive.
+    if (x - sx).abs() > MAX_ROOM_SIZE || (y - sy).abs() > MAX_ROOM_SIZE {
         return Err(RoomFailure::RoomIsTooBig);
     }
     if !visited.insert((x, y)) {
         return Ok(false);
     }
     scan.num_tiles += 1;
+    // C# gates this tile-count stop on `feedback.StopOnFail`
+    // (`WorldGen.cs:6072`); the port only runs the default
+    // `NoRoomCheckFeedback` (StopOnFail=true) path — the
+    // RichRoomCheckFeedback pass is unported (town.rs).
     if scan.num_tiles >= MAX_ROOM_TILES {
         return Err(RoomFailure::RoomIsTooBig);
     }
@@ -580,6 +584,8 @@ fn check_tile(
     if y > scan.y2 {
         scan.y2 = y;
     }
+    // `WorldGen.cs:6095` gates this span stop on `StopOnFail` too; same
+    // default-path-only port as the tile-count stop above.
     if scan.x2 - scan.x1 >= MAX_ROOM_SIZE || scan.y2 - scan.y1 >= MAX_ROOM_SIZE {
         return Err(RoomFailure::RoomIsTooBig);
     }
@@ -588,7 +594,7 @@ fn check_tile(
             if !scan.house_tiles.contains(&t.kind) {
                 scan.house_tiles.push(t.kind);
             }
-            // `:6176-6195`: only a SOLID tile settles the fill (the wall the
+            // `:6103-6125`: only a SOLID tile settles the fill (the wall the
             // fill butts against) — plus the open gates (11 at the frameX
             // ends 0/54/72/126, 389, and 386 at the open frame pairs).
             // Non-solid furniture keeps the fill running — the bed-spawn
@@ -604,7 +610,7 @@ fn check_tile(
             {
                 return Ok(false);
             }
-            // `CheckRoom:6189-6198`: the stinkbug cages flag the room. They
+            // `CheckRoom:6126-6135`: the stinkbug cages flag the room. They
             // are not solid, so the fill keeps running past them — only the
             // flags are written (the C#'s `feedback.Stinkbug`/`EchoStinkbug`
             // report but do not stop the scan).
@@ -616,7 +622,7 @@ fn check_tile(
             }
         }
     }
-    // The ±2 wall scan (`:6215-6241`): a house wall or a solid/housing tile
+    // The ±2 wall scan (`:6139-6157`): a house wall or a solid/housing tile
     // within two tiles horizontally AND vertically closes the room.
     let mut flag_h = false;
     let mut flag_v = false;
@@ -1015,12 +1021,39 @@ mod tests {
             }
         }
         assert!(check_special_town_npc_spawning_conditions(&w, &scan, 160, true));
-        // Below the surface the unlock is not needed (`roomY2 <= surface`).
+        // Above the surface (`roomY2 <= worldSurface`) the surface gate is
+        // skipped: the same 100 mushrooms pass even without the unlock
+        // (`WorldGen.cs:4881-4902`).
+        assert!(check_special_town_npc_spawning_conditions(&w, &scan, 160, false));
+        // Below the surface (`roomY2 > worldSurface` with a functional
+        // surface) the unlock IS required: with unlock=false the check
+        // refuses at the surface gate (`WorldGen.cs:4881`) before counting
+        // mushrooms.
         let mut deep = ground();
         deep.world_surface = 60.0;
         carve_room(&mut deep, 50, 100, 12, 9, &[15, 14, 4, 10]);
         let deep_scan = check_room(&deep, 55, 105).unwrap();
         assert!(!check_special_town_npc_spawning_conditions(&deep, &deep_scan, 160, false));
+        // With 100 glowing mushrooms in the tested area the deep room passes
+        // only when unlocked: the gate is lifted and the count is met
+        // (`WorldGen.cs:4881`, `:4898-4902`).
+        let (tx1, tx2, ty1, ty2) = tested_room_bounds(&deep, &deep_scan);
+        let mut placed = 0;
+        'deep: for x in (tx1 + 1)..tx2 {
+            for y in (ty1 + 2)..(ty2 + 2) {
+                let i = deep.index(x, y);
+                if !deep.tiles[i].active() {
+                    deep.tiles[i] = Tile { kind: 71, ..Default::default() };
+                    deep.tiles[i].flags |= FLAG_ACTIVE;
+                    placed += 1;
+                    if placed == MUSHROOM_TILE_THRESHOLD {
+                        break 'deep;
+                    }
+                }
+            }
+        }
+        assert!(!check_special_town_npc_spawning_conditions(&deep, &deep_scan, 160, false));
+        assert!(check_special_town_npc_spawning_conditions(&deep, &deep_scan, 160, true));
         // A world with no functional surface (worldSurface <= 30,
         // `Main.cs:2636`) skips the surface gate entirely: with the
         // mushrooms present the Truffle passes without the unlock.

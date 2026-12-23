@@ -157,9 +157,9 @@ pub(crate) fn kill_sign(signs: &mut Vec<WldSign>, x: i32, y: i32) {
 /// shifts every later index — so the open `Player.sign` and `signHover`
 /// indices are remapped through the surviving records (the C# indices
 /// are stable; the port keeps the same record open). The editor close
-/// itself is the lazy `sign_tick` (`Player.cs:27697-27711` — `sign ==
+/// itself is the lazy `sign_tick` (`Player.cs:27697-27712` — `sign ==
 /// null -> CloseSign`), which also kills the keyboard through the
-/// `Main.editSign` gate (`Main.cs:17389-17394`); the remap keeps a
+/// `Main.editSign` gate (`Player.cs:27713-27723`); the remap keeps a
 /// DIFFERENT open sign's index valid across the splice.
 pub(crate) fn kill_broken_sign_record(
     app: &mut App,
@@ -204,7 +204,7 @@ pub(crate) fn kill_broken_sign_record(
     // its identity (the C# slot index is stable; the splice shifts it).
     // A KILLED open record becomes a NULL SLOT — an index past the store,
     // the module's `Main.sign[i] == null` convention — so the lazy
-    // `sign_tick` (`Player.cs:27697-27711`) sees the missing record and
+    // `sign_tick` (`Player.cs:27697-27712`) sees the missing record and
     // runs `CloseSign()` (sound 11, the dialog clear, the editor gate),
     // exactly like the C# null-in-place + next-tick close. A key that was
     // ALREADY a null slot (`None`, a second break before the tick) keeps
@@ -622,7 +622,7 @@ mod tests {
         t.kind = 55;
         t.flags |= FLAG_ACTIVE;
         t.frame_x = 18; // the right half of a 2-wide sign
-        // A 2-wide sign: both halves are active sign tiles (`Sign.cs:29-33`
+        // A 2-wide sign: both halves are active sign tiles (`Sign.cs:26-35`
         // resolves the origin from the frame, then checks it).
         for x in [19, 20] {
             if let Some(cell) = w.tile_mut(x, 30) {
@@ -666,7 +666,7 @@ mod tests {
         assert_eq!(w.signs[idx].text, "");
         text_sign(&mut w, idx, 19, 30, "hi".into());
         assert_eq!(w.signs[idx].text, "hi");
-        // A dead tile kills the record (`Sign.cs:77-80`) — both halves, since
+        // A dead tile kills the record (`Sign.cs:65-68`) — both halves, since
         // the origin (19, 30) is what `TextSign` checks.
         for x in [19, 20] {
             if let Some(cell) = w.tile_mut(x, 30) {
@@ -689,8 +689,8 @@ mod tests {
         app
     }
 
-    /// W4-e10 — `Player.OpenSign` (`Player.cs:33542-33551`): ONE Menu_Open
-    /// cue (`:33547`), the latch, the record's text into `npcChatText`;
+    /// W4-e10 — `Player.OpenSign` (`Player.cs:33862-33871`): ONE Menu_Open
+    /// cue (`:33867`), the latch, the record's text into `npcChatText`;
     /// the CloseAll(quiet) prologue clears the chest/talk/inventory with
     /// NO extra cue. A negative index closes windows only — no cue, no
     /// latch.
@@ -703,13 +703,13 @@ mod tests {
         app.inventory_open = true;
         let before = app.audio.played_count();
         open_sign(&mut app, 0);
-        assert_eq!(app.audio.played_count(), before + 1, "`:33547` once");
+        assert_eq!(app.audio.played_count(), before + 1, "`:33867` once");
         let p = app.player.as_ref().unwrap();
-        assert_eq!(p.sign, 0, "`:33548`");
+        assert_eq!(p.sign, 0, "`:33868`");
         assert_eq!(p.chest, -1, "CloseAll's chest arm (quiet)");
         assert_eq!(app.talk_npc, None, "CloseAll's talk arm (quiet)");
         assert!(!app.inventory_open, "CloseAll's inventory arm (quiet)");
-        assert_eq!(app.npc_chat_text, "hello", "`:33549`");
+        assert_eq!(app.npc_chat_text, "hello", "`:33869`");
         // The negative index: windows close, no cue, no latch — and
         // `CloseAll(quiet: true)`'s `LocalPlayer.CloseSign(quiet)`
         // (`IngameUIWindows.cs:43`) still clears the previously open sign.
@@ -739,8 +739,8 @@ mod tests {
         assert_eq!(app.audio.played_count(), before, "quiet: no sound 11");
     }
 
-    /// W4-e10 — `Player.CloseSign` (`Player.cs:33528-33540`): a live latch
-    /// clears + empties the text + ONE Menu_Close (`:33537`); `quiet`
+    /// W4-e10 — `Player.CloseSign` (`Player.cs:33848-33860`): a live latch
+    /// clears + empties the text + ONE Menu_Close (`:33857`); `quiet`
     /// suppresses the cue only; a closed latch is a draw/cue-free no-op.
     #[test]
     fn w4_e10_close_sign_plays_one_menu_close_unless_quiet() {
@@ -748,13 +748,13 @@ mod tests {
         open_sign(&mut app, 0);
         let before = app.audio.played_count();
         close_sign(&mut app, false);
-        assert_eq!(app.audio.played_count(), before + 1, "`:33537`");
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:33532`");
-        assert!(app.npc_chat_text.is_empty(), "`:33534`");
+        assert_eq!(app.audio.played_count(), before + 1, "`:33857`");
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:33852`");
+        assert!(app.npc_chat_text.is_empty(), "`:33854`");
         // The closed latch: no cue.
         let mid = app.audio.played_count();
         close_sign(&mut app, false);
-        assert_eq!(app.audio.played_count(), mid, "`:33530` no-op");
+        assert_eq!(app.audio.played_count(), mid, "`:33850` no-op");
         // Quiet: state clears, no cue.
         open_sign(&mut app, 0);
         let mid = app.audio.played_count();
@@ -763,7 +763,7 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().sign, -1);
     }
 
-    /// W4-e10 — the per-tick range close (`Player.cs:27504-27519`): the
+    /// W4-e10 — the per-tick range close (`Player.cs:27697-27712`): the
     /// record in reach keeps the sign; a record gone (the try/catch arm)
     /// or out of the Simple region closes WITH the cue.
     #[test]
@@ -777,25 +777,59 @@ mod tests {
         }
         open_sign(&mut app, 0);
         let before = app.audio.played_count();
-        tick_sign_range_close(&mut app);
+        sign_tick(&mut app);
         assert_eq!(app.player.as_ref().unwrap().sign, 0, "in reach: stays");
         assert_eq!(app.audio.played_count(), before, "no cue in reach");
         // Far record: the region no longer intersects — close + cue.
         app.world.signs[0].x = 500;
-        tick_sign_range_close(&mut app);
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:27512`");
+        sign_tick(&mut app);
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:27705`");
         assert_eq!(app.audio.played_count(), before + 1, "the close cue");
         // Gone record (the null/catch arm): re-open, splice, close + cue.
         app.world.signs[0].x = 19;
         open_sign(&mut app, 0);
         app.world.signs.clear();
         let mid = app.audio.played_count();
-        tick_sign_range_close(&mut app);
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:27517`");
+        sign_tick(&mut app);
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:27710`");
         assert_eq!(app.audio.played_count(), mid + 1);
     }
 
-    /// W4-f22 — `Sign.ReadSign` (`Sign.cs:24-60`): the create-if-missing
+    /// c21274 — the range-close box reads the LIVE `player.width` /
+    /// `player.height` (`TileReachCheckSettings.cs:58-61`), not the const
+    /// `WIDTH`/`HEIGHT`: a narrow (mounted-transform) hitbox shrinks the
+    /// upper tile edge, so a sign the 20-px box reached falls out of range.
+    #[test]
+    fn sign_tick_range_uses_the_live_player_width() {
+        let mut app = sign_app_with_record();
+        let rx = app.player.as_ref().unwrap().tile_interaction_reach().0;
+        // Sign record at the 20-px box's upper tile edge (21 + rx).
+        app.world.signs[0].x = 21 + rx;
+        {
+            let p = app.player.as_mut().unwrap();
+            // Standing at px 318: (318 + 20)/16 ceil = 22 -> HX = 21 + rx;
+            // (318 + 14)/16 ceil = 21 -> HX = 20 + rx.
+            p.x = 19.0 * 16.0 + 14.0;
+            p.y = 30.0 * 16.0;
+            p.sign = 0;
+        }
+        sign_tick(&mut app);
+        assert_eq!(
+            app.player.as_ref().unwrap().sign, 0,
+            "width 20: the sign box starts at (21+rx)*16, inside HX*16 + 15"
+        );
+        {
+            let p = app.player.as_mut().unwrap();
+            p.width = 14.0;
+        }
+        sign_tick(&mut app);
+        assert_eq!(
+            app.player.as_ref().unwrap().sign, -1,
+            "width 14: HX = (20+rx)*16 + 15 < (21+rx)*16 -> sign closes"
+        );
+    }
+
+    /// W4-f22 — `Sign.ReadSign` (`Sign.cs:24-61`): the create-if-missing
     /// arm claims the slot, the non-create arm answers -1 on a miss, and a
     /// non-sign tile kills the record and answers -1.
     #[test]
@@ -805,7 +839,7 @@ mod tests {
         assert!(w.signs.is_empty());
         assert_eq!(read_sign(&mut w, 20, 30, true), 0, "the first free slot");
         assert_eq!(read_sign(&mut w, 19, 30, false), 0, "the left half resolves");
-        // A non-sign tile kills the record (`:30-34`).
+        // A non-sign tile kills the record (`:31-35`).
         if let Some(cell) = w.tile_mut(19, 30) {
             *cell = Tile::default();
         }
@@ -813,7 +847,7 @@ mod tests {
         assert!(w.signs.is_empty(), "KillSign ran");
     }
 
-    /// W4-f22 — the right-click arm (`Player.cs:32693-32724`): the first
+    /// W4-f22 — the right-click arm (`Player.cs:33003-33034`): the first
     /// click opens (sound 10, the index latch, the text read), the re-click
     /// on the SAME sign closes (sound 11, the text clear).
     #[test]
@@ -903,7 +937,7 @@ mod tests {
         assert!(app.menu.is_none(), "the single-mode invariant holds");
     }
 
-    /// W4-f22 — `Main.SubmitSignText` (`Main.cs:40694-40704`): the live
+    /// W4-f22 — `Main.SubmitSignText` (`Main.cs:41774-41784`): the live
     /// text lands on the record, the editor closes, the sign stays open
     /// (the dialog keeps reading). The 1200 cap trims through the
     /// keyboard's `write_str` (`SetTextMaxLength`, `:428`).
@@ -923,15 +957,15 @@ mod tests {
             s.state.text = "line one\nline two".into();
         }
         app.keyboard_submit();
-        assert!(!app.sign_editing(), "editSign = false (`:40699`)");
+        assert!(!app.sign_editing(), "editSign = false (`:41779`)");
         assert_eq!(app.world.signs[0].text, "line one\nline two");
         assert_eq!(app.player.as_ref().unwrap().sign, 0, "the sign stays open");
     }
 
-    /// W4-f22 — `Main.InputTextSignCancel` (`Main.cs:19817-19826`): the
+    /// W4-f22 — `Main.InputTextSignCancel` (`Main.cs:20097-20106`): the
     /// cancel parks the LIVE text in `_cancelCacheSign`, the record keeps
     /// its stored text, `npcChatText` re-reads it, and the restore key
-    /// (`RestoreCanceledInput`, `UIVirtualKeyboard.cs:1039-1047`) returns
+    /// (`RestoreCanceledInput`, `UIVirtualKeyboard.cs:1143-1151`) returns
     /// the cache to the box and empties it.
     #[test]
     fn the_cancel_caches_and_the_restore_spends_it() {
@@ -947,22 +981,22 @@ mod tests {
         assert!(!app.sign_editing(), "the editor closed");
         assert_eq!(app.sign_cancel_cache, "draft", "CacheCanceledInput(1)");
         assert_eq!(app.world.signs[0].text, "stored", "the cancel never wrote");
-        assert_eq!(app.npc_chat_text, "stored", "`:19824` — the re-read");
+        assert_eq!(app.npc_chat_text, "stored", "`:20104` — the re-read");
         // Re-open: the cache is non-empty, so CanRestore holds.
         open_sign_keyboard(&mut app);
         assert!(!app.sign_cancel_cache.is_empty());
         restore_canceled_sign_input(&mut app);
         assert!(app.sign_cancel_cache.is_empty(), "the cache emptied");
-        assert_eq!(app.npc_chat_text, "draft", "`:1043`");
+        assert_eq!(app.npc_chat_text, "draft", "`:1147`");
         let Some(FrontScreen::Keyboard(s)) = app.front.as_ref() else {
             panic!("the keyboard stayed live");
         };
-        assert_eq!(s.state.text, "draft", "`:1044` — this.Text = ...");
+        assert_eq!(s.state.text, "draft", "`:1148` — this.Text = ...");
     }
 
-    /// W4-f22 — the per-tick range close (`Player.cs:27504-27518`): a
+    /// W4-f22 — the per-tick range close (`Player.cs:27697-27712`): a
     /// player walking out of the sign's 32x32-box reach closes with the
-    /// dialog clear; the `Main.editSign` gate (`Main.cs:17389-17394`)
+    /// dialog clear; the `Main.editSign` gate (`Player.cs:27713-27723`)
     /// kills the editor when the index clears.
     #[test]
     fn walking_out_of_range_closes_the_sign_and_the_editor() {
@@ -981,7 +1015,7 @@ mod tests {
         assert!(app.npc_chat_text.is_empty());
     }
 
-    /// W4-f22 — `Player.KillMe`'s dead tick (`Player.cs:17014`): the sign
+    /// W4-f22 — `Player.KillMe`'s dead tick (`Player.cs:17115`): the sign
     /// index clears; the next `sign_tick` kills the editor.
     #[test]
     fn the_dead_tick_drops_the_sign() {
@@ -991,12 +1025,12 @@ mod tests {
         if let Some(p) = app.player.as_mut() {
             p.update_dead(false, false, false, false, false);
         }
-        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:17014`");
+        assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:17115`");
         sign_tick(&mut app);
-        assert!(!app.sign_editing(), "the editSign gate (`Main.cs:17391-17393`)");
+        assert!(!app.sign_editing(), "the editSign gate (`Player.cs:27715-27717`)");
     }
 
-    /// W4-f22 — the sign hover/bubble latch (`Player.cs:32098-32115`): a
+    /// W4-f22 — the sign hover/bubble latch (`Player.cs:32393-32411`): a
     /// hovered sign tile sets `noThrow = 2`, the bubble anchor at the
     /// frame-decoded origin (`signX = ox*16+16`, `signY = oy*16`), and
     /// `signHover` to the record index when the cursor is inside the
@@ -1014,11 +1048,11 @@ mod tests {
         // Hover the RIGHT half (20, 30): origin (19, 30), cursor inside the
         // 2x2 box -> signHover latches.
         sign_hover_scan(&mut app, click(20, 30));
-        assert_eq!(app.no_throw, 2, "`:32100`");
-        assert!(app.sign_bubble, "`:32105`");
-        assert_eq!(app.sign_x, 19 * 16 + 16, "`:32106`");
-        assert_eq!(app.sign_y, 30 * 16, "`:32107`");
-        assert_eq!(app.sign_hover, idx as i32, "`:32111`");
+        assert_eq!(app.no_throw, 2, "`:32395`");
+        assert!(app.sign_bubble, "`:32401`");
+        assert_eq!(app.sign_x, 19 * 16 + 16, "`:32402`");
+        assert_eq!(app.sign_y, 30 * 16, "`:32403`");
+        assert_eq!(app.sign_hover, idx as i32, "`:32407`");
         // The clear re-derives.
         mouse_overs_clear(&mut app);
         assert_eq!(app.sign_hover, -1);
@@ -1028,7 +1062,7 @@ mod tests {
     /// W4-f22 — the hover latch needs a LIVE record: with no record,
     /// `ReadSign(CreateIfMissing:false)` answers -1, so the bubble still
     /// latches (the tile is hovered) but `signHover` stays -1
-    /// (`Player.cs:32108-32109`).
+    /// (`Player.cs:32405-32407`).
     #[test]
     fn the_hover_without_a_record_latches_only_the_bubble() {
         let mut app = sign_app();
@@ -1038,7 +1072,7 @@ mod tests {
         assert!(app.world.signs.is_empty(), "CreateIfMissing:false never creates");
     }
 
-    /// W4-f22 — a non-sign tile never latches (`Player.cs:32098`'s
+    /// W4-f22 — a non-sign tile never latches (`Player.cs:32393`'s
     /// `Main.tileSign` gate).
     #[test]
     fn the_hover_scan_ignores_non_sign_tiles() {
@@ -1084,7 +1118,7 @@ mod tests {
         assert_eq!(app.no_throw, 0);
     }
 
-    /// W4-f22 — the lazy kill-on-break (`WorldGen.cs:43686-43689`): breaking
+    /// W4-f22 — the lazy kill-on-break (`WorldGen.cs:44124-44127`): breaking
     /// a sign tile kills its record at the frame-decoded origin; the open
     /// index becomes a NULL SLOT (past the store) so the lazy `sign_tick`
     /// closes the dialog + editor with sound 11, exactly like the C#
@@ -1126,7 +1160,7 @@ mod tests {
     fn breaking_another_sign_keeps_the_open_record_identity() {
         let mut app = sign_app();
         // Give (5,5) a live 2-wide sign tile, else `text_sign` kills the
-        // record it just created (Sign.cs:74-85's dead-tile arm).
+        // record it just created (Sign.cs:63-73's dead-tile arm).
         for x in [5, 6] {
             if let Some(cell) = app.world.tile_mut(x, 5) {
                 *cell = tr_core::tile::Tile { kind: 55, ..Default::default() };
@@ -1208,7 +1242,7 @@ mod tests {
     /// c2303 — a second break while `player.sign` is ALREADY a null slot
     /// must keep the missing-record index (`sign >= 0`), so the next tick
     /// still sees `Main.sign[this.sign] == null` and runs `CloseSign()`
-    /// (`Player.cs:27697-27711`: sound 11, dialog clear, editor gate).
+    /// (`Player.cs:27697-27712`: sound 11, dialog clear, editor gate).
     #[test]
     fn a_second_break_keeps_the_null_slot_and_sign_tick_closes() {
         let mut app = sign_app();
@@ -1234,11 +1268,11 @@ mod tests {
     /// W4-f22 — the tombstone epitaph DISPLAY (deviation 4; the d2 sweep
     /// owns the `misc_text` WRITE — `projectile_ai_tombstone.rs`'s
     /// `Sign.ReadSign`/`TextSign` at tile 85). Tile 85 IS a `tileSign` kind
-    /// (`Main.cs:10082`), so the C# carries NO read-only difference for
+    /// (`Main.cs:10368`), so the C# carries NO read-only difference for
     /// tombstones: the sign-read path shows the epitaph exactly like any
     /// sign text. This witness stands in for the d2 write (a record at a
     /// tile-85 origin holding the death text) and verifies the read/display
-    /// half — `OpenSign`'s `npcChatText` read (`Player.cs:33549`) and the
+    /// half — `OpenSign`'s `npcChatText` read (`Player.cs:33869`) and the
     /// hover tooltip's text — surface the epitaph unchanged.
     #[test]
     fn the_tombstone_epitaph_reads_through_the_sign_path() {
@@ -1284,14 +1318,14 @@ mod tests {
     }
 
     /// W4-f22 retire — the sign-item placement census: the sign item is
-    /// **171** (`ItemID.cs:2025` — NOT 177, which is Sapphire `:2037`),
-    /// `createTile 55` (`Item.cs:3477-3487`). The full place-item family:
-    /// 171→55, 321 Tombstone→85 style 0 (`:5186-5195`), 1173-1177→85 styles
-    /// 1-5 (`:14405-14459`), 3229-3233 Rich Gravestones (the GOLD variants)
-    /// →85 styles 6-10 (`:29791-29805`, `placeStyle = 6 + type - 3229`),
-    /// 3617 Announcement Box→425 (`:32574-32585`, `mech: true`), 4319/4320
-    /// Arrow Signs→510/511 (`:36997-37020` — NOT `tileSign` kinds, they
-    /// carry no record), 4710 Tattered Wood Sign→573 (`:38711-38721`).
+    /// **171** (`ItemID.cs:1886` — NOT 177, which is Sapphire `:1898`),
+    /// `createTile 55` (`Item.cs:3140-3148`). The full place-item family:
+    /// 171→55, 321 Tombstone→85 style 0 (`:4551-4558`), 1173-1177→85 styles
+    /// 1-5 (`:12106-12150`), 3229-3233 Rich Gravestones (the GOLD variants)
+    /// →85 styles 6-10 (`:25156-25168`, `placeStyle = 6 + type - 3229`),
+    /// 3617 Announcement Box→425 (`:27592-27601`, `mech: true`), 4319/4320
+    /// Arrow Signs→510/511 (`:31291-31310` — NOT `tileSign` kinds, they
+    /// carry no record), 4710 Tattered Wood Sign→573 (`:32745-32753`).
     /// There is NO wood/stone/metal sign-item family — the one Sign item
     /// places the one tile 55; the "styles" are the tombstone variants and
     /// the mounting alternates (the place-route witnesses in
@@ -1328,7 +1362,7 @@ mod tests {
                 "item {item} placeStyle {style}"
             );
         }
-        // The `tileSign` set is exactly 55/85/425/573 (`Main.cs:10081-10084`)
+        // The `tileSign` set is exactly 55/85/425/573 (`Main.cs:10367-10370`)
         // — the arrow signs 510/511 place but never carry a sign record (their
         // break still sweeps the origin's record via `CheckSign`, c2302).
         for kind in [55u16, 85, 425, 573] {
@@ -1337,7 +1371,7 @@ mod tests {
         assert!(!is_sign_tile(510));
         assert!(!is_sign_tile(511));
         assert!(!is_sign_tile(395), "the item frame shares CheckSign, not tileSign");
-        // The Announcement Box is a wiring device (`mech`, `Item.cs:32584`).
+        // The Announcement Box is a wiring device (`mech`, `Item.cs:27600`).
         assert!(crate::registry::get(3617).unwrap().mech);
     }
 }

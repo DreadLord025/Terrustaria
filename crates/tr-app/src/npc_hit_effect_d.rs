@@ -3316,7 +3316,7 @@ fn guide_death(
 /// the 50x dust-5 burst at (2.5В·hd, в€’2.5), then the five gores at the
 /// +0/+20/+20/+34/+34 Y ladder, scale 1f, with the shimmer split вЂ”
 /// normal 768/769/770/771x2 vs shimmer 1358/1359/1361/1360x2 (NOTE the
-/// shimmer mid/legs swap: 1361 at +20, 1360 at +34, `:87691-87693`).
+/// shimmer mid/legs swap: 1361 at +20, 1360 at +34, `:88837-88839`).
 fn tax_collector_town_death(
     npc: &Npc,
     npc_type: i32,
@@ -3327,7 +3327,7 @@ fn tax_collector_town_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:87685-87688` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:88831-88834` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(npc_type) {
@@ -3341,17 +3341,17 @@ fn tax_collector_town_death(
     let shimmer =
         npc.variation_index == 1 && crate::npc_ai_town::shimmer_town_transform(npc_type);
     let vel = Vec2::new(npc.vx, npc.vy);
-    // The five types in source order (:87689-87693).
+    // The five types in source order (:88835-88839).
     let (head, second, mid, legs) = if shimmer {
         (1358, 1359, 1361, 1360)
     } else {
         (768, 769, 770, 771)
     };
-    gore.new_gore(rng, world, pos, vel, head, 1.0); // :87689
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, second, 1.0); // :87690
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :87691
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :87692
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :87693
+    gore.new_gore(rng, world, pos, vel, head, 1.0); // :88835
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, second, 1.0); // :88836
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, mid, 1.0); // :88837
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88838
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, legs, 1.0); // :88839
 }
 
 /// The 86 Unicorn death (`NPC.cs:88841-88862`, sites 455-461): the 50x
@@ -3366,7 +3366,7 @@ fn unicorn_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:87705-87708` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:88851-88854` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(86) {
@@ -3379,7 +3379,7 @@ fn unicorn_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     for t in [101, 102, 103, 103, 104, 104, 105] {
-        gore.new_gore(rng, world, pos, vel, t, 1.0); // :87709-87715
+        gore.new_gore(rng, world, pos, vel, t, 1.0); // :88855-88861
     }
 }
 
@@ -3395,7 +3395,7 @@ fn wolf_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:87727-87730` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:88873-88876` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     for _ in 0..50 {
@@ -3405,19 +3405,19 @@ fn wolf_death(
         );
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 181, 1.0); // :87731
-    gore.new_gore(rng, world, pos, vel, 182, 1.0); // :87732
-    gore.new_gore(rng, world, pos, vel, 183, 1.0); // :87733
+    gore.new_gore(rng, world, pos, vel, 181, 1.0); // :88877
+    gore.new_gore(rng, world, pos, vel, 182, 1.0); // :88878
+    gore.new_gore(rng, world, pos, vel, 183, 1.0); // :88879
 }
 
 /// The spider death shape shared by the 163/238, 164/165, 239/240,
 /// 236/237 rows: the 50x burst at (2.5В·hd, в€’2.5), then five gores all at
 /// position, scale 1f. The 163/238 Black Recluse в†’ dust-18 + 205/206x4
-/// (`:87767-87771`, sites 465-469); the 164/165 Wall Creeper в†’ dust-18 +
-/// 207/208x4 (`:87787-87791`, sites 470-474); the 239/240 Blood Crawler
-/// в†’ dust-5 + 351/352x2/353x2 (`:87807-87811`, sites 475-479); the
+/// (`:88913-88917`, sites 465-469); the 164/165 Wall Creeper в†’ dust-18 +
+/// 207/208x4 (`:88933-88937`, sites 470-474); the 239/240 Blood Crawler
+/// в†’ dust-5 + 351/352x2/353x2 (`:88953-88957`, sites 475-479); the
 /// 236/237 Jungle Creeper в†’ dust-18 + 332/333/334/335x2
-/// (`:87827-87831`, sites 480-484).
+/// (`:88973-88977`, sites 480-484).
 fn spider_death(
     npc: &Npc,
     npc_type: i32,
@@ -3428,7 +3428,7 @@ fn spider_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:87763-87766`/`:87783-87786`/`:87803-87806`/`:87823-87826` вЂ” the
+    // `:88909-88912`/`:88929-88932`/`:88949-88952`/`:88969-88972` вЂ” the
     // 50x burst at the wider velocity; the 239/240 row puffs dust-5, the
     // rest dust-18.
     let dust_type = if npc_type == 239 || npc_type == 240 { 5 } else { 18 };
@@ -3444,13 +3444,13 @@ fn spider_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let types: [i32; 5] = if npc_type == 163 || npc_type == 238 {
-        [205, 206, 206, 206, 206] // :87767-87771
+        [205, 206, 206, 206, 206] // :88913-88917
     } else if npc_type == 164 || npc_type == 165 {
-        [207, 208, 208, 208, 208] // :87787-87791
+        [207, 208, 208, 208, 208] // :88933-88937
     } else if npc_type == 239 || npc_type == 240 {
-        [351, 352, 352, 353, 353] // :87807-87811
+        [351, 352, 352, 353, 353] // :88953-88957
     } else {
-        [332, 333, 334, 335, 335] // :87827-87831
+        [332, 333, 334, 335, 335] // :88973-88977
     };
     for t in types {
         gore.new_gore(rng, world, pos, vel, t, 1.0);
@@ -3469,7 +3469,7 @@ fn hellhound_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:87745-87748` вЂ” the 50x dust-5 burst at the wider velocity.
+    // `:88891-88894` вЂ” the 50x dust-5 burst at the wider velocity.
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
     if !crate::npc_death_dust::dust_lane_owns(329) {
@@ -3481,9 +3481,9 @@ fn hellhound_death(
         }
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 485, 1.0); // :87749
-    gore.new_gore(rng, world, pos, vel, 486, 1.0); // :87750
-    gore.new_gore(rng, world, pos, vel, 487, 1.0); // :87751
+    gore.new_gore(rng, world, pos, vel, 485, 1.0); // :88895
+    gore.new_gore(rng, world, pos, vel, 486, 1.0); // :88896
+    gore.new_gore(rng, world, pos, vel, 487, 1.0); // :88897
 }
 
 /// The 241 Blood Feeder death (`NPC.cs:88979-88995`, sites 488-489):

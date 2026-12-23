@@ -379,14 +379,6 @@ pub struct TileKill {
     pub stop_drops: bool,
     /// Every killed tree cell's drop record.
     pub tree_events: Vec<TreeDropEvent>,
-    /// The palm cells whose canopy frame the C# re-rolls
-    /// (`WorldGen.CheckPalmTree`, `WorldGen.cs:54385-54388`) — the roll needs
-    /// the `genRand` stream, so the app resolves it and writes the frame.
-    pub palm_frame_rolls: Vec<(i32, i32)>,
-    /// The mushroom-tree top cells whose canopy frame the C# re-rolls
-    /// (`TileFrameImportant`'s `case 72`, `WorldGen.cs:85855-85873`:
-    /// `genRand.Next(3)` picks frame (18, 0/18/36)) - the app resolves it.
-    pub mushroom_frame_rolls: Vec<(i32, i32)>,
     /// Every broken Plantera bulb's `NPC.SpawnOnPlayer(plr, 262)` request
     /// (`WorldGen.cs:48473-48492`) — the app resolves the nearest-player
     /// distance gate + the spawn.
@@ -486,8 +478,6 @@ impl TileKill {
             && self.brick_debris.is_empty()
             && self.mannequin_drops.is_empty()
             && self.tree_events.is_empty()
-            && self.palm_frame_rolls.is_empty()
-            && self.mushroom_frame_rolls.is_empty()
             && self.bulb_summons.is_empty()
             && self.check_sounds.is_empty()
             && self.check_cues.is_empty()
@@ -1566,8 +1556,6 @@ pub(crate) fn merge_cascade_record(kill: &mut TileKill, inner: TileKill) {
     kill.pile_events.extend(inner.pile_events);
     kill.pigronata_events.extend(inner.pigronata_events);
     kill.tree_events.extend(inner.tree_events);
-    kill.palm_frame_rolls.extend(inner.palm_frame_rolls);
-    kill.mushroom_frame_rolls.extend(inner.mushroom_frame_rolls);
     kill.bulb_summons.extend(inner.bulb_summons);
     kill.brick_debris.extend(inner.brick_debris);
     kill.mannequin_drops.extend(inner.mannequin_drops);
@@ -2538,6 +2526,16 @@ fn square_tile_frame_ordered(
         // `:1185-1213`).
         if cell.kind == 314 {
             let _ = crate::minecart::frame_track(world, cx, cy, false, false);
+            crate::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
+            continue;
+        }
+        // `TileFrameImportant`'s platform arm (`WorldGen.cs:86888-87065`):
+        // any platform kind writes `frameX` from the neighbour kinds/slopes/
+        // half-bricks and runs the `HandleRopeEndFraming(i, j)` tail
+        // (`:87063`). Book placement (`PlaceTile(50)` -> `SquareTileFrame`)
+        // reframes neighbouring shelves through this arm.
+        if td::SET_PLATFORMS.has(cell.kind) {
+            crate::worldgen::dungeon_room_content::tile_frame_platform(world, cx, cy);
             crate::worldgen::pipeline::track_handle_rope_end_framing(world, cx, cy, rng);
             continue;
         }
@@ -12211,10 +12209,6 @@ mod tests {
             top.frame_y, expected_fy,
             "frameY = genRand.Next(3) * 18 on the active stream"
         );
-        assert!(
-            kill.mushroom_frame_rolls.is_empty(),
-            "the roll is inline — no deferred app request"
-        );
     }
 
     /// S1-P-i30: the cactus (80) collapses whole when its sand dies and every
@@ -14419,7 +14413,7 @@ mod tests {
         assert_eq!(kill.kind, 18);
         assert_all_gone(&w, &[(10, 20), (11, 20), (10, 19)]);
         // The bench's guarded check-level drop is pushed after the kills
-        // (`Check2x1` :47571-47579 then the drop :47590-47594, A4-F1). The pot
+        // (`Check2x1` :47571-47578 then the drop :47590-47594, A4-F1). The pot
         // records no check-level drop (`WorldGen.cs:43941-43984`); its own
         // `KillTile_DropItems` rides the nested cell kill (c0461).
         assert_eq!(
@@ -14989,9 +14983,12 @@ mod tests {
 
     #[test]
     fn the_first_smash_forced_gun_and_the_roll_table() {
-        // `:54789-54792`/`:54819-54822`'s forced case 0: the FIRST smash in the world
-        // always drops the Musket (96); after the flag sets the 5-way
-        // roll takes over (the table's ids 96/64/162/115/111).
+        // `:54789-54792`/`:54819-54822`'s forced case 0: the FIRST smash in
+        // the world forces case 0 — the Shadow Orb drops the Musket (96), the
+        // Crimson Heart (flag = frameX >= 36) the Undertaker (800), each with
+        // the Musket Ball 97x100 pair at `:54798-54799`/`:54828-54829`
+        // (resolved app-side alongside the gun id); after the flag sets the
+        // 5-way roll takes over (the table's ids 96/64/162/115/111).
         use crate::worldgen::evil::add_shadow_orb;
         let mut w = World::new("t".into(), 200, 200);
         for x in 0..200 {
@@ -15014,6 +15011,25 @@ mod tests {
         let kill = kill_tile_rng(&mut w, 99, 99, false).expect("the break");
         let drop = kill.object_drops.first().copied().expect("the drop");
         assert_eq!(drop.item, Some(96), "the forced gun on the first smash");
+        // The Crimson Heart first smash: `flag` (frameX >= 36, `:54721-54724`)
+        // forces the crimson table's case 0 — 800 (`:54795-54800`).
+        let mut wc = World::new("t".into(), 200, 200);
+        for x in 0..200 {
+            for y in 0..200 {
+                let i = wc.index(x, y);
+                wc.tiles[i] = crate::tile::Tile {
+                    kind: 1,
+                    ..Default::default()
+                };
+                wc.tiles[i].flags |= crate::tile::FLAG_ACTIVE;
+            }
+        }
+        wc.frame_important = vec![false; crate::tiledata::TILE_COUNT];
+        wc.frame_important[31] = true;
+        add_shadow_orb(&mut wc, 100, 100, true);
+        let kill = kill_tile_rng(&mut wc, 99, 99, false).expect("the heart break");
+        let drop = kill.object_drops.first().copied().expect("the crimson drop");
+        assert_eq!(drop.item, Some(800), "the forced Undertaker on the crimson first smash");
         // A second orb (the flag now set) rolls the table.
         add_shadow_orb(&mut w, 140, 100, false);
         let kill2 = kill_tile_rng(&mut w, 139, 99, false).expect("the second break");
@@ -15290,8 +15306,8 @@ mod tests {
     #[test]
     fn w4_g34_furniture_3x2_style_drops_resolve_in_core() {
         // The style-dependent arms resolve their item in-core: the forge 133
-        // by the checked cell's frameX (:49701-49709), the altar replica 695
-        // by style (:49458), the campfire 215 / Tables2 469 / bench 89 by
+        // by the checked cell's frameX (:50222-50231), the altar replica 695
+        // by style (:49965-49967), the campfire 215 / Tables2 469 / bench 89 by
         // their style tables.
         // Forge style 0 (frameX 0..53) → Adamantite 524.
         let mut w = cage_3x2_world(133);
@@ -15326,7 +15342,7 @@ mod tests {
 
     #[test]
     fn w4_g34_altar_3x2_sweeps_but_records_no_drop() {
-        // The altar 26 (`WorldGen.cs:49444-49449`): the cascade sweeps the
+        // The altar 26 (`WorldGen.cs:49940-49945`): the cascade sweeps the
         // cells but records NO item drop — the SmashAltar ore-seeding is
         // app-wired through break_tile (editing.rs:1303-1315), not a drop.
         let mut w = cage_3x2_world(26);
@@ -15340,7 +15356,7 @@ mod tests {
 
     #[test]
     fn w4_g34_altar_3x2_refuses_a_boulder_support() {
-        // :49270-49279 — a Boulder under the altar's column refuses the
+        // :49762-49771 — a Boulder under the altar's column refuses the
         // support (the altar must not sit on a trap boulder): the cascade
         // sweeps it. Without the boulder the intact altar survives.
         let mut w = cage_3x2_world(26);
@@ -15365,7 +15381,7 @@ mod tests {
 
     #[test]
     fn w4_g34_echo_piles_3x2_drop_style_keyed_items() {
-        // The echo piles (`WorldGen.cs:49564-49678`): the drop item is keyed
+        // The echo piles (`WorldGen.cs:50072-50194`): the drop item is keyed
         // on the style index (648/705 fold the row in). Style 0 pins the
         // first arm of each table.
         for (kind, item) in [
@@ -15386,9 +15402,9 @@ mod tests {
 
     #[test]
     fn w4_g34_fallen_log_488_records_the_wood_stack_event() {
-        // :49553 — the fallen log drops wood 9 with a genRand stack count;
+        // :50060-50062 — the fallen log drops wood 9 with a genRand stack count;
         // the core records the pile event (the app rolls the count). The log
-        // stands on a grass family (:49252-49269) — dirt 2 below carries it.
+        // stands on a grass family (:49744-49759) — dirt 2 below carries it.
         let mut w = object_world();
         for dx in 0..3 {
             for dy in 0..2 {
@@ -15444,7 +15460,7 @@ mod tests {
 
     #[test]
     fn w4_g34_fallen_log_488_dies_off_the_grass_family() {
-        // :49252-49269 — the log stands only on the grass family; a stone
+        // :49744-49759 — the log stands only on the grass family; a stone
         // floor (the object_world default) refuses it, so the cascade sweeps
         // it when a nearby break re-frames it.
         let mut w = cage_3x2_world(488); // stone floor below — not grass
@@ -15459,7 +15475,7 @@ mod tests {
     #[test]
     fn w4_g34_sandcastle_552_sweeps_but_drops_nothing() {
         // The sandcastle 552 has NO C# drop arm in Check3x2's destroy switch
-        // (census: :49432-49836 carries no case 552) — the cascade sweeps the
+        // (census: :49929-50361 carries no case 552) — the cascade sweeps the
         // cells but records no item.
         let mut w = cage_3x2_world(552);
         let kill = kill_tile(&mut w, 10, 19, false, &mut rng()).unwrap();
@@ -15485,7 +15501,7 @@ mod tests {
 
     #[test]
     fn w4_g34_bottle_1x2_top_break_drops_the_bottle_item() {
-        // `Check1x2Top` (`WorldGen.cs:47163-47187`): breaking a bottle cell
+        // `Check1x2Top` (`WorldGen.cs:47200-47271`): breaking a bottle cell
         // sweeps both and drops the bottle item at (trigger x, origin y).
         for (kind, item) in [
             (270u16, Some(1993i32)), // FireflyinaBottle
@@ -15508,7 +15524,7 @@ mod tests {
 
     #[test]
     fn w4_g34_bottle_1x2_top_hangs_from_a_platform() {
-        // :47200-47222 — the flag2 group (the bottles) accepts a platform
+        // :47200-47226 — the flag2 group (the bottles) accepts a platform
         // above as the anchor. The bottle survives on a platform ceiling.
         let mut w = object_world();
         set_object_cell(&mut w, 10, 16, 19, 0, 0); // platform anchor
@@ -18133,7 +18149,6 @@ mod tests {
             &mut stream,
         );
         assert_eq!(w.tile(10, 19).unwrap().frame_x, expected as i16);
-        assert!(kill.palm_frame_rolls.is_empty(), "no deferred roll request");
     }
 
     /// c2997 / a15-032: the 85 tombstone's 2x2 break draws

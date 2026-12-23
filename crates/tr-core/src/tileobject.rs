@@ -2421,8 +2421,8 @@ mod tests {
     fn test_DW_1_1_wooden_set_geometry_matches_csharp() {
         // Numbers straight from the builder chains cited on each entry.
         let bench = def_for_tile(18).unwrap();
-        assert_eq!((bench.width, bench.height), (2, 1)); // :2818-2819
-        assert_eq!(bench.origin, Point16::new(0, 0)); // Style2x1 :2800
+        assert_eq!((bench.width, bench.height), (2, 1)); // :2799-2800
+        assert_eq!(bench.origin, Point16::new(0, 0)); // Style2x1 :2801
         assert_eq!(
             bench.anchor_bottom,
             AnchorData::new(
@@ -2430,50 +2430,50 @@ mod tests {
                 2,
                 0
             )
-        ); // Style2x1 :2801
-        assert_eq!(bench.coordinate_heights, &[18]); // :2820
-        assert!(bench.style_horizontal); // :2806
-        assert_eq!(bench.lava_placement, LiquidPlacement::NotAllowed); // :2807 + Calculate :1821-1831
-        assert!(bench.frame_important); // Main.cs:7653
+        ); // Style2x1 :2802
+        assert_eq!(bench.coordinate_heights, &[18]); // :2821
+        assert!(bench.style_horizontal); // :2807
+        assert_eq!(bench.lava_placement, LiquidPlacement::NotAllowed); // :2808 + Calculate :1821-1831
+        assert!(bench.frame_important); // Main.cs:7939
 
         let table = def_for_tile(14).unwrap();
-        assert_eq!((table.width, table.height), (3, 2)); // :3169-3170
-        assert_eq!(table.origin, Point16::new(1, 1)); // :3171
-        assert_eq!(table.anchor_bottom.tile_count, 3); // Style3x2 :3172
-        assert_eq!(table.coordinate_heights, &[16, 18]); // :3181
-        assert!(table.style_horizontal); // :3177
+        assert_eq!((table.width, table.height), (3, 2)); // :3170-3171
+        assert_eq!(table.origin, Point16::new(1, 1)); // :3172
+        assert_eq!(table.anchor_bottom.tile_count, 3); // Style3x2 :3173
+        assert_eq!(table.coordinate_heights, &[16, 18]); // :3182
+        assert!(table.style_horizontal); // :3178
         // S1-F-7: the generated table carries the C# sub-tiles — style 13 (the
-        // liquid variant, :3182-3185) and style 25 (the 1-tall variant,
-        // :3186-3190). The hand slice left these empty (a follow-up then).
+        // liquid variant, :3183-3186) and style 25 (the 1-tall variant,
+        // :3187-3191). The hand slice left these empty (a follow-up then).
         assert_eq!(
             table.subtiles.iter().map(|(s, _)| *s).collect::<Vec<_>>(),
             vec![13, 25]
         );
-        assert_eq!(get_tile_data(&table, 25, 0).unwrap().height, 1); // :3187
+        assert_eq!(get_tile_data(&table, 25, 0).unwrap().height, 1); // :3188
 
         let door = def_for_tile(10).unwrap();
-        assert_eq!((door.width, door.height), (1, 3)); // :2223-2224
+        assert_eq!((door.width, door.height), (1, 3)); // :2224-2225
         assert_eq!(
             door.anchor_top,
             AnchorData::new(anchor_type::SOLID_TILE, 1, 0)
-        ); // :2226
+        ); // :2227
         assert_eq!(
             door.anchor_bottom,
             AnchorData::new(anchor_type::SOLID_TILE, 1, 0)
-        ); // :2227
-        assert_eq!(door.style_wrap_limit, 36); // :2234
-        assert_eq!(door.style_line_skip, 3); // :2235
-        assert!(!door.style_horizontal); // :2233
-        assert_eq!(door.alternates.len(), 2); // :2236-2241
+        ); // :2228
+        assert_eq!(door.style_wrap_limit, 36); // :2235
+        assert_eq!(door.style_line_skip, 3); // :2236
+        assert!(!door.style_horizontal); // :2234
+        assert_eq!(door.alternates.len(), 2); // :2237-2242
         assert_eq!(door.alternates[0].origin, Point16::new(0, 1));
         assert_eq!(door.alternates[1].origin, Point16::new(0, 2));
         assert_eq!(door.interaction, Interaction::Door);
 
         let open = def_for_tile(11).unwrap();
-        assert_eq!((open.width, open.height), (2, 3)); // :2248-2249
-        assert_eq!(open.direction, TileObjectDirection::PlaceRight); // :2261
-        assert_eq!(open.style_line_skip, 2); // :2260
-        assert_eq!(open.alternates.len(), 5); // :2262-2285
+        assert_eq!((open.width, open.height), (2, 3)); // :2249-2250
+        assert_eq!(open.direction, TileObjectDirection::PlaceRight); // :2262
+        assert_eq!(open.style_line_skip, 2); // :2261
+        assert_eq!(open.alternates.len(), 5); // :2263-2286
         // Right-open click points (`addAlternate(0)`), then left-open
         // (`addAlternate(1)` -> Style 1, PlaceLeft, hinge-column anchors).
         assert_eq!(open.alternates[0].origin, Point16::new(0, 1));
@@ -2487,17 +2487,17 @@ mod tests {
             assert_eq!(alt.direction, expected_dir, "alternate {i}");
             assert_eq!(alt.style, if i < 2 { 0 } else { 1 }, "alternate {i}");
         }
-        assert_eq!(open.alternates[2].origin, Point16::new(1, 0)); // :2269
+        assert_eq!(open.alternates[2].origin, Point16::new(1, 0)); // :2270
         assert_eq!(
             open.alternates[2].anchor_top,
             AnchorData::new(anchor_type::SOLID_TILE, 1, 1)
-        ); // :2270
+        ); // :2271
         assert_eq!(open.interaction, Interaction::Door);
 
         let chest = def_for_tile(21).unwrap();
-        assert_eq!((chest.width, chest.height), (2, 2)); // :3451-3452
-        assert_eq!(chest.origin, Point16::new(0, 1)); // :3462
-        // :3469 — bottom anchors WITHOUT AnchorType.Table.
+        assert_eq!((chest.width, chest.height), (2, 2)); // :3452-3453
+        assert_eq!(chest.origin, Point16::new(0, 1)); // :3463
+        // :3470 — bottom anchors WITHOUT AnchorType.Table.
         assert_eq!(
             chest.anchor_bottom,
             AnchorData::new(
@@ -2506,7 +2506,7 @@ mod tests {
                 0
             )
         );
-        assert_eq!(chest.anchor_invalid_tiles.len(), 11); // :3466, list :2112-2116
+        assert_eq!(chest.anchor_invalid_tiles.len(), 11); // :3467, list :2112-2116
         // :3469 sets only `LavaDeath = false`; the base default is
         // `LavaPlacement = NotAllowed` (SetupBaseObject :1768) and `Calculate`
         // (:1821-1831) folds death -> placement only when the flag is true.
@@ -2518,20 +2518,26 @@ mod tests {
         let platform = def_for_tile(19).unwrap();
         assert!(platform.lava_death, "the platform keeps LavaDeath");
         assert_eq!(platform.lava_placement, LiquidPlacement::NotAllowed);
-        assert!(
-            chest.hook_check_if_can_place.hook.is_none(),
-            "M3-CHEST-UI seam"
-        );
+        // Audit 4 c29245/c29255/c29256: the C# chest defs carry
+        // `PlacementHook(Chest.FindEmptyChest, -1, 0, processedCoordinates:
+        // true)` (`TileObjectData.cs:3465`); the world-only hook body stays
+        // `None` and the store-backed check runs at the app boundary
+        // (`chest::placement_free` in `editing.rs`, audit 4 c29295/c29353)
+        // before any tile write / item consumption. Pin the generated callback
+        // metadata, not an "unported" seam.
+        assert_eq!(chest.hook_check_if_can_place.callback, "Chest.FindEmptyChest");
+        assert_eq!(chest.hook_check_if_can_place.bad_return, -1);
+        assert!(chest.hook_check_if_can_place.processed_coordinates);
         assert_eq!(chest.interaction, Interaction::None);
 
         let chair = def_for_tile(15).unwrap();
-        assert_eq!((chair.width, chair.height), (1, 2)); // Style1x2 :4131-4132
-        assert_eq!(chair.origin, Point16::new(0, 1)); // :4133
-        assert_eq!(chair.coordinate_padding_fix, Point16::new(0, 2)); // :4146
-        assert_eq!(chair.style_wrap_limit, 2); // :4144
-        assert_eq!(chair.style_multiplier, 2); // :4145
-        assert_eq!(chair.direction, TileObjectDirection::PlaceLeft); // :4143
-        assert_eq!(chair.alternates.len(), 1); // :4148-4150
+        assert_eq!((chair.width, chair.height), (1, 2)); // Style1x2 :4132-4133
+        assert_eq!(chair.origin, Point16::new(0, 1)); // :4134
+        assert_eq!(chair.coordinate_padding_fix, Point16::new(0, 2)); // :4147
+        assert_eq!(chair.style_wrap_limit, 2); // :4145
+        assert_eq!(chair.style_multiplier, 2); // :4146
+        assert_eq!(chair.direction, TileObjectDirection::PlaceLeft); // :4144
+        assert_eq!(chair.alternates.len(), 1); // :4149-4151
         assert_eq!(
             chair.alternates[0].direction,
             TileObjectDirection::PlaceRight
@@ -4398,7 +4404,7 @@ mod tests {
     #[test]
     fn test_DW_1_2_clay_pot_table_and_solid_anchors() {
         let pot = def_for_tile(78).unwrap();
-        // On a table (:2385 keeps AnchorType.Table)…
+        // On a table (:2386 keeps AnchorType.Table)…
         let mut w = world();
         set_active(&mut w, 10, 19, 14);
         assert!(cp(&w, 10, 18, pot, 0, 1, None).is_some());
@@ -4428,7 +4434,7 @@ mod tests {
         // …while the base styles (0-25, no valid-tile list) take any solid
         // floor.
         assert!(cp(&stone, 10, 19, large, 0, 1, None).is_some());
-        // 187 sand style 29 on sand (:3310-3311), refuses stone; style 0 is
+        // 187 sand style 29 on sand (:3307-3312), refuses stone; style 0 is
         // the jungle sub-tile (SubTiles[0] non-null) — refuses stone too.
         let large2 = def_for_tile(187).unwrap();
         let mut sand = world();
@@ -4478,7 +4484,7 @@ mod tests {
         assert!(tile_alch(82) && tile_alch(83) && tile_alch(84));
         assert!(!tile_alch(28) && !tile_alch(380));
         // 380 is deliberately NOT registered (`TileObjectData` has no entry;
-        // vanilla routes it through the legacy case, `WorldGen.cs:60226`).
+        // vanilla routes it through the legacy case, `WorldGen.cs:60823`).
         assert!(def_for_tile(380).is_none());
     }
 
@@ -4551,31 +4557,31 @@ mod tests {
         w.tiles[i].flags |= FLAG_ACTIVE;
     }
 
-    /// B2-2 — `Main.tileTable` carries the `:9986-9995` team-platform loop
-    /// (435..=439, `:9992`), not just the 76 literal writes. The bottle/book
+    /// B2-2 — `Main.tileTable` carries the `:10272-10281` team-platform loop
+    /// (435..=439, `:10278`), not just the 76 literal writes. The bottle/book
     /// "on a table" checks (`edit/kill.rs`) read this set.
     #[test]
     fn b2_2_tile_table_carries_the_team_platform_loop() {
         assert_eq!(TILE_TABLE.len(), 81, "the C# set is 76 + 435..=439");
         for id in 435..=439 {
-            assert!(is_tile_table(id), "team platform {id} tileTable (:9992)");
+            assert!(is_tile_table(id), "team platform {id} tileTable (:10278)");
         }
         // `Main.tileNoAttach` (the shared `torch::NO_ATTACH`) carries the same
-        // loop (`:9991`); the C# set is 67.
+        // loop (`:10277`); the C# set is 67.
         assert_eq!(crate::torch::NO_ATTACH.len(), 67);
         for id in 435..=439 {
             assert!(
                 crate::torch::NO_ATTACH.contains(&id),
-                "team platform {id} tileNoAttach (:9991)"
+                "team platform {id} tileNoAttach (:10277)"
             );
         }
-        // The `:9982` wooden table stays, the non-table neighbour 440 does not.
+        // The `:8318` wooden table stays, the non-table neighbour 440 does not.
         assert!(is_tile_table(14));
         assert!(!is_tile_table(440));
     }
 
     /// B2-3 — the global `Main.tileLavaDeath` set (the `finish_remix` lava
-    /// kill consumers) also carries the `:9986-9995` team-platform loop. The
+    /// kill consumers) also carries the `:10272-10281` team-platform loop. The
     /// pre-B2-1 literal-only tables held 262 ids; the C# set is 267.
     #[test]
     fn b2_3_lava_death_table_carries_the_team_platform_loop() {
@@ -4589,7 +4595,7 @@ mod tests {
         for id in 435..=439 {
             assert!(
                 crate::tiledata::TILE_LAVA_DEATH.has(id),
-                "team platform {id} tileLavaDeath (:9993)"
+                "team platform {id} tileLavaDeath (:10279)"
             );
             // `TILE_OBSIDIAN_KILL` is the Data2 snapshot taken AFTER Data1's
             // 435-439 team-platform loop (`Main.cs:6894-6895`, `:8549-8555`,
@@ -4617,7 +4623,7 @@ mod tests {
     fn b2_7_object_tiles_at_uses_the_resolved_subtile_size() {
         let mut w = world();
         // Pile 185 style 0: `GetStyle_SmallPiles` picks `D_185_S0` when
-        // frameY >= 18 (`TileObjectData.cs:5303-5310`).
+        // frameY >= 18 (`TileObjectData.cs:5304-5311`).
         set_object_cell(&mut w, 10, 10, 185, 0, 18);
         set_object_cell(&mut w, 11, 10, 185, 18, 18);
         let at = object_tiles_at(&w, 11, 10).expect("pile subtile decodes");
@@ -4696,7 +4702,7 @@ mod tests {
     // `tools/GenTileObjectData/test_gen.py`.
 
     /// Platforms (tile 19 + the 427/435..439 variants): the `Initialize` prelude
-    /// (`TileObjectData.cs:2127-2160`) — 1x1, 16-px cell, horizontal styles,
+    /// (`TileObjectData.cs:2125-2161`) — 1x1, 16-px cell, horizontal styles,
     /// multiplier/wrap 27, `LavaDeath=true` folded to `LavaPlacement NotAllowed`,
     /// `UsesCustomCanPlace=false` (the legacy `WorldGen.PlaceTile` case-19 route).
     #[test]
@@ -4709,15 +4715,15 @@ mod tests {
             assert_eq!(def.coordinate_padding, 2, "kind {kind}");
             assert_eq!(def.coordinate_heights, &[16], "kind {kind}");
             assert!(def.style_horizontal, "kind {kind}");
-            assert_eq!(def.style_multiplier, 27, "kind {kind}"); // :2131/:2144/:2155
-            assert_eq!(def.style_wrap_limit, 27, "kind {kind}"); // :2132/:2145/:2156
+            assert_eq!(def.style_multiplier, 27, "kind {kind}"); // :2132/:2145/:2156
+            assert_eq!(def.style_wrap_limit, 27, "kind {kind}"); // :2133/:2146/:2157
             assert_eq!(def.lava_placement, LiquidPlacement::NotAllowed, "kind {kind}"); // LavaDeath fold
-            assert!(!def.uses_custom_can_place, "kind {kind}"); // :2133/:2146/:2157
+            assert!(!def.uses_custom_can_place, "kind {kind}"); // :2134/:2147/:2158
             assert!(def.frame_important, "kind {kind}");
             // `PlatformFrameWidth()` (:5121-5124) = `_data[19].CoordinateFullWidth`.
             assert_eq!(def.coordinate_full_width(), 18, "kind {kind}");
         }
-        // The platform sub-tiles 13/43/47 (:2138) allow lava (the prelude's
+        // The platform sub-tiles 13/43/47 (:2139) allow lava (the prelude's
         // newSubTile LavaDeath=false + LavaPlacement=Allowed).
         let platform = def_for_tile(19).unwrap();
         for style in [13u16, 43, 47] {
@@ -4726,26 +4732,26 @@ mod tests {
         }
     }
 
-    /// Torches (tile 4): `StyleTorch` (`TileObjectData.cs:4577-4628`) — 1x1,
+    /// Torches (tile 4): `StyleTorch` (`TileObjectData.cs:4578-4628`) — 1x1,
     /// 20-px cell, multiplier/wrap 6, `FlattenAnchors`, water/lava death, and the
     /// three wall/side alternates (left/right/tree-anchor + wall).
     #[test]
     fn s1_f_7_torches_match_the_csharp_style_torch() {
         let torch = def_for_tile(4).unwrap();
-        assert_eq!((torch.width, torch.height), (1, 1)); // :4577-4578
-        assert_eq!(torch.coordinate_width, 20); // :4583
-        assert_eq!(torch.coordinate_padding, 2); // :4584
-        assert_eq!(torch.coordinate_heights, &[20]); // :4581
-        assert!(torch.flatten_anchors); // :4580
-        assert_eq!(torch.style_multiplier, 6); // :4585
-        assert_eq!(torch.style_wrap_limit, 6); // :4586
-        assert!(torch.style_horizontal); // :4587
-        assert_eq!(torch.water_placement, LiquidPlacement::NotAllowed); // :4588 + WaterDeath fold
-        assert_eq!(torch.lava_placement, LiquidPlacement::NotAllowed); // :4589
-        assert!(torch.water_death); // :4590
-        assert!(torch.lava_death); // :4591
-        assert!(torch.uses_custom_can_place); // :4592
-        // The three alternates (:4596-4606): left-anchor (style 1), right-anchor
+        assert_eq!((torch.width, torch.height), (1, 1)); // :4578-4579
+        assert_eq!(torch.coordinate_width, 20); // :4584
+        assert_eq!(torch.coordinate_padding, 2); // :4585
+        assert_eq!(torch.coordinate_heights, &[20]); // :4582
+        assert!(torch.flatten_anchors); // :4581
+        assert_eq!(torch.style_multiplier, 6); // :4586
+        assert_eq!(torch.style_wrap_limit, 6); // :4587
+        assert!(torch.style_horizontal); // :4588
+        assert_eq!(torch.water_placement, LiquidPlacement::NotAllowed); // :4589 + WaterDeath fold
+        assert_eq!(torch.lava_placement, LiquidPlacement::NotAllowed); // :4590
+        assert!(torch.water_death); // :4591
+        assert!(torch.lava_death); // :4592
+        assert!(torch.uses_custom_can_place); // :4593
+        // The three alternates (:4597-4607): left-anchor (style 1), right-anchor
         // (style 2), wall-anchor (style 0). The side anchors carry the tree/
         // alternate-tile set {124, 561, 574..578}.
         assert_eq!(torch.alternates.len(), 3);
@@ -4759,7 +4765,7 @@ mod tests {
         let wall = &torch.alternates[2];
         assert_eq!(wall.style, 0);
         assert!(wall.anchor_wall);
-        // The torch sub-tiles 8/11/17 (:4607-4627) allow water AND lava.
+        // The torch sub-tiles 8/11/17 (:4608-4628) allow water AND lava.
         for style in [8u16, 11, 17] {
             let sub = get_tile_data(torch, style as i32, 0).unwrap();
             assert_eq!(sub.water_placement, LiquidPlacement::Allowed, "sub {style}");
@@ -4767,29 +4773,30 @@ mod tests {
         }
     }
 
-    /// Doors (tiles 10/11): the closed door's three click-point alternates and
-    /// the open door's five (right-open ×2 + left-open ×3), style wrap 36.
+    /// Doors (tiles 10/11): the closed door's three click points (base origin plus
+    /// its two alternates) and the open door's five (right-open ×2 + left-open
+    /// ×3), style wrap 36.
     #[test]
     fn s1_f_7_doors_match_the_csharp_alternation() {
         let closed = def_for_tile(10).unwrap();
-        assert_eq!((closed.width, closed.height), (1, 3)); // :2223-2224
-        assert_eq!(closed.style_wrap_limit, 36); // :2234
-        assert_eq!(closed.style_line_skip, 3); // :2235
-        assert!(!closed.style_horizontal); // :2233
-        assert_eq!(closed.alternates.len(), 2); // :2236-2241
+        assert_eq!((closed.width, closed.height), (1, 3)); // :2224-2225
+        assert_eq!(closed.style_wrap_limit, 36); // :2235
+        assert_eq!(closed.style_line_skip, 3); // :2236
+        assert!(!closed.style_horizontal); // :2234
+        assert_eq!(closed.alternates.len(), 2); // :2237-2242
         assert_eq!(closed.alternates[0].origin, Point16::new(0, 1));
         assert_eq!(closed.alternates[1].origin, Point16::new(0, 2));
-        // The closed-door sub-tiles 19/48 (:2242-2246) allow lava.
+        // The closed-door sub-tiles 19/48 (:2243-2247) allow lava.
         for style in [19u16, 48] {
             let sub = get_tile_data(closed, style as i32, 0).unwrap();
             assert_eq!(sub.lava_placement, LiquidPlacement::Allowed, "sub {style}");
         }
 
         let open = def_for_tile(11).unwrap();
-        assert_eq!((open.width, open.height), (2, 3)); // :2248-2249
-        assert_eq!(open.style_line_skip, 2); // :2260
-        assert_eq!(open.direction, TileObjectDirection::PlaceRight); // :2261
-        assert_eq!(open.alternates.len(), 5); // :2262-2285
+        assert_eq!((open.width, open.height), (2, 3)); // :2249-2250
+        assert_eq!(open.style_line_skip, 2); // :2261
+        assert_eq!(open.direction, TileObjectDirection::PlaceRight); // :2262
+        assert_eq!(open.alternates.len(), 5); // :2263-2286
         // Right-open click points (style 0), then left-open (style 1, PlaceLeft,
         // hinge-column anchors checkStart 1).
         for (i, alt) in open.alternates.iter().enumerate() {
@@ -4798,28 +4805,28 @@ mod tests {
             assert_eq!(alt.style, style, "alt {i}");
             assert_eq!(alt.direction, dir, "alt {i}");
         }
-        assert_eq!(open.alternates[2].origin, Point16::new(1, 0)); // :2269
-        assert_eq!(open.alternates[2].anchor_top.check_start, 1); // :2270
+        assert_eq!(open.alternates[2].origin, Point16::new(1, 0)); // :2270
+        assert_eq!(open.alternates[2].anchor_top.check_start, 1); // :2271
     }
 
     /// Chairs (tile 15): `Style1x2` + the chair overrides
-    /// (`TileObjectData.cs:4141-4173`) — wrap/multiplier 2, padding fix (0,2),
+    /// (`TileObjectData.cs:4142-4174`) — wrap/multiplier 2, padding fix (0,2),
     /// the PlaceRight alternate, and the sub-tile families 16/47 + 51..67.
     #[test]
     fn s1_f_7_chairs_match_the_csharp_style_1x2() {
         let chair = def_for_tile(15).unwrap();
-        assert_eq!((chair.width, chair.height), (1, 2)); // Style1x2 :4131-4132
-        assert_eq!(chair.origin, Point16::new(0, 1)); // :4133
-        assert_eq!(chair.coordinate_heights, &[16, 18]); // :4142
-        assert_eq!(chair.coordinate_padding_fix, Point16::new(0, 2)); // :4146
-        assert_eq!(chair.style_wrap_limit, 2); // :4144
-        assert_eq!(chair.style_multiplier, 2); // :4145
-        assert_eq!(chair.direction, TileObjectDirection::PlaceLeft); // :4143
-        assert_eq!(chair.alternates.len(), 1); // :4148-4150
+        assert_eq!((chair.width, chair.height), (1, 2)); // Style1x2 :4132-4133
+        assert_eq!(chair.origin, Point16::new(0, 1)); // :4134
+        assert_eq!(chair.coordinate_heights, &[16, 18]); // :4143
+        assert_eq!(chair.coordinate_padding_fix, Point16::new(0, 2)); // :4147
+        assert_eq!(chair.style_wrap_limit, 2); // :4145
+        assert_eq!(chair.style_multiplier, 2); // :4146
+        assert_eq!(chair.direction, TileObjectDirection::PlaceLeft); // :4144
+        assert_eq!(chair.alternates.len(), 1); // :4149-4151
         assert_eq!(chair.alternates[0].direction, TileObjectDirection::PlaceRight);
         assert_eq!(chair.alternates[0].style, 1);
-        // The sub-tiles: 16/47 (the lava-allowed variants, :4151-4155) and
-        // 51..67 (the toilet family, :4156-4172).
+        // The sub-tiles: 16/47 (the lava-allowed variants, :4152-4156) and
+        // 51..67 (the toilet family, :4157-4173).
         let sub_styles: Vec<u16> = chair.subtiles.iter().map(|(s, _)| *s).collect();
         assert!(sub_styles.contains(&16) && sub_styles.contains(&47));
         for s in 51..=67u16 {
@@ -4830,51 +4837,53 @@ mod tests {
 
     /// S1-F-7a regression: sub-tiles carry their OWN alternates lists —
     /// `GetTileData` does `alternate--` then indexes the RESOLVED sub-tile's
-    /// Alternates (TileObjectData.cs:5148-5157). Dropping them refused the
+    /// Alternates (TileObjectData.cs:5151-5157). Dropping them refused the
     /// Obsidian Chair (item 1459, tile 15 style 16) right-facing placement
     /// and lost the torch wall-anchor alternate.
     #[test]
     fn s1_f_7a_sub_tile_alternates_resolve() {
-        // Chair style 16 (Obsidian, :4151-4155): alternate 1 is the
+        // Chair style 16 (Obsidian, :4152-4156): alternate 1 is the
         // PlaceRight variant (style 1) — the CanPlace direction filter's
         // only right-facing candidate for that style.
         let chair = def_for_tile(15).unwrap();
         let right = get_tile_data(chair, 16, 1).unwrap();
         assert_eq!(right.direction, TileObjectDirection::PlaceRight);
         assert_eq!(right.style, 1);
-        // Torch sub-tile 8 (:4607-4627, CopyFrom of the torch base):
-        // alternate 3 is the wall-anchor variant (:4596-4606).
+        // Torch sub-tile 8 (:4608-4614, CopyFrom of the torch base):
+        // alternate 3 is the wall-anchor variant (:4597-4607).
         let torch = def_for_tile(4).unwrap();
         let wall = get_tile_data(torch, 8, 3).unwrap();
         assert!(wall.anchor_wall);
     }
 
     /// Chests (tile 21): `Style2x2` + the chest overrides
-    /// (`TileObjectData.cs:3461-3470`) — 18-px bottom row, horizontal styles,
+    /// (`TileObjectData.cs:3462-3471`) — 18-px bottom row, horizontal styles,
     /// the 11-id invalid-anchor list, the bottom anchor WITHOUT Table, and the
     /// `Chest.FindEmptyChest`/`AfterPlacement_Hook` callback seams.
     #[test]
     fn s1_f_7_chests_match_the_csharp_style_2x2() {
         let chest = def_for_tile(21).unwrap();
-        assert_eq!((chest.width, chest.height), (2, 2)); // Style2x2 :3451-3452
-        assert_eq!(chest.origin, Point16::new(0, 1)); // :3462
-        assert_eq!(chest.coordinate_heights, &[16, 18]); // :3463
-        assert!(chest.style_horizontal); // :3467
-        // :3469 — the bottom anchor drops the preset's AnchorType.Table.
+        assert_eq!((chest.width, chest.height), (2, 2)); // Style2x2 :3452-3453
+        assert_eq!(chest.origin, Point16::new(0, 1)); // :3463
+        assert_eq!(chest.coordinate_heights, &[16, 18]); // :3464
+        assert!(chest.style_horizontal); // :3468
+        // :3470 — the bottom anchor drops the preset's AnchorType.Table.
         assert_eq!(chest.anchor_bottom.ty, 1 | 2 | 8); // SolidTile|SolidWithTop|SolidSide
         assert_eq!(chest.anchor_bottom.tile_count, 2);
-        // :3466 — the shared 11-id invalid list (:2112-2116).
+        // :3467 — the shared 11-id invalid list (:2112-2116).
         assert_eq!(chest.anchor_invalid_tiles, &[127, 138, 664, 665, 484, 711, 712, 713, 714, 715, 716]);
-        // :3468 sets only LavaDeath=false — the baked NotAllowed stands.
+        // :3469 sets only LavaDeath=false — the baked NotAllowed stands.
         assert_eq!(chest.lava_placement, LiquidPlacement::NotAllowed);
         assert!(!chest.lava_death);
-        // The hook callback seams (:3464-3465): the names are generated data,
-        // the bodies stay runtime callbacks (wave A).
+        // The hook callback seams (:3465-3466): the names are generated data.
+        // The World-only hook body stays `None` because the chest store lives
+        // on `App`: the store-backed checks run at the app boundary
+        // (`chest::placement_free` before the write and the after-placement
+        // dispatch, audit 4 c29295/c29353/c29245).
         assert_eq!(chest.hook_check_if_can_place.callback, "Chest.FindEmptyChest");
         assert_eq!(chest.hook_check_if_can_place.bad_return, -1);
         assert!(chest.hook_check_if_can_place.processed_coordinates);
         assert_eq!(chest.hook_post_place_my_player.callback, "Chest.AfterPlacement_Hook");
-        assert!(chest.hook_check_if_can_place.hook.is_none(), "the body is a wave-B callback");
     }
 
     /// Audit 4 c29314/c29316/c29318/c29321/c29322: the generated draw poses
@@ -4945,7 +4954,7 @@ mod tests {
         let pad = def_for_tile(442).unwrap();
         assert!(
             pad.hook_check_if_can_place.hook.is_some(),
-            "the generated body is installed (:4643)"
+            "the generated body is installed (:4644)"
         );
         for alt in 1..=3 {
             let a = get_tile_data(pad, 0, alt).unwrap();
@@ -4962,11 +4971,11 @@ mod tests {
             "a floating pressure pad is refused by the direction hook"
         );
         // The direction helper reads Main.tileNoAttach; the 435-439 loop
-        // (`Main.cs:9991`) is part of that table (review P2-2).
+        // (`Main.cs:10277`) is part of that table (review P2-2).
         for id in 435..=439 {
             assert!(
                 crate::torch::no_attach_pub(id),
-                "team platform {id} is tileNoAttach (:9991)"
+                "team platform {id} is tileNoAttach (:10277)"
             );
         }
         // Floor below: the down orientation is valid and selected.
@@ -4985,7 +4994,7 @@ mod tests {
         let pylon = def_for_tile(597).unwrap();
         assert!(
             pylon.hook_check_if_can_place.hook.is_some(),
-            "the generated body is installed (:3420)"
+            "the generated body is installed (:3421)"
         );
         let mut w = world();
         let first = cp(&w, 20, 19, pylon, 0, 1, None).expect("first pylon places");
@@ -5025,15 +5034,10 @@ mod tests {
             cp(&w, 26, 19, pylon, 1, 1, None).is_some(),
             "a different pylon style is allowed"
         );
-        // The runtime-state hooks stay documented callback seams.
-        assert!(
-            def_for_tile(21).unwrap().hook_check_if_can_place.hook.is_none(),
-            "Chest.FindEmptyChest stays a wave-A callback"
-        );
     }
 
     /// B2-5 — `Place`'s FlattenAnchors pass runs `WorldGen.SlopeTile`, whose
-    /// FIRST statement is `CanPoundTile` (`WorldGen.cs:80770`). Closed door 10
+    /// FIRST statement is `CanPoundTile` (`WorldGen.cs:82279`). Closed door 10
     /// (and the mechanism family / boulders / wall 350) is not poundable, so a
     /// switch 136 / pad 442 on such a sloped solid support keeps half-brick and
     /// slope; ordinary stone is flattened.
@@ -5052,7 +5056,7 @@ mod tests {
                 random: -1,
             };
 
-            // Closed door 10 is `CanPoundTile == false` (`:80711-80720`).
+            // Closed door 10 is `CanPoundTile == false` (`:82218-82229`).
             let mut w = world();
             {
                 let i = w.index(20, 20);

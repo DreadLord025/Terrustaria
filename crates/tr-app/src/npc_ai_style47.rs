@@ -1,13 +1,13 @@
-//! The aiStyle-47 family arm — `AI_047_GolemFist` (`NPC.cs:19231-19503`),
+//! The aiStyle-47 family arm — `AI_047_GolemFist` (`NPC.cs:19280-19554`),
 //! the Golem's two lunging fists (the left 247 / the right 248,
-//! `SetDefaults` `NPC.cs:12193-12206`: 40x30, aiStyle 47, dmg 59, def 28,
+//! `SetDefaults` `NPC.cs:12233-12246`: 40x30, aiStyle 47, dmg 59, def 28,
 //! 10000 HP, `noGravity`, `alpha = 255`, kb 0). This module is the
 //! UNWIRED reference port of the method: the live aiStyle-47 dispatch
 //! (`npc.rs`'s `match self.kind.ai_style()`) reaches
-//! `ai_047_golem_fist_family` → `update_golem_rng`'s fist branch
-//! (`npc.rs:31797-31976`), not this file (`npc.rs` records the same).
-//! The body below is kept faithful to the C# for reference and for the
-//! direct-call tests.
+//! `ai_047_golem_fist_family` → `update_golem_rng`'s fist branch, not this
+//! file's `ai_047_golem_fist`; the in-file tests drive the live axis
+//! (`Npc::update_rng`). The body below is kept faithful to the C# for
+//! reference and for the direct-call witnesses in `npc.rs`.
 //!
 //! Audit v2 a04-s106-3: this is a second, already-stale copy of the machine
 //! (the live path is `npc.rs`'s `update_golem_rng` fist branch). Deleting it
@@ -29,23 +29,24 @@
 //!
 //! RNG-free by construction: the C#'s only `Main.rand` draws in this arm
 //! are the dust spawns — the wind-up's two `NextVector2Circular`
-//! (`:19341`/`:19343`) and the dash's `Next(2)` gate + `NextVector2Circular`
-//! (`:19417`/`:19420`). The dust is a documented skip, so the arm draws no
-//! random number and needs no stream (the signature carries none).
+//! (`:19390`/`:19392`) and the dash's `Next(2)` gate + `NextVector2Circular`
+//! (`:19467`/`:19470`). The dust is a documented skip in this reference
+//! copy, so the arm draws no random number and needs no stream (the signature
+//! carries none).
 //!
 //! Documented deviations (ANALYSIS "The Golem family's display"):
-//! * `GetMyBalance` (`:19233`) is the shared gate
+//! * `GetMyBalance` (`:19282`) is the shared gate
 //!   (`npc_ai_golem::enrage_balance`): solo 1, `+3` on `Main.getGoodWorld`
-//!   (`:19234-19237`, the FTW seed) and `*2` outside both the temple and
-//!   the jungle (or above the world surface) (`:19238-19241`).
-//! * The dust arms (`:19337-19353`, `:19417-19422`) and the dash's Item14
-//!   sound (`:19413-19416`) / good-world torch break (`:19394-19411`) are
+//!   (`:19283-19286`, the FTW seed) and `*2` outside both the temple and
+//!   the jungle (or above the world surface) (`:19287-19290`).
+//! * The dust arms (`:19386-19402`, `:19467-19472`) and the dash's Item14
+//!   sound (`:19463-19466`) / good-world torch break (`:19444-19461`) are
 //!   skipped.
 //! * The dash releases the fly-through once past the player
-//!   (`:19423-19444`), then moves under `UpdateCollision`, so a wall can
-//!   set `collideX`/`collideY` and end the dash (`:19445`); the follow
+//!   (`:19473-19494`), then moves under `UpdateCollision`, so a wall can
+//!   set `collideX`/`collideY` and end the dash (`:19495`); the follow
 //!   and the wind-up stay `noTileCollide`.
-//! * The state-3 hover (`:19451-19502`) is dead in the vanilla AI (nothing
+//! * The state-3 hover (`:19501-19553`) is dead in the vanilla AI (nothing
 //!   sets `ai[0] = 3` for the fists) and is not carried.
 
 #[cfg(test)]
@@ -55,24 +56,39 @@ use crate::player::Player;
 #[cfg(test)]
 use tr_core::World;
 
-/// `AI_047_GolemFist` (`NPC.cs:19231-19503`) for one fist, then the
+/// `AI_047_GolemFist` (`NPC.cs:19280-19554`) for one fist, then the
 /// `noTileCollide`/`UpdateCollision` step. `left` is the type-247 arm (the
 /// `this.type == 247` folds); the right fist is 248.
 ///
 /// `#[cfg(test)]` (audit v2 a04-s106-3): this second copy is not compiled
 /// into the shipping crate — `npc.rs::update_golem_rng`'s fist branch is the
 /// single shipped implementation, and this arm is kept only as the
-/// direct-call cross-check.
+/// direct-call cross-check in `npc.rs`.
 #[cfg(test)]
 pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
-    // `:19242-19246` — `NPC.golemBoss < 0` => `StrikeNPCNoInteraction(9999)`.
-    // The sim also kills the parts on the body's absence
-    // (`world_sim/npcs.rs`); the guard keeps the standalone step faithful.
+    // `:19291-19295` — `NPC.golemBoss < 0` => `StrikeNPCNoInteraction(9999, 0f, 0)`.
+    // Routed through `StrikeNPC_Inner` (`NPC.cs:82220-82232`, `:82352-82369`):
+    // the 9999 raw damage is defense-reduced (`9999 - 28 * 0.5 = 9985` for the
+    // fists, def 28, `NPC.cs:12240`), so the 10000-HP fist survives tick 1 at
+    // 15 HP and dies on tick 2 (the `life -= num` at `:82368` is unclamped).
+    // The `return` exits only `AI()`; no AI counter/velocity write runs.
     if !world.golem_present {
-        npc.hp = 0;
+        let mut dmg = tr_core::damage::strike_npc_damage(9999, npc.defense(), false);
+        if npc.red_hat_skeletron_adjustments_enabled() {
+            dmg = (((dmg as f32) * 0.7) as i32).max(1);
+        }
+        if npc.taken_damage_multiplier > 1.0 {
+            dmg = ((dmg as f32) * npc.taken_damage_multiplier) as i32;
+        }
+        let dmg = dmg.max(1);
+        if !npc.immortal {
+            npc.hp -= dmg;
+        }
+        npc.just_hit = true;
+        npc.net_update_low = true;
         return;
     }
-    // `:19247-19255` — the spawn fade: `alpha -= 10` (clamp 0) holds the
+    // `:19296-19304` — the spawn fade: `alpha -= 10` (clamp 0) holds the
     // cadence counter at 0 while the fist fades in.
     if npc.alpha > 0 {
         npc.alpha = npc.alpha.saturating_sub(10);
@@ -81,7 +97,7 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     let (w, h) = npc.size();
     let (cx, cy) = npc.center();
     let (pcx, pcy) = player.center();
-    // `:19233-19241` — `num = GetMyBalance()` (solo 1), `+3` on
+    // `:19282-19290` — `num = GetMyBalance()` (solo 1), `+3` on
     // `Main.getGoodWorld`, then `*2` outside BOTH the temple and the jungle
     // or above the world surface. Shared with the live arms
     // (`npc_ai_golem::enrage_balance`); the `(num + 3) / 4` speed factors
@@ -96,7 +112,7 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     );
     // `this.type == 247` — the left fist (`NPCID.GolemFistLeft`, 247).
     let left = npc.kind == NpcKind::GolemFistLeft;
-    // `:19258-19259` — the anchor: `body.Center + body.velocity +
+    // `:19307-19308` — the anchor: `body.Center + body.velocity +
     // (0, -9 * scale)`, then `X += (247 ? -84 : 78) * scale`. The body's
     // centre and FULL velocity (`golem_vx`/`golem_vy`) ride the World
     // hoist (`world_sim/npcs.rs`'s pre-pass writes `golem_vy` every tick,
@@ -104,18 +120,18 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
     let scale = npc.scale;
     let anchor_x = world.golem_x + world.golem_vx + (if left { -84.0 } else { 78.0 }) * scale;
     let anchor_y = world.golem_y + world.golem_vy - 9.0 * scale;
-    // `:19260-19261` — `vector2 = anchor - Center`, `num2 = Length()`,
+    // `:19309-19310` — `vector2 = anchor - Center`, `num2 = Length()`,
     // computed once at the top of the tick (the state-2 exit reads it).
     let dx = anchor_x - cx;
     let dy = anchor_y - cy;
     let num2 = (dx * dx + dy * dy).sqrt();
 
     if npc.ai[0] == 0.0 {
-        // The follow (`:19262-19330`). `:19264` sets `noTileCollide = true`
+        // The follow (`:19311-19379`). `:19313` sets `noTileCollide = true`
         // every follow tick; the flag rides `local_ai[0]` (the live
         // `update_golem_rng` arm's convention: non-zero = fly-through on).
         npc.local_ai[0] = 1.0;
-        // `:19265-19282` — the approach speed: base 14, +3/+3 under the
+        // `:19314-19331` — the approach speed: base 14, +3/+3 under the
         // own half/quarter life, +8 while the body is damaged, x(num+3)/4,
         // clamped at 32.
         let mut num3 = 14.0f32;
@@ -133,12 +149,12 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
             num3 = 32.0;
         }
         if num2 < 12.0 + num3 {
-            // In contact (`:19286-19318`): the raw delta velocity, the
+            // In contact (`:19335-19367`): the raw delta velocity, the
             // rotation reset, and the cadence accumulates ONLY here.
             npc.rotation = 0.0;
             npc.vx = dx;
             npc.vy = dy;
-            // `:19291-19304` — `num5 = num`; +num5, +num5 under half life,
+            // `:19340-19353` — `num5 = num`; +num5, +num5 under half life,
             // +num5 under quarter, +10*num5 while the body is damaged.
             let num5 = num;
             npc.ai[1] += num5;
@@ -152,7 +168,7 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
                 npc.ai[1] += 10.0 * num5;
             }
             if npc.ai[1] >= 60.0 {
-                // `:19307` — `TargetClosest()`. The shared selection
+                // `:19356` — `TargetClosest()`. The shared selection
                 // (`npc_target.rs`, S1-D-3p); the stock aggro/no-aggro/tank
                 // values keep the C# metric's plain solo form.
                 let cand = crate::npc_target::TargetCandidate {
@@ -169,7 +185,7 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
                     tank_pet: None,
                 };
                 crate::npc_target::target_closest(npc, world, &[cand], true, 47, 0);
-                // `:19308-19317` — the side gate: the left fist dashes when
+                // `:19357-19366` — the side gate: the left fist dashes when
                 // the player stands left of `Center.X + 100`, the right
                 // fist when they stand right of `Center.X - 100`; else the
                 // cadence resets and the fist keeps hovering.
@@ -180,11 +196,11 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
                 }
             }
         } else {
-            // Out of range (`:19319-19329`): move at num3 along the delta.
+            // Out of range (`:19368-19379`): move at num3 along the delta.
             let ratio = num3 / num2;
             npc.vx = dx * ratio;
             npc.vy = dy * ratio;
-            // `:19324-19328` — the rotation: the default aims AGAINST the
+            // `:19373-19377` — the rotation: the default aims AGAINST the
             // velocity (`atan2(-vy, -vx)`); the type-247 (left) arm aims
             // ALONG it (`atan2(vy, vx)`). (The pre-axis arm had these two
             // swapped; the axis port restores the C# order.)
@@ -195,19 +211,19 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
             };
         }
     } else if npc.ai[0] == 1.0 {
-        // The wind-up (`:19331-19390`): the hard Center snap to the anchor
+        // The wind-up (`:19380-19441`): the hard Center snap to the anchor
         // + the 30-tick hold; the launch sets the dash speed tiers.
         npc.ai[1] += 1.0;
-        // `:19334` — `base.Center = vector` (the anchor snap).
+        // `:19383` — `base.Center = vector` (the anchor snap).
         npc.x = anchor_x - w * 0.5;
         npc.y = anchor_y - h * 0.5;
         npc.rotation = 0.0;
         npc.vx = 0.0;
         npc.vy = 0.0;
-        // `:19337-19353` — the wind-up dust (the two NextVector2Circular
+        // `:19386-19402` — the wind-up dust (the two NextVector2Circular
         // draws) is a documented skip.
         if npc.ai[1] >= 30.0 {
-            // `:19356-19358` — `noTileCollide = true` (routed through
+            // `:19403-19409` — `noTileCollide = true` (routed through
             // `local_ai[0]`), `collideX/Y = false`. The flags are latched
             // here and re-derived by the dash's tile move below.
             npc.local_ai[0] = 1.0;
@@ -215,7 +231,7 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
             npc.collide_y = false;
             npc.ai[0] = 2.0;
             npc.ai[1] = 0.0;
-            // `:19361-19378` — the dash speed: base 12, +4/+4 under the own
+            // `:19410-19427` — the dash speed: base 12, +4/+4 under the own
             // half/quarter life, +10 while the body is damaged, x(num+3)/4,
             // clamped at 48.
             let mut num6 = 12.0f32;
@@ -232,18 +248,18 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
             if num6 > 48.0 {
                 num6 = 48.0;
             }
-            // `:19379-19384` — the dash aims from the SNAPPED centre (the
-            // anchor, after `:19334`) at the player, normalized to num6.
+            // `:19428-19439` — the dash aims from the SNAPPED centre (the
+            // anchor, after `:19383`) at the player, normalized to num6.
             let ddx = pcx - anchor_x;
             let ddy = pcy - anchor_y;
-            // `:19380-19383` — raw `sqrt`, NO denominator guard: at d == 0
+            // `:19431-19432` — raw `sqrt`, NO denominator guard: at d == 0
             // the division is +Infinity and the products are NaN (0 * Inf),
             // exactly as the reference (the live arm's `npc.rs` note, W1-6).
             let d = (ddx * ddx + ddy * ddy).sqrt();
             let num9 = num6 / d;
             npc.vx = ddx * num9;
             npc.vy = ddy * num9;
-            // `:19385-19389` — the dash rotation: the default aims ALONG
+            // `:19435-19439` — the dash rotation: the default aims ALONG
             // the velocity (`atan2(vy, vx)`); the type-247 (left) arm aims
             // AGAINST it (`atan2(-vy, -vx)`) — the mirror of state 0.
             npc.rotation = if left {
@@ -253,13 +269,13 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
             };
         }
     } else if npc.ai[0] == 2.0 {
-        // The dash (`:19392-19449`). The good-world torch break
-        // (`:19394-19411`) is skipped.
+        // The dash (`:19442-19500`). The good-world torch break
+        // (`:19444-19461`) is skipped.
         npc.ai[1] += 1.0;
-        // `:19413-19416` — the Item14 sound at `ai[1] == 1` is skipped;
-        // `:19417-19422` — the `Next(2)`-gated dash dust is skipped (the
+        // `:19463-19466` — the Item14 sound at `ai[1] == 1` is skipped;
+        // `:19467-19472` — the `Next(2)`-gated dash dust is skipped (the
         // arm's only RNG draws, hence RNG-free).
-        // `:19423-19444` — `noTileCollide = false` once past the player
+        // `:19473-19494` — `noTileCollide = false` once past the player
         // along the dominant velocity axis; the release rides
         // `local_ai[0]` (the live arm's convention).
         if npc.vx.abs() > npc.vy.abs() {
@@ -277,56 +293,110 @@ pub(crate) fn ai_047_golem_fist(npc: &mut Npc, world: &World, player: &Player) {
                 npc.local_ai[0] = 0.0;
             }
         }
-        // `:19445-19449` — the exit: `num2 > 700 || collideX || collideY`.
+        // `:19495-19499` — the exit: `num2 > 700 || collideX || collideY`.
         // The collide flags come from the previous tick's tile move
         // (`UpdateCollision`, the C# order), so a wall can end the dash.
         if num2 > 700.0 || npc.collide_x || npc.collide_y {
-            // `:19447` — `noTileCollide = true`.
+            // `:19497` — `noTileCollide = true`.
             npc.local_ai[0] = 1.0;
             npc.ai[0] = 0.0;
         }
     }
-    // `:19451-19502` — the state-3 hover is dead in the vanilla AI (no
+    // `:19501-19553` — the state-3 hover is dead in the vanilla AI (no
     // code sets `ai[0] = 3` for the fists) and is not carried (ANALYSIS).
 
     // The `noTileCollide`/tile step — the `update_golem` shared tail the
     // fists rode pre-axis. `AI_047_GolemFist` never writes `direction`/
     // `spriteDirection` (the `TargetClosest` calls own `facing`; `sprite_dir`
-    // keeps the ctor's `-1`, `NPC.cs:6515`), so the pre-axis velocity-sign
+    // keeps the ctor's `-1`, `NPC.cs:6529`), so the pre-axis velocity-sign
     // facing write is dropped.
     if npc.local_ai[0] != 0.0 {
         // `noTileCollide` — the raw add (`NPC.cs:91729-91742`).
         npc.x += npc.vx;
         npc.y += npc.vy;
     } else {
-        // `UpdateCollision` (`NPC.cs:93820-93823`) + `Collision_MoveWhileDry`
-        // (`:93874-93890`): `ApplyTileCollision` zeroes the blocked axis,
-        // then the latches are derived from the velocity DELTA
-        // (`oldVelocity.X != velocity.X`), the `Collision.up` ceiling clamp
-        // applies (`velocity.Y = 0.01f`), and the resolved velocity
-        // integrates. `type == 247/248` are excluded from the slope/stair
-        // pass at `:93855`, so the flat rect probe is the whole move.
-        npc.collide_x = false;
-        npc.collide_y = false;
-        let old_vx = npc.vx;
-        let old_vy = npc.vy;
-        let nx = npc.x + npc.vx;
-        if !crate::player::collides_rect(world, nx, npc.y, w, h) {
-            npc.x = nx;
-        } else {
+        // `UpdateCollision` (`NPC.cs:93805-93863`) + `Collision_MoveNormal`
+        // (`:94006-94009`): `Collision.TileCollision(cPosition, velocity, w,
+        // h, fall, fall)` (`Collision.cs:2299-2460`) clips the velocity to the
+        // remaining gap so the box lands flush against the hit tile; the
+        // latches come from the velocity delta, the `Collision.up` ceiling
+        // clamp sets `velocity.Y = 0.01f` (`:93876-93879`), and the resolved
+        // velocity integrates (`:93888-93890`, `:94085-94087`). `type ==
+        // 247/248` return `fall = true` (`:94271-94274`, so solid-top
+        // platforms do not stop them) and skip the slope/stair pass
+        // (`:93855`); the wet/dry split is `Collision_MoveWhileWet`
+        // 0.5 / 0.25 / 0.375 (`:94068-94088`, `:93828-93850`).
+        if (npc.vx as f64) < 0.005 && (npc.vx as f64) > -0.005 {
             npc.vx = 0.0;
         }
-        let ny = npc.y + npc.vy;
-        if !crate::player::collides_rect(world, npc.x, ny, w, h) {
-            npc.y = ny;
+        // `:93808-93819` — the water probe sets `wet` and the honey/shimmer
+        // latches (cleared while dry) BEFORE `oldVelocity` is captured.
+        let (wet, honey_probe, shimmer_probe) =
+            crate::npc_ai_slime::wet_collision(world, npc.x, npc.y, w as i32, h as i32);
+        let was_wet = npc.wet;
+        npc.wet = wet;
+        if wet {
+            npc.honey_wet |= honey_probe;
+            npc.shimmer_wet |= shimmer_probe;
         } else {
-            // `:93876-93879` — `if (Collision.up) velocity.Y = 0.01f`
-            // (an up-move hit keeps the 0.01 nudge, not a plain zero).
-            npc.vy = if old_vy < 0.0 { 0.01 } else { 0.0 };
+            npc.lava_wet = false;
+            npc.honey_wet = false;
+            npc.shimmer_wet = false;
+            // `:94460-94463` — leaving water halves velocity.X.
+            if was_wet {
+                npc.vx *= 0.5;
+            }
         }
-        // `:93880-93887` — the latches come from the resolved velocity.
-        npc.collide_x = npc.vx != old_vx;
-        npc.collide_y = npc.vy != old_vy;
+        if npc.wet_count > 0 {
+            npc.wet_count -= 1;
+        }
+        npc.old_vx = npc.vx;
+        npc.old_vy = npc.vy;
+        let old_vx = npc.vx;
+        let old_vy = npc.vy;
+        npc.collide_x = false;
+        npc.collide_y = false;
+        let tc = crate::collision::tile_collision(
+            world, [npc.x, npc.y], [npc.vx, npc.vy], w, h, true, true,
+        );
+        npc.vx = tc.vel[0];
+        npc.vy = tc.vel[1];
+        let (mut mx, mut my);
+        if npc.wet {
+            if tc.up {
+                npc.vy = 0.01;
+            }
+            let slow = if npc.shimmer_wet {
+                0.375
+            } else if npc.honey_wet {
+                0.25
+            } else {
+                0.5
+            };
+            mx = npc.vx * slow;
+            my = npc.vy * slow;
+            if npc.vx != old_vx {
+                mx = npc.vx;
+            }
+            if npc.vy != old_vy {
+                my = npc.vy;
+            }
+            npc.collide_x = npc.vx != old_vx;
+            npc.collide_y = npc.vy != old_vy;
+        } else {
+            if tc.up {
+                npc.vy = 0.01;
+            }
+            npc.collide_x = npc.vx != old_vx;
+            npc.collide_y = npc.vy != old_vy;
+            mx = npc.vx;
+            my = npc.vy;
+        }
+        npc.old_x = npc.x;
+        npc.old_y = npc.y;
+        npc.old_direction = npc.facing;
+        npc.x += mx;
+        npc.y += my;
     }
 }
 

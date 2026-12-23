@@ -1260,6 +1260,8 @@ pub fn draw_hud(
         &crate::creative::CreativePowers,
         // (windSpeedCurrent, windSpeedTarget, cloudAlpha, maxRaining)
         (f32, f32, f32, f32),
+        // (`Main.netMode`, `Main.countsAsHostForGameplay[Main.myPlayer]`)
+        (u8, bool),
     )>,
     // `Player.CurrentLoadoutIndex` (`Player.cs:3207`) — the equipment-slot
     // palette + the loadout buttons' active frame.
@@ -1293,7 +1295,8 @@ pub fn draw_hud(
     portrait_preference: u8,
     portrait_lycanthrope: bool,
     // W4-f30 — the Dryad's Stardew bit (`NPCInteractions.cs:79-103`): the
-    // "Purify" button shows while the cola is held + the Dryad is the talk
+    // "Give Cola" button (`StardewTalk.GiveColaButtonText`, `:92-95`) shows
+    // while the cola is held + the Dryad is the talk
     // NPC (the caller folds `CanDryadPlayStardewAnimation`).
     stardew_button: bool,
     // `Main.item[]` — the dropped-item hover walk (`DrawMouseOver`,
@@ -2353,11 +2356,11 @@ pub fn draw_hud(
         // (`Main.cs:43624-43635`).
         hotbar_lock_text = chrome::hotbar_lock_hover_text(*hotbar_lock_hover, hb_locked);
         if hotbar_lock_tick {
-            chest_panel.audio.play("Menu_Tick"); // `:42515` → `:3244`
+            chest_panel.audio.play("Menu_Tick"); // `:43648` → `:3456`
         }
         // `Main.DrawBuilderAccToggles`' block-replacement + torch-biome icons
         // (`Main.cs:48665`): the shared `toggleAccMouseOver` int latch
-        // (`DoStatefulTickSound(ref int, state)`, `:3249-3259`) lives in
+        // (`DoStatefulTickSound(ref int, state)`, `:3461-3471`) lives in
         // `builder_toggles::draw_builder_acc_toggles_with_latch` (F539 c2424,
         // `app/frame/draw.rs`); draw_hud only paints the two side icons.
         let _ = chrome::draw_block_replace_icon(
@@ -2718,7 +2721,13 @@ pub fn draw_hud(
     // Creative toggle draw only under `journey_draw_visible` (c2534).
     let mut journey_hover: Option<journey::Hover> = None;
     if journey_draw_visible(inventory_open, options_window_open) {
-        if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining))) = journey {
+        if let Some((jm, tracker, powers, (wind_current, wind_target, cloud_alpha, max_raining), (net_mode, counts_as_host))) = journey {
+            // c22664: the live `TooltipWorld` the duplication search scans
+            // (`ItemFilters.BySearch.FitsFilter` → `GetLinesInfo`).
+            let journey_world = tooltip_lines2::TooltipWorld {
+                npc_shop: shop.is_some(),
+                ..tooltip_world
+            };
             journey_hover = Some(journey::draw(
                 r,
                 lookups,
@@ -2734,6 +2743,9 @@ pub fn draw_hud(
                 cloud_alpha,
                 max_raining,
                 player,
+                net_mode,
+                counts_as_host,
+                &journey_world,
             ));
         }
     }

@@ -1198,8 +1198,8 @@ pub(crate) fn plant_surface_flora(world: &mut World, rng: &mut Rng, width: i32, 
 #[allow(dead_code)]
 pub(crate) fn plant_cacti(world: &mut World, rng: &mut Rng, map: &SurfaceMap, width: i32) {
     // --- desert cacti -------------------------------------------------------
-    // Tile 80 has its own 7x3 frame grid, so it is flagged important and framed by
-    // hand: y=0 top, y=18 middle, y=36 base.
+    // Tile 80 is NOT frame-important (`Main.cs:7969-7971` skips 80): it is
+    // framed by `CactusFrame`; the 7x3 grid here is y=0 top, 18 middle, 36 base.
     let desert_enabled = map.desert_enabled;
     let desert_start = map.desert_start;
     let desert_end = map.desert_end;

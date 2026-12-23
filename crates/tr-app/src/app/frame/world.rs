@@ -1304,6 +1304,14 @@ impl App {
     /// loop (the port's worldgen completes before it starts).
     pub(super) fn animate_tiles_phase(&mut self, _dt: f32) {
         self.phase("animate_tiles");
+        // `Main.DoUpdate_AnimateWalls` (`Main.cs:17424`, body
+        // `:19611-19823`) runs right before `AnimateTiles` (`:17425`) once
+        // per accepted 60 Hz update — frozen on the focus-pause return
+        // (`:17402-17413`) and the capture gate (`:17161-17165`) because
+        // this phase only runs in their `!` branches. The wall pass reads
+        // this integer tick count instead of `(anim_time * 60.0) as i32`
+        // (c20962/c20963).
+        self.scratch.wall_anim_ticks = self.scratch.wall_anim_ticks.wrapping_add(1);
         let wind = self.wind.speed_current;
         let rng = self.rngs.global();
         let step = &mut self.tile_anim_step;

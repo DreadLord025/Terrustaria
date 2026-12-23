@@ -33,7 +33,7 @@ pub fn downgrade_trwld_to(bytes: &mut Vec<u8>, version: u32) {
     tr_core::save::downgrade_trwld_header(bytes, version);
 }
 
-/// A 200x200 world with the dirt ground at y=120.
+/// A 200x200 world with the stone (TileID 1) ground at y=120.
 pub fn ground() -> World {
     let mut w = World::new("t".into(), 200, 200);
     for x in 0..200 {
@@ -49,8 +49,8 @@ pub fn ground() -> World {
     w
 }
 
-/// Builds a wooden room with the plank walls (27), a wood frame and the
-/// furniture kinds listed on the floor.
+/// Builds a room with the plank walls (WallID 27), a silver-block frame
+/// (TileID 9) and the furniture kinds listed on the floor.
 pub fn build_furnished_room(w: &mut World, x0: i32, y0: i32, w_: i32, h: i32) {
     build_furnished_room_with(w, x0, y0, w_, h, &[15, 14, 4, 10]);
 }

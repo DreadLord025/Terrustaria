@@ -1,8 +1,12 @@
 //! S1-G-1 wave D: the pylon / master-trophy / void-lens special tile passes.
 //!
-//! C# `TileDrawing.PostDrawTiles(solidLayer: false)` (`TileDrawing.cs:419-447`)
+//! C# `TileDrawing.PostDrawTiles(solidLayer: false)`
+//! (`decompiled/Terraria/GameContent/Drawing/TileDrawing.cs:419-447`,
+//! file header 1.4.6.2: 9860 lines)
 //! draws the deferred special-point families after the tile layers; this module
-//! ports three of them 1:1:
+//! ports three of them 1:1 (every `TileDrawing.cs` anchor below lives in
+//! `decompiled/Terraria/GameContent/Drawing/`, `VoidLensHelper.cs` in
+//! `decompiled/Terraria/GameContent/`):
 //! * `DrawTeleportationPylons` (`TileDrawing.cs:8825-8893`) — the pylon crystal
 //!   (`TextureAssets.Extra[181]`) with its bobbing 6-copy glow ring,
 //! * `DrawMasterTrophies` (`TileDrawing.cs:8781-8823`) — the boss relic

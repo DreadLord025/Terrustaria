@@ -243,9 +243,9 @@ pub fn ai_style13_net(
     // `WorldGen.cs:64180` refuses a protected hit cell, the set clears
     // each tick at `Main.cs:18191`).
     tr_core::edit::protect_spot(num211, num212);
-    // `:22635` — TargetClosest (faceTarget default true, aiStyle 13).
+    // `:22761` — TargetClosest (faceTarget default true, aiStyle 13).
     target_closest(npc, world, players, true, 13, ticker);
-    // `:22636-22659` — the per-type accel/range pair.
+    // `:22762-22785` — the per-type accel/range pair.
     let mut num213 = 0.035f32;
     let mut num214 = 150f32;
     if npc_type == 43 {
@@ -265,7 +265,7 @@ pub fn ai_style13_net(
         num214 = 350.0;
         num213 = 0.15;
     }
-    // `:22660-22668` — the enrage ladder (the DOUBLE ×1.3 then int).
+    // `:22786-22794` — the enrage ladder (the DOUBLE ×1.3 then int).
     npc.ai[2] += 1.0;
     if npc.ai[2] > 300.0 {
         num214 = ((num214 as f64) * 1.3) as i32 as f32;
@@ -273,7 +273,7 @@ pub fn ai_style13_net(
             npc.ai[2] = 0.0;
         }
     }
-    // `:22669-22678` — the anchor centre + the INTEGER-half delta,
+    // `:22795-22804` — the anchor centre + the INTEGER-half delta,
     // clamped to the range by the reciprocal-first multiply.
     let (w, h) = npc.size();
     let anchor_x = (num211 * 16 + 8) as f32;
@@ -288,7 +288,7 @@ pub fn ai_style13_net(
     let pcy = p.y + p.height as f32 / 2.0;
     let mut num215 = pcx - (w as i32 / 2) as f32 - anchor_x;
     let mut num216 = pcy - (h as i32 / 2) as f32 - anchor_y;
-    // `:22672` — `(float)Math.Sqrt(num215 * num215 + num216 * num216)`:
+    // `:22798` — `(float)Math.Sqrt(num215 * num215 + num216 * num216)`:
     // the sum computes in f32, then widens for the double sqrt and
     // casts back (the port's widen-then-sqrt convention).
     let mut num217 = ((num215 * num215 + num216 * num216) as f64).sqrt() as f32;

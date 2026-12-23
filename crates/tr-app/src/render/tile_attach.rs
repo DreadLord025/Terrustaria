@@ -241,6 +241,10 @@ impl<'a> ShadowSeams<'a> {
             into_render_targets: false,
             gfx_quality: self.inputs.gfx_quality,
             dev_light_tiles_cheat: false,
+            // `DebugOptions.ShowUnbreakableWall` (`DebugOptions.cs:38`,
+            // default `false`; the `/showunbreakablewall` debug command is
+            // unported) — the `:522` gate's wall-350 arm.
+            show_unbreakable_wall: false,
             // `Main.martianLight` (`TileDrawing.cs:503-504`): the live value
             // the fused pass reads, threaded through `ShadowInputs`.
             martian_light: self.inputs.martian_light,

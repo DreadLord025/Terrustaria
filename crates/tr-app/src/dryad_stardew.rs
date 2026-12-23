@@ -10,17 +10,19 @@
 //! `NPCChatPanel.cs:197-215`).
 //!
 //! The gift: holding the Joja Cola (5275) while talking to the Dryad (20,
-//! not already in the animation state 24) shows the "Purify" button; the
+//! not already in the animation state 24) shows the "Give Cola" button
+//! (`StardewTalk.GiveColaButtonText`, `NPCInteractions.cs:92-95`); the
 //! click consumes one cola (`Player.ConsumeItem(5275, reverseOrder: true)`,
 //! `Player.cs:9338-9377`), sets the Dryad to the animation state 24, spawns
 //! the Junimo (projectile 995, aiStyle 192) and fires progression 46.
 //!
-//! Remaining deferred halves (cited, docs/ANALYSIS.md "The Dryad Joja bit (W4-f30)"):
+//! Remaining deferred half (cited, docs/ANALYSIS.md "The Dryad Joja bit (W4-f30)"):
 //! the `NetMessage.SendData(144)` client relay (the port's host path runs
-//! `HaveDryadDoStardewAnimation` directly), and the `DryadPurification`
-//! world-status button (`NPCInteractions.cs:105-130`, registered `:519`; the
-//! purity report `lang::dryad_world_status_dialog` is already ported, but the
-//! button/click arm is not wired in `ui/npc_chat.rs` / `app/clicks.rs`).
+//! `HaveDryadDoStardewAnimation` directly). The `DryadPurification`
+//! world-status button (`NPCInteractions.cs:105-130`, registered `:519`) is
+//! wired end to end: `ui/npc_chat.rs` (`live_interactions` / label `inter[49]`)
+//! and `app/clicks.rs` (portrait hop, sound 12,
+//! `lang::dryad_world_status_dialog`, special event 27 when entirely pure).
 //!
 //! The Junimo's AI_192 fall/opacity animation is ported and live:
 //! `AI_192_GetJuminoFall` / `AI_192_JuminoAnimation` (`Projectile.cs:42196-42340`)
@@ -35,11 +37,11 @@ use crate::npc::{Npc, NpcKind};
 /// item is the Joja Cola (5275), the talk NPC is the Dryad (20) and she is
 /// not already in the animation state 24.
 ///
-/// Kind-only form: the C# gate is `!heldItem.IsAir && heldItem.type == 5275`
-/// (`Item.cs:379-389` — `IsAir` is true when `stack <= 0`), so callers that
-/// have the slot must use `can_dryad_play_stardew_animation_slot` (pub(crate);
-/// the UI gates in `app/clicks.rs` / `app/frame/draw.rs` must pass the
-/// selected slot, not the kind alone).
+/// Kind-only form (no `IsAir`/stack information — tests and the slot-aware
+/// wrapper): the C# gate is `!heldItem.IsAir && heldItem.type == 5275`
+/// (`Item.cs:379-389` — `IsAir` is true when `stack <= 0`), so production
+/// callers use `can_dryad_play_stardew_animation_slot` (pub(crate)); the UI
+/// gates in `app/clicks.rs` / `app/frame/draw.rs` pass the selected slot.
 pub fn can_dryad_play_stardew_animation(held_kind: u16, talk_npc: Option<&Npc>) -> bool {
     match talk_npc {
         Some(n) => n.kind == NpcKind::Dryad && n.ai[0] != 24.0 && held_kind == 5275,

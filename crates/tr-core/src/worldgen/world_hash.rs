@@ -824,7 +824,7 @@ mod tests {
     // long worms on the 512² world; deferred to the gate.
     // W4-d101 pass 7 (code-only): `Rock Layer Caves` (`:12107-12161`) — 34
     // deep worms on the 512² world; deferred to the gate.
-    // W4-d101 pass 8 (code-only): `Generate Ice Biome` (`:12312-12422`) —
+    // W4-d101 pass 8 (code-only): `Generate Ice Biome` (`:12354-12464`) —
     // the snow walk retypes the eastern band (the Reset origin draws land
     // in [0.6, 0.75]·width) and its fringe drip reaches below the lava
     // line; deferred to the gate.
@@ -886,7 +886,7 @@ mod tests {
     // band on every world ≥20 wide (the 512 world qualifies), so this pin
     // moves BY DESIGN; deferred to the gate.
     // W4-d102 pass 9 (code-only): the Wood Tree Walls sweep
-    // (`WorldGen.cs:15717-15749`, `passes2.rs::pass_wood_tree_walls`)
+    // (`WorldGen.cs:15717-15749`, `living_trees.rs::wood_tree_walls`)
     // lands after `living trees` — draws nothing; wall 244 fills the
     // living-wood 191 interiors wherever the Living Trees step planted
     // them (the 512 world's count roll can rescue one tree). If a tree

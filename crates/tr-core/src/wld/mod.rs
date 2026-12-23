@@ -7720,7 +7720,7 @@ mod tests {
 
     /// W4-f45 — `boughtCat/Dog/Bunny` land at tail 2021/2022/2023
     /// (`WorldFile.cs:1409-1411`) and follow the v217 read gate (`:2382-2393`).
-    /// The license use-setters (`Player.cs:45352-45366`) ride the item-use lane
+    /// The license use-setters (`Player.cs:45824-45838`) ride the item-use lane
     /// (the f43 consumers read the latches).
     #[test]
     fn w4_f45_the_pet_licenses_land_and_gate() {
@@ -7769,7 +7769,7 @@ mod tests {
     /// tail 2036/2037 (`WorldFile.cs:1424-1425`) and follow the v259/v260 read
     /// gates (`:2442-2457`). The g89b boosters lane co-claims the consumers
     /// (`npc_ai_town.rs`'s `combat_book_two` env); the use-setters
-    /// (`Player.cs:45337-45383`) ride the item-use lane.
+    /// (`Player.cs:45809-45821`, `:45840-45850`) ride the item-use lane.
     #[test]
     fn w4_f45_the_booster_pair_lands_and_gates() {
         let mut data = fixture();
@@ -8214,6 +8214,36 @@ mod tests {
             "the legacy rack item is re-created: {:?}",
             rack.data
         );
+        assert_eq!(old_rack_items, vec![(20, 20, 100, 0)]);
+    }
+
+    /// c29674 / c29675: the old weapons-rack item runs `item.SetDefaults(type)`
+    /// (`Item.cs:40853-40864` -> `netDefaults` `:1206-1362`), not a u16 clamp:
+    /// `frameX4 = 5099` decodes to type `-1`, which is Gold Pickaxe 3521.
+    /// `frameX5 = 25043` takes the `>= 25000` arm -> prefix 43, and the raw
+    /// int pair rides `old_rack_items` for the app-side `Item.Prefix` roll.
+    #[test]
+    fn c29674_old_rack_negative_type_maps_through_net_defaults() {
+        use crate::tile_entities::{TeData, TeKind};
+        let mut world = World::new("Rack".into(), 30, 30);
+        for m in 0..3 {
+            for n in 0..3 {
+                world.tiles[world.index(10 + m, 10 + n)] =
+                    tile(334, (m as i16) * 18, (n as i16) * 18);
+            }
+        }
+        world.tiles[world.index(10, 11)].frame_x = 5099; // % 5000 - 100 = -1
+        world.tiles[world.index(11, 11)].frame_x = 25043; // - 25000 = 43
+        let mut old_rack_items = Vec::new();
+        convert_old_tile_entities(&mut world, &mut old_rack_items);
+        let rack = world.tile_entities.get_at(10, 10).expect("rack entity");
+        assert_eq!(rack.kind, TeKind::WeaponsRack);
+        assert!(
+            matches!(&rack.data, TeData::Item(Some(i)) if i.kind == 3521 && i.prefix == 43 && i.stack == 1),
+            "type -1 via netDefaults is 3521 (Gold Pickaxe): {:?}",
+            rack.data
+        );
+        assert_eq!(old_rack_items, vec![(10, 10, -1, 43)]);
     }
 
     /// `TEDisplayDoll.SetInventoryFromMannequin` (`TEDisplayDoll.cs:872-889`)

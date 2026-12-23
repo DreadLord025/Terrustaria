@@ -1,7 +1,8 @@
 //! The Blowfish + BCrypt `CryptRaw` port — `decompiled/BCrypt/Net/BCrypt.cs`
-//! (`Encipher` `:49-62`, `StreamToWord` `:64-73`, `Key` `:83-105`, `EKSKey`
-//! `:107-134`, `CryptRaw` `:136-181`). The two init tables below are transcribed
-//! mechanically from the C# statics (`POrig` `:186-190`, `SOrig` `:191-296`) — they
+//! (`Encipher` `:182-203`, `StreamToWord` `:205-214`, `InitializeKey` `:216-222`,
+//! `Key` `:224-246`, `EKSKey` `:248-275`, `CryptRaw` `:277-322`). The two init
+//! tables below are transcribed mechanically from the C# statics (`POrig`
+//! `:16-20`, `SOrig` `:22-127`) — they
 //! are the standard pi-derived Blowfish constants (`POrig[0] = 608135816`,
 //! `SOrig[0] = 3509652390`), pinned here so no table is ever re-typed by hand.
 //!
@@ -145,13 +146,13 @@ pub(crate) const S_ORIG: [u32; 1024] = [
     2429876329, 2791104160, 1057563949, 3255363231, 3075367218, 3463963227, 1469046755, 985887462,
 ];
 
-/// `BCrypt.BfCryptCiphertext` (`BCrypt.cs:297`) — the 6-word block
-/// `CryptRaw` encrypts: the ASCII "OrpheanBeholder" as big-endian u32 words.
+/// `BCrypt.BfCryptCiphertext` (`BCrypt.cs:129`) — the 6-word block
+/// `CryptRaw` encrypts: the ASCII "OrpheanBeholderScryDoubt" as big-endian u32 words.
 pub(crate) const BF_CRYPT_CIPHERTEXT: [u32; 6] = [1332899944, 1700884034, 1701343084, 1684370003, 1668446532, 1869963892];
 
 // --- the algorithm ---------------------------------------------------------
 
-/// `BCrypt.Encipher` (`BCrypt.cs:49-62`) — the textbook Blowfish round; the
+/// `BCrypt.Encipher` (`BCrypt.cs:182-203`) — the textbook Blowfish round; the
 /// in/out pair is the classic `L ^= P[0]` / 16 half-rounds / swap shape.
 fn encipher(p: &mut [u32; 18], s: &mut [u32; 1024], block: &mut [u32; 2]) {
     let mut l = block[0];
@@ -159,9 +160,9 @@ fn encipher(p: &mut [u32; 18], s: &mut [u32; 1024], block: &mut [u32; 2]) {
     l ^= p[0];
     // 16 half-rounds: `R ^= F(L) ^ P[2k+1]` then `L ^= F(R) ^ P[2k+2]` for
     // k = 0..8, each half advancing the pair — the textbook Blowfish shape
-    // (`BCrypt.cs:49-62`).
+    // (`BCrypt.cs:182-203`).
     for k in 0..8 {
-        // `BCrypt.cs:52-59`: the C# evaluates `((S0 + S1) ^ S2) + S3` in
+        // `BCrypt.cs:190-193`: the C# evaluates `((S0 + S1) ^ S2) + S3` in
         // unchecked u32 — the additions wrap at 32 bits, so each step must
         // wrap (a u64 intermediate would carry past the first overflow).
         let f = (s[(l >> 24) as usize]
@@ -179,7 +180,7 @@ fn encipher(p: &mut [u32; 18], s: &mut [u32; 1024], block: &mut [u32; 2]) {
     block[1] = l;
 }
 
-/// `BCrypt.StreamToWord` (`BCrypt.cs:64-73`) — 4 bytes big-endian with the
+/// `BCrypt.StreamToWord` (`BCrypt.cs:205-214`) — 4 bytes big-endian with the
 /// wraparound offset advanced *after* each byte (`& 0xff` masking via the
 /// u32 casts).
 fn stream_to_word(data: &[u8], offset: &mut usize) -> u32 {
@@ -191,7 +192,7 @@ fn stream_to_word(data: &[u8], offset: &mut usize) -> u32 {
     word
 }
 
-/// `BCrypt.Key` (`BCrypt.cs:83-104`) — the P/S key schedule.
+/// `BCrypt.Key` (`BCrypt.cs:224-246`) — the P/S key schedule.
 fn key(key_bytes: &[u8], p: &mut [u32; 18], s: &mut [u32; 1024]) {
     let mut block = [0u32; 2];
     let mut offset = 0usize;
@@ -200,7 +201,7 @@ fn key(key_bytes: &[u8], p: &mut [u32; 18], s: &mut [u32; 1024]) {
         p[2 * i + 1] ^= stream_to_word(key_bytes, &mut offset);
     }
     // One P schedule, then the S schedule (`Key`'s two loops,
-    // `BCrypt.cs:95-104`) — the duplicated P loop was the bug that made
+    // `BCrypt.cs:234-245`) — the duplicated P loop was the bug that made
     // every later byte diverge.
     for i in 0..9 {
         encipher(p, s, &mut block);
@@ -214,7 +215,7 @@ fn key(key_bytes: &[u8], p: &mut [u32; 18], s: &mut [u32; 1024]) {
     }
 }
 
-/// `BCrypt.EKSKey` (`BCrypt.cs:107-134`) — the expensive key schedule over
+/// `BCrypt.EKSKey` (`BCrypt.cs:248-275`) — the expensive key schedule over
 /// the salt.
 fn eks_key(salt: &[u8], key_bytes: &[u8], p: &mut [u32; 18], s: &mut [u32; 1024]) {
     let mut offset = 0usize;
@@ -232,7 +233,7 @@ fn eks_key(salt: &[u8], key_bytes: &[u8], p: &mut [u32; 18], s: &mut [u32; 1024]
         p[2 * i + 1] = block[1];
     }
     // One salt offset for BOTH loops (`EKSKey`'s single `offset2`,
-    // `BCrypt.cs:110-133`): resetting it before the S schedule is the one
+    // `BCrypt.cs:251-274`): resetting it before the S schedule is the one
     // silent divergence that flips every later byte.
     for i in 0..512 {
         block[0] ^= stream_to_word(salt, &mut salt_off);
@@ -243,33 +244,34 @@ fn eks_key(salt: &[u8], key_bytes: &[u8], p: &mut [u32; 18], s: &mut [u32; 1024]
     }
 }
 
-/// `BCrypt.InitializeKey` (`BCrypt.cs:75-81`) — fresh P/S from the originals.
+/// `BCrypt.InitializeKey` (`BCrypt.cs:216-222`) — fresh P/S from the originals.
 fn init_key(p: &mut [u32; 18], s: &mut [u32; 1024]) {
     p.copy_from_slice(&P_ORIG);
     s.copy_from_slice(&S_ORIG);
 }
 
-/// `BCrypt.CryptRaw` (`BCrypt.cs:136-181`) — the raw (no `$2a$` wrapper)
+/// `BCrypt.CryptRaw` (`BCrypt.cs:277-322`) — the raw (no `$2a$` wrapper)
 /// hash: `EKSKey` then `rounds × Key(key) + Key(salt)`, then 64×3 enciphers
 /// of the ciphertext block. `workFactor` is the BCrypt cost (the game uses
 /// 4 ⇒ 16 rounds). The argument guards mirror `CryptRaw`'s checks
-/// (`BCrypt.cs:141-153`) so a bad round count / salt length / empty key
+/// (`BCrypt.cs:282-294`) so a bad round count / salt length / empty key
 /// fails loudly instead of shift-panicking, hanging, or wrapping the offset.
 pub fn crypt_raw(input_bytes: &[u8], salt_bytes: &[u8], work_factor: u32) -> [u8; 24] {
     // `if (workFactor < 4 || workFactor > 31) throw new ArgumentException(
-    // "Bad number of rounds", "workFactor")` (`BCrypt.cs:141-144`) — also
-    // covers `(uint)(1 << workFactor) < 1` (`:149-153`); a Rust `1u32 << 32`
+    // "Bad number of rounds", "workFactor")` (`BCrypt.cs:282-285`) — also
+    // covers `(uint)(1 << workFactor) < 1` (`:290-294`); a Rust `1u32 << 32`
     // would panic in debug and wrap to 1 in release, and `31` is 2^31 rounds.
     if !(4..=31).contains(&work_factor) {
         panic!("Bad number of rounds");
     }
     // `if (saltBytes.Length != 16) throw new ArgumentException("Bad salt
-    // Length", "saltBytes")` (`BCrypt.cs:145-148`).
+    // Length", "saltBytes")` (`BCrypt.cs:286-289`).
     if salt_bytes.len() != 16 {
         panic!("Bad salt Length");
     }
-    // `StreamToWord` divides by `data.Length` (`BCrypt.cs:70`), so an empty
-    // key throws `DivideByZeroException` there; reject it explicitly here.
+    // `StreamToWord` indexes `data[offset]` (`BCrypt.cs:210`) before the
+    // `% data.Length` (`:211`), so an empty key throws `IndexOutOfRangeException`
+    // there; reject it explicitly here.
     if input_bytes.is_empty() {
         panic!("Bad input Length");
     }
@@ -302,19 +304,26 @@ pub fn crypt_raw(input_bytes: &[u8], salt_bytes: &[u8], work_factor: u32) -> [u8
 mod tests {
     use super::*;
 
-    /// The BCrypt.Net reference shape: a `$2a$04$` hash over the empty key
-    /// is the standard test vector the C# library itself would produce —
-    /// `CryptRaw(b"", salt, 4)` under the game's own salt. Pinned so the
-    /// table transcription is provable.
+    /// `CryptRaw` returns the raw 24-byte block (no `$2a$` wrapper, no empty-key
+    /// special case — C# `StreamToWord` indexes `data[offset]` at `BCrypt.cs:210`
+    /// and throws before the modulo). Pins `crypt_raw(b"key", salt, 4)` so the
+    /// table transcription is provable, plus determinism/sensitivity checks.
     #[test]
     fn crypt_raw_matches_the_reference_shape() {
-        // The 24-byte contract + determinism: the raw block for a sample
+        // The 24-byte contract + a pinned reference block for the sample
         // key/salt pair (work factor 4 = 16 rounds, the game's cost). The
-        // C# `StreamToWord` divides by `data.Length`, so an EMPTY key is
-        // invalid there too — the port's test uses a real key.
+        // C# `StreamToWord` throws on an EMPTY key (`BCrypt.cs:210`), so the
+        // port's test uses a real key (the empty key is rejected by the guard).
         let salt: &[u8] = b"abcdefghijklmnop";
         let out = crypt_raw(b"key", salt, 4);
         assert_eq!(out.len(), 24);
+        assert_eq!(
+            out,
+            [
+                32, 37, 233, 1, 212, 93, 157, 9, 21, 19, 10, 164, 144, 186, 76, 81, 116, 8, 231,
+                143, 166, 151, 174, 134
+            ]
+        );
         assert_eq!(crypt_raw(b"key", salt, 4), out);
         // A different salt must give a different block (the EKS is live).
         let mut salt2 = b"abcdefghijklmnop".to_vec();
@@ -324,9 +333,27 @@ mod tests {
         assert_ne!(crypt_raw(b"key", salt, 5), out);
     }
 
+    #[test]
+    #[should_panic(expected = "Bad number of rounds")]
+    fn crypt_raw_rejects_a_bad_work_factor() {
+        let _ = crypt_raw(b"key", b"abcdefghijklmnop", 3);
+    }
+
+    #[test]
+    #[should_panic(expected = "Bad salt Length")]
+    fn crypt_raw_rejects_a_bad_salt_length() {
+        let _ = crypt_raw(b"key", b"short", 4);
+    }
+
+    #[test]
+    #[should_panic(expected = "Bad input Length")]
+    fn crypt_raw_rejects_an_empty_key() {
+        let _ = crypt_raw(b"", b"abcdefghijklmnop", 4);
+    }
+
     /// The golden vector that proves the port matches the game's *semantics*
     /// (the non-NUL-terminated key walk): `to_secret("pumpkinseason")` is
-    /// `halloweenGen`'s registered code (`WorldGen.cs:3051`).
+    /// `halloweenGen`'s registered code (`WorldGen.cs:387`).
     #[test]
     fn the_pumpkinseason_vector_matches_the_registered_code() {
         assert_eq!(
@@ -336,7 +363,7 @@ mod tests {
     }
 
     /// The second golden vector: `arachnophobia` is `noSpiderCaves`'s
-    /// registered code (`WorldGen.cs:3043`).
+    /// registered code (`WorldGen.cs:371`).
     #[test]
     fn the_arachnophobia_vector_matches_the_registered_code() {
         assert_eq!(

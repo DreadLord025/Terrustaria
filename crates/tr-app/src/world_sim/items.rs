@@ -32,8 +32,8 @@ const CANT_TAKE_LUNCH_MONEY: &[u16] = &[
 
 /// `NPCID.Sets.CanConvertIntoCopperSlimeTownNPC` (`NPCID.cs:10120`):
 /// `CreateBoolSet(1, 302, 335, 336, 333, 334)` — the Blue Slime (1) and the
-/// five zombie/skeleton family rows a dropped Copper Shortsword (89) /
-/// Chain Knife (3507) converts into the Copper Town Slime
+/// five zombie/skeleton family rows a dropped Copper Helmet (89) /
+/// Copper Shortsword (3507) converts into the Copper Town Slime
 /// (`WorldItem.GetPickedUpByMonsters_Special`, `WorldItem.cs:1105`).
 const CAN_CONVERT_COPPER_SLIME: &[u16] = &[1, 302, 335, 336, 333, 334];
 
@@ -1225,7 +1225,7 @@ pub(crate) fn update_items(app: &mut App, dt: f32) {
             }
             // W4-g15 lane 5 — `GetPickedUpByMonsters_Special`
             // (`WorldItem.cs:414-416`, `:1098-1128`): a dropped Copper
-            // Shortsword (89) / Chain Knife (3507) touching a convertible
+            // Helmet (89) / Copper Shortsword (3507) touching a convertible
             // hostile NPC while the Copper Town Slime is locked is consumed
             // and drives `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`) on
             // the first matching slot: `unlockedSlimeCopperSpawn = true`,
@@ -3020,7 +3020,7 @@ mod shimmer_tests {
     }
 
     #[test]
-    fn a_drop_in_shimmer_transforms_on_the_ninetieth_tick() {
+    fn a_drop_in_shimmer_transforms_on_the_ninety_second_tick() {
         let mut app = shimmer_world();
         app.items.push(resting_drop(11, 3)); // Iron Ore → Tin Ore (the set)
         // Doc-sweep lane 36 re-pin (91 → 92): `UpdateShimmer` (`:403`) reads
@@ -4410,16 +4410,20 @@ mod wet_seed_tests {
         app
     }
 
-    /// c2793 — `Item.NewItem` (`Item.cs:41929`) seeds
+    /// c2793 — C# `Item.NewItem` (`Item.cs:41929`) seeds
     /// `worldItem.wet = Collision.WetCollision(...)` at spawn, BEFORE the
     /// first `WorldItem.UpdateItem` reads the gravity ladder
-    /// (`WorldItem.cs:388-405`). A drop spawned straight into water through
-    /// the world-less `spawn_item_drop_px` seam is wet on its first tick:
-    /// the wet gravity arm applies at once and there is no phantom entry
-    /// splash (`WorldItem.cs:891-898` requires `!wet`), so `wetCount` stays
-    /// 0 and the `UpdateItems` stream is untouched (kind 2 is draw-free).
+    /// (`WorldItem.cs:388-405`). The port's world-less spawn seams
+    /// (`spawn_item_drop_px` / `spawn_item_drop_at_with_prefix`) cannot probe
+    /// the world and deliberately leave `wet = false`; the top of the first
+    /// `update_items` pass re-derives it from the spawn position
+    /// (`items.rs:309-328`) before grab/physics — so a drop spawned straight
+    /// into water is wet on its first tick: the wet gravity arm applies at
+    /// once and there is no phantom entry splash (`WorldItem.cs:891-898`
+    /// requires `!wet`), so `wetCount` stays 0 and the `UpdateItems` stream is
+    /// untouched (kind 2 is draw-free).
     #[test]
-    fn a_spawn_seeds_wet_before_the_first_update_tick() {
+    fn a_worldless_spawn_is_dry_until_the_first_update_probe() {
         let mut app = water_world();
         let mut spawn_rng = tr_core::UnifiedRandom::new(777);
         // Box at tile (30, 58) — inside the 2-row water pool.
@@ -4433,7 +4437,10 @@ mod wet_seed_tests {
         assert!(!app.items[0].wet, "the world-less spawn leaves wet false");
         *app.rngs.stream(RngKey::UpdateItems) = tr_core::UnifiedRandom::new(4242);
         update_items(&mut app, 1.0 / 60.0);
-        assert!(app.items[0].wet, "the spawn-time wet seed (`Item.cs:41929`)");
+        assert!(
+            app.items[0].wet,
+            "the first-update wet seed (`Item.cs:41929`, deferred from the world-less spawn)"
+        );
         assert_eq!(app.items[0].wet_count, 0, "no phantom entry splash cooldown");
         assert_eq!(
             *app.rngs.stream(RngKey::UpdateItems),
@@ -4468,14 +4475,14 @@ mod copper_slime_tests {
     }
 
     /// `GetPickedUpByMonsters_Special` (`WorldItem.cs:1098-1128`) +
-    /// `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`): a Copper Shortsword
-    /// (89) overlapping the Blue Slime is consumed, the unlock flag rises and
+    /// `NPC.TransformCopperSlime` (`NPC.cs:19208-19230`): a Copper Helmet (89)
+    /// or Copper Shortsword (3507) — `ItemID.cs:1722` / `:8558` —
+    /// overlapping the Blue Slime is consumed, the unlock flag rises and
     /// the first matching NPC becomes TownSlimeCopper (684) with the
-    /// `TownSlimeTransform` particle (`UniqueInfoPiece = 1`). The Chain Knife
-    /// (3507) is the other kind; a non-convertible NPC (a Zombie, kind 3)
-    /// refuses.
+    /// `TownSlimeTransform` particle (`UniqueInfoPiece = 1`). A
+    /// non-convertible NPC (a Zombie, kind 3) refuses.
     #[test]
-    fn w4_g15_a_copper_shortsword_on_a_blue_slime_raises_the_unlock() {
+    fn w4_g15_a_copper_helmet_or_shortsword_on_a_blue_slime_raises_the_unlock() {
         let mut app = slime_app();
         // The drop's box overlaps the slime's (both at tile 50).
         let d = ItemDrop::new(89, 1, 0, 50.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
@@ -4517,8 +4524,8 @@ mod copper_slime_tests {
         ));
         update_items(&mut app, 1.0 / 60.0);
         assert_eq!(app.items.len(), 1, "no second grant once unlocked");
-        // The Chain Knife (3507) is the other kind; a non-convertible NPC
-        // (a Zombie, kind 3) refuses.
+        // The Copper Shortsword (3507) is the other kind; a non-convertible
+        // NPC (a Zombie, kind 3) refuses.
         let mut app = slime_app();
         app.npcs[0].kind = NpcKind::Zombie;
         let d = ItemDrop::new(3507, 1, 0, 50.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
@@ -4538,20 +4545,86 @@ mod copper_slime_tests {
         );
     }
 
+    /// `WorldItem.cs:1103`: `(num == 89 || num == 3507) && !unlockedSlimeCopperSpawn`
+    /// — the second kind (3507, the Copper Shortsword) converts a locked
+    /// Blue Slime just like 89 (the Copper Helmet).
+    #[test]
+    fn w4_g15_copper_shortsword_3507_also_converts_a_locked_slime() {
+        let mut app = slime_app();
+        app.gfx_quality.max_dust_to_draw = 6000;
+        app.camera = Vec2::new(50.0 * TILE_PX, 50.0 * TILE_PX);
+        assert!(!app.world.unlocked_slime_copper_spawn);
+        let d = ItemDrop::new(3507, 1, 0, 50.0 * TILE_PX, 50.0 * TILE_PX, 0.0, 0.0, 0.0);
+        assert_eq!(
+            copper_slime_pickup(&app.npcs, &d),
+            Some(0),
+            "3507 matches a locked Blue Slime"
+        );
+        app.items.push(d);
+        update_items(&mut app, 1.0 / 60.0);
+        assert!(app.items.is_empty(), "the drop was consumed (`TurnToAirAndSync`)");
+        assert!(app.world.unlocked_slime_copper_spawn, "the flag raised");
+        assert_eq!(
+            app.npcs[0].kind,
+            NpcKind::TownSlimeCopper,
+            "`Transform(684)` (`NPC.cs:19221`)"
+        );
+    }
+
     /// W4-g15 lane 5 — the `enemyGrabDelayTime` clock (`WorldItem.cs:28`,
     /// `:458-461`): the named-player ownership arm sets it to 100
-    /// (`Item.cs:49757-49760`), it decrements per update, and the monster
+    /// (`Item.cs:41949-41952`: `ReserveForLocalPlayer` ||
+    /// `GrabDelayForLocalPlayer`), it decrements per update, and the monster
     /// grab gate (`WorldItem.cs:414`) refuses while it is positive. The all-players 255
-    /// arm does NOT set it.
+    /// arm does NOT set it (its gate is ownership, not `GrabDelayForAllPlayers`).
     #[test]
     fn w4_g15_the_enemy_grab_delay_clock_gates_the_monster_pickup() {
-        // The named-player arm sets the clock; the 255 arm does not.
-        let mut d = ItemDrop::new(89, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        d.apply_grab_delay(0);
-        d.apply_enemy_grab_delay();
-        assert_eq!(d.enemy_grab_delay_time, 100, "the named-player arm sets 100");
-        // The decrement: one update ticks it down.
+        // Drive the spawn ownership path (`spawn_player_drop`,
+        // `items.rs:2816-2820`): the named-player arm sets the clock, the
+        // 255 all-players arm does not.
         let w = tr_core::world::World::new("t".into(), 32, 32);
+        let mut rng = tr_core::UnifiedRandom::new(1);
+        let mut named = Vec::new();
+        spawn_player_drop(
+            &mut named,
+            &w,
+            &mut rng,
+            89,
+            1,
+            0,
+            Vec2::new(16.0, 16.0),
+            Vec2::ZERO,
+            0,
+        );
+        assert_eq!(
+            named[0].enemy_grab_delay_time, 100,
+            "the named-player ownership arm sets 100"
+        );
+        let mut all_players = Vec::new();
+        spawn_player_drop(
+            &mut all_players,
+            &w,
+            &mut rng,
+            89,
+            1,
+            0,
+            Vec2::new(16.0, 16.0),
+            Vec2::ZERO,
+            crate::item::GRAB_DELAY_ALL,
+        );
+        assert_eq!(all_players[0].grab_delay_player, 255, "the all-players arm");
+        assert_eq!(
+            all_players[0].enemy_grab_delay_time, 0,
+            "the 255 arm does not arm the monster clock"
+        );
+        let mut d255 = ItemDrop::new(89, 1, 0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        d255.apply_grab_delay(255);
+        assert_eq!(
+            d255.enemy_grab_delay_time, 0,
+            "apply_grab_delay(255) leaves enemy_grab_delay_time 0"
+        );
+        // The decrement: one update ticks the named-arm clock down.
+        let mut d = named.remove(0);
         d.update(&w, 1.0 / 60.0);
         assert_eq!(d.enemy_grab_delay_time, 99, "the clock decrements");
         // The gate: a positive clock refuses the monster pickup even with
@@ -4621,7 +4694,7 @@ mod pickup_tests {
     #[test]
     fn pickup_transfers_the_stack_once() {
         // `S1-C-9`: the drop must add `remaining` (S1-C-9) exactly once to
-        // the slot (`Player.cs:39330`, the `deposit_pickup` walk).
+        // the slot (`Player.cs:39875-39914`, GetItem_FillIntoOccupiedSlot).
         let mut app = pickup_world();
         let pc = app.player.as_ref().unwrap().center();
         app.items.push(collectable_drop(3, 5, pc.0 - 4.0, pc.1 - 4.0));
@@ -4754,11 +4827,11 @@ mod pickup_tests {
 
     #[test]
     fn pickup_sends_only_the_overflow_to_the_vault_remainder_stays_in_world() {
-        // `Player.cs:39395-39398` / `GetItem_VoidVault` (S1-P-i47): the vault
+        // `Player.cs:39784` / `GetItem_VoidVault` (`:39791`, S1-P-i47): the vault
         // is GetItem's LAST resort — the inventory passes run first. The
         // grid is full here, so the vault takes what fits (3) and the
         // leftover 2 stays in the WORLD drop (`PickupItem`'s `ReplaceWith`,
-        // `:35103`), never an over-full slot.
+        // `Player.cs:35440`), never an over-full slot.
         let mut app = pickup_world();
         let mut player = app.player.take().unwrap();
         player.void_vault_enabled = true;
@@ -4840,8 +4913,8 @@ mod pickup_tests {
         );
     }
 
-    /// S1-P-i47 — the grab delay (`WorldItem.cs:26`/`:110`,
-    /// `Player.cs:34911`): a `GrabDelayForLocalPlayer` drop refuses the
+    /// S1-P-i47 — the grab delay (`WorldItem.cs:306-313`,
+    /// `Player.cs:35243`): a `GrabDelayForLocalPlayer` drop refuses the
     /// grabber for 100 ticks, then collects normally.
     #[test]
     fn the_grab_delay_locks_the_drop_for_100_ticks() {
@@ -4866,7 +4939,7 @@ mod pickup_tests {
         );
     }
 
-    /// S1-P-i47 — `ItemSpace` gates the PULL (`Player.cs:34930-34934`): a
+    /// S1-P-i47 — `ItemSpace` gates the PULL (`Player.cs:35262-35266`): a
     /// full inventory (and no vault) leaves the drop lying — no pull, no
     /// velocity.
     #[test]
@@ -4890,7 +4963,7 @@ mod pickup_tests {
         assert_eq!(app.items[0].vel.x, 0.0, "the velocity stayed untouched");
     }
 
-    /// S1-P-i47 — `Player.cs:27426-27428`: a dead player grabs nothing.
+    /// S1-P-i47 — `Player.cs:27612-27615`: a dead player grabs nothing.
     #[test]
     fn a_dead_player_grabs_nothing() {
         let mut app = pickup_world();
@@ -4922,7 +4995,7 @@ mod pickup_tests {
     }
 
     /// S1-P-i47 — the ammo routing end-to-end: an arrow drop lands in the
-    /// ammo rows (`FillAmmo`, `Player.cs:39264-39328`), not the grid.
+    /// ammo rows (`FillAmmo`, `Player.cs:39653-39717`), not the grid.
     #[test]
     fn an_arrow_drop_lands_in_the_ammo_rows() {
         let mut app = pickup_world();
@@ -4937,7 +5010,7 @@ mod pickup_tests {
 
     // --- S1-P-i50: the coin pickup routing + DoCoins ----------------------
 
-    /// `Player.GetItem`'s isACoin arm (`Player.cs:39340-39344`): a coin
+    /// `Player.GetItem`'s isACoin arm (`Player.cs:39721-39733`): a coin
     /// drop fills the coin rows 50-53, NOT the hotbar/grid — the occupied
     /// merge first, then the empty fill DESCENDING (row 53 first).
     #[test]
@@ -4976,7 +5049,7 @@ mod pickup_tests {
         assert_eq!(app.equip.coins[3].count, 0, "no empty row touched");
     }
 
-    /// `DoCoins` on pickup (`Player.cs:39503`/`:39569`): a drop that fills a
+    /// `DoCoins` on pickup (`Player.cs:39893`/`:39909`, `:39635-39651`): a drop that fills a
     /// coin row to exactly 100 converts it to one of the next denomination.
     #[test]
     fn s1_p_i50_pickup_converts_a_full_coin_row_via_do_coins() {
@@ -5031,11 +5104,29 @@ mod pickup_tests {
         update_items(&mut app, 1.0 / 60.0);
         assert_eq!(app.equip.coins[2].kind, 74, "platinum never converts");
         assert_eq!(app.equip.coins[2].count, 9999);
+        // Platinum at exactly 100 reaches the type guard (`DoCoins`,
+        // `Player.cs:39635-39651`: `type != 71 && != 72 && != 73` excludes
+        // 74) instead of short-circuiting on the 9999 stack ceiling.
+        let mut app = pickup_world();
+        app.equip.coins[2] = crate::item::ItemSlot {
+            kind: 74,
+            name: crate::registry::name(74),
+            count: 99,
+            prefix: 0,
+        };
+        let pc = app.player.as_ref().unwrap().center();
+        app.items.push(collectable_drop(74, 1, pc.0 - 4.0, pc.1 - 4.0));
+        update_items(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.equip.coins[2].kind, 74,
+            "platinum at 100 stays platinum (DoCoins excludes 74)"
+        );
+        assert_eq!(app.equip.coins[2].count, 100);
     }
 
     /// S1-P-i50 (retry) — the immediate per-fill `DoCoins` ordering
-    /// (`Player.cs:39503`/`:39519` fire INSIDE the occupied pass, before the
-    /// empty pass `:39387-39394`): a 55-copper drop onto row 50 = 95 copper
+    /// (`Player.cs:39893`/`:39909` fire INSIDE the occupied pass, before the
+    /// empty pass `:39776-39782`): a 55-copper drop onto row 50 = 95 copper
     /// + row 51 = 99 silver (rows 52/53 occupied by platinum) fills row 50
     /// to 100 → converts to 1 silver → MERGES into row 51 (99 + 1 = 100
     /// silver → 1 gold), airing row 50 — and the 50-copper remainder then
@@ -5089,7 +5180,7 @@ mod pickup_tests {
     }
 
     /// The Gold Ring's grab range on the world pickup (`GetItemGrabRange`,
-    /// `Player.cs:35133`): a coin 200 px out is collected with the ring,
+    /// `Player.cs:35467-35473`): a coin 200 px out is collected with the ring,
     /// ignored without it. The drop sits in free air (above the floor) so
     /// the pull is not fought by ground friction.
     #[test]
@@ -5122,11 +5213,11 @@ mod pickup_tests {
     }
     // ---- S1-P-i52 — the heart/star pickup arms (written, NOT run) ----
 
-    /// `Player.PickupItem`'s heart arm (`Player.cs:35059-35064`) + `Heal`
-    /// (`:35112-35123`): the drop heals 20 capped at `statLifeMax2`, the
+    /// `Player.PickupItem`'s heart arm (`Player.cs:35392-35397`) + `Heal`
+    /// (`:35449-35460`): the drop heals 20 capped at `statLifeMax2`, the
     /// HealLife text carries the RAW 20 (`HealEffect` runs BEFORE the cap),
     /// the drop airs out and NEVER enters the inventory (`IsAPickup`,
-    /// `ItemID.cs:493` — the `:35059` arm precedes the `GetItem` walk).
+    /// `ItemID.cs:252` — the `:35392` arm precedes the `GetItem` walk).
     /// All three heart kinds (58/1734/1867) ride the same arm.
     #[test]
     fn s1_p_i52_the_heart_heals_twenty_capped_and_never_enters_inventory() {
@@ -5158,7 +5249,7 @@ mod pickup_tests {
     }
 
     /// The full-life heart is STILL consumed (`ItemSpace`'s `IsAPickup`
-    /// short-circuit, `Player.cs:39155-39158` — no `statLife` gate exists in
+    /// short-circuit, `Player.cs:39542-39547` — no `statLife` gate exists in
     /// the grab chain): the heal caps at the max, the text still prints 20,
     /// the drop vanishes. This pins the census verdict — the vanilla does
     /// NOT leave a heart on the ground at full life.
@@ -5182,11 +5273,11 @@ mod pickup_tests {
         );
     }
 
-    /// `Player.PickupItem`'s star arm (`Player.cs:35065-35079`): +100 mana
+    /// `Player.PickupItem`'s star arm (`Player.cs:35398-35414`): +100 mana
     /// capped at `statManaMax2`, `TryApplyManaHeat(0.2f, 2f)` writes the
     /// latest pair (0.2, 120) and adds buff 396 for 120 ticks
-    /// (`:52006-52014`), the HealMana text carries the RAW 100 (the cap
-    /// comes after, `:35074-35077`). All three star kinds ride the arm.
+    /// (`:52666-52674`), the HealMana text carries the RAW 100 (the cap
+    /// comes after, `:35409-35412`). All three star kinds ride the arm.
     #[test]
     fn s1_p_i52_the_star_restores_hundred_mana_and_arms_mana_heat() {
         for kind in crate::item::STAR_KINDS {

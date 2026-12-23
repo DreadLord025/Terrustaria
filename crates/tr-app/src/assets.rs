@@ -1031,6 +1031,17 @@ pub(crate) const STATIC_SHEET_NAMES: &[&str] = &[
         "Extra_126",
         "Extra_127",
         "Extra_128",
+        // S1-L-8b — the non-row overlay sheets `Mount.Draw`'s switch draws:
+        // Pirate Minecart 35's 8-frame ExtraFrame overlay `Extra[142]`
+        // (`Mount.cs:5964`), Coffin 38's `Extra[151]` (`:5984`), Slime 50's
+        // `Extra[205]`/`[206]`/`[207]` (`:6010`, `:6020`, `:5917`) and the
+        // Witch Broom 23 trinket `Extra[114]` (`:6069`).
+        "Extra_114",
+        "Extra_142",
+        "Extra_151",
+        "Extra_205",
+        "Extra_206",
+        "Extra_207",
         "Extra_150",
         "Extra_155",
         "Extra_165",

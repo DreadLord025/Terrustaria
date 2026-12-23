@@ -2538,6 +2538,11 @@ pub(crate) fn update_player_body(app: &mut App, dt: f32) {
         } else {
             app.inventory[app.selected].kind
         };
+        p.held_item_prefix = if cursor_selected {
+            app.mouse_item.prefix
+        } else {
+            app.inventory[app.selected].prefix
+        };
         // `Player.CanUseStressBall`'s other two inputs (`Player.cs:14435-
         // 14446`): `selectedItem` (the `>= inventory.Length - 1` gate) and
         // `releaseUseItem` (`:43239` = the previous tick's `!controlUseItem`,

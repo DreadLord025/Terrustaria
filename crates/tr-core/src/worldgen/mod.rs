@@ -40,7 +40,7 @@ mod dungeon_genvars;
 // W4-f24 room-content slice — the unclaimed dual-dungeon furniture family
 // (cracked-brick patterns, the set clones, the Bookshelves pass). UNWIRED.
 #[allow(dead_code)] // consumed by the dual-content wiring round (d107 seam)
-mod dungeon_room_content;
+pub(crate) mod dungeon_room_content;
 mod dither_snake;
 mod snake_math;
 pub mod evil;
@@ -912,7 +912,7 @@ mod tests {
             }))
         };
         let classic = hash(None);
-        let mut seeded_hashes: Vec<(&str, u64)> = Vec::new();
+        let mut seeded_hashes: Vec<(&str, u32)> = Vec::new();
         for text in [
             "for the worthy",
             "05162020",
@@ -1072,7 +1072,7 @@ mod tests {
 
     /// S1-K-2 wave A: the per-biome presence test for the
     /// `MahoganyTreeBiome` port (`MahoganyTreeBiome.cs:11-92`, the Micro
-    /// Biomes block `WorldGen.cs:21278-...`) — a default world carries
+    /// Biomes block `WorldGen.cs:21278`) — a default world carries
     /// the living mahogany (383), its leaves (384) and the wall-78 hollow
     /// interiors, in the jungle's mud band.
     ///

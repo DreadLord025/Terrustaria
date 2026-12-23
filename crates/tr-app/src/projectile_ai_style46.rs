@@ -5,11 +5,11 @@
 //! ## Census (research/156 row 46 — was 26d, registry §3)
 //!
 //! TWO vanilla members:
-//! * RainbowFront 250 (`ProjectileID.cs:1054`, `SetDefaults`
+//! * RainbowFront 250 (`ProjectileID.cs:952`, `SetDefaults`
 //!   `Projectile.cs:3356-3368`: 12×12, `penetrate = -1`, magic,
 //!   `alpha = 255`, `ignoreWater = true`, `scale = 1.25f`, the id-static
 //!   immunity pair (true, 10); the stock `tileCollide = true`);
-//! * RainbowBack 251 (`ProjectileID.cs:1056`, `:3369-3384`: 14×14,
+//! * RainbowBack 251 (`ProjectileID.cs:954`, `:3369-3384`: 14×14,
 //!   friendly, `penetrate = -1`, magic, `alpha = 255`, `light = 0.3f`,
 //!   `tileCollide = false`, `ignoreWater = true`, `scale = 1.25f`, the
 //!   same id-static pair).
@@ -22,7 +22,8 @@
 //!   `liquid > 0 && shimmer()` → `Kill()`. NO return — the type arms below
 //!   still run on the dead slot (the C# quirk, kept).
 //! * `:28454` — `num336 = 2400` (the back's lifetime).
-//! * `:28455-28503` — the FRONT (250): `Center.ToTileCoordinates()` with
+//! * `:28455-28503` — the FRONT (250): `Center.ToTileCoordinates()`
+//!   (`Utils.cs:1891-1893`) with
 //!   `InWorld(…, 2)` — out → Kill + return; owner-only `localAI[0]++`,
 //!   past 4 resets to **3** and spawns the back 251 at Centre with
 //!   `velocity * 0.001f`; owner-only `timeLeft` cap 2400. Then (every
@@ -45,15 +46,15 @@
 //! ## RNG by construction
 //!
 //! The arm draws NO `Main.rand` (`:28446-28539` contains no Next/NextFloat).
-//! The fn takes no RNG parameter; the witness pins the stream.
+//! The fn takes no RNG parameter; the signature forbids any draw.
 
 use crate::projectile::Projectile;
 use glam::Vec2;
 use tr_core::World;
 
-/// `ProjectileID.RainbowFront` (`ProjectileID.cs:1054`).
+/// `ProjectileID.RainbowFront` (`ProjectileID.cs:952`).
 pub const RAINBOW_FRONT: u16 = 250;
-/// `ProjectileID.RainbowBack` (`ProjectileID.cs:1056`).
+/// `ProjectileID.RainbowBack` (`ProjectileID.cs:954`).
 pub const RAINBOW_BACK: u16 = 251;
 
 /// The `SetDefaults` rows (`Projectile.cs:3356-3368` / `:3369-3384`):
@@ -79,7 +80,7 @@ pub struct RainbowBackSpawn {
     pub knock_back: f32,
 }
 
-/// `Kill()` (`Projectile.cs:71767-71772`) — the `if (!active) return;` head
+/// `Kill()` (`Projectile.cs:71767-71785`) — the `if (!active) return;` head
 /// makes a second kill a no-op (the `projectile_ai_spear::kill` precedent).
 fn kill(p: &mut Projectile) {
     if !p.active {
@@ -90,7 +91,7 @@ fn kill(p: &mut Projectile) {
     p.time_left = 0;
 }
 
-/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9688-9695`).
+/// `WorldGen.InWorld(x, y, fluff)` (`WorldGen.cs:9640-9647`).
 fn in_world(world: &World, x: i32, y: i32, fluff: i32) -> bool {
     x >= fluff && x < world.width - fluff && y >= fluff && y < world.height - fluff
 }
@@ -155,7 +156,7 @@ pub fn rainbow_step(
         let num338 = 15.95 * p.scale / len;
         p.vel.x *= num338;
         p.vel.y *= num338;
-        p.rot = p.vel.y.atan2(p.vel.x) - 1.57;
+        p.rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 - 1.57;
         return spawn;
     }
     // `:28505-28519` — the BACK's first-tick latch.
@@ -165,7 +166,7 @@ pub fn rainbow_step(
         } else {
             p.sprite_direction = 1;
         }
-        p.rot = p.vel.y.atan2(p.vel.x) - 1.57;
+        p.rot = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 - 1.57;
         p.local_ai[0] = 1.0;
         p.time_left = num336;
     }
@@ -188,7 +189,6 @@ pub fn rainbow_step(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tr_core::UnifiedRandom;
 
     fn air() -> World {
         World::new("t".into(), 200, 120)
@@ -328,7 +328,8 @@ mod tests {
         p.vel = Vec2::new(10.0, 0.0);
         let _ = rainbow_step(&mut p, &w, 0);
         assert!(p.vel.y > 0.0, "the arc turned down");
-        assert!((p.rot - (p.vel.y.atan2(p.vel.x) - 1.57)).abs() < 1e-6);
+        let want = (p.vel.y as f64).atan2(p.vel.x as f64) as f32 - 1.57;
+        assert_eq!(p.rot.to_bits(), want.to_bits(), "double atan2 cast to f32");
     }
 
     /// `:28505-28538` — the back's latch (spriteDirection −1 right / +1
@@ -367,19 +368,21 @@ mod tests {
         assert_eq!(p.alpha, 255);
     }
 
-    /// RNG-free by construction: front + back ticks leave the stream
-    /// untouched (the module-doc contract).
+    /// c1971-style bit check — `(float)Math.Atan2(velocity.Y, velocity.X)
+    /// - 1.57f` (double atan2 cast to f32, then the f32 subtract) on both
+    /// the front (`:28502`) and the back latch (`:28510`).
     #[test]
-    fn w4_d5_s46_the_arm_draws_no_rng() {
+    fn s46_rotation_uses_double_atan2() {
         let w = air();
-        let mut rng = UnifiedRandom::new(46);
-        let mut control = UnifiedRandom::new(46);
-        let mut f = front();
-        let mut b = back();
-        for _ in 0..10 {
-            let _ = rainbow_step(&mut f, &w, 0);
-            let _ = rainbow_step(&mut b, &w, 0);
-        }
-        assert_eq!(rng.next_range(0, 1000), control.next_range(0, 1000));
+        let mut p = front();
+        p.vel = Vec2::new(3.0, 4.0);
+        let _ = rainbow_step(&mut p, &w, 0);
+        let want = (4.0f64).atan2(3.0f64) as f32 - 1.57;
+        assert_eq!(p.rot.to_bits(), want.to_bits(), "front rotation");
+        let mut p = back();
+        p.vel = Vec2::new(4.0, 3.0);
+        let _ = rainbow_step(&mut p, &w, 0);
+        let want = (3.0f64).atan2(4.0f64) as f32 - 1.57;
+        assert_eq!(p.rot.to_bits(), want.to_bits(), "back rotation");
     }
 }

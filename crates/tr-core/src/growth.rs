@@ -2113,7 +2113,7 @@ pub fn update_world_overground_tile_ts_players(
     }
 }
 
-/// `WorldGen.DontStarveTryWateringTile` (`WorldGen.cs:72927-72938`): a
+/// `WorldGen.DontStarveTryWateringTile` (`WorldGen.cs:73734-73745`): a
 /// water-dying object that the rain reaches (not sheltered), is not wired and
 /// is not a toggleable light is killed (default drop).
 fn dont_starve_try_watering_tile(
@@ -3247,7 +3247,7 @@ pub(super) mod tests {
         assert_eq!(delay, before);
     }
 
-    /// The underground vine arms (`:74131-74623`): the jungle grass with the
+    /// The underground vine arms (`:74131-74322`): the jungle grass with the
     /// vine below it grows the vine one row down at the 1/5 arm, behind the
     /// free-below gate, the 10-row look-up and `GrowMoreVines`' density.
     #[test]
@@ -3445,10 +3445,9 @@ pub(super) mod tests {
     #[test]
     fn the_vanity_saplings_die_on_the_evil_grass() {
         // The arm runs on a 595/615 sapling (or its grown tile) standing on the
-        // corruption/crimson grass (`:72951-72958`). The dispatcher's stream
-        // order puts the dye head (`:73024-73031`) in front of the type arms,
-        // so the sweep runs a spread of seeds and needs the kill to happen on
-        // at least one.
+        // corruption/crimson grass (`:72951-72958`) UNCONDITIONALLY: it sits
+        // before the liquid/nactive if-else chain and draws no RNG before the
+        // kill, so every stream kills the sapling.
         let build = |soil: u16| {
             let mut w = World::new("t".into(), 40, 60);
             w.world_surface = 40.0;
@@ -3466,18 +3465,16 @@ pub(super) mod tests {
             w.tiles[i].flags |= FLAG_ACTIVE;
             w
         };
-        let mut killed = false;
-        for k in 0..256u64 {
+        for k in 0..64u64 {
             let seed = k.wrapping_mul(0x9E37_79B9_7F4A_7C15);
             let mut w = build(23);
             let mut rng = UnifiedRandom::new(seed as i32);
             update_world_overground_tile(&mut w, 10, 29, true, false, 0.0, 0.0, &mut rng);
-            if !w.tile(10, 29).is_some_and(|t| t.active()) {
-                killed = true;
-                break;
-            }
+            assert!(
+                !w.tile(10, 29).is_some_and(|t| t.active()),
+                "the sapling on the evil grass is killed on every stream (seed {seed})"
+            );
         }
-        assert!(killed, "the sapling on the evil grass is killed");
 
         // The control: on plain grass it survives the arm on every stream.
         for k in 0..64u64 {
@@ -3784,11 +3781,12 @@ pub(super) mod tests {
                 .is_some_and(|t| t.active() && t.kind == 81);
         assert!(pile, "the pile is a seashell or a coral");
 
-        // A03-GR6-7 (a): the seashell 324 fallback — the coral `Next(2)` miss
-        // still places a 324 and the rolled style rides `frameY`
-        // (`:72917-72946` + `RollRandomSeaShellStyle` + `Place1x1`'s
-        // `frameX = 22 * Next(3)`).
-        let build = || {
+        // A03-GR6-7 (a): the seashell 324 style and the wet coral 81 arm
+        // (`:72917-72946`). On a DRY cell the coral condition
+        // `Main.tile[i, k].liquid >= 230` is false, so every successful roll
+        // takes the else arm: a 324 with the rolled style
+        // (`RollRandomSeaShellStyle` + `Place1x1`'s `frameX = 22 * Next(3)`).
+        let build = |liquid: u16| {
             let mut w = world();
             w.world_surface = 100.0;
             for dx in -30i32..=30 {
@@ -3799,51 +3797,82 @@ pub(super) mod tests {
                     ..Default::default()
                 };
             }
+            let i = w.index(5, 100);
+            w.tiles[i].liquid = liquid;
             w
         };
-        let mut w324 = build();
+        let mut w324 = build(0);
         let mut shell = None;
         for seed in 1..65536u64 {
             let mut rng = UnifiedRandom::new(seed as i32);
             if grow_shell_pile(&mut w324, 5, 100, 0.0, 0.0, false, &mut rng) {
                 let t = w324.tile(5, 100).copied().expect("the pile");
-                if t.kind == 324 {
-                    shell = Some(t);
-                    break;
-                }
-                // A coral landed (a wet cell is not needed on this sand row,
-                // but a formula change could): clear it and keep sweeping.
-                if let Some(t) = w324.tile_mut(5, 100) {
-                    t.kind = 0;
-                    t.frame_x = 0;
-                    t.frame_y = 0;
-                    t.flags &= !crate::tile::FLAG_ACTIVE;
-                }
+                assert_eq!(t.kind, 324, "a dry cell takes the 324 else arm (liquid < 230)");
+                shell = Some(t);
+                break;
             }
         }
-        let shell = shell.expect("some seed misses the coral roll and writes 324");
+        let shell = shell.expect("some seed hits the 1/3000 roll and writes 324");
         assert_eq!(shell.kind, 324, "the seashell fallback");
         assert_eq!(shell.frame_x % 22, 0, "Place1x1's 22 * Next(3) frameX");
         assert!(shell.frame_x < 66, "frameX stays inside the 3 columns");
         assert_eq!(shell.frame_y % 22, 0, "the rolled style rides frameY");
         assert!(shell.frame_y < 110, "the 5 seashell styles (0..=4)");
 
+        // A WET cell (`liquid = 255 >= 230` at `(5, 100)`, solid sand below)
+        // reaches the coral arm: `Next(2) == 0` places 81, a miss writes 324.
+        let wet = build(255);
+        let mut saw_coral = false;
+        let mut saw_shell = false;
+        for seed in 1..65536u64 {
+            let mut w = wet.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            if grow_shell_pile(&mut w, 5, 100, 0.0, 0.0, false, &mut rng) {
+                match w.tile(5, 100).map(|t| t.kind) {
+                    Some(81) => saw_coral = true,
+                    Some(324) => saw_shell = true,
+                    other => panic!("unexpected pile kind {other:?}"),
+                }
+                if saw_coral && saw_shell {
+                    break;
+                }
+            }
+        }
+        assert!(saw_coral, "a wet cell with Next(2) == 0 places the coral 81");
+        assert!(
+            saw_shell,
+            "a wet cell that misses the coral roll writes the seashell 324"
+        );
+
         // A03-GR6-7 (b): the `num8 < num6` density gate (`:72902-72915`): a
         // crowded ±Num(8, 11) box (12 shells, past the max `Next(2, 5)` cap)
-        // refuses the pile on every stream.
-        let mut crowded = build();
+        // refuses the pile. The odds gate (`Next(3000)`) precedes the box
+        // count, so drive seeds that already pass `Next(3000) == 0` (a blind
+        // seed sweep would miss the density gate ~25% of the time).
+        let mut crowded = build(0);
         for &sx in &[3i32, 4, 6, 7] {
             for &sy in &[98i32, 99, 101] {
                 put(&mut crowded, sx, sy, 324, 0);
             }
         }
-        for seed in 1..4096u64 {
-            let mut rng = UnifiedRandom::new(seed as i32);
+        let mut crowded_seeds = 0;
+        for seed in 0..200_000i32 {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(3000) != 0 {
+                continue;
+            }
+            let mut w = crowded.clone();
+            let mut rng = UnifiedRandom::new(seed);
             assert!(
-                !grow_shell_pile(&mut crowded, 5, 100, 0.0, 0.0, false, &mut rng),
-                "a crowded ±Next(8,11) box refuses the pile"
+                !grow_shell_pile(&mut w, 5, 100, 0.0, 0.0, false, &mut rng),
+                "a crowded ±Next(8,11) box refuses the pile (seed {seed})"
             );
+            crowded_seeds += 1;
+            if crowded_seeds == 4 {
+                break;
+            }
         }
+        assert_eq!(crowded_seeds, 4, "found seeds that pass the Next(3000) odds gate");
     }
 
     #[test]
@@ -3853,8 +3882,11 @@ pub(super) mod tests {
         // clamp (`:72878-72887`) is not exercised here.
         let mut w = world();
         w.world_surface = 100.0;
+        // Sand under the INLAND probe too, so the refusal is the margin gate
+        // (`i < BEACH_DISTANCE || i > width - BEACH_DISTANCE`, `:72876`) and
+        // not the missing sand below.
         for dx in -30i32..=30 {
-            let i = w.index(4000 + dx.max(0) as i32, 101);
+            let i = w.index(2000 + dx.max(0) as i32, 101);
             w.tiles[i] = crate::tile::Tile {
                 kind: 53,
                 flags: crate::tile::FLAG_ACTIVE,
@@ -3862,12 +3894,21 @@ pub(super) mod tests {
             };
         }
         let mut rng = UnifiedRandom::new(3);
-        // Mid-world (outside the beach margins) never grows.
+        let pristine = rng.clone();
+        // Mid-world (outside the beach margins) never grows and draws no RNG:
+        // the margin gate precedes the `Next(num5)` odds roll (`:72876-72888`).
         assert!(
             !grow_shell_pile(&mut w, 2000, 100, 0.0, 0.0, false, &mut rng),
             "the inland cell is refused"
         );
-        // The beach cell with no sand under it (the floor is stone).
+        assert_eq!(
+            rng, pristine,
+            "the margin gate refuses before the Next(3000) odds draw"
+        );
+        // The beach cell with no sand under it (the floor is stone). The
+        // `Next(3000)` odds gate precedes the sand scan (`:72888-72894`), so
+        // drive seeds that pass the odds roll (a blind 255-seed sweep has a
+        // ~92% chance of never reaching the sand check).
         let mut w2 = world();
         w2.world_surface = 100.0;
         for dx in -30i32..=30 {
@@ -3878,12 +3919,23 @@ pub(super) mod tests {
                 ..Default::default()
             };
         }
-        for seed in 1..256u64 {
-            let mut rng2 = UnifiedRandom::new(seed as i32);
-            if grow_shell_pile(&mut w2, 5, 100, 0.0, 0.0, false, &mut rng2) {
-                panic!("no sand under the cell yet the pile grew");
+        let mut stone_seeds = 0;
+        for seed in 0..200_000i32 {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(3000) != 0 {
+                continue;
+            }
+            let mut rng2 = UnifiedRandom::new(seed);
+            assert!(
+                !grow_shell_pile(&mut w2, 5, 100, 0.0, 0.0, false, &mut rng2),
+                "no sand under the cell yet the pile grew (seed {seed})"
+            );
+            stone_seeds += 1;
+            if stone_seeds == 4 {
+                break;
             }
         }
+        assert_eq!(stone_seeds, 4, "found seeds that pass the Next(3000) odds gate");
     }
 
     /// The cactus arm's fork (`:57273-57336`): a standing column forks into
@@ -3948,6 +4000,58 @@ pub(super) mod tests {
         }
         assert!(left > 0, "the column forks LEFT ({left} over {runs} picks)");
         assert!(right > 0, "the column forks RIGHT ({right} over {runs} picks)");
+
+        // The tip arm: the same column with the cell ABOVE the argument
+        // (`(30, 28)`) INACTIVE and the diagonals `(29, 28)`/`(31, 28)` clear —
+        // the old fixture made `(30, 28)` an active 80, so the C# guard
+        // `!Main.tile[num, num2 - 1].active()` (`:57326`) was always false and
+        // the `num6 < Next(2, 8)` tip branch was unreachable.
+        let mut tip_base = World::new("t".into(), 60, 80);
+        tip_base.world_surface = 40.0;
+        for x in 0..60 {
+            for y in 30..80 {
+                let i = tip_base.index(x, y);
+                tip_base.tiles[i] = crate::tile::Tile {
+                    kind: 53,
+                    ..Default::default()
+                };
+                tip_base.tiles[i].flags |= FLAG_ACTIVE;
+            }
+        }
+        for x in 28..=32 {
+            for y in 28..=30 {
+                let i = tip_base.index(x, y);
+                tip_base.tiles[i] = crate::tile::Tile::default();
+            }
+        }
+        // The column (j = 29 is the argument; 30 is the stack bottom); the
+        // shoot cell above the argument stays inactive.
+        for y in 29..=30 {
+            let i = tip_base.index(30, y);
+            tip_base.tiles[i] = crate::tile::Tile {
+                kind: 80,
+                ..Default::default()
+            };
+            tip_base.tiles[i].flags |= FLAG_ACTIVE;
+        }
+        let mut tips = 0;
+        for seed in 1u64..200 {
+            let mut w = tip_base.clone();
+            let mut rng = UnifiedRandom::new(seed as i32);
+            grow_cactus(&mut w, 30, 29, &mut rng);
+            if w.tile(30, 28).is_some_and(|t| t.active() && t.kind == 80) {
+                tips += 1;
+            }
+            assert!(
+                !w.tile(29, 29).is_some_and(|t| t.active() && t.kind == 80),
+                "no left shoot without an 80 above the argument"
+            );
+            assert!(
+                !w.tile(31, 29).is_some_and(|t| t.active() && t.kind == 80),
+                "no right shoot without an 80 above the argument"
+            );
+        }
+        assert!(tips > 0, "the tip arm writes an 80 at (30, 28) ({tips} seeds)");
     }
 
     #[test]
@@ -4096,7 +4200,7 @@ pub(super) mod tests {
 
     #[test]
     fn test_spread_2_grass_grows_over_dirt_and_the_spikes_grow() {
-        // `UpdateWorld_GrassGrowth` (:74269+): the 3x3 scan converts the
+        // `UpdateWorld_GrassGrowth` (WorldGen.cs:75101+): the 3x3 scan converts the
         // dirt neighbours to grass; the flower-27 exclusion; the spike arms
         // grow on the matching grass with the density gates. The scan half
         // rides the UNDERGROUND slice (kind 2 is no longer in its table —
@@ -4321,7 +4425,7 @@ pub(super) mod tests {
         assert!(found, "some seed fires the alch gate");
     }
 
-    /// C2-2 (`WorldGen.cs:74131-74623`): the PRE-wall vine arm runs at most
+    /// C2-2 (`WorldGen.cs:74131-74322`): the PRE-wall vine arm runs at most
     /// ONCE per pick (the duplicate unconditional call is deleted).
     ///
     /// A03-GR6-4: the old title claimed "the arm runs at most ONCE per pick",
@@ -4345,7 +4449,7 @@ pub(super) mod tests {
         );
     }
 
-    /// C2-3 (`WorldGen.cs:74651-74750`): the post-wall second chain - a 70
+    /// C2-3 (`WorldGen.cs:74727-74768`): the post-wall second chain - a 70
     /// mushroom pick (SpreadUnderground, so the pre-wall vine arm never fires)
     /// grows a 528 vine below at the `Next(70)` odds.
     #[test]
@@ -4604,7 +4708,7 @@ pub(super) mod tests {
         );
     }
 
-    /// C2-4(d) (`WorldGen.cs:45605`): `GrowMoreVines` counts
+    /// C2-4(d) (`WorldGen.cs:46024-46058`, IsVine count at `:46043`): `GrowMoreVines` counts
     /// `TileID.Sets.IsVine[type]` — the active bit is not consulted.
     #[test]
     fn c2_4_grow_more_vines_counts_inactive_vine_types() {
@@ -4657,7 +4761,7 @@ pub(super) mod tests {
         assert!(tight, "the underground 147 arm placed a tight stalactite");
     }
 
-    /// C1-2's growth half (`WorldGen.cs:72188`/`:72293`): the SlowlyDies and
+    /// C1-2's growth half (`WorldGen.cs:72987-72998` SlowlyDies / `:73094-73103` oasis-530): the SlowlyDies and
     /// oasis-530 `KillTile` calls return loot records the caller must resolve.
     #[test]
     fn c1_2_the_growth_kills_queue_their_loot() {
@@ -5830,6 +5934,11 @@ fn underground_nactive_arms(
     // dispatcher follow-up D4: the old `return` here skipped them).
     kind = world.tile(i, j).map(|t| t.kind).unwrap_or(kind);
     if SPREAD_UNDERGROUND.contains(&kind) {
+        // c28168/c28171: the kind-70 mushroom-grass arm (`WorldGen.cs:75334-
+        // 75337`) evaluates `PlayerLOS(i, j)` on the REAL roster and queues
+        // `TreeGrowFXCheck(i, j - 1)` into the caller-owned growth sink — the
+        // old `GrowthFxCtx::default()` / throwaway `Vec::new()` dropped it.
+        let mut grass_fx: Vec<(i32, i32)> = Vec::new();
         update_world_grass_growth(
             world,
             i,
@@ -5840,12 +5949,15 @@ fn underground_nactive_arms(
             max_j,
             allowed_to_spread,
             rng,
-            // g17 FX seam: threaded as a default context until the
-            // `update_world` loop collects real player LOS boxes.
-            &GrowthFxCtx::default(),
-            &mut Vec::new(),
+            &GrowthFxCtx { players },
+            &mut grass_fx,
             reborrow_sink(&mut kills),
         );
+        if let Some(sink) = reborrow_sink(&mut kills) {
+            for (fx_x, fx_y) in grass_fx {
+                sink.tree_grow_fx(world, rng, fx_x, fx_y);
+            }
+        }
         // `:74103`: the C# re-reads `Main.tile[i, j].type` into `type` AFTER
         // `UpdateWorld_GrassGrowth` (it can replace the picked cell) and rolls
         // the 32/352 spike on that live value (c28156).

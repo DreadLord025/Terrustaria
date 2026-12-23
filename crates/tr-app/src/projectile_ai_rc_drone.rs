@@ -1062,8 +1062,8 @@ fn block_type(t: &tr_core::tile::Tile) -> u8 {
     }
 }
 
-/// The 205's speed→frame-delay ladder (`:38818-38863` / `:39014-39059`):
-/// `sentinel` below 0.02 (wall `:38818` 999999, ground `:39015` 99999999),
+/// The 205's speed→frame-delay ladder (`Projectile.cs:38818-38851` /
+/// `:39015-39047`): `sentinel` below 0.02 (wall `:38818` 999999, ground `:39015` 99999999),
 /// then 16/12/10/8/6/3/2/1 at the cited thresholds.
 fn frame_delay(speed: f32, sentinel: i32) -> i32 {
     let mut d = sentinel;
@@ -1109,7 +1109,7 @@ fn next_vector2_circular_edge(rng: &mut dyn DropRng, hw: f32, hh: f32) -> Vec2 {
     rotation_vector(angle) * Vec2::new(hw, hh)
 }
 
-/// `Collision.WalkDownSlope` (`Collision.cs:1686-1789`): when the velocity's
+/// `Collision.WalkDownSlope` (`Collision.cs:1691-1794`): when the velocity's
 /// Y equals the gravity, scan the two rows below the box for the nearest
 /// slope tile and add |X| to Y when the box rides it (the down-slope walk).
 /// Returns the (position, velocity) pair — the position is unchanged (the
@@ -1567,7 +1567,7 @@ mod tests {
         let mut rng = DrawRec { draws: Vec::new() };
         drone_move_rng(&mut p, &w, &mut rng, 0);
         assert!(!p.active, "the toy-breaker kill (`:17924`)");
-        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:70648`)");
+        assert_eq!(p.time_left, 0, "Kill() zeroes timeLeft (`:71799`)");
         assert_eq!(rng.draws, vec![(0, 3)], "Kill() does not return — Next(3) drawn");
         assert_eq!(p.vel, Vec2::new(-1.5, 0.0), "the 1020 arm: -6 × 0.25");
         assert_eq!(

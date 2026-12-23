@@ -1,12 +1,12 @@
 //! The keybinding settings rows — W4-d83 (research/18b rows 40-44):
-//! `UIKeybindingCycleListItem` (`UIKeybindingCycleListItem.cs:10-48`),
-//! `UIKeybindingListItem` (`UIKeybindingListItem.cs:12-177`),
-//! `UIKeybindingSimpleListItem` (`UIKeybindingSimpleListItem.cs:9-40`),
-//! `UIKeybindingSliderItem` (`UIKeybindingSliderItem.cs:11-101`) and
-//! `UIKeybindingToggleListItem` (`UIKeybindingToggleListItem.cs:10-48`).
+//! `UIKeybindingCycleListItem` (`UIKeybindingCycleListItem.cs:10-49`),
+//! `UIKeybindingListItem` (`UIKeybindingListItem.cs:12-187`),
+//! `UIKeybindingSimpleListItem` (`UIKeybindingSimpleListItem.cs:9-41`),
+//! `UIKeybindingSliderItem` (`UIKeybindingSliderItem.cs:11-111`) and
+//! `UIKeybindingToggleListItem` (`UIKeybindingToggleListItem.cs:10-57`).
 //!
 //! All five draw the same settings-row chrome: a `Utils.DrawSettingsPanel`
-//! strip (`Utils.cs:2602-2605` → `DrawPanel(tex, 2, 0)`, the
+//! strip (`Utils.cs:2764-2767` → `DrawPanel(tex, 2, 0)`, the
 //! `panel::separator_rects` three-piece geometry) at `Width + 1`, a 0.8-scale
 //! `FontAssets.ItemStack` title at `(X + 8, Y + 2 + 6)` and a right-aligned
 //! value. The shared colour pair is ported once ([`row_base_color`] /
@@ -29,16 +29,16 @@ pub enum InputMode {
 }
 
 impl InputMode {
-    /// The gamepad pair (`UIKeybindingListItem.cs:71`, `:89-90`): the value
+    /// The gamepad pair (`UIKeybindingListItem.cs:81-84`, `:99-100`): the value
     /// text is glyph tags and the row shifts the value up 3 px.
     pub fn is_gamepad(self) -> bool {
         matches!(self, Self::XBoxGamepad | Self::XBoxGamepadUi)
     }
 }
 
-/// The shared `baseColor` (`UIKeybindingListItem.cs:52`,
+/// The shared `baseColor` (`UIKeybindingListItem.cs:53-61`,
 /// `UIKeybindingCycleListItem.cs:33`, `UIKeybindingSimpleListItem.cs:29`,
-/// `UIKeybindingToggleListItem.cs:36`, `UIKeybindingSliderItem.cs:73`):
+/// `UIKeybindingToggleListItem.cs:43-45`, `UIKeybindingSliderItem.cs:80-82`):
 /// `Lerp(listening ? Gold : (hover ? White : Silver), White, hover ? 0.5 : 0)`.
 /// The toggle/slider rows' `(0 != 0) ? Gold` arm is dead — they pass
 /// `listening = false`.
@@ -56,9 +56,9 @@ pub fn row_base_color(hovering: bool, listening: bool) -> [u8; 4] {
     lerp_rgb(base, white, if hovering { 0.5 } else { 0.0 })
 }
 
-/// The shared panel tint (`UIKeybindingListItem.cs:53` and siblings):
+/// The shared panel tint (`UIKeybindingListItem.cs:62` and siblings):
 /// `hover ? _color : _color.MultiplyRGBA(new Color(180, 180, 180))` — the
-/// resting rows dim through the byte-product multiply (`Utils.cs:1995-1998`;
+/// resting rows dim through the byte-product multiply (`Utils.cs:2108-2111`;
 /// the 3-byte ctor's alpha is 255, so alpha survives).
 pub fn row_panel_tint(color: [u8; 4], hovering: bool) -> [u8; 4] {
     if hovering {
@@ -68,22 +68,22 @@ pub fn row_panel_tint(color: [u8; 4], hovering: bool) -> [u8; 4] {
     }
 }
 
-/// The shared row geometry (`UIKeybindingListItem.cs:45-57`, `:70-74` and
+/// The shared row geometry (`UIKeybindingListItem.cs:45-48`, `:65-67`, `:80-84` and
 /// siblings): panel width `Width + 1`, title at `(X + 8, Y + 2 + 6)`, value
 /// right-aligned at `(X + Width - stringW - 10, Y + 2 + 6)` with the gamepad
 /// pair shifting the value `(0, -3)`. Text scale 0.8 (`Vector2(0.8f)`).
 pub struct RowGeometry {
     /// `num2` — the `DrawSettingsPanel` width (`:48`).
     pub panel_width: f32,
-    /// The title's draw position (`:56-57`).
+    /// The title's draw position (`:65-67`).
     pub title_pos: [f32; 2],
-    /// The value's draw position (`:70-74`); `value_width` is the measured
+    /// The value's draw position (`:80-84`); `value_width` is the measured
     /// `ChatManager.GetStringSize(..., 0.8).X`.
     pub value_pos: [f32; 2],
 }
 
 /// The row layout for a rect `[x, y, w, h]` (the `GetDimensions()` floats).
-/// `gamepad` applies the `(0, -3)` value shift (`UIKeybindingListItem.cs:71-74`;
+/// `gamepad` applies the `(0, -3)` value shift (`UIKeybindingListItem.cs:81-84`;
 /// the other rows never shift — pass `false`).
 pub fn row_geometry(rect: [f32; 4], value_width: f32, gamepad: bool) -> RowGeometry {
     let num = 6.0; // `float num = 6f`
@@ -98,9 +98,9 @@ pub fn row_geometry(rect: [f32; 4], value_width: f32, gamepad: bool) -> RowGeome
     }
 }
 
-/// `GlyphTagHandler.GenerateTag(string)` (`GlyphTagHandler.cs:175-182`) over
-/// the static `GlyphIndexes` table (`:189-289`): a known button name becomes
-/// `[g:index]`, anything else passes through. `GenerateTag(int)` (`:169-173`)
+/// `GlyphTagHandler.GenerateTag(string)` (`GlyphTagHandler.cs:286-293`) over
+/// the static `GlyphIndexes` table (`:160-260`): a known button name becomes
+/// `[g:index]`, anything else passes through. `GenerateTag(int)` (`:280-284`)
 /// formats `[g:{index}]`.
 pub fn glyph_tag(keyname: &str) -> String {
     let index = match keyname {
@@ -130,16 +130,16 @@ pub fn glyph_tag(keyname: &str) -> String {
         "RightThumbstickUp" => 23,
         "RightThumbstickDown" => 24,
         "LR" => 25,
-        _ => return keyname.to_string(), // `:181` the miss returns the name
+        _ => return keyname.to_string(), // `:292` the miss returns the name
     };
-    format!("[g:{index}]") // `GenerateTag(int)`, `:169-173`
+    format!("[g:{index}]") // `GenerateTag(int)`, `:280-284`
 }
 
-/// `UIKeybindingCycleListItem` (`UIKeybindingCycleListItem.cs:10-48`),
+/// `UIKeybindingCycleListItem` (`UIKeybindingCycleListItem.cs:10-49`),
 /// research/18b row 40 (W4-d83): the title/value cycle row (the cursor-colour
 /// style cycler etc.). The two `Func<string>` seeds are the caller's; the port
 /// carries the ctor's `"???"` fallbacks and the draw plan. The
-/// `position.X -= 17f` at `:40` is **dead** — `:43` reassigns the position
+/// `position.X -= 17f` at `:41` is **dead** — `:44` reassigns the position
 /// before the value draws; not ported.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeybindingCycleRow {
@@ -160,8 +160,8 @@ impl KeybindingCycleRow {
         text.unwrap_or("???")
     }
 
-    /// The `DrawSelf` plan (`:25-47`): the shared chrome plus the value's
-    /// `GlyphsScale = 0.85` window (`:44-46` — the title draws at scale 1,
+    /// The `DrawSelf` plan (`:25-48`): the shared chrome plus the value's
+    /// `GlyphsScale = 0.85` window (`:45-47` — the title draws at scale 1,
     /// only the value's glyphs shrink, then the static resets to 1).
     pub fn draw_plan(&self, rect: [f32; 4], hovering: bool, value_width: f32) -> CycleDraw {
         CycleDraw {
@@ -173,17 +173,17 @@ impl KeybindingCycleRow {
     }
 }
 
-/// The cycle row's draw outputs (`UIKeybindingCycleListItem.cs:29-46`).
+/// The cycle row's draw outputs (`UIKeybindingCycleListItem.cs:29-47`).
 pub struct CycleDraw {
     pub geometry: RowGeometry,
     pub base_color: [u8; 4],
     pub panel_tint: [u8; 4],
-    /// `GlyphTagHandler.GlyphsScale` while the value draws (`:44`); the
-    /// caller restores 1 after (`:46`).
+    /// `GlyphTagHandler.GlyphsScale` while the value draws (`:45`); the
+    /// caller restores 1 after (`:47`).
     pub value_glyphs_scale: f32,
 }
 
-/// `UIKeybindingListItem` (`UIKeybindingListItem.cs:12-177`), research/18b
+/// `UIKeybindingListItem` (`UIKeybindingListItem.cs:12-187`), research/18b
 /// row 41 (W4-d83): the rebindable key row. The port carries the click
 /// listen-latch, `GenInput`'s join, `GetFriendlyName`'s key table and the
 /// draw's listening/empty-text colour arms; `PlayerInput.ListenFor` itself
@@ -229,31 +229,31 @@ impl KeybindingRow {
         })
     }
 
-    /// `GenInput` (`:80-112`): an empty bind list reads `""`; the gamepad
+    /// `GenInput` (`:90-122`): an empty bind list reads `""`; the gamepad
     /// pair joins glyph tags with `/`, keyboard/mouse join the raw names
     /// with `/`.
     pub fn gen_input(&self, keys: &[String]) -> String {
         if keys.is_empty() {
-            return String::new(); // `:82-85`
+            return String::new(); // `:92-95`
         }
         let mut text = if self.mode.is_gamepad() {
-            glyph_tag(&keys[0]) // `:92`
+            glyph_tag(&keys[0]) // `:102`
         } else {
-            keys[0].clone() // `:103`
+            keys[0].clone() // `:113`
         };
         for key in &keys[1..] {
             text.push('/');
             if self.mode.is_gamepad() {
-                text.push_str(&glyph_tag(key)); // `:95`
+                text.push_str(&glyph_tag(key)); // `:105`
             } else {
-                text.push_str(key); // `:106`
+                text.push_str(key); // `:116`
             }
         }
         text
     }
 
-    /// `GetFriendlyName` (`:114-176`): the trigger → localized label table;
-    /// an unmapped trigger shows its own name (`:174`).
+    /// `GetFriendlyName` (`:124-186`): the trigger → localized label table;
+    /// an unmapped trigger shows its own name (`:184`).
     pub fn friendly_name(&self) -> String {
         let menu = crate::lang::menu;
         let ui = crate::lang::text;
@@ -314,11 +314,11 @@ impl KeybindingRow {
             "PreviousLoadout" => ui("UI.PreviousLoadout"),
             "ArmorSetAbility" => ui("UI.ArmorSetAbility"),
             "ToggleCameraMode" => ui("UI.ToggleCameraMode"),
-            _ => self.keybind.clone(), // `:174`
+            _ => self.keybind.clone(), // `:184`
         }
     }
 
-    /// The `DrawSelf` plan (`:43-87`): the listening flag swaps the title
+    /// The `DrawSelf` plan (`:43-88`): the listening flag swaps the title
     /// base to Gold; an empty bind text reads `Lang.menu[195]` ("Unbound")
     /// whose VALUE dims to `(80, 80, 80)` unless listening (the title keeps
     /// its colour, `:67` before `:76`); the gamepad pair shifts the value up
@@ -331,7 +331,7 @@ impl KeybindingRow {
         keys: &[String],
         value_width: f32,
     ) -> KeybindDraw {
-        let base_color = row_base_color(hovering, listening); // `:52-61`
+        let base_color = row_base_color(hovering, listening); // `:53-61`
         let mut value_color = base_color;
         let mut text = self.gen_input(keys); // `:70`
         if text.is_empty() {
@@ -367,9 +367,9 @@ pub struct KeybindDraw {
     pub value_glyphs_scale: f32,
 }
 
-/// `UIKeybindingSimpleListItem` (`UIKeybindingSimpleListItem.cs:9-40`),
+/// `UIKeybindingSimpleListItem` (`UIKeybindingSimpleListItem.cs:9-41`),
 /// research/18b row 42 (W4-d83): the centred single-text row (the "Reset to
-/// Default" buttons). `DrawSettings2Panel` (`Utils.cs:2607-2610`) is the
+/// Default" buttons). `DrawSettings2Panel` (`Utils.cs:2769-2772`) is the
 /// identical `DrawPanel(SettingsPanel, 2, 0)` call — same chrome.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeybindingSimpleRow {
@@ -384,18 +384,18 @@ impl KeybindingSimpleRow {
         Self { color }
     }
 
-    /// The `DrawSelf` plan (`:21-39`): the shared chrome, but the text is
-    /// **centred** — `X = dimensions.X + Width/2 - stringSize.X/2` (`:37`),
+    /// The `DrawSelf` plan (`:21-40`): the shared chrome, but the text is
+    /// **centred** — `X = dimensions.X + Width/2 - stringSize.X/2` (`:38`),
     /// y stays `Y + 2 + 6`. No glyph-scale window, no right-edge value.
     pub fn draw_plan(&self, rect: [f32; 4], hovering: bool, text_width: f32) -> SimpleDraw {
         SimpleDraw {
             panel_width: rect[2] + 1.0, // `:26`
             text_pos: [
-                rect[0] + rect[2] / 2.0 - text_width / 2.0, // `:37` float halves
-                rect[1] + 2.0 + 6.0,                        // `:34`
+                rect[0] + rect[2] / 2.0 - text_width / 2.0, // `:38` float halves
+                rect[1] + 2.0 + 6.0,                        // `:35`
             ],
             base_color: row_base_color(hovering, false), // `:29`
-            panel_tint: row_panel_tint(self.color, hovering), // `:30`
+            panel_tint: row_panel_tint(self.color, hovering), // `:31`
         }
     }
 }
@@ -408,12 +408,12 @@ pub struct SimpleDraw {
     pub panel_tint: [u8; 4],
 }
 
-/// `UIKeybindingSliderItem` (`UIKeybindingSliderItem.cs:11-101`), research/18b
+/// `UIKeybindingSliderItem` (`UIKeybindingSliderItem.cs:11-111`), research/18b
 /// row 43 (W4-d83): a settings row whose value is a `DrawValueBar` slider.
 /// The row *drives* the shared `IngameOptions.rightHover`/`rightLock` statics
 /// (`ingame_options.rs`'s fields) — the port takes them by `&mut` so the
 /// window's other bars see the same state. The dead `(0 != 0) ? Gold` arm
-/// (`:73`) never fires; the base colour is the shared hover pair.
+/// (`:74`) never fires; the base colour is the shared hover pair.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeybindingSliderRow {
     /// `_color` (`:13`).
@@ -422,23 +422,23 @@ pub struct KeybindingSliderRow {
     pub slider_id: i32,
 }
 
-/// The slider row's per-frame outputs (`UIKeybindingSliderItem.cs:42-99`).
+/// The slider row's per-frame outputs (`UIKeybindingSliderItem.cs:42-110`).
 pub struct SliderDraw {
     /// `num2` (`:46-59`): 0 free, 1 this row locked, 2 another row locked —
-    /// the `DrawValueBar` state argument (`:83`).
+    /// the `DrawValueBar` state argument (`:93`).
     pub bar_state: i32,
     /// `flag` (`:63-71`): the effective hover after the lock overrides.
     pub flag: bool,
     pub base_color: [u8; 4],
     pub panel_tint: [u8; 4],
-    /// The title position (`:77-78`).
+    /// The title position (`:86-87`).
     pub title_pos: [f32; 2],
-    /// `IngameOptions.valuePosition` (`:82`): `(X + W - 10, Y + 10 + 6)` —
+    /// `IngameOptions.valuePosition` (`:91-92`): `(X + W - 10, Y + 10 + 6)` —
     /// note **+10**, not the +2 of the text rows.
     pub value_position: [f32; 2],
-    /// `:87-90`: fire `_SlideKeyboardAction(value)` this frame.
+    /// `:97-100`: fire `_SlideKeyboardAction(value)` this frame.
     pub slide_keyboard: bool,
-    /// `:96-99`: fire `_SlideGamepadAction()` this frame.
+    /// `:106-109`: fire `_SlideGamepadAction()` this frame.
     pub slide_gamepad: bool,
 }
 
@@ -449,10 +449,10 @@ impl KeybindingSliderRow {
         Self { color, slider_id }
     }
 
-    /// One `DrawSelf` pass (`:42-99`) against the shared bar statics.
+    /// One `DrawSelf` pass (`:42-110`) against the shared bar statics.
     /// `in_bar` is `IngameOptions.inBar` after the caller's `DrawValueBar`
-    /// (`:84`); `mouse_left_trigger` is `PlayerInput.Triggers.Current.MouseLeft`
-    /// (`:87`, the *trigger*, not `Main.mouseLeft` which gates the unlock).
+    /// (`:94`); `mouse_left_trigger` is `PlayerInput.Triggers.Current.MouseLeft`
+    /// (`:97`, the *trigger*, not `Main.mouseLeft` which gates the unlock).
     pub fn draw_frame(
         &self,
         rect: [f32; 4],
@@ -485,50 +485,50 @@ impl KeybindingSliderRow {
         }
         let mut slide_keyboard = false;
         if in_bar || *right_lock == self.slider_id {
-            *right_hover = self.slider_id; // `:84-86`
+            *right_hover = self.slider_id; // `:94-96`
             if mouse_left_trigger && allow_editing && !using_gamepad && *right_lock == self.slider_id
             {
-                slide_keyboard = true; // `:87-90`
+                slide_keyboard = true; // `:97-100`
             }
         }
         if *right_hover != -1 && *right_lock == -1 {
-            *right_lock = *right_hover; // `:92-95`
+            *right_lock = *right_hover; // `:102-105`
         }
         SliderDraw {
             bar_state,
             flag,
-            base_color: row_base_color(flag, false), // `:73`
-            panel_tint: row_panel_tint(self.color, flag), // `:74`
-            title_pos: [rect[0] + 8.0, rect[1] + 2.0 + 6.0], // `:77-78`
-            value_position: [rect[0] + rect[2] - 10.0, rect[1] + 10.0 + 6.0], // `:82`
+            base_color: row_base_color(flag, false), // `:73-82`
+            panel_tint: row_panel_tint(self.color, flag), // `:83`
+            title_pos: [rect[0] + 8.0, rect[1] + 2.0 + 6.0], // `:86-87`
+            value_position: [rect[0] + rect[2] - 10.0, rect[1] + 10.0 + 6.0], // `:91-92`
             slide_keyboard,
-            slide_gamepad: hovering && allow_editing, // `:96-99` — the RAW hover
+            slide_gamepad: hovering && allow_editing, // `:106-109` — the RAW hover
         }
     }
 }
 
-/// `UIKeybindingToggleListItem` (`UIKeybindingToggleListItem.cs:10-48`),
+/// `UIKeybindingToggleListItem` (`UIKeybindingToggleListItem.cs:10-57`),
 /// research/18b row 44 (W4-d83): the on/off row with the `Settings_Toggle`
 /// two-frame switch on the right edge. The dead `(0 != 0) ? Gold` arm
-/// (`:36`) never fires; the `X -= 17` at `:43` is dead too (the toggle's
-/// position is rebuilt at `:46`).
+/// (`:37`) never fires; the `X -= 17` at `:52` is dead too (the toggle's
+/// position is rebuilt at `:55`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct KeybindingToggleRow {
     /// `_color` (`:12`).
     pub color: [u8; 4],
 }
 
-/// The toggle row's draw outputs (`UIKeybindingToggleListItem.cs:30-46`).
+/// The toggle row's draw outputs (`UIKeybindingToggleListItem.cs:30-55`).
 pub struct ToggleDraw {
     pub panel_width: f32,
     pub title_pos: [f32; 2],
     pub base_color: [u8; 4],
     pub panel_tint: [u8; 4],
-    /// The `Settings_Toggle` source frame (`:44`): half the sheet minus the
+    /// The `Settings_Toggle` source frame (`:53`): half the sheet minus the
     /// 2 px seam, **integer** division; the on frame starts 2 px further
     /// right (`(W-2)/2 + 2`).
     pub toggle_src: [i32; 4],
-    /// The toggle's draw position (`:46`): `(X + W - frameW - 10, Y + 2 + 6)`,
+    /// The toggle's draw position (`:55`): `(X + W - frameW - 10, Y + 2 + 6)`,
     /// scale 1, `Color.White` — the toggle never dims with the row.
     pub toggle_pos: [f32; 2],
 }
@@ -540,7 +540,7 @@ impl KeybindingToggleRow {
         Self { color }
     }
 
-    /// The `DrawSelf` plan (`:28-47`). `toggle_size` is the `Settings_Toggle`
+    /// The `DrawSelf` plan (`:28-56`). `toggle_size` is the `Settings_Toggle`
     /// sheet's `[w, h]` in pixels.
     pub fn draw_plan(
         &self,
@@ -549,16 +549,16 @@ impl KeybindingToggleRow {
         is_on: bool,
         toggle_size: [i32; 2],
     ) -> ToggleDraw {
-        let half = (toggle_size[0] - 2) / 2; // `:44` integer division
+        let half = (toggle_size[0] - 2) / 2; // `:53` integer division
         let src = [if is_on { half + 2 } else { 0 }, 0, half, toggle_size[1]];
         ToggleDraw {
             panel_width: rect[2] + 1.0,                              // `:33`
-            title_pos: [rect[0] + 8.0, rect[1] + 2.0 + 6.0],         // `:40-41`
-            base_color: row_base_color(hovering, false),             // `:36`
-            panel_tint: row_panel_tint(self.color, hovering),        // `:37`
+            title_pos: [rect[0] + 8.0, rect[1] + 2.0 + 6.0],         // `:49-50`
+            base_color: row_base_color(hovering, false),             // `:43-45`
+            panel_tint: row_panel_tint(self.color, hovering),        // `:46`
             toggle_src: src,
             toggle_pos: [
-                rect[0] + rect[2] - src[2] as f32 - 10.0, // `:45-46`
+                rect[0] + rect[2] - src[2] as f32 - 10.0, // `:54-55`
                 rect[1] + 2.0 + 6.0,
             ],
         }

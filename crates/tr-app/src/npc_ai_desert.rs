@@ -3,26 +3,30 @@
 //! The `NPC.cs:3949-4018` sandstorm spawn arm picks these kinds; this module
 //! ports their `AI()` arms' velocity/state cores (pure — the caller in
 //! `npc.rs` integrates, the `update_cave_bat` convention):
-//! * **Vulture (61)** — aiStyle 17 (`NPC.cs:24022-24152`): the perched
-//!   takeoff + the bounce-flight chase.
-//! * **Antlion (69)** — aiStyle 19 (`NPC.cs:24552-24690`): the buried
+//! * **Vulture (61)** — aiStyle 17 (`NPC.cs:24166-24296`): the perched
+//!   takeoff + the bounce-flight chase. The live machine is
+//!   `npc_ai_style17::ai_style17`; the `vulture_ai` copy below is a dead
+//!   legacy duplicate with no production caller.
+//! * **Antlion (69)** — aiStyle 19 (`NPC.cs:24552-24687`): the buried
 //!   sand-ball spit + the surface emergence. The machine itself is
 //!   `npc_ai_style19::ai_style19` (the single 1:1 port); `antlion_ai` below
 //!   only adapts its effect queues onto the `Npc` seams.
-//! * **FlyingAntlion (581)** — aiStyle 44 (`NPC.cs:30861-31124`, the 581
-//!   rows `:30987-31019`): the bounce-flight hover.
+//! * **FlyingAntlion (581)** — aiStyle 44 (`NPC.cs:31115-31384`, the 581
+//!   rows `:31247-31279`): the bounce-flight hover. The live machine is
+//!   `npc_ai_style44::style44_step`; the `flying_antlion_ai` copy below is
+//!   a dead legacy duplicate with no production caller.
 //! * **Tumbleweed (546)** — aiStyle 26: the shared `AI_026_Unicorns` core
 //!   rides `npc_ai_unicorn::unicorn_step` (the 315/329 machine) with the 546
 //!   branches woven in there; this module owns only the pre-pass inputs.
 //!
 //! The arms return [`DesertOutcome`] — the per-tick `noGravity`/`noTileCollide`
-//! flags the C# AI writes (`NPC.cs:24024`/`:24510-24516`/`:30863`); the caller
+//! flags the C# AI writes (`NPC.cs:24168`/`:24660-24666`/`:31117`); the caller
 //! picks the integration path off them (the style71 `out.no_gravity`
 //! convention). The mummies + WalkingAntlion (aiStyle 3) ride the shared
 //! `update_zombie` machine — their speed rows live in `npc_ai3_speeds`.
 //!
 //! RNG (`Main.rand` rides the `UpdateNPCs` stream): the Vulture/FlyingAntlion
-//! draw nothing; the Antlion's burrow-dust arm (`NPC.cs:24517-24528`) draws
+//! draw nothing; the Antlion's burrow-dust arm (`NPC.cs:24667-24680`) draws
 //! `Next(2)` + the optional `Next(2)` noGravity/scale gate around its
 //! `NewDust` (type 32), whose own cull/pressure/default draws ride the same
 //! stream.
@@ -41,19 +45,19 @@ pub struct DesertOutcome {
     pub no_tile_collide: bool,
 }
 
-/// W4-f42 — `AI_017` (`NPC.cs:24022-24152`), the Vulture's perched takeoff +
+/// W4-f42 — `AI_017` (`NPC.cs:24166-24296`), the Vulture's perched takeoff +
 /// bounce-flight chase. Returns the noGravity flag (false while perched).
-pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcome {
+pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player, ticker: u64) -> DesertOutcome {
     let (w, h) = npc.size();
     npc.wet = crate::npc::is_wet(world, npc.x, npc.y, w, h);
     let mut out = DesertOutcome { no_gravity: true, no_tile_collide: false };
     if npc.ai[0] == 0.0 {
-        // `:24025-24047` — the perch: noGravity false, TargetClosest, then
+        // `:24169-24191` — the perch: noGravity false, TargetClosest, then
         // the takeoff gate (moving, or the player inside the ±100 box, or
         // hurt).
         out.no_gravity = false;
         let c = session_candidate_for(player, npc.kind);
-        target_closest(npc, world, &[c], true, 17, 0);
+        target_closest(npc, world, &[c], true, 17, ticker);
         if npc.vx != 0.0 || npc.vy < 0.0 || (npc.vy as f64) > 0.3 {
             npc.ai[0] = 1.0;
             npc.net_update = true;
@@ -74,7 +78,7 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
             }
         }
     } else if !player.dead {
-        // `:24048-24137` — the flight: the collideX/collideY bounces, the
+        // `:24192-24281` — the flight: the collideX/collideY bounces, the
         // TargetClosest, the ±3 approach, the vertical hover.
         if npc.collide_x {
             npc.vx = npc.old_vx * -0.5;
@@ -95,7 +99,7 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
             }
         }
         let c = session_candidate_for(player, npc.kind);
-        target_closest(npc, world, &[c], true, 17, 0);
+        target_closest(npc, world, &[c], true, 17, ticker);
         if npc.facing == -1 && npc.vx > -3.0 {
             npc.vx -= 0.1;
             if npc.vx > 3.0 {
@@ -117,7 +121,7 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
                 npc.vx = 3.0;
             }
         }
-        // `:24107-24136` — the hover: num261 the |centre-x| gap, num262 the
+        // `:24251-24280` — the hover: num261 the |centre-x| gap, num262 the
         // player's TOP minus half-height (−100 more when the gap > 50).
         let num261 = (npc.x + (w as i32 / 2) as f32
             - (player.x + (player.width as i32 / 2) as f32))
@@ -139,7 +143,7 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
         }
         npc.vy = npc.vy.clamp(-3.0, 3.0);
     }
-    // `:24138-24150` — the wet arm.
+    // `:24282-24294` — the wet arm.
     if npc.wet {
         if npc.vy > 0.0 {
             npc.vy *= 0.95;
@@ -149,16 +153,16 @@ pub fn vulture_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcom
             npc.vy = -4.0;
         }
         let c = session_candidate_for(player, npc.kind);
-        target_closest(npc, world, &[c], true, 17, 0);
+        target_closest(npc, world, &[c], true, 17, ticker);
     }
     out
 }
 
-/// W4-f42 — `AI_019` (`NPC.cs:24552-24690`), the Antlion's buried spit +
+/// W4-f42 — `AI_019` (`NPC.cs:24552-24687`), the Antlion's buried spit +
 /// surface emergence. Delegates to `npc_ai_style19::ai_style19` and queues
 /// its effects (the sand-ball shot into `wants_hostile_shot_ai`, the Item5
 /// cue into `wants_sound`); the emergence flags come back as
-/// [`DesertOutcome`]. The burrow-dust arm (`:24517-24528`) spawns the
+/// [`DesertOutcome`]. The burrow-dust arm (`:24667-24680`) spawns the
 /// type-32 puff on the caller's stream.
 pub fn antlion_ai(
     npc: &mut Npc,
@@ -167,14 +171,15 @@ pub fn antlion_ai(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
+    ticker: u64,
 ) -> DesertOutcome {
     // ONE aiStyle-19 machine: `npc_ai_style19::ai_style19` is the 1:1
-    // `AI_019` port (`NPC.cs:24552-24690`). This wrapper was a second,
+    // `AI_019` port (`NPC.cs:24552-24687`). This wrapper was a second,
     // independently written copy; it now only adapts the machine's effect
     // queues onto the `Npc` seams (`wants_sound` / `wants_hostile_shot_ai`).
     let c = session_candidate_for(player, npc.kind);
     let (outcome, fx) =
-        crate::npc_ai_style19::ai_style19(npc, world, &[c], 0, rng, dust, dust_ctx);
+        crate::npc_ai_style19::ai_style19(npc, world, &[c], ticker, rng, dust, dust_ctx);
     for (_, x, y) in fx.sounds {
         npc.wants_sound.push(crate::npc::NpcSoundRequest {
             cue: crate::npc::NpcSoundCue::Item5,
@@ -194,12 +199,17 @@ pub fn antlion_ai(
     }
 }
 
-/// W4-f42 — `AI_044` (`NPC.cs:30861-31124`), the FlyingAntlion's bounce-flight
-/// hover (the 581 rows `:30987-31019`). Always noGravity.
-pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> DesertOutcome {
+/// W4-f42 — `AI_044` (`NPC.cs:31115-31384`), the FlyingAntlion's bounce-flight
+/// hover (the 581 rows `:31247-31279`). Always noGravity.
+pub fn flying_antlion_ai(
+    npc: &mut Npc,
+    world: &World,
+    player: &Player,
+    ticker: u64,
+) -> DesertOutcome {
     let (w, h) = npc.size();
     npc.wet = crate::npc::is_wet(world, npc.x, npc.y, w, h);
-    // `:30864-30887` — the collideX/collideY direction flips.
+    // `:31118-31141` — the collideX/collideY direction flips.
     if npc.collide_x {
         npc.facing = if npc.old_vx > 0.0 { -1 } else { 1 };
         npc.vx = npc.facing as f32;
@@ -208,7 +218,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
         npc.direction_y = if npc.old_vy > 0.0 { -1 } else { 1 };
         npc.vy = npc.direction_y as f32;
     }
-    // `:30930-30945` — the target refresh: the 90-tick cooldown while the
+    // `:31190-31205` — the target refresh: the 90-tick cooldown while the
     // player is wet/dead/out-of-line, else the decrement.
     let num663 = npc.target;
     let num664 = npc.facing;
@@ -226,15 +236,15 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
     let c = session_candidate_for(player, npc.kind);
     if npc.target == 255 || player.wet || player.dead || can_hit {
         npc.ai[0] = 90.0;
-        target_closest(npc, world, &[c], true, 44, 0);
+        target_closest(npc, world, &[c], true, 44, ticker);
     } else if npc.ai[0] > 0.0 {
         npc.ai[0] -= 1.0;
-        target_closest(npc, world, &[c], true, 44, 0);
+        target_closest(npc, world, &[c], true, 44, ticker);
     }
     if npc.net_update && num663 == npc.target && num664 == npc.facing {
         npc.net_update = false;
     }
-    // `:30946-30951` — the 581 rows: accel 0.06, vertical 0.02, cap 4,
+    // `:31247-31256` — the 581 rows: accel 0.06, vertical 0.02, cap 4,
     // vertical cap 2, dead-zone 40, far 150.
     let mut num665 = 0.06f32;
     let mut num666 = 0.02f32;
@@ -246,7 +256,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
         - (player.x + (player.width as i32 / 2) as f32))
         .abs();
     let mut num672 = player.center().1 - (h as i32 / 2) as f32;
-    // `:30996` — the rotation + the same-type separation (the siblings
+    // `:31256-31278` — the rotation + the same-type separation (the siblings
     // pre-pass, the Tumbleweed convention).
     npc.rotation = npc.vx * 0.1;
     for &(sx, sy) in &npc.tumbleweed_siblings {
@@ -263,7 +273,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
             }
         }
     }
-    // `:31035-31048` — the idle drift.
+    // `:31295-31308` — the idle drift.
     if npc.ai[0] <= 0.0 {
         num667 *= 0.8;
         num665 *= 0.7;
@@ -274,7 +284,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
             npc.facing = 1;
         }
     }
-    // `:31049-31083` — the horizontal approach.
+    // `:31309-31343` — the horizontal approach.
     if num671 > num669 {
         if npc.facing == -1 && npc.vx > 0.0 - num667 {
             npc.vx -= num665;
@@ -298,7 +308,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
             }
         }
     }
-    // `:31084-31111` — the vertical hover.
+    // `:31344-31371` — the vertical hover.
     if num671 > num670 {
         num672 -= num670 / 2.0;
     }
@@ -314,7 +324,7 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
         }
     }
     npc.vy = npc.vy.clamp(0.0 - num668, num668);
-    // `:31112-31123` — the wet arm.
+    // `:31372-31383` — the wet arm.
     if npc.wet {
         if npc.vy > 0.0 {
             npc.vy *= 0.95;
@@ -327,9 +337,10 @@ pub fn flying_antlion_ai(npc: &mut Npc, world: &World, player: &Player) -> Deser
     DesertOutcome { no_gravity: true, no_tile_collide: false }
 }
 
-/// W4-f42 — the aiStyle-3 desert walkers (the mummies + WalkingAntlion) ride
-/// the shared `update_zombie` machine (the C#'s `AI_003_Fighters` is one arm
-/// per style; the per-type speed rows live in `npc_ai3_speeds`).
+/// W4-f42 — the aiStyle-3 desert walkers (the mummies + WalkingAntlion +
+/// GiantWalkingAntlion, `NPC.cs:14868-14880`) ride the shared
+/// `update_zombie` machine (the C#'s `AI_003_Fighters` is one arm per style;
+/// the per-type speed rows live in `npc_ai3_speeds`).
 pub fn is_desert_walker(kind: NpcKind) -> bool {
     matches!(
         kind,
@@ -338,6 +349,7 @@ pub fn is_desert_walker(kind: NpcKind) -> bool {
             | NpcKind::BloodMummy
             | NpcKind::LightMummy
             | NpcKind::WalkingAntlion
+            | NpcKind::GiantWalkingAntlion
     )
 }
 
@@ -367,7 +379,7 @@ mod tests {
         p
     }
 
-    /// `NPC.cs:24025-24047` — the perched Vulture takes off when the player
+    /// `NPC.cs:24169-24191` — the perched Vulture takes off when the player
     /// enters the ±100 box, gaining the −6 vy lift.
     #[test]
     fn the_vulture_takes_off_when_the_player_near() {
@@ -382,7 +394,7 @@ mod tests {
         assert!(!out.no_gravity, "the perch tick keeps gravity");
     }
 
-    /// `NPC.cs:24504-24513` — the Antlion emerges (noGravity + noTileCollide,
+    /// `NPC.cs:24654-24663` — the Antlion emerges (noGravity + noTileCollide,
     /// vy −0.2) when solid sand sits under its feet.
     #[test]
     fn the_antlion_emerges_over_solid_ground() {
@@ -407,7 +419,7 @@ mod tests {
         assert_eq!(n.vy, -0.2);
     }
 
-    /// `NPC.cs:30996` — the FlyingAntlion's rotation follows vx * 0.1.
+    /// `NPC.cs:31256` — the FlyingAntlion's rotation follows vx * 0.1.
     #[test]
     fn the_flying_antlion_rotates_with_velocity() {
         let w = ground_air();

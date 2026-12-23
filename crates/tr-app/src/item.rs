@@ -1925,11 +1925,11 @@ impl ItemDrop {
         self.grab_delay_player = player;
     }
 
-    /// `Item.NewItem`'s `enemyGrabDelayTime` arm (`Item.cs:49757-49760`):
+    /// `Item.NewItem`'s `enemyGrabDelayTime` arm (`Item.cs:41949-41952`):
     /// the `ReserveForLocalPlayer` / `GrabDelayForLocalPlayer` ownership
     /// sets the monster-grab clock to `DefaultGrabDelay` (100). W4-g15
     /// lane 5 — the player-drop spawn calls it for the named-player arm
-    /// (the `GrabDelayForAllPlayers` arm does NOT set it, `:49757`'s
+    /// (the `GrabDelayForAllPlayers` arm does NOT set it, `:41949-41952`'s
     /// `ownership == ReserveForLocalPlayer || ownership ==
     /// GrabDelayForLocalPlayer` gate).
     pub fn apply_enemy_grab_delay(&mut self) {

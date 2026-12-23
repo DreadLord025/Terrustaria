@@ -3,8 +3,8 @@
 //! (`Main.HandleMeteorFall`, `Main.cs:67310-67343`).
 //!
 //! The vanilla flow: the flag (`WorldGen.spawnMeteor`) raises at the
-//! night bookend (`Main.cs:65230`'s `Next(50)` after the boss-2 downing)
-//! and at the orb-boss deaths (`NPC.cs:79450`); the 16200-tick dusk
+//! night bookend (`Main.cs:67071`'s `Next(50)` after the boss-2 downing)
+//! and at the orb-boss deaths (`NPC.cs:80410-80413`); the 16200-tick dusk
 //! resolution clears it and runs `dropMeteor` — the site pick (away
 //! from the spawn, the open-sky scan) then the 5-phase ore stamp.
 
@@ -16,11 +16,11 @@ use crate::world::World;
 /// `TileID.Meteorite` (`TileID.cs`'s 37).
 pub const METEORITE: u16 = 37;
 
-/// `Main.tileDungeon` (`Main.cs:7992-7997`): the dungeon-brick set the site
-/// veto refuses (`meteor`'s `:6404`).
+/// `Main.tileDungeon` (`Main.cs:8278-8283`): the dungeon-brick set the site
+/// veto refuses (`meteor`'s `:6350`).
 const TILE_DUNGEON: [u16; 6] = [41, 43, 44, 677, 678, 679];
 
-/// `Main.cs:65230`'s night roll: `Main.rand.Next(50) == 0 && NPC.downedBoss2` —
+/// `Main.cs:67071`'s night roll: `Main.rand.Next(50) == 0 && NPC.downedBoss2` —
 /// the `Next(50)` draw happens every `UpdateTime_StartNight` (it is the
 /// leftmost operand), the boss flag only gates the flag raise. The stream is
 /// `_rngs["UpdateTime"]`: `UpdateTime_StartNight` runs inside `Main.UpdateTime`
@@ -29,7 +29,7 @@ pub fn night_roll(rng: &mut UnifiedRandom, downed_boss2: bool) -> bool {
     rng.next_max(50) == 0 && downed_boss2
 }
 
-/// `NPC.cs:79450-79456`'s orb-boss death arm: the guaranteed first
+/// `NPC.cs:80410-80413`'s orb-boss death arm: the guaranteed first
 /// (`!downedBoss2`, no draw), the `Next(2) == 0` afterwards. The stream is the
 /// caller's — the death arm runs under `UpdateNPCs` (`NPC.checkDead` →
 /// `DoDeathEvents` inside `NPC.UpdateNPC`, `Main.cs:17767-17769`), so the
@@ -39,7 +39,7 @@ pub fn boss_death_roll(rng: &mut UnifiedRandom, downed_boss2: bool) -> bool {
     !downed_boss2 || rng.next_max(2) == 0
 }
 
-/// The site-scan's decay threshold (`:6302`'s 600 -> the `:6356` 100
+/// The site-scan's decay threshold (`:6229`'s 600 -> the `:6293` 100
 /// floor).
 const OPEN_SKY_START: f64 = 600.0;
 const OPEN_SKY_FLOOR: f64 = 100.0;
@@ -54,18 +54,18 @@ fn destroyed_for_meteors(kind: u16) -> bool {
     DESTROYED_FOR_METEORS.contains(&kind)
 }
 
-/// The landing-row test (`:6313`): active, `tileSolid`, and not a platform.
+/// The landing-row test (`:6251`): active, `tileSolid`, and not a platform.
 fn landing_solid(w: &World, x: i32, y: i32) -> bool {
     w.tile(x, y)
         .is_some_and(|t| t.active() && TILE_SOLID.has(t.kind) && !SET_PLATFORMS.has(t.kind))
 }
 
-/// `WorldGen.InWorld(x, y, 2)` (`:6308`/`:6323`): the two-tile border margin.
+/// `WorldGen.InWorld(x, y, 2)` (`:6246`/`:6261`): the two-tile border margin.
 fn in_world_margin_2(w: &World, x: i32, y: i32) -> bool {
     x >= 2 && y >= 2 && x < w.width - 2 && y < w.height - 2
 }
 
-/// `dropMeteor`'s surface-ore cap (`:6274-6289`): refuse while the active
+/// `dropMeteor`'s surface-ore cap (`:6209-6228`): refuse while the active
 /// meteorite count above the surface exceeds `400 * maxTilesX / 4200`.
 fn surface_ore_exceeds_cap(w: &World) -> bool {
     let cap = (400.0 * (w.width as f64 / 4200.0)) as i32;
@@ -101,13 +101,24 @@ fn frame_on_gen_rng(world: &mut World, rng: &mut UnifiedRandom, run: impl FnOnce
     world.frame_rng = saved;
 }
 
-/// `WorldGen.meteor(int i, int j, bool ignorePlayers)` (`:6367-6549`): the
+/// The successful stamp's caller-facing products: the crater centre `(i, j)`
+/// (`NetMessage.SendTileSquare(-1, i, j, 75)`, `WorldGen.cs:6490-6493`) and
+/// the `TileKill` records the crater's `KillTile`/`SquareTileFrame` cascade
+/// produced for the app's drop sink.
+#[derive(Debug, Default)]
+pub struct MeteorStamp {
+    pub x: i32,
+    pub y: i32,
+    pub kills: Vec<crate::edit::TileKill>,
+}
+
+/// `WorldGen.meteor(int i, int j, bool ignorePlayers)` (`:6305-6495`): the
 /// validity gates (the 50-border, the 70x70 impact box's player/NPC overlap
-/// — `:6379-6397` — and the important-tile box) then the 5-phase stamp.
+/// — `:6322-6343` — and the important-tile box) then the 5-phase stamp.
 /// `occupied` carries the always-refused entity boxes in pixels
-/// (`left, top, width, height` — the C# `Main.npc` loop at `:6391-6397`);
+/// (`left, top, width, height` — the C# `Main.npc` loop at `:6333-6343`);
 /// `players` the same shape for the player spawn-protection rects
-/// (`:6384-6390`, which are `2044 x 1278` px centred on the player), skipped
+/// (`:6322-6332`, which are `2044 x 1278` px centred on the player), skipped
 /// when `ignore_players`. The port takes both from
 /// the caller: the App owns the entities, `World` does not.
 /// The vanilla's `genRand` arms port as `UnifiedRandom` draws (`rng` —
@@ -122,16 +133,29 @@ pub fn meteor(
     players: &[[f32; 4]],
     ignore_players: bool,
 ) -> bool {
-    // Gate 1 (`:6369-6376`): the 50-tile border.
+    meteor_stamp(world, i, j, rng, occupied, players, ignore_players).is_some()
+}
+
+/// [`meteor`] returning the stamp's centre and cascade kill records.
+fn meteor_stamp(
+    world: &mut World,
+    i: i32,
+    j: i32,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+) -> Option<MeteorStamp> {
+    // Gate 1 (`:6307-6314`): the 50-tile border.
     if i < 50 || i > world.width - 50 || j < 50 || j > world.height - 50 {
-        return false;
+        return None;
     }
-    // Gate 2 (`:6377-6397`): the impact box — `Rectangle((i-35)*16, (j-35)*16,
+    // Gate 2 (`:6315-6343`): the impact box — `Rectangle((i-35)*16, (j-35)*16,
     // 70*16, 70*16)` in PIXELS — must touch no player's spawn-protection rect
-    // (`:6384-6390`: centred on the player's centre, `NPC.sWidth + 2*safeRangeX`
+    // (`:6322-6332`: centred on the player's centre, `NPC.sWidth + 2*safeRangeX`
     // x `NPC.sHeight + 2*safeRangeY` = 1920 + 124 x 1200 + 78 = 2044 x 1278 px,
     // i.e. +-1022 / +-639 — NOT the bare 62/39 `safeRange`) unless
-    // `ignore_players`, and no live NPC box (`:6391-6397`). The caller builds
+    // `ignore_players`, and no live NPC box (`:6333-6343`). The caller builds
     // the rects (`world_sim/weather.rs`); the C# truncates the origin to int,
     // and `Rectangle.Intersects` is half-open: a shared edge is NOT an overlap.
     let left = ((i - 35) * 16) as f32;
@@ -142,12 +166,12 @@ pub fn meteor(
         r[0] < right && left < r[0] + r[2] && r[1] < bottom && top < r[1] + r[3]
     };
     if !ignore_players && players.iter().any(&intersects) {
-        return false;
+        return None;
     }
     if occupied.iter().any(&intersects) {
-        return false;
+        return None;
     }
-    // Gate 3 (`:6398-6420`): the 70x70 box must hold no "important"
+    // Gate 3 (`:6344-6366`): the 70x70 box must hold no "important"
     // tiles — any `BasicChest` (21/467) or `Main.tileDungeon` brick
     // (41/43/44/677/678/679) under the impact vetoes the site, and so do
     // the altar 26 and the trap/statue kinds.
@@ -156,16 +180,21 @@ pub fn meteor(
             if let Some(t) = world.tile(x, y) {
                 if t.active() {
                     if SET_BASIC_CHEST.has(t.kind) || TILE_DUNGEON.contains(&t.kind) {
-                        return false;
+                        return None;
                     }
                     if matches!(t.kind, 26 | 226 | 470 | 475 | 488 | 597) {
-                        return false;
+                        return None;
                     }
                 }
             }
         }
     }
-    // Phase 1 (`:6421-6445`): the ore body — the jagged top edge first (a
+    // `:6367`/`:6488` — `stopDrops = true` for the whole 5-phase body: the
+    // caller's `TileKill` records carry the flag so the app skips the
+    // hit-cell sound and every `KillTile_DropItems` (`:64178`/`:64489`).
+    let mut kills: Vec<crate::edit::TileKill> = Vec::new();
+    crate::edit::with_stop_drops(|| {
+    // Phase 1 (`:6367-6391`): the ore body — the jagged top edge first (a
     // draw for EVERY cell, band cells skipped untouched), then the 0.9
     // radius; a non-solid cell is deactivated before the type-37 write
     // (vanilla leaves an inactive type-37 in the air), and paint/coating/
@@ -189,14 +218,14 @@ pub fn meteor(
                     if t.active() {
                         t.set_paint(0);
                     }
-                    t.set_slope(0);
+                    t.clear_slope();
                     t.kind = METEORITE;
                 }
                 crate::edit::paint_coat_tile_opt(world, x, y, 0, rng);
             }
         }
     }
-    // Phase 2 (`:6446-6461`): the hollowing — the top-band draw gates every
+    // Phase 2 (`:6392-6407`): the hollowing — the top-band draw gates every
     // cell; any tile inside the 0.8 radius is deactivated (its type stays).
     let num2 = rng.next_range(8, 14);
     for x in (i - num2)..(i + num2) {
@@ -213,36 +242,40 @@ pub fn meteor(
             }
         }
     }
-    // Phase 3 (`:6462-6491`): the destroy-for-meteors sweep + the liquid
+    // Phase 3 (`:6408-6437`): the destroy-for-meteors sweep + the liquid
     // carve in the (j-centred) 25-35 radius, then the type-37 edge
     // isolation and the `SquareTileFrame` + `SquareWallFrame` on every cell
-    // (`:6488-6489`).
+    // (`:6434-6435`).
     let num3 = rng.next_range(25, 35);
     for x in (i - num3)..(i + num3) {
         for y in (j - num3)..(j + num3) {
             let dx = (i - x).abs() as f32;
             let dy = (j - y).abs() as f32;
             if (dx * dx + dy * dy).sqrt() < num3 as f32 * 0.7 {
-                // `:6471-6474` — `WorldGen.KillTile`, not a bare
+                // `:6417-6420` — `WorldGen.KillTile`, not a bare
                 // deactivate: KillTile's terrain tail (frame reset, half-brick,
                 // paint/slope clear, `type = 0`, its own `SquareTileFrame`)
-                // runs here. `WorldGen.stopDrops` is already true for the whole
-                // `meteor` body (`:6421`, reset at `:6542`), and that gates
-                // `KillTile_DropItems` (`:63860`) even at runtime, so
-                // `no_item` stays true — the audit's "runtime drops items"
-                // reading ignores `stopDrops`.
+                // runs here. `WorldGen.stopDrops = true` (`:6367`, reset at
+                // `:6488`) is modelled by `with_stop_drops`: it gates only the
+                // hit-cell `KillTile_DropItems`/sound (`:64178`/`:64489`), so
+                // the record keeps the check-level drops while the hit-cell
+                // drops stay suppressed (no `no_item` force).
                 if world
                     .tile(x, y)
                     .is_some_and(|t| t.active() && destroyed_for_meteors(t.kind))
                 {
-                    crate::edit::kill_tile(world, x, y, true, rng);
+                    if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+                        if !kill.is_blank() {
+                            kills.push(kill);
+                        }
+                    }
                 }
                 if let Some(t) = world.tile_mut(x, y) {
                     t.liquid = 0;
                 }
             }
             if world.tile(x, y).is_some_and(|t| t.active() && t.kind == METEORITE) {
-                // `:6425-6429` — `WorldGen.SolidTile` (active, solid, not
+                // `:6423-6432` — `WorldGen.SolidTile` (active, solid, not
                 // solid-top, not half-brick, slope == 0), not a loose
                 // `tileSolid` probe: platforms/half-bricks/slopes are not
                 // support for the crater-edge isolation.
@@ -259,25 +292,32 @@ pub fn meteor(
                     }
                 }
             }
-            // `:6434-6435` / `:6488-6489` — the C# re-frames BOTH the tile and
-            // the wall for every cell in the sweep (`SquareTileFrame` then
+            // `:6434-6435` / `:6459`/`:6484` — the C# re-frames BOTH the tile
+            // and the wall for every cell in the sweep (`SquareTileFrame` then
             // `SquareWallFrame`). `SquareTileFrame` also runs the
-            // frame-important cascade (`square_tile_frame_gen`, on the caller's
-            // `genRand` stream — `Check*` draws ride `Main.rand` too); the
-            // centre tile/wall variant rolls (`genRand.Next(0, 3)` at `:83217`
-            // and `Framing.cs:390`) come from the same caller stream, aliased
-            // into `frame_rng` for the call (c3285): tile centre roll first,
-            // then wall centre roll, per cell as in the C#.
-            crate::edit::square_tile_frame_gen_worldgen(world, x, y, rng);
+            // frame-important cascade on the caller's `genRand` stream
+            // (`Check*` draws ride `Main.rand` too), whose check-level drops
+            // ride the returned record; the centre tile/wall variant rolls
+            // (`genRand.Next(0, 3)` at `:83217` and `Framing.cs:390`) come
+            // from the same caller stream, aliased into `frame_rng` for the
+            // call (c3285): tile centre roll first, then wall centre roll, per
+            // cell as in the C#. `SquareWallFrame` (`:81707-81718`) is the 3x3
+            // (radius 1), not a 5x5 superset.
+            let frame_kill = crate::edit::with_generating_or_loading(|| {
+                crate::edit::square_tile_frame_record(world, x, y, rng)
+            });
+            if !frame_kill.is_blank() {
+                kills.push(frame_kill);
+            }
             frame_on_gen_rng(world, rng, |w| {
                 crate::framing::reframe_tiles_area(w, x, y, 1, true);
             });
             frame_on_gen_rng(world, rng, |w| {
-                crate::framing::reframe_walls_area(w, x, y, 2, true);
+                crate::framing::reframe_walls_area(w, x, y, 1, true);
             });
         }
     }
-    // Phases 4+5 (`:6492-6541`): the outer fill rings — the per-cell
+    // Phases 4+5 (`:6438-6487`): the outer fill rings — the per-cell
     // top-band draw and `active` gate come BEFORE the 1/10 / 1/20 chance,
     // then the 0.8 / 0.85 radius writes meteorite (paint/slope cleared).
     // The two radii are exclusive-upper: phase 4 `Next(23,32)`, phase 5
@@ -300,20 +340,24 @@ pub fn meteor(
                 if (dx * dx + dy * dy).sqrt() >= r {
                     continue;
                 }
-                // `:6505-6508`/`:6530-6533` — `WorldGen.KillTile` (its full
-                // terrain tail), not a bare deactivate. No item drop:
-                // `WorldGen.stopDrops` is set for the whole `meteor` body
-                // (`:6421`, reset `:6542`) and gates `KillTile_DropItems`
-                // (`:63860`) even at runtime, so `no_item` stays true.
+                // `:6451-6454`/`:6476-6479` — `WorldGen.KillTile` (its full
+                // terrain tail), not a bare deactivate. The global
+                // `WorldGen.stopDrops` (`:6367`, reset `:6488`) gates the
+                // hit-cell `KillTile_DropItems` (`:64489`), modelled by
+                // `with_stop_drops` instead of a forced `no_item`.
                 if world
                     .tile(x, y)
                     .is_some_and(|t| destroyed_for_meteors(t.kind))
                 {
-                    crate::edit::kill_tile(world, x, y, true, rng);
+                    if let Some(kill) = crate::edit::kill_tile(world, x, y, false, rng) {
+                        if !kill.is_blank() {
+                            kills.push(kill);
+                        }
+                    }
                 }
                 if let Some(t) = world.tile_mut(x, y) {
                     t.set_paint(0);
-                    t.set_slope(0);
+                    t.clear_slope();
                     t.kind = METEORITE;
                 }
                 // `:6455-6458` — the C# also runs `paintCoatTile(..., 0)`
@@ -324,14 +368,20 @@ pub fn meteor(
                 // tile variant roll (`TileFrameCosmetic` `genRand.Next(0, 3)`,
                 // `:83217`) from that same stream (c3285; no wall frame in
                 // this phase).
-                crate::edit::square_tile_frame_gen_worldgen(world, x, y, rng);
+                let frame_kill = crate::edit::with_generating_or_loading(|| {
+                    crate::edit::square_tile_frame_record(world, x, y, rng)
+                });
+                if !frame_kill.is_blank() {
+                    kills.push(frame_kill);
+                }
                 frame_on_gen_rng(world, rng, |w| {
                     crate::framing::reframe_tiles_area(w, x, y, 1, true);
                 });
             }
         }
     }
-    true
+    });
+    Some(MeteorStamp { x: i, y: j, kills })
 }
 
 /// `WorldGen.dropMeteor()` (`:6183-6303`): the site pick and the stamp.
@@ -366,9 +416,10 @@ pub fn drop_meteor(
         spawn_under_ground,
         false,
     )
+    .is_some()
 }
 
-/// `WorldGen.dropMeteor`'s `isGeneratingOrLoadingWorld` arm (`WorldGen.cs:6186-6208`):
+/// `WorldGen.dropMeteor`'s `isGeneratingOrLoadingWorld` arm (`WorldGen.cs:6186-6228`):
 /// during generation the `netMode`/`isThereAWorldSurface` guard, the
 /// active-player scan (`flag` is forced false) and the surface-ore cap
 /// (`:6209-6228`) are all skipped, so the pick loop runs even on a
@@ -392,6 +443,7 @@ pub fn drop_meteor_generating(
         spawn_under_ground,
         true,
     )
+    .is_some()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -404,7 +456,7 @@ fn drop_meteor_with(
     ignore_players: bool,
     spawn_under_ground: bool,
     generating: bool,
-) -> bool {
+) -> Option<MeteorStamp> {
     // `isThereAWorldSurface` (`Main.cs:2788`) and the degenerate small-world
     // guard: below 358 columns a centred spawn's +-8% band covers every
     // candidate, so the C# `while` re-pick could never terminate (the splitmix
@@ -412,16 +464,16 @@ fn drop_meteor_with(
     // generating (`:6186-6228`).
     if !generating {
         if world.world_surface <= 50.0 || world.width < 358 {
-            return false;
+            return None;
         }
-        // `:6259-6266` — no active player: the C# `flag` stays true, the pick loop
-        // never runs, and the function falls through to `return false` (`:6364`).
+        // `:6196-6203` — no active player: the C# `flag` stays true, the pick loop
+        // never runs, and the function falls through to `return false` (`:6302`).
         if players.is_empty() {
-            return false;
+            return None;
         }
-        // `:6274-6289` — the 400 x maxTilesX/4200 surface-ore cap.
+        // `:6209-6228` — the 400 x maxTilesX/4200 surface-ore cap.
         if surface_ore_exceeds_cap(world) {
-            return false;
+            return None;
         }
     }
     // `:6232-6235` — the buried-meteorite arm of the noSurface seed.
@@ -474,10 +526,10 @@ fn drop_meteor_with(
                 }
             }
             if num8 as f64 >= num3 {
-                if meteor(world, x, l, rng, occupied, players, ignore_players) {
-                    return true;
+                if let Some(stamp) = meteor_stamp(world, x, l, rng, occupied, players, ignore_players) {
+                    return Some(stamp);
                 }
-                // `:6345-6347` — a refused stamp breaks to a new X.
+                // `:6283-6285` — a refused stamp breaks to a new X.
                 break;
             }
             num3 -= 0.5;
@@ -485,10 +537,10 @@ fn drop_meteor_with(
         }
         attempts += 1;
         if num3 < OPEN_SKY_FLOOR {
-            return false;
+            return None;
         }
         if attempts >= max_attempts {
-            return false;
+            return None;
         }
     }
 }
@@ -510,7 +562,7 @@ pub fn start_meteor_shower(world: &mut World, rng: &mut UnifiedRandom) {
 /// no `Next(3)`; otherwise the failed pick rolls `Next(3) == 0` ->
 /// `StartMeteorShower` (`:67338-67341`). `occupied`/`players`/`ignore_players`
 /// are the entity impact-box rects forwarded to [`drop_meteor`]
-/// (`:6379-6397`).
+/// (`:6322-6343`).
 ///
 /// Returns `(ran, landed, shower)`: `ran` is the flag-clear; `landed` means
 /// `meteor()` stamped and the vanilla broadcasts `Lang.gen[59]`
@@ -525,8 +577,24 @@ pub fn resolve_outcome(
     players: &[[f32; 4]],
     ignore_players: bool,
 ) -> (bool, bool, bool) {
+    let (ran, landed, shower, _stamp) =
+        resolve_outcome_landed(world, time, rng, occupied, players, ignore_players);
+    (ran, landed, shower)
+}
+
+/// [`resolve_outcome`] plus the landed [`MeteorStamp`] (the crater centre for
+/// `NetMessage.SendTileSquare(-1, i, j, 75)` at `WorldGen.cs:6490-6493` and
+/// the cascade's kill records for the app's drop sink).
+pub fn resolve_outcome_landed(
+    world: &mut World,
+    time: f64,
+    rng: &mut UnifiedRandom,
+    occupied: &[[f32; 4]],
+    players: &[[f32; 4]],
+    ignore_players: bool,
+) -> (bool, bool, bool, Option<MeteorStamp>) {
     if time <= 16200.0 || !world.spawn_meteor {
-        return (false, false, false);
+        return (false, false, false, None);
     }
     world.spawn_meteor = false;
     let spawn_x = world.spawn_x;
@@ -538,14 +606,16 @@ pub fn resolve_outcome(
     if world.skyblock_low_tiles {
         // Zero extra draws beyond `StartMeteorShower`'s `Next(650, 751)`.
         start_meteor_shower(world, rng);
-        (true, false, true)
-    } else if drop_meteor(world, spawn_x, rng, occupied, players, ignore_players, false) {
-        (true, true, false)
+        (true, false, true, None)
+    } else if let Some(stamp) =
+        drop_meteor_with(world, spawn_x, rng, occupied, players, ignore_players, false, false)
+    {
+        (true, true, false, Some(stamp))
     } else if rng.next_max(3) == 0 {
         start_meteor_shower(world, rng);
-        (true, false, true)
+        (true, false, true, None)
     } else {
-        (true, false, false)
+        (true, false, false, None)
     }
 }
 

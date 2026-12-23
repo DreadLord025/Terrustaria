@@ -2019,7 +2019,6 @@ pub(crate) fn inferno_hostile_bolt_trail(
 /// box w×h, alpha 100, scale 1.1; noGravity, velocity ×0, position −=
 /// the offset. No explicit draws. UNWIRED at this tip (the 305 row is
 /// W4-d6's, unmerged).
-#[allow(dead_code)]
 pub(crate) fn vampire_heal_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -2046,7 +2045,6 @@ pub(crate) fn vampire_heal_trail(
 /// 28546-28558`, the aiStyle-52 heal-orb arm's else block): the 305 twin
 /// with 5 dusts, dust 175, scale 1.3, the 0.2 velocity factor. No
 /// explicit draws. UNWIRED at this tip (the 298 row is W4-d6's, unmerged).
-#[allow(dead_code)]
 pub(crate) fn spirit_heal_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,

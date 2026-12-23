@@ -38,7 +38,7 @@
 //! - **the wall-0 gates read the port's pre-laid walls as the C#'s 0.** The
 //!   port's `fill_terrain` writes a wall under every solid row (dirt 2 /
 //!   stone 1 / sandstone 187 — `terrain.rs:284-289`), while the C# leaves
-//!   them 0 until `Cave Walls` runs (`WorldGen.cs:17711`, after these
+//!   them 0 until `Cave Walls` runs (`WorldGen.cs:17833`, after these
 //!   passes). So every `wall != 0` test in `nextCount`, `Spread.Spider`,
 //!   `Spread.Gem` and `Spread.Moss` is evaluated against
 //!   [`BASELINE_WALLS`] as if the cell were unwalled; only a wall the port
@@ -80,23 +80,27 @@
 //! - M5-SEED-1 ports the for-the-worthy arms of this file against the world's
 //!   own flags (`World::seeds`, the `generate` publication of
 //!   `GenOptions::flags` — a classic world reads no flag and stays
-//!   byte-identical): the spider-cave attempt count (`WorldGen.cs:17378`),
+//!   byte-identical): the spider-cave attempt count (`WorldGen.cs:17476-17494`),
 //!   the neon-moss x band (`:17624-17630`) and the neon-moss blob radius and
-//!   length (`:9802-9805`). The tenth-anniversary arms are ported too: the
-//!   gem-cave ×1.5 (`:17435-17438`), the moss `num *= 2` (`:17483-17486`) and
-//!   its `Next(2)`/`randMoss(justNeon)` anchor draw (`:17496-17502`). Still
-//!   unported: the remix, not-the-bees and dont-starve arms (alternative C#
-//!   draw schedules, not mere multipliers) and the secret-seed `noSpiderCaves`
-//!   pair (`:269-291`, `:2618`). The classic 0.38-0.62 neon-moss centre re-roll
-//!   (`:17631-17637`) is now ported; the drunk arm skips it (the port's
-//!   drunk path is a single draw, exactly the C#).
+//!   length (`:9772-9780`). The tenth-anniversary arms are ported too: the
+//!   gem-cave ×1.5 (`:17548-17551`), the moss `num *= 2` (`:17604-17607`) and
+//!   its `Next(2)`/`randMoss(justNeon)` anchor draw (`:17619-17622`). The
+//!   secret-seed `noSpiderCaves`/`ILied` pair is ported: `pass_spider_caves`
+//!   gates on `world.micro_seeds.no_spiders()` (`:17471`) and the
+//!   `manySpiderCaves` tail calls `micro_finish::no_spider_caves_i_lied`
+//!   (`:17536-17539`). Still unported: the remix, not-the-bees and dont-starve
+//!   arms (alternative C# draw schedules, not mere multipliers) and the
+//!   Spider Caves `notTheBees` `Main.tileSolid[225] = true` toggle
+//!   (`:17495-17498`, reset `:17531-17533`). The classic 0.38-0.62 neon-moss
+//!   centre re-roll (`:17631-17637`) is now ported; the drunk arm skips it (the
+//!   port's drunk path is a single draw, exactly the C#).
 //! - the moss pass's shimmer exclusion is ported: `gv.shimmer_position`
 //!   (published by `step_shimmer` before `step_moss`) and
 //!   `SHIMMER_SAFETY_DISTANCE` (150) gate arms B/C/D
 //!   (`WorldGen.cs:17707`, `:17728`, `:17739`).
 //! - the `Webs And Honey` hive arm keys on wall 86 (`WallID.HiveUnsafe`),
-//!   which the port's beehive pass does not paint (`structures.rs:404` uses
-//!   its own walls), so that arm is a no-op until the beehive wall lands.
+//!   which `hive::step_beehives` paints (`t.wall = 86`, `hive.rs:253/275`)
+//!   before this pass runs (`pipeline.rs`), so the hive arm is live.
 //!
 //! W4-c29 gem-moss fidelity (ANALYSIS "Gem-moss fidelity (W4-c29)"):
 //! - `Spread.Gem`'s `hashSet.Add` return is ignored (`WorldGen.cs:3544`) —
@@ -107,15 +111,15 @@
 //!   slope-allowing four-face anchors) + the `Next(3)*18` frame-row draw —
 //!   the former `place_framed` write carried neither.
 //! - `neonMossBiome`'s classic clamps ride the C#'s edges (`num6` top under
-//!   the rock line, `num7` bottom at maxY, `:9816-9831`), SET the drift to
+//!   the rock line, `num7` bottom at maxY, `:9805-9831`), SET the drift to
 //!   ±5.0, keep the step budget a scaled double and paint the exclusive
 //!   loops — the M5-STRUCT-5 draft inverted the clamp edge, nudged ±2.0,
 //!   truncated the budget and painted the inclusive rim.
 //! - the moss pass's arm A runs the C#'s `num2`/`num3` reject ledger
-//!   (`:17554-17566`) and the exclusion scan carries `Main.tileDungeon`;
+//!   (`:17640-17686`) and the exclusion scan carries `Main.tileDungeon`;
 //!   arm F walks the map live column-major over `Main.tileMoss` (627
 //!   included) instead of a row-major snapshot.
-//! - `neonMossBiome`'s remix clamp (`Main.remixWorld`, `:9832-9842`) stays
+//! - `neonMossBiome`'s remix clamp (`Main.remixWorld`, `:9805-9815`) stays
 //!   unported with the other remix draw schedules.
 
 use std::collections::HashSet;
@@ -872,7 +876,8 @@ fn check_stalactite_with(
 /// `WorldGen.PlaceUncheckedStalactite` (`WorldGen.cs:38762-39076`) — the
 /// support-type frame table. The port keeps the arms the port's world can
 /// actually produce (spiders, the ice family, stone/moss, hive, the sandstone
-/// pair, granite and marble); the paint copy is the port's `frame_x` write.
+/// pair, granite and marble); [`write_stalactite`] copies the support cell's
+/// paint/coating (`CopyPaintAndCoating`) and runs `ClearSlope`.
 pub(crate) fn place_unchecked_stalactite(
     world: &mut World,
     x: i32,
@@ -899,8 +904,8 @@ pub(crate) fn place_unchecked_stalactite(
         if spiders {
             // `:38769-38785` — the spider stalactite, always two tiles tall.
             let frame = 108 + variation * 18;
-            write_stalactite(world, x, y, frame, 0);
-            write_stalactite(world, x, y + 1, frame, 18);
+            write_stalactite(world, x, y, frame, 0, (x, y - 1));
+            write_stalactite(world, x, y + 1, frame, 18, (x, y - 1));
             return;
         }
         // The independent C# `if` arms (`:38786/:38815/:38844/:38854/
@@ -912,7 +917,7 @@ pub(crate) fn place_unchecked_stalactite(
             variation * 18
         } else if support == TILE_HIVE {
             // `:38844` — the hive stalactite is always the small one.
-            write_stalactite(world, x, y, 162 + variation * 18, 72);
+            write_stalactite(world, x, y, 162 + variation * 18, 72, (x, y - 1));
             return;
         } else if is_moss
             || matches!(support, TILE_STONE | TILE_PEARLSTONE | TILE_EBONSTONE | TILE_CRIMSTONE)
@@ -928,10 +933,10 @@ pub(crate) fn place_unchecked_stalactite(
             return;
         };
         if prefer_small {
-            write_stalactite(world, x, y, frame, 72);
+            write_stalactite(world, x, y, frame, 72, (x, y - 1));
         } else {
-            write_stalactite(world, x, y, frame, 0);
-            write_stalactite(world, x, y + 1, frame, 18);
+            write_stalactite(world, x, y, frame, 0, (x, y - 1));
+            write_stalactite(world, x, y + 1, frame, 18, (x, y - 1));
         }
         return;
     }
@@ -945,7 +950,7 @@ pub(crate) fn place_unchecked_stalactite(
         if support == TILE_HIVE {
             // `:38543-38552` — the rising hive arm is always the small one
             // (frameY 90, no tall variant) (W4-g41).
-            write_stalactite(world, x, y, 162 + variation * 18, 90);
+            write_stalactite(world, x, y, 162 + variation * 18, 90, (x, y + 1));
             return;
         }
         // `Main.tileMoss` (`Main.cs:7007-7047`) — the generated set carries
@@ -966,27 +971,49 @@ pub(crate) fn place_unchecked_stalactite(
             return;
         };
         if prefer_small {
-            write_stalactite(world, x, y, frame, 90);
+            write_stalactite(world, x, y, frame, 90, (x, y + 1));
         } else {
-            write_stalactite(world, x, y - 1, frame, 36);
-            write_stalactite(world, x, y, frame, 54);
+            write_stalactite(world, x, y - 1, frame, 36, (x, y + 1));
+            write_stalactite(world, x, y, frame, 54, (x, y + 1));
         }
     }
 }
 
 /// One stalactite cell: the C# writes `type`, `active(true)`, `ClearSlope()`
-/// and the frame pair (the paint copy is the port's frame write).
-fn write_stalactite(world: &mut World, x: i32, y: i32, frame_x: i32, frame_y: i32) {
+/// (slope 0 AND halfBrick off, `Tile.cs:130-134`), the frame pair, and
+/// `CopyPaintAndCoating(other)` (`Tile.cs:867-872`: the support cell's block
+/// paint, Glow coating and Echo bit) — see `WorldGen.cs:38772-38783` etc.
+fn write_stalactite(
+    world: &mut World,
+    x: i32,
+    y: i32,
+    frame_x: i32,
+    frame_y: i32,
+    support: (i32, i32),
+) {
     if !in_world(world, x, y, 1) {
         return;
     }
+    let (paint, fullbright, invisible) = match world.tile(support.0, support.1) {
+        Some(o) => (o.paint(), o.fullbright_block(), world.invisible_block(support.0, support.1)),
+        None => (0, false, false),
+    };
     if let Some(t) = world.tile_mut(x, y) {
         t.kind = TILE_STALACTITE;
         t.flags |= FLAG_ACTIVE;
+        // `ClearSlope()`: slope 0 and halfBrick off.
+        t.flags &= !FLAG_HALF_BRICK;
         t.frame_x = frame_x as i16;
         t.frame_y = frame_y as i16;
         t.set_slope(0);
+        t.set_paint(paint);
+        if fullbright {
+            t.flags |= crate::tile::FLAG_FULLBRIGHT;
+        } else {
+            t.flags &= !crate::tile::FLAG_FULLBRIGHT;
+        }
     }
+    world.set_invisible_block(x, y, invisible);
 }
 
 // --- the Stalac pass (W4-d106 R4) ---------------------------------------------
@@ -3600,8 +3627,8 @@ mod tests {
         assert!(painted_below, "the blob painted under the rock line");
     }
 
-    /// W4-c29: the moss pass's arm A reject ledger (`WorldGen.cs:17554-
-    /// 17566`) — a rejected anchor bumps the consecutive-reject streak and
+    /// W4-c29: the moss pass's arm A reject ledger (`WorldGen.cs:17640-
+    /// 17686`) — a rejected anchor bumps the consecutive-reject streak and
     /// only advances the placed count once the streak passes `maxTilesX`;
     /// an accepted anchor resets the streak. The exclusion is driven through
     /// the PRODUCTION scan ([`neon_anchor_rejected`]) and through `pass_moss`

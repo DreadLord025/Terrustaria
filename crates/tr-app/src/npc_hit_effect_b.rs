@@ -55,11 +55,14 @@
 //!   live hit-dust drain runs it, the death dispatch consumes the seam
 //!   (which is false there — the gate's `life > 0` term refuses).
 //! * The death dust loops that share an arm with gore sites RUN here on
-//!   the pool (the 657 150-loop, the 658-660/667 count loops, the DD2
-//!   20-dust type-5 loops) — the C# order: 657 gores BEFORE the dust,
-//!   660 gores BEFORE the dust, 667 gores BEFORE the dust, DD2 dust
-//!   BEFORE the gores. The 636 dust loop keeps wave A's draw-census skip
-//!   (`empress_hit_dust_draws`).
+//!   the pool (the 657 150-loop, the 658-660/667 count loops) — the C#
+//!   order: 657 gores BEFORE the dust, 660 gores BEFORE the dust, 667
+//!   gores BEFORE the dust. The DD2 20-dust type-5 preamble is gated to
+//!   0 in production for the real DD2 kinds: `npc_death_dust::lane_covers`
+//!   carries 551, 552-554, 555-557 and 561-563, so `death_dust_count`
+//!   returns 0 and `npc_death_dust::death_dust_feed` pays that burst
+//!   earlier; wave B draws the gores only. The 636 dust loop keeps wave
+//!   A's draw-census skip (`empress_hit_dust_draws`).
 //! * `hitDirection`/`dmg` ride explicit parameters (the C# `HitEffect(int
 //!   hitDirection = 0, double dmg = 10.0)`, `:82647`); `dmg` feeds the 551
 //!   `CheckProgress` percent-crossing gate.
@@ -248,7 +251,11 @@ fn skeleton_667_death(
 /// The DD2 death dust preamble shared by the 552-575 families
 /// (`NPC.cs:83114-83117` and twins): 20 dusts of `dust_type` at the
 /// hitbox, `hitDirection`/−1 velocity, default colour/scale. The C#
-/// loop is `(float)num < 20f` — 20 iterations.
+/// loop is `(float)num < 20f` — 20 iterations. In production the real
+/// DD2 kinds are dust-lane-owned (`npc_death_dust::lane_covers` carries
+/// 551, 552-554, 555-557, 561-563), so `death_dust_count(npc, 20)`
+/// returns 0 here: `npc_death_dust::death_dust_feed` pays the 20-dust
+/// burst earlier and this loop draws nothing (gores-only in wave B).
 fn dd2_death_dust(
     npc: &Npc,
     dust_type: i32,
@@ -270,8 +277,9 @@ fn dd2_death_dust(
     }
 }
 
-/// The 552/553/554 DD2 goblin death (`NPC.cs:82079-82109`, sites 52-56):
-/// the 20-dust type-5 preamble then 5 gores — base 983 (553→1067,
+/// The 552/553/554 DD2 goblin death (`NPC.cs:83103-83133`, sites 52-56):
+/// the 20-dust type-5 preamble (gated to 0 for the real DD2 kinds, see
+/// [`dd2_death_dust`]) then 5 gores — base 983 (553→1067,
 /// 554→1071): `base` at position, `base+3`/`base+2` at Y+20,
 /// `base+1`×2 at Y+34, all `base.velocity`/`this.scale`.
 fn dd2_goblin_death(
@@ -284,8 +292,8 @@ fn dd2_goblin_death(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :82090-82093
-    // `:82094-82102` — the per-type base.
+    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :83114-83117
+    // `:83118-83126` — the per-type base.
     let base = match npc_type {
         553 => 1067,
         554 => 1071,
@@ -294,15 +302,16 @@ fn dd2_goblin_death(
     let p = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, p, vel, base, s); // :82103
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 3, s); // :82104
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 2, s); // :82105
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :82106
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :82107
+    gore.new_gore(rng, world, p, vel, base, s); // :83127
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 3, s); // :83128
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 2, s); // :83129
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :83130
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :83131
 }
 
-/// The 561/562/563 DD2 javeliner death (`NPC.cs:82110-82142`, sites
-/// 57-63): the 20-dust type-5 preamble then 7 gores — base 987
+/// The 561/562/563 DD2 javeliner death (`NPC.cs:83134-83166`, sites
+/// 57-63): the 20-dust type-5 preamble (gated to 0 for the real DD2
+/// kinds, see [`dd2_death_dust`]) then 7 gores — base 987
 /// (562→1055, 563→1061): `base+3` at position, `base`/`base+4`/
 /// `base+5`/`base+2` at Y+20, `base+1`×2 at Y+34. NOTE the order
 /// differs from the goblin's (the +3 leads).
@@ -316,8 +325,8 @@ fn dd2_javeliner_death(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :82121-82124
-    // `:82125-82133` — the per-type base.
+    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :83145-83148
+    // `:83149-83157` — the per-type base.
     let base = match npc_type {
         562 => 1055,
         563 => 1061,
@@ -326,18 +335,19 @@ fn dd2_javeliner_death(
     let p = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, p, vel, base + 3, s); // :82134
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base, s); // :82135
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 4, s); // :82136
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 5, s); // :82137
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 2, s); // :82138
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :82139
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :82140
+    gore.new_gore(rng, world, p, vel, base + 3, s); // :83158
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base, s); // :83159
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 4, s); // :83160
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 5, s); // :83161
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 20.0), vel, base + 2, s); // :83162
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :83163
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 34.0), vel, base + 1, s); // :83164
 }
 
-/// The 555/556/557 DD2 kobold death (`NPC.cs:82143-82171`, sites 64-66):
+/// The 555/556/557 DD2 kobold death (`NPC.cs:83167-83195`, sites 64-66):
 /// the base pick (1031, 556→1034, 557→1037) precedes the 20-dust type-5
-/// loop (no draws in the pick), then 3 gores: `base` at (X,Y), `base+1`
+/// loop (gated to 0 for the real DD2 kinds, see [`dd2_death_dust`]; no
+/// draws in the pick), then 3 gores: `base` at (X,Y), `base+1`
 /// at (X+10,Y+20), `base+2` at (X+10,Y+30).
 fn dd2_kobold_death(
     npc: &Npc,
@@ -349,19 +359,19 @@ fn dd2_kobold_death(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    // `:82154-82162` — the per-type base.
+    // `:83178-83186` — the per-type base.
     let base = match npc_type {
         556 => 1034,
         557 => 1037,
         _ => 1031,
     };
-    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :82163-82166
+    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :83187-83190
     let p = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, p, vel, base, s); // :82167
-    gore.new_gore(rng, world, p + Vec2::new(10.0, 20.0), vel, base + 1, s); // :82168
-    gore.new_gore(rng, world, p + Vec2::new(10.0, 30.0), vel, base + 2, s); // :82169
+    gore.new_gore(rng, world, p, vel, base, s); // :83191
+    gore.new_gore(rng, world, p + Vec2::new(10.0, 20.0), vel, base + 1, s); // :83192
+    gore.new_gore(rng, world, p + Vec2::new(10.0, 30.0), vel, base + 2, s); // :83193
 }
 
 /// The 551 DD2 crystal's `DD2Event.CheckProgress` gate
@@ -382,19 +392,23 @@ pub fn dd2_crystal_crossed_percent(life: i32, life_max: i32, dmg: f64) -> bool {
 }
 
 /// The 551 DD2 crystal death, `spriteDirection != -1` arm
-/// (`NPC.cs:82185-82203`, sites 67-76): the 20-dust type-5 preamble then
-/// the 10-gore body (types 1079/1080/1080/1081/1082/1083/1084/1085/1085/
-/// 1086 at the cited offsets).
+/// (`NPC.cs:83196-83244`; death body `:83211-83243`, gores `:83219-83228`,
+/// sites 67-76): the 20-dust type-5 preamble (`:83213-83216`, gated to 0
+/// for the real DD2 kinds — `death_dust_feed` pays it) then the 10-gore
+/// body (types 1079/1080/1080/1081/1082/1083/1084/1085/1085/1086 at the
+/// cited offsets).
 ///
 /// KEEP-ONE (research/351, the e5-vs-f10 HitEffect overlap): the `-1`
-/// mirrored twin (`:82204-82216`, the same type sequence at the mirrored
+/// mirrored twin (`:83230-83242`, the same type sequence at the mirrored
 /// offsets) is f10's claim (`npc_hit_effect_c.rs::betsy_flipped_death`,
-/// its sites 71-80, window `:82206-85559` — the legit 385 the f5 seal
+/// its sites 71-80, window `:83230-85559` — the legit 385 the f5 seal
 /// §5.2/§8 and f10's own overrun-delete `afea4c0fc` KEEP). e5's window is
-/// `:81942-82205` (40 census sites), so e5 DROPS the flipped else-arm.
-/// The dispatch gates this whole body on `sprite_dir != -1` so the shared
-/// 20-dust preamble runs exactly ONCE per death: e5 owns it for `!= -1`,
-/// f10's `betsy_flipped_death` owns it for `== -1` (its own preamble copy).
+/// `:82956-83229` (40 census sites), so e5 DROPS the flipped else-arm.
+/// The dispatch gates this whole body on `sprite_dir != -1` so the gore
+/// body runs exactly ONCE per death: e5 owns it for `!= -1`, f10's
+/// `betsy_flipped_death` owns it for `== -1`. Both preamble copies gate
+/// through `dust_lane_owns` (551 is lane-owned), so the C# 20-dust loop
+/// is paid once by `npc_death_dust::death_dust_feed`.
 fn dd2_crystal_death(
     npc: &Npc,
     hit_direction: i32,
@@ -404,22 +418,22 @@ fn dd2_crystal_death(
     rng: &mut UnifiedRandom,
     world: &World,
 ) {
-    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :82187-82190
+    dd2_death_dust(npc, 5, hit_direction, dust, dust_ctx, rng, world); // :83213-83216
     let p = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:82191-82203` — the spriteDirection != -1 arm (sites 67-76). The
-    // `-1` twin (`:82206-82215`) is f10's — the caller gates on != -1.
-    gore.new_gore(rng, world, p + Vec2::new(0.0, 54.0), vel, 1079, s); // :82193
-    gore.new_gore(rng, world, p + Vec2::new(72.0, 90.0), vel, 1080, s); // :82194
-    gore.new_gore(rng, world, p + Vec2::new(102.0, 94.0), vel, 1080, s); // :82195
-    gore.new_gore(rng, world, p + Vec2::new(178.0, 0.0), vel, 1081, s); // :82196
-    gore.new_gore(rng, world, p + Vec2::new(136.0, 12.0), vel, 1082, s); // :82197
-    gore.new_gore(rng, world, p + Vec2::new(82.0, 18.0), vel, 1083, s); // :82198
-    gore.new_gore(rng, world, p + Vec2::new(100.0, 26.0), vel, 1084, s); // :82199
-    gore.new_gore(rng, world, p + Vec2::new(170.0, 16.0), vel, 1085, s); // :82200
-    gore.new_gore(rng, world, p + Vec2::new(190.0, 10.0), vel, 1085, s); // :82201
-    gore.new_gore(rng, world, p + Vec2::new(100.0, 36.0), vel, 1086, s); // :82202
+    // `:83217-83229` — the spriteDirection != -1 arm (sites 67-76). The
+    // `-1` twin (`:83230-83242`) is f10's — the caller gates on != -1.
+    gore.new_gore(rng, world, p + Vec2::new(0.0, 54.0), vel, 1079, s); // :83219
+    gore.new_gore(rng, world, p + Vec2::new(72.0, 90.0), vel, 1080, s); // :83220
+    gore.new_gore(rng, world, p + Vec2::new(102.0, 94.0), vel, 1080, s); // :83221
+    gore.new_gore(rng, world, p + Vec2::new(178.0, 0.0), vel, 1081, s); // :83222
+    gore.new_gore(rng, world, p + Vec2::new(136.0, 12.0), vel, 1082, s); // :83223
+    gore.new_gore(rng, world, p + Vec2::new(82.0, 18.0), vel, 1083, s); // :83224
+    gore.new_gore(rng, world, p + Vec2::new(100.0, 26.0), vel, 1084, s); // :83225
+    gore.new_gore(rng, world, p + Vec2::new(170.0, 16.0), vel, 1085, s); // :83226
+    gore.new_gore(rng, world, p + Vec2::new(190.0, 10.0), vel, 1085, s); // :83227
+    gore.new_gore(rng, world, p + Vec2::new(100.0, 36.0), vel, 1086, s); // :83228
 }
 
 /// The wave-B dispatch tail — appended to wave A's `hit_effect` in source

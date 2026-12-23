@@ -528,42 +528,49 @@ pub fn unlock_map_tile_pretty_with_scene(
 /// bands clear after a map load (`:211`).
 ///
 /// The C# walks the literal 0..40 bands (`:265`, `:272`, `:277`, `:284`) and
-/// indexes `_tiles[i, j]`, so a map narrower/shorter than the border throws
-/// `IndexOutOfRangeException`, caught by `WorldMap.Load` (`:218-231`). The
-/// bounds `assert!` in `clear` mirrors that throw instead of silently
-/// narrowing a band; where the C# inner loop is empty (e.g. `MaxHeight <= 80`
-/// for the left/right columns) the body never runs and neither side throws.
-pub fn clear_edges(map: &mut [MapTile], width: i32, height: i32) {
+/// indexes `_tiles[i, j]`, so a map shorter than 40 rows (or narrower than 40
+/// columns with `height > 80`) throws `IndexOutOfRangeException`, caught by
+/// `WorldMap.Load` (`:218-231`: crash log + `.bad` copy + `Clear()`). The `Err`
+/// return mirrors that throw in the same band order; where the C# inner loop is
+/// empty (e.g. `MaxHeight <= 80` for the left/right columns) the body never runs
+/// and no error is reported.
+pub fn clear_edges(map: &mut [MapTile], width: i32, height: i32) -> Result<(), String> {
     let w = width as usize;
     let h = height as usize;
-    let clear = |map: &mut [MapTile], x: usize, y: usize| {
-        assert!(x < w && y < h, "clear_edges: ({x}, {y}) outside {w}x{h}");
-        map[y * w + x].clear();
+    let clear = |map: &mut [MapTile], x: usize, y: usize| -> Result<(), String> {
+        if x < w && y < h {
+            if let Some(tile) = map.get_mut(y * w + x) {
+                tile.clear();
+                return Ok(());
+            }
+        }
+        Err(format!("clear_edges: ({x}, {y}) outside {w}x{h}"))
     };
     // `:263-269`: the top 40 rows, every column.
     for i in 0..w {
         for j in 0..40 {
-            clear(map, i, j);
+            clear(map, i, j)?;
         }
     }
     // `:270-276`: the bottom 40 rows, every column.
     for k in 0..w {
         for l in h.saturating_sub(40)..h {
-            clear(map, k, l);
+            clear(map, k, l)?;
         }
     }
     // `:277-283`: the left 40 columns, rows 40..MaxHeight - 40.
     for m in 0..40 {
         for n in 40..h.saturating_sub(40) {
-            clear(map, m, n);
+            clear(map, m, n)?;
         }
     }
     // `:284-290`: the right 40 columns, rows 40..MaxHeight - 40.
     for num in w.saturating_sub(40)..w {
         for num2 in 40..h.saturating_sub(40) {
-            clear(map, num, num2);
+            clear(map, num, num2)?;
         }
     }
+    Ok(())
 }
 
 /// `LightingEngine.ExportToMiniMap` (`LightingEngine.cs:249-276`): sample the
@@ -926,7 +933,7 @@ mod tests {
         // `WorldMap.cs:277-283` clears columns 0..40 unconditionally; an
         // earlier `w > 40` gate skipped that band on a 40-wide map.
         let mut map = vec![MapTile::create(1, 255, 0); 40 * 100];
-        clear_edges(&mut map, 40, 100);
+        clear_edges(&mut map, 40, 100).unwrap();
         for y in 40..60 {
             for x in 0..40 {
                 assert_eq!(map[y * 40 + x].light, 0, "({x},{y}) must clear");
@@ -940,7 +947,7 @@ mod tests {
     fn clear_edges_keeps_the_interior_and_clears_both_side_bands() {
         // A 100x120 map: the right band (`:284-290`) starts at w - 40 = 60.
         let mut map = vec![MapTile::create(1, 255, 0); 100 * 120];
-        clear_edges(&mut map, 100, 120);
+        clear_edges(&mut map, 100, 120).unwrap();
         // Left 40 columns (`:277-283`), rows 40..80.
         assert_eq!(map[50 * 100].light, 0);
         assert_eq!(map[50 * 100 + 39].light, 0);
@@ -952,22 +959,30 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "clear_edges:")]
-    fn clear_edges_panics_on_a_map_shorter_than_the_border() {
+    fn clear_edges_errors_on_maps_smaller_than_the_border() {
         // C# `ClearEdges` indexes `_tiles[i, 39]` on a MaxHeight < 40 map and
         // throws IndexOutOfRangeException (`WorldMap.cs:265`, caught by
-        // `WorldMap.Load` at `:218-231`); the port panics instead of silently
-        // skipping the band.
+        // `WorldMap.Load` at `:218-231`); the port returns `Err` so `load`
+        // can take the same catch arm (`clear_edges: (0, 20) outside 20x20`).
         let mut map = vec![MapTile::default(); 20 * 20];
-        clear_edges(&mut map, 20, 20);
+        let err = clear_edges(&mut map, 20, 20).unwrap_err();
+        assert!(err.starts_with("clear_edges:"), "{err}");
     }
 
     #[test]
-    #[should_panic(expected = "clear_edges:")]
-    fn clear_edges_panics_on_a_map_narrower_than_the_border() {
+    fn clear_edges_errors_on_a_map_narrower_than_the_border() {
         // C# `:277-283` indexes `_tiles[39, n]` on a MaxWidth < 40 map with
-        // MaxHeight > 80 and throws the same exception.
+        // MaxHeight > 80 and throws the same exception
+        // (`clear_edges: (39, 40) outside 20x100`).
         let mut map = vec![MapTile::default(); 20 * 100];
-        clear_edges(&mut map, 20, 100);
+        let err = clear_edges(&mut map, 20, 100).unwrap_err();
+        assert!(err.starts_with("clear_edges:"), "{err}");
+        // `MaxHeight <= 80` leaves the side-band inner loops empty in C#
+        // (`:279`, `:286`): nothing throws, and the top (0..40) + bottom
+        // (20..60) bands together cover every row.
+        let mut short = vec![MapTile::create(1, 255, 0); 20 * 60];
+        assert!(clear_edges(&mut short, 20, 60).is_ok());
+        assert_eq!(short[0].light, 0, "the top band still clears");
+        assert_eq!(short[30 * 20 + 10].light, 0, "the overlapping bottom band");
     }
 }

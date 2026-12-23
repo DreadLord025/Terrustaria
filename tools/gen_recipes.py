@@ -878,7 +878,7 @@ def reverse_rows(rows, ctx):
                 rev.create = [src_slot[0], src_slot[1]]
                 rev.required = [[cid, row.create[1], None]]
                 rev.tile = row.tile
-                # `Main.recipe[i + 1].notDecraftable = true` (`Recipe.cs:16665`).
+                # `Main.recipe[i + 1].notDecraftable = true` (`Recipe.cs:16667` platform / `:16691` wall).
                 rev.flags["not_decraftable"] = True
                 # The derived (reverse) origin — the tests distinguish the 311
                 # derived flips from the 140 authored `notDecraftable` rows.
@@ -933,7 +933,7 @@ def emit(rows, ctx):
             if row.flags.get(f):
                 lines.append(f"    {f}: true,")
         # `AddRecipe` auto-sets alchemy iff the station is the placed bottle
-        # tile 13 (`Recipe.cs:16720-16724`); some rows set it explicitly.
+        # tile 13 (`Recipe.cs:16725-16728`); some rows set it explicitly.
         if row.tile == 13:
             row.flags["alchemy"] = True
         if row.flags.get("alchemy"):

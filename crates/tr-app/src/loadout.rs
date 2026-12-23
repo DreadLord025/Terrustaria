@@ -1118,13 +1118,13 @@ fn silently_shoot_summon(
         // No `SpawnMinionOnCursor` arm covers the Clay Pot, so
         // `ItemCheck_Shoot`'s generic tail runs (`:49437`): the projectile
         // spawns at `RotatedRelativePoint(MountedCenter)` (`pointPosition`,
-        // `:47196` — the port's centre) with the AIM velocity (`num4/num5`,
+        // `:47196`) with the AIM velocity (`num4/num5`,
         // `:47277-47307`: normalized to shootSpeed, a zero aim falling back
-        // to the facing), `Damage` = the silent shot's weaponDamage 0 and
-        // `originalDamage` = the item damage (`:49442-49445`).
-        let aim = cursor_world - glam::Vec2::new(pcx, pcy);
+        // to the facing after the ChangeDir prologue), `Damage` = the silent
+        // shot's weaponDamage 0 and `originalDamage` = the item damage
+        // (`:49442-49445`).
+        let aim = cursor_world - point;
         let speed = fx.map_or(def.shoot_speed, |s| s.shoot_speed);
-        player.facing = if aim.x > 0.0 { 1 } else { -1 };
         let (vx, vy) = if aim == glam::Vec2::ZERO {
             (player.facing as f32 * speed, 0.0)
         } else {
@@ -1134,8 +1134,8 @@ fn silently_shoot_summon(
         if let Some(slot) = projectiles.spawn_with_data_ai_owned(
             proj,
             my_player,
-            pcx - row.w * 0.5,
-            pcy - row.h * 0.5,
+            point.x - row.w * 0.5,
+            point.y - row.h * 0.5,
             vx,
             vy,
             0,
@@ -1146,7 +1146,7 @@ fn silently_shoot_summon(
             projectiles.set_original_damage(slot, unscaled);
             projectiles.track_minion_spawn_source(slot, item.kind, item.prefix);
         }
-    } else {
+    } else if def.summon && row.minion {
         // The plain `SpawnMinionOnCursor` staves (`:49587-49596`): ai1 = 1
         // for 2364/2365/2535/2621/2749/3474, ai0 = 45 for 6164.
         let (ai0, ai1) = match item.kind {
@@ -1155,6 +1155,38 @@ fn silently_shoot_summon(
             _ => (0.0, 0.0),
         };
         let _ = spawn_minion(projectiles, proj, ai0, ai1);
+    } else {
+        // c6198 — `MinionSpawnFromInventoryItem.TryRespawn` fires
+        // `SilentlyShootItem` for ANY matching inventory item (no
+        // summon/minion gate); a non-summon / non-minion item reaches
+        // `ItemCheck_Shoot`'s generic tail (`:50047`): spawn at
+        // `pointPosition` with the aim velocity, `Damage` = 0 and
+        // `originalDamage` = the item damage (`:50052-50055`) — the Clay
+        // Pot shape above. (`Projectile.cs:49144-49166`'s pet-kill branch
+        // is not ported.)
+        let aim = cursor_world - point;
+        let speed = fx.map_or(def.shoot_speed, |s| s.shoot_speed);
+        let (vx, vy) = if aim == glam::Vec2::ZERO {
+            (player.facing as f32 * speed, 0.0)
+        } else {
+            let n = aim.normalize_or_zero() * speed;
+            (n.x, n.y)
+        };
+        if let Some(slot) = projectiles.spawn_with_data_ai_owned(
+            proj,
+            my_player,
+            point.x - row.w * 0.5,
+            point.y - row.h * 0.5,
+            vx,
+            vy,
+            0,
+            fx_kb,
+            0.0,
+            0.0,
+        ) {
+            projectiles.set_original_damage(slot, unscaled);
+            projectiles.track_minion_spawn_source(slot, item.kind, item.prefix);
+        }
     }
 }
 
@@ -2006,5 +2038,29 @@ mod tests {
             assert_eq!(s.damage, 0, "the fresh arm spawns Damage = 0");
             assert_eq!(s.original_damage, 40, "originalDamage carries the item damage");
         }
+    }
+
+    /// c6200-c6205 — the shared `ItemCheck_Shoot` ChangeDir prologue
+    /// (`Player.cs:47694-47722`) turns the player toward the cursor on every
+    /// silent respawn staff arm, not only the dragon grow / Clay Pot arms.
+    #[test]
+    fn the_respawn_change_dir_prologue_flips_the_facing_on_every_staff_arm() {
+        let (mut player, inventory, w) = respawn_fixture(2535, 0);
+        player.facing = 1;
+        let mut projectiles = crate::projectile::ProjectilePool::new();
+        let mut rng = tr_core::UnifiedRandom::new(7);
+        let (pcx, pcy) = player.center();
+        let cursor = glam::Vec2::new(pcx - 32.0, pcy);
+        respawn_minions(
+            &[MinionRecord { item_type: 2535, item_prefix: 0 }],
+            &mut player,
+            &inventory,
+            &w,
+            &mut projectiles,
+            0,
+            cursor,
+            &mut rng,
+        );
+        assert_eq!(player.facing, -1, "the aim-facing ChangeDir flips toward the cursor");
     }
 }

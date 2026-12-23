@@ -2571,7 +2571,7 @@ mod tests {
         assert!(!p.active, "192 is solid: the contact kill");
     }
 
-    /// The 524 row (`Projectile.cs:5939-5952`): 10×10, aiStyle 96, alpha
+    /// The 524 row (`Projectile.cs:5979-5992`): 10×10, aiStyle 96, alpha
     /// 255, penetrate 5, ignoreWater, melee, extraUpdates 5, idStatic-10.
     #[test]
     fn w4_d10_s96_the_splash_row_is_verbatim() {
@@ -2629,7 +2629,7 @@ mod tests {
         assert_eq!(rng.ranges.len(), 28, "the post-kill gates still draw");
     }
 
-    /// The bounce (`:18807-18818`): a blocked move ages +100 and reverses
+    /// The bounce (`:18824-18835`): a blocked move ages +100 and reverses
     /// both axes; open air integrates untouched.
     #[test]
     fn w4_d10_s96_the_splash_bounces_and_ages() {
@@ -2638,7 +2638,7 @@ mod tests {
         p.pos = Vec2::new(1588.0, 800.0);
         p.vel = Vec2::new(6.0, 2.0);
         // The 10×10 box [1588..1598] steps to [1594..1604], crossing the
-        // solid tile at x=1600 (the 524 arm's full-box collision, `:18807`).
+        // solid tile at x=1600 (the 524 arm's full-box collision, `:18824`).
         let tx = ((p.pos.x + p.w + 6.0) / 16.0) as i32;
         let ty = ((p.pos.y + p.h * 0.5 + 2.0) / 16.0) as i32;
         let i = w.index(tx, ty);
@@ -2657,9 +2657,9 @@ mod tests {
         assert_eq!(q.pos, before + Vec2::new(6.0, 2.0));
     }
 
-    /// The 525 row (`Projectile.cs:5953-5961`): 30×24, aiStyle 97,
+    /// The 525 row (`Projectile.cs:5993-6001`): 30×24, aiStyle 97,
     /// tileCollide false, timeLeft 10800, the stock penetrate 1; the
-    /// 5-frame sheet (`Main.cs:8479`).
+    /// 5-frame sheet (`Main.cs:8765`).
     #[test]
     fn w4_d10_s97_the_piggy_row_is_verbatim() {
         let d = proj_data(525).unwrap();
@@ -2671,7 +2671,7 @@ mod tests {
         assert_eq!(crate::projectile::proj_frames(525), 5);
     }
 
-    /// The frame ladder (`:33584-33623`): 4 ticks per frame, the
+    /// The frame ladder (`:33584-33622`): 4 ticks per frame, the
     /// 0-1-2-3-4-3-2-1 palindrome then the reset at 32.
     #[test]
     fn w4_d10_s97_the_piggy_flaps_in_a_palindrome() {
@@ -2681,7 +2681,7 @@ mod tests {
             ai_flying_piggy(&mut slots, 0, Some((1600.0, 800.0)), 0);
             frames.push(slots[0].frame);
         }
-        // `:33584-33623`: frameCounter increments FIRST, so each 4-tick
+        // `:33584-33622`: frameCounter increments FIRST, so each 4-tick
         // band is shifted by one (counter 4 → frame 1) and the 32nd tick
         // takes the reset arm.
         assert_eq!(&frames[0..4], &[0, 0, 0, 1]);
@@ -2759,7 +2759,7 @@ mod tests {
         assert!(s4[0].active && s4[1].active);
     }
 
-    /// The 526 row (`Projectile.cs:5962-5970`): 8×8, aiStyle 98,
+    /// The 526 row (`Projectile.cs:6002-6010`): 8×8, aiStyle 98,
     /// tileCollide false, timeLeft 120, alpha 255, the stock penetrate 1.
     #[test]
     fn w4_d10_s98_the_particle_row_is_verbatim() {
@@ -2888,7 +2888,7 @@ mod tests {
         );
     }
 
-    /// The seven counterweight rows (`Projectile.cs:6084-6093`): 10×10,
+    /// The seven counterweight rows (`Projectile.cs:6124-6133`): 10×10,
     /// aiStyle 99, extraUpdates 1, penetrate −1, melee (DefaultToYoyo),
     /// scale 1, the stock tileCollide/timeLeft. The f19 F1 census: the
     /// rows were ABSENT at the base.
@@ -2911,7 +2911,7 @@ mod tests {
         assert!(!crate::projectile::is_counterweight(603));
     }
 
-    /// The machine head (`:67382-67417`): the timeLeft 6 refresh, the
+    /// The machine head (`:68423-68460`): the timeLeft 6 refresh, the
     /// 0.5 spin, the no-yoyo sweep (no style-99 sibling → ai[0] = −1),
     /// the owner-death kill. ZERO draws.
     #[test]

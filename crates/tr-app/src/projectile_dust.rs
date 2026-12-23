@@ -714,17 +714,40 @@ pub(crate) fn style5_star_dust(
 }
 
 /// `:24180-24224` — the 723-726/1133 shooting-star family. The 726/725 arm:
-/// the on-screen `Next(24)` gore gate (skip), the `Next(3)` dust-86 gate
+/// the on-screen `Next(24)` gore gate (`SelectRandom(16,17)` then the
+/// `Gore.NewGore` body/kicks), the `Next(3)` dust-86 gate
 /// (×0.5 velocity, noGravity). The 1133 arm delegates to the live
 /// `proj_trail_dust::trail_1133` (`Next(6)` dust-89 + `Next(3)` dust-87).
 /// The 723's three-ring dust-267 pair (Blue + White, noLight/noGravity)
 /// delegates to the live `proj_trail_dust::trail_723`.
-pub(crate) fn style5_shooting_star(p: &Projectile, world: &World, d: &mut ProjDust) {
+pub(crate) fn style5_shooting_star(
+    p: &Projectile,
+    world: &World,
+    d: &mut ProjDust,
+    gore: Option<&mut tr_core::gore::GorePool>,
+) {
     if matches!(p.kind, 726 | 725 | 1133) {
-        // `:24184-24188` — the gore gate (the gore lane's skip; the gate
-        // draws stay).
+        // `:24184-24188` — the gore gate: Next(24), `SelectRandom(16, 17)`,
+        // then `Gore.NewGore` (its two kicks `Next(10,31)` / `Next(-20,21)`,
+        // `Gore.cs:1401-1402`, spent on the stream when no pool is handed).
         if on_screen_wide(p, d.ctx) && d.rng.next_range(0, 24) == 0 {
-            let _ = d.rng.next_range(0, 2); // SelectRandom(16,17)
+            let ty = [16i32, 17][d.rng.next_range(0, 2) as usize];
+            match gore {
+                Some(g) => {
+                    g.new_gore(
+                        &mut crate::projectile::DynGoreRng(d.rng),
+                        world,
+                        p.pos,
+                        p.vel * 0.2,
+                        ty,
+                        1.0,
+                    );
+                }
+                None => {
+                    let _ = d.rng.next_range(10, 31); // Gore.NewGore Y kick
+                    let _ = d.rng.next_range(-20, 21); // Gore.NewGore X kick
+                }
+            }
         }
         if p.kind == 1133 {
             // `:24189-24204` — the 1133's dust-89 gate + the dust-87 gate
@@ -5062,6 +5085,16 @@ mod tests {
         }
     }
 
+    /// C# `Resize(new_w, new_h)` (`Projectile.cs:22492-22495`): keeps the old
+    /// centre — `position = Center; width = new_w; height = new_h;
+    /// Center = position` → `position = old_centre - new_size / 2`.
+    fn resize_recenter(p: &mut Projectile, new_w: f32, new_h: f32) {
+        let (cx, cy) = p.center();
+        p.pos = Vec2::new(cx - new_w * 0.5, cy - new_h * 0.5);
+        p.w = new_w;
+        p.h = new_h;
+    }
+
     /// `:23367-23374` — the 93 head: the Next(5) gate draws every tick; a
     /// passed gate spawns one dust-57 with the direction kick and the ×0.3
     /// damp. Mirrored over 20 ticks: identical records + stream position.
@@ -5480,7 +5513,7 @@ mod tests {
     }
 
 
-    /// W4-e3 batch 3 - `:24143-24159`: the 503 spark's Next(16) gate + the
+    /// W4-e3 batch 3 - `:24144-24161`: the 503 spark's Next(16) gate + the
     /// RotatedByRandom(π/2) direction pair + the Next(48) gore gate (always
     /// drawn). Mirrored: the taken branch's dust sits at centre + dir·12
     /// with velocity dir·0.66.
@@ -5524,11 +5557,11 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 batch 3 — `:23970-23986`: the 955 dust-58 gate is Next(20), the
+    /// W4-e3 batch 3 — `:24162-24178`: the 955 dust-58 gate is Next(20), the
     /// anniversary Next(15) only as the second || operand; the light 0.9
     /// write lands every call; the off-screen gore gate short-circuits its
     /// Next(6); the taken gore branch on an anniversary world draws the
-    /// RE-PICK's SECOND Next(4) (`:23976-23978` — the research/240 §3.2
+    /// RE-PICK's SECOND Next(4) (`:24168-24171` — the research/240 §3.2
     /// correction, mirrored). Mirrored on both seed flags.
     #[test]
     fn w4_e3_b3_star_dust_anniversary_second_operand() {
@@ -5546,7 +5579,7 @@ mod tests {
                 if on_screen_wide(&p, &c) && mirror.next_range(0, 6) == 0 {
                     let _ = mirror.next_range(0, 4);
                     if anniversary {
-                        let _ = mirror.next_range(0, 4); // the :23978 re-pick
+                        let _ = mirror.next_range(0, 4); // the :24170 re-pick
                     }
                 }
                 if mirror.next_range(0, 20) == 0
@@ -5564,7 +5597,7 @@ mod tests {
         }
     }
 
-    /// W4-e3 batch 3 - `:24212-24221`: the 723's three-ring dust-267 pair -
+    /// W4-e3 batch 3 - `:24213-24222`: the 723's three-ring dust-267 pair -
     /// 6 dusts (Blue scale 1.0 + White scale 0.4 per ring), noLight +
     /// noGravity, the rotated (0, 12·scale) offset at pos.Y/200 + i·2π + rot.
     #[test]
@@ -5572,18 +5605,18 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(723);
-        p.scale = 1.0;
+        p.scale = 1.5;
         p.rot = 0.3;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(121);
         let mut d = ProjDust { pool: &mut pool, ctx: &c, rng: &mut rng };
-        style5_shooting_star(&p, &w, &mut d);
+        style5_shooting_star(&p, &w, &mut d, None);
         let act = active(&pool);
         assert_eq!(act.len(), 6, "3 rings × (Blue + White)");
         let (cx, cy) = p.center();
         for ring in 0..3 {
             let offset = crate::bow_launch::rotated_by(
-                Vec2::new(0.0, 12.0),
+                Vec2::new(0.0, 12.0 * p.scale),
                 (p.pos.y / 200.0 + ring as f32 * (std::f32::consts::PI * 2.0) + p.rot) as f64,
             );
             let anchor = Vec2::new(cx, cy) + offset - p.vel * 0.5;
@@ -5595,7 +5628,7 @@ mod tests {
             assert_eq!(blue.color, Color::new(0, 0, 255, 255));
             assert_eq!(white.color, Color::WHITE);
             // The White ring's scale is the 0.4 arg × the pool's jitter
-            // (1 ± 0.2, `Dust.cs:190`) — the Blue ring's is 1.0 × jitter.
+            // (1 ± 0.2, `Dust.cs:197`) — the Blue ring's is 1.0 × jitter.
             // The jitter max is (1 + 20·0.01f)·0.4f = 0.48000001907348633f,
             // 1 ulp above the 0.48f literal (0.47999998927116394) — pin the
             // exact f32 product so k = +20 is not falsely rejected.
@@ -5610,12 +5643,12 @@ mod tests {
         let mut pool2 = DustPool::new();
         let mut rng2 = UnifiedRandom::new(121);
         let mut d2 = ProjDust { pool: &mut pool2, ctx: &c, rng: &mut rng2 };
-        style5_shooting_star(&proj(724), &w, &mut d2);
+        style5_shooting_star(&proj(724), &w, &mut d2, None);
         assert!(active(&pool2).is_empty());
         assert_eq!(rng2.next_range(0, 1000), UnifiedRandom::new(121).next_range(0, 1000));
     }
 
-    /// W4-e3 batch 3 — `:24032-24049`: the 9's dust-86 gate (Next(4)) with
+    /// W4-e3 batch 3 — `:24232-24245`: the 9's dust-86 gate (Next(4)) with
     /// the ×0.7 velocity, +0.3·vel and the Next(2) position pull; the gore
     /// gate's Next(20) + Next(16,18) pick stay on the stream. Mirrored.
     #[test]
@@ -5658,7 +5691,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 batch 3 — `:24051-24061`: the generic 92 arm's Next(10) dust-58
+    /// W4-e3 batch 3 — `:24250-24257`: the generic 92 arm's Next(10) dust-58
     /// gate + the Next(20) gore gate (the taken branch's Next(16,18) pick
     /// stays). Mirrored over 30 ticks.
     #[test]
@@ -5687,7 +5720,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 batch 3 — `:24067-24098`: the comet tail's two Next(2) gates
+    /// W4-e3 batch 3 — `:24264-24302`: the comet tail's two Next(2) gates
     /// (each: the Next(4) type pick BEFORE the internals, the two velocity
     /// NextFloats after) + the !wet dust-6 perfect with the
     /// NextVector2Circular(25,25) pair. Mirrored; the wet flag kills only
@@ -5753,7 +5786,7 @@ mod tests {
     }
 
 
-    /// W4-e3 batch 4 — `:24110-24150`: the aiStyle-6 burst's parameter
+    /// W4-e3 batch 4 — `:24304-24358`: the aiStyle-6 burst's parameter
     /// ladder — the plain 30-dust (num51 = 10+kind), the 1019/1051 40/50-dust
     /// noGravity ladder (num53 % 3: the gravity dust ×1.25 scale / ÷2 vel /
     /// −2.2 Y, the noGravity ×1.75 / +0.65·vel), the 1051's per-dust Next(3)
@@ -5824,7 +5857,7 @@ mod tests {
 
     /// W4-e3 keep-one pin — the 1051 burst vs W4-d1's count-only twin
     /// (`projectile_ai_powder::step`, tip e271b5bc): d1 keeps ONLY the 50
-    /// per-dust `Next(3)` picks (`:24132`); this emitter draws the SAME
+    /// per-dust `Next(3)` picks (`:24336`); this emitter draws the SAME
     /// pick FIRST per dust, then the `NewDust` internals + the flag2
     /// post-arms. The pick sequence must be identical on a twin seed —
     /// the merge swap (d1's machine + this burst) keeps the explicit-draw
@@ -5841,7 +5874,7 @@ mod tests {
         // The FULL parallel replay: the Next(3) pick FIRST per dust, then the
         // pool internals, then the flag2 post-arms (the emitter's exact draw
         // order). d1's count-only stream keeps ONLY the bare picks, so only
-        // the FIRST pick can be compared directly (`:24132` is both streams'
+        // the FIRST pick can be compared directly (`:24336` is both streams'
         // first draw); the merge adds the internals BETWEEN the picks.
         let mut d1 = UnifiedRandom::new(271);
         let first_pick = d1.next_range(0, 3);
@@ -5970,7 +6003,7 @@ mod tests {
         let c = ctx();
         // The 95 cursed flame: one dust-75 at pos+vel.
         let mut p = proj(95);
-        p.scale = 1.0;
+        p.scale = 1.5;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(181);
         let mut mpool = DustPool::new();
@@ -5979,12 +6012,13 @@ mod tests {
         style8_cursed_flame(&p, &w, &mut d);
         let idx = mpool.new_dust(
             &mut mirror, &c, &w, Vec2::new(p.pos.x + p.vel.x, p.pos.y + p.vel.y),
-            10, 10, 75, p.vel.x, p.vel.y, 100, Color::default(), 3.0,
+            10, 10, 75, p.vel.x, p.vel.y, 100, Color::default(), 3.0 * p.scale,
         );
         mpool.slot_mut(idx).no_gravity = true;
         assert_eq!(active(&pool).len(), 1);
         assert_eq!(pool.slot(0).position, mpool.slot(0).position);
         assert_eq!(pool.slot(0).velocity, mpool.slot(0).velocity);
+        assert_eq!(pool.slot(0).scale, mpool.slot(0).scale);
         assert!(pool.slot(0).no_gravity);
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
         // The 258 default on a getGoodWorld: two dust-6, noLight.
@@ -6130,8 +6164,9 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(28);
-        p.w = 22.0;
-        p.h = 22.0;
+        // `:80081` Resize(22, 22) keeps the old centre (`:22492-22495`).
+        resize_recenter(&mut p, 22.0, 22.0);
+        assert_eq!(p.center(), (1005.0, 905.0), "Resize keeps the old centre");
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(41);
         let mut mpool = DustPool::new();
@@ -6186,8 +6221,9 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(29);
-        p.w = 200.0;
-        p.h = 200.0;
+        // `:80138-80143` the type-29 resize to 200×200 keeps the old centre.
+        resize_recenter(&mut p, 200.0, 200.0);
+        assert_eq!(p.center(), (1005.0, 905.0), "the resize keeps the old centre");
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(43);
         let mut mpool = DustPool::new();
@@ -6245,6 +6281,8 @@ mod tests {
         // The diagonal: both signs, no zeroing.
         assert_eq!(scarab_dig_snap(Vec2::new(1.0, 1.0)), Vec2::new(-1.0, -1.0));
         assert_eq!(scarab_dig_snap(Vec2::new(-1.0, 1.0)), Vec2::new(1.0, -1.0));
+        assert_eq!(scarab_dig_snap(Vec2::new(1.0, -1.0)), Vec2::new(-1.0, 1.0));
+        assert_eq!(scarab_dig_snap(Vec2::new(-1.0, -1.0)), Vec2::new(1.0, 1.0));
     }
 
     /// W4-e3 coverage batch B — `:79974-80033`: the scarab's 60 smoke +
@@ -6258,8 +6296,9 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(773);
-        p.w = 80.0;
-        p.h = 80.0;
+        // `:79973` Resize(80, 80) keeps the old centre: pos=(965,865).
+        resize_recenter(&mut p, 80.0, 80.0);
+        assert_eq!(p.center(), (1005.0, 905.0), "Resize keeps the old centre");
         let snap = Vec2::new(-1.0, 0.0); // axis-aligned → the 11+6 push
         let num70 = (snap.y as f64).atan2(snap.x as f64) as f32
             + std::f32::consts::FRAC_PI_2;
@@ -6372,8 +6411,10 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(588);
-        p.w = 22.0;
-        p.h = 22.0;
+        // `:80201-80203` — position = Center; 22×22; Center = position:
+        // the re-centre keeps the old centre and sets pos=(994,894).
+        resize_recenter(&mut p, 22.0, 22.0);
+        assert_eq!(p.center(), (1005.0, 905.0), "the re-centre keeps the old centre");
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(53);
         let mut mpool = DustPool::new();
@@ -6423,13 +6464,17 @@ mod tests {
     }
 
     /// W4-e3 coverage batch B — `:80255-80262`: the acorn's 10× dust-2 at
-    /// the Centre (10×10 box), noGravity, ×2 − oldVel·0.3, the POST-spawn
+    /// the Centre (the literal 10×10 NewDust box; the 1088 SetDefaults is
+    /// 20×20, `:10200-10203`), noGravity, ×2 − oldVel·0.3, the POST-spawn
     /// Next(150)·0.001 scale bump. Mirrored. WRITTEN NOT RUN.
     #[test]
     fn w4_e3_cov_acorn_bomb_dust_old_vel_and_scale_bump() {
         let w = world();
         let c = ctx();
-        let p = proj(1088);
+        let mut p = proj(1088);
+        p.w = 20.0;
+        p.h = 20.0;
+        assert_eq!(p.center(), (1010.0, 910.0), "1088 SetDefaults 20×20");
         let old_vel = Vec2::new(2.0, -3.0);
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(59);
@@ -6538,7 +6583,10 @@ mod tests {
     fn w4_e3_ai001_silver_bullet_981_drip_mirror() {
         let w = world();
         let c = ctx();
-        let p = proj(981);
+        let mut p = proj(981);
+        // SetDefaults `:9394-9397`: 4×4 → the pool clamps to 5 (Next(1)).
+        p.w = 4.0;
+        p.h = 4.0;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(17);
         let mut mpool = DustPool::new();
@@ -6548,7 +6596,7 @@ mod tests {
             ai001_silver_bullet_drip_981(&p, &w, &mut d);
             if mirror.next_range(0, 6) == 0 {
                 let idx = mpool.new_dust(
-                    &mut mirror, &c, &w, p.pos, 10, 10, 279,
+                    &mut mirror, &c, &w, p.pos, p.w as i32, p.h as i32, 279,
                     p.vel.x, p.vel.y, 100, Color::default(), 1.2,
                 );
                 let md = mpool.slot_mut(idx);
@@ -6562,6 +6610,7 @@ mod tests {
         assert!(!act.is_empty(), "seed 17 passes the 1-in-6 gate in 24 ticks");
         for &i in &act {
             assert_eq!(pool.slot(i).dust_type, 279);
+            assert_eq!(pool.slot(i).position, mpool.slot(i).position, "the 4×4 box Next(1)");
             assert!(pool.slot(i).no_light_emittance);
             assert!(pool.slot(i).no_gravity);
             assert_eq!(pool.slot(i).velocity, mpool.slot(i).velocity);
@@ -6707,6 +6756,10 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(451);
+        // SetDefaults `:5266-5269`: 16×16 → Center = pos + (8, 8); the
+        // spark's own NewDust box stays the literal 8×8 (num649 = 4).
+        p.w = 16.0;
+        p.h = 16.0;
         p.rot = 0.7;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(47);
@@ -6754,7 +6807,7 @@ mod tests {
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:31889-31899`: the 464's 6×2 spoke ring
+    /// W4-e3 AI-inline window — `:32399-32411`: the 464's 6×2 spoke ring
     /// (the velocity-rotated (0,−720) spin scaled by ai[0]%45/45, the
     /// RandomVector2(−8,8)/2 jitter = TWO NextDouble-cast draws per dust,
     /// 197 alpha-100 Transparent noGravity). Mirrored. WRITTEN NOT RUN.
@@ -6763,6 +6816,9 @@ mod tests {
         let w = world();
         let c = ctx();
         let mut p = proj(464);
+        // SetDefaults `:5388-5391`: 60×60 → Center = pos + (30, 30).
+        p.w = 60.0;
+        p.h = 60.0;
         p.ai[0] = 20.0;
         let mut pool = DustPool::new();
         let mut rng = UnifiedRandom::new(53);
@@ -7028,7 +7084,7 @@ mod tests {
         assert_eq!(rng2.next_range(0, 1000), mirror2.next_range(0, 1000));
     }
 
-    /// W4-e3 AI-inline window — `:33011-33026` (the 524's two Next(3)!=0
+    /// W4-e3 AI-inline window — `:33554-33580` (the 524's two Next(3)!=0
     /// puffs, i=1's +vel/2, the (800−ai[0])/800+0.1 scale) +
     /// `:33145-33151` (the 526's two Centre 228s, +(4,4), NextFloat scale)
     /// + `:34682-34695` (the 836's 3×31 White alpha-50 ×0.3 burst).
@@ -7640,7 +7696,7 @@ mod bug29_meowmere_ring_tests {
     use super::*;
 
     /// BUG-29: the 502 star's bounce fires the rainbow ring
-    /// (`Projectile.cs:18226-18237`): `10 + ai0*4` type-66 dusts at the
+    /// (`Projectile.cs:18242-18253`): `10 + ai0*4` type-66 dusts at the
     /// centre, noGravity, scale `1 + ai0/3`, each with the hsl hue.
     #[test]
     fn meowmere_bounce_ring_draws_the_rainbow_ring() {

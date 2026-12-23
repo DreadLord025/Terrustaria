@@ -74,13 +74,15 @@
 //!   the documented dead branch, the f27 538/539 precedent (their
 //!   style-7 rows `:15917`/`:15929`).
 //!
-//! Shape: the kinds are NOT in `NpcKind` yet (the d43 roster wave
-//! owns them), so — the `npc_findframe_extra7g.rs` precedent — the
-//! frame machines land first as pure functions over a small
-//! [`FrameState`]/[`FrameInput`] pair. The wiring seam is
-//! [`find_frame_kind_extra7h`]: when a kind joins `NpcKind`, its
-//! `find_frame` arm copies the state fields out, runs one tick and
-//! copies them back (the `Npc::find_frame_wave_a` bridge precedent).
+//! Shape: the roster and wiring are LIVE — `NpcKind` carries
+//! `EmpressOfLight`/`HallowBoss`, the seven `GemSquirrel*` and the four
+//! `GemBunny*` kinds; `npc.rs::find_frame_unwired_waves` dispatches them
+//! to `Npc::find_frame_wave_extra7h`/`extra7i`, whose bridges copy the
+//! state fields out, run one tick of the pure machine over a small
+//! [`FrameState`]/[`FrameInput`] pair and copy them back (the
+//! `Npc::find_frame_wave_a` bridge precedent). The id→kind mapper
+//! [`find_frame_kind_extra7h`] is a test-only helper (the production
+//! dispatch keys on `NpcKind`, not on vanilla ids).
 //!
 //! RNG: NONE — the mechanical grep over the cited ranges (each ≤ 80
 //! lines: `:67897-67899`, `:46375-46382`, `:77420-77463`) = ZERO
@@ -133,10 +135,6 @@
 //! * The `type == 60` dust block (`:75788-75792`) is NOT 634's — the
 //!   floater group's other members' seams own their own blocks.
 
-// The wiring is a later round (the kinds are not in `NpcKind` yet) —
-// the `npc_findframe_extra7g.rs` precedent.
-#![allow(dead_code)]
-
 /// The extra-wave-7h kinds, keyed by their VANILLA `NPC.type`
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -168,7 +166,9 @@ pub enum FindFrameExtra7hKind {
 }
 
 impl FindFrameExtra7hKind {
-    /// The vanilla `NPC.type` id.
+    /// The vanilla `NPC.type` id (test/table cross-check; production
+    /// dispatch keys on `NpcKind`).
+    #[allow(dead_code)]
     pub fn vanilla_type(self) -> i16 {
         match self {
             Self::HallowBoss => 636,
@@ -193,9 +193,10 @@ impl FindFrameExtra7hKind {
     }
 }
 
-/// The vanilla-id wiring seam: `Some(kind)` for exactly this wave's
-/// ids (the `find_frame_kind_extra7g` precedent). The wiring round
-/// hooks it at the `npc.rs::find_frame` head by `cs_id`.
+/// Test-only vanilla-id mapper: `Some(kind)` for exactly this wave's
+/// ids. Production dispatch keys on `NpcKind` in
+/// `npc.rs::find_frame_unwired_waves` (`find_frame_wave_extra7h`).
+#[cfg(test)]
 pub fn find_frame_kind_extra7h(vanilla_type: i16) -> Option<FindFrameExtra7hKind> {
     Some(match vanilla_type {
         636 => FindFrameExtra7hKind::HallowBoss,
@@ -220,9 +221,10 @@ pub struct FrameState {
     /// `frame.Y / num` — the sheet row.
     pub row: u32,
     /// `NPC.frameCounter` (the C# field is a `double`, `NPC.cs:6499`;
-    /// the port's f32 is the existing `npc.rs` convention — the
-    /// integer/half accumulators here are exact in both).
-    pub counter: f32,
+    /// exact f64 accumulation, mirrored through `Npc::frame_counter_f64`
+    /// at the npc.rs bridge — the C# arm widens the f32 half-step
+    /// product into the double counter, `NPC.cs:77442-77448`).
+    pub counter: f64,
     /// `NPC.spriteDirection` (±1).
     pub sprite_dir: i32,
     /// `NPC.rotation` — no arm writes it this wave.
@@ -305,8 +307,10 @@ pub fn find_frame_extra7h(kind: FindFrameExtra7hKind, s: &mut FrameState, i: &Fr
                     s.counter = 0.0;
                     return;
                 }
-                // `:77442-77448`.
-                s.counter += i.vx.abs() * 0.5;
+                // `:77442-77448` — the f32 `|vx| * 0.5f` product is
+                // widened into the double `frameCounter` (`double += float`
+                // promotion in C#).
+                s.counter += (i.vx.abs() * 0.5f32) as f64;
                 s.counter += 1.0;
                 if s.counter > 6.0 {
                     s.row += 1;
@@ -434,6 +438,29 @@ mod tests {
         let mut s = FrameState { row: 2, counter: 4.5, ..Default::default() };
         find_frame_extra7h(k, &mut s, &input(1.0, 0.0));
         assert_eq!((s.row, s.counter), (2, 6.0));
+    }
+
+    /// The C# double accumulator (`NPC.cs:6499`, `:77442-77448`): with
+    /// the fractional vx 0.4f the f32 half-step product (0.2f =
+    /// 0.20000000298023224) widens into the double counter, so the sum
+    /// reaches 6.0000000149 > 6.0 on tick 5 (an f32 counter rounded to
+    /// exactly 6.0 and stepped only on tick 6).
+    #[test]
+    fn f26s7h_the_squirrel_fractional_vx_steps_tick_five() {
+        for k in SQUIRRELS {
+            assert_eq!(
+                rows_over(k, input(0.4, 0.0), 6),
+                vec![0, 0, 0, 0, 1, 1]
+            );
+            let mut s = FrameState::default();
+            for _ in 0..4 {
+                find_frame_extra7h(k, &mut s, &input(0.4, 0.0));
+            }
+            assert_eq!(s.row, 0);
+            assert!(s.counter > 4.8 && s.counter < 4.9);
+            find_frame_extra7h(k, &mut s, &input(0.4, 0.0));
+            assert_eq!((s.row, s.counter), (1, 0.0));
+        }
     }
 
     /// The squirrel idle/air pins: the idle zeroes BOTH row and

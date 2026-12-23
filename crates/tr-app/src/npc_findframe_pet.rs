@@ -86,7 +86,7 @@ fn is_slime(kind: NpcKind) -> bool {
 /// The `(uint)(num60 - 1) > 1u && (uint)(num60 - 4) > 1u && row != 0`
 /// reset gate shared by the state arms (`NPC.cs:69546`/`:69872`/
 /// `:69905`/`:69946`/`:69968`/`:70100`/`:70200`): the unsigned wraps make
-/// it "row is NOT one of {num58-1, num58-2, num58-3, num58-4, 0}".
+/// it "row is NOT one of {num58-1, num58-2, num58-4, num58-5, 0}".
 fn pose_reset_needed(num58: u32, row: u32) -> bool {
     let num60 = num58.wrapping_sub(row);
     num60.wrapping_sub(1) > 1 && num60.wrapping_sub(4) > 1 && row != 0
@@ -94,7 +94,8 @@ fn pose_reset_needed(num58: u32, row: u32) -> bool {
 
 /// One `FindFrame` tick for a town pet — the humanoid-group arm
 /// (`NPC.cs:69513-70571`) with the pet overrides. The caller's
-/// `find_frame` match routes only the ten pet kinds here.
+/// `find_frame` match routes only the eleven pet kinds (3 town pets + 8
+/// town slimes) here.
 pub fn town_pet_find_frame(npc: &mut Npc) {
     let kind = npc.kind;
     let net_id = kind.net_id();
@@ -418,8 +419,16 @@ pub fn town_pet_find_frame(npc: &mut Npc) {
             // (`:70475-70486`); the wrap stops before the ExtraFrames
             // rows (`:70496-70499`).
             let num108 = if net_id == 638 || net_id == 656 || slime { 12.0 } else { 6.0 };
-            npc.frame_counter += npc.vx.abs() * 2.0;
-            npc.frame_counter += 1.0;
+            // `NPC.frameCounter` is a `double` (`NPC.cs:6499`): the float
+            // product `Math.Abs(velocity.X) * 2f` is widened and accumulated
+            // in f64 (`:70467-70468`), and the `>` compare is against
+            // `(double)num111` (`:70491`). Re-seed from the f32 mirror when
+            // another arm wrote it, write the mirror back afterwards.
+            if npc.frame_counter_f64 as f32 != npc.frame_counter {
+                npc.frame_counter_f64 = npc.frame_counter as f64;
+            }
+            npc.frame_counter_f64 += (npc.vx.abs() * 2.0) as f64;
+            npc.frame_counter_f64 += 1.0;
             let num109 = if net_id == 638 {
                 9
             } else if net_id == 656 || slime {
@@ -430,10 +439,11 @@ pub fn town_pet_find_frame(npc: &mut Npc) {
             if npc.frame < num109 {
                 npc.frame = num109;
             }
-            if npc.frame_counter > num108 {
+            if npc.frame_counter_f64 > num108 {
                 npc.frame += 1;
-                npc.frame_counter = 0.0;
+                npc.frame_counter_f64 = 0.0;
             }
+            npc.frame_counter = npc.frame_counter_f64 as f32;
             if npc.frame >= num58 - num57 {
                 npc.frame = num109;
             }

@@ -6,14 +6,14 @@ The chest Sort button (`ChestUI.cs:227`, id 4) drives `ItemSorting.SortChest`
 static lookup tables. This generator extracts exactly those tables so the port
 can never drift from the 1.4.5.8 source:
 
-  * the twenty `ItemID.Sets.SortingPriority*` int sets (`ID/ItemID.cs:1328-1347`),
+  * the twenty `ItemID.Sets.SortingPriority*` int sets (`ID/ItemID.cs:1122-1160`),
   * `ItemID.Sets.IsFood` / `IsBasicFish` / `IsFishingCrate`
-    (`ID/ItemID.cs:498`, `:1308-1309`),
-  * `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:45`),
-  * `MountID.Sets.Cart` (`ID/MountID.cs:43`),
+    (`ID/ItemID.cs:262`, `:1082-1084`),
+  * `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:18`),
+  * `MountID.Sets.Cart` (`ID/MountID.cs:23`),
   * `Main.projHook` (`Main.cs:6612-6624`: projectile ids whose `SetDefaults`
     sets `aiStyle = 7` — the grapple hook),
-  * `ItemID.Sets.DualEquipArmor` / `HasItemSwap` (`ID/ItemID.cs:336`, `:1385`
+  * `ItemID.Sets.DualEquipArmor` / `HasItemSwap` (`ID/ItemID.cs:54`, `:1217`
     — the equip machinery's dual-equip bypass and right-click variant cycle,
     `UI/ItemSlot.cs:1453-1462` / `:1668-1675`, S1-P-i48),
   * `Main.tileFrameImportant` (`Main.cs:66894` decl, `:7232-10352`: 403
@@ -263,26 +263,26 @@ impl BoolSet {
 
 # (rust_name, cs_name, source file label, line, kind)
 INT_SETS = [
-    ("SORTING_PRIORITY_MISC_ACORNS", "SortingPriorityMiscAcorns", "ID/ItemID.cs", 1328),
-    ("SORTING_PRIORITY_MISC_GEMS", "SortingPriorityMiscGems", "ID/ItemID.cs", 1329),
-    ("SORTING_PRIORITY_MISC_HERBS_AND_SEEDS", "SortingPriorityMiscHerbsAndSeeds", "ID/ItemID.cs", 1330),
-    ("SORTING_PRIORITY_MISC_BOSS_BAGS", "SortingPriorityMiscBossBags", "ID/ItemID.cs", 1331),
-    ("SORTING_PRIORITY_TOOLS_INSTRUMENTS", "SortingPriorityToolsInstruments", "ID/ItemID.cs", 1332),
-    ("SORTING_PRIORITY_TOOLS_FISHING", "SortingPriorityToolsFishing", "ID/ItemID.cs", 1333),
-    ("SORTING_PRIORITY_TOOLS_GOLF", "SortingPriorityToolsGolf", "ID/ItemID.cs", 1334),
-    ("SORTING_PRIORITY_TOOLS_KITES", "SortingPriorityToolsKites", "ID/ItemID.cs", 1335),
-    ("SORTING_PRIORITY_TOOLS_KEYS", "SortingPriorityToolsKeys", "ID/ItemID.cs", 1336),
-    ("SORTING_PRIORITY_TOOLS_MISC", "SortingPriorityToolsMisc", "ID/ItemID.cs", 1337),
-    ("SORTING_PRIORITY_WEAPONS_RANGED", "SortingPriorityWeaponsRanged", "ID/ItemID.cs", 1338),
-    ("SORTING_PRIORITY_POTIONS_BUFFS", "SortingPriorityPotionsBuffs", "ID/ItemID.cs", 1339),
-    ("SORTING_PRIORITY_POTIONS_DYE_MATERIAL", "SortingPriorityPotionsDyeMaterial", "ID/ItemID.cs", 1340),
-    ("SORTING_PRIORITY_MISC_IMPORTANTS", "SortingPriorityMiscImportants", "ID/ItemID.cs", 1341),
-    ("SORTING_PRIORITY_WIRING", "SortingPriorityWiring", "ID/ItemID.cs", 1342),
-    ("SORTING_PRIORITY_MATERIALS", "SortingPriorityMaterials", "ID/ItemID.cs", 1343),
-    ("SORTING_PRIORITY_EXTRACTIBLES", "SortingPriorityExtractibles", "ID/ItemID.cs", 1344),
-    ("SORTING_PRIORITY_ROPES", "SortingPriorityRopes", "ID/ItemID.cs", 1345),
-    ("SORTING_PRIORITY_PAINTING", "SortingPriorityPainting", "ID/ItemID.cs", 1346),
-    ("SORTING_PRIORITY_TERRAFORMING", "SortingPriorityTerraforming", "ID/ItemID.cs", 1347),
+    ("SORTING_PRIORITY_MISC_ACORNS", "SortingPriorityMiscAcorns", "ID/ItemID.cs", 1122),
+    ("SORTING_PRIORITY_MISC_GEMS", "SortingPriorityMiscGems", "ID/ItemID.cs", 1124),
+    ("SORTING_PRIORITY_MISC_HERBS_AND_SEEDS", "SortingPriorityMiscHerbsAndSeeds", "ID/ItemID.cs", 1126),
+    ("SORTING_PRIORITY_MISC_BOSS_BAGS", "SortingPriorityMiscBossBags", "ID/ItemID.cs", 1128),
+    ("SORTING_PRIORITY_TOOLS_INSTRUMENTS", "SortingPriorityToolsInstruments", "ID/ItemID.cs", 1130),
+    ("SORTING_PRIORITY_TOOLS_FISHING", "SortingPriorityToolsFishing", "ID/ItemID.cs", 1132),
+    ("SORTING_PRIORITY_TOOLS_GOLF", "SortingPriorityToolsGolf", "ID/ItemID.cs", 1134),
+    ("SORTING_PRIORITY_TOOLS_KITES", "SortingPriorityToolsKites", "ID/ItemID.cs", 1136),
+    ("SORTING_PRIORITY_TOOLS_KEYS", "SortingPriorityToolsKeys", "ID/ItemID.cs", 1138),
+    ("SORTING_PRIORITY_TOOLS_MISC", "SortingPriorityToolsMisc", "ID/ItemID.cs", 1140),
+    ("SORTING_PRIORITY_WEAPONS_RANGED", "SortingPriorityWeaponsRanged", "ID/ItemID.cs", 1142),
+    ("SORTING_PRIORITY_POTIONS_BUFFS", "SortingPriorityPotionsBuffs", "ID/ItemID.cs", 1144),
+    ("SORTING_PRIORITY_POTIONS_DYE_MATERIAL", "SortingPriorityPotionsDyeMaterial", "ID/ItemID.cs", 1146),
+    ("SORTING_PRIORITY_MISC_IMPORTANTS", "SortingPriorityMiscImportants", "ID/ItemID.cs", 1148),
+    ("SORTING_PRIORITY_WIRING", "SortingPriorityWiring", "ID/ItemID.cs", 1150),
+    ("SORTING_PRIORITY_MATERIALS", "SortingPriorityMaterials", "ID/ItemID.cs", 1152),
+    ("SORTING_PRIORITY_EXTRACTIBLES", "SortingPriorityExtractibles", "ID/ItemID.cs", 1154),
+    ("SORTING_PRIORITY_ROPES", "SortingPriorityRopes", "ID/ItemID.cs", 1156),
+    ("SORTING_PRIORITY_PAINTING", "SortingPriorityPainting", "ID/ItemID.cs", 1158),
+    ("SORTING_PRIORITY_TERRAFORMING", "SortingPriorityTerraforming", "ID/ItemID.cs", 1160),
 ]
 
 
@@ -309,7 +309,7 @@ def build():
     # BuffID.Sets.SortingPriorityFoodBuffs — the one non-ItemID int set the
     # sort reads (Potions - Food, ItemSorting.cs:820).
     d, pairs = food_buffs
-    parts.append("/// `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:45`) — keyed")
+    parts.append("/// `BuffID.Sets.SortingPriorityFoodBuffs` (`ID/BuffID.cs:18`) — keyed")
     parts.append("/// by buff id (`ItemSorting.cs:820`).")
     parts.append("pub const SORTING_PRIORITY_FOOD_BUFFS: IntSet = IntSet {")
     parts.append("    default: %d," % d)
@@ -320,18 +320,18 @@ def build():
     parts.append("};")
     parts.append("")
 
-    emit_bool_set(parts, "IS_FOOD", "IsFood", "ID/ItemID.cs", 498, *is_food)
-    emit_bool_set(parts, "IS_BASIC_FISH", "IsBasicFish", "ID/ItemID.cs", 1308, *is_basic_fish)
-    emit_bool_set(parts, "IS_FISHING_CRATE", "IsFishingCrate", "ID/ItemID.cs", 1309, *is_fishing_crate)
-    emit_bool_set(parts, "MOUNT_CART", "Sets.Cart", "ID/MountID.cs", 43, *mount_cart)
+    emit_bool_set(parts, "IS_FOOD", "IsFood", "ID/ItemID.cs", 262, *is_food)
+    emit_bool_set(parts, "IS_BASIC_FISH", "IsBasicFish", "ID/ItemID.cs", 1082, *is_basic_fish)
+    emit_bool_set(parts, "IS_FISHING_CRATE", "IsFishingCrate", "ID/ItemID.cs", 1084, *is_fishing_crate)
+    emit_bool_set(parts, "MOUNT_CART", "Sets.Cart", "ID/MountID.cs", 23, *mount_cart)
     emit_bool_set(parts, "PROJ_HOOK", "Main.projHook", "Main.cs", 6622,
                   False, proj_hook)
     # The equip machinery's two sets (S1-P-i48): the dual-equip armour bypass
     # (`ItemSlot.CanEquipInArmorSlot`, `UI/ItemSlot.cs:1453-1462`) and the
     # right-click variant cycle (`ItemSlot.TryItemSwap`, `:1668-1675`).
-    emit_bool_set(parts, "DUAL_EQUIP_ARMOR", "Sets.DualEquipArmor", "ID/ItemID.cs", 336,
+    emit_bool_set(parts, "DUAL_EQUIP_ARMOR", "Sets.DualEquipArmor", "ID/ItemID.cs", 54,
                   *parse_bool_set(itemid, "DualEquipArmor", "ItemID.cs"))
-    emit_bool_set(parts, "HAS_ITEM_SWAP", "Sets.HasItemSwap", "ID/ItemID.cs", 1385,
+    emit_bool_set(parts, "HAS_ITEM_SWAP", "Sets.HasItemSwap", "ID/ItemID.cs", 1217,
                   *parse_bool_set(itemid, "HasItemSwap", "ItemID.cs"))
     emit_bool_set(parts, "TILE_FRAME_IMPORTANT", "Main.tileFrameImportant", "Main.cs", 7232,
                   False, tile_frame_important)
@@ -367,8 +367,8 @@ mod tests {
         assert_eq!(IS_FOOD.ids.len(), %(food)d);
         assert_eq!(PROJ_HOOK.ids.len(), %(hooks)d);
         assert_eq!(TILE_FRAME_IMPORTANT.ids.len(), %(tiles)d);
-        assert_eq!(DUAL_EQUIP_ARMOR.ids.len(), 3); // ItemID.cs:336
-        assert_eq!(HAS_ITEM_SWAP.ids.len(), 28);   // ItemID.cs:1385
+        assert_eq!(DUAL_EQUIP_ARMOR.ids.len(), 3); // ItemID.cs:54
+        assert_eq!(HAS_ITEM_SWAP.ids.len(), 28);   // ItemID.cs:1217
         assert!(SORTING_PRIORITY_MISC_ACORNS.get(5518) == 1);
     }
 }

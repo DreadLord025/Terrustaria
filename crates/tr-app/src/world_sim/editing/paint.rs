@@ -987,7 +987,7 @@ mod tests {
     }
 
     /// The Builder buff's tileSpeed (+0.25 → ×0.8) scales the action cadence:
-    /// `(int)(10 * 0.8) = 8` ticks (`Player.cs:4421-4430`).
+    /// `(int)(10 * 0.8) = 8` ticks (`Player.cs:4409-4418`).
     #[test]
     fn w4_g79_the_builder_speed_scales_the_paint_cadence() {
         let mut app = paint_app(1071);
@@ -998,7 +998,7 @@ mod tests {
     }
 
     /// The `apply_edit` replay arms (kinds 4..7) converge a remote paint:
-    /// the `MessageBuffer.cs:2909-2948` colour/coating split.
+    /// the `MessageBuffer.cs:2991-3030` colour/coating split.
     #[test]
     fn w4_g79_apply_edit_replays_the_paint_broadcasts() {
         let mut w = object_world();
@@ -1016,7 +1016,7 @@ mod tests {
     }
 
     /// C5-3 witness: the `paintEffect` arm is `WorldGen.genRand.Next(2)` and
-    /// `genRand` IS `Main.rand` (`WorldGen.cs:4445`), i.e. ONE `UpdatePlayers`
+    /// `genRand` IS `Main.rand` (`WorldGen.cs:4349`), i.e. ONE `UpdatePlayers`
     /// draw per dust. The old code spent that draw seeding a `FastRandom`
     /// (48-bit LCG) and branched on its value instead, so the arm disagreed
     /// with the stream. The oracle advances a scratch pool through the same

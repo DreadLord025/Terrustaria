@@ -5772,9 +5772,10 @@ mod tests {
 
     #[test]
     fn test_smart_1_the_hammer_step_runs_in_the_chain() {
-        // The dispatch order (:131): the hammer step runs between the
-        // mine-solids step and the wrenches — the chain dispatches it, and
-        // the commit raises the `poundRelease` clear signal (`:1684`).
+        // The dispatch order (:131): the hammer step runs after the wrenches
+        // (`Step_ColoredWrenches` :129, `Step_MulticolorWrench` :130) — the
+        // chain dispatches it, and the commit raises the `poundRelease` clear
+        // signal (`:1684`).
         let mut world = big();
         let i = world.index(35, 41);
         world.tiles[i].wall = 1;
@@ -5821,9 +5822,18 @@ mod tests {
         // The boost widens both axes (the C#'s TB).
         let (lx, ly, hx, hy) = reachable_rect((560.0, 656.0), 20, 42, 5, 3, 2);
         assert_eq!((lx, ly, hx, hy), (28, 36, 43, 48));
-        // The limit caps the range (the Simple setting's TileReachLimit).
+        // The boost (`TB`) widens both axes after `GetRanges` clamped the
+        // range to the Simple `TileReachLimit` (20): with the default 5/3
+        // ranges and TB = 30, x = min(5, 20) + 30 = 35 and y = 3 + 30 = 33,
+        // so LX = 35-35 = 0, HX = 37-1+35 = 71, LY = 41-33 = 8, HY = 44-1+33 = 76.
         let (lx, ly, hx, hy) = reachable_rect((560.0, 656.0), 20, 42, 5, 3, 30);
         assert_eq!((lx, ly, hx, hy), (0, 8, 71, 76));
+        // The limit itself: ranges above 20 are clamped to `TileReachLimit`
+        // (`TileReachCheckSettings.cs:16-20` Simple = { 1, 20 }, `GetRanges`
+        // :28-42) before the TB boost: 25/25 behaves as 20/20 — LX = 35-20 = 15,
+        // HX = 37-1+20 = 56, LY = 41-20 = 21, HY = 44-1+20 = 63.
+        let (lx, ly, hx, hy) = reachable_rect((560.0, 656.0), 20, 42, 25, 25, 0);
+        assert_eq!((lx, ly, hx, hy), (15, 21, 56, 63));
         // The live range replaces the 5/3 default (Far Placement 18/14):
         // 35-18 = 17, ceil(580/16)-1+18 = 54, 41-14 = 27, ceil(698/16)-1+14 = 57.
         let (lx, ly, hx, hy) = reachable_rect((560.0, 656.0), 20, 42, 18, 14, 0);

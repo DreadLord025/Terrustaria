@@ -522,12 +522,13 @@ impl App {
         // drag re-derives the view every held frame (`UIScrollbar.cs:109-112`).
         if self.journey.category == j::CATEGORY_DUPLICATION {
             if drawn {
-                let items = j::grid_items(
+                let items = j::grid_items_world(
                     &self.research,
                     &self.journey.filters,
                     &self.journey.search,
                     self.player.as_ref(),
                     self.active_player_difficulty(),
+                    &self.tooltip_world(),
                 );
                 let cols = j::grid_cols(l.list);
                 let view = l.list[3];
@@ -1064,12 +1065,13 @@ impl App {
                 return true;
             }
         }
-        let items = j::grid_items(
+        let items = j::grid_items_world(
             &self.research,
             &self.journey.filters,
             &self.journey.search,
             self.player.as_ref(),
             self.active_player_difficulty(),
+            &self.tooltip_world(),
         );
         let cols = j::grid_cols(l.list);
         let view = l.list[3];
@@ -1523,12 +1525,13 @@ impl App {
     /// duplication contents — the filter-tab arm needs it before the next
     /// tick (K7-2: shrink the list under a worn wheel scroll).
     fn journey_reclamp_duplication_scroll(&mut self, l: &j::Layout) {
-        let items = j::grid_items(
+        let items = j::grid_items_world(
             &self.research,
             &self.journey.filters,
             &self.journey.search,
             self.player.as_ref(),
             self.active_player_difficulty(),
+            &self.tooltip_world(),
         );
         self.journey.scroll =
             j::effective_scroll(items.len(), l.list, self.journey.scroll);
@@ -1561,12 +1564,13 @@ impl App {
         if !crate::ui::in_rect(self.hud_pointer(), l.list) {
             return false;
         }
-        let items = j::grid_items(
+        let items = j::grid_items_world(
             &self.research,
             &self.journey.filters,
             &self.journey.search,
             self.player.as_ref(),
             self.active_player_difficulty(),
+            &self.tooltip_world(),
         );
         let cols = j::grid_cols(l.list);
         let view = l.list[3];

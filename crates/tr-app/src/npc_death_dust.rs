@@ -502,8 +502,7 @@
 //! * 183's `this.color`: `default(Color)` — the SetDefaults reset
 //!   (`NPC.cs:8526`) is the ONLY write for 183 (the paint-blend ladder
 //!   `:60577-60692` is type-1-only, `AI_001_Slimes`). The port's `Npc`
-//!   carries no color field; when the slime paint lane lands, the feed
-//!   reads it here.
+//!   carries `color` ([`Npc::color`]); the feed reads it here.
 //! * 183's `this.alpha` reads [`Npc::alpha`] — the ctor carries the C#
 //!   `alpha = 55` row (`NPC.cs:11342`, added with batch 1).
 //! * Batch 2's type-18 trio (6/7/13) reads `this.alpha`/`this.scale` off
@@ -2837,8 +2836,8 @@ pub fn death_dust(
         // `NPC.cs:88658-88661` / `:88712-88715` / `:88778-88781` — the
         // Eater of Souls (6), Devourer head (7) and EoW head (13): 50
         // type-18 puffs at `this.alpha`/`this.color`/`this.scale`. The
-        // color stand-in is default (none of the three writes a color);
-        // the alpha reads the LIVE field — the EoW's 255 spawn fade is
+        // color is read from `npc.color` (the C# `this.color`, default for
+        // these kinds); the alpha reads the LIVE field — the EoW's 255 spawn fade is
         // ported (the ctor row + the worm pass's `:52251-52271` tail,
         // the DOC-SWEEP), 6/7 keep the ctor 0. The 8/9 Devourer and
         // 14/15 EoW Hide-fold segments ride the heads' cs_ids (the
@@ -2849,7 +2848,9 @@ pub fn death_dust(
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
-                    npc.alpha as i32, Color::default(), npc.scale,
+                    npc.alpha as i32,
+                    Color::new(npc.color[0], npc.color[1], npc.color[2], npc.color[3]),
+                    npc.scale,
                 );
             }
         }
@@ -3146,7 +3147,9 @@ pub fn death_dust(
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
-                    npc.alpha as i32, Color::default(), npc.scale,
+                    npc.alpha as i32,
+                    Color::new(npc.color[0], npc.color[1], npc.color[2], npc.color[3]),
+                    npc.scale,
                 );
             }
         }
@@ -3309,16 +3312,17 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87512-87515` — the Corruptor (94) / Swamp Thing (166):
+        // `NPC.cs:88658-88661` — the Corruptor (94) / Swamp Thing (166):
         // 50 type-18 puffs at dir/-2, `this.alpha`/`this.color`/`this.scale`
-        // (the EoSouls arm, batch 2's shape; the color stand-in is default —
-        // 94/166 write no color). The 108/108/109/110 gore tail
-        // `:87516-87522` is constant types, no argument draws.
+        // (`npc.color` passed through). The 108/108/109/110 gore tail
+        // `:88664-88667` / `:88671-88673` is constant types, no argument draws.
         94 | 166 => {
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
-                    npc.alpha as i32, Color::default(), npc.scale,
+                    npc.alpha as i32,
+                    Color::new(npc.color[0], npc.color[1], npc.color[2], npc.color[3]),
+                    npc.scale,
                 );
             }
         }
@@ -3334,31 +3338,34 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87583-87586` — the Seeker head (98) / body (99) / tail
+        // `NPC.cs:88729-88732` — the Seeker head (98) / body (99) / tail
         // (100): 50 type-18 puffs at dir/-2, `this.alpha`/`this.color`/
-        // `this.scale` (the EoSouls arm; the color stand-in is default —
-        // none writes a color). The 110 gore `:87587-87588` is a constant
-        // type + `this.alpha` post-write, no argument draws.
+        // `this.scale` (`npc.color` passed through). The 110 gore
+        // `:88733-88734` is a constant type + `this.alpha` post-write, no
+        // argument draws.
         98 | 99 | 100 => {
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
-                    npc.alpha as i32, Color::default(), npc.scale,
+                    npc.alpha as i32,
+                    Color::new(npc.color[0], npc.color[1], npc.color[2], npc.color[3]),
+                    npc.scale,
                 );
             }
         }
         // ---- batch 10 (the d35 row-gated activations: the clinger /
         // gastropod / possessed armor — the lane's final d35 kinds).
-        // `NPC.cs:87547-87550` — the Clinger (101): 50 type-18 puffs at
-        // dir/-2, `this.alpha`/`this.color`/`this.scale` (the EoSouls arm;
-        // the color stand-in is default — 101 writes no color). The
-        // 110/114/114/115 gore tail `:87551-87554` is constant types, no
-        // argument draws.
+        // `NPC.cs:88693-88696` — the Clinger (101): 50 type-18 puffs at
+        // dir/-2, `this.alpha`/`this.color`/`this.scale` (`npc.color`
+        // passed through). The 110/114/114/115 gore tail `:88697-88700`
+        // is constant types, no argument draws.
         101 => {
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
-                    npc.alpha as i32, Color::default(), npc.scale,
+                    npc.alpha as i32,
+                    Color::new(npc.color[0], npc.color[1], npc.color[2], npc.color[3]),
+                    npc.scale,
                 );
             }
         }
@@ -3546,16 +3553,18 @@ pub fn death_dust(
                 );
             }
         }
-        // `NPC.cs:87462-87465` — the beetle trio (217 Cochineal / 218 Cyan
+        // `NPC.cs:88608-88611` — the beetle trio (217 Cochineal / 218 Cyan
         // / 219 Lac): 50 type-18 puffs at dir/-2, `this.alpha`/`this.color`
-        // /`this.scale` (the EoSouls arm; d37's rows). The per-kind gore
-        // ladder `:87466-87479` (292/293, 295/296, 294) is constant types
-        // + `this.scale`, no argument draws.
+        // /`this.scale` (`npc.color` passed through; d37's rows). The
+        // per-kind gore ladder `:88614-88624` (292/293, 295/296, 294) is
+        // constant types + `this.scale`, no argument draws.
         217 | 218 | 219 => {
             for _ in 0..50 {
                 dust.new_dust(
                     rng, ctx, world, pos, w, h, 18, dir, -2.0,
-                    npc.alpha as i32, Color::default(), npc.scale,
+                    npc.alpha as i32,
+                    Color::new(npc.color[0], npc.color[1], npc.color[2], npc.color[3]),
+                    npc.scale,
                 );
             }
         }

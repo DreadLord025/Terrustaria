@@ -1277,9 +1277,10 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
             if *set_spawn {
                 // `Player.cs:32955-33001`: the same cell toggles the spawn
                 // off (`:32991-32995`, `RemoveSpawn` `:55334-55337`); the
-                // bottom-half gate is `:32979`/`:32988-33000` and
-                // `CheckSpawn` (`:55256-55313`) gates the change with its
-                // messages (`:32996-32999`).
+                // top-half sleep gate is `:32979-32987`, the bottom-half
+                // spawn arm `:32988-33000`, and `CheckSpawn`
+                // (`:55256-55313`) gates the change with its messages
+                // (`:32996-32999`).
                 if app.world.bed_spawn == Some((*spawn_x, *spawn_y)) {
                     app.world.bed_spawn = None;
                     // c24935 — `RemoveSpawn` (`Player.cs:55334-55337`) only
@@ -3328,7 +3329,7 @@ mod tests {
         );
     }
 
-    /// The switch family (`Player.cs:32171-32179`): using a lever (132), a
+    /// The switch family (`Player.cs:32473-32477`): using a lever (132), a
     /// switch (136) or a timer (144) trips the wiring.
     #[test]
     fn using_a_switch_trips_the_wiring() {

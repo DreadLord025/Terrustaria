@@ -906,7 +906,9 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     // the same byte-space chain the draw pass runs — the scene inputs come
     // from the stored (last-scan) metrics, exactly like `Main.Draw` reads
     // `Main.SceneMetrics` before the next scan.
-    let quantised = (world.time / 60.0).floor() * 60.0;
+    // `Main.time` is raw, not quantised: `Main.cs:66799` advances it every tick
+    // and `SetBackColor`/`ModifyHorizonLight` read it as-is (`Main.cs:65172`).
+    let raw_time = world.time;
     // `Main.cs:63687` runs `UpdateAtmosphereTransparencyToSkyColor` AFTER
     // `SetBackColor` (`:63675`) and `ApplyColorOfTheSkiesToTiles` (`:63686`),
     // so both consume the stored `Main.atmo` of the previous frame: the draw
@@ -934,13 +936,17 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         rain.visual_alpha(),
         atmo,
         rain.flash(),
-        quantised,
+        raw_time,
         world.day_time,
         !matches!(
             app.light_mode,
             tr_core::lighting::LightMode::Retro | tr_core::lighting::LightMode::Trippy
         ),
         in_game_menu_or_server,
+        menu_now,
+        player
+            .as_ref()
+            .is_some_and(|p| p.blood_moon_monolith_shader),
     );
     tr_core::sky_color::apply_menu_server_corruption(
         &mut back_inputs,
@@ -948,23 +954,30 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
     );
     let back = tr_core::sky_color::set_back_color(&back_inputs);
     let mut c = back.bg;
-    // `ModifyHorizonLight` (`Main.cs:63921`) — the same blend the frame's
+    // `ModifyHorizonLight` (`Main.cs:65640`) — the same blend the frame's
     // light-map sky colour takes, so the filters see the tinted tileColor.
-    // `NextHorizonRenderer.cs:156-159` gates it on
+    // `NextHorizonRenderer.cs:158` gates it on
     // `Main.ShouldDrawSurfaceBackground()` (`Main.cs:61306-61318`): a remix
-    // world's front end (`game_menu`) still applies it.
-    if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) || menu_now {
-        crate::render::sky::modify_horizon_light(
-            &mut c,
-            world.moon_phase,
-            world.day_time,
-            quantised,
-            atmo,
-            rain.visual_alpha(),
-            app.mushroom_light_influence,
-            world.eclipse,
-        );
-    }
+    // world's front end (`game_menu`) still applies it. `GetVisibilities`'
+    // `gameMenu && drunkWorldGen` kill zeroes the visibilities (`:235-238`).
+    let background_enabled = crate::render::sky::should_draw_surface_background(
+        world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+        menu_now,
+        app.map.as_ref().is_some_and(|m| m.open),
+    );
+    crate::render::sky::modify_horizon_light(
+        &mut c,
+        world.moon_phase,
+        world.day_time,
+        raw_time,
+        atmo,
+        rain.visual_alpha(),
+        app.mushroom_light_influence,
+        world.eclipse,
+        background_enabled,
+        menu_now,
+        world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+    );
     let tile_color = tr_core::sky_color::apply_sky_to_tiles(c).map(|b| b as f32 / 255.0);
     // W4-d70: the NPC rows `MoonLordScreenShaderData.UpdateMoonLordIndex`
     // reads (`MoonLordScreenShaderData.cs:30-68`) — the core (398) and the
@@ -1008,6 +1021,11 @@ pub(crate) fn update_scene(app: &mut App, dt: f32, screen: Vec2) {
         // W4-d70 DOC-SWEEP: the live sun-scorch counter (the vampire seed's
         // burn ramp) feeds the HeatDistortion branches.
         sun_scorch_counter: player.as_ref().map_or(0, |p| p.sun_scorch_counter),
+        // `SceneState.cs:116`: the local `Player.bloodMoonMonolithShader`
+        // (`Player.cs:2018`, `ApplyShader` 4054) term of the BloodMoon filter.
+        blood_moon_monolith_shader: player
+            .as_ref()
+            .is_some_and(|p| p.blood_moon_monolith_shader),
         // `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): gates the
         // WaterDistortion progress and the storm shaders' texture scroll.
         update_visual_effects: app.window_focused && !app.game_paused,

@@ -1856,8 +1856,8 @@ fn deerclops_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     ]
 }
 
-/// W4-d43 — the Queen Slime's 2x16 grid cell (`Main.cs:23632`'s
-/// `value.Frame(2, 16, num96 / num95, num96 % num95)`): NPC_657's 360x1952
+/// W4-d43 — the Queen Slime's 2x16 grid cell (`Main.cs:24108`'s
+/// `value17.Frame(2, 16, num100 / num99, num100 % num99)`): NPC_657's 360x1952
 /// sheet is 2 columns x 16 rows of 180x122 cells (the `frame.Width = 180`
 /// override, `NPC.cs:66851`); the cell index rides `npc.frame` (0..31).
 fn queen_slime_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
@@ -1865,7 +1865,7 @@ fn queen_slime_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     let (du, dv) = (span.0 / 2.0, span.1 / 16.0);
     let (col, row) = (cell / 16, cell % 16);
     let (c, r) = (col as f32, row as f32);
-    // I7-11 — `rectangle4.Inflate(0, -2)` (`Main.cs:23634`) trims 2 px off
+    // I7-11 — `rectangle4.Inflate(0, -2)` (`Main.cs:24109`) trims 2 px off
     // the cell's top and bottom: the source rect is 180x118, not 180x122.
     let dv_px = span.1 / tex.h;
     [
@@ -1931,11 +1931,14 @@ fn foxparks_frame_uv(tex: &BgTex, cell: u32) -> [f32; 4] {
     ]
 }
 
-/// W4-d43/I7-11 — the Queen Slime's grid draw (`Main.cs:23626-23640`):
+/// W4-d43/I7-11 — the Queen Slime's grid draw (`Main.cs:24101-24110`):
 /// `position = Bottom; position.Y += 2`, the cell rect is inflated by
 /// `(0, -2)` (122 → 118 px) and the origin is `rect.Size() * (0.5, 1)`.
 /// The body is therefore Bottom-anchored, not box-centre anchored. The
 /// wings (`Extra[185]`) are a separate ≤50 %-life pass.
+/// c19732 — the seam returns the SCALED C# top-left
+/// (`Bottom + 2 - origin.Y * scale`, `CenterX - origin.X * scale`), so
+/// `draw_npcs` skips its centre-size scale correction for this kind.
 fn queen_slime_draw<'a>(
     tex: Option<&'a BgTex>,
     n: &Npc,
@@ -1944,11 +1947,15 @@ fn queen_slime_draw<'a>(
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
     let fh = tex.map_or(118.0, |t| t.h / 16.0 - 4.0);
     let fw = tex.map_or(180.0, |t| t.w / 2.0);
+    let s = n.scale;
     (
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h + 2.0 - fh],
+        [
+            n.x + w * 0.5 - fw * 0.5 * s,
+            n.y + h + 2.0 - fh * s,
+        ],
     )
 }
 
@@ -1956,7 +1963,9 @@ fn queen_slime_draw<'a>(
 /// 64x46 cell; the C# draw (`Main.cs:24313-24341`) anchors at `Bottom` with
 /// origin `(fw/2, fh - 4)`, adds the two `+18`-row ghost copies and the
 /// `ai[0] == 2` emote bubble — all wired in the draw branch now, so this
-/// seam only supplies the sheet, row height and cell size.
+/// seam only supplies the sheet, row height and cell size (plus the
+/// c19735 C#-equivalent SCALED top-left `[Bottom.X - fw*s/2,
+/// Bottom.Y - (fh - 4)*s]`, which the draw branch recomputes itself).
 fn foxparks_draw<'a>(
     tex: Option<&'a BgTex>,
     n: &Npc,
@@ -1965,11 +1974,15 @@ fn foxparks_draw<'a>(
 ) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
     let fh = tex.map_or(46.0, |t| t.h / 27.0);
     let fw = tex.map_or(64.0, |t| t.w / 6.0);
+    let s = n.scale;
     (
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5],
+        [
+            n.x + w * 0.5 - fw * 0.5 * s,
+            n.y + h - (fh - 4.0) * s,
+        ],
     )
 }
 
@@ -2019,30 +2032,65 @@ fn martian_draw<'a>(
 }
 
 /// The saucer family's draw (`Main.DrawNPCDirect`'s `case 392/393/394/395`,
-/// `Main.cs:24586-24612`): unlike the generic NPCs the saucers draw at the
+/// `Main.cs:25148-25174`): unlike the generic NPCs the saucers draw at the
 /// CENTRE with `origin = halfSize` (rotated by the core's inherited
 /// `npc.rotation`, so the whole family tilts as one body) and the turret's
-/// origin rides `halfSize + UnitY * -8` (its quad sits 8 px lower). The v1
-/// drew all four as unrotated box-size quads at the hitbox corner.
-fn saucer_draw<'a>(
-    tex: Option<&'a BgTex>,
-    count: u32,
-    n: &Npc,
-    w: f32,
-    h: f32,
-) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
-    let fh = tex.map_or(90.0, |t| t.h / count as f32);
-    let fw = tex.map_or(120.0, |t| t.w);
+/// origin rides `halfSize + UnitY * -8` (its quad sits 8 px lower, in
+/// ORIGIN source pixels so XNA scales it by `npc.scale`, `:25156-25161`).
+/// `vec = (Center + UnitY * gfxOffY).Floor()` (`:25154-25155`). The v1 drew
+/// all four as unrotated box-size quads at the hitbox corner.
+fn saucer_is(kind: NpcKind) -> bool {
+    matches!(
+        kind,
+        NpcKind::MartianSaucer
+            | NpcKind::MartianSaucerTurret
+            | NpcKind::MartianSaucerCannon
+            | NpcKind::MartianSaucerCore
+    )
+}
+
+/// `Main.cs:25154-25155`: `vec = rCurrentNPC.Center + UnitY * gfxOffY; vec.Floor()`.
+fn saucer_anchor(n: &Npc) -> [f32; 2] {
+    let (cx, cy) = n.center();
+    [cx.floor(), (cy + n.gfx_off_y).floor()]
+}
+
+/// `Main.cs:25157-25161`: `origin = (halfSize + UnitY * (-8 if type == 393))`
+/// scaled by `npc.scale`, with `halfSize = (Width / 2, Height / frameCount / 2)`
+/// (INTEGER halves, `Main.cs:23434`).
+fn saucer_origin(n: &Npc, fw: f32, fh: f32) -> [f32; 2] {
+    let s = n.scale;
     let lift = if n.kind == NpcKind::MartianSaucerTurret {
         8.0
     } else {
         0.0
     };
+    [
+        ((fw as i32) / 2) as f32 * s,
+        (((fh as i32) / 2) as f32 - lift) * s,
+    ]
+}
+
+/// c19737-c19739 — the seam returns the SCALED C# top-left
+/// `saucer_anchor(n) - saucer_origin(n)` (so `draw_npcs` skips its
+/// centre-size scale correction for the saucer kinds); the rotated path
+/// recomputes the same anchor/origin as the XNA pivot (`Main.cs:25154-25161`).
+fn saucer_draw<'a>(
+    tex: Option<&'a BgTex>,
+    count: u32,
+    n: &Npc,
+    _w: f32,
+    _h: f32,
+) -> (Option<&'a BgTex>, f32, [f32; 2], [f32; 2]) {
+    let fh = tex.map_or(90.0, |t| t.h / count as f32);
+    let fw = tex.map_or(120.0, |t| t.w);
+    let anchor = saucer_anchor(n);
+    let origin = saucer_origin(n, fw, fh);
     (
         tex,
         fh,
         [fw, fh],
-        [n.x + w * 0.5 - fw * 0.5, n.y + h * 0.5 - fh * 0.5 + lift],
+        [anchor[0] - origin[0], anchor[1] - origin[1]],
     )
 }
 
@@ -3377,19 +3425,16 @@ fn plantera_chain_links(
     let mut out = Vec::new();
     let mut more = true;
     while more {
-        // `:22814-22821` — num9 = 16, num10 = 32; the short tail shrinks
-        // to `(int)num11 − 32 + 16`.
+        // `:22814-22822` — num9 = 16, num10 = 32; the short tail shrinks
+        // to `(int)num11 − 32 + 16` and clears the loop flag. The C# has NO
+        // early exit: it always scales by `num9 / num11` and draws the
+        // final link (a non-positive `num9` / zero `num11` gives the NaN or
+        // negative-height tail quad, which the caller drops when non-finite).
         let mut h = 16.0f32;
         let mut dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         if dist < 32.0 {
             h = (dist as i32) as f32 - 32.0 + 16.0;
             more = false;
-        }
-        if dist <= 0.0 || h <= 0.0 {
-            // The C# divides by zero into NaN / draws a non-positive
-            // source height; the port drops the degenerate final link
-            // (only reachable when the hook overlaps the body).
-            break;
         }
         let k = h / dist;
         dx *= k;
@@ -3402,9 +3447,6 @@ fn plantera_chain_links(
         dx = to.0 + net_offset.0 - x;
         dy = to.1 + net_offset.1 - y;
         dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
-        if dist <= 0.0 {
-            break;
-        }
     }
     out
 }
@@ -3578,9 +3620,8 @@ pub(crate) const SMALL_KIND_SHEETS: &[u32] = &[
     56, 57, 61, 62, 63, // phase 3
     67, 68, // phase 4 (merge-side: 64/69/70 dropped, g8-owned — 367 §1)
     // W4-e21 — the bunny statue's pair: the 7-row NPC_46/NPC_540 strips.
-    46,  // the Bunny
-    // W4-e21 — the Party Bunny's 7-row NPC_540 strip (46 is d34's phase-1
-    // row above — the sheet id is deduped).
+    // 46 is d34's phase-1 row above — the sheet id is deduped.
+    // W4-e21 — the Party Bunny's 7-row NPC_540 strip.
     540, // the Party Bunny
     676, // the Shimmer Slime (doc-sweep lane 36)
     619, // the Blood Squid (W4-d11 DOC-SWEEP)
@@ -3726,8 +3767,9 @@ pub(crate) const STYLE10_SHEETS: &[u32] = &[
 /// `NpcAssets::npc_sheets` exactly like `WATERFOWL_SHEETS`. Row counts
 /// (`Main.npcFrameCount`, `Main.cs:2047-2119`): 357→2, 442→5, 443→7, 444→3,
 /// 445→13, 446→2, 447→6, 448→2, 484→2, 485/486/487→4.
-pub(crate) const CRITTER_TAIL_SHEETS: &[u32] =
-    &[357, 442, 443, 444, 445, 446, 447, 448, 484, 485, 486, 487];
+/// E8 merge: the 442-448/484-487 rows ride d40's D40_SHEETS (the dup drop);
+/// only the Worm 357 (not in D40_SHEETS) stays here.
+pub(crate) const CRITTER_TAIL_SHEETS: &[u32] = &[357];
 
 /// W4-c4: the style-44 swimmers' own sheets (`TextureAssets.Npc[type]`),
 /// keyed by the vanilla net id in `NpcAssets::npc_sheets` exactly like
@@ -13285,6 +13327,11 @@ pub(crate) fn draw_npcs(
                     let to = (bcx, bcy);
                     let off = (body.net_offset.x, body.net_offset.y);
                     for (lx, ly, rot, h) in plantera_chain_links(from, to, off) {
+                        // Zero-length overlap: C# divides 0/0 into a NaN
+                        // quad (rasterises nothing); skip it identically.
+                        if !lx.is_finite() || !ly.is_finite() {
+                            continue;
+                        }
                         let atx = (lx / TILE_PX) as i32;
                         let aty = (ly / TILE_PX) as i32;
                         let ac = style.shade(light.get(atx, aty), atx, aty, anim_time);
@@ -15358,8 +15405,17 @@ mod anchor_tests {
         assert!((off[0].0 - 100.0).abs() < 1e-4, "link 0 ignores netOffset");
         assert!(off[1].0 > off[0].0 + 1.0, "link 1 leans toward +X");
         assert!((off[0].2 - want).abs() < 1e-6, "the rotation stays the bare-centre one");
-        // A degenerate overlap draws nothing (the C# NaN divide).
-        assert!(plantera_chain_links((5.0, 5.0), (5.0, 5.0), (0.0, 0.0)).is_empty());
+        // A degenerate overlap still emits the final C# link: dist 0 ->
+        // num9 = -16, scale = -16/0 = -inf, position NaN (skipped at the
+        // push, like the NaN quad XNA rasterises nothing for).
+        let degen = plantera_chain_links((5.0, 5.0), (5.0, 5.0), (0.0, 0.0));
+        assert_eq!(degen.len(), 1, "C# draws the final degenerate link");
+        assert!((degen[0].3 - (-16.0)).abs() < 1e-4, "num9 = 0 - 32 + 16");
+        assert!(!degen[0].0.is_finite() && !degen[0].1.is_finite());
+        // A 5-px tail emits a negative-height final link (num9 = 5-32+16 = -11).
+        let short = plantera_chain_links((5.0, 5.0), (5.0, 10.0), (0.0, 0.0));
+        assert_eq!(short.len(), 1);
+        assert!(short[0].3 < 0.0, "negative num9 tail kept as C# draws it");
     }
 
     /// fix/player-motion-blur — the entity-snapping invariant: an unrotated

@@ -9811,16 +9811,28 @@ mod w4_c42_batch2_tests {
             // The lean column: 11 (right) or 9 (left).
             let right = w.tile(11, 17).is_some_and(|t| t.active() && t.kind == 11);
             let left = w.tile(9, 17).is_some_and(|t| t.active() && t.kind == 11);
-            (right, left)
+            (right, left, wiring.rand)
         };
         assert_eq!(run(7), run(7), "the same seed opens the same way");
+        // C# `case 10` (`Wiring.cs:1472-1491`) draws `Main.rand.Next(2)` once
+        // as the arm's FIRST wiring-stream draw: the lean matches a direct
+        // `next_max(2)` from an identically seeded stream and the post-roll
+        // state is exactly one draw ahead (no extra draws, not a separate RNG).
+        for seed in [7u64, 1234] {
+            let mut oracle = UnifiedRandom::new(seed as i32);
+            let roll = oracle.next_max(2);
+            let (right, left, rand) = run(seed);
+            assert_eq!(left, roll == 0, "seed {seed}: Next(2) == 0 leans left");
+            assert_eq!(right, roll != 0, "seed {seed}: Next(2) != 0 leans right");
+            assert_eq!(rand, oracle, "seed {seed}: exactly one wiring-stream draw");
+        }
     }
 
     #[test]
     fn c42_the_closed_door_opens_with_one_roll_and_skips_the_block() {
         // `Wiring.cs:1472-1491`: one Next(2) roll picks the direction; the
         // open succeeds, the 2×3 block joins the skip set
-        // (`WorldGen.cs:37717-37725`) and the open cue queues at the
+        // (`WorldGen.cs:38133-38141`) and the open cue queues at the
         // clicked cell. The roll direction is stream-dependent — either
         // hinge column is legal, the block is the union.
         let mut w = world();
@@ -9828,7 +9840,7 @@ mod w4_c42_batch2_tests {
         let mut wiring = Wiring::new();
         wiring.seed_rand(42);
         // `Wiring.running` is true inside the flood (`Wiring.cs:531`); the
-        // open-block `SkipWire` is gated on it (`WorldGen.cs:37717`).
+        // open-block `SkipWire` is gated on it (`WorldGen.cs:38133`).
         wiring.running = true;
         wiring.hit_wire_single(&mut w, 10, 18);
         let hinge_x = if w.tile(10, 18).unwrap().kind == 11 && w.tile(9, 18).is_some_and(|t| t.active()) {
@@ -9848,7 +9860,7 @@ mod w4_c42_batch2_tests {
 
     #[test]
     fn c42_the_door_open_retries_the_opposite_direction() {
-        // `:1476-1482`: a blocker in the first direction's column refuses
+        // `:1479-1484`: a blocker in the first direction's column refuses
         // it; the retry opens the other way. Both columns blocked → no
         // open, no cue (the validate-kills still queue their drops).
         let mut w = world();
@@ -9878,18 +9890,35 @@ mod w4_c42_batch2_tests {
 
     #[test]
     fn c42_the_door_roll_joins_the_wiring_stream() {
-        // The Next(2) draw is the FIRST wiring-stream draw of the arm —
-        // two worlds with the same seed roll the same direction.
-        let dirs = |seed: u64| -> i32 {
+        // The Next(2) draw is the FIRST wiring-stream draw of the arm
+        // (`Wiring.cs:1472-1491`): the chosen hinge equals a direct
+        // `next_max(2)` from an identically seeded stream, the post-roll
+        // state is exactly one draw ahead, and the stream's second draw is
+        // preserved for the next consumer.
+        for seed in [7u64, 1234] {
             let mut w = world();
             closed_door(&mut w);
             let mut wiring = Wiring::new();
             wiring.seed_rand(seed);
+            let mut oracle = UnifiedRandom::new(seed as i32);
+            let first = oracle.next_max(2);
+            let second = oracle.next_max(2);
             wiring.hit_wire_single(&mut w, 10, 18);
-            if w.tile(9, 18).is_some_and(|t| t.active()) { -1 } else { 1 }
-        };
-        assert_eq!(dirs(7), dirs(7));
-        assert_eq!(dirs(1234), dirs(1234));
+            let dir = if w.tile(9, 18).is_some_and(|t| t.active()) { -1 } else { 1 };
+            assert_eq!(
+                dir,
+                if first == 0 { -1 } else { 1 },
+                "seed {seed}: the direction is the first stream draw"
+            );
+            let mut expect = UnifiedRandom::new(seed as i32);
+            expect.next_max(2);
+            assert_eq!(wiring.rand, expect, "seed {seed}: exactly one wiring-stream draw");
+            assert_eq!(
+                wiring.rand.next_max(2),
+                second,
+                "seed {seed}: the next draw is the stream's second"
+            );
+        }
     }
 
     /// The closed trapdoor (386) style 0, top-row variant: the 2×2 at
@@ -9911,7 +9940,7 @@ mod w4_c42_batch2_tests {
     }
 
     /// The f11 `onlyCloseOrOpen` param (research/95 §2 merge,
-    /// `WorldGen.cs:51450`/`:51534`): the OPEN branch gates on
+    /// `WorldGen.cs:51976`/`:52064`): the OPEN branch gates on
     /// `onlyCloseOrOpen != 1` and the CLOSE branch on `!= 0` — i.e. 1 refuses
     /// an OPEN on 386 (close-only) and 0 refuses a CLOSE on 387 (open-only).
     /// Both refusals fall to the PlaySound(9) thud at the ORIGINAL hit cell
@@ -9944,7 +9973,7 @@ mod w4_c42_batch2_tests {
         assert!(!ok2);
         assert!(w2.tile(10, 20).is_some_and(|t| t.active() && t.kind == 387));
         assert_eq!(cues2, vec![(false, 10 * 16, 20 * 16)]);
-        // The allowed halves: 386 + 0 opens downward (`:51453-51494`).
+        // The allowed halves: 386 + 0 opens downward (`:51982-52022`).
         let mut w3 = world();
         closed_trapdoor(&mut w3);
         let mut cues3 = Vec::new();
@@ -9955,7 +9984,7 @@ mod w4_c42_batch2_tests {
         assert!(ok3, "0 must not gate the OPEN");
         assert!(w3.tile(10, 21).is_some_and(|t| t.active() && t.kind == 387));
         assert_eq!(cues3, vec![(true, 10 * 16 + 16, 20 * 16 + 16)]);
-        // 387 + 1 closes upward (`:51534-51592`).
+        // 387 + 1 closes upward (`:52064-52124`).
         let mut w4 = world();
         put(&mut w4, 10, 20, 387, 0, 0);
         put(&mut w4, 11, 20, 387, 18, 0);
@@ -9981,14 +10010,14 @@ mod w4_c42_batch2_tests {
 
     #[test]
     fn c42_the_trapdoor_opens_downward_and_skips_the_body() {
-        // `WorldGen.cs:51453-51494` (styleX 0): the top row clears, the
+        // `WorldGen.cs:51982-52022` (styleX 0): the top row clears, the
         // bottom row becomes 387 with frameY = styleY*18; the four body
         // cells join the skip set; the PlaySound(8) cue queues.
         let mut w = world();
         closed_trapdoor(&mut w);
         let mut wiring = Wiring::new();
         // The trapdoor's SkipWire block is `Wiring.running`-gated
-        // (`WorldGen.cs:51461`); set the flag the flood would (`:531`).
+        // (`WorldGen.cs:51988`); set the flag the flood would (`:531`).
         wiring.running = true;
         wiring.hit_wire_single(&mut w, 11, 21); // a non-anchor cell
         assert!(!w.tile_active(10, 20) && !w.tile_active(11, 20), "top row cleared");
@@ -10005,7 +10034,7 @@ mod w4_c42_batch2_tests {
 
     #[test]
     fn c42_the_open_trapdoor_closes_upward_with_paint() {
-        // `WorldGen.cs:51534-51592`: the open 2×1 (387) closes to the 2×2
+        // `WorldGen.cs:52064-52124`: the open 2×1 (387) closes to the 2×2
         // (386) ABOVE it (playerAbove: true succeeds first); the paint
         // cache carries per column; frameX = col*18 + 36.
         let mut w = world();
@@ -10017,11 +10046,11 @@ mod w4_c42_batch2_tests {
         w.tile_mut(10, 20).unwrap().set_paint(3);
         w.tile_mut(11, 20).unwrap().set_paint(7);
         let mut wiring = Wiring::new();
-        // `Wiring.running`-gated SkipWire (`WorldGen.cs:51571`); the flood
+        // `Wiring.running`-gated SkipWire (`WorldGen.cs:52086`); the flood
         // sets it (`Wiring.cs:531`).
         wiring.running = true;
         wiring.hit_wire_single(&mut w, 10, 20);
-        // `:51577` — `y + num7 - (!playerAbove).ToInt()`: playerAbove=true
+        // `:52108` — `y + num7 - (!playerAbove).ToInt()`: playerAbove=true
         // → the closed 2×2 occupies rows y..y+1 (the open row is its TOP).
         for col in 0..2i32 {
             for row in 0..2i32 {
@@ -10039,7 +10068,7 @@ mod w4_c42_batch2_tests {
 
     #[test]
     fn c42_the_trapdoor_close_sweeps_cut_tiles() {
-        // `:51564-51571`: a cut tile in the destination row dies with a
+        // `:52094-52101`: a cut tile in the destination row dies with a
         // full KillTile (drops collected) and the close proceeds.
         let mut w = world();
         put(&mut w, 10, 20, 387, 0, 0);
@@ -10053,14 +10082,14 @@ mod w4_c42_batch2_tests {
         wiring.hit_wire_single(&mut w, 10, 20);
         assert!(w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 386), "closed");
         // The swept cell dies, then the closed body OVERWRITES it (the
-        // close writes rows y..y+1, `:51577`) — the sweep's observable is
+        // close writes rows y..y+1, `:52108`) — the sweep's observable is
         // that the close proceeded past a cut tile at all.
         assert!(w.tile(10, 21).is_some_and(|t| t.active() && t.kind == 386), "body row 1");
     }
 
     #[test]
     fn c42_the_tall_gate_opens_and_skips_the_column() {
-        // `WorldGen.cs:51723-51775`: 388 → 389 down the 5-tall column, the
+        // `WorldGen.cs:52254-52307`: 388 → 389 down the 5-tall column, the
         // frames survive, the five cells join the skip set, the cue queues
         // at the anchor centre.
         let mut w = world();
@@ -10071,7 +10100,7 @@ mod w4_c42_batch2_tests {
         put(&mut w, 10, 16, 1, 0, 0);
         put(&mut w, 10, 22, 1, 0, 0);
         let mut wiring = Wiring::new();
-        // `Wiring.running`-gated SkipWire (`WorldGen.cs:51750`); the flood
+        // `Wiring.running`-gated SkipWire (`WorldGen.cs:52279`); the flood
         // sets it (`Wiring.cs:531`).
         wiring.running = true;
         wiring.hit_wire_single(&mut w, 10, 19); // a mid-column cell
@@ -10092,7 +10121,7 @@ mod w4_c42_batch2_tests {
 
     #[test]
     fn c42_the_tall_gate_validation_kills_a_broken_column() {
-        // `:51744-51747`: a missing cell fails the validator — the matching
+        // `:52275-52278`: a missing cell fails the validator — the matching
         // cells die (drops collected), no kind swap, no cue.
         let mut w = world();
         for (row, fy) in [(0i32, 0i16), (1, 20), (2, 38), (3, 56)] {
@@ -10107,6 +10136,7 @@ mod w4_c42_batch2_tests {
         // 388 has no `check_object` arm — the kills produce no object-drop
         // records (the item drop rides the app's `registry::tile_drop`).
         let _ = wiring.take_actuation_drops();
+}
 }
 
 #[cfg(test)]
@@ -10137,7 +10167,7 @@ mod w4_f11_witness_legs {
     /// Research/95 §8.1 (f11 §8.5 row 5, batch-H re-shape onto the c42
     /// stamped-boxes gate): the forced door-11 close runs THROUGH a full
     /// blocker — `CloseDoor(forced: true)` skips the occupancy gate
-    /// (`Wiring.cs:1463`); the trapdoor/gate refusal legs are pinned by
+    /// (`Wiring.cs:1466`); the trapdoor/gate refusal legs are pinned by
     /// `w4_c42_final_seam_tests` (the dedupe). Runs under `cargo test`.
     #[test]
     fn w4_f11_the_forced_door_closes_through_a_full_blocker() {
@@ -10161,7 +10191,7 @@ mod w4_f11_witness_legs {
 
     /// Research/95 §8.2 (f11 §8.5 row 6, batch-H re-shape onto the c42
     /// `door_echoes` tuple queue): the tall-gate CLOSE direction (389 →
-    /// action 5, unconditional — `Wiring.cs:1458` sits after the ignored
+    /// action 5, unconditional — `Wiring.cs:1461` sits after the ignored
     /// `ShiftTallGate` result) + the refusal-queues-nothing leg (the
     /// trapdoor's stamped-box refusal produces NO echo). The open/close-1/
     /// open-0+lean legs are pinned by
@@ -10195,7 +10225,6 @@ mod w4_f11_witness_legs {
         wiring3.set_entity_boxes(vec![(160.0, 288.0, 32.0, 32.0)]);
         wiring3.hit_wire_single(&mut w3, 10, 18);
         assert!(wiring3.take_door_echoes().is_empty(), "no echo on refusal");
-    }
     }
 }
 
@@ -10301,7 +10330,7 @@ mod w4_f11_residual_tests {
     }
 
     /// §3 KEEP-in-dup (research/133 §3 witness union, fold-133): the 130
-    /// gate (`Wiring.cs:1425`) — a `PreventsActuationUnder` kind directly
+    /// gate (`Wiring.cs:1426`) — a `PreventsActuationUnder` kind directly
     /// above refuses the swap (the chest 21 is in the set); an inactive
     /// above tile passes the disjunction (`!above.active()`). The c42
     /// combined pin (`c42_the_active_stone_block_swaps_and_wakes`) covers
@@ -10356,7 +10385,7 @@ mod w4_f11_residual_tests {
     }
 
     /// (4) `MassWireOperationStep`'s placement order + bill
-    /// (`Wiring.cs:3344-3395`): Red → Green → Blue → Yellow → Actuator,
+    /// (`Wiring.cs:3412-3504`): Red → Green → Blue → Yellow → Actuator,
     /// one wire per missing channel, one actuator per missing bit; an
     /// existing channel costs nothing.
     #[test]
@@ -10385,8 +10414,8 @@ mod w4_f11_residual_tests {
         assert_eq!(out, Some(true));
         assert_eq!((wires, actuators), (6, 9), "no re-bill on existing bits");
         // A one-wire budget over Green|Blue pins the PAIR's order: Green is
-        // placed first (`Wiring.cs:3356-3365`), then Blue's guard sees the
-        // dry stock and halts (`:3366-3374`). A Green/Blue swap would place
+        // placed first (`Wiring.cs:3439-3448`), then Blue's guard sees the
+        // dry stock and halts (`:3449-3458`). A Green/Blue swap would place
         // Blue and leave Green bare.
         let mut w2 = world();
         put(&mut w2, 10, 20, 1, 0, 0);
@@ -10409,7 +10438,7 @@ mod w4_f11_residual_tests {
         assert!(!w2.wires.get(10, 20, WireColor::Red), "red not selected");
     }
 
-    /// (4) The dry-stock halt (`Wiring.cs:3356-3361`, the Green guard): a missing channel
+    /// (4) The dry-stock halt (`Wiring.cs:3439-3444`, the Green guard): a missing channel
     /// with zero wires returns `Some(false)` — the walk stops; the
     /// channels before it in the order already placed.
     #[test]
@@ -10430,7 +10459,7 @@ mod w4_f11_residual_tests {
         assert_eq!(wires, 0);
     }
 
-    /// (4) The cut half (`Wiring.cs:3397-3419`): the Cutter bit removes the
+    /// (4) The cut half (`Wiring.cs:3480-3502`): the Cutter bit removes the
     /// selected channels + actuator, never bills, and the kills accumulate
     /// into the drop cache (`Item.StartCachingType`/`DropCache`).
     #[test]
@@ -10524,7 +10553,7 @@ mod w4_f11_residual_tests {
         assert!(w.wires.get(10, 20, WireColor::Red));
     }
 
-    /// (4) The `CanDoWireStuffHere` refusal (`Wiring.cs:3340-3343`): a
+    /// (4) The `CanDoWireStuffHere` refusal (`Wiring.cs:3423-3425`): a
     /// refused cell returns `None` — the walk skips it without billing or
     /// halting. The wall-350 gate is the caller's predicate.
     #[test]
@@ -10565,10 +10594,10 @@ mod w4_c42_final_seam_tests {
     }
 
     /// §8.1 — a player box over the trapdoor's destination row refuses the
-    /// open (`WorldGen.cs:51466` — `Collision.EmptyTile(x, y+1)`): BOTH
+    /// open (`WorldGen.cs:51995` — `Collision.EmptyTile(x, y+1)`): BOTH
     /// attempts refuse (the second call re-decodes the same styleX-0
     /// variant), the body stays closed. The refusal returns BEFORE any
-    /// sound (`:51466` precedes the `:51470` PlaySound) — no cues queue
+    /// sound (`:51995` precedes the `:51999` PlaySound) — no cues queue
     /// (the double-thud shape is the FALL-THROUGH path, not this one).
     /// The box (160, 336, 16, 16) is exactly cell (10, 21) — the styleX-0
     /// destination row; a box one row lower (22) must NOT refuse.
@@ -10582,7 +10611,7 @@ mod w4_c42_final_seam_tests {
         }
         let mut wiring = Wiring::new();
         // A box over EXACTLY the destination cell (10, 21). The C# gate
-        // reads only `x`/`x + 1` at `y + 1` (`WorldGen.cs:51466`).
+        // reads only `x`/`x + 1` at `y + 1` (`WorldGen.cs:51995`).
         wiring.set_entity_boxes(vec![(160.0, 336.0, 16.0, 16.0)]);
         wiring.hit_wire_single(&mut w, 10, 20);
         assert!(w.tile(10, 20).is_some_and(|t| t.active() && t.kind == 386), "still closed");
@@ -10609,9 +10638,9 @@ mod w4_c42_final_seam_tests {
         assert_eq!(w.tile(10, 21).unwrap().kind, 387, "the open ran");
     }
 
-    /// §8.1 — the tall gate's occupancy gate (`WorldGen.cs:51755-51761`):
+    /// §8.1 — the tall gate's occupancy gate (`WorldGen.cs:52286-52292`):
     /// a box over any cell of the DECODED 5-row column refuses the shift;
-    /// the C# still queues the UNCONDITIONAL `19` echo (`Wiring.cs:1458`).
+    /// the C# still queues the UNCONDITIONAL `19` echo (`Wiring.cs:1461`).
     /// The fixture's clicked row 16 decodes to the anchor row 14, so rows
     /// 14..18 are the scanned set — a box on row 13 or 19 must not refuse.
     #[test]
@@ -10658,9 +10687,9 @@ mod w4_c42_final_seam_tests {
     }
 
     /// §8.2 — the door echoes: the forced close queues `(1, i, j, 0)`
-    /// (`:1465`); the open queues `(0, i, j, dir)` with the direction of
-    /// the attempt that SUCCEEDED (`:1480`/`:1485`); the trapdoor success
-    /// queues `(3 - value, i, j, num66)` (`:1450`).
+    /// (`:1468`); the open queues `(0, i, j, dir)` with the direction of
+    /// the attempt that SUCCEEDED (`:1483`/`:1488`); the trapdoor success
+    /// queues `(3 - value, i, j, num66)` (`:1453`).
     #[test]
     fn c42_the_door_echo_queue_computes_the_send_data_19_fields() {
         // The open pair closes: echo (1, hit, 0).
@@ -10713,14 +10742,14 @@ mod w4_c42_final_seam_tests {
         let mut w = world();
         // A wired chest at (20, 20); the drop at (14*16, 20*16) = (224,
         // 320): the inflated box x 128..334 → tiles 8..20 — the chest's
-        // column 20 is the box's LAST column (inclusive `<=`, `:2620`).
+        // column 20 is the box's LAST column (inclusive `<=`, `:2700`).
         put(&mut w, 20, 20, 21, 0, 0);
         w.wires.set(20, 20, WireColor::Blue, true);
         assert!(is_hopper_in_range_of(&mut w, 7, 224.0, 320.0, 14.0, 14.0));
         // One tile further left: x 208 → box 112..318 → tiles 7..19 — the
         // chest at 20 is OUT (the strict scan window).
         assert!(!is_hopper_in_range_of(&mut w, 7, 208.0, 320.0, 14.0, 14.0));
-        // The wire is required (`tile.anyWire()`, `:2628`).
+        // The wire is required (`tile.anyWire()`, `:2708`).
         w.wires.set(20, 20, WireColor::Blue, false);
         assert!(!is_hopper_in_range_of(&mut w, 7, 224.0, 320.0, 14.0, 14.0));
         w.wires.set(20, 20, WireColor::Blue, true);

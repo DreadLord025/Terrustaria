@@ -2,7 +2,7 @@
 //! (`docs/research/12b-d101-passes-1.md`): Sand Patches, Mount Caves, Dirt
 //! Wall Backgrounds, Clay, Small Holes, Dirt Layer Caves, Rock Layer Caves.
 //! Each body is the verbatim `WorldGen.AddPasses` registration block on its
-//! own `pass_rng("<vanilla name>")` stream; the ice biome (`:12312`) lives in
+//! own `pass_rng("<vanilla name>")` stream; the ice biome (`:12354`) lives in
 //! `ice_biome.rs` and Granite already runs in `biomes.rs::pass_granite`.
 
 use super::noise::Rng;

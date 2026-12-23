@@ -16,12 +16,12 @@ use crate::world::World;
 pub fn is_safe_from_rain(world: &World, start_x: i32, start_y: i32, wind: f32) -> bool {
     // `Rain.GetRainFallVelocity()` (`Rain.cs:94-97`): (wind*18, 14) — the
     // float velocity, normalized in FLOAT (`Utils.cs:1928-1935`), THEN
-    // widened to the Vector2D line (`:72962`'s `.ToVector2D()`).
+    // widened to the Vector2D line (`WorldGen.cs:73782`'s `.ToVector2D()`).
     let fall = Vec2::new(wind * 18.0, 14.0);
     // `-fall.SafeNormalize((0,1))` — the up-rain direction.
     let dir = -safe_normalize(fall, Vec2::Y);
-    // `:72963`: `new Vector2D(startX, startY) * 16.0 + Vector2D.One * 8.0`
-    // — the line runs in DOUBLE (the `:72966` Vector2D PlotTileLine).
+    // `WorldGen.cs:73783`: `new Vector2D(startX, startY) * 16.0 + Vector2D.One * 8.0`
+    // — the line runs in DOUBLE (the `WorldGen.cs:73786` Vector2D PlotTileLine).
     let start = (start_x as f64 * 16.0 + 8.0, start_y as f64 * 16.0 + 8.0);
     let end = (
         start.0 + dir.x as f64 * 16.0 * 85.0,
@@ -68,7 +68,7 @@ fn plot_tile_line(
     let delta = (end.0 - start.0, end.1 - start.1);
     let len = (delta.0 * delta.0 + delta.1 * delta.1).sqrt();
     let unit = (delta.0 / len, delta.1 / len);
-    // The perpendicular offset (−unit.Y, unit.X) * half (`:2342`).
+    // The perpendicular offset (−unit.Y, unit.X) * half (`Utils.cs:2477`).
     let perp = (-unit.1 * half, unit.0 * half);
     // `Vector2D.ToTileCoordinates` (`Utils.cs:1896-1901`): `(int)v >> 4`.
     let to_tile_d = |v: (f64, f64)| ((v.0 as i32) >> 4, (v.1 as i32) >> 4);

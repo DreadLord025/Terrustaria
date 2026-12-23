@@ -5270,9 +5270,13 @@ fn draw_cloth_styles_menu(
     // `OurFavoriteColor` (`:52-55`). Append order is prev (`:462`), next
     // (`:473`), play (`:504`); `UIElement.DrawChildren` paints in that order,
     // so the play panel covers the arrow in their 13 px overlap. Draw the
-    // arrows first and the play button below.
-    draw_voice_arrow(r, lookups, l.voice_prev, 0, in_rect(mouse, l.voice_prev));
-    draw_voice_arrow(r, lookups, l.voice_next, 1, in_rect(mouse, l.voice_next));
+    // arrows first and the play button below. `UIImageButton.DrawSelf`'s
+    // outline is `IsMouseHovering` (`UIImageButton.cs:52-55`), and play is the
+    // topmost child in the overlap (c22149), so the arrow hovers only when
+    // the pointer is off play (play > next > prev, as in `hover_element`).
+    let on_play = in_rect(mouse, l.voice_button);
+    draw_voice_arrow(r, lookups, l.voice_prev, 0, in_rect(mouse, l.voice_prev) && !on_play);
+    draw_voice_arrow(r, lookups, l.voice_next, 1, in_rect(mouse, l.voice_next) && !on_play);
     // W4-e10 — the voice play button (`:474-504`): a null-texture
     // `UIColoredImageButton` (the back panel still draws,
     // `UIColoredImageButton.cs:33-45`/`:72`) carrying the `Voice` icon tinted
@@ -6028,8 +6032,10 @@ mod tests {
 
     /// W4-g22 DOC-SWEEP witness — the creator's per-site click cues
     /// (`UICharacterCreation.cs`): the four category handlers play 12
-    /// (`:1239`/`:1252`/`:1261`/`:1270`), the cloth variant plays 12
-    /// (`:1288`); the unported armor/voice sites stay census-only (`None`).
+    /// (`:1266`/`:1279`/`:1288`/`:1297`), the cloth variant plays 12
+    /// (`:1315`); the five live armour handlers play 12 too (`:533-600`,
+    /// `Click::Armor`). Only the unported voice prev/next/play sites stay
+    /// census-only (`None`).
     #[test]
     fn doc_sweep_category_and_cloth_clicks_play_12() {
         for id in CATEGORY_IDS {
@@ -6436,13 +6442,18 @@ mod tests {
 
     #[test]
     fn preview_anchor_matches_get_player_position() {
-        // `UICharacter.cs:122-130`: TL + (W/2 - 10, H/2 - 21) — the pet branch
-        // is dead (`UICharacter.NoPets`, `:51`). For the 80x80 preview at
-        // (760, 200): (790, 219). The plan's "(785, 208.5)" multiplies the
-        // hitbox half by the sprite scale and centres on the element, which is
-        // not what the source computes.
+        // `UICharacter.cs:122-130`: TL + (W/2 - 10, H/2 - 21) — the no-pet
+        // anchor. `preview_anchor` serves the fresh-player previews (creation
+        // screen, cloth-style cells: `UICharacter.NoPets`, `:51`); the 59x58
+        // char-select card builds a real saved player (`UICharacterListItem.
+        // cs:67`), whose `_petProjectiles` can be non-empty (`PreparePetProjectiles`,
+        // `:55-66`), so its anchor is `preview_anchor_with_pet` and the -10 X
+        // branch is live for cards. For the 80x80 preview at (760, 200):
+        // (790, 219). The plan's "(785, 208.5)" multiplies the hitbox half by
+        // the sprite scale and centres on the element, which is not what the
+        // source computes.
         assert_eq!(preview_anchor([760.0, 200.0, 80.0, 80.0]), [790.0, 219.0]);
-        // The 59x58 card preview would anchor the same way (Task 3's hook).
+        // The 59x58 card preview no-pet anchor (the pet case is the next test).
         assert_eq!(preview_anchor([0.0, 0.0, 59.0, 58.0]), [19.5, 8.0]);
     }
 

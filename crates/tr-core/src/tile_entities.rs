@@ -2787,7 +2787,8 @@ mod behaviour_tests {
     #[test]
     fn the_sensor_kinds_and_tiles_are_registered() {
         // `TETrainingDummy.cs:95` (tile 378, `frameY == 0 && frameX % 36 == 0`),
-        // `TELogicSensor.cs:158-160` (tile 423, the 18 px frames).
+        // `TELogicSensor.cs:152-159` (the predicate at :154; tile 423, the 18 px
+        // frames).
         assert_eq!(TeKind::TrainingDummy.tile(), 378);
         assert_eq!(TeKind::LogicSensor.tile(), 423);
         assert_eq!(TeKind::DisplayDoll.tile(), 470);
@@ -3189,8 +3190,8 @@ mod behaviour_tests {
 #[cfg(test)]
 mod save_load_tests {
     //! The `.wld` book helpers (`TileEntities::live_entities`/`load_entity`/
-    //! `next_id`/`on_world_loaded`) — the halves `SaveTileEntities:3306-3310`
-    //! and `LoadTileEntities:3316-3358` stand on. The entity-level wire format
+    //! `next_id`/`on_world_loaded`) — the halves `SaveTileEntities:3364-3375`
+    //! and `LoadTileEntities:3377-3419` stand on. The entity-level wire format
     //! itself is tested in `crate::wld::sections::tile_entities`.
 
     use super::*;
@@ -3266,7 +3267,7 @@ mod save_load_tests {
 
     #[test]
     fn load_entity_replaces_a_same_position_record() {
-        // `LoadTileEntities:3326-3328`: the record lands in the next slot and
+        // `LoadTileEntities:3385-3390`: the record lands in the next slot and
         // an entity already at the position is removed first.
         let world = two_anchors();
         let mut books = TileEntities::default();
@@ -3309,7 +3310,7 @@ mod save_load_tests {
 
     #[test]
     fn the_id_book_is_dense_across_a_load_sequence() {
-        // `tileEntity.ID = num2++` (`LoadTileEntities:3323-3324`): every record
+        // `tileEntity.ID = num2++` (`LoadTileEntities:3385`): every record
         // read takes a slot, so the ids are 0..count-1 even when a later one
         // replaces an earlier position.
         let mut books = TileEntities::default();

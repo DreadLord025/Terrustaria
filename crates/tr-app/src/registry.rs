@@ -303,11 +303,15 @@ pub fn tile_drop(tile: u16, frame_y: i16) -> Option<u16> {
         // what the cascade's `CheckSunflower` record spawns
         // (`Item.NewItem(…, 63)`, `WorldGen.cs:54332`).
         27 => Some(63),
-        // The loot pot / herbs / piles drop nothing per-cell (the empty case
-        // group `WorldGen.cs:66384-66726` — 28, 82, 185, 186, 187); the pot's
-        // loot is `SpawnThingsFromPot` (:57645+), the herbs' rolls ride
-        // the RNG resolver (:66310-66334) and 187's sword-in-stone special
+        // The loot pot / piles drop nothing per-cell (the empty case group
+        // `WorldGen.cs:66384-66726` — 28, 82, 185, 186, 187); the pot's loot
+        // is `SpawnThingsFromPot` (:57645+) and 187's sword-in-stone special
         // rides the `Check3x2` pile event (:50344-50356) — all app-side.
+        // The herbs 83/84 are NOT in the empty group: `KillTile_GetItemDrops`
+        // `case 83/84` (:66310-66334) drops 313 + frameX/18 (2358 at style 6)
+        // plus a seed roll keyed on frameX, so this frame_y-only accessor
+        // refuses them like tile 178 — the per-cell `cell_drops` arm
+        // (`editing.rs`, `herb_drops`) carries the real drops.
         // Without these arms the `by_tile` fallback leaks the seed item 307
         // for tile 82.
         28 | 82 | 83 | 84 | 185 | 186 | 187 => None,
@@ -847,7 +851,11 @@ pub fn projectile(id: u16) -> Option<u16> {
     get(id)?.projectile
 }
 
-pub fn is_weapon(id: u16) -> bool {
+/// `Item.shoot != 0` (the generated row's `projectile`) — NOT a weapon
+/// predicate: C# has no `ItemID.IsWeapon`; melee items without `shoot`
+/// (e.g. 4707) are weapons yet answer false, and placeable shooters (coins
+/// 71-74) answer true.
+pub fn has_projectile(id: u16) -> bool {
     get(id).is_some_and(|d| d.projectile.is_some())
 }
 
@@ -871,14 +879,28 @@ pub fn coin_id(denom: usize) -> u16 {
     71 + denom.min(3) as u16
 }
 
+/// `ItemID.Sets.Deprecated` (`ItemID.cs:1098`): the `SetDefaults` epilogue
+/// calls `TurnToAir()` → `SetDefaults(0)` (`Item.cs:41112-41115`), so the
+/// effective type is air 0 even though the generated row keeps its own id.
+const DEPRECATED_IDS: &[u16] = &[
+    2772, 2773, 2775, 2777, 2778, 2780, 2782, 2783, 2785, 2881, 3462, 3463, 3465, 3847, 3848,
+    3849, 3850, 3851, 3861, 3862, 3978, 4010, 4058, 4722, 6143, 6160, 6170, 6171,
+];
+
 /// `Item.netDefaults(type)` (`Item.cs:1206-1362`): a negative id runs the
 /// legacy remap switch (−1..−48 map to coins/picks/axes; anything else falls
 /// back to 0), while a non-negative id takes the `else` arm and calls
 /// `SetDefaults(type)` (`:1358-1361`) — the item stays `type`, except one past
-/// `ItemID.Count`, which `SetDefaults` clamps to air 0 (`:40861-40864`).
+/// `ItemID.Count`, which `SetDefaults` clamps to air 0 (`:40861-40864`), and
+/// the `ItemID.Sets.Deprecated` ids, which `TurnToAir()` turns to air 0
+/// (`Item.cs:41112-41115`, `:42076-42082`).
 pub fn net_default(id: i16) -> u16 {
     if id >= 0 {
-        return base_item(id as u16).map_or(0, |d| d.id);
+        let id = id as u16;
+        if DEPRECATED_IDS.contains(&id) {
+            return 0;
+        }
+        return base_item(id).map_or(0, |d| d.id);
     }
     crate::itemdata::NEGATIVE_DEFAULTS
         .iter()
@@ -886,7 +908,7 @@ pub fn net_default(id: i16) -> u16 {
         .map_or(0, |(_, mapped)| *mapped)
 }
 
-/// `Item.OnCreated` re-defaults (`Item.cs:48936-48942`): crafting id A
+/// `Item.OnCreated` re-defaults (`Item.cs:41126-41132`): crafting id A
 /// materializes as id B (5437 → 5358).
 pub fn on_created(id: u16) -> Option<u16> {
     crate::itemdata::ON_CREATED
@@ -955,7 +977,7 @@ mod tests {
     }
 
     /// W4-g35 — the item glowMask census (`Item.cs` SetDefaults writes +
-    /// the `ResetStats` −1 stock `:49006`). The generated table carries the
+    /// the `ResetStats` −1 stock `:41196`). The generated table carries the
     /// 59 non-stock rows; the deprecated lunar chainsaws are the id-0 air
     /// row (deprecated → `TurnToAir`, `Item.cs:41112-41115`), so their
     /// glowMask is the stock −1.
@@ -965,16 +987,16 @@ mod tests {
         // The stock: an ordinary item keeps −1.
         assert_eq!(g(1), -1); // Iron Pickaxe
         assert_eq!(g(2), -1); // Dirt Block
-        // The first record: the Starfury's case 46 (`Item.cs:1942`).
+        // The first record: the Starfury's case 46 (`Item.cs:1841-1854`, glowMask at :1853).
         assert_eq!(g(46), 328);
-        // The lunar armor set (`:26337-26381`).
+        // The lunar armor set (`:22181-22221`).
         assert_eq!(g(2757), 26);
         assert_eq!(g(2758), 27);
         assert_eq!(g(2760), 28);
         assert_eq!(g(2761), 29);
         assert_eq!(g(2762), 30);
-        // The lunar tools + their clone rows (the sdcall fix, `:26483-26617`,
-        // `:31058-31080`).
+        // The lunar tools + their clone rows (the sdcall fix, `:22287-22427`,
+        // the 3463/3464/3466 clone rows `:26251-26272`).
         assert_eq!(g(2772), -1); // Deprecated → air
         assert_eq!(g(2774), 21); // Vortex Drill
         assert_eq!(g(2776), 5); // Vortex Pickaxe
@@ -992,7 +1014,7 @@ mod tests {
         assert_eq!(g(2778), -1); // Nebula Chainsaw → air
         assert_eq!(g(2783), -1); // Solar Flare Chainsaw → air
         assert_eq!(g(3463), -1); // Stardust Chainsaw → air
-        // The hamaxes (`:31254-31260`), the pal accessories (`:41845-41863`).
+        // The hamaxes (`:26402-26434`), the pal accessories (`:35365-35397`).
         assert_eq!(g(3523), 196);
         assert_eq!(g(3524), 197);
         assert_eq!(g(3525), 198);
@@ -1030,7 +1052,7 @@ mod tests {
     }
 
     /// c2061 — `KillTile_GetItemDrops`'s style-dependent drops
-    /// (`WorldGen.cs:66169-66202`: 19 platforms, 33 candles, 137 traps →
+    /// (`WorldGen.cs:66170-66204`: 19 platforms, 33 candles, 137 traps →
     /// `GetItemDrop_Platforms` `:43320-43530`, `GetItemDrop_Candles`
     /// `:40159-40338`) and the pinned fixed drops (`:64994-64996`,
     /// `:65019-65021`, `:65077-65088`, `:65231-65232`).
@@ -1116,12 +1138,11 @@ mod tests {
 
     #[test]
     fn test_DW_2_2_wooden_set_item_data_matches_item_cs() {
-        // (id, createTile, autoReuse) — `Item.cs:1677-1687` (WoodenDoor, the
-        // one placement without `autoReuse`), `:1758-1768` (WoodenTable),
-        // `:1784-1794` (WoodenChair), `:1958-1968` (Chest), `:1806-1816`
+        // (id, createTile, autoReuse) — `Item.cs:1630-1638` (WoodenDoor, the
+        // one placement without `autoReuse`), `:1699-1708` (WoodenTable),
+        // `:1719-1728` (WoodenChair), `:1867-1876` (Chest), `:1739-1748`
         // (WorkBench). Every SetDefaults case leaves `placeStyle` unset → 0,
-        // and `maxStack` stays `Item.CommonMaxStack` (9999 — the 1.4.5 stack
-        // raise, `Item.cs:49017` + `:49966`).
+        // and `maxStack` stays `Item.CommonMaxStack` (9999, `Item.cs:82`).
         let cases = [
             (25u16, 10u16, false),
             (32, 14, true),
@@ -1153,13 +1174,14 @@ mod tests {
     fn test_dw_2_2_generated_rows_match_item_cs_spots() {
         let _base = BaseVariantMask::new();
         // One spot per SetDefaults range + the epilogue rules, all cited:
-        // shuriken 42 (`Item.cs:1869-1890`: shoot 3, damage 10, no autoReuse);
-        // Flower of Fire 112 (`:2710-2723`: damage 48, mana 9, rare 3, value
+        // shuriken 42 (`Item.cs:1790-1803`: shoot 3, damage 10, no autoReuse);
+        // Flower of Fire 112 (`:2481-2503`: damage 48, mana 9, rare 3, value
         // hellPrice = sellPrice(0,2,50) = 125000 with the ×5 factor of
-        // `Item.cs:49422-49426`); iron bow 99 (style 5, useAmmo Arrow = 40);
-        // the bait-50 critter 1999 (case num 5 → bait 50, `Item.cs:21330+`,
-        // then the bait ladder rare 3, `Item.cs:48838-48847`); the golf ball
-        // 4251 (SD5); dirt 2 at CommonMaxStack 9999 (`Item.cs:49966`).
+        // `Item.cs:41613-41616`); iron bow 99 (style 5, useAmmo Arrow = 40,
+        // `:2351-2363`); the bait-50 critter 1999 (case num 5 → bait 50,
+        // `Item.cs:17879-17919`, then the bait ladder rare 3,
+        // `Item.cs:41028-41042`); the golf ball 4251 (SD5, `:30929-30931`);
+        // dirt 2 at CommonMaxStack 9999 (`Item.cs:82`).
         let shuriken = get(42).unwrap();
         assert_eq!((shuriken.projectile, shuriken.damage), (Some(3), 10));
         assert!(!shuriken.auto_reuse);

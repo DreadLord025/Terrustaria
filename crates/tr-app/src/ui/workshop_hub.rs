@@ -5,8 +5,8 @@
 //!
 //! Deviations (docs/ANALYSIS.md "The Workshop/ResourcePack screens"):
 //! - The menuMode 11 row only opens the hub when `SocialAPI.Workshop !=
-//!   null` (`Main.cs:48937-48947`); the port is no-Steam, so the row stays
-//!   the ResourcePacks else branch (`:48949-48957`, already landed) and the
+//!   null` (`Main.cs:50283-50294`); the port is no-Steam, so the row stays
+//!   the ResourcePacks else branch (`:50295-50303`, already landed) and the
 //!   hub is reachable through `TR_UI=wshub` (the screenshot entry).
 //! - `GoLogsClick` (`:300-305`) opens `UIReportsPage` — d85 row 10, out of
 //!   this range; the click plays 10 and sets the `front_hint` notice.
@@ -23,7 +23,7 @@ use crate::ui::uistate::{self, Style};
 use crate::ui::{color, framework, panel, workshop_kit as kit};
 
 /// The hub's own state — `_previousUIState` (`:15`), the Back target. The
-/// menu row constructs it with null (`Main.cs:48944`); `None` runs
+/// menu row constructs it with null (`Main.cs:50290`); `None` runs
 /// `menuMode = 0` (`HandleBackButtonUsage`, `:334-339`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct HubState {
@@ -66,7 +66,7 @@ const DESCRIPTION_KEYS: [&str; 4] = [
 /// Every static rect of the hub (`OnInitialize`, `:48-122`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Layout {
-    /// The 600-wide root at Top 250, Height 350 (`:52-61`); 375 on the six
+    /// The 600-wide root at Top 250, Height 350 (`:57-61`); 375 on the six
     /// long-translation cultures (`:51-56`).
     pub root: [f32; 4],
     /// The container panel, Height 260 (`:63-66`); 285 localized.
@@ -118,14 +118,14 @@ pub(crate) fn layout(screen: Vec2, title_w: f32, sep_h: f32) -> Layout {
 
 /// [`layout`] at an explicit culture — the C# `num` (`:51`) resolved once.
 fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> Layout {
-    // `:52-56` — `num5 = num ? 625 : 600`; the root, the panel and the
+    // `:51-56` — `num5 = num ? 625 : 600`; the root, the panel and the
     // description pane all carry the +25.
     let num5 = if long_layout_culture(culture) {
         625.0
     } else {
         600.0
     };
-    // `:52-61` — Width 600, Top 250, Height num5-250 (350 / 375), HAlign 0.5.
+    // `:57-61` — Width 600, Top 250, Height num5-250 (350 / 375), HAlign 0.5.
     let root = uistate::resolve(
         [0.0, 0.0, screen.x, screen.y],
         Style::px(0.0),
@@ -136,7 +136,7 @@ fn layout_for(screen: Vec2, title_w: f32, sep_h: f32, culture: GameCulture) -> L
         0.0,
         0.0,
         0.0,
-        600.0,
+        screen.x,
         [0.0; 4],
     );
     // `:63-66` — Width (0, 1), Height num5-250-90 = num5-340 (260 / 285).
@@ -573,7 +573,7 @@ mod tests {
     /// panel is not a click target (`UISlicedImage` has no handlers).
     #[test]
     fn the_click_table_routes_the_grid_and_fat_buttons() {
-        let l = layout(Vec2::new(1600.0, 900.0), 200.0, 2.0);
+        let l = layout_for(Vec2::new(1600.0, 900.0), 200.0, 2.0, GameCulture::English);
         let centre = |r: [f32; 4]| Vec2::new(r[0] + r[2] * 0.5, r[1] + r[3] * 0.5);
         assert_eq!(click_at(&l, centre(l.back)), Click::Back);
         assert_eq!(click_at(&l, centre(l.logs)), Click::Logs);
@@ -589,6 +589,7 @@ mod tests {
     /// hover swaps the description key, the default restores.
     #[test]
     fn the_description_follows_the_hovered_button() {
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         assert_eq!(description_text(None), "Choose an option for more information.");
         assert!(description_text(Some(BTN_IMPORT)).starts_with("Import Worlds"));

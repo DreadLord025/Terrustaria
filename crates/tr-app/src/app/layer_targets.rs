@@ -624,6 +624,7 @@ fn render_one_layer(
                 area.first_tile_x, area.first_tile_y,
                 area.last_tile_x, area.last_tile_y,
                 frame.show_invisible_blocks, frame.params.disco, stats, false,
+                frame.scratch.wall_anim_ticks,
             );
             renderer.render_world_only(
                 gpu, view, layer_cam.to_array(), cam.zoom, frame.anim_time, None,

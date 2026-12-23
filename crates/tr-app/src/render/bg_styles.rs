@@ -8,7 +8,7 @@
 //! roll→persist→draw chain. The style inputs
 //! (`caveBackX`/`caveBackStyle`/`iceBackStyle`/`jungleBackStyle`) are owned
 //! since phases 7-8 (`WorldGen.RandomizeCaveBackgrounds`,
-//! `WorldGen.cs:8192-8249`, ported in `worldgen/cave_bg.rs` and drawn in
+//! `WorldGen.cs:8139-8196`, ported in `worldgen/cave_bg.rs` and drawn in
 //! `step_world_tail` ahead of the moon roll — the `world_hash` pins carry
 //! stale-by-design notes).
 //!
@@ -33,9 +33,9 @@ pub(crate) struct BgStylePickInput {
     pub screen_pos: [f32; 2],
     /// `Main.screenWidth` / `Main.screenHeight`.
     pub screen: [f32; 2],
-    /// `Main.caveBackX[0..3]` (`WorldGen.cs:8197-8228` rolls).
+    /// `Main.caveBackX[0..3]` (`WorldGen.cs:8144-8175` rolls).
     pub cave_back_x: [i32; 4],
-    /// `Main.caveBackStyle[0..4]` (each 0..8, `WorldGen.cs:8194`).
+    /// `Main.caveBackStyle[0..4]` (each 0..8, `WorldGen.cs:8141-8179`).
     pub cave_back_style: [i32; 4],
     /// `Main.rockLayer` (the f64 static).
     pub rock_layer: f64,
@@ -46,18 +46,18 @@ pub(crate) struct BgStylePickInput {
     /// `Main.SceneMetrics.SnowTileCount` / `JungleTileCount`.
     pub snow_tile_count: i32,
     pub jungle_tile_count: i32,
-    /// `SceneMetrics.SnowTileThreshold` (`SceneMetrics.cs:154-163`: 1500 normal,
+    /// `SceneMetrics.SnowTileThreshold` (`SceneMetrics.cs:154-164`: 1500 normal,
     /// 300 Skyblock — the caller picks via `scene::snow_tile_threshold`).
     pub snow_tile_threshold: i32,
-    /// `SceneMetrics.JungleTileThreshold` (`SceneMetrics.cs:928`: 140).
+    /// `SceneMetrics.JungleTileThreshold` (`SceneMetrics.cs:38`: 140).
     pub jungle_tile_threshold: i32,
-    /// `Main.SceneMetrics.ZoneBeach` (`SceneMetrics.cs:691`).
+    /// `Main.SceneMetrics.ZoneBeach` (`SceneMetrics.cs:698`).
     pub zone_beach: bool,
     pub zone_corrupt: bool,
     pub zone_crimson: bool,
     pub zone_hallow: bool,
     pub zone_snow: bool,
-    /// `Main.SceneMetrics.ZoneGlowshroom` (`SceneMetrics.cs:677`).
+    /// `Main.SceneMetrics.ZoneGlowshroom` (`SceneMetrics.cs:684`).
     pub zone_glowshroom: bool,
 }
 
@@ -142,7 +142,7 @@ pub(crate) fn pick_underground_background_style(i: &BgStylePickInput) -> i32 {
 /// is `Main.screenPosition` (the caller's `camera - screen*0.5`, unscaled —
 /// the backdrop's identity `BackgroundViewMatrix`), `magma_layer` the
 /// `DrawBackground` local (`Main.cs:54274-54276`, `bg.rs::magma_layer_of`).
-/// The Skyblock snow-threshold variant (300, `SceneMetrics.cs:154-163`) is read
+/// The Skyblock snow-threshold variant (300, `SceneMetrics.cs:154-164`) is read
 /// from `World.skyblock_low_tiles` via `tr_core::scene::snow_tile_threshold`.
 pub(crate) fn bg_style_pick_input(
     world: &tr_core::World,
@@ -161,7 +161,7 @@ pub(crate) fn bg_style_pick_input(
         magma_layer,
         snow_tile_count: metrics.snow_tile_count,
         jungle_tile_count: metrics.jungle_tile_count,
-        // SceneMetrics.cs:154-163: `SnowTileThreshold` = 300 when
+        // SceneMetrics.cs:154-164: `SnowTileThreshold` = 300 when
         // `WorldGen.Skyblock.lowTiles` (rides `World.skyblock_low_tiles`), else 1500.
         snow_tile_threshold: tr_core::scene::snow_tile_threshold(world.skyblock_low_tiles),
         jungle_tile_threshold: tr_core::scene::thresholds::JUNGLE_TILE,
@@ -170,7 +170,7 @@ pub(crate) fn bg_style_pick_input(
         zone_crimson: metrics.zone_crimson,
         zone_hallow: metrics.zone_hallow,
         zone_snow: metrics.zone_snow,
-        // SceneMetrics.cs:677: ZoneGlowshroom = EnoughTilesForGlowingMushroom.
+        // SceneMetrics.cs:684: ZoneGlowshroom = EnoughTilesForGlowingMushroom.
         zone_glowshroom: metrics.enough_tiles_for_glowing_mushroom(),
     }
 }
@@ -430,7 +430,7 @@ mod bg_style_tests {
         BgStylePickInput {
             screen_pos: [32000.0, 12000.0],
             screen: [1600.0, 900.0],
-            // The small-world roll shape (`WorldGen.cs:8226-8228`): three band
+            // The small-world roll shape (`WorldGen.cs:8173-8179`): three band
             // edges around the quartiles; styles 0/1/2/3.
             cave_back_x: [1050, 2100, 3150, 0],
             cave_back_style: [0, 1, 2, 3],

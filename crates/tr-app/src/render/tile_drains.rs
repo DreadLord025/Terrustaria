@@ -246,9 +246,9 @@ pub(crate) struct DrainSprite {
     pub y: i32,
     pub frame_x: i16,
     pub frame_y: i16,
-    /// `GetTileDrawData`'s record (`:8345`/`:8973`/`:9484`).
+    /// `GetTileDrawData`'s record (`:8526`/`:9164`/`:9683`).
     pub dd: TileDrawData,
-    /// `halfBrickHeight` (`TileDrawing.cs:6045-6048`): 8 on a half-brick.
+    /// `halfBrickHeight` (`TileDrawing.cs:6156-6159`): 8 on a half-brick.
     pub half: i16,
     pub pos: [f32; 2],
     pub rot: f32,
@@ -257,8 +257,8 @@ pub(crate) struct DrainSprite {
     pub tint: [f32; 3],
     /// The XNA colour alpha (1.0 = opaque). `Color * float` scales A as well
     /// as RGB, so the 698 lid rows are translucent: 63/255 on the `+92` row
-    /// (`color3 *= 0.25f`, `TileDrawing.cs:9562`) and 127/255 on the `+46`
-    /// row (`hslToRgb(..., 127)`, `:9565`).
+    /// (`color3 *= 0.25f`, `TileDrawing.cs:9764`) and 127/255 on the `+46`
+    /// row (`hslToRgb(..., 127)`, `:9767`).
     pub alpha: f32,
     pub flip: bool,
     pub paint: u8,
@@ -269,7 +269,7 @@ pub(crate) struct DrainSprite {
 impl DrainSprite {
     /// The sheet the wiring must sample: `GetTileDrawTexture`'s re-pick
     /// (`dd.sheet_kind_override`, the blooming-herb 83→84 swap,
-    /// `TileDrawing.cs:1450-1455` / `:8535-8539`) over the cell's own kind —
+    /// `TileDrawing.cs:1470-1475` / `:8535-8539`) over the cell's own kind —
     /// the live pass's `dd.sheet_kind_override.unwrap_or(tile.kind)` contract
     /// (`tiles.rs:1680`). `kind` stays the tile id (paint/light lookup); only
     /// the atlas sheet moves.
@@ -278,8 +278,8 @@ impl DrainSprite {
     }
 }
 
-/// A glowmask follow-up draw (`TileDrawing.cs:8375-8378`/`:9025-9028`/
-/// `:9585-9588`): the same transform, a different source rect + colour.
+/// A glowmask follow-up draw (`TileDrawing.cs:8557-8560`/`:9216-9219`/
+/// `:9789-9792`): the same transform, a different source rect + colour.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrainGlow {
     /// The `TextureAssets.GlowMask[mask]` sheet (`C# glowTexture`), or the
@@ -329,13 +329,13 @@ pub(crate) struct DrainFairyJar {
 }
 
 // ---------------------------------------------------------------------------
-// ClimbCatTail — TileDrawing.cs:8807-8827
+// ClimbCatTail — TileDrawing.cs:8994-9014
 // ---------------------------------------------------------------------------
 
-/// `ClimbCatTail` (`TileDrawing.cs:8807-8827`): the 519 campfire's height —
+/// `ClimbCatTail` (`TileDrawing.cs:8994-9014`): the 519 campfire's height —
 /// crawl UP from the anchor while the cells are active type-519, counting
 /// rows; a cell with `frameX >= 180` (the flame top) counts itself and stops.
-/// The loop floor is `num2 > 10` (`:8811`). Returns the row count `num`.
+/// The loop floor is `num2 > 10` (`:8998`). Returns the row count `num`.
 pub(crate) fn climb_cat_tail(world: &World, origin_x: i32, origin_y: i32) -> i32 {
     let mut num = 0;
     let mut num2 = origin_y;
@@ -357,12 +357,12 @@ pub(crate) fn climb_cat_tail(world: &World, origin_x: i32, origin_y: i32) -> i32
 }
 
 // ---------------------------------------------------------------------------
-// The multi-tile size tables — DrawMultiTileVines (:8845-8884) /
-// DrawMultiTileGrass (:8754-8801).
+// The multi-tile size tables — DrawMultiTileVines (:9032-9071) /
+// DrawMultiTileGrass (:8941-8988).
 // ---------------------------------------------------------------------------
 
-/// `DrawMultiTileVines`' per-type `(sizeX, sizeY)` (`TileDrawing.cs:8845-8884`).
-/// The default is `(1, 1)` (`:8840-8841`); 698 is explicitly `(1, 1)` (`:8880`).
+/// `DrawMultiTileVines`' per-type `(sizeX, sizeY)` (`TileDrawing.cs:9032-9071`).
+/// The default is `(1, 1)` (`:9027-9028`); 698 is explicitly `(1, 1)` (`:9067`).
 pub(crate) fn multi_tile_vine_size(kind: u16) -> (i32, i32) {
     match kind {
         34 => (3, 3),
@@ -376,14 +376,14 @@ pub(crate) fn multi_tile_vine_size(kind: u16) -> (i32, i32) {
     }
 }
 
-/// `DrawMultiTileGrass`' per-type `(sizeX, sizeY)` (`TileDrawing.cs:8754-8801`).
+/// `DrawMultiTileGrass`' per-type `(sizeX, sizeY)` (`TileDrawing.cs:8941-8988`).
 /// The 519 campfire's height is [`climb_cat_tail`] and its anchor row shifts
-/// up by `height - 1` (`:8798-8799`) — handled by the driver, not this table.
+/// up by `height - 1` (`:8985-8986`) — handled by the driver, not this table.
 pub(crate) fn multi_tile_grass_size(world: &World, kind: u16, x: i32, y: i32) -> (i32, i32) {
     match kind {
         27 => (2, 5),
         236 | 238 | 702 => (2, 2),
-        // `:8765-8768`: the 233 jungle plant is 3 wide on row 0, 2 wide below.
+        // `:8952-8955`: the 233 jungle plant is 3 wide on row 0, 2 wide below.
         233 => {
             let fy = world.tile(x, y).map(|t| t.frame_y).unwrap_or(0);
             (if fy != 0 { 2 } else { 3 }, 2)
@@ -401,7 +401,7 @@ pub(crate) fn multi_tile_grass_size(world: &World, kind: u16, x: i32, y: i32) ->
 // The shared per-cell draw-data probe.
 // ---------------------------------------------------------------------------
 
-/// `GetTileDrawData` for a drain cell (`TileDrawing.cs:8345`/`:8973`/`:9484`):
+/// `GetTileDrawData` for a drain cell (`TileDrawing.cs:8526`/`:9164`/`:9683`):
 /// the static table + the half-brick height. The animator row is fed 0 (the
 /// `vines.rs` convention — S1-G-1f binds `Main.tileFrame[type]` at the merge).
 /// `solid_above` mirrors the strip probe (`vines.rs:169-172`).
@@ -421,8 +421,8 @@ fn drain_draw_data(
     // The world-probing half of `GetTileDrawData` (`GetTileDrawTexture`'s
     // re-pick + the `DrawSingleTile` switch) that every C# drain also runs: it
     // holds the 83 herb-maturity sheet swap — a harvestable/blooming herb draws
-    // `Tiles_84`, not the non-bloom `Tiles_83` (`TileDrawing.cs:1149-1151` /
-    // `:1450-1455`, repeated by `DrawGrass` `:8535-8539` and
+    // `Tiles_84`, not the non-bloom `Tiles_83` (`TileDrawing.cs:1167-1169` /
+    // `:1470-1475`, repeated by `DrawGrass` `:8535-8539` and
     // `DrawAnyDirectionalGrass` `:8593-8597`). The live tile pass calls it right
     // after `draw_data` (`tiles.rs:1456-1470`); the drains used to skip it, so
     // the WindyGrass bucket always drew the green sheet.
@@ -453,8 +453,8 @@ fn base_light(light: &tr_core::lighting::LightMap, x: i32, y: i32) -> [f32; 3] {
 /// cell (`frame_x/frame_y = -1`, the state `WorldGen.PlaceTile` leaves before
 /// `SquareTileFrame`; see `tiles.rs::resolve_tile_frame`). The C# treats a
 /// null draw texture as "draw nothing" at every deferred body
-/// (`TileDrawing.cs:8371-8379`/`:8470-8477`/`:9001-9029`/`:9180-9184`/
-/// `:9497-9501`); vanilla never hits it because framing runs before the draw,
+/// (`TileDrawing.cs:8553-8561`/`:8652-8660`/`:9191-9220`/`:9375-9379`/
+/// `:9696-9700`); vanilla never hits it because framing runs before the draw,
 /// and neither does the port once `resolve_tile_frame` sees a framed cell.
 /// The sheet/atlas half of the C# guard has no plan-time input and stays at
 /// the `resolve_tile_frame` binding; only this pre-atlas half is decidable
@@ -468,7 +468,7 @@ fn has_draw_texture(tile: &tr_core::Tile) -> bool {
 /// 656/701 (`GlowMask[329]`, white scaled by `Main.mouseTextColor`) and 637
 /// (the tile's own sheet, `Color.Lerp(White, tileLight, 0.75f)`) set a glow;
 /// every other sway id leaves `glowTexture` null and `DrawGrass` skips the
-/// `DrawNatureGlowmask` call (`:8375-8378`). The glow reuses the sprite's
+/// `DrawNatureGlowmask` call (`:8557-8560`). The glow reuses the sprite's
 /// transform, but NOT always its rect: the C# `glowSourceRect` is the full
 /// `tileHeight` for all three (`:6175-6190`) while the sprite is
 /// `tileHeight - halfBrickHeight` (`:8556`), and 656/701 drop `addFrX`
@@ -483,7 +483,7 @@ fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<D
             [v as f32 / 255.0, v as f32 / 255.0, v as f32 / 255.0, 0.0]
         }
         // `Color.Lerp(Color.White, color, 0.75f)` (`:6189`), where `color` is
-        // `GetTileDrawData`'s own `Lighting.GetColor(x, y)` (`:4539`), NOT the
+        // `GetTileDrawData`'s own `Lighting.GetColor(x, y)` (`:4579`), NOT the
         // post-vision-changer `tileLight`. `Lighting.GetColor` truncates:
         // `(int)(color.X * GlobalBrightness * 255f)` clamped to 255
         // (`Lighting.cs:230-245`), the same truncation the live tile path uses
@@ -518,17 +518,17 @@ fn windy_grass_glow(kind: u16, base: [f32; 3], mouse_text_color: u8) -> Option<D
 }
 
 // ---------------------------------------------------------------------------
-// DrawGrass — TileDrawing.cs:8326-8381 (bucket 1, WindyGrass)
+// DrawGrass — TileDrawing.cs:8507-8563 (bucket 1, WindyGrass)
 // ---------------------------------------------------------------------------
 
-/// `DrawGrass` (`TileDrawing.cs:8326-8381`): drain the WindyGrass bucket.
-/// Per point: the active+visible gate (`:8338`), `GetTileDrawData`, the
+/// `DrawGrass` (`TileDrawing.cs:8507-8563`): drain the WindyGrass bucket.
+/// Per point: the active+visible gate (`:8519`), `GetTileDrawData`, the
 /// `_rand.Next(4)` dust flag (`TileDrawing.cs:8527`), the light chain, then the wind
 /// transform — `GetWindCycle(_grassWindCounter)` zeroed when the wall blocks
-/// wind (`:8360`) or the cell is not in a windy place (`:8364`), plus the
-/// `GetWindGridPush(20, 0.35)` grid push (`:8368`). The sprite anchors at
-/// `(x*16+8, y*16+16)` (`:8358`), leans `num3` right / `|num3|` down, rotates
-/// `num3*0.1` about `(tileWidth/2, 16-half-tileTop)` (`:8374`).
+/// wind (`:8542-8545`) or the cell is not in a windy place (`:8546-8549`), plus the
+/// `GetWindGridPush(20, 0.35)` grid push (`:8550`). The sprite anchors at
+/// `(x*16+8, y*16+16)` (`:8540`), leans `num3` right / `|num3|` down, rotates
+/// `num3*0.1` about `(tileWidth/2, 16-half-tileTop)` (`:8556`).
 pub(crate) fn drain_grass(
     world: &World,
     wind: &Wind,
@@ -541,7 +541,7 @@ pub(crate) fn drain_grass(
     out: &mut Vec<DrainSprite>,
 ) {
     for &(x, y) in points {
-        // `tile == null || !tile.active() || !IsVisible(tile)` (`:8338`).
+        // `tile == null || !tile.active() || !IsVisible(tile)` (`:8519`).
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() || !is_visible(world, x, y, show_invisible) {
             continue;
@@ -553,29 +553,29 @@ pub(crate) fn drain_grass(
         let can_do_dust = rng.next_max(4) == 0;
         let base = base_light(light, x, y);
         let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust);
-        // `position = (x*16+8, y*16+16)` (`:8358`).
+        // `position = (x*16+8, y*16+16)` (`:8540`).
         let mut pos = [x as f32 * 16.0 + 8.0, y as f32 * 16.0 + 16.0];
-        // `num3 = GetWindCycle(x, y, _grassWindCounter)` (`:8359`).
+        // `num3 = GetWindCycle(x, y, _grassWindCounter)` (`:8541`).
         let mut num3 = wind.cycle(x, y, grass_counter);
         if !tr_core::wind::wall_allows_wind(tile.wall) {
-            num3 = 0.0; // `:8360-8363`.
+            num3 = 0.0; // `:8542-8545`.
         }
         if !wind.in_a_place_with_wind(world, x, y, 1, 1) {
-            num3 = 0.0; // `:8364-8367`.
+            num3 = 0.0; // `:8546-8549`.
         }
-        num3 += wind.get_wind_grid_push(x, y, 20, 0.35); // `:8368`.
-        pos[0] += num3; // `position.X += num3 * 1f` (`:8369`).
-        pos[1] += num3.abs(); // `position.Y += Math.Abs(num3) * 1f` (`:8370`).
+        num3 += wind.get_wind_grid_push(x, y, 20, 0.35); // `:8550`.
+        pos[0] += num3; // `position.X += num3 * 1f` (`:8551`).
+        pos[1] += num3.abs(); // `position.Y += Math.Abs(num3) * 1f` (`:8552`).
         let w = dd.width as f32;
-        let origin = [w * 0.5, (16 - half - dd.top) as f32]; // `:8374`.
-        // `GetTileDrawData`'s glow record (`:6064-6079`) — the 656/701/637
-        // wind-grass kinds; every other sway id leaves it None (`:8375`).
+        let origin = [w * 0.5, (16 - half - dd.top) as f32]; // `:8556`.
+        // `GetTileDrawData`'s glow record (`:6175-6190`) — the 656/701/637
+        // wind-grass kinds; every other sway id leaves it None (`:8557`).
         let glow = if matches!(kind, 637 | 656 | 701) {
             windy_grass_glow(kind, base, seam.mouse_text_color())
         } else {
             None
         };
-        // `GetTileDrawTexture(...) != null` (`:8371-8379`): an unframed cell
+        // `GetTileDrawTexture(...) != null` (`:8553-8561`): an unframed cell
         // draws neither the sprite nor its glow (the RNG roll + light chain
         // above already ran).
         if !has_draw_texture(tile) {
@@ -596,7 +596,7 @@ pub(crate) fn drain_grass(
             alpha: 1.0,
             flip: dd.flip,
             paint: tile.paint(),
-            // The glowmask follow-up (`DrawNatureGlowmask`, `:8375-8378`);
+            // The glowmask follow-up (`DrawNatureGlowmask`, `:8557-8560`);
             // 184 is not a WindyGrass kind (it rides the any-directional
             // bucket below).
             glow,
@@ -628,15 +628,15 @@ fn moss_glow_color(frame_x: i16, disco: [u8; 3]) -> Option<[u8; 4]> {
 }
 
 // ---------------------------------------------------------------------------
-// DrawAnyDirectionalGrass — TileDrawing.cs:8383-8479 (bucket 10)
+// DrawAnyDirectionalGrass — TileDrawing.cs:8565-8662 (bucket 10)
 // ---------------------------------------------------------------------------
 
-/// `DrawAnyDirectionalGrass` (`TileDrawing.cs:8383-8479`): drain the
+/// `DrawAnyDirectionalGrass` (`TileDrawing.cs:8565-8662`): drain the
 /// AnyDirectionalGrass bucket (tile 184). The four-direction switch on
-/// `tileFrameY / 54` (`:8429-8467`) picks the origin + the position nudges +
+/// `tileFrameY / 54` (`:8612-8650`) picks the origin + the position nudges +
 /// the sign of the wind lean; the grid push is the 2-axis variant
-/// (`GetWindGridPush2Axis(20, 0.35)`, `:8425`) projected onto the direction
-/// `(num4, num5)` (`:8468`).
+/// (`GetWindGridPush2Axis(20, 0.35)`, `:8608`) projected onto the direction
+/// `(num4, num5)` (`:8651`).
 pub(crate) fn drain_any_directional_grass(
     world: &World,
     wind: &Wind,
@@ -652,7 +652,7 @@ pub(crate) fn drain_any_directional_grass(
     for &(x, y) in points {
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() || !is_visible(world, x, y, show_invisible) {
-            continue; // `:8395`.
+            continue; // `:8577`.
         }
         let kind = tile.kind;
         let wx = seam.weather_ctx(world);
@@ -660,17 +660,17 @@ pub(crate) fn drain_any_directional_grass(
         let can_do_dust = rng.next_max(4) == 0; // `TileDrawing.cs:8585`.
         let base = base_light(light, x, y);
         let tint = seam.cell_light(world, x, y, kind, tile.frame_x, tile.frame_y, base, can_do_dust);
-        // `position = (x*16, y*16)` (`:8415`).
+        // `position = (x*16, y*16)` (`:8598`).
         let mut pos = [x as f32 * 16.0, y as f32 * 16.0];
-        let mut num3 = wind.cycle(x, y, grass_counter); // `:8416`.
+        let mut num3 = wind.cycle(x, y, grass_counter); // `:8599`.
         if !tr_core::wind::wall_allows_wind(tile.wall) {
-            num3 = 0.0; // `:8417-8420`.
+            num3 = 0.0; // `:8600-8603`.
         }
         if !wind.in_a_place_with_wind(world, x, y, 1, 1) {
-            num3 = 0.0; // `:8421-8424`.
+            num3 = 0.0; // `:8604-8607`.
         }
-        let (push_x, push_y) = wind.get_wind_grid_push_2axis(x, y, 20, 0.35); // `:8425`.
-        // The direction switch (`:8426-8467`): `(num4, num5)` is the unit
+        let (push_x, push_y) = wind.get_wind_grid_push_2axis(x, y, 20, 0.35); // `:8608`.
+        // The direction switch (`:8612-8650`): `(num4, num5)` is the unit
         // direction, `origin` the rotation pivot.
         let (num4, num5, origin) = match tile.frame_y / 54 {
             0 => {
@@ -703,7 +703,7 @@ pub(crate) fn drain_any_directional_grass(
             }
             _ => (1, 0, [dd.width as f32 * 0.5, (16 - half - dd.top) as f32]),
         };
-        // `num3 += pushX * num4 + pushY * num5` (`:8468`).
+        // `num3 += pushX * num4 + pushY * num5` (`:8651`).
         num3 += push_x * num4 as f32 + push_y * num5 as f32;
         // `GetTileDrawData` case 184's glow (`TileDrawing.cs:6227-6261`): the
         // five long-moss columns and the disco-moss column 220 set
@@ -728,7 +728,7 @@ pub(crate) fn drain_any_directional_grass(
         } else {
             None
         };
-        // `GetTileDrawTexture(...) != null` (`:8469-8477`): an unframed cell
+        // `GetTileDrawTexture(...) != null` (`:8652-8660`): an unframed cell
         // draws neither the sprite nor its glow.
         if !has_draw_texture(tile) {
             continue;
@@ -742,7 +742,7 @@ pub(crate) fn drain_any_directional_grass(
             dd,
             half,
             pos,
-            rot: num3 * 0.1, // `:8472`.
+            rot: num3 * 0.1, // `:8655`.
             origin,
             tint,
             alpha: 1.0,
@@ -754,7 +754,7 @@ pub(crate) fn drain_any_directional_grass(
 }
 
 // ---------------------------------------------------------------------------
-// DrawRisingVineStrip — TileDrawing.cs:9134-9193 (bucket 7, ReverseVine)
+// DrawRisingVineStrip — TileDrawing.cs:9328-9389 (bucket 7, ReverseVine)
 // ---------------------------------------------------------------------------
 
 /// One rising-vine segment (the reverse of `vines.rs::VineSegment`): the
@@ -774,17 +774,17 @@ pub(crate) struct RisingVineSegment {
     pub fullbright: bool,
     pub paint: u8,
     /// `seams: SideFlags.Top` when the cell ABOVE is a reverse-vine thread
-    /// (`:9187-9188`) — consumed only by the unported LitNature shader.
+    /// (`:9382-9384`) — consumed only by the unported LitNature shader.
     pub seam_top: bool,
 }
 
-/// `DrawRisingVineStrip` (`TileDrawing.cs:9134-9193`), maths only: walk UP
+/// `DrawRisingVineStrip` (`TileDrawing.cs:9328-9389`), maths only: walk UP
 /// from the root while the cells are active `ReverseVineThreads`, accumulate
 /// the sway + grid push, advance the anchor 16 px along `(rot - PI/2)`. The
 /// mirror of `vines.rs::vine_strip_segments` with three differences: the
-/// anchor starts at `(x*16+8, startY*16+16+2)` (`:9138`), the loop runs
-/// `num7 > 10` downward (`:9144`), the grid push is `(40, -0.004)` (`:9167`)
-/// and the rotation is `num2 * (0 - num4) * windCycle + num5` (`:9179`).
+/// anchor starts at `(x*16+8, startY*16+16+2)` (`:9332`), the loop runs
+/// `num6 > 10` downward (`:9339`), the grid push is `(40, -0.004)` (`:9362`)
+/// and the rotation is `num2 * (0 - num4) * windCycle + num5` (`:9374`).
 pub(crate) fn rising_vine_strip(
     world: &World,
     wind: &Wind,
@@ -794,41 +794,41 @@ pub(crate) fn rising_vine_strip(
     show_invisible: bool,
 ) -> Vec<RisingVineSegment> {
     let mut out = Vec::new();
-    // `vector = (x*16+8, startY*16+16+2)` (`:9138`).
+    // `vector = (x*16+8, startY*16+16+2)` (`:9332`).
     let mut anchor = [x as f32 * 16.0 + 8.0, start_y as f32 * 16.0 + 18.0];
-    // `num3 = Lerp(0.2, 1, |WindForVisuals|/1.2)` (`:9139`) — no clamp.
+    // `num3 = Lerp(0.2, 1, |WindForVisuals|/1.2)` (`:9333-9334`) — no clamp.
     let num3 = 0.2 + (1.0 - 0.2) * (wind.speed_current.abs() / 1.2);
-    let mut num4 = -0.08 * num3; // `:9140`.
-    let wind_cycle = wind.cycle(x, start_y, vine_counter); // `:9141`.
+    let mut num4 = -0.08 * num3; // `:9335`.
+    let wind_cycle = wind.cycle(x, start_y, vine_counter); // `:9336`.
     let mut num5 = 0.0f32;
     let mut num6 = 0.0f32;
     let mut num2 = 0i32;
-    // `for (int num7 = startY; num7 > 10; num7--)` (`:9144`).
+    // `for (int num6 = startY; num6 > 10; num6--)` (`:9339`).
     let mut num7 = start_y;
     while num7 > 10 {
         let Some(tile) = world.tile(x, num7) else { break };
-        // `!tile.active() || !TileID.Sets.ReverseVineThreads[type]` (`:9150`).
+        // `!tile.active() || !TileID.Sets.ReverseVineThreads[type]` (`:9345`).
         if !tile.active() || !td::SET_REVERSE_VINE_THREADS.has(tile.kind) {
             break;
         }
         if num2 >= 5 {
-            num4 += 0.0075 * num3; // `:9155-9158`.
+            num4 += 0.0075 * num3; // `:9350-9353`.
         }
         if num2 >= 2 {
-            num4 += 0.0025; // `:9159-9162`.
+            num4 += 0.0025; // `:9354-9357`.
         }
-        // `WallID.Sets.AllowsWind[wall] && num7 < worldSurface` (`:9163`).
+        // `WallID.Sets.AllowsWind[wall] && num6 < worldSurface` (`:9358`).
         // The reverse strip has NO remix arm (unlike the forward strip).
         if tr_core::wind::wall_allows_wind(tile.wall) && (num7 as f64) < wind.world_surface {
             num2 += 1;
         }
-        // `GetWindGridPush(x, num7, 40, -0.004f)` (`:9167`).
+        // `GetWindGridPush(x, num6, 40, -0.004f)` (`:9362`).
         let push = wind.get_wind_grid_push(x, num7, 40, -0.004);
         num5 = if push != 0.0 || num6 == 0.0 {
             num5 - push
         } else {
             num5 * -0.78
-        }; // `:9168`.
+        }; // `:9363-9364`.
         num6 = push;
         // `DrawRisingVineStrip` has no light seam and its cells are only
         // `ReverseVineThreads` (never 83), so the 83 weather probe is not
@@ -839,9 +839,9 @@ pub(crate) fn rising_vine_strip(
             remix_world: false,
         };
         let (dd, half) = drain_draw_data(world, x, num7, tile.kind, tile.frame_x, tile.frame_y, &wx);
-        // `num8 = num2 * (0 - num4) * windCycle + num5` (`:9179`).
+        // `num7 = num2 * (0 - num4) * windCycle + num5` (`:9374`).
         let rot = num2 as f32 * (0.0 - num4) * wind_cycle + num5;
-        // `GetTileDrawTexture(...) == null -> break` (`:9180-9184`): an
+        // `GetTileDrawTexture(...) == null -> break` (`:9375-9379`): an
         // unframed cell stops the strip (no draw, no anchor advance).
         if !has_draw_texture(tile) {
             break;
@@ -863,7 +863,7 @@ pub(crate) fn rising_vine_strip(
             seam_top: above
                 .is_some_and(|t| t.active() && td::SET_REVERSE_VINE_THREADS.has(t.kind)),
         });
-        // `vector += (num8 - PI/2).ToRotationVector2() * 16f` (`:9190`).
+        // `vector += (num7 - PI/2).ToRotationVector2() * 16f` (`:9386`).
         let (s, c) = (rot - std::f32::consts::FRAC_PI_2).sin_cos();
         anchor = [anchor[0] + c * 16.0, anchor[1] + s * 16.0];
         num7 -= 1;
@@ -871,7 +871,7 @@ pub(crate) fn rising_vine_strip(
     out
 }
 
-/// `DrawReverseVines` (`TileDrawing.cs:8903-8914`): drain bucket 7, one
+/// `DrawReverseVines` (`TileDrawing.cs:9092-9105`): drain bucket 7, one
 /// [`rising_vine_strip`] per registered root.
 pub(crate) fn drain_reverse_vines(
     world: &World,
@@ -887,24 +887,24 @@ pub(crate) fn drain_reverse_vines(
 }
 
 // ---------------------------------------------------------------------------
-// DrawMultiTileGrassInWind — TileDrawing.cs:8916-9032 (bucket 2 body)
+// DrawMultiTileGrassInWind — TileDrawing.cs:9107-9223 (bucket 2 body)
 // ---------------------------------------------------------------------------
 
-/// The 27 sunflower's glow latch (`TileDrawing.cs:8929-8933`): `color =
+/// The 27 sunflower's glow latch (`TileDrawing.cs:9120-9124`): `color =
 /// White`, `flag2 = true`, `num2 = 74` — the glowmask draws the sheet's
 /// second 74-px band (`Tiles_27` is 108x148: 74 px of styles + 74 px of glow
 /// art, the `tiles.rs:952-956` note). The glow rect is the cell rect shifted
-/// `+74` in Y (`:9027`'s `addFrY + num2`).
+/// `+74` in Y (`:9218`'s `addFrY + num2`).
 const SUNFLOWER_GLOW_Y: i16 = 74;
 
-/// `DrawMultiTileGrassInWind` (`TileDrawing.cs:8916-9032`): the multi-tile
+/// `DrawMultiTileGrassInWind` (`TileDrawing.cs:9107-9223`): the multi-tile
 /// grass body. The anchor `vector` sits at the object's bottom-centre
-/// (`:8919`); each cell rotates about `vector - vector2` (its own top-left
+/// (`:9110`); each cell rotates about `vector - vector2` (its own top-left
 /// offset) by `windCycle * num * num3`, where `num3` is the per-row height
-/// fraction (`:8964-8972`) and `num` the type's sway multiplier (`:8920`,
-/// `:8938`, `:8947`). The 493 golf flag flips on the wind sign and shifts
-/// ±6 px (`:8983-8997`). The 521-527 crystal shards freeze (`num = 0`,
-/// `flag = false`, `:8940-8949`).
+/// fraction (`:9155-9163`) and `num` the type's sway multiplier (`:9111`,
+/// `:9129`, `:9138`). The 493 golf flag flips on the wind sign and shifts
+/// ±6 px (`:9174-9188`). The 521-527 crystal shards freeze (`num = 0`,
+/// `flag = false`, `:9131-9140`).
 pub(crate) fn multi_tile_grass_in_wind(
     world: &World,
     wind: &Wind,
@@ -919,8 +919,8 @@ pub(crate) fn multi_tile_grass_in_wind(
     size_y: i32,
     out: &mut Vec<DrainSprite>,
 ) {
-    let wind_cycle = wind.cycle(top_left_x, top_left_y, sunflower_counter); // `:8918`.
-    // `vector = (topLeftX*16 + sizeX*16*0.5, topLeftY*16 + 16*sizeY)` (`:8919`).
+    let wind_cycle = wind.cycle(top_left_x, top_left_y, sunflower_counter); // `:9109`.
+    // `vector = (topLeftX*16 + sizeX*16*0.5, topLeftY*16 + 16*sizeY)` (`:9110`).
     let vector = [
         top_left_x as f32 * 16.0 + size_x as f32 * 16.0 * 0.5,
         top_left_y as f32 * 16.0 + 16.0 * size_y as f32,
@@ -929,7 +929,7 @@ pub(crate) fn multi_tile_grass_in_wind(
         return;
     };
     let kind = anchor_tile.kind;
-    // The type switch (`:8927-8950`): `num` the sway multiplier, `flag` the
+    // The type switch (`:9118-9141`): `num` the sway multiplier, `flag` the
     // wind-place gate, `flag2`/`num2` the sunflower glow latch.
     let mut num = 0.07f32;
     let mut flag = wind.in_a_place_with_wind(world, top_left_x, top_left_y, size_x, size_y);
@@ -951,18 +951,18 @@ pub(crate) fn multi_tile_grass_in_wind(
             num = 0.15;
         }
     }
-    // The cell walk (`:8951-9031`): row-major, x outer / y inner.
+    // The cell walk (`:9142-9222`): row-major, x outer / y inner.
     for i in top_left_x..top_left_x + size_x {
         for j in top_left_y..top_left_y + size_y {
             let Some(tile) = world.tile(i, j) else { continue };
-            // `type2 != type || !IsVisible(tile)` (`:8957`).
+            // `type2 != type || !IsVisible(tile)` (`:9148`).
             if tile.kind != kind || !is_visible(world, i, j, show_invisible) {
                 continue;
             }
             let wx = seam.weather_ctx(world);
             let (dd, half) = drain_draw_data(world, i, j, tile.kind, tile.frame_x, tile.frame_y, &wx);
             // `num3 = 1 - (j - topLeftY + 1) / sizeY`, the 0 -> 0.1 guard
-            // (`:8964-8968`), then `!flag -> 0` (`:8969-8972`).
+            // (`:9155-9159`), then `!flag -> 0` (`:9160-9163`).
             let mut num3 = 1.0 - (j - top_left_y + 1) as f32 / size_y as f32;
             if num3 == 0.0 {
                 num3 = 0.1;
@@ -970,14 +970,14 @@ pub(crate) fn multi_tile_grass_in_wind(
             if !flag {
                 num3 = 0.0;
             }
-            let can_do_dust = rng.next_max(4) == 0; // `:8974`.
+            let can_do_dust = rng.next_max(4) == 0; // `:9165`.
             let base = base_light(light, i, j);
             let tint =
                 seam.cell_light(world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust);
-            // `vector2 = (i*16, j*16 + tileTop)` (`:8982`).
+            // `vector2 = (i*16, j*16 + tileTop)` (`:9173`).
             let mut vector2 = [i as f32 * 16.0, j as f32 * 16.0 + dd.top as f32];
             let mut flip = dd.flip;
-            // The 493 golf-flag arm (`:8983-8997`).
+            // The 493 golf-flag arm (`:9174-9188`).
             if tile.kind == 493 && tile.frame_y == 0 {
                 if wind.speed_current >= 0.0 {
                     flip = !flip; // `tileSpriteEffect ^= FlipHorizontally`.
@@ -988,15 +988,15 @@ pub(crate) fn multi_tile_grass_in_wind(
                     vector2[0] += 6.0;
                 }
             }
-            // `vector3 = (windCycle, |windCycle| * 2 * num3)` (`:8998`);
-            // `origin = vector - vector2` (`:8999`).
+            // `vector3 = (windCycle, |windCycle| * 2 * num3)` (`:9189`);
+            // `origin = vector - vector2` (`:9190`).
             let vector3_y = wind_cycle.abs() * 2.0 * num3;
             let origin = [vector[0] - vector2[0], vector[1] - vector2[1]];
-            let pos = [vector[0], vector[1] + vector3_y]; // `:9024`.
+            let pos = [vector[0], vector[1] + vector3_y]; // `:9215`.
             let glow = if flag2 {
                 Some(DrainGlow {
                     // `Tiles_27`'s own second band: `Texture2D texture2D` keeps
-                    // the tile sheet (`:8929-8933`), so the sentinel.
+                    // the tile sheet (`:9120-9124`), so the sentinel.
                     mask: crate::drawdata_cases_a::TILE_SHEET_GLOW,
                     src_y_add: num2,
                     // `:9218` — the sunflower glow reuses the sprite rect
@@ -1004,12 +1004,12 @@ pub(crate) fn multi_tile_grass_in_wind(
                     // plus the 74/28-px `num2` band.
                     omit_add_fr_x: false,
                     full_height: false,
-                    color: [1.0, 1.0, 1.0, 1.0], // `color = White` (`:8930`).
+                    color: [1.0, 1.0, 1.0, 1.0], // `color = White` (`:9121`).
                 })
             } else {
                 None
             };
-            // `GetTileDrawTexture(...) != null` (`:9001-9029`): an unframed
+            // `GetTileDrawTexture(...) != null` (`:9191-9220`): an unframed
             // cell draws neither the sprite nor the sunflower glow (the RNG
             // roll + light chain above already ran).
             if !has_draw_texture(tile) {
@@ -1024,7 +1024,7 @@ pub(crate) fn multi_tile_grass_in_wind(
                 dd,
                 half,
                 pos,
-                rot: wind_cycle * num * num3, // `:9024`.
+                rot: wind_cycle * num * num3, // `:9215`.
                 origin,
                 tint,
                 alpha: 1.0,
@@ -1036,9 +1036,9 @@ pub(crate) fn multi_tile_grass_in_wind(
     }
 }
 
-/// `DrawMultiTileGrass` (`TileDrawing.cs:8738-8805`): drain bucket 2. Per
-/// point: the active gate (`:8752`), the per-type size table, the 519 anchor
-/// shift (`num3 -= num4 - 1`, `:8799`), then [`multi_tile_grass_in_wind`].
+/// `DrawMultiTileGrass` (`TileDrawing.cs:8925-8992`): drain bucket 2. Per
+/// point: the active gate (`:8939`), the per-type size table, the 519 anchor
+/// shift (`num3 -= num4 - 1`, `:8986`), then [`multi_tile_grass_in_wind`].
 pub(crate) fn drain_multi_tile_grass(
     world: &World,
     wind: &Wind,
@@ -1053,12 +1053,12 @@ pub(crate) fn drain_multi_tile_grass(
     for &(x, y) in points {
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() {
-            continue; // `:8752`.
+            continue; // `:8939`.
         }
         let (size_x, mut size_y) = multi_tile_grass_size(world, tile.kind, x, y);
         let mut top_y = y;
         if tile.kind == 519 {
-            // `num4 = ClimbCatTail(x, num3); num3 -= num4 - 1` (`:8798-8799`).
+            // `num4 = ClimbCatTail(x, num3); num3 -= num4 - 1` (`:8985-8986`).
             size_y = climb_cat_tail(world, x, y);
             top_y -= size_y - 1;
         }
@@ -1080,10 +1080,10 @@ pub(crate) fn drain_multi_tile_grass(
 }
 
 // ---------------------------------------------------------------------------
-// DrawMultiTileVinesInWind — TileDrawing.cs:9238-9603 (bucket 3 body)
+// DrawMultiTileVinesInWind — TileDrawing.cs:9434-9807 (bucket 3 body)
 // ---------------------------------------------------------------------------
 
-/// `WorldGen.IsBelowANonHammeredPlatform` (`WorldGen.cs:38289-38301`): the
+/// `WorldGen.IsBelowANonHammeredPlatform` (`WorldGen.cs:38724-38736`): the
 /// cell above is an active, un-hammered (no half-brick, no slope) platform.
 fn is_below_a_non_hammered_platform(world: &World, x: i32, y: i32) -> bool {
     if y < 1 {
@@ -1095,7 +1095,7 @@ fn is_below_a_non_hammered_platform(world: &World, x: i32, y: i32) -> bool {
     tile.active() && td::SET_PLATFORMS.has(tile.kind) && !tile.half_brick() && tile.slope() == 0
 }
 
-/// The 34/126 hanging-planter style override (`TileDrawing.cs:9269-9349`):
+/// The 34/126 hanging-planter style override (`TileDrawing.cs:9462-9549`):
 /// `tile.frameY / 54 + tile.frameX / 108 * 37` selects a `(num3, num5, flag2,
 /// num2-mult)` tuple. `num3 = None` means the per-row height fraction is
 /// replaced by `num5`'s constant; the return is `(Option<f32>, f32, bool,
@@ -1121,7 +1121,7 @@ fn planter_style(frame_x: i16, frame_y: i16) -> (Option<f32>, f32, bool, f32) {
     }
 }
 
-/// The 42 hanging-bottle style override (`TileDrawing.cs:9354-9417`):
+/// The 42 hanging-bottle style override (`TileDrawing.cs:9550-9617`):
 /// `tile.frameY / 36` selects the tuple (same shape as [`planter_style`]).
 fn bottle_style(frame_y: i16) -> (Option<f32>, f32, bool, f32) {
     match frame_y as i32 / 36 {
@@ -1133,14 +1133,14 @@ fn bottle_style(frame_y: i16) -> (Option<f32>, f32, bool, f32) {
         35 => (Some(0.0), 0.0, false, 1.0),
         38 => (None, -1.0, false, 1.0),
         39 => (None, -1.0, true, 1.0),
-        // `:9400-9408`: `num3 = 0f; num3 = null;` — the second write wins.
+        // `:9599-9607`: `num3 = 0f; num3 = null;` — the second write wins.
         40 | 41 | 42 | 43 => (None, -1.0, true, 1.0),
         54 | 55 | 60 | 65 | 67 | 70 => (Some(0.0), 0.0, false, 1.0),
         _ => (Some(1.0), 0.0, false, 1.0),
     }
 }
 
-/// The 698 dead-cells-jar item-icon plan (`TileDrawing.cs:9568-9581`): the
+/// The 698 dead-cells-jar item-icon plan (`TileDrawing.cs:9770-9785`): the
 /// icon draws at `vector5 + (-2, 24+num11[+4/+6]).RotatedBy(num8) + (2, 0)`,
 /// environment `Lerp(tileLight, White, 0.5)`, `sizeLimit = num10`. The
 /// `ItemSlot.DrawItemIcon` colour chain is d57's ported machinery — the plan
@@ -1152,28 +1152,28 @@ pub(crate) struct DrainJarItem {
     pub env_light: [f32; 3],
     pub size_limit: f32,
     pub rot: f32,
-    /// `item.scale` (`ItemSlot.cs:9580`'s `scale:` argument): the prefixed
+    /// `item.scale` (`TileDrawing.cs:9784`'s `scale:` argument): the prefixed
     /// instance scale (`Item.cs:582` — `Item.Prefix` multiplies `scale` by
     /// the prefix's size multiplier), NOT the bare `ItemDef` scale.
     pub scale: f32,
-    /// The C# `ItemSlot.DrawItemIcon` `context:` argument (40, `:9580`). No
+    /// The C# `ItemSlot.DrawItemIcon` `context:` argument (40, `:9784`). No
     /// port `DrawItemIcon` branch keys on it (C# special-cases only 13/31/37,
-    /// `ItemSlot.cs:2867-2888`), so it is carried for the exact argument set.
+    /// `ItemSlot.cs:2866-2896`), so it is carried for the exact argument set.
     pub context: i32,
 }
 
-/// One flame quad of the multi-tile vine tail (`TileDrawing.cs:9595-9600`).
+/// One flame quad of the multi-tile vine tail (`TileDrawing.cs:9799-9804`).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DrainFlame {
     /// The flame sheet: `Flames(n)` or one of the three jar textures.
     pub sheet: DrainFlameSheet,
     /// The tile source rect C# reuses for every flame quad (`TileDrawing.cs:
-    /// 9503` built `rectangle`, `:9599` draws the flame with it):
+    /// 9702` built `rectangle`, `:9803` draws the flame with it):
     /// `(frameX + addFrX, frameY + addFrY, width, height - halfBrickHeight)`.
     /// The flame lives on a DIFFERENT sheet from the tile, so the cell's rect
     /// has to ride the plan or the flame samples the wrong frame.
     pub src: [i16; 4],
-    /// `tileSpriteEffect` (`SpriteEffects.FlipHorizontally`, `:9599`).
+    /// `tileSpriteEffect` (`SpriteEffects.FlipHorizontally`, `:9803`).
     pub flip: bool,
     pub pos: [f32; 2],
     pub rot: f32,
@@ -1181,7 +1181,7 @@ pub(crate) struct DrainFlame {
     pub color: [f32; 4],
 }
 
-/// The flame texture selector (`GetTileFlameData`, `TileDrawing.cs:1849-1874`).
+/// The flame texture selector (`GetTileFlameData`, `TileDrawing.cs:1870`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrainFlameSheet {
     Flames(usize),
@@ -1239,16 +1239,16 @@ fn rgb_to_hsl(c: [u8; 3]) -> [f32; 3] {
     [h, s, l]
 }
 
-/// `DrawMultiTileVinesInWind` (`TileDrawing.cs:9238-9603`): the multi-tile
+/// `DrawMultiTileVinesInWind` (`TileDrawing.cs:9434-9807`): the multi-tile
 /// hanging-vine body. The anchor `vector` sits at the object's top-centre
-/// minus 2 (`:9243-9248`), lifted 8 px under a non-hammered platform
-/// (`:9250-9254`); the wind cycle adds the highest complex grid push
-/// (`:9242`). Each cell rotates about `vector - vector3` by
-/// `windCycle * num2 * num7` (`:9504`), `num7` the per-row fraction or the
+/// minus 2 (`:9442-9447`), lifted 8 px under a non-hammered platform
+/// (`:9449-9453`); the wind cycle adds the highest complex grid push
+/// (`:9441`). Each cell rotates about `vector - vector3` by
+/// `windCycle * num2 * num7` (`:9703`), `num7` the per-row fraction or the
 /// style constant. The 660 fairy jar draws an `Extra_260` white + HSL glow
-/// pair on its bottom row (`:9505-9519`); the 698 dead-cells jar draws its
-/// two lid rows + the item icon (`:9520-9584`); every cell runs the shared-
-/// seed flame tail (`:9589-9600`).
+/// pair on its bottom row (`:9704-9721`); the 698 dead-cells jar draws its
+/// two lid rows + the item icon (`:9722-9788`); every cell runs the shared-
+/// seed flame tail (`:9789-9804`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn multi_tile_vines_in_wind(
     world: &World,
@@ -1271,23 +1271,23 @@ pub(crate) fn multi_tile_vines_in_wind(
     jar_items: &mut Vec<DrainJarItem>,
     flames: &mut Vec<DrainFlame>,
 ) {
-    let mut wind_cycle = wind.cycle(top_left_x, top_left_y, sunflower_counter); // `:9240`.
-    let num = wind_cycle; // `:9241`.
+    let mut wind_cycle = wind.cycle(top_left_x, top_left_y, sunflower_counter); // `:9436`.
+    let num = wind_cycle; // `:9437`.
     wind_cycle += wind.get_highest_wind_grid_push_complex(
         top_left_x, top_left_y, size_x, size_y, 60, 1.26, 3, true,
-    ); // `:9242`.
+    ); // `:9441`.
     let mut vector = [
         top_left_x as f32 * 16.0 + size_x as f32 * 16.0 * 0.5,
         top_left_y as f32 * 16.0,
-    ]; // `:9243`.
+    ]; // `:9442`.
     let Some(anchor_tile) = world.tile(top_left_x, top_left_y) else {
         return;
     };
     let kind = anchor_tile.kind;
-    let mut vector2 = [0.0f32, -2.0]; // `:9247`.
+    let mut vector2 = [0.0f32, -2.0]; // `:9446`.
     vector[0] += vector2[0];
-    vector[1] += vector2[1]; // `:9248`.
-    // The platform lift (`:9250-9254`): the 465/591/592 family checks BOTH
+    vector[1] += vector2[1]; // `:9447`.
+    // The platform lift (`:9449-9453`): the 465/591/592 family checks BOTH
     // columns, the rest only when 1-wide.
     let wide_family = kind == 465 || kind == 591 || kind == 592;
     let lifted = if !wide_family {
@@ -1300,19 +1300,19 @@ pub(crate) fn multi_tile_vines_in_wind(
         vector[1] -= 8.0;
         vector2[1] -= 8.0;
     }
-    // The style state (`:9257-9262`): `num3` the optional height override,
+    // The style state (`:9456-9461`): `num3` the optional height override,
     // `num5` the Y sway scale, `num2` the rotation
-    // multiplier (negated at `:9451`), `flag2` the +16 anchor lift, `flag3`
+    // multiplier (negated at `:9650`), `flag2` the +16 anchor lift, `flag3`
     // the 698 wind-cancel.
     let mut num3: Option<f32> = None;
     let mut num5 = -4.0f32;
     let mut flag2 = false;
     let mut flag3 = false;
     let mut num2 = 0.15f32;
-    // `offSet` (`:9443`): the 698 `offSet.X -= 10f` shifts the cell anchor
+    // `offSet` (`:9642`): the 698 `offSet.X -= 10f` shifts the cell anchor
     // (`vector3`), not the draw position (`vector`).
     let mut off_set_x = 0.0f32;
-    // The 592 glowmask (`:9434-9439`): `Glow_294`, white-alpha-0.
+    // The 592 glowmask (`:9633-9638`): `Glow_294`, white-alpha-0.
     let mut glow_592 = false;
     match kind {
         34 | 126 => {
@@ -1342,7 +1342,7 @@ pub(crate) fn multi_tile_vines_in_wind(
         }
         698 => {
             num5 = -1.0;
-            // `offSet.X -= 10f` (`:9443`) — applied to `vector3` below, like
+            // `offSet.X -= 10f` (`:9642`) — applied to `vector3` below, like
             // the C# offSet (an anchor shift, not the draw position).
             off_set_x = -10.0;
             flag3 = true;
@@ -1350,27 +1350,27 @@ pub(crate) fn multi_tile_vines_in_wind(
         _ => {}
     }
     if flag2 {
-        vector[1] += 16.0; // `:9447-9450`.
+        vector[1] += 16.0; // `:9646-9649`.
     }
-    num2 *= -1.0; // `:9451`.
+    num2 *= -1.0; // `:9650`.
     let flag4 = wind.in_a_place_with_wind(world, top_left_x, top_left_y, size_x, size_y);
     if flag3 || !flag4 {
-        wind_cycle -= num; // `:9453-9456`.
+        wind_cycle -= num; // `:9652-9655`.
     }
-    // The shared flame seed (`:9457`, `:9590-9594`): the first non-zero
+    // The shared flame seed (`:9656`, `:9794-9798`): the first non-zero
     // `flameSeed` across the object's cells wins and is reused for all.
     let mut shared_seed = 0u64;
     for i in top_left_x..top_left_x + size_x {
         for j in top_left_y..top_left_y + size_y {
             let Some(tile) = world.tile(i, j) else { continue };
             if tile.kind != kind || !is_visible(world, i, j, show_invisible) {
-                continue; // `:9464`.
+                continue; // `:9663`.
             }
             let wx = seam.weather_ctx(world);
             let (dd, half) = drain_draw_data(world, i, j, tile.kind, tile.frame_x, tile.frame_y, &wx);
-            // `num7 = (j - topLeftY + 1) / sizeY`, 0 -> 0.1 (`:9471-9475`),
-            // then the style override (`:9476-9479`) and the flag2 top-row
-            // zero (`:9480-9483`).
+            // `num7 = (j - topLeftY + 1) / sizeY`, 0 -> 0.1 (`:9670-9674`),
+            // then the style override (`:9675-9678`) and the flag2 top-row
+            // zero (`:9679-9682`).
             let mut num7 = (j - top_left_y + 1) as f32 / size_y as f32;
             if num7 == 0.0 {
                 num7 = 0.1;
@@ -1381,35 +1381,35 @@ pub(crate) fn multi_tile_vines_in_wind(
             if flag2 && j == top_left_y {
                 num7 = 0.0;
             }
-            let can_do_dust = rng.next_max(4) == 0; // `:9485`.
+            let can_do_dust = rng.next_max(4) == 0; // `:9684`.
             let base = base_light(light, i, j);
             let tint =
                 seam.cell_light(world, i, j, tile.kind, tile.frame_x, tile.frame_y, base, can_do_dust);
             // `vector3 = (i*16, j*16 + tileTop) + offSet + vector2`
-            // (`:9493-9494`) — the 698 offSet lands here, on the anchor.
+            // (`:9692-9693`) — the 698 offSet lands here, on the anchor.
             let vector3 = [
                 i as f32 * 16.0 + vector2[0] + off_set_x,
                 j as f32 * 16.0 + dd.top as f32 + vector2[1],
             ];
-            // `vector4 = (windCycle*num4, |windCycle|*num5*num7)` (`:9495`).
+            // `vector4 = (windCycle*num4, |windCycle|*num5*num7)` (`:9694`).
             let vector4_y = wind_cycle.abs() * num5 * num7;
-            let origin = [vector[0] - vector3[0], vector[1] - vector3[1]]; // `:9496`.
-            let vector5 = [vector[0], vector[1] + vector4_y]; // `:9502`.
-            let num8 = wind_cycle * num2 * num7; // `:9504`.
-            // `GetTileDrawTexture(...) == null -> continue` (`:9497-9501`):
+            let origin = [vector[0] - vector3[0], vector[1] - vector3[1]]; // `:9695`.
+            let vector5 = [vector[0], vector[1] + vector4_y]; // `:9701`.
+            let num8 = wind_cycle * num2 * num7; // `:9703`.
+            // `GetTileDrawTexture(...) == null -> continue` (`:9696-9700`):
             // an unframed cell skips the 660 pair, the tile draw, the 698
             // lids/icon, the flame tail AND the shared-seed latch below — the
-            // dust roll + light chain above already ran (`:9485-9492`).
+            // dust roll + light chain above already ran (`:9684-9691`).
             if !has_draw_texture(tile) {
                 continue;
             }
-            // The 660 fairy-jar bottom row (`:9505-9519`): THREE draws — an
-            // `Extra_260` white copy BEFORE the tile draw (`:9510`), the tile
-            // draw itself (`:9512`, always), then the `Extra_260` HSL glow
-            // (A=127) AFTER (`:9518`). The discarded `% 1f` computation at
-            // `:9508` is dead — the glow re-derives it at `:9516`.
+            // The 660 fairy-jar bottom row (`:9704-9721`): THREE draws — an
+            // `Extra_260` white copy BEFORE the tile draw (`:9709`), the tile
+            // draw itself (`:9711`, always), then the `Extra_260` HSL glow
+            // (A=127) AFTER (`:9720`). The discarded `% 1f` computation at
+            // `:9707` is dead — the glow re-derives it at `:9715`.
             if tile.kind == 660 && j == top_left_y + size_y - 1 {
-                // `:9516` — `hslToRgb((float)Main.timeForVisualEffects, 1f, 0.8f)`
+                // `:9715` — `hslToRgb((float)Main.timeForVisualEffects, 1f, 0.8f)`
                 // plus the `(i + j) % 200` phase: the C# clock is the frame
                 // counter, not the seconds clock (`a16-d03-1`). `global_time`
                 // is `anim_time % 3600` seconds, so `* 60` is the frame
@@ -1431,12 +1431,12 @@ pub(crate) fn multi_tile_vines_in_wind(
                     glow_color: [hsl[0], hsl[1], hsl[2], 127.0 / 255.0],
                 });
             }
-            // The tile draw (`:9512`) runs for EVERY cell, the 660 bottom row
+            // The tile draw (`:9711`) runs for EVERY cell, the 660 bottom row
             // included (it sits between the two Extra_260 copies).
             {
                 let glow = if glow_592 {
                     Some(DrainGlow {
-                        // `:9434-9439`: `texture2D = GlowMask[294]`,
+                        // `:9633-9638`: `texture2D = GlowMask[294]`,
                         // `color = new Color(255, 255, 255, 0)`.
                         mask: 294,
                         src_y_add: 0,
@@ -1467,19 +1467,20 @@ pub(crate) fn multi_tile_vines_in_wind(
                     glow,
                 });
             }
-            // The 698 dead-cells jar (`:9520-9584`): the two lid rows + the
-            // item icon. The TE lookup is at the ANCHOR (`:9520`).
+            // The 698 dead-cells jar (`:9722-9788`): the two lid rows + the
+            // item icon. The TE lookup is at the ANCHOR (`:9722`).
             if tile.kind == 698 {
                 drain_dead_cells_jar(
-                    world, top_left_x, top_left_y, i, j, tile.frame_x, dd, half, vector5, num8,
-                    origin, tint, disco, master_color, jar_items, out,
+                    world, top_left_x, top_left_y, i, j, tile.frame_x, tile.frame_y,
+                    tile.paint(), dd, half, vector5, num8, origin, tint, disco,
+                    master_color, jar_items, out,
                 );
             }
-            // The flame tail (`:9589-9600`).
+            // The flame tail (`:9789-9804`).
             let fd = tr_core::flame::tile_flame_data(
                 i, j, tile.kind, tile.frame_x, tile.frame_y, tile_frame_seed, global_time, disco,
             );
-            // `:9590-9593` — the latch runs for EVERY cell, even when
+            // `:9794-9797` — the latch runs for EVERY cell, even when
             // `flameCount == 0`, so a count-0 top cell still seeds the tail.
             if shared_seed == 0 {
                 shared_seed = fd.seed;
@@ -1492,7 +1493,7 @@ pub(crate) fn multi_tile_vines_in_wind(
                     581 => DrainFlameSheet::Glow291,
                     _ => DrainFlameSheet::Flames(fd.sheet),
                 };
-                // `rectangle` (`:9503`): `(tileFrameX + addFrX, tileFrameY +
+                // `rectangle` (`:9702`): `(tileFrameX + addFrX, tileFrameY +
                 // addFrY, tileWidth, tileHeight - halfBrickHeight)`, where the
                 // frame locals are the `GetTileDrawData`-mutated ones.
                 let src = [
@@ -1519,12 +1520,12 @@ pub(crate) fn multi_tile_vines_in_wind(
     }
 }
 
-/// The 698 jar's lid rows + item icon (`TileDrawing.cs:9520-9584`). The jar
+/// The 698 jar's lid rows + item icon (`TileDrawing.cs:9722-9788`). The jar
 /// texture draws three stacked rects (base, +46, +92); the bottom two carry
 /// the rarity-derived colours. The item icon's centre is the rotated
 /// `(-2, 24+num11)` offset. `num9 = tileFrameX / 38` on the `/18*38`-remapped
-/// local (`:4590`) picks the lid style.
-/// The TE lookup is at the ANCHOR `(top_left_x, top_left_y)` (`:9520`).
+/// local (`:4638`) picks the lid style.
+/// The TE lookup is at the ANCHOR `(top_left_x, top_left_y)` (`:9722`).
 #[allow(clippy::too_many_arguments)]
 fn drain_dead_cells_jar(
     world: &World,
@@ -1533,6 +1534,8 @@ fn drain_dead_cells_jar(
     i: i32,
     j: i32,
     frame_x: i16,
+    frame_y: i16,
+    paint: u8,
     dd: TileDrawData,
     half: i16,
     vector5: [f32; 2],
@@ -1546,8 +1549,8 @@ fn drain_dead_cells_jar(
 ) {
     // The whole three-draw block is gated on
     // `TileEntity.TryGetAt<TEDeadCellsDisplayJar>(topLeftX, topLeftY)`
-    // (`:9520`, the ANCHOR — not the per-cell position): without that TE the
-    // jar draws only its body (`:9512`), never the lid rows. An empty jar
+    // (`:9722`, the ANCHOR — not the per-cell position): without that TE the
+    // jar draws only its body (`:9711`), never the lid rows. An empty jar
     // keeps the default `(150,150,255)` lid (`num12 = 1`).
     let Some(entity) = world
         .tile_entities
@@ -1563,15 +1566,15 @@ fn drain_dead_cells_jar(
         _ => None,
     };
     // C# remaps the local first — `tileFrameX = (short)(tileFrameX / 18 * 38)`
-    // (`:4590`) — and only then does `num9 = tileFrameX / 38` (`:9523`), so
+    // (`:4638`) — and only then does `num9 = tileFrameX / 38` (`:9725`), so
     // `num9` is the frame COLUMN (`rawFrameX / 18`), not `rawFrameX / 38`.
     let remapped_fx = dd.frame_x_override.unwrap_or(frame_x);
-    let num9 = remapped_fx as i32 / 38; // `:9523`.
+    let num9 = remapped_fx as i32 / 38; // `:9725`.
     let (num10, num11) = match num9 {
         1 => (18.0f32, 0i32),
         2 => (20.0, 0),
         _ => (22.0, -1),
-    }; // `:9524-9538`.
+    }; // `:9726-9740`.
     // The rarity colour (`TileDrawing.cs:9745-9759`): `num12 = item.rare`,
     // forced to -12 when `item.expert` (`:9750-9753`). The TE stores a
     // PREFIXED item (`TEDeadCellsDisplayJar.TryPlacing`/`ReadExtraData` call
@@ -1619,13 +1622,13 @@ fn drain_dead_cells_jar(
     let mut dd_bottom = dd;
     dd_bottom.add_fr_y += 92;
     out.push(DrainSprite {
-        kind: 698, x: i, y: j, frame_x, frame_y: 0, dd: dd_bottom, half,
+        kind: 698, x: i, y: j, frame_x, frame_y, dd: dd_bottom, half,
         pos: vector5, rot: num8, origin,
         tint: [c3[0] as f32 / 255.0, c3[1] as f32 / 255.0, c3[2] as f32 / 255.0],
         alpha: alpha92,
-        flip: dd.flip, paint: 0, glow: None,
+        flip: dd.flip, paint, glow: None,
     });
-    // The item icon (`:9568-9581`).
+    // The item icon (`:9782-9784`).
     if let Some(it) = item {
         let mut spin_y = 24.0 + num11 as f32;
         match num9 {
@@ -1648,12 +1651,12 @@ fn drain_dead_cells_jar(
             env_light: env,
             size_limit: num10,
             rot: num8,
-            // `scale: item.scale` (`:9580`) — the prefixed instance scale
+            // `scale: item.scale` (`:9784`) — the prefixed instance scale
             // (`Item.cs:582`); the registry row alone misses the prefix's
             // size multiplier.
             scale: crate::prefix::prefixed_stats(it.kind, it.prefix as u16)
                 .map_or(1.0, |s| s.scale),
-            context: 40, // `:9580`'s `context:` argument.
+            context: 40, // `:9784`'s `context:` argument.
         });
     }
     // The +46 row (`rectangle2`, `TileDrawing.cs:9741`/`:9787`): tinted `color4`.
@@ -1663,16 +1666,16 @@ fn drain_dead_cells_jar(
     let mut dd_mid = dd;
     dd_mid.add_fr_y += 46;
     out.push(DrainSprite {
-        kind: 698, x: i, y: j, frame_x, frame_y: 0, dd: dd_mid, half,
+        kind: 698, x: i, y: j, frame_x, frame_y, dd: dd_mid, half,
         pos: vector5, rot: num8, origin,
         tint: [color4[0] as f32 / 255.0, color4[1] as f32 / 255.0, color4[2] as f32 / 255.0],
         alpha: alpha46,
-        flip: dd.flip, paint: 0, glow: None,
+        flip: dd.flip, paint, glow: None,
     });
 }
 
-/// `DrawMultiTileVines` (`TileDrawing.cs:8829-8888`): drain bucket 3. Per
-/// point: the active gate (`:8843`), the per-type size table, then
+/// `DrawMultiTileVines` (`TileDrawing.cs:9016-9075`): drain bucket 3. Per
+/// point: the active gate (`:9030`), the per-type size table, then
 /// [`multi_tile_vines_in_wind`].
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn drain_multi_tile_vines(
@@ -1696,7 +1699,7 @@ pub(crate) fn drain_multi_tile_vines(
     for &(x, y) in points {
         let Some(tile) = world.tile(x, y) else { continue };
         if !tile.active() {
-            continue; // `:8843`.
+            continue; // `:9030`.
         }
         let (size_x, size_y) = multi_tile_vine_size(tile.kind);
         multi_tile_vines_in_wind(
@@ -1708,10 +1711,10 @@ pub(crate) fn drain_multi_tile_vines(
 }
 
 // ---------------------------------------------------------------------------
-// The PostDrawTiles drain order — TileDrawing.cs:414-442
+// The PostDrawTiles drain order — TileDrawing.cs:419-447
 // ---------------------------------------------------------------------------
 
-/// One `PostDrawTiles(false)` pass (`TileDrawing.cs:421-430`), in C# call
+/// One `PostDrawTiles(false)` pass (`TileDrawing.cs:426-435`), in C# call
 /// order. UNION keep-one (contract §2.3): the g32 `PostPass` copy dropped;
 /// this enum drives the DRAIN bodies and the g29 outer `PostDrawStep`
 /// order maps onto it via [`drain_pass_for_post_step`].
@@ -1729,8 +1732,8 @@ pub(crate) enum DrainPass {
     ReverseVines,
 }
 
-/// `PostDrawTiles(false)`'s ten-pass order (`TileDrawing.cs:421-430`). The
-/// `EndBatch` + `NatureAfterAllObjects` tail (`:431-433`) is the g29/g32
+/// `PostDrawTiles(false)`'s ten-pass order (`TileDrawing.cs:426-435`). The
+/// `EndBatch` + `NatureAfterAllObjects` tail (`:436-438`) is the g29/g32
 /// orchestration's concern — the drains stop at `DrawReverseVines`.
 pub(crate) const POST_DRAW_DRAIN_ORDER: [DrainPass; 10] = [
     DrainPass::MultiTileVines,
@@ -1746,8 +1749,8 @@ pub(crate) const POST_DRAW_DRAIN_ORDER: [DrainPass; 10] = [
 ];
 
 /// The registry bucket each drain pass walks — the `int num = N` head of
-/// each C# pass (`:8833`/`:8742`/`:8710`/`:8641`/`:8599`/`:8330`/`:8387`/
-/// `:8056`/`:8894`/`:8907`). `BiomeGrass` (5) is never drained.
+/// each C# pass (`:9020`/`:8929`/`:8899`/`:8829`/`:8785`/`:8511`/`:8569`/
+/// `:8215`/`:9081`/`:9096`). `BiomeGrass` (5) is never drained.
 pub(crate) fn drain_pass_bucket(pass: DrainPass) -> usize {
     match pass {
         DrainPass::MultiTileVines => BUCKET_MULTI_TILE_VINE,
@@ -1770,23 +1773,23 @@ pub(crate) fn drain_pass_bucket(pass: DrainPass) -> usize {
 /// per-anchor). The merge binds these to the real passes; the driver itself
 /// owns only the order + the per-point active gate.
 pub(crate) trait PortedBodyDrain {
-    /// `DrawTrees` (`:8052-8304`): one Tree-bucket point. The C# gates on
-    /// `tile == null || !tile.active()` (`:8066`) then the type switch; the
+    /// `DrawTrees` (`:8211-8486`): one Tree-bucket point. The C# gates on
+    /// `tile == null || !tile.active()` (`:8225`) then the type switch; the
     /// ported `foliage.rs` body owns the canopy/branch maths.
     fn tree_point(&mut self, world: &World, x: i32, y: i32);
-    /// `DrawVines` (`:8890-8901`): one Vine-bucket root → `DrawVineStrip`.
+    /// `DrawVines` (`:9077-9090`): one Vine-bucket root → `DrawVineStrip`.
     fn vine_root(&mut self, world: &World, x: i32, y: i32);
-    /// `DrawVoidLenses` (`:8708-8736`): one VoidLens-bucket point.
+    /// `DrawVoidLenses` (`:8895-8923`): one VoidLens-bucket point.
     fn void_lens_point(&mut self, world: &World, x: i32, y: i32);
-    /// `DrawTeleportationPylons` (`:8639-8706`): one pylon anchor.
+    /// `DrawTeleportationPylons` (`:8825-8894`): one pylon anchor.
     fn pylon_point(&mut self, world: &World, x: i32, y: i32);
-    /// `DrawMasterTrophies` (`:8597-8637`): one trophy anchor.
+    /// `DrawMasterTrophies` (`:8781-8824`): one trophy anchor.
     fn trophy_point(&mut self, world: &World, x: i32, y: i32);
     /// The `_rand`-carrying entry the driver calls for the passes whose C#
     /// body draws from the ONE shared `TileDrawing._rand` (`:104`/`:191`):
-    /// `DrawTrees` (`Next(28, 42)` for a style-14 tree, `:8124`/`:8169`/
-    /// `:8217`), `DrawTeleportationPylons` (`Next(4)` + the gated `Next(10)`,
-    /// `:8669-8670`) and `DrawVines` (`Next(480)`, `:9106`). The seam used to
+    /// `DrawTrees` (`Next(28, 42)` for a style-14 tree, `:8283`/`:8335`/
+    /// `:8390`), `DrawTeleportationPylons` (`Next(4)` + the gated `Next(10)`,
+    /// `:8855-8856`) and `DrawVines` (`Next(480)`, `:9298`). The seam used to
     /// take no `rng` at all, so those mid-pass rolls could never be threaded
     /// and the stream entering the later drains lost them.
     ///
@@ -1833,7 +1836,7 @@ pub(crate) fn drain_pass_for_post_step(
     }
 }
 
-/// `PostDrawTiles(false)` (`TileDrawing.cs:414-442`): drain all ten buckets
+/// `PostDrawTiles(false)` (`TileDrawing.cs:419-447`): drain all ten buckets
 /// in C# order. UNION fold (contract §1.4): a thin loop over
 /// [`drain_one_pass`] — the g29 `post_draw_tiles` driver binds each of its
 /// ten nature steps through the per-pass dispatch individually (via
@@ -1930,7 +1933,7 @@ pub(crate) fn drain_one_pass(
         }
         DrainPass::Trees => {
             for &(x, y) in points {
-                // `tile == null || !tile.active()` (`:8066`).
+                // `tile == null || !tile.active()` (`:8225`).
                 if world.tile(x, y).is_some_and(|t| t.active()) {
                     ported.tree_point_with_rng(world, x, y, rng);
                 }
@@ -1948,7 +1951,7 @@ pub(crate) fn drain_one_pass(
         }
         DrainPass::TeleportationPylons => {
             for &(x, y) in points {
-                // `tile == null || !tile.active()` (`:8647`).
+                // `tile == null || !tile.active()` (`:8833`).
                 if world.tile(x, y).is_some_and(|t| t.active()) {
                     ported.pylon_point_with_rng(world, x, y, rng);
                 }
@@ -1956,7 +1959,7 @@ pub(crate) fn drain_one_pass(
         }
         DrainPass::MasterTrophies => {
             for &(x, y) in points {
-                // `tile == null || !tile.active()` (`:8605`).
+                // `tile != null && tile.active() && IsVisible` (`:8794`).
                 if world.tile(x, y).is_some_and(|t| t.active()) {
                     ported.trophy_point(world, x, y);
                 }

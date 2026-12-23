@@ -2857,13 +2857,13 @@ impl_chains!(FromOptionsWithoutRepeatsDropRule);
 
 // --- The remaining factories (`ItemDropRule.cs:15-115`) ----------------------
 
-/// The `MasterModeCommonDrop` factory (`ItemDropRule.cs:25-27`) — a plain
+/// The `MasterModeCommonDrop` factory (`ItemDropRule.cs:25-28`) — a plain
 /// `ByCondition(IsMasterMode)` gate.
 pub fn master_mode_common_drop(item: i32) -> Box<dyn ItemDropRule> {
     by_condition(Cond::IsMasterMode, item, 1, 1, 1, 1)
 }
 
-/// The `MasterModeDropOnAllPlayers` factory (`ItemDropRule.cs:29-33`).
+/// The `MasterModeDropOnAllPlayers` factory (`ItemDropRule.cs:30-33`).
 pub fn master_mode_drop_on_all_players(
     item: i32,
     chance_denominator: i32,
@@ -2880,7 +2880,7 @@ pub fn master_mode_drop_on_all_players(
     )
 }
 
-/// The `BossBagByCondition` factory (`ItemDropRule.cs:15-23`).
+/// The `BossBagByCondition` factory (`ItemDropRule.cs:15-18`).
 pub fn boss_bag_by_condition(condition: Cond, item: i32) -> Box<dyn ItemDropRule> {
     DropBasedOnExpertMode::new(
         DropNothing::new(),
@@ -2888,7 +2888,7 @@ pub fn boss_bag_by_condition(condition: Cond, item: i32) -> Box<dyn ItemDropRule
     )
 }
 
-/// The `WithRerolls` factory (`ItemDropRule.cs:35-39`).
+/// The `WithRerolls` factory (`ItemDropRule.cs:35-38`).
 pub fn with_rerolls(
     item: i32,
     rerolls: i32,
@@ -2899,7 +2899,7 @@ pub fn with_rerolls(
     CommonDropWithRerolls::new(item, rerolls, chance_denominator, min, max)
 }
 
-/// The `ByCondition` factory (`ItemDropRule.cs:41-43`).
+/// The `ByCondition` factory (`ItemDropRule.cs:40-43`).
 pub fn by_condition(
     condition: Cond,
     item: i32,
@@ -2937,7 +2937,7 @@ pub fn scaling_with_only_bad_luck(
     rule
 }
 
-/// The `NotScalingWithLuck` factory (`ItemDropRule.cs:50-52`).
+/// The `NotScalingWithLuck` factory (`ItemDropRule.cs:50-53`).
 pub fn not_scaling_with_luck(
     item: i32,
     chance_denominator: i32,
@@ -2949,7 +2949,7 @@ pub fn not_scaling_with_luck(
     rule
 }
 
-/// The `OneFromOptionsNotScalingWithLuck` factory (`ItemDropRule.cs:54-56`).
+/// The `OneFromOptionsNotScalingWithLuck` factory (`ItemDropRule.cs:55-58`).
 pub fn one_from_options_not_scaling_with_luck(
     chance_denominator: i32,
     options: &[i32],
@@ -2959,7 +2959,7 @@ pub fn one_from_options_not_scaling_with_luck(
     rule
 }
 
-/// The `NormalvsExpertNotScalingWithLuck` factory (`ItemDropRule.cs:91-95`).
+/// The `NormalvsExpertNotScalingWithLuck` factory (`ItemDropRule.cs:92-95`).
 pub fn normalvs_expert_not_scaling_with_luck(
     item: i32,
     denom_normal: i32,
@@ -3832,12 +3832,12 @@ mod tests {
     }
 
     /// W4-f32 DOC-SWEEP — `Conditions.SoulOfWhateverConditionCanDrop`
-    /// (`Conditions.cs:1579-1612`): the shared soul gate. A worth-dropping
+    /// (`Conditions.cs:1574-1607`): the shared soul gate. A worth-dropping
     /// hardmode hostile below the rock layer passes; bosses, the
     /// `DontDropDungeonKeysOrSouls` set (23), the 1/13/14/15/121/535
     /// exclusion list, lifeMax <= 1, friendlies, value < 1 and the
     /// above-rock-layer band all refuse. The remix seed drops the depth
-    /// term (`:1599-1605`).
+    /// term (`:1594-1600`).
     #[test]
     fn soul_of_whatever_gate_matches_the_csharp() {
         // A fresh passing-shape info per check (the rng borrow is exclusive,
@@ -3856,21 +3856,21 @@ mod tests {
             soul_of_whatever_can_drop(&good(&mut rng)),
             "the worth-dropping deep hostile"
         );
-        // Boss refuses (`:1581`).
+        // Boss refuses (`:1576`).
         let mut boss = good(&mut rng);
         boss.npc.is_boss = true;
         assert!(!soul_of_whatever_can_drop(&boss));
-        // DontDropDungeonKeysOrSouls (23) refuses (`:1585`).
+        // DontDropDungeonKeysOrSouls (23) refuses (`:1580`).
         let mut keys = good(&mut rng);
         keys.npc.dont_drop_keys = true;
         assert!(!soul_of_whatever_can_drop(&keys));
-        // The exclusion list (`:1589-1597`).
+        // The exclusion list (`:1584-1592`).
         for id in [1, 13, 14, 15, 121, 535] {
             let mut ex = good(&mut rng);
             ex.npc.kind = id;
             assert!(!soul_of_whatever_can_drop(&ex), "type {id} excluded");
         }
-        // Pre-hardmode refuses (`:1601`/`:1606`).
+        // Pre-hardmode refuses (`:1601`).
         let mut pre = good(&mut rng);
         pre.flags.hard_mode = false;
         assert!(!soul_of_whatever_can_drop(&pre));
@@ -3886,11 +3886,11 @@ mod tests {
         let mut worthless = good(&mut rng);
         worthless.npc.value = 0.0;
         assert!(!soul_of_whatever_can_drop(&worthless));
-        // Above the rock layer refuses outside remix (`:1606`).
+        // Above the rock layer refuses outside remix (`:1601`).
         let mut shallow = good(&mut rng);
         shallow.flags.soul_depth_ok = false;
         assert!(!soul_of_whatever_can_drop(&shallow));
-        // The remix seed drops the depth term (`:1599-1605`).
+        // The remix seed drops the depth term (`:1594-1600`).
         let mut remix = good(&mut rng);
         remix.flags.soul_depth_ok = false;
         remix.flags.remix_seed = true;
@@ -3980,7 +3980,7 @@ mod s1_e_14_tests {
     #[test]
     fn s1_e_14_slime_table_pins_each_family_stack_range() {
         // (itemId, min, max) — one representative per C# switch arm
-        // (`SlimeBodyItemDropRule.cs:44-105`).
+        // (`SlimeBodyItemDropRule.cs:35-116`).
         let families: [(i32, i32, i32); 11] = [
             (8, 5, 10),
             (166, 2, 6),
@@ -4419,7 +4419,7 @@ mod s1_e_14_tests {
                 assert_eq!(rng.values.len(), 1, "{label}: no draw consumed");
             }
         }
-        // The simulation refuses even a passing gate (`MechBossSpawnersDropRule.cs:21`).
+        // The simulation refuses even a passing gate (`MechBossSpawnersDropRule.cs:20`).
         let mut rng = ScriptRng::new(&[], &[0]);
         let mut i = DropAttemptInfo {
             flags: mech_flags(false, false, false),
@@ -4584,7 +4584,7 @@ mod s1_e_14_tests {
         };
         assert!(!cond.can_drop(&mut i));
         assert_eq!(calls.get(), 2);
-        // No given name refuses BEFORE the lookup (`Conditions.cs:973-975`).
+        // No given name refuses BEFORE the lookup (`Conditions.cs:968-972`).
         let mut rng = crate::tile_light::FastRandom::new(1);
         let mut i = DropAttemptInfo {
             get_text_value: Some(&text),
@@ -4611,7 +4611,7 @@ mod s1_e_14_tests {
 
     /// DW-1.5: the RedHat Skeletron state machine — type 35 reads `ai[3]`,
     /// 36/32 read `localAI[3]`, 33 reads `ai[3]`, every other kind refuses
-    /// regardless of the state (`NPC.cs:66671-66682`).
+    /// regardless of the state (`NPC.cs:67535-67546`).
     #[test]
     fn s1_e_14_red_hat_skeletron_state_machine() {
         let cases: [(i32, f32, f32, bool); 10] = [

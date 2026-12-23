@@ -171,7 +171,7 @@ fn the_shimmer_gate_needs_variation_one_and_the_transform_set() {
 }
 
 /// The anchor is the panel top-left + (-62, 62) with the hop lift on y
-/// (`Main.cs:40337` + `:40358`); frame 0 rests at the anchor (ease 1 →
+/// (`Main.cs:41406-41407`; hop lift `:41425-41431`, num4 gate `:41411-41415`); frame 0 rests at the anchor (ease 1 →
 /// lift 0 - the -14 is only the amplitude, e.g. -10.71875 at frame 10);
 /// frame 80+ clamps to 0 and the num4 gate (120+) rests at 0.
 #[test]
@@ -187,7 +187,7 @@ fn the_anchor_rides_the_hop_lift() {
     assert_eq!(portrait_anchor(tl, 1000), Vec2::new(648.0, 162.0));
 }
 
-/// `Main.DrawNPCPortrait` (`Main.cs:40321-40377`): Disabled draws neither;
+/// `Main.DrawNPCPortrait` (`Main.cs:41388-41527`): Disabled draws neither;
 /// Detailed draws the window + sprite; CloseUp/FullBodyRetro still draw the
 /// window/backdrop and the name label — only the Detailed sprite sheet is
 /// mode-gated (K8-20).

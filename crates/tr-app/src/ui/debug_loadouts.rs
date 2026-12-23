@@ -403,6 +403,8 @@ pub fn draw_screen(
     // `UIScrollbar.cs:72-78` — folded into `scrollbar_rects_at`). The ctor's
     // default theme is Blue (`Images/UI/Scrollbar`, `:56-66`).
     let content = content_height(rows.len());
+    // Only the handle-hover tint is draw state; the sound-12 enter edge is
+    // consumed by `App::debug_loadouts_hover_tick`.
     let (hovering, _) = panel::scrollbar_hover_tick(
         scrollbar_rect(&panel),
         list[3],
@@ -835,7 +837,15 @@ mod tests {
             !screen.contains("if content > list[3]"),
             "AutoHide is false: the bar draws even when the list fits"
         );
+        assert!(
+            screen.contains("search_focused"),
+            "the search-box focus state reaches draw_search_bar"
+        );
         let search = slice(src, "fn draw_search_bar(", "fn draw_title(");
+        assert!(
+            search.contains("OUR_FAVORITE_COLOR"),
+            "focused border is Main.OurFavoriteColor (UIWrappedSearchBar.cs:200-212)"
+        );
         assert!(
             search.contains("lookups.ui_search_icon_blue"),
             "Blue Button_Search sheet (UIWrappedSearchBar.cs:98)"

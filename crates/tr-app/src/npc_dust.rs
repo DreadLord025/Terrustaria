@@ -570,18 +570,22 @@ pub fn solar_goop_trail(
                 rng, ctx, world, Vec2::new(x, y), width, height, 6,
                 vx * 0.5, vy * 0.5, 90, Color::default(), 2.5,
             );
-            let d = dust.slot_mut(idx);
-            d.no_gravity = true;
-            d.velocity *= 0.2;
-            d.fade_in = 1.0;
-            if rng.next_max(6) == 0 {
-                d.velocity *= 30.0;
-                d.no_gravity = false;
-                d.no_light = true;
-            } else {
-                // DirectionFrom(dust.position) = Normalize(Center - pos).
-                let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
-                d.velocity = normalize(Vec2::new(cx - d.position.x, cy - d.position.y)) * speed;
+            // The `Next(6)` draw is outside the guard: the C# draws it even
+            // when `NewDust` refused (slot 6000), only the write is skipped.
+            let pass = rng.next_max(6) == 0;
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.no_gravity = true;
+                d.velocity *= 0.2;
+                d.fade_in = 1.0;
+                if pass {
+                    d.velocity *= 30.0;
+                    d.no_gravity = false;
+                    d.no_light = true;
+                } else {
+                    // DirectionFrom(dust.position) = Normalize(Center - pos).
+                    let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
+                    d.velocity = normalize_xna(Vec2::new(cx - d.position.x, cy - d.position.y)) * speed;
+                }
             }
         }
     }
@@ -613,11 +617,12 @@ pub fn ancient_light_launch_burst(
             rng, ctx, world, Vec2::new(x, y), width, height, 261,
             vx * 0.5, vy * 0.5, 90, Color::default(), 2.5,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.fade_in = 1.0;
-        d.velocity *= 4.0;
-        d.no_light = true;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.fade_in = 1.0;
+            d.velocity *= 4.0;
+            d.no_light = true;
+        }
     }
 }
 
@@ -647,16 +652,19 @@ pub fn ancient_light_trail(
                 rng, ctx, world, Vec2::new(x, y), width, height, 261,
                 vx * 0.5, vy * 0.5, 90, Color::default(), 2.5,
             );
-            let d = dust.slot_mut(idx);
-            d.no_gravity = true;
-            d.velocity *= 0.2;
-            d.fade_in = 0.4;
-            if rng.next_max(6) == 0 {
-                d.velocity *= 5.0;
-                d.no_light = true;
-            } else {
-                let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
-                d.velocity = normalize(Vec2::new(cx - d.position.x, cy - d.position.y)) * speed;
+            // Unconditional `Next(6)` draw, guarded write (as the goop trail).
+            let pass = rng.next_max(6) == 0;
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.no_gravity = true;
+                d.velocity *= 0.2;
+                d.fade_in = 0.4;
+                if pass {
+                    d.velocity *= 5.0;
+                    d.no_light = true;
+                } else {
+                    let speed = (d.velocity.x * d.velocity.x + d.velocity.y * d.velocity.y).sqrt();
+                    d.velocity = normalize_xna(Vec2::new(cx - d.position.x, cy - d.position.y)) * speed;
+                }
             }
         }
     }
@@ -687,59 +695,66 @@ pub fn ancient_doom_rings(
     ctx: &SpawnCtx,
     world: &World,
 ) {
-    // Gate 1 (:40097-40106) — the 27 ring.
+    // Gate 1 (:40538-40547) — the 27 ring.
     if rng.next_max(6) == 0 {
         let (rx, ry) = rotated_unit_y_random(rng, 6.2831854820251465);
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(cx - rx * 20.0, cy - ry * 20.0), 0, 0, 27,
             0.0, 0.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
+        // The draws stay unconditional; only the slot write is guarded.
         // `Center - vector210 * Next(10,21) * scale` — left-to-right:
         // (v * Next) * scale, NOT v * (Next * scale).
         let n = rng.next_range(10, 21) as f32;
-        d.position = Vec2::new(cx - (rx * n) * scale, cy - (ry * n) * scale);
-        // vector210.RotatedBy(1.5707963705062866) — the DOUBLE cos/sin
-        // form (Utils.cs:1675-1684); the literal is the f32 π/2 widened,
-        // so cos ≈ -4.37e-8, NOT exactly 0 (the (-y, x) shortcut drops
-        // that term).
-        let r = 1.5707963705062866f64;
-        let (c, s) = (r.cos() as f32, r.sin() as f32);
-        d.velocity = Vec2::new(rx * c - ry * s, rx * s + ry * c) * 4.0;
-        d.scale = 0.5 + rng.next_float();
-        d.fade_in = 0.5;
+        let sc = rng.next_float();
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.position = Vec2::new(cx - (rx * n) * scale, cy - (ry * n) * scale);
+            // vector210.RotatedBy(1.5707963705062866) — the DOUBLE cos/sin
+            // form (Utils.cs:1675-1684); the literal is the f32 π/2 widened,
+            // so cos ≈ -4.37e-8, NOT exactly 0 (the (-y, x) shortcut drops
+            // that term).
+            let r = 1.5707963705062866f64;
+            let (c, s) = (r.cos() as f32, r.sin() as f32);
+            d.velocity = Vec2::new(rx * c - ry * s, rx * s + ry * c) * 4.0;
+            d.scale = 0.5 + sc;
+            d.fade_in = 0.5;
+        }
     }
-    // Gate 2 (:40107-40116) — the 240 ring, -π/2 rotation.
+    // Gate 2 (:40548-40557) — the 240 ring, -π/2 rotation.
     if rng.next_max(6) == 0 {
         let (rx, ry) = rotated_unit_y_random(rng, 6.2831854820251465);
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(cx - rx * 30.0, cy - ry * 30.0), 0, 0, 240,
             0.0, 0.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.position = Vec2::new(cx - (rx * 20.0) * scale, cy - (ry * 20.0) * scale);
-        // RotatedBy(-1.5707963705062866) — the double cos/sin form.
-        let r = -1.5707963705062866f64;
-        let (c, s) = (r.cos() as f32, r.sin() as f32);
-        d.velocity = Vec2::new(rx * c - ry * s, rx * s + ry * c) * 2.0;
-        d.scale = 0.5 + rng.next_float();
-        d.fade_in = 0.5;
+        let sc = rng.next_float();
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.position = Vec2::new(cx - (rx * 20.0) * scale, cy - (ry * 20.0) * scale);
+            // RotatedBy(-1.5707963705062866) — the double cos/sin form.
+            let r = -1.5707963705062866f64;
+            let (c, s) = (r.cos() as f32, r.sin() as f32);
+            d.velocity = Vec2::new(rx * c - ry * s, rx * s + ry * c) * 2.0;
+            d.scale = 0.5 + sc;
+            d.fade_in = 0.5;
+        }
     }
-    // Gate 3 (:40117-40126) — the 240 still ring (NO noGravity).
+    // Gate 3 (:40558-40567) — the 240 still ring (NO noGravity).
     if rng.next_max(6) == 0 {
         let (rx, ry) = rotated_unit_y_random(rng, 6.2831854820251465);
         let idx = dust.new_dust(
             rng, ctx, world, Vec2::new(cx - rx * 30.0, cy - ry * 30.0), 0, 0, 240,
             0.0, 0.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.position = Vec2::new(cx - (rx * 20.0) * scale, cy - (ry * 20.0) * scale);
-        d.velocity = Vec2::ZERO;
-        d.scale = 0.5 + rng.next_float();
-        d.fade_in = 0.5;
-        d.no_light = true;
+        let sc = rng.next_float();
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.position = Vec2::new(cx - (rx * 20.0) * scale, cy - (ry * 20.0) * scale);
+            d.velocity = Vec2::ZERO;
+            d.scale = 0.5 + sc;
+            d.fade_in = 0.5;
+            d.no_light = true;
+        }
     }
 }
 
@@ -774,23 +789,30 @@ pub fn sand_elemental_bottom_sand(
                 rng, ctx, world, Vec2::new(bottom_x, bottom_y), 0, 0, 268,
                 0.0, 0.0, 0, Color::default(), 1.0,
             );
-            let d = dust.slot_mut(idx);
+            // The lerp floats and the iteration-1 RandomVector2 draw run
+            // regardless of the refusal; only the slot write is guarded.
             let tx = rng.next_float();
             let ty = rng.next_float();
             let lx = bottom_left_x + (bottom_right_x - bottom_left_x) * tx;
             let ly = (bottom_y - 12.0) + (bottom_y - (bottom_y - 12.0)) * ty;
-            d.position = Vec2::new(
-                lx + (-sprite_direction as f32 * 10.0),
-                ly + (-4.0),
-            );
-            if num1392 == 1 {
-                let rv = random_vector2(rng, -6.0, 6.0);
-                d.position = Vec2::new(bottom_x + rv.x, bottom_y + rv.y);
+            let rv = if num1392 == 1 {
+                Some(random_vector2(rng, -6.0, 6.0))
+            } else {
+                None
+            };
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.position = Vec2::new(
+                    lx + (-sprite_direction as f32 * 10.0),
+                    ly + (-4.0),
+                );
+                if let Some(rv) = rv {
+                    d.position = Vec2::new(bottom_x + rv.x, bottom_y + rv.y);
+                }
+                d.color = color;
+                d.scale = 0.8;
+                d.velocity.y += num1391;
+                d.velocity.x += sprite_direction as f32 * 0.2;
             }
-            d.color = color;
-            d.scale = 0.8;
-            d.velocity.y += num1391;
-            d.velocity.x += sprite_direction as f32 * 0.2;
         }
     }
 }
@@ -822,9 +844,12 @@ pub fn sand_elemental_tether(
     for &item3 in proj_centers {
         let value3 = catmull_rom(anchor + off, anchor, item3, item3 + off, num1396);
         let value4 = catmull_rom(anchor + off, anchor, item3, item3 + off, num1396 + 0.05);
-        let dist = ((value3.x - value4.x) * (value3.x - value4.x)
-            + (value3.y - value4.y) * (value3.y - value4.y))
-            .sqrt();
+        // FNA `Vector2.Distance`: the f32 squared sum, the root in f64.
+        let dist = {
+            let dx = value3.x - value4.x;
+            let dy = value3.y - value4.y;
+            ((dx * dx + dy * dy) as f64).sqrt() as f32
+        };
         let mut count = 2.0f32;
         if dist > 5.0 {
             count = 3.0;
@@ -838,31 +863,48 @@ pub fn sand_elemental_tether(
                 rng, ctx, world, anchor, 0, 0, 269,
                 0.0, 0.0, 0, Color::default(), 1.0,
             );
-            let d = dust.slot_mut(idx);
-            let t = i / count;
-            let lerp = value3 + (value4 - value3) * t;
+            // The RandomVector2 draw is unconditional; only the write skips.
             let rv = random_vector2(rng, -2.0, 2.0);
-            d.position = lerp + rv;
-            d.no_light = true;
-            d.scale = 0.3 + num1396;
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                let t = i / count;
+                let lerp = value3 + (value4 - value3) * t;
+                d.position = lerp + rv;
+                d.no_light = true;
+                d.scale = 0.3 + num1396;
+            }
             i += 1.0;
         }
     }
 }
 
-/// `Vector2.CatmullRom` (XNA): the standard centripetal-free cubic
-/// Hermite through p1..p4 at t — `0.5 * ((2*p2) + (-p1+p3)*t +
-/// (2*p1-5*p2+4*p3-p4)*t² + (-p1+3*p2-3*p3+p4)*t³)`, per axis in f32.
+/// FNA `Vector2.Normalize`: `val = 1f / (float)Math.Sqrt(X*X + Y*Y)`, then
+/// both axes `*= val` — UNGUARDED, so a zero vector yields NaN exactly like
+/// the C# (the `npc_ai_style117::normalize_xna` body). Local to this shard's
+/// window: the shared `normalize` above is left as is.
+fn normalize_xna(v: Vec2) -> Vec2 {
+    let val = 1.0f32 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+    Vec2::new(v.x * val, v.y * val)
+}
+
+/// FNA `MathHelper.CatmullRom` per axis: `amountSquared = amount * amount`
+/// and `amountCubed = amountSquared * amount` are the C# `double` locals
+/// (the f32 products widened), the cubic sum runs in f64 and the result is
+/// cast to f32 once.
+fn catmull_rom_axis(p1: f32, p2: f32, p3: f32, p4: f32, amount: f32) -> f32 {
+    let amount_squared = (amount * amount) as f64;
+    let amount_cubed = amount_squared * amount as f64;
+    let (v1, v2, v3, v4) = (p1 as f64, p2 as f64, p3 as f64, p4 as f64);
+    let cubic = (2.0 * v2 + ((p3 - p1) * amount) as f64)
+        + (2.0 * v1 - 5.0 * v2 + 4.0 * v3 - v4) * amount_squared
+        + (3.0 * v2 - v1 - 3.0 * v3 + v4) * amount_cubed;
+    (0.5 * cubic) as f32
+}
+
+/// `Vector2.CatmullRom` (FNA): `MathHelper.CatmullRom` per axis, X then Y.
 fn catmull_rom(p1: Vec2, p2: Vec2, p3: Vec2, p4: Vec2, t: f32) -> Vec2 {
-    let t2 = t * t;
-    let t3 = t2 * t;
     Vec2::new(
-        0.5 * ((2.0 * p2.x) + (-p1.x + p3.x) * t
-            + (2.0 * p1.x - 5.0 * p2.x + 4.0 * p3.x - p4.x) * t2
-            + (-p1.x + 3.0 * p2.x - 3.0 * p3.x + p4.x) * t3),
-        0.5 * ((2.0 * p2.y) + (-p1.y + p3.y) * t
-            + (2.0 * p1.y - 5.0 * p2.y + 4.0 * p3.y - p4.y) * t2
-            + (-p1.y + 3.0 * p2.y - 3.0 * p3.y + p4.y) * t3),
+        catmull_rom_axis(p1.x, p2.x, p3.x, p4.x, t),
+        catmull_rom_axis(p1.y, p2.y, p3.y, p4.y, t),
     )
 }
 
@@ -893,10 +935,11 @@ pub fn nebula_floater_teleport_burst(
             rng, ctx, world, Vec2::new(x, y), width, height, 242,
             0.0, 0.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.velocity *= 3.0;
-        d.no_gravity = true;
-        d.scale = 2.5;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.velocity *= 3.0;
+            d.no_gravity = true;
+            d.scale = 2.5;
+        }
     }
 }
 
@@ -933,9 +976,10 @@ pub fn king_slime_teleport_ring(
             rng, ctx, world, Vec2::new(x - 20.0, y), width + 40, height, 4,
             vx, vy, 150, color, 2.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.velocity *= vel_mult;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.velocity *= vel_mult;
+        }
     }
 }
 
@@ -962,9 +1006,10 @@ pub fn king_slime_body_drip(
         rng, ctx, world, Vec2::new(x, y), width, height, 4,
         vx, vy, 255, color, scale * 1.2,
     );
-    let d = dust.slot_mut(idx);
-    d.no_gravity = true;
-    d.velocity *= 0.5;
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.no_gravity = true;
+        d.velocity *= 0.5;
+    }
 }
 
 // =====================================================================
@@ -1004,12 +1049,15 @@ pub fn antlion_fall_drip(
         rng, ctx, world, Vec2::new(x - 4.0, y + height - 8.0), width + 8, 24, 32,
         0.0, vy / 2.0, 0, Color::default(), 1.0,
     );
-    let d = dust.slot_mut(idx);
-    d.velocity.x *= 0.4;
-    d.velocity.y *= -1.0;
-    if rng.next_max(2) == 0 {
-        d.no_gravity = true;
-        d.scale += 0.2;
+    // The second `Next(2)` stays unconditional; only the slot write skips.
+    let boost = rng.next_max(2) == 0;
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.velocity.x *= 0.4;
+        d.velocity.y *= -1.0;
+        if boost {
+            d.no_gravity = true;
+            d.scale += 0.2;
+        }
     }
 }
 
@@ -1037,7 +1085,9 @@ pub fn pixie_ambient_drip(
         rng, ctx, world, Vec2::new(x, y), width, height, 55,
         0.0, 0.0, 200, color, 1.0,
     );
-    dust.slot_mut(idx).velocity *= 0.3;
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.velocity *= 0.3;
+    }
 }
 
 /// Site 24866 — the Ice Elemental (169)'s aiStyle-22 ambient drip
@@ -1063,9 +1113,10 @@ pub fn ice_elemental_ambient_drip(
         rng, ctx, world, Vec2::new(x, y), width, height, 92,
         0.0, 0.0, 200, Color::default(), 1.0,
     );
-    let d = dust.slot_mut(idx);
-    d.velocity *= 0.3;
-    d.no_gravity = true;
+    if let Some(d) = dust.slots_mut().get_mut(idx) {
+        d.velocity *= 0.3;
+        d.no_gravity = true;
+    }
 }
 
 /// Sites 37289/37307 — the Shadowflame Apparition (472)'s aiStyle-86
@@ -1110,12 +1161,15 @@ pub fn shadowflame_apparition_spawn_ring(
             rng, ctx, world, Vec2::new(px, py), 1, 1, 27,
             0.0, 0.0, 0, Color::default(), 1.0,
         );
-        let d = dust.slot_mut(idx);
-        d.velocity = vel * -0.3;
-        d.alpha = 100;
-        if rng.next_max(2) == 0 {
-            d.no_gravity = true;
-            d.scale += 0.3;
+        // The post `Next(2)` is unconditional; only the slot write skips.
+        let boost = rng.next_max(2) == 0;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.velocity = vel * -0.3;
+            d.alpha = 100;
+            if boost {
+                d.no_gravity = true;
+                d.scale += 0.3;
+            }
         }
     }
 }
@@ -1148,11 +1202,12 @@ pub fn shadowflame_apparition_fade_drip(
                 rng, ctx, world, Vec2::new(x, y), width, height, 27,
                 0.0, 0.0, 0, Color::default(), 1.0,
             );
-            let d = dust.slot_mut(idx);
-            d.alpha = 100;
-            d.velocity *= 0.3;
-            d.velocity += Vec2::new(vx, vy) * 0.75;
-            d.no_gravity = true;
+            if let Some(d) = dust.slots_mut().get_mut(idx) {
+                d.alpha = 100;
+                d.velocity *= 0.3;
+                d.velocity += Vec2::new(vx, vy) * 0.75;
+                d.no_gravity = true;
+            }
         }
         i += 1.0;
     }
@@ -1181,9 +1236,10 @@ pub fn squidhead_228_ring(
             rng, ctx, world, Vec2::new(x - 10.0, y - 10.0), width + 20, height + 20, 228,
             0.0, 0.0, 100, Color::default(), 2.0,
         );
-        let d = dust.slot_mut(idx);
-        d.no_gravity = true;
-        d.no_light = true;
+        if let Some(d) = dust.slots_mut().get_mut(idx) {
+            d.no_gravity = true;
+            d.no_light = true;
+        }
     }
 }
 

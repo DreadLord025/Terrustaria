@@ -32,9 +32,9 @@
 //! constants, `POST_DRAW_ORDER` and vine crawls all DROP onto the g29/g30
 //! canonicals (contract §1.1); g28's real payload lives in
 //! `tr_render::quality_light` (landed on this branch). The
-//! `ShowUnbreakableWall && wall == 350` debug arm folds into the `:522`
-//! gate comment below (toggle fed `false`, both lanes' recorded
-//! deviation). g32's duplicated area/black-helper/post-order copies DROP
+//! `ShowUnbreakableWall && wall == 350` debug arm is restored at the
+//! `:522` gate below through `DrawLayerInputs::show_unbreakable_wall`
+//! (`DebugOptions.cs:38`, default `false`). g32's duplicated area/black-helper/post-order copies DROP
 //! onto this file (contract §1.3/§2); its framing flags fold onto
 //! [`ScreenDrawArea`].
 //!
@@ -67,14 +67,18 @@
 //! * TimeLogger timestamps / draw-call counters (`:472-473`, `:733-734`
 //!   bookkeeping, `TileDrawingBase.cs:25-51`) are profiler-only — the
 //!   batch restarts are kept as seam calls, the counters are dropped.
-//! * `DebugOptions.ShowUnbreakableWall` (`:522`, wall 350) and
-//!   `hideTiles`/`hideTiles2` have no port toggles — BOTH hide switches are
-//!   fed `false` by the caller (the neutral value: the C# gates are
-//!   `!DebugOptions.hideTiles`/`!hideTiles2`, `Main.cs:65059`/`:65090`),
-//!   like g28's `devLightTilesCheat`.
-//! * The legacy special-point cap (`MAX_SPECIALS_LEGACY` 1000, `:70`,
-//!   `:100-102`) drops the excess instead of throwing
-//!   `IndexOutOfRangeException` (the g30 9000-cap convention).
+//! * `DebugOptions.hideTiles`/`hideTiles2` have no port toggles — BOTH
+//!   hide switches are fed `false` by the caller (the neutral value: the
+//!   C# gates are `!DebugOptions.hideTiles`/`!hideTiles2`,
+//!   `Main.cs:65059`/`:65090`), like g28's `devLightTilesCheat`.
+//! * The `ShowUnbreakableWall && wall == 350` arm of the `:522` gate is
+//!   ported: `DrawLayerInputs::show_unbreakable_wall` (default `false`,
+//!   `DebugOptions.cs:38`) skips wall-350-backed tiles while on.
+//! * Legacy special-point overflow: `AddSpecialLegacyPoint` (`:6729-6734`)
+//!   indexes the fixed `int[1000]` arrays (`:100-102`, `MAX_SPECIALS_LEGACY`
+//!   `:70`) with no guard, so the 1001st write throws
+//!   `IndexOutOfRangeException`; the port panics at the same call instead
+//!   of silently dropping the excess (no cap-drop deviation).
 #![allow(dead_code)] // UNWIRED — see the module doc; the wiring is the pass-family merge step.
 
 use tr_core::World;
@@ -365,8 +369,8 @@ pub(crate) fn layer_cache_clears(solid_layer: bool) -> &'static [LayerCacheClear
 
 /// `AddSpecialLegacyPoint` (`TileDrawing.cs:6729-6734`) + the
 /// `_specialTileX/_specialTileY` arrays (`:100-102`). C# indexes a fixed
-/// 1000-slot array and would throw past the cap; the port drops the
-/// excess (the g30 convention, see the module doc).
+/// 1000-slot array with no guard and throws `IndexOutOfRangeException` on
+/// the 1001st write (`:6731-6733`); the port panics at the same cap.
 #[derive(Default)]
 pub(crate) struct LegacySpecialPoints {
     pub points: Vec<(i32, i32)>,
@@ -374,9 +378,12 @@ pub(crate) struct LegacySpecialPoints {
 
 impl LegacySpecialPoints {
     pub(crate) fn add(&mut self, x: i32, y: i32) {
-        if self.points.len() >= MAX_SPECIALS_LEGACY {
-            return;
-        }
+        assert!(
+            self.points.len() < MAX_SPECIALS_LEGACY,
+            "AddSpecialLegacyPoint: index {} out of bounds for int[{}] (TileDrawing.cs:6731-6733)",
+            self.points.len(),
+            MAX_SPECIALS_LEGACY
+        );
         self.points.push((x, y));
     }
 
@@ -601,6 +608,10 @@ pub(crate) struct DrawLayerInputs {
     pub into_render_targets: bool,
     pub gfx_quality: f32,
     pub dev_light_tiles_cheat: bool,
+    /// `DebugOptions.ShowUnbreakableWall` (`Testing/DebugOptions.cs:38`,
+    /// default `false`) — the `:522` gate's third arm: a tile backed by
+    /// wall 350 is skipped while the debug toggle is on.
+    pub show_unbreakable_wall: bool,
     pub martian_light: f32,
     /// `Main.drawToScreen` — `GetScreenDrawArea(!drawToScreen)` (`:501`).
     pub draw_to_screen: bool,
@@ -696,7 +707,7 @@ pub(crate) trait TilePassSeams {
     /// `Main.instance.DrawTileCracks(1, site)` (`:737-738`) — binds to
     /// `render/tile_cracks.rs::draw_tile_cracks`.
     fn draw_tile_cracks(&mut self, site: CrackSite);
-    /// `base.RestartSpriteBatch()` (`:734`, `TileDrawingBase.cs:43-51`).
+    /// `base.RestartSpriteBatch()` (`:739`, `TileDrawingBase.cs:43-51`).
     fn restart_sprite_batch(&mut self);
     /// `Main.tileBatch.Restart()` (`TileDrawing.cs:451`) — the
     /// `DrawLiquidBehindTiles` batch head. Default no-op so existing
@@ -725,10 +736,12 @@ pub(crate) trait TilePassSeams {
 /// area it walked so the caller can feed the wind grid / liquid passes.
 ///
 /// The `:522` gate (`!active() || IsTileDrawLayerSolid(type) !=
-/// solidLayer`) is applied here through `is_tile_draw_layer_solid` —
+/// solidLayer || (ShowUnbreakableWall && wall == 350)`) is applied here
+/// through `is_tile_draw_layer_solid` —
 /// the caller passes g30's `special_points::is_tile_draw_layer_solid`
 /// at the merge (the five `DrawTileInSolidLayer` overrides win over
-/// `tileSolid`). The `ShowUnbreakableWall` debug arm has no port toggle.
+/// `tileSolid`). The `ShowUnbreakableWall` debug arm reads
+/// `inputs.show_unbreakable_wall`.
 ///
 /// Keep-one receipt (W4-g28 pass 1, both `begin_draw_pass` anchor rows):
 /// the canonical `pub(crate) fn begin_draw_pass(solid_layer, gfx_quality,
@@ -809,15 +822,14 @@ pub(crate) fn draw_layer(
             let Some(tile) = world.tile(x, y) else {
                 continue;
             };
-            // TileDrawing.cs:522 — the active + layer gate.
-            // TileDrawing.cs:522 — the active + layer gate. The full C#
-            // predicate also carries `(DebugOptions.ShowUnbreakableWall &&
-            // tile.wall == 350)` (the g28 `draw_layer_skips` fold, contract
-            // §1.1): no port toggle exists — fed `false`, so the arm is
-            // dead and dropped from the expression (both lanes' recorded
-            // deviation; the g28 witness's wall-350 assertion folds into
-            // `w4_g29_cell_gate_and_solid_liquid_front_step`'s doc).
-            if !tile.active() || is_tile_draw_layer_solid(tile.kind) != inputs.solid_layer {
+            // TileDrawing.cs:522 — the active + layer + debug gate. The
+            // third arm `(DebugOptions.ShowUnbreakableWall && tile.wall ==
+            // 350)` skips a wall-350-backed tile while the toggle is on
+            // (`DebugOptions.cs:38`, default `false`).
+            if !tile.active()
+                || is_tile_draw_layer_solid(tile.kind) != inputs.solid_layer
+                || (inputs.show_unbreakable_wall && tile.wall == 350)
+            {
                 continue;
             }
             // TileDrawing.cs:526-530 — the solid layer's liquid-behind
@@ -958,6 +970,7 @@ mod tests {
             into_render_targets: false,
             gfx_quality: 0.5,
             dev_light_tiles_cheat: false,
+            show_unbreakable_wall: false,
             martian_light: 0.0,
             draw_to_screen: false,
             off_screen_range: 192,
@@ -1232,7 +1245,7 @@ mod tests {
 
     /// Witness: `IsTileDrawLayerSolid` (`TileDrawing.cs:4509-4516`) —
     /// the five explicit `DrawTileInSolidLayer` overrides
-    /// (`TileID.cs:516-528`: 11/470/475/78/579 all `true`) win over
+    /// (`TileID.cs:219-231`: 11/470/475/78/579 all `true`) win over
     /// `Main.tileSolid`; a 0 row means null (no override), NOT false.
     #[test]
     fn w4_g28_the_solid_layer_override_beats_tile_solid() {
@@ -1249,8 +1262,9 @@ mod tests {
     /// Witness: the `:522` skip gate — inactive and layer mismatch.
     /// Retargeted onto the `draw_layer` walk (the gate folded into the
     /// `:522` expression). The C# predicate's third arm
-    /// (`ShowUnbreakableWall && wall == 350`) has no port toggle (see the
-    /// `:748-757` deviation), so it cannot be asserted here.
+    /// (`ShowUnbreakableWall && wall == 350`, `TileDrawing.cs:522`) is
+    /// restored through `DrawLayerInputs::show_unbreakable_wall` and is
+    /// asserted by `w4_g29_unbreakable_wall_debug_arm_skips_wall_350`.
     #[test]
     fn w4_g28_the_skip_gate_matches_the_layer() {
         let mut w = world(64, 64);
@@ -1285,6 +1299,34 @@ mod tests {
         assert!(!r2.log.iter().any(|s| s == "cell 20,20"));
         assert!(!r2.log.iter().any(|s| s == "cell 23,20"));
         assert!(!r2.log.iter().any(|s| s == "cell 21,20"));
+    }
+
+    /// Witness: the `:522` debug arm — with `ShowUnbreakableWall` on
+    /// (`DebugOptions.cs:38`) a tile backed by wall 350 is skipped, wall
+    /// 349 still draws; with the toggle off (default) wall 350 draws.
+    #[test]
+    fn w4_g29_unbreakable_wall_debug_arm_skips_wall_350() {
+        let mut w = world(64, 64);
+        put(&mut w, 20, 20, 1);
+        w.tiles[w.index(20, 20)].wall = 350;
+        put(&mut w, 21, 20, 1);
+        w.tiles[w.index(21, 20)].wall = 349;
+        let solid_fn: fn(u16) -> bool = |k| k == 1;
+        let mut inp = inputs(true);
+        inp.draw_to_screen = true;
+        inp.scaled_position = [320.0, 320.0];
+        inp.scaled_size = [32.0, 16.0];
+        // Toggle ON: wall 350 skipped, wall 349 drawn.
+        inp.show_unbreakable_wall = true;
+        let mut r = Recorder::default();
+        draw_layer(&w, &inp, solid_fn, &mut r);
+        assert!(!r.log.iter().any(|s| s == "cell 20,20"));
+        assert!(r.log.iter().any(|s| s == "cell 21,20"));
+        // Toggle OFF (DebugOptions.cs:38 default): wall 350 draws.
+        inp.show_unbreakable_wall = false;
+        let mut r2 = Recorder::default();
+        draw_layer(&w, &inp, solid_fn, &mut r2);
+        assert!(r2.log.iter().any(|s| s == "cell 20,20"));
     }
 
     /// Witness: the FROZEN `PostDrawTiles(false)` 12-step order
@@ -1493,8 +1535,11 @@ mod tests {
     }
 
     /// Witness (REBIND, contract §1.3): `AddSpecialLegacyPoint`
-    /// (`:6729-6734`) appends without dedup and caps at 1000 (`:70`,
-    /// `:100-102`); the clear resets the count (`:6744`). Retargeted from
+    /// (`:6729-6734`) appends without dedup into the fixed `int[1000]`
+    /// arrays (`:70`, `:100-102`); the C# write is unguarded
+    /// (`:6731-6733`), so the 1001st call throws `IndexOutOfRangeException`.
+    /// The port panics at the same call (no silent drop); the clear resets
+    /// the count (`:6744`). Retargeted from
     /// the dropped `LegacySpecialPoints` onto the g32 `LegacyCaches`
     /// storage canonical.
     #[test]
@@ -1503,10 +1548,16 @@ mod tests {
         p.add_special_legacy_point(1, 2);
         p.add_special_legacy_point(1, 2);
         assert_eq!(p.legacy_points, vec![(1, 2), (1, 2)]);
-        for i in 0..(MAX_SPECIALS_LEGACY + 5) {
+        for i in 0..(MAX_SPECIALS_LEGACY - 2) {
             p.add_special_legacy_point(i as i32, 0);
         }
         assert_eq!(p.legacy_points.len(), MAX_SPECIALS_LEGACY);
+        // The 1001st write is out of bounds in C# (`:6731-6733` on
+        // `new int[1000]`, `:100-102`) — panic, never a silent drop.
+        let over = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            p.add_special_legacy_point(0, 0);
+        }));
+        assert!(over.is_err(), "1001st AddSpecialLegacyPoint must panic like C#");
         p.clear_legacy_cached_draws();
         assert!(p.legacy_points.is_empty());
     }
@@ -1685,11 +1736,11 @@ mod tests {
     /// dense-array skip (out-of-bounds cells never call). The g28
     /// `the_skip_gate_matches_the_layer` fold (contract
     /// §3): the full C# gate also skips `ShowUnbreakableWall && wall ==
-    /// 350` — the toggle is fed false (no port counterpart), so ONLY
-    /// wall 350 with the toggle ON would skip (g28 asserted: wall 350 +
-    /// toggle → skip; wall 349 + toggle → draw; wall 350 + no toggle →
-    /// draw); the port expression drops the dead arm, the layer/active
-    /// assertions below are the surviving half (door-11 override rides
+    /// 350` — restored through `DrawLayerInputs::show_unbreakable_wall`
+    /// and asserted by `w4_g29_unbreakable_wall_debug_arm_skips_wall_350`
+    /// (wall 350 + toggle → skip; wall 349 + toggle → draw; wall 350 + no
+    /// toggle → draw); the layer/active assertions below are the surviving
+    /// half (door-11 override rides
     /// the g30 `the_solid_layer_override_beats_tile_solid` witness).
     #[test]
     fn w4_g29_cell_gate_and_solid_liquid_front_step() {

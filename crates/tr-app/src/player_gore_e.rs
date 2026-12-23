@@ -227,8 +227,10 @@ mod tests {
             gore.slot(0).position,
             Vec2::new(100.0 + px as f32, 200.0 + py as f32)
         );
-        // The post-write: X carries the +direction*2 nudge.
-        assert!(gore.slot(0).velocity.x >= 2.0 - 2.0);
+        // The post-write (`Player.cs:45550-45551`): X carries the
+        // +direction*2 nudge and Y is scaled by 0.3 (direction = 1).
+        assert_eq!(gore.slot(0).velocity.x, _kx as f32 * 0.1 + 2.0);
+        assert_eq!(gore.slot(0).velocity.y, (-_ky as f32 * 0.1) * 0.3);
     }
 
     /// An outer-gate miss draws exactly ONE roll and spawns nothing.

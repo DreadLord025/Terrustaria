@@ -1,11 +1,13 @@
 //! The shimmer transform chain — M7-SHIMMER-1.
 //!
 //! The app half of the shimmer system: `WorldItem.GetShimmered`
-//! (`WorldItem.cs:1691-1849`), the gates around it (`Item.CanShimmer`
-//! `Item.cs:49448-49465`, `ShimmerTransforms.cs`'s lock helpers) and the recipe
+//! (`WorldItem.cs:1723-1885`, `ShimmerEffect` `:1693-1721`), the gates around
+//! it (`Item.CanShimmer` `Item.cs:41639-41655`, `FindDecraftAmount`
+//! `:41657-41665`, `GetShimmerEquivalentType` `:41667-41678`,
+//! `GameContent/ShimmerTransforms.cs`'s lock helpers) and the recipe
 //! reverse-index the decraft reads (`Recipe.UpdateWhichItemsAreCrafted`,
-//! `Recipe.cs:15239-15256`, plus the post-Skeletron/Golem map
-//! `ShimmerTransforms.cs:82-86`).
+//! `Recipe.cs:15241-15258`, plus the post-Skeletron/Golem map
+//! `GameContent/ShimmerTransforms.cs:82-86`).
 //!
 //! The pure data tables (the transform sets) and the liquid predicate live in
 //! [`tr_core::shimmer`]; this module resolves WHICH branch runs and what it
@@ -48,18 +50,18 @@ pub struct ShimmerContext {
 }
 
 /// What one extraction does. `Execute` is the caller's job: the C# branch names
-/// are on the variants so the apply stays 1:1 (`WorldItem.cs:1691-1849`).
+/// are on the variants so the apply stays 1:1 (`WorldItem.cs:1723-1885`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ShimmerOutcome {
     /// No branch applies (the can-shimmer gate refused): the item keeps its
-    /// stack, `shimmerTime` stays where it was (`WorldItem.cs:1696`'s implicit
+    /// stack, `shimmerTime` stays where it was (`WorldItem.cs:1725-1728`'s implicit
     /// `else` — nothing runs).
     Nothing,
     /// The 4986/560 arms refuse because the event is already unlocked/active
-    /// (`:1721-1722`, `:1737-1738`): the item does NOT air out and does not
+    /// (`:1761-1764`, `:1783-1786`): the item does NOT air out and does not
     /// transform — vanilla returns before any change.
     Refused,
-    /// `ItemID.Sets.CommonCoin` (`:1697-1719`): the stack merges by the tier
+    /// `ItemID.Sets.CommonCoin` (`:1729-1751`): the stack merges by the tier
     /// (silver ×100, gold ×10000, platinum ×1000000 after flooring the stack to
     /// 1; copper has NO switch case — it stays ×1) and `AddCoinLuck` spends the
     /// merged stack.
@@ -67,16 +69,16 @@ pub enum ShimmerOutcome {
         /// The tier multiplier (1 / 100 / 10000 / 1000000).
         multiplier: u32,
     },
-    /// `GetTransformToItem` (`:1713-1718`): `SetDefaults(target)`, the stack is
+    /// `GetTransformToItem` (`:1752-1758`): `SetDefaults(target)`, the stack is
     /// preserved, `shimmered = true`.
     Transform { new_type: u16 },
-    /// 4986 (`:1720-1735`): the slime-rainbow unlock — the world flag is set,
+    /// 4986 (`:1759-1780`): the slime-rainbow unlock — the world flag is set,
     /// NPC 681 spawns at the item, the stack drops by one.
     SlimeRainbowUnlock,
-    /// 560 (`:1736-1746`): `Main.StartSlimeRain()`, the stack drops by one
+    /// 560 (`:1781-1797`): `Main.StartSlimeRain()`, the stack drops by one
     /// (or `shimmered = true` when the stack survives).
     SlimeRainStart,
-    /// `makeNPC > 0` (`:1747-1772`): up to `attempts` releases of
+    /// `makeNPC > 0` (`:1798-1820`): up to `attempts` releases of
     /// `ShimmerTransformToNPC[makeNPC]` when set, else `makeNPC` itself, with
     /// `shimmerTransparency = 1f` on the spawned NPC.
     ReleaseNpc {
@@ -85,7 +87,7 @@ pub enum ShimmerOutcome {
         /// How many releases the spawn-slot budget allows (≤ 50 attempts).
         attempts: u32,
     },
-    /// The decraft (`:1773-1828`): `amount` units of the recipe's result are
+    /// The decraft (`:1821-1866`): `amount` units of the recipe's result are
     /// consumed and the ingredients spawn (`amount * stack` per entry, with the
     /// alchemy discount and the `maxStack` chunking — the caller resolves the
     /// list through [`de craft_ingredients`]).
@@ -98,7 +100,7 @@ pub enum ShimmerOutcome {
     },
 }
 
-/// `Item.CanShimmer` (`Item.cs:49448-49465`).
+/// `Item.CanShimmer` (`Item.cs:41639-41655`).
 pub fn can_shimmer(ctx: &ShimmerContext, item_type: u16, stack: u32, make_npc: u16) -> bool {
     let equivalent = shimmer::shimmer_equivalent_type(item_type, false);
     if shimmer::is_transform_locked(equivalent, ctx.downed_moonlord) {
@@ -121,7 +123,7 @@ pub fn can_shimmer(ctx: &ShimmerContext, item_type: u16, stack: u32, make_npc: u
 }
 
 /// `ShimmerTransforms.IsItemDecraftableAndIsDecraftUnlocked`
-/// (`ShimmerTransforms.cs:64-80`): the recipe index exists, is not locked, and
+/// (`GameContent/ShimmerTransforms.cs:64-80`): the recipe index exists, is not locked, and
 /// the stack covers at least one result.
 pub fn is_item_decraftable_and_unlocked(ctx: &ShimmerContext, item_type: u16, stack: u32) -> bool {
     let index =
@@ -136,12 +138,12 @@ pub fn is_item_decraftable_and_unlocked(ctx: &ShimmerContext, item_type: u16, st
     stack / create_stack > 0
 }
 
-/// `ShimmerTransforms.GetDecraftingRecipeIndex` (`ShimmerTransforms.cs:15-31`):
+/// `ShimmerTransforms.GetDecraftingRecipeIndex` (`GameContent/ShimmerTransforms.cs:15-31`):
 /// the `IsCrafted` index, then the world-evil variant preference — a crimson
 /// world takes `IsCraftedCrimson[type]` when set (`:22-25`), a corruption
 /// world `IsCraftedCorruption[type]` (`:26-29`), else the plain index. -1 when
 /// the type has no decrafting recipe. The three sets are
-/// `Recipe.UpdateWhichItemsAreCrafted` (`Recipe.cs:15241-15257`): the LAST
+/// `Recipe.UpdateWhichItemsAreCrafted` (`Recipe.cs:15241-15258`): the LAST
 /// matching row wins per set — the plain set gates on `!notDecraftable`, the
 /// evil sets on the row's `crimson`/`corruption` tag ALONE (no
 /// `notDecraftable` gate there). `world_crimson` is `WorldGen.crimson` — the
@@ -179,7 +181,7 @@ pub fn decrafting_recipe_index(world_crimson: bool, item_type: u16) -> i32 {
     found
 }
 
-/// `ShimmerTransforms.IsRecipeIndexDecraftLocked` (`ShimmerTransforms.cs:47-62`)
+/// `ShimmerTransforms.IsRecipeIndexDecraftLocked` (`GameContent/ShimmerTransforms.cs:47-62`)
 /// with the post-Skeletron/Golem flags from `UpdateRecipeSets`
 /// (`:82-86` — `ContainsIngredient(154)` / `(1101)` per recipe). The C# reads
 /// the live `NPC.downedBoss3`/`NPC.downedGolemBoss` globals directly; the port
@@ -209,7 +211,7 @@ fn recipe_contains_ingredient(recipe: &craft::Recipe, item_type: u16) -> bool {
     recipe.required.iter().any(|r| r.item == item_type)
 }
 
-/// `WorldItem.GetShimmered` (`WorldItem.cs:1691-1849`) as a decision function:
+/// `WorldItem.GetShimmered` (`WorldItem.cs:1723-1885`) as a decision function:
 /// the chain order IS the branch order, and every arm keeps the C#'s exact
 /// guard. `make_npc` is `Item.makeNPC` (the port's generated item data does not
 /// carry the field yet — the release arm is roster-blocked until it does).
@@ -219,7 +221,7 @@ pub fn resolve_shimmer(
     stack: u32,
     make_npc: u16,
 ) -> ShimmerOutcome {
-    // 1. Coins (`:1696-1712`).
+    // 1. Coins (`:1729-1751`).
     let equivalent = shimmer::shimmer_equivalent_type(item_type, false);
     if shimmer::is_common_coin(equivalent) {
         let multiplier = match equivalent {
@@ -230,8 +232,8 @@ pub fn resolve_shimmer(
         };
         return ShimmerOutcome::CoinMerge { multiplier };
     }
-    // 2. Transform to item (`:1720-1726`). The C# resolves the transform on
-    // the EQUIVALENT type (`:1695`) — the trophy/lunar arms read
+    // 2. Transform to item (`:1752-1758`). The C# resolves the transform on
+    // the EQUIVALENT type (`:1725-1727`) — the trophy/lunar arms read
     // `ContentSamples.ItemsByType[shimmerEquivalentType]`
     // (`ShimmerTransforms.cs:95-108`), so the createTile/placeStyle fields
     // come from the equivalent too (the old port read the RAW kind).
@@ -243,21 +245,21 @@ pub fn resolve_shimmer(
             new_type: transform as u16,
         };
     }
-    // 3. 4986 — the slime-rainbow unlock (`:1720-1735`).
+    // 3. 4986 — the slime-rainbow unlock (`:1759-1780`).
     if item_type == 4986 {
         if ctx.unlocked_slime_rainbow {
             return ShimmerOutcome::Refused;
         }
         return ShimmerOutcome::SlimeRainbowUnlock;
     }
-    // 4. 560 — the Slime Rain (`:1736-1746`).
+    // 4. 560 — the Slime Rain (`:1781-1797`).
     if item_type == 560 {
         if ctx.slime_rain {
             return ShimmerOutcome::Refused;
         }
         return ShimmerOutcome::SlimeRainStart;
     }
-    // 5. The makeNPC release (`:1747-1772`) — ≤ 50 attempts.
+    // 5. The makeNPC release (`:1798-1820`) — ≤ 50 attempts.
     if make_npc > 0 {
         let npc_type = {
             let override_type = shimmer::transform_to_npc(make_npc);
@@ -270,8 +272,8 @@ pub fn resolve_shimmer(
         let attempts = stack.min(50);
         return ShimmerOutcome::ReleaseNpc { npc_type, attempts };
     }
-    // 6. The decraft (`:1788-1834`). The C# only checks the index here —
-    // `FindDecraftAmount()` (`Item.cs:49466-49474`) is `stack /
+    // 6. The decraft (`:1821-1866`). The C# only checks the index here —
+    // `FindDecraftAmount()` (`Item.cs:41657-41665`) is `stack /
     // createItem.stack`, which can be 0; the arm still runs (the ingredient
     // walk spawns nothing, `stack -= 0` keeps the drop) and falls through to
     // the shared tail. The `CanShimmer` gate normally refuses such a drop,
@@ -290,7 +292,7 @@ pub fn resolve_shimmer(
 }
 
 /// One decraft ingredient, resolved through the C#'s `requiredItemQuickLookup`
-/// / `customShimmerResults` walk (`WorldItem.cs:1775-1828`): the group entries
+/// / `customShimmerResults` walk (`WorldItem.cs:1821-1866`): the group entries
 /// spend the group's `DecraftItemId` (the cheapest member by value,
 /// `RecipeGroup.cs:57-60`), the plain entries their own id. `units` is
 /// `amount * entry.stack` AFTER the alchemy discount is applied by the caller's
@@ -314,13 +316,13 @@ pub fn group_decraft_item(group_id: u16) -> Option<u16> {
         .min_by_key(|&m| registry::get(m).map_or(0, |d| d.value))
 }
 
-/// The decraft's ingredient list for a recipe index (`WorldItem.cs:1793-1801`'s
+/// The decraft's ingredient list for a recipe index (`WorldItem.cs:1825-1833`'s
 /// `enumerable`), with `units` pre-discount. The `customShimmerResults`
 /// override (`Recipe.cs:78`, `AddCustomShimmerResult` `:174-183`) replaces the
 /// plain `requiredItem` walk when present — the five vanilla rows (Silver
 /// Bullet 278, Crystal Bullet 4915, the copper tools 3509/3506/3507) spend
 /// their authored result list instead (no recipe-group substitution there:
-/// the C# `Select` reads `item.type` directly, `:1796-1800`).
+/// the C# `Select` reads `item.type` directly, `:1828-1832`).
 pub fn decraft_ingredients(recipe_index: usize) -> Vec<DecraftIngredient> {
     let Some(recipe) = craft::RECIPES.get(recipe_index) else {
         return Vec::new();
@@ -349,7 +351,7 @@ pub fn decraft_ingredients(recipe_index: usize) -> Vec<DecraftIngredient> {
         .collect()
 }
 
-/// `WorldItem.ShimmerEffect` (`WorldItem.cs:1661-1689`): the Item176 cue at
+/// `WorldItem.ShimmerEffect` (`WorldItem.cs:1693-1721`): the Item176 cue at
 /// the truncated centre + 20 type-309 dusts, each `scale *= 1.2` and a
 /// `Next(6)` colour pick (0 → (255,255,210), 1 → (190,245,255), 2 →
 /// (255,150,255), default → (190,175,255)). The draws ride the caller's
@@ -409,13 +411,13 @@ fn overflow_protection_offset(kind: u16) -> i32 {
     }
 }
 
-/// `WorldItem.SpawnShimmeredItem` (static, `WorldItem.cs:628-637`):
+/// `WorldItem.SpawnShimmeredItem` (static, `WorldItem.cs:638-648`):
 /// `Item.RequestNewItem(source, center, type, stack, prefix 0,
 /// ownership None, velocity (itemNumber * (itemNumber % 2 * 2 - 1), 0))`
 /// then the modifier writes `shimmerTime = 1, shimmered = true,
 /// shimmerWet = true, wet = true`. The explicit velocity REPLACES the
-/// scatter draws (`Item.cs:49738-49740` — `velocity.HasValue`), so the only
-/// stream draws are the prefix roll's (prefix 0 → none, `Item.cs:518`).
+/// scatter draws (`Item.cs:41930-41932` — `velocity.HasValue`), so the only
+/// stream draws are the prefix roll's (prefix 0 → none, `Item.cs:505-508`).
 /// `item_number` is the C#'s per-chain spawn counter (the decraft's num7,
 /// the NPC drop's 0).
 pub(crate) fn spawn_shimmered_item(
@@ -443,7 +445,7 @@ pub(crate) fn spawn_shimmered_item(
     // `Item.cs:41944` — `timeSinceItemSpawned = OverflowProtectionTimeOffset[type]`
     // runs before the modifier (`:41953`).
     drop.age_ticks = overflow_protection_offset(item_type);
-    // The modifier (`:632-635`).
+    // The modifier (`:643-646`).
     drop.shimmer_time = 1.0;
     drop.shimmered = true;
     drop.shimmer_wet = true;
@@ -459,7 +461,7 @@ pub(crate) fn spawn_shimmered_item(
 /// `:2202-2203`, `:9664-9665`, `:9674-9675`, `:9694`) keyed by the created
 /// item — the port's generated recipe rows carry no `customShimmerResults`
 /// list (`tools/gen_recipes.py` does not extract it yet), so the override
-/// lives here, verbatim. The C# `null` check (`WorldItem.cs:1794`) means an
+/// lives here, verbatim. The C# `null` check (`WorldItem.cs:1826`) means an
 /// EMPTY list never occurs — only these five recipes override.
 fn custom_shimmer_results(create_type: u16) -> Option<&'static [(u16, u32)]> {
     match create_type {
@@ -498,9 +500,9 @@ fn live_context(app: &App) -> ShimmerContext {
 }
 
 /// The app-side apply of [`ShimmerOutcome`] — `WorldItem.GetShimmered`'s
-/// chain tail (`WorldItem.cs:1691-1849`): the coin merge's luck, the transform
+/// chain tail (`WorldItem.cs:1723-1885`): the coin merge's luck, the transform
 /// replace, the two special events, the release spawn and the decraft's
-/// ingredient spawns, then the shared tail (`:1830-1848`).
+/// ingredient spawns, then the shared tail (`:1867-1884`).
 ///
 /// `indices` are the drops whose `shimmer_time` crossed 0.9 this step. The
 /// spawns ride the same 60 Hz step (the C#'s `SyncItem`/net arm is MP-only, so
@@ -512,7 +514,7 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
             continue;
         };
         // The inline transform (`WorldItem.cs:540-544`): `ItemDrop::update_shimmer`
-        // already applied the Transform arm's in-place state (`:1720-1726`)
+        // already applied the Transform arm's in-place state (`:1752-1758`)
         // and the shared tail state (`:1867-1877`) BEFORE this tick's
         // `MoveInWorld` (the repulsion scan and movement saw the transformed
         // drop). Only the tail's app-side effects remain: `ShimmerEffect(Center)`
@@ -538,10 +540,11 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
         let Some(drop_mut) = app.items.get_mut(idx as usize) else {
             continue;
         };
+        let mut tail_at_idx = true;
         match outcome {
             ShimmerOutcome::Nothing | ShimmerOutcome::Refused => {}
             ShimmerOutcome::CoinMerge { multiplier } => {
-                // `WorldItem.cs:1699-1719` — the platinum arm floors the stack
+                // `WorldItem.cs:1729-1751` — the platinum arm floors the stack
                 // to 1 before the multiply; copper (71) has no switch case.
                 let stack = if multiplier == 1_000_000 {
                     drop_mut.count.min(1)
@@ -561,13 +564,13 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 air_out(app, idx);
             }
             ShimmerOutcome::Transform { new_type } => {
-                // `:1720-1726` — `int num = stack; inner.SetDefaults(new);
+                // `:1752-1758` — `int num = stack; inner.SetDefaults(new);
                 // stack = num; shimmered = true`. `SetDefaults` →
-                // `ResetStats` zeroes the prefix (`Item.cs:48968`) alongside
+                // `ResetStats` zeroes the prefix (`Item.cs:41134`) alongside
                 // the per-type stats this drop does not model, and only the
                 // stack is restored — the target ships a prefix-0 default
                 // even when the source was prefixed.
-                // The shared tail (`:1835-1846`) sets shimmerTime = 1 (the
+                // The shared tail (`:1867-1878`) sets shimmerTime = 1 (the
                 // stack survives), shimmerWet/wet, velocity *= 0.1 — applied
                 // by `shimmer_tail` below, not per-arm.
                 drop_mut.kind = new_type;
@@ -575,12 +578,12 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 drop_mut.shimmered = true;
             }
             ShimmerOutcome::SlimeRainbowUnlock => {
-                // `:1727-1748` — the flag, the NPC 681 spawn, the stack--.
+                // `:1759-1780` — the flag, the NPC 681 spawn, the stack--.
                 // The C# `NewNPC((int)Center.X + 4, (int)Center.Y, 681)`
-                // (`:1735`) truncates the pixel coords FIRST and spawns
+                // (`:1767`) truncates the pixel coords FIRST and spawns
                 // DIRECTLY (no `ReleaseNPC` gate); the spawned NPC keeps the
-                // item's velocity (`:1739`) and gets `shimmerTransparency =
-                // 1f` (`:1740`). The spawn takes `app` wholesale, so the
+                // item's velocity (`:1771`) and gets `shimmerTransparency =
+                // 1f` (`:1772`). The spawn takes `app` wholesale, so the
                 // drop borrow ends first.
                 let (c, v) = (drop_mut.center(), drop_mut.vel);
                 app.world.unlocked_slime_rainbow_spawn = true;
@@ -608,7 +611,7 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 // stays un-shimmered (it can transform again next ramp).
             }
             ShimmerOutcome::SlimeRainStart => {
-                // `:1749-1765` — `Main.StartSlimeRain()` (the SP branch's
+                // `:1781-1797` — `Main.StartSlimeRain()` (the SP branch's
                 // duration), the stack-- or `shimmered = true`. The C# call
                 // runs in `WorldItem.UpdateItem` under the `UpdateItems`
                 // swap (`Main.cs:18024`) — the duration draw rides
@@ -630,14 +633,14 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 }
             }
             ShimmerOutcome::ReleaseNpc { npc_type, attempts: _ } => {
-                // `:1766-1787` — the C# loop: `num3 = 50` attempts, `num4` =
+                // `:1798-1820` — the C# loop: `num3 = 50` attempts, `num4` =
                 // the free-slot budget (`GetAvailableAmountOfNPCsToSpawnUpToSlot`
                 // `NPC.cs:80635-80654`), and `stack > 0`; EVERY iteration
                 // decrements all three and the stack BEFORE the release —
                 // a failed release still consumes one unit (the old port
                 // only decremented on success and never ran the budget).
                 // The release position is the TRUNCATED `(int)Center.X,
-                // (int)Bottom.Y` (`:1776`), the override style is 0 when the
+                // (int)Bottom.Y` (`:1809`), the override style is 0 when the
                 // transform map hits, else the item's `placeStyle`.
                 let make_npc = crate::registry::make_npc(app.items[idx as usize].kind);
                 let style = if shimmer::transform_to_npc(make_npc) >= 0 {
@@ -671,10 +674,16 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
                 recipe_index,
                 amount,
             } => {
-                apply_decraft(app, idx, recipe_index, amount);
+                // Returns `false` when a spawn took the source's own `idx`
+                // (full 400-slot pool): the C# source `WorldItem` object is
+                // detached from `Main.item` and still runs the shared tail, so
+                // `apply_decraft` already emitted its `ShimmerEffect` at the
+                // captured source centre and the caller must not call
+                // `shimmer_tail(app, idx)` on the newly spawned drop.
+                tail_at_idx = apply_decraft(app, idx, recipe_index, amount);
             }
         }
-        // `WorldItem.cs:1835-1852` — the shared tail every arm falls through
+        // `WorldItem.cs:1867-1884` — the shared tail every arm falls through
         // to (the two `Refused` early returns and the `Nothing` gate never
         // reach it): `shimmerTime = stack > 0 ? 1 : 0`, `shimmerWet = true`,
         // `wet = true`, `velocity *= 0.1f`, `ShimmerEffect(Center)` (the
@@ -686,7 +695,9 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
         // witness `item_dust::tests::w4_g15_shimmer_effect_burst` now drives
         // directly on this production function (no test-only copy).
         if !matches!(outcome, ShimmerOutcome::Nothing | ShimmerOutcome::Refused) {
-            shimmer_tail(app, idx);
+            if tail_at_idx {
+                shimmer_tail(app, idx);
+            }
             let _ = app.notify_progression_net(27);
         }
     }
@@ -700,39 +711,39 @@ pub(crate) fn apply_due_transforms(app: &mut App, indices: &[u32]) {
 /// The 16x16 item box in pixels (`ItemDrop::SIZE`).
 const SIZE_PX: f32 = crate::item::SIZE;
 
-/// `WorldItem.GetShimmered`'s shared tail (`WorldItem.cs:1835-1852`): the
+/// `WorldItem.GetShimmered`'s shared tail (`WorldItem.cs:1867-1884`): the
 /// `shimmerTime` reset (1 while a stack survives, else 0), the wet flags, the
 /// ×0.1 velocity cut, `ShimmerEffect(Center)` and the final `TurnToAir`.
-/// `SyncItem` (`:1847`) is net-only — the host's snapshot carries the drop.
+/// `SyncItem` (`:1879`) is net-only — the host's snapshot carries the drop.
 fn shimmer_tail(app: &mut App, idx: u32) {
     let (center, alive) = {
         let Some(drop) = app.items.get_mut(idx as usize) else {
             return;
         };
-        // `:1835-1842` — `stack > 0 ? shimmerTime = 1f : 0f`.
+        // `:1867-1874` — `stack > 0 ? shimmerTime = 1f : 0f`.
         drop.shimmer_time = if drop.count > 0 { 1.0 } else { 0.0 };
-        // `:1843-1845` — shimmerWet + wet + the velocity cut (W4-e19: the
+        // `:1875-1877` — shimmerWet + wet + the velocity cut (W4-e19: the
         // per-drop `wet` flag landed with the honey/water gravity arms).
         drop.shimmer_wet = true;
         drop.wet = true;
         drop.vel *= 0.1;
         (drop.center(), drop.count > 0)
     };
-    // `:1846` — `WorldItem.ShimmerEffect(base.Center)` (`:1661-1689`): the
+    // `:1878` — `WorldItem.ShimmerEffect(base.Center)` (`:1693-1721`): the
     // Item176 cue at the TRUNCATED pixel coords + 20 dust 309 (scale ×1.2,
     // the four-colour `Next(6)` switch). The draws ride `UpdateItems`
     // (`Main.cs:17779`'s swap - `GetShimmered` runs inside `UpdateItem`).
     // The keeper is the f47 rng_key form (the NPC drain passes UpdateNpcs);
     // the item chain's stream is UpdateItems (the e19 2-arg copy deduped).
     shimmer_effect(app, center, crate::app::RngKey::UpdateItems);
-    // `:1849-1852` — `stack == 0` → `TurnToAir` (the arm already zeroed the
+    // `:1881-1884` — `stack == 0` → `TurnToAir` (the arm already zeroed the
     // kind/count via `air_out`; the retain sweep drops it).
     if !alive {
         air_out(app, idx);
     }
 }
 
-/// The air-out (`WorldItem.TurnToAir`'s effect on the drop list, `:1845-1848`).
+/// The air-out (`WorldItem.TurnToAir`'s effect on the drop list, `:1881-1884`).
 fn air_out(app: &mut App, idx: u32) {
     if let Some(drop) = app.items.get_mut(idx as usize) {
         drop.kind = 0;
@@ -740,7 +751,7 @@ fn air_out(app: &mut App, idx: u32) {
     }
 }
 
-/// `WorldItem.GetShimmered`'s decraft arm (`:1788-1834`): per ingredient
+/// `WorldItem.GetShimmered`'s decraft arm (`:1821-1866`): per ingredient
 /// `amount * entry.stack` units, the alchemy discount (1/3 of the units dropped,
 /// one `Next(3)` per unit), `maxStack` chunking and the final
 /// `stack -= amount * createItem.stack`.

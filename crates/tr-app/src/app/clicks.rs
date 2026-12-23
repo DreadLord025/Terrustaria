@@ -3729,6 +3729,36 @@ impl App {
         }
     }
 
+    /// The live world/session gates for the Journey duplication search
+    /// (`ItemFilters.BySearch.FitsFilter` → `Main.MouseText_DrawItemTooltip_
+    /// GetLinesInfo`, c22664): the same flags as [`Self::craft_search_ctx`].
+    pub(crate) fn tooltip_world(&self) -> ui::tooltip_lines2::TooltipWorld {
+        ui::tooltip_lines2::TooltipWorld {
+            expert_mode: self.player.as_ref().map_or(false, |p| p.buffs.expert_mode),
+            downed_plant_boss: self.world.downed_plant_boss,
+            downed_dd2_any: self
+                .player
+                .as_ref()
+                .is_some_and(|p| p.downed_dd2_any_difficulty),
+            tenth_anniversary: self
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+            get_good_world: self
+                .world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            mechdusa: self.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+                && self
+                    .world
+                    .seeds
+                    .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY),
+            npc_shop: self.shop_npc.is_some(),
+            master_color: self.master_color,
+            disco: self.disco,
+        }
+    }
+
     /// `NewCraftingUI.UpdateContents` (`NewCraftingUI.cs:589-617`): advance
     /// the persistent `_recipes` / `_filteredRecipes` cache against the raw
     /// `availableRecipe` list. Newly seen recipes are appended (first-seen
@@ -3840,7 +3870,7 @@ impl App {
     ///   * the sign's `OpenSign` toggle while a sign is open
     ///     (`NPCInteractions.cs:15-42`: `Main.editSign ? SubmitSignText :
     ///     IngameFancyUI.OpenVirtualKeyboard(1)`, `:31-41`);
-    ///   * the Dryad's `StardewValleyBit` "Purify" (`NPCInteractions.cs:79-103`),
+    ///   * the Dryad's `StardewValleyBit` "Give Cola" (`NPCInteractions.cs:79-103`, label `StardewTalk.GiveColaButtonText` `:92-95`),
     ///     shown while the cola is held (`CanDryadPlayStardewAnimation`) and
     ///     riding the interaction row BEFORE Close (the `NPCInteractions.All`
     ///     order, `:515-517`) — W4-f30;
@@ -5258,6 +5288,10 @@ impl App {
             .unwrap_or_default();
         self.debug_loadouts_open = true;
         self.debug_loadouts_scroll_drag = None;
+        self.debug_loadouts_back_sounded = false;
+        self.debug_loadouts_handle_hover = false;
+        self.debug_loadouts_search_button_hover = false;
+        self.debug_loadouts_cancel_hover = false;
         let last = self.debug_loadouts_last_search.clone();
         self.set_debug_loadouts_search(last);
     }
@@ -8620,12 +8654,13 @@ impl App {
                 let (sw, sh) = self.hud_screen_size();
                 let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
                 let l = ui::journey::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
-                let items = ui::journey::grid_items(
+                let items = ui::journey::grid_items_world(
                     &self.research,
                     &self.journey.filters,
                     &self.journey.search,
                     self.player.as_ref(),
                     self.active_player_difficulty(),
+                    &self.tooltip_world(),
                 );
                 if let Some(i) = ui::journey::grid_hit(
                     l.list,
@@ -8837,12 +8872,13 @@ impl App {
             let (sw, sh) = self.hud_screen_size();
             let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
             let l = ui::journey::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
-            let items = ui::journey::grid_items(
+            let items = ui::journey::grid_items_world(
                 &self.research,
                 &self.journey.filters,
                 &self.journey.search,
                 self.player.as_ref(),
                 self.active_player_difficulty(),
+                &self.tooltip_world(),
             );
             if let Some(i) =
                 ui::journey::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer())

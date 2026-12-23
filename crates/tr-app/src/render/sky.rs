@@ -106,7 +106,7 @@ pub(crate) fn color_of_the_skies(
         // blood-moon arm (`:65548-65562`) reads `tr_core::sky_color`'s
         // `bg` (the authoritative ramp) and its floor is 25
         // (`:65550-65561`), applied AFTER the moon-phase floor — the
-        // `BloodMoonMonolith` half of the C# gate (`Main.cs:61979`) is
+        // `BloodMoonMonolith` half of the C# gate (`Main.cs:63683`) is
         // unported, the caller passes `World.blood_moon` (W4-g12 doc-sweep).
         let (r, g, b) = if blood_moon {
             // The SAME `SetBackColor` chain the live draw/capture path runs
@@ -211,7 +211,7 @@ pub(crate) fn horizon_phase(moon_phase: i32, day: bool, time: f64) -> usize {
 
 /// `Main.UpdateAtmosphereTransparencyToSkyColor` (`Main.cs:64901-64905`): the
 /// depth factor the horizon visibilities ride. `y` is the camera centre in
-/// world pixels (`Main.cs:61983`).
+/// world pixels (`Main.cs:63687`).
 pub(crate) fn atmosphere_factor(y: f32, world_surface: f64, max_tiles_x: i32) -> f32 {
     // `Main.cs:64903-64905`: the numerator computes in f32, the division by
     // `worldSurface / 5.0` in f64, the result casts back to f32 before the
@@ -222,13 +222,13 @@ pub(crate) fn atmosphere_factor(y: f32, world_surface: f64, max_tiles_x: i32) ->
     atmo.clamp(0.0, 1.0)
 }
 
-/// `NextHorizonRenderer.GetVisibilities` (`NextHorizonRenderer.cs:196-234`):
+/// `NextHorizonRenderer.GetVisibilities` (`NextHorizonRenderer.cs:199-239`):
 /// the sunrise/sunset light-tint strengths, verbatim in f32 (the C# floats).
 /// The mushroom factor (`:203`) and the eclipse kill (`:219-223`) are live
 /// inputs now (W4-g70 lane 8). The `gameMenu && drunkWorldGen` pair
-/// (`:230-233`) is applied by the DRAWING sites ([`menu_visibility_kill`]):
-/// this pure window maths stays menu-agnostic for `modify_horizon_light`'s
-/// callers.
+/// (`:235-238`) is applied by every caller through [`menu_visibility_kill`]:
+/// the drawing sites and `modify_horizon_light` (`ModifyHorizonLight` calls
+/// the same `GetVisibilities`, `:160`).
 pub(crate) fn horizon_visibilities(
     time: f64,
     day: bool,
@@ -267,15 +267,17 @@ pub(crate) fn horizon_visibilities(
     (sunset, sunrise)
 }
 
-/// `NextHorizonRenderer.BlendColor` (`NextHorizonRenderer.cs:183-194`) +
+/// `NextHorizonRenderer.BlendColor` (`NextHorizonRenderer.cs:186-197`) +
 /// `Main.instance.HorizonRenderer.ModifyHorizonLight` (`Main.cs:65640`; body
 /// `NextHorizonRenderer.cs:156-169`): the
 /// mid gradient entries blend into the sky colour at the visibility strengths
 /// — the "HorizonClouds tint". Byte space: `Color.Lerp` truncates each channel
 /// (`(byte)(a + (b - a) * amount)`), and the max-lift target is per channel.
-/// The `ShouldDrawSurfaceBackground` gate (`NextHorizonRenderer.cs:156`) is
-/// the caller's `background_enabled && !remix` (the map-fullscreen case has
-/// no sky pass in the port).
+/// The `ShouldDrawSurfaceBackground` gate (`NextHorizonRenderer.cs:158`,
+/// `Main.cs:61306-61318`) is the caller's `background_enabled`
+/// ([`should_draw_surface_background`]), and `GetVisibilities`' trailing
+/// `gameMenu && drunkWorldGen` kill zeroes both visibilities (`:235-238`).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn modify_horizon_light(
     color: &mut [u8; 3],
     moon_phase: i32,
@@ -285,8 +287,16 @@ pub(crate) fn modify_horizon_light(
     cloud_alpha: f32,
     mushroom: f32,
     eclipse: bool,
+    background_enabled: bool,
+    game_menu: bool,
+    drunk: bool,
 ) {
-    let (sunset, sunrise) = horizon_visibilities(time, day, atmo, cloud_alpha, mushroom, eclipse);
+    if !background_enabled {
+        return;
+    }
+    let (mut sunset, mut sunrise) =
+        horizon_visibilities(time, day, atmo, cloud_alpha, mushroom, eclipse);
+    menu_visibility_kill(&mut sunset, &mut sunrise, game_menu, drunk);
     let idx = horizon_phase(moon_phase, day, time) % 4;
     let blend = |c: &mut [u8; 3], grad: [f32; 3], amount: f32| {
         if amount <= 0.0 {
@@ -302,12 +312,14 @@ pub(crate) fn modify_horizon_light(
 }
 
 /// `Utils.GetLerpValue` in its UNCLAMPED default form (`Utils.cs`
-/// `GetLerpValue(from, to, t, clamped = false)`).
-fn lerp_value_unclamped(from: f32, to: f32, t: f32) -> f32 {
+/// `GetLerpValue(from, to, t, clamped = false)`), the C# DOUBLE overload
+/// (`GetGradientRect` passes the `40.0` double literal and double
+/// `Main.worldSurface`, `NextHorizonRenderer.cs:69`).
+fn lerp_value_unclamped(from: f64, to: f64, t: f64) -> f64 {
     (t - from) / (to - from)
 }
 
-/// `NextHorizonRenderer.GetGradientRect` (`NextHorizonRenderer.cs:72-77`): the
+/// `NextHorizonRenderer.GetGradientRect` (`NextHorizonRenderer.cs:66-72`): the
 /// screen-space rect stretched over the sunrise/sunset sheets and the layer-3
 /// colorgradient wash. `view_top` is `Main.screenPosition.Y`. The C# rect is in
 /// the background's LOGICAL px (`screenWidth/Height = original / RenderZoom`) and
@@ -322,12 +334,19 @@ fn horizon_gradient_rect(
 ) -> [f32; 4] {
     // `Utils.GetLerpValue(40.0, Main.worldSurface, Main.screenPosition.Y / 16f)`
     // — the default overload is UNCLAMPED (`Utils.cs:GetLerpValue(from, to, t,
-    // clamped = false)`), so a high-altitude view top extrapolates past 1 and
-    // the rect slides off-screen instead of pinning at the minimum
-    // (`a17-sky-01-1`).
-    let lerp = lerp_value_unclamped(40.0, world_surface as f32, view_top / 16.0);
+    // clamped = false)`) and the double overload (`40.0`/`worldSurface` are
+    // double; only `screenPosition.Y / 16f` is float, then widened), so a
+    // high-altitude view top extrapolates past 1 and the rect slides off-screen
+    // instead of pinning at the minimum (`a17-sky-01-1`).
+    let lerp = lerp_value_unclamped(40.0, world_surface, f64::from(view_top / 16.0));
     let top = (((1.0 - lerp) * 400.0) as i32).max(0) - 400;
-    [0.0, top as f32 * zoom, screen.x, screen.y + 400.0 * zoom]
+    let logical = logical_screen(screen, zoom);
+    [
+        0.0,
+        top as f32 * zoom,
+        logical.x * zoom,
+        (logical.y + 400.0) * zoom,
+    ]
 }
 
 /// `BackgroundGradientDrawer.GetGradientRect` (`BackgroundGradientDrawer.cs:51-56`):
@@ -343,7 +362,13 @@ fn drawer_gradient_rect(
     let val =
         ((world_surface * 16.0 - view_top as f64 - 2400.0) * 0.1f32 as f64) as i32;
     let top = val.max(0) - 400;
-    [0.0, top as f32 * zoom, screen.x, screen.y + 400.0 * zoom]
+    let logical = logical_screen(screen, zoom);
+    [
+        0.0,
+        top as f32 * zoom,
+        logical.x * zoom,
+        (logical.y + 400.0) * zoom,
+    ]
 }
 
 /// `Color * float` (`Color.cs`): each channel truncates, alpha included. The
@@ -441,7 +466,7 @@ fn sky_sheet_loops(logical_w: f32) -> i32 {
 /// IEEERemainder(screenPosition.X * bgParallax, backgroundWidth[0]) -
 /// backgroundWidth[0] / 2)` — the phase of the tiled `Background_0` strips.
 fn sky_sheet_bg_start_x(logical_left: f32) -> f32 {
-    super::bg::tiled_start_x(
+    super::bg::tiled_start_x_f64(
         logical_left,
         0.1,
         SKY_SHEET_W,
@@ -484,8 +509,8 @@ fn drawer_check_ids(row: usize) -> &'static [i32] {
 /// `NextHorizonRenderer.GetVisibilities`' trailing front-end kill
 /// (`NextHorizonRenderer.cs:235-238`): `if (Main.gameMenu && WorldGen.drunkWorldGen)`
 /// zeroes BOTH visibilities, so a drunk world's menu draws no sunrise/sunset wash.
-/// Applied by the drawing sites (the port's `horizon_visibilities` stays the pure
-/// window maths because `modify_horizon_light`'s callers have no menu flag).
+/// `horizon_visibilities` stays the pure window maths; every caller (the drawing
+/// sites and `modify_horizon_light`) applies this kill.
 fn menu_visibility_kill(sunset: &mut f32, sunrise: &mut f32, game_menu: bool, drunk: bool) {
     if game_menu && drunk {
         *sunset = 0.0;
@@ -695,7 +720,7 @@ pub(crate) fn draw_underworld_background(
     background_enabled: bool,
 ) {
     if !background_enabled {
-        return; // `Main.cs:64050`
+        return; // `Main.cs:65774`
     }
     // `Main.cs:54127`: `screenOffset = screenPosition + (screenWidth>>1,
     // screenHeight>>1)` in the BACKGROUND pass' space (screen / bgZoom).
@@ -860,12 +885,12 @@ pub(crate) struct SkyAssets {
     /// `DrawBackground_DrawUnderworldBlackBox`.
     pub(crate) black_tile: Option<BgTex>,
     pub(crate) sun: Option<BgTex>,
-    /// `Images/Sun3`: the eclipse sun (`Main.cs:62930`).
+    /// `Images/Sun3`: the eclipse sun (`Main.cs:64645`).
     pub(crate) sun_eclipse: Option<BgTex>,
-    /// `Images/Sun2`: the Sunglasses-head sun (`Main.cs:62935`, head == 12).
+    /// `Images/Sun2`: the Sunglasses-head sun (`Main.cs:64650`, head == 12).
     pub(crate) sun_sunglasses: Option<BgTex>,
     /// `Images/Extra_280`: the sunglasses overlay drawn at alpha 100 over the
-    /// Sun2 body (`Main.cs:62950-62952`).
+    /// Sun2 body (`Main.cs:64665-64667`).
     pub(crate) sunglasses_overlay: Option<BgTex>,
     /// `Images/Moon_0..8` (50x400: eight 50 px phase rows); `Main.moonType` picks
     /// the sheet, `Main.moonPhase` the row.
@@ -885,29 +910,29 @@ pub(crate) struct SkyAssets {
     /// W4-f39: `Images/Misc/Sky_Slime_1..4` — the SlimeSky's falling-slime
     /// sheets (`SlimeSky.cs:79-83`), each a 4-row animation strip.
     pub(crate) slime_sky: [Option<BgTex>; 4],
-    /// `NextHorizonRenderer._sunriseTextures` (`NextHorizonRenderer.cs:55-61`):
+    /// `NextHorizonRenderer._sunriseTextures` (`NextHorizonRenderer.cs:41-47`):
     /// `Misc/Sunrise/Sunrise_{Blue,Violet,Yellow,Aluminum}`, indexed by
     /// `Main.HorizonPhase % 4` (`DrawHorizon`, `:99-101`).
     pub(crate) sunrise: [Option<BgTex>; 4],
-    /// `NextHorizonRenderer._sunsetTextures` (`:62-68`):
+    /// `NextHorizonRenderer._sunsetTextures` (`:48-54`):
     /// `Misc/Sunset/Sunset_{Blue,Dark,Pink,Red}`.
     pub(crate) sunset: [Option<BgTex>; 4],
-    /// `NextHorizonRenderer._sunflareGradientTexture` (`:69`):
+    /// `NextHorizonRenderer._sunflareGradientTexture` (`:55`):
     /// `Misc/Sunflare/colorgradient`, the `DrawSurfaceLayer(3)` wash.
     pub(crate) colorgradient: Option<BgTex>,
     /// `BackgroundGradientDrawer._sunflareGradientDitherTexture`:
     /// `Misc/Sunflare/colorgradientdither`, the 13 `BackgroundDrawers`.
     pub(crate) colorgradient_dither: Option<BgTex>,
-    /// `TextureAssets.Background[49]` (`Main.cs:59616`): the rain/graveyard
+    /// `TextureAssets.Background[49]` (`Main.cs:61291`): the rain/graveyard
     /// fog sheet `DrawSurfaceBG` tiles over the horizon.
     pub(crate) fog: Option<BgTex>,
-    /// `TextureAssets.Background[18]`/`[19]` (`Main.cs:59487-59492`): the
+    /// `TextureAssets.Background[18]`/`[19]` (`Main.cs:61156-61161`): the
     /// hallow "holy tiles" distant pair drawn while `SceneMetrics.HolyTileCount`
     /// is positive, tinted by the count-derived `num18`.
     pub(crate) hallow_holy_far: Option<BgTex>,
     pub(crate) hallow_holy_near: Option<BgTex>,
     /// `DrawSurfaceBG_BackMountainsStep1/2`'s evil/crimson rows
-    /// (`Main.cs:59855-59877`, `:59911-59938`): `Background_24` (far) /
+    /// (`Main.cs:61534-61556`, `:61590-61617`): `Background_24` (far) /
     /// `Background_25` (near) for far slots 2, `Background_24`/`Background_42`
     /// for far slot 5 (crimson != 5), and `Background_246`/`247` for far
     /// slot 6 when `hallowBG == 3`.
@@ -919,11 +944,11 @@ pub(crate) struct SkyAssets {
     pub(crate) hallow3_near: Option<BgTex>,
     /// `Main.cloudBGX[2]` (`Main.cs:547`): the wind-driven horizontal phase of
     /// the two storm cloud banks, advanced inside `DrawSurfaceBG`
-    /// (`Main.cs:59387`/`:59422`). Interior-mutable because the bank block runs
+    /// (`Main.cs:61056`/`:61091`). Interior-mutable because the bank block runs
     /// on an immutable `&SkyAssets` (the C# keeps it in a static).
     pub(crate) cloud_bg_x: std::cell::Cell<[f32; 2]>,
     /// `TextureAssets.Underworld[Main.underworldBG[0..5]]`
-    /// (`DrawUnderworldBackgroundLayer`, `Main.cs:52700`): the five hell
+    /// (`DrawUnderworldBackgroundLayer`, `Main.cs:54142`): the five hell
     /// parallax sheets of this world's rolled `setBG(9)` style.
     pub(crate) underworld: [Option<BgTex>; 5],
 }
@@ -1038,8 +1063,8 @@ pub(crate) fn make_sky_assets(atlas: &Atlas, world: &World) -> SkyAssets {
             .map(|i| sky_tex(atlas, &format!("Star_{i}"), None))
             .collect(),
         slime_sky: std::array::from_fn(|i| sky_tex(atlas, &format!("Misc/Sky_Slime_{}", i + 1), None)),
-        // `NextHorizonRenderer.LoadTextures` (`:55-68`): the four sunrise and
-        // four sunset sheets, in the vanilla list order.
+        // `NextHorizonRenderer.LoadTextures` (`NextHorizonRenderer.cs:37-64`):
+        // the four sunrise and four sunset sheets, in the vanilla list order.
         sunrise: ["Blue", "Violet", "Yellow", "Aluminum"]
             .map(|n| sky_tex(atlas, &format!("Misc/Sunrise/Sunrise_{n}"), None)),
         sunset: ["Blue", "Dark", "Pink", "Red"]
@@ -1048,11 +1073,11 @@ pub(crate) fn make_sky_assets(atlas: &Atlas, world: &World) -> SkyAssets {
         colorgradient_dither: sky_tex(atlas, "Misc/Sunflare/colorgradientdither", None),
         // `TextureAssets.Background[49]` (48x1300): the fog sheet.
         fog: sky_tex(atlas, "Background_49", None),
-        // J5-5: the hallow "holy tiles" pair (`Main.cs:59487-59492`).
+        // J5-5: the hallow "holy tiles" pair (`Main.cs:61156-61161`).
         hallow_holy_far: sky_tex(atlas, "Background_18", None),
         hallow_holy_near: sky_tex(atlas, "Background_19", None),
         // J5-6: the evil/crimson/hallow far-mountain rows
-        // (`Main.cs:59855-59877`, `:59911-59938`). Ids 24/25/42/246/247.
+        // (`Main.cs:61534-61556`, `:61590-61617`). Ids 24/25/42/246/247.
         evil_far: sky_tex(atlas, "Background_24", None),
         evil_near: sky_tex(atlas, "Background_25", None),
         crimson_far: sky_tex(atlas, "Background_24", None),
@@ -1073,7 +1098,7 @@ pub(crate) fn make_sky_assets(atlas: &Atlas, world: &World) -> SkyAssets {
 /// instead of re-deriving them from `anim_time`.
 
 /// `NextHorizonRenderer.GetCelestialEffectPower`
-/// (`NextHorizonRenderer.cs:311-321`): the flare strength ramps in over the
+/// (`NextHorizonRenderer.cs:315-325`): the flare strength ramps in over the
 /// first 3600 ticks and out over the last 1800 of each half-day.
 pub(crate) fn celestial_effect_power(time: f64, day: bool) -> f32 {
     let remap = |v: f32, lo: f32, hi: f32, a: f32, z: f32| {
@@ -1087,32 +1112,32 @@ pub(crate) fn celestial_effect_power(time: f64, day: bool) -> f32 {
     }
 }
 
-/// `DrawClouds_Distant`'s cY (`Main.cs:59682-59703`): the UNSCALED cloud Y
+/// `DrawClouds_Distant`'s cY (`Main.cs:61360-61378`): the UNSCALED cloud Y
 /// over `num = backgroundTopMagicNumber * 750 + 830 + scAdj + pushBGTopHack`
-/// (the distant call passes hack 0, `Main.cs:59334`).
+/// (the distant call passes hack 0, `Main.cs:61002`).
 pub(crate) fn cloud_distant_cy(y: f32, magic: f32, sc_adj: f32) -> f32 {
     y + (magic * 750.0 + 830.0 + sc_adj)
 }
 
-/// `DrawClouds_Closer`'s cY (`Main.cs:59663-59680`):
+/// `DrawClouds_Closer`'s cY (`Main.cs:61340-61355`):
 /// `Y * (screenHeight / 600) + num + 200`, `num = bgTopY - 50`.
 pub(crate) fn cloud_closer_cy(y: f32, screen_h: f32, bg_top_y: f32) -> f32 {
     y * (screen_h / 600.0) + (bg_top_y - 50.0) + 200.0
 }
 
-/// `DrawClouds_Closest`'s cY (`Main.cs:59644-59661`):
+/// `DrawClouds_Closest`'s cY (`Main.cs:61320-61338`):
 /// `Y * (screenHeight / 600) - 100 + num`, `num = bgTopY * 1.01 - 150`.
 pub(crate) fn cloud_closest_cy(y: f32, screen_h: f32, bg_top_y: f32) -> f32 {
     y * (screen_h / 600.0) - 100.0 + (bg_top_y * 1.01 - 150.0)
 }
 
-/// The `DrawCloud` colour chain (`NextHorizonRenderer.cs:241-252`), verbatim
-/// byte math: `Cloud.cloudColor(ColorOfTheSkies)` (`Cloud.cs:227-235`, every
+/// The `DrawCloud` colour chain (`NextHorizonRenderer.cs:246-257`), verbatim
+/// byte math: `Cloud.cloudColor(ColorOfTheSkies)` (`Cloud.cs:231-243`, every
 /// channel including alpha truncated through the byte cast), the distant
-/// pass's red/green pull (`OriginalColorsForCloud`, `:254-263`), the
-/// `atmo < 1` dim (`:247-250`, XNA's float `Color * float` truncates each
+/// pass's red/green pull (`OriginalColorsForCloud`, `NextHorizonRenderer.cs:259-268`), the
+/// `atmo < 1` dim (`:252-255`, XNA's float `Color * float` truncates each
 /// channel through the byte cast) and the `globalCloudAlpha` multiply
-/// (`:251`). Returns the tint normalised to `[0, 1]` — the `render/gore.rs`
+/// (`:256`). Returns the tint normalised to `[0, 1]` — the `render/gore.rs`
 /// byte convention.
 pub(crate) fn draw_cloud_color(
     sky: [f32; 3],
@@ -1146,7 +1171,7 @@ pub(crate) fn draw_cloud_color(
     out
 }
 
-/// One `DrawClouds_*` pass (`Main.cs:61345-61366`) over the live 200-slot pool:
+/// One `DrawClouds_*` pass (`Main.cs:61320-61382`) over the live 200-slot pool:
 /// slot order 0..200, the verbatim bucket gate (`cloud_in_bucket` — scale
 /// 1.15f passes BOTH 2 and 3, the C# double/float edge), `cY` from the caller
 /// (each pass's own formula), the screen X straight off `Cloud.position.X`
@@ -1155,7 +1180,7 @@ pub(crate) fn draw_cloud_color(
 /// `ProcessCloudAlpha() * Main.atmo` (`Main.cs:59330`).
 ///
 /// `EndDrawingClouds` → `NextHorizonRenderer.CloudsEnd`
-/// (`NextHorizonRenderer.cs:323-356`) re-draws the buffered sprites through
+/// (`NextHorizonRenderer.cs:327-361`) re-draws the buffered sprites through
 /// the `GameShaders.Misc["HorizonClouds"]` shader — the sun/moon-tinted
 /// cloud shading (the celestial colour + position, the visibility factor
 /// scaled by `1 - cloudBGAlpha`). The port's misc-shader infrastructure is
@@ -1188,7 +1213,7 @@ fn draw_cloud_pass(
             continue;
         }
         // `DrawData(…, position = (X, cY) + asset.Size()/2, origin =
-        // asset.Size()/2, scale, spriteDir)` (`NextHorizonRenderer.cs:244-251`):
+        // asset.Size()/2, scale, spriteDir)` (`NextHorizonRenderer.cs:246-257`):
         // the UNSCALED half-size offset cancels the origin, so the sprite's
         // top-left lands at `(X, cY)` and its centre is the UNSCALED half-size
         // point regardless of `scale`.
@@ -1524,7 +1549,7 @@ pub(crate) fn draw_sky(
     zoom: f32,
     // `Main.GameZoomTarget` (`Clamp(1, 2)`) — `GameViewMatrix.Zoom /
     // BackgroundViewMatrix.Zoom`; the hell stack's `pushUp`
-    // (`DrawUnderworldBackground`, `Main.cs:52670`) reads it.
+    // (`DrawUnderworldBackground`, `Main.cs:54123-54140`) reads it.
     game_zoom: f32,
     screen: Vec2,
     world: &World,
@@ -1642,7 +1667,7 @@ pub(crate) fn draw_sky(
     // `Main.GlobalTimeWrappedHourly` — the lantern glow's hourly bob.
     global_time: f32,
     // `Main.windSpeedCurrent` / `Main.dayRate`: the storm banks' `cloudBGX`
-    // drift (`Main.cs:59387`/`:59422`). Threaded from the live wind state.
+    // drift (`Main.cs:61056`/`:61091`). Threaded from the live wind state.
     wind_speed_current: f32,
     day_rate: i32,
     // `FocusHelper.AllowSkyMovement` (`FocusHelper.cs:11-25`): the cloud-bank
@@ -2475,7 +2500,7 @@ pub(crate) fn draw_surface_bg(
     // `Main.GraveyardVisualIntensity` — the `DrawSurfaceBG_GetFogPower` term.
     graveyard: f32,
     // `Main.windSpeedCurrent` / `Main.dayRate`: the storm banks' `cloudBGX`
-    // drift (`Main.cs:59387`/`:59422`).
+    // drift (`Main.cs:61056`/`:61091`).
     wind_speed_current: f32,
     day_rate: i32,
     // `FocusHelper.AllowSkyMovement`.
@@ -2665,8 +2690,8 @@ pub(crate) fn draw_surface_bg(
         }
     };
     // `DrawSurfaceBG`'s three cloud passes, in the original order: distant
-    // (`Main.cs:59334`, before the storm banks), closer (`Main.cs:59449`,
-    // between the mountain steps) and closest (`Main.cs:59520`, before the front
+    // (`Main.cs:61002`, before the storm banks), closer (`Main.cs:61118`,
+    // between the mountain steps) and closest (`Main.cs:61189`, before the front
     // layers). The live pool's screen X is `Cloud.position.X` itself —
     // `Cloud.UpdateCloudParallax` (`Cloud.cs:295-316`, called per draw at
     // `Main.cs:61833`) already shifted it against the camera pan and
@@ -2720,7 +2745,7 @@ pub(crate) fn draw_surface_bg(
     };
     horizon_layer(r, 0); // `:59332` — before `DrawClouds_Distant`
     if should_draw_surface && view_top < world_surface_px + TILE_PX {
-        // `DrawClouds_Distant` (`Main.cs:59682-59703`): unscaled Y, hack 0.
+        // `DrawClouds_Distant` (`Main.cs:61360-61378`): unscaled Y, hack 0.
         draw_cloud_pass(
             r,
             camera,
@@ -2748,7 +2773,7 @@ pub(crate) fn draw_surface_bg(
         // `colorOfSurfaceBackgroundsBase * num9 * num5` (num9 = the clamped
         // `cloudBGAlpha`, num5 = `ProcessCloudAlpha()*atmo` = the port's
         // `global_cloud_alpha`), and the tiled phase carries the wind-driven
-        // static `Main.cloudBGX[i]` (`:59387`/`:59422`, wrap against
+        // static `Main.cloudBGX[i]` (`:61056`/`:61091`, wrap against
         // `backgroundWidth * bgScale`).
         let mut bgx = sky.cloud_bg_x.get();
         let day_rate = day_rate as f32;
@@ -3982,7 +4007,7 @@ pub(crate) fn draw_surface_bg(
     //
     // NOTE (do not "simplify"): `tint` here is the `atmo`-dimmed sky colour
     // (`draw.rs`'s `atmo_dim_sky`, = `Main.ColorOfTheSkies` AFTER
-    // `UpdateAtmosphereTransparencyToSkyColor`, `Main.cs:61983/63201-63209`).
+    // `UpdateAtmosphereTransparencyToSkyColor`, `Main.cs:63687/64901-64926`).
     // C# then multiplies that already-dimmed colour by `atmo` again at
     // `:61295`, so this is a faithful atmo² on the fog, not a double-apply bug.
     let fog_power = fog_power(cloud_alpha, graveyard);
@@ -4536,11 +4561,11 @@ mod cloud_star_tests {
         // (`NextHorizonRenderer.cs:191-197`): R = 25 + (68-25)*0.5 = 46.5 → 46,
         // G = 35 + 54.5 = 89.5 → 89, B = 35 + 57 = 92.
         let mut c = [25u8, 35, 35];
-        modify_horizon_light(&mut c, 1, true, 1350.0, 1.0, 0.0, 0.0, false);
+        modify_horizon_light(&mut c, 1, true, 1350.0, 1.0, 0.0, 0.0, false, true, false, false);
         assert_eq!(c, [46, 89, 92]);
         // The white noon colour cannot rise (the max blend + zero visibility).
         let mut noon = [255u8, 255, 255];
-        modify_horizon_light(&mut noon, 1, true, 27000.0, 1.0, 0.0, 0.0, false);
+        modify_horizon_light(&mut noon, 1, true, 27000.0, 1.0, 0.0, 0.0, false, true, false, false);
         assert_eq!(noon, [255, 255, 255]);
     }
 

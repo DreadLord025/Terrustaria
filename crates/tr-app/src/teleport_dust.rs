@@ -479,9 +479,11 @@ pub(crate) fn portal_color(color_index: i32, net_mode: i32) -> Color {
 /// (`TeleportPylonsSystem.cs:338-404`): the per-pylon-type colour
 /// (the `TeleportPylonType` byte enum, `TeleportPylonType.cs:3-17`),
 /// one type-43 dust (alpha 254, scale 0.5), velocity ×0.1 then
-/// Y −0.2. The float-ctor colour `new Color(r,g,b,1f)` multiplies by
-/// 255 and truncates (`(byte)(v*255)`); the Snow/Mushroom 1.2 blue
-/// clamps at 255 (XNA's float ctor clamps to [0,1]).
+/// Y −0.2. The float-ctor colour `new Color(r,g,b,1f)` (FNA `Color.cs`:
+/// `Math.Round(MathHelper.Clamp(v, 0f, 1f) * byte.MaxValue)`) multiplies
+/// in f32, clamps to [0,1] and rounds half-to-even — NOT a truncation
+/// (0.05 → 12.75 → 13, 0.5 → 127.5 → 128, 0.3 → 76.5f → 76); the
+/// Snow/Mushroom 1.2 blue clamps to 1 → 255.
 fn pylon_spawn_in_world_dust<R: DustRng>(
     env: &mut TeleportDustEnv<'_, R>,
     tile_style: i32,
@@ -502,7 +504,7 @@ fn pylon_spawn_in_world_dust<R: DustRng>(
         8 => (0.7, 0.7, 0.7),           // Victory
         _ => (1.0, 1.0, 1.0),
     };
-    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round_ties_even() as u8;
     // `:401` — NewDust(TopLeft, W, H, 43, 0, 0, 254, color, 0.5).
     let idx = env.dust.new_dust(
         env.rng,
@@ -882,7 +884,7 @@ mod tests {
             expected.extend(dust_block(10, 10));
         }
         assert_eq!(rng.log, expected, "the colour is computed, not rolled");
-        let want = crate::ui::color::hsl_to_rgb(0.52, 1.0, 0.6, 66);
+        let want = [51u8, 231, 255, 66]; // C# `Main.hslToRgb(0.52f,1f,0.6f)` (`Main.cs:49226-49253`), never the helper itself
         for i in 0..20 {
             let d = dust.slot(i);
             assert_eq!(d.dust_type, 263);
@@ -892,14 +894,13 @@ mod tests {
             assert_eq!(d.scale, 1.2);
             assert_eq!(d.fade_in, 0.4);
         }
-        // Parity: index 2 → portal 0 (the 0.12 hue).
+        // Parity: index 2 → portal 0 (the 0.12 hue) — C# hsl(0.12,1,0.5) = (255,184,0).
         let p0 = portal_color(2, 0);
-        let w0 = crate::ui::color::hsl_to_rgb(0.12, 1.0, 0.5, 66);
-        assert_eq!((p0.r, p0.g, p0.b, p0.a), (w0[0], w0[1], w0[2], 66));
-        // Multiplayer (`netMode != 0`): hue = (0.5 + player*0.16 + portal*0.08) % 1.
+        assert_eq!((p0.r, p0.g, p0.b, p0.a), (255, 184, 0, 66));
+        // Multiplayer (`netMode != 0`): hue = (0.5 + player*0.16 + portal*0.08) % 1,
+        // hsl(0.5,1,0.5) = (0,255,255), alpha 66.
         let mp0 = portal_color(0, 1);
-        let want_mp = crate::ui::color::hsl_to_rgb(0.5, 1.0, 0.5, 66);
-        assert_eq!((mp0.r, mp0.g, mp0.b, mp0.a), (want_mp[0], want_mp[1], want_mp[2], 66));
+        assert_eq!((mp0.r, mp0.g, mp0.b, mp0.a), (0, 255, 255, 66));
     }
 
     /// g61 `w4_g61_teleport_style9_inflate_and_pylon_colour`
@@ -964,7 +965,10 @@ mod tests {
         let d0 = dust.slot(0);
         assert_eq!(d0.dust_type, 43);
         assert_eq!(d0.alpha, 254);
-        assert_eq!((d0.color.r, d0.color.g, d0.color.b, d0.color.a), (12, 204, 76, 255));
+        // FNA `Color(float)`: clamp then half-to-even round
+        // (`Math.Round(Clamp(v,0f,1f) * byte.MaxValue)`, f32 product):
+        // (0.05, 0.8, 0.3) → (12.75, 204, 76.5f) → (13, 204, 76).
+        assert_eq!((d0.color.r, d0.color.g, d0.color.b, d0.color.a), (13, 204, 76, 255));
         let d1 = dust.slot(1);
         assert_eq!((d1.color.r, d1.color.g, d1.color.b, d1.color.a), (255, 255, 255, 255));
     }
@@ -1242,11 +1246,24 @@ mod tests {
         };
         // clock 90 → 90/60 = 1.5 → %1 = 0.5.
         update_npc_teleport_visuals(&mut env, &mut npc, 90.0);
-        let want = crate::ui::color::hsl_to_rgb(0.5, 1.0, 0.75, 0);
+        // C# `Main.hslToRgb(0.5f,1f,0.75f,0)` = (128,255,255,0).
+        let want = [128u8, 255, 255, 0];
         let d = dust.slot(0);
         assert_eq!(d.dust_type, 263);
         assert_eq!((d.color.r, d.color.g, d.color.b, d.color.a), (want[0], want[1], want[2], 0));
         assert_eq!(npc.teleport_time, 1.03 - 0.02 - 0.005);
+    }
+
+    /// Independent C# oracle: `Main.hslToRgb` (`Main.cs:49226-49253`, double
+    /// arithmetic + banker's `Math.Round`) yields these bytes for the
+    /// portal/style-12 hues — pinned as literals, never via the helper.
+    #[test]
+    fn w4_g11u_hsl_to_rgb_csharp_literals() {
+        let hsl = crate::ui::color::hsl_to_rgb;
+        assert_eq!(hsl(0.52, 1.0, 0.6, 66), [51, 231, 255, 66]);
+        assert_eq!(hsl(0.12, 1.0, 0.5, 66), [255, 184, 0, 66]);
+        assert_eq!(hsl(0.5, 1.0, 0.5, 66), [0, 255, 255, 66]);
+        assert_eq!(hsl(0.5, 1.0, 0.75, 0), [128, 255, 255, 0]);
     }
 }
 

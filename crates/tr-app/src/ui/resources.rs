@@ -1328,7 +1328,7 @@ mod s1_e_6_tests {
 
     #[test]
     fn buff_slot_grid_wraps_at_11_with_the_38_50_pitch() {
-        // `Main.cs:43215-43224`: the first row `32 + i*38` at y 76, the wrap
+        // `Main.cs:44352-44360`: the first row `32 + i*38` at y 76, the wrap
         // resets x and steps y by 50.
         assert_eq!(buff_slot_pos(0), [32.0, 76.0]);
         assert_eq!(buff_slot_pos(10), [32.0 + 10.0 * 38.0, 76.0]);
@@ -1338,7 +1338,7 @@ mod s1_e_6_tests {
 
     #[test]
     fn localized_duration_ceilings_the_running_remainder() {
-        // `Lang.cs:1158-1207` with (abbreviated, showAll=false): the biggest
+        // `Lang.cs:1191-1282` with (abbreviated, showAll=false): the biggest
         // unit wins, `time > 1 unit` bumps the count.
         assert!(localized_duration(30).starts_with("30 "), "s: {}", localized_duration(30));
         assert!(localized_duration(90).starts_with("2 "), "m+1: {}", localized_duration(90));
@@ -1347,10 +1347,10 @@ mod s1_e_6_tests {
         assert!(localized_duration(86_400 * 2 + 1).starts_with("3 "), "d+1: {}", localized_duration(86_400 * 2 + 1));
     }
 
-    /// W4-f29 — `Lang.cs:1158-1205` LocalizedDuration's largest-unit +
+    /// W4-f29 — `Lang.cs:1191-1282` LocalizedDuration's largest-unit +
     /// round-up, adapted onto `localized_duration_full` (the death hover's
     /// `(abbreviated: false, showAllAvailableUnits: false)` call,
-    /// `Main.cs:55986`); the process-global LanguageManager takes the
+    /// `Main.cs:57297`/`:57518`); the process-global LanguageManager takes the
     /// `test_lock` (the 9f80c5375 convention).
     #[test]
     fn w4_f29_localized_duration_largest_unit() {
@@ -1380,8 +1380,8 @@ mod s1_e_6_tests {
 
     #[test]
     fn w4_f12_final_buff_time_the_unit_boundaries_and_the_two_tick_gate() {
-        // The W4-f12 final buff-time census (`Main.cs:43321-43324` →
-        // `Lang.LocalizedDuration`, `Lang.cs:1158-1205`): the text is the
+        // The W4-f12 final buff-time census (`Main.cs:44461-44469` →
+        // `Lang.LocalizedDuration`, `Lang.cs:1191-1282`): the text is the
         // duration ONLY when `TryGetBuffTime` yields and the tick count is
         // over 2; the TimeSpan is whole seconds (`buffTimeValue / 60`,
         // integer division). The exact-unit boundaries do NOT bump
@@ -1392,7 +1392,7 @@ mod s1_e_6_tests {
         assert!(localized_duration(3601).starts_with("2 "), "1 h + 1 s ceilings");
         assert!(localized_duration(86_400).starts_with("1 "), "exactly 1 day");
         assert!(localized_duration(86_401).starts_with("2 "), "1 d + 1 s ceilings");
-        // The >2-tick gate (`:43321`): 2 ticks print nothing, 3 print "0 s"
+        // The >2-tick gate (`:44466`): 2 ticks print nothing, 3 print "0 s"
         // (3/60 = 0 whole seconds — the C# prints `0 <ShortSeconds>` too).
         let world = tr_core::World::new("t".into(), 10, 10);
         let mut p = crate::player::Player::spawn(&world);
@@ -1402,13 +1402,13 @@ mod s1_e_6_tests {
             let got = try_get_buff_time(&p, 0, false).filter(|t| *t > 2).map(|t| t / 60);
             assert_eq!(got, want, "ticks {ticks}");
         }
-        // The handler counter beats the duration (`:43317-43320`): buff 64
+        // The handler counter beats the duration (`:44462-44465`): buff 64
         // with an owned projectile prints xN even at 3 ticks.
         p.buffs.buff_type[0] = 64;
         p.buffs.buff_time[0] = 3;
         p.owned_projectile_counts[266] = 2;
         assert_eq!(buff_text(&p, 0).as_deref(), Some("x2"));
-        // Buff 64 is in `Main.buffNoTimeDisplay` (`Main.cs:43295`), so
+        // Buff 64 is in `Main.buffNoTimeDisplay` (`Main.cs:9374`), so
         // `TryGetBuffTime` refuses it even at 3 ticks - the handler text
         // above is the only row.
         assert!(try_get_buff_time(&p, 0, false).is_none(), "64 hides its timer");
@@ -1462,7 +1462,7 @@ mod s1_e_6_tests {
         // `test_register_source` reloads the process-global language manager;
         // hold the guard for the registration and the reads alike.
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
-        // `Main.GetBuffTooltip` (`Main.cs:43254-43289`): the three fed tiers
+        // `Main.GetBuffTooltip` (`Main.cs:44393-44434`): the three fed tiers
         // (26 / 206 / 207) use their `_Expert` rows in expert mode, everything
         // else is the plain description.
         crate::lang::test_register_source(
@@ -1491,7 +1491,7 @@ mod s1_e_6_tests {
         p.buffs.expert_mode = false;
         assert_eq!(buff_tooltip(&p, 26), "Minor improvements to all stats");
         // The `ManaSickness` (94) / `ManaHeat` (396) percentage arms
-        // (`Main.cs:43282`/`:43285`, W4-c26 + the W4-f12 final census):
+        // (`Main.cs:44422`/`:44428`, W4-c26 + the W4-f12 final census):
         // 396's resting `manaHeat = 1` ceils to exactly 100, so the
         // appended text is "0%" — not a bare description.
         assert_eq!(
@@ -1501,7 +1501,7 @@ mod s1_e_6_tests {
     }
 
     /// W4-c26 — `Main.GetBuffTooltip`'s two player-computed percent arms
-    /// (`Main.cs:43282`/`:43285`), the S1-E-6 drops closed now that i19/i52
+    /// (`Main.cs:44422`/`:44428`), the S1-E-6 drops closed now that i19/i52
     /// landed `Player.manaSickReduction`/`manaHeat`. Composed with the
     /// W4-f12 final tooltip census (same arms): the fixture rows are the
     /// retail en-US strings (`Game.json:1083`/`:1342` — Items.json carries
@@ -1521,7 +1521,7 @@ mod s1_e_6_tests {
         );
         let world = tr_core::World::new("t".into(), 10, 10);
         let mut p = crate::player::Player::spawn(&world);
-        // `:43282` — `(int)(manaSickReduction * 100f) + 1`, the +1 AFTER
+        // `:44422` — `(int)(manaSickReduction * 100f) + 1`, the +1 AFTER
         // the truncating cast: 0.25 → 25 + 1 = 26.
         p.mana_sick_reduction = 0.25;
         assert_eq!(buff_tooltip(&p, 94), "Magic damage reduced by 26%");
@@ -1537,7 +1537,7 @@ mod s1_e_6_tests {
         // Zero reduction still appends 1% (the vanilla's floor).
         p.mana_sick_reduction = 0.0;
         assert_eq!(buff_tooltip(&p, 94), "Magic damage reduced by 1%");
-        // `:43285` — `(int)(Math.Ceiling(manaHeat * 100f) - 100.0)`:
+        // `:44428` — `(int)(Math.Ceiling(manaHeat * 100f) - 100.0)`:
         // 1.123 → ceil(112.3…) = 113 − 100 = 13.
         p.mana_heat = 1.123;
         assert_eq!(buff_tooltip(&p, 396), "Magic damage increased by 13%");
@@ -1585,7 +1585,7 @@ mod s1_e_6_tests {
     }
 
     /// W4-c26 — `Main.DrawBuffIcon`'s icon-text selection
-    /// (`Main.cs:43316-43324`): the counter wins, else the over-2-tick
+    /// (`Main.cs:44461-44469`): the counter wins, else the over-2-tick
     /// duration at second resolution (`buffTimeValue / 60`), else nothing.
     #[test]
     fn w4_c26_the_icon_text_prefers_the_counter_then_the_duration() {
@@ -1597,35 +1597,35 @@ mod s1_e_6_tests {
         let world = tr_core::World::new("t".into(), 10, 10);
         let mut p = crate::player::Player::spawn(&world);
         // The handler buff (64 → projectile 266) with a live counter wins
-        // (`:43317-43320` before `:43321`) — 64 is also in the
+        // (`:44462-44465` before `:44466`) — 64 is also in the
         // no-time-display set, so the counter is its ONLY text.
         p.buffs.buff_type[0] = 64;
         p.buffs.buff_time[0] = 6000;
         p.owned_projectile_counts[266] = 2;
         assert_eq!(buff_icon_text(&p, 0, false).as_deref(), Some("x2"));
         // Counter back to zero: 64's duration stays hidden (the
-        // `buffNoTimeDisplay` gate, `:43295`).
+        // `buffNoTimeDisplay` gate, `:9374`).
         p.owned_projectile_counts[266] = 0;
         assert_eq!(buff_icon_text(&p, 0, false), None);
         // A timed buff (1, ObsidianSkin) falls to the duration: 6000 ticks
-        // / 60 = 100 s → "2 m" (the ceiling bump, `Lang.cs:1183-1189`).
+        // / 60 = 100 s → "2 m" (the ceiling bump, `Lang.cs:1245-1268`).
         p.buffs.buff_type[0] = 1;
         assert_eq!(buff_icon_text(&p, 0, false).as_deref(), Some("2 m"));
-        // 2 ticks or fewer: no text (`:43321`'s `> 2`).
+        // 2 ticks or fewer: no text (`:44466`'s `> 2`).
         p.buffs.buff_time[0] = 2;
         assert_eq!(buff_icon_text(&p, 0, false), None);
         // 3 ticks: 3/60 = 0 s → "0 s" — the vanilla draws the zero.
         p.buffs.buff_time[0] = 3;
         assert_eq!(buff_icon_text(&p, 0, false).as_deref(), Some("0 s"));
         // The TryGetBuffTime gates hide it: OnFire (24) sub-10 under the
-        // vampire seed (`:43297-43300`).
+        // vampire seed (`:44442-44445`).
         p.buffs.buff_type[0] = 24;
         p.buffs.buff_time[0] = 9;
         assert_eq!(buff_icon_text(&p, 0, true), None);
         assert!(buff_icon_text(&p, 0, false).is_some(), "no seed, no hide");
     }
 
-    /// W4-c26 — the hover block's name read (`Main.cs:43237`):
+    /// W4-c26 — the hover block's name read (`Main.cs:44376`):
     /// `Lang.GetBuffName(num6)` is the `BuffName.{const}` row, direct — the
     /// c21 accessor lane's `lang::buff_name`, no intermediate table.
     #[test]
@@ -1640,7 +1640,7 @@ mod s1_e_6_tests {
         assert_eq!(crate::lang::buff_name(99999), "");
     }
 
-    /// W4-c26 — the cancel hit-test (`Main.cs:43329`) rides the shared
+    /// W4-c26 — the cancel hit-test (`Main.cs:44474`) rides the shared
     /// `ui::in_rect_strict` seam: open on EVERY edge, at the grid's slot-0
     /// rect. The gate conjunction itself is witnessed at
     /// `app/frame/draw.rs::s1_p_i53_the_cancel_gate_fires_on_press_not_on_release`;

@@ -3559,25 +3559,19 @@ pub fn generate_dungeon_with_data_variables<'p, 'h>(
         }
         // The Dome/Tower entrances are precalculated; their `GenerateEntrance`
         // bodies are still unported, so the fixed carve stays as the stand-in
-        // (drawn AFTER the hall walk so it overwrites the path).
-        let mut y = anchor_y - 8;
-        while y < anchor_y + 30 {
-            for dx in -3..=3 {
-                fill_brick(
-                    world,
-                    anchor_x + dx,
-                    y,
-                    anchor_x + dx,
-                    y,
-                    brick,
-                    cracked,
-                    wall,
-                    false,
-                    world.height - 220,
-                );
-            }
-            y += 1;
-        }
+        // (drawn AFTER the hall walk so it overwrites the path). The brick box
+        // is one rect so `fill_brick` can apply the C# inner-ring wall rule
+        // (`LegacyEntranceDungeonHall.cs:283-305`).
+        fill_brick(
+            world,
+            anchor_x - 3,
+            anchor_y - 8,
+            anchor_x + 3,
+            anchor_y + 29,
+            brick,
+            wall,
+            world.height - 220,
+        );
         for yy in (anchor_y - 7)..(anchor_y + 30) {
             for dx in -1..=1 {
                 if !in_world(world, anchor_x + dx, yy, 0) {
@@ -4212,9 +4206,125 @@ fn late_dual_style0_repair(
     }
 }
 
-/// `DungeonUtils.ChangeTileType` + the `resetTile` interior rule
-/// (`DungeonHall.cs:612-624`): the shell is solid brick (the interior cells
-/// reset their frames), the cracked variant replaces a 1/3 roll.
+/// `DungeonGlobalLateDualDungeonFeatures.cs:30-48` — the style 7/8 arm: an
+/// active tile 59 exposed to air becomes `BrickGrassTileType` over the
+/// style's outer progression bounds (inclusive `Left..=Right`, `Top..=Bottom`).
+fn late_dual_convert_grass(
+    world: &mut World,
+    fp: &super::dungeon_features::DungeonFootprint,
+    grass: u16,
+) {
+    for j in fp.left..=fp.right {
+        for k in fp.top..=fp.bottom {
+            let Some(t) = world.tile(j, k).copied() else {
+                continue;
+            };
+            if t.active() && t.kind == 59 && crate::spread::tile_is_exposed_to_air(world, j, k) {
+                let i = world.index(j, k);
+                world.tiles[i].kind = grass;
+            }
+        }
+    }
+}
+
+/// `LateDualDungeonFeatures_CleanOutEntrancesOfLiquids`
+/// (`DungeonGlobalLateDualDungeonFeatures.cs:96-151`).
+fn late_dual_clean_entrances_of_liquids(world: &mut World, room: &DungeonRoomRecord) {
+    let (left, top, right, bottom) = room.inner;
+    let contains = |x: i32, y: i32| x >= left && x < right && y >= top && y < bottom;
+    let (num, num2, num3, num4) = (left - 1, right + 1, top - 1, bottom + 1);
+    let mut num5 = -1;
+    for i in 0..2 {
+        let num6 = if i == 0 { num } else { num2 };
+        for j in num3..=num4 {
+            if contains(num6, j) {
+                continue;
+            }
+            let active = world.tile(num6, j).is_some_and(|t| t.active());
+            if active {
+                if num5 != -1 {
+                    late_dual_clear_liquid_area(world, num6, (num5 + j - 1) / 2);
+                }
+                num5 = -1;
+            } else if num5 == -1 {
+                num5 = j;
+            }
+        }
+    }
+    let mut num7 = -1;
+    for k in 0..2 {
+        let num8 = if k == 0 { num3 } else { num4 };
+        for l in num..=num2 {
+            if contains(l, num8) {
+                continue;
+            }
+            let active = world.tile(l, num8).is_some_and(|t| t.active());
+            if active {
+                if num7 != -1 {
+                    late_dual_clear_liquid_area(world, (num7 + l - 1) / 2, num8);
+                }
+                num7 = -1;
+            } else if num7 == -1 {
+                num7 = l;
+            }
+        }
+    }
+}
+
+/// `LateDualDungeonFeatures_CleanOutEntrancesOfLiquids_ActuallyClearArea`
+/// (`DungeonGlobalLateDualDungeonFeatures.cs:153-168`): a 61x61 box around
+/// `(x, y)` loses its liquid amount and its liquid kind.
+fn late_dual_clear_liquid_area(world: &mut World, x: i32, y: i32) {
+    const NUM: i32 = 30;
+    for i in -NUM..=NUM {
+        for j in -NUM..=NUM {
+            let Some(t) = world.tile_mut(x + i, y + j) else {
+                continue;
+            };
+            if t.liquid > 0 {
+                t.liquid = 0;
+                t.clear_liquid_kind();
+            }
+        }
+    }
+}
+
+/// `LateDualDungeonFeatures_GrowGrass` (`DungeonGlobalLateDualDungeonFeatures.cs:170-196`):
+/// a style-8 room whose style data has `BrickGrassTileType` turns its
+/// `BrickTileType` cells exposed to air into the grass tile over its
+/// `OuterBounds`.
+fn late_dual_grow_grass(
+    world: &mut World,
+    room: &DungeonRoomRecord,
+    styles: &[super::dungeon_room_content::RoomStyle],
+) {
+    let Some(style) = styles.iter().find(|s| s.style == room.style) else {
+        return;
+    };
+    let Some(grass) = style.brick_grass_tile else {
+        return;
+    };
+    let dirt = style.brick_tile;
+    let (left, top, right, bottom) = room.outer;
+    for i in left..=right {
+        for j in top..=bottom {
+            let Some(t) = world.tile(i, j).copied() else {
+                continue;
+            };
+            if t.active() && t.kind == dirt && crate::spread::tile_is_exposed_to_air(world, i, j) {
+                let idx = world.index(i, j);
+                world.tiles[idx].kind = grass;
+            }
+        }
+    }
+}
+
+/// `DungeonUtils.ChangeTileType` + the `resetTile` / inner-ring wall rule
+/// (`LegacyEntranceDungeonHall.cs:267-308`, `DungeonHall.cs:191-210`): every
+/// brick cell runs the `resetTile: true` reset (`ClearEverything` + active +
+/// slope cleared), and `ChangeWallType` writes the brick wall only on the
+/// inner ring (`x0+1..x1-1` / `y0+1..y1-1`), keeping an existing dungeon wall.
+/// Stand-in for the unported Dome/Tower entrance bodies.
 fn fill_brick(
     world: &mut World,
     x0: i32,
@@ -4222,9 +4332,7 @@ fn fill_brick(
     x1: i32,
     y1: i32,
     brick: u16,
-    cracked: u16,
     wall: u16,
-    cracked_on: bool,
     underworld: i32,
 ) {
     for x in x0..=x1 {
@@ -4233,21 +4341,25 @@ fn fill_brick(
                 continue;
             }
             let i = world.index(x, y);
-            let t = &mut world.tiles[i];
-            t.liquid = 0;
-            let kind = if cracked_on && cracked > 0 && world.frame_important.len() > cracked as usize {
-                cracked
-            } else {
-                brick
-            };
-            t.kind = kind;
-            t.flags |= FLAG_ACTIVE;
-            if world.frame_important.len() > kind as usize {
-                world.frame_important[kind as usize] = true;
+            {
+                let t = &mut world.tiles[i];
+                t.liquid = 0;
+                change_tile_type(t, brick, true);
             }
-            // `ChangeWallType` runs on the inner ring only (`:639-653`;
-            // the shell's cells keep the terrain wall).
-            t.wall = wall;
+            if world.frame_important.len() > brick as usize {
+                world.frame_important[brick as usize] = true;
+            }
+        }
+    }
+    for x in (x0 + 1)..x1 {
+        for y in (y0 + 1)..y1 {
+            if x < 0 || y < 0 || x >= world.width || y >= world.height || y > underworld {
+                continue;
+            }
+            let i = world.index(x, y);
+            if !super::dungeon_features::is_dungeon_wall(world.tiles[i].wall) {
+                change_wall_type(&mut world.tiles[i], wall, false);
+            }
         }
     }
 }

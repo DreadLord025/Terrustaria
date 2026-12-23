@@ -5,10 +5,9 @@
 //!
 //! Status: WIRED (the `ai_005_hover_family` rng thread landed with the E4
 //! batch-2 walker completion — the live caller is `npc.rs::update_hover`
-//! (reached through `ai_005_hover_family`'s `Style5Arm::Hover` arm; the call
-//! sits at `npc.rs:30971`, and `hornet_stinger_ladder` calls it too at
-//! `npc.rs:46225`), which holds the live `UpdateNPCs` stream and calls
-//! `style5_tail` inside `update_hover`, after `hover_dust_wet` and before the
+//! (reached through `ai_005_hover_family`'s `Style5Arm::Hover` arm, which
+//! calls `npc.rs::hornet_stinger_ladder` for the base Hornet) — both hold the
+//! live `UpdateNPCs` stream and call `style5_tail` inside `update_hover`, after `hover_dust_wet` and before the
 //! flee tail (`hover_flee`), draining `out.shot` → `wants_hostile_shot` and
 //! `out.sounds`/`out.sound_pitches` → `wants_sound`
 //! (`NpcSoundCue::Item17Pitched`) → the sim drain).

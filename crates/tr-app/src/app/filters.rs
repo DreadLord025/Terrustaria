@@ -146,6 +146,10 @@ pub(crate) struct SceneVisualInputs<'a> {
     /// `Player.sunScorchCounter` (`Player.cs:2340`) — the HeatDistortion
     /// branches' third term (`SceneState.cs:122,187`). W4-d70 DOC-SWEEP.
     pub(crate) sun_scorch_counter: i32,
+    /// `perspectivePlayer.bloodMoonMonolithShader` (`Player.cs:2018`,
+    /// `ApplyShader` 4054 `:14354-14356`): the third term of
+    /// `ManageSpecialBiomeVisuals("BloodMoon", ...)` (`SceneState.cs:116`).
+    pub(crate) blood_moon_monolith_shader: bool,
     /// `FocusHelper.GameplayActive` (`FocusHelper.cs:11-17`): the window is
     /// selected and the game is not paused. `FocusHelper.UpdateVisualEffects`
     /// gates the Sandstorm/Blizzard texture scroll (`SandstormShaderData.cs:15-18`,
@@ -1000,12 +1004,13 @@ impl FilterDriver {
             inputs.skip_transitions,
         );
         // `SceneState.cs:116`: `Main.bloodMoon || BloodMoonMonolith ||
-        // perspectivePlayer.bloodMoonMonolithShader`. The player
-        // monolith-shader term is not ported (no player monolith-shader state
-        // — c0089, ANALYSIS).
+        // perspectivePlayer.bloodMoonMonolithShader` (the player term is the
+        // `ApplyShader` 4054 flag carried by the inputs).
         self.manage(
             FilterId::BloodMoon,
-            state.blood_moon || metrics.blood_moon_monolith,
+            state.blood_moon
+                || metrics.blood_moon_monolith
+                || inputs.blood_moon_monolith_shader,
             inputs.skip_transitions,
         );
         // `:96`: `Main.UseStormEffects & (ZoneRain && ZoneSnow)` — the Filter
@@ -1720,6 +1725,7 @@ mod tests {
             global_time: 12.5,
             moon_lord_npcs: &[],
             sun_scorch_counter: 0,
+            blood_moon_monolith_shader: false,
             update_visual_effects: true,
         }
     }

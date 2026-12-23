@@ -83,9 +83,9 @@
 //!    [`Style71Outcome`] flags.
 //!
 //! WIRED (S1-D-3 W-9): the roster carries `NpcKind::Sharkron`/
-//! `NpcKind::Sharkron2` (`npc.rs:10384-10385`), the aiStyle axis claims
-//! 71 (`npc.rs:8930`, `71 => self.ai_071_sharkron(world, player)`) and
-//! the kind arm routes both kinds there (`npc.rs:16690`). This module
+//! `NpcKind::Sharkron2` (`npc.rs:1252, 1256`), the aiStyle axis claims
+//! 71 (`npc.rs:10248`, `71 => self.ai_071_sharkron(world, player)`) and
+//! the kind arm routes both kinds there (`npc.rs:20822`). This module
 //! stays the pure port + the minimal seams:
 //! * `Npc` has no `no_tile_collide`/`no_gravity` fields — the arm's
 //!   per-tick writes are RETURNED in [`Style71Outcome`] for the wiring
@@ -454,13 +454,18 @@ mod tests {
         }
     }
 
-    /// A sharkron-shaped NPC: the roster has no Sharkron/Sharkron2
-    /// kind yet, so the fixture rides a placeholder kind with the C#
-    /// box through `size_override`, the 100-HP life and the
-    /// SetDefaults alpha 255.
+    /// A sharkron-shaped NPC: the roster carries the real
+    /// `NpcKind::Sharkron` (372) / `NpcKind::Sharkron2` (373) kinds;
+    /// the fixture pins the C# box (`size_override`), the 100-HP life
+    /// and the SetDefaults alpha 255 from the rows.
     fn shark(npc_type: i32, x: f32, y: f32) -> Npc {
         let d = if npc_type == 372 { &SHARKRON } else { &SHARKRON2 };
-        let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
+        let kind = if npc_type == 372 {
+            NpcKind::Sharkron
+        } else {
+            NpcKind::Sharkron2
+        };
+        let mut n = Npc::new(kind, x, y, 1, 0.0);
         n.size_override = Some((d.width as f32, d.height as f32));
         n.hp = d.life_max;
         n.max_hp = d.life_max;
@@ -680,11 +685,14 @@ mod tests {
     }
 
     /// `NPC.cs:35370-35373` + `:35411-35429` — a dash armed INSIDE
-    /// solid tiles keeps ai[1] = 0 (no armed block on the hand-off
-    /// tick); the next tick's second solid check kills it: hp 0, the
-    /// death flag, and the EARLY RETURN (no rotation write).
+    /// solid tiles keeps ai[1] = 0 (the hand-off skips the 0 → 1 bump)
+    /// and stays UNARMED on the next tick too: the embedded branch only
+    /// fades alpha toward the 150 floor, the `ai[1] >= 1f` kill block
+    /// stays out, so it never dies on its own. Only a forced armed
+    /// state (`ai[1] = 1`) hits the second solid check and kills it:
+    /// hp 0, the death flag, and the EARLY RETURN (no rotation write).
     #[test]
-    fn the_embedded_dash_dies_on_the_next_tick() {
+    fn the_embedded_handoff_stays_unarmed_until_forced() {
         // Shark at (1000, 1000), box 120×24 → tiles x 62..69, y 62..64.
         let w = world_with_tile(65, 63);
         let mut n = shark(372, 1000.0, 1000.0);

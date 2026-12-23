@@ -292,12 +292,12 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             {
                 return false;
             }
-            // `Settings.ToolMode &= ~MultiToolMode.Actuator` (`:46908`) — the
+            // `Settings.ToolMode &= ~MultiToolMode.Actuator` (`:47401`) — the
             // wrench never places actuators; the bit is stripped for the
-            // operation and restored after (`:46917`). The port passes the
+            // operation and restored after (`:47410`). The port passes the
             // masked mode straight through (no global to restore).
             let mode = app.wire_tool_mode & !tr_core::smart_cursor::multi_tool_mode::ACTUATOR;
-            // `ApplyItemTime(sItem)` (`:46906`) rides the caller's plain
+            // `ApplyItemTime(sItem)` (`:47399`) rides the caller's plain
             // wiring-tool cadence (the wrench's 5-tick useTime,
             // `Item.cs:32673`), like the other arms.
             crate::world_sim::wiring::mass_wire_operation(
@@ -311,11 +311,11 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
             true
         }
         WiringTool::Actuator => {
-            // `WorldGen.PlaceActuator` (`Player.cs:46883-46886`; the item arm
+            // `WorldGen.PlaceActuator` (`Player.cs:47376-47379`; the item arm
             // at `:47376`: `sItem.type == 849 && sItem.stack > 0 &&
             // WorldGen.PlaceActuator(num, num2)`). The branch itself
             // decrements nothing, but the Actuator IS `consumable`
-            // (`Item.cs:11331`) and `ApplyItemTime` (:46885) sets
+            // (`Item.cs:11331`) and `ApplyItemTime` (:47378) sets
             // `itemTime == itemTimeMax`, so the generic consumable block
             // (`Player.cs:43691-43736`, same tick, after `ItemCheck_OwnerOnlyCode`)
             // burns one — not ranged/coin, `CanConsumeConsumableItem` true
@@ -355,7 +355,7 @@ pub(crate) fn use_wiring_tool(app: &mut App, tx: i32, ty: i32) -> bool {
 /// int-overload case 0 (`LegacySoundPlayer.cs:440-452`): the `Next(3)` Dig
 /// variation pick + the `Next(-10, 11) * 0.01` pitch on the caller's
 /// `UpdatePlayers` stream (the tools run in `Player.ItemCheck_UseWiringTools`,
-/// `Player.cs:46749-46920`, under the `Main.cs:17754` swap), only AFTER the
+/// `Player.cs:47243-47412`, under the `Main.cs:17754` swap), only AFTER the
 /// attenuation gate (`play_place_sound`, the S1-E-21b path). The Dig slot
 /// Stop/re-creates (research/32 D1/D4); the net message 17 has no wire
 /// flavour in the port (the local wire state is the truth).
@@ -383,9 +383,9 @@ mod tests {
     use tr_core::tile::FLAG_ACTIVE;
 
     /// The Actuation Rod (3620) flips the tile's actuator state
-    /// (`Player.cs:46887-46900` → `Wiring.Actuate`, `Wiring.cs:390-405`),
+    /// (`Player.cs:47381-47395` → `Wiring.Actuate`, `Wiring.cs:390-405`),
     /// and the rod's lock keeps it from flipping the same tile twice
-    /// (`Player.cs:46894-46897`).
+    /// (`Player.cs:47387-47390`).
     #[test]
     fn the_actuation_rod_flips_the_actuator_tile() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -500,7 +500,7 @@ mod tests {
     // --- the wiring tools (`ItemCheck_UseWiringTools`) -------------------
 
     /// The wrench places the red wire and burns one Wire item
-    /// (`Player.cs:46789-46787` — the inventory scan and `PlaceWire`).
+    /// (`Player.cs:47260-47280` — the inventory scan and `PlaceWire`).
     #[test]
     fn the_wrench_places_a_wire_and_consumes_one_wire_item() {
         use tr_core::wiring::WireColor;
@@ -517,7 +517,7 @@ mod tests {
         assert_eq!(app.inventory[app.selected].count, 1, "the tool stays");
     }
 
-    /// Without a Wire item the wrench has nothing to burn (`Player.cs:46791`).
+    /// Without a Wire item the wrench has nothing to burn (`Player.cs:47271`).
     #[test]
     fn the_wrench_without_a_wire_item_places_nothing() {
         let mut app = flow_app(None, vec![], vec![]);
@@ -564,7 +564,7 @@ mod tests {
         );
     }
 
-    /// The cutter's FIRST arm is `KillActuator` (`Player.cs:46857`): a tile
+    /// The cutter's FIRST arm is `KillActuator` (`Player.cs:47350`): a tile
     /// carrying both an actuator and a wire loses the ACTUATOR (dropping item
     /// 849, `WorldGen.cs:58030`), not the wire — the v1 port skipped this arm
     /// and cut the wire instead.
@@ -598,7 +598,7 @@ mod tests {
     }
 
     /// The cutter's wire order is yellow → green → blue → red
-    /// (`Player.cs:46862-46880`): with several colours on one tile the yellow
+    /// (`Player.cs:47355-47374`): with several colours on one tile the yellow
     /// goes first.
     #[test]
     fn the_cutter_takes_the_yellow_wire_first() {
@@ -618,7 +618,7 @@ mod tests {
 
     /// The Actuator item turns the tile into an actuator (`WorldGen.
     /// PlaceActuator`, `WorldGen.cs:58600-58609`) and burns ONE from the stack:
-    /// the branch (`Player.cs:46883-46886`) decrements nothing itself, but the
+    /// the branch (`Player.cs:47376-47379`) decrements nothing itself, but the
     /// Actuator is `consumable` (`Item.cs:11331`) and `ApplyItemTime` sets
     /// `itemTime == itemTimeMax`, so the generic consumable block
     /// (`Player.cs:43691-43736`) spends one the same tick. The v1 port kept the
@@ -770,7 +770,7 @@ mod tests {
         );
     }
 
-    /// `Player.CanDoWireStuffHere` (`Player.cs:46920-46943`): the temple wall
+    /// `Player.CanDoWireStuffHere` (`Player.cs:47414-47437`): the temple wall
     /// (87) refuses the wires while the Golem lives - and ACCEPTS them once
     /// `downedGolemBoss` rides (S1-D-3: the flag exists; the v1 kept the arm
     /// closed forever).
@@ -784,15 +784,15 @@ mod tests {
         app.world.tiles[i].wall = 87;
         assert!(!use_wiring_tool(&mut app, 10, 19));
         assert!(!app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
-        // The Golem downed: the same wall now wires (`:46932`'s gate opens).
+        // The Golem downed: the same wall now wires (`:47431`'s gate opens).
         app.world.downed_golem = true;
         assert!(use_wiring_tool(&mut app, 10, 19));
         assert!(app.world.wires.get(10, 19, tr_core::wiring::WireColor::Red));
     }
 
     /// W4-f11 (fold-133) — the Multicolor Wrench (3625,
-    /// `Player.cs:46903-46918`): the single-cell mass operation places the
-    /// ToolMode channels (Actuator stripped, `:46908`) and bills the wire
+    /// `Player.cs:47396-47411`): the single-cell mass operation places the
+    /// ToolMode channels (Actuator stripped, `:47401`) and bills the wire
     /// stock. The default ToolMode is Red (`WiresUI.cs:94`).
     #[test]
     fn the_multicolor_wrench_places_the_tool_mode_channels() {
@@ -801,7 +801,7 @@ mod tests {
         app.player = Some(crate::player::Player::spawn(&app.world));
         app.inventory[app.selected] = slot(3625, 1);
         app.inventory[10] = slot(WIRE_ITEM, 5);
-        // The Actuator bit is stripped even when set (`:46908`).
+        // The Actuator bit is stripped even when set (`:47401`).
         app.wire_tool_mode = tr_core::smart_cursor::multi_tool_mode::RED
             | tr_core::smart_cursor::multi_tool_mode::ACTUATOR;
         assert!(use_wiring_tool(&mut app, 10, 19));
@@ -839,7 +839,7 @@ mod tests {
     }
 
     /// W4-f11 (fold-133) — the `wireOperationsCooldown` gate
-    /// (`Player.cs:52075-52078`): a standing cooldown refuses the 3625 use
+    /// (`Player.cs:52735-52738`): a standing cooldown refuses the 3625 use
     /// outright.
     #[test]
     fn the_wire_operations_cooldown_refuses_the_wrench() {

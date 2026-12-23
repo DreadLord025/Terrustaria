@@ -2,33 +2,33 @@
 //! sentry arms and their placement/gate helpers, moved verbatim out of the
 //! generic `Item.shoot` firing.
 //!
-//! C# census (`Player.cs`, 1.4.5.8):
-//! * arm A — the placeable staff sentries (`:48189-48212`): items 1572
+//! C# census (`Player.cs`, 1.4.6.2):
+//! * arm A — the placeable staff sentries (`:48751-48774`): items 1572
 //!   (Frost Hydra → 308), 2366 (Queen Spider → 377), 3571 (Rainbow Crystal →
 //!   643), 3569 (Moon Lord Turret → 641), 5119 (Houndius Shootius → 966),
-//!   5463 (Dead Cells Barnacle → 1025). `PickSentryLandingSpot` (`:49525-
-//!   49543`) picks the cursor/tile spot, the spawn drops at `(0, 15)` (the
+//!   5463 (Dead Cells Barnacle → 1025). `PickSentryLandingSpot` (`:50135-
+//!   50153`) picks the cursor/tile spot, the spawn drops at `(0, 15)` (the
 //!   barnacle at `(0, 0)` on the raw mouse Y), `ai0` = 60/90 for the
 //!   1572/5119, `originalDamage = sItem.damage` (the UNSCALED item damage,
-//!   `:47060`/`:48209`), then `UpdateMaxTurrets`.
-//! * arm B — the DD2 tower poppers (`:49057-49094`): items 3818-3820
+//!   `:47554`/`:48771`), then `UpdateMaxTurrets`.
+//! * arm B — the DD2 tower poppers (`:49659-49696`): items 3818-3820
 //!   (Flameburst → 663/665/667), 3824-3826 (Ballista → 677/678/679),
 //!   3829-3831 (Lightning Aura → 688/689/690), 3832-3834 (Explosive Trap →
-//!   691/692/693). `PayDD2CrystalsBeforeUse` (`:42367-42374`) consumes 10
+//!   691/692/693). `PayDD2CrystalsBeforeUse` (`:42770-42777`) consumes 10
 //!   Eternia crystals (3822) in reverse slot order, `FindSentryRestingSpot`
-//!   (`:53015-53059`) picks the ground spot, the per-tier `ai0/ai1/localAI[0]`
+//!   (`:53679-53723`) picks the ground spot, the per-tier `ai0/ai1/localAI[0]`
 //!   payload rides the spawn, `originalDamage = sItem.damage`, then
 //!   `UpdateMaxTurrets`.
-//! * the use gates (`ItemCheck_CheckCanUse_Inner`, `:52079-52111`): the
+//! * the use gates (`ItemCheck_CheckCanUse_Inner`, `:52739-52772`): the
 //!   crystal-payment lock, the `downedDD2EventAnyDifficulty || Ongoing`
-//!   gate, the `WouldSpotOverlapWithSentry` overlap refusal (`:52983-53013`)
+//!   gate, the `WouldSpotOverlapWithSentry` overlap refusal (`:53647-53677`)
 //!   and the solid-tile refusal.
 //!
 //! RNG: NONE of these helpers draws `Main.rand` — the placement scans, the
 //! overlap test, the crystal payment and the spawn payload are pure
 //! arithmetic. The C# sentry spawn makes no crit draw either (`ItemCheck_
-//! Shoot` has none; `Projectile.Damage`'s crit block `Projectile.cs:12890-
-//! 12901` gates on the melee/ranged/magic flags, which no sentry row sets),
+//! Shoot` has none; `Projectile.Damage`'s crit block `Projectile.cs:12847-
+//! 12858` gates on the melee/ranged/magic flags, which no sentry row sets),
 //! so the port's sentry arms skip the generic throw-time crit roll.
 
 use glam::Vec2;
@@ -38,8 +38,8 @@ use tr_core::World;
 use crate::item::ItemSlot;
 use crate::projectile::ProjectilePool;
 
-/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70134-70151`, the indexed
-/// overload `:70492-70504`): active, solid, slopeless (a platform with a top
+/// `WorldGen.SolidTile2(Tile)` (`WorldGen.cs:70895-70912`, the indexed
+/// overload `:71253-71270`): active, solid, slopeless (a platform with a top
 /// slope passes the first disjunct but the port's platforms never carry one),
 /// non-halfBrick, not actuated. Unlike `SolidTile` the solid-top tiles PASS.
 /// An out-of-world cell is refused (the C# try/catch → false); the in-world
@@ -55,7 +55,7 @@ pub(super) fn solid_tile2(world: &World, x: i32, y: i32) -> bool {
         && !t.inactive()
 }
 
-/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70111-70131`): active, solid,
+/// `WorldGen.SolidTile(int, int)` (`WorldGen.cs:70872-70893`): active, solid,
 /// NON-solidTop, non-halfBrick, slopeless, not actuated. Out-of-world → false.
 fn solid_tile(world: &World, x: i32, y: i32) -> bool {
     let Some(t) = world.tile(x, y) else {
@@ -69,8 +69,8 @@ fn solid_tile(world: &World, x: i32, y: i32) -> bool {
         && t.slope() == 0
 }
 
-/// `Collision.SolidTiles(startX, endX, startY, endY)` (`Collision.cs:3455-
-/// 3488`): out of bounds = solid; a cell counts when active, not actuated,
+/// `Collision.SolidTiles(startX, endX, startY, endY)` (`Collision.cs:3468-
+/// 3501`): out of bounds = solid; a cell counts when active, not actuated,
 /// solid and non-solidTop (no slope/half-brick term).
 fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
     if x0 < 0 || x1 >= world.width || y0 < 0 || y1 >= world.height - 40 {
@@ -92,7 +92,7 @@ fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
     false
 }
 
-/// `Player.PickSentryLandingSpot` (`Player.cs:49525-49543`): the placeable
+/// `Player.PickSentryLandingSpot` (`Player.cs:50135-50153`): the placeable
 /// staff sentries' spawn spot. The hover kinds (3571 Rainbow Crystal / 3569
 /// Moon Lord Turret / 5463 Barnacle) skip the ground scan; the rest scan the
 /// cursor column (and its two neighbours) down to the first `SolidTile2`
@@ -102,11 +102,11 @@ fn solid_tiles(world: &World, x0: i32, x1: i32, y0: i32, y1: i32) -> bool {
 pub(super) fn pick_sentry_landing_spot(world: &World, item_kind: u16, cursor: Vec2) -> (f32, f32) {
     let hover = item_kind == 3571 || item_kind == 3569 || item_kind == 5463;
     // `(int)(mouseX + screenPosition.X) / 16` — the C# casts to int BEFORE
-    // the integer divide (`:49528-49529`).
+    // the integer divide (`:50138-50139`).
     let col = (cursor.x as i32) / 16;
     let mut row = (cursor.y as i32) / 16;
     if !hover {
-        // `:49536-49538` — the three-column scan; a null (out-of-world) cell
+        // `:50146` — the three-column scan; a null (out-of-world) cell
         // stops it, exactly like the C# `Main.tile[..] != null` guard.
         while row < world.height - 10
             && world.tile(col, row).is_some()
@@ -125,7 +125,7 @@ pub(super) fn pick_sentry_landing_spot(world: &World, item_kind: u16, cursor: Ve
     (spawn_x, spawn_y)
 }
 
-/// `Player.FindSentryRestingSpot` (`Player.cs:53015-53059`): the DD2 towers'
+/// `Player.FindSentryRestingSpot` (`Player.cs:53679-53723`): the DD2 towers'
 /// ground spot. The cursor is `Main.MouseWorld` pulled into the reachable
 /// area; `worldX = col * 16 + 8`, `pushYUp = 41` with the per-kind offsets
 /// (663/677/678 shift X by the facing; 665 +2 / 667 +3 to pushYUp; the traps
@@ -155,7 +155,7 @@ pub(super) fn find_sentry_resting_spot(
         }
         _ => {}
     }
-    // `:53051-53054` — the scan (the C# `flag` is always false).
+    // `:53715` — the scan (the C# `flag` is always false).
     while row < world.height - 10
         && world.tile(col, row).is_some()
         && !solid_tile2(world, col, row)
@@ -173,7 +173,7 @@ pub(super) fn find_sentry_resting_spot(
     (world_x, world_y, push_y_up)
 }
 
-/// `Player.WouldSpotOverlapWithSentry` (`Player.cs:52983-53013`): the three
+/// `Player.WouldSpotOverlapWithSentry` (`Player.cs:53647-53677`): the three
 /// probe points `(worldX, worldY-8)`, `(worldX±16, worldY-8)` against every
 /// active sentry's hitbox. The lightning-aura hitbox inflates 8 px each side;
 /// every other sentry's hitbox recentres to a fixed 30 px width (only when
@@ -214,7 +214,7 @@ pub(super) fn would_spot_overlap_with_sentry(
     false
 }
 
-/// `Projectile.GetBallistraShotDelay` (`Projectile.cs:68653-68669`): 160
+/// `Projectile.GetBallistraShotDelay` (`Projectile.cs:69713-69729`): 160
 /// stock, 100 with setSquireT3, 60 with ballistaPanic, 30 with both. The
 /// DD2 Ballista popper seeds the tower's `ai[1]` reload with this.
 pub(super) fn ballistra_shot_delay(set_squire_t3: bool, ballista_panic: bool) -> i32 {
@@ -231,7 +231,7 @@ pub(super) fn ballistra_shot_delay(set_squire_t3: bool, ballista_panic: bool) ->
     result
 }
 
-/// `Projectile.GetExplosiveTrapCooldown` (`Projectile.cs:69376-69388`): 90
+/// `Projectile.GetExplosiveTrapCooldown` (`Projectile.cs:70442-70454`): 90
 /// stock, 60 with setHuntressT2, 30 with setHuntressT3. The DD2 Explosive
 /// Trap popper seeds the trap's `localAI[0]` scan cooldown with this.
 pub(super) fn explosive_trap_cooldown(set_huntress_t2: bool, set_huntress_t3: bool) -> i32 {
@@ -245,7 +245,7 @@ pub(super) fn explosive_trap_cooldown(set_huntress_t2: bool, set_huntress_t3: bo
     result
 }
 
-/// `Player.GetRequiredDD2CrystalsToUse` (`Player.cs:42386-42409`): every DD2
+/// `Player.GetRequiredDD2CrystalsToUse` (`Player.cs:42789-42812`): every DD2
 /// tower popper costs 10 Eternia crystals; everything else 0.
 pub(super) fn required_dd2_crystals(item_kind: u16) -> i32 {
     match item_kind {
@@ -254,7 +254,7 @@ pub(super) fn required_dd2_crystals(item_kind: u16) -> i32 {
     }
 }
 
-/// `Player.CountItem(3822, stopCountingAt)` (`Player.cs:9252-9267`) over the
+/// `Player.CountItem(3822, stopCountingAt)` (`Player.cs:9321-9336`) over the
 /// port's split inventory: the 50-grid then the coin/ammo cells (the C# keeps
 /// all 58 in one array). Sums the crystal stacks, stopping at `stop_at`.
 fn count_crystals(inventory: &[ItemSlot], equip: &crate::inv::EquipSlots, stop_at: i32) -> i32 {
@@ -274,7 +274,7 @@ fn count_crystals(inventory: &[ItemSlot], equip: &crate::inv::EquipSlots, stop_a
     num
 }
 
-/// `Player.ConsumeItem(3822, reverseOrder: true)` (`Player.cs:9269-9308`):
+/// `Player.ConsumeItem(3822, reverseOrder: true)` (`Player.cs:9338-9376`):
 /// one crystal off the LAST matching cell (the C# walks 57 → 0; the port's
 /// reverse order is ammo[3..0], coins[3..0], grid[49..0]). A drained cell
 /// turns to air (`SetDefaults(0)`). Returns whether one was consumed.
@@ -289,7 +289,7 @@ fn consume_one_crystal(inventory: &mut [ItemSlot], equip: &mut crate::inv::Equip
         if slot.count > 0 && slot.kind == 3822 {
             slot.count -= 1;
             if slot.count == 0 {
-                // `SetDefaults(0)` (`Player.cs:9287`) resets the WHOLE item, so
+                // `SetDefaults(0)` (`Player.cs:9356`) resets the WHOLE item, so
                 // clear name and prefix too — a drained air cell must not keep
                 // fields from the crystal that was in it.
                 *slot = crate::item::EMPTY_SLOT;
@@ -300,7 +300,7 @@ fn consume_one_crystal(inventory: &mut [ItemSlot], equip: &mut crate::inv::Equip
     false
 }
 
-/// `Player.CheckDD2CrystalPaymentLock` (`Player.cs:42376-42384`): outside the
+/// `Player.CheckDD2CrystalPaymentLock` (`Player.cs:42779-42787`): outside the
 /// event the use is free; during it the inventory must hold the full cost.
 pub(super) fn dd2_crystal_payment_ok(
     inventory: &[ItemSlot],
@@ -315,7 +315,7 @@ pub(super) fn dd2_crystal_payment_ok(
     count_crystals(inventory, equip, required) >= required
 }
 
-/// `Player.PayDD2CrystalsBeforeUse` (`Player.cs:42367-42374`): the
+/// `Player.PayDD2CrystalsBeforeUse` (`Player.cs:42770-42777`): the
 /// UNCONDITIONAL 10-crystal consume (the C# loops `required` times calling
 /// `ConsumeItem`, which no-ops when the stock runs dry).
 pub(super) fn pay_dd2_crystals(
@@ -330,14 +330,14 @@ pub(super) fn pay_dd2_crystals(
 }
 
 /// The DD2-turret use gates of `ItemCheck_CheckCanUse_Inner` (`Player.cs:
-/// 52079-52111`), folded into one refusal test for a DD2 popper:
-/// * `:52079` the crystal-payment lock;
-/// * `:52083-52086` `!downedDD2EventAnyDifficulty && !Ongoing` refuses (the
+/// 52739-52772`), folded into one refusal test for a DD2 popper:
+/// * `:52739` the crystal-payment lock;
+/// * `:52743-52746` `!downedDD2EventAnyDifficulty && !Ongoing` refuses (the
 ///   port reads the world's three tier flags — the C# player field is their
-///   per-tick latch, `:24450-24453` / `DD2Event.cs:89-99`);
-/// * `:52087-52094` during the event, an overlap with an existing sentry at
+///   per-tick latch, `:24629-24632` / `DD2Event.cs:90-100`);
+/// * `:52747-52754` during the event, an overlap with an existing sentry at
 ///   the resting spot refuses (the aura kinds inflate the probe);
-/// * `:52095-52111` the resting spot's tile-above-ground must be clear: the
+/// * `:52755-52772` the resting spot's tile-above-ground must be clear: the
 ///   aura kinds test a 3-tall `SolidTiles` column, the rest a single
 ///   `SolidTile`.
 ///
@@ -369,7 +369,7 @@ pub(super) fn dd2_sentry_can_use(
     if dd2_ongoing && would_spot_overlap_with_sentry(pool, wx, wy, lightning) {
         return false;
     }
-    // `:52097-52110` — the tile-above-ground refusal (runs regardless of the
+    // `:52757-52771` — the tile-above-ground refusal (runs regardless of the
     // event, the C# `num == Main.myPlayer` arm).
     let tx = wx / 16;
     let ty = wy / 16 - 1;
@@ -416,7 +416,7 @@ mod tests {
         vec![crate::item::EMPTY_SLOT; 50]
     }
 
-    /// `PickSentryLandingSpot` (`:49525-49543`): the falling kinds scan to the
+    /// `PickSentryLandingSpot` (`:50135-50153`): the falling kinds scan to the
     /// floor and step one row up (`spawnY = (300-1)*16 - 24 = 4760`); the
     /// hover kinds keep the cursor row (`spawnY = row*16 - 24`).
     #[test]
@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(by, 250.0 * 16.0 - 24.0, "the barnacle hovers too");
     }
 
-    /// `FindSentryRestingSpot` (`:53015-53059`): the Flameburst T1 (663)
+    /// `FindSentryRestingSpot` (`:53679-53723`): the Flameburst T1 (663)
     /// shifts X by the facing and lands `pushYUp = 41 - 14 = 27`; the T2/T3
     /// add 2/3; the traps reset to 20 + 2 - 14 = 8. `worldY = floorRow*16`.
     /// The cursor first rides `LimitPointToPlayerReachableArea`: on this
@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(bp, 27);
     }
 
-    /// `WouldSpotOverlapWithSentry` (`:52983-53013`): a sentry whose 30-px
+    /// `WouldSpotOverlapWithSentry` (`:53647-53677`): a sentry whose 30-px
     /// recentred hitbox covers a probe refuses; the aura's `Inflate(8, 0)`
     /// widens the RAW box 8 px each side (the C# `else if` — the recentre is
     /// skipped entirely on the aura branch). A clear spot passes.
@@ -481,7 +481,7 @@ mod tests {
         assert!(would_spot_overlap_with_sentry(&pool, 130, 108, false));
         // A probe well outside passes.
         assert!(!would_spot_overlap_with_sentry(&pool, 400, 108, false));
-        // The aura branch (`:52995-52998`): `hitbox.Inflate(8, 0)` on the RAW
+        // The aura branch (`:53661`): `hitbox.Inflate(8, 0)` on the RAW
         // box — the Hydra's [100,180) becomes [92,188). Probe (95,100) is
         // inside the inflated box but OUTSIDE the plain recentred [125,155):
         // the inflate widens the catch.
@@ -502,7 +502,7 @@ mod tests {
         let _ = (hydra, aura);
     }
 
-    /// `GetRequiredDD2CrystalsToUse` (`:42386-42409`): the 12 poppers cost 10,
+    /// `GetRequiredDD2CrystalsToUse` (`:42789-42812`): the 12 poppers cost 10,
     /// everything else 0.
     #[test]
     fn the_crystal_cost_is_ten_for_every_popper() {
@@ -513,8 +513,8 @@ mod tests {
         assert_eq!(required_dd2_crystals(0), 0);
     }
 
-    /// `PayDD2CrystalsBeforeUse` (`:42367-42374`) + `ConsumeItem` reverse
-    /// order (`:9269-9308`): the consume drains the LAST cells first (ammo →
+    /// `PayDD2CrystalsBeforeUse` (`:42770-42777`) + `ConsumeItem` reverse
+    /// order (`:9338-9376`): the consume drains the LAST cells first (ammo →
     /// coins → grid) and turns a drained cell to air.
     #[test]
     fn the_payment_drains_reverse_and_airs_the_empty_cell() {
@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(inv[0].count, 2, "the remainder comes off the first grid cell");
     }
 
-    /// `CheckDD2CrystalPaymentLock` (`:42376-42384`): free outside the event,
+    /// `CheckDD2CrystalPaymentLock` (`:42779-42787`): free outside the event,
     /// the full cost required during it.
     #[test]
     fn the_payment_lock_gates_on_the_event() {
@@ -549,8 +549,8 @@ mod tests {
         assert!(!dd2_crystal_payment_ok(&inv, &equip, 3818, true), "9 < 10");
     }
 
-    /// `GetBallistraShotDelay` (`Projectile.cs:68653-68669`) and
-    /// `GetExplosiveTrapCooldown` (`:69376-69388`): the set/panic ladders.
+    /// `GetBallistraShotDelay` (`Projectile.cs:69713-69729`) and
+    /// `GetExplosiveTrapCooldown` (`:70442-70454`): the set/panic ladders.
     #[test]
     fn the_reload_ladders_match_the_csharp_overrides() {
         assert_eq!(ballistra_shot_delay(false, false), 160);
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(explosive_trap_cooldown(true, true), 30, "T3 wins over T2");
     }
 
-    /// The `:52083-52086` downed gate: a DD2 popper refuses before any tier is
+    /// The `:52743-52746` downed gate: a DD2 popper refuses before any tier is
     /// downed and outside the event; a downed tier or a live event opens it.
     #[test]
     fn the_dd2_use_needs_a_downed_tier_or_a_live_event() {

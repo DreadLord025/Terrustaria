@@ -1,10 +1,10 @@
-//! The animated-tile animator — `Main.AnimateTiles` (`Main.cs:18516-19304`).
+//! The animated-tile animator — `Main.AnimateTiles` (`Main.cs:18796-19584`).
 //!
 //! C# advances the global per-type animation rows `Main.tileFrame[type]` with
 //! the per-type tick counters `Main.tileFrameCounter[type]` once per client
-//! update (`Main.cs:17150`, inside `DoUpdate`, after `DoUpdate_AnimateWalls`).
+//! update (`Main.cs:17425`, inside `DoUpdate`, after `DoUpdate_AnimateWalls`).
 //! `GetTileDrawData` then keys its source rows on `Main.tileFrame[typeCache]`
-//! (`TileDrawing.cs:4533`), which the port's [`crate::drawdata::draw_data`]
+//! (`TileDrawing.cs:4573`), which the port's [`crate::drawdata::draw_data`]
 //! receives as its `tile_frame` argument. This module owns that state;
 //! WIRED since S1-G-1f (2026-11-19): `App::animate_tiles_phase` ticks it on
 //! the 60 Hz accumulator beside the waterfalls, `render/tiles.rs::draw_tiles`
@@ -12,14 +12,14 @@
 //! the drawdata dispatch, and the G6 `WorldFrameKey::tile_anim` covers the
 //! state via [`TileAnimator::anim_key`] gated on [`TileAnimator::is_animated_kind`].
 //!
-//! Determinism: the two `Main.rand` draws (tiles 453/456, `Main.cs:19109`,
-//! `:19118`) and the weather-vane bob roll (`Main.cs:19325`) take the caller's
+//! Determinism: the two `Main.rand` draws (tiles 453/456, `Main.cs:19389`,
+//! `:19398`) and the weather-vane bob roll (`Main.cs:19605`) take the caller's
 //! [`UnifiedRandom`] — the port's exact `Main.rand` Knuth subtractive stream —
 //! in source order. No other RNG is touched; tile framing (`framing.rs`) is
 //! untouched.
 //!
-//! The trailing `Main.AnimateTiles_CritterCages()` (`Main.cs:19303`, body
-//! `:13511-16596`) is ported in [`crate::critter_cage_anim`] (W4-g34) — it
+//! The trailing `Main.AnimateTiles_CritterCages()` (`Main.cs:19583`, body
+//! defined at `:13784`) is ported in [`crate::critter_cage_anim`] (W4-g34) — it
 //! animates the separate `Main.*CageFrame[]` cage-entity arrays, not
 //! `tileFrame[]`, gated on the `Main.critterCage` proximity flag. It ticks
 //! beside this animator in `App::animate_tiles_phase` on the same
@@ -29,10 +29,10 @@
 use crate::tiledata::TILE_COUNT;
 use crate::unified_random::UnifiedRandom;
 
-/// `Main.tileFrame` / `Main.tileFrameCounter` (`Main.cs:1596-1597`, allocated
-/// `new int[TileID.Count]` at `Main.cs:66976-66977`) plus
-/// `Main.weatherVaneBobframe` (`Main.cs:2237`). All zero-initialised once by
-/// the boot path (`Initialize_AlmostEverything`, `Main.cs:8393-8394`); they
+/// `Main.tileFrame` / `Main.tileFrameCounter` (`Main.cs:1696-1698`, allocated
+/// in place as `new int[TileID.Count]`) plus `Main.weatherVaneBobframe`
+/// (`Main.cs:2419`). All zero-initialised once by the boot path
+/// (`Initialize_AlmostEverything`, `Main.cs:8679-8680`); they
 /// are PROCESS state, never re-zeroed by `LoadWorld`/`clearWorld`.
 #[derive(Clone, Debug)]
 pub struct TileAnimator {
@@ -40,7 +40,7 @@ pub struct TileAnimator {
     pub tile_frame: [i32; TILE_COUNT],
     /// `Main.tileFrameCounter[type]` — the per-type tick counter.
     pub tile_frame_counter: [i32; TILE_COUNT],
-    /// `Main.weatherVaneBobframe` (`Main.cs:2237`, reset `:67242`).
+    /// `Main.weatherVaneBobframe` (`Main.cs:2419`).
     pub weather_vane_bobframe: i32,
 }
 
@@ -59,7 +59,7 @@ impl TileAnimator {
         }
     }
 
-    /// The process-boot zeroing (`Main.cs:8393-8394`, called once from
+    /// The process-boot zeroing (`Main.cs:8679-8680`, called once from
     /// `Initialize_AlmostEverything`): every `tileFrame[l]` and
     /// `tileFrameCounter[l]` back to 0. There is no world-load caller.
     pub fn reset(&mut self) {
@@ -93,7 +93,7 @@ impl TileAnimator {
     }
 
     /// Every tile kind [`Self::animate_tiles`] writes a frame or counter
-    /// for (the `Main.AnimateTiles` body, `Main.cs:18516-19304`, including
+    /// for (the `Main.AnimateTiles` body, `Main.cs:18796-19584`, including
     /// the mirrors 665/696/271/581/355 and the weather vane 490 whose bob
     /// rides `weather_vane_bobframe`). The G6 gate
     /// (`WorldFrameKey::tile_anim`) keys on the animator state only when
@@ -204,7 +204,7 @@ impl TileAnimator {
     }
 
     /// The `tile_frame` argument for [`crate::drawdata::draw_data`]:
-    /// `Main.tileFrame[kind]` (`TileDrawing.cs:4533`).
+    /// `Main.tileFrame[kind]` (`TileDrawing.cs:4573`).
     pub fn animation_row(&self, kind: u16) -> i32 {
         self.tile_frame[kind as usize]
     }

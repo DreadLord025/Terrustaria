@@ -1,23 +1,23 @@
 //! The aiStyle-10 machine (S1-D-3 aiStyle-10 slice, code-only mode) —
-//! `NPC.AI()`'s `if (this.aiStyle == 10)` arm (`NPC.cs:21572-21918`),
+//! `NPC.AI()`'s `if (this.aiStyle == 10)` arm (`NPC.cs:21676-22026`),
 //! shared by exactly three kinds (`SetDefaults`' `aiStyle = 10` rows):
 //!
 //! - **Cursed Skull** (`NPCID.CursedSkull` 34, `ID/NPCID.cs:10745`,
-//!   `SetDefaults` `NPC.cs:9150-9165`: 26×28, dmg 35, def 6, 40 HP,
+//!   `SetDefaults` `NPC.cs:9190-9205`: 26×28, dmg 35, def 6, 40 HP,
 //!   NPCHit2/NPCDeath2, noGravity + noTileCollide, value 150, kb 0.2,
 //!   npcSlots 0.75);
 //! - **Giant Cursed Skull** (`NPCID.GiantCursedSkull` 289,
-//!   `ID/NPCID.cs:11255`, `NPC.cs:12753-12768`: 44×44, dmg 60, def 20,
+//!   `ID/NPCID.cs:11255`, `NPC.cs:12793-12808`: 44×44, dmg 60, def 20,
 //!   400 HP, the same flags/value/kb/slots) — the per-type branch at
-//!   `:21767-21823` fires the Shadowflames bolt (299,
+//!   `:21873-21931` fires the Shadowflames bolt (299,
 //!   `ID/ProjectileID.cs:1152`);
 //! - **Water Bolt Mimic** (`NPCID.WaterBoltMimic` 694,
-//!   `ID/NPCID.cs:12065`, `NPC.cs:17737-17751`: 44×44, dmg 20, def 4,
+//!   `ID/NPCID.cs:12065`, `NPC.cs:17781-17795`: 44×44, dmg 20, def 4,
 //!   60 HP, DD2_BookStaffCast/NPCDeath52, noGravity + noTileCollide,
-//!   value 150, kb 0.2) — the book machine at `:21824-21917` (the
+//!   value 150, kb 0.2) — the book machine at `:21932-22025` (the
 //!   charge, the dash, the Water Sphere 33 summon).
 //!
-//! The shared core (`:21574-21766`): the 600-tick `ai[1]` cycle with the
+//! The shared core (`:21678-21872`): the 600-tick `ai[1]` cycle with the
 //! 650 wrap, the distance-banded speed/accel table, the dead-target flee
 //! vector, the 289/694 charge (`ai[3] == 2`) and dash (`ai[3] == 1`)
 //! overrides, the aim rotation with the 694 sprite flip, and the two
@@ -31,10 +31,10 @@
 //! under noTileCollide.
 //!
 //! **RNG by construction**: the ONLY `Main.rand` draw in the whole arm is
-//! `Main.rand.Next(3)` at `:21851`, inside the 694 tail's
+//! `Main.rand.Next(3)` at `:21959`, inside the 694 tail's
 //! `flag19 && (!flag20 || ...)` gate — short-circuit `||` means the draw
 //! runs ONLY when `flag19 && flag20` both hold, exactly once per such
-//! tick. The 34/289 paths draw NOTHING (the 289 volley at `:21804-21811`
+//! tick. The 34/289 paths draw NOTHING (the 289 volley at `:21910-21918`
 //! is a deterministic tick-20 trigger). The draw rides the caller's
 //! `UpdateNPCs` stream (`Main.rand`, `Main.cs:17767`) via
 //! `UnifiedRandom::next_max(3)` (`UnifiedRandom.cs:134-141`).
@@ -54,18 +54,18 @@
 //! - `knockBackResist` writes land in [`Style10Out::knock_back_resist`];
 //!   the axis arm maps them onto `Npc::kb_resist_override` (the runtime
 //!   override slot `knock_back_resist()` prefers over the kind table).
-//! - `SoundEngine.PlaySound(SoundID.Item8, ...)` (`:21896`, the legacy
+//! - `SoundEngine.PlaySound(SoundID.Item8, ...)` (`:22004`, the legacy
 //!   (2, 8) cue, `ID/SoundID.cs:1391`) rides
 //!   [`Style10Out::play_item8_sound`]; the axis arm queues it on
 //!   `Npc::wants_sound` (the S1-E-21g seam, the sim drains it after the
 //!   machine's draws).
-//! - The `NPC.NewNPC(..., 33)` Water Sphere summon (`:21899`) rides
+//! - The `NPC.NewNPC(..., 33)` Water Sphere summon (`:22007`) rides
 //!   [`Style10Out::spawn_water_sphere`] (the `wants_sphere` shape); the
 //!   axis arm queues it on `Npc::wants_sphere` (the sim's sphere drain
 //!   Bottom-places it, `NPC.cs:80770`). The spawn source arguments
 //!   (`GetSpawnSourceForProjectileNPC`) are host-only bookkeeping the
 //!   port's spawn path does not model.
-//! - The Shadowflames bolt (`:21810`) rides `Npc::wants_hostile_shot`
+//! - The Shadowflames bolt (`:21918`) rides `Npc::wants_hostile_shot`
 //!   (kind 299, damage 25, kb 0 — the C#'s `NewProjectile` arguments);
 //!   the 299 row + its `AI_001` arm landed with W4-c3
 //!   (`projectile/data.rs`, `projectile_ai001_a.rs`).
@@ -83,10 +83,10 @@ pub const GIANT_CURSED_SKULL: i32 = 289;
 /// `NPCID.WaterBoltMimic` (`ID/NPCID.cs:12065`).
 pub const WATER_BOLT_MIMIC: i32 = 694;
 /// `ProjectileID.Shadowflames` (`ID/ProjectileID.cs:1152`) — the 289's
-/// bolt (`NPC.cs:21808`).
+/// bolt (`NPC.cs:21914`).
 pub const SHADOWFLAMES: u16 = 299;
 /// `NPCID.WaterSphere` (`ID/NPCID.cs:10743`) — the 694's summon
-/// (`NPC.cs:21899`).
+/// (`NPC.cs:22007`).
 pub const WATER_SPHERE: i32 = 33;
 
 /// The side effects the arm hands back to the caller (the `wants_*`
@@ -95,20 +95,20 @@ pub const WATER_SPHERE: i32 = 33;
 /// plus the spawn/sound requests.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Style10Out {
-    /// The arm's `knockBackResist` writes (`:21606` 0, `:21619` 1,
-    /// `:21630` 0.2) — `None` when the tick wrote none (the 34/289
+    /// The arm's `knockBackResist` writes (`:21710` 0, `:21723` 1,
+    /// `:21734` 0.2) — `None` when the tick wrote none (the 34/289
     /// paths never do).
     pub knock_back_resist: Option<f32>,
     /// `SoundEngine.PlaySound(SoundID.Item8, base.position)`
-    /// (`:21896`) fired this tick.
+    /// (`:22004`) fired this tick.
     pub play_item8_sound: bool,
     /// `NPC.NewNPC(..., (int)center3.X, (int)center3.Y, 33)`
-    /// (`:21899`) — the Water Sphere spawn point, int-truncated like
+    /// (`:22007`) — the Water Sphere spawn point, int-truncated like
     /// the C# call-site casts.
     pub spawn_water_sphere: Option<(i32, i32)>,
 }
 
-/// `NPC.TargetClosest()` (`NPC.cs:77652-77666`, called at `:21585`)
+/// `NPC.TargetClosest()` (`NPC.cs:77652-77666`, called at `:21689`)
 /// through the shared selection (`npc_target.rs`) — the single session
 /// player as slot 0, the stock aggro/no-aggro/tank values (the S1-D-3p
 /// convention). `ai_style` 10 takes no per-style arm in
@@ -123,7 +123,7 @@ fn target_closest(npc: &mut Npc, world: &World, player: &Player) {
 }
 
 /// `Vector2.SafeNormalize(v, Vector2.UnitY)` (`Utils.cs:1837-1844`) —
-/// the zero/NaN vector falls back to +Y (the dash's `:21728` default);
+/// the zero/NaN vector falls back to +Y (the dash's `:21833` default);
 /// otherwise `Vector2.Normalize` = `num = 1f / (float)Math.Sqrt(X*X +
 /// Y*Y); X *= num; Y *= num` — the sum widens to the double `Math.Sqrt`,
 /// the reciprocal and both multiplies stay f32.
@@ -136,12 +136,12 @@ fn safe_normalize_unit_y(x: f32, y: f32) -> (f32, f32) {
     }
 }
 
-/// One fixed step of the aiStyle-10 arm (`NPC.cs:21572-21918`).
+/// One fixed step of the aiStyle-10 arm (`NPC.cs:21676-22026`).
 /// `npc_type` is the vanilla `NPCID` (34 / 289 / 694 — the three
 /// `SetDefaults` rows); `just_hit` is `this.justHit` for this tick;
 /// `net_mode` is `Main.netMode` (0 single-player, 1 client, 2 server);
 /// `rng` is the caller's `Main.rand` stream — drawn from ONLY at
-/// `:21851` (see the module note). The step ends with the
+/// `:21959` (see the module note). The step ends with the
 /// `noTileCollide` integration (`NPC.cs:91712-91715`,
 /// `:91733-91741` = [`Npc::integrate_no_tile_collide`]); the caller's
 /// own collision pass must skip these kinds, as that helper does for the
@@ -182,33 +182,33 @@ fn style10_core(
     rng: &mut UnifiedRandom,
     out: &mut Style10Out,
 ) -> Style10Out {
-    // `:21574-21577` — flag10/11/13 are all `type == 694`; flag12 its
+    // `:21678-21681` — flag10/11/13 are all `type == 694`; flag12 its
     // negation.
     let is_mimic = npc_type == WATER_BOLT_MIMIC;
-    // `:21578-21582` — num140 the speed, num141 the accel, num142 the
+    // `:21682-21686` — num140 the speed, num141 the accel, num142 the
     // 600 cycle, num143 the 650 wrap, num144 the 80 wake-up.
     let mut speed = 1.0f32;
     let mut accel = 0.011f32;
     let cycle = 600.0f32;
     let cycle_wrap = cycle + 50.0;
     let wake = 80.0f32;
-    // `:21583-21586` — the skulls retarget every tick; the mimic only
+    // `:21687-21690` — the skulls retarget every tick; the mimic only
     // while its target is inactive/dead (flag12 || !active || dead).
     if !is_mimic || player.dead {
         target_closest(npc, world, player);
     }
-    // `:21587-21591` — the aim vector and its length (num147/num148).
+    // `:21691-21695` — the aim vector and its length (num147/num148).
     let (mut cx, mut cy) = npc.center();
     let (pcx, pcy) = player.center();
     let mut dx = pcx - cx;
     let mut dy = pcy - cy;
-    let mut dist = (dx * dx + dy * dy).sqrt();
+    let mut dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
     let raw_dist = dist;
-    // `:21592-21595` — the cycle counts except in the closed state.
+    // `:21696-21699` — the cycle counts except in the closed state.
     if npc.ai[3] != 3.0 {
         npc.ai[1] += 1.0;
     }
-    // `:21596-21600` — flag14 the charge, flag15 the dash, flag16 the
+    // `:21700-21704` — flag14 the charge, flag15 the dash, flag16 the
     // enraged cycle, flag17 the retreat window, flag18 the mimic's
     // flee (the C#'s `&` is non-short-circuit but side-effect-free).
     let charging = npc.ai[2] >= 0.0 && npc.ai[3] == 2.0;
@@ -216,7 +216,7 @@ fn style10_core(
     let enraged = npc.ai[1] > cycle;
     let retreating = npc.ai[1] < -30.0;
     let fleeing = is_mimic && !charging && !dashing && !enraged && retreating;
-    // `:21601-21613` — state 3: the closed book, parked and immune to
+    // `:21705-21717` — state 3: the closed book, parked and immune to
     // knockback; a hit wakes it into state 4.
     if npc.ai[3] == 3.0 {
         npc.sprite_dir = 1;
@@ -230,7 +230,7 @@ fn style10_core(
         }
         return *out;
     }
-    // `:21614-21627` — state 4: the wake-up rest, 80 ticks, then the
+    // `:21718-21731` — state 4: the wake-up rest, 80 ticks, then the
     // cycle resets into state 0.
     if npc.ai[3] == 4.0 {
         npc.sprite_dir = 1;
@@ -245,17 +245,17 @@ fn style10_core(
         }
         return *out;
     }
-    // `:21628-21632` — the mimic's kb 0.2; the `dontTakeDamage` write
+    // `:21732-21736` — the mimic's kb 0.2; the `dontTakeDamage` write
     // tests `ai[3] == 4` which already returned above — dead C#, always
     // false here, carried verbatim.
     if is_mimic {
         out.knock_back_resist = Some(0.2);
         npc.dont_take_damage = npc.ai[3] == 4.0;
     }
-    // `:21633-21678` — the pre-steer perturbations (not while charging).
+    // `:21737-21782` — the pre-steer perturbations (not while charging).
     if !charging {
         if enraged {
-            // `:21635-21644` — the 600-tick enrage: 8× accel, 4× speed,
+            // `:21739-21748` — the 600-tick enrage: 8× accel, 4× speed,
             // the 650 wrap.
             accel *= 8.0;
             speed = 4.0;
@@ -264,14 +264,14 @@ fn style10_core(
             }
             npc.net_update = true;
         } else if is_mimic && raw_dist < 100.0 && npc.ai[1] >= 0.0 {
-            // `:21645-21652` — too close: arm the −60 retreat (the
+            // `:21749-21755` — too close: arm the −60 retreat (the
             // netUpdate fires unless already armed at −59 last tick).
             if npc.ai[1] != -59.0 {
                 npc.net_update = true;
             }
             npc.ai[1] = -60.0;
         } else if raw_dist < 250.0 {
-            // `:21653-21677` — the orbit wobble: ai[0] creeps 0.9/tick,
+            // `:21757-21781` — the orbit wobble: ai[0] creeps 0.9/tick,
             // the ±0.019 nudges flip on its sign / ±100 band, the 200
             // wrap re-arms at −200.
             npc.ai[0] += 0.9;
@@ -291,7 +291,7 @@ fn style10_core(
             }
         }
     }
-    // `:21679-21698` — the distance bands (the flee overrides them).
+    // `:21783-21802` — the distance bands (the flee overrides them).
     if fleeing {
         speed = 8.0;
         accel = 0.25;
@@ -305,26 +305,26 @@ fn style10_core(
         speed = 1.5;
         accel = 0.1;
     }
-    // `:21699-21703` — normalize the aim to the speed (num149/num150
+    // `:21803-21807` — normalize the aim to the speed (num149/num150
     // keep the un-flipped copy for the rotation).
     dist = speed / dist;
     dx *= dist;
     dy *= dist;
     let aim_x = dx;
     let aim_y = dy;
-    // `:21704-21708` — the flee flies away from the player.
+    // `:21808-21812` — the flee flies away from the player.
     if fleeing {
         dx *= -1.0;
         dy *= -1.0;
     }
-    // `:21709-21713` — a dead/inactive target: the flee vector along
+    // `:21813-21817` — a dead/inactive target: the flee vector along
     // the facing (`direction * num140 / 2`, `-num140 / 2` up).
     if player.dead {
         dx = npc.facing as f32 * speed / 2.0;
         dy = (0.0 - speed) / 2.0;
     }
     if charging {
-        // `:21714-21730` — the charge: the first 10 ticks damp ×0.5
+        // `:21818-21836` — the charge: the first 10 ticks damp ×0.5
         // (the `>= 18` zero inside `< 10` is dead C#, carried verbatim);
         // then the velocity — or the aim when nearly parked — snaps to
         // the 14-speed line.
@@ -351,7 +351,7 @@ fn style10_core(
             npc.vy = ny * accel;
         }
     } else {
-        // `:21731-21749` — the plain approach, X then Y.
+        // `:21837-21855` — the plain approach, X then Y.
         if npc.vx < dx {
             npc.vx += accel;
         } else if npc.vx > dx {
@@ -363,7 +363,7 @@ fn style10_core(
             npc.vy -= accel;
         }
     }
-    // `:21750-21766` — the aim rotation (not while charging): the
+    // `:21856-21872` — the aim rotation (not while charging): the
     // sprite faces the aim's opposite, the mimic flips once more.
     // `(float)Math.Atan2` — the double widening then the f32 cast.
     if !charging {
@@ -380,7 +380,7 @@ fn style10_core(
             npc.sprite_dir *= -1;
         }
     }
-    // `:21767-21823` — the Giant Cursed Skull's volley machine.
+    // `:21873-21931` — the Giant Cursed Skull's volley machine.
     if npc_type == GIANT_CURSED_SKULL {
         if just_hit {
             npc.ai[2] = 0.0;
@@ -391,7 +391,7 @@ fn style10_core(
         cy = ccy;
         dx = pcx - cx;
         dy = pcy - cy;
-        dist = (dx * dx + dy * dy).sqrt();
+        dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         let range = 500.0f32;
         let arm_ticks = 120.0f32;
         let shot_window = 40.0f32;
@@ -399,14 +399,14 @@ fn style10_core(
         if dist <= range {
             npc.ai[2] += 1.0;
             if npc.ai[3] == 0.0 {
-                // `:21785-21793` — 120 ticks in range arm the dash.
+                // `:21888-21898` — 120 ticks in range arm the dash.
                 if npc.ai[2] > arm_ticks {
                     npc.ai[2] = 0.0;
                     npc.ai[3] = 1.0;
                     npc.net_update = true;
                 }
             } else {
-                // `:21794-21812` — the dash lasts 40 ticks; tick 20
+                // `:21900-21920` — the dash lasts 40 ticks; tick 20
                 // fires the Shadowflames bolt at the 6-speed aim.
                 if npc.ai[2] > shot_window {
                     if npc.ai[3] != 0.0 {
@@ -420,7 +420,7 @@ fn style10_core(
                     dist = shot_speed / dist;
                     // `Projectile.NewProjectile(..., center3.X,
                     // center3.Y, num145*num147, num146*num147, 299,
-                    // 25, 0f, Main.myPlayer)` (`:21810`) — the
+                    // 25, 0f, Main.myPlayer)` (`:21918`) — the
                     // `wants_hostile_shot` seam (kind, x, y, vx, vy,
                     // damage); the knockback 0 is the row's default.
                     npc.wants_hostile_shot.push((
@@ -434,7 +434,7 @@ fn style10_core(
                 }
             }
         } else {
-            // `:21814-21822` — out of range: disarm.
+            // `:21922-21930` — out of range: disarm.
             if npc.ai[2] != 0.0 || npc.ai[3] != 0.0 {
                 npc.net_update = true;
             }
@@ -442,26 +442,26 @@ fn style10_core(
             npc.ai[3] = 0.0;
         }
     }
-    // `:21824-21827` — only the mimic continues past here.
+    // `:21932-21935` — only the mimic continues past here.
     if npc_type != WATER_BOLT_MIMIC {
         return *out;
     }
-    // `:21828-21832` — a hit disarms the book's cycle.
+    // `:21936-21940` — a hit disarms the book's cycle.
     if just_hit {
         npc.ai[2] = 0.0;
         npc.ai[3] = 0.0;
     }
-    // `:21833-21836` — the book aims from 10 px below its centre.
+    // `:21941-21944` — the book aims from 10 px below its centre.
     let (bcx, bcy) = npc.center();
     cx = bcx;
     cy = bcy + 10.0;
     dx = pcx - cx;
     dy = pcy - cy;
-    dist = (dx * dx + dy * dy).sqrt();
+    dist = ((dx * dx + dy * dy) as f64).sqrt() as f32;
     // num145/num146 are recomputed here in the C# but only num147 is
     // read again in the tail — consume the dead recompute.
     let _ = (dx, dy);
-    // `:21837-21844` — num159..num166: the 500 range, the 100..300
+    // `:21945-21952` — num159..num166: the 500 range, the 100..300
     // charge band, the 120 arm, the 30 dash, the 60 charge, the 17
     // summon tick, the −300 cooldown.
     let range = 500.0f32;
@@ -472,30 +472,30 @@ fn style10_core(
     let charge_ticks = 60.0f32;
     let summon_tick = 17.0f32;
     let cooldown = 300.0f32;
-    // `:21845-21846` — flag19 the charge band, flag20 the dash range.
+    // `:21953-21954` — flag19 the charge band, flag20 the dash range.
     let can_charge = dist >= charge_min
         && dist <= charge_max
         && npc.ai[2] >= 0.0
         && (npc.ai[3] == 0.0 || npc.ai[3] == 2.0);
     let can_dash =
         dist <= range && npc.ai[2] >= 0.0 && (npc.ai[3] == 0.0 || npc.ai[3] == 1.0);
-    // `:21847-21850` — the client never runs the cycle.
+    // `:21955-21958` — the client never runs the cycle.
     if net_mode == 1 {
         return *out;
     }
-    // `:21851` — THE arm's only RNG draw: `Main.rand.Next(3)`, reached
+    // `:21959` — THE arm's only RNG draw: `Main.rand.Next(3)`, reached
     // only when both bands hold (the `||` short-circuits otherwise).
     if can_charge && (!can_dash || rng.next_max(3) == 0) {
         npc.ai[2] += 1.0;
         if npc.ai[3] == 0.0 {
-            // `:21854-21862` — 120 ticks arm the charge (state 2).
+            // `:21962-21970` — 120 ticks arm the charge (state 2).
             if npc.ai[2] > arm_ticks {
                 npc.ai[2] = 0.0;
                 npc.ai[3] = 2.0;
                 npc.net_update = true;
             }
         } else if npc.ai[3] == 2.0 && npc.ai[2] > charge_ticks {
-            // `:21863-21868` — the charge ends into the −300 cooldown.
+            // `:21971-21976` — the charge ends into the −300 cooldown.
             npc.ai[2] = -cooldown;
             npc.ai[3] = 0.0;
             npc.net_update = true;
@@ -503,14 +503,14 @@ fn style10_core(
     } else if can_dash {
         npc.ai[2] += 1.0;
         if npc.ai[3] == 0.0 {
-            // `:21873-21881` — 120 ticks arm the dash (state 1).
+            // `:21981-21988` — 120 ticks arm the dash (state 1).
             if npc.ai[2] > arm_ticks {
                 npc.ai[2] = 0.0;
                 npc.ai[3] = 1.0;
                 npc.net_update = true;
             }
         } else {
-            // `:21882-21902` — the dash window.
+            // `:21990-22010` — the dash window.
             if npc.ai[3] != 1.0 {
                 return *out;
             }
@@ -520,7 +520,7 @@ fn style10_core(
                 npc.net_update = true;
             }
             if npc.ai[2] == summon_tick {
-                // `:21896` — the Item8 cast cue; `:21897-21900` — the
+                // `:22004` — the Item8 cast cue; `:22005-22008` — the
                 // Water Sphere (33) at the truncated aim point.
                 out.play_item8_sound = true;
                 if net_mode != 1 {
@@ -529,7 +529,7 @@ fn style10_core(
             }
         }
     } else {
-        // `:21904-21916` — neither band: the cooldown creeps back to 0.
+        // `:22014-22023` — neither band: the cooldown creeps back to 0.
         npc.ai[2] += 1.0;
         if npc.ai[2] > 0.0 {
             npc.ai[2] = 0.0;
@@ -556,9 +556,9 @@ mod tests {
     fn skull(npc_type: i32, x: f32, y: f32) -> Npc {
         let mut n = Npc::new(NpcKind::Zombie, x, y, 1, 0.0);
         n.size_override = Some(if npc_type == CURSED_SKULL {
-            (26.0, 28.0) // `NPC.cs:9152-9153`
+            (26.0, 28.0) // `NPC.cs:9192-9193`
         } else {
-            (44.0, 44.0) // `:12755-12756` / `:17739-17740`
+            (44.0, 44.0) // `:12795-12796` / `:17783-17784`
         });
         n
     }
@@ -581,34 +581,34 @@ mod tests {
         player_at(w, cx + dist - crate::player::WIDTH * 0.5, cy - crate::player::HEIGHT * 0.5)
     }
 
-    /// `NPC.cs:21578-21582`, `:21633-21644`, `:21679-21698` — the
+    /// `NPC.cs:21682-21686`, `:21737-21748`, `:21783-21802` — the
     /// 600-tick cycle enrages (4-speed / 0.088-accel) and wraps at 650;
     /// the far bands carry 5/0.3 (>350), 3/0.2 (>300), 1.5/0.1 (>250)
     /// and the 1/0.011 default. One approach step from rest reads the
-    /// accel directly (`velocity += num141`, `:21733-21748`).
+    /// accel directly (`velocity += num141`, `:21839-21854`).
     #[test]
     fn the_cycle_enrages_at_600_and_wraps_at_650() {
         let w = air();
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         // Under 250 px the band table keeps the enrage's 4 / 0.088
-        // (the >250 bands would override it, `:21684-21698`); the
+        // (the >250 bands would override it, `:21788-21802`); the
         // enrage branch also skips the wobble (the else-if chain).
         let p = player_right(&n, &w, 200.0);
         let mut rng = UnifiedRandom::new(0);
         n.ai[1] = 600.0; // the next tick is the 601st: enraged
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
         assert_eq!(n.ai[1], 601.0);
-        assert_eq!(n.vx, 0.011f32 * 8.0, "the 8× accel from rest (:21637)");
+        assert_eq!(n.vx, 0.011f32 * 8.0, "the 8× accel from rest (:21741)");
         // The wrap: ai[1] 650 → tick 651 > 650 → 0.
         n.ai[1] = 650.0;
         n.vx = 0.0;
         n.ai[0] = 0.0;
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.ai[1], 0.0, "the 650 wrap (:21639-21642)");
+        assert_eq!(n.ai[1], 0.0, "the 650 wrap (:21743-21746)");
         assert!(n.net_update);
     }
 
-    /// `NPC.cs:21684-21698` + `:21733-21740` — the distance bands pick
+    /// `NPC.cs:21788-21802` + `:21839-21846` — the distance bands pick
     /// the accel; from rest on the same row the first step is exactly
     /// `num141` toward the player (no wobble at ≥ 250).
     #[test]
@@ -627,14 +627,14 @@ mod tests {
             assert_eq!(n.vy, 0.0, "same row: no Y accel");
         }
         // The default band (< 250) wobbles first — the X nudge is
-        // −0.019 while ai[0] ∈ [−100, 100] (`:21664-21671`).
+        // −0.019 while ai[0] ∈ [−100, 100] (`:21768-21775`).
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         let p = player_right(&n, &w, 200.0);
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
         assert_eq!(n.vx, 0.011 - 0.019, "the default 0.011 minus the wobble");
     }
 
-    /// `NPC.cs:21653-21677` — the orbit wobble: ai[0] creeps 0.9/tick
+    /// `NPC.cs:21757-21781` — the orbit wobble: ai[0] creeps 0.9/tick
     /// from 0, so the Y nudge is +0.019 while ai[0] > 0; the 200 wrap
     /// re-arms at −200 with the netUpdate.
     #[test]
@@ -645,12 +645,12 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         n.ai[0] = 199.5; // +0.9 → 200.4 > 200 → −200
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.ai[0], -200.0, "the 200 wrap (:21672-21676)");
+        assert_eq!(n.ai[0], -200.0, "the 200 wrap (:21776-21780)");
         assert!(n.net_update);
         assert!(n.vy > 0.0, "ai[0] was > 0 at the nudge: +0.019");
     }
 
-    /// `NPC.cs:21709-21713` — a dead target flips the aim to the flee
+    /// `NPC.cs:21813-21817` — a dead target flips the aim to the flee
     /// vector: `direction * speed / 2` sideways, `-speed / 2` up.
     #[test]
     fn a_dead_target_takes_the_flee_vector() {
@@ -663,11 +663,11 @@ mod tests {
         n.vx = 5.0 / 2.0;
         n.vy = -5.0 / 2.0;
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.vx, 2.5, "direction(1) * 5 / 2 (:21711)");
-        assert_eq!(n.vy, -2.5, "(0 - 5) / 2 (:21712)");
+        assert_eq!(n.vx, 2.5, "direction(1) * 5 / 2 (:21815)");
+        assert_eq!(n.vy, -2.5, "(0 - 5) / 2 (:21816)");
     }
 
-    /// `NPC.cs:21750-21766` — the rotation: aim right → sprite −1 and
+    /// `NPC.cs:21856-21872` — the rotation: aim right → sprite −1 and
     /// atan2; aim left → sprite 1 and atan2 + π; the mimic flips the
     /// sprite once more (flag13).
     #[test]
@@ -677,21 +677,21 @@ mod tests {
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         let p = player_right(&n, &w, 400.0);
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.sprite_dir, -1, "aim right (:21752-21756)");
+        assert_eq!(n.sprite_dir, -1, "aim right (:21858-21862)");
         assert_eq!(n.rotation, (0.0f64).atan2(1.0) as f32);
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         let (cx, cy) = n.center();
         let p = player_at(&w, cx - 400.0 - 10.0, cy - 21.0); // aim left
         style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.sprite_dir, 1, "aim left (:21757-21761)");
+        assert_eq!(n.sprite_dir, 1, "aim left (:21863-21867)");
         assert_eq!(n.rotation, (0.0f64).atan2(-1.0) as f32 + std::f64::consts::PI as f32);
         let mut n = skull(WATER_BOLT_MIMIC, 1000.0, 1000.0);
         let p = player_right(&n, &w, 400.0);
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.sprite_dir, 1, "the mimic's flag13 flip (:21762-21765)");
+        assert_eq!(n.sprite_dir, 1, "the mimic's flag13 flip (:21868-21871)");
     }
 
-    /// `NPC.cs:21782-21812` — the Giant Cursed Skull: 120 in-range
+    /// `NPC.cs:21873-21930` — the Giant Cursed Skull: 120 in-range
     /// ticks arm the dash (ai[3] 1); tick 20 of the dash fires the
     /// Shadowflames (299) at the 6-speed aim, damage 25; tick 41 ends
     /// it. Out of range disarms.
@@ -703,7 +703,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         n.ai[2] = 120.0; // the next tick is the 121st
         style10_ai(&mut n, &w, &p, GIANT_CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.ai[3], 1.0, "the 120-tick arm (:21787-21792)");
+        assert_eq!(n.ai[3], 1.0, "the 120-tick arm (:21893-21897)");
         assert_eq!(n.ai[2], 0.0);
         assert!(n.net_update);
         // The dash: ai[3] 1, ai[2] 0 → each tick ++. Park ai[2] at 19
@@ -714,35 +714,35 @@ mod tests {
         // one — the bolt's velocity is checked against the pre-step
         // centre instead.)
         n.ai[2] = 19.0;
-        let (bcx, bcy) = n.center(); // pre-integration centre (:21774)
+        let (bcx, bcy) = n.center(); // pre-integration centre (:21880)
         let (pcx, pcy) = p.center();
         n.wants_hostile_shot.clear();
         style10_ai(&mut n, &w, &p, GIANT_CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.wants_hostile_shot.len(), 1, "one bolt at ai[2] == 20 (:21804)");
+        assert_eq!(n.wants_hostile_shot.len(), 1, "one bolt at ai[2] == 20 (:21910)");
         let shot = n.wants_hostile_shot.last().unwrap();
         assert_eq!(shot.0, 299, "ProjectileID.Shadowflames");
-        assert_eq!(shot.5, 25, "the 25 damage (:21807)");
-        assert_eq!((shot.1, shot.2), (bcx, bcy), "the centre spawn point (:21810)");
-        // The 6-speed aim: num145/num146 * (6 / num147) (:21809).
+        assert_eq!(shot.5, 25, "the 25 damage (:21913)");
+        assert_eq!((shot.1, shot.2), (bcx, bcy), "the centre spawn point (:21918)");
+        // The 6-speed aim: num145/num146 * (6 / num147) (:21915).
         let (dx, dy) = (pcx - bcx, pcy - bcy);
         let d = (dx * dx + dy * dy).sqrt();
         let k = 6.0 / d;
         assert!((shot.3 - dx * k).abs() < 1e-4 && (shot.4 - dy * k).abs() < 1e-4,
-            "the 6-speed aim (:21806/21809)");
+            "the 6-speed aim (:21912/21915)");
         // Past 40: the dash ends.
         n.ai[2] = 40.0;
         n.wants_hostile_shot.clear();
         style10_ai(&mut n, &w, &p, GIANT_CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!(n.ai[3], 0.0, "the 40-tick window (:21796-21803)");
+        assert_eq!(n.ai[3], 0.0, "the 40-tick window (:21902-21909)");
         // Out of range: disarm.
         let far = player_right(&n, &w, 600.0);
         n.ai[2] = 5.0;
         n.ai[3] = 1.0;
         style10_ai(&mut n, &w, &far, GIANT_CURSED_SKULL, false, 0, &mut rng);
-        assert_eq!((n.ai[2], n.ai[3]), (0.0, 0.0), "(:21814-21822)");
+        assert_eq!((n.ai[2], n.ai[3]), (0.0, 0.0), "(:21922-21930)");
     }
 
-    /// `NPC.cs:21769-21773` / `:21828-21832` — a hit resets both
+    /// `NPC.cs:21875-21879` / `:21936-21940` — a hit resets both
     /// machines' ai[2]/ai[3].
     #[test]
     fn a_hit_disarms_the_cycle() {
@@ -758,7 +758,7 @@ mod tests {
         assert_eq!(n.ai[2], 1.0);
     }
 
-    /// `NPC.cs:21714-21730` — the charge (ai[3] 2, ai[2] ≥ 0): the
+    /// `NPC.cs:21818-21836` — the charge (ai[3] 2, ai[2] ≥ 0): the
     /// first 10 ticks damp ×0.5, then the velocity snaps to the
     /// 14-speed line toward the player (SafeNormalize(UnitY) on zero).
     #[test]
@@ -773,7 +773,7 @@ mod tests {
         n.vy = 2.0;
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
         // The ×0.5 damp, then the noTileCollide integration (+2, +1).
-        assert_eq!((n.vx, n.vy), (2.0, 1.0), "the ×0.5 damp (:21719)");
+        assert_eq!((n.vx, n.vy), (2.0, 1.0), "the ×0.5 damp (:21823)");
         // ai[2] 10: the snap. Parked velocity → the aim direction. The
         // body moved by the damp's integration, so re-aim from the NEW
         // centre — the player stays on the original row, 2 px above it.
@@ -782,7 +782,7 @@ mod tests {
         n.vy = 0.0;
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
         let len = (n.vx * n.vx + n.vy * n.vy).sqrt();
-        assert!((len - 14.0).abs() < 1e-3, "the 14-speed aim line (:21727-21728)");
+        assert!((len - 14.0).abs() < 1e-3, "the 14-speed aim line (:21831-21834)");
         assert!(n.vx > 0.0, "toward the player on the right");
         // Zero aim AND zero velocity → SafeNormalize(UnitY) → (0, 14).
         let mut n2 = skull(WATER_BOLT_MIMIC, 1000.0, 1000.0);
@@ -791,11 +791,11 @@ mod tests {
         n2.ai[3] = 2.0;
         n2.ai[2] = 10.0;
         style10_ai(&mut n2, &w, &on_top2, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n2.vx, 0.0, "the UnitY fallback (:21728)");
+        assert_eq!(n2.vx, 0.0, "the UnitY fallback (:21833)");
         assert_eq!(n2.vy, 14.0);
     }
 
-    /// `NPC.cs:21601-21627` — the closed book (state 3) parks, zeroes
+    /// `NPC.cs:21705-21731` — the closed book (state 3) parks, zeroes
     /// the rotation and the kb; a hit wakes it into state 4, which
     /// rests 80 ticks then re-arms state 0.
     #[test]
@@ -808,7 +808,7 @@ mod tests {
         n.ai[1] = 42.0;
         n.vx = 5.0;
         let out = style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[1], 42.0, "state 3 does not count (:21592-21595)");
+        assert_eq!(n.ai[1], 42.0, "state 3 does not count (:21696-21699)");
         assert_eq!((n.vx, n.vy), (0.0, 0.0));
         assert_eq!(out.knock_back_resist, Some(0.0));
         assert_eq!(n.sprite_dir, 1);
@@ -820,12 +820,12 @@ mod tests {
         // State 4 counts; at ai[1] > 80 it re-arms.
         n.ai[1] = 80.0;
         let out = style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[3], 0.0, "the 80-tick wake (:21620-21625)");
+        assert_eq!(n.ai[3], 0.0, "the 80-tick wake (:21724-21728)");
         assert_eq!(n.ai[1], 0.0);
         assert_eq!(out.knock_back_resist, Some(1.0));
     }
 
-    /// `NPC.cs:21645-21652` + `:21596-21600` + `:21679-21683` — the
+    /// `NPC.cs:21749-21755` + `:21700-21704` + `:21783-21787` — the
     /// mimic under 100 px arms the −60 retreat; while ai[1] < −30 (and
     /// no charge/dash/enrage) it flees at the 8-speed / 0.25-accel away
     /// from the player.
@@ -836,20 +836,20 @@ mod tests {
         let p = player_right(&n, &w, 80.0); // < 100
         let mut rng = UnifiedRandom::new(0);
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[1], -60.0, "the retreat arm (:21651)");
+        assert_eq!(n.ai[1], -60.0, "the retreat arm (:21755)");
         assert!(n.net_update);
         // Next tick: ai[1] −59, fleeing — the aim flips, so the X accel
         // is −0.25 (away from the player on the right). The wobble still
-        // runs on a flee tick (the else-if chain at :21653 does not test
+        // runs on a flee tick (the else-if chain at :21757 does not test
         // flag18): ai[0] 0 → 0.9 ∈ [−100, 100] → the −0.019 X nudge first.
         n.vx = 0.0;
         n.vy = 0.0;
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
         assert_eq!(n.ai[1], -59.0);
-        assert_eq!(n.vx, -0.019 - 0.25, "the wobble then the 0.25 flee accel (:21670/:21682)");
+        assert_eq!(n.vx, -0.019 - 0.25, "the wobble then the 0.25 flee accel (:21774/:21786)");
     }
 
-    /// `NPC.cs:21845-21916` — the book's cycle: 120 ticks in the dash
+    /// `NPC.cs:21953-22023` — the book's cycle: 120 ticks in the dash
     /// range arm state 1; tick 17 of the dash plays Item8 and spawns
     /// the Water Sphere (33) at the truncated centre+10 point; tick 31
     /// ends the dash. The charge band (100..300, both bands holding)
@@ -863,7 +863,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(0);
         n.ai[2] = 120.0;
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[3], 1.0, "the 120-tick dash arm (:21875-21880)");
+        assert_eq!(n.ai[3], 1.0, "the 120-tick dash arm (:21983-21987)");
         assert_eq!(n.ai[2], 0.0);
         let mut summons = 0;
         let mut sounds = 0;
@@ -881,24 +881,24 @@ mod tests {
                 spawn_point = Some((pt, (cx as i32, (cy + 10.0) as i32)));
             }
         }
-        assert_eq!(sounds, 1, "the Item8 cue at tick 17 (:21896)");
-        assert_eq!(summons, 1, "one Water Sphere (:21899)");
+        assert_eq!(sounds, 1, "the Item8 cue at tick 17 (:22004)");
+        assert_eq!(summons, 1, "one Water Sphere (:22007)");
         // The spawn point: the centre + (0, 10), int-truncated
-        // (`(int)center3.X, (int)center3.Y`, `:21899` + `:21833`).
+        // (`(int)center3.X, (int)center3.Y`, `:22007` + `:21941`).
         let (pt, expected) = spawn_point.unwrap();
         assert_eq!(pt, expected, "the truncated centre+10 spawn point");
         // Tick 31 ends the dash.
         n.ai[2] = 30.0;
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[3], 0.0, "the 30-tick dash window (:21888-21893)");
+        assert_eq!(n.ai[3], 0.0, "the 30-tick dash window (:21996-22000)");
         assert_eq!(n.ai[2], 0.0);
     }
 
-    /// `NPC.cs:21851-21868` — the charge path: with both bands holding
+    /// `NPC.cs:21959-21976` — the charge path: with both bands holding
     /// (the player at 200 px) the Next(3) draw gates the charge branch;
     /// an accepted tick at ai[2] 120 arms state 2 (`> 120`), and 60
     /// charge ticks end into the −300 cooldown. The cooldown creeps
-    /// +1/tick back to 0 (:21904-21910). The oracle stream finds an
+    /// +1/tick back to 0 (:22014-22018). The oracle stream finds an
     /// accepting draw deterministically — the machine is stepped only
     /// on that tick, so a rejected draw can never arm the dash first.
     #[test]
@@ -920,7 +920,7 @@ mod tests {
             assert!(burns < 1000, "the seed-0 stream draws a 0 within 1000");
         }
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[3], 2.0, "the 120-tick charge arm (:21856-21861)");
+        assert_eq!(n.ai[3], 2.0, "the 120-tick charge arm (:21964-21968)");
         assert_eq!(n.ai[2], 0.0);
         assert!(n.net_update);
         // 60 charge ticks → the −300 cooldown. In state 2 can_dash is
@@ -932,15 +932,15 @@ mod tests {
         n.vy = 0.0;
         n.ai[2] = 60.0;
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[2], -300.0, "(:21863-21868)");
+        assert_eq!(n.ai[2], -300.0, "(:21971-21976)");
         assert_eq!(n.ai[3], 0.0);
         // The cooldown creeps back: −300 → −299 (the else arm — the
         // negative ai[2] fails both bands' `ai[2] >= 0` gate).
         style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
-        assert_eq!(n.ai[2], -299.0, "(:21906-21910)");
+        assert_eq!(n.ai[2], -299.0, "(:22014-22018)");
     }
 
-    /// RNG witness (`NPC.cs:21851`): the skulls' whole path draws
+    /// RNG witness (`NPC.cs:21959`): the skulls' whole path draws
     /// NOTHING — 600 ticks of the 34 and the 289 (incl. the volley)
     /// leave the stream byte-identical; the mimic's dash-only band
     /// (can_charge false) draws nothing either; ONLY the both-bands
@@ -1001,8 +1001,8 @@ mod tests {
             }
             style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
         }
-        assert_eq!(rng, oracle, "one Next(3) per gated tick (:21851)");
-        // The client (netMode 1) returns before the draw (:21847-21850).
+        assert_eq!(rng, oracle, "one Next(3) per gated tick (:21959)");
+        // The client (netMode 1) returns before the draw (:21955-21958).
         let mut n = skull(WATER_BOLT_MIMIC, 1000.0, 1000.0);
         let p = player_right(&n, &w, 200.0);
         let mut rng = UnifiedRandom::new(seed);
@@ -1012,7 +1012,7 @@ mod tests {
         assert_eq!(rng, UnifiedRandom::new(seed), "the client never draws");
     }
 
-    /// `NPC.cs:21847-21850` — the client runs the movement but never
+    /// `NPC.cs:21955-21958` — the client runs the movement but never
     /// the cycle: ai[2]/ai[3] stay put and no spawn/sound fires.
     #[test]
     fn the_client_skips_the_book_cycle() {
@@ -1029,7 +1029,7 @@ mod tests {
         assert_eq!(out.spawn_water_sphere, None);
     }
 
-    /// `NPC.cs:21628-21632` — the mimic's kb 0.2 write and the dead
+    /// `NPC.cs:21732-21736` — the mimic's kb 0.2 write and the dead
     /// `dontTakeDamage = ai[3] == 4` (always false past the state-4
     /// early return); the skulls write no kb at all.
     #[test]
@@ -1041,7 +1041,7 @@ mod tests {
         n.dont_take_damage = true;
         let out = style10_ai(&mut n, &w, &p, WATER_BOLT_MIMIC, false, 0, &mut rng);
         assert_eq!(out.knock_back_resist, Some(0.2));
-        assert!(!n.dont_take_damage, "the dead C# write clears it (:21631)");
+        assert!(!n.dont_take_damage, "the dead C# write clears it (:21735)");
         let mut n = skull(CURSED_SKULL, 1000.0, 1000.0);
         let out = style10_ai(&mut n, &w, &p, CURSED_SKULL, false, 0, &mut rng);
         assert_eq!(out.knock_back_resist, None, "the skulls never write kb");

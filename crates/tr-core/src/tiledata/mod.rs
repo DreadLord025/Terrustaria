@@ -28,7 +28,7 @@ impl TileSet {
     #[inline]
     pub fn has(&self, id: u16) -> bool {
         let i = id as usize;
-        i < TILE_COUNT && (self.0[i >> 6] >> (i & 63)) & 1 != 0
+        i < TILE_COUNT && self.0.get(i >> 6).is_some_and(|w| (w >> (i & 63)) & 1 != 0)
     }
 
     #[inline]
@@ -50,7 +50,7 @@ pub use sets::*;
 
 pub use emissive::{EMISSIVE, WALL_LIGHT};
 pub use merge::{GRASS_DIRT, LARGE_FRAMES, WALL_LARGE_FRAMES, merges};
-// `SET_GRASS` is `TileID.Sets.Conversion.Grass` (TileID.cs:86); it is re-exported
+// `SET_GRASS` is `TileID.Sets.Conversion.Grass` (TileID.cs:18); it is re-exported
 // under its source name to keep the mapping discoverable.
 pub use sets::SET_GRASS;
 
@@ -67,37 +67,50 @@ mod s1_f_8_tests {
     #[test]
     fn s1_f_8_every_tile_id_sets_table_is_generated() {
         // The generated file's public table count (bool sets + value tables):
-        // the walk reads sets.rs so a hand-removed table fails the count.
+        // the walk reads sets.rs line starts so a hand-removed table fails the
+        // count (and matches inside comments do not count). 177 = 163 `SET_` +
+        // 14 `TILE_`; refresh this exact number when GenTileData emits more.
         let sets_src = include_str!("sets.rs");
-        let count = sets_src.matches("pub static SET_").count()
-            + sets_src.matches("pub static TILE_").count();
-        assert!(
-            count >= 150,
+        let count = sets_src
+            .lines()
+            .filter(|l| l.starts_with("pub static SET_") || l.starts_with("pub static TILE_"))
+            .count();
+        assert_eq!(
+            count, 177,
             "the full TileID.Sets emission ({count} tables, was 46)"
         );
-        // Spot checks against the C# (`TileID.cs:83-96`/`:588`/`:605-609`):
+        // Spot checks against the C# (`TileID.cs:18`/`:333`/`:351`/`:389`/`:261`/`:329`):
         assert!(
             crate::tiledata::sets::SET_CRIMSON.has(199),
-            "Sets.Crimson carries the crimson grass 199 (`:588`)"
+            "Sets.Crimson carries the crimson grass 199 (`TileID.cs:351`)"
         );
         assert!(
             crate::tiledata::sets::SET_CORRUPT.has(23),
-            "Sets.Corrupt carries the corrupt grass 23 (`:579`)"
+            "Sets.Corrupt carries the corrupt grass 23 (`TileID.cs:333`)"
         );
         assert!(
             crate::tiledata::sets::SET_TOUCH_DAMAGE_HOT.has(37),
-            "the touch-damage hot set carries the torch 37"
+            "the touch-damage hot set carries the torch 37 (`TileID.cs:389`)"
         );
         assert_eq!(
             crate::tiledata::sets::SET_CONVEYOR_DIRECTION[421],
             1,
-            "the conveyor int table (`:421` is the left-facing belt)"
+            "the conveyor int table (tile 421 is the left-facing belt, `TileID.cs:261`)"
         );
         assert_eq!(
             crate::tiledata::sets::SET_CORRUPT_COUNT_COLLECTION[23],
             1,
-            "the corrupt count collection opens with the corrupt grass 23"
+            "the corrupt count collection opens with the corrupt grass 23 (`TileID.cs:329`)"
         );
+    }
+
+    #[test]
+    fn tile_set_short_slice_does_not_panic() {
+        static ONE_WORD: [u64; 1] = [1];
+        let set = TileSet::from_words(&ONE_WORD);
+        assert!(set.has(0));
+        assert!(!set.has(64));
+        assert!(!set.has(753));
     }
 
     /// B2-1 — the static constructors assign `Main.tile*` from counted `for`

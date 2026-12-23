@@ -111,7 +111,7 @@ pub const PREFIX_ID: &[(u16, &str)] = &[
 /// `PrefixID.Count` (`PrefixID.cs:206`): 98 — 0 is the no-prefix slot.
 pub const PREFIX_COUNT: usize = 98;
 
-/// `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:14` —
+/// `PrefixID.Sets.ReducedNaturalChance` (`PrefixID.cs:9` —
 /// `CreateBoolSet(7, 8, 9, 10, 11, 22, 23, 24, 29, 30, 31, 39, 40, 56, 41,
 /// 47, 48, 49)`), in the C#'s declaration order. The only set the C# `Sets`
 /// class declares (besides the `Factory` itself). The roll engine's working
@@ -147,7 +147,7 @@ mod tests {
         for (i, (id, name)) in PREFIX_ID.iter().enumerate() {
             assert_eq!(*id, i as u16 + 1, "id {} walks in order", i + 1);
         }
-        assert_eq!(PREFIX_COUNT, 98, "`PrefixID.Count = 98` (`PrefixID.cs:214`)");
+        assert_eq!(PREFIX_COUNT, 98, "`PrefixID.Count = 98` (`PrefixID.cs:206`)");
         assert_eq!(prefix_const_name(0), "None");
         assert_eq!(prefix_const_name(62), "Hard");
         assert_eq!(prefix_const_name(65), "Warding");
@@ -190,15 +190,15 @@ mod tests {
         assert_eq!(PREFIX_ID, cs, "the PrefixID walk");
     }
 
-    /// W4-c45 -- `PrefixID.Sets` (`PrefixID.cs:5-16`): the class declares
-    /// exactly one bool set, `ReducedNaturalChance` (`:14`). Pin the C#'s
+    /// W4-c45 -- `PrefixID.Sets` (`PrefixID.cs:5-10`): the class declares
+    /// exactly one bool set, `ReducedNaturalChance` (`:9`). Pin the C#'s
     /// declaration order verbatim, and cross-pin the roll engine's sorted
     /// working copy (`prefix.rs::REDUCED_NATURAL_CHANCE`) so the data
     /// carrier and the consumer can never drift apart. WRITTEN NOT RUN.
     #[test]
     fn w4_c45_the_prefix_sets_ride_and_match_the_roll_engine() {
         // `Sets.Factory.CreateBoolSet(7, 8, 9, 10, 11, 22, 23, 24, 29, 30,
-        // 31, 39, 40, 56, 41, 47, 48, 49)` (`PrefixID.cs:14`) — 56 rides
+        // 31, 39, 40, 56, 41, 47, 48, 49)` (`PrefixID.cs:9`) — 56 rides
         // between 40 and 41 in the C#'s own order.
         assert_eq!(
             SETS_REDUCED_NATURAL_CHANCE,

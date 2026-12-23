@@ -374,7 +374,9 @@ The port (S1-A-3) follows the same mechanism вЂ” no position hash anywhere:
   order** and store it, mirroring the reset arm. **Deviation (deliberate):** the C#
   frames incrementally during worldgen with `genRand` draws interleaved between every
   other pass; the port frames in one parallel pass, so a shared sequential stream is
-  impossible вЂ” each 128-row band seeds its own stream `seed + band_index` instead
+  impossible вЂ” each row seeds its own stream from the ABSOLUTE row `y`
+  (`seed + y`, c3028: the old 128-row band `seed + band_index` collided rows 127
+  apart) instead
   (the same per-pass stand-in M5-GEN-1 documents). Same seed в†’ same bands в†’ identical
   frames; the variants will still differ from a C# world's until S1-A-7's parity work.
 - **Edit reframes** (`reframe_area` = `SquareTileFrame(i, j, resetFrame)` with the
@@ -490,13 +492,12 @@ Ported pieces (`tr-core/src/framing.rs`):
    `wallColor(0)` + `ClearWallPaintAndCoating()` (`Tile.cs:911-916` — wall paint +
    invisibleWall + fullbrightWall bits; the block-side coating survives). Runs in
    `reframe_area` for every tile of the square (the C# `SquareWallFrame` calls
-   `WallFrame` on all nine) and in `frame_walls`' copy phase for the skipped cells.
-   The pure read `wall_frame_of_variant` treats an out-of-range id as wall-less.
-   **Deviation:** `frame_walls` computes all masks from the pre-pass state, then runs
-   the heads in the copy phase — the C# interleaves clamp/reset with mask reads, so a
-   wall-less echo-coated TruncatesWalls tile mid-pass could differ for one framing
-   pass (the same band-parallel stand-in as the variant streams). The remaining two
-   gates of the research-08 list (TruncatesWalls neighbour term, invisibleWall term)
+   `WallFrame` on all nine) and in `frame_walls` over the whole band BEFORE the
+   parallel mask pass (c28000), so a neighbour's mask reads the clamped wall id and
+   the cleared wall coatings like the C# cell-by-cell scan. The pure read
+   `wall_frame_of_variant` treats an out-of-range id as wall-less. The only
+   remaining band-parallel stand-in is the per-row roll stream noted above. The
+   remaining two gates of the research-08 list (TruncatesWalls neighbour term, invisibleWall term)
    already landed with S1-P-i33; the wall-21 roll and phlebas/lazure arms with S1-A-3.
 
 Not yet ported: the per-type special-case branches (cactus, vines, `TileFrameImportant`
@@ -19255,6 +19256,19 @@ Deviations and accepted changes:
   the compact interior curve; the shelf holds the model's sea level flat
   over the beach width and blends out over 30 columns. The compact tВІВ·30
   edge ramp retires (the seafloor profile is `TuneOceanDepth`'s curve).
+- **`fill_terrain`'s baseline walls/ash and the f64 rock line (audit
+  c31916/c31917/c31918/c31919).** `TerrainPass.FillColumn` (`TerrainPass.cs:246-271`)
+  writes only `active` + dirt (0) above the fractional `double rockLayer` and
+  stone (1) below, with no wall or ash write. The port keeps the rock line
+  fractional f64 (`terrain.rs::rock_line_at`, last dirt row
+  `ceil(rockLine) - 1`, matching `(double)j < rockLayer`), but still pre-lays
+  dirt wall 2 / stone 1 on every solid row below `top + 2` and the `TILE_ASH`
+  (57) floor below `hell_top`. The baked desert bands (`TILE_SAND` /
+  `TILE_HARDENED_SAND` / `TILE_SANDSTONE`, walls 187/216) are removed — the
+  desert is the later `DesertBiome` pass (`desert::full_desert`), never
+  `fill_terrain`. The wall pre-lay is the compact baseline consumed through
+  `cave_walls.rs::BASELINE_WALLS` (see "Cave decorations" and the mud-wall arm
+  above); the ash floor is the Underworld pass stand-in.
 - **Terrain height map is the compact fbm model, not the `TerrainPass` walk**
   (audit c31886/c31891). `terrain.rs::surface_height_map_impl` builds
   `heights[x]` from two fbm octaves (`avg + hills*42 + detail*5`) with the
@@ -67829,10 +67843,14 @@ keep-ones whichever copy survives.
 * Deviations: `TimeLogger` selections (`:467-468`) are profiling-only —
   omitted; the null-tile lazy-alloc arm (`:509-514`, `mapTime += 60`) has
   no dense-array counterpart; `DebugOptions.devLightTilesCheat` /
-  `ShowUnbreakableWall` / `hideTiles`/`hideTiles2` have no port toggles —
-  fed false; the section-framing side effects inside `GetScreenDrawArea`
+  `hideTiles`/`hideTiles2` have no port toggles — fed false; the
+  `ShowUnbreakableWall && wall == 350` `:522` arm reads
+  `DrawLayerInputs::show_unbreakable_wall` (default false,
+  `DebugOptions.cs:38`); the section-framing side effects inside `GetScreenDrawArea`
   (`:6574-6585`) ride out as flags (the port frames in `tr-core::framing`);
-  the 1000 legacy slots grow instead of throwing (the g30 cap convention);
+  the legacy 1000-slot write (`AddSpecialLegacyPoint`, `:6729-6734` on
+  `int[1000]`, `:100-102`) panics on the 1001st call like the C#
+  `IndexOutOfRangeException` (no drop; cap-drop convention retired);
   `_martianGlow`'s byte ramp (`:498-499`) is ported but the martian event
   itself is unported (the caller feeds 0). Code-only mode: 20 witnesses
   WRITTEN NOT RUN — no cargo/rustc/tests invoked.
@@ -75397,9 +75415,11 @@ already-ported liquids/cracks/special-tiles/pylons/vines/foliage passes.
   solid = hat racks BEFORE display dolls.
 * Deviations: the null-tile lazy-alloc arm (`:509-514`, `mapTime += 60`)
   is the dense-array skip (the g30 convention); TimeLogger counters
-  dropped (profiler-only); `ShowUnbreakableWall`/`hideTiles`/`hideTiles2`
-  have no port toggles; the legacy 1000-slot cap (`:70`) drops the
-  excess instead of throwing. The G6 cached range is untouched - the
+  dropped (profiler-only); `hideTiles`/`hideTiles2` have no port toggles
+  (the `ShowUnbreakableWall && wall == 350` `:522` arm is ported via
+  `DrawLayerInputs::show_unbreakable_wall`); the legacy 1000-slot
+  `AddSpecialLegacyPoint` write (`:70`, `:6729-6734`) panics on the 1001st
+  call like the C# `IndexOutOfRangeException` (no drop). The G6 cached range is untouched - the
   +4/-2 margins here are C#'s loop bounds, the wiring step keeps the
   `WorldFrameKey` intact. 15 witness tests WRITTEN NOT RUN - no
   cargo/rustc/rustfmt/tests/graphify invoked.
@@ -78914,8 +78934,8 @@ RNG: the strike's stream, wave A's contract; the witnesses replay the
 cited draws on twin streams (WRITTEN, NOT RUN - code-only mode).
 ## The NPC HitEffect gore table (W4-f10, wave C, task/W4-f10-gore-sites-3, 2026-11-21, code-only mode)
 The THIRD batch of `NPC.HitEffect`'s per-NPC gore/dust death arms
-(`NPC.cs:81654+`). **OVERRUN-DELETE LANDED (f5 research/111 §8 / g60
-§12.8 drop-hunks):** the waves' later `:85560-89832` port (sites 562-1441,
+(`NPC.cs:82647+`, decompiled 1.4.6.2 line anchors). **OVERRUN-DELETE LANDED (f5 research/111 §8 / g60
+§12.8 drop-hunks):** the waves' later `:86816-91091` port (sites 562-1441,
 the b138-170 appends) duplicated f5's claimed window and was DELETED at
 the live tip `012bdcec3` — re-censused with g60's committed scripts
 (`g60_f10_overrun.py` + `g60_f10_gates.py` @ `30fea0fe1`). The delete at
@@ -78929,23 +78949,23 @@ the header scope rows `:136-270` (sites 562-1441) and the
 fields** — 9 328 lines, a pure delete (byte-verified against the pre-image
 minus exactly those ranges). The b157→live drift: +21 fns / +19 gates /
 +19 witnesses (the Skeletron-RedHat through RedDevil tail, b158-170) and
-the third seam field. What KEEPS: sites 1-561 (`:82206-85559`), the legit
+the third seam field. What KEEPS: sites 1-561 (`:83196-86604`), the legit
 385 sites — the DD2 band (incl. the 558/559/560 `wyvern_death` NAME-TWIN,
 the overrun 87-92 twin dropped), the 3 substring-collision witnesses
 (`blood_squid`/`desert_scorpion`/`martian_probe`, all min-cite < 85560),
 the Slimer 561 tail + `slimer_spawn` seam, the flipped-Betsy dispatch
 witness — 94 legit witnesses + 1 new delete-receipt witness
 (`w4_f10_the_overrun_delete_leaves_the_f5_window_unclaimed`, WRITTEN NOT
-RUN). f5's 853-canonical (`npc_hit_effect_d.rs`) owns `:85560+`; the
+RUN). f5's 853-canonical (`npc_hit_effect_d.rs`) owns `:86816+`; the
 `:86532` WanderingEye latch replacement is f5 §7.3's wiring-caller (the
 merger's). Post-delete module: ~6 370 lines, 95 witnesses.
 ### The original wave-C record (pre-delete, historical)
-The port covered `NPC.cs:82206-89831` — from the 551 Betsy
+The port covered `NPC.cs:83196-91091` — from the 551 Betsy
 flipped branch to the terminal 156 RedDevil `else` where the C# chain
-closes (`:89832-89834`): 1441 numbered gore sites across 170 commits (first
+closes (`:91092-91094`): 1441 numbered gore sites across 170 commits (first
 `215bcd2d5`, tip `1fb60ae39`; base `a725acb0`), ported into the
 self-contained `crates/tr-app/src/npc_hit_effect_c.rs` (~15 660 lines,
-251 witness tests). Wave A (d55, sites 1-30, `:81660-81941`) and wave B
+251 witness tests). Wave A (d55, sites 1-30, `:82662-82957`) and wave B
 (e5/g16/g17) claims were probed clean at start and left untouched; the
 non-flipped Betsy branch stays wave B's.
 ### Shape
@@ -83627,10 +83647,14 @@ REDUCED to the g32-only pieces (wind-grid binding, layer pick,
 * Deviations: `TimeLogger` selections (`:467-468`) are profiling-only —
   omitted; the null-tile lazy-alloc arm (`:509-514`, `mapTime += 60`) has
   no dense-array counterpart; `DebugOptions.devLightTilesCheat` /
-  `ShowUnbreakableWall` / `hideTiles`/`hideTiles2` have no port toggles —
-  fed false; the section-framing side effects inside `GetScreenDrawArea`
+  `hideTiles`/`hideTiles2` have no port toggles — fed false; the
+  `ShowUnbreakableWall && wall == 350` `:522` arm reads
+  `DrawLayerInputs::show_unbreakable_wall` (default false,
+  `DebugOptions.cs:38`); the section-framing side effects inside `GetScreenDrawArea`
   (`:6574-6585`) ride out as flags (the port frames in `tr-core::framing`);
-  the 1000 legacy slots grow instead of throwing (the g30 cap convention);
+  the legacy 1000-slot write (`AddSpecialLegacyPoint`, `:6729-6734` on
+  `int[1000]`, `:100-102`) panics on the 1001st call like the C#
+  `IndexOutOfRangeException` (no drop; cap-drop convention retired);
   `_martianGlow`'s byte ramp (`:498-499`) is ported but the martian event
   itself is unported (the caller feeds 0). Code-only mode: 20 witnesses
   WRITTEN NOT RUN — no cargo/rustc/tests invoked.
@@ -88556,6 +88580,21 @@ tests are WRITTEN, NOT RUN.** Deliberate deviations:
   group/order table the port does not carry. The grid sorts
   newly-researched → fully-researched (`ByUnlockStatus`, `:84-113`) then
   alphabetical (`:136-147`); the group step is inert until the table lands.
+- **The alphabetical step approximates `string.CompareTo`** (`SortingSteps.cs:145-150`,
+  c22654-c22658): the C# `x.Name.CompareTo(y.Name)` is culture-sensitive
+  (`CurrentCulture`, `CompareOptions.None`, NLS/ICU); `ui::journey::compare_culture`
+  (also copied as `bestiary_filter::compare_culture`) has no ICU dependency, so its
+  primary key is the case-folded name with the apostrophe/hyphen stripped and its
+  secondary key the raw string; accented/non-ASCII letters and other punctuation
+  fall back to code-point order and can order differently under a non-English
+  collation. ASCII names match en-US; a test pins that order
+  (`journey::tests::c22654_compare_culture_pins_the_accepted_ascii_collation`).
+- **The duplication grid keeps a sorted snapshot** (c22653,
+  `UICreativeInfiniteItemsDisplay.cs:73,542-547,559-583,564-577`): `grid_items`
+  caches the sort like the C# `_itemList` and rebuilds it only on a tracker
+  `LastEditId` change, a filter click or a search edit; the hover
+  `ClearNewlyResearchedStatus` (`ItemsSacrificedUnlocksTracker.cs:106-109`) drops
+  the shimmer without re-sorting the grid under the cursor.
 - **The weather/spawn/difficulty sliders are LANDED** (2026-11-21 wiring
   pass, same branch): the wind/rain sliders + freezes
   (`ModifyWindDirectionAndStrength`/`ModifyRainPower`/`Freeze*`,
@@ -96355,6 +96394,17 @@ passes 0). Three C# arms are deliberately NOT modelled:
   recovered by the worldgen worker (`scope_panic_recovery` /
   `run_worker_guarded`), matching the per-pass `RunPass` catch rather than
   `Program.DisplayException`.
+- **Crash-log format (c6272-c6279, audit 4 p02543).** `crash_log_entry`
+  terminates each line with `CRASH_LOG_NEWLINE` — CRLF on Windows, the
+  `StreamWriter.WriteLine` / `Environment.NewLine` terminator (`Program.cs:265-267`).
+  Two accepted deviations remain: the stamp is the fixed UTC
+  `YYYY-MM-DD HH:MM:SS UTC` civil form instead of local `DateTime.Now` in the
+  active culture's general ('G') pattern (`Program.cs:265`; the port has no
+  culture date formatter and no tz database), and `show_crash_dialog` is a
+  no-op on non-Windows and `--features debug` builds where C# always calls
+  `MessageBox.Show` (`Program.cs:273`; dev builds keep the console and do not
+  block on a modal dialog). The `c0718` tests pin the documented UTC/CRLF
+  contract.
 
 ## Audit 4 aiStyle-14 / wyvern deviations (p01595: c10625, c10630)
 
@@ -96368,16 +96418,24 @@ passes 0). Three C# arms are deliberately NOT modelled:
   kind 159, bottom-anchored reposition). The accepted deviation is
   mid-tick: observers between `bat_ai` and the drain see kind 158 and the
   transient `ai[1] == 2`.
-- **Wyvern follower dispatch keyed on stable `seg_index` (c10630).** C#
-  `NPC.cs:52478` dispatches on the stored `ai[1] > 0f && ai[1] <
-  (float)Main.npc.Length`; a head assembled at `Main.npc` slot 0 gives its
-  first follower `ai[1] == 0`, so the follower fails the gate and runs the
-  head-flight machine (`:52534-52812`, 88-92 tunables 8/0.07). The port's
-  pool compacts, so `npc_ai_wyvern.rs::wyvern_family_step` resolves the
-  leader by `worm_id`/`seg_index - 1` and always takes the 42-px snap
-  branch for a resolved leader; a missing leader takes the head-flight
-  branch. Accepted deviation (the head-at-pool-slot-0 quirk is not
-  reproduced; recorded in the module's pool-index note).
+- **Wyvern follower dispatch keyed on stable `seg_index` (c10630; c11707,
+  c11712).** C# `NPC.cs:52478` dispatches on the stored `ai[1] > 0f &&
+  ai[1] < (float)Main.npc.Length`; for a genuine wyvern chain that gate is
+  always true — 87-92 are in `NPCID.Sets.CannotSpawnInSlot0`
+  (`NPCID.cs:4813`) and `GetAvailableNPCSlot` forces the start slot to 1
+  (`NPC.cs:81780-81783`), so the head never occupies `Main.npc[0]` and the
+  first link's `ai[1]` is never 0 (the earlier "head at slot 0 gives
+  `ai[1] == 0`" note is refuted). The port's pool compacts, so
+  `npc_ai_wyvern.rs::wyvern_family_step` resolves the leader by
+  `worm_id`/`seg_index - 1` and snaps to the 42-px spacing. The one
+  remaining divergence is client-only: under `netMode == 1` C# reads
+  `Main.npc[(int)ai[1]].Center` without an `active` test
+  (`NPC.cs:52483-52484`) and snaps to a dead/inactive leader slot's last
+  Center, while the compacting pool keeps only live links, so a
+  dead/removed leader runs the `else` head-flight branch
+  (`:52534-52812`, 88-92 tunables 8/0.07) instead of snapping. Accepted
+  deviation (exact parity needs a stable spawn-slot `whoAmI` analogue plus
+  a last-Center tombstone); declared in the module's pool-index note.
 
 ## Audit 4 persist sidecar save-side fail-closed guard (p02703: c12906, c12907)
 

@@ -7,9 +7,9 @@
 //! NpcNetIds` value, `ContentSamples.cs:862-873`).
 //!
 //! Wire shape, in this exact order (`BestiaryUnlocksTracker.cs:13-18`):
-//! 1. **kills** — `NPCKillsTracker.Save:59-70`: `i32 count`, then per entry
+//! 1. **kills** — `NPCKillsTracker.Save:60-71`: `i32 count`, then per entry
 //!    `(string credit id, i32 kill count)`;
-//! 2. **sights** — `NPCWasNearPlayerTracker.Save:64-74`: `i32 count`, then one
+//! 2. **sights** — `NPCWasNearPlayerTracker.Save:65-75`: `i32 count`, then one
 //!    `string` per credit id;
 //! 3. **chats** — `NPCWasChatWithTracker.Save:54-64`: the same shape.
 //!
@@ -19,7 +19,7 @@
 //! `FillBasedOnVersionBefore210` (`BestiaryUnlocksTracker.cs:48-50`), whose
 //! body is empty, so an old file simply leaves the tracker empty and this
 //! codec is never asked to read anything. The creative section that follows
-//! rides its own `>= 220` gate (`:1844`).
+//! rides its own `>= 220` gate (`LoadWorld_Version2:1869`).
 //!
 //! **Save-side contract:** `write` reads [`SectionData`] (the frozen
 //! `SAVE_DEFS` closure), so the caller materializes the bag with [`to_wld`]
@@ -27,7 +27,7 @@
 //! loaded from a `.wld` must not save an empty section.
 //!
 //! The file is untrusted input: a negative sub-list count reads as the C#
-//! `for` loop's zero iterations (`NPCKillsTracker.Load:72-81`, D5-11), and a
+//! `for` loop's zero iterations (`NPCKillsTracker.Load:73-82`, D5-11), and a
 //! count larger than the remaining bytes is answered by the short read. No
 //! sub-list pre-allocates from its hostile length - the port holds no
 //! `NPCID.Count`-sized array for these trackers (the C# side is an unbounded
@@ -57,12 +57,12 @@ pub fn implemented() -> bool {
     true
 }
 
-/// `NPCKillsTracker.Load:72-81`: the count, then the `(string, i32)` pairs.
+/// `NPCKillsTracker.Load:73-82`: the count, then the `(string, i32)` pairs.
 /// The pairs land in the wire list unchanged (including duplicates — the
 /// C#'s dictionary folds them at `_killCountsByNpcId[key] = value`, which is
 /// [`WorldBestiary`]'s load half, not the codec's).
 fn read_kills(r: &mut Reader) -> Option<Vec<(String, i32)>> {
-    // `NPCKillsTracker.Load:72-81`: the C# `for (i = 0; i < num; i++)` runs
+    // `NPCKillsTracker.Load:73-82`: the C# `for (i = 0; i < num; i++)` runs
     // zero iterations for a negative count and continues to the next sub-list
     // (D5-11); it is not a corrupt-section signal.
     let count = r.i32()?.max(0);
@@ -75,11 +75,11 @@ fn read_kills(r: &mut Reader) -> Option<Vec<(String, i32)>> {
     Some(kills)
 }
 
-/// `NPCWasNearPlayerTracker.Load:76-84` / `NPCWasChatWithTracker.Load:66-74`:
+/// `NPCWasNearPlayerTracker.Load:77-85` / `NPCWasChatWithTracker.Load:66-74`:
 /// the count, then one credit id per entry (`HashSet.Add` deduplicates).
 fn read_credit_ids(r: &mut Reader) -> Option<Vec<String>> {
     // As `read_kills`: a negative count is zero records, not a hard failure
-    // (`NPCWasNearPlayerTracker.Load:76-84` / `NPCWasChatWithTracker.Load:66-74`, D5-11).
+    // (`NPCWasNearPlayerTracker.Load:77-85` / `NPCWasChatWithTracker.Load:66-74`, D5-11).
     let count = r.i32()?.max(0);
     let mut ids = Vec::new();
     for _ in 0..count {
@@ -113,7 +113,7 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
         w.cs_string(id);
         w.i32(*count);
     }
-    // `NPCWasNearPlayerTracker.Save:68-72`: the count, then the set's items.
+    // `NPCWasNearPlayerTracker.Save:69-73`: the count, then the set's items.
     w.i32(data.bestiary.sights.len() as i32);
     for id in &data.bestiary.sights {
         w.cs_string(id);
@@ -172,8 +172,8 @@ mod tests {
     use super::*;
     use crate::bestiary::POSITIVE_KILL_COUNT_CAP;
 
-    /// Format version the current C# writes (`SaveFileFormatHeader:1174`).
-    const VER: i32 = 326;
+    /// Format version the current C# writes (`SaveFileFormatHeader:1187-1191`).
+    const VER: i32 = crate::wld::FORMAT_VERSION;
 
     /// A `.NET`-style string: 7-bit length prefix + UTF-8 payload.
     fn cs_string(s: &str) -> Vec<u8> {
@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn test_DW_6_2_the_registry_gates_the_sections_at_210_and_220() {
-        // `LoadWorld_Version2:1832`/`:1844` — the section-level gates live in
+        // `LoadWorld_Version2:1857`/`:1869` — the section-level gates live in
         // the frozen registry, and this phase's flip is what makes them bite.
         let bestiary = crate::wld::sections::DEFS
             .iter()
@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn test_DW_6_2_duplicate_credit_ids_fold_like_the_c_sharp_collections() {
-        // `NPCKillsTracker.Load:72-81` writes `dict[key] = value` — the last
+        // `NPCKillsTracker.Load:73-82` writes `dict[key] = value` — the last
         // duplicate wins; the two `HashSet.Add`s keep the first.
         let records = WldBestiary {
             kills: vec![("BlueSlime".into(), 5), ("BlueSlime".into(), 9)],
@@ -530,25 +530,35 @@ mod tests {
     #[test]
     fn test_DW_6_4_the_citations_are_present() {
         let src = include_str!("bestiary.rs");
-        // The DW item's named anchors, in the house style.
-        assert!(src.contains("WorldFile.cs:3396"), "the writer's anchor");
-        assert!(src.contains("WorldFile.cs:3402"), "the reader's anchor");
+        // Only the production text: the test module must not satisfy its own
+        // probe through its own anchor literals.
+        let prod = &src[..src.find("#[cfg(test)]").expect("the test module marker")];
+        // The DW item's named anchors, in the house style (C# 1.4.6.2:
+        // `WorldFile.cs:3458` `SaveBestiary`, `:3464` `LoadBestiary`).
+        assert!(
+            prod.contains("WorldFile.SaveBestiary:3458"),
+            "the writer's anchor"
+        );
+        assert!(
+            prod.contains("WorldFile.LoadBestiary:3464"),
+            "the reader's anchor"
+        );
         for anchor in [
-            "// `NPCKillsTracker.Load:72-81`",
-            "// `NPCWasNearPlayerTracker.Load:76-84` / `NPCWasChatWithTracker.Load:66-74`",
+            "// `NPCKillsTracker.Load:73-82`",
+            "`NPCWasNearPlayerTracker.Load:77-85` / `NPCWasChatWithTracker.Load:66-74`",
             "// `BestiaryUnlocksTracker.Load:22-24`",
             "// `BestiaryUnlocksTracker.Save:15-17`",
             "// `NPCKillsTracker.Save:63-68`",
-            "// `NPCWasNearPlayerTracker.Save:68-72`",
+            "// `NPCWasNearPlayerTracker.Save:69-73`",
             "// `NPCWasChatWithTracker.Save:58-62`",
             "`BestiaryUnlocksTracker.cs:13-18`",
-            "`NPCKillsTracker.Save:59-70`",
-            "`NPCWasNearPlayerTracker.Save:64-74`",
+            "`NPCKillsTracker.Save:60-71`",
+            "`NPCWasNearPlayerTracker.Save:65-75`",
             "`NPCWasChatWithTracker.Save:54-64`",
-            "`LoadWorld_Version2:1832`",
-            "`LoadBestiaryForVersionsBefore210:3407`",
+            "`LoadWorld_Version2:1857`",
+            "`LoadBestiaryForVersionsBefore210:3469`",
         ] {
-            assert!(src.contains(anchor), "missing {anchor}");
+            assert!(prod.contains(anchor), "missing {anchor}");
         }
     }
 }

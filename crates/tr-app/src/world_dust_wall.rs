@@ -209,8 +209,8 @@ mod tests {
     }
 
     /// The genRand arms draw exactly one roll each, with the C#'s
-    /// bounds and branch polarity (`:61455`/`:61509`/`:61530`/`:61576`/
-    /// `:61584`/`:61606`/`:61750`/`:61854`/`:61915`/`:62084`/`:62108`).
+    /// bounds and branch polarity (`:62052`/`:62106`/`:62127`/`:62173`/
+    /// `:62181`/`:62203`/`:62347`/`:62451`/`:62512`/`:62681`/`:62705`).
     /// The spawn block is replayed on the rng probe so both stream
     /// peeks stay comparable.
     #[test]

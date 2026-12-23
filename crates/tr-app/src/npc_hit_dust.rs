@@ -2031,24 +2031,24 @@ pub fn replay_hit_dust(
                 }
             }
         }
-        // `:85315-85324` — 154: ×50 dust 67 at the NPC's own velocity,
+        // `NPC.cs:86432-86443` — 154: ×50 dust 67 at the NPC's own velocity,
         // alpha 90 scale 1.5, noGravity + velocity ×0.2.
         154 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 50.0) {
                 let idx = live_dust(s, 67, s.vx, s.vy, 90, Color::default(), 1.5, rng, dust, ctx, world);
                 let d = dust.slot_mut(idx);
-                d.no_gravity = true; // `:85322`
-                d.velocity *= 0.2; // `:85323`
+                d.no_gravity = true; // `:86439`
+                d.velocity *= 0.2; // `:86441`
             }
         }
-        // `:89742-89767` — the Man Eaters (43/56) + 175: ×100 dust 40,
+        // `NPC.cs:91002-91035` — the Man Eaters (43/56) + 175: ×100 dust 40,
         // this.alpha/color, scale 1.2.
         43 | 56 | 175 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 40, dir, -1.0, s.alpha, s.color, 1.2, rng, dust, ctx, world);
             }
         }
-        // `:89776-89801`/`:87985-88031`/`:87675-87703` — the ×100 dust-5
+        // `NPC.cs:91036-91070`/`:89131-89191`/`:88821-88862` — the ×100 dust-5
         // group: 48, the demons 62/66, the Zoologist, the Travelling
         // Merchant, the Tax Collector, 86.
         48 | 62 | 66 | 633 | 368 | 441 | 86 => {
@@ -2056,16 +2056,16 @@ pub fn replay_hit_dust(
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:87141-87149` — the corruption trio 83/84/179: ×50 dust 31,
+        // `NPC.cs:88276-88293` — the corruption trio 83/84/179: ×50 dust 31,
         // (0,0), scale 1.5, noGravity — the LIVE arm has NO velocity ×2
-        // (the `:87155` write is death-half only).
+        // (the `:88291` write is death-half only).
         83 | 84 | 179 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 50.0) {
                 let idx = live_dust(s, 31, 0.0, 0.0, 0, Color::default(), 1.5, rng, dust, ctx, world);
-                dust.slot_mut(idx).no_gravity = true; // `:87148`
+                dust.slot_mut(idx).no_gravity = true; // `:88283`
             }
         }
-        // `:87452-87459`/`:87537-87544`/`:87573-87580` — the corruption
+        // `NPC.cs:88598-88626`/`:88683-88701`/`:88719-88735` — the corruption
         // floaters (217-219), the Clinger and the Seeker segments: ×100
         // dust 18 with the NPC's alpha/color/scale.
         217 | 218 | 219 | 101 | 98 | 99 | 100 => {
@@ -2073,38 +2073,38 @@ pub fn replay_hit_dust(
                 live_dust(s, 18, dir, -1.0, s.alpha, s.color, s.scale, rng, dust, ctx, world);
             }
         }
-        // `:87717-87743` — 155/329: ×100 dust 5.
+        // `NPC.cs:88863-88898` — 155/329: ×100 dust 5.
         155 | 329 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:87753-87780` — 163/238/164/165: ×100 dust 18, PLAIN (no NPC
-        // alpha/color/scale rows — unlike the :87458 group).
+        // `NPC.cs:88899-88938` — 163/238/164/165: ×100 dust 18, PLAIN (no NPC
+        // alpha/color/scale rows — unlike the :88598 group).
         163 | 238 | 164 | 165 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 18, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:89607-89614` — the Goblin Summoner: ×100 dust 5.
+        // `NPC.cs:90865-90884` — the Goblin Summoner: ×100 dust 5.
         471 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:89627-89639` — 472: ×100 dust 5, the per-dust Next(3)!=0 →
+        // `NPC.cs:90885-90911` — 472: ×100 dust 5, the per-dust Next(3)!=0 →
         // noGravity AFTER the spawn internals, then alpha 100 ALWAYS.
         472 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 let idx = live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
                 let d = dust.slot_mut(idx);
                 if rng.next_max(3) != 0 {
-                    d.no_gravity = true; // `:89636`
+                    d.no_gravity = true; // `:90894`
                 }
-                d.alpha = 100; // `:89638`
+                d.alpha = 100; // `:90896`
             }
         }
-        // `:87793-87969`/`:88119-88160` — the ×100 dust-5 group: the
+        // `NPC.cs:88939-89130`/`:89266-89323` — the ×100 dust-5 group: the
         // corruption misc (239/240, 241, 242), the bound trio + Wizard
         // (105-108), the bound Mechanic (123/124), 550, the Golfers
         // (588/589), 229, 142.
@@ -2113,56 +2113,55 @@ pub fn replay_hit_dust(
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:87813-87820` — 236/237: ×100 dust 18, plain.
+        // `NPC.cs:88959-88978` — 236/237: ×100 dust 18, plain.
         236 | 237 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 18, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:88176-88455`/`:86607-86632` — the ×100 dust-5 group: 178,
-        // the Stylists, 37, the Clothier, 209, the pirates 212-216, the
-        // Vulture, 301.
+        // `NPC.cs:89324-89409`/`:89576-89650`/`:87742-87776` — the ×100 dust-5
+        // group: 178, the Stylists, 37, the Clothier, 209, the pirates
+        // 212-216, the Vulture, 301.
         178 | 353 | 354 | 37 | 54 | 209 | 212..=216 | 61 | 301 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:88262-88269` — 160: ×100 dust 26 (the skeleton dust, not 5).
+        // `NPC.cs:89410-89429` — 160: ×100 dust 26 (the skeleton dust, not 5).
         160 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 26, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:88503-88510` — 220/221: ×50 dust 151, scale 0.7.
+        // `NPC.cs:89651-89674` — 220/221: ×50 dust 151, scale 0.7.
         220 | 221 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 50.0) {
                 live_dust(s, 151, dir, -1.0, 0, Color::default(), 0.7, rng, dust, ctx, world);
             }
         }
-        // The DD2 roster's ×20 dust-5 live arms (`:82085`/`:82116`/
-        // `:82149`/`:82182`/`:82225`/`:82250`/`:82275`/`:82298`/`:82320`/
-        // `:82432`/`:82461`): the goblins/kobolds/drakin/wither beasts.
-        // The 551 CheckProgress gate (`:82174`) draws nothing.
+        // The DD2 roster's ×20 dust-5 live arms (`NPC.cs:83103-83489`):
+        // the goblins/kobolds/drakin/wither beasts.
+        // The 551 CheckProgress gate (`:83196-83244`) draws nothing.
         552..=554 | 561..=563 | 555..=557 | 551 | 572 | 573 | 574 | 575 | 570 | 571
         | 568 | 569 | 558..=560 | 564 | 565 | 578 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:82347-82354` — 566/567: ×20 dust 236.
+        // `NPC.cs:83373-83414` — 566/567: ×20 dust 236.
         566 | 567 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 236, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:82389-82396` — 576/577: ×20 dust 273 (the ChildSafety
+        // `NPC.cs:83415-83451` — 576/577: ×20 dust 273 (the ChildSafety
         // re-type lives inside new_dust).
         576 | 577 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 20.0) {
                 live_dust(s, 273, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:82562-82625` — the Ogre/Dark Mage PAIRS: dust 268 twice per
+        // `NPC.cs:83594-83695` — the 541/546 PAIRS: dust 268 twice per
         // iteration, the XNA `new Color(r,g,b) * 0.7f` byte truncation
         // ((222,108,48,255)·0.7 → 155,75,33,178; (150,108,78,255)·0.7 →
         // 105,75,54,178), noGravity, scale 1.5, fadeIn 0.7, velocity ×3.
@@ -2185,13 +2184,13 @@ pub fn replay_hit_dust(
                 }
             }
         }
-        // `:81883-81890` — 668: ×100 dust 5, scale 1.2.
+        // `NPC.cs:82899-82926` — 668: ×100 dust 5, scale 1.2.
         668 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
                 live_dust(s, 5, dir, -1.0, 0, Color::default(), 1.2, rng, dust, ctx, world);
             }
         }
-        // `:81911-81925` — the Empress: ×100, the Next(2) selector BEFORE
+        // `NPC.cs:82927-82967` — the Empress: ×100, the Next(2) selector BEFORE
         // the spawn (0 → dust 67, else 69).
         636 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
@@ -2199,13 +2198,13 @@ pub fn replay_hit_dust(
                 live_dust(s, t, dir, -1.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:82655-82662` — 378: ×50 dust 7 at (0,0) (the 4-arg NewDust).
+        // `NPC.cs:83696-83712` — 378: ×50 dust 7 at (0,0) (the 4-arg NewDust).
         378 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 50.0) {
                 live_dust(s, 7, 0.0, 0.0, 0, Color::default(), 1.0, rng, dust, ctx, world);
             }
         }
-        // `:84107-84114` — 379/438: the martian divisor bound, dust 5.
+        // `NPC.cs:85209-85228` — 379/438: the martian divisor bound, dust 5.
         379 | 438 => {
             let bound = s.dmg / (s.life_max * 50) as f64;
             let mut count = 0u32;
@@ -2214,7 +2213,7 @@ pub fn replay_hit_dust(
                 count += 1;
             }
         }
-        // `:84127-84136` — the Cultist: ×100 dust 5, (0,0), scale 1.5,
+        // `NPC.cs:85229-85266` — the Cultist: ×100 dust 5, (0,0), scale 1.5,
         // velocity ×1.5 + noGravity.
         439 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 100.0) {
@@ -2224,7 +2223,7 @@ pub fn replay_hit_dust(
                 d.no_gravity = true;
             }
         }
-        // `:84180-84189` — 454-459: ×50 dust 16, the same shape.
+        // `NPC.cs:85287-85316` — 454-459: ×50 dust 16, the same shape.
         454..=459 => {
             for _ in 0..hit_count(s.dmg, s.life_max, 50.0) {
                 let idx = live_dust(s, 16, 0.0, 0.0, 0, Color::default(), 1.5, rng, dust, ctx, world);
@@ -2233,10 +2232,10 @@ pub fn replay_hit_dust(
                 d.no_gravity = true;
             }
         }
-        // `:82696-82716` — the fairies: ×50 dust 278 NewDustDirect in the
+        // `NPC.cs:83737-83759` — the fairies: ×50 dust 278 NewDustDirect in the
         // (4+4) centre box, alpha 200, the Lerp(arg NextFloat) tint,
         // scale 0.65, noGravity. The colour pairs are the MonoGame named
-        // colours (`:82698-82709`).
+        // colours (`:83739-83750`).
         583 | 584 | 585 => {
             let (value, value2) = match s.npc_type {
                 584 => (Color::new(50, 205, 50, 255), Color::new(32, 178, 170, 255)),
@@ -2258,10 +2257,10 @@ pub fn replay_hit_dust(
                     Vec2::new(s.cx - 2.0, s.cy - 2.0), 8, 8, 278,
                     0.0, 0.0, 200, tint, 0.65,
                 );
-                dust.slot_mut(idx).no_gravity = true; // `:82715`
+                dust.slot_mut(idx).no_gravity = true; // `:83757`
             }
         }
-        // `:82728-82773` — the blood-critter groups: ×100 with the NPC
+        // `NPC.cs:83771-83827` — the blood-critter groups: ×100 with the NPC
         // rows (513-515/510-512 → dust 250, 621-623 → dust 5).
         513..=515 | 510..=512 | 621..=623 => {
             let t = if s.npc_type >= 621 { 5 } else { 250 };

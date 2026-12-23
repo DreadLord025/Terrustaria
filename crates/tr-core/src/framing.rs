@@ -9,7 +9,7 @@
 //! `wallFrameNumber`): the C# stores it in the runtime `Tile.bTileHeader2` bits
 //! 4-7 (`Tile.cs:464-482`, **not** serialized by `SaveWorldTiles`), rolls it
 //! from `WorldGen.genRand.Next(0, 3)` at reset events and reuses it otherwise
-//! (`WorldGen.cs:81705-81729`, `Framing.cs:318-321`, `Framing.cs:376-404`).
+//! (`WorldGen.cs:83214-83223`, `Framing.cs:318-321`, `Framing.cs:376-404`).
 //! The port keeps the same values in [`crate::world::World::variants`] (2+2
 //! bits): the full-world passes roll from per-band `UnifiedRandom` streams
 //! keyed off the world seed (the stand-in for the C#'s genRand interleave —
@@ -126,7 +126,7 @@ static RULES: [Rule; 20] = [
 ];
 
 /// Normalised framing type of the CENTRE tile: stone variants frame as stone,
-/// a few aliases for legacy ids (`WorldGen.cs:81416-81419`, `:81508-81515`).
+/// a few aliases for legacy ids (`WorldGen.cs:83017-83024`; `tileStone` at `:82925-82928`).
 /// Beware: the 668→0 / 697→51 aliases apply to `num` only — neighbours are
 /// normalised by [`neighbour`], not by this (B08).
 #[inline]
@@ -1205,10 +1205,16 @@ fn self_frame_8way(world: &World, x: i32, y: i32, variant: usize) -> Option<(i16
         }
     }
     // Framing.cs:321: `selfFrame8WayLookup[num][frameNumber]`. Sloped/half
-    // masks outside the table are null rows in the C# (it would throw); the
-    // port leaves the stored frame untouched for those (deviation recorded
-    // in ANALYSIS.md — gemsparks are never hammered in generated worlds).
-    let (col, row) = SELF_FRAME_8WAY[mask as usize]?[variant.min(2)];
+    // masks outside the table are null rows in the C#, and a `frameNumber` of
+    // 3 indexes the 3-entry row out of range — both throw, and the catch in
+    // `WorldGen.TileFrame` (`WorldGen.cs:82894-82896`) swallows it leaving the
+    // stored frame untouched; the port returns `None` for the same result
+    // (deviation recorded in ANALYSIS.md — gemsparks are never hammered in
+    // generated worlds).
+    if variant > 2 {
+        return None;
+    }
+    let (col, row) = SELF_FRAME_8WAY[mask as usize]?[variant];
     Some((col as i16 * 18, row as i16 * 18))
 }
 
@@ -3513,11 +3519,21 @@ pub fn frame_walls(world: &mut World) -> usize {
     let mut band = Vec::new();
     let mut framed = 0usize;
     let mut y0 = 1usize;
+    let show_invisible = show_invisible_blocks_and_walls();
     while y0 + 1 < h {
         let y1 = (y0 + BAND).min(h - 1);
         let rows = y1 - y0;
         band.clear();
         band.resize(rows * w, ((u8::MAX, u8::MAX), 0u8));
+        // `Framing.cs:328-342`: the head (out-of-range wall clamp + wall-less
+        // paint/coating reset) runs for every cell of the band BEFORE the
+        // parallel mask pass, so a neighbour's mask reads the normalised cell
+        // exactly as the C# cell-by-cell scan does (c28000).
+        for y in y0..y1 {
+            for x in 1..w - 1 {
+                wall_frame_head(world, x as i32, y as i32);
+            }
+        }
         {
             let world = &*world;
             band.par_chunks_mut(w).enumerate().for_each(|(row_i, row)| {
@@ -3528,10 +3544,9 @@ pub fn frame_walls(world: &mut World) -> usize {
                 for x in 1..w - 1 {
                     let i = y * w + x;
                     let wall = world.tiles[i].wall;
-                    // `Framing.cs:332-342`: an out-of-range wall clamps to 0
-                    // BEFORE any roll; wall-less tiles return without drawing
-                    // from genRand. The clamp/extras reset runs in the copy
-                    // phase (`wall_frame_head`).
+                    // `Framing.cs:332-342`: the head above already clamped an
+                    // out-of-range wall to 0; wall-less tiles return without
+                    // drawing from genRand.
                     if wall == 0 || wall as usize >= td::WALL_COUNT {
                         continue;
                     }
@@ -3543,7 +3558,7 @@ pub fn frame_walls(world: &mut World) -> usize {
                         wall_reset_variant(&mut rng, wall)
                     };
                     if let Some((cell, variant)) =
-                        wall_frame_of_variant(world, x as i32, y as i32, rolled, false)
+                        wall_frame_of_variant(world, x as i32, y as i32, rolled, show_invisible)
                     {
                         row[x] = (cell, variant as u8);
                     }
@@ -3555,9 +3570,6 @@ pub fn frame_walls(world: &mut World) -> usize {
             for x in 1..w - 1 {
                 let ((col, wall_row), variant) = row[x];
                 if col == u8::MAX {
-                    // The wall-less / out-of-range cells still run the
-                    // `Framing.cs:332-342` head: clamp + paint/coating reset.
-                    wall_frame_head(world, x as i32, y as i32);
                     continue;
                 }
                 let idx = y * w + x;
@@ -3618,7 +3630,7 @@ mod tests {
         frame_world(&mut w);
         let t = *w.tile(5, 5).unwrap();
         // Stone 1's merge relation marks every dirt 0 neighbour as the `-2`
-        // transition side, so the all-`-2` arm (`WorldGen.cs:83701-83717`)
+        // transition side, so the all-`-2` arm (`WorldGen.cs:85212-85233`)
         // frames `(108 + variant*18, 198)`. The old plain 3x3
         // `(18/36/54, 18)` was the pre-`tileMerge` stand-in (c0522 F3/F6).
         assert!(
@@ -3628,7 +3640,8 @@ mod tests {
         );
     }
 
-    /// B1-3 — `TileFrameCosmetic:81731-81734`: a solid non-rope tile in
+    /// B1-3 — `WorldGen.cs:83242-83249` (`TileID.Sets.BlockMergesWithMergeAllBlock`):
+    /// a solid non-rope tile in
     /// `BlockMergesWithMergeAllBlock` (stone 1) folds a `tileBlendAll` (marble
     /// 357) neighbour. A 357 above stone must frame exactly like a 1 above it.
     #[test]
@@ -3642,7 +3655,7 @@ mod tests {
         assert_eq!(frame_with_above(357), frame_with_above(1), "marble 357 folds");
     }
 
-    /// B1-4 — `WorldGen.cs:82135-82142`: stone 1 folds moss neighbours and
+    /// B1-4 — `WorldGen.cs:83646-83652`: stone 1 folds moss neighbours and
     /// brick 38 folds moss-brick neighbours (`merges(1,179) = merges(38,512)
     /// = 0`, so only these explicit arms cover them).
     #[test]
@@ -3657,7 +3670,7 @@ mod tests {
         assert_eq!(frame_above(38, 512), frame_above(38, 38), "brick folds moss-brick");
     }
 
-    /// B1-5 — `WorldGen.cs:82143-82150`: the ore side of the grass↔ore merge.
+    /// B1-5 — `WorldGen.cs:83654-83660`: the ore side of the grass↔ore merge.
     /// Iron ore 8 next to grass 2 must frame like 8 next to 8.
     #[test]
     fn b1_5_ore_folds_grass() {
@@ -3670,8 +3683,8 @@ mod tests {
         assert_eq!(frame_above(2), frame_above(8), "grass 2 folds into ore 8");
     }
 
-    /// B1-ORDER — the directed phase (`WorldGen.cs:81516-81561`) must run
-    /// BEFORE the half-brick own-side test (`:81685-81694`): half-brick 147
+    /// B1-ORDER — the directed phase (`WorldGen.cs:83025-83167`) must run
+    /// BEFORE the half-brick own-side test (`:83168-83209`): half-brick 147
     /// next to full brick 38 reads 147 (C# `case 147` folds the brick), so the
     /// side stays instead of being blanked to -1.
     #[test]
@@ -3721,10 +3734,18 @@ mod tests {
         w.tiles[g].flags |= crate::tile::FLAG_ACTIVE;
         frame_walls(&mut w);
         // The up-neighbour (the glass) joins the mask → bit 1 set. With no
-        // other neighbour the mask is 1 → WALL_FRAMES[1] (row 3, not the
-        // isolated row 4 the wall-less mask 0 would pick).
+        // other neighbour the mask is 1 → WALL_FRAMES[1] (cols 6..=8, row 3).
+        // WALL_FRAMES[0] and WALL_FRAMES[1] share the rows (3,3,3,6) and differ
+        // only in the column, so the COLUMN is what distinguishes the two masks
+        // (`Framing.cs:119-120`; c28006/c28007/c28008).
         let t = *w.tile(4, 4).unwrap();
-        assert_eq!(t.wall_row(), 3, "the glass truncates the wall's top edge");
+        let v = w.wall_frame_number(w.index(4, 4)) as usize;
+        assert_eq!(
+            (t.wall_col(), t.wall_row()),
+            WALL_FRAMES[1][v],
+            "the glass truncates the wall's top edge (mask 1, columns 6..=8)"
+        );
+        assert!((6..=8).contains(&t.wall_col()), "col {}", t.wall_col());
         // A NON-truncating active tile (stone 1) does NOT join the mask.
         let mut w2 = World::new("t".into(), 9, 9);
         let j = w2.index(4, 4);
@@ -3734,9 +3755,15 @@ mod tests {
         w2.tiles[s].flags |= crate::tile::FLAG_ACTIVE;
         frame_walls(&mut w2);
         let t2 = *w2.tile(4, 4).unwrap();
-        // Gate V3: the isolated-cell mask 0 picks WALL_FRAMES[0] = (9,3) —
-        // row 3 (`Framing.cs:119` AddWallFrameLookup(0, 9,3,...)), not row 4.
-        assert_eq!(t2.wall_row(), 3, "stone does not truncate the wall");
+        // The isolated-cell mask 0 picks WALL_FRAMES[0] = (9,3) —
+        // (`Framing.cs:119` AddWallFrameLookup(0, 9,3,...)), columns 9..=11.
+        let v2 = w2.wall_frame_number(w2.index(4, 4)) as usize;
+        assert_eq!(
+            (t2.wall_col(), t2.wall_row()),
+            WALL_FRAMES[0][v2],
+            "stone does not truncate the wall (mask 0, columns 9..=11)"
+        );
+        assert!((9..=11).contains(&t2.wall_col()), "col {}", t2.wall_col());
     }
 
     /// S1-P-i33 — an echo-coated invisible wall (`Tile.invisibleWall`,
@@ -3792,7 +3819,7 @@ mod tests {
 
     /// A lone grass tile on dirt takes the dirt-blend bottom edge
     /// (`up == -1 && down == -2 && left == -1 && right == -1`,
-    /// WorldGen.cs:84185-84202) instead of the old green rim.
+    /// WorldGen.cs:85696-85714) instead of the old green rim.
     #[test]
     fn lone_grass_over_dirt_blends() {
         let mut w = World::new("t".into(), 11, 11);
@@ -3810,7 +3837,7 @@ mod tests {
 
     /// A grass step whose left neighbour is dirt wraps the green edge over it
     /// (`up != num && up != base && down == base, left == base, right == num`,
-    /// WorldGen.cs:82216-82254).
+    /// WorldGen.cs:85473-85493).
     #[test]
     fn grass_step_wraps_over_dirt() {
         let mut w = World::new("t".into(), 11, 11);
@@ -3829,7 +3856,7 @@ mod tests {
     }
 
     /// Grass fully enclosed by dirt resolves through the mowed checkerboard
-    /// (WorldGen.cs:83341-83379): `(i + j) % 2` picks the pattern frame.
+    /// (WorldGen.cs:84852-84888): `(i + j) % 2` picks the pattern frame.
     #[test]
     fn enclosed_grass_uses_checkerboard() {
         let mut w = World::new("t".into(), 11, 11);
@@ -3851,7 +3878,7 @@ mod tests {
 
     /// Grass sandwiched between dirt above and below with open sides takes the
     /// double-blend frame (`up == -2 && down == -2 && left == -1 && right == -1`,
-    /// WorldGen.cs:84044-84242).
+    /// WorldGen.cs:85557-85615).
     #[test]
     fn grass_between_dirt_blends_both_ways() {
         let mut w = World::new("t".into(), 11, 11);
@@ -3866,7 +3893,7 @@ mod tests {
 
     // ---- W4-d110: SelfFrame8Way + the WallFrame head gates ----
 
-    /// W4-d110 — the gemspark 255-268 arm (`WorldGen.cs:84819-84833` →
+    /// W4-d110 — the gemspark 255-268 arm (`WorldGen.cs:86344` →
     /// `Framing.SelfFrame8Way`, `Framing.cs:193-324`). Code-only: written
     /// NOT run. A lone amber gemspark (268) frames isolated: mask 0 →
     /// `Add8WayLookup(0, 9,3, 10,3, 11,3)` (`Framing.cs:45`), variant-scaled.

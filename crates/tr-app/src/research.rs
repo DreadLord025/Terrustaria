@@ -258,6 +258,7 @@ impl ResearchTracker {
     /// `:118-121`, `:138-142`): the teammate-credit write — the
     /// `NetCreativeUnlocksPlayerReportModule.cs:31` caller's seam. Remaps
     /// the id first (`:118-121`).
+    #[allow(dead_code)] // the net report module caller is still unported
     pub fn register_teammate_unlock(&mut self, item_id: u16, teammate_name: &str) {
         let item_id = remap_research_id(item_id); // `:118-121`
         if let Some((_, name)) = self

@@ -4007,16 +4007,28 @@ mod tests {
             .filter(|t| t.active() && t.kind == 105)
             .collect();
         assert!(!statues.is_empty(), "the statues");
+        let mut columns = (false, false);
         for s in &statues {
-            let (col, row) = (s.frame_x % 18, s.frame_y);
-            assert_eq!(col, 0, "the statue column frames");
+            let col = (s.frame_x % 36) / 18;
+            let style = s.frame_x / 36;
+            assert_eq!(s.frame_x % 18, 0, "the statue frameX step ({})", s.frame_x);
             assert!(
-                (43..=45).contains(&(s.frame_x / 36)),
+                (43..=45).contains(&style),
                 "the statue style ({})",
-                s.frame_x / 36
+                style
             );
-            assert!(row == 0 || row == 18 || row == 36, "the statue row ({})", row);
+            assert!(col == 0 || col == 1, "the statue column ({col})");
+            columns[col as usize] = true;
+            assert!(
+                s.frame_y == 0 || s.frame_y == 18 || s.frame_y == 36,
+                "the statue row ({})",
+                s.frame_y
+            );
         }
+        assert!(
+            columns.0 && columns.1,
+            "both statue columns (frameX % 36 = 0 and 18) appear"
+        );
         // The painting 240 frames are pinned by the direct writer witness
         // `w4_g43_painting_place3x3wall_fold` (exact 864/882/900 ×
         // 108/126/144 over the full 3×3): the part-2 near-checks may refuse
@@ -4054,28 +4066,37 @@ mod tests {
         assert_eq!(world.tiles, snapshot, "a == b idempotence");
     }
 
-    /// DW-3.6: `mayanTrap`'s scans stay inside the world on a sub-vanilla
-    /// world — the floor walk aborts at `maxTilesY - 300` and the writes
-    /// never leave the tile array.
+    /// DW-3.6: `mayanTrap`'s scans stay inside the world and honour the
+    /// `maxTilesY - 300` floor abort — on a 300-tall world the real abort is
+    /// 0, so the floor walk refuses with zero tile writes; a 1000-tall world
+    /// gives the real abort 700 and lets the trap place inside the array.
     #[test]
     fn test_DW_3_6_mayan_trap_guards_stay_in_world() {
         let mut world = World::new("t".into(), 300, 300);
         let mut rng = Rng(13);
-        // A trap attempt at the very bottom edge: the floor walk runs to the
-        // abort and refuses (no panic, no OOB write).
+        // A trap attempt at the very bottom edge: the real C# abort
+        // (`maxTilesY - 300`, 0 here) refuses after the direction draw (no
+        // panic, no OOB write, no tile change).
+        let before = world.tiles.clone();
         for _ in 0..8 {
             let abort = world.height - 300;
-            let _ = mayan_trap(&mut world, 150, 290, abort, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
+            assert!(
+                !mayan_trap(&mut world, 150, 290, abort, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0)),
+                "the maxTilesY - 300 abort refuses in a 300-tall world"
+            );
         }
+        assert_eq!(world.tiles, before, "the refused trap writes no tiles");
         assert_eq!(world.tiles.len(), 300 * 300);
-        // And with a wall-87 pocket whose floor sits BELOW the scan start, the
-        // trap places: the plate (135) and the dart column (137) land inside
-        // the 300-tall world (seed 1 → the horizontal arm, as in w4_g43).
-        let mut world = World::new("t".into(), 300, 300);
+        // And with a wall-87 pocket whose floor sits BELOW the scan start in a
+        // world tall enough that `height - 300` exceeds the floor, the trap
+        // places: the plate (135) and the dart column (137) land inside the
+        // 1000-tall world (seed 1 → the horizontal arm, as in w4_g43).
+        let mut world = World::new("t".into(), 300, 1000);
         pocket(&mut world, 101, 140, 140, 150);
         let mut rng = Rng(1);
-        let placed = mayan_trap(&mut world, 120, 145, 299, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
-        assert!(placed, "the trap places inside the 300-tall world");
+        let abort = world.height - 300;
+        let placed = mayan_trap(&mut world, 120, 145, abort, 200.0, true, &mut rng, &mut crate::UnifiedRandom::new(0));
+        assert!(placed, "the trap places inside the 1000-tall world (abort {abort})");
         assert!(
             world.tiles.iter().any(|t| t.active() && t.kind == 135),
             "the pressure plate"
@@ -4084,7 +4105,7 @@ mod tests {
             world.tiles.iter().any(|t| t.active() && t.kind == 137),
             "the dart column"
         );
-        assert_eq!(world.tiles.len(), 300 * 300);
+        assert_eq!(world.tiles.len(), 300 * 1000);
     }
 
     // --- W4-g43: the temple residuals witnesses (WRITTEN NOT RUN — no
@@ -4138,7 +4159,7 @@ mod tests {
                 kind: 226,
                 frame_x: 54,
                 frame_y: 18,
-                flags: 0,
+                flags: crate::tile::FLAG_HALF_BRICK,
                 ..Default::default()
             };
             world.tiles[i].set_paint(7);
@@ -4152,6 +4173,7 @@ mod tests {
             assert_eq!(t.frame_y, 0, "{what}: frameY cleared");
             assert_eq!(t.paint(), 0, "{what}: paint cleared");
             assert_eq!(t.slope(), 0, "{what}: slope cleared");
+            assert!(!t.half_brick(), "{what}: half-brick cleared");
         }
         let mut rng = crate::UnifiedRandom::new(0);
         // Workbench (18): refused on the missing floor.
@@ -4297,7 +4319,7 @@ mod tests {
         }
     }
 
-    /// W4-g43: the actuallyNoTraps variation (`WorldGen.cs:8351-8354`)
+    /// W4-g43: the actuallyNoTraps variation (`WorldGen.cs:8298-8301`)
     /// returns true DRAW-FREE and WRITE-FREE — the loop budget drains
     /// without a single trap. a == b on the stream and the tiles.
     #[test]
@@ -4336,12 +4358,12 @@ mod tests {
         assert_ne!(crowded_rng.0, state, "the crowded arm draws");
     }
 
-    /// W4-g43: the dualDungeons trap arms (`WorldGen.cs:8356-8359`,
-    /// `:8442-8446`): the floor abort moves to `UnderworldLayer - 5`
+    /// W4-g43: the dualDungeons trap arms (`WorldGen.cs:8303-8306`,
+    /// `:8390-8402`): the floor abort moves to `UnderworldLayer - 5`
     /// (`Main.cs:2790`) and the wall-reject set swaps 48 → 232. A corridor
     /// whose BOTH walls are wooden spikes refuses in both arms, but at
     /// different stream positions: the classic arm's {10, 48} reject keeps
-    /// both flags, spends the side-pick draw, then refuses at the `:8496`
+    /// both flags, spends the side-pick draw, then refuses at the `:8444-8447`
     /// type-232 check (3 draws); the dual arm's {10, 232} reject drops both
     /// flags and refuses before the side pick (2 draws). On a 300-tall
     /// world the dual floor abort (95) refuses after the direction draw.
@@ -4364,7 +4386,7 @@ mod tests {
         let mut crng = Rng(1);
         assert!(
             !mayan_trap(&mut classic, 120, 145, 300, 200.0, true, &mut crng, &mut crate::UnifiedRandom::new(0)),
-            "the classic arm refuses at the :8496 spike check"
+            "the classic arm refuses at the :8444-8447 spike check"
         );
         let mut dual = rig();
         dual.micro_seeds = crate::seeds::MicroSeedFlags::from_sum(
@@ -4463,8 +4485,8 @@ mod tests {
         assert_eq!(world.tiles, snapshot, "a == b idempotence");
     }
 
-    /// W4-g43: the buried-chest placement gates (`WorldGen.cs:35906-35959`,
-    /// `:57816`): shimmer liquid in the scan column refuses, a boulder
+    /// W4-g43: the buried-chest placement gates (`WorldGen.cs:36293-36404`,
+    /// `:58404-58407`): shimmer liquid in the scan column refuses, a boulder
     /// within ±2 refuses, and `PlaceChest`'s boulder-floor refusal fires on
     /// the RAW floor type. The classic control places.
     #[test]
@@ -4491,14 +4513,16 @@ mod tests {
         };
         assert!(!add_buried_chest(&mut boulder, 120, 145, false, 16, false, None, &mut Rng(0)));
         // PlaceChest's boulder-floor refusal: the floor under the chest's
-        // left column is an INACTIVE boulder — the raw-type read still
-        // refuses (`:57816` reads `.type` without the active gate).
+        // left column is an ACTIVE boulder — the raw-type read still
+        // refuses (`:58404-58407` reads `.type` without the active gate), so
+        // the boulder check is the only disqualifier here.
         let mut floor = World::new("t".into(), 300, 300);
         pocket(&mut floor, 100, 140, 140, 150);
         let i = floor.index(119, 150);
         floor.tiles[i] = Tile {
             kind: 138,
             wall: WALL_TEMPLE_UNSAFE,
+            flags: FLAG_ACTIVE,
             ..Default::default()
         };
         assert!(!place_buried_chest(&mut floor, 119, 149, false, 16));
@@ -4714,7 +4738,7 @@ mod tests {
 
     // --- the M5-SEED temple branches (W4-d108, code-only — written not run) ---
 
-    /// The room-count multiplier chain (`WorldGen.cs:33439-33450`): drunk
+    /// The room-count multiplier chain (`WorldGen.cs:33774-33786`): drunk
     /// ×3, else FTW ×3, else remix ×2 — with the underworld ceiling far
     /// away the walk never collapses, so the seeded counts are exact
     /// multiples of the classic count on the same stream. The drunk+FTW
@@ -4756,7 +4780,7 @@ mod tests {
 
     /// A synthetic temple room for the spike witnesses: the brick border
     /// (active 226, solid), the interior inactive with the unsafe wall 87 —
-    /// the spike loop's eligibility shape (`WorldGen.cs:34078`).
+    /// the spike loop's eligibility shape (`WorldGen.cs:34453`).
     fn spike_room_world(seeds: u16) -> (World, Vec<TempleRoom>, Bounds) {
         let mut world = World::new("t".into(), 200, 200);
         world.seeds = SeedFlags::from(seeds);
@@ -4780,8 +4804,8 @@ mod tests {
         (world, rooms, b)
     }
 
-    /// The drunk spike arms (`WorldGen.cs:34065-34068`, `:34122-34136`,
-    /// `:34193-34207`): the ×1.5 budget plus the second rows/columns place
+    /// The drunk spike arms (`WorldGen.cs:34497-34501`, `:34507-34511`,
+    /// `:34568-34572`, `:34578-34582`): the ×1.5 budget plus the second rows/columns place
     /// strictly more spikes than the classic run on the same stream, and
     /// the classic run is byte-identical to a second classic run (a == b),
     /// as is the drunk run. The second-row writes are gated on `drunk` at
@@ -4898,8 +4922,9 @@ mod tests {
         }
     }
 
-    /// The remix placement search (`WorldGen.cs:15853-15893`): the x
-    /// re-roll into `[0.2·W, 0.8·W)` (not-the-bees: `[0.2·W, 0.4·W)`), the
+    /// The remix placement search (`WorldGen.cs:15941-15981`): the x
+    /// re-roll into `[0.2·W, 0.8·W)` (not-the-bees: `[0.6·W, 0.8·W)` for a
+    /// Left dungeon, `[0.2·W, 0.4·W)` for a Right one — `:15945`), the
     /// up-walk to the surface line and the `10 + Next(10)` bury offset.
     /// The mud row sits exactly where the walk lands: with surface 100 the
     /// loop stops at row 95 (`num6 > surface - 5` false, air) and steps
@@ -4907,16 +4932,19 @@ mod tests {
     /// `96 - (10..19)` = rows 77..=86.
     #[test]
     fn test_M5_SEED_remix_search_buries_above_the_surface_mud() {
-        for (flags, lo, hi) in [
-            (SeedFlags::REMIX, 160, 640),
-            (SeedFlags::REMIX | SeedFlags::NOT_THE_BEES, 160, 320),
+        for (flags, dungeon_x, lo, hi) in [
+            (SeedFlags::REMIX, 700, 160, 640),
+            (SeedFlags::REMIX | SeedFlags::NOT_THE_BEES, 700, 160, 320),
+            // Left dungeon (dungeon_x <= W/2): the not-the-bees band flips to
+            // [0.6·W, 0.8·W) (`:15945`), i.e. [480, 640) at W = 800.
+            (SeedFlags::REMIX | SeedFlags::NOT_THE_BEES, 100, 480, 640),
         ] {
             let mut world = World::new("t".into(), 800, 800);
             world.seeds = SeedFlags::from(flags);
             world.world_surface = 100.0;
             paint(&mut world, 160, 640, 96, 97, 59); // the mud row
             let mut rng = Rng(0xC0FFEE);
-            let site = find_temple_site(&world, 700, 400.0, &mut rng);
+            let site = find_temple_site(&world, dungeon_x, 400.0, &mut rng);
             assert!(site.0 >= lo && site.0 < hi, "the remix x band ({})", site.0);
             // The plain remix arm re-rolls out of the middle `(0.4·W, 0.6·W)`
             // band (`:15949-15953`): with W = 800 that is (320, 480).
@@ -4928,13 +4956,13 @@ mod tests {
             assert!((77..=86).contains(&site.1), "the bury offset ({})", site.1);
             // a == b.
             let mut rng2 = Rng(0xC0FFEE);
-            let site2 = find_temple_site(&world, 700, 400.0, &mut rng2);
+            let site2 = find_temple_site(&world, dungeon_x, 400.0, &mut rng2);
             assert_eq!(site, site2);
             assert_eq!(rng.0, rng2.0);
         }
     }
 
-    /// The remix search's 21×21 rejection box (`WorldGen.cs:15876-15891`):
+    /// The remix search's 21×21 rejection box (`WorldGen.cs:15962-15981`):
     /// a living wood 191 inside the ±10 box refuses the sample — the
     /// search keeps drawing (the widening valve still advances) instead
     /// of burying there. The mud row is poisoned by a 191 every 20 tiles
@@ -4963,7 +4991,7 @@ mod tests {
         assert_eq!(rng.0, rng2.0);
     }
 
-    /// The remix fallback (`WorldGen.cs:16004-16011`): x = `0.3·maxTilesX`
+    /// The remix fallback (`WorldGen.cs:16007-16011`): x = `0.3·maxTilesX`
     /// (the dead notTheBees ternary computes the same value in both arms),
     /// y = `surface - 100` when the surface sits at 150+, else a
     /// `Next(200, (int)rockLayer)` draw. The sub-vanilla valve reaches the

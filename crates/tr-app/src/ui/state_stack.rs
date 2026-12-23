@@ -17,7 +17,9 @@
 /// (`:280-307`) — the caller runs them against its screens/pointer machine.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StateChange {
-    /// `:292-295` — `_lastElementHover.MouseOut(evt)` when a hover was live.
+    /// `:292-295` (old state) and `:171-174` (inside `ResetState`) —
+    /// `_lastElementHover.MouseOut(evt)` when a hover was live; two per
+    /// transition while the hover is non-null.
     MouseOutLastHover,
     /// `:296` — the old state's `Deactivate()`.
     Deactivate(u32),
@@ -26,22 +28,48 @@ pub enum StateChange {
     ResetPointer,
     /// `:303` — the new state's `Activate()`.
     Activate(u32),
-    /// `:304` — the new state's `Recalculate()` (and `:302` `_isStateDirty`).
+    /// `:304` — the new state's `Recalculate()`; `:302` also sets
+    /// `_isStateDirty`, so the next `Draw` recalculates once more.
     Recalculate(u32),
 }
 
-/// `UserInterface`'s state half: `_currentState` (`:99`) and `_history` (`:101`).
+/// `UserInterface`'s state half: `_currentState` (`:103`) and `_history` (`:51`).
 /// Ids stand in for `UIState` references; `None` is the C#'s null state.
 #[derive(Clone, Debug, Default)]
 pub struct StateStack {
     current: Option<u32>,
     history: Vec<u32>,
+    /// `_isStateDirty` (`:99`): set by `SetState` (`:302`), cleared by `Draw`
+    /// (`:266-270`) after its deferred `Recalculate`.
+    is_state_dirty: bool,
+    /// `_lastElementHover != null`: whether a hover is live for the guarded
+    /// `MouseOut` calls (`:292-295`, `:171-174`).
+    hover_live: bool,
 }
 
 impl StateStack {
     /// `_currentState`.
     pub fn current(&self) -> Option<u32> {
         self.current
+    }
+
+    /// Report whether a hover is live (`_lastElementHover != null`); `SetState`
+    /// and `ResetState` only fire `MouseOut` when it is.
+    pub fn set_hover_live(&mut self, live: bool) {
+        self.hover_live = live;
+    }
+
+    /// `UserInterface.Draw`'s `_isStateDirty` check (`:264-271`): the flag set
+    /// by `SetState` (`:302`) makes the next `Draw` `Recalculate` the current
+    /// state a second time, then clear the flag.
+    pub fn draw_step(&mut self) -> Vec<StateChange> {
+        if let Some(current) = self.current {
+            if self.is_state_dirty {
+                self.is_state_dirty = false;
+                return vec![StateChange::Recalculate(current)];
+            }
+        }
+        Vec::new()
     }
 
     /// `IsVisible = _currentState != null` (`:306`).
@@ -69,16 +97,26 @@ impl StateStack {
         if let Some(s) = state {
             self.add_to_history(s);
         }
-        // `:290-297` — the old state's MouseOut-then-Deactivate.
+        // `:290-297` — the old state's MouseOut-then-Deactivate; the MouseOut is
+        // guarded by `_lastElementHover != null` (`:292`).
         if let Some(old) = self.current {
-            effects.push(StateChange::MouseOutLastHover);
+            if self.hover_live {
+                effects.push(StateChange::MouseOutLastHover);
+            }
             effects.push(StateChange::Deactivate(old));
         }
         self.current = state;
-        // `:299` — ResetState runs for null transitions too.
+        // `:299` — ResetState runs for null transitions too; its own `:171-174`
+        // MouseOut fires on the still-live hover before ClearPointers/lockout.
+        if self.hover_live {
+            effects.push(StateChange::MouseOutLastHover);
+            self.hover_live = false;
+        }
         effects.push(StateChange::ResetPointer);
-        // `:300-305` — Activate + Recalculate only for a non-null state.
+        // `:300-305` — Activate + Recalculate only for a non-null state; `:302`
+        // also sets `_isStateDirty`, so the next Draw recalculates again.
         if let Some(s) = state {
+            self.is_state_dirty = true;
             effects.push(StateChange::Activate(s));
             effects.push(StateChange::Recalculate(s));
         }

@@ -415,7 +415,7 @@ fn nautilus_call_for_help(npc: &Npc, env: &mut Style117Env<'_>, out: &mut Style1
 /// noGravity/noTileCollide are true) and drains [`Style117Outcome`].
 pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcome {
     let mut out = Style117Outcome::default();
-    // `:47129-47138` — the C# locals, verbatim.
+    // `:47705-47714` — the C# locals, verbatim.
     let move_speed = 0.15f32;
     let hover_speed = 7.5f32; // num
     let hover_ticks = 60.0f32; // num2
@@ -428,7 +428,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
     let mut reflects = false; // flag
     let (w, h) = npc.size();
     let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-    // `:47139-47148` — the spawn latch.
+    // `:47715-47724` — the spawn latch.
     if npc.local_ai[0] == 0.0 {
         npc.local_ai[0] = 1.0;
         npc.alpha = 255;
@@ -437,7 +437,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             npc.net_update = true;
         }
     }
-    // `:47149-47162` — the blood drip.
+    // `:47725-47738` — the blood drip.
     if npc.ai[0] != -1.0 && env.rng.next_max(4) == 0 {
         npc.x += npc.net_offset.x;
         npc.y += npc.net_offset.y;
@@ -468,7 +468,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
         npc.x -= npc.net_offset.x;
         npc.y -= npc.net_offset.y;
     }
-    // `:47163-47171` — the target picks.
+    // `:47739-47747` — the target picks.
     if npc.target == 255 {
         if !env.players.is_empty() {
             target_closest(npc, env.world, env.players, true, 117, env.ticker);
@@ -489,7 +489,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
     let mut next_state: i32 = -1; // num9
     match npc.ai[0] as i32 {
         -1 => {
-            // `:47180-47231` — the fade-in spawn.
+            // `:47756-47807` — the fade-in spawn.
             npc.vx *= 0.98;
             npc.vy *= 0.98;
             let sign = math_sign(target.x - center.x);
@@ -499,7 +499,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
             if npc.local_ai[1] == 0.0 && npc.alpha < 100 {
                 npc.local_ai[1] = 1.0;
-                // `:47192-47202` — the 36-dust ring.
+                // `:47765-47779` — the 36-dust ring.
                 let ring_count = 36;
                 for l in 0..ring_count {
                     npc.x += npc.net_offset.x;
@@ -539,7 +539,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
             if npc.ai[2] > 5.0 {
                 npc.vy = -2.5;
-                // `:47207-47219` — `alpha` is a C# `int`; do the arithmetic in
+                // `:47780-47796` — `alpha` is a C# `int`; do the arithmetic in
                 // `i32` (a `u8` overflows at 245 + 15) and apply the floor 0
                 // only after the collision add, exactly as the source does.
                 let mut alpha = npc.alpha as i32 - 10;
@@ -564,7 +564,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
         }
         0 => {
-            // `:47232-47273` — the hover.
+            // `:47808-47850` — the hover.
             let destination = target + Vec2::new((0.0 - npc.ai[2]) * 300.0, -200.0);
             if distance(center, destination) > 50.0 {
                 let dir = normalize_xna(destination - center) * hover_speed;
@@ -600,7 +600,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
         }
         1 => {
-            // `:47274-47336` — the reflecting charge.
+            // `:47851-47913` — the reflecting charge.
             npc.facing = if !(center.x < target.x) { 1 } else { -1 };
             let d = center - target; // DirectionFrom
             let mut aim =
@@ -739,7 +739,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
         }
         2 => {
-            // `:47337-47419` — the tear spit.
+            // `:47914-47997` — the tear spit.
             npc.facing = if center.x < target.x { 1 } else { -1 };
             let d = target - center;
             let mut aim =
@@ -934,7 +934,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             }
         }
         3 => {
-            // `:47420-47453` — the call for help.
+            // `:47998-48032` — the call for help.
             npc.facing = if center.x < target.x { 1 } else { -1 };
             npc.sprite_dir = npc.facing;
             if npc.ai[1] < call_ticks {
@@ -943,7 +943,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
                 // `Center` is live (`position + Size/2`): the 48013 light and
                 // the 48016 dust read it AFTER the 48005 netOffset shift.
                 let center = Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0);
-                // `:47428-47429` — the Lerp is computed then ZEROED
+                // `:48007-48008` — the Lerp is computed then ZEROED
                 // (the dead computation, verbatim order).
                 let clamped = (1.0 - npc.ai[1] / call_ticks * 1.5).clamp(0.0, 1.0);
                 let want = Vec2::new(0.0, clamped * -1.5);
@@ -952,7 +952,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
                 npc.vx = 0.0;
                 npc.vy = 0.0;
                 npc.rotation = angle_lerp(npc.rotation, 0.0, 0.02);
-                // `:47431` — the dead mouth call (out _, out _).
+                // `:48010` — the dead mouth call (out _, out _).
                 let _ = mouth(npc);
                 let t = npc.ai[1] / call_ticks;
                 let glow =
@@ -992,7 +992,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
         }
         _ => {}
     }
-    // `:47455-47470` — the transition tail.
+    // `:48034-48049` — the transition tail.
     if next_state != -1 {
         npc.ai[0] = next_state as f32;
         npc.ai[1] = 0.0;
@@ -1007,7 +1007,7 @@ pub fn style117_step(npc: &mut Npc, env: &mut Style117Env<'_>) -> Style117Outcom
             npc.ai[3] += 1.0;
         }
     }
-    // `:47471` — the reflects flag.
+    // `:48050` — the reflects flag.
     out.reflects_projectiles = reflects;
     out
 }
@@ -1142,7 +1142,7 @@ mod tests {
         assert_eq!(nautilus_target(&n, &env), Vec2::new(110.5, 221.5));
     }
 
-    /// `:47139-47148` — the spawn latch: alpha 255, the non-client
+    /// `:47715-47724` — the spawn latch: alpha 255, the non-client
     /// ai[0] = -1; the client keeps ai[0].
     #[test]
     fn w4_d33_s117_the_spawn_latch() {
@@ -1207,13 +1207,13 @@ mod tests {
         assert_eq!(n.facing, -1);
         // The blanked coordinate itself, not just the facing sign: the
         // state-0 hover destination is `target + (-ai[2]*300, -200)`
-        // (`:47232-47241`), so from (150,150) the blanked (0,0) target
+        // (`:47810-47815`), so from (150,150) the blanked (0,0) target
         // sends the velocity up-left — both signs negative.
         assert_eq!(nautilus_target(&n, &env), Vec2::ZERO);
         assert!(n.vx < 0.0 && n.vy < 0.0, "the hover heads for (0,-200)");
     }
 
-    /// `:47252-47271` — the attack pick: ai[3] % 7 == 3 → call (3),
+    /// `:47830-47848` — the attack pick: ai[3] % 7 == 3 → call (3),
     /// even → spit (2) + Item170, odd → charge (1) + Item170.
     #[test]
     fn w4_d33_s117_the_attack_pick() {
@@ -1256,9 +1256,12 @@ mod tests {
         }
     }
 
-    /// `:47289-47309` — the charge windup: the reflects flag, the
+    /// `:47866-47886` — the charge windup: the reflects flag, the
     /// ×0.95 damp, the Item172 cue at 89, the two-dust draw order
-    /// (internals then Circular(15,15) ×2 each).
+    /// (internals then Circular(15,15) ×2 each). The `menu_ctx` run
+    /// pins the `NewDust` gameMenu guard (sentinel, no internals); the
+    /// `spawn_ctx` run pins the real-play six internals per dust
+    /// (`Dust.cs:177-197`).
     #[test]
     fn w4_d33_s117_the_charge_windup() {
         let w = air();
@@ -1298,11 +1301,69 @@ mod tests {
             oracle.next_float();
         }
         assert_eq!(rng.peek(), oracle.peek(), "the windup draw order");
+
+        // The real-play path (`spawn_ctx`, in view): each NewDustDirect
+        // consumes the six internals (position X/Y, velocity X/Y,
+        // frame.Y, scale — `Dust.cs:177-197`) BEFORE its Circular(15,15)
+        // pair (`Dust.cs:66-74`, guard only at `:78-81`).
+        let c = spawn_ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(117);
+        let mut oracle = UnifiedRandom::new(117);
+        let mut n = nautilus(100.0, 100.0);
+        n.ai[0] = 1.0;
+        n.ai[1] = 89.0;
+        n.vx = 2.0;
+        let mut env = Style117Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            day_time: false,
+            blood_moon: true,
+            difficulty: 1.0,
+            nautilus_count: 0,
+            ticker: 7,
+        };
+        let out = style117_step(&mut n, &mut env);
+        assert!(out.reflects_projectiles);
+        if oracle.next_max(4) == 0 {
+            // The head drip: width-10/height-10 = 90 -> Next(90-4) x2,
+            // velocity x2, frame.Y, scale, then the drip scale NextFloat.
+            oracle.next_max(86);
+            oracle.next_max(86);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-20, 21);
+            oracle.next_max(3);
+            oracle.next_range(-20, 21);
+            oracle.next_float();
+        }
+        // The two windup dusts (80x80 then 60x60): the six internals
+        // then Circular(15,15) = 2 NextFloat.
+        for side in [80, 60] {
+            oracle.next_max(side - 4);
+            oracle.next_max(side - 4);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-20, 21);
+            oracle.next_max(3);
+            oracle.next_range(-20, 21);
+            oracle.next_float();
+            oracle.next_float();
+        }
+        assert_eq!(
+            rng.peek(),
+            oracle.peek(),
+            "the windup internals draw order"
+        );
     }
 
-    /// `:47388-47409` — the spit volley at phase 0: the Next(5,11)
+    /// `:47968-47987` — the spit volley at phase 0: the Next(5,11)
     /// count, the per-shot NextVector2Square (2 NextDouble), the 814
-    /// type, the classic-30 damage.
+    /// type, the classic-30 damage. The `menu_ctx` run pins the guard
+    /// branch; the `spawn_ctx` run pins the six `NewDust` internals
+    /// before every Circular pair (`Dust.cs:177-197`).
     #[test]
     fn w4_d33_s117_the_spit_volley() {
         let w = air();
@@ -1359,9 +1420,73 @@ mod tests {
         env.net_mode = 1;
         let out = style117_step(&mut n, &mut env);
         assert!(out.shots.is_empty());
+
+        // The real-play path (`spawn_ctx`, in view): the six NewDust
+        // internals precede every Circular pair; the volley then rolls
+        // Next(5,11) + 2 NextDouble per shot.
+        let c = spawn_ctx();
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(117);
+        let mut oracle = UnifiedRandom::new(117);
+        let mut n = nautilus(100.0, 100.0);
+        n.ai[0] = 2.0;
+        n.ai[1] = 90.0;
+        let mut env = Style117Env {
+            world: &w,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            players: &players,
+            net_mode: 0,
+            day_time: false,
+            blood_moon: true,
+            difficulty: 1.0,
+            nautilus_count: 0,
+            ticker: 7,
+        };
+        let out = style117_step(&mut n, &mut env);
+        if oracle.next_max(4) == 0 {
+            oracle.next_max(86);
+            oracle.next_max(86);
+            oracle.next_range(-20, 21);
+            oracle.next_range(-20, 21);
+            oracle.next_max(3);
+            oracle.next_range(-20, 21);
+            oracle.next_float();
+        }
+        // Phase 0 runs BOTH the 5-pair phase loop (< 24) AND the
+        // 20-pair recoil burst: 25 pairs, each a 30x30 dust
+        // (Circular(5,5)) then a 40x40 dust (Circular(10,10)).
+        for _ in 0..25 {
+            for side in [30, 40] {
+                oracle.next_max(side - 4);
+                oracle.next_max(side - 4);
+                oracle.next_range(-20, 21);
+                oracle.next_range(-20, 21);
+                oracle.next_max(3);
+                oracle.next_range(-20, 21);
+                oracle.next_float();
+                oracle.next_float();
+            }
+        }
+        let count = oracle.next_range(5, 11);
+        for _ in 0..count {
+            oracle.next_double();
+            oracle.next_double();
+        }
+        assert_eq!(
+            rng.peek(),
+            oracle.peek(),
+            "the volley internals draw order"
+        );
+        assert_eq!(out.shots.len(), count as usize);
+        assert!(out
+            .shots
+            .iter()
+            .all(|s| s.projectile_type == 814 && s.damage == 30));
     }
 
-    /// `:47428-47434` — the call hold: the velocity ZEROES (the dead
+    /// `:48006-48012` — the call hold: the velocity ZEROES (the dead
     /// Lerp), the unclamped glow peaks at t=0.5.
     #[test]
     fn w4_d33_s117_the_call_hold_and_glow() {

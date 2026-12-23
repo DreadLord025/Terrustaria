@@ -1397,10 +1397,9 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
         // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:71303`).
         let sounds = tr_core::edit::kill_tile_sound_with_rng(tile.kind, tile.frame_x, true, rng);
         for cue in [sounds.primary, sounds.extra, sounds.shatter].into_iter().flatten() {
-            // `KillTile_PlaySounds(x, y, fail: true, tileCache)` (`:70219`): the
-            // per-case `LegacySoundPlayer.PlaySound` path owns the C# variation /
-            // pitch draws (`LegacySoundPlayer.cs:440-452`/`:924-935`) on the
-            // caller's stream — not the rng-less pinned `kill_cue` map.
+            // The per-case `LegacySoundPlayer.PlaySound` path owns the C#
+            // variation / pitch draws (`LegacySoundPlayer.cs:440-452`/`:924-935`)
+            // on the caller's stream — not the rng-less pinned `kill_cue` map.
             app.audio.play_kill_cue(cue, px, py, rng);
         }
         // `int num10 = 200 + Main.rand.Next(100);` (`:71304`) then the

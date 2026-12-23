@@ -970,6 +970,59 @@ pub(crate) fn fix_against_exploit_te(slot: &mut Option<TeItem>) {
     }
 }
 
+/// `WorldFile.ConvertOldTileEntities`'s old weapons-rack arm
+/// (`WorldFile.cs:1137-1164`) -> `TEWeaponsRack.TryPlacing`
+/// (`TEWeaponsRack.cs:136-153`): `item.SetDefaults(type)`, `item.Prefix(prefix)`,
+/// `item.stack = 1`. The tr-core parser rewrites the 3x3, places the entity and
+/// records the raw `(x, y, item_type, prefix)` in `LoadedWorld::old_rack_items`;
+/// the item tables (`registry::net_default` + `prefix::roll_prefix`) and the
+/// load-time `Main.rand` stream live here, so this seam completes the item:
+/// negative types fold through `Item.netDefaults` (-1 -> 3521), `Item.Prefix`
+/// validates/re-rolls the raw `int` prefix (including the `-1..-4` modes and
+/// C#'s `(byte)rolledPrefix` truncation, `Item.cs:498-613`), and the stack is
+/// the explicit `1` (`TEWeaponsRack.cs:151`).
+pub(crate) fn apply_old_rack_items<T: crate::prefix::PrefixRandom + ?Sized>(
+    world: &mut World,
+    items: &[(i16, i16, i32, i32)],
+    rng: &mut T,
+) {
+    for &(x, y, item_type, prefix) in items {
+        let kind = if item_type < 0 {
+            i16::try_from(item_type).map_or(0, registry::net_default)
+        } else {
+            u16::try_from(item_type)
+                .ok()
+                .filter(|k| registry::get(*k).is_some())
+                .unwrap_or(0)
+        };
+        let prefix = if kind == 0 {
+            0
+        } else {
+            crate::prefix::roll_prefix(kind, prefix, &mut *rng) as u8
+        };
+        // `TileEntityType<TEWeaponsRack>.Place(x, y)` (`WorldFile.cs:1160`):
+        // the parser placed the entity, but `apply_loaded` rebuilds the TE
+        // books from the section records alone, so re-place it when the load
+        // path runs after that rebuild.
+        let occupied = world.tile_entities.get_at(x, y).map(|e| e.kind);
+        match occupied {
+            Some(TeKind::WeaponsRack) => {}
+            Some(_) => continue,
+            None => {
+                world.tile_entities.place_unchecked(TeKind::WeaponsRack, x, y);
+            }
+        }
+        let Some(entity) = world.tile_entities.get_at_mut(x, y) else {
+            continue;
+        };
+        entity.data = TeData::Item(Some(TeItem {
+            kind,
+            prefix,
+            stack: 1,
+        }));
+    }
+}
+
 /// `TELeashedEntityAnchorWithItem.OnWorldLoaded` (`TELeashedEntityAnchorWithItem.cs:38-45`),
 /// the `FitsItem` re-check `LoadTileEntities` runs over `ByID`
 /// (`WorldFile.cs:3415-3418`): a kite anchor keeps only

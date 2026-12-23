@@ -1665,16 +1665,9 @@ impl App {
                                     | crate::app::flow::KeyboardTail::SignEdit
                             )
                     );
-                    let menu_or_server = menu.is_some()
-                        || (front.is_some() && !keyboard_overlay)
-                        || matches!(self.net, crate::app::NetRole::Host(_));
-                    if menu_or_server {
-                        self.bg_delay = 1000;
-                    }
-                    // `info.isInGameMenuOrIsServer` (`Main.cs:63677`).
-                    let menu_or_server = menu.is_some()
-                        || (front.is_some() && !keyboard_overlay)
-                        || matches!(self.net, crate::app::NetRole::Host(_));
+                    let game_menu = menu.is_some() || (front.is_some() && !keyboard_overlay);
+                    let menu_or_server =
+                        game_menu || matches!(self.net, crate::app::NetRole::Host(_));
                     if menu_or_server {
                         self.bg_delay = 1000;
                     }
@@ -1707,28 +1700,36 @@ impl App {
                     let back = tr_core::sky_color::set_back_color(&back_inputs);
                     self.eclipse_light = back.eclipse_light;
                     // `Main.instance.HorizonRenderer.ModifyHorizonLight`
-                    // (`Main.cs:63921`, the LAST step of SetBackColor): the
+                    // (`Main.cs:65640`, the LAST step of SetBackColor): the
                     // sunrise/sunset gradient entries blend into the sky colour
                     // before it becomes the tile light. The
                     // `ShouldDrawSurfaceBackground` gate
-                    // (`NextHorizonRenderer.cs:156`, `Main.cs:59630-59642`) —
-                    // false on a remix world in-game (the map-fullscreen case
-                    // has no sky pass in the port). NOTE: the gate does NOT
-                    // read `BackgroundEnabled` — the tint survives the
-                    // backgrounds-off toggle in vanilla.
+                    // (`NextHorizonRenderer.cs:158`, `Main.cs:61306-61318`) —
+                    // false on a remix world in-game, true for the front end;
+                    // the `gameMenu && drunkWorldGen` kill zeroes the
+                    // visibilities (`NextHorizonRenderer.cs:235-238`). NOTE: the
+                    // gate does NOT read `BackgroundEnabled` — the tint survives
+                    // the backgrounds-off toggle in vanilla.
                     let mut sky_bytes = back.bg;
-                    if !world.seeds.contains(tr_core::seeds::SeedFlags::REMIX) {
-                        crate::render::sky::modify_horizon_light(
-                            &mut sky_bytes,
-                            world.moon_phase,
-                            is_day,
-                            natural_time,
-                            atmo_prev,
-                            rain_alpha,
-                            self.mushroom_light_influence,
-                            world.eclipse,
+                    let background_enabled =
+                        crate::render::sky::should_draw_surface_background(
+                            world.seeds.contains(tr_core::seeds::SeedFlags::REMIX),
+                            game_menu,
+                            fullscreen_map_now,
                         );
-                    }
+                    crate::render::sky::modify_horizon_light(
+                        &mut sky_bytes,
+                        world.moon_phase,
+                        is_day,
+                        natural_time,
+                        atmo_prev,
+                        rain_alpha,
+                        self.mushroom_light_influence,
+                        world.eclipse,
+                        background_enabled,
+                        game_menu,
+                        world.seeds.contains(tr_core::seeds::SeedFlags::DRUNK),
+                    );
                     // `Main.ApplyColorOfTheSkiesToTiles` (`Main.cs:63686`) —
                     // the integer 7/10 blend BEFORE the atmo dim.
                     let tile_bytes = tr_core::sky_color::apply_sky_to_tiles(sky_bytes);
@@ -3860,7 +3861,7 @@ impl App {
                         &self.event_skies,
                         // `DrawStarsInBackground`'s head (W4-g69 retire sweep):
                         // the graveyard/shimmer statics + the RAW cloudAlpha
-                        // for the `:63051` star gate.
+                        // for the `:64766` star gate.
                         scene_state.graveyard_visual_intensity,
                         rain.raw_alpha(),
                         &*forest_hills,
@@ -5312,7 +5313,7 @@ impl App {
                     }
                     // `Main.cs:62320`: `DrawLensFlare`, under the background
                     // zoom (`PlayerInput.SetZoom_Background`). The
-                    // `ShouldDrawSurfaceBackground` gate (`Main.cs:59630-59642`)
+                    // `ShouldDrawSurfaceBackground` gate (`Main.cs:61306-61318`)
                     // and `HorizonHelper.SunVisibilityEnabled` (the sun-occlusion
                     // pixel target, unported → assumed visible) gate the chain.
                     {
@@ -7422,26 +7423,21 @@ impl App {
                         // linger's per-draw decay runs BEFORE the icon pass reads
                         // `_itemIconCacheTime` for flag2 (`:46227`), so a >4 px move or a
                         // selected-item change zeroes here and the stale icon is
-                        // not drawn for one extra frame (a13-draw-06-2). Inlined
-                        // over disjoint fields — a whole-`self` method call
-                        // cannot run inside the destructure's live borrows (the
-                        // `:47761-47779` body verbatim); the method stays for the
-                        // cache witnesses.
-                        if self.item_icon_cache_time > 0 {
-                            // `Main.cs:47765` reads `MouseScreen` under
-                            // `SetZoom_UI` — the logical `ui_mouse`, not the
-                            // raw winit position (a13-mod-03-3).
-                            let d = (self.item_icon_cache_pos - ui_mouse).length();
-                            if d != 0.0 {
-                                self.item_icon_cache_time -= 1;
-                            }
-                            if d > 4.0 {
-                                self.item_icon_cache_time = 0;
-                            }
-                            if self.item_icon_cache_kind != inventory[*selected].kind {
-                                self.item_icon_cache_time = 0;
-                            }
-                        }
+                        // not drawn for one extra frame (a13-draw-06-2). Calls
+                        // the shared `item_icon_cache_verify` (over disjoint
+                        // fields — a whole-`self` method cannot run inside the
+                        // destructure's live borrows) so the cache witnesses
+                        // exercise the same `:47761-47779` predicate.
+                        // `Main.cs:47765` reads `MouseScreen` under
+                        // `SetZoom_UI` — the logical `ui_mouse`, not the raw
+                        // winit position (a13-mod-03-3).
+                        crate::app::item_icon_cache_verify(
+                            &mut self.item_icon_cache_time,
+                            self.item_icon_cache_pos,
+                            self.item_icon_cache_kind,
+                            ui_mouse,
+                            inventory[*selected].kind,
+                        );
                         // `ChatManager.WaveColor` reads the live
                         // `Main.mouseTextColor` (`ChatManager.cs:37-42`); the
                         // monitor carries it into the pure draw.
@@ -7871,6 +7867,12 @@ impl App {
                                             wind.speed_target,
                                             rain.cloud_alpha(),
                                             rain.max_raining(),
+                                        ),
+                                        // `Main.netMode` + `Main.countsAsHostForGameplay[Main.myPlayer]`
+                                        // (`CreativePowersHelper.IsAvailableForPlayer`).
+                                        (
+                                            crate::bug_net::role_net_mode(&self.net),
+                                            self.counts_as_host,
                                         ),
                                     )
                                 }),

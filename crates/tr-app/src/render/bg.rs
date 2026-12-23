@@ -3177,6 +3177,62 @@ pub(crate) fn draw_bg_layer_shifted(
     }
 }
 
+/// Device-space quad layout of [`draw_tiled`]: each tiled copy's
+/// `(top-left, size)` in draw order, both already multiplied by `zoom`
+/// (`BackgroundViewMatrix`, `Main.cs:63738-63739`). Pure and split out so the
+/// exact 2560x1440 / `bg_zoom = 171/128` device-space values can be asserted
+/// behaviourally (`sky.rs` `surface_bg_layers_scale_by_bg_zoom_at_2560x1440`).
+///
+/// `logical_left = camera.x - (screen.x / zoom) / 2` and the logical
+/// `screenWidth = (int)(screen.x * (1f / zoom))` (`PlayerInput.cs:2542-2545`,
+/// `:2579-2587`) drive the `bgStartX` phase and `bgLoops = screenWidth /
+/// bgWidthScaled + 2` (`Main.cs:61411-61414`, `:61740-61743`, `:62721-62724`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tiled_device_quads(
+    camera: Vec2,
+    zoom: f32,
+    screen: Vec2,
+    tex_w: f32,
+    tex_h: f32,
+    scale: f32,
+    parallax: f32,
+    top: f32,
+    x_shift: f32,
+    extra: u8,
+    float_stride: bool,
+    phase_width: Option<f32>,
+) -> Vec<([f32; 2], [f32; 2])> {
+    let sw = tex_w * scale;
+    let sh = tex_h * scale;
+    if sw <= 0.0 {
+        return Vec::new();
+    }
+    let stride = tiled_stride(tex_w, scale, float_stride, phase_width);
+    if stride <= 0.0 {
+        return Vec::new();
+    }
+    let logical_left = camera.x - screen.x * 0.5 / zoom;
+    // C# `screenWidth` (`PlayerInput.cs:2579-2586`: `(int)(orig * (1f / zoom))`).
+    let logical_w = (screen.x * (1.0 / zoom)) as i32;
+    let half = if float_stride {
+        (sw * 0.5) as f64
+    } else {
+        (stride as i32 / 2) as f64
+    };
+    let start = tiled_start_x(logical_left, parallax, stride, half, x_shift);
+    let stride_i = stride as i32;
+    if stride_i <= 0 {
+        return Vec::new();
+    }
+    let loops = logical_w / stride_i + 2 + i32::from(extra);
+    (0..loops)
+        .map(|i| {
+            let x = start + stride * i as f32;
+            ([x * zoom, top * zoom], [sw * zoom, sh * zoom])
+        })
+        .collect()
+}
+
 /// The tiling loop of `DrawSurfaceBG_DrawBackMountainsLayer` /
 /// `DrawSurfaceBG_*`: `bgLoops = screenWidth / bgWidthScaled + 2` copies from
 /// `bgStartX`.
@@ -3214,7 +3270,6 @@ fn draw_tiled(
     // the framebuffer class at `push_screen` (`* zoom`), exactly like the
     // fog/hallow rows in `sky.rs`.
     let sw = tex.w * scale;
-    let sh = tex.h * scale;
     if sw <= 0.0 {
         return;
     }
@@ -3246,35 +3301,24 @@ fn draw_tiled(
     // `IEEERemainder` runs in double (`Main.cs:61492`, `:62713`) and the `(int)`
     // truncates toward zero over the whole sum (C#); the halving is integer
     // division on `bgWidthScaled`, the desert row halves the float.
-    let logical_left = camera.x - screen.x * 0.5 / zoom;
-    // C# `screenWidth` (`PlayerInput.cs:2579-2586`: `(int)(orig * (1f / zoom))`).
-    let logical_w = (screen.x * (1.0 / zoom)) as i32;
-    let half = if float_stride {
-        (sw * 0.5) as f64
-    } else {
-        (stride as i32 / 2) as f64
-    };
-    let start = tiled_start_x(logical_left, parallax, stride, half, x_shift);
-    // `bgLoops = screenWidth / (int)bgWidthScaled + 2` (+ `extra` for the
-    // `bgLoops++` rows, `Main.cs:60291`), a fixed count:
-    // `new Vector2(bgStartX + bgWidthScaled * i, bgTopY)`
-    // (`Main.cs:61411-61414`, `:61740-61743`, `:62721-62724`).
-    let stride_i = stride as i32;
-    if stride_i <= 0 {
-        return;
-    }
-    for i in 0..(logical_w / stride_i + 2 + i32::from(extra)) {
-        let x = start + stride * i as f32;
-        push_screen(
-            r,
-            camera,
-            zoom,
-            screen,
-            [x * zoom, top * zoom],
-            [sw * zoom, sh * zoom],
-            uv,
-            [tint[0], tint[1], tint[2], alpha],
-        );
+    // The device-space layout (`* zoom` on both the top-left and the size) is
+    // the pure [`tiled_device_quads`] helper (also asserted behaviourally in
+    // `sky.rs` at 2560x1440 / bg_zoom 171/128).
+    for (pos, size) in tiled_device_quads(
+        camera,
+        zoom,
+        screen,
+        tex.w,
+        tex.h,
+        scale,
+        parallax,
+        top,
+        x_shift,
+        extra,
+        float_stride,
+        phase_width,
+    ) {
+        push_screen(r, camera, zoom, screen, pos, size, uv, [tint[0], tint[1], tint[2], alpha]);
     }
 }
 
@@ -3300,7 +3344,20 @@ pub(crate) fn tiled_start_x(
     half: f64,
     x_shift: f32,
 ) -> f32 {
-    let rem = ieee_remainder_f64(logical_left as f64 * parallax as f64, stride as f64);
+    tiled_start_x_f64(logical_left, f64::from(parallax), stride, half, x_shift)
+}
+
+/// [`tiled_start_x`] with `parallax` as the C# double field `Main.bgParallax`
+/// (`Main.cs:946`): the sky sheet's `0.1` (`Main.cs:63740`) stays exact double
+/// instead of widening the f32 literal `0.10000000149011612`.
+pub(crate) fn tiled_start_x_f64(
+    logical_left: f32,
+    parallax: f64,
+    stride: f32,
+    half: f64,
+    x_shift: f32,
+) -> f32 {
+    let rem = ieee_remainder_f64(logical_left as f64 * parallax, stride as f64);
     (0.0 - rem - half) as i32 as f32 + x_shift
 }
 

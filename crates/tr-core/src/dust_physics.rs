@@ -1941,10 +1941,10 @@ mod tests {
         // lerp(1, 5, 0.04) = 1.16; push y += 5*0.2 = 1.
         assert_eq!(d.velocity.y, 1.0 + (5.0 - 1.0) * 0.04);
         assert_eq!(d.position.y, 81.0);
-        // +0.009 then the generic burn-out −0.01 (`:2127`).
+        // +0.009 then the generic burn-out −0.01 (`:2202-2205`).
         assert_eq!(d.scale, 1.009 - 0.01);
         // The G2 ONE-EDIT hunk (d54 `84eb739b`, research/131 §7.2a): the 76
-        // arm feeds `Main.snowDust++` (`:1747`) through the env delta.
+        // arm feeds `Main.snowDust++` (`:1822`) through the env delta.
         assert_eq!(snow, 1, "snowDust++ rides the env delta");
     }
 
@@ -1958,16 +1958,16 @@ mod tests {
         assert!(!matched, "268 is a FIRST-ladder arm");
         assert_eq!(sand, 1, "SandStormCount++");
         // velocity *= 1.0050251, the sine overwrites vy, then the GENERIC
-        // air drag (`:2071-2073`, the `else if (type != 304)` — 268 is not
+        // air drag (`:2146-2149`, the `else if (type != 304)` — 268 is not
         // exempt) takes vx ×0.99.
         assert_eq!(d.velocity.x, 2.0 * 1.0050251 * 0.99);
         assert_eq!(
             d.velocity.y,
             ((80.0f32 * 0.0043982295) as f64).sin() as f32 * 2.0 + 3.0
         );
-        // 268 is exempt from the rotation rebuild (`:2079`).
+        // 268 is exempt from the rotation rebuild (`:2154-2157`).
         assert_eq!(d.rotation, 0.0);
-        // Without visuals the scale fades (`:1794-1797`).
+        // Without visuals the scale fades (`:1869-1872`).
         let w = empty_world();
         let solid = |_: Vec2, _: f32, _: f32| false;
         let wet = |_: Vec2, _: f32, _: f32| false;
@@ -1999,7 +1999,7 @@ mod tests {
     #[test]
     fn w4_d50_the_270_271_sine_rise_and_fall() {
         let mut rng = UnifiedRandom::new(7);
-        // 270 (`:1764`): sine - 3 then / 20.
+        // 270 (`:1839-1854`): sine - 3 then / 20.
         let mut d = dust(270, 1.0);
         d.velocity = Vec2::new(2.0, 9.0);
         d.fade_in = 0.0;
@@ -2008,9 +2008,9 @@ mod tests {
         // (`Dust.cs:1890`/`:1851`) — the oracle must do the same.
         let sine = ((80.0f32 * 0.0043982295) as f64).sin() as f32 * 2.0;
         assert_eq!(d.velocity.y, (sine - 3.0) / 20.0);
-        // The generic `:2073` drag applies to 270 too (not 41/44/304).
+        // The generic `:2146-2149` drag applies to 270 too (not 41/44/304).
         assert_eq!(d.velocity.x, 2.0 * 1.0050251 * 0.99);
-        // 271 (`:1781`): (vy*1.0050251 - 4) / 6.
+        // 271 (`:1856-1862`): (vy*1.0050251 - 4) / 6.
         let mut d = dust(271, 1.0);
         d.velocity = Vec2::new(2.0, 9.0);
         run(&mut d, &mut rng);
@@ -2020,18 +2020,18 @@ mod tests {
     #[test]
     fn w4_d50_the_generic_gravity_fall_and_the_107_exception() {
         let mut rng = UnifiedRandom::new(7);
-        // A plain gravity dust with NO chain arm (`:1827`): vy += 0.1.
+        // A plain gravity dust with NO chain arm (`:1902`): vy += 0.1.
         // Type 0 is unarmed — type 60 used to stand here, but it is in the
-        // torch family's `59..=65` matches arm (`:824-827`, +0.05), so it
+        // torch family's `59..=65` matches arm (`:895-900`, +0.05), so it
         // never reaches the generic fall.
         let mut d = dust(0, 1.0);
         d.no_gravity = false;
         d.velocity = Vec2::new(1.0, 1.0);
         run(&mut d, &mut rng);
-        // vy += 0.1 then the generic drag vx *= 0.99 (`:2073`).
+        // vy += 0.1 then the generic drag vx *= 0.99 (`:2146-2149`).
         assert_eq!(d.velocity.y, 1.1);
         assert_eq!(d.velocity.x, 0.99);
-        // 107 (`:1821`): velocity *= 0.9 instead.
+        // 107 (`:1896-1899`): velocity *= 0.9 instead.
         let mut d = dust(107, 1.0);
         d.no_gravity = false;
         d.velocity = Vec2::new(1.0, 1.0);
@@ -2052,7 +2052,7 @@ mod tests {
     #[test]
     fn w4_d50_the_bubble_family_alpha_and_cap() {
         let mut rng = UnifiedRandom::new(7);
-        // 308 (`:1834`): vx == 0 → rotation += 0.5, scale -= 0.01; then the
+        // 308 (`:1909-1918`): vx == 0 → rotation += 0.5, scale -= 0.01; then the
         // dry tail alpha += 2, scale -= 0.005.
         let mut d = dust(308, 1.0);
         d.velocity = Vec2::new(0.0, 5.0);
@@ -2061,7 +2061,7 @@ mod tests {
         assert_eq!(d.rotation, 0.5);
         assert_eq!(d.alpha, 2);
         // scale 1 - 0.01 - 0.005 = 0.985, then the burn-out −0.01; vy
-        // capped at 4 (the generic fall :1827 adds 0.1 first → 4.1 → cap).
+        // capped at 4 (the generic fall `:1902` adds 0.1 first: 5.0 → 5.1 → cap 4.0).
         assert!((d.scale - (0.985 - 0.01)).abs() < 1e-5);
         assert_eq!(d.velocity.y, 4.0);
         // alpha > 255 → scale 0 (the burn-out still runs).
@@ -2071,7 +2071,7 @@ mod tests {
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.0 - 0.01);
         // The solid kill: a vx == 0 bubble over a solid tile sets scale 0
-        // (`:1836-1839`, `Dust.cs:1913-1916`) — the probe fires at pos/2x2.
+        // (`:1913-1916`) — the probe fires at pos/2x2.
         let mut d = dust(308, 1.0);
         d.velocity = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[]);
@@ -2096,7 +2096,7 @@ mod tests {
         let mut spawns = Vec::new();
         let mut sand = 0;
         let mut snow = 0;
-        // 34 wet (`:1959-1986`): Next(2) then Next(-10,10), vx clamp ±0.25.
+        // 34 wet (`:2028-2061`): Next(2) then Next(-10,10), vx clamp ±0.25.
         let mut d = dust(34, 1.0);
         d.velocity = Vec2::new(0.0, 0.0);
         d.alpha = 0;
@@ -2122,9 +2122,9 @@ mod tests {
         assert_eq!(d.scale, 1.005 - 0.01, "the 34 grow");
         assert_eq!(d.velocity.y, -0.5);
         // Next(-10,10)=100 → -10 → vx += -0.02; the clamp (±0.25) leaves it,
-        // then the generic `:2073` drag takes vx ×0.99.
+        // then the generic `:2146-2149` drag takes vx ×0.99.
         assert!((d.velocity.x - (-0.02 * 0.99)).abs() < 1e-6);
-        // Dry 34 (`:1955`): scale 0, NO draws.
+        // Dry 34 (`:2030-2033`): scale 0, NO draws.
         let dry = |_: Vec2, _: f32, _: f32| false;
         let mut d = dust(34, 1.0);
         let mut rng = ScriptRng::new(&[]);
@@ -2146,7 +2146,7 @@ mod tests {
         // The dry kill sets scale 0; the generic burn-out −0.01 still runs.
         assert_eq!(d.scale, 0.0 - 0.01);
         assert!(rng.calls.is_empty(), "the dry path draws nothing");
-        // 35 wet (`:1959-1986`): the same draw order as 34, but the `else`
+        // 35 wet (`:2028-2061`): the same draw order as 34, but the `else`
         // arm — alpha += Next(2) + 1, scale -= 0.01, vy = -0.2 (no grow).
         let mut e_wet = DustPhysicsEnv {
             world: &w,
@@ -2172,7 +2172,7 @@ mod tests {
         assert!((d.scale - (1.0 - 0.01 - 0.01)).abs() < 1e-6);
         assert_eq!(d.velocity.y, -0.2);
         assert!((d.velocity.x - (-0.02 * 0.99)).abs() < 1e-6);
-        // 152 wet (`:1959-1986`) shares the 35 arm exactly.
+        // 152 wet (`:2028-2061`) shares the 35 arm exactly.
         let mut d = dust(152, 1.0);
         d.velocity = Vec2::new(0.0, 0.0);
         d.alpha = 0;
@@ -2183,11 +2183,27 @@ mod tests {
         assert!((d.scale - (1.0 - 0.01 - 0.01)).abs() < 1e-6);
         assert_eq!(d.velocity.y, -0.2);
         assert!((d.velocity.x - (-0.02 * 0.99)).abs() < 1e-6);
+        // Boundary: start past the ±0.25 clamp (`Dust.cs:2052-2060`) —
+        // 0.3 - 0.02 = 0.28 → clamped to 0.25, then the generic
+        // `:2146-2149` drag takes vx ×0.99.
+        let mut d = dust(34, 1.0);
+        d.velocity = Vec2::new(0.3, 0.0);
+        d.alpha = 0;
+        let mut rng = ScriptRng::new(&[1, 100]);
+        type_chain(&mut d, &mut rng, &mut e_wet);
+        assert!((d.velocity.x - 0.25 * 0.99).abs() < 1e-6, "34 upper clamp");
+        // The negative side: -0.3 - 0.02 = -0.32 → clamped to -0.25.
+        let mut d = dust(34, 1.0);
+        d.velocity = Vec2::new(-0.3, 0.0);
+        d.alpha = 0;
+        let mut rng = ScriptRng::new(&[1, 100]);
+        type_chain(&mut d, &mut rng, &mut e_wet);
+        assert!((d.velocity.x - (-0.25 * 0.99)).abs() < 1e-6, "34 lower clamp");
     }
 
     #[test]
     fn w4_d50_the_41_44_jitter_clamps() {
-        // 41 (`:2015`): two Next(-10,11) * 0.01, clamp ±0.75, scale += 0.007.
+        // 41 (`:2090-2116`): two Next(-10,11) * 0.01, clamp ±0.75, scale += 0.007.
         let mut d = dust(41, 1.0);
         d.velocity = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[100, -100]);
@@ -2198,12 +2214,32 @@ mod tests {
         assert!((d.velocity.y - (-0.05)).abs() < 1e-6);
         // +0.007 then the generic burn-out −0.01.
         assert_eq!(d.scale, 1.007 - 0.01);
-        // 44 (`:2043`): * 0.003, clamp ±0.35, scale += 0.0085 − burn-out.
+        // Boundary 41: a start past ±0.75 (`Dust.cs:2094-2109`) —
+        // 0.8 + 0.06 = 0.86 → 0.75; -0.8 - 0.05 = -0.85 → -0.75.
+        // 41 is not in the generic-drag `else`, so no ×0.99 here.
+        let mut d = dust(41, 1.0);
+        d.velocity = Vec2::new(0.8, -0.8);
+        let mut rng = ScriptRng::new(&[100, -100]);
+        run(&mut d, &mut rng);
+        assert!((d.velocity.x - 0.75).abs() < 1e-6, "41 upper clamp");
+        assert!((d.velocity.y - (-0.75)).abs() < 1e-6, "41 lower clamp");
+        // 44 (`:2118-2145`): * 0.003, clamp ±0.35, scale += 0.0085 − burn-out.
         let mut d = dust(44, 1.0);
         d.velocity = Vec2::new(0.0, 0.0);
         let mut rng = ScriptRng::new(&[0, 0]);
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.0085 - 0.01);
+        // 44 raw 0 → -10 → vx/vy = -0.03 (inside ±0.35).
+        assert!((d.velocity.x - (-0.03)).abs() < 1e-6);
+        assert!((d.velocity.y - (-0.03)).abs() < 1e-6);
+        // Boundary 44: 0.4 + 0.018 = 0.418 → 0.35; -0.4 - 0.015 = -0.415 → -0.35
+        // (`Dust.cs:2122-2137`), also without the generic drag.
+        let mut d = dust(44, 1.0);
+        d.velocity = Vec2::new(0.4, -0.4);
+        let mut rng = ScriptRng::new(&[100, -100]);
+        run(&mut d, &mut rng);
+        assert!((d.velocity.x - 0.35).abs() < 1e-6, "44 upper clamp");
+        assert!((d.velocity.y - (-0.35)).abs() < 1e-6, "44 lower clamp");
     }
 
     // ---- the fadeIn ramp + the generic tails ----
@@ -2211,31 +2247,31 @@ mod tests {
     #[test]
     fn w4_d50_the_fade_in_ramp_per_type_and_burn_out() {
         let mut rng = UnifiedRandom::new(7);
-        // 46 fadeIn ramp (`:2102`): scale += 0.1. With fadeIn 5 the 1.1
-        // stays BELOW the live fadeIn, so the `:2114-2117` zero does not
+        // 46 fadeIn ramp (`:2179-2182`): scale += 0.1. With fadeIn 5 the 1.1
+        // stays BELOW the live fadeIn, so the `:2191-2194` zero does not
         // fire.
         let mut d = dust(46, 1.0);
         d.fade_in = 5.0;
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.1);
         assert_eq!(d.fade_in, 5.0, "scale (1.1) < fadeIn (5) keeps it live");
-        // A live fadeIn the ramp CROSSES zeroes (`:2114-2117`).
+        // A live fadeIn the ramp CROSSES zeroes (`:2191-2194`).
         let mut d = dust(46, 1.0);
         d.fade_in = 0.5;
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.1);
         assert_eq!(d.fade_in, 0.0, "scale (1.1) > fadeIn (0.5) zeroes it");
-        // generic fadeIn ramp (`:2110`): scale += 0.03.
+        // generic fadeIn ramp (`:2187-2190`): scale += 0.03.
         let mut d = dust(60, 1.0);
         d.fade_in = 5.0;
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 1.03);
-        // 213 burn-out (`:2121`): scale -= 0.2 when fadeIn stands at 0.
+        // 213 burn-out (`:2198-2201`): scale -= 0.2 when fadeIn stands at 0.
         let mut d = dust(213, 1.0);
         d.fade_in = 0.0;
         run(&mut d, &mut rng);
         assert_eq!(d.scale, 0.8);
-        // generic burn-out (`:2127`): scale -= 0.01.
+        // generic burn-out (`:2202-2205`): scale -= 0.01.
         let mut d = dust(60, 1.0);
         d.fade_in = 0.0;
         run(&mut d, &mut rng);
@@ -2798,7 +2834,7 @@ mod tests {
             );
             let d = pool.slot_mut(idx);
             d.no_gravity = true;
-            d.scale = s.scale;
+            d.scale = s.scale_mul;
         }
     }
 

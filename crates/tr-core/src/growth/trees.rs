@@ -1606,7 +1606,7 @@ mod tests {
 
     #[test]
     fn test_spread_1_sapling_grows_a_tree_with_the_gates() {
-        // `GrowTree` (:29767-29980): the sapling stack walk, the liquid
+        // `GrowTree` (:30069-30560): the sapling stack walk, the liquid
         // gate, the soil + neighbour checks, the clear box, then the trunk
         // plants over the sapling.
         let mut w = world();

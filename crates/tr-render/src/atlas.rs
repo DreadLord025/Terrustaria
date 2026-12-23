@@ -16,8 +16,12 @@ const PLAIN_ALPHA: u8 = 250;
 
 /// The page bound the atlas actually packs at. Resolution order:
 ///
-/// 1. `TR_ATLAS_MAX_WIDTH` (harness pin; also the fix13 A/B: `16384` forces
-///    the pre-paging single-page layout, `8192` forces the multi-page one);
+/// 1. `TR_ATLAS_MAX_WIDTH` (harness pin; also the fix13 A/B knob), clamped to
+///    `64..=16384` — it overrides everything below and may also lower the
+///    bound. It sets the page WIDTH only: B05 still caps every packed layer
+///    at 8192 px tall, so `16384` can split a tall set (e.g. the
+///    16384x12092 pre-paging set) into several pages — it is not a
+///    single-page layout;
 /// 2. the adapter's `max_texture_dimension_2d` (capped at the port's 16384),
 ///    probed once in **release** builds — the boot atlas is built before the
 ///    wgpu device exists (`main.rs` builds it, `Gpu::new` runs inside the
@@ -29,6 +33,11 @@ const PLAIN_ALPHA: u8 = 250;
 /// lowered: `max_width` is already the strict-GPU floor, and a device below it
 /// cannot draw the retail sheets at all.
 fn effective_max_width(max_width: u32) -> u32 {
+    // Rule 1: the env pin is an override, not a floor — it is honoured even
+    // when it lowers the caller's bound or the caller asks for < 8192.
+    if let Some(pin) = env_page_pin() {
+        return pin;
+    }
     // Only the production 8192 floor is device-sized; a smaller `max_width` is
     // an explicit test/debug page bound and stays exactly as asked (the atlas
     // unit witnesses pack 100..1024 px pages regardless of the host GPU).
@@ -39,6 +48,20 @@ fn effective_max_width(max_width: u32) -> u32 {
         Some(limit) => limit.max(max_width).min(16384),
         None => max_width,
     }
+}
+
+/// The `TR_ATLAS_MAX_WIDTH` harness pin (clamped to `64..=16384`), cached once.
+/// `None` when unset, unparsable or below the 64 px page floor.
+fn env_page_pin() -> Option<u32> {
+    use std::sync::OnceLock;
+    static ENV: OnceLock<Option<u32>> = OnceLock::new();
+    *ENV.get_or_init(|| {
+        std::env::var("TR_ATLAS_MAX_WIDTH")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|v| *v >= 64)
+            .map(|v| v.min(16384))
+    })
 }
 
 /// The page limit reported by the live wgpu device (`Gpu::new` stores it).
@@ -59,23 +82,15 @@ pub fn set_page_limit(limit: u32) {
     }
 }
 
-/// The cached page-size override (see [`effective_max_width`]). The probe is
-/// gated on `debug_assertions`, not `cfg(test)`: in a **debug** build (the
-/// normal `cargo test`) [`probe_adapter_page_limit`] returns `None`, so debug
-/// tests stay on the caller's deterministic `max_width` and never spin up a
-/// Vulkan instance. A **release** test build (`--release`) does probe the
-/// adapter, and the exactly-8192 witnesses then pack at the device page size.
+/// The live device's page limit (`PAGE_LIMIT`, else the cached adapter
+/// probe; see [`effective_max_width`]). The probe is gated on
+/// `debug_assertions`, not `cfg(test)`: in a **debug** build (the normal
+/// `cargo test`) [`probe_adapter_page_limit`] returns `None`, so debug tests
+/// stay on the caller's deterministic `max_width` and never spin up a Vulkan
+/// instance. A **release** test build (`--release`) does probe the adapter,
+/// and the exactly-8192 witnesses then pack at the device page size.
 fn page_limit() -> Option<u32> {
     use std::sync::OnceLock;
-    static ENV: OnceLock<Option<u32>> = OnceLock::new();
-    if let Some(v) = *ENV.get_or_init(|| {
-        std::env::var("TR_ATLAS_MAX_WIDTH")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| *v >= 64)
-    }) {
-        return Some(v);
-    }
     let device = PAGE_LIMIT.load(std::sync::atomic::Ordering::Relaxed);
     if device != 0 {
         return Some(device);
@@ -266,19 +281,6 @@ impl Atlas {
     /// the same dedup, sort and skyline pass over the same input).
     pub fn build_ref(images: &[AtlasImage], max_width: u32) -> Self {
         let max_width = effective_max_width(max_width);
-        // Name dedup (S1-G-12b): the enumeration decodes some sheets twice
-        // (41 of the 48 `Projectile_*` names in `STATIC_SHEET_NAMES` are also
-        // packed by the `proj_data` loop), but the `sheets` HashMap keeps one
-        // rect per name — the other copy's pixels were dead weight in the
-        // atlas. Keep the FIRST occurrence of each name: both copies are the
-        // same file decoded twice, so the pixels are identical and every
-        // lookup samples the same texels as before (the old last-write-wins
-        // rect pointed at an identical copy).
-        let mut seen = std::collections::HashSet::with_capacity(images.len());
-        let mut order: Vec<&AtlasImage> = images
-            .iter()
-            .filter(|i| seen.insert(i.name.as_str()))
-            .collect();
         let white = AtlasImage {
             name: "__white".into(),
             width: 4,
@@ -286,23 +288,7 @@ impl Atlas {
             rgba: vec![255; 4 * 4 * 4],
             layout: SheetLayout::Tile,
         };
-        if !order.iter().any(|i| i.name == "__white") {
-            order.push(&white);
-        }
-        // Tallest first keeps the skyline low; the stable sort breaks size
-        // ties by input order, so the layout is a pure function of the list.
-        order.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
-
-        // Skyline bottom-left packing (S1-G-12b), now page-bounded: the
-        // tallest-first pass fills each `max_width`-square page until the next
-        // sheet would cross the page's bottom edge, then opens a fresh page.
-        // The page size is the caller's `max_width` in BOTH axes, so every
-        // page fits even an 8192-limited GPU; the pages are then arranged in
-        // a small grid whose virtual dimensions are the uv denominator.
-        // Deterministic: the same sort + the same fixed tie-break scan over
-        // the same input; every consumer reads its UVs through `sheets`.
-        let rects: Vec<(u32, u32)> = order.iter().map(|i| (i.width + PAD, i.height + PAD)).collect();
-        let plan = plan_pages(&rects, max_width);
+        let (order, plan) = layout_plan(images, &white, max_width);
         let (width, height) = (plan.cols * plan.page_width, plan.rows * plan.page_height);
 
         let page_stride = (plan.page_width as usize) * (plan.page_height as usize) * 4;
@@ -399,12 +385,8 @@ impl Atlas {
     /// `build_ref` allocates the whole atlas pixel buffer per trial).
     pub fn packed_height(images: &[AtlasImage], max_width: u32) -> u32 {
         let max_width = effective_max_width(max_width);
-        let mut seen = std::collections::HashSet::with_capacity(images.len());
-        let mut order: Vec<&AtlasImage> = images
-            .iter()
-            .filter(|i| seen.insert(i.name.as_str()))
-            .collect();
-        // `build_ref` appends a synthetic 4x4 `__white` when absent.
+        // `layout_plan` owns the shared name-dedup / `__white` / tallest-first
+        // sort / rect / `plan_pages` prep; the probe never touches the RGBA.
         let white = AtlasImage {
             name: "__white".into(),
             width: 4,
@@ -412,12 +394,7 @@ impl Atlas {
             rgba: Vec::new(),
             layout: SheetLayout::Tile,
         };
-        if !order.iter().any(|i| i.name == "__white") {
-            order.push(&white);
-        }
-        order.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
-        let rects: Vec<(u32, u32)> = order.iter().map(|i| (i.width + PAD, i.height + PAD)).collect();
-        let plan = plan_pages(&rects, max_width);
+        let (_order, plan) = layout_plan(images, &white, max_width);
         // B05: the guard measures the tallest LAYER, not the virtual grid.
         plan.page_height
     }
@@ -481,6 +458,51 @@ impl Atlas {
     }
 }
 
+/// The shared layout prep for [`Atlas::build_ref`] and [`Atlas::packed_height`]:
+/// name dedup, synthetic `__white` when absent, tallest-first stable sort,
+/// PAD-inflated rects and the page plan. `white` is supplied by the caller so
+/// the returned `order` can borrow it (it outlives the call).
+fn layout_plan<'a>(
+    images: &'a [AtlasImage],
+    white: &'a AtlasImage,
+    max_width: u32,
+) -> (Vec<&'a AtlasImage>, PagePlan) {
+    // Name dedup (S1-G-12b): the enumeration decodes some sheets twice
+    // (41 of the 48 `Projectile_*` names in `STATIC_SHEET_NAMES` are also
+    // packed by the `proj_data` loop), but the `sheets` HashMap keeps one
+    // rect per name — the other copy's pixels were dead weight in the
+    // atlas. Keep the FIRST occurrence of each name: both copies are the
+    // same file decoded twice, so the pixels are identical and every
+    // lookup samples the same texels as before (the old last-write-wins
+    // rect pointed at an identical copy).
+    let mut seen = std::collections::HashSet::with_capacity(images.len());
+    let mut order: Vec<&AtlasImage> = images
+        .iter()
+        .filter(|i| seen.insert(i.name.as_str()))
+        .collect();
+    if !order.iter().any(|i| i.name == "__white") {
+        order.push(white);
+    }
+    // Tallest first keeps the skyline low; the stable sort breaks size
+    // ties by input order, so the layout is a pure function of the list.
+    order.sort_by(|a, b| b.height.cmp(&a.height).then(b.width.cmp(&a.width)));
+
+    // Skyline bottom-left packing (S1-G-12b), now page-bounded: the
+    // tallest-first pass fills each `max_width`-square page until the next
+    // sheet would cross the page's bottom edge, then opens a fresh page.
+    // The page size is the caller's `max_width` in BOTH axes, so every
+    // page fits even an 8192-limited GPU; the pages are then arranged in
+    // a small grid whose virtual dimensions are the uv denominator.
+    // Deterministic: the same sort + the same fixed tie-break scan over
+    // the same input; every consumer reads its UVs through `sheets`.
+    let rects: Vec<(u32, u32)> = order
+        .iter()
+        .map(|i| (i.width + PAD, i.height + PAD))
+        .collect();
+    let plan = plan_pages(&rects, max_width);
+    (order, plan)
+}
+
 /// The page plan for one pack: where every rect landed, how tall each page's
 /// skyline grew, and the page grid the layers upload as.
 struct PagePlan {
@@ -502,7 +524,9 @@ struct PagePlan {
 /// would cross it opens a new page. `page_width` is the caller's `max_width`
 /// in BOTH axes, so each layer fits an 8192-limited GPU; the pages are then
 /// arranged in the smallest grid that keeps the virtual atlas inside the
-/// port's 16384 texture bound.
+/// port's 16384 texture bound in BOTH axes. If no column count at the
+/// requested width can satisfy the height bound (a 16384-wide page allows a
+/// single column), the pack falls back to a smaller page width.
 ///
 /// Deterministic: the same tallest-first order, the same fixed tie-break
 /// scan and the same page-flush rule, so the layout is a pure function of the
@@ -510,7 +534,21 @@ struct PagePlan {
 /// `tools/atlas_sim.js` for the measured-height evidence in ANALYSIS "The
 /// atlas skyline packer".
 fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
-    let page_width = max_width.max(1);
+    let mut page_width = max_width.max(1);
+    loop {
+        let plan = plan_pages_at(rects, page_width);
+        // Virtual grid: `cols * page_width <= 16384` (by `max_cols`) and
+        // `rows * page_height <= 16384`. When the height bound cannot be met
+        // at this page width, repack at half the width for more columns.
+        if plan.rows.saturating_mul(plan.page_height) <= 16384 || page_width <= 64 {
+            return plan;
+        }
+        page_width = (page_width / 2).max(64);
+    }
+}
+
+fn plan_pages_at(rects: &[(u32, u32)], page_width: u32) -> PagePlan {
+    let page_width = page_width.max(1);
     let bin_width = page_width.saturating_sub(PAD).max(1);
     // B05: the page HEIGHT is bounded independently of the width — a 16384 px
     // page (16k devices) must still pack a <= 8192 px tall layer so the
@@ -549,15 +587,22 @@ fn plan_pages(rects: &[(u32, u32)], max_width: u32) -> PagePlan {
     let page_height = (page_used.iter().copied().max().unwrap_or(0) + PAD).max(1);
 
     // Keep the virtual grid inside the port's 16384 texture bound (the same
-    // cap `gpu.rs` requests). With `max_width = 8192` this allows two columns
-    // and up to two rows (four 8192-page layers) before the bound — the full
-    // retail set currently needs three.
+    // cap `gpu.rs` requests) in BOTH axes: `cols * page_width <= 16384` and
+    // `rows * page_height <= 16384`. With `max_width = 8192` and a layer
+    // <= 8192 tall this allows two columns and up to two rows (four
+    // 8192-page layers) before the bound — the full retail set currently
+    // needs three. When the rows would break the height bound, widen past
+    // the square grid; `plan_pages` repacks at a smaller width if even
+    // `max_cols` cannot hold the needed columns.
     let max_cols = (16384 / page_width).max(1);
+    let max_rows = (16384 / page_height).max(1);
     let cols = if count <= 1 {
         1
     } else {
         let sqrt = (count as f64).sqrt().ceil() as u32;
-        sqrt.clamp(1, max_cols).min(count)
+        sqrt.max(count.div_ceil(max_rows))
+            .clamp(1, max_cols)
+            .min(count)
     };
     let rows = count.div_ceil(cols).max(1);
 
@@ -1180,6 +1225,32 @@ mod tests {
         // No rect crosses its page's bottom edge (the skyline flushed first).
         for (&(_, h), &(_, _, y)) in rects.iter().zip(&plan.placements) {
             assert!(y + h <= plan.page_height, "rect crosses a page edge");
+        }
+    }
+
+    /// The virtual page grid stays inside the port's 16384 texture bound in
+    /// BOTH axes, including when a 16384-wide page allows a single column and
+    /// when the set needs more pages than a 2x2 8192 grid holds (the pack then
+    /// falls back to a smaller page width).
+    #[test]
+    fn virtual_grid_never_exceeds_16384() {
+        let three_tall = vec![(9002u32, 8002u32); 3];
+        let plan = plan_pages(&three_tall, 16384);
+        assert!(
+            plan.cols * plan.page_width <= 16384 && plan.rows * plan.page_height <= 16384,
+            "16384-wide 3-page set: {}x{} grid",
+            plan.cols * plan.page_width,
+            plan.rows * plan.page_height
+        );
+        let many_tall = vec![(4002u32, 4002u32); 20];
+        for width in [8192u32, 16384] {
+            let plan = plan_pages(&many_tall, width);
+            assert!(
+                plan.cols * plan.page_width <= 16384 && plan.rows * plan.page_height <= 16384,
+                "max_width={width}: {}x{} grid",
+                plan.cols * plan.page_width,
+                plan.rows * plan.page_height
+            );
         }
     }
 

@@ -1,16 +1,16 @@
 //! `Sandstorm.EmitDust`: the flying sand particles.
 //!
 //! The storm's most visible face: `Sandstorm.EmitDust`
-//! (`GameContent/Events/Sandstorm.cs:140-240`, called from `Main.cs:17247`)
+//! (`GameContent/Events/Sandstorm.cs:141-249`, called from `Main.cs:17522`)
 //! throws budgeted `Dust` type 268 specks across the screen, weighted by the
 //! sand-family tile counts, and the per-tick `Dust.UpdateDust` AI
-//! (`Dust.cs:1789-1818`) rides them on the wind with a sinusoidal fall.
+//! (`Dust.cs:1864-1893`) rides them on the wind with a sinusoidal fall.
 //!
 //! Port notes:
 //! * the RNG is the shared bare-`Main.rand` stand-in, `app.rngs.global()`
 //!   (`App::scene_scan` passes it, the `snow.rs` precedent): vanilla's
-//!   `Sandstorm.EmitDust` rolls `Main.rand` (`Sandstorm.cs:147-253`, called
-//!   from `Main.cs:17247` before every `SwapRandom` scope) and the pool's own
+//!   `Sandstorm.EmitDust` rolls `Main.rand` (`Sandstorm.cs:141-249`, called
+//!   from `Main.cs:17522` before every `SwapRandom` scope) and the pool's own
 //!   `NewDust` rolls ride the same `UnifiedRandom` (`DustRng`);
 //! * `Main.gfxQuality` is passed in live (`Main.cs:17056-17101`): the emit
 //!   budget scales with `gfxQuality * 0.5 + 0.5` (`Sandstorm.cs:171`);
@@ -59,12 +59,14 @@ impl Sand {
         z ^ (z >> 31)
     }
 
-    fn rand01_at(state: &mut u64) -> f32 {
-        (Self::next_u64_at(state) >> 40) as f32 / (1u32 << 24) as f32
+    /// A `NextDouble`-style roll in `[0, 1)` at double precision (53 bits),
+    /// matching `WeightedRandom.Get`'s `double` maths (`WeightedRandom.cs:62`).
+    fn rand01_at(state: &mut u64) -> f64 {
+        (Self::next_u64_at(state) >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    /// `Sandstorm.EmitDust` (`Sandstorm.cs:140-240`). `rng` is the bare
-    /// `Main.rand` stream (`app.rngs.global()`, the C# `:17247` pre-swap
+    /// `Sandstorm.EmitDust` (`Sandstorm.cs:141-249`). `rng` is the bare
+    /// `Main.rand` stream (`app.rngs.global()`, the C# `:17522` pre-swap
     /// call site); `severity` is
     /// `Sandstorm.Severity`; `show_visuals` is `ShowSandstormVisuals()`; `ctx`
     /// carries the `Main` statics the pool's spawn reads (`Main.screenPosition`
@@ -126,29 +128,30 @@ impl Sand {
         }
         let num10 = screen.x + 1000.0;
         let num11 = screen.y;
-        // `:185-190`: the four sand families' weighted colours (desert /
-        // crimson / jungle / snow tile counts; `WeightedRandom` falls through
-        // to the first entry on a zero total). XNA byte colours, as spawned.
-        let weights: [(Color, f32); 4] = [
+        // `:178-182`: the four sand families' weighted colours (desert /
+        // crimson / jungle / snow tile counts; `WeightedRandom` returns the
+        // first entry on a zero total, transparent on fallthrough; weights are
+        // C# `double`). XNA byte colours, as spawned.
+        let weights: [(Color, f64); 4] = [
             (
                 Color::new(200, 160, 20, 180),
                 (metrics.tile_counts[53] + metrics.tile_counts[396] + metrics.tile_counts[397])
-                    as f32,
+                    as f64,
             ),
             (
                 Color::new(103, 98, 122, 180),
                 (metrics.tile_counts[112] + metrics.tile_counts[400] + metrics.tile_counts[398])
-                    as f32,
+                    as f64,
             ),
             (
                 Color::new(135, 43, 34, 180),
                 (metrics.tile_counts[234] + metrics.tile_counts[401] + metrics.tile_counts[399])
-                    as f32,
+                    as f64,
             ),
             (
                 Color::new(213, 196, 197, 180),
                 (metrics.tile_counts[116] + metrics.tile_counts[403] + metrics.tile_counts[402])
-                    as f32,
+                    as f64,
             ),
         ];
         let num12 = 0.2 + 0.15 * severity;
@@ -257,12 +260,13 @@ impl Sand {
     }
 
     /// `WeightedRandom<Color>`'s draw (`WeightedRandom.cs:56-73`): one
-    /// `NextDouble` roll over the summed weights, first entry on a zero total.
+    /// `NextDouble` roll over the summed `double` weights, first entry on a
+    /// zero total, `default(Color)` (transparent) on loop fallthrough.
     /// The roll comes from the sampler's private stream (`color_rng`), as the
     /// C# `WeightedRandom` ctor constructs its own `UnifiedRandom`
     /// (`WeightedRandom.cs:17-20`) — it does not touch the sand stream.
-    fn pick_weighted(&mut self, weights: &[(Color, f32); 4]) -> Color {
-        let total: f32 = weights.iter().map(|w| w.1).sum();
+    fn pick_weighted(&mut self, weights: &[(Color, f64); 4]) -> Color {
+        let total: f64 = weights.iter().map(|w| w.1).sum();
         let mut r = Self::rand01_at(&mut self.color_rng) * total;
         for w in weights {
             r -= w.1;
@@ -273,7 +277,9 @@ impl Sand {
                 return w.0;
             }
         }
-        weights[0].0
+        // C# `return default;` (`WeightedRandom.cs:73`): `default(Color)` is
+        // `(0, 0, 0, 0)`, not the first sand colour.
+        Color::default()
     }
 }
 

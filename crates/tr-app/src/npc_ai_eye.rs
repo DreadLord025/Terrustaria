@@ -5,7 +5,7 @@
 //! ported 317/318 kinds, passing `npc.kind.net_id()`;
 //! `npc.rs::ai_002_pigron_family` runs the PIGRON trio (170/171/180) via
 //! `npc.kind.cs_id()` — its phase latch is `npc.ai[1]` (the caller mirrors
-//! it to `local_ai[1]`), the moan cue rides `EyeOut::pigron_moan` ->
+//! the phase's `noTileCollide` write to `local_ai[1]`), the moan cue rides `EyeOut::pigron_moan` ->
 //! `wants_sound`'s `FighterMoan(9)`. The `update_eye` stand-in and the
 //! `FlyerParams::FLOATING_EYE` false citation are retired (the
 //! caster/style10 precedent, completed).
@@ -59,16 +59,16 @@
 //! The dawn-flee predicate (`:53364-53375`), `EncourageDespawn`
 //! (`:7283-7290`), `TargetClosest` (`npc_target.rs`, RNG-free) and every
 //! steering branch draw no RNG. So each of the seven family-gate eye
-//! kinds (2/133/190-194) consumes exactly ONE `Next(40)` per tick; the
+//! kinds (2/133/190-194) consumes one `Next(40)` per tick; the
 //! Pigrons exactly ONE `Next(1000)`; 116 one `Next(40)`; 317/318 ZERO
-//! (ported kinds, but the `:53321` type list excludes them). The
-//! `Dust.NewDust` INTERNAL draws (`Dust.cs:114-148`'s pool-load gates +
-//! the position jitters) are NOT yet consumed: the adapters discard
-//! `EyeOut::dust` (known bug — the stream desyncs on every `Next(40) == 0`
-//! tick until `DustPool::new_dust` is wired in `npc.rs`; the burst
-//! request carries the C#'s exact arguments). The witnesses pin the
-//! arm-level counts with the mirrored-oracle stream-position method
-//! (WRITTEN NOT RUN — code-only mode).
+//! (ported kinds, but the `:53321` type list excludes them). When a dust
+//! gate FIRES, the burst spawns through `DustPool::new_dust` on the same
+//! stream: its internal draws (the pool-load gates `Dust.cs:121-155` when
+//! the pool is >50% full, then `Next(num2-4)`, `Next(num3-4)`,
+//! `Next(-20,21)` twice, `Next(3)`, `Next(-20,21)` — six on an empty
+//! pool) run in C# order, then the `×0.5`/`×0.1` velocity scales. Both
+//! adapters pass the live pool/ctx, so the stream matches C# on burst
+//! ticks too; the witnesses mirror the full gate + burst draw list.
 //!
 //! ## Folds (documented, ANALYSIS "The eye aiStyle-2 re-port (S1-D-3)")
 //!
@@ -85,23 +85,23 @@
 //! * `Main.player[target].ZoneGraveyard` — the parallel
 //!   `EyeEnv::player_graveyards` slice carries it (the style14
 //!   `players_wet` convention). Both live adapters
-//!   (`npc.rs::ai_002_eye_family` / `ai_002_pigron_family`) still pass an
-//!   all-false slice, so the graveyard term is currently inert; they must
-//!   pass the target player's `zones.zone_graveyard` /
-//!   `Npc::target_zone_graveyard`. Slot 255 (the `ClearTarget` sentinel)
-//!   is an inactive player in the C# — `ZoneGraveyard` false, so the
+//!   (`npc.rs::ai_002_eye_family` / `ai_002_pigron_family`) pass
+//!   `[self.target_zone_graveyard]` (the sim's per-tick
+//!   `scene_metrics.zone_graveyard` pre-stamp; single-player). Slot 255
+//!   (the `ClearTarget` sentinel) and every other out-of-range slot is
+//!   an inactive player in the C# — `ZoneGraveyard` false, so the
 //!   out-of-range read folds to false.
 //! * The arm does NOT integrate position: `NPC.Update`'s generic tail is
 //!   the caller's (the `npc_ai_style31.rs` precedent). The lens drops are
 //!   FAITHFUL already (`loot_db_gen.rs:540`, audit §2d) — untouched.
-// The `EyeOut`/`EyeDust` dust half stays parked until the dust pass
-// (the style27/28/29 precedent): the arm FILLS `dust`, but only the
-// inline witnesses read it today, so `EyeDust`/`EyeOut::dust` carry a
-// targeted `expect(dead_code)` (non-test builds only) instead of a file-wide
-// `allow` (rust-skills `lint-expect-over-allow`).
+// The dust burst (`EyeOut::dust` / `EyeDust`) is spawned by `floating_eye_ai`
+// itself through `spawn_eye_dust` into the caller's `DustPool` (its internals
+// roll on the same `Main.rand` stream, in C# order); `out.dust` still carries
+// the request so the witnesses can mirror the exact burst draws.
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
+use tr_core::particles::{Color, DustPool, SpawnCtx};
 use tr_core::{UnifiedRandom, World};
 
 /// The vanilla `NPCID`s of the aiStyle-2 family (the census above).
@@ -157,13 +157,9 @@ pub fn despawn_discouraged(
 /// `Dust.NewDust((position.X, position.Y + height * 0.25f), width,
 /// (int)(height * 0.5f), 5, velocity.X, 2f)` inside the `netOffset`
 /// bracket, then `dust.velocity.X *= 0.5f; dust.velocity.Y *= 0.1f`.
-/// Not yet consumed: both live adapters discard `EyeOut::dust` (the
-/// `DustPool::new_dust` wiring in `npc.rs` is pending).
+/// Consumed by [`spawn_eye_dust`] inside `floating_eye_ai` (the live pool);
+/// `EyeOut::dust` keeps the request for the witnesses.
 #[derive(Clone, Copy, Debug)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the S1-E-1 dust feed is the only consumer; the witnesses read it")
-)]
 pub struct EyeDust {
     /// The burst box's top-left, INCLUDING `netOffset` (the C# brackets
     /// the position add/remove around the `NewDust` call).
@@ -199,10 +195,6 @@ pub struct EyeOut {
     /// into the sim's `wants_ai_light` drain.
     pub light: Option<(i32, i32, [f32; 3])>,
     /// The family/116 dust burst when its `Next(40)` gate fired.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the S1-E-1 dust feed is unwired; only the witnesses read it")
-    )]
     pub dust: Option<EyeDust>,
 }
 
@@ -214,17 +206,18 @@ pub struct EyeEnv<'a> {
     /// scan, like the C#'s `Main.player[this.target]` (`:52939`).
     pub players: &'a [TargetCandidate],
     /// `Main.player[j].ZoneGraveyard` per slot — the dawn gate's term
-    /// (`:53366`). Both live adapters currently pass an all-false slice
-    /// (the graveyard term is inert until wired to the target player's
-    /// `zones.zone_graveyard` / `Npc::target_zone_graveyard`); slot 255
-    /// folds to false (inactive player).
+    /// (`:53366`). Both live adapters
+    /// (`npc.rs::ai_002_eye_family` / `ai_002_pigron_family`) pass
+    /// `[self.target_zone_graveyard]` (the sim's per-tick
+    /// `scene_metrics.zone_graveyard` pre-stamp; single-player); slot 255
+    /// and any other out-of-range slot folds to false (inactive player).
     pub player_graveyards: &'a [bool],
     /// `this.noTileCollide` at entry — false for every ported eye kind
     /// (no `Npc` field; the Pigron phase write rides `EyeOut`).
     pub no_tile_collide: bool,
     /// `Main.EverLastingTicker` — the `targetSetFrame` stamp
-    /// (`npc_target.rs`; both live eye adapters currently pass 0 until
-    /// plumbed).
+    /// (`npc_target.rs`; both live adapters pass the update tick's
+    /// `ever_lasting_ticker`).
     pub ticker: u64,
 }
 
@@ -233,7 +226,18 @@ pub struct EyeEnv<'a> {
 /// never reads `npc.kind` (the style10 convention). The position
 /// integration is the caller's generic `NPC.Update` tail — this step
 /// only writes velocity/steering/state, exactly like the C# arm.
-pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut UnifiedRandom) -> EyeOut {
+/// `dust` is the live `DustPool`/`SpawnCtx` sink (the adapters pass
+/// `Some`): on a `Next(40) == 0` burst the arm spawns the type-5 dust
+/// through [`spawn_eye_dust`], rolling the `Dust.NewDust` internals on the
+/// same stream in C# order; `None` skips the burst (pure-arithmetic tests).
+/// `out.dust` carries the burst request either way (the witnesses).
+pub fn floating_eye_ai(
+    npc: &mut Npc,
+    npc_type: i32,
+    env: &EyeEnv<'_>,
+    rng: &mut UnifiedRandom,
+    mut dust: Option<(&mut DustPool, &SpawnCtx)>,
+) -> EyeOut {
     let mut out = EyeOut::default();
     let (w, h) = npc.size();
     let pigron = npc_type == PIGRON_CORRUPTION || npc_type == PIGRON_HALLOW || npc_type == PIGRON_CRIMSON;
@@ -317,8 +321,8 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
         default_steer(npc);
     }
     // `:53321-53328` — the family dust gate. The C# `&&` short-circuits:
-    // ONLY 2/133/190-194 draw the Next(40); the burst itself is the
-    // documented skip (the request rides EyeOut).
+    // ONLY 2/133/190-194 draw the Next(40); the burst (`out.dust`) is
+    // spawned into the live pool after the RNG-free wet tail below.
     if (npc_type == DEMON_EYE
         || npc_type == WANDERING_EYE
         || npc_type == CATARACT_EYE
@@ -342,6 +346,15 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
             npc.vy = -4.0;
         }
         target_closest(npc, env.world, env.players, true, 2, env.ticker);
+    }
+    // `:53323-53327` / `:53106-53110` — the dust burst spawns HERE in C#;
+    // nothing between the gate and this point draws RNG (the wet tail and
+    // TargetClosest are RNG-free), so the pool's internal draws roll in the
+    // C# stream order. `Dust.NewDust` + the `×0.5`/`×0.1` scales.
+    if let Some(d) = out.dust {
+        if let Some((pool, ctx)) = dust {
+            spawn_eye_dust(d, rng, pool, ctx, env.world);
+        }
     }
     out
 }
@@ -688,6 +701,39 @@ fn family_dust(npc: &Npc, w: f32, h: f32) -> EyeDust {
     }
 }
 
+/// `Dust.NewDust((d.x, d.y), d.width, d.height, d.dust_type, d.speed_x,
+/// d.speed_y)` (`:53324` / `:53107`, defaults `Alpha = 0`, default color,
+/// `Scale = 1f`) on the caller's stream/pool, then the C#'s post-spawn
+/// scales `velocity.X *= 0.5f; velocity.Y *= 0.1f` (`:53325-53326` /
+/// `:53108-53109`). The allocator's internal draws (pool-load gates, box
+/// jitters, velocity jitters, frame and scale) ride `DustPool::new_dust`
+/// verbatim on the same `Main.rand` stream.
+pub fn spawn_eye_dust(
+    d: EyeDust,
+    rng: &mut UnifiedRandom,
+    pool: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+) {
+    let idx = pool.new_dust(
+        rng,
+        ctx,
+        world,
+        glam::Vec2::new(d.x, d.y),
+        d.width,
+        d.height,
+        d.dust_type,
+        d.speed_x,
+        d.speed_y,
+        0,
+        Color::default(),
+        1.0,
+    );
+    let slot = pool.slot_mut(idx);
+    slot.velocity.x *= d.vel_scale_x;
+    slot.velocity.y *= d.vel_scale_y;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,9 +764,19 @@ mod tests {
     }
 
     /// Night below the surface: the flee gate never fires; the env's
-    /// graveyard slice is all-false (the wiring fold).
+    /// graveyard slice is all-false (these tests pass explicit slices).
     fn env<'a>(w: &'a World, cands: &'a [TargetCandidate], graves: &'a [bool]) -> EyeEnv<'a> {
         EyeEnv { world: w, players: cands, player_graveyards: graves, no_tile_collide: false, ticker: 0 }
+    }
+
+    /// The spawn ctx the dust witnesses pass: the whole area on-screen so
+    /// the cull cannot drop the burst, full 6000 budget, pool empty.
+    fn dust_ctx() -> SpawnCtx {
+        SpawnCtx {
+            screen_size: glam::Vec2::new(4096.0, 4096.0),
+            max_dust_to_draw: 6000,
+            ..SpawnCtx::default()
+        }
     }
 
     /// The default arm from rest (`:53256-53319`): facing −1 draws
@@ -793,7 +849,7 @@ mod tests {
         n2.old_vy = -1.0;
         n2.vx = 99.0; // the CURRENT velocity must be ignored by the kick
         n2.vy = 99.0;
-        floating_eye_ai(&mut n2, DEMON_EYE, &env(&w, &c2, &graves), &mut rng);
+        floating_eye_ai(&mut n2, DEMON_EYE, &env(&w, &c2, &graves), &mut rng, None);
         // Kick: vx = old(-3) * -0.5 = 1.5 → floor 2 (facing −1, 0 < vx < 2);
         // then the default steer: −0.1, then the wrong-sign +0.05 → 1.95.
         assert!((n2.vx - 1.95).abs() < 1e-5, "kick 2 then -0.1 +0.05, got {}", n2.vx);
@@ -806,7 +862,7 @@ mod tests {
         z.collide_x = true;
         z.old_vx = 0.0;
         z.vx = 99.0;
-        floating_eye_ai(&mut z, DEMON_EYE, &env(&w, &c2, &graves), &mut rng);
+        floating_eye_ai(&mut z, DEMON_EYE, &env(&w, &c2, &graves), &mut rng, None);
         assert!((z.vx - -0.1).abs() < 1e-5, "kick 0 (no floor), steer -0.1, got {}", z.vx);
     }
 
@@ -825,7 +881,7 @@ mod tests {
         n.vx = 2.0;
         n.vy = 2.0;
         let mut rng = UnifiedRandom::new(1);
-        floating_eye_ai(&mut n, DEMON_EYE, &env(&w, &cands, &graves), &mut rng);
+        floating_eye_ai(&mut n, DEMON_EYE, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(n.despawn_timer, 10, "EncourageDespawn(10)");
         assert_eq!(n.direction_y, -1);
         assert_eq!(n.facing, 1, "the quirk's last write: vx > 0 → 1");
@@ -834,11 +890,11 @@ mod tests {
         let mut m = eye(NpcKind::DemonEye, 900.0, 80.0 * TILE_PX);
         m.vx = -2.0;
         m.vy = 2.0;
-        floating_eye_ai(&mut m, DEMON_EYE, &env(&w, &cands, &graves), &mut rng);
+        floating_eye_ai(&mut m, DEMON_EYE, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(m.facing, -1, "vy > 0's direction = 1 is the dead store");
         // Below the surface: no flee (TargetClosest ran instead).
         let mut b = eye(NpcKind::DemonEye, 900.0, 80.0 * TILE_PX + 1.0);
-        floating_eye_ai(&mut b, DEMON_EYE, &env(&w, &cands, &graves), &mut rng);
+        floating_eye_ai(&mut b, DEMON_EYE, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(b.despawn_timer, -1, "below the line the gate is off");
     }
 
@@ -896,7 +952,7 @@ mod tests {
         n.wet = true;
         n.vy = 2.0;
         let mut rng = UnifiedRandom::new(1);
-        floating_eye_ai(&mut n, DEMON_EYE, &env(&w, &cands, &graves), &mut rng);
+        floating_eye_ai(&mut n, DEMON_EYE, &env(&w, &cands, &graves), &mut rng, None);
         // vy = 2.0 is ABOVE the 1.5 downward gate: no Y steer this tick.
         // The tail: falling drag 2.0 * 0.95, then buoyancy −0.5 = 1.4.
         assert!((n.vy - (2.0f32 * 0.95 - 0.5)).abs() < 1e-5, "got {}", n.vy);
@@ -908,20 +964,33 @@ mod tests {
         m.wet = true;
         m.vy = -3.8;
         m.direction_y = -1;
-        floating_eye_ai(&mut m, DEMON_EYE, &env(&w, &cands, &graves), &mut rng);
+        floating_eye_ai(&mut m, DEMON_EYE, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(m.vy, -4.0, "-3.71 - 0.5 = -4.21 → clamped -4");
     }
 
-    /// RNG by construction: the ported eye kinds draw EXACTLY one
-    /// Next(40) per tick (the family dust gate) — no other draw anywhere
-    /// in the arm (the flee gate, TargetClosest and the steering are
-    /// RNG-free). Mirrored-oracle stream-position witness.
+    /// RNG by construction: the ported eye kinds draw one `Next(40)` per
+    /// tick (the family dust gate); on a gate HIT the burst adds the
+    /// `Dust.NewDust` internals in C# order — `Next(num2-4)`,
+    /// `Next(num3-4)`, `Next(-20,21)` twice, `Next(3)`, `Next(-20,21)`
+    /// (six on an empty pool, `Dust.cs:160-197`; more under pool
+    /// pressure). Mirrored-oracle stream-position witness over the live
+    /// pool + the `×0.5`/`×0.1` post-spawn velocity scales.
     #[test]
     fn s1_d_3_eye_the_family_kinds_draw_exactly_one_next_forty() {
         let w = air();
         let p = player_at(&w, 2000.0, 3000.0);
         let cands = [session_candidate(&p)];
         let graves = [false];
+        let ctx = dust_ctx();
+        // A seed whose Next(40) hits, so the burst draws are exercised.
+        let mut seed = 0i32;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(40) == 0 {
+                break;
+            }
+            seed += 1;
+        }
         for (kind, ty) in [
             (NpcKind::DemonEye, DEMON_EYE),
             (NpcKind::WanderingEye, WANDERING_EYE),
@@ -932,12 +1001,43 @@ mod tests {
             (NpcKind::PurpleEye, PURPLE_EYE),
         ] {
             let mut n = eye(kind, 1000.0, 3000.0);
-            let mut rng = UnifiedRandom::new(42);
+            let mut rng = UnifiedRandom::new(seed);
             let mut oracle = rng.clone();
             let gate = oracle.next_max(40) == 0;
-            let out = floating_eye_ai(&mut n, ty, &env(&w, &cands, &graves), &mut rng);
-            assert_eq!(rng.peek(), oracle.peek(), "type {ty}: exactly one Next(40)");
-            assert_eq!(out.dust.is_some(), gate, "the burst rides the gate");
+            assert!(gate, "the probe seed hits the gate");
+            let mut pool = DustPool::new();
+            let out = floating_eye_ai(
+                &mut n,
+                ty,
+                &env(&w, &cands, &graves),
+                &mut rng,
+                Some((&mut pool, &ctx)),
+            );
+            let d = out.dust.expect("the burst rides the gate");
+            // Mirror the burst's `Dust.NewDust` draws on a twin pool.
+            let mut oracle_pool = DustPool::new();
+            oracle_pool.new_dust(
+                &mut oracle,
+                &ctx,
+                &w,
+                glam::Vec2::new(d.x, d.y),
+                d.width,
+                d.height,
+                d.dust_type,
+                d.speed_x,
+                d.speed_y,
+                0,
+                Color::default(),
+                1.0,
+            );
+            assert_eq!(rng.peek(), oracle.peek(), "type {ty}: Next(40) + the burst's NewDust draws");
+            let live = pool.slot(0);
+            let twin = oracle_pool.slot(0);
+            assert!(live.active, "type {ty}: the burst spawned");
+            assert_eq!(live.dust_type, 5);
+            assert_eq!(live.position, twin.position);
+            assert!((live.velocity.x - twin.velocity.x * 0.5).abs() < 1e-6, "type {ty}: vx ×0.5");
+            assert!((live.velocity.y - twin.velocity.y * 0.1).abs() < 1e-6, "type {ty}: vy ×0.1");
         }
     }
 
@@ -956,7 +1056,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(7);
         let mut oracle = rng.clone();
         let _ = oracle.next_max(40);
-        floating_eye_ai(&mut n, DEMON_EYE, &env(&w, &cands, &graves), &mut rng);
+        floating_eye_ai(&mut n, DEMON_EYE, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(n.despawn_timer, 10, "the flee fired");
         assert_eq!(rng.peek(), oracle.peek(), "no extra draw on the flee path");
     }
@@ -975,7 +1075,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let mut oracle = rng.clone();
         let moan = oracle.next_max(1000) == 0;
-        let out = floating_eye_ai(&mut n, PIGRON_CORRUPTION, &env(&w, &cands, &graves), &mut rng);
+        let out = floating_eye_ai(&mut n, PIGRON_CORRUPTION, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(rng.peek(), oracle.peek(), "exactly one Next(1000), no Next(40)");
         assert_eq!(out.pigron_moan, moan);
         assert!(out.dust.is_none(), "the family dust gate excludes the Pigrons");
@@ -1001,7 +1101,7 @@ mod tests {
         n.ai[0] = 299.0;
         n.wet = true;
         let mut rng = UnifiedRandom::new(1);
-        let out = floating_eye_ai(&mut n, PIGRON_HALLOW, &env(&w, &cands, &graves), &mut rng);
+        let out = floating_eye_ai(&mut n, PIGRON_HALLOW, &env(&w, &cands, &graves), &mut rng, None);
         assert_eq!(n.ai[1], 1.0, "the 300th unseen tick phases");
         assert_eq!(n.ai[0], 0.0);
         assert_eq!(n.alpha, 200);
@@ -1015,7 +1115,7 @@ mod tests {
         let mut m = eye(NpcKind::DemonEye, 60.0 * TILE_PX, 60.0 * TILE_PX);
         m.size_override = Some((44.0, 36.0));
         m.ai = [123.0, 1.0, 0.0, 0.0];
-        let out2 = floating_eye_ai(&mut m, PIGRON_CRIMSON, &env(&w2, &c2, &graves), &mut rng);
+        let out2 = floating_eye_ai(&mut m, PIGRON_CRIMSON, &env(&w2, &c2, &graves), &mut rng, None);
         assert_eq!(m.ai[1], 0.0, "the re-sight resets the phase");
         assert_eq!(m.ai[0], 0.0);
         assert_eq!(m.alpha, 0);
@@ -1024,27 +1124,66 @@ mod tests {
 
     /// The Hungry II arm (`:53036-53111`): the integer-division light
     /// tile + (0.3, 0.2, 0.1), the asymmetric fall gate (vy < 1.5, not
-    /// 2.5), one Next(40) and NO family-gate draw.
+    /// 2.5), one Next(40) and NO family-gate draw; on a gate HIT the
+    /// burst's `Dust.NewDust` internals follow on the same stream.
     #[test]
     fn s1_d_3_eye_the_hungry_ii_light_gates_and_single_draw() {
         let w = air();
         let p = player_at(&w, 2000.0, 3000.0);
         let cands = [session_candidate(&p)];
         let graves = [false];
+        let ctx = dust_ctx();
+        let mut seed = 0i32;
+        loop {
+            let mut probe = UnifiedRandom::new(seed);
+            if probe.next_max(40) == 0 {
+                break;
+            }
+            seed += 1;
+        }
         let mut n = eye(NpcKind::DemonEye, 160.0, 176.0);
         n.size_override = Some((30.0, 32.0)); // `NPC.cs:10435-10436`
         // The arm's own TargetClosest (:53038) re-aims: the player below
         // and right → facing 1, directionY 1.
         n.vy = 1.6; // above the fall gate's 1.5: NO Y steer this tick
-        let mut rng = UnifiedRandom::new(42);
+        let mut rng = UnifiedRandom::new(seed);
         let mut oracle = rng.clone();
         let gate = oracle.next_max(40) == 0;
-        let out = floating_eye_ai(&mut n, THE_HUNGRY_II, &env(&w, &cands, &graves), &mut rng);
+        assert!(gate, "the probe seed hits the gate");
+        let mut pool = DustPool::new();
+        let out = floating_eye_ai(
+            &mut n,
+            THE_HUNGRY_II,
+            &env(&w, &cands, &graves),
+            &mut rng,
+            Some((&mut pool, &ctx)),
+        );
         // (int)(160 + 30/2) / 16 = 175/16 = 10; (int)(176 + 32/2)/16 = 12.
         assert_eq!(out.light, Some((10, 12, [0.3, 0.2, 0.1])));
         assert_eq!(n.vy, 1.6, "the fall gate is vy < 1.5 (directionY 1 from the re-aim) — 1.6 does not steer");
-        assert_eq!(rng.peek(), oracle.peek(), "exactly one Next(40) (the 116 gate)");
-        assert_eq!(out.dust.is_some(), gate);
+        let d = out.dust.expect("the 116 gate fired");
+        let mut oracle_pool = DustPool::new();
+        oracle_pool.new_dust(
+            &mut oracle,
+            &ctx,
+            &w,
+            glam::Vec2::new(d.x, d.y),
+            d.width,
+            d.height,
+            d.dust_type,
+            d.speed_x,
+            d.speed_y,
+            0,
+            Color::default(),
+            1.0,
+        );
+        assert_eq!(rng.peek(), oracle.peek(), "one Next(40) + the burst's NewDust draws");
+        let live = pool.slot(0);
+        let twin = oracle_pool.slot(0);
+        assert!(live.active, "the 116 burst spawned");
+        assert_eq!(live.dust_type, 5);
+        assert!((live.velocity.x - twin.velocity.x * 0.5).abs() < 1e-6, "vx ×0.5");
+        assert!((live.velocity.y - twin.velocity.y * 0.1).abs() < 1e-6, "vy ×0.1");
     }
 
     /// The bounce gate is `!noTileCollide` (`:52892`): a phased Pigron
@@ -1064,7 +1203,7 @@ mod tests {
         n.vy = 1.0;
         let e = EyeEnv { no_tile_collide: true, ..env(&w, &cands, &graves) };
         let mut rng = UnifiedRandom::new(1);
-        floating_eye_ai(&mut n, DEMON_EYE, &e, &mut rng);
+        floating_eye_ai(&mut n, DEMON_EYE, &e, &mut rng, None);
         // No kick: vx stayed 1.0 before the steer (facing 1 from the
         // target → +0.1); vy 1.0 + 0.04.
         assert!((n.vx - 1.1).abs() < 1e-5, "no kick, just the steer: {}", n.vx);

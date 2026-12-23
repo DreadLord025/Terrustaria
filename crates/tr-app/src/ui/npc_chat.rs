@@ -9,7 +9,8 @@
 //!
 //! The interaction row is the full `NPCInteractions.All` registry
 //! (`NPCInteractions.cs:487-532`): every conditioned entry (shops, Tax
-//! Collector, Nurse, Close, OpenSign, Stardew/`DryadPurification`, Angler,
+//! Collector, Nurse, Close, OpenSign, `StardewValleyBit` (Give Cola) /
+//! `DryadPurification` (Purify), Angler,
 //! Pet, Old Man, Guide tip/reverse-craft, Party Girl, Tinkerer reforge,
 //! Stylist, Dye Trader, Tavernkeep, Happiness, RequestHome) rides the same
 //! [`live_interactions`] walk the draw and `app/clicks.rs` read.
@@ -682,7 +683,7 @@ fn draw_interactions(
     // W4-f30 + W4-f22 union: ONE interaction row. `NPCChatPanel.
     // PrepareInteractions` (`:164-175`) preserves `NPCInteractions.All`'s
     // registration order (shops, TaxCollector, Nurse, Close, OpenSign,
-    // Stardew/Purify, Angler, Pet, OldMan, Guide, PartyGirl, ...,
+    // `StardewValleyBit` (Give Cola) / `DryadPurification`, Angler, Pet, OldMan, Guide, PartyGirl, ...,
     // ReportHappiness, RequestHome). `DrawButtons` (`:98-156`) walks that
     // list left-to-right; [`interaction_row`] is the same walk.
     let row = interaction_row(ctx);
@@ -1232,27 +1233,36 @@ mod tests {
 
     /// `NPCInteractions.Initialize` + `DrawButtons` (`NPCInteractions.cs:518`,
     /// `NPCChatPanel.cs:135`): the Dryad is a shop NPC (`Shop(20, 3)`) before
-    /// Close; with the Stardew bit the Purify button follows Close at Close's
-    /// width + 30.
+    /// Close; with the Stardew bit the Give Cola button (`StardewValleyBit`,
+    /// `NPCInteractions.cs:79-103`, label `StardewTalk.GiveColaButtonText`
+    /// `:92-95`) follows Close at Close's width + 30. The complementary
+    /// `DryadPurification` button (`:105-131`, `Lang.inter[49]`, registered
+    /// `:519`) holds when the bit does not.
     #[test]
-    fn the_purify_button_follows_close_in_the_button_rects_helper() {
+    fn the_give_cola_button_follows_close_in_the_button_rects_helper() {
         let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
         crate::lang::init(tr_core::localization::GameCulture::English);
         let lookups = assets::Lookups::default();
         let screen = Vec2::new(1920.0, 1080.0);
         let dryad = crate::npc::NpcKind::Dryad;
-        // No Stardew bit: the purify button is absent.
+        // No Stardew bit: no Give Cola button; DryadPurification shows instead.
         let no = interaction_row(&InteractionCtx {
             talk_kind: Some(dryad),
             talk_type: 20,
             ..Default::default()
         });
         assert!(
-            !no.iter().any(|(l, _)| *l == crate::lang::inter(49)),
-            "no Purify without the Stardew bit"
+            !no.iter()
+                .any(|(l, _)| *l == crate::dryad_stardew::give_cola_button_text()),
+            "no Give Cola (StardewValleyBit) without the Stardew bit"
+        );
+        assert!(
+            no.iter().any(|(l, _)| *l == crate::lang::inter(49)),
+            "DryadPurification without the Stardew bit (`NPCInteractions.cs:105-131`)"
         );
         // The Dryad's Stardew row: Close stays first of the named actions,
-        // the Stardew bit follows at Close's right edge + 30 (`:135`).
+        // the Give Cola (`StardewValleyBit`) button follows at Close's right
+        // edge + 30 (`:135`).
         let ctx = InteractionCtx {
             talk_kind: Some(dryad),
             talk_type: 20,
@@ -1263,17 +1273,17 @@ mod tests {
         let labels: Vec<String> = row.iter().map(|(l, _)| l.clone()).collect();
         let rects = interaction_rects(&lookups, screen, "Hello there", &labels);
         let close_i = labels.iter().position(|l| *l == crate::lang::inter(52)).unwrap();
-        let purify_i = labels
+        let cola_i = labels
             .iter()
             .position(|l| *l == crate::dryad_stardew::give_cola_button_text())
             .unwrap();
-        assert_eq!(purify_i, close_i + 1, "Stardew follows Close");
+        assert_eq!(cola_i, close_i + 1, "StardewValleyBit follows Close");
         let close = rects[close_i];
-        let purify = rects[purify_i];
-        assert_eq!(purify[0], close[0] + close[2] + 30.0, "`:135`");
-        assert_eq!(purify[1], close[1]);
-        assert_eq!(purify[3], 22.0);
-        assert!(purify[2] > 0.0);
+        let cola = rects[cola_i];
+        assert_eq!(cola[0], close[0] + close[2] + 30.0, "`:135`");
+        assert_eq!(cola[1], close[1]);
+        assert_eq!(cola[3], 22.0);
+        assert!(cola[2] > 0.0);
     }
 
     /// c2550 (`NPCChatPanel.cs:136-139`, `NPCInteractions.cs:81`,
@@ -1617,8 +1627,8 @@ mod tests {
 }
 // g49 — the Dryad-status helpers (`dryad_status_active`,
 // `dryad_status_button_rect`) and their `button_rect_at`/`label_width`
-// collaborators were dead: nothing called them and `DryadPurification`
-// (`NPCInteractions.cs:519`) is unported (the purity report rides the
-// unported Dryad world-status dialog). Removed with the false
-// "called from `ui::mod::draw_hud`" note; re-add under `#[allow(dead_code)]`
-// if the Dryad-purification UI lands.
+// collaborators were dead: nothing called them. `DryadPurification`
+// (`NPCInteractions.cs:105-130`, registered `:519`) now rides the unified
+// interaction row (`NpcChatInteraction::DryadPurification`, label
+// `Lang.inter[49]`, click arm in `app/clicks.rs`), and the purity report is
+// `lang::dryad_world_status_dialog`; keep those legacy helpers removed.

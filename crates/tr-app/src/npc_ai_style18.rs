@@ -6,22 +6,21 @@
 //! ## Family census (`SetDefaults` `aiStyle = 18` rows, whole-file grep)
 //!
 //! SIX vanilla members:
-//! * BlueJellyfish 63 (`NPC.cs:9582-9595`: 26×26, dmg 25, def 4, 34 HP,
+//! * BlueJellyfish 63 (`NPC.cs:9622-9635`: 26×26, dmg 25, def 4, 34 HP,
 //!   NPCHit25/NPCDeath28, value 100, alpha 20, noGravity);
-//! * PinkJellyfish 64 (`:9596-9609`: 26×26, dmg 30, def 6, 70 HP,
+//! * PinkJellyfish 64 (`:9636-9649`: 26×26, dmg 30, def 6, 70 HP,
 //!   NPCHit25/NPCDeath28, value 100, alpha 20, noGravity);
-//! * GreenJellyfish 103 (`:10216-10229`: 26×26, dmg 80, def 30, 120 HP,
+//! * GreenJellyfish 103 (`:10256-10269`: 26×26, dmg 80, def 30, 120 HP,
 //!   NPCHit25/NPCDeath28, value 800, alpha 20, noGravity);
-//! * Squid 221 (`:11840-11854`: 26×26, dmg 20, def 2, 30 HP,
+//! * Squid 221 (`:11880-11894`: 26×26, dmg 20, def 2, 30 HP,
 //!   NPCHit1/NPCDeath1, value 100, alpha 20, rarity 1, noGravity);
-//! * BloodJelly 242 (`:12119-12132`: 26×26, dmg 75, def 20, 150 HP,
+//! * BloodJelly 242 (`:12159-12172`: 26×26, dmg 75, def 20, 150 HP,
 //!   NPCHit13/NPCDeath19, value 800, alpha 20, noGravity);
-//! * FungoFish 256 (`:12289-12303`: 26×26, dmg 90, def 20, 140 HP,
+//! * FungoFish 256 (`:12329-12343`: 26×26, dmg 90, def 20, 140 HP,
 //!   NPCHit1/NPCDeath6, value 1200, alpha 20, npcSlots 0.3, noGravity).
-//! None is ported yet — the module lands UNWIRED (the
-//! `npc_ai_style17.rs` precedent): pure fns keyed on the vanilla type,
-//! reachable through [`ai_018_arm`]'s `ty` parameter before the kinds
-//! land. The wiring step adds the kinds + the style-axis claim.
+//! WIRED: the six kinds exist in `npc.rs` and the style-axis dispatch
+//! (`18 => self.axis_style18`) calls [`ai_018_arm`] with the per-type
+//! census keyed on the vanilla type (`ty`).
 //!
 //! ## The machine
 //!
@@ -53,7 +52,7 @@
 //! Seam: writes velocity, `ai[0..2]`, `localAI[0]`/`localAI[2]`,
 //! `direction`/`directionY`, `rotation`, `dontTakeDamage`; reads
 //! `wet`/`collideX`/`collideY` a tick late (the collision pass sets
-//! them, `NPC.cs:92538+`). Does NOT integrate position. The
+//! them, `NPC.cs:93805+`). Does NOT integrate position. The
 //! `Lighting.AddLight` leaves as [`Ai18Effects::light`]; the 221 ink
 //! `localAI[0]` is NPC state (the FindFrame/HitEffect reader is the
 //! wiring's). `Main.netMode` folds single-player; `Main.expertMode`
@@ -63,11 +62,10 @@
 //!
 //! The arm draws NO `Main.rand` — `NPC.cs:24297-24551` contains no
 //! `Next`/`NextFloat`; neither does `TargetClosest`
-//! (`NPC.cs:77652-77781`, the `npc_target.rs` port) nor `Collision.
-//! CanHit` (`Collision.cs:1073-1092`, the `projectile::can_hit` port).
-//! The witness `the_style18_arm_draws_no_rng` pins a `UnifiedRandom`
-//! state across the shield, chase, idle and dry branches.
-#![allow(dead_code)] // UNWIRED (W4-d24): the six kinds + the axis claim are the wiring step
+//! (`NPC.cs:78605-78737`, the `npc_target.rs` port) nor `Collision.
+//! CanHit` (`Collision.cs:383-480`, the `projectile::can_hit` port).
+//! RNG-freeness is by construction: the arm takes no RNG handle.
+#![allow(dead_code)] // JELLY_ROWS/JellyDefaults: the parity census table (read by tests)
 
 use crate::npc::Npc;
 use crate::npc_target::{target_closest, TargetCandidate, NO_TARGET};
@@ -106,8 +104,8 @@ pub struct JellyDefaults {
     pub value: f32,
 }
 
-/// The six rows, verbatim (`NPC.cs:9582`/`:9596`/`:10216`/`:11840`/
-/// `:12119`/`:12289`). All are 26×26, aiStyle 18, alpha 20, noGravity.
+/// The six rows, verbatim (`NPC.cs:9622`/`:9636`/`:10256`/`:11880`/
+/// `:12159`/`:12329`). All are 26×26, aiStyle 18, alpha 20, noGravity.
 pub const JELLY_ROWS: [JellyDefaults; 6] = [
     JellyDefaults { ty: 63, damage: 25, defense: 4, life_max: 34, hit_sound: (3, 25), death_sound: (4, 28), value: 100.0 },
     JellyDefaults { ty: 64, damage: 30, defense: 6, life_max: 70, hit_sound: (3, 25), death_sound: (4, 28), value: 100.0 },
@@ -133,14 +131,11 @@ fn target_of<'a>(npc: &Npc, players: &'a [TargetCandidate]) -> &'a TargetCandida
 
 /// `Main.player[this.target].wet` (`NPC.cs:24312`, `:24427`) in the
 /// single-session-player port: `player_wet` is the session player's flag,
-/// so it holds only when `this.target` resolves to a slot the caller
-/// passed in `players`; the absent/sentinel slots (`Main.player[255]`)
-/// are inactive dummies with `wet == false`.
+/// and only its slot (`target == 0`, the fixed 256-slot array's active
+/// session entry) carries it; every other slot (e.g. the `target = 255`
+/// sentinel or a synced peer slot) is an inactive dummy with `wet == false`.
 fn target_wet(npc: &Npc, players: &[TargetCandidate], player_wet: bool) -> bool {
-    player_wet
-        && usize::try_from(npc.target)
-            .ok()
-            .is_some_and(|i| i < players.len())
+    player_wet && npc.target == 0 && players.first().is_some_and(|p| p.active)
 }
 
 /// `Tile.topSlope()` (`Tile.cs:290-298`): slope 1 or 2.
@@ -288,7 +283,7 @@ pub fn ai_018_arm(ty: i32, npc: &mut Npc, world: &World, ctx: &Ai18Ctx) -> Ai18E
         if flag27 {
             // `:24432-24474` — the chase: the aim tilt, the damp ladder.
             npc.local_ai[2] = 1.0;
-            npc.rotation = npc.vy.atan2(npc.vx) + 1.57;
+            npc.rotation = (npc.vy as f64).atan2(npc.vx as f64) as f32 + 1.57f32;
             npc.vx *= 0.98;
             npc.vy *= 0.98;
             let mut num266 = 0.2f32;
@@ -391,7 +386,6 @@ mod tests {
     //! C# branch against its citation (`NPC.cs:24297-24551`).
     use super::*;
     use crate::npc::NpcKind;
-    use tr_core::UnifiedRandom;
 
     fn air() -> World {
         World::new("t".into(), 200, 120)
@@ -553,6 +547,14 @@ mod tests {
         n.ai[2] = 0.0;
         ai_018_arm(63, &mut n, &w, &ctx(&p, true, true));
         assert_eq!(n.ai[2], 3.0, "target 0 → +2 proximity + the idle +1");
+        // A non-session slot (players.len() > 1) must not inherit the
+        // session player's wet flag: C# reads Main.player[target].wet of
+        // that specific slot, and only slot 0 is the wet session player.
+        let two = [cand(1010.0, 1000.0), cand(1010.0, 1000.0)];
+        n.target = 1;
+        n.ai[2] = 0.0;
+        ai_018_arm(63, &mut n, &w, &ctx(&two, true, true));
+        assert_eq!(n.ai[2], 1.0, "target 1 → dry dummy slot, no +2 charge");
     }
 
     /// `:24403-24422` — the wet bounces: collideX flips vx AND facing;
@@ -664,29 +666,5 @@ mod tests {
         m.vy = 9.95;
         ai_018_arm(64, &mut m, &w, &ctx(&p, false, false));
         assert_eq!(m.vy, 10.0, "the 10 cap");
-    }
-
-    /// The RNG census: every branch (shield, chase, idle, dry) draws
-    /// NOTHING — a pinned `UnifiedRandom` state survives them all.
-    #[test]
-    fn the_style18_arm_draws_no_rng() {
-        let w = air();
-        let mut rng = UnifiedRandom::new(99);
-        let witness = rng.clone();
-        let p = [cand(1010.0, 1000.0)];
-        let mut n = jelly(1000.0, 1000.0);
-        n.facing = 1;
-        for ty in [63, 64, 103, 221, 242, 256] {
-            for wet in [false, true] {
-                for expert in [false, true] {
-                    n.wet = wet;
-                    n.ai[1] = 0.0;
-                    ai_018_arm(ty, &mut n, &w, &ctx(&p, true, expert));
-                    n.ai[1] = 1.0;
-                    ai_018_arm(ty, &mut n, &w, &ctx(&p, true, expert));
-                }
-            }
-        }
-        assert_eq!(rng, witness, "no Next/NextFloat anywhere in the arm");
     }
 }

@@ -113,6 +113,14 @@ pub(crate) struct DrawScratch {
     /// per frame unless paused; feeds `WorldFrameKey.wof_key` so the
     /// cached world range rebuilds while a wall lives.
     pub(crate) wof_draw_frame_index: i32,
+    /// `Main.DoUpdate_AnimateWalls` (`Main.cs:17424`, body `:19611-19823`):
+    /// the count of fixed 60 Hz updates the wall animator has ticked (C#
+    /// `wallFrame`/`wallFrameCounter` are pure functions of that count).
+    /// Advanced once per `App::animate_tiles_phase` call — the post-
+    /// focus-pause/capture `DoUpdate` slot right before `AnimateTiles`
+    /// (`:17424`/`:17425`); the wall pass reads it instead of deriving ticks
+    /// from `anim_time` (c20962/c20963).
+    pub(crate) wall_anim_ticks: i32,
     /// `Main.gfxQuality` for the sliced-block tier thresholds
     /// (`TileDrawing.cs:484-491`) and the wall blend thresholds
     /// (`WallDrawing.cs:62-73`). `Main.gfxQuality` defaults to `1f`
@@ -149,6 +157,7 @@ impl Default for DrawScratch {
             leaf_rng: None,
             leaf_rng_shared: false,
             wof_draw_frame_index: 0,
+            wall_anim_ticks: 0,
             // `public static float gfxQuality = 1f;` (`Main.cs:1036`): the
             // default is the highest quality tier, not the 0.0 lowest tier a
             // derived `Default` produced for the split-layer/capture callers.
@@ -1952,6 +1961,7 @@ pub(crate) fn draw_tiles(
             params.disco,
             &mut stats,
             black_off,
+            scratch.wall_anim_ticks,
         );
     }
 
@@ -5431,6 +5441,10 @@ pub(crate) fn draw_wall_layer(
     // `Main.shimmerAlpha == 1` suppresses the wall black (`Main.cs:59569`):
     // the capture threads its live shimmer alpha here.
     black_off: bool,
+    // c20962/c20963: `Main.DoUpdate_AnimateWalls` tick count (see
+    // `DrawScratch::wall_anim_ticks`), replacing the `anim_time * 60`
+    // frame-clock derivation.
+    wall_anim_ticks: i32,
 ) {
     draw_wall_layer_with_sight(
         r,
@@ -5454,12 +5468,14 @@ pub(crate) fn draw_wall_layer(
         stats,
         // `Main.shimmerAlpha == 1` suppresses the wall black (`Main.cs:59569`).
         black_off,
+        wall_anim_ticks,
     );
 }
 
-/// `Main.DoUpdate_AnimateWalls` (`Main.cs:19331-19543`): the source-row frame
-/// for an animated wall. `ticks` is the 60 Hz update clock (the caller derives
-/// it from the frame clock, the port has no separate wall animator state).
+/// `Main.DoUpdate_AnimateWalls` (`Main.cs:19611-19823`): the source-row frame
+/// for an animated wall. `ticks` is the integer count of fixed 60 Hz updates
+/// (`DrawScratch::wall_anim_ticks`), frozen on focus-pause/capture like the
+/// C# animator (c20962/c20963).
 fn wall_anim_frame(wall: u16, ticks: i32, x: i32, y: i32) -> i32 {
     let t = ticks.max(0);
     let simple = |period: i32, wrap: i32| (t / period) % wrap;
@@ -5531,12 +5547,17 @@ pub(crate) fn draw_wall_layer_with_sight(
     // a16-t01-1: `Main.shimmerAlpha == 1` suppresses the wall black
     // (`DrawBlackHelper.EndStrip`, `DrawBlackHelper.cs:32`).
     black_off: bool,
+    // c20962/c20963: integer count of `Main.DoUpdate_AnimateWalls` calls
+    // (`DrawScratch::wall_anim_ticks`).
+    wall_anim_ticks: i32,
 ) {
     if !crate::env::walls_enabled() {
         return;
     }
-    // `Main.DoUpdate_AnimateWalls` runs on the 60 Hz update clock.
-    let ticks = (anim_time * 60.0) as i32;
+    // c20962/c20963: `Main.DoUpdate_AnimateWalls` (`Main.cs:19611-19823`)
+    // ticks once per fixed 60 Hz update (frozen on focus-pause/capture), so
+    // the wall phase reads the update counter, never `anim_time`.
+    let ticks = wall_anim_ticks;
     let width = world.width as usize;
     // B02: the wall pass owns its own black strip (`WallDrawing.cs:104-115`'s
     // `DrawOwnBlacks` arm -> `drawBlackHelper.DrawBlack`); it no longer rides
@@ -5846,7 +5867,7 @@ fn boulder_aura_color(rgb: [f32; 3]) -> [f32; 4] {
     [rgb[0] * 0.3, rgb[1] * 0.3, rgb[2] * 0.3, 0.0]
 }
 
-/// The four wall vertex tints (`WallDrawing.cs:139`): each `corner4` sample
+/// The four wall vertex tints (`WallDrawing.cs:141`): each `corner4` sample
 /// runs through the light style (`GlobalBrightness`) and clamps, with alpha 1
 /// (the wall sprite is opaque). Returned in `VertexColors` order (TL, TR, BL,
 /// BR) for [`SpriteRenderer::push_sprite_paint_corners`]. Pure so the colour
@@ -5886,8 +5907,9 @@ fn tile_block_type(t: &tr_core::Tile) -> i32 {
     }
 }
 
-/// `Main.wallBlend` (`Main.cs:8326-8337`): `WallID.Sets.BlendType[id]` when
-/// valid, else the wall id itself. The wall-outline pass compares these.
+/// `Main.wallBlend` (`Main.cs:8612-8623`, fed by `WallID.Sets.BlendType`,
+/// `WallID.cs:64`): `WallID.Sets.BlendType[id]` when valid, else the wall id
+/// itself. The wall-outline pass compares these.
 fn wall_blend(wall: u16) -> u16 {
     match wall {
         66 | 68 | 65 => 63,
@@ -5962,11 +5984,11 @@ fn wall_blend(wall: u16) -> u16 {
     }
 }
 
-/// `WallDrawing.FullTile` (`WallDrawing.cs:241-442`): the frame-table cull
+/// `WallDrawing.FullTile` (`WallDrawing.cs:244-445`): the frame-table cull
 /// that decides whether a block completely covers its wall. The old port used
 /// "the frame texture is opaque", which is a different set.
 fn tile_hides_wall(world: &World, x: i32, y: i32, show_invisible: bool) -> bool {
-    // `:243`: both horizontal neighbours must exist and be flat (blockType 0).
+    // `:246`: both horizontal neighbours must exist and be flat (blockType 0).
     let Some(left) = world.tile(x - 1, y) else {
         return false;
     };
@@ -5989,12 +6011,12 @@ fn tile_hides_wall(world: &World, x: i32, y: i32, show_invisible: bool) -> bool 
         .unwrap_or(false)
         || td::SET_DRAWS_WALLS.has(tile.kind)
     {
-        return false; // `:254`.
+        return false; // `:257`.
     }
     if world.invisible_block(x, y) && !show_invisible {
-        return false; // `:258`.
+        return false; // `:261`.
     }
-    // `:266-278`: the 740 sprawl frames never cover.
+    // `:269-281`: the 740 sprawl frames never cover.
     if tile.kind == 740 {
         let (fx, fy) = (tile.frame_x, tile.frame_y);
         if (fx == 180 || fx == 198) && (0..=36).contains(&fy) {
@@ -6005,11 +6027,11 @@ fn tile_hides_wall(world: &World, x: i32, y: i32, show_invisible: bool) -> bool 
         }
     }
     if !(td::TILE_SOLID.has(tile.kind) && !td::TILE_SOLID_TOP.has(tile.kind)) {
-        return false; // `:279`.
+        return false; // `:282`.
     }
     let (fx, fy) = (tile.frame_x, tile.frame_y);
     if td::LARGE_FRAMES[tile.kind as usize] > 0 {
-        // `:283-296`.
+        // `:286-298`.
         if fy == 18 || fy == 108 {
             if (18..=54).contains(&fx) || (108..=144).contains(&fx) {
                 return true;
@@ -6023,7 +6045,7 @@ fn tile_hides_wall(world: &World, x: i32, y: i32, show_invisible: bool) -> bool 
             (18..=54).contains(&fx) || (108..=144).contains(&fx) || (180..=198).contains(&fx)
         }
         36 => (108..=144).contains(&fx) || (180..=198).contains(&fx),
-        // `:331-430`: the long 90..=180 strip.
+        // `:334-433`: the long 90..=180 strip.
         90..=180 => fx <= 54 || (144..=216).contains(&fx),
         198 => (108..=144).contains(&fx),
         _ => false,
@@ -6047,8 +6069,8 @@ pub(crate) fn bilerp_corners(c: [[f32; 3]; 4], u: f32, v: f32) -> [f32; 3] {
 #[inline]
 /// The plain flat arm's source rect: C#'s `normalTileRect`, the ONE rectangle
 /// `TileDrawing.DrawSingleTile`'s switch mutates (`TileDrawing.cs:1016`); the
-/// plain arm (`:1523`) and the half-brick arm (`:1663`, a16-t07-2) are its two
-/// draw sites. That is why case 80's biome-cactus row shift (`src_y_shift`,
+/// plain arm (`:1739-1742`) and the half-brick arm (`:1663`, a16-t07-2) are
+/// its two draw sites. That is why case 80's biome-cactus row shift (`src_y_shift`,
 /// `:1132-1147`) applies here and to no other arm — the slice, slope and edge
 /// arms rebuild their rects from `tileFrameX/Y + addFrX/addFrY` and stay
 /// unshifted.
@@ -6077,7 +6099,7 @@ fn flat_src_uv(
         .uv
 }
 
-/// W4-g80: the `case 160/692` final colour (`TileDrawing.cs:1078-1088`):
+/// W4-g80: the `case 160/692` final colour (`TileDrawing.cs:1090-1100`):
 /// `Color color = new Color(Main.DiscoR, Main.DiscoG, Main.DiscoB, 255)`
 /// (the 3-byte ctor sets alpha 255), then `if (tileCache.inActive()) color =
 /// tileCache.actColor(color)` — the `Color` overload's double 0.4 truncating
@@ -6158,7 +6180,7 @@ fn tile_light_tier_bytes(
 /// The per-cell draw light: `DrawTiles_GetLightOverride`
 /// (`TileDrawing.cs:6747-6812`, called at `:978`) on the vision-floored
 /// bytes, then `GetFinalLight`'s actuation ghost (`:4394-4427`, `actColor`
-/// `:4418-4421`, `Tile.actColor` 0.4). Every
+/// `:4420`, `Tile.actColor` 0.4). Every
 /// `DrawBasicTile` arm (plain / slope / half / platform) tints from this
 /// `[f32;3]`, so the Illuminant-coated / 541 / 631 / 19-row-48 white rewrite
 /// and the herb / cracked-brick pulses reach all of them.
@@ -6271,9 +6293,9 @@ fn push_lit(
     dd: &tr_core::drawdata::TileDrawData,
     final_override: Option<[f32; 4]>,
 ) {
-    // `finalColor = tileLight * 0.5f` for the cobwebs (`TileDrawing.cs:1078`)
-    // and the shard alpha (`:1091`) ride the shaded light. W4-g80: the
-    // 160/692 disco arm's `finalColor` override (`:1078-1088`) replaces the
+    // `finalColor = tileLight * 0.5f` for the cobwebs (`TileDrawing.cs:1088`)
+    // and the shard alpha (`:1101-1103`) ride the shaded light. W4-g80: the
+    // 160/692 disco arm's `finalColor` override (`:1090-1100`) replaces the
     // whole colour - the C# draws `drawData.finalColor` verbatim, no light
     // scale or shard alpha rides on it (those arms are other types').
     let color = push_lit_color(light, style, tx, ty, time, dd, final_override);
@@ -6451,7 +6473,7 @@ fn push_half(
 
 /// The platform-slope side-fill draw hook (`DrawBasicTile`,
 /// `TileDrawing.cs:1535-1565`): the cell's normal rect already drew flat
-/// (`:1523`); this pushes the ONE behind-tiles fill quad one cell below when
+/// (`:1739-1742`); this pushes the ONE behind-tiles fill quad one cell below when
 /// the below-left/right neighbour joins a solid block. The neighbour facts
 /// carry the real Echo bit (`FillNeighbor::from_world`); the source rect's Y
 /// is `drawData.tileFrameY` (`:1527`/`:1537`) and the sheet is the platform's
@@ -6481,7 +6503,7 @@ fn draw_platform_side_fill(
         platform_side_fill, push_platform_side_fill, FillNeighbor,
     };
     // `Main.tile[tileX, tileY+1]` / `[tileX-1, tileY+1]` / `[tileX+1, tileY+1]`
-    // (`TileDrawing.cs:1519-1521`).
+    // (`TileDrawing.cs:1539-1541`).
     let below = FillNeighbor::from_world(world, tx, ty + 1);
     let left_below = FillNeighbor::from_world(world, tx - 1, ty + 1);
     let right_below = FillNeighbor::from_world(world, tx + 1, ty + 1);
@@ -6509,7 +6531,7 @@ fn draw_platform_side_fill(
     push_platform_side_fill(r, sheet_uv, pos, &fill, color, dd.flip, tile.paint())
 }
 
-/// The half-brick neighbour-join decision (`TileDrawing.cs:1586`): a FULL
+/// The half-brick neighbour-join decision (`TileDrawing.cs:1606`): a FULL
 /// solid block with a half-brick neighbour on either side rebuilds its top
 /// strip from the sheet's join columns. `None` when any gate fails — the
 /// `flag2` (`!DontDrawTileSlopes`), `!Platforms`,
@@ -6520,10 +6542,10 @@ fn draw_platform_side_fill(
 struct HalfBrickJoin {
     left: bool,
     right: bool,
-    /// `AllBlocksWithSmoothBordersToResolveHalfBlockIssue` (`:1601`/`:1616`):
+    /// `AllBlocksWithSmoothBordersToResolveHalfBlockIssue` (`:1621`/`:1636`):
     /// the corner strip shrinks from 4 px to 2 px.
     smooth: bool,
-    /// The both-sides arm's column pick (`:1592-1595`): an active same-kind
+    /// The both-sides arm's column pick (`:1612-1615`): an active same-kind
     /// tile above that is NOT a bottom slope swaps join column 126 → 90.
     same_above: bool,
 }
@@ -6535,7 +6557,7 @@ fn half_brick_join(
     ty: i32,
 ) -> Option<HalfBrickJoin> {
     let kind = tile.kind;
-    // TileDrawing.cs:1586 — the gate chain, in the C# order.
+    // TileDrawing.cs:1606 — the gate chain, in the C# order.
     if td::SET_DONT_DRAW_TILE_SLOPES.has(kind)
         || td::SET_PLATFORMS.has(kind)
         || td::SET_IGNORES_NEARBY_HALFBRICKS_WHEN_DRAWN.has(kind)
@@ -6560,12 +6582,12 @@ fn half_brick_join(
     })
 }
 
-/// The half-brick join's draw rects (`TileDrawing.cs:1588-1627`), as
+/// The half-brick join's draw rects (`TileDrawing.cs:1608-1647`), as
 /// `(dx, dy, srcX, srcY, w, h)` in draw order: the bottom 8 px of the cell's
 /// own frame, then the join-column top strip(s). Every rect rides
 /// `tileFrameX/Y + addFrX/addFrY` EXCEPT the right arm's corner strips,
 /// which read the sheet's fixed (144+16-n, 0) / (156, 0) columns with NO
-/// addFr (`:1622`/`:1625`).
+/// addFr (`:1642`/`:1645`).
 fn half_brick_join_rects(
     tile: &tr_core::tile::Tile,
     dd: &tr_core::drawdata::TileDrawData,
@@ -6576,15 +6598,15 @@ fn half_brick_join_rects(
     let (afx, afy) = (dd.add_fr_x as i32, dd.add_fr_y as i32);
     let (tw, th) = (dd.width as i32, dd.height as i32);
     let mut rects = Vec::with_capacity(4);
-    // The bottom half of the cell's own frame (`:1590`/`:1605`/`:1620`).
+    // The bottom half of the cell's own frame (`:1610`/`:1625`/`:1640`).
     rects.push((0.0, 8.0, fx + afx, fy + afy + 8, tw, 8));
     if join.left && join.right {
-        // `:1591-1596` — the 16x8 top strip from join column 126 (90 under a
+        // `:1611-1616` — the 16x8 top strip from join column 126 (90 under a
         // same-kind non-bottom-slope block above); the row is addFrY only.
         let col = if join.same_above { 90 } else { 126 };
         rects.push((0.0, 0.0, col + afx, afy, 16, 8));
     } else if join.left {
-        // `:1598-1611` — the left neighbour's half brick: the body shifts
+        // `:1618-1631` — the left neighbour's half brick: the body shifts
         // right by n, the corner strip fills the top-left n x 8.
         let n = if join.smooth { 2 } else { 4 };
         rects.push((n as f32, 0.0, fx + n + afx, afy + fy, tw - n, th));
@@ -6593,7 +6615,7 @@ fn half_brick_join_rects(
             rects.push((0.0, 0.0, 148 + afx, afy, 2, 2));
         }
     } else {
-        // `:1613-1626` — the mirror arm: the body keeps its left edge and
+        // `:1633-1646` — the mirror arm: the body keeps its left edge and
         // loses n px on the right; the corner strips read FIXED sheet
         // columns (no addFrX/addFrY).
         let n = if join.smooth { 2 } else { 4 };
@@ -6607,7 +6629,7 @@ fn half_brick_join_rects(
 }
 
 /// Push the half-brick join rects: all draws carry `drawData.finalColor`
-/// (`TileDrawing.cs:1610`, `:1616`, `:1625-1630`, `:1640-1645`) — the 160/692
+/// (`TileDrawing.cs:1610`, `:1616`, `:1625-1631`, `:1640-1645`) — the 160/692
 /// disco / 129 fixed `final_override` verbatim when set, else the shaded light
 /// with `light_scale`/`src_alpha` — the painted `drawTexture` and
 /// `tileSpriteEffect`. Returns the quad count (c2252).
@@ -8275,10 +8297,14 @@ mod tests {
         // pre-`GetFinalLight` bytes: for an actuated cell the second tuple
         // slot is the un-ghosted `drawData.tileLight` (`:3553`) while the
         // first is already ×0.4 (`:4434`).
+        // c20971-c20975: `cell_light` now takes the brightness-applied
+        // `Lighting.GetColor` bytes; the pre-ghost `own` is the exact C#
+        // `tileLight` byte Colour ([120,240,255] @ br 1.2 -> breathe 1.15f ->
+        // [137,255,255], FNA truncation + clamp).
         let (final_bytes, raw_bytes, _) =
-            cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(raw_bytes, [115, 213, 213, 255], "own = the pre-ghost override (c21015/c21016: clamped, byte-space breathe)");
-        assert_eq!(final_bytes, [46, 85, 85, 255], "final = actColor(own)");
+            cell_light(481, 0, 0, false, [120, 240, 255, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
+        assert_eq!(raw_bytes, [137, 255, 255, 255], "own = the pre-ghost override (c21015/c21016: clamped, byte-space breathe)");
+        assert_eq!(final_bytes, [54, 102, 102, 255], "final = actColor(own)");
         let own = [
             raw_bytes[0] as f32 / 255.0,
             raw_bytes[1] as f32 / 255.0,
@@ -9035,26 +9061,48 @@ mod tests {
     #[test]
     fn j1_3_the_light_override_reaches_the_plain_slope_and_half_arms() {
         // `fullbrightBlock()` (Illuminant coating) → White.
-        let (_, _, l) = cell_light(1, 0, 0, true, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(l, [1.0, 1.0, 1.0]);
+        let (bytes, _, l) = cell_light(1, 0, 0, true, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
+        assert_eq!(bytes, [255, 255, 255, 255]);
+        for v in l {
+            assert!((v * 1.2 - 1.0).abs() < 1e-6, "raw-space tint restores White: {l:?}");
+        }
         // `541 | 631` and the martian-conduit platform row 48.
         for kind in [541u16, 631] {
-            let (_, _, l) = cell_light(kind, 0, 0, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-            assert_eq!(l, [1.0; 3], "kind {kind} draws White");
+            let (bytes, _, l) = cell_light(kind, 0, 0, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
+            assert_eq!(bytes, [255, 255, 255, 255], "kind {kind} draws White");
+            for v in l {
+                assert!((v * 1.2 - 1.0).abs() < 1e-6, "kind {kind} raw-space tint: {l:?}");
+            }
         }
-        let (_, _, l) = cell_light(19, 0, 48 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(l, [1.0; 3], "19 row 48 draws White");
-        let (_, _, l) = cell_light(19, 0, 47 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(l, [10.0 / 255.0, 20.0 / 255.0, 30.0 / 255.0], "row 47 passes through");
+        let (bytes, _, l) = cell_light(19, 0, 48 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
+        assert_eq!(bytes, [255, 255, 255, 255], "19 row 48 draws White");
+        for v in l {
+            assert!((v * 1.2 - 1.0).abs() < 1e-6);
+        }
+        let (bytes, _, l) = cell_light(19, 0, 47 * 18, false, [10, 20, 30, 255], 225, 0.0, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
+        assert_eq!(bytes, [10, 20, 30, 255], "row 47 passes the brightness byte through");
+        assert!(
+            (l[0] * 1.2 * 255.0 - 10.0).abs() < 0.01
+                && (l[1] * 1.2 * 255.0 - 20.0).abs() < 0.01
+                && (l[2] * 1.2 * 255.0 - 30.0).abs() < 0.01,
+            "raw-space tint restores the C# bytes under style.shade ×1.2: {l:?}"
+        );
         // The cracked-brick breathe (`TileDrawing.cs:6800-6809`): the byte
-        // rewrite on the brightness-applied bytes (clamped, c21015/c21016),
-        // then the `GetFinalLight` actuation ghost (`:4394-4427`, `actColor`
-        // `:4418-4421`; the Vector3 overload is `:4429-4440`).
-        let (bytes, _, l) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert_eq!(bytes, [115, 213, 213, 255]);
-        assert_eq!(l, [115.0 / 255.0, 213.0 / 255.0, 213.0 / 255.0]);
-        let (_, raw_ghost, ghost) = cell_light(481, 0, 0, false, [100, 200, 250, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
-        assert!((ghost[0] - 115.0 / 255.0 * 0.4).abs() < 1e-6);
+        // rewrite on the brightness-applied bytes (clamped, c21015/c21016;
+        // c20971: [120,240,255] × 1.15f = [137,255,255]), then the
+        // `GetFinalLight` actuation ghost (`:4394-4427`, `actColor` `:4420`;
+        // the Vector3 overload is `:4429-4440`).
+        let (bytes, _, l) = cell_light(481, 0, 0, false, [120, 240, 255, 255], 225, 0.375, false, false, 0.0, 1.2, [1.0, 0.5, 1.0]);
+        assert_eq!(bytes, [137, 255, 255, 255]);
+        assert!(
+            (l[0] * 1.2 * 255.0 - 137.0).abs() < 0.01
+                && (l[1] * 1.2 * 255.0 - 255.0).abs() < 0.01
+                && (l[2] * 1.2 * 255.0 - 255.0).abs() < 0.01,
+            "no raw-space /br round-trip (c20972): {l:?}"
+        );
+        let (_, raw_ghost, ghost) = cell_light(481, 0, 0, false, [120, 240, 255, 255], 225, 0.375, false, true, 0.0, 1.2, [1.0, 0.5, 1.0]);
+        assert_eq!(raw_ghost, [137, 255, 255, 255], "pre-ghost C# tileLight bytes");
+        assert!((ghost[0] * 1.2 * 255.0 - 54.0).abs() < 0.01);
         // The three sprite arms consume the shared `l`.
         let raw = include_str!("tiles.rs");
         let src = raw.replace("\r\n", "\n");
@@ -9356,7 +9404,7 @@ mod tests {
         assert!(columns < join && join < half, "the join arm precedes the half-brick arm (:1606)");
         // The platform arm draws the FULL normal rect flat (never columns).
         let arm = &body[platform..slope_frames];
-        assert!(arm.contains("flat_src_uv"), "the platform rect is normalTileRect (:1523)");
+        assert!(arm.contains("flat_src_uv"), "the platform rect is normalTileRect (:1739-1742)");
         assert!(!arm.contains("push_slope"), "the C# returns early (:1544)");
     }
 }
@@ -9810,56 +9858,56 @@ mod audit3_fix_tests {
         assert!(wall.contains("wall_shimmer_glitter_rgba(tx + 1, ty + 1, tve)"));
     }
 
-    // a16-068 (c2251): the non-multiplicative override/shine arms run on the
-    // brightness-applied `Lighting.GetColor` bytes in C# (`TileDrawing.cs:
-    // 6775-6789` for 84; `Main.cs:22036-22046` for `Main.shine` 262..=268).
-    // `cell_light` evaluates them in byte space (raw byte × `br`) and stores
-    // raw-space bytes that `style.shade` restores with its single ×`br`.
+    // a16-068 (c2251) + c20971-c20975: the non-multiplicative override/shine
+    // arms run on the brightness-applied `Lighting.GetColor` bytes in C#
+    // (`TileDrawing.cs:6775-6789` for 84; `Main.cs:22036-22046` for
+    // `Main.shine` 262..=268). `cell_light` takes that byte Colour and stores
+    // the resulting C# bytes; `tint` is only the raw-space float for
+    // `style.shade`'s single ×`br`.
     #[test]
     fn a16_068_pulse_blend_and_additive_shine_use_brightness_bytes() {
         // 84 column 6: raw G = 100 -> GetColor byte (int)(100*1.2) = 120 ->
         // C# blend (222 + 120*2)/3 = 154 (the old raw-byte blend gave 140,
         // then ×1.2 in `style.shade` = 168 ~ 1.2× too bright).
         let (bytes, lit, l) = cell_light(
-            84, 6 * 18, 0, false, [80, 100, 100, 255], 222, 0.0, false, false, 0.0, 1.2,
+            84, 6 * 18, 0, false, [96, 120, 120, 255], 222, 0.0, false, false, 0.0, 1.2,
             [1.0, 0.5, 1.0],
         );
-        let cs = (100.0f32 * 1.2) as i32; // 120
-        let expect = ((222 + cs * 2) / 3) as f32; // 154
-        assert_eq!(expect, 154.0);
-        assert_eq!(lit[1], (expect / 1.2).round() as u8, "raw-space pulse byte");
-        assert_eq!(bytes[1], lit[1]);
-        assert_eq!(lit[2], (expect / 1.2).round() as u8);
+        let expect = ((222 + 120 * 2) / 3) as u8; // 154
+        assert_eq!(expect, 154);
+        assert_eq!(lit[1], expect, "C# blend on the brightness-applied byte");
+        assert_eq!(bytes[1], expect);
+        assert_eq!(lit[2], expect);
         assert!(
-            ((l[1] * 1.2 * 255.0).round() as i32 - 154).abs() <= 1,
+            (l[1] * 1.2 * 255.0 - 154.0).abs() < 0.01,
             "after style.shade ×1.2 the pulse is the C# byte: {l:?}"
         );
         // When the C# blend does not beat the brightness byte (raw 190 ->
-        // GetColor 228, blend (222 + 456)/3 = 226 <= 228), the raw-space
-        // blend is undone and the byte survives the shade multiply.
+        // GetColor 228, blend (222 + 456)/3 = 226 <= 228), the brightness
+        // byte survives.
         let (bytes, lit, l) = cell_light(
-            84, 6 * 18, 0, false, [80, 190, 190, 255], 222, 0.0, false, false, 0.0, 1.2,
+            84, 6 * 18, 0, false, [96, 228, 228, 255], 222, 0.0, false, false, 0.0, 1.2,
             [1.0, 0.5, 1.0],
         );
-        assert_eq!(lit[1], 190, "raw-space blend undone when C# keeps the brightness byte");
-        assert_eq!(bytes[1], 190);
-        assert!((l[1] * 1.2 * 255.0 - 228.0).abs() < 1.0);
-        // 262..=268 glow mushroom: GetColor 120 + 100 = 220 (raw-space 183).
+        assert_eq!(lit[1], 228, "blend 226 <= 228 keeps the brightness byte");
+        assert_eq!(bytes[1], 228);
+        assert!((l[1] * 1.2 * 255.0 - 228.0).abs() < 0.01);
+        // 262..=268 glow mushroom: GetColor 120 + 100 = 220.
         let (bytes, _, l) = cell_light(
-            262, 0, 0, false, [100, 100, 100, 255], 222, 0.0, false, false, 0.0, 1.2,
+            262, 0, 0, false, [120, 120, 120, 255], 222, 0.0, false, false, 0.0, 1.2,
             [1.0, 0.5, 1.0],
         );
-        assert_eq!(bytes[0], 183, "raw-space additive shine byte");
+        assert_eq!(bytes[0], 220, "C# Main.shine +100 on the brightness byte");
         assert!(
-            ((l[0] * 1.2 * 255.0).round() as i32 - 220).abs() <= 1,
+            (l[0] * 1.2 * 255.0 - 220.0).abs() < 0.01,
             "style.shade ×1.2 restores the C# +100 byte: {l:?}"
         );
         // The actuation ghost beats shine (`GetFinalLight`'s `else if`).
         let (bytes, _, _) = cell_light(
-            262, 0, 0, false, [100, 100, 100, 255], 222, 0.0, false, true, 0.0, 1.2,
+            262, 0, 0, false, [120, 120, 120, 255], 222, 0.0, false, true, 0.0, 1.2,
             [1.0, 0.5, 1.0],
         );
-        assert_eq!(bytes[0], 40, "actColor(100) = 40, no +100 shine");
+        assert_eq!(bytes[0], 48, "actColor(120) = 48, no +100 shine");
     }
 
     // ---- F537 clusters (c2235, c2239, c2241, c2242, c2243, c2247) ----------
@@ -9952,10 +10000,15 @@ mod audit3_fix_tests {
         );
         assert_eq!(final_bytes, [80, 40, 20, 255], "GetFinalLight actColor ghost");
         assert_eq!(override_bytes, [200, 100, 50, 255], "pre-GetFinalLight override bytes");
-        assert!((l[0] - 80.0 / 255.0).abs() < 1e-6);
+        assert!((l[0] - 80.0 / (255.0 * 1.2)).abs() < 1e-6, "raw-space tint: style.shade ×1.2 gives 80/255");
         assert_eq!(
             tile_light_floats(override_bytes),
             [200.0 / 255.0, 100.0 / 255.0, 50.0 / 255.0]
+        );
+        assert!(
+            (tile_light_floats_bright(override_bytes, 1.2)[0] - 200.0 / (255.0 * 1.2)).abs()
+                < 1e-6,
+            "special arms divide brightness in float space (c20972)"
         );
         let raw = include_str!("tiles.rs");
         let src = raw.replace("\r\n", "\n");
@@ -10097,7 +10150,7 @@ mod f576_audit3_tests {
     }
 
     /// c2252 — the half-brick join arm draws `drawData.finalColor` on every
-    /// quad (`TileDrawing.cs:1610`, `:1616`, `:1625-1630`, `:1640-1645`), so
+    /// quad (`TileDrawing.cs:1610`, `:1616`, `:1625-1631`, `:1640-1645`), so
     /// the 160/692 disco override (`:1090-1100`) and the 129 fixed colour
     /// (`:1101-1103`) reach it verbatim via `color_override` (the
     /// `push_lit` / `push_slope` pattern).

@@ -146,16 +146,22 @@
 //! that lane too (W7 lane12 B4), so only the dmg-scaled dust loops remain
 //! the strike lane's.
 //!
-//! ## RNG contract (the strike's stream)
+//! ## RNG contract (the death-batch `UpdateNpcs` stream)
 //!
-//! `HitEffect` runs inside `StrikeNPC_Inner` (`NPC.cs:81488`), under the
-//! strike caller's `Main.rand` swap (the projectile/melee update's stage),
-//! NOT the NPC pass's — the `npc_ai_style37.rs::probe_launch_on_hit` note.
-//! The caller hands that stream in; every draw below hits it in C# order:
+//! In C# `HitEffect` runs inside `StrikeNPC_Inner` (the call at
+//! `NPC.cs:82480`, `StrikeNPC_Inner` at `:82218`, `HitEffect` at `:82647`)
+//! under the strike caller's `Main.rand` swap (the projectile/melee update's
+//! stage), NOT the NPC pass's — the `npc_ai_style37.rs::probe_launch_on_hit`
+//! note. The port's LIVE wiring is the batched-death dispatch
+//! (`world_sim/npcs.rs::death_hit_effect_dispatch`), which hands
+//! `RngKey::UpdateNpcs` in: the death-pass stream swap is the documented
+//! S1-E-21c deviation (same as the death-cue/dust draws). The strike-path
+//! claim stays deferred to the wiring wave. Every draw below hits the
+//! caller's stream in C# order:
 //!
 //! * 551 Betsy death: the 20-dust type-5 loop first (each `NewDust`'s 6
 //!   default-block draws + the type-5 tweak, `Dust.cs:153-252`, pool-side),
-//!   then the 10 gores draw ONLY the `NewGore` kicks (2 each, `Gore.cs:1327-1328`,
+//!   then the 10 gores draw ONLY the `NewGore` kicks (2 each, `Gore.cs:1401-1402`,
 //!   pool-side) — the types/anchors are data, no arm-level draw.
 //!
 //! The dust loops run through `DustPool::new_dust` (S1-E-1) on the SAME
@@ -166,22 +172,21 @@
 //!
 //! ## Documented drops / stand-ins (this wave)
 //!
-//! * `!this.active` gate (`:81656`): the caller's — the fn runs on an
+//! * `!this.active` gate (`:82652`): the caller's — the fn runs on an
 //!   active NPC (the strike/death path's own check).
 //! * The `this.type` axis rides an explicit `npc_type` parameter (the
 //!   wave-A `HitEffectInputs` / `Style39Type` precedent — the DD2/blood-moon
 //!   kinds have no `NpcKind` rows yet).
-//! * The 551 Betsy NON-flipped branch (`:8193-82202`, `spriteDirection != -1`)
+//! * The 551 Betsy NON-flipped branch (`:83217-83229`, `spriteDirection != -1`)
 //!   is wave B's; this module ports ONLY the flipped (`== -1`) branch and
 //!   gates on `sprite_dir == -1`. The shared 20-dust death loop is ported
 //!   here; the merge keeps ONE copy (keep-one).
-//! * `DD2Event.CheckProgress` (`:82176`) is a hit-half (`life > 0`) event
+//! * `DD2Event.CheckProgress` (`:83202`) is a hit-half (`life > 0`) event
 //!   seam — the wiring wave's, no draw here.
 //! * `netMode` guards: single-player port (the `netMode != 1` arms run,
 //!   the `== 2` arms drop), the pool's own convention.
 //!
 //! See docs/ANALYSIS.md "The NPC HitEffect gore table (W4-f10, wave C)".
-#![allow(dead_code)] // wiring deferred (code-only mode) — the strike-path claim is the follow-up round
 
 use crate::npc::{Npc, NpcKind};
 use glam::Vec2;
@@ -195,7 +200,7 @@ fn center(npc: &Npc) -> Vec2 {
     Vec2::new(npc.x + w / 2.0, npc.y + h / 2.0)
 }
 
-/// `Entity.Right` (`Entity.cs:104-114`) — `(pos.X + width, pos.Y + height/2f)`.
+/// `Entity.Right` (`Entity.cs:74-84`) — `(pos.X + width, pos.Y + height/2f)`.
 fn right_x(npc: &Npc) -> f32 {
     let (w, _) = npc.size();
     npc.x + w
@@ -207,12 +212,12 @@ fn top(npc: &Npc) -> Vec2 {
     Vec2::new(npc.x + w / 2.0, npc.y)
 }
 
-/// `Utils.SelectRandom<T>` (`Utils.cs:2459-2462`) — `choices[Next(len)]`.
+/// `Utils.SelectRandom<T>` (`Utils.cs:2620-2623`) — `choices[Next(len)]`.
 fn select_random(rng: &mut UnifiedRandom, choices: &[i32]) -> i32 {
     choices[rng.next_max(choices.len() as i32) as usize]
 }
 
-/// `Utils.RandomVector2(Main.rand, min, max)` (`Utils.cs:2431-2434`): TWO
+/// `Utils.RandomVector2(Main.rand, min, max)` (`Utils.cs:2591-2594`): TWO
 /// `NextDouble` draws, X then Y, each `(max-min)*NextDouble + min`.
 fn random_vector2(rng: &mut UnifiedRandom, min: f32, max: f32) -> Vec2 {
     let x = (max - min) * rng.next_double() as f32 + min;
@@ -272,7 +277,7 @@ pub struct HitEffectOutcomeC {
     /// (`world_sim/npcs.rs`, `apply_hit_effect_outcome_c`) runs the count
     /// draw, the per-child NewNPC roll + velocity/ai draws and the spawns.
     pub slime_child_spawn: Option<(f32, f32)>,
-    /// The 405 Stardust Cell Big's 406 split seam (`NPC.cs:84536-84558`): on
+    /// The 405 Stardust Cell Big's 406 split seam (`NPC.cs:84536-84559`): on
     /// death (`life <= 0`), when `netMode != 1` (single-player runs), the
     /// count `CountNPCS(406) + CountNPCS(405)` picks 4/3/2/1 spawns of NPC
     /// 406 (Stardust Cell Small) at `((int)Center.X, (int)Bottom.Y)`, each
@@ -297,7 +302,7 @@ pub struct HitEffectOutcomeC {
     pub golem_head_free_spawn: bool,
 }
 
-/// `Utils.RotatedBy` (`Utils.cs:1675-1684`), centre default (0,0): the
+/// `Utils.RotatedBy` (`Utils.cs:1744-1753`), centre default (0,0): the
 /// cos/sin are FLOAT casts of the double radians, the products float.
 fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     let num = radians.cos() as f32;
@@ -305,9 +310,9 @@ fn rotated_by(v: Vec2, radians: f64) -> Vec2 {
     Vec2::new(v.x * num - v.y * num2, v.x * num2 + v.y * num)
 }
 
-/// `Utils.RotatedByRandom` (`Utils.cs:1697-1700`): TWO `NextDouble` draws
+/// `Utils.RotatedByRandom` (`Utils.cs:1777-1780`): TWO `NextDouble` draws
 /// (`NextDouble()*max - NextDouble()*max`), then `RotatedBy`. The draws hit
-/// the strike stream in that order.
+/// the caller's stream (`RngKey::UpdateNpcs` on the death batch) in that order.
 fn rotated_by_random(v: Vec2, max_radians: f64, rng: &mut UnifiedRandom) -> Vec2 {
     let a = rng.next_double() * max_radians;
     let b = rng.next_double() * max_radians;
@@ -1791,7 +1796,7 @@ fn stardust_soldier_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 774, s); // :84753
 }
 
-/// The 491 Flying Dutchman death's HEAD block (`NPC.cs:83668-83677`, sites
+/// The 491 Flying Dutchman death's HEAD block (`NPC.cs:84760-84769`, sites
 /// 264-274): the anchor `vector15 = Center - (60,60)` and the facing unit
 /// `vector16 = ((spriteDirection != 1) ? 1 : -1, 0).RotatedBy(rotation)`,
 /// then the 858 gore at `+ vector16 * (width/2)` and the 857 at
@@ -1809,7 +1814,7 @@ fn dutchman_death_head(
     world: &World,
 ) {
     let (w, _h) = npc.size();
-    // `:83668` — vector15 = Center - (60,60).
+    // `:84760` — vector15 = Center - (60,60).
     let v15 = center(npc) - Vec2::new(60.0, 60.0);
     // `:84761` — vector16 = (dir, 0).RotatedBy(rotation); dir = +1 unless
     // spriteDirection == 1.
@@ -1817,20 +1822,20 @@ fn dutchman_death_head(
     let v16 = rotated_by(Vec2::new(dir, 0.0), npc.rotation as f64);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:83670-83671` — the integer width/2 and width/3.
+    // `:84762-84763` — the integer width/2 and width/3.
     let wi = w as i32;
     gore.new_gore(rng, world, v15 + v16 * (wi / 2) as f32, vel, 858, s);
     gore.new_gore(rng, world, v15 + v16 * (wi / 3) as f32, vel, 857, s);
-    // `:83672-83677` — the num183 = -1..1 loop, 3 gores of 859 each.
+    // `:84764-84769` — the num183 = -1..1 loop, 3 gores of 859 each.
     for num183 in -1..2 {
         let f = num183 as f32;
-        gore.new_gore(rng, world, v15 + v16 * (w * (0.45 + f * 0.1)), vel, 859, s); // :83674
-        gore.new_gore(rng, world, v15 + v16 * (w * (0.4 + f * 0.1)), vel, 859, s); // :83675
-        gore.new_gore(rng, world, v15 + v16 * (w * (0.35 + f * 0.1)), vel, 859, s); // :83676
+        gore.new_gore(rng, world, v15 + v16 * (w * (0.45 + f * 0.1)), vel, 859, s); // :84766
+        gore.new_gore(rng, world, v15 + v16 * (w * (0.4 + f * 0.1)), vel, 859, s); // :84767
+        gore.new_gore(rng, world, v15 + v16 * (w * (0.35 + f * 0.1)), vel, 859, s); // :84768
     }
 }
 
-/// The 491 Flying Dutchman death's RandomVector2 FAN (`NPC.cs:83678-83685`,
+/// The 491 Flying Dutchman death's RandomVector2 FAN (`NPC.cs:84770-84777`,
 /// sites 275-289): the `num184 = -1..1` loop, each spawning 5 gores of type
 /// `SelectRandom(860,892,893)` at `v15 + v16*(width*k) - (0,drop) +
 /// RandomVector2(-40,40)`. The per-gore draw order is the C# argument
@@ -1849,33 +1854,33 @@ fn dutchman_death_fan(
     let v16 = rotated_by(Vec2::new(dir, 0.0), npc.rotation as f64);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:83678` — num184 = -1..1 (all three iterations).
+    // `:84770` — num184 = -1..1 (all three iterations).
     for num184 in -1..2 {
         let _ = num184; // the anchors do not depend on the loop index here
-        // `:83680` — width*0.35, drop 200.
+        // `:84772` — width*0.35, drop 200.
         let p = v15 + v16 * (w * 0.35) - Vec2::new(0.0, 200.0) + random_vector2(rng, -40.0, 40.0);
         let ty = select_random(rng, &[860, 892, 893]);
         gore.new_gore(rng, world, p, vel, ty, s);
-        // `:83681` — width*0.15, drop 200.
+        // `:84773` — width*0.15, drop 200.
         let p = v15 + v16 * (w * 0.15) - Vec2::new(0.0, 200.0) + random_vector2(rng, -40.0, 40.0);
         let ty = select_random(rng, &[860, 892, 893]);
         gore.new_gore(rng, world, p, vel, ty, s);
-        // `:83682` — width*-0.35, drop 200.
+        // `:84774` — width*-0.35, drop 200.
         let p = v15 + v16 * (w * -0.35) - Vec2::new(0.0, 200.0) + random_vector2(rng, -40.0, 40.0);
         let ty = select_random(rng, &[860, 892, 893]);
         gore.new_gore(rng, world, p, vel, ty, s);
-        // `:83683` — width*-0.15, drop 300.
+        // `:84775` — width*-0.15, drop 300.
         let p = v15 + v16 * (w * -0.15) - Vec2::new(0.0, 300.0) + random_vector2(rng, -40.0, 40.0);
         let ty = select_random(rng, &[860, 892, 893]);
         gore.new_gore(rng, world, p, vel, ty, s);
-        // `:83684` — width*-0.15, drop 300 (the repeat).
+        // `:84776` — width*-0.15, drop 300 (the repeat).
         let p = v15 + v16 * (w * -0.15) - Vec2::new(0.0, 300.0) + random_vector2(rng, -40.0, 40.0);
         let ty = select_random(rng, &[860, 892, 893]);
         gore.new_gore(rng, world, p, vel, ty, s);
     }
 }
 
-/// The 491 Flying Dutchman death's 855 loop (`NPC.cs:83686-83690`, sites
+/// The 491 Flying Dutchman death's 855 loop (`NPC.cs:84778-84782`, sites
 /// 290-293): the `num185 = 0..1` loop, each spawning 2 gores of type 855 at
 /// `v15 + v16*(width*±0.15) - (0, 160 + 60*num185)`. No arm-level draws.
 fn dutchman_death_855(
@@ -1890,15 +1895,15 @@ fn dutchman_death_855(
     let v16 = rotated_by(Vec2::new(dir, 0.0), npc.rotation as f64);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:83686` — num185 = 0..1.
+    // `:84778` — num185 = 0..1.
     for num185 in 0..2 {
         let drop = (160 + 60 * num185) as f32;
-        gore.new_gore(rng, world, v15 + v16 * (w * 0.15) - Vec2::new(0.0, drop), vel, 855, s); // :83688
-        gore.new_gore(rng, world, v15 + v16 * (w * -0.15) - Vec2::new(0.0, drop), vel, 855, s); // :83689
+        gore.new_gore(rng, world, v15 + v16 * (w * 0.15) - Vec2::new(0.0, drop), vel, 855, s); // :84780
+        gore.new_gore(rng, world, v15 + v16 * (w * -0.15) - Vec2::new(0.0, drop), vel, 855, s); // :84781
     }
 }
 
-/// The 491 Flying Dutchman death's 854/853/856 loop (`NPC.cs:83691-83696`,
+/// The 491 Flying Dutchman death's 854/853/856 loop (`NPC.cs:84783-84788`,
 /// sites 294-302): the `num186 = -1..1` loop, each spawning 3 gores — 854 at
 /// `width*(0.25 + num186*0.1)`, 853 at `width*(-0.45 + num186*0.1)`, 856 at
 /// `width*(0.05 + num186*0.1)`, all dropped by `(0, 20 + 40*num186)`. No
@@ -1915,17 +1920,17 @@ fn dutchman_death_854(
     let v16 = rotated_by(Vec2::new(dir, 0.0), npc.rotation as f64);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:83691` — num186 = -1..1.
+    // `:84783` — num186 = -1..1.
     for num186 in -1..2 {
         let f = num186 as f32;
         let drop = (20 + 40 * num186) as f32;
-        gore.new_gore(rng, world, v15 + v16 * (w * (0.25 + f * 0.1)) - Vec2::new(0.0, drop), vel, 854, s); // :83693
-        gore.new_gore(rng, world, v15 + v16 * (w * (-0.45 + f * 0.1)) - Vec2::new(0.0, drop), vel, 853, s); // :83694
-        gore.new_gore(rng, world, v15 + v16 * (w * (0.05 + f * 0.1)) - Vec2::new(0.0, drop), vel, 856, s); // :83695
+        gore.new_gore(rng, world, v15 + v16 * (w * (0.25 + f * 0.1)) - Vec2::new(0.0, drop), vel, 854, s); // :84785
+        gore.new_gore(rng, world, v15 + v16 * (w * (-0.45 + f * 0.1)) - Vec2::new(0.0, drop), vel, 853, s); // :84786
+        gore.new_gore(rng, world, v15 + v16 * (w * (0.05 + f * 0.1)) - Vec2::new(0.0, drop), vel, 856, s); // :84787
     }
 }
 
-/// The 491 Flying Dutchman death's 861/862 SCATTER burst (`NPC.cs:83697-83703`,
+/// The 491 Flying Dutchman death's 861/862 SCATTER burst (`NPC.cs:84789-84796`,
 /// sites 303-332): 30 gores of type `Next(861,863)` at `Center - (60,60)`
 /// with velocity Zero, then per-gore post-writes: `alpha = 100`, velocity =
 /// `Vector2.Transform((4,0), rotZ(NextDouble*2π))` = `(4cosθ, 4sinθ)` (ONE
@@ -1947,12 +1952,12 @@ fn dutchman_death_scatter(
 ) {
     let (w, h) = npc.size();
     let anchor = center(npc) - Vec2::new(60.0, 60.0);
-    // `:83697` — num187 = 0..30 (all 30 gores).
+    // `:84789` — num187 = 0..30 (all 30 gores).
     for _ in 0..30 {
         // `:84789-84796` — the type draw, then the spawn at the anchor, vel Zero.
         let ty = rng.next_range(861, 863);
         let idx = gore.new_gore(rng, world, anchor, Vec2::ZERO, ty, 1.0);
-        // `:83700` — alpha = 100 (no draw).
+        // `:84793` — alpha = 100 (no draw).
         let g = gore.slot_mut(idx);
         g.alpha = 100;
         // `:84794` — velocity = Transform((4,0), rotZ(NextDouble*2π)).
@@ -1962,14 +1967,14 @@ fn dutchman_death_scatter(
         let c = (theta as f64).cos() as f32;
         let s = (theta as f64).sin() as f32;
         gore.slot_mut(idx).velocity = Vec2::new(4.0 * c, 4.0 * s);
-        // `:83702` — the position re-roll (two NextFloat).
+        // `:84795` — the position re-roll (two NextFloat).
         let px = npc.x - 20.0 + (w + 40.0) * rng.next_float();
         let py = npc.y - 240.0 + (h + 240.0 - 20.0) * rng.next_float();
         gore.slot_mut(idx).position = Vec2::new(px, py);
     }
 }
 
-/// The 491 Flying Dutchman death's TAIL (`NPC.cs:83704-83720`): the
+/// The 491 Flying Dutchman death's TAIL (`NPC.cs:84797-84816`): the
 /// 120-iteration dust burst, each a type-6 dust (alpha 100, scale 2.5,
 /// noGravity, velocity ×5) then a type-6 dust (alpha 100, scale 1.5,
 /// velocity ×4, noGravity) — the post-writes draw nothing; then the
@@ -2010,7 +2015,7 @@ fn dutchman_death_tail(
     outcome.dutchman_death_shots = Some((c.x, c.y));
 }
 
-/// The 492 Flying Dutchman cannon death (`NPC.cs:83727-83737`, sites
+/// The 492 Flying Dutchman cannon death (`NPC.cs:84819-84837`, sites
 /// 333-342): the 7-dust type-31 burst (alpha 100, scale 1.5, velocity ×1.4
 /// — the post-write draws nothing), then 10 gores of type `Next(61,64)` at
 /// position with velocity Zero, then per-gore post-writes: `alpha = 100`,
@@ -2029,7 +2034,7 @@ fn dutchman_cannon_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83727-83731` — the 7-dust type-31 burst.
+    // `:84823-84828` — the 7-dust type-31 burst.
     for _ in 0..7 {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 31, 0.0, 0.0, 100,
@@ -2037,26 +2042,49 @@ fn dutchman_cannon_death(
         );
         dust.slot_mut(idx).velocity *= 1.4;
     }
-    // `:83732-83737` — the 10-gore scatter.
+    // `:84829-84835` — the 10-gore scatter.
     for _ in 0..10 {
         let ty = rng.next_range(61, 64);
         let idx = gore.new_gore(rng, world, pos, Vec2::ZERO, ty, 1.0);
         let g = gore.slot_mut(idx);
         g.alpha = 100;
-        let theta = rng.next_double() * 6.2831854820251465;
-        let (s, c) = (theta as f32).sin_cos();
-        gore.slot_mut(idx).velocity = Vec2::new(c, s);
+        let theta = (rng.next_double() * 6.2831854820251465) as f32;
+        gore.slot_mut(idx).velocity = to_rotation_vector2(theta);
     }
 }
 
-/// The 524-527 Desert Ghoul death (`NPC.cs:83742-83794`, sites 343-348):
-/// the per-tier params (`num196` accent-dust type, `num197 = 5` base dust,
-/// `num198` gore base): 524 → (0, 5, 863), 525 → (75, 5, 867), 526 →
+/// The 378 ChatteringTeethBomb death (`NPC.cs:83696-83711`): the `life <= 0`
+/// half of the arm is 20 type-7 dusts via the 4-arg
+/// `Dust.NewDust(position, width, height, 7)` (zero velocity, alpha 0,
+/// default colour, scale 1). The `life > 0` half (`dmg/lifeMax*50` dust-7) is
+/// `npc_hit_dust`'s live 378 arm; 378 is in neither death-dust lane, so no
+/// keep-one gate applies here.
+fn chattering_teeth_bomb_death(
+    npc: &Npc,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+    rng: &mut UnifiedRandom,
+    world: &World,
+) {
+    let (w, h) = npc.size();
+    let pos = Vec2::new(npc.x, npc.y);
+    // `:83707-83710` — the 20-dust type-7 burst.
+    for _ in 0..20 {
+        dust.new_dust(
+            rng, dust_ctx, world, pos, w as i32, h as i32, 7, 0.0, 0.0, 0,
+            Color::default(), 1.0,
+        );
+    }
+}
+
+/// The 524-527 Desert Ghoul death (`NPC.cs:84838-84896`, sites 343-348):
+/// the per-tier params (`num205` accent-dust type, `num206 = 5` base dust,
+/// `num207` gore base): 524 → (0, 5, 863), 525 → (75, 5, 867), 526 →
 /// (170, 5, 871), 527 → (67, 5, 879). The 20-iteration type-5 burst with a
-/// `Next(3) == 0 && num196 > 0`-gated accent dust (noGravity, scale 1.5,
+/// `Next(3) == 0 && num205 > 0`-gated accent dust (noGravity, scale 1.5,
 /// fadeIn 1, velocity ×3) — the C# `&&` evaluates `Next(3)` FIRST, so the
-/// draw fires even for 524 (num196 == 0) but the spawn is skipped. Then the
-/// 6 gores `num198 / +1 / +2 / +2 / +3 / +3` at the +0/+0/+20/+20/+34/+34 Y
+/// draw fires even for 524 (num205 == 0) but the spawn is skipped. Then the
+/// 6 gores `num207 / +1 / +2 / +2 / +3 / +3` at the +0/+0/+20/+20/+34/+34 Y
 /// ladder.
 fn desert_ghoul_death(
     npc: &Npc,
@@ -2068,7 +2096,7 @@ fn desert_ghoul_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:83742-83759` — the per-tier params.
+    // `:84838-84857` — the per-tier params.
     let (num196, num198) = match npc_type {
         525 => (75, 867),
         526 => (170, 871),
@@ -2077,14 +2105,14 @@ fn desert_ghoul_death(
     };
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83777-83788` — 20 iterations: type-5 + the gated accent dust.
+    // `:84876-84888` — 20 iterations: type-5 + the gated accent dust.
     for _ in 0..20 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, hit_direction, -1.0, 0,
             Color::default(), 1.0,
         );
         // `:84879` — Next(3) draws FIRST (the && left operand), then the
-        // num196 > 0 check gates the spawn.
+        // num205 > 0 check gates the spawn.
         if rng.next_max(3) == 0 && num196 > 0 {
             let idx = dust.new_dust(
                 rng, dust_ctx, world, pos, w as i32, h as i32, num196, 0.0, 0.0, 0,
@@ -2099,17 +2127,17 @@ fn desert_ghoul_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, num198, s); // :83789
-    gore.new_gore(rng, world, pos, vel, num198 + 1, s); // :83790
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num198 + 2, s); // :83791
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num198 + 2, s); // :83792
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, num198 + 3, s); // :83793
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, num198 + 3, s); // :83794
+    gore.new_gore(rng, world, pos, vel, num198, s); // :84889
+    gore.new_gore(rng, world, pos, vel, num198 + 1, s); // :84890
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num198 + 2, s); // :84891
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, num198 + 2, s); // :84892
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, num198 + 3, s); // :84893
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, num198 + 3, s); // :84894
 }
 
-/// The 528-529 Desert Lamia death (`NPC.cs:83799-83821`, sites 349-352):
+/// The 528-529 Desert Lamia death (`NPC.cs:84897-84923`, sites 349-352):
 /// the 20-dust type-5 burst (no accent), then the 4 gores — the head is
-/// `num202` (528 → 875, 529 → 876, `:83800-83804`), then 877/877 at +20 Y
+/// `num211` (528 → 875, 529 → 876, `:84899-84904`), then 877/877 at +20 Y
 /// and 878 at +34 Y (the tail types are FIXED, not base-relative).
 fn desert_lamia_death(
     npc: &Npc,
@@ -2121,19 +2149,19 @@ fn desert_lamia_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:83799-83804` — the per-tier head.
+    // `:84897-84904` — the per-tier head.
     let num202 = if npc_type == 529 { 876 } else { 875 };
     death_dust_loop(npc, dust, dust_ctx, rng, world, 5, hit_direction, 20);
     let pos = Vec2::new(npc.x, npc.y);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, num202, s); // :83818
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 877, s); // :83819
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 877, s); // :83820
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 878, s); // :83821
+    gore.new_gore(rng, world, pos, vel, num202, s); // :84918
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 877, s); // :84919
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 877, s); // :84920
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 878, s); // :84921
 }
 
-/// The 530/531 Desert Scorpion death (`NPC.cs:83835-83843`, sites 353-357):
+/// The 530/531 Desert Scorpion death (`NPC.cs:84924-84945`, sites 353-357):
 /// the 20-dust type-250 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5, alpha
 /// 100), then the 5 gores 883/884/885/886/887 at position. Scale defaults
 /// to 1 (the 3-arg NewGore).
@@ -2148,7 +2176,7 @@ fn desert_scorpion_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83835-83838` — the 20-dust type-250 burst (alpha 100).
+    // `:84935-84938` — the 20-dust type-250 burst (alpha 100).
     for _ in 0..20 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 250, 2.5 * hit_direction, -2.5, 100,
@@ -2156,14 +2184,14 @@ fn desert_scorpion_death(
         );
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 883, 1.0); // :83839
-    gore.new_gore(rng, world, pos, vel, 884, 1.0); // :83840
-    gore.new_gore(rng, world, pos, vel, 885, 1.0); // :83841
-    gore.new_gore(rng, world, pos, vel, 886, 1.0); // :83842
-    gore.new_gore(rng, world, pos, vel, 887, 1.0); // :83843
+    gore.new_gore(rng, world, pos, vel, 883, 1.0); // :84939
+    gore.new_gore(rng, world, pos, vel, 884, 1.0); // :84940
+    gore.new_gore(rng, world, pos, vel, 885, 1.0); // :84941
+    gore.new_gore(rng, world, pos, vel, 886, 1.0); // :84942
+    gore.new_gore(rng, world, pos, vel, 887, 1.0); // :84943
 }
 
-/// The 532 Desert Beast death (`NPC.cs:83857-83864`, sites 358-361): the
+/// The 532 Desert Beast death (`NPC.cs:84946-84966`, sites 358-361): the
 /// 50-dust type-5 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5, alpha 100),
 /// then the 4 gores 888/889/890/891 at position. Scale defaults to 1.
 fn desert_beast_death(
@@ -2177,7 +2205,7 @@ fn desert_beast_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83857-83860` — the 50-dust type-5 burst (alpha 100).
+    // `:84957-84960` — the 50-dust type-5 burst (alpha 100).
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.5 * hit_direction, -2.5, 100,
@@ -2185,13 +2213,13 @@ fn desert_beast_death(
         );
     }
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, pos, vel, 888, 1.0); // :83861
-    gore.new_gore(rng, world, pos, vel, 889, 1.0); // :83862
-    gore.new_gore(rng, world, pos, vel, 890, 1.0); // :83863
-    gore.new_gore(rng, world, pos, vel, 891, 1.0); // :83864
+    gore.new_gore(rng, world, pos, vel, 888, 1.0); // :84961
+    gore.new_gore(rng, world, pos, vel, 889, 1.0); // :84962
+    gore.new_gore(rng, world, pos, vel, 890, 1.0); // :84963
+    gore.new_gore(rng, world, pos, vel, 891, 1.0); // :84964
 }
 
-/// The 460 Butcher death (`NPC.cs:83900-83908`, sites 362-366): the 50-dust
+/// The 460 Butcher death (`NPC.cs:84991-85012`, sites 362-366): the 50-dust
 /// type-5 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the 5 gores
 /// 643/645/644/646/646 — 643 at position, 645/644 at +20 Y (645 precedes
 /// 644), 646/646 at +34 Y.
@@ -2206,7 +2234,7 @@ fn butcher_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83900-83903` — the 50-dust type-5 burst.
+    // `:85002-85005` — the 50-dust type-5 burst.
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.5 * hit_direction, -2.5, 0,
@@ -2215,14 +2243,14 @@ fn butcher_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 643, s); // :83904
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 645, s); // :83905
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 644, s); // :83906
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 646, s); // :83907
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 646, s); // :83908
+    gore.new_gore(rng, world, pos, vel, 643, s); // :85006
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 645, s); // :85007
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 644, s); // :85008
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 646, s); // :85009
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 646, s); // :85010
 }
 
-/// The 477 Mothron death (`NPC.cs:83922-83930`, sites 367-371): the 50-dust
+/// The 477 Mothron death (`NPC.cs:85013-85034`, sites 367-371): the 50-dust
 /// type-237 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the 5 gores
 /// 687/688/689/690/691 all at position.
 fn mothron_death(
@@ -2236,7 +2264,7 @@ fn mothron_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83922-83925` — the 50-dust type-237 burst.
+    // `:85024-85027` — the 50-dust type-237 burst.
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 237, 2.5 * hit_direction, -2.5, 0,
@@ -2245,14 +2273,14 @@ fn mothron_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 687, s); // :83926
-    gore.new_gore(rng, world, pos, vel, 688, s); // :83927
-    gore.new_gore(rng, world, pos, vel, 689, s); // :83928
-    gore.new_gore(rng, world, pos, vel, 690, s); // :83929
-    gore.new_gore(rng, world, pos, vel, 691, s); // :83930
+    gore.new_gore(rng, world, pos, vel, 687, s); // :85028
+    gore.new_gore(rng, world, pos, vel, 688, s); // :85029
+    gore.new_gore(rng, world, pos, vel, 689, s); // :85030
+    gore.new_gore(rng, world, pos, vel, 690, s); // :85031
+    gore.new_gore(rng, world, pos, vel, 691, s); // :85032
 }
 
-/// The 479 Mothron Spawn death (`NPC.cs:83944-83950`, sites 372-374): the
+/// The 479 Mothron Spawn death (`NPC.cs:85035-85054`, sites 372-374): the
 /// 50-dust type-237 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the
 /// 3 gores 681/682/683 at position.
 fn mothron_spawn_death(
@@ -2266,7 +2294,7 @@ fn mothron_spawn_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83944-83947` — the 50-dust type-237 burst.
+    // `:85046-85049` — the 50-dust type-237 burst.
     for _ in 0..50 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 237, 2.5 * hit_direction, -2.5, 0,
@@ -2275,12 +2303,12 @@ fn mothron_spawn_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 681, s); // :83948
-    gore.new_gore(rng, world, pos, vel, 682, s); // :83949
-    gore.new_gore(rng, world, pos, vel, 683, s); // :83950
+    gore.new_gore(rng, world, pos, vel, 681, s); // :85050
+    gore.new_gore(rng, world, pos, vel, 682, s); // :85051
+    gore.new_gore(rng, world, pos, vel, 683, s); // :85052
 }
 
-/// The 478 Mothron Egg death (`NPC.cs:83965-83972`, sites 375-378): the
+/// The 478 Mothron Egg death (`NPC.cs:85055-85076`, sites 375-378): the
 /// 50-dust burst of type `237 + Next(2)` (the type draw fires per dust,
 /// SpeedX `2.5*hitDirection`, SpeedY -2.5), then the 4 gores 684/685/686 and
 /// `684 + Next(3)` (the last gore's type draw fires before its spawn).
@@ -2295,7 +2323,7 @@ fn mothron_egg_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:83965-83968` — the 50-dust burst, type 237 + Next(2).
+    // `:85067-85070` — the 50-dust burst, type 237 + Next(2).
     for _ in 0..50 {
         let ty = 237 + rng.next_max(2);
         dust.new_dust(
@@ -2305,16 +2333,16 @@ fn mothron_egg_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 684, s); // :83969
-    gore.new_gore(rng, world, pos, vel, 685, s); // :83970
-    gore.new_gore(rng, world, pos, vel, 686, s); // :83971
-    // `:83972` — the type draw fires before the spawn.
+    gore.new_gore(rng, world, pos, vel, 684, s); // :85071
+    gore.new_gore(rng, world, pos, vel, 685, s); // :85072
+    gore.new_gore(rng, world, pos, vel, 686, s); // :85073
+    // `:85074` — the type draw fires before the spawn.
     let ty = 684 + rng.next_max(3);
     gore.new_gore(rng, world, pos, vel, ty, s);
 }
 
 /// The shared 5-gore death shape of the 466/468/469/463/461/462 arms
-/// (`NPC.cs:83986-83994` et al.): the 50-dust type-5 burst (SpeedX
+/// (`NPC.cs:85077-85098` et al.): the 50-dust type-5 burst (SpeedX
 /// `2.5*hitDirection`, SpeedY -2.5), then 5 gores — the head at position,
 /// two of the "middle" type at +20 Y, two of the "tail" type at +34 Y. The
 /// per-arm type triple `(head, middle, tail)` is data; the 466 arm's middle
@@ -2349,7 +2377,7 @@ fn five_gore_type5_death(
     gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, tail, s);
 }
 
-/// The 466 Psycho death (`NPC.cs:83986-83994`, sites 379-383): the shared
+/// The 466 Psycho death (`NPC.cs:85077-85098`, sites 379-383): the shared
 /// 5-gore shape with types 656/659/658 (the middle 659 at +20, the tail 658
 /// at +34 — the C# order is 656/657/659/658/658, so the +20 pair is
 /// 657 THEN 659, NOT a repeated middle). Ported explicitly to keep the
@@ -2373,14 +2401,14 @@ fn psycho_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 656, s); // :83990
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 657, s); // :83991
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 659, s); // :83992
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 658, s); // :83993
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 658, s); // :83994
+    gore.new_gore(rng, world, pos, vel, 656, s); // :85092
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 657, s); // :85093
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 659, s); // :85094
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 658, s); // :85095
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 658, s); // :85096
 }
 
-/// The 468 DrManFly death (`NPC.cs:84008-84016`, sites 384-388): the shared
+/// The 468 DrManFly death (`NPC.cs:85099-85120`, sites 384-388): the shared
 /// 5-gore shape with types 662/663/664 (the +20 pair is the repeated 663).
 fn dr_man_fly_death(
     npc: &Npc,
@@ -2394,7 +2422,7 @@ fn dr_man_fly_death(
     five_gore_type5_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, 662, 663, 664);
 }
 
-/// The 469 ThePossessed death (`NPC.cs:84030-84038`, sites 389-393): the
+/// The 469 ThePossessed death (`NPC.cs:85121-85142`, sites 389-393): the
 /// shared 5-gore shape with types 665/666/667.
 fn the_possessed_death(
     npc: &Npc,
@@ -2408,7 +2436,7 @@ fn the_possessed_death(
     five_gore_type5_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, 665, 666, 667);
 }
 
-/// The 463 Nailhead death (`NPC.cs:84052-84060`, sites 394-398): the shared
+/// The 463 Nailhead death (`NPC.cs:85143-85164`, sites 394-398): the shared
 /// 5-gore shape with types 653/654/655.
 fn nailhead_death(
     npc: &Npc,
@@ -2422,7 +2450,7 @@ fn nailhead_death(
     five_gore_type5_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, 653, 654, 655);
 }
 
-/// The 461 CreatureFromTheDeep death (`NPC.cs:84074-84082`, sites 399-403):
+/// The 461 CreatureFromTheDeep death (`NPC.cs:85165-85186`, sites 399-403):
 /// the shared 5-gore shape with types 647/648/649.
 fn creature_from_the_deep_death(
     npc: &Npc,
@@ -2436,7 +2464,7 @@ fn creature_from_the_deep_death(
     five_gore_type5_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, 647, 648, 649);
 }
 
-/// The 462 Fritz death (`NPC.cs:84096-84104`, sites 404-408): the shared
+/// The 462 Fritz death (`NPC.cs:85187-85208`, sites 404-408): the shared
 /// 5-gore shape with types 650/651/652.
 fn fritz_death(
     npc: &Npc,
@@ -2450,7 +2478,7 @@ fn fritz_death(
     five_gore_type5_death(npc, dust, dust_ctx, gore, rng, world, hit_direction, 650, 651, 652);
 }
 
-/// The 379/438 Cultist Archer / Devote death (`NPC.cs:84118-84124`, sites
+/// The 379/438 Cultist Archer / Devote death (`NPC.cs:85209-85228`, sites
 /// 409-411): the 30-dust type-5 burst (SpeedX `2.5*hitDirection`, SpeedY
 /// -2.5), then the 3 gores 900/901/901 — 900 at position, the 901 pair at
 /// +20 Y.
@@ -2465,7 +2493,7 @@ fn cultist_archer_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84118-84121` — the 30-dust type-5 burst.
+    // `:85220-85223` — the 30-dust type-5 burst.
     for _ in 0..30 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.5 * hit_direction, -2.5, 0,
@@ -2474,12 +2502,12 @@ fn cultist_archer_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 900, s); // :84122
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :84123
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :84124
+    gore.new_gore(rng, world, pos, vel, 900, s); // :85224
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85225
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85226
 }
 
-/// The shared cultist BONE-SPATTER loop (`NPC.cs:84150-84155` et al.):
+/// The shared cultist BONE-SPATTER loop (`NPC.cs:85254-85260` et al.):
 /// `Next(1,4)` draws the count (1-3), then per gore a `Next(11,14)` type at
 /// `(pos.X, pos.Y + height/2 - 10)` with velocity `(hitDirection, 0)`, then
 /// the post-write `velocity *= 0.8`. The count draw fires ONCE before the
@@ -2503,7 +2531,7 @@ fn cultist_bone_spatter(
     }
 }
 
-/// The 439 Cultist Boss death (`NPC.cs:84140-84159`, sites 412-418+): the
+/// The 439 Cultist Boss death (`NPC.cs:85229-85266`, sites 412-418+): the
 /// 30-dust type-5 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the
 /// 10-dust type-16 burst (scale 1.5, velocity ×2, noGravity), then the
 /// `Next(1,4)` bone-spatter loop ([`cultist_bone_spatter`], 1-3 gores of
@@ -2521,14 +2549,14 @@ fn cultist_boss_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84140-84143` — the 30-dust type-5 burst.
+    // `:85243-85246` — the 30-dust type-5 burst.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
         );
     }
-    // `:84144-84149` — the 10-dust type-16 burst.
+    // `:85247-85253` — the 10-dust type-16 burst.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 10) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 16, 0.0, 0.0, 0,
@@ -2538,19 +2566,19 @@ fn cultist_boss_death(
         d.velocity *= 2.0;
         d.no_gravity = true;
     }
-    // `:84150-84155` — the bone-spatter loop.
+    // `:85254-85260` — the bone-spatter loop.
     cultist_bone_spatter(npc, gore, rng, world, hit_direction);
-    // `:84156-84159` — the 4 fixed gores.
+    // `:85261-85264` — the 4 fixed gores.
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 902, s); // :84156
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, 903, s); // :84157
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :84158
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :84159
+    gore.new_gore(rng, world, pos, vel, 902, s); // :85261
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, 903, s); // :85262
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85263
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 901, s); // :85264
 }
 
-/// The shared cultist type-16 death dust burst (`NPC.cs:84166-84171` /
-/// `:84193-84198`): `count` type-16 dusts (scale 1.5, velocity ×2,
+/// The shared cultist type-16 death dust burst (`NPC.cs:85271-85277` /
+/// `:85301-85307`): `count` type-16 dusts (scale 1.5, velocity ×2,
 /// noGravity — the post-writes draw nothing).
 fn cultist_type16_dust(
     npc: &Npc,
@@ -2573,7 +2601,7 @@ fn cultist_type16_dust(
     }
 }
 
-/// The 440 Cultist Boss Clone death (`NPC.cs:84166-84177`, sites 419-421+):
+/// The 440 Cultist Boss Clone death (`NPC.cs:85267-85286`, sites 419-421+):
 /// the 10-dust type-16 burst then the `Next(1,4)` bone-spatter loop (1-3
 /// gores of `Next(11,14)`). No fixed gores — the clone is just the spatter.
 fn cultist_clone_death(
@@ -2589,7 +2617,7 @@ fn cultist_clone_death(
     cultist_bone_spatter(npc, gore, rng, world, hit_direction);
 }
 
-/// The 454-459 Cultist Dragon death (`NPC.cs:84193-84204`, sites 422-424+):
+/// The 454-459 Cultist Dragon death (`NPC.cs:85287-85316`, sites 422-424+):
 /// the 10-dust type-16 burst then the `Next(1,4)` bone-spatter loop. Same
 /// shape as the clone (the hit half differs — dmg-scaled type-16, the
 /// wiring wave's).
@@ -2606,7 +2634,7 @@ fn cultist_dragon_death(
     cultist_bone_spatter(npc, gore, rng, world, hit_direction);
 }
 
-/// The 372/373 Sharkron death (`NPC.cs:84218-84226`, sites 425-428): the
+/// The 372/373 Sharkron death (`NPC.cs:85317-85339`, sites 425-428): the
 /// 75-dust type-5 burst at `Center - (25,25)` with a 50x50 box (SpeedX
 /// `2*hitDirection`, SpeedY -2, velocity ÷2 post-write), then the 4 gores
 /// 583/577/578/579 at Center with velocity ×0.8/×0.8/×0.9/×1. Scale
@@ -2620,7 +2648,7 @@ fn sharkron_death(
     world: &World,
     hit_direction: f32,
 ) {
-    // `:84218-84222` — the 75-dust burst at Center-(25,25), 50x50 box.
+    // `:85328-85332` — the 75-dust burst at Center-(25,25), 50x50 box.
     let dust_pos = center(npc) - Vec2::new(25.0, 25.0);
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 75) {
         let idx = dust.new_dust(
@@ -2631,13 +2659,13 @@ fn sharkron_death(
     }
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
-    gore.new_gore(rng, world, c, vel * 0.8, 583, 1.0); // :84223
-    gore.new_gore(rng, world, c, vel * 0.8, 577, 1.0); // :84224
-    gore.new_gore(rng, world, c, vel * 0.9, 578, 1.0); // :84225
-    gore.new_gore(rng, world, c, vel, 579, 1.0); // :84226
+    gore.new_gore(rng, world, c, vel * 0.8, 583, 1.0); // :85334
+    gore.new_gore(rng, world, c, vel * 0.8, 577, 1.0); // :85335
+    gore.new_gore(rng, world, c, vel * 0.9, 578, 1.0); // :85336
+    gore.new_gore(rng, world, c, vel, 579, 1.0); // :85337
 }
 
-/// The 371 Detonating Bubble DEATH half (`NPC.cs:85340-85367`): the every-hit
+/// The 371 Detonating Bubble DEATH half (`NPC.cs:85340-85368`): the every-hit
 /// sound `PlaySound(4, (int)position.X, (int)position.Y, 3)` (`:85342`) is
 /// the NPCDeath3 row the death pass's `death_cue` already plays on this path
 /// (and `Npc::capture_hit_dust` queues the same cue for a landed hit — the
@@ -2704,7 +2732,7 @@ fn detonating_bubble_death(
     }
 }
 
-/// The 370 Duke Fishron death (`NPC.cs:84269-84278`, sites 429-434): the
+/// The 370 Duke Fishron death (`NPC.cs:85369-85391`, sites 429-434): the
 /// 150-dust type-5 burst (SpeedX `2*hitDirection`, SpeedY -2), then the 6
 /// gores at the direction-spread anchors: 576 at `Center - UnitX*20*dir`,
 /// 574 at `Center - UnitY*30`, 575 at Center, 573 at `Center + UnitX*20*dir`,
@@ -2721,7 +2749,7 @@ fn duke_fishron_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84269-84272` — the 150-dust type-5 burst.
+    // `:85380-85383` — the 150-dust type-5 burst.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 150) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 5, 2.0 * hit_direction, -2.0, 0,
@@ -2732,15 +2760,15 @@ fn duke_fishron_death(
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
     let dir = npc.facing as f32;
-    gore.new_gore(rng, world, c - Vec2::new(20.0 * dir, 0.0), vel, 576, s); // :84273
-    gore.new_gore(rng, world, c - Vec2::new(0.0, 30.0), vel, 574, s); // :84274
-    gore.new_gore(rng, world, c, vel, 575, s); // :84275
-    gore.new_gore(rng, world, c + Vec2::new(20.0 * dir, 0.0), vel, 573, s); // :84276
-    gore.new_gore(rng, world, c - Vec2::new(0.0, 30.0), vel, 574, s); // :84277
-    gore.new_gore(rng, world, c, vel, 575, s); // :84278
+    gore.new_gore(rng, world, c - Vec2::new(20.0 * dir, 0.0), vel, 576, s); // :85384
+    gore.new_gore(rng, world, c - Vec2::new(0.0, 30.0), vel, 574, s); // :85385
+    gore.new_gore(rng, world, c, vel, 575, s); // :85386
+    gore.new_gore(rng, world, c + Vec2::new(20.0 * dir, 0.0), vel, 573, s); // :85387
+    gore.new_gore(rng, world, c - Vec2::new(0.0, 30.0), vel, 574, s); // :85388
+    gore.new_gore(rng, world, c, vel, 575, s); // :85389
 }
 
-/// The 381 BrainScrambler death (`NPC.cs:84292-84299`, sites 435-438): the
+/// The 381 BrainScrambler death (`NPC.cs:85392-85412`, sites 435-438): the
 /// 30-dust type-227 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the
 /// 4 gores 587/590 at position, 588 at +20 Y, 589 at +34 Y (the 590 precedes
 /// the 588 — NOT a base+offset ladder).
@@ -2755,7 +2783,7 @@ fn brain_scrambler_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84292-84295` — the 30-dust type-227 burst.
+    // `:85403-85406` — the 30-dust type-227 burst.
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 227, 2.5 * hit_direction, -2.5, 0,
@@ -2764,13 +2792,13 @@ fn brain_scrambler_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 587, s); // :84296
-    gore.new_gore(rng, world, pos, vel, 590, s); // :84297
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 588, s); // :84298
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 589, s); // :84299
+    gore.new_gore(rng, world, pos, vel, 587, s); // :85407
+    gore.new_gore(rng, world, pos, vel, 590, s); // :85408
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 588, s); // :85409
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 589, s); // :85410
 }
 
-/// The 382/390 RayGunner / ScutlixRider death (`NPC.cs:84313-84319`, sites
+/// The 382/390 RayGunner / ScutlixRider death (`NPC.cs:85413-85432`, sites
 /// 439-441): the 30-dust type-227 burst, then the 3 gores 591/592/593 at the
 /// +0/+20/+34 Y ladder.
 fn ray_gunner_death(
@@ -2792,12 +2820,12 @@ fn ray_gunner_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 591, s); // :84317
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 592, s); // :84318
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 593, s); // :84319
+    gore.new_gore(rng, world, pos, vel, 591, s); // :85428
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 592, s); // :85429
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 593, s); // :85430
 }
 
-/// The 383 MartianOfficer death (`NPC.cs:84333-84339`, sites 442-444): the
+/// The 383 MartianOfficer death (`NPC.cs:85433-85452`, sites 442-444): the
 /// 30-dust type-227 burst, then the 3 gores 594/595/596 at the +0/+20/+34 Y
 /// ladder. Same shape as the RayGunner, different types.
 fn martian_officer_death(
@@ -2819,12 +2847,12 @@ fn martian_officer_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 594, s); // :84337
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 595, s); // :84338
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 596, s); // :84339
+    gore.new_gore(rng, world, pos, vel, 594, s); // :85448
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 595, s); // :85449
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 596, s); // :85450
 }
 
-/// The 385 GrayGrunt death (`NPC.cs:84373-84379`, sites 445-447): the
+/// The 385 GrayGrunt death (`NPC.cs:85473-85492`, sites 445-447): the
 /// 30-dust type-227 burst, then the 3 gores 597/598/599 at the +0/+20/+34 Y
 /// ladder. Same shape as the RayGunner.
 fn gray_grunt_death(
@@ -2846,12 +2874,12 @@ fn gray_grunt_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 597, s); // :84377
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 598, s); // :84378
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 599, s); // :84379
+    gore.new_gore(rng, world, pos, vel, 597, s); // :85488
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 598, s); // :85489
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 599, s); // :85490
 }
 
-/// The 386 MartianEngineer death (`NPC.cs:84393-84399`, sites 448-450): the
+/// The 386 MartianEngineer death (`NPC.cs:85493-85512`, sites 448-450): the
 /// 30-dust type-227 burst, then the 3 gores 600/601/602 at the +0/+20/+34 Y
 /// ladder.
 fn martian_engineer_death(
@@ -2873,12 +2901,12 @@ fn martian_engineer_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 600, s); // :84397
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 601, s); // :84398
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 602, s); // :84399
+    gore.new_gore(rng, world, pos, vel, 600, s); // :85508
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 601, s); // :85509
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 602, s); // :85510
 }
 
-/// The 387 MartianTurret death (`NPC.cs:84415-84422`, sites 451-453): the
+/// The 387 MartianTurret death (`NPC.cs:85513-85535`, sites 451-453): the
 /// 30-dust type-226 burst (SpeedX `-1.5*hitDirection`, SpeedY -1.5, scale
 /// 0.5 post-write), then the 3 gores 603/603/604 at the +0/+20/+34 Y ladder
 /// (the 603 repeats at +0 and +20).
@@ -2893,7 +2921,7 @@ fn martian_turret_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84415-84419` — the 30-dust type-226 burst (scale 0.5).
+    // `:85526-85530` — the 30-dust type-226 burst (scale 0.5).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 226, -1.5 * hit_direction, -1.5, 0,
@@ -2903,12 +2931,12 @@ fn martian_turret_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 603, s); // :84420
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 603, s); // :84421
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 604, s); // :84422
+    gore.new_gore(rng, world, pos, vel, 603, s); // :85531
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 603, s); // :85532
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 604, s); // :85533
 }
 
-/// The 520 MartianWalker death (`NPC.cs:84438-84447`, sites 454-458): the
+/// The 520 MartianWalker death (`NPC.cs:85536-85560`, sites 454-458): the
 /// 30-dust type-226 burst (SpeedX `-1.5*hitDirection`, SpeedY -1.5, scale
 /// 0.5 post-write), then the 5 gores 851/852 at position and 848/849/850 at
 /// +80 Y (the tall walker's leg gores).
@@ -2923,7 +2951,7 @@ fn martian_walker_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84438-84442` — the 30-dust type-226 burst (scale 0.5).
+    // `:85549-85553` — the 30-dust type-226 burst (scale 0.5).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 226, -1.5 * hit_direction, -1.5, 0,
@@ -2933,14 +2961,14 @@ fn martian_walker_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 851, s); // :84443
-    gore.new_gore(rng, world, pos, vel, 852, s); // :84444
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 80.0), vel, 848, s); // :84445
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 80.0), vel, 849, s); // :84446
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 80.0), vel, 850, s); // :84447
+    gore.new_gore(rng, world, pos, vel, 851, s); // :85554
+    gore.new_gore(rng, world, pos, vel, 852, s); // :85555
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 80.0), vel, 848, s); // :85556
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 80.0), vel, 849, s); // :85557
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 80.0), vel, 850, s); // :85558
 }
 
-/// The 389 GigaZapper death (`NPC.cs:84461-84467`, sites 459-461): the
+/// The 389 GigaZapper death (`NPC.cs:85561-85580`, sites 459-461): the
 /// 30-dust type-227 burst, then the 3 gores 904/905/906 at the +0/+20/+34 Y
 /// ladder. Same shape as the RayGunner.
 fn giga_zapper_death(
@@ -2962,19 +2990,19 @@ fn giga_zapper_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 904, s); // :84465
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 905, s); // :84466
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 906, s); // :84467
+    gore.new_gore(rng, world, pos, vel, 904, s); // :85576
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 905, s); // :85577
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 34.0), vel, 906, s); // :85578
 }
 
-/// `Utils.ToRotationVector2` (`Utils.cs:1665-1668`): `((float)cos(f),
+/// `Utils.ToRotationVector2` (`Utils.cs:1733-1736`): `((float)cos(f),
 /// (float)sin(f))` — the f64 trig over the f32 angle.
 fn to_rotation_vector2(f: f32) -> Vec2 {
     Vec2::new((f as f64).cos() as f32, (f as f64).sin() as f32)
 }
 
-/// The shared MartianDrone/Probe death velocity (`NPC.cs:84488-84497` /
-/// `:84520-84529`): `base.velocity`, but when `ai[0] == 3` it becomes
+/// The shared MartianDrone/Probe death velocity (`NPC.cs:85599-85610` /
+/// `:85631-85642`): `base.velocity`, but when `ai[0] == 3` it becomes
 /// `rotation.ToRotationVector2()` (X flipped when `spriteDirection == 1`)
 /// ×5. No draws — the velocity is data.
 fn martian_drone_velocity(npc: &Npc) -> Vec2 {
@@ -2989,13 +3017,14 @@ fn martian_drone_velocity(npc: &Npc) -> Vec2 {
     v
 }
 
-/// The 388 MartianDrone death (`NPC.cs:84483-84499`, sites 462-463): the
+/// The 388 MartianDrone death (`NPC.cs:85581-85612`, sites 462-463): the
 /// 10-dust type-226 burst (SpeedX `-2.5*hitDirection`, SpeedY -2.5, scale
 /// 0.5 post-write), then the 2 gores 605/606 at `Center - (10,10)` with the
 /// [`martian_drone_velocity`].
-/// Dispatched by `world_sim/npcs.rs::style74_death_feed` (the W4-c12 arm),
-/// NOT by `hit_effect_c` - keep-one (W7 lane12 B2).
-fn martian_drone_death(
+/// Dispatched by `world_sim/npcs.rs::style74_death_feed` (the W4-c12 arm,
+/// which calls this single copy), NOT by `hit_effect_c` - keep-one
+/// (W7 lane12 B2).
+pub(crate) fn martian_drone_death(
     npc: &Npc,
     dust: &mut DustPool,
     dust_ctx: &SpawnCtx,
@@ -3006,7 +3035,7 @@ fn martian_drone_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84483-84487` — the 10-dust type-226 burst (scale 0.5).
+    // `:85594-85597` — the 10-dust type-226 burst (scale 0.5).
     for _ in 0..10 {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 226, -2.5 * hit_direction, -2.5, 0,
@@ -3017,11 +3046,11 @@ fn martian_drone_death(
     let v = martian_drone_velocity(npc);
     let anchor = center(npc) - Vec2::new(10.0, 10.0);
     let s = npc.scale;
-    gore.new_gore(rng, world, anchor, v, 605, s); // :84498
-    gore.new_gore(rng, world, anchor, v, 606, s); // :84499
+    gore.new_gore(rng, world, anchor, v, 605, s); // :85609
+    gore.new_gore(rng, world, anchor, v, 606, s); // :85610
 }
 
-/// The 399 MartianProbe death (`NPC.cs:84515-84531`, sites 464-465): the
+/// The 399 MartianProbe death (`NPC.cs:85613-85644`, sites 464-465): the
 /// 10-dust type-226 burst (scale 0.5), then the 2 gores 898/899 at
 /// `Center - (10,10)` with the same [`martian_drone_velocity`].
 fn martian_probe_death(
@@ -3045,11 +3074,11 @@ fn martian_probe_death(
     let v = martian_drone_velocity(npc);
     let anchor = center(npc) - Vec2::new(10.0, 10.0);
     let s = npc.scale;
-    gore.new_gore(rng, world, anchor, v, 898, s); // :84530
-    gore.new_gore(rng, world, anchor, v, 899, s); // :84531
+    gore.new_gore(rng, world, anchor, v, 898, s); // :85641
+    gore.new_gore(rng, world, anchor, v, 899, s); // :85642
 }
 
-/// The 391 Scutlix death (`NPC.cs:84545-84551`, sites 466-468): the 30-dust
+/// The 391 Scutlix death (`NPC.cs:85645-85664`, sites 466-468): the 30-dust
 /// type-227 burst, then the 3 gores 607/608 at `position + UnitX*width/2`
 /// (the C# `base.width / 2f` is a FLOAT division) and 609 at +20 Y.
 fn scutlix_death(
@@ -3072,12 +3101,12 @@ fn scutlix_death(
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
     let half = Vec2::new(w / 2.0, 0.0);
-    gore.new_gore(rng, world, pos + half, vel, 607, s); // :84549
-    gore.new_gore(rng, world, pos + half, vel, 608, s); // :84550
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 609, s); // :84551
+    gore.new_gore(rng, world, pos + half, vel, 607, s); // :85660
+    gore.new_gore(rng, world, pos + half, vel, 608, s); // :85661
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 609, s); // :85662
 }
 
-/// The 392/393/394/395 Martian Saucer family death (`NPC.cs:84567-84589`,
+/// The 392/393/394/395 Martian Saucer family death (`NPC.cs:85665-85702`,
 /// sites 469-476): the 30-dust type-228 burst (SpeedX `-1.5*hitDirection`,
 /// SpeedY -1.5, scale 0.5 post-write), then the per-type gores at Center:
 /// the 395 core spawns 6 (610/611/612/613/614/615 at the spread anchors),
@@ -3095,7 +3124,7 @@ fn martian_saucer_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84567-84571` — the 30-dust type-228 burst (scale 0.5).
+    // `:85678-85682` — the 30-dust type-228 burst (scale 0.5).
     for _ in 0..crate::npc_death_dust::death_dust_count(npc, 30) {
         let idx = dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 228, -1.5 * hit_direction, -1.5, 0,
@@ -3106,26 +3135,26 @@ fn martian_saucer_death(
     let c = center(npc);
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    // `:84573-84581` — the 395 core's 6 gores.
+    // `:85683-85691` — the 395 core's 6 gores.
     if npc_type == 395 {
-        gore.new_gore(rng, world, c + Vec2::new(-20.0, -10.0), vel, 610, s); // :84575
-        gore.new_gore(rng, world, c + Vec2::new(20.0, -10.0), vel, 611, s); // :84576
-        gore.new_gore(rng, world, c + Vec2::new(-50.0, 0.0), vel, 612, s); // :84577
-        gore.new_gore(rng, world, c + Vec2::new(50.0, 0.0), vel, 613, s); // :84578
-        gore.new_gore(rng, world, c + Vec2::new(-60.0, 10.0), vel, 614, s); // :84579
-        gore.new_gore(rng, world, c + Vec2::new(0.0, 30.0), vel, 615, s); // :84580
+        gore.new_gore(rng, world, c + Vec2::new(-20.0, -10.0), vel, 610, s); // :85686
+        gore.new_gore(rng, world, c + Vec2::new(20.0, -10.0), vel, 611, s); // :85687
+        gore.new_gore(rng, world, c + Vec2::new(-50.0, 0.0), vel, 612, s); // :85688
+        gore.new_gore(rng, world, c + Vec2::new(50.0, 0.0), vel, 613, s); // :85689
+        gore.new_gore(rng, world, c + Vec2::new(-60.0, 10.0), vel, 614, s); // :85690
+        gore.new_gore(rng, world, c + Vec2::new(0.0, 30.0), vel, 615, s); // :85691
     }
-    // `:84582-84585` — the 393 turret's single gore.
+    // `:85693-85696` — the 393 turret's single gore.
     if npc_type == 393 {
-        gore.new_gore(rng, world, c, vel, 616, s); // :84584
+        gore.new_gore(rng, world, c, vel, 616, s); // :85695
     }
-    // `:84586-84589` — the 394 cannon's single gore.
+    // `:85697-85700` — the 394 cannon's single gore.
     if npc_type == 394 {
-        gore.new_gore(rng, world, c, vel, 617, s); // :84588
+        gore.new_gore(rng, world, c, vel, 617, s); // :85699
     }
 }
 
-/// The 482 GraniteGolem death (`NPC.cs:84603-84612`, sites 477-480): the
+/// The 482 GraniteGolem death (`NPC.cs:85703-85723`, sites 477-480): the
 /// 30-dust type-240 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the
 /// 4 gores 718/719/720/721 at the +0/+10/+20/+40 Y ladder. The 483
 /// GraniteFlyer shares the gate but spawns NO gore (the C# `if (type==482)`
@@ -3142,25 +3171,25 @@ fn granite_golem_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84603-84606` — the 30-dust type-240 burst.
+    // `:85714-85716` — the 30-dust type-240 burst.
     for _ in 0..30 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 240, 2.5 * hit_direction, -2.5, 0,
             Color::default(), 1.0,
         );
     }
-    // `:84607-84613` — only the 482 spawns gores.
+    // `:85718-85723` — only the 482 spawns gores.
     if npc_type == 482 {
         let vel = Vec2::new(npc.vx, npc.vy);
         let s = npc.scale;
-        gore.new_gore(rng, world, pos, vel, 718, s); // :84609
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, 719, s); // :84610
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 720, s); // :84611
-        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 40.0), vel, 721, s); // :84612
+        gore.new_gore(rng, world, pos, vel, 718, s); // :85720
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, 719, s); // :85721
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 720, s); // :85722
+        gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 40.0), vel, 721, s); // :85723
     }
 }
 
-/// The 631 RockGolem death (`NPC.cs:84627-84634`, sites 481-484): the
+/// The 631 RockGolem death (`NPC.cs:85727-85745`, sites 481-484): the
 /// 30-dust type-1 burst (SpeedX `2.5*hitDirection`, SpeedY -2.5), then the
 /// 4 gores 1210/1211/1212/1213 at the +0/+10/+20/+40 Y ladder (the same
 /// shape as the GraniteGolem, different dust/types).
@@ -3175,7 +3204,7 @@ fn rock_golem_death(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84627-84630` — the 30-dust type-1 burst.
+    // `:85738-85740` — the 30-dust type-1 burst.
     for _ in 0..30 {
         dust.new_dust(
             rng, dust_ctx, world, pos, w as i32, h as i32, 1, 2.5 * hit_direction, -2.5, 0,
@@ -3184,13 +3213,13 @@ fn rock_golem_death(
     }
     let vel = Vec2::new(npc.vx, npc.vy);
     let s = npc.scale;
-    gore.new_gore(rng, world, pos, vel, 1210, s); // :84631
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, 1211, s); // :84632
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1212, s); // :84633
-    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 40.0), vel, 1213, s); // :84634
+    gore.new_gore(rng, world, pos, vel, 1210, s); // :85742
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 10.0), vel, 1211, s); // :85743
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 20.0), vel, 1212, s); // :85744
+    gore.new_gore(rng, world, Vec2::new(pos.x, pos.y + 40.0), vel, 1213, s); // :85745
 }
 
-/// The party Blue Slime confetti (`NPC.cs:84723-84741`, sites 485-489+):
+/// The party Blue Slime confetti (`NPC.cs:85834-85857`, sites 485-489+):
 /// gated on `type == 1 && ai[1] == 1345` (the party variant). `num314 = 5`,
 /// tripled to 15 when `life <= 0`. First the `num314*2`-dust confetti burst
 /// (type `Next(139,143)`, SpeedY -10, scale 1.2, then scale ×`1+Next(-30,31)*0.01`
@@ -3211,12 +3240,12 @@ fn party_slime_confetti(
 ) {
     let (w, h) = npc.size();
     let pos = Vec2::new(npc.x, npc.y);
-    // `:84725-84729` — num314 = 5, tripled on death.
+    // `:85836-85840` — num314 = 5, tripled on death.
     let mut num314 = 5;
     if npc.hp <= 0 {
         num314 *= 3;
     }
-    // `:84730-84735` — the num314*2 dust confetti.
+    // `:85841-85848` — the num314*2 dust confetti.
     for _ in 0..num314 * 2 {
         let ty = rng.next_range(139, 143);
         let idx = dust.new_dust(
@@ -3227,7 +3256,7 @@ fn party_slime_confetti(
         d.scale *= 1.0 + rng.next_range(-30, 31) as f32 * 0.01;
         d.velocity.x += rng.next_range(-50, 51) as f32 * 0.05;
     }
-    // `:84736-84741` — the num314 gore confetti.
+    // `:85849-85856` — the num314 gore confetti.
     for _ in 0..num314 {
         let ty = rng.next_range(276, 283);
         let idx = gore.new_gore(rng, world, pos, Vec2::new(0.0, -10.0), ty, 1.0);
@@ -3973,6 +4002,11 @@ pub fn hit_effect_c(
     // `:83642-83694` — the 546 Tumbleweed arm (sites 166-168).
     if npc_type == 546 && npc.hp <= 0 {
         tumbleweed_death(npc, dust, dust_ctx, gore, rng, world, hit_direction);
+    }
+    // `:83696-83711` — the 378 ChatteringTeethBomb arm: the death half only
+    // here (20× dust 7); the live half rides `npc_hit_dust`'s 378 arm.
+    if npc_type == 378 && npc.hp <= 0 {
+        chattering_teeth_bomb_death(npc, dust, dust_ctx, rng, world);
     }
     // `:83713-83718` — the 437 Cultist Tablet burst (sites 169-174), gated
     // on the exact `dmg == 9999.0` double compare (NOT life <= 0).
@@ -7045,5 +7079,161 @@ mod tests {
             types,
             vec![1079, 1080, 1080, 1081, 1082, 1083, 1084, 1085, 1085, 1086]
         );
+    }
+
+    /// c12401 — the REAL 439 Cultist Boss (`NpcKind::CultistBoss`): the
+    /// death-dust lane owns 439 (`dust_lane_owns(439)`), so the gore lane's
+    /// `death_dust_count` gate skips BOTH dust loops and the RNG matches a
+    /// twin that starts at the bone loop (`NPC.cs:85254-85264`).
+    #[test]
+    fn c12401_the_cultist_boss_gore_lane_skips_lane_owned_dust_for_the_real_439() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::CultistBoss, 100.0, 100.0, 1, 0.0);
+        n.size_override = Some((40.0, 60.0));
+        n.hp = 0;
+        n.scale = 1.0;
+        assert_eq!(n.kind.cs_id(), 439);
+        assert!(crate::npc_death_dust::dust_lane_owns(439));
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(307);
+        cultist_boss_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "the dust lane owns 439's 30x5 + 10x16 burst"
+        );
+        let mut twin = UnifiedRandom::new(307);
+        let count = twin.next_range(1, 4);
+        for _ in 0..count {
+            let _ty = twin.next_range(11, 14);
+            let _ky = twin.next_range(10, 31);
+            let _kx = twin.next_range(-20, 21);
+        }
+        for _ in 0..4 {
+            let _ky = twin.next_range(10, 31);
+            let _kx = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng.peek(), twin.peek(), "the 439 gore lane starts at the bone loop");
+        let n_active = gore.slots().iter().filter(|g| g.active).count();
+        let fixed: Vec<i32> = gore.slots()[n_active - 4..n_active].iter().map(|g| g.gore_type).collect();
+        assert_eq!(fixed, vec![902, 903, 901, 901]);
+    }
+
+    /// c12401 — the REAL 387 MartianTurret (`NpcKind::MartianTurret`): the
+    /// dust lane owns 387, so the gore lane emits ZERO dust (no scale-0.5
+    /// slot) and only the 3 gores 603/603/604 plus their kicks draw.
+    #[test]
+    fn c12401_the_martian_turret_gore_lane_skips_lane_owned_dust_for_the_real_387() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::MartianTurret, 100.0, 100.0, 1, 0.0);
+        n.size_override = Some((44.0, 50.0));
+        n.hp = 0;
+        n.scale = 1.0;
+        assert_eq!(n.kind.cs_id(), 387);
+        assert!(crate::npc_death_dust::dust_lane_owns(387));
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(349);
+        martian_turret_death(&n, &mut dust, &ctx(), &mut gore, &mut rng, &w, 1.0);
+        assert_eq!(
+            dust.slots().iter().filter(|d| d.active).count(),
+            0,
+            "the dust lane owns 387's 30x226 burst"
+        );
+        let types: Vec<i32> = gore.slots()[..3].iter().map(|g| g.gore_type).collect();
+        assert_eq!(types, vec![603, 603, 604]);
+        let mut twin = UnifiedRandom::new(349);
+        for _ in 0..3 {
+            let _ky = twin.next_range(10, 31);
+            let _kx = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng.peek(), twin.peek(), "the 387 gore lane draws only the 3 gore kicks");
+    }
+
+    /// c12401 — the composite C# order (`NPC.cs:85243-85264`): the 439
+    /// death-dust lane (`death_dust_feed` -> `death_dust_draws`) pays
+    /// 30×type-5 then 10×type-16, then the gore lane pays the bone loop and
+    /// the 4 fixed gores — the combined stream matches one twin of the C#
+    /// sequence.
+    #[test]
+    fn c12401_the_cultist_boss_death_dust_feed_then_gore_lane_matches_csharp_order() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::CultistBoss, 100.0, 100.0, 1, 0.0);
+        n.size_override = Some((40.0, 60.0));
+        n.hp = 0;
+        n.scale = 1.0;
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let ctx = ctx();
+        let mut rng = UnifiedRandom::new(307);
+        {
+            let mut fx = crate::npc_death_dust::DeathFx {
+                ty: 439,
+                pos: Vec2::new(n.x, n.y),
+                w: 40,
+                h: 60,
+                vel: Vec2::new(0.0, 0.0),
+                hit_dir: 1,
+                old_pos: [Vec2::ZERO; 60],
+                trail_len: 0,
+                rng: &mut rng,
+                dust: &mut dust,
+                ctx: &ctx,
+                world: &w,
+            };
+            crate::npc_death_dust::death_dust_draws(&mut fx);
+        }
+        cultist_boss_death(&n, &mut dust, &ctx, &mut gore, &mut rng, &w, 1.0);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 40, "30 type-5 + 10 type-16 dusts");
+        assert_eq!(live.iter().filter(|d| d.dust_type == 5).count(), 30);
+        assert_eq!(live.iter().filter(|d| d.dust_type == 16).count(), 10);
+        let mut twin = UnifiedRandom::new(307);
+        let census = |r: &mut UnifiedRandom| {
+            let _px = r.next_max(36);
+            let _py = r.next_max(56);
+            let _vx = r.next_range(-20, 21);
+            let _vy = r.next_range(-20, 21);
+            let _row = r.next_max(3);
+            let _scale = r.next_range(-20, 21);
+        };
+        for _ in 0..30 {
+            census(&mut twin);
+        }
+        for _ in 0..10 {
+            census(&mut twin);
+        }
+        let count = twin.next_range(1, 4);
+        for _ in 0..count {
+            let _ty = twin.next_range(11, 14);
+            let _ky = twin.next_range(10, 31);
+            let _kx = twin.next_range(-20, 21);
+        }
+        for _ in 0..4 {
+            let _ky = twin.next_range(10, 31);
+            let _kx = twin.next_range(-20, 21);
+        }
+        assert_eq!(rng.peek(), twin.peek(), "dust feed then gore lane mirrors C# 85243-85264");
+    }
+
+    /// c12409 — `NPC.cs:83696-83711`: the 378 ChatteringTeethBomb death arm
+    /// emits 20× type-7 dust on death (nothing for the live half here — that
+    /// rides `npc_hit_dust`'s 378 arm).
+    #[test]
+    fn c12409_the_chattering_teeth_bomb_death_emits_twenty_dust_7() {
+        let w = air();
+        let mut n = Npc::new(NpcKind::ChatteringTeethBomb, 100.0, 100.0, 1, 0.0);
+        n.size_override = Some((30.0, 30.0));
+        n.hp = 0;
+        n.scale = 1.0;
+        let mut gore = GorePool::new();
+        let mut dust = DustPool::new();
+        let mut rng = UnifiedRandom::new(433);
+        hit_effect_c(&mut n, 378, 0.0, 10.0, &mut gore, &mut dust, &ctx(), &mut rng, &w);
+        let live: Vec<_> = dust.slots().iter().filter(|d| d.active).collect();
+        assert_eq!(live.len(), 20);
+        assert!(live.iter().all(|d| d.dust_type == 7 && d.scale == 1.0));
+        assert_eq!(gore.slots().iter().filter(|g| g.active).count(), 0);
     }
 }

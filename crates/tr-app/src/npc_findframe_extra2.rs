@@ -770,7 +770,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:74631-74640`: the Enchanted Sword spins every 4 ticks
+    /// `NPC.cs:75570-75589`: the Enchanted Sword spins every 4 ticks
     /// over its 6 rows; `ai[0] == 2` (the bonk) pins row 0 + counter 0.
     #[test]
     fn w4_e14_the_enchanted_sword_spins_and_bonks() {
@@ -783,7 +783,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (0, 0.0), "the bonk pins row 0");
     }
 
-    /// `NPC.cs:74850-74883`: the Giant/Illuminant bats flap every 6
+    /// `NPC.cs:75772-75835`: the Giant/Illuminant bats flap every 6
     /// ticks over the FULL 4 rows (no `num292--`), tilt `vx * 0.1`,
     /// and freeze the flip at `vx == 0`.
     #[test]
@@ -802,7 +802,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:76943-76965`: the Corruptor's bands 0/1/2 then the
+    /// `NPC.cs:77895-77917`: the Corruptor's bands 0/1/2 then the
     /// row-1 tail (NOT row 3), the counter resetting at 23.
     #[test]
     fn w4_e14_the_corruptor_floats_the_row_one_tail() {
@@ -820,7 +820,7 @@ mod tests {
         assert_eq!(s.counter, 0.0, "the >= 23 reset fires on tick 23");
     }
 
-    /// `NPC.cs:75018-75029`: the Clinger's +2 stride only ever shows
+    /// `NPC.cs:75968-75979`: the Clinger's +2 stride only ever shows
     /// rows 0 and 2 — row 4 is written then wrapped by `> 2`.
     #[test]
     fn w4_e14_the_clinger_strides_two_and_wraps_past_two() {
@@ -830,7 +830,7 @@ mod tests {
         assert!(rows.iter().all(|&r| r == 0 || r == 2), "rows 1/3/4 never ride: {rows:?}");
     }
 
-    /// `NPC.cs:74189-74225`: the Angler Fish swims rows 0..3 wet and
+    /// `NPC.cs:75129-75174`: the Angler Fish swims rows 0..3 wet and
     /// flops rows 4/5 dry; both tails zero the counter and HOLD the
     /// row; the flip copies `direction` unconditionally (even 0).
     #[test]
@@ -852,7 +852,7 @@ mod tests {
         assert_eq!(s.sprite_dir, 0, "the unconditional copy writes direction 0");
     }
 
-    /// `NPC.cs:73921-73959`: the Green Jellyfish pulses rows 4..6 on
+    /// `NPC.cs:74864-74908`: the Green Jellyfish pulses rows 4..6 on
     /// `ai[1] == 1` (both clamps lift the first tick into the band,
     /// early return) and idles the 0/1/2/3 bands otherwise.
     #[test]
@@ -870,7 +870,7 @@ mod tests {
         assert_eq!(idle[22], 3, "the >= 23 reset tick still shows row 3");
     }
 
-    /// `NPC.cs:74092-74111`: the Hungry II aims by velocity (the
+    /// `NPC.cs:75039-75060`: the Hungry II aims by velocity (the
     /// literal 3.14f left-tilt), freezes at vx == 0, and flaps every
     /// 5 ticks over its 6 rows.
     #[test]
@@ -889,9 +889,9 @@ mod tests {
         assert_eq!(s.rotation, 1.0f32.atan2(2.0));
     }
 
-    /// `NPC.cs:68647-69655` via the wave-B helper: the Chaos Elemental
+    /// `NPC.cs:69422-70570` via the wave-B helper: the Chaos Elemental
     /// walks rows 2..14 (15 rows, num57 = 0), idles row 0, and pins
-    /// row 0 in the air (the `:69647` list); the Face Monster keeps
+    /// row 0 in the air (the `:70562` list); the Face Monster keeps
     /// the group's air row 1 and walks rows 2..15 (16 rows).
     #[test]
     fn w4_e14_the_humanoid_fighters_walk_and_air_split() {
@@ -901,7 +901,7 @@ mod tests {
         let idle = rows_over(FindFrameExtra2Kind::ChaosElemental, input(0.0, 0.0), 3);
         assert_eq!(idle, vec![0, 0, 0]);
         let air = rows_over(FindFrameExtra2Kind::ChaosElemental, input(0.0, 1.0), 3);
-        assert_eq!(air, vec![0, 0, 0], "120 IS in the :69647 pin list");
+        assert_eq!(air, vec![0, 0, 0], "120 IS in the :70562 pin list");
         let fm_air = rows_over(FindFrameExtra2Kind::FaceMonster, input(0.0, 1.0), 3);
         assert_eq!(fm_air, vec![1, 1, 1], "181 is NOT in the pin list");
         let fm_rows = rows_over(FindFrameExtra2Kind::FaceMonster, walk, 80);
@@ -913,7 +913,7 @@ mod tests {
         assert_eq!(s.sprite_dir, 1, "direction 0 leaves the flip alone");
     }
 
-    /// `NPC.cs:74014-74058`: the Slimer's one-shot localAI[0] init
+    /// `NPC.cs:74942-75007`: the Slimer's one-shot localAI[0] init
     /// pins row 2 on the first tick, then the SECOND flip branch
     /// (vx-sign + vx*0.1 tilt, no atan2) and the 8-tick 4-row strip.
     #[test]
@@ -940,7 +940,7 @@ mod tests {
         assert_eq!(t.rotation, 0.0);
     }
 
-    /// `NPC.cs:72977-72994`: the Toxic Sludge flips unconditionally,
+    /// `NPC.cs:73925-73942`: the Toxic Sludge flips unconditionally,
     /// pins row 2 in the air, and walks rows 0/1 every 8 ticks on the
     /// ground (the > num wrap).
     #[test]
@@ -956,9 +956,9 @@ mod tests {
         assert_eq!(s.sprite_dir, 0, "the unconditional copy writes direction 0");
     }
 
-    /// `NPC.cs:68647-69655`: Santa's town walk wraps at row 16
+    /// `NPC.cs:69513-70565`: Santa's town walk wraps at row 16
     /// (25 - ExtraFramesCount 9), idles row 0, and holds row 1 in the
-    /// air (not in the `:69647` pin list).
+    /// air (not in the `:70562` pin list).
     #[test]
     fn w4_e14_santa_walks_the_extra_frames_band() {
         let rows = rows_over(FindFrameExtra2Kind::SantaClaus, input(2.0, 0.0), 80);
@@ -968,7 +968,7 @@ mod tests {
         let air = rows_over(FindFrameExtra2Kind::SantaClaus, input(0.0, 1.0), 3);
         assert_eq!(air, vec![1, 1, 1]);
         // The first walk tick lifts row 0 into the band, THEN steps
-        // (the C# order :69572-69580 — the lift precedes the >6 step).
+        // (the C# order :70487-70495 — the lift precedes the >6 step).
         let mut s = FrameState::default();
         find_frame_extra2(FindFrameExtra2Kind::SantaClaus, &mut s, &input(3.0, 0.0));
         assert_eq!(s.row, 3, "|3|*2+1 = 7 > 6 lifts to 2 then steps to 3 on tick 1");
@@ -1069,7 +1069,7 @@ mod tests {
         assert_eq!((s.row, s.counter), (16, 1.0));
     }
 
-    /// `NPC.cs:77344-77408`: the Penguin's four colour banks offset
+    /// `NPC.cs:77344-77409`: the Penguin's four colour banks offset
     /// every row write; the walk bands ride <6/<12/<15 and the tail
     /// HOLDS row 2; both air arms write row 2 + bank.
     #[test]

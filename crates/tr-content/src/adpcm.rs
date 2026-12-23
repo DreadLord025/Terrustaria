@@ -56,7 +56,8 @@ fn decode_mono(data: &[u8], block: usize, out: &mut Vec<i16>) -> Result<(), Adpc
         return Err(AdpcmError::TooShort);
     }
     let mut p = 0usize;
-    while p + block <= data.len() {
+    while data.len() - p >= 7 {
+        let end = (p + block).min(data.len());
         let predictor = data[p] as usize;
         if predictor > 6 {
             return Err(AdpcmError::BadPredictor(data[p]));
@@ -69,7 +70,7 @@ fn decode_mono(data: &[u8], block: usize, out: &mut Vec<i16>) -> Result<(), Adpc
         out.push(s2);
         out.push(s1);
 
-        for _ in 7..block {
+        while p < end {
             let byte = data[p];
             p += 1;
             for nibble in [byte >> 4, byte & 0x0f] {
@@ -90,7 +91,8 @@ fn decode_stereo(data: &[u8], block: usize, out: &mut Vec<i16>) -> Result<(), Ad
         return Err(AdpcmError::TooShort);
     }
     let mut p = 0usize;
-    while p + block <= data.len() {
+    while data.len() - p >= 14 {
+        let end = (p + block).min(data.len());
         let l_pred = data[p] as usize;
         let r_pred = data[p + 1] as usize;
         if l_pred > 6 {
@@ -113,7 +115,7 @@ fn decode_stereo(data: &[u8], block: usize, out: &mut Vec<i16>) -> Result<(), Ad
         out.push(l_s1);
         out.push(r_s1);
 
-        for _ in 14..block {
+        while p < end {
             let byte = data[p];
             p += 1;
 
@@ -276,6 +278,41 @@ mod tests {
         assert_eq!(&samples[samples.len() - 2..], &[3000, 4000]);
     }
 
+    /// A trailing block shorter than `block_align` (but at least one header) is
+    /// decoded as a partial MS-ADPCM block, matching `XactWaveBankEntry::sample_count`.
+    #[test]
+    fn partial_trailing_block_is_decoded() {
+        let mut data = stereo_block((0, 0), (16, 16), (3000, 4000), (1000, 2000));
+        let mut tail = stereo_block((0, 0), (16, 16), (5000, 6000), (7000, 8000));
+        tail.truncate(20); // 14-byte header + 6 nibble bytes
+        data.extend_from_slice(&tail);
+        let samples = decode_msadpcm(&data, 44100, 2, 140).expect("decode");
+        assert_eq!(samples.len(), 128 * 2 + 4 + 6 * 2);
+        assert_eq!(&samples[256..262], &[7000, 8000, 5000, 6000, 5000, 6000]);
+
+        // Mono: a 10-byte block (7 header + 3 nibble) then an 11-byte tail.
+        let mut mono = vec![0u8; 10];
+        mono[3..5].copy_from_slice(&100i16.to_le_bytes());
+        mono[5..7].copy_from_slice(&200i16.to_le_bytes());
+        let mut mono_tail = vec![0u8; 11];
+        mono_tail[3..5].copy_from_slice(&100i16.to_le_bytes());
+        mono_tail[5..7].copy_from_slice(&200i16.to_le_bytes());
+        mono.extend_from_slice(&mono_tail);
+        let samples = decode_msadpcm(&mono, 44100, 1, 10).expect("decode");
+        assert_eq!(samples.len(), 8 + 10);
+        assert_eq!(&samples[8..12], &[200, 100, 100, 100]);
+    }
+
+    /// Both full-scale poles count as clipped and `i16::MIN` must not be passed
+    /// to `i16::abs()` (overflow panic in debug builds).
+    #[test]
+    fn clip_count_handles_i16_min() {
+        assert_eq!(clamp_i16(-40000), i16::MIN);
+        let samples = [i16::MIN, i16::MAX, 0];
+        let clipped = samples.iter().filter(|s| s.unsigned_abs() >= i16::MAX as u16).count();
+        assert_eq!(clipped, 2);
+    }
+
     /// The retail music is local-only; when `TR_CONTENT` points at it this decodes
     /// `Music_1` and checks the result is smooth audio rather than byte noise.
     #[test]
@@ -295,7 +332,7 @@ mod tests {
         assert!(rms > 200.0 && rms < 25000.0, "rms {rms}");
         assert!(samples.iter().any(|&s| s != samples[0]), "constant output");
         // A garbage decode would clip constantly; real music rarely does.
-        let clipped = samples.iter().filter(|s| s.abs() == i16::MAX).count();
+        let clipped = samples.iter().filter(|s| s.unsigned_abs() >= i16::MAX as u16).count();
         assert!(
             clipped * 20 < samples.len(),
             "clipped {clipped}/{}",

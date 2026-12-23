@@ -900,7 +900,7 @@ pub fn corite_find_frame(frame: u32, frame_counter: f32, ai0: f32, ai1: f32) -> 
 /// The 388 `HitEffect` dust plan (`NPC.cs:85581-85612`) — counts only,
 /// the documented visual skip (module header). NOTE the hit bound is
 /// `dmg / (double)(lifeMax * 50)` — the INT product `lifeMax * 50`
-/// (`:84474`), NOT the spore family's `dmg / lifeMax * 50`.
+/// (`:85585`), NOT the spore family's `dmg / lifeMax * 50`.
 /// The `life > 0` hit arm is TEST-ONLY: the sole caller
 /// (`world_sim/npcs.rs::style74_death_feed`) passes `dmg = 0.0` with
 /// `hp <= 0`, so only the flat 10 runs (the strike-side HitEffect is
@@ -914,17 +914,17 @@ pub fn drone_hit_dust_plan(life: i32, dmg: f64, life_max: i32) -> u32 {
         }
         count
     } else {
-        // `:84483-84499` — the flat 10 dust 226 + gore 605/606 (the
-        // ai[0] == 3 death rides the rotation vector ×5, `:84489-84497`).
+        // `:85594-85610` — the flat 10 dust 226 + gore 605/606 (the
+        // ai[0] == 3 death rides the rotation vector ×5, `:85600-85608`).
         10
     }
 }
 
-/// The 418 `HitEffect` dust plan (`NPC.cs:84010-84044`) — counts only.
-/// The hit bound is `dmg / lifeMax * 20.0` (`:82963`); each hit iteration
-/// spawns one dust 241 plus a `Next(2)`-gated dust 6 (`:82966-82973`);
+/// The 418 `HitEffect` dust plan (`NPC.cs:84010-84046`) — counts only.
+/// The hit bound is `dmg / lifeMax * 20.0` (`:84014`); each hit iteration
+/// spawns one dust 241 plus a `Next(2)`-gated dust 6 (`:84016-84025`);
 /// the death half is a flat 20 × (241 + 6) pairs + 5 gores (841, 842×2,
-/// 843×2, `:82987-82991`). Returns the 241 count (the death-half pairs
+/// 843×2, `:84030-84044`). Returns the 241 count (the death-half pairs
 /// and gores ride W4-c12's `world_sim/npcs.rs::style74_death_feed`; the
 /// hit-half gated 6s stay with the unported strike-side HitEffect).
 /// The `life > 0` hit arm is TEST-ONLY: the sole caller
@@ -1082,6 +1082,47 @@ mod tests {
         };
         style74_step(&mut k, &mut env3);
         assert_eq!(k.sprite_dir, 0, "the corite writes Sign(0) = 0");
+        // The lower fold arm: atan2(-3, -3) = -3π/4 < -π/2 → += π → π/4.
+        let mut low = drone(100.0, 100.0);
+        low.vx = -3.0;
+        low.vy = -3.0;
+        low.ai[0] = 4.0;
+        let mut env4 = Style74Env {
+            world: &w,
+            players: &players,
+            ticker: 0,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            difficulty: 1.0,
+        };
+        style74_step(&mut low, &mut env4);
+        assert_eq!(low.sprite_dir, 1, "-Sign(-3) = +1 for the drone");
+        assert!(
+            (low.rotation - std::f32::consts::FRAC_PI_4).abs() < 1e-6,
+            "the rotation < -π/2 arm adds π: got {}",
+            low.rotation
+        );
+        // Boundary: atan2(-1, 0) is exactly -π/2 → neither fold arm runs.
+        let mut edge = drone(100.0, 100.0);
+        edge.vx = 0.0;
+        edge.vy = -1.0;
+        edge.ai[0] = 4.0;
+        let mut env5 = Style74Env {
+            world: &w,
+            players: &players,
+            ticker: 0,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+            difficulty: 1.0,
+        };
+        style74_step(&mut edge, &mut env5);
+        assert!(
+            (edge.rotation + std::f32::consts::FRAC_PI_2).abs() < 1e-6,
+            "exactly -π/2 stays unfolded: got {}",
+            edge.rotation
+        );
     }
 
     /// `:35675-35723` — the in-band, in-cone, in-sight approach latches
@@ -1575,6 +1616,34 @@ mod tests {
         assert_eq!(d.velocity, Vec2::new(5.0 / 5.0, -2.5 / 5.0));
         let (rx, ry) = rotated_by(-10.0, 10.0, n.rotation);
         assert_eq!(d.position, Vec2::new(120.0 + rx, 115.0 + ry));
+        // Left-moving (vx < 0 → sprite_dir = +1): the spin point X flips
+        // to (+10, 10) before the rotation.
+        let mut pool2 = DustPool::new();
+        let mut rng2 = UnifiedRandom::new(4);
+        let mut left = drone(100.0, 100.0);
+        left.ai[0] = 4.0;
+        left.vx = -5.0;
+        left.vy = -2.5;
+        let mut env2 = Style74Env {
+            world: &w,
+            players: &players,
+            ticker: 0,
+            dust: &mut pool2,
+            dust_ctx: &c,
+            rng: &mut rng2,
+            difficulty: 1.0,
+        };
+        style74_step(&mut left, &mut env2);
+        assert_eq!(left.sprite_dir, 1, "-Sign(-5) = +1 → the X flip");
+        assert_eq!(left.vx, -5.0f32 * 0.95);
+        assert_eq!(left.vy, -2.5f32 * 0.95);
+        let dl = pool2.slot(0);
+        assert!(dl.active);
+        assert_eq!(dl.dust_type, 226);
+        assert!(dl.no_gravity);
+        assert_eq!(dl.velocity, Vec2::new(-5.0 / 5.0, -2.5 / 5.0));
+        let (lx, ly) = rotated_by(10.0, 10.0, left.rotation);
+        assert_eq!(dl.position, Vec2::new(120.0 + lx, 115.0 + ly));
     }
 
     /// `FindFrame` case 388 (`:72649-72660`) - the 2-frame 6-tick loop;
@@ -1607,10 +1676,17 @@ mod tests {
         assert_eq!(corite_find_frame(6, 3.0, 3.0, 1.0), (6, 3.0));
         // State -2: > 12 counter, wrap at row > 7 → 5.
         assert_eq!(corite_find_frame(7, 12.0, -2.0, 0.0), (5, 0.0));
+        // STRICT boundary: post-increment exactly 6.0 / 12.0 must HOLD
+        // (a `>=` regression advances here and fails), and the next tick
+        // advances.
+        assert_eq!(corite_find_frame(0, 5.0, 0.0, 0.0), (0, 6.0));
+        assert_eq!(corite_find_frame(6, 11.0, -2.0, 0.0), (6, 12.0));
+        assert_eq!(corite_find_frame(0, 6.0, 0.0, 0.0), (1, 0.0));
+        assert_eq!(corite_find_frame(6, 12.0, -2.0, 0.0), (7, 0.0));
     }
 
     /// The HitEffect bounds: the 388's INT product `lifeMax * 50`
-    /// (`:84474`) vs the 418's `dmg / lifeMax * 20` (`:82963`) — the
+    /// (`NPC.cs:85585`) vs the 418's `dmg / lifeMax * 20` (`NPC.cs:84014`) — the
     /// same dmg/lifeMax gives 1 vs 10 dusts.
     #[test]
     fn s1_d_3_s74_the_hit_dust_bounds_differ() {
@@ -1672,10 +1748,11 @@ mod tests {
     }
 
     /// `:35766-35769` — the TIME-based dash exit half: `ai[1] >= 30` AND
-    /// the player farther than `turn_dist` AND BELOW the NPC. The
+    /// the player farther than `turn_dist` AND ABOVE the NPC (the NPC
+    /// centre sits below the player: `Center.Y > player.Center.Y`). The
     /// speed-floor exit is untouched (the dash is fast).
     #[test]
-    fn s1_d_3_s74_the_time_dash_exit_needs_the_below_player() {
+    fn s1_d_3_s74_the_time_dash_exit_needs_the_above_player() {
         let w = air();
         let mut pool = DustPool::new();
         let c = menu_ctx();
@@ -1941,9 +2018,104 @@ mod tests {
                     );
                 }
             }
-            let spawned =
-                pool.slots().iter().filter(|d| d.active && d.dust_type == 6).count() as u32;
-            assert_eq!(spawned, expected, "state 2 keeps Next(3) < 2 per gate");
+            let spawned: Vec<Vec2> = pool
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 6)
+                .map(|d| d.position)
+                .collect();
+            let expected_pos: Vec<Vec2> = mpool
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 6)
+                .map(|d| d.position)
+                .collect();
+            assert_eq!(
+                spawned.len() as u32,
+                expected,
+                "state 2 keeps Next(3) < 2 per gate"
+            );
+            assert_eq!(
+                spawned, expected_pos,
+                "state 2 spawns inside the 60x60 (cx-30, cy-30) box (seed {seed})"
+            );
+            for p in &spawned {
+                assert!(
+                    p.x >= cx - 30.0 + 4.0
+                        && p.x <= cx + 30.0
+                        && p.y >= cy - 30.0 + 4.0
+                        && p.y <= cy + 30.0,
+                    "state-2 ember position {p:?} must lie in [cx-30, cx+30]"
+                );
+            }
+        }
+        // Control: state 4 keeps the half-20 box (40x40 at (cx-20, cy-20))
+        // and the Next(3) < 1 gate — the same surface with half 20.
+        for seed in 0..21i32 {
+            let mut pool = DustPool::new();
+            let mut rng = UnifiedRandom::new(seed);
+            let peek = rng.clone();
+            let mut n = corite(100.0, 100.0);
+            n.ai[0] = 4.0;
+            n.ai[1] = 30.0;
+            n.vx = 9.0;
+            n.vy = 0.0;
+            let (cx, cy) = n.center();
+            let (vx0, vy0) = (n.vx, n.vy);
+            let mut env = Style74Env {
+                world: &w,
+                players: &players,
+                ticker: 0,
+                dust: &mut pool,
+                dust_ctx: &c,
+                rng: &mut rng,
+                difficulty: 1.0,
+            };
+            style74_step(&mut n, &mut env);
+            assert_eq!(n.ai[0], 4.0, "the cooldown stays");
+            let mut mirror = peek;
+            let mut mpool = DustPool::new();
+            let mut expected = 0u32;
+            for _ in 0..2 {
+                if mirror.next_max(3) < 1 {
+                    expected += 1;
+                    let _ = mpool.new_dust(
+                        &mut mirror,
+                        &c,
+                        &w,
+                        Vec2::new(cx - 20.0, cy - 20.0),
+                        40,
+                        40,
+                        6,
+                        vx0 * 0.5,
+                        vy0 * 0.5,
+                        90,
+                        Color::default(),
+                        1.5,
+                    );
+                }
+            }
+            let spawned: Vec<Vec2> = pool
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 6)
+                .map(|d| d.position)
+                .collect();
+            let expected_pos: Vec<Vec2> = mpool
+                .slots()
+                .iter()
+                .filter(|d| d.active && d.dust_type == 6)
+                .map(|d| d.position)
+                .collect();
+            assert_eq!(
+                spawned.len() as u32,
+                expected,
+                "state 4 keeps Next(3) < 1 per gate (seed {seed})"
+            );
+            assert_eq!(
+                spawned, expected_pos,
+                "state 4 spawns inside the 40x40 (cx-20, cy-20) box (seed {seed})"
+            );
         }
     }
 }

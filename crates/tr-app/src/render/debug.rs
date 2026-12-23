@@ -13,12 +13,15 @@ const TEXT: [f32; 4] = [0.85, 0.90, 0.95, 1.0];
 const ACCENT: [f32; 4] = [0.45, 0.85, 0.55, 1.0];
 const WARN: [f32; 4] = [0.95, 0.70, 0.30, 1.0];
 
-/// Static overlay text, built once instead of every frame (G4).
+/// Static overlay text cache; rebuilt whenever the world or atlas stats change (G4).
 #[derive(Default)]
 pub(crate) struct DebugCache {
     ready: bool,
     gpu_line: String,
     world_line: String,
+    /// Inputs the cached lines were built from: (world display name, tile memory
+    /// bytes, width, height, atlas stats). A replaced world/atlas invalidates it.
+    key: Option<(String, usize, i32, i32, (u32, u32, usize, usize))>,
 }
 
 /// Accumulates per-phase numbers for `TR_STATS` and prints them every 120 frames.
@@ -94,7 +97,16 @@ pub(crate) fn draw_debug(
     rain_drops: usize,
     snow_flakes: usize,
 ) {
-    if !cache.ready {
+    let world_name = display_name(&world.name);
+    let world_mem = world.memory_bytes();
+    let key = (
+        world_name,
+        world_mem,
+        world.width,
+        world.height,
+        atlas_stats,
+    );
+    if !cache.ready || cache.key.as_ref() != Some(&key) {
         let info = gpu.adapter.get_info();
         cache.gpu_line = format!(
             "gpu {} [{:?}]   sheets {}",
@@ -102,12 +114,13 @@ pub(crate) fn draw_debug(
         );
         cache.world_line = format!(
             "world '{}'   tile mem {:.0} MB   atlas {}x{} ({:.0} MB)",
-            display_name(&world.name),
-            world.memory_bytes() as f32 / 1e6,
+            key.0,
+            world_mem as f32 / 1e6,
             atlas_stats.0,
             atlas_stats.1,
             atlas_stats.2 as f32 / 1e6,
         );
+        cache.key = Some(key);
         cache.ready = true;
     }
     let scale = 2.0;
@@ -235,7 +248,12 @@ pub(crate) fn draw_debug(
         WARN,
     ));
 
-    let panel_w = 760.0;
+    // Fit the panel to the widest row (12 px padding each side), never narrower
+    // than the 760 px base used by the frame-time graph.
+    let panel_w = lines
+        .iter()
+        .map(|(text, _)| r.text_width(text, scale) + 24.0)
+        .fold(760.0f32, f32::max);
     let graph_h = 48.0;
     let panel_h = 14.0 + lines.len() as f32 * line_h + graph_h + 10.0;
     let x = 14.0;

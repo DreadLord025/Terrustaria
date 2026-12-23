@@ -440,7 +440,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
             }
             // `:68326` — frame.Y = num * row (the row IS the state).
         }
-        // `case 566`/`case 567` (`NPC.cs:68436-68437` → `:67561-67583`):
+        // `case 566`/`case 567` (`NPC.cs:68436-68437` → `:68438-68460`):
         // the grounded walk — the vy == 0 sprite copy (`:68438-68441`),
         // the air-OR-backpedal row-8 pin (`:68442-68447`), the idle
         // row-0 snap (`:68448-68453`), the |vx| accumulator with the
@@ -496,7 +496,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 }
                 // `:67905` — the UNCONDITIONAL sprite copy.
                 s.sprite_dir = i.direction;
-                // `:67910-67036`.
+                // `:67910-67911`.
                 s.row = 7;
                 s.counter += 1.0;
                 // `:67912-68101` — the 27 rungs, row per k = 1..27:
@@ -546,7 +546,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
             }
             s.row = (s.counter / 8.0) as i32 as u32;
         }
-        // `case 570`/`case 571` (`NPC.cs:67711-67712` → `:68591-68633`):
+        // `case 570`/`case 571` (`NPC.cs:68589-68590` → `:68591-68633`):
         // the ai[1] > 0 && ai[0] > 0 attack ladder (`:68591-68609`) +
         // the walk (`:68611-68632`). The ladder: the UNCONDITIONAL
         // sprite copy, the row outside 10..15 OR ai[1] == 59 resets to
@@ -600,12 +600,12 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
             }
             s.row = (s.counter / 8.0 + 2.0) as i32 as u32;
         }
-        // `case 564`/`case 565` (`NPC.cs:67998-67999` → `:68000-68421`):
+        // `case 564`/`case 565` (`NPC.cs:68877-68878` → `:68879-69301`):
         // the RAW-`frame.Y` GRID machine (`s.row` holds the raw cell
-        // index — the draw samples the 5x9 grid `Main.cs:23890`, NOT
-        // the strip; the wiring is gated on the grid-draw seam, the
-        // module header). The frame.Width/Height = 80 override
-        // (`:68002-68003`) is draw-side (the port's grid UV owns it).
+        // index — the draw samples the 5x9 grid `Main.cs:24378`, NOT
+        // the strip; wired through `render/entities.rs`'s
+        // `dark_mage_frame_uv`). The frame.Width/Height = 80 override
+        // (`:68881-68882`) is draw-side (the port's grid UV owns it).
         // The ai[0] > 0 && ai[1] == 0/1/2 ladders (`:68883-69289`):
         // each the entry out-of-band counter-zero (LIVE — the ++
         // follows, no overwrite), the base-cell snap, the ++counter,
@@ -616,16 +616,16 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
         // UNCONDITIONAL in every ladder branch.
         FindFrameExtra12Kind::DD2DarkMageT1 | FindFrameExtra12Kind::DD2DarkMageT3 => {
             if i.ai0 > 0.0 && i.ai1 == 0.0 {
-                // `:68004-68113` — the summon ladder (7-tick).
+                // `:68883-68992` — the summon ladder (7-tick).
                 s.sprite_dir = i.direction;
-                // `:68007-68010` — the entry gate (LIVE counter reset).
+                // `:68886-68889` — the entry gate (LIVE counter reset).
                 if s.row < 5 || s.row > 13 {
                     s.counter = 0.0;
                 }
-                // `:68011-68012`.
+                // `:68890-68891`.
                 s.row = 5;
                 s.counter += 1.0;
-                // `:68013-68104` — the 13 rungs at 7*k (k 1..13):
+                // `:68892-68988` — the 13 rungs at 7*k (k 1..13):
                 // 6/7 then 5/6/7 x2 then 8/9/10/11/12.
                 const SUMMON: [u32; 13] = [6, 7, 5, 6, 7, 5, 6, 7, 8, 9, 10, 11, 12];
                 for k in 1..=13usize {
@@ -633,7 +633,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                         s.row = SUMMON[k - 1];
                     }
                 }
-                // `:68105-68112` — the >= 7*14 = 98 reset-to-5 + zero.
+                // `:68989-68991` — the >= 7*14 = 98 reset-to-5 + zero.
                 if s.counter >= 98.0 {
                     s.row = 5;
                     s.counter = 0.0;
@@ -641,16 +641,16 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             if i.ai0 > 0.0 && i.ai1 == 1.0 {
-                // `:68114-68237` — the attack ladder (8-tick).
+                // `:68993-69116` — the attack ladder (8-tick).
                 s.sprite_dir = i.direction;
-                // `:68117-68120`.
+                // `:68996-68999`.
                 if s.row < 13 || s.row > 25 {
                     s.counter = 0.0;
                 }
-                // `:68121-68122`.
+                // `:69000-69001`.
                 s.row = 13;
                 s.counter += 1.0;
-                // `:68123-68228` — the 15 rungs at 8*k (k 1..15):
+                // `:69002-69112` — the 15 rungs at 8*k (k 1..15):
                 // 14..20 then 18/19/20 then 21..25.
                 const ATTACK: [u32; 15] =
                     [14, 15, 16, 17, 18, 19, 20, 18, 19, 20, 21, 22, 23, 24, 25];
@@ -659,7 +659,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                         s.row = ATTACK[k - 1];
                     }
                 }
-                // `:68229-68236` — the >= 8*16 = 128 reset-to-14 + zero.
+                // `:69113-69115` — the >= 8*16 = 128 reset-to-14 + zero.
                 if s.counter >= 128.0 {
                     s.row = 14;
                     s.counter = 0.0;
@@ -667,16 +667,16 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                 return;
             }
             if i.ai0 > 0.0 && i.ai1 == 2.0 {
-                // `:68238-68410` — the gate ladder (8-tick).
+                // `:69117-69289` — the gate ladder (8-tick).
                 s.sprite_dir = i.direction;
-                // `:68241-68244`.
+                // `:69120-69123`.
                 if s.row < 26 || s.row > 40 {
                     s.counter = 0.0;
                 }
-                // `:68245-68246`.
+                // `:69124-69125`.
                 s.row = 26;
                 s.counter += 1.0;
-                // `:68247-68400` — the 22 rungs at 8*k (k 1..22):
+                // `:69126-69285` — the 22 rungs at 8*k (k 1..22):
                 // 27/28/29 then 26/27/28/29 x2 then 30..40.
                 const GATE: [u32; 22] = [
                     27, 28, 29, 26, 27, 28, 29, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35,
@@ -687,7 +687,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                         s.row = GATE[k - 1];
                     }
                 }
-                // `:68402-68409` — the >= 8*23 = 184 reset-to-26 + zero.
+                // `:69286-69288` — the >= 8*23 = 184 reset-to-26 + zero.
                 if s.counter >= 184.0 {
                     s.row = 26;
                     s.counter = 0.0;
@@ -709,10 +709,10 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
         }
         // `case 576`/`case 577` (`NPC.cs:68461-68462` → `:68463-68588`):
         // the RAW-`frame.Y` GRID machine (`s.row` holds the raw cell —
-        // the draw samples the 5x10 grid `Main.cs:23792`; the wiring is
-        // gated on the grid-draw seam). The frame.Width = 80 override
+        // the draw samples the 5x10 grid `Main.cs:24271`; wired through
+        // `render/entities.rs`'s `ogre_frame_uv`). The frame.Width = 80 override
         // (`:68465`) is draw-side. The entry gate reads the RAW cell
-        // (`num144 = this.frame.Y` `:68464` — cell-index comparisons,
+        // (`num145 = this.frame.Y` `:68464` — cell-index comparisons,
         // NOT pixel). The ai[0] > 0 && ai[1] == 0/2/1 ladders
         // (`:68466-68559`): the stomp (variable strides 4/8/2), the
         // pound (the entry snap to 39, the counter-HOLD at 38 and at
@@ -730,7 +730,7 @@ pub fn find_frame_extra12(kind: FindFrameExtra12Kind, s: &mut FrameState, i: &Fr
                     s.row = 11;
                     s.counter = 0.0;
                 }
-                // `:68474-68482` — num145 = 4, the 13/19 = 8 and the
+                // `:68474-68482` — num146 = 4, the 13/19 = 8 and the
                 // 14/18 = 2 overrides.
                 let stride = if s.row == 13 || s.row == 19 {
                     8.0
