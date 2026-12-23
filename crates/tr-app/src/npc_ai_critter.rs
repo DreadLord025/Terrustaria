@@ -709,15 +709,22 @@ pub fn critter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
         }
     }
     // The generic gravity + tile-collision integration (`NPC.UpdateNPC`'s
-    // tail, `:90465-90493` — the critters have no noTileCollide/noGravity).
-    npc.vy = (npc.vy + GRAVITY).min(MAX_FALL);
-    // `:92538`/`:92605` — the pre-move oldVelocity/oldPosition stamps the
-    // next tick's stuck-flip test reads (the critter path owns its own
-    // integration, so it must latch them here).
+    // tail, `:91614` -> `:91704-91711`, `:93820-93827` — the critters have
+    // `noTileCollide = noGravity = false`). `UpdateNPC_UpdateGravity`
+    // (`:92134-92212`) is depth-scaled (`num2` 0.25..1) and wet-aware
+    // (water 0.2/cap 7, honey 0.1/cap 4, shimmer 0.15/cap 5.5), with the
+    // aiStyle-7 `ai[0] == 25` zero; `apply_depth_gravity` is the port.
+    npc.apply_depth_gravity(world);
+    // `NPC.cs:92605`/`:93820-93827` — the pre-move oldVelocity/oldPosition
+    // stamps the next tick's stuck-flip test reads (the critter path owns
+    // its own integration, so it must latch them here), and the collide
+    // flags reset before the move.
     npc.old_vx = npc.vx;
     npc.old_vy = npc.vy;
     npc.old_x = npc.x;
     npc.old_y = npc.y;
+    npc.collide_x = false;
+    npc.collide_y = false;
     let nx = npc.x + npc.vx;
     if !crate::player::collides_rect(world, nx, npc.y, w, h) {
         npc.x = nx;
@@ -736,6 +743,11 @@ pub fn critter_ai(npc: &mut Npc, world: &World, player: &Player, rng: &mut Unifi
     } else {
         npc.vy = 0.0;
     }
+    // `NPC.cs:93880-93887` — `Collision_MoveWhileDry` latches `collideX` /
+    // `collideY` when the tile collision changed that axis' velocity (the
+    // GoldFrog wet wall bounce `:55800-55805` reads `collideX` next tick).
+    npc.collide_x = npc.old_vx != npc.vx;
+    npc.collide_y = npc.old_vy != npc.vy;
 }
 
 /// The `:54709-54788` probe-hop ladder: `tileSafely5` (two rows above the

@@ -204,9 +204,10 @@ pub fn spazmatism_ai(
     env: &Style31Env,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
 ) {
     debug_assert_eq!(npc.kind, NpcKind::Spazmatism);
-    ai_body(npc, world, player, rng, env, dust, dust_ctx);
+    ai_body(npc, world, player, rng, env, dust, dust_ctx, gore);
     // The C#'s `return`s leave `AI()` only — `NPC.Update`'s
     // `noTileCollide` integration (`:90494-90498`) still runs.
     npc.old_vx = npc.vx;
@@ -227,6 +228,7 @@ fn ai_body(
     env: &Style31Env,
     dust: &mut tr_core::particles::DustPool,
     dust_ctx: &tr_core::particles::SpawnCtx,
+    gore: &mut tr_core::gore::GorePool,
 ) {
     let (w, h) = npc.size();
     // `:27017-27020` — the invalid-target retarget.
@@ -310,8 +312,10 @@ fn ai_body(
         let oy = -250.0 * 0.75;
         vector42 = (q.center_x + ox * c - oy * s, q.center_y + ox * s + oy * c);
     }
-    // `:27099` — `reflectsProjectiles = false`: constant-false without
-    // the Mech Queen, the port's default (the module note).
+    // `:27099` (`:27291` 1.4.6.2) — the unconditional every-tick
+    // `reflectsProjectiles = false`; the spin arm re-arms it under the
+    // Mech Queen (`:27522-27525`). A stale `true` never survives a tick.
+    npc.reflects_projectiles = false;
     // `:27100-27105` — the day/dead flee: rise 0.04/tick, arm the
     // 10-tick despawn, leave the machine (the integration still runs).
     // The gate is `Main.IsItDay() | dead3` (`:27292`).
@@ -493,8 +497,10 @@ fn ai_body(
         return;
     }
     if npc.ai[0] == 1.0 || npc.ai[0] == 2.0 {
-        // `:27328-27331` — the queen's spin reflects projectiles (no
-        // port flag; the module note).
+        // `:27522-27525` — the queen's spin reflects projectiles.
+        if env.mech_queen.is_some() {
+            npc.reflects_projectiles = true;
+        }
         // `:27332-27347` — the spin ramp: +0.005 up to 0.5 (phase 1),
         // -0.005 down to 0 (phase 2).
         if npc.ai[0] == 1.0 {
@@ -518,23 +524,28 @@ fn ai_body(
             if npc.ai[0] == 3.0 {
                 npc.ai[2] = 0.0;
             } else {
-                // `:27360-27371` — the transition burst: the hit cue 3
-                // (`:27554`) then the gore/dust visuals, then the roar 15
-                // (`:27565`). The visuals are skipped but their draws
-                // stay, in order: per gore the two argument draws THEN
-                // the two `NewGore` velocity kicks (`Gore.cs:1401-1402`),
-                // 2 x 3 gores, then 20 dusts x 2.
+                // `:27554-27560` — the transition burst: the hit cue 3
+                // (`:27554`) then the six gores (2 x {144, 7, 6}) into the
+                // live pool, then the 20 dusts, then the roar 15
+                // (`:27565`). Per gore the two argument draws THEN the two
+                // `NewGore` velocity kicks (`Gore.cs:1327-1328`).
                 npc.wants_sound.push(crate::npc::NpcSoundRequest {
                     cue: crate::npc::NpcSoundCue::NpcHit(1),
                     x: npc.x,
                     y: npc.y,
                 });
                 for _ in 0..2 {
-                    for _ in 0..3 {
-                        let _gx = rng.next_range(-30, 31) as f32 * 0.2;
-                        let _gy = rng.next_range(-30, 31) as f32 * 0.2;
-                        rng.next_range(10, 31);
-                        rng.next_range(-20, 21);
+                    for gore_type in [144, 7, 6] {
+                        let gx = rng.next_range(-30, 31) as f32 * 0.2;
+                        let gy = rng.next_range(-30, 31) as f32 * 0.2;
+                        gore.new_gore(
+                            rng,
+                            world,
+                            glam::Vec2::new(npc.x, npc.y),
+                            glam::Vec2::new(gx, gy),
+                            gore_type,
+                            1.0,
+                        );
                     }
                 }
                 // W4-e2 (site 27369): the 20 type-5 dusts spawn on the
@@ -564,10 +575,13 @@ fn ai_body(
     }
     // `:27581-27583` — phase 3: the HitSound write is a documented skip
     // (the static cue table); the damage/defense writes ride the
-    // overrides. `defDamage` 50 / `defDefense` 10 are the case-126
-    // `SetDefaults` values (`NPC.cs:10584-10585`): (int)(50 * 1.5) = 75,
+    // overrides. C# reads the LIVE difficulty-scaled `defDamage` and
+    // `defDefense` 10 (`NPC.cs:10584-10585`): (int)(defDamage * 1.5),
     // 10 + 18 = 28.
-    npc.damage_override = Some((50.0f64 * 1.5) as i32);
+    let def_damage = npc
+        .difficulty_damage
+        .unwrap_or_else(|| npc.kind.contact_damage());
+    npc.damage_override = Some((def_damage as f64 * 1.5) as i32);
     npc.defense_override = Some(10 + 18);
     if npc.ai[1] == 0.0 {
         // `:27392-27401` — the approach: speed 4, accel 0.1, the ±180
@@ -903,7 +917,7 @@ mod tests {
         // Park well outside the band, on the short side.
         n.rotation = aim + 1.0;
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert!(
             (n.rotation - (aim + 1.0 - 0.15)).abs() < 1e-5,
             "the turn steps 0.15 toward the aim: {}",
@@ -918,7 +932,7 @@ mod tests {
         n.vx = 0.0;
         n.vy = 0.0;
         n.rotation = aim + 0.05;
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.rotation, aim, "the snap band lands on the aim");
     }
 
@@ -933,7 +947,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let mut witness = rng.clone();
         let _gate = witness.next_max(5);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(rng.peek(), witness.peek(), "exactly one draw, in order");
     }
 
@@ -948,7 +962,7 @@ mod tests {
         let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
         let (x0, y0) = (n.x, n.y);
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.vy, -0.04);
         assert_eq!(n.despawn_timer, 10);
         assert_eq!(n.ai, [0.0; 4], "the day gate precedes the phases");
@@ -970,7 +984,7 @@ mod tests {
         // left of the player's centre.
         let mut n = spaz(20.0 * TILE_PX, 60.0 * TILE_PX);
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         let (cx, cy) = (20.0 * TILE_PX + 50.0, 60.0 * TILE_PX + 55.0);
         let (pcx, pcy) = p.center();
         let dx = pcx - 400.0 - cx;
@@ -983,7 +997,7 @@ mod tests {
         // the target is positive, so the accel lands twice.
         n.vx = -0.5;
         n.vy = 0.0;
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert!((n.vx - (-0.5 + 0.8)).abs() < 1e-4, "double-add: {}", n.vx);
     }
 
@@ -997,7 +1011,7 @@ mod tests {
         n.ai = [0.0, 0.0, 599.0, 30.0];
         n.target = 0;
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.ai[1], 1.0);
         assert_eq!(n.ai[2], 0.0);
         assert_eq!(n.ai[3], 0.0);
@@ -1020,7 +1034,7 @@ mod tests {
         let jx = witness.next_range(-40, 41) as f32 * 0.05;
         let jy = witness.next_range(-40, 41) as f32 * 0.05;
         let (cx, cy) = (n.x + 50.0, n.y + 55.0);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(rng.peek(), witness.peek(), "gate + X + Y, in order");
         assert_eq!(n.ai[3], 0.0, "the shot resets the timer");
         assert_eq!(n.wants_hostile_shot.len(), 1);
@@ -1044,7 +1058,7 @@ mod tests {
         let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
         n.ai = [0.0, 1.0, 0.0, 0.0];
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         let speed = (n.vx * n.vx + n.vy * n.vy).sqrt();
         assert!((speed - 13.0).abs() < 1e-3, "speed {speed}");
         assert_eq!(n.ai[1], 2.0);
@@ -1054,7 +1068,7 @@ mod tests {
         e.ai = [0.0, 1.0, 0.0, 0.0];
         e.hp = e.max_hp * 4 / 10; // 40% — under every band
         let expert = Style31Env { expert: true, ..env() };
-        spazmatism_ai(&mut e, &w, &p, &mut rng, &expert, &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut e, &w, &p, &mut rng, &expert, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         let speed = (e.vx * e.vx + e.vy * e.vy).sqrt();
         assert!((speed - 15.8).abs() < 1e-3, "expert speed {speed}");
     }
@@ -1071,18 +1085,18 @@ mod tests {
         n.vx = 10.0;
         n.vy = 0.0;
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.vx, 9.0, "the 8th tick damps 0.9");
         // Before the 8th: the rotation rides the velocity, no damp.
         n.ai = [0.0, 2.0, 0.0, 0.0];
         n.vx = 10.0;
         n.vy = 0.0;
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.vx, 10.0);
         assert!((n.rotation - (0.0f32.atan2(10.0) - 1.57)).abs() < 1e-5);
         // The 42-tick wrap: dash 10 returns to the hover.
         n.ai = [0.0, 2.0, 41.0, 9.0];
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!((n.ai[1], n.ai[2], n.ai[3]), (0.0, 0.0, 0.0));
         assert_eq!(n.target, 255, "ClearTarget on the cycle");
     }
@@ -1097,7 +1111,7 @@ mod tests {
         n.hp = n.max_hp * 39 / 100;
         n.ai = [0.0, 2.0, 12.0, 4.0];
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.ai, [1.0, 0.0, 0.0, 0.0]);
         assert!(n.net_update);
     }
@@ -1117,7 +1131,7 @@ mod tests {
         let mut witness = rng.clone();
         witness_drip(&mut witness, wpc as i32, hpc);
         witness_spin_tick(&mut witness, wpc as i32, hpc as i32);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(rng.peek(), witness.peek(), "drip gate + spin pair");
         assert!((n.ai[2] - 0.005).abs() < 1e-6, "the ramp steps 0.005");
         // The transition into phase 2: the 6 gores (2 × 3, each with its
@@ -1142,7 +1156,7 @@ mod tests {
             witness_dust(&mut witness, wpc as i32, hpc as i32);
         }
         witness_spin_tick(&mut witness, wpc as i32, hpc as i32);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.ai[0], 2.0);
         assert_eq!(n.ai[1], 0.0);
         assert_eq!(rng.peek(), witness.peek(), "burst + pair, in order");
@@ -1151,14 +1165,15 @@ mod tests {
         let mut witness = rng.clone();
         witness_drip(&mut witness, wpc as i32, hpc);
         witness_spin_tick(&mut witness, wpc as i32, hpc as i32);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.ai[0], 3.0);
         assert_eq!(n.ai[2], 0.0, "the phase-3 entry zeroes the spin");
         assert_eq!(rng.peek(), witness.peek(), "no burst into phase 3");
     }
 
-    /// Phase 3's stat writes (`:27581-27583`): damage 75, defense 28,
-    /// every tick of the phase.
+    /// Phase 3's stat writes (`:27581-27583`): (int)(defDamage * 1.5),
+    /// defense 28, every tick of the phase. defDamage is the live
+    /// difficulty-scaled value (`npc.difficulty_damage`, Classic 50).
     #[test]
     fn s1_d_3_a31_phase_three_writes_the_damage_and_defense() {
         let w = world();
@@ -1166,10 +1181,18 @@ mod tests {
         let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
         n.ai = [3.0, 0.0, 0.0, 0.0];
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.damage_override, Some(75), "(int)(50 * 1.5)");
         assert_eq!(n.defense_override, Some(28), "10 + 18");
         assert_eq!(n.defense(), 28);
+        // Expert: the scaled defDamage (100) drives the override, not 50.
+        let mut e = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
+        e.ai = [3.0, 0.0, 0.0, 0.0];
+        e.difficulty_damage = Some(100);
+        let expert = Style31Env { expert: true, ..env() };
+        spazmatism_ai(&mut e, &w, &p, &mut rng, &expert, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
+        assert_eq!(e.damage_override, Some(150), "(int)(100 * 1.5)");
+        assert_eq!(e.defense_override, Some(28), "defense is not scaled");
     }
 
     /// RNG witness + laser shape (`:27514-27538`): the eye fire (101)
@@ -1188,7 +1211,7 @@ mod tests {
         let _gate = witness.next_max(5);
         let jy = witness.next_range(-40, 41) as f32 * 0.01;
         let jx = witness.next_range(-40, 41) as f32 * 0.01;
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(rng.peek(), witness.peek(), "gate + Y + X, in order");
         assert_eq!(n.local_ai[1], 0.0, "the laser resets the timer");
         assert_eq!(n.wants_hostile_shot.len(), 1);
@@ -1224,7 +1247,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(42);
         let mut witness = rng.clone();
         let _gate = witness.next_max(5);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(rng.peek(), witness.peek(), "only the dust gate drew");
         assert_eq!(n.local_ai[1], 8.0, "the timer never advanced");
         assert!(n.wants_hostile_shot.is_empty());
@@ -1240,7 +1263,7 @@ mod tests {
         let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
         n.ai = [3.0, 1.0, 0.0, 0.0];
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         let speed = (n.vx * n.vx + n.vy * n.vy).sqrt();
         assert!((speed - 14.0).abs() < 1e-3, "speed {speed}");
         assert_eq!(n.ai[1], 2.0);
@@ -1249,12 +1272,12 @@ mod tests {
         e.ai = [3.0, 2.0, 49.0, 0.0];
         e.vx = 10.0;
         let expert = Style31Env { expert: true, ..env() };
-        spazmatism_ai(&mut e, &w, &p, &mut rng, &expert, &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut e, &w, &p, &mut rng, &expert, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(e.ai[2], 50.5, "49 + 1 + 0.5");
         assert!((e.vx - 9.3).abs() < 1e-4, "the 0.93 damp: {}", e.vx);
         // The six-dash wrap.
         n.ai = [3.0, 2.0, 79.0, 5.0];
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!((n.ai[1], n.ai[2], n.ai[3]), (0.0, 0.0, 0.0));
         assert_eq!(n.target, 255);
     }
@@ -1270,16 +1293,61 @@ mod tests {
         n.despawn_timer = 5;
         let twins = Style31Env { twin_time_lefts: &[300, 120], ..env() };
         let mut rng = UnifiedRandom::new(7);
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &twins, &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &twins, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         // 300 - 1 = 299 raises 5; 120 - 1 = 119 cannot lower it.
         assert_eq!(n.despawn_timer, 299);
         // The -1 sentinel: no active timer, no raise.
         n.despawn_timer = -1;
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &twins, &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &twins, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.despawn_timer, -1);
         // A healthy timer (>= 10) skips the loop.
         n.despawn_timer = 50;
-        spazmatism_ai(&mut n, &w, &p, &mut rng, &twins, &mut tr_core::particles::DustPool::new(), &dctx());
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &twins, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
         assert_eq!(n.despawn_timer, 50);
+    }
+
+    /// `reflectsProjectiles = false` (`:27291` = 1.4.6.2 `:27522-27525`):
+    /// the reset runs every tick before the day gate/phases, so a stale
+    /// `true` clears outside the queen's spin arm; the spin arm re-arms
+    /// it only under the queen.
+    #[test]
+    fn s1_d_3_a31_the_reflect_flag_resets_every_tick_and_rearms_only_under_the_queen() {
+        let w = world();
+        let p = player(&w);
+        let mut rng = UnifiedRandom::new(7);
+        let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
+        n.reflects_projectiles = true;
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
+        assert!(!n.reflects_projectiles, "the every-tick reset clears a stale flag");
+        let queen = Style31Env {
+            mech_queen: Some(MechQueenAnchor { center_x: 1200.0, center_y: 900.0, vx: 4.0 }),
+            ..env()
+        };
+        n.ai[0] = 1.0; // the spin-up arm
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &queen, &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
+        assert!(n.reflects_projectiles, "the spin arm re-arms under the queen");
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut tr_core::gore::GorePool::new());
+        assert!(!n.reflects_projectiles, "without the queen the spin arm leaves it false");
+    }
+
+    /// The spin hand-off (`:27555-27560`): six gores (2 x {144, 7, 6})
+    /// land in the live pool at the NPC position.
+    #[test]
+    fn s1_d_3_a31_the_spin_handoff_spawns_six_gores() {
+        let w = world();
+        let p = player(&w);
+        let mut n = spaz(60.0 * TILE_PX, 60.0 * TILE_PX);
+        n.ai = [1.0, 99.0, 0.5, 0.0];
+        let mut rng = UnifiedRandom::new(42);
+        let mut gore = tr_core::gore::GorePool::new();
+        spazmatism_ai(&mut n, &w, &p, &mut rng, &env(), &mut tr_core::particles::DustPool::new(), &dctx(), &mut gore);
+        assert_eq!(n.ai[0], 2.0);
+        let live: Vec<i32> = gore
+            .slots()
+            .iter()
+            .filter(|g| g.active)
+            .map(|g| g.gore_type)
+            .collect();
+        assert_eq!(live, vec![144, 7, 6, 144, 7, 6], "2 x {{144, 7, 6}}");
     }
 }

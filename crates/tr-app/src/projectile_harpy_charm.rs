@@ -452,11 +452,9 @@ pub(crate) fn charm_tail(p: &mut Projectile, world: &World, npcs: &[Npc], immune
 /// `owner < 255 && !trap`). Sets BOTH bits on every hit of a player-owned
 /// aiStyle-1 arrow (preserving the other ai[2] bits) and flags the sync.
 ///
-/// Cross-file remainder (F470 report): `projectile.rs`'s DamageNPC
-/// equivalents - `damage_pve` after `tag_on_hit` (`:34745`, C# `:13639`)
-/// and `damage_pve_boxed_world` after the `strike_npc_damage`/`strike_projectile`
-/// strike (`:35351`) - must call this with their `owned_by_someone`.
-#[allow(dead_code)] // cross-file call site in projectile.rs pending (F470)
+/// Wired into `projectile.rs`'s DamageNPC equivalents: `damage_pve`
+/// right after `tag_on_hit` (C# `:13639`) and `damage_pve_boxed_world`
+/// right after `strike_projectile` (C# `:13630`/`:13641`).
 pub(crate) fn damage_npc_on_hit(p: &mut Projectile, owned_by_someone: bool) {
     if p.arrow && owned_by_someone && proj_data(p.kind).map_or(0, |d| d.ai_style) == 1 {
         let b = bits(p) | HARPY_CHARMED | HARPY_CHARM_CONSUMED;

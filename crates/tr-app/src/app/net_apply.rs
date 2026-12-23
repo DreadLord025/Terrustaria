@@ -87,15 +87,17 @@ fn entity_cell_blocked(
     }
     npcs.iter().any(|n| {
         let (w, h) = n.kind.size();
-        // `Collision.cs:1377`: `new Rectangle((int)npc.position.X,
-        // (int)npc.position.Y, npc.width, npc.height)` — the NPC box truncates
-        // its position like the player arm above (c0232).
-        overlaps((n.x as i32) as f32, (n.y as i32) as f32, w, h)
+        // `Collision.cs:1377`: `Main.npc[l].active && ...` with
+        // `new Rectangle((int)npc.position.X, (int)npc.position.Y, npc.width,
+        // npc.height)` — the port's `active` is `hp > 0` (a dead NPC stays in
+        // `app.npcs` until the retain), and the box truncates its position
+        // like the player arm above (c0232).
+        n.hp > 0 && overlaps((n.x as i32) as f32, (n.y as i32) as f32, w, h)
     })
 }
 
 /// The `17` reader's `Chest.DestroyChest` half of
-/// `CheckTileBreakability2_ShouldTileSurvive` (`WorldGen.cs:62487-62528`):
+/// `CheckTileBreakability2_ShouldTileSurvive` (`WorldGen.cs:63092-63137`):
 /// a stocked chest 21/467 or dresser 88 refuses the placement overwrite
 /// (`flag16 = true`, the host answers `SendTileSquare(-1, x, y, 5)`); an
 /// empty one is destroyed (the store entry removed, the local open index
@@ -103,12 +105,12 @@ fn entity_cell_blocked(
 /// twin (`tr-core/edit/kill.rs:965-1001`): the display doll / hat rack keeps
 /// the cell standing while its tile entity holds any real item
 /// (`!TEDisplayDoll.IsBreakable` / `!TEHatRack.IsBreakable`,
-/// `:62519-62526`). Returns `true` when the tile SURVIVES.
+/// `:63128-63135`). Returns `true` when the tile SURVIVES.
 fn should_tile_survive(app: &mut App, x: i32, y: i32) -> bool {
     let Some(t) = app.world.tile(x, y).copied() else {
         return false;
     };
-    // `:62519-62526` — 470/475: `!IsBreakable` = the entity holds a real item
+    // `:63128-63135` — 470/475: `!IsBreakable` = the entity holds a real item
     // (the anchor decode is `Framing_CheckTile`'s, the core `te_break_origin`).
     if t.kind == 470 || t.kind == 475 {
         use tr_core::tile_entities::{TeData, TeKind};
@@ -151,14 +153,14 @@ fn should_tile_survive(app: &mut App, x: i32, y: i32) -> bool {
         };
     }
     let anchor = if tr_core::tiledata::SET_BASIC_CHEST.has(t.kind) {
-        // `:62500-62505` — frameX/18 folded mod 2, frameY/18 rows up.
+        // `:63103-63111` — frameX/18 folded mod 2, frameY/18 rows up.
         let mut num = i32::from(t.frame_x) / 18;
         while num > 1 {
             num -= 2;
         }
         Some((x - num, y - i32::from(t.frame_y) / 18))
     } else if t.kind == 88 {
-        // `:62513-62514` — frameX/18 mod 3.
+        // `:63117-63122` — frameX/18 mod 3.
         Some((
             x - i32::from(t.frame_x) / 18 % 3,
             y - i32::from(t.frame_y) / 18,
@@ -200,11 +202,11 @@ fn holds_items(chests: &[crate::craft::WorldChest]) -> impl Fn(i32, i32) -> bool
 }
 
 /// The `WorldGen.PlaceTile(forced: false)` acceptance gate
-/// (`WorldGen.cs:59368-59373`): `forced || Collision.EmptyTile(i, j) ||
+/// (`WorldGen.cs:59970`): `forced || Collision.EmptyTile(i, j) ||
 /// !Main.tileSolid[num] || <convert-on-place overrides>`. The forced path
 /// bypasses it; the `CheckTileBreakability2_ShouldTileSurvive` survivor
-/// (`:1168-1173`) runs it with `forced = false`. `Collision.EmptyTile`
-/// (`Collision.cs:1359-1381`) reports an ACTIVE cell as non-empty BEFORE it
+/// (`MessageBuffer.cs:1220-1224`) runs it with `forced = false`. `Collision.EmptyTile`
+/// (`Collision.cs:1361-1383`) reports an ACTIVE cell as non-empty BEFORE it
 /// scans the player/NPC boxes, so the ported `cell_blocked` (entity half) must
 /// be ANDed with the inactive-cell test.
 fn place_tile_gate_open(app: &App, x: i32, y: i32, kind: u16) -> bool {
@@ -213,9 +215,9 @@ fn place_tile_gate_open(app: &App, x: i32, y: i32, kind: u16) -> bool {
     };
     // `Collision.EmptyTile(i, j)`: an active cell or any entity box overlap.
     let empty = !t.active() && !cell_blocked(app, x, y);
-    // `!Main.tileSolid[num]` (`:59371`).
+    // `!Main.tileSolid[num]` (`:59970`).
     let non_solid = !tr_core::tiledata::TILE_SOLID.has(kind);
-    // The convert-on-place family (`:59368-59373`, the same list `edit::place_tile`
+    // The convert-on-place family (`:59970`, the same list `edit::place_tile`
     // re-checks internally) — it passes the gate onto the matching block.
     let convert = (matches!(kind, 23 | 199 | 2 | 109) && t.kind == 0 && t.active())
         || (matches!(kind, 60 | 661 | 662 | 70) && t.kind == 59 && t.active())
@@ -227,9 +229,9 @@ fn place_tile_gate_open(app: &App, x: i32, y: i32, kind: u16) -> bool {
 /// `WorldGen.PlaceTile(forced: true)`'s plain single-tile kind set
 /// (`WorldGen.cs:59970`): the forced flag bypasses ONLY the `Collision.EmptyTile`
 /// occupancy gate. Every legacy arm that re-gates after it keeps that gate in C#
-/// too — the convert-on-place family (`:59972-59999`), the moss rewrite
-/// (`:59425-59448`), the coral 81 anchor, the drip tiles (`:59450-59453`) and the
-/// liquid refusals (`:59454-59472`) — as do the kinds with a dedicated arm
+/// too — the convert-on-place family (`:59972-60007`), the moss rewrite
+/// (`:60008-60027`), the coral 81 anchor, the drip tiles (`:60047-60050`) and the
+/// liquid refusals (`:60051-60069`) — as do the kinds with a dedicated arm
 /// (torches 4, platforms 19, tracks 314, planters 380, the alchemy plants, the
 /// `TileObject`-registered objects). This predicate excludes all of those so only
 /// the plain default write (`:60831-60833`) is force-applied.
@@ -278,7 +280,23 @@ fn place_tile_net(
     // (`WorldGen.cs:51954`); the port's `place_item_tile` forwards it to
     // `TileObject.CanPlace` only (`edit/place.rs`), whose alternate exclusion
     // keys on it (a14-g19-3).
-    let placed = if edit::place_item_tile(&mut app.world, x, y, kind, style, -1) {
+    // `WorldGen.cs:59939`'s `genRand` is `Main.rand` (`:4349`): the `17` reader
+    // runs outside every `SwapRandom`, so the flower arm (`:60104-60178`) and
+    // the tile-81 frameX roll (`:60813-60817`) draw on the bare global stream
+    // (c2438/c2439). `place_item_tile_kills_with_rng` is the stream-aware
+    // entry re-exported by `tr_core::edit`; the discarded `TileKill` record is
+    // the same one the plain wrapper drops.
+    let placed = if edit::place_item_tile_kills_with_rng(
+        &mut app.world,
+        x,
+        y,
+        kind,
+        style,
+        -1,
+        app.rngs.global(),
+    )
+    .is_some()
+    {
         true
     } else {
         forced && plain_default_arm(kind, style)
@@ -738,14 +756,21 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             }
         }
         7 => {
-            // `WorldGen.PoundTile(x, y)` (`:1197`) — the half-brick toggle.
+            // `WorldGen.PoundTile(x, y)` (`MessageBuffer.cs:1247-1250`,
+            // `WorldGen.cs:82314-82347`) — the half-brick toggle.
             let holds = holds_items(&app.world_chests);
             if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
                 app.world_key = None;
+                // `WorldGen.cs:82333-82344`: a cleared half-brick pushes
+                // every live player out of the cell to its top.
+                if app.world.tile(x, y).is_some_and(|t| !t.half_brick()) {
+                    lift_players_from_flattened_cell(app, x, y);
+                }
             }
         }
         8 | 9 => {
-            // `PlaceActuator`/`KillActuator` (`:1201`/`:1205`).
+            // `PlaceActuator`/`KillActuator` (`MessageBuffer.cs:1251-1254`/
+            // `:1255-1258`).
             let changed = if e.kind == 8 {
                 edit::place_actuator(&mut app.world, x, y)
             } else {
@@ -765,40 +790,52 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             }
         }
         14 => {
-            // `WorldGen.SlopeTile(x, y, num152)` (`:1225`).
+            // `WorldGen.SlopeTile(x, y, num152)` (`MessageBuffer.cs:1275-1278`,
+            // `WorldGen.cs:82277-82312`).
             let holds = holds_items(&app.world_chests);
             if edit::slope_tile(&mut app.world, x, y, e.value as u8, false, holds, app.rngs.global()) {
                 app.world_key = None;
+                // `WorldGen.cs:82293-82305`: a resulting slope of 0 pushes
+                // every live player out of the cell to its top.
+                if app.world.tile(x, y).is_some_and(|t| t.slope() == 0) {
+                    lift_players_from_flattened_cell(app, x, y);
+                }
             }
         }
         15 => {
-            // `Minecart.FrameTrack(x, y, pound: true)` (`:1229`) — the
+            // `Minecart.FrameTrack(x, y, pound: true)` (`MessageBuffer.cs:1279-1282`) — the
             // C# default `mute: false`. The f11 canonical track-framing
             // seam (`tr_core::minecart`, the switch-cycle pound branch);
             // the fail-tile tail is the documented no-op fix over f11
             // (the C# `KillTile(fail: true)` never removes the track,
             // `WorldGen.cs:63709-63737` — the module doc). The relay
-            // still runs (the C# falls through to `:1277`).
+            // still runs (the C# falls through to `:1329`).
             if tr_core::minecart::frame_track(&mut app.world, x, y, true, false) {
                 app.world_key = None;
             }
         }
         18 => {
-            // `Wiring.PokeLogicGate` (`:1241-1245`) — the C# RETURNS (no
-            // relay). `SetCurrentUser` has no port state (the wiring's
-            // trigger attribution is the recorded M7-WIRE-2 gap).
+            // `Wiring.PokeLogicGate` (`MessageBuffer.cs:1293-1297`) — the C#
+            // RETURNS (no relay): `SetCurrentUser(whoAmI)` wraps the call and
+            // the trailing no-arg `SetCurrentUser()` lands the net-mode
+            // sentinel 255 (`Wiring.cs:77-88`, the netglue `HitSwitch` wrap).
+            app.wiring.set_current_user(id as i32);
             app.wiring.poke_logic_gate(&mut app.world, x, y);
+            app.wiring.set_current_user(255);
             app.world_key = None;
             return;
         }
         19 => {
-            // `Wiring.Actuate` (`:1246-1250`) — RETURN, no relay.
+            // `Wiring.Actuate` (`MessageBuffer.cs:1298-1302`) — same
+            // `SetCurrentUser` wrap, RETURN, no relay.
+            app.wiring.set_current_user(id as i32);
             let _ = app.wiring.actuate(&mut app.world, x, y);
+            app.wiring.set_current_user(255);
             app.world_key = None;
             return;
         }
         20 => {
-            // `:1251-1262` — the boulder break: `KillTile(x, y, flag15)`.
+            // `:1303-1314` — the boulder break: `KillTile(x, y, flag15)`.
             // With `fail` the C# still runs the fail tick — the cue, the
             // grass/brick conversions and the re-frame — and only the
             // removal is skipped (`WorldGen.cs:63709-63736`, a14-p01-4).
@@ -816,7 +853,7 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                     .tile(x, y)
                     .is_some_and(|t| t.active() && Some(t.kind) == kind);
                 relay_value = if still { 1 } else { 0 };
-                // `:1259` — the relay goes to EVERYONE (ignoreClient -1).
+                // `:1311` — the relay goes to EVERYONE (ignoreClient -1).
                 server.broadcast(&S2c::TileEdit(net::TileEdit {
                     value: relay_value,
                     ..e
@@ -825,17 +862,17 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
             return;
         }
         21 => {
-            // `WorldGen.ReplaceTile(x, y, (ushort)num152, num153)` (`:1264`)
+            // `WorldGen.ReplaceTile(x, y, (ushort)num152, num153)` (`:1315-1317`)
             // — the smart-cursor block swap (the `edit::replace` family,
             // W4-g48; the former `liquid.rs:709` cited skip is closed).
             let _ = replace_tile_apply(app, Some(server), x, y, e.value as u16, e.style as i32, true);
         }
         22 => {
-            // `WorldGen.ReplaceWall(x, y, (ushort)num152)` (`:1269`).
+            // `WorldGen.ReplaceWall(x, y, (ushort)num152)` (`:1319-1322`).
             replace_wall_net(app, x, y, e.value as u16, true);
         }
         23 => {
-            // `:1271-1275` — the slope-set pound: `CanPoundTile` gates, then
+            // `:1323-1327` — the slope-set pound: `CanPoundTile` gates, then
             // `slope(num152)` + `PoundTile`.
             let holds = holds_items(&app.world_chests);
             if edit::can_pound_tile(&app.world, x, y, false, holds) {
@@ -845,12 +882,17 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
                 let holds = holds_items(&app.world_chests);
                 if edit::pound_tile(&mut app.world, x, y, false, holds, app.rngs.global()) {
                     app.world_key = None;
+                    // `WorldGen.cs:82333-82344` (via `PoundTile`): a cleared
+                    // half-brick pushes every live player out of the cell.
+                    if app.world.tile(x, y).is_some_and(|t| !t.half_brick()) {
+                        lift_players_from_flattened_cell(app, x, y);
+                    }
                 }
             }
         }
         _ => {}
     }
-    // The relay (`:1277-1287`).
+    // The relay (`:1329-1339`).
     if survived {
         // `SendTileSquare(-1, x, y, 5)` (`:1281`) — the centred 5-square.
         let range = tile_square(app, x - 2, y - 2, 5, 5);
@@ -871,13 +913,47 @@ pub(crate) fn host_tile_edit(app: &mut App, server: &net::Server, id: u32, e: ne
     }
 }
 
-/// The `17` reader's client half (`MessageBuffer.cs:1157-1275`, the
+/// The flatten player-push shared by `WorldGen.SlopeTile`
+/// (`WorldGen.cs:82296-82305`) and `WorldGen.PoundTile` (`:82335-82344`):
+/// every live player whose box intersects the cell's 16x16 rectangle rides to
+/// the cell top (`position.Y = rectangle.Y - height`), the drop booked in
+/// `gfxOffY`. Same push as `world_sim::editing::lift_player_from_flattened_cell`
+/// for the `17` reader's kind 7/14/23 arms, plus the `remote_players` snapshot
+/// loop (`Main.player[k]`); `PlayerNet` carries no `gfxOffY`, so only the
+/// peer's snapshot Y moves.
+fn lift_players_from_flattened_cell(app: &mut App, x: i32, y: i32) {
+    let rect_x = x as f32 * TILE_PX;
+    let rect_y = y as f32 * TILE_PX;
+    if let Some(p) = app.player.as_mut() {
+        if !p.dead
+            && p.x + player::WIDTH > rect_x
+            && p.x < rect_x + TILE_PX
+            && p.y + p.height > rect_y
+            && p.y < rect_y + TILE_PX
+        {
+            p.gfx_off_y += p.y + p.height - rect_y;
+            p.y = rect_y - p.height;
+        }
+    }
+    for peer in app.remote_players.values_mut() {
+        if !peer.dead
+            && peer.x + player::WIDTH > rect_x
+            && peer.x < rect_x + TILE_PX
+            && peer.y + player::HEIGHT > rect_y
+            && peer.y < rect_y + TILE_PX
+        {
+            peer.y = rect_y - player::HEIGHT;
+        }
+    }
+}
+
+/// The `17` reader's client half (`MessageBuffer.cs:1171-1341`, the
 /// `netMode == 1` path): the same kind dispatch WITHOUT the spam/section
 /// gates and the relay; kind 0 additionally clears the local crack book
-/// (`HitTile.ClearAllTilesAtThisLocation`, `:1160-1163`).
+/// (`HitTile.ClearAllTilesAtThisLocation`, `:1212-1215`).
 ///
 /// As in the host half, the `u16`/`u8` casts are the C# unchecked
-/// `(ushort)`/`(byte)` conversions of the raw `i16` `num152` (`:1124`),
+/// `(ushort)`/`(byte)` conversions of the raw `i16` `num152` (`:1176`),
 /// not clamps.
 pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
     let (x, y) = (e.x as i32, e.y as i32);
@@ -885,7 +961,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
     if !in_world(&app.world, x, y, 3) {
         return;
     }
-    // `MapUpdateQueue.Add(num150, num151)` (`:1153`) runs for netMode 1 too —
+    // `MapUpdateQueue.Add(num150, num151)` (`:1205`) runs for netMode 1 too —
     // the call is unconditional; the gate lives inside the port of `Add`.
     app.queue_map_tile(x, y);
     match e.kind {
@@ -894,7 +970,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
                 // The client's KillTile spawns no drops (`netMode != 1`
                 // gate, `WorldGen.cs:63860`) — the items arrive as `21`.
                 crate::world_sim::editing::replicated_break(app, x, y, true, false);
-                // `:1160-1163` — the crack book clears at the broken cell.
+                // `:1212-1215` — the crack book clears at the broken cell.
                 let world = &app.world;
                 app.hit_tile.clear_this_tile(
                     x,
@@ -912,7 +988,7 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
         }
         1 => {
             // The C# still evaluates `CheckTileBreakability2_ShouldTileSurvive`
-            // (`:1168`), but it early-returns `false` on `Main.netMode == 1`
+            // (`:1220`), but it early-returns `false` on `Main.netMode == 1`
             // (`WorldGen.cs:62489-62492`), so `forced` stays true and the
             // client force-places (`:59970` bypasses the occupancy gate).
             let kind = e.value as u16;
@@ -991,15 +1067,21 @@ pub(crate) fn client_tile_edit(app: &mut App, e: net::TileEdit) {
             }
         }
         7 => {
-            // `WorldGen.PoundTile(x, y)` (`:1197`): the half-brick toggle then
-            // the `KillTile(fail: true, effectOnly: true)` dust, the Dig 0 cue
-            // and `SquareTileFrame` (`WorldGen.cs:82314-82347`).
+            // `WorldGen.PoundTile(x, y)` (`MessageBuffer.cs:1247-1250`): the
+            // half-brick toggle then the `KillTile(fail: true, effectOnly:
+            // true)` dust, the Dig 0 cue and `SquareTileFrame`
+            // (`WorldGen.cs:82314-82347`).
             let holds = holds_items(&app.world_chests);
             if edit::can_pound_tile(&app.world, x, y, false, holds) {
                 if let Some(t) = app.world.tile_mut(x, y) {
                     t.flags ^= tr_core::tile::FLAG_HALF_BRICK;
                 }
                 client_slope_pound_tail(app, x, y);
+                // `WorldGen.cs:82333-82344`: a cleared half-brick pushes
+                // every live player out of the cell to its top.
+                if app.world.tile(x, y).is_some_and(|t| !t.half_brick()) {
+                    lift_players_from_flattened_cell(app, x, y);
+                }
             }
         }
         8 | 9 => {

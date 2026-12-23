@@ -82,6 +82,10 @@ pub struct LadderCtx {
     /// see `is_it_day` below.
     pub day_time: bool,
     pub below_surface: bool,
+    /// `(double)position.Y < Main.worldSurface * 16.0` — the strict-`<`
+    /// twin of `below_surface` the charge state reads (`NPC.cs:58995`);
+    /// at exact equality both are false.
+    pub above_surface: bool,
     /// The `CanHit` ray between the NPC and the target (430 family).
     pub can_hit_target: bool,
     /// `NPC.defDamage` — the 430 family's damage restore.
@@ -566,7 +570,7 @@ pub fn apply_ladder(c: &mut LadderCtx) -> Option<((f32, f32), LadderFx)> {
                 c.vx = 0.0;
             }
             let mut ai2 = c.ai2 + 1.0;
-            if ai2 >= 20.0 || c.vy != 0.0 || (c.is_it_day() && !c.below_surface) {
+            if ai2 >= 20.0 || c.vy != 0.0 || (c.is_it_day() && c.above_surface) {
                 ai2 = 0.0;
             }
             fx.ai2 = Some(ai2);
@@ -643,6 +647,7 @@ mod tests {
             target_dead: false,
             day_time: false,
             below_surface: true,
+            above_surface: false,
             can_hit_target: true,
             def_damage: 20,
             expert: false,
@@ -1148,6 +1153,7 @@ mod tests {
         c.target_center_x = 30.0;
         c.day_time = true;
         c.below_surface = false;
+        c.above_surface = true;
         let (_, fx) = apply_ladder(&mut c).unwrap();
         assert_eq!(fx.ai2, None);
         // But `Main.IsItDay()` is hard-false in a remix world
@@ -1157,6 +1163,7 @@ mod tests {
         c.target_center_x = 30.0;
         c.day_time = true;
         c.below_surface = false;
+        c.above_surface = true;
         c.remix = true;
         let (_, fx) = apply_ladder(&mut c).unwrap();
         assert_eq!(fx.ai2, Some(1.0));
@@ -1193,6 +1200,7 @@ mod tests {
         c.ai2 = 1.0;
         c.day_time = true;
         c.below_surface = false;
+        c.above_surface = true;
         assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(0.0));
         // Remix: `IsItDay()` is false, so the same fixture does NOT reset
         // — it ticks 1 → 2 (`:58995`).
@@ -1200,7 +1208,16 @@ mod tests {
         c.ai2 = 1.0;
         c.day_time = true;
         c.below_surface = false;
+        c.above_surface = true;
         c.remix = true;
+        assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(2.0));
+        // The exact boundary `y == worldSurface*16`: C# strict `<` is false
+        // (`:58995`) while `!below_surface` would have been true — no reset.
+        let mut c = ctx(430);
+        c.ai2 = 1.0;
+        c.day_time = true;
+        c.below_surface = false;
+        c.above_surface = false;
         assert_eq!(apply_ladder(&mut c).unwrap().1.ai2, Some(2.0));
     }
 

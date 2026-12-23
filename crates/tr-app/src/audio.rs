@@ -15,7 +15,7 @@ use rodio::Source;
 
 use crate::sound::{self, Listener};
 
-/// `MusicID.Count` (`MusicID.cs:228`); `musicFade` is `Main.maxMusic` long.
+/// `MusicID.Count` (`MusicID.cs:222`); `musicFade` is `Main.maxMusic` long.
 pub const MAX_MUSIC: usize = 105;
 
 /// `TrackIndex` → `LegacySoundPlayer.PlaySound` `type`. The cue assets the game
@@ -36,10 +36,10 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Coins", 18),
     ("Item_27", 2),
     // W4-f47 — `WorldItem.ShimmerEffect`'s cue (`SoundID.Item176`,
-    // `WorldItem.cs:1668`): the case-2 style-176 ×0.9 volume tweak.
+    // `WorldItem.cs:1700`): the case-2 style-176 ×0.9 volume tweak.
     ("Item_176", 2),
     // S1-E-21 wave D — the Moon Lord legs' fast-run footstep
-    // (`Player.cs:35959-35964` swaps `hermesStepSound` to Item style 24).
+    // (`Player.cs:36297-36302` swaps `hermesStepSound` to Item style 24).
     ("Item_24", 2),
     ("Item_30", 2),
     ("Item_48", 2),
@@ -49,15 +49,16 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_127", 2),
     ("Item_173", 2),
     ("Item_177", 2),
-    // W4-e19 — the shimmer transmute cue (`WorldItem.ShimmerEffect`,
-    // `WorldItem.cs:1668`: `SoundID.Item176 = (2, 176)`, `SoundID.cs:768`).
+    // W4-e19 — the NPC hit family's style 25 (`SoundID.NPCHit25`, case 3):
+    // the jellies' `NPC.cs:9591`/`:9605` hit cue. The shimmer transmute cue
+    // is `Item_176` above (`SoundID.Item176 = (2, 176)`, `SoundID.cs:768`).
     ("NPC_Hit_25", 3),
     ("Item_1", 2),
     // S1-E-21f — the coin-pickup chime family (`SoundCoin[5]`,
-    // `LegacySoundPlayer.cs:42`/:211-213): case 38 (`:1337-1350`) picks
-    // `Coin_<Next(5)>` — the pickup sites `Player.cs:39444`/`:39491`/
-    // `:39534`/`:39559` (`IsACoin ? 38 : 7`) and the revenge `moneyPing`
-    // (`NPC.cs:90054`). NOTE: legacy id 18 plays the DIFFERENT `Coins`
+    // `LegacySoundPlayer.cs:42`/:211-213): case 38 (`:1348-1361`) picks
+    // `Coin_<Next(5)>` — the pickup sites `Player.cs:39834`/`:39881`/
+    // `:39924`/`:39949` (`IsACoin ? 38 : 7`) and the revenge `moneyPing`
+    // (`NPC.cs:91317`). NOTE: legacy id 18 plays the DIFFERENT `Coins`
     // asset (`Sounds/Coins.xnb`, the tile-place coin-pile cue) — the
     // pre-wave stand-in row that aliased `Coin_0` to id 18 is retired;
     // `sound_type` must answer 38 for the case-38 pitch/attenuation path.
@@ -81,7 +82,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Female_Hit_1", 20),
     ("Female_Hit_2", 20),
     // The legacy "Player Killed" id 5 (`Player.PlayDeathSound`,
-    // `Player.cs:38745`) — the `Sounds/Player_Killed.xnb` asset.
+    // `Player.cs:39094`; `PlaySound(5)` at `:39100`) — the `Sounds/Player_Killed.xnb` asset.
     ("Player_Killed", 5),
     // W4-e10 — the female hurt family (`SoundFemaleHit[3]`,
     // `LegacySoundPlayer.cs:50`/:198-200): case 20 (`:911-923`) picks
@@ -97,14 +98,14 @@ const SFX_CUES: &[(&str, u32)] = &[
     // cowbell voice's hurt/death cue (`Player.cs:38599`/:38730) — the
     // case-2 style-35 music-pitch arm (`LegacySoundPlayer.cs:635-639`).
     ("Item_35", 2),
-    // S1-E-21f — the drowning gasp (`Player.CheckDrowning`'s breath-zero
-    // arm, `Player.cs:23257`): `SoundID.Drown = 23` (`SoundID.cs:68`),
+    // S1-E-21f — the drowning gasp (`Player.CheckDrowning`,
+    // `Player.cs:23362`, `PlaySound(23)` at `:23428`): `SoundID.Drown = 23` (`SoundID.cs:68`),
     // case 23 (`LegacySoundPlayer.cs:947-956`) — Volume/Pan only, no draws.
     ("Drown", 23),
     // W4-e10 — the full-mana chime (`SoundID.MaxMana = 25`,
     // `Sounds/MaxMana.xnb`, `LegacySoundPlayer.cs:239`): case 25
     // (`:963-968`) — Volume/Pan only, no draws. The full-bar regen trigger
-    // (`Player.cs:19552`) and `EmitMaxManaEffect` (`:49800`).
+    // (`Player.cs:19664`) and `EmitMaxManaEffect` (`Player.cs:50417-50419`).
     ("MaxMana", 25),
     ("NPC_Hit_1", 3),
     // The NPC hit family (the C#'s sound id 3, `LegacySoundPlayer.cs:646`):
@@ -135,7 +136,8 @@ const SFX_CUES: &[(&str, u32)] = &[
     // leech head's tunnel-entry burst (`NPCDeath13`, `NPC.cs:50968`),
     // the tower dissolve (`NPCDeath22`, `:39059`) and the Moon Lord
     // crash cry (`NPCDeath61`, `:41432`); `NPC_Killed_6` (the parts'
-    // laser wind-up, `:41838`/`:42338`/`:42611`) is already above.
+    // laser wind-up, `:41838`/`:42338`/`:42611`) has its own row further
+    // down in the bank.
     ("NPC_Killed_13", 4),
     ("NPC_Killed_61", 4),
     // S1-E-21h d77 — the Sharknado bolt's death cry (`Projectile.cs:73763`,
@@ -335,7 +337,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("NPC_Killed_20", 4),
     // S1-D-3z — the Blood Zombie's death cue (`NPC.cs:14614`'s NPCDeath21).
     ("NPC_Killed_21", 4),
-    // W4-d42 - the roster's death cue (`SoundID.NPCDeath35`).
+    // W4-d42 - the roster's death cue (`SoundID.NPCDeath22`, `SoundID.cs:320`).
     ("NPC_Killed_22", 4),
     ("NPC_Killed_24", 4),
     // W4-d34 kinds 1-70: the jellyfish pair's NPCDeath28 (`NPC.cs:9592`/`:9606`),
@@ -377,14 +379,15 @@ const SFX_CUES: &[(&str, u32)] = &[
     // W4-c3 merge dedupe: the Water Bolt Mimic's NPCDeath52
     // (`NPC.cs:17746`) is already registered by the d35 (B) row above
     // (the spine-end precedent - one bank row per cue).
-    // W4-c4 merge dedupe: the antlion pair's NPCDeath35 is the d42 row
-    // above (one bank row per cue).
+    // W4-c4 merge dedupe: the antlion swarmer's NPCDeath35 is the
+    // `NPC_Killed_35` row above (one bank row per cue).
     ("NPC_Killed_42", 4),
     ("NPC_Killed_44", 4),
     // W4-f2 closeout (e9b tail union, research/94 §10) — Medusa's
     // stone-gaze cry (`NPC.cs:57049`, `PlaySound(4, pos, 17)` int
     // overload) and the balloon pops' `NPCDeath63` (`NPC.cs:43726`/
-    // `:47951`/`:48062`, the style façade).
+    // `:47951`/`:48062`; the Windy Balloon type 594's `DeathSound` at
+    // `:16756`, the style façade; `SoundID.cs:402`).
     ("NPC_Killed_63", 4),
     // The Force Bubble's death cue (`NPC.cs:13890`'s `NPCDeath45`) and the
     // Tesla Turret's (`NPC.cs:13931`'s `NPCDeath56`, S1-F-13d).
@@ -396,8 +399,8 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("NPC_Killed_57", 4),
     ("NPC_Killed_59", 4),
     ("NPC_Killed_62", 4),
-    // W4-d33 — the Windy Balloon's pop cue (`NPC.cs:16716`'s
-    // NPCDeath63, `SoundID.cs:402`). d42 batch-3's bank row,
+    // W4-d33 — `SoundID.NPCDeath66` (`SoundID.cs:408`, the `DeathSound`
+    // row at `NPC.cs:11904`). d42 batch-3's bank row,
     // constants-copy (keep-one d37c-E3).
     ("NPC_Killed_66", 4),
     // W4-d37 — the NPCID 211-280 band's death cues (the `SetDefaults`
@@ -483,11 +486,11 @@ const SFX_CUES: &[(&str, u32)] = &[
     // `Sounds/Chat` cue (`LegacySoundPlayer.cs:202`, case 24 `:957-962`).
     ("Chat", 24),
     // W4-f48 parry wave — `SoundEngine.PlaySound(25, base.Center)` on the
-    // shield-parry cooldown's zero tick (`Player.cs:31724`); legacy id 25
+    // shield-parry cooldown's zero tick (`Player.cs:32019`); legacy id 25
     // is the MaxMana cue (`SoundID.MaxMana = 25`, `LegacySoundPlayer.cs`
     // case 25 — `SoundInstanceMaxMana`, Volume/Pan only, no draws).
     // W4-d79 — `SoundEngine.PlaySound(25)` — the full-mana refill chime
-    // (`Player.UpdateManaRegen`, `Player.cs:19552`); `SoundID.MaxMana = 25`
+    // (`Player.UpdateManaRegen`, `Player.cs:19664`); `SoundID.MaxMana = 25`
     // (`SoundID.cs:72`), the `Sounds/MaxMana` cue
     // (`LegacySoundPlayer.cs:239`, case 25 `:963-968`).
     // W4-d79 — the Moon Lord crash cry's single-instance slot
@@ -587,19 +590,21 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_31", 2),
     ("Item_32", 2),
     ("Item_34", 2),
-    // W4-c13 — the Bell voice arm's asset (`SoundID.BellHurt` is the
-    // legacy id-2 style 35, `SoundID.cs:1140`; `NPC.cs:81511`).
+    // W4-c13 — `SoundID.Item36` (legacy id-2 style 36, `SoundID.cs:486`;
+    // `Sounds/Item_36.xnb`). The Bell voice arm's `SoundID.BellHurt` is the
+    // legacy id-2 style 35 = `Item_35` (`SoundID.cs:1140`, row above),
+    // played at `NPC.cs:82503`.
     ("Item_36", 2),
     // S1-P-i45: the reforge's non-top-tier cue (`SoundID.Item37`,
     // `Main.cs:43029`; `Sounds/Item_37.xnb`).
     ("Item_37", 2),
     // W4-e28 - the Ammo Box's use cue (`SoundID.Item149 = new
-    // LegacySoundStyle(2, 149)`, `SoundID.cs:714`; `Player.cs:32634`'s
-    // `PlaySound(SoundID.Item149, base.position)`; `Sounds/Item_149.xnb`).
+    // LegacySoundStyle(2, 149)`, `SoundID.cs:714`; `Player.cs:32935`'s
+    // `PlaySound(SoundID.Item149, position)`; `Sounds/Item_149.xnb`).
     ("Item_149", 2),
     // W4-f34 — the Dead Cells Potion Station's use cue (`SoundID.Item179 =
     // new LegacySoundStyle(2, 179).WithVolume(0.6f)`, `SoundID.cs:774`;
-    // `Player.cs:32616`'s `PlaySound(SoundID.Item179, base.position)`;
+    // `Player.cs:32917`'s `PlaySound(SoundID.Item179, position)`;
     // `Sounds/Item_179.xnb`). The 0.6 style volume rides the doors arm's
     // volume_scale (the unpitched e28 seam).
     ("Item_179", 2),
@@ -772,7 +777,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_117", 2),
     ("Item_128", 2),
     ("Item_130", 2),
-    // W4-e10 — the buff-station family's cues (`Player.cs:32616`/:32634):
+    // W4-e10 — the buff-station family's cues (`Player.cs:32917`/:32935):
     // the Dead Cells Potion Station 699 plays `SoundID.Item179`, the Ammo
     // Box 287 plays `SoundID.Item149` (`Sounds/Item_179.xnb`/:`Item_149.xnb`).
     // W4-g49 `58 InstrumentSound` — the guitar chords and drum hits: the
@@ -805,7 +810,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Item_157", 2),
     ("Item_158", 2),
     ("Item_174", 2),
-    // W4-e10 — the Dead Cells Potion Station 699's cue (`Player.cs:32616`,
+    // W4-e10 — the Dead Cells Potion Station 699's cue (`Player.cs:32917`,
     // `SoundID.Item179`; `Sounds/Item_179.xnb`, volume 0.6).
     ("Item_181", 2),
     ("Item_183", 2),
@@ -859,7 +864,7 @@ const SFX_CUES: &[(&str, u32)] = &[
     ("Splash_3", 19),
     ("Splash_4", 19),
     // S1-E-21f — slot 5 completes the `SoundSplash[6]` bank
-    // (`LegacySoundPlayer.cs:206-210`); case 19's 4/5 cross-suppression
+    // (`LegacySoundPlayer.cs:120` declared, `:231-234` loaded); case 19's 4/5 cross-suppression
     // (`:892-909`) gates the returned instance only — the port spawns a
     // fresh source (the standing D4 deviation), so both slots play.
     ("Splash_5", 19),
@@ -867,7 +872,17 @@ const SFX_CUES: &[(&str, u32)] = &[
     // `Sounds/Zombie_ + k`, the 131-entry bank `:112`) behind the critter
     // table's legacy ids (S1-E-25: `NPC.UpdateNPC_CritterSounds`): the sound
     // type is the legacy id the case resolves through (30/31/32/33/44/46/
-    // 67/68/69 — the ambient-scaling list `:1444-1460`).
+    // 67/68/69 — the ambient-scaling list `:1451-1473`).
+    // AUDIT-4 p00130 c3873 — the wired FighterMoan slots (`PlaySound(29,
+    // ..., 9/20/105/124/125)`, case 29's Style-is-the-slot row,
+    // `LegacySoundPlayer.cs:1045`): the 131-entry `SoundZombie` bank
+    // (`:219-222`) has all of them. `zombie_asset` in ambient_sound.rs must
+    // also name them (no `Zombie_0` fallback).
+    ("Zombie_9", 29),
+    ("Zombie_20", 29),
+    ("Zombie_105", 29),
+    ("Zombie_124", 29),
+    ("Zombie_125", 29),
     ("Zombie_10", 30),
     ("Zombie_11", 30),
     ("Zombie_12", 30),

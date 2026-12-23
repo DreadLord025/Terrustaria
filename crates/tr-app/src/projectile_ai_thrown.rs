@@ -1058,10 +1058,11 @@ fn target_sticker_step_core(
             if p.ai[0] == 0.0 {
                 // `:18291-18293` — HitTiles (skip) + the Item10 cue.
                 p.wants_sound = Some((2, 10, p.pos.x, p.pos.y, 0.0, 1.0));
+                // `:18309` — position += velocity (the pre-normalised step).
+                p.pos += p.vel;
             }
-            // `:18295-18301` — the tile pin: ai[0]=1, ai[1]=-1, the velocity
-            // collapses to its unit heading. The stand-in does not integrate
-            // the post-collision step (the kill_step convention, ANALYSIS).
+            // `:18311-18316` — the tile pin: ai[0]=1, ai[1]=-1, the velocity
+            // collapses to its unit heading.
             p.ai[0] = 1.0;
             p.ai[1] = -1.0;
             p.vel = p.vel.normalize_or_zero();
@@ -1140,8 +1141,8 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
     p.ai[0] += 1.0;
     if p.ai[0] > 30.0 {
         p.ai[0] = 30.0;
-        let cx = p.pos.x + p.w * 0.5;
-        let cy = p.pos.y + p.h * 0.5;
+        let cx = p.pos.x + ((p.w as i32) / 2) as f32;
+        let cy = p.pos.y + ((p.h as i32) / 2) as f32;
         for n in npcs {
             // `CanBeChasedBy(this) && (!npc.wet || npc.type == 370 || type == 307)`
             // (`:27708`) — the bees (181/566) refuse a wet NPC UNLESS it is
@@ -1154,7 +1155,10 @@ pub(crate) fn bee_step(p: &mut Projectile, world: &World, npcs: &[Npc]) {
                 continue;
             }
             let (nw, nh) = n.size();
-            let (nx, ny) = (n.x + nw * 0.5, n.y + nh * 0.5);
+            let (nx, ny) = (
+                n.x + ((nw as i32) / 2) as f32,
+                n.y + ((nh as i32) / 2) as f32,
+            );
             let d = (cx - nx).abs() + (cy - ny).abs();
             if d < 800.0 && d < best && can_hit(world, p.pos.x, p.pos.y, p.w, p.h, n.x, n.y, nw, nh) {
                 best = d;
@@ -1357,6 +1361,7 @@ pub(crate) struct BeeSpawn {
 /// velocity rolls precede the bee-type coin flip (the `hurt_modifiers` order).
 /// The bee burst is owner-gated (`if (owner == Main.myPlayer)` at `:78127`) —
 /// see [`beenade_death_no_gores_gated`] (c1994).
+#[cfg(test)]
 pub(crate) fn beenade_death(
     p: &Projectile,
     strong_bees: bool,
@@ -1373,10 +1378,10 @@ pub(crate) fn beenade_death(
 /// `int num864 = Main.rand.Next(15, 25);` at `:78129`).
 ///
 /// This legacy entry keeps the pre-c1994 folding of the owner gate to true;
-/// the owner-aware callers/tests use [`beenade_death_no_gores_gated`]. Wiring
-/// remainder: `projectile.rs:29780` (other file) must pass
-/// `local = self.slots[slot].owner == local_owner` (the DAYBREAK arm already
-/// computes it at `:29811`).
+/// the live death hook and the owner-aware tests use
+/// [`beenade_death_no_gores_gated`] with `local = self.slots[slot].owner ==
+/// local_owner`.
+#[cfg(test)]
 pub(crate) fn beenade_death_no_gores(
     p: &Projectile,
     strong_bees: bool,
@@ -1456,6 +1461,7 @@ pub(crate) struct FireSpawn {
 /// `(offX, offY)`, type `400 + Next(3)`, damage `(int)(damage * 0.5)`, kb 0.
 /// Legacy entry: folds the owner gate to true — use [`molotov_death_gated`]
 /// (c1994).
+#[cfg(test)]
 pub(crate) fn molotov_death(p: &Projectile, rng: &mut dyn DropRng) -> Vec<FireSpawn> {
     molotov_death_gated(p, true, rng)
 }
@@ -1470,8 +1476,8 @@ pub(crate) fn molotov_death(p: &Projectile, rng: &mut dyn DropRng) -> Vec<FireSp
 /// (int)((double)damage * 0.5), 0f, owner); } }`.
 /// A foreign owner (`local == false`) spends ZERO draws and spawns nothing
 /// (the dust loops `:75365-75384` are unconditional but their bodies live in
-/// the dust lane). Wiring remainder: `projectile.rs:29797` (other file) must
-/// pass `self.slots[slot].owner == local_owner`.
+/// the dust lane). The live death hook passes
+/// `self.slots[slot].owner == local_owner`.
 pub(crate) fn molotov_death_gated(
     p: &Projectile,
     local: bool,

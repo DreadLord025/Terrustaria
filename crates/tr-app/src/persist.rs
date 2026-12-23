@@ -81,16 +81,12 @@
 //! `docs/research/122-persist-v9-addendum.md`; the cross-layer ownership:
 //! f44c's `docs/research/132-persist-master-map.md` — the torch pair is
 //! an L1 `.plr` G7 field with a deliberate L2 dual-carrier, §2c).
-//! DEPRECATED-BY-SUPERSET (W4-g90 retire, research/135 §8.3/§11): this
-//! branch's v7 writer/reader is the FOLD SOURCE, not the merge survivor.
-//! g88's v11 superset (`a9f1c29d8`, research/103 §9 step 6) is the
-//! canonical `.trplayer` writer; its v7 legacy arm loads THIS branch's
-//! six-1-token-line block LOSSLESSLY (the 135 §2 recognition rule landed
-//! verbatim at g88 `persist.rs:463-481`, witness
-//! `g90bs_six_line_v7_loads_positionally` `:1198` — re-verified at the
-//! retire probe). At the merge this writer retires and the `SavedPlayer`
-//! flag fields + App restores dedup onto the superset's (103 §9 step 7);
-//! the branch keeps its v7 shape until then (the standing decision).
+//! This file is the merged v12 canonical `.trplayer` writer/reader (the
+//! reconciled superset; the v7-v11 back-readers above stay for older
+//! sidecars). Version 12 writes/reads the C# 20-armor + 10-dye
+//! `type prefix favorited` triples (`Player.cs:55535-55546`) and keeps
+//! the post-dye block of v11; a v4-v11 kind-only armor/dye line
+//! back-reads with prefix 0 and unfavorited (c12846).
 
 use std::path::{Path, PathBuf};
 
@@ -262,11 +258,13 @@ pub fn player_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
     map_path_for_player(world, player_path).with_extension("trplayer")
 }
 
-/// `Item.netDefaults`' id normalisation (`Item.cs:49930-49933`, the
-/// `type >= ItemID.Count` branch the inventory loop mirrors at
-/// `Player.cs:55547-55553`): a kind the registry does not know (a foreign
-/// or future-file id) turns to air instead of a phantom `"Item"` slot. Also
-/// applies `FixAgainstExploit`'s banned-set gate (`Item.cs:41682-41686`:
+/// `Item.netDefaults`' id normalisation (`Item.cs:42122-42125`, the
+/// `type >= ItemID.Count` branch of `Item.DeserializeFrom` via
+/// `netDefaults(int type)` at `Item.cs:1206`; the inventory load loop
+/// mirrors it at `Player.cs:56067-56079`, branch `:56070-56079`): a kind
+/// the registry does not know (a foreign or future-file id) turns to air
+/// instead of a phantom `"Item"` slot. Also applies `FixAgainstExploit`'s
+/// banned-set gate (`Item.cs:41682-41686`:
 /// `ItemsThatShouldNotBeInInventory[type]` -> `TurnToAir()`).
 fn sanitize_kind(kind: u16) -> u16 {
     if crate::registry::get(kind).is_some()
@@ -339,13 +337,14 @@ pub fn vault_favorites_path(world: &Path) -> PathBuf {
 }
 
 /// W4-g56 character-scoped vault-favorites path:
-/// `<player-folder>/<world-stem>.trvault` (the [`map_path_for_player`]
-/// derivation). C# stores `bank4.item[i].favorited` inside the character
-/// file (`Player.cs:55579-55585`), never the world, so the world-adjacent
-/// [`vault_favorites_path`] is only the no-character fallback: two
-/// characters on one world must not share one 40-bit mask.
-pub fn vault_favorites_path_for_player(world: &Path, player_path: &Path) -> PathBuf {
-    map_path_for_player(world, player_path).with_extension("trvault")
+/// `<player-folder>/vault.trvault` (the `.plr` folder, NO world stem).
+/// C# stores `bank4.item[i].favorited` inside the character file
+/// (`Player.cs:55579-55585`), never the world, so one character has ONE
+/// 40-bit mask regardless of which world it plays; the world-adjacent
+/// [`vault_favorites_path`] is only the no-character fallback. (c12852: the
+/// old world-stem name split a character's favorites per world.)
+pub fn vault_favorites_path_for_player(_world: &Path, player_path: &Path) -> PathBuf {
+    player_path.with_extension("").join("vault.trvault")
 }
 
 fn write_vault_favorites(
@@ -359,8 +358,10 @@ fn write_vault_favorites(
     // One previous generation is kept and the live file is replaced
     // atomically (`Player.cs:55453-55456`: the `.plr` writer copies the old
     // file to `path + ".bak"` before truncating it), so a torn write can
-    // never leave the only copy half-written.
-    if path.exists() {
+    // never leave the only copy half-written. c12853: only a valid live mask
+    // is rotated over the `.bak` — a damaged live file must not clobber the
+    // good previous generation.
+    if parse_vault_favorites(path).is_some() {
         let _ = std::fs::copy(path, path.with_extension("trvault.bak"));
     }
     let tmp = path.with_extension("trvault.tmp");
@@ -368,7 +369,9 @@ fn write_vault_favorites(
     std::fs::rename(&tmp, path)
 }
 
-fn read_vault_favorites(path: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
+/// Parse ONE vault-favorites file (no fallback): `Some` only for a mask that
+/// is exactly `BANK_SLOTS` of `0`/`1`.
+fn parse_vault_favorites(path: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
     // a15-persist01-9: the mask is fixed-width, so cap the read BEFORE
     // slurping the file — a corrupted/huge file must not allocate unbounded.
     // The writer emits exactly `BANK_SLOTS` bytes; a hand-edited file may add
@@ -392,6 +395,15 @@ fn read_vault_favorites(path: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> 
     Some(out)
 }
 
+fn read_vault_favorites(path: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
+    // c12853: a malformed/oversized live mask is damage, not "absent". Try
+    // the previous generation `<path>.trvault.bak` (the writer rotates it,
+    // `Player.cs:55453-55456`; the C# promotes `.plr.bak` back on a failed
+    // load, `:56598-56604`) before returning `None`.
+    parse_vault_favorites(path)
+        .or_else(|| parse_vault_favorites(&path.with_extension("trvault.bak")))
+}
+
 /// Write the vault favorites sidecar (`Player.vault_favorites`, the 40 bank4
 /// favourited bools). A missing/empty vault writes all-`0` (the fresh default).
 pub fn save_vault_favorites(world: &Path, favorites: &[bool; crate::bank::BANK_SLOTS]) -> std::io::Result<()> {
@@ -413,9 +425,9 @@ pub fn save_vault_favorites_for_player(
 }
 
 /// Read the vault favorites sidecar; `None` when absent (a fresh world keeps
-/// the all-false default). A malformed line (not exactly `BANK_SLOTS` `0`/`1`
-/// chars) is rejected as `None` instead of being read as an all-false mask, so
-/// damage is distinguishable from "nothing starred".
+/// the all-false default). A malformed live line (not exactly `BANK_SLOTS`
+/// `0`/`1` chars) is damage, not an all-false mask: the previous generation
+/// `<path>.trvault.bak` is tried before returning `None` (c12853).
 pub fn load_vault_favorites(world: &Path) -> Option<[bool; crate::bank::BANK_SLOTS]> {
     read_vault_favorites(&vault_favorites_path(world))
 }
@@ -431,13 +443,14 @@ pub fn load_vault_favorites_for_player(
 }
 
 /// The explored-map sidecar (`<world>.map`) next to the world file. Vanilla names
-/// it `<worldName>.map` under the player directory (`MapHelper.cs:3038`); the
+/// it `<worldName>.map` under the player directory (`Map/MapHelper.cs:3059-3064`);
+/// the
 /// save half now prefers the per-player vanilla path when a `.plr` is parked
 /// (`saveglue::save_map`, D4-A1) and keeps this world-adjacent file as the
 /// no-player fallback (and the load-side's first attempt).
 /// The legacy explored-map sidecar (`<world>.map`) next to the world file.
 /// Vanilla names the map after the *active player* (`WorldMap.TryGetMapPath`,
-/// `WorldMap.cs:233-242`); this shared file is the pre-K5-7 carrier and stays
+/// `Map/WorldMap.cs:234-243`); this shared file is the pre-K5-7 carrier and stays
 /// only as the no-player fallback (see [`map_path_for_player`]).
 pub fn map_path(world: &Path) -> PathBuf {
     world.with_extension("map")
@@ -446,7 +459,7 @@ pub fn map_path(world: &Path) -> PathBuf {
 /// K5-7 — the explored-map sidecar for the **active player**:
 /// `<Players>/<plr-stem>/<world-stem>.map` (the `.plr` folder plus the world
 /// file stem). The C# name is `playerFileData.Path` minus `.plr` +
-/// `WorldFileData.MapFileName` (`WorldMap.cs:233-242`), where `MapFileName` is
+/// `WorldFileData.MapFileName` (`Map/WorldMap.cs:234-243`), where `MapFileName` is
 /// the world's `UniqueId`/`WorldId` (`WorldFileData.cs:105-117`). The port
 /// DOES hold both ids (`World::world_id`/`unique_id`) and already writes the
 /// vanilla name on the save side (`tr_core::map::map_file_name`,

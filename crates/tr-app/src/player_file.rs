@@ -6419,12 +6419,15 @@ mod tests {
     }
 
     /// c1456 — `PlayerFileData.Rename` (`IO/PlayerFileData.cs:210-217`) has no
-    /// version gate: it trims the name and re-saves the whole player. A pre-135
-    /// file carries NO 20-byte `FileMetadata` (`LoadPlayer:55804-55811`, the
-    /// metadata is synthesised), so its name sits at offset 4; the port splices
-    /// the name there instead of refusing with `Unsupported`.
+    /// version gate: it trims the name and calls `SavePlayer`, whose
+    /// `InternalSavePlayerFile` (`Player.cs:55461-55463`) writes release 329,
+    /// the `FileMetadata` (a pre-135 load synthesises it via `FromCurrentSettings`:
+    /// `LoadPlayer:55804-55811`) and the FULL `Serialize`. A renamed pre-135
+    /// character is therefore re-saved as a release-329 file with the 20-byte
+    /// metadata prologue (name at offset 24), never kept as a release-134
+    /// splice (c13960/c13963/c13966).
     #[test]
-    fn c1456_rename_splices_the_name_at_the_pre_135_offset() {
+    fn c1456_rename_resaves_a_pre_135_player_as_release_329() {
         let dir = crate::test_world_helpers::test_scratch("plr-rename-pre135");
         let path = dir.join("Old.plr");
         // A release-134 numeric-layout body (no FileMetadata; gates per
@@ -6491,10 +6494,22 @@ mod tests {
         let renamed_plain = cbc_decrypt(&renamed_raw);
         let renamed = read_player_bytes(&renamed_plain).unwrap();
         assert_eq!(renamed.name, "Renamed");
+        // `InternalSavePlayerFile:55461-55463`: release 329 + `FileMetadata.Write`
+        // + the full `Serialize` — a rename is an ordinary save.
         assert_eq!(
             i32::from_le_bytes(renamed_plain[..4].try_into().unwrap()),
-            134,
-            "the release stamp is preserved"
+            RELEASE,
+            "C# Rename re-saves the character as release 329, not release 134"
+        );
+        assert_eq!(
+            u64::from_le_bytes(renamed_plain[4..12].try_into().unwrap()),
+            FILE_METADATA_MAGIC | (FILE_TYPE_PLAYER << 56),
+            "the re-save writes the 20-byte FileMetadata prologue"
+        );
+        assert_eq!(
+            &renamed_plain[24..32],
+            b"\x07Renamed".as_slice(),
+            "Serialize's name field follows the release + metadata (`:55475`)"
         );
         assert_eq!(renamed.hair, 7);
         assert_eq!(renamed.skin_variant, 3);

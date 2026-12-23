@@ -18,7 +18,7 @@
 //!   `:53130-53399`, `CreateGroundExplosion` `:53401-53464`, the `Kill()`
 //!   resize-and-Damage arm `:73632-73645`, `GetCeleb2Color` `:52550-52563`.
 //! - aiStyle 181: `AI_181_FairyQueenRangedItemShot` `:43178-43193`.
-//! - aiStyle 193: `AI_193_Flamethrower` `:41337-41401`.
+//! - aiStyle 193: `AI_193_Flamethrower` `:42024-42092`.
 //!
 //! RNG contract (the `UpdateProjectiles` stream, `Main.cs:17775-17777`):
 //! every EXPLICIT `Main.rand` draw at the call sites stays, in the C#'s
@@ -28,8 +28,9 @@
 //! kicks DO stay тАФ `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
 //! (`Gore.cs:1327-1328`, the LEAD-REVIEW G3 standard, ANALYSIS "Gore: the
 //! pool"). Per style:
-//! - 31: ZERO draws тАФ the arm's only rand-free state is the conversion,
-//!   the cap, the counter and the spin; the dust ladder rolls nothing.
+//! - 31: no EXPLICIT `Main.rand` calls in the arm тАФ the dust ladder rolls
+//!   nothing; the conversion forwards the live `genRand` stream (the types
+//!   1/4 tree cross-kill etc. draw `genRand` like C#'s `WorldGen.Convert`).
 //! - 181: `Next(6)` every tick (`:43183`); on a hit one `NextFloat` for the
 //!   dust colour's `lerpToWhite` argument (`:43189`). The colour helper
 //!   itself is rand-free for non-dev names (`:21665-22041` тАФ only the
@@ -54,10 +55,12 @@
 //! (`:17015`). The 147 state-4 swirl moves the position INSIDE the AI
 //! (`:53059`) and the movement step adds the velocity on top тАФ faithful.
 //!
-//! `base.direction` (the 31 spin, `:26885`) uses the port's velocity-sign
-//! stand-in тАФ the C# updates `direction` from `velocity.X`'s sign after
-//! each sub-step's movement (`:17016-17026` + `AutomaticallyChangesDirection`
-//! `:17281-17288`, true for aiStyle 31), the `projectile_ai001_a` precedent.
+//! `base.direction` (the 31 spin, `:27200`) is the persistent
+//! `Projectile.direction` field (default 1, `Entity.cs:20`), rewritten from
+//! `velocity.X`'s sign only AFTER each sub-step's movement
+//! (`:17026-17036` + `AutomaticallyChangesDirection` `:17281-17288`, true
+//! for aiStyle 31); the pool's central write does that (so tick 1 of a
+//! leftward spray still spins +0.3, as the C#).
 //!
 //! Code-only round (S1-D-4): the witness tests below are WRITTEN NOT RUN.
 
@@ -84,7 +87,7 @@ use crate::projectile::{
 /// rowed 146-149/1015-1017 beside the 145 — the d18/f25 DUP keep-one, the
 /// d18 shape); the per-kind ladder below is the whole arm. The conversion
 /// cells: type 0 the cleanse, types 1/4 (the 147 Corrupt / 149 Red
-/// solutions) ride d1's own `spread::convert_sized` (the powder port's
+/// solutions) ride d1's own `spread::convert_sized_rng` (the powder port's
 /// cells — ACTIVATED here at the spray's size 2/3); types 2/5/6/7 are
 /// W4-f25's C3/C4 wiring (`convert_sized_hallow`/`convert_sized_spray`,
 /// its tip d587b128d), type 3 is W4-g42's mushroom cell
@@ -97,11 +100,14 @@ use crate::projectile::{
 /// 0.2/0.4/0.6/0.8 fade steps, the flag13 ├Ч1.2 and the `(int)(12┬╖scale)`
 /// box growth) feeds ONLY the skipped `Dust.NewDust` тАФ it rolls nothing and
 /// writes no slot state, so the port keeps just the `ai[0]++` both branches
-/// share. ZERO `Main.rand` draws by construction.
+/// share. ZERO explicit `Main.rand` calls in the arm (the conversion cells
+/// may draw from `gen_rng`, e.g. the types 1/4 tree cross-kill).
 /// `gen_rng` is the ACTIVE `genRand` stream of the projectile pass (W4-g83
-/// contract §2 — the `UpdateProjectiles` swap): the cleanse's thorn/tree
-/// kills' framing dispatch draws its seaweed tip re-rolls on it. The arm's
-/// own census stays ZERO `Main.rand` draws (the conversion rolls nothing).
+/// contract §2 — the `UpdateProjectiles` swap): EVERY conversion arm
+/// (0/1/4/2/3/5..7) forwards it (`WorldGen.Convert` runs under that stream,
+/// `Projectile.cs:27147`); the arm's own census stays ZERO explicit
+/// `Main.rand` calls, but the conversion cells may draw from the stream
+/// (e.g. the types 1/4 tree cross-kill, `WorldGen.cs:55532-55599`).
 pub(crate) fn ai_spray(
     p: &mut Projectile,
     world: &mut World,
@@ -148,7 +154,14 @@ pub(crate) fn ai_spray(
         };
         match conversion {
             0 => tr_core::spread::convert_cleanse(world, tx, ty, size, gen_unified),
-            1 | 4 => tr_core::spread::convert_sized(world, tx, ty, conversion, size),
+            1 | 4 => tr_core::spread::convert_sized_rng(
+                world,
+                tx,
+                ty,
+                conversion,
+                size,
+                Some(gen_unified),
+            ),
             // `:26834` — the C# forwards ONE `genRand` into every Convert cell;
             // the hallowed cell forwards the same live stream as the rest.
             2 => tr_core::spread::convert_sized_hallow_rng(world, tx, ty, size, gen_unified),
@@ -180,13 +193,13 @@ pub(crate) fn ai_spray(
     // `:26840-26884` тАФ the counter advances in BOTH branches; the >threshold
     // branch's scale ladder and single dust are dust-only (module doc).
     p.ai[0] += 1.0;
-    // `:26885` тАФ the spin. `direction` is the velocity-sign stand-in
-    // (module doc): `velocity.X < 0 тЖТ -1, else 1` (`:17018-17025`).
-    let direction = if p.vel.x < 0.0 { -1.0 } else { 1.0 };
-    p.rot += 0.3 * direction;
+    // `:27200` тАФ the spin reads the persistent `Projectile.direction` field
+    // (default 1, `Entity.cs:20`), updated after movement by the pool's
+    // `automatically_changes_direction` pass (`:17026-17036`).
+    p.rot += 0.3 * p.direction as f32;
 }
 
-/// `AI_193_Flamethrower` (`Projectile.cs:41337-41401`) тАФ the Flamethrower's
+/// `AI_193_Flamethrower` (`Projectile.cs:42024-42092`) тАФ the Flamethrower's
 /// Flames (85). The 1106 Foxparks variant keeps its constants arm; its
 /// sound gate (`:41366-41370`) is ARMED (S1-E-21h d75 part 4): the
 /// `soundDelay == 0 && whoAmI % 3 == 0` latch queues `SoundID.FoxparksFlame`
@@ -2125,7 +2138,7 @@ fn snake_spawn_rope_in(rng: &mut dyn DropRng) {
     }
 }
 
-/// `AI_155_MysticSnakeCoil` (`Projectile.cs:51939-52112`) тАФ the Mystic
+/// `AI_155_MysticSnakeCoil` (`Projectile.cs:52836-53011`) тАФ the Mystic
 /// Snake's rope coil (754): the orphan kill (+ rope removal), the launch
 /// latch (spriteDirection from the owner's centre, `velocity.Y = -5`),
 /// the rise machine (the localAI[1] counter, the 15тЖТ30 Remap ease into
@@ -3257,7 +3270,7 @@ pub(crate) fn ai_jumino(
     }
 }
 
-/// `AI_195_JimsDrone` (`Projectile.cs:40923-41067`) тАФ Jim's Drone (1020),
+/// `AI_195_JimsDrone` (`Projectile.cs:41601-41818`) тАФ Jim's Drone (1020),
 /// the RC drone the player steers with the run/up/down keys. The owner block
 /// packs the input bits into `ai[0]` (the grav-flip XOR on left/right), the
 /// altitude/held-item kill gates, the tilt machine (`ai[1]` = rotation), the
@@ -4308,8 +4321,10 @@ mod tests {
 
     /// Style 31 (`:26826-26839`, `:26883-26885`): the owner-gated cleanse
     /// converts the corrupt grass under the spray, the life caps at 133,
-    /// the counter advances and the spin reads the velocity sign. ZERO
-    /// rand draws тАФ the arm takes no rng at all (by construction).
+    /// the counter advances and the spin reads the persistent `direction`
+    /// field (`:27200`; default 1, so the FIRST tick of a leftward spray
+    /// spins +0.3 like the C#). ZERO explicit rand draws тАФ the cleanse
+    /// rolls nothing for grass/stone.
     #[test]
     fn s1_d_4_unarmed_the_spray_cleanses_and_caps() {
         let mut w = world();
@@ -4325,7 +4340,16 @@ mod tests {
         assert_eq!(w.tile(101, 50).unwrap().kind, 1, "the stone cleansed");
         assert_eq!(p.time_left, 133, "the cap (`:26836-26839`)");
         assert_eq!(p.ai[0], 1.0, "the counter (`:26883`)");
-        assert_eq!(p.rot, -0.3, "the spin against the flight (`:26885`)");
+        assert_eq!(
+            p.rot, 0.3,
+            "tick 1 reads direction == 1 (Entity.cs:20), not velocity.X (`:27200`)"
+        );
+        // After the post-move AutomaticallyChangesDirection write (direction
+        // = -1 for vel.x < 0), the next tick spins the other way.
+        p.direction = -1;
+        p.rot = 0.0;
+        ai_spray(&mut p, &mut w, 0, &mut tr_core::UnifiedRandom::new(0));
+        assert_eq!(p.rot, -0.3, "direction == -1 spins -0.3");
         // The non-owner refuses the conversion (`:26826`).
         let mut w2 = world();
         put(&mut w2, 100, 50, 23);
@@ -4363,8 +4387,8 @@ mod tests {
 
     /// W4-d1 retire (the spray compose) — the 147 Corrupt / 149 Red
     /// solutions ACTIVATED: their conversion types 1/4 (`:26797-26800`/
-    /// `:26809-26812`) dispatch through d1's own `spread::convert_sized`
-    /// cells (the powder port's corrupt/crimson ladders) at the spray's
+    /// `:26809-26812`) dispatch through d1's own `spread::convert_sized_rng`
+    /// cells (the powder port's corrupt/crimson ladders, live stream) at the spray's
     /// size 2/3 — the grass 2 → 23/199, the stone 1 → 25/203, the sand 53
     /// → 112/234. The 146/148/1015-1017 kinds stay no-ops on this branch
     /// (types 2/5/6/7 = f25's C3/C4, type 3 = g42's mushroom — the merge

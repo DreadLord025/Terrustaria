@@ -5266,7 +5266,13 @@ impl Projectile {
                 let c = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
                 let mut value3 = Vec2::new(player.0 - c.x, player.1 - c.y);
                 if value3.length() < 30.0 {
-                    self.active = false;
+                    // `:31762-31763`'s `Kill(); return;` leaves only `AI()`:
+                    // `Update` still runs `HandleMovement` (`:17025`) on the now
+                    // dead 452 and `UpdatePosition` (`:19878`, `:20466`), so the
+                    // dead eye takes its tile-collided step once more — with no
+                    // wisp and no `:31320` rotation write.
+                    self.kill();
+                    self.phantasmal_eye_step(world);
                     return;
                 }
                 value3 = value3.normalize_or_zero() * 14.0;
@@ -5323,10 +5329,18 @@ impl Projectile {
         }
         // `:31320`'s rotation.
         self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
-        // `HandleMovement` (`:17865`/`:17912`/`:19869-19873`): the 452 keeps
-        // the stock `tileCollide = true`, runs `Collision.TileCollision` over
-        // its box and, when either axis changed, falls to the terminal
-        // default arm `position += velocity; Kill()`.
+        self.phantasmal_eye_step(world);
+    }
+
+    /// The 452's `HandleMovement` + `UpdatePosition` tail (`:17865`/`:17912`/
+    /// `:19869-19873`): the eye keeps the stock `tileCollide = true`, runs
+    /// `Collision.TileCollision` over its box and, when either axis changed,
+    /// falls to the terminal default arm `position += velocity; Kill()`;
+    /// `HandleMovement` then calls `UpdatePosition` (`:19878`), and aiStyle 82 is
+    /// not in its skip list (`:20456`), so `position += velocity` runs a SECOND
+    /// time (`:20466`) on the kill tick. Shared by the normal home tick and the
+    /// 30-px homing kill (where C# still runs `HandleMovement` after `AI()`).
+    fn phantasmal_eye_step(&mut self, world: &World) {
         if self.tile_collide {
             let last = self.vel;
             let tc = crate::collision::tile_collision(
@@ -5343,6 +5357,7 @@ impl Projectile {
                 self.vel = v;
                 self.pos += v;
                 self.kill();
+                self.pos += v;
                 return;
             }
         }
@@ -5362,7 +5377,7 @@ impl Projectile {
         }
     }
 
-    /// `AI()`'s aiStyle-83 block (`Projectile.cs:31322-31376`) вЂ” the
+    /// `AI()`'s aiStyle-83 block (`Projectile.cs:31815-31870`) вЂ” the
     /// PhantasmalSphere: the alpha/scale ramp, the host position lock
     /// while `ai[0] < 30`, and the detached decay + 2-frame animation.
     fn ai_phasmal_sphere(
@@ -5382,21 +5397,19 @@ impl Projectile {
             self.ai[0] += 1.0;
         }
         if self.ai[0] == -1.0 {
-            // `:31334-31338`'s release frame вЂ” the release row,
+            // `:31828-31832`'s release frame вЂ” the release row,
             self.frame = 1;
             self.extra_updates = 1;
         } else if self.ai[0] < 30.0 {
-            // `:31339-31342`'s host lock: `base.position =
+            // `:31833-31836`'s host lock: `base.position =
             // Main.npc[(int)this.ai[1]].Center - new Vector2(width,height)/2f -
-            // velocity` — the whoAmI stored at spawn, NOT a nearest-by-kind
-            // scan (the Moon Lord's two hands make that ambiguous).
-            // a06-p005-6: bind the stored `ai[1]` slot (a hand, live or dead,
-            // exactly like the raw index) and fall back to the scan only when
-            // the slot is unset / not a hand (the port's spawn stubs it).
-            let hi = npcs
-                .get(self.ai[1] as usize)
-                .filter(|n| n.kind == NpcKind::MoonLordHand)
-                .map(|_| self.ai[1] as usize)
+            // velocity` — the raw stored `ai[1]` slot, indexed directly like
+            // `Main.npc`: no kind test and no nearest-by-kind substitution (the
+            // Moon Lord's two hands make a scan ambiguous). `host_by_kind` only
+            // covers an unset / out-of-range slot (the port's spawn stub does
+            // not always bind `ai[1]`).
+            let hi = (self.ai[1] >= 0.0 && (self.ai[1] as usize) < npcs.len())
+                .then(|| self.ai[1] as usize)
                 .or_else(|| self.host_by_kind(npcs, NpcKind::MoonLordHand));
             if let Some(hi) = hi {
                 let host = &npcs[hi];
@@ -5458,13 +5471,11 @@ impl Projectile {
     }
 
     /// `AI()`'s aiStyle-84 block's PhantasmalDeathray arm
-    /// (`Projectile.cs:31385-31639`) вЂ” the host-ellipse position, the
+    /// (`Projectile.cs:31871-32267`) вЂ” the host-ellipse position, the
     /// `ai[0]` rotation sweep, the 180-tick lifetime with the `sin`
     /// scale curve and the `LaserScan`-length smoothing.
     ///
-    /// Deviations: the 3-sample LaserScan folds into the port's own tile
-    /// ray (the beam length's lerp stays); the shade/light/dust tails are
-    /// unmodelled.
+    /// Deviations: the shade/light tails are unmodelled.
     fn ai_phasmal_deathray_dust(
         &mut self,
         world: &World,
@@ -5474,13 +5485,13 @@ impl Projectile {
         dust: &mut tr_core::particles::DustPool,
         dust_ctx: &tr_core::particles::SpawnCtx,
     ) {
-        // `:31385`: `Main.npc[(int)this.ai[1]]` — the stored index, NOT a
+        // `:31879`: `Main.npc[(int)this.ai[1]]` — the stored index, NOT a
         // nearest-by-kind scan. A negative/out-of-range or dead host kills the
-        // ray (`:31422-31427`).
-        // `:31380-31383` — the top-of-AI velocity guard: a freshly spawned 455
-        // with a NaN or zero velocity is steered to `-UnitY` so its first
-        // sweep tick starts upward instead of keeping the spawn heading.
-        if !self.vel.is_finite() || self.vel == Vec2::ZERO {
+        // ray (`:31916-31922`).
+        // `:31874-31877` — the top-of-AI velocity guard: `HasNaNs()` (NaN only,
+        // NOT ±Infinity) or `Vector2.Zero` steers a freshly spawned 455 to
+        // `-UnitY` so its first sweep tick starts upward.
+        if self.vel.x.is_nan() || self.vel.y.is_nan() || self.vel == Vec2::ZERO {
             self.vel = Vec2::new(0.0, -1.0);
         }
         let host_index = self.ai[1] as i32;
@@ -6229,99 +6240,6 @@ impl Projectile {
         }
     }
 
-    /// `AI()`'s aiStyle-88 type-466 branch (`Projectile.cs:32046-32141`) —
-    /// the CultistBossLightningOrbArc. The frame counter, the stationary
-    /// `Next(extraUpdates)` sparkle window (`trail_466`), the zero-velocity
-    /// oldPos kill, and the seeded-wander flight (the C# `UnifiedRandom(seed)`
-    /// is a SEPARATE stream — never `Main.rand`, so no shared draws).
-    fn cultist_orb_arc(
-        &mut self,
-        rng: &mut dyn tr_core::loot::DropRng,
-        dust: &mut tr_core::particles::DustPool,
-        dust_ctx: &tr_core::particles::SpawnCtx,
-        world: &World,
-    ) {
-        self.frame_counter += 1;
-        if self.vel == Vec2::ZERO {
-            if self.frame_counter >= (self.extra_updates * 2) as i32 {
-                self.frame_counter = 0;
-                let mut flag39 = true;
-                for i in 1..self.trail_len.min(crate::projectile::TRAIL_RING_CAP) {
-                    if self.old_pos[i] != self.old_pos[0] {
-                        flag39 = false;
-                    }
-                }
-                if flag39 {
-                    self.kill();
-                    return;
-                }
-            }
-            let center = Vec2::new(self.pos.x + self.w * 0.5, self.pos.y + self.h * 0.5);
-            crate::proj_trail_dust::trail_466(
-                center,
-                self.vel,
-                self.w as i32,
-                self.rot,
-                self.extra_updates as i32,
-                rng,
-                dust,
-                dust_ctx,
-                world,
-            );
-        } else {
-            if self.frame_counter < (self.extra_updates * 2) as i32 {
-                return;
-            }
-            self.frame_counter = 0;
-            let num730 = self.vel.length();
-            let mut unified = tr_core::UnifiedRandom::new(self.ai[1] as i32);
-            let mut num731 = 0;
-            let mut spinningpoint3 = -Vec2::Y;
-            loop {
-                let num732 = unified.next();
-                self.ai[1] = num732 as f32;
-                let ang = (num732 % 100) as f32 / 100.0 * (std::f32::consts::PI * 2.0);
-                let mut vector96 = Vec2::new(ang.cos(), ang.sin());
-                if vector96.y > 0.0 {
-                    vector96.y *= -1.0;
-                }
-                let mut flag40 = vector96.y > -0.02;
-                if vector96.x * (self.extra_updates + 1) as f32 * 2.0 * num730
-                    + self.local_ai[0]
-                    > 40.0
-                {
-                    flag40 = true;
-                }
-                if vector96.x * (self.extra_updates + 1) as f32 * 2.0 * num730
-                    + self.local_ai[0]
-                    < -40.0
-                {
-                    flag40 = true;
-                }
-                if flag40 {
-                    // `:32124` - `if (num731++ >= 100)`: the PRE-increment
-                    // value is tested (give up on the 101st failure).
-                    if num731 >= 100 {
-                        self.vel = Vec2::ZERO;
-                        self.local_ai[1] = 1.0;
-                        break;
-                    }
-                    num731 += 1;
-                    continue;
-                }
-                spinningpoint3 = vector96;
-                break;
-            }
-            if self.vel != Vec2::ZERO {
-                self.local_ai[0] +=
-                    spinningpoint3.x * (self.extra_updates + 1) as f32 * 2.0 * num730;
-                let a = self.ai[0] + std::f32::consts::FRAC_PI_2;
-                self.vel = rotate(spinningpoint3, a) * num730;
-                self.rot = self.vel.to_angle() + std::f32::consts::FRAC_PI_2;
-            }
-        }
-    }
-
     /// Dust-free test wrapper (the pre-wiring 2-arg signature).
     #[cfg(test)]
     fn ai_vortex_bolt(&mut self, world: &World, rng: &mut dyn tr_core::loot::DropRng) {
@@ -6349,13 +6267,12 @@ impl Projectile {
             if self.alpha >= 250 {
                 self.kill();
             }
-        } else {
-            // `:33462-33464` вЂ” the `!(ai[0] >= 0f)` early return: a
+        } else if self.ai[0] < 0.0 {
+            // `:33462-33464` вЂ” the `!(ai[0] >= 0f)` early AI return: a
             // negative counter (a spawn-time ai0 below -1) waits without
-            // fading. W4-d11 verbatim fix.
-            if self.ai[0] < 0.0 {
-                return;
-            }
+            // fading. W4-d11 verbatim fix. Update still runs HandleMovement
+            // (`:17025`) after the AI returns.
+        } else {
             self.alpha -= 25;
             if self.alpha < 0 {
                 self.alpha = 0;
@@ -6374,6 +6291,14 @@ impl Projectile {
                 }
             }
         }
+        // `:17025` HandleMovement for the 540: tileCollide is true (`:790`;
+        // SetDefaults `:6191-6200` never clears it) and the style has no
+        // blocked arm, so the generic step integrates the velocity and a
+        // blocked move is the terminal `position += velocity; Kill()`
+        // (`:19869-19873`). Runs on every sub-step, including the negative
+        // ai[0] return and the fade-out Kill (`:17037` checks active only
+        // after HandleMovement).
+        self.kill_step(world);
         let _ = npcs;
     }
 
@@ -6387,7 +6312,7 @@ impl Projectile {
     /// TowerDamageBolt: the host-homing 5-px bolt that dies when the host
     /// dies (the port's callers pass the shield-hitting tower through
     /// `ai[0]`).
-    fn ai_tower_damage_bolt(&mut self, npcs: &[Npc]) -> bool {
+    fn ai_tower_damage_bolt(&mut self, npcs: &[Npc], rng: &mut dyn DropRng) -> bool {
         // `:34898-34900` вЂ” `num881 = (int)ai[0]`; `-1` is the explicit kill
         // state. `self.ai[0] as usize` would SATURATE -1 to 0 and read NPC slot
         // 0 as a live host, so the negative case is gated here.
@@ -6404,15 +6329,21 @@ impl Projectile {
             return false;
         };
         let (hw, hh) = h.size();
-        // `:34917`: `base.Hitbox.Intersects(npc.Hitbox)` вЂ” a real box test,
-        // checked BEFORE the velocity update / move.
-        let intersects = self.pos.x < h.x + hw
-            && self.pos.x + self.w > h.x
-            && self.pos.y < h.y + hh
-            && self.pos.y + self.h > h.y;
+        // `:34917`: `base.Hitbox.Intersects(npc.Hitbox)` - integer XNA
+        // rectangles (`Entity.cs:171-176`: `(int)position.X/Y` truncation,
+        // integer width/height), checked BEFORE the velocity update / move.
+        let (px, py, pw, ph) = (
+            self.pos.x as i32,
+            self.pos.y as i32,
+            self.w as i32,
+            self.h as i32,
+        );
+        let (hx, hy, hiw, hih) = (h.x as i32, h.y as i32, hw as i32, hh as i32);
+        let intersects =
+            px < hx + hiw && px + pw > hx && py < hy + hih && py + ph > hy;
         if intersects {
-            // `:34919`: `Kill()`; the shield spend rides the caller.
-            // `Dust.QuickDust` (`:34930`) is dust-only.
+            // `:34919`: `Kill()`; the shield spend rides the caller. The hit
+            // branch returns before the live branch's `Dust.QuickDust`.
             self.kill();
             return true;
         }
@@ -6422,6 +6353,10 @@ impl Projectile {
         let (dx, dy) = (hcx - cx, hcy - cy);
         let d = (dx * dx + dy * dy).sqrt().max(0.001);
         self.vel = Vec2::new(dx / d * 5.0, dy / d * 5.0);
+        // `:35519` `Dust.QuickDust(Center, Color.Red)` -> `NewDust(pos, 0, 0,
+        // 267)`: the six `Main.rand` draws stay on the stream (the type-267
+        // particle itself is a dust-layer skip, as elsewhere in this file).
+        Self::dust_new_dust_draws(rng, 0, 0);
         // HandleMovement integrates after the AI (the 629 row is tileCollide
         // false).
         self.pos += self.vel;
@@ -32101,8 +32036,9 @@ impl ProjectilePool {
                 // F043 c1641 — `Projectile.cs:78107-78136`: the four gores are
                 // `gore_death_arms`' 183 arm (`bee_gores`); the death hook
                 // spends only the owner-gated bee burst (`:78127-78136`).
-                let bees = crate::projectile_ai_thrown::beenade_death_no_gores(
-                    &self.slots[slot], strong, rng,
+                let local = self.slots[slot].owner == local_owner;
+                let bees = crate::projectile_ai_thrown::beenade_death_no_gores_gated(
+                    &self.slots[slot], strong, local, rng,
                 );
                 let owner = self.slots[slot].owner;
                 for b in bees {
@@ -32118,7 +32054,10 @@ impl ProjectilePool {
                 }
             }
             MOLOTOV_COCKTAIL => {
-                let fires = crate::projectile_ai_thrown::molotov_death(&self.slots[slot], rng);
+                let local = self.slots[slot].owner == local_owner;
+                let fires = crate::projectile_ai_thrown::molotov_death_gated(
+                    &self.slots[slot], local, rng,
+                );
                 let owner = self.slots[slot].owner;
                 for f in fires {
                     let row = proj_data(f.kind);
@@ -38041,6 +37980,13 @@ fn colliding_special_arm(
                     damage,
                     rng,
                 );
+                // `Projectile.cs:13641-13648` — the Harpy Charm on-hit bit
+                // write: right after `TagEffectStack.OnHit` (`:13639`) and
+                // before the Lucky Coin roll (`:13666`).
+                crate::projectile_harpy_charm::damage_npc_on_hit(
+                    &mut self.slots[slot],
+                    owned_by_someone,
+                );
                 // `:13666-13679` — `ownedBySomeone & flag8`'s Lucky Coin proc:
                 // `(flag9 || value > 0) && hasLuckyCoin && Next(5) == 0`, then
                 // `Next(10)` silver / `Next(100)` gold upgrades, the discarded
@@ -38796,6 +38742,12 @@ fn colliding_special_arm(
             if landed {
                 self.queue_npc_strike_hit_sound(&npcs[idx], rng);
             }
+            // `Projectile.cs:13641-13648` — the Harpy Charm on-hit bit
+            // write, right after the strike (`:13630`) like the plain walk.
+            crate::projectile_harpy_charm::damage_npc_on_hit(
+                &mut self.slots[slot],
+                owned_by_someone,
+            );
             // `:13585-13588` + `:13803-13821` — the boxed walk's Spectre
             // healing orb (same gates as the plain PVE pass, including the
             // `:13805` caller's `!moonLeech` gate; `ghostHeal` itself has
@@ -48471,7 +48423,7 @@ fn colliding_special_arm(
                             // `:34927-34929`'s homing run, then the contact's
                             // shield spend — `Projectile.Kill()`'s type-629
                             // block (`Projectile.cs:72944-72979`), read whole.
-                            let hit = self.slots[i].ai_tower_damage_bolt(&npcs[..]);
+                            let hit = self.slots[i].ai_tower_damage_bolt(&npcs[..], rng);
                             if hit {
                                 self.slots[i].active = false;
                                 // B-6d: `ai[0]` is the HOST NPC INDEX, not a

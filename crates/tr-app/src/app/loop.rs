@@ -1177,12 +1177,17 @@ impl ApplicationHandler for App {
                     let step = d.round() as i32;
                     self.pointer.queue_scroll(step);
                     let hit = if step != 0 {
-                        let (sw, sh) = self.hud_screen_size();
+                        // c2065 — the hit test runs in the same `interface_space`
+                        // the scroll itself uses (`scroll_achievements`): the
+                        // `SetZoom_UI` front grid/pointer on the menu/front
+                        // screens, the HUD grid/pointer in world
+                        // (`UserInterface.cs:205-206` has one space).
+                        let (screen, pointer) = self.interface_space();
                         let panel = crate::ui::achievements::panel_rect(
-                            Vec2::new(sw, sh),
-                            self.menu.is_some(),
+                            screen,
+                            self.menu.is_some() || self.front.is_some(),
                         );
-                        crate::ui::achievements::wheel_target(&panel, self.hud_pointer())
+                        crate::ui::achievements::wheel_target(&panel, pointer)
                             .then_some(SCROLL_UI)
                     } else {
                         None
@@ -1262,8 +1267,22 @@ impl ApplicationHandler for App {
                     && self.inventory_open
                     && self.crafting_open
                     && !self.map.as_ref().is_some_and(|m| m.open)
+                    // c2068 — `Player.cs:25186-25192`: `CaptureManager.Instance.Active`
+                    // is checked BEFORE `Main.playerInventory`; the camera tab
+                    // leaves `inventory_open`/`crafting_open` latched while it
+                    // hides the inventory, so the craft arm must not steal the
+                    // notch from `CaptureInterface.Scrolling`.
+                    && !self.capture.interface.active
                 {
-                    self.craft_wheel(d.round() as i32);
+                    let step = d.round() as i32;
+                    // c2069/c2070 — `Main.DoScrollingInInventory`'s chest arm
+                    // runs BEFORE the `NewCraftingUI.Visible` gate
+                    // (`Main.cs:17712-17736`): the chest window still scrolls
+                    // while the modern crafting panel is up.
+                    if step != 0 {
+                        crate::ui::chest::scroll(self, step, self.hud_pointer());
+                    }
+                    self.craft_wheel(step);
                     return;
                 }
                 if self.map.as_ref().is_some_and(|m| m.open) {

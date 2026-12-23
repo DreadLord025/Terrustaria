@@ -7252,6 +7252,22 @@ impl App {
                 crate::player_file::utc_now_binary(),
             );
         }
+        // `Main.cs:6763-6765` (`WorldGen.Hooks.OnWorldLoad`): the
+        // `AmbienceServer` ctor runs at world load and immediately calls
+        // `ResetSpawnTime()`, drawing `Main.rand.Next(600, 7200)` on the
+        // global stream (`AmbienceServer.cs:57-59`, `:131-138`). Build `rngs`
+        // here so ambience uses the same world-seeded `NamedRngs` stream
+        // (`Main.cs:3212`) and the draw happens before any first-tick consumer.
+        let mut rngs = NamedRngs::new(world_seed as i32);
+        let mut ambience = crate::ambience::Ambience::new_at_world_load(
+            rngs.global(),
+            world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        );
+        if let Some((ty, seed)) = ambience_pin {
+            ambience.forced_spawn_for_tests(ty, -1, seed);
+        }
         let mut app = App {
             window: None,
             // `Player.cs:37648` `SetTalkNPC(-1)` on the Spawn tail: a fresh
@@ -8028,13 +8044,7 @@ impl App {
             world_phase_step: FixedStepper::new(1.0 / 60.0, 8),
             atmo,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
-            ambience: {
-                let mut ambience = crate::ambience::Ambience::new();
-                if let Some((ty, seed)) = ambience_pin {
-                    ambience.forced_spawn_for_tests(ty, -1, seed);
-                }
-                ambience
-            },
+            ambience,
             // W4-f39: the SlimeSky's private stream pins to the world seed
             // (the C# ctor is clock-seeded; the c39 event_skies deviation).
             slime_sky: crate::slime_sky::SlimeSky::new(world_seed),
@@ -8072,7 +8082,7 @@ impl App {
             items: Vec::new(),
             // The C# seeds every `SwapRandom` key with the world seed
             // (`Main.cs:3212`); the registry creates them lazily.
-            rngs: NamedRngs::new(world_seed as i32),
+            rngs,
             item_step: FixedStepper::new(1.0 / 60.0, 8),
             dust_step: FixedStepper::new(1.0 / 60.0, 8),
             swing: 0.0,

@@ -428,6 +428,7 @@ impl App {
             lantern_sky: &self.lantern_sky,
             counter: self.game_update_count,
             mouse_text_color: self.mouse_text_color,
+            max_dust_to_draw: self.gfx_quality.max_dust_to_draw,
             // W4-g72 closeout delta 64d §2: the live scene metrics + the
             // App's cavern-style latch (the C# DrawCapture reads the live
             // statics).

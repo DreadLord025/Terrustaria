@@ -17,10 +17,10 @@
 //! precedent, the d51/e2 co-lanes) and owns the aiStyle-11/12/14/18/20/21/
 //! 22/23/24/25/27 emitter set, disjoint from e3's 2/4/5/6/8/152.
 //! WIRING STATUS (code-only audit v2, a07-dust3-01/02): only
-//! `style14_flame_480` (`projectile_ai_darts.rs:518`),
-//! `style14_greek_fire` (`projectile.rs:8775`),
-//! `style14_fire_dust` (`projectile.rs:8812`) and
-//! `style24_shard_burst` (`projectile.rs:12938`) are reached from a live
+//! `style14_flame_480` (`projectile_ai_darts.rs::flame_drop_dust`),
+//! `style14_greek_fire` and `style14_fire_dust`
+//! (`projectile.rs::ai_spear_dust`) and `style24_shard_burst`
+//! (`projectile.rs::ai_crystal_storm_dust`) are reached from a live
 //! arm; the current live arms are otherwise gate-only stubs, so the
 //! 11/12/18/20/21/22/23/24-puff/27 emitters below stay latent until their
 //! `projectile.rs` arms are wired (that edit is outside this file). The

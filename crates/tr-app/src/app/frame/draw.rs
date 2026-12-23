@@ -2378,14 +2378,25 @@ impl App {
                         // PREVIOUS frame's list that the computes below read;
                         // this frame's list is published at the draw tail
                         // (`c0128`/a13-051).
-                        waterfall_lights_next = lights;
+                        // `Lighting.AddLight` (`Lighting.cs:161-167`) drops
+                        // every source while `Main.gamePaused`, the waterfall
+                        // `AddLight` calls included, so a paused frame publishes
+                        // no waterfall light rows (`c1585`).
+                        if !self.game_paused {
+                            waterfall_lights_next = lights; // c1585
+                        }
                         // `LightingEngine.ApplyPerFrameLights`'s swap
                         // (`LightingEngine.cs:228-236`) for the entity list: the
                         // list just filled is the one this same update's light
                         // pass reads (the C# `_perFrameLights` normal case;
                         // `_oldPerFrameLights` is only used when a second pass
-                        // runs in one update).
-                        self.entity_lights.end_frame();
+                        // runs in one update). While `Main.gamePaused` the
+                        // frozen `Main.GameUpdateCount` keeps the C# on the
+                        // `_oldPerFrameLights` arm — no swap, no clear — so the
+                        // last unpaused update's list stays visible (`c1586`).
+                        if !self.game_paused {
+                            self.entity_lights.end_frame(); // c1586
+                        }
                         // `WaterfallManager.TrySparkling`: drain the walk's spawns
                         // into the rain module's dust particles.
                         rain.spawn_sparkles(waterfall.take_sparkles());
@@ -2395,8 +2406,12 @@ impl App {
                         // frame's list into this frame's light pass; this frame
                         // drew none (`hideWater` skips `waterfallManager.Draw`,
                         // `Main.cs:65030`) and the draw-tail publish clears the
-                        // slot for the next frame.
-                        self.entity_lights.end_frame();
+                        // slot for the next frame. Same paused rule as the
+                        // main arm: a paused frame must not rotate the empty
+                        // list into `visible()` (`c1586`).
+                        if !self.game_paused {
+                            self.entity_lights.end_frame(); // c1586
+                        }
                     }
 
                     // S1-E-19: `Lighting.LightTiles` (`Main.cs:62145`, after
@@ -2608,27 +2623,40 @@ impl App {
                     // never the redraw cadence (a20-s35-1: the tree/grass pair used
                     // to step per rendered frame, 2-2.4x fast at 120/144 Hz). The
                     // flower's cadence stays tick-quantised at any refresh rate.
-                    sunflower_wind_step.tick(dt, |_| {
-                        tr_core::wind::advance_tree_counter(
-                            tree_wind_counter,
-                            wind.speed_current,
-                        );
-                        tr_core::wind::advance_counter(
-                            grass_wind_counter,
-                            wind.speed_current,
-                        );
-                        tr_core::wind::advance_sunflower_counter(
-                            sunflower_wind_counter,
-                            wind.speed_current,
-                        );
-                        // `_vineWindCounter` advances in the same
-                        // `TileDrawing.Update` (`TileDrawing.cs:375`), so it
-                        // rides the same 60 Hz step (S1-G-1).
-                        tr_core::wind::advance_vine_counter(
-                            vine_wind_counter,
-                            wind.speed_current,
-                        );
-                    });
+                    // `TilesRenderer.Update()` (`TileDrawing.cs:371-391`: the four
+                    // sway counters, `EnsureWindGridSize`, `_windGrid.Update` and
+                    // `ScanPlayers`) runs only inside `DoUpdateInWorld`, under
+                    // `ShouldUpdateEntities() && WorldUpdateStepper.ShouldUpdateWorld()`
+                    // (`Main.cs:17553`), past the capture / focus-pause / gameMenu /
+                    // `CanPauseGame` early returns. In the port
+                    // `stepper.drawn_this_update` is still false only on a frame
+                    // whose world step ran (`world_step_head` resets it and
+                    // `frame()` re-arms it after the draw): the counter and
+                    // WindGrid ticks sit under `!self.stepper.drawn_this_update`
+                    // (`c1591`-`c1595`).
+                    if !self.stepper.drawn_this_update {
+                        sunflower_wind_step.tick(dt, |_| {
+                            tr_core::wind::advance_tree_counter(
+                                tree_wind_counter,
+                                wind.speed_current,
+                            );
+                            tr_core::wind::advance_counter(
+                                grass_wind_counter,
+                                wind.speed_current,
+                            );
+                            tr_core::wind::advance_sunflower_counter(
+                                sunflower_wind_counter,
+                                wind.speed_current,
+                            );
+                            // `_vineWindCounter` advances in the same
+                            // `TileDrawing.Update` (`TileDrawing.cs:375`), so it
+                            // rides the same 60 Hz step (S1-G-1).
+                            tr_core::wind::advance_vine_counter(
+                                vine_wind_counter,
+                                wind.speed_current,
+                            );
+                        });
+                    }
 
                     // `TileDrawing.Update`'s WindGrid chain (`TileDrawing.cs:377-378`,
                     // S1-G-8): the grid covers the screen's DRAW AREA
@@ -2638,7 +2666,8 @@ impl App {
                     // `WindGrid.cs:73-101` — the single-player arm; the port's roster
                     // is the one local player). The push family's draw-pass consumers
                     // are the S1-G-1 tile passes (the grass/vine sway reads the grid).
-                    {
+                    // Same world-step gate as the counter block above.
+                    if !self.stepper.drawn_this_update {
                         // `EnsureWindGridSize` (`TileDrawing.cs:7926-7930`) ->
                         // `GetScreenDrawArea(!Main.drawToScreen, ...)`
                         // (`:6672-6696`): scaled position/size from
@@ -3260,6 +3289,13 @@ impl App {
                     // backgroundTarget via the `RenderBackground` callback;
                     // the fused default keeps both in this pass.
                     let layer_targets_on = crate::env::layer_targets();
+                    // `Main.cs:63538-63542`: `Main.sunCircle` advances once per `DoDraw`,
+                    // before the `gameMenu` early return (`:63822-63835`). The world paths
+                    // tick it inside `draw_tiles` / the cached branch below (draw.rs);
+                    // front screens skip both, so tick the orb clock here.
+                    if is_front {
+                        crate::render::tiles::advance_sun_circle(&mut scratch.sun_circle);
+                    }
                     draw_sky(
                         renderer,
                         draw_cam,
@@ -3343,7 +3379,7 @@ impl App {
                         &self.lantern_sky,
                         anim_time % 3600.0,
                         wind.speed_current,
-                        world.day_rate(),
+                        folded_day_rate,
                         // `FocusHelper.AllowSkyMovement` = IsSelectedApplication
                         // && !gamePaused (`FocusHelper.cs:11-25`).
                         self.window_focused && !self.game_paused,
@@ -3496,7 +3532,15 @@ impl App {
                             npcs,
                             npc_assets,
                             items,
-                            &remote_players.values().cloned().collect::<Vec<_>>(),
+                            &{
+                                // `RefreshPlayerDrawOrder` (`Main.cs:22687-22710`): the
+                                // peers draw in `Main.player[0..255]` slot order, not
+                                // the HashMap's randomized iteration order.
+                                let mut peers: Vec<_> =
+                                    remote_players.values().cloned().collect();
+                                peers.sort_by_key(|rp| rp.id);
+                                peers
+                            },
                             // a13-mod-02-3: the tile-target box is a port-only
                             // aid (no C# draw reads `Player.tileTargetX/Y`),
                             // and it is NOT part of the G6 `WorldFrameKey`, so
@@ -3677,9 +3721,13 @@ impl App {
                         );
                         let mut drew_lava = false; // `Main.drewLava` reset per DrawWaters (`:57472`)
                         if retro {
-                            crate::main_dust::retro_liquid_dust_feed(
-                                world, light, style.brightness, draw_cam, screen, world_zoom,
-                                true, allow_effects, &mut drew_lava, rng, dust, &dust_ctx,
+                            // `DrawWaters(isBackground:true)` (`Main.cs:59074-59124`):
+                            // the current waterStyle plus one `oldDrawWater` pass per
+                            // fading water style (`liquidAlpha[j] > 0 && j != waterStyle`).
+                            crate::main_dust::retro_liquid_dust_feed_styled(
+                                world, light, style.brightness, draw_cam, screen,
+                                true, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava,
+                                rng, dust, &dust_ctx,
                             );
                         }
                         // Site 17 — the Moon Lord core tentacle-tip puff
@@ -3700,9 +3748,12 @@ impl App {
                         // entities (`Main.cs:62300`); a fresh drewLava reset.
                         if retro {
                             let mut drew_lava_fg = false;
-                            crate::main_dust::retro_liquid_dust_feed(
-                                world, light, style.brightness, draw_cam, screen, world_zoom,
-                                false, allow_effects, &mut drew_lava_fg, rng, dust, &dust_ctx,
+                            // `DrawWaters()` (`Main.cs:59074-59124`), fg pass: the
+                            // `liquidAlpha` cross-fade styles then the current style.
+                            crate::main_dust::retro_liquid_dust_feed_styled(
+                                world, light, style.brightness, draw_cam, screen,
+                                false, allow_effects, water_style_now, &*liquid_alpha, &mut drew_lava_fg,
+                                rng, dust, &dust_ctx,
                             );
                         }
                     }
@@ -5044,25 +5095,32 @@ impl App {
                                     pp.x + pp.width * 0.5,
                                     pp.y + pp.gfx_off_y + pp.height * 0.5,
                                 ];
-                                let pin = minimap_scaled_pos(
-                                    crate::map_player_icons::minimap_pin_pos(
-                                        center,
-                                        [left, top],
-                                        mm_origin,
-                                        sub,
-                                        mm_scale,
-                                    ),
-                                    map_scale,
+                                let pin_raw = crate::map_player_icons::minimap_pin_pos(
+                                    center,
+                                    [left, top],
+                                    mm_origin,
+                                    sub,
+                                    mm_scale,
                                 );
+                                let pin = minimap_scaled_pos(pin_raw, map_scale);
                                 if crate::map_player_icons::minimap_head_gate(pin, mm_panel) {
                                     let border = crate::map_player_icons::player_head_borders_color(
                                         rp.dead, rp.team, rp.hostile, false, local_team, net_mode,
                                     );
                                     // `b/255` (`Main.cs:55729`, D17).
                                     draw_player_map_icon(renderer, player_assets, &pp, pin, mm_hs, border, m.minimap_alpha);
-                                    // `:55730-55740`: the peer hover rect.
-                                    let hr = crate::map_player_icons::head_hover_rect(pin, mm_hs);
-                                    if crate::map_player_icons::hover_inclusive(hr, ui_mouse) {
+                                    // `:55730-55740` / `Main.cs:57253-57257`: the peer hover
+                                    // rect is built in the RAW transform space (`num49 + 4f
+                                    // - 14f*num48`, constants unscaled) and compared against
+                                    // the mouse already divided by `MapScale` and truncated
+                                    // (`Main.cs:57028-57029`); evaluate both in raw space
+                                    // (c1704).
+                                    let hr = crate::map_player_icons::head_hover_rect(pin_raw, num46);
+                                    let raw_mouse = Vec2::new(
+                                        ((ui_mouse.x * (1.0 / map_scale)) as i32) as f32,
+                                        ((ui_mouse.y * (1.0 / map_scale)) as i32) as f32,
+                                    );
+                                    if crate::map_player_icons::hover_inclusive(hr, raw_mouse) {
                                         pin_hover = Some(rp.name.clone());
                                     }
                                 }
@@ -5091,13 +5149,22 @@ impl App {
                             // write order: layers (`:55703`) → revenge/misc
                             // (`:55705-55706`) → NPC heads (`:55709`) →
                             // peer names (`:55738`) → the death duration
-                            // (`:55772-55774`, num19 wins over the revenge
-                            // UseMouseOver).
-                            let mm_text = death_hover
-                                .or(pin_hover)
-                                .or(head_hover)
-                                .or(misc_hover)
-                                .or(layer_hover);
+                            // (`Main.cs:57294-57298`, num19 wins over the
+                            // revenge UseMouseOver). When no death marker is
+                            // hovered, `revengeMarker?.UseMouseOver(...)` runs
+                            // (`:57301`) and its first statement clears
+                            // `mouseTextString = ""` (`CoinLossRevengeSystem.cs:292-294`),
+                            // wiping every label set above (c1707-c1709; same
+                            // clearing as the style-2 `ov_text` arm).
+                            let mm_text = if !death_hovered && revenge_hover.is_some() {
+                                None
+                            } else {
+                                death_hover
+                                    .or(pin_hover)
+                                    .or(head_hover)
+                                    .or(misc_hover)
+                                    .or(layer_hover)
+                            };
                             if let Some(t) = mm_text {
                                 crate::ui::text::hud_text(
                                     renderer,
@@ -5132,15 +5199,20 @@ impl App {
                             }
                         }
                     }
-                    // `Main.cs:62231-62235`: the style-2 overlay's call site
-                    // is the in-world draw (`DoDraw_WallsTilesNPCs`' tail),
-                    // NOT interface pass 16 — the gate is only
-                    // `!mapFullscreen && mapStyle == 2` plus `DrawMap`'s own
-                    // `mapEnabled && mapReady` head (`:55283`). The port's
+                    // `Main.cs:63934-63950`: the style-2 overlay's call site
+                    // is the in-world draw, right after `DoDraw_WallsTilesNPCs`
+                    // (`:63934`) and BEFORE `DrawProjectiles` (`:63956`) and the
+                    // rest of the fx passes — NOT interface pass 16. The gate
+                    // is only `!mapFullscreen && mapStyle == 2` plus `DrawMap`'s
+                    // own `mapEnabled && mapReady` head (`:55283`). The port's
                     // map batches sit under the UI batch, so the overlay
                     // draws under the HUD/bestiary like the source; the
                     // menu/front/no_hud gates mirror the minimap branch
                     // (the in-world path does not run on the front screens).
+                    // KNOWN GAP (c1710, cross-file): the overlay quad goes into
+                    // the `map` range (drawn AFTER `fx`), so it paints over the
+                    // projectiles/rain/gore/dust/wires/inferno/shield/lens
+                    // flare/darkness passes; C# draws it before all of them.
                     if settings.map_enabled
                         && menu.is_none()
                         && front.is_none()
@@ -5149,9 +5221,9 @@ impl App {
                         && self.map_style == 2
                     {
                         if let Some(m) = map.as_ref().filter(|m| m.map_ready) {
-                            // `Main.cs:55548-55578` + `:55609`: the clamps ran
+                            // `Main.cs:57069-57086` + `:57127`: the clamps ran
                             // in the prepare block above; the tile pass tints
-                            // `(byte)(255*mapOverlayAlpha)` (`:55568`).
+                            // `(byte)(255*mapOverlayAlpha)` (`:57086`).
                             let (overlay_offset, num5, alpha) =
                                 m.draw_overlay(renderer, world, screen, view_center, ui_scale);
                             // `Main.cs:55619-55624`: `num37` is computed from

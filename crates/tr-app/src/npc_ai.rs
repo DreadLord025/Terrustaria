@@ -470,6 +470,7 @@ pub fn run_ai3_ladder(
         target_dead,
         day_time: world.day_time,
         below_surface: (npc.y as f64) > world.world_surface * 16.0,
+        above_surface: (npc.y as f64) < world.world_surface * 16.0,
         // `Collision.CanHit(Center, 1, 1, Main.player[target].Center, 1, 1)`
         // (`NPC.cs:58978`, the 430 family's proximity stop) — the port's
         // `CanHit` walk (`projectile::can_hit`, `Collision.cs:381-479`) at the

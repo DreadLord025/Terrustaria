@@ -13510,7 +13510,7 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         // `ExcludedFromDeathTally` (`:79812`), and reads the NPC's OWN net
         // id (the Force Bubble 384 is excluded while its folded Officer
         // entry 383 is not).
-        if crate::banners::get_were_there_any_interactions(npc, app.local_id as usize) {
+        if crate::banners::get_were_there_any_interactions(npc, &app.npcs, app.local_id as usize) {
             let own_id = if npc.kind == NpcKind::Slime {
                 crate::bestiary::entry_for_npc(npc.kind, npc.slime).net_id
             } else {
@@ -13526,7 +13526,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                 } else {
                     String::new()
                 };
-                if let Some(text) = app.banners.add_npc_kill_by(banner_id, plr, &name) {
+                let mut updates = Vec::new();
+                let text = app
+                    .banners
+                    .add_npc_kill_by_updates(banner_id, plr, &name, &mut updates);
+                // `AddKill`/`AddClaimableBanner`'s `Main.netMode == 2`
+                // broadcasts (`BannerSystem.cs:265-268`, `:274-277`).
+                if let crate::app::NetRole::Host(server) = &app.net {
+                    crate::banners::broadcast_count_updates(server, &updates);
+                }
+                if let Some(text) = text {
                     crate::chat::broadcast_death_text(
                         &mut app.chat,
                         &text,

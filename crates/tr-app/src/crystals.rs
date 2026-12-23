@@ -66,12 +66,12 @@
 //!   `TurnToAir` runs at the `itemAnimation == 0` head (`:43234-43238`),
 //!   not on the consume tick.
 //!
-//! c0592 status: the live `update_editing` seam still calls
-//! `powerups::powerup_item_check` (which lists 29/109 in `is_powerup`) before
-//! these machines; keeping ONE owner requires dropping 29/109 from
-//! `powerups.rs` (or the crystals calls from `editing.rs`) — cross-file,
-//! tracked in the c0592 report. This module is aligned to the C# for that
-//! hand-off.
+//! c0592/c5102-c5105 status: single owner. `powerups::is_powerup` no longer
+//! claims 29/109/1291 and its `run_powerup_arm_with` has no crystal/fruit
+//! arms (`powerups.rs`, c5108-c5111), so the `update_editing` seam reaches
+//! `life_crystal_item_check` → `life_fruit_item_check` →
+//! `mana_crystal_item_check` in the C# `:44008-44010` order. This module is
+//! aligned to the C# and is the only 29/109 path.
 
 use crate::app::App;
 use crate::item::ItemSlot;

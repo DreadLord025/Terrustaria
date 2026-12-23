@@ -2086,6 +2086,15 @@ impl App {
                                 crate::lang::invasion_wave_text(1, &[305]),
                                 crate::chat::COLOR_BOSS_OR_EVENT,
                             );
+                            // `:2843-2844`: `TrySendData(7)` then
+                            // `TrySendData(78, -1, -1, null, 0, 1f, 2f, 1f)`.
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
+                            server.broadcast(&S2c::InvasionProgress(net::InvasionProgress {
+                                progress: 0,
+                                progress_max: 1,
+                                icon: 2,
+                                wave: 1,
+                            }));
                         }
                     }
                     -5 => {
@@ -2102,6 +2111,15 @@ impl App {
                                 crate::lang::invasion_wave_text(1, &[338, 342]),
                                 crate::chat::COLOR_BOSS_OR_EVENT,
                             );
+                            // `:2853-2854`: `TrySendData(7)` then
+                            // `TrySendData(78, -1, -1, null, 0, 1f, 1f, 1f)`.
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
+                            server.broadcast(&S2c::InvasionProgress(net::InvasionProgress {
+                                progress: 0,
+                                progress_max: 1,
+                                icon: 1,
+                                wave: 1,
+                            }));
                         }
                     }
                     -6 => {
@@ -2118,12 +2136,24 @@ impl App {
                                 crate::chat::COLOR_WORLD,
                             );
                             self.world.eclipse = true;
+                            // `:2870`: `Main.eclipse = true; TrySendData(7)`.
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                         }
                     }
                     -7 => {
                         // `:2791-2797`: the Martian Madness.
                         self.world.invasion_delay = 0;
                         crate::world_sim::npcs::start_invasion_in(self, qualifying, 4, None);
+                        // `:2877-2878`: `TrySendData(7)` then
+                        // `TrySendData(78, -1, -1, null, 0, 1f, Main.invasionType + 3)`
+                        // (wave defaults to 0).
+                        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
+                        server.broadcast(&S2c::InvasionProgress(net::InvasionProgress {
+                            progress: 0,
+                            progress_max: 1,
+                            icon: (self.world.invasion_type + 3) as i8,
+                            wave: 0,
+                        }));
                     }
                     -8 => {
                         // `:2798-2805`: the Celestial Sigil's impending doom.
@@ -2162,7 +2192,15 @@ impl App {
                             && !any_danger
                             && !crate::world_sim::lunar::anyone_near_cultists(self)
                         {
+                            // `WorldGen.StartImpendingDoom` (`WorldGen.cs:86750-86761`)
+                            // broadcasts `103` (`MaxMoonLordCountdown`/`MoonLordCountdown`);
+                            // the caller then pushes `7` (`MessageBuffer.cs:2884-2885`).
+                            server.broadcast(&S2c::MoonlordCountdown(net::MoonlordCountdown {
+                                max: 720,
+                                countdown: 720,
+                            }));
                             crate::world_sim::lunar::start_impending_doom(self, 720);
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                         }
                     }
                     -10 => {
@@ -2234,13 +2272,18 @@ impl App {
                         server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
                     }
                     -19 => {
-                        // `:2858-2861`: the Slime Rain.
+                        // `:2858-2861`: the Slime Rain. `Main.StartSlimeRain()`
+                        // (`Main.cs:66615-66618`): on the host (`netMode != 0`,
+                        // `announce = true`) the warning latch arms AND packet 7
+                        // is re-pushed.
                         let raining = self.rain.is_raining();
-                        crate::world_sim::weather::start_slime_rain(
+                        if crate::world_sim::weather::start_slime_rain(
                             &mut self.world,
                             raining,
                             self.rngs.global(),
-                        );
+                        ) {
+                            server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
+                        }
                     }
                     s if s < 0 => {
                         // `:2862-2876`: the generic invasion fall-through.
@@ -2254,6 +2297,17 @@ impl App {
                                 None,
                             );
                         }
+                        // `MessageBuffer.cs:2956-2957`: the two re-pushes run
+                        // UNCONDITIONALLY after the optional start —
+                        // `TrySendData(7)` and `TrySendData(78, -1, -1, null,
+                        // 0, 1f, Main.invasionType + 3)`.
+                        server.broadcast(&S2c::WorldInfo(Box::new(self.world_info_synced())));
+                        server.broadcast(&S2c::InvasionProgress(net::InvasionProgress {
+                            progress: 0,
+                            progress_max: 1,
+                            icon: (self.world.invasion_type + 3) as i8,
+                            wave: 0,
+                        }));
                     }
                     _ => {}
                 }
@@ -2310,10 +2364,24 @@ impl App {
                         server.broadcast_except(&S2c::TeleportEntity(t), id); // `:2989`
                     }
                     1 => {
-                        // `:2996-2999`: the NPC teleport + netOffset zero.
+                        // `:2996-2999`: `Main.npc[num93].Teleport(vector2,
+                        // num94, num96)` -> `NPC.Teleport` (`NPC.cs:82015-82038`):
+                        // Entry effect at the OLD box, the position write, the
+                        // Style-4 portal-colour hand-off, the Exit effect at the
+                        // NEW box, `teleportTime = 1`, `teleportStyle = Style`;
+                        // then `MessageBuffer.cs:3080` `netOffset *= 0f`.
+                        crate::main_dust::npc_teleport(
+                            self,
+                            crate::main_dust::NpcTeleportReq {
+                                index: t.entity as usize,
+                                new_x: t.x,
+                                new_y: t.y,
+                                style: t.style as i32,
+                                extra_info: t.extra_info.unwrap_or(0),
+                                key: crate::app::RngKey::UpdatePlayers,
+                            },
+                        );
                         if let Some(npc) = self.npcs.get_mut(t.entity as usize) {
-                            npc.x = t.x;
-                            npc.y = t.y;
                             npc.net_offset = Vec2::ZERO; // `:2998`
                         }
                         // `NPC.Teleport`'s server tail (`NPC.cs:82034-82037`):
@@ -17635,19 +17703,11 @@ mod handshake_tests {
     #[test]
     fn a_pickup_request_removes_the_drop_on_the_host() {
         let (mut host_app, mut client_app) = in_world_pair();
-        // Stand the client's peer next to the drop on the HOST's side (the
-        // host validates the 60 px range against `remote_players[client]`).
-        host_app.remote_players.insert(
-            1,
-            net::PlayerNet {
-                id: 1,
-                x: 100.0,
-                y: 100.0,
-                ..Default::default()
-            },
-        );
-        host_app.player.as_mut().unwrap().x = 100.0;
-        host_app.player.as_mut().unwrap().y = 100.0;
+        // `MessageBuffer.cs:1593`: the `151` arm accepts when the drop is
+        // reserved for the asking player (`playerIndexTheItemIsReservedFor ==
+        // whoAmI`); the host's `net_reserved` table is the port's field. No
+        // host-side distance test exists in C# (c2695).
+        host_app.net_reserved.insert(0, (1, 100));
         let mut drop = item::ItemDrop::new(7, 3, 0, 108.0, 108.0, 0.0, 0.0, 0.0);
         drop.age = 60.0;
         host_app.items.push(drop);
@@ -17662,6 +17722,45 @@ mod handshake_tests {
             "the host validated and removed it"
         );
         assert!(client_app.items.is_empty(), "the client saw the 151");
+    }
+
+    #[test]
+    fn a_pickup_request_respects_the_reservation_gate() {
+        // c2695 тАФ `MessageBuffer.cs:1589-1602`: the server accepts only when
+        // `playerIndexTheItemIsReservedFor == whoAmI`, and ignores the
+        // grab-delay pair (no distance / no grabDelayTime test on the server).
+        let (mut host_app, mut client_app) = in_world_pair();
+        let mut drop = item::ItemDrop::new(7, 3, 0, 100.0, 100.0, 0.0, 0.0, 0.0);
+        drop.age = 60.0;
+        host_app.items.push(drop);
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(host_app.items.len(), 1);
+        let send_pickup = |client_app: &App| {
+            if let NetRole::Client(client) = &client_app.net {
+                client.send(&C2s::Pickup { drop: 0 });
+            }
+        };
+        // Unreserved (255): rejected (`playerIndexTheItemIsReservedFor != whoAmI`).
+        send_pickup(&client_app);
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(host_app.items.len(), 1, "unreserved drop stays");
+        // Reserved for another player: rejected too.
+        host_app.net_reserved.insert(0, (2, 100));
+        send_pickup(&client_app);
+        pump(&mut host_app, &mut client_app, 15);
+        assert_eq!(host_app.items.len(), 1, "drop reserved for another stays");
+        // Reserved for the sender (via the player drop's grab-delay pair) and
+        // still locked by grabDelayTime: accepted, the server has no delay gate.
+        host_app.net_reserved.remove(&0);
+        if let Some(d) = host_app.items.get_mut(0) {
+            d.apply_grab_delay(1);
+        }
+        send_pickup(&client_app);
+        pump(&mut host_app, &mut client_app, 15);
+        assert!(
+            host_app.items.is_empty(),
+            "reservation == sender wins regardless of the grab delay"
+        );
     }
 
     #[test]

@@ -694,7 +694,7 @@ pub fn queen_bee_ai(
                 local_ai0: 60.0,
             });
         }
-        // `:30637-30681` — the movement: past 400 px or no sight from
+        // `:30871-30916` — the movement: past 400 px or no sight from
         // 30 px above the spawn point → the 14/0.1 approach from
         // vector77; else ×0.9 damp.
         if num640 > 400.0
@@ -711,8 +711,8 @@ pub fn queen_bee_ai(
             )
         {
             let num645 = 0.1f32;
-            // `:30639-30644` — num644 = 14f feeds only the dead store
-            // `num640 = num644 / sqrt(...)` (`:30644`, never read) —
+            // `:30873-30879` — num686 = 14f feeds only the dead store
+            // `num680 = num686 / sqrt(...)` (`:30879`, never read) —
             // both dropped, the citation kept.
             let _num644 = 14.0f32;
             num638 = player.x + p_half_w - v77x;
@@ -744,7 +744,7 @@ pub fn queen_bee_ai(
             npc.vy *= 0.9;
         }
         npc.sprite_dir = npc.facing;
-        // `:30683-30688` — six volleys done → re-pick, ai[1] = 1 (the
+        // `:30918-30923` — six volleys done → re-pick, ai[1] = 1 (the
         // re-pick never repeats state 1).
         if npc.ai[2] > 5.0 {
             npc.ai[0] = -1.0;
@@ -752,9 +752,9 @@ pub fn queen_bee_ai(
             npc.net_update = true;
         }
     } else if npc.ai[0] == 3.0 {
-        // `:30690-30835` — the stinger barrage. num646 is written but
+        // `:30925-31089` — the stinger barrage. num688 is written but
         // never read in the C# (its only readers are the two dead
-        // stores `:30757`/`:30795`) — kept for the citation, `_`-named.
+        // stores `:31009`/`:31047`) — kept for the citation, `_`-named.
         let mut _num646 = 4.0f32;
         let mut num647 = 0.05f32;
         if expert {
@@ -763,7 +763,7 @@ pub fn queen_bee_ai(
         }
         num647 += 0.2 * num619;
         _num646 += 6.0 * num619;
-        // `:30701-30705` — vector79 (the Next(20) draw, FIRST of the
+        // `:30936-30941` — vector79 (the Next(20) draw, FIRST of the
         // tick), vector80 float centre, the -300f Y offset.
         let v79x = npc.x + half_w + (rng.next_max(20) * npc.facing) as f32;
         let v79y = npc.y + h * 0.8;
@@ -771,8 +771,8 @@ pub fn queen_bee_ai(
         let mut num649 = player.y + p_half_h - 300.0 - (npc.y + h * 0.5);
         let num650 = (num648 * num648 + num649 * num649).sqrt();
         npc.ai[1] += 1.0;
-        // `:30707` — flag52 is declared-then-unread in the C# — dropped.
-        // `:30708-30713` — the fire period: 40; the expert ladder
+        // `:30942` — flag53 is declared-then-unread in the C# — dropped.
+        // `:30943-30959` — the fire period: 40; the expert ladder
         // 15/25/35/30 (the f64 0.1 test, then INTEGER /3 and /2);
         // minus `(int)(5f * num619)`.
         let mut num651 = 40;
@@ -788,7 +788,7 @@ pub fn queen_bee_ai(
             };
         }
         num651 -= (5.0 * num619) as i32;
-        // `:30714-30745` — the fire tick: `ai[1] % num651 == num651-1`,
+        // `:30960-30996` — the fire tick: `ai[1] % num693 == num693-1`,
         // the NPC's BOTTOM above the player's TOP (`position.Y`, not
         // the centre), and CanHit from vector79. Sound Item17 skipped.
         if npc.ai[1] % num651 as f32 == ((num651 - 1) as f32)
@@ -805,7 +805,7 @@ pub fn queen_bee_ai(
                 player.height,
             )
         {
-            // `:30719-30728` — the shot speed: 8, expert +2, expert
+            // `:30965-30974` — the shot speed: 8, expert +2, expert
             // below 10% HP +3, +7·enrage.
             let mut num652 = 8.0f32;
             if expert {
@@ -815,7 +815,7 @@ pub fn queen_bee_ai(
                 num652 += 3.0;
             }
             num652 += 7.0 * num619;
-            // `:30729-30738` — the jitter windows, floored at 1.
+            // `:30975-30984` — the jitter windows, floored at 1.
             let mut num653 = (80.0 - 39.0 * num619) as i32;
             let mut num654 = (40.0 - 19.0 * num619) as i32;
             if num653 < 1 {
@@ -824,7 +824,7 @@ pub fn queen_bee_ai(
             if num654 < 1 {
                 num654 = 1;
             }
-            // `:30739-30741` — the aim uses FLOAT player halves here
+            // `:30985-30986` — the aim uses FLOAT player halves here
             // (`width * 0.5f`, unlike the movement deltas); the X
             // jitter draw precedes the Y draw.
             let num655 =
@@ -832,7 +832,7 @@ pub fn queen_bee_ai(
             let num656 =
                 player.y + player.height * 0.5 - v79y + rng.next_range(-num654, num654 + 1) as f32;
             let num657 = num652 / (num655 * num655 + num656 * num656).sqrt();
-            // `:30742-30743` — Projectile.NewProjectile(719, 11, 0f)
+            // `:30991-30994` — Projectile.NewProjectile(719, 11, 0f)
             // from vector79; timeLeft = 300.
             out.stinger = Some(StingerShot {
                 x: v79x,
@@ -843,7 +843,7 @@ pub fn queen_bee_ai(
                 time_left: 300,
             });
         }
-        // `:30746-30828` — the movement: no sight from 30 px above
+        // `:30997-31080` — the movement: no sight from 30 px above
         // vector79 → the 14/0.1 chase (enrage OVERRIDES the accel to
         // 0.5); else past 100 px → re-aim + the num646/num647 approach
         // with the ×2f reversal boost; else hold.
@@ -865,7 +865,7 @@ pub fn queen_bee_ai(
             }
             num648 = player.x + p_half_w - v79x;
             num649 = player.y + p_half_h - v79y;
-            // `:30757` — the `num650 = num646 / sqrt(...)` recompute
+            // `:31009` — the `num692 = num688 / sqrt(...)` recompute
             // is a dead store (the branch never reads num650 again) —
             // dropped.
             if npc.vx < num648 {
@@ -893,13 +893,13 @@ pub fn queen_bee_ai(
         } else if num650 > 100.0 {
             target_closest(npc, world, player);
             npc.sprite_dir = npc.facing;
-            // `:30795` — `num650 = num646 / num650` is a dead store in
+            // `:31047` — `num692 = num688 / num692` is a dead store in
             // the C# (the comparisons below use num648/num649 only) —
             // dropped.
             if npc.vx < num648 {
                 npc.vx += num647;
                 if npc.vx < 0.0 && num648 > 0.0 {
-                    // `:30801` — the ×2f reversal boost (this branch
+                    // `:31053` — the ×2f reversal boost (this branch
                     // only — the blocked branch above adds once).
                     npc.vx += num647 * 2.0;
                 }
@@ -921,15 +921,15 @@ pub fn queen_bee_ai(
                 }
             }
         }
-        // `:30829-30834` — the barrage end: ai[1] past
-        // `num651 * (20f - 5f * num619)` → re-pick, ai[1] = 3.
+        // `:31081-31088` — the barrage end: ai[1] past
+        // `num693 * (20f - 5f * num658)` → re-pick, ai[1] = 3.
         if npc.ai[1] > num651 as f32 * (20.0 - 5.0 * num619) {
             npc.ai[0] = -1.0;
             npc.ai[1] = 3.0;
             npc.net_update = true;
         }
     } else if npc.ai[0] == 4.0 {
-        // `:30836-30859` — the long-range return: the 14/14 weighted
+        // `:31090-31113` — the long-range return: the 14/14 weighted
         // steer `(velocity * 14 + normalized * 14) / 15`, then the
         // 2000-px hand-off back to the re-pick.
         npc.local_ai[0] = 1.0;
@@ -997,7 +997,7 @@ mod tests {
         assert_eq!(QUEEN_BEE.npc_slots, 7.0);
     }
 
-    /// `NPC.cs:30202-30214` — the enrage term: +1 above the surface
+    /// `NPC.cs:30429-30441` — the enrage term: +1 above the surface
     /// (STRICT `<`, the f32 divide promoted to f64), +1 outside the
     /// jungle, +0.5 on get-good; the terms sum to 2.5.
     #[test]
@@ -1047,7 +1047,7 @@ mod tests {
         assert_eq!(n3.defense_override, Some(8));
     }
 
-    /// `NPC.cs:30216-30232` — the head gates: the 3000-px leash sets
+    /// `NPC.cs:30443-30459` — the head gates: the 3000-px leash sets
     /// state 4 (STRICT >), a dead player overrides to 5, and the
     /// timeLeft floor only runs outside state 5.
     #[test]
@@ -1089,7 +1089,7 @@ mod tests {
         assert_eq!(n4.despawn_timer, 10, "the flee encourages 10");
     }
 
-    /// `NPC.cs:30233-30270` — the flee: vy ×0.98, the left-half drift
+    /// `NPC.cs:30460-30497` — the flee: vy ×0.98, the left-half drift
     /// (vx>0 damps ×0.98 then -0.08; vx<=0 sets localAI[0]=1 then
     /// -0.08), the facing from the velocity sign, the sprite copy.
     #[test]
@@ -1128,7 +1128,7 @@ mod tests {
         assert!((n4.vx - (-5.0 * 0.98 + 0.08)).abs() < 1e-6, "vx {}", n4.vx);
     }
 
-    /// `NPC.cs:30271-30297` — the re-pick maps Next(3) 1→2, 2→3 (the
+    /// `NPC.cs:30498-30524` — the re-pick maps Next(3) 1→2, 2→3 (the
     /// picks are {0, 2, 3}), never repeats ai[1], and zeroes ai[1]/[2].
     #[test]
     fn s1_d_3_s43_the_repick_never_repeats_the_last_state() {
@@ -1155,7 +1155,7 @@ mod tests {
         }
     }
 
-    /// `NPC.cs:30316-30323` — the cycle end: STRICT `ai[1] >
+    /// `NPC.cs:30544-30551` — the cycle end: STRICT `ai[1] >
     /// 2*(num623 + (int)num619)` on an EVEN tick; the enrage term
     /// truncates (0.5 → 0).
     #[test]
@@ -1227,7 +1227,7 @@ mod tests {
         assert_eq!(n3.ai[0], -1.0, "the classic bound is still 4");
     }
 
-    /// `NPC.cs:30327-30364` — the level charge: the STRICT 20-px Y
+    /// `NPC.cs:30555-30594` — the level charge: the STRICT 20-px Y
     /// window (+20·enrage), the normalized ×12 velocity (+7·enrage),
     /// localAI[0]=1, ai[1]++, ai[2]=0.
     #[test]

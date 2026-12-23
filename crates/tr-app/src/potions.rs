@@ -1195,7 +1195,9 @@ pub(crate) fn spawn_mana_text_on(app: &mut App, amount: i32, key: crate::app::Rn
     let Some(p) = app.player.as_ref() else {
         return;
     };
-    let (x, y, width, height) = (p.x, p.y, p.width, p.height);
+    // `:4522`: `new Rectangle((int)position.X, (int)position.Y, width, height)`
+    // — the float hitbox origin truncates toward zero (c5106).
+    let (x, y, width, height) = (p.x as i32 as f32, p.y as i32 as f32, p.width, p.height);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
         Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -1233,7 +1235,8 @@ pub(crate) fn spawn_heal_text_with(app: &mut App, amount: i32, rng: &mut tr_core
     let Some(p) = app.player.as_ref() else {
         return;
     };
-    let (x, y, height) = (p.x, p.y, p.height);
+    // `:4513`: `new Rectangle((int)position.X, (int)position.Y, width, height)`.
+    let (x, y, height) = (p.x as i32 as f32, p.y as i32 as f32, p.height);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
         Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],

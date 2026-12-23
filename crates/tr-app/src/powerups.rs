@@ -381,7 +381,7 @@ fn use_shimmer_permanent(app: &mut App, kind: u16) -> bool {
     true
 }
 
-/// The power-up `ItemCheck` machine
+/// `Player.ItemCheck_TryDestroyingDrones` (`Player.cs:45717-45744`): the
 /// Jim's Drone 5451 / Remote Control Car 5738 remotes KILL their owner's
 /// live 1020/1105 projectiles mid-swing. The gate is `ownedProjectileCounts
 /// [proj] > 0 && controlUseItem && ItemTimeIsZero && !mouseInterface` — NO

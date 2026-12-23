@@ -265,10 +265,74 @@ impl App {
             self.journey_toggle_menu();
             return;
         }
-        // `IngameUIWindows.CloseAll(!playerInventory)` + `OpenInventory`
-        // (`:5100-5103`): `OpenInventory(!flag)` is non-quiet when the
-        // inventory was closed, so sound 10 precedes ToggleMenu's 12.
-        let was_closed = !self.inventory_open;
+        // `IngameUIWindows.CloseAll(flag)` (`Player.cs:5095-5096`,
+        // `IngameUIWindows.cs:10-70`) + `OpenInventory(!flag)` (`:5097`):
+        // `flag = !Main.playerInventory`, so CloseAll is non-quiet (sound 11
+        // per closed window) only while the inventory was open;
+        // `OpenInventory(quiet = !flag)` plays sound 10 only when it was
+        // closed.
+        let was_closed = !self.inventory_open; // `flag = !Main.playerInventory`
+        let quiet = was_closed; // `CloseAll(flag)`
+        let close_cue = |audio: &mut crate::audio::Audio| {
+            if !quiet {
+                audio.play("Menu_Close"); // `SoundEngine.PlaySound(11)`
+            }
+        };
+        // `Main.mapFullscreen` (`:12-19`).
+        if self.map.as_ref().is_some_and(|m| m.open) {
+            if let Some(m) = self.map.as_mut() {
+                m.set_open(false);
+            }
+            close_cue(&mut self.audio);
+        }
+        // `Main.ingameOptionsWindow` (`:24-27`) → `IngameOptions.Close(quiet)`.
+        if self.ingame_options.open {
+            self.ingame_options.close();
+            close_cue(&mut self.audio);
+        }
+        // `Main.inFancyUI` (`:28-31`) → `IngameFancyUI.Close(quiet)`: the
+        // port's fancy overlay is the bestiary.
+        if self.bestiary_open {
+            self.bestiary_open = false;
+            close_cue(&mut self.audio);
+        }
+        // `Main.LocalPlayer.talkNPC >= 0` (`:33-42`).
+        if self.talk_npc.is_some() {
+            self.set_talk_npc(None); // `SetTalkNPC(-1)`
+            self.npc_chat_text.clear(); // `Main.npcChatText = ""`
+            close_cue(&mut self.audio);
+        }
+        // `Main.LocalPlayer.CloseSign(quiet)` (`:43`) — own sound 11.
+        crate::signs::close_sign(self, quiet);
+        // `Main.CancelHairWindow(quiet)` (`:44`) — own sound 11; the port has
+        // no clothes window.
+        crate::hair_window::cancel(self, quiet);
+        // `tileEntityAnchor.InUse` → `Clear()` (`:46-49`).
+        self.net_te_anchors.remove(&(self.local_id as u8));
+        // `Main.LocalPlayer.chest != -1` (`:50-57`).
+        if self.player.as_ref().is_some_and(|p| p.chest != crate::bank::CHEST_CLOSED) {
+            if let Some(p) = self.player.as_mut() {
+                p.chest = crate::bank::CHEST_CLOSED;
+            }
+            close_cue(&mut self.audio);
+        }
+        // `Main.playerInventory` (`:58-65`).
+        if self.inventory_open {
+            self.inventory_open = false;
+            close_cue(&mut self.audio);
+        }
+        // `Main.SetNPCShopIndex(0)` (`:66`).
+        if self.shop_npc.is_some() {
+            self.close_shop();
+        }
+        // `Main.CreativeMenu.CloseMenu()` (`:67`): an already-enabled menu is
+        // closed first, so ToggleMenu below re-opens it instead of flipping
+        // it off.
+        self.journey_close_menu();
+        // `NewCraftingUI.Close(quiet: true)` (`:68`).
+        self.crafting_open = false;
+        // `OpenInventory(!flag)` (`:5097`): sound 10 when the inventory was
+        // closed, silent otherwise.
         self.inventory_open = true;
         if was_closed {
             self.audio.play("Menu_Open");
@@ -308,14 +372,19 @@ impl App {
         // early-return — but only inside `DrawInventory`'s `if (playerInventory)`
         // pass (`Main.cs:46869-46877`), so the inventory gate comes first.
         // W6-UI-CRAFT.
-        if self.inventory_open && self.journey_available() && !self.ignoring_mouse_interface() {
-            let hovered = crate::ui::in_rect(self.hud_pointer(), l.toggle);
+        // `DrawToggleButton` writes the `Main.CreativeMenuMouseOver` latch
+        // only on a frame it is drawn (`playerInventory && !Blocked`,
+        // `CreativeUI.cs:98-112,152-171`); while blocked or the inventory is
+        // closed the static latch keeps its previous value, so it is NOT
+        // cleared here (only the `IgnoreMouseInterface` frame writes false,
+        // `:152-153`). W6-UI-CRAFT.
+        if self.inventory_open && self.journey_available() {
+            let hovered = !self.ignoring_mouse_interface()
+                && crate::ui::in_rect(self.hud_pointer(), l.toggle);
             if hovered && !self.journey.toggle_hovered {
                 self.audio.play("Menu_Tick");
             }
             self.journey.toggle_hovered = hovered;
-        } else {
-            self.journey.toggle_hovered = false;
         }
         if !self.journey.enabled || !self.inventory_open {
             // `CreativeUI.Update` stops with `Enabled`/`playerInventory`, but
@@ -365,21 +434,23 @@ impl App {
         {
             self.journey.search_writing = false;
         }
-        // `CreativeUI.Draw`'s `!Blocked` gate (`:98-117`): while blocked the
-        // powers UI is not drawn, so every Draw-driven hover cue (and the
-        // slider drags below) is suppressed. The `Update`-driven state above
-        // (the animation/caret/search stop) still ticks.
-        if !self.journey_available() {
-            return;
-        }
-        // `GroupOptionButton.DrawSelf`'s hover cue (`:212-223`): one latch —
-        // the hovered button id changes → sound 12.
-        let button = self.journey_button_at(&l, self.hud_pointer());
-        if button != self.journey.hovered_button {
-            if button >= 0 {
-                self.audio.play("Menu_Tick");
+        // `CreativeUI.Draw`'s `!Blocked` gate (`:98-117`) stops only the draw:
+        // `_powersUI.Update` still runs while Blocked (`CreativeUI.Update`,
+        // `:84-90`), so the element-event hooks (`OnMouseOver`/`OnMouseOut`,
+        // dispatched from `UserInterface.Update`) keep ticking, while the
+        // DrawSelf-driven cues (`GroupOptionButton`, `UIScrollbar`,
+        // `UIVerticalSlider`) only run while the powers UI is drawn.
+        let drawn = self.journey_available();
+        if drawn {
+            // `GroupOptionButton.DrawSelf`'s hover cue (`:212-223`): one latch —
+            // the hovered button id changes → sound 12.
+            let button = self.journey_button_at(&l, self.hud_pointer());
+            if button != self.journey.hovered_button {
+                if button >= 0 {
+                    self.audio.play("Menu_Tick");
+                }
+                self.journey.hovered_button = button;
             }
-            self.journey.hovered_button = button;
         }
         // The slider labels' `Button_OnMouseOver/Out` edges
         // (`CreativePowers.cs:944-960`): sound 12 on both the enter and the
@@ -440,48 +511,50 @@ impl App {
         // hovered cell clears its newly-researched status; the scrollbar
         // drag re-derives the view every held frame (`UIScrollbar.cs:109-112`).
         if self.journey.category == j::CATEGORY_DUPLICATION {
-            let items = j::grid_items(
-                &self.research,
-                &self.journey.filters,
-                &self.journey.search,
-                self.player.as_ref(),
-                self.active_player_difficulty(),
-            );
-            let cols = j::grid_cols(l.list);
-            let view = l.list[3];
-            let max_view = j::grid_height(items.len(), cols).max(view);
-            // `UIList.DrawSelf` re-clamps every frame (`UIList.cs:177-184` →
-            // `:101-105` → `:130-137` → `UIScrollbar.cs:72-78`): a filter tab
-            // or a search edit can shrink the list under a stale wheel/drag
-            // scroll, which would cull the whole grid (K7-2).
-            self.journey.scroll =
-                j::effective_scroll(items.len(), l.list, self.journey.scroll);
-            if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
-                self.research.clear_newly_researched(items[i]);
-            }
-            if let Some(offset) = self.journey.scroll_drag {
-                if self.mine_down {
-                    self.journey.scroll = crate::ui::panel::scrollbar_drag_value(
-                        l.scrollbar, view, max_view, offset, self.hud_pointer().y,
-                    );
-                } else {
-                    self.journey.scroll_drag = None;
+            if drawn {
+                let items = j::grid_items(
+                    &self.research,
+                    &self.journey.filters,
+                    &self.journey.search,
+                    self.player.as_ref(),
+                    self.active_player_difficulty(),
+                );
+                let cols = j::grid_cols(l.list);
+                let view = l.list[3];
+                let max_view = j::grid_height(items.len(), cols).max(view);
+                // `UIList.DrawSelf` re-clamps every frame (`UIList.cs:177-184` →
+                // `:101-105` → `:130-137` → `UIScrollbar.cs:72-78`): a filter tab
+                // or a search edit can shrink the list under a stale wheel/drag
+                // scroll, which would cull the whole grid (K7-2).
+                self.journey.scroll =
+                    j::effective_scroll(items.len(), l.list, self.journey.scroll);
+                if let Some(i) = j::grid_hit(l.list, self.journey.scroll, items.len(), self.hud_pointer()) {
+                    self.research.clear_newly_researched(items[i]);
                 }
+                if let Some(offset) = self.journey.scroll_drag {
+                    if self.mine_down {
+                        self.journey.scroll = crate::ui::panel::scrollbar_drag_value(
+                            l.scrollbar, view, max_view, offset, self.hud_pointer().y,
+                        );
+                    } else {
+                        self.journey.scroll_drag = None;
+                    }
+                }
+                // `UIScrollbar.DrawSelf`'s handle hover update (`:113-120`): the
+                // truncated-pointer handle hit-test + the sound-12 edge.
+                let (hover, edge) = crate::ui::panel::scrollbar_hover_tick(
+                    l.scrollbar,
+                    view,
+                    max_view,
+                    self.journey.scroll,
+                    self.hud_pointer(),
+                    self.journey.scroll_hover,
+                );
+                if edge {
+                    self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
+                }
+                self.journey.scroll_hover = hover;
             }
-            // `UIScrollbar.DrawSelf`'s handle hover update (`:113-120`): the
-            // truncated-pointer handle hit-test + the sound-12 edge.
-            let (hover, edge) = crate::ui::panel::scrollbar_hover_tick(
-                l.scrollbar,
-                view,
-                max_view,
-                self.journey.scroll,
-                self.hud_pointer(),
-                self.journey.scroll_hover,
-            );
-            if edge {
-                self.audio.play("Menu_Tick"); // `SoundEngine.PlaySound(12)` (`:119`)
-            }
-            self.journey.scroll_hover = hover;
             // `button_OnMouseOver` (`UICreativeItemsInfiniteFilteringOptions.cs:
             // 75-78`) and the two `UIImageButton.MouseOver` overrides
             // (`UIImageButton.cs:58-62`): sound 12 on each hover-enter edge.
@@ -515,145 +588,137 @@ impl App {
             }
             self.journey.search_cancel_hovered = cancel;
         }
-        // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
-        // the left button holds, the value follows the pointer; the
-        // `CurrentLockedSlider` latch (`:42-45,71-74`) keeps the drag alive
-        // after the pointer leaves the 20px bar — the locked frame then
-        // reports `sliderValueThatWasSet == 0` (`:83`, filled at `:135-140`
-        // only under `flag`) and the C# pushes that 0 (`:57-65`).
-        if self.journey.category == j::CATEGORY_TIME
-            && self.journey.time_sub == 1
-            && self.mine_down
-        {
-            let bar = j::time_slider_bar(j::time_slider_panel(&l));
-            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-            let was_locked = self.journey.slider_lock;
-            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-            if self.journey.slider_lock {
-                let v = if on_bar {
-                    j::slider_value_at(bar, self.hud_pointer().y)
-                } else {
-                    0.0
-                };
-                if v != self.journey.time_rate_cache {
-                    self.journey.time_rate_cache = v;
-                    self.creative_powers.set(
-                        PowerId::TimeRate,
-                        PowerState::Slider(j::time_rate_from_cache(v)),
-                    );
-                }
-                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                if !was_locked {
-                    self.audio.play("Menu_Tick");
-                }
-            }
-        }
-        // The weather sliders' held drags — the same `UIVerticalSlider`
-        // machine and the same lock: off-bar frames push cache 0. The wind
-        // slider writes the target directly
-        // (`ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`,
-        // `CreativePowers.cs:1188-1191`); the rain slider runs the full
-        // StartRain/StopRain ladder (`:1320-1330`).
-        if self.journey.category == j::CATEGORY_WEATHER
-            && self.mine_down
-            && matches!(self.journey.weather_sub, 1 | 2)
-        {
-            let panel = j::weather_slider_panel(&l);
-            let bar = j::slider_bar(panel);
-            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-            let was_locked = self.journey.slider_lock;
-            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-            if self.journey.slider_lock {
-                let v = if on_bar {
-                    j::slider_value_at(bar, self.hud_pointer().y)
-                } else {
-                    0.0
-                };
-                match self.journey.weather_sub {
-                    1 => {
-                        let target = crate::creative::wind_target_from_cache(v);
-                        if target != self.wind.speed_target {
-                            // `Main.windSpeedCurrent = Main.windSpeedTarget =
-                            // Lerp(-0.8, 0.8, cache)` — both at once.
-                            self.wind.speed_current = target;
-                            self.wind.speed_target = target;
-                            self.creative_powers
-                                .set(PowerId::WindStrength, PowerState::Slider(target));
-                        }
+        // The vertical sliders are DrawSelf-driven (`UIVerticalSlider.cs:39-79`),
+        // so the `!Blocked` draw gate (`:98-117`) suppresses their hover/drag.
+        if drawn {
+            // The time slider's held drag (`UIVerticalSlider.cs:54-70`): while
+            // the left button holds, the value follows the pointer; the
+            // `CurrentLockedSlider` latch (`:42-45,71-74`) keeps the drag alive
+            // after the pointer leaves the 20px bar — the locked frame has
+            // `usageLevel == 1`, which forces `flag = true` (`:119-122`), so
+            // `sliderValueThatWasSet` is always the clamped mouse-Y lerp
+            // (`Utils.GetLerpValue(rectangle3.Bottom, rectangle3.Top,
+            // Main.mouseY, clamped: true)`, `:135-140`) even off the bar
+            // (above => 1.0, below => 0.0, beside => the clamped fraction).
+            if self.journey.category == j::CATEGORY_TIME
+                && self.journey.time_sub == 1
+                && self.mine_down
+            {
+                let bar = j::time_slider_bar(j::time_slider_panel(&l));
+                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+                let was_locked = self.journey.slider_lock;
+                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+                if self.journey.slider_lock {
+                    let v = j::slider_value_at(bar, self.hud_pointer().y);
+                    if v != self.journey.time_rate_cache {
+                        self.journey.time_rate_cache = v;
+                        self.creative_powers.set(
+                            PowerId::TimeRate,
+                            PowerState::Slider(j::time_rate_from_cache(v)),
+                        );
                     }
-                    2 => {
-                        if v != self.creative_powers.slider(PowerId::RainStrength) {
-                            self.creative_powers
-                                .set(PowerId::RainStrength, PowerState::Slider(v));
-                            let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
-                            self.rain
-                                .set_rain_power(v, &mut self.world, self.wind.remix_world, luck);
-                        }
+                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                    if !was_locked {
+                        self.audio.play("Menu_Tick");
                     }
-                    _ => {}
-                }
-                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                if !was_locked {
-                    self.audio.play("Menu_Tick");
                 }
             }
-        }
-        // The spawn-rate slider's held drag — the per-player cache
-        // (`APerPlayerSliderPower.PushChangeAndSetSlider`, `:300-309`,
-        // clamped [0,1]).
-        if self.journey.category == j::CATEGORY_PERSONAL
-            && self.journey.personal_sub == 1
-            && self.mine_down
-        {
-            let bar = j::slider_bar(j::spawn_slider_panel(&l));
-            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-            let was_locked = self.journey.slider_lock;
-            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-            if self.journey.slider_lock {
-                let v = if on_bar {
-                    j::slider_value_at(bar, self.hud_pointer().y)
-                } else {
-                    0.0
-                };
-                if v != self.journey.spawn_rate_cache {
-                    self.journey.spawn_rate_cache = v;
-                    self.creative_powers
-                        .set(PowerId::SpawnRate, PowerState::Slider(v));
-                }
-                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                if !was_locked {
-                    self.audio.play("Menu_Tick");
+            // The weather sliders' held drags — the same `UIVerticalSlider`
+            // machine and the same lock: a locked frame keeps the clamped
+            // pointer lerp off the bar too. The wind slider writes the target
+            // directly
+            // (`ModifyWindDirectionAndStrength.UpdateInfoFromSliderValueCache`,
+            // `CreativePowers.cs:1188-1191`); the rain slider runs the full
+            // StartRain/StopRain ladder (`:1320-1330`).
+            if self.journey.category == j::CATEGORY_WEATHER
+                && self.mine_down
+                && matches!(self.journey.weather_sub, 1 | 2)
+            {
+                let panel = j::weather_slider_panel(&l);
+                let bar = j::slider_bar(panel);
+                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+                let was_locked = self.journey.slider_lock;
+                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+                if self.journey.slider_lock {
+                    let v = j::slider_value_at(bar, self.hud_pointer().y);
+                    match self.journey.weather_sub {
+                        1 => {
+                            let target = crate::creative::wind_target_from_cache(v);
+                            if target != self.wind.speed_target {
+                                // `Main.windSpeedCurrent = Main.windSpeedTarget =
+                                // Lerp(-0.8, 0.8, cache)` — both at once.
+                                self.wind.speed_current = target;
+                                self.wind.speed_target = target;
+                                self.creative_powers
+                                    .set(PowerId::WindStrength, PowerState::Slider(target));
+                            }
+                        }
+                        2 => {
+                            if v != self.creative_powers.slider(PowerId::RainStrength) {
+                                self.creative_powers
+                                    .set(PowerId::RainStrength, PowerState::Slider(v));
+                                let luck = self.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
+                                self.rain
+                                    .set_rain_power(v, &mut self.world, self.wind.remix_world, luck);
+                            }
+                        }
+                        _ => {}
+                    }
+                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                    if !was_locked {
+                        self.audio.play("Menu_Tick");
+                    }
                 }
             }
-        }
-        // The difficulty slider's held drag — the cache + the derived
-        // strength (`DifficultySliderPower.UpdateInfoFromSliderValueCache`,
-        // `:1018-1028`).
-        if self.journey.category == 5 && self.mine_down {
-            let bar = j::slider_bar(j::difficulty_slider_panel(&l));
-            let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
-            let was_locked = self.journey.slider_lock;
-            self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
-            if self.journey.slider_lock {
-                let v = if on_bar {
-                    j::slider_value_at(bar, self.hud_pointer().y)
-                } else {
-                    0.0
-                };
-                if v != self.journey.difficulty_cache {
-                    self.journey.difficulty_cache = v;
-                    self.creative_powers.set(
-                        PowerId::Difficulty,
-                        PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
-                    );
+            // The spawn-rate slider's held drag — the per-player cache
+            // (`APerPlayerSliderPower.PushChangeAndSetSlider`, `:300-309`,
+            // clamped [0,1]).
+            if self.journey.category == j::CATEGORY_PERSONAL
+                && self.journey.personal_sub == 1
+                && self.mine_down
+            {
+                let bar = j::slider_bar(j::spawn_slider_panel(&l));
+                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+                let was_locked = self.journey.slider_lock;
+                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+                if self.journey.slider_lock {
+                    let v = j::slider_value_at(bar, self.hud_pointer().y);
+                    if v != self.journey.spawn_rate_cache {
+                        self.journey.spawn_rate_cache = v;
+                        self.creative_powers
+                            .set(PowerId::SpawnRate, PowerState::Slider(v));
+                    }
+                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                    if !was_locked {
+                        self.audio.play("Menu_Tick");
+                    }
                 }
-                // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
-                // (`UIVerticalSlider.cs:60-63`) — once per held drag.
-                if !was_locked {
-                    self.audio.play("Menu_Tick");
+            }
+            // The difficulty slider's held drag — the cache + the derived
+            // strength (`DifficultySliderPower.UpdateInfoFromSliderValueCache`,
+            // `:1018-1028`).
+            if self.journey.category == 5 && self.mine_down {
+                let bar = j::slider_bar(j::difficulty_slider_panel(&l));
+                let on_bar = crate::ui::in_rect(self.hud_pointer(), j::slider_hit_rect(bar));
+                let was_locked = self.journey.slider_lock;
+                self.journey.slider_lock |= on_bar && !self.ignoring_mouse_interface();
+                if self.journey.slider_lock {
+                    let v = j::slider_value_at(bar, self.hud_pointer().y);
+                    if v != self.journey.difficulty_cache {
+                        self.journey.difficulty_cache = v;
+                        self.creative_powers.set(
+                            PowerId::Difficulty,
+                            PowerState::Slider(crate::creative::difficulty_strength_from_cache(v)),
+                        );
+                    }
+                    // `if (!_soundedUsage) SoundEngine.PlaySound(12);`
+                    // (`UIVerticalSlider.cs:60-63`) — once per held drag.
+                    if !was_locked {
+                        self.audio.play("Menu_Tick");
+                    }
                 }
             }
         }
@@ -758,6 +823,15 @@ impl App {
             self.journey_toggle_menu();
             self.ui_left_press = false;
             return true;
+        }
+        // `UserInterface.Update`'s `flag` (`UserInterface.cs:200-206`): while
+        // `PlayerInput.IgnoreMouseInterface` holds (an item in use), the whole
+        // powers UI sees `uIElement == null` and `mouseLeft & flag` /
+        // `mouseRight & flag` are false (`:209-227`) — no hover, click or
+        // wheel reaches any element below. The toggle above sits outside
+        // `_powersUI` and carries its own check (`CreativeUI.cs:153`).
+        if self.ignoring_mouse_interface() {
+            return false;
         }
         if !self.journey.enabled || !self.inventory_open {
             return false;
@@ -2028,12 +2102,13 @@ mod tests {
         assert!((app.creative_powers.spawn_rate_multiplier() - 1.0).abs() < 1e-6);
     }
 
-    /// The difficulty slider's indication icons set the caches
-    /// (`DifficultySliderPower.Click_Master/Expert/Normal/Journey`,
-    /// `CreativePowers.cs:1055-1077`): 1/0.66/0.33/0 → strengths 3/2/1/0.5.
     /// `OpenMainSubCategory.EnemyStrengthSlider` is the raw discriminant 5
     /// (`ui/journey.rs` has no `CATEGORY_*` constant for it).
     const CATEGORY_DIFFICULTY: u8 = 5;
+
+    /// The difficulty slider's indication icons set the caches
+    /// (`DifficultySliderPower.Click_Master/Expert/Normal/Journey`,
+    /// `CreativePowers.cs:1055-1077`): 1/0.66/0.33/0 → strengths 3/2/1/0.5.
     #[test]
     fn the_difficulty_icons_set_the_strength() {
         let mut app = journey_app();
@@ -2229,12 +2304,13 @@ mod tests {
         assert_eq!(app.audio.played_count() - before, 1, "icon leave ticks");
     }
 
-    /// `UIVerticalSlider.DrawSelf` (:42-45, :54-70, :83, :135-140): the
+    /// `UIVerticalSlider.DrawSelf` (:42-45, :54-70, :119-122, :135-140): the
     /// `CurrentLockedSlider` latch keeps the held drag alive after the pointer
-    /// leaves the bar, and a locked off-bar frame pushes `sliderValueThatWasSet
-    /// == 0`. The old stateless arm froze on the last in-bar value instead.
+    /// leaves the bar; the locked frame has `usageLevel == 1`, which forces
+    /// `flag = true`, so `sliderValueThatWasSet` stays the clamped mouse-Y lerp
+    /// even off the bar (above => 1.0, below => 0.0, beside => the fraction).
     #[test]
-    fn the_held_slider_keeps_writing_zero_off_the_bar() {
+    fn the_held_slider_keeps_writing_the_clamped_pointer_off_the_bar() {
         let mut app = journey_app();
         app.journey.category = j::CATEGORY_TIME;
         app.journey.time_sub = 1;
@@ -2248,15 +2324,24 @@ mod tests {
         assert!(app.journey.slider_lock, "the press arms the lock");
         let in_bar = app.journey.time_rate_cache;
         assert!(in_bar > 0.5, "the in-bar value tracks the pointer: {in_bar}");
-        // Held but far off the bar: the lock survives and the frame writes 0.
+        // Held but far above the bar: the lock survives and the clamped mouse-Y
+        // lerp is the bar's top (1.0), not 0.
         app.mouse_pos = Vec2::new(1.0, 1.0);
         app.journey_tick();
-        assert_eq!(app.journey.time_rate_cache, 0.0, "off-bar cache 0 (:83)");
+        assert_eq!(app.journey.time_rate_cache, 1.0, "above-bar cache clamps to 1");
         assert_eq!(
             app.creative_powers.slider(PowerId::TimeRate),
-            j::time_rate_from_cache(0.0),
-            "the power follows the 0 push (:59)"
+            j::time_rate_from_cache(1.0),
+            "the power follows the clamped pointer push (:59)"
         );
+        // Beside the bar at mid height: the same clamped mouse-Y fraction.
+        app.mouse_pos = Vec2::new(1.0, hit[1] + hit[3] * 0.5);
+        app.journey_tick();
+        assert!((app.journey.time_rate_cache - 0.5).abs() < 0.01, "beside-bar tracks mouseY");
+        // Held far below the bar: the mouse-Y lerp clamps to the bottom (0.0).
+        app.mouse_pos = Vec2::new(1.0, 5000.0);
+        app.journey_tick();
+        assert_eq!(app.journey.time_rate_cache, 0.0, "below-bar cache clamps to 0");
         // The button release drops the latch (`:42-44`); the next tick holds.
         app.mine_down = false;
         app.journey_tick();
@@ -2433,7 +2518,15 @@ mod tests {
             app.swing = swing;
             app.item_time = item_time;
             app.ui_left_press = true;
-            assert!(app.handle_journey_clicks());
+            let consumed = app.handle_journey_clicks();
+            if swing > 0.0 {
+                // `IgnoreMouseInterface` (`UserInterface.cs:200-206`): the
+                // whole powers UI ignores the press while an item is swinging.
+                assert!(!consumed, "swing: the powers UI ignores the press");
+                assert!(app.ui_left_press, "the press stays unconsumed");
+            } else {
+                assert!(consumed, "itemTime alone: the slot busy gate consumes the press");
+            }
             assert_eq!(
                 app.mouse_item.count, 0,
                 "left swap refused: swing={swing} item_time={item_time}"
@@ -2449,7 +2542,7 @@ mod tests {
         app.swing = 0.5;
         app.ui_right_press = true;
         app.place_down = true;
-        assert!(app.handle_journey_clicks());
+        assert!(!app.handle_journey_clicks(), "IgnoreMouseInterface: the swing ignores the click");
         assert_eq!(app.mouse_item.count, 0, "right pickup refused while swinging");
         assert_eq!(app.journey.sacrifice.count, 5);
         // itemTime alone does not gate RightClick (`:1622` reads itemAnimation only).
@@ -2500,5 +2593,32 @@ mod tests {
         app.mouse_pos = centre(l.list);
         assert!(app.journey_wheel(-3));
         assert_eq!(app.journey.scroll, 360.0);
+    }
+
+    /// c1938-c1943 — `UserInterface.Update` (`UserInterface.cs:200-206`):
+    /// `PlayerInput.IgnoreMouseInterface` nulls `uIElement` and masks the mouse
+    /// buttons, so no powers-UI element reacts while an item is in use. The
+    /// toggle's own arm is covered by the toggle test.
+    #[test]
+    fn the_powers_ui_ignores_the_pointer_while_an_item_is_in_use() {
+        let mut app = journey_app();
+        let l = lay(&app);
+        app.swing = 1.0; // UsingOrReusingItem
+        app.mouse_pos = centre(j::strip_button(l.main_strip, 1)); // research
+        app.ui_left_press = true;
+        assert!(!app.handle_journey_clicks(), "the strip press is not consumed");
+        assert!(app.ui_left_press);
+        assert_eq!(app.journey.category, j::CATEGORY_NONE, "the category did not change");
+        // The research confirm is ignored too.
+        app.journey.category = j::CATEGORY_RESEARCH;
+        app.journey.sacrifice = ItemSlot { kind: 8, name: "Torch", count: 5, prefix: 0 };
+        app.mouse_pos = centre(l.confirm);
+        app.ui_left_press = true;
+        assert!(!app.handle_journey_clicks());
+        assert_eq!(app.journey.sacrifice.count, 5, "the confirm did not run");
+        // `!Main.gamePaused` is the other half of `IgnoreMouseInterface`:
+        // paused restores click routing.
+        app.game_paused = true;
+        assert!(app.handle_journey_clicks());
     }
 }

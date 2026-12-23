@@ -916,8 +916,8 @@ pub fn convert_sized_rng(
 /// The caller's stream is threaded through [`convert_sized_rng`] (the
 /// `convert_cleanse_cell` precedent); the streamless [`convert_sized`]
 /// wrapper keeps the no-rng 64 / `world.seed` stand-in (types 1/4's tree
-/// cross-kill draws too — the live tr-app callers still pass the streamless
-/// entry). The `RainbowSandAndBlackSandWalls`
+/// cross-kill draws too — live tr-app callers pass the stream via
+/// [`convert_sized_rng`]). The `RainbowSandAndBlackSandWalls`
 /// paint arms (`:56302-56306`/`:56319-56323`/`:56335-56339`) gate on
 /// `Main.onlyShimmerOceanWorlds`, a mode the port does not generate
 /// (`worldgen/finish_seeds.rs`) — skipped.

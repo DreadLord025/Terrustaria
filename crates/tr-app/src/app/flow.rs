@@ -6679,6 +6679,16 @@ pub(crate) mod front_flow_tests {
         let world_seed = world.seed;
         let liquid_rand = tr_core::UnifiedRandom::new(world_seed as i32);
         let section_manager = crate::map_sections::MapSections::new(world.width, world.height);
+        // `Main.cs:6763-6765` (`OnWorldLoad`): `new AmbienceServer()` pays
+        // `ResetSpawnTime()`'s `Main.rand.Next(600, 7200)` at world load
+        // (`AmbienceServer.cs:57-59`, `:131-138`) on the world's global stream.
+        let mut rngs = NamedRngs::new(0);
+        let mut ambience = crate::ambience::Ambience::new_at_world_load(
+            rngs.global(),
+            world
+                .seeds
+                .contains(tr_core::seeds::SeedFlags::TENTH_ANNIVERSARY),
+        );
         let mut app = App {
             capture_frame_buffer: None,
             chat_opened_frame: 0,
@@ -7152,7 +7162,7 @@ pub(crate) mod front_flow_tests {
             world_phase_step: FixedStepper::new(1.0 / 60.0, 8),
             atmo: 1.0,
             scene_metrics: tr_core::scene::SceneMetrics::new(),
-            ambience: crate::ambience::Ambience::new(),
+            ambience,
             slime_sky: crate::slime_sky::SlimeSky::new(0),
             lantern_sky: crate::render::lantern_sky::LanternSky::new(world_seed),
             lantern_sky_step: FixedStepper::new(1.0 / 60.0, 8),
@@ -7170,7 +7180,7 @@ pub(crate) mod front_flow_tests {
             ess_dir: -1,
             liquid_alpha: [0.0; 15],
             items: Vec::new(),
-            rngs: NamedRngs::new(0),
+            rngs,
             item_step: FixedStepper::new(1.0 / 60.0, 8),
             dust_step: FixedStepper::new(1.0 / 60.0, 8),
             swing: 0.0,

@@ -1,100 +1,44 @@
-//! W4-d4 × W4-g82 union — the rope-coil lane's EXTRAS (research/169's
-//! keep-one verdict: d4's `projectile.rs::ai_rope_coil` + the four
-//! `projectile/data.rs` rows + wind-list 35 stay the single aiStyle-35
-//! machine; g82's `coil_step`/`coil_proj_row`/`coil_rope_kind`/`is_rope_cell`
-//! are the duplicate half and are NOT landed here). This module keeps the
-//! pieces d4 never claimed, ported from g82's `projectile_rope_coil.rs`
-//! (`67c9a740`):
-//!
-//! * [`coil_death_drop`] — `Kill()`'s refund ladder
-//!   (`Projectile.cs:77572-77615`). WIRED: the pool's once-per-death hook
-//!   (`projectile.rs`, the bobber-arm seam) queues `(item, stack, centre,
-//!   zero_velocity)` into `pending_death_drops` (the ladder passes no
-//!   velocity — `false`); the world sim drains it at the pass tail
-//!   (`world_sim/projectiles.rs`) as an `Item.NewItem` world drop on the
-//!   `UpdateItems` stream (the two-integer scatter pair; the beach ball's
-//!   `Vector2.Zero` sibling arm draws nothing). d4's coil killed with NO
-//!   refund — the one behavioural gap the 26e comparison found, closed
-//!   here.
-//! * [`coil_chain_sheets`]/[`coil_chain_segments`]/[`draw_coil_chain`] —
-//!   the trailing-chain placement preview (`Main.DrawProjDirect`,
-//!   `Main.cs:28499-28669`). The coil items have NO `createTile`
-//!   (`Item.cs:12697-12711`/`:27730-27743`/`:28530-28558`), so the chain of
-//!   rope links trailing the thrown coil IS the placement preview.
-//!   WIRED: `draw_with_hand` (`projectile.rs`) calls [`draw_coil_chain`]
-//!   gated on [`is_coil`] AHEAD of the generic sprite emit (each link
-//!   carries its own `Lighting.GetColor`; the coil's own sprite still
-//!   takes the generic path — the C# chain arms are one branch of a
-//!   non-returning if/else chain, `Main.cs:28381-28669`), and the
-//!   `Chain16`/`Chain38`/`Chain39`/`Chains_4..7` sheets sit in the
-//!   `assets.rs` static list (the `FishingLine` precedent). The call was
-//!   landed in `2e9019c5b`, dropped by the `dd56e879f` lossless-union
-//!   merge and restored by F7-1 (`f7_1_draw_with_hand_calls_the_coil_chain`
-//!   pins it from the source text). The contract is documented in
-//!   docs/ANALYSIS.md "The rope-coil lane extras (W4-d4 union)".
-//!
-//! The usability walk (`Player.PlaceThing_Tiles_CheckRopeUsability`,
-//! `Player.cs:41506-41545`) landed directly in `world_sim/editing.rs`
-//! (`check_rope_usability`, wired into `use_tile_item`) — it reads the
-//! app's tile-target seam, so it lives with its call site, not here.
-//!
-//! Deviations (docs/ANALYSIS.md): the dust walks sharing the chain
-//! geometry (`Projectile.cs:74615-74731`) skip with the dust layer; the
-//! `ai[1] == 0` sound cue (`:74617-74620`/`:74681-74684`) is WIRED at the
-//! pool's death hook (retire phase): the int overload's LEGACY id 0 = Dig
-//! (NOT Item1 — the g82 `3258189cb` correction), queued `(0, 0)` into
-//! `pending_proj_sounds` and drained through the `play_place_sound`
-//! facade's id-0 arm, UNGATED by owner/noDropItem (it sits in `Kill()`'s
-//! dust chain); the refund ladder + the beach-ball return sit INSIDE
-//! `Kill_ExplodeTiles` behind the `:77267` owner refusal + the `:77367`
-//! `!noDropItem` head (the retire fix — the earlier no-gate reading
-//! confused the grab reservation with a spawn gate); the refund drop's
-//! `ReserveForLocalPlayer`
-//! ownership sets only `enemyGrabDelayTime` in netMode 0
-//! (`Item.cs:49757-49760`, `WorldItem.cs:295-305`) — the port's enemy-grab
-//! clock is unported, so the drop is player-grabbable immediately (the
-//! lucky-coin precedent, `world_sim/editing.rs`); the C# spawn draws ride
-//! `Main.rand` inline mid-`Kill()` (the `UpdateProjectiles` swap), the
-//! port defers them to the pass tail's `UpdateItems` stream (the bobber
-//! overflow's recorded stream deviation).
-
 //! W4-g82 — the rope-coil lane: the four coil projectiles' aiStyle-35
 //! machine (`Projectile.AI()`'s `aiStyle == 35` block,
-//! `Projectile.cs:27189-27291`), their trailing-chain placement preview
-//! (`Main.DrawProjDirect`, `Main.cs:28499-28669` — the coil's "placement
+//! `Projectile.cs:27519-27621`), their trailing-chain placement preview
+//! (`Main.DrawProjDirect`, `Main.cs:29222-29394` — the coil's "placement
 //! preview" IS this chain: the coil items have NO `createTile`
 //! (`Item.cs:12697-12711`/`:27730-27743`/`:28530-28558`), so they never
 //! enter the `TileObject.objectPreview` path (`TileDrawing.cs:737-740`);
 //! the chain of rope links trailing the thrown coil previews where the
-//! rope will land), the `Kill()` refund (`Projectile.cs:77572-77615`) and
+//! rope will land), the `Kill()` refund (`Projectile.cs:79311-79354`) and
 //! the rope-target usability walk (`Player.PlaceThing_Tiles_CheckRopeUsability`,
-//! `Player.cs:41506-41545`).
+//! `Player.cs:41905-41945`).
 //!
 //! The four kinds (`Projectile.SetDefaults`):
-//! * **171** Rope Coil (`:2570-2578`, shared with 505/506): 14x14,
+//! * **171** Rope Coil (`:2604-2612`, shared with 505/506): 14x14,
 //!   aiStyle 35, `penetrate = -1`, `tileCollide = false`, `timeLeft = 400`.
-//! * **475** Vine Rope Coil (`:5496-5504`): the same row.
-//! * **505** Silk Rope Coil / **506** Web Rope Coil (`:2570-2578`).
-//! The placed rope kind per coil (`:27227-27239`): 171→213 Rope,
+//! * **475** Vine Rope Coil (`:5534-5542`): the same row.
+//! * **505** Silk Rope Coil / **506** Web Rope Coil (`:2604-2612`).
+//! The placed rope kind per coil (`:27557-27569`): 171→213 Rope,
 //! 475→353 VineRope, 505→365 SilkRope, 506→366 WebRope. The chain item
 //! (214) is NOT a coil — it places by hand (`Item.cs` case 85).
 //!
-//! **WIRED (2026-11-21, the wiring phase).** The call sites, all live:
+//! **Keep-one (research/169 + 26e-f, 2026-11-21).** The live aiStyle-35
+//! machine is d4's `projectile.rs::ai_rope_coil` (dispatch 35 in
+//! `ProjectilePool::update`, its four `projectile/data.rs` rows, wind-list
+//! 35); the g82 [`coil_step`] below is a TEST-ONLY witness duplicate of
+//! that machine (called only from this module's tests), not the dispatch
+//! arm.
+//!
+//! **WIRED — the live call sites:**
 //! * [`coil_proj_row`] — the four rows landed verbatim in
 //!   `projectile/data.rs` (`171 | 505 | 506` + `475`, appended before the
 //!   None arm); this fn stays the witness-pinned reference. The item
 //!   rows already existed (`itemdata.rs` 985/3005/3079/3080 → projectile
 //!   171/475/505/506).
-//! * [`coil_step`] — the `35 =>` arm of `ProjectilePool::update`'s
-//!   `match data.ai_style` (`projectile.rs`, ahead of the 36 arm — the
-//!   C# body order), `world: &mut World` via the per-arm mutable
-//!   reborrow (the `ai_ice_block`/`ai_dungeon_debris` precedent). The
-//!   returned `TileKill` records are DISCARDED at the dispatch (the
-//!   `let _ = kill_tile` precedent — the cascade runs, the per-cell
-//!   drops stay unspawned, recorded in ANALYSIS). The arm also pins
-//!   `friendly = false` (the `:788` reset) and the PVP pass exempts the
-//!   coils (the debris/slime list); the generic
-//!   `AutomaticallyChangesDirection` write covers style 35.
+//! * the aiStyle-35 arm — `ProjectilePool::update`'s `35 =>` dispatch calls
+//!   `projectile.rs::ai_rope_coil`, NOT [`coil_step`]. [`coil_step`] is the
+//!   g82 witness twin (tests only), kept in lockstep with it; its
+//!   `kill_tile` call uses a throwaway RNG and its returned `TileKill`
+//!   records are DISCARDED (the cascade runs, the per-cell drops stay
+//!   unspawned, recorded in ANALYSIS) while the live twin threads the
+//!   pass RNG.
 //! * [`coil_chain_segments`] + [`draw_coil_chain`] — `Projectile::draw_with_hand`
 //!   (`projectile.rs`), ahead of the sprite emit, gated on [`is_coil`]
 //!   (the c6 pumpking-chain precedent — the C# chain arms run before the
@@ -102,40 +46,34 @@
 //!   `Chain16`/`Chain38`/`Chain39`/`Chains_4..7` sheets ride
 //!   `assets.rs`'s `STATIC_SHEET_NAMES` + `Lookups::coil_chains` /
 //!   `coil_chain_uv` (the `glow_sheets` keyed-name precedent).
-//! * [`coil_death_drop`] — `ProjectilePool::coil_kill` at the `!active`
-//!   death hook beside `thrown_consumable_death` (the d77 kill_tail_cue
-//!   pattern — the refund AND the ai1==0 cue both live inside `Kill()`);
-//!   the drops drain through `world_sim/projectiles.rs` on the
-//!   `UpdateProjectiles` stream (`RequestNewItem` = a world drop).
-//! * [`check_rope_usability`] — `use_tile_item` (`world_sim/editing.rs`),
-//!   right after the registry resolve (the `Player.cs:39726` gate-chain
-//!   position); the walked target shadows `ty` for every downstream
-//!   gate (the C#'s `Player.tileTargetY` static write).
+//! * [`coil_death_drop`] — the live refund is the pool's once-per-death
+//!   hook in `projectile.rs` (the `pending_death_drops` push, gated on
+//!   `owner == local_owner && !no_drop_item`, `Projectile.cs:79005`/
+//!   `:79106`); the drops drain through `world_sim/projectiles.rs` on the
+//!   `UpdateItems` stream (`RequestNewItem` = a world drop). The pool's
+//!   `coil_kill` helper is a test-only duplicate of that hook.
+//! * [`check_rope_usability`] — this copy is a TEST-ONLY witness; the live
+//!   walk is `world_sim/editing.rs::check_rope_usability` (called from
+//!   `use_tile_item`, the `Player.cs:39726` gate-chain position); the
+//!   walked target shadows `ty` for every downstream gate (the C#
+//!   `Player.tileTargetY` static write).
 //!
 //! Deviations (recorded in docs/ANALYSIS.md "The rope-coil lane (W4-g82)"):
-//! * **FINAL keep-one (2026-11-21, `docs/research/26e-f-rope-union-final.md`)**:
-//!   this module's [`coil_step`] is the CANONICAL style-35 machine — the
-//!   d4 branch's `ai_rope_coil` + its four `data.rs` const rows are the
-//!   drop half (the re-adjudication reversed 26e's KEEP-d4 verdict after
-//!   g82 wired the full lane: refund + cue + usability + chain draw +
-//!   the friendly pin + PVP exemption + the style-35 direction write,
-//!   none of which d4 carries; the two faithfulness deltas 26e found —
-//!   the null-abort integrate and the dead-tick integrate — are FIXED
-//!   here, so the machine is now a superset of d4's).
-//! * The dust walks that share the chain geometry (`Projectile.cs:74615-
-//!   74677` for 475/505/506, `:74679-74731` for 171 — 4 dust per segment
+//! * The dust walks that share the chain geometry (`Projectile.cs:76134-
+//!   76198` for 475/505/506, `:76199-76254` for 171 — 4 dust per segment
 //!   past `ai[1]`, types 3/30/239/129) are SKIPPED with the dust layer;
 //!   they draw ZERO state (the `ai_style2` precedent). The `ai[1] == 0`
-//!   sound cue (`:74617-74620`/`:74681-74684`, the int overload's legacy
+//!   sound cue (`:76136-76139`/`:76201-76204`, the int overload's legacy
 //!   id 0 = Dig — the port's `(0, 0)` cue, the d77 map's thud shape) is
-//!   WIRED at `coil_kill` (the death hook — both sites live inside
-//!   `Kill()`, ahead of `active = false`).
+//!   WIRED through `projectile.rs`'s `kill_tail_cue` map (the
+//!   `171 | 475 | 505 | 506` arm — both sites live inside `Kill()`, ahead
+//!   of `active = false`).
 //! * `NetMessage.SendData(17, …)` after each KillTile/PlaceTile
-//!   (`:27269`/`:27277`) is the net layer's seam — skipped (single-player).
-//! * `WorldGen.IsTileLoaded` (`Player.cs:41530-41537`) is always true in
+//!   (`:27599`/`:27607`) is the net layer's seam — skipped (single-player).
+//! * `WorldGen.IsTileLoaded` (`Player.cs:41929-41936`) is always true in
 //!   the port's single-player world; the SendData(159) request arm is
 //!   skipped with it.
-//! * The C# `TileCollision` probe (`:27206`) rides the port's
+//! * The C# `TileCollision` probe (`:27536`) rides the port's
 //!   `collision::tile_collision` (gravDir 1, hoik true — the coil's
 //!   `fallThrough: true, fall2: true` pair maps to the port's
 //!   `fall_through`/`fall2` args).
@@ -154,7 +92,7 @@ pub(crate) const VINE_ROPE_COIL: u16 = 475;
 pub(crate) const SILK_ROPE_COIL: u16 = 505;
 pub(crate) const WEB_ROPE_COIL: u16 = 506;
 
-/// The `DrawProjDirect` chain-draw gate (`Main.cs:28499`/`:28549`/`:28610`).
+/// The `DrawProjDirect` chain-draw gate (`Main.cs:29222`/`:29274`/`:29335`).
 /// The death hook's ai1==0 Dig cue gates on it (wired); the g82b draw
 /// wiring gates `draw_with_hand` on it too (module doc).
 #[inline]
@@ -162,17 +100,17 @@ pub(crate) fn is_coil(kind: u16) -> bool {
     matches!(kind, ROPE_COIL | VINE_ROPE_COIL | SILK_ROPE_COIL | WEB_ROPE_COIL)
 }
 
-/// `Kill()`'s coil refund (`Projectile.cs:77572-77615`): an unplaced coil
+/// `Kill()`'s coil refund (`Projectile.cs:79311-79354`): an unplaced coil
 /// (`ai[1] == 0`) drops ONE coil item back; a partially placed one
 /// (`ai[1] < 10`) drops `10 - ai[1]` ROPE items (the placed links stay in
 /// the world). At `ai[1] >= 10` nothing drops. Returns `(item, count)`.
 /// Ported verbatim from g82's `coil_death_drop` (`67c9a740`).
 pub(crate) fn coil_death_drop(kind: u16, placed: f32) -> Option<(u16, i32)> {
     let (coil_item, rope_item) = match kind {
-        ROPE_COIL => (985u16, 965u16),   // :77576/:77580
-        VINE_ROPE_COIL => (3005, 2996), // :77587/:77591
-        SILK_ROPE_COIL => (3079, 3077), // :77598/:77602
-        WEB_ROPE_COIL => (3080, 3078),  // :77609/:77613
+        ROPE_COIL => (985u16, 965u16),   // :79315/:79319
+        VINE_ROPE_COIL => (3005, 2996), // :79326/:79330
+        SILK_ROPE_COIL => (3079, 3077), // :79337/:79341
+        WEB_ROPE_COIL => (3080, 3078),  // :79348/:79352
         _ => return None,
     };
     if placed == 0.0 {
@@ -185,9 +123,9 @@ pub(crate) fn coil_death_drop(kind: u16, placed: f32) -> Option<(u16, i32)> {
 }
 
 /// The `SetDefaults` row shared by the four coils
-/// (`Projectile.cs:2570-2578` for 171/505/506, `:5496-5504` for 475):
+/// (`Projectile.cs:2604-2612` for 171/505/506, `:5534-5542` for 475):
 /// `(w, h, ai_style, penetrate, time_left, tile_collide)`. The stock
-/// `extraUpdates = 0`, `alpha = 0`, `scale = 1` stand (`:779`/`:785`).
+/// `extraUpdates = 0`, `alpha = 0`, `scale = 1` stand (`:786`/`:794`/`:800`).
 pub(crate) fn coil_proj_row(kind: u16) -> Option<(f32, f32, u16, i32, i32, bool)> {
     if is_coil(kind) {
         Some((14.0, 14.0, 35, -1, 400, false))
@@ -196,7 +134,7 @@ pub(crate) fn coil_proj_row(kind: u16) -> Option<(f32, f32, u16, i32, i32, bool)
     }
 }
 
-/// The rope kind the coil places (`Projectile.cs:27227-27239`): the
+/// The rope kind the coil places (`Projectile.cs:27557-27569`): the
 /// default 213, then the per-type overrides.
 #[inline]
 pub(crate) fn coil_rope_kind(kind: u16) -> u16 {
@@ -208,7 +146,7 @@ pub(crate) fn coil_rope_kind(kind: u16) -> u16 {
     }
 }
 
-/// `WorldGen.IsRope(x, y)` — the 2-arg overload (`WorldGen.cs:70074-70079`):
+/// `WorldGen.IsRope(x, y)` — the 2-arg overload (`WorldGen.cs:70835-70865`):
 /// a rope cell is true; a platform/track/planter needs rope on both ends.
 /// The render-side twin lives in `render/ropes.rs::is_rope`; this copy
 /// keeps the module free of the render dependency (the d56 inlined-table
@@ -226,7 +164,7 @@ fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
     if t.kind != 314 && t.kind != 380 && !td::SET_PLATFORMS.has(t.kind) {
         return false;
     }
-    // GetRopeEnds (WorldGen.cs:70026-70072), rangeToCheck 5,
+    // GetRopeEnds (WorldGen.cs:70786-70833), rangeToCheck 5,
     // treatEmptyAsTheRopeEnd false — both ends must be found.
     let mut top = -1;
     let mut i = 1;
@@ -258,32 +196,34 @@ fn is_rope_cell(world: &World, x: i32, y: i32) -> bool {
     false
 }
 
-/// `AI()`'s aiStyle-35 arm (`Projectile.cs:27189-27291`), verbatim. The
+/// `AI()`'s aiStyle-35 arm (`Projectile.cs:27519-27621`), verbatim (the
+/// test-only witness twin of the live `projectile.rs::ai_rope_coil`). The
 /// arm owns its integration: `tileCollide = false` means `HandleMovement`
 /// free-moves (`position += velocity`, the `kill_step` no-collide path);
-/// on contact the C# adds the COLLISION-ADJUSTED velocity (`:27242`) and
-/// runs the placement walk, then `Kill()` (`:27290`). Returns the
-/// `KillTile` records the cut-tile clears produced (`:27268`) — the
-/// wired dispatch DISCARDS them (the `ai_ice_block`/`ai_dungeon_debris`
+/// on contact the C# adds the COLLISION-ADJUSTED velocity (`:27572`) and
+/// runs the placement walk, then `Kill()` (`:27620`). Returns the
+/// `KillTile` records the cut-tile clears produced (`:27598`) — the
+/// dispatch DISCARDS them (the `ai_ice_block`/`ai_dungeon_debris`
 /// `let _ = kill_tile` precedent: the cascade runs, the per-cell drops
 /// stay unspawned — recorded in ANALYSIS).
 ///
-/// RNG: the arm draws ZERO `Main.rand` — the dust loops that share the
-/// geometry live in `Kill()` (`:74615+`/`:74679+`), not the AI.
+/// RNG: the ARM draws ZERO `Main.rand` — the dust loops that share the
+/// geometry live in `Kill()` (`:76134+`/`:76199+`), not the AI (the
+/// `KillTile` call here uses a throwaway default RNG).
 pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) -> Vec<TileKill> {
     let mut kills = Vec::new();
-    // The `SetDefaults` reset's `friendly = false` (`:788` — neither coil
+    // The `SetDefaults` reset's `friendly = false` (`:803` — neither coil
     // arm sets it): the port's Projectile Default carries true, so the
-    // wired dispatch pins it here every tick (the `ai_dungeon_debris`
-    // precedent). `hostile` stays false (`:764`) — neither damage pass
+    // dispatch pins it here every tick (the `ai_dungeon_debris`
+    // precedent). `hostile` stays false (`:779`) — neither damage pass
     // claims a coil.
     p.friendly = false;
-    // `Projectile.cs:16765`/`:20439-20446` — `wetVelocity` is the PRE-AI
+    // `Projectile.cs:16775`/`:20454-20467` — `wetVelocity` is the PRE-AI
     // velocity capture; the free-move (`tileCollide = false`) wet tick
     // integrates that capture, the dry tick `base.velocity`. The four exits
     // below take it while wet (F7-6).
     let wet_velocity = p.vel;
-    // :27191-27200 — the age counter, then the 30-tick gravity gate.
+    // :27521-27530 — the age counter, then the 30-tick gravity gate.
     p.ai[0] += 1.0;
     if p.ai[0] > 30.0 {
         p.vel.y += 0.2;
@@ -292,16 +232,16 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
             p.vel.y = 14.0;
         }
     }
-    // :27201 — the spin rides |vx|+|vy| and the facing.
+    // :27531 — the spin rides |vx|+|vy| and the facing.
     p.rot += (p.vel.x.abs() + p.vel.y.abs()) * p.direction as f32 * 0.02;
-    // :27202-27205 — only the owner's machine places rope. The port's
+    // :27532-27535 — only the owner's machine places rope. The port's
     // free-move stands in for HandleMovement on this early return too
-    // (the C# returns from AI only; HandleMovement still runs, :17015).
+    // (the C# returns from AI only; HandleMovement still runs, :17025).
     if p.owner != local_owner {
         p.pos += if p.wet { wet_velocity } else { p.vel };
         return kills;
     }
-    // :27206-27222 — the collision probe; a bottom-sloped tile at the
+    // :27536-27552 — the collision probe; a bottom-sloped tile at the
     // destination centre snaps the coil onto the slope's underside.
     let tc = crate::collision::tile_collision(
         world,
@@ -326,32 +266,32 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
         }
     }
     if !contacted {
-        // :27223-27226 — the free move (HandleMovement, tileCollide false).
+        // :27553-27556 — the free move (HandleMovement, tileCollide false).
         p.pos += if p.wet { wet_velocity } else { p.vel };
         return kills;
     }
-    // :27227-27242 — the rope kind, the placement column, the adjusted move.
+    // :27557-27572 — the rope kind, the placement column, the adjusted move.
     let rope_kind = coil_rope_kind(p.kind);
     // `base.width / 2` is INTEGER division in the C# (14/2 = 7).
     let tx = (p.pos.x + (p.w as i32 / 2) as f32) as i32 / TILE_PX as i32;
     let mut ty = (p.pos.y + (p.h as i32 / 2) as f32) as i32 / TILE_PX as i32;
     p.pos += adjusted;
     let mut budget = 10;
-    // :27244-27247 — a null tile aborts WITHOUT Kill (the coil keeps flying).
-    // The C# returns from AI only — HandleMovement still runs (`:17015` →
-    // `UpdatePosition` `:20445` integrates the dead/alive slot alike; 35 is
-    // not on the `:20435` skip list), so the free integrate runs on this
+    // :27574-27577 — a null tile aborts WITHOUT Kill (the coil keeps flying).
+    // The C# returns from AI only — HandleMovement still runs (`:17025` →
+    // `UpdatePosition` `:20462-20466` integrates the dead/alive slot alike; 35 is
+    // not on the `:20456` skip list), so the free integrate runs on this
     // abort too (the final-phase fix — d4's arm carried it, the port's
     // first landing missed it; the 26e-f final union doc, delta 5).
     if world.tile(tx, ty).is_none() {
         p.pos += if p.wet { wet_velocity } else { p.vel };
         return kills;
     }
-    // :27248-27250 — skip down through the existing rope column.
+    // :27578-27580 — skip down through the existing rope column.
     while is_rope_cell(world, tx, ty) {
         ty += 1;
     }
-    // :27251-27289 — the 10-rope placement walk.
+    // :27581-27619 — the 10-rope placement walk.
     let mut alternator = false;
     while budget > 0 {
         let mut placed_here = false;
@@ -360,11 +300,11 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
         };
         if t.active() {
             if t.kind == 314 || td::SET_PLATFORMS.has(t.kind) {
-                // :27261-27264 — platforms/track flip the alternator; they
+                // :27591-27594 — platforms/track flip the alternator; they
                 // do NOT consume budget (the rope passes through them).
                 alternator = !alternator;
             } else if tr_core::tileobject::tile_cut(t.kind) || t.kind == 165 {
-                // :27265-27270 — cut tiles (and the guide dummy 165) are
+                // :27595-27600 — cut tiles (and the guide dummy 165) are
                 // cleared; the re-read below places rope in their cell.
                 alternator = false;
                 if let Some(kill) = tr_core::edit::kill_tile(world, tx, ty, false, &mut tr_core::UnifiedRandom::default()) {
@@ -374,7 +314,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
         }
         let active_now = world.tile(tx, ty).is_some_and(|t| t.active());
         if !active_now {
-            // :27272-27279 — place one rope link, bump the placed counter.
+            // :27602-27609 — place one rope link, bump the placed counter.
             // a18-p1-1: the entity half of `Collision.EmptyTile`
             // (`WorldGen.cs:59970`, `Collision.cs:1361-1383`) is a NO-OP for
             // this lane — every kind the walk writes (213/353/365/366) is
@@ -392,7 +332,7 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
             tr_core::edit::place_tile(world, tx, ty, rope_kind);
             p.ai[1] += 1.0;
         } else if !alternator {
-            // :27280-27283 — a solid non-cut cell ends the walk.
+            // :27610-27613 — a solid non-cut cell ends the walk.
             budget = 0;
         }
         if placed_here {
@@ -400,13 +340,13 @@ pub(crate) fn coil_step(p: &mut Projectile, world: &mut World, local_owner: u8) 
         }
         ty += 1;
     }
-    // :27290 — Kill(). The refund rides coil_death_drop at the hook drain.
+    // :27620 — Kill(). The refund rides coil_death_drop at the hook drain.
     p.kill_time_left = p.time_left;
     p.active = false;
     p.time_left = 0;
     // The dead-tick integrate: C# `Update` calls HandleMovement →
-    // `UpdatePosition` (`:20445` `position += velocity`) BEFORE the
-    // `!active` return (`:17027`), so the placement tick moves the dead
+    // `UpdatePosition` (`:20462-20466` `position += velocity`) BEFORE the
+    // `!active` return (`:17037`), so the placement tick moves the dead
     // slot too — on top of the collision-adjusted step above, faithful
     // (the ai_trap_spear precedent; the 26e-f final union doc, delta 8).
     p.pos += if p.wet { wet_velocity } else { p.vel };
@@ -422,8 +362,8 @@ pub(crate) struct CoilLink {
     pub sheet: usize,
 }
 
-/// The chain sheets per coil, in draw-index order (`Main.cs:28546` /
-/// `:28601-28605` / `:28660-28666`):
+/// The chain sheets per coil, in draw-index order (`Main.cs:29271` /
+/// `:29326-29330` / `:29385-29391`):
 /// * 171 → `Chain16` (one sheet, index 0).
 /// * 475 → `Chain38` (even draw index) / `Chain39` (odd) — indices 0/1.
 /// * 505 → `Chains[4 + i%2]` = `Chains_4`/`Chains_5` — indices 0/1.
@@ -438,41 +378,43 @@ pub(crate) fn coil_chain_sheets(kind: u16) -> &'static [&'static str] {
     }
 }
 
-/// `Main.DrawProjDirect`'s coil chain walk (`Main.cs:28499-28547` for 171,
-/// `:28549-28608` for 475, `:28610-28668` for 505/506 — the three bodies
+/// `Main.DrawProjDirect`'s coil chain walk (`Main.cs:29222-29272` for 171,
+/// `:29274-29333` for 475, `:29335-29393` for 505/506 — the three bodies
 /// are term-for-term identical bar the sheet pick), verbatim:
-/// * the link count `(int)(30f * min(ai[0]/17, 1))` (`:28505-28509`);
+/// * the link count `(int)(30f * min(ai[0]/17, 1))` (`:29228-29232`);
 /// * the sag step `0.4f * min(ai[0]/30, 1)` accumulating per link
-///   (`:28510-28517`/`:28539-28540`);
+///   (`:29233-29240`/`:29262-29263`);
 /// * the 5.6-px normalize with the manhattan-<1 shrink quirk
-///   (`:28522-28527` — `num52 *= |dx| + |dy| / 1f`, the `/1f` a no-op);
+///   (`:29245-29250` — `num52 *= |dx| + |dy| / 1f`, the `/1f` a no-op);
 ///   at a fully stopped coil (`vel == 0`, `ai[0] == 0`) the step and the
 ///   length are both 0 — `0/0` NaN propagates through every link, the
 ///   C#'s own quirk, kept (g82's NaN pin);
-/// * the rotation `atan2(dy, dx) - 1.57f` (`:28531`);
-/// * the REVERSE draw order (`:28542` — `for (num54 = --num47; num54 >= 0;
+/// * the rotation `atan2(dy, dx) - 1.57f` (`:29254`);
+/// * the REVERSE draw order (`:29265` — `for (num54 = --num47; num54 >= 0;
 ///   num54--)`), so the far end draws first and the coil-adjacent link
 ///   last; the sheet alternation counts the DRAW index from 0 at the far
-///   end (`:28592`/`:28653`), not the walk index.
+///   end (`:29332`/`:29392`), not the walk index.
 /// The geometry is shared with the skipped dust walks (`Projectile.cs:
-/// 74615+`/`:74679+`) — same constants, same order.
+/// 76134+`/`:76199+`) — same constants, same order.
 pub(crate) fn coil_chain_segments(p: &Projectile) -> Vec<CoilLink> {
     let sheets = coil_chain_sheets(p.kind);
     let mut center = [p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5];
     let mut dx = 0.0 - p.vel.x;
     let mut dy = 0.0 - p.vel.y;
-    // :28504-28509 — the count ramp over the first 17 ticks.
+    // :29228-29232 — the count ramp over the first 17 ticks.
     let ramp = if p.ai[0] <= 17.0 { p.ai[0] / 17.0 } else { 1.0 };
     let count = (30.0f32 * ramp) as usize;
-    // :28510-28517 — the sag ramp over the first 30 ticks.
+    // :29233-29240 — the sag ramp over the first 30 ticks.
     let sag_ramp = if p.ai[0] <= 30.0 { p.ai[0] / 30.0 } else { 1.0 };
     let sag_step = 0.4f32 * sag_ramp;
     let mut sag = sag_step;
     dy += sag;
     let mut walk = Vec::with_capacity(count);
     for _ in 0..count {
-        // :28522-28530 — the normalize + the manhattan shrink quirk.
-        let len = (dx * dx + dy * dy).sqrt();
+        // :29245-29253 — the normalize + the manhattan shrink quirk. The C#
+        // multiplies/adds in f32, widens to double for Math.Sqrt and casts
+        // the result back to float (`(float)Math.Sqrt(...)`, `:29245`).
+        let len = ((dx * dx + dy * dy) as f64).sqrt() as f32;
         let mut step = 5.6f32;
         if dx.abs() + dy.abs() < 1.0 {
             step *= dx.abs() + dy.abs();
@@ -480,17 +422,17 @@ pub(crate) fn coil_chain_segments(p: &Projectile) -> Vec<CoilLink> {
         let k = step / len;
         dx *= k;
         dy *= k;
-        // :28531-28534 — record BEFORE the advance.
-        let rot = dy.atan2(dx) - 1.57;
+        // :29254-29257 — record BEFORE the advance; `(float)Math.Atan2`.
+        let rot = (dy as f64).atan2(dx as f64) as f32 - 1.57;
         walk.push((center, rot));
-        // :28535-28540 — advance, reset, accumulate the sag.
+        // :29258-29263 — advance, reset, accumulate the sag.
         center = [center[0] + dx, center[1] + dy];
         dx = 0.0 - p.vel.x;
         dy = 0.0 - p.vel.y;
         sag += sag_step;
         dy += sag;
     }
-    // :28542-28547 / :28593-28607 / :28654-28667 — the reverse emit.
+    // :29265-29272 / :29318-29332 / :29379-29392 — the reverse emit.
     let mut links = Vec::with_capacity(count);
     for (draw_i, &(pos, rot)) in walk.iter().rev().enumerate() {
         let sheet = if sheets.len() == 1 { 0 } else { draw_i % 2 };
@@ -499,7 +441,7 @@ pub(crate) fn coil_chain_segments(p: &Projectile) -> Vec<CoilLink> {
     links
 }
 
-/// The chain draw hook (`Main.cs:28546`/`:28601-28605`/`:28666`): one
+/// The chain draw hook (`Main.cs:29271`/`:29326-29330`/`:29391`): one
 /// rotated quad per link, scale 0.8, origin = half the sheet, tinted by
 /// `Lighting.GetColor((int)x/16, (int)(y/16f))` at the LINK's position
 /// (not the coil's). `sheet_uv` resolves the packed sheet by name (the
@@ -532,14 +474,21 @@ pub(crate) fn draw_coil_chain(
             [1.0; 3]
         };
         let snapped = crate::render::entities::snap_to_screen_pub(link.pos, camera, zoom, screen);
-        // EntitySpriteDraw(scale: 0.8f, origin: (W*0.5, H*0.5)).
+        // EntitySpriteDraw(position: link centre, scale: 0.8f, origin:
+        // (W*0.5, H*0.5)): the drawn quad is `w*0.8` x `h*0.8` world px
+        // with its centre on the snapped anchor, so the half scaled quad
+        // is `w*0.4` x `h*0.4`. `push_sprite_origin_rot` takes the
+        // pre-rotation TOP-LEFT in WORLD units (the shader applies the
+        // zoom, sprite.wgsl:118) — the anchor loses the origin first (the
+        // render/wof.rs:217-233 pattern).
+        let origin = [w * 0.4, h * 0.4];
         r.push_sprite_origin_rot(
-            snapped,
-            [w * 0.8 * zoom, h * 0.8 * zoom],
+            [snapped[0] - origin[0], snapped[1] - origin[1]],
+            [w * 0.8, h * 0.8],
             uv,
             [c[0], c[1], c[2], 1.0],
             link.rot,
-            [w * 0.5 * zoom, h * 0.5 * zoom],
+            origin,
         );
         quads += 1;
     }
@@ -547,14 +496,16 @@ pub(crate) fn draw_coil_chain(
 }
 
 
-/// `Player.PlaceThing_Tiles_CheckRopeUsability` (`Player.cs:41506-41545`),
-/// verbatim: when the held item places a rope AND the target is already a
+/// `Player.PlaceThing_Tiles_CheckRopeUsability` (`Player.cs:41905-41945`),
+/// verbatim (test-only witness: the live copy is
+/// `world_sim/editing.rs::check_rope_usability`): when the held item places
+/// a rope AND the target is already a
 /// rope, walk DOWN the column (through ropes, track 314, platforms and
 /// planters 380) to find the first free cell — at most 5 consecutive
-/// non-rope cells (the `num2 > num` break, `:41520-41523`), reset by every
-/// rope cell. The chain (214) ignores lava (`flag`, `:41514`); every other
-/// rope stops above a lava cell (`:41515`). The target moves only when the
-/// landing cell is free or cut/breakable (`:41540`). Returns
+/// non-rope cells (the `num2 > num` break, `:41919-41922`), reset by every
+/// rope cell. The chain (214) ignores lava (`flag`, `:41913`); every other
+/// rope stops above a lava cell (`:41914`). The target moves only when the
+/// landing cell is free or cut/breakable (`:41939`). Returns
 /// `(can_use, new_target_y)`; `IsTileLoaded` is always true in the port
 /// (the documented deviation).
 pub(crate) fn check_rope_usability(
@@ -586,7 +537,7 @@ pub(crate) fn check_rope_usability(
         if !passable || y >= world.height - 5 {
             break;
         }
-        // :41515 — the lava gate reads the cell BELOW. `Tile.lava()` is
+        // :41914 — the lava gate reads the cell BELOW. `Tile.lava()` is
         // the header-bit test alone (`Tile.cs`, `(bTileHeader & 0x60) ==
         // 32`) — NO liquid-amount check.
         if !ignores_lava
@@ -606,7 +557,7 @@ pub(crate) fn check_rope_usability(
         }
         y += 1;
     }
-    // :41539-41543 — the landing cell must be free or cut/breakable.
+    // :41938-41942 — the landing cell must be free or cut/breakable.
     let landing_ok = world.tile(target_x, y).is_some_and(|t| {
         !t.active()
             || tr_core::tileobject::tile_cut(t.kind)

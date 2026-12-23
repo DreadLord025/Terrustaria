@@ -202,7 +202,7 @@
 // does not read (the caller seeds `life`/`damage`). A NEW unread private
 // item is therefore flagged.
 
-use crate::npc_ai_style37::{attack_damage_for_projectiles, rotated_by};
+use crate::npc_ai_style37::rotated_by;
 use tr_core::unified_random::UnifiedRandom;
 
 /// `NPC.SetDefaults` type 439 (`NPC.cs:14252-14269`).
@@ -367,7 +367,7 @@ pub struct CultistEnv {
     /// `Main.getGoodWorld` (`:65238` etc.).
     pub get_good_world: bool,
     /// `this.difficulty` — the `GetAttackDamage_ForProjectiles` remap
-    /// base (`NPC.cs:7052-7055`; Classic 1, Expert 2,
+    /// base (`NPC.cs:7086-7089`; Classic 1, Expert 2,
     /// `GameDifficultyLevel.cs`).
     pub difficulty: f32,
     /// `this.target` (`:65366`).
@@ -382,7 +382,7 @@ pub struct CultistEnv {
     pub player_vy: f32,
     /// The active 490 ritual projectile's Center, resolved by the
     /// caller from the OWNER's `ai[2]` key (`TryGetActive(490)`,
-    /// `:65958`/`:65996` — the boss reads its own, a clone reads
+    /// `:65958`/`:65997` — the boss reads its own, a clone reads
     /// `Main.npc[(int)ai[3]].ai[2]`). `None` = no active ritual.
     pub ritual_center: Option<(f32, f32)>,
     /// The boss slot as a CLONE's mirror reads it (`:65283-65291`):
@@ -426,30 +426,30 @@ pub struct CultistCloneSpawn {
     pub local_ai1: f32,
 }
 
-/// A non-clone NPC spawn request (`NPC.NewNPC`, `:65293-65295` /
-/// `:66184`): the 522 Ancient Light of state 7's 5-spoke fan and the
+/// A non-clone NPC spawn request (`NPC.NewNPC`, `:66115-66117` /
+/// `:66185`): the 522 Ancient Light of state 7's 5-spoke fan and the
 /// 523 Ancient Doom of state 8's tile scan (the latter only when the
 /// caller supplies a [`CultistTileProbe`]).
 #[derive(Clone, Copy, Debug)]
 pub struct CultistNpcSpawn {
     /// 522 (`AncientLight`).
     pub npc_type: i32,
-    /// `(int)vector21.X` / `(int)vector21.Y + 7` (`:65293`).
+    /// `(int)vector13.X` / `(int)vector13.Y + 7` (`:66115`).
     pub x: i32,
     pub y: i32,
-    /// The post-spawn `Main.npc[id].velocity = vector22` (`:65294`).
+    /// The post-spawn `Main.npc[id].velocity = spinningpoint2` (`:66116`).
     pub vx: f32,
     pub vy: f32,
-    /// The `NewNPC` ai args (`:65293`): `ai0: 0f`,
+    /// The `NewNPC` ai args (`:66115`): `ai0: 0f`,
     /// `ai1: (NextFloat() - 0.5f) * 0.3f * (PI*2f) / 60f`,
-    /// `ai2: vector22.X`, `ai3: vector22.Y`. The 523 scan's own spawn
+    /// `ai2: spinningpoint2.X`, `ai3: spinningpoint2.Y`. The 523 scan's own spawn
     /// (`:66185`) writes `ai0 = whoAmI` (the 5th arg is `Start`, so the
     /// owner lands in ai0) with ai1..ai3 zero.
     pub ai0: f32,
     pub ai1: f32,
     pub ai2: f32,
     pub ai3: f32,
-    /// `Main.npc[id].netUpdate = true` (`:65295`).
+    /// `Main.npc[id].netUpdate = true` (`:66117`).
     pub net_update: bool,
 }
 
@@ -495,11 +495,11 @@ impl Default for CultistExtra<'_> {
 pub struct CultistEffects {
     /// In C# emission order (clones first, then the boss's shot).
     pub projectiles: Vec<CultistProjectile>,
-    /// `NPC.NewNPC(..., 440, whoAmI)` (`:65929`): produced by the ritual
+    /// `NPC.NewNPC(..., 440, whoAmI)` (`:65936`): produced by the ritual
     /// ring, drained by the clone-wiring pass in `npc.rs` (a04-s012-2).
     #[allow(dead_code)] // the 440 port kind is the caller's prerequisite
     pub clone_spawns: Vec<CultistCloneSpawn>,
-    /// The state-7 522 Ancient Lights (`:65293-65295`), in spawn
+    /// The state-7 522 Ancient Lights (`:66115-66117`), in spawn
     /// order (after any clone 468s of the same shot).
     pub npc_spawns: Vec<CultistNpcSpawn>,
     /// The 490 ritual spawn (`:65949`, `ai1 = whoAmI`); the caller
@@ -527,7 +527,7 @@ pub struct CultistEffects {
     #[allow(dead_code)] // same consumer as `boss_interrupt`
     pub boss_net_update: bool,
     /// The owner slot the pop's `Main.npc[(int)this.ai[3]]` writes target
-    /// (`:65299`) — i.e. the stepping clone's `ai[3]`. `None` unless a
+    /// (`:65303-65306`) — i.e. the stepping clone's `ai[3]`. `None` unless a
     /// clone pop fired; the caller routes `boss_interrupt` /
     /// `boss_net_update` through it (a04-s012-6).
     #[allow(dead_code)] // read by the caller-side clone wiring only
@@ -607,8 +607,8 @@ fn rotated_by_random(px: f32, py: f32, max_radians: f64, rng: &mut UnifiedRandom
     rotated_by(px, py, angle, 0.0, 0.0)
 }
 
-/// The shared clone-fireball shot fan (`:65699-65709`, `:65770-65780`,
-/// `:65851-65861`, `:65261-65271`): face the player, aim with the 20f
+/// The shared clone-fireball shot fan (`:65692-65711`, `:65765-65784`,
+/// `:65843-65862`, `:66072-66091`): face the player, aim with the 20f
 /// velocity lead, the `(direction * 30, 12f)` offset uses the BOSS's
 /// `direction` (`base.direction`, NOT the clone's — kept verbatim),
 /// then per bullet the `6f + (float)NextDouble() * 4f` speed and
@@ -685,7 +685,7 @@ fn boss_aim(s: &CultistState, env: &CultistEnv, cx: f32, cy: f32) -> (f32, f32) 
 }
 
 /// The ritual-orientation tracking (`:65958-65984` and the identical
-/// `:65996-66022`): the vector from the cultist to the ritual
+/// `:65997-66023`): the vector from the cultist to the ritual
 /// projectile, the exact-zero -UnitY guard, Normalize, the
 /// `|Y| < 0.77` / `Y < 0` pose ladder, the X-sign facing.
 fn ritual_orientation(s: &mut CultistState, ritual_center: Option<(f32, f32)>) {

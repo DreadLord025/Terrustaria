@@ -48,8 +48,9 @@
 //!   (`:26397`) — the live arm never selects a target.
 //! * `damage = defDamage` resets EVERY tick (`:26400`); the tier writes
 //!   `GetAttackDamage_ScaledByDifficulty(num388)` (`:26430`,
-//!   `NPC.cs:7070-7073` — the classic multiplier is 1, so 60/45). The
-//!   live arm's override never falls back to the kind's base 30.
+//!   `NPC.cs:7070-7073` — Classic ×1 → 60/45, Expert ×2 → 120/90,
+//!   Master ×3 → 180/135). The live arm's override never falls back to
+//!   the kind's base 30.
 //! * The high tier does NOT reset the defense to defDefense in the
 //!   classic path (`:26402-26427` only writes 30/20; the `defense =
 //!   defDefense` restore is expert-only, `:26434`) — the live arm
@@ -84,8 +85,9 @@
 //! * The expert arms (`:26406-26413`/`:26419-26426` the accel bonuses,
 //!   `:26432-26456` the defense restore + the whoAmI-mod leash ladder,
 //!   `:26514-26546` the hp-scaled speed cap + the wall-side catch-up
-//!   +6) are ported verbatim behind `Style29Context::expert` — the port
-//!   is single-difficulty today, so the wiring passes false. Note
+//!   +6) are ported verbatim behind `Style29Context::expert` and the
+//!   damage scale behind `Style29Context::difficulty` (both filled from
+//!   the live world in `npc.rs::ai_029_hungry_family`). Note
 //!   `:26518` divides two INTs (`life / lifeMax` → 1 only at full hp,
 //!   0 at ANY damaged hp — so all four cap bands fire) — kept verbatim,
 //!   not "fixed" to a float ratio.
@@ -669,6 +671,7 @@ mod tests {
         let w = air();
         let mut c = ctx();
         c.expert = true;
+        c.difficulty = crate::npc_scaling::EXPERT;
         c.wof_life = 3920; // <50%: num386 += 0.066, leash stays 300
         c.who_am_i = 0; // %4==0 (×1.75) and %3==0 (×1.5)
         let players = [cand(1200.0, 1279.0)];
@@ -676,6 +679,7 @@ mod tests {
         n.defense_override = Some(30);
         style29_step(&mut n, &w, &c, &players);
         assert_eq!(n.defense_override, None, "defense = defDefense (:26434)");
+        assert_eq!(n.damage_override, Some(120), "GetAttackDamage_ScaledByDifficulty(60) in Expert = 120");
         // The accel witness: 0.1 + 0.066 = 0.166 per step.
         assert_eq!(n.vx, 0.1 + 0.066, "num386 += 0.066 (:26412)");
         // whoAmI 5: %4==1 (×1.5), %3==2 (no arm) → 300 ×1.5 ×0.75 =

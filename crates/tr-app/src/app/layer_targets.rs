@@ -23,7 +23,7 @@
 
 use glam::Vec2;
 use tr_core::lighting::{LightMap, LightParams, LightStyle};
-use tr_core::{World, TILE_PX};
+use tr_core::World;
 use tr_render::{LayerCamera, RenderTargetFamily, SceneLayer, SpriteRenderer};
 
 use crate::assets;
@@ -430,9 +430,9 @@ fn composite_one(
     );
 }
 
-/// The skyTarget bind + clear gate (`Main.cs:62021-62027`) and the sky
+/// The skyTarget bind + clear gate (`Main.cs:63726-63732`) and the sky
 /// capture: when [`tr_render::sky_target_active`] holds, the sky range
-/// renders into the skyTarget (cleared transparent first, `:62025-62026`)
+/// renders into the skyTarget (cleared transparent first, `:63730-63731`)
 /// and the target composites onto `dst` at the screen origin
 /// (`FilterManager.EndCapture`'s sky draw, `FilterManager.cs:150`);
 /// otherwise the sky range renders straight to `dst` (the port's
@@ -448,7 +448,7 @@ pub(crate) fn render_sky_target(
     now_secs: f32,
 ) {
     if sky_active {
-        // `SetRenderTarget(skyTarget)` + `Clear(Transparent)` (`:62025-62026`).
+        // `SetRenderTarget(skyTarget)` + `Clear(Transparent)` (`Main.cs:63730-63731`).
         family.sky.clear_transparent(&gpu.device, &gpu.queue);
         renderer.render_back(
             gpu,
@@ -500,10 +500,17 @@ fn render_one_layer(
     layer: SceneLayer,
     view: &wgpu::TextureView,
     cam: LayerCamera,
+    layer_size: [f32; 2],
     stats: &mut TileDrawStats,
 ) {
-    // The layer framebuffer size override (`WorldSceneLayerTarget.cs:49-50`).
-    renderer.set_screen_override(Some(cam.screen_size));
+    // The layer framebuffer size override (`WorldSceneLayerTarget.cs:49-50`):
+    // the shader projection must span the PADDED layer texture (1664x1104 for
+    // 1280x720), not the logical `Main.screenWidth/Height` (target - 2*osr).
+    // With `layer_cam = screen_position + cam.screen_size/2` (= target
+    // position + layer_size/2), a world point maps to `world - position` =
+    // `world - screen_position + osr` 1:1, matching C# (`drawOffSet =
+    // offScreenRange`, `TileDrawing.cs:6676`).
+    renderer.set_screen_override(Some(layer_size));
     // The layer camera: `cam.screen_position` is the world-px top-left, so
     // the view centre is position + size/2; the zoom resets to 1 (`:52`).
     let layer_cam = Vec2::new(
@@ -1104,5 +1111,65 @@ mod tests {
             grid,
             white
         ));
+    }
+
+    /// c1991/c1992: `LightingEngine` starts at `MinimapUpdate` after `Rebuild`
+    /// (`LightingEngine.cs:244`), so `ProcessArea` publishes 3 then 0, 1, 2
+    /// (`:82-115`); the initial 99 resumes at 3.
+    #[test]
+    fn layer_render_count_resumes_at_minimap_update() {
+        let mut c = 99;
+        let seq: Vec<i32> = (0..5)
+            .map(|_| {
+                c = advance_layer_render_count(c);
+                c
+            })
+            .collect();
+        assert_eq!(seq, vec![3, 0, 1, 2, 3]);
+    }
+
+    /// c2002/c2003/c2004: the layer projection spans the PADDED target
+    /// (`WorldSceneLayerTarget.cs:49-57`): `screen_position` maps to texel
+    /// `osr` and `screen_position + screen_size` to `layer_size - osr`, i.e.
+    /// `world - position` 1:1 like C# (`drawOffSet = offScreenRange`).
+    #[test]
+    fn the_layer_screen_override_is_the_padded_target_size() {
+        let layer_size = layer_projection_size((1664, 1104));
+        assert_eq!(layer_size, [1664.0, 1104.0]);
+        let screen_size = [1280.0f32, 720.0];
+        let osr = 192.0f32;
+        let screen_position = [100.0f32, 50.0];
+        let layer_cam = [
+            screen_position[0] + screen_size[0] * 0.5,
+            screen_position[1] + screen_size[1] * 0.5,
+        ];
+        let target_px = |world: f32, cam: f32, size: f32| (world - cam) + size * 0.5;
+        assert_eq!(target_px(screen_position[0], layer_cam[0], layer_size[0]), osr);
+        assert_eq!(
+            target_px(screen_position[0] + screen_size[0], layer_cam[0], layer_size[0]),
+            layer_size[0] - osr
+        );
+        assert_eq!(target_px(screen_position[1], layer_cam[1], layer_size[1]), osr);
+        assert_eq!(
+            target_px(screen_position[1] + screen_size[1], layer_cam[1], layer_size[1]),
+            layer_size[1] - osr
+        );
+    }
+
+    /// c1990: the gated leaf stream is seeded once and parked across gated
+    /// calls/frames (`TileDrawing._rand` persists, `TileDrawing.cs:104,191`) —
+    /// no per-call re-seed and no clear at the tail. Non-solid decorative
+    /// cells also roll it (grass 184, sunflower 27, multi-tile grass/vines,
+    /// windy grass), so the comment no longer claims NonSolid rolls nothing.
+    #[test]
+    fn the_gated_leaf_stream_is_seeded_once_and_persists() {
+        let src = include_str!("layer_targets.rs");
+        let body = &src[src.find("pub(crate) fn render_layer_targets").unwrap()
+            ..src.find("pub(crate) fn composite_water").unwrap()];
+        assert!(body.contains("if frame.scratch.leaf_rng.is_none() {"));
+        assert!(!body.contains("frame.scratch.leaf_rng = None;"));
+        assert!(body.contains("frame.scratch.leaf_rng_shared = true;"));
+        assert!(body.contains("frame.scratch.leaf_rng_shared = false;"));
+        assert!(body.contains("grass 184, sunflower 27"));
     }
 }

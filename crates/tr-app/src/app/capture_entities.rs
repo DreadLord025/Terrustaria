@@ -349,15 +349,32 @@ pub(crate) fn draw_capture_entity_tail(
     // + layer 3, `:58616` layer 4, `:58647` layer 5). The port has no
     // drawLayer field on `Projectile`, so every active projectile draws in
     // the layer-0 `DrawProjectiles` slot (`:58614`, body `:22609-22640`).
+    // c0312/c0313: C# `DrawProjDirect` reads the live `Main.WindForVisuals`
+    // (`Main.cs:3033`, `DrawKite(..., WindForVisuals)` `:28769`) and
+    // `Main.DiscoR/G/B` (`:1042-1046`, e.g. `case 27: stringColor =
+    // new Color(DiscoR, DiscoG, DiscoB)` `:36463`); the capture feeds the
+    // same live values the frame path feeds (`frame/draw.rs:4013-4017,4035`).
+    let wind_speed = cw.wind.speed_current;
+    let disco = cw.params.disco.map(|c| c as f32 / 255.0);
+    // The projectile quads push into the ui range (`push_ui_sprite_rot`),
+    // which the capture must not draw through the HUD `UIScale` (c0319/
+    // c0322) nor through the stale minimap ranges (c0320/c0321). Re-tag them
+    // into the fx range like the live frame (`frame/draw.rs:4044-4048`),
+    // which rides the unscaled `bind_ui` globals.
+    let projectile_ui_start = renderer.ui.len();
     for p in ents.projectiles.slots().iter().filter(|p| p.active) {
         p.draw_with_hand(
             renderer, cw.lookups, cw.light, camera, 1.0, fx_screen, hand, hand_gfx,
             cw.anim_time % 3600.0,
-            0.0,
+            wind_speed,
             (cw.anim_time as f64 * 60.0) % 216000.0,
             string_color,
-            [0.0; 3],
+            disco,
         );
+    }
+    if renderer.ui.len() > projectile_ui_start {
+        let moved: Vec<_> = renderer.ui.drain(projectile_ui_start..).collect();
+        renderer.fx.extend(moved);
     }
     render_screen_ranges(gpu, renderer, camera, fb, cw.anim_time);
     // `DrawPlayers_AfterProjectiles` (`Main.cs:58615`) + `DrawItems`
@@ -385,7 +402,9 @@ pub(crate) fn draw_capture_entity_tail(
     renderer.begin_world_batch();
     renderer.fx.clear();
     renderer.ui.clear();
-    // The capture keeps the shimmer ramp at 0 (no aether pass in a chunk).
+    // c0314/c0315/c0317: C# `DrawRain` fades each drop by the live
+    // `Main.shimmerAlpha` (`Main.cs:39863-39866`), which `DrawCapture` does
+    // not reset; the capture carries the live value as `cw.shimmer_alpha`.
     ents.rain.draw(
         renderer,
         cw.lookups,
@@ -394,7 +413,7 @@ pub(crate) fn draw_capture_entity_tail(
         camera,
         1.0,
         fx_screen,
-        0.0,
+        cw.shimmer_alpha,
     );
     crate::render::gore::draw(
         &*cw.gore, renderer, cw.lookups, cw.light, cw.style, cw.anim_time,
@@ -402,18 +421,18 @@ pub(crate) fn draw_capture_entity_tail(
     );
     crate::sand::draw(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness, camera, 1.0, fx_screen,
-        // `Main.maxDustToDraw` at gfx-quality 1.0 (`Main.cs:66794`,
-        // `:17341-17348`); the chunk render pins no adaptive quality.
-        6000,
+        // c0316: `Main.maxDustToDraw` — the live adaptive cap
+        // (`Main.cs:17341-17348`), not reset by `DrawCapture`.
+        cw.max_dust_to_draw,
     );
     // g67: the rain collision splashes — `Main.DrawDust`'s `dustWater()`
     // family slots (`Rain.cs:122`), the same world-effect range as the rain.
     crate::rain::draw_splashes(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
         camera, 1.0, fx_screen,
-        // `Main.maxDustToDraw` at gfx-quality 1.0 (`Main.cs:66794`,
-        // `:17066-17073`); the chunk render pins no adaptive quality.
-        6000,
+        // c0316: `Main.maxDustToDraw` — the live adaptive cap
+        // (`Main.cs:17066-17073`), not reset by `DrawCapture`.
+        cw.max_dust_to_draw,
     );
     // F012/c0769 follow-up: `Main.DrawDust`'s light scaling reads the frame's
     // `GlobalBrightness` (`LightStyle::brightness`), not the hard-coded 1.2
@@ -435,7 +454,7 @@ pub(crate) fn draw_capture_entity_tail(
     };
     crate::dust_draw::draw(
         &mut *cw.dust, renderer, cw.lookups, cw.light, cw.style.brightness,
-        camera, 1.0, fx_screen, &dust_globals, &mut *cw.main_rand, 6000,
+        camera, 1.0, fx_screen, &dust_globals, &mut *cw.main_rand, cw.max_dust_to_draw,
     );
     render_screen_ranges(gpu, renderer, camera, fb, cw.anim_time);
     renderer.restore_back(parked_back);
@@ -457,15 +476,15 @@ fn render_screen_ranges(
     // under the chunk camera — `render_world_only` parks back AND fx, so
     // the fx range survives for the second half.
     renderer.render_world_only(gpu, fb, camera.to_array(), 1.0, anim_time, None);
-    // The fx range (rain/gore/dust) alone under the UI camera with Load —
-    // `render_fx_only` parks back+world and draws only fx (`draw_ranges`
-    // world_half=true, ui_half=false, clear=None). The camera/zoom args
-    // feed globals_world (unused — world is parked); fx rides globals_ui's
-    // identity camera.
+    // The fx range (projectile sprites re-tagged from ui, rain/gore/dust)
+    // alone under the UI camera with Load — `render_fx_only` parks back+world
+    // and draws only fx (`draw_ranges` world_half=true, ui_half=false,
+    // clear=None); fx rides `bind_ui`'s identity camera (no HUD `UIScale`).
+    // c0320/c0321: `render_map_ui` is NOT called — it would paint the previous
+    // live frame's minimap (`map_back`/`map`) into the chunk and scale the ui
+    // range by the live `UIScale` (`Main.cs:58614`,`:22609-22618` draws only
+    // projectiles).
     renderer.render_fx_only(gpu, fb, [FB_SIZE * 0.5, FB_SIZE * 0.5], 1.0, anim_time);
-    // The ui range (the projectile sprites) under the UI camera —
-    // `render_map_ui` draws map+ui (world_half=false skips back/world/fx).
-    renderer.render_map_ui(gpu, fb, [FB_SIZE * 0.5, FB_SIZE * 0.5], 1.0, anim_time);
 }
 
 /// `CaptureCamera.FRAMEBUFFER_PIXEL_SIZE` (`CaptureCamera.cs:36`) — the

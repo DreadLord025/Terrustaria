@@ -5596,14 +5596,14 @@ pub(crate) fn moon_cruise_fly(
     }
     let (ex, ey) = (dx - *vx, dy - *vy);
     let len = (ex * ex + ey * ey).sqrt();
-    // `Vector2.Normalize(0)` leaves the zero vector alone, but the
-    // `SimpleFlyMovement(0, …)` + `Lerp` below still run (the C#
-    // deceleration) — no early return here.
-    let (dvx, dvy) = if len == 0.0 {
-        (0.0, 0.0)
-    } else {
-        (ex / len * 8.0, ey / len * 8.0)
-    };
+    // XNA `Vector2.Normalize(0)` is `0 * (1 / 0)` = (NaN, NaN): every `<`/`>`
+    // in `SimpleFlyMovement` is false against NaN (velocity unchanged) and
+    // `Lerp(velocity, old = velocity, 0.5)` is the identity, so the C# block
+    // is a no-op when `vector - velocity` is exactly zero.
+    if len == 0.0 {
+        return;
+    }
+    let (dvx, dvy) = (ex / len * 8.0, ey / len * 8.0);
     let (ox, oy) = (*vx, *vy);
     simple_fly_step(vx, vy, dvx, dvy, 0.5);
     // `Vector2.Lerp(base.velocity, value, 0.5)` — new + (old − new)·0.5.
@@ -5848,10 +5848,13 @@ fn deerclops_make_spikes(
     if phase < trigger {
         return;
     }
-    // `:44481-44483` — the source tile: the Deerclops' bottom, three tiles
-    // forward.
+    // `:44984-44987` — the source tile is `Bottom.ToTileCoordinates()`; the
+    // `X += direction * 3` forward shift applies only to the forward row.
+    // `MakeSpikesBothSides` (`:45018`) uses the unshifted Bottom column for
+    // both mirrored rows.
     let (w, h) = npc.size();
-    let source_x = ((npc.x + w * 0.5) as i32) / 16 + npc.facing * 3;
+    let base_x = ((npc.x + w * 0.5) as i32) / 16;
+    let source_x = base_x + if both_sides { 0 } else { npc.facing * 3 };
     let source_y = ((npc.y + h) as i32) / 16;
     // `:44484-44492` — the batch window: the ticks since the trigger,
     // rounded down to the stride.
@@ -7427,7 +7430,12 @@ impl Npc {
             // `NPC.color` starts at the `SetDefaults` row (the type-1 tint
             // mutates it, `NPC.cs:61272-61388`); `{0,0,0,0}` = variant
             // default (`set_slime_variant`/the draw fall back to it).
-            color: [0, 0, 0, 0],
+            // Audit 4 c7458: MotherSlime's `color = new Color(0, 0, 0, 50)`
+            // (`NPC.cs:9015`).
+            color: match kind {
+                NpcKind::MotherSlime => [0, 0, 0, 50],
+                _ => [0, 0, 0, 0],
+            },
             x,
             y,
             old_x: x,
@@ -7560,6 +7568,20 @@ impl Npc {
                 // StatueMimic's pair (`NPC.cs:17727-17728`).
                 | NpcKind::SpikeBall
                 | NpcKind::StatueMimic
+                // Audit 4 p00214 — remaining SetDefaults `dontTakeDamage = true`
+                // rows: GolemHeadFree 249 (`:12259`), BrainOfCthulhu 266
+                // (`:12480`), MartianSaucer 392 shell (`:14048`),
+                // MoonLordFreeEye 400 (`:14195`), SolarCrawltipedeHead 412
+                // (`:15319`), SolarCrawltipedeBody 413 (`:15338`),
+                // FlyingDutchman 491 (`:14685`), DD2LanePortal 549 (`:16089`).
+                | NpcKind::GolemHeadFree
+                | NpcKind::BrainOfCthulhu
+                | NpcKind::MartianSaucer
+                | NpcKind::MoonLordFreeEye
+                | NpcKind::SolarCrawltipedeHead
+                | NpcKind::SolarCrawltipedeBody
+                | NpcKind::FlyingDutchman
+                | NpcKind::DD2LanePortal
             ),
             // `NPC.soulDrain` is reset every tick by `BuffFlagsReset`
             // (`NPC.cs:92154`) and re-armed by buff 151.
@@ -7595,40 +7617,18 @@ impl Npc {
                     | NpcKind::CultistArcherWhite
                     // F040 c0859 — the AncientDoom's row (`NPC.cs:15849`).
                     | NpcKind::AncientDoom
+                    // Audit 4 p00214 — the MartianProbe 399 `chaseable = false`
+                    // SetDefaults row (`NPC.cs:14118`).
+                    | NpcKind::MartianProbe
             ),
             // W4-d40: the `immortal = true` SetDefaults row (`NPC.cs:14602`).
             // F040 c0859 — StatueMimic 690 (`NPC.cs:17727`).
             immortal: matches!(kind, NpcKind::TargetDummy | NpcKind::StatueMimic),
-            friendly: kind.is_town_resident()
-                || kind == NpcKind::SleepingAngler
-                || kind == NpcKind::OldMan
-                // W4-d42 - the explicit friendly row (the bound stand,
-                // `NPC.cs:16556`).
-                || kind == NpcKind::BartenderUnconscious
-                // W4-c10 roster tail — the explicit `friendly = true`
-                // SetDefaults rows (`NPC.cs:13557` Worm, `:14313`
-                // GoldGrasshopper, `:14344` GoldWorm, `:14588` the
-                // 484..=487 range row) — the d40 ctor shape.
-                || matches!(
-                    kind,
-                    NpcKind::Worm
-                        | NpcKind::GoldGrasshopper
-                        | NpcKind::GoldWorm
-                        | NpcKind::EnchantedNightcrawler
-                        | NpcKind::Grubby
-                        | NpcKind::Sluggy
-                        | NpcKind::Buggy
-                )
-                // `NPC.SetDefaults`' catchable arm (`NPC.cs:17851-17855`):
-                // every `Main.npcCatchable` kind spawns friendly with the
-                // 90-tick window (S1-P-i36).
-                // W4-d40: the explicit `friendly = true` SetDefaults rows
-                // (`NPC.cs:14313`/`:14344`/`:14401`/`:14588`).
-                || kind == NpcKind::SkeletonMerchant
-                // W4-d37: the Pirate's `townNPC = true` (`NPC.cs:11955`) —
-                // the setter mirrors `friendly = true` (`NPC.cs:6866`'s
-                // property), even without a ported housing row.
-                || kind == NpcKind::Pirate
+            // Audit 4 p00214 — the SetDefaults `friendly = true` oracle lives
+            // in `NpcKind::is_friendly()` (town NPCs, old man, sleeping/bound
+            // rescue kinds, critters, DD2EterniaCrystal 548 `:16048`, Palworld
+            // pets 695/696) plus the catchable window arm (`NPC.cs:17851-17855`).
+            friendly: kind.is_friendly()
                 || crate::bug_net::npc_catchable(kind.cs_id() as i32),
             // I1-2 — the SetDefaults stock rows: `friendlyRegen = 0`,
             // `breath = 200`, `breathCounter = 0` (`NPC.cs:6487`/`:8488`).
@@ -7728,7 +7728,12 @@ impl Npc {
             // hold (`:19296-19304`) start at the ctor; the spawn resolver
             // stays for the directly-constructed attached head.
             alpha: match kind {
-                NpcKind::Golem | NpcKind::GolemFistLeft | NpcKind::GolemFistRight => 255,
+                // Audit 4 c7455/c7458: GolemHead 246 carries `alpha = 255`
+                // (`NPC.cs:12231`) like the body and the fists.
+                NpcKind::Golem
+                | NpcKind::GolemFistLeft
+                | NpcKind::GolemFistRight
+                | NpcKind::GolemHead => 255,
                 _ => kind
                     .pumpkin_moon_defaults()
                     .map(|d| d.alpha)
@@ -7821,6 +7826,24 @@ impl Npc {
                             NpcKind::SandSlime => 50,
                             NpcKind::ChaosBallTim => 100,
                             NpcKind::VileSpitEaterOfWorlds => 80,
+                            // Audit 4 c7455-c7458 - the remaining ported
+                            // SetDefaults alpha rows: the slime family
+                            // MotherSlime 120 (`NPC.cs:9014`), LavaSlime 50
+                            // (`:9567`), DungeonSlime 60 (`:9748`), CorruptSlime
+                            // 55 (`:9888`), IlluminantSlime 100 (`:10798`),
+                            // IceSlime 50 (`:10897`), SpikedIceSlime 50
+                            // (`:11397`); the aiStyle-9 spheres BurningSphere
+                            // 100 (`:9146`), ChaosBall 100 (`:15751`),
+                            // WaterSphere 255 (`:9187`).
+                            NpcKind::MotherSlime => 120,
+                            NpcKind::LavaSlime
+                            | NpcKind::IceSlime
+                            | NpcKind::SpikedIceSlime => 50,
+                            NpcKind::DungeonSlime => 60,
+                            NpcKind::CorruptSlime => 55,
+                            NpcKind::IlluminantSlime => 100,
+                            NpcKind::BurningSphere | NpcKind::ChaosBall => 100,
+                            NpcKind::WaterSphere => 255,
                             _ => 0,
                         }
                     }),
@@ -7946,18 +7969,18 @@ impl Npc {
     /// `Collision_MoveWhileWet` `:92785-92805` — the wet move keeps the
     /// CLIPPED axis at full speed, halves only the free one). The
     /// oldVelocity latch feeds the town walk's stuck test (`:54226`).
-    /// The slope/stair pass (`Collision_MoveSlopesAndStairFall`) is the
-    /// recorded fold — the flat-tile `TileCollision` clip stands in
-    /// (the bat/fish tail's convention, ANALYSIS).
+    /// The slope/stair tail (`Collision_MoveSlopesAndStairFall`, `NPC.cs:93917-93985`)
+    /// runs after the dry/wet move inside `integrate_town_collision`.
     /// `Collision_DecideFallThroughPlatforms`'s aiStyle-7 arm
     /// (`NPC.cs:94307-94327`): a town NPC whose home sits more than 16 tiles
     /// below the feet (or, on a night/invasion/eclipse, whose feet are above
-    /// `homeTileY - 1`) drops through solid-top platforms. `result = true`
-    /// also covers the C# type rows 405/406, 490 and 301 (`:94295-94306`),
-    /// none of which is a ported kind.
+    /// `homeTileY - 1`) drops through solid-top platforms. Only the aiStyle-7
+    /// arm is ported here: the earlier C# type rows (`NPC.cs:94203-94306`:
+    /// 620, 247/248, 50, 245, 657, 405/406, 490, 301, ...) belong to the
+    /// kinds' own integrators, not to this aiStyle 7/19/127 town path.
     /// A home-less town NPC keeps `false` (the C# `homeTileY` default has no
     /// meaningful value then).
-    fn decide_fall_through_platforms(&self, world: &World, h: f32) -> bool {
+    fn decide_fall_through_platforms_town(&self, world: &World, h: f32) -> bool {
         if self.kind.ai_style() != 7 {
             return false;
         }
@@ -8029,22 +8052,41 @@ impl Npc {
         // `Collision_MoveNormal` (`:92723-92726`): the velocity clip.
         // `Collision_DecideFallThroughPlatforms` (`NPC.cs:93820`,
         // `Collision.cs:94008` - the result is BOTH `fallThrough` flags).
-        let fall = self.decide_fall_through_platforms(world, h);
+        let fall = self.decide_fall_through_platforms_town(world, h);
         let tc = crate::collision::tile_collision(
             world, [self.x, self.y], [self.vx, self.vy], w, h, fall, fall,
         );
         self.vx = tc.vel[0];
         self.vy = tc.vel[1];
-        // `NPC.cs:93808-93809` — `Collision_LavaCollision`/
+        // `NPC.cs:93808-93809` - `Collision_LavaCollision`/
         // `Collision_WaterCollision` re-probe at the CURRENT position
         // BEFORE the move, so the dry/wet move picks from this freshly
         // written `wet` (the gravity above already read the pre-AI latch,
         // matching the C# order).
-        let (wet, honey_wet, shimmer_wet) =
-            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32);
+        // Audit 4 c7464-c7471: `Collision_WaterCollision`
+        // (`NPC.cs:94335-94358`) - the refusal list forces
+        // `flag = false; wetCount = 0; lava = false` without probing
+        // (`ambient_sound::never_wet`), and the honey/shimmer flags latch
+        // on a hit and clear only once dry (`:93810-93815`).
+        let (wet, honey_wet, shimmer_wet) = if crate::ambient_sound::never_wet(
+            self.kind.cs_id() as i32,
+            self.kind.ai_style() as i32,
+            self.ai[0],
+        ) {
+            self.wet_count = 0;
+            self.lava_wet = false;
+            (false, false, false)
+        } else {
+            crate::npc_ai_slime::wet_collision(world, self.x, self.y, w as i32, h as i32)
+        };
         self.wet = wet;
-        self.honey_wet = honey_wet;
-        self.shimmer_wet = shimmer_wet;
+        if wet {
+            self.honey_wet |= honey_wet;
+            self.shimmer_wet |= shimmer_wet;
+        } else {
+            self.honey_wet = false;
+            self.shimmer_wet = false;
+        }
         // The dry/wet move pair.
         if self.wet {
             // `:92785-92805` — `Collision_MoveWhileWet` with the per-liquid
@@ -8088,6 +8130,64 @@ impl Npc {
             }
             self.x += self.vx;
             self.y += self.vy;
+        }
+        // Audit 4 c7460 - `NPC.cs:93855-93872`: `Collision_MoveSlopesAndStairFall(fall)`
+        // (`:93917-93985`) for every type except the snail (aiStyle 67, its own
+        // branch `Collision_MoveSnailOnSlopes`), 72 / 247 / 248 / 542-545 and
+        // the flying Old Ones Army kinds (`!BelongsToInvasionOldOnesArmy[type]
+        // || !noGravity`, `NPCID.cs`). `stairFall` is local here: the C# field
+        // is seeded by `if (fall) stairFall = true` (`:93919-93922`) and the
+        // `Collision.stairFall` latch only feeds the next tick's collision.
+        let ty = self.kind.cs_id() as i32;
+        let old_ones_army = matches!(
+            ty,
+            552 | 553 | 554 | 561 | 562 | 563 | 555 | 556 | 557 | 558 | 559 | 560 | 576 | 577
+                | 568 | 569 | 566 | 567 | 570 | 571 | 572 | 573 | 548 | 549 | 564 | 565 | 574
+                | 575 | 551 | 578
+        );
+        if ty != 72
+            && ty != 247
+            && ty != 248
+            && !(542..=545).contains(&ty)
+            && (!old_ones_army || !self.kind.no_gravity())
+            && self.kind.ai_style() != 67
+        {
+            let mut stair_fall = fall;
+            if self.kind.ai_style() == 7 {
+                let num = ((self.x + w * 0.5) as i32) / 16;
+                let num2 = (self.y as i32) / 16;
+                if world.in_bounds(num, num2) {
+                    let home_ty = self.home.map_or(0, |(_, hy)| hy);
+                    let mut flag = self.kind.is_town_resident()
+                        && world.tile(num, num2).is_some_and(|t| {
+                            t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind)
+                        });
+                    if !world.day_time || world.eclipse {
+                        flag = true;
+                    } else if home_ty - ((self.y + h) as i32) / 16 > 16 {
+                        flag = true;
+                    }
+                    if flag {
+                        stair_fall = (self.y + h - 8.0) / 16.0 < home_ty as f32;
+                    }
+                }
+            }
+            let sc = crate::collision::slope_collision(
+                world,
+                [self.x, self.y],
+                [self.vx, self.vy],
+                w,
+                h,
+                stair_fall,
+            );
+            if sc.stair && (sc.pos[1] - self.y).abs() > 8.0 {
+                self.gfx_off_y -= sc.pos[1] - self.y;
+                self.step_speed = 2.0;
+            }
+            self.x = sc.pos[0];
+            self.y = sc.pos[1];
+            self.vx = sc.vel[0];
+            self.vy = sc.vel[1];
         }
         self.on_ground = self.collide_y && self.vy >= 0.0;
     }

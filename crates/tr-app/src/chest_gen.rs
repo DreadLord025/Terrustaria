@@ -35,7 +35,7 @@
 //! (vampire/errorWorld/rainbow/tenthAnniversary, `SecretSeed`/`Main`
 //! statics the port does not generate), the tenth-anniversary/FTW variants
 //! of the ported arms (the remix ice/surface weapon swaps are honoured,
-//! `:36076`/`:36729`). F369 c0551: the desert/ice getGoodWorld
+//! `:36492-36495`/`:36729`). F369 c0551: the desert/ice getGoodWorld
 //! `if (getGoodWorldGen && genRand.Next(num) == 0) num10 = 52;` override
 //! (`:36460-36463`/`:36500-36503`, `num = 15` or 45 on a tenth-anniversary
 //! world, `:36300-36304`) is modelled behind `ChestStock`'s `get_good` /
@@ -1711,7 +1711,7 @@ pub(crate) fn chest_stock_hook(
 }
 
 /// The stocking-arms' test shim — the driver over a synthetic event with the
-/// anchor resolved the way the placement sites do (`context_at` + `band_for`
+/// anchor resolved the way the placement sites do (`context_at` + `band_for_remix`
 /// + the caller's hell gate). `(x, y)` is the chest's TOP-LEFT, exactly as
 /// `stock_placed_chest` receives it; the probes read the floor cell
 /// `(x + 1, y + 2)` (a09-CG07-7). `main_item` rides the site-side rolls (the
@@ -1742,7 +1742,14 @@ fn stock_chest_at(
         hell,
         plain_wood: None,
         ctx,
-        band: tr_core::worldgen::chest_stock::band_for(floor_y, w.world_surface, w.rock_layer, w.height),
+        band: tr_core::worldgen::chest_stock::band_for_remix(
+            floor_y,
+            w.world_surface,
+            w.rock_layer,
+            w.height,
+            stock.remix,
+            chest_style,
+        ),
         world_surface: w.world_surface,
         rock_layer: w.rock_layer,
         height: w.height,
@@ -1757,14 +1764,13 @@ fn stock_chest_at(
 /// write-side twin `WorldFile.cs:1606-1676`) as a seed store for
 /// [`merge_store`] — the load half of `App::save_world`'s record build.
 ///
-/// Deviation (F9): the port drops a record unless its `(x, y)` is an active
-/// `Main.tileContainer` tile (21/467 and the 88/470/475 furniture kinds, the
-/// same set the save culls with) in the loaded world, so a hand-edited or
-/// stale save cannot resurrect a chest over plain air. This tile-anchor cull
-/// is NOT a vanilla `LoadChests` check: `LoadChests`
-/// (`WorldFile.cs:2723-2805`) only removes DUPLICATE `(x, y)` records
-/// (`:2781-2796`), and `FixAgainstExploits` (`WorldFile.cs:1864-1869`) →
-/// `Chest.FixLoadedData` (`Chest.cs:3664-3671`) only runs
+/// `LoadChests` (`WorldFile.cs:2754-2839`) reads x/y/name/maxItems and the
+/// slots of every record and never reads a tile, so this seam creates a
+/// chest for every record and only drops DUPLICATE `(x, y)` entries
+/// (`:2815-2830`, the first kept) — no anchor/tile cull on load. The 2x2
+/// `active && Main.tileContainer` cull is the save side's (`SaveChests`,
+/// `:1642-1663`), mirrored by `chest::destroy_invalid_anchors` before a
+/// write. `FixAgainstExploits` → `Chest.FixLoadedData` only runs
 /// `Item.FixAgainstExploit` per slot — no anchor/tile read exists.
 ///
 /// Deviation: the vanilla writes a fixed `maxItems` (40) slots per chest; the
@@ -1772,23 +1778,17 @@ fn stock_chest_at(
 /// interior airs explicit) — `save::ChestRecord`'s documented shape, which the
 /// open path materializes into the 40-slot window anyway.
 pub(crate) fn store_from_records(
-    world: &World,
+    _world: &World,
     records: &[ChestRecord],
 ) -> Vec<crate::chest::WorldChest> {
     let mut out = Vec::with_capacity(records.len());
+    // `LoadChests` (`WorldFile.cs:2815-2830`): duplicates by `(x, y)` are
+    // removed, the first occurrence kept (`list.Contains(item2)` →
+    // `Chest.RemoveChest(l)`).
+    let mut seen: std::collections::HashSet<(i32, i32)> =
+        std::collections::HashSet::with_capacity(records.len());
     for rec in records {
-        // F9: a defensive deviation, not a vanilla check. `LoadChests` has no
-        // tile-anchor cull, so this out-of-bounds / inactive /
-        // non-container-tile drop is the port's own guard against a corrupt
-        // save (see fn doc). a09-CG04-1: the set matches the save side's
-        // `Main.tileContainer` (`CHEST_KINDS` + the dresser 88 / display doll
-        // 470 / hat rack 475), so a saved furniture chest is not dropped.
-        let Some(tile) = world.tile(rec.x, rec.y) else {
-            continue;
-        };
-        if !tile.active()
-            || !(CHEST_KINDS.contains(&tile.kind) || matches!(tile.kind, 88 | 470 | 475))
-        {
+        if !seen.insert((rec.x, rec.y)) {
             continue;
         }
         let slots = rec
@@ -1824,7 +1824,7 @@ pub(crate) fn store_from_records(
 }
 
 /// `TenthAnniversaryWorldInfo`'s good-prefix tables
-/// (`WorldGen.cs:3803-3820`) — the static cctor's five arrays.
+/// (`WorldGen.cs:3730-3741`) — the static cctor's five arrays.
 const GOOD_PREFIX_ACCESSORY: &[u16] = &[65, 68, 72, 76];
 const GOOD_PREFIX_MELEE: &[u16] = &[81, 59, 57];
 const GOOD_PREFIX_RANGED: &[u16] = &[82, 57, 60];
@@ -2029,7 +2029,14 @@ mod tests {
             hell: floor_y > w.height - 205,
             plain_wood: None,
             ctx,
-            band: tr_core::worldgen::chest_stock::band_for(floor_y, w.world_surface, w.rock_layer, w.height),
+            band: tr_core::worldgen::chest_stock::band_for_remix(
+                floor_y,
+                w.world_surface,
+                w.rock_layer,
+                w.height,
+                stock.remix,
+                style,
+            ),
             world_surface: w.world_surface,
             rock_layer: w.rock_layer,
             height: w.height,
@@ -2215,7 +2222,7 @@ mod tests {
         );
     }
 
-    /// `ImproveAllChestContents` (`:24716-24731`): the anniversary world's
+    /// `ImproveAllChestContents` (`:24987-25005`): the anniversary world's
     /// chest sweep takes the class "good" prefixes — the accessory/melee/
     /// ranged/magic/summon tables — through `PrefixItemFromOptions`'s ordered
     /// try loop. A plain world's prefixes are untouched.

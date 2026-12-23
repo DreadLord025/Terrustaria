@@ -1841,6 +1841,12 @@ impl App {
         if step_allowed {
             self.camera_scene_tail(dt, screen);
         }
+        // `Main.chatMonitor.Update()` (`Main.cs:17557`) runs at the tail of
+        // `DoUpdate`, right after the gated `DoUpdateInWorld` (`:17553-17555`),
+        // under the `!paused` arm — so chat precedes the `DoDraw` map block.
+        if !paused {
+            self.chat_phase();
+        }
         // B2/F4: `Main.mapTime--` (`Main.cs:63522-63529`),
         // `MapUpdateQueue.Update()` (`:63566`) and the map export live in
         // `DoDraw`, which keeps running under an auto-pause; only the reveal
@@ -1851,11 +1857,8 @@ impl App {
         // (`Main.cs:18094-18096`), the map block in `DoDraw`
         // (`:63522-63529`, `:63566`), so pan/lerp/scene come first and the
         // countdown/queue drain last (the map's scene snapshot is the
-        // post-`SceneState.Update` view).
+        // post-`SceneState.Update` view), after the chat tail.
         self.map_phase(dt);
-        if !paused {
-            self.chat_phase();
-        }
     }
 
     /// The draw-half pre-snapshot spine (S1-B-8 phase 2): the drawn-flag,

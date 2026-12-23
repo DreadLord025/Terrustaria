@@ -1352,7 +1352,7 @@ mod tests {
     ///   wind system (`:18091`), the step-gated `SceneState.Update` tail
     ///   (`:18096`) and — last of the
     ///   update-branch list because it is a `DoDraw` pass (`:63522-63524`,
-    ///   `:63566`) — the map; the chat decay (`:17557`) closes the branch.
+    ///   `:63566`) — the map; the chat tail (`:17557`) runs before the map.
     ///
     /// PARTIAL SUBSET (c1437): the C# `DoUpdateInWorld_Inner` also runs
     /// `using (SwapRandom("UpdateParticleSystems_World")) UpdateParticleSystems_World()`
@@ -1540,7 +1540,8 @@ mod tests {
             phase_trace::take(),
             WORLD_PHASES,
             "the world branch must follow Main.cs:18024-18102 (projectiles before \
-             items, time after dust, WorldGen after time)"
+             items, time after dust, WorldGen after time; partial subset — unported \
+             UpdateParticleSystems_World/LeashedEntity.UpdateEntities omitted)"
         );
         // A second frame records the same sequence: the trace is per frame.
         app.frame();
@@ -2443,10 +2444,11 @@ mod tests {
                 "ambience",
                 "weather",
                 "rain",
-                "map",
                 // `Main.chatMonitor.Update()` (`Main.cs:17557`) sits after
-                // the `DoUpdateInWorld` gate - it ticks on blocked frames.
+                // the `DoUpdateInWorld` gate - it ticks on blocked frames,
+                // BEFORE the `DoDraw` map block.
                 "chat",
+                "map",
             ],
             "a stepper-blocked frame runs no editing or net pass"
         );
@@ -2924,8 +2926,8 @@ mod tests {
             "ambience",
             "weather",
             "rain",
-            "map",
             "chat",
+            "map",
         ] {
             assert!(
                 blocked.contains(&live),

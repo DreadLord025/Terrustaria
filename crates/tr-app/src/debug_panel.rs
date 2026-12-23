@@ -1400,8 +1400,8 @@ fn world_click(app: &mut App, row: usize) {
             }
         }
         14 => {
-            // S1-E-35 — `Main.StartRain` (`Main.cs:64659-64727`) /
-            // `Main.StopRain` (`:64644-64658`): the vanilla entry points, so
+            // S1-E-35 — `Main.StartRain` (`Main.cs:66478-66546`) /
+            // `Main.StopRain` (`:66463-66477`): the vanilla entry points, so
             // the duration/strength ladders and their Rain-stream rolls run
             // exactly like a natural start, and the stop clears
             // `rainTime`/`maxRaining` for the visual ramp to decay.
@@ -1410,21 +1410,34 @@ fn world_click(app: &mut App, row: usize) {
             if app.rain.is_raining() {
                 app.rain.stop_rain(&mut app.world);
             } else {
+                let coin_before = app.world.coin_rain;
                 let remix_world = app.wind.remix_world;
                 let player_luck = app.player.as_ref().map(|p| p.luck()).unwrap_or(0.0);
                 // The live `Main.cloudBGActive`/`numClouds` the `ChangeRain`
-                // band ladder reads (`Main.cs:64730`) — the same values the
-                // weather tick passes, not the stale `cloudBGAlpha` stand-in
-                // (F10/B7).
+                // band ladder reads (`Main.cs:66548-66577`) — the same values
+                // the weather tick passes, not the stale `cloudBGAlpha`
+                // stand-in (F10/B7).
                 let cloud_bg_active = app.cloud_field.cloud_bg_active;
                 let num_clouds = app.cloud_field.num_clouds;
-                app.rain.start_rain_live(
+                // `Main.StartRain` draws its rolls from `Main.rand` — the
+                // named `UpdateTime` stream the weather tick uses
+                // (`weather.rs:622-627`), not Rain's private splitmix.
+                let mut ev = Some(app.rngs.stream(crate::app::RngKey::UpdateTime));
+                app.rain.start_rain_live_named(
+                    &mut ev,
                     &mut app.world,
                     remix_world,
                     player_luck,
                     cloud_bg_active,
                     num_clouds,
                 );
+                // The `StartRain` coin-rain chat line (`Main.cs:66491`,
+                // `Lang.gen[93]`, `[255, 200, 150]`) rides the `0 -> >0`
+                // transition of `world.coin_rain`, as in `weather.rs:654-657`.
+                if coin_before == 0 && app.world.coin_rain > 0 {
+                    app.chat
+                        .new_text(crate::lang::world_gen(93), [255, 200, 150]);
+                }
             }
         }
         15 => {
@@ -1443,12 +1456,12 @@ fn world_click(app: &mut App, row: usize) {
         }
         16 => {
             // The `/quit` chat command (`ToolkitDebugCommands.cs:232-237`):
-            // `WorldGen.JustQuit()` (`WorldGen.cs:6627-6662`), the no-save
+            // `WorldGen.JustQuit()` (`WorldGen.cs:6573-6608`), the no-save
             // exit. The panel is the chat dispatcher's stand-in (the
             // `pauseworld` row's precedent).
             // W4-g24 doc-sweep — the `/quit` chat command
             // (`ToolkitDebugCommands.cs:232-237`): `WorldGen.JustQuit()`
-            // (`WorldGen.cs:6627-6662`), the no-save exit. The panel is the
+            // (`WorldGen.cs:6573-6608`), the no-save exit. The panel is the
             // chat dispatcher's stand-in (the `pauseworld` row's precedent).
             app.just_quit();
         }
@@ -1510,7 +1523,7 @@ mod tests {
     /// W4-g24 doc-sweep — the quit row is the `/quit` chat command
     /// (`ToolkitDebugCommands.cs:232-237`): `WorldGen.JustQuit` runs its
     /// sentinel-stop pair + the tracked drain, then the single-player
-    /// `GoToWorldSelect` hop (`WorldGen.cs:6655`). The row count includes
+    /// `GoToWorldSelect` hop (`WorldGen.cs:6601`). The row count includes
     /// the new row (17).
     #[test]
     fn w4_g24_the_quit_row_runs_just_quit() {
@@ -1518,7 +1531,7 @@ mod tests {
         app.player = Some(crate::player::Player::spawn(&app.world));
         assert_eq!(row_count(&app.debug_panel, Tab::World), 17);
         click_world(&mut app, 16);
-        assert_eq!(app.audio.liquid_ambience_stop_count(), 1, "the :6631 pair");
+        assert_eq!(app.audio.liquid_ambience_stop_count(), 1, "the :6592 pair");
         assert!(
             matches!(app.front, Some(crate::app::flow::FrontScreen::WorldSelect)),
             "the world-select hop"
@@ -1611,9 +1624,9 @@ mod tests {
 
     /// `S1-E-37`: the World tab's event rows ride the C# entry points —
     /// `StartInvasion` sizes the army `80 + 40 x the qualifying players`
-    /// (`Main.cs:64456`) behind the 200-life gate (`:64424-64432`), and
+    /// (`Main.cs:66254-66305`) behind the 200-life gate (`:66265-66271`), and
     /// `StartSlimeRain`/`StopSlimeRain` own the duration/cooldown draws
-    /// (`:64767`, `:64805`) instead of the old hard-coded 43200 midpoint.
+    /// (`:66603`, `:66641`) instead of the old hard-coded 43200 midpoint.
     #[test]
     fn s1_e_37_world_rows_ride_the_csharp_event_entry_points() {
         let mut app = flow_app();
@@ -1621,7 +1634,7 @@ mod tests {
         app.debug_panel.tab = Tab::World;
         app.player = Some(crate::player::Player::spawn(&app.world));
         // `Main.StartSlimeRain`'s `isThereAWorldSurface` gate
-        // (`Main.cs:64744`, `worldSurface > 50.0`) rejects the 8x8 fixture
+        // (`Main.cs:66580`, `worldSurface > 50.0`) rejects the 8x8 fixture
         // (whose `World::new` surface is `height * 0.25 = 2`); publish a real
         // surface so the event rows are reachable.
         app.world.world_surface = 100.0;
@@ -1652,7 +1665,7 @@ mod tests {
         );
         assert_eq!(app.world.invasion_size_start, 120);
         assert_eq!(app.world.invasion_type, 1, "the goblin type");
-        // The march origin is `StartInvasion`'s `Next(2)` pick (`:64476-64483`).
+        // The march origin is `StartInvasion`'s `Next(2)` pick (`:66295-66302`).
         assert!(
             app.world.invasion_x == 0.0 || app.world.invasion_x == app.world.width as f64,
             "the side pick lands on one pole"
@@ -1688,9 +1701,9 @@ mod tests {
             app.world.slime_rain_time
         );
 
-        // The hardmode row runs `WorldGen.StartHardmode` (`WorldGen.cs:31701-31719`).
+        // The hardmode row runs `WorldGen.StartHardmode` (`WorldGen.cs:32011-32029`).
         // A second click is a no-op: the C# early-returns when `hardMode` is
-        // already set (`:31703`) and there is no un-hardmode in vanilla.
+        // already set (`:32013`) and there is no un-hardmode in vanilla.
         apply(
             &mut app,
             Event::RowClicked {
@@ -1706,7 +1719,7 @@ mod tests {
                 row: 0,
             },
         );
-        assert!(app.world.hard_mode, "no un-hardmode exists (:31703)");
+        assert!(app.world.hard_mode, "no un-hardmode exists (:32013)");
     }
 
     #[test]
@@ -1714,14 +1727,14 @@ mod tests {
         let mut app = flow_app();
         // `Main.StartRain` consumes the Rain stream's duration/strength rolls;
         // the natural scheduler pin is off so the row uses those same entry
-        // points. `Main.cs:64661` gates the coin-rain roll on
+        // points. `Main.cs:66480` gates the coin-rain roll on
         // `Main.worldSurface > 50`.
         app.rain = crate::rain::Rain::with_forced(1, None, false);
         app.world.world_surface = 51.0;
 
         click_world(&mut app, 14);
         assert!(app.rain.is_raining());
-        // `Main.cs:64676-64722`: the `rainTime` ladder — `Next(28800, 86400)`
+        // `Main.cs:66496-66545`: the `rainTime` ladder — `Next(28800, 86400)`
         // plus the six bonuses, times the strength factor (<= 1.5).
         assert!(
             (28_800..=230_000).contains(&app.rain.rain_time()),
@@ -1791,7 +1804,7 @@ mod tests {
 
     /// S1-L-3 — the tail row runs the `/map pretty` reveal
     /// (`ToolkitDebugCommands.cs:480-494`): it arms `DebugOptions.unlockMap
-    /// = 2` + `Main.refreshMap`, and the section sweep (`Main.cs:61871-61879`)
+    /// = 2` + `Main.refreshMap`, and the section sweep (`Main.cs:63575-63587`)
     /// does the revealing over the following frames. W4-e18: the row no
     /// longer walks every section directly — the queue drives it.
     #[test]
@@ -1807,7 +1820,7 @@ mod tests {
         assert_eq!(app.debug_unlock_map, 2, "`:486`, the pretty mode");
         assert!(app.map.as_ref().unwrap().refresh_map, "`:487`");
         // The sweep's consume resets the walk, then the budget walk unlocks
-        // the loaded sections (`:61873-61876`). One section fits the 260x200
+        // the loaded sections (`:63577-63580`). One section fits the 260x200
         // grid (1x1), so a single sweep pass reveals it all.
         app.map_reveal_sweep_core(10_000.0);
         let m = app.map.as_ref().unwrap();
@@ -1843,7 +1856,7 @@ mod tests {
     }
 
     /// S1-E-37: the goblin row is `Main.StartInvasion(1)`
-    /// (`Main.cs:64435-64486`), not a hardcoded 80 — the size is
+    /// (`Main.cs:66254-66305`), not a hardcoded 80 — the size is
     /// `80 + 40 x the qualifying players`, the side is drawn from the bare
     /// stream, and the progress dial is initialised.
     #[test]
@@ -1869,7 +1882,7 @@ mod tests {
     }
 
     /// S1-E-37: the goblin row refuses below the 200-life gate
-    /// (`Main.cs:64427`) — it must not fabricate an invasion.
+    /// (`Main.cs:66267`) — it must not fabricate an invasion.
     #[test]
     fn s1_e_37_the_goblin_row_respects_the_life_gate() {
         let mut app = flow_app();
@@ -1882,7 +1895,7 @@ mod tests {
     }
 
     /// S1-E-37: the slime-rain row is `Main.StartSlimeRain`
-    /// (`Main.cs:64742-64785`) — the duration is the real
+    /// (`Main.cs:66578-66621`) — the duration is the real
     /// `Next(32400, 54000)` draw, NEVER the old hardcoded 43200 midpoint.
     #[test]
     fn s1_e_37_the_slime_row_rolls_the_csharp_duration() {
@@ -1902,10 +1915,10 @@ mod tests {
             app.world.slime_rain_time, 43200.0,
             "the old literal is gone"
         );
-        assert_eq!(app.world.slime_rain_kills, 0, ":64770");
-        assert_eq!(app.world.slime_warning_time, 420, ":64776");
+        assert_eq!(app.world.slime_rain_kills, 0, ":66606");
+        assert_eq!(app.world.slime_warning_time, 420, ":66612");
         // The stop arm: `StopSlimeRain`'s negative cooldown, not a zeroed
-        // clock, and the kill counter is NOT cleared (`:64787-64820`).
+        // clock, and the kill counter is NOT cleared (`:66623-66656`).
         app.world.slime_rain_kills = 12;
         click_world(&mut app, 8);
         assert!(!app.world.slime_rain);
@@ -1915,11 +1928,11 @@ mod tests {
             app.world.slime_rain_time
         );
         assert_eq!(app.world.slime_rain_kills, 12, "the stop keeps the counter");
-        assert_eq!(app.world.slime_warning_time, 420, ":64811");
+        assert_eq!(app.world.slime_warning_time, 420, ":66647");
     }
 
     /// S1-E-37: hardmode goes through `WorldGen.StartHardmode`
-    /// (`WorldGen.cs:31701-31719`) — the strip walk plus the broadcast and
+    /// (`WorldGen.cs:32011-32029`) — the strip walk plus the broadcast and
     /// ITS_HARD — and cannot be toggled back off.
     #[test]
     fn s1_e_37_the_hardmode_row_runs_start_hardmode() {
@@ -1931,11 +1944,11 @@ mod tests {
         assert_eq!(
             app.chat.messages.len(),
             chat_before + 1,
-            "Lang.misc[15] broadcast (WorldGen.cs:31711)"
+            "Lang.misc[15] broadcast (WorldGen.cs:32021)"
         );
         assert!(
             app.chat.messages.last().unwrap().text == crate::lang::text("LegacyMisc.15"),
-            "the row broadcasts Lang.misc[15] (WorldGen.cs:31711), got {:?}",
+            "the row broadcasts Lang.misc[15] (WorldGen.cs:32021), got {:?}",
             app.chat.messages.last().unwrap().text
         );
         // A second click is a no-op — vanilla cannot un-hardmode a world.
@@ -1956,14 +1969,14 @@ mod tests {
         app.world.moondial_cooldown = 5;
         click_world(&mut app, 2);
         assert!(app.world.blood_moon);
-        assert_eq!(app.world.sundial_cooldown, 0, ":65345");
-        assert_eq!(app.world.moondial_cooldown, 0, ":65346");
+        assert_eq!(app.world.sundial_cooldown, 0, ":67191");
+        assert_eq!(app.world.moondial_cooldown, 0, ":67192");
         assert!(
             app.chat.messages.last().unwrap().text == crate::lang::text("LegacyMisc.8"),
             "the LegacyMisc.8 announcement, got {:?}",
             app.chat.messages.last().unwrap().text
         );
-        // Off is the dawn clear (`:65387`).
+        // Off is the dawn clear (`:67228`).
         click_world(&mut app, 2);
         assert!(!app.world.blood_moon);
     }
@@ -2344,9 +2357,13 @@ mod tests {
             .expect("the Golem spawned");
         let (w, h) = NpcKind::Golem.size();
         assert_eq!(root.x, (40 * 16 + 8) as f32 - w * 0.5, "altar X (:81504)");
+        // `NPC.cs:81485-81504`: `num6 = num5 - 15` (no solid tile in the
+        // y=51..100 up-scan for this fixture -> 85), `num7` = the first solid
+        // row below (104), `num5 = (num6 + num6 + num7) / 3 = 91`.
+        let spawn_y = ((100 - 15) + (100 - 15) + 104) / 3;
         assert_eq!(
             root.y,
-            (104 * 16) as f32 - h,
+            (spawn_y * 16) as f32 - h,
             "averaged solid row Y (:81503-81504)"
         );
     }

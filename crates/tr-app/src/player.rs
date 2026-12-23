@@ -7402,12 +7402,12 @@ impl Player {
     }
 
     /// Takes the queued mana-restore text amount (`Player.ManaEffect`,
-    /// `Player.cs:4531-4538`) — the caller owns `Main.combatText`.
+    /// `Player.cs:4520-4527`) — the caller owns `Main.combatText`.
     pub(crate) fn take_mana_effect(&mut self) -> Option<i32> {
         self.pending_mana_effect.take()
     }
 
-    /// `Player.ManaEffect` (`Player.cs:4531-4538`): queue the HealMana
+    /// `Player.ManaEffect` (`Player.cs:4520-4527`): queue the HealMana
     /// combat-text amount. The cuffs' `Hurt` arm writes the field directly
     /// (`:38299`); the potion drink (`ApplyLifeAndOrMana` `:51950`) and the
     /// star pickups (`:35072`) call the method — this is its port.
@@ -7416,22 +7416,22 @@ impl Player {
     }
 
     /// Takes the queued heal text amount (`Player.HealEffect`,
-    /// `Player.cs:4522-4529`) — the caller owns `Main.combatText`
+    /// `Player.cs:4511-4518`) — the caller owns `Main.combatText`
     /// (the `take_mana_effect` convention).
     pub(crate) fn take_heal_effect(&mut self) -> Option<i32> {
         self.pending_heal_effect.take()
     }
 
-    /// `Player.Heal(int)` (`Player.cs:35112-35123`): `statLife += amount`,
+    /// `Player.Heal(int)` (`Player.cs:35449-35460`): `statLife += amount`,
     /// the local-player `HealEffect(amount)` text, THEN the `statLifeMax2`
     /// cap — the text carries the RAW amount even when the cap eats part of
     /// the heal (the heart at 95/100 heals 5 but prints 20). The NetMessage
-    /// 35 broadcast (`:4525-4528`) is MP-only.
+    /// 35 broadcast (`:4514-4517`) is MP-only.
     pub(crate) fn heal(&mut self, amount: i32) {
         self.hp += amount;
         self.pending_heal_effect = Some(amount);
-        if self.hp > self.max_hp {
-            self.hp = self.max_hp;
+        if self.hp > self.stat_life_max2 {
+            self.hp = self.stat_life_max2;
         }
     }
 
@@ -7852,6 +7852,11 @@ impl Player {
     /// Skeletron-hat bench easter egg (`:74-83`) are the multiplayer/NPC
     /// sides — SP no-op / not ported (`control_up` is its own input channel,
     /// `input.up`, never merged into `control_jump`).
+    /// NB (audit 4 c13024-c13030): `:74-83` gates on `Main.netMode != 1`,
+    /// which IS true in single-player (netMode 0) — the night dungeon-bench
+    /// arm (`tile.type == 89 && frameX in 2322..=2358` -> `NPC.RedHatSkeletron`)
+    /// is a live SP behaviour that needs the unported `SpawnSkeletron(redHatMode)`
+    /// + NPC list (world_sim), so it stays wired there, not here.
     pub fn update_sitting(&mut self, world: &World) {
         if !self.sitting {
             return;
@@ -7987,9 +7992,11 @@ impl Player {
             self.hp = (pool / 2).max(100);
             self.breath = BREATH_MAX;
         }
-        // `:37589`: `lavaTime = lavaMax` — the spawn refills the lava budget
-        // unconditionally (the Lava Charm family's 420 ticks).
+        // `:37589-37590`: `lavaTime = lavaMax; lavaOpacity = 1f` — the spawn
+        // refills the lava budget unconditionally (the Lava Charm family's
+        // 420 ticks) and resets the lava-vision fade.
         self.lava_time = self.lava_max;
+        self.frame_state.lava_opacity = 1.0;
         // `:37612-37615` + `:38009-38020`: the i-frames — `immune = true`
         // and the `PlayerSpawnContext.ReviveFromDeath` arm lands 180 (the
         // port's respawn is always the death revive; the 60 arm rides the
@@ -8110,8 +8117,26 @@ impl Player {
         self.sit_up();
         self.stop_sleeping();
         // `Player.cs:37642` — `ResetAdvancedShadows`: the spawn clears the
-        // trail (the lens flare's shadow offset reads it).
+        // trail (the lens flare's shadow offset reads it). Then the Spawn
+        // tail (`:37990-37995`): three `UpdateSocialShadow` refills and
+        // `oldPosition = position + BlehOldPositionFixer` (`:3222`,
+        // `-Vector2.UnitY`).
         self.reset_advanced_shadows();
+        for _ in 0..3 {
+            self.update_social_shadow();
+        }
+        self.old_x = self.x;
+        self.old_y = self.y - 1.0;
+        // `Player.Spawn` (`Player.cs:38035-38038`): a Journey-mode
+        // `ReviveFromDeath` calls `AutoFinchStaff` (`:37872-37880`):
+        // `FindItem(4281)` -> `AddBuff(item.buffType, 3600)`. The port's
+        // live-inventory snapshot `carried_kinds` (count > 0) stands in for
+        // `FindItem(4281)` (the Player struct owns no inventory array).
+        if self.difficulty == 3 && self.carried_kinds.contains(&4281) {
+            if let Some(def) = registry::get(4281) {
+                self.buffs.add_buff(def.buff_type, 3600);
+            }
+        }
     }
 
     /// `Player.KillMe`'s respawn setup (`Player.cs:38908-38910`): the dead
@@ -8183,8 +8208,8 @@ impl Player {
     /// `NPC.AnyBossHindersRespawnTime` (`Player.cs:39476-39487`): any boss
     /// (or an Eater of Worlds segment) within the 4000 px Manhattan range of
     /// the death spot (`nPC.boss || type 13/14/15`, excluding the type-395
-    /// Torch God). `interactedWithPlayerLocally` has no port field — the
-    /// port's NPC lane skips it (`npc.rs:4207`).
+    /// Martian Saucer Core). `interactedWithPlayerLocally` has no port field —
+    /// the port's NPC lane skips it (`npc.rs:4207`).
     pub fn boss_hinders(&self, npcs: &[crate::npc::Npc]) -> bool {
         let (cx, cy) = self.center();
         npcs.iter().any(|n| {
@@ -8193,7 +8218,8 @@ impl Player {
             if n.hp <= 0 {
                 return false;
             }
-            let is_boss = (n.kind.is_boss_kind() && n.kind != crate::npc::NpcKind::TorchGod)
+            let is_boss =
+                (n.kind.is_boss_kind() && n.kind != crate::npc::NpcKind::MartianSaucerCore)
                 || matches!(
                     n.kind,
                     crate::npc::NpcKind::EaterOfWorldsHead
@@ -8207,16 +8233,15 @@ impl Player {
         })
     }
 
-    /// `Player.NearAnyNPCsThatBlockRespawn` (`Player.cs:38987-39018`): a live
+    /// `Player.NearAnyNPCsThatBlockRespawn` (`Player.cs:39372-39402`): a live
     /// NPC inside the centred `Main.MaxWorldViewSize` (1920x1200) rect inflated
-    /// by 320 px blocks the respawn skip — an invasion NPC while its invasion
-    /// runs (`NPC.GetNPCInvasionGroup(type) == Main.invasionType`), or a
-    /// `NPCID.Sets.DangerThatPreventsOtherDangers` member (the port has none
-    /// yet, so only the invasion arm fires).
+    /// by 320 px blocks the respawn skip — an invasion NPC whose
+    /// `NPC.GetNPCInvasionGroup(type) == Main.invasionType`, or a
+    /// `NPCID.Sets.DangerThatPreventsOtherDangers` member (unconditional).
     pub fn near_any_npcs_that_block_respawn(
         &self,
         npcs: &[crate::npc::Npc],
-        invasion_live: bool,
+        invasion_type: i32,
     ) -> bool {
         // `Utils.CenteredRectangle(Center, Main.MaxWorldViewSize)` then
         // `Inflate(320, 320)` (`:38992-38998`).
@@ -8241,10 +8266,24 @@ impl Player {
             if !overlaps {
                 return false;
             }
+            // `NPCID.Sets.DangerThatPreventsOtherDangers` (`NPCID.cs:4875`):
+            // 517/422/507/493 (Lunar Towers), 399 (Martian Probe), 13/14/15
+            // (Eater of Worlds segments).
+            let danger = matches!(
+                n.kind,
+                crate::npc::NpcKind::SolarTower
+                    | crate::npc::NpcKind::VortexTower
+                    | crate::npc::NpcKind::NebulaTower
+                    | crate::npc::NpcKind::StardustTower
+                    | crate::npc::NpcKind::MartianProbe
+                    | crate::npc::NpcKind::EaterOfWorldsHead
+                    | crate::npc::NpcKind::EaterOfWorldsBody
+                    | crate::npc::NpcKind::EaterOfWorldsTail
+            );
             // `NPC.GetNPCInvasionGroup(nPC.type) > 0 && == Main.invasionType`
-            // (`:39005-39008`); the danger-set arm (`:39009-39012`) has no
-            // ported members.
-            invasion_live && n.kind.is_invasion_npc()
+            // (`:39390-39394`), then the danger-set arm (`:39395-39398`).
+            let group = crate::npc_scaling::get_npc_invasion_group(n.kind.cs_id() as i32);
+            (group > 0 && group == invasion_type) || danger
         })
     }
 
@@ -15301,6 +15340,9 @@ impl Player {
                     self.dash = 0;
                     self.dash_type = 0;
                     self.no_knockback = true;
+                    // `:11955` `RemoveAllGrapplingHooks()`: `grappling[0] = -1`
+                    // immediately, so this tick's `GrappleMovement` is skipped too.
+                    self.grappling_active = false;
                     self.release_grappling_hooks = true;
                 }
                 // `:11843-11846` — buff 205 (Ballista Panic): the Ballista's
@@ -15438,7 +15480,7 @@ impl Player {
             while j < crate::buffs::MAX_BUFFS as i32 {
                 let ju = j as usize;
                 let bt = self.buffs.buff_type[ju];
-                if bt >= 170 && bt <= 172 && self.buffs.buff_time[ju] > 0 {
+                if bt >= 170 && bt <= 172 && self.buffs.buff_time[ju] >= 0 {
                     self.buffs.buff_time[ju] = 5;
                     let num9 = 1 + bt - 170;
                     if self.solar_shields > 0 && self.solar_shields != num9 {
@@ -15469,59 +15511,30 @@ impl Player {
                 j += 1;
             }
         }
-        // `Player.cs:25931-25946`: slowOgreSpit (1/3 + the grounded |vx| > 1
-        // half), dazed (1/3) and burned (0.5) cap the strongest move-speed
-        // debuff BEFORE slow/chilled. The C# row order is slowOgreSpit,
-        // dazed, burned, slow, chilled, shieldRaised.
-        if self.slow_ogre_spit {
-            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
-            if self.vy == 0.0 && self.vx.abs() > 1.0 {
-                self.vx /= 2.0;
-            }
-        }
-        if self.dazed {
-            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
-        }
-        if self.burned {
-            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.5);
-        }
-        if self.slow {
-            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.5);
-        }
-        if self.chilled {
-            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.75);
-        }
-        // `Player.cs:25955-25962`: the raised shield caps the move speed at
-        // 1/3 (the strongest debuff wins) and halves a grounded |vx| > 3.
-        if self.shield_raised {
-            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
-            if self.vy == 0.0 && self.vx.abs() > 3.0 {
-                self.vx /= 2.0;
-            }
-        }
+        // `Player.cs:26115-26146` cap block moved to just before the move-speed
+        // merge (`self.move_speed *= self.strongest_move_speed_debuff;`): it
+        // reads `slow_ogre_spit`/`burned` set by `update_buff_frame` below
+        // (c13205/06/07).
         if self.webbed {
             // `:11866-11872`: velocity zeroed (airborne keeps a 1e-6 fall),
             // jump height 0, gravity 0 — the player hangs in the web.
             self.vx = 0.0;
             self.vy = if self.vy != 0.0 { 1e-6 } else { 0.0 };
         }
-        // W4-e1 — `Player.Update`'s pre-ResetEffects visual machines:
-        // `Yoraiz0rEye` (`:25487-25490`, site 12569) reads LAST tick's
-        // `yoraiz0rEye` grant (ResetEffects `:25491` clears it below);
-        // `UpdateSocialShadow` (`:24691`) shifts the facing history the eye
-        // trail's old anchor reads; `UpdateTeleportVisuals` (`:24692`, sites
-        // 16623/16633/16652) ticks the teleport countdown. All three queue
-        // dust for the drain (the `UpdatePlayers` stream).
+        // W4-e1 — `Player.Update`'s visual machines, in C# order:
+        // UpdateHairDyeDust (`:24771`), the manaHeat ambient (`:24808-24840`),
+        // UpdateSocialShadow (`:24869`), UpdateTeleportVisuals (`:24870`),
+        // then Yoraiz0rEye (`:25670`, which reads the `shadowDirection[1]`
+        // UpdateSocialShadow just shifted; ResetEffects `:25672` clears the
+        // grant). All queue dust for the drain (`UpdatePlayers` stream).
+        // c13209: UpdateSocialShadow/UpdateTeleportVisuals run BEFORE the eye.
+        self.update_hair_dye_dust();
+        self.mana_heat_ambient();
+        self.update_social_shadow();
+        self.update_teleport_visuals();
         if self.yoraiz0r_eye > 0 {
             self.yoraiz0r_eye();
         }
-        self.update_social_shadow();
-        self.update_teleport_visuals();
-        // W4-e1 — `Player.Update`'s hair-dye puff (`:24593`, site 24274) and
-        // the manaHeat ambient (`:24630-24662`, sites 24641/24654). Both queue
-        // dust for the drain; the hair-dye gate reads the live buff state.
-        self.update_hair_dye_dust();
-        self.mana_heat_ambient();
         // `ResetEffects`' equipment-flag clears (`Player.cs:18348-18788`) and
         // the accessory grant pass - `UpdateEquips` -> `ApplyEquipFunctional`
         // (`Player.cs:12892`/`:14368`, the slots 3..10 loop :12946-12952):
@@ -16140,7 +16153,16 @@ impl Player {
         if !self.set_chlorophyte {
             self.buffs.clear_buff(60);
         }
-        // W4-f3 — `Player.Update`'s stealth machine (`Player.cs:25903-26081`):
+        // `Player.cs:25903-25913`: the Invisibility buff (10) aggro floor,
+        // right before the Psycho-Knife/Shroomite/Vortex chain below.
+        if self.invis {
+            if !self.item_animation_active && self.aggro > -750 {
+                self.aggro = -750;
+            } else if self.aggro > -250 {
+                self.aggro = -250;
+            }
+        }
+        // W4-f3 — `Player.Update`'s stealth machine (`Player.cs:25914-26081`):
         // the Psycho-Knife / Shroomite / Vortex if-else-if chain, then the
         // `stealth = 1f` fallback. Runs after `UpdateArmorSets` (`:25866`)
         // granted the set flags and before the Mana Sickness tail (`:26082`).
@@ -16205,8 +16227,11 @@ impl Player {
             self.jump_height += 2;
             self.jump_speed += 0.2;
         }
-        // `portableStoolInfo.IsInUse` is unported (no stool use state); the
-        // +5 row stays documented in ANALYSIS.
+        // `Player.cs:19726-19729`: `if (portableStoolInfo.IsInUse) jumpHeight += 5;`
+        // (the stool-use state machine itself is still unported).
+        if self.portable_stool_in_use {
+            self.jump_height += 5;
+        }
         self.jump_speed += self.jump_speed_boost;
         // `Player.cs:19731-19743` (`UpdateJumpHeight`, called unconditionally
         // at `:26195`, before the `:26678` movement gate): the mount jump
@@ -16229,6 +16254,9 @@ impl Player {
         if self.shield_raised {
             self.stat_defense += 20;
                 }
+        // `Player.cs:26107-26108`: the per-tick statManaMax2 cap (the
+        // `statMana > statManaMax2` clamp runs in the regen tail below).
+        self.mana_max = self.mana_max.min(400);
         // `Player.cs:25927-25930`: the defense floor — a pile of debuffs (Ichor
         // −15, Weak −4 a slot, Tipsy −4) may overshoot the armor's total, and
         // the C# never lets `statDefense` go negative (a negative value would
@@ -16319,6 +16347,54 @@ impl Player {
             // the regen tail clamps.
             self.update_survival_regen(world, rng);
             self.buffs.purge_immune_buffs();
+        }
+        // `Player.cs:26203-26218`: Broken Armor (36) / Withered Armor (195)
+        // halve the defense; Withered Weapon (196) halves the five damage
+        // stats (integer `/ 2` on statDefense as in the C#).
+        if self.broken_armor {
+            self.stat_defense /= 2;
+        }
+        if self.withered_armor {
+            self.stat_defense /= 2;
+        }
+        if self.withered_weapon {
+            self.melee_damage *= 0.5;
+            self.ranged_damage *= 0.5;
+            self.magic_damage *= 0.5;
+            self.minion_damage *= 0.5;
+            self.ranged_mult_damage *= 0.5;
+        }
+        // `Player.cs:26115-26146`: slowOgreSpit (1/3 + the grounded |vx| > 1
+        // half), dazed (1/3), burned (0.5), slow (0.5), chilled (0.75) and
+        // shieldRaised (1/3 + the grounded |vx| > 3 half) cap the strongest
+        // move-speed debuff. C# runs this AFTER UpdateBuffs (burned/slowOgreSpit
+        // are set there) and UpdateEquips, and before the merge below
+        // (c13205/c13206/c13207).
+        if self.slow_ogre_spit {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
+            if self.vy == 0.0 && self.vx.abs() > 1.0 {
+                self.vx /= 2.0;
+            }
+        }
+        if self.dazed {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
+        }
+        if self.burned {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.5);
+        }
+        if self.slow {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.5);
+        }
+        if self.chilled {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(0.75);
+        }
+        // `Player.cs:26139-26146`: the raised shield caps the move speed at
+        // 1/3 (the strongest debuff wins) and halves a grounded |vx| > 3.
+        if self.shield_raised {
+            self.strongest_move_speed_debuff = self.strongest_move_speed_debuff.min(1.0 / 3.0);
+            if self.vy == 0.0 && self.vx.abs() > 3.0 {
+                self.vx /= 2.0;
+            }
         }
         // `Player.cs:26188-26193`: the run-speed merge runs AFTER `UpdateEquips`
         // (`:25814`) - the accessory/prefix `moveSpeed` adds ride the debuff
@@ -21739,11 +21815,10 @@ impl Player {
     }
 
     /// W4-e1 — `Player.UpdateTeleportVisuals` (`Player.cs:16715-16772`, sites
-    /// 16723/16733/16752): the per-tick teleport countdown. The time
+    /// 16723/16733/16752/16766): the per-tick teleport countdown. The time
     /// decrements + style-2/3 pin run here (the C# order); the gate draw +
-    /// spawn queue for the drain. Style 9 (pylon) queues the gate draw only —
-    /// the `SpawnInWorldDust` spawn is BLOCKED-CROSSFILE (a05-232 / c1337: the
-    /// `player_dust2::TeleportVisualsDust` snapshot carries no pylon style).
+    /// spawn queue for the drain. Style 9 (pylon) carries
+    /// `last_teleport_pylon_style_used` for the passed-gate SpawnInWorldDust.
     fn update_teleport_visuals(&mut self) {
         if !(self.teleport_time > 0.0) {
             return;
@@ -21766,6 +21841,7 @@ impl Player {
                     width: self.width,
                     height: self.height,
                     portal_color_index: self.last_portal_color_index,
+                    pylon_style: self.last_teleport_pylon_style_used,
                 });
         }
         // `:16771` — the universal tail decay.
@@ -31982,10 +32058,11 @@ mod tests {
         assert!(!p.allows_respawn_timer_skip(false, false, true));
     }
 
-    /// BUG-06b: `Player.NearAnyNPCsThatBlockRespawn` (`Player.cs:38987-39018`)
+    /// BUG-06b: `Player.NearAnyNPCsThatBlockRespawn` (`Player.cs:39372-39402`)
     /// — the live invasion's members inside the view rect inflated by 320 px
     /// block the skip; the same NPCs do not while the invasion is over, and a
-    /// non-invasion NPC never does (the danger-set arm has no ported members).
+    /// non-invasion NPC never does; audit4 c13058-c13061: the danger set and
+    /// the per-group `== Main.invasionType` match.
     #[test]
     fn bug_06b_only_the_live_invasions_npcs_block_the_respawn_skip() {
         let w = World::new("t".into(), 64, 800);
@@ -31994,16 +32071,32 @@ mod tests {
         let goblin =
             crate::npc::Npc::new(crate::npc::NpcKind::GoblinWarrior, px + 200.0, py, 1, 0.0);
         let slime = crate::npc::Npc::new(crate::npc::NpcKind::Slime, px + 200.0, py, 1, 0.0);
-        // Inside the rect while the invasion runs — blocked.
-        assert!(p.near_any_npcs_that_block_respawn(&[goblin.clone()], true));
+        // Inside the rect while the goblin invasion (group 1) runs — blocked.
+        assert!(p.near_any_npcs_that_block_respawn(&[goblin.clone()], 1));
         // The invasion ended: the same goblin no longer blocks.
-        assert!(!p.near_any_npcs_that_block_respawn(&[goblin.clone()], false));
+        assert!(!p.near_any_npcs_that_block_respawn(&[goblin.clone()], 0));
+        // Another invasion's group does not accept the goblin.
+        assert!(!p.near_any_npcs_that_block_respawn(&[goblin.clone()], 2));
         // A commoner NPC is not an invasion group member.
-        assert!(!p.near_any_npcs_that_block_respawn(&[slime], true));
+        assert!(!p.near_any_npcs_that_block_respawn(&[slime], 1));
         // Out of the inflated view rect (1920x1200 + 320 px): no block. The
         // view size is `Main.MaxWorldViewSize` (`Main.cs:758-762`).
         let far = crate::npc::Npc::new(crate::npc::NpcKind::GoblinWarrior, px + 4000.0, py, 1, 0.0);
-        assert!(!p.near_any_npcs_that_block_respawn(&[far], true));
+        assert!(!p.near_any_npcs_that_block_respawn(&[far], 1));
+        // `NPCID.Sets.DangerThatPreventsOtherDangers` (`NPCID.cs:4875`):
+        // Lunar Tower / Martian Probe / Eater of Worlds segments block
+        // unconditionally, even with no invasion running.
+        for kind in [
+            crate::npc::NpcKind::SolarTower,
+            crate::npc::NpcKind::MartianProbe,
+            crate::npc::NpcKind::EaterOfWorldsHead,
+        ] {
+            let danger = crate::npc::Npc::new(kind, px + 200.0, py, 1, 0.0);
+            assert!(
+                p.near_any_npcs_that_block_respawn(&[danger], 0),
+                "{kind:?} is in DangerThatPreventsOtherDangers"
+            );
+        }
         // The gate itself: a nearby danger NPC vetoes the skip.
         p.dead_time = 200;
         assert!(p.allows_respawn_timer_skip(false, false, false));
@@ -32021,10 +32114,10 @@ mod tests {
         let (px, py) = p.center();
         let mut goblin =
             crate::npc::Npc::new(crate::npc::NpcKind::GoblinWarrior, px + 200.0, py, 1, 0.0);
-        assert!(p.near_any_npcs_that_block_respawn(&[goblin.clone()], true));
+        assert!(p.near_any_npcs_that_block_respawn(&[goblin.clone()], 1));
         goblin.hp = 0;
         assert!(
-            !p.near_any_npcs_that_block_respawn(&[goblin.clone()], true),
+            !p.near_any_npcs_that_block_respawn(&[goblin.clone()], 1),
             "a dead invasion NPC is inactive (:39382)"
         );
         // AnyBossHindersRespawnTime's `nPC.active` gate (:39481).
@@ -32033,6 +32126,14 @@ mod tests {
         assert!(p.boss_hinders(&[boss.clone()]));
         boss.hp = 0;
         assert!(!p.boss_hinders(&[boss]), "a dead boss no longer hinders");
+        // audit4 c13057 — `:39481` excludes type 395 (Martian Saucer Core),
+        // not Torch God (664): the Torch God still hinders.
+        let torch =
+            crate::npc::Npc::new(crate::npc::NpcKind::TorchGod, px + 100.0, py, 1, 0.0);
+        assert!(p.boss_hinders(&[torch]), "Torch God (664) is boss=true");
+        let saucer =
+            crate::npc::Npc::new(crate::npc::NpcKind::MartianSaucerCore, px + 100.0, py, 1, 0.0);
+        assert!(!p.boss_hinders(&[saucer]), "type 395 is excluded");
     }
 
     #[test]

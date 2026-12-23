@@ -215,6 +215,13 @@ pub fn town_critter_step(
         None => (-1, -1),
     };
 
+    // `:54032-54035` — the PoopBlock (tile 666) stink: not gated by townNPC
+    // or TownCritter, so every aiStyle-7 NPC standing on it gets the repeated
+    // buff 120 (`Main.netMode != 1` folds true single-player).
+    if town::tile_at(world, num6, num7).is_some_and(|t| t.kind == 666) {
+        npc.buffs.try_adding_repeated_buff(120, 180, 10);
+    }
+
     // `:53921-53925` — directionY = -1, a zero direction latches +1.
     npc.direction_y = -1;
     if npc.facing == 0 {
@@ -242,6 +249,12 @@ pub fn town_critter_step(
 
     // `:54238` — the state machine.
     if npc.ai[0] == 0.0 {
+        // `:54244-54247` — the stinky latch (buff 120, `:93323-93326`): not
+        // gated by townNPC/TownCritter, so a stinky critter also switches to
+        // the walk state.
+        if npc.buffs.find_buff_index(120).is_some() {
+            npc.ai[0] = 1.0;
+        }
         // `:54248-54251` — the localAI[3] countdown.
         if npc.local_ai[3] > 0.0 {
             npc.local_ai[3] -= 1.0;
@@ -349,9 +362,11 @@ pub fn town_critter_step(
             // `:54427-54437` — the !homeless && !tileDungeon home-band
             // drain (the port's home folds homeless; a critter with a home
             // outside the ±35 band drains 5 off the timer while walking
-            // away). The tileDungeon read folds false (the surface critters
-            // never stand in the dungeon).
-            if npc.home.is_some() && (num6 < floor_x - 35 || num6 > floor_x + 35) {
+            // away, unless it stands on a dungeon tile).
+            if npc.home.is_some()
+                && !town::tile_at(world, num6, num7).is_some_and(|t| town::tile_dungeon(t.kind))
+                && (num6 < floor_x - 35 || num6 > floor_x + 35)
+            {
                 if npc.x < (floor_x * 16) as f32 && npc.facing == -1 {
                     npc.ai[1] -= 5.0;
                 } else if npc.x > (floor_x * 16) as f32 && npc.facing == 1 {
@@ -627,6 +642,43 @@ pub fn town_critter_step(
             npc.net_update = true;
         }
     }
+
+    // `:55792-55830` — the flag13 (== flag10 here) wet tail: the Frog's
+    // swim-timer pin, the wall/world-edge bounce, the waterline hover and
+    // the no-water drift.
+    if flag12 && npc.wet {
+        if flag10 {
+            npc.ai[1] = 50.0; // `:55794-55797`
+        }
+        let (cx, cy) = npc.center();
+        let col = (cx / 16.0) as i32;
+        // `:55800-55805` — collideX or the 5-tile world margins.
+        if npc.collide_x
+            || (col < 5 && npc.facing == -1)
+            || (col > world.width - 5 && npc.facing == 1)
+        {
+            npc.facing *= -1;
+            npc.vx *= -0.25;
+            npc.net_update = true;
+        }
+        // `:55806-55825` — GetWaterLine at the truncated centre tile.
+        if let Some(line) = crate::collision::get_water_line(world, col, (cy as i32) >> 4) {
+            let cy1 = cy + 1.0;
+            if cy > line {
+                npc.vy -= 0.8;
+                if npc.vy < -4.0 {
+                    npc.vy = -4.0;
+                }
+                if cy1 + npc.vy < line {
+                    npc.vy = line - cy1;
+                }
+            } else {
+                npc.vy = npc.vy.min(line - cy1);
+            }
+        } else {
+            npc.vy -= 0.2; // `:55826-55829`
+        }
+    }
 }
 
 #[cfg(test)]
@@ -776,7 +828,10 @@ mod tests {
         town_critter_step(&mut n, &w, &ctx(&players), &mut rng);
         assert_eq!(n.ai[0], 1.0);
         let draw = mirror.next_range(500, 700);
-        assert_eq!(n.ai[1], 200.0 + draw as f32);
+        let _ = draw; // the flee arm's draw still fires (`:54260`)
+        // `:55794-55797` — the wet tail overwrites the swim timer to 50 on
+        // the same tick (flag10 && wet).
+        assert_eq!(n.ai[1], 50.0, "the flag13 wet tail pins ai[1] to 50");
         assert_eq!(n.local_ai[3], 0.0);
     }
 

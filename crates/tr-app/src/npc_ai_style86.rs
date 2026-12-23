@@ -276,6 +276,11 @@ pub fn style86_step(
         if npcs[me].local_ai[0] < num1201 {
             if npcs[me].local_ai[0] == 0.0 {
                 // `:37671-37680` — the cast sound, the retarget, the kick.
+                // `SoundEngine.PlaySound(SoundID.Item8, Center)` (`:37671`)
+                // runs the style-8 case-2 default pitch draw
+                // (`LegacySoundPlayer.cs:632`, `Main.rand.Next(-6, 7)`)
+                // BEFORE `TargetClosest` and the 20-dust ring.
+                let _pitch = env.rng.next_range(-6, 7);
                 out.sound_item8 = true;
                 target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
                 if npcs[me].facing > 0 {
@@ -369,6 +374,9 @@ pub fn style86_step(
     // `:37724-37753` — the 521 materialize (no ring).
     if ty == 521 && npcs[me].local_ai[0] < 120.0 {
         if npcs[me].local_ai[0] == 0.0 {
+            // `:37731` — the Item8 play's style-8 pitch draw
+            // (`LegacySoundPlayer.cs:632`), before `TargetClosest`.
+            let _pitch = env.rng.next_range(-6, 7);
             out.sound_item8 = true;
             target_closest(&mut npcs[me], env.world, env.players, true, 86, env.ticker);
             if npcs[me].facing > 0 {
@@ -676,11 +684,12 @@ mod tests {
     }
 
     /// `:37683-37701` + `:37704-37721` — the 472 FIRST tick's explicit
-    /// draw census under the menu ctx: 20 ring iterations × 5 draws
-    /// (X, Y, radius, speed, the Next(2) pick) + the fade trickle's
-    /// 20 Next(5) gates (`localAI[0]` = 1 → num1204 = 19.8333, the
-    /// float loop runs 0..=19). The mirrored oracle replays the
-    /// exact sequence.
+    /// draw census under the menu ctx: the Item8 style-8 pitch draw
+    /// `Next(-6, 7)` FIRST (`:37671`, `LegacySoundPlayer.cs:632`), then
+    /// 20 ring iterations × 5 draws (X, Y, radius, speed, the Next(2)
+    /// pick), then the fade trickle's 20 Next(5) gates (`localAI[0]` = 1
+    /// → num1204 = 19.8333, the float loop runs 0..=19). The mirrored
+    /// oracle replays the exact sequence.
     #[test]
     fn w4_d32_s86_the_472_first_tick_consumes_the_ring_and_trickle_draws() {
         let w = air();
@@ -701,7 +710,9 @@ mod tests {
         let out = style86_step(&mut npcs, 0, &[472], &mut env);
         assert!(out.sound_item8, "the cast sound fires once");
         assert_eq!(npcs[0].local_ai[0], 1.0);
-        // The oracle: 20 × (X, Y, radius, speed, pick), then 20 gates.
+        // The oracle: the Item8 pitch draw, 20 × (X, Y, radius, speed,
+        // pick), then 20 gates.
+        oracle.next_range(-6, 7);
         for _ in 0..20 {
             oracle.next_range(-100, 101);
             oracle.next_range(-100, 101);
@@ -748,10 +759,12 @@ mod tests {
         assert_eq!(rng.peek(), oracle.peek(), "the trickle gate count");
     }
 
-    /// `:37724-37753` + `:37869-37880` — the 521 materialize draws NO
-    /// explicit Next (the dusts are NewDust internals only): under
-    /// the menu ctx the first tick's stream is untouched, the sound
-    /// fires, the counter bumps; the tail runs every tick.
+    /// `:37724-37753` + `:37869-37880` — the 521 materialize draws only
+    /// the Item8 style-8 pitch draw `Next(-6, 7)` on its first tick
+    /// (`:37731`, `LegacySoundPlayer.cs:632`; the dusts are NewDust
+    /// internals only): under the menu ctx the first tick's stream is
+    /// exactly that one draw, the sound fires, the counter bumps; the
+    /// tail runs every tick.
     #[test]
     fn w4_d32_s86_the_521_block_is_explicit_draw_free() {
         let w = air();
@@ -759,6 +772,7 @@ mod tests {
         let mut pool = DustPool::new();
         let c = menu_ctx();
         let mut rng = UnifiedRandom::new(86);
+        let mut oracle = UnifiedRandom::new(86);
         let mut npcs = [squidhead(100.0, 100.0)];
         npcs[0].ai[0] = 9.0;
         let mut env = Style86Env {
@@ -772,16 +786,20 @@ mod tests {
         let out = style86_step(&mut npcs, 0, &[521], &mut env);
         assert!(out.sound_item8);
         assert_eq!(npcs[0].local_ai[0], 1.0);
-        assert_eq!(rng.peek(), UnifiedRandom::new(86).peek(), "no explicit draws");
+        oracle.next_range(-6, 7); // the Item8 pitch draw (:37731)
+        assert_eq!(rng.peek(), oracle.peek(), "only the Item8 pitch draw");
     }
 
     /// `:37754-37759` + `:37760-37812` — state 0 latches the side;
     /// state 1 accelerates along it, caps at 7 (472), and the Y
-    /// smoothing uses the 4-divisor (15 past the clamp).
+    /// smoothing uses the 4-divisor when `|pcy - cy| <= 4`
+    /// (`NPC.cs:37786-37798`) and the 15-divisor past the clamp.
     #[test]
     fn w4_d32_s86_the_strafe_latches_accelerates_and_caps() {
         let w = air();
-        let players = [cand(2000.0, 100.0)];
+        // pcy = 95 + 21 = 116, the apparition's cy = 112 → |dy| = 4:
+        // `Math.Abs(num1288) > num1285` is FALSE → the 4-divisor path.
+        let players = [cand(2000.0, 95.0)];
         let mut pool = DustPool::new();
         let c = menu_ctx();
         let mut rng = UnifiedRandom::new(7);
@@ -798,12 +816,31 @@ mod tests {
         let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         assert_eq!(npcs[0].ai[0], 1.0);
         assert_eq!(npcs[0].ai[1], npcs[0].facing as f32);
-        for _ in 0..40 {
+        // First strafe tick: vy = (0 * 3 + 4) / 4 = 1.0.
+        let _ = style86_step(&mut npcs, 0, &[472], &mut env);
+        assert_eq!(npcs[0].vy, 1.0, "the 4-divisor first tick");
+        for _ in 0..39 {
             let _ = style86_step(&mut npcs, 0, &[472], &mut env);
         }
         assert_eq!(npcs[0].vx, 7.0, "the 472 cap");
-        // The Y delta is small (both at y≈100): the 4-divisor path.
         assert!(npcs[0].vy.abs() < 4.0);
+
+        // Past the clamp: pcy = 100 + 21 = 121, cy = 112 → |dy| = 9 > 4
+        // → the 15-divisor: vy = (0 * 14 + 4) / 15.
+        let players15 = [cand(2000.0, 100.0)];
+        let mut npcs15 = [apparition(100.0, 100.0)];
+        npcs15[0].local_ai[0] = 120.0;
+        let mut env15 = Style86Env {
+            world: &w,
+            players: &players15,
+            ticker: 0,
+            dust: &mut pool,
+            dust_ctx: &c,
+            rng: &mut rng,
+        };
+        let _ = style86_step(&mut npcs15, 0, &[472], &mut env15);
+        let _ = style86_step(&mut npcs15, 0, &[472], &mut env15);
+        assert_eq!(npcs15[0].vy, 4.0 / 15.0, "the 15-divisor first tick");
     }
 
     /// `:37799-37811` — past the 660-px X-threshold the strafe flips
@@ -865,7 +902,8 @@ mod tests {
     }
 
     /// The state machine's zero-draw census: 600 ticks through the
-    /// full 0→1→2→3 cycle (materialize done, menu ctx) consume NO
+    /// full 0→1→2→3 cycle (materialize done, menu ctx, the caller's
+    /// raw `position += velocity` integration each tick) consume NO
     /// explicit `Main.rand` — the states' only inputs are
     /// deterministic (`TargetClosest`, the arithmetic).
     #[test]
@@ -885,9 +923,19 @@ mod tests {
             dust_ctx: &c,
             rng: &mut rng,
         };
+        let mut seen = [false; 4];
         for _ in 0..600 {
+            let state = npcs[0].ai[0] as usize;
+            if state < seen.len() {
+                seen[state] = true;
+            }
             let _ = style86_step(&mut npcs, 0, &[472], &mut env);
+            // The axis' raw integration (`axis_band_integrate`): without
+            // it the NPC never reaches the 660-px strafe flip.
+            npcs[0].x += npcs[0].vx;
+            npcs[0].y += npcs[0].vy;
         }
+        assert_eq!(seen, [true; 4], "the full 0→1→2→3 cycle runs");
         assert_eq!(rng.peek(), UnifiedRandom::new(521).peek(), "the states are draw-free");
     }
 

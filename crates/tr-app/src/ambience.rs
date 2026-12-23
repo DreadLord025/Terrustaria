@@ -518,15 +518,13 @@ impl Ambience {
     /// `ResetSpawnTime()` (`:131-138`), drawing `Main.rand.Next(600, 7200)`
     /// (`:133`) on the global stream at world-load time.
     ///
-    /// The port's `Ambience::new()` takes no RNG; the world-load call site
-    /// (`App::new`, `app/mod.rs`'s `ambience:` field, and the `flow.rs` test
-    /// fixture) must construct with this seam — passing the freshly created
+    /// The world-load call site (`App::new`, `app/mod.rs`, and the `flow.rs`
+    /// test fixture) constructs with this seam — passing the freshly created
     /// `NamedRngs::global()` stream and
     /// `world.seeds.contains(SeedFlags::TENTH_ANNIVERSARY)` for the `:134-137`
     /// halving — so the ctor draw keeps its C# position instead of being paid
-    /// on the first `update` tick. That cross-file call site is outside this
-    /// job's files; the deferred sentinel stays until it is wired.
-    #[allow(dead_code)]
+    /// on the first `update` tick. `Ambience::new()` remains for tests, whose
+    /// first `update` pays the owed draw through the `i32::MIN` sentinel.
     pub(crate) fn new_at_world_load(rng: &mut UnifiedRandom, tenth_anniversary: bool) -> Self {
         let mut amb = Self::new();
         amb.updates_until_next_attempt = rng.next_range(600, 7200);
@@ -572,8 +570,8 @@ impl Ambience {
         // the port cannot draw from `new()` (no RNG there), so the owed
         // constructor draw is paid on the first update, before any entity or
         // scheduler work — keeping the global-stream draw and the 10-120 s
-        // first-attempt wait. [`Self::new_at_world_load`] is the world-load
-        // seam that pays it at `App::new` instead (pending its call site).
+        // first-attempt wait (`Ambience::new()` test path only; production
+        // constructs via [`Self::new_at_world_load`] at world load).
         // Only the exact `i32::MIN` sentinel means "owed": a negative countdown
         // from `-= day_rate` (`AmbienceServer.cs:99-103`) must fall through to
         // `update_scheduler`'s `ResetSpawnTime()` + attempt like C#.

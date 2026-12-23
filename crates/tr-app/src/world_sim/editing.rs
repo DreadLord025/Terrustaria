@@ -3445,7 +3445,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
         let is_summon = matches!(
             held.kind,
             43 | 361 | 602 | 1844 | 1958 | 3601 | 1315 | 70 | 560 | 1133 | 1331 | 544 | 556
-                | 557 | 4988 | 5120 | 5334 | 2767 | 4271 | 29 | 109 | 1291 | 5043
+                | 557 | 4988 | 5120 | 5334 | 2767 | 4271 | 5043
+            // 29 / 109 / 1291 are owned by `crystals.rs` / `life_fruit.rs`
+            // (c5108-c5111 single owner), not this summon lane.
             // W4-f49 — the Arcane Crystal 5339 (`ItemCheck_UseShimmerPermanentItems`
             // `Player.cs:45399-45404`): the same `ItemTimeIsZero && itemAnimation > 0`
             // mid-swing gate as the boss spawners (`:43607` calls it inside
@@ -3526,14 +3528,9 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             if held.kind == 4271 && use_blood_moon_starter(app) {
                 return;
             }
-            // W4-c36 — the permanent power-ups (`ItemCheck_UseManaCrystal`
-            // `Player.cs:45274-45288`, `ItemCheck_UseLifeFruit` `:45290-45304`,
-            // `ItemCheck_UseLifeCrystal` `:45306-45320`): the same mid-swing
-            // `ItemTimeIsZero && itemAnimation > 0` gate, the stat grant + the
-            // HealEffect/ManaEffect text + the HandleSpecialEvent hook.
-            if matches!(held.kind, 29 | 109 | 1291) && use_permanent_powerup(app) {
-                return;
-            }
+            // W4-c36 — the permanent power-ups (29/109/1291) are owned by the
+            // `crystals.rs` / `life_fruit.rs` lanes above (c5108-c5111); the
+            // old `use_permanent_powerup` arm is no longer dispatched.
             // W4-c36 — the Torch God's Favor (`ItemCheck_UseTorchGodsFavor`,
             // `Player.cs:45226-45242`): the 5043 use while locked unlocks the
             // biome torches and fires HandleSpecialEvent(24) →
@@ -3579,25 +3576,63 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
             }
         }
     }
+    // c23988/c23989 — `Player.cs:43262-43265`: `ItemCheck_OwnerOnlyCode` runs
+    // every tick regardless of the fullscreen map / minimap hover / HUD hover
+    // (those only zero `controlUseItem`/`controlUseTile`, `:24798-24807`), so
+    // its mid-swing arms (`itemAnimation > 0`, no cursor gate) run BEFORE the
+    // early return: the thrust sweep (`:43644-43686`), the bug-net catch
+    // (`ItemCheck_CatchCritters`, `:44070-44073`) and the melee hit scan
+    // (`ItemCheck_MeleeHitNPCs`, `:44102`). Their use START stays
+    // `controlUseItem`-gated (`:43143`), i.e. blocked by `ui_blocked`.
+    // `ItemCheck_ReleaseCritter` stays behind the gate: the C# release
+    // requires `controlUseItem` (`:44035`).
+    let world_pos = app.mouse_world(screen);
+    // S1-P-i05 — the useStyle-3 (Thrust) use-start + stab sweep
+    // (`Player.cs:43644-43686`). The C#'s melee-hit block runs EVERY tick
+    // while `itemAnimation > 0`, independent of the cursor — only the
+    // use-START is cursor/UI-gated (`controlUseItem` zeroed over the HUD or
+    // while the map/minimap takes the mouse). So the sweep runs here (before
+    // the early return) and an in-flight stab completes behind the UI; the
+    // start reads `ui_blocked`.
+    let thrust_took = thrust_stab_tick(app, ui_blocked);
     // `Player.cs:24798-24807`: while the map is fullscreen `controlUseItem`/
-    // `controlUseTile` are cleared, so no mining, placing or attacking happens
-    // behind it; the left button drags the map instead (`update_map_input`).
-    // The timers still tick — the C# `ItemCheck` runs its countdowns before
-    // any input gate (`:42808-42845`), so the tail decrements run on every
-    // early exit too.
-    if app.map.as_ref().is_some_and(|m| m.open) {
-        app.edit_target = None;
-        app.mine_target = None;
-        app.mine_timer = 0.0;
-        return;
-    }
+    // `controlUseTile` are cleared, so no mining, placing or attacking START
+    // happens behind it; the left button drags the map instead
+    // (`update_map_input`). The timers still tick — the C# `ItemCheck` runs
+    // its countdowns before any input gate (`:42808-42845`), so the tail
+    // decrements run on every early exit too.
     // `MinimapFrame.Update` sets `Main.LocalPlayer.mouseInterface = true`
     // while a zoom button is hovered (`MinimapFrame.cs:164`), which zeroes
-    // the use-item / use-tile inputs for the frame — so mining, placing and
-    // attacking are suppressed behind the frame the same way the fullscreen
-    // map suppresses them above (`handle_minimap_clicks` keeps this flag
-    // current, having run earlier this frame).
-    if app.minimap_hover.is_some() {
+    // the use-item / use-tile inputs for the frame (`handle_minimap_clicks`
+    // keeps this flag current, having run earlier this frame); the HUD hover
+    // is `cursor_blocked` — all three make up `ui_blocked`.
+    if ui_blocked {
+        // Live bug-net swing: the catch pass runs cursor-free.
+        // `update_bug_net` skips its own start block while `swing > 0`, so
+        // the start further down stays UI-gated.
+        if app.swing > 0.0 && crate::bug_net::update_bug_net(app) {
+            app.edit_target = None;
+            app.mine_target = None;
+            app.mine_timer = 0.0;
+            return;
+        }
+        // Live melee swing (useStyle 1): the hit scan runs cursor-free. With
+        // `swing > 0` the start gate inside `melee_swing_tick` is already
+        // shut, so `cursor_blocked = true` only asserts "scan, never start".
+        if app.swing > 0.0 && !thrust_took {
+            let early_held = app.inventory[app.selected];
+            let early_ammo = shooter_use_ammo(early_held.kind);
+            let early_weapon =
+                early_held.count > 0 && registry::is_weapon(early_held.kind);
+            let _ = melee_swing_tick(
+                app,
+                thrust_took,
+                early_ammo,
+                early_weapon,
+                true,
+                world_pos,
+            );
+        }
         app.edit_target = None;
         app.mine_target = None;
         app.mine_timer = 0.0;
@@ -3607,21 +3642,6 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // early return precedes the countdowns, `Player.cs:42598-42603`) — the
     // gate's channel-drop + itemAnimation zeroing folded into it there
     // (ONE CCed head, the resync keep-one).
-    // S1-P-i05 — the useStyle-3 (Thrust) use-start + stab sweep
-    // (`Player.cs:43644-43686`). The C#'s melee-hit block runs EVERY tick
-    // while `itemAnimation > 0`, independent of the cursor — only the
-    // use-START is cursor-gated (`controlUseItem` zeroed over the HUD).
-    // So the sweep runs here (before the HUD return) and an in-flight
-    // stab completes even with the pointer over the hotbar; the start
-    // reads `cursor_blocked`.
-    let thrust_took = thrust_stab_tick(app, cursor_blocked);
-    if cursor_blocked {
-        app.edit_target = None;
-        app.mine_target = None;
-        app.mine_timer = 0.0;
-        return;
-    }
-    let world_pos = app.mouse_world(screen);
     // S1-P-i36 — the bug net's catch arm (`Player.ItemCheck`'s
     // `Player.cs:43648-43661`): the swung-item rectangle is PLAYER-relative,
     // so the catch runs ahead of the cursor-reach gate (the C# `ItemCheck`
@@ -3674,6 +3694,11 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // `FarPlacementRangePower` doubling (`:18815-18828`) widens
     // `tileRangeX/Y`, which `mining_tile_range` already carries. The gate
     // reads the POST-repoint cell below (the C# `tileTargetX/Y`).
+    // c23998 — the raw cursor cell before the smart-cursor repoint below
+    // (the C# `screenTargetTileX/Y`, `GetTargetTileWithReverseGravity`
+    // `Player.cs:52986-52987`, read by the chlorophyte extractinator gate
+    // `:52946-52953`; independent of `tileTargetX/Y`).
+    let (raw_tx, raw_ty) = (tx, ty);
     app.edit_target = Some((tx, ty));
     // `Player.cs:25446` — the smart cursor re-points the tile target
     // (`SmartCursorHelper.SmartCursorLookup`) before the mining/placement
@@ -3974,7 +3999,7 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     if held.count > 0 && tr_core::extract::chlorophyte_extractinator_consumable(held.kind) {
         let over_extractinator = app
             .world
-            .tile(tx, ty)
+            .tile(raw_tx, raw_ty)
             .is_some_and(|t| t.active() && (t.kind == 642 || t.kind == 219));
         if !over_extractinator {
             app.mine_target = None;
@@ -31114,6 +31139,11 @@ pub(crate) fn use_torch_gods_favor(app: &mut App) -> bool {
 /// (+ TOPPED_OFF), the Life Crystal event 0 (no arm — the C# switch has no
 /// case 0). The `statLifeMax2`/`statManaMax2` halves rebase per tick
 /// (`Player.cs:18389`), so the permanent-cap write covers both.
+///
+/// Superseded by the `crystals.rs` / `life_fruit.rs` lanes (c5108-c5111):
+/// not dispatched from `update_editing` any more; the marker is kept for the
+/// anchor canary (`anchors.txt`) and its historical witness.
+#[allow(dead_code)]
 pub(crate) fn use_permanent_powerup(app: &mut App) -> bool {
     let held = app.inventory[app.selected];
     let Some(p) = app.player.as_mut() else {

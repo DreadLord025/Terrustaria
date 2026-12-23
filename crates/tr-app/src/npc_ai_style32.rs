@@ -1,5 +1,5 @@
 //! The aiStyle-32 arm — the Skeletron Prime head (`NPC.AI()`'s
-//! `else if (this.aiStyle == 32)` inline block, `NPC.cs:27626-27942`).
+//! `else if (this.aiStyle == 32)` inline block, `NPC.cs:27823-28141`).
 //!
 //! W4-d26: the faithful 1:1 port replacing the v1 `npc.rs::update_prime`
 //! (the EoC-cycle stand-in: the `caster_counter`/`cast_windup` spawn
@@ -10,12 +10,12 @@
 //! direct-call reference the old pins read.
 //!
 //! The only type on this style is `NPCID.SkeletronPrime` (127); its
-//! `SetDefaults` row (`NPC.cs:10556-10572`): 80×102, aiStyle 32,
+//! `SetDefaults` row (`NPC.cs:10596-10612`): 80×102, aiStyle 32,
 //! damage 47, defense 24, lifeMax 28000, `NPCHit4`/`NPCDeath14`,
 //! noGravity, noTileCollide, knockBackResist 0, boss, npcSlots 6.
 //!
 //! The machine (`ai[1]` is the phase):
-//! * `:27628-27629` — damage/defense reset to the `defDamage`/
+//! * `:27825-27826` — damage/defense reset to the `defDamage`/
 //!   `defDefense` rows every tick (the port's `*_override = None`),
 //! * `:27827-27830` — `ai[3] != 0` marks the Mech Queen
 //!   (`NPC.mechQueen = whoAmI`; the spawner writes it,
@@ -27,20 +27,22 @@
 //!   127 is alive" — the head itself — so the step reads `let queen =
 //!   npc.mech_queen_latch` and runs its arms, which also stays true on
 //!   the slot-0 edge where the spawner writes `ai[3] = 0.0`,
-//! * `:27634` — `reflectsProjectiles = false`: no port field, skip,
-//! * `:27635-27660` — the one-shot init: `ai[0] == 0 && netMode != 1`
+//! * `:27831` — `reflectsProjectiles = false`, cleared every tick
+//!   (`npc.reflects_projectiles = false`),
+//! * `:27832-27858` — the one-shot init: `ai[0] == 0 && netMode != 1`
 //!   → `TargetClosest`, `ai[0] = 1`, the four `NewNPC` limbs at
 //!   `((int)(x + width/2), (int)y + height/2)` — the cannon 128 seat
 //!   −1, the saw 129 seat +1, the vice 130 seat −1 with `ai[3] = 150`,
 //!   the laser 131 seat +1 with `ai[3] = 150`; each inherits
 //!   `ai[1] = whoAmI`, `target`, `netUpdate`. The port's seam is the
 //!   `wants_limbs` flag + the sim's drain (`world_sim/npcs.rs`).
-//! * `:27661-27671` — the despawn check: dead player OR |ΔX| > 6000
+//! * `:27859-27868` — the despawn check: dead player OR |ΔX| > 6000
 //!   OR |ΔY| > 6000 (TOP edges) → re-target and re-check; still gone
 //!   → `ai[1] = 3`,
-//! * `:27672-27676` — `IsItDay()` and not already 2/3 → the rage
-//!   (`ai[1] = 2`); the `SoundEngine.PlaySound(15)` is the sound skip,
-//! * phase 0 (`:27677-27759`) — the hover: `ai[2]++`, at ≥ 600 reset
+//! * `:27869-27873` — `IsItDay()` and not already 2/3 → the rage
+//!   (`ai[1] = 2`, and the `SoundEngine.PlaySound(15)` queues the
+//!   `Roar(0)` cue),
+//! * phase 0 (`:27874-27961`) — the hover: `ai[2]++`, at ≥ 600 reset
 //!   + phase 1 + `TargetClosest` + `netUpdate`; the rotation is the
 //!   queen's `AngleLerp(vx/15·0.5, 0.75)` or the plain `velocity.X /
 //!   15f`; the 0.1/2/0.1/8 classic bands (expert 0.03/4/0.07/9.5), the
@@ -48,25 +50,25 @@
 //!   compares TOP edges against `player.Y − 200/− 500`, the X band
 //!   CENTRES ±100 (+ the offset); both damp 0.98 against the motion
 //!   only,
-//! * phase 1 (`:27760-27856`) — the charge: defense/damage ×2,
-//!   `ai[2]++`, at ≥ 400 back to hover; the queen's `AngleLerp` or
+//! * phase 1 (`:27962-28057`) — the charge: defense/damage ×2,
+//!   `ai[2]++`, the `ai[2] == 2` `Roar(0)` cue, at ≥ 400 back to hover; the queen's `AngleLerp` or
 //!   `rotation += direction·0.3`; the straight-at-the-player speed 2
 //!   classic / 6 expert with the > 150 ×1.05 then nine > 200..600 ×1.1
 //!   ramps, the queen's ×0.6/0.75 + the near-player `SafeNormalize`
 //!   clamp; the distance floors at 1 (`num485 <= 0`),
-//! * phase 2 (`:27857-27892`) — the day rage: 9999/9999, the queen's
+//! * phase 2 (`:28058-28091`) — the day rage: 9999/9999, the queen's
 //!   `AngleLerp` or the same spin, the `10 + d/100` speed clamped
 //!   8..32,
-//! * phase 3 (`:27926-27938`/`:28098-28139`) — the queen's
+//! * phase 3 (`:28098-28139`) — the queen's
 //!   `EncourageDespawn(5)` hand-off (its 125/126/134 sibling scan is the
 //!   documented stand-in below) or `EncourageDespawn(500)`, `vy += 0.1`,
 //!   the negative-vy ×0.95 and the vx ×0.95, plus the queen's `vy` 13
 //!   cap,
-//! * any other phase (`:27893-27897`) — the early `return`.
+//! * any other phase (`:28092-28097`) — the early `return`.
 //!
-//! RNG by construction: the C# block (`NPC.cs:27626-27942`) draws NO
-//! `Main.rand` (the two `PlaySound(15)` calls and `NewNPC`'s
-//! getGood-gated draw are sound/constant-off skips), so the step
+//! RNG by construction: the C# block (`NPC.cs:27823-28141`) draws NO
+//! `Main.rand` (the two `PlaySound(15)` calls are queued sound cues and
+//! `NewNPC`'s getGood-gated draw is a constant-off skip), so the step
 //! takes no stream parameter — the witness pins the caller's stream
 //! untouched.
 //!

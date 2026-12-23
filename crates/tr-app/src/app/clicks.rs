@@ -1325,10 +1325,24 @@ impl App {
         // strips' `_hovered` latch `UICreativePowersMenu.cs:247-263`, the
         // slider panels' `UpdateUseMouseInterface`
         // `CreativePowersHelper.cs:186-192`).
-        if self.journey_available() && self.journey.enabled {
+        // `CreativeUI.Draw` (`CreativeUI.cs:102-116`): `DrawToggleButton` runs
+        // whenever `difficulty == 3 && !Blocked`, independent of `Enabled` —
+        // `Enabled` only gates `_powersUI.Draw`. Its hitbox claim
+        // (`:153-156`) sets `mouseInterface` even while the menu is closed, so
+        // the toggle is probed unconditionally; the layout takes
+        // `self.journey.enabled` to keep the short-screen X shift
+        // (`:108-111`) on the drawn button. The rest of the chrome only exists
+        // while the menu is open.
+        if self.journey_available() {
             let (ts, ps, pis) = ui::journey::sheet_sizes(&self.lookups);
-            let l = ui::journey::layout(Vec2::new(sw, sh), true, ts, ps, pis);
-            if ui::journey::mouse_over_chrome(&l, &self.journey, self.hud_pointer()) {
+            let l =
+                ui::journey::layout(Vec2::new(sw, sh), self.journey.enabled, ts, ps, pis);
+            if crate::ui::in_rect(self.hud_pointer(), l.toggle) {
+                return true;
+            }
+            if self.journey.enabled
+                && ui::journey::mouse_over_chrome(&l, &self.journey, self.hud_pointer())
+            {
                 return true;
             }
         }
@@ -1370,7 +1384,12 @@ impl App {
         {
             return true;
         }
-        let num20 = 174.0 + self.main_m_h();
+        // `Main.cs:42231-42240`: `num20 = 174 + mH`, collapsed by
+        // `(int)(56 * inventoryScale * (num19 - 9))` while `screenHeight < 950
+        // && num19 >= 10` (both extra accessory rows shown) BEFORE
+        // `DrawPageIcons(num20 - 32)`. `equip_page_base_y` is that same num20
+        // (the cells/loadout already use it), so tabs, hover and cells agree.
+        let num20 = ui::inventory::equip_page_base_y(sh, self.main_m_h(), show);
         // `Main.cs:42793`: tab 2's gate is `Main.mouseItem.dye > 0` — the held
         // stack's `Item.dye`, the same bit the draw path passes (`ui/mod.rs`).
         // The old literal `false` refused a held dye, so the tab highlighted
@@ -2932,6 +2951,10 @@ impl App {
         );
         // `:42250`'s `Main.availableRecipe[recipeIndex]` indexes the RAW list, so
         // the grid narrows only what is shown (`NewCraftingUI.cs:596-611`).
+        // Modern grid (the default): `CraftingUI.RecipeFilterHack` is null
+        // (`CraftingUI.cs:112-121`), so `Recipe.UpdateRecipeList` builds the raw
+        // `Main.availableRecipe` list UNFILTERED; the station/water `_filter`
+        // narrows only `FitsFilter` (`NewCraftingUI.cs:636-647`).
         let raw_available = craft::available_with_gates(
             &self.inventory,
             &self.equip,
@@ -2940,38 +2963,50 @@ impl App {
             &in_range,
             &adj,
             &zones,
-            self.craft_filter.as_ref(),
+            None,
             None,
             &gates,
         );
-        // `NewCraftingUI.UpdateContents`'s `_filteredRecipes` (`:604-607`): the
-        // `EntryFilterer` applies the active tab AND the search query
-        // (`ItemFilters.BySearch`, `ItemFilters.cs:399-415`).
+        // `NewCraftingUI.UpdateContents`'s `_filteredRecipes` (`:604-607`):
+        // `FitsFilter` (`:636-647`) applies the active tab, the search query
+        // (`ItemFilters.BySearch`, `ItemFilters.cs:399-415`) AND the station
+        // filter (`_filter.Accepts(recipe)`, `:640-643`).
         let tabbed = self.craft_filters.shown(raw_available.clone());
-        let available =
-            ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player));
+        let available: Vec<usize> =
+            ui::crafting::search_shown(&tabbed, &ui::crafting::search_text(), Some(player))
+                .into_iter()
+                .filter(|&r| {
+                    self.craft_filter
+                        .is_none_or(|f| f.accepts(&craft::RECIPES[r]))
+                })
+                .collect();
         if just_opened {
             // `NewCraftingUI.OnActivate` (`NewCraftingUI.cs:910`):
             // `_selectedRecipeIndex = Main.numAvailableRecipes < 0 ? null :
-            // Main.availableRecipe[Main.focusRecipe]`.
+            // Main.availableRecipe[Main.focusRecipe]` — the STALE snapshot left
+            // by the last inventory draw (the C# array is zero-filled past
+            // `numAvailableRecipes`, hence the 0 fallback). `UpdateContents`
+            // clears it afterwards when the fresh lookup has no entry (`:618-621`).
             self.selected_recipe = usize::try_from(self.focus_recipe)
                 .ok()
-                .and_then(|p| raw_available.get(p).copied());
+                .map(|p| self.craft_last_available.get(p).copied().unwrap_or(0));
         }
         let reset_pending = CRAFT_RESET_PENDING.with(|c| c.replace(false));
-        // `UpdateContents` (`NewCraftingUI.cs:618-628`): after `ResetRecipes`
-        // the rebuilt `_recipeListLookup` only holds the recipes still in the
-        // raw available list AND passing the active filters, so `SelectedEntry
-        // == null` clears the selection; the `_filter != null && !_filter.
-        // Accepts(SelectedEntry.Recipe)` arm clears a selection the station
-        // filter rejects even without a rebuild.
+        // `UpdateContents` (`NewCraftingUI.cs:596-629`): `_recipeListLookup` is
+        // refilled for EVERY raw available recipe; `FitsFilter` (tab + search +
+        // station filter) only decides `_filteredRecipes`, i.e. what is shown.
+        // `SelectedEntry == null` (the recipe is gone from the raw list after
+        // the `ResetRecipes` that cleared the lookup, or right after
+        // `OnActivate`'s `ResetRecipes`) clears the selection; the `_filter !=
+        // null && !_filter.Accepts(SelectedEntry.Recipe)` arm clears a station
+        // filter rejection even without a rebuild. A tab or search that hides
+        // the recipe keeps the selection.
         let filter_rejects = self.craft_filter.as_ref().is_some_and(|f| {
             self.selected_recipe
                 .is_some_and(|sel| !f.accepts(&craft::RECIPES[sel]))
         });
         if let Some(sel) = self.selected_recipe {
-            let dropped =
-                reset_pending && (!raw_available.contains(&sel) || !available.contains(&sel));
+            let dropped = (reset_pending || just_opened) && !raw_available.contains(&sel);
             if filter_rejects || dropped {
                 self.selected_recipe = None;
             }

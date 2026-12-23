@@ -208,17 +208,41 @@ impl SlimeVariant {
     /// branch (`NPC.cs:17836-17850`): `(int)(width * scale)` and
     /// `(int)(height * scale)` with the `height == 16 || height == 32` ->
     /// `height++` fix-up. Slimeling is 40x30 * 0.6 = 24x18, NOT the 24x18
-    /// slime box * 0.6 = 14x10.
+    /// slime box * 0.6 = 14x10. On For-the-Worthy (`Main.getGoodWorld`) the
+    /// override is re-curved first by `SetDefaults` (`NPC.cs:8468-8471`):
+    /// `s = (s + s*s) / 2f` for every net-id variant (Blue, type 1, is not
+    /// routed through `SetDefaults_ForNetId` and keeps its 1.0).
     #[allow(dead_code)] // F193: consumer wiring is the cross-file remainder.
     pub fn hitbox(self) -> (i32, i32) {
+        self.hitbox_for(false)
+    }
+
+    /// [`Self::hitbox`] with the For-the-Worthy `sizeScaleOverride` re-curve
+    /// applied (`NPC.cs:8468-8471`, `:17836-17850`).
+    #[allow(dead_code)] // F193: consumer wiring (npc.rs/world_sim/render) is the cross-file remainder.
+    pub fn hitbox_for(self, good_world: bool) -> (i32, i32) {
         let (w, h) = self.base_size();
-        let s = self.stats().scale;
+        let s = self.effective_scale(good_world);
         let bw = (w * s) as i32;
         let mut bh = (h * s) as i32;
         if bh == 16 || bh == 32 {
             bh += 1;
         }
         (bw, bh)
+    }
+
+    /// The effective `spawnparams.sizeScaleOverride` after `SetDefaults`'s
+    /// For-the-Worthy re-curve (`NPC.cs:8468-8471`): `(s + s*s) / 2f` when
+    /// `good_world` (`Main.getGoodWorld`) is set. Blue is base type 1 and
+    /// never rides `SetDefaults_ForNetId`, so its scale is unchanged.
+    #[allow(dead_code)] // F193: consumer wiring (npc.rs/world_sim/render) is the cross-file remainder.
+    pub fn effective_scale(self, good_world: bool) -> f32 {
+        let s = self.stats().scale;
+        if good_world && !matches!(self, SlimeVariant::Blue) {
+            (s + s * s) / 2.0
+        } else {
+            s
+        }
     }
 
     /// The English base names of the `Lang._negativeNpcNameCache` rows
@@ -354,7 +378,7 @@ impl NpcKind {
     // `#[deny(unreachable_patterns)]` only guards a repeated arm for the SAME
     // variant; two distinct variants returning the same id (the 78..84 class)
     // are both reachable and compile cleanly. Cross-variant uniqueness is
-    // enforced by the round-trip bijection test in `npc.rs`.]]
+    // enforced by the round-trip bijection test in `npc.rs`.
     #[deny(unreachable_patterns)]
             // MERGE canary (g8 dedupe): 762 => NpcKind::Vampire (g8 pushed id; the Vampire 159 census rides the canonical kind).
     pub fn to_u16(self) -> u16 {

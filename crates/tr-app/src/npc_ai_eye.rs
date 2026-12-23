@@ -1,14 +1,14 @@
 //! S1-D-3 (eye re-port, audit A-1 seed A1-3): `AI_002_FloatingEye`
 //! (`NPC.cs:52885-53342`) ported WHOLE as a pure step + `EyeEnv` seam.
-//! W4-d36 E4 batch 3: the PIGRON trio (170/171/180) is WIRED —
-//! `npc.rs::ai_002_pigron_family` feeds this machine (the phase latch
-//! rides `local_ai[1]`, the moan cue `wants_sound`'s `FighterMoan(9)`);
-//! the seven live eye kinds keep the byte-identical `update_eye` stand-in
-//! until their own migration round (the caster/style10 precedent).
-//! WIRED by W4-b2b: the aiStyle-2 axis arm (`npc.rs::ai_002_eye_family`)
-//! runs this machine for the seven ported kinds; the `update_eye`
-//! stand-in and the `FlyerParams::FLOATING_EYE` false citation are
-//! retired (the caster/style10 precedent, completed).
+//! WIRED: `npc.rs::ai_002_eye_family` (the aiStyle-2 axis arm) runs this
+//! machine for the seven ported eye kinds (2/133/190-194) plus the two
+//! ported 317/318 kinds, passing `npc.kind.net_id()`;
+//! `npc.rs::ai_002_pigron_family` runs the PIGRON trio (170/171/180) via
+//! `npc.kind.cs_id()` — its phase latch is `npc.ai[1]` (the caller mirrors
+//! it to `local_ai[1]`), the moan cue rides `EyeOut::pigron_moan` ->
+//! `wants_sound`'s `FighterMoan(9)`. The `update_eye` stand-in and the
+//! `FlyerParams::FLOATING_EYE` false citation are retired (the
+//! caster/style10 precedent, completed).
 //!
 //! The A-1 audit (`docs/research/54-audit-slime-eye.md` §2, branch
 //! `docs/audit-slime-eye`) found the live arm is a normalized-aim
@@ -32,16 +32,16 @@
 //! | 317/318 | DemonEyeOwl/Spaceship | `:13051`/`:13064` | default |
 //!
 //! (`ID/NPCID.cs:10681`/`:10909`/`:10943`/`:11017-11037`/`:11057-11065`/
-//! `:11311-11313`.) The port's seven `NpcKind`s (DemonEye 2, WanderingEye
-//! 133, CataractEye 190, SleepyEye 191, DialatedEye 192, GreenEye 193,
-//! PurpleEye 194) ride the default/133 arms; W4-d36 E4 batch 3 landed the
-//! Pigron trio's kinds (PigronCorruption 170, PigronHallow 171,
-//! PigronCrimson 180) and WIRED their phasing branch; 116/317/318 have
-//! no kinds yet — their branches are ported here in full, keyed on the
-//! vanilla `npc_type` (the `npc_ai_style10.rs` convention), so the wiring
-//! only needs the kind rows. Like style10, the machine keys on the
-//! explicit type, never on `npc.kind`; the wiring passes
-//! `npc.kind.cs_id()`.
+//! `:11311-11313`.) The port's `NpcKind`s cover twelve of the thirteen
+//! kinds: the seven eyes (DemonEye 2, WanderingEye 133, CataractEye 190,
+//! SleepyEye 191, DialatedEye 192, GreenEye 193, PurpleEye 194), the
+//! Pigron trio (PigronCorruption 170, PigronHallow 171, PigronCrimson
+//! 180) and DemonEyeOwl 317 / DemonEyeSpaceship 318. Only 116 (TheHungryII)
+//! has no kind yet — its arm is ported here in full, keyed on the vanilla
+//! `npc_type`. Like style10, the machine keys on the explicit type, never
+//! on `npc.kind`. The eye-family wiring (`npc.rs::ai_002_eye_family`)
+//! passes `npc.kind.net_id()` (2/133/190-194/317/318); only the Pigron
+//! adapter (`npc.rs::ai_002_pigron_family`) passes `npc.kind.cs_id()`.
 //!
 //! ## RNG order (by construction)
 //!
@@ -58,12 +58,15 @@
 //!
 //! The dawn-flee predicate (`:53364-53375`), `EncourageDespawn`
 //! (`:7283-7290`), `TargetClosest` (`npc_target.rs`, RNG-free) and every
-//! steering branch draw no RNG. So each ported eye kind consumes exactly
-//! ONE `Next(40)` per tick; the Pigrons exactly ONE `Next(1000)`; 116 one
-//! `Next(40)`; 317/318 ZERO. The `Dust.NewDust` INTERNAL draws
-//! (`Dust.cs:114-148`'s pool-load gates + the position jitters) are the
-//! dust-feed task's documented skip (S1-E-1) — the burst request rides
-//! `EyeOut::dust` with the C#'s exact arguments; the witnesses pin the
+//! steering branch draw no RNG. So each of the seven family-gate eye
+//! kinds (2/133/190-194) consumes exactly ONE `Next(40)` per tick; the
+//! Pigrons exactly ONE `Next(1000)`; 116 one `Next(40)`; 317/318 ZERO
+//! (ported kinds, but the `:53321` type list excludes them). The
+//! `Dust.NewDust` INTERNAL draws (`Dust.cs:114-148`'s pool-load gates +
+//! the position jitters) are NOT yet consumed: the adapters discard
+//! `EyeOut::dust` (known bug — the stream desyncs on every `Next(40) == 0`
+//! tick until `DustPool::new_dust` is wired in `npc.rs`; the burst
+//! request carries the C#'s exact arguments). The witnesses pin the
 //! arm-level counts with the mirrored-oracle stream-position method
 //! (WRITTEN NOT RUN — code-only mode).
 //!
@@ -75,21 +78,25 @@
 //! * `noTileCollide` — no `Npc` field either: the bounce gate reads
 //!   `EyeEnv::no_tile_collide` (false for every ported eye kind) and the
 //!   Pigron phase write rides `EyeOut::no_tile_collide`.
-//! * `Main.IsItDay()` (`Main.cs:64539-64546`) — `remixWorld` has no
-//!   runtime flag in the port; the gate reads `world.day_time` (the
-//!   non-remix arm), the same fold every dawn gate uses.
-//! * `Main.player[target].ZoneGraveyard` — no player field yet; the
-//!   parallel `EyeEnv::player_graveyards` slice carries it (the style14
-//!   `players_wet` convention); the wiring passes false until the scene
-//!   metrics land. Slot 255 (the `ClearTarget` sentinel) is an inactive
-//!   player in the C# — `ZoneGraveyard` false, so the out-of-range read
-//!   folds to false.
+//! * `Main.IsItDay()` (`Main.cs:64539-64546`) — `remixWorld` makes it
+//!   always false; the gate reads
+//!   `world.day_time && !world.seeds.contains(SeedFlags::REMIX)` (the
+//!   `npc_ai.rs` / zombie-gate conjunct).
+//! * `Main.player[target].ZoneGraveyard` — the parallel
+//!   `EyeEnv::player_graveyards` slice carries it (the style14
+//!   `players_wet` convention). Both live adapters
+//!   (`npc.rs::ai_002_eye_family` / `ai_002_pigron_family`) still pass an
+//!   all-false slice, so the graveyard term is currently inert; they must
+//!   pass the target player's `zones.zone_graveyard` /
+//!   `Npc::target_zone_graveyard`. Slot 255 (the `ClearTarget` sentinel)
+//!   is an inactive player in the C# — `ZoneGraveyard` false, so the
+//!   out-of-range read folds to false.
 //! * The arm does NOT integrate position: `NPC.Update`'s generic tail is
 //!   the caller's (the `npc_ai_style31.rs` precedent). The lens drops are
 //!   FAITHFUL already (`loot_db_gen.rs:540`, audit §2d) — untouched.
-// The `EyeOut`/`EyeDust` feed halves stay parked until the dust/sound/light
-// passes (the style27/28/29 precedent): the arm FILLS them, but only the
-// inline witnesses read `light`/`dust` today, so those items carry a
+// The `EyeOut`/`EyeDust` dust half stays parked until the dust pass
+// (the style27/28/29 precedent): the arm FILLS `dust`, but only the
+// inline witnesses read it today, so `EyeDust`/`EyeOut::dust` carry a
 // targeted `expect(dead_code)` (non-test builds only) instead of a file-wide
 // `allow` (rust-skills `lint-expect-over-allow`).
 
@@ -150,7 +157,8 @@ pub fn despawn_discouraged(
 /// `Dust.NewDust((position.X, position.Y + height * 0.25f), width,
 /// (int)(height * 0.5f), 5, velocity.X, 2f)` inside the `netOffset`
 /// bracket, then `dust.velocity.X *= 0.5f; dust.velocity.Y *= 0.1f`.
-/// The dust-feed wiring consumes this; the visual is the documented skip.
+/// Not yet consumed: both live adapters discard `EyeOut::dust` (the
+/// `DustPool::new_dust` wiring in `npc.rs` is pending).
 #[derive(Clone, Copy, Debug)]
 #[cfg_attr(
     not(test),
@@ -206,14 +214,17 @@ pub struct EyeEnv<'a> {
     /// scan, like the C#'s `Main.player[this.target]` (`:52939`).
     pub players: &'a [TargetCandidate],
     /// `Main.player[j].ZoneGraveyard` per slot — the dawn gate's term
-    /// (`:53366`). No player field yet: the wiring passes false (the
-    /// module fold note); slot 255 folds to false (inactive player).
+    /// (`:53366`). Both live adapters currently pass an all-false slice
+    /// (the graveyard term is inert until wired to the target player's
+    /// `zones.zone_graveyard` / `Npc::target_zone_graveyard`); slot 255
+    /// folds to false (inactive player).
     pub player_graveyards: &'a [bool],
     /// `this.noTileCollide` at entry — false for every ported eye kind
     /// (no `Npc` field; the Pigron phase write rides `EyeOut`).
     pub no_tile_collide: bool,
     /// `Main.EverLastingTicker` — the `targetSetFrame` stamp
-    /// (`npc_target.rs`; the zombie wiring passes 0 until plumbed).
+    /// (`npc_target.rs`; both live eye adapters currently pass 0 until
+    /// plumbed).
     pub ticker: u64,
 }
 
@@ -266,8 +277,11 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
         .get(npc.target as usize)
         .copied()
         .unwrap_or(false);
-    // `Main.IsItDay()` — the remix fold reads world.day_time (module note).
-    if despawn_discouraged(npc_type, npc.y, env.world.world_surface, env.world.day_time, graveyard) {
+    // `Main.IsItDay()` (`Main.cs:64539-64546`): always false in a Remix
+    // world, so the gate is `world.day_time && !REMIX` (module note).
+    let is_day = env.world.day_time
+        && !env.world.seeds.contains(tr_core::seeds::SeedFlags::REMIX);
+    if despawn_discouraged(npc_type, npc.y, env.world.world_surface, is_day, graveyard) {
         // `EncourageDespawn(10)` (`NPC.cs:7283-7290`) — the port's
         // despawn-timer seam (`Npc::encourage_despawn`, the zombie wiring's
         // mapping of the C# timeLeft clamp).
@@ -290,8 +304,7 @@ pub fn floating_eye_ai(npc: &mut Npc, npc_type: i32, env: &EyeEnv<'_>, rng: &mut
         target_closest(npc, env.world, env.players, true, 2, env.ticker);
     }
     if pigron {
-        // `:52937-53034` — the phasing machine (no NpcKind yet; ported
-        // in full for the wiring round).
+        // `:52937-53034` — the phasing machine (latch rides `npc.ai[1]`).
         pigron_phase(npc, npc_type, env, &mut out, w, h);
     } else if npc_type == THE_HUNGRY_II {
         // `:53036-53111` — The Hungry II's own arm (no NpcKind yet).

@@ -983,16 +983,12 @@ pub fn entry_for_npc(kind: NpcKind, variant: SlimeVariant) -> &'static BestiaryE
         // (no PumpkingBlade fold: the credit id is its OWN 328 row;
         // `ContentSamples.cs:862-873` never remaps it and the port keeps
         // the GAP-3 ENTRIES 328 row for the d38 ladder witness.)
-        // W4-f18 batch 2 — the Duck2 363 folds onto the Duck 362's row
-        // (Hide=true, `NPCID.cs:3617-3622`; the try_entry twin above).
-        NpcKind::Duck2 => NpcKind::Duck,
-        // W4-f18 batch 3 — the DuckWhite2 365 / TruffleWormDigger 375 fold
-        // onto their walker rows (the try_entry twin above).
-        NpcKind::DuckWhite2 => NpcKind::DuckWhite,
-        NpcKind::TruffleWormDigger => NpcKind::TruffleWorm,
-        // W4-f18 batch 4 — the CultistArcherWhite 380 folds onto the
-        // CultistArcherBlue 379 (the try_entry twin above).
-        NpcKind::CultistArcherWhite => NpcKind::CultistArcherBlue,
+        // W4-f18 batch 2-4 retire: Duck2 363, DuckWhite2 365,
+        // TruffleWormDigger 375 and CultistArcherWhite 380 are Hide=true
+        // (`NPCID.cs:8186-8206`/`:8281-8307`) but `ContentSamples.ModifyNPCIds`
+        // never remaps them (`ContentSamples.cs:949-1067`), so C# credits their
+        // own names (no entry provider reads them) and `GetExclusions` gives
+        // them no `ENTRIES` row — they fold onto no visible twin.
         // W4-d36 E4: the Lihzahrd crawler 199 is Hide=true
         // (`NPCID.cs:2577-2582`) and its bestiary credit folds onto the 198
         // entry (`ContentSamples.cs:1052` — the 198 row is keyed on the 199

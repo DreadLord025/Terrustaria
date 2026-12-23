@@ -729,14 +729,14 @@ pub fn style75_step(
                     scale: None,
                 });
                 let c = center(&npcs[me]);
-                out.sounds.push((39, c.x, c.y)); // Item39 (:35847)
+                out.sounds.push((39, c.x, c.y)); // Item39 (:36227)
                 // `NPC.cs:36227` — the play's case-2 pitch draw fires in
                 // the same arm, after the one NextDouble jitter.
                 item39_pitch_draw(rng);
             }
         }
     }
-    // `:35851-35894` — the 393 saucer turret block.
+    // `:36231-36276` — the 393 saucer turret block.
     if ty == 393 {
         let core = &npcs[host];
         let flag82 = core.hp > 0
@@ -750,13 +750,13 @@ pub fn style75_step(
         let t = npcs[me].ai[3];
         let flag83 = t >= 280.0 && t < 280.0 + 140.0;
         if !flag83 {
-            // `:35866-35877` — the per-tick aim outside the window.
+            // `:36244-36259` — the per-tick aim outside the window.
             target_closest(&mut npcs[me], world, players, false, 75, ctx.ticker);
             let p = target_player(players, npcs[me].target);
             let c = center(&npcs[me]);
             let mut v3 = player_center(p) - c;
             if v3.y < 0.0 {
-                v3.y = 0.0; // the turret never aims upward (:35868-35871)
+                v3.y = 0.0; // the turret never aims upward (:36249-36252)
             }
             let mut v3 = normalize(v3);
             if v3.x.is_nan() || v3.y.is_nan() {
@@ -767,11 +767,11 @@ pub fn style75_step(
         if flag83 {
             let rel = t - 280.0;
             if flag82 && rel % 6.0 == 0.0 {
-                // `:35886-35889` — the 449 ray, ONE NextDouble (/3).
+                // `:36267-36272` — the 449 ray, ONE NextDouble (/3).
                 let jitter = (rng.next_double() - 0.5) * 0.7853981852531433 / 3.0;
                 let v = rotated_by(to_rotation_vector2(npcs[me].ai[2]), jitter) * 16.0;
                 let c = center(&npcs[me]);
-                let muzzle = c + v; // vector141 * 1f (:35888)
+                let muzzle = c + v; // vector141 * 1f (:36270)
                 out.shots.push(HostileShotAi {
                     kind: 449,
                     x: muzzle.x,
@@ -783,7 +783,12 @@ pub fn style75_step(
                     ai1: 0.0,
                     scale: None,
                 });
-                out.sounds.push((12, c.x, c.y)); // Item12 (:35891)
+                out.sounds.push((12, c.x, c.y)); // Item12 (:36273)
+                // `NPC.cs:36273` — the play's case-2 default-arm pitch
+                // draw (`LegacySoundPlayer.cs:632`, one `Next(-6, 7)`)
+                // fires in the same arm, right after the 449 projectile.
+                let mut roll = |lo: i32, hi: i32| rng.next_range(lo, hi);
+                let _ = crate::sound::item_use_case2(12, 0.0, &mut roll);
             }
         }
     }

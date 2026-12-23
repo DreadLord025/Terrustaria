@@ -153,10 +153,10 @@ const PET_ROW_DEFAULTS: &[(u16, f32, f32)] = &[
 ];
 
 /// `Player.BuffHandle_SpawnPetIfNeededAndSetTime` +
-/// `BuffHandle_SpawnPetIfNeeded` (`Player.cs:12227-12258`): pin the slot at
+/// `BuffHandle_SpawnPetIfNeeded` (`Player.cs:12303-12334`): pin the slot at
 /// `buffTimeToGive` (18000 for every caller in this block), set the pet flag,
 /// and spawn the pet at the player's center when none is owned. The buff-341
-/// center offset (`:12242-12253`) shifts ±10 px along `direction`: the Queen
+/// center offset (`:12318-12329`) shifts ±10 px along `direction`: the Queen
 /// Slime pet (934) to the facing side, the King Slime pet (881) against it.
 fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj: u16) {
     p.buffs.buff_time[j] = 18000;
@@ -181,7 +181,7 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
     // 0, 0f, whoAmI)` — damage 0, knockback 0, no ai payload. Every rowed
     // kind (the aiStyle-11 light pets and the aiStyle-124 pets 895/898/957
     // among them) spawns through the SetDefaults-carrying seam, which
-    // centres the box on the spawn point (`Projectile.cs:10876-10877`).
+    // centres the box on the spawn point (`Projectile.cs:10943-10944`).
     if let Some(d) = crate::projectile::proj_data(proj) {
         pool.spawn_with_data_ai_owned(
             proj,
@@ -197,7 +197,7 @@ fn spawn_pet_if_needed(p: &mut Player, pool: &mut ProjectilePool, j: usize, proj
         );
         return;
     }
-    // The 25 rowless pet kinds: apply the SetDefaults slice locally so the
+    // The 26 rowless pet kinds: apply the SetDefaults slice locally so the
     // NewProjectile-equivalent slot carries the C# box, lifetime, penetrate
     // and flags and is centred on the spawn point (`Projectile.cs:10942-
     // 10944`) instead of the bare 6x6 default (`c0493`).
@@ -254,8 +254,8 @@ fn feral_bite_debuff_arm(p: &mut Player, id: i32) {
 }
 
 /// The wave-C dispatch: one slot-ordered pass over the buff bar with the C#
-/// `DelBuff(j); j--` rescan (`Player.cs:10986-10988`), covering the arms whose
-/// C# heads start in `10800..11400` (minus the already-ported summon
+/// `DelBuff(j); j--` rescan (`Player.cs:11061-11062`), covering the arms whose
+/// C# heads start in `11052..11480` (minus the already-ported summon
 /// keep-alives) plus the imbue arms. Runs at the `world_sim/player.rs`
 /// post-tick seam after `update_summon_buff_arms`; the per-tick flag clears
 /// stand in for the `ResetEffects` lines cited per flag.
@@ -266,26 +266,26 @@ pub fn update_accessory_buff_arms(
     world: &tr_core::World,
     rng: &mut dyn DropRng,
 ) {
-    // `ResetEffects` clears (`Player.cs:18707` gross, `:18708` tongued,
-    // `:18486` rabid, `:18758` meleeEnchant, the sunflower flag beside them).
+    // `ResetEffects` clears (`Player.cs:18808` gross, `:18809` tongued,
+    // `:18587` rabid, `:18859` meleeEnchant, `:18588` sunflower beside them).
     // The seam runs after `ResetEffects` and before any consumer, so clearing
     // here is equivalent. `pet_flags` is NOT cleared here: its `ResetEffects`
     // clear (`world_sim/player.rs`) must precede the wiring pass's late-pet
-    // grants (`buff_frame_wiring.rs`, `:11406-11706`); clearing after them
-    // would wipe every status pet (`Player.cs:11406-11706`).
+    // grants (`buff_frame_wiring.rs`, `:11481-12119`); clearing after them
+    // would wipe every status pet (`Player.cs:11481-12119`).
     p.gross = false;
     p.tongued = false;
     p.sunflower = false;
     p.rabid = false;
     p.melee_enchant = 0;
     // W4-d9 wiring — `ResetEffects`' `magicLantern = false` (`Player.cs:
-    // 18485`): the dedicated lantern bool clears per tick, the 152 arm
+    // 18586`): the dedicated lantern bool clears per tick, the 152 arm
     // below re-sets it while the buff stands (the aiStyle-90 keep-alive
     // reads it, `Projectile.cs:32393-32396`).
     p.magic_lantern = false;
 
     // `Main.wofNPCIndex >= 0 && npc.active && type == 113`
-    // (`Player.cs:10979`): the port's live-WoF scan (hp > 0 is the port's
+    // (`Player.cs:11054`): the port's live-WoF scan (hp > 0 is the port's
     // `active` stand-in, `world_sim/npcs.rs:193`).
     let wof_alive = npcs
         .iter()
@@ -299,14 +299,14 @@ pub fn update_accessory_buff_arms(
         // `buffs::update_buffs_tick` first, so a slot that reached 0 THIS tick
         // must still run its arm (it may re-pin, e.g. 38/152). Only a genuinely
         // negative slot is expired here — mirroring
-        // `buff_frame_wiring.rs:257`.
+        // `buff_frame_wiring.rs:287`.
         if buff <= 0 || p.buffs.buff_time[j] < 0 {
             j += 1;
             continue;
         }
         let mut deleted = false;
         match buff {
-            // `Player.cs:10977-10989` — Horrified (37): lives only while the
+            // `Player.cs:11052-11064` — Horrified (37): lives only while the
             // Wall of Flesh is alive; pinned at 10 ticks, else deleted.
             37 => {
                 if wof_alive {
@@ -317,7 +317,7 @@ pub fn update_accessory_buff_arms(
                     deleted = true;
                 }
             }
-            // `Player.cs:10990-10994` — Tongued (38): pinned at 10 ticks.
+            // `Player.cs:11065-11069` — Tongued (38): pinned at 10 ticks.
             38 => {
                 p.buffs.buff_time[j] = 10;
                 p.tongued = true;
@@ -330,18 +330,18 @@ pub fn update_accessory_buff_arms(
                     torch_gods_flavor(p, pool, world, rng);
                 }
             }
-            // `Player.cs:10999-11004` — Sunflower (146): the flag half only;
+            // `Player.cs:11074-11079` — Sunflower (146): the flag half only;
             // the `moveSpeed += 0.1; *= 1.1` half runs in the
             // `buff_frame_wiring.rs` slot loop — do NOT re-apply it here.
             146 => p.sunflower = true,
-            // `Player.cs:11005-11018` — Shadow Orb light pet (19 → proj 18).
+            // `Player.cs:11080-11093` — Shadow Orb light pet (19 → proj 18).
             19 => spawn_pet_if_needed(p, pool, j, 18),
-            // `Player.cs:11019-11032` — Crimson Heart (155 → proj 500).
+            // `Player.cs:11094-11107` — Crimson Heart (155 → proj 500).
             155 => spawn_pet_if_needed(p, pool, j, 500),
-            // `Player.cs:11254-11267` — Suspicious Looking Tentacle
+            // `Player.cs:11329-11342` — Suspicious Looking Tentacle
             // (190 → proj 650).
             190 => spawn_pet_if_needed(p, pool, j, 650),
-            // `Player.cs:11268-11306` — the fairies (27/101/102): the pet is
+            // `Player.cs:11343-11381` — the fairies (27/101/102): the pet is
             // 72/86/87 by buff, but the full Red's armor set
             // (`head == 45 && body == 26 && legs == 25`, the texture ids)
             // forces the blue fairy. The C# reads the DISPLAYED trio set by

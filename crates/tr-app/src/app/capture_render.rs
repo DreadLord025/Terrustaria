@@ -142,6 +142,10 @@ pub(crate) struct CaptureWorld<'a> {
     pub counter: u32,
     /// `Main.mouseTextColor` — the Mushroom glow's pulse.
     pub mouse_text_color: u8,
+    /// `Main.maxDustToDraw` (`Main.cs:17341-17348`) — the live adaptive dust cap
+    /// (`1000..=6000` by gfx quality), read live by `DrawDust`/`DrawRain` and
+    /// not reset by `DrawCapture`.
+    pub max_dust_to_draw: i32,
     /// `Main.SceneMetrics` — the g72e 14-arg `draw_background`'s style-pick
     /// input (W4-g72 closeout delta 64d §2; the capture reads the live
     /// frame's scan like the C# `DrawCapture` reads the statics).

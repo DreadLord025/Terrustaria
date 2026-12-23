@@ -330,7 +330,6 @@ impl BannerSystem {
 /// recorded count updates out to every client through the host server as
 /// module-11 `S2c::NetModule` envelopes. The caller gates on
 /// `NetRole::Host` (the C# `Main.netMode == 2`).
-#[allow(dead_code)] // host call site (`world_sim/npcs.rs`) is the F101 follow-up
 pub(crate) fn broadcast_count_updates(
     server: &crate::net::Server,
     updates: &[crate::app::netmodules::BannerMessage],
@@ -356,20 +355,44 @@ pub fn any_interactions(player_interaction: &[bool; 256], local_slot: usize) -> 
         || player_interaction[..255].iter().any(|&b| b)
 }
 
-/// `NPC.GetWereThereAnyInteractions` (`NPC.cs:79823-79831`): the C# reads the
-/// CARRIER's `AnyInteractions` when `realLife >= 0`, else the NPC's own. The
-/// carrier branch is NOT ported here (it needs the live npc array, which this
-/// helper does not borrow): the port reads the NPC's own `player_interaction`
-/// array. That divergence is latent — `strike_pooled` (`npc.rs`, the
-/// `ApplyInteraction_Inner` port) writes the interaction onto the CARRIER for
-/// a linked segment, but the death pass `continue`s every `has_carrier()`
-/// segment before this gate (`world_sim/npcs.rs`), so no ported path reaches
-/// it with a segment. The head is its own carrier in the C# (`realLife =
-/// whoAmI`), so there its own array is the carrier's. A no-interaction death
+/// `NPC.GetWereThereAnyInteractions` (`NPC.cs:80795-80803`): the C# reads the
+/// CARRIER's `AnyInteractions` when `realLife >= 0`, else the NPC's own. A
+/// linked segment resolves its carrier in `npcs` and tests the carrier's
+/// `player_interaction` (`strike_pooled`, the `ApplyInteraction_Inner` port,
+/// writes the interaction onto the CARRIER); a head is its own carrier in the
+/// C# (`realLife = whoAmI`), so its own array is read. A no-interaction death
 /// (the Golem parts' 9999 self-strike, the despawn kills) leaves the array
 /// empty and the gate refuses, exactly like the C#.
-pub fn get_were_there_any_interactions(npc: &crate::npc::Npc, local_slot: usize) -> bool {
+pub fn get_were_there_any_interactions(
+    npc: &crate::npc::Npc,
+    npcs: &[crate::npc::Npc],
+    local_slot: usize,
+) -> bool {
+    if npc.has_carrier() {
+        if let Some(carrier) = carrier_of(npc, npcs) {
+            return any_interactions(&carrier.player_interaction, local_slot);
+        }
+    }
     any_interactions(&npc.player_interaction, local_slot)
+}
+
+/// `Main.npc[realLife]` (`NPC.cs:80800`): the carrier lookup in the port's
+/// stable-id terms (`Npc::carrier_index`: the WoF eye's wall, else the
+/// `seg_index == 0` head of the same `worm_id`).
+fn carrier_of<'a>(
+    npc: &crate::npc::Npc,
+    npcs: &'a [crate::npc::Npc],
+) -> Option<&'a crate::npc::Npc> {
+    if npc.kind == crate::npc::NpcKind::WallOfFleshEye {
+        return npcs
+            .iter()
+            .find(|m| m.kind == crate::npc::NpcKind::WallOfFlesh && m.hp > 0);
+    }
+    if npc.worm_id == 0 || npc.seg_index == 0 {
+        return None;
+    }
+    npcs.iter()
+        .find(|m| m.worm_id == npc.worm_id && m.seg_index == 0)
 }
 
 /// `NPC.BannerID` (`NPC.cs:7644-7651`): the net id when `netID >= -10`,
@@ -716,25 +739,28 @@ fn deliver_claimed_banner(app: &mut crate::app::App, item: u16, amount: u16) {
     let mut left = amount as u32;
     let cursor_can_take = app.inventory_open
         && app.player.as_ref().is_some_and(|p| !p.dead);
-    if cursor_can_take {
-        app.mouse_item.try_add_stack(item, &mut left);
-    }
-    if left > 0 {
+    // `BannerSystem.cs:334`: `(!Main.playerInventory || localPlayer.dead ||
+    // !Main.mouseItem.TryAddStack(num, ref amountLeftToAdd)) &&
+    // amountLeftToAdd > 0`. `TryAddStack` returns true even on a partial
+    // stack (`Item.cs:41760-41762`), so the C# short-circuits the
+    // QuickSpawnItem arm and drops the remainder in that case.
+    let took = cursor_can_take && app.mouse_item.try_add_stack(item, &mut left);
+    if !took && left > 0 {
         // `QuickSpawnItem` → `GetOrDropItem` → `GetItem`: the overflow first
         // fills the player's inventory (`App::fill_pickup` is the port's
         // favorite-aware `GetItem` grid/coin/ammo walk, banner useStyle 1).
         left = app.fill_pickup(item, 0, left);
-    }
-    if left > 0 {
-        if let Some(p) = app.player.as_ref() {
-            let (cx, cy) = p.center();
-            crate::world_sim::items::spawn_item_drop_px(
-                &mut app.items,
-                app.rngs.stream(crate::app::RngKey::UpdatePlayers),
-                item,
-                left,
-                glam::Vec2::new(cx, cy),
-            );
+        if left > 0 {
+            if let Some(p) = app.player.as_ref() {
+                let (cx, cy) = p.center();
+                crate::world_sim::items::spawn_item_drop_px(
+                    &mut app.items,
+                    app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+                    item,
+                    left,
+                    glam::Vec2::new(cx, cy),
+                );
+            }
         }
     }
 }

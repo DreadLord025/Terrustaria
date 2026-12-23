@@ -1,12 +1,12 @@
 //! W4-d47 — FindFrame mid-band slice 2: the SECOND 12 missing case ids
-//! of `NPC.FindFrame` (`NPC.cs:66684-77370`) in the 150-350 band, counted
+//! of `NPC.FindFrame` (`NPC.cs:67548-78323`) in the 150-350 band, counted
 //! off the wave census (`ff_missing` — every C# case id whose port has no
 //! arm): slice 1 (`task/W4-d46-findframe-mid-1`) owns 150/151/152/156/157/
 //! 158/159/160/162/163/164/165; THIS module owns **166/168/169/170/171/
 //! 172/173/175/176/178/179/180** — the Swamp Thing, the Corrupt Penguin,
 //! the Ice Elemental, the three Pigrons, the Rune Wizard, the Crimera,
 //! the Angry Trapper, the Moss Hornet, the Steampunker and the Crimson
-//! Axe (`ID/NPCID.cs:11009-11037`).
+//! Axe (`ID/NPCID.cs:11403-11431`).
 //!
 //! Shape: every one of these kinds now has an `NpcKind` row, but no
 //! `find_frame` arm routes to them yet, so — like `npc_findframe_a.rs` /
@@ -22,27 +22,27 @@
 //!
 //! Row convention: the port tracks frame ROW indices, not pixels — the
 //! C#'s `num` (the sheet height / `Main.npcFrameCount[type]`,
-//! `NPC.cs:66694`) cancels out of every comparison, exactly as in
+//! `NPC.cs:67558`) cancels out of every comparison, exactly as in
 //! `npc.rs::find_frame`'s existing arms. The per-kind row counts are
-//! `Main.npcFrameCount` (`Main.cs:67082`'s 697-entry initializer), counted
+//! `Main.npcFrameCount` (`Main.cs:2047`'s 697-entry initializer), counted
 //! entry-by-entry in [`FindFrameMid2Kind::frame_count`] and cross-checked
 //! against the port's own `render/entities.rs::NPC_FRAME_COUNT` table.
 //!
 //! Deliberate skips (recorded in docs/ANALYSIS.md "W4-d47 FindFrame
 //! mid-band slice 2"):
-//! * the eye group's type-23 dust (`NPC.cs:74007-74013`), the 121/660
-//!   `localAI[0]` init (`:74014-74018`) and the 660-only 6-tick cadence
-//!   (`:74046-74049`) — none is 169;
-//! * the eye group's second flip branch (`:74032-74043`) is DEAD for
+//! * the eye group's type-23 dust (`NPC.cs:74955-74961`), the 121/660
+//!   `localAI[0]` init (`:74962-74966`) and the 660-only 6-tick cadence
+//!   (`:74994-74997`) — none is 169;
+//! * the eye group's second flip branch (`:74980-74991`) is DEAD for
 //!   every member (its `type == 2` arm is shadowed by the first `if`'s
 //!   list which already carries 2, and 121/660 are the only remaining
 //!   members) — 169 writes NO spriteDirection/rotation at all;
 //! * the caster group's `type == 32 && localAI[3] == 1` Skeletron-pose
-//!   bank (`:77050-77053`) — the Dark Caster's, not the Rune Wizard's;
-//! * the Steampunker's town `ai[0]` pose zones (`:68662-69488`) are
+//!   bank (`:78002-78005`) — the Dark Caster's, not the Rune Wizard's;
+//! * the Steampunker's town `ai[0]` pose zones (`:69541-70403`) are
 //!   carried by `npc_findframe_mid1::humanoid_town_pose` for the states
 //!   the port's town machines assign (2/5/7, and 20-23 held); the walk
-//!   band's `ExtraFramesCount[178]` = 9 wrap (`NPCID.cs:10464`) is
+//!   band's `ExtraFramesCount[178]` = 9 wrap (`NPCID.cs:4837`) is
 //!   carried too.
 
 // `find_frame_wave_mid2` (npc.rs) and the `cs_id` map have no dispatch
@@ -54,23 +54,23 @@
 /// (`ID/NPCID.cs`'s `public const short` rows).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FindFrameMid2Kind {
-    /// `NPCID.SwampThing` = 166 (`NPCID.cs:11009`) — `case 166`.
+    /// `NPCID.SwampThing` = 166 (`NPCID.cs:11403`) — `case 166`.
     SwampThing,
-    /// `NPCID.CorruptPenguin` = 168 (`NPCID.cs:11013`) — `case 168`
+    /// `NPCID.CorruptPenguin` = 168 (`NPCID.cs:11407`) — `case 168`
     /// (the 148/149/470 penguin group).
     CorruptPenguin,
-    /// `NPCID.IceElemental` = 169 (`NPCID.cs:11015`) — `case 169`
+    /// `NPCID.IceElemental` = 169 (`NPCID.cs:11409`) — `case 169`
     /// (the case-2 eye group).
     IceElemental,
-    /// `NPCID.PigronCorruption` = 170 (`NPCID.cs:11017`) — `case 170`
+    /// `NPCID.PigronCorruption` = 170 (`NPCID.cs:11411`) — `case 170`
     /// (the 171/180 pigron group).
     PigronCorruption,
-    /// `NPCID.PigronHallow` = 171 (`NPCID.cs:11019`) — `case 171`.
+    /// `NPCID.PigronHallow` = 171 (`NPCID.cs:11413`) — `case 171`.
     PigronHallow,
-    /// `NPCID.RuneWizard` = 172 (`NPCID.cs:11021`) — `case 172`
+    /// `NPCID.RuneWizard` = 172 (`NPCID.cs:11415`) — `case 172`
     /// (the 29/32/45 caster pose group).
     RuneWizard,
-    /// `NPCID.Crimera` = 173 (`NPCID.cs:11023`) — `case 173`
+    /// `NPCID.Crimera` = 173 (`NPCID.cs:11417`) — `case 173`
     /// (shared with the Eater of Souls' `case 6`).
     Crimera,
     /// `NPCID.AngryTrapper` = 175 (`NPCID.cs:11027`) — `case 175`

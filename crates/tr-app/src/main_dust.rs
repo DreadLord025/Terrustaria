@@ -732,7 +732,10 @@ pub(crate) fn tavernkeep_ale_feed(
     for n in npcs.iter_mut().rev() {
         // `:27353` — the kind + state gate; `:27355-27358` — `!beforeDraw`
         // (this feed IS the after-draw pass, so the gate is satisfied).
-        if n.kind != NpcKind::DD2Bartender || n.hp <= 0 || n.ai[0] != 18.0 {
+        // `Main.cs:22752-22755` — `DrawNPCs` skips `hide` NPCs before DrawNPC;
+        // `behindTiles` only selects which pass draws, and DrawNPCDirect runs
+        // the after-draw extras in BOTH passes, so it is not a gate here.
+        if n.kind != NpcKind::DD2Bartender || n.hp <= 0 || n.hide || n.ai[0] != 18.0 {
             continue;
         }
         // XNA `Rectangle.Intersects` is strict on all four edges; `npc.position`
@@ -775,7 +778,7 @@ pub(crate) fn tavernkeep_ale_feed(
 }
 
 /// The retro liquid-surface rect machinery (`oldDrawWater`,
-/// `Main.cs:57668-57746`): the waterline `vector2.Y` and the draw rect's
+/// `Main.cs:59280-59359`): the waterline `vector2.Y` and the draw rect's
 /// `value.Y` the two dust gates read (`value.Y < 4` for the surface sparkle,
 /// `value.Y == 0` for the lava surface bubble). `num11 = (256 - liquid)/32f`
 /// is the cell's surface depth; `above`/`below` are the neighbour liquid
@@ -784,10 +787,10 @@ pub(crate) fn tavernkeep_ale_feed(
 /// the `LiquidRenderer` record path — only the dust-gate inputs are needed
 /// here, so this returns `(surface_y, rect_y)` without the sprite.
 ///
-/// The branch order is the C#'s verbatim (`:57671-57746`): the shallow-below
+/// The branch order is the C#'s verbatim (`:59283-59359`): the shallow-below
 /// arm (with its four sub-cases), the deep-above arm, the full-cell-above-solid
 /// arm, then the five-cell scan below. `bg` only matters in the shallow-below
-/// `< 200` sub-case (the background pass skips it, `:57686-57689`).
+/// `< 200` sub-case (the background pass skips it, `:59297-59302`).
 fn retro_surface_rect(
     j: i32,
     i: i32,
@@ -800,30 +803,30 @@ fn retro_surface_rect(
     bg: bool,
 ) -> Option<(f32, i32)> {
     let num11 = (256.0 - liquid as f32) / 32.0;
-    // `:57668-57669` — the default waterline + rect.
+    // `:59280-59281` — the default waterline + rect.
     let mut surface_y = i as f32 * 16.0 + (num11 as i32) as f32 * 2.0;
     let mut rect_y = 0;
-    // `:57671` — the below cell is not a full solid liquid block.
+    // `:59283` — the below cell is not a full solid liquid block.
     if below < 245 && !below_solid {
         let num17 = (256.0 - below as f32) / 32.0;
-        // `:57674-57682` — the opacity clamp (draw-side, not a dust input).
+        // `:59285-59295` — the opacity clamp (draw-side, not a dust input).
         if below < 200 {
-            // `:57686-57689` — the background pass skips the shallow-below cell.
+            // `:59297-59302` — the background pass skips the shallow-below cell.
             if bg {
                 return None;
             }
             if above > 0 {
-                // `:57690-57694` — the C# writes `above > 0 && above > 0`
-                // (a duplicated read); the `else if (above > 0)` at `:57695`
+                // `:59303-59307` — the C# writes `above > 0 && above > 0`
+                // (a duplicated read); the `else if (above > 0)` at `:59308`
                 // is therefore DEAD. Kept as the single live condition.
                 rect_y = 4;
             } else if below > 0 {
-                // `:57701-57705`.
+                // `:59314-59318`.
                 surface_y =
                     i as f32 * 16.0 + (num11 as i32) as f32 * 2.0 + (num17 as i32) as f32 * 2.0;
                 rect_y = 4;
             } else {
-                // `:57706-57710` — the isolated droplet.
+                // `:59319-59323` — the isolated droplet.
                 let num18 = num11 / 2.0;
                 surface_y = i as f32 * 16.0
                     + (num18 as i32) as f32 * 2.0
@@ -831,18 +834,18 @@ fn retro_surface_rect(
                 rect_y = 4;
             }
         } else {
-            // `:57712-57716` — the below cell is deep (>= 200).
+            // `:59325-59329` — the below cell is deep (>= 200).
             rect_y = 4;
         }
     } else if above > 32 {
-        // `:57718-57721`.
+        // `:59331-59334`.
         rect_y = 4;
     } else if num11 < 1.0 && above_solid {
-        // `:57722-57726` — a full cell under a solid ceiling.
+        // `:59335-59339` — a full cell under a solid ceiling.
         surface_y = i as f32 * 16.0;
         rect_y = 4;
     } else {
-        // `:57727-57746` — the five-cell scan below for a shallow pocket.
+        // `:59340-59359` — the five-cell scan below for a shallow pocket.
         let mut flag2 = true;
         for k in (i + 1)..(i + 6) {
             let t = world.tile(j, k).copied().unwrap_or_default();
@@ -859,33 +862,33 @@ fn retro_surface_rect(
             }
         }
         if !flag2 {
-            // `:57737-57741`.
+            // `:59350-59354`.
             rect_y = 4;
         } else if above > 0 {
-            // `:57742-57745`.
+            // `:59355-59358`.
             rect_y = 2;
         }
     }
     Some((surface_y, rect_y))
 }
 
-/// One `oldDrawWater` pass for a single liquid style (`Main.cs:57553-57938`):
-/// the retro dust sites (`:57747-57803`), reached only when
-/// `!Lighting.NotRetro` (Retro / Trippy, `Main.cs:57519-57522`) and called
+/// One `oldDrawWater` pass for a single liquid style (`Main.cs:59163-59565`):
+/// the retro dust sites (`:59360-59416`), reached only when
+/// `!Lighting.NotRetro` (Retro / Trippy, `Main.cs:59128-59131`) and called
 /// once per `DrawWaters` liquid style pass (`Main.cs:59074-59124`). The
 /// port's liquid draw is the `LiquidRenderer` record path, so this pass walks
 /// the same screen tile range the C# does and runs ONLY the dust gates (the
 /// sprite draw stays on the record path). `style` is the pass's `Style`
 /// argument (`oldDrawWater(bg, Style, Alpha)`): water cells take
 /// `num12 = style`, while lava/honey/shimmer keep their fixed 1/11/14.
-/// `drew_lava` is the C#'s `Main.drewLava` latch (`:57472` reset per
-/// `DrawWaters`, `:57938` set at the pass end): the lava/honey cells draw
+/// `drew_lava` is the C#'s `Main.drewLava` latch (`:59081` reset per
+/// `DrawWaters`, `:59564` set at the pass end): the lava/honey cells draw
 /// once per frame, on the first pass that reaches them.
 ///
-/// The walk order is the C#'s row-major (`i` outer, `j` inner, `:57593-57595`);
+/// The walk order is the C#'s row-major (`i` outer, `j` inner, `:59203-59205`);
 /// the RNG draws ride the bare `Main.rand` slot in that order. `bg` selects
-/// the background pass (the brightness gate is bypassed, `:57601`, and the
-/// shallow-below cells skip, `:57686`). `allow_misc` is
+/// the background pass (the brightness gate is bypassed, `:59211`, and the
+/// shallow-below cells skip, `:59297-59302`). `allow_misc` is
 /// `FocusHelper.AllowMiscDustEffects` (`!DrawnThisUpdate`).
 #[allow(clippy::too_many_arguments)]
 fn retro_liquid_dust_pass(
@@ -2821,10 +2824,13 @@ pub(crate) struct PlayerTeleportReq {
 /// inline, this replay owns it for BOTH callers), the Exit effect at the
 /// NEW box (`otherPosition` = the OLD position, `:37489`), then the
 /// grants (`:37490-37491` — the C#-position write; the inline path's
-/// duplicate grant is retired, gap 6). The map-refresh/black-fade halves
-/// (`mapTime`/`maxQ`/`renderNow`, `:37464-37473`) stay unported (cited,
-/// research/116 gap 5); the style-4 portalPhysicsFlag/gravity writes
-/// (`:37479-37480`) are the portal physics lane's.
+/// duplicate grant is retired, gap 6). The `:37792`/`:37829`
+/// `PressurePlateHelper.UpdatePlayerPosition` pair and the `:37811`
+/// `UpdateBiomesIfMovedEnoughForBlackFade` rescan are here; the map-refresh
+/// block (`mapTime`/`maxQ`/`renderNow`, `:37812-37820`) still needs
+/// map.rs/gfx_quality.rs/App hooks (cross-file), and the style-4
+/// portalPhysicsFlag/gravity writes (`:37826-37827`) are the portal
+/// physics lane's (player.rs).
 pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
     let Some(p) = app.player.as_ref() else {
         return;
@@ -2841,6 +2847,35 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         req.mult,
         Vec2::new(req.new_x, req.new_y),
         req.key,
+    );
+    // `:37792` — `PressurePlateHelper.UpdatePlayerPosition(this)` at the OLD
+    // box, BEFORE the position write. `last` is `PlayerLastPosition`: the
+    // port's `prev_x/prev_y`. The inline path (`teleport_style_with_extra`)
+    // already ran `teleport_move_core`, which writes `prev_x/y = new_x/y`;
+    // once the player sits at the destination the pair pins to `old -> old`
+    // (identical tile lists and hitboxes: a no-op) and the `:37829` call
+    // below still does the old -> new transition. Queue-only callers keep
+    // the tick's stored last box.
+    let (plate_prev_x, plate_prev_y, plate_w, plate_h) = match app.player.as_ref() {
+        Some(p)
+            if p.x == req.old_x
+                && p.y == req.old_y
+                && (p.prev_x != req.new_x || p.prev_y != req.new_y) =>
+        {
+            (p.prev_x, p.prev_y, p.width, p.height)
+        }
+        Some(p) => (req.old_x, req.old_y, p.width, p.height),
+        None => return,
+    };
+    crate::world_sim::wiring::update_pressure_plates(
+        &mut app.wiring,
+        &mut app.world,
+        req.old_x,
+        req.old_y,
+        plate_prev_x,
+        plate_prev_y,
+        plate_w,
+        plate_h,
     );
     // `:37446`/`:37455`/`:37488` — the move (no re-queue).
     if let Some(p) = app.player.as_mut() {
@@ -2864,10 +2899,9 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
             Some(p) => (
                 Vec2::new(req.old_x, req.old_y),
                 Vec2::new(p.x, p.y),
-                Vec2::new(
-                    p.x + crate::player::WIDTH as f32 * 0.5,
-                    p.y + crate::player::HEIGHT as f32,
-                ),
+                // `Entity.Bottom` (`Entity.cs:122-127`): the LIVE
+                // `width`/`height` (`Main.cs:64280` reads `LocalPlayer.Bottom`).
+                Vec2::new(p.x + p.width * 0.5, p.y + p.height),
                 p.gfx_off_y,
             ),
             None => return,
@@ -2889,7 +2923,41 @@ pub(crate) fn player_teleport(app: &mut App, req: PlayerTeleportReq) {
         );
         app.camera = camera;
         app.camera_state = state;
+        // `:37811` — `UpdateBiomesIfMovedEnoughForBlackFade(vector)`
+        // (`Player.cs:16774-16781`): a jump past `Main.BlackFadeDist`
+        // rescans `SceneMetrics` at the player's `Center` with
+        // `ScanNPCPositions` only (`:16783-16790`, no visual area) and
+        // copies the zones off it (`:16792-16832`; the port reads
+        // `app.scene_metrics` directly, so the rescan is the whole
+        // `UpdateBiomes` half). `vector` is the un-panned OLD position.
+        if old_position.distance(player_position) > bfd {
+            if let Some(p) = app.player.as_ref() {
+                app.scene_metrics = crate::world_sim::scene_scan::scan_scene_full(
+                    &app.world,
+                    [p.x + p.width * 0.5, p.y + p.height * 0.5],
+                    app.rain.is_raining(),
+                    app.sandstorm.happening,
+                    p.shimmering,
+                    None,
+                    &app.npcs,
+                );
+            }
+        }
     }
+    // `:37829` — `PressurePlateHelper.UpdatePlayerPosition(this)` after the
+    // move: `PlayerLastPosition` is the OLD box (the `:37792` call above
+    // stored it), so the plate at the origin is released and the plate at
+    // the destination pressed.
+    crate::world_sim::wiring::update_pressure_plates(
+        &mut app.wiring,
+        &mut app.world,
+        req.new_x,
+        req.new_y,
+        req.old_x,
+        req.old_y,
+        plate_w,
+        plate_h,
+    );
     let new_rect = EffectRect { x: req.new_x as i32, y: req.new_y as i32, width: w, height: h };
     // `:37489` — the Exit effect AFTER the move; style 10's
     // `otherPosition` is the OLD position on this leg (gap 2).

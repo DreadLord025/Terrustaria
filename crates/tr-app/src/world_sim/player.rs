@@ -1546,16 +1546,16 @@ pub(crate) fn update_player(app: &mut App, dt: f32) {
         }
         // `Player.Update` -> `UpdateDead` (`Player.cs:17023`): the dead player
         // runs the respawn-timer tick instead of the normal simulation. The
-        // boss check reads the live NPC list; the danger-NPC gate has no
-        // `DangerThatPreventsOtherDangers` members in the ported set yet.
+        // boss check reads the live NPC list; the danger-NPC gate reads the
+        // `DangerThatPreventsOtherDangers` set + the invasion group.
         if p.dead {
             // `Player.AllowsRespawnTimerSkip`'s two NPC gates (`Player.cs:39343-39370`):
             // a boss hindering the respawn, and any NPC that blocks it
-            // (`NearAnyNPCsThatBlockRespawn` — the live invasion's members;
-            // the danger-set arm has no ported members yet).
+            // (`NearAnyNPCsThatBlockRespawn` — invasion group == invasion_type
+            // or a `DangerThatPreventsOtherDangers` member).
             let boss_near = p.boss_hinders(&app.npcs);
-            let invasion_live = app.world.invasion_size > 0;
-            let danger_near = p.near_any_npcs_that_block_respawn(&app.npcs, invasion_live);
+            let danger_near =
+                p.near_any_npcs_that_block_respawn(&app.npcs, app.world.invasion_type);
             // `Main.snowMoon || Main.pumpkinMoon || DD2Event.Ongoing`
             // (`Player.cs:39365-39368`).
             let moon_event_live =

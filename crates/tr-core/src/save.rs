@@ -170,7 +170,9 @@ const MAGIC: &[u8; 8] = b"TRWLD01\0";
 /// v26 widens the town-NPC `variation_index` per-record field to the C#
 /// full `int32` (`WorldFile.cs:1758` `writer.Write(nPC.townNpcVariationIndex)`);
 /// a pre-v26 record keeps the port's original clamped byte.
-pub const VERSION: u32 = 26;
+/// v27 appends the `homeless_despawn` byte to each town-NPC record
+/// (`WorldFile.cs:1760`); a pre-v27 record reads it as false.
+pub const VERSION: u32 = 27;
 
 /// The v7+ sections' payload — the world chests, the banner kill counts, the
 /// bestiary kill counts and the town NPCs. New sections grow this struct
@@ -203,11 +205,10 @@ pub struct WorldSide {
 /// its own internal kind id (not the netID). `homelessDespawn` is **not**
 /// merely a load-validation flag: the C# writes it unconditionally (`:1760`),
 /// reads it at `version >= 315` (`:2951-2953`) and the live game uses it as
-/// the homeless-despawn trigger (`WorldGen.cs:5097/5119/5131`). The port's
-/// `Npc` carries the live field but this record does not persist it yet —
-/// restoring it needs a field here plus the app-side record build/load loop
-/// (`BLOCKED-CROSSFILE: tr-app/src/app/saveglue.rs, tr-app/src/app/mod.rs,
-/// tr-app/src/app/worldgen_job.rs, tr-app/src/ui/world_creation.rs`).
+/// the homeless-despawn trigger (`WorldGen.cs:5097/5119/5131`). v27 persists
+/// it as a per-record byte (a pre-v27 record reads false); the app builders
+/// (`saveglue.rs`, `worldgen_job.rs`, `mod.rs`, `world_creation.rs`) write it
+/// and the `.trwld` restore loop reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NpcRecord {
     /// The port's internal `NpcKind` id (`npc::NpcKind::to_u16`) — the
@@ -232,6 +233,9 @@ pub struct NpcRecord {
     /// on the per-record tail, so the license pets' rolled variant survives
     /// the reload.
     pub variation_index: i32,
+    /// `NPC.homelessDespawn` (`WorldFile.cs:1760` writer; read at
+    /// `version >= 315`, `:2951-2954`) — the homeless-arrival despawn flag.
+    pub homeless_despawn: bool,
 }
 
 /// One banner's kill count — the C# `BannerSystem.Save` shape (`int32` per
@@ -1165,6 +1169,10 @@ fn write_world_at(
             w.write_all(&npc.variation_index.to_le_bytes())?;
         } else {
             w.write_all(&[npc.variation_index.clamp(0, 255) as u8])?;
+        }
+        // v27: `homelessDespawn` (`WorldFile.cs:1760`).
+        if version >= 27 {
+            w.write_all(&[u8::from(npc.homeless_despawn)])?;
         }
     }
     // v11: the saved ore tiers — the seven `i32` tiers in the `SavedOreTiers`
@@ -2417,6 +2425,7 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
         let home_x = r.i32()?;
         let home_y = r.i32()?;
         let variation_index = if version >= 26 { r.i32()? } else { r.u8()? as i32 };
+        let homeless_despawn = if version >= 27 { r.u8()? != 0 } else { false };
         out.push(NpcRecord {
             kind,
             given_name,
@@ -2426,6 +2435,7 @@ fn read_npcs_v10(r: &mut Reader<'_>, version: u32) -> Result<Vec<NpcRecord>> {
             home_x,
             home_y,
             variation_index,
+            homeless_despawn,
         });
     }
     Ok(out)

@@ -60,6 +60,21 @@ fn nd(
     dust.new_dust(rng, ctx, world, pos, w, h, ty, sx, sy, alpha, color, scale)
 }
 
+/// XNA `Vector2.Lerp` (`value1 + (value2 - value1) * amount`, amount clamped
+/// to 0..1) — glam `Vec2::lerp` is `self*(1-s) + rhs*s`, which rounds
+/// differently by up to 1 ULP.
+pub(crate) fn xna_lerp(a: Vec2, b: Vec2, t: f32) -> Vec2 {
+    let amount = t.clamp(0.0, 1.0);
+    a + (b - a) * amount
+}
+
+/// XNA `Vector2.Normalize`: f32 sum, double sqrt, `1.0 / len` reciprocal
+/// multiply (no guard — zero yields NaN like the C#).
+pub(crate) fn xna_normalize(v: Vec2) -> Vec2 {
+    let inv = 1.0 / ((v.x * v.x + v.y * v.y) as f64).sqrt() as f32;
+    Vec2::new(v.x * inv, v.y * inv)
+}
+
 // ---------------------------------------------------------------------------
 // Site 12646 — `Player.Yoraiz0rEye` (`Player.cs:12522-12654`).
 // ---------------------------------------------------------------------------
@@ -106,7 +121,7 @@ pub(crate) fn yoraiz_eye_trail(
         );
         let t = num6 as f32 / num5 as f32;
         let d = dust.slot_mut(idx);
-        d.position = b.old_pt.lerp(b.new_pt, t);
+        d.position = xna_lerp(b.old_pt, b.new_pt, t);
         d.no_gravity = true;
         d.velocity = Vec2::ZERO;
         d.scale = b.scale;
@@ -238,9 +253,8 @@ pub(crate) fn solar_shield_burst(
 /// The teleport-visuals snapshot: the style, the (post-decrement) time the
 /// gate reads, and the box. The tick runs the time decrements + style-2/3
 /// pin (`player.rs::update_teleport_visuals`); the drain rolls the gate +
-/// spawn. Style 9 (pylon) rolls only the gate: `SpawnInWorldDust` needs
-/// `lastTeleportPylonStyleUsed`, which this snapshot does not carry — see the
-/// style-9 arm (BLOCKED-CROSSFILE, `player.rs`).
+/// spawn. Style 9 (pylon) also carries `lastTeleportPylonStyleUsed` so the
+/// passed-gate `TeleportPylonsSystem.SpawnInWorldDust` body replays.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TeleportVisualsDust {
     pub style: i32,
@@ -251,6 +265,8 @@ pub(crate) struct TeleportVisualsDust {
     pub height: f32,
     /// `lastPortalColorIndex` (style 4) — the portal colour pick.
     pub portal_color_index: i32,
+    /// `lastTeleportPylonStyleUsed` (style 9) — the pylon colour table pick.
+    pub pylon_style: i32,
 }
 
 /// `:16721-16770` — the per-style gate + spawn. Style 0: `Next(100) <=
@@ -260,10 +276,11 @@ pub(crate) struct TeleportVisualsDust {
 /// `(int)position` truncation of `getRect`, `:42518-42521`), while style 4
 /// passes the raw float `position` (`:16754`). Style 4:
 /// `Next(100) <= 100*time` → type 263, portal colour, `noLight`, `noGravity`,
-/// `scale = 1.2`, `fadeIn = 0.4`. Style 9: the gate draw only — the
-/// `SpawnInWorldDust` body (`TeleportPylonsSystem.cs:338-404`) is
-/// BLOCKED-CROSSFILE: it needs the pylon tile style on the snapshot. The gate
-/// draw runs even when the spawn culls.
+/// `scale = 1.2`, `fadeIn = 0.4`. Style 9: `Next(100) <= 100*time` →
+/// `TeleportPylonsSystem.SpawnInWorldDust(pylon_style, Hitbox.Inflate(5, 5))`
+/// (`TeleportPylonsSystem.cs:338-404`): one type-43 dust, alpha 254, scale
+/// 0.5, then `velocity *= 0.1`, `velocity.Y -= 0.2`. All gates draw even
+/// when the spawn culls.
 pub(crate) fn teleport_visuals(
     rng: &mut UnifiedRandom,
     dust: &mut DustPool,
@@ -308,17 +325,53 @@ pub(crate) fn teleport_visuals(
             }
         }
         9 => {
-            // `:16762-16770` — the gate draw rides, but the passed-gate body
-            // `TeleportPylonsSystem.SpawnInWorldDust(lastTeleportPylonStyleUsed,
-            // hitbox.Inflate(5, 5))` is not replayed: the pylon tile style lives
-            // on the Player (`player.rs::last_teleport_pylon_style_used`), not
-            // on this snapshot. BLOCKED-CROSSFILE — the caller must queue it
-            // (a gate pass then also consumes the `NewDust` internals, and the
-            // box is `(x-5, y-5, w+10, h+10)` after the Inflate).
-            let _ = rng.next_max(100);
+            // `:16762-16770` — Hitbox (int position + width/height), Inflate(5,5),
+            // gate draw, then SpawnInWorldDust on pass.
+            if (rng.next_max(100) as f32) <= 100.0 * b.time {
+                let rect = (
+                    (b.x as i32) - 5,
+                    (b.y as i32) - 5,
+                    (b.width as i32) + 10,
+                    (b.height as i32) + 10,
+                );
+                pylon_spawn_in_world_dust(rng, dust, ctx, world, b.pylon_style, rect);
+            }
         }
         _ => {}
     }
+}
+
+/// `TeleportPylonsSystem.SpawnInWorldDust` (`TeleportPylonsSystem.cs:338-404`):
+/// pylon-type colour table (`(TeleportPylonType)(byte)tileStyle`), one type-43
+/// dust (alpha 254, scale 0.5), then `velocity *= 0.1`, `velocity.Y -= 0.2`.
+fn pylon_spawn_in_world_dust(
+    rng: &mut UnifiedRandom,
+    dust: &mut DustPool,
+    ctx: &SpawnCtx,
+    world: &World,
+    tile_style: i32,
+    rect: (i32, i32, i32, i32),
+) {
+    let (r, g, b) = match tile_style as u8 {
+        0 | 9 | 10 => (0.05f32, 0.8f32, 0.3f32),
+        1 => (0.7, 0.8, 0.05),
+        2 => (0.5, 0.3, 0.7),
+        3 => (0.4, 0.4, 0.6),
+        4 => (0.2, 0.2, 0.95),
+        5 => (0.85, 0.45, 0.1),
+        6 => (1.0, 1.0, 1.2),
+        7 => (0.4, 0.7, 1.2),
+        8 => (0.7, 0.7, 0.7),
+        _ => (1.0, 1.0, 1.0),
+    };
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0) as u8;
+    let idx = nd(
+        rng, dust, ctx, world, Vec2::new(rect.0 as f32, rect.1 as f32), rect.2, rect.3,
+        43, 0.0, 0.0, 254, Color::new(byte(r), byte(g), byte(b), 255), 0.5,
+    );
+    let d = dust.slot_mut(idx);
+    d.velocity *= 0.1;
+    d.velocity.y -= 0.2;
 }
 
 /// `PortalHelper.GetPortalColor(int colorIndex)` (`PortalHelper.cs`):
@@ -384,10 +437,10 @@ pub(crate) fn shiny_stone_sparkle(
         rng.next_range(-100, 101) as f32,
         rng.next_range(-100, 101) as f32,
     );
-    vector /= vector.length();
+    vector = xna_normalize(vector);
     vector *= rng.next_range(50, 100) as f32 * 0.04;
     d.velocity = vector;
-    let mut v2 = vector / vector.length();
+    let mut v2 = xna_normalize(vector);
     v2 *= 34.0;
     d.position = Vec2::new(b.cx, b.cy) - v2;
 }
@@ -521,7 +574,7 @@ pub(crate) fn mow_lawn_puff(
     b: &MowLawnDust,
 ) {
     let t = if b.num < 1.0 { 1.0 - b.num } else { b.num - 1.0 };
-    let pos = b.a.lerp(b.b, t);
+    let pos = xna_lerp(b.a, b.b, t);
     let idx = dust.new_dust_direct(
         rng, ctx, world, pos, 0, 0, 31, 0.0, -0.25, 127, Color::default(), 1.0,
     );
@@ -696,7 +749,7 @@ mod tests {
                 0.0, 0.0, 0, Color::default(), 1.0,
             );
             let d = mpool.slot_mut(idx);
-            d.position = b.old_pt.lerp(b.new_pt, num6 as f32 / 11.0);
+            d.position = xna_lerp(b.old_pt, b.new_pt, num6 as f32 / 11.0);
             d.no_gravity = true;
             d.velocity = Vec2::ZERO;
             d.scale = 0.75;
@@ -809,7 +862,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(seed);
         let b0 = TeleportVisualsDust {
             style: 0, time: 0.0, x: 100.0, y: 100.0, width: 20.0, height: 40.0,
-            portal_color_index: 0,
+            portal_color_index: 0, pylon_style: 0,
         };
         teleport_visuals(&mut rng, &mut pool, &c, &w, &b0);
         assert!(active(&pool).is_empty(), "time 0 fails the gate");
@@ -834,7 +887,7 @@ mod tests {
         let c = ctx();
         let b0 = TeleportVisualsDust {
             style: 0, time: 1.0, x: 100.9, y: 200.7, width: 20.0, height: 40.0,
-            portal_color_index: 0,
+            portal_color_index: 0, pylon_style: 0,
         };
         for (style, ty) in [(0, 159), (1, 164)] {
             let b = TeleportVisualsDust { style, ..b0 };
@@ -890,6 +943,54 @@ mod tests {
         assert_eq!(d.scale, 1.2);
         assert_eq!(d.fade_in, 0.4);
         assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+    }
+
+    /// W4-e1 site 16768 — style 9 (pylon) gate pass replays
+    /// `TeleportPylonsSystem.SpawnInWorldDust`: type 43 in the Inflate(5,5)
+    /// hitbox, colour table from `lastTeleportPylonStyleUsed`, alpha 254,
+    /// scale 0.5, velocity ×0.1 then Y −0.2, on the same RNG stream.
+    #[test]
+    fn w4_e1_teleport_pylon_dust_and_stream() {
+        let w = world();
+        let c = ctx();
+        let b = TeleportVisualsDust {
+            style: 9, time: 1.0, x: 100.9, y: 200.7, width: 20.0, height: 40.0,
+            portal_color_index: 0, pylon_style: 0,
+        };
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(5);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b);
+        assert_eq!(active(&pool).len(), 1, "style 9 time 1.0 passes");
+        let mut mpool = DustPool::new();
+        let mut mirror = UnifiedRandom::new(5);
+        let _ = mirror.next_max(100);
+        let idx = mpool.new_dust(
+            &mut mirror, &c, &w, Vec2::new(95.0, 195.0), 30, 50, 43,
+            0.0, 0.0, 254, Color::new(12, 204, 76, 255), 0.5,
+        );
+        let md = mpool.slot_mut(idx);
+        md.velocity *= 0.1;
+        md.velocity.y -= 0.2;
+        let d = pool.slot(0);
+        assert_eq!(d.dust_type, 43);
+        assert_eq!(d.alpha, 254);
+        assert_eq!(d.scale, 0.5);
+        assert_eq!(d.position, md.position);
+        assert_eq!(d.velocity, md.velocity);
+        assert!(d.position.x >= 95.0 && d.position.x < 125.0);
+        assert!(d.position.y >= 195.0 && d.position.y < 245.0);
+        assert_eq!(rng.next_range(0, 1000), mirror.next_range(0, 1000));
+        // Colour table: Snow (6) blue 1.2 clamps to 255; unknown (42 byte) white.
+        let b6 = TeleportVisualsDust { pylon_style: 6, ..b };
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(5);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b6);
+        assert_eq!(pool.slot(0).color, Color::new(255, 255, 255, 255));
+        let b42 = TeleportVisualsDust { pylon_style: 42, ..b };
+        let mut pool = DustPool::new();
+        let mut rng = UnifiedRandom::new(5);
+        teleport_visuals(&mut rng, &mut pool, &c, &w, &b42);
+        assert_eq!(pool.slot(0).color, Color::new(255, 255, 255, 255));
     }
 
     /// W4-e1 site 16754 — style 4 portal colour: portal 0 → hsl(0.12,1,0.5),
