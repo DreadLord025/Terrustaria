@@ -2984,6 +2984,7 @@ mod revenge_tests {
             app.world
                 .signs
                 .iter()
+                .flatten()
                 .any(|s| s.text.starts_with("Tester was slain...\n")),
             "the epitaph landed on the tombstone's sign record"
         );

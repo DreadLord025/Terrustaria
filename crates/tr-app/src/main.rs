@@ -362,7 +362,6 @@ mod npc_ai_style30;
 mod npc_ai_style31;
 mod npc_ai_style32;
 mod npc_ai_style40;
-mod npc_ai_style47;
 mod npc_ai_bat;
 mod npc_ai_eye;
 mod npc_ai_golem;
@@ -689,10 +688,9 @@ mod npc_ai_desert;
 // S1-P-i16: the dart guns' projectile AIs (267/477/478/479/442 aiStyle 1,
 // 443 aiStyle 77, 167-170 aiStyle 34, the 480 flame drop's dust census).
 mod projectile_ai_darts;
-// W4-c10: the BirdDroppings 1080's aiStyle-200 arm (AI_200_BirdDroppings,
-// Projectile.cs:39985-40017 + the HandleMovement :18921-18928 splat) —
-// the aiStyle-24/68 birds' poop shot.
-mod projectile_bird_droppings;
+// W4-c10 BirdDroppings aiStyle-200: the dead duplicate module
+// projectile_bird_droppings.rs is retired (audit 4 q00115) — the live arm
+// (projectile.rs) dispatches to projectile_ai_misc::ai_bird_droppings.
 // W4-d1: the aiStyle-6 powder/fertilizer cloud (10/11/463/1019/1051 —
 // Projectile.cs:24100-24228): the 0.95 decay + 180-tick kill, the one-shot
 // dust burst (the 1051's 50 Next(3) draws stay), the owner-gated Convert

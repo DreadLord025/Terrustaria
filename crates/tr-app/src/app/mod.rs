@@ -1835,7 +1835,7 @@ pub(crate) struct App {
     pub(crate) liquid_clock: tr_core::liquid_draw::LiquidAnimClock,
     /// `CraftingUI._lastFilter` (`CraftingUI.cs:130`): the station filter the
     /// player's right-click on a crafting station installed
-    /// (`Player.GetCraftingFilterForTile`, `Player.cs:33312-33335`, via
+    /// (`Player.GetCraftingFilterForTile`, `Player.cs:33623-33643`, via
     /// `OpenCloseFilter`); `CraftingUI.RecipeFilterHack` exposes it to
     /// `Recipe.UpdateRecipeList` only while the crafting page is up
     /// (`CraftingUI.cs:112-121`) — the port reads it behind the same gate.
@@ -5352,6 +5352,14 @@ impl App {
         // `Main.cs:6725-6728` — the fresh [`App::new`] both install paths
         // build.)
         self.game_paused = false;
+        // c2286 — `Player.Spawn(SpawningIntoWorld)`'s `StartPlayTimer`
+        // (`Player.cs:38039-38046`): the play-time clock starts on entering
+        // the world, not in `App::new` (boot/menu or the `swap_world`
+        // rebuild). `frame.rs` mirrors `UpdatePlayTimer` per
+        // `FocusHelper.AllowCountingPlayerTime` (focused, not in the menu).
+        if self.player.is_some() && self.play_time_started.is_none() {
+            self.play_time_started = Some(std::time::Instant::now());
+        }
         // W4-g66 gap-fill — the session character's appearance lands on the
         // live player (`Main.ActivePlayerFileData.Player`'s colours; the
         // wings-33/38 dust arms read them).
@@ -6460,10 +6468,11 @@ impl App {
         let text = session.state.text.clone();
         match tail {
             KeyboardTail::SignEdit => {
-                let live = self
-                    .player
-                    .as_ref()
-                    .is_some_and(|p| p.sign >= 0 && (p.sign as usize) < self.world.signs.len());
+                let live = self.player.as_ref().is_some_and(|p| {
+                    p.sign >= 0
+                        && tr_core::wld::sections::signs::get(&self.world.signs, p.sign as usize)
+                            .is_some()
+                });
                 if live {
                     self.npc_chat_text = text; // `:1056`
                 }
@@ -6736,6 +6745,15 @@ impl App {
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
+        // c2286 — `Main.ActivePlayerFileData` survives the world swap
+        // (`PlayerFileData._playTime`/`_timer`, `PlayerFileData.cs:143-203`):
+        // fold the running session's elapsed time into the base before the
+        // rebuild so the fresh `App::new`'s re-read `.plr` does not drop it.
+        let carried_play_time_ticks = self.play_time_base_ticks
+            + self
+                .play_time_started
+                .take()
+                .map_or(0, |t| (t.elapsed().as_nanos() / 100) as i64);
         #[cfg(test)]
         order_witness::push("swap_app_new");
         *self = App::new(
@@ -6751,6 +6769,7 @@ impl App {
             audio,
             music,
         );
+        self.play_time_base_ticks = carried_play_time_ticks;
         // W4-c24 seal — the carried per-character halves land back (the
         // `ActivePlayerFileData` survival above). The per-player powers
         // overwrite ONLY their three registry rows; every per-world row
@@ -7017,12 +7036,15 @@ impl App {
             p.apply_team_spawn_position(&world);
         }
         // a15-plr07-3 — `PlayerFileData.GetPlayTime` (`IO/PlayerFileData.cs:
-        // 172-178`): `_playTime + _timer.Elapsed` while the timer runs
-        // (`StartPlayTimer` at character load). The port keeps the loaded
-        // `.plr` value as the base and an `Instant` for the live session;
+        // 172-178`): `_playTime + _timer.Elapsed` while the timer runs.
+        // c2286 — `StartPlayTimer` fires at `Player.Spawn(SpawningIntoWorld)`
+        // (`Player.cs:38039-38046`), not at boot or in the `swap_world`
+        // rebuild: the timer starts in `enter_loaded_world` and the per-frame
+        // `UpdatePlayTimer` pause/resume rides `frame.rs`. The port keeps the
+        // loaded `.plr` value as the base and an `Instant` while running;
         // `saveglue.rs` writes the sum (`Player.cs:55477`).
         let play_time_base_ticks = loaded_character.as_ref().map_or(0, |f| f.play_time_ticks);
-        let play_time_started = player.is_some().then(std::time::Instant::now);
+        let play_time_started: Option<std::time::Instant> = None;
         let mut npcs = Vec::new();
         // The town rooms (`WorldGen.TownManager`, world-file section 9): built
         // from the loaded section so the home re-validation below can consult

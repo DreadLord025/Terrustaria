@@ -2589,4 +2589,54 @@ mod tests {
         );
         assert_eq!(card_hit_id(&l, &favorites, 99_999, false), (None, None));
     }
+
+    #[test]
+    fn c22177_the_card_preview_draws_accessories_and_dyes() {
+        // `UpdateVisibleAccessories`/`UpdateDyes` (`Player.cs:36753-37340`):
+        // Star Cloak (532) in functional slot 3 exposes the back accessory and
+        // Red Dye (1007) its dye shader; `hideVisibleAccessory[3]` hides the
+        // functional item; vanity slot 13 still shows with its default hide.
+        let mut eq = [0u16; 20];
+        eq[3] = 532;
+        let mut dyes = [0u16; 10];
+        dyes[3] = 1007;
+        let acc = crate::render::player_layers::preview_accessory_slots(
+            &eq,
+            &dyes,
+            &[false; 10],
+            false,
+        );
+        assert!(acc.back > 0);
+        assert_eq!(acc.c_back, crate::dye::shader_id_for(1007));
+        let mut hide = [false; 10];
+        hide[3] = true;
+        let hidden = crate::render::player_layers::preview_accessory_slots(
+            &eq,
+            &dyes,
+            &hide,
+            false,
+        );
+        assert_eq!(hidden.back, -1);
+        let mut social = [0u16; 20];
+        social[13] = 532;
+        let acc_social = crate::render::player_layers::preview_accessory_slots(
+            &social,
+            &dyes,
+            &hide,
+            false,
+        );
+        assert!(acc_social.back > 0);
+        assert_eq!(
+            acc_social.c_back,
+            crate::dye::shader_id_for(1007),
+            "vanity slot 13 reads dye slot 3 (`dye[j - 10]`)"
+        );
+        // The appearance carries the hidden flags from the `.plr`.
+        let mut a = save_list::Appearance::default();
+        a.armor[3] = 532;
+        a.dye[3] = 1007;
+        a.hide_visible_accessory[3] = true;
+        assert!(a.hide_visible_accessory[3]);
+        assert_eq!(a.armor_kinds(), [0, 0, 0]);
+    }
 }

@@ -7573,7 +7573,12 @@ impl Player {
                     } else {
                         self.height
                     };
-                    let tc = collision::tile_collision(
+                    // `Player.TileCollision` (`Player.cs:23768-23777`):
+                    // `hoik = !(width <= 16 || num <= 16)` — the small
+                    // transformation hitboxes (Rat/Pixie) do NOT hoik through
+                    // the neighbour-slope exemption (`Collision.cs:2412`/`:2432`).
+                    let hoik = !(self.width <= 16.0 || h <= 16.0);
+                    let tc = collision::tile_collision_hoik(
                         world,
                         [pos1.0, pos1.1],
                         vector,
@@ -7581,6 +7586,7 @@ impl Player {
                         h,
                         true,
                         true,
+                        hoik,
                     );
                     if tc.vel == vector {
                         can_snap = Self::try_allowing_snapping_to_position(
@@ -8569,6 +8575,53 @@ impl Player {
     /// `GrabDelayForAllPlayers` (the item pool is the sim's).
     pub(crate) fn take_poop(&mut self) -> Option<(i32, f32, f32)> {
         self.pending_poop.take()
+    }
+
+    /// `Player.ItemCheck`'s Bone Glove 3245 tail (`Player.cs:44040-44046`):
+    /// `if (boneGloveItem != null && !boneGloveItem.IsAir && boneGloveTimer ==
+    /// 0 && itemAnimation > 0 && sItem.damage > 0) { boneGloveTimer = 60; ...
+    /// Vector2 vector = DirectionTo(ApplyRangeCompensation(0.2f, center,
+    /// Main.MouseWorld)) * 10f; Projectile.NewProjectile(..., 532, 25, 5f,
+    /// whoAmI); }`. Arms the 60-tick timer and returns the spawn
+    /// `(center_x, center_y, vx, vy)`; the caller owns the projectile pool.
+    pub(crate) fn take_bone_glove_throw(
+        &mut self,
+        item_animation: bool,
+        held_damage: i32,
+        mouse_world: Vec2,
+    ) -> Option<(f32, f32, f32, f32)> {
+        if !self.bone_glove_item
+            || self.bone_glove_timer != 0
+            || !item_animation
+            || held_damage <= 0
+        {
+            return None;
+        }
+        self.bone_glove_timer = 60;
+        let (cx, cy) = self.center();
+        let center = Vec2::new(cx, cy);
+        // `Player.ApplyRangeCompensation(0.2f, Center, Main.MouseWorld)`
+        // (`Player.cs:42988-42998`), `SafeNormalize(Vector2.Zero)` (`Utils.cs:1928`).
+        let v = mouse_world - center;
+        let mut dir = if v == Vec2::ZERO || v.x.is_nan() || v.y.is_nan() {
+            Vec2::ZERO
+        } else {
+            v / v.length()
+        };
+        dir.y -= 1.0;
+        let comp = (v.length() / 700.0).powf(2.0) * 700.0;
+        let target = Vec2::new(
+            mouse_world.x + (0.0 - dir.x) * comp * 0.2,
+            mouse_world.y + dir.y * comp * 0.2,
+        );
+        // `Entity.DirectionTo` (`Entity.cs:205-208`) * 10f (`Vector2.Normalize`).
+        let aim = target - center;
+        let vel = if aim == Vec2::ZERO || aim.x.is_nan() || aim.y.is_nan() {
+            Vec2::ZERO
+        } else {
+            aim / aim.length() * 10.0
+        };
+        Some((cx, cy, vel.x, vel.y))
     }
 
     /// Takes the tick's queued spark spawn requests (the `Main.dust`
@@ -12706,6 +12759,37 @@ impl Player {
     /// lands. The setter (`:3348-3357`) has no C# caller — not ported.
     pub fn mounted_top(&self) -> (f32, f32) {
         (self.x + self.width * 0.5, self.y + self.height_offset_hitbox_center())
+    }
+
+    /// `Player.HandPosition` (`Player.cs:4176-4203`): the held-item anchor.
+    /// Every mount's `HandPosition` delegate is `DelegateMethods.Mount.
+    /// NoPosition` (`Mount.cs:2254-2488`), which yields a null position, so the
+    /// computed arm always wins: `Main.OffsetsPlayerOnhand[bodyFrame.Y / 56] *
+    /// 2`, facing mirrored to the 40-wide body frame and gravity mirrored to
+    /// its 56 height, the `(bodyFrame.Width - width, bodyFrame.Height - 42)/2`
+    /// shift, `-(20, 42)/2`, `MountedCenter`, the mount-54 item nudge, then
+    /// `RotatedRelativePoint`.
+    pub fn hand_position(&self) -> Vec2 {
+        const OFFSETS_PLAYER_ONHAND: [[f32; 2]; 20] = [
+            [6.0, 19.0], [5.0, 10.0], [12.0, 10.0], [13.0, 17.0], [12.0, 19.0],
+            [5.0, 10.0], [7.0, 17.0], [6.0, 16.0], [6.0, 16.0], [6.0, 16.0],
+            [6.0, 17.0], [7.0, 17.0], [7.0, 17.0], [7.0, 17.0], [8.0, 17.0],
+            [9.0, 16.0], [9.0, 12.0], [8.0, 17.0], [7.0, 17.0], [7.0, 17.0],
+        ];
+        let row = OFFSETS_PLAYER_ONHAND[(self.body_frame as usize).min(19)];
+        let mut vector = Vec2::new(row[0] * 2.0, row[1] * 2.0);
+        if self.facing != 1 {
+            vector.x = 40.0 - vector.x;
+        }
+        if self.grav_dir != 1.0 {
+            vector.y = 56.0 - vector.y;
+        }
+        vector -= Vec2::new(40.0 - self.width, 56.0 - 42.0) / 2.0;
+        let (mcx, mcy) = self.mounted_center();
+        let pos = Vec2::new(mcx, mcy) + (Vec2::new(-10.0, -21.0) + vector);
+        let pos = pos
+            + crate::player_lights::item_position_offset_from_mount(self, self.held_item_kind);
+        self.rotated_relative_point(pos, 0)
     }
 
     /// `Player.GetBannerBuffEffect(NPC, out effect)` (`Player.cs:20623-20626`)
@@ -48797,6 +48881,32 @@ mod tests {
             !vanity.blood_moon_monolith_shader,
             "ResetEffects clears bloodMoonMonolithShader"
         );
+    }
+
+    /// c12956 — the Bone Glove 3245 ItemCheck tail (`Player.cs:44040-44046`):
+    /// the throw arms the 60-tick timer once, only while the swing is live and
+    /// the held item deals damage, and returns `Center` + the aimed
+    /// `DirectionTo(ApplyRangeCompensation(0.2f, center, mouse)) * 10f`.
+    #[test]
+    fn bone_glove_throw_arms_timer_and_aims_ten_px_per_tick() {
+        let mut p = player_with_accessory(3245);
+        let (cx, cy) = p.center();
+        let mouse = Vec2::new(cx + 100.0, cy);
+        assert!(p.take_bone_glove_throw(true, 10, mouse).is_none() == false);
+        assert_eq!(p.bone_glove_timer, 60, "the throw arms boneGloveTimer = 60");
+        assert!(
+            p.take_bone_glove_throw(true, 10, mouse).is_none(),
+            "the timer blocks a second throw"
+        );
+        let mut q = player_with_accessory(3245);
+        assert!(q.take_bone_glove_throw(false, 10, mouse).is_none(), "no swing");
+        assert!(q.take_bone_glove_throw(true, 0, mouse).is_none(), "sItem.damage <= 0");
+        assert_eq!(q.bone_glove_timer, 0);
+        let mut r = player_with_accessory(3245);
+        let (sx, sy, vx, vy) = r.take_bone_glove_throw(true, 10, mouse).expect("throw");
+        assert_eq!((sx, sy), (cx, cy), "spawn at Center");
+        assert!((vx * vx + vy * vy).sqrt() - 10.0 < 1e-3, "speed 10");
+        assert!(vx > 0.0, "aims toward the mouse");
     }
 
     #[test]

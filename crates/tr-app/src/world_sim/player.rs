@@ -929,6 +929,13 @@ macro_rules! drain_hurt_tail {
                             $app.rngs.stream(crate::app::RngKey::UpdatePlayers),
                         );
                     }
+                    // p00173 c5669/c5670 — freeze the hit-moment NPC centers
+                    // on the queued retaliate request (`Player.cs:38783` reads
+                    // `Main.npc[n].Center` inline inside `Hurt`; NPCs do not
+                    // move during the `UpdatePlayers` pass, so this pass-tail
+                    // snapshot equals the hit-moment centers). Only fills a
+                    // request without one yet.
+                    $p.snapshot_retaliate_npcs(&$app.npcs);
                     while let Some(req) = $p.take_retaliate() {
                         // S1-C-7 wave B — the retaliate block
                         // (`Player.cs:38769-38896`): the fall/petrify lane's hit

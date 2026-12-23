@@ -771,10 +771,11 @@ impl App {
                                         rp, &sm.text, color,
                                     );
                                 }
-                                self.chat.new_text_wire(
+                                self.chat.new_text_wire_rng(
                                     format!("{} {}", crate::chat::name_tag(&name), sm.text),
                                     sm.text.clone(),
                                     color,
+                                    self.rngs.global(),
                                 );
                             }
                             for peer in 1..255u32 {
@@ -903,7 +904,7 @@ impl App {
                                 // (`ChatHelper.cs:46-63`): every client (the
                                 // Host&Play host's own player is a client of
                                 // its server, so its log shows the line).
-                                self.chat.new_text(text, color);
+                                self.chat.new_text_rng(text, color, self.rngs.global());
                                 server.broadcast(&msg);
                             } else {
                                 // `ChatHelper.SendChatMessageToClient`
@@ -1048,8 +1049,12 @@ impl App {
         if let Some(rp) = self.remote_players.get_mut(&from) {
             crate::ui::chat_overhead::arm_remote_overhead(rp, &text, color);
         }
-        self.chat
-            .new_text_wire(format!("{} {text}", crate::chat::name_tag(name)), text.clone(), color);
+        self.chat.new_text_wire_rng(
+            format!("{} {text}", crate::chat::name_tag(name)),
+            text.clone(),
+            color,
+            self.rngs.global(),
+        );
         server.broadcast(&S2c::NetModule {
             module: module_id::TEXT,
             body: ServerMessage {
@@ -1102,7 +1107,7 @@ impl App {
                 } else {
                     sm.text
                 };
-                self.chat.new_text(text, color);
+                self.chat.new_text_rng(text, color, self.rngs.global());
             }
             module_id::PING => {
                 // `NetPingModule.Deserialize` on a peer (16-28;

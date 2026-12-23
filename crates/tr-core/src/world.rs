@@ -26,12 +26,13 @@ pub struct World {
     /// `TileEntity.ByID`/`ByPosition` (`TileEntity.cs:21-23`) — the placed
     /// tile entities and their position book (`crate::tile_entities`).
     pub tile_entities: crate::tile_entities::TileEntities,
-    /// `Main.sign[0..31999]` (`Sign.cs:5`, `SaveSigns:1678`): the placed signs.
-    /// The store holds exactly the non-null signs in slot order, which is the
-    /// whole observable state of the C# array — `LoadSigns` defines every slot,
-    /// so the null slots carry nothing. The section's fix-up halves live in
+    /// `Main.sign[0..31999]` (`Sign.cs:5`, `SaveSigns:1678`): the placed signs
+    /// as a sparse slot array — index = the C# array slot, `None` = the C#
+    /// null slot (trailing nulls trimmed). The slot id is stable across
+    /// `Sign.KillSign`/`Sign.TextSign` and is the wire/save identity
+    /// (`MessageBuffer.cs:2439-2481`). The section's fix-up halves live in
     /// `crate::wld::sections::signs`.
-    pub signs: Vec<crate::wld::sections::WldSign>,
+    pub signs: Vec<Option<crate::wld::sections::WldSign>>,
     /// `PressurePlateHelper.PressurePlatesPressed`
     /// (`LoadWeightedPressurePlates:3373`): the pressed plates, points only —
     /// the `bool[255]` pressure arrays are rebuilt on load and never persist.
@@ -79,8 +80,7 @@ pub struct World {
     /// the random-style stickiness cache `TileObject.CanPlace` reads
     /// (`TileObject.cs:764-792`/:796-824). `None` = the C# null static (the
     /// null-create :764-767 zero-initialises); the only writer is the
-    /// `onlyCheck` preview writeback (:826-837), which the port does not run,
-    /// so production stays `None`.
+    /// `onlyCheck` preview writeback (:831-842, [`crate::tileobject::can_place_preview`]).
     pub tile_object_random_cache: Option<crate::tileobject::RandomCache>,
     /// `WorldGen.AllowedToSpreadInfections` (`WorldGen.cs:71502-71507`):
     /// set by the `update_world` caller from the journey
@@ -1030,7 +1030,7 @@ pub struct World {
     /// the tier-1 wave-4 status lookup (`:992`). Runtime-only.
     pub dd2_dead_goblin_spots: Vec<(f32, f32)>,
     /// `Main.invasionType` (`Main.cs:2015`): 1 = the Goblin Army, 2 = Frost
-    /// Legion, 3 = Pirates, 4 = Martians (`[`Self::invasion_goblins`]` is the
+    /// Legion, 3 = Pirates, 4 = Martians ([`Self::invasion_goblins`] is the
     /// derived `== 1` mirror).
     pub invasion_type: i32,
     /// `Main.invasionSizeStart` (`Main.cs:64457`): the initial invasion

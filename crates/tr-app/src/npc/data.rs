@@ -7924,20 +7924,20 @@ impl NpcKind {
             NpcKind::DungeonGuardian => (80.0, 102.0), // :9654-9655
             // W4-d38 b7 — SetDefaults width/height rows.
             NpcKind::SlimeRibbonWhite => (24.0, 18.0),
-            NpcKind::SlimeRibbonYellow => (21.0, 16.0),
-            NpcKind::SlimeRibbonGreen => (25.0, 18.0),
-            NpcKind::SlimeRibbonRed => (20.0, 15.0),
+            NpcKind::SlimeRibbonYellow => (24.0, 18.0),
+            NpcKind::SlimeRibbonGreen => (24.0, 18.0),
+            NpcKind::SlimeRibbonRed => (24.0, 18.0),
             NpcKind::BunnyXmas => (18.0, 20.0),
             // W4-d38 b6 — SetDefaults width/height rows.
             NpcKind::DemonEyeSpaceship => (30.0, 32.0),
             NpcKind::SkeletonTopHat => (18.0, 40.0),
             NpcKind::SkeletonAstonaut => (18.0, 40.0),
-            NpcKind::SkeletonAlien => (18.0, 42.0),
+            NpcKind::SkeletonAlien => (18.0, 40.0),
             NpcKind::PumpkingBlade => (80.0, 80.0),
             // W4-d38 b5 — SetDefaults width/height rows.
             NpcKind::SlimeMasked => (24.0, 18.0),
             NpcKind::BunnySlimed => (18.0, 20.0),
-            NpcKind::HoppinJack => (37.0, 30.0),
+            NpcKind::HoppinJack => (34.0, 28.0),
             NpcKind::Ghost => (24.0, 44.0),
             NpcKind::DemonEyeOwl => (30.0, 32.0),
             // W4-d38 b4 — SetDefaults width/height rows.

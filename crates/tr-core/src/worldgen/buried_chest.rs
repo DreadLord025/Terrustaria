@@ -186,6 +186,12 @@ pub(crate) struct BuriedChestPlace {
     /// rewrites the chest to kind 467 (`:36595-36611`, `:36617-36621`), so the
     /// stocking hook can gate the 467 tail on the C# condition (c4855-c4858).
     pub flag12: bool,
+    /// `flag2` (`WorldGen.cs:36480-36504`): the ice-family arm — the resolved
+    /// `21:11`/`467:24` style disjuncts, the ice-floor probe inside the depth
+    /// window, and the `flag21` notTheBees beach-band disjunct
+    /// (`:36465-36479`). Carried to the stocking hook as
+    /// `chest_stock::ChestCtx::flag2` (q00170).
+    pub flag2: bool,
 }
 
 /// `WorldGen.AddBuriedChest` (`WorldGen.cs:36293-37984`), the placement
@@ -401,6 +407,7 @@ pub(crate) fn add_buried_chest(
             // sets (not carried here) and draws no RNG.
         }
         // `:36480-36504` — the ice arm (flag2).
+        let mut flag2 = false;
         let floor_kind = world.tile(i, k).map_or(0, |t| t.kind);
         if (chest_tile_type == 21 && chest_style == 11)
             || (chest_tile_type == 467 && chest_style == 24)
@@ -409,6 +416,7 @@ pub(crate) fn add_buried_chest(
                 && num7 <= world.height - 205
                 && ((matches!(floor_kind, 147 | 161 | 162 | 197)) | flag21))
         {
+            flag2 = true;
             if chest_tile_type == 21 {
                 num9 = 11;
             }
@@ -579,6 +587,7 @@ pub(crate) fn add_buried_chest(
                 hell: flag14,
                 plain_wood: flag,
                 flag12,
+                flag2,
                 main_item,
             });
         }
@@ -712,9 +721,9 @@ pub(crate) fn pass_surface_chests(
                 // The stocking hook takes BOTH the caller's `chestStyle`
                 // argument (`:36435`, `:36439`, `:36505`, `:36531`, `:37219`)
                 // and the resolved `num9` (`p.style`, `:36542-36613`).
-                super::chest_stock::stock_placed_chest_plain_flag12(
+                super::chest_stock::stock_placed_chest_resolved(
                     world, stock.as_deref_mut(), rng, p.x, p.y, caller_style, p.style, p.kind,
-                    p.main_item, true, Some(p.plain_wood), p.flag12,
+                    p.main_item, true, Some(p.plain_wood), p.flag12, p.flag2,
                 );
                 flag = true;
             } else {

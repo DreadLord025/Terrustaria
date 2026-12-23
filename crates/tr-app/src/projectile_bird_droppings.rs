@@ -1,3 +1,8 @@
+//! RETIRED (audit 4 q00115 / a07-bird-01-1): dead duplicate of the live
+//! `projectile_ai_misc::ai_bird_droppings` (the aiStyle-200 arm in
+//! `projectile.rs` dispatches there). This module is no longer declared in
+//! `main.rs`; the body and its witnesses stay on disk only as a record.
+//!
 //! W4-c10 — the BirdDroppings 1080's projectile AI: `AI()`'s
 //! `else if (this.aiStyle == 200)` dispatch (`Projectile.cs:37376-37379`)
 //! into `AI_200_BirdDroppings` (`Projectile.cs:40654-40690`), the shot the

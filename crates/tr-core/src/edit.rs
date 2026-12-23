@@ -12,7 +12,9 @@ mod place;
 pub use place::{
     place_alch, place_chest, place_item_tile, place_item_tile_kills,
     place_item_tile_kills_with_rng, place_item_tile_kills_with_rng_players,
-    place_item_tile_kills_with_rng_players_full, place_item_tile_with_rng, place_object,
+    place_item_tile_kills_with_rng_players_forced,
+    place_item_tile_kills_with_rng_players_full, place_item_tile_kills_with_rng_players_full_tracked,
+    place_item_tile_with_rng, place_object,
     place_object_with_landed, place_object_with_landed_rng, place_tile, place_tile_forced,
     place_tile_with_entities, place_torch,
 };

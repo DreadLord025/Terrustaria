@@ -2191,7 +2191,8 @@ pub(crate) fn style98_cultist_particle_pair_526(p: &Projectile, world: &World, d
 /// case-0 body (position re-rolled to Centre − spin·Next(10,21), velocity
 /// spin.RotatedBy(+π/2)·6) vs case-1 (position kept, velocity
 /// spin.RotatedBy(−π/2)·3); then scale = 0.5 + NextFloat, fadeIn 0.5. The
-/// `customData = Centre` write is the pool's dropped field.
+/// `customData = Centre` write (`:34566`) feeds the type-229 Vector2
+/// follower (`Dust::custom_vec`, `Dust.cs:901-920`; only the case-0 229).
 fn vortex_dissolve_dust(
     world: &World,
     d: &mut ProjDust,
@@ -2224,6 +2225,9 @@ fn vortex_dissolve_dust(
     }
     dust.scale = 0.5 + d.rng.next_float();
     dust.fade_in = 0.5;
+    if reroll {
+        dust.custom_vec = Some(center); // `:34566` customData = Center (229)
+    }
 }
 
 /// `:34553-34582` — the 578/579 Vortex markers' dissolve twin switch
@@ -2477,7 +2481,8 @@ pub(crate) fn style126_column_rise(p: &Projectile, world: &World, d: &mut ProjDu
 /// selects the burst/plume position rewrite (the :36584-36601 tail keeps the
 /// spawn position); `vel_mul` is (0.3,2) for the burst/plume, (0.6,1.5)
 /// for the tail; `add_sign2` is the burst/plume's vel.Y += 2·sign (the
-/// tail omits it). customData = num939 dropped.
+/// tail omits it). customData = num974 is stored in `Dust::custom_int`
+/// (1 when sign != -1, 0 when sign == -1; `:36517`).
 #[allow(clippy::too_many_arguments)]
 fn column_select_dust(
     p: &Projectile,
@@ -2504,6 +2509,7 @@ fn column_select_dust(
         let (cx, cy) = p.center();
         dust.position = Vec2::new(cx, cy + p.h * 0.5 * (-sign) as f32);
     }
+    dust.custom_int = Some(if sign == -1 { 0 } else { 1 }); // `:36517`/`:36599` customData = num974
     if sign == -1 && d.rng.next_range(0, 4) != 0 {
         dust.velocity.y -= 0.2;
     }
@@ -2541,7 +2547,8 @@ pub(crate) fn style126_column_plume(p: &Projectile, world: &World, d: &mut ProjD
 /// lerps to vector157.Y at 0.5, vel ×5, vel.Y −3, position.X = Centre.X,
 /// noGravity FALSE, noLight, fadeIn 0.4, scale ×0.3; else: vel =
 /// DirectionFrom(dust.position)·|vel|·0.25 (the UNGUARDED normalize of
-/// Centre − dustpos); then vel.Y ×= −sign. customData dropped.
+/// Centre − dustpos); then vel.Y ×= −sign. customData = num974 rides
+/// `Dust::custom_int` (1 when sign != -1, 0 when sign == -1; `:36581`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn style126_column_body(
     p: &Projectile,
@@ -2576,6 +2583,7 @@ pub(crate) fn style126_column_body(
                 dust.velocity = dir * dust.velocity.length() * 0.25;
             }
             dust.velocity.y *= (-sign) as f32;
+            dust.custom_int = Some(if sign == -1 { 0 } else { 1 }); // `:36581` customData = num974
         }
     }
 }

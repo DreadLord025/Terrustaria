@@ -11,8 +11,8 @@
 # are extracted with ZERO substitutions — byte-for-byte the decompiled source.
 # The ONE rename is on the RNG type only: the verbatim `UnifiedRandom` class is
 # emitted as `UnifiedRandomCore` so the harness's `UnifiedRandom` shim can wrap
-# it (real Knuth stream) or replay the port's xorshift stream (differential
-# mode). The algorithm body is untouched.
+# it (both DIFF and REAL now replay this real Knuth stream after A1-1). The
+# algorithm body is untouched.
 #
 # SquareWallFrame (called by PlaceWall) is NOT extracted: it is a visual
 # wall-framing pass the port defers (tile_runner.rs place_wall doc), and wall
@@ -88,8 +88,8 @@ parts.append("}\n")
 
 # ---- UnifiedRandom: the real genRand type (verbatim algorithm, renamed) ------
 # The class is renamed UnifiedRandom -> UnifiedRandomCore so the harness shim
-# `UnifiedRandom` can wrap it (real Knuth stream) or replay the port's xorshift
-# stream (differential mode). The algorithm body is byte-for-byte untouched.
+# `UnifiedRandom` can wrap it (both DIFF and REAL replay this real Knuth
+# stream after A1-1). The algorithm body is byte-for-byte untouched.
 ur = read_src(DEC / "Terraria/Utilities/UnifiedRandom.cs")
 ur = ur.replace("public class UnifiedRandom", "public class UnifiedRandomCore")
 ur = ur.replace("public UnifiedRandom()", "public UnifiedRandomCore()")

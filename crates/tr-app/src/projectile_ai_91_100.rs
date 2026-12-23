@@ -117,6 +117,7 @@
 use glam::Vec2;
 use tr_core::World;
 use tr_core::loot::DropRng;
+use tr_core::particles::{DustPool, SpawnCtx};
 
 use crate::npc::Npc;
 // The later styles' scans share these helpers (93/99/100); the wave lands
@@ -407,7 +408,13 @@ pub(crate) fn nail_kill(p: &mut Projectile, rng: &mut dyn DropRng, local_owner: 
 /// the taken branch's `RotatedByRandom(2π)` pair + `Dust.NewDust`'s six
 /// internal draws) runs every tick; the
 /// `Lighting.AddLight` (`:33509-33512`) is the light-layer skip.
-pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
+pub(crate) fn ai_coin_portal(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     // `:33432-33439` — the frame machine.
     p.frame_counter += 1;
     if p.frame_counter >= 4 {
@@ -488,13 +495,14 @@ pub(crate) fn ai_coin_portal(p: &mut Projectile, rng: &mut dyn DropRng) {
     // `:33500-33508` — the tail dust gate: the Next(3) ALWAYS draws; the
     // taken branch's `UnitY.RotatedByRandom(6.2831854820251465)` pair
     // (`:33504`) and the `Dust.NewDust(..., 0, 0, 246)` six internal draws
-    // (`:33505`) draw too (the dust body and its position/velocity writes
-    // are the dust-layer skip).
+    // (`:33505`) ride the live emitter (c19019).
     if p.alpha < 90 && rng.next_range(0, 3) == 0 {
-        // `Utils.cs:1777-1780` — TWO NextDouble scaled by the f32 2π literal.
-        let _ = rng.next_double() * 6.2831854820251465
-            - rng.next_double() * 6.2831854820251465;
-        new_dust_draws_typed(rng, 246, 0, 0);
+        let mut d = crate::projectile_dust::ProjDust {
+            pool: &mut *dust,
+            ctx: dust_ctx,
+            rng: &mut *rng,
+        };
+        crate::projectile_dust::style94_coin_portal_spark_518(p, world, &mut d);
     }
     // `:33509-33512` — Lighting.AddLight: the light-layer skip (module doc).
 }
@@ -804,7 +812,13 @@ pub(crate) fn toxic_bubble_kill(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// taken branch's `Dust.NewDust(..., 170)` spends six internal draws, the
 /// body skips), the 0.008 gravity. The dust's `(800 - ai[0]) / 800 + 0.1`
 /// scale feeds only the skipped body.
-pub(crate) fn ai_ichor_splash(p: &mut Projectile, rng: &mut dyn DropRng) {
+pub(crate) fn ai_ichor_splash(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     // `:33556-33560` — the age + kill.
     p.ai[0] += 0.6;
     if p.ai[0] > 500.0 {
@@ -812,14 +826,14 @@ pub(crate) fn ai_ichor_splash(p: &mut Projectile, rng: &mut dyn DropRng) {
         p.active = false;
         p.time_left = 0;
     }
-    // `:33561-33579` — the 2-iteration dust gate.
-    for _ in 0..2 {
-        if rng.next_range(0, 3) != 0 {
-            // `:33565` — `Dust.NewDust(position, width, height, 170)`: six
-            // internal draws (170 is not in the `Dust.cs:221` list); the
-            // dust body (position/velocity/scale writes) is the skip.
-            new_dust_draws_typed(rng, 170, p.w as i32, p.h as i32);
-        }
+    // `:33561-33579` — the 2-iteration dust gate on the live pool (c19019).
+    {
+        let mut d = crate::projectile_dust::ProjDust {
+            pool: &mut *dust,
+            ctx: dust_ctx,
+            rng: &mut *rng,
+        };
+        crate::projectile_dust::style96_ichor_puffs_524(p, world, &mut d);
     }
     // `:33580` — the gravity.
     p.vel.y += 0.008;
@@ -966,7 +980,13 @@ pub(crate) fn ai_flying_piggy(
 /// then each dust's scale draws ONE `NextFloat` (`:33706`) — the bodies
 /// skip. The spawner (`NPC.cs:36863`/`:36874`/`:36885`) packs the target
 /// into ai0/ai1.
-pub(crate) fn ai_cultist_particle(p: &mut Projectile, rng: &mut dyn DropRng) {
+pub(crate) fn ai_cultist_particle(
+    p: &mut Projectile,
+    rng: &mut dyn DropRng,
+    world: &World,
+    dust: &mut DustPool,
+    dust_ctx: &SpawnCtx,
+) {
     // `:33689-33694` — the arrival kill.
     let center = Vec2::from(p.center());
     let mut value7 = Vec2::new(p.ai[0], p.ai[1]) - center;
@@ -979,11 +999,14 @@ pub(crate) fn ai_cultist_particle(p: &mut Projectile, rng: &mut dyn DropRng) {
     // `:33696-33698` — the 15-speed seek, the 0.1 lerp.
     value7 = safe_normalize(value7) * 15.0;
     p.vel = p.vel.lerp(value7, 0.1);
-    // `:33699-33707` — the 2-dust trail: `Dust.NewDust`'s internals (with
-    // the type-228 tweak), then ONE NextFloat scale per dust.
-    for _ in 0..2 {
-        new_dust_draws_typed(rng, 228, 0, 0);
-        let _ = rng.next_float();
+    // `:33699-33707` — the 2-dust trail on the live pool (c19019).
+    {
+        let mut d = crate::projectile_dust::ProjDust {
+            pool: &mut *dust,
+            ctx: dust_ctx,
+            rng: &mut *rng,
+        };
+        crate::projectile_dust::style98_cultist_particle_pair_526(p, world, &mut d);
     }
 }
 
@@ -1858,6 +1881,16 @@ mod tests {
         }
     }
 
+    /// The on-screen spawn ctx for the live dust emitters (c19019).
+    fn on_ctx() -> tr_core::particles::SpawnCtx {
+        tr_core::particles::SpawnCtx {
+            screen_position: Vec2::ZERO,
+            screen_size: Vec2::new(8192.0, 4096.0),
+            max_dust_to_draw: 6000,
+            ..tr_core::particles::SpawnCtx::default()
+        }
+    }
+
     fn proj(kind: u16) -> Projectile {
         let d = proj_data(kind).expect("the rowed kind");
         let mut p = Projectile::default();
@@ -2283,9 +2316,12 @@ mod tests {
     fn w4_d10_s94_the_portal_phases_and_fountain() {
         let mut p = proj(518);
         p.vel = Vec2::new(4.0, 0.0);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
         let mut rng = CensusRng::default();
         for _ in 0..40 {
-            ai_coin_portal(&mut p, &mut rng);
+            ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         }
         assert_eq!(p.ai[0], 40.0);
         assert_eq!(p.alpha, 55, "255 - 5*40");
@@ -2314,16 +2350,16 @@ mod tests {
         // (alpha feeds only the `:33500` gate).
         p.alpha = 200;
         for _ in 0..20 {
-            ai_coin_portal(&mut p, &mut rng);
+            ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         }
         assert_eq!(p.ai[0], 60.0);
         assert_eq!(p.vel, Vec2::ZERO);
         // The fountain: 61-69 count localAI[0] 1..9; the 10th tick drops.
         for _ in 0..9 {
-            ai_coin_portal(&mut p, &mut rng);
+            ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         }
         assert!(p.wants_coin_drop.is_none(), "9 ticks < the 10 cadence");
-        ai_coin_portal(&mut p, &mut rng);
+        ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         let (x, y, vx, vy) = p.wants_coin_drop.expect("the 10th tick drops");
         assert_eq!((x, y), (1616.0, 816.0), "the truncated centre");
         // CensusRng floats are 0: angle 0, speed 0.5 → UnitY*(3,2)*0.5 - Y.
@@ -2340,7 +2376,7 @@ mod tests {
         // The 240 kill: the scale shrinks 1/30 per tick past 210.
         p.ai[0] = 239.0;
         p.wants_coin_drop = None;
-        ai_coin_portal(&mut p, &mut rng);
+        ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         assert!(!p.active);
         assert_eq!(p.time_left, 0);
         assert!(p.scale < 1.0);
@@ -2354,11 +2390,14 @@ mod tests {
         let mut p = proj(518);
         p.ai[0] = 50.0; // the hold phase (41-60) — no coin draws
         p.alpha = 200;
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
         let mut rng = CensusRng::default();
-        ai_coin_portal(&mut p, &mut rng);
+        ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         assert!(rng.ranges.is_empty() && rng.floats == 0, "alpha >= 90 skips");
         p.alpha = 80;
-        ai_coin_portal(&mut p, &mut rng);
+        ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         // CensusRng: Next(3) → 0 (taken) + the 2-float rotation pair + the
         // six internal `Dust.NewDust(..., 0, 0, 246)` draws.
         assert_eq!(
@@ -2410,7 +2449,10 @@ mod tests {
             double_draws: 0,
             float_draws: 0,
         };
-        ai_coin_portal(&mut p, &mut rng);
+        let w = World::new("t".into(), 300, 200);
+        let ctx = on_ctx();
+        let mut pool = tr_core::particles::DustPool::new();
+        ai_coin_portal(&mut p, &mut rng, &w, &mut pool, &ctx);
         let (_, _, vx, vy) = p.wants_coin_drop.expect("the coin drop");
         assert_eq!(rng.double_draws, 2, "TWO NextDouble for the rotation");
         assert_eq!(rng.float_draws, 1, "ONE NextFloat for the speed");

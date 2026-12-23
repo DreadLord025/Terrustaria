@@ -15,9 +15,9 @@
 #   parity_diff.wld, parity_tiles.bin           WorldGenParityHarness DIFF
 #   parity_real.wld                             WorldGenParityHarness REAL
 #
-# DIFF replays the port's seed-42 xorshift stream. The state is the pinned
-# `S1_A_7_PORT_SEED42_STATE` from crates/tr-core/src/worldgen/tile_runner.rs
-# (0xbdd732262feb6e95); `ulong.Parse` takes it in decimal.
+# DIFF and REAL both replay the Knuth UnifiedRandom(42) stream (A1-1: the
+# port's pass stream is the same Knuth algorithm; tile_runner.rs
+# `S1_A_7_PARITY_SEED`). The seed is a plain C# int (`int.Parse`).
 
 [CmdletBinding()]
 param(
@@ -64,7 +64,7 @@ try {
 
     if ($Force -or ($missing -contains 'parity_diff.wld') -or ($missing -contains 'parity_tiles.bin')) {
         Write-Host 'ensure_fixtures: WorldGenParityHarness DIFF -> parity_diff.wld, parity_tiles.bin'
-        & dotnet run --project (Join-Path $repo 'tools/WorldGenParityHarness') -- $out diff 13679457532755275413
+        & dotnet run --project (Join-Path $repo 'tools/WorldGenParityHarness') -- $out diff 42
         if ($LASTEXITCODE -ne 0) { throw "WorldGenParityHarness (diff) failed (exit $LASTEXITCODE)" }
     }
 

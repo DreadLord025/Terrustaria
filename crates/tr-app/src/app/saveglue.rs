@@ -1306,7 +1306,6 @@ impl App {
     /// the IMMEDIATE `StopWaterfallAmbienceAudio`/`StopTrackedSounds` halves
     /// are wired below (the W4-g24/g73 quit-stop keep-one: ONE `:6650`
     /// call site, the g24 seam set + this branch's tracked drain).
-    /// are wired below (W4-g24 doc-sweep).
     pub(crate) fn save_and_quit(&mut self) {
         // `WorldGen.cs:6649`: `SoundEngine.PlaySound(11)` — through the menu
         // single-voice route (`LegacySoundPlayer.cs:760-768` case 11 stops
@@ -1556,14 +1555,13 @@ impl App {
     /// `TryCreatingDirectory`s it, and writes
     /// `<that folder>/ActiveWorldFileData.MapFileName.map`. The port used to
     /// always write `<world>.map` beside the `.trwld`, so a retail-named world
-    /// never produced the per-player file the C# load side reads first. The
-    /// world-adjacent sidecar stays the fallback when no `.plr` is parked
-    /// (`play_player == None`).
+    /// never produced the per-player file the C# load side reads first.
     /// `MapHelper.SaveMap` (`MapHelper.cs:3031`): write the explored map into
     /// the ACTIVE player's folder (`WorldMap.TryGetMapPath`, `WorldMap.cs:
-    /// 234-243` — K5-7), falling back to the legacy `<world>.map` beside the
-    /// `.trwld` only when no player is selected. Gated on `Main.mapEnabled`
-    /// (`MapHelper.cs:3033`).
+    /// 234-243` — K5-7), and — like `Player.InternalSaveMap`'s
+    /// empty-`playerPathName` early return (`Player.cs:55762-55765`) — write
+    /// nothing when no `.plr` is parked (`play_player == None`). Gated on
+    /// `Main.mapEnabled` (`MapHelper.cs:3033`).
     pub(crate) fn save_map(&self) {
         if !self.settings.map_enabled {
             return;
@@ -1597,12 +1595,9 @@ impl App {
                     }
                 }
             }
-            // No parked character: keep the port's own sidecar convention.
-            None => {
-                if let Err(e) = map::save_map_file(&self.world, &map.tiles, &persist::map_path(&self.world_path)) {
-                    log::warn!("map save failed: {e}");
-                }
-            }
+            // No parked character: C# `Player.InternalSaveMap` returns on an
+            // empty `playerPathName` (`Player.cs:55762-55765`) — no map write.
+            None => {}
         }
     }
 
@@ -1751,11 +1746,11 @@ mod tests {
         app.shimmered_npcs.set_shimmered(17, true);
         app.town_rooms.set_room(17, 65, 105);
         // Signs (world state) and pressure plates.
-        app.world.signs = vec![tr_core::wld::sections::WldSign {
+        app.world.signs = vec![Some(tr_core::wld::sections::WldSign {
             text: "hello".into(),
             x: 30,
             y: 20,
-        }];
+        })];
         app.world.pressure_plates = vec![tr_core::wld::sections::WldPressurePlate { x: 33, y: 21 }];
         // Tile entities: the item frame's item and the kite anchor's item type.
         let frame_id = app
@@ -1861,7 +1856,11 @@ mod tests {
         // call them the way the startup does and compare the store.
         let mut world = loaded.world;
         tr_core::wld::sections::signs::apply_loaded(&mut world, &sections.signs);
-        assert_eq!(world.signs, sections.signs, "applied on load");
+        assert_eq!(
+            tr_core::wld::sections::signs::from_world(&world),
+            sections.signs,
+            "applied on load"
+        );
         tr_core::wld::sections::pressure_plates::apply_loaded(
             &mut world,
             &sections.pressure_plates,
@@ -2317,6 +2316,10 @@ mod tests {
         app.achievements.save_path = Some(dir.join("achievements.trdat"));
         app.settings.map_enabled = true;
         app.map = Some(crate::map::WorldMap::new(&app.world));
+        // A parked `.plr` so `Player.InternalSaveMap` does not take its
+        // empty-`playerPathName` early return (`Player.cs:55762-55765`).
+        let player = dir.join("Players").join("Alice.plr");
+        app.play_player = Some(player.clone());
         // A real host role (port 0 = OS-chosen): `single` is false in the quit.
         app.net = crate::app::NetRole::Host(
             crate::net::Server::start(0, String::new()).expect("the host starts"),
@@ -2336,7 +2339,16 @@ mod tests {
             "`Achievements.Save` still runs for a net client (Player.cs:55423)"
         );
         assert!(
-            crate::persist::map_path(&path).exists(),
+            tr_core::map::vanilla_map_paths(
+                &player,
+                app.world.world_id,
+                app.world.generator_version,
+                &app.world.unique_id,
+            )
+            .into_iter()
+            .next()
+            .expect("a vanilla path candidate")
+            .exists(),
             "`InternalSaveMap` still runs for a net client (Player.cs:55424)"
         );
         assert_eq!(
@@ -2447,11 +2459,13 @@ mod tests {
         crate::test_world_helpers::remove_scratch(&dir);
     }
 
-    /// D4-A1 fallback: with no parked `.plr` (`play_player == None`) the port
-    /// keeps its own `<world>.map` next to the world file.
+    /// D4-A1: with no parked `.plr` (`play_player == None`) the save writes no
+    /// map at all — C# `Player.InternalSaveMap` returns on an empty
+    /// `playerPathName` (`Player.cs:55762-55765`); there is no world-adjacent
+    /// `<world>.map` write in vanilla.
     #[test]
-    fn d4_a1_save_map_falls_back_to_the_world_sidecar_without_a_player() {
-        let dir = scratch("d4-a1-save-fallback");
+    fn d4_a1_save_map_writes_nothing_without_a_player() {
+        let dir = scratch("d4-a1-save-no-player");
         let mut app = flow_app(None, vec![], vec![]);
         app.settings.map_enabled = true;
         app.world_path = dir.join("World.trwld");
@@ -2459,8 +2473,8 @@ mod tests {
         app.map = Some(crate::map::WorldMap::new(&app.world));
         app.save_map();
         assert!(
-            crate::persist::map_path(&app.world_path).exists(),
-            "the no-player fallback keeps the world-adjacent sidecar"
+            !crate::persist::map_path(&app.world_path).exists(),
+            "no player: InternalSaveMap returns early, no map file is written"
         );
         crate::test_world_helpers::remove_scratch(&dir);
     }

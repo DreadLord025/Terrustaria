@@ -8,18 +8,31 @@
 //! (`IngameFancyUI.cs:86-145` — the ctx-1 keyboard, `UI.EnterMessage`,
 //! `allowEmpty: false`, **maxLength 1200**).
 //!
-//! The port stores signs as `World.signs: Vec<WldSign>` holding exactly the
-//! non-null records in slot order (`tr-core/wld/sections/signs.rs`), so the
-//! C#'s `Main.sign[i] == null` is "index past the store" and the array slot
-//! index is the store index. The sign editor UI is not ported yet (S1-E-26)
+//! The port stores signs as `World.signs: Vec<Option<WldSign>>` — a sparse
+//! mirror of C#'s fixed `Main.sign[0..31999]` array (`Sign.cs:5`): the index
+//! IS the C# array slot and `None` is the C# null slot (the helper API lives
+//! in `tr-core/wld/sections/signs.rs`). Slots are stable: `Sign.KillSign`
+//! (`Sign.cs:13-22`) and `Sign.TextSign`'s dead-tile arm (`:63-68`) null the
+//! slot in place and `Sign.ReadSign` (`:36-58`) claims the FIRST null slot;
+//! the slot index is the wire identity of messages 46/47
+//! (`MessageBuffer.cs:2439-2481`) and of `Player.sign`/`Main.signHover`.
+//! The sign editor UI is not ported yet (S1-E-26)
 //! — `Main.editSign`/`InputTextSign` stay absent — but the open/close latch
 //! and its menu cues ARE ported (W4-e10 gap census: `OpenSign`/`CloseSign`
 //! `Player.cs:33848-33871`, the `:33867`/`:33857` sites): the message layer,
 //! the Escape chain and the per-tick range close all ride them.
-//! index is the store index. `Main.editSign` is exactly "the sign keyboard
-//! session is open" (`App::sign_editing`, the chest twin's shape).
+//! `Main.editSign` is exactly "the sign keyboard session is open"
+//! (`App::sign_editing`, the chest twin's shape).
+//!
+//! C# semantics preserved (audit4 c21259/c21260; p00077/p00808 fixes kept):
+//! `find_or_create` returns the slot id and allocates the first null slot;
+//! `text_sign` nulls the slot in place on a dead tile; `kill_sign` nulls in
+//! place without shifting any other slot (`kill_broken_sign_record` needs no
+//! index remap — `Player.sign` keeps its slot and `sign_tick` closes on the
+//! now-null slot).
 
 use crate::app::App;
+use tr_core::wld::sections::signs as store;
 use tr_core::wld::sections::WldSign;
 use tr_core::World;
 
@@ -55,45 +68,43 @@ pub(crate) fn origin(world: &World, i: i32, j: i32) -> Option<(i32, i32)> {
 }
 
 /// `Sign.ReadSign`'s slot lookup plus its create-if-missing arm
-/// (`Sign.cs:36-58`): the index of the record at the coords, creating one with
-/// an empty text when absent. `None` when the store is full (`l < 32000`
-/// failing).
-pub(crate) fn find_or_create(signs: &mut Vec<WldSign>, x: i32, y: i32) -> Option<usize> {
-    if let Some(i) = signs.iter().position(|s| s.x == x && s.y == y) {
+/// (`Sign.cs:36-58`): the slot id of the record at the coords, creating one
+/// with an empty text in the FIRST null slot when absent (`Sign.cs:47-58`).
+/// `None` when the 32000 slots are full (`l < 32000` failing).
+pub(crate) fn find_or_create(signs: &mut Vec<Option<WldSign>>, x: i32, y: i32) -> Option<usize> {
+    if let Some(i) = store::find_slot(signs, x, y) {
         return Some(i);
     }
-    if signs.len() >= MAX_SIGNS as usize {
-        return None;
-    }
-    signs.push(WldSign {
+    let i = store::alloc_slot(signs)?;
+    signs[i] = Some(WldSign {
         text: String::new(),
         x,
         y,
     });
-    Some(signs.len() - 1)
+    Some(i)
 }
 
-/// `Sign.TextSign` (`Sign.cs:63-73`): a dead or non-sign tile kills the record
-/// (`Main.sign[i] = null` — the store splice); otherwise the text lands.
+/// `Sign.TextSign` (`Sign.cs:63-73`): a dead or non-sign tile nulls the slot
+/// IN PLACE (`Main.sign[i] = null`); otherwise the text lands in slot `idx`.
 /// Returns `true` when the text landed and `false` when the dead-tile arm
-/// nulled the record (`Main.sign[i] = null`), so the caller can give its
-/// open index the null-slot value instead of leaving it pointing at the
-/// record the splice shifted into that position.
+/// nulled the record. The caller keeps its `Player.sign` slot: the next
+/// `sign_tick` sees the null slot and runs `CloseSign()` (`Player.cs:27697-
+/// 27712`), exactly like the C#.
 pub(crate) fn text_sign(world: &mut World, idx: usize, x: i32, y: i32, text: String) -> bool {
+    if idx >= MAX_SIGNS as usize {
+        return false; // `Main.sign[i]` only has 32000 slots (`Sign.cs:5`)
+    }
     let live = world
         .tile(x, y)
         .is_some_and(|t| t.active() && is_sign_tile(t.kind));
     if !live {
         if idx < world.signs.len() {
-            world.signs.remove(idx);
+            world.signs[idx] = None;
+            store::trim(&mut world.signs);
         }
         return false;
     }
-    if let Some(s) = world.signs.get_mut(idx) {
-        s.text = text;
-    } else {
-        world.signs.push(WldSign { text, x, y });
-    }
+    store::set_slot(&mut world.signs, idx, WldSign { text, x, y });
     true
 }
 
@@ -134,10 +145,10 @@ pub(crate) fn close_all_windows_quiet(app: &mut App) {
     app.crafting_open = false;
 }
 
-/// `Sign.KillSign` (`Sign.cs:13-22`): every record at the coords dies (the
-/// C# nulls in place; the port's dense store splices, the `text_sign` shape).
-pub(crate) fn kill_sign(signs: &mut Vec<WldSign>, x: i32, y: i32) {
-    signs.retain(|s| !(s.x == x && s.y == y));
+/// `Sign.KillSign` (`Sign.cs:13-22`): every record at the coords is nulled IN
+/// PLACE — the slots stay, nobody shifts.
+pub(crate) fn kill_sign(signs: &mut Vec<Option<WldSign>>, x: i32, y: i32) {
+    store::kill_at(signs, x, y);
 }
 
 /// The lazy kill-on-break record sweep (`WorldGen.CheckSign`'s destroy
@@ -153,14 +164,12 @@ pub(crate) fn kill_sign(signs: &mut Vec<WldSign>, x: i32, y: i32) {
 /// decode `Sign.ReadSign` uses for the 2x2 sign) and `Sign.KillSign` runs
 /// there.
 ///
-/// The C# nulls the slot in place; the port's dense store SPLICES, which
-/// shifts every later index — so the open `Player.sign` and `signHover`
-/// indices are remapped through the surviving records (the C# indices
-/// are stable; the port keeps the same record open). The editor close
-/// itself is the lazy `sign_tick` (`Player.cs:27697-27712` — `sign ==
-/// null -> CloseSign`), which also kills the keyboard through the
-/// `Main.editSign` gate (`Player.cs:27713-27723`); the remap keeps a
-/// DIFFERENT open sign's index valid across the splice.
+/// The C# nulls the slot in place (`Sign.KillSign`, `Sign.cs:13-22`), so the
+/// slots are STABLE: `Player.sign` and `signHover` keep their numeric slot
+/// and need no remap. A killed open slot reads `None` on the next `sign_tick`
+/// (`Player.cs:27697-27712` — `sign == null -> CloseSign`), which also kills
+/// the keyboard through the `Main.editSign` gate (`Player.cs:27713-27723`);
+/// a killed hover resolves to no text in the hover tooltip.
 pub(crate) fn kill_broken_sign_record(
     app: &mut App,
     kind: u16,
@@ -182,55 +191,7 @@ pub(crate) fn kill_broken_sign_record(
     }
     let ox = x - i32::from(frame_x) / 18 % 2;
     let oy = y - i32::from(frame_y) / 18 % 2;
-    // The pre-kill identities of the open/hovered records (the dense-store
-    // index remap — see the fn doc).
-    let open = app.player.as_ref().map_or(-1, |p| p.sign);
-    let open_key = if open >= 0 {
-        app.world.signs.get(open as usize).map(|s| (s.x, s.y))
-    } else {
-        None
-    };
-    let hover_key = if app.sign_hover >= 0 {
-        app.world
-            .signs
-            .get(app.sign_hover as usize)
-            .map(|s| (s.x, s.y))
-    } else {
-        None
-    };
     kill_sign(&mut app.world.signs, ox, oy); // `:44126`
-    let null_slot = app.world.signs.len() as i32;
-    // The dense-store index remap. A SURVIVING open/hovered record keeps
-    // its identity (the C# slot index is stable; the splice shifts it).
-    // A KILLED open record becomes a NULL SLOT — an index past the store,
-    // the module's `Main.sign[i] == null` convention — so the lazy
-    // `sign_tick` (`Player.cs:27697-27712`) sees the missing record and
-    // runs `CloseSign()` (sound 11, the dialog clear, the editor gate),
-    // exactly like the C# null-in-place + next-tick close. A key that was
-    // ALREADY a null slot (`None`, a second break before the tick) keeps
-    // the same missing index — `p.sign` stays `>= 0` so the close still
-    // fires. A killed hover clears to -1 (`MouseOversClear` re-derives it
-    // every update anyway).
-    let remap = |key: Option<(i32, i32)>, missing: i32| -> i32 {
-        match key {
-            Some((x, y)) => app
-                .world
-                .signs
-                .iter()
-                .position(|s| s.x == x && s.y == y)
-                .map_or(missing, |i| i as i32),
-            None => missing,
-        }
-    };
-    let new_open = if open >= 0 {
-        remap(open_key, null_slot)
-    } else {
-        -1
-    };
-    if let Some(p) = app.player.as_mut() {
-        p.sign = new_open;
-    }
-    app.sign_hover = remap(hover_key, -1);
 }
 
 /// `Sign.ReadSign` (`Sign.cs:24-60`): the frame decode picks the top-left,
@@ -249,7 +210,7 @@ pub(crate) fn read_sign(world: &mut World, i: i32, j: i32, create_if_missing: bo
         kill_sign(&mut world.signs, ox, oy); // `:30-34`
         return -1;
     }
-    if let Some(idx) = world.signs.iter().position(|s| s.x == ox && s.y == oy) {
+    if let Some(idx) = store::find_slot(&world.signs, ox, oy) {
         return idx as i32; // `:36-43`
     }
     if create_if_missing {
@@ -289,10 +250,7 @@ pub(crate) fn open_sign(app: &mut App, s: i32) {
         if let Some(p) = app.player.as_mut() {
             p.sign = s; // `:33868`
         }
-        app.npc_chat_text = app
-            .world
-            .signs
-            .get(s as usize)
+        app.npc_chat_text = store::get(&app.world.signs, s as usize)
             .map(|r| r.text.clone())
             .unwrap_or_default(); // `:33869`
     }
@@ -422,7 +380,7 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
     crate::chest::play_menu_sound(app, 12); // `:41776`
     let idx = app.player.as_ref().map_or(-1, |p| p.sign);
     let coords = if idx >= 0 {
-        app.world.signs.get(idx as usize).map(|s| (s.x, s.y))
+        store::get(&app.world.signs, idx as usize).map(|s| (s.x, s.y))
     } else {
         None
     };
@@ -430,18 +388,10 @@ pub(crate) fn submit_sign_text(app: &mut App, text: &str) {
         app.front = None; // the editor closes even without a record
         return;
     };
-    let landed = text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:41778`
-    if !landed {
-        // `Sign.cs:65-68` nulls the slot IN PLACE; the port's dense store
-        // splices, so the open index would otherwise slide onto the record
-        // that shifted into `idx`. Give it the null-slot value (past the
-        // store) so the next `sign_tick` sees the missing record and runs
-        // `CloseSign()` with sound 11, exactly like the C# next tick.
-        let null_slot = app.world.signs.len() as i32;
-        if let Some(p) = app.player.as_mut() {
-            p.sign = null_slot;
-        }
-    }
+    // `Sign.TextSign` (`Sign.cs:63-73`) nulls the slot in place on a dead
+    // tile; `Player.sign` keeps its slot (the C# never rewrites it), so the
+    // next `sign_tick` sees the null slot and runs `CloseSign()`.
+    text_sign(&mut app.world, idx as usize, x, y, text.to_string()); // `:41778`
     app.front = None; // `:41779` + `Close(quiet: true)`
     if let crate::app::NetRole::Client(client) = &app.net {
         client.send(&crate::net::C2s::SignData(crate::net::SignData {
@@ -467,10 +417,7 @@ pub(crate) fn input_text_sign_cancel(app: &mut App, live_text: &str) {
     app.front = None; // `:20099` + `Close(quiet: true)`
     if let Some(p) = app.player.as_ref() {
         if p.sign >= 0 {
-            app.npc_chat_text = app
-                .world
-                .signs
-                .get(p.sign as usize)
+            app.npc_chat_text = store::get(&app.world.signs, p.sign as usize)
                 .map(|s| s.text.clone())
                 .unwrap_or_default(); // `:20102-20105`
         }
@@ -584,7 +531,7 @@ pub(crate) fn sign_tick(app: &mut App) {
         return;
     };
     if p.sign >= 0 {
-        let record = app.world.signs.get(p.sign as usize).map(|s| (s.x, s.y));
+        let record = store::get(&app.world.signs, p.sign as usize).map(|s| (s.x, s.y));
         let in_range = record.is_some_and(|(sx, sy)| {
             // `TileReachCheckSettings.Simple.GetWorldRegion`
             // (`TileReachCheckSettings.cs:53-62/:70-79`): the tile region
@@ -663,9 +610,9 @@ mod tests {
     fn the_sign_record_is_created_then_written() {
         let mut w = sign_world();
         let idx = find_or_create(&mut w.signs, 19, 30).unwrap();
-        assert_eq!(w.signs[idx].text, "");
+        assert_eq!(store::get(&w.signs, idx).unwrap().text, "");
         text_sign(&mut w, idx, 19, 30, "hi".into());
-        assert_eq!(w.signs[idx].text, "hi");
+        assert_eq!(store::get(&w.signs, idx).unwrap().text, "hi");
         // A dead tile kills the record (`Sign.cs:65-68`) — both halves, since
         // the origin (19, 30) is what `TextSign` checks.
         for x in [19, 20] {
@@ -685,7 +632,7 @@ mod tests {
         app.world = sign_world();
         app.player = Some(crate::player::Player::spawn(&app.world));
         let idx = find_or_create(&mut app.world.signs, 19, 30).unwrap();
-        app.world.signs[idx].text = "hello".into();
+        store::get_mut(&mut app.world.signs, idx).unwrap().text = "hello".into();
         app
     }
 
@@ -781,14 +728,14 @@ mod tests {
         assert_eq!(app.player.as_ref().unwrap().sign, 0, "in reach: stays");
         assert_eq!(app.audio.played_count(), before, "no cue in reach");
         // Far record: the region no longer intersects — close + cue.
-        app.world.signs[0].x = 500;
+        app.world.signs[0].as_mut().unwrap().x = 500;
         sign_tick(&mut app);
         assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:27705`");
         assert_eq!(app.audio.played_count(), before + 1, "the close cue");
-        // Gone record (the null/catch arm): re-open, splice, close + cue.
-        app.world.signs[0].x = 19;
+        // Gone record (the null arm): re-open, null the slot, close + cue.
+        app.world.signs[0].as_mut().unwrap().x = 19;
         open_sign(&mut app, 0);
-        app.world.signs.clear();
+        app.world.signs[0] = None;
         let mid = app.audio.played_count();
         sign_tick(&mut app);
         assert_eq!(app.player.as_ref().unwrap().sign, -1, "`:27710`");
@@ -804,7 +751,7 @@ mod tests {
         let mut app = sign_app_with_record();
         let rx = app.player.as_ref().unwrap().tile_interaction_reach().0;
         // Sign record at the 20-px box's upper tile edge (21 + rx).
-        app.world.signs[0].x = 21 + rx;
+        app.world.signs[0].as_mut().unwrap().x = 21 + rx;
         {
             let p = app.player.as_mut().unwrap();
             // Standing at px 318: (318 + 20)/16 ceil = 22 -> HX = 21 + rx;
@@ -958,7 +905,7 @@ mod tests {
         }
         app.keyboard_submit();
         assert!(!app.sign_editing(), "editSign = false (`:41779`)");
-        assert_eq!(app.world.signs[0].text, "line one\nline two");
+        assert_eq!(store::get(&app.world.signs, 0).unwrap().text, "line one\nline two");
         assert_eq!(app.player.as_ref().unwrap().sign, 0, "the sign stays open");
     }
 
@@ -980,7 +927,7 @@ mod tests {
         app.keyboard_cancel();
         assert!(!app.sign_editing(), "the editor closed");
         assert_eq!(app.sign_cancel_cache, "draft", "CacheCanceledInput(1)");
-        assert_eq!(app.world.signs[0].text, "stored", "the cancel never wrote");
+        assert_eq!(store::get(&app.world.signs, 0).unwrap().text, "stored", "the cancel never wrote");
         assert_eq!(app.npc_chat_text, "stored", "`:20104` — the re-read");
         // Re-open: the cache is non-empty, so CanRestore holds.
         open_sign_keyboard(&mut app);
@@ -1135,27 +1082,21 @@ mod tests {
         // Break the RIGHT half (20, 30): frame_x 18 -> origin (19, 30).
         kill_broken_sign_record(&mut app, 55, 20, 30, 18, 0);
         assert!(app.world.signs.is_empty(), "Sign.KillSign at the origin");
-        // The open index is a null slot (>= len), not -1: sign_tick closes.
+        // C# nulls slot 0 in place: `Player.sign` keeps its stable slot and
+        // the now-null slot makes the next `sign_tick` close (Sign.cs:13-22).
         let open = app.player.as_ref().unwrap().sign;
-        assert!(open >= app.world.signs.len() as i32, "the null-slot convention");
+        assert_eq!(open, 0, "the stable slot, not a remap");
+        assert!(store::get(&app.world.signs, open as usize).is_none(), "slot 0 is null");
         sign_tick(&mut app);
         assert_eq!(app.player.as_ref().unwrap().sign, -1, "CloseSign ran");
         assert!(!app.sign_editing(), "the editSign gate cleared the editor");
         assert!(app.npc_chat_text.is_empty());
     }
 
-    /// W4-f22 — breaking a DIFFERENT sign leaves the open record its
-    /// identity, so the dialog stays on the SAME text. C# `Sign.KillSign`
-    /// (`Sign.cs:13-22`) nulls the dead slot IN PLACE and never rewrites
-    /// `Player.sign`: the open record keeps slot 1, slot 0 becomes null
-    /// (`Sign.ReadSign` `Sign.cs:37-44` also preserves slot identity). The
-    /// port's dense store splices the dead record out and remaps the open
-    /// index (`kill_broken_sign_record`), so the index VALUE is a dense-store
-    /// artifact; this test therefore asserts the model-independent C#
-    /// contract — `Player.sign` still addresses the opened (19,30) record —
-    /// and does NOT pin the splice's literal 1 -> 0 shift. The literal
-    /// slot assertions (`signs[1]`, `player.sign == 1`) and a msg-47 slot-id
-    /// stability witness belong with the 32000-slot store (c21259).
+    /// W4-f22 / c21259 — breaking a DIFFERENT sign leaves the open record its
+    /// slot: C# `Sign.KillSign` (`Sign.cs:13-22`) nulls the dead slot IN PLACE
+    /// and never rewrites `Player.sign`; the open record keeps slot 1, slot 0
+    /// becomes null (`Sign.ReadSign` `Sign.cs:37-44` preserves slot identity).
     #[test]
     fn breaking_another_sign_keeps_the_open_record_identity() {
         let mut app = sign_app();
@@ -1180,26 +1121,20 @@ mod tests {
         app.npc_chat_text = "keep".into();
         // Break the sign at (5,5) (frame 0 -> origin (5,5)).
         kill_broken_sign_record(&mut app, 55, 5, 5, 0, 0);
-        assert_eq!(app.world.signs.len(), 1, "only (5,5) died");
         assert!(
-            app.world.signs.iter().all(|s| !(s.x == 5 && s.y == 5)),
-            "the killed (5,5) record is gone"
+            store::get(&app.world.signs, 0).is_none(),
+            "the killed (5,5) slot 0 is null in place"
         );
-        // `Player.sign` still addresses the opened (19,30) record (C#
-        // `Sign.KillSign` never touches it; the dense splice may shift the
-        // numeric index, so assert the identity, not the index value).
+        assert!(
+            app.world.signs.len() == 2,
+            "the slot array keeps slot 1 occupied (no splice)"
+        );
+        // `Player.sign` still holds slot 1 — the EXACT C# slot id.
         let open_idx = app.player.as_ref().unwrap().sign;
-        let survivor = app
-            .world
-            .signs
-            .iter()
-            .position(|s| s.x == 19 && s.y == 30)
-            .expect("the opened (19,30) record survived");
-        assert_eq!(
-            open_idx as usize, survivor,
-            "Player.sign still addresses the opened record"
-        );
-        assert_eq!(app.world.signs[open_idx as usize].text, "keep");
+        assert_eq!(open_idx, 1, "Player.sign keeps its stable slot");
+        let survivor = store::find_slot(&app.world.signs, 19, 30).expect("survived");
+        assert_eq!(open_idx as usize, survivor, "Player.sign addresses the opened slot");
+        assert_eq!(store::get(&app.world.signs, open_idx as usize).unwrap().text, "keep");
         assert_eq!(app.npc_chat_text, "keep", "the dialog keeps reading");
     }
 
@@ -1256,7 +1191,8 @@ mod tests {
         // Second break before the tick: the record is already a null slot.
         kill_broken_sign_record(&mut app, 55, 20, 30, 18, 0);
         let open = app.player.as_ref().unwrap().sign;
-        assert!(open >= app.world.signs.len() as i32, "still the null slot");
+        assert_eq!(open, 0, "still the stable slot");
+        assert!(store::get(&app.world.signs, open as usize).is_none(), "still the null slot");
         let before = app.audio.played_count();
         sign_tick(&mut app);
         assert_eq!(app.player.as_ref().unwrap().sign, -1, "CloseSign ran");
@@ -1308,7 +1244,7 @@ mod tests {
         // The hover tooltip's text is the same record (no read-only gate).
         sign_hover_scan(&mut app, click(20, 30));
         assert_eq!(app.sign_hover, idx as i32);
-        assert_eq!(app.world.signs[app.sign_hover as usize].text, epitaph);
+        assert_eq!(store::get(&app.world.signs, app.sign_hover as usize).unwrap().text, epitaph);
         // The editor opens on the epitaph (the C# has no tombstone lock).
         open_sign_keyboard(&mut app);
         let Some(FrontScreen::Keyboard(s)) = app.front.as_ref() else {

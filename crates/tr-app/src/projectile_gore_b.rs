@@ -47,7 +47,6 @@
 //!   else-branch's `:51041-51055` pair is wave C.
 //!
 //! See docs/ANALYSIS.md "The Projectile gore sites (W4-g16)".
-#![allow(dead_code)] // unwired site fns: drill 1092, aiStyle-132 crystals, volcano, pirate jump
 
 use crate::projectile::Projectile;
 use crate::projectile_gore_a::tombstone_landing_gore;

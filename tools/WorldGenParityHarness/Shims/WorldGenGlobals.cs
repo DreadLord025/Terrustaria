@@ -18,8 +18,8 @@ namespace Terraria
     public static partial class Main
     {
         // WorldGen.genRand aliases Main.rand (WorldGen.cs:4445). The harness
-        // populates it with either the real Knuth stream or the port-stream
-        // replay (Program.cs).
+        // populates it with the real Knuth UnifiedRandom(seed) stream
+        // (Program.cs).
         public static UnifiedRandom rand;
         // TileRunner's frame guard + protection chain read these two tables.
         public static bool[] tileCut;
@@ -124,57 +124,25 @@ namespace Microsoft.Xna.Framework
 
 namespace Terraria.Utilities
 {
-    // The genRand wrapper. Two modes:
-    //  * REAL  — wraps UnifiedRandomCore (the verbatim Knuth subtractive
-    //            System.Random, Generated/UnifiedRandomCore.cs). This is the
-    //            actual vanilla stream.
-    //  * DIFF  — replays the port's xorshift64 stream (tr_core::rng::Xorshift64)
-    //            so the verbatim C# TileRunner can be compared byte-for-byte
-    //            against the port's tile_runner given the SAME draw sequence.
-    //            This isolates the algorithm from the (deliberately different)
-    //            stream — research/35 deviation #5.
+    // The genRand wrapper over the verbatim Knuth subtractive UnifiedRandomCore
+    // (Generated/UnifiedRandomCore.cs). A1-1 moved the port's pass stream onto
+    // the same Knuth algorithm, so BOTH harness modes now replay the genuine
+    // vanilla stream: `new UnifiedRandom(seed)` == C# `new UnifiedRandom(seed)`
+    // == Rust `Rng(seed)` (`UnifiedRandom::new(seed as u32 as i32)`).
     public class UnifiedRandom
     {
         private readonly UnifiedRandomCore _core;
-        private readonly PortStream _port;
 
         public UnifiedRandom(int seed) { _core = new UnifiedRandomCore(seed); }
-        private UnifiedRandom(PortStream port) { _port = port; }
-        public static UnifiedRandom FromPortState(ulong state) => new UnifiedRandom(new PortStream(state));
 
-        public int Next() => _port != null ? (int)(_port.NextU32() & 0x7FFFFFFF) : _core.Next();
-        public int Next(int maxValue) => _port != null ? _port.Range(0, maxValue) : _core.Next(maxValue);
-        public int Next(int minValue, int maxValue) => _port != null ? _port.Range(minValue, maxValue) : _core.Next(minValue, maxValue);
-        public double NextDouble() => _port != null ? _port.NextU32() / 4294967296.0 : _core.NextDouble();
+        public int Next() => _core.Next();
+        public int Next(int maxValue) => _core.Next(maxValue);
+        public int Next(int minValue, int maxValue) => _core.Next(minValue, maxValue);
+        public double NextDouble() => _core.NextDouble();
 
-        // The port's final stream state (DIFF mode) — the differential test
-        // pins it against the port's Rng.0 after the same call sequence.
-        public ulong PortState => _port?.State ?? 0;
-    }
-
-    // tr_core::rng::Xorshift64 (crates/tr-core/src/rng.rs:26-79), byte-exact:
-    //   next_u64 = the 13/7/17 triple; next_u32 = HIGH half of the stepped word;
-    //   range(lo,hi) = lo + next_u32() % (hi-lo), empty range returns lo.
-    // C# ulong shifts/arith here are unchecked by default (no overflow throw).
-    public class PortStream
-    {
-        private ulong _s;
-        public PortStream(ulong state) { _s = state; }
-        public ulong State => _s;
-        public ulong NextU64()
-        {
-            ulong x = _s;
-            x ^= x << 13;
-            x ^= x >> 7;
-            x ^= x << 17;
-            _s = x;
-            return x;
-        }
-        public uint NextU32() => (uint)(NextU64() >> 32);
-        public int Range(int lo, int hi)
-        {
-            if (hi == lo) return lo;
-            return lo + (int)(NextU32() % (uint)(hi - lo));
-        }
+        // `Peek()` (`UnifiedRandom.cs:91-104`): the next raw difference with no
+        // advance — the final stream-state ledger the Rust differential test
+        // pins (`rng.peek()`) against the harness's `peek=` line.
+        public int Peek() => _core.Peek();
     }
 }

@@ -61,7 +61,7 @@
 //!    per `HasOutlines` id, 95 sheets); [`tile_outline_quad`] returns the
 //!    sheet name + rect + tint and the pass binds it through `r.uv`.
 //!
-//! ## Z-ORDER DEVIATION (deliberate, ANALYSIS-grade)
+//! ## Z-ORDER (audit-4 c20844-c20848 — outline moved into the tile layer)
 //!
 //! The C# draws the outline at the END of `DrawSingleTile`
 //! (`TileDrawing.cs:1422-1428`, after the base sprite + flames) with
@@ -70,17 +70,24 @@
 //! (`Layer_BehindTiles` / `Layer_Tiles` / `Layer_OverTiles`): inside the
 //! tile batch and UNDER every later entity draw.
 //!
-//! The port draws it in the trailing world-effect range
-//! (`app/frame/draw.rs`, after the fused tile+entity pass closes with
-//! `*world_key = Some(key)`), i.e. ABOVE the NPC/player sprites — the same
-//! z-order approximation the pylon and tile-crack passes keep. The outline
-//! cannot join the tile batch from this module: `render/tiles.rs` owns that
-//! fused range and emits its entity sub-pass in the same buffer, and the G6
-//! `WorldFrameKey` cache must not carry per-mouse-frame quads. The
-//! behavioural fix (an outline sub-range between the tile and entity
-//! submissions) belongs to `render/tiles.rs` + `app/frame/draw.rs`; the
-//! deviation is recorded explicitly in `docs/ANALYSIS.md` ("The MISSING
-//! verbatim piece — the smart-cursor selection outline", the z-order note).
+//! The port pushes the outline quad into the fused `world` range through
+//! [`tr_render::sprite::SpriteRenderer::push_sprite_between_tiles_and_entities`]:
+//! its sort key is `(epoch << 48) - 1`, the largest key below the entity
+//! epoch boundary, so `render_world`'s `reorder_layered` places it AFTER the
+//! finished tile passes (`TileBatch.End`'s epoch bumps) and BEFORE the
+//! trailing entity pushes (`draw_npcs`/`draw_player`, unlayered `epoch << 48`)
+//! — under the NPC/player sprites, as in C#. The quads stay per-frame: the
+//! G6 `WorldFrameKey` is untouched, and on a cached frame
+//! `app/frame/draw.rs` calls `clear_world_between_tiles_and_entities()`
+//! before the pass so stale outline quads never linger in the kept range.
+//! The smart-cursor box/arrow stay in the trailing `fx` range
+//! (`Main.DrawSmartCursor`'s own `spriteBatch` opened after the world,
+//! `Main.cs:47854-47855`), so the box still draws ABOVE the outline.
+//! Residual: within the tile batch the quad rides one layer between the
+//! tiles and the entities rather than the per-cell `:885-896` layer, and a
+//! mounted rotating player's `MOUNTED_SAMPLER_TAG` blend run splits the
+//! entity tail (the outline then sits above the entities pushed before that
+//! player, still under it).
 //!
 //! ## RNG census
 //!
@@ -433,8 +440,10 @@ fn smart_cursor_box_pos(
 /// `TileDrawData` through the same chain the tile pass uses
 /// (`tiles.rs:653-734`: `draw_data` → `apply_world_corrections` →
 /// `case_draw_data` → `apply_cases_a`) and push the `:1422-1428` quad into
-/// the always-rebuilt world-effect range (screen space, the `pylons.rs`
-/// convention — the G6-cached world range and its key stay untouched).
+/// the fused `world` range on the inter-layer key between the finished tile
+/// passes and the entity tail (`push_sprite_between_tiles_and_entities`), so
+/// it draws in the tile layer UNDER the NPC/player sprites while the G6
+/// `WorldFrameKey` stays untouched (see the module doc's z-order section).
 /// Returns the quad count.
 ///
 /// This entry point keeps its caller's argument list and forwards the live
@@ -811,19 +820,17 @@ pub(crate) fn draw_tile_outlines_with_chests(
             q.color[2] as f32 / 255.0,
             q.color[3] as f32 / 255.0,
         ];
-        // DEVIATION (see the module doc's z-order section): the fx range
-        // draws after the fused tile+entity pass, so this quad sits ABOVE
-        // the NPC/player sprites. The C# keeps it on `DrawSingleTile`'s
-        // armed layer (`TileDrawing.cs:885-896`, `:1427`) UNDER them.
-        r.push_fx_sprite_rot(
-            [
-                (pos[0] - camera.x) * zoom + screen.x * 0.5,
-                (pos[1] - camera.y) * zoom + screen.y * 0.5,
-            ],
-            [dd.width as f32 * zoom, dd.height as f32 * zoom],
+        // The outline rides the fused `world` range on the inter-layer key
+        // between the finished tile passes and the trailing entity pushes
+        // (`push_sprite_between_tiles_and_entities`): `reorder_layered`
+        // sorts it after the tiles and UNDER the NPC/player sprites — the C#
+        // `Main.tileBatch.Draw(highlightTexture, …)` inside `DrawSingleTile`
+        // (`TileDrawing.cs:885-896`, `:1427`).
+        r.push_sprite_between_tiles_and_entities(
+            pos,
+            [dd.width as f32, dd.height as f32],
             uv,
             c,
-            0.0,
         );
         quads += 1;
     }
@@ -1383,5 +1390,29 @@ mod audit3_f587_tests {
         let odd = smart_cursor_locked_arrow(&w2, 5, 5, Some((2, 0)), 0.0).unwrap();
         assert_eq!(odd.frame, -1);
         assert_eq!(odd.offset, [44.0, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod audit4_outline_layer_tests {
+    /// Audit-4 c20844-c20848 — the outline quad leaves the trailing `fx`
+    /// range and joins the fused `world` range on the inter-layer key
+    /// (`(epoch << 48) - 1`, between the finished tile passes and the
+    /// entity tail), and the draw hook strips the previous frame's cached
+    /// quads before the pass (`TileDrawing.cs:885-896`/`:1427`).
+    #[test]
+    fn c20844_the_outline_rides_the_world_range_between_tiles_and_entities() {
+        let src = include_str!("tile_outlines.rs");
+        assert!(
+            src.contains("r.push_sprite_between_tiles_and_entities("),
+            "the outline quad rides the world range's inter-layer key"
+        );
+        let draw = include_str!("../app/frame/draw.rs");
+        let hook = draw.find("tile_outlines::draw_tile_outlines").unwrap();
+        let clear = draw
+            .find("renderer.clear_world_between_tiles_and_entities();")
+            .expect("the cached outline layer is stripped each frame");
+        let cache_close = draw.find("*world_key = Some(key);").unwrap();
+        assert!(cache_close < clear && clear < hook, "clear then push, after the cached range");
     }
 }

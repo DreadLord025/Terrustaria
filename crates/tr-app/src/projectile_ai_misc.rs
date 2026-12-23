@@ -1,4 +1,4 @@
-//! S1-D-4 unarmed styles тАФ the four data-rowed projectile styles with NO
+//! S1-D-4 unarmed styles — the four data-rowed projectile styles with NO
 //! dispatch arm (census ┬з3c, `docs/research/50-entity-ai-census.md` on
 //! `origin/docs/entity-ai-census`): **31** (PureSpray 145), **147**
 //! (Celebration Mk2 rockets 715-718), **181** (FairyQueenRangedItemShot 932)
@@ -9,7 +9,7 @@
 //! - aiStyle 31: the inline `AI()` arm `Projectile.cs:26786-26886` (the
 //!   spray family's per-kind dust/conversion ladder, the owner-gated
 //!   `WorldGen.Convert`, the 133 timeLeft cap, the ai[0] dust-scale ladder,
-//!   the 0.3┬╖direction spin). The tile conversion is
+//!   the 0.3·direction spin). The tile conversion is
 //!   `tr_core::spread::convert_cleanse` (`WorldGen.cs:55067-55083` +
 //!   the type-0 cell `:55527-55664`), `convert_sized_hallow_rng` (type 2,
 //!   `:55176-55260`) and `convert_sized_spray` (types 5/6/7,
@@ -27,19 +27,19 @@
 //! `Dust.cs:177-197`, +1 for the `:221-226` type tweak; `NewDustPerfect`
 //! routes through `NewDust` with a 0x0 box, `Dust.cs:57`), while the
 //! dust/gore BODIES stay skipped. The `Gore.NewGore` internal
-//! kicks DO stay тАФ `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
+//! kicks DO stay — `Next(10, 31)` on Y first, then `Next(-20, 21)` on X
 //! (`Gore.cs:1401-1402`, the LEAD-REVIEW G3 standard, ANALYSIS "Gore: the
 //! pool"). Per style:
-//! - 31: no EXPLICIT `Main.rand` calls in the arm тАФ the dust ladder rolls
+//! - 31: no EXPLICIT `Main.rand` calls in the arm — the dust ladder rolls
 //!   nothing; the conversion forwards the live `genRand` stream (the types
 //!   1/4 tree cross-kill etc. draw `genRand` like C#'s `WorldGen.Convert`).
 //! - 181: `Next(6)` every tick (`:43954`); on a hit the
 //!   `Dust.NewDustPerfect(Center, 267)` internals (`:43956`, 6 draws) then
 //!   one `NextFloat` for the dust colour's `lerpToWhite` argument
 //!   (`:43960`). The colour helper itself is rand-free for non-dev names
-//!   (`:21665-22041` тАФ only the "Random" name draws, unported).
+//!   (`:21665-22041` — only the "Random" name draws, unported).
 //! - 193: one `NextFloat` gate while `localAI[0] < num5` (`:42061`); the
-//!   taken branch's `NextVector2Circular` pair (`:42064`, two floats тАФ
+//!   taken branch's `NextVector2Circular` pair (`:42064`, two floats —
 //!   `Utils.cs:1266-1269`), the `NewDustDirect(..., 4, 4, 6|135)` internals
 //!   (`:42064`, 6 + the type tweak) and the `Next(4)` noGravity pick
 //!   (`:42065`); one `NextFloat` gate while `localAI[0] >= num4` (`:42081`);
@@ -58,7 +58,7 @@
 //! arm's destination-box probe stand-in, `Projectile.cs:19849-19855`), run
 //! AFTER the AI exactly as the C# runs `HandleMovement` after `AI()`
 //! (`:17015`). The 147 state-4 swirl moves the position INSIDE the AI
-//! (`:53973-53975`) and the movement step adds the velocity on top тАФ faithful.
+//! (`:53973-53975`) and the movement step adds the velocity on top — faithful.
 //!
 //! `base.direction` (the 31 spin, `:27200`) is the persistent
 //! `Projectile.direction` field (default 1, `Entity.cs:20`), rewritten from
@@ -81,8 +81,8 @@ use crate::projectile::{
     SCUTLIX_LASER_CROSSHAIR, SCUTLIX_LASER_FRIENDLY,
 };
 
-/// `AI()`'s aiStyle-31 arm (`Projectile.cs:26786-26886`) тАФ the Clentaminator
-/// spray. W4-d18 rowed the seven solution kinds (146-149/1015-1017 тАФ the
+/// `AI()`'s aiStyle-31 arm (`Projectile.cs:26786-26886`) — the Clentaminator
+/// spray. W4-d18 rowed the seven solution kinds (146-149/1015-1017 — the
 /// rows were unclaimed on every pushed tip); the per-kind ladder below is
 /// the whole arm. The conversion cells for types 2/5/6/7 are W4-f25's
 /// wiring (its tip b004f4f1b dispatches `convert_sized_hallow` /
@@ -99,11 +99,11 @@ use crate::projectile::{
 /// (`convert_sized_mushroom`, its merger contract) — those arms land at
 /// the f25/g42 merges (research/352's compose table — registry-150 §9
 /// chain 246→352).
-/// converts on this branch тАФ the counter/cap/spin run for every kind.
+/// converts on this branch — the counter/cap/spin run for every kind.
 ///
 /// The dust-scale ladder (`:26845-26879`: the 7/3 threshold, the
-/// 0.2/0.4/0.6/0.8 fade steps, the flag13 ├Ч1.2 and the `(int)(12┬╖scale)`
-/// box growth) feeds ONLY the skipped `Dust.NewDust` тАФ it rolls nothing and
+/// 0.2/0.4/0.6/0.8 fade steps, the flag13 ×1.2 and the `(int)(12·scale)`
+/// box growth) feeds ONLY the skipped `Dust.NewDust` — it rolls nothing and
 /// writes no slot state, so the port keeps just the `ai[0]++` both branches
 /// share. ZERO explicit `Main.rand` calls in the arm (the conversion cells
 /// may draw from `gen_rng`, e.g. the types 1/4 tree cross-kill).
@@ -191,20 +191,20 @@ pub(crate) fn ai_spray(
             _ => {}
         }
     }
-    // `:26836-26839` тАФ the 133-tick life cap (per sub-step).
+    // `:26836-26839` — the 133-tick life cap (per sub-step).
     if p.time_left > 133 {
         p.time_left = 133;
     }
-    // `:26840-26884` тАФ the counter advances in BOTH branches; the >threshold
+    // `:26840-26884` — the counter advances in BOTH branches; the >threshold
     // branch's scale ladder and single dust are dust-only (module doc).
     p.ai[0] += 1.0;
-    // `:27200` тАФ the spin reads the persistent `Projectile.direction` field
+    // `:27200` — the spin reads the persistent `Projectile.direction` field
     // (default 1, `Entity.cs:20`), updated after movement by the pool's
     // `automatically_changes_direction` pass (`:17026-17036`).
     p.rot += 0.3 * p.direction as f32;
 }
 
-/// `AI_193_Flamethrower` (`Projectile.cs:42024-42092`) тАФ the Flamethrower's
+/// `AI_193_Flamethrower` (`Projectile.cs:42024-42092`) — the Flamethrower's
 /// Flames (85). The 1106 Foxparks variant keeps its constants arm; its
 /// sound gate (`:42055-42059`) is ARMED (S1-E-21h d75 part 4): the
 /// `soundDelay == 0 && whoAmI % 3 == 0` latch queues `SoundID.FoxparksFlame`
@@ -215,7 +215,7 @@ pub(crate) fn ai_spray(
 /// `18916087b` — until the merge the kind cannot spawn and the gate stays
 /// inert (the owed-arm convention).
 ///
-/// The `Kill()` at 72 (`:42030-42033`) has NO return in the C# тАФ the arm
+/// The `Kill()` at 72 (`:42030-42033`) has NO return in the C# — the arm
 /// runs on into the velocity decay and the dust gates; the port keeps that
 /// shape. `HandleMovement` then runs before the `!active` return
 /// (`:17015`/`:17027`), so the dispatch's `kill_step` integrates the dead
@@ -225,7 +225,7 @@ pub(crate) fn ai_flamethrower(
     rng: &mut dyn DropRng,
     who_am_i: usize,
 ) {
-    // `:42026-42037` тАФ the age counter, the 72-tick kill, the 60-tick decay.
+    // `:42026-42037` — the age counter, the 72-tick kill, the 60-tick decay.
     p.local_ai[0] += 1.0;
     let num = 60.0f32;
     if p.local_ai[0] >= num + 12.0 {
@@ -235,7 +235,7 @@ pub(crate) fn ai_flamethrower(
     if p.local_ai[0] >= num {
         p.vel *= 0.95;
     }
-    // `:41349-41356` тАФ the Foxparks flag flips the smoke window off and the
+    // `:41349-41356` — the Foxparks flag flips the smoke window off and the
     // flame window to the full 60.
     let foxparks = p.ai[0] == 1.0;
     let (mut num2, mut num3) = (50.0f32, 50.0f32);
@@ -253,7 +253,7 @@ pub(crate) fn ai_flamethrower(
     // The drain routes −34 to `play_foxparks_flame` (the by-name façade).
     // The dust-window constants num4/num5 (60/50 → 15/15 for the 1106,
     // `:41363-41364`) feed only the skipped dust bodies — not carried.
-    // `:41357-41371` тАФ the per-kind dust constants (the 1106 sound gate is
+    // `:41357-41371` — the per-kind dust constants (the 1106 sound gate is
     // the documented skip).
     let mut chance_flame = 0.25f32;
     if p.kind == 1106 {
@@ -295,54 +295,55 @@ pub(crate) fn ai_flamethrower(
     }
 }
 
-/// `AI_181_FairyQueenRangedItemShot` (`Projectile.cs:43949-43964`) тАФ the
+/// `AI_181_FairyQueenRangedItemShot` (`Projectile.cs:43949-43964`) — the
 /// Empress drop-shot 932. The counter, the 10-tick alpha ramp and the
 /// velocity rotation are the whole state; the 1-in-6 dust gate's `Next(6)`
 /// stays on the stream, the taken branch's `NewDustPerfect(Center, 267)`
 /// internals (6 draws, `Dust.cs:177-197`) precede its colour `NextFloat`
 /// (`GetFairyQueenWeaponsColor(1f, NextFloat() * 0.4f)`, `:43960`). The
-/// dust body (fadeIn/noGravity/alpha/scale) is skipped тАФ the colour
+/// dust body (fadeIn/noGravity/alpha/scale) is skipped — the colour
 /// helper draws nothing for non-dev names (`:21665-22041`).
 pub(crate) fn ai_fairy_queen_shot(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:43951` тАФ the age counter.
+    // `:43951` — the age counter.
     p.ai[0] += 1.0;
-    // `:43952` тАФ `alpha = (int)MathHelper.Lerp(255, 0,
+    // `:43952` — `alpha = (int)MathHelper.Lerp(255, 0,
     // GetLerpValue(0, 10, ai[0], clamped))`: XNA's `a + (b - a) * t` with
     // the truncating cast.
     let t = get_lerp_value(0.0, 10.0, p.ai[0]);
     p.alpha = (255.0f32 + (0.0f32 - 255.0f32) * t) as i32;
-    // `:43953` тАФ `rotation = velocity.ToRotation()`
+    // `:43953` — `rotation = velocity.ToRotation()`
     // (`Utils.cs:1721-1724`: `(float)Math.Atan2(Y, X)`).
     p.rot = to_rotation(p.vel);
-    // `:43954-43963` тАФ the 1-in-6 dust gate.
+    // `:43954-43963` — the 1-in-6 dust gate.
     if rng.next_range(0, 6) == 0 {
         new_dust_draws(rng, 0, 0); // NewDustPerfect(Center, 267) internals
-        // `:43960` тАФ the colour's lerpToWhite argument draw.
+        // `:43960` — the colour's lerpToWhite argument draw.
         let _ = rng.next_float();
     }
 }
 
-/// `AI_147_Celeb2Rocket` (`Projectile.cs:53793-54009`) тАФ the Celebration
+/// `AI_147_Celeb2Rocket` (`Projectile.cs:53793-54009`) — the Celebration
 /// Mk2 rockets 715-718. The seven `ai[0]` states: 0 the launch fall (the
-/// 20-tick arm + the every-20-tick firework burst), 1 the pop (the тИТ10
+/// 20-tick arm + the every-20-tick firework burst), 1 the pop (the −10
 /// kick, the 0.25 fall, the 2.5 scale cap, the 10-tick dust ring), 2 the
 /// 60-tick fall, 3 the homing (the speed latch, the 800-Manhattan acquire
-/// + the 1000-Manhattan hold, the (v┬╖7+d)/8 blend), 4 the swirl (the
-/// ai[1]==1 +45 skip, the ╧А/45 phase, the perpendicular 3-px step), 5/6
+/// + the 1000-Manhattan hold, the (v·7+d)/8 blend), 4 the swirl (the
+/// ai[1]==1 +45 skip, the π/45 phase, the perpendicular 3-px step), 5/6
 /// the 40/30-tick falls. Every state clamps `velocity.Y` at 16.
 ///
 /// RNG: the state-1 ring's per-particle colour `NextFloat` (`:53854`) then
 /// the `NewDust(Center, 0, 0, 267, ...)` internals (`:53854`); the state-0
 /// burst rides [`celeb2_explosion`]. `Lighting.AddLight` (`:53802`) and
 /// `GetCeleb2Color` (`:53451-53464`, the pure ai[0] colour switch) feed
-/// light/dust only тАФ skipped.
+/// light/dust only — skipped.
 pub(crate) fn ai_celeb2_rocket(
     p: &mut Projectile,
     world: &World,
     npcs: &[Npc],
     rng: &mut dyn DropRng,
+    gore_pool: Option<&mut tr_core::gore::GorePool>,
 ) {
-    // `:52886-52888` (`:53798-53800` 1.4.6.2) тАФ the age counter, the alpha
+    // `:52886-52888` (`:53798-53800` 1.4.6.2) — the age counter, the alpha
     // pin, the rotation (`velocity.ToRotation() + (float)Math.PI / 2f`;
     // `Utils.cs:1721-1724` double atan2 cast to f32).
     p.local_ai[0] += 1.0;
@@ -351,7 +352,7 @@ pub(crate) fn ai_celeb2_rocket(
     let state = p.ai[0] as i32;
     match state {
         0 => {
-            // `:53805-53819` тАФ the 20-tick arm: the fall and the infinite
+            // `:53805-53819` — the 20-tick arm: the fall and the infinite
             // penetration (`penetrate = (maxPenetrate = -1)`).
             if p.local_ai[0] >= 20.0 {
                 p.vel.y += 0.12;
@@ -361,14 +362,14 @@ pub(crate) fn ai_celeb2_rocket(
             if p.vel.y > 16.0 {
                 p.vel.y = 16.0;
             }
-            // `:53815-53818` тАФ the every-20-tick firework burst (strictly
+            // `:53815-53818` — the every-20-tick firework burst (strictly
             // past 20).
             if p.local_ai[0] > 20.0 && p.local_ai[0] % 20.0 == 0.0 {
-                celeb2_explosion(p, world, rng);
+                celeb2_explosion(p, world, rng, gore_pool);
             }
         }
         1 => {
-            // `:52910-52921` тАФ the tick-10 kick, the 0.25 fall, the clamp.
+            // `:52910-52921` — the tick-10 kick, the 0.25 fall, the clamp.
             if p.local_ai[0] == 10.0 {
                 p.vel.y -= 10.0;
             }
@@ -379,12 +380,12 @@ pub(crate) fn ai_celeb2_rocket(
                 p.vel.y = 16.0;
             }
             if p.local_ai[0] >= 10.0 {
-                // `:52926-52930` тАФ the scale climb, capped at 2.5.
+                // `:52926-52930` — the scale climb, capped at 2.5.
                 p.scale += 0.015;
                 if p.scale > 2.5 {
                     p.scale = 2.5;
                 }
-                // `:53849-53865` тАФ the 10-tick dust ring: the f32
+                // `:53849-53865` — the 10-tick dust ring: the f32
                 // accumulation loop (`num5 += 0.12f`) is the C#'s own
                 // iteration count; each particle evaluates the colour
                 // `Main.rand.NextFloat()` argument (`:53854`) BEFORE
@@ -402,7 +403,7 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         2 => {
-            // `:52955-52962` тАФ the 60-tick fall.
+            // `:52955-52962` — the 60-tick fall.
             if p.local_ai[0] >= 60.0 {
                 p.vel.y += 0.15;
             }
@@ -411,15 +412,15 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         3 => {
-            // `:52966-52972` (`:53880-53886` 1.4.6.2) тАФ the speed latch:
+            // `:52966-52972` (`:53880-53886` 1.4.6.2) — the speed latch:
             // `localAI[1]` holds the first-seen `velocity.Length()` (XNA
-            // `(float)Math.Sqrt(X*X + Y*Y)` тАФ the f32 sum + double sqrt).
+            // `(float)Math.Sqrt(X*X + Y*Y)` — the f32 sum + double sqrt).
             let mut speed = p.local_ai[1];
             if speed == 0.0 {
                 speed = vector_length(p.vel);
                 p.local_ai[1] = speed;
             }
-            // `:52973-52983` тАФ the no-lock fall (the inner `>= 20` is
+            // `:52973-52983` — the no-lock fall (the inner `>= 20` is
             // always true under the outer `>= 25`, the C#'s own shape).
             if p.local_ai[0] >= 25.0 && p.ai[1] == 0.0 {
                 if p.local_ai[0] >= 20.0 {
@@ -430,10 +431,10 @@ pub(crate) fn ai_celeb2_rocket(
                 }
             }
             if p.local_ai[0] >= 20.0 {
-                // `:52988-53017` тАФ the acquire scan: the INTEGER half-width
+                // `:52988-53017` — the acquire scan: the INTEGER half-width
                 // centres (`(float)(width / 2)` on the C#'s int fields),
                 // the Manhattan distance, the 800f radius and the
-                // `Collision.CanHit` from a 1├Ч1 box at the centre.
+                // `Collision.CanHit` from a 1×1 box at the centre.
                 let cx = p.pos.x + (p.w as i32 / 2) as f32;
                 let cy = p.pos.y + (p.h as i32 / 2) as f32;
                 let mut target = Vec2::new(p.pos.x, p.pos.y);
@@ -459,9 +460,9 @@ pub(crate) fn ai_celeb2_rocket(
                         p.ai[1] = best as f32 + 1.0;
                     }
                 }
-                // `:53018-53032` тАФ the held target: the ignoreDontTakeDamage
+                // `:53018-53032` — the held target: the ignoreDontTakeDamage
                 // chase gate + the 1000-Manhattan validity (a merely distant
-                // hold keeps its index тАФ the C# never re-scans).
+                // hold keeps its index — the C# never re-scans).
                 if p.ai[1] != 0.0 {
                     let held = (p.ai[1] - 1.0) as i32;
                     if let Some(n) = npcs.get(held as usize) {
@@ -476,14 +477,14 @@ pub(crate) fn ai_celeb2_rocket(
                         }
                     }
                 }
-                // `:53033-53036` тАФ the friendly gate.
+                // `:53033-53036` — the friendly gate.
                 if !p.friendly {
                     steer = false;
                 }
-                // `:53037-53049` тАФ the blend: the reciprocal-first
-                // `num22 = speed / sqrt(dx┬▓ + dy┬▓)` (the C#'s unguarded
-                // divide тАФ an exactly-coincident centre NaNs in both),
-                // then `(v┬╖7 + d)/8`. The centre uses the FLOAT halves
+                // `:53037-53049` — the blend: the reciprocal-first
+                // `num22 = speed / sqrt(dx² + dy²)` (the C#'s unguarded
+                // divide — an exactly-coincident centre NaNs in both),
+                // then `(v·7 + d)/8`. The centre uses the FLOAT halves
                 // here (`width * 0.5f`, `:53040`), unlike the scan's
                 // integer halves.
                 if steer {
@@ -499,20 +500,20 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         4 => {
-            // `:53969-53972` тАФ the ai[1]==1 one-shot +45 phase skip.
+            // `:53969-53972` — the ai[1]==1 one-shot +45 phase skip.
             if p.local_ai[0] == 1.0 && p.ai[1] == 1.0 {
                 p.local_ai[0] += 45.0;
             }
-            // `:53058-53059` (`:53973-53975` 1.4.6.2) тАФ the swirl: the phase
-            // angle `localAI[0] ┬╖ (╧А/45)` (an f32 product widened to the
+            // `:53058-53059` (`:53973-53975` 1.4.6.2) — the swirl: the phase
+            // angle `localAI[0] · (π/45)` (an f32 product widened to the
             // double `RotatedBy`), the `SafeNormalize(Vector2.Zero)` and the
-            // 1.5707963705062866 double literal тАФ the bow_launch exact
+            // 1.5707963705062866 double literal — the bow_launch exact
             // helpers (double Math.Cos/Sin cast to f32).
             let dir = crate::bow_launch::safe_normalize(p.vel, Vec2::ZERO);
             let phase = (p.local_ai[0] * (std::f32::consts::PI / 45.0)) as f64;
             let x = crate::bow_launch::rotated_by(dir, phase).x;
             p.pos += crate::bow_launch::rotated_by(dir, 1.5707963705062866) * x * 3.0;
-            // `:53060-53068` тАФ the scale pin, the 10-tick fall, the clamp.
+            // `:53060-53068` — the scale pin, the 10-tick fall, the clamp.
             p.scale = 2.0;
             if p.local_ai[0] >= 10.0 {
                 p.vel.y += 0.04;
@@ -522,7 +523,7 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         5 => {
-            // `:53072-53079` тАФ the 40-tick fall.
+            // `:53072-53079` — the 40-tick fall.
             if p.local_ai[0] >= 40.0 {
                 p.vel.y += 0.08;
             }
@@ -531,7 +532,7 @@ pub(crate) fn ai_celeb2_rocket(
             }
         }
         6 => {
-            // `:53082-53089` тАФ the 30-tick fall.
+            // `:53082-53089` — the 30-tick fall.
             if p.local_ai[0] >= 30.0 {
                 p.vel.y += 0.1;
             }
@@ -544,7 +545,7 @@ pub(crate) fn ai_celeb2_rocket(
 }
 
 /// The `Kill()` arm's resize (`Projectile.cs:75048-75061`): the position
-/// snaps to the centre, the box grows to 128├Ч128 (240├Ч240 for the large
+/// snaps to the centre, the box grows to 128×128 (240×240 for the large
 /// 717/718) and recentres on the INTEGER half (`width / 2` on the C#'s int
 /// field). The `SoundID.Item14` is the sound skip; the `Damage()` and the
 /// explosion ride the pool's death hook (`projectile.rs::celeb2_death`).
@@ -563,10 +564,10 @@ pub(crate) fn celeb2_kill_resize(p: &mut Projectile) {
 }
 
 /// The 932's `Kill()` dust census (`Projectile.cs:72289-72332`): one
-/// DISCARDED `NextFloat` (`:72294`), then the 10-step trail тАФ each step
+/// DISCARDED `NextFloat` (`:72294`), then the 10-step trail — each step
 /// rolls `Next(1, 3)` (`:72299`), decrements it past the oldPos ring's
 /// 0.3/0.75 marks (`:72301-72308`, `oldPos.Length = 10`), and spawns that
-/// many dusts: each `Dust.NewDust` (`:72313`, 10├Ч10 box) spends its six
+/// many dusts: each `Dust.NewDust` (`:72313`, 10×10 box) spends its six
 /// internal draws, then THREE explicit floats each (the velocity scale
 /// `:72315`, the scale `:72317`, the fadeIn `:72318`). The `CloneDust`
 /// internals go with the dust pool; a negative count spawns nothing (the
@@ -1311,7 +1312,12 @@ pub(crate) fn solar_flare_blast_draws(rng: &mut dyn DropRng) {
 ///
 /// The float-step loops keep the C#'s f32 accumulation (`num += 0.0125f`)
 /// — the iteration count is the source's own, drift included.
-pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn DropRng) {
+pub(crate) fn celeb2_explosion(
+    p: &Projectile,
+    world: &World,
+    rng: &mut dyn DropRng,
+    mut gore_pool: Option<&mut tr_core::gore::GorePool>,
+) {
     // One gore's draw row (the `:54067-54070` shape, shared by every
     // state): position pair, type, the NewGore kicks, the velocity kicks.
     fn gore(rng: &mut dyn DropRng) {
@@ -1355,7 +1361,7 @@ pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn Drop
                 gore(rng);
             }
             // `:54098-54103` — the ground explosion.
-            create_ground_explosion(p, world, rng, 40.0, 20, 100, 2, 10, 2);
+            create_ground_explosion(p, world, rng, 40.0, 20, 100, 2, 10, 2, gore_pool);
         }
         2 => {
             // `:54112-54118` — the big-burst pick and the star rotation.
@@ -1411,9 +1417,13 @@ pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn Drop
                 let _ = rng.next_float();
                 t += 0.025;
             }
-            // `:54246-54252` — three gores.
-            for _ in 0..3 {
-                gore(rng);
+            // `:54246-54252` — three gores (site 31, the gore pool path).
+            if let Some(g) = gore_pool.as_deref_mut() {
+                crate::projectile_gore_d::celeb2_gore_n(p, 3, g, rng, world);
+            } else {
+                for _ in 0..3 {
+                    gore(rng);
+                }
             }
         }
         5 => {
@@ -1448,8 +1458,12 @@ pub(crate) fn celeb2_explosion(p: &Projectile, world: &World, rng: &mut dyn Drop
                 new_dust_draws_typed(rng, 0, 0, 267);
                 t += 0.07;
             }
-            // `:54310-54316` — one gore.
-            gore(rng);
+            // `:54310-54316` — one gore (site 32, the gore pool path).
+            if let Some(g) = gore_pool.as_deref_mut() {
+                crate::projectile_gore_d::celeb2_gore_n(p, 1, g, rng, world);
+            } else {
+                gore(rng);
+            }
         }
         _ => {}
     }
@@ -1586,20 +1600,22 @@ pub(crate) fn create_ground_explosion(
     p: &Projectile,
     world: &World,
     rng: &mut dyn DropRng,
-    _max_spread: f32,
+    max_spread: f32,
     fluff: i32,
     dist_fluff: i32,
     layer_start: i32,
     layer_end: i32,
     layer_jump: i32,
+    mut gore_pool: Option<&mut tr_core::gore::GorePool>,
 ) {
     // `:54324-54330` — the fluffed tile box (the `(int)(X/16)` truncation)
     // and the INTEGER radius half (`width / 2`). The `num = point.X/2 +
-    // point2.X/2` mid-column feeds only the gore scale (draw-only, skipped).
+    // point2.X/2` mid-column feeds the gore scale (`:54376`).
     let x0 = (p.pos.x / 16.0) as i32 - fluff;
     let y0 = (p.pos.y / 16.0) as i32 - fluff;
     let x1 = ((p.pos.x + p.w) / 16.0) as i32 + fluff;
     let y1 = ((p.pos.y + p.h) / 16.0) as i32 + fluff;
+    let num = x0 / 2 + x1 / 2;
     let radius = (p.w as i32 / 2 + dist_fluff) as f32;
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let mut layer = layer_start;
@@ -1652,12 +1668,20 @@ pub(crate) fn create_ground_explosion(
                         let _ = rng.next_float();
                     }
                 }
-                // `:54374-54381` — the 2-in-3 gore gate.
+                // `:54374-54381` — the 2-in-3 gore gate (site 33: the pool
+                // spawns the tile gore; the census draws stay when no pool).
                 if amount > 0 && rng.next_range(0, 3) != 0 {
-                    let _ = rng.next_range(0, 3); // the 61 + Next(3) type
-                    let _ = rng.next_range(10, 31); // NewGore's Y kick
-                    let _ = rng.next_range(-20, 21); // NewGore's X kick
-                    let _ = rng.next_float(); // the velocity.Y scale
+                    if let Some(g) = gore_pool.as_deref_mut() {
+                        let num5 = (num - j).abs() as f32 / (max_spread / 2.0);
+                        crate::projectile_gore_d::ground_explosion_tile_gore(
+                            p, j, k, layer, num5, g, rng, world,
+                        );
+                    } else {
+                        let _ = rng.next_range(0, 3); // the 61 + Next(3) type
+                        let _ = rng.next_range(10, 31); // NewGore's Y kick
+                        let _ = rng.next_range(-20, 21); // NewGore's X kick
+                        let _ = rng.next_float(); // the velocity.Y scale
+                    }
                 }
             }
         }
@@ -1916,9 +1940,9 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
     };
     ai_fountain_dust(p, world, rng, &mut dust, &ctx);
 }
-// W4-d16 тАФ projectile aiStyles 151-160 MINUS 156/164 (task/W4-a9 owns those
+// W4-d16 — projectile aiStyles 151-160 MINUS 156/164 (task/W4-a9 owns those
 // two). The census found 157/158 already armed (projectile.rs's
-// `ai_sharp_tears`/`ai_baby_bird` тАФ verify-only) and 151/152/153/154/155/
+// `ai_sharp_tears`/`ai_baby_bird` — verify-only) and 151/152/153/154/155/
 // 159/160 MISSING: no rows, no arms. The rows land in projectile/data.rs
 // (cited per field); this module owns the machines, one style per commit.
 //
@@ -1930,13 +1954,13 @@ pub(crate) fn ai_fountain(p: &mut Projectile, world: &World, rng: &mut dyn DropR
 //
 // CODE-ONLY MODE (W4-d16): the witness tests are WRITTEN NOT RUN.
 
-/// `AI_151_SuperStar` (`Projectile.cs:22261-22292` 1.4.6.2) тАФ the Super Star
-/// Cannon's star (728). The тИТ10 alpha ramp to the 100 floor, the Item9
-/// cue's `20 + Next(40)` re-arm, the `(|vx|+|vy|)┬╖0.005┬╖direction` spin,
+/// `AI_151_SuperStar` (`Projectile.cs:22261-22292` 1.4.6.2) — the Super Star
+/// Cannon's star (728). The −10 alpha ramp to the 100 floor, the Item9
+/// cue's `20 + Next(40)` re-arm, the `(|vx|+|vy|)·0.005·direction` spin,
 /// the on-screen 1-in-6 gore gate (the `SelectRandom(16,17,17,17)` pick +
 /// the NewGore kicks) and the two 1-in-8 dust gates (bodies skipped).
 ///
-/// `screen` is the pool's per-tick view snapshot `(centre, size)` тАФ
+/// `screen` is the pool's per-tick view snapshot `(centre, size)` —
 /// `Main.screenPosition + (screenWidth, screenHeight)/2` and the size
 /// (`:22275-22276`); `None` folds the hitbox test false (the C#'s
 /// off-screen short-circuit spends NO `Next(6)`).
@@ -1962,13 +1986,13 @@ pub(crate) fn ai_super_star(
         p.sound_delay = 20 + rng.next_range(0, 40);
         p.wants_sound = Some((2, 9, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:22274` тАФ the spin reads `base.direction` (`Entity.cs:20` starts at 1;
+    // `:22274` — the spin reads `base.direction` (`Entity.cs:20` starts at 1;
     // the post-move `AutomaticallyChangesDirection` write, `:17026-17035`,
     // lands after this AI, matching `AI()` before `HandleMovement`).
     p.rot += (p.vel.x.abs() + p.vel.y.abs()) * 0.005 * p.direction as f32;
-    // `:22275-22276` тАФ the on-screen gore gate: the hitbox against the
+    // `:22275-22276` — the on-screen gore gate: the hitbox against the
     // screen rect grown 400 px (`Utils.CenteredRectangle`), THEN the
-    // `Next(6)` (the `&&` order тАФ off-screen spends nothing).
+    // `Next(6)` (the `&&` order — off-screen spends nothing).
     let on_screen = screen.is_some_and(|(centre, size)| {
         // `CenteredRectangle` truncates both the origin and the size
         // (`Utils.cs:963`) and `Hitbox` is the integer position + the raw
@@ -1982,7 +2006,7 @@ pub(crate) fn ai_super_star(
         let (sw, sh) = (size.x as i32, size.y as i32);
         let (hx, hy) = (p.pos.x as i32, p.pos.y as i32);
         let (hw, hh) = (p.w as i32, p.h as i32);
-        // XNA `Rectangle.Intersects` тАФ the strict edge comparisons.
+        // XNA `Rectangle.Intersects` — the strict edge comparisons.
         sl < hx + hw && hx < sl + sw && st < hy + hh && hy < st + sh
     });
     match gore {
@@ -1994,7 +2018,7 @@ pub(crate) fn ai_super_star(
         }
         None => {
     if on_screen && rng.next_range(0, 6) == 0 {
-        // `Utils.SelectRandom(Main.rand, 16, 17, 17, 17)` тАФ one `Next(4)`
+        // `Utils.SelectRandom(Main.rand, 16, 17, 17, 17)` — one `Next(4)`
         // (`Utils.cs:2459-2462`); the gore body is skipped, the NewGore
         // kicks stay (`Gore.cs:1401-1402`).
         let _ = rng.next_range(0, 4);
@@ -2003,7 +2027,7 @@ pub(crate) fn ai_super_star(
     }
         }
     }
-    // `:22280-22291` тАФ the two type-228 dust gates are WIRED: the caller
+    // `:22280-22291` — the two type-228 dust gates are WIRED: the caller
     // (`projectile.rs`'s aiStyle-151 dispatch) runs `super_star_dust` per
     // iteration, and that emitter re-draws the `Next(8)` gate itself, so
     // drawing it here as well would double it (a07-dust-05-1).
@@ -2133,34 +2157,34 @@ pub(crate) fn ai_super_star_slash(
 }
 
 /// `Utils.Remap` (`Utils.cs:345-348`, clamped by default) over the port's
-/// `get_lerp_value` тАФ XNA's `a + (b - a) * amount` lerp.
+/// `get_lerp_value` — XNA's `a + (b - a) * amount` lerp.
 fn remap_clamped(from_value: f32, from_min: f32, from_max: f32, to_min: f32, to_max: f32) -> f32 {
     to_min + (to_max - to_min) * get_lerp_value(from_min, from_max, from_value)
 }
 
-/// `AI_153_ToiletPop` (`Projectile.cs:53097-53135`) тАФ the toilet's pop
+/// `AI_153_ToiletPop` (`Projectile.cs:53097-53135`) — the toilet's pop
 /// effect (733). The first tick (`ai[0] == 0`) spawns 6 dust + 1 gore;
 /// ticks 1-10 spawn 2 dust + a 1-in-5 gore; past 10 the effect dies.
 /// The counter advances AFTER the branch pick (`:53121`).
 ///
 /// RNG: the else branch's `Next(5)` gate (`:53115`, ONLY when
-/// `ai[0] <= 10` тАФ the kill returns first); the `num` NewDustDirect
+/// `ai[0] <= 10` — the kill returns first); the `num` NewDustDirect
 /// (center, 3, 6, 216, 0, -2) dust bodies (`:53122-53129`) spend the six
 /// NewDust internal draws each (`Dust.cs:177-182`, `:197`; type 216 has no
 /// tweak roll); every spawned gore's
-/// `NextVector2Circular(1,1)` pair (two floats, `:53132` тАФ the velocity
+/// `NextVector2Circular(1,1)` pair (two floats, `:53132` — the velocity
 /// argument `UnitY * -3f + NextVector2Circular(1f, 1f)` is evaluated
 /// BEFORE the call, on the first tick too) + the `Next(580,583)` type
 /// roll + the NewGore kicks `Next(10,31)` / `Next(-20,21)`
 /// (`Gore.cs:1401-1402`).
 pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
-    // `:53099-53120` тАФ the branch pick (the centre/speedY feed only the
+    // `:53099-53120` — the branch pick (the centre/speedY feed only the
     // dust bodies).
     let (num, mut num2) = if p.ai[0] == 0.0 {
         (6, 1)
     } else {
         if p.ai[0] > 10.0 {
-            // `:53110-53114` тАФ the kill (the C# `Kill()`; the port's
+            // `:53110-53114` — the kill (the C# `Kill()`; the port's
             // death convention zeroes time_left).
             p.active = false;
             p.time_left = 0;
@@ -2172,14 +2196,14 @@ pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
         }
         (2, g)
     };
-    // `:53121` тАФ the counter.
+    // `:53121` — the counter.
     p.ai[0] += 1.0;
-    // `:53122-53129` тАФ the dust loop: `num` NewDustDirect(216) bodies, each
+    // `:53122-53129` — the dust loop: `num` NewDustDirect(216) bodies, each
     // six NewDust internal draws in C# order (`Dust.cs:177-182`, `:197`).
     for _ in 0..num {
         new_dust_draws(rng, 3, 6);
     }
-    // `:53130-53134` тАФ the gore loop: `num2` gores, each the circular
+    // `:53130-53134` — the gore loop: `num2` gores, each the circular
     // velocity pair + the type roll + the NewGore kicks.
     for _ in 0..num2 {
         let _ = (rng.next_float(), rng.next_float()); // NextVector2Circular(1,1)
@@ -2189,10 +2213,10 @@ pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
     }
 }
 
-/// `AI_154_VoidLens` (`Projectile.cs:53053-53095`) тАФ the Void Lens'
+/// `AI_154_VoidLens` (`Projectile.cs:53053-53095`) — the Void Lens'
 /// placed lens (734). The owner-gated same-type dedupe (lower timeLeft
 /// kills itself and returns; otherwise THIS lens kills the sibling, so the
-/// higher timeLeft survives; equal kills the sibling), the ├Ч0.94 velocity damp, the direction pin, the 5-tick
+/// higher timeLeft survives; equal kills the sibling), the ×0.94 velocity damp, the direction pin, the 5-tick
 /// 8-frame cycle, the +0.03 opacity climb and the `VoidLensHelper.Update`
 /// dust gate.
 ///
@@ -2203,7 +2227,7 @@ pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
 ///
 /// RNG (`VoidLensHelper.SpawnVoidLensDust`, `VoidLensHelper.cs:40-75`):
 /// the `Next(3)` gate, then the `Next(2)` branch pick; EACH branch's
-/// `RotatedByRandom(2╧А)` pair (two doubles тАФ one float step each), the
+/// `RotatedByRandom(2π)` pair (two doubles — one float step each), the
 /// `SelectRandom(86, 88)` pick `Next(2)`, then the `NewDustDirect(..., 0,
 /// 0, 86|88)` body's six NewDust internal draws (`Dust.cs:177-182`, `:197`;
 /// types 86/88 have no tweak roll), then the position's `Next(10,21)` /
@@ -2211,10 +2235,10 @@ pub(crate) fn ai_toilet_pop(p: &mut Projectile, rng: &mut dyn DropRng) {
 /// the light layer's skip (no draws).
 pub(crate) fn ai_void_lens(p: &mut Projectile, rng: &mut dyn DropRng) {
     use crate::projectile::{alpha_of, opacity_of, proj_frames};
-    // `:53076-53077` тАФ the damp and the direction pin.
+    // `:53076-53077` — the damp and the direction pin.
     p.vel *= 0.94;
     p.direction = 1;
-    // `:53078-53085` тАФ the 5-tick frame cycle over projFrames[734] = 8.
+    // `:53078-53085` — the 5-tick frame cycle over projFrames[734] = 8.
     p.frame_counter += 1;
     if p.frame_counter >= 5 {
         p.frame_counter = 0;
@@ -2223,7 +2247,7 @@ pub(crate) fn ai_void_lens(p: &mut Projectile, rng: &mut dyn DropRng) {
             p.frame = 0;
         }
     }
-    // `:53086-53093` тАФ the opacity climb (the alpha view).
+    // `:53086-53093` — the opacity climb (the alpha view).
     if opacity_of(p.alpha) < 1.0 {
         let mut opacity = opacity_of(p.alpha) + 0.03;
         if opacity > 1.0 {
@@ -2231,18 +2255,18 @@ pub(crate) fn ai_void_lens(p: &mut Projectile, rng: &mut dyn DropRng) {
         }
         p.alpha = alpha_of(opacity);
     }
-    // `:53094` тЖТ `VoidLensHelper.Update` тЖТ `SpawnVoidLensDust`.
+    // `:53094` → `VoidLensHelper.Update` → `SpawnVoidLensDust`.
     if rng.next_range(0, 3) == 0 {
         if rng.next_range(0, 2) == 0 {
-            // `:46-58` тАФ the first branch.
-            let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom(2╧А)
+            // `:46-58` — the first branch.
+            let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom(2π)
             let _ = rng.next_range(0, 2); // SelectRandom(86, 88)
             new_dust_draws(rng, 0, 0); // NewDustDirect(..., 0, 0, 86|88) internals
             let _ = rng.next_range(10, 21); // the position radius
             let _ = rng.next_float(); // the scale
         } else {
-            // `:61-73` тАФ the second branch (the 5-10 radius).
-            let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom(2╧А)
+            // `:61-73` — the second branch (the 5-10 radius).
+            let _ = (rng.next_float(), rng.next_float()); // RotatedByRandom(2π)
             let _ = rng.next_range(0, 2); // SelectRandom(86, 88)
             new_dust_draws(rng, 0, 0); // NewDustDirect(..., 0, 0, 86|88) internals
             let _ = rng.next_range(5, 10); // the position radius
@@ -2265,7 +2289,7 @@ fn tile_empty(world: &World, x: i32, y: i32) -> bool {
     }
 }
 
-/// `AI_155_RemoveRope` (`Projectile.cs:53013-53028`): the startтЖТend
+/// `AI_155_RemoveRope` (`Projectile.cs:53013-53028`): the start→end
 /// column walk (descending y), killing every active 504 MysticSnakeRope
 /// cell. The net SendData is the MP skip.
 fn snake_remove_rope(world: &mut World, start: (i32, i32), end: (i32, i32)) {
@@ -2282,52 +2306,52 @@ fn snake_remove_rope(world: &mut World, start: (i32, i32), end: (i32, i32)) {
     }
 }
 
-/// `AI_155_SpawnRopeIn` (`Projectile.cs:53030-53051`) тАФ the per-cell
-/// conversion burst: the 3-in-4 gore gate (`Next(4) != 0` тЖТ the
+/// `AI_155_SpawnRopeIn` (`Projectile.cs:53030-53051`) — the per-cell
+/// conversion burst: the 3-in-4 gore gate (`Next(4) != 0` → the
 /// `Next(61,64)` type + the NewGore kicks + the `NextVector2Circular
-/// (1.5,0.8)` velocity pair тАФ the unit angle + the radius,
+/// (1.5,0.8)` velocity pair — the unit angle + the radius,
 /// `Utils.cs:1261-1268`), then the 5-dust loop (each the `Next(8)` gate;
 /// a taken gate spends the type-31 `NewDustDirect(..., 16, 16, 31, ...)`
 /// six NewDust internal draws, then every iteration spends the type-27
-/// `NewDustDirect(..., 16, 16, 27, ...)` six internals тАФ `Dust.cs:177-182`,
+/// `NewDustDirect(..., 16, 16, 27, ...)` six internals — `Dust.cs:177-182`,
 /// `:197`; neither type has a tweak roll). The call-site draw order:
 /// the type feeds `NewGoreDirect`'s argument (rolled FIRST), the kicks
 /// run INSIDE `NewGore` (`Gore.cs:1401-1402`), the circular velocity is
 /// the assignment AFTER the call (`:53036`).
 fn snake_spawn_rope_in(rng: &mut dyn DropRng) {
-    // `:53033-53040` тАФ the gore gate.
+    // `:53033-53040` — the gore gate.
     if rng.next_range(0, 4) != 0 {
         let _ = rng.next_range(61, 64); // the gore type (`:53035`'s argument)
         let _ = rng.next_range(10, 31); // NewGore's Y kick
         let _ = rng.next_range(-20, 21); // NewGore's X kick
-        // `:53036` тАФ NextVector2Circular(1.5, 0.8): the unit angle's
+        // `:53036` — NextVector2Circular(1.5, 0.8): the unit angle's
         // NextFloat, then the radius NextFloat (`Utils.cs:1266-1268`).
         let _ = (rng.next_float(), rng.next_float());
     }
-    // `:53041-53050` тАФ the 5-dust loop.
+    // `:53041-53050` — the 5-dust loop.
     for _ in 0..5 {
         if rng.next_range(0, 8) == 0 {
-            // `:53045` тАФ Dust.NewDustDirect(vector + (-8,-8), 16, 16, 31, ...).
+            // `:53045` — Dust.NewDustDirect(vector + (-8,-8), 16, 16, 31, ...).
             new_dust_draws(rng, 16, 16);
         }
-        // `:53047` тАФ the unconditional Dust.NewDustDirect(..., 16, 16, 27, ...).
+        // `:53047` — the unconditional Dust.NewDustDirect(..., 16, 16, 27, ...).
         new_dust_draws(rng, 16, 16);
     }
 }
 
-/// `AI_155_MysticSnakeCoil` (`Projectile.cs:52836-53011`) тАФ the Mystic
+/// `AI_155_MysticSnakeCoil` (`Projectile.cs:52836-53011`) — the Mystic
 /// Snake's rope coil (754): the orphan kill (+ rope removal), the launch
 /// latch (spriteDirection from the owner's centre, `velocity.Y = -5`),
-/// the rise machine (the localAI[1] counter, the 15тЖТ30 Remap ease into
-/// the тИТ32 launch at 60, the int truncation), the 60-tick 30-dust burst,
-/// the 1-in-6 trail dust gate (the roll is the `||`'s LEFT operand тАФ it
+/// the rise machine (the localAI[1] counter, the 15→30 Remap ease into
+/// the −32 launch at 60, the int truncation), the 60-tick 30-dust burst,
+/// the 1-in-6 trail dust gate (the roll is the `||`'s LEFT operand — it
 /// runs every rise tick; `flag` suppresses only the body), the
-/// тИТ5 alpha ramp, the 12-tick 4-frame cycle, the owner-gated rope
+/// −5 alpha ramp, the 12-tick 4-frame cycle, the owner-gated rope
 /// placement walk (the 100-cell cap, the InWorld-40 gate, the
 /// solid-non-cut-non-504 blocker scan, the PlaceTile-504 column fill,
 /// the snap-to-anchor + velocity zero), then the attached state's
 /// per-cell rope conversion (the one-shot latch / the 1-in-80 dust walk
-/// / the timeLeft-4 re-burst) and the тЙд4 death (the InWorld-20 gate, the
+/// / the timeLeft-4 re-burst) and the ≤4 death (the InWorld-20 gate, the
 /// owner-gated rope removal).
 ///
 /// `owner_center` is `Main.player[owner].Center` (the dispatch's owner
@@ -2743,21 +2767,21 @@ pub(crate) fn ai_mount_crosshair(
     }
 }
 
-/// `AI_159_PaperAirplanes` (`Projectile.cs:49563-49624`) тАФ the thrown
+/// `AI_159_PaperAirplanes` (`Projectile.cs:49563-49624`) — the thrown
 /// paper gliders (761/762): the one-shot launch latch (the velocity-sign
 /// direction, the velocity rotation, `ai[0] = -Next(30,80)`), the wet
-/// kill (the owner-gated `base.wet && owner == myPlayer` тАФ the port's
+/// kill (the owner-gated `base.wet && owner == myPlayer` — the port's
 /// wet probe is the tick-head stand-in, the bobber precedent), the glide
 /// counter, the wind-borne sine bob (`timeForVisualEffects % 90`), the
 /// 20..69 downwind loop window (the `GetLerpValue(0,30)` eased
-/// `тИТdirection┬╖2╧А┬╖0.02` bank), the 70 re-arm (`-Next(120,600)`), the
+/// `−direction·2π·0.02` bank), the 70 re-arm (`-Next(120,600)`), the
 /// speed-preserving `SafeNormalize(UnitY)` steer, and the non-loop
 /// float (the `Lerp(0.15,0.05,|wind|)` bob step on the `timeLeft % 40`
-/// half-cycle, the ┬▒2 Y clamp, the `wind┬╖0.006` X drift clamped ┬▒6, the
+/// half-cycle, the ┬▒2 Y clamp, the `wind·0.006` X drift clamped ┬▒6, the
 /// X-sign flip re-arm `-Next(120,300)`).
 ///
 /// RNG: the three `Main.rand.Next` draws are the glide TIMERS (`ai[0]`),
-/// state-bearing тАФ the launch `Next(30,80)`, the 70 re-arm
+/// state-bearing — the launch `Next(30,80)`, the 70 re-arm
 /// `Next(120,600)`, the flip re-arm `Next(120,300)`. No dust/gore bodies.
 ///
 /// `wind` is `Main.WindForVisuals` (= `windSpeedCurrent`, `Main.cs:2823`);
@@ -2766,7 +2790,7 @@ pub(crate) fn ai_mount_crosshair(
 /// Movement: the C# `HandleMovement` integrates after the AI; the row's
 /// tileCollide true + the blocked-move chain's default (`:19849-19853`)
 /// is the dispatch's `kill_step` (die on contact). `manualDirectionChange`
-/// (`:7853`) suppresses the post-move auto-flip (`:17283`) тАФ the arm owns
+/// (`:7853`) suppresses the post-move auto-flip (`:17283`) — the arm owns
 /// `direction` alone.
 pub(crate) fn ai_paper_airplanes(
     p: &mut Projectile,
@@ -2776,7 +2800,7 @@ pub(crate) fn ai_paper_airplanes(
     local_owner: u8,
     old_vel_x: f32,
 ) {
-    // `:49565-49572` тАФ the launch latch
+    // `:49565-49572` — the launch latch
     // (`rotation = velocity.ToRotation()`, `Utils.cs:1721-1724`).
     if p.ai[1] == 0.0 {
         p.direction = if p.vel.x > 0.0 { 1 } else { -1 };
@@ -2785,39 +2809,39 @@ pub(crate) fn ai_paper_airplanes(
         p.ai[0] = -rng.next_range(30, 80) as f32;
         p.net_update = true;
     }
-    // `:49573-49576` тАФ the wet kill (the owner gate folds to the
+    // `:49573-49576` — the wet kill (the owner gate folds to the
     // simulated-slot set; the port probes wet at the tick head).
     if p.wet && p.owner == local_owner {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
     }
-    // `:49577` тАФ the glide counter.
+    // `:49577` — the glide counter.
     p.ai[0] += 1.0;
-    // `:49578-49580` тАФ the wind-borne bob.
+    // `:49578-49580` — the wind-borne bob.
     // `vector` is `rotation.ToRotationVector2() * 8f` (`Utils.cs:1733-1736`:
     // double Cos/Sin cast to f32); `v` adds the wind X and the sine Y
-    // (`direction ┬╖ WindForVisuals`). The C# association: the double
-    // `% 90 / 90` casts to float, the `(float)╧А * 2f * phase` is float math,
+    // (`direction · WindForVisuals`). The C# association: the double
+    // `% 90 / 90` casts to float, the `(float)π * 2f * phase` is float math,
     // `Math.Sin` widens to double and the result casts back (`:49579`).
     let vector = to_rotation_vector2(p.rot) * 8.0;
     let phase = ((visual_time % 90.0) / 90.0) as f32;
     let bob = ((std::f32::consts::PI * 2.0 * phase) as f64).sin() as f32;
     let mut v = vector + Vec2::new(wind, bob * p.direction as f32 * wind);
-    // `:49582-49583` (`:49582-49583` 1.4.6.2) тАФ the downwind flag and the
+    // `:49582-49583` (`:49582-49583` 1.4.6.2) — the downwind flag and the
     // loop window (`velocity.Length()` is the XNA double sqrt).
     let flag = p.direction as f32 == csign(wind) && vector_length(p.vel) > 3.0;
     let num = p.ai[0] >= 20.0 && p.ai[0] <= 69.0;
-    // `:49584-49587` тАФ the 70 re-arm.
+    // `:49584-49587` — the 70 re-arm.
     if p.ai[0] == 70.0 {
         p.ai[0] = -rng.next_range(120, 600) as f32;
     }
-    // `:49588-49593` тАФ the loop bank (the C# `&` is non-short-circuit, but
-    // both operands are pure тАФ no draws).
+    // `:49588-49593` — the loop bank (the C# `&` is non-short-circuit, but
+    // both operands are pure — no draws).
     let num2 = num && flag;
     if num2 {
         let lerp_value = get_lerp_value(0.0, 30.0, p.ai[0]);
-        // `:49592` тАФ the angle is an f32 product widened to the double
+        // `:49592` — the angle is an f32 product widened to the double
         // `Utils.RotatedBy` (double Cos/Sin; the bow_launch exact helper).
         let bank = (-(p.direction as f32))
             * (std::f32::consts::PI * 2.0)
@@ -2825,12 +2849,12 @@ pub(crate) fn ai_paper_airplanes(
             * lerp_value;
         v = crate::bow_launch::rotated_by(vector, bank as f64);
     }
-    // `:49594` тАФ the speed-preserving steer:
+    // `:49594` — the speed-preserving steer:
     // `SafeNormalize(UnitY)` (XNA's exact double-sqrt normalize, the
     // bow_launch helper) times `velocity.Length()`.
     let speed = vector_length(p.vel);
     p.vel = crate::bow_launch::safe_normalize(v, Vec2::Y) * speed;
-    // `:49595-49621` тАФ the non-loop float.
+    // `:49595-49621` — the non-loop float.
     if !num2 {
         let num3 = 0.15 + (0.05 - 0.15) * wind.abs();
         if p.time_left % 40 < 20 {
@@ -2840,23 +2864,23 @@ pub(crate) fn ai_paper_airplanes(
         }
         p.vel.y = p.vel.y.clamp(-2.0, 2.0);
         p.vel.x = (p.vel.x + wind * 0.006).clamp(-6.0, 6.0);
-        // `:49615-49620` тАФ the X-sign flip re-arm.
+        // `:49615-49620` — the X-sign flip re-arm.
         if p.vel.x * old_vel_x < 0.0 {
             p.direction *= -1;
             p.ai[0] = -rng.next_range(120, 300) as f32;
             p.net_update = true;
         }
     }
-    // `:49622-49623` (1.4.6.2) тАФ the rotation
+    // `:49622-49623` (1.4.6.2) — the rotation
     // (`velocity.ToRotation()`) and the sprite facing.
     p.rot = to_rotation(p.vel);
     p.sprite_direction = p.direction;
 }
 
-/// `Collision.LavaCollision` (`Collision.cs:1653-1684`) тАФ the clamped
-/// box scan (`[x/16тИТ1, (x+w)/16+2)` ├Ч `[y/16тИТ1, (y+h)/16+2)`, the y-range
-/// capped at `maxTilesYтИТ40`): any lava cell whose liquid surface
-/// (`(256тИТliquid)/32┬╖2` px down from the cell top) the box overlaps.
+/// `Collision.LavaCollision` (`Collision.cs:1653-1684`) — the clamped
+/// box scan (`[x/16−1, (x+w)/16+2)` × `[y/16−1, (y+h)/16+2)`, the y-range
+/// capped at `maxTilesY−40`): any lava cell whose liquid surface
+/// (`(256−liquid)/32·2` px down from the cell top) the box overlaps.
 fn lava_collision(world: &World, pos: Vec2, w: f32, h: f32) -> bool {
     let x0 = ((pos.x / 16.0) as i32 - 1).clamp(0, world.width - 1);
     let x1 = (((pos.x + w) / 16.0) as i32 + 2).clamp(0, world.width - 1);
@@ -2883,13 +2907,13 @@ fn lava_collision(world: &World, pos: Vec2, w: f32, h: f32) -> bool {
     false
 }
 /// `Projectile.Opacity`'s setter (`Projectile.cs:549-552`):
-/// `alpha = (int)Clamp((1 - value) * 255, 0, 255)` ╤В╨Р╨д the empress module's
+/// `alpha = (int)Clamp((1 - value) * 255, 0, 255)` — the empress module's
 /// helper, re-stated here (that one is private to its file).
 fn set_opacity(p: &mut Projectile, opacity: f32) {
     p.alpha = ((1.0 - opacity) * 255.0).clamp(0.0, 255.0) as i32;
 }
 
-/// `AI_172_GetPelletStormsCount` (`Projectile.cs:46422-46425`) ╤В╨Р╨д a constant 6.
+/// `AI_172_GetPelletStormsCount` (`Projectile.cs:46422-46425`) — a constant 6.
 pub(crate) const PELLET_STORMS_COUNT: i32 = 6;
 
 /// `Utils.GetLerpValue(from, to, t)` with the 4-arg `clamped: false` shape
@@ -2899,7 +2923,7 @@ fn get_lerp_value_unclamped(from: f32, to: f32, t: f32) -> f32 {
     (t - from) / (to - from)
 }
 
-/// `HallowBossPelletStormInfo` (`Projectile.cs:200-240`) ╤В╨Р╨д one storm's
+/// `HallowBossPelletStormInfo` (`Projectile.cs:200-240`) — one storm's
 /// fan parameters. The port keeps the four fields the AI reads; the
 /// hitbox helper (`bullet_hitbox` = `GetBulletHitbox`, `:236-239`) feeds the
 /// 871 player-collision arm in `projectile.rs` (`Colliding`,
@@ -2920,7 +2944,7 @@ impl PelletStormInfo {
         self.progress_start + self.progress_bonus_by_index * bullet_index as f32
     }
 
-    /// `IsValid` (`Projectile.cs:221-229`) ╤В╨Р╨д progress in [0, 1].
+    /// `IsValid` (`Projectile.cs:221-229`) — progress in [0, 1].
     pub(crate) fn is_valid(&self, bullet_index: i32) -> bool {
         let progress = self.bullet_progress(bullet_index);
         progress >= 0.0 && progress <= 1.0
@@ -2928,7 +2952,7 @@ impl PelletStormInfo {
 
     /// `GetBulletPosition` (`Projectile.cs:231-234`): the centre plus the
     /// UnitX fan ray scaled by the range and the progress. The C# computes
-    /// the position but the AI DISCARDS it (`:46416` ╤В╨Р╨д no assignment); the
+    /// the position but the AI DISCARDS it (`:46416` — no assignment); the
     /// hitbox consumer reads it later, so the port keeps the maths.
     fn bullet_position(&self, bullet_index: i32, center: Vec2) -> Vec2 {
         let angle = self.start_angle + self.angle_per_bullet * bullet_index as f32;
@@ -2959,11 +2983,11 @@ impl PelletStormInfo {
     }
 }
 
-/// `AI_172_GetPelletStormInfo` (`Projectile.cs:46427-46441`) ╤В╨Р╨д the storm
+/// `AI_172_GetPelletStormInfo` (`Projectile.cs:46427-46441`) — the storm
 /// fan for `storm_index`: the start angle
-/// `iтФмтХЦтХз╨Р/3 ╤В╨Ш╨в тХз╨Р/2 + iтФмтХЦтХз╨Р/5`, the 2тХз╨Р/3 per-bullet spread, 3 bullets, the
+/// `i·π/3 − π/2 + i·π/5`, the 2π/3 per-bullet spread, 3 bullets, the
 /// progress ramp over `[10i, 90 + 10i]` of `localAI[0]`, the 500-px range
-/// and the 16тФЬ╨з16 bullet box.
+/// and the 16×16 bullet box.
 pub(crate) fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
     let num = 0.0 + storm_index as f32 * 10.0;
     let to = 90.0 + storm_index as f32 * 10.0;
@@ -2984,16 +3008,16 @@ pub(crate) fn pellet_storm_info(storm_index: i32, age: f32) -> PelletStormInfo {
     }
 }
 
-/// `AI_172_HallowBossRainbowPelletStorm` (`Projectile.cs:46385-46420`) ╤В╨Р╨д
+/// `AI_172_HallowBossRainbowPelletStorm` (`Projectile.cs:46385-46420`) —
 /// the Split-Shot Core (871, the style's only kind). A 91-tick grow-in
-/// (`localAI[1]` 0╤В╨Ц╨в91, the scale 5╤В╨Ц╨в1 and the squared opacity ramp), then
-/// the storm phase: `localAI[0]` counts to `150 + 10тФмтХЦ6 = 210` and kills,
+/// (`localAI[1]` 0→91, the scale 5→1 and the squared opacity ramp), then
+/// the storm phase: `localAI[0]` counts to `150 + 10·6 = 210` and kills,
 /// the velocity zeroes and the rotation pins 0 every tick, and the six
-/// three-bullet fans' positions are computed (the C# discards them ╤В╨Р╨д
+/// three-bullet fans' positions are computed (the C# discards them —
 /// the hitbox consumer is the damage-side slice). ZERO `Main.rand` draws
 /// by construction (the grow-in and the fan maths roll nothing).
 pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
-    // `:46387-46396` ╤В╨Р╨д the grow-in: `localAI[1] <= 90` keeps ticking.
+    // `:46387-46396` — the grow-in: `localAI[1] <= 90` keeps ticking.
     if p.local_ai[1] <= 90.0 {
         p.local_ai[1] += 1.0;
         p.scale = 0.5;
@@ -3002,16 +3026,16 @@ pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
         // `clamped: false`: tick 91 gives 91/90 = 1.0111 and the scale
         // 0.9556 (not the clamped 1.0).
         let lerp_value = get_lerp_value_unclamped(0.0, 90.0, p.local_ai[1]);
-        // `:46393` ╤В╨Р╨д MathHelper.Lerp(5, 1, t) = 5 + (1 ╤В╨Ш╨в 5)тФмтХЦt.
+        // `:46393` — MathHelper.Lerp(5, 1, t) = 5 + (1 − 5)·t.
         p.scale = 5.0 + (1.0 - 5.0) * lerp_value;
-        // `:46394` ╤В╨Р╨д Opacity = 1 ╤В╨Ш╨в (1 ╤В╨Ш╨в tтФмтЦУ) = tтФмтЦУ.
+        // `:46394` — Opacity = 1 − (1 − t²) = t².
         set_opacity(p, 1.0 - (1.0 - lerp_value * lerp_value));
         return;
     }
-    // `:46397-46398` ╤В╨Р╨д the storm phase pins scale 1, opacity 1.
+    // `:46397-46398` — the storm phase pins scale 1, opacity 1.
     p.scale = 1.0;
     set_opacity(p, 1.0);
-    // `:46399-46405` ╤В╨Р╨д the life cap: 150 + 10тФмтХЦcount, then Kill + return.
+    // `:46399-46405` — the life cap: 150 + 10·count, then Kill + return.
     let num = 150.0 + 10.0 * PELLET_STORMS_COUNT as f32;
     p.local_ai[0] += 1.0;
     if p.local_ai[0] >= num {
@@ -3019,10 +3043,10 @@ pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
         p.time_left = 0;
         return;
     }
-    // `:46406-46407` ╤В╨Р╨д the still core.
+    // `:46406-46407` — the still core.
     p.vel = Vec2::ZERO;
     p.rot = 0.0;
-    // `:46408-46419` ╤В╨Р╨д the fan walk. The C# computes each valid bullet's
+    // `:46408-46419` — the fan walk. The C# computes each valid bullet's
     // position and DISCARDS it (`GetBulletPosition`'s return is unused);
     // the port keeps the walk + the maths (the hitbox slice reads it).
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
@@ -3036,17 +3060,17 @@ pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
     }
 }
 // ---------------------------------------------------------------------------
-// W4-d20 тАФ the aiStyle 191-200 census slice. The seven styles the W4-d19
+// W4-d20 — the aiStyle 191-200 census slice. The seven styles the W4-d19
 // wave left UNARMED (193/194/197 already landed): 191 TrueNightsEdge,
 // 192 JuminoAnimation, 195 JimsDrone, 196 Petal, 198 Flint, 199 MeteorOre,
 // 200 BirdDroppings. C# sources read WHOLE (the golden rule); the RNG
 // contract is the module's: every EXPLICIT `Main.rand` call-site draw stays
 // in order on the `UpdateProjectiles` stream, the dust/gore BODIES and the
 // `Dust.NewDust*` internal rolls are the documented skip (no dust layer).
-// `Lighting.AddLight` feeds the light layer only тАФ skipped. Witnesses are
+// `Lighting.AddLight` feeds the light layer only — skipped. Witnesses are
 // WRITTEN NOT RUN (code-only mode).
 
-/// `AI_200_BirdDroppings` (`Projectile.cs:40654-40690`) тАФ the bird dropping
+/// `AI_200_BirdDroppings` (`Projectile.cs:40654-40690`) — the bird dropping
 /// (1080), a hostile falling mote. The 0.3 gravity with the 16 cap, the
 /// two-dust trail (type 329) and the player-contact `Kill()`.
 ///
@@ -3059,7 +3083,7 @@ pub(crate) fn ai_pellet_storm(p: &mut Projectile) {
 /// skipped dust.
 ///
 /// The stock `friendly`/`hostile` are both false (`SetDefaults :10132-10140`
-/// sets neither), so the generic PVE/PVP passes refuse it тАФ the contact
+/// sets neither), so the generic PVE/PVP passes refuse it — the contact
 /// `Kill()` here is the C#'s own player-rectangle test, not a damage hit
 /// (the spawner passes damage 0, `NPC.cs:25492`).
 pub(crate) fn ai_bird_droppings(
@@ -3067,12 +3091,12 @@ pub(crate) fn ai_bird_droppings(
     player: Option<&crate::player::Player>,
     rng: &mut dyn DropRng,
 ) {
-    // `:40656-40660` тАФ the gravity and the 16 fall cap.
+    // `:40656-40660` — the gravity and the 16 fall cap.
     p.vel.y += 0.3;
     if p.vel.y > 16.0 {
         p.vel.y = 16.0;
     }
-    // `:40661-40677` тАФ the two-dust trail. Each iteration first runs
+    // `:40661-40677` — the two-dust trail. Each iteration first runs
     // `Dust.NewDust(Center, 1, 1, 329)` (`:40663`, six internal draws), then
     // the `Next(2)` branch pick and the branch's `NextFloat` scale; the dust
     // body (type 329, the velocity blends, noGravity) is the skip.
@@ -3084,7 +3108,7 @@ pub(crate) fn ai_bird_droppings(
             let _ = rng.next_float(); // scale = NextFloat * 0.4 + 0.4
         }
     }
-    // `:40678-40689` тАФ the player-contact kill: the `(int)` truncating
+    // `:40678-40689` — the player-contact kill: the `(int)` truncating
     // projectile rect vs each active, living player's rect, XNA's strict
     // `Intersects`. The port's single player rides slot 0.
     let (px, py, pw, ph) = (p.pos.x as i32, p.pos.y as i32, p.w as i32, p.h as i32);
@@ -3183,23 +3207,23 @@ pub(crate) fn ai_meteor_ore(p: &mut Projectile, rng: &mut dyn DropRng) {
     p.rot += p.direction as f32 * 0.06;
 }
 
-/// `AI_196_Petal` (`Projectile.cs:41141-41236`) тАФ the Flower Whip's petal
+/// `AI_196_Petal` (`Projectile.cs:41141-41236`) — the Flower Whip's petal
 /// (1038) and the Petalstorm shot (1116). The first-20-tick drift (the
-/// ├Ч0.95 damp), the frame cycle (8 frames at 4 ticks), the spin, the
+/// ×0.95 damp), the frame cycle (8 frames at 4 ticks), the spin, the
 /// nearest-chaseable homing blend and the no-target sine sway. The 1116
 /// (`flag2`) swaps the light colour, the alpha remap, the acquire range
-/// (400, no LOS floor), the homing constants (6/30) and the sway (├Ч0.1).
+/// (400, no LOS floor), the homing constants (6/30) and the sway (×0.1).
 ///
 /// RNG: the first tick draws `Next(8)` frame (`:41159`), `NextFloat`
-/// rotation (`:41161`) and `NextFloat` scale (`:41162`) тАФ in that order.
+/// rotation (`:41161`) and `NextFloat` scale (`:41162`) — in that order.
 /// The `SoundID.Item17` cue (`:41157`, 1038 only, `netMode != 2`) rides
 /// `wants_sound`. `Lighting.AddLight` (`:41183`/`:41189`) feeds the light
-/// layer only тАФ skipped.
+/// layer only — skipped.
 ///
 /// Both rows' movement differs: the 1038 keeps `tileCollide = false`
-/// (`:9803`) тАФ the free integrate; the 1116 keeps stock `tileCollide = true`
+/// (`:9803`) — the free integrate; the 1116 keeps stock `tileCollide = true`
 /// (`:10413-10426` sets no override) and its blocked-move arm
-/// (`:18084-18094`) reverses the blocked axis at ├Ч0.25 тАФ [`petal_storm_move`]
+/// (`:18084-18094`) reverses the blocked axis at ×0.25 — [`petal_storm_move`]
 /// ports that bounce (the `ai_music_note` per-axis probe stand-in).
 pub(crate) fn ai_petal(
     p: &mut Projectile,
@@ -3207,7 +3231,7 @@ pub(crate) fn ai_petal(
     npcs: &[Npc],
     rng: &mut dyn DropRng,
 ) {
-    // `:41143-41150` тАФ the drift flag (read BEFORE the counter advances)
+    // `:41143-41150` — the drift flag (read BEFORE the counter advances)
     // and the 1116 variant's colour/alpha.
     let flag = p.ai[0] < 20.0;
     let flag2 = p.kind == 1116;
@@ -3215,7 +3239,7 @@ pub(crate) fn ai_petal(
         // `alpha = (int)Remap(timeLeft, 30, 0, 0, 255)`.
         p.alpha = remap(p.time_left as f32, 30.0, 0.0, 0.0, 255.0) as i32;
     }
-    // `:41152-41167` тАФ the first-tick latch: the cue (1038 only), the
+    // `:41152-41167` — the first-tick latch: the cue (1038 only), the
     // frame roll, the sprite side, the rotation and scale draws.
     if p.local_ai[0] == 0.0 {
         p.local_ai[0] = 1.0;
@@ -3233,7 +3257,7 @@ pub(crate) fn ai_petal(
             p.scale *= 0.75;
         }
     }
-    // `:41168-41175` тАФ the 8-frame cycle at 4 ticks.
+    // `:41168-41175` — the 8-frame cycle at 4 ticks.
     p.frame_counter += 1;
     if p.frame_counter >= 4 {
         p.frame_counter = 0;
@@ -3242,16 +3266,16 @@ pub(crate) fn ai_petal(
             p.frame = 0;
         }
     }
-    // `:41176-41177` тАФ the spin and the age counter.
+    // `:41176-41177` — the spin and the age counter.
     p.rot += p.vel.x * 0.1 + p.vel.y * 0.1;
     p.ai[0] += 1.0;
-    // `:41178-41186` тАФ the drift window: the ├Ч0.95 damp, then return (the
+    // `:41178-41186` — the drift window: the ×0.95 damp, then return (the
     // AddLight at ai[0] >= 10 is the light skip).
     if flag {
         p.vel *= 0.95;
         return;
     }
-    // `:41193-41213` тАФ the nearest-chaseable acquire. num = 2000 (400 for
+    // `:41193-41213` — the nearest-chaseable acquire. num = 2000 (400 for
     // 1116), num2 = 400 (0 for 1116): the LOS floor. `CanBeChasedBy(this)`
     // is the plain chaseable gate.
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
@@ -3270,7 +3294,7 @@ pub(crate) fn ai_petal(
             }
         }
     }
-    // `:41214-41235` тАФ the homing blend or the sine sway.
+    // `:41214-41235` — the homing blend or the sine sway.
     if found {
         let (num4, num5) = if flag2 { (6.0f32, 30.0f32) } else { (24.0, 15.0) };
         let vector3 = safe_normalize(target - center) * num4;
@@ -3290,7 +3314,7 @@ pub(crate) fn ai_petal(
 }
 
 /// The 1116 Petalstorm shot's blocked-move arm (`HandleMovement`
-/// `Projectile.cs:18084-18094`): the blocked axis reverses at ├Ч0.25 of the
+/// `Projectile.cs:18084-18094`): the blocked axis reverses at ×0.25 of the
 /// pre-collision velocity (no speed gate, unlike the 1020 drone's >1f),
 /// after the flagged move's `Main.rand.Next(3)` cut-gate roll (`:17964`,
 /// first operand so always drawn); then `UpdatePosition` integrates the result.
@@ -3323,8 +3347,8 @@ pub(crate) fn petal_storm_move(p: &mut Projectile, world: &World, rng: &mut dyn 
     p.pos += p.vel;
 }
 
-/// `AI_192_GetJuminoFall` (`Projectile.cs:42196-42212`) тАФ the jumino's fall
-/// offset: `timeSinceFall = max(ai[0] - 420, 0)`, `fall = -4*t + 0.2*t┬▓/2`
+/// `AI_192_GetJuminoFall` (`Projectile.cs:42196-42212`) — the jumino's fall
+/// offset: `timeSinceFall = max(ai[0] - 420, 0)`, `fall = -4*t + 0.2*t²/2`
 /// capped at 24. The two `out` params map to the returned pair.
 pub(crate) fn jumino_fall(ai0: f32) -> (f32, f32) {
     let mut time_since_fall = ai0 - 420.0;
@@ -3338,7 +3362,7 @@ pub(crate) fn jumino_fall(ai0: f32) -> (f32, f32) {
     (time_since_fall, fall)
 }
 
-/// `AI_192_JuminoAnimation` (`Projectile.cs:42214-42339`) тАФ the jumino
+/// `AI_192_JuminoAnimation` (`Projectile.cs:42214-42339`) — the jumino
 /// stardrop animation (995). The 20-frame sheet machine (the fall frames
 /// advance at `num4` = 4, or 60 while frame == 1), the opacity ramp, the
 /// five dust windows and the completion gift (`Item.NewItem` 5276).
@@ -3366,7 +3390,7 @@ pub(crate) fn jumino_fall(ai0: f32) -> (f32, f32) {
 /// `Lighting.AddLight` is absent here; the dust colour is a constant.
 ///
 /// The completion (`:42333-42338`) queues the gift item and kills. The row
-/// keeps `tileCollide = false` (`:9454`) тАФ the free integrate.
+/// keeps `tileCollide = false` (`:9454`) — the free integrate.
 pub(crate) fn ai_jumino(
     p: &mut Projectile,
     player: Option<&crate::player::Player>,
@@ -3374,14 +3398,14 @@ pub(crate) fn ai_jumino(
 ) {
     let num = 420.0 + 120.0; // 540
     let num2 = num - 150.0; // 390
-    // `:42219-42229` тАФ the partial-opacity dust: `Opacity = 1 - alpha/255`
+    // `:42219-42229` — the partial-opacity dust: `Opacity = 1 - alpha/255`
     // read BEFORE the ramp below rewrites `p.alpha`; while `0 < Opacity < 1`
     // one `Dust.NewDustDirect(r 32x32, 263)` runs its six internal draws.
     let op_entry = opacity_of(p.alpha);
     if op_entry > 0.0 && op_entry < 1.0 {
         new_dust_draws(rng, 32, 32);
     }
-    // `:42230-42255` тАФ the frame machine. num3 = 20 frames, num4 = 4 (60
+    // `:42230-42255` — the frame machine. num3 = 20 frames, num4 = 4 (60
     // while frame == 1).
     let num3 = 20;
     let mut num4 = 4;
@@ -3405,21 +3429,21 @@ pub(crate) fn ai_jumino(
     } else {
         p.frame = 1;
     }
-    // `:42256` тАФ the sprite faces the owner (>= 0 тЖТ 1). The port's single
+    // `:42256` — the sprite faces the owner (>= 0 → 1). The port's single
     // player rides slot 0; no player keeps the own centre comparison.
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let owner_x = player.map(|pl| pl.center().0).unwrap_or(center.x);
     let dir = if owner_x - center.x >= 0.0 { 1 } else { -1 };
     p.direction = dir;
     p.sprite_direction = dir;
-    // `:42258-42260` тАФ the opacity ramp and the age counter. num5 = num +
+    // `:42258-42260` — the opacity ramp and the age counter. num5 = num +
     // num3*num4 + 30 (num4 is the frame==1 ? 60 : 4 read above).
     let num5 = num + (num3 * num4) as f32 + 30.0;
     let op = remap(p.ai[0], num2, num2 + 20.0, 0.0, 1.0)
         * remap(p.ai[0], num5 - 5.0, num5, 1.0, 0.5);
     p.alpha = alpha_of(op);
     p.ai[0] += 1.0;
-    // `:42262-42282` тАФ the 60..130 gather window.
+    // `:42262-42282` — the 60..130 gather window.
     if p.ai[0] <= 130.0 && p.ai[0] >= 60.0 {
         let num6 = remap(p.ai[0], 60.0, 130.0, 0.0, 1.0);
         if rng.next_float() < num6 * 0.5 {
@@ -3441,7 +3465,7 @@ pub(crate) fn ai_jumino(
             num7 += 0.5;
         }
     }
-    // `:42283-42304` тАФ the <=60 spawn window.
+    // `:42283-42304` — the <=60 spawn window.
     if p.ai[0] <= 60.0 {
         let num8 = remap(p.ai[0], 0.0, 60.0, 0.0, 1.0);
         let mut num9 = 0.0f32;
@@ -3463,7 +3487,7 @@ pub(crate) fn ai_jumino(
             }
         }
     }
-    // `:42305-42324` тАФ the >=num5-20 landing window: five NewDustDirect(r3)
+    // `:42305-42324` — the >=num5-20 landing window: five NewDustDirect(r3)
     // each followed by its fadeIn NextFloat, then one NewDustDirect(r4 32x32).
     if p.ai[0] >= num5 - 20.0 {
         let num14 = remap(p.ai[0], num5 - 20.0, num5, 0.25, 1.0);
@@ -3475,12 +3499,12 @@ pub(crate) fn ai_jumino(
         }
         new_dust_draws(rng, 32, 32);
     }
-    // `:42325-42332` тАФ the 1-in-6 sparkle gate (Next(6) is the first operand
+    // `:42325-42332` — the 1-in-6 sparkle gate (Next(6) is the first operand
     // so it always draws); the taken body is a 104x104 NewDustDirect.
     if rng.next_range(0, 6) == 0 && p.ai[0] >= 90.0 && p.ai[0] < num {
         new_dust_draws(rng, 104, 104);
     }
-    // `:42333-42338` тАФ the completion gift and kill.
+    // `:42333-42338` — the completion gift and kill.
     if p.ai[0] >= num5 {
         p.wants_gift_item = Some((5276, center.x, center.y + 12.0));
         p.kill_time_left = p.time_left;
@@ -3489,19 +3513,19 @@ pub(crate) fn ai_jumino(
     }
 }
 
-/// `AI_195_JimsDrone` (`Projectile.cs:41601-41753`) тАФ Jim's Drone (1020),
+/// `AI_195_JimsDrone` (`Projectile.cs:41601-41753`) — Jim's Drone (1020),
 /// the RC drone the player steers with the run/up/down keys. The owner block
 /// packs the input bits into `ai[0]` (the grav-flip XOR on left/right), the
 /// altitude/held-item kill gates, the tilt machine (`ai[1]` = rotation), the
 /// thrust/drag/cap physics, the `timeLeft = 2` keep-alive and the ground-probe
 /// dust.
 ///
-/// The port keeps `gravDir = 1` (no gravity-flip system тАФ the `mounted_top`
+/// The port keeps `gravDir = 1` (no gravity-flip system — the `mounted_top`
 /// precedent), so `flag2` is false and the input XOR folds to the raw keys.
 /// `Main.DroneCameraTracker.Track` (`:41637`) and
 /// `CheckSectionsInCaseOwnerIsWatching` (`:41752`) are camera/section
-/// bookkeeping тАФ skipped. The tracked-loop sound (`SoundID.JimsDrone`,
-/// `:41666-41681`) is a continuous volume/pitch tracker, not a one-shot cue тАФ
+/// bookkeeping — skipped. The tracked-loop sound (`SoundID.JimsDrone`,
+/// `:41666-41681`) is a continuous volume/pitch tracker, not a one-shot cue —
 /// skipped (no tracked-sound layer in the pool); `localAI[2]` (the sound slot)
 /// stays 0.
 ///
@@ -3515,7 +3539,7 @@ pub(crate) fn ai_jumino(
 /// body skips.
 ///
 /// The row keeps stock `tileCollide = true`; the blocked-move arm
-/// (`:18073-18083`) reverses the blocked axis at ├Ч0.25 when |last| > 1 тАФ
+/// (`:18073-18083`) reverses the blocked axis at ×0.25 when |last| > 1 —
 /// [`drone_move`] ports that (the `ai_music_note` per-axis probe stand-in).
 #[allow(dead_code)]
 pub(crate) fn ai_jims_drone_legacy(
@@ -3525,19 +3549,19 @@ pub(crate) fn ai_jims_drone_legacy(
     local_owner: u8,
     rng: &mut dyn DropRng,
 ) {
-    // `:40925-40930` тАФ the dead-owner kill flag.
+    // `:40925-40930` — the dead-owner kill flag.
     let mut flag = player.map(|pl| pl.dead).unwrap_or(false);
-    // `:40931-40956` тАФ the owner-only block: the altitude kill, the held-item
+    // `:40931-40956` — the owner-only block: the altitude kill, the held-item
     // gate and the input-bit pack. The port's single player rides slot 0.
     if p.owner == local_owner {
-        // `position.Y - height <= 640` тЖТ kill (the drone flew too high).
+        // `position.Y - height <= 640` → kill (the drone flew too high).
         if p.pos.y - p.h <= 640.0 {
             p.kill_time_left = p.time_left;
             p.active = false;
             p.time_left = 0;
             return;
         }
-        // `HeldItem.type != 5451` (the RC transmitter) тЖТ the kill flag.
+        // `HeldItem.type != 5451` (the RC transmitter) → the kill flag.
         if player.map(|pl| pl.held_item_kind).unwrap_or(0) != 5451 {
             flag = true;
         }
@@ -3566,27 +3590,27 @@ pub(crate) fn ai_jims_drone_legacy(
             p.ai[0] = num;
             p.net_update = true;
         }
-        // Main.DroneCameraTracker.Track тАФ skipped (camera bookkeeping).
+        // Main.DroneCameraTracker.Track — skipped (camera bookkeeping).
     }
-    // `:40957-40961` тАФ the kill flag (dead owner / wrong held item).
+    // `:40957-40961` — the kill flag (dead owner / wrong held item).
     if flag {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
         return;
     }
-    // `:40962-40967` тАФ unpack the input bits; rotation = ai[1].
+    // `:40962-40967` — unpack the input bits; rotation = ai[1].
     let bits = p.ai[0] as u8;
     p.rot = p.ai[1];
     let flag3 = bits & 1 != 0; // left
     let flag4 = bits & 2 != 0; // right
     let flag5 = bits & 4 != 0; // up (thrust)
-    // `:40968-40972` тАФ the steer-age counter (resets when neither left/right).
+    // `:40968-40972` — the steer-age counter (resets when neither left/right).
     p.local_ai[0] += 1.0;
     if !flag3 && !flag4 {
         p.local_ai[0] = 0.0;
     }
-    // `:40973-40983` тАФ the throttle target: 0 grounded, 10 airborne, 100
+    // `:40973-40983` — the throttle target: 0 grounded, 10 airborne, 100
     // thrusting; localAI[1] lerps toward it at 0.2.
     let flag6 = p.vel.y == 0.0;
     let mut num2 = if flag6 { 0.0f32 } else { 10.0 };
@@ -3594,12 +3618,12 @@ pub(crate) fn ai_jims_drone_legacy(
         num2 = 100.0;
     }
     p.local_ai[1] += (num2 - p.local_ai[1]) * 0.2;
-    // `:40984-40997` тАФ the sound volume/pitch envelope feeds only the skipped
+    // `:40984-40997` — the sound volume/pitch envelope feeds only the skipped
     // tracked-loop sound (num3/num4 are draw-free). localAI[2] stays 0.
-    // `:40998-41020` тАФ the tilt/thrust machine.
+    // `:40998-41020` — the tilt/thrust machine.
     let mut num5 = 0.15f32;
     if flag6 {
-        // Grounded: damp the tilt ├Ч0.7, drag X ├Ч0.97; thrust adds the
+        // Grounded: damp the tilt ×0.7, drag X ×0.97; thrust adds the
         // rotation-vector kick at 0.5 and lowers gravity to 0.05.
         p.rot = wrap_angle(p.rot) * 0.7;
         p.vel.x *= 0.97;
@@ -3608,7 +3632,7 @@ pub(crate) fn ai_jims_drone_legacy(
             num5 = 0.05;
         }
     } else {
-        // Airborne: the turn rate ramps 0.1├ЧтЖТ1├Ч over the first 10 steer ticks.
+        // Airborne: the turn rate ramps 0.1×→1× over the first 10 steer ticks.
         let mut num6 = std::f32::consts::PI / 15.0;
         num6 = remap(p.local_ai[0], 0.0, 10.0, num6 * 0.1, num6);
         p.rot += (flag4 as i32 - flag3 as i32) as f32 * num6;
@@ -3618,7 +3642,7 @@ pub(crate) fn ai_jims_drone_legacy(
             p.vel += vector * 0.5;
         }
     }
-    // `:41021-41030` тАФ gravity, the ai[1] rotation latch, the fall drag and
+    // `:41021-41030` — gravity, the ai[1] rotation latch, the fall drag and
     // the 16 speed cap.
     p.vel.y += num5;
     p.ai[1] = p.rot;
@@ -3629,9 +3653,9 @@ pub(crate) fn ai_jims_drone_legacy(
     if len > 16.0 {
         p.vel *= 16.0 / len;
     }
-    // `:41031-41032` тАФ AddLight skipped; the timeLeft = 2 keep-alive.
+    // `:41031-41032` — AddLight skipped; the timeLeft = 2 keep-alive.
     p.time_left = 2;
-    // `:41033-41065` тАФ the airborne ground-probe dust. The 3-step (16 px)
+    // `:41033-41065` — the airborne ground-probe dust. The 3-step (16 px)
     // TileCollision probe accumulates the free-fall distance; a floor within
     // 48 px opens the two-dust window.
     if !flag6 {
@@ -3669,13 +3693,13 @@ pub(crate) fn ai_jims_drone_legacy(
             }
         }
     }
-    // CheckSectionsInCaseOwnerIsWatching тАФ skipped (section bookkeeping).
+    // CheckSectionsInCaseOwnerIsWatching — skipped (section bookkeeping).
 }
 
 /// The 1020 drone's blocked-move arm (`HandleMovement`
 /// `Projectile.cs:17888`, `:17964`, `:18073-18083`). The swept
 /// `TileCollision` resolves the velocity (0 on a blocked axis), the type arm
-/// reflects a blocked axis at ├Ч0.25 when |last axis| > 1, and the trailing
+/// reflects a blocked axis at ×0.25 when |last axis| > 1, and the trailing
 /// `UpdatePosition` (`:20466`) advances `position += velocity` with that
 /// post-bounce velocity IN THE SAME TICK; a flagged move always spends
 /// `Main.rand.Next(3)` (`:17964`). Dead code — the live copy is
@@ -3714,7 +3738,7 @@ pub(crate) fn drone_move_legacy(p: &mut Projectile, world: &World, rng: &mut dyn
     p.vel = velocity;
 }
 
-/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) тАФ the full solid block
+/// `WorldGen.SolidTile` (`WorldGen.cs:70111-70132`) — the full solid block
 /// (active, solid, not solid-top, no half-brick, no slope, not actuated).
 /// The flint's surface/ceiling walk reads it (the `npc.rs::solid_block`
 /// shape, kept local to avoid the cross-module private fn).
@@ -3766,7 +3790,7 @@ fn flint_solid_tile(world: &World, x: i32, y: i32) -> bool {
     })
 }
 
-/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`) тАФ active,
+/// `WorldGen.ActiveAndWalkableTile` (`WorldGen.cs:70300-70318`) — active,
 /// solid, not actuated (solid-top counts).
 fn flint_walkable(world: &World, x: i32, y: i32) -> bool {
     world
@@ -3774,7 +3798,7 @@ fn flint_walkable(world: &World, x: i32, y: i32) -> bool {
         .is_some_and(|t| t.active() && !t.inactive() && tr_core::tiledata::TILE_SOLID.has(t.kind))
 }
 
-/// `FindBlockSurface` (`Projectile.cs:53261-53287`) тАФ walk up out of solid
+/// `FindBlockSurface` (`Projectile.cs:53261-53287`) — walk up out of solid
 /// (downMax steps), then down to the first walkable (upmax steps). The
 /// `y < 10` / `y > maxTilesY - 10` bounds break the walks.
 fn find_block_surface(world: &World, x: i32, y: &mut i32, down_max: i32, up_max: i32) {
@@ -3792,7 +3816,7 @@ fn find_block_surface(world: &World, x: i32, y: &mut i32, down_max: i32, up_max:
     }
 }
 
-/// `FindBlockCeiling` (`Projectile.cs:53289-53315`) тАФ the gravity-flip
+/// `FindBlockCeiling` (`Projectile.cs:53289-53315`) — the gravity-flip
 /// mirror: walk down out of solid (upMax), then up to the first walkable
 /// (downMax).
 fn find_block_ceiling(world: &World, x: i32, y: &mut i32, up_max: i32, down_max: i32) {
@@ -3823,13 +3847,13 @@ fn tile_frame_important(world: &World, kind: u16) -> bool {
 }
 
 /// `ParticleOrchestrator.Spawn_DeadCellsFlint`
-/// (`ParticleOrchestrator.cs:1786-1895`) тАФ the charged release's ground
-/// particle burst, reached through `RequestParticleSpawn` тЖТ
+/// (`ParticleOrchestrator.cs:1786-1895`) — the charged release's ground
+/// particle burst, reached through `RequestParticleSpawn` →
 /// `SpawnParticlesDirect` (`:52-64`, synchronous). The port keeps the whole
-/// world walk and EVERY `Main.rand` draw тАФ the per-tile
+/// world walk and EVERY `Main.rand` draw — the per-tile
 /// `KillTile_MakeTileDust` type picks ([`kill_tile_make_tile_dust_draws`]),
 /// the per-dust velocity floats (`:1833`, `:1843`), the gore/sparkle rolls
-/// (`:1847-1860`) and the 30-dust ring (`:1879-1887`) тАФ so the shared
+/// (`:1847-1860`) and the 30-dust ring (`:1879-1887`) — so the shared
 /// `UpdateProjectiles` stream stays in step. Only the particle / dust /
 /// sound BODIES are skipped (no particle layer); `gravDir = 1` folds
 /// `MovementVector.Y` to 1 and `Directions` to `(direction, 1)`.
@@ -3839,12 +3863,12 @@ fn dead_cells_flint_particles(
     direction: i32,
     rng: &mut dyn DropRng,
 ) {
-    // `:1783-1789` тАФ the settings decode. `PositionInWorld` =
+    // `:1783-1789` — the settings decode. `PositionInWorld` =
     // `start + (16, 16) * (direction, gravDir)`; `MovementVector` =
     // `(32, gravDir)`, so `x = 32`, `num = 1`.
     let position = start + Vec2::new(16.0 * direction as f32, 16.0);
     let x = 32.0f32;
-    // `:1791-1799` тАФ the fluffed tile box and the radius (`num2 = 3`,
+    // `:1791-1799` — the fluffed tile box and the radius (`num2 = 3`,
     // `num4 = (int)x/2 + 8*num2 = 40`).
     let mut px0 = to_tile_coord(position.x - x);
     let mut py0 = to_tile_coord(position.y - 160.0);
@@ -3858,12 +3882,12 @@ fn dead_cells_flint_particles(
     let mut flag = false;
     for i in px0..=px1 {
         for j in py0..=py1 {
-            // `:1809` тАФ the radial gate.
+            // `:1809` — the radial gate.
             let tile_pos = Vec2::new(i as f32 * 16.0, j as f32 * 16.0);
             if position.distance(tile_pos) > num4 as f32 {
                 continue;
             }
-            // `:1813-1817` тАФ the exposed solid block gate.
+            // `:1813-1817` — the exposed solid block gate.
             let Some(tile) = world.tile(i, j) else {
                 continue;
             };
@@ -3885,11 +3909,11 @@ fn dead_cells_flint_particles(
                 continue;
             }
             flag = true;
-            // `:1824` тАФ the inner-centre skip (`j` uses the FAR corner).
+            // `:1824` — the inner-centre skip (`j` uses the FAR corner).
             if i <= px0 + 3 && i >= px0 - 3 && j <= py0 + 3 && j >= py1 - 3 {
                 continue;
             }
-            // `:1828-1846` тАФ the two dust passes; each `MakeTileDust` call
+            // `:1828-1846` — the two dust passes; each `MakeTileDust` call
             // spends its type draws, then the explicit velocity float.
             let num9 = kill_tile_dust_amount_fail(kind, tile.frame_x);
             for _ in 0..num9 {
@@ -3900,7 +3924,7 @@ fn dead_cells_flint_particles(
                 kill_tile_make_tile_dust_draws(kind, rng);
                 let _ = rng.next_float(); // `:1843`
             }
-            // `:1847-1870` тАФ the gore gate and its sparkle rolls.
+            // `:1847-1870` — the gore gate and its sparkle rolls.
             if num9 > 0 && rng.next_range(0, 2) != 0 {
                 let _ = rng.next_range(0, 3); // `:1850` 61 + Next(3)
                 // `Gore.cs:1401-1402` — NewGoreDirect's two internal kicks
@@ -3915,11 +3939,11 @@ fn dead_cells_flint_particles(
             }
         }
     }
-    // `:1874-1877` тАФ no exposed block found: the sound + ring are skipped.
+    // `:1874-1877` — no exposed block found: the sound + ring are skipped.
     if !flag {
         return;
     }
-    // `:1879-1887` тАФ the 30-dust release ring: `NextVector2Circular(5,3)`,
+    // `:1879-1887` — the 30-dust release ring: `NextVector2Circular(5,3)`,
     // the position `NextVector2Circular(7,0)`, the scale float, then the
     // `Dust.NewDustPerfect(..., 228, ...)` internals (6 NewDust defaults +
     // the type-228 redraw `Next(-10, 6)`, `Dust.cs:221-226`).
@@ -3931,13 +3955,13 @@ fn dead_cells_flint_particles(
     }
 }
 
-/// `AI_198_Flint_EmitSpikes` (`Projectile.cs:53217-53259`) тАФ the charged
+/// `AI_198_Flint_EmitSpikes` (`Projectile.cs:53217-53259`) — the charged
 /// release's ground-spike wave: up to 13 spikes (num3 = 0..12) stepping 2
 /// tiles along `direction`, each on the first walkable surface/ceiling tile.
-/// The port keeps `gravDir = 1` (flag false тЖТ the surface walk).
+/// The port keeps `gravDir = 1` (flag false → the surface walk).
 ///
 /// RNG: the leading `ParticleOrchestrator` request (`:53222`, the
-/// `DeadCellsFlint` burst тАФ [`dead_cells_flint_particles`]) spends its
+/// `DeadCellsFlint` burst — [`dead_cells_flint_particles`]) spends its
 /// world-dependent draws first; then per spawned spike one `NextFloat` (the
 /// ai1 scale, `:53246`) then one `NextFloatDirection` (the velocity
 /// rotation, `:53252`). The returned vec is the `(x, y, vx, vy, ai0, ai1)`
@@ -3951,11 +3975,11 @@ fn flint_emit_spikes(
 ) -> Vec<(f32, f32, f32, f32, f32, f32)> {
     let mut out = Vec::new();
     let start = start + Vec2::new(direction as f32 * 30.0, 0.0);
-    // `:53222` тАФ the synchronous particle request, BEFORE the surface walk.
+    // `:53222` — the synchronous particle request, BEFORE the surface walk.
     dead_cells_flint_particles(world, start, direction, rng);
     let mut tx = to_tile_coord(start.x);
     let mut ty = to_tile_coord(start.y);
-    // gravDir = 1 тЖТ flag false (the surface walk).
+    // gravDir = 1 → flag false (the surface walk).
     let num = 12;
     let num2 = 2;
     let mut num3 = 0;
@@ -3981,20 +4005,20 @@ fn flint_emit_spikes(
     out
 }
 
-/// `AI_198_Flint` (`Projectile.cs:53137-53215`) тАФ the Dead Cells flint
+/// `AI_198_Flint` (`Projectile.cs:53137-53215`) — the Dead Cells flint
 /// (1040), the channel weapon. While channelling (`ai[0] == 0`) it holds the
 /// player's facing, winds the dummy item time and rolls the charge dust; on
-/// release (`!channel`) it spawns the 1043 slash (damage ├Ч1.78) and тАФ if the
-/// charge reached 30 ticks тАФ the ground-spike wave, then enters the
+/// release (`!channel`) it spawns the 1043 slash (damage ×1.78) and — if the
+/// charge reached 30 ticks — the ground-spike wave, then enters the
 /// follow-through (`ai[0] == 1`) that counts down to `useAnimation` and kills.
 ///
 /// The port keeps `gravDir = 1` (the aim's `ReverseGravitySupport` folds to
 /// the raw mouse, the spike walk takes the surface branch). The player-side
 /// writes (`ChangeDir`, `heldProj`, `SetDummyItemTime`, `itemAnimationMax`)
-/// ride the [`FlintTick`] return тЖТ the pool's `GolfEffect::PlayerWrites` seam.
+/// ride the [`FlintTick`] return → the pool's `GolfEffect::PlayerWrites` seam.
 /// The `itemLocation.Y += Next(2)` jitter (`:53209`) keeps its draw on the
 /// stream; the draw-side item location is unmodelled (the thrust placement
-/// recomputes it each frame тАФ a documented skip).
+/// recomputes it each frame — a documented skip).
 ///
 /// RNG (charge phase, `ai[0] == 0`): one `Next(2)` (the itemLocation jitter,
 /// `:53209`) then one `Next(10)` gate (`:53210`); on the taken branch the
@@ -4016,21 +4040,21 @@ pub(crate) fn ai_flint(
     rng: &mut dyn DropRng,
 ) -> FlintTick {
     let mut tick = FlintTick::default();
-    // `:53139-53144` тАФ the inactive-owner kill.
+    // `:53139-53144` — the inactive-owner kill.
     if !player.active {
         p.kill_time_left = p.time_left;
         p.active = false;
         p.time_left = 0;
         return tick;
     }
-    // `:53145-53160` тАФ the release: !channel while still charging.
+    // `:53145-53160` — the release: !channel while still charging.
     if !player.channel && p.ai[0] == 0.0 {
         let charged = p.ai[1] >= 30.0;
         p.ai[0] = 1.0;
         p.ai[1] = 0.0;
         p.net_update = true;
         if p.owner == local_owner {
-            // The 1043 slash: damage ├Ч1.78, velocity (direction, 0),
+            // The 1043 slash: damage ×1.78, velocity (direction, 0),
             // ai0 = direction * gravDir (= direction), ai1 = 6, ai2 = 1.
             let (mcx, mcy) = (player.mounted_center.x, player.mounted_center.y);
             let slash_damage = (p.damage as f32 * 1.78) as i32;
@@ -4056,7 +4080,7 @@ pub(crate) fn ai_flint(
             }
         }
     }
-    // `:53161-53179` тАФ the follow-through: count to useAnimation, then kill.
+    // `:53161-53179` — the follow-through: count to useAnimation, then kill.
     if p.ai[0] == 1.0 {
         p.ai[1] += 1.0;
         let num = player.use_animation as f32;
@@ -4075,7 +4099,7 @@ pub(crate) fn ai_flint(
         }
         tick.dummy_item_time = Some(num2);
     }
-    // `:53180-53215` тАФ the charge hold.
+    // `:53180-53215` — the charge hold.
     if p.ai[0] == 0.0 {
         p.vel = Vec2::ZERO;
         if p.owner == local_owner {
@@ -4115,7 +4139,7 @@ pub(crate) fn ai_flint(
         }
         tick.item_animation_max = Some(use_animation);
         tick.dummy_item_time = Some(num5);
-        // `itemLocation.Y += Next(2)` тАФ the draw stays; the location is
+        // `itemLocation.Y += Next(2)` — the draw stays; the location is
         // draw-side (unmodelled).
         let _ = rng.next_range(0, 2);
         // The 1-in-10 charge dust gate.
@@ -4152,14 +4176,14 @@ pub(crate) struct FlintTick {
     pub spikes: Vec<(f32, f32, f32, f32, f32, f32)>,
 }
 
-/// `AI_191_TrueNightsEdge` (`Projectile.cs:42341-42512`) тАФ the True Night's
+/// `AI_191_TrueNightsEdge` (`Projectile.cs:42341-42512`) — the True Night's
 /// Edge spin slash (973) and the Terra Blade's second shot (985). Both ride
 /// the `localAI[0]` age / `ai[1]` lifetime envelope: the opacity ramp, the
 /// `num4`-tick kill, then the per-type choreography.
 ///
 /// 973: the spin (`rotation += ai[0] * TAU * (4 + Opacity*4) / 90`), the
 /// scale remap, the owner-anchored centre (`RotatedRelativePoint(MountedCenter)
-/// - velocity + velocity * num6┬▓ * 77`), the damage-zeroing LOS probe and the
+/// - velocity + velocity * num6² * 77`), the damage-zeroing LOS probe and the
 /// two dust windows. 985: the velocity-aligned rotation, the eased scale, the
 /// >8 speed drag ladder (the LOS probe sets `localAI[1]`), the `ownerHitCheck`
 /// window (`localAI[0] <= 6`), the damage-zero at the 0.65 lerp and the three
@@ -4182,14 +4206,14 @@ pub(crate) struct FlintTick {
 ///
 /// The 973 row keeps `tileCollide = false` (free integrate); the 985 keeps
 /// stock true and its blocked-move arm (`:18120-18126`) steps once, restores
-/// `lastVelocity * 0.01` and sets `localAI[1] = 1` тАФ [`terra_blade_move`].
+/// `lastVelocity * 0.01` and sets `localAI[1] = 1` — [`terra_blade_move`].
 pub(crate) fn ai_true_nights_edge(
     p: &mut Projectile,
     world: &World,
     player: Option<&crate::player::Player>,
     rng: &mut dyn DropRng,
 ) {
-    // `:42343-42354` тАФ the envelope constants; the 985 swaps them.
+    // `:42343-42354` — the envelope constants; the 985 swaps them.
     let mut num = 50.0f32;
     let num2 = 15.0f32;
     let mut num3 = p.ai[1] + num;
@@ -4202,11 +4226,11 @@ pub(crate) fn ai_true_nights_edge(
         num4 = p.ai[1] + 25.0;
         num5 = num4;
     }
-    // `:42355-42358` тАФ the 973 first-tick Item8 cue.
+    // `:42355-42358` — the 973 first-tick Item8 cue.
     if p.local_ai[0] == 0.0 && p.kind == 973 {
         p.wants_sound = Some((2, 8, p.pos.x, p.pos.y, 0.0, 1.0));
     }
-    // `:42359-42367` тАФ the age counter and the two fast-forward arms.
+    // `:42359-42367` — the age counter and the two fast-forward arms.
     p.local_ai[0] += 1.0;
     if is_terra && p.local_ai[1] == 1.0 {
         p.local_ai[0] += 2.0;
@@ -4214,7 +4238,7 @@ pub(crate) fn ai_true_nights_edge(
     if p.kind == 973 && p.damage == 0 && p.local_ai[0] < num3 + (num4 - num3) * 0.5 {
         p.local_ai[0] += 6.0;
     }
-    // `:42368` тАФ the opacity envelope.
+    // `:42368` — the opacity envelope.
     let opacity = remap(p.local_ai[0], 0.0, p.ai[1], 0.0, 1.0)
         * remap(p.local_ai[0], num3, num4, 1.0, 0.0);
     p.alpha = alpha_of(opacity);
@@ -4223,7 +4247,7 @@ pub(crate) fn ai_true_nights_edge(
     // `1 - alpha/255` (`Projectile.cs:540-549`), so those maths see the
     // QUANTIZED value, not the float assigned above.
     let opacity = opacity_of(p.alpha);
-    // `:42369-42374` тАФ the kill at num4.
+    // `:42369-42374` — the kill at num4.
     if p.local_ai[0] >= num4 {
         p.local_ai[1] = 1.0;
         p.kill_time_left = p.time_left;
@@ -4231,13 +4255,13 @@ pub(crate) fn ai_true_nights_edge(
         p.time_left = 0;
         return;
     }
-    // `:42375-42378` тАФ the owner anchor and the facing.
+    // `:42375-42378` — the owner anchor and the facing.
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     let from_value = p.local_ai[0] / p.ai[1];
     let mut num6 = remap(p.local_ai[0], p.ai[1] * 0.4, num4, 0.0, 1.0);
     p.direction = p.ai[0] as i32;
     p.sprite_direction = p.ai[0] as i32;
-    // `:42379-42427` тАФ the 973 spin-slash branch.
+    // `:42379-42427` — the 973 spin-slash branch.
     if p.kind == 973 {
         let num7 = 3.0f32;
         if p.damage != 0 && p.local_ai[0] >= num5 + num7 {
@@ -4245,7 +4269,7 @@ pub(crate) fn ai_true_nights_edge(
         }
         if p.damage != 0 {
             // The 5-ray LOS probe (`:42388-42404`): num8 = 80, the rays at
-            // ┬▒0.25┬╖(╧А/4) around the velocity angle; a clear ray keeps damage.
+            // ┬▒0.25·(π/4) around the velocity angle; a clear ray keeps damage.
             let num8 = 80.0f32;
             let mut flag = false;
             let num9 = to_rotation(p.vel);
@@ -4266,7 +4290,7 @@ pub(crate) fn ai_true_nights_edge(
                 p.damage = 0;
             }
         }
-        // `:42406-42411` тАФ the localAI[1] counter, the eased centre, the spin
+        // `:42406-42411` — the localAI[1] counter, the eased centre, the spin
         // and the scale.
         p.local_ai[1] += 1.0;
         num6 = remap(p.local_ai[1], p.ai[1] * 0.4, num4, 0.0, 1.0);
@@ -4278,7 +4302,7 @@ pub(crate) fn ai_true_nights_edge(
         }
         p.rot += p.ai[0] * std::f32::consts::TAU * (4.0 + opacity * 4.0) / 90.0;
         p.scale = remap(p.local_ai[0], p.ai[1] + 2.0, num4, 1.12, 1.0) * p.ai[2];
-        // `:42412-42427` тАФ the dust angle draw, the 1-in-5 gate and the
+        // `:42412-42427` — the dust angle draw, the 1-in-5 gate and the
         // opacity-dust loop (the bodies skip).
         let _f = p.rot + (rng.next_float() * 2.0 - 1.0) * std::f32::consts::FRAC_PI_2 * 0.7;
         if rng.next_range(0, 5) == 0 {
@@ -4295,11 +4319,11 @@ pub(crate) fn ai_true_nights_edge(
             i += 1.0;
         }
     }
-    // `:41726-41729` тАФ only the 985 continues past here.
+    // `:41726-41729` — only the 985 continues past here.
     if !is_terra {
         return;
     }
-    // `:42432-42440` тАФ the ownerHitCheck window, the damage-zero, the eased
+    // `:42432-42440` — the ownerHitCheck window, the damage-zero, the eased
     // scale and the velocity-aligned rotation.
     p.owner_hit_check = p.local_ai[0] <= 6.0;
     if p.local_ai[0] >= num3 + (num4 - num3) * 0.65 {
@@ -4314,7 +4338,7 @@ pub(crate) fn ai_true_nights_edge(
     p.alpha = alpha_of(opacity2);
     // `:41778` reads `this.Opacity` back through the int `alpha` setter.
     let opacity2 = opacity_of(p.alpha);
-    // `:41740-41769` тАФ the >8 speed drag ladder.
+    // `:41740-41769` — the >8 speed drag ladder.
     if p.vel.length() > 8.0 {
         p.vel *= 0.94;
         let num11 = remap(from_value, 0.7, 1.0, 110.0, 110.0);
@@ -4344,7 +4368,7 @@ pub(crate) fn ai_true_nights_edge(
             p.vel *= 0.88;
         }
     }
-    // `:41770-41786` тАФ the dust angle draw and the three-gate dust loop. A
+    // `:41770-41786` — the dust angle draw and the three-gate dust loop. A
     // taken iteration spends the gate (`:41778`), the colour lerp's
     // `NextFloat() * 0.3f` (`:41780`) and the dust-107
     // `Dust.NewDustPerfect`'s six `NewDust(0,0,107)` internals.
@@ -4358,12 +4382,12 @@ pub(crate) fn ai_true_nights_edge(
             new_dust_draws_typed(rng, 0, 0, 107);
         }
     }
-    // `:41787-41791` тАФ the damage==0 fast-forward + drag.
+    // `:41787-41791` — the damage==0 fast-forward + drag.
     if p.damage == 0 {
         p.local_ai[0] += 3.0;
         p.vel *= 0.76;
     }
-    // `:41792-41807` тАФ the early-out / retract dust window.
+    // `:41792-41807` — the early-out / retract dust window.
     if p.local_ai[0] < 10.0 && (p.local_ai[1] == 1.0 || p.damage == 0) {
         p.local_ai[0] += 1.0;
         p.vel *= 0.85;
@@ -4424,7 +4448,7 @@ pub(crate) fn terra_blade_move(p: &mut Projectile, world: &World) {
 
 
 // ---------------------------------------------------------------------------
-// Witnesses (S1-D-4 code-only round тАФ WRITTEN NOT RUN).
+// Witnesses (S1-D-4 code-only round — WRITTEN NOT RUN).
 
 #[cfg(test)]
 mod tests {
@@ -4438,7 +4462,7 @@ mod tests {
     /// census proves count AND order. `next_double` records its own count
     /// (W4-d8's fountain census) and returns 0.0, the same stream step the
     /// real `UnifiedRandom.NextDouble` takes (`loot.rs:17-25`).
-    /// CensusRng shape): `next_range` returns `min`, `next_float` 0 тАФ the
+    /// CensusRng shape): `next_range` returns `min`, `next_float` 0 — the
     /// census proves count AND order.
     struct CensusRng {
         ranges: Vec<(i32, i32)>,
@@ -4471,7 +4495,7 @@ mod tests {
     }
 
     /// A slot carrying its `SetDefaults` row slice (the
-    /// `projectile_ai001_a` fixture shape тАФ field-by-field on `Default`,
+    /// `projectile_ai001_a` fixture shape — field-by-field on `Default`,
     /// the struct has private bookkeeping fields).
     fn proj(kind: u16) -> Projectile {
         let d = proj_data(kind).expect("the rowed kind");
@@ -4506,7 +4530,7 @@ mod tests {
     }
 
     /// The four rows keep their census ┬з3c styles (the data half of the
-    /// task тАФ the rows already exist, the arms are what this module adds).
+    /// task — the rows already exist, the arms are what this module adds).
     #[test]
     fn s1_d_4_unarmed_the_four_rows_carry_their_styles() {
         assert_eq!(proj_data(145).unwrap().ai_style, 31);
@@ -4609,7 +4633,7 @@ mod tests {
     /// converts the corrupt grass under the spray, the life caps at 133,
     /// the counter advances and the spin reads the persistent `direction`
     /// field (`:27200`; default 1, so the FIRST tick of a leftward spray
-    /// spins +0.3 like the C#). ZERO explicit rand draws тАФ the cleanse
+    /// spins +0.3 like the C#). ZERO explicit rand draws — the cleanse
     /// rolls nothing for grass/stone.
     #[test]
     fn s1_d_4_unarmed_the_spray_cleanses_and_caps() {
@@ -4643,7 +4667,7 @@ mod tests {
         p2.owner = 1;
         ai_spray(&mut p2, &mut w2, 0, &mut tr_core::UnifiedRandom::new(0));
         assert_eq!(w2.tile(100, 50).unwrap().kind, 23, "the owner gate");
-        // The solution flag widens the disc to size 3 (`:27141-27145`) тАФ
+        // The solution flag widens the disc to size 3 (`:27141-27145`) —
         // a cell at Manhattan 5 converts only under the flag.
         let mut w3 = world();
         put(&mut w3, 103, 52, 23); // |3| + |2| = 5 < 6, outside size 2
@@ -4754,7 +4778,7 @@ mod tests {
     }
 
     /// Style 193 (`Projectile.cs:42024-42092`, gates `:42061`/`:42081`): the counter, the
-    /// 60-tick 0.95 decay, the 72-tick kill (no return тАФ the gates still
+    /// 60-tick 0.95 decay, the 72-tick kill (no return — the gates still
     /// run), and the two gates' stream positions. CensusRng's floats are
     /// 0 (< every chance) so both taken branches roll their explicit
     /// call-site draws: the flame branch 2 floats + 7 internals + Next(4),
@@ -4764,7 +4788,7 @@ mod tests {
         let mut p = proj(85);
         p.vel = Vec2::new(8.0, 0.0);
         let mut rng = census();
-        // Ticks 1..49: the flame gate alone тАФ 1 gate + 2 circular + 7 internals + 1
+        // Ticks 1..49: the flame gate alone — 1 gate + 2 circular + 7 internals + 1
         // Next(4) per tick.
         for _ in 0..49 {
             ai_flamethrower(&mut p, &mut rng, 0);
@@ -4778,14 +4802,14 @@ mod tests {
         );
         assert_eq!(p.vel.x, 8.0, "no decay before 60");
         // Ticks 50..59: BOTH gates (the smoke window opens at 50, the
-        // flame window closes at 50 тАФ `localAI[0] < 50` fails at 50).
-        // At tick 50 the flame gate's `localAI[0] < num3` is FALSE тАФ only
+        // flame window closes at 50 — `localAI[0] < 50` fails at 50).
+        // At tick 50 the flame gate's `localAI[0] < num3` is FALSE — only
         // the smoke gate rolls: 1 + 6 floats + 6 internals.
         ai_flamethrower(&mut p, &mut rng, 0);
         assert_eq!(rng.floats, 49 * 3 + 7, "tick 50: smoke only");
         assert_eq!(rng.ranges.len(), 49 * 8 + 6, "tick 50 adds the smoke NewDust internals");
         // Ticks 51..60: the smoke gate alone (7 floats each). The decay
-        // (`localAI[0] >= 60`) lands on tick 60 тАФ one 0.95 step.
+        // (`localAI[0] >= 60`) lands on tick 60 — one 0.95 step.
         for _ in 0..10 {
             ai_flamethrower(&mut p, &mut rng, 0);
         }
@@ -4807,7 +4831,7 @@ mod tests {
     }
 
     /// Style 193's Foxparks flag (`Projectile.cs:42038-42045`): ai[0]==1 flips the
-    /// windows тАФ the flame gate runs to 60, the smoke gate never opens.
+    /// windows — the flame gate runs to 60, the smoke gate never opens.
     #[test]
     fn s1_d_4_unarmed_the_foxparks_flag_flips_the_windows() {
         let mut p = proj(85);
@@ -4864,8 +4888,8 @@ mod tests {
     }
 
     /// Style 181 (`Projectile.cs:43949-43964`): the alpha ramp truncates the XNA lerp
-    /// (255 тЖТ 0 over 10 ticks), the rotation reads the velocity, and the
-    /// Next(6) gate rolls every tick (CensusRng returns min = 0 тЖТ the
+    /// (255 → 0 over 10 ticks), the rotation reads the velocity, and the
+    /// Next(6) gate rolls every tick (CensusRng returns min = 0 → the
     /// taken branch's colour float rides along).
     #[test]
     fn s1_d_4_unarmed_the_fairy_shot_fades_in_ten_ticks() {
@@ -4903,14 +4927,14 @@ mod tests {
         let mut p = proj(715);
         let mut rng = census();
         for _ in 0..20 {
-            ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
+            ai_celeb2_rocket(&mut p, &w, &[], &mut rng, None);
         }
         assert_eq!(p.penetrate, -1, "the arm at 20 (`:53806-53809`)");
         assert_eq!(p.max_penetrate, -1);
         assert_eq!(p.vel.y, 0.12, "one fall step at tick 20");
         assert_eq!(rng.ranges.len(), 0, "no burst at exactly 20 (strict >)");
         for _ in 0..20 {
-            ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
+            ai_celeb2_rocket(&mut p, &w, &[], &mut rng, None);
         }
         // Tick 40: the first burst — 4 dust-31 + 20×2 dust-130 internals
         // then the case-0 gore row.
@@ -4926,7 +4950,7 @@ mod tests {
             ],
             "the gore row (`:54067-54070` + Gore.cs:1401-1402)"
         );
-        // 21 fall steps (ticks 20..40) тАФ the C#'s own f32 accumulation.
+        // 21 fall steps (ticks 20..40) — the C#'s own f32 accumulation.
         let mut vy = 0.0f32;
         for _ in 0..21 {
             vy += 0.12;
@@ -4934,7 +4958,7 @@ mod tests {
         assert_eq!(p.vel.y, vy, "21 fall steps (ticks 20..40)");
     }
 
-    /// Style 147 state 1 (`Projectile.cs:53820-53866`): the tick-10 тИТ10 kick, the 0.25
+    /// Style 147 state 1 (`Projectile.cs:53820-53866`): the tick-10 −10 kick, the 0.25
     /// fall, the 2.5 scale cap and the ring's per-particle colour float
     /// (the f32 0.12 loop's own iteration count).
     #[test]
@@ -4945,11 +4969,11 @@ mod tests {
         p.vel = Vec2::new(0.0, 5.0);
         let mut rng = census();
         for _ in 0..9 {
-            ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
+            ai_celeb2_rocket(&mut p, &w, &[], &mut rng, None);
         }
         assert_eq!(p.vel.y, 5.0, "no kick before 10");
-        ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
-        // Tick 10: тИТ10 then +0.25 тЖТ тИТ4.75; the ring rolls its floats.
+        ai_celeb2_rocket(&mut p, &w, &[], &mut rng, None);
+        // Tick 10: −10 then +0.25 → −4.75; the ring rolls its floats.
         assert_eq!(p.vel.y, -4.75, "the kick + fall (`:53822-53829`)");
         assert_eq!(p.scale, 1.0f32 + 0.015, "the scale climb (`:53838`)");
         let mut n = 0;
@@ -4962,14 +4986,14 @@ mod tests {
         assert_eq!(rng.ranges.len(), 6 * n, "NewDust(Center, 0, 0, 267) internals per particle");
         // The scale caps at 2.5 (`:53839-53842`).
         for _ in 0..200 {
-            ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
+            ai_celeb2_rocket(&mut p, &w, &[], &mut rng, None);
         }
         assert_eq!(p.scale, 2.5);
         assert_eq!(p.vel.y, 16.0, "the clamp (`:53830-53833`)");
     }
 
     /// Style 147 state 3 (`Projectile.cs:53878-53965`): the speed latch, the 800-
-    /// Manhattan acquire committing ai[1] = index + 1, and the (v┬╖7+d)/8
+    /// Manhattan acquire committing ai[1] = index + 1, and the (v·7+d)/8
     /// blend at the latched speed. The NPC sits 100 px right of the
     /// rocket's centre; the integer-half centres coincide with the float
     /// halves for the even boxes here.
@@ -4979,7 +5003,7 @@ mod tests {
         let mut p = proj(717);
         p.ai[0] = 3.0;
         p.vel = Vec2::new(6.0, 0.0);
-        p.local_ai[0] = 24.0; // the next tick is 25 тАФ the scan window
+        p.local_ai[0] = 24.0; // the next tick is 25 — the scan window
         // Place the NPC so its INTEGER-half centre sits exactly 100 px
         // right of the rocket's centre (the blend then keeps velocity 6).
         let mut n = npc_at(0.0, 0.0);
@@ -4989,13 +5013,13 @@ mod tests {
         n.x = cx + 100.0 - (nw as i32 / 2) as f32;
         n.y = cy - (nh as i32 / 2) as f32;
         let mut rng = census();
-        ai_celeb2_rocket(&mut p, &w, &[n], &mut rng);
+        ai_celeb2_rocket(&mut p, &w, &[n], &mut rng, None);
         assert_eq!(p.local_ai[1], 6.0, "the speed latch (`:53880-53886`)");
         assert_eq!(p.ai[1], 1.0, "the acquire commits index + 1 (`:53928`)");
         // The blend: d = (6, 0) (the target is exactly right at the
         // latched speed), so velocity.X stays 6. (The no-lock fall DID
-        // run this tick тАФ ai[1] was still 0 at `:53887`, before the
-        // acquire тАФ so vel.Y picked up 0.15 then blended; only X is
+        // run this tick — ai[1] was still 0 at `:53887`, before the
+        // acquire — so vel.Y picked up 0.15 then blended; only X is
         // pinned here.)
         assert!((p.vel.x - 6.0).abs() < 1e-4, "the blend holds 6: {}", p.vel.x);
         assert_eq!(rng.floats, 0, "the homing draws nothing");
@@ -5006,15 +5030,15 @@ mod tests {
         h.vel = Vec2::new(0.0, 6.0);
         h.local_ai[0] = 24.0;
         let n2 = npc_at(h.pos.x + 100.0, h.pos.y);
-        ai_celeb2_rocket(&mut h, &w, &[n2], &mut rng);
+        ai_celeb2_rocket(&mut h, &w, &[n2], &mut rng, None);
         assert_eq!(h.vel.x, 0.0, "the friendly gate refuses the steer");
     }
 
     /// Style 147 state 4 (`Projectile.cs:53967-53986`): the ai[1]==1 +45 skip, the
     /// scale-2 pin and the perpendicular position step. The counter
     /// increments at the arm's top (`:53798`), so the skip reads 1 and
-    /// lands on 46: x = cos(46┬╖╧А/45) is NEGATIVE, so the step along
-    /// rotate((1,0), 1.5707964) тЙИ (0,1) moves тИТY.
+    /// lands on 46: x = cos(46·π/45) is NEGATIVE, so the step along
+    /// rotate((1,0), 1.5707964) ≈ (0,1) moves −Y.
     #[test]
     fn s1_d_4_unarmed_the_celeb2_swirl_skips_and_steps() {
         let w = world();
@@ -5024,7 +5048,7 @@ mod tests {
         p.vel = Vec2::new(8.0, 0.0);
         let before = p.pos;
         let mut rng = census();
-        ai_celeb2_rocket(&mut p, &w, &[], &mut rng);
+        ai_celeb2_rocket(&mut p, &w, &[], &mut rng, None);
         assert_eq!(p.local_ai[0], 46.0, "1 + 45 (`:53798` + `:53969-53972`)");
         assert_eq!(p.scale, 2.0, "the pin (`:53976`)");
         let dir = crate::bow_launch::safe_normalize(Vec2::new(8.0, 0.0), Vec2::ZERO);
@@ -5057,19 +5081,19 @@ mod tests {
         let mut p = proj(715);
         p.ai[0] = 3.0;
         let mut rng = census();
-        celeb2_explosion(&p, &w, &mut rng);
+        celeb2_explosion(&p, &w, &mut rng, None);
         assert_eq!(rng.floats, 41);
         assert_eq!(rng.ranges.len(), 4 * 6 + 40 * 6 + 7);
         // State 5: 20 floats, 20×2 NewDust internals.
         p.ai[0] = 5.0;
         let mut rng = census();
-        celeb2_explosion(&p, &w, &mut rng);
+        celeb2_explosion(&p, &w, &mut rng, None);
         assert_eq!(rng.floats, 20);
         assert_eq!(rng.ranges.len(), 20 * 12);
         // State 6: the three wobble rings + one gore.
         p.ai[0] = 6.0;
         let mut rng = census();
-        celeb2_explosion(&p, &w, &mut rng);
+        celeb2_explosion(&p, &w, &mut rng, None);
         let count = |step: f32| {
             let mut n = 0;
             let mut t = 0.0f32;
@@ -5087,7 +5111,7 @@ mod tests {
         // State 2: Next(4) + NextFloatDirection + the 5-spoke web + branch + one gore.
         p.ai[0] = 2.0;
         let mut rng = census();
-        celeb2_explosion(&p, &w, &mut rng);
+        celeb2_explosion(&p, &w, &mut rng, None);
         assert_eq!(rng.floats, 1);
         assert_eq!(rng.ranges[0], (0, 4));
         // CensusRng Next(4) returns 0 -> the big branch (0.1 step, 60 pairs).
@@ -5098,7 +5122,7 @@ mod tests {
         // State 4: the discarded float + the 0.025 ring + three gores.
         p.ai[0] = 4.0;
         let mut rng = census();
-        celeb2_explosion(&p, &w, &mut rng);
+        celeb2_explosion(&p, &w, &mut rng, None);
         assert_eq!(rng.floats, 1 + count(0.025));
         assert_eq!(rng.ranges.len(), 6 * count(0.025) + 21);
         // State 1: the pop-death burst — the discarded float, the 0.0125
@@ -5114,7 +5138,7 @@ mod tests {
         p1.h = 128.0;
         put(&mut w1, 100, 50, 0); // dirt, exposed (the neighbours are air)
         let mut rng = census();
-        celeb2_explosion(&p1, &w1, &mut rng);
+        celeb2_explosion(&p1, &w1, &mut rng, None);
         assert_eq!(rng.floats, 1 + 2 * count(0.0125) + 4 * 5);
         assert_eq!(
             rng.ranges.len(),
@@ -5123,23 +5147,23 @@ mod tests {
     }
 
     /// The state-1 ground explosion (`Projectile.cs:54322-54385`): one exposed solid
-    /// tile inside the radius rolls amount + (amount тИТ 1) floats per
+    /// tile inside the radius rolls amount + (amount − 1) floats per
     /// layer (4 layers) plus the Next(3) gore gate per layer. CensusRng's
-    /// min = 0 makes `Next(3) != 0` FALSE тАФ the census pins the refuse
-    /// path: 4 layers ├Ч (3 + 2 floats + 1 range). The tile is dirt
+    /// min = 0 makes `Next(3) != 0` FALSE — the census pins the refuse
+    /// path: 4 layers × (3 + 2 floats + 1 range). The tile is dirt
     /// (amount 3) at the rocket's centre.
     #[test]
     fn s1_d_4_unarmed_the_ground_explosion_walks_the_layers() {
         let mut w = world();
         let mut p = proj(715);
         p.ai[0] = 1.0;
-        // The resized death box (128├Ч128) centred on tile (100, 50).
+        // The resized death box (128×128) centred on tile (100, 50).
         p.pos = Vec2::new(100.0 * 16.0 - 64.0, 50.0 * 16.0 - 64.0);
         p.w = 128.0;
         p.h = 128.0;
         put(&mut w, 100, 50, 0); // dirt, exposed (the neighbours are air)
         let mut rng = census();
-        create_ground_explosion(&p, &w, &mut rng, 40.0, 20, 100, 2, 10, 2);
+        create_ground_explosion(&p, &w, &mut rng, 40.0, 20, 100, 2, 10, 2, None);
         // Radius = 128/2 + 100 = 164: the centre tile is inside; the
         // fluffed box spans ┬▒(4 + 20) tiles but only (100, 50) is solid.
         // 4 layers × ((3 + 2) floats + 5 × 6 NewDust internals) + 4 Next(3) gates.
@@ -5171,7 +5195,7 @@ mod tests {
     }
 
     /// The 932 death census (`Projectile.cs:72289-72332`): the discarded
-    /// float, the ten `Next(1, 3)` steps (CensusRng min = 1 тЖТ counts
+    /// float, the ten `Next(1, 3)` steps (CensusRng min = 1 → counts
     /// 1,1,1,0,0,0,0,0,-2,-2 after the ring marks), the three spawned
     /// dusts' `NewDust` internals (6 ranges each, `:72313`) interleaved
     /// after the step rolls, three floats per spawned dust.
@@ -5189,7 +5213,7 @@ mod tests {
             }
         }
         assert_eq!(rng.ranges, want, "the ten trail steps + 3 dust internals");
-        assert_eq!(rng.floats, 1 + 3 * 3, "the lead + 3 dusts ├Ч 3 floats");
+        assert_eq!(rng.floats, 1 + 3 * 3, "the lead + 3 dusts × 3 floats");
     }
 
     /// c1951 / a07-078: the hook-side 932 census is RETIRED - the
@@ -5243,7 +5267,7 @@ mod tests {
     #[test]
     fn s1_d_4_unarmed_the_death_hook_resizes_and_bursts() {
         let mut w = world();
-        // A stone wall one step ahead of the rocket тАФ the kill_step dies.
+        // A stone wall one step ahead of the rocket — the kill_step dies.
         for y in 0..w.height {
             put(&mut w, 101, y, 1);
         }
@@ -5280,9 +5304,9 @@ mod tests {
     }
 
     /// The dispatch reaches all four styles (the wiring witness): one
-    /// pool update advances each rowed kind's own counter тАФ 145's ai[0],
-    /// 715's localAI[0] (├Ч3 sub-steps), 932's ai[0], 85's localAI[0]
-    /// (├Ч3 sub-steps).
+    /// pool update advances each rowed kind's own counter — 145's ai[0],
+    /// 715's localAI[0] (×3 sub-steps), 932's ai[0], 85's localAI[0]
+    /// (×3 sub-steps).
     #[test]
     fn s1_d_4_unarmed_the_dispatch_arms_the_four_styles() {
         let mut w = world();
@@ -5309,7 +5333,7 @@ mod tests {
         assert_eq!(pool.slots()[s932].ai[0], 1.0, "181: 1 sub-step");
         assert_eq!(pool.slots()[s85].local_ai[0], 3.0, "193: 3 sub-steps");
         // The movement ran: every slot stepped off its spawn point (715
-        // flies straight up тАФ its X never moves).
+        // flies straight up — its X never moves).
         for (s, y) in [(s145, 400.0), (s715, 300.0), (s932, 350.0), (s85, 450.0)] {
             assert_ne!(
                 pool.slots()[s].pos,
@@ -5826,7 +5850,7 @@ mod tests {
         assert_eq!(a.len() - b.len(), 578, "the unmatched draws are the internal rolls");
     }
 
-    // ---- W4-d20 aiStyle 200 (BirdDroppings) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 200 (BirdDroppings) — WRITTEN NOT RUN ----
 
     /// The row carries the census slice (`Projectile.cs:10132-10140`):
     /// 10x10, aiStyle 200, alpha 255, penetrate -1, ignoreWater, stock
@@ -5922,7 +5946,7 @@ mod tests {
         assert_ne!(p.pos, Vec2::new(1600.0, 400.0), "the movement ran");
     }
 
-    // ---- W4-d20 aiStyle 199 (MeteorOre) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 199 (MeteorOre) — WRITTEN NOT RUN ----
 
     /// The row carries the census slice (`Projectile.cs:10121-10131`):
     /// 14x14, aiStyle 199, penetrate -1, trap, netImportant, stock
@@ -6089,7 +6113,7 @@ mod tests {
         assert_ne!(p.pos, Vec2::new(1600.0, 400.0), "the movement ran");
     }
 
-    // ---- W4-d20 aiStyle 196 (Petal) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 196 (Petal) — WRITTEN NOT RUN ----
 
     /// The two rows carry the census slice (`Projectile.cs:9847-9860` /
     /// `:10469-10482`): 18x18, aiStyle 196, timeLeft 120, penetrate 1, the
@@ -6114,8 +6138,8 @@ mod tests {
     }
 
     /// The first-tick census (`:41152-41167`): Next(8) frame, NextFloat
-    /// rotation, NextFloat scale тАФ in order. The 1038 queues the Item17 cue;
-    /// the 1116 does not and scales ├Ч0.75.
+    /// rotation, NextFloat scale — in order. The 1038 queues the Item17 cue;
+    /// the 1116 does not and scales ×0.75.
     #[test]
     fn w4_d20_the_petal_first_tick_census_and_cue() {
         let w = world();
@@ -6128,7 +6152,7 @@ mod tests {
         assert_eq!(rng.floats, 2, "rotation + scale");
         assert_eq!(p.wants_sound.map(|r| (r.0, r.1)), Some((2, 17)), "Item17");
         assert_eq!(p.sprite_direction, 1, "vel.x >= 0");
-        // The 1116: no cue, the ├Ч0.75 scale.
+        // The 1116: no cue, the ×0.75 scale.
         let mut q = proj(1116);
         q.vel = Vec2::new(-2.0, 0.0);
         let mut rng2 = census();
@@ -6136,11 +6160,11 @@ mod tests {
         assert_eq!(q.wants_sound, None, "the 1116 plays no cue (`:41155-41157`)");
         assert_eq!(q.sprite_direction, -1, "vel.x < 0");
         // scale = (0.6 + 0.3 * 0) * 0.75 = 0.45 (census NextFloat = 0).
-        assert!((q.scale - 0.45).abs() < 1e-6, "the ├Ч0.75 (`:41163-41166`)");
+        assert!((q.scale - 0.45).abs() < 1e-6, "the ×0.75 (`:41163-41166`)");
     }
 
     /// The drift window (`:41178-41186`): while ai[0] < 20 the velocity
-    /// damps ├Ч0.95 and the arm returns before the homing scan.
+    /// damps ×0.95 and the arm returns before the homing scan.
     #[test]
     fn w4_d20_the_petal_drift_damps_and_returns() {
         let w = world();
@@ -6149,7 +6173,7 @@ mod tests {
         p.ai[0] = 5.0;
         p.vel = Vec2::new(4.0, 2.0);
         ai_petal(&mut p, &w, &[], &mut census());
-        assert!((p.vel.x - 4.0 * 0.95).abs() < 1e-6, "the ├Ч0.95 damp");
+        assert!((p.vel.x - 4.0 * 0.95).abs() < 1e-6, "the ×0.95 damp");
         assert!((p.vel.y - 2.0 * 0.95).abs() < 1e-6);
         assert_eq!(p.ai[0], 6.0, "the counter advanced");
     }
@@ -6197,7 +6221,7 @@ mod tests {
         assert!(p.vel.y.abs() < 1e-6);
     }
 
-    /// The 1116 bounce (`:18084-18094`): the blocked axis reverses at ├Ч0.25.
+    /// The 1116 bounce (`:18084-18094`): the blocked axis reverses at ×0.25.
     #[test]
     fn w4_d20_the_petalstorm_bounce_reverses_at_quarter() {
         let mut w = world();
@@ -6215,7 +6239,7 @@ mod tests {
         p.pos = Vec2::new(1620.0, 800.0);
         p.vel = Vec2::new(20.0, 0.0);
         petal_storm_move(&mut p, &w, &mut census());
-        assert!((p.vel.x - (-20.0 * 0.25)).abs() < 1e-6, "the ├Ч0.25 reversal");
+        assert!((p.vel.x - (-20.0 * 0.25)).abs() < 1e-6, "the ×0.25 reversal");
     }
 
     /// The dispatch wires style 196: one pool update advances the counter
@@ -6245,7 +6269,7 @@ mod tests {
         assert_ne!(pool.slots()[b].pos, Vec2::new(1600.0, 500.0));
     }
 
-    // ---- W4-d20 aiStyle 192 (JuminoAnimation) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 192 (JuminoAnimation) — WRITTEN NOT RUN ----
 
     /// The row carries the census slice (`Projectile.cs:9500-9511`):
     /// 240x104, aiStyle 192, penetrate -1, tileCollide false, ignoreWater,
@@ -6262,7 +6286,7 @@ mod tests {
     }
 
     /// The fall helper (`:42196-42212`): timeSinceFall = max(ai0 - 420, 0),
-    /// fall = -4t + 0.1t┬▓ capped at 24.
+    /// fall = -4t + 0.1t² capped at 24.
     #[test]
     fn w4_d20_the_jumino_fall_helper() {
         let (t, f) = jumino_fall(400.0);
@@ -6286,7 +6310,7 @@ mod tests {
         ai_jumino(&mut p, None, &mut census());
         assert_eq!(p.frame, 1, "the pre-fall pin (`:42254`)");
         assert_eq!(p.ai[0], 11.0, "the counter advanced");
-        assert_eq!(p.sprite_direction, 1, "no owner тЖТ own centre, >= 0");
+        assert_eq!(p.sprite_direction, 1, "no owner → own centre, >= 0");
     }
 
     /// The completion gift (`:42333-42338`): at ai[0] >= num5 the arm queues
@@ -6296,7 +6320,7 @@ mod tests {
     fn w4_d20_the_jumino_completion_queues_the_gift() {
         let mut p = proj(995);
         p.pos = Vec2::new(1000.0, 500.0);
-        p.frame = 1; // num4 = 60 тЖТ num5 = 1770
+        p.frame = 1; // num4 = 60 → num5 = 1770
         p.ai[0] = 1769.0; // advances to 1770 = num5
         ai_jumino(&mut p, None, &mut census());
         assert!(!p.active, "the completion kill");
@@ -6326,7 +6350,7 @@ mod tests {
         assert_eq!(pool.slots()[s].ai[0], 1.0, "the counter advanced");
     }
 
-    // ---- W4-d20 aiStyle 195 (JimsDrone) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 195 (JimsDrone) — WRITTEN NOT RUN ----
 
     /// The row carries the census slice (`Projectile.cs:9713-9720`): 12x12,
     /// aiStyle 195, penetrate -1, stock tileCollide true.
@@ -6388,7 +6412,7 @@ mod tests {
     }
 
     /// The grounded tilt damp (`:41683-41693`): vel.Y == 0 wraps the rotation
-    /// ├Ч0.7 and drags X ├Ч0.97; gravity is 0.15 (no thrust).
+    /// ×0.7 and drags X ×0.97; gravity is 0.15 (no thrust).
     #[test]
     fn w4_d20_the_drone_grounded_damps_the_tilt() {
         let w = world();
@@ -6406,7 +6430,7 @@ mod tests {
         assert!((p.ai[1] - wrap_angle(1.0) * 0.7).abs() < 1e-6, "the tilt damp");
     }
 
-    /// The drone bounce (`:18073-18083`): the blocked axis reverses at ├Ч0.25
+    /// The drone bounce (`:18073-18083`): the blocked axis reverses at ×0.25
     /// only when |last| > 1; a slow axis keeps its velocity.
     #[test]
     fn w4_d20_the_drone_bounce_speed_gate() {
@@ -6416,9 +6440,9 @@ mod tests {
         p.pos = Vec2::new(1600.0, 800.0);
         // The 12-wide box at 1600 + 24 spans 1624..1636, overlapping the
         // wall (20 would land flush at 1632 and never intersect).
-        p.vel = Vec2::new(24.0, 0.0); // fast тЖТ reverses
+        p.vel = Vec2::new(24.0, 0.0); // fast → reverses
         drone_move(&mut p, &w, &mut census());
-        assert!((p.vel.x - (-24.0 * 0.25)).abs() < 1e-6, "the ├Ч0.25 reversal");
+        assert!((p.vel.x - (-24.0 * 0.25)).abs() < 1e-6, "the ×0.25 reversal");
         // A slow blocked axis (|last| <= 1) does NOT reverse; the collision
         // already zeroed it, so the resolved 0 stays (`:18073-18083` only
         // rewrites the velocity when the gate fires).
@@ -6455,7 +6479,7 @@ mod tests {
         assert_eq!(pool.slots()[s].time_left, 1, "timeLeft=2 then the tick decrement");
     }
 
-    // ---- W4-d20 aiStyle 198 (Flint) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 198 (Flint) — WRITTEN NOT RUN ----
 
     /// The flint trio's rows carry their census slices.
     #[test]
@@ -6525,7 +6549,7 @@ mod tests {
         assert_eq!(tick.item_animation_max, Some(20), "`:53207`");
         assert!(tick.writes_held_proj);
         // The census: Next(2) jitter + Next(10) gate (census returns min=0,
-        // so the gate is taken тЖТ the dust's 2+1+1 argument floats), then
+        // so the gate is taken → the dust's 2+1+1 argument floats), then
         // `:53212` `Dust.NewDustPerfect(..., 228, ...)` -> `Dust.NewDust(0, 0,
         // 228)`: `Next(1)` ×2 (`Dust.cs:177-178`), `Next(-20,21)` ×2
         // (`:179-180`), `Next(3)` (`:182`), `Next(-20,21)` (`:197`) and the
@@ -6572,7 +6596,7 @@ mod tests {
     }
 
     /// The release (`:53145-53160`): !channel while charging spawns the 1043
-    /// slash (damage ├Ч1.78) and enters the follow-through. A charge < 30
+    /// slash (damage ×1.78) and enters the follow-through. A charge < 30
     /// spawns no spikes.
     #[test]
     fn w4_d20_the_flint_release_spawns_the_slash() {
@@ -6583,12 +6607,12 @@ mod tests {
         p.knock_back = 5.0;
         p.direction = 1;
         p.ai[0] = 0.0;
-        p.ai[1] = 10.0; // < 30 тЖТ no spikes
+        p.ai[1] = 10.0; // < 30 → no spikes
         let pl = flint_player(false); // released
         let tick = ai_flint(&mut p, &w, pl, Vec2::new(1700.0, 800.0), 0, &mut census());
         assert_eq!(p.ai[0], 1.0, "the follow-through state");
         let slash = tick.wants_slash.expect("the slash spawn");
-        assert_eq!(slash.4, 178, "damage ├Ч1.78 (`:53153`)");
+        assert_eq!(slash.4, 178, "damage ×1.78 (`:53153`)");
         assert_eq!(slash.2, 1.0, "velocity.X = direction");
         assert_eq!(slash.6, 1.0, "ai0 = direction * gravDir");
         assert_eq!(slash.7, 6.0, "ai1 = 6");
@@ -6610,7 +6634,7 @@ mod tests {
         p.direction = 1;
         p.ai[0] = 0.0;
         p.ai[1] = 30.0; // charged
-        // MountedCenter at (1600, 800) тЖТ start + 30 = (1630, 800) тЖТ tile
+        // MountedCenter at (1600, 800) → start + 30 = (1630, 800) → tile
         // (101, 50); the surface walk drops to the y=52 floor.
         let mut pl = flint_player(false);
         pl.mounted_center = Vec2::new(1600.0, 800.0);
@@ -6629,7 +6653,7 @@ mod tests {
         let mut p = proj(1040);
         p.owner = 0;
         p.ai[0] = 1.0;
-        p.ai[1] = 19.0; // advances to 20 = useAnimation тЖТ kill
+        p.ai[1] = 19.0; // advances to 20 = useAnimation → kill
         let pl = flint_player(false);
         let tick = ai_flint(&mut p, &w, pl, Vec2::new(1700.0, 800.0), 0, &mut census());
         assert!(!p.active, "the follow-through kill at useAnimation");
@@ -6676,11 +6700,11 @@ mod tests {
         assert_eq!(pool.slots()[s].ai[1], 1.0, "the charge counter advanced");
     }
 
-    /// W4-d20 T5-canary тАФ the 1043 flint slash is the 190/198 cross-lane
-    /// merge canary: d20's 198 arm spawns it (`:53153`, ai0=dir┬╖gravDir,
+    /// W4-d20 T5-canary — the 1043 flint slash is the 190/198 cross-lane
+    /// merge canary: d20's 198 arm spawns it (`:53153`, ai0=dir·gravDir,
     /// ai1=6, ai2=1) but its aiStyle-190 AI is d19's. This witness pins the
     /// SPAWN payload end-to-end through the dart-drain (the ai2=1 scale
-    /// survives тАФ `:42941` `scale *= ai[2]` would collapse to 0 if the
+    /// survives — `:42941` `scale *= ai[2]` would collapse to 0 if the
     /// drain dropped it). A lossy merge that drops the 198 spawner leaves
     /// no 1043; one that drops the 1043 row leaves the spawn inert. Both
     /// must land for the slash to fly.
@@ -6690,7 +6714,7 @@ mod tests {
         let mut pool = ProjectilePool::new();
         let mut npcs: Vec<Npc> = Vec::new();
         let mut pl = crate::player::Player::spawn(&w);
-        pl.channel = false; // released тЖТ the slash spawns
+        pl.channel = false; // released → the slash spawns
         pl.held_item_kind = 5451;
         let ctx = crate::projectile_ai_golf::GolfContext {
             golf_state: tr_core::golf_state::GolfState::default(),
@@ -6730,8 +6754,8 @@ mod tests {
         assert_eq!(slash.vel, Vec2::new(1.0, 0.0), "velocity (direction, 0)");
         assert_eq!(slash.ai[0], 1.0, "ai0 = direction * gravDir");
         assert_eq!(slash.ai[1], 6.0, "ai1 = 6 (the 190 lifetime envelope)");
-        assert_eq!(slash.ai[2], 1.0, "ai2 = 1 тАФ the scale survives the drain");
-        // The row is the d19 twin (16x16 aiStyle 190 pen 2) тАФ the merge
+        assert_eq!(slash.ai[2], 1.0, "ai2 = 1 — the scale survives the drain");
+        // The row is the d19 twin (16x16 aiStyle 190 pen 2) — the merge
         // keep-one pin: both branches carry the identical tuple.
         let row = proj_data(crate::projectile::DEAD_CELLS_FLINT_SLASH).unwrap();
         assert_eq!(row.ai_style, 190);
@@ -6739,7 +6763,7 @@ mod tests {
         assert_eq!(row.penetrate, 2);
     }
 
-    // ---- W4-d20 aiStyle 191 (TrueNightsEdge) тАФ WRITTEN NOT RUN ----
+    // ---- W4-d20 aiStyle 191 (TrueNightsEdge) — WRITTEN NOT RUN ----
 
     /// The two rows carry the census slice (`Projectile.cs:9369-9383` /
     /// `:9459-9475`): aiStyle 191, melee, alpha 255, timeLeft 90, ignoreWater;
@@ -6788,7 +6812,7 @@ mod tests {
         let w = world();
         let mut p = proj(973);
         p.ai[1] = 30.0; // num3 = 80, num4 = 95
-        p.local_ai[0] = 94.0; // advances to 95 = num4 тЖТ kill
+        p.local_ai[0] = 94.0; // advances to 95 = num4 → kill
         ai_true_nights_edge(&mut p, &w, None, &mut census());
         assert!(!p.active, "the num4 kill");
         assert_eq!(p.local_ai[1], 1.0, "the death latch");
@@ -6807,7 +6831,7 @@ mod tests {
         p.local_ai[0] = 0.0; // advances to 1 (<= 6)
         ai_true_nights_edge(&mut p, &w, None, &mut census());
         assert!(p.owner_hit_check, "the early window sets ownerHitCheck");
-        // Past the window: localAI[0] = 7 тЖТ clears.
+        // Past the window: localAI[0] = 7 → clears.
         let mut q = proj(985);
         q.ai[1] = 30.0;
         q.ai[2] = 1.0;
@@ -6819,7 +6843,7 @@ mod tests {
     }
 
     /// The 985 damage-zero (`:42433-42436`): at localAI[0] >= lerp(num3, num4,
-    /// 0.65) the damage zeroes (num3=30, num4=55 тЖТ 46.25).
+    /// 0.65) the damage zeroes (num3=30, num4=55 → 46.25).
     #[test]
     fn w4_d20_the_terra_blade_damage_zeroes_late() {
         let w = world();
@@ -6828,7 +6852,7 @@ mod tests {
         p.ai[2] = 1.0;
         p.damage = 50;
         p.vel = Vec2::new(3.0, 0.0);
-        p.local_ai[0] = 46.0; // advances to 47 >= 46.25 тЖТ damage 0
+        p.local_ai[0] = 46.0; // advances to 47 >= 46.25 → damage 0
         ai_true_nights_edge(&mut p, &w, None, &mut census());
         assert_eq!(p.damage, 0, "the late damage-zero");
     }
@@ -6921,12 +6945,12 @@ mod tests {
 }
 #[cfg(test)]
 mod w4_d16_151_tests {
-    //! W4-d16 ╤В╨Р╨д aiStyle 151 (`AI_151_SuperStar`, `Projectile.cs:22261-22292`,
+    //! W4-d16 — aiStyle 151 (`AI_151_SuperStar`, `Projectile.cs:22261-22292`,
     //! the dispatch `:37181-37183`). WRITTEN NOT RUN (code-only mode). The
     //! witnesses mirror the C# on the port's seams: the row, the alpha
     //! ramp + floor, the cue re-arm's `Next(40)`, the spin, the on-screen
     //! gore gate's `&&` short-circuit (off-screen spends NO `Next(6)`) and
-    //! the two dust gates' `Next(8)` pair ╤В╨Р╨д the RNG census pins count AND
+    //! the two dust gates' `Next(8)` pair — the RNG census pins count AND
     //! order on a recording stream.
     use super::*;
     use crate::projectile::{ProjectilePool, SUPER_STAR, FlailInputs, YoyoInputs, proj_data};
@@ -6938,7 +6962,7 @@ mod w4_d16_151_tests {
     impl DropRng for CensusRng {
         fn next_range(&mut self, min: i32, max: i32) -> i32 {
             self.ranges.push((min, max));
-            min // every gate takes its branch ╤В╨Р╨д the census sees the kicks
+            min // every gate takes its branch — the census sees the kicks
         }
         fn next_float(&mut self) -> f32 {
             self.floats += 1;
@@ -6980,30 +7004,30 @@ mod w4_d16_151_tests {
         assert_eq!(d.penetrate, -1, ":7712");
         assert!(d.uses_local_immunity, ":7713");
         assert_eq!(d.local_hit_cooldown, -1, ":7714");
-        assert_eq!(d.extra_updates, 0, "no override ╤В╨Р╨д the stock 0");
+        assert_eq!(d.extra_updates, 0, "no override — the stock 0");
     }
 
-    /// The alpha ramp (`:22263-22268`): ╤В╨Ш╨в10/tick, floored at 100. The
-    /// cue re-arm (`:22269-22273`): `20 + Next(40)` ╤В╨Р╨д the census min 0
+    /// The alpha ramp (`:22263-22268`): −10/tick, floored at 100. The
+    /// cue re-arm (`:22269-22273`): `20 + Next(40)` — the census min 0
     /// gives 20; the Item9 cue rides `wants_sound`. The spin (`:22274`):
-    /// (|3|+|4|)тФмтХЦ0.005тФмтХЦ1 = 0.035.
+    /// (|3|+|4|)·0.005·1 = 0.035.
     #[test]
     fn w4_d16_151_the_ramp_cue_and_spin() {
         let mut p = star();
         p.vel = Vec2::new(3.0, 4.0);
         let mut rng = census();
         // Off-screen (`None`): the gore gate short-circuits BEFORE its
-        // Next(6) ╤В╨Р╨д the census sees only the cue (the dust gates ride the dispatch).
+        // Next(6) — the census sees only the cue (the dust gates ride the dispatch).
         ai_super_star(&mut p, &mut rng, None, None);
-        assert_eq!(p.alpha, 245, "255 ╤В╨Ш╨в 10");
+        assert_eq!(p.alpha, 245, "255 − 10");
         assert_eq!(p.sound_delay, 20, "20 + Next(40)=0");
         assert_eq!(p.wants_sound, Some((2, 9, 1600.0, 800.0, 0.0, 1.0)), "Item9");
         assert!((p.rot - 0.035).abs() < 1e-6, "the spin: {}", p.rot);
         assert_eq!(rng.ranges, vec![(0, 40)], "no Next(6) off-screen, no AI dust gate");
         assert_eq!(rng.floats, 0);
-        // The floor: alpha 105 ╤В╨Ц╨в 95 ╤В╨Ц╨в 100.
+        // The floor: alpha 105 → 95 → 100.
         p.alpha = 105;
-        p.sound_delay = -1; // the latch ╤В╨Р╨д no re-arm, no draw
+        p.sound_delay = -1; // the latch — no re-arm, no draw
         let mut rng2 = census();
         ai_super_star(&mut p, &mut rng2, None, None);
         assert_eq!(p.alpha, 100, "the floor");
@@ -7028,7 +7052,7 @@ mod w4_d16_151_tests {
     }
 
     /// The on-screen gore gate (`:22275-22276`): the hitbox inside the
-    /// grown screen rect ╤В╨Ц╨в `Next(6)`; on the taken branch the
+    /// grown screen rect → `Next(6)`; on the taken branch the
     /// `SelectRandom` pick `Next(4)` + the NewGore kicks `Next(10,31)` /
     /// `Next(-20,21)` (`Gore.cs:1401-1402`). The dust gates ride the dispatch.
     #[test]
@@ -7036,7 +7060,7 @@ mod w4_d16_151_tests {
         let mut p = star();
         p.sound_delay = -1;
         let mut rng = census();
-        // The screen centre on the star, any size ╤В╨Р╨д the box intersects.
+        // The screen centre on the star, any size — the box intersects.
         ai_super_star(&mut p, &mut rng, Some((Vec2::new(1612.0, 812.0), Vec2::new(800.0, 600.0))), None);
         assert_eq!(
             rng.ranges,
@@ -7051,7 +7075,7 @@ mod w4_d16_151_tests {
         assert_eq!(rng2.ranges, Vec::new());
     }
 
-    /// The dispatch wiring: one pool update runs the arm (alpha 255╤В╨Ц╨в245,
+    /// The dispatch wiring: one pool update runs the arm (alpha 255→245,
     /// the cue re-arm, the spin) and the kill_step integrates the flight.
     #[test]
     fn w4_d16_151_the_dispatch_arms_the_star() {
@@ -7090,7 +7114,7 @@ mod w4_d16_151_tests {
 
 #[cfg(test)]
 mod w4_d16_152_tests {
-    //! W4-d16 ╤В╨Р╨д aiStyle 152 (`AI_152_SuperStarSlash`,
+    //! W4-d16 — aiStyle 152 (`AI_152_SuperStarSlash`,
     //! `Projectile.cs:22366-22488`, the dispatch `:37185-37187`). WRITTEN
     //! NOT RUN (code-only mode). The four rows (729/977/976/1045), the
     //! alpha ladders, the cue latches, the ai[0] spin's per-kind divisor,
@@ -7174,13 +7198,13 @@ mod w4_d16_152_tests {
         assert!(!d.melee);
     }
 
-    /// The 729: the ╤В╨Ш╨в10 alpha ramp to 100, the Item9 `20 + Next(40)`
-    /// re-arm, the ai[0]/(10тФмтХЦ3) spin, the тХз╨Р/2 rotation offset, the
+    /// The 729: the −10 alpha ramp to 100, the Item9 `20 + Next(40)`
+    /// re-arm, the ai[0]/(10·3) spin, the π/2 rotation offset, the
     /// tileCollide pin. NO other draws (the 729 has no dust branch).
     #[test]
     fn w4_d16_152_the_cannon_slash_ramp_spin_and_cue() {
         let mut p = slash(SUPER_STAR_SLASH);
-        p.alpha = 255; // the spawn seam's stock 0 ╤В╨Р╨д the C# row leaves 0;
+        p.alpha = 255; // the spawn seam's stock 0 — the C# row leaves 0;
         // the witness drives the ramp from a visible value.
         p.vel = Vec2::new(10.0, 0.0);
         p.ai[0] = 30.0; // one full divisor turn: 30/(10*3) = 1 rad
@@ -7191,7 +7215,7 @@ mod w4_d16_152_tests {
         assert_eq!(p.sound_delay, 20, "20 + Next(40)=0");
         assert_eq!(p.wants_sound, Some((2, 9, 1600.0, 800.0, 0.0, 1.0)));
         assert_eq!(rng.ranges, vec![(0, 40)], "the cue draw only");
-        // The spin: RotatedBy(1 rad) of (10,0) ╤В╨Р╨д cos/sin in double.
+        // The spin: RotatedBy(1 rad) of (10,0) — cos/sin in double.
         let c = 1.0f64.cos() as f32;
         let s = 1.0f64.sin() as f32;
         assert!((p.vel.x - 10.0 * c).abs() < 1e-4 && (p.vel.y - 10.0 * s).abs() < 1e-4);
@@ -7204,7 +7228,7 @@ mod w4_d16_152_tests {
         assert_eq!(p.alpha, 100);
     }
 
-    /// The 977: the Item1 one-cue latch, the тФЬ╨з0.96 drag, the 1-in-8 dust
+    /// The 977: the Item1 one-cue latch, the ×0.96 drag, the 1-in-8 dust
     /// gate + the taken branch's NextVector2Circular pair (two floats).
     #[test]
     fn w4_d16_152_the_muramasa_drag_and_dust_census() {
@@ -7238,7 +7262,7 @@ mod w4_d16_152_tests {
         assert_eq!(rng2.floats, 2);
     }
 
-    /// The 1045: the ╤В╨Ш╨в50 ramp to 0, the 24-base divisor (24тФмтХЦ2 = 48), the
+    /// The 1045: the −50 ramp to 0, the 24-base divisor (24·2 = 48), the
     /// Item1 latch + the same dust census as the 977.
     #[test]
     fn w4_d16_152_the_whip_proc_ramp_and_divisor() {
@@ -7260,7 +7284,7 @@ mod w4_d16_152_tests {
         );
         assert_eq!(rng.floats, 2);
         let c = 1.0f64.cos() as f32;
-        // The drag runs AFTER the spin: 10тФмтХЦcos(1)тФмтХЦ0.96.
+        // The drag runs AFTER the spin: 10·cos(1)·0.96.
         assert!((p.vel.x - 10.0 * c * 0.96).abs() < 1e-4);
         // The floor at 0.
         p.alpha = 30;
@@ -7269,8 +7293,8 @@ mod w4_d16_152_tests {
     }
 
     /// The 976: the silent latch (NO cue draw), the full-angle spin, the
-    /// frame cycle, the Remap speed envelope (ai[1] = 0, timeLeft 60 ╤В╨Ц╨в
-    /// fromValue 0 ╤В╨Ц╨в num6 = 0 ╤В╨Ц╨в speed 16), the opacity fade-in start
+    /// frame cycle, the Remap speed envelope (ai[1] = 0, timeLeft 60 →
+    /// fromValue 0 → num6 = 0 → speed 16), the opacity fade-in start
     /// (alpha 255), the Next(3) gate + the one-shot 10-dust burst's 20
     /// floats, the zero rotation offset.
     #[test]
@@ -7309,7 +7333,7 @@ mod w4_d16_152_tests {
     }
 
     /// The 976 lava kill (`:22452-22456`): a full lava cell under the box
-    /// kills BEFORE the frame/envelope work ╤В╨Р╨д zero draws.
+    /// kills BEFORE the frame/envelope work — zero draws.
     #[test]
     fn w4_d16_152_the_grass_slash_dies_in_lava() {
         let mut w = World::new("t".into(), 300, 200);
@@ -7327,7 +7351,7 @@ mod w4_d16_152_tests {
     }
 
     /// The dispatch wiring: one pool update runs the 729 arm (3 sub-steps
-    /// ╤В╨Р╨д extraUpdates 2) and the free integrate moves the slot.
+    /// — extraUpdates 2) and the free integrate moves the slot.
     #[test]
     fn w4_d16_152_the_dispatch_arms_the_slashes() {
         let mut w = World::new("t".into(), 300, 200);
@@ -7358,8 +7382,8 @@ mod w4_d16_152_tests {
         // 19 and 18, so one pool update exits at 18 (it never reads 0 again,
         // hence the cue draws exactly once).
         assert_eq!(p.sound_delay, 18, "20 re-armed, minus 2 sub-step ticks");
-        assert_eq!(p.time_left, 27, "30 ╤В╨Ш╨в 3 sub-steps");
-        assert!((p.pos.x - 1630.0).abs() < 1e-3, "3 тФЬ╨з 10 px");
+        assert_eq!(p.time_left, 27, "30 − 3 sub-steps");
+        assert!((p.pos.x - 1630.0).abs() < 1e-3, "3 × 10 px");
         // The cue draws ONCE (the re-arm holds across the sub-steps).
         assert_eq!(rng.ranges, vec![(0, 40)]);
     }
@@ -7367,9 +7391,9 @@ mod w4_d16_152_tests {
 
 #[cfg(test)]
 mod w4_d16_153_tests {
-    //! W4-d16 ╤В╨Р╨д aiStyle 153 (`AI_153_ToiletPop`, `Projectile.cs:53097-
+    //! W4-d16 — aiStyle 153 (`AI_153_ToiletPop`, `Projectile.cs:53097-
     //! 53135`, the dispatch `:37188-37191`). WRITTEN NOT RUN (code-only
-    //! mode). The row, the first-tick burst census (no Next(5) gate ╤В╨Р╨д
+    //! mode). The row, the first-tick burst census (no Next(5) gate —
     //! the gore is unconditional), the 1-in-5 gate ticks, the past-10
     //! kill (zero draws), the counter's after-the-pick advance.
     use super::*;
@@ -7421,7 +7445,7 @@ mod w4_d16_153_tests {
         assert_eq!(d.alpha, 255);
     }
 
-    /// The first tick (`:53103-53107`, `:53130-53134`): NO Next(5) gate ╤В╨Р╨д
+    /// The first tick (`:53103-53107`, `:53130-53134`): NO Next(5) gate —
     /// the gore is unconditional: the circular pair + the type roll +
     /// the kicks. The counter advances to 1.
     #[test]
@@ -7460,7 +7484,7 @@ mod w4_d16_153_tests {
     }
 
     /// The past-10 kill (`:53110-53114`): ai[0] = 11 dies BEFORE the gate
-    /// ╤В╨Р╨д zero draws, the counter does NOT advance.
+    /// — zero draws, the counter does NOT advance.
     #[test]
     fn w4_d16_153_the_past_ten_kill_spends_nothing() {
         let mut p = pop();
@@ -7518,7 +7542,7 @@ mod w4_d16_153_tests {
 
 #[cfg(test)]
 mod w4_d16_154_tests {
-    //! W4-d16 ╤В╨Р╨д aiStyle 154 (`AI_154_VoidLens`, `Projectile.cs:53053-
+    //! W4-d16 — aiStyle 154 (`AI_154_VoidLens`, `Projectile.cs:53053-
     //! 53095`, the dispatch `:37192-37195`). WRITTEN NOT RUN (code-only
     //! mode). The row + sheet, the damp/direction/frame/opacity body, the
     //! VoidLensHelper dust census (both branches), the pool-side dedupe
@@ -7571,10 +7595,10 @@ mod w4_d16_154_tests {
         assert_eq!(crate::projectile::proj_frames(VOID_LENS), 8);
     }
 
-    /// The body (`:53076-53093`): the тФЬ╨з0.94 damp, direction 1, the 5-tick
-    /// frame cycle, the +0.03 opacity climb (alpha 255 ╤В╨Ц╨в 247: opacity
-    /// 0.03 ╤В╨Ц╨в alpha (1╤В╨Ш╨в0.03)тФмтХЦ255 = 247.35 ╤В╨Ц╨в 247). The dust census: the
-    /// Next(3) gate + the Next(2) pick (census min 0 ╤В╨Ц╨в the FIRST branch)
+    /// The body (`:53076-53093`): the ×0.94 damp, direction 1, the 5-tick
+    /// frame cycle, the +0.03 opacity climb (alpha 255 → 247: opacity
+    /// 0.03 → alpha (1−0.03)·255 = 247.35 → 247). The dust census: the
+    /// Next(3) gate + the Next(2) pick (census min 0 → the FIRST branch)
     /// + the RotatedByRandom pair + the SelectRandom Next(2) + the
     /// Next(10,21) radius + the scale float.
     #[test]
@@ -7583,7 +7607,7 @@ mod w4_d16_154_tests {
         p.vel = Vec2::new(10.0, 0.0);
         let mut rng = census();
         ai_void_lens(&mut p, &mut rng);
-        assert!((p.vel.x - 9.4).abs() < 1e-5, "the тФЬ╨з0.94 damp");
+        assert!((p.vel.x - 9.4).abs() < 1e-5, "the ×0.94 damp");
         assert_eq!(p.direction, 1);
         assert_eq!(p.frame_counter, 1);
         assert_eq!(p.frame, 0);
@@ -7611,12 +7635,12 @@ mod w4_d16_154_tests {
         assert_eq!(p.frame, 1, "the 5th tick");
         assert_eq!(p.frame_counter, 0);
         // The opacity caps at 1 (alpha 0).
-        p.alpha = 3; // opacity ╤В╨Щ╨Ш 0.988 + 0.03 > 1 ╤В╨Ц╨в clamp
+        p.alpha = 3; // opacity ≈ 0.988 + 0.03 > 1 → clamp
         ai_void_lens(&mut p, &mut census());
         assert_eq!(p.alpha, 0);
     }
 
-    /// The dedupe (`:53056-53075`): two lenses, one owner ╤В╨Р╨д the lower timeLeft
+    /// The dedupe (`:53056-53075`): two lenses, one owner — the lower timeLeft
     /// lens kills itself and returns; otherwise THIS lens kills
     /// the sibling (higher timeLeft survives; equal kills the sibling).
     #[test]
@@ -7651,13 +7675,13 @@ mod w4_d16_154_tests {
 
 #[cfg(test)]
 mod w4_d16_155_tests {
-    //! W4-d16 ╤В╨Р╨д aiStyle 155 (`AI_155_MysticSnakeCoil`,
+    //! W4-d16 — aiStyle 155 (`AI_155_MysticSnakeCoil`,
     //! `Projectile.cs:52836-53011` + the rope helpers `:53013-53051`, the
     //! dispatch `:37196-37199`). WRITTEN NOT RUN (code-only mode). The
     //! row, the launch latch + rise truncation, the 60-tick burst census
-    //! (4 floats тФЬ╨з 30), the trail gate's `||` short-circuit, the rope
+    //! (4 floats × 30), the trail gate's `||` short-circuit, the rope
     //! placement + attach snap, the attached conversion census, the
-    //! timeLeft-4 re-burst + the ╤В╨Щ╨┤4 removal death, the orphan kill.
+    //! timeLeft-4 re-burst + the ≤4 removal death, the orphan kill.
     use super::*;
     use crate::projectile::{FlailInputs, MYSTIC_SNAKE_COIL, ProjectilePool, YoyoInputs, proj_data};
     use tr_core::tile::{FLAG_ACTIVE, Tile};
@@ -7687,8 +7711,8 @@ mod w4_d16_155_tests {
         p.kind = MYSTIC_SNAKE_COIL;
         p.owner = 0;
         // The whip's spawn shape (`Player.cs:48416`): pos.y = ai[0] =
-        // the anchor's cell centre ╤В╨Ш╨в 16 (row 50 ╤В╨Ц╨в 792). Centre
-        // (1608, 800) ╤В╨Р╨д tile (100, 50); the rope-scan rows are
+        // the anchor's cell centre − 16 (row 50 → 792). Centre
+        // (1608, 800) — tile (100, 50); the rope-scan rows are
         // `position.Y / 16` = 49 (NOT the centre row).
         p.pos = Vec2::new(1600.0, 792.0);
         p.w = d.w;
@@ -7698,7 +7722,7 @@ mod w4_d16_155_tests {
         p.penetrate = d.penetrate;
         p.max_penetrate = d.penetrate;
         p.tile_collide = d.tile_collide;
-        p.ai[0] = 792.0; // the anchor y ╤В╨Р╨д scan row 49
+        p.ai[0] = 792.0; // the anchor y — scan row 49
         p
     }
 
@@ -7723,21 +7747,21 @@ mod w4_d16_155_tests {
     }
 
     /// The launch latch (`:52851-52856`): spriteDirection from the
-    /// owner-centre comparison, ai[1] = 1, velocity.Y = ╤В╨Ш╨в5 ╤В╨Ц╨в the rise
-    /// machine's first tick truncates it to ╤В╨Ш╨в3 (localAI[1] = 1 < 15 ╤В╨Ц╨в
-    /// num4 = 0 ╤В╨Ц╨в ╤В╨Ш╨в3тФмтХЦ1 = ╤В╨Ш╨в3). The trail gate rolls Next(6) (census min 0
-    /// ╤В╨Ц╨в taken), the alpha ramps ╤В╨Ш╨в5, the frame counter advances.
+    /// owner-centre comparison, ai[1] = 1, velocity.Y = −5 → the rise
+    /// machine's first tick truncates it to −3 (localAI[1] = 1 < 15 →
+    /// num4 = 0 → −3·1 = −3). The trail gate rolls Next(6) (census min 0
+    /// → taken), the alpha ramps −5, the frame counter advances.
     #[test]
     fn w4_d16_155_the_launch_and_first_rise_tick() {
         let mut w = world();
         let mut p = coil();
         let mut rng = census();
-        // The owner to the RIGHT of the coil ╤В╨Ц╨в spriteDirection ╤В╨Ш╨в1.
+        // The owner to the RIGHT of the coil → spriteDirection −1.
         ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
         assert_eq!(p.sprite_direction, -1);
         assert_eq!(p.ai[1], 1.0);
         assert_eq!(p.local_ai[1], 1.0);
-        assert_eq!(p.vel.y, -3.0, "the int truncation of ╤В╨Ш╨в3тФмтХЦ(1╤В╨Ш╨в0)");
+        assert_eq!(p.vel.y, -3.0, "the int truncation of −3·(1−0)");
         assert_eq!(p.alpha, 250);
         assert_eq!(p.frame_counter, 1);
         assert_eq!(
@@ -7754,7 +7778,7 @@ mod w4_d16_155_tests {
             "the trail gate + the trail dust internals"
         );
         assert_eq!(rng.floats, 0);
-        // The owner to the LEFT ╤В╨Ц╨в spriteDirection 1 (the `!(>)` form).
+        // The owner to the LEFT → spriteDirection 1 (the `!(>)` form).
         let mut p2 = coil();
         ai_mystic_snake_coil(&mut p2, &mut world(), Some(Vec2::new(1000.0, 808.0)), true, 0, &mut census());
         assert_eq!(p2.sprite_direction, 1);
@@ -7772,16 +7796,16 @@ mod w4_d16_155_tests {
         let mut w = world();
         let mut p = coil();
         p.ai[1] = 1.0;
-        p.local_ai[1] = 59.0; // this tick ╤В╨Ц╨в 60
+        p.local_ai[1] = 59.0; // this tick → 60
         let mut rng = census();
         ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
         assert_eq!(p.local_ai[1], 60.0);
-        assert_eq!(p.vel.y, -32.0, "╤В╨Ш╨в3тФмтХЦ0 + ╤В╨Ш╨в32тФмтХЦ1");
+        assert_eq!(p.vel.y, -32.0, "−3·0 + −32·1");
         assert_eq!(rng.floats, 30 * 3, "30 x 3 (the Y scale is conditional, `:52876`)");
         // 30 x NewDustDirect(24,16) internals + the trail gate's Next(6) +
         // the taken trail body's NewDustDirect(24,16) internals.
         assert_eq!(rng.ranges.len(), 30 * 6 + 1 + 6, "the burst dusts + the trail gate + the trail dust");
-        assert_eq!(rng.ranges[30 * 6], (0, 6), "the Next(6) is the ||'s left operand ╤В╨Р╨д always rolled");
+        assert_eq!(rng.ranges[30 * 6], (0, 6), "the Next(6) is the ||'s left operand — always rolled");
         assert_eq!(
             rng.ranges[30 * 6 + 1..],
             [(0, 20), (0, 12), (-20, 21), (-20, 21), (0, 3), (-20, 21)],
@@ -7790,11 +7814,11 @@ mod w4_d16_155_tests {
     }
 
     /// The rope placement (`:52901-52945`): the coil has risen to row 43
-    /// (pos.y 688), the anchor row 49 ╤В╨Р╨д a solid dirt cell at row 45 trips
+    /// (pos.y 688), the anchor row 49 — a solid dirt cell at row 45 trips
     /// the blocker scan (`:52916-52923`), so the column fills rows 49..44
-    /// (`> point3.Y` ╤В╨Р╨д row 43 stays empty; the dirt at 45 is neither
+    /// (`> point3.Y` — row 43 stays empty; the dirt at 45 is neither
     /// TileEmpty nor tileCut, so it is skipped), the life re-arms to
-    /// 1800, ai[1] = 2, the Top snaps to (100тФмтХЦ16+8, 43тФмтХЦ16+16) and the
+    /// 1800, ai[1] = 2, the Top snaps to (100·16+8, 43·16+16) and the
     /// velocity zeroes. The attached half runs the SAME tick: the
     /// one-shot conversion over the 5 rope cells (44, 46..49).
     #[test]
@@ -7802,7 +7826,7 @@ mod w4_d16_155_tests {
         let mut w = world();
         put(&mut w, 100, 45, 1); // the solid blocker (dirt)
         let mut p = coil();
-        p.pos = Vec2::new(1600.0, 688.0); // risen ╤В╨Р╨д centre row 43
+        p.pos = Vec2::new(1600.0, 688.0); // risen — centre row 43
         p.ai[1] = 1.0;
         p.local_ai[1] = 5.0;
         let mut rng = census();
@@ -7811,7 +7835,7 @@ mod w4_d16_155_tests {
         assert_eq!(p.time_left, 1800);
         assert!(p.net_update);
         assert_eq!(p.vel, Vec2::ZERO);
-        // Top = (1608, 704) ╤В╨Ц╨в pos = (1600, 704) for the 16x16 box.
+        // Top = (1608, 704) → pos = (1600, 704) for the 16x16 box.
         assert_eq!(p.pos, Vec2::new(1600.0, 704.0));
         for y in [44, 46, 47, 48, 49] {
             assert_eq!(w.tile(100, y).unwrap().kind, 504, "the column cell {y}");
@@ -7821,7 +7845,7 @@ mod w4_d16_155_tests {
         assert_eq!(p.alpha, 0, "the attached head");
         assert_eq!(p.local_ai[0], 1.0, "the one-shot latch");
         // The conversion census: the trail gate's Next(6) first, then 5
-        // rope cells тФЬ╨з (Next(4) + 5тФЬ╨зNext(8)) ╤В╨Р╨д census min 0 ╤В╨Ц╨в the gore
+        // rope cells × (Next(4) + 5×Next(8)) — census min 0 → the gore
         // gate FAILS, no gore draws.
         assert_eq!(rng.ranges.len(), 1 + 6 + 5 * 66, "trail gate + trail dust + 5 cells x 66");
         assert_eq!(rng.ranges[0], (0, 6), "the trail gate");
@@ -7832,11 +7856,11 @@ mod w4_d16_155_tests {
         );
         assert_eq!(rng.ranges[7], (0, 4), "cell 0 gore gate (failed)");
         assert_eq!(rng.ranges[8], (0, 8), "cell 0 first dust gate");
-        assert_eq!(rng.floats, 0, "the gore gate failed ╤В╨Р╨д no circular pair");
+        assert_eq!(rng.floats, 0, "the gore gate failed — no circular pair");
     }
 
     /// The gore-taking conversion census: a stream whose Next(4) returns
-    /// 1 (gate taken) ╤В╨Р╨д per cell the type roll + the kicks + the circular
+    /// 1 (gate taken) — per cell the type roll + the kicks + the circular
     /// pair + the 5 dust gates.
     #[test]
     fn w4_d16_155_the_conversion_gore_census() {
@@ -7855,10 +7879,10 @@ mod w4_d16_155_tests {
             }
         }
         let mut w = world();
-        // One rope cell at the coil's own row ╤В╨Р╨д the start == end scan.
+        // One rope cell at the coil's own row — the start == end scan.
         put(&mut w, 100, 49, 504);
         let mut p = coil();
-        p.ai[0] = 792.0; // the anchor ON the coil row ╤В╨Ц╨в a 1-cell scan
+        p.ai[0] = 792.0; // the anchor ON the coil row → a 1-cell scan
         p.ai[1] = 2.0;
         let mut rng = GoreRng { ranges: Vec::new(), floats: 0 };
         ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
@@ -7877,7 +7901,7 @@ mod w4_d16_155_tests {
         assert_eq!(rng.floats, 2, "NextVector2Circular(1.5, 0.8)");
     }
 
-    /// The timeLeft-4 re-burst + the ╤В╨Щ╨┤4 death (`:52986-53010`): the
+    /// The timeLeft-4 re-burst + the ≤4 death (`:52986-53010`): the
     /// conversion walks AGAIN, then the owner-gated rope removal kills
     /// every 504 cell and the coil dies.
     #[test]
@@ -7885,16 +7909,16 @@ mod w4_d16_155_tests {
         let mut w = world();
         put(&mut w, 100, 49, 504);
         let mut p = coil();
-        p.ai[0] = 792.0; // the anchor ON the coil row ╤В╨Ц╨в a 1-cell scan
+        p.ai[0] = 792.0; // the anchor ON the coil row → a 1-cell scan
         p.ai[1] = 2.0;
         p.local_ai[0] = 1.0; // the per-tick dust walk (not the one-shot)
         p.time_left = 4;
         let mut rng = census();
         ai_mystic_snake_coil(&mut p, &mut w, Some(Vec2::new(2000.0, 808.0)), true, 0, &mut rng);
-        assert!(!p.active, "the ╤В╨Щ╨┤4 death");
+        assert!(!p.active, "the ≤4 death");
         assert_eq!(p.time_left, 0);
         assert!(!w.tile(100, 49).unwrap().active(), "the rope removed");
-        // The per-tick walk's Next(80) (census min 0 ╤В╨Ц╨в the dust body,
+        // The per-tick walk's Next(80) (census min 0 → the dust body,
         // skipped) + the re-burst's per-cell row.
         assert_eq!(rng.ranges[0], (0, 80), "the per-tick dust gate");
         assert_eq!(
@@ -7905,7 +7929,7 @@ mod w4_d16_155_tests {
         assert_eq!(rng.ranges[7], (0, 4), "the re-burst's gore gate");
     }
 
-    /// The orphan kill (`:52838-52847`): no active owner ╤В╨Ц╨в the rope
+    /// The orphan kill (`:52838-52847`): no active owner → the rope
     /// column dies with the coil, ZERO draws.
     #[test]
     fn w4_d16_155_the_orphan_kill_removes_the_rope() {
@@ -7913,7 +7937,7 @@ mod w4_d16_155_tests {
         put(&mut w, 100, 49, 504);
         put(&mut w, 100, 50, 504);
         let mut p = coil();
-        p.ai[0] = 800.0; // the anchor BELOW the coil ╤В╨Р╨д rows 50..49 scan
+        p.ai[0] = 800.0; // the anchor BELOW the coil — rows 50..49 scan
         let mut rng = census();
         ai_mystic_snake_coil(&mut p, &mut w, None, false, 0, &mut rng);
         assert!(!p.active);
@@ -7924,7 +7948,7 @@ mod w4_d16_155_tests {
     }
 
     /// The dispatch wiring: one pool update runs the launch tick (no
-    /// player ╤В╨Ц╨в the orphan kill; with the owner snapshot the rise runs).
+    /// player → the orphan kill; with the owner snapshot the rise runs).
     #[test]
     fn w4_d16_155_the_dispatch_arms_the_coil() {
         let mut w = world();
@@ -7944,10 +7968,10 @@ mod w4_d16_155_tests {
     }
 
     /// The LIVE wiring drain (the residual-3 census): a pool update with
-    /// a resolved owner runs the placement walk against the REAL world ╤В╨Р╨д
+    /// a resolved owner runs the placement walk against the REAL world —
     /// the blocker at row 45 trips the scan, the column fills rows
     /// 49..44 with 504, the coil attaches (ai[1] = 2, life 1800), and the
-    /// tile writes bump `world.revision` (the `WorldFrameKey` input ╤В╨Р╨д
+    /// tile writes bump `world.revision` (the `WorldFrameKey` input —
     /// the frame cache invalidates, `draw.rs:1041`). The death window
     /// then removes every rope cell through the same live path.
     #[test]
@@ -7958,7 +7982,7 @@ mod w4_d16_155_tests {
         let mut pool = ProjectilePool::new();
         let mut npcs: Vec<Npc> = Vec::new();
         // The risen coil: pos.y 688 (centre row 43), anchor row 49,
-        // ai[1] = 1 (the rise state) ╤В╨Р╨д the first update's blocker scan
+        // ai[1] = 1 (the rise state) — the first update's blocker scan
         // attaches it.
         let slot = pool
             .spawn_with_data_ai(MYSTIC_SNAKE_COIL, 1600.0, 688.0, 0.0, 0.0, 0, 0.0, 792.0, 1.0)
@@ -7976,7 +8000,7 @@ mod w4_d16_155_tests {
         }
         assert_eq!(w.tile(100, 45).unwrap().kind, 1, "the blocker untouched");
         assert!(w.revision > rev0, "the tile writes bump the frame-cache key");
-        // The death window: timeLeft 4 ╤В╨Ц╨в the re-burst + the owner-gated
+        // The death window: timeLeft 4 → the re-burst + the owner-gated
         // removal kill every 504 cell through the same dispatch.
         pool.slots_mut()[slot].time_left = 4;
         let rev1 = w.revision;
@@ -7984,7 +8008,7 @@ mod w4_d16_155_tests {
             &mut w, &mut npcs, Some((2000.0, 808.0)), None, Some(&mut pl),
             YoyoInputs::default(), FlailInputs::default(), &mut census(), 0, false,
         );
-        assert!(!pool.slots()[slot].active, "the ╤В╨Щ╨┤4 death");
+        assert!(!pool.slots()[slot].active, "the ≤4 death");
         for y in [44, 46, 47, 48, 49] {
             assert!(!w.tile(100, y).unwrap().active(), "the LIVE removal {y}");
         }
@@ -7994,7 +8018,7 @@ mod w4_d16_155_tests {
 
 #[cfg(test)]
 mod w4_d16_159_tests {
-    //! W4-d16 ╤В╨Р╨д aiStyle 159 (`AI_159_PaperAirplanes`,
+    //! W4-d16 — aiStyle 159 (`AI_159_PaperAirplanes`,
     //! `Projectile.cs:49563-49624`, the dispatch `:37212-37214`, the row
     //! `:7890-7898`, the Kill arm `:77713-77725`). WRITTEN NOT RUN
     //! (code-only mode). The row, the launch latch + the glide census,
@@ -8059,9 +8083,9 @@ mod w4_d16_159_tests {
     }
 
     /// The launch latch (`:49565-49572`): the velocity-sign direction,
-    /// the rotation, ai[1] = 1, ai[0] = -Next(30,80) (census min 30 ╤В╨Ц╨в
-    /// -30, then the counter++ ╤В╨Ц╨в -29). Calm wind: the float arm runs ╤В╨Р╨д
-    /// the bob step ╤В╨Ш╨в0.15 (timeLeft 3600 % 40 = 0 < 20), the Y clamp,
+    /// the rotation, ai[1] = 1, ai[0] = -Next(30,80) (census min 30 →
+    /// -30, then the counter++ → -29). Calm wind: the float arm runs —
+    /// the bob step −0.15 (timeLeft 3600 % 40 = 0 < 20), the Y clamp,
     /// the X drift 0. The steer keeps the speed 5 along +X.
     #[test]
     fn w4_d16_159_the_launch_and_first_glide_tick() {
@@ -8080,11 +8104,11 @@ mod w4_d16_159_tests {
         assert_eq!(p.ai[1], 1.0);
         assert_eq!(p.ai[0], -29.0, "-Next(30,80) + the counter++");
         assert!(p.net_update);
-        assert_eq!(p.vel, Vec2::new(5.0, -0.15), "the steer keeps 5, the bob ╤В╨Ш╨в0.15");
+        assert_eq!(p.vel, Vec2::new(5.0, -0.15), "the steer keeps 5, the bob −0.15");
         assert_eq!(p.sprite_direction, 1);
         assert_eq!(rng.ranges, vec![(30, 80)], "the launch timer only");
         assert_eq!(rng.floats, 0);
-        // The leftward throw ╤В╨Ц╨в direction ╤В╨Ш╨в1 (the `> 0` form).
+        // The leftward throw → direction −1 (the `> 0` form).
         let mut p2 = plane();
         p2.vel = Vec2::new(-5.0, 0.0);
         ai_paper_airplanes(&mut p2, &mut census(), 0.0, 0.0, 0, -5.0);
@@ -8130,19 +8154,19 @@ mod w4_d16_159_tests {
     }
 
     /// The loop bank (`:49588-49594`): downwind (direction 1, wind 0.5,
-    /// speed 5 > 3) and ai[0] = 30 (the window's top) ╤В╨Ц╨в the eased bank
-    /// `╤В╨Ш╨в1тФмтХЦ2тХз╨РтФмтХЦ0.02тФмтХЦ1` rotates the 8-unit vector; the steer normalizes it
-    /// back to speed 5. The float arm is SKIPPED (num2 true) ╤В╨Р╨д no bob,
+    /// speed 5 > 3) and ai[0] = 30 (the window's top) → the eased bank
+    /// `−1·2π·0.02·1` rotates the 8-unit vector; the steer normalizes it
+    /// back to speed 5. The float arm is SKIPPED (num2 true) — no bob,
     /// no drift, no flip draw.
     #[test]
     fn w4_d16_159_the_loop_bank_steers() {
         let mut p = plane();
         p.ai[1] = 1.0;
-        p.ai[0] = 30.0; // the counter++ ╤В╨Ц╨в 31, still in 20..69
+        p.ai[0] = 30.0; // the counter++ → 31, still in 20..69
         p.direction = 1;
         let mut rng = census();
         ai_paper_airplanes(&mut p, &mut rng, 0.5, 0.0, 0, 5.0);
-        // ai[0] 31 ╤В╨Ц╨в GetLerpValue(0,30,31) clamps to 1 ╤В╨Ц╨в the full bank.
+        // ai[0] 31 → GetLerpValue(0,30,31) clamps to 1 → the full bank.
         let banked = crate::bow_launch::rotated_by(
             Vec2::new(8.0, 0.0),
             (-(std::f32::consts::PI * 2.0) * 0.02) as f64,
@@ -8155,9 +8179,9 @@ mod w4_d16_159_tests {
     }
 
     /// The X-flip re-arm (`:49615-49620`): a leftward drift crosses zero
-    /// against the old velocity's sign ╤В╨Ц╨в direction flips, ai[0] =
-    /// -Next(120,300). Wind ╤В╨Ш╨в0.5, the plane flying left at 5: the steer
-    /// keeps ╤В╨Ш╨в5, the drift ╤В╨Ш╨в0.003 keeps it negative ╤В╨Р╨д no flip. Force the
+    /// against the old velocity's sign → direction flips, ai[0] =
+    /// -Next(120,300). Wind −0.5, the plane flying left at 5: the steer
+    /// keeps −5, the drift −0.003 keeps it negative — no flip. Force the
     /// crossing with a tiny leftward velocity and a rightward wind.
     #[test]
     fn w4_d16_159_the_x_flip_rearm() {
@@ -8167,12 +8191,12 @@ mod w4_d16_159_tests {
         p.vel = Vec2::new(-0.001, 0.0); // barely leftward
         p.direction = -1;
         let mut rng = census();
-        // Wind +0.5: the bob is downwind-flagged false (direction ╤В╨Ш╨в1 vs
+        // Wind +0.5: the bob is downwind-flagged false (direction −1 vs
         // sign +1), the float arm runs; the drift +0.003 crosses zero.
         ai_paper_airplanes(&mut p, &mut rng, 0.5, 0.0, 0, -0.001);
         assert_eq!(p.direction, 1, "the X-sign flip");
-        // ai[0] was 0 ╤В╨Ц╨в the counter++ ╤В╨Ц╨в 1, then the flip re-arm ╤В╨Ц╨в -120
-        // (the re-arm is the LAST write ╤В╨Р╨д no counter after it).
+        // ai[0] was 0 → the counter++ → 1, then the flip re-arm → -120
+        // (the re-arm is the LAST write — no counter after it).
         assert_eq!(p.ai[0], -120.0, "-Next(120,300)");
         assert!(p.net_update);
         assert_eq!(rng.ranges, vec![(120, 300)]);
@@ -8202,7 +8226,7 @@ mod w4_d16_159_tests {
     #[test]
     fn w4_d16_159_the_dispatch_and_recovery_drop() {
         let mut w = world();
-        // A dirt wall at tile (101, 50) ╤В╨Р╨д the plane at (1600, 800) flies
+        // A dirt wall at tile (101, 50) — the plane at (1600, 800) flies
         // right into it (centre row 50).
         let i = w.index(101, 50);
         w.tiles[i] = tr_core::tile::Tile { kind: 1, ..Default::default() };
@@ -8230,7 +8254,7 @@ mod w4_d16_159_tests {
         assert!(sounds.iter().any(|&(id, style, _, _, _, _)| id == 2 && style == 10), "the Item10 cue");
         let drops = pool.drain_item_drops();
         assert_eq!(drops.len(), 1, "the recovery drop");
-        assert_eq!(drops[0].0, 4343, "761 ╤В╨Ц╨в 4343");
+        assert_eq!(drops[0].0, 4343, "761 → 4343");
         // The B variant drops 4344.
         let mut pool2 = ProjectilePool::new();
         let s2 = pool2
@@ -8246,11 +8270,11 @@ mod w4_d16_159_tests {
             }
         }
         assert!(!pool2.slots()[s2].active);
-        assert_eq!(pool2.drain_item_drops()[0].0, 4344, "762 ╤В╨Ц╨в 4344");
+        assert_eq!(pool2.drain_item_drops()[0].0, 4344, "762 → 4344");
     }
 
     /// The recovery-drop ITEM rows census (residual 4): 4343/4344
-    /// (`Item.cs:31387-31396`) ╤В╨Р╨д legacy 1.4.5.8 width/height (not a 1.4.6.2 Item shape: WorldItem is 16x16, WorldItem.cs:138), sellPrice(0,0,10) = 5000,
+    /// (`Item.cs:31387-31396`) — legacy 1.4.5.8 width/height (not a 1.4.6.2 Item shape: WorldItem is 16x16, WorldItem.cs:138), sellPrice(0,0,10) = 5000,
     /// `DefaultToThrownWeapon(761/762, 17, 5f)` (`:40669-40680`:
     /// useStyle 1, useTime/useAnimation 17, shoot, shootSpeed 5,
     /// noMelee, ranged, consumable, autoReuse false) +
@@ -8265,7 +8289,7 @@ mod w4_d16_159_tests {
             // `ItemDef.width/height` rows are the port-local legacy 1.4.5.8
             // fallback fields (`itemdata.rs`), not the 1.4.6.2 drop shape.
             assert_eq!(crate::item::SIZE, 16.0, "the WorldItem 16x16 drop box (item {item})");
-            assert_eq!(d.value, 5000, "sellPrice(0,0,10) тФЬ╨з 5");
+            assert_eq!(d.value, 5000, "sellPrice(0,0,10) × 5");
             assert_eq!(d.projectile, Some(shoot));
             assert_eq!(d.use_style, 1);
             assert_eq!((d.use_time, d.use_animation), (17, 17));
@@ -8336,7 +8360,7 @@ mod w4_d16_159_tests {
 }
 #[cfg(test)]
 mod w4_d18_172_tests {
-    //! W4-d18 ╤В╨Р╨д aiStyle 172 (`AI_172_HallowBossRainbowPelletStorm`,
+    //! W4-d18 — aiStyle 172 (`AI_172_HallowBossRainbowPelletStorm`,
     //! `Projectile.cs:46385-46420`, the dispatch `:37264-37267`). WRITTEN
     //! NOT RUN (code-only mode). The row, the 91-tick grow-in ladder, the
     //! storm-phase pins, the 210-tick kill and the fan maths.
@@ -8397,8 +8421,8 @@ mod w4_d18_172_tests {
         assert!(!crate::projectile_ai_empress::handles(HALLOW_BOSS_SPLIT_SHOT_CORE));
     }
 
-    /// The grow-in (`:46387-46396`): tick 1 ╤В╨Ц╨в localAI[1] = 1, scale
-    /// Lerp(5,1,1/90), opacity (1/90)тФмтЦУ; the alpha rides the Opacity
+    /// The grow-in (`:46387-46396`): tick 1 → localAI[1] = 1, scale
+    /// Lerp(5,1,1/90), opacity (1/90)²; the alpha rides the Opacity
     /// setter. Zero draws.
     #[test]
     fn w4_d18_172_the_grow_in_ladder() {
@@ -8412,7 +8436,7 @@ mod w4_d18_172_tests {
         let opacity = t * t;
         assert_eq!(p.alpha, ((1.0 - opacity) * 255.0) as i32);
         assert!(rng.ranges.is_empty() && rng.floats == 0);
-        // Tick 91 is the LAST grow-in tick (localAI[1] 90 ╤В╨Щ╨┤ 90 holds).
+        // Tick 91 is the LAST grow-in tick (localAI[1] 90 ≤ 90 holds).
         let mut p2 = core();
         p2.local_ai[1] = 90.0;
         ai_pellet_storm(&mut p2);
@@ -8424,7 +8448,7 @@ mod w4_d18_172_tests {
     }
 
     /// The storm phase (`:46397-46407`): scale/opacity pin 1, the counter
-    /// climbs, velocity zeroes, rotation pins 0 ╤В╨Р╨д even with a spawn drift.
+    /// climbs, velocity zeroes, rotation pins 0 — even with a spawn drift.
     #[test]
     fn w4_d18_172_the_storm_phase_pins() {
         let mut p = core();
@@ -8442,7 +8466,7 @@ mod w4_d18_172_tests {
         assert!(rng.ranges.is_empty() && rng.floats == 0);
     }
 
-    /// The kill (`:46400-46404`): localAI[0] reaches 210 ╤В╨Ц╨в dead, the
+    /// The kill (`:46400-46404`): localAI[0] reaches 210 → dead, the
     /// velocity/rotation tail skips. 209 is the last live tick.
     #[test]
     fn w4_d18_172_the_210_tick_kill() {
@@ -8464,7 +8488,7 @@ mod w4_d18_172_tests {
     }
 
     /// The fan maths (`:46427-46441` + `:216-239`): storm 0's start angle
-    /// ╤В╨Ш╨втХз╨Р/2, the 2тХз╨Р/3 spread, the progress ramp and the 500-px ray.
+    /// −π/2, the 2π/3 spread, the progress ramp and the 500-px ray.
     #[test]
     fn w4_d18_172_the_fan_geometry() {
         use std::f32::consts::PI;
@@ -8476,7 +8500,7 @@ mod w4_d18_172_tests {
         assert_eq!(s0.storm_total_range, 500.0);
         assert_eq!(s0.bullet_size, Vec2::new(16.0, 16.0));
         assert!(s0.is_valid(0) && s0.is_valid(2));
-        // Bullet 0 sits straight up at half range: (0, ╤В╨Ш╨в250).
+        // Bullet 0 sits straight up at half range: (0, −250).
         let pos = s0.bullet_position(0, Vec2::new(100.0, 100.0));
         assert!((pos.x - 100.0).abs() < 1e-3);
         assert!((pos.y - (100.0 - 250.0)).abs() < 1e-3);
@@ -8528,7 +8552,7 @@ mod w4_d18_172_tests {
     }
 }
 
-/// `Entity.AngleTo` (`Entity.cs:185-188`): `(float)Math.Atan2(dy, dx)` ╤В╨Р╨д
+/// `Entity.AngleTo` (`Entity.cs:185-188`): `(float)Math.Atan2(dy, dx)` —
 /// the double atan2 cast to float (the `npc_ai_style75` precision order).
 fn angle_to(from: Vec2, to: Vec2) -> f32 {
     ((to.y - from.y) as f64).atan2((to.x - from.x) as f64) as f32
@@ -8568,14 +8592,14 @@ fn xna_distance(a: Vec2, b: Vec2) -> f32 {
     vector_length(a - b)
 }
 
-/// `AI_174_MultisegmentPet` (`Projectile.cs:46154-46238`) ╤В╨Р╨д the three
+/// `AI_174_MultisegmentPet` (`Projectile.cs:46154-46238`) — the three
 /// worm-segment pets (883 Eater of Worlds / 887 Destroyer / 893 Lunatic
 /// Cultist). The inactive-owner kill, the per-type keep-alive (death
-/// clears the flag FIRST, a standing flag pins `timeLeft = 2` ╤В╨Р╨д the
+/// clears the flag FIRST, a standing flag pins `timeLeft = 2` — the
 /// `projectile_ai026_b::keep_alive` shape), the >2000-px teleport, the
-/// zero-velocity kick with the `oldPos` refill, the 5тФмтЦС/tick steering past
+/// zero-velocity kick with the `oldPos` refill, the 5°/tick steering past
 /// 120 px, the speed clamp to `Min(12, Max(4, |player.velocity|))`, the
-/// ╤В╨Ш╨в0.1 Y drift under 1, the flight rotation + тХз╨Р/2, the direction flip
+/// −0.1 Y drift under 1, the flight rotation + π/2, the direction flip
 /// and the 160-px world-edge clamp. ZERO `Main.rand` draws by construction.
 ///
 /// `player` is the owner channel (`None` = the C# `!player.active`); the
@@ -8586,13 +8610,13 @@ pub(crate) fn ai_multisegment_pet(
     player: Option<&mut crate::player::Player>,
     world: &World,
 ) {
-    // `:46157-46161` ╤В╨Р╨д the inactive owner kills outright (no `timeLeft`
-    // write ╤В╨Р╨д the C# sets `active = false` only, not `Kill()`).
+    // `:46157-46161` — the inactive owner kills outright (no `timeLeft`
+    // write — the C# sets `active = false` only, not `Kill()`).
     let Some(player) = player else {
         p.active = false;
         return;
     };
-    // `:46162-46194` ╤В╨Р╨д the three keep-alive blocks: death clears the
+    // `:46162-46194` — the three keep-alive blocks: death clears the
     // flag, then the (possibly cleared) flag pins the lifetime.
     let idx = usize::from(p.kind);
     if player.dead {
@@ -8601,7 +8625,7 @@ pub(crate) fn ai_multisegment_pet(
     if player.pet_flags[idx] {
         p.time_left = 2;
     }
-    // `:46195-46201` ╤В╨Р╨д the teleport: `Distance(center) > 2000` snaps the
+    // `:46195-46201` — the teleport: `Distance(center) > 2000` snaps the
     // centre onto the owner's and zeroes the velocity.
     let (px, py) = player.center();
     let center = Vec2::new(px, py);
@@ -8612,12 +8636,12 @@ pub(crate) fn ai_multisegment_pet(
         p.vel = Vec2::ZERO;
         p.net_update = true;
     }
-    // `:46202-46204` ╤В╨Р╨д the distance and the speed band. The discarded
+    // `:46202-46204` — the distance and the speed band. The discarded
     // `base.velocity.Length()` call (`:46204`) has no side effect.
     let num = vector_length(center - pcenter);
     let player_speed = vector_length(Vec2::new(player.vx, player.vy));
     let num2 = player_speed.max(4.0).min(12.0);
-    // `:46205-46214` ╤В╨Р╨д the zero-velocity kick: `velocity.X = 2тФмтХЦdirection`
+    // `:46205-46214` — the zero-velocity kick: `velocity.X = 2·direction`
     // and the `oldPos` ring refills walking BACK from the position.
     if p.vel == Vec2::ZERO {
         p.vel.x = 2.0 * player.facing as f32;
@@ -8630,25 +8654,25 @@ pub(crate) fn ai_multisegment_pet(
             *slot = vector;
         }
     }
-    // `:46215-46220` ╤В╨Р╨д past 120 px the heading turns toward the owner at
-    // `MathHelper.ToRadians(5)` per tick (`5тФмтХЦтХз╨Р/180`, the XNA constant).
+    // `:46215-46220` — past 120 px the heading turns toward the owner at
+    // `MathHelper.ToRadians(5)` per tick (`5·π/180`, the XNA constant).
     if !(num < 120.0) {
         let target = angle_to(pcenter, center);
         let cur = to_rotation(p.vel);
         let turned = crate::projectile::angle_towards(cur, target, std::f32::consts::PI / 180.0 * 5.0);
         p.vel = to_rotation_vector2(turned) * num2;
     }
-    // `:46221-46224` ╤В╨Р╨д the speed cap (`SafeNormalize(Zero)`).
+    // `:46221-46224` — the speed cap (`SafeNormalize(Zero)`).
     if vector_length(p.vel) > num2 {
         p.vel = crate::bow_launch::safe_normalize(p.vel, Vec2::ZERO) * num2;
     }
-    // `:46225-46228` ╤В╨Р╨д the near-horizontal drift.
+    // `:46225-46228` — the near-horizontal drift.
     if p.vel.y.abs() < 1.0 {
         p.vel.y -= 0.1;
     }
-    // `:46229` ╤В╨Р╨д the flight rotation + тХз╨Р/2.
+    // `:46229` — the flight rotation + π/2.
     p.rot = to_rotation(p.vel) + std::f32::consts::FRAC_PI_2;
-    // `:46230-46235` ╤В╨Р╨д the direction/spriteDirection flip (the netUpdate
+    // `:46230-46235` — the direction/spriteDirection flip (the netUpdate
     // on a change).
     let num3 = p.direction;
     let dir = if p.vel.x > 0.0 { 1 } else { -1 };
@@ -8657,16 +8681,16 @@ pub(crate) fn ai_multisegment_pet(
     if num3 != p.direction {
         p.net_update = true;
     }
-    // `:46236-46237` ╤В╨Р╨д the world-edge clamp (160 px inset).
+    // `:46236-46237` — the world-edge clamp (160 px inset).
     p.pos.x = p.pos.x.clamp(160.0, world.width as f32 * 16.0 - 160.0);
     p.pos.y = p.pos.y.clamp(160.0, world.height as f32 * 16.0 - 160.0);
 }
 
-/// `AI_175_TitaniumStormShards` (`Projectile.cs:46127-46152`) ╤В╨Р╨д the
+/// `AI_175_TitaniumStormShards` (`Projectile.cs:46127-46152`) — the
 /// Titanium Storm Shard (908). The buff-gated kill, the first-tick frame
-/// + rotation roll (`Next(12)` then `NextFloat`), the тХз╨Р/200 spin, the
-/// group-index orbit angle `(index/total + miscCounterNormalizedтФмтХЦ6)тФмтХЦ2тХз╨Р`,
-/// the `24 + totalтФмтХЦ6` radius, the owner's per-tick move added to the
+/// + rotation roll (`Next(12)` then `NextFloat`), the π/200 spin, the
+/// group-index orbit angle `(index/total + miscCounterNormalized·6)·2π`,
+/// the `24 + total·6` radius, the owner's per-tick move added to the
 /// centre, the 0.3 lerp toward the squashed orbit point and the
 /// `localAI[0] = sin(angle)` draw-layer key.
 ///
@@ -8686,7 +8710,7 @@ pub(crate) fn ai_titanium_storm_shard(
     group_total: i32,
     rng: &mut dyn DropRng,
 ) {
-    // `:46129-46134` ╤В╨Р╨д the owner/buff gate: inactive, dead or buff-less
+    // `:46129-46134` — the owner/buff gate: inactive, dead or buff-less
     // kills outright (`Kill()`'s active+timeLeft zero).
     let Some(player) = player else {
         p.active = false;
@@ -8698,26 +8722,26 @@ pub(crate) fn ai_titanium_storm_shard(
         p.time_left = 0;
         return;
     }
-    // `:46135-46140` ╤В╨Р╨д the first-tick roll: frameCounter latches 1, the
+    // `:46135-46140` — the first-tick roll: frameCounter latches 1, the
     // frame picks one of the 12 rows and the rotation a full-circle angle.
     if p.frame_counter == 0 {
         p.frame_counter = 1;
         p.frame = rng.next_range(0, 12);
         p.rot = rng.next_float() * (std::f32::consts::PI * 2.0);
     }
-    // `:46141` ╤В╨Р╨д the тХз╨Р/200 spin.
+    // `:46141` — the π/200 spin.
     p.rot += std::f32::consts::PI / 200.0;
-    // `:46143-46144` ╤В╨Р╨д the orbit angle and radius. `miscCounterNormalized`
+    // `:46143-46144` — the orbit angle and radius. `miscCounterNormalized`
     // is `miscCounter / 300f` (`Player.cs:3376`).
     let misc_norm = player.misc_counter as f32 / 300.0;
     let f = (group_index as f32 / group_total as f32 + misc_norm * 6.0)
         * (std::f32::consts::PI * 2.0);
     let num = 24.0 + group_total as f32 * 6.0;
-    // `:46145-46146` ╤В╨Р╨д the owner's per-tick move rides the shard centre.
+    // `:46145-46146` — the owner's per-tick move rides the shard centre.
     let vector = Vec2::new(player.x - player.old_x, player.y - player.old_y);
     let mut center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     center += vector;
-    // `:46147-46149` ╤В╨Р╨д the orbit point: the unit ray squashed to 5% Y,
+    // `:46147-46149` — the orbit point: the unit ray squashed to 5% Y,
     // scaled by the radius, offset from the owner's centre; the shard
     // lerps 0.3 toward it (`Lerp(value1: Center, value2: target, 0.3)`).
     let (px, py) = player.center();
@@ -8731,14 +8755,14 @@ pub(crate) fn ai_titanium_storm_shard(
     p.draw_layer = if p.local_ai[0] <= 0.0 { 3 } else { 4 };
 }
 
-/// `Projectile.FindTargetWithinRange` (`Projectile.cs:45895-45913`) ╤В╨Р╨д
+/// `Projectile.FindTargetWithinRange` (`Projectile.cs:45895-45913`) —
 /// the nearest chaseable NPC within `max_range` whose local-immunity
 /// entry is 0. NOT the line-of-sight variant (`:46443-46476`): the
 /// default `checkCanHit = false` skips the `Collision.CanHitLine` test.
 /// When `check_can_hit` is true (the 969 twister, `:45985-45989`) the
 /// `CanHitLine` box test joins the eligibility gate, so a `world` rides
 /// along. The strict `!(num <= num2)` keeps the FIRST nearest on ties
-/// (the scan order is the NPC index). Returns ╤В╨Ш╨в1 for no target (the C#
+/// (the scan order is the NPC index). Returns −1 for no target (the C#
 /// null). Shared by the 176 bolt and the 177 slicers.
 pub(crate) fn find_target_within_range(
     pos: Vec2,
@@ -8757,7 +8781,7 @@ pub(crate) fn find_target_within_range(
         if !chaseable(n) || immune.get(i).is_some_and(|v| *v != 0) {
             continue;
         }
-        // `:45902` ╤В╨Р╨д the optional `Collision.CanHitLine` eligibility term.
+        // `:45902` — the optional `Collision.CanHitLine` eligibility term.
         if check_can_hit {
             if let Some(wr) = world {
                 let (nw, nh) = n.size();
@@ -8775,11 +8799,11 @@ pub(crate) fn find_target_within_range(
     result
 }
 
-/// `AI_176_EdgyLightning` (`Projectile.cs:45855-45893`) ╤В╨Р╨д the Dark
-/// Harvest's scythe bolt (916). The `ai[0] ╤В╨Ш╨в 1` target latch with its
+/// `AI_176_EdgyLightning` (`Projectile.cs:45855-45893`) — the Dark
+/// Harvest's scythe bolt (916). The `ai[0] − 1` target latch with its
 /// chaseable/immunity re-validation, the 400-px acquire, the 10-px
 /// `DirectionTo` flight with the velocity rotation, the 3-tick frame
-/// machine (`Next(projFrames)` ╤В╨Р╨д the ONLY draw) and the no-target kill.
+/// machine (`Next(projFrames)` — the ONLY draw) and the no-target kill.
 ///
 /// `immune` is the slot's local-NPC immunity row (the pool passes its
 /// per-slot slice); the kill rides `Kill()`'s active+timeLeft zero.
@@ -8790,7 +8814,7 @@ pub(crate) fn ai_edgy_lightning(
     rng: &mut dyn DropRng,
 ) {
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
-    // `:45857-45862` ╤В╨Р╨д the held target re-validates: a gone/un-chaseable
+    // `:45857-45862` — the held target re-validates: a gone/un-chaseable
     // or immune NPC drops the latch.
     let mut num = p.ai[0] as i32 - 1;
     if num != -1 {
@@ -8802,7 +8826,7 @@ pub(crate) fn ai_edgy_lightning(
             num = -1;
         }
     }
-    // `:45863-45872` ╤В╨Р╨д the acquire: the nearest within 400 px latches
+    // `:45863-45872` — the acquire: the nearest within 400 px latches
     // `ai[0] = whoAmI + 1` and flags the net update.
     if num == -1 {
         let target = find_target_within_range(p.pos, p.w, p.h, npcs, immune, 400.0, None, false);
@@ -8813,8 +8837,8 @@ pub(crate) fn ai_edgy_lightning(
         }
     }
     if num != -1 {
-        // `:45873-45882` ╤В╨Р╨д the 10-px chase: `DirectionTo` is
-        // `Normalize(target ╤В╨Ш╨в Center)`; a NaN direction (the zero delta)
+        // `:45873-45882` — the 10-px chase: `DirectionTo` is
+        // `Normalize(target − Center)`; a NaN direction (the zero delta)
         // keeps the old velocity and rotation.
         let n = &npcs[num as usize];
         let delta = crate::projectile::npc_center(n) - center;
@@ -8823,14 +8847,14 @@ pub(crate) fn ai_edgy_lightning(
             p.vel = vector * 10.0;
             p.rot = to_rotation(p.vel);
         }
-        // `:45883-45887` ╤В╨Р╨д the 3-tick frame machine: the ONLY rand draw.
+        // `:45883-45887` — the 3-tick frame machine: the ONLY rand draw.
         p.frame_counter += 1;
         if p.frame_counter >= 3 {
             p.frame_counter = 0;
             p.frame = rng.next_range(0, crate::projectile::proj_frames(p.kind) as i32);
         }
     } else {
-        // `:45889-45892` ╤В╨Р╨д no target: `Kill()`.
+        // `:45889-45892` — no target: `Kill()`.
         p.active = false;
         p.time_left = 0;
     }
@@ -8870,7 +8894,7 @@ pub(crate) fn ai_ice_whip_slicer(
     rng: &mut dyn DropRng,
 ) -> bool {
     let mut sync_siblings = false;
-    // `:45923-45932` ╤В╨Р╨д the 917 buff gate: an absent/dead owner clears
+    // `:45923-45932` — the 917 buff gate: an absent/dead owner clears
     // coolWhipBuff and kills; a standing buff pins timeLeft 2.
     if p.kind == crate::projectile::COOL_WHIP_PROJ {
         match player.as_deref_mut() {
@@ -8912,23 +8936,23 @@ pub(crate) fn ai_ice_whip_slicer(
         });
         p.ai[1] += 1.0;
         if p.ai[1] > 560.0 {
-            // `:45958` ╤В╨Р╨д `(int)MathHelper.Lerp(0, 250, (ai[1]╤В╨Ш╨в560)/10)`.
+            // `:45958` — `(int)MathHelper.Lerp(0, 250, (ai[1]−560)/10)`.
             p.alpha = (0.0f32 + (250.0f32 - 0.0f32) * ((p.ai[1] - 560.0) / 10.0)) as i32;
         }
         if p.ai[1] >= 570.0 {
             p.active = false;
             p.time_left = 0;
         }
-        // `:45964-45972` ╤В╨Р╨д the sibling-sync scan runs in the dispatch.
+        // `:45964-45972` — the sibling-sync scan runs in the dispatch.
         sync_siblings = true;
     }
-    // `:45974-45998` ╤В╨Р╨д the owner-gated target latch/acquire.
+    // `:45974-45998` — the owner-gated target latch/acquire.
     let mut num2 = p.ai[0] as i32 - 1;
     if p.owner == local_owner {
         if num2 != -1 {
             let gone = npcs.get(num2 as usize).map_or(true, |n| !chaseable(n));
-            // `:45977` ╤В╨Р╨д the 177 re-validation uses `> 0` (NOT `!= 0`):
-            // the ╤В╨Ш╨в1 sentinel keeps the lock.
+            // `:45977` — the 177 re-validation uses `> 0` (NOT `!= 0`):
+            // the −1 sentinel keeps the lock.
             let immune_hit = immune.get(num2 as usize).is_some_and(|v| *v > 0);
             if gone || immune_hit {
                 p.ai[0] = 0.0;
@@ -8948,7 +8972,7 @@ pub(crate) fn ai_ice_whip_slicer(
             }
         }
     }
-    // `:45999-46007` ╤В╨Р╨д the per-kind steering constants.
+    // `:45999-46007` — the per-kind steering constants.
     let mut num3 = 18.0f32;
     let mut amount = 0.1f32;
     let mut num4 = 0.0f32;
@@ -8959,7 +8983,7 @@ pub(crate) fn ai_ice_whip_slicer(
     }
     let center = Vec2::new(p.pos.x + p.w * 0.5, p.pos.y + p.h * 0.5);
     if num2 != -1 {
-        // `:46008-46021` ╤В╨Р╨д the chase: the speed clamps to the distance,
+        // `:46008-46021` — the chase: the speed clamps to the distance,
         // the lerp runs only outside the dead zone with a valid direction.
         let n = &npcs[num2 as usize];
         let nc = crate::projectile::npc_center(n);
@@ -8981,11 +9005,11 @@ pub(crate) fn ai_ice_whip_slicer(
             p.vel = p.vel.lerp(vector2 * num3, amount);
         }
     } else {
-        // `:46030-46033` ╤В╨Р╨д the snowflake's no-target decay.
+        // `:46030-46033` — the snowflake's no-target decay.
         p.vel *= 0.92;
     }
     if p.kind == crate::projectile::WEATHER_PAIN_SHOT {
-        // `:46034-46060` ╤В╨Р╨д the twister tail: the X-scaled rotation, the
+        // `:46034-46060` — the twister tail: the X-scaled rotation, the
         // 5-tick frame wrap and the %3 dust gate (the explicit velocity
         // draws stay; the dust bodies are the skip).
         p.rot = p.vel.x * 0.0125;
@@ -9074,7 +9098,7 @@ pub(crate) fn weather_pain_sync_siblings(slots: &mut [Projectile], me: usize) {
 /// Total: 588 ranges + 238 doubles on tick 1, ZERO after.
 pub(crate) fn ai_fire_explosion(p: &mut Projectile, rng: &mut dyn DropRng) {
     if p.local_ai[0] == 0.0 {
-        // `:46079` ╤В╨Р╨д the explosion cue (the wants_sound seam).
+        // `:46079` — the explosion cue (the wants_sound seam).
         p.wants_sound = Some((2, 14, p.pos.x, p.pos.y, 0.0, 1.0));
         // `:46082-46083` — the 4× dust-31 ring: NewDust internals, then the
         // RotatedByRandom pair + the NextDouble radius each.
@@ -9103,7 +9127,7 @@ pub(crate) fn ai_fire_explosion(p: &mut Projectile, rng: &mut dyn DropRng) {
             new_dust_draws_typed(rng, p.w as i32, p.h as i32, 31);
             let _ = (rng.next_double(), rng.next_double());
         }
-        // `:46111-46118` ╤В╨Р╨д the 2тФЬ╨з gore: the position pair, the type, the
+        // `:46111-46118` — the 2× gore: the position pair, the type, the
         // NewGore kicks, the RotatedByRandom pair + radius, the velocity
         // kicks (the celeb2_explosion `gore` shape + the radius draws).
         for _ in 0..2 {
@@ -9118,7 +9142,7 @@ pub(crate) fn ai_fire_explosion(p: &mut Projectile, rng: &mut dyn DropRng) {
             let _ = rng.next_range(-10, 11); // velocity.Y
         }
     }
-    // `:46120-46124` ╤В╨Р╨д the age counter and the 10-tick kill.
+    // `:46120-46124` — the age counter and the 10-tick kill.
     p.local_ai[0] += 1.0;
     if p.local_ai[0] >= 10.0 {
         p.active = false;
@@ -9128,7 +9152,7 @@ pub(crate) fn ai_fire_explosion(p: &mut Projectile, rng: &mut dyn DropRng) {
 
 #[cfg(test)]
 mod w4_d18_174_tests {
-    //! W4-d18 ╤В╨Р╨д aiStyle 174 (`AI_174_MultisegmentPet`,
+    //! W4-d18 — aiStyle 174 (`AI_174_MultisegmentPet`,
     //! `Projectile.cs:46154-46238`, the dispatch `:37272-37275`). WRITTEN
     //! NOT RUN (code-only mode). The rows, the keep-alive, the teleport,
     //! the zero-kick oldPos refill, the steering band and the clamp.
@@ -9188,7 +9212,7 @@ mod w4_d18_174_tests {
     }
 
     /// The rows (`Projectile.cs:8525-8536`/`:8547-8558`/`:8582-8593`):
-    /// 20x20, aiStyle 174, penetrate -1, timeLeft 18000 (the тФЬ╨з5),
+    /// 20x20, aiStyle 174, penetrate -1, timeLeft 18000 (the ×5),
     /// tileCollide false, ignoreWater + netImportant, NOT minions.
     #[test]
     fn w4_d18_174_the_rows_match_set_defaults() {
@@ -9196,7 +9220,7 @@ mod w4_d18_174_tests {
             let d = proj_data(kind).unwrap();
             assert_eq!((d.w, d.h, d.ai_style), (20.0, 20.0, 174), "kind {kind}");
             assert_eq!(d.penetrate, -1, "kind {kind}");
-            assert_eq!(d.time_left, 18000, "kind {kind}: 3600 тФЬ╨з 5");
+            assert_eq!(d.time_left, 18000, "kind {kind}: 3600 × 5");
             assert!(!d.tile_collide && d.ignore_water && d.net_important, "kind {kind}");
             assert!(!d.minion && !d.sentry, "kind {kind}: pets, not minions");
             assert_eq!(d.extra_updates, 0, "kind {kind}");
@@ -9207,7 +9231,7 @@ mod w4_d18_174_tests {
         assert_eq!(crate::projectile::proj_frames(LUNATIC_CULTIST_PET), 4);
     }
 
-    /// `:46156-46161` ╤В╨Р╨д an absent owner kills outright (active false,
+    /// `:46156-46161` — an absent owner kills outright (active false,
     /// the C# does NOT zero timeLeft here).
     #[test]
     fn w4_d18_174_an_absent_owner_kills() {
@@ -9216,10 +9240,10 @@ mod w4_d18_174_tests {
         let tl = p.time_left;
         ai_multisegment_pet(&mut p, None, &w);
         assert!(!p.active);
-        assert_eq!(p.time_left, tl, "no Kill() ╤В╨Р╨д the raw deactivate");
+        assert_eq!(p.time_left, tl, "no Kill() — the raw deactivate");
     }
 
-    /// `:46162-46194` ╤В╨Р╨д the keep-alive: a standing flag pins timeLeft 2;
+    /// `:46162-46194` — the keep-alive: a standing flag pins timeLeft 2;
     /// death clears the flag FIRST so the death tick does not pin.
     #[test]
     fn w4_d18_174_the_keep_alive_pins_and_death_clears_first() {
@@ -9240,7 +9264,7 @@ mod w4_d18_174_tests {
         }
     }
 
-    /// `:46195-46201` ╤В╨Р╨д the >2000-px teleport snaps the centre onto the
+    /// `:46195-46201` — the >2000-px teleport snaps the centre onto the
     /// owner's, zeroes the velocity and flags netUpdate.
     #[test]
     fn w4_d18_174_the_far_teleport() {
@@ -9256,7 +9280,7 @@ mod w4_d18_174_tests {
         assert_eq!(p.vel.x, 2.0, "the zero-kick after the teleport");
     }
 
-    /// `:46205-46214` ╤В╨Р╨д the zero-velocity kick: X = 2тФмтХЦdirection and the
+    /// `:46205-46214` — the zero-velocity kick: X = 2·direction and the
     /// oldPos ring walks BACK from the position by the kick velocity.
     #[test]
     fn w4_d18_174_the_zero_kick_refills_old_pos() {
@@ -9265,8 +9289,8 @@ mod w4_d18_174_tests {
         let mut p = pet(DESTROYER_PET, 1600.0, 800.0);
         p.vel = Vec2::ZERO;
         ai_multisegment_pet(&mut p, Some(&mut pl), &w);
-        assert_eq!(p.vel.x, 2.0, "2 тФЬ╨з facing 1");
-        // entry i = pos ╤В╨Ш╨в (i+1)тФмтХЦvel (the kick's X only, Y drifts ╤В╨Ш╨в0.1).
+        assert_eq!(p.vel.x, 2.0, "2 × facing 1");
+        // entry i = pos − (i+1)·vel (the kick's X only, Y drifts −0.1).
         // Only the live `trail_len` (10, the C# `oldPos.Length`) is refilled;
         // the 120-slot storage tail keeps its default zeros.
         assert_eq!(p.trail_len, 10, "the pet's oldPos.Length");
@@ -9285,44 +9309,44 @@ mod w4_d18_174_tests {
         assert_eq!(p2.vel.x, -2.0, "the left-facing kick");
     }
 
-    /// `:46202-46228` ╤В╨Р╨д the speed band: `Min(12, Max(4, |player.vel|))`,
-    /// the >120-px steering, the cap and the ╤В╨Ш╨в0.1 Y drift.
+    /// `:46202-46228` — the speed band: `Min(12, Max(4, |player.vel|))`,
+    /// the >120-px steering, the cap and the −0.1 Y drift.
     #[test]
     fn w4_d18_174_the_speed_band_and_steering() {
         let w = world();
         let mut pl = owner(&w);
         let (cx, cy) = pl.center();
         // The owner stands still: the band floors at 4. The pet sits on
-        // the owner's centre-Y so the aim is pure ╤В╨Ш╨вX (no Y component to
+        // the owner's centre-Y so the aim is pure −X (no Y component to
         // fight the drift assertion).
         let mut p = pet(LUNATIC_CULTIST_PET, cx + 300.0 - 10.0, cy - 10.0);
         p.vel = Vec2::new(-4.0, 0.0);
         ai_multisegment_pet(&mut p, Some(&mut pl), &w);
-        assert!((p.vel.length() - 4.0).abs() < 2e-3, "the 4 floor (plus the ╤В╨Ш╨в0.1 drift)");
+        assert!((p.vel.length() - 4.0).abs() < 2e-3, "the 4 floor (plus the −0.1 drift)");
         assert!(p.vel.x < 0.0, "still flying toward the owner");
-        assert!(p.vel.y < 0.0, "the ╤В╨Ш╨в0.1 drift under |Y| < 1");
+        assert!(p.vel.y < 0.0, "the −0.1 drift under |Y| < 1");
         // A fast owner raises the band to its 12 cap.
         pl.vx = 30.0;
         let mut p2 = pet(LUNATIC_CULTIST_PET, cx + 300.0 - 10.0, cy - 10.0);
         p2.vel = Vec2::new(-20.0, 0.0);
         ai_multisegment_pet(&mut p2, Some(&mut pl), &w);
         assert!(p2.vel.length() <= 12.0 + 1e-3, "the 12 cap");
-        // Inside 120 px NO steering runs ╤В╨Р╨д the velocity keeps its shape
+        // Inside 120 px NO steering runs — the velocity keeps its shape
         // (only the cap/drift touch it).
         let mut p3 = pet(LUNATIC_CULTIST_PET, cx + 50.0 - 10.0, cy - 10.0);
         p3.vel = Vec2::new(0.0, 3.0);
         ai_multisegment_pet(&mut p3, Some(&mut pl), &w);
         assert_eq!(p3.vel.x, 0.0, "no turn inside the 120 band");
-        assert_eq!(p3.vel.y, 3.0, "|Y| ╤В╨Щ╨╡ 1 keeps the drift off");
+        assert_eq!(p3.vel.y, 3.0, "|Y| ≥ 1 keeps the drift off");
     }
 
-    /// `:46229-46237` ╤В╨Р╨д the rotation, the direction flip and the clamp.
+    /// `:46229-46237` — the rotation, the direction flip and the clamp.
     #[test]
     fn w4_d18_174_the_rotation_direction_and_clamp() {
         let w = world();
         let mut pl = owner(&w);
         let mut p = pet(EATER_OF_WORLDS_PET, 1600.0, 800.0);
-        // |Y| = 1 keeps the drift off and the length ╤В╨Ш╨к10 < 4 keeps the cap
+        // |Y| = 1 keeps the drift off and the length √10 < 4 keeps the cap
         // off, so the velocity is untouched and the rotation is exact.
         p.vel = Vec2::new(3.0, 1.0);
         p.direction = -1;
@@ -9331,7 +9355,7 @@ mod w4_d18_174_tests {
         assert_eq!(p.sprite_direction, 1);
         assert!(p.net_update, "the flip flags the net update");
         let want_rot = to_rotation(Vec2::new(3.0, 1.0)) + std::f32::consts::FRAC_PI_2;
-        assert!((p.rot - want_rot).abs() < 1e-5, "rot = ToRotation + тХз╨Р/2");
+        assert!((p.rot - want_rot).abs() < 1e-5, "rot = ToRotation + π/2");
         // The world-edge clamp: a position past the 160-px inset snaps.
         let mut p2 = pet(EATER_OF_WORLDS_PET, 10.0, 10.0);
         p2.vel = Vec2::new(4.0, 0.0);
@@ -9376,7 +9400,7 @@ mod w4_d18_174_tests {
 
 #[cfg(test)]
 mod w4_d18_175_tests {
-    //! W4-d18 ╤В╨Р╨д aiStyle 175 (`AI_175_TitaniumStormShards`,
+    //! W4-d18 — aiStyle 175 (`AI_175_TitaniumStormShards`,
     //! `Projectile.cs:46127-46152`, the dispatch `:37276-37279`). WRITTEN
     //! NOT RUN (code-only mode). The row, the buff gate, the first-tick
     //! roll census, the orbit maths and the dispatch wiring.
@@ -9444,7 +9468,7 @@ mod w4_d18_175_tests {
         assert_eq!(crate::projectile::proj_frames(TITANIUM_STORM_SHARD), 12);
     }
 
-    /// `:46130-46134` ╤В╨Р╨д the absent owner, the dead owner and the missing
+    /// `:46130-46134` — the absent owner, the dead owner and the missing
     /// buff each kill outright; ZERO draws on the kill paths.
     #[test]
     fn w4_d18_175_the_buff_gate_kills() {
@@ -9464,8 +9488,8 @@ mod w4_d18_175_tests {
         assert!(rng.ranges.is_empty() && rng.floats == 0, "the kills roll nothing");
     }
 
-    /// `:46135-46141` ╤В╨Р╨д the first tick rolls `Next(12)` then `NextFloat`
-    /// (the rotation), latches frameCounter 1 and adds the тХз╨Р/200 spin;
+    /// `:46135-46141` — the first tick rolls `Next(12)` then `NextFloat`
+    /// (the rotation), latches frameCounter 1 and adds the π/200 spin;
     /// the second tick rolls NOTHING.
     #[test]
     fn w4_d18_175_the_first_tick_roll_census() {
@@ -9478,7 +9502,7 @@ mod w4_d18_175_tests {
         assert_eq!(rng.floats, 1, "the rotation roll");
         assert_eq!(p.frame_counter, 1);
         assert_eq!(p.frame, 0, "CensusRng returns min");
-        // rotation = 0тФмтХЦ2тХз╨Р + тХз╨Р/200.
+        // rotation = 0·2π + π/200.
         assert_eq!(p.rot, std::f32::consts::PI / 200.0);
         ai_titanium_storm_shard(&mut p, Some(&pl), true, 0, 1, &mut rng);
         assert_eq!(rng.ranges.len(), 1, "no second frame roll");
@@ -9486,7 +9510,7 @@ mod w4_d18_175_tests {
         assert_eq!(p.rot, std::f32::consts::PI / 200.0 * 2.0, "the spin stacks");
     }
 
-    /// `:46142-46151` ╤В╨Р╨д the orbit maths: at miscCounter 0, index 0 of 1
+    /// `:46142-46151` — the orbit maths: at miscCounter 0, index 0 of 1
     /// the angle is 0 (the +X ray), the radius 30, the target the owner's
     /// centre + (30, 0); the shard lerps 0.3 toward it and localAI[0]
     /// keeps the ray's Y (the draw-layer key).
@@ -9498,25 +9522,25 @@ mod w4_d18_175_tests {
         let (cx, cy) = pl.center();
         let mut p = shard(cx - 7.0, cy - 7.0);
         ai_titanium_storm_shard(&mut p, Some(&pl), true, 0, 1, &mut rng);
-        // angle 0 ╤В╨Ц╨в ray (1, 0); target = centre + (30, 0); lerp 0.3 from
-        // the centre ╤В╨Ц╨в centre + (9, 0).
+        // angle 0 → ray (1, 0); target = centre + (30, 0); lerp 0.3 from
+        // the centre → centre + (9, 0).
         assert_eq!(p.local_ai[0], 0.0, "the ray Y at angle 0");
         assert_eq!(p.draw_layer, 3, "ray Y <= 0 draws behind the owner (:46151)");
         let want_center = Vec2::new(cx + 9.0, cy);
         assert!((p.pos.x + 7.0 - want_center.x).abs() < 1e-3);
         assert!((p.pos.y + 7.0 - want_center.y).abs() < 1e-3);
-        // Index 1 of 2 at miscCounter 0: angle тХз╨Р ╤В╨Ц╨в ray (╤В╨Ш╨в1, ~0); the
-        // radius is 24 + 2тФмтХЦ6 = 36, the lerp target centre + (╤В╨Ш╨в10.8, ~0).
+        // Index 1 of 2 at miscCounter 0: angle π → ray (−1, ~0); the
+        // radius is 24 + 2·6 = 36, the lerp target centre + (−10.8, ~0).
         let mut p2 = shard(cx - 7.0, cy - 7.0);
         ai_titanium_storm_shard(&mut p2, Some(&pl), true, 1, 2, &mut rng);
-        assert!(p2.pos.x + 7.0 < cx, "the тХз╨Р ray points left");
+        assert!(p2.pos.x + 7.0 < cx, "the π ray points left");
         // The owner's per-tick move rides the centre FIRST (`:46145-46146`).
         let mut pl2 = owner(&w);
-        pl2.x += 10.0; // old_x stays ╤В╨Ц╨в vector (10, 0)
+        pl2.x += 10.0; // old_x stays → vector (10, 0)
         let mut p3 = shard(cx - 7.0, cy - 7.0);
         ai_titanium_storm_shard(&mut p3, Some(&pl2), true, 0, 1, &mut rng);
         // centre + (10,0) then lerp 0.3 toward (centre + 10 + 30, cy):
-        // the player's centre also moved +10 ╤В╨Ц╨в target cx + 40.
+        // the player's centre also moved +10 → target cx + 40.
         let want = cx + 10.0 + (40.0 - 10.0) * 0.3;
         assert!((p3.pos.x + 7.0 - want).abs() < 1e-3, "the move-then-lerp order");
     }
@@ -9575,7 +9599,7 @@ mod w4_d18_175_tests {
 
 #[cfg(test)]
 mod w4_d18_176_tests {
-    //! W4-d18 ╤В╨Р╨д aiStyle 176 (`AI_176_EdgyLightning`,
+    //! W4-d18 — aiStyle 176 (`AI_176_EdgyLightning`,
     //! `Projectile.cs:45855-45893`, the dispatch `:37280-37283`). WRITTEN
     //! NOT RUN (code-only mode). The row, the target latch/acquire, the
     //! chase, the frame-roll census and the no-target kill.
@@ -9628,7 +9652,7 @@ mod w4_d18_176_tests {
 
     /// The row (`Projectile.cs:8730-8742`, the 6-frame sheet `Main.cs:8739`):
     /// 18x18, aiStyle 176,
-    /// penetrate 3, tileCollide false, extraUpdates 2, local-immunity ╤В╨Ш╨в1.
+    /// penetrate 3, tileCollide false, extraUpdates 2, local-immunity −1.
     #[test]
     fn w4_d18_176_the_row_matches_set_defaults() {
         let d = proj_data(SCYTHE_WHIP_PROJ).unwrap();
@@ -9640,12 +9664,12 @@ mod w4_d18_176_tests {
         assert_eq!(crate::projectile::proj_frames(SCYTHE_WHIP_PROJ), 6);
     }
 
-    /// `:45863-45872` + `:45875-45882` ╤В╨Р╨д the acquire latches ai[0] =
+    /// `:45863-45872` + `:45875-45882` — the acquire latches ai[0] =
     /// whoAmI+1, the velocity aims at 10 px and the rotation follows.
     #[test]
     fn w4_d18_176_the_acquire_and_chase() {
         let mut p = bolt(1600.0, 800.0);
-        // The NPC 100 px to the right (its centre ╤В╨Р╨д the zombie box).
+        // The NPC 100 px to the right (its centre — the zombie box).
         let n = npc_at(1700.0, 800.0);
         let npcs = vec![n];
         let immune = [0i32; 256];
@@ -9661,7 +9685,7 @@ mod w4_d18_176_tests {
         assert!(rng.ranges.is_empty());
     }
 
-    /// `:45883-45888` ╤В╨Р╨д the 3-tick frame machine rolls `Next(6)` exactly
+    /// `:45883-45888` — the 3-tick frame machine rolls `Next(6)` exactly
     /// once per three ticks (the ONLY draw).
     #[test]
     fn w4_d18_176_the_frame_roll_census() {
@@ -9678,14 +9702,14 @@ mod w4_d18_176_tests {
         assert_eq!(rng.floats, 0, "no float draws");
     }
 
-    /// `:45857-45862` ╤В╨Р╨д a held target that dies or turns immune drops
-    /// the latch and re-acquires; `:45889-45892` ╤В╨Р╨д no target kills.
+    /// `:45857-45862` — a held target that dies or turns immune drops
+    /// the latch and re-acquires; `:45889-45892` — no target kills.
     #[test]
     fn w4_d18_176_the_latch_revalidation_and_kill() {
         let mut p = bolt(1600.0, 800.0);
         p.ai[0] = 1.0; // holds NPC 0
         let mut n = npc_at(1700.0, 800.0);
-        n.hp = 0; // dead ╤В╨Ц╨в un-chaseable
+        n.hp = 0; // dead → un-chaseable
         let npcs = vec![n];
         let immune = [0i32; 256];
         let mut rng = census();
@@ -9699,7 +9723,7 @@ mod w4_d18_176_tests {
         immune2[0] = 5;
         ai_edgy_lightning(&mut p2, &npcs2, &immune2, &mut rng);
         assert_eq!(p2.ai[0], 0.0, "the immune target drops the latch");
-        assert!(!p2.active, "no re-acquire in range ╤В╨Ц╨в kill");
+        assert!(!p2.active, "no re-acquire in range → kill");
     }
 
     /// The dispatch wiring: a pool update acquires the nearby NPC.
@@ -9727,14 +9751,14 @@ mod w4_d18_176_tests {
         let p = &pool.slots()[slot];
         assert!(p.active);
         assert_eq!(p.ai[0], 1.0, "the acquire ran through the dispatch");
-        // extraUpdates 2 ╤В╨Ц╨в 3 sub-steps ╤В╨Ц╨в the frame machine rolled once.
+        // extraUpdates 2 → 3 sub-steps → the frame machine rolled once.
         assert_eq!(rng.ranges, vec![(0, 6)]);
     }
 }
 
 #[cfg(test)]
 mod w4_d18_177_tests {
-    //! W4-d18 ╤В╨Р╨д aiStyle 177 (`AI_177_IceWhipSlicer`,
+    //! W4-d18 — aiStyle 177 (`AI_177_IceWhipSlicer`,
     //! `Projectile.cs:45915-46073`, the dispatch `:37284-37287`). WRITTEN
     //! NOT RUN (code-only mode). The rows, the 917 buff gate, the 969
     //! lifetime + sibling sync, the steering constants and the draw census.
@@ -9814,7 +9838,7 @@ mod w4_d18_177_tests {
         assert_eq!(crate::projectile::proj_frames(COOL_WHIP_PROJ), 1);
     }
 
-    /// `:45923-45932` ╤В╨Р╨д the 917 buff gate: absent/dead owner kills and
+    /// `:45923-45932` — the 917 buff gate: absent/dead owner kills and
     /// clears the flag; a standing buff pins timeLeft 2.
     #[test]
     fn w4_d18_177_the_cool_whip_buff_gate() {
@@ -9836,7 +9860,7 @@ mod w4_d18_177_tests {
         assert!(!p3.active && !pl.cool_whip_buff, "death clears + kills");
     }
 
-    /// `:45955-45963` ╤В╨Р╨д the 969 lifetime: ai[1] counts, the >560 alpha
+    /// `:45955-45963` — the 969 lifetime: ai[1] counts, the >560 alpha
     /// fade and the 570 kill.
     #[test]
     fn w4_d18_177_the_twister_lifetime() {
@@ -9897,7 +9921,7 @@ mod w4_d18_177_tests {
         }
     }
 
-    /// `:45964-45972` ╤В╨Р╨д the sibling sync pins older-living twisters'
+    /// `:45964-45972` — the sibling sync pins older-living twisters'
     /// ai[1] up to 555 (the shorter-life / already-past ones stay).
     #[test]
     fn w4_d18_177_the_sibling_sync() {
@@ -9912,8 +9936,8 @@ mod w4_d18_177_tests {
                 s.time_left = 200; // the caller outlives the rest
             }
         }
-        slots[2].ai[1] = 600.0; // already past 555 ╤В╨Р╨д stays
-        slots[3].owner = 1; // a foreign owner ╤В╨Р╨д stays
+        slots[2].ai[1] = 600.0; // already past 555 — stays
+        slots[3].owner = 1; // a foreign owner — stays
         weather_pain_sync_siblings(&mut slots, 0);
         assert_eq!(slots[1].ai[1], 555.0, "the younger sibling pinned");
         assert!(slots[1].net_update);
@@ -9922,7 +9946,7 @@ mod w4_d18_177_tests {
         assert_eq!(slots[0].ai[1], 10.0, "the caller itself stays");
     }
 
-    /// `:45999-46033` ╤В╨Р╨д the steering: the 917 no-target тФЬ╨з0.92 decay and
+    /// `:45999-46033` — the steering: the 917 no-target ×0.92 decay and
     /// the 1-in-3 dust gate's draw census; the 969 self-direction lerp.
     #[test]
     fn w4_d18_177_the_no_target_arms_and_draws() {
@@ -10008,7 +10032,7 @@ mod w4_d18_177_tests {
 
 #[cfg(test)]
 mod w4_d18_178_tests {
-    //! W4-d18 ╤В╨Р╨д aiStyle 178 (`AI_178_FireExplosion`,
+    //! W4-d18 — aiStyle 178 (`AI_178_FireExplosion`,
     //! `Projectile.cs:46075-46125`, the dispatch `:37288-37291`). WRITTEN
     //! NOT RUN (code-only mode). The row, the first-tick draw census, the
     //! 10-tick kill and the dispatch wiring.
@@ -10059,7 +10083,7 @@ mod w4_d18_178_tests {
     }
 
     /// The row (`Projectile.cs:8743-8754`): 96x96, aiStyle 178,
-    /// penetrate -1, tileCollide false, alpha 255, local-immunity ╤В╨Ш╨в1.
+    /// penetrate -1, tileCollide false, alpha 255, local-immunity −1.
     #[test]
     fn w4_d18_178_the_row_matches_set_defaults() {
         let d = proj_data(FIRE_WHIP_PROJ).unwrap();
@@ -10070,16 +10094,16 @@ mod w4_d18_178_tests {
         assert!(d.uses_local_immunity && d.local_hit_cooldown == -1);
     }
 
-    /// `:46077-46119` ╤В╨Р╨д the first-tick census: 588 ranges + 238 doubles,
+    /// `:46077-46119` — the first-tick census: 588 ranges + 238 doubles,
     /// the Item14 cue, and the counter advances to 1.
     #[test]
     fn w4_d18_178_the_first_tick_census() {
         let mut p = flash(1600.0, 800.0);
         let mut rng = census();
         ai_fire_explosion(&mut p, &mut rng);
-        // 4тФЬ╨з3 + 30тФЬ╨з2тФЬ╨з3 + 10тФЬ╨з2 + 10тФЬ╨з2 + 2тФЬ╨з3 = 12+180+20+20+6 = 238 doubles.
+        // 4×3 + 30×2×3 + 10×2 + 10×2 + 2×3 = 12+180+20+20+6 = 238 doubles.
         assert_eq!(rng.doubles, 238, "the double census");
-        // 2 gores тФЬ╨з (2 position + 1 type + 2 NewGore kicks + 2 velocity) = 14.
+        // 2 gores × (2 position + 1 type + 2 NewGore kicks + 2 velocity) = 14.
         let dust31: [(i32, i32); 6] =
             [(0, 92), (0, 92), (-20, 21), (-20, 21), (0, 3), (-20, 21)];
         let dust6: [(i32, i32); 7] =
@@ -10104,7 +10128,7 @@ mod w4_d18_178_tests {
         );
     }
 
-    /// `:46120-46124` ╤В╨Р╨д the counter climbs every tick, ZERO draws after
+    /// `:46120-46124` — the counter climbs every tick, ZERO draws after
     /// the first, and the 10-tick cap kills.
     #[test]
     fn w4_d18_178_the_ten_tick_kill() {

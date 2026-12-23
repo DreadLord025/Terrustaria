@@ -162,8 +162,10 @@ fn neighbour(t: &Tile) -> i32 {
 
 /// The partner of a team block in `Main.tileMerge` (`Main.SetupTileMerge`,
 /// `Main.cs:3817-3836`, pairs at `:3830-3835`). This is the whole relation that
-/// `TileMergeAttempt(num, Main.tileMerge[num], …)` (`WorldGen.cs:84905`) reads;
-/// the generated `td::merges` table does not carry these rows (B05).
+/// `TileMergeAttempt(num, Main.tileMerge[num], …)` (`WorldGen.cs:84905`) reads.
+/// The generated `td::merges` now carries the same six pairs; this helper
+/// re-applies them at the C# position because `merge_after_premerge` keeps
+/// them out of the early directed pass.
 #[inline]
 fn tile_merge_partner(kind: u16) -> Option<u16> {
     Some(match kind {
@@ -328,20 +330,17 @@ fn merge_excluded(me: i32, other: i32) -> bool {
         // `TileMergeAttempt(num, Main.tileBrick, TileID.Sets.Ash)`
         // — `WorldGen.cs:83058`; `TileID.cs:289` = {57}.
         633 => other == 57,
-        // The 4-ref (side-only) calls of the later switch. Their rows land in
-        // `td::merges` with the wrong arity, and the 60/211 pair with the
-        // wrong framed tile (`ResolveMy` takes the literal `59`, not the
-        // `case` id), so they are kept out of the eight-slot directed pass and
-        // re-applied by hand: `WorldGen.cs:83497` (59 <- JungleSpecial
+        // The 4-ref (side-only) calls of the later switch land in `td::merges`
+        // with the wrong arity, so they are kept out of the eight-slot directed
+        // pass and re-applied by hand: `WorldGen.cs:83497` (59 <- JungleSpecial
         // frametest), `:83500` (59 <- Dirt frametest above the rock layer) and
         // `:83504` (59 <- Dirt 4-ref sides below the rock layer) in the `59`
         // arm of `generic_merge_chain`; `:83508` (211 <- 60) in that arm's
         // `211` case; `:83516` (60 <- 211) in `grass_frame_of`'s `num == 60`
-        // side fold. Excluding 211 here drops the spurious `59 -> 211` row
-        // (it exists only because `ResolveMy` read the literal `59` of the
-        // `60 <- 211` call) so the frametest, not the directed pass, decides
-        // the sides (`:82452-82502`).
-        59 => matches!(other, 0 | 668 | 211),
+        // side fold. The generator skips literal-myType calls whose id differs
+        // from the active `case` (`:83508`/`:83516`), so the spurious `59 -> 211`
+        // row is gone; only `:83504`'s Dirt sides still need excluding here.
+        59 => matches!(other, 0 | 668),
         _ => false,
     }
 }
@@ -369,6 +368,11 @@ fn merge_after_premerge(me: i32, other: i32) -> bool {
         196 => other == 460,
         // `:83527` — case 460, `TileMergeAttempt(num, 196)`.
         460 => other == 196,
+        // `:84905` — `TileMergeAttempt(num, Main.tileMerge[num], …)`: the six
+        // team-block pairs of `Main.SetupTileMerge` (`Main.cs:3830-3835`) are
+        // in `td::merges`; `tile_merge_partner` re-applies them at the C#
+        // position (after the pre-merge block), so the directed pass skips them.
+        426 | 430 | 431 | 432 | 433 | 434 | 727 | 728 | 729 | 730 | 731 | 732 => true,
         _ => false,
     }
 }
@@ -2409,8 +2413,9 @@ fn frame_of_variant_with_show_invisible(
     let lookup = variant.min(2);
 
     // `WorldGen.cs:84905` — `TileMergeAttempt(num, Main.tileMerge[num], …)`.
-    // The table only ever holds the six team-block pairs (`Main.cs:3617-3622`;
-    // B05), which the generated `td::merges` relation does not carry.
+    // The table only ever holds the six team-block pairs (`Main.cs:3830-3835`),
+    // which `td::merges` now also carries; `merge_after_premerge` keeps them
+    // out of the early directed pass, so they are re-applied here.
     if let Some(partner) = tile_merge_partner(me) {
         merge(&mut n, num, |v| v == partner);
     }
@@ -4202,7 +4207,7 @@ mod tests {
     // ---- S1-A-3: the variants come from the C# roll/store/read mechanism ----
 
     /// The full-world pass rolls a `genRand.Next(0, 3)` variant per framed tile
-    /// and stores it (`WorldGen.cs:81705-81709`): every framed tile carries a
+    /// and stores it (`WorldGen.cs:83214-83223`): every framed tile carries a
     /// 0..=2 `frameNumber`, and two runs over the same seed produce the same
     /// frames and the same stored variants (the C# `resetFrame` stream).
     #[test]
@@ -4246,9 +4251,9 @@ mod tests {
         assert!(spread.len() > 1, "the roll stream never varied: {spread:?}");
     }
 
-    /// `SquareTileFrame(i, j)` (default `resetFrame: true`, `WorldGen.cs:80185`):
+    /// `SquareTileFrame(i, j)` (default `resetFrame: true`, `WorldGen.cs:81694-81705`):
     /// the centre re-rolls its variant from the world's framing stream while the
-    /// ring re-frames with the stored values (`:80180-80208` — the ring's
+    /// ring re-frames with the stored values (`:81696-81704` / `:81709-81717` — the ring's
     /// `TileFrame`/`WallFrame` calls default to `resetFrame: false`).
     #[test]
     fn s1_a_3_reframe_reuses_the_ring_and_rerolls_the_centre() {
@@ -4296,8 +4301,8 @@ mod tests {
     }
 
     /// `Main.tileLargeFrames == 1` tiles replace the rolled variant with the
-    /// fixed per-position lookup (`WorldGen.cs:81719-81728`), without re-storing
-    /// it (`:81709` stores the roll). Tile 284 is the C#'s style-1 tile.
+    /// fixed per-position lookup (`WorldGen.cs:83224-83235`), without re-storing
+    /// it (`:83218` stores the roll). Tile 284 is the C#'s style-1 tile.
     #[test]
     fn s1_a_3_large_frame_tiles_override_the_rolled_variant() {
         let mut w = World::new("t".into(), 24, 24);
@@ -4322,7 +4327,7 @@ mod tests {
         assert!(w.frame_number(w.index(7, 7)) <= 2);
     }
 
-    /// B1-1 — `WorldGen.cs:81587-81631`: the 165 stairstep merge and the
+    /// B1-1 — `WorldGen.cs:83096-83140`: the 165 stairstep merge and the
     /// 693/694 flat-drip merge, each gated on the neighbour's stored frame
     /// row. The 165 rows are down {0,72} / up {54,90}; the 693 up uses
     /// `frameY >= 18`, everything else `>= 36`.
@@ -4384,7 +4389,7 @@ mod tests {
         }
     }
 
-    /// B1-1 — `WorldGen.cs:81632-81658`: the own-slope auto-merges and tile
+    /// B1-1 — `WorldGen.cs:83141-83167`: the own-slope auto-merges and tile
     /// 124's unconditional solid merge. All compare the neighbour kind and
     /// platform set, not the frame row.
     #[test]
@@ -4411,7 +4416,7 @@ mod tests {
         assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((162, 54)));
     }
 
-    /// B1-1 — `WorldGen.cs:81659-81700`: the half-brick block. A half brick
+    /// B1-1 — `WorldGen.cs:83168-83209`: the half-brick block. A half brick
     /// hides both sides and its top; a mismatched half brick neighbour is
     /// opened and a half brick below hides the bottom.
     #[test]
@@ -4443,7 +4448,7 @@ mod tests {
         assert_eq!(frame_of_variant(&w, 5, 5, 0), Some((216, 0)));
     }
 
-    /// B1-2 — `WorldGen.cs:84785-84792`: the large-frame lookup can yield
+    /// B1-2 — `WorldGen.cs:86296-86303`: the large-frame lookup can yield
     /// variant 3; the C# rule switch treats it as 2 and then adds 90 px to
     /// the frame Y. The port used to clamp 3 onto 2 and drop the shift.
     #[test]
@@ -4505,29 +4510,31 @@ mod tests {
     #[test]
     fn s1_a_3_the_wall_21_quirk_consumes_the_extra_draw() {
         use crate::unified_random::UnifiedRandom;
+        // Golden draws for seed 7 (the `UnifiedRandom` golden stream): the
+        // first `Next(0, 3)` is 1, the quirk's `Next(2)` is 1 (so the roll
+        // keeps 1), and the next `next()` is the third draw. Recomputing the
+        // formula here would pass for any roll; the literals pin
+        // `Framing.cs:390-394` and the 2-vs-1 draw count.
         let mut quirk = UnifiedRandom::new(7);
-        let mut mirror = UnifiedRandom::new(7);
         let rolled = wall_reset_roll(&mut quirk, 21);
-        let expected = {
-            let first = mirror.next_range(0, 3) as usize;
-            if mirror.next_max(2) == 0 { 2 } else { first }
-        };
-        assert_eq!(rolled, expected);
-        // The streams stay in lockstep after the two-draw roll.
-        assert_eq!(quirk.next(), mirror.next());
-        // A normal wall consumes one draw only.
+        assert_eq!(rolled, 1);
+        assert_eq!(quirk.next(), 1419354884);
+        // Seed 1: `Next(0, 3)` is 0 and `Next(2)` is 0, so the quirk forces 2.
+        let mut forced = UnifiedRandom::new(1);
+        assert_eq!(wall_reset_roll(&mut forced, 21), 2);
+        assert_eq!(forced.next(), 1002897798);
+        // A normal wall consumes one draw only: the following `next()` is the
+        // second draw, not the third.
         let mut plain = UnifiedRandom::new(7);
-        let mut mirror2 = UnifiedRandom::new(7);
-        let _ = wall_reset_roll(&mut plain, 2);
-        let _ = mirror2.next_range(0, 3);
-        assert_eq!(plain.next(), mirror2.next());
+        assert_eq!(wall_reset_roll(&mut plain, 2), 1);
+        assert_eq!(plain.next(), 1871007331);
     }
 
     // ---- W4-d109: the save half — a `.trwld` v18 load reuses the stored variants ----
 
     /// With `variants_from_save` set (a `.trwld` v18 load), `frame_world`
     /// reuses the stored `frameNumber` (`TileFrame` resetFrame:false,
-    /// `WorldGen.cs:81713`) instead of re-rolling: each interior stone cell
+    /// `WorldGen.cs:83220-83223`) instead of re-rolling: each interior stone cell
     /// takes the frame its stored variant selects, and two runs are identical.
     #[test]
     fn w4_d109_frame_world_reuses_the_saved_tile_variants() {
@@ -4635,7 +4642,7 @@ mod tests {
     }
 
     /// S1-K-2 wave C: the thin ice (162) carries the `IcesSnow` merge arm
-    /// — `WorldGen.cs:82040-82042`'s `TileMergeAttempt(-2, IcesSnow, …)`
+    /// — `WorldGen.cs:83551-83553`'s `TileMergeAttempt(-2, IcesSnow, …)`
     /// marks the 147/161 neighbours `-2` (the C# `Snow`/`IcesSnow` exclude
     /// sets keep 147 out of the directed merge, `merge_excluded`). The arm
     /// keeps the C# structure; the port's generic path reads `-2` slots as
@@ -4676,7 +4683,7 @@ mod tests {
     }
 
     /// W4-g83 wiring witness (contract §4): the thorn down-merge
-    /// (`WorldGen.cs:82043-82066`) is the 4-line insertion AFTER the
+    /// (`WorldGen.cs:83554-83577`) is the 4-line insertion AFTER the
     /// own-slope match — a 69 thorn with the jungle grass 60 below folds the
     /// down slot (`down = num`) and frames as the single-open-side-DOWN row
     /// (108/126/144, 0), not the isolated tile; a TOP-SLOPED grass below
@@ -4707,7 +4714,7 @@ mod tests {
         }
     }
 
-    /// `WorldGen.cs:81338-81343` — `TileFrame` wipes an INACTIVE cell
+    /// `WorldGen.cs:82847-82852` — `TileFrame` wipes an INACTIVE cell
     /// (`halfBrick(false)`, `ClearBlockPaintAndCoating` (paint/Glow/Echo),
     /// `slope(0)`) before it returns; `reframe_tiles_area` now mirrors it.
     #[test]
@@ -4727,7 +4734,7 @@ mod tests {
         assert!(!w.invisible_block(10, 10), "the Echo bit is cleared");
     }
 
-    /// `WorldGen.cs:81330` — `TileFrame` returns within five tiles of any
+    /// `WorldGen.cs:82839` — `TileFrame` returns within five tiles of any
     /// edge, so neither the inactive clear nor the active re-frame runs there.
     #[test]
     fn w5_the_reframe_leaves_the_five_tile_edge_alone() {
@@ -4754,17 +4761,61 @@ mod tests {
     }
 
     /// `WorldGen.SectionTileFrame` runs `Reframe` → `TileFrame(reset: true)`
-    /// per cell (`:80348-80358`): the five-tile edge returns, the interior
-    /// inactive cell is wiped, and the interior active cell re-rolls.
+    /// + `Framing.WallFrame(reset: true)` per cell (`:81852-81867`, `Reframe`
+    /// at `:81839-81850`): the five-tile edge returns, the interior inactive
+    /// cell is wiped, and an interior active tile/wall re-rolls its variant
+    /// from the shared stream (tile draw then wall draw; the wall-21 quirk
+    /// consumes `Next(2)` too).
     #[test]
     fn w5_the_section_frame_clears_interior_inactive_but_not_the_edge() {
         let mut w = World::new("t".into(), 400, 300);
+        w.seed = 0x5EC7_10A4;
+        w.seed_frame_rng();
         let edge_i = w.index(4, 10);
         w.tiles[edge_i].flags |= crate::tile::FLAG_HALF_BRICK;
         w.tiles[edge_i].set_paint(9);
         let inner_i = w.index(10, 10);
         w.tiles[inner_i].flags |= crate::tile::FLAG_HALF_BRICK;
         w.tiles[inner_i].set_paint(9);
+        // An inactive cell carrying a wall still runs `Framing.WallFrame`.
+        w.tiles[w.index(11, 10)].wall = 2;
+        // Active tiles with a wall: an ordinary wall 2 and the wall-21
+        // two-draw quirk. The pre-set variant must be overwritten.
+        solid(&mut w, 12, 12, 1);
+        w.tiles[w.index(12, 12)].wall = 2;
+        w.set_frame_number(w.index(12, 12), 1);
+        solid(&mut w, 13, 12, 1);
+        w.tiles[w.index(13, 12)].wall = 21;
+        // Expected stream: x-outer / y-inner over the widened section rect,
+        // skipping the five-tile tile edge; per cell the tile reset roll runs
+        // first, then the wall reset roll (`Reframe`: `TileFrame` then
+        // `Framing.WallFrame`).
+        let mut expected_tile = vec![0u8; 400 * 300];
+        let mut expected_wall = vec![0u8; 400 * 300];
+        {
+            use crate::unified_random::UnifiedRandom;
+            let mut rng = UnifiedRandom::new(w.seed as i32);
+            for x in 1..=200i32 {
+                for y in 1..=150i32 {
+                    if x <= 5 || y <= 5 || x >= 400 - 5 || y >= 300 - 5 {
+                        continue;
+                    }
+                    let idx = y as usize * 400 + x as usize;
+                    let t = w.tiles[idx];
+                    if t.active() && t.kind == 1 {
+                        expected_tile[idx] = rng.next_range(0, 3) as u8;
+                    }
+                    if t.wall != 0 {
+                        let first = rng.next_range(0, 3) as u8;
+                        expected_wall[idx] = if t.wall == 21 && rng.next_max(2) == 0 {
+                            2
+                        } else {
+                            first
+                        };
+                    }
+                }
+            }
+        }
         section_tile_frame(&mut w, 0, 0, 0, 0);
         let edge = *w.tile(4, 10).unwrap();
         assert!(
@@ -4776,6 +4827,28 @@ mod tests {
             !inner.half_brick() && inner.paint() == 0,
             "the interior inactive cell is cleared"
         );
+        for (x, y) in [(12i32, 12i32), (13, 12)] {
+            let idx = w.index(x, y);
+            let v = expected_tile[idx];
+            assert_eq!(
+                w.frame_number(idx),
+                v,
+                "the active tile at ({x},{y}) re-rolled its variant"
+            );
+            assert_eq!(
+                (w.tiles[idx].frame_x, w.tiles[idx].frame_y),
+                frame_of_variant(&w, x, y, v as usize).unwrap(),
+                "the frame follows the re-rolled variant at ({x},{y})"
+            );
+        }
+        for (x, y) in [(11i32, 10i32), (12, 12), (13, 12)] {
+            let idx = w.index(x, y);
+            assert_eq!(
+                w.wall_frame_number(idx),
+                expected_wall[idx],
+                "the wall at ({x},{y}) drew its reset roll after the tile's"
+            );
+        }
     }
 
     /// `Framing.cs:190` — the gemspark lookup is indexed by a tile id; the
@@ -4878,7 +4951,7 @@ mod tests {
                 "{me} <- {above}"
             );
         }
-        // `:83498-83500` — 59 <- Dirt (`Sets.Dirt` = 0/668) below the rock layer.
+        // `:83498-83501` — 59 <- Dirt (`Sets.Dirt` = 0/668) above the rock layer (`j < rockLayer`, the frametest arm).
         assert_eq!(frame_with_above(59, 0, 100.0), (108, 54), "59 <- 0");
         assert_eq!(frame_with_above(59, 668, 100.0), (108, 54), "59 <- 668");
     }
@@ -5071,6 +5144,76 @@ mod tests {
                     w.frame_number(idx),
                     expected[idx],
                     "variant at ({x},{y})"
+                );
+            }
+        }
+    }
+
+    /// c3029 — with walls behind the tiles, `CleanupArea` runs
+    /// `SquareWallFrame(i, j)` (`DesertBiome.cs:66`) BEFORE
+    /// `WorldUtils.TileFrame(i, j, frameNeighbors: true)` (`:67`). The centre
+    /// wall's reset roll — `Next(0, 3)`, plus the extra `Next(2)` for wall 21
+    /// (`Framing.cs:390-394`) — comes off the shared `genRand` stream before
+    /// that cell's five tile rolls, so the wall variant and the interleaving
+    /// are observable in the tile variants.
+    #[test]
+    fn c3029_cleanup_area_interleaves_the_wall_roll_before_the_five_tile_rolls() {
+        use crate::unified_random::UnifiedRandom;
+        let mut w = World::new("t".into(), 24, 24);
+        for y in 1..23 {
+            for x in 1..23 {
+                solid(&mut w, x, y, 1);
+                let i = y * 24 + x;
+                // A wall in every cell; the wall-21 quirk sits on the right
+                // column of the cleanup rect so both draw shapes are used.
+                w.tiles[i].wall = if x == 9 { 21 } else { 2 };
+            }
+        }
+        w.seed = 0x3029_57A7;
+        w.seed_frame_rng();
+        let mut expected_tile = vec![0u8; 24 * 24];
+        let mut expected_wall = vec![0u8; 24 * 24];
+        {
+            let mut rng = UnifiedRandom::new(w.seed as i32);
+            for x in 8..=9i32 {
+                for y in 8..=9i32 {
+                    // `SquareWallFrame(x, y)`: only the centre resets; its
+                    // roll is `Next(0, 3)` and, for wall 21, `Next(2)`.
+                    let first = rng.next_range(0, 3) as u8;
+                    let rolled = if x == 9 && rng.next_max(2) == 0 { 2 } else { first };
+                    expected_wall[y as usize * 24 + x as usize] = rolled;
+                    // `WorldUtils.TileFrame(x, y, frameNeighbors: true)`:
+                    // centre then the four cardinals, one roll each.
+                    for (cx, cy) in [
+                        (x, y),
+                        (x + 1, y),
+                        (x - 1, y),
+                        (x, y + 1),
+                        (x, y - 1),
+                    ] {
+                        expected_tile[cy as usize * 24 + cx as usize] = rng.next_range(0, 3) as u8;
+                    }
+                }
+            }
+        }
+        reframe_rect_cross(&mut w, 8, 8, 9, 9);
+        for y in 0..24 {
+            for x in 0..24 {
+                let idx = y * 24 + x;
+                assert_eq!(
+                    w.frame_number(idx),
+                    expected_tile[idx],
+                    "tile variant at ({x},{y})"
+                );
+            }
+        }
+        for x in 8..=9usize {
+            for y in 8..=9usize {
+                let idx = y * 24 + x;
+                assert_eq!(
+                    w.wall_frame_number(idx),
+                    expected_wall[idx],
+                    "centre wall variant at ({x},{y})"
                 );
             }
         }

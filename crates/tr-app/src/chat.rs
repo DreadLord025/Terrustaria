@@ -476,7 +476,17 @@ fn try_parse_int(text: &str) -> Option<i32> {
 /// (`:86-93`). An unparsable option is skipped, never fatal. Shared by
 /// [`item_span`] and [`item_from_tag`] so the snippet and its hover item
 /// (`ItemSnippet.OnHover`, `:29-33`) come from the same `Parse` result.
-fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
+/// [`item_span`]'s `ItemTagHandler.Parse` construction carrying the live
+/// `Main.rand` stream (`rng = Some`), so the `[i/pN:…]` option runs the exact
+/// `Item.Prefix` roll (`Item.cs:498-613`, including the rejected-prefix
+/// `Next(4)` + `RollAPrefix` retry); `None` is the RNG-less gate for
+/// measurement / hover re-parses that must not consume the stream
+/// (`prefix::explicit_prefix_without_reroll`).
+fn parse_item_slot_with(
+    text: &str,
+    options: &str,
+    mut rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+) -> Option<crate::item::ItemSlot> {
     let id = try_parse_int(text)?;
     // `Item.SetDefaults(result)` (`ItemTagHandler.cs:59`): a negative id goes
     // through `Item.netDefaults` (`Item.cs:1206-1362`), which remaps the legacy
@@ -519,18 +529,19 @@ fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
                     // (`ItemTagHandler.cs:90`); `PrefixID.Count` is 98.
                     let want =
                         (v as i64).clamp(0, crate::prefix_id::PREFIX_COUNT as i64) as u16;
-                    // `Item.Prefix((byte)want)` (`Item.cs:505-512, 558-562`): a
+                    // `Item.Prefix((byte)want)` (`Item.cs:498-613`): a
                     // non-prefixable kind (`CanHavePrefixes` false, e.g. Dirt
-                    // Block 2) and a prefix whose rounded stat change is
-                    // invisible on this kind (`TryGetPrefixStatMultipliersForItem`
-                    // false) keep prefix 0; `Prefix(0)` / a rejection does not
-                    // overwrite an earlier `p` option.
-                    // ponytail: the C# reroll after a rejection (`rolledPrefix
-                    // = -1` -> `Next(4)`/`RollAPrefix` on `Main.rand`) is not
-                    // replayed here — chat parsing has no RNG seam; thread
-                    // `NamedRngs::global` and call `prefix::roll_prefix` for
-                    // that stream-exact path.
-                    let resolved = crate::prefix::explicit_prefix_without_reroll(id, want);
+                    // Block 2) keeps prefix 0 without a draw; a prefix whose
+                    // rounded stat change is invisible on this kind
+                    // (`TryGetPrefixStatMultipliersForItem` false, `:558-562`)
+                    // sets `rolledPrefix = -1` and rerolls through `Next(4)` /
+                    // `RollAPrefix` (`:538-549`, `:1134-1143`) on `Main.rand`
+                    // (`prefix::roll_prefix` is that loop); `Prefix(0)` / a
+                    // rejection does not overwrite an earlier `p` option.
+                    let resolved = match rng.as_deref_mut() {
+                        Some(r) => crate::prefix::roll_prefix(id, i32::from(want), r),
+                        None => crate::prefix::explicit_prefix_without_reroll(id, want),
+                    };
                     if resolved != 0 {
                         prefix = resolved;
                     }
@@ -547,10 +558,16 @@ fn parse_item_slot(text: &str, options: &str) -> Option<crate::item::ItemSlot> {
 }
 
 /// `ItemTagHandler.ITagHandler.Parse` (`ItemTagHandler.cs:54-98`): the id
-/// resolves through [`parse_item_slot`]; the `ItemSnippet` ctor (`:18-30`)
+/// resolves through [`parse_item_slot_with`]; the `ItemSnippet` ctor (`:18-30`)
 /// renders `[AffixName]`, `(stack)` when > 1, with the post-prefix rarity.
-fn item_span(text: &str, options: &str, original: &str, mouse_text_color: u8) -> ChatSpan {
-    let Some(item) = parse_item_slot(text, options) else {
+fn item_span(
+    text: &str,
+    options: &str,
+    original: &str,
+    mouse_text_color: u8,
+    rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+) -> ChatSpan {
+    let Some(item) = parse_item_slot_with(text, options, rng) else {
         return ChatSpan::plain_with_original(text, [255, 255, 255], original);
     };
     let Some(def) = crate::itemdata::ITEMS.get(item.kind as usize) else {
@@ -606,10 +623,40 @@ pub fn parse_message(text: &str, base_color: [u8; 3]) -> Vec<ChatSpan> {
     parse_message_with(text, base_color, 255)
 }
 
+/// [`parse_message`] carrying the live `Main.rand` stream: the `[i/pN:…]`
+/// `Item.Prefix` reroll (`Item.cs:538-568`) draws on `rng`, exactly like
+/// `ChatManager.ParseMessage` → `ItemTagHandler.Parse` → `item.Prefix`.
+pub fn parse_message_rng(
+    text: &str,
+    base_color: [u8; 3],
+    rng: &mut dyn crate::prefix::PrefixRandom,
+) -> Vec<ChatSpan> {
+    parse_message_core(text, base_color, 255, Some(rng))
+}
+
 /// [`parse_message`] with `Main.mouseTextColor` for the rarity fallback
 /// (`ItemRarity.GetColor`, `ItemRarity.cs:29`). The measurement-only callers
 /// pass the 255 default; the log append passes the live pulse.
 fn parse_message_with(text: &str, base_color: [u8; 3], mouse_text_color: u8) -> Vec<ChatSpan> {
+    parse_message_core(text, base_color, mouse_text_color, None)
+}
+
+/// [`parse_message_with`] over the live `Main.rand` stream.
+fn parse_message_with_rng(
+    text: &str,
+    base_color: [u8; 3],
+    mouse_text_color: u8,
+    rng: &mut dyn crate::prefix::PrefixRandom,
+) -> Vec<ChatSpan> {
+    parse_message_core(text, base_color, mouse_text_color, Some(rng))
+}
+
+fn parse_message_core(
+    text: &str,
+    base_color: [u8; 3],
+    mouse_text_color: u8,
+    mut rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+) -> Vec<ChatSpan> {
     // `text = text.Replace("\r", "")` (`:86`).
     let text: String = text.chars().filter(|&c| c != '\r').collect();
     let chars: Vec<char> = text.chars().collect();
@@ -663,7 +710,9 @@ fn parse_message_with(text: &str, base_color: [u8; 3], mouse_text_color: u8) -> 
                     }
                 }
             }
-            "i" | "item" => item_span(&m.text, &m.options, &original, mouse_text_color),
+            "i" | "item" => {
+                item_span(&m.text, &m.options, &original, mouse_text_color, rng.as_deref_mut())
+            }
             "g" | "glyph" => glyph_span(&m.text, &original, None, "g"),
             "gx" => glyph_span(&m.text, &original, Some(0), "gx"),
             "gp" => glyph_span(&m.text, &original, Some(1), "gp"),
@@ -728,9 +777,25 @@ pub fn item_tag(kind: u16, prefix: u16, stack: u32) -> String {
 /// [`parse_message`] (`ChatManager.cs:21`), and the name is the registered
 /// `i`/`item` pair, case-insensitive (`ChatInitializer.cs:12` registers
 /// both, `ChatManager.GetHandler` `:67-75` lowercases). The options run
-/// through the shared [`parse_item_slot`], so the `x` stack alias, the
+/// through the shared [`parse_item_slot_with`], so the `x` stack alias, the
 /// skipped bad option and the clamps match `Parse` (`:66-96`).
 pub(crate) fn item_from_tag(tag: &str) -> Option<crate::item::ItemSlot> {
+    item_from_tag_with_rng(tag, None)
+}
+
+/// [`item_from_tag`] carrying the live stream (the same `Item.Prefix` reroll
+/// as [`parse_message_rng`]).
+pub(crate) fn item_from_tag_rng(
+    tag: &str,
+    rng: &mut dyn crate::prefix::PrefixRandom,
+) -> Option<crate::item::ItemSlot> {
+    item_from_tag_with_rng(tag, Some(rng))
+}
+
+fn item_from_tag_with_rng(
+    tag: &str,
+    rng: Option<&mut dyn crate::prefix::PrefixRandom>,
+) -> Option<crate::item::ItemSlot> {
     let chars: Vec<char> = tag.chars().collect();
     let m = find_tag(&chars, 0)?;
     // The span's `TextOriginal` is the whole match (`ChatManager.cs:106`).
@@ -740,7 +805,7 @@ pub(crate) fn item_from_tag(tag: &str) -> Option<crate::item::ItemSlot> {
     if !m.tag.eq_ignore_ascii_case("i") && !m.tag.eq_ignore_ascii_case("item") {
         return None;
     }
-    parse_item_slot(&m.text, &m.options)
+    parse_item_slot_with(&m.text, &m.options, rng)
 }
 
 /// The achievement name carried by an `[a:NAME]` / `[achievement:NAME]`
@@ -1213,6 +1278,19 @@ impl ChatMonitor {
         self.new_text_with_limit(text, color, -1);
     }
 
+    /// [`Self::new_text`] over the live `Main.rand` stream
+    /// (`NamedRngs::global`): the `[i/pN:…]` `Item.Prefix` reroll draws on it
+    /// (`Item.cs:538-568`).
+    pub fn new_text_rng(
+        &mut self,
+        text: impl Into<String>,
+        color: [u8; 3],
+        rng: &mut dyn crate::prefix::PrefixRandom,
+    ) {
+        let raw = text.into();
+        self.push_text(raw.clone(), raw, color, -1, true, None, Some(rng));
+    }
+
     /// `Main.NewTextMultiline` with the container's fixed `_widthLimitInPixels`
     /// (`ChatMessageContainer.cs:13-43`): `-1` follows the live
     /// `ChatLineWidthLimit`, a non-negative value wraps at that width forever
@@ -1224,7 +1302,7 @@ impl ChatMonitor {
         width_limit: i32,
     ) {
         let raw = text.into();
-        self.push_text(raw.clone(), raw, color, width_limit, true, None);
+        self.push_text(raw.clone(), raw, color, width_limit, true, None, None);
     }
 
     /// `ChatHelper.SendChatMessageToClient` (`ChatHelper.cs:15-44`): the
@@ -1233,7 +1311,7 @@ impl ChatMonitor {
     /// lines (F10).
     pub fn new_text_local(&mut self, text: impl Into<String>, color: [u8; 3]) {
         let raw = text.into();
-        self.push_text(raw.clone(), raw, color, -1, false, None);
+        self.push_text(raw.clone(), raw, color, -1, false, None, None);
     }
 
     /// [`Self::new_text`] carrying the command's `NetworkText`
@@ -1242,14 +1320,14 @@ impl ChatMonitor {
     /// wire (`NetTextModule.SerializeServerMessage`).
     pub fn new_text_net(&mut self, wire: WireText, color: [u8; 3]) {
         let text = wire.resolve();
-        self.push_text(text.clone(), text, color, -1, true, Some(wire));
+        self.push_text(text.clone(), text, color, -1, true, Some(wire), None);
     }
 
-    /// [`Self::new_text_local`] carrying the command's `NetworkText`
+    /// [`Self::new_text_local`] carrying its `NetworkText`
     /// (`/help`'s Formattable template): targeted, still `!broadcast`.
     pub fn new_text_local_net(&mut self, wire: WireText, color: [u8; 3]) {
         let text = wire.resolve();
-        self.push_text(text.clone(), text, color, -1, false, Some(wire));
+        self.push_text(text.clone(), text, color, -1, false, Some(wire), None);
     }
 
     /// `ChatMonitor::new_text` with a distinct wire form: `text` is parsed and
@@ -1263,7 +1341,20 @@ impl ChatMonitor {
         original: impl Into<String>,
         color: [u8; 3],
     ) {
-        self.push_text(text, original, color, -1, true, None);
+        self.push_text(text, original, color, -1, true, None, None);
+    }
+
+    /// [`Self::new_text_wire`] over the live `Main.rand` stream: the parsed
+    /// form's `[i/pN:…]` `Item.Prefix` reroll draws on `rng` (the wire form is
+    /// untouched).
+    pub fn new_text_wire_rng(
+        &mut self,
+        text: impl Into<String>,
+        original: impl Into<String>,
+        color: [u8; 3],
+        rng: &mut dyn crate::prefix::PrefixRandom,
+    ) {
+        self.push_text(text, original, color, -1, true, None, Some(rng));
     }
 
     fn push_text(
@@ -1274,6 +1365,7 @@ impl ChatMonitor {
         width_limit: i32,
         broadcast: bool,
         wire_text: Option<WireText>,
+        rng: Option<&mut dyn crate::prefix::PrefixRandom>,
     ) {
         // `ChatMessageContainer.SetContents` stores the original text + base
         // colour; the `ChatManager.ParseMessage` walk happens in `Refresh`
@@ -1282,7 +1374,10 @@ impl ChatMonitor {
         // the headless tests/draw fallback.
         let raw = text.into();
         let original = original.into();
-        let spans = parse_message_with(&raw, color, self.mouse_text_color());
+        let spans = match rng {
+            Some(r) => parse_message_with_rng(&raw, color, self.mouse_text_color(), r),
+            None => parse_message_with(&raw, color, self.mouse_text_color()),
+        };
         let text: String = spans.iter().map(|s| s.text.as_str()).collect();
         // `ChatMessageContainer.SetContents` arms `_timeLeft` then calls
         // `Refresh` (`:33-34`), so the `LineCount` the offset clamp walks is
@@ -2019,7 +2114,7 @@ impl ChatMonitor {
                 // `text` is the whole raw line, so `/say hi` shows
                 // `<n> /say hi`; a host dispatch of an unknown id gets the
                 // received remainder.
-                self.say(text, player_name, say_color);
+                self.say(text, player_name, say_color, rng);
             }
         }
     }
@@ -2029,14 +2124,25 @@ impl ChatMonitor {
     /// difficulty colour; classic is White). `ChatHelper.cs:88` prefixes
     /// `NameTagHandler.GenerateTag(name)` (`[n:Belsin]`), which
     /// `NameTagHandler.Parse` renders as `<Belsin>` (`NameTagHandler.cs:9-12`).
-    fn say(&mut self, text: &str, player_name: &str, color: [u8; 3]) {
+    fn say(
+        &mut self,
+        text: &str,
+        player_name: &str,
+        color: [u8; 3],
+        rng: &mut dyn crate::prefix::PrefixRandom,
+    ) {
         // `ChatHelper.cs:88` prefixes `NameTagHandler.GenerateTag(name)`
         // (`NameTagHandler.cs:13-16` escapes `[`/`]`), so markup in a name is
         // data, not a live tag (F9).
         let escaped = player_name.replace('[', "\\[").replace(']', "\\]");
         // The displayed line carries the name prefix; the wire/original form
         // stays bare so the receiver prepends it exactly once (F3).
-        self.new_text_wire(format!("[n:{escaped}] {text}"), text.to_string(), color);
+        self.new_text_wire_rng(
+            format!("[n:{escaped}] {text}"),
+            text.to_string(),
+            color,
+            rng,
+        );
         // `SayChatCommand.ProcessIncomingMessage` broadcasts AS the client
         // (`ChatHelper.cs:86-87`): the author's overhead arms with the
         // BARE text in the same `Player.ChatColor()`.
@@ -3070,6 +3176,57 @@ mod tests {
         assert!(chat.add_chat_text("[i:2]", 200, measure));
         assert!(chat.text.ends_with("[i:2]"));
         assert!(!chat.add_chat_text("[i:2]", 20, measure), "width limit refuses");
+    }
+
+    /// `ItemTagHandler.Parse` → `item.Prefix((byte)clamp)` (`ItemTagHandler.cs:90`,
+    /// `Item.cs:498-613`): the `p` option rides the exact `Item.Prefix` roll —
+    /// no draw on a non-prefixable kind, and a rejected prefix
+    /// (`TryGetPrefixStatMultipliersForItem` false, `:558-562`) rerolls through
+    /// `Next(4)` / `RollAPrefix` (`:538-549`, `:1134-1143`) on the live stream.
+    #[test]
+    fn the_item_prefix_option_rerolls_on_the_live_rng() {
+        use crate::prefix::PrefixRandom;
+        struct SeqRng {
+            next: std::collections::VecDeque<i32>,
+            draws: usize,
+        }
+        impl PrefixRandom for SeqRng {
+            fn next_max(&mut self, max: i32) -> i32 {
+                self.draws += 1;
+                let v = self.next.pop_front().unwrap_or(0);
+                assert!(v < max, "scripted draw {v} >= max {max}");
+                v
+            }
+        }
+        let seq = |vals: &[i32]| SeqRng {
+            next: vals.iter().copied().collect(),
+            draws: 0,
+        };
+        let _guard = crate::lang::test_lock().lock().unwrap_or_else(|e| e.into_inner());
+        crate::lang::init(tr_core::localization::GameCulture::English);
+        // Dirt Block (2): `CanHavePrefixes` false -> prefix 0, no draw.
+        let mut rng = seq(&[1, 5]);
+        let dirt = item_from_tag_rng("[i/p3,s5:2]", &mut rng).unwrap();
+        assert_eq!((dirt.kind, dirt.prefix, dirt.count), (2, 0, 5));
+        assert_eq!(rng.draws, 0);
+        // Iron Broadsword (4), prefix 26: the 0.85 mana multiplier on 0 mana is
+        // invisible -> rejected; `Next(4)` = 1 keeps the reroll, `Next(40)` = 5
+        // -> `PREFIXES_FOR_SWORDS[5]` = 6.
+        let sword = item_from_tag_rng("[i/p26:4]", &mut rng).unwrap();
+        assert_eq!((sword.kind, sword.prefix), (4, 6));
+        assert_eq!(rng.draws, 2);
+        // `Next(4) == 0` ends the reroll at no prefix (`Item.cs:538-541`).
+        let mut zero = seq(&[0]);
+        let none = item_from_tag_rng("[i/p26:4]", &mut zero).unwrap();
+        assert_eq!(none.prefix, 0);
+        assert_eq!(zero.draws, 1);
+        // The span name/rarity come from the resolved prefix, not the tag's.
+        let mut span_rng = seq(&[1, 5]);
+        let spans = parse_message_rng("[i/p26:4]", [255, 255, 255], &mut span_rng);
+        assert_eq!(spans[0].kind, ChatSnippetKind::Item);
+        assert_eq!(span_rng.draws, 2);
+        let name = crate::lang::prefixed_item_name(4, 6);
+        assert_eq!(spans[0].text, format!("[{name}]"));
     }
 
     /// `GlyphTagHandler.Parse` (`GlyphTagHandler.cs:15-61`, `:267-278`): an

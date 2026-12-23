@@ -244,7 +244,8 @@ fn plain_default_arm(kind: u16, style: i32) -> bool {
         && !td::SET_IS_A_DRIP_TILE.has(kind)
         && !matches!(
             kind,
-            3 | 20 | 24 | 27 | 32 | 51 | 69 | 72 | 110 | 201 | 352 | 529 | 624 | 700 | 637 | 656 | 701 | 697
+            3 | 20 | 24 | 27 | 28 | 32 | 51 | 61 | 69 | 71 | 72 | 110 | 165 | 184 | 201 | 236 | 238
+                | 352 | 518 | 519 | 529 | 549 | 571 | 624 | 700 | 637 | 656 | 701 | 697
         )
 }
 
@@ -292,7 +293,7 @@ fn place_tile_net(
         .map(|p| (p.x, p.y, p.width, p.height))
         .into_iter()
         .collect();
-    let placed = if edit::place_item_tile_kills_with_rng_players(
+    let placed = if edit::place_item_tile_kills_with_rng_players_forced(
         &mut app.world,
         x,
         y,
@@ -301,6 +302,7 @@ fn place_tile_net(
         -1,
         app.rngs.global(),
         &players,
+        forced,
     )
     .is_some()
     {
@@ -594,9 +596,20 @@ fn client_slope_pound_tail(app: &mut App, x: i32, y: i32) {
     // 395/698/471/520 storing-TE arms (`:64284-64319`) drop the held item and
     // return before the dust loop (c2461); `:64165-64173` CheckTileBreakability
     // gate and `:64324-64327` (470/475 return with `fail` before the dust).
+    let te_returns = slope_pound_te_returns(&app.world, &tile, x, y);
+    // c2460 — `WorldGen.cs:82289`/`:82330` run `KillTile(i, j, fail: true,
+    // effectOnly: true)` BEFORE the dust loop: the mannequin 128/269, rack 334
+    // and storing-TE item arms (`:64189-64319`) drop here (client: only the
+    // mannequin arm's `Item.NewItem` draws — the 334 and TE arms are
+    // `netMode != 1`-gated). The stocked storing-TE early return is read from
+    // the PRE-kill tile (the arm empties the slot).
+    slope_pound_effect_only(app, x, y, false);
+    // The dust loop reads the tile AFTER the effect-only arms (the mannequin
+    // arm rewrites the anchor `frameX`, `:64230`).
+    let tile = app.world.tile(x, y).copied().unwrap_or_default();
     if tile.active()
         && !matches!(tile.kind, 470 | 475)
-        && !slope_pound_te_returns(&app.world, &tile, x, y)
+        && !te_returns
         && edit::check_tile_breakability(&app.world, x, y) != 2
     {
         let ctx = app.spawn_ctx();
@@ -624,6 +637,64 @@ fn client_slope_pound_tail(app: &mut App, x: i32, y: i32) {
     );
     let _ = edit::square_tile_frame_default(&mut app.world, x, y, app.rngs.global());
     app.world_key = None;
+}
+
+/// The `KillTile(i, j, fail: true, effectOnly: true)` record half of the `17`
+/// kind 7/14/23 `SlopeTile`/`PoundTile` paths (`WorldGen.cs:82289`, `:82330`
+/// → `:64189-64319`, c2460): the armour mannequin 128/269 arm, the old weapons
+/// rack 334 arm and the storing-TE 395/698/471/520 `DropItem` arms. Returns
+/// whether a stocked storing-TE returned before the dust loop
+/// (`:64291`/`:64300`/`:64309`/`:64318`).
+///
+/// `host` selects the C# `netMode` split: the 334 (`:64265`) and TE `DropItem`
+/// (`TEItemFrame.cs:62` …) `Item.NewItem` calls are `netMode != 1`-gated, so
+/// the client only replays the mannequin arm's `Item.NewItem` draws into the
+/// discarded slot 400 (`Item.cs:41912`).
+fn slope_pound_effect_only(app: &mut App, x: i32, y: i32, host: bool) -> bool {
+    let Some(kill) = edit::kill_tile_effect_only(&mut app.world, x, y) else {
+        return false;
+    };
+    // `:64291`/`:64300`/`:64309`/`:64318` — a stocked storing-TE arm drops the
+    // held item and RETURNS before the dust loop; the 334 arm does not.
+    let te_early_return = kill.object_drops.iter().any(|d| d.tile_kind != 334);
+    let changed = !kill.object_drops.is_empty() || !kill.mannequin_drops.is_empty();
+    // `:64189-64232` — the mannequin arm runs first and is not `netMode`-gated.
+    for m in &kill.mannequin_drops {
+        let Some(id) = crate::world_sim::editing::mannequin_item(m.part, m.slot) else {
+            continue;
+        };
+        let (px, py) = (m.x as f32 * TILE_PX + 8.0, m.y as f32 * TILE_PX + 8.0);
+        if host {
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut app.items,
+                rng,
+                id,
+                1,
+                Vec2::new(px, py),
+            );
+        } else {
+            let mut sink = Vec::new();
+            let rng = app.rngs.global();
+            crate::world_sim::items::spawn_item_drop_centre(
+                &mut sink,
+                rng,
+                id,
+                1,
+                Vec2::new(px, py),
+            );
+        }
+    }
+    if host {
+        // `:64233-64319` — the 334 rack and storing-TE drops (centred
+        // `Item.NewItem` rects, carried prefix); `host_tile_edit`'s
+        // `DefaultAssignNewItems` mark reserves the new slots for the sender.
+        spawn_object_drops(app, kill.object_drops);
+    }
+    if changed {
+        app.world_key = None;
+    }
+    te_early_return
 }
 
 /// The `17` kind-22 `WorldGen.ReplaceWall(x, y, num152)`
@@ -1964,7 +2035,7 @@ pub(crate) fn host_toggle_pvp(app: &mut App, server: &net::Server, id: u32, host
     let key = if hostile { 11 } else { 12 };
     let text = crate::lang::text_args(&format!("LegacyMultiplayer.{key}"), &[name]);
     let color = team_color(team);
-    app.chat.new_text(text.clone(), color);
+    app.chat.new_text_rng(text.clone(), color, app.rngs.global());
     let sm = crate::app::netmodules::ServerMessage {
         author: 255, // the server's own line
         text,

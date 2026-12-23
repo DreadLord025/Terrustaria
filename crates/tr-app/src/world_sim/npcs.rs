@@ -1696,7 +1696,7 @@ pub(crate) fn red_hat_skeletron(app: &mut App) {
     }
 }
 
-/// `NPC.SpawnMechQueen` (`NPC.cs:19783-19808`): the Mechdusa spawn — the
+/// `NPC.SpawnMechQueen` (`NPC.cs:19833-19859`): the Mechdusa spawn — the
 /// Skeletron Prime body first (`SpawnOnPlayer(127)`), then Retinazer 125,
 /// Spazmatism 126, the Destroyer 134 and two probes 139 at the Prime's
 /// centre (`NewNPC`'s bottom-centre anchor, so `y = Center.Y - height`).
@@ -9335,14 +9335,19 @@ pub(crate) fn should_spawn_invasion_enemies(
             return true;
         }
         // `NPC.cs:456-469` — the town-NPC fallback: when `invasionX` sits at
-        // the world centre (±5 tiles of `maxTilesX / 2`), a live town NPC
-        // within 3000 px of the player arms the pass unless a single
-        // `Next(3)` rolls 0 for THAT NPC (the `break` keeps scanning the
-        // rest). The draw rides the `SpawnNPC` stream.
+        // the world centre (±5 tiles of `maxTilesX / 2`), every `townNPC`
+        // slot (the C# flag `is_town_npc_flag`; C# has NO active/life gate —
+        // `townNPC` is only cleared in `SetDefaults`, `NPC.cs:8553`) within
+        // 3000 px of the player arms the pass unless a single `Next(3)`
+        // rolls 0 for THAT slot (the `break` keeps scanning the rest). The
+        // draw rides the `SpawnNPC` stream. The port's compact roster prunes
+        // dead bodies at the tick retain, so a dead town NPC participates
+        // only while its hp<=0 record is still in `npcs` (documented
+        // live-only roster deviation).
         let half = (world.width as i32 / 2) as f64;
         if world.invasion_x >= half - 5.0 && world.invasion_x <= half + 5.0 {
             for n in npcs {
-                if n.hp <= 0 || !n.kind.is_town_resident() {
+                if !n.kind.is_town_npc_flag() {
                     continue;
                 }
                 let (cw, _) = n.size();
@@ -9356,43 +9361,6 @@ pub(crate) fn should_spawn_invasion_enemies(
         }
     }
     false
-}
-
-/// `NPC.ReleaseNPC` as the shimmer release uses it (`WorldItem.GetShimmered`'s
-/// makeNPC arm, `WorldItem.cs:1747-1772`): the spawn with
-/// `shimmerTransparency = 1f`. The C# releases through `ReleaseNPC`, which
-/// applies the spawn capsule; the port's release spawns through the generic
-/// `Npc::new` (the capsule's tile scan is the NPC roster's own spawn logic).
-/// Returns whether a drop-owning spawn happened (the roster only covers the 85
-/// ported kinds — the shimmer slime 676 and the rainbow slime 681 wait
-/// for the M4-NPC roster; the Shimmerfly 677 landed with W4-g62's
-/// trail-kind rowing (the c9 kind adopted), so its bottle/critter
-/// release now spawns).
-pub(crate) fn spawn_shimmer_release(app: &mut App, npc_type: u16, x: f32, y: f32) -> bool {
-    // S1-P-i36 repair: the C# `NPC.ReleaseNPC` types live in the vanilla
-    // `NPC.type` space (the bestiary NET id) — `NpcKind::from_u16` maps the
-    // port's internal protocol ids and would decode a wrong kind (55 is
-    // BrainOfCthulhu there, not the Goldfish).
-    let Some((kind, slime)) = crate::npc::kind_from_net_id(npc_type as i32) else {
-        // The roster gap: the C#'s `ReleaseNPC` still spawns, but the port has
-        // no model for the type — the arm's accounting still runs.
-        return false;
-    };
-    // `NPC.ReleaseNPC`'s `NPC.NewNPC(x, y, Type)` anchors `Bottom = (X, Y)`
-    // (`NPC.cs:81107` + `:81749`), so the caller's centre/bottom pair
-    // becomes the top-left here.
-    let (w, h) = kind.size();
-    let mut npc = Npc::new(kind, x - w * 0.5, y - h, 1, 0.0);
-    npc.set_slime_variant(slime);
-    npc.shimmer_transparency = 1.0;
-    // `WorldItem.GetShimmered` releases through `NPC.ReleaseNPC`
-    // (`WorldItem.cs:1776`), whose every arm writes `releaseOwner = who`
-    // (`NPC.cs:81136-81137` / `:81092-81093` etc.) — the shimmer-released
-    // critter is NOT wild, so
-    // the 90-tick friendly window never arms (S1-P-i36).
-    npc.release_owner = app.local_id as u8;
-    app.npcs.push(npc);
-    true
 }
 
 /// The 4986 arm's DIRECT `NPC.NewNPC` (`WorldItem.cs:1735` — no `ReleaseNPC`
@@ -15554,6 +15522,77 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                     n.moon_core_phase = phase;
                                 }
                             }
+                            // Audit-4 p00304 c8758/c8762 — the aiStyle-84 Lunatic
+                            // Cultist clone links (`NPC.cs:65283-65291`/`:65323-65328`):
+                            // the LIVE owned 440 clones (ascending slot order) for the
+                            // boss's scans, and the boss mirror a 440 clone reads.
+                            // Stamped at the cultist's own slot turn (the live
+                            // `Main.npc[]` scan).
+                            if matches!(
+                                npcs[i].kind,
+                                NpcKind::AncientCultist | NpcKind::CultistBossClone
+                            ) {
+                                if npcs[i].kind == NpcKind::AncientCultist {
+                                    let boss_uid = npcs[i].uid;
+                                    let clones: Vec<crate::npc_ai_cultist::CultistClone> =
+                                        if boss_uid == 0 {
+                                            Vec::new()
+                                        } else {
+                                            npcs.iter()
+                                                .enumerate()
+                                                .filter(|(j, m)| {
+                                                    *j != i
+                                                        && m.kind == NpcKind::CultistBossClone
+                                                        && m.hp > 0
+                                                        && m.cultist_owner_uid == boss_uid
+                                                })
+                                                .map(|(j, m)| {
+                                                    crate::npc_ai_cultist::CultistClone {
+                                                        who_am_i: j as i32,
+                                                        x: m.x,
+                                                        y: m.y,
+                                                        vx: m.vx,
+                                                        vy: m.vy,
+                                                        ai0: m.ai[0],
+                                                        ai1: m.ai[1],
+                                                        local_ai1: m.local_ai[1],
+                                                        direction: m.facing,
+                                                        sprite_direction: m.sprite_dir,
+                                                        life: m.hp,
+                                                        net_update: false,
+                                                        active: true,
+                                                    }
+                                                })
+                                                .collect()
+                                        };
+                                    npcs[i].cultist_clones = clones;
+                                } else {
+                                    let owner_uid = npcs[i].cultist_owner_uid;
+                                    let owner = if owner_uid == 0 {
+                                        None
+                                    } else {
+                                        npcs.iter().position(|m| {
+                                            m.uid == owner_uid
+                                                && m.kind == NpcKind::AncientCultist
+                                                && m.hp > 0
+                                        })
+                                    };
+                                    let mirror = owner.map(|j| (j, npcs[j].ai[0], npcs[j].ai[1]));
+                                    if let Some((j, a0, a1)) = mirror {
+                                        // `Main.npc[(int)ai[3]]` — re-synced to the
+                                        // live slot (the pool compacts; C# slots
+                                        // never move).
+                                        npcs[i].ai[3] = j as f32;
+                                        npcs[i].cultist_boss_present = true;
+                                        npcs[i].cultist_boss_ai0 = a0;
+                                        npcs[i].cultist_boss_ai1 = a1;
+                                    } else {
+                                        npcs[i].cultist_boss_present = false;
+                                        npcs[i].cultist_boss_ai0 = 0.0;
+                                        npcs[i].cultist_boss_ai1 = 0.0;
+                                    }
+                                }
+                            }
                             let alive = npcs[i].update_style_ai_gore_after_preamble(
                                 world,
                                 &mut *session_player,
@@ -15565,6 +15604,117 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                                 ever_lasting_ticker,
                                 Some(&mut *audio),
                             );
+                            // Audit-4 p00304 c8758/c8762 — the aiStyle-84 clone ring
+                            // (`NPC.cs:65928-65940` / `:65323-65356`), applied at the
+                            // cultist's own slot turn: write the step's clone moves
+                            // back, deactivate the purged/despawned clones
+                            // (`life = 0; HitEffect(); active = false;` — the c9846
+                            // pass-tail HitEffect drain + the `active = false` bypass,
+                            // no checkDead/loot), pop the owner into state 6 and spawn
+                            // the requested 440s.
+                            if matches!(
+                                npcs[i].kind,
+                                NpcKind::AncientCultist | NpcKind::CultistBossClone
+                            ) {
+                                let writes = std::mem::take(&mut npcs[i].cultist_clones);
+                                for c in &writes {
+                                    let slot = c.who_am_i as usize;
+                                    if slot == i {
+                                        continue;
+                                    }
+                                    if let Some(k) = npcs.get_mut(slot) {
+                                        if k.kind == NpcKind::CultistBossClone {
+                                            k.x = c.x;
+                                            k.y = c.y;
+                                            k.vx = c.vx;
+                                            k.vy = c.vy;
+                                            k.ai[0] = c.ai0;
+                                            k.ai[1] = c.ai1;
+                                            k.facing = c.direction;
+                                            k.sprite_dir = c.sprite_direction;
+                                            if c.net_update {
+                                                k.net_update = true;
+                                            }
+                                        }
+                                    }
+                                }
+                                let killed = std::mem::take(&mut npcs[i].cultist_killed_clones);
+                                for kid in killed {
+                                    if kid < 0 || kid as usize == i {
+                                        continue;
+                                    }
+                                    if let Some(k) = npcs.get_mut(kid as usize) {
+                                        if k.kind == NpcKind::CultistBossClone && k.hp > 0 {
+                                            k.hp = 0;
+                                            k.despawn_timer = 0;
+                                            k.moon_despawn_kill = true;
+                                            k.suppress_death_hit_effect = true;
+                                            k.cultist_pending_hit_effect = true;
+                                            k.net_update = true;
+                                        }
+                                    }
+                                }
+                                if npcs[i].cultist_boss_interrupt {
+                                    npcs[i].cultist_boss_interrupt = false;
+                                    let owner_uid = npcs[i].cultist_owner_uid;
+                                    let owner_slot = if owner_uid == 0 {
+                                        None
+                                    } else {
+                                        npcs.iter().position(|m| {
+                                            m.uid == owner_uid
+                                                && m.kind == NpcKind::AncientCultist
+                                                && m.hp > 0
+                                        })
+                                    };
+                                    if let Some(j) = owner_slot {
+                                        // `obj.ai[0] = 6f; obj.ai[1] = 0f;
+                                        // obj.netUpdate = true;` (`:65303-65306`).
+                                        npcs[j].ai[0] = 6.0;
+                                        npcs[j].ai[1] = 0.0;
+                                        npcs[j].net_update = true;
+                                    }
+                                }
+                                let spawns = std::mem::take(&mut npcs[i].cultist_clone_spawns);
+                                if !spawns.is_empty() {
+                                    let boss_uid = npcs[i].uid;
+                                    let boss_slot = i as f32;
+                                    let (cw, ch) = NpcKind::CultistBossClone.size();
+                                    let ftw = world
+                                        .seeds
+                                        .contains(tr_core::seeds::SeedFlags::FOR_THE_WORTHY);
+                                    let mut spawned: Vec<Npc> = Vec::with_capacity(spawns.len());
+                                    for sp in spawns {
+                                        // `NewNPC(..., (int)center6.X, (int)center6.Y +
+                                        // height / 2, 440, whoAmI)` (`:65936`):
+                                        // Bottom placement.
+                                        let mut ball = Npc::new(
+                                            NpcKind::CultistBossClone,
+                                            sp.x as f32 - cw * 0.5,
+                                            sp.y as f32 - ch,
+                                            0,
+                                            0.0,
+                                        );
+                                        ball.hp = ball.max_hp;
+                                        // `Main.npc[num35].ai[3] = whoAmI` (`:65937`).
+                                        ball.ai[3] = boss_slot;
+                                        // `localAI[1] = localAI[1]` (`:65939`).
+                                        ball.local_ai[1] = sp.local_ai1;
+                                        ball.net_update = true;
+                                        ball.stamp_new_npc_window();
+                                        ball.uid = app.next_npc_uid;
+                                        app.next_npc_uid += 1;
+                                        ball.cultist_owner_uid = boss_uid;
+                                        // `NPC.NewNPC`'s getGoodWorld `Next(3)` roll
+                                        // (`NPC.cs:81731`) on the UpdateNPCs stream,
+                                        // in the C# spawn order (inside the boss tick).
+                                        if ftw {
+                                            let _ = npcs_rng.next_max(3);
+                                        }
+                                        spawned.push(ball);
+                                    }
+                                    npcs.append(&mut spawned);
+                                }
+                            }
                             // Audit 4 p02188 c25766 — `AI_003_Fighters`' door
                             // bash (`NPC.cs:60740-60780`), queued by the
                             // obstacle scan inside the AI, resolves HERE at
@@ -16393,6 +16543,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         );
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
+                        // p00173 c5669/c5670 — freeze the hostile NPC centers
+                        // at the hit moment (`Player.cs:38783` reads
+                        // `Main.npc[n].Center` inline inside `Hurt`).
+                        session_player.snapshot_retaliate_npcs(&npcs[..]);
                     } else if frame_tail == 3 {
                         npcs[i].post_ai_frame_tail(
                             world,
@@ -16402,6 +16556,10 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                             &dust_ctx,
                             Some(gore),
                         );
+                        // p00173 c5669/c5670 — the `frame_tail == 3` tail
+                        // calls `Npc::contact` too; freeze the hit-moment NPC
+                        // centers the same way.
+                        session_player.snapshot_retaliate_npcs(&npcs[..]);
                         town_fx = crate::npc_findframe_mid1::town_pose_fx_tail(
                             &npcs[i], i as u32, town_prev_row, npcs_rng, dust, &dust_ctx,
                             gore, world, &npcs[..], &*session_player,
@@ -16420,6 +16578,9 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
                         );
                         npcs[i].update_trails();
                         npcs[i].contact(&mut *session_player, npcs_rng);
+                        // p00173 c5669/c5670 — freeze the hit-moment NPC
+                        // centers for the queued retaliate request.
+                        session_player.snapshot_retaliate_npcs(&npcs[..]);
                     }
                     if frame_tail != 0 {
                         if let Some((partner, slot)) = town_fx.partner_inc {
@@ -16795,6 +16956,12 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
     if let Some(p) = app.player.as_mut() {
         crate::hurt_modifiers::drain_dismount(p, &app.world);
     }
+    // p00173 c5669/c5670 — fallback hit-moment NPC snapshot for retaliate
+    // requests queued outside the per-slot `contact` calls above (a request
+    // that already carries its snapshot keeps it).
+    if let Some(p) = app.player.as_mut() {
+        p.snapshot_retaliate_npcs(&app.npcs);
+    }
     while let Some(req) = app.player.as_mut().and_then(|p| p.take_retaliate()) {
         let expert = app.player.as_ref().is_some_and(|p| p.buffs.expert_mode);
         crate::hurt_modifiers::drain_retaliate(
@@ -16833,16 +17000,16 @@ pub(crate) fn update_npcs(app: &mut App, dt: f32) {
         );
     }
     // I5-4: there is deliberately NO blanket boss retreat here. The C#
-    // `CheckActive` player loop tests `Main.player[i].active` (`:77906`),
+    // `CheckActive` player loop tests `Main.player[i].active` (`NPC.cs:78862`),
     // which stays true while the player is dead, so the remaining bosses
     // keep fighting through the respawn timer; only the handful of AIs with
     // an explicit `Main.player[target].dead` arm (King Slime
-    // `:43150-43174`, Eye of Cthulhu `:20071-20074`, the Empress
-    // `:46844-46917`) encourage their own despawn. The old fix15 `H33`
+    // `:43639-43662`, Eye of Cthulhu `:20133-20137`, the Empress
+    // `:47417-47490`) encourage their own despawn. The old fix15 `H33`
     // pass armed `EncourageDespawn(10)` on every other boss and killed it
     // ~10 ticks after the only player died - a P1 behaviour break.
     //
-    // `NPC.cs:77904-77938` + `:77986-77999`: the `CheckActive` player loop
+    // `NPC.cs:78850-78986`: the `CheckActive` player loop
     // reads every ACTIVE player (dead does not clear `active`), refreshes
     // `timeLeft` to `activeTime` while the NPC-centred screen rect
     // intersects that player's hitbox, then decrements. The local player is
@@ -39545,6 +39712,73 @@ mod moon_lord_tests {
         assert!(drained, "the clot requests its drain");
     }
 
+    /// Audit 4 p00289 c8552/c8553/c8555 — `AI_082`'s drain
+    /// (`NPC.cs:37063-37123`): the 90th tick spends up to 1000 missing HP
+    /// across the linked family in the C# order head -> core -> hand0 ->
+    /// hand1 (a partial budget stops at the earlier part) and the clot dies.
+    #[test]
+    fn the_leech_clot_drain_heals_the_family_in_csharp_order() {
+        let (mut app, _player) = app_player();
+        let mut core = Npc::new(NpcKind::MoonLordCore, 150.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        core.uid = 10;
+        core.hp = core.max_hp - 400;
+        core.ai[0] = 1.0; // past the spawn-in windup
+        app.npcs.push(core);
+        let mut hand0 = linked(NpcKind::MoonLordHand, 150.0 * TILE_PX - 400.0, 60.0 * TILE_PX, 0);
+        hand0.uid = 11;
+        hand0.ai[2] = 0.0;
+        hand0.ai[3] = 10.0;
+        hand0.hp = hand0.max_hp - 500;
+        hand0.carrier_uid = 10;
+        app.npcs.push(hand0);
+        let mut hand1 = linked(NpcKind::MoonLordHand, 150.0 * TILE_PX + 400.0, 60.0 * TILE_PX, 0);
+        hand1.uid = 12;
+        hand1.ai[2] = 1.0;
+        hand1.ai[3] = 10.0;
+        hand1.hp = hand1.max_hp - 600;
+        hand1.carrier_uid = 10;
+        app.npcs.push(hand1);
+        let mut head = linked(NpcKind::MoonLordHead, 150.0 * TILE_PX, 60.0 * TILE_PX, 0);
+        head.uid = 13;
+        head.ai[3] = 10.0;
+        head.hp = head.max_hp - 300;
+        head.carrier_uid = 10;
+        app.npcs.push(head);
+        let mut clot = Npc::new(NpcKind::MoonLordLeechBlob, 120.0 * TILE_PX, 110.0 * TILE_PX, 1, 0.0);
+        clot.uid = 14;
+        clot.hp = clot.max_hp;
+        clot.ai[0] = 4.0; // the head's slot + 1
+        clot.ai[2] = 89.0; // the 90th tick
+        clot.carrier_uid = 13;
+        app.npcs.push(clot);
+        crate::world_sim::npcs::update_npcs(&mut app, 1.0 / 60.0);
+        let by_uid = |app: &App, uid: u32| {
+            app.npcs
+                .iter()
+                .find(|n| n.uid == uid)
+                .map(|n| n.hp)
+                .unwrap()
+        };
+        assert_eq!(by_uid(&app, 13), app.npcs.iter().find(|n| n.uid == 13).unwrap().max_hp, "head first: +300");
+        assert_eq!(by_uid(&app, 10), {
+            let c = app.npcs.iter().find(|n| n.uid == 10).unwrap();
+            c.max_hp - 0
+        }, "core second: +400");
+        assert_eq!(by_uid(&app, 11), {
+            let h = app.npcs.iter().find(|n| n.uid == 11).unwrap();
+            h.max_hp - 200
+        }, "hand0 third: only the 300 left");
+        assert_eq!(by_uid(&app, 12), {
+            let h = app.npcs.iter().find(|n| n.uid == 12).unwrap();
+            h.max_hp - 600
+        }, "hand1 gets nothing once the 1000 budget is spent");
+        assert_eq!(
+            app.npcs.iter().find(|n| n.uid == 14).map(|n| n.hp),
+            Some(0),
+            "the clot dies on the drain tick"
+        );
+    }
+
     #[test]
     fn the_true_eye_drifts_and_fires_the_ring() {
         // `AI_081`'s sequencer (`NPC.cs:42933-43270`): the ring attack (3,
@@ -40731,7 +40965,7 @@ mod shard_tests {
             assert_eq!(n.defense(), 20);
             // The ID window: `leftGate` rides `ai[2]` (`NPC.cs:41425`).
             let mut world = surface_world();
-            // The event's pre-wave hold parks the counter (`:40988`), and the
+            // The event's pre-wave hold parks the counter (`:41450`), and the
             // wave picks the lane rate (`Difficulty_1_GetEnemiesForWave(2)`).
             world.dd2_spawn_hold = 0;
             world.dd2_wave = 2;
@@ -41632,7 +41866,7 @@ mod dw3_tests {
     /// NPCLoot order — the kill path's UpdateNPCs consumption equals the
     /// loot fns' direct replay (the AI tick of a dead slime draws nothing),
     /// and the other streams stay put. W4-f32 DOC-SWEEP: the C# order is
-    /// DropItems → DoDeathEvents → DropMoney → DropHeals (`NPC.cs:78855-
+    /// DropItems → DoDeathEvents → DropMoney → DropHeals (`NPC.cs:79809-
     /// 79854`) — the twin replays loot, then the (draw-free for a slime)
     /// death events, then coins, then heals.
     #[test]
@@ -41656,7 +41890,7 @@ mod dw3_tests {
 
         // The twin: the same death through the loot fns directly, from the
         // pristine stream — the C# order is the death sound FIRST
-        // (`NPC.checkDead` `NPC.cs:78193`, one case-4 pitch draw
+        // (`NPC.checkDead` `NPC.cs:78996`, the sound at `:79149`, one case-4 pitch draw
         // `LegacySoundPlayer.cs:693` — S1-E-21 wave C), then the NPCLoot
         // order (the f35 final fold: the rule engine FIRST — its
         // resets_money feeds the coins — then DropMoney, then DropHeals;
@@ -41701,7 +41935,7 @@ mod dw3_tests {
         );
     }
 
-    /// H6-4 — `NPC.checkDead`'s case 614 (`NPC.cs:79366-79375`): the
+    /// H6-4 — `NPC.checkDead`'s case 614 (`NPC.cs:80323-80332`): the
     /// ExplosiveBunny death spawns the 281 at the NPC centre (centred box)
     /// with `ai0 = -2`, 175 damage and `ai1 = releaseOwner + 1`; the statue
     /// form spawns 0 damage.
@@ -41742,7 +41976,7 @@ mod dw3_tests {
     }
 
     /// W4-f35 LOOT FINAL: `spawn_coins`' two g4c false stand-ins are LIVE —
-    /// `this.midas` reads the buff-72 slot (`NPC.cs:92017-92020`'s latch,
+    /// `this.midas` reads the buff-72 slot (`NPC.cs:93281`'s latch,
     /// the coin bump `:80605`) and `Main.bloodMoon` the world flag
     /// (`:80634`). Both bumps draw on the SAME UpdateNPCs stream, so
     /// the midas/blood-moon kills consume MORE than the plain kill; the
@@ -42690,13 +42924,13 @@ mod dw3_tests {
 
     /// S1-E-21e — the fighter-moan wiring's stream contract: the idle counter
     /// ticks BEFORE `update_rng` (the `old_x` still holds the prior-tick
-    /// stamp, `NPC.cs:57126`'s `oldPosition.X` read) and the moan arms run
+    /// stamp, `NPC.cs:57803`'s `oldPosition.X` read) and the moan arms run
     /// at the AI HEAD — after the counter, BEFORE the machine's draws
-    /// (`NPC.cs:57338-57367`; the W4-d22 retire fold closed the old
+    /// (`NPC.cs:58014-58046`; the W4-d22 retire fold closed the old
     /// sim-tail position), all on the `UpdateNPCs` stream (`Main.cs:18047`).
     /// A lone
     /// stuck zombie above the surface: by day the `NotDiscouraged` gate is
-    /// closed (`NPC.cs:60302`) and the pass is draw-free; by night the gate
+    /// closed (`NPC.cs:60995-61025`) and the pass is draw-free; by night the gate
     /// opens and the type-3 arm spends exactly one `Next(1000)` roll plus the
     /// case-14 `Next(3)` slot draw inside `play_fighter_moan` — nothing else.
     #[test]
@@ -42730,7 +42964,7 @@ mod dw3_tests {
         update_npcs(&mut control, 1.0 / 60.0);
         update_npcs(&mut app, 1.0 / 60.0);
         // The idle counter ticked once in both (stuck: `x == old_x` at AI
-        // time, `NPC.cs:57126`); it stays under the 60 cap so the moan gate's
+        // time, `NPC.cs:57803`); it stays under the 60 cap so the moan gate's
         // `ai[3] < num57` term passes.
         assert_eq!(control.npcs[0].ai[3], 1.0, "the counter ticked (control)");
         assert_eq!(app.npcs[0].ai[3], 1.0, "the counter ticked (app)");
@@ -42810,7 +43044,7 @@ mod dw3_tests {
     }
 
     /// W4-f2 reconcile (e9's wiring witness adapted, research/94 §5) —
-    /// the IdleSounds wiring's stream contract (`NPC.cs:90422`, the
+    /// the IdleSounds wiring's stream contract (`NPC.cs:91656`, the
     /// style49 module's cited obligation): the AngryNimbus's `Next(700)`
     /// gate roll runs BEFORE the AI arm on the `UpdateNPCs` stream —
     /// consumed even on failure; a hit adds the `Next(41, 44)` slot pick
@@ -42924,9 +43158,9 @@ mod dw3_tests {
     /// machine's probe sets `wet = true` BEFORE the pass — keying the
     /// edge on `wet` would see wet→wet and MISS the entry edge entirely.
     /// The latch stays false, so the entry fires: `wetCount` arms 10
-    /// (`:93089` — even though the bat's `noGravity` refuses the play
+    /// (`:94372` — even though the bat's `noGravity` refuses the play
     /// gate) and decays to 9, and BOTH `wet` and `wet_prev` stamp true
-    /// at the tail (`:93175`). The next tick is a true wet→wet: the
+    /// at the tail (`:94458`). The next tick is a true wet→wet: the
     /// cooldown decays 9→8 with no second arming.
     #[test]
     fn w4_f2_the_splash_edge_keys_on_the_wet_prev_latch() {
@@ -42956,8 +43190,8 @@ mod dw3_tests {
         update_npcs(&mut app, 1.0 / 60.0);
         let b = &app.npcs[0];
         assert!(b.wet, "the machine probe + the pass both set wet");
-        assert!(b.wet_prev, "the tail stamps the latch (:93175)");
-        assert_eq!(b.wet_count, 9, "the entry armed 10 (:93089 — the noGravity gate refuses only the PLAY), the tail decayed");
+        assert!(b.wet_prev, "the tail stamps the latch (:94458)");
+        assert_eq!(b.wet_count, 9, "the entry armed 10 (:94372 — the noGravity gate refuses only the PLAY), the tail decayed");
         assert!(b.wants_sound.is_empty(), "the queue drained (nothing queued — the gate refused)");
         // The next tick: wet_prev true → no edge, no re-arming.
         let before = app.audio.played_count();
@@ -42971,14 +43205,14 @@ mod dw3_tests {
     }
 
     /// W4-f2 closeout (e9b union, research/94 §9) — the water wiring's
-    /// stream contract (`NPC.cs:90492` → `:93805`), wired to the full
+    /// stream contract (`NPC.cs:91731` → `:93805`), wired to the full
     /// `Collision_WaterCollision` body (audit 4 c0170-c0178): the pass
     /// runs AFTER the AI machine's draws and spends 30 water-dust
     /// `Dust.NewDust` default blocks (`:94426-94434`) + one case-19
     /// `Next(-10, 11)` pitch on the `UpdateNPCs` stream, and strips the
     /// water-perishable buffs (`:94364-94367`). A lone zombie inside a
     /// water column above the surface by day: the idle ladder has no
-    /// type-3 arm and the fighter-moan gate closes (`NPC.cs:60302`), so
+    /// type-3 arm and the fighter-moan gate closes (`NPC.cs:60995-61025`), so
     /// the AI is draw-free. The entry edge arms `wetCount` 10 (decayed
     /// to 9) and sets `wet`; the next tick (wet→wet) plays nothing and
     /// draws nothing.
@@ -43017,8 +43251,8 @@ mod dw3_tests {
         let before = app.audio.played_count();
         update_npcs(&mut app, 1.0 / 60.0);
         assert_eq!(app.audio.played_count() - before, 1, "the entry splash played");
-        assert!(app.npcs[0].wet && app.npcs[0].wet_prev, "base.wet set (:93175)");
-        assert_eq!(app.npcs[0].wet_count, 9, "10 armed, then :92535's decay");
+        assert!(app.npcs[0].wet && app.npcs[0].wet_prev, "base.wet set (:94458)");
+        assert_eq!(app.npcs[0].wet_count, 9, "10 armed, then :93816-93818's decay");
         assert!(
             !app.npcs[0].buffs.has_buff(24),
             "the wet strip removed On Fire (:94364-94367)"
@@ -43225,7 +43459,7 @@ mod dw3_tests {
     }
 
     /// W4-g4 P4 (the W4-d22 reconcile fold) — the door-bash drain's
-    /// tall-gate arm (`NPC.cs:60072-60084`, `WorldGen.ShiftTallGate`): a
+    /// tall-gate arm (`NPC.cs:60766-60778`, `WorldGen.ShiftTallGate`): a
     /// queued bash with `open = true` on a closed tall gate (388) shifts
     /// it to the open kind (389); the request drains. The S1-D-3z
     /// stand-in (no shift) is retired. WRITTEN NOT RUN (code-only mode).
@@ -43266,8 +43500,8 @@ mod dw3_tests {
     /// wiring end to end: the sim pre-stamps `target_zone_graveyard` from
     /// `scene_metrics.zone_graveyard` (the d120 biome pass), and a 60-tick
     /// bash inside the zone spends exactly one `Next(60)` on the
-    /// `UpdateNPCs` stream (`NPC.cs:59997`). W4-d22 retire: the twin
-    /// replays the C# DRAW ORDER — the moan head (`:57338-57367`) rolls
+    /// `UpdateNPCs` stream (`NPC.cs:60691`). W4-d22 retire: the twin
+    /// replays the C# DRAW ORDER — the moan head (`:58014-58046`) rolls
     /// BEFORE the scan's bash draw (the S1-E-21e position remainder
     /// CLOSED; the pre-retire port rolled them bash-first at the sim
     /// tail); outside the zone the same fixture is draw-free apart from
@@ -43307,7 +43541,7 @@ mod dw3_tests {
             app
         };
         // Inside the graveyard: the moan head's Next(1000) FIRST, then
-        // the scan's one Next(60) — the C# order (`:57340` before `:59997`).
+        // the scan's one Next(60) — the C# order (`:58018` before `:60691`).
         let mut a = build(true);
         update_npcs(&mut a, 1.0 / 60.0);
         assert!(a.npcs[0].target_zone_graveyard, "the pre-stamp landed");
@@ -43316,7 +43550,7 @@ mod dw3_tests {
         let mut twin_rng = UnifiedRandom::new(a.world.seed as i32);
         // The moan head (the W4-d22 retire position): the night gate
         // passes, the type-3 arm spends its Next(1000) BEFORE any machine
-        // draw. The bash resets ai[3] to 0 (`:59993`) AFTER the moan gate
+        // draw. The bash resets ai[3] to 0 (`:60687`) AFTER the moan gate
         // read it; the twin replays with 0 — the gate only tests `< 60`,
         // so the pre-bash counter's exact value (0 or 1) is draw-neutral.
         crate::ambient_sound::fighter_ambient_moans(
@@ -43333,8 +43567,8 @@ mod dw3_tests {
                 let _ = rng.next_range(0, 3);
             },
         );
-        let _bash = twin_rng.next_max(60); // the scan's ONE draw (:59997)
-        // `:60046` - the bash's `WorldGen.KillTile(fail: true)` thud:
+        let _bash = twin_rng.next_max(60); // the scan's ONE draw (:60691)
+        // `:60740` - the bash's `WorldGen.KillTile(fail: true)` thud:
         // `play_place_sound((0, 1))` -> `dig_play` = the variation
         // `Next(0, 3)` + the Dig family pitch `Next(-10, 11)` (2 samples).
         let _thud_variation = twin_rng.next_range(0, 3);
@@ -43363,13 +43597,13 @@ mod dw3_tests {
         );
         // OUTSIDE the graveyard the `Next(60)` zone gate is closed, but the
         // 60-tick door bash itself still fires (it is not graveyard-gated):
-        // its `KillTile(fail: true)` thud spends the dig pair (`:60046`).
+        // its `KillTile(fail: true)` thud spends the dig pair (`:60740`).
         let _thud_variation = twin_b.next_range(0, 3);
         let _thud_pitch = twin_b.next_range(-10, 11);
         assert_eq!(after_b, twin_b, "no bash draw outside the graveyard");
     }
 
-    /// W4-g4 — the door-bash drain's tall-gate arm (`NPC.cs:60072-60084`,
+    /// W4-g4 — the door-bash drain's tall-gate arm (`NPC.cs:60766-60778`,
     /// `WorldGen.ShiftTallGate`), re-pointed at the c42 canonical
     /// `edit::shift_tall_gate` (research/95 §3): a queued bash with
     /// `open = true` on a closed tall gate (388) shifts it to the open kind
@@ -45177,8 +45411,8 @@ mod empress_wiring_tests {
 
     /// The Lacewing release gate: `ReleaseNPC(661)` now spawns the
     /// critter (the roster gap fix) with `releaseOwner` set and the
-    /// catchable friendly window (`NPC.cs:80160-80163`'s default arm +
-    /// `:17851-17855`).
+    /// catchable friendly window (`NPC.cs:81078-81141`'s default arm
+    /// `:81135-81138` + `NewNPC`'s `Bottom` anchor `:81749`).
     #[test]
     fn the_lacewing_release_spawns_the_critter() {
         let mut app = crate::app::flow::front_flow_tests::flow_app(None, vec![], vec![]);
@@ -45197,7 +45431,7 @@ mod empress_wiring_tests {
         assert_eq!(n.despawn_timer, (750.0 * 1.25) as i32);
     }
 
-    /// The Lacewing death chain (`NPC.cs:79493-79502`): a player-
+    /// The Lacewing death chain (`NPC.cs:80450-80460`): a player-
     /// interacted death spawns ONE Empress at centre+(0,-200)+jitter,
     /// target = the closest player, timeLeft x20; the AnyNPCs gate
     /// refuses a second; a no-interaction death spawns nothing.
@@ -45248,7 +45482,7 @@ mod empress_wiring_tests {
         assert!(app.world.downed_empress_of_light, "case 636's flag");
     }
 
-    /// A no-interaction Lacewing death spawns NOTHING (`:79494`'s
+    /// A no-interaction Lacewing death spawns NOTHING (`:80451`'s
     /// `GetWereThereAnyInteractions` gate).
     #[test]
     fn the_uninteracted_lacewing_death_stays_quiet() {
@@ -45348,7 +45582,7 @@ mod empress_wiring_tests {
     /// (`Player.cs:31335-31341` - 396/397/398/400/401), but WITHOUT the
     /// 636's ai[0] skip. The FreeEye (400) is in the group, yet
     /// `NPC.GetMeleeCollisionData` empties its melee rect
-    /// (`NPC.cs:94983-94986`), so its contact never lands - the general-lane
+    /// (`NPC.cs:96598-96601`), so its contact never lands - the general-lane
     /// immunity is moot for it.
     #[test]
     fn the_moon_lord_parts_share_the_group() {
@@ -45363,7 +45597,7 @@ mod empress_wiring_tests {
         let hp0 = p.hp;
         let mut rng = tr_core::UnifiedRandom::new(7);
         n.contact(&mut p, &mut rng);
-        // `:94983-94986` - the emptied rect never intersects, so no hit and
+        // `:96598-96601` - the emptied rect never intersects, so no hit and
         // no counter is armed, General-lane immunity notwithstanding.
         assert_eq!(p.hp, hp0, "the FreeEye's emptied rect never lands");
         assert_eq!(
@@ -45383,7 +45617,7 @@ mod empress_wiring_tests {
         app
     }
 
-    /// `NPC.cs:91561-91565` — the NPC-set arm transforms in place (the
+    /// `NPC.cs:92821-92825` — the NPC-set arm transforms in place (the
     /// blue slime 1 → the shimmer slime 676 is a roster gap, so the
     /// zombie 3 → the skeleton 21 is the live witness).
     #[test]
@@ -45416,7 +45650,7 @@ mod empress_wiring_tests {
         assert!(app.items.is_empty(), "no loot");
     }
 
-    /// `NPC.cs:91578-91591` — the town arm zeroes the ai, sets 0.89 and
+    /// `NPC.cs:92838-92851` — the town arm zeroes the ai, sets 0.89 and
     /// deletes buff 353 (the Guide 22 is in ShimmerTownTransform).
     #[test]
     fn w4_f47_the_town_arm_arms_state25_and_strips_the_buff() {
@@ -45434,7 +45668,7 @@ mod empress_wiring_tests {
         assert!(app.npcs[0].net_update);
     }
 
-    /// `NPC.cs:93068-93074` — the shimmer contact sets shimmerWet and
+    /// `NPC.cs:94351-94358` — the shimmer contact sets shimmerWet and
     /// adds buff 353 (100 ticks); a dry NPC keeps neither.
     #[test]
     fn w4_f47_the_shimmer_contact_adds_buff_353() {
@@ -45693,7 +45927,7 @@ mod w4_d80_tracked_npc_tests {
 
     /// Betsy: the flame-breath handle lands in `local_ai[2]`, the follow
     /// re-points it, the tail drops the dead handle to Invalid
-    /// (`NPC.cs:62028`/`:61993-61997`/`:62302-62305`).
+    /// (`NPC.cs:62765-62766`/`:63046-63051`).
     #[test]
     fn w4_d80_betsy_breath_handle_follow_and_drop() {
         let (mut audio, mut n) = rig();
@@ -45726,14 +45960,14 @@ mod w4_d80_tracked_npc_tests {
         assert_eq!(
             SlotId::from_float(n.local_ai[2]),
             SlotId::INVALID,
-            "the dead handle drops (`:62304`)"
+            "the dead handle drops (`:63049`)"
         );
     }
 
     /// The portal: the open resets `local_ai[3]`, the idle ensure plays
     /// once (the null test holds while live), the fade rides the scale
     /// onto the Volume override, the death stops it
-    /// (`NPC.cs:40979-41044`).
+    /// (`NPC.cs:41423-41511`).
     #[test]
     fn w4_d80_portal_open_ensure_fade_and_stop() {
         let (mut audio, mut n) = rig();
@@ -46069,7 +46303,7 @@ mod w4_d80_tracked_npc_tests {
 /// W4-f31 — the banner index-space reconciliation witness (the d129 census
 /// finding): the kill tally's banner id, the placed banner's scan decode
 /// and the buff/hover readers all share the `NPCtoBanner` space
-/// (`SceneMetrics.cs:424-440`'s `num3`, `Item.cs:19230`'s style = banner+21,
+/// (`SceneMetrics.cs:424-440`'s `num3`, `Item.cs:16177`'s style = banner+21,
 /// `BannerSystem.cs:400`). WRITTEN NOT RUN (code-only lane).
 #[cfg(test)]
 mod w4_f31_banner_space_tests {
@@ -46077,10 +46311,10 @@ mod w4_f31_banner_space_tests {
 
     /// The placed Slime banner arms the CORRECT buff: 50 Blue Slime kills
     /// drop the Slime Banner item 1683 (`BannerSystem.AddNPCKillBy`,
-    /// `BannerSystem.cs:163-193`); placing it writes tile 91 at its
-    /// `placeStyle` 90 (`Item.cs:19230`'s `22 + 1683 - 1615` = banner 69 +
+    /// `BannerSystem.cs:231-258`); placing it writes tile 91 at its
+    /// `placeStyle` 90 (`Item.cs:16177`'s `22 + 1683 - 1615` = banner 69 +
     /// 21); the scan's decode recovers 69 = `NPCtoBanner(1)` and the buff
-    /// reader (`Player.cs:20483-20493`) arms the Blue Slime — not the
+    /// reader (`Player.cs:20584-20635`) arms the Blue Slime - not the
     /// place-style index 90's npc.
     #[test]
     fn w4_f31_the_placed_slime_banner_arms_the_correct_buff() {
@@ -46116,7 +46350,7 @@ mod w4_f31_banner_space_tests {
         update_npcs(&mut app, 1.0 / 60.0);
         assert_eq!(app.banners.kills(69), 50, "the tally keys NPCtoBanner(1)");
         // W4-e24's FINAL rule: the milestone makes the banner CLAIMABLE
-        // (`BannerSystem.cs:163-193` -> `AddClaimableBanner`); it does NOT
+        // (`BannerSystem.cs:231-258` -> `AddClaimableBanner`); it does NOT
         // world-drop the item at the death spot.
         assert_eq!(
             app.banners.claimable(69),
@@ -46131,7 +46365,7 @@ mod w4_f31_banner_space_tests {
         // tile 91, frameX = style * 18 (`WorldGen.PlaceTile`), frameY 0.
         let def = crate::itemdata::ITEMS[1683];
         assert_eq!(def.tile, Some(91));
-        assert_eq!(def.place_style, 90, "banner 69 + 21 (Item.cs:19230)");
+        assert_eq!(def.place_style, 90, "banner 69 + 21 (Item.cs:16177)");
         let i = app.world.index(100, 110);
         app.world.tiles[i].kind = 91;
         app.world.tiles[i].frame_x = (def.place_style * 18) as i16;
@@ -46224,7 +46458,7 @@ mod w4_e24_banner_wiring_tests {
     }
 
     /// The interaction gate (`NPC.GetWereThereAnyInteractions`,
-    /// `NPC.cs:79794`): a STRUCK death tallies; a dead-on-arrival death (no
+    /// `NPC.cs:80796`): a STRUCK death tallies; a dead-on-arrival death (no
     /// interaction — the despawn / self-strike shape) refuses.
     #[test]
     fn w4_e24_the_interaction_gate_separates_struck_from_dead_on_arrival() {
@@ -46287,7 +46521,7 @@ mod w4_e24_banner_wiring_tests {
     }
 
     /// The exclusion gate reads the NPC's OWN net id, not the folded bestiary
-    /// entry (`NPC.ExcludedFromDeathTally`, `NPC.cs:79793-79808`): the Force
+    /// entry (`NPC.ExcludedFromDeathTally`, `NPC.cs:80765-80780`): the Force
     /// Bubble (384) is in `PositiveNPCTypesExcludedFromDeathTally` while its
     /// folded credit entry (the Officer, 383) is NOT — so a struck bubble
     /// death never tallies, but a struck Zombie (3 → banner 87) does.
@@ -46320,7 +46554,7 @@ mod w4_e24_banner_wiring_tests {
     }
 
     /// The plr pick (`NPC.CountKillForBannersAndDropThem`,
-    /// `NPC.cs:79814-79818`): `lastInteraction` stands while that slot is
+    /// `NPC.cs:80782-80793`): `lastInteraction` stands while that slot is
     /// active + alive; a dead local slot falls back to `FindClosestPlayer`
     /// (the living remote peer wins); no player at all → -1.
     #[test]
@@ -46437,9 +46671,11 @@ mod w4_e24_banner_wiring_tests {
 #[cfg(test)]
 mod batch3_brain_prepass_tests {
     //! Batch 3 (owner playtest 2026-11-29) — the Brain of Cthulhu's
-    //! `NPC.crimsonBoss` state must be live BEFORE the per-NPC AI loop
-    //! (`NPC.cs:32372`, `:32557-32570`); the v1 wrote it at the end of the
-    //! tick, so the Brain's first tick latched the retreat while its
+    //! `NPC.crimsonBoss` anchor and the live Creeper count must be live
+    //! BEFORE the per-NPC AI loop (`NPC.cs:32655`, `:32840-32858`); the swarm
+    //! spawn itself (and its RNG draws) stays inside the Brain's own aiStyle-54
+    //! slot turn (`:32656-32670`). The v1 wrote the whole block at the end of
+    //! the tick, so the Brain's first tick latched the retreat while its
     //! Creepers froze.
     use super::*;
     use crate::app::flow::front_flow_tests::flow_app;
@@ -46462,10 +46698,11 @@ mod batch3_brain_prepass_tests {
         b
     }
 
-    /// The pre-pass spawns the 20 Creepers, publishes the live count and
-    /// raises the shield before the first AI tick; the Brain therefore
-    /// stays in the orbit phase (`ai[0] >= 0`) instead of latching the
-    /// retreat on the default 0 count.
+    /// The Brain's own aiStyle-54 slot turn spawns the 20 Creepers
+    /// (`NPC.cs:32656-32670`), publishes the live count and raises the
+    /// shield before the Brain's AI body runs; the Brain therefore stays in
+    /// the orbit phase (`ai[0] >= 0`) instead of latching the retreat on the
+    /// default 0 count.
     #[test]
     fn batch3_the_brain_does_not_retreat_on_its_first_tick() {
         let mut app = app_arena();
@@ -46545,9 +46782,11 @@ mod batch3_brain_prepass_tests {
         );
     }
 
-    /// The Brain's teleport (`ai[0] == 1`, `NPC.cs:32581-32591`) keeps the
-    /// swarm anchored/following: `brain_present` stays true and the
-    /// Creepers' centre tracks the published anchor after the pass.
+    /// The Brain's teleport (`ai[0] == 1`, `NPC.cs:32904-32914`) keeps the
+    /// swarm anchored/following: `alpha` 250 + 5 reaches the 255 snap, so
+    /// the tick teleports the Brain to tile (80, 70), releases `ai[0]` to 2,
+    /// keeps `brain_present` true and the Creepers' centre tracks the
+    /// published anchor after the pass.
     #[test]
     fn batch3_the_creepers_follow_the_blinking_brain() {
         let mut app = app_arena();
@@ -46555,6 +46794,7 @@ mod batch3_brain_prepass_tests {
         b.ai[0] = 1.0;
         b.ai[1] = 80.0; // the teleport tile x
         b.ai[2] = 70.0; // the teleport tile y
+        b.alpha = 250; // one `alpha += 5` tick short of the 255 snap
         app.npcs.push(b);
         update_npcs(&mut app, 1.0 / 60.0);
         assert!(app.world.brain_present, "the anchor survives the blink");
@@ -46564,11 +46804,21 @@ mod batch3_brain_prepass_tests {
             .iter()
             .find(|n| n.kind == NpcKind::BrainOfCthulhu)
             .unwrap();
+        assert_eq!(b.ai[0], 2.0, "the blink released into the fade-out");
+        assert_eq!(b.alpha, 255, "the fade-in hit the snap");
         let (cx, cy) = b.center();
+        assert!(
+            (cx - 80.0 * TILE_PX).abs() <= 2.0,
+            "the teleport tile X: {cx}"
+        );
+        assert!(
+            (cy - 70.0 * TILE_PX).abs() <= 2.0,
+            "the teleport tile Y: {cy}"
+        );
         assert_eq!((app.world.brain_x, app.world.brain_y), (cx, cy));
     }
 
-    /// `Projectile.cs:10876-10877` — `NewProjectile` stores its arguments
+    /// `Projectile.cs:10943-10944` - `NewProjectile` stores its arguments
     /// as the projectile CENTRE, so the Retinazer's laser spawns at
     /// `muzzle - (width/2, height/2)` in the port's top-left space. Before
     /// the fix the drain passed the raw centre, the owner's "fires from an
@@ -46595,7 +46845,7 @@ mod batch3_brain_prepass_tests {
         );
     }
 
-    /// The Plantera chain state (`Main.cs:22383-22408`): every hook/tentacle
+    /// The Plantera chain state (`Main.cs:22805-22865`, Chain26 at `:22830`): every hook/tentacle
     /// links to the body through `carrier_uid`, so the draw agent can walk
     /// the Chain26/27 rope from the minion to `Main.npc[NPC.plantBoss]`.
     #[test]
@@ -46625,10 +46875,10 @@ mod batch3_brain_prepass_tests {
 
 /// fix15-bosses — the H-item regressions (32/33/35): the King Slime's
 /// `UpdateNPC` gravity/collision tail (the `AI_015` arm is velocity-only,
-/// `NPC.cs:43285-43365`, the integration is `:90465-90503`), the boss
-/// retreat when no living player remains (`:43150-43174` + `CheckActive`
-/// `:77894-78006`), and the Empress's silent flee (no death → no
-/// `downedEmpressOfLight`, `NPC.cs:46844-46917`).
+/// `NPC.cs:43609-43909`, the integration is `UpdateNPC_UpdateGravity` `:91614` + `UpdateCollision` `:91729-91731`), the boss
+/// retreat when no living player remains (`AI_015_KingSlime` `:43639-43662` + `CheckActive`
+/// `:78850-78963`), and the Empress's silent flee (no death → no
+/// `downedEmpressOfLight`, `NPC.cs:47417-47491`).
 #[cfg(test)]
 mod fix15_boss_regression {
     use super::*;
@@ -46660,9 +46910,10 @@ mod fix15_boss_regression {
     }
 
     /// `AI_015_KingSlime` writes velocity only; `UpdateNPC`'s
-    /// gravity + `UpdateCollision` (`NPC.cs:90465-90476`/`:90490-90503`)
-    /// moves him. The C# hop ladder (`:43285-43345`) launches after the
-    /// opening `ai[0] = -100` (`:43144`) plus ~100 ticks of +2/tick; the
+    /// gravity + `UpdateCollision` (`UpdateNPC_UpdateGravity` `:91614` /
+    /// `UpdateCollision` `:91729-91731`) moves him. The C# hop ladder
+    /// (`:43775-43830`) launches after the opening `ai[0] = -100` (`:43633`)
+    /// plus ~100 ticks of +2/tick; the
     /// boss must leave the spawn column and land.
     #[test]
     fn king_slime_integrates_his_hop_velocity() {
@@ -46677,7 +46928,7 @@ mod fix15_boss_regression {
         );
         king.hp = king.max_hp;
         king.boss = true;
-        // `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:80686`).
+        // `SpawnBoss`'s `timeLeft *= 20` (`NPC.cs:81665`).
         king.despawn_timer = ((750.0 * 1.25) as i32) * 20;
         app.npcs.push(king);
         // The init (`localAI[3]`) + the `ai[0] = -100` wind-up: give the
@@ -46698,7 +46949,7 @@ mod fix15_boss_regression {
             app.npcs.iter().any(|n| n.kind == NpcKind::KingSlime),
             "the boss did not despawn while the player lives"
         );
-        // `:43285-43345` — the spawn wind-up launches a -8 vy hop after
+        // `:43775-43830` - the spawn wind-up launches a -8 vy hop after
         // `ai[0]` reaches 0; the integration lifts the body > 60 px and
         // pushes it horizontally.
         assert!(
@@ -46711,9 +46962,9 @@ mod fix15_boss_regression {
         );
     }
 
-    /// `AI_015_KingSlime`'s dead-player arm (`:43150-43174`):
+    /// `AI_015_KingSlime`'s dead-player arm (`:43639-43662`):
     /// `EncourageDespawn(10)` then the shrink/teleport; `timeLeft`
-    /// reaches 0 in ≤ 10 ticks and `CheckActive` (`:77986-77999`)
+    /// reaches 0 in ≤ 10 ticks and `CheckActive` (`:78850-78963`)
     /// deactivates the slot. The spawn's ×20 boss window must not keep
     /// him alive.
     #[test]
@@ -46726,7 +46977,7 @@ mod fix15_boss_regression {
             app.player.as_mut().unwrap().dead = true;
             app.player.as_mut().unwrap().hp = 0;
             // 60 shrink/teleport ticks + the 10-tick off-screen window:
-            // `CheckActive`'s on-screen refresh (`:77930-77932`) keeps the
+            // `CheckActive`'s on-screen refresh (`:78886-78888`) keeps the
             // timer at 750 until the boss teleports away, so the old 64-tick
             // bound was too short.
             for _ in 0..120 {
@@ -46737,7 +46988,7 @@ mod fix15_boss_regression {
                 "the King Slime must retreat after the player's death"
             );
         };
-        // The `SpawnBoss` shape (the ×20 window, `NPC.cs:80686`).
+        // The `SpawnBoss` shape (the ×20 window, `NPC.cs:81665`).
         run(|app| {
             let (w, h) = NpcKind::KingSlime.size();
             let mut king = Npc::new(
@@ -46759,12 +47010,18 @@ mod fix15_boss_regression {
         });
     }
 
-    /// I5-4 - `CheckActive`'s player loop tests `Main.player[i].active`
-    /// (`NPC.cs:77906`), which stays true while the player is dead. There is
-    /// no blanket boss retreat; a boss whose own AI has no
-    /// `Main.player[target].dead` arm keeps fighting through the respawn
-    /// timer. The old fix15 `H33` pass armed `EncourageDespawn(10)` on every
-    /// boss except King Slime/Empress and killed this one in ~10 ticks.
+    /// I5-4 — `CheckActive`'s player loop tests `Main.player[i].active`
+    /// (`NPC.cs:78862`), which stays true while the player is dead, and
+    /// `timeLeft--` runs every tick (`:78942`). There is no blanket boss
+    /// retreat. Plantera's own aiStyle-51 arm DOES branch on
+    /// `Main.player[target].dead` (`:31994-31998`) and enrages
+    /// (`flag57`/`flag56`) rather than despawning — it never calls
+    /// `EncourageDespawn`. This test pins that no blanket
+    /// `EncourageDespawn(10)` is applied (the old fix15 `H33` pass armed it
+    /// on every boss except King Slime/Empress and killed this one in
+    /// ~10 ticks): the dead player is parked outside `CheckActive`'s screen
+    /// rect (`:78859`/`:78886-78888`) so the 400-tick window can only drain,
+    /// never be refreshed back to 750.
     #[test]
     fn i5_4_a_dead_player_does_not_blanket_despawn_a_boss() {
         let mut app = flat_app();
@@ -46779,10 +47036,14 @@ mod fix15_boss_regression {
         boss.boss = true;
         boss.despawn_timer = 400;
         app.npcs.push(boss);
-        // The opening tick arms the target; then the only player dies.
+        // The opening tick arms the target; then the only player dies and
+        // moves outside `CheckActive`'s screen rect (still inside the
+        // ±4032 active band, so `rectangle.Intersects` keeps `flag2` true).
         update_npcs(&mut app, 1.0 / 60.0);
-        app.player.as_mut().unwrap().dead = true;
-        app.player.as_mut().unwrap().hp = 0;
+        let p = app.player.as_mut().unwrap();
+        p.dead = true;
+        p.hp = 0;
+        p.x = 100.0 * TILE_PX + 2500.0;
         for _ in 0..64 {
             update_npcs(&mut app, 1.0 / 60.0);
         }
@@ -46799,7 +47060,7 @@ mod fix15_boss_regression {
     }
 
     /// The Empress's despawn is a silent flee: case 13 ramps `alpha`
-    /// to 255 and sets `active = false` (`NPC.cs:46844-46917`) — no
+    /// to 255 and sets `active = false` (`NPC.cs:47417-47491`) - no
     /// `DoDeathEvents`, so `downedEmpressOfLight` stays false and her
     /// life is never zeroed.
     #[test]
@@ -46836,7 +47097,7 @@ mod fix15_boss_regression {
         );
     }
 
-    /// Review P2 — `NPC.SpawnMechQueen` (`NPC.cs:19783-19808`): the four
+    /// Review P2 - `NPC.SpawnMechQueen` (`NPC.cs:19833-19859`): the four
     /// bosses + two probes share the Prime's centre as a NewNPC Bottom
     /// anchor (`position.Y = Center.Y - height`), the Prime carries
     /// `ai[3] = <its slot>`, the probes `ai[2] = <destroyer slot>` /
@@ -46857,7 +47118,11 @@ mod fix15_boss_regression {
             app.npcs[prime_idx].ai[3], prime_idx as f32,
             "`Main.npc[mechQueen].ai[3] = mechQueen`"
         );
+        // `NPC.cs:19852-19856` — `(int)Main.npc[mechQueen].Center.X/Y`: the
+        // NewNPC anchor drops the fractional centre before the Bottom
+        // anchor is subtracted.
         let (cx, cy) = app.npcs[prime_idx].center();
+        let (cx, cy) = ((cx as i32) as f32, (cy as i32) as f32);
         for kind in [NpcKind::Retinazer, NpcKind::Spazmatism, NpcKind::TheDestroyer] {
             let n = app
                 .npcs
@@ -46962,7 +47227,7 @@ mod i_tail_tests {
     }
 
     /// I5-3 — a killed town NPC broadcasts `Lang.misc[19]`; the tombstone
-    /// fires only for the C# hardcore-only gate.
+    /// fires only for the C# hardcore-only gate (`NPC.cs:79100-79124`).
     #[test]
     fn i5_3_town_npc_death_broadcasts_the_slain_message() {
         // No `lang::init` here: the suite shares one process-global
@@ -46982,11 +47247,54 @@ mod i_tail_tests {
                 .slots()
                 .iter()
                 .any(|p| p.misc_text == text),
-            "the tombstone carries the same epitaph"
+            "the tombstone carries the same epitaph (zero active players: the flag stays true)"
+        );
+        // C# `NPC.cs:79100-79120`: an active softcore player
+        // (`difficulty != 2`) clears the tombstone flag.
+        let flat = || -> tr_core::World {
+            let mut w = tr_core::World::new("t".into(), 300, 200);
+            w.world_surface = 120.0;
+            for x in 0..w.width {
+                for y in 120..w.height {
+                    let i = w.index(x, y);
+                    w.tiles[i] = tr_core::Tile { kind: 1, ..Default::default() };
+                    w.tiles[i].flags |= tr_core::tile::FLAG_ACTIVE;
+                }
+            }
+            w.compute_column_surface();
+            w
+        };
+        let mut soft = flow_app(None, vec![], vec![]);
+        soft.world = flat();
+        let mut p = crate::player::Player::spawn(&soft.world);
+        p.difficulty = 0;
+        soft.player = Some(p);
+        let mut guide = alive(NpcKind::Guide, 100.0);
+        guide.hp = 0;
+        soft.npcs.push(guide.clone());
+        on_town_npc_killed(&mut soft, &guide);
+        assert!(
+            soft.projectiles.slots().iter().all(|p| p.misc_text != text),
+            "an active softcore player suppresses the tombstone"
+        );
+        // An active hardcore player (`difficulty == 2`) keeps the flag true
+        // and drops the tombstone with the same epitaph.
+        let mut hard = flow_app(None, vec![], vec![]);
+        hard.world = flat();
+        let mut p = crate::player::Player::spawn(&hard.world);
+        p.difficulty = 2;
+        hard.player = Some(p);
+        let mut guide = alive(NpcKind::Guide, 100.0);
+        guide.hp = 0;
+        hard.npcs.push(guide.clone());
+        on_town_npc_killed(&mut hard, &guide);
+        assert!(
+            hard.projectiles.slots().iter().any(|p| p.misc_text == text),
+            "an active hardcore player drops the tombstone"
         );
     }
 
-    /// I9-9 / `GetRidOfCultists` (`WorldGen.cs:86763-86776`): 437/438/379
+    /// I9-9 / `GetRidOfCultists` (`WorldGen.cs:88359-88372`): 437/438/379
     /// are deactivated by `StartImpendingDoom`; the white archer 380 and
     /// ordinary NPCs stay.
     #[test]
@@ -47027,9 +47335,9 @@ mod i_tail_tests {
     /// `f094_audit3_tests`.)
     #[test]
     fn i5_7_the_natural_spawn_window_drains_to_the_cull() {
-        // Zombie centre (9009, 120): active range x 4977..9041, screen rect
-        // x 8031..9987 — the player at (6000, 100) is inside the band and
-        // outside the refresh rect (`NPC.cs:78858-78859`).
+        // Zombie centre (9009, 120): active range x 4977..13041 (+/-4032),
+        // screen rect x 8031..9987 — the player at (6000, 100) is inside the
+        // band and outside the refresh rect (`NPC.cs:78858-78859`).
         let far = [(6000.0f32, 100.0f32, 20.0f32, 42.0f32)];
         let mut n = Npc::new(NpcKind::Zombie, 9000.0, 100.0, 1, 0.0);
         n.stamp_new_npc_window();
@@ -47088,7 +47396,7 @@ mod i_tail_tests {
             "the body is 1000 px from the player, the tail 4900"
         );
         // A segment that died earlier in the tick is `active = false` in the
-        // C# scan (`NPC.cs:78206` reads `Main.npc[n].active`), so the dead
+        // C# scan (`NPC.cs:79161-79172` reads `Main.npc[n].active`), so the dead
         // clone is NOT a candidate — the head itself is the anchor.
         let dead_body = Npc::new(NpcKind::TheDestroyerBody, 4500.0, 0.0, 1, 0.0);
         assert_eq!(
@@ -47116,10 +47424,18 @@ mod i_tail_tests {
     fn w5_world_order_f08_spawn_precedes_the_ai_loop() {
         let src = include_str!("npcs.rs");
         let spawn = src.find("spawn_npcs(app);").expect("the spawn call");
-        let ai = src
-            .find("for (i, n) in app.npcs.iter_mut().enumerate()")
-            .expect("the AI loop");
-        assert!(spawn < ai, "SpawnNPCs must precede UpdateWorld_NPCs");
+        // Anchor on the real per-slot AI loop (`n.slot = i;` is its first
+        // statement), NOT the buff/dot prepass which also opens with
+        // `for (i, n) in app.npcs.iter_mut().enumerate()`.
+        let prepass = src
+            .find("n.dot_stacks = dot_census.get(i);")
+            .expect("the buff prepass loop");
+        let ai = src.find("n.slot = i;").expect("the per-slot AI loop");
+        assert!(spawn < prepass, "SpawnNPCs must precede the buff prepass");
+        assert!(
+            spawn < ai,
+            "SpawnNPCs must precede UpdateWorld_NPCs (`Main.cs:18041` < `:18049`)"
+        );
     }
 
     /// W5-WORLD-ORDER F-14 (written, not run): the one-shot load wake-up pokes
@@ -47507,14 +47823,16 @@ mod f062_audit3_tests {
         // A 400x200 world: `CacheEnemy` rejects carriers within 640+16 /
         // 640+32 of a world edge (CoinLossRevengeSystem.cs:373), and a
         // 64-tile-wide world has no cacheable band at all; the carrier sits
-        // inside the insets.
+        // inside the insets, the player in the active band but outside the
+        // NPC's screen rect so the 1-tick window drains naturally
+        // (`NPC.cs:78867-78869`, `:78942-78945`).
         let world = flat_world(400, 200, 100.0);
         let mut app = app_with_flat_player(world, 10.0 * TILE_PX, 10.0 * TILE_PX);
         app.npc_timer = 10.0;
         let mut z = Npc::new(NpcKind::Zombie, 50.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
         z.hp = z.max_hp;
         z.extra_value = 2_000;
-        z.despawn_timer = 0;
+        z.despawn_timer = 1;
         app.npcs.push(z);
         update_npcs(&mut app, 1.0 / 60.0);
         assert!(
@@ -47525,27 +47843,42 @@ mod f062_audit3_tests {
         let m = &app.revenge_markers[0];
         assert_eq!(m.npc_type, 3, "the live type stays raw (Zombie 3)");
         assert_eq!(m.kind, NpcKind::Zombie, "no RespawnEnemyID row → kind kept");
-        // Folded segment family: DevourerBody 8 → RespawnEnemyID 7 (DevourerHead).
+        // The 8 -> 7 fold (`NPCID.cs:4492`: RespawnEnemyID[8] = 7) is pinned on
+        // the mapping itself: type 8 is in `DoesntDespawnToInactivity`
+        // (`NPC.cs:78748`), so C# CheckActive returns at `:78852` before the
+        // deactivate/CacheEnemy block (`:78947-78959`) and can never cache it.
+        assert_eq!(crate::revenge::respawn_enemy_id(8), 7);
+        assert_eq!(
+            crate::npc::kind_from_wire_id(7),
+            Some(NpcKind::DevourerHead),
+            "RespawnEnemyID folds 8 -> 7 (CoinLossRevengeSystem.cs:377-384)"
+        );
+        // A non-exempt folded family: DuneSplicerBody 511 -> 510
+        // (DuneSplicerHead) is NOT in `DoesntDespawnToInactivity`
+        // (`NPC.cs:78746-78809`), so CheckActive deactivates and caches it.
+        // The player is outside the ±2.1-screen active band (`:78858-78867`),
+        // so flag2 stays false and a positive timeLeft takes the normal
+        // `:78942-78959` path (no forced zero timer).
         let mut app2 =
-            app_with_flat_player(flat_world(400, 200, 100.0), 10.0 * TILE_PX, 10.0 * TILE_PX);
+            app_with_flat_player(flat_world(400, 200, 100.0), 5000.0, 100.0 * TILE_PX);
         app2.npc_timer = 10.0;
-        let mut body = Npc::new(NpcKind::DevourerBody, 50.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
+        let mut body = Npc::new(NpcKind::DuneSplicerBody, 50.0 * TILE_PX, 100.0 * TILE_PX, 1, 0.0);
         body.hp = body.max_hp;
         body.extra_value = 2_000;
-        body.despawn_timer = 0;
+        body.despawn_timer = Npc::NEW_NPC_TIME_LEFT;
         body.worm_inited = true;
-        body.seg_index = 0;
+        body.seg_index = 0; // realLife == whoAmI (the head's own carrier)
         app2.npcs.push(body);
         update_npcs(&mut app2, 1.0 / 60.0);
         let m2 = app2
             .revenge_markers
             .iter()
-            .find(|m| m.npc_type == 8)
-            .expect("the body cached under its live type");
+            .find(|m| m.npc_type == 511)
+            .expect("the non-exempt carrier cached under its live type");
         assert_eq!(
             m2.kind,
-            NpcKind::DevourerHead,
-            "RespawnEnemyID folds 8 -> 7 (CoinLossRevengeSystem.cs:377-384)"
+            NpcKind::DuneSplicerHead,
+            "RespawnEnemyID folds 511 -> 510 (CoinLossRevengeSystem.cs:377-384)"
         );
     }
 

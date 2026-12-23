@@ -100,6 +100,71 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
     }
 }
 
+/// `Main.sign[slot]` (`Sign.cs:5`): the occupied record at a slot, `None` for
+/// a null slot or an index past the store.
+pub fn get(slots: &[Option<WldSign>], slot: usize) -> Option<&WldSign> {
+    slots.get(slot).and_then(|s| s.as_ref())
+}
+
+/// Mutable twin of [`get`].
+pub fn get_mut(slots: &mut [Option<WldSign>], slot: usize) -> Option<&mut WldSign> {
+    slots.get_mut(slot).and_then(|s| s.as_mut())
+}
+
+/// `Sign.ReadSign`'s first scan (`Sign.cs:37-44`): the lowest slot holding the
+/// record at `(x, y)`.
+pub fn find_slot(slots: &[Option<WldSign>], x: i32, y: i32) -> Option<usize> {
+    slots
+        .iter()
+        .position(|s| s.as_ref().is_some_and(|s| s.x == x && s.y == y))
+}
+
+/// `Sign.ReadSign`'s create slot (`Sign.cs:46-58`): the FIRST null slot in
+/// `0..32000`, or `None` when the array is full. The caller fills the slot it
+/// returns (it is left `None` here; appending keeps the no-trailing-null
+/// invariant).
+pub fn alloc_slot(slots: &mut Vec<Option<WldSign>>) -> Option<usize> {
+    if let Some(i) = slots.iter().position(|s| s.is_none()) {
+        return Some(i);
+    }
+    if slots.len() >= MAX_SIGNS as usize {
+        return None;
+    }
+    slots.push(None);
+    Some(slots.len() - 1)
+}
+
+/// Drop trailing null slots: in C# every slot past the last record is null
+/// (`LoadSigns:2902-2905`), so trimming is the same observable state.
+pub fn trim(slots: &mut Vec<Option<WldSign>>) {
+    while matches!(slots.last(), Some(None)) {
+        slots.pop();
+    }
+}
+
+/// `Sign.KillSign` (`Sign.cs:13-22`): null EVERY slot at `(x, y)` in place —
+/// the slot index never shifts.
+pub fn kill_at(slots: &mut Vec<Option<WldSign>>, x: i32, y: i32) {
+    for s in slots.iter_mut() {
+        if s.as_ref().is_some_and(|s| s.x == x && s.y == y) {
+            *s = None;
+        }
+    }
+    trim(slots);
+}
+
+/// Write a record at a fixed slot (`Main.sign[slot] = ...`), zero-filling the
+/// gaps with null slots.
+pub fn set_slot(slots: &mut Vec<Option<WldSign>>, slot: usize, sign: WldSign) {
+    if slot >= MAX_SIGNS as usize {
+        return;
+    }
+    if slots.len() <= slot {
+        slots.resize_with(slot + 1, || None);
+    }
+    slots[slot] = Some(sign);
+}
+
 /// `LoadSigns:2866-2905`: the section's load fix-ups against the live world.
 /// Three passes, mirroring the C# one for one:
 /// 1. a record survives only if the tile at its position is active and is a
@@ -107,39 +172,44 @@ pub fn write(w: &mut Writer, data: &SectionData, _version: i32) {
 /// 2. the survivors are walked in slot order and a later sign on an already
 ///    seen position is nulled (`LoadSigns:2887-2901` — the first wins);
 /// 3. the tail past the last record is cleared (`LoadSigns:2902-2905`).
-/// Because the C# array is fully defined by this load, replacing the store
-/// wholesale (2+3) is exactly the C#'s array rewrite.
+/// The C# writes record `i` into `Main.sign[i]` (a dropped record leaves a
+/// NULL HOLE at its index), so the store is rebuilt slot-for-slot and trimmed.
 pub fn apply_loaded(world: &mut World, records: &[WldSign]) {
-    let mut kept: Vec<WldSign> = Vec::with_capacity(records.len());
+    let n = records.len().min(MAX_SIGNS as usize);
+    let mut kept: Vec<Option<WldSign>> = Vec::with_capacity(n);
     let mut seen: Vec<(i32, i32)> = Vec::new();
-    for sign in records {
+    for sign in &records[..n] {
         // `Tile tile = Main.tile[num2, num3]` (`LoadSigns:2871`): a position
         // outside the world has no tile, so it drops like a removed one. The
         // C# would throw (IndexOutOfRangeException / NullReferenceException)
         // and fail the load (`loadFailed`); this is the recorded hardening
         // deviation — see `docs/ANALYSIS.md` "Signs and plates".
         let Some(tile) = world.tile(sign.x, sign.y) else {
+            kept.push(None);
             continue;
         };
         if !tile.active() || !is_sign_tile(tile.kind) {
+            kept.push(None);
             continue; // `sign = null` (`LoadSigns:2882`)
         }
         if seen.contains(&(sign.x, sign.y)) {
+            kept.push(None);
             continue; // `Main.sign[j] = null` (`LoadSigns:2894`)
         }
         seen.push((sign.x, sign.y));
-        kept.push(sign.clone());
+        kept.push(Some(sign.clone()));
     }
+    trim(&mut kept);
     world.signs = kept;
 }
 
 /// `SaveSigns:1706-1719`'s filter over the live store: every stored sign is a
 /// non-null `Sign` whose text is a string (an empty text still rides the file
 /// — `Sign.ReadSign` creates signs with `text = ""`, `Sign.cs:52`). The store
-/// is dense, so this emits the live order (recorded deviation after a
-/// delete+add — see `docs/ANALYSIS.md` "Signs and plates").
+/// is a slot array, so this emits the occupied slots in slot order
+/// (`Main.sign[0..31999]` walk).
 pub fn from_world(world: &World) -> Vec<WldSign> {
-    world.signs.clone()
+    world.signs.iter().flatten().cloned().collect()
 }
 
 pub fn empty(data: &SectionData) -> bool {
@@ -288,7 +358,7 @@ mod tests {
         );
         assert_eq!(
             world.signs,
-            vec![sign("first", 3, 3)],
+            vec![Some(sign("first", 3, 3))],
             "the first record on a position wins; (9,9) is not a sign tile"
         );
     }
@@ -316,7 +386,7 @@ mod tests {
         );
         assert_eq!(
             world.signs,
-            vec![sign("first", 3, 3), sign("second", 4, 3)],
+            vec![Some(sign("first", 3, 3)), Some(sign("second", 4, 3))],
             "the first record on a position wins"
         );
     }
@@ -332,9 +402,9 @@ mod tests {
             ..Default::default()
         };
         world.tiles[i].flags |= FLAG_ACTIVE;
-        world.signs = vec![sign("stale", 20, 20)];
+        world.signs = vec![Some(sign("stale", 20, 20))];
         apply_loaded(&mut world, &[sign("fresh", 3, 3)]);
-        assert_eq!(world.signs, vec![sign("fresh", 3, 3)]);
+        assert_eq!(world.signs, vec![Some(sign("fresh", 3, 3))]);
     }
 
     #[test]
@@ -417,25 +487,38 @@ mod tests {
     }
 
     #[test]
-    fn the_dense_store_order_after_delete_and_add_is_the_recorded_deviation() {
+    fn a_null_hole_from_a_dropped_record_keeps_its_slot_on_load() {
+        // `LoadSigns:2866-2884` writes record `i` into `Main.sign[i]`: a
+        // dropped record leaves a NULL HOLE, later records keep their index.
+        let mut world = world_with(3, 3, true);
+        apply_loaded(&mut world, &[sign("dropped", 9, 9), sign("kept", 3, 3)]);
+        assert_eq!(world.signs, vec![None, Some(sign("kept", 3, 3))]);
+        assert_eq!(find_slot(&world.signs, 3, 3), Some(1), "slot 1 survives");
+    }
+
+    #[test]
+    fn the_store_keeps_stable_slots_after_delete_and_add() {
         // C# `Main.sign` slots stay stable (`KillSign` nulls in place,
-        // `ReadSign` reuses the lowest null slot), so A,B,C -> delete B ->
-        // create D writes A,D,C; the port's dense Vec emits A,C,D (recorded
-        // deviation in `docs/ANALYSIS.md`, audit4 c29840).
+        // `ReadSign` reuses the lowest null slot): A,B,C -> delete B ->
+        // create D -> D claims slot 1, C stays slot 2, the writer emits
+        // A,D,C in slot order (audit4 c21259/c21260).
         let mut world = World::new("t".into(), 8, 8);
-        for (x, y) in [(1, 1), (2, 1), (3, 1)] {
-            let i = world.index(x, y);
-            world.tiles[i] = Tile {
-                kind: 55,
-                ..Default::default()
-            };
-            world.tiles[i].flags |= FLAG_ACTIVE;
-        }
-        world.signs = vec![sign("A", 1, 1), sign("B", 2, 1), sign("C", 3, 1)];
-        world.signs.remove(1);
-        world.signs.push(sign("D", 3, 1));
-        let emitted = from_world(&world);
-        assert_eq!(emitted, vec![sign("A", 1, 1), sign("C", 3, 1), sign("D", 3, 1)]);
+        world.signs = vec![
+            Some(sign("A", 1, 1)),
+            Some(sign("B", 2, 1)),
+            Some(sign("C", 3, 1)),
+        ];
+        kill_at(&mut world.signs, 2, 1); // Sign.KillSign nulls slot 1 in place
+        assert_eq!(world.signs, vec![Some(sign("A", 1, 1)), None, Some(sign("C", 3, 1))]);
+        let slot = alloc_slot(&mut world.signs).expect("a free slot");
+        assert_eq!(slot, 1, "Sign.ReadSign reuses the first null slot");
+        world.signs[slot] = Some(sign("D", 4, 1));
+        assert_eq!(from_world(&world), vec![
+            sign("A", 1, 1),
+            sign("D", 4, 1),
+            sign("C", 3, 1),
+        ]);
+        assert_eq!(find_slot(&world.signs, 3, 1), Some(2), "C never shifted");
     }
 
     #[test]

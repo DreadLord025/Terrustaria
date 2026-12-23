@@ -850,7 +850,7 @@ impl App {
             text: text.clone(),
             color: net::Rgb(color[0], color[1], color[2]),
         };
-        self.chat.new_text(text, color);
+        self.chat.new_text_rng(text, color, self.rngs.global());
         server.broadcast(&S2c::NetModule {
             module: crate::app::netmodules::module_id::TEXT,
             body: sm.encode(),
@@ -2143,15 +2143,15 @@ impl App {
                 if idx < 0 {
                     return; // `num118 >= 0` (`:2370`)
                 }
-                let idx = idx as usize;
-                let (text, px, py) = {
-                    let s = &self.world.signs[idx];
-                    (s.text.clone(), s.x as i16, s.y as i16)
+                let slot = idx as usize;
+                let Some(s) = tr_core::wld::sections::signs::get(&self.world.signs, slot) else {
+                    return; // `Main.sign[num115]` was just created by ReadSign
                 };
+                let (text, px, py) = (s.text.clone(), s.x as i16, s.y as i16);
                 server.send(
                     id,
                     &S2c::SignData(net::SignData {
-                        sign: idx as i16,
+                        sign: slot as i16,
                         x: px,
                         y: py,
                         text,
@@ -2164,25 +2164,31 @@ impl App {
             // when it changed (`MessageBuffer.cs:2376-2405`).
             C2s::SignData(sd) => {
                 if sd.sign < 0 || sd.sign >= crate::signs::MAX_SIGNS {
-                    return; // `num58 >= 0 && num58 < 32000` (`:2384`)
+                    return; // `num35 >= 0 && num35 < 32000` (`:2459`)
                 }
-                let idx = sd.sign as usize;
-                let old = self.world.signs.get(idx).map(|s| s.text.clone());
-                let landed = crate::signs::text_sign(
+                // The wire `sign` IS the C# slot id (`Main.sign[num35]`):
+                // `MessageBuffer.cs:2463-2469` reads the old text, replaces the
+                // slot with a fresh Sign at the wire x/y, then runs TextSign
+                // (which nulls the slot again when the tile is not a live sign).
+                let slot = sd.sign as usize;
+                let old = tr_core::wld::sections::signs::get(&self.world.signs, slot)
+                    .map(|s| s.text.clone());
+                tr_core::wld::sections::signs::set_slot(
+                    &mut self.world.signs,
+                    slot,
+                    tr_core::wld::sections::WldSign {
+                        text: String::new(),
+                        x: sd.x as i32,
+                        y: sd.y as i32,
+                    },
+                );
+                crate::signs::text_sign(
                     &mut self.world,
-                    idx,
+                    slot,
                     sd.x as i32,
                     sd.y as i32,
                     sd.text.clone(),
-                ); // `:2391-2394`
-                // `MessageBuffer.cs:2466-2469`: the record is rebuilt with the
-                // message's x/y before `TextSign`, so the coords are adopted.
-                if landed {
-                    if let Some(s) = self.world.signs.get_mut(idx) {
-                        s.x = sd.x as i32;
-                        s.y = sd.y as i32;
-                    }
-                }
+                ); // `:2469`
                 if old.as_deref() != Some(sd.text.as_str()) {
                     server.broadcast_except(
                         &S2c::SignData(net::SignData {
@@ -7863,17 +7869,19 @@ impl App {
                     && fy % 36 == 0
                 {
                     if let Some((ox, oy)) = crate::signs::origin(world, tx, ty) {
-                        if let Some(idx) = world
-                            .signs
-                            .iter()
-                            .position(|s| s.x == ox && s.y == oy)
+                        if let Some(slot) =
+                            tr_core::wld::sections::signs::find_slot(&world.signs, ox, oy)
                         {
-                            signs.push(net::BlockSign {
-                                index: idx as i16,
-                                x: ox as i16,
-                                y: oy as i16,
-                                text: world.signs[idx].text.clone(),
-                            });
+                            if let Some(rec) =
+                                tr_core::wld::sections::signs::get(&world.signs, slot)
+                            {
+                                signs.push(net::BlockSign {
+                                    index: slot as i16,
+                                    x: ox as i16,
+                                    y: oy as i16,
+                                    text: rec.text.clone(),
+                                });
+                            }
                         }
                     }
                 }
@@ -8078,23 +8086,22 @@ impl App {
             if s.index < 0 || s.index >= crate::signs::MAX_SIGNS {
                 continue; // `num5 >= 0 && num5 < 32000` (`:2440`)
             }
-            // The port's `Main.sign` is a dense Vec (slot gaps collapse), so
-            // the host's `enumerate()` slot id is NOT a client position -
-            // applying by index overwrites whatever sign happens to sit at
-            // that position. The trailer carries x/y, so resolve the record
-            // by its coordinates (the dense-Vec deviation from C#'s stable
-            // `Main.sign[num5]` slot write, `docs/ANALYSIS.md`). C#
+            // The wire `sign` IS the C# slot id (`Main.sign[num5]`):
             // `DecompressTileBlock_Inner` (`NetMessage.cs:2566-2583`) stores
-            // `text`/`x`/`y` unconditionally: no tile-liveness check and no
-            // `Sign.TextSign` null-out, so the record is kept even when the
-            // tile is not a live sign tile.
-            let (sx, sy) = (s.x as i32, s.y as i32);
-            let Some(idx) = crate::signs::find_or_create(&mut world.signs, sx, sy) else {
-                continue;
-            };
-            if let Some(rec) = world.signs.get_mut(idx) {
-                rec.text = s.text.clone();
-            }
+            // the trailer `text`/`x`/`y` unconditionally at that slot — no
+            // tile-liveness check and no `Sign.TextSign` null-out, so the
+            // record is kept even when the tile is not a live sign tile.
+            // The port's `World.signs` mirrors the fixed 32000-slot array, so
+            // the slot id is written directly (c21259/c21260).
+            tr_core::wld::sections::signs::set_slot(
+                &mut world.signs,
+                s.index as usize,
+                tr_core::wld::sections::WldSign {
+                    text: s.text.clone(),
+                    x: s.x as i32,
+                    y: s.y as i32,
+                },
+            );
         }
         for e in &block.tile_entities {
             world.tile_entities.add_net(e.clone());
@@ -8843,7 +8850,7 @@ impl App {
             let text = crate::lang::text_args("LegacyMultiplayer.19", &[name.clone()]);
             let color = [255u8, 240u8, 20u8];
             if self.player.is_some() {
-                self.chat.new_text(text.clone(), color);
+                self.chat.new_text_rng(text.clone(), color, self.rngs.global());
             }
             let sm = crate::app::netmodules::ServerMessage {
                 author: 255,
@@ -9073,7 +9080,7 @@ impl App {
                 let text = crate::lang::text_args("LegacyMultiplayer.20", &[name]);
                 let color = [255u8, 240u8, 20u8];
                 if self.player.is_some() {
-                    self.chat.new_text(text.clone(), color);
+                    self.chat.new_text_rng(text.clone(), color, self.rngs.global());
                 }
                 let sm = crate::app::netmodules::ServerMessage {
                     author: 255,
@@ -10952,20 +10959,23 @@ impl App {
                     return; // `num35 >= 0 && num35 < 32000` (`:2459`)
                 }
                 let (sx, sy) = (sd.x as i32, sd.y as i32);
-                // `Main.sign[num35]` is a stable slot in C#; the port's dense Vec
-                // index is NOT the C# slot (netglue section trailer note), so
-                // resolve the record by the wire coordinates and adopt x/y
-                // (`:2466-2469`: `Main.sign[num35] = new Sign(); .x = x2; .y = y2`).
-                let Some(idx) = crate::signs::find_or_create(&mut self.world.signs, sx, sy) else {
-                    return;
-                };
-                if let Some(s) = self.world.signs.get_mut(idx) {
-                    s.x = sx;
-                    s.y = sy;
-                }
+                // The wire `sign` IS the C# slot id (`Main.sign[num35]`):
+                // `MessageBuffer.cs:2463-2478` replaces the slot with a fresh
+                // Sign at the wire x/y, then runs `Sign.TextSign` (which nulls
+                // the slot when the tile is not a live sign tile).
+                let slot = sd.sign as usize;
+                tr_core::wld::sections::signs::set_slot(
+                    &mut self.world.signs,
+                    slot,
+                    tr_core::wld::sections::WldSign {
+                        text: String::new(),
+                        x: sx,
+                        y: sy,
+                    },
+                );
                 let landed = crate::signs::text_sign(
                     &mut self.world,
-                    idx,
+                    slot,
                     sx,
                     sy,
                     sd.text.clone(),
@@ -10974,7 +10984,7 @@ impl App {
                 // the sign (the quiet bit suppresses it): `OpenSign` plays
                 // Menu_Open once and latches `Player.sign` + npcChatText.
                 if landed && sd.sender as u32 == self.local_id && (sd.flags & 1) == 0 {
-                    crate::signs::open_sign(self, idx as i32);
+                    crate::signs::open_sign(self, slot as i32);
                 }
             }
             // `case 50` — a player's buff ids (`MessageBuffer.cs:2529-2556`):
@@ -21769,14 +21779,14 @@ mod handshake_tests {
         assert_eq!(back, range);
     }
 
-    /// L7-3 review + audit 4 c3276: the `10` sign trailer's slot id is a host
-    /// `Main.sign` slot, which has no dense equivalent in the port store.
-    /// Applying by that id writes to an unrelated Vec position, so the apply
-    /// resolves by x/y — the documented dense-Vec deviation from C#'s stable
-    /// `Main.sign[num5]` slot write (`NetMessage.cs:2573-2582`). C# stores
-    /// `x`/`y`/`text` unconditionally (no tile check, no `Sign.TextSign`), so
-    /// a trailer entry over a non-sign cell must still materialise. Two signs
-    /// streamed in reverse slot order keep both their coordinates and texts.
+    /// L7-3 review + audit 4 c21259/c21260: the `10` sign trailer's `index` IS
+    /// the C# `Main.sign[num5]` slot (`NetMessage.cs:2566-2583`). The port's
+    /// `World.signs` mirrors the fixed 32000-slot array, so the apply writes
+    /// the record directly at that slot id (no x/y lookup, no shifting).
+    /// C# stores `x`/`y`/`text` unconditionally (no tile check, no
+    /// `Sign.TextSign`), so a trailer entry over a non-sign cell must still
+    /// materialise. Two signs streamed in reverse slot order keep their slots
+    /// and texts.
     #[test]
     fn the_tile_trailer_places_signs_by_coords_not_stream_order() {
         use net::{BlockSign, TileBlock};
@@ -21822,6 +21832,7 @@ mod handshake_tests {
             app.world
                 .signs
                 .iter()
+                .flatten()
                 .find(|s| s.x == x && s.y == y)
                 .map(|s| s.text.as_str())
         };
@@ -21842,6 +21853,7 @@ mod handshake_tests {
             app.world
                 .signs
                 .iter()
+                .flatten()
                 .find(|s| s.x == 7 && s.y == 7)
                 .map(|s| s.text.as_str()),
             Some("C"),
@@ -30774,7 +30786,9 @@ mod message_family_tests {
             }
         }
         let idx = crate::signs::find_or_create(&mut host_app.world.signs, 3, 2).unwrap();
-        host_app.world.signs[idx].text = "ahoy".into();
+        tr_core::wld::sections::signs::get_mut(&mut host_app.world.signs, idx)
+            .unwrap()
+            .text = "ahoy".into();
         let before = client_app.audio.played_count();
         // The client asks (`46`); the host answers `47` to the asker.
         if let NetRole::Client(client) = &client_app.net {
@@ -30792,8 +30806,14 @@ mod message_family_tests {
         }
         assert!(opened, "the 47 answer opened the sign (:2475-2478)");
         let p = client_app.player.as_ref().unwrap();
-        assert_eq!(p.sign, 0, "the dense-store index");
-        assert_eq!(client_app.world.signs[0].text, "ahoy", "TextSign (:2469)");
+        assert_eq!(p.sign, 0, "the stable slot index");
+        assert_eq!(
+            tr_core::wld::sections::signs::get(&client_app.world.signs, 0)
+                .expect("slot 0")
+                .text,
+            "ahoy",
+            "TextSign (:2469)"
+        );
         assert_eq!(client_app.npc_chat_text, "ahoy", "`:33869`");
         assert_eq!(client_app.audio.played_count(), before + 1, "`:33867` once");
         // The flags bit set: the host pushes a quiet `47` — the record
@@ -30817,7 +30837,12 @@ mod message_family_tests {
         for _ in 0..60 {
             host_app.poll_net();
             client_app.poll_net();
-            landed = client_app.world.signs.first().is_some_and(|r| r.text == "quiet");
+            landed = client_app
+                .world
+                .signs
+                .first()
+                .and_then(|r| r.as_ref())
+                .is_some_and(|r| r.text == "quiet");
             if landed {
                 break;
             }
@@ -34532,7 +34557,9 @@ mod f213_fix_tests {
         }
         let idx = crate::signs::find_or_create(&mut host_app.world.signs, 3, 2)
             .expect("the sign store has room");
-        host_app.world.signs[idx].text = "old".into();
+        tr_core::wld::sections::signs::get_mut(&mut host_app.world.signs, idx)
+            .unwrap()
+            .text = "old".into();
         // Drain any residual frames before capturing the relay.
         while second.net_events_for_test().is_some() {}
         while client_app.net_events_for_test().is_some() {}

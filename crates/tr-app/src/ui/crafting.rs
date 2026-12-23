@@ -7,7 +7,7 @@
 //! indicator. The grid's entries are live (i46 craft): each cell runs the
 //! `ItemGrid.DrawSlot` machine through [`super::crafting_grid`] (W4-f23
 //! wiring) — the hover gate, the `Available` tint and the selected-recipe
-//! `Inventory_Back24` overlay (`NewCraftingUI.cs:55-75`, `ItemSlot.cs:2371-2374`).
+//! `Inventory_Back24` overlay (`NewCraftingUI.cs:55-75`, `ItemSlot.cs:2355-2358`).
 //!
 //! Geometry: children are laid out against their parent's *inner* dimensions
 //! (`UIElement.cs:287` `Recalculate`), i.e. the outer rect offset by the padding.
@@ -1037,7 +1037,7 @@ pub fn panel_hit(screen: Vec2, lookups: &assets::Lookups, mouse: Vec2) -> bool {
 /// (`:196`, `int?` — the port derives it from `Main.focusRecipe` via
 /// `availableRecipe[focusRecipe]`, `OnActivate` `:904`) and `inventory_back`
 /// is `Main.inventoryBack`, the selected-cell overlay's tint
-/// (`ItemSlot.cs:2373`). `scroll` is the live `UIScrollbar.ViewPosition`
+/// (`ItemSlot.cs:2357`). `scroll` is the live `UIScrollbar.ViewPosition`
 /// (`UIList.cs:181` lifts the grid by it) and `scroll_hover` is the
 /// `_isDragging || _isHoveringOverHandle` latch (`UIScrollbar.cs:122`).
 #[allow(clippy::too_many_arguments)]
@@ -1201,12 +1201,12 @@ pub fn draw(
         if d.hovered {
             hovered_entry = Some(entry);
         }
-        // `ItemSlot.Draw`'s context-41 background (`ItemSlot.cs:2298-2302`,
-        // `:2340-2343`, `:2355`): `Inventory_Back18` at the hitbox's TopLeft,
+        // `ItemSlot.Draw`'s context-41 background (`ItemSlot.cs:2279-2284`,
+        // `:2324-2327`, `:2355-2358`): `Inventory_Back18` at the hitbox's TopLeft,
         // tint `ShiftBlueToCyanTheme((16,36,56,180)*0.9f)` × lightColor — the
         // DrawSlot lightColor is `entry.Available ? White : DisabledSlotColor`
         // (`NewCraftingUI.cs:74`), multiplied per-channel `(a*b)/255`
-        // (`Utils.MultiplyRGBA`, `Utils.cs:1995-1998`). `Main.inventoryScale = 3465/4095`
+        // (`Utils.MultiplyRGBA`, `Utils.cs:2108-2111`). `Main.inventoryScale = 3465/4095`
         // (`UIDynamicItemCollection.cs:40`) makes the 52 px sheet exactly
         // 44 px — the cell fills its hitbox, no stretch.
         let back_tint = color::tint(color::multiply_rgba(
@@ -1232,7 +1232,7 @@ pub fn draw(
         );
         // `DrawSelectionHighlightForGridSlot` (`:66`) → the context-41
         // `Inventory_Back24` overlay in `Main.inventoryBack`
-        // (`ItemSlot.cs:2371-2374`), at the slot position × inventoryScale.
+        // (`ItemSlot.cs:2355-2358`), at the slot position × inventoryScale.
         if d.grid_selection_highlight {
             draw_grid_selection_overlay(r, lookups, cell, inventory_back);
         }
@@ -1251,9 +1251,9 @@ pub fn draw(
             });
         if icon.is_some() {
             // K2-15 — the shared `DrawItemIcon` pass: the animation frame
-            // (`ItemSlot.cs:2856-2865`), the `GetItemLight` pulse/disco tint
-            // and scale (`:2874/2961-2976`) and the `GetAlpha` chain
-            // (`:2881`). The tint is the slot's `lightColor` (`:2340-2343`).
+            // (`ItemSlot.cs:2862-2871`), the `GetItemLight` pulse/disco tint
+            // and scale (`:3785-3797`) and the `GetAlpha` chain
+            // (`:2887`). The tint is the slot's `lightColor` (`:2324-2327`).
             let product = crate::item::ItemSlot {
                 kind: recipe.create.0,
                 name: "",
@@ -1277,7 +1277,7 @@ pub fn draw(
         } else {
             // Items without an extracted sprite (the atlas carries only the
             // world's used tile frames): a grey placeholder standing in for
-            // `DrawItemIcon`. `ItemSlot.cs:2515` draws the sprite at
+            // `DrawItemIcon`. `ItemSlot.cs:2506` draws the sprite at
             // `position + vector / 2` with `inventoryScale` and the 32 px
             // `sizeLimit`, so the placeholder is a `32 * scale` box centred on
             // the cell — not a fixed 32 px box at `cell + 6` (only correct at
@@ -1293,7 +1293,7 @@ pub fn draw(
                 [0.5; 4],
             );
         }
-        // `ItemSlot.cs:2697-2706`: a `create.stack > 1` product draws its count
+        // `ItemSlot.cs:2689-2700`: a `create.stack > 1` product draws its count
         // in the cell's bottom-right (the port passed an empty slot before, so
         // the number was always absent — K2-4). The tint is the same
         // White-vs-DisabledSlotColor lightColor as the icon.
@@ -1370,7 +1370,7 @@ pub fn draw(
 }
 
 /// The selected-recipe cell's `Inventory_Back24` overlay
-/// (`ItemSlot.cs:2371-2374`): `context == 41 &&
+/// (`ItemSlot.cs:2355-2358`): `context == 41 &&
 /// ItemSlot.DrawSelectionHighlightForGridSlot` draws the sheet at the slot
 /// position in `Main.inventoryBack` at `Main.inventoryScale`. The grid's
 /// scale is 3465/4095 = 11/13 (`UIDynamicItemCollection.cs:40`), so the 52 px
@@ -1483,42 +1483,17 @@ pub(crate) fn recipe_process_groups_for_text(recipe: &crate::craft::Recipe, kind
 /// `Recipe.cs:499-533`: the `NPCName.*` / `Misc.*` / `ItemName.*` keys and
 /// the `Lang.misc[i]` rows).
 fn recipe_group_text(id: u16) -> Option<String> {
-    let name = match id {
-        0 => crate::lang::text("NPCName.Bird"),
-        1 => crate::lang::text("NPCName.Scorpion"),
-        2 => crate::lang::text("NPCName.Squirrel"),
-        3 => crate::lang::misc(85), // Lang.misc[85].Key
-        4 => crate::lang::misc(86),
-        5 => crate::lang::misc(87),
-        6 => crate::lang::misc(88),
-        7 => crate::lang::misc(95),
-        8 => crate::lang::misc(105),
-        9 => crate::lang::text("NPCName.Turtle"), // Lang.GetNPCNameValue(616)
-        10 => crate::lang::text("Misc.Macaw"),
-        11 => crate::lang::text("Misc.Cockatiel"),
-        12 => crate::lang::text("Misc.CloudBalloon"),
-        13 => crate::lang::text("Misc.BlizzardBalloon"),
-        14 => crate::lang::text("Misc.SandstormBalloon"),
-        15 => crate::lang::text("Misc.CritterGuides"),
-        16 => crate::lang::text("Misc.NatureGuides"),
-        17 => crate::lang::text("Misc.Seashells"),
-        18 => crate::lang::text("Misc.Fruit"),
-        19 => crate::lang::text("Misc.Balloon"),
-        20 => crate::lang::text("ItemName.CobaltBar"),
-        21 => crate::lang::text("ItemName.MythrilBar"),
-        22 => crate::lang::text("ItemName.AdamantiteBar"),
-        23 => crate::lang::text("Misc.GemCritter"),
-        24 => crate::lang::text("ItemName.MagicMirror"),
-        25 => crate::lang::text("ItemName.Wood"),
-        26 => crate::lang::text("ItemName.StoneBlock"),
-        27 => crate::lang::text("ItemName.SandBlock"),
-        28 => crate::lang::text("ItemName.IronBar"),
-        29 => crate::lang::text("ItemName.SilverBar"),
-        30 => crate::lang::text("ItemName.GoldBar"),
-        31 => crate::lang::misc(51),
-        32 => crate::lang::misc(38),
-        33 => crate::lang::text("Misc.Jellyfish"),
-        _ => return None,
+    // The single source of the group keys is `craft::GROUPS` (`key` quotes the
+    // C# `RecipeGroup` ctor argument: a descriptor key, `Lang.misc[i]`, or
+    // `Lang.GetNPCNameValue(616)` -> `NPCName.Turtle`).
+    let key = crate::craft::group(id)?.key;
+    let name = if let Some(rest) = key.strip_prefix("Lang.misc[") {
+        let i: usize = rest.strip_suffix(']')?.parse().ok()?;
+        crate::lang::misc(i)
+    } else if key == "Lang.GetNPCNameValue(616)" {
+        crate::lang::text("NPCName.Turtle")
+    } else {
+        crate::lang::text(key)
     };
     Some(crate::lang::text_args("CombineFormat.RecipeGroup", &[name]))
 }
@@ -1656,7 +1631,7 @@ fn draw_detail_area(
     if guide_mode {
         // `DrawRecipeSlot(spriteBatch, Main.guideItem, 7, vector + (0,58), true, 1f)`
         // (`:441`). `DrawRecipeSlot` draws with `Main.inventoryBack = Color.White *
-        // (191f / 255f)` (`:560`), which context 7 picks up (`ItemSlot.cs:2149`).
+        // (191f / 255f)` (`:560`), which context 7 picks up (`NewCraftingUI.cs:565-571`).
         let guide_tint = [191.0 / 255.0; 4];
         slot::draw_slot(
             r,
@@ -1732,7 +1707,7 @@ fn draw_detail_area(
     // `DrawRecipeSlot`'s `lightColor` = `recipeEntry.Available ? White :
     // DisabledSlotColor` (`NewCraftingUI.cs:456,563`). Context 42 builds the
     // cyan `Inventory_Back18` tint and then multiplies it by `lightColor`
-    // (`ItemSlot.cs:2270-2272,2340-2343`), so the BACKGROUND must be the
+    // (`ItemSlot.cs:2248-2257,2324-2327`), so the BACKGROUND must be the
     // multiplied colour too — not the plain cyan (K2-2 review).
     let light_rgba = if entry.available() {
         [255, 255, 255, 255]
@@ -1747,7 +1722,7 @@ fn draw_detail_area(
 
     // The craft slot (`:456`): `DrawRecipeSlot(..., recipe.createItem, 42, vector,
     // ..., 1f)` — the `Inventory_Back18` crafting tint already multiplied by
-    // `lightColor` (`:563`, `ItemSlot.cs:2340-2343`).
+    // `lightColor` (`:563`, `ItemSlot.cs:2324-2327`).
     slot::draw_slot(
         r,
         lookups,
@@ -1767,7 +1742,7 @@ fn draw_detail_area(
     );
 
     // The product icon (`:456`, `recipe.createItem`) at the 44 px slot, then the
-    // stack count (`ItemSlot.cs:2697-2706`) for a `create.stack > 1` product.
+    // stack count (`ItemSlot.cs:2689-2700`) for a `create.stack > 1` product.
     let cell = [dx, dy, 52.0 * GRID_INVENTORY_SCALE, 52.0 * GRID_INVENTORY_SCALE];
     draw_recipe_product(
         r,
@@ -1826,15 +1801,15 @@ fn draw_detail_area(
         };
         let mat_light = color::tint(mat_light_rgba);
         // Context 43 overwrites `color2` with the same cyan Back18 tint as 42
-        // (`ItemSlot.cs:2264-2277`) and then applies `* lightColor`
-        // (`:2340-2343`). `Main.inventoryBack`'s 191-gray is NOT used here.
+        // (`ItemSlot.cs:2248-2257`) and then applies `* lightColor`
+        // (`:2324-2327`). `Main.inventoryBack`'s 191-gray is NOT used here.
         let mat_back = color::tint(color::multiply_rgba(
             color::shift_blue_to_cyan(color::mul([16, 36, 56, 180], 0.9)),
             mat_light_rgba,
         ));
         // The background only: the icon + required stack are drawn manually so
         // their tint is `lightColor` (White / DisabledSlotColor) — context 43
-        // multiplies the ICON by `lightColor` too (`ItemSlot.cs:2111-2114`),
+        // multiplies the ICON by `lightColor` too (`ItemSlot.cs:2089-2091`),
         // while `slot::draw_slot` hardcodes White for non-hotbar contexts.
         slot::draw_slot(
             r,
@@ -1855,7 +1830,7 @@ fn draw_detail_area(
         );
         let mat_cell = [pos[0], pos[1], 52.0 * scale, 52.0 * scale];
         draw_recipe_product(r, lookups, req.item, mat_cell, scale, mat_light, pulse);
-        // `ItemSlot.Draw`'s context-43 stack text (`ItemSlot.cs:2697-2706`):
+        // `ItemSlot.Draw`'s context-43 stack text (`ItemSlot.cs:2689-2700`):
         // the authored requirement count lives on `requiredItem[j].stack`.
         if req.stack > 1 {
             draw_stack_count(
@@ -2797,7 +2772,7 @@ mod tests {
 
     #[test]
     fn indicator_bars_stack_the_fade_then_the_solid_bar() {
-        // `Utils.cs:2737-2744` at the default toggle (42, 285): k = 16..=1 puts
+        // `Utils.cs:2897-2908` at the default toggle (42, 285): k = 16..=1 puts
         // `32 x 2` bars from y = 285 down to y = 300, then the `32 x 4` solid bar.
         let bars = indicator_bars(42.0, 285.0);
         assert_eq!(bars.len(), 17);

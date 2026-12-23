@@ -3452,10 +3452,11 @@ fn death_bursts(
         // leading gores 76/77 (each a Next(−20,21) X/Y velocity pair + the
         // kicks, fixed types); 20× dust-31 alpha 100 scale 1.5 vel×1.4;
         // 10 PAIRS dust-6 alpha 100 (scale 2.5 noGravity vel×5, then scale
-        // 1.5 vel×3 GRAVITY); 4 corner gores Next(61,64) + kicks. The head
-        // and corner gores (`:77346-77351`, `:77369-77388`) are
-        // `gore_death_arms`'s 281 arm (`tombstone_head_gores` +
-        // `corner_gores` 1.0), not censused here. The damage>0 128-resize +
+        // 1.5 vel×3 GRAVITY); 4 corner gores Next(61,64) + kicks. The two
+        // head gores 76/77 (`:77346-77351`) run BEFORE this dust (emitted
+        // inline in the death hook ahead of the inline drain, c18903); the
+        // corner gores (`:77369-77388`) are `gore_death_arms`'s 281 arm
+        // (`corner_gores` 1.0), not censused here. The damage>0 128-resize +
         // Damage draw nothing and ride `ProjectilePool::bunny_kill_tail`'s
         // (`:77389-77402`).
         281 => {

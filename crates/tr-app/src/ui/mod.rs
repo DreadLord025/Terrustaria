@@ -1153,7 +1153,7 @@ pub fn draw_hud(
     // container's per-slot glow time/hue, threaded to the bank/vault grid
     // (contexts 4/32) and the world-chest panel (context 3).
     glow: Option<&crate::ui::glow::GlowState>,
-    // `Main.DrawPVPIcons`'s inputs (`Main.cs:42654`): the net mode / seed gates,
+    // `Main.DrawPVPIcons`'s inputs (`Main.cs:43787-43870`): the net mode / seed gates,
     // the local player's `hostile` + `team` and the `teamCooldown` timer.
     pvp: &chrome::PvpIconState,
     // `Player.hideVisibleAccessory` — the accessory visible/hidden ticks beside
@@ -1168,7 +1168,7 @@ pub fn draw_hud(
     stack_to_chests_mode: u8,
     all_chest_stack_hover: &mut bool,
     inventory_sort_hover: &mut bool,
-    // The hotbar-lock + builder-accessory icons (`Main.cs:42479-42596`,
+    // The hotbar-lock + builder-accessory icons (`Main.cs:43612-43649`,
     // `:47575-47588`, W4-g21 batch 5 hosts 71/72/73).
     hb_locked: bool,
     unlocked_biome_torches: bool,
@@ -1570,14 +1570,14 @@ pub fn draw_hud(
             }
         }
     }
-    // `DrawInterface_25_...` (`Main.cs:43181`): the classic life / mana / breath
+    // `DrawInterface_25_ResourceBars` (`Main.cs:46913`): the classic life / mana / breath
     // resources are the first interface layer AFTER the world-anchored bubbles
     // (1_1/2/19), before the inventory (27) and the hotbar (30). The breath
     // meter's anchor walk reads the inventory / options / fancy-UI state
-    // (`Main.DrawInterface_Resources_Breath`, `Main.cs:43422-43438`).
-    // `Main.cs:43186` gates the whole pass on
+    // (`Main.DrawInterface_Resources_Breath`, `Main.cs:44551`).
+    // `Main.cs:44325` gates the whole pass on
     // `!ingameOptionsWindow && !playerInventory && !inFancyUI`; with the bestiary
-    // open the bars are drawn AFTER the fancy state instead (`:43184-43190`
+    // open the bars are drawn AFTER the fancy state instead (`:44318-44329`
     // vs `IngameFancyUI.cs:204-223`). K10-9/K10-15.
     // c22835 — `Main.inFancyUI` (`Main.cs:44325`): in this branch the port's
     // fancy-UI states are the emote wheel (`UIEmotesMenu` opened through
@@ -1599,7 +1599,7 @@ pub fn draw_hud(
             // `Main.ingameOptionsWindow` — the options panel's open flag.
             options_window_open,
             // `Main.inFancyUI` — the emote wheel re-anchors the breath meter
-            // to `screenHeight - 64` (`Main.cs:43422-43438`).
+            // to `screenHeight - 64` (`Main.cs:44551-44610`).
             in_fancy_ui,
         );
         // `Main.cs:44325` gates the buff row on `!ingameOptionsWindow &&
@@ -1617,7 +1617,7 @@ pub fn draw_hud(
                 vampire_seed,
                 ignore_mouse_interface,
             );
-            // `DrawInterface_Resources_Buffs`' tail (`Main.cs:43234-43251`): the
+            // `DrawInterface_Resources_Buffs`' tail (`Main.cs:44369-44390`): the
             // hovered buff's name and description through `MouseTextHackZoom`; the
             // Monster Banner (147) also flips `Main.bannerMouseOver` on so the
             // tooltip appends every owned banner's NPC name (`:21360-21388`).
@@ -1626,7 +1626,7 @@ pub fn draw_hud(
                 if b > 0 {
                     let name = crate::lang::buff_name(b);
                     let tooltip = resources::buff_tooltip(p, b);
-                    // `Main.cs:43239-43246`: the melee buffs use rarity -10 (the
+                    // `Main.cs:44382-44385`: the melee buffs use rarity -10 (the
                     // green `MouseText` colour); everything else rarity 0.
                     let rarity = if crate::buffs::is_melee_buff(b) { -10 } else { 0 };
                     let banner_names = if b == 147 {
@@ -1823,7 +1823,7 @@ pub fn draw_hud(
     // `ItemSlot.Handle` context-15 hover); set by the shop draw block.
     let mut shop_hover: Option<&crate::shop::ShopEntry> = None;
     // `Main.LocalPlayer.chest` (`Player.cs:2876`) — the favourite rows'
-    // bank-blocked notice (`Main.cs:20659`); captured before `chest::draw`
+    // bank-blocked notice (`Main.cs:21058-21065`); captured before `chest::draw`
     // moves the panel state.
     let open_chest = chest_panel.chest;
     // `Main.mouseItem.IsAir` (`Main.cs:42525`): every accessory tick draw and hit
@@ -1877,7 +1877,7 @@ pub fn draw_hud(
     let mut craft_tooltip_slot = 0i32;
     // `Main.LocalPlayer.inventory[Main.LocalPlayer.selectedItem].crit` — the
     // held item's own crit, which the tooltip's crit row subtracts
-    // (`Main.cs:20701`). The instance field already carries the prefix's
+    // (`Main.cs:21105-21117`). The instance field already carries the prefix's
     // `crt` (`Item.Prefix`, `Item.cs:584`), so apply the held slot's prefix
     // to the fresh `SetDefaults` row. Hoisted above the crafting block so the
     // search context (c2460) and the hover context share one live value.
@@ -2008,7 +2008,7 @@ pub fn draw_hud(
             // crafting early-return): the trash/button shift (K1-18). The
             // bestiary/emote buttons use the same captured value (K1-1).
             chest_or_shop_ui_visible,
-            // `Main.editChest` (`Main.cs:1747`): the buttons' +24 y (K1-1).
+            // `Main.editChest` (`Main.cs:43574-43577`): the buttons' +24 y (K1-1).
             edit_chest,
             // `Player.hideVisibleAccessory` + `Main.mouseItem.IsAir`: the
             // accessory visible/hidden ticks (`Main.cs:42518-42555`).
@@ -2049,7 +2049,7 @@ pub fn draw_hud(
             ignore_mouse_interface,
             pending_inventory_actions,
         );
-        // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3244`)
+        // The buttons' hover-edge ticks (`DoStatefulTickSound`, `Main.cs:3449`)
         // — played after the chest panel's audio borrow ends.
         for _ in 0..hit.hover_ticks {
             chest_panel.audio.play_menu("Menu_Tick");
@@ -2903,7 +2903,7 @@ pub fn draw_hud(
     // the hovered slot's item tooltip, drawn over the interface just before the
     // cursor. With the inventory open the hover comes from the panel layout
     // (`inventory::draw`); closed, only the hotbar row is hoverable.
-    // `Main.cs:42678-42686` / `:42724-42731`: the PVP/team hover sets
+    // `Main.cs:43810-43821` / `:43855-43861`: the PVP/team hover sets
     // `player.mouseInterface = true` on every cell hit (suppressing the slot
     // tooltip under the pointer), but the `MouseTextHackZoom` label draws only
     // while `Main.teamCooldown == 0` — during the cooldown the cells block the
@@ -3368,7 +3368,7 @@ pub fn draw_hud(
         pulse,
         tooltip::TooltipContext {
             prefix: hover_item.map_or(0, |(_, h)| h.prefix),
-            // W4-c24c - the Journey sacrifice row (`Main.cs:21318`) reads the
+            // W4-c24c - the Journey sacrifice row (`Main.cs:21736`) reads the
             // hovered context through `flags.context` (the W4-f28 compose);
             // the journey grid cell overrides it, the panel hovers keep the
             // HoverFlags map. The difficulty + tracker gate the row.
@@ -3922,7 +3922,7 @@ fn craft_hover_slot(hovered_recipe: usize, focused: Option<usize>) -> i32 {
 
 /// The hovered panel's `ItemSlot.Draw` context (`ItemSlot.MouseHover`,
 /// `ItemSlot.cs:3184`) — the Journey sacrifice row's whitelist gate reads it
-/// (`Main.cs:21318`). The contexts are the port's draw-site numbers
+/// (`Main.cs:21736`). The contexts are the port's draw-site numbers
 /// (`ui/slot.rs`'s covered set): grid/hotbar 0, coins 1, ammo 2, bank 4 (32
 /// for the void vault), trash 6, armour 8/10, vanity 9/11, dye 12, misc
 /// equips 16-20, misc dyes 33. The button/tick hovers never reach here (their
@@ -5354,7 +5354,7 @@ pub fn draw_chat(
         // `Main.cs:42017-42031`: the blinker advances once per drawn frame.
         chat.blink_frame();
         // `DoUpdate_HandleChat` only runs while `drawingPlayerChat`
-        // (`Main.cs:18311-18317`); the input trim is part of that pass.
+        // (`Main.cs:18579-18585`); the input trim is part of that pass.
         chat.trim_input_width(width_limit, |t| {
             text::hud_text_width(r, lookups, t, 1.0)
         });

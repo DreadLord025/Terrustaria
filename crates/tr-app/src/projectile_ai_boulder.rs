@@ -2357,6 +2357,7 @@ fn place_lava(world: &mut World, x: i32, y: i32, entity_free: bool) {
         merge,
         entity_free,
         &mut place_rng,
+        false,
     );
 }
 
@@ -2684,6 +2685,7 @@ fn poulder_spread_cells<F>(
             666,
             entity_free(x, y),
             &mut place_rng,
+            false,
         );
         if placed {
             on_placed(&*world, x, y, &mut *rng, &mut *dust, &*dust_ctx);

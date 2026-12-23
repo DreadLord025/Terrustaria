@@ -905,7 +905,7 @@ pub(super) fn try_growing_abigails_flower(world: &mut World, i: i32, j: i32, rng
         let ny = rng.next_range(lo_y, hi_y);
         if has_valid_ground_for_abigails_flower_below_spot(world, nx, ny)
             && no_nearby_abigails_flower(world, nx, ny)
-            && crate::edit::place_tile_with_entities(world, nx, ny, 624, true, rng)
+            && crate::edit::place_tile_with_entities(world, nx, ny, 624, true, rng, false)
         {
             // `PlaceTile(624, mute: true)` (`:73884`) writes the flower through
             // the 624/700 arm (`:60080-60091`, active + frame 0/0) and then

@@ -1603,6 +1603,57 @@ impl SpriteRenderer {
         });
     }
 
+    /// The fused tile+entity pass's inter-layer world push (audit-4
+    /// c20844-c20848): the sort key is the largest key strictly below the
+    /// current `TileBatch` pass epoch's boundary (`(epoch << 48) - 1`), i.e.
+    /// AFTER every push of the finished tile passes (`TileBatch.End`'s epoch
+    /// bumps, `TileBatch.cs:538-555`) and BEFORE the trailing entity pushes
+    /// (with the cursor disarmed they land on `epoch << 48`). Mirrors the C#
+    /// `Main.tileBatch.Draw(highlightTexture, ...)` inside `DrawSingleTile`
+    /// (`TileDrawing.cs:885-896`, `:1427`): the smart-cursor outline stays
+    /// in the tile layer UNDER the NPC/player draws. Epoch 0 (no tile pass
+    /// has run — the layer-target callbacks reset the pass state) keeps
+    /// key 0.
+    pub fn push_sprite_between_tiles_and_entities(
+        &mut self,
+        pos: [f32; 2],
+        size: [f32; 2],
+        uv: [f32; 4],
+        color: [f32; 4],
+    ) {
+        probe(pos, size, uv, color);
+        let (layer, uv0, uv1) = self.atlas_sample(uv);
+        let key = ((self.tile_batch.epoch as u64) << 48).saturating_sub(1);
+        self.world.push(SpriteInstance {
+            pos,
+            size,
+            uv0,
+            uv1,
+            color,
+            rot: 0.0,
+            paint: 0.0,
+            dye: 0,
+            layer,
+            clip: self.clip.current(),
+            blend: 0,
+            corners: [color; 4],
+            sort: [key as u32, (key >> 32) as u32],
+        });
+    }
+
+    /// Strip the inter-layer outline quads pushed by
+    /// [`Self::push_sprite_between_tiles_and_entities`] from the `world`
+    /// range: a G6-cached frame keeps the previous frame's world instances
+    /// (`begin_frame_keep_world`), while the outline tracks the mouse every
+    /// frame, so the stale quads are dropped before the fresh ones are pushed
+    /// (`WorldFrameKey` stays untouched). The inter-layer key's low 48 bits
+    /// are all ones (`(epoch << 48) - 1`), a pattern no `TileBatch` push
+    /// produces (the layer stack sits above the pass-local texture ordinal).
+    pub fn clear_world_between_tiles_and_entities(&mut self) {
+        self.world
+            .retain(|i| !(i.sort[0] == u32::MAX && (i.sort[1] & 0xFFFF) == 0xFFFF));
+    }
+
     /// Background-range sprite (sky, parallax layers, clouds, cave fade).
     pub fn push_back_sprite(
         &mut self,

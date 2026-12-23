@@ -587,6 +587,11 @@ pub(crate) fn pass_mushroom_and_jungle_plants(
 /// !tileSolid[71]`, `:59970`) always passes for the non-solid 71 on a free
 /// cell (no players/NPCs at gen time).
 fn place_tile_glowing_mushroom(world: &mut World, i: i32, j: i32, world_surface: f64, rng: &mut Rng) {
+    // `PlaceTile` top (`:60070-60073`): `Tile.Clear(Tile | TilePaint |
+    // Slope)` on the inactive target before the type dispatch.
+    if world.tile(i, j).is_some_and(|t| !t.active()) {
+        super::ocean::clear_place_tile_target(world, i, j);
+    }
     // The below-gate (`:60250`).
     let below_ok = j + 1 < world.height
         && world.tile(i, j + 1).is_some_and(|t| {
@@ -635,6 +640,11 @@ fn place_tile_jungle_plant(
     world_surface: f64,
     rng: &mut Rng,
 ) {
+    // `PlaceTile` top (`:60070-60073`): `Tile.Clear(Tile | TilePaint |
+    // Slope)` on the inactive target before the type dispatch.
+    if world.tile(i, j).is_some_and(|t| !t.active()) {
+        super::ocean::clear_place_tile_target(world, i, j);
+    }
     // The below-gate (`:59583-59585`).
     let Some(below) = world.tile(i, j + 1) else {
         return;

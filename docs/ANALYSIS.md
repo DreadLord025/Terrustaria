@@ -4300,8 +4300,10 @@ and the left button drags the map by the cursor delta (`Main.cs:55342-55359`).
 
 Persistence: `tr-core/src/map/file.rs` owns the `.map` v326 byte layout (header,
 option tables, RLE body) and `tr-app/src/map.rs` the raw-deflate wrapping and
-file IO (`save_map_file`/`load_map_file`). The sidecar is `<world>.map` next to
-the `.trwld` (`persist::map_path`), written whenever the world/player is saved вЂ”
+file IO (`save_map_file`/`load_map_file`). The map is per-player (`save_map`: `<player folder>/<MapFileName>.map`, nothing
+without a parked `.plr`); the legacy sidecar `<world>.map` next to the `.trwld`
+(`persist::map_path`) is still read as the last load fallback and is deleted
+with the world (`ui/save_list.rs`). The per-player map is saved whenever the world/player is saved вЂ”
 F9, window close and the 10-minute autosave (`Main.cs:19757`:
 `saveTime.ElapsedMilliseconds > 600000`) вЂ” and loaded at startup through
 `WorldMap::load`, which arms one bulk texture upload. `Main.mapEnabled`
@@ -4309,9 +4311,9 @@ F9, window close and the 10-minute autosave (`Main.cs:19757`:
 deviation: `save_map` writes the vanilla per-player `<player folder>/<MapFileName>.map`
 (`MapHelper.cs:3054-3064`) plus the port's world-stem carrier
 `<plr-folder>/<world-stem>.map` (`persist::map_path_for_player`, the
-`has_been_played` save-list probe), and with no parked `.plr` falls back to the
-world-adjacent `<world>.map`; the C# has no world-stem/world-adjacent write
-(`Player.InternalSaveMap` returns on an empty `playerPathName`, `Player.cs:55762-55765`).
+`has_been_played` save-list probe), and with no parked `.plr` writes nothing
+(like `Player.InternalSaveMap`'s empty-`playerPathName` early return,
+`Player.cs:55762-55765`); the C# has no world-stem write.
 Deviations
 from `MapHelper`: no edge clearing
 (`ClearEdges`), no cloud/team-icon map extras (`DrawMap_GetMapObjectName` rows,
@@ -21438,8 +21440,9 @@ Moon Lord part).
 Every `Main.rand` draw the ported arms consume is cited and replayed against
 a mirrored `UnifiedRandom` (the `golden` stream-state pattern). Consumed:
 the core roar (`:41159-41161`), the dead `Next(3)` (`:41187`), the drama
-storm's 9 + 3·inner (`:41338-41382`), the drama smoke's offset/radius + gated
-triple (`:41407-41426`), the hand volley's one `NextDouble` per shot
+storm's 9 + `num4*2` fan + 7·inner full census (including the `flag3` fan
+`Dust.NewDust`/velocity draws and the inner `flag4` pair, `:41803-41870`),
+the drama smoke's offset/radius + gated triple (`:41872-41896`), the hand volley's one `NextDouble` per shot
 (`:41704`), the eye roar (`:42461-42463`), the eye ring's spin `Next(2)` +
 per-shot `NextDouble` (`:42768`/`:42785`). The `checkDead`/True-Eye-spawn pass
 is **draw-free**: `MoonLord_SpawnTrueEyeOfCthulhu` only counts/computes,
@@ -21448,9 +21451,10 @@ the port), `SetDefaults` case 400 (`:14141-14158`) draws nothing.
 
 ### Deferred (documented, not stream drift inside the ported blocks)
 
-The dust-GATED draws (the drama fan `:41365-41373` + inner `Dust.NewDust`
-`:41396-41401`, the head's 229 fan `:42221`, the eye's dust pairs) ride the
-unmodelled dust engine; the `getGoodWorld` 1021 fan (`:42267-42276`) needs the
+The remaining dust BODIES and their gated draws (the head's 229 fan
+`:42221`, the eye's dust pairs) ride the unmodelled dust engine (the drama
+fan/inner dust bodies stay visual skips, their RNG draws now consumed via
+`new_dust_rng_draws`); the `getGoodWorld` 1021 fan (`:42267-42276`) needs the
 runtime seed flag; the attached-projectile pops (`:41588-41591`/`:42092-42095`),
 the 454 owner tag + the release-wave rewrite (`:41787-41797`), the eye's
 100-px sibling separation (`:42556-42577`), the gore sweep (`:41481-41488`),

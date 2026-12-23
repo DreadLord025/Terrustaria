@@ -261,6 +261,12 @@ pub struct LootNpc<'a> {
 /// One resolved drop — the arguments of `CommonCode.DropItemFromNPC`.
 /// `resets_money` mirrors `DropItemLocalPerClientAndSetNPCMoneyTo0`'s
 /// `npc.value = 0f` side effect (boss bags); the caller applies it.
+/// `instanced` + `interaction_required` mirror its
+/// `DropItemLocalPerClientAndSetNPCMoneyTo0` spawn
+/// (`CommonCode.cs:25-33`): `Item.NewItem(..., noBroadcast: true, -1)` +
+/// `MakeInstanced((Player p) => npc.playerInteraction[p.whoAmI] ||
+/// !interactionRequired)` on the client; `MakeInstanced` is a no-op at
+/// `Main.netMode != 2` (`WorldItem.cs:330-335`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DropRequest {
     pub item: i32,
@@ -272,6 +278,15 @@ pub struct DropRequest {
     /// (`CommonCode.cs:48`): `Item.NewItem(..., player.Center, ...)` spawns at
     /// that `Main.player[slot]`'s centre instead of the NPC rect centre.
     pub player_slot: Option<u8>,
+    /// The drop goes through `CommonCode.DropItemLocalPerClientAndSetNPCMoneyTo0`
+    /// (`CommonCode.cs:25-33`) — `noBroadcast` spawn + `MakeInstanced`
+    /// (host sends a `90 SpawnInstancedItem` per allowed player,
+    /// `WorldItem.cs:330-345`).
+    pub instanced: bool,
+    /// `MakeInstanced`'s `interactionRequired` argument (`CommonCode.cs:25`,
+    /// default `true`): only players whose `npc.playerInteraction[p.whoAmI]`
+    /// is set receive the instanced drop when true.
+    pub interaction_required: bool,
 }
 
 fn drop_request(item: i32, stack: i32, scattered: bool) -> DropRequest {
@@ -281,6 +296,8 @@ fn drop_request(item: i32, stack: i32, scattered: bool) -> DropRequest {
         scattered,
         resets_money: false,
         player_slot: None,
+        instanced: false,
+        interaction_required: false,
     }
 }
 
@@ -1463,6 +1480,11 @@ impl ItemDropRule for DropLocalPerClientAndResetsMoney {
                     scattered: false,
                     resets_money: true,
                     player_slot: None,
+                    // `CommonCode.DropItemLocalPerClientAndSetNPCMoneyTo0`
+                    // (`CommonCode.cs:25-33`): `noBroadcast: true` + the
+                    // default `interactionRequired: true` `MakeInstanced`.
+                    instanced: true,
+                    interaction_required: true,
                 },
                 &mut *info.rng,
             );

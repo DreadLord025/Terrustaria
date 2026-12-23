@@ -3821,13 +3821,10 @@ impl App {
                         crate::render::tiles::advance_sun_circle(&mut scratch.sun_circle);
                     }
                     // `Main.DoDraw` ticks `magmaBGFrameCounter` once per
-                    // rendered frame (`Main.cs:63923-63931`). The fused path
-                    // ticks here; the layer path ticks in
-                    // `layer_targets::render_layer_targets` (once per frame,
-                    // not per Background re-render).
-                    if !layer_targets_on {
-                        crate::render::bg::tick_magma_bg_frame();
-                    }
+                    // rendered frame (`Main.cs:63923-63931`). The single tick
+                    // runs at the DoDraw head (`capture_driver.rs`,
+                    // `capture_draw_tick`), before this frame's capture chunk
+                    // and the live draw, so both read the same latched frame.
                     draw_sky(
                         renderer,
                         draw_cam,
@@ -4550,17 +4547,23 @@ impl App {
                     );
                     // W4-g86: the smart-cursor tile-outline overlay
                     // (`TileDrawing.GetTileOutlineInfo` :4518-4529 + the
-                    // draw tail :1422-1428). Like the crack overlay it
-                    // rides the per-frame world-effect range right after
-                    // the cached tile pass — the highlight lists track the
-                    // mouse every tick, so the outline cannot live inside
-                    // the G6-cached range (the `WorldFrameKey` is
-                    // untouched). The lists come from the
+                    // draw tail :1422-1428). Audit-4 c20844-c20848: the
+                    // outline quads ride the fused `world` range on the
+                    // inter-layer key between the finished tile passes and
+                    // the entity tail (`push_sprite_between_tiles_and_entities`),
+                    // so they draw in the tile layer UNDER the NPC/player
+                    // sprites (`TileDrawing.cs:885-896`/`:1427`). The highlight
+                    // lists track the mouse every tick, so the stale quads of
+                    // the previous frame are stripped first — a G6-cached
+                    // frame keeps the `world` instances (`WorldFrameKey` stays
+                    // untouched); only the box/arrow stay per-frame in `fx`.
+                    // The lists come from the
                     // `SmartInteractLookup` feed (`world_sim/
                     // smart_interact.rs`, the `Player.cs:25447` seam).
                     // The `GetTileDrawData` world corrections' weather inputs
                     // (the fused pass's `WeatherCtx` shape: `Main.raining` +
                     // the raw cloudAlpha; remix has no port state here).
+                    renderer.clear_world_between_tiles_and_entities();
                     let outline_wx = tr_core::growth::WeatherCtx {
                         raining: params.raining,
                         cloud_alpha: rain.visual_alpha(),
@@ -7916,10 +7919,11 @@ impl App {
                             // field is already borrowed by the draw site).
                             (self.sign_hover >= 0)
                                 .then(|| {
-                                    world
-                                        .signs
-                                        .get(self.sign_hover as usize)
-                                        .map(|s| s.text.as_str())
+                                    tr_core::wld::sections::signs::get(
+                                        &world.signs,
+                                        self.sign_hover as usize,
+                                    )
+                                    .map(|s| s.text.as_str())
                                 })
                                 .flatten(),
                             // `Main.LocalPlayer.difficulty` (`Main.cs:21736`):

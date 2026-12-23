@@ -1478,6 +1478,14 @@ pub(crate) fn update_projectiles(app: &mut App, dt: f32) {
             },
         );
     }
+    // p00173 c5669/c5670 — freeze the hit-moment NPC centers for the
+    // retaliate requests queued during the projectile pass above: the C#
+    // reads `Main.npc[n].Center` inline inside `Hurt` (`Player.cs:38783`),
+    // and NPCs do not move during `UpdateProjectiles`, so these are the
+    // hit-moment centers (before the tail drains below can kill NPCs).
+    if let Some(p) = app.player.as_mut() {
+        p.snapshot_retaliate_npcs(&app.npcs);
+    }
     // W4-f50 — the football return + golf-club despawn (`Player.cs:38607-
     // 38632`): the C# runs both at the HEAD of `Player.Hurt` — the football
     // 861 returns and the slot clears (`:38607-38621`), then the held

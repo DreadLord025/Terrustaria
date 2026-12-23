@@ -7094,7 +7094,8 @@ fn check_sign(world: &mut World, x: i32, y: i32) -> Option<CheckPlan> {
         }
         // `:43686-43688` — `Sign.KillSign(num7, num8)` (skipped for 395).
         if kind != 395 {
-            world.signs.retain(|s| !(s.x == origin_x && s.y == origin_y));
+            // `Sign.KillSign` (`Sign.cs:13-22`) nulls the slot in place.
+            crate::wld::sections::signs::kill_at(&mut world.signs, origin_x, origin_y);
         }
         // `:44183-44186` — the item frame 395's 3270 drop at the origin
         // (`num7, num8`) + `TEItemFrame.Kill` follow the destroy loop; the
@@ -16153,11 +16154,11 @@ mod tests {
                 w.tiles[i].flags |= FLAG_ACTIVE;
             }
         }
-        w.signs.push(crate::wld::sections::WldSign {
+        w.signs.push(Some(crate::wld::sections::WldSign {
             text: "Tester was slain...".into(),
             x: 10,
             y: 18,
-        });
+        }));
         let kill = kill_tile_rng(&mut w, 11, 19, false).expect("the grave break");
         for x in [10, 11] {
             for y in [18, 19] {

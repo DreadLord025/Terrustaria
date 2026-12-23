@@ -263,8 +263,9 @@ pub(crate) fn render_layer_targets(
     let mut stats = TileDrawStats::default();
     // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame
     // (`Main.cs:63923-63931`), independent of how often the Background layer
-    // callback re-renders (`render_count == 2`, once per 4 frames).
-    crate::render::bg::tick_magma_bg_frame();
+    // callback re-renders (`render_count == 2`, once per 4 frames). The tick
+    // is at the DoDraw head (`capture_driver.rs`, `capture_draw_tick`), once
+    // per frame for the fused and the layer path alike.
     // GATE RNG fix (`TileDrawing._rand`, `TileDrawing.cs:104,191`): ONE
     // persistent stream across frames, the halves and the direct-screen
     // blocks — C# `_rand` is a single `UnifiedRandom` that lives for the

@@ -7273,16 +7273,18 @@ pub static NEGATIVE_DEFAULTS: [(i16, u16); 48] = [
 /// crafting id A yields the defaults of id B.
 pub static ON_CREATED: &[(u16, u16)] = &[(5437, 5358)];
 
-/// The 1803-1807 key-mould redirect (`Item.cs:41107-41110`):
-/// `SetDefaults(1533 + type - 1803)` calls `ResetStats(newType)`,
-/// so the C# item's `type` becomes the key id (1533-1537), not the
-/// mould id. `ITEMS[id]`'s row is keyed by the array position, so the
-/// emitted `ItemDef.id` stays the mould id; this table is the
-/// `canonical_type` mapping consumers key on.
+/// `Item.type` re-points from `SetDefaults` - rows whose resulting
+/// `type` is not the requested id: `case 226` falls through to
+/// `case 227` and sets `this.type = 227` (`Item.cs:3747-3749`), and
+/// the 1803-1807 key-mould redirect calls `SetDefaults(1533 + type -
+/// 1803)` (`Item.cs:41107-41110`), so the C# item's `type` becomes the
+/// target id, not the requested one. `ITEMS[id]`'s row is keyed by the
+/// array position, so the emitted `ItemDef.id` stays the requested id;
+/// this table is the `canonical_type` mapping consumers key on.
 #[allow(dead_code)] // latent seam: no caller today (the G4/D3 save paths do not apply it)
-pub static REDIRECTS: &[(u16, u16)] = &[(1803, 1533), (1804, 1534), (1805, 1535), (1806, 1536), (1807, 1537)];
+pub static REDIRECTS: &[(u16, u16)] = &[(226, 227), (1803, 1533), (1804, 1534), (1805, 1535), (1806, 1536), (1807, 1537)];
 
-/// The 1803-1807 key-mould redirect only — NOT the full post-`SetDefaults`
+/// The redirects above only - NOT the full post-`SetDefaults`
 /// `this.type`: the `>= ItemID.Count` clamp (`Item.cs:40861-40864`) and
 /// `ItemID.Sets.Deprecated` -> 0 (`:41112-41115`) are not
 /// folded (no caller today).
@@ -7774,7 +7776,9 @@ mod tests {
         // Equip slot: Architect Gizmo Pack backSlot 8 (Item.cs:23332)
         assert_eq!(ITEMS[3061].back_slot, 8);
         assert_eq!(ITEMS[112].wing_slot, -1);
-        // Key-mould redirect (G3-8): Item.cs:41107-41110
+        // `this.type` re-points: Item.cs:3747-3749 (226->227) and G3-8
+        // key-mould redirect Item.cs:41107-41110 (1803-1807 -> 1533-1537)
+        assert_eq!(canonical_type(226), 227);
         assert_eq!(canonical_type(1803), 1533);
         assert_eq!(canonical_type(1807), 1537);
         assert_eq!(canonical_type(1), 1);

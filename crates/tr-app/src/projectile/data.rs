@@ -2336,6 +2336,39 @@ pub fn is_rapier_stab(kind: u16) -> bool {
             | CHLOROPHYTE_SABER_STAB
     )
 }
+
+/// `Projectile.ownerHitCheck` from `SetDefaults` (`Projectile.cs:304`, reset
+/// false `:769`; the `Damage_PVE_Inner` `:12588` gate reads it): the explicit
+/// arms (`:5211` 445, `:6488` 595, `:7426`/`:7443`/`:7461` 697/698/699,
+/// `:7533`/`:7550` 707/708, `:7790` 735, `:8845` 927, `:9317` 978, `:9364`
+/// 972, `:9420` 982, `:9437` 983, `:9454` 984, `:9473` 985, `:9532` 997,
+/// `:9924` 1043, `:10611` 1126, `:10650` 1129) plus the `DefaultToWhip`
+/// (`:10770`), `DefaultToSpear` (`:10784`), `DefaultToDrillOrChainsaw`
+/// (`:10796`) and `DefaultToShortsword` (`:10838`) families. The 985 row is
+/// overwritten every tick by AI_191 (`:42432`), so the slot's runtime
+/// `owner_hit_check` is authoritative for it.
+pub fn set_defaults_owner_hit_check(kind: u16) -> bool {
+    matches!(
+        kind,
+        445 | 595 | 697 | 698 | 699 | 707 | 708 | 735 | 927 | 978 | 972 | 982 | 983 | 984
+            | 985 | 997 | 1043 | 1126 | 1129
+    ) || SPEAR_KINDS.contains(&kind)
+        || DRILL_CHAINSAW_KINDS.contains(&kind)
+        || is_rapier_stab(kind)
+        || tr_core::whip::is_whip(kind)
+}
+
+/// `Projectile.ownerHitCheckDistance` (`Projectile.cs:307` stock 1000f, reset
+/// `:714`): 300f for 972 and the 982-985/997/1043/1126 rails (`:9365`/`:9421`/
+/// `:9438`/`:9455`/`:9474`/`:9533`/`:9925`/`:10612`); every other kind keeps
+/// the 1000f stock.
+pub fn set_defaults_owner_hit_check_distance(kind: u16) -> f32 {
+    if matches!(kind, 972 | 982 | 983 | 984 | 985 | 997 | 1043 | 1126) {
+        300.0
+    } else {
+        1000.0
+    }
+}
 /// `ProjectileID.LastPrism` (633) — the channel holder (aiStyle 75,
 /// 14x18, `penetrate = -1`, `tileCollide = false`).
 pub const LAST_PRISM: u16 = 633;
@@ -6158,6 +6191,12 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
             // The Electrosphere Launcher's bolt 442 (`:5126-5136`): 14x14,
             // aiStyle 1, alpha 255, `timeLeft = 600`, the stock penetrate 1.
             442 => (14.0, 14.0, 1, 1, 600, 0, true, false, false, (false, -2, false, -1, 255, 1.0)),
+            // c12956 — the Bone Glove's BoneGloveProj 532 (`Projectile.cs:6024-
+            // 6036`): 16x16, aiStyle 1, friendly, `penetrate = 3`,
+            // `extraUpdates = 1`, the LOCAL immunity pair (5) and
+            // `armorPenetration = 25` (set through `set_armor_penetration` at
+            // the ItemCheck tail spawn, `Player.cs:44040-44046`).
+            532 => (16.0, 16.0, 1, 3, TIME_LEFT_DEFAULT, 1, true, false, false, (true, 5, false, -1, 0, 1.0)),
             // The Electrosphere sphere 443 (`:5137-5149`): 80x80, aiStyle 77,
             // alpha 255, `penetrate = -1`, `tileCollide = false`,
             // `ignoreWater` (the overlay below), the `NewProjectileSetup`

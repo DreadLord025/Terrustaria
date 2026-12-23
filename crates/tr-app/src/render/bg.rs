@@ -1055,6 +1055,29 @@ fn post_background_brightness(screen_pos_y: f32, screen_height: f32, rock_layer:
     1.2 - 0.2 * value
 }
 
+/// The value [`draw_background`] leaves in [`POST_BG_GLOBAL_BRIGHTNESS`] for
+/// the frame: the early returns (`shimmer_alpha == 1.0`, `Main.cs:54261-54264`,
+/// or an unresolved `Background_2` sheet) leave the incoming
+/// `global_brightness`, otherwise the rock-layer ramp (`Main.cs:54305-54312`;
+/// `OldDrawBackground` writes the same twin at `:55864`). Lets the capture's
+/// tile layers — rendered BEFORE the `Background` layer by the offscreen order
+/// (`render_to_targets_ordered` in `targets.rs`) — read the same value the
+/// `Main.cs:58537` `DrawBackground` call leaves for `DrawWalls`/`DrawTiles`
+/// (`:58540`/`:58574`/`:58599`) without depending on render order.
+pub(crate) fn pending_post_bg_global_brightness(
+    screen_pos_y: f32,
+    screen_height: f32,
+    rock_layer: f64,
+    global_brightness: f32,
+    shimmer_alpha: f32,
+    has_dirt: bool,
+) -> f32 {
+    if shimmer_alpha == 1.0 || !has_dirt {
+        return global_brightness;
+    }
+    post_background_brightness(screen_pos_y, screen_height, rock_layer)
+}
+
 /// `Lighting.GlobalBrightness` inside the background pass (`Main.cs:54282` with
 /// `Lighting.cs:109-116`'s per-frame reset to 1.2, or 1.0 while the player is
 /// blinded): `G*(1-num3) + 1*num3`, `num3 = clamp((screenTop - worldSurface*16)/300)`.

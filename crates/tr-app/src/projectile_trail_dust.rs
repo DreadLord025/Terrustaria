@@ -26,9 +26,10 @@
 //! The emitters are pure fns over the slot snapshot + the pool: each is
 //! called by its machine at the exact C# statement position once that
 //! machine's row is wired (the `npc_dust.rs` shared-emitter shape,
-//! W4-e2); the batch 1-5 emitters still without a caller are staged
-//! (`#[allow(dead_code)]`, written-not-run) until their rows land, and
-//! the batch 6/7 set is likewise declared UNWIRED. `DustRng` is the
+//! W4-e2). The emitters that still carry `#[allow(dead_code)]` are either
+//! duplicates of already-live canonical emitters (`projectile_dust.rs` /
+//! `projectile_dust3.rs` / `proj_trail_dust.rs` / inline machine code) or
+//! kinds without a `proj_data` row. `DustRng` is the
 //! pool's draw seam; the machines' `DropRng` stream adapts through [`DustDraw`]
 //! (one `Next(max)` = one `Next(0, max)` — the same `Sample()` step,
 //! `UnifiedRandom.cs:120-141`).
@@ -163,7 +164,8 @@ pub(crate) fn poisoned_knife_drip(
 // PP3: the 162 Frost Shard burst (`frost_shard_burst`) is the canonical
 // `projectile_dust.rs::style2_burst_31_6` shape; the duplicate copy that
 // lived here was dead (zero callers) and has been removed. The 281 twin
-// ([`bunny_burst`]) stays because `projectile_ai_style49.rs` wires it.
+// ([`bunny_burst`]) is the standalone dust+gore wrapper; the live
+// aiStyle-49 arm calls [`bunny_burst_dust`] (`projectile_ai_style49.rs`).
 
 /// Sites 23562/23570/23576 — the Dutchman shell 240's `ai[0] == 3f`
 /// burst (`Projectile.cs:23542-23595`): 7× dust 31, 3× the dust-6 pair,
@@ -304,8 +306,8 @@ pub(crate) fn thorn_fade_burst(
 /// velocity ×0.7, noGravity, velocity += v×0.3, and the `Next(2) == 0`
 /// position pull-back `-= v*4`. The gate draw runs every tick; the
 /// pull-back roll only on a landed spawn (the C# writes through the
-/// sentinel too — the roll is INSIDE the gate, after the call).
-#[allow(dead_code)]
+/// sentinel too — the roll is INSIDE the gate, after the call). WIRED:
+/// called by `ai_falling_star_wired` (`projectile.rs`).
 pub(crate) fn starfury_spark(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -869,8 +871,8 @@ pub(crate) fn terra_beam_pulse(
 /// 26794-26805`): the 114/115 pair one dust 27 at `(x, y+4)` (scale 0.6,
 /// velocity ×−0.25); the 116 Sword Beam one dust 64 at
 /// `position - velocity*5 + (2,2)` (scale 1.5, ×−0.25, noGravity).
-/// `kind` picks the arm (the C# if/else-if). No gate draws.
-#[allow(dead_code)]
+/// `kind` picks the arm (the C# if/else-if). No gate draws. WIRED: called by
+/// `ai_unholy_trident` (`projectile.rs`).
 pub(crate) fn trident_pulse_dust(
     p: &TrailSlot,
     kind: u16,
@@ -906,9 +908,8 @@ pub(crate) fn trident_pulse_dust(
 
 /// Site 26939 — the Frost Blast 309's per-tick 3× dust 185
 /// (`Projectile.cs:26935-26944`): speeds = velocity, alpha 50, scale
-/// 1.2, noGravity, velocity ×0.3. The 118/119/128/129/177 variants
-/// (`:26905-26955`) are unrowed — their emitters land with their rows.
-#[allow(dead_code)]
+/// 1.2, noGravity, velocity ×0.3. WIRED: called from the frost-bolt machine
+/// (`projectile.rs`) at the 309 C# position.
 pub(crate) fn frost_blast_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1321,7 +1322,8 @@ pub(crate) fn frost_arrow_trail(
 /// Site 57913 — the Blizzard icicle 337's 1-in-2 sparkle (`Projectile.cs:
 /// 57902-57919`): the `Next(2) == 0` gate draws every tick the arm runs;
 /// taken → one dust 197 at position, box w×h, defaults (alpha 0, scale
-/// 1); velocity ×0.5, noGravity.
+/// 1); velocity ×0.5, noGravity. WIRED: `ai_blizzard` (`projectile.rs`)
+/// calls this emitter at the C# site.
 pub(crate) fn blizzard_sparkle(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1711,8 +1713,7 @@ pub(crate) fn natural_falling_star_sparkle(
 /// 26905-26914`, the aiStyle-28 frost family): per dust the alpha argument
 /// `Next(0,101)` and the scale argument `1 + Next(-20,40)*0.01` draw BEFORE
 /// the spawn; speeds = velocity, box w×h; noGravity, velocity ×0.3.
-/// UNWIRED (no 177 row).
-#[allow(dead_code)]
+/// WIRED: called by the frost-bolt machine (`projectile.rs`) at the 177 site.
 pub(crate) fn icewater_spit_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1736,8 +1737,8 @@ pub(crate) fn icewater_spit_trail(
 
 /// Site 26919 — the Ice Bolt 118's 2× dust 92 trail (`Projectile.cs:
 /// 26915-26924`): speeds = velocity, alpha 50, scale 1.2; noGravity,
-/// velocity ×0.3. No explicit draws. UNWIRED (no 118 row).
-#[allow(dead_code)]
+/// velocity ×0.3. No explicit draws. WIRED: called by the frost-bolt machine
+/// (`projectile.rs`) at the 118 site.
 pub(crate) fn ice_bolt_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1757,13 +1758,9 @@ pub(crate) fn ice_bolt_trail(
 }
 
 /// Site 26929 — the 119/128/359 frost trio's 3× dust 92 trail
-/// (`Projectile.cs:26925-26934`): the 118 shape with 3 dusts. The 359
-/// FrostBolt is rowed (batch 2's `frost_blast_trail` is the 309 twin);
-/// the 119 FrostBoltSword stays UNWIRED (no row on any pushed tip);
-/// the 128 FrostBlastHostile is ROWED on W4-g8 `0a4b76e3f` (retire
-/// re-probe) — activates at g8's merge, the call in its
-/// `ai_frost_bolt` before the `ai[1]` latch (research/199).
-#[allow(dead_code)]
+/// (`Projectile.cs:26925-26934`): the 118 shape with 3 dusts. WIRED: the
+/// 359/128 rows are live and the frost-bolt machine calls this emitter at
+/// the C# position (`projectile.rs`); the 119 stays unrowed.
 pub(crate) fn frost_sword_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -1925,12 +1922,12 @@ pub(crate) fn chlorophyte_orb_trail(
     }
 }
 
-/// Site 27327 — the Tiny Eater 307's 3× dust 184 trail (`Projectile.cs:
-/// 27310-27333`, the aiStyle-36 arm's `type == 307` block): per dust the
+/// Site 27653 — the Tiny Eater 307's 3× dust 184 trail (`Projectile.cs:
+/// 27653-27663`, the aiStyle-36 arm's `type == 307` block): per dust the
 /// point = `Center − v/3·i` (i = 0..2), dust 184 at position box w×h;
 /// position pinned to the trail point, velocity ×0, scale 0.5. No
-/// explicit draws. UNWIRED (no 307 row).
-#[allow(dead_code)]
+/// explicit draws. WIRED: `projectile_ai_thrown::bee_step` calls this
+/// emitter at the C# position.
 pub(crate) fn tiny_eater_trail(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -2181,12 +2178,11 @@ pub(crate) fn ice_spike_dust(
     d.velocity *= 0.5; // `:55039`
 }
 
-/// Site 55113 — the Jungle Spike 176's `alpha == 0` dust (`Projectile.cs:
-/// 55109-55118`, AI_001, BEFORE the alpha −50 fade at `:55119`): ONE dust
+/// Site 56062 — the Jungle Spike 176's `alpha == 0` dust (`Projectile.cs:
+/// 56060-56067`, AI_001, BEFORE the alpha −50 fade at `:56068`): ONE dust
 /// 22 at `oldPosition`, box w×h, alpha 100, scale 0.5; noGravity +
-/// noLight, velocity ×0.15, fadeIn 0.8. No explicit draws. UNWIRED (no
-/// 176 row on any pushed tip; `SetDefaults :2621-2629`).
-#[allow(dead_code)]
+/// noLight, velocity ×0.15, fadeIn 0.8. No explicit draws. WIRED: the
+/// AI_001 176 hook in `projectile.rs` calls this emitter.
 pub(crate) fn jungle_spike_dust(
     p: &TrailSlot,
     old_pos: Vec2,
@@ -2258,13 +2254,11 @@ pub(crate) fn shadowflames_dust(
     }
 }
 
-/// Site 55553 — the Hornet Stinger 374's 1-in-2 dust (`Projectile.cs:
-/// 55544-55557`, AI_001; the `localAI[0]` Item17 latch is the machine's):
+/// Site 56500 — the Hornet Stinger 374's 1-in-2 dust (`Projectile.cs:
+/// 56493-56506`, AI_001; the `localAI[0]` Item17 latch is the machine's):
 /// the `Next(2) == 0` gate draws every tick; taken → ONE dust 18 at
 /// position, box w×h, alpha 0, scale 0.9; noGravity, velocity ×0.5.
-/// UNWIRED (no 374 row on any pushed tip; the Hornet minion's shot,
-/// `SetDefaults :4576-4586` — scale ×0.9 at spawn).
-#[allow(dead_code)]
+/// WIRED: the AI_001 374 hook in `projectile.rs` calls this emitter.
 pub(crate) fn hornet_minion_stinger_dust(
     p: &TrailSlot,
     rng: &mut dyn DropRng,
@@ -2285,16 +2279,14 @@ pub(crate) fn hornet_minion_stinger_dust(
     d.velocity *= 0.5; // `:55555`
 }
 
-/// Site 55574 — the Imp Fireball 376's post-3 dust (`Projectile.cs:
-/// 55558-55586`, AI_001). `local_ai0` is the counter AFTER the C#
-/// `:55564` increment (the machine owns the Item20 latch + the
+/// Site 56523 — the Imp Fireball 376's post-3 dust (`Projectile.cs:
+/// 56507-56535`, AI_001). `local_ai0` is the counter AFTER the C#
+/// `:56513` increment (the machine owns the Item20 latch + the
 /// increment): past 3 → `count` dusts 6 (1, or 2 past 5) at
 /// `position + (0,2)`, box w×h, speeds = v×0.2, alpha 100, scale 2;
 /// noGravity, velocity ×0.3 per axis, noLight. The `wet && !lavaWet`
-/// Kill (`:55580-55584`) is the machine's. No explicit draws. UNWIRED
-/// (no 376 row on any pushed tip; the Flying Imp's shot, `SetDefaults
-/// :4600-4614`).
-#[allow(dead_code)]
+/// Kill (`:56529-56533`) is the machine's. No explicit draws. WIRED: the
+/// AI_001 376 hook in `projectile.rs` calls this emitter.
 pub(crate) fn imp_fireball_dust(
     p: &TrailSlot,
     local_ai0: f32,

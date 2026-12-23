@@ -599,7 +599,7 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // spawning goes through `spawn_item_drop(&mut App)`, and passing the
         // whole `app` into the closure would break its disjoint capture of
         // `app.wiring_step`'s receiver borrow.
-        actuation_drops.extend(app.wiring.take_actuation_drops());
+        actuation_drops.extend(app.wiring.take_actuation_drops_seq());
         actuation_cell_kills.extend(app.wiring.take_actuation_cell_kills());
         // R-12-5 driver 4 — the `XferWater` post-transfer `SquareTileFrame`
         // wakes (`Wiring.cs:512`/`:516`/`:521`): each touched pump cell's
@@ -623,21 +623,21 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
         // draws join the flood's `Wiring.rand` (= the `UpdateWorldGen` stream)
         // in wire-hit order; the drain below only re-checks the app-side
         // `BunnyCannonCanFire` spawn gate.
-        // The trap emissions (`HitWireSingle`'s case 137): the spear's
-        // proximity cap reads the pool, so the drain splits it from the
-        // direct shots.
-        trap_requests.extend(app.wiring.take_trap_requests());
+        // c27094/c27102: the requests carry the core's emission sequence and
+        // are drained in ONE sequence-ordered pass below (the C# runs every
+        // device, cap and `Main.rand` draw inline in wire-hit order).
+        trap_requests.extend(app.wiring.take_trap_requests_seq());
         // The device shots (cannons, fireworks, explosives/mine/geyser/toilet).
-        device_shots.extend(app.wiring.take_device_shots());
+        device_shots.extend(app.wiring.take_device_shots_seq());
         // The temporary-animation registrations (349/593/594).
         temporary_animation_requests.extend(app.wiring.take_temporary_animations());
         // The D8-residual device arms (W4-e20): the switch-track flips (314),
         // the hopper pulls (21/467) and the extractinator rolls (219/642). The
         // engine ran the case-314 CheckMech(5); the hopper/extractinator
         // anchors + CheckMech(60) + chest gates resolve app-side below.
-        switch_track_flips.extend(app.wiring.take_switch_track_flips());
-        hopper_requests.extend(app.wiring.take_hopper_requests());
-        extractinator_requests.extend(app.wiring.take_extractinator_requests());
+        switch_track_flips.extend(app.wiring.take_switch_track_flips_seq());
+        hopper_requests.extend(app.wiring.take_hopper_requests_seq());
+        extractinator_requests.extend(app.wiring.take_extractinator_requests_seq());
         // The announcement box's texts (`HitWireSingle`'s case 425 →
         // `Main.NewTextMultiline`, `Wiring.cs:1202-1233`): the C# `Color.Pink`
         // chat line. `AnnouncementBoxRange == -1` announces unconditionally;
@@ -854,10 +854,91 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
     for _ in 0..party_credits {
         let _ = app.notify_progression_net(25);
     }
+    // c27094/c27102: every deferred wiring-side effect the core emitted during
+    // the `HitWireSingle` flood carries the core's monotonic emission sequence
+    // (`Wiring::next_emit_seq`). The C# executes each device, cap and
+    // `Main.rand` draw inline in wire-hit order, so the six families drain
+    // through ONE sequence-ordered pass instead of the old per-family buckets
+    // (actuation drops -> traps -> device shots -> switch flips -> hoppers ->
+    // extractinators). The statue spawns still drain in the pre-step closure
+    // (q00151's window) - residual recorded in the audit result q00152.
+    enum WireDrain {
+        Drop(u64, tr_core::edit::ObjectDrop),
+        Trap(u64, tr_core::wiring::TrapRequest),
+        Device(u64, tr_core::wiring::DeviceShot),
+        SwitchFlip(u64, i32, i32),
+        Hopper(u64, i32, i32, u16),
+        Extractinator(u64, i32, i32, u16),
+    }
+    impl WireDrain {
+        fn seq(&self) -> u64 {
+            match self {
+                WireDrain::Drop(s, _)
+                | WireDrain::Trap(s, _)
+                | WireDrain::Device(s, _)
+                | WireDrain::SwitchFlip(s, _, _)
+                | WireDrain::Hopper(s, _, _, _)
+                | WireDrain::Extractinator(s, _, _, _) => *s,
+            }
+        }
+    }
+    let mut drains: Vec<WireDrain> = Vec::with_capacity(
+        actuation_drops.len()
+            + trap_requests.len()
+            + device_shots.len()
+            + switch_track_flips.len()
+            + hopper_requests.len()
+            + extractinator_requests.len(),
+    );
+    drains.extend(
+        actuation_drops
+            .into_iter()
+            .map(|(seq, drop)| WireDrain::Drop(seq, drop)),
+    );
+    drains.extend(
+        trap_requests
+            .into_iter()
+            .map(|(seq, req)| WireDrain::Trap(seq, req)),
+    );
+    drains.extend(
+        device_shots
+            .into_iter()
+            .map(|(seq, shot)| WireDrain::Device(seq, shot)),
+    );
+    drains.extend(
+        switch_track_flips
+            .into_iter()
+            .map(|(seq, i, j)| WireDrain::SwitchFlip(seq, i, j)),
+    );
+    drains.extend(
+        hopper_requests
+            .into_iter()
+            .map(|(seq, i, j, kind)| WireDrain::Hopper(seq, i, j, kind)),
+    );
+    drains.extend(
+        extractinator_requests
+            .into_iter()
+            .map(|(seq, i, j, kind)| WireDrain::Extractinator(seq, i, j, kind)),
+    );
+    // Stable sort: the shared emission sequence IS the C# wire-hit order.
+    drains.sort_by_key(|d| d.seq());
     // The actuation drops spawn after the fixed step (see the drain comment
     // above); the trap requests and the device shots spawn right after (their
-    // caps read the pool).
-    for drop in actuation_drops {
+    // caps read the pool). The trap emissions spawn after the fixed step
+    // (`NewProjectile` with the knockback 2f, `Wiring.cs:1990-1992`). The trap
+    // darts, the spiky ball 185, the spear 186 (aiStyle 37) and the flame jet
+    // 187 (aiStyle 38) spawn through the pool since W4-d4 (the f19 F3 fix +
+    // the 38 arm). The jet is stock friendly/hostile FALSE (`Projectile.cs
+    // :2741-2751`) — the spawn site flips the pool's friendly-true default
+    // off; its damage rides the 188 children. The
+    // ceiling −7 arm emits one identical `Spear` request twice: the C#
+    // evaluates its cap ONCE before both spawns, so identical requests share
+    // one cap decision (and therefore one pool scan).
+    let mut decided: Vec<(tr_core::wiring::TrapRequest, f32, f32)> = Vec::new();
+    let mut blocked: Vec<tr_core::wiring::TrapRequest> = Vec::new();
+    for drain in drains {
+        match drain {
+            WireDrain::Drop(_, drop) => {
         if let Some(id) = crate::registry::object_drop(drop.tile_kind, drop.style) {
             // The spawn joins the wiring block's own seeded stream (the
             // S1-L-6c contract; the C# truth is `UpdateWorldGen` — ANALYSIS).
@@ -887,28 +968,9 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 glam::Vec2::new(cx, cy),
             );
         }
-    }
-    // c27867 — the trapdoor close's cut/drip kills' per-cell
-    // `KillTile_DropItems` (`WorldGen.cs:52094-52100`) resolve through
-    // `cell_drops` on the same `UpdateWorldGen` stream.
-    crate::world_sim::editing::spawn_cell_kills(
-        &mut app,
-        &actuation_cell_kills,
-        Some(crate::app::RngKey::UpdateWorldGen),
-    );
-    // The trap emissions spawn after the fixed step (`NewProjectile` with
-    // the knockback 2f, `Wiring.cs:1990-1992`). The trap darts, the spiky
-    // ball 185, the spear 186 (aiStyle 37) and the flame jet 187 (aiStyle
-    // 38) spawn through the pool since W4-d4 (the f19 F3 fix + the 38
-    // arm). The jet is stock friendly/hostile FALSE (`Projectile.cs
-    // :2741-2751`) — the spawn site flips the pool's friendly-true default
-    // off; its damage rides the 188 children. The
-    // ceiling −7 arm emits one identical `Spear` request twice: the C#
-    // evaluates its cap ONCE before both spawns, so identical requests share
-    // one cap decision (and therefore one pool scan).
-    let mut decided: Vec<(tr_core::wiring::TrapRequest, f32, f32)> = Vec::new();
-    let mut blocked: Vec<tr_core::wiring::TrapRequest> = Vec::new();
-    for req in trap_requests {
+            }
+            // The trap emissions (`HitWireSingle`'s case 137).
+            WireDrain::Trap(_, req) => {
         let allow = match req {
             tr_core::wiring::TrapRequest::Shot { .. } => true,
             tr_core::wiring::TrapRequest::Spear { deferred_roll, .. } => {
@@ -1028,15 +1090,15 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
                 );
             }
         }
-    }
-    // The device shots spawn after the fixed step (`NewProjectile`,
-    // `Wiring.cs:1413` snowball / `WorldGen.cs:62174` rocket / `:1522` cannon /
-    // `:1499` mine / `:3113` geyser / `:1504` toilet). The families whose
-    // aiStyle is not ported (the rockets 167+/415-418, the fountain 419-422,
-    // the cannonball 162, the bunny 281, the snowball 166, the geyser 654, the
-    // toilet 733) drop here with the ANALYSIS note; the explosive blast
-    // families (108/164/178/601) spawn through the pool.
-    for shot in device_shots {
+            }
+            // The device shots spawn after the fixed step (`NewProjectile`,
+            // `Wiring.cs:1413` snowball / `WorldGen.cs:62174` rocket / `:1522` cannon /
+            // `:1499` mine / `:3113` geyser / `:1504` toilet). The families whose
+            // aiStyle is not ported (the rockets 167+/415-418, the fountain 419-422,
+            // the cannonball 162, the bunny 281, the snowball 166, the geyser 654, the
+            // toilet 733) drop here with the ANALYSIS note; the explosive blast
+            // families (108/164/178/601) spawn through the pool.
+            WireDrain::Device(_, shot) => {
         // `Wiring.cs:1532-1544`: the fountain's dedupe — an active
         // `aiStyle == 73` projectile with the same `ai[0]/ai[1]` anchor skips
         // the shot; E5-3: the `419 + Next(4)` kind roll runs only AFTER the
@@ -1072,32 +1134,40 @@ pub(crate) fn update_wiring(app: &mut App, dt: f32) {
             shot.ai0,
             shot.ai1,
         );
+            }
+            // The switch-track flips (`HitWireSingle` case 314 →
+            // `Minecart.FlipSwitchTrack`, `Wiring.cs:1748-1753`/`Minecart.cs:1296-1319`):
+            // the engine's CheckMech(5) already gated the request; the flip reads
+            // the track-frame table. The C# then sends `NetMessage.SendTileSquare(-1, i, j)`
+            // after the type-0 swap with a back (`Minecart.cs:1328`) and the type-2
+            // reframe (`:1333`); the host 1×1 echo relays the section range
+            // (SP/client no-op in C#, netMode 0).
+            WireDrain::SwitchFlip(_, i, j) => {
+                if crate::minecart::flip_switch_track(&mut app.world, i, j) {
+                    app.send_tile_square_echo(i, j, 1, 1);
+                }
+            }
+            // The hopper pulls (`HitWireSingle` cases 21/467 → `Wiring.Hopper`,
+            // `Wiring.cs:2718-2759`) and the extractinator rolls (cases 219/642 →
+            // `Wiring.Extractinator`, `:2633-2664`): the anchor, CheckMech(60) and
+            // the chest gates resolve here (the chest store + item pool live
+            // app-side).
+            WireDrain::Hopper(_, i, j, kind) => hopper_pull(app, i, j, kind),
+            WireDrain::Extractinator(_, i, j, kind) => extractinator_roll(app, i, j, kind),
+        }
     }
+    // c27867 — the trapdoor close's cut/drip kills' per-cell
+    // `KillTile_DropItems` (`WorldGen.cs:52094-52100`) resolve through
+    // `cell_drops` on the same `UpdateWorldGen` stream.
+    crate::world_sim::editing::spawn_cell_kills(
+        &mut app,
+        &actuation_cell_kills,
+        Some(crate::app::RngKey::UpdateWorldGen),
+    );
     // c29497: the flood-local pending pool entries were counted by later
     // hits of the same flood; the spawned projectiles are now live and join
     // the next entry's stamp.
     app.wiring.clear_pending_pool();
-    // The switch-track flips (`HitWireSingle` case 314 → `Minecart.FlipSwitchTrack`,
-    // `Wiring.cs:1748-1753`/`Minecart.cs:1296-1319`): the engine's CheckMech(5)
-    // already gated the request; the flip reads the track-frame table. The C#
-    // then sends `NetMessage.SendTileSquare(-1, i, j)` after the type-0 swap
-    // with a back (`Minecart.cs:1328`) and the type-2 reframe (`:1333`); the
-    // host 1×1 echo relays the section range (SP/client no-op in C#, netMode 0).
-    for (i, j) in switch_track_flips {
-        if crate::minecart::flip_switch_track(&mut app.world, i, j) {
-            app.send_tile_square_echo(i, j, 1, 1);
-        }
-    }
-    // The hopper pulls (`HitWireSingle` cases 21/467 → `Wiring.Hopper`,
-    // `Wiring.cs:2718-2759`) and the extractinator rolls (cases 219/642 →
-    // `Wiring.Extractinator`, `:2633-2664`): the anchor, CheckMech(60) and the
-    // chest gates resolve here (the chest store + item pool live app-side).
-    for (i, j, kind) in hopper_requests {
-        hopper_pull(app, i, j, kind);
-    }
-    for (i, j, kind) in extractinator_requests {
-        extractinator_roll(app, i, j, kind);
-    }
 }
 
 /// The C#'s `NPC.NewNPC` (`NPC.cs:81729-81774`): the entity is constructed at

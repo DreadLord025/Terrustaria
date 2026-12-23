@@ -547,6 +547,77 @@ pub fn stock_placed_chest_plain_flag12(
     plain_wood: Option<bool>,
     flag12: bool,
 ) {
+    stock_placed_chest_inner(
+        world,
+        hook,
+        rng,
+        x,
+        y,
+        chest_style,
+        resolved_style,
+        chest_tile_type,
+        main_item,
+        not_near_other_chests,
+        plain_wood,
+        flag12,
+        None,
+    );
+}
+
+/// [`stock_placed_chest_plain_flag12`] with the placement core's RESOLVED C#
+/// `flag2` (`WorldGen.cs:36480-36504`, incl. the `flag21` notTheBees
+/// beach-band disjunct `:36465-36479`) carried in via [`ChestCtx::flag2`]
+/// (`buried_chest.rs`'s `BuriedChestPlace::flag2`, without an intra-doc link
+/// because that crate-internal type is not visible to rustdoc here).
+#[allow(clippy::too_many_arguments)]
+pub fn stock_placed_chest_resolved(
+    world: &mut World,
+    hook: Option<&mut ChestStockHook<'_>>,
+    rng: &mut impl WorldGenRand,
+    x: i32,
+    y: i32,
+    chest_style: i32,
+    resolved_style: i32,
+    chest_tile_type: u16,
+    main_item: u16,
+    not_near_other_chests: bool,
+    plain_wood: Option<bool>,
+    flag12: bool,
+    flag2: bool,
+) {
+    stock_placed_chest_inner(
+        world,
+        hook,
+        rng,
+        x,
+        y,
+        chest_style,
+        resolved_style,
+        chest_tile_type,
+        main_item,
+        not_near_other_chests,
+        plain_wood,
+        flag12,
+        Some(flag2),
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn stock_placed_chest_inner(
+    world: &mut World,
+    hook: Option<&mut ChestStockHook<'_>>,
+    rng: &mut impl WorldGenRand,
+    x: i32,
+    y: i32,
+    chest_style: i32,
+    resolved_style: i32,
+    chest_tile_type: u16,
+    main_item: u16,
+    not_near_other_chests: bool,
+    plain_wood: Option<bool>,
+    flag12: bool,
+    flag2: Option<bool>,
+) {
     let Some(hook) = hook else {
         // a02-FS1-3: vanilla records one `Main.chest` entry per successful
         // placement (`Chest.FindEmptyChest`/`PlaceChest`) whether or not a
@@ -569,6 +640,9 @@ pub fn stock_placed_chest_plain_flag12(
     let floor_y = y + 2;
     let mut ctx = context_at(world, x + 1, floor_y);
     ctx.flag12 = flag12;
+    if let Some(f2) = flag2 {
+        ctx.flag2 = f2;
+    }
     // `:36505` (flag4) is the site's ARGUMENT test — the jungle family is
     // `(chestTileType == 21 && (chestStyle == 10 || ((chestStyle == 8 ||
     // chestStyle == 29) && dualDungeons) || (chestStyle == 29 && flag18))) ||

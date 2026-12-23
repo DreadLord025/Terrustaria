@@ -2597,8 +2597,11 @@ pub fn town_shimmer_step(
         slime_rain: world.slime_rain,
         storming: false, // the wind/storm scan unported (the b3 fold)
         net_mode: 0,
+        // Audit-4 p00304 c8766 — the per-tick override-aware mirror
+        // (`Player.buffs.master_mode`/`expert_mode` are stamped from
+        // `Main.Difficulty` in `update_style_ai_gore_inner`).
         expert_mode: player.buffs.expert_mode,
-        master_mode: false,
+        master_mode: player.buffs.master_mode,
         players: &players,
         npcs: &[],
         self_view: None,

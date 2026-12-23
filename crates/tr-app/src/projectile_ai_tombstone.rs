@@ -1013,7 +1013,7 @@ mod tests {
         let t = w.tile(20, 29).unwrap();
         assert!(t.active() && t.kind == 85, "the tombstone tile landed");
         // The sign record carries the epitaph at the origin.
-        assert!(w.signs.iter().any(|s| s.text == "Tester was slain..."),
+        assert!(w.signs.iter().flatten().any(|s| s.text == "Tester was slain..."),
             "the epitaph landed through Sign.TextSign");
         // The Dig thud at the probe corner (20*16, 29*16).
         assert_eq!(p.wants_sound, Some((0, 0, 320.0, 464.0, 0.0, 1.0)));

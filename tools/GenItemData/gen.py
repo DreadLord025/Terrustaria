@@ -3,7 +3,7 @@
 The vanilla item defaults are `Item.SetDefaults` (dispatcher `Item.cs:40853-41116`),
 `ResetStats` (`Item.cs:41134-41241`, the stock defaults), the five case tables
 `SetDefaults1-5`, `SetFoodDefaults` (`Item.cs:40251`) and the
-`DefaultTo*`/`SetShopValues` helpers (`Item.cs:30026-40852`), the dispatcher
+`DefaultTo*`/`SetShopValues` helpers (`Item.cs:23306-40852`), the dispatcher
 epilogue (`Item.cs:40903-41116`), `netDefaults` (`Item.cs:1206-1362`),
 `OnCreated` (`Item.cs:41126-41132`) and
 `ItemVariants` (`GameContent/Items/ItemVariants.cs:110-147`). They are extracted
@@ -18,7 +18,7 @@ naming `Item.cs:<line>`, so a source change cannot be silently dropped):
 
   * `this.FIELD = RHS;`                          field assignment
       RHS: int / float (`5f`, `0.9f`) / bool literal
-           `Item.sellPrice(p, g, s, c)` / `Item.buyPrice(...)`   (`Item.cs:49417-49425`)
+           `Item.sellPrice(p, g, s, c)` / `Item.buyPrice(...)`   (`Item.cs:41608-41616`)
            `this.<namedPrice>` (readonly price fields, `Item.cs:71-79`)
            `this.OTHER_FIELD` (copy of the row's current value)
            `ItemID.X` / `AmmoID.X` / `ProjectileID.X` / `BuffID.X` /
@@ -338,7 +338,7 @@ def resolve_use_sound(rhs, ctx, src, line):
 
 
 def price_value(kind, args, src, line):
-    """Port of `Item.sellPrice`/`Item.buyPrice` (Item.cs:49417-49425).
+    """Port of `Item.sellPrice`/`Item.buyPrice` (Item.cs:41608-41616).
 
     buyPrice(p, g, s, c) = c + s*100 + g*10000 + p*1000000; sellPrice × 5.
     Trailing arguments default to 0.
@@ -788,7 +788,7 @@ class ExprParser:
 
     def ternary(self):
         # C# `cond ? a : b` (lowest precedence; SetFoodDefaults tail,
-        # Item.cs:48392)
+        # Item.cs:40609)
         v = self.or_expr()
         if self.peek()[1] == "?":
             self.take()
@@ -1330,7 +1330,7 @@ def _set_sound(ctx, name):
 
 
 def h_SetShopValues(ctx, type_value, args, named, src, line, env):
-    """`SetShopValues(ItemRarityColor rarity, int coinValue)` — Item.cs:48585-48589."""
+    """`SetShopValues(ItemRarityColor rarity, int coinValue)` — Item.cs:40787-40791."""
     ctx.row["rare"] = eval_expr(args[0], env, src, line)
     ctx.row["value"] = eval_expr(args[1], env, src, line)
 
@@ -1899,7 +1899,7 @@ NAME_OVERRIDES = {
 
 
 # ---------------------------------------------------------------------------
-# ResetStats (Item.cs:48944-49051) — the stock defaults every row starts from
+# ResetStats (Item.cs:41134-41241) — the stock defaults every row starts from
 # ---------------------------------------------------------------------------
 
 def stock_row():
@@ -1927,7 +1927,7 @@ def stock_row():
         "createWall": -1,
         "damage": -1,
         "defense": 0,
-        "lifeRegen": 0,   # Item.cs:49013 stock
+        "lifeRegen": 0,   # Item.cs:41182 stock
         "healLife": 0,
         "holdStyle": 0,
         "knockBack": 0.0,
@@ -1952,7 +1952,7 @@ def stock_row():
         "magic": False,
         "summon": False,
         "thrown": False,
-        # ResetStats stock (Item.cs:48958-48986) — the sort fields.
+        # ResetStats stock (Item.cs:41148-41176) — the sort fields.
         "questItem": False,
         "fishingPole": 0,
         "hairDye": -1,
@@ -1960,21 +1960,21 @@ def stock_row():
         "dye": 0,
         "paint": 0,
         "paintCoating": 0,
-        # ResetStats stock (Item.cs:49006 glowMask = -1) — the glow-sheet id.
+        # ResetStats stock (Item.cs:41196 glowMask = -1) — the glow-sheet id.
         "glowMask": -1,
         "mech": False,
         "mountType": -1,
         "vanity": False,
         "width": 0,         # C# field defaults (not reset by ResetStats)
         "height": 0,
-        # ResetStats sound stock (Item.cs:49027 UseSound = null, :48946
+        # ResetStats sound stock (Item.cs:41217 UseSound = null, :41136
         # useSoundPitch = 0f). UseSound holds a SOUND_STYLES index or None.
         "UseSound": None,
         "useSoundPitch": 0.0,
         # The tooltip-lines-2 flags (W4-f28): ResetStats stock
-        # (Item.cs:48951 hasVanityEffects=false, :48955 expert=false,
-        # :48966 tileWand=-1, :48967 notAmmo=false,
-        # :49008 chlorophyteExtractinatorConsumable=false).
+        # (Item.cs:41141 hasVanityEffects=false, :41145 expert=false,
+        # :41156 tileWand=-1, :41157 notAmmo=false,
+        # :41198 chlorophyteExtractinatorConsumable=false).
         "expert": False,
         "hasVanityEffects": False,
         "tileWand": -1,
@@ -1982,42 +1982,42 @@ def stock_row():
         "chlorophyteExtractinatorConsumable": False,
         # G3 — the provisioned behaviour / equipment columns. Each value is the
         # C# instance-field default or the `ResetStats` stock line cited here
-        # (Item.cs:48944-49048; `stringColor` is never reset, so its C# field
+        # (Item.cs:41134-41238; `stringColor` is never reset, so its C# field
         # default 0 stands). sbyte-backed slots are stored as i16.
-        "noMelee": False,          # :48990
-        "noUseGraphic": False,     # :48991
-        "noWet": False,            # :48985
-        "shootsEveryUse": False,   # :49048
-        "flame": False,            # :48973
-        "sentry": False,           # :48950
-        "DD2Summon": False,        # :48952
-        "cartTrack": False,        # :48983
-        "expertOnly": False,       # :48957
-        "isAShopItem": False,      # :48956
-        "buy": False,              # :49032
-        "alpha": 0,                # :48994
-        "voiceSlot": 0,            # :49045 (sbyte)
-        "bonusTagDamage": 0,       # :48970
-        "armorPenetration": 0,     # :48971
-        "manaIncrease": 0,         # :48989
+        "noMelee": False,          # :41180
+        "noUseGraphic": False,     # :41181
+        "noWet": False,            # :41175
+        "shootsEveryUse": False,   # :41238
+        "flame": False,            # :41163
+        "sentry": False,           # :41140
+        "DD2Summon": False,        # :41142
+        "cartTrack": False,        # :41173
+        "expertOnly": False,       # :41147
+        "isAShopItem": False,      # :41146
+        "buy": False,              # :41222
+        "alpha": 0,                # :41184
+        "voiceSlot": 0,            # :41235 (sbyte)
+        "bonusTagDamage": 0,       # :41160
+        "armorPenetration": 0,     # :41161
+        "manaIncrease": 0,         # :41179
         "stringColor": 0,          # C# int field default
-        "handOnSlot": -1,          # :49033 (sbyte)
-        "handOffSlot": -1,         # :49034 (sbyte)
-        "backSlot": -1,            # :49035 (sbyte)
-        "frontSlot": -1,           # :49036 (sbyte)
-        "shoeSlot": -1,            # :49037 (sbyte)
-        "waistSlot": -1,           # :49038 (sbyte)
-        "wingSlot": -1,            # :49039 (sbyte)
-        "shieldSlot": -1,          # :49040 (sbyte)
-        "neckSlot": -1,            # :49041 (sbyte)
-        "faceSlot": -1,            # :49042 (sbyte)
-        "balloonSlot": -1,         # :49043 (sbyte)
-        "beardSlot": -1,           # :49044 (sbyte)
+        "handOnSlot": -1,          # :41223 (sbyte)
+        "handOffSlot": -1,         # :41224 (sbyte)
+        "backSlot": -1,            # :41225 (sbyte)
+        "frontSlot": -1,           # :41226 (sbyte)
+        "shoeSlot": -1,            # :41227 (sbyte)
+        "waistSlot": -1,           # :41228 (sbyte)
+        "wingSlot": -1,            # :41229 (sbyte)
+        "shieldSlot": -1,          # :41230 (sbyte)
+        "neckSlot": -1,            # :41231 (sbyte)
+        "faceSlot": -1,            # :41232 (sbyte)
+        "balloonSlot": -1,         # :41233 (sbyte)
+        "beardSlot": -1,           # :41234 (sbyte)
     }
 
 
 # ---------------------------------------------------------------------------
-# Method routing (dispatcher Item.cs:48689-48712)
+# Method routing (dispatcher Item.cs:40879-40902)
 # ---------------------------------------------------------------------------
 
 METHOD_SPANS = [
@@ -2031,7 +2031,7 @@ METHOD_SPANS = [
 
 
 def route_method(item_id, is_food):
-    """The dispatcher's routing chain (Item.cs:48685-48712)."""
+    """The dispatcher's routing chain (Item.cs:40875-40902)."""
     if item_id == 0:
         return None  # stack = 0 only; SetDefaults1(0) has no case
     if is_food:
@@ -2093,13 +2093,13 @@ def run_method(blocks, item_id, ctx, src):
             exec_stmts([block], ctx, item_id, src)
 
 
-# Pseudocode (build_rows — the whole dispatcher, Item.cs:48663-48926, per id):
+# Pseudocode (build_rows — the whole dispatcher, Item.cs:40853-41116, per id):
 #     row ← stock defaults (ResetStats)
-#     row.material ← IsAMaterial[id]                      (:48684, placeholder pass)
-#     if id == 0: row.stack ← 0                           (:48685-48688)
-#     route: id==0 → nothing; IsFood → SetFoodDefaults;   (:48689-48712)
+#     row.material ← IsAMaterial[id]                      (:40874, placeholder pass)
+#     if id == 0: row.stack ← 0                           (:40875-40878)
+#     route: id==0 → nothing; IsFood → SetFoodDefaults;   (:40879-40902)
 #            else SetDefaults1..5 by range — run the case body
-#     run the epilogue statements                          (:48713-48925)
+#     run the epilogue statements                          (:40903-41115)
 #       (the 1803-1807 redirect copies the already-final row of 1533+id-1803
 #        in place, so later epilogue steps see the redirected state)
 #     if Deprecated[id]: row ← row 0's data (TurnToAir ⇒ SetDefaults(0))
@@ -2117,7 +2117,7 @@ def build_rows(parsed, tables, ids, prices, is_food, names):
         ctx.row = stock_row()
         ctx.row["type"] = item_id
         if item_id == 0:
-            # dispatcher `if (this.type == 0) this.stack = 0;` (Item.cs:48685-48688)
+            # dispatcher `if (this.type == 0) this.stack = 0;` (Item.cs:40875-40878)
             ctx.row["stack"] = 0
         method = route_method(item_id, item_id in is_food)
         if method:
@@ -3704,8 +3704,8 @@ def main():
 def regenerate_soundid():
     """Regenerate ONLY `crates/tr-app/src/soundid.rs` (`--soundid`).
 
-    The item table half of this pipeline is blocked on the 1.4.5.8 reference
-    `Item.cs` (see the module docstring); the SoundID table is independent
+    The item table half of this pipeline parses the 1.4.6.2 decompiled
+    `Item.cs`; the SoundID table is independent
     (`ID/SoundID.cs` only), so it can be refreshed without touching
     `itemdata.rs`.
     """

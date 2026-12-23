@@ -711,6 +711,17 @@ const TELEPORT_ROSTER_A: &[u16] = &[
 ];
 const TELEPORT_ROSTER_B: &[u16] = &[18, 20, 124, 178, 208, 353, 633, 663];
 
+/// `Wiring.Teleport`'s entity half (c27092): `TripWire` calls the hook right
+/// after each registered pad pair passed the too-close reject
+/// (`Wiring.cs:651-661`), i.e. synchronously inside the `Teleport()` walk and
+/// before `PixelBoxPass`/`LogicGatePass` (`:664-665`) and any later mech trip
+/// of the same `UpdateMech`. `tr-core` has no entity store, so the app owns
+/// the hook: it moves the matching player/NPCs and re-stamps the entity boxes
+/// at the C# position (`Wiring.cs:3237`/`:3253`). The hook CONSUMES the event
+/// (it is not queued); `None` (tests, edit-time trips) keeps the old queue
+/// path for [`Wiring::take_teleport_events`].
+pub type TeleportHook<'a> = &'a mut dyn FnMut(&mut Wiring, ((f32, f32), (f32, f32), bool));
+
 impl Wiring {
     pub fn new() -> Self {
         // `Wiring.CurrentUser = 255` (`Wiring.cs:67`).
@@ -971,6 +982,19 @@ impl Wiring {
     /// timers re-`TripWire` themselves on their period and expire off the
     /// queue (flipping the 411 lamp pair when they do).
     pub fn update(&mut self, world: &mut World) {
+        self.update_engine(world, None);
+    }
+
+    /// [`Self::update`] with the synchronous `Wiring.Teleport` entity hook
+    /// (c27092): the app moves the player/NPCs and re-stamps the entity boxes
+    /// at each `Teleport()` pair inside the timer re-trips, so the gates that
+    /// `LogicGatePass` re-trips and the later mechs of this `UpdateMech` pass
+    /// read the moved boxes.
+    pub fn update_with_teleport_hook(&mut self, world: &mut World, hook: TeleportHook<'_>) {
+        self.update_engine(world, Some(hook));
+    }
+
+    fn update_engine(&mut self, world: &mut World, mut hook: Option<TeleportHook<'_>>) {
         self.cannon_cooldown = (self.cannon_cooldown - 1).max(0);
         self.bunny_cannon_cooldown = (self.bunny_cannon_cooldown - 1).max(0);
         self.snowball_cannon_cooldown = (self.snowball_cannon_cooldown - 1).max(0);
@@ -1030,7 +1054,14 @@ impl Wiring {
                     // therefore never trips.
                     if period != 0 && time % period == 0 {
                         self.set_mech_time(num, 18000);
-                        self.trip_wire(world, mech.x, mech.y, 1, 1);
+                        self.trip_wire_hook(
+                            world,
+                            mech.x,
+                            mech.y,
+                            1,
+                            1,
+                            hook.as_mut().map(|h| &mut **h),
+                        );
                     }
                 }
             }
@@ -1378,7 +1409,7 @@ impl Wiring {
             // its 513 / 3545 drop when it lost a cell or its floor.
             let mut drops = Vec::new();
             check_2x2_lever(world, num6, num7, &mut drops, self.rand_mut());
-            self.actuation_drops.extend(drops);
+            self.push_actuation_drops(drops);
             self.sound_cues.push(SoundCue::SwitchClick(i * 16, j * 16)); // `PlaySound(28)` `:375`
             self.trip_wire(world, num6, num7, 2, 2); // `:368`
         }
@@ -1756,7 +1787,7 @@ impl Wiring {
                     2 => (187, 40, 5.0),
                     _ => (980, 30, 12.0),
                 };
-                self.trap_requests.push(TrapRequest::Shot {
+                self.push_trap(TrapRequest::Shot {
                     x: (i * 16 + 8 + 10 * dx) as f32,
                     y: (j * 16 + 8 + 10 * dy) as f32,
                     vx: (dx as f32) * speed,
@@ -1787,7 +1818,7 @@ impl Wiring {
                 let hi_y = 21 - if dy == -1 { 20 } else { 0 };
                 let sx = (4 * dx) as f32 + roll(self, lo_x, hi_x) * 0.05;
                 let sy = (4 * dy) as f32 + roll(self, lo_y, hi_y) * 0.05;
-                self.trap_requests.push(TrapRequest::Spear {
+                self.push_trap(TrapRequest::Spear {
                     x: (i * 16 + 8 + 14 * dx) as f32,
                     y: (j * 16 + 8 + 14 * dy) as f32,
                     vx: sx,
@@ -1819,7 +1850,7 @@ impl Wiring {
                     4 => (1, 0),
                     _ => (0, 0),
                 };
-                self.trap_requests.push(TrapRequest::Shot {
+                self.push_trap(TrapRequest::Shot {
                     x: (i * 16 + 8 + 18 * dx) as f32,
                     y: (j * 16 + 8 + 18 * dy) as f32,
                     vx: (8 * dx) as f32,
@@ -1841,7 +1872,7 @@ impl Wiring {
                     -9 => (184, 40, 12.0),
                     _ => (187, 40, 5.0),
                 };
-                self.trap_requests.push(TrapRequest::Shot {
+                self.push_trap(TrapRequest::Shot {
                     x: (i * 16 + 8 + 10 * dx) as f32,
                     y: (j * 16 + 7 + 2) as f32,
                     vx: (dx as f32) * speed,
@@ -1911,14 +1942,14 @@ impl Wiring {
                         cap_y,
                         deferred_roll: false,
                     };
-                    self.trap_requests.push(request);
-                    self.trap_requests.push(request);
+                    self.push_trap(request);
+                    self.push_trap(request);
                     self.pending_spiky_ball_centers.push((cap_x, center_y));
                     self.pending_spiky_ball_centers.push((cap_x, center_y));
                 } else {
                     // `:2051-2054`: the shared tail still fires the untouched
                     // `num96 = 185` projectile — `(0, 0)`, speed 0, damage 0.
-                    self.trap_requests.push(TrapRequest::Shot {
+                    self.push_trap(TrapRequest::Shot {
                         x: 0.0,
                         y: 0.0,
                         vx: 0.0,
@@ -1930,7 +1961,7 @@ impl Wiring {
             }
             // `Wiring.cs:2039-2049`: the -6 spear fires straight down.
             -6 if self.check_mech(i, j, 90) => {
-                self.trap_requests.push(TrapRequest::Shot {
+                self.push_trap(TrapRequest::Shot {
                     x: (i * 16 + 8) as f32,
                     y: (j * 16 + 16 + 10) as f32,
                     vx: 0.0,
@@ -2554,7 +2585,7 @@ impl Wiring {
         let norm = (num2 * num2 + num3 * num3).sqrt();
         let scale = speed / norm;
         let (vx, vy) = (num2 * scale, num3 * scale);
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind,
             x: vector_x,
             y: vector_y,
@@ -2625,7 +2656,7 @@ impl Wiring {
         // `:1412-1414`: the same speed normalization as the cannon.
         let norm = (vx * vx + vy * vy).sqrt();
         let scale = speed / norm;
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind: 166,
             x: vector_x,
             y: vector_y,
@@ -2659,7 +2690,7 @@ impl Wiring {
             y -= 1;
         }
         // `:62172-62174`: projectile 167 + variant, 150 dmg, 7 knockback, straight up.
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind: 167 + num2 as u16,
             x: i as f32 * 16.0 + 8.0,
             y: y as f32 * 16.0 + 4.0 + 2.0,
@@ -2713,7 +2744,7 @@ impl Wiring {
         }
         // `:62189-62193`: `415 + Next(4)`, no damage, straight up.
         let kind = 415 + self.rand_next(4) as u16;
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind,
             x: x as f32 * 16.0 + 16.0,
             y: y as f32 * 16.0 + 2.0,
@@ -2753,7 +2784,7 @@ impl Wiring {
         // `:1546-1547`: `419 + Main.rand.Next(4)` and the spawn, inline.
         let kind = 419 + self.rand_next(4) as u16;
         self.pending_fountain_anchors.push(anchor);
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind,
             x: num70 as f32 * 16.0 + 8.0,
             y: num69 as f32 * 16.0 + 2.0,
@@ -2772,7 +2803,7 @@ impl Wiring {
     fn explosives(&mut self, world: &mut World, i: i32, j: i32) {
         // W4-g83: the cascade rides the wiring stream (the active genRand).
         crate::edit::kill_tile(world, i, j, true, self.rand_mut()); // `:2110` — no item drop
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind: 108,
             x: i as f32 * 16.0 + 8.0,
             y: j as f32 * 16.0 + 8.0,
@@ -2797,7 +2828,7 @@ impl Wiring {
         }
         // W4-g83: the cascade rides the wiring stream (the active genRand).
         crate::edit::kill_tile(world, i, j, true, self.rand_mut()); // `:3161`
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind: 164,
             x: i as f32 * 16.0 + 8.0,
             y: j as f32 * 16.0 + 8.0,
@@ -2834,7 +2865,7 @@ impl Wiring {
         } else {
             ((num2 + 1) as f32 * 16.0, (j + 1) as f32 * 16.0, 8.0)
         };
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind: 654,
             x,
             y,
@@ -2859,7 +2890,7 @@ impl Wiring {
         if !self.check_mech(i, num68, 60) {
             return;
         }
-        self.device_shots.push(DeviceShot {
+        self.push_device_shot(DeviceShot {
             kind: 733,
             x: i as f32 * 16.0 + 8.0,
             y: num68 as f32 * 16.0 + 12.0,
@@ -3157,7 +3188,7 @@ impl Wiring {
                     self.skip.insert((lamp_x, i));
                     let drops =
                         crate::edit::square_tile_frame_default(world, lamp_x, i, self.rand_mut());
-                    self.actuation_drops.extend(drops);
+                    self.push_actuation_drops(drops);
                     let mut flag7 = !flag3 || flag6;
                     if flag6 {
                         // The faulty lamp: a random share of the on-lamps
@@ -3389,7 +3420,7 @@ impl Wiring {
             144 => {
                 self.hit_switch(world, i, j);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
             }
             // The wire lamp: the lit/unlit tile pair swaps types (`:1017-
             // 1032`) — only when NOT actuated (`if (!tile.actuator())`),
@@ -3397,7 +3428,7 @@ impl Wiring {
             421 | 422 if !actuator => {
                 world.swap_tile_kind(i, j, if kind == 421 { 422 } else { 421 });
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
             }
             // The logic lamp (419): `case 419` verbatim (`Wiring.cs:1053-1070`)
             // — `num50 = 18; if (frameX >= 18) num50 = -18; if (frameX == 36)
@@ -3416,7 +3447,7 @@ impl Wiring {
                 // `Wiring.cs:1066` — the frame change re-frames the lamp/gate
                 // stack (E5-4; the 144/421/422 arms above do the same).
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
                 self.lamps_to_check.push_back((i, j));
             }
             // The statue (105): the style parse + the CheckMech cooldown + the
@@ -3534,17 +3565,24 @@ impl Wiring {
             // `Minecart.FlipSwitchTrack` request (`Minecart.cs:1296-1319`).
             314 => {
                 if self.check_mech(i, j, 5) {
-                    self.switch_track_flips.push((i, j));
+                    let seq = self.next_emit_seq();
+                    self.switch_track_flips.push((seq, i, j));
                 }
             }
             // The hopper (21/467, `:2060-2063` → `Wiring.Hopper` `:2718-2759`):
             // the request carries the hit cell + kind; the app resolves the 2×2
             // anchor, `CheckMech(60)`, the locked/in-use gates and the fill.
-            21 | 467 => self.hopper_requests.push((i, j, kind)),
+            21 | 467 => {
+                let seq = self.next_emit_seq();
+                self.hopper_requests.push((seq, i, j, kind));
+            }
             // The extractinator (219/642, `:2064-2067` → `Wiring.Extractinator`
             // `:2633-2664`): the request carries the hit cell + kind; the app
             // resolves the 3×3 anchor, `CheckMech(60)`, the chest gates + roll.
-            219 | 642 => self.extractinator_requests.push((i, j, kind)),
+            219 | 642 => {
+                let seq = self.next_emit_seq();
+                self.extractinator_requests.push((seq, i, j, kind));
+            }
             // ---- S1-L-6: the arms below close research-23 D8's missing set
             // ---- (the tile-mechanical half).
             // The type-pair swap 255..268 (`:1033-1050`): the two halves
@@ -3558,7 +3596,7 @@ impl Wiring {
                     // object drops queue like the 144/421/422 arms' (c3177).
                     let drops =
                         crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                    self.actuation_drops.extend(drops);
+                    self.push_actuation_drops(drops);
                 }
                 // `return;` — outside the `!actuator` guard (`:1047`).
             }
@@ -3651,7 +3689,7 @@ impl Wiring {
                 if above_ok && self.can_kill_tile(world, i, j) {
                     world.swap_tile_kind(i, j, 131);
                     let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                    self.actuation_drops.extend(drops);
+                    self.push_actuation_drops(drops);
                 }
             }
             // The inactive stone block (131 → 130, `Wiring.cs:1433-1439`):
@@ -3659,7 +3697,7 @@ impl Wiring {
             131 => {
                 world.swap_tile_kind(i, j, 130);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
             }
             // The trapdoor pair (386 closed / 387 open, `Wiring.cs:1440-
             // 1453`): `ShiftTrapdoor(playerAbove: true)` first, then
@@ -3722,7 +3760,7 @@ impl Wiring {
                     let value = i32::from(kind == 387);
                     self.door_echoes.push((3 - value, i, j, num66));
                 }
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
                 self.actuation_cell_kills.extend(cell_kills);
                 for cell in skips {
                     self.skip.insert(cell);
@@ -3757,7 +3795,7 @@ impl Wiring {
                 // UNCONDITIONAL (the shift result is ignored), flag4 =
                 // the original kind was the open gate (389).
                 self.door_echoes.push((4 + i32::from(kind == 389), i, j, 0));
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
                 for cell in skips {
                     self.skip.insert(cell);
                 }
@@ -3792,7 +3830,7 @@ impl Wiring {
                 // runs its `KillTile` loop (`:38319-38338`) and the drops spawn
                 // even when the `false` return refuses the close — queue them
                 // outside the success gate (like arm 10).
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
                 if closed {
                     for cell in skips {
                         self.skip.insert(cell);
@@ -3848,7 +3886,7 @@ impl Wiring {
                 } else {
                     None
                 };
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
                 if let Some(dir) = dir {
                     for cell in skips {
                         self.skip.insert(cell);
@@ -3888,13 +3926,13 @@ impl Wiring {
                     .tile(num7, num8)
                     .is_some_and(|t| matches!(t.kind, 55 | 85 | 425 | 573));
                 if !origin_live {
-                    world.signs.retain(|s| !(s.x == num7 && s.y == num8)); // `Sign.KillSign` (`:32`)
+                    // `Sign.KillSign` (`Sign.cs:13-22`, `:32`) nulls the slot in place.
+                    crate::wld::sections::signs::kill_at(&mut world.signs, num7, num8);
                     return; // ReadSign -1 (`:1196`)
                 }
-                let sign = world
-                    .signs
-                    .iter()
-                    .find(|s| s.x == num7 && s.y == num8)
+                let slot = crate::wld::sections::signs::find_slot(&world.signs, num7, num8);
+                let sign = slot
+                    .and_then(|i| crate::wld::sections::signs::get(&world.signs, i))
                     .map(|s| s.text.clone());
                 let Some(text) = sign else {
                     return;
@@ -4046,12 +4084,12 @@ impl Wiring {
             546 => {
                 world.swap_tile_kind(i, j, 557);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
             }
             557 => {
                 world.swap_tile_kind(i, j, 546);
                 let drops = crate::edit::square_tile_frame_default(world, i, j, self.rand_mut());
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
             }
             // The weighted pressure-plate's big frame shift (506, `:2586-
             // 2619`): the 2×3 anchor from `frameY / 18 % 3`, the active+same-
@@ -4070,7 +4108,7 @@ impl Wiring {
                 let valid = crate::edit::validate_tile_square(
                     world, num76, num75, 2, 3, kind, &mut drops, self.rand_mut(),
                 );
-                self.actuation_drops.extend(drops);
+                self.push_actuation_drops(drops);
                 if !valid {
                     return; // `break` out of the case (`:2597-2599`)
                 }
@@ -4154,7 +4192,7 @@ impl Wiring {
         let mut drops = Vec::new();
         toggle_campfire(world, i, j, None, Some(&mut skips), &mut drops, self.rand_mut());
         self.skip.extend(skips);
-        self.actuation_drops.extend(drops);
+        self.push_actuation_drops(drops);
     }
 
     /// `Wiring.ToggleFirePlace` (`Wiring.cs:3127-3155`).
@@ -4393,14 +4431,14 @@ impl Wiring {
     /// here the port's object-cascade slice, whose drops queue as events.
     fn de_active(&mut self, world: &mut World, i: i32, j: i32) {
         let drops = de_active_body(world, i, j, &mut self.rand);
-        self.actuation_drops.extend(drops);
+        self.push_actuation_drops(drops);
     }
 
     /// `Wiring.ReActive` (`Wiring.cs:3308-3316`): the unconditional
     /// re-activation plus the same `SquareTileFrame(resetFrame: false)`.
     fn re_active(&mut self, world: &mut World, i: i32, j: i32) {
         let drops = re_active_body(world, i, j, &mut self.rand);
-        self.actuation_drops.extend(drops);
+        self.push_actuation_drops(drops);
     }
 
     /// `WorldGen.CanKillTile(i, j)` (`WorldGen.cs:62816-62929`) — the
@@ -8296,7 +8334,7 @@ mod device_tests {
 
     fn trip(wiring: &mut Wiring, w: &mut World) -> Vec<DeviceShot> {
         wiring.trip_wire(w, 8, 20, 1, 1);
-        std::mem::take(&mut wiring.device_shots)
+        wiring.take_device_shots()
     }
 
     #[test]
@@ -8669,7 +8707,7 @@ mod device_tests {
         let mut direct = world_with_device(10, 20, 210, 0, 0);
         let mut wiring2 = Wiring::new();
         wiring2.hit_switch(&mut direct, 10, 20);
-        let shots = std::mem::take(&mut wiring2.device_shots);
+        let shots = wiring2.take_device_shots();
         assert_eq!(shots.len(), 1, "the switch path fires");
         assert_eq!(shots[0].kind, 164);
         assert!(!direct.tile(10, 20).unwrap().active());
@@ -9290,11 +9328,11 @@ mod s1_l6_tests {
         put(&mut w, 11, 20, 425, 18, 0);
         put(&mut w, 10, 21, 425, 0, 18);
         put(&mut w, 11, 21, 425, 18, 18);
-        w.signs.push(crate::wld::sections::WldSign {
+        w.signs.push(Some(crate::wld::sections::WldSign {
             text: "hello wiring".into(),
             x: 10,
             y: 20,
-        });
+        }));
         let si = w.index(8, 20);
         w.tiles[si] = Tile {
             kind: 135,
@@ -9331,11 +9369,11 @@ mod s1_l6_tests {
         put(&mut w, 10, 21, 425, 0, 18);
         put(&mut w, 11, 21, 425, 18, 18);
         // A record at the box's BOTTOM-RIGHT cell — not the origin.
-        w.signs.push(crate::wld::sections::WldSign {
+        w.signs.push(Some(crate::wld::sections::WldSign {
             text: "off-origin".into(),
             x: 11,
             y: 21,
-        });
+        }));
         let si = w.index(8, 20);
         w.tiles[si] = Tile { kind: 135, ..Default::default() };
         w.tiles[si].flags |= FLAG_ACTIVE;
@@ -9349,8 +9387,8 @@ mod s1_l6_tests {
             "ReadSign finds no record at the origin"
         );
         // Move the record to the origin: now it announces.
-        w.signs[0].x = 10;
-        w.signs[0].y = 20;
+        w.signs[0].as_mut().unwrap().x = 10;
+        w.signs[0].as_mut().unwrap().y = 20;
         wiring.trip_wire(&mut w, 8, 20, 1, 1);
         assert_eq!(wiring.take_announcement_events().len(), 1);
         // The origin tile turns to stone while the OTHER cells stay 425:
@@ -10950,5 +10988,61 @@ mod c29477_net_mode_guard_tests {
             host.mechs.iter().any(|m| m.x == 12 && m.y == 10),
             "host GeyserTrap arms CheckMech(200)"
         );
+    }
+
+    #[test]
+    fn c27102_deferred_requests_carry_one_monotonic_emission_sequence() {
+        // c27094/c27102: every deferred wiring request is stamped with the
+        // next emission sequence at push time, so the app can merge the six
+        // buckets (drops, traps, device shots, switch flips, hoppers,
+        // extractinators) into ONE wire-hit order. The `_seq` drains expose
+        // the tag; the legacy drains still return the plain payloads.
+        let mut w = Wiring::new();
+        w.push_actuation_drops(Vec::new());
+        let s_hopper = w.next_emit_seq();
+        w.hopper_requests.push((s_hopper, 1, 2, 21));
+        w.push_trap(TrapRequest::Shot {
+            x: 8.0,
+            y: 8.0,
+            vx: 1.0,
+            vy: 0.0,
+            kind: 98,
+            damage: 20,
+        });
+        w.push_device_shot(DeviceShot {
+            kind: 108,
+            x: 0.0,
+            y: 0.0,
+            vx: 0.0,
+            vy: 0.0,
+            damage: 500,
+            knock_back: 10.0,
+            ai0: 0.0,
+            ai1: 0.0,
+            deferred_roll: false,
+        });
+        let s_flip = w.next_emit_seq();
+        w.switch_track_flips.push((s_flip, 3, 4));
+        let s_extract = w.next_emit_seq();
+        w.extractinator_requests.push((s_extract, 5, 6, 642));
+        let traps = w.take_trap_requests_seq();
+        let shots = w.take_device_shots_seq();
+        let flips = w.take_switch_track_flips_seq();
+        let hoppers = w.take_hopper_requests_seq();
+        let extracts = w.take_extractinator_requests_seq();
+        assert_eq!(hoppers, vec![(s_hopper, 1, 2, 21)]);
+        assert_eq!(traps.len(), 1);
+        assert!(traps[0].0 > s_hopper);
+        assert_eq!(shots.len(), 1);
+        assert!(shots[0].0 > traps[0].0);
+        assert!(shots[0].0 < s_flip);
+        assert_eq!(flips, vec![(s_flip, 3, 4)]);
+        assert_eq!(extracts, vec![(s_extract, 5, 6, 642)]);
+        // The legacy drains consume the same buckets unchanged.
+        assert!(w.take_trap_requests().is_empty());
+        assert!(w.take_device_shots().is_empty());
+        assert!(w.take_hopper_requests().is_empty());
+        assert!(w.take_extractinator_requests().is_empty());
+        assert!(w.take_switch_track_flips().is_empty());
     }
 }

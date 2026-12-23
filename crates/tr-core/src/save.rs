@@ -1347,7 +1347,7 @@ fn write_world_at(
     // fields (loaded from the C# `.wld` in M6-SAVE-1), so the `.trwld` used
     // to lose them on reload. Sorted by position for a deterministic file —
     // the two vectors are load-order dependent (`apply_loaded` appends).
-    let mut signs: Vec<&crate::wld::sections::WldSign> = world.signs.iter().collect();
+    let mut signs: Vec<&crate::wld::sections::WldSign> = world.signs.iter().flatten().collect();
     signs.sort_by_key(|s| (s.x, s.y));
     w.write_all(&(signs.len() as u32).to_le_bytes())?;
     for sign in signs {
@@ -2282,10 +2282,16 @@ pub fn parse_with_version(data: &[u8]) -> Result<(World, WorldSide, u32)> {
                 .tile(x, y)
                 .is_some_and(|t| t.active() && is_sign_kind(t.kind));
             if !anchored || !seen.insert((x, y)) {
+                // `LoadSigns:2873-2884` writes record `i` into `Main.sign[i]`:
+                // a dropped record leaves a null hole at its slot.
+                world.signs.push(None);
                 continue;
             }
-            world.signs.push(crate::wld::sections::WldSign { text, x, y });
+            world
+                .signs
+                .push(Some(crate::wld::sections::WldSign { text, x, y }));
         }
+        crate::wld::sections::signs::trim(&mut world.signs);
         let count = (r.u32()? as i32).max(0) as usize;
         world.pressure_plates = Vec::with_capacity(count.min(65536));
         for _ in 0..count {
@@ -3358,18 +3364,18 @@ mod tests {
         }
 
         w.signs = vec![
-            crate::wld::sections::WldSign {
+            Some(crate::wld::sections::WldSign {
                 text: "second".into(),
                 x: 9,
                 y: 4,
-            },
+            }),
             // Out of order on purpose: the writer sorts by position so the
             // file is deterministic, and the reader keeps that order.
-            crate::wld::sections::WldSign {
+            Some(crate::wld::sections::WldSign {
                 text: "first — ünïcode".into(),
                 x: 3,
                 y: 7,
-            },
+            }),
         ];
         w.pressure_plates = vec![
             crate::wld::sections::WldPressurePlate { x: 12, y: 5 },
@@ -3379,10 +3385,12 @@ mod tests {
         write_world(&mut buf, &w, &WorldSide::default()).unwrap();
         let (back, _) = parse(&buf).unwrap();
         assert_eq!(back.signs.len(), 2);
-        assert_eq!(back.signs[0].text, "first — ünïcode", "sorted by x");
-        assert_eq!((back.signs[0].x, back.signs[0].y), (3, 7));
-        assert_eq!(back.signs[1].text, "second");
-        assert_eq!((back.signs[1].x, back.signs[1].y), (9, 4));
+        let s0 = back.signs[0].as_ref().expect("slot 0");
+        let s1 = back.signs[1].as_ref().expect("slot 1");
+        assert_eq!(s0.text, "first — ünïcode", "sorted by x");
+        assert_eq!((s0.x, s0.y), (3, 7));
+        assert_eq!(s1.text, "second");
+        assert_eq!((s1.x, s1.y), (9, 4));
         assert_eq!(
             back.pressure_plates
                 .iter()

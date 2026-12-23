@@ -992,6 +992,10 @@ impl Settings {
         // (`Main.cs:4704-4735`, `IO/Preferences.cs:205-222`).
         let mut color_dict: Option<bool> = None;
         let mut color_channels: [Option<&str>; 4] = [None; 4];
+        // Unknown keys of an indented colour object still have to convert to a
+        // `byte` (`Dictionary<string, byte>`, `Main.cs:4704-4735`); a later
+        // duplicate replaces the earlier value (last-wins, `IO/Preferences.cs:78-79`).
+        let mut color_other: Vec<(&str, &str)> = Vec::new();
         // `Preferences.Load` deserialises the whole document into a
         // `Dictionary<string, object>` (`IO/Preferences.cs:78-79`): a repeated
         // JSON key keeps the **last** value, and `LoadSettings` then reads each
@@ -1029,8 +1033,11 @@ impl Settings {
             let Some((key, value)) = line.split_once(':') else {
                 if let Some(border) = color_dict {
                     if line.starts_with('}') {
-                        apply_buffered_color_channels(&mut me, border, color_channels);
+                        if color_other.iter().all(|(_, t)| dict_channel_byte(t).is_some()) {
+                            apply_buffered_color_channels(&mut me, border, color_channels);
+                        }
                         color_dict = None;
+                        color_other.clear();
                     }
                 }
                 continue;
@@ -1039,18 +1046,25 @@ impl Settings {
             let value = value.trim();
             if let Some(border) = color_dict {
                 let v = value.trim_end_matches(',').trim();
-                if let Some(slot) = match key {
-                    "R" => Some(0usize),
-                    "G" => Some(1),
-                    "B" => Some(2),
-                    "A" => Some(3),
-                    _ => None,
-                } {
-                    color_channels[slot] = Some(v);
+                match key {
+                    "R" => color_channels[0] = Some(v),
+                    "G" => color_channels[1] = Some(v),
+                    "B" => color_channels[2] = Some(v),
+                    "A" => color_channels[3] = Some(v),
+                    _ => {
+                        if let Some(slot) = color_other.iter_mut().find(|pair| pair.0 == key) {
+                            slot.1 = v;
+                        } else {
+                            color_other.push((key, v));
+                        }
+                    }
                 }
                 if value.ends_with('}') {
-                    apply_buffered_color_channels(&mut me, border, color_channels);
+                    if color_other.iter().all(|(_, t)| dict_channel_byte(t).is_some()) {
+                        apply_buffered_color_channels(&mut me, border, color_channels);
+                    }
                     color_dict = None;
+                    color_other.clear();
                 }
                 continue;
             }
@@ -1403,6 +1417,7 @@ impl Settings {
                     if value == "{" {
                         color_dict = Some(false);
                         color_channels = [None; 4];
+                        color_other.clear();
                     } else if let Some(channels) = dict_channels(value) {
                         apply_color_channels(&mut me, false, channels);
                     }
@@ -1413,6 +1428,7 @@ impl Settings {
                     if value == "{" {
                         color_dict = Some(true);
                         color_channels = [None; 4];
+                        color_other.clear();
                     } else if let Some(channels) = dict_channels(value) {
                         apply_color_channels(&mut me, true, channels);
                     }
@@ -3767,6 +3783,29 @@ mod tests {
         // Quoted non-integer strings stay invalid (`Byte.Parse`).
         let s = Settings::parse("{\n \"MouseColor\": {\"R\": \"10.5\", \"G\": 20, \"B\": 30}\n}");
         assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+    }
+
+    /// c21143: the indented line-fallback walk validates unknown keys of the
+    /// colour object too (each must convert to a `byte`, last duplicate wins,
+    /// `Main.cs:4704-4735`, `IO/Preferences.cs:205-207`). Inputs omit the outer
+    /// closing brace so `Settings::parse` takes the `parse_lines` fallback.
+    #[test]
+    fn indented_colour_dict_validates_unknown_keys() {
+        let s = Settings::parse(
+            "{\n  \"MouseColor\": {\n    \"R\": 10,\n    \"X\": \"bad\"\n  }\n",
+        );
+        assert_eq!(s.mouse_color, [255, 50, 95, 255]);
+        let s = Settings::parse("{\n  \"MouseColor\": {\n    \"R\": 10,\n    \"X\": 1\n  }\n");
+        assert_eq!(s.mouse_color, [10, 50, 95, 255]);
+        let s = Settings::parse(
+            "{\n  \"MouseColor\": {\n    \"R\": 10,\n    \"X\": \"bad\",\n    \"X\": 2\n  }\n",
+        );
+        assert_eq!(s.mouse_color, [10, 50, 95, 255]);
+        let s = Settings::parse(
+            "{\n  \"MouseBorderColor\": {\n    \"R\": 10.5,\n    \"G\": true,\n    \
+             \"B\": \"30\",\n    \"A\": false\n  }\n",
+        );
+        assert_eq!(s.mouse_border_color, [10, 1, 30, 0]);
     }
 
     /// The Json.NET-indented form `Preferences.Save` actually writes

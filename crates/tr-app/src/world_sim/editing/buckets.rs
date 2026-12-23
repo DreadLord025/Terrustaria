@@ -690,4 +690,49 @@ mod tests {
             "AddWater ran column-major: (-1,0) torch before (0,-1) cobweb"
         );
     }
+
+    /// c24908 — `ItemCheck_UseBuckets` (`Player.cs:46797`) refuses on
+    /// `noBuilding` (the DD2 arena block, `Player.cs:26147-26155`): the
+    /// bucket kind still consumes the use tick, but no liquid moves and the
+    /// full bucket stays. With the flag clear the same cell pours.
+    #[test]
+    fn c24908_the_dd2_no_building_flag_refuses_the_bucket_action() {
+        let mut app = test_app();
+        let mut p = crate::player::Player::spawn(&app.world);
+        p.x = 20.0 * tr_core::TILE_PX - p.width * 0.5;
+        p.y = 19.0 * tr_core::TILE_PX - p.height;
+        p.no_building = true;
+        app.player = Some(p);
+        app.inventory[app.selected] = slot(206, 1); // Water Bucket
+        app.swing = 10.0 * super::super::ONE_TICK_SECS;
+        app.mine_down = true;
+        app.item_time = 0.0;
+        assert!(
+            super::use_buckets(&mut app, 20, 19),
+            "the bucket kind still consumes the use tick"
+        );
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            0,
+            "noBuilding refuses the pour (`Player.cs:46797`)"
+        );
+        assert_eq!(
+            app.inventory[app.selected].kind, 206,
+            "the full Water Bucket is kept"
+        );
+        // Clear the flag (a tick outside the DD2 arena): the same cell pours.
+        if let Some(p) = app.player.as_mut() {
+            p.no_building = false;
+        }
+        assert!(super::use_buckets(&mut app, 20, 19));
+        assert_eq!(
+            app.world.tile(20, 19).unwrap().liquid,
+            255,
+            "the pour lands without the block"
+        );
+        assert_eq!(
+            app.inventory[app.selected].kind, 205,
+            "the pour hands back an Empty Bucket"
+        );
+    }
 }

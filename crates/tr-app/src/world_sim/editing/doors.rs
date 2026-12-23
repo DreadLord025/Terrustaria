@@ -695,11 +695,7 @@ pub(super) fn interact_tile(app: &mut App, tx: i32, ty: i32) -> bool {
     if clicked_sign {
         if let Some((sx, sy)) = crate::signs::origin(&app.world, tx, ty) {
             let current = app.player.as_ref().map_or(-1, |p| p.sign);
-            let same = app
-                .world
-                .signs
-                .iter()
-                .position(|r| r.x == sx && r.y == sy)
+            let same = tr_core::wld::sections::signs::find_slot(&app.world.signs, sx, sy)
                 .is_some_and(|i| i as i32 == current);
             if same {
                 crate::signs::close_sign(app, false); // `:33009`

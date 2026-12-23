@@ -1168,15 +1168,44 @@ mod tests {
         );
         let mut rng = UnifiedRandom::new(12);
         let mut mirror = rng.clone();
-        let _gate = mirror.next_max(2);
-        ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
+        let gate = mirror.next_max(2);
+        let fx = ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
         assert_eq!(n.ai[3], 60.0, "the incremented counter hits the gate");
         assert_eq!(rng, mirror, "exactly the third draw (:23822)");
+        // Audit 4 p02613 c10648: the PlaySound(45, (int)x, (int)y) request
+        // leaves as Ai16Effects::sound only when the Next(2) gate returns 0.
+        if gate == 0 {
+            assert_eq!(
+                fx.sound,
+                Some((45, 1000, 1000)),
+                "the surface-splash sound request (:23824)"
+            );
+        } else {
+            assert_eq!(fx.sound, None, "the gate refused the splash");
+        }
         // One tick later the gate is behind us: no draw.
         let mut mirror2 = rng.clone();
-        ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
+        let fx2 = ai_016_arm(615, &mut n, &w, &ctx(&players, false), &mut rng);
         assert_eq!(n.ai[3], 61.0);
         assert_eq!(rng, mirror2, "the gate fires only at 60");
+        assert_eq!(fx2.sound, None, "no splash past tick 60");
+    }
+
+    /// Audit 4 p02613 c10646 — `Ai16Ctx::ticker` is the
+    /// `Main.EverLastingTicker` stand-in: the head `TargetClosest` stamps
+    /// `npc.target_set_frame` (`NPC.cs:78736`) with it.
+    #[test]
+    fn the_ctx_ticker_stamps_target_set_frame() {
+        let w = air();
+        let players = [cand(900.0, 1000.0)]; // to the LEFT of the fish
+        let mut n = fish(NpcKind::Goldfish, 1000.0, 1000.0);
+        n.facing = 0;
+        n.wet = true;
+        let mut c = ctx(&players, true);
+        c.ticker = 4242;
+        let mut rng = UnifiedRandom::new(13);
+        ai_016_step(&mut n, &w, &c, &mut rng);
+        assert_eq!(n.target_set_frame, 4242, "the ticker stamp (:78736)");
     }
 
     /// `NPC.cs:23918-23946` — the Arapaima's chase: the 0.25/0.2 accel and

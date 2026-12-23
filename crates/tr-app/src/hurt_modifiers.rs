@@ -28,16 +28,13 @@
 //! the `buffs.master_mode` mirror (`Main.masterMode`, `Main.cs:2897` — the same
 //! mirror the callers read for `Main.expertMode`); the
 //! `GetProjectileSource_Accessory` entity sources have no port model (the Item
-//! references fold to armed bools). Two more LOW deviations ride the same
-//! deferred-drain seam:
-//! - the brain aura's NPC distance (`Player.cs:38783`) reads the NPC centers
-//!   at drain time, after the `UpdateNPCs` pass has advanced them, instead of
-//!   the hit-moment centers (the pending request would need to carry the
-//!   centers — `player.rs`/`npcs.rs`, cross-file);
-//! - the hit-dust and football drains read the live player box/center at the
-//!   drain instead of the hit-moment `position`/box (`Player.cs:38915` /
-//!   `:38613`; the pending requests would need to carry `x/y/width/height` —
-//!   `player.rs`, cross-file).
+//! references fold to armed bools). The hit-moment state now travels in the
+//! requests (p00174 hit-dust/football; p00173 c5669/c5670 the hostile NPC
+//! centers, `RetaliateRequest::npc_snapshot`, frozen by
+//! `Player::snapshot_retaliate_npcs` at the `world_sim` seams), so the drains
+//! read the hit-moment `position`/box/`Center` (`Player.cs:38915`/`:38613`)
+//! and `Main.npc[n].Center` (`:38783`) instead of post-pass values; only the
+//! `Main.rand` draw position stays at the pass tail.
 
 use tr_core::loot::DropRng;
 
@@ -670,6 +667,34 @@ mod tests {
         // `Projectile.cs:10943-10944`): top-left = (x - 11, y - 11).
         assert_eq!(dart.pos, Vec2::new(pcx + 7.0 - 11.0, pcy - 30.0 - 11.0));
         assert_eq!(dart.vel, Vec2::new(0.6, -1.2), "velocity × 0.3");
+    }
+
+    #[test]
+    fn p00173_c5670_the_brain_uses_the_hit_moment_npc_snapshot() {
+        // `Player.cs:38783`: the C# reads `Main.npc[n].Center` inline inside
+        // `Hurt`; the drain uses the frozen hit-moment centers, not the
+        // post-pass live ones.
+        let mut p = player();
+        p.brain_of_confusion = true;
+        let (pcx, pcy) = p.center();
+        let mut pool = ProjectilePool::new();
+        // The live NPC has moved far away after the hit.
+        let mut npcs = [hostile_npc(pcx + 500.0, pcy)];
+        let mut r = req(&p, 10);
+        // Hit-moment snapshot: the NPC was 5 px away.
+        r.npc_snapshot = Some(vec![(0, (pcx + 5.0, pcy))]);
+        let mut rng = ScriptRng::with_rolls(&[0, 210, 120, 7, 30]);
+        drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, false, &mut rng);
+        assert_eq!(
+            rng.draws,
+            vec![(0, 500), (205, 321), (93, 305), (-40, 40), (20, 60)],
+            "the snapshot's 5 px distance passes the 210 radius"
+        );
+        assert_eq!(
+            npcs[0].buffs.find_buff_index(31).map(|i| npcs[0].buffs.buff_time[i]),
+            Some(120),
+            "the hit-moment in-range NPC is confused"
+        );
     }
 
     #[test]

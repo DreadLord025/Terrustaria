@@ -27,7 +27,7 @@ use super::mini_biomes::clear_tile_keep;
 use super::ocean::reset_to_type;
 use super::spider_gem_moss::{place_tight, place_unchecked_stalactite};
 use super::tile_runner::{tile_runner, TileRunnerOpts};
-use super::{Rng, TILE_DIRT, TILE_GRASS, TILE_SAND, TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_STONE};
+use super::{Rng, TILE_DIRT, TILE_SAND, TILE_SNOW, TILE_STONE, WALL_DIRT, WALL_STONE};
 use crate::tile::{
     LiquidKind, Tile, FLAG_ACTIVE, FLAG_FULLBRIGHT, FLAG_HALF_BRICK, FLAG_INACTIVE,
 };

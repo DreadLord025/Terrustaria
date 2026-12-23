@@ -683,6 +683,7 @@ fn load_old_world(data: &[u8], version: i32, created: Option<i64>) -> Result<Loa
     world.invasion_delay = r.i32()?;
     world.invasion_size = r.i32()?;
     world.invasion_type = r.i32()?;
+    world.invasion_goblins = world.invasion_type == 1;
     world.invasion_x = r.f64()?;
     // `:3636-3645`: sundial from 113; rain triple from 53.
     if version >= 113 {

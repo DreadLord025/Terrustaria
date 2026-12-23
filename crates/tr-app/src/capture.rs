@@ -1470,11 +1470,11 @@ impl CaptureInterface {
             [0.0, 1.0],
             [1.0, 1.0],
         ];
-        let gold = [1.0, 215.0 / 255.0, 0.0, 1.0];
-        let white = [1.0; 4];
+        let gold: [f32; 4] = [1.0, 215.0 / 255.0, 0.0, 1.0];
+        let white: [f32; 4] = [1.0; 4];
         // `Settings.MarkedAreaColor` (`:151`): XNA packed ABGR -> RGBA floats.
         let packed = self.settings.marked_area_color;
-        let marked = [
+        let marked: [f32; 4] = [
             (packed & 0xff) as f32 / 255.0,
             ((packed >> 8) & 0xff) as f32 / 255.0,
             ((packed >> 16) & 0xff) as f32 / 255.0,

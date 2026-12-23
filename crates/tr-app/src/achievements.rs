@@ -1360,8 +1360,11 @@ mod tests {
 
     /// I10-6 — the three previously unreachable rows now have the C#
     /// completion seams (`AchievementsHelper.cs:325-327`, `:376-377`,
-    /// `:382-385`); their runtime call sites still depend on the unported
-    /// minecart-on-NPC damage / Dryad purity report / title-screen drag.
+    /// `:382-385`). Production call sites: event 27 is wired from the Dryad
+    /// purity report (`app/clicks.rs` `DryadPurification`, `NPCInteractions.cs:
+    /// 121-130`); event 9 and `do_classic_title_screen_achievement` remain
+    /// blocked on the unported minecart-on-NPC damage (`Player.cs:27732-27800`)
+    /// and the title-screen sun/moon drag (`Main.cs:64697-64740`).
     #[test]
     fn i10_6_the_unreachable_rows_have_completion_seams() {
         let mut m = AchievementManager::registry();

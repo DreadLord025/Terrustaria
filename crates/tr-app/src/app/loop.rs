@@ -5655,11 +5655,11 @@ mod tests {
     fn w4_e10_the_escape_sign_arm_closes_with_one_menu_close() {
         let mut app = flow_app(None, vec![], vec![]);
         app.player = Some(crate::player::Player::spawn(&app.world));
-        app.world.signs.push(tr_core::wld::sections::WldSign {
+        app.world.signs.push(Some(tr_core::wld::sections::WldSign {
             text: "note".into(),
             x: 3,
             y: 3,
-        });
+        }));
         crate::signs::open_sign(&mut app, 0);
         let before = app.audio.played_count();
         app.world_key(KeyCode::Escape);

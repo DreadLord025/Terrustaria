@@ -1447,6 +1447,24 @@ fn render_capture_layer(
         cam.screen_position[1] + cam.screen_size[1] * 0.5,
     );
     let layer_screen = Vec2::new(cam.screen_size[0], cam.screen_size[1]);
+    // `Main.cs:54305`/`:54312` through `DrawBackground` (`:58537`): the
+    // capture's `DrawWalls`/`DrawTiles` (`:58540`/`:58574`/`:58599`) read the
+    // post-background `Lighting.GlobalBrightness = 1.2 - 0.2*value` with the
+    // chunk's `screenPosition`/`screenHeight` (`:58291-58292`). The layer
+    // family renders Tile2/Tile BEFORE the `Background` layer (offscreen order,
+    // `render_to_targets_ordered`), so latch the value the `Background`
+    // callback will leave here instead of relying on callback order.
+    if capture_background {
+        let post_bg = crate::render::bg::pending_post_bg_global_brightness(
+            screen_position.y,
+            chunk_screen.y,
+            cw.world.rock_layer,
+            LightStyle::global_brightness(cw.params.blind),
+            cw.shimmer_alpha,
+            cw.sky.underground.is_some(),
+        );
+        cw.style.brightness = post_bg;
+    }
     // `Main.cs:58291-58292`/`:58303-58305`: the capture zeroes `offScreenRange`
     // and sets `screenWidth/Height = area.Width/Height << 4` (the CHUNK's
     // pixel size) with `screenPosition = area.TopLeft() * 16`; the tile pass

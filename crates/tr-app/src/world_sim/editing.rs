@@ -4481,6 +4481,40 @@ pub(crate) fn update_editing(app: &mut App, dt: f32, screen: Vec2) {
     // the early return) and an in-flight stab completes behind the UI; the
     // start reads `ui_blocked`.
     let thrust_took = thrust_stab_tick(app, ui_blocked);
+    // `Player.cs:44040-44046` — the Bone Glove 3245 ItemCheck tail: with the
+    // glove worn, the 60-tick timer spent, the swing live and the held item's
+    // damage > 0, re-arm the timer and throw the BoneGloveProj 532 (16x16,
+    // centred on `Center` by `NewProjectile`, damage 25, knockback 5f,
+    // armorPenetration 25; `Projectile.cs:6024-6036`). Cursor-free, so it
+    // sits ahead of the `ui_blocked` early return.
+    {
+        let held_glove = app.inventory[app.selected];
+        if app.swing > 0.0 && held_glove.count > 0 {
+            let held_damage = registry::get(held_glove.kind).map_or(0, |d| {
+                crate::prefix::prefixed_stats(held_glove.kind, held_glove.prefix)
+                    .map_or(d.damage, |s| s.damage)
+            });
+            let throw = app
+                .player
+                .as_mut()
+                .and_then(|p| p.take_bone_glove_throw(true, held_damage, world_pos));
+            if let Some((cx, cy, vx, vy)) = throw {
+                if let Some(slot) = app.projectiles.spawn_with_data_ai(
+                    532,
+                    cx - 8.0,
+                    cy - 8.0,
+                    vx,
+                    vy,
+                    25,
+                    5.0,
+                    0.0,
+                    0.0,
+                ) {
+                    app.projectiles.set_armor_penetration(slot, 25);
+                }
+            }
+        }
+    }
     // `Player.cs:24798-24807`: while the map is fullscreen `controlUseItem`/
     // `controlUseTile` are cleared, so no mining, placing or attacking START
     // happens behind it; the left button drags the map instead
@@ -6262,7 +6296,10 @@ fn fishing_use(app: &mut App, held: ItemSlot, world_pos: Vec2, press_edge: bool)
     let no_bobber = app.projectiles.pull_fishing_bobbers(
         owner,
         acc_fishing_line,
-        |rng, local_ai1, stored_bait| {
+        |rng: &mut dyn tr_core::loot::DropRng,
+         local_ai1: f32,
+         stored_bait: f32|
+         -> Option<u16> {
             if !(stored_bait > 0.0) {
                 return None;
             }
@@ -14814,7 +14851,7 @@ fn edit_kill_rng(
 fn resolve_edit_kills_on_stream(
     app: &mut App,
     kills: Vec<edit::TileKill>,
-    key: crate::app::RngKey,
+    key: Option<crate::app::RngKey>,
 ) {
     if kills.is_empty() {
         return;
@@ -14834,7 +14871,7 @@ fn resolve_edit_kills_on_stream(
                     tile.kind,
                     tile.frame_x,
                     false,
-                    app.rngs.stream(key),
+                    edit_kill_rng(&mut app.rngs, key),
                 );
                 for cue in [sounds.primary, sounds.extra, sounds.shatter]
                     .into_iter()
@@ -14844,14 +14881,14 @@ fn resolve_edit_kills_on_stream(
                         cue,
                         hx as f32 * TILE_PX,
                         hy as f32 * TILE_PX,
-                        app.rngs.stream(key),
+                        edit_kill_rng(&mut app.rngs, key),
                     );
                 }
             }
             let spawn_ctx = app.spawn_ctx();
             let mut gen_rng = app.world.frame_rng.clone();
             crate::world_dust_tile::tile_break_burst(
-                app.rngs.stream(key),
+                edit_kill_rng(&mut app.rngs, key),
                 &mut gen_rng,
                 app.disco,
                 &mut app.dust,
@@ -14869,14 +14906,14 @@ fn resolve_edit_kills_on_stream(
         // spawn the decoded pieces ahead of the object drops/drop resolution.
         for m in &kill.mannequin_drops {
             if let Some(id) = mannequin_item(m.part, m.slot) {
-                let rng = app.rngs.stream(key);
+                let rng = edit_kill_rng(&mut app.rngs, key);
                 let px = m.x as f32 * TILE_PX + 8.0;
                 let py = m.y as f32 * TILE_PX + 8.0;
                 super::items::spawn_item_drop_centre(&mut app.items, rng, id, 1, Vec2::new(px, py));
             }
         }
         {
-            let rng = app.rngs.stream(key);
+            let rng = edit_kill_rng(&mut app.rngs, key);
             crate::world_sim::items::spawn_prefixed_object_drops(
                 &mut app.items,
                 rng,
@@ -14896,11 +14933,11 @@ fn resolve_edit_kills_on_stream(
             frame_y: tile.frame_y,
         });
         let (drops, portals) = {
-            let main_rng = app.rngs.stream(key);
+            let main_rng = edit_kill_rng(&mut app.rngs, key);
             break_drop_events_centred(kill, &app.world, hit, false, 0, main_rng, &ctx)
         };
         for (id, count, x, y) in drops {
-            let rng = app.rngs.stream(key);
+            let rng = edit_kill_rng(&mut app.rngs, key);
             // W4-g85 — the deferred CheckOrb case-31 Musket Ball stack
             // (`count == 0`, `WorldGen.cs:54798`/`:54828`) draws Next(100,101)
             // after the gun's spawn draws and before the ball's spawn.
@@ -14944,7 +14981,7 @@ fn resolve_edit_kills_on_stream(
 /// cell (the kills are the `Check*` cascade records, not a player break), no
 /// staff/axe bonus.
 pub(crate) fn resolve_liquid_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
-    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateLiquid);
+    resolve_edit_kills_on_stream(app, kills, Some(crate::app::RngKey::UpdateLiquid));
 }
 
 /// Resolves the world-growth pass's `KillTile` records
@@ -14953,7 +14990,7 @@ pub(crate) fn resolve_liquid_edit_kills(app: &mut App, kills: Vec<edit::TileKill
 /// `UpdateWorldGen` swap, so the drop rolls and side-effect draws ride that
 /// stream.
 pub(crate) fn resolve_growth_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
-    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateWorldGen);
+    resolve_edit_kills_on_stream(app, kills, Some(crate::app::RngKey::UpdateWorldGen));
 }
 
 /// Resolves the `KillTile`/`SquareTileFrame` records a landed meteor produced
@@ -14961,7 +14998,7 @@ pub(crate) fn resolve_growth_edit_kills(app: &mut App, kills: Vec<edit::TileKill
 /// the drop rolls ride the `UpdateTime` stream). Their `stop_drops` flag keeps
 /// the hit-cell drops/sounds off and leaves the check-level drops live.
 pub(crate) fn resolve_weather_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
-    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateTime);
+    resolve_edit_kills_on_stream(app, kills, Some(crate::app::RngKey::UpdateTime));
 }
 
 /// Resolves the `KillTile` records a successful `TileObject.Place` produced for
@@ -14970,7 +15007,15 @@ pub(crate) fn resolve_weather_edit_kills(app: &mut App, kills: Vec<edit::TileKil
 /// (`Main.cs:17754` → the `UpdatePlayers` stream), so the drop rolls and
 /// side-effect draws ride that stream.
 pub(crate) fn resolve_placement_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
-    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdatePlayers);
+    resolve_edit_kills_on_stream(app, kills, Some(crate::app::RngKey::UpdatePlayers));
+}
+
+/// Resolves the `plan.kills` tail records of a net `17/21` `ReplaceTile`
+/// (`net_apply.rs::replace_tile_apply`): the `MessageBuffer` reader runs
+/// outside every `SwapRandom` (`Main.cs:17170`), so the cue and drop draws
+/// ride the bare global stream (c2496).
+pub(crate) fn resolve_net_edit_kills(app: &mut App, kills: Vec<edit::TileKill>) {
+    resolve_edit_kills_on_stream(app, kills, None);
 }
 
 /// Resolves the boulder tile-cut `KillTile` records (`projectile_ai_boulder`'s
@@ -14979,7 +15024,7 @@ pub(crate) fn resolve_placement_edit_kills(app: &mut App, kills: Vec<edit::TileK
 /// runs inside the projectile tick, whose active `Main.rand` is the
 /// `UpdateProjectiles` stream, so the drop rolls ride that stream.
 pub(crate) fn resolve_projectile_cut_kills(app: &mut App, kills: Vec<edit::TileKill>) {
-    resolve_edit_kills_on_stream(app, kills, crate::app::RngKey::UpdateProjectiles);
+    resolve_edit_kills_on_stream(app, kills, Some(crate::app::RngKey::UpdateProjectiles));
 }
 
 /// Builds [`DropCtx`] from the app state at the break moment.
@@ -17958,17 +18003,18 @@ fn place_item_and_consume_with_rng(
     dir: i32,
     rng: &mut tr_core::unified_random::UnifiedRandom,
     players: &[(f32, f32, f32, f32)],
-) -> (bool, Vec<edit::TileKill>) {
-    let (placed, kills) = edit::place_item_tile_kills_with_rng_players_full(
-        world, tx, ty, kind, style, dir, rng, players,
-    );
+) -> (bool, Vec<edit::TileKill>, Vec<(i32, i32)>) {
+    let (placed, kills, flattened) =
+        edit::place_item_tile_kills_with_rng_players_full_tracked(
+            world, tx, ty, kind, style, dir, rng, players,
+        );
     // `Player.cs:43691-43736` — the `item.consumable` gate (`item.stack--`
     // at :43730). A non-consumable createTile tool (213/5295) keeps its
     // stack; consumable placeables (torch 8, dirt 2, work bench 36) spend 1.
     if placed && registry::get(held.kind).is_some_and(|d| d.consumable) {
         held.count = held.count.saturating_sub(1);
     }
-    (placed, kills)
+    (placed, kills, flattened)
 }
 
 /// The tile-placement route of `Player.PlaceThing_Tiles` (`Player.cs:40107`):
@@ -18506,7 +18552,7 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
         .map(|p| (p.x, p.y, p.width, p.height))
         .into_iter()
         .collect();
-    let (placed, placement_kills) = place_item_and_consume_with_rng(
+    let (placed, placement_kills, flattened) = place_item_and_consume_with_rng(
         &mut app.world,
         &mut app.inventory[app.selected],
         tx,
@@ -18523,6 +18569,47 @@ pub(crate) fn place_tile(app: &mut App, tx: i32, ty: i32, kind: u16) -> bool {
     // when `PlaceTile` answers false (the item is kept, `Player.cs:40532-40541`).
     if !placement_kills.is_empty() {
         resolve_placement_edit_kills(app, placement_kills);
+    }
+    // Audit 4 c29253 — `TileObject.Place`'s `FlattenAnchors` pass runs
+    // `WorldGen.SlopeTile(i, j)` per anchor (`TileObject.cs:122-169`,
+    // `WorldGen.cs:82277-82312`). The core half wrote `slope(0)` and queued
+    // the effect-only `KillTile` + per-anchor `SquareTileFrame` records; the
+    // SlopeTile tail plays here in C# order: fail dust (`:82289`), Dig 0 cue
+    // (`:82291`), player lift when the resulting slope is 0 (`:82293-82305`).
+    for (fx, fy) in flattened {
+        let tile = app.world.tile(fx, fy).copied().unwrap_or_default();
+        if tile.active()
+            && !matches!(tile.kind, 470 | 475)
+            && !crate::app::net_apply::slope_pound_te_returns(&app.world, &tile, fx, fy)
+            && edit::check_tile_breakability(&app.world, fx, fy) != 2
+        {
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng,
+                &mut gen_rng,
+                app.disco,
+                &mut app.dust,
+                &ctx,
+                &app.world,
+                fx,
+                fy,
+                &tile,
+                true,
+            );
+            app.world.frame_rng = gen_rng;
+        }
+        app.audio.play_place_sound(
+            (0, 1),
+            fx as f32 * TILE_PX,
+            fy as f32 * TILE_PX,
+            app.rngs.stream(crate::app::RngKey::UpdatePlayers),
+        );
+        let final_slope = app.world.tile(fx, fy).map_or(0, |t| t.slope());
+        if final_slope == 0 {
+            lift_player_from_flattened_cell(app, fx, fy);
+        }
     }
     if !placed {
         return false;
@@ -39465,7 +39552,7 @@ mod item_mechanics {
     }
 
     /// [`flat_app`] on a LARGER world with the player well inside it:
-    /// `WorldItem.CheckInWorld` (`WorldItem.cs:573-588`) airs out any drop
+    /// `WorldItem.CheckInWorld` (`WorldItem.cs:582-598`) airs out any drop
     /// whose cell leaves a 20-tile border, so the 40-wide `flat_world` (player
     /// at tile 10) can never satisfy it. The floor sits at row 40, the player
     /// at (40, 38).
@@ -39667,9 +39754,9 @@ mod item_mechanics {
 
     // ---- W4-f33: the biome-torch conversion census -------------------------
     // WRITTEN NOT RUN (code-only mode). `BiomeTorchPlaceStyle`
-    // (`Player.cs:40236-40289`) — every arm's style id + the C# arm order,
+    // (`Player.cs:40633-40686`) — every arm's style id + the C# arm order,
     // the `UsingBiomeTorches` gate (the unlock AND the builder toggle), and
-    // the placement route's frameY write (`WorldGen.cs:59839`: 22 × style).
+    // the placement route's frameY write (`WorldGen.cs:60436`: 22 × style).
     // The shimmer + underground-desert arms are RESTORED here (the `Zones`
     // snapshot carries the flags now, `scene.rs::zones`).
 
@@ -39680,32 +39767,32 @@ mod item_mechanics {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.y = 100.0; // above the underworld line ((800-200)*16)
-        // The plain forest: style 0 (`:40288` falls through).
+        // The plain forest: style 0 (`:40686` falls through).
         assert_eq!(biome_torch_place_style(&p, &w), 0);
         // Each arm alone (the C# order: shimmer, dungeon, temple, underworld,
         // glowshroom, hallow, corrupt, crimson, snow, jungle, desert, remix).
         let cases: [(fn(&mut tr_core::scene::Zones), i32); 10] = [
-            (|z| z.shimmer = true, 23),       // `:40240-40243`
-            (|z| z.dungeon = true, 13),       // `:40244-40247`
-            (|z| z.temple = true, 21),        // `:40248-40251`
-            (|z| z.glowshroom = true, 22),    // `:40256-40259`
-            (|z| z.hallow = true, 20),        // `:40260-40263`
-            (|z| z.corrupt = true, 18),       // `:40264-40267`
-            (|z| z.crimson = true, 19),       // `:40268-40271`
-            (|z| z.snow = true, 9),           // `:40272-40275`
-            (|z| z.jungle = true, 21),        // `:40276-40279`
-            (|z| z.underground_desert = true, 16), // `:40280` second half
+            (|z| z.shimmer = true, 23),       // `:40637-40640`
+            (|z| z.dungeon = true, 13),       // `:40641-40644`
+            (|z| z.temple = true, 21),        // `:40645-40648`
+            (|z| z.glowshroom = true, 22),    // `:40653-40656`
+            (|z| z.hallow = true, 20),        // `:40657-40660`
+            (|z| z.corrupt = true, 18),       // `:40661-40664`
+            (|z| z.crimson = true, 19),       // `:40665-40668`
+            (|z| z.snow = true, 9),           // `:40669-40672`
+            (|z| z.jungle = true, 21),        // `:40673-40676`
+            (|z| z.underground_desert = true, 16), // `:40677` second half
         ];
         for (set, style) in cases {
             p.zones = tr_core::scene::Zones::default();
             set(&mut p.zones);
             assert_eq!(biome_torch_place_style(&p, &w), style);
         }
-        // The underworld arm (`:40252-40255`): position.Y > (height-200)*16.
+        // The underworld arm (`:40649-40652`): position.Y > (height-200)*16.
         p.zones = tr_core::scene::Zones::default();
         p.y = (w.height - 100) as f32 * TILE_PX;
         assert_eq!(biome_torch_place_style(&p, &w), 7);
-        // The surface-desert half (`:40280` first half): ZoneDesert above the
+        // The surface-desert half (`:40677` first half): ZoneDesert above the
         // world-surface line (the 40x40 flat world's surface is height*0.25).
         p.y = 100.0;
         p.zones.desert = true;
@@ -39724,7 +39811,7 @@ mod item_mechanics {
         assert_eq!(biome_torch_place_style(&p, &w), 7, "underworld before snow");
     }
 
-    /// The remix desert arm (`:40284-40287`): `ZoneDesert && Main.remixWorld`
+    /// The remix desert arm (`:40681-40684`): `ZoneDesert && Main.remixWorld`
     /// converts BELOW the surface line too (the inverted world's desert).
     #[test]
     fn w4_f33_the_remix_desert_arm_converts_below_the_surface() {
@@ -39741,9 +39828,9 @@ mod item_mechanics {
     }
 
     /// The placement route end-to-end: the 5043 unlock converts a plain
-    /// torch's frameY to 22 × the biome style (`WorldGen.cs:59839`), and the
+    /// torch's frameY to 22 × the biome style (`WorldGen.cs:60436`), and the
     /// builder toggle (`builderAccStatus[11] = 1`) refuses the conversion
-    /// (the `UsingBiomeTorches` property gate, `Player.cs:40129`).
+    /// (the `UsingBiomeTorches` property gate, `Player.cs:3937-3946`).
     #[test]
     fn w4_f33_the_place_route_converts_the_plain_torch_and_the_toggle_gates() {
         let mut app = tall_flat_app();
@@ -39764,7 +39851,7 @@ mod item_mechanics {
         assert!(use_tile_item(&mut app, 14, 19), "the placement succeeds");
         let t = *app.world.tile(14, 19).unwrap();
         assert!(t.active() && t.kind == 4);
-        assert_eq!(t.frame_y, 9 * 22, "the snow torch style (`:40272`)");
+        assert_eq!(t.frame_y, 9 * 22, "the snow torch style (`:40671`)");
         // The toggle OFF: the property reads false, the torch stays plain.
         let mut app = tall_flat_app();
         app.inventory[app.selected] = slot(8, 5);
@@ -39774,7 +39861,7 @@ mod item_mechanics {
         p.zones.snow = true;
         assert!(use_tile_item(&mut app, 15, 19));
         assert_eq!(app.world.tile(15, 19).unwrap().frame_y, 0, "plain torch");
-        // No unlock: plain even in the biome (the `:40129` gate).
+        // No unlock: plain even in the biome (the `:3937-3946` gate).
         let mut app = tall_flat_app();
         app.inventory[app.selected] = slot(8, 5);
         app.player.as_mut().unwrap().zones.snow = true;
@@ -39782,10 +39869,10 @@ mod item_mechanics {
         assert_eq!(app.world.tile(15, 19).unwrap().frame_y, 0);
     }
 
-    /// A non-zero placeStyle never converts (`:40238`'s `style == 0` half):
+    /// A non-zero placeStyle never converts (`:40635`'s `style == 0` half):
     /// the biome torch items place their OWN style verbatim. The campfire
     /// (966 → tile 215) is a different conversion family
-    /// (`BiomeCampfirePlaceStyle`, `:40348-40401`) — the torch gate
+    /// (`BiomeCampfirePlaceStyle`, `:40745-40798`) — the torch gate
     /// (`tileToCreate == 4`) never touches it.
     #[test]
     fn w4_f33_the_conversion_is_plain_torch_only() {
@@ -39807,7 +39894,7 @@ mod item_mechanics {
 
     // ---- W4-f33c: the biome-campfire conversion census ---------------------
     // WRITTEN NOT RUN (code-only mode). `BiomeCampfirePlaceStyle`
-    // (`Player.cs:40348-40401`) — the campfire ladder's arm order DIFFERS
+    // (`Player.cs:40745-40798`) — the campfire ladder's arm order DIFFERS
     // from the torch's (glowshroom second, temple/dungeon before the
     // underworld, temple/jungle share style 13, dungeon 7 Bone). The
     // converted style picks the frameX column `TileLightScanner.cs:1062`
@@ -39820,32 +39907,32 @@ mod item_mechanics {
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
         p.y = 100.0; // above the underworld line ((800-200)*16)
-        // The plain forest: style 0 (`:40400` falls through).
+        // The plain forest: style 0 (`:40798` falls through).
         assert_eq!(biome_campfire_place_style(&p, &w, 0), 0);
         // Each arm alone (the C# order: shimmer, glowshroom, temple, dungeon,
         // underworld, hallow, corrupt, crimson, snow, jungle, desert, remix).
         let cases: [(fn(&mut tr_core::scene::Zones), i32); 10] = [
-            (|z| z.shimmer = true, 15),       // `:40352-40355`
-            (|z| z.glowshroom = true, 14),    // `:40356-40359`
-            (|z| z.temple = true, 13),        // `:40360-40363`
-            (|z| z.dungeon = true, 7),        // `:40364-40367`
-            (|z| z.hallow = true, 12),        // `:40372-40375`
-            (|z| z.corrupt = true, 10),       // `:40376-40379`
-            (|z| z.crimson = true, 11),       // `:40380-40383`
-            (|z| z.snow = true, 3),           // `:40384-40387`
-            (|z| z.jungle = true, 13),        // `:40388-40391`
-            (|z| z.underground_desert = true, 8), // `:40392` second half
+            (|z| z.shimmer = true, 15),       // `:40749-40752`
+            (|z| z.glowshroom = true, 14),    // `:40753-40756`
+            (|z| z.temple = true, 13),        // `:40757-40760`
+            (|z| z.dungeon = true, 7),        // `:40761-40764`
+            (|z| z.hallow = true, 12),        // `:40769-40772`
+            (|z| z.corrupt = true, 10),       // `:40773-40776`
+            (|z| z.crimson = true, 11),       // `:40777-40780`
+            (|z| z.snow = true, 3),           // `:40781-40784`
+            (|z| z.jungle = true, 13),        // `:40785-40788`
+            (|z| z.underground_desert = true, 8), // `:40789-40792`
         ];
         for (set, style) in cases {
             p.zones = tr_core::scene::Zones::default();
             set(&mut p.zones);
             assert_eq!(biome_campfire_place_style(&p, &w, 0), style);
         }
-        // The underworld arm (`:40368-40371`): position.Y > (height-200)*16.
+        // The underworld arm (`:40765-40768`): position.Y > (height-200)*16.
         p.zones = tr_core::scene::Zones::default();
         p.y = (w.height - 100) as f32 * TILE_PX;
         assert_eq!(biome_campfire_place_style(&p, &w, 0), 2);
-        // The surface-desert half (`:40392` first half).
+        // The surface-desert half (`:40789` first half).
         p.y = 100.0;
         p.zones.desert = true;
         assert_eq!(biome_campfire_place_style(&p, &w, 0), 8);
@@ -39866,11 +39953,11 @@ mod item_mechanics {
         assert_eq!(biome_campfire_place_style(&p, &w, 0), 15);
     }
 
-    /// The method's own `style == 0` gate (`:40350`): a non-zero placeStyle
+    /// The method's own `style == 0` gate (`:40747`): a non-zero placeStyle
     /// rides VERBATIM even inside a converting biome (the biome campfire
-    /// items place their own style — the replacement callers `:39899` /
-    /// `:39923` don't pre-gate style, the body must). The remix desert arm
-    /// (`:40396-40399`) converts below the surface line too.
+    /// items place their own style — the replacement callers `:40291-40295` /
+    /// `:40317-40321` don't pre-gate style, the body must). The remix desert arm
+    /// (`:40793-40796`) converts below the surface line too.
     #[test]
     fn w4_f33c_the_campfire_style_gate_and_the_remix_arm() {
         let mut w = World::new("t".into(), 64, 800);
@@ -39910,7 +39997,7 @@ mod item_mechanics {
         assert!(t.active() && t.kind == 215);
         // The centre column: 54 × 3 + 18 = 180 → frameX / 54 == 3, the
         // Frozen campfire's [0.45, 0.75, 1.0] light column.
-        assert_eq!(t.frame_x, 3 * 54 + 18, "the snow campfire style (`:40384`)");
+        assert_eq!(t.frame_x, 3 * 54 + 18, "the snow campfire style (`:40783`)");
         assert_eq!(t.frame_y, 18, "the bottom row of the lit pair (frameY < 36)");
         assert_eq!(app.inventory[app.selected].count, 4, "one campfire consumed");
         // The toggle OFF: the property reads false, the campfire stays plain.
@@ -39922,7 +40009,7 @@ mod item_mechanics {
         p.zones.snow = true;
         assert!(use_tile_item(&mut app, 15, 19));
         assert_eq!(app.world.tile(15, 19).unwrap().frame_x, 18, "plain campfire");
-        // No unlock: plain even in the biome (the `:43426` gate).
+        // No unlock: plain even in the biome (the `:43834-43841` gate).
         let mut app = tall_flat_app();
         app.inventory[app.selected] = slot(966, 5);
         app.player.as_mut().unwrap().zones.snow = true;
@@ -39939,9 +40026,9 @@ mod item_mechanics {
         assert_eq!(app.world.tile(15, 19).unwrap().frame_x, 3 * 54 + 18);
     }
 
-    /// t4 — `WorldItem.UpdateItem`'s air constants (`WorldItem.cs:363-364`:
+    /// t4 — `WorldItem.UpdateItem`'s air constants (`WorldItem.cs:373-374`:
     /// `gravity = 0.1f`, `maxFallSpeed = 7f`), the horizontal friction of
-    /// `MoveInWorld` (`WorldItem.cs:854-860`: `velocity.X *= 0.95f`, then the
+    /// `MoveInWorld` (`WorldItem.cs:861-867`: `velocity.X *= 0.95f`, then the
     /// `< 0.1` snap) and the flush stop of `Collision.TileCollision`
     /// (`Collision.cs:2446-2451` — the blocked axis keeps only the residual, so
     /// the drop does not bounce).
@@ -40077,7 +40164,7 @@ mod item_mechanics {
         assert_eq!(app.inventory[app.selected].count, 4, "one consumed");
     }
 
-    /// W4-d17 doc-sweep — the Chum Bucket 4608 (`Item.cs:38233-38245`:
+    /// W4-d17 doc-sweep - the Chum Bucket 4608 (`Item.cs:32339-32349`:
     /// useStyle 1, shoot 820, shootSpeed 7, consumable, noMelee) rides the
     /// generic thrown shot: one 820 bait per press at shootSpeed 7, one
     /// consumed. `ItemCheck_UseBuckets` (`Player.cs:46797`) names only the
@@ -40092,11 +40179,10 @@ mod item_mechanics {
     /// The Release Lantern 4702 keeps the generic single shot.
     /// W4-f40 RETIRE keep-one publish (research/105 §9.1): d17's `8a9e035e`
     /// witness re-derived VERBATIM here — THIS copy is the keeper (the
-    /// merge drops d17's original beside the chum witness). UNION-SCOPED:
-    /// the 851/855 `proj_data` rows are absent on THIS branch (d17's
-    /// claim), so the spawn-count asserts run green only after d17's rows
-    /// fold at the merge; the branch-local behaviour (launch + consume +
-    /// draw count) is pinned by `w4_f40_release_tests` below.
+    /// merge drops d17's original beside the chum witness). The 851/855
+    /// `proj_data` rows are LIVE on this branch (`RELEASE_DOVES` /
+    /// `RELEASE_LANTERN` in `projectile/data.rs`), so the spawn-count
+    /// asserts run directly.
     #[test]
     fn w4_d17_the_doves_release_three_and_the_lantern_one() {
         let mut app = thrown_app(4682, 5);
@@ -40132,8 +40218,10 @@ mod item_mechanics {
         assert_eq!(app.inventory[app.selected].count, 4);
     }
 
-    /// The bone javelin throws from the upper third of the hitbox
-    /// (`Player.cs:47723-47726`): spawn.Y = position.Y + height/3.
+    /// W4-d17 - the Chum Bucket 4608 (`Item.cs:32339-32349`: useStyle 1,
+    /// shoot 820, shootSpeed 7, consumable, noMelee): a plain generic throw
+    /// with no special spawn offset (the bait's +11/+6/+3 pond bonus lives in
+    /// the fishing pool's `w4_d17_chum_tests`).
     #[test]
     fn w4_d17_the_chum_bucket_throws_the_bait_and_consumes() {
         let mut app = thrown_app(4608, 5);

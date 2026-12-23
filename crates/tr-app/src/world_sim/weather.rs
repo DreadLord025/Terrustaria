@@ -460,9 +460,9 @@ pub(crate) fn update_world_weather(app: &mut App, dt: f32) {
                 );
             }
         }
-        // (2c) `Main.cs:17249-17254`: the above-surface branch runs
+        // (2c) `Main.cs:17526-17530`: the above-surface branch runs
         // `Star.UpdateStars` FIRST, then `Cloud.UpdateClouds` — the
-        // `:17253-17254` order. Both are gated on the view being above the
+        // `:17528-17529` order. Both are gated on the view being above the
         // surface line (`Main.screenPosition.Y < worldSurface * 16 + 16`);
         // `screenPosition.Y` is the UNSCALED view top (`camera.y - sh * 0.5`,
         // the port's own convention below — no `/zoom`). Star's pinned twinkle

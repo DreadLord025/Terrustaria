@@ -63,7 +63,9 @@ use std::path::PathBuf;
 // after the remaining itemdata.rs windows land.
 // Re-pinned to 0x5bbc_46f2_f907_e4c2 after concurrent window edits (157 material
 // rows outside this window still pending the other fixers' itemdata.rs updates).
-const DATA_FNV1A64: u64 = 0x5bbc_46f2_f907_e4c2;
+// Re-pinned for p00179 (2026-12-23): REDIRECTS gains (226, 227) (Item.cs:3747-3749
+// `SetDefaults(226)` sets `this.type = 227`) and the canonical_type test asserts it.
+const DATA_FNV1A64: u64 = 0x7171_ce16_e83c_21a6;
 /// `ItemID.Count` — the number of `ItemDef` rows: `public static readonly
 /// short Count = 6196;` (`ItemID.cs:13936`; the old `:14861` pin belonged to the
 /// pre-1.4.6.2 dump, the current `ItemID.cs` has 14 719 lines).

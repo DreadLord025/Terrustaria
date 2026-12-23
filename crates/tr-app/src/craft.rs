@@ -24,10 +24,10 @@
 //! container-projectile half (`NearbyChests.cs:44-60`; projectile types
 //! 525/960 -> -2, 734 -> -5) is ported in
 //! [`chests_in_range_with_projectiles`] (c0585) with the same `-5`
-//! Closed-Void-Bag guard; the App's craft clicks (`app/clicks.rs`) already
-//! pass the live projectile slots, while the HUD list's
-//! `App::craft_raw_and_owned` (`app/frame/draw.rs`) still calls the tile-only
-//! [`chests_in_range`] wrapper (cross-file wiring pending).
+//! Closed-Void-Bag guard; both the App's craft clicks (`app/clicks.rs`) and
+//! the HUD list's `App::craft_raw_and_owned` (`app/frame/draw.rs`) pass the
+//! live projectile slots, so the drawn and the clickable recipe lists share
+//! the same banks (`Recipe.cs:388-394`).
 
 use std::collections::HashMap;
 
@@ -187,7 +187,7 @@ impl RecipeGroups {
 /// (`GetPlaceholderItemType`), `members` is `ValidItems`/`Items`.
 pub(crate) struct RecipeGroupDef {
     pub(crate) id: u16,
-    #[allow(dead_code)] // the C# group key; ui/crafting.rs::recipe_group_text mirrors it (cross-file wiring)
+    /// The C# group key; `ui/crafting.rs::recipe_group_text` resolves it.
     pub(crate) key: &'static str,
     pub(crate) name: &'static str,
     pub(crate) icon: u16,
@@ -845,11 +845,12 @@ fn projectile_container_index(kind: u16) -> Option<i32> {
 /// `Chest.cs:178-188`, the port's `chest::is_locked_or_in_use` with
 /// `player.chest`).
 ///
-/// This wrapper is the tile-only form the App's HUD draw path still uses
-/// (`App::craft_raw_and_owned`, `app/frame/draw.rs`); the container-projectile
-/// half of `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:44-60`, c0585)
-/// lives in [`chests_in_range_with_projectiles`], which takes the projectiles
-/// slice (the App's craft clicks in `app/clicks.rs` already pass them).
+/// This wrapper is the tile-only form kept for the tests; the production App
+/// paths - the HUD list (`App::craft_raw_and_owned`, `app/frame/draw.rs`) and
+/// the craft clicks (`app/clicks.rs`) - pass the live projectile slots to
+/// [`chests_in_range_with_projectiles`]/[`chests_in_range_with_projectiles_open`],
+/// covering the container-projectile half of
+/// `NearbyChests.GetBanksInRangeOf` (`NearbyChests.cs:44-60`, c0585).
 pub(crate) fn chests_in_range(
     world: &World,
     player: &Player,
@@ -4191,7 +4192,7 @@ mod tests {
         assert!(!satisfies_station(96, 215));
         // The three-hop walk 133 -> 77 -> 17 -> 215 stays reachable.
         assert!(satisfies_station(215, 133));
-        // `TileID.Sets.CountsAsWaterForCrafting` (`TileID.cs:553`): the sink
+        // `TileID.Sets.CountsAsWaterForCrafting` (`ID/TileID.cs:281`): the sink
         // (172) and the water fountain (207) — the water-filter pair.
         assert_eq!(COUNTS_AS_WATER, [172, 207]);
     }

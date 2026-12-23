@@ -1481,6 +1481,7 @@ fn stock_chest(
     };
     let flag2 = (chest_kind == 21 && raw_style == 11)
         || (chest_kind == 467 && raw_style == 24)
+        || ctx.flag2
         || ice_resolved
         || (main_item == 0 && !flag3 && ctx.ice);
     // `:36505` (flag4): the jungle family — kind 21 style 10,

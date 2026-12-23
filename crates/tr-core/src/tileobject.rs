@@ -95,10 +95,12 @@
 //!   **Wave B (S1-F-7b) landed the random-style half**: the `Main.rand` path
 //!   (`Main.rand.Next` TileObject.cs:792/:824) draws on the caller's
 //!   `UnifiedRandom`, and [`RandomCache`] ports the `randomCache` stickiness
-//!   (:767-798/:799-830). The preview's cache writeback (:831-843) stays out
-//!   with the preview: `randomCache` is written ONLY inside `onlyCheck`
-//!   (verified: no other writer in the tree), so a port without the preview
-//!   never sticks — the cache starts `None` and every `CanPlace` draws fresh.
+//!   (:767-798/:799-830). The preview's cache writeback (:831-843) is
+//!   [`can_place_preview`] (`onlyCheck = true`): it stores the previewed
+//!   `Random` in [`World::tile_object_random_cache`] and the later
+//!   `can_place` (`onlyCheck = false`) reuses it (:797/:829). The app
+//!   `Player.UpdatePlacementPreview` caller (`Player.cs:43813-43826`) is
+//!   still the smart-cursor preview task; placement alone never writes.
 //!   `SpecificRandomStyles` is never assigned by `Initialize` (null in every
 //!   def; the branch is ported and tested with a synthetic def). The app's
 //!   placement stream (`World::place_rng`) is a dedicated `Main.rand`
@@ -424,9 +426,9 @@ pub struct TileObjectInstance {
 /// a fresh `new TileObjectPreviewData()` zero-initialises every field
 /// (`Random = 0`, NOT `Reset()`'s -1 — `Reset` :177-192 is never called on
 /// the random cache). The writeback (`TileObject.cs:831-843`) happens only
-/// under `onlyCheck`, which the port does not run (module doc), so the
-/// production cache stays `None` and every `CanPlace` draws fresh; tests
-/// inject a cache to exercise the stickiness branch 1:1.
+/// under `onlyCheck` ([`can_place_preview`]), which stores the previewed pick
+/// in [`World::tile_object_random_cache`] for the later `can_place`; a
+/// placement-only path leaves the cache as passed in and draws fresh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct RandomCache {
     /// `TileObjectPreviewData.Type` (ushort).
@@ -2065,6 +2067,19 @@ pub fn place_collect(
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
 ) -> bool {
+    place_collect_tracked(world, to_be_placed, kills, &mut Vec::new())
+}
+
+/// [`place_collect`] surfacing the cells its `FlattenAnchors` pass actually
+/// flattened (each `WorldGen.SlopeTile` that passed `CanPoundTile` and wrote
+/// `slope(0)`), in C# call order. The app placement seam runs SlopeTile's
+/// dust, Dig 0 cue and player lift per cell (`world_sim::editing`, c29253).
+pub fn place_collect_tracked(
+    world: &mut World,
+    to_be_placed: &TileObjectInstance,
+    kills: &mut Vec<crate::edit::TileKill>,
+    flattened: &mut Vec<(i32, i32)>,
+) -> bool {
     // :31-35 — `GetTileData(type, style, alternate)` resolution.
     let Some(def) = def_for_tile(to_be_placed.kind) else {
         return false;
@@ -2072,7 +2087,7 @@ pub fn place_collect(
     let Some(tile_data) = get_tile_data(def, to_be_placed.style, to_be_placed.alternate) else {
         return false;
     };
-    place_with_def_collect(world, tile_data, to_be_placed, kills)
+    place_with_def_collect_tracked(world, tile_data, to_be_placed, kills, flattened)
 }
 
 /// The body of `TileObject.Place` after the `GetTileData` resolution (:35).
@@ -2093,6 +2108,18 @@ pub fn place_with_def_collect(
     tile_data: &TileObjectDef,
     to_be_placed: &TileObjectInstance,
     kills: &mut Vec<crate::edit::TileKill>,
+) -> bool {
+    place_with_def_collect_tracked(world, tile_data, to_be_placed, kills, &mut Vec::new())
+}
+
+/// [`place_with_def_collect`] surfacing the flattened anchor cells
+/// (`FlattenAnchors`, `TileObject.cs:112-170`) to the app placement seam.
+pub fn place_with_def_collect_tracked(
+    world: &mut World,
+    tile_data: &TileObjectDef,
+    to_be_placed: &TileObjectInstance,
+    kills: &mut Vec<crate::edit::TileKill>,
+    flattened: &mut Vec<(i32, i32)>,
 ) -> bool {
     // B2-4 — `WorldGen.PlaceXmasTree_Direct` (`WorldGen.cs:39958-39990`): the
     // 171 def's `placeOverride` is a `&mut World` body (it kills the 4x8 box
@@ -2237,7 +2264,9 @@ pub fn place_with_def_collect(
             for m in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(num10 + m, j2) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, num10 + m, j2, kills, &mut flatten_rng);
+                        if slope_tile_flatten(world, num10 + m, j2, kills, &mut flatten_rng) {
+                            flattened.push((num10 + m, j2));
+                        }
                     }
                 }
             }
@@ -2252,7 +2281,9 @@ pub fn place_with_def_collect(
             for n in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(num11 + n, j3) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, num11 + n, j3, kills, &mut flatten_rng);
+                        if slope_tile_flatten(world, num11 + n, j3, kills, &mut flatten_rng) {
+                            flattened.push((num11 + n, j3));
+                        }
                     }
                 }
             }
@@ -2267,7 +2298,9 @@ pub fn place_with_def_collect(
             for num13 in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(i2, num12 + num13) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, i2, num12 + num13, kills, &mut flatten_rng);
+                        if slope_tile_flatten(world, i2, num12 + num13, kills, &mut flatten_rng) {
+                            flattened.push((i2, num12 + num13));
+                        }
                     }
                 }
             }
@@ -2282,7 +2315,9 @@ pub fn place_with_def_collect(
             for num15 in 0..anchor.tile_count {
                 if let Some(tile) = world.tile(i3, num14 + num15) {
                     if is_solid(tile.kind) && !is_solid_top(tile.kind) && block_type(tile) != 0 {
-                        slope_tile_flatten(world, i3, num14 + num15, kills, &mut flatten_rng);
+                        if slope_tile_flatten(world, i3, num14 + num15, kills, &mut flatten_rng) {
+                            flattened.push((i3, num14 + num15));
+                        }
                     }
                 }
             }
@@ -4633,7 +4668,7 @@ mod tests {
 
     #[test]
     fn test_M7_EXTRACT_1_defs_registered_as_style_3x3() {
-        // M7-EXTRACT-1 — `TileObjectData.cs:4042-4045`: both extractinators are
+        // M7-EXTRACT-1 — `ObjectData/TileObjectData.cs:4041-4046`: both extractinators are
         // `Style3x3` + `DrawYOffset = 2` (origin (1, 2), SWTSS bottom anchor
         // over the width, 16-px coordinate cells, frame-important), no
         // alternates, `StyleHorizontal` false (the module default).
@@ -4654,7 +4689,7 @@ mod tests {
             );
         }
         // S1-F-7: the full registry registers the Solidifier 220 too
-        // (`TileObjectData.cs:4048`, Style3x3 + DrawYOffset 2) — the hand slice
+        // (`ObjectData/TileObjectData.cs:4048`, Style3x3 + DrawYOffset 2) — the hand slice
         // had only the two extractinators. A genuinely unregistered neighbour
         // (Palladium ore 221) stays absent.
         assert!(def_for_tile(220).is_some());
@@ -4875,7 +4910,7 @@ mod tests {
         }
     }
 
-    /// Torches (tile 4): `StyleTorch` (`TileObjectData.cs:4578-4628`) — 1x1,
+    /// Torches (tile 4): `StyleTorch` (`ObjectData/TileObjectData.cs:4578-4629`) — 1x1,
     /// 20-px cell, multiplier/wrap 6, `FlattenAnchors`, water/lava death, and the
     /// three wall/side alternates (left/right/tree-anchor + wall).
     #[test]
@@ -4953,7 +4988,7 @@ mod tests {
     }
 
     /// Chairs (tile 15): `Style1x2` + the chair overrides
-    /// (`TileObjectData.cs:4142-4174`) — wrap/multiplier 2, padding fix (0,2),
+    /// (`ObjectData/TileObjectData.cs:4142-4174`) — wrap/multiplier 2, padding fix (0,2),
     /// the PlaceRight alternate, and the sub-tile families 16/47 + 51..67.
     #[test]
     fn s1_f_7_chairs_match_the_csharp_style_1x2() {
@@ -4980,7 +5015,7 @@ mod tests {
 
     /// S1-F-7a regression: sub-tiles carry their OWN alternates lists —
     /// `GetTileData` does `alternate--` then indexes the RESOLVED sub-tile's
-    /// Alternates (TileObjectData.cs:5151-5157). Dropping them refused the
+    /// Alternates (ObjectData/TileObjectData.cs:5151-5160). Dropping them refused the
     /// Obsidian Chair (item 1459, tile 15 style 16) right-facing placement
     /// and lost the torch wall-anchor alternate.
     #[test]
@@ -5000,7 +5035,7 @@ mod tests {
     }
 
     /// Chests (tile 21): `Style2x2` + the chest overrides
-    /// (`TileObjectData.cs:3462-3471`) — 18-px bottom row, horizontal styles,
+    /// (`ObjectData/TileObjectData.cs:3462-3471`) — 18-px bottom row, horizontal styles,
     /// the 11-id invalid-anchor list, the bottom anchor WITHOUT Table, and the
     /// `Chest.FindEmptyChest`/`AfterPlacement_Hook` callback seams.
     #[test]

@@ -517,6 +517,7 @@ pub(crate) fn read(r: &mut Reader, world: &mut World, version: i32) -> Result<()
     world.invasion_delay = r.i32()?;
     world.invasion_size = r.i32()?;
     world.invasion_type = r.i32()?;
+    world.invasion_goblins = world.invasion_type == 1;
     world.invasion_x = r.f64()?;
     if version >= 118 {
         world.slime_rain_time = r.f64()?;

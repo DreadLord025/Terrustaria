@@ -186,6 +186,15 @@ pub struct Style75Ctx {
     pub just_hit: bool,
     /// `Main.EverLastingTicker` for the `TargetClosest` stamp.
     pub ticker: u64,
+    /// `Main.Camera.Center` + the volume sliders the in-step
+    /// `LegacySoundPlayer.PlaySound` gate reads (`:369-436`, via
+    /// `sound::play_sound(2, (int)x, (int)y, listener, 1.0)` — the same
+    /// walk the playing drain re-runs in `play_item_style`): a muted,
+    /// server, loading or >= `SoundAttenuationDistance` (2500 px) cue
+    /// returns BEFORE the case-2 pitch switch and draws NO `Next(-6, 7)`.
+    /// `None` is a headless caller without the audio state (solo tests):
+    /// its roll is taken unconditionally (audit 4 p00372 c11333/c11334).
+    pub listener: Option<crate::sound::Listener>,
 }
 
 /// The arm's side effects beyond the NPC pool state.

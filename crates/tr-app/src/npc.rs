@@ -4783,6 +4783,11 @@ pub struct Npc {
     /// the TargetDummy 488 (`:14642`) and the StatueMimic 690 (`:17727`)
     /// (plus `:53750`), seeded in `Npc::new`.
     pub immortal: bool,
+    /// `NPC.trapImmune` (`NPC.cs:6487`, stock `false`, reset `:8586`): the
+    /// PirateGhost 662 is the only `trapImmune = true` row (`NPC.cs:17425`),
+    /// seeded in `Npc::new`. Read by `Damage_PVE_Inner`'s `flag4` refusal
+    /// (`Projectile.cs:12580`, c15719).
+    pub trap_immune: bool,
     /// `NPC.friendly` (`NPC.cs:6577`, the stock `false`, reset `:8559`) — the
     /// town NPCs' `friendly = true` writes (`NPC.cs:8983+`) and the explicit
     /// `SetDefaults` rows (bound 105/106/123 `:10285`/`:10299`/`:10535`,
@@ -5333,13 +5338,6 @@ pub struct Npc {
     /// `AI_077_MoonLordCore`'s despawn request (`:41492-41513`): clear
     /// the parts with the core.
     pub wants_moon_parts_clear: bool,
-    /// The DD2 glider/grenadier impact's blast request (the 192-box the
-    /// sim resolves). W4-c12: the SolarCorite's aiStyle-74 implosion NO
-    /// LONGER sets this — the C# arm (`NPC.cs:35455-35499`) has no blast
-    /// projectile; the faithful `npc_ai_style74` machine owns the
-    /// 192-box contact damage + self-death instead (the retired
-    /// stand-in's flag was an invention, ANALYSIS).
-    pub wants_blast: bool,
     /// `AI`'s aiStyle-106 arm (`NPC.cs:40999`'s `SpawnMonsterFromGate`)
     /// request: the lane gate asks for its wave's pick — the sim
     /// resolves it through the dd2 tables.
@@ -5443,7 +5441,7 @@ pub struct Npc {
     /// `UpdateNPC_UpdateTrails` shifts once per NPC update (`:90779-
     /// 90875`, called at `:90512` after `FindFrame`). Only the 402
     /// Stardust Worm Head's TrailingMode-7 arm rides it so far
-    /// (`NPCID.cs:10430`: 402 → 7 — the position+rotation shift every
+    /// (`NPCID.cs:4769`: 402 → 7 — the position+rotation shift every
     /// tick); the death dust feed's trail loop reads it
     /// (`npc_death_dust.rs`, the W4-g60 wiring wave replaces the
     /// all-zero stand-in). `netOffset` is 0 in the single-player port.
@@ -8188,6 +8186,7 @@ impl Npc {
             // W4-d40: the `immortal = true` SetDefaults row (`NPC.cs:14602`).
             // F040 c0859 — StatueMimic 690 (`NPC.cs:17727`).
             immortal: matches!(kind, NpcKind::TargetDummy | NpcKind::StatueMimic),
+            trap_immune: matches!(kind, NpcKind::PirateGhost),
             // Audit 4 p00214 — the SetDefaults `friendly = true` oracle lives
             // in `NpcKind::is_friendly()` (town NPCs, old man, sleeping/bound
             // rescue kinds, critters, DD2EterniaCrystal 548 `:16048`, Palworld
@@ -8439,7 +8438,6 @@ impl Npc {
             wants_dutchman_drop: None,
             wants_moon_parts: false,
             wants_moon_parts_clear: false,
-            wants_blast: false,
             wants_dd2_spawn: false,
             wants_lane_portals: None,
             wants_lane_right: false,
@@ -10407,14 +10405,16 @@ impl Npc {
             // (`NPC.cs:37325-37329`; the machine `:64414-65388`). W4-c1
             // wiring: the CultistBoss 439 runs the faithful pure core
             // (`npc_ai_cultist::cultist_ai_step`); state 8 only stays
-            // deferred (the step reports + holds it). Kind-gated to 439: the
-            // CultistBossClone 440 is a roster kind with aiStyle 84
-            // (`npc/data.rs`) but its C# `!flag2` clone branch
-            // (`NPC.cs:65281-65314`: owner mirror through `ai[3]`, orphan
-            // despawn, justHit pop) needs the live NPC pool and is unwired, so
-            // 440 must not run the 439 boss machine (it falls to the no-op
-            // kind arm until the clone wiring lands).
-            84 if self.kind == NpcKind::AncientCultist => {
+            // deferred (the step reports + holds it). Audit-4 p00304
+            // c8758/c8762: the 440 clone joins the arm — `flag2 = type == 439`
+            // is false for it, so the module's `!flag2` branch (owner mirror
+            // through `ai[3]`/uid, orphan despawn, justHit pop) runs with the
+            // live clone view the sim stamps at the slot turn.
+            84 if matches!(
+                self.kind,
+                NpcKind::AncientCultist | NpcKind::CultistBossClone
+            ) =>
+            {
                 self.ai_084_cultist(world, player, rng)
             }
             // S1-D-3 W-6 (census slice W-6): the Frost Moon MOBS' named
@@ -10667,7 +10667,7 @@ impl Npc {
         gore: Option<&mut tr_core::gore::GorePool>,
     ) {
         // W4-d44 wire — the world-read entry: the worm's slope probe
-        // resolves against the live world (`NPC.cs:72807-72815`); every
+        // resolves against the live world (`NPC.cs:73753-73773`); every
         // other kind rides the world-free hook unchanged.
         // `NPC.cs:75734-75751` — the bat group's `FindFrame` dust spawns
         // (IceBat/Lavabat; a no-op for every other kind) and the Meteor
@@ -11177,7 +11177,7 @@ impl Npc {
     /// W4-b2b wiring — the aiStyle-2 family arm: `NPC.AI()`'s
     /// `if (this.aiStyle == 2)` block (`NPC.cs:20012-20016`) through the
     /// faithful `npc_ai_eye::floating_eye_ai` (`AI_002_FloatingEye`,
-    /// `NPC.cs:52274-52731`, the S1-D-3-eye re-port). The retired
+    /// `NPC.cs:52885-53342`, the S1-D-3-eye re-port). The retired
     /// `update_eye` stand-in (the normalized-aim 0.12/±3 chase, the
     /// invented `sin(anim*3)*0.4` bob, the aiStyle-13-cited sprite keep)
     /// is GONE — neither 0.12 nor 3.0 appears in the C# arm. This adapter
@@ -16647,6 +16647,7 @@ impl Npc {
             new_kind,
             NpcKind::TruffleWorm | NpcKind::TruffleWormDigger
         );
+        self.trap_immune = matches!(new_kind, NpcKind::PirateGhost);
         self.rotation = 0.0;
         // Audit 4 c7645/c7646 — `SetDefaults` resets the stat rows and its
         // tail runs `ScaleStats(spawnparams.playerCountForMultiplayerDifficulty
@@ -23334,7 +23335,7 @@ impl Npc {
                         self.frame_counter_f64 = self.frame_counter as f64;
                     }
                     self.frame_counter_f64 += (self.vx.abs() * 1.1f32) as f64;
-                    self.frame = ((self.frame_counter_f64 / 6.0) as u32).min(self.rows() - 1);
+                    self.frame = (self.frame_counter_f64 / 6.0) as u32;
                     if self.frame_counter_f64 >= 48.0 {
                         self.frame_counter_f64 = 0.0;
                     }
@@ -23342,7 +23343,7 @@ impl Npc {
                 } else if self.ai[0] == 1.0 {
                     self.frame_counter = 0.0;
                     self.frame_counter_f64 = 0.0;
-                    self.frame = (9 + (self.ai[1] / 6.0) as u32).min(self.rows() - 1);
+                    self.frame = 9 + (self.ai[1] / 6.0) as u32;
                 } else if self.ai[0] == 5.0 {
                     self.frame_counter = 0.0;
                     self.frame_counter_f64 = 0.0;
@@ -23350,7 +23351,7 @@ impl Npc {
                 } else {
                     self.frame_counter = 0.0;
                     self.frame_counter_f64 = 0.0;
-                    self.frame = 14.min(self.rows() - 1);
+                    self.frame = 14;
                 }
             }
             // 418 (the solar corite, `NPC.cs:71673-71715`): the idle/hover
@@ -40868,9 +40869,10 @@ impl Npc {
         } else {
             self.rotation += self.vx * 0.08;
         }
-        // `:57503-57515`'s metamorphosis counter + the 3x2 probe.
-        self.caster_counter += 1;
-        if self.caster_counter >= 300 {
+        // `:57503-57515`'s metamorphosis counter + the 3x2 probe: the C#
+        // keeps the 300-tick counter in `localAI[0]` (`localAI[0]++`).
+        self.local_ai[0] += 1.0;
+        if self.local_ai[0] >= 300.0 {
             let (w, h) = self.size();
             let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
             let tx = (cx / TILE_PX) as i32;
@@ -40894,7 +40896,7 @@ impl Npc {
                 self.ai = [0.0; 4];
                 self.frame = 0;
                 self.frame_counter = 0.0;
-                self.caster_counter = 0;
+                self.local_ai[0] = 0.0;
                 // W4-c10 final — `TransformVisuals` (`NPC.cs:81988-81998`):
                 // the 428→427 larva ring over the LIVE dust pool — the real
                 // `Dust.NewDust` bodies, cull, pressure bands and low-slot
@@ -40922,13 +40924,13 @@ impl Npc {
         // 16/8/4/2/1 over `localAI[0]` (60/120/180/240), one `Next(num49)`
         // every tick and the type-229 `Dust.NewDust(position, width, height,
         // 229)` on 0 (audit 4 p00283 c8449/c8453).
-        let num49: i32 = if self.caster_counter < 60 {
+        let num49: i32 = if self.local_ai[0] < 60.0 {
             16
-        } else if self.caster_counter < 120 {
+        } else if self.local_ai[0] < 120.0 {
             8
-        } else if self.caster_counter < 180 {
+        } else if self.local_ai[0] < 180.0 {
             4
-        } else if self.caster_counter < 240 {
+        } else if self.local_ai[0] < 240.0 {
             2
         } else {
             1
@@ -41227,7 +41229,6 @@ impl Npc {
             if self.ai[1] == 0.0 {
                 crate::npc_hit_effect_e::kobold_explosion_dust(self, dust, dust_ctx, rng, world);
                 crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
-                self.wants_blast = true;
             }
             self.ai[1] += 1.0;
             if self.ai[1] >= 3.0 {
@@ -41579,9 +41580,6 @@ impl Npc {
             // 5-gore quintet, and BEFORE the `ai[0]` increment (E8).
             crate::npc_hit_effect_e::kobold_explosion_dust(self, dust, dust_ctx, rng, world);
             crate::npc_hit_effect_e::kobold_explosion_gores(self, gore, rng, world);
-            if self.ai[0] == 0.0 {
-                self.wants_blast = true;
-            }
             self.ai[0] += 1.0;
             if self.ai[0] >= 3.0 {
                 // `NPC.cs:64047-64049` — the explosion cue, then `life = 0;
@@ -42401,46 +42399,6 @@ impl Npc {
         false
     }
 
-    /// `AI_107`'s `!flag20` target cadence (`NPC.cs:64793-64838`, `flag21` =
-    /// `DD2Event.EnemiesShouldChasePlayers` folded true): while `ai[3] < 30`
-    /// the `TargetClosestOldOnesInvasion(faceTarget: true)` re-face — the
-    /// 200-px player filter (`NPCUtils.cs:262-278`) — and otherwise, when
-    /// `idle` (`!flag22`), the stationary `ai[2]` two-tick turnaround
-    /// (`:64809-64838`). The `Next(num22)` scream roll is the caller's.
-    fn ai107_target_cadence(&mut self, player: &Player, idle: bool) {
-        let (w, h) = self.size();
-        let cx = self.x + w * 0.5;
-        let (pcx, pcy) = player.center();
-        let target_valid = self.target >= 0 && self.target < 255 && !player.dead && !player.ghost;
-        if self.ai[3] < 30.0 {
-            let dist = (pcx - cx).hypot(pcy - (self.y + h * 0.5));
-            if target_valid && dist <= 200.0 {
-                self.target = 0;
-                self.target_rect =
-                    (player.x as i32, player.y as i32, player.width as i32, player.height as i32);
-                self.facing = if pcx - cx >= 0.0 { 1 } else { -1 };
-            }
-        } else if idle {
-            if self.vx == 0.0 {
-                if self.vy == 0.0 {
-                    self.ai[2] += 1.0;
-                    if self.ai[2] >= 2.0 {
-                        self.facing *= -1;
-                        self.sprite_dir = self.facing;
-                        self.ai[2] = 0.0;
-                        self.net_update = true;
-                    }
-                }
-            } else if self.ai[2] != 0.0 {
-                self.ai[2] = 0.0;
-                self.net_update = true;
-            }
-            if self.facing == 0 {
-                self.facing = 1;
-            }
-        }
-    }
-
     /// `AI_107`'s ground probe + jump ladder (`NPC.cs:64984-65143`): `flag35`
     /// (`:64984-65005`), the `Collision.StepUp` at the
     /// `Center.ToTileCoordinates` `InWorld(..., 5)` / `!noGravity` gate
@@ -42923,12 +42881,31 @@ impl Npc {
             );
             return;
         }
-        // The materialised walker: `:64840-64853` (`num23 = 1`, `num24 = 0.07`,
-        // `num25 = 0.8`) with the `:64793-64808` target refresh (within 200 px)
-        // and the `:64809-64838` idle turn (flag5/flag12 are off for 566/567).
+        // The materialised walker: the `break` at `:64359` leaves flag24,
+        // flag12 and flag20 false, so the shared AI_107 tail runs
+        // (`:64734-65143`): the stall counter + 30-tick portal warp
+        // (`:64734-64792`), the `:64793-64808` target refresh (within 200 px)
+        // and the `:64809-64838` idle turn, then the `:64840-64853` walk
+        // (`num23 = 1`, `num24 = 0.07`, `num25 = 0.8`).
         let (pcx, pcy) = player.center();
         let (cx, cy) = (self.x + w * 0.5, self.y + h * 0.5);
         let dist = (pcx - cx).hypot(pcy - cy);
+        // `:63714` — the AI-entry `flag` (`ai[3] == 1` kick at `:65130`).
+        let flag = self.vx == 0.0 && self.vy == 0.0 && !self.just_hit;
+        // `:63806-63810` — 566/567 are not in FighterUsesDD2PortalAppearEffect
+        // (`flag2` false), so the else arm clears the pair every tick (after a
+        // stall warp set them).
+        self.live_no_gravity = false;
+        self.live_no_tile_collide = false;
+        // `:64734-64792` — the shared `!flag17 & flag18` stall counter (flag18
+        // stays true: flag12 is false for 566/567) and the 30-tick portal warp
+        // (`flag30 = true`).
+        if self.ai107_stall_teleport(world, player, rng, dust, dust_ctx, true) {
+            self.direction_y = if pcy < cy { -1 } else { 1 };
+            self.integrate_no_tile_collide(world);
+            return;
+        }
+        self.direction_y = if pcy < cy { -1 } else { 1 };
         if self.ai[3] < 30.0 {
             if !player.dead && !player.ghost && dist <= 200.0 {
                 self.target = 0;
@@ -42969,6 +42946,9 @@ impl Npc {
         } else if (self.vx < cap && self.facing == 1) || (self.vx > -cap && self.facing == -1) {
             self.vx = (self.vx + 0.07 * self.facing as f32).clamp(-cap, cap);
         }
+        // `:64984-65143` — the `flag35` ground probe, the `Collision.StepUp`
+        // and the probe jump ladder (566/567 height 40 takes the -7/-8 arm).
+        self.ai107_ground_probe(world, flag);
         crate::npc_ai::walker_integrate(
             self,
             world,
@@ -46056,7 +46036,8 @@ impl Npc {
             // Hungry/Creeper wiring); the Pufferfish (688, W4-c4) is the
             // only aiStyle-16 kind that reads it.
             just_hit: self.just_hit,
-            // The ticker is not plumbed (0 — the `npc_ai_bat` convention).
+            // `Main.EverLastingTicker` (`NPC.cs:78736`): the sim's
+            // `ever_lasting_ticker` (`App::game_update_count`).
             ticker,
         };
         let fx = crate::npc_ai_style16::ai_016_step(self, world, &ctx, rng);
@@ -46066,12 +46047,12 @@ impl Npc {
         // the arm, so case 45's `Next(-10, 11)` pitch roll follows the
         // `Next(2)` gate draw (the C# order).
         if let Some((45, sx, sy)) = fx.sound {
-            if let Some(audio) = audio.as_deref_mut() {
+            if let Some(audio) = audio {
                 audio.play_dolphin_splash(sx as f32, sy as f32, rng);
             }
         }
         // `Ai16Effects::light` — only the AnglerFish (102) requests it
-        // (`:23762-23765`), already in TILE coordinates; queue it for the
+        // (`:23906-23909`), already in TILE coordinates; queue it for the
         // entity-lights feed (`Lighting.AddLight`).
         if let Some(light) = fx.light {
             self.wants_ai_light.push(light);
@@ -47429,8 +47410,12 @@ impl Npc {
     /// re-pick reads the same single session player). The 464/467/468
     /// shots queue on `wants_hostile_shot_ai` (the sim's drain spawns
     /// them); the 490 ritual spawn queues a `CULTIST_RITUAL` hostile shot
-    /// with the boss's stable `uid` in `ai1`; the 440 clone spawns stay
-    /// documented skips (the 440 clone branch is unwired).
+    /// with the boss's stable `uid` in `ai1`. Audit-4 p00304 c8758/c8762:
+    /// the 440 clone spawns (`fx.clone_spawns`), clone kills
+    /// (`fx.killed_clones`) and the clone pop's owner interrupt
+    /// (`fx.boss_interrupt`) park on the `cultist_*` seam fields and the sim's
+    /// same-slot drain applies them to the live pool; the clone view is
+    /// stamped by the sim from the pool's owned 440s.
     fn ai_084_cultist(&mut self, world: &World, player: &Player, rng: &mut UnifiedRandom) {
         use crate::npc_ai_cultist::{
             cultist_ai_step_with_extra, CultistEffects, CultistEnv, CultistExtra, CultistState,
@@ -47455,11 +47440,13 @@ impl Npc {
             // Audit-4 c9847 — the live 490 marker's centre resolved by the
             // sim pre-pass (`NPC.cs:65357-65361`/`:65958-65984`).
             ritual_center: self.cultist_ritual_center,
-            // The boss-only solo path: the clone-mirror env is ignored
-            // (`flag2 = type == 439` is true).
-            boss_present: false,
-            boss_ai0: 0.0,
-            boss_ai1: 0.0,
+            // Audit-4 p00304 c8762 — a clone's owner mirror
+            // (`NPC.cs:65283-65291`: `Main.npc[(int)ai[3]]` active 439's
+            // ai0/ai1), stamped by the sim from `cultist_owner_uid`. Ignored
+            // for the boss (`flag2 = type == 439`).
+            boss_present: self.cultist_boss_present,
+            boss_ai0: self.cultist_boss_ai0,
+            boss_ai1: self.cultist_boss_ai1,
             // Audit-4 c9853-55 — the sim pre-pass stamps the live
             // `NPC.CountNPCS(523)` (`:65571`'s `< 10` cap).
             ancient_doom_count: self.cultist_ancient_doom_count,
@@ -47504,7 +47491,20 @@ impl Npc {
             zombie_busy: self.cultist_moan_busy,
             tile_probe: Some(&probe),
         };
-        let out = cultist_ai_step_with_extra(&mut s, &env, &mut [], &mut fx, rng, extra);
+        let mut clones = std::mem::take(&mut self.cultist_clones);
+        let out = cultist_ai_step_with_extra(&mut s, &env, &mut clones, &mut fx, rng, extra);
+        // Audit-4 p00304 c8758/c8762 — the clone ring's pool seam: park the
+        // step's clone writes + the 440 spawns (`NPC.cs:65928-65940`), the
+        // purged/despawned clone slots (`fx.killed_clones`, `:65325-65356`/
+        // `:65382-65394`) and the clone pop's owner interrupt
+        // (`fx.boss_interrupt`, `:65303-65306`) for the sim's same-slot drain
+        // (the sim owns the sibling pool).
+        self.cultist_clones = clones;
+        self.cultist_clone_spawns.extend(fx.clone_spawns.drain(..));
+        self.cultist_killed_clones.extend(fx.killed_clones.drain(..));
+        if fx.boss_interrupt {
+            self.cultist_boss_interrupt = true;
+        }
         // Audit-4 c9844/c9851/c9852 — the reachable case-29 moans: the AI step
         // already gated and drew their `Next(-10, 11)` pitch inline at the C#
         // `PlaySound` sites (`NPC.cs:65228`/`:65399`/`:65428`); queue the
@@ -47548,13 +47548,17 @@ impl Npc {
         self.rotation = s.rotation;
         self.alpha = s.alpha.clamp(0, 255) as u8;
         // CRIT A04/s159 — the despawn arm (`NPC.cs:65372-65376`) is
-        // `life = 0; HitEffect(); active = false;`: a SILENT removal —
-        // vanilla never calls checkDead on it, so no
-        // `downed_ancient_cultist` / TriggerLunarApocalypse / loot. The
-        // timer-0 retain drops the slot before the `hp <= 0` death sweep.
+        // `life = 0; HitEffect(); active = false;`: no checkDead, so no
+        // `downed_ancient_cultist` / TriggerLunarApocalypse / loot and no
+        // death cue. The HitEffect() burst IS paid: parked below for the sim's
+        // pass-tail drain (Audit-4 c9846). The `active = false` bypass flags
+        // keep the `hp <= 0` death sweep from re-running HitEffect or the
+        // loot tail (and let the timer-0 retain drop the slot).
         if out.despawn {
             self.despawn_timer = 0;
             self.damage_override = Some(0);
+            self.moon_despawn_kill = true;
+            self.suppress_death_hit_effect = true;
             // Audit-4 c9846 — the C# calls HitEffect() before `active = false`
             // (`NPC.cs:65342`/`:65375`/`:65387`): park it for the sim's
             // pass-tail drain (the 439/440 death dust + bone/gore draws).
@@ -47628,7 +47632,8 @@ impl Npc {
             });
         }
         // `fx.clone_spawns` / `fx.killed_clones` / `fx.boss_interrupt`
-        // are empty on the solo path (the 440 clone branch is unwired).
+        // were parked on `self.cultist_*` above (Audit-4 p00304 c8758/c8762:
+        // the sim's same-slot drain applies them to the live pool).
         // `fx.ritual_cancel` was parked on `self.cultist_ritual_cancel` above
         // (Audit-4 c9847: the sim's pass-tail drain clears the live 490).
         // A04/s012-4 — `out.deferred_state`: `None` on every landed state
@@ -48898,21 +48903,21 @@ impl Npc {
             self.encourage_despawn(0);
             return;
         }
-        // `NPC.UpdateNPC`'s noTileCollide integration (`NPC.cs:91712-91741`):
+        // `NPC.UpdateNPC`'s noTileCollide integration (`NPC.cs:91729-91742`):
         // the machine writes velocity; the tail applies the sub-0.005 X
         // dead-band, the oldPosition/oldDirection latch, the raw
         // `position += velocity` and the water-perishable buff strip.
         self.x = s.x;
         self.y = s.y;
         self.integrate_no_tile_collide(world);
-        // `:46941` — `Lighting.AddLight(base.Center, Vector3.One * this.Opacity)`
+        // `:47516` — `Lighting.AddLight(base.Center, Vector3.One * this.Opacity)`
         // (the HallowBoss tail; the case-13 `:46911` return above skips it
         // on the despawn tick, exactly like the C#). `Opacity = 1 -
         // alpha/255` (`NPC.cs:6820-6825`); the `(int)(Center/16f)` byte
         // pair is the entity-light cell.
         {
             // `base.Center` at the AI call position (the position add is
-            // the outer `UpdateNPC` tail, `:90490-90498`) — `s.x`/`s.y`
+            // the outer `UpdateNPC` tail, `:91733-91742`) — `s.x`/`s.y`
             // are the pre-integration top-left.
             let opacity = 1.0 - self.alpha as f32 / 255.0;
             let (ew, eh) = NpcKind::EmpressOfLight.size();
@@ -48981,7 +48986,7 @@ impl Npc {
 
 
     /// W4-c11 wiring — the aiStyle-73 adapter: the MartianTurret 387's
-    /// faithful arm (`npc_ai_style73::style73_step`, `NPC.cs:35102-35217`).
+    /// faithful arm (`npc_ai_style73::style73_step`, `NPC.cs:35465-35583`).
     /// The session player is the slot-0 candidate (the S1-D-3p convention),
     /// `netMode` folds 0 (single-player host), difficulty 1.0 (the port's
     /// single-difficulty classic), ticker 0 (the `EverLastingTicker` is not
@@ -49000,7 +49005,7 @@ impl Npc {
     /// (`:90465-90472` + `UpdateNPC_UpdateGravity` `:90877-90936` — the
     /// `body_gravity` port, the style-72 arm's precedent) then
     /// `UpdateCollision` — folded to the blocked-axis collision with the
-    /// `collideX/Y` latches (the spore family's `:92538-92544` fold; the
+    /// `collideX/Y` latches (the spore family's `:93821-93827` fold; the
     /// turret never walks, so the slope/stair tails stay inert).
     fn axis_style73(
         &mut self,
@@ -49257,7 +49262,7 @@ impl Npc {
         self.rotation = s.rotation;
     }
 
-    /// W4-f4 — `FindFrame`'s case-398 open burst (`NPC.cs:71929-71939`):
+    /// W4-f4 — `FindFrame`'s case-398 open burst (`NPC.cs:72864-72892`):
     /// when `ai[0] > 0` and the frame row is 0, the core opens — the four
     /// gores 619-622 (the E-lane's `moon_lord_core_open_gores`, the gore
     /// pool is the sim's) then the 50× type-209 dust loop, each over the
@@ -49265,7 +49270,7 @@ impl Npc {
     /// 0, default colour, scale 1f — ZERO explicit draws, type 209 hits
     /// no per-type tweak). The loop writes `frame.Y = num` per iteration
     /// (a no-op after the first — the row is the strip's row 1). The
-    /// vanilla re-fire quirk (`:71941-71947`): the tail recompute
+    /// vanilla re-fire quirk (`:72884-72890`): the tail recompute
     /// `(int)frameCounter % 30 / 6` reads row 0 for frameCounter 1..5,
     /// so the `frame == 0` gate RE-FIRES the burst on those ticks —
     /// from a fresh open (counter 0) SIX 50-dust bursts land before
@@ -49286,7 +49291,7 @@ impl Npc {
         }
         if self.frame == 0 {
             // W5 arch-dead: the four 619-622 core-open gores precede the
-            // dust loop in the C# statement order (`NPC.cs:71929-71939`).
+            // dust loop in the C# statement order (`NPC.cs:72864-72892`).
             crate::npc_hit_effect_e::moon_lord_core_open_gores(self, gore, rng, world);
             let (w, h) = self.size();
             for _ in 0..50 {
@@ -49380,9 +49385,9 @@ impl Npc {
     }
 
     /// W4-f2 doc-sweep (research/94 §8b) — `Collision_LavaCollision`'s
-    /// strike/buff half (`NPC.cs:93325-93337`), run by the caller AFTER
-    /// the overlap probe (the type-441 refusal `:93318-93321` applied)
-    /// and the `lavaWet = true` latch (`:93324`): on
+    /// strike/buff half (`NPC.cs:94598-94623`), run by the caller AFTER
+    /// the overlap probe (the type-441 refusal `:94601-94604` applied)
+    /// and the `lavaWet = true` latch (`:94607`): on
     /// `!lavaImmune && !dontTakeDamage && Main.netMode != 1 &&
     /// immune[255] == 0` the body arms `immune[255] = 30`, then the
     /// remix-world arm (`Main.remixWorld && !friendly`) adds ONLY
@@ -49390,15 +49395,15 @@ impl Npc {
     /// fires `StrikeNPCNoInteraction(50, 0f, 0)`. Returns whether the
     /// 50-damage strike fires — the caller runs the strike seam
     /// (`strike_projectile` with owner 255, the NoInteraction shape
-    /// `NPC.cs:81184-81187`, knockback 0, the defense fold
-    /// `strike_npc_damage`, `:81239`). `Main.netMode != 1` folds to the
+    /// `NPC.cs:82167-82170`, knockback 0, the defense fold
+    /// `strike_npc_damage`, `:82222`). `Main.netMode != 1` folds to the
     /// port's host/single-player constant (the established convention).
     /// The buff rides `NpcBuffs::add_buff` (the `buffImmune[24]` rows —
     /// e.g. LavaSlime's `[20, 24, 323]` — refuse it there, the C#'s
     /// `AddBuff` head `:89928-89931`); the OnFire DoT is the landed
     /// `npc_buffs` engine's. RNG-free.
     pub fn lava_collision_combat(&mut self, remix_world: bool) -> bool {
-        // `:93325` — the four-term gate.
+        // `:94608` — the four-term gate.
         if self.live_lava_immune || self.dont_take_damage || self.immune[255] != 0 {
             return false;
         }
@@ -49417,10 +49422,10 @@ impl Npc {
         }
     }
 
-    /// `NPC.UpdateNPC_UpdateTrails` (`NPC.cs:90779-90875`): the per-type
+    /// `NPC.UpdateNPC_UpdateTrails` (`NPC.cs:92035-92132`): the per-type
     /// `NPCID.Sets.TrailingMode` shift of the `oldPos`/`oldRot` rings.
     /// Only the 402 Stardust Worm Head rides it in this wave
-    /// (`NPCID.cs:10430`: 402 → 7 — shift both rings every tick,
+    /// (`NPCID.cs:4769`: 402 → 7 — shift both rings every tick,
     /// `oldPos[0] = position + netOffset` (0 in single-player),
     /// `oldRot[0] = rotation`); every other kind's modes wait on their
     /// wiring lanes (the -1 default draws/shifts nothing).
@@ -49430,12 +49435,12 @@ impl Npc {
     /// KEEP-ONE: W4-g60 landed this fn identically (0e0fbd6c7) — the
     /// merge keeps ONE copy (identical shape; ANALYSIS contract).
     /// TRAILCACHE WIDENING: the shift walks `..trail_len` — the C#'s
-    /// `oldPos.Length - 1` down to 1 (`:90866`), the RESIZED length
-    /// (`NPC.cs:8453-8462`), NOT the 60-slot storage: 402 shifts 36
+    /// `oldPos.Length - 1` down to 1 (`:92122`), the RESIZED length
+    /// (`NPC.cs:8498-8502`), NOT the 60-slot storage: 402 shifts 36
     /// slots, a default-10 kind shifts 10 exactly like before.
     /// GATE WIDENING (the outside-sites census): the DD2 Kobold Flyers
     /// 574/575 ARE rowed + wired (`update_diving_flyer`) and map mode 7
-    /// (`NPCID.cs:10430`) — the C# shifts their rings every tick, so
+    /// (`NPCID.cs:4769`) — the C# shifts their rings every tick, so
     /// the port does too (default-10 rings; their FindFrame spark
     /// `:67939` reads `oldPos[3]`, the DD2 FindFrame lane's arm — the
     /// shift fills the anchor it will need; NO reader today, zero
@@ -49443,7 +49448,7 @@ impl Npc {
     /// this base (the g8 ≤230 wiring lane's; mode 4, default-10 ring).
     /// W4-g62 follow-up (the trail-kind rowing): the 677 Shimmerfly
     /// (c9's kind, adopted here) and the 620 GoblinShark (d42's kind,
-    /// adopted here) BOTH map mode 7 (`NPCID.cs:10430`) — the gate
+    /// adopted here) BOTH map mode 7 (`NPCID.cs:4769`) — the gate
     /// widens to them the same day their `trail_cache_length` rows
     /// land (677→60 the MAX, 620→20). Pure state shift: no HitEffect
     /// oldPos reader exists for either type (the full :81654-89834
@@ -49451,10 +49456,10 @@ impl Npc {
     /// AncientLight is NOT rowed (d42's 561-630 band excludes it; the
     /// cultist lane's kind) — its 522→20 row + gate wait on that lane.
     pub fn update_trails(&mut self) {
-        // `NPCID.Sets.TrailingMode` (`NPCID.cs:10430`) — the default is -1
+        // `NPCID.Sets.TrailingMode` (`NPCID.cs:4769`) — the default is -1
         // (NO shift), not 0. The explicit modes key on the vanilla type.
         let mode = match self.kind.cs_id() {
-            // 439/440 — mode 0 (`:90782-90794`): the 2-tick localAI[3]
+            // 439/440 — mode 0 (`:92038-92050`): the 2-tick localAI[3]
             // counter shifts oldPos only.
             439 | 440 => 0,
             // 370 DukeFishron / 372/373 Sharkron / 396/400/401 Moon Lord.
@@ -49474,12 +49479,14 @@ impl Npc {
                 6
             }
             // 402/417/418/419, 519/521/522, 546, 551, 558-560, 574/575,
-            // 620, 636, 677, 685 — mode 7 (`:90864-90874`).
+            // 620, 636, 677, 685 — mode 7 (`:92120-92130`).
             402 | 417 | 418 | 419 | 519 | 521 | 522 | 546 | 551 | 558 | 559 | 560 | 574 | 575
             | 620 | 636 | 677 | 685 => 7,
             _ => return,
         };
         let len = self.trail_len.max(1);
+        // `NPC.cs:92047` etc — every mode writes `oldPos[0] = position + netOffset`.
+        let pos_off = Vec2::new(self.x + self.net_offset.x, self.y + self.net_offset.y);
         match mode {
             0 => {
                 // `:90784-90793` — shift every other tick.
@@ -49488,16 +49495,16 @@ impl Npc {
                     for i in (1..len).rev() {
                         self.old_pos[i] = self.old_pos[i - 1];
                     }
-                    self.old_pos[0] = Vec2::new(self.x, self.y);
+                    self.old_pos[0] = pos_off;
                 }
                 self.local_ai[3] -= 1.0;
             }
             1 | 5 | 6 => {
-                // `:90797-90862` — oldPos only.
+                // `:92051-92058` — oldPos only.
                 for i in (1..len).rev() {
                     self.old_pos[i] = self.old_pos[i - 1];
                 }
-                self.old_pos[0] = Vec2::new(self.x, self.y);
+                self.old_pos[0] = pos_off;
             }
             4 => {
                 // A04/s160-2 — the mode-4 block (`NPC.cs:92092-92100`) adds
@@ -49511,10 +49518,10 @@ impl Npc {
                 for i in (1..len).rev() {
                     self.old_pos[i] = self.old_pos[i - 1];
                 }
-                self.old_pos[0] = Vec2::new(self.x, self.y);
+                self.old_pos[0] = pos_off;
             }
             2 => {
-                // `:90803-90822` — the state 4/5/6 arm shifts both arrays,
+                // `:92059-92079` — the state 4/5/6 arm shifts both arrays,
                 // every other state fills the whole cache with the current
                 // pose.
                 if (self.ai[0] as i32) == 4 || self.ai[0] == 5.0 || self.ai[0] == 6.0 {
@@ -49522,29 +49529,29 @@ impl Npc {
                         self.old_pos[i] = self.old_pos[i - 1];
                         self.old_rot[i] = self.old_rot[i - 1];
                     }
-                    self.old_pos[0] = Vec2::new(self.x, self.y);
+                    self.old_pos[0] = pos_off;
                     self.old_rot[0] = self.rotation;
                 } else {
                     for i in 0..len {
-                        self.old_pos[i] = Vec2::new(self.x, self.y);
+                        self.old_pos[i] = pos_off;
                         self.old_rot[i] = self.rotation;
                     }
                 }
             }
             3 | 7 => {
-                // `:90824-90833` / `:90864-90874` — both arrays, every tick.
+                // `:92080-92089` / `:92120-92130` — both arrays, every tick.
                 for i in (1..len).rev() {
                     self.old_pos[i] = self.old_pos[i - 1];
                     self.old_rot[i] = self.old_rot[i - 1];
                 }
-                self.old_pos[0] = Vec2::new(self.x, self.y);
+                self.old_pos[0] = pos_off;
                 self.old_rot[0] = self.rotation;
             }
             _ => {}
         }
     }
 
-    /// `NPC.boss` (`NPC.cs:6513`'s per-type `SetDefaults` rows) for the
+    /// `NPC.boss` (`NPC.cs:6527`'s per-type `SetDefaults` rows) for the
     /// ported boss roster — the `NPCLoot` soul gate's `info.npc.boss`
     /// (`Conditions.cs:1581`), the `LegacyHack_IsABoss` trophy rows
     /// (`ItemDropDatabase.cs:878-908`) and `DoDeathEvents`' boss tail
@@ -49579,11 +49586,11 @@ impl Npc {
 
     /// W4-d36 E4 batch 3 — the pigron trio's aiStyle-2 adapter: the live
     /// `Npc` fields ride into the faithful `AI_002_FloatingEye` machine
-    /// (`npc_ai_eye::floating_eye_ai`, `NPC.cs:52274-52731`, landed wired
+    /// (`npc_ai_eye::floating_eye_ai`, `NPC.cs:52885-53342`, landed wired
     /// by the eye re-port — this adapter is scoped to 170/171/180 ONLY; the
     /// seven live eye kinds + 317/318 ride `ai_002_eye_family`). The machine
     /// writes velocity/steering/state; the integration tail is the C#'s
-    /// `UpdateNPC` movement split (`NPC.cs:90490-90498`): raw
+    /// `UpdateNPC` movement split (`NPC.cs:91733-91742`): raw
     /// `position += velocity` while phasing (`noTileCollide`), else the
     /// flyer collision with the collideX/Y latches the NEXT tick's bounce
     /// kicks read (`:52283-52306`) — `integrate_flyer_collision`'s shape.
@@ -49604,8 +49611,8 @@ impl Npc {
         let players = [crate::npc_target::session_candidate_for(player, self.kind)];
         // The fresh-NPC target 255 folds to slot 0 ahead of the machine
         // (the C# `ClearTarget` sentinel; `TargetClosest`'s own fallback
-        // keeps slot 0, `NPC.cs:77731-77734` — the phase arm indexes
-        // `Main.player[target]` directly, `:52328`).
+        // keeps slot 0, `NPC.cs:78685-78688` — the phase arm indexes
+        // `Main.player[target]` directly, `:52939`).
         if self.target < 0 || self.target >= 255 {
             self.target = 0;
         }
@@ -49632,7 +49639,7 @@ impl Npc {
             Some((&mut *dust, dust_ctx)),
         );
         if out.pigron_moan {
-            // `NPC.cs:52278` — `PlaySound(29, pos, 9)`, the moan case
+            // `NPC.cs:52889` — `PlaySound(29, pos, 9)`, the moan case
             // (the fighter-moan slot family, style 9).
             self.wants_sound.push(NpcSoundRequest {
                 cue: NpcSoundCue::FighterMoan(9),
@@ -49642,6 +49649,10 @@ impl Npc {
         }
         if let Some(ntc) = out.no_tile_collide {
             self.local_ai[1] = if ntc { 1.0 } else { 0.0 };
+            // Mirror the C# live `noTileCollide` field (`NPC.cs:52961`/`:52967`)
+            // so the sim's post-AI `UpdateCollision` water/lava pass skips the
+            // phased Pigron (`NPC.cs:91729-91742`).
+            self.live_no_tile_collide = ntc;
             if ntc {
                 self.integrate_no_tile_collide(world);
                 return;
@@ -49651,7 +49662,7 @@ impl Npc {
     }
 
     /// W4-d44 wire (d48 wave C) — the worm arm's tile-slope probe,
-    /// CALLER-RESOLVED (`NPC.cs:72807-72815`): `Framing.GetTileSafely
+    /// CALLER-RESOLVED (`NPC.cs:73753-73773`): `Framing.GetTileSafely
     /// ((int)Center.X/16, (int)position.Y/16)`, then the tile one row
     /// BELOW when that tile's `slope() == 0`. `GetTileSafely` never
     /// returns null (out of world / null slot → `new Tile()`, slope 0,
@@ -49682,10 +49693,12 @@ mod s1_d_3_moonlord_rng_witnesses {
     //! RUN. Every `Main.rand` draw the ported arms consume is cited and
     //! replayed against a mirrored `UnifiedRandom` (the stream-state
     //! comparison — the `golden` pattern in `unified_random.rs`). The
-    //! dust-gated draws (the drama fan `NPC.cs:41365-41373`, the head's
-    //! 229 fan `:42221`, the eye's dust pairs) stay deferred with the dust
-    //! engine — their absence is the documented deviation, not a stream
-    //! drift inside the ported blocks.
+    //! drama's dust-gated draws (the `flag3` fan and inner `flag4` pair,
+    //! `NPC.cs:41829-41870`) ride the stream in C# order via
+    //! `new_dust_rng_draws` (audit 4 c8825-c8828); the remaining dust bodies
+    //! (the head's 229 fan `:42221`, the eye's dust pairs) stay deferred with
+    //! the dust engine — their absence is the documented deviation, not a
+    //! stream drift inside the ported blocks.
     use super::*;
 
     fn world() -> World {
@@ -49768,7 +49781,7 @@ mod s1_d_3_moonlord_rng_witnesses {
 
     #[test]
     fn the_core_roar_draws_every_tick_except_spawn_and_drama() {
-        // `NPC.cs:41159-41162`: `Next(200)` EVERY tick while ai[0] is not
+        // `NPC.cs:41626-41628`: `Next(200)` EVERY tick while ai[0] is not
         // -1/2; the `Next(93, 100)` pitch draw rides only on the hit.
         let w = world();
         let p = player(&w);
@@ -49818,9 +49831,9 @@ mod s1_d_3_moonlord_rng_witnesses {
         core.moon_spawn_latch = true;
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = UnifiedRandom::new(42);
-        core.update_moon_lord_core(&w, &p, &mut rng);
         let (cw, ch) = core.size();
-        let (cx, cy) = (core.x - core.vx + cw * 0.5, core.y - core.vy + ch * 0.5);
+        let (cx, cy) = (core.x + cw * 0.5, core.y + ch * 0.5);
+        core.update_moon_lord_core(&w, &p, &mut rng);
         storm_dust_mirror(&mut mirror, &w, cx, cy, 3);
         assert_eq!(rng.peek(), mirror.peek(), "the storm census at 123");
         assert_eq!(core.wants_drama_explosion.len(), 1, "the flag3 AddExplosion");
@@ -49828,7 +49841,7 @@ mod s1_d_3_moonlord_rng_witnesses {
 
     #[test]
     fn the_drama_smoke_draws_the_offset_then_the_gated_triple() {
-        // `NPC.cs:41405-41428` at ai[1] % 15 == 0, 90 <= ai[1] < 480:
+        // `NPC.cs:41872-41896` at ai[1] % 15 == 0, 90 <= ai[1] < 480:
         // RandomVector2 (2 NextDouble) + radius NextFloat always; the
         // Next(4) + angle NextFloat + point NextFloat only when the spot
         // is in-world and not solid. The sign is +1 when Next(4) < 2
@@ -49844,31 +49857,18 @@ mod s1_d_3_moonlord_rng_witnesses {
         core.moon_spawn_latch = true;
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = UnifiedRandom::new(42);
+        let (cw, ch) = core.size();
+        let (cx, cy) = (core.x + cw * 0.5, core.y + ch * 0.5);
         core.update_moon_lord_core(&w, &p, &mut rng);
-        // The storm at 90: inner = ceil(90/60) = 2.
-        for _ in 0..2 {
-            let _ = mirror.next_double();
-        }
-        let _ = mirror.next_float();
-        let _ = mirror.next_range(6, 19);
-        for _ in 0..4 {
-            let _ = mirror.next_float();
-        }
-        let _ = mirror.next_max(2);
-        for _ in 0..2 {
-            let _ = mirror.next_double();
-            let _ = mirror.next_double();
-            let _ = mirror.next_float();
-        }
+        // The storm at 90: inner = ceil(90/60) = 2, full dust census.
+        storm_dust_mirror(&mut mirror, &w, cx, cy, 2);
         // The smoke: the offset pair + radius, then the gated triple.
         let ox = (mirror.next_double() as f32) * 2.0 - 1.0;
         let oy = (mirror.next_double() as f32) * 2.0 - 1.0;
         let r = 20.0 + mirror.next_float() * 400.0;
         let ol = (ox * ox + oy * oy).sqrt();
         let (ux, uy) = if ol != 0.0 { (ox / ol, oy / ol) } else { (ox, oy) };
-        let (cw, ch) = core.size();
-        let sx = core.x - core.vx + cw * 0.5 + ux * r;
-        let sy = core.y - core.vy + ch * 0.5 + uy * r;
+        let (sx, sy) = (cx + ux * r, cy + uy * r);
         let (tx, ty) = ((sx / 16.0) as i32, (sy / 16.0) as i32);
         let in_world = tx >= 0 && ty >= 0 && tx < w.width && ty < w.height;
         let solid = in_world
@@ -49876,25 +49876,37 @@ mod s1_d_3_moonlord_rng_witnesses {
                 .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind));
         if in_world && !solid {
             let d4 = mirror.next_max(4);
-            let _ = mirror.next_float();
-            let _ = mirror.next_float();
+            let angle = mirror.next_float();
+            let point = mirror.next_float();
             assert_eq!(core.wants_hostile_shot.len(), 1, "the 622 smoke");
             let shot = core.wants_hostile_shot[0];
             assert_eq!(shot.0, 622);
-            // The sign witness: +1 exactly when the draw is < 2.
-            let sign = if d4 < 2 { 1.0 } else { -1.0 };
+            // The sign witness: +1 exactly when the draw is < 2; the
+            // mirrored angle/point draws pin the rotated ×6 velocity.
+            let sign = if d4 < 2 { 1.0f32 } else { -1.0 };
+            let rot = sign
+                * (std::f32::consts::FRAC_PI_8 + std::f32::consts::FRAC_PI_4 * angle);
+            let py = (0.0f32 - point) * 0.5 - 0.5;
+            let (c, s) = (rot.cos(), rot.sin());
+            let vx = (0.0f32 * c - py * s) * 6.0;
+            let vy = (0.0f32 * s + py * c) * 6.0;
+            assert!(
+                shot.3 * sign > 0.0,
+                "the smoke sign follows ToDirectionInt(Next(4) < 2)"
+            );
             // vy's sign follows the rotation of the downward point by
             // ±(π/8..3π/8): both signs keep vy < 0 — the ×6 scale pins.
             assert!(shot.4 < 0.0, "the smoke rises");
             assert!(shot.3.abs() <= 6.0 && shot.4.abs() <= 6.0, "the ×6 cap");
-            let _ = sign;
+            assert_eq!(shot.3, vx, "the mirrored vx");
+            assert_eq!(shot.4, vy, "the mirrored vy");
         }
         assert_eq!(rng.peek(), mirror.peek(), "the smoke census at 90");
     }
 
     #[test]
     fn the_teleport_reentry_takes_the_dead_next3_draw() {
-        // `NPC.cs:41185-41189`: the 60th tick draws `Next(3)` then
+        // `NPC.cs:41648-41656`: the 60th tick draws `Next(3)` then
         // overwrites ai[2] = 0 — the dead draw still rides the stream.
         let w = world();
         let p = player(&w);
@@ -49907,7 +49919,7 @@ mod s1_d_3_moonlord_rng_witnesses {
         let mut rng = UnifiedRandom::new(42);
         let mut mirror = UnifiedRandom::new(42);
         core.update_moon_lord_core(&w, &p, &mut rng);
-        // The roar gate excludes only -1/2 (`:41159`), so the -2 tick
+        // The roar gate excludes only -1/2 (`:41626`), so the -2 tick
         // draws Next(200) too, then the dead Next(3) at the 60th.
         if mirror.next_max(200) == 0 {
             let _ = mirror.next_range(93, 100);
@@ -49920,7 +49932,7 @@ mod s1_d_3_moonlord_rng_witnesses {
 
     #[test]
     fn the_true_eye_roar_draws_before_the_orphan_guard() {
-        // `NPC.cs:42461-42464`: Next(420) EVERY tick, the Next(100,101)
+        // `NPC.cs:42935-42945`: Next(420) EVERY tick, the Next(100,101)
         // pitch on the hit — before the orphan guard.
         let w = world();
         let p = player(&w);
@@ -49931,7 +49943,7 @@ mod s1_d_3_moonlord_rng_witnesses {
         let mut mirror = UnifiedRandom::new(42);
         for _ in 0..50 {
             // The sequencer overwrites ai[0] from the table every tick
-            // (`:42495`); row 0 is the drift (53 ticks) — reset the timer
+            // (`:42971`); row 0 is the drift (53 ticks) — reset the timer
             // each tick to stay inside it (the attack arms' draws are
             // their own witnesses).
             eye.ai[0] = 0.0;
@@ -49942,11 +49954,32 @@ mod s1_d_3_moonlord_rng_witnesses {
             }
             assert_eq!(rng.peek(), mirror.peek(), "the eye roar census");
         }
+        // Audit 4 c8832 — the orphan-guard tick: `moon_core_alive = false`
+        // takes `NPC.cs:42940-42945` (`life = 0; HitEffect(); active =
+        // false;`) AFTER the roar draws (`:42935-42938`); the C# keeps
+        // running the rest of the tick, so the stream still takes Next(420)
+        // (+ Next(100, 101) on the hit).
+        eye.moon_core_alive = false;
+        eye.hp = eye.max_hp;
+        eye.moon_despawn_kill = false;
+        eye.ai[0] = 0.0;
+        eye.ai[1] = 0.0;
+        eye.update_true_eye(&w, &p, &mut rng);
+        if mirror.next_max(420) == 0 {
+            let _ = mirror.next_range(100, 101);
+        }
+        assert_eq!(
+            rng.peek(),
+            mirror.peek(),
+            "the orphan tick still draws the roar before the guard"
+        );
+        assert_eq!(eye.hp, 0, "the orphan guard zeroes hp");
+        assert!(eye.moon_despawn_kill, "the orphan guard flags the despawn kill");
     }
 
     #[test]
     fn the_hand_eye_volley_draws_one_nextdouble_per_shot() {
-        // `NPC.cs:41704`: the 452's ai1 = (2π·NextDouble − π)/30 +
+        // `NPC.cs:42168-42169`: the 452's ai1 = (2π·NextDouble − π)/30 +
         // π/180·num — ONE draw per shot tick.
         let w = world();
         let p = player(&w);
@@ -49962,7 +49995,7 @@ mod s1_d_3_moonlord_rng_witnesses {
         hand.update_moon_lord_hand(&w, &p, &mut rng);
         assert_eq!(hand.wants_hostile_shot_ai.len(), 1, "the 28th tick fires");
         // The muzzle rides the pre-move centre (the C# fires before
-        // `UpdateNPC`'s integration, `:90498`).
+        // `UpdateNPC`'s integration, `:91737`).
         let (hw, hh) = hand.size();
         let cx = hand.x - hand.vx + hw * 0.5;
         let cy = hand.y - hand.vy + hh * 0.5;
@@ -50222,13 +50255,13 @@ mod s1_d_3_moonlord_rng_witnesses {
 #[cfg(test)]
 mod tests {
     /// S1-E-21a — the per-kind hit/death cues (`NPC.HitSound`/`NPC.DeathSound`,
-    /// `NPC.cs:6475-6477`, the `SetDefaults` assignments).
+    /// `NPC.cs:6489-6491`, the `SetDefaults` assignments).
     #[test]
     fn the_npc_hit_and_death_cues_follow_the_vanilla_table() {
-        // The zombie's rows (`NPC.cs:8607-8608`: NPCHit1 / NPCDeath2).
+        // The zombie's rows (`NPC.cs:8647-8648`: NPCHit1 / NPCDeath2).
         assert_eq!(NpcKind::Zombie.hit_sound(), Some("NPC_Hit_1"));
         assert_eq!(NpcKind::Zombie.death_sound(), Some("NPC_Killed_2"));
-        // The skeleton's rows (`NPC.cs:9044-9045`: NPCHit2 / NPCDeath2).
+        // The skeleton's rows (`NPC.cs:9084-9085`: NPCHit2 / NPCDeath2).
         assert_eq!(NpcKind::Skeleton.hit_sound(), Some("NPC_Hit_2"));
         assert_eq!(NpcKind::Skeleton.death_sound(), Some("NPC_Killed_2"));
         // The bosses' own rows (the Wall of Flesh 113, the Skeletron Prime
@@ -50245,7 +50278,7 @@ mod tests {
             NpcKind::DD2GoblinT1.death_sound(),
             Some("dd2_goblin_death_0")
         );
-        // The C#'s `null` hit guard (`NPC.cs:8537`): the Brain Scrambler (381)
+        // The C#'s `null` hit guard (`NPC.cs:8577`): the Brain Scrambler (381)
         // and the Ray Gunner (382) carry the shared hit row (`NPC.cs:13904`
         // `else if (type >= 381 && type <= 382) { ... HitSound = SoundID.NPCHit39; }`).
         assert_eq!(NpcKind::BrainScrambler.hit_sound(), Some("NPC_Hit_39"));
@@ -50399,7 +50432,7 @@ mod tests {
 
     #[test]
     fn the_hornet_surface_damping_is_surface_and_family_gated() {
-        // `NPC.cs:50352-50362`: the ×0.97 climb/dive damping fires only for
+        // `NPC.cs:50949-50959`: the ×0.97 climb/dive damping fires only for
         // the type-42/231-235 family AND only above `worldSurface`.
         let mut w = World::new("t".into(), 64, 200);
         w.world_surface = 100.0;
@@ -50432,7 +50465,7 @@ mod tests {
 
     #[test]
     fn the_hover_aim_is_floored_to_the_eight_pixel_grid() {
-        // `NPC.cs:50421-50424`: the target's centre and the NPC's own
+        // `NPC.cs:51019-51024`: the target's centre and the NPC's own
         // centre both floor to the 8-px grid and the aim is the difference
         // of the snapped values — a 4-px offset inside one cell aims
         // straight down.
@@ -50460,7 +50493,7 @@ mod tests {
 
     #[test]
     fn the_hover_double_add_is_gated_by_the_flag5_kinds() {
-        // `NPC.cs:50447`: the approach's extra add on a sign reversal rides
+        // `NPC.cs:51045`: the approach's extra add on a sign reversal rides
         // `flag5` — true for the Meteor Head (23) and the Servant of Cthulhu
         // (5), false for the Eater of Souls (6) and the Hornet (42).
         let w = World::new("t".into(), 200, 200);
@@ -50492,10 +50525,10 @@ mod tests {
 
     #[test]
     fn the_hover_rotations_follow_the_per_kind_arms() {
-        // `NPC.cs:50580-50655`: the Eater of Souls takes the aim tilt
-        // (`:50643-50646`), the Hornet the `velocity.X * 0.1` arm with the
-        // sprite direction (`:50647-50651`), the Meteor Head the sprite-aim
-        // arm (`:50580-50592`).
+        // `NPC.cs:51180-51257`: the Eater of Souls takes the aim tilt
+        // (`:51245-51248`), the Hornet the `velocity.X * 0.1` arm with the
+        // sprite direction (`:51249-51253`), the Meteor Head the sprite-aim
+        // arm (`:51180-51192`).
         let w = World::new("t".into(), 200, 200);
         // The Eater of Souls: the aim tilt. The snapped aim is (0, 400) —
         // straight down (the target's centre is 4 px right of the NPC's,
@@ -50555,7 +50588,7 @@ mod tests {
 
     #[test]
     fn the_hover_tile_bounce_is_gated_by_no_tile_collide() {
-        // `NPC.cs:50656-50688`: the bounce arm covers the kinds that
+        // `NPC.cs:51258-51309`: the bounce arm covers the kinds that
         // collide with the tiles (the Hornet, `num14` = 0.7); the
         // `noTileCollide` kinds (the Eater of Souls, the Meteor Head) fly
         // straight through.
@@ -50580,12 +50613,15 @@ mod tests {
         let mut hornet = Npc::new(NpcKind::Hornet, 260.0, 32.0 * 16.0, 1, 0.0);
         hornet.vx = 12.0;
         // W4-d22: the bounce reads the PREVIOUS tick's `collideX` latch and
-        // `oldVelocity` (`NPC.cs:50656-50688` consumes `:92538`'s capture),
+        // `oldVelocity` (`NPC.cs:51258-51309` consumes `:93821`'s capture),
         // so the integration tail must latch the wall hit first.
         hornet.integrate_flyer_collision(&w);
         assert!(hornet.collide_x, "the wall latches collideX");
         assert_eq!(hornet.old_vx, 12.0, "the oldVelocity capture");
-        assert_eq!(hornet.vx, 0.0, "the blocked axis zeroes");
+        assert_eq!(
+            hornet.vx, 10.0,
+            "TileCollision clips to the gap: 304 - (260 + 34) = 10 (Collision.cs:2418)"
+        );
         let target = target_for(&hornet);
         crate::npc_ai::hover_step(&mut hornet, &w, target, crate::npc_ai::HoverParams::HORNET);
         assert!(hornet.vx < 0.0, "the hornet bounced ({})", hornet.vx);
@@ -50598,9 +50634,9 @@ mod tests {
             "the ×0.7 bounce ({})",
             hornet.vx
         );
-        assert_eq!(hornet.x, 260.0, "the wall blocks the move");
+        assert_eq!(hornet.x, 270.0, "the wall edge 304 - width 34");
         // The noTileCollide Eater of Souls never latches `collideX` (the
-        // `:50656` bounce list excludes 6/23), so the raw integration tail
+        // `:51258` bounce list excludes 6/23), so the raw integration tail
         // carries it through the wall and the bounce arm stays inert.
         let mut eater = Npc::new(NpcKind::EaterOfSouls, 260.0, 32.0 * 16.0, 1, 0.0);
         eater.vx = 12.0;
@@ -50619,7 +50655,7 @@ mod tests {
 
     #[test]
     fn the_hornet_speed_takes_the_two_minus_scale_factor() {
-        // `NPC.cs:50350`: `num *= 2 - scale` (the type-42/231-235 arm only).
+        // `NPC.cs:50947-50948`: `num *= 2 - scale` (the type-42/231-235 arm only).
         let mut w = World::new("t".into(), 400, 400);
         w.world_surface = 50.0; // the NPC flies well below it — no damping
         let run = |scale: f32| {
@@ -50676,21 +50712,21 @@ mod tests {
 
     #[test]
     fn behind_tiles_field_matches_csharp_defaults_s1_c_6() {
-        // S1-C-6 / NPC.cs:6517,8520 (default false), 10355 (WoF behindTiles = true).
+        // S1-C-6 / NPC.cs:6531,8560 (default false), 10395 (WoF behindTiles = true).
         let wof = Npc::new(NpcKind::WallOfFlesh, 0.0, 0.0, 1, 0.0);
         assert!(
             wof.behind_tiles,
-            "WallOfFlesh (NPC.cs:10355) must draw behind tiles"
+            "WallOfFlesh (NPC.cs:10395) must draw behind tiles"
         );
         let eye = Npc::new(NpcKind::WallOfFleshEye, 0.0, 0.0, 1, 0.0);
         assert!(
             eye.behind_tiles,
-            "WallOfFleshEye (NPC.cs:10373) must draw behind tiles"
+            "WallOfFleshEye (NPC.cs:10413) must draw behind tiles"
         );
         let hungry = Npc::new(NpcKind::Hungry, 0.0, 0.0, 1, 0.0);
         assert!(
             hungry.behind_tiles,
-            "Hungry/TheHungry (NPC.cs:10389) must draw behind tiles"
+            "Hungry/TheHungry (NPC.cs:10429) must draw behind tiles"
         );
         for kind in [
             NpcKind::DevourerHead,
@@ -50717,13 +50753,13 @@ mod tests {
         let slime = Npc::new(NpcKind::Slime, 0.0, 0.0, 1, 0.0);
         assert!(
             !slime.behind_tiles,
-            "ordinary NPCs default behindTiles=false (NPC.cs:8520)"
+            "ordinary NPCs default behindTiles=false (NPC.cs:8560)"
         );
     }
 
     #[test]
     fn contact_damage_applies_damage_var_with_negative_luck_s1_c_5() {
-        // S1-C-5 / Player.cs:31387: `Main.DamageVar(npc.damage * damageMultiplier, 0f - luck)`.
+        // S1-C-5 / Player.cs:31681: `Main.DamageVar(npc.damage * damageMultiplier, 0f - luck)`.
         let mut w = World::new("t".into(), 64, 64);
         for x in 0..64 {
             for y in 30..64 {
@@ -50765,7 +50801,7 @@ mod tests {
         );
 
         // Positive player luck -> negative luck passed to DamageVar (0f - luck),
-        // which rerolls and keeps the lower damage (Player.cs:31387).
+        // which rerolls and keeps the lower damage (Player.cs:31681).
         let mut rng_good = UnifiedRandom::new(7);
         let mut rng_bad = UnifiedRandom::new(7);
         let mut total_good = 0i32;
@@ -50849,7 +50885,7 @@ mod tests {
 
     #[test]
     fn s1_c_1_dw_2_2_a_dodged_contact_still_reflects_thorns() {
-        // `Player.Update_NPCCollision`'s order (`Player.cs:31387-31426`): the
+        // `Player.Update_NPCCollision`'s order (`Player.cs:31681-31717`): the
         // thorns arms (`:31397-31418`) run BEFORE the `Hurt` arm (`:31423`),
         // gated on the PRE-hit `flag4 = !immune` (`:31390`) — so a contact the
         // black belt dodges still reflects, because the dodge handlers run
@@ -51059,7 +51095,7 @@ mod tests {
         bat.contact(&mut player, &mut rng);
         assert!(player.hp < player.max_hp, "the bat bit for its contact dmg");
         // M3-EQUIP-15 — the same contact with the Thorns potion up bounces
-        // the varied contact damage back (`Player.cs:31373-31415,31387`).
+        // the varied contact damage back (`Player.cs:31681-31717`).
         let mut spiky = crate::player::Player::spawn(&w);
         spiky.x = bat.x;
         spiky.y = bat.y;
@@ -51075,7 +51111,7 @@ mod tests {
             bat_hp,
             bat.hp
         );
-        // `Player.Update_NPCCollision`'s head (`Player.cs:31321-31324`): the
+        // `Player.Update_NPCCollision`'s head (`Player.cs:31615-31618`): the
         // journey godmode power returns before any contact arm runs.
         let mut god = crate::player::Player::spawn(&w);
         god.x = bat.x;
@@ -55415,9 +55451,12 @@ mod tests {
         // (`NPC.cs:12244`), so the fade starts without a manual write.
         assert_eq!(fist.alpha, 255, "the fist's SetDefaults alpha");
         fist.hp = fist.max_hp;
+        let mut rng = UnifiedRandom::new(0);
         for t in 1..=26u16 {
-            // S1-D-3: the fists ride the aiStyle-47 axis arm now.
-            crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
+            // S1-D-3: the fists ride the aiStyle-47 axis arm now — the live
+            // `update_golem_rng` GolemFistLeft/Right branch (a04-s106-3: the
+            // cfg(test) reference copy is retired).
+            fist.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             let want = 255u8.saturating_sub((t * 10).min(255) as u8);
             assert_eq!(fist.alpha, want, "the fade at tick {t}");
         }
@@ -55430,7 +55469,7 @@ mod tests {
         fist.y = 100.0;
         fist.ai[1] = 42.0;
         fist.alpha = 255;
-        crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
+        fist.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(fist.alpha, 245, "the fade restarts");
         assert_eq!(fist.ai[1], 0.0, "the fade reset the cadence counter");
         // The body's fade resets the charge ramp each tick (`ai[1] = 0`,
@@ -55445,7 +55484,7 @@ mod tests {
     }
     #[test]
     fn the_golem_fist_side_gate_and_damage_tiers() {
-        // `AI_047_GolemFist`'s two gates: the side gate (`:19308-19317`)
+        // `AI_047_GolemFist`'s two gates: the side gate (`:19357-19366`)
         // and the damaged tiers (`:19291-19304` / `:19361-19378`).
         let mut w = ground_air();
         w.golem_present = true;
@@ -55463,8 +55502,9 @@ mod tests {
         // this witness pins the cadence layers only.
         fist.alpha = 0;
         fist.hp = fist.max_hp;
+        let mut rng = UnifiedRandom::new(0);
         for _ in 0..400 {
-            crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
+            fist.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         }
         assert_eq!(fist.ai[0], 0.0, "the blocked gate keeps the follow state");
         // The same scene with the damaged body: the cadence runs 11x
@@ -55477,7 +55517,7 @@ mod tests {
         fist2.hp = fist2.max_hp;
         let mut transition_tick = None;
         for t in 0..45 {
-            crate::npc_ai_style47::ai_047_golem_fist(&mut fist2, &w, &player);
+            fist2.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             if fist2.ai[0] == 1.0 && transition_tick.is_none() {
                 transition_tick = Some(t);
             }
@@ -55500,7 +55540,7 @@ mod tests {
         // `AI_047_GolemFist` (`NPC.cs:19231-19503`): the follow to the
         // anchor, the 60-contact -> the 30 wind-up, the dash. The player
         // stands LEFT of the left fist's anchor — the side gate
-        // (`:19308-19317`) only then lets the 60-cadence transition.
+        // (`:19357-19366`) only then lets the 60-cadence transition.
         let mut w = ground_air();
         w.golem_present = true;
         w.golem_x = 100.0 * 16.0;
@@ -55519,14 +55559,15 @@ mod tests {
         fist.alpha = 0;
         fist.hp = fist.max_hp;
         // The follow: the fist closes the last few px to the anchor.
-        crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
+        let mut rng = UnifiedRandom::new(0);
+        fist.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert!(fist.vx > 0.0, "the follow pulls toward the anchor");
         // The contact (60) -> the wind-up (30): the dash state opens on
         // the 92nd tick with the 12-speed lunge; the >700 anchor
         // distance ends the dash (`:19445`) — the assertion lands inside
         // the dash window.
         for _ in 0..91 {
-            crate::npc_ai_style47::ai_047_golem_fist(&mut fist, &w, &player);
+            fist.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         }
         assert_eq!(fist.ai[0], 2.0, "the dash state after the wind-up");
         let dash_speed = (fist.vx * fist.vx + fist.vy * fist.vy).sqrt();
@@ -55542,7 +55583,7 @@ mod tests {
 
     #[test]
     fn the_dye_trader_and_party_girl_kinds_stats_roundtrip_and_shops() {
-        // `SetDefaults` 207 (`NPC.cs:11654`) and 208 (`:11668`): the town
+        // `SetDefaults` 207 (`NPC.cs:11694`) and 208 (`:11708`): the town
         // RESTORE-4d: mirror rows recovered from HEAD (the stats census):
         //   NpcKind::Mimic => 363  (g8 pushed id; main owns Mimic@85),
         //   NpcKind::FlyingSnake => 384 (canonical @360), NpcKind::RedDevil => 761 (canonical @156 cs_id).
@@ -56223,7 +56264,8 @@ mod tests {
 
     /// I2-1 — VileSpit (112) now rides the aiStyle-9 arm instead of the
     /// `update_kind_ai` `unreachable!`. Pins the counter tick, the type-18
-    /// dust (`:21553-21558` — the wrong else-25 type-6 arm would add a
+    /// dust (`:21576-21584`, the type-18 burst at `:21656-21662` — the wrong
+    /// else-25 type-6 arm would add a
     /// `Next(-10, 6)` draw per spawn) and the exact `UpdateNPCs` stream via a
     /// witness replay.
     #[test]
@@ -56240,13 +56282,13 @@ mod tests {
         let ctx = crate::npc::permissive_dust_ctx(&w);
         assert_eq!(npc.ai[0], 0.0);
         npc.update_rng_dust(&w, &mut player, 1.0 / 60.0, &mut rng, &mut dust, &ctx);
-        assert_eq!(npc.ai[0], 1.0, "the 112 counter tick (`NPC.cs:21472`)");
+        assert_eq!(npc.ai[0], 1.0, "the 112 counter tick (`NPC.cs:21567`)");
         let mut types: Vec<i32> = (0..tr_core::particles::DUST_SENTINEL)
             .filter(|&i| dust.slot(i).active)
             .map(|i| dust.slot(i).dust_type)
             .collect();
         types.sort_unstable();
-        assert_eq!(types, vec![18, 18], "the 112 dust arm (`:21555`)");
+        assert_eq!(types, vec![18, 18], "the 112 dust arm (`:21656-21662`)");
         // The witness: the only AI-stream draws are the two type-18 NewDust
         // rolls (6 each at an empty pool). The type-6 arm's tweak draw adds
         // one per spawn and would desync.
@@ -56272,7 +56314,7 @@ mod tests {
     }
 
     /// I2-1 — the `ai[0] == 2` tick queues the `PlaySound(4, x, y, 9)` cry
-    /// (`NPC.cs:21478-21480`) at the moved position (the old dead helper).
+    /// (`NPC.cs:21572-21575`) at the moved position (the old dead helper).
     #[test]
     fn i2_1_vile_spit_cry_queues_on_the_second_tick() {
         let w = ground_air();
@@ -56297,11 +56339,11 @@ mod tests {
             npc.wants_sound
                 .iter()
                 .any(|r| r.cue == NpcSoundCue::NpcDeath(9)),
-            "the 112 cry queues at `:21480`"
+            "the 112 cry queues at `:21575`"
         );
         assert!(
             npc.x != before.0 || npc.y != before.1,
-            "the double move (`:21479`)"
+            "the double move (`:21574`)"
         );
     }
 
@@ -56346,7 +56388,7 @@ mod tests {
     }
 
     /// I2-2 re-review — the BloodSquid's `localAI` volley
-    /// (`NPC.cs:50876-50904`): the `targetData.Type != None` gate refuses
+    /// (`NPC.cs:51480-51510`): the `targetData.Type != None` gate refuses
     /// with `localAI[0] = 50` when there is no live target (the 255
     /// sentinel), and a valid target at `localAI[0] >= 120` fires the 811
     /// BloodShot (dmg 35, the `KnockBack: 1f` rides the sim drain).
@@ -56364,11 +56406,11 @@ mod tests {
         );
         npc.hp = npc.max_hp;
         let mut rng = UnifiedRandom::new(5);
-        // No target: the `:50885` gate refuses (no bolt, no shot).
+        // No target: the `:51489` gate refuses (no bolt, no shot; `:51507` reset).
         npc.target = 255;
         npc.local_ai[0] = 119.0;
         npc.blood_squid_attack(&w, &player, &mut rng);
-        assert_eq!(npc.local_ai[0], 50.0, "no target -> localAI 50 (`:50885`)");
+        assert_eq!(npc.local_ai[0], 50.0, "no target -> localAI 50 (`:51507`)");
         assert!(
             npc.wants_hostile_shot_ai.is_empty(),
             "no target must not fire"
@@ -56377,12 +56419,12 @@ mod tests {
         npc.target = 0;
         npc.local_ai[0] = 119.0;
         npc.blood_squid_attack(&w, &player, &mut rng);
-        assert_eq!(npc.local_ai[0], 0.0, "fired -> `localAI[0] = 0` (`:50891`)");
+        assert_eq!(npc.local_ai[0], 0.0, "fired -> `localAI[0] = 0` (`:51496`)");
         assert_eq!(npc.wants_hostile_shot_ai.len(), 1, "the 811 volley");
         let shot = npc.wants_hostile_shot_ai[0];
         assert_eq!(shot.kind, crate::projectile::BLOOD_SHOT, "ProjectileID 811");
-        assert_eq!(shot.damage, 35, "`Damage: 35` (`:50892`)");
-        // The bolt-away: the squid reverses its velocity (`:50889`).
+        assert_eq!(shot.damage, 35, "`Damage: 35` (`:51498`)");
+        // The bolt-away: the squid reverses its velocity (`:51493-51494`).
         assert!(npc.vx != 0.0 || npc.vy != 0.0, "the `-DirectionTo * 5` bolt");
     }
 
@@ -56417,12 +56459,12 @@ mod tests {
                 "{kind:?} (aiStyle 22) never moved"
             );
             match kind {
-                // `:24932` — `ai[3]++` every non-confused tick.
+                // `:25095` — `ai[3]++` every non-confused tick.
                 NpcKind::IchorSticker => assert_eq!(npc.ai[3], 5.0, "the 268 period"),
-                // `:24863` — the 169 alpha row.
+                // `:25023` — the 169 alpha row.
                 NpcKind::IceElemental => assert_eq!(npc.alpha, 30, "the 169 alpha=30"),
-                // `:24747-24762` — the dwell counter climbs past the first
-                // anchor re-latch.
+                // `:24874-24916` — the dwell counter (`ai[2]++` at `:24894`)
+                // climbs past the first anchor re-latch.
                 NpcKind::Ghost => assert!(npc.ai[2] >= 1.0, "the 316 dwell counter"),
                 _ => {}
             }
@@ -56430,7 +56472,7 @@ mod tests {
     }
 
     /// I2-3 / flag30 — the Ghost's far-target arm
-    /// (`NPC.cs:24703-24710`) sets `EncourageDespawn(10)` (and force-fall);
+    /// (`NPC.cs:24838-24864`) sets `EncourageDespawn(10)` (and force-fall);
     /// the old machine dropped it.
     #[test]
     fn i2_3_ghost_far_target_encourages_despawn() {
@@ -56442,7 +56484,7 @@ mod tests {
         npc.hp = npc.max_hp;
         let mut rng = UnifiedRandom::new(17);
         npc.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-        assert_eq!(npc.despawn_timer, 10, "the 316 far-arm despawn (`:24708`)");
+        assert_eq!(npc.despawn_timer, 10, "the 316 far-arm despawn (`:24860`)");
     }
 
     #[test]
@@ -56773,8 +56815,8 @@ mod tests {
     }
 
     /// The small-kinds wiring wave (S1-D-3-wire-smallkinds): the four wired
-    /// kinds' `SetDefaults` rows pin against the C# (`NPC.cs:9714-9731` /
-    /// `:12221-12233` / `:12738-12752` / `:13882-13894`), through the port's
+    /// kinds' `SetDefaults` rows pin against the C# (`NPC.cs:9754-9771` /
+    /// `:12261-12273` / `:12778-12792` / `:13922-13934`), through the port's
     /// tables — the same shape as the frost-family pin
     /// (`s1_f_13c_the_frost_defaults_match_the_csharp_rows`). WRITTEN, NOT
     /// RUN (code-only mode).
@@ -56829,7 +56871,7 @@ mod tests {
     }
 
     /// W4-d42 batch 1 - the NPCID 578-582 `SetDefaults` rows pin
-    /// against the C# (NPC.cs:16536-16553, NPC.cs:16554-16568, NPC.cs:14854-14867, NPC.cs:16569-16582), through the port's
+    /// against the C# (NPC.cs:16576-16593, NPC.cs:16594-16608, NPC.cs:14894-14907, NPC.cs:16609-16622), through the port's
     /// tables - the smallkinds witness shape. 581 the FlyingAntlion is
     /// c4's (the style-44 lane). WRITTEN, NOT RUN (code-only mode).
     #[test]
@@ -56945,7 +56987,7 @@ mod tests {
     /// runs the aiStyle-68 arm (the `unreachable!` kind arms never fire),
     /// keeps the kind inside its 15-row strip and draws nothing on the
     /// dry-perch takeoff path. The dry perch flips ai[0] to 1 with the
-    /// facing flip (`NPC.cs:34720-34726`) — the observable the axis arm
+    /// facing flip (`NPC.cs:34757-34766`) - the observable the axis arm
     /// produces through the adapter. WRITTEN, NOT RUN (code-only mode).
     #[test]
     fn w4_c10_the_axis_claims_style_68_for_the_four_swimmers() {
@@ -56970,7 +57012,7 @@ mod tests {
             for _ in 0..100 {
                 n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
                 assert!(n.frame < 15, "{kind:?} row {} of 15", n.frame);
-                assert!(n.hp <= hp, "{kind:?} hp grew");
+                assert_eq!(n.hp, hp, "{kind:?} hp changed");
                 if n.kind != kind {
                     // The dry landing transformed into the walker — the
                     // walker's own strip is 15 rows too.
@@ -56985,7 +57027,7 @@ mod tests {
     /// `transform_core` + the adapter's kind halves produce the walker
     /// kind, its own 22x26 box (no `size_override`), ai[1] = the drawn
     /// 200..399 AFTER the reset, the −4 reposition and the ONE Next(200)
-    /// draw (`NPC.cs:34758-34761` + `:81084-81114`). The mirrored-stream
+    /// draw (`NPC.cs:35121-35125` + `:82064-82094`). The mirrored-stream
     /// witness: the adapter's tick draws exactly the module's one roll.
     /// WRITTEN, NOT RUN (code-only mode).
     #[test]
@@ -57013,12 +57055,23 @@ mod tests {
             assert_eq!(n.kind, walker, "{swimmer:?} → {walker:?}");
             assert_eq!(n.size(), (22.0, 26.0), "the walker's own box");
             assert_eq!(n.size_override, None, "the kind table carries the box");
-            // The ±height reposition nets −4; the movement tail may add
-            // the walk step, so pin the transform's own arithmetic via
-            // the module witness (npc_ai_style68) — here the box/kind/ai.
-            assert!(n.y <= y0 - 4.0 + 26.0, "the reposition ran");
+            // The ±height reposition nets −4 (22 down, 26 up,
+            // `NPC.cs:82074-82080`); the walker's SetDefaults clears
+            // noGravity (`:8575`), so the same tick's gravity tail
+            // (`:91704-91711`) adds the depth-scaled 0.3 row (0.25 floor)
+            // and the move lands `vy` on y. Pin the exact sum.
+            let walker_g = crate::npc_ai_golem::body_gravity(
+                y0 - 4.0,
+                w.width as i32,
+                w.world_surface,
+            );
+            assert_eq!(
+                n.y,
+                y0 - 4.0 + walker_g,
+                "the −4 reposition + the walker's first gravity step"
+            );
             assert_eq!(n.ai[0], 0.0);
-            assert_eq!(n.ai[1], want_ai1, "ai[1] = the drawn idle (:81112)");
+            assert_eq!(n.ai[1], want_ai1, "ai[1] = the drawn idle (:35123/:82092)");
             assert_eq!(n.local_ai, [0.0; 4], "SetDefaults zeroed localAI");
             assert_eq!(n.hp, 3, "the integer rescale");
             assert!(n.net_update);
@@ -57026,13 +57079,13 @@ mod tests {
             // The walker's next tick rides the aiStyle-7 kind arm (the
             // takeoff gate reads vy/wet — no panic, no style-68 re-entry).
             n.update_rng(&w, &mut player, 1.0 / 60.0, &mut a);
-            assert!(n.kind == walker || n.kind == swimmer, "the walker cycle");
+            assert_eq!(n.kind, walker, "the walker cycle: no style-68 re-entry");
         }
     }
 
     /// W4-c10 final — the stardust growth flip's census wiring
-    /// (`NPC.cs:39394-39401` Transform(405) → `:81136` TransformVisuals
-    /// → `:80991-81007`): the 300th tick flips the kind AND draws the
+    /// (`NPC.cs:39824` Transform(405) → `:81943` TransformVisuals
+    /// → `:81971-81987`): the 300th tick flips the kind AND draws the
     /// growth ring on the SAME stream — Next(10,21) count + NextFloat
     /// angle + count×(6 NewDust internals + scale/fadeIn floats). The
     /// mirrored-stream witness replays the exact order (the earlier
@@ -57043,6 +57096,7 @@ mod tests {
         let player = Player::spawn(&w);
         let mut n = Npc::new(NpcKind::StardustCellSmall, 20.0 * TILE_PX, 10.0 * TILE_PX, 1, 0.0);
         n.ai[0] = 299.0; // increments to 300 this tick
+        let y0 = n.y;
         let mut a = UnifiedRandom::new(5);
         let mut b = UnifiedRandom::new(5);
         let mut dust = tr_core::particles::DustPool::new();
@@ -57052,9 +57106,12 @@ mod tests {
         assert_eq!(n.ai, [0.0; 4], "the ai reset");
         assert_eq!(n.scale, 1.0);
         assert_eq!(n.frame, 0);
+        // Transform(405) `withReposition` (`NPC.cs:82072-82080`):
+        // `position.Y += 22` (old 406 height) then `-= 44` (new 405) → -22.
+        assert_eq!(n.y, y0 - 22.0, "the bottom-anchored reposition nets -22");
         // The census mirror: count, angle, then count dust bodies.
         let count = b.next_range(10, 21);
-        let _ = b.next_float(); // the angle (:80994)
+        let _ = b.next_float(); // the angle (:81974)
         for _ in 0..count {
             // NewDust(Center, 0, 0, 229): the 5-clamp internals.
             let _ = b.next_max(1);
@@ -57063,8 +57120,8 @@ mod tests {
             let _ = b.next_range(-20, 21);
             let _ = b.next_max(3);
             let _ = b.next_range(-20, 21);
-            let _ = b.next_float(); // scale (:81003)
-            let _ = b.next_float(); // fadeIn (:81005)
+            let _ = b.next_float(); // scale (:81983)
+            let _ = b.next_float(); // fadeIn (:81985)
         }
         assert_eq!(a, b, "2 + count×8 draws, the C# order");
     }
@@ -57083,7 +57140,8 @@ mod tests {
         // High in the air (the ground() tiles start at y=30): the 3x2
         // probe around the centre is empty → the flip fires.
         let mut n = Npc::new(NpcKind::VortexHeadcrab, 20.0 * TILE_PX, 10.0 * TILE_PX, 1, 0.0);
-        n.caster_counter = 299; // increments to 300 this tick
+        // `:57503` — the counter is float `localAI[0]`, not `caster_counter`.
+        n.local_ai[0] = 299.0; // increments to 300 this tick
         let mut a = UnifiedRandom::new(6);
         let mut b = UnifiedRandom::new(6);
         n.update_vortex_headcrab(&w, &player, &mut a);
@@ -57091,16 +57149,16 @@ mod tests {
         assert_eq!(n.max_hp, NpcKind::VortexAlien.max_hp());
         assert_eq!(n.hp, n.max_hp, "the heal + rescale nets full");
         assert_eq!(n.ai, [0.0; 4]);
-        assert_eq!(n.caster_counter, 0);
+        assert_eq!(n.local_ai[0], 0.0);
         for _ in 0..20 {
-            let _ = b.next_max(2); // SelectRandom(229, 240) (:81012)
+            let _ = b.next_max(2); // SelectRandom(229, 240) (:81992)
             let _ = b.next_max(36); // max(40,5)-4
             let _ = b.next_max(24); // max(28,5)-4
             let _ = b.next_range(-20, 21);
             let _ = b.next_range(-20, 21);
             let _ = b.next_max(3);
             let _ = b.next_range(-20, 21);
-            let _ = b.next_float(); // scale (:81015)
+            let _ = b.next_float(); // scale (:81995)
         }
         assert_eq!(a, b, "the larva ring: 160 draws");
     }
@@ -57110,8 +57168,9 @@ mod tests {
     /// the 1200 counter (localAI[0] + |vx|/2) behind the empty 5x5
     /// probe flips to the queen, heals full and draws the 240-draw
     /// ring — SelectRandom Next(3) FIRST, six internals over the NEW
-    /// 50x62 box, scale float. The boxed probe keeps the hornet (zero
-    /// draws — the counter keeps climbing). WRITTEN, NOT RUN.
+    /// 50x62 box, scale float. The boxed probe keeps the hornet but still
+    /// runs the C# 427 dust gate (`:57563-57588`): one `Next(num52)` per
+    /// tick. WRITTEN, NOT RUN.
     #[test]
     fn w4_c10_final_the_hornet_flip_draws_the_240_ring() {
         let w = ground();
@@ -57127,16 +57186,16 @@ mod tests {
         assert_eq!(n.max_hp, NpcKind::VortexHunter.max_hp());
         assert_eq!(n.hp, n.max_hp);
         assert_eq!(n.ai, [0.0; 4]);
-        assert_eq!(n.caster_counter, 0);
+        assert_eq!(n.local_ai[0], 0.0);
         for _ in 0..30 {
-            let _ = b.next_max(3); // SelectRandom(229, 240, 240) (:81024)
+            let _ = b.next_max(3); // SelectRandom(229, 240, 240) (:82004)
             let _ = b.next_max(46); // max(50,5)-4
             let _ = b.next_max(58); // max(62,5)-4
             let _ = b.next_range(-20, 21);
             let _ = b.next_range(-20, 21);
             let _ = b.next_max(3);
             let _ = b.next_range(-20, 21);
-            let _ = b.next_float(); // scale (:81027)
+            let _ = b.next_float(); // scale (:82007)
         }
         assert_eq!(a, b, "the queen ring: 240 draws");
         // The boxed probe: a hornet embedded in the ground keeps its
@@ -57154,8 +57213,8 @@ mod tests {
     }
 
     /// W4-c10 roster tail — the twelve critters' `SetDefaults` rows pin
-    /// against the C# (`NPC.cs:13545-13558` Worm, `:14247-14346` the gold
-    /// band, `:14576-14589` the crawler range row): boxes, aiStyles,
+    /// against the C# (`NPC.cs:13585-13598` Worm, `:14287-14386` the gold
+    /// band, `:14616-14629` the crawler range row): boxes, aiStyles,
     /// lifeMax 5, dmg/def/value 0, kb 0.8 bird / 1 rest, the NPCHit1 cues
     /// (the GoldMouse's NPCDeath4), the vanilla protocol ids, the
     /// catchItem ladder (2002 / 2889-2895 / 3191-3194), the release
@@ -57205,8 +57264,8 @@ mod tests {
             );
             assert!(crate::bug_net::npc_catchable(ty as i32), "{kind:?} catchable");
             assert_eq!(crate::render::entities::npc_rows(ty), frames, "{kind:?} rows");
-            // The {31} Confused row (`NPCID.cs:8170-8176`/`:8611-8660`/
-            // `:8857-8885`) — and ONLY 31 (no derived 20→30/375 rider).
+            // The {31} Confused row (`NPCID.cs:2491-2495` 357 / `:2932-2978`
+            // the gold band / `:3178-3204` 484-487) — and ONLY 31 (no derived 20→30/375 rider).
             let buffs = crate::npc_buffs::NpcBuffs::for_kind(kind);
             assert!(buffs.buff_immune[31], "{kind:?} Confused-immune");
             assert!(!buffs.buff_immune[24], "{kind:?} not OnFire-immune");
@@ -57218,7 +57277,7 @@ mod tests {
             assert_eq!(entry.net_id, ty as i32, "{kind:?} own entry");
             assert_eq!(entry.kind, kind, "{kind:?} entry kind");
         }
-        // The noGravity rows: only the butterfly (SetDefaults `:14286`)
+        // The noGravity rows: only the butterfly (SetDefaults `:14326`)
         // and the bird (the aiStyle-24 head's per-tick write, the
         // AngryNimbus precedent) — the walkers/crawlers stay grounded.
         assert!(NpcKind::GoldButterfly.no_gravity());
@@ -57238,7 +57297,7 @@ mod tests {
             assert!(!kind.no_gravity(), "{kind:?} grounded");
         }
         // The gold band's rarity-3 rows are spawn rarity, not value.
-        // BirdThatCanPoop (`NPCID.cs:10435`): of the seven golds only
+        // BirdThatCanPoop (`NPCID.cs:4779`): of the seven golds only
         // the GoldBird 442 is a member.
         for ty in [442, 443, 444, 445, 446, 447, 448] {
             assert!(crate::npc_ai_style24::bird_that_can_poop(ty) == (ty == 442));
@@ -57316,9 +57375,9 @@ mod tests {
         let pick = if colour == 0 { 5 } else if colour < 3 { 1 } else if colour < 9 { 2 }
             else if colour < 19 { 7 } else if colour < 34 { 3 } else if colour < 53 { 6 }
             else if colour >= 75 { 0 } else { 4 };
-        assert_eq!(b.ai[2], (1 + pick) as f32, "the colour ladder (:44969)");
+        assert_eq!(b.ai[2], (1 + pick) as f32, "the colour ladder (:45521)");
         assert_eq!(b.ai[3], scale as f32 * 0.01, "the scale latch (:44973)");
-        assert_eq!(b.scale, b.ai[3], "scale rides ai[3] (:45015)");
+        assert_eq!(b.scale, b.ai[3], "scale rides ai[3] (:45525)");
         for _ in 0..120 {
             b.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
             assert!(b.frame < 3, "the butterfly flap stays in 3 rows");
@@ -57354,7 +57413,7 @@ mod tests {
                 assert!(n.frame < rows, "{kind:?} row {} of {rows}", n.frame);
                 assert!(n.hp <= 5, "{kind:?} hp grew");
             }
-            // The mouse's walk cap (`NPC.cs:53902-53906`): |vx| never
+            // The mouse's walk cap (`NPC.cs:54525-54529`): |vx| never
             // exceeds 2 on the ground (the hop's vy is separate).
             if kind == NpcKind::GoldMouse {
                 assert!(n.vx.abs() <= 2.0 + 1e-3, "the flag8 cap: {}", n.vx);
@@ -57369,7 +57428,7 @@ mod tests {
     /// WRITTEN, NOT RUN (code-only mode).
     #[test]
     fn w4_c10_tail_the_crawler_frames_crawl_and_tilt() {
-        // The two-row group (`NPC.cs:72774-72828`).
+        // The two-row group (`NPC.cs:73720-73774`).
         for kind in [NpcKind::Worm, NpcKind::GoldWorm, NpcKind::EnchantedNightcrawler] {
             let mut n = bare(kind);
             n.vx = 0.2;
@@ -57385,7 +57444,7 @@ mod tests {
                 n.find_frame();
             }
             assert_eq!(n.frame, 0, "{kind:?} the wrap");
-            // Idle pins row 1 + resets (`NPC.cs:72783-72787`: frame.Y = num,
+            // Idle pins row 1 + resets (`NPC.cs:73729-73732`: frame.Y = num,
             // frameCounter = 0).
             n.vx = 0.0;
             n.find_frame();
@@ -57406,7 +57465,7 @@ mod tests {
             n.find_frame();
             assert_eq!(n.rotation, -0.785);
         }
-        // The four-row group (`NPC.cs:72829-72883`): |0.25 * 5| = 1.25
+        // The four-row group (`NPC.cs:73776-73830`): |0.25 * 5| = 1.25
         // a tick → the 9th tick crosses 10 and steps.
         for kind in [NpcKind::Grubby, NpcKind::Sluggy, NpcKind::Buggy] {
             let mut n = bare(kind);
@@ -57435,7 +57494,7 @@ mod tests {
     /// NOT RUN (code-only mode).
     #[test]
     fn w4_c10_tail_the_gold_frames_match_their_cases() {
-        // GoldBird (`NPC.cs:73627-73650`): still pins row 4.
+        // GoldBird (`NPC.cs:74579-74601`): still pins row 4.
         let mut b = bare(NpcKind::GoldBird);
         b.vx = 0.0;
         b.vy = 0.0;
@@ -57449,7 +57508,7 @@ mod tests {
         b.find_frame();
         assert_eq!(b.frame, 0, "the wrap skips the perch row");
         assert!((b.rotation - 0.1).abs() < 1e-6, "vx * 0.1f");
-        // GoldBunny (`NPC.cs:76855-76904`): rise 4, fall 6.
+        // GoldBunny (`NPC.cs:77807-77856`): rise 4, fall 6.
         let mut r = bare(NpcKind::GoldBunny);
         r.vy = -1.0;
         r.find_frame();
@@ -57457,7 +57516,7 @@ mod tests {
         r.vy = 1.0;
         r.find_frame();
         assert_eq!(r.frame, 6);
-        // GoldButterfly (`NPC.cs:72739-72772`): the 7-tick phases at
+        // GoldButterfly (`NPC.cs:73686-73719`): the 7-tick phases at
         // rest: ticks 1..6 row 0, 7..13 row 1, 14..20 row 2, 21..26 row 1,
         // the 27th resets.
         let mut f = bare(NpcKind::GoldButterfly);
@@ -57473,7 +57532,7 @@ mod tests {
         assert_eq!(seen[13], 2);
         assert_eq!(seen[20], 1);
         assert_eq!(f.frame_counter, 0.0, "the 27-tick reset");
-        // GoldFrog (`NPC.cs:76619-76685`): the wet bands.
+        // GoldFrog (`NPC.cs:77571-77683`): the wet bands.
         let mut g = bare(NpcKind::GoldFrog);
         g.wet = true;
         g.vx = 0.3;
@@ -57485,7 +57544,7 @@ mod tests {
         g.vx = 0.1;
         g.find_frame();
         assert_eq!(g.frame, 12);
-        // GoldGrasshopper (`NPC.cs:70959-70980`): air row 1, ground 0.
+        // GoldGrasshopper (`NPC.cs:71874-71897`): air row 1, ground 0.
         let mut h = bare(NpcKind::GoldGrasshopper);
         h.vy = 1.0;
         h.find_frame();
@@ -57493,7 +57552,7 @@ mod tests {
         h.vy = 0.0;
         h.find_frame();
         assert_eq!(h.frame, 0);
-        // GoldMouse (`NPC.cs:76514-76565`): the idle 8-tick blink.
+        // GoldMouse (`NPC.cs:77466-77501`): the idle 8-tick blink.
         let mut m = bare(NpcKind::GoldMouse);
         m.vx = 0.0;
         m.vy = 0.0;
@@ -57584,8 +57643,9 @@ mod tests {
         for kind in [NpcKind::CursedSkull, NpcKind::GiantCursedSkull, NpcKind::WaterBoltMimic] {
             let b = crate::npc_buffs::NpcBuffs::for_kind(kind);
             assert!(b.buff_immune[20], "{kind:?} Poisoned immune");
-            assert!(b.buff_immune[31], "{kind:?} On Fire! immune");
-            assert!(b.buff_immune[30], "{kind:?} the derived 30");
+            assert!(b.buff_immune[31], "{kind:?} Confused immune");
+            assert!(!b.buff_immune[24], "{kind:?} not On Fire! immune");
+            assert!(b.buff_immune[30], "{kind:?} the derived Bleeding 30");
         }
     }
 
@@ -57713,7 +57773,7 @@ mod tests {
 
 
     /// W4-c8 - the crawling-critter family's `SetDefaults` rows pin
-    /// against the C# (`NPC.cs:13545-13558` / `:13762-13776` /
+    /// against the C# (`NPC.cs:13585-13598` / `:13762-13776` /
     /// `:13777-13795` / `:14332-14346` / `:14576-14589` / `:16781-16794`),
     /// through the port's tables - the small-kinds pin's shape. WRITTEN,
     /// NOT RUN (code-only mode).
@@ -57761,8 +57821,8 @@ mod tests {
             if kind == NpcKind::TruffleWormDigger {
                 assert!(!shell.friendly, "375 is not npcCatchable");
                 assert_eq!(shell.catchable_immunity, 0);
-                assert!(shell.behind_tiles, ":13790 behindTiles");
-                assert!(kind.no_gravity(), ":13787 noGravity");
+                assert!(shell.behind_tiles, ":13830 behindTiles");
+                assert!(kind.no_gravity(), ":13827 noGravity");
                 // The Hide=true bestiary fold (`NPCID.cs:3714-3718`): the
                 // net id rides the TruffleWorm's entry; the DRAW sheet
                 // stays 375 (`texture_net_id`).
@@ -57801,9 +57861,9 @@ mod tests {
     /// the glow request queues on `wants_ai_light` at the truncated tile
     /// coords and drains byte-exact into the shared `EntityLights` pair,
     /// and `ai_064_integrate` splits the movement: the 677's raw
-    /// `position += velocity` + stamps (`NPC.cs:90496-90498`) vs the other
+    /// `position += velocity` + stamps (`NPC.cs:91735-91737`) vs the other
     /// three's no-gravity flyer collision (`:91729-91742`), both behind
-    /// the dead-band X snap (`:90473-90476`). WRITTEN, NOT RUN (code-only).
+    /// the dead-band X snap (`:91712-91715`). WRITTEN, NOT RUN (code-only).
     #[test]
     fn w4_c7_the_style64_axis_runs_solo_feeds_the_glow_and_splits_the_integration() {
         // The module witnesses' air world (400x300, day, worldSurface 75):
@@ -57815,29 +57875,29 @@ mod tests {
         let mut mirror = rng.clone();
         // A full solo tick on a fresh Firefly at (1600, 1000): the rearm
         // timer is 0 → the NEAR quad, then the idle else rolls the pause
-        // — the five cited draws, in order.
+        // — the six cited draws, in order.
         let mut n = Npc::new(NpcKind::Firefly, 1600.0, 1000.0, 1, 0.0);
-        let latch = mirror.next_range(75, 111) as f32 * 0.01; // :34028
-        let timer = mirror.next_range(60, 180); // :34033
-        let _ = mirror.next_range(5, 151); // the near quad :34059-34061
+        let latch = mirror.next_range(75, 111) as f32 * 0.01; // :34386
+        let timer = mirror.next_range(60, 180); // :34391
+        let _ = mirror.next_range(5, 151); // the near quad :34417-34419
         let _ = mirror.next_range(-100, 101);
         let _ = mirror.next_range(-100, 101);
-        let pause = mirror.next_range(30, 180); // the idle :34180 (day: no glow draw)
+        let pause = mirror.next_range(30, 180); // the idle :34539 (day: no glow draw)
         n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(rng, mirror, "the axis claimed 64 — the solo stream matches");
         assert_eq!(n.ai[3], latch, "the scale latch");
-        assert_eq!(n.scale, latch, ":34069");
+        assert_eq!(n.scale, latch, ":34427");
         assert_eq!(n.local_ai[0], timer as f32, "the rearm timer");
         assert_eq!(n.local_ai[1], pause as f32, "the idle pause");
-        assert_eq!(n.local_ai[3], 1.0, "the near latch :34058");
+        assert_eq!(n.local_ai[3], 1.0, "the near latch :34416");
         assert!(n.wants_ai_light.is_empty(), "the glow timer is 0 — no light yet");
-        // Force a glow tick: localAI[2] = 10 lights while > 3 (:34158),
+        // Force a glow tick: localAI[2] = 10 lights while > 3 (:34516),
         // the colour rides the CURRENT scale, the coords TRUNCATE
-        // (:34156-34157). Centre (1605, 1005) → tile (100, 62) — the
+        // (:34514-34515). Centre (1605, 1005) → tile (100, 62) — the
         // first tick's blend moved the fly by < 0.02 px, inside the tile.
         n.local_ai[2] = 10.0;
         n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
-        assert_eq!(n.local_ai[2], 9.0, ":34173 decrements every glow tick");
+        assert_eq!(n.local_ai[2], 9.0, ":34531 decrements every glow tick");
         let (lx, ly, rgb) = *n.wants_ai_light.last().expect("the glow queued");
         assert_eq!((lx, ly), (100, 62), "the truncated tile coords");
         assert_eq!(rgb, [0.109500006 * latch, 0.15 * latch, 0.0615 * latch]);
@@ -57850,7 +57910,7 @@ mod tests {
         assert_eq!((lights.visible()[0].x, lights.visible()[0].y), (100, 62));
         assert_eq!(lights.visible()[0].rgb, rgb);
         // The integration split, on hand-set velocities (the dead-band
-        // snap first, :90473-90476 — the double f64 compare).
+        // snap first, :91712-91715 — the double f64 compare).
         let mut fly = Npc::new(NpcKind::Firefly, 1600.0, 1000.0, 1, 0.0);
         fly.vx = 2.0;
         fly.vy = 1.0;
@@ -57858,8 +57918,10 @@ mod tests {
         assert_eq!((fly.x, fly.y), (1602.0, 1001.0), "the flyer moved both axes");
         assert!(!fly.collide_x && !fly.collide_y, "free air");
         // A wall directly right (tile x 101 → pixel 1616, rows 62/63 for
-        // the 10-px box at y 1000): the blocked X latches collideX for
-        // the NEXT tick's bounce arm, vx zeroes.
+        // the 10-px box at y 1000): `Collision.TileCollision`
+        // (`Collision.cs:2406-2419`) clips vx to 1616 - (1600 + 10) = 6, so
+        // `Collision_MoveWhileDry` (`NPC.cs:93880-93890`) latches collideX
+        // and slides the fly flush to x 1606; the next tick clips vx to 0.
         for ty in 62..64 {
             let t = w.tile_mut(101, ty).unwrap();
             *t = Tile {
@@ -57872,8 +57934,12 @@ mod tests {
         blocked.vx = 20.0;
         blocked.ai_064_integrate(&w);
         assert!(blocked.collide_x, "the flyer collision latches the bounce flag");
-        assert_eq!(blocked.vx, 0.0);
-        assert_eq!(blocked.x, 1600.0, "the blocked axis did not move");
+        assert_eq!(blocked.vx, 6.0, "the wall keeps the clipped residual velocity");
+        assert_eq!(blocked.x, 1606.0, "the blocked axis slides flush to the wall");
+        blocked.ai_064_integrate(&w);
+        assert!(blocked.collide_x, "the flush tick still latches collideX");
+        assert_eq!(blocked.vx, 0.0, "the next tick clips the residual to 0");
+        assert_eq!(blocked.x, 1606.0, "flush at the wall face");
         // The 677: noTileCollide (:17592) — the SAME wall does not stop
         // it; the raw integration stamps oldPosition/oldDirection first.
         let mut shim = Npc::new(NpcKind::Shimmerfly, 1600.0, 1000.0, -1, 0.0);
@@ -57881,14 +57947,14 @@ mod tests {
         shim.vy = -1.0;
         shim.ai_064_integrate(&w);
         assert_eq!((shim.x, shim.y), (1620.0, 999.0), "raw position += velocity");
-        assert_eq!((shim.old_x, shim.old_y), (1600.0, 1000.0), ":90496-90497");
-        assert_eq!(shim.old_direction, -1, ":90498");
+        assert_eq!((shim.old_x, shim.old_y), (1600.0, 1000.0), ":91735-91736");
+        assert_eq!(shim.old_direction, -1, ":91736");
         assert!(!shim.collide_x && !shim.collide_y, "no tile collision");
         // The dead-band X snap zeroes a sub-0.005 velocity for BOTH shapes.
         let mut tiny = Npc::new(NpcKind::Shimmerfly, 1600.0, 1000.0, 1, 0.0);
         tiny.vx = 0.004;
         tiny.ai_064_integrate(&w);
-        assert_eq!(tiny.vx, 0.0, ":90473-90476");
+        assert_eq!(tiny.vx, 0.0, ":91712-91715");
         assert_eq!(tiny.x, 1600.0, "the snapped velocity moved nothing");
         // The other three keep integrating through the flyer collision:
         // a full tick per kind never reaches the unreachable! kind arms.
@@ -57903,7 +57969,7 @@ mod tests {
     }
 
     /// W4-c8 — the family's `FindFrame` cases (`NPC.cs:72027-72073` +
-    /// `:72774-72883`), driven through `find_frame` directly. WRITTEN,
+    /// `:73720-73830`), driven through `find_frame` directly. WRITTEN,
     /// NOT RUN (code-only mode).
     #[test]
     fn w4_c8_the_findframe_cases_match_the_csharp() {
@@ -57947,14 +58013,14 @@ mod tests {
         }
         assert_eq!(a.frame, 1, "the airborne wrap is row 1 too (:72070)");
         assert!((a.rotation - 1.6).abs() < 1e-5, ":72062 the tilt accumulates");
-        // `case 357/448/484/606` (:72774-72828): grounded + still pins
+        // `case 357/448/484/606` (:73720-73774): grounded + still pins
         // row 1 (`frame.Y = num`); the 12-tick two-frame cycle.
         let mut w = Npc::new(NpcKind::Worm, 100.0, 100.0, 1, 0.0);
         w.vx = 0.0;
         w.vy = 0.0;
         w.find_frame();
-        assert_eq!(w.frame, 1, ":72785 the still pin is row 1");
-        assert_eq!(w.local_ai[0], -2.0, ":72779");
+        assert_eq!(w.frame, 1, ":73731 the still pin is row 1");
+        assert_eq!(w.local_ai[0], -2.0, ":73725");
         w.vx = 0.2;
         for _ in 0..13 {
             w.find_frame();
@@ -57968,27 +58034,27 @@ mod tests {
         let mut wa = Npc::new(NpcKind::GoldWorm, 100.0, 100.0, -1, 0.0);
         wa.vy = 1.0;
         wa.find_frame();
-        assert_eq!(wa.frame, 1, ":72805");
-        assert!((wa.rotation + 0.1).abs() < 1e-6, ":72804 facing -1");
-        // `case 485/486/487` (:72829-72883): spriteDirection = direction,
+        assert_eq!(wa.frame, 1, ":73751");
+        assert!((wa.rotation + 0.1).abs() < 1e-6, ":73750 facing -1");
+        // `case 485/486/487` (:73776-73830): spriteDirection = direction,
         // the |vx| * 5 accumulator over the 4-frame strip.
         let mut g = Npc::new(NpcKind::Grubby, 100.0, 100.0, -1, 0.0);
         g.vx = -0.25; // |vx| * 5 = 1.25 per tick → advances every 9th
         g.vy = 0.0;
         g.find_frame();
-        assert_eq!(g.sprite_dir, -1, ":72833");
-        assert_eq!(g.local_ai[0], -2.0, ":72834");
+        assert_eq!(g.sprite_dir, -1, ":73780");
+        assert_eq!(g.local_ai[0], -2.0, ":73781");
         for _ in 0..35 {
             g.find_frame();
         }
         // Advances at ticks 9/18/27/36: rows 1/2/3/0 — tick 36 wraps.
-        assert_eq!(g.frame, 0, "the > num * 3 wrap (:72852)");
+        assert_eq!(g.frame, 0, "the > num * 3 wrap (:73797-73799)");
         // The still pin is row 1 here too.
         let mut g2 = Npc::new(NpcKind::Buggy, 100.0, 100.0, 1, 0.0);
         g2.vx = 0.0;
         g2.vy = 0.0;
         g2.find_frame();
-        assert_eq!(g2.frame, 1, ":72840");
+        assert_eq!(g2.frame, 1, ":73787");
     }
 
     /// W4-c8 — the axis-66 wiring: a full `update_rng` tick runs the
@@ -58043,15 +58109,15 @@ mod tests {
         t.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng3);
         // The inline transform landed the digger THIS tick.
         assert_eq!(t.kind, NpcKind::TruffleWormDigger, "the dig transforms inline");
-        assert!(t.y >= y0 + 16.0, "the +16 sink survives (:34344, y {} vs {})", t.y, y0);
+        assert!(t.y >= y0 + 16.0, "the +16 sink survives (:34703, y {} vs {})", t.y, y0);
         assert!(!t.friendly, "375 is not npcCatchable — friendly flips false");
         assert_eq!(t.catchable_immunity, 0, "the immunity window clears");
-        assert!(t.behind_tiles, ":13790 behindTiles");
+        assert!(t.behind_tiles, ":13830 behindTiles");
         assert_eq!(t.hp, 3, "the integer life share carries (3*5/5)");
         assert_eq!(t.max_hp, 5);
-        assert_eq!(t.ai, [0.0; 4], "the ai zeroes (:81111-81114) — the 90-counter cleared");
+        assert_eq!(t.ai, [0.0; 4], "the ai zeroes (:8604-8611) — the 90-counter cleared");
         assert_eq!(t.size(), (10.0, 10.0), "the digger's 10x10 box");
-        assert_eq!(t.rotation, 0.0, "the SetDefaults rotation reset (:8523)");
+        assert_eq!(t.rotation, 0.0, "the SetDefaults rotation reset (:8563)");
         // The transform executor on its own (the direct-call path): the
         // same refresh, the bottom-anchored reposition nets 0.
         let mut t2 = Npc::new(NpcKind::TruffleWorm, 100.0, 100.0, 1, 0.0);
@@ -58067,7 +58133,7 @@ mod tests {
 
     /// W4-c8 sweep — the crawler slope probe reads `(int)Center.X/16,
     /// (int)position.Y/16` and falls to the tile BELOW on slope 0
-    /// (`NPC.cs:72807-72815` / `:72862-72870`); out-of-world reads are
+    /// (`NPC.cs:73753-73762` / `:73809-73818`); out-of-world reads are
     /// slope 0 (`Framing.GetTileSafely`'s `new Tile()`,
     /// `Framing.cs:426-439`). The d44 worm-slope witness pattern.
     /// WRITTEN, NOT RUN (code-only mode).
@@ -58093,7 +58159,7 @@ mod tests {
         n.x = -500.0;
         n.y = -500.0;
         assert_eq!(n.find_frame_crawler_slope(&w), 0, "out of world");
-        // The grub trio runs the SAME probe (`:72862-72870`).
+        // The grub trio runs the SAME probe (`:73809-73818`).
         let mut g = bare(NpcKind::Grubby);
         g.x = 100.0;
         g.y = 464.0;
@@ -58104,7 +58170,7 @@ mod tests {
     /// groups: slope 1 → rotation 0.785 + localAI[0] cleared to 0,
     /// slope 2 → -0.785 + 0, slope 0/3+ → the frame machine's writes
     /// stand (localAI[0] = -2). The airborne tilt is OVERWRITTEN by the
-    /// tail (the C# runs the tail after the tilt, `:72804-72825`).
+    /// tail (the C# runs the tail after the tilt, `:73750-73774`).
     /// The world-free hook keeps slope 0. WRITTEN, NOT RUN.
     #[test]
     fn w4_c8_the_slope_tail_pins_rotation_on_both_groups() {
@@ -58118,12 +58184,12 @@ mod tests {
             // Slope 1: rotation +0.785, the -2 marker cleared.
             w.tiles[j].set_slope(1);
             n.find_frame_world(&w);
-            assert_eq!(n.rotation, 0.785, "{kind:?} :72818/:72873");
-            assert_eq!(n.local_ai[0], 0.0, "{kind:?} :72819/:72874");
+            assert_eq!(n.rotation, 0.785, "{kind:?} :73765/:73821");
+            assert_eq!(n.local_ai[0], 0.0, "{kind:?} :73766/:73822");
             // Slope 2: rotation -0.785.
             w.tiles[j].set_slope(2);
             n.find_frame_world(&w);
-            assert_eq!(n.rotation, -0.785, "{kind:?} :72823/:72878");
+            assert_eq!(n.rotation, -0.785, "{kind:?} :73770/:73826");
             assert_eq!(n.local_ai[0], 0.0);
             // Slope 3 (painted half-block etc.): no tail write — the
             // grounded machine's rotation 0 + the -2 marker stand.
@@ -58799,29 +58865,21 @@ mod tests {
     fn every_kind_finds_a_frame_inside_its_vanilla_strip() {
         use crate::render::entities::{npc_rows, texture_net_id};
         let mut bad: Vec<String> = Vec::new();
-        for net in 0u16..697 {
-            let Some(kind) = NpcKind::from_u16(net) else {
-                continue;
-            };
-
-            // A few kinds lack a bestiary row (a separate audit) and
-            // `NpcKind::net_id` reads the bestiary, so filter them first.
-            if !crate::bestiary::has_entry(kind, SlimeVariant::Blue) {
-                continue;
-            }
+        // The full decoded roster: `from_u16` decodes the port's internal id
+        // space (which runs past 697), not the vanilla 0..697 range — the same
+        // walk as `i2_style_axis_family_guards_cover_every_kind`.
+        'roster: for kind in (0..=u16::MAX).filter_map(NpcKind::from_u16) {
             // The grid/cell draws: `MoonLordHead` walks the 3x3 grid (cell
             // 0..8, `Main.cs:24926`) and the Deerclops the 5x5 one
             // (`Main.cs:26334-26412`).
             let rows = match kind {
                 NpcKind::MoonLordHead => 9,
                 NpcKind::Deerclops => 25,
-                // The Present Mimic's sheet stacks three 6-row colour
-                // variants (`Main.npcFrameCount[341] = 6` per variant):
-                // `AI_025` pins `ai[3] = 1` for type 341 every tick
-                // (`NPC.cs:25556-25561`), so the FindFrame chest arm's
-                // +6/+12 colour offsets (`:73499-73507`) are unreachable
-                // for this kind — the grid/cell bound precedent.
-                NpcKind::PresentMimic => 18,
+                // `Main.npcFrameCount[341] = 6`: `AI_025` pins `ai[3] = 1`
+                // for type 341 every tick (`NPC.cs:25556-25561`), so the
+                // FindFrame chest arm's +6/+12 colour offsets (`:73499-73507`)
+                // are unreachable for this kind in play.
+                NpcKind::PresentMimic => 6,
                 // The Ogre sheets are a 5x10 grid (`Frame(5, 10, cell/10,
                 // cell%10)`, `Main.cs:23792-23826`), so a cell index runs
                 // 0..50 rather than the strip's 10 rows.
@@ -58834,7 +58892,15 @@ mod tests {
                     for ai1 in [0.0, 20.0, 120.0, 300.0] {
                         n.vx = vx;
                         n.vy = vy;
-                        n.ai = [ai0, ai1, 0.0, ai0];
+                        // `AI_025` holds `ai[3] = 1` for the PresentMimic
+                        // (`NPC.cs:25728-25731`), so never feed it the
+                        // out-of-domain colour state `ai0`.
+                        n.ai = [
+                            ai0,
+                            ai1,
+                            0.0,
+                            if kind == NpcKind::PresentMimic { 1.0 } else { ai0 },
+                        ];
                         n.frame = 0;
                         n.frame_counter = 0.0;
                         for _ in 0..24 {
@@ -58842,16 +58908,12 @@ mod tests {
                             if n.frame >= rows {
                                 bad.push(format!(
                                     "{kind:?} (net {}): row {} of {rows}: ai {ai0}/{ai1}, v {vx}/{vy}",
-                                    kind.net_id(),
+                                    texture_net_id(kind),
                                     n.frame
                                 ));
                                 // One report per kind is enough to name the bug.
-                                break;
+                                continue 'roster;
                             }
-                        }
-                        if !bad.is_empty() && bad.last().unwrap().starts_with(&format!("{kind:?} "))
-                        {
-                            break;
                         }
                     }
                 }
@@ -58918,6 +58980,15 @@ mod tests {
             for (vx, vy) in [(0.0, 0.0), (2.0, 0.0), (-2.0, 0.0), (0.0, 2.0), (0.0, -2.0)] {
                 for ai0 in [0.0, 1.0, 2.0, 6.0, 30.0, 100.0, 200.0, 400.0] {
                     for ai1 in [0.0, 20.0, 100.0, 280.0, 420.0] {
+                        // `AI_039` state 1 keeps `ai[1] < 30` (`NPC.cs:29620-29637`);
+                        // the 417 arms have no row clamp (`:71130-71139`), so only the
+                        // in-domain `ai[1]` belongs in this strip sweep.
+                        if kind == NpcKind::SolarSroller
+                            && (ai0 == 1.0 || ai0 == 5.0)
+                            && ai1 >= 30.0
+                        {
+                            continue;
+                        }
                         n.vx = vx;
                         n.vy = vy;
                         n.ai = [ai0, ai1, 0.0, ai0];
@@ -58935,15 +59006,14 @@ mod tests {
                 }
             }
         }
+        // `NPC.cs:71130-71139` has no row clamp: the out-of-domain formula
+        // still reads 9 + (int)(ai[1] / 6f) (the port's `FindFrame` matches it).
+        let mut sroller = Npc::new(NpcKind::SolarSroller, 0.0, 0.0, 1, 0.0);
+        sroller.ai = [1.0, 100.0, 0.0, 0.0];
+        sroller.find_frame();
+        assert_eq!(sroller.frame, 25, "9 + 100/6, no row clamp");
     }
 
-    // M4-NPC-3t: the pillar/Moon-Lord families now draw from their OWN
-    // `NPC_<netID>` sheets, so a `FindFrame` row that lands outside
-    // `Main.npcFrameCount[netID]` would sample a neighbouring row of the same
-    // sheet (or the sheet's blank tail) instead of bleeding across a shared
-    // family sheet. Sweep the motion/AI states each machine branches on and
-    // assert every row stays inside the vanilla strip.
-    #[test]
     // The lunar families' machines are per-kind `FindFrame` cases now, so a
     // state sweep must land on each case's own band (`NPC.cs:70119-70803`)
     // instead of the shared `|vx| + 0.6` accumulator the v1 ran.
@@ -59481,8 +59551,8 @@ mod tests {
 
     #[test]
     fn the_swimmers_flap_wet_and_flop_dry() {
-        // `FindFrame`'s case 55/57/58 (`NPC.cs:74181-74226`) + case 65
-        // (`:74654-74678`): the wet flap rides rows 0..3 at the 6-tick
+        // `FindFrame`'s case 55/57/58 (`NPC.cs:75129-75174`) + case 65
+        // (`:75602-75628`): the wet flap rides rows 0..3 at the 6-tick
         // bands; the goldfish/piranha flop shows rows 4/5 on land; the
         // shark holds the last row when beached (its case has no dry arm).
         let mut g = bare(NpcKind::Goldfish);
@@ -59499,7 +59569,7 @@ mod tests {
         g.frame_counter = 19.0;
         g.find_frame();
         assert_eq!(g.frame, 3, "the fourth band");
-        // The dry flop: rows 4/5 (`:74212-74220`).
+        // The dry flop: rows 4/5 (`:75162-75173`).
         g.wet = false;
         g.frame_counter = 0.0;
         g.find_frame();
@@ -59521,11 +59591,11 @@ mod tests {
 
     #[test]
     fn the_bats_flap_the_count_minus_one_cycle_and_tilt() {
-        // `FindFrame`'s case 49 group (`NPC.cs:74824-74881`): the flap
+        // `FindFrame`'s case 49 group (`NPC.cs:75772-75835`): the flap
         // advances every 6 ticks over `npcFrameCount - 1` rows for the
-        // Cave/Jungle/Hell bats (`:74871-74873`'s `num292--`), the full 5
+        // Cave/Jungle/Hell bats (`:75817-75820`'s `num297--`), the full 5
         // for the Voodoo Demon; the spriteDirection rides the velocity's
-        // sign and the tilt is `rotation = velocity.X * 0.1` (`:74858-74860`).
+        // sign and the tilt is `rotation = velocity.X * 0.1` (`:75808`).
         let mut b = bare(NpcKind::CaveBat);
         b.vx = 2.0;
         b.frame = 0;
@@ -59648,8 +59718,8 @@ mod tests {
 
     #[test]
     fn the_hovers_cycle_the_strip_at_the_eight_tick_stride() {
-        // `FindFrame`'s case 6/173 (`NPC.cs:76966-76978`) and the shared
-        // case 2/23 (`:74044-74058`): the counter advances the row every 8
+        // `FindFrame`'s case 6/173 (`NPC.cs:77918-77930`) and the shared
+        // case 2/23 (`:74942-75008`): the counter advances the row every 8
         // ticks and wraps over `Main.npcFrameCount` — the Eater of Souls'
         // and the Meteor Head's 2 rows.
         let mut e = bare(NpcKind::EaterOfSouls);
@@ -59666,7 +59736,7 @@ mod tests {
         e.frame_counter = 7.5;
         e.find_frame();
         assert_eq!(e.frame, 0, "the wrap over 2 rows");
-        // The Meteor Head rides the same stride (`NPC.cs:74044-74058`).
+        // The Meteor Head rides the same stride (`NPC.cs:74942-75008`).
         let mut m = bare(NpcKind::MeteorHead);
         m.frame = 0;
         m.frame_counter = 0.0;
@@ -59676,7 +59746,7 @@ mod tests {
         assert_eq!(m.frame, 0, "the meteor head holds for 7 ticks");
         m.find_frame();
         assert_eq!(m.frame, 1, "the meteor head advances on the eighth");
-        // The Hornet's case 42 (`NPC.cs:74907-74934`): the post-increment
+        // The Hornet's case 42 (`NPC.cs:75857-75884`): the post-increment
         // four-phase flap — `<2 → 0`, `2..4 → 1`, `4..6 → 2`, `6..8 → 1`,
         // and the 8th tick's else zeroes the counter while LEAVING the row
         // at 1 (so the first row rides one tick, not two).
@@ -59725,11 +59795,11 @@ mod tests {
 
     #[test]
     fn the_golem_free_head_tiers_by_body_hp() {
-        // :31524-31548's tiers: the beams escalate by the BODY's raw
+        // `NPC.cs:31773-31838`'s tiers: the beams escalate by the BODY's raw
         // life/lifeMax (24 -> 29 dmg, 11 -> 12.25 speed) — S1-D-3 moved
         // the inputs to `golem_hp`/`golem_max_hp` (the mixed DOUBLE/
         // INTEGER ladders need them). The restored Next(4800) trigger
-        // (`:31506`) draws from the scratch stream; the volley is
+        // (`:31773`) draws from the scratch stream; the volley is
         // searched over the 4900-tick worst case. WRITTEN NOT RUN.
         let mut w = ground_air();
         w.golem_present = true;
@@ -59806,7 +59876,7 @@ mod tests {
         d.vy = 0.0;
         d.find_frame();
         assert_eq!(d.frame, 0, "the idle cell");
-        // `:66819` — `velocity.Y > 0` is the falling row; a rising hop
+        // `:67694` — `velocity.Y > 0` is the falling row; a rising hop
         // (negative Y) leaves the idle/stride selection intact.
         d.vy = 8.0;
         d.find_frame();
@@ -59841,6 +59911,9 @@ mod tests {
         assert_eq!(d.frame, 16, "the attack-1 tenth cell");
         d.ai[1] = 44.0;
         d.find_frame();
+        assert_eq!(d.frame, 17, "the last in-range cell (11 of 12)");
+        d.ai[1] = 60.0;
+        d.find_frame();
         assert_eq!(d.frame, 17, "past the end clamps to the last");
         d.ai[0] = 2.0;
         d.ai[1] = 4.0;
@@ -59853,9 +59926,8 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn the_deerclops_state_machine_cycles() {
-        // `AI_123_Deerclops` (`NPC.cs:41577-41580`): the damage gate, the
+        // `AI_123_Deerclops` (`NPC.cs:44511-44903`): the damage gate, the
         // attack-selection states, the ice-spike/shadow-hand volleys.
         let mut w = ground_air();
         let mut player = crate::player::Player::spawn(&w);
@@ -59868,7 +59940,7 @@ mod tests {
         let mut rng = UnifiedRandom::new(3);
         let ctx = crate::npc::permissive_dust_ctx(&w);
         let mut dust = tr_core::particles::DustPool::new();
-        // The damage gate (`NPC.cs:44024-44026`): `localAI[3]` rises when
+        // The damage gate (`NPC.cs:44518-44520`): `localAI[3]` rises when
         // the target is FAR (`Distance >= 450`) and falls when near; the
         // shield is `localAI[3] >= 30`. The fresh spawn starts at 0.
         assert!(!d.dont_take_damage, "the fresh spawn is open");
@@ -59905,7 +59977,7 @@ mod tests {
         let hands = d.wants_hostile_shot_ai.len();
         assert!(hands >= 6, "the 6-shadow-hand burst ({hands})");
         // The C#'s pick hands the arm its variation age + angle
-        // (`Projectile.RandomizeInsanityShadowFor`, `Projectile.cs:42408-42493`).
+        // (`Projectile.RandomizeInsanityShadowFor`, `Projectile.cs:43127-43220`).
         for hand in d.wants_hostile_shot_ai.iter() {
             assert_eq!(hand.kind, crate::projectile::SHADOW_HAND);
             assert!(
@@ -59926,7 +59998,7 @@ mod tests {
             .filter(|shot| shot.kind == crate::projectile::DEERCLOPS_ICE_SPIKE)
             .copied()
             .collect();
-        // The C#'s cadence (`:44484-44496`): from the 36th tick, every
+        // The C#'s cadence (`:44971-44999`): from the 36th tick, every
         // fourth tick makes four spikes — the 40-tick window sees two
         // volleys.
         assert!(
@@ -59936,15 +60008,35 @@ mod tests {
         );
         for spike in spikes.iter() {
             assert_eq!(spike.damage, 13, "the spike damage");
-            // `:44582` — the spike's `ai1` is its scale factor.
+            // `:45088` — the spike's `ai1` is its scale factor.
             assert!(spike.ai1 >= 0.1, "the scale factor ({})", spike.ai1);
         }
-        // The life ramp: the speed cap rises as the hp falls.
-        let fast = 3.5 + 1.0 * (1.0 - d.hp as f32 / d.max_hp as f32);
-        assert_eq!(fast, 3.5, "the full-body speed");
+        // The life ramp (`NPC.cs:45149-45153`): the movement speed rises as
+        // the hp falls — drive the port's movement step with the target far
+        // (so `haltMovement` is false) and read the converged velocity.X.
+        d.ai[0] = 0.0;
+        d.hp = d.max_hp;
+        d.vx = 0.0;
+        player.x = d.x + 400.0;
+        for _ in 0..40 {
+            d.deerclops_movement(&w, &player, false, false);
+        }
+        assert!(
+            (d.vx - 3.5).abs() < 0.01,
+            "the full-body speed ({})",
+            d.vx
+        );
         d.hp = d.max_hp / 2;
-        let slow = 3.5 + 1.0 * (1.0 - d.hp as f32 / d.max_hp as f32);
-        assert!((slow - 4.0).abs() < 0.01, "the half-body speed");
+        d.vx = 0.0;
+        player.x = d.x + 400.0;
+        for _ in 0..40 {
+            d.deerclops_movement(&w, &player, false, false);
+        }
+        assert!(
+            (d.vx - 4.0).abs() < 0.01,
+            "the half-body speed ({})",
+            d.vx
+        );
     }
 
     /// Audit 4 p00293 c8618/c8624-c8627 — the Deerclops cues and the
@@ -70212,14 +70304,14 @@ mod s1_f_13d_tests {
     // Ghost 316, DemonEyeOwl 317. Tests-as-code, WRITTEN NOT RUN. ----
 
     /// The batch's `SetDefaults` rows (`NPC.cs:12902-12928` the slimes/bunny,
-    /// `:12991-13019` the Ghost/DemonEyeOwl). The Ghost noGravity +
+    /// `:13031-13046` the Ghost/DemonEyeOwl). The Ghost noGravity +
     /// noTileCollide + alpha 100; the HoppinJack scale 1.1.
     #[test]
     fn w4_d38_b5_the_setdefaults_rows() {
         let table = [
             (NpcKind::SlimeMasked, 302u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::BunnySlimed, 303, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
-            (NpcKind::HoppinJack, 304, 37.0, 30.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
+            (NpcKind::HoppinJack, 304, 34.0, 28.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::Ghost, 316, 24.0, 44.0, 22, 50, 15, 4, 90.0, 0.5, "NPC_Hit_1", "NPC_Killed_6"),
             (NpcKind::DemonEyeOwl, 317, 30.0, 32.0, 2, 75, 16, 6, 100.0, 0.7, "NPC_Hit_1", "NPC_Killed_1"),
         ];
@@ -70238,10 +70330,10 @@ mod s1_f_13d_tests {
             assert_eq!(kind.hit_sound(), Some(hit), "{kind:?} hit");
             assert_eq!(kind.death_sound(), Some(death), "{kind:?} death");
         }
-        // The Ghost's flags + alpha (`NPC.cs:12991-13002`).
+        // The Ghost's flags + alpha (`NPC.cs:13031-13046`).
         assert!(NpcKind::Ghost.no_gravity());
         assert_eq!(bare(NpcKind::Ghost).alpha, 100);
-        // The HoppinJack's scale (`NPC.cs:12925`).
+        // The HoppinJack's scale (`NPC.cs:12965`).
         assert_eq!(bare(NpcKind::HoppinJack).scale, 1.1);
         // The Ghost's 14-immunity row (`NPCID.cs:7951`); the DemonEyeOwl null.
         let g = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::Ghost);
@@ -70289,7 +70381,7 @@ mod s1_f_13d_tests {
             (NpcKind::DemonEyeSpaceship, 318u16, 30.0, 32.0, 2u8, 60, 20, 4, 100.0, 0.65, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::SkeletonTopHat, 322, 18.0, 40.0, 3, 115, 23, 0, 130.0, 0.65, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::SkeletonAstonaut, 323, 18.0, 40.0, 3, 65, 18, 10, 120.0, 0.5, "NPC_Hit_2", "NPC_Killed_2"),
-            (NpcKind::SkeletonAlien, 324, 18.0, 42.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
+            (NpcKind::SkeletonAlien, 324, 18.0, 40.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::PumpkingBlade, 328, 80.0, 80.0, 59, 5000, 65, 14, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1"),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, hit, death) in table {
@@ -70310,7 +70402,7 @@ mod s1_f_13d_tests {
         // The blade's flags (`NPC.cs:13166-13172`).
         assert!(NpcKind::PumpkingBlade.no_gravity());
         assert!(bare(NpcKind::PumpkingBlade).dont_take_damage);
-        // The SkeletonAlien's scale (`NPC.cs:13113`).
+        // The SkeletonAlien's scale (`NPC.cs:13153`).
         assert_eq!(bare(NpcKind::SkeletonAlien).scale, 1.05);
         // The skeletons {20}, the blade {20,24,31,323}, the DemonEye null.
         let sk = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::SkeletonTopHat);
@@ -70322,7 +70414,7 @@ mod s1_f_13d_tests {
     }
 
     /// The skeleton variants' humanoid strips (`Main.npcFrameCount` 322 16,
-    /// 323 15, 324 16) and the num107 default 1f walk cap (`NPC.cs:58322` —
+    /// 323 15, 324 16) and the num107 default 1f walk cap (`NPC.cs:59003` —
     /// 322-324 carry no per-type override). `FindFrame` has no case 328
     /// (`NPC.cs:67548-78323`; the post-switch tail is aiStyle-39 only,
     /// `:78245`) — `frame` and `frameCounter` stay untouched, and
@@ -70348,16 +70440,16 @@ mod s1_f_13d_tests {
     // SlimeRibbonGreen 335, SlimeRibbonRed 336, BunnyXmas 337.
     // Tests-as-code, WRITTEN NOT RUN. ----
 
-    /// The batch's `SetDefaults` rows (`NPC.cs:13230-13279` the ribbon slimes,
-    /// `:9336-9347` the BunnyXmas's shared bunny arm). The ribbon scales:
+    /// The batch's `SetDefaults` rows (`NPC.cs:13270-13320` the ribbon slimes,
+    /// `:9376-9387` the BunnyXmas's shared bunny arm). The ribbon scales:
     /// 334 0.9, 335 1.05, 336 0.85 (333 none).
     #[test]
     fn w4_d38_b7_the_setdefaults_rows() {
         let table = [
             (NpcKind::SlimeRibbonWhite, 333u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, 1.0),
-            (NpcKind::SlimeRibbonYellow, 334, 21.0, 16.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
-            (NpcKind::SlimeRibbonGreen, 335, 25.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
-            (NpcKind::SlimeRibbonRed, 336, 20.0, 15.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
+            (NpcKind::SlimeRibbonYellow, 334, 24.0, 18.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
+            (NpcKind::SlimeRibbonGreen, 335, 24.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
+            (NpcKind::SlimeRibbonRed, 336, 24.0, 18.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
             (NpcKind::BunnyXmas, 337, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, 1.0),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, scale) in table {
@@ -70745,7 +70837,7 @@ mod w4_d37_tests {
         assert_eq!(bare(NpcKind::IceGolem).alpha, 0);
     }
 
-    /// The pirate (229) is a friendly town NPC (no contact damage); the
+    /// The pirate (229) is a friendly town NPC (damage 10); the
     /// goldfish walker (230) is a 0-damage critter.
     #[test]
     fn w4_d37_the_pirate_is_friendly() {
@@ -71203,7 +71295,7 @@ mod w4_d40_fritz_nailhead_tests {
             (NpcKind::Fritz, 462u16, 3u8, 20.0, 24.0, 70, 14, 270, 0.7f32, 600.0),
             (NpcKind::Nailhead, 463u16, 3u8, 18.0, 40.0, 100, 34, 4000, 0.1f32, 3000.0),
             // `SetDefaults` 464 writes no knockBackResist, so the class
-            // default 1f stands (`NPC.cs:14471-14482`, class default :8533).
+            // default 1f stands (`NPC.cs:14511-14522`, class default :8573).
             (NpcKind::CrimsonBunny, 464u16, 3u8, 18.0, 20.0, 21, 5, 75, 1.0f32, 500.0),
             (NpcKind::Psycho, 466u16, 3u8, 18.0, 40.0, 70, 40, 550, 0.5f32, 1500.0),
         ];
@@ -71262,7 +71354,7 @@ mod w4_d40_deadlysphere_drmanfly_tests {
             (NpcKind::DrManFly, 468u16, 3u8, 18.0, 40.0, 65, 24, 500, 0.6f32, 1300.0),
             (NpcKind::ThePossessed, 469u16, 3u8, 38.0, 26.0, 68, 28, 600, 0.35f32, 1300.0),
             // `SetDefaults` 470 writes no knockBackResist, so the class
-            // default 1f stands (`NPC.cs:14496-14507`, class default :8533).
+            // default 1f stands (`NPC.cs:14536-14547`, class default :8573).
             (NpcKind::CrimsonPenguin, 470u16, 3u8, 16.0, 34.0, 21, 5, 75, 1.0f32, 500.0),
             (NpcKind::ShadowFlameApparition, 472u16, 86u8, 40.0, 24.0, 50, 18, 180, 0.0f32, 0.0),
         ];
@@ -73775,14 +73867,14 @@ mod w4_d32_seal_tests {
     // Ghost 316, DemonEyeOwl 317. Tests-as-code, WRITTEN NOT RUN. ----
 
     /// The batch's `SetDefaults` rows (`NPC.cs:12902-12928` the slimes/bunny,
-    /// `:12991-13019` the Ghost/DemonEyeOwl). The Ghost noGravity +
+    /// `:13031-13046` the Ghost/DemonEyeOwl). The Ghost noGravity +
     /// noTileCollide + alpha 100; the HoppinJack scale 1.1.
     #[test]
     fn w4_d38_b5_the_setdefaults_rows() {
         let table = [
             (NpcKind::SlimeMasked, 302u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::BunnySlimed, 303, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, "NPC_Hit_1", "NPC_Killed_1"),
-            (NpcKind::HoppinJack, 304, 37.0, 30.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
+            (NpcKind::HoppinJack, 304, 34.0, 28.0, 1, 175, 80, 20, 500.0, 0.5, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::Ghost, 316, 24.0, 44.0, 22, 50, 15, 4, 90.0, 0.5, "NPC_Hit_1", "NPC_Killed_6"),
             (NpcKind::DemonEyeOwl, 317, 30.0, 32.0, 2, 75, 16, 6, 100.0, 0.7, "NPC_Hit_1", "NPC_Killed_1"),
         ];
@@ -73801,10 +73893,10 @@ mod w4_d32_seal_tests {
             assert_eq!(kind.hit_sound(), Some(hit), "{kind:?} hit");
             assert_eq!(kind.death_sound(), Some(death), "{kind:?} death");
         }
-        // The Ghost's flags + alpha (`NPC.cs:12991-13002`).
+        // The Ghost's flags + alpha (`NPC.cs:13031-13046`).
         assert!(NpcKind::Ghost.no_gravity());
         assert_eq!(bare(NpcKind::Ghost).alpha, 100);
-        // The HoppinJack's scale (`NPC.cs:12925`).
+        // The HoppinJack's scale (`NPC.cs:12965`).
         assert_eq!(bare(NpcKind::HoppinJack).scale, 1.1);
         // The Ghost's 14-immunity row (`NPCID.cs:7951`); the DemonEyeOwl null.
         let g = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::Ghost);
@@ -73852,7 +73944,7 @@ mod w4_d32_seal_tests {
             (NpcKind::DemonEyeSpaceship, 318u16, 30.0, 32.0, 2u8, 60, 20, 4, 100.0, 0.65, "NPC_Hit_1", "NPC_Killed_1"),
             (NpcKind::SkeletonTopHat, 322, 18.0, 40.0, 3, 115, 23, 0, 130.0, 0.65, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::SkeletonAstonaut, 323, 18.0, 40.0, 3, 65, 18, 10, 120.0, 0.5, "NPC_Hit_2", "NPC_Killed_2"),
-            (NpcKind::SkeletonAlien, 324, 18.0, 42.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
+            (NpcKind::SkeletonAlien, 324, 18.0, 40.0, 3, 70, 22, 10, 130.0, 0.4, "NPC_Hit_2", "NPC_Killed_2"),
             (NpcKind::PumpkingBlade, 328, 80.0, 80.0, 59, 5000, 65, 14, 0.0, 0.0, "NPC_Hit_1", "NPC_Killed_1"),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, hit, death) in table {
@@ -73873,7 +73965,7 @@ mod w4_d32_seal_tests {
         // The blade's flags (`NPC.cs:13166-13172`).
         assert!(NpcKind::PumpkingBlade.no_gravity());
         assert!(bare(NpcKind::PumpkingBlade).dont_take_damage);
-        // The SkeletonAlien's scale (`NPC.cs:13113`).
+        // The SkeletonAlien's scale (`NPC.cs:13153`).
         assert_eq!(bare(NpcKind::SkeletonAlien).scale, 1.05);
         // The skeletons {20}, the blade {20,24,31,323}, the DemonEye null.
         let sk = crate::npc_buffs::NpcBuffs::for_kind(NpcKind::SkeletonTopHat);
@@ -73885,7 +73977,7 @@ mod w4_d32_seal_tests {
     }
 
     /// The skeleton variants' humanoid strips (`Main.npcFrameCount` 322 16,
-    /// 323 15, 324 16) and the num107 default 1f walk cap (`NPC.cs:58322` —
+    /// 323 15, 324 16) and the num107 default 1f walk cap (`NPC.cs:59003` —
     /// 322-324 carry no per-type override). `FindFrame` has no case 328
     /// (`NPC.cs:67548-78323`; the post-switch tail is aiStyle-39 only,
     /// `:78245`) — `frame` and `frameCounter` stay untouched, and
@@ -73911,16 +74003,16 @@ mod w4_d32_seal_tests {
     // SlimeRibbonGreen 335, SlimeRibbonRed 336, BunnyXmas 337.
     // Tests-as-code, WRITTEN NOT RUN. ----
 
-    /// The batch's `SetDefaults` rows (`NPC.cs:13230-13279` the ribbon slimes,
-    /// `:9336-9347` the BunnyXmas's shared bunny arm). The ribbon scales:
+    /// The batch's `SetDefaults` rows (`NPC.cs:13270-13320` the ribbon slimes,
+    /// `:9376-9387` the BunnyXmas's shared bunny arm). The ribbon scales:
     /// 334 0.9, 335 1.05, 336 0.85 (333 none).
     #[test]
     fn w4_d38_b7_the_setdefaults_rows() {
         let table = [
             (NpcKind::SlimeRibbonWhite, 333u16, 24.0, 18.0, 1u8, 25, 7, 2, 25.0, 1.0, 1.0),
-            (NpcKind::SlimeRibbonYellow, 334, 21.0, 16.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
-            (NpcKind::SlimeRibbonGreen, 335, 25.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
-            (NpcKind::SlimeRibbonRed, 336, 20.0, 15.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
+            (NpcKind::SlimeRibbonYellow, 334, 24.0, 18.0, 1, 23, 6, 2, 25.0, 1.0, 0.9),
+            (NpcKind::SlimeRibbonGreen, 335, 24.0, 18.0, 1, 29, 8, 3, 25.0, 1.0, 1.05),
+            (NpcKind::SlimeRibbonRed, 336, 24.0, 18.0, 1, 22, 5, 1, 25.0, 1.0, 0.85),
             (NpcKind::BunnyXmas, 337, 18.0, 20.0, 7, 5, 0, 0, 0.0, 1.0, 1.0),
         ];
         for (kind, vanilla, w, h, ai, hp, dmg, def, value, kb, scale) in table {
@@ -77077,7 +77169,6 @@ mod f047_tests {
         assert!(exploded, "the lit sprint reaches the 64-px re-arm");
         n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(n.ai[0], 1.0, "the explode tick 1");
-        assert!(n.wants_blast, "the blast request is no longer suppressed");
         assert_eq!(n.size_override, Some((192.0, 192.0)), "the 192-box");
         n.update_rng(&w, &mut player, 1.0 / 60.0, &mut rng);
         assert_eq!(n.ai[0], 2.0);
@@ -80364,12 +80455,12 @@ mod f034_tests {
         let (_, al_h) = NpcKind::VortexAlien.size();
         let mut ctrl = Npc::new(NpcKind::VortexHeadcrab, 320.0, 160.0, 1, 0.0);
         ctrl.hp = ctrl.max_hp;
-        ctrl.caster_counter = 0;
+        ctrl.local_ai[0] = 0.0;
         ctrl.update_vortex_headcrab(&w, &p, &mut UnifiedRandom::new(5));
         assert_eq!(ctrl.kind, NpcKind::VortexHeadcrab);
         let mut hc = Npc::new(NpcKind::VortexHeadcrab, 320.0, 160.0, 1, 0.0);
         hc.hp = hc.max_hp;
-        hc.caster_counter = 299;
+        hc.local_ai[0] = 299.0;
         hc.update_vortex_headcrab(&w, &p, &mut UnifiedRandom::new(5));
         assert_eq!(hc.kind, NpcKind::VortexAlien, "the Transform(427)");
         assert!(
@@ -81709,7 +81800,6 @@ mod f506_tests {
         assert_eq!(gl.vy, 0.0);
         assert_eq!(gl.damage_override, Some(80), "the 80-damage blast");
         assert_eq!(gl.alpha, 255, "alpha = 255");
-        assert!(gl.wants_blast, "the first impact tick arms the blast");
         assert!(gl.hp > 0, "the impact still lives on tick 1");
 
         // (4) The 64-px crash also fires from state 0 (any `ai[0] != 3`),

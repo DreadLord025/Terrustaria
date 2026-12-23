@@ -8,12 +8,12 @@
 //! S1-E-17: the manager + interface + camera plumbing are ported whole
 //! (`crate::capture`); the GPU render half (`Main.DrawCapture`,
 //! `Main.cs:58278-58693`, the chunk renders into the 2048² framebuffer) is
-//! the S1-G-13 render-target seam. Until that lands the camera's
-//! [`crate::capture::CaptureRenderer`] is a no-op stub, so a started capture
-//! drains its queue without producing pixels — the selection input/hit-testing
-//! (not yet rasterized: `CaptureInterface.Draw` is unported), the countdown
-//! and the `IsCapturing` scene-metrics gate (`Main.cs:64229`) are live, the
-//! write-out waits on the targets.
+//! `crate::app::capture_render::GpuCaptureRenderer` (headless runs without
+//! the gpu/renderer/family triple keep the [`PendingCaptureRenderer`]
+//! fallback). The selection UI is rasterized by
+//! [`crate::capture::CaptureInterface::draw`] from both `DoDraw` arms
+//! (`Main.cs:47421-47424` world, `:63872-63875` map); the countdown and the
+//! `IsCapturing` scene-metrics gate (`Main.cs:64229`) are live.
 
 use glam::Vec2;
 
@@ -453,8 +453,11 @@ impl App {
             return;
         }
         // `Main.DoDraw` ticks `magmaBGFrameCounter` once per rendered frame
-        // (`Main.cs:63923-63931`); the capture tick stands in for the capture
-        // frame (its chunk pass only re-renders the background target).
+        // (`Main.cs:63923-63931`). The port ticks ONCE here, at the DoDraw
+        // head (`Main.cs:63414`, before this frame's capture chunk and the
+        // live draw): `DrawCapture` never ticks it, and the chunk's and the
+        // live `DrawBackground` of this frame both read the same latched
+        // frame (C# bumps AFTER `DrawBackground`, `:63914`/`:63923-63931`).
         crate::render::bg::tick_magma_bg_frame();
         // The capture's orb-family `Main.rand` stream + the `NewDust` cull
         // inputs are read from `&self` BEFORE the disjoint field borrows

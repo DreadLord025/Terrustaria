@@ -319,6 +319,7 @@ pub(crate) fn owner_can_hit(
     owner: &SpearOwner,
     n: &crate::npc::Npc,
     spear_center: Vec2,
+    owner_hit_check_distance: f32,
 ) -> bool {
     let (nw, nh) = n.size();
     let target = Vec2::new(n.x + nw * 0.5, n.y + nh * 0.5);
@@ -326,7 +327,7 @@ pub(crate) fn owner_can_hit(
         owner.player_pos.x + owner.player_w * 0.5,
         owner.player_pos.y + owner.player_h * 0.5,
     );
-    if spear_center.distance(target) > 1000.0 {
+    if spear_center.distance(target) > owner_hit_check_distance {
         return false;
     }
     if can_hit(
