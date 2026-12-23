@@ -265,7 +265,7 @@ pub struct CaseEnv<'a> {
     pub inputs: CaseInputs,
 }
 
-/// The slice-B dispatch arm: `Some` for the 16 owned kinds (the C# case body
+/// The slice-B dispatch arm: `Some` for the 18 owned kinds (the C# case body
 /// applied onto the static table's `base`), `None` for everything else.
 ///
 /// `tile_frame` is `Main.tileFrame[kind]`, `counter` is

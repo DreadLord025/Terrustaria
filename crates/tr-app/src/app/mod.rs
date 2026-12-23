@@ -3696,23 +3696,25 @@ impl App {
         }
     }
 
-    /// `Main.DrawInventory`'s shop-close rule (`Main.cs:41784-41787`):
+    /// `Main.DrawInventory`'s shop-close rule (`Main.cs:42878-42881`):
     /// `npcShop > 0 && (!playerInventory || talkNPC == -1)` →
-    /// `SetNPCShopIndex(0)`. The live shop open latches the talk first
-    /// (`talk_to_npc` runs ahead of `try_open_shop_at_cursor`), so ending
-    /// the talk while the inventory stays open must close the shop too.
+    /// `SetNPCShopIndex(0)`. The port's shop open collapses the talk onto
+    /// `shop_npc` (the #9 deviation — the shop opens with `talk_npc = None`,
+    /// `world_sim/npcs.rs`), so the `talkNPC == -1` half reads the same
+    /// stand-in as the savings latch below (`shop_npc.is_some() ||
+    /// talk_npc.is_some()`); only closing the inventory closes the shop.
     /// Runs in the click cluster beside the other interface handlers (the
     /// C# runs it inside `DrawInventory`).
     pub(crate) fn update_shop_close(&mut self) {
-        if self.shop_npc.is_some() && (!self.inventory_open || self.talk_npc.is_none()) {
-            self.close_shop();
-        }
         // `ItemSlot.UpdateInterface` (`ItemSlot.cs:516-521`, per-update at
         // `Main.cs:17046`): the savings currency latch resets when the
         // inventory closes or the talk ends. The port's shop opens
         // collapse the talk onto `shop_npc` (the same stand-in the close
-        // rule above records); the reforge menu also holds a talk.
+        // rule below records); the reforge menu also holds a talk.
         let talking = self.shop_npc.is_some() || self.talk_npc.is_some();
+        if self.shop_npc.is_some() && (!self.inventory_open || !talking) {
+            self.close_shop();
+        }
         if !self.inventory_open || !talking {
             self.custom_currency_for_savings = crate::custom_currency::CURRENCY_NONE;
         }
@@ -5715,8 +5717,12 @@ impl App {
     /// the direct arm: `if (_editingChest && Main.inputTextEnter) {
     /// ChestUI.RenameChestSubmit(player); IngameFancyUI.Close(); return; }`
     /// (`UIVirtualKeyboard.cs:834-838`) bypasses `Submit`/`InternalSubmit`, so
-    /// the submit sound 10 (`:975`) does NOT play — only
-    /// `RenameChestSubmit`'s sound 12 (`ChestUI.cs:838`, c0219).
+    /// the submit sound 10 (`:975`) does NOT play — `RenameChestSubmit`'s
+    /// sound 12 (`ChestUI.cs:838`, c0219) plays, then `IngameFancyUI.Close()`
+    /// with its default `quiet: false` plays sound 11 and sets
+    /// `Main.playerInventory = true` for `KeyboardContext == 2`
+    /// (`IngameFancyUI.cs:162-184`; only the Submit-click closure passes
+    /// `quiet: true`, `:150-151`).
     pub(crate) fn keyboard_enter(&mut self) {
         let chest_text = match self.front.as_ref() {
             Some(FrontScreen::Keyboard(session)) if session.tail == KeyboardTail::ChestRename => {
@@ -5726,6 +5732,11 @@ impl App {
         };
         if let Some(text) = chest_text {
             crate::chest::rename_submit(self, &text);
+            // `IngameFancyUI.Close()` (default `quiet: false`,
+            // `UIVirtualKeyboard.cs:837`): sound 11 (`:165-168`) and
+            // `Main.playerInventory = true` (`:172-184`, KeyboardContext 2).
+            self.audio.play_menu("Menu_Close");
+            self.inventory_open = true;
             return;
         }
         let valid = match self.front.as_ref() {
@@ -5770,17 +5781,16 @@ impl App {
     /// so the menu stays alive with its own world rather than a black screen.
     pub(crate) fn swap_world(&mut self, path: &Path) -> anyhow::Result<()> {
         let (mut world, sections) = load_world(path)?;
-        // W4-f40 DOC-SWEEP: the C# `LoadWorld` runs `WorldGen.clearWorld()`
-        // (`WorldFile.cs:1977`) BEFORE `LoadWorldFlags` reads the event temps
-        // back (`SetOngoingToTemps`, `:173-176`) — the clear-then-restore
-        // order. The port's restore rides `App::new` below (f45's from_wld
-        // block), so the clear runs immediately ahead of that rebuild; a clear
-        // in `enter_loaded_world` (AFTER the rebuild) would clobber the
-        // restored lantern quad. c0220: the clear/reset used to run before the
-        // fallible `content_dir()` / atlas-build steps, so a failed swap wiped
-        // the live world's events and lantern sky; it now waits until every
-        // fallible step has succeeded, leaving the current world untouched on
-        // any `Err` (`WorldGen.cs:6711-6759`'s `loadFailed` arm).
+        // W4-f40 DOC-SWEEP / c2281: the C# `LoadWorld` runs
+        // `WorldGen.clearWorld()` (`WorldFile.cs:1977`) BEFORE `LoadWorldFlags`
+        // reads the event temps back (`SetOngoingToTemps`, `:173-176`) — the
+        // clear-then-restore order. The fresh `App::new` below starts from
+        // cleared `world_events`/`lantern_sky` and its from_wld block restores
+        // the loaded temps, so no clear/reset on the old `App` is needed (the
+        // old clear/reset calls mutated state the rebuild immediately dropped).
+        // Every fallible step runs before the rebuild, so a failed swap leaves
+        // the current world untouched (`WorldGen.cs:6711-6759`'s `loadFailed`
+        // arm).
         let content = assets::content_dir().context("no retail Content directory")?;
         let mut static_cache = self.static_sheets.take();
         let mut fonts_cache = self.fonts_cache.take();
@@ -5868,12 +5878,47 @@ impl App {
         );
         let carried_tile_step =
             std::mem::replace(&mut self.tile_anim_step, FixedStepper::new(1.0 / 60.0, 8));
-        // The clear-then-restore order now that every fallible step has
-        // succeeded: the C# `WorldGen.clearWorld()` runs ahead of the restore
-        // `App::new`'s from_wld block performs, and a failed swap returned
-        // above without touching either half (c0220).
-        crate::world_events::world_clear(&mut self.world_events);
-        self.lantern_sky.reset();
+        // c2280 — the critter-cage animators (`Main.*CageFrame`/
+        // `*CageFrameCounter`) and `Main.critterCage` are PROCESS state too:
+        // warmed up once at boot in `Initialize_TileAndNPCData2`
+        // (`Main.cs:6800-6807`) and never reset on a world load. Carry the
+        // live pair across the rebuild so `App::new`'s warm-up runs only at
+        // process boot (the fresh throwaway animator is replaced below).
+        let carried_cage_anim = std::mem::replace(
+            &mut self.cage_anim,
+            tr_core::critter_cage_anim::CritterCageAnimator::new(),
+        );
+        let carried_cages = std::mem::replace(
+            &mut self.cages,
+            tr_core::drawdata_cages::CritterCageAnimator::zeroed(),
+        );
+        let carried_critter_cage = self.critter_cage;
+        // c2282 — the process-global animation clocks/colour oscillators:
+        // `Main.GlobalTimeWrappedHourly` rides the process-lifetime gameTime
+        // (`Main.cs:17120`) and `DiscoR/G/B`/`DiscoStyle`, `masterColor(_Dir)`,
+        // `martianLight(_Dir)` are statics initialised once per process
+        // (`Main.cs:1042`/`:1330`/`:1334`), never reset by `LoadWorld`.
+        let carried_anim_time = self.anim_time;
+        let carried_disco = self.disco;
+        let carried_disco_style = self.disco_style;
+        let carried_master_color = self.master_color;
+        let carried_master_color_dir = self.master_color_dir;
+        let carried_martian_light = self.martian_light;
+        let carried_martian_light_dir = self.martian_light_dir;
+        // c2283 — the process-static UI state (`Main.mapStyle`,
+        // `Main.hideUI`, `Main.drawDiag`, `Main.showFrameRate` and the
+        // `releaseMapStyle` latch): only the input handlers write them, and
+        // `LoadWorld` never resets them.
+        let carried_map_style = self.map_style;
+        let carried_release_map_style = self.release_map_style;
+        let carried_hide_ui = self.hide_ui;
+        let carried_draw_diag = self.draw_diag;
+        let carried_show_frame_rate = self.show_frame_rate;
+        // c2281 — every fallible step has succeeded; the fresh `App::new`
+        // below starts with cleared `world_events`/`lantern_sky` and then
+        // restores the loaded temps (the C# clear-then-restore order), so the
+        // old `App`'s halves need no clear/reset (they were immediately
+        // dropped by the rebuild).
         // The fresh App carries the new world's state (clouds, sky, stars,
         // player, npcs, town rooms, chests, liquids, rain, wind, atmo,
         // bestiary, the loader pins) exactly as App::new built it at boot.
@@ -5897,6 +5942,21 @@ impl App {
         self.research = carried_research;
         self.tile_anim = carried_tile_anim;
         self.tile_anim_step = carried_tile_step;
+        self.cage_anim = carried_cage_anim;
+        self.cages = carried_cages;
+        self.critter_cage = carried_critter_cage;
+        self.anim_time = carried_anim_time;
+        self.disco = carried_disco;
+        self.disco_style = carried_disco_style;
+        self.master_color = carried_master_color;
+        self.master_color_dir = carried_master_color_dir;
+        self.martian_light = carried_martian_light;
+        self.martian_light_dir = carried_martian_light_dir;
+        self.map_style = carried_map_style;
+        self.release_map_style = carried_release_map_style;
+        self.hide_ui = carried_hide_ui;
+        self.draw_diag = carried_draw_diag;
+        self.show_frame_rate = carried_show_frame_rate;
         self.player_name = carried_name;
         self.journey.spawn_rate_cache = carried_spawn_cache;
         self.creative_powers.set(
@@ -12464,13 +12524,18 @@ mod f212_audit3_tests {
         assert_eq!(app.front, None, "Enter closes the chest rename");
         assert_eq!(
             app.audio.played_count(),
-            before + 1,
-            "only RenameChestSubmit's sound 12 (ChestUI.cs:838); InternalSubmit's 10 is bypassed"
+            before + 2,
+            "RenameChestSubmit's sound 12 (ChestUI.cs:838) then IngameFancyUI.Close()'s sound 11 (UIVirtualKeyboard.cs:834-838, IngameFancyUI.cs:165-168); InternalSubmit's 10 is bypassed"
+        );
+        assert!(
+            app.inventory_open,
+            "Close() sets Main.playerInventory = true for KeyboardContext == 2 (IngameFancyUI.cs:172-184)"
         );
     }
 
-    /// c0220: `swap_world` must not clear `world_events`/`lantern_sky` before
-    /// its fallible steps: the C# `LoadWorld` failure path
+    /// c0220 (+ c2281): `swap_world` has no dead clear/reset on the old `App`
+    /// — the fresh `App::new` starts from cleared `world_events`/`lantern_sky`
+    /// and its `from_wld` block restores the loaded temps; a failed swap
     /// (`WorldGen.cs:6711-6759`) leaves the current world untouched.
     #[test]
     fn c0220_failed_swap_leaves_world_events_and_lantern_sky_untouched() {
@@ -12478,15 +12543,11 @@ mod f212_audit3_tests {
         let hook = format!("pub(crate) fn {}", "swap_world");
         let start = src.find(&hook).expect("swap_world");
         let body = &src[start..];
-        let build_at = body
-            .find("build_atlas_reusing_static")
-            .expect("the atlas build");
-        let clear_at = body.find("world_events::world_clear").expect("world_clear");
-        let reset_at = body.find("lantern_sky.reset()").expect("lantern reset");
         let assign_at = body.find("*self = App::new(").expect("the rebuild");
         assert!(
-            build_at < clear_at && clear_at < reset_at && reset_at < assign_at,
-            "the clear runs after the fallible atlas build and before App::new"
+            !body[..assign_at].contains("world_events::world_clear")
+                && !body[..assign_at].contains("lantern_sky.reset()"),
+            "no dead clear/reset on the old App ahead of the fresh App::new rebuild"
         );
         // The load-failure path preserves both halves.
         let mut app = flow_app(None, vec![], vec![]);

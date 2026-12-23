@@ -1,8 +1,12 @@
-// W4-f39 census — the menu-return `StopSlimeRain` (`Main.cs:49562-49565`,
-// `DrawMenu`'s `menuMode <= 1 && Main.slimeRain` arm, calling
-// `StopSlimeRain` at `Main.cs:66623-66656`). The port's
-// `save_and_quit` is the in-world → menuMode-0 transition. Written-not-run
-// (code-only lane).
+// W4-f39 census — the menu-return `ClearVisualPostProcessEffects`
+// (`Main.cs:53643-53645`, queued from `SaveAndQuitCallBack` at
+// `WorldGen.cs:6627` and `JustQuit` at `:6598`, drained by
+// `ConsumeAllMainThreadActions` in `Main.Update` before the next `Draw`).
+// `slimeRain = false; slimeRainTime = 0.0; slimeWarningTime = 0;` runs
+// before `DrawMenu`'s `menuMode <= 1 && slimeRain` arm (`Main.cs:49562`),
+// so `StopSlimeRain` never fires on the menu return: no negative cooldown,
+// no 420-tick warning, no `Main.rand` (`Next(3024,6048)`) draw.
+// Written-not-run (code-only lane).
 
 use crate::app::flow::front_flow_tests::flow_app;
 
@@ -16,37 +20,48 @@ fn quit_app(name: &str) -> crate::app::App {
 
 #[test]
 fn w4_f39_save_and_quit_stops_a_running_slime_rain() {
-    // `Main.cs:49562-49565` (`DrawMenu`): returning to the main menu while
-    // the event is up calls `StopSlimeRain` (`Main.cs:66623-66656`) — the
-    // flag down, the negative cooldown
-    // (`-Next(3024,6048)*100`), the warning armed. The draw rides the bare
-    // Main.rand stand-in (`rngs.global()`), the menu frame being outside
-    // every SwapRandom block.
+    // `WorldGen.cs:6627` queues `Main.ClearVisualPostProcessEffects`;
+    // `Main.Update` drains it (`Main.cs:17065`) before `DrawMenu` runs, and
+    // `Main.cs:53643-53645` zeroes the triple unconditionally, so the
+    // `menuMode <= 1 && slimeRain` gate (`Main.cs:49562`) sees `false` and
+    // `StopSlimeRain` (`Main.cs:66623-66656`) never draws
+    // `-Next(3024,6048)*100` from `Main.rand` (`rngs.global()`).
     let mut app = quit_app("stop");
     app.world.slime_rain = true;
     app.world.slime_rain_time = 30000.0;
     app.world.slime_rain_kills = 42;
-    // The twin: the global stream's first Next(3024, 6048).
-    let mut twin = tr_core::UnifiedRandom::new(app.world.seed as i32);
-    let want = -(twin.next_range(3024, 6048) as f64) * 100.0;
+    app.world.slime_warning_time = 42;
+    let pristine = app.rngs.global().clone();
     app.save_and_quit();
-    assert!(!app.world.slime_rain, "the menu return stopped the rain");
-    assert_eq!(app.world.slime_rain_time, want, "the negative cooldown");
-    assert_eq!(app.world.slime_rain_kills, 42, "the stop keeps the counter");
-    assert_eq!(app.world.slime_warning_time, 420, "the warning armed");
+    assert!(!app.world.slime_rain, "the quit clear stopped the rain");
+    assert_eq!(
+        app.world.slime_rain_time, 0.0,
+        "ClearVisualPostProcessEffects zeroes the clock"
+    );
+    assert_eq!(app.world.slime_rain_kills, 42, "the kill counter survives");
+    assert_eq!(app.world.slime_warning_time, 0, "no 420-tick warning armed");
+    assert_eq!(
+        *app.rngs.global(),
+        pristine,
+        "no Main.rand draw on the quit clear"
+    );
     assert!(app.menu.is_some(), "the menu opened");
 }
 
 #[test]
-fn w4_f39_save_and_quit_with_no_rain_draws_nothing() {
-    // The `Main.slimeRain` gate (`Main.cs:49562`): no event up → no stop,
-    // no draw.
+fn w4_f39_save_and_quit_with_no_rain_zeroes_the_cooldown() {
+    // `Main.cs:53644`: `slimeRainTime = 0.0` is unconditional — a negative
+    // cooldown is wiped too, and no RNG is touched.
     let mut app = quit_app("norain");
     app.world.slime_rain = false;
-    app.world.slime_rain_time = -100.0; // a live cooldown stays put
-    let pristine = tr_core::UnifiedRandom::new(app.world.seed as i32);
+    app.world.slime_rain_time = -100.0;
+    let pristine = app.rngs.global().clone();
     app.save_and_quit();
-    assert_eq!(app.world.slime_rain_time, -100.0, "the cooldown untouched");
+    assert_eq!(
+        app.world.slime_rain_time, 0.0,
+        "the quit clear zeroes the cooldown"
+    );
+    assert_eq!(app.world.slime_warning_time, 0, "no warning armed");
     assert_eq!(
         *app.rngs.global(),
         pristine,

@@ -14,7 +14,7 @@
 //! | --- | --- | --- |
 //! | 1-13 | `:82662`-`:82702` | the party-hat head gores (13 town rows) |
 //! | 14 | `:82723` | the party hat itself |
-//! | 15-17 | `:82758` | the Queen Slime 686 burst (3 × `NewGorePerfect`) |
+//! | 15-17 | `:82758` | the BoundTownSlimePurple 686 burst (3 × `NewGorePerfect`) |
 //! | 18 | `:82766` | the 686 crystal (`NewGorePerfect` 1146) |
 //! | 19-21 | `:82800` | the Windy Balloon 594 burst (3 × `NewGorePerfect`) |
 //! | 22 | `:82808` | the 594 crystal (`NewGorePerfect` 1146) |
@@ -43,8 +43,9 @@
 //!   `NextVector2Circular(2,2)` (2), `Next(3)` (the type offset), the
 //!   `NewGore` kicks (2, pool-side), then `NextFloat` (the velocity.Y
 //!   drop, `:82759`/`:82801`). The crystal: `Circular(5,5)` (2) +
-//!   `Circular(2,2)` (2) + kicks (2) + `NextFloat` (1). 8 draws per gore,
-//!   ×4 per arm.
+//!   `Circular(2,2)` (2) + kicks (2) + `NextFloat` (1) = 7 draws (the single
+//!   crystal iteration has no `Next(3)`, `:82763-82770`). Per arm:
+//!   3 colour gores × 8 + crystal 7 = 31 draws (686 and 594 alike).
 //! * 668: the 120-dust burst first — per dust the `NewDust` internals
 //!   (the 6 default-block draws, type 5 hits no tweak, `Dust.cs:221-259`)
 //!   then `NextVector2Circular(4,4)` (2). The 7 gores draw only the
@@ -358,11 +359,13 @@ fn party_hat_block(
     gore.new_gore(rng, world, pos, vel, party_hat_gore_of_color(color), 1.0);
 }
 
-/// The Queen Slime / Windy Balloon burst (`NPC.cs:82751-82770` /
-/// `:82792-82811`, sites 15-22): 3 `NewGorePerfect` of `base + Next(3)`
-/// then ONE 1146 crystal. Per gore: Circular(15,15) + Circular(2,2) +
-/// Next(3) + the kicks (pool) + the NextFloat Y-drop; the crystal uses
-/// Circular(5,5). The velocity ×4 write lands AFTER the Y-drop.
+/// The BoundTownSlimePurple 686 (aiStyle 125, `NPC.cs:17668-17683`) /
+/// Windy Balloon 594 burst (`NPC.cs:82751-82770` / `:82792-82811`, sites
+/// 15-22): 3 `NewGorePerfect` of `base + Next(3)` then ONE 1146 crystal.
+/// Per colour gore: Circular(15,15) + Circular(2,2) + Next(3) + the kicks
+/// (pool) + the NextFloat Y-drop (8 draws); the crystal uses Circular(5,5)
+/// + Circular(2,2) + kicks + the Y-drop (7 draws). The velocity ×4 write
+/// lands AFTER the Y-drop.
 fn queen_burst(
     npc: &Npc,
     base_type: i32,
@@ -633,7 +636,7 @@ pub fn hit_effect_tail(
 ) -> HitEffectOutcome {
     let _ = dmg; // wave B consumes it (the 551 CheckProgress gate); wave A's death arms use flat counts
     // `:82751` onward.
-    // `:82751-82784` — the Queen Slime 686 (sites 15-18).
+    // `:82751-82784` — the BoundTownSlimePurple 686 (sites 15-18).
     if npc_type == 686 && npc.hp <= 0 {
         queen_burst(npc, 1143, gore, rng, world);
         // `:82773-82774` — `position = Bottom + (0,48)` then Transform(680).

@@ -97,7 +97,10 @@
 //! STILL DEFERRED (the A1-5 slice + content waves):
 //! * The 244 rainbow COLOUR write (`color = DiscoRGB(,100)`,
 //!   `AI_001_SetRainbowSlimeColor` `:62444-62451`, called `:61751-61761`) —
-//!   needs an `Npc::color` field the port lacks; its light is the draw-side
+//!   `Npc::color` exists (the paint-tint writer below), but the `DiscoRGB`
+//!   value is computed draw-side (`npc_lights_b::slime_lights`), so the
+//!   per-tick `color = (DiscoR, …)` write is not re-pushed here; its light
+//!   is the draw-side
 //!   `npc_lights_b::slime_lights` feed (`:61751-61761`) and the per-tick
 //!   `alpha = 175` half IS ported in-arm. The 377/446 friendly latch
 //!   (`:62157-62167`) IS ported (377 in-arm, 446 in its wrapper); the
@@ -142,8 +145,9 @@
 //!   1. rock-layer && (noLifeCrystals || lowTiles) && !AnyLifeCrystalSlimes
 //!      → `Next(200)` → 29 (`:61147`).
 //!   2. lowTiles && below surface → `Next(1000)` → `GetRandomVoiceItem`
-//!      (`Item.cs` — **`WorldGen.genRand.Next(14)`**, a DIFFERENT stream;
-//!      `:61151-61154`).
+//!      (`Item.cs` — **`WorldGen.genRand.Next(14)`**, and `genRand` is a
+//!      property alias of `Main.rand` (`WorldGen.cs:4349`), so it is the
+//!      SAME stream; `:61151-61154`).
 //!   3. GenuineParty && above surface → `Next(2)`; 0 → `Next(3736, 3739)`
 //!      (balloon), else 1345 (`:61155-61165`).
 //!   4. netID -10 (Jungle) → `Next(20)`; hit → `Next(3)` (`Next(4)` on
@@ -1254,7 +1258,8 @@ pub fn ai_001_slimes(
                         {
                             let (cx, cy) = npc.center();
                             fx.shots.push(SlimeShot {
-                                x: cx,
+                                // `:61405` — `(int)Center.X` truncates X to int; Y stays float.
+                                x: (cx as i32) as f32,
                                 y: cy,
                                 vx: npc.facing as f32 * 12.0,
                                 vy: 0.0,

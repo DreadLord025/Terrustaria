@@ -375,8 +375,8 @@ pub struct WetStaticsFlags {
     pub portal_physics: bool,
 }
 
-/// `Player.cs:24380-24437` — the per-tick statics rebase that runs right
-/// after the movement defaults (`:24364-24369` resets `maxFallSpeed = 10f`,
+/// `Player.cs:24557-24616` — the per-tick statics rebase that runs right
+/// after the movement defaults (`:24543-24546` resets `maxFallSpeed = 10f`,
 /// `gravity = Player.defaultGravity`, `jumpHeight = 15`, `jumpSpeed =
 /// 5.01f`): the wet/shimmer arms assign the tick's `gravity`/`maxFallSpeed`
 /// and the jump statics (`Player.jumpHeight`/`jumpSpeed` are statics in the
@@ -411,14 +411,14 @@ pub fn wet_gravity_and_cap(
     let mut jump_height = jump_height;
     let mut jump_speed = jump_speed;
     if portal_physics {
-        max_fall_speed = 35.0; // `:24380-24382`
+        max_fall_speed = 35.0; // `:24557-24560`
     }
     if !shimmering && wet && down_dash {
-        gravity *= 0.85; // `:24384-24387`
+        gravity *= 0.85; // `:24561-24565`
         max_fall_speed *= 0.85;
     } else if shimmer_wet || shimmering {
         if shimmering {
-            gravity *= 0.9; // `:24389-24394`
+            gravity *= 0.9; // `:24568-24572`
             max_fall_speed *= 0.9;
         } else {
             gravity = 0.15;
@@ -427,13 +427,13 @@ pub fn wet_gravity_and_cap(
         }
     } else if wet {
         if honey_wet {
-            gravity = 0.1; // `:24399-24402`
+            gravity = 0.1; // `:24582-24586`
             max_fall_speed = 3.0;
         } else if merman {
-            gravity = 0.3; // `:24404-24407`
+            gravity = 0.3; // `:24587-24591`
             max_fall_speed = 7.0;
         } else if trident && !lava_wet {
-            gravity = 0.25; // `:24409-24417`
+            gravity = 0.25; // `:24592-24603`
             max_fall_speed = 6.0;
             jump_height = 25;
             jump_speed = 5.51;
@@ -442,16 +442,16 @@ pub fn wet_gravity_and_cap(
                 max_fall_speed = 2.0;
             }
         } else {
-            gravity = 0.2; // `:24418-24424`
+            gravity = 0.2; // `:24604-24610`
             max_fall_speed = 5.0;
             jump_height = 30;
             jump_speed = 6.01;
         }
     }
     if vortex_debuff {
-        gravity = 0.0; // `:24433-24436`
+        gravity = 0.0; // `:24612-24615`
     }
-    max_fall_speed += 0.01; // `:24437`
+    max_fall_speed += 0.01; // `:24616`
     (gravity, max_fall_speed, jump_height, jump_speed)
 }
 
@@ -3398,12 +3398,12 @@ pub struct Player {
     /// W4-g66 gap-fill — `Player.underShirtColor = new Color(160, 180, 215)`
     /// (`Player.cs:2562`): the wings-38 orbit triples' tint (`:30425`).
     pub under_shirt_color: [u8; 4],
-    /// W4-g66 gap-fill — `Player.rocketSoundDelay` (`Player.cs:2752`): the
+    /// W4-g66 gap-fill — `Player.rocketSoundDelay` (`Player.cs:2736`): the
     /// Item13/Item24 boot cue cadence (`:26884-26896`), decremented every
     /// tick (`:26903-26906`).
     pub rocket_sound_delay: i32,
     /// `Player.rocketTime` / `rocketTimeMax` / `rocketDelay` / `rocketDelay2`
-    /// (`Player.cs:2744-2748`): the rocket-boots fuel and its thrust cadence.
+    /// (`Player.cs:2728-2734`): the rocket-boots fuel and its thrust cadence.
     pub rocket_time: i32,
     rocket_time_max: i32,
     pub rocket_delay: i32,
@@ -3412,10 +3412,7 @@ pub struct Player {
     /// `PlayerMovementAccsCache.cs:3-73`): the mount flight/extra-jump
     /// snapshot the first unmounted tick pastes back (c1310).
     movement_abilities_cache: MovementAbilitiesCache,
-    /// W4-c14 - `Player.rocketSoundDelay` (`Player.cs:2752`): the rocket
-    /// cue's own cadence (`:26884-26896` arms it 30/15 per vanity tier,
-    /// `:26903-26905` ticks it down once per flight tick).
-    /// `Player.rocketBoots` (`Player.cs:2756`): the boots tier
+    /// W4-c14 - `Player.rocketBoots` (`Player.cs:2742`): the boots tier
     /// (`TR_BOOTS=<1..5>` pins it).
     pub rocket_boots: i32,
     /// W4-d51 — the boot-run visual flags (`Player.cs:2758-2762` +
@@ -3430,7 +3427,7 @@ pub struct Player {
     pub desert_dash: bool,
     pub fairy_boots: bool,
     pub hellfire_treads: bool,
-    /// W4-c14 doc-sweep - `Player.vanityRocketBoots` (`Player.cs:2760`): the
+    /// W4-c14 doc-sweep - `Player.vanityRocketBoots` (`Player.cs:2744`): the
     /// VISUAL boots tier the rocket cue picks its sound from
     /// (`:26886`/`:2691`). The functional equip rows set it equal to
     /// `rocketBoots` (`:14420`/`:15023`/`:15222`/`:15380-15400`); the vanity
@@ -3438,29 +3435,29 @@ pub struct Player {
     /// the visible boot and the Red's Leggings 668 sets tier 6
     /// (`:13088-13091`). ResetEffects clears it (`:18354`), the mount block
     /// zeroes it (`:26630`).
-    /// `Player.canRocket` / `rocketRelease` (`Player.cs:2762,2752`): the
+    /// `Player.canRocket` / `rocketRelease` (`Player.cs:2746,2738`): the
     /// midair arming and the release-jump latch the trigger reads.
     can_rocket: bool,
     pub(crate) rocket_release: bool,
     /// (Gate merge i40 ⨉ i41: `empress_brooch` is declared ONCE, with the
     /// mount block above — the i40 duplicate folded into it.)
-    /// `Player.merman` (`Player.cs:2368`): the Neptune's-Shell / Moon-Charm /
+    /// `Player.merman` (`Player.cs:2352`): the Neptune's-Shell / Moon-Charm /
     /// Celestial-Shell wet transformation — gates `CanUseWingAbilities`
     /// (`:3990-3999`) and `WingAirLogicTweaks` (`:26496`). Derived per tick
     /// (`:25577-25589`) from `acc_merman` + the wet state.
     pub merman: bool,
-    /// `Player.accMerman` (`Player.cs:2366`): the shell accessory grant
+    /// `Player.accMerman` (`Player.cs:2350`): the shell accessory grant
     /// (861/3110/497, `:15134-15143`/`:15402-15410`/`:15566-15573`), read by
     /// the merman derivation then cleared (`:25598`).
     acc_merman: bool,
-    /// `Player.wolfAcc` (`Player.cs:2346`): the Moon Charm (485,
+    /// `Player.wolfAcc` (`Player.cs:2330`): the Moon Charm (485,
     /// `:15182-15189`), Moon Shell (861, `:15134-15143`) and Celestial Shell
     /// (3110, `:15402-15411`) grant — the Werewolf buff-28 gate reads it
     /// (`:11895`), the `:25601-25604` night grant re-arms the buff, then it
     /// clears (`:25605`). Neptune's Shell (497) does NOT grant it
     /// (`:15566-15573` is accMerman-only).
     pub wolf_acc: bool,
-    /// `Player.timeSinceLastDashStarted` (`Player.cs:1050`): ticks since the
+    /// `Player.timeSinceLastDashStarted` (`Player.cs:1036`): ticks since the
     /// last dash start, capped at 300 (`:24600-24604`); the Long Trail
     /// Rainbow wings' (45) run-slowdown ×6 gates on >= 60 (`:29324-29327`).
     time_since_last_dash_started: i32,
@@ -3504,13 +3501,13 @@ pub struct Player {
     /// their own counters.
     double_tap_up_timer: i32,
     hold_up_timer: i32,
-    /// `Player.releaseDown` (`Player.cs:1780`, refreshed `:27636`) — the
+    /// `Player.releaseDown` (`Player.cs:1764`, refreshed `:27636`) — the
     /// down-key release latch (true while the key is up). The double-tap edge
     /// is `controlDown && releaseDown` (`:25215`). The C# field has NO
     /// initializer — the default is `false`; the first refresh arms it on an
     /// unheld key (the `release_up` sibling's `:1756` mismatch, W4-f3 retire).
     release_down: bool,
-    /// `Player.releaseUp` (`Player.cs:1756`) — the up-key release latch (true
+    /// `Player.releaseUp` (`Player.cs:1740`) — the up-key release latch (true
     /// while the key is up), recomputed by `UpdateControlHolds`
     /// (`:29336-29343`). The C# field has NO initializer — the default is
     /// `false` (the first `UpdateControlHolds` call arms it on an unheld key).
@@ -3560,14 +3557,14 @@ pub struct Player {
     /// `Player.boneGloveTimer` (`Player.cs:1172`): the 60-tick Bone Glove
     /// cooldown, decremented per tick (`:25646-25649`).
     bone_glove_timer: i32,
-    /// `Player.isPerformingJump_DownDash` (`Player.cs:2730`-area): assigned
+    /// `Player.isPerformingJump_DownDash` (`Player.cs:2644`): assigned
     /// from the arm's `flag13` on every jump-chain entry (`:20919`), read by
     /// the wet statics (`:24411-24412`) and the wings/merman gates.
     is_performing_jump_down_dash: bool,
-    /// `Player.jumpBoost` (`Player.cs:2764`): the balloon family's stat
+    /// `Player.jumpBoost` (`Player.cs:2748`): the balloon family's stat
     /// floor (`UpdateJumpHeight`, `Player.cs:19589-19593`).
     pub jump_boost: bool,
-    /// `Player.frogLegJumpBoost` (`Player.cs:2732`): the `UpdateJumpHeight`
+    /// `Player.frogLegJumpBoost` (`Player.cs:2716`): the `UpdateJumpHeight`
     /// +2.4 speed / +15 safe-fall row (F1-12). No `Player.cs` setter exists in
     /// this decompilation; kept as the read-side arm.
     frog_leg_jump_boost: bool,
@@ -3575,14 +3572,17 @@ pub struct Player {
     /// the per-tick statics the jump branches read.
     jump_height: i32,
     jump_speed: f32,
-    /// `Player.mount` (`Player.cs:2126`): the mount instance state — the data
+    /// `Player.mount` (`Player.cs:2110`): the mount instance state — the data
     /// table and the state core live in the `mount` module.
     pub mount: crate::mount::MountState,
-    /// `Player.autoJump`: the vanilla auto-jump accessibility setting; the
-    /// port has no settings surface, so this carries only the mount's
-    /// per-tick head-set (`Mount.UpdateEffects`, `Mount.cs:4797`).
+    /// `Player.autoJump` (`Player.cs:2704`): the vanilla auto-jump flag —
+    /// cleared by `ResetEffects` (`:18886`), granted by the equip rows (Frog
+    /// Leg 2423 `:14882`; 3990 `:14494`, 3994 `:14520`, 3995 `:14526`,
+    /// 3996 `:14533`), then overwritten per tick by the mount's head-set
+    /// (`Mount.UpdateEffects`, `Mount.cs:4858`). The vanilla
+    /// `Settings.AutoJump` accessibility setting itself is not ported.
     auto_jump: bool,
-    /// `Player.justJumped` (`Player.cs:2722`): set on a grounded jump trigger
+    /// `Player.justJumped` (`Player.cs:2706`): set on a grounded jump trigger
     /// (`:20678`), cleared in `ResetEffects` (`:18786`); the wing/rocket
     /// refills read it for the auto-jump (constant-jump) mounts.
     just_jumped: bool,
@@ -3606,9 +3606,9 @@ pub struct Player {
     /// (type 6) their own task. `ResetEffects` clears it per tick (`:18659`);
     /// `TR_DASH=<1|2|3|6>` pins it through `pinned_dash`.
     pub dash_type: i32,
-    /// `Player.dash` (`:1046`): the committed dash type of the lifecycle.
+    /// `Player.dash` (`Player.cs:1032`): the committed dash type of the lifecycle.
     pub dash: i32,
-    /// `Player.dashTime` (`:1048`): the signed 15-tick double-tap window.
+    /// `Player.dashTime` (`Player.cs:1034`): the signed 15-tick double-tap window.
     dash_time: i32,
     /// `Settings.DashControl` (`Settings.DashPreference`, `Player.cs:21722`):
     /// 0 = `AllowDoubleTap`, 1 = `OnlyThroughHotkeys`. Gate for the two
@@ -3618,9 +3618,9 @@ pub struct Player {
     /// (`settings.rs:548`, the `Player.cs:366` vanilla default); the app layer
     /// mirrors its persisted `"DashControlMode"` here per tick.
     pub dash_control: u8,
-    /// `Player.dashDelay` (`:1052`): 0 ready, -1 dashing, >0 cooldown.
+    /// `Player.dashDelay` (`Player.cs:1038`): 0 ready, -1 dashing, >0 cooldown.
     pub dash_delay: i32,
-    /// `Player.eocDash` / `eocHit` (`:1054,1056`): the Shield of Cthulhu
+    /// `Player.eocDash` / `eocHit` (`Player.cs:1040,1042`): the Shield of Cthulhu
     /// post-hit grace (the struck-NPC exclusion + the drain on cooldown).
     pub eoc_dash: i32,
     eoc_hit: i32,
@@ -3636,11 +3636,11 @@ pub struct Player {
     run_acceleration: f32,
     run_slowdown: f32,
     acc_run_speed: f32,
-    /// `Player.moveSpeed` / `strongestMoveSpeedDebuff` (`Player.cs:2464,2462`):
+    /// `Player.moveSpeed` / `strongestMoveSpeedDebuff` (`Player.cs:2448,2446`):
     /// 1.0 until accessories/debuffs land (M3-EQUIP-3, M2-BUFF-4).
     pub(crate) move_speed: f32,
     strongest_move_speed_debuff: f32,
-    /// `Player.iceSkate` / `desertBoots` (`Player.cs:1088,2256`): Ice Skates /
+    /// `Player.iceSkate` / `desertBoots` (`Player.cs:1074,2240`): Ice Skates /
     /// Dunerider Boots (M3-EQUIP-3 — no accessory system yet).
     ice_skate: bool,
     desert_boots: bool,
@@ -3652,12 +3652,12 @@ pub struct Player {
     slippy2: bool,
     powerrun: bool,
     running_on_sand: bool,
-    /// `Player.stickyBreak` (`Player.cs:2301`): the cobweb (51) break counter
+    /// `Player.stickyBreak` (`Player.cs:1950`): the cobweb (51) break counter
     /// `StickyMovement` accumulates against the `Next(20,100)` /
     /// `Next(80,300)` threshold (`:22938-22954`); reset when no web is touched
     /// (`:23085`).
     sticky_break: i32,
-    /// `Player.suffocateDelay` (`Player.cs:2318`): the tick counter the
+    /// `Player.suffocateDelay` (`Player.cs:2302`): the tick counter the
     /// suffocating tiles (the sands) advance — the sixth tick in the sand
     /// suffocates (`Player.ApplyTouchDamage`, `Player.cs:28996-29010`).
     pub suffocate_delay: u8,
@@ -3687,47 +3687,47 @@ pub struct Player {
     /// framework is M2-MOUNT-1; `TR_CART` pins this state for tests and
     /// screenshots.
     pub cart_mounted: bool,
-    /// `Player.cartFlip` (`Player.cs:1786`): the bouncy-bumper sprite flip,
+    /// `Player.cartFlip` (`Player.cs:2104`): the bouncy-bumper sprite flip,
     /// toggled on each bounce while a direction key is held
     /// (`Player.cs:28123-28130`).
     pub cart_flip: bool,
-    /// `Player.unlockedSuperCart` (`Player.cs:2052`): the Super Cart is
+    /// `Player.unlockedSuperCart` (`Player.cs:2036`): the Super Cart is
     /// unlocked by the Minecart Powerup 5289's use (`Player.cs:45207-45211`)
     /// — `powerups::use_minecart_powerup` (W4-a6) raises it and grants the
     /// Minecart Mech 3353 (`:45212`); the `UsingSuperCart` property
     /// (`:3966`, `:55718`) reads it.
     pub unlocked_super_cart: bool,
-    /// `Player.enabledSuperCart` (`Player.cs:2054`, default true): the
+    /// `Player.enabledSuperCart` (`Player.cs:2038`, default true): the
     /// player's Super Cart toggle. The UI that flips it is not ported yet.
     pub enabled_super_cart: bool,
-    /// `Player.onTrack` (`Player.cs:2811`): this tick's `Minecart.TrackCollision`
+    /// `Player.onTrack` (`Player.cs:2100`): this tick's `Minecart.TrackCollision`
     /// result bit 0 — the body rides a rail. Couples the collision heights
     /// (pitfall §10.9).
     pub on_track: bool,
-    /// `Player.onWrongGround` (`Player.cs:2455`): a mounted cart off the rails —
+    /// `Player.onWrongGround` (`Player.cs:2098`): a mounted cart off the rails —
     /// set by the on-track check (`Player.cs:26665-26674`), preserved across the
     /// tick for carts (`:24371-24374`).
     pub on_wrong_ground: bool,
-    /// `Player.trackBoost` (`Player.cs:1780`): the pending booster push, applied
+    /// `Player.trackBoost` (`Player.cs:2106`): the pending booster push, applied
     /// pre-input next tick and clamped (`Player.cs:19818-19833`).
     pub track_boost: f32,
-    /// `Player.lastBoost` (`Player.cs:1782`): the booster tile a boost is pending
+    /// `Player.lastBoost` (`Player.cs:2108`): the booster tile a boost is pending
     /// from — tile coords, `(0, 0)` = none (`Minecart.cs:832-847`, `:894-897`).
     pub last_boost: (i32, i32),
-    /// `Player.cartRampTime` (`Player.cs:1802`): the gravity-freeze ticks a ramp
+    /// `Player.cartRampTime` (`Player.cs:2102`): the gravity-freeze ticks a ramp
     /// launch grants (`Player.cs:28148-28150`), consumed by the gravity gate
     /// (`:27352-27359`).
     pub cart_ramp_time: i32,
-    /// `Player.fullRotation` / `fullRotationOrigin` (`Player.cs:1838-1840`): the
+    /// `Player.fullRotation` / `fullRotationOrigin` (`Player.cs:1594-1596`): the
     /// rail-slope tilt from `Minecart.TrackRotation` (`Player.cs:28114-28115`).
     pub full_rotation: f32,
     pub full_rotation_origin: (f32, f32),
-    /// `Player.itemRotation` (`Player.cs:1836`): the held item's draw
+    /// `Player.itemRotation` (`Player.cs:1482`): the held item's draw
     /// rotation. The shooting styles derive it from the aim each frame
     /// (`:47869/47876`, `FrameInputs.item_rotation`); the flail chain writes
     /// it per tick (`Projectile.cs:44162-44167`, S1-P-i07's `FlailTick`).
     pub item_rotation: f32,
-    /// `Player.fallStart2` (`Player.cs:2884`): the fall origin the rail-landing
+    /// `Player.fallStart2` (`Player.cs:2868`): the fall origin the rail-landing
     /// gate reads (`Minecart.cs:809-813`), captured pre-movement when
     /// `velocity.Y <= 0` (`Player.cs:25295-25297`).
     pub fall_start2: i32,
@@ -3741,11 +3741,11 @@ pub struct Player {
     /// `Player.PlayDeathSound` (`Player.cs:39094-39126`): the death cue
     /// `Player.KillMe` queues (`Player.cs:38868`).
     pending_death_sound: Option<&'static str>,
-    /// `Player.runSoundDelay` (`Player.cs:1860`): the footstep cooldown —
+    /// `Player.runSoundDelay` (`Player.cs:1844`): the footstep cooldown —
     /// `SpawnFastRunParticles` sets it to `hermesStepSound.IntendedCooldown`
     /// (`:20215`), `Player.Update` ticks it down (`:24706-24708`).
     pub(crate) run_sound_delay: i32,
-    /// `Player.hermesStepSound` (`Player.cs:2572`, `DataStructures/SoundPlaySet`):
+    /// `Player.hermesStepSound` (`Player.cs:2556`, `DataStructures/SoundPlaySet`):
     /// the fast-run footstep cue — `(SoundType, SoundStyle, IntendedCooldown)`.
     /// `PlayerFrame` re-derives it every frame: the default 17/-1/9
     /// (`Player.cs:35947-35949`), the Moon Lord legs override 2/24/6
@@ -3809,13 +3809,13 @@ pub struct Player {
     /// (int)Center.X, (int)Bottom.Y)`) — `(x, y)` truncated in the drain;
     /// the style façade's case-2 pitch draw rides `UpdatePlayers`.
     pending_honey_land_sound: Option<(f32, f32)>,
-    /// S1-E-21f — the wing-flap latch `Player.flapSound` (`Player.cs:1128`):
+    /// S1-E-21f — the wing-flap latch `Player.flapSound` (`Player.cs:1114`):
     /// the `wingFrame == 3` edge plays `SoundID.Item32` once (`:26848-26852`),
     /// the off-frame clears it (`:26856`). The port's flap cadence is the
     /// default arm's `wingFrameCounter` machine (`Player.cs:30466-30479`) —
     /// the hover/special wings' own frame tables are visual seams.
     flap_sound: bool,
-    /// `Player.wingFrame` (`Player.cs:1340`) / `wingFrameCounter` (`:1342`):
+    /// `Player.wingFrame` (`Player.cs:1324`) / `wingFrameCounter` (`:1326`):
     /// the default flap machine's state (the `flap_sound` latch above).
     pub(crate) wing_frame: i32,
     pub(crate) wing_frame_counter: i32,
@@ -3824,7 +3824,7 @@ pub struct Player {
     /// wave-A façade (the `GetRandomPitch` NextFloat rides the audio-only
     /// stream; `Item32`'s variance is 0, the draw is still consumed).
     pending_flap_sound: Option<(u16, f32, f32)>,
-    /// W4-e10 — `Player.voiceVariant` (`Player.cs:1346`, ctor default 1
+    /// W4-e10 — `Player.voiceVariant` (`Player.cs:1330`, ctor default 1
     /// `:56045`): the default hurt-voice family (1 = the legacy id-1 male,
     /// 2 = the id-20 female, 3 = the `DefaultPlayerHurt` trackable). The
     /// char-creation picker cycles it (`UICharacterCreation.cs:452-528`) and
@@ -3833,11 +3833,11 @@ pub struct Player {
     /// research/132 §4 + W4-e10-voice-seal.md §1); till the fold merges,
     /// `CharPlay` stays routing-only (spec §9.4) at the ctor's 1.
     pub voice_variant: i32,
-    /// `Player.voicePitchOffset` (`Player.cs:1348`, default 0): the
+    /// `Player.voicePitchOffset` (`Player.cs:1332`, default 0): the
     /// per-character pitch the default-voice arms remap through
     /// `Utils.Remap(-1, 1, -0.7, 0.7)` (`:39078-39079`).
     pub voice_pitch_offset: f32,
-    /// `Player.voiceOverride` (`Player.cs:1706`, default 0): the voice
+    /// `Player.voiceOverride` (`Player.cs:1690`, default 0): the voice
     /// accessory's slot (`Item.voiceSlot`), re-derived per tick by
     /// `ApplyEquipFunctional` (`:14382-14385`) and cleared by
     /// `ResetVisibleAccessories` (`:31146`). Takes priority over the
@@ -3847,14 +3847,14 @@ pub struct Player {
     /// `:3405-3410` reads `PlayerVariantID.Sets.Male` = {0,1,2,3,8,10},
     /// `PlayerVariantID.cs:20`): the DST-world hurt/death gender pick.
     pub skin_variant: u8,
-    /// `Player.wereWolf` (`Player.cs:2344`): the buff-28 night
+    /// `Player.wereWolf` (`Player.cs:2328`): the buff-28 night
     /// transformation (`:11893-11910`); the hurt voice's werewolf arm
     /// (`:39058-39062`) reads it with `forceWerewolf`/`hideWolf`.
     pub were_wolf: bool,
-    /// `Player.forceWerewolf` (`Player.cs:2354`): the Moon-Charm /
+    /// `Player.forceWerewolf` (`Player.cs:2338`): the Moon-Charm /
     /// Celestial-Shell / Wolf-Shell vanity force (`:14205-14208`).
     pub force_werewolf: bool,
-    /// `Player.hideWolf` (`Player.cs:2350`): the hidden-accessory wolf
+    /// `Player.hideWolf` (`Player.cs:2334`): the hidden-accessory wolf
     /// suppress (`:15138-15142`/`:15185-15188`/`:15406-15410`).
     pub hide_wolf: bool,
     /// `Player.hideMerman` (`Player.cs:2332`): the hidden-accessory merman
@@ -3863,16 +3863,16 @@ pub struct Player {
     pub hide_merman: bool,
     /// `Player.wolfAcc` (`Player.cs`): the shell accessory grant
     /// (861/3110/485) the night werewolf-buff check reads (`:25601`).
-    /// `Player.frostArmor` (`Player.cs:1378`): the Frost set
+    /// `Player.frostArmor` (`Player.cs:1362`): the Frost set
     /// (head 46 / body 27 / legs 26, `ApplyArmorSoundAndDustChanges`
     /// `:38182-38185`); the hurt voice's Item-27 arm (`:39063-39067`).
-    /// `Player.boneArmor` (`Player.cs:1376`): the Necro set
+    /// `Player.boneArmor` (`Player.cs:1360`): the Necro set
     /// (head 75|7 / body 7 / legs 7, `:38178-38181`); the hurt voice's
     /// `PlaySound(3, vector, 2)` arm (`:39068-39072`).
     /// `Player.vanityRocketBoots` (`Player.cs`, `UpdateBootVisualEffects`
     /// `:36704-36750`): the boot LOOK tier the rocket-sound cadence reads
     /// (`:26886-26895`) — distinct from the gameplay `rocketBoots` tier.
-    /// `Player.rocketSoundDelay` (`Player.cs:2752`): the rocket-boot cue
+    /// `Player.rocketSoundDelay` (`Player.cs:2736`): the rocket-boot cue
     /// cooldown — set to 30 (tier 1/5) or 15 (tier 2/3/4/6) on the play
     /// (`:26888`/`:26893`), decremented per tick (`:26903-26906`).
     /// W4-e10 — the rocket-boot trigger cue (`SoundID.Item13`/`Item24`,
@@ -6258,8 +6258,9 @@ impl Player {
             pending_hurt_sound: None,
             pending_death_sound: None,
             run_sound_delay: 0,
-            // `Player.cs:35947-35949` — the default until `PlayerFrame` runs.
-            hermes_step_sound: (17, -1, 9),
+            // `Player.cs:2556` — `new SoundPlaySet()` defaults to (0, 0, 0);
+            // `PlayerFrame` assigns (17, -1, 9) at `Player.cs:36285-36287`.
+            hermes_step_sound: (0, 0, 0),
             pending_step_sound: None,
             pending_double_jump_sound: None,
             pending_fart_sound: None,
@@ -6434,10 +6435,11 @@ impl Player {
             on_fire3: false,
             on_frost_burn: false,
             on_frost_burn2: false,
-            // `Player.cs:1926`: the field initializer is `statLifeMax2 = 100`
-            // (ResetEffects `:18388` re-derives it from `statLifeMax` each
-            // tick). The old 0 made a direct `Player::spawn` clamp heals to 0
-            // before the first ResetEffects ticks.
+            // `Player.cs:1910`: the field initializer is `statLifeMax2 = 100`
+            // (ResetEffects `:18376`, `statLifeMax2 = statLifeMax` at `:18489`,
+            // re-derives it from `statLifeMax` each tick). The old 0 made a
+            // direct `Player::spawn` clamp heals to 0 before the first
+            // ResetEffects ticks.
             stat_life_max2: 100,
             luck_needs_sync: false,
             pending_luck_sync: false,
@@ -6448,7 +6450,7 @@ impl Player {
             pending_progression_events: Vec::new(),
             pending_flower_placements: Vec::new(),
             shroomite_stealth: false,
-            // `Player.cs:1562`: `public float stealth = 1f` — the f3
+            // `Player.cs:1546`: `public float stealth = 1f` — the f3
             // reconcile fix (the port's old 0.0 made the Vortex recovery
             // ramp fire 25 ring ticks on the first equip).
             stealth: 1.0,
@@ -6804,7 +6806,7 @@ impl Player {
         if !self.can_snap_to(world, seat_x - bottom_x, seat_y - bottom_y) {
             return;
         }
-        if self.sitting && (bottom_x - seat_x).abs() < 0.01 && (bottom_y - seat_y).abs() < 0.01 {
+        if self.sitting && bottom_x == seat_x && bottom_y == seat_y {
             self.sit_up();
             return;
         }
@@ -6815,6 +6817,7 @@ impl Player {
         self.stop_petting_animal();
         self.sit_up();
         self.stop_sleeping();
+        self.release_grappling_hooks = true;
         self.grappling_active = false;
         // `:127-130` — `if (player.mount.Active) player.mount.TryDismount(player);`.
         // `TryDismount` gates on `CanDismountWithResult` (the CCed 55/56/61
@@ -6868,8 +6871,7 @@ impl Player {
         if !self.can_snap_to(world, anchor_x - bottom_x, anchor_y - bottom_y) {
             return;
         }
-        if self.sleeping && (bottom_x - anchor_x).abs() < 0.01 && (bottom_y - anchor_y).abs() < 0.01
-        {
+        if self.sleeping && bottom_x == anchor_x && bottom_y == anchor_y {
             self.stop_sleeping();
             return;
         }
@@ -6878,6 +6880,7 @@ impl Player {
         self.stop_petting_animal();
         self.sit_up();
         self.stop_sleeping();
+        self.release_grappling_hooks = true;
         self.grappling_active = false;
         // `RemoveAllFishingBobbers` (`GameContent/PlayerSleepingHelper.cs:174`) runs at
         // the interaction caller (`world_sim/editing/doors.rs`'s BedSleep arm,

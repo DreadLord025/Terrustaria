@@ -1,5 +1,5 @@
 //! S1-C-12 wave B — the combat/damage accessory family of
-//! `Player.ApplyEquipFunctional` (`Player.cs:14368-15604`): the class
+//! `Player.ApplyEquipFunctional` (`Player.cs:14461-16079`): the class
 //! emblems, the Avenger/Destroyer emblems, the Putrid Scent, the Flesh
 //! Knuckles, the melee gloves (Power/Mechanical/Berserker/Fire) and the
 //! Celestial Stone bundle. Each per-accessory arm is its own fn carrying
@@ -25,7 +25,7 @@
 //! (`Player.cs:42970-42986`) in `melee_swing::adjusted_item_scale`. `aggro`
 //! IS ported (`Player.aggro`, `Player.cs:1430`; zeroed in `ResetEffects`,
 //! `:18478`): the Putrid Scent/Flesh Knuckles/Berserker's Glove arms here
-//! grant their signed ±400 rows (`:14500`/`:14509`/`:14731`/`:14742`; the
+//! grant their signed ±400 rows (`:14509`/`:14731`/`:14742`; the
 //! Hero Shield's +400 rides the defense pass in `accessory_defense.rs`); the
 //! field's single-player consumers are the NPC target scan and the
 //! `NPCUtils` pick. `autoReuseGlove` IS ported (S1-P-i12): the gloves grant
@@ -148,7 +148,7 @@ fn berserker_glove(p: &mut Player) {
 
 /// The Fire Gauntlet (`Player.cs:15407-15415`): the Mechanical Glove's rows
 /// plus `magmaStone = true` (S1-P-i10 — the melee OnFire3 consumer is
-/// `melee_on_hit.rs::status_to_npc`, `:6552-6566`; the projectile consumers
+/// `melee_on_hit.rs::status_to_npc`, `:6542-6556`; the projectile consumers
 /// stay unported). `autoReuseGlove` and `meleeScaleGlove` (`:15411`) are
 /// both ported: the flag feeds `melee_swing::adjusted_item_scale`.
 fn fire_gauntlet(p: &mut Player) {
@@ -197,7 +197,7 @@ pub(crate) fn apply_combat_accessory(kind: u16, p: &mut Player) -> bool {
 /// Stone (1865) and Celestial Shell (3110) always set `skyStoneEffects`;
 /// the Sun Stone (899) only by day, the Moon Stone (900) only at night
 /// or during an eclipse. The caller passes only the gated functional
-/// slots 3..9 (`Player.cs:12946-12952`), so armor slots 0..2 and locked
+/// slots 3..9 (`Player.cs:13029-13035`), so armor slots 0..2 and locked
 /// accessory slots cannot arm the bundle.
 pub(crate) fn set_sky_stone_flag(equipped: &[u16], day_time: bool, eclipse: bool) -> bool {
     equipped.contains(&1865)

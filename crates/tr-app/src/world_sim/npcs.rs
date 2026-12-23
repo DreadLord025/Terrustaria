@@ -897,7 +897,7 @@ pub(crate) fn try_open_shop_at_cursor(app: &mut App, world_pos: Vec2) -> bool {
     healed
 }
 
-/// `Main.CanStartInvasion` (`Main.cs:64414-64432`): `invasionType != 0`
+/// `Main.CanStartInvasion` (`Main.cs:66233-66252`): `invasionType != 0`
 /// blocks (every invasion type, not just the goblins), plus at least one
 /// qualifying player — the 200-life gate (`statLifeMax >= 200`); the
 /// multiplayer count folds to the session player. The item path passes
@@ -906,30 +906,47 @@ pub(crate) fn can_start_invasion(world: &tr_core::World, player_life_max: i32) -
     world.invasion_type == 0 && player_life_max >= 200
 }
 
-/// `UpdateTime_StartDay`'s `StartInvasion()` resolve (`Main.cs:65454`),
-/// relocated out of `update_npcs` (F-07) into the `time_phase` after the
-/// clock add. The dawn roll (`roll_dawn_events`) arms
-/// `invasion_arm_pending`; this consumes it under the players' 200-life
-/// gate and runs `Main.StartInvasion()`'s body on the `UpdateTime` stream.
+/// `UpdateTime_StartDay`'s `StartInvasion()` resolve (`Main.cs:67295`/
+/// `:67300`/`:67305`), relocated out of `update_npcs` (F-07) into the
+/// `time_phase` after the clock add. The dawn roll (`roll_dawn_events`)
+/// arms `invasion_arm_pending`; this consumes it and runs
+/// `Main.StartInvasion()`'s body on the `UpdateTime` stream.
 pub(crate) fn resolve_pending_invasion(app: &mut App) {
     if !app.world.invasion_arm_pending {
         return;
     }
     app.world.invasion_arm_pending = false;
     // The armed type: 1 for the goblin dawn roll, 3 for the pirate roll
-    // (`Main.cs:65454`/`:65464`).
+    // (`Main.cs:67295`/`:67305`).
     let invasion_type = app.world.invasion_arm_pending_type.max(1);
-    let life_max = app.player.as_ref().map(|p| p.life_max_base).unwrap_or(0);
-    if can_start_invasion(&app.world, life_max) {
-        // `Main.StartInvasion()`'s full body (`Main.cs:64435-64486`),
-        // called from `UpdateTime_StartDay` (`:65454`) — its `Next(2)`
-        // side roll rides the `UpdateTime` stream.
-        let num = 1; // the session player (the multiplayer count folds)
-        start_invasion_in(app, num, invasion_type, Some(crate::app::RngKey::UpdateTime));
-    }
+    // `Main.StartInvasion`'s census (`Main.cs:66264-66271`): every active
+    // player with `statLifeMax >= 200` — the local slot (`life_max_base`)
+    // plus every connected peer's synced `max_hp`.
+    let qualifying_players = i32::from(
+        app.player
+            .as_ref()
+            .is_some_and(|p| p.life_max_base >= 200),
+    ) + app
+        .remote_players
+        .values()
+        .filter(|p| p.max_hp >= 200)
+        .count() as i32;
+    // `Main.StartInvasion()`'s full body (`Main.cs:66254-66305`), called
+    // from `UpdateTime_StartDay` (`:67295`/`:67300`/`:67305`): the
+    // stale-type clear, the live-invasion refusal, the qualifying-player
+    // gate and the `Next(2)` side roll (which rides the `UpdateTime`
+    // stream) all live in `start_invasion_in` — no pre-gate here (a stale
+    // `invasion_type` with `invasion_size == 0` must be cleared and the
+    // dawn invasion started, `:66256-66263`).
+    start_invasion_in(
+        app,
+        qualifying_players,
+        invasion_type,
+        Some(crate::app::RngKey::UpdateTime),
+    );
 }
 
-/// `Main.StartInvasion(type)` (`Main.cs:64435-64486`): the stale-type
+/// `Main.StartInvasion(type)` (`Main.cs:66254-66305`): the stale-type
 /// clear, the active-invasion early return, the size
 /// `80 + 40 x the qualifying players` (+40+20x for the pirates' type 3,
 /// `160 + 40x` for the martians' type 4), the full march/warn state and
@@ -942,7 +959,7 @@ pub(crate) fn start_invasion(
     invasion_type: i32,
     rng: &mut UnifiedRandom,
 ) -> bool {
-    // `:64437-64444`: a finished invasion clears its stale type, then any
+    // `:66256-66263`: a finished invasion clears its stale type, then any
     // live one refuses the new start.
     if world.invasion_type != 0 && world.invasion_size == 0 {
         world.invasion_type = 0;
@@ -950,7 +967,7 @@ pub(crate) fn start_invasion(
     if world.invasion_type != 0 {
         return false;
     }
-    // `:64445-64453`: the start needs at least one live 200+-life player —
+    // `:66264-66272`: the start needs at least one live 200+-life player —
     // with none the C# does nothing (the type is never assigned).
     if qualifying_players <= 0 {
         return false;
@@ -959,7 +976,7 @@ pub(crate) fn start_invasion(
     // The panel/kill paths read the goblin flag (C# only has the type).
     world.invasion_type = invasion_type;
     world.invasion_goblins = invasion_type == 1;
-    // `:64456-64464`: the base 80+40x; the pirates (type 3) add 40+20x,
+    // `:66274-66283`: the base 80+40x; the pirates (type 3) add 40+20x,
     // the martians (type 4) use 160+40x.
     world.invasion_size = 80 + 40 * n;
     if invasion_type == 3 {
@@ -970,7 +987,7 @@ pub(crate) fn start_invasion(
     }
     world.invasion_size_start = world.invasion_size;
     world.invasion_warn = 0;
-    // `:64471-64483`: the martians telegraph from one tile west of spawn with
+    // `:66290-66302`: the martians telegraph from one tile west of spawn with
     // `invasionWarn = 2`; every other type marches in from a random side.
     if invasion_type == 4 {
         world.invasion_x = world.spawn_x as f64 - 1.0;
@@ -986,9 +1003,9 @@ pub(crate) fn start_invasion(
     true
 }
 
-/// `Main.StartInvasion`'s whole body (`Main.cs:64435-64486`) for an `App`:
+/// `Main.StartInvasion`'s whole body (`Main.cs:66254-66305`) for an `App`:
 /// the `World` half plus the progress-dial fields that live on the host
-/// (`invasionProgress`/`Icon`/`Wave`/`Max`, `:64466-64469`). Returns whether
+/// (`invasionProgress`/`Icon`/`Wave`/`Max`, `:66285-66288`). Returns whether
 /// the invasion actually started (the C# gives no answer; the callers need
 /// one to decide on the sound/chat side effects).
 ///
@@ -1021,7 +1038,7 @@ const MP_ALLOWED_ENEMIES: [i32; 17] = [
     4, 13, 50, 126, 125, 134, 127, 128, 131, 129, 130, 222, 245, 266, 370, 657, 668,
 ];
 
-/// `NPC.SpawnOnPlayer` (`NPC.cs:80475-80633`) for the `61` reader: the
+/// `NPC.SpawnOnPlayer` (`NPC.cs:81451-81612`) for the `61` reader: the
 /// MPAllowedEnemies boss spawn at the player. The 245 Golem's altar scan and
 /// the 370 Fishron's bobber scan are ported inside
 /// [`spawn_on_player_with_announcement`]; the 398 Moon Lord arm stays
@@ -1066,13 +1083,20 @@ fn spawn_on_player_with_announcement(
     let Some(kind) = boss_kind_of(npc_type) else {
         return; // the kind is unported
     };
-    if app.npcs.iter().any(|n| n.kind == kind && n.hp > 0) {
-        return; // `NPC.AnyNPCs` — the boss is already up
-    }
-    // `NPC.SpawnOnPlayer`'s dedicated 245/370 arms (`NPC.cs:81454-81532`):
+    // `NPC.SpawnOnPlayer`'s dedicated 245/370 arms (`NPC.cs:81457-81541`):
     // the Golem needs a Lihzahrd altar within ±20 tiles and the Duke a live
     // bobber owned by the summoner — neither rides the at-the-player default.
+    // The C# `AnyNPCs` duplicate guards live per-arm (262 at entry, 245 and
+    // 398), not globally: `:81453` / `:81460-81463` / `:81534`.
     if kind == NpcKind::Golem {
+        // `:81460-81463` — `if (AnyNPCs(245)) return;`.
+        if app
+            .npcs
+            .iter()
+            .any(|n| n.kind == NpcKind::Golem && n.hp > 0)
+        {
+            return;
+        }
         // `:81466-81484` — the altar scan (tile 237, frameX 18 / frameY 0).
         let tx = (px / TILE_PX) as i32;
         let ty = (py / TILE_PX) as i32;
@@ -1093,17 +1117,14 @@ fn spawn_on_player_with_announcement(
             return;
         }
         // `:81485-81503` — the nearest solid row above/below the altar (a
-        // ±50-tile scan) averages into the spawn Y.
-        let solid = |x: i32, y: i32| {
-            app.world
-                .tile(x, y)
-                .is_some_and(|t| t.active() && tr_core::tiledata::TILE_SOLID.has(t.kind))
-        };
+        // ±50-tile scan) averages into the spawn Y. The C# calls
+        // `WorldGen.SolidTile` (`WorldGen.cs:70111-70131`): active,
+        // non-actuated, solid, not solid-top, not half-brick, slopeless.
         let mut above = ay - 15;
         let mut below = ay - 15;
         let mut y = ay;
         while y > ay - 50 {
-            if solid(ax, y) {
+            if tr_core::edit::solid_tile(&app.world, ax, y) {
                 above = y;
                 break;
             }
@@ -1111,7 +1132,7 @@ fn spawn_on_player_with_announcement(
         }
         let mut y = ay;
         while y < ay + 50 {
-            if solid(ax, y) {
+            if tr_core::edit::solid_tile(&app.world, ax, y) {
                 below = y;
                 break;
             }
@@ -1122,6 +1143,19 @@ fn spawn_on_player_with_announcement(
         px = (ax * 16 + 8) as f32;
         py = (spawn_y * 16) as f32;
     } else if kind == NpcKind::DukeFishron {
+        // `:81516-81520` — `Player player = Main.player[plr]; if
+        // (!player.active || player.dead) return;`: the local slot is
+        // `app.player`; a peer's liveness is its synced `dead` (`PlayerNet`).
+        let summoner_alive = if plr == 0 {
+            app.player.as_ref().is_some_and(|p| !p.dead)
+        } else {
+            app.remote_players
+                .get(&(plr as u32))
+                .is_some_and(|p| !p.dead)
+        };
+        if !summoner_alive {
+            return;
+        }
         // `:81521-81529` — a live bobber owned by the summoner; spawn at
         // `((int)Center.X, (int)Center.Y + 100)`.
         let owner_id = if plr == 0 { app.local_id as u8 } else { plr };

@@ -730,6 +730,17 @@ pub(crate) fn zombie_asset(slot: usize) -> &'static str {
         // slot 103 (`Projectile.cs:72989`, case 29's ×0.4 arm).
         103 => "Zombie_103",
 
+        // audit4 — the remaining valid bank slots (the C# `SoundZombie` bank
+        // loads every k in 0..130, `LegacySoundPlayer.cs:219-222`): 9/20/105
+        // and the 121-125 range must never fall into the `Zombie_0` catch-all.
+        9 => "Zombie_9",
+        20 => "Zombie_20",
+        105 => "Zombie_105",
+        121 => "Zombie_121",
+        122 => "Zombie_122",
+        123 => "Zombie_123",
+        124 => "Zombie_124",
+        125 => "Zombie_125",
         _ => "Zombie_0",
     }
 }
@@ -876,8 +887,8 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | GiantWalkingAntlion
             // W4-d36 E4b - Frankenstein rides the same plain
             // `update_skeleton` walker; 162 IS in the `:58018` 1000-roll
-            // moan list (+ its own `:58034` 500-roll - the ambient wave's
-            // remainder keeps that arm out until the moan port lands).
+            // moan list and carries its own `:58034` 500-roll arm (case 29
+            // style 6) — both LIVE in `fighter_ambient_moans` below.
             | Frankenstein
             // W4-d36 E4 batch 2 — the remaining fighters ride the same
             // plain walker (the Swamp Thing's dwell pre-arm returns before
@@ -902,9 +913,9 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             // the idle counter. The moan arms: 197 IS in the `:58018`
             // 1000-roll list (LIVE below); 185 is in NEITHER AI_003 moan
             // list; 198/199 carry their OWN `IdleSounds` 1000-roll
-            // (`NPC.cs:91367-91370`, style Next(36,38)) — the unported
-            // IdleSounds wave's remainder, so the gate keeps their
-            // AI_003 draw shape exact (the rolls never fire).
+            // (`NPC.cs:91367-91370`, style Next(36, 38)), LIVE in
+            // `idle_sounds` below (the 198/199 arm) — the gate keeps their
+            // AI_003 draw shape exact (the AI_003 rolls never fire).
             | SnowFlinx
             | ArmoredViking
             | Lihzahrd
@@ -934,6 +945,30 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
             | GoblinScout
             | PossessedArmor
             | Werewolf
+            // audit4 — the AI_003 kinds that were missing from the gate: the
+            // six Frost Moon walkers (338/339/340/342/343/351) and the ten
+            // other aiStyle-3 fighters routed through `update_skeleton` /
+            // `walker_step_fighter` (ArmedZombie 430-436, SolarDrakomire 415,
+            // SolarSelenian 419, Predictor 424). The C# counter block
+            // (`NPC.cs:57797-57826`) runs for every AI_003 type; none of these
+            // ids sits in the `NPC.cs:58018-58042` moan lists (and 424 keeps
+            // its `flag10` freeze while `ai[2] > 0` in `fighter_idle_counter`).
+            | ZombieElf
+            | ZombieElfBeard
+            | ZombieElfGirl
+            | GingerbreadMan
+            | Yeti
+            | Krampus
+            | ArmedZombie
+            | ArmedZombieEskimo
+            | ArmedZombiePincussion
+            | ArmedZombieSlimed
+            | ArmedZombieSwamp
+            | ArmedZombieTwiggy
+            | ArmedZombieCenx
+            | SolarDrakomire
+            | SolarSelenian
+            | Predictor
     )
 }
 
@@ -949,10 +984,14 @@ pub fn fighter_walker_kind(kind: crate::npc::NpcKind) -> bool {
 /// `NPC.cs:91735`/`:91737`'s `oldPosition = position` + `position += velocity`
 /// shape), which the port's
 /// `old_x` still holds when this runs ahead of `update_rng`. The
-/// `ai[3] == num57` `netUpdate` flag (`:57819-57822`) has no net seam here.
-/// `just_hit` rides the port's established `hurt_cd > 0` stand-in
-/// (`npc.rs:13420`) — the counter rests at 0 through the hurt cooldown
-/// instead of the C#'s single-tick reset (ANALYSIS, S1-E-21e).
+/// The `ai[3] == num57` `netUpdate` flag (`:57819-57822`) is not produced
+/// here (the counter returns only the new `ai[3]`; callers do not mirror the
+/// flag yet).
+/// `just_hit` is the C#'s `justHit`: the one-tick `Npc::just_hit` strike
+/// flag (cleared at the `UpdateNPC` tail, `NPC.cs:91755`), passed by the
+/// callers at `world_sim/npcs.rs:10933` and `npc_ai_dungeon_shooter.rs:123`
+/// — a single-tick reset (`if (justHit) ai[3] = 0f;`, `NPC.cs:57815-57818`),
+/// not a hurt-cooldown stand-in.
 pub fn fighter_idle_counter(
     npc_type: i32,
     ai2: f32,

@@ -1131,14 +1131,36 @@ fn pick_tile_hit(app: &mut App, tx: i32, ty: i32, pick_power: i32) -> bool {
         }
         return true;
     }
-    // `:53815` - the fail tick (`KillTile(fail: true)`): W4-c14 plays the
-    // entry's `KillTile_PlaySounds(fail: true)` cue; the pick fail dust is
-    // the recorded visual skip. The C# `WorldGen.KillTile(fail: true)`
-    // (`Player.cs:54483`) runs the fail branch's grass/moss conversion on
-    // EVERY non-breaking hit (`WorldGen.cs:64344-64364`), not only on the
-    // hit that would reach 100. The damage stays in the book. `:53822-53825`
-    // - a non-zero damage prunes the book.
+    // `:53815` - the fail tick (`KillTile(fail: true)`): plays the entry's
+    // `KillTile_PlaySounds(fail: true)` cue; the fail dust follows the C#
+    // amount loop (`WorldGen.cs:64328-64332`: `KillTile_GetTileDustAmount
+    // (fail, tile)` calls of `KillTile_MakeTileDust`, 3 on the default arm).
+    // The C# `WorldGen.KillTile(fail: true)` (`Player.cs:54483`) runs the
+    // fail branch's grass/moss conversion on EVERY non-breaking hit
+    // (`WorldGen.cs:64344-64364`), not only on the hit that would reach 100.
+    // The damage stays in the book. `:53822-53825` - a non-zero damage
+    // prunes the book.
     play_kill_fail_cue(app, tx, ty);
+    if edit::can_kill_tile(&app.world, tx, ty, chest_holds_items(app)) {
+        if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
+            let ctx = app.spawn_ctx();
+            let mut gen_rng = app.world.frame_rng.clone();
+            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+            crate::world_dust_tile::tile_break_burst(
+                rng,
+                &mut gen_rng,
+                app.disco,
+                &mut app.dust,
+                &ctx,
+                &app.world,
+                tx,
+                ty,
+                &t,
+                true,
+            );
+            app.world.frame_rng = gen_rng;
+        }
+    }
     if transforms {
         convert_grass_tile(app, tx, ty, tile.kind);
     }
@@ -1257,12 +1279,34 @@ pub(crate) fn drain_digtoise_digs(app: &mut App) {
                         |x, y| app.world.tile(x, y).is_some_and(|t| t.active()),
                         |x, y| app.world.tile(x, y).map_or(0, |t| t.wall),
                     );
+                    app.achievements.is_mining = true;
                     break_tile(app, tx, ty);
+                    app.achievements.is_mining = false;
                 } else {
                     // `WorldGen.KillTile(x, y, fail: true)` (`Player.cs:54483`):
-                    // the fail cue + the grass/moss conversion
-                    // (`WorldGen.cs:64344-64364`).
+                    // the fail cue, the kill dust loop (`WorldGen.cs:64328-64332`)
+                    // and the grass/moss conversion (`WorldGen.cs:64344-64364`).
                     play_kill_fail_cue(app, tx, ty);
+                    if edit::can_kill_tile(&app.world, tx, ty, chest_holds_items(app)) {
+                        if let Some(t) = app.world.tile(tx, ty).filter(|t| t.active()).copied() {
+                            let ctx = app.spawn_ctx();
+                            let mut gen_rng = app.world.frame_rng.clone();
+                            let rng = app.rngs.stream(crate::app::RngKey::UpdatePlayers);
+                            crate::world_dust_tile::tile_break_burst(
+                                rng,
+                                &mut gen_rng,
+                                app.disco,
+                                &mut app.dust,
+                                &ctx,
+                                &app.world,
+                                tx,
+                                ty,
+                                &t,
+                                true,
+                            );
+                            app.world.frame_rng = gen_rng;
+                        }
+                    }
                     if transforms {
                         convert_grass_tile(app, tx, ty, tile.kind);
                     }
@@ -1300,29 +1344,22 @@ fn pick_redirect_target(world: &tr_core::World, tx: i32, ty: i32, tile: tr_core:
         return (tx, ty);
     }
     if tile.kind == 334 {
-        let mut x = tx;
         let mut y = ty;
-        let mut cur_fx = fx;
         let mut cur_fy = fy;
         if cur_fy == 0 {
             y += 1;
-            if let Some(t) = world.tile(x, y) {
-                cur_fx = i32::from(t.frame_x);
+            if let Some(t) = world.tile(tx, y) {
                 cur_fy = i32::from(t.frame_y);
             }
         }
         if cur_fy == 36 {
             y -= 1;
-            if let Some(t) = world.tile(x, y) {
-                cur_fx = i32::from(t.frame_x);
-                cur_fy = i32::from(t.frame_y);
-            }
         }
-        let _ = cur_fy;
-        if cur_fx < 5000 {
-            x -= cur_fx / 18 % 3;
-        }
-        return (x, y);
+        // `Player.cs:54713-54724` — `hitTile.UpdatePosition` runs ONLY on the
+        // frameY 0/36 row redirects, with the x BEFORE the `frameX / 18 % 3`
+        // column shift (`:54730-54733` re-reads the rack tile for the damage
+        // only and never moves the hit slot).
+        return (tx, y);
     }
     (tx, ty)
 }

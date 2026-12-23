@@ -32,7 +32,7 @@ use crate::app::netmodules::ModuleBody;
 /// module's inventory seams.
 const COMMON_MAX_STACK: u16 = 9999;
 
-/// `BannerSystem.MaxBannerTypes` (`BannerSystem.cs:1453`) — the dense array
+/// `BannerSystem.MaxBannerTypes` (`BannerSystem.cs:124`) — the dense array
 /// length the C# allocates; the port keys sparsely but the claim-list walk
 /// (`BannerClaimingUI.UpdateAndGetClaimableItemsCount`) bounds at it.
 pub const MAX_BANNER_TYPES: i32 = 293;
@@ -248,50 +248,72 @@ impl BannerSystem {
     /// stays in the map so a zeroed banner round-trips.
     pub fn load_pairs(&mut self, pairs: impl IntoIterator<Item = (i32, i32)>) {
         for (banner, kills) in pairs {
-            self.kills.insert(banner, kills);
+            // `BannerSystem.Load` (`BannerSystem.cs:194-197`) writes only
+            // `i < killCount.Length` (293); ids outside the dense array are
+            // ignored.
+            if (0..MAX_BANNER_TYPES).contains(&banner) {
+                self.kills.insert(banner, kills);
+            }
         }
     }
 
     /// `BannerSystem.Load`'s `version >= 289` claimable half (`:203-211`).
     pub fn load_claimable_pairs(&mut self, pairs: impl IntoIterator<Item = (i32, u16)>) {
         for (banner, count) in pairs {
-            self.claimable.insert(banner, count);
+            // `:207-210`: `if (j < claimableBanners.Length)` — out-of-range
+            // ids are ignored.
+            if (0..MAX_BANNER_TYPES).contains(&banner) {
+                self.claimable.insert(banner, count);
+            }
         }
     }
 
     /// `BannerSystem.Load` (`BannerSystem.cs:188-212`) + the `FullState`
-    /// handler's `Array.Clear(newBanner)` (`:79`). The wire arrays are the C#
-    /// dense `killCount`/`claimableBanners` (293 entries); the port keeps only
-    /// the non-zero rows (a zero is the map's absence). R-L7-5.
+    /// handler's `Array.Clear(newBanner)` (`:79`). Like the C# `Load`, it
+    /// overwrites only the first `min(len, 293)` dense `killCount` /
+    /// `claimableBanners` entries (`if (i < killCount.Length)`) and leaves
+    /// rows past the payload untouched — `Load` never clears (`Clear` does,
+    /// `WorldGen.cs:6901`). The port keeps only non-zero rows (a zero clears
+    /// the sparse row). R-L7-5.
     pub fn load_full_state(&mut self, kills: &[i32], claimable: &[u16]) {
-        self.kills.clear();
-        self.claimable.clear();
         // `Array.Clear(BannerSystem.newBanner, ...)` (`BannerSystem.cs:79`).
         // The C# leaves `AnyNewClaimableBanners` untouched here; the port
         // mirrors that (the next claim/refresh recomputes it).
         self.new_banner.clear();
-        for (i, &count) in kills.iter().enumerate() {
+        for (i, &count) in kills.iter().take(MAX_BANNER_TYPES as usize).enumerate() {
             if count != 0 {
                 self.kills.insert(i as i32, count);
+            } else {
+                self.kills.remove(&(i as i32));
             }
         }
-        for (i, &count) in claimable.iter().enumerate() {
+        for (i, &count) in claimable.iter().take(MAX_BANNER_TYPES as usize).enumerate() {
             if count != 0 {
                 self.claimable.insert(i as i32, count);
+            } else {
+                self.claimable.remove(&(i as i32));
             }
         }
     }
 
     /// `KillCountUpdate` (`BannerSystem.cs:86`):
-    /// `killCount[banner] = reader.ReadInt32()`.
+    /// `killCount[banner] = reader.ReadInt32()`. The C# dense array throws
+    /// on an out-of-range id; the port ignores it instead of storing a
+    /// phantom row.
     pub fn set_kill_count(&mut self, banner: i32, count: i32) {
-        self.kills.insert(banner, count);
+        if (0..MAX_BANNER_TYPES).contains(&banner) {
+            self.kills.insert(banner, count);
+        }
     }
 
     /// `ClaimCountUpdate` (`BannerSystem.cs:88-107`): store the count, then the
     /// two new-banner edges — clearing the shine when it hits zero and arming
-    /// it on the 0→1 transition.
+    /// it on the 0→1 transition. Out-of-range ids are ignored (the C# dense
+    /// arrays would throw `IndexOutOfRangeException`).
     pub fn set_claim_count(&mut self, banner: i32, count: u16) {
+        if !(0..MAX_BANNER_TYPES).contains(&banner) {
+            return;
+        }
         let old = self.claimable(banner);
         self.claimable.insert(banner, count);
         if self.is_new_banner(banner) && count == 0 {

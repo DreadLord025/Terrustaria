@@ -169,11 +169,17 @@ pub fn drain_retaliate(
         // blanket-sets `friendly = !is_coil(kind)` (true for 565), while the
         // 565 row keeps the stock `friendly = false` (`Projectile.cs:803`),
         // so clear it after the spawn.
+        // `Projectile.NewProjectile` (`Projectile.cs:10943-10944`): the X/Y
+        // arguments are the spawn CENTRE (`position = X - width*0.5,
+        // Y - height*0.5`), while the pool seam stores the top-left; 565's
+        // post-scale box is 22x22 (`projectile/data.rs`), half = 11.
+        let (half_w, half_h) =
+            crate::projectile::proj_data(565).map_or((11.0, 11.0), |d| (d.w * 0.5, d.h * 0.5));
         if let Some(slot) = pool.spawn_with_data_ai_owned(
             565,
             owner,
-            x,
-            y,
+            x - half_w,
+            y - half_h,
             req.vx * 0.3,
             req.vy * 0.3,
             0,
@@ -596,7 +602,9 @@ mod tests {
         let dart = &pool.slots()[0];
         assert_eq!(dart.kind, 565);
         assert_eq!(dart.damage, 0);
-        assert_eq!(dart.pos, Vec2::new(pcx + 7.0, pcy - 30.0));
+        // NewProjectile centres the 22x22 post-scale box (half 11,
+        // `Projectile.cs:10943-10944`): top-left = (x - 11, y - 11).
+        assert_eq!(dart.pos, Vec2::new(pcx + 7.0 - 11.0, pcy - 30.0 - 11.0));
         assert_eq!(dart.vel, Vec2::new(0.6, -1.2), "velocity × 0.3");
     }
 
@@ -688,7 +696,9 @@ mod tests {
         assert_eq!(s0.kind, 726);
         assert_eq!(s0.damage, 75);
         assert_eq!(s0.knock_back, 5.0);
-        assert_eq!(s0.pos, Vec2::new(p.x, p.y - 500.0));
+        // `Projectile.cs:10943-10944`: `NewProjectile` subtracts the 726
+        // half-box (24x24 → 12,12) from the spawn x,y.
+        assert_eq!(s0.pos, Vec2::new(p.x - 12.0, p.y - 512.0));
         // W4-f48: the data-carrying spawn (`Projectile.cs:7690-7702`) —
         // the 24x24 box, penetrate 2, alpha 50, tileCollide off, the local
         // immunity 10 and the arpen-25 setter (`:7701`).
@@ -708,8 +718,8 @@ mod tests {
         assert!((s0.vel.y - dy * scale).abs() < 1e-4);
         assert!((s0.vel.length() - 23.0).abs() < 1e-3, "speed 23");
         assert_eq!(s0.ai[1], p.y, "ai1 = position.Y");
-        assert_eq!(pool.slots()[1].pos, Vec2::new(p.x + 100.0, p.y - 600.0));
-        assert_eq!(pool.slots()[2].pos, Vec2::new(p.x - 200.0, p.y - 700.0));
+        assert_eq!(pool.slots()[1].pos, Vec2::new(p.x + 88.0, p.y - 612.0));
+        assert_eq!(pool.slots()[2].pos, Vec2::new(p.x - 212.0, p.y - 712.0));
     }
 
     /// c0656 — `Player.cs:38848-38849`: the star aim is
@@ -731,7 +741,8 @@ mod tests {
         drain_retaliate(&mut p, &mut pool, &mut npcs, r, 0, false, &mut rng);
         let s0 = &pool.slots()[0];
         // aim = (req.x + (int)(20 / 2), req.y + (int)(67 / 2)) =
-        // (p.x + 10, p.y + 33); star top-left = (p.x, p.y - 500).
+        // (p.x + 10, p.y + 33); spawn x,y = (p.x, p.y - 500), star top-left =
+        // (p.x - 12, p.y - 512) (`Projectile.cs:10943-10944`).
         let dx = 10.0f32;
         let dy = 533.0f32;
         let scale = 23.0 / (dx * dx + dy * dy).sqrt();
@@ -832,7 +843,8 @@ mod tests {
         assert_eq!(b0.kind, 181);
         assert_eq!(b0.damage, 14, "13 + Next(2)=1");
         assert_eq!(b0.knock_back, 0.0);
-        assert_eq!(b0.pos, Vec2::new(p.x, p.y));
+        // `Projectile.cs:10943-10944`: the 8x8 bee half-box (4,4).
+        assert_eq!(b0.pos, Vec2::new(p.x - 4.0, p.y - 4.0));
         assert!((b0.vel.x - 0.1).abs() < 1e-6, "5 * 0.02");
         assert!((b0.vel.y + 0.1).abs() < 1e-6);
         assert_eq!(pool.slots()[1].damage, 13);
@@ -870,10 +882,13 @@ mod tests {
         assert_eq!(b0.kind, 566);
         assert_eq!(b0.damage, 20, "18 + 2");
         assert_eq!(b0.knock_back, 0.5, "beeKB(0) strong = 0.5");
+        // Giant bee 566 is 16x16 → half-box (8,8).
+        assert_eq!(b0.pos, Vec2::new(p.x - 8.0, p.y - 8.0));
         let b1 = &pool.slots()[1];
         assert_eq!(b1.kind, 181);
         assert_eq!(b1.damage, 19, "18 + Next(2)=1");
         assert_eq!(b1.knock_back, 0.0);
+        assert_eq!(b1.pos, Vec2::new(p.x - 4.0, p.y - 4.0));
     }
 
     #[test]
@@ -923,7 +938,7 @@ mod tests {
         // `Player.cs:38764-38768`: the queued request dismounts the mount.
         let w = World::new("t".into(), 64, 800);
         let mut p = Player::spawn(&w);
-        assert!(p.set_mount(2, false), "the slime mount equips");
+        assert!(p.set_mount(2, false), "the Pigron mount equips");
         assert!(p.mount.is_active());
         // The request path: a DismountsPlayersOnHit source (877) through an
         // accepted hurt queues it (`Player.cs:38764-38768`).

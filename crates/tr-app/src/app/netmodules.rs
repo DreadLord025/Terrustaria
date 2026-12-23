@@ -212,6 +212,21 @@ impl ServerMessage {
             .str(&self.text)
             .rgb(self.color)
     }
+    /// `NetTextModule.SerializeServerMessage` with a `NetworkText.FromKey`
+    /// (`LocalizedText.ToNetworkText` → `NetworkText.FromKey(Key)`): mode 2
+    /// (`LocalizationKey`), the key, zero substitutions and the RGB
+    /// (`NetworkText.cs:65-70`), so each receiving client resolves the key in
+    /// its own culture. Only the literal path goes through `write_to`.
+    pub fn keyed_body(author: u8, key: &str, color: net::Rgb) -> Vec<u8> {
+        module_body(
+            net::NetWriter::open(0)
+                .u8(author)
+                .u8(2) // `Mode.LocalizationKey`
+                .str(key)
+                .u8(0) // zero substitutions (`SerializeSubstitutionList`)
+                .rgb(color),
+        )
+    }
     pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
         let author = r.u8()?;
         // `NetTextModule.cs:36`: `NetworkText.Deserialize(reader)` — the
@@ -310,7 +325,7 @@ impl Particles {
 // Bestiary (module 4)
 // ---------------------------------------------------------------------------
 
-/// `NetBestiaryModule`'s body (`NetBestiaryModule.cs:7-73`). The C# carries
+/// `NetBestiaryModule`'s body (`NetBestiaryModule.cs:7-74`). The C# carries
 /// three unlock kinds (`BestiaryUnlockType`, `:9-14`); the port now decodes
 /// all three — `Kill` (`:49-56`), `Chat` (`:57-63`) and `Sight` (`:64-70`) —
 /// and `App::client_module` applies them to the `kills`/`chats`/`sights`
@@ -320,7 +335,7 @@ pub struct BestiaryKill {
     /// `BestiaryUnlockType` (`NetBestiaryModule.cs:9-14`): 0 Kill, 1 Sight,
     /// 2 Chat — the body's leading tag byte.
     pub kind: u8,
-    /// The NPC's net id (`(short)npcNetId`, `:20`/`:28`/`:37`).
+    /// The NPC's net id (`(short)npcNetId`, `:20`/`:29`/`:37`).
     pub npc_net_id: i16,
     /// `Write7BitEncodedInt(killcount)` (`:21`) — the Kill arm only; 0 for
     /// the Sight/Chat bodies (`:28-30`/`:37-39`).
@@ -492,15 +507,20 @@ impl CraftingRequest {
         w
     }
 
-    /// `DeserializeRequest` (`:51-67`).
+    /// `DeserializeRequest` (`:51-67`). The wire counts come straight from an
+    /// untrusted 7-bit int (up to `0xFFFFFFFF`), so never pre-allocate from
+    /// them: each item needs at least 5 body bytes (i32 + 1-byte u7) and each
+    /// chest at least 1 byte, and the body is bounded by the packet size. C#
+    /// `new List<T>(num)` throws a catchable ArgumentOutOfRange/OutOfMemory
+    /// (dropped per packet); a raw count here would abort the host.
     pub fn read_from(r: &mut net::NetReader) -> Option<Self> {
         let n = r.u7()?;
-        let mut items = Vec::with_capacity(n as usize);
+        let mut items = Vec::with_capacity((n as usize).min(r.remaining() / 5));
         for _ in 0..n {
             items.push((r.i32()?, r.u7()?));
         }
         let n = r.u7()?;
-        let mut chests = Vec::with_capacity(n as usize);
+        let mut chests = Vec::with_capacity((n as usize).min(r.remaining()));
         for _ in 0..n {
             chests.push(r.u7()? as i32);
         }
@@ -665,7 +685,7 @@ impl App {
     /// the requester only — `ChatHelper.SendChatMessageToClient`), Ping is
     /// relayed to every other client (and added to a listen host's map pool),
     /// Particles rebroadcast, Ambience is refused like the C#'s
-    /// `Deserialize` (`NetAmbienceModule.cs:36-39`), unknown ids are ignored
+    /// `Deserialize` (`NetAmbienceModule.cs:23-26`), unknown ids are ignored
     /// (`NetManager.cs:55-58`).
     pub(crate) fn host_module(
         &mut self,
@@ -701,20 +721,23 @@ impl App {
                             .map(|p| p.team as u8)
                             .unwrap_or(0);
                         if team == 0 {
-                            let sm = ServerMessage {
-                                author: 255,
-                                text: crate::lang::text("LegacyMultiplayer.10"),
-                                color: net::Rgb(
-                                    crate::chat::COLOR_SERVER_MESSAGE[0],
-                                    crate::chat::COLOR_SERVER_MESSAGE[1],
-                                    crate::chat::COLOR_SERVER_MESSAGE[2],
-                                ),
-                            };
+                            // `PartyChatCommand.SendNoTeamError` (`:41`):
+                            // `Lang.mp[10].ToNetworkText()` = `NetworkText.FromKey`
+                            // ("LegacyMultiplayer.10") — mode 2, so each client
+                            // localizes it in its own culture.
                             server.send(
                                 from,
                                 &S2c::NetModule {
                                     module: module_id::TEXT,
-                                    body: sm.encode(),
+                                    body: ServerMessage::keyed_body(
+                                        255,
+                                        "LegacyMultiplayer.10",
+                                        net::Rgb(
+                                            crate::chat::COLOR_SERVER_MESSAGE[0],
+                                            crate::chat::COLOR_SERVER_MESSAGE[1],
+                                            crate::chat::COLOR_SERVER_MESSAGE[2],
+                                        ),
+                                    ),
                                 },
                             );
                         } else if !text.is_empty() {
@@ -2142,5 +2165,41 @@ mod tests {
             .to_vec();
         let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("formattable");
         assert_eq!(back.text, "Belsin was slain...");
+    }
+
+    /// AUDIT 4 / p00118 — untrusted 7-bit counts never pre-allocate: a 5-byte
+    /// `0xFFFFFFFF` count returns `None` without a huge allocation (C#
+    /// `new List<T>(-1)` throws a catchable exception, `CraftingRequests.cs:53-60`).
+    #[test]
+    fn crafting_request_rejects_huge_wire_counts_without_preallocating() {
+        let body = vec![0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+        assert_eq!(
+            CraftingRequest::read_from(&mut net::NetReader::new(&body)),
+            None
+        );
+        // 0 items, then a huge chest count with no bytes left for a chest.
+        let body = vec![0, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F];
+        assert_eq!(
+            CraftingRequest::read_from(&mut net::NetReader::new(&body)),
+            None
+        );
+    }
+
+    /// AUDIT 4 / p00118 — `PartyChatCommand.SendNoTeamError`
+    /// (`PartyChatCommand.cs:41`) sends `Lang.mp[10].ToNetworkText()` =
+    /// `NetworkText.FromKey("LegacyMultiplayer.10")`: mode 2, key, 0
+    /// substitutions (`NetworkText.cs:65-70`), not a literal.
+    #[test]
+    fn keyed_server_message_writes_localization_key_mode() {
+        let color = net::Rgb(255, 240, 20);
+        let body = ServerMessage::keyed_body(255, "LegacyMultiplayer.10", color);
+        let mut expected = vec![255, 2, 20];
+        expected.extend_from_slice(b"LegacyMultiplayer.10");
+        expected.extend_from_slice(&[0, 255, 240, 20]);
+        assert_eq!(body, expected);
+        let back = ServerMessage::read_from(&mut net::NetReader::new(&body)).expect("keyed");
+        assert_eq!(back.author, 255);
+        assert_eq!(back.text, crate::lang::text("LegacyMultiplayer.10"));
+        assert_eq!(back.color, color);
     }
 }

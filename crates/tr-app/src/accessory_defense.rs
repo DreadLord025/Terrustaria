@@ -86,21 +86,21 @@ pub fn apply_defense_accessories(p: &mut Player) {
             // (`:38700`) rides C-7.
             938 | 3997 => {
                 p.no_knockback = true;
-                if p.hp as f32 > p.max_hp as f32 * 0.25 {
+                if p.hp as f32 > p.stat_life_max2 as f32 * 0.25 {
                     p.has_paladin_shield = true;
                 }
                 // `Player.cs:14981-14984` — the Frozen Shield's half-life
                 // Ice Barrier: `AddBuff(62, 5)` (ticks, `buffs.rs:222`)
                 // while `statLife <= statLifeMax2 * 0.5` (non-strict). The
                 // Paladin's Shield 938 is not in that row.
-                if kind == 3997 && p.hp as f32 <= p.max_hp as f32 * 0.5 {
+                if kind == 3997 && p.hp as f32 <= p.stat_life_max2 as f32 * 0.5 {
                     p.buffs.add_buff(62, 5);
                 }
             }
             // `Player.cs:14981-14984` — the Frozen Turtle Shell 1253: the
             // same half-life Ice Barrier gate, with no knockback half.
             1253 => {
-                if p.hp as f32 <= p.max_hp as f32 * 0.5 {
+                if p.hp as f32 <= p.stat_life_max2 as f32 * 0.5 {
                     p.buffs.add_buff(62, 5);
                 }
             }
@@ -110,7 +110,7 @@ pub fn apply_defense_accessories(p: &mut Player) {
             3998 => {
                 p.aggro += 400;
                 p.no_knockback = true;
-                if p.hp as f32 > p.max_hp as f32 * 0.25 {
+                if p.hp as f32 > p.stat_life_max2 as f32 * 0.25 {
                     p.has_paladin_shield = true;
                 }
             }
@@ -245,6 +245,63 @@ mod tests {
             p.update(&w, PlayerInput::default());
             assert_eq!(p.buffs.find_buff_index(62), None, "{kind} is not in the row");
         }
+    }
+
+    /// `Player.cs:15452` / `:14981` — both gates read the EFFECTIVE
+    /// `statLifeMax2` (base `max_hp` + Lifeforce 113), not the base cap.
+    #[test]
+    fn the_shield_life_gates_use_effective_stat_life_max2() {
+        // base 1000 + Lifeforce 1000/5 = 1200: 25% = 300, 50% = 600.
+        for kind in [938u16, 3997, 3998] {
+            let (w, mut p) = rig();
+            p.max_hp = 1000;
+            p.buffs.add_buff(113, 600);
+            p.equipped[3] = kind;
+            p.hp = 300;
+            p.update(&w, PlayerInput::default());
+            assert_eq!(p.stat_life_max2, 1200, "Lifeforce: 1000 + 200");
+            assert!(!p.has_paladin_shield, "{kind} at exactly 25% of stat_life_max2");
+            p.hp = 301;
+            p.update(&w, PlayerInput::default());
+            assert!(p.has_paladin_shield, "{kind} just above 25% of stat_life_max2");
+        }
+        for kind in [3997u16, 1253] {
+            let (w, mut p) = rig();
+            p.max_hp = 1000;
+            p.buffs.add_buff(113, 600);
+            p.equipped[3] = kind;
+            p.hp = 600;
+            p.update(&w, PlayerInput::default());
+            assert_eq!(p.stat_life_max2, 1200);
+            assert!(
+                p.buffs.find_buff_index(62).is_some(),
+                "{kind} at exactly 50% of stat_life_max2 arms the barrier"
+            );
+            let (w, mut p) = rig();
+            p.max_hp = 1000;
+            p.buffs.add_buff(113, 600);
+            p.equipped[3] = kind;
+            p.hp = 601;
+            p.update(&w, PlayerInput::default());
+            assert_eq!(p.buffs.find_buff_index(62), None, "{kind} above 50%");
+        }
+        // max_hp=500, stat_life_max2=600: hp 140 is below 25% (150) but
+        // above the base 125, and hp 280 <= 300 arms the barrier although it
+        // is above the base 250.
+        let (w, mut p) = rig();
+        p.max_hp = 500;
+        p.buffs.add_buff(113, 600);
+        p.equipped[3] = 938;
+        p.hp = 140;
+        p.update(&w, PlayerInput::default());
+        assert!(!p.has_paladin_shield, "140 <= 150");
+        let (w, mut p) = rig();
+        p.max_hp = 500;
+        p.buffs.add_buff(113, 600);
+        p.equipped[3] = 1253;
+        p.hp = 280;
+        p.update(&w, PlayerInput::default());
+        assert!(p.buffs.find_buff_index(62).is_some(), "280 <= 300");
     }
 
     /// `Player.cs:14698-14702` + `Item.cs:39858-39863` — the Silver Shield.

@@ -4455,10 +4455,10 @@ pub struct Npc {
     /// The caster's sphere spawn request — the vanilla `NPC.NewNPC` at the
     /// shoot tick (`AI_008`), resolved by the world sim after the update
     /// pass (the borrow-checker-safe `wants_minion` shape). The payload is
-    /// the (kind, bottom-centre x, bottom-centre y) spawn point.
-    /// is the (kind, bottom-centre x, bottom-centre y, `ai[3]`) spawn
-    /// point — the 4th slot carries `NPC.NewNPC`'s `ai3` argument
-    /// (`NPC.cs:21246`'s `flag4 ? 1 : 0`; every other caller passes 0).
+    /// the (kind, bottom-centre x, bottom-centre y, `ai3`) spawn point,
+    /// matching `Vec<(NpcKind, f32, f32, f32)>` — the 4th slot carries
+    /// `NPC.NewNPC`'s `ai3` argument (`NPC.cs:21333`'s `flag4 ? 1 : 0`;
+    /// every other caller passes 0).
     pub wants_sphere: Vec<(NpcKind, f32, f32, f32)>,
     /// The full-`NewNPC` spawn requests (velocity + `ai[0]/ai[1]` + the Pal
     /// captor back-reference): the Queen Slime minions and the Palworld Pals
@@ -4478,7 +4478,7 @@ pub struct Npc {
     /// `CritterThatCanTurnOnPlayers` arm sets `aiStyle = 3`). `Some` wins over
     /// the kind's static row in the AI dispatch; a04-s010-7.
     pub ai_style_override: Option<u8>,
-    /// `NPC.localAI = new float[NPC.maxAI]` (`NPC.cs:6447`, `maxAI` = 4,
+    /// `NPC.localAI = new float[NPC.maxAI]` (`NPC.cs:6461`, `maxAI` = 4,
     /// `Main.cs`'s init) — the client-local AI slots the vanilla never
     /// nets. S1-E-14b: the RedHat state lives here for the hand 36
     /// (`aiStyle 12` mirrors the head's `ai[3]`, `NPC.cs:22315`) and the
@@ -4502,70 +4502,80 @@ pub struct Npc {
     /// final phase zeroes it, `NPC.cs`'s aiStyle-4 block; the expert rage
     /// makes it negative).
     pub defense_override: Option<i32>,
-    /// `NPC.dontTakeDamage` (`NPC.cs:6525`): the hurt path refuses while
-    /// it holds (the Brain of Cthulhu's Creeper shield).
+    /// `NPC.dontTakeDamage` (`NPC.cs:6539`, `SetDefaults` reset false
+    /// `:8547`): the hurt path refuses while it holds. The `SetDefaults`
+    /// `dontTakeDamage = true` rows are seeded by `Npc::new`.
     pub dont_take_damage: bool,
-    /// `NPC.soulDrain` (`NPC.cs:92154` reset, buff 151 sets it): the
+    /// `NPC.soulDrain` (`NPC.cs:8526` reset, buff 151 sets it): the
     /// Spirit Flame's per-tick drain (`UpdateNPC_SoulDrainDebuff`,
     /// `NPC.cs:92214-92242`) — set each preamble from the buff flags.
     pub soul_drain: bool,
-    /// `NPC.dontTakeDamageFromHostiles` (`NPC.cs:6277`, the `SetDefaults`
-    /// reset false `:8501`): the hostile-damage refusal — the C#
-    /// consumers are `GetHurtByOtherNPCs`'s early return (`:92418`, the
-    /// NPC-vs-NPC lane, unported) and `Damage_PVE_Inner`'s
-    /// `flag2 = targetNPC.friendly && !dontTakeDamageFromHostiles`
-    /// (`Projectile.cs:12606` — a hostile shot may hit a friendly NPC
-    /// only when flag2 holds). Of the ported roster ONLY the
-    /// TruffleWorm 374 (`NPC.cs:13775`) and its digger 375 (`:13794`)
-    /// set it — both NOT `npcCatchable`, so their `friendly` rides the
-    /// stock false and the flag2 gate is a no-op for them today (the
-    /// field is carried for the census + the future hostile lanes).
-    /// W4-c8 sweep.
+    /// `NPC.dontTakeDamageFromHostiles` (`NPC.cs:6291`, the `SetDefaults`
+    /// reset false `:8541`): the hostile-damage refusal — the C#
+    /// consumers are `GetHurtByOtherNPCs`'s early return (`:93697`, the
+    /// NPC-vs-NPC lane, unported; the 548 crystal's target gate `:63785`)
+    /// and `Damage_PVE_Inner`'s `flag2 = targetNPC.friendly &&
+    /// !dontTakeDamageFromHostiles` (`Projectile.cs:12557` — a hostile shot
+    /// may hit a friendly NPC only when flag2 holds). Writers: the
+    /// TruffleWorm 374 (`:13815`) and its digger 375 (`:13834`), the
+    /// aiStyle-112 fairies (`:49182` `dontTakeDamage = (dontTakeDamageFromHostiles = ai[2] > 1f)`,
+    /// ported in `npc_ai_style112.rs`), type 686 (`:17682`) and the 548
+    /// Eternia Crystal's AI rows (`:41207`/`:41317`/`:79048`; the port
+    /// folds 548 into `dont_take_damage`). W4-c8 sweep.
     pub dont_take_damage_from_hostiles: bool,
-    /// `NPC.behindTiles` (`NPC.cs:6517`, default false, reset `:8520`): drawn
+    /// `NPC.behindTiles` (`NPC.cs:6531`, default false, reset `:8560`): drawn
     /// only in the behind-tiles pass (`Main.cs:22320,22336`).
     pub behind_tiles: bool,
-    /// `NPC.hide` (`NPC.cs:6519` + the `SetDefaults` rows): hidden in the
-    /// normal `DrawNPCs` passes. The Moon Lord parts and the Eternia Crystal
-    /// are drawn by their dedicated cache layers instead
-    /// (`Main.CacheNPCDraws`, `Main.cs:38080-38146`).
+    /// `NPC.hide` (`NPC.cs:6507`, `SetDefaults` reset `:8587` + the per-kind
+    /// `hide = true` rows): hidden in the normal `DrawNPCs` passes. The
+    /// Moon Lord parts and the Eternia Crystal are drawn by their dedicated
+    /// cache layers instead (`Main.CacheNPCDraws`, `Main.cs:38080-38146`).
+    /// Runtime writers: the ridden Solar Drakomire 415 (`:59106-59117`:
+    /// `hide = false`, then `true` while a live 416 rider has `ai[0] ==
+    /// whoAmI`) and King Slime's teleport tick (`:43774`
+    /// `dontTakeDamage = (hide = flag3)`).
     pub hide: bool,
-    /// `NPC.chaseable` (`NPC.cs:6261`, the `SetDefaults` default `true`) — the
-    /// `CanBeChasedBy` gate's inner term: false = untargetable by minions and
-    /// sentries. The C#'s only `chaseable = false` writers are the case-345
-    /// family (`NPC.cs:13854`/`:14078`/`:14193`/`:14210` — the Dungeon
-    /// Guardian's group, unported kinds) and `:8549` re-affirms true, so every
-    /// ported kind keeps the stock value.
+    /// `NPC.chaseable` (`NPC.cs:6275`, the stock `true`, `SetDefaults` reset
+    /// `:8589`) — the `CanBeChasedBy` gate's inner term: false = untargetable
+    /// by minions and sentries. The `SetDefaults` `chaseable = false` rows
+    /// are seeded in `Npc::new`: 379-380 (`NPC.cs:13894`), 399 Martian Probe
+    /// (`:14118`), 437 (`:14233`), 438 (`:14250`), 440 (`:14285`), 523
+    /// (`:15849`); runtime writers are `:50149`/`:50266` and the cultist
+    /// `:66209`.
     pub chaseable: bool,
-    /// `NPC.immortal` (`NPC.cs:6259`, the stock `false`) — the target-dummy
-    /// "alive but unhittable" flag; no ported kind's `SetDefaults` writes it,
-    /// so it holds the field default.
+    /// `NPC.immortal` (`NPC.cs:6273`, the stock `false`, reset `:8588`) — the
+    /// target-dummy "alive but unhittable" flag; `SetDefaults` writes it for
+    /// the TargetDummy 488 (`:14642`) and the StatueMimic 690 (`:17727`)
+    /// (plus `:53750`), seeded in `Npc::new`.
     pub immortal: bool,
-    /// `NPC.friendly` (`NPC.cs:6563`, the stock `false`) — the town NPCs'
-    /// `friendly = true` writes (`NPC.cs:8983+`); the port derives it from the
-    /// existing `is_town_resident` list. The catchable critters' 90-tick
-    /// wild window writes it too (`NPC.cs:17851-17855`,
-    /// `bug_net::tick_catchable_immunity`).
+    /// `NPC.friendly` (`NPC.cs:6577`, the stock `false`, reset `:8559`) — the
+    /// town NPCs' `friendly = true` writes (`NPC.cs:8983+`) and the explicit
+    /// `SetDefaults` rows (bound 105/106/123 `:10285`/`:10299`/`:10535`,
+    /// 354 `:13544`, 548 Eternia Crystal `:16048`, 589 `:16694`, 685
+    /// `:17666`, 695/696 `:17798`/`:17812`, ...); the port seeds it in
+    /// `Npc::new` / `transform_to_kind` from `NpcKind::is_friendly` plus the
+    /// catchable arm. The catchable critters' 90-tick wild window writes it
+    /// too (`NPC.cs:17895-17898`, `bug_net::tick_catchable_immunity`).
     pub friendly: bool,
-    /// `NPC.friendlyRegen` (`NPC.cs:6571`, `SetDefaults`' stock `0`): the
-    /// 180-point accumulator `CheckLifeRegen` (`:92480-92506`) spends on a
+    /// `NPC.friendlyRegen` (`NPC.cs:6585`, stock `0`): the
+    /// 180-point accumulator `CheckLifeRegen` (`NPC.cs:93762-93788`) spends on a
     /// `life++` tick. I1-2.
     pub friendly_regen: i32,
-    /// `NPC.breath` (`NPC.cs:6487`, stock `200`): the town NPC's air
-    /// budget `CheckDrowning` (`:94897-94942`) drains in water. I1-2.
+    /// `NPC.breath` (`NPC.cs:6587`, stock `200` at `SetDefaults`, `:8590`): the town NPC's air
+    /// budget `CheckDrowning` (`NPC.cs:96512-96557`) drains in water. I1-2.
     pub breath: i32,
-    /// `NPC.breathCounter` (`NPC.cs:8488` reset, stock `0`): the 7-tick
+    /// `NPC.breathCounter` (`NPC.cs:6591`, `SetDefaults` reset `:8591`, stock `0`): the 7-tick
     /// divisor between breath losses. I1-2.
     pub breath_counter: i32,
-    /// `NPC.releaseOwner` (`NPC.cs:6079`, the stock `255` = wild) — the
+    /// `NPC.releaseOwner` (`NPC.cs:6093`, the stock `255` = wild) — the
     /// player slot that released this critter from an item
-    /// (`NPC.ReleaseNPC`, `NPC.cs:80121+`); the `CanReleaseNPCs` per-player
-    /// census counts it (`NPC.cs:80084`).
+    /// (`NPC.ReleaseNPC`, `NPC.cs:81078`); the `CanReleaseNPCs` per-player
+    /// census counts it (`NPC.cs:81042-81060`).
     pub release_owner: u8,
-    /// `NPC.catchableNPCTempImmunityCounter` (`NPC.cs:17853`, armed to 90
-    /// for every `Main.npcCatchable` kind at `SetDefaults`) — the wild
+    /// `NPC.catchableNPCTempImmunityCounter` (`NPC.cs:6543`, armed to 90
+    /// for every `Main.npcCatchable` kind at `SetDefaults`, `NPC.cs:17897`) — the wild
     /// critter's friendly window; `SubAI_HandleTemporaryCatchableNPCPlayer
-    /// Invulnerability` (`NPC.cs:90534-90556`) decrements it per update and
+    /// Invulnerability` (`NPC.cs:91773-91795`) decrements it per update and
     /// zeroes it for released/statue spawns (S1-P-i36).
     pub catchable_immunity: i32,
     /// The brain's Creeper-swarm init mark (`AI_054`'s `localAI[0]`
@@ -4675,9 +4685,10 @@ pub struct Npc {
     pub wants_sound: Vec<NpcSoundRequest>,
     /// Plantera's hook spawn request (`NPC.cs:31736-31742` — the first
     /// tick's three `NewNPC(..., 263)` calls). The count is 3; kinds
-    /// 263/264/265 have no port arms yet, so the sim records the request
-    /// and the hook-anchor average falls back to Plantera's own centre
-    /// (S1-D-3-plantera, ANALYSIS "The Plantera machine").
+    /// 263/264/265 are ported and wired (`npc_ai_style52::planteras_hook_step`,
+    /// `npc_ai_style53::ai_053_step` and the spore arm; the sim drains this
+    /// request into live PlanterasHook / PlanterasTentacle / Spore NPCs,
+    /// `world_sim/npcs.rs`; S1-D-3-plantera, ANALYSIS "The Plantera machine").
     pub wants_plantera_hooks: u8,
     /// Plantera's phase-2 tentacle batch (`NPC.cs:31983-31994` — the
     /// one-shot 8 `NewNPC(..., 264)` calls; getGood +6 and the expert
@@ -4689,9 +4700,9 @@ pub struct Npc {
     /// Plantera's hook-centroid leash anchor, pre-computed by the sim's
     /// pre-pass (`npc_ai_plantera_anchor::hook_anchor`, `NPC.cs:31743-31762`
     /// — the first three live aiStyle-52 hooks' slot-order f32 average).
-    /// `None` = no hook lives: the machine falls back to Plantera's own
-    /// centre (the documented stand-in until kind 263 lands; the C# has
-    /// no zero-hook tick — `NewNPC` activates synchronously).
+    /// `None` = no live aiStyle-52 hook: the machine falls back to Plantera's
+    /// own centre (the stand-in for the zero-hook case; the C# has no
+    /// zero-hook tick — `NewNPC` activates synchronously).
     pub plantera_hook_anchor: Option<(f32, f32)>,
     /// Duke Fishron's bubble volley requests (S1-D-3 W-9 wiring,
     /// `AI_069`'s phase-1 volley `NPC.NewNPC(..., (int)p.X, (int)p.Y + 45,
@@ -4901,8 +4912,9 @@ pub struct Npc {
     /// field, not the `SetDefaults` row). Seeded from
     /// [`NpcKind::lava_immune`]; the aiStyle-112 FairyCritter arm rewrites it
     /// per state (`NPC.cs:48671` entry true, `:48694`/`:48735` state-0/1
-    /// false) and `lava_collision_combat` reads it. Plantera's phase-2 flip
-    /// (`:61410`) has no producer yet (ANALYSIS).
+    /// false) and `lava_collision_combat` reads it. The ore-slime branch's
+    /// `lavaImmune = true` (`AI_001_Slimes`, `NPC.cs:61408-61410`) has no
+    /// producer yet (ANALYSIS).
     pub live_lava_immune: bool,
     /// `NPC.reflectsProjectiles` (`NPC.cs:6593`): the FTW-only spin arms,
     /// the Mech Queen and the Solar Selenian's dive (`update_solar_selenian`)
@@ -4993,20 +5005,12 @@ pub struct Npc {
     /// `NPC.cs:38868-38877`): the (kind, x, y) spawn the sim resolves
     /// through `wants_sphere` — the drop's velocity rides the ship's.
     pub wants_dutchman_drop: Option<(NpcKind, f32, f32)>,
-    /// The Dutchman's cannon-crew spawn request (`AI_093`'s init arm:
-    /// the 4 cannons 492 at the ship's centre, `NPC.cs:38859-38872`).
     /// `AI_077_MoonLordCore`'s spawn-in request (`NPC.cs:41209-41232`):
     /// the two hands (`ai[2]` 0/1) + the head, at the core's offsets.
     pub wants_moon_parts: bool,
     /// `AI_077_MoonLordCore`'s despawn request (`:41492-41513`): clear
     /// the parts with the core.
     pub wants_moon_parts_clear: bool,
-    /// The Moon Leech request (`AI_079`'s `:42303-42318` / the leech
-    /// blob's `:36658-36690`): a 456 leeched player spawns the 401 clot,
-    /// which then drains 1000 hp from the head -> the core -> the hands.
-    /// The Brain Suckler's attached obstruct request (`AI()`'s aiStyle-85
-    /// phase 5, `NPC.cs:37159`'s `AddBuff(163, 59)`): the sim applies the
-    /// Obstructed buff to the player.
     /// The DD2 glider/grenadier impact's blast request (the 192-box the
     /// sim resolves). W4-c12: the SolarCorite's aiStyle-74 implosion NO
     /// LONGER sets this — the C# arm (`NPC.cs:35455-35499`) has no blast
@@ -5031,7 +5035,14 @@ pub struct Npc {
     /// `NPC.cs:51061`'s `SpawnStardustMark_StardustWorm`): the sim
     /// resolves the 405/402/407 pick (the 540 hop unmodelled).
     pub wants_stardust_mark: bool,
+    /// The Brain Suckler's attached obstruct request (`AI()`'s aiStyle-85
+    /// phase 5, `NPC.cs:37557-37562`'s `AddBuff(163, 59)` at `:37561`,
+    /// skipped under `creativeGodMode`): the sim applies the Obstructed
+    /// buff to the player.
     pub wants_obstruct: bool,
+    /// The Moon Leech request (`AI_079`'s `:42303-42318` / the leech
+    /// blob's `:36658-36690`): a 456 leeched player spawns the 401 clot,
+    /// which then drains 1000 hp from the head -> the core -> the hands.
     pub wants_moon_leech: bool,
     /// The True Eye's owned-454 payload requests (`NPC.cs:43178-43186` /
     /// `:43201-43210`): the C# walks `Main.projectile` for `type == 454 &&
@@ -5042,6 +5053,8 @@ pub struct Npc {
     /// pool lives in the sim (cross-file drain; F041 PARTIAL).
     pub wants_eye454_boost: bool,
     pub wants_eye454_release: Option<(f32, f32)>,
+    /// The Dutchman's cannon-crew spawn request (`AI_093`'s init arm:
+    /// the 4 cannons 492 at the ship's centre, `NPC.cs:38859-38872`).
     pub wants_dutchman_crew: bool,
     /// `NPC.lastInteraction` (`NPC.cs:6087`, default 255): the most recent
     /// player slot that hit this NPC. `ApplyInteraction_Inner`

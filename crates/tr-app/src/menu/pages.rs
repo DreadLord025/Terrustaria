@@ -458,48 +458,41 @@ impl Menu {
         ]
     }
 
-    // menuMode 12 (`Main.cs:50699-50735`): `num41 = (SocialAPI.Network != null)
-    // ? 1 : 0` — the retail PC build ships Steam, so `num41 = 1` and the
-    // screen has **four** rows (`num5 = 3 + num41`, `:50735`) over the 250/80
-    // defaults:
-    //   0           `Lang.menu[146]` "Join via IP"  → `:50710-50718`
-    //   1           `Lang.menu[145]` "Join via Steam" → `:50726-50730`
-    //   1 + num41   `Lang.menu[88]`  "Host & Play"  → `:50719-50725`
-    //   2 + num41   `Lang.menu[5]`   "Back"         → `:50731-50734`
+    // menuMode 12 — DEVIATION (AUDIT 3 c0753, tracked in `menu/mod.rs`
+    // `Page::Multiplayer` and `docs/ANALYSIS.md`): C# 1.4.6.2 has no
+    // `DrawMenu` arm for mode 12 and draws no rows. The main-menu row
+    // `Lang.menu[13]` sets `menuMode = 12` (`Main.cs:50268-50273`); the mode-12
+    // arm redirects into the character select:
+    //   `LoadPlayers(); menuMultiplayer = true;
+    //    ClearPendingPlayerSelectCallbacks();
+    //    _pendingCharacterSelect = OpenMPLobbyUI_SetJoinPage; menuMode = 1;`
+    //   (`Main.cs:52047-52054`)
+    // and the pending callback opens `_multiplayerLobby` in the Join category
+    // (`OpenMPLobbyUI_SetJoinPage`, `Main.cs:53754-53759`). `Lang.menu[145]`,
+    // `[146]` and `[88]` have no references in 1.4.6.2.
     //
-    // The pre-fix screen drew the **no-Steam** three-row variant
-    // (`menu[87]` "Join" / "Host & Play" / "Back"), which is a different
-    // label *and* a different row count — the row order the owner reported
-    // as wrong. The `2 + num41` / `1 + num41` writes overwrite the
-    // "Join via Steam" slot when `num41 == 0`, which is exactly why the two
-    // variants differ.
-    //
-    // Deviations (both documented in `docs/ANALYSIS.md`): vanilla's rows 0
-    // and 2 open the character select (`menuMode = 1`) with `menuMultiplayer`
-    // / `menuServer` set and continue to the IP / host screens from there;
-    // the port goes straight to those screens. Vanilla row 1 calls
-    // `SocialAPI.Friends.OpenJoinInterface()`, which the port has no Steam
-    // session for, so it reports the not-ported notice.
+    // The port keeps the removed pre-1.4.6.2 four-row Steam screen below until
+    // `FrontScreen::CharSelect` can carry a pending join-page callback and the
+    // `UIMultiplayerLobby` state exists (`actions.rs` / `app/clicks.rs`); the
+    // rows are a legacy table, not a port of mode 12.
     fn multiplayer_items(&self) -> Vec<Item> {
         vec![
-            // Row 0 (`:50702`): `Lang.menu[146]` "Join via IP" (the `num41 == 1`
-            // arm of `Lang.menu[SocialAPI.Network != null ? 146 : 87]`).
+            // Row 0: legacy `Lang.menu[146]` "Join via IP" (pre-1.4.6.2 table;
+            // 1.4.6.2 opens the lobby Join page after character select).
             Item::new(crate::lang::menu(146), Act::Nav(Page::JoinIp)),
-            // Row 1 (`:50703`): `Lang.menu[145]` "Join via Steam" —
-            // `SocialAPI.Friends.OpenJoinInterface()` (`:50726-50730`).
+            // Row 1: legacy `Lang.menu[145]` "Join via Steam" — 1.4.6.2 has no
+            // Steam-join row here; the port reports the not-ported notice.
             Item::new(crate::lang::menu(145), Act::Hint("Steam join is not ported yet")),
-            // Row 2 (`:50704`, the `1 + num41` write): `Lang.menu[88]`
-            // "Host & Play" — `Main.LoadPlayers`, `menuMultiplayer = true`,
-            // `menuServer = true`, `menuMode = 1` (the character select,
-            // `:50719-50725`). The App handler (`Action::HostAndPlay`) sets
-            // the host intent and opens `FrontScreen::CharSelect`; `CharPlay`
-            // then opens the world select (`SelectPlayer`'s `menuServer` arm,
-            // `:66234-66238`) and `WorldPlay` parks the password page
-            // (`app/flow.rs`). Jumping straight to 30 would host whatever
-            // boot world is live and skip both selections.
+            // Row 2: legacy `Lang.menu[88]` "Host & Play". The App handler
+            // (`Action::HostAndPlay`) sets the host intent and opens
+            // `FrontScreen::CharSelect`; `CharPlay` then opens the world select
+            // (`SelectPlayer`'s `menuServer` arm, `Main.cs:66234-66238`) and
+            // `WorldPlay` parks the password page (`app/flow.rs`). Jumping
+            // straight to 30 would host whatever boot world is live and skip
+            // both selections.
             Item::new(crate::lang::menu(88), Act::Out(Action::HostAndPlay)),
-            // Row 3 (`:50705`, the `2 + num41` Back): `Lang.menu[5]`
-            // returns to menuMode 0 (`:50731-50734`).
+            // Row 3: legacy `Lang.menu[5]` Back -> main menu (1.4.6.2 mode 12
+            // has no Back row at all).
             Item::new(crate::lang::menu(5), Act::Nav(Page::Main)),
         ]
     }
@@ -514,21 +507,21 @@ impl Menu {
     fn join_ip_items(&self) -> Vec<Item> {
             // `array9[1] = Main.getIP` plus `|` on the blink frame — the
             // `|` frame also nudges the row one pixel right
-            // (`array5[1] = 1`, `:50805-50813`).
+            // (`array5[1] = 1`, `:52124-52135`).
             let input = if self.blink_on {
                 Item::new(format!("{}|", self.get_ip), Act::None).at(19.0).heading().offset_x(1.0)
             } else {
                 Item::new(format!("{} ", self.get_ip), Act::None).at(19.0).heading()
             };
             // `array2[9]` disables Accept while the IP is blank or a lone
-            // space (`:50817-50831`); the branch also wipes a leading
-            // space off the text itself (`:50818-50823`).
+            // space (`:52139-52151`); the branch also clears the text when it
+            // starts with a space (`:52141-52144`).
             let accept_ready =
                 !self.get_ip.is_empty() && !self.get_ip.starts_with(' ');
             vec![
                 Item::new(crate::lang::menu(89), Act::None).heading(),
                 input,
-                // Rows 2-8 (`:50834-50848`): `array4 = 40`, `array7 = 0.6`,
+                // Rows 2-8 (`:52155-52169`): `array4 = 40`, `array7 = 0.6`,
                 // blank + `array[i] = true` without a recent entry.
                 Item::new("", Act::None).at(40.0).heading().scaled(0.6),
                 Item::new("", Act::None).at(40.0).heading().scaled(0.6),
@@ -537,7 +530,7 @@ impl Menu {
                 Item::new("", Act::None).at(40.0).heading().scaled(0.6),
                 Item::new("", Act::None).at(40.0).heading().scaled(0.6),
                 Item::new("", Act::None).at(40.0).heading().scaled(0.6),
-                // Row 9 (`:50815-50817`): `array4[9] = 44`; a disabled
+                // Row 9 (`:52136-52138`): `array4[9] = 44`; a disabled
                 // Accept row is non-clickable like a header
                 // (`Main.cs:51790-51796` covers `array2` too).
                 if accept_ready {
@@ -545,11 +538,13 @@ impl Menu {
                 } else {
                     Item::new(crate::lang::menu(4), Act::None).at(44.0).heading()
                 },
-                // Row 10 (`:50832-50833`): vanilla's `array4[10] = 64` (row y
+                // Row 10 (`:52153-52154`): vanilla's `array4[10] = 64` (row y
                 // 544, a 50 px Accept -> Back pitch). Strict 1:1: keep the
                 // vanilla anchor even though the focused text scale makes the
-                // two 50 px rows tight. Back returns to the multiplayer menu
-                // (the same plan deviation, pinned by the escape test).
+                // two 50 px rows tight. Vanilla's row 10 calls
+                // `OpenMPLobbyUI()` (`Main.cs:52182-52187`); the port's Back
+                // returns to the legacy `Page::Multiplayer` (the same
+                // documented deviation, pinned by the escape test).
                 Item::new(crate::lang::menu(5), Act::Nav(Page::Multiplayer)).at(64.0),
             ]
     }
@@ -585,11 +580,11 @@ impl Menu {
     fn cursor_items(&self) -> Vec<Item> {
         let s = &self.settings;
         vec![
-            // Rows 0-1 (`Main.cs:50253-50268`): the colour rows seed
+            // Rows 0-1 (`Main.cs:51623-51639`): the colour rows seed
             // `Main.selColor` from the stored colour, then open 25 / 252.
             Item::new(crate::lang::menu(64), Act::PickColor(Page::CursorColor)).scaled(0.73),
             Item::new(crate::lang::menu(217), Act::PickColor(Page::BorderColor)).scaled(0.73),
-            // Row 2 (`Main.cs:50269-50277`):
+            // Row 2 (`Main.cs:51641-51647`):
             // `cSmartCursorModeIsToggleAndNotHold ? Lang.menu[121] : [122]`.
             Item::new(
                 on_off(
@@ -600,7 +595,7 @@ impl Menu {
                 Act::Toggle(Toggle::SmartCursorToggle),
             )
             .scaled(0.73),
-            // Row 3 (`Main.cs:50278-50285`):
+            // Row 3 (`Main.cs:51648-51654`):
             // `SmartAxeAfterPickaxe ? Lang.menu[214] : [213]`.
             Item::new(
                 on_off(
@@ -611,7 +606,7 @@ impl Menu {
                 Act::Toggle(Toggle::SmartAxeFirst),
             )
             .scaled(0.73),
-            // Row 4 (`Main.cs:50286-50293`):
+            // Row 4 (`Main.cs:51655-51661`):
             // `SmartBlocksEnabled ? Lang.menu[215] : [216]`.
             Item::new(
                 on_off(
@@ -622,7 +617,7 @@ impl Menu {
                 Act::Toggle(Toggle::SmartBlocks),
             )
             .scaled(0.73),
-            // Row 5 (`Main.cs:50294-50308`): the `LockOnHelper.UseMode`
+            // Row 5 (`Main.cs:51662-51678`): the `LockOnHelper.UseMode`
             // switch — FocusTarget [232], TargetClosest [233], ThreeDS [234]
             // (`LockOnHelper.cs:13-17`). FocusTarget only shows if the
             // stored value is 0, which `LoadSettings` rewrites to ThreeDS
@@ -636,7 +631,7 @@ impl Menu {
                 Act::Toggle(Toggle::LockOnPriority),
             )
             .scaled(0.73),
-            // Row 6 (`Main.cs:50309-50316`): Back opens 11.
+            // Row 6 (`Main.cs:51680-51686`): Back opens 11.
             Item::new(crate::lang::menu(5), Act::Nav(Page::Settings)).scaled(0.73).at(18.0),
         ]
     }

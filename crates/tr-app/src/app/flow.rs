@@ -1960,12 +1960,19 @@ impl FrontScreenBehaviours for FrontScreen {
                     Some(ui::world_select::CardAction::ToggleFavorite(i)) => {
                         if let Some(w) = app.worlds.get_mut(i) {
                             w.is_favorite = !w.is_favorite;
-                            if let Some(path) = &w.path {
-                                let marker = path.with_extension("trfav");
-                                if w.is_favorite {
-                                    let _ = std::fs::write(&marker, b"");
-                                } else {
-                                    let _ = std::fs::remove_file(&marker);
+                            // The world twin of the character favourite write
+                            // (`flow.rs:1362-1367`): the shared `.trfav` helper
+                            // reports the failure instead of dropping it, and
+                            // the flag reverts so the list never diverges from
+                            // the on-disk marker.
+                            let path = w.path.clone();
+                            if let Some(path) = &path {
+                                if let Err(e) = crate::player_file::set_favorite_marker(
+                                    path,
+                                    w.is_favorite,
+                                ) {
+                                    log::warn!("world favourite write failed: {e}");
+                                    w.is_favorite = !w.is_favorite;
                                 }
                             }
                         }
@@ -2017,6 +2024,21 @@ impl FrontScreenBehaviours for FrontScreen {
                         app.front_hint = Some(
                             "Cannot Delete: this entry has no save file".to_string(),
                         );
+                        None
+                    }
+                    // `SeedButtonClick` (`UIWorldListItem.cs:452-456`): the
+                    // clipboard takes the uncropped `GetFullSeedText()` and the
+                    // label latches `UI.SeedCopied` (the port's `front_hint`
+                    // channel).
+                    Some(ui::world_select::CardAction::Seed(i)) => {
+                        if let Some(w) = app.worlds.get(i) {
+                            let text =
+                                ui::world_select::full_seed_text_from_entry(w, &w.seed_text);
+                            ui::clipboard::set_text(&text);
+                            app.front_hint = Some(crate::lang::text(
+                                ui::world_select::seed_copied_key(),
+                            ));
+                        }
                         None
                     }
                     _ => None,
@@ -2156,7 +2178,17 @@ impl FrontScreenBehaviours for FrontScreen {
                     let Some(FrontScreen::WorldCreationAdvanced(draft)) = app.front.as_ref() else {
                         return None;
                     };
-                    ui::world_creation_advanced::click_at(draft, screen, mouse)
+                    // `RefreshSecretSeedButton` (`UIWorldCreationAdvanced.cs:
+                    // 165-169`): the flag reads the persisted
+                    // `SecretSeedsTracker.SeedsForInterface`, i.e.
+                    // `settings.secret_seeds`, not only the draft's in-session
+                    // lists.
+                    ui::world_creation_advanced::click_at_with_tracker(
+                        draft,
+                        &app.settings.secret_seeds,
+                        screen,
+                        mouse,
+                    )
                 };
                 match click {
                     // `ClickRandomizeSeed` (`:441-445`) → `RandomizeSeed`
@@ -2184,6 +2216,14 @@ impl FrontScreenBehaviours for FrontScreen {
                     // (`UIWorldCreation.cs:702-708`).
                     ui::world_creation_advanced::Click::Seed => {
                         app.audio.play_menu("Menu_Open");
+                        // `_goBackTarget` is the SAME live Advanced instance
+                        // (`UIWorldCreation.cs:509-515`, `:970-973`), so the
+                        // Everything icon's glitch walker (captured once by
+                        // `ProvideUIElement`, `WorldSeedOption_Everything.cs:
+                        // 70-92`) survives the keyboard round trip
+                        // (`keyboard_submit`/`keyboard_cancel` re-enter via
+                        // `enter_front`).
+                        app.world_advanced_keep_glitch = true;
                         let Some(front) = app.front.clone() else {
                             return None;
                         };

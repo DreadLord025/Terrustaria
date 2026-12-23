@@ -1,28 +1,28 @@
 //! W4-g88 — the Life/Mana Crystal permanent upgrade use paths:
-//! `Player.ItemCheck_UseLifeCrystal` (`Player.cs:45306-45320`) and
-//! `Player.ItemCheck_UseManaCrystal` (`Player.cs:45274-45288`), wired at
-//! the `ItemCheck_OwnerOnlyCode` permanent-item seam (`:43595` / `:43597`,
-//! around `ItemCheck_UseLifeFruit` `:43596` — the C# call order).
+//! `Player.ItemCheck_UseLifeCrystal` (`Player.cs:45778-45792`) and
+//! `Player.ItemCheck_UseManaCrystal` (`Player.cs:45746-45760`), wired at
+//! the `ItemCheck_OwnerOnlyCode` permanent-item seam (`:44008` / `:44010`,
+//! around `ItemCheck_UseLifeFruit` `:44009` — the C# call order).
 //!
-//! The Life Crystal gate (`:45308`): `type == 29 && itemAnimation > 0 &&
+//! The Life Crystal gate (`:45780`): `type == 29 && itemAnimation > 0 &&
 //! statLifeMax < 400 && ItemTimeIsZero`. On it: `ApplyItemTime(sItem)`
-//! (`:45310`), `statLifeMax += 20` (`:45311`), `statLifeMax2 += 20`
-//! (`:45312`), `statLife += 20` (`:45313` — RAW, no clamp at the use
-//! site), `HealEffect(20)` for the local player (`:45314-45317`) and
-//! `HandleSpecialEvent(this, 0)` (`:45318`).
+//! (`:45782`), `statLifeMax += 20` (`:45783`), `statLifeMax2 += 20`
+//! (`:45784`), `statLife += 20` (`:45785` — RAW, no clamp at the use
+//! site), `HealEffect(20)` for the local player (`:45786-45789`) and
+//! `HandleSpecialEvent(this, 0)` (`:45790`).
 //!
-//! The Mana Crystal gate (`:45276`): `type == 109 && itemAnimation > 0 &&
+//! The Mana Crystal gate (`:45748`): `type == 109 && itemAnimation > 0 &&
 //! statManaMax < 200 && ItemTimeIsZero`. On it: `ApplyItemTime(sItem)`
-//! (`:45278`), `statManaMax += 20` (`:45279`), `statManaMax2 += 20`
-//! (`:45280`), `statMana += 20` (`:45281` — RAW), `ManaEffect(20)` for
-//! the local player (`:45282-45285`) and `HandleSpecialEvent(this, 1)`
-//! (`:45286` → STAR_POWER + the TOPPED_OFF 500/200 check,
-//! `AchievementsHelper.cs:290-296`).
+//! (`:45750`), `statManaMax += 20` (`:45751`), `statManaMax2 += 20`
+//! (`:45752`), `statMana += 20` (`:45753` — RAW), `ManaEffect(20)` for
+//! the local player (`:45754-45757`) and `HandleSpecialEvent(this, 1)`
+//! (`:45758` → STAR_POWER + the TOPPED_OFF 500/200 check,
+//! `GameContent/Achievements/AchievementsHelper.cs:290-296`).
 //!
 //! ## The event-0 finding (verified against the source)
 //!
 //! `AchievementsHelper.HandleSpecialEvent`'s switch
-//! (`AchievementsHelper.cs:288-379`) has **NO case 0** — the Life
+//! (`GameContent/Achievements/AchievementsHelper.cs:288-379`) has **NO case 0** — the Life
 //! Crystal's dispatch is a vanilla no-op. There is no life-crystal
 //! achievement row (no BIGGER_THAN_LIFE exists anywhere in the
 //! decompiled source). The port calls the same dispatcher with 0 (the
@@ -38,12 +38,12 @@
 //!   reads the permanent field, never a buff-inflated max.
 //! * `statManaMax` → `Player.mana_max_base` (the pre-existing permanent
 //!   field, `player.rs` — the per-tick `ResetEffects` rebase
-//!   `statManaMax2 = statManaMax` `:18389` IS ported, unlike the life
+//!   `statManaMax2 = statManaMax` `:18490` IS ported, unlike the life
 //!   half); `statManaMax2` → the effective `mana_max`. BOTH raise by 20.
 //! * The press-edge / per-tick machine is `crystal_item_check` (the
 //!   recall-machine shape: StartActualUse leaves itemTime 0, the grant lands
-//!   on the press tick; autoReuse false — `Item.cs:1724-1734` stocks 29 and
-//!   `:2669-2679` stocks 109 with `useTime 30 / useAnimation 30 /
+//!   on the press tick; autoReuse false — `Item.cs:1671-1679` stocks 29 and
+//!   `:2456-2464` stocks 109 with `useTime 30 / useAnimation 30 /
 //!   useStyle 4`; UseSound Item4 / Item29).
 //! * The start gate is the C# `controlUseItem && releaseUseItem &&
 //!   itemAnimation == 0` pair (`Player.cs:43143`): the port's
@@ -53,14 +53,14 @@
 //!   `!JustDroppedAnItem && IsAllowedToHoldItems` (`:43257`) is honoured
 //!   (`just_dropped_an_item`; `IsAllowedToHoldItems` folds true like the
 //!   powerups seam).
-//! * `HealEffect(20)` (`:4522-4529`) spawns the HealLife combat text
+//! * `HealEffect(20)` (`:4511-4518`) spawns the HealLife combat text
 //!   through the shared `potions::spawn_heal_text` (UpdatePlayers), and
-//!   `ManaEffect(20)` (`:4531-4538`) spawns the HealMana text inline through
+//!   `ManaEffect(20)` (`:4520-4527`) spawns the HealMana text inline through
 //!   the local `spawn_mana_text` on the same use tick — the C# calls
 //!   `HealEffect`/`ManaEffect` (each a `CombatText.NewText`) inside `ItemCheck`
-//!   (`:45316`/`:45284`), so neither is deferred through the
+//!   (`:45788`/`:45756`), so neither is deferred through the
 //!   `queue_mana_effect` drain.
-//! * The consume is the generic consumable tail (`Player.cs:43691-43736`):
+//! * The consume is the generic consumable tail (`Player.cs:43691-43737`):
 //!   one stack per use, and when the stack lands at 0 the slot KEEPS its
 //!   type through the swing with `itemTime = itemAnimation` (`:43732-43735`);
 //!   `TurnToAir` runs at the `itemAnimation == 0` head (`:43234-43238`),
@@ -97,7 +97,9 @@ fn spawn_mana_text(app: &mut App, amount: i32) {
     let Some(p) = app.player.as_ref() else {
         return;
     };
-    let (x, y, width, height) = (p.x, p.y, p.width, p.height);
+    // `:4522`: `new Rectangle((int)position.X, (int)position.Y, width, height)`
+    // — the float hitbox origin truncates toward zero.
+    let (x, y, width, height) = (p.x as i32 as f32, p.y as i32 as f32, p.width, p.height);
     let text = amount.to_string();
     let size = match app.lookups.combat_text_font.as_ref() {
         Some(f) => [crate::ui::text::font_width(f, &text, 1.0), f.line_spacing],
@@ -118,6 +120,8 @@ fn spawn_mana_text(app: &mut App, amount: i32) {
         false,
         false,
         size,
+        // `CombatText.cs:93`: `Main.player[Main.myPlayer].gravDir` — the port's
+        // player gravity flip is unported (always 1), so the branch stays closed.
         1.0,
         rng,
     );
@@ -144,6 +148,7 @@ fn try_use_life_crystal(app: &mut App, held: ItemSlot) -> bool {
         };
         p.life_max_base += 20; // `:45311` statLifeMax += 20
         p.max_hp += 20; // `:45312` statLifeMax2 += 20
+        p.stat_life_max2 += 20; // `:45312` the effective cap (`stat_life_max2`), mirrored
         p.hp += 20; // `:45313` statLife += 20
         (p.life_max_base, p.mana_max_base)
     };
@@ -279,9 +284,13 @@ fn crystal_item_check(
     // `:43143`: `controlUseItem && releaseUseItem && itemAnimation == 0 &&
     // useStyle != 0`; `app.mine_released` is `releaseUseItem = !controlUseItem`
     // (`:43239`, the previous tick's latch). autoReuse false for 29/109.
-    if app.mine_down && !app.inventory_open && app.mine_released {
+    if app.mine_down && !app.mouse_interface_now() && app.mine_released {
         app.swing_max = crate::item::use_animation_secs_of(held.kind, held.prefix);
-        app.swing = app.swing_max;
+        // C# arms `itemAnimation = itemAnimationMax` (`:52404`) then decrements
+        // it in the SAME ItemCheck (`:43224`) before OwnerOnlyCode grants the
+        // crystal: the press tick sees `max - 1` (the `start_use_timers` fold,
+        // `editing.rs:601`).
+        app.swing = (app.swing_max - TICK_SECS).max(0.0);
         crate::world_sim::editing::start_swing_extras(app, held.kind);
         app.attack_cd = app.swing_max;
         // `ApplyItemAnimation`'s tail (`:4496`): reuseDelay = the PREFIXED
@@ -317,6 +326,7 @@ mod tests {
         let mut p = Player::spawn(&app.world);
         p.life_max_base = life_max;
         p.max_hp = life_max;
+        p.stat_life_max2 = life_max;
         p.hp = life_max - 30; // headroom: the +20 must not clamp
         app.player = Some(p);
         app.inventory[app.selected] = ItemSlot {
@@ -361,9 +371,11 @@ mod tests {
         let p = app.player.as_ref().unwrap();
         assert_eq!(p.life_max_base, 120, "statLifeMax += 20 (:45311)");
         assert_eq!(p.max_hp, 120, "statLifeMax2 += 20 (:45312)");
+        assert_eq!(p.stat_life_max2, 120, "the effective cap too (:45312)");
         assert_eq!(p.hp, hp0 + 20, "statLife += 20 (:45313)");
         assert_eq!(ticks_of(app.item_time), 30, "ApplyItemTime(useTime 30)");
         assert_eq!(app.inventory[app.selected].count, 2, "one consumed");
+        assert_eq!(ticks_of(app.swing), 29, "max - 1 after :43224");
         assert!(app.swing > 0.0, "the HoldUp swing runs");
     }
 
@@ -705,6 +717,7 @@ mod tests {
             ticks_of(app.swing),
             "itemTime = itemAnimation (`:43734`)"
         );
+        assert_eq!(ticks_of(app.item_time), 29, "max - 1 after :43224");
         assert!(app.swing > 0.0, "still mid-swing");
         while app.swing > 0.0 {
             app.swing = (app.swing - ONE_TICK_SECS).max(0.0);

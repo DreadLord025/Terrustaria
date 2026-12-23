@@ -473,7 +473,7 @@ fn get_hurt_by_other_npcs(
     }
 }
 
-/// `NPC.CheckLifeRegen` (`NPC.cs:92480-92506`).
+/// `NPC.CheckLifeRegen` (`NPC.cs:93762-93788`).
 pub fn check_life_regen(n: &mut Npc) {
     if n.hp < n.max_hp {
         let mut num = 1;
@@ -506,7 +506,7 @@ pub fn check_drowning(
     rng: &mut UnifiedRandom,
 ) {
     let (w, h) = n.size();
-    // `NPC.cs:94899` calls `Collision.DrownCollision(..., 1f)` — the shared
+    // `NPC.cs:96514` calls `Collision.DrownCollision(..., 1f)` — the shared
     // port passes `grav_dir = 1` (probe at the body TOP, the solid-floor
     // exclusion on the FIRST scanned row). Do not duplicate the formula.
     let flag = crate::collision::drown_collision(
@@ -532,22 +532,18 @@ pub fn check_drowning(
                 n.net_update_low = true;
                 if n.hp <= 0 {
                     n.hp = 1;
-                    // `StrikeNPCNoInteraction(2, 0f, 0)` (`:94917`) — the
+                    // `StrikeNPCNoInteraction(2, 0f, 0)` (`:96532`) — the
                     // drowning kill is i-frame free (no `hurt_cd` gate) and
                     // applies the defense + `takenDamageMultiplier` line
-                    // (`:81239-81249`). `hurt_from_projectile` is the port's
-                    // gate-free strike twin. C# passes `hitDirection = 0`; the
-                    // port derives the hit side from `from_x` (dir 1 here), a
-                    // cosmetic `last_hit_dir` residual.
-                    let mut dmg =
-                        tr_core::damage::strike_npc_damage(2, n.defense(), false);
-                    // `NPC.takenDamageMultiplier` (`:81244-81246`) is the LIVE
-                    // instance field, not the kind default.
-                    let mult = n.taken_damage_multiplier;
-                    if mult > 1.0 {
-                        dmg = (dmg as f32 * mult) as i32;
-                    }
-                    let _ = n.hurt_from_projectile(dmg.max(1), n.x, 0.0, false, false);
+                    // (`:81239-81249`) ONCE inside `hurt_from_projectile`
+                    // (the LIVE instance field, not the kind default).
+                    // `hurt_from_projectile` is the port's gate-free strike
+                    // twin. C# passes `hitDirection = 0`; the port derives
+                    // the hit side from `from_x` (dir 1 here), a cosmetic
+                    // `last_hit_dir` residual.
+                    let dmg =
+                        tr_core::damage::strike_npc_damage(2, n.defense(), false).max(1);
+                    let _ = n.hurt_from_projectile(dmg, n.x, 0.0, false, false);
                 }
             }
         }

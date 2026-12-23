@@ -403,8 +403,11 @@ fn write_loadout_file(
     loadout: &crate::loadout::ScenarioTestLoadout,
 ) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
+    // `Formatting.Indented` ends lines with `Environment.NewLine` (`\r\n` on
+    // Windows, `ScenarioTestLoadout.cs:205-207`); serde_json emits only `\n`.
     let text = serde_json::to_string_pretty(&loadout_to_json(loadout))
-        .map_err(std::io::Error::other)?;
+        .map_err(std::io::Error::other)?
+        .replace('\n', "\r\n");
     std::fs::write(dir.join(format!("{name}.json")), text)
 }
 
@@ -462,13 +465,14 @@ fn fits_ammo_slot(kind: u16) -> bool {
 /// never reach those arms) refuses them — there is no live player state to
 /// check against.
 ///
-/// Contexts whose C# arm reads data the port does not carry (`CanHavePrefixes`
-/// for ctx 5, `Main.projHook` for ctx 16, the
-/// `vanityPet`/`lightPet` tables for 19/20, `TEDisplayDoll` for 24/38) keep the
-/// C#'s `type == 0` shortcut and accept a non-air item — the same result the
-/// old `_ => true` gave, recorded as the approximation in docs/ANALYSIS.md.
-/// The 17/18/39 arms DO carry their data (`Item.mountType` is
-/// `ItemDef.mount_type`, `MountID.Sets.Cart` is `mount::is_cart`).
+/// Each arm applies the C# predicate its data allows; the per-arm comments
+/// name the gates whose data the port does not carry yet (ctx 4/32 favorite +
+/// container, the display doll's `AccSlots` for 24/38). The 5/16/19/20/38
+/// gates (`prefix::can_have_prefixes`, `sortdata::PROJ_HOOK`,
+/// `buffs::is_vanity_pet`/`is_light_pet`, `TEDisplayDoll.AcceptedInWeaponSlot`)
+/// and the 17/18/39 arms DO carry their data
+/// (`Item.mountType` is `ItemDef.mount_type`, `MountID.Sets.Cart` is
+/// `mount::is_cart`).
 pub(crate) fn pick_item_movement_action(
     context: i32,
     check: &ItemSlot,
@@ -496,13 +500,18 @@ pub(crate) fn pick_item_movement_action(
         }
         // `:1505-1507`
         3 => result = 0,
-        // `:1508-1514` — `ChestUI.IsBlockedFromTransferIntoChest` only blocks a
-        // favorited money-trough / piggy item; the port carries no `favorited`
-        // flag yet, so the gate never blocks.
+        // `:1483-1492` — `ChestUI.IsBlockedFromTransferIntoChest`
+        // (`ChestUI.cs:1283-1294`): blocked only for a favorited 3213 in the
+        // bank or 4131/5325 in the bank4; `ItemSlot` carries no `favorited`
+        // flag and the call no container (cross-file: item.rs + call site).
         4 | 32 => result = 0,
-        // `:1515-1520` — `CanHavePrefixes` (`GetRollablePrefixes`) is not
-        // modelled: the C# air branch is kept, a non-air item accepts.
-        5 => result = 1,
+        // `:1515-1520` — `CanHavePrefixes` (`GetRollablePrefixes() != null`,
+        // `Item.cs:487-490`; `prefix::rollable_prefixes`).
+        5 => {
+            if air || crate::prefix::can_have_prefixes(check.kind) {
+                result = 1;
+            }
+        }
         // `:1521-1523`
         6 => result = 0,
         // `:1524-1529`
@@ -540,8 +549,17 @@ pub(crate) fn pick_item_movement_action(
                 result = 4;
             }
         }
-        // `:1580-1585` — `Main.projHook[shoot]` not modelled: air branch kept.
-        16 => result = 1,
+        // `:1580-1585` — `Main.projHook[shoot]`: the item's `shoot`
+        // (`ItemDef.projectile`) is an aiStyle-7 hook projectile.
+        16 => {
+            if air
+                || def.is_some_and(|d| {
+                    d.projectile.is_some_and(|p| crate::sortdata::PROJ_HOOK.get(p))
+                })
+            {
+                result = 1;
+            }
+        }
         // `:1586-1597`, `:1610-1615` — the `checkItem.mountType` gates
         // (`Item.mountType` = `ItemDef.mount_type`, `MountID.Sets.Cart` =
         // `crate::mount::is_cart`).
@@ -562,8 +580,28 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1604-1609`, `:1616-1621` — `vanityPet`/`lightPet` not modelled.
-        19 | 20 => result = 1,
+        // `:1604-1609`, `:1616-1621` — `Main.vanityPet` / `Main.lightPet`
+        // over `checkItem.buffType` (`ItemDef.buff_type`).
+        19 => {
+            if air
+                || def.is_some_and(|d| {
+                    d.buff_type > 0
+                        && crate::buffs::is_vanity_pet(d.buff_type)
+                        && !crate::buffs::is_light_pet(d.buff_type)
+                })
+            {
+                result = 1;
+            }
+        }
+        20 => {
+            if air
+                || def.is_some_and(|d| {
+                    d.buff_type > 0 && crate::buffs::is_light_pet(d.buff_type)
+                })
+            {
+                result = 1;
+            }
+        }
         // `:1539-1544`
         23 => {
             if air
@@ -574,8 +612,9 @@ pub(crate) fn pick_item_movement_action(
                 result = 1;
             }
         }
-        // `:1551-1559` — `CanEquipAccessoryInSlot`'s collision set is not
-        // modelled; the `accessory` flag is the whole port test.
+        // `:1551-1559` — `CanEquipAccessoryInSlot` over the display doll's
+        // `AccSlots` is not modelled (that table has no consumer in the
+        // port); the `accessory` flag is the whole port test.
         24 => {
             if air || def.is_some_and(|d| d.accessory) {
                 result = 1;
@@ -595,11 +634,31 @@ pub(crate) fn pick_item_movement_action(
         }
         // `:1629-1632`
         30 => result = 0,
-        // `:1598-1603` — `TEDisplayDoll.AcceptedInWeaponSlot` not modelled.
-        38 => result = 1,
+        // `:1598-1603` — `TEDisplayDoll.AcceptedInWeaponSlot`
+        // (`TEDisplayDoll.cs:687-694`).
+        38 => {
+            if air || doll_accepted_in_weapon_slot(check.kind) {
+                result = 1;
+            }
+        }
         _ => {}
     }
     result
+}
+
+/// `TEDisplayDoll.AcceptedInWeaponSlot` (`TEDisplayDoll.cs:687-694`): a
+/// weaponless/mount item needs a `holdStyle`, everything else is accepted
+/// (the same predicate `ui::slot::doll_accepted_in_weapon_slot` applies to
+/// the context-38 dim fade / highlight).
+fn doll_accepted_in_weapon_slot(kind: u16) -> bool {
+    let Some(d) = registry::get(kind) else {
+        return false;
+    };
+    if d.use_style == 0 || d.mount_type != -1 {
+        d.hold_style != 0
+    } else {
+        true
+    }
 }
 
 /// The accepted-move gate `PickItemMovementAction` gives a context before the
@@ -833,8 +892,13 @@ impl App {
     /// (`minimap_hover`); the crafting panel's `mouseInterface` is the
     /// covering gate the chest draw already reads.
     /// The hovered chat snippet (`ChatManager.cs:220-236`): row anchor
-    /// `(88, h - 30 - 28 - i*22)` + the same per-span x advance the draw
-    /// uses. Only the `CheckForHover` kinds (item/achievement) answer.
+    /// `(88, h - 30 - 28 - i*22)` + the same per-span size the draw/wrap use —
+    /// an `[i:...]` item snippet is the 24x24 `UniqueDraw` box
+    /// (`ItemTagHandler.cs:41-49`), a glyph 26x26 (`GlyphTagHandler.cs:132`),
+    /// text/achievement `MeasureString(text) * scale` (`ChatManager.cs:162`).
+    /// `DrawColorCodedString` (`:234`) tests `vec.Between(pos, pos + Size)`
+    /// and the last hit wins, across rows too (`RemadeChatMonitor.cs:85-90`).
+    /// Only the `CheckForHover` kinds (item/achievement) answer.
     fn chat_hovered_span(&self) -> Option<crate::chat::ChatSpan> {
         if self.front.is_some() || self.menu.is_some() {
             return None;
@@ -842,38 +906,46 @@ impl App {
         let p = self.hud_pointer();
         let (_, sh) = self.hud_screen_size();
         let font = self.lookups.ui_font.as_ref();
+        let mut hovered = None;
         for (row, line) in self.chat.visible_lines(self.chat.open).enumerate() {
             let y = sh - 30.0 - 28.0 - row as f32 * 22.0;
-            if p.y < y || p.y > y + 22.0 {
-                continue;
-            }
             let mut x = 88.0;
             for span in &line.spans {
-                let w = if matches!(span.kind, crate::chat::ChatSnippetKind::Glyph(_)) {
-                    26.0
-                } else {
-                    crate::ui::text_wrap::measure_string(font, &span.text).0
+                let (w, h) = match span.kind {
+                    crate::chat::ChatSnippetKind::Item => (24.0, 24.0),
+                    crate::chat::ChatSnippetKind::Glyph(_) => (26.0, 26.0),
+                    _ => crate::ui::text_wrap::measure_string(font, &span.text),
                 };
-                if p.x >= x && p.x <= x + w {
-                    if matches!(
-                        span.kind,
-                        crate::chat::ChatSnippetKind::Item
-                            | crate::chat::ChatSnippetKind::Achievement
-                    ) {
-                        return Some(span.clone());
-                    }
+                if matches!(
+                    span.kind,
+                    crate::chat::ChatSnippetKind::Item
+                        | crate::chat::ChatSnippetKind::Achievement
+                ) && p.x >= x
+                    && p.x <= x + w
+                    && p.y >= y
+                    && p.y <= y + h
+                {
+                    hovered = Some(span.clone());
                 }
                 x += w;
             }
         }
-        None
+        hovered
     }
 
     /// `RemadeChatMonitor.cs:98-107`: the hovered snippet sets
     /// `LocalPlayer.mouseInterface`; an item snippet lights `Main.HoverItem`
     /// (`ItemTagHandler.cs:29-33`), an achievement snippet opens the screen
-    /// on a click (`AchievementTagHandler.cs:21-25`).
+    /// on a click (`AchievementTagHandler.cs:21-25`). The whole hover/click
+    /// tail is gated on `!PlayerInput.IgnoreMouseInterface` (`:99`).
     pub(crate) fn update_chat_interaction(&mut self) {
+        if self.ignore_mouse_interface() {
+            // `RemadeChatMonitor.cs:99`: no `OnHover` / `mouseInterface = true`
+            // / `OnClick` while an item is in use.
+            self.chat_mouse_interface = false;
+            self.chat.hover_item = None;
+            return;
+        }
         let hovered = self.chat_hovered_span();
         self.chat_mouse_interface = hovered.is_some();
         self.chat.hover_item = match &hovered {
@@ -896,22 +968,49 @@ impl App {
         }
     }
 
+    /// `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`):
+    /// `Main.LocalPlayer.UsingOrReusingItem && !UsingGamepad &&
+    /// !Main.gamePaused`. `UsingOrReusingItem` is `itemAnimation > 0 ||
+    /// reuseDelay > 0 || channel || pendingItemReuse` (`Player.cs:4055-4065`);
+    /// the port never reports a gamepad. Same composite as
+    /// `journey_clicks.rs:77-83` and the minimap gate (`clicks.rs:1939-1943`).
+    fn ignore_mouse_interface(&self) -> bool {
+        let using_or_reusing = self.swing > 0.0
+            || self.reuse_delay > 0.0
+            || self.pending_item_reuse
+            || self.player.as_ref().is_some_and(|p| p.channel);
+        using_or_reusing && !self.game_paused
+    }
+
     /// `GUIHotbarDrawInner`'s hover gates (`Main.cs:44762-44764`): the locked
-    /// hotbar (`Player.hbLocked`), the torch auto-select hold
-    /// (`PlayerInput.controlTorch`) and an active channel all suppress the
-    /// closed hotbar's mouse claim AND its select arm. Shared by
-    /// [`Self::mouse_interface_now`] and the closed-hotbar click path so the
-    /// two cannot drift.
+    /// hotbar (`Player.hbLocked`), `PlayerInput.IgnoreMouseInterface`, the
+    /// torch auto-select hold (`Player.controlTorch`) and an active channel
+    /// all suppress the closed hotbar's mouse claim AND its select arm.
+    /// Shared by [`Self::mouse_interface_now`] and the closed-hotbar click path
+    /// so the two cannot drift.
     fn hotbar_claim_suppressed(&self) -> bool {
         let hb_locked = self.player.as_ref().is_some_and(|p| p.hb_locked);
-        let control_torch = self.keys.iter().any(|k| {
-            crate::input_map::is_bound(&self.keybinds, crate::input_map::Action::Torch, *k)
-        });
+        let control_torch = self.player.as_ref().is_some_and(|p| p.control_torch);
         let channel = self.player.as_ref().is_some_and(|p| p.channel);
-        hb_locked || control_torch || channel
+        hb_locked || self.ignore_mouse_interface() || control_torch || channel
     }
 
     pub(crate) fn mouse_interface_now(&self) -> bool {
+        // `PlayerInput.IgnoreMouseInterface` (`PlayerInput.cs:406-421`): every
+        // `mouseInterface` claim below is gated on
+        // `!PlayerInput.IgnoreMouseInterface` in C# (`Main.cs:42104`,
+        // `:42116`, `:42173`, `:42177`, `:43624`, `:44474`, `:44762`,
+        // `ChestUI.cs:360`, `RemadeChatMonitor.cs:99`). The one exception is
+        // `ChestUI.Draw`'s `FloatIntersect` rect (`ChestUI.cs:84-87`), which
+        // has no such term — keep it outside the gate.
+        if self.ignore_mouse_interface() {
+            if ui::chest::panel_visible(self.open_container(), self.crafting_open) {
+                let panel =
+                    [73.0, 258.0, (10.0 * 56.0 * 0.755) as f32, (4.0 * 56.0 * 0.755) as f32];
+                return crate::ui::in_rect(self.hud_pointer(), panel);
+            }
+            return false;
+        }
         // The minimap hover only exists while `MinimapFrame.Update` runs
         // (`Main.cs:55546`'s `DrawTo` gate); `handle_minimap_clicks` clears the
         // latch on a not-live frame, so this claim and the world-use
@@ -920,6 +1019,22 @@ impl App {
             return true;
         }
         if !self.inventory_open {
+            // `Main.cs:44325-44328`/`:44474-44490`: `DrawInterface_Resources_Buffs`
+            // runs while `!playerInventory`, and a hovered HUD buff icon
+            // (`buff_hud_slot_at`, the draw's own geometry) sets
+            // `player.mouseInterface`.
+            if let Some(p) = self.player.as_ref() {
+                if ui::resources::buff_hud_slot_at(
+                    self.hud_pointer(),
+                    p,
+                    &self.lookups,
+                    self.ignore_mouse_interface(),
+                )
+                .is_some()
+                {
+                    return true;
+                }
+            }
             // `Main.cs:44762-44764` (`GUIHotbarDrawInner`): the hotbar only
             // claims the mouse while the locked hotbar / the torch
             // auto-select hold / an active channel leave it free — exactly
@@ -934,12 +1049,31 @@ impl App {
         // `Main.player[Main.myPlayer].mouseInterface`. Every cell hit test
         // still runs below (the per-cell `:41030-41037` arm).
         let (sw, sh) = self.hud_screen_size();
-        // `:42104`: the edges are `20 + 560*scale` / `20 + 280*scale`, so pass
-        // the SIZE (entries 2/3 of `in_rect`) — the old absolute right/bottom
-        // bounds double-counted the 20 px origin (the sibling crafting call at
-        // `clicks.rs:744` already passes w/h).
+        // `:42104`: `mouseX > 20 && mouseX < (int)(20f + 560f * 0.85) &&
+        // mouseY > 20 && mouseY < (int)(20f + 280f * 0.85)` — STRICT on all
+        // four sides over the int-truncated pointer (`in_rect` is inclusive
+        // on the left/top edges).
         let grid_rect = [20.0, 20.0, 560.0 * 0.85, 280.0 * 0.85];
-        if crate::ui::in_rect(self.hud_pointer(), grid_rect) {
+        let pointer = self.hud_pointer();
+        let (px, py) = (pointer.x.trunc() as i32, pointer.y.trunc() as i32);
+        let (gx, gy) = (grid_rect[0].trunc() as i32, grid_rect[1].trunc() as i32);
+        let (gw, gh) = (grid_rect[2].trunc() as i32, grid_rect[3].trunc() as i32);
+        if px > gx && px < gx + gw && py > gy && py < gy + gh {
+            return true;
+        }
+        // `Main.DrawHotbarLockIcon` (`Main.cs:43624-43627`, called from
+        // `DrawInventory` `:42132`): a hovered hotbar-lock icon sets
+        // `player.mouseInterface`. The icon sits left of the grid origin
+        // (`hotbar_lock_hit` is the click arm's geometry, `clicks.rs:5821-5829`).
+        let push_up = ui::chrome::builder_accs_count_to_show(
+            self.player.as_ref().is_some_and(|p| p.info_acc_mech_show_wires),
+            self.player.as_ref().is_some_and(|p| p.ruler_line),
+            self.player.as_ref().is_some_and(|p| p.ruler_grid),
+            self.player.as_ref().is_some_and(|p| p.auto_actuator),
+            self.player.as_ref().is_some_and(|p| p.auto_paint),
+            self.player.as_ref().is_some_and(|p| p.unlocked_biome_torches),
+        ) >= 10;
+        if ui::chrome::hotbar_lock_hit(&self.lookups, push_up, pointer) {
             return true;
         }
         // `Main.cs:42930-42956` (Quick Stack All at `(498, 244)`) and
@@ -996,21 +1130,109 @@ impl App {
                 return true;
             }
         }
-        // `Main.DrawNPCHousesInUI` (`Main.cs:43093-43096`): the housing page
+        // `Main.DrawNPCHousesInUI` (`Main.cs:43093-43148`): the housing page
         // (`EquipPage == 1`) claims a one-`56*inventoryScale`-wide band at the
-        // right edge from `inventoryTop` down `448*scale`, so a world use does
-        // not leak through it (the page draws no equipment cells).
+        // right edge from `inventoryTop` down `448*scale`, and the per-cell
+        // loop (`:43148-43155`) claims every drawn head cell — including the
+        // wrapped columns (`num3 -= 48`) the `ui::housing::layout` geometry
+        // lays out and the click arm probes (`clicks.rs:4866-4873`).
         if self.equip_page == 1 {
             let inventory_top = ui::inventory::equip_page_base_y(
                 sh,
                 self.main_m_h(),
                 ui::inventory::ExtraAccessoryShow::of(self.player.as_ref()),
             );
-            let p = self.hud_pointer();
-            if p.x > sw - 92.0
-                && p.x < sw - 92.0 + 56.0 * 0.85
-                && p.y > inventory_top
-                && p.y < inventory_top + 448.0 * 0.85
+            if px > sw as i32 - 92
+                && px < (sw - 92.0 + 56.0 * 0.85) as i32
+                && py > inventory_top as i32
+                && py < (inventory_top + 448.0 * 0.85) as i32
+            {
+                return true;
+            }
+            let cells = ui::housing::layout(
+                &ui::housing::heads_for(&self.npcs),
+                [sw, sh],
+                inventory_top,
+                0.85,
+            );
+            if ui::housing::hover(&cells, [pointer.x, pointer.y], 0.85).is_some() {
+                return true;
+            }
+        }
+        // `Main.cs:42463-42466` (`EquipPage == 0` else branch): the same
+        // armour-column band applies on the equipment page, plus the
+        // vanity/dye column bands (`:42557-42560`, `:42590-42593`) and the
+        // accessory hide ticks (`:42525-42527`, gated on `mouseItem.IsAir`).
+        if self.equip_page == 0 {
+            let show = ui::inventory::ExtraAccessoryShow::of(self.player.as_ref());
+            let inventory_top = ui::inventory::equip_page_base_y(sh, self.main_m_h(), show);
+            if px > sw as i32 - 92
+                && px < (sw - 92.0 + 56.0 * 0.85) as i32
+                && py > inventory_top as i32
+                && py < (inventory_top + 448.0 * 0.85) as i32
+            {
+                return true;
+            }
+            if px > (sw - 64.0 - 28.0 - 47.0) as i32
+                && px < (sw - 64.0 - 20.0 - 47.0 + 56.0 * 0.85) as i32
+                && py > inventory_top as i32
+                && py < (inventory_top + 168.0 * 0.85) as i32
+            {
+                return true;
+            }
+            if self.mouse_item.kind == 0 || self.mouse_item.count == 0 {
+                let tick = self
+                    .lookups
+                    .ui_tick_on
+                    .as_ref()
+                    .map(|s| (s.width as f32, s.height as f32))
+                    .unwrap_or((16.0, 16.0));
+                let ticks = ui::inventory::accessory_tick_rects(
+                    Vec2::new(sw, sh),
+                    inventory_top,
+                    tick,
+                    show,
+                );
+                if ticks.iter().any(|(_, r)| crate::ui::in_rect(pointer, *r)) {
+                    return true;
+                }
+            }
+        }
+        // `Main.cs:42896-42899` (open shop, `npcShop > 0`): the whole
+        // `560x224*0.755` shop panel rect sets `mouseInterface`, not only the
+        // 10x4 cells (`shop_slot_at_mouse` below leaves ~3 px gaps).
+        if self.shop_npc.is_some() {
+            if px > 73
+                && px < (73.0 + 560.0 * 0.755) as i32
+                && py > 258
+                && py < (258.0 + 224.0 * 0.755) as i32
+            {
+                return true;
+            }
+        }
+        // `ChestUI.Draw` (`ChestUI.cs:81-87`): any open container — world
+        // chests and the banks `-2..-5` (`chest != -1`) — claims the whole
+        // 10x4 panel rect through `Utils.FloatIntersect` (inclusive bounds);
+        // `DrawSlots` (`ChestUI.cs:359-363`) is the same rect. The world
+        // chest's transfer buttons (`ChestUI.cs:266-276`) sit right of it.
+        if !self.crafting_open && self.open_container() != crate::bank::CHEST_CLOSED {
+            if pointer.x >= 73.0
+                && pointer.x <= 73.0 + 560.0 * 0.755
+                && pointer.y >= 258.0
+                && pointer.y <= 258.0 + 224.0 * 0.755
+            {
+                return true;
+            }
+            if self.open_container() >= 0
+                && ui::chest::chest_button_hit(
+                    &self.lookups,
+                    pointer,
+                    &self.chest_button_scales,
+                    &self.chest_button_hovered,
+                    self.open_container(),
+                    self.chest_editing(),
+                )
+                .is_some()
             {
                 return true;
             }

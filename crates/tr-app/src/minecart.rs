@@ -3853,9 +3853,13 @@ mod tests {
         assert!(flags.on_track(), "the probe rests on the tile");
         assert!(!flags.bouncy_bumper(), "no flip in a probe");
         assert_eq!(velocity.y, 0.0, "no fall in a probe");
-        // The open end at 33 approached from the right, probe-only.
+        // The open end at 33 approached from the right, probe-only. Frame 14
+        // is `[-4, 6, 6, 6, 6, 6, 6, 6]`, so the -4 sentinel sits only in
+        // sub-column 0 (x 528..529): start close enough that the ≤2 px march
+        // steps onto it (536 → 529.875), then rewinds one step to 531.875
+        // and stops (`Minecart.cs:643-652`).
         place_track(&mut w, 33, 20, 14, -1);
-        let mut position = cart_on_rail(556.0, 20);
+        let mut position = cart_on_rail(536.0, 20);
         let mut velocity = Vec2::new(-18.0, 0.0);
         let flags = track_collision(
             &w,
@@ -3871,7 +3875,9 @@ mod tests {
         );
         assert!(flags.on_track(), "the probe rests on the tile");
         assert!(!flags.used_ramp());
+        assert!(!flags.bouncy_bumper(), "no flip at the open end");
         assert_eq!(velocity.y, 0.0, "the probe never falls");
+        assert_eq!(velocity.x, -4.125, "the probe rewound one step and stopped");
     }
 
     /// The banker's Y snap (`Minecart.cs:950`): scaled midpoints round to
@@ -4692,12 +4698,10 @@ mod tests {
         assert_eq!(cues[0], cues[1]);
         assert_eq!(cues[1], cues[2]);
         assert_eq!(cues[0].cue, "Item_55");
-        // The fixed pitch window's bounds: -Next(-20,-11)*0.02 spans
-        // [0.24, 0.40] (Next(-20,-11) ∈ [-20,-12], negated ×0.02) — a
-        // constant band, independent of any speed.
-        let lo = -(-12i32) as f32 * 0.02;
-        let hi = -(-20i32) as f32 * 0.02;
-        assert!((lo - 0.24).abs() < 1e-6 && (hi - 0.40).abs() < 1e-6);
+        // The pitch (`-Next(-20,-11)*0.02` ∈ [0.24, 0.40],
+        // `LegacySoundPlayer.cs:615-616`) is drawn at play time on the audio
+        // path (`audio::play_npc_item_cue`, pinned in audio.rs) and never
+        // from the cart velocity; `CartCue` carries no pitch field.
     }
 
     /// DW-3.2 + the plan's P3 boundary — the f64 compares

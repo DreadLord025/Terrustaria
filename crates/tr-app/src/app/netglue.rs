@@ -201,7 +201,7 @@ impl SectionStream<'_> {
         }
         // `SyncChestContentsForSection` (`NetMessage.cs:2873-2888`):
         // every `Main.chest[i]` whose tile sits in the section answers
-        // `SendChestContentsTo(i, whoAmi)` (`:1868-1876`: the `155`
+        // `SendChestContentsTo(i, whoAmi)` (`NetMessage.cs:1978-1985`: the `155`
         // size header + one `32` per slot).
         for (i, chest) in self.world_chests.iter().enumerate() {
             let (cx, cy) = chest.tile;
@@ -233,7 +233,7 @@ impl App {
         chests.get_mut(idx)
     }
 
-    /// `NetMessage.SendChestContentsTo` (`NetMessage.cs:1868-1876`): the `155`
+    /// `NetMessage.SendChestContentsTo` (`NetMessage.cs:1978-1985`): the `155`
     /// size header then one `32` per slot, all to the one target.
     fn send_chest_contents_to(&self, server: &net::Server, chest: usize, target: u32) {
         Self::send_chest_contents_in(server, &self.world_chests, chest, target);
@@ -266,8 +266,10 @@ impl App {
                 &S2c::ChestItem(net::ChestItem {
                     chest: chest as i16,
                     slot: slot as u8,
-                    stack: item.count.min(i16::MAX as u32) as i16,
-                    prefix: item.prefix.min(u8::MAX as u16) as u8,
+                    // `NetMessage.cs:882-883`: unchecked `(short)item6.stack` /
+                    // byte `item6.prefix` narrowing (wrap, not clamp).
+                    stack: item.count as u16 as i16,
+                    prefix: item.prefix as u8,
                     kind: item.kind as i16,
                 }),
             );
@@ -807,8 +809,8 @@ impl App {
             // `case 132` — the vanilla server ignores a client's sound relay
             // (`MessageBuffer.cs:4134-4146` is `netMode == 1` only). L7-9.
             C2s::PlayLegacySound(_) => {}
-            // `case 50` - a player's buff bar (`MessageBuffer.cs:2454-2480`).
-            // The host forces the subject to the sender (`:2457-2460`), reads
+            // `case 50` - a player's buff bar (`MessageBuffer.cs:2529-2556`).
+            // The host forces the subject to the sender (`:2531-2535`), reads
             // the ids, gives each 60 ticks and relays to the others.
             C2s::PlayerBuffs(pb) => {
                 self.remote_players.entry(id).or_default().buffs = pb.buffs.clone();
@@ -818,7 +820,7 @@ impl App {
                         buffs: pb.buffs,
                     }),
                     id,
-                ); // `:2478`
+                ); // `:2553`
             }
             // `case 1` тАФ the version literal (`MessageBuffer.cs:199-214`).
             C2s::Connect(version) => {
@@ -878,10 +880,14 @@ impl App {
                 // (taken → too long → empty, `:371-381`). The C# `Length` is
                 // UTF-16 code units (`:375`), so count those, not scalar values.
                 if server.state(id) < slot_state::IN_WORLD {
+                    // `MessageBuffer.cs:385-395`: the C# scan covers ALL active
+                    // slots including the host's own (slot 0), which lives in
+                    // `self.player_name` rather than the remote slot table.
                     let duplicate = server
                         .slot_ids()
                         .iter()
-                        .any(|&other| other != id && server.slot_name(other) == pi.name);
+                        .any(|&other| other != id && server.slot_name(other) == pi.name)
+                        || (self.player.is_some() && self.player_name == pi.name);
                     if duplicate {
                         let text = crate::lang::text_args(
                             "LegacyMultiplayer.5",
@@ -924,6 +930,20 @@ impl App {
                     server.kick(id, &text);
                     return;
                 }
+                // `MessageBuffer.cs:340-380`: the server stores the decoded
+                // identity on its `Main.player[id]` copy; mirror the fields the
+                // host peer record carries (difficulty, torch trio, unlocks).
+                let peer = self.remote_players.entry(id).or_default();
+                peer.difficulty = difficulty;
+                peer.using_biome_torches = pi.flags2.get(0);
+                peer.happy_fun_torch_time = pi.flags2.get(1);
+                peer.unlocked_biome_torches = pi.flags2.get(2);
+                peer.ate_artisan_bread = pi.flags3.get(6);
+                peer.used_aegis_crystal = pi.flags3.get(0);
+                peer.used_arcane_crystal = pi.flags3.get(2);
+                peer.used_galaxy_pearl = pi.flags3.get(3);
+                peer.used_gummy_worm = pi.flags3.get(4);
+                peer.used_ambrosia = pi.flags3.get(5);
                 server.set_slot_name(id, pi.name.clone());
                 // `MessageBuffer.cs:349-355` — the server keeps its slot copy
                 // of ALL seven bitsByte17 unlock flags (Aegis Crystal/Fruit,

@@ -254,8 +254,10 @@ pub(crate) fn reach_check(
     // `:16734-16751`: the centre tile's wall — 86 (hive) fires event 12,
     // 62 (spider) event 13.
     let (cx, cy) = p.center();
-    let (tx, ty) = ((cx / 16.0) as i32, (cy / 16.0) as i32);
-    if world.in_bounds(tx, ty) {
+    let (tx, ty) = ((cx as i32) >> 4, (cy as i32) >> 4);
+    // `Center.ToTileCoordinates()` + `WorldGen.InWorld(x, y, 1)` (`:16837`,
+    // `WorldGen.cs:9640-9647`): fluff = 1 rejects the outer row/column.
+    if tx >= 1 && ty >= 1 && tx < world.width - 1 && ty < world.height - 1 {
         let wall = world.tile(tx, ty).map_or(0, |t| t.wall);
         match wall {
             86 => out.push(("WHERES_MY_HONEY", "Reach")),
@@ -287,12 +289,18 @@ pub(crate) fn reach_check(
     } else if p.funkytown_achievement_check_cooldown == 0 && zone_graveyard {
         out.push(("FOUND_GRAVEYARD", "Reach"));
     }
-    // `BordersMovement` (`:24066-24099`): the top border (topWorld + 640)
-    // fires event 11; `:24123-24126`: the bottom band (bottomWorld - 640 -
-    // 118 - height) fires event 10. The port carries no 640-px border clamp
-    // (its own bounds seam, `player.rs`), but the achievement reads are the
-    // same position tests.
-    if p.y < 640.0 {
+    // `BordersMovement` (`:24242-24275`): the top border (topWorld + 640)
+    // fires event 11 from the pre-clamp branch; the port's clamp (`player.rs`
+    // `borders_movement`) runs earlier in the tick, so the non-remix arm has
+    // already set y to exactly 640.0 with `vy >= 0.11` (the remix arm clamps
+    // to 320 and keeps y < 640, covered by the first test).
+    // `:24299-24302`: the bottom band (bottomWorld - 640 - 118 - height)
+    // fires event 10 post-clamp.
+    if p.y < 640.0
+        || (!world.seeds.contains(tr_core::seeds::SeedFlags::REMIX)
+            && p.y == 640.0
+            && p.vy >= 0.11)
+    {
         out.push(("INTO_ORBIT", "Reach"));
     }
     if p.y > world.height as f32 * 16.0 - 640.0 - 118.0 - p.height {

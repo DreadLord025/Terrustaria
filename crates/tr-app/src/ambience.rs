@@ -13,8 +13,8 @@
 //!
 //! Draw-side state is consumed by `render::sky` (the depth sandwich); sounds
 //! are `M1.4-BG-20`'s scope. `SkyEntityType.BoneSerpent` is carried in the
-//! enum but `AmbientSky.Spawn` has no case for it in 1.4.5.8
-//! (`AmbientSky.cs:1394-1480`) — the dead path is preserved, not "fixed".
+//! enum but `AmbientSky.Spawn` has no case for it
+//! (`AmbientSky.cs:1425-1537`) — the dead path is preserved, not "fixed".
 
 use glam::Vec2;
 use tr_core::tile_light::FastRandom;
@@ -60,7 +60,7 @@ pub(crate) struct AmbienceCtx<'a> {
     pub hard_mode: bool,
     /// `Main.IsItRaining` (`Main.cs:2597`, `cloudAlpha > 0`) — the
     /// `IsSunnyDay`/`IsCalmNight` gates (`AmbienceServer.cs:32/:50`) and the
-    /// entity aborts (`AmbientSky.cs:216` passim) read the CLOUD, not the
+    /// entity aborts (`AmbientSky.cs:224` passim) read the CLOUD, not the
     /// `Main.raining` event flag (g67b `112d1b20`'s fix — a post-StopRain
     /// ramp still suppresses the sunny spawns).
     pub is_raining: bool,
@@ -187,9 +187,10 @@ pub(crate) enum EntityState {
     },
 }
 
-/// `Main.maxScreenW/H` on the HiDef profile (`Main.cs:3709-3710`) — the
+/// `Main.maxScreenW/H` on the HiDef profile (`Main.cs:3921-3926`) — the
 /// `VirtualCamera` size (`Graphics/VirtualCamera.cs:7-16`); the Reach fallback
-/// (1920×1200, `:3715-3716`) is not used by modern builds.
+/// (`Main.cs:3927-3930`, `MaxWorldViewSize` at `:762`; 1920×1200 static
+/// defaults at `Main.cs:764-766`) is not used by modern builds.
 const VIRTUAL_CAMERA_SIZE: Vec2 = Vec2::new(4096.0, 4096.0);
 
 /// `VirtualCamera.Position` = `Center - Size * 0.5`.
@@ -216,7 +217,7 @@ fn lerp_clamped(from: f32, to: f32, t: f32) -> f32 {
 }
 
 impl SkyEntity {
-    /// `FadingSkyEntity.IsMovementDone` (`AmbientSky.cs:145-157`).
+    /// `FadingSkyEntity.IsMovementDone` (`AmbientSky.cs:151-163`).
     fn is_movement_done(&mut self, frame_count: i32) -> bool {
         if self.spawned_at == -1 {
             self.spawned_at = frame_count;
@@ -228,7 +229,7 @@ impl SkyEntity {
         false
     }
 
-    /// `FadingSkyEntity.UpdateOpacity` (`AmbientSky.cs:132-143`).
+    /// `FadingSkyEntity.UpdateOpacity` (`AmbientSky.cs:138-149`).
     fn update_opacity(&mut self, frame_count: i32) {
         let age = (frame_count - self.spawned_at) as f32;
         if age >= self.life_time as f32 * self.fade_out {
@@ -242,7 +243,7 @@ impl SkyEntity {
         }
     }
 
-    /// `FadingSkyEntity.StartFadingOut` (`AmbientSky.cs:164-171`).
+    /// `FadingSkyEntity.StartFadingOut` (`AmbientSky.cs:170-178`).
     fn start_fading_out(&mut self, current_frame_count: i32) {
         let shifted = current_frame_count - (self.life_time as f32 * self.fade_out) as i32;
         if shifted < self.spawned_at {
@@ -255,7 +256,7 @@ impl SkyEntity {
         self.frame = (self.frame + 1) % self.frames;
     }
 
-    /// `FadingSkyEntity.Update` (`AmbientSky.cs:114-126`): the envelope, the
+    /// `FadingSkyEntity.Update` (`AmbientSky.cs:120-132`): the envelope, the
     /// frame advance and the per-kind velocity, then the position integrate.
     fn update(&mut self, frame_count: i32, ctx: &AmbienceCtx) {
         if self.is_movement_done(frame_count) {
@@ -274,7 +275,7 @@ impl SkyEntity {
         let wind = ctx.wind;
         let dir: f32 = if self.flip { -1.0 } else { 1.0 };
         match self.kind {
-            // `AmbientSky.cs:208-211`
+            // `AmbientSky.cs:215-219`
             SkyKind::Butterflies => {
                 self.velocity = Vec2::new((0.1 + wind.abs() * 0.05) * dir, 0.0);
             }
@@ -382,7 +383,7 @@ impl SkyEntity {
     }
 
     /// The magnet integration shared by the group kinds
-    /// (`AmbientSky.cs:519-520,624-625,730-731,832-833,942-943`):
+    /// (`AmbientSky.cs:532-534,639-641,747-749,851-853,963-965`):
     /// `_velocityVsMagnet += accel * Sign(target - posVsMagnet)` per axis,
     /// then `_positionVsMagnet += _velocityVsMagnet`.
     fn magnet_step(&mut self) {
@@ -458,24 +459,28 @@ impl SkyEntity {
     }
 }
 
-/// The `AmbientSky : CustomSky` manager (`AmbientSky.cs:1316-1486`) plus the
-/// `AmbienceServer` scheduler (`AmbienceServer.cs:9-203`). The C# "Ambience"
+/// The `AmbientSky : CustomSky` manager (`AmbientSky.cs:16-1538`) plus the
+/// `AmbienceServer` scheduler (`AmbienceServer.cs:9-204`). The C# "Ambience"
 /// sky activation flag collapses into "the entity list is non-empty".
 pub(crate) struct Ambience {
     /// The seed of the last `spawn` call — stamped onto the entities it
     /// creates so the net tick can relay them (`NetAmbienceModule`).
     spawn_seed: i32,
-    /// `AmbientSky._entities` (`:1320`, a `SlotVector<SkyEntity>(500)` — the
+    /// `AmbientSky._entities` (`:1348`, a `SlotVector<SkyEntity>(500)` — the
     /// live set is what matters; spawn order is kept).
     pub(crate) entities: Vec<SkyEntity>,
-    /// `AmbientSky._frameCounter` (`:1322`): the global clock entities measure
+    /// `AmbientSky._frameCounter` (`:1350`): the global clock entities measure
     /// their lifetime against.
     frame_counter: i32,
-    /// `AmbienceServer._updatesUntilNextAttempt` (`:26`). `-1` is the
+    /// `AmbienceServer._updatesUntilNextAttempt` (`:26`). `i32::MIN` is the
     /// "constructor draw still owed" sentinel: `AmbienceServer`'s ctor calls
     /// `ResetSpawnTime()` (`AmbienceServer.cs:57-59`), but the port's `new()`
     /// takes no RNG, so the first `update` pays that single `Next(600,7200)`
-    /// draw before any entity or scheduler work.
+    /// draw before any entity or scheduler work. A real countdown can go
+    /// negative after `-= dayRate` (`AmbienceServer.cs:99-103`); only the
+    /// exact sentinel triggers the deferred draw, so a negative countdown
+    /// reaches `update_scheduler` and runs `ResetSpawnTime()` + the spawn
+    /// attempt in the same tick as C#.
     updates_until_next_attempt: i32,
     /// `AmbienceServer._forcedSpawns` (`:28`): queued
     /// `(SkyEntityType, targetPlayer)` pairs, -1 = any eligible player.
@@ -501,7 +506,7 @@ impl Ambience {
             entities: Vec::new(),
         spawn_seed: 0,
             frame_counter: 0,
-            updates_until_next_attempt: -1,
+            updates_until_next_attempt: i32::MIN,
             forced_spawns: Vec::new(),
             accumulator: 0.0,
             pinned_seed: None,
@@ -569,7 +574,10 @@ impl Ambience {
         // scheduler work — keeping the global-stream draw and the 10-120 s
         // first-attempt wait. [`Self::new_at_world_load`] is the world-load
         // seam that pays it at `App::new` instead (pending its call site).
-        if self.updates_until_next_attempt < 0 {
+        // Only the exact `i32::MIN` sentinel means "owed": a negative countdown
+        // from `-= day_rate` (`AmbienceServer.cs:99-103`) must fall through to
+        // `update_scheduler`'s `ResetSpawnTime()` + attempt like C#.
+        if self.updates_until_next_attempt == i32::MIN {
             self.reset_spawn_time(ctx, rng);
         }
         self.accumulator += dt;

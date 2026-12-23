@@ -2,12 +2,12 @@
 //! (`Initializers/DyeInitializer.cs:44-140`) plus `LoadBasicColorDyes`
 //! (`:25-40`). C# assigns every item its dye generically at the end of
 //! `SetDefaults` — `this.dye = (byte)GameShaders.Armor.GetShaderIdFromItemId(
-//! this.type)` (`Item.cs:48713`) — so the whole item→shader mapping lives in
+//! this.type)` (`Item.cs:40903`) - so the whole item→shader mapping lives in
 //! this one binding table, exactly like the vanilla `_shaderLookupDictionary`
 //! (`ArmorShaderDataSet.cs:10-16`).
 //!
 //! The vanilla passes compile from `Main.Assets["PixelShader"]`
-//! (`Main.cs:10804`) and the .fx bytecode is **not** part of the decompile —
+//! (`Main.cs:11107`) and the .fx bytecode is **not** part of the decompile —
 //! every entry records its C# pass name and the core the port renders it
 //! with (`sprite.wgsl`'s dye dispatch). The reconstruction is logged in
 //! `docs/ANALYSIS.md`; unimplemented passes render plain until their tasks.
@@ -49,13 +49,14 @@ pub(crate) struct DyeEntry {
     /// `UseSecondaryColor(r, g, b)`.
     pub(crate) secondary: [f32; 3],
     /// `UseSaturation(s)` — recorded for fidelity. The C# setter stores it in
-    /// `ArmorShaderData._uSaturation` (`ArmorShaderData.cs:172-176`) and the
-    /// HLSL pass consumes it (`DyeInitializer.cs:16-19`, `:29-41` 1.2/1.3,
-    /// `:52-79` 1.2/1.5). The port folds it away on the CPU — an UNVERIFIED
-    /// approximation (c0619): `lerp(gray, col, s)` with s > 1 is not the
-    /// identity even on saturated colors, and
-    /// `tests::vanilla_dye_colors_are_saturated` only checks the bindings'
-    /// input colors, not the fold's pixel equality.
+    /// `ArmorShaderData._uSaturation` (`ArmorShaderData.cs:14`, `:172-176`) and
+    /// `Apply` uploads it on every pass (`ArmorShaderData.cs:78`);
+    /// `DyeInitializer.cs:29-40` binds 1.2/1.3 for the basic families and
+    /// `:52-79` binds 1.2/1.5 for the gradients. The port records the value
+    /// here but does NOT send it to the GPU yet (c0619, a known divergence):
+    /// `dye_color`/`entry_row` drop it and `DyeParamGpu` / `sprite.rs`'s
+    /// `DyeParam` / `sprite.wgsl`'s `DyeParam` have no `uSaturation` slot, so
+    /// the rendered pixels currently ignore the saturation.
     pub(crate) saturation: f32,
 }
 

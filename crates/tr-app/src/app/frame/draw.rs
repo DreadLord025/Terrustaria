@@ -1735,18 +1735,20 @@ impl App {
                         // order, same one-list-pair feed; no arm draws
                         // `Main.rand` (the rand halves are cited skips),
                         // so the placement leaves the streams untouched.
-                        // The Horseman `:62420` is fed below (W-10) — the
+                        // The Horseman `:63168` is fed below (W-10) — the
                         // module records it as a census-only no-double-feed.
                         for (x, y, rgb) in crate::npc_lights_b::npc_lights_b(n, world, &params) {
                             self.entity_lights.add(x, y, rgb);
                         }
                         // S1-D-4 W-10: the Horseman's unconditional
                         // `Lighting.AddLight(Center, 0.4, 0.36, 0.2)`
-                        // (`NPC.cs:62420`) — slice B's pure fn, no RNG
-                        // (the npc_lights precedent above).
+                        // (`NPC.cs:63168`) — slice B's pure fn, no RNG
+                        // (the npc_lights precedent above). C# passes
+                        // `Center` of the raw `position` (no `netOffset`
+                        // bracket in the type-315 block), so `pos` stays raw.
                         if let Some((x, y, rgb)) = crate::npc_ai_unicorn_b::horseman_light(
                             n.kind,
-                            Vec2::new(n.x, n.y) + n.net_offset,
+                            pos,
                             w,
                             h,
                         ) {
@@ -1755,21 +1757,22 @@ impl App {
                         // W4-f8 (S1-E-5 third NPC batch): the DD2 body
                         // casts — `Utils.PlotTileLine(Top, Bottom, width,
                         // CastLightOpen)` for the etherian skeletons
-                        // 566/567 (`NPC.cs:63542-63543`, AI_107's case
-                        // head) and the Dark Mages 564/565 (`:65828-
-                        // 65829`, AI_109's per-kind block). RAW position
+                        // 566/567 (`NPC.cs:64349`, AI_107's case
+                        // head) and the Dark Mages 564/565 (`:66686`,
+                        // AI_109's per-kind block). RAW position
                         // (neither arm wraps netOffset), RNG-free — the
                         // same draw-side feed precedent as above.
                         for (x, y, rgb) in crate::npc_lights_c::dd2_body_cast_light(n, world) {
                             self.entity_lights.add(x, y, rgb);
                         }
                         // The small-kinds wiring wave (S1-D-3-wire-smallkinds):
-                        // the BlazingWheel's centre light (`NPC.cs:24664` —
-                        // the green term reads the pulsing `Main.mouseTextColor`)
-                        // and the ForceBubble's constant (0.1, 0.5, 0.7) at the
-                        // truncated centre tile (`NPC.cs:35092`). Both are
-                        // RNG-free; the bubble's is fed only while attached
-                        // (the pop tick zeroes hp, the `hp <= 0` gate above).
+                        // the BlazingWheel's centre light (`NPC.cs:24815-24816` —
+                        // the green term reads the pulsing `Main.mouseTextColor`).
+                        // The ForceBubble's constant (0.1, 0.5, 0.7) at the
+                        // truncated centre tile (`NPC.cs:35455`) is owned by the
+                        // `npc_lights::npc_light` table above (fed once per live
+                        // bubble; the pop tick zeroes hp, the `hp <= 0` gate). Both
+                        // are RNG-free.
                         match n.kind {
                             NpcKind::BlazingWheel => {
                                 // `NPC.cs:24815-24816` — the arm reads the
@@ -1784,27 +1787,14 @@ impl App {
                                 );
                                 self.entity_lights.add(x, y, rgb);
                             }
-                            NpcKind::ForceBubble => {
-                                let x = crate::entity_lights::tile_x(
-                                    pos,
-                                    w,
-                                    crate::entity_lights::XAnchor::CenterTruncated,
-                                );
-                                let y = crate::entity_lights::tile_y(
-                                    pos,
-                                    h,
-                                    crate::entity_lights::XAnchor::CenterTruncated,
-                                );
-                                self.entity_lights.add(x, y, [0.1, 0.5, 0.7]);
-                            }
                             // W4-c9 — the snail family's aiStyle-67
-                            // lights (`NPC.cs:34387`/`:34391`): the
+                            // lights (`NPC.cs:34746`/`:34750`): the
                             // 360 blue / 655 orange at the truncated
                             // centre tile. RNG-free (the npc_lights
                             // convention).
                             NpcKind::GlowingSnail | NpcKind::MagmaSnail => {
                                 // a04-s118-4: prefer the arm's PRE-move
-                                // request (`NPC.cs:34387`/`:34391`, cast inside
+                                // request (`NPC.cs:34746`/`:34750`, cast inside
                                 // `AI()`); the post-step re-derive is the
                                 // fallback for a tick the arm did not run.
                                 if let Some((x, y, rgb)) = n.snail_light {
@@ -1818,28 +1808,9 @@ impl App {
                                     self.entity_lights.add(x, y, rgb);
                                 }
                             }
-                            // W4-g8 lane 1 batch 1 — the Pixie's hallow glow
-                            // (`NPC.cs:24801`, the aiStyle-22 arm's 75 branch):
-                            // (0.9, 0.3+(270-mouseTextColor)/400, 0.2) at the
-                            // truncated centre — the BlazingWheel's pulsing
-                            // green-term shape. RNG-free.
-                            NpcKind::Pixie => {
-                                let x = crate::entity_lights::tile_x(
-                                    pos,
-                                    w,
-                                    crate::entity_lights::XAnchor::CenterTruncated,
-                                );
-                                let y = crate::entity_lights::tile_y(
-                                    pos,
-                                    h,
-                                    crate::entity_lights::XAnchor::CenterTruncated,
-                                );
-                                let g = 0.3 + (270 - self.mouse_text_color as i32) as f32 / 400.0;
-                                self.entity_lights.add(x, y, [0.9, g, 0.2]);
-                            }
                             // W4-c11: the Tesla Turret's blue light — the
-                            // ai[1]/60-scaled fade (`NPC.cs:35167`) then
-                            // the constant (0.1, 0.5, 0.7) (`:35175`), at
+                            // ai[1]/60-scaled fade (`NPC.cs:35532`) then
+                            // the constant (0.1, 0.5, 0.7) (`:35540`), at
                             // the truncated centre tile 10 px up. RNG-free.
                             NpcKind::MartianTurret => {
                                 let (x, y, rgb) = crate::npc_ai_style73::turret_light(
@@ -1858,7 +1829,7 @@ impl App {
                             self.entity_lights.add(x, y, rgb);
                         }
                         // W4-d31 style83 wiring — the cultist tablet's
-                        // constant light (`NPC.cs:36921-36924`:
+                        // constant light (`NPC.cs:37320-37323`:
                         // `AddLight(Center, 0.8, 0.75, 0.55)`). Keyed on the
                         // vanilla `cs_id` (437), NOT a kind variant — the
                         // 437 kind rides the roster wave (W4-d40 `7fec14aa`),

@@ -10,11 +10,11 @@
 //!   DD2-turret `timeLeft++`, `timeLeft--`, the `timeLeft <= 0` /
 //!   `penetrate == 0` kills) and guards the AI on `active` (`:16770-16772`)
 //!   вЂ” S1-A-9 moved the block inside the sub-step loop
-//! - the PVE damage walk: `Damage` `:12487-12511` вЂ” called per sub-step from
-//!   `Update` (`:17078`, includes `Damage_PVP` `:12509`), `Damage_PVE`
-//!   `:12562-12600` (the target-selection immunity gates), `Damage_PVE_Inner`
-//!   `:12600+` (the per-owner gate `:12620-12624`) and the on-hit immunity
-//!   application `:14087-14119`
+//! - the PVE damage walk: `Damage` `:12433-12462` вЂ” called per sub-step from
+//!   `Update` (`:17089`, includes `Damage_PVP` `:12455`), `Damage_PVE`
+//!   `:12503-12539` (the target-selection immunity gates), `Damage_PVE_Inner`
+//!   `:12546+` (the per-owner gate `:12567`) and the on-hit immunity
+//!   application `:13959-14111`
 //! - the ID-static system: `IsNPCIndexImmuneToProjectileType` `:604-607`
 //!   (a hit is allowed when the stored stamp is `<= GameUpdateCount`), the
 //!   stamp write `:13972`
@@ -77,20 +77,20 @@ use data::{
 pub(crate) struct WhipArmSpawn {
     pub ai1: f32,
     pub ai2: f32,
-    /// The aim direction (`player.DirectionTo(Main.MouseScreen +
-    /// Main.screenPosition).SafeNormalize(velocity) * velocity.Length()`,
-    /// `:47709`) вЂ” the live aim when the step carries one.
+    /// The aim direction (`destination = Main.ReverseGravitySupport(Main.MouseScreen)
+    /// + Main.screenPosition; player.DirectionTo(destination).SafeNormalize(velocity)
+    /// * velocity.Length()`, `Projectile.cs:48559-48561`) вЂ” the live aim when the step carries one.
     pub dir: Vec2,
 }
 
 /// The per-owner immunity a default penetrating hit applies
-/// (`Projectile.cs:14117`).
+/// (`Projectile.cs:14108-14111`).
 const OWNER_IMMUNE_TICKS: i32 = 10;
 const SIZE: f32 = 6.0;
 
 /// `ProjectileID.RottenEgg` (318) вЂ” the one thrown projectile the C# lets hit
 /// a friendly NPC (`Damage_PVE_Inner`'s `this.type == 318` arm,
-/// `Projectile.cs:12601`).
+/// `Projectile.cs:12550`).
 const ROTTEN_EGG: u16 = 318;
 
 /// `ProjectileID.GoldenShowerHostile` (288) — the hostile twin of the
@@ -286,9 +286,9 @@ pub fn proj_data(kind: u16) -> Option<ProjData> {
 /// `SetDefaults` arm writes `coldDamage = true`. `Damage_EVP`'s
 /// `resistCold && coldDamage` arm (`:14838`) cuts the contact damage by 30%.
 /// The port rows carry no per-kind cold bit, so the set is spelled here.
-const COLD_DAMAGE_KINDS: [u16; 28] = [
+const COLD_DAMAGE_KINDS: [u16; 29] = [
     80, 109, 113, 118, 119, 120, 128, 166, 172, 174, 177, 253, 257, 263, 308, 309, 337, 342, 343,
-    344, 348, 349, 359, 520, 912, 961, 962, 979,
+    344, 348, 349, 359, 520, 912, 917, 961, 962, 979,
 ];
 
 /// The pool's view of [`crate::player::Player::doll_flags`] вЂ” the worn
@@ -375,7 +375,7 @@ fn tile_cell_entity_free(
     };
     if let Some(p) = player {
         if !p.dead && !p.ghost {
-            let w = crate::player::WIDTH as i32;
+            let w = p.width as i32;
             let h = p.height as i32;
             if overlaps(p.x as i32, p.y as i32, w, h) {
                 return false;
@@ -426,7 +426,7 @@ fn can_npc_be_hit_by_player_or_player_projectile(
     }
     // `NPCID.Sets.CritterThatCanTurnOnPlayers` (`NPCID.cs:10436`) on the
     // aiStyle-3 fighter machine.
-    if n.kind.ai_style() == 3
+    if n.ai_style_override.unwrap_or_else(|| n.kind.ai_style()) == 3
         && matches!(n.kind.cs_id(), 645 | 639 | 644 | 642 | 643 | 641 | 640 | 299 | 539 | 538)
     {
         flag = false;

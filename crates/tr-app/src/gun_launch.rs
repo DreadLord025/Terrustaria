@@ -70,8 +70,9 @@ use crate::projectile::{can_hit, proj_frames};
 pub(crate) const AMMO_BULLET: i32 = 97;
 
 /// Whether the shooter's ammo category takes the gun launch path.
+/// `AmmoID.Sets.IsBullet` (`AmmoID.cs:107`) = {Bullet 97, CandyCorn 1783}.
 pub(crate) fn is_bullet_shooter(use_ammo: i32) -> bool {
-    use_ammo == AMMO_BULLET
+    use_ammo == AMMO_BULLET || crate::ammo::is_bullet_ammo(use_ammo)
 }
 
 /// One spawned bullet — the `Projectile.NewProjectile` arguments the launch arm
@@ -117,12 +118,10 @@ impl Shot {
 /// bow/staff kinds, not guns. Mirrors `bow_launch::fire` (F320 c0490
 /// followup — the gun half had not written it).
 fn item_rotation_for_shot(frame: &Frame, full_rotation: f32) -> f32 {
-    crate::player::item_rotation_for_aim_xy(
-        frame.vel.x,
-        frame.vel.y,
-        frame.direction,
-        full_rotation,
-    )
+    // `Player.cs:47869` evaluates `Math.Atan2` in double and casts once to
+    // f32 (`(float)Math.Atan2(num5 * (float)direction, num4 * (float)direction) - fullRotation`).
+    let dir: f32 = if frame.direction < 0 { -1.0 } else { 1.0 };
+    ((frame.vel.y * dir) as f64).atan2((frame.vel.x * dir) as f64) as f32 - full_rotation
 }
 
 /// The gun launch entry — `Player.ItemCheck_Shoot`'s bullet half. The wire calls
@@ -218,10 +217,9 @@ pub(crate) fn fire(
     // (`bow_launch::fire`, F320 c0490 followup). The rotation uses `frame.vel`
     // — the C# `num4/num5` after the 1929/2270 jitter (`:47799-47803`) and
     // `num4 *= num6; num5 *= num6` (`:47804-47805`), before the per-arm
-    // spreads. Note: the gun-sync path (`world_sim/editing.rs`, F543 c2677)
-    // still recomputes the rotation after `fire` returns; that cross-file
-    // mirror should be removed so this post-jitter value (and the 5117 shifted
-    // anchor) survives.
+    // spreads. `world_sim/editing.rs:9281-9294` (F543 c2677) now reads this
+    // post-jitter `p.item_rotation` back into `swing_aim` via
+    // `swing_aim_for_item_rotation`; the old non-jittered recompute was removed.
     if crate::item::use_style(kind) == 5 {
         let full_rotation = app.player.as_ref().map_or(0.0, |p| p.full_rotation);
         let rotation = item_rotation_for_shot(&frame, full_rotation);
@@ -398,14 +396,16 @@ fn quad_barrel(frame: &Frame, proj: u16, rng: &mut UnifiedRandom) -> Vec<Shot> {
     // `float num68 = (float)Math.PI / 2f` (`:48510`) — the f32 value; the
     // rotation angle is `num68 * Main.rand.NextFloat()` (f32 × f32, `:48516`).
     let num68 = std::f32::consts::FRAC_PI_2;
-    let speed = frame.vel.length();
+    let speed = ((frame.vel.x * frame.vel.x + frame.vel.y * frame.vel.y) as f64).sqrt() as f32;
     for _ in 0..7 {
         let v = frame.vel;
+        // `:48516` — `(rot * NextFloatDirection()) * 5f`, left-associative.
         let perturbed = v
             + rotated_by(
                 safe_normalize(v, Vec2::ZERO),
                 (num68 * rng.next_float()) as f64,
-            ) * (rng.next_float_direction() * 5.0);
+            ) * rng.next_float_direction()
+                * 5.0;
         let dir = safe_normalize(perturbed, Vec2::ZERO) * speed;
         let vx = dir.x + rng.next_range(-40, 41) as f32 * 0.05;
         let vy = dir.y + rng.next_range(-40, 41) as f32 * 0.05;
